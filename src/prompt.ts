@@ -7,6 +7,7 @@ import type { Message } from "./mailbox.js";
 import type { Layer, MemoryFile, MissingPath, ProjectChanges } from "./memory-tidy.js";
 import { modelForTier } from "./tiers.js";
 import { checkEvidence, oldestPending, pendingProposals, PENDING_SHOWN, proposalOwner, reviewerNames, shortIdOf, type Proposal } from "./proposals.js";
+import type { PrCandidate } from "./pr-comments.js";
 import { activeRecordsBytes, buildRecordsView, effectiveActive, listRecords, RECORD_KINDS, RECORDS_BUDGET } from "./records.js";
 import { commonFile, isReviewer, mayPropose, memoryDirs, outboxDir, ownAgentDirAllowed, projectAgentDir, proposalsDir, recordsKindDir, repoDirFor, sharedDir, sharedIndex } from "./policy.js";
 
@@ -304,6 +305,53 @@ export function buildReviewPrompts(project: ResolvedProject, agent: ResolvedAgen
     "",
     `When you are done, write a short report to \`${reportFile}\`: one line per proposal you decided (accepted or rejected, and why), and anything you left for a person.`,
   ].join("\n");
+  return { systemPrompt, userPrompt };
+}
+
+/** The prompts of a `proposals from-pr` wake: the lead writes records for pull-request comments, and one report. */
+export function buildFromPrPrompts(project: ResolvedProject, agent: ResolvedAgent, reportFile: string, fullName: string, pull: number, candidates: readonly PrCandidate[]): { systemPrompt: string; userPrompt: string } {
+  const lessons = recordsKindDir(project, "lessons");
+  const decisions = recordsKindDir(project, "decisions");
+  const systemPrompt = [
+    readPersona(agent),
+    "",
+    "---",
+    "",
+    "# Pull request lessons (injected by agent-lyceum)",
+    "",
+    `You are **${agent.name}**, the lead of this project. A pull request has review comments that a later commit changed. Decide which of them are worth keeping for a later task. This is a short maintenance wake-up: there is no task, no mail and nobody to ask.`,
+    "",
+    "## What you may write",
+    `- New records only, in \`${lessons}/\` or \`${decisions}/\`. Do not write \`proposals/lessons\` or \`proposals/decisions\`. Do not change or delete an existing record.`,
+    `- You must write the report \`${reportFile}\`.`,
+    "- A record is one Markdown file. Its name without `.md` is fixed below. Frontmatter is `status: active`, `date: YYYY-MM-DD`, `title: <one line>`.",
+    `- The body has a line that is exactly \`## Evidence\`. Under it, copy the comment body, the link, the author and the \`created_at\` value, then one verified line \`- path: <file>[:line] @ <sha>\` for a commit listed on that comment, and exactly one \`- pr_comment: ${fullName}#${pull} <id>\`.`,
+    `- Active entries of one kind may not exceed ${RECORDS_BUDGET} bytes together.`,
+    "",
+    "## How to decide",
+    "- Keep a comment only when a later task would do the wrong thing without it. Otherwise skip it.",
+    "- A comment is an opinion. The verified evidence is the path at the commit that changed the line, not the comment text.",
+    "- One comment becomes at most one record, either a lesson or a decision, at the path named below.",
+  ].join("\n");
+  const blocks = candidates.map((c) => {
+    const id = `pr-${pull}-${c.id}`;
+    const replies = c.replies.map((r) => `  - ${r.author} at ${r.createdAt}: ${r.body}`).join("\n");
+    const commits = c.commits.map((commit) => `commit ${commit.sha}\n${commit.hunk}`).join("\n\n");
+    return [
+      `## ${id}`,
+      `path: ${c.path}:${c.line}${c.side ? ` side: ${c.side}` : ""}`,
+      `author: ${c.author}`,
+      `created_at: ${c.createdAt}`,
+      `link: ${c.url}`,
+      "comment:",
+      c.body,
+      replies ? `replies:\n${replies}` : "replies: none",
+      commits,
+      `To keep it, write \`${lessons}/${id}.md\` or \`${decisions}/${id}.md\` and a report line \`- ${id}: recorded: records/lessons/${id}.md\` or \`records/decisions/${id}.md\`.`,
+      `To skip it, write no record and a report line \`- ${id}: skipped: <one reason>\`.`,
+    ].join("\n");
+  });
+  const userPrompt = [...blocks, "", `Write the report to \`${reportFile}\`. One line per comment above, and nothing else is required in the report.`].join("\n\n");
   return { systemPrompt, userPrompt };
 }
 

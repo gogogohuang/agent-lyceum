@@ -394,6 +394,18 @@ export interface RollbackWake {
   check: () => string[];
   /** Runs once the wake is accepted, before the snapshot is dropped. */
   onSuccess?: () => void;
+  /**
+   * When true, parent directories of `allowFiles` stay out of `readDirs` (a parent `Write` deny would cover `records/`)
+   * and those files are denied individually. Any other `readDir` that is an ancestor of an `allowDir` is dropped too.
+   * Default false keeps a proposals review and a tidy unchanged.
+   */
+  fileParentsNotReadable?: boolean;
+}
+
+/** True when `parent` is a directory above `child` (not the same path). */
+function isAncestor(parent: string, child: string): boolean {
+  const rel = path.relative(parent, child);
+  return rel !== "" && rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
 }
 
 /**
@@ -420,11 +432,13 @@ export async function wakeWithRollback(j: RollbackWake): Promise<{ ok: true } | 
 
   // The runtime may write only the directories being worked on (and read what it could read before): not the repo, outbox or shared files.
   const normal = writePolicy(project, agent);
+  const fileParents = j.fileParentsNotReadable ? [] : normal.allowFiles.map((f) => path.dirname(f));
+  const readDirs = [...new Set([repoDirFor(project, j.agentName), ...normal.readDirs, ...normal.allowDirs.filter((d) => !j.allowDirs.includes(d)), ...fileParents])];
   const policy: WritePolicy = {
     allowDirs: j.allowDirs,
     allowFiles: [],
-    readDirs: [...new Set([repoDirFor(project, j.agentName), ...normal.readDirs, ...normal.allowDirs.filter((d) => !j.allowDirs.includes(d)), ...normal.allowFiles.map((f) => path.dirname(f))])],
-    deny: normal.deny,
+    readDirs: j.fileParentsNotReadable ? readDirs.filter((d) => !j.allowDirs.some((allowed) => isAncestor(d, allowed))) : readDirs,
+    deny: j.fileParentsNotReadable ? [...new Set([...normal.deny, ...normal.allowFiles])] : normal.deny,
   };
 
   const invoke = j.invoker ?? realInvoker;

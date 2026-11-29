@@ -261,7 +261,7 @@ agent-lyceum checks the result: every file that existed before must still be in 
 
 ## proposals
 
-**Usage:** `proposals list [-p name]` · `proposals review [-p name]`
+**Usage:** `proposals list [-p name]` · `proposals review [-p name]` · `proposals from-pr <PR#> [-p name] [--dry-run]`
 
 An agent that runs alone (`run --agent`, or `call -p`) is not part of a team, so what it learns has no way into the project records, which only the lead may write. It can write a **proposal** instead: one Markdown file in `proposals/lessons/` or `proposals/decisions/` (next to `shared/` in the project folder, not under `records/`), with `status: proposed`, the facts it observed, its guess at the cause and at least one `evidence` entry (a file path with line and commit, a commit, a mail, or a command with its key output). The file name starts with a short id of its run, which the prompt gives it as a literal. It can only create and change its own `proposed` files: anything else it writes there, and anything it writes to the records, is put back and reported.
 
@@ -271,6 +271,7 @@ Only the lead decides a proposal: it accepts it by creating a **new** record and
 
 - `proposals list`: show how many wait, the oldest date, the evidence and every incomplete decision. Changes nothing. `status` and `doctor` also mention what waits.
 - `proposals review`: for a project with no normal run (only `run --agent` or `call -p`), wake the lead once to decide the pending ones and write the records. It needs the project to itself (refused while a run or a `call -p` is active); the lead may write only the records and the proposals; and the whole review is undone if a decision is incomplete, a record or proposal is deleted, an already decided proposal changes, a records kind goes over 12 KB or the report `proposals/.reviews/<timestamp>.md` is missing. `proposals review` and `proposals list` never write a proposal or a record themselves, and there is no command that accepts or rejects for you.
+- `proposals from-pr <PR#>`: wake the lead once for review comments on that pull request whose line a later commit of the same pull request actually changed. The repository is the project's git `origin`, which must be a GitHub repository. The lead writes `records/lessons/` or `records/decisions/` directly (one file `pr-<PR#>-<comment id>.md` per kept comment) and a report `proposals/.reviews/<timestamp>.md`; it does not write a proposal. A comment already recorded, skipped, or archived is not shown again. The wake is undone when a new record does not copy the comment under `## Evidence` and name the covering commit, when any other file under the records or proposals changes, or when a records kind goes over 12 KB because of a record this wake added. It needs the project to itself, the same way `proposals review` does. `--dry-run` only lists the comments that would be shown and does not take the lock.
 
 `tidy` archives a decided proposal to `proposals/.archive/<timestamp>/` once its `decided` date is more than 30 days old; `tidy --undo` brings it back.
 

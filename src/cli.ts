@@ -9,6 +9,7 @@ import { ConfigError, findProjectForCwd, flattenResolved, listProjects, loadGlob
 import { openInEditor, prepareAnswers } from "./ask-answer.js";
 import { restoreMemory, tidyMemory, tidyStamp, type Layer } from "./memory-tidy.js";
 import { describeProposals, pendingProposals } from "./proposals.js";
+import { fromPr } from "./proposals-from-pr.js";
 import { reviewProposals } from "./proposals-review.js";
 import { RESULT_FILE, runTeam, type RunSummary } from "./dispatcher.js";
 import { executeRunCleanup, planRunCleanup } from "./run-cleanup.js";
@@ -751,8 +752,8 @@ const proposals = program
   .summary("List, or have the lead decide, lesson and decision proposals of agents that ran alone")
   .description(
     "Agents that run alone (`run --agent`, `call -p`) write lesson and decision proposals; only the lead decides them.\n\n" +
-      "Subcommands:\n  - list: show the proposals (reads only)\n  - review: wake the lead once to accept or reject the pending ones and write the records\n\n" +
-      "Neither writes a proposal or a record itself, and a review that leaves a decision incomplete is rolled back.",
+      "Subcommands:\n  - list: show the proposals (reads only)\n  - review: wake the lead once to accept or reject the pending ones and write the records\n  - from-pr: wake the lead once for pull-request comments a later commit changed\n\n" +
+      "None of these writes a proposal or a record itself. A review or a from-pr wake that leaves the records wrong is rolled back.",
   );
 
 proposals
@@ -797,6 +798,44 @@ proposals
         process.exit(1);
       }
       console.log(`Reviewed: ${r.accepted} accepted, ${r.rejected} rejected. Report: ${r.report}`);
+    } catch (e) {
+      fail(e instanceof ConfigError ? e.message : (e as Error).message);
+    }
+  });
+
+proposals
+  .command("from-pr <pull>")
+  .description("Wake the project's lead once for review comments on a pull request that a later commit changed.\n\n  - <pull> is the pull request number; the repository is the project's git origin\n  - needs the project to itself, except with --dry-run\n  - the lead writes records directly, plus one report under proposals/.reviews/\n  - a record that does not name the commit, or any other change to the records or proposals, undoes the whole wake")
+  .option("-p, --project <name>")
+  .option("--dry-run", "list the comments that would be shown, and change nothing")
+  .action(async (pull: string, opts: { project?: string; dryRun?: boolean }) => {
+    try {
+      if (!/^[1-9][0-9]*$/.test(pull)) fail("The pull request number must be a positive integer.");
+      const pr = loadProject(opts.project);
+      const run = async (signal?: AbortSignal) => fromPr({ project: pr, pull: Number(pull), dryRun: opts.dryRun, signal });
+      let r: Awaited<ReturnType<typeof fromPr>>;
+      if (opts.dryRun) {
+        r = await run();
+      } else {
+        const res = validateProject(pr);
+        for (const i of res.issues) console.error(`${i.level === "error" ? "ERROR" : "warn "}  ${i.message}`);
+        if (!res.ok) fail("Configuration is invalid; fix the errors above (see `agent-lyceum doctor`).");
+        await preflight(pr);
+        const lease = takeLock(pr, `from-pr-${tidyStamp()}`, { exclusive: true });
+        const cancel = cancelOnSignals();
+        try {
+          r = await run(cancel.signal);
+        } finally {
+          cancel.dispose();
+          lease.release();
+        }
+      }
+      if (r.status === "failed") {
+        console.error("from-pr FAILED; nothing was kept:");
+        for (const p of r.problems) console.error(`  - ${p}`);
+        process.exit(1);
+      }
+      if (r.status === "done") console.log(`from-pr: ${r.recorded} recorded, ${r.skipped} skipped. Report: ${r.report}`);
     } catch (e) {
       fail(e instanceof ConfigError ? e.message : (e as Error).message);
     }
