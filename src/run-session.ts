@@ -11,7 +11,7 @@ import { briefOf, digestOf, doneContract, mergeSteps, parseSteps, type DoneContr
 import { otherCallPrefixes, proposalForeignPrefixes, ProtectedGuard, runsStartedAfter, type GuardOptions } from "./guard.js";
 import { listRunLocks, lockHolderAlive } from "./project-lock.js";
 import { addBatch, askersWithAnswers, askReplyPath, checkAnswers, describeCheck, isComplete, markDelivered, parseAskBody, readAskReply, renderAnswers, resolveOptionLetters, writeAskReply } from "./ask-reply.js";
-import { deliver, deliverOnce, ensureAgentDirs, ensureProjectDirs, finishDone, listUnread, PENDING_DIR, readMessageNoFollow, rejectDone, routeOutboxes, unreadFiles, type InstanceRouting, type RouteResult } from "./mailbox.js";
+import { deliver, deliverOnce, ensureAgentDirs, ensureProjectDirs, finishDone, listUnread, markRead, PENDING_DIR, readMessageNoFollow, rejectDone, routeOutboxes, unreadFiles, type InstanceRouting, type RouteResult } from "./mailbox.js";
 import { type InstanceContainment, instanceContainment } from "./instance-containment.js";
 import { DEFAULT_MAX_INSTANCES, assertInstancesResumable, heldStallKey, instanceCap, ownersOf, parseSlotName, planAssignments, roleOfName, type HeldMsg } from "./instances.js";
 import { abandonClaim, attemptLogDir, sourceIdOf, beginAttempt, claimMessages, commitClaim, fault, finishAttempt, loadClaim, markOutputReady, parkOutbox, previousClaim, recoverRunMail, setClaimReadOnly, RouteJournal, type AttemptRecord, type ClaimRecord } from "./message-store.js";
@@ -29,7 +29,9 @@ import type { RunOutcome } from "./schema.js";
 import { trailers, withTrailers, type WorkerRef } from "./attribution.js";
 import { agentGit, assertWorktreeRunnable, beginCheckoutRun, checkoutHeadProblem, collectAgentChanges, commitWorkspace, dirtyPaths, existingAgentWorkspace, finishCheckoutBranch, finishLeadBranch, integrateAgentChanges, prepareAgentWorkspace, recutLeadWorkspace, refusedIntegration, remoteBaseNote, borrowedEdits, restoreWorkspaceEdits, rollbackCheckoutStart, snapshotBase, snapshotCheckout, snapshotCommit, snapshotHead, toplevel, workspaceDirty, workspaceStatusPaths, workingTreeHash, PINNED_CONFIG, type AgentWorkspace, type ChangeSet, type IntegrationResult, type ResultBranch, type WorkspacePlan, type WorkspaceMode } from "./worktree.js";
 import { bindRunProject, CHECKOUT_SCHEMA_VERSION, newRunId, newRunState, roundLimit, roundsLabel, saveRunState, type EndReason, type InstanceTable, type RunFailure, type RunState, type SentTopic, type VerifyRecord, type TriedModel } from "./run-store.js";
-import { soloProject } from "./solo.js";
+import { soloProject, soloReviewProject } from "./solo.js";
+import { reviewsInSegment, reviewerWorkspaceBlock, SOLO_REVIEW_SCHEMA_VERSION } from "./solo-review.js";
+import YAML from "yaml";
 import { taskMessageBody, type PreparedTask } from "./task.js";
 import { must } from "./assert.js";
 import { modelForTier, wakeTier } from "./tiers.js";
@@ -142,6 +144,8 @@ export interface RunOptions {
   name?: string;
   /** Run only this member of the project, alone (`run --agent`). A resumed run uses the one recorded in its state. */
   soloAgent?: string;
+  /** Review that member's completed `done` inside the same run (`run --agent --reviewer`). A resumed run uses `state.solo_review`. */
+  soloReviewer?: string;
   /** Mark a new run as a commit tidy (`run --tidy`). */
   tidy?: boolean;
   /** The task for a new run; omit when resuming. */
@@ -271,19 +275,23 @@ export class RunSession {
   constructor(opts: RunOptions) {
 
     const { task, resume, runDir } = opts;
+    const soloName = resume ? resume.solo_agent : opts.soloAgent;
+    const reviewerName = resume ? resume.solo_review?.reviewer : opts.soloReviewer;
+    if (reviewerName && opts.plan.mode === "shared") {
+      const why = reviewerWorkspaceBlock("shared");
+      if (why) throw new Error(why);
+    }
+    const narrowed = soloName ? (reviewerName ? soloReviewProject(opts.project, soloName, reviewerName) : soloProject(opts.project, soloName)) : opts.project;
     // A run whose slot table no longer fits the configuration is refused before anything is written.
     if (resume?.instances) {
-      const soloOf = resume.solo_agent;
-      const cfgBase = soloOf ? soloProject(opts.project, soloOf) : opts.project;
-      assertInstancesResumable(cfgBase, resume.instances, path.basename(runDir), cfgBase.name, opts.instanceCheck ?? instanceContainment(cfgBase, runDir, resume.mail_layout).check);
+      assertInstancesResumable(narrowed, resume.instances, path.basename(runDir), narrowed.name, opts.instanceCheck ?? instanceContainment(narrowed, runDir, resume.mail_layout).check);
     }
     if (resume?.end_reason === "waiting") RunSession.assertAnswered(runDir, resume.run_id);
     if (opts.followup && resume?.end_reason !== "done") throw new Error("followup needs a finished (done) run");
     if (!task && !resume) throw new Error("runTeam needs a task or a run to resume");
     const invoke = opts.invoker ?? realInvoker;
     const say = opts.log ?? ((s: string) => console.log(s));
-    const soloName = resume ? resume.solo_agent : opts.soloAgent;
-    const base = soloName ? soloProject(opts.project, soloName) : opts.project;
+    const base = narrowed;
     const cfg = base.dispatcher;
     const runId = path.basename(runDir);
     const layout = resume ? resume.mail_layout : "run";
@@ -388,6 +396,7 @@ export class RunSession {
         mail_layout: layout,
         workspace_mode: stateMode,
         solo_agent: soloName,
+        ...(reviewerName ? { solo_review: { reviewer: reviewerName, send_backs: 0, nudges: 0 } } : {}),
         lead_workspace: concurrent ? true : undefined,
         ...(plan.taskBranch !== undefined
           ? { task_branch: plan.taskBranch, base_ref: plan.baseRef, base_sha: plan.baseSha, origin_url: plan.originUrl, ...(plan.checkoutFrom !== undefined ? { checkout_from: plan.checkoutFrom } : {}) }
@@ -396,7 +405,9 @@ export class RunSession {
             : {}),
       });
       // Only a checkout run is written as v4 (it must not be started by a binary that does not know its branch); the others stay as they were.
+      // A reviewer run is v5, and that assignment stays after the checkout line so a checkout run with a reviewer is not left at 4.
       if (plan.taskBranch !== undefined) state.schema_version = CHECKOUT_SCHEMA_VERSION;
+      if (state.solo_review) state.schema_version = SOLO_REVIEW_SCHEMA_VERSION;
       const seed = parseSteps(task!.content, false);
       if (seed.length) state.steps = seed;
     }
@@ -796,9 +807,10 @@ export class RunSession {
 
 
   private pendingAgents(): ResolvedAgent[] {
-    const { project } = this;
+    const { project, state } = this;
     const rows = Object.values(project.agents)
       .filter((a) => !this.refused.has(a.name))
+      .filter((a) => !(state.solo_review?.pending_source && a.name === project.lead))
       .map((a) => ({ a, files: unreadFiles(project, a.name) }))
       .flatMap((r) => (r.files[0] ? [{ a: r.a, first: path.basename(r.files[0]) }] : []));
     rows.sort((x, y) => x.first.localeCompare(y.first));
@@ -1217,6 +1229,59 @@ export class RunSession {
     this.saveState();
   }
 
+  /** Park a completed `done` and ask the reviewer to judge it. The run stays open. */
+  private holdDoneForReview(done: NonNullable<RouteResult["done"]>, report: string): void {
+    const review = this.state.solo_review;
+    if (!review) return;
+    const source = sourceIdOf(done.from, done.file);
+    const file = path.join(this.runDir, "pending-done.md");
+    atomicWrite(file, serializePendingDone({ subject: done.subject, body: done.body, open_pr: done.meta.open_pr === true, report }));
+    review.pending_source = source;
+    this.saveState();
+    parkDoneFile(done.file);
+    this.deliverHeldReview(source, report);
+  }
+
+  /** The `done` is already parked and `pending_source` matches: move it if it is still in the outbox, then send the review task again. */
+  private redeliverHeldReview(done: NonNullable<RouteResult["done"]>): void {
+    const source = this.state.solo_review?.pending_source;
+    if (!source) return;
+    const file = path.join(this.runDir, "pending-done.md");
+    const pending = parsePendingDone(fs.readFileSync(file, "utf8"), file);
+    parkDoneFile(done.file);
+    this.deliverHeldReview(source, pending.report);
+  }
+
+  private deliverHeldReview(source: string, report: string): void {
+    const reviewer = this.state.solo_review?.reviewer;
+    if (!reviewer) return;
+    const task = this.userTask();
+    deliverOnce(this.project, this.journal(), `solo-review:${source}`, {
+      from: "dispatcher",
+      to: reviewer,
+      type: "task",
+      subject: `Review ${this.project.lead}'s done`,
+      body: `${task ? `${task.text.trimEnd()}\n\n` : ""}${report}`,
+      read_only: true,
+    });
+  }
+
+  /** A `pass` in this segment ends the run with the parked report. */
+  private finishReviewedDone(replyFile: string): void {
+    const file = path.join(this.runDir, "pending-done.md");
+    const pending = parsePendingDone(fs.readFileSync(file, "utf8"), file);
+    const n = (this.state.reopened?.length ?? 0) + 1;
+    atomicWrite(path.join(this.runDir, RESULT_FILE), pending.report);
+    atomicWrite(path.join(this.runDir, `done-${n}.md`), pending.report);
+    this.doneMessage = { subject: pending.subject, body: pending.body };
+    this.doneOutcome = "completed";
+    this.openPrRequested = pending.open_pr;
+    markRead([replyFile]);
+    if (this.state.solo_review) delete this.state.solo_review.pending_source;
+    this.endReason = "done";
+    this.saveState();
+  }
+
 
   /** After a batch (or, on resume, before the first one): revert guarded edits, route mail, detect done / lead failure. */
   private async settle(batch: ResolvedAgent[], results: WakeOutcome[]): Promise<void> {
@@ -1263,6 +1328,10 @@ export class RunSession {
     }
     // A done that breaks the completion contract goes back to the lead (a limited number of times).
     let contract: DoneContract | undefined;
+    if (route.done && state.solo_review?.pending_source && sourceIdOf(route.done.from, route.done.file) === state.solo_review.pending_source) {
+      this.redeliverHeldReview(route.done);
+      route.done = undefined;
+    }
     if (route.done) {
       // Steps from before the last reopen were judged by the earlier done; only this segment's must be ticked.
       const earlier = new Set((state.step_base ?? []).map((x) => x.text));
@@ -1285,7 +1354,7 @@ export class RunSession {
       }
     }
     let gateFailure: { note: string } | undefined;
-    if (route.done && contract && contract.missing.length === 0 && contract.outcome === "completed") {
+    if (route.done && contract && contract.missing.length === 0 && contract.outcome === "completed" && !state.solo_review) {
       const why = crossRuntimeBlock(project, state, this.opts.plan.mode === "worktree" ? "worktree" : "shared");
       if (why && (state.done_rejections ?? 0) < MAX_DONE_REJECTIONS) {
         state.done_rejections = (state.done_rejections ?? 0) + 1;
@@ -1364,7 +1433,6 @@ export class RunSession {
         );
       }
       this.doneMessage = { subject: route.done.subject, body: route.done.body };
-      this.openPrRequested = route.done.meta.open_pr === true;
       const resolved = resolveDoneOutcome(must(contract, "completion contract of the done report"), state.done_rejections ?? 0, state.blocked_integrations ?? [], verified?.failure, gateFailure);
       this.doneOutcome = resolved.outcome;
       this.doneNote = resolved.note;
@@ -1380,11 +1448,25 @@ export class RunSession {
         log("done-advisory", { missing: contract?.warnings });
       }
       const report = `# ${route.done.subject}\n\n**Outcome:** ${this.doneOutcome}${this.doneNote ? ` (${this.doneNote})` : ""}\n\n${advisory}${route.done.body.trimEnd()}\n${verified ? `\n${verificationSection(verified.record, must(project.verify, "verify settings"), verified.cwd)}` : ""}`;
+      if (state.solo_review && resolved.outcome === "completed") {
+        this.holdDoneForReview(route.done, report);
+        return;
+      }
+      this.openPrRequested = route.done.meta.open_pr === true;
       atomicWrite(path.join(runDir, RESULT_FILE), report);
       atomicWrite(path.join(runDir, `done-${(state.reopened?.length ?? 0) + 1}.md`), report);
       this.pendingDoneFile = route.done.file;
       log("done", { subject: route.done.subject });
       this.endReason = "done";
+      return;
+    }
+    const segmentStart = state.reopened?.[state.reopened.length - 1]?.at ?? "";
+    const reviewPass = state.solo_review?.pending_source
+      ? reviewsInSegment(state.reviews ?? [], segmentStart).find((r) => r.reviewer === state.solo_review?.reviewer && r.verdict === "pass")
+      : undefined;
+    const passReply = reviewPass ? [...route.delivered].reverse().find((d) => d.from === state.solo_review?.reviewer && d.verdict === "pass") : undefined;
+    if (passReply) {
+      this.finishReviewedDone(passReply.file);
       return;
     }
     if (this.endReason) return; // cancelled while verifying: nothing later may change why the run ended
@@ -1561,7 +1643,12 @@ export class RunSession {
       const message = withTrailers(
         `agent-lyceum: ${project.lead}'s work for run ${runId}`,
         state.task_summary,
-        trailers({ implementers: state.implementers, lead: lead ? this.workerRef(lead) : undefined, reviews: state.reviews, runId }),
+        trailers({
+          implementers: state.implementers,
+          lead: lead ? this.workerRef(lead) : undefined,
+          reviews: state.solo_review ? reviewsInSegment(state.reviews ?? [], state.reopened?.[state.reopened.length - 1]?.at ?? "") : state.reviews,
+          runId,
+        }),
       );
       const patch = path.join(runDir, "lead.patch");
       const rb = this.leadSpace ? finishLeadBranch(this.leadSpace, message, patch) : finishCheckoutBranch(project.dir, where.branch, must(state.base_sha, "base_sha"), message, patch);
@@ -1817,4 +1904,34 @@ export class RunSession {
     if (this.pendingDoneFile) finishDone(this.pendingDoneFile);
     return { runId, name: state.name, runDir, rounds: state.rounds, endReason, outcome, outcomeNote, verification: this.doneVerification, ...(this.dispatcherVerification ? { dispatcherVerification: this.dispatcherVerification } : {}), doneMessage: this.doneMessage, askReplyPath: endReason === "waiting" ? askReplyPath(runDir) : undefined, resultBranch, pr, project: project.name, failure: this.failure };
   }
+}
+
+interface PendingDoneFile {
+  subject: string;
+  body: string;
+  open_pr: boolean;
+  report: string;
+}
+
+function serializePendingDone(pending: PendingDoneFile): string {
+  const front = YAML.stringify({ subject: pending.subject, body: pending.body, open_pr: pending.open_pr });
+  const report = pending.report.endsWith("\n") ? pending.report : `${pending.report}\n`;
+  return `---\n${front}---\n${report}`;
+}
+
+function parsePendingDone(text: string, file: string): PendingDoneFile {
+  const matched = text.match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/);
+  if (!matched) throw new Error(`pending done report is missing its frontmatter (${file})`);
+  const data = YAML.parse(matched[1] ?? "") as { subject?: unknown; body?: unknown; open_pr?: unknown };
+  if (!data || typeof data.subject !== "string" || typeof data.body !== "string") {
+    throw new Error(`pending done report is missing subject or body (${file})`);
+  }
+  return { subject: data.subject, body: data.body, open_pr: data.open_pr === true, report: matched[2] ?? "" };
+}
+
+function parkDoneFile(file: string): void {
+  if (!fs.existsSync(file)) return;
+  const dest = path.join(path.dirname(file), "parked", path.basename(file));
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  fs.renameSync(file, dest);
 }
