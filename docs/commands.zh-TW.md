@@ -23,7 +23,7 @@
 
 ## run
 
-**用法:** `run ["task"] [--task-file f] [--name n] [--tidy] [--agent a] [--assume-defaults] [-p name]`
+**用法:** `run ["task"] [--task-file f] [--name n] [--tidy] [--agent a] [--reviewer name] [--assume-defaults] [-p name]`
 
 把任務交給 lead，並執行 dispatcher 直到完成。agent 向你提問時 run 會暫停，見 [回答問題](#回答問題)。
 
@@ -46,6 +46,8 @@
 - 其餘行為與一般 run 相同：有 run id 與專案鎖、會出現在 `status`、可以 `resume`（run 會記得它是 solo）與 `clear`；
 - `--assume-defaults` 沒有作用；
 - 名字不是專案成員時會拒絕並列出成員；名字只存在於 global 資料庫時，會提示改用 [call](#call)。
+
+`run --agent <name> --reviewer <other>` 讓同一個任務的實作與審查留在同一個 run。`--reviewer` 必須和 `--agent` 一起用，而且必須是另一個專案成員。共用目錄（沒有獨立的 git worktree）不能用。審查最多退回 2 次，之後的結果是 `partial`。runtime 相同會警告，審查仍會進行。不帶這個旗標時，行為與以前相同。
 
 在有 commit 的 git repo 裡，run（包括單獨的 `--agent`）預設從 remote 的預設分支開出 `agent-lyceum/<run-id>/<lead>`，你留在專案資料夾。目錄不乾淨、`HEAD` 不是那個分支的 commit、`HEAD` 已在 `agent-lyceum/*`，或已有 checkout run 佔著資料夾時，lead 改走 worktree，基準仍是那顆 commit；沒有 remote 基準則從你本地的 `HEAD` 開 worktree。run 結束後 `HEAD` 留在任務分支，`resume` 時你必須還在 `task_branch` 上。run 結束時留下一個待合併的 branch（`git merge <branch>` 或 `open_pr`）。兩個專案共用一個 repo 沒有跨專案鎖。其他情況直接在該資料夾工作、一次一個 agent。見 [一次執行如何運作](how-it-works.zh-TW.md#同時執行多個-task) 的「同時執行多個 task」。
 

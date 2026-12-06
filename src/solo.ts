@@ -24,11 +24,12 @@ export function soloProject(project: ResolvedProject, name: string, hints: { glo
  * `run --agent <implementer> --reviewer <reviewer>`: the implementer stays a team of one, and the reviewer may mail only that person.
  * The reviewer is not the lead, so its `done` does not end the run.
  */
-export function soloReviewProject(project: ResolvedProject, implementer: string, reviewer: string): ResolvedProject {
-  const solo = soloProject(project, implementer);
+export function soloReviewProject(project: ResolvedProject, implementer: string, reviewer: string, hints: { globalAgents?: string[] } = {}): ResolvedProject {
+  const solo = soloProject(project, implementer, hints);
   const reviewerAgent = solo.agents[reviewer];
   if (!reviewerAgent) {
-    throw new ConfigError(`Agent "${reviewer}" is not a member of project "${project.name}" (members: ${Object.keys(project.agents).join(", ")}).`);
+    const call = hints.globalAgents?.includes(reviewer) ? ` "${reviewer}" is in the global library: use \`agent-lyceum call ${reviewer}\` to run it outside the project.` : "";
+    throw new ConfigError(`Agent "${reviewer}" is not a member of project "${project.name}" (members: ${Object.keys(project.agents).join(", ")}).${call}`);
   }
   return {
     ...solo,

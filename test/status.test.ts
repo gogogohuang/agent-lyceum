@@ -6,7 +6,8 @@ import { briefOf, parseSteps } from "../src/format.js";
 import { deliver } from "../src/mailbox.js";
 import { acquireProjectLock } from "../src/project-lock.js";
 import { loadRunState, newRunState, saveRunState } from "../src/run-store.js";
-import { buildStatusReport, buildTaskListReport, formatRunDetail, formatStatus, formatStatusReport, formatTaskList } from "../src/status.js";
+import { buildRunReport, buildStatusReport, buildTaskListReport, formatRunDetail, formatRunReport, formatStatus, formatStatusReport, formatTaskList } from "../src/status.js";
+import { reviewLabel } from "../web/src/client/view.ts";
 import { makeEnv, makeMemoryEnv, write, type TestEnv } from "./helpers.js";
 
 let env: TestEnv;
@@ -370,5 +371,32 @@ describe("status: fallback", () => {
     for (const a of JSON.parse(JSON.stringify(r.agents)) as Record<string, unknown>[]) expect(Object.keys(a).sort()).toEqual(["can_message", "lead", "name", "runtime", "unread"].concat(a.last_wake ? ["last_wake"] : []).sort());
     const out = formatStatusReport(r, NOW);
     expect(out).not.toMatch(/fallback|備援|冷卻/);
+  });
+});
+
+describe("status review line", () => {
+  it("shows 審查中 while a reviewer still owes a verdict, and the verdict once the segment has one", () => {
+    env = makeEnv();
+    const base = newRunState({ run_id: "r", project: "demo", max_rounds: 0, task_summary: "ship it", pid: 1 });
+    const pending = buildRunReport({
+      dir: path.join(env.root, "missing-run"),
+      state: { ...base, solo_review: { reviewer: "qa-member", send_backs: 0, nudges: 0, pending_source: "done:1" } },
+    });
+    expect(formatRunReport(pending)).toContain("審查：qa-member（審查中）");
+    const passed = buildRunReport({
+      dir: path.join(env.root, "missing-run"),
+      state: {
+        ...base,
+        end_reason: "done",
+        solo_review: { reviewer: "qa-member", send_backs: 0, nudges: 0 },
+        reviews: [{ reviewer: "qa-member", verdict: "pass", subject: "ok", at: "2026-01-01T00:00:00.000Z" }],
+      },
+    });
+    expect(formatRunReport(passed)).toContain("審查：qa-member（pass）");
+    const plain = buildRunReport({ dir: path.join(env.root, "missing-run"), state: base });
+    expect(plain).not.toHaveProperty("review");
+    expect(reviewLabel(pending)).toBe("審查：qa-member（審查中）");
+    expect(reviewLabel(passed)).toBe("審查：qa-member（pass）");
+    expect(reviewLabel(plain)).toBe("");
   });
 });

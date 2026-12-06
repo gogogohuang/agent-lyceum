@@ -3,6 +3,7 @@ import path from "node:path";
 import { askReplyPath, readAskReply } from "./ask-reply.js";
 import { RESULT_FILE } from "./dispatcher.js";
 import { bindRunProject, loadRunState, outcomeOf, roundsLabel, runLabel, type ActiveWake, type EndReason, type InstanceTable, type RunFailure, type RunState, type VerifyRecord, type WakeRecord, type WakeTopic } from "./run-store.js";
+import { reviewsInSegment } from "./solo-review.js";
 import type { RunOutcome } from "./schema.js";
 import type { ResolvedProject } from "./config.js";
 import { candidatesFor } from "./fallback.js";
@@ -208,6 +209,8 @@ export interface RunReport {
   rounds: number;
   /** 0 = no limit. */
   max_rounds: number;
+  /** Present only when this run named a reviewer. `pending` is the review still in progress. */
+  review?: { reviewer: string; pending: boolean; verdict?: "pass" | "changes_requested" | "fail" };
   /** Set when an agent kept failing and the run stopped: `resume` after fixing the cause. */
   failure?: RunFailure;
   output_tokens: number;
@@ -322,6 +325,15 @@ const shownName = (name: string, slots?: Record<string, string[]>): string => {
   return i && slots?.[i.role]?.[i.k - 1] === name ? `${i.role} #${i.k}` : name;
 };
 
+/** `review` is omitted entirely when the run has no reviewer, so older JSON stays the same shape. */
+function reviewOf(s: RunState): { review: NonNullable<RunReport["review"]> } | undefined {
+  const solo = s.solo_review;
+  if (!solo) return undefined;
+  const segment = reviewsInSegment(s.reviews ?? [], s.reopened?.[s.reopened.length - 1]?.at ?? "");
+  const last = [...segment].reverse().find((r) => r.reviewer === solo.reviewer);
+  return { review: { reviewer: solo.reviewer, pending: solo.pending_source !== undefined, ...(last ? { verdict: last.verdict } : {}) } };
+}
+
 /** One run as `status` sees it. Without `project`, liveness falls back to the recorded pid and there is no queue. */
 export function buildRunReport(run: { dir: string; state: RunState }, project?: ResolvedProject, opts: { detail?: boolean } = {}): RunReport {
   const s = run.state;
@@ -360,6 +372,7 @@ export function buildRunReport(run: { dir: string; state: RunState }, project?: 
     ended_at: s.ended_at,
     rounds: s.rounds,
     max_rounds: s.max_rounds,
+    ...reviewOf(s),
     ...(s.failure ? { failure: s.failure } : {}),
     output_tokens: s.output_tokens,
     cache_read_tokens: s.cache_read_tokens ?? 0,
@@ -512,6 +525,11 @@ function flowLine(r: RunReport, c: Paint): string {
 const reportLabel = (r: RunReport) => runStateLabel({ end_reason: r.end_reason, outcome: r.outcome_verified ? r.outcome : undefined }, r.live);
 const mailText = (m: QueueItem, slots?: Record<string, string[]>) => `來自 ${shownName(m.from, slots)} 的 ${m.type}：「${clip(m.subject, 60)}」${m.held ? "（保留中，等待空閒實例）" : ""}`;
 const taskText = (s: RunReport) => s.task_summary ?? (s.task_source === "file" ? `檔案 ${s.task_path}` : "文字");
+const reviewText = (s: RunReport): string | undefined => {
+  if (!s.review) return undefined;
+  const state = s.review.pending ? "審查中" : s.review.verdict;
+  return state ? `審查：${s.review.reviewer}（${state}）` : undefined;
+};
 
 /** The readable top block: what is happening, what is next, how far along the task is. */
 function summaryBlock(run: RunReport | undefined, now: number, c: Paint): string[] {
@@ -523,6 +541,8 @@ function summaryBlock(run: RunReport | undefined, now: number, c: Paint): string
     `${c.bold("執行 " + runLabel(s))}  [${stateColor(c, reportLabel(s))}]  第 ${roundsLabel(s.rounds, s.max_rounds)} 輪`,
     `${L("任務：")}${taskText(s)}`,
   ];
+  const reviewing = reviewText(s);
+  if (reviewing) lines.splice(1, 0, reviewing);
 
   const steps = stepsLine(s.steps, c, s.end_reason === "done");
   lines.push(`${L("進度：")}${steps ?? `無清單；已用 ${roundsLabel(s.rounds, s.max_rounds)} 輪（lead 可在信中加入 "## Steps" 清單）`}`);
@@ -567,6 +587,8 @@ function describeRun(s: RunReport, now: number, c: Paint, limit = Infinity): str
     `${c.bold("執行 " + runLabel(s))}  [${stateColor(c, reportLabel(s))}]  輪次 ${roundsLabel(s.rounds, s.max_rounds)}  輸出 tokens ${tokens(s.output_tokens)}${cacheText(s.cache_read_tokens, s.cache_write_tokens) ? `  ${cacheText(s.cache_read_tokens, s.cache_write_tokens)}` : ""}`,
     `  任務：${taskText(s)}`,
   ];
+  const reviewing = reviewText(s);
+  if (reviewing) lines.splice(1, 0, `  ${reviewing}`);
   const steps = stepsLine(s.steps, c);
   if (steps) lines.push(`  進度：${steps}`);
   if (s.outcome_note) lines.push(`  結果說明：${clip(s.outcome_note, 200)}`);

@@ -281,3 +281,12 @@ export function mailPoint(mail: { type: string; digest?: { label: string; lines:
     .flatMap((section) => section.lines.filter((line) => !NOTHING.test(line.trim())).slice(0, 1));
   return [head, ...extra].filter(Boolean).join(" ");
 }
+
+/** The review line next to a run title. Empty when this run has no reviewer. */
+export function reviewLabel(run: { review?: { reviewer: string; pending: boolean; verdict?: string } }): string {
+  const review = run.review;
+  if (!review) return "";
+  if (review.pending) return `審查：${review.reviewer}（審查中）`;
+  if (review.verdict) return `審查：${review.reviewer}（${review.verdict}）`;
+  return "";
+}

@@ -31,7 +31,8 @@ import { codeFingerprint, watchCodeChange, WATCH_RESTART_EXIT, WATCH_RESTART_MES
 import { probeHealth, runAttachedWeb } from "./web-attach.js";
 import { createStatusWatcher } from "./status-watch.js";
 import { LAUNCH_PPID, startedByWrapper, watchParent } from "./parent-watch.js";
-import { onlyAgent, soloProject } from "./solo.js";
+import { onlyAgent, soloProject, soloReviewProject } from "./solo.js";
+import { rejectSoloReviewArgs, reviewerWorkspaceBlock } from "./solo-review.js";
 import { DEMO_PROJECT, DEMO_TASK, defaultDemoDir, detectRuntime, prepareDemo } from "./demo.js";
 import { claudeQuota, codexQuota, cursorQuota, type QuotaReport } from "./quota.js";
 import { summarizeProgress } from "./summarize.js";
@@ -137,6 +138,16 @@ project
   });
 
 /** Ask the runtime CLIs what they support: refuse to start when something the team needs is explicitly missing, warn when unknown. */
+/** Preflight looks at the implementer, and at the reviewer when this run has one. */
+function agentsForPreflight(pr: ResolvedProject, agent: string, reviewer?: string, hints?: { globalAgents?: string[] }): ResolvedProject {
+  if (!reviewer) return onlyAgent(soloProject(pr, agent, hints), agent);
+  const reviewed = soloReviewProject(pr, agent, reviewer, hints);
+  const impl = reviewed.agents[agent];
+  const rev = reviewed.agents[reviewer];
+  if (!impl || !rev) return reviewed;
+  return { ...reviewed, agents: { [agent]: impl, [reviewer]: rev } };
+}
+
 async function preflight(pr: ResolvedProject): Promise<void> {
   const r = await preflightRuntimes(pr);
   for (const w of r.warnings) console.error(`warn   ${w}`);
@@ -293,26 +304,36 @@ async function driveRun(pr: ResolvedProject, runDir: string, first: RunSummary, 
 program
   .command("run [task]")
   .summary("Start the dispatcher with a task for the lead")
-  .description('Start the dispatcher: give the task to the lead.\n\nGive the task either way:\n  - "<task>": as text\n  - --task-file <path>: from a file\n\nWho gets it:\n  - by default, the lead\n  - --agent <name>: that one member alone')
+  .description('Start the dispatcher: give the task to the lead.\n\nGive the task either way:\n  - "<task>": as text\n  - --task-file <path>: from a file\n\nWho gets it:\n  - by default, the lead\n  - --agent <name>: that one member alone\n  - --agent <name> --reviewer <other>: that member, then a review by another member, in the same run')
   .option("-p, --project <name>")
   .option("--task-file <path>", "read the task from a file")
   .option("--agent <name>", "run only this member of the project, alone: it cannot mail teammates or ask you, and its own `done` ends the run")
+  .option("--reviewer <name>", "after --agent's done, ask this other member to review it in the same run")
   .option("--name <name>", "name for this run (default: made from the task)")
   .option("--tidy", "mark this run as a commit tidy (the web badge follows the run result and the console disables its controls; with --name, a name held by an unfinished tidy run gets the next free suffix, e.g. X-2)")
   .option("--assume-defaults", "when the run stops to ask, use the suggested answer for every question that has one")
-  .action(async (task: string | undefined, opts: { project?: string; taskFile?: string; agent?: string; name?: string; tidy?: boolean; assumeDefaults?: boolean }) => {
+  .action(async (task: string | undefined, opts: { project?: string; taskFile?: string; agent?: string; reviewer?: string; name?: string; tidy?: boolean; assumeDefaults?: boolean }) => {
     try {
       const pr = loadProject(opts.project);
       const res = validateProject(pr);
       for (const i of res.issues) console.error(`${i.level === "error" ? "ERROR" : "warn "}  ${i.message}`);
       if (!res.ok) fail("Configuration is invalid; fix the errors above (see `agent-lyceum doctor`).");
+      const globalAgents = Object.keys(loadGlobal(home()).agents);
+      const refused = rejectSoloReviewArgs({
+        agent: opts.agent,
+        reviewer: opts.reviewer,
+        projectName: pr.name,
+        members: Object.keys(pr.agents),
+        globalAgents,
+      });
+      if (refused) fail(refused);
       let checked = pr;
       if (opts.agent) {
         assertName("agent", opts.agent);
+        if (opts.reviewer) assertName("reviewer", opts.reviewer);
         if (opts.assumeDefaults) console.error("warn   --assume-defaults is ignored with --agent: a solo agent cannot ask questions.");
         // Fails with the member list (and a hint for a global-only agent) before anything is written.
-        const sp = soloProject(pr, opts.agent, { globalAgents: Object.keys(loadGlobal(home()).agents) });
-        checked = onlyAgent(sp, opts.agent);
+        checked = agentsForPreflight(pr, opts.agent, opts.reviewer, { globalAgents });
       }
       await preflight(checked);
 
@@ -344,7 +365,15 @@ program
 
       const runId = newRunId();
       const runDir = path.join(pr.paths.runs, runId);
-      const locked = takeNewRunLock(pr, runId, planWorkspace(pr));
+      const intended = planWorkspace(pr);
+      if (opts.reviewer) {
+        const block = reviewerWorkspaceBlock(intended.mode);
+        if (block) fail(block);
+        const left = pr.agents[opts.agent ?? ""]?.runtime;
+        const right = pr.agents[opts.reviewer]?.runtime;
+        if (left && left === right) console.error(`warn   ${opts.agent} and ${opts.reviewer} use the same runtime (${left}). The review still runs.`);
+      }
+      const locked = takeNewRunLock(pr, runId, intended);
       const { lease } = locked;
       let { plan } = locked;
       // The lock is held and the checkout is still the lead's to borrow: it works on its own branch there. `--agent`: that member is the lead of its run.
@@ -358,7 +387,7 @@ program
         console.log(`Task: ${prepared.source === "file" ? `file ${prepared.sourcePath}` : "text"} (${prepared.bytes} bytes${prepared.inline ? "" : ", passed by reference"})`);
         if (prepared.source === "file") for (const w of lintTaskContent(prepared.content)) console.error(`warning: task file ${w}`);
         const name = chosenName ?? uniqueName(slugify(taskMessageBody(prepared).subject), taken);
-        summary = await runTeam({ project: pr, name, plan, task: prepared, runDir, soloAgent: opts.agent, tidy: opts.tidy, startCheckout, signal: cancel.signal });
+        summary = await runTeam({ project: pr, name, plan, task: prepared, runDir, soloAgent: opts.agent, soloReviewer: opts.reviewer, tidy: opts.tidy, startCheckout, signal: cancel.signal });
       } finally {
         cancel.dispose();
         lease.release();
@@ -435,7 +464,7 @@ program
       }
       const { dir, state } = found!;
       // A solo run needs only its own agent's runtime, as when it started.
-      await preflight(state.solo_agent ? onlyAgent(soloProject(pr, state.solo_agent), state.solo_agent) : pr);
+      await preflight(state.solo_agent ? agentsForPreflight(pr, state.solo_agent, state.solo_review?.reviewer) : pr);
       if (!state.end_reason && runIsAlive(state, pr)) fail(`Run ${runLabel(state)} is still running (pid ${state.pid}).`);
       const reopen = text !== undefined;
       if (reopen && state.end_reason !== "done")
