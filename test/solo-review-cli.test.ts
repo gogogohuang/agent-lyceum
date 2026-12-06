@@ -29,6 +29,35 @@ function setup(script: object) {
 }
 
 describe("run --agent --reviewer", { timeout: 60_000 }, () => {
+  it("refuses an empty --reviewer", () => {
+    const t = setup({ calls: [] });
+    const r = t.sync(["run", "x", "--agent", "fe-member", "--reviewer", "", "-p", "demo"]);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("member name");
+  });
+
+  it("exits 2 when the reviewer fails and the report names that outcome", () => {
+    const t = setup({
+      calls: [
+        { agent: "fe-member", mail: [{ type: "done", to: "fe-member", subject: "shipped", outcome: "completed" }] },
+        { agent: "qa-member", mail: [{ type: "reply", to: "fe-member", subject: "no", verdict: "fail" }] },
+      ],
+    });
+    initGitRepo(env.repo);
+    const r = t.sync(["run", "ship it", "--agent", "fe-member", "--reviewer", "qa-member", "-p", "demo"]);
+    expect(r.code).toBe(2);
+    const reports: string[] = [];
+    const walk = (dir: string) => {
+      for (const name of fs.readdirSync(dir)) {
+        const file = path.join(dir, name);
+        if (fs.statSync(file).isDirectory()) walk(file);
+        else if (name === "result.md") reports.push(fs.readFileSync(file, "utf8"));
+      }
+    };
+    walk(env.home);
+    expect(reports.some((text) => text.includes("**Outcome:** partial") && !text.includes("**Outcome:** completed"))).toBe(true);
+  });
+
   it("refuses --reviewer without --agent", () => {
     const t = setup({ calls: [] });
     const r = t.sync(["run", "x", "--reviewer", "qa-member", "-p", "demo"]);

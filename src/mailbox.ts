@@ -140,7 +140,7 @@ export function deliver(project: ResolvedProject, input: DeliverInput & { id?: s
     ...(input.tier ? { tier: input.tier } : {}),
     ...(input.playbook ? { playbook: input.playbook } : {}),
     ...(input.read_only ? { read_only: true as const } : {}),
-    ...(input.verdict ? { verdict: input.verdict } : {}),
+    ...(project.reviewer && input.verdict ? { verdict: input.verdict } : {}),
   };
   const file = path.join(inboxDir(project, input.to), input.fileName ?? `${stamp()}-${input.from}-${id}.md`);
   atomicWrite(file, serialize(meta, input.body));
@@ -212,7 +212,7 @@ function deliveredMeta(project: ResolvedProject, input: DeliverInput, planned: {
     ...(input.tier ? { tier: input.tier } : {}),
     ...(input.playbook ? { playbook: input.playbook } : {}),
     ...(input.read_only ? { read_only: true as const } : {}),
-    ...(input.verdict ? { verdict: input.verdict } : {}),
+    ...(project.reviewer && input.verdict ? { verdict: input.verdict } : {}),
   };
 }
 
@@ -362,8 +362,10 @@ export function routeOutboxes(project: ResolvedProject, routing?: InstanceRoutin
 
     for (const file of files) {
       const source = sourceIdOf(sender.name, file);
+      const reviewerSender = project.reviewer !== undefined && sender.name === project.reviewer;
       const reject = (reason: string, notify = true) => {
-        if (notify)
+        // A failure mail would wake the reviewer as an implementer. Every rejection stays silent.
+        if (notify && !reviewerSender)
           deliverOnce(project, journal, `reject:${source}`, {
             from: "dispatcher",
             to: sender.name,

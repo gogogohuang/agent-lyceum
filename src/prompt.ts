@@ -193,8 +193,8 @@ export function buildSoloSystemPrompt(project: ResolvedProject, agent: ResolvedA
       "```",
       "",
       "That ends the run. `## Result` is the actual deliverable or conclusion (not just \"done\"), `## Files` the paths you created or changed, `## Verification` what you ran or checked and what it showed, `## Decisions` the choices you made that the task did not specify and the assumptions you relied on (or `None`). Hold one `### <short decision title>` block per decision, each with the labelled lines `**Context:**` (why a choice was needed), `**Decision:**` (what was chosen), `**Alternatives:**` (what was rejected and why) and `**Consequences:**` (what follows from the choice: trade-offs, things to watch); leave follow-ups to `## Not done`, `## Not done` anything skipped or unverified (or `None`). Only `completed` means success and it needs all five headings; it should also carry `## Spot-check` (which sources you re-opened and what they showed) and `## Quiz` (questions the user should be able to answer if they read your work), which are not enforced but flagged when missing; if work remains or is blocked say `partial`/`blocked`/`failed` (those need only `## Result` and `## Not done`). A summary in your reply text is never delivered: without a `done` mail the run ends as idle with no report. " + OPEN_PR_RULE,
-      "If a review sends the work back, your inbox has a reply. Fix it, then send `type: done` again.",
     );
+    if (project.reviewer) lines.push("If a review sends the work back, your inbox has a reply. Fix it, then send `type: done` again.");
   }
   const shared = sharedDir(project);
   if (!isCall && shared) lines.push(...handoffRule(shared));

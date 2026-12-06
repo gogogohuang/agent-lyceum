@@ -286,6 +286,14 @@ const WireState = z
         pending_source: z.string().optional(),
         keep_session: z.literal(true).optional(),
         consumed_reply: z.string().optional(),
+        transition: z
+          .object({
+            source: z.string(),
+            reply: z.string(),
+            outcome: z.enum(["completed", "partial"]),
+            note: z.string().optional(),
+          })
+          .optional(),
       })
       .optional(),
     reviews: z.array(z.any()).optional(),

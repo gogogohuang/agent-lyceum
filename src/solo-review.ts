@@ -17,6 +17,11 @@ export interface SoloReviewState {
   keep_session?: true;
   /** Reviewer reply already used to finish the run. A resume does not judge it again. */
   consumed_reply?: string;
+  /**
+   * The reply that settled `source`. Written before the terminal outcome and kept,
+   * with `pending_source`, until that outcome is saved. Recovery replays this reply id.
+   */
+  transition?: { source: string; reply: string; outcome: "completed" | "partial"; note?: string };
 }
 
 /** A human-readable refusal, or `undefined` when the flags may start a run. */
@@ -28,7 +33,8 @@ export function rejectSoloReviewArgs(input: {
   globalAgents?: readonly string[];
 }): string | undefined {
   const { agent, reviewer, projectName, members, globalAgents } = input;
-  if (!reviewer) return undefined;
+  if (reviewer === undefined) return undefined;
+  if (reviewer.trim() === "") return "`--reviewer` needs a member name.";
   if (!agent) return "`--reviewer` needs `--agent <name>`.";
   if (agent === reviewer) return "`--reviewer` must name a different member than `--agent`.";
   if (members.includes(reviewer)) return undefined;

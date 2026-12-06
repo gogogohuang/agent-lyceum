@@ -852,7 +852,9 @@ export class RunSession {
     const spaces = this.leadSpace ? { ...this.batchSpaces, [project.lead]: this.leadSpace } : this.batchSpaces;
     const aproject = Object.keys(spaces).length ? { ...project, workspaces: spaces } : project;
     const coordinate = agent.name === project.lead && !project.solo;
-    const readOnly = coordinate || (agent.name !== project.lead && wakeIsReadOnly(unread.map((m) => ({ type: m.meta.type, playbook: m.meta.playbook, read_only: m.meta.read_only }))));
+    // The reviewer stays read-only for the whole run. A failure mail must not make the next wake writable.
+    const reviewerWake = project.reviewer !== undefined && agent.name === project.reviewer;
+    const readOnly = coordinate || reviewerWake || (agent.name !== project.lead && wakeIsReadOnly(unread.map((m) => ({ type: m.meta.type, playbook: m.meta.playbook, read_only: m.meta.read_only }))));
     const base = {
       project: aproject,
       agent,
@@ -1255,7 +1257,7 @@ export class RunSession {
     if (!review) return;
     const source = sourceIdOf(done.from, done.file);
     const file = path.join(this.runDir, "pending-done.md");
-    atomicWrite(file, serializePendingDone({ subject: done.subject, body: done.body, open_pr: done.meta.open_pr === true, report }));
+    atomicWrite(file, serializePendingDone({ subject: done.subject, body: done.body, open_pr: done.meta.open_pr === true, report, verification: this.doneVerification }));
     review.pending_source = source;
     this.saveState();
     parkDoneFile(done.file);
@@ -1276,12 +1278,29 @@ export class RunSession {
     const reviewer = this.state.solo_review?.reviewer;
     if (!reviewer) return;
     const task = this.userTask();
+    const quoted = task
+      ? `<user_task note="the user's original request, verbatim; judge the work against it, not only against the lead's acceptance criteria">\n${task.text.trimEnd()}\n</user_task>\n\n`
+      : "";
     deliverOnce(this.project, this.journal(), `solo-review:${source}`, {
       from: "dispatcher",
       to: reviewer,
       type: "task",
       subject: `Review ${this.project.lead}'s done`,
-      body: `${task ? `${task.text.trimEnd()}\n\n` : ""}${report}`,
+      body: `${quoted}${report}`,
+      read_only: true,
+    });
+  }
+
+  /** The reminder already counted in `nudges`. The same source key writes it again after a crash. */
+  private deliverReviewNudge(source: string, n: number): void {
+    const reviewer = this.state.solo_review?.reviewer;
+    if (!reviewer) return;
+    deliverOnce(this.project, this.journal(), `solo-review-nudge:${source}:${n}`, {
+      from: "dispatcher",
+      to: reviewer,
+      type: "task",
+      subject: `Review ${this.project.lead}'s done`,
+      body: `Send one reply to ${this.project.lead} with a verdict (\`pass\`, \`changes_requested\` or \`fail\`). A reply without a verdict does not count.`,
       read_only: true,
     });
   }
@@ -1291,43 +1310,53 @@ export class RunSession {
     const file = path.join(this.runDir, "pending-done.md");
     const pending = parsePendingDone(fs.readFileSync(file, "utf8"), file);
     const n = (this.state.reopened?.length ?? 0) + 1;
-    atomicWrite(path.join(this.runDir, RESULT_FILE), pending.report);
-    atomicWrite(path.join(this.runDir, `done-${n}.md`), pending.report);
+    const report = publishReviewReport(pending.report, "completed");
+    atomicWrite(path.join(this.runDir, RESULT_FILE), report);
+    atomicWrite(path.join(this.runDir, `done-${n}.md`), report);
     this.doneMessage = { subject: pending.subject, body: pending.body };
     this.doneOutcome = "completed";
+    this.doneVerification = pending.verification ?? this.doneVerification;
     this.openPrRequested = pending.open_pr;
     const replyId = readMessageNoFollow(replyFile).meta.id;
-    markRead([replyFile]);
-    if (this.state.solo_review) {
-      this.state.solo_review.consumed_reply = replyId;
-      delete this.state.solo_review.pending_source;
+    markReadIfUnread(replyFile);
+    const review = this.state.solo_review;
+    if (review?.pending_source) {
+      this.noteConsumed(replyId);
+      review.transition = { source: review.pending_source, reply: replyId, outcome: "completed" };
     }
     this.endReason = "done";
     this.saveState();
+    fault("review:settled");
   }
 
   /**
    * Judge a parked done. Returns true when this settle consumed the review
    * (a verdict, a nudge, or the run ending), so nothing later may end it another way.
+   * The oldest unconsumed verdict wins. A later reply cannot replace it.
    */
   private judgeHeldReview(batch: ResolvedAgent[], results: WakeOutcome[], delivered: RouteResult["delivered"]): boolean {
     const review = this.state.solo_review;
-    if (!review?.pending_source) return false;
-    const reply = [...delivered].reverse().find((d) => d.from === review.reviewer && d.verdict);
+    if (!review?.pending_source || review.transition) return false;
+    const winner = this.unconsumedReviewReply();
+    const deliveredReply = [...delivered].reverse().find((d) => d.from === review.reviewer && d.verdict);
+    const reply = winner
+      ? { from: winner.meta.from, to: winner.meta.to, id: winner.meta.id, file: winner.file, type: winner.meta.type, subject: winner.meta.subject, verdict: winner.meta.verdict }
+      : deliveredReply;
+    if (winner) this.rememberReview(winner);
     if (reply?.verdict === "pass") {
       const segmentStart = this.state.reopened?.[this.state.reopened.length - 1]?.at ?? "";
-      const recorded = reviewsInSegment(this.state.reviews ?? [], segmentStart).some((r) => r.reviewer === review.reviewer && r.verdict === "pass");
+      const recorded = reviewsInSegment(this.state.reviews ?? [], segmentStart).some((r) => r.id === reply.id || (r.id === undefined && r.reviewer === review.reviewer && r.verdict === "pass"));
       if (recorded) {
         this.finishReviewedDone(reply.file);
         return true;
       }
     }
     if (reply?.verdict === "changes_requested") {
-      review.consumed_reply = reply.id;
+      this.noteConsumed(reply.id);
       if ((review.send_backs ?? 0) >= MAX_REVIEW_SEND_BACKS) {
         const body = readMessageNoFollow(reply.file).body;
-        this.closeHeldReview(`Review ended on changes_requested after ${review.send_backs} send-backs.`, body);
-        markRead([reply.file]);
+        this.closeHeldReview(`Review ended on changes_requested after ${review.send_backs} send-backs.`, body, reply.id);
+        markReadIfUnread(reply.file);
       } else {
         review.send_backs = (review.send_backs ?? 0) + 1;
         delete review.pending_source;
@@ -1337,9 +1366,9 @@ export class RunSession {
       return true;
     }
     if (reply?.verdict === "fail") {
-      review.consumed_reply = reply.id;
-      this.closeHeldReview("Review verdict: fail.");
-      markRead([reply.file]);
+      this.noteConsumed(reply.id);
+      this.closeHeldReview("Review verdict: fail.", undefined, reply.id);
+      markReadIfUnread(reply.file);
       return true;
     }
     const idx = batch.findIndex((a) => a.name === review.reviewer);
@@ -1350,31 +1379,31 @@ export class RunSession {
     }
     review.nudges = (review.nudges ?? 0) + 1;
     this.saveState();
-    deliverOnce(this.project, this.journal(), `solo-review-nudge:${review.pending_source}:${review.nudges}`, {
-      from: "dispatcher",
-      to: review.reviewer,
-      type: "task",
-      subject: `Review ${this.project.lead}'s done`,
-      body: `Send one reply to ${this.project.lead} with a verdict (\`pass\`, \`changes_requested\` or \`fail\`). A reply without a verdict does not count.`,
-      read_only: true,
-    });
+    fault("review:nudge");
+    this.deliverReviewNudge(review.pending_source, review.nudges);
     return true;
   }
 
-  /** End a parked review as partial. `extra` is appended to the stored report (the reply body). */
-  private closeHeldReview(note: string, extra?: string): void {
+  /** End a parked review as partial. `extra` is appended to the stored report (the reply body). `pending_source` stays until the terminal outcome is saved. */
+  private closeHeldReview(note: string, extra?: string, replyId?: string): void {
     const file = path.join(this.runDir, "pending-done.md");
     const pending = parsePendingDone(fs.readFileSync(file, "utf8"), file);
     const n = (this.state.reopened?.length ?? 0) + 1;
-    const report = extra ? `${pending.report.trimEnd()}\n\n${extra.trim()}\n` : pending.report;
+    const merged = extra ? `${pending.report.trimEnd()}\n\n${extra.trim()}\n` : pending.report;
+    const report = publishReviewReport(merged, "partial", note);
     atomicWrite(path.join(this.runDir, RESULT_FILE), report);
     atomicWrite(path.join(this.runDir, `done-${n}.md`), report);
     this.doneMessage = { subject: pending.subject, body: pending.body };
     this.doneOutcome = "partial";
     this.doneNote = note;
-    if (this.state.solo_review) delete this.state.solo_review.pending_source;
+    const review = this.state.solo_review;
+    if (review?.pending_source) {
+      if (replyId) this.noteConsumed(replyId);
+      review.transition = { source: review.pending_source, reply: replyId ?? "", outcome: "partial", note };
+    }
     this.endReason = "done";
     this.saveState();
+    fault("review:settled");
   }
 
 
@@ -1419,7 +1448,12 @@ export class RunSession {
     for (const m of route.delivered) {
       const a = m.verdict ? (project.agents[m.from] ?? project.agents[roleOfName(project.agents, m.from)]) : undefined;
       if (!m.verdict || !a) continue;
-      state.reviews = [...(state.reviews ?? []), { reviewer: a.name, ...(this.workerRef(a).model ? { model: this.workerRef(a).model } : {}), verdict: m.verdict, subject: m.subject, at: new Date().toISOString() }];
+      if (state.solo_review && m.from === state.solo_review.reviewer) {
+        const winner = this.unconsumedReviewReply();
+        if (winner && winner.meta.id !== m.id) continue;
+      }
+      if ((state.reviews ?? []).some((r) => r.id === m.id)) continue;
+      state.reviews = [...(state.reviews ?? []), { reviewer: a.name, ...(this.workerRef(a).model ? { model: this.workerRef(a).model } : {}), verdict: m.verdict, subject: m.subject, at: new Date().toISOString(), id: m.id }];
     }
     // A done that breaks the completion contract goes back to the lead (a limited number of times).
     let contract: DoneContract | undefined;
@@ -1875,41 +1909,77 @@ export class RunSession {
   }
 
 
-  /** A verdict reply already in the implementer's inbox (including `read/`) that this segment has not finished. */
+  /** The oldest verdict reply in this segment that has not been consumed. A later reply does not replace it. */
   private unconsumedReviewReply() {
     const review = this.state.solo_review;
     if (!review?.reviewer) return undefined;
     const segmentStart = this.state.reopened?.[this.state.reopened.length - 1]?.at ?? "";
     const readDir = path.join(inboxDir(this.project, this.project.lead), "read");
     const read = fs.existsSync(readDir) ? fs.readdirSync(readDir).filter((n) => n.endsWith(".md")).map((n) => readMessageNoFollow(path.join(readDir, n))) : [];
-    const hits = [...listUnread(this.project, this.project.lead), ...read].filter((m) => m.meta.from === review.reviewer && m.meta.type === "reply" && m.meta.verdict && m.meta.id !== review.consumed_reply && (!segmentStart || m.meta.created >= segmentStart));
-    return hits.sort((a, b) => a.file.localeCompare(b.file)).at(-1);
+    const judged = new Set((this.state.reviews ?? []).filter((r) => r.consumed && r.id).map((r) => r.id as string));
+    if (review.consumed_reply) judged.add(review.consumed_reply);
+    const hits = [...listUnread(this.project, this.project.lead), ...read].filter((m) => m.meta.from === review.reviewer && m.meta.type === "reply" && m.meta.verdict && !judged.has(m.meta.id) && (!segmentStart || m.meta.created >= segmentStart));
+    return hits.sort((a, b) => a.file.localeCompare(b.file))[0];
+  }
+
+  /** The reply was judged. Later replies in this segment must not elect it again. */
+  private noteConsumed(id: string): void {
+    if (this.state.solo_review) this.state.solo_review.consumed_reply = id;
+    this.state.reviews = (this.state.reviews ?? []).map((r) => (r.id === id ? { ...r, consumed: true } : r));
+  }
+
+  /** Record `reply` once, keyed by its id, matching the row `route.delivered` writes. */
+  private rememberReview(reply: { meta: { id: string; from: string; verdict?: "pass" | "changes_requested" | "fail"; subject: string } }): void {
+    if (!reply.meta.verdict) return;
+    if ((this.state.reviews ?? []).some((r) => r.id === reply.meta.id)) return;
+    const agent = this.project.agents[reply.meta.from];
+    this.state.reviews = [...(this.state.reviews ?? []), { reviewer: reply.meta.from, ...(agent && this.workerRef(agent).model ? { model: this.workerRef(agent).model } : {}), verdict: reply.meta.verdict, subject: reply.meta.subject, at: new Date().toISOString(), id: reply.meta.id }];
   }
 
   /**
    * Resume can see a reply that was delivered before `state.reviews` was saved.
-   * Judge that mail here, and record the review if this segment does not have it yet.
+   * Judge that mail by its id. A recorded row is not proof the run already finished.
    */
   private adoptHeldVerdict(): void {
     const review = this.state.solo_review;
-    if (!review?.pending_source) return;
+    if (!review?.pending_source || review.transition) return;
     const reply = this.unconsumedReviewReply();
     if (!reply?.meta.verdict) return;
-    const segmentStart = this.state.reopened?.[this.state.reopened.length - 1]?.at ?? "";
-    const already = reviewsInSegment(this.state.reviews ?? [], segmentStart).some((r) => r.reviewer === reply.meta.from && r.verdict === reply.meta.verdict && r.subject === reply.meta.subject);
-    // Already recorded: this reply was judged. Moving it again would nest `read/read`.
-    if (already) return;
-    const agent = this.project.agents[reply.meta.from];
-    this.state.reviews = [...(this.state.reviews ?? []), { reviewer: reply.meta.from, ...(agent && this.workerRef(agent).model ? { model: this.workerRef(agent).model } : {}), verdict: reply.meta.verdict, subject: reply.meta.subject, at: new Date().toISOString() }];
+    this.rememberReview(reply);
     this.judgeHeldReview([], [], [{ from: reply.meta.from, to: reply.meta.to, id: reply.meta.id, file: reply.file, type: reply.meta.type, subject: reply.meta.subject, verdict: reply.meta.verdict }]);
   }
 
-  /** The review task is still owed: send it again when the reviewer has nothing unread and no verdict is waiting. */
+  /** Replay a transition that was saved before the terminal outcome. Does not clear `pending_source`. */
+  private replaySettledReview(): void {
+    const review = this.state.solo_review;
+    const settled = review?.transition;
+    if (!settled || !review?.pending_source || settled.source !== review.pending_source || this.endReason) return;
+    const file = path.join(this.runDir, "pending-done.md");
+    if (!fs.existsSync(file)) return;
+    const pending = parsePendingDone(fs.readFileSync(file, "utf8"), file);
+    const n = (this.state.reopened?.length ?? 0) + 1;
+    const report = publishReviewReport(pending.report, settled.outcome, settled.note);
+    atomicWrite(path.join(this.runDir, RESULT_FILE), report);
+    atomicWrite(path.join(this.runDir, `done-${n}.md`), report);
+    this.doneMessage = { subject: pending.subject, body: pending.body };
+    this.doneOutcome = settled.outcome;
+    this.doneNote = settled.note;
+    this.doneVerification = pending.verification ?? this.doneVerification;
+    if (settled.outcome === "completed") this.openPrRequested = pending.open_pr;
+    this.endReason = "done";
+  }
+
+  /** The review task, or the nudge already counted, is still owed. */
   private ensureReviewTask(): void {
     const review = this.state.solo_review;
-    if (!review?.pending_source || !review.reviewer) return;
+    if (!review?.pending_source || !review.reviewer || review.transition) return;
     if (this.unconsumedReviewReply()) return;
     if (unreadFiles(this.project, review.reviewer).length > 0) return;
+    const nudges = review.nudges ?? 0;
+    if (nudges > 0) {
+      this.deliverReviewNudge(review.pending_source, nudges);
+      return;
+    }
     const file = path.join(this.runDir, "pending-done.md");
     if (!fs.existsSync(file)) return;
     this.deliverHeldReview(review.pending_source, parsePendingDone(fs.readFileSync(file, "utf8"), file).report);
@@ -1917,6 +1987,7 @@ export class RunSession {
 
   async run(): Promise<RunSummary> {
     if (this.resume) await this.recover();
+    this.replaySettledReview();
     this.bindNote = this.bindMismatch();
     if (this.bindNote) this.note(this.bindNote);
 
@@ -2017,14 +2088,17 @@ export class RunSession {
     const parked = state.solo_review?.pending_source ? path.join(runDir, "pending-done.md") : undefined;
     if (parked && fs.existsSync(parked) && (endReason === "max_rounds" || endReason === "agent_failed" || endReason === "cancelled" || endReason === "idle")) {
       const pending = parsePendingDone(fs.readFileSync(parked, "utf8"), parked);
-      atomicWrite(path.join(runDir, RESULT_FILE), pending.report);
       outcomeNote = outcomeNote ? `${outcomeNote} review did not finish` : "review did not finish";
+      atomicWrite(path.join(runDir, RESULT_FILE), publishReviewReport(pending.report, outcome, outcomeNote));
     }
     state.end_reason = endReason;
     state.outcome = outcome;
     state.outcome_note = outcomeNote;
     state.verification = this.doneVerification;
     state.ended_at = new Date().toISOString();
+    if (endReason === "done" && state.solo_review?.transition && state.solo_review.pending_source === state.solo_review.transition.source) {
+      delete state.solo_review.pending_source;
+    }
     const resultBranch = this.finishLead(endReason);
     let pr: PrOutcome | undefined;
     if (this.openPrRequested) {
@@ -2047,10 +2121,17 @@ interface PendingDoneFile {
   body: string;
   open_pr: boolean;
   report: string;
+  /** `doneContract` verification text, so a resumed pass can put it back on the summary. */
+  verification?: string;
 }
 
 function serializePendingDone(pending: PendingDoneFile): string {
-  const front = YAML.stringify({ subject: pending.subject, body: pending.body, open_pr: pending.open_pr });
+  const front = YAML.stringify({
+    subject: pending.subject,
+    body: pending.body,
+    open_pr: pending.open_pr,
+    ...(pending.verification ? { verification: pending.verification } : {}),
+  });
   const report = pending.report.endsWith("\n") ? pending.report : `${pending.report}\n`;
   return `---\n${front}---\n${report}`;
 }
@@ -2058,11 +2139,30 @@ function serializePendingDone(pending: PendingDoneFile): string {
 function parsePendingDone(text: string, file: string): PendingDoneFile {
   const matched = text.match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/);
   if (!matched) throw new Error(`pending done report is missing its frontmatter (${file})`);
-  const data = YAML.parse(matched[1] ?? "") as { subject?: unknown; body?: unknown; open_pr?: unknown };
+  const data = YAML.parse(matched[1] ?? "") as { subject?: unknown; body?: unknown; open_pr?: unknown; verification?: unknown };
   if (!data || typeof data.subject !== "string" || typeof data.body !== "string") {
     throw new Error(`pending done report is missing subject or body (${file})`);
   }
-  return { subject: data.subject, body: data.body, open_pr: data.open_pr === true, report: matched[2] ?? "" };
+  return {
+    subject: data.subject,
+    body: data.body,
+    open_pr: data.open_pr === true,
+    report: matched[2] ?? "",
+    ...(typeof data.verification === "string" ? { verification: data.verification } : {}),
+  };
+}
+
+/** Replace the parked report's outcome line with the dispatcher's outcome and reason. */
+function publishReviewReport(report: string, outcome: string, note?: string): string {
+  const line = `**Outcome:** ${outcome}${note ? ` (${note})` : ""}`;
+  if (report.includes("**Outcome:**")) return report.replace(/\*\*Outcome:\*\*[^\n]*/, line);
+  return report;
+}
+
+/** `markRead` of a file that is already in `read/` would nest `read/read`. */
+function markReadIfUnread(file: string): void {
+  if (path.basename(path.dirname(file)) === "read") return;
+  markRead([file]);
 }
 
 function parkDoneFile(file: string): void {
