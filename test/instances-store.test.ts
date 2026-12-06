@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { assertInstancesResumable, heldStallKey, ownersOf, senderLabel } from "../src/instances.js";
 import { RouteJournal } from "../src/message-store.js";
-import { assertSupportedVersion, bindRunProject, loadRunState, newRunState, saveRunState, STATE_SCHEMA_VERSION } from "../src/run-store.js";
+import { assertSupportedVersion, bindRunProject, CHECKOUT_SCHEMA_VERSION, loadRunState, newRunState, saveRunState, STATE_SCHEMA_VERSION } from "../src/run-store.js";
 import { makeEnv, type TestEnv } from "./helpers.js";
 
 // Spec 23.6 (state v3, binding), 23.7.2 (journal records the assigner reads), 23.8.1/23.14 (journal), 23.10 (resume refusals).
@@ -13,8 +13,9 @@ let env: TestEnv;
 afterEach(() => env?.cleanup());
 
 describe("state schema (23.6)", () => {
-  it("a new run is written as v2; this version reads up to v4 (checkout runs)", () => {
-    expect(STATE_SCHEMA_VERSION).toBe(4);
+  it("a new run is written as v2; this version reads up to v5 (reviewer runs); checkout stays v4", () => {
+    expect(STATE_SCHEMA_VERSION).toBe(5);
+    expect(CHECKOUT_SCHEMA_VERSION).toBe(4);
     expect(newRunState({ run_id: "r" }).schema_version).toBe(2);
   });
 

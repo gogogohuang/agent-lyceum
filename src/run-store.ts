@@ -9,14 +9,15 @@ import { atomicWrite } from "./fs-util.js";
 import { ERROR_KINDS, RUNTIMES, type ErrorKind, type Runtime, type RunOutcome, type Tier } from "./schema.js";
 import type { ResultBranch } from "./worktree.js";
 import type { ReviewRecord, WorkerRef } from "./attribution.js";
+import type { SoloReviewState } from "./solo-review.js";
 
 export const STATE_FILE = "state.json";
-/** The newest state format this version reads. */
-export const STATE_SCHEMA_VERSION = 4;
+/** The newest state format this version reads. v5 is only for a run that names a reviewer. */
+export const STATE_SCHEMA_VERSION = 5;
 /** What a new run is written as: v3 only appears when the first parallel task opens instances (spec 23.6); v4 only on a run that works in the project checkout on its own branch. */
 export const NEW_RUN_SCHEMA_VERSION = 2;
-/** What a run that works in the project checkout on its own branch is written as; opening instances never lowers it. */
-export const CHECKOUT_SCHEMA_VERSION = STATE_SCHEMA_VERSION;
+/** What a run that works in the project checkout on its own branch is written as; opening instances never lowers it. v5 is only for a run that names a reviewer, so this stays 4. */
+export const CHECKOUT_SCHEMA_VERSION = 4;
 
 /** Refuse a state newer than `supported`, before anything is written (the failure an older binary gives a v3 run). */
 export function assertSupportedVersion(version: number | undefined, supported: number, file: string): void {
@@ -164,6 +165,8 @@ export interface RunState {
   task_sent?: true;
   /** Set when the run was started with `run --agent <name>`: that member works alone (a resumed run keeps it). */
   solo_agent?: string;
+  /** Set when the run was started with `--reviewer`. Absent on older runs, which never enter this stage. */
+  solo_review?: SoloReviewState;
   /** Agents whose finished work could not be brought into the repo yet; their work is kept on their branch. */
   blocked_integrations?: { agent: string; branch: string; reason: string; report: string }[];
   /** Snapshots of the repo taken so far (`refs/agent-lyceum/<run>/base-<n>`). */
@@ -275,6 +278,16 @@ const WireState = z
     active: z.record(z.string(), z.any()).optional(),
     wakes: z.array(z.any()).optional(),
     solo_agent: z.string().optional(),
+    solo_review: z
+      .object({
+        reviewer: z.string(),
+        send_backs: z.number().int().min(0),
+        nudges: z.number().int().min(0),
+        pending_source: z.string().optional(),
+        keep_session: z.literal(true).optional(),
+        consumed_reply: z.string().optional(),
+      })
+      .optional(),
     reviews: z.array(z.any()).optional(),
     implementers: z.array(z.any()).optional(),
     steps: z.array(z.object({ text: z.string(), done: z.boolean() })).optional(),
