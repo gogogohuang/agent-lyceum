@@ -189,4 +189,43 @@ describe("solo review run", () => {
     expect(state.implementers?.some((w) => w.agent === "qa-member") ?? false).toBe(false);
     expect(state.done_rejections ?? 0).toBe(0);
   });
+
+  it("a partial done does not wake the reviewer", async () => {
+    env = makeEnv();
+    initGitRepo(env.repo);
+    const project = env.project();
+    const runDir = path.join(project.paths.runs, "run-review");
+    const task = prepareTask({ text: "ship the login story", cwd: env.root, runDir });
+    const woken: string[] = [];
+    const invoker: Invoker = async (i) => {
+      woken.push(i.agent.name);
+      write(
+        path.join(outboxDir(i.project, "fe-member"), "done.md"),
+        "---\ntype: done\nsubject: not yet\noutcome: partial\n---\n\n## Result\nleft some work\n\n## Not done\nthe rest\n",
+      );
+      return OK;
+    };
+    const summary = await runTeam({ project, task, runDir, soloAgent: "fe-member", soloReviewer: "qa-member", invoker, log: () => {} });
+    expect(woken).toEqual(["fe-member"]);
+    expect(summary.outcome).toBe("partial");
+  });
+
+  it("a failing verify command does not wake the reviewer", async () => {
+    env = makeEnv();
+    initGitRepo(env.repo);
+    env.editProjectYaml((t) => `${t}\nverify:\n  commands:\n    - { name: never, run: "false" }\n`);
+    const project = env.project();
+    const runDir = path.join(project.paths.runs, "run-review");
+    const task = prepareTask({ text: "ship the login story", cwd: env.root, runDir });
+    const woken: string[] = [];
+    const invoker: Invoker = async (i) => {
+      woken.push(i.agent.name);
+      write(path.join(outboxDir(i.project, "fe-member"), `done-${woken.length}.md`), `---\ntype: done\nsubject: shipped\noutcome: completed\n---\n\n${FULL_DONE}`);
+      return OK;
+    };
+    const summary = await runTeam({ project, task, runDir, soloAgent: "fe-member", soloReviewer: "qa-member", invoker, log: () => {} });
+    expect(woken.every((n) => n === "fe-member")).toBe(true);
+    expect(woken).not.toContain("qa-member");
+    expect(summary.outcome).toBe("partial");
+  });
 });

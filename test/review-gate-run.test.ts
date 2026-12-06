@@ -51,4 +51,58 @@ describe("cross-runtime gate in a run", () => {
     expect(loadRunState(runDir).done_rejections).toBe(2);
     expect(fs.existsSync(path.join(runDir, "result.md"))).toBe(true);
   });
+
+  it("a solo run without a reviewer still hits the cross-runtime gate", async () => {
+    env = makeEnv();
+    initGitRepo(env.repo);
+    env.editProjectYaml((t) => t.replace("  qa-member:\n    can_message", "  qa-member:\n    runtime: codex\n    can_message"));
+    const project = env.project();
+    const runDir = path.join(project.paths.runs, "run-solo-gate");
+    const task = prepareTask({ text: "go", cwd: env.root, runDir });
+    const summary = await runTeam({
+      project,
+      task,
+      runDir,
+      soloAgent: "fe-member",
+      log: () => {},
+      invoker: async (i) => {
+        seq += 1;
+        write(path.join(outboxDir(i.project, i.agent.name), `done-${seq}.md`), `---\ntype: done\nsubject: shipped\noutcome: completed\n---\n\n${FULL_DONE}`);
+        return OK;
+      },
+    });
+    expect(summary.outcome).toBe("partial");
+    expect(summary.outcomeNote).toContain("verdict: pass");
+    expect(loadRunState(runDir).done_rejections).toBe(2);
+  });
+
+  it("a solo reviewer skips the cross-runtime gate", async () => {
+    env = makeEnv();
+    initGitRepo(env.repo);
+    env.editProjectYaml((t) => t.replace("  qa-member:\n    can_message", "  qa-member:\n    runtime: codex\n    can_message"));
+    const project = env.project();
+    const runDir = path.join(project.paths.runs, "run-solo-review");
+    const task = prepareTask({ text: "go", cwd: env.root, runDir });
+    const summary = await runTeam({
+      project,
+      task,
+      runDir,
+      soloAgent: "fe-member",
+      soloReviewer: "qa-member",
+      log: () => {},
+      invoker: async (i) => {
+        if (i.agent.name === "fe-member") {
+          write(path.join(outboxDir(i.project, "fe-member"), "done.md"), `---\ntype: done\nsubject: shipped\noutcome: completed\n---\n\n${FULL_DONE}`);
+          return OK;
+        }
+        write(
+          path.join(outboxDir(i.project, "qa-member"), "verdict.md"),
+          `---\nto: fe-member\ntype: reply\nsubject: looks good\nverdict: pass\n---\n\n${withSections("reply", "pass")}\n`,
+        );
+        return OK;
+      },
+    });
+    expect(summary.outcome).toBe("completed");
+    expect(loadRunState(runDir).done_rejections ?? 0).not.toBe(2);
+  });
 });
