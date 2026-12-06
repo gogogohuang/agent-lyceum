@@ -137,7 +137,6 @@ project
     }
   });
 
-/** Ask the runtime CLIs what they support: refuse to start when something the team needs is explicitly missing, warn when unknown. */
 /** Preflight looks at the implementer, and at the reviewer when this run has one. */
 function agentsForPreflight(pr: ResolvedProject, agent: string, reviewer?: string, hints?: { globalAgents?: string[] }): ResolvedProject {
   if (!reviewer) return onlyAgent(soloProject(pr, agent, hints), agent);
@@ -148,6 +147,7 @@ function agentsForPreflight(pr: ResolvedProject, agent: string, reviewer?: strin
   return { ...reviewed, agents: { [agent]: impl, [reviewer]: rev } };
 }
 
+/** Ask the runtime CLIs what they support: refuse to start when something the team needs is explicitly missing, warn when unknown. */
 async function preflight(pr: ResolvedProject): Promise<void> {
   const r = await preflightRuntimes(pr);
   for (const w of r.warnings) console.error(`warn   ${w}`);
