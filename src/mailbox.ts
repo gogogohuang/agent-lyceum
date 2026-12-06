@@ -41,6 +41,8 @@ export interface MessageMeta {
   playbook?: Playbook;
   /** The task runs read-only. Written only as `true`: an `investigate` playbook or an explicit `read_only: true`. */
   read_only?: true;
+  /** A reply's review result. Written only when the reply carried one, so a resume can still see it. */
+  verdict?: Verdict;
 }
 
 export interface Message {
@@ -118,6 +120,8 @@ export interface DeliverInput {
   playbook?: Playbook;
   /** Written to the mail only as `true`. */
   read_only?: true;
+  /** Written only when this reply carried a verdict. */
+  verdict?: Verdict;
 }
 
 /** Deliver a message into `to`'s inbox (dispatcher-side; senders other than agents allowed). */
@@ -136,6 +140,7 @@ export function deliver(project: ResolvedProject, input: DeliverInput & { id?: s
     ...(input.tier ? { tier: input.tier } : {}),
     ...(input.playbook ? { playbook: input.playbook } : {}),
     ...(input.read_only ? { read_only: true as const } : {}),
+    ...(input.verdict ? { verdict: input.verdict } : {}),
   };
   const file = path.join(inboxDir(project, input.to), input.fileName ?? `${stamp()}-${input.from}-${id}.md`);
   atomicWrite(file, serialize(meta, input.body));
@@ -207,6 +212,7 @@ function deliveredMeta(project: ResolvedProject, input: DeliverInput, planned: {
     ...(input.tier ? { tier: input.tier } : {}),
     ...(input.playbook ? { playbook: input.playbook } : {}),
     ...(input.read_only ? { read_only: true as const } : {}),
+    ...(input.verdict ? { verdict: input.verdict } : {}),
   };
 }
 
@@ -609,7 +615,7 @@ export function routeOutboxes(project: ResolvedProject, routing?: InstanceRoutin
           project,
           journal,
           source,
-          { from: sender.name, to, type, subject, body, thread, reply_to: replyTo, ...(tierOf(to) ? { tier: tierOf(to) } : {}), ...(playbook ? { playbook } : {}), ...(readOnly ? { read_only: true as const } : {}) },
+          { from: sender.name, to, type, subject, body, thread, reply_to: replyTo, ...(tierOf(to) ? { tier: tierOf(to) } : {}), ...(playbook ? { playbook } : {}), ...(readOnly ? { read_only: true as const } : {}), ...(verdict ? { verdict } : {}) },
           {
             ...(held ? { held: true } : {}),
             ...(held && flag === "on" ? { parallel: true } : {}),
