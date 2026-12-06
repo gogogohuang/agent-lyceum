@@ -7,6 +7,40 @@ export const MAX_REVIEW_SEND_BACKS = 2;
 /** How many times a reviewer is reminded to send a verdict before the run ends `partial`. */
 export const MAX_REVIEW_NUDGES = 2;
 
+export const REVIEW_PHASES = ["pending", "judged", "settled"] as const;
+export type ReviewPhase = (typeof REVIEW_PHASES)[number];
+
+/**
+ * One review wake. Written before that wake and updated at each step.
+ * Resume reads this record, not a router counter or a leftover transition.
+ */
+export interface ReviewWakeRecord {
+  /** Parked done this wake is judging (`sourceIdOf` of that file). */
+  source: string;
+  /** Id allocated for this wake before the reviewer is woken. */
+  wake: string;
+  /** Reply that won, once chosen. A second reply for this wake is rejected. */
+  reply?: string;
+  verdict?: "pass" | "changes_requested" | "fail";
+  /** Reminders already owed. Recorded before `sent` changes. */
+  owed: number;
+  /** Reminders already handed to the reviewer. */
+  sent: number;
+  phase: ReviewPhase;
+  /** Outbox file names present when the wake was opened. They belong to an older wake. */
+  prior?: string[];
+  /** Outcome note published with a terminal judgment. */
+  note?: string;
+}
+
+/** `admit` may be recorded. `second` is another reply for this wake. `older` is not this wake. */
+export function reviewAdmission(record: ReviewWakeRecord | undefined, basename: string): "admit" | "second" | "older" {
+  if (!record || record.phase === "settled") return "older";
+  if (record.prior?.includes(basename)) return "older";
+  if (record.reply) return "second";
+  return "admit";
+}
+
 export interface SoloReviewState {
   reviewer: string;
   send_backs: number;
@@ -17,9 +51,12 @@ export interface SoloReviewState {
   keep_session?: true;
   /** Reviewer reply already used to finish the run. A resume does not judge it again. */
   consumed_reply?: string;
+  /** The wake in progress. Absent on v5 states saved before this field existed. */
+  record?: ReviewWakeRecord;
   /**
    * The reply that settled `source`. Written before the terminal outcome and kept,
-   * with `pending_source`, until that outcome is saved. Recovery replays this reply id.
+   * with `pending_source`, until that outcome is saved. Recovery replays this reply id
+   * only when `record` is absent (a v5 state from before the wake record).
    */
   transition?: { source: string; reply: string; outcome: "completed" | "partial"; note?: string };
 }
@@ -82,4 +119,3 @@ export function classifyReviewerMail(input: {
   }
   return { kind: "no-verdict" };
 }
-

@@ -346,8 +346,14 @@ export interface InstanceRouting {
   ignored(reason: string, meta: { from: string; id: string; to: string; subject: string }): void;
 }
 
+/** How a solo reviewer's reply is admitted. The decision is the durable wake record, saved in `chose` before the next file. */
+export interface ReviewAdmission {
+  decide(basename: string): "admit" | "second" | "older";
+  chose(reply: { id: string; verdict: Verdict }): void;
+}
+
 /** Validate each agent's outbox and move accepted mail into recipients' inboxes. Safe to run again after a crash. */
-export function routeOutboxes(project: ResolvedProject, routing?: InstanceRouting): RouteResult {
+export function routeOutboxes(project: ResolvedProject, routing?: InstanceRouting, admission?: ReviewAdmission): RouteResult {
   const res: RouteResult = { delivered: [], rejected: [], warnings: [], asks: [], tierIgnored: [], playbookIgnored: [], readOnlyIgnored: [] };
   const journal = project.run ? new RouteJournal(project.run.dir) : undefined;
   let reviewerVerdicts = 0;
@@ -402,7 +408,21 @@ export function routeOutboxes(project: ResolvedProject, routing?: InstanceRoutin
           body: parsed.body,
           implementer: project.lead,
         });
-        if (classified.kind !== "verdict" || reviewerVerdicts > 0) {
+        if (classified.kind !== "verdict") {
+          reject(`${SOLO_REVIEWER_MAIL_REASON} is accepted from "${sender.name}" (type reply, to ${project.lead}, verdict pass, changes_requested or fail, with every reply section).`, false);
+          continue;
+        }
+        if (admission) {
+          const decision = admission.decide(path.basename(file));
+          if (decision !== "admit") {
+            const why =
+              decision === "second"
+                ? `${SOLO_REVIEWER_MAIL_REASON} is accepted from "${sender.name}" (a second reply for this review wake was rejected).`
+                : `it belongs to an older review wake and was ignored.`;
+            reject(why, false);
+            continue;
+          }
+        } else if (reviewerVerdicts > 0) {
           reject(`${SOLO_REVIEWER_MAIL_REASON} is accepted from "${sender.name}" (type reply, to ${project.lead}, verdict pass, changes_requested or fail, with every reply section).`, false);
           continue;
         }
@@ -597,6 +617,7 @@ export function routeOutboxes(project: ResolvedProject, routing?: InstanceRoutin
         res.rejected.push({ from: sender.name, file, reason: `duplicate: ${repeatNote()}` });
       }
       const body = missing.length || acceptance.length ? `${formatWarning(type, missing, acceptance)}\n\n${parsed.body}` : parsed.body;
+      let admitted: { id: string; verdict: Verdict } | undefined;
       if (sender.name === project.lead) {
         const st = parseSteps(parsed.body);
         if (st.length) res.steps = st;
@@ -624,10 +645,12 @@ export function routeOutboxes(project: ResolvedProject, routing?: InstanceRoutin
             ...(routing?.held(roleOf(sender.name)) ? { from: sender.name } : {}),
           },
         );
+        if (admission && verdict && sender.name === project.reviewer) admitted = { id: msg.meta.id, verdict };
         if (!fresh) continue;
         res.delivered.push({ from: sender.name, to, id: msg.meta.id, file: msg.file, type, subject, ...(verdict ? { verdict } : {}) });
         if (missing.length || acceptance.length) res.warnings.push({ from: sender.name, id: msg.meta.id, subject, missing, ...(acceptance.length ? { acceptance } : {}) });
       }
+      if (admitted) admission?.chose(admitted);
       fault("route:source-done");
       fs.mkdirSync(path.join(dir, "sent"), { recursive: true });
       fs.renameSync(file, path.join(dir, "sent", path.basename(file)));

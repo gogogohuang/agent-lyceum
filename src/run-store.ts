@@ -286,6 +286,19 @@ const WireState = z
         pending_source: z.string().optional(),
         keep_session: z.literal(true).optional(),
         consumed_reply: z.string().optional(),
+        record: z
+          .object({
+            source: z.string(),
+            wake: z.string(),
+            reply: z.string().optional(),
+            verdict: z.enum(["pass", "changes_requested", "fail"]).optional(),
+            owed: z.number().int().min(0),
+            sent: z.number().int().min(0),
+            phase: z.enum(["pending", "judged", "settled"]),
+            prior: z.array(z.string()).optional(),
+            note: z.string().optional(),
+          })
+          .optional(),
         transition: z
           .object({
             source: z.string(),
