@@ -20,6 +20,26 @@ export function soloProject(project: ResolvedProject, name: string, hints: { glo
   };
 }
 
+/**
+ * `run --agent <implementer> --reviewer <reviewer>`: the implementer stays a team of one, and the reviewer may mail only that person.
+ * The reviewer is not the lead, so its `done` does not end the run.
+ */
+export function soloReviewProject(project: ResolvedProject, implementer: string, reviewer: string): ResolvedProject {
+  const solo = soloProject(project, implementer);
+  const reviewerAgent = solo.agents[reviewer];
+  if (!reviewerAgent) {
+    throw new ConfigError(`Agent "${reviewer}" is not a member of project "${project.name}" (members: ${Object.keys(project.agents).join(", ")}).`);
+  }
+  return {
+    ...solo,
+    reviewer,
+    agents: {
+      ...solo.agents,
+      [reviewer]: { ...reviewerAgent, canMessage: [implementer], canAskUser: false, canEditAgentMd: false },
+    },
+  };
+}
+
 /** `project` with only `name` listed: what a preflight of a solo run needs to look at. */
 export function onlyAgent(project: ResolvedProject, name: string): ResolvedProject {
   const a = project.agents[name];
