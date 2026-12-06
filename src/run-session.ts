@@ -30,7 +30,7 @@ import { trailers, withTrailers, type WorkerRef } from "./attribution.js";
 import { agentGit, assertWorktreeRunnable, beginCheckoutRun, checkoutHeadProblem, collectAgentChanges, commitWorkspace, dirtyPaths, existingAgentWorkspace, finishCheckoutBranch, finishLeadBranch, integrateAgentChanges, prepareAgentWorkspace, recutLeadWorkspace, refusedIntegration, remoteBaseNote, borrowedEdits, restoreWorkspaceEdits, rollbackCheckoutStart, snapshotBase, snapshotCheckout, snapshotCommit, snapshotHead, toplevel, workspaceDirty, workspaceStatusPaths, workingTreeHash, PINNED_CONFIG, type AgentWorkspace, type ChangeSet, type IntegrationResult, type ResultBranch, type WorkspacePlan, type WorkspaceMode } from "./worktree.js";
 import { bindRunProject, CHECKOUT_SCHEMA_VERSION, newRunId, newRunState, roundLimit, roundsLabel, saveRunState, type EndReason, type InstanceTable, type RunFailure, type RunState, type SentTopic, type VerifyRecord, type TriedModel } from "./run-store.js";
 import { soloProject, soloReviewProject } from "./solo.js";
-import { reviewsInSegment, reviewerWorkspaceBlock, SOLO_REVIEW_SCHEMA_VERSION } from "./solo-review.js";
+import { MAX_REVIEW_NUDGES, MAX_REVIEW_SEND_BACKS, reviewsInSegment, reviewerWorkspaceBlock, SOLO_REVIEW_SCHEMA_VERSION } from "./solo-review.js";
 import YAML from "yaml";
 import { taskMessageBody, type PreparedTask } from "./task.js";
 import { must } from "./assert.js";
@@ -892,8 +892,11 @@ export class RunSession {
     // A lead's `tier` (spec 24.5.3): only for an agent with a ladder, and only a valid value counts.
     const messageIds = unread.map((m) => m.meta.id);
     const tag = mailTag(messageIds);
+    // A review send-back keeps the implementer's transcript even when `resume` is off.
+    const soloAuthor = !!state.solo_review && agent.name === project.lead;
+    const keepSession = soloAuthor && state.solo_review?.keep_session === true;
     // A new mail drops every stored transcript. A redo keeps only a session saved for this same mail.
-    if (agent.resume) {
+    if (agent.resume && !keepSession) {
       const opening = priorFailedAttempts(runDir, agent.name, messageIds, "wake");
       if (opening.prior.length > 0) retainSessionsForMail(state, agent.name, tag);
       else dropAgentSessions(state, agent.name);
@@ -976,7 +979,14 @@ export class RunSession {
         const retryN = chain ? ctx.candidateAttempt : attempt;
         say(`[round ${roundsLabel(state.rounds, state.max_rounds)}] waking ${agent.name} (${chain ? modelLabel(c) : agent.runtime}${c.tiered ? `, tier ${tier}` : ""})${retryN ? ` — retry ${retryN}` : ""}`);
         // Retry and redo load the session stored before this attempt. A new mail stored nothing (it was dropped above).
-        const sessionId = agent.resume && (attempt > 0 || redo.prior.length > 0) ? state.sessions[sessionKey] : undefined;
+        // A solo review send-back passes the stored session even when `resume` is off.
+        const sessionId = soloAuthor
+          ? keepSession || attempt > 0 || redo.prior.length > 0
+            ? state.sessions[sessionKey]
+            : undefined
+          : agent.resume && (attempt > 0 || redo.prior.length > 0)
+            ? state.sessions[sessionKey]
+            : undefined;
         const userPrompt = redoUserPrompt(base.userPrompt, { attempt, error: ctx.previous?.error, prior: redo.prior, drafts: redo.drafts, taskMemory: agent.memory.task });
         const handling = unread.map((m) => ({ from: m.meta.from, type: m.meta.type, subject: m.meta.subject, brief: briefOf(m.body), digest: digestOf(m.meta.type, m.body) }));
         // What the panel shows for the message being worked on is uncut; the wake record below keeps the short digest.
@@ -1003,10 +1013,11 @@ export class RunSession {
           timedOut: false,
           error: e.message,
         }));
-        if (result.ok && result.sessionId && agent.resume) {
+        if (result.ok && result.sessionId && (agent.resume || soloAuthor)) {
           state.sessions[sessionKey] = result.sessionId;
           state.session_mail = { ...state.session_mail, [sessionKey]: tag };
         }
+        if (result.ok && keepSession && state.solo_review) delete state.solo_review.keep_session;
         if (result.outputTokens) state.output_tokens += result.outputTokens;
         state.cache_read_tokens += result.cacheReadTokens ?? 0;
         state.cache_write_tokens += result.cacheWriteTokens ?? 0;
@@ -1282,6 +1293,75 @@ export class RunSession {
     this.saveState();
   }
 
+  /**
+   * Judge a parked done. Returns true when this settle consumed the review
+   * (a verdict, a nudge, or the run ending), so nothing later may end it another way.
+   */
+  private judgeHeldReview(batch: ResolvedAgent[], results: WakeOutcome[], delivered: RouteResult["delivered"]): boolean {
+    const review = this.state.solo_review;
+    if (!review?.pending_source) return false;
+    const reply = [...delivered].reverse().find((d) => d.from === review.reviewer && d.verdict);
+    if (reply?.verdict === "pass") {
+      const segmentStart = this.state.reopened?.[this.state.reopened.length - 1]?.at ?? "";
+      const recorded = reviewsInSegment(this.state.reviews ?? [], segmentStart).some((r) => r.reviewer === review.reviewer && r.verdict === "pass");
+      if (recorded) {
+        this.finishReviewedDone(reply.file);
+        return true;
+      }
+    }
+    if (reply?.verdict === "changes_requested") {
+      if ((review.send_backs ?? 0) >= MAX_REVIEW_SEND_BACKS) {
+        const body = readMessageNoFollow(reply.file).body;
+        this.closeHeldReview(`Review ended on changes_requested after ${review.send_backs} send-backs.`, body);
+        markRead([reply.file]);
+      } else {
+        review.send_backs = (review.send_backs ?? 0) + 1;
+        delete review.pending_source;
+        review.keep_session = true;
+        this.saveState();
+      }
+      return true;
+    }
+    if (reply?.verdict === "fail") {
+      this.closeHeldReview("Review verdict: fail.");
+      markRead([reply.file]);
+      return true;
+    }
+    const idx = batch.findIndex((a) => a.name === review.reviewer);
+    if (idx < 0 || results[idx]?.ok !== true) return false;
+    if ((review.nudges ?? 0) >= MAX_REVIEW_NUDGES) {
+      this.closeHeldReview("The reviewer did not send a reply with a verdict.");
+      return true;
+    }
+    review.nudges = (review.nudges ?? 0) + 1;
+    this.saveState();
+    deliverOnce(this.project, this.journal(), `solo-review-nudge:${review.pending_source}:${review.nudges}`, {
+      from: "dispatcher",
+      to: review.reviewer,
+      type: "task",
+      subject: `Review ${this.project.lead}'s done`,
+      body: `Send one reply to ${this.project.lead} with a verdict (\`pass\`, \`changes_requested\` or \`fail\`). A reply without a verdict does not count.`,
+      read_only: true,
+    });
+    return true;
+  }
+
+  /** End a parked review as partial. `extra` is appended to the stored report (the reply body). */
+  private closeHeldReview(note: string, extra?: string): void {
+    const file = path.join(this.runDir, "pending-done.md");
+    const pending = parsePendingDone(fs.readFileSync(file, "utf8"), file);
+    const n = (this.state.reopened?.length ?? 0) + 1;
+    const report = extra ? `${pending.report.trimEnd()}\n\n${extra.trim()}\n` : pending.report;
+    atomicWrite(path.join(this.runDir, RESULT_FILE), report);
+    atomicWrite(path.join(this.runDir, `done-${n}.md`), report);
+    this.doneMessage = { subject: pending.subject, body: pending.body };
+    this.doneOutcome = "partial";
+    this.doneNote = note;
+    if (this.state.solo_review) delete this.state.solo_review.pending_source;
+    this.endReason = "done";
+    this.saveState();
+  }
+
 
   /** After a batch (or, on resume, before the first one): revert guarded edits, route mail, detect done / lead failure. */
   private async settle(batch: ResolvedAgent[], results: WakeOutcome[]): Promise<void> {
@@ -1460,15 +1540,7 @@ export class RunSession {
       this.endReason = "done";
       return;
     }
-    const segmentStart = state.reopened?.[state.reopened.length - 1]?.at ?? "";
-    const reviewPass = state.solo_review?.pending_source
-      ? reviewsInSegment(state.reviews ?? [], segmentStart).find((r) => r.reviewer === state.solo_review?.reviewer && r.verdict === "pass")
-      : undefined;
-    const passReply = reviewPass ? [...route.delivered].reverse().find((d) => d.from === state.solo_review?.reviewer && d.verdict === "pass") : undefined;
-    if (passReply) {
-      this.finishReviewedDone(passReply.file);
-      return;
-    }
+    if (this.judgeHeldReview(batch, results, route.delivered)) return;
     if (this.endReason) return; // cancelled while verifying: nothing later may change why the run ended
     if (askAccepted) {
       this.endReason = "waiting";

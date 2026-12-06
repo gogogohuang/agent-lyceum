@@ -1,9 +1,12 @@
+import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Invoker, WakeResult } from "../src/adapters/index.js";
 import { runTeam } from "../src/dispatcher.js";
-import { outboxDir } from "../src/policy.js";
-import { loadRunState } from "../src/run-store.js";
+import { listUnread } from "../src/mailbox.js";
+import { inboxDir, outboxDir } from "../src/policy.js";
+import { bindRunProject, loadRunState } from "../src/run-store.js";
+import { soloReviewProject } from "../src/solo.js";
 import { prepareTask } from "../src/task.js";
 import { FULL_DONE, initGitRepo, makeEnv, withSections, write, type TestEnv } from "./helpers.js";
 
@@ -49,5 +52,141 @@ describe("solo review run", () => {
     expect(state.solo_review?.reviewer).toBe("qa-member");
     expect(state.solo_review?.pending_source).toBeUndefined();
     expect(authorPrompt).toContain("working alone");
+  });
+
+  it("sends the work back to the same session, then ends on a pass", async () => {
+    env = makeEnv();
+    initGitRepo(env.repo);
+    expect(env.project().agents["fe-member"]?.resume).toBe(false);
+    const project = env.project();
+    const runDir = path.join(project.paths.runs, "run-review");
+    const task = prepareTask({ text: "ship the login story", cwd: env.root, runDir });
+    const order: string[] = [];
+    let fe = 0;
+    let qa = 0;
+    const invoker: Invoker = async (i) => {
+      order.push(i.agent.name);
+      if (i.agent.name === "fe-member") {
+        fe++;
+        if (fe > 1) expect(i.sessionId).toBe("sess-1");
+        write(path.join(outboxDir(i.project, "fe-member"), `done-${fe}.md`), `---\ntype: done\nsubject: shipped\noutcome: completed\n---\n\n${FULL_DONE}`);
+        return fe === 1 ? { ...OK, sessionId: "sess-1" } : OK;
+      }
+      qa++;
+      const verdict = qa === 1 ? "changes_requested" : "pass";
+      write(
+        path.join(outboxDir(i.project, "qa-member"), `verdict-${qa}.md`),
+        `---\nto: fe-member\ntype: reply\nsubject: round ${qa}\nverdict: ${verdict}\n---\n\n${withSections("reply", "round text")}\n`,
+      );
+      return OK;
+    };
+    const summary = await runTeam({ project, task, runDir, soloAgent: "fe-member", soloReviewer: "qa-member", invoker, log: () => {} });
+    const state = loadRunState(runDir);
+    expect(order).toEqual(["fe-member", "qa-member", "fe-member", "qa-member"]);
+    expect(summary.outcome).toBe("completed");
+    expect(state.solo_review?.send_backs).toBe(1);
+    expect(state.reviews?.at(-1)?.verdict).toBe("pass");
+    expect(state.done_rejections ?? 0).toBe(0);
+  });
+
+  it("ends partial when the third reply is still changes_requested", async () => {
+    env = makeEnv();
+    initGitRepo(env.repo);
+    const project = env.project();
+    const runDir = path.join(project.paths.runs, "run-review");
+    const task = prepareTask({ text: "ship the login story", cwd: env.root, runDir });
+    const order: string[] = [];
+    let fe = 0;
+    let qa = 0;
+    const invoker: Invoker = async (i) => {
+      order.push(i.agent.name);
+      if (i.agent.name === "fe-member") {
+        fe++;
+        write(path.join(outboxDir(i.project, "fe-member"), `done-${fe}.md`), `---\ntype: done\nsubject: shipped\noutcome: completed\n---\n\n${FULL_DONE}`);
+        return { ...OK, sessionId: "sess-1" };
+      }
+      qa++;
+      write(
+        path.join(outboxDir(i.project, "qa-member"), `verdict-${qa}.md`),
+        `---\nto: fe-member\ntype: reply\nsubject: again ${qa}\nverdict: changes_requested\n---\n\n${withSections("reply", "same text")}\n`,
+      );
+      return OK;
+    };
+    const summary = await runTeam({ project, task, runDir, soloAgent: "fe-member", soloReviewer: "qa-member", invoker, log: () => {} });
+    const state = loadRunState(runDir);
+    const bound = bindRunProject(soloReviewProject(env.project(), "fe-member", "qa-member"), runDir, "run");
+    const readDir = path.join(inboxDir(bound, "fe-member"), "read");
+    const readBodies = fs.readdirSync(readDir).map((f) => fs.readFileSync(path.join(readDir, f), "utf8"));
+    expect(order).toEqual(["fe-member", "qa-member", "fe-member", "qa-member", "fe-member", "qa-member"]);
+    expect(summary.outcome).toBe("partial");
+    expect(summary.endReason).toBe("done");
+    expect(summary.outcomeNote).toContain("changes_requested");
+    expect(fs.readFileSync(path.join(runDir, "result.md"), "utf8")).toContain("same text");
+    expect(state.solo_review?.send_backs).toBe(2);
+    expect(state.solo_review?.pending_source).toBeUndefined();
+    expect(listUnread(bound, "fe-member").some((m) => m.meta.type === "reply")).toBe(false);
+    expect(readBodies.some((b) => b.includes("type: reply"))).toBe(true);
+    expect(state.done_rejections ?? 0).toBe(0);
+  });
+
+  it("ends partial on a fail without a send-back", async () => {
+    env = makeEnv();
+    initGitRepo(env.repo);
+    const project = env.project();
+    const runDir = path.join(project.paths.runs, "run-review");
+    const task = prepareTask({ text: "ship the login story", cwd: env.root, runDir });
+    const order: string[] = [];
+    const invoker: Invoker = async (i) => {
+      order.push(i.agent.name);
+      if (i.agent.name === "fe-member") {
+        write(path.join(outboxDir(i.project, "fe-member"), "done.md"), `---\ntype: done\nsubject: shipped\noutcome: completed\n---\n\n${FULL_DONE}`);
+        return OK;
+      }
+      write(
+        path.join(outboxDir(i.project, "qa-member"), "verdict.md"),
+        `---\nto: fe-member\ntype: reply\nsubject: no\nverdict: fail\n---\n\n${withSections("reply", "blocked")}\n`,
+      );
+      return OK;
+    };
+    const summary = await runTeam({ project, task, runDir, soloAgent: "fe-member", soloReviewer: "qa-member", invoker, log: () => {} });
+    const state = loadRunState(runDir);
+    expect(order).toEqual(["fe-member", "qa-member"]);
+    expect(summary.outcome).toBe("partial");
+    expect(summary.endReason).toBe("done");
+    expect(state.solo_review?.send_backs).toBe(0);
+    expect(state.solo_review?.pending_source).toBeUndefined();
+    expect(state.done_rejections ?? 0).toBe(0);
+  });
+
+  it("ends partial after two nudges when the reviewer never sends a verdict", async () => {
+    env = makeEnv();
+    initGitRepo(env.repo);
+    const project = env.project();
+    const runDir = path.join(project.paths.runs, "run-review");
+    const task = prepareTask({ text: "ship the login story", cwd: env.root, runDir });
+    const order: string[] = [];
+    const qaPolicy: boolean[] = [];
+    const invoker: Invoker = async (i) => {
+      order.push(i.agent.name);
+      if (i.agent.name === "fe-member") {
+        write(path.join(outboxDir(i.project, "fe-member"), "done.md"), `---\ntype: done\nsubject: shipped\noutcome: completed\n---\n\n${FULL_DONE}`);
+        return OK;
+      }
+      qaPolicy.push(!!i.policy);
+      return OK;
+    };
+    const summary = await runTeam({ project, task, runDir, soloAgent: "fe-member", soloReviewer: "qa-member", invoker, log: () => {} });
+    const state = loadRunState(runDir);
+    expect(order).toEqual(["fe-member", "qa-member", "qa-member", "qa-member"]);
+    expect(summary.outcome).toBe("partial");
+    expect(summary.endReason).toBe("done");
+    expect(summary.outcomeNote).toContain("verdict");
+    expect(summary.outcomeNote).not.toContain("review did not finish");
+    expect(state.solo_review?.nudges).toBe(2);
+    expect(state.solo_review?.pending_source).toBeUndefined();
+    expect(qaPolicy[1]).toBe(true);
+    expect(qaPolicy[2]).toBe(true);
+    expect(state.implementers?.some((w) => w.agent === "qa-member") ?? false).toBe(false);
+    expect(state.done_rejections ?? 0).toBe(0);
   });
 });
