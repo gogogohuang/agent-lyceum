@@ -399,4 +399,16 @@ describe("guard: a solo reviewer does not keep proposals", () => {
     expect(fs.existsSync(file)).toBe(false);
     expect(g.takeUnattributed()).toEqual([]);
   });
+
+  it("keeps another run's proposal while the reviewer is in the batch", () => {
+    env = makeEnv();
+    const { p, reviewer } = reviewed();
+    fs.mkdirSync(path.join(p.paths.runs, "29990101T000000000Z-9999aaaabbbbbbbbbbbbbbbbbbbbbbbb"), { recursive: true });
+    const g = new ProtectedGuard(p, () => ["other-run"], { otherPrefixes: proposalForeignPrefixes(env.home, p.paths.root, p.paths.runs, RUN) });
+    const foreign = path.join(proposalsDir(p), "lessons", "9999aaaa-from-run.md");
+    write(foreign, prop());
+    expect(g.check([reviewer])).toEqual([]);
+    expect(fs.existsSync(foreign)).toBe(true);
+    expect(g.takeUnattributed()).toEqual([]);
+  });
 });

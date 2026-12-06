@@ -42,7 +42,7 @@ issue #189 裡尚未逐項確認的項目，以及評估時查出、草稿 spec 
 | D-12 | runtime 相同只 warn。`verify.cross_runtime` 不因本功能改寫；只在這個 run 有 `solo_review` 時不呼叫 `crossRuntimeBlock`。 |
 | D-13 | 送審與修正的喚醒都算進 `max_rounds`。`pending_source` 還在時，`max_rounds`、`agent_failed`、`cancelled`、`idle` 都把暫存報告寫進 `result.md`，note 另含 `review did not finish`。`max_rounds` 的 outcome 是 `partial`。 |
 | D-14 | `plan.mode === "shared"`（非 git、沒有 commit、reftable）拒絕 `--reviewer`，exit `1`。這種目錄的唯讀喚醒只記錄改動、不還原。worktree 與 checkout 允許。 |
-| D-15 | reviewer 不寫提案。`readOnlyPolicy` 本來就不把提案目錄放進可寫路徑。guard 在本批有 reviewer 時，提案區的任何改動都還原。只有實作者在跑的批次維持 spec 30。 |
+| D-15 | reviewer 不寫提案。`readOnlyPolicy` 本來就不把提案目錄放進可寫路徑。guard 在本批有 reviewer 時，只還原能歸給這個 run 自己的前綴的提案改動。別的 run 或 call 的前綴不動。另一個還在跑的 run 留下、又對不上這個 run 前綴的改動，維持 `guard-unattributable-cross-run`（保留、重新基準、不寄信）。只有實作者在跑的批次維持 spec 30。 |
 | D-16 | 退回次數與「沒給 verdict」次數各用各的欄位，不共用 `done_rejections`。reopen 時兩者歸零，上一段的 `pass` 不讓這一段跳過審查。`Reviewed-by` 只取本段（`at` 不早於最後一次 reopen）的紀錄。 |
 | D-17 | reviewer 的提醒是新的 read-only task，session 依現況丟掉。實作者在帶 `solo_review` 的 run 裡，每次 `result.ok` 且有 `result.sessionId` 都寫入 `state.sessions`，並把 `session_mail` 改成這封信的 tag，不看 `agent.resume`（`fe-member` 沒有 `resume: true`，現行第 994 行因此不會存）。`keep_session` 為真時，`dropAgentSessions` 和 `retainSessionsForMail` 都不呼叫，並把已存的 session id 傳給這次喚醒。旗標在該次 `result.ok` 之後才刪。 |
 

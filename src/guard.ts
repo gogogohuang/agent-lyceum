@@ -287,14 +287,20 @@ export class ProtectedGuard {
       const before = this.proposals.get(file) ?? null;
       const cur = now.get(file) ?? null;
       if (same(before, cur)) continue;
-      // A reviewer batch restores every proposal change. Another live run does not keep it.
+      const ours = own.test(path.relative(root, file));
+      // Another live run keeps every change while only this run's author is awake, including the author's own.
       if (!reviewerInBatch && other.length) {
         this.unattributed.push({ file, agents: suspects, otherRuns: other });
         continue;
       }
-      // A proposal of another live or just-finished call is that call's own, not a change by this agent.
-      if (!reviewerInBatch && theirs.has(prefixOf(path.basename(file)))) continue;
-      let ok = !reviewerInBatch && own.test(path.relative(root, file));
+      // A proposal of another call or run is that writer's, including while this run's reviewer is awake.
+      if (theirs.has(prefixOf(path.basename(file)))) continue;
+      // A reviewer batch restores only a change this run's own prefix can claim. Anything else, with another run live, stays.
+      if (reviewerInBatch && !ours && other.length) {
+        this.unattributed.push({ file, agents: suspects, otherRuns: other });
+        continue;
+      }
+      let ok = !reviewerInBatch && ours;
       if (ok && before && proposalStatusOf(before) !== "proposed" && proposalStatusOf(before) !== undefined) ok = false;
       if (ok && cur) {
         const st = proposalStatusOf(cur);
