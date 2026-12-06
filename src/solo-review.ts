@@ -11,31 +11,47 @@ export const REVIEW_PHASES = ["pending", "judged", "settled"] as const;
 export type ReviewPhase = (typeof REVIEW_PHASES)[number];
 
 /**
- * One review wake. Written before that wake and updated at each step.
+ * One review of one parked done. Written before the reviewer is woken and updated at each step.
  * Resume reads this record, not a router counter or a leftover transition.
+ * A reminder or a revised report replaces `wake` when that new wake is claimed.
  */
 export interface ReviewWakeRecord {
-  /** Parked done this wake is judging (`sourceIdOf` of that file). */
+  /** Parked done this record is judging (`sourceIdOf` of that file). */
   source: string;
-  /** Id allocated for this wake before the reviewer is woken. */
+  /** Claim id of the reviewer wake that may produce the verdict. Empty until that wake is claimed. */
   wake: string;
   /** Reply that won, once chosen. A second reply for this wake is rejected. */
   reply?: string;
   verdict?: "pass" | "changes_requested" | "fail";
-  /** Reminders already owed. Recorded before `sent` changes. */
+  /** Reminders already owed for this segment. Recorded before `sent` changes. */
   owed: number;
-  /** Reminders already handed to the reviewer. */
+  /** Reminders already handed to the reviewer in this segment. A revised report keeps this. */
   sent: number;
   phase: ReviewPhase;
-  /** Outbox file names present when the wake was opened. They belong to an older wake. */
+  /**
+   * `false`: opened, but the reviewer wake is not claimed yet, so no reply is this wake's.
+   * `true`: `wake` is that claim id. Only a settle of that claim may admit a reply.
+   * Absent: a record saved before claim binding. `prior` is the snapshot from when it was opened.
+   */
+  bound?: boolean;
+  /** `sent` already counted for the segment when this record was opened. A nudge is redelivered only above this. */
+  floor?: number;
+  /** Outbox file names present when `wake` was claimed. They belong to an older wake. */
   prior?: string[];
+  /** The segment ended with no verdict. Replay closes the run again without a reply id. */
+  terminal?: "no-verdict";
   /** Outcome note published with a terminal judgment. */
   note?: string;
 }
 
-/** `admit` may be recorded. `second` is another reply for this wake. `older` is not this wake. */
-export function reviewAdmission(record: ReviewWakeRecord | undefined, basename: string): "admit" | "second" | "older" {
+/**
+ * `admit` may be recorded. `second` is another reply for this wake. `older` is not this wake.
+ * `owningWake` is the claim id being settled. A bound record admits only that claim's output.
+ */
+export function reviewAdmission(record: ReviewWakeRecord | undefined, basename: string, owningWake?: string): "admit" | "second" | "older" {
   if (!record || record.phase === "settled") return "older";
+  if (record.bound === false) return "older";
+  if (record.bound === true && record.wake !== owningWake) return "older";
   if (record.prior?.includes(basename)) return "older";
   if (record.reply) return "second";
   return "admit";

@@ -295,7 +295,10 @@ const WireState = z
             owed: z.number().int().min(0),
             sent: z.number().int().min(0),
             phase: z.enum(["pending", "judged", "settled"]),
+            bound: z.boolean().optional(),
+            floor: z.number().int().min(0).optional(),
             prior: z.array(z.string()).optional(),
+            terminal: z.enum(["no-verdict"]).optional(),
             note: z.string().optional(),
           })
           .optional(),

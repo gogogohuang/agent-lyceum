@@ -1267,4 +1267,456 @@ describe("solo review run", () => {
     expect(reviews.some((r) => r.verdict === "pass")).toBe(true);
     expect(reviews.every((r) => r.id === undefined && r.consumed === undefined)).toBe(true);
   });
+
+  it("does not adopt a late previous-wake reply before the revised reviewer is invoked", async () => {
+    env = makeEnv();
+    initGitRepo(env.repo);
+    const project = env.project();
+    const runDir = path.join(project.paths.runs, "run-review");
+    const task = prepareTask({ text: "ship the login story", cwd: env.root, runDir });
+    let author = 0;
+    let armed = false;
+    setFaultHook((step) => {
+      if (armed && step === "route:intent") throw new Error("revision record saved, task not delivered");
+    });
+    await expect(
+      runTeam({
+        project,
+        task,
+        runDir,
+        soloAgent: "fe-member",
+        soloReviewer: "qa-member",
+        invoker: async (i) => {
+          if (i.agent.name === "fe-member") {
+            author += 1;
+            write(path.join(outboxDir(i.project, "fe-member"), `author-${author}.md`), `---\ntype: done\nsubject: revision ${author}\noutcome: completed\n---\n\n${FULL_DONE}`);
+            if (author === 2) armed = true;
+            return OK;
+          }
+          write(
+            path.join(outboxDir(i.project, "qa-member"), "change.md"),
+            `---\nto: fe-member\ntype: reply\nsubject: revise\nverdict: changes_requested\n---\n\n${withSections("reply", "revise")}\n`,
+          );
+          return OK;
+        },
+        log: () => {},
+      }),
+    ).rejects.toThrow("revision record saved, task not delivered");
+    setFaultHook(undefined);
+    expect(loadRunState(runDir).solo_review?.record?.phase).toBe("pending");
+    const bound = bindRunProject(soloReviewProject(env.project(), "fe-member", "qa-member"), runDir, "run");
+    expect(listUnread(bound, "qa-member")).toHaveLength(0);
+    write(
+      path.join(outboxDir(bound, "qa-member"), "late.md"),
+      `---\nto: fe-member\ntype: reply\nsubject: old-wake-late-pass\nverdict: pass\n---\n\n${withSections("reply", "old-wake-late-pass")}\n`,
+    );
+    const woken: string[] = [];
+    const summary = await runTeam({
+      project: env.project(),
+      resume: loadRunState(runDir),
+      runDir,
+      invoker: async (i) => {
+        woken.push(i.agent.name);
+        write(
+          path.join(outboxDir(i.project, "qa-member"), "fresh.md"),
+          `---\nto: fe-member\ntype: reply\nsubject: fresh-review-fail\nverdict: fail\n---\n\n${withSections("reply", "fresh-review-fail")}\n`,
+        );
+        return OK;
+      },
+      log: () => {},
+    });
+    expect(woken).toEqual(["qa-member"]);
+    expect(summary.endReason).toBe("done");
+    expect(summary.outcome).toBe("partial");
+    expect(fs.readFileSync(path.join(runDir, "result.md"), "utf8")).toContain("fresh-review-fail");
+    expect(fs.readFileSync(path.join(runDir, "result.md"), "utf8")).not.toContain("old-wake-late-pass");
+    expect(loadRunState(runDir).reviews?.some((r) => r.subject === "old-wake-late-pass")).toBe(false);
+  });
+
+  it("allocates a distinct wake id for the reminder and the revised report", async () => {
+    env = makeEnv();
+    initGitRepo(env.repo);
+    const project = env.project();
+    const runDir = path.join(project.paths.runs, "run-review");
+    const task = prepareTask({ text: "ship the login story", cwd: env.root, runDir });
+    const ids: string[] = [];
+    let qa = 0;
+    let author = 0;
+    const summary = await runTeam({
+      project,
+      task,
+      runDir,
+      soloAgent: "fe-member",
+      soloReviewer: "qa-member",
+      invoker: async (i) => {
+        if (i.agent.name === "fe-member") {
+          author += 1;
+          write(path.join(outboxDir(i.project, "fe-member"), `author-${author}.md`), `---\ntype: done\nsubject: revision ${author}\noutcome: completed\n---\n\n${FULL_DONE}`);
+          return OK;
+        }
+        ids.push(loadRunState(runDir).solo_review?.record?.wake ?? "");
+        qa += 1;
+        if (qa === 2) {
+          write(
+            path.join(outboxDir(i.project, "qa-member"), "reply.md"),
+            `---\nto: fe-member\ntype: reply\nsubject: revise\nverdict: changes_requested\n---\n\n${withSections("reply", "revise")}\n`,
+          );
+        }
+        if (qa === 3) {
+          write(
+            path.join(outboxDir(i.project, "qa-member"), "reply.md"),
+            `---\nto: fe-member\ntype: reply\nsubject: accepted-revision\nverdict: pass\n---\n\n${withSections("reply", "accepted-revision")}\n`,
+          );
+        }
+        return OK;
+      },
+      log: () => {},
+    });
+    expect(summary.outcome).toBe("completed");
+    expect(ids).toHaveLength(3);
+    expect(new Set(ids).size).toBe(3);
+    expect(fs.readFileSync(path.join(runDir, "result.md"), "utf8")).toContain("accepted-revision");
+  });
+
+  it("recovers the owed reminder from a ready reviewer claim at wake:ready", async () => {
+    env = makeEnv();
+    initGitRepo(env.repo);
+    const project = env.project();
+    const runDir = path.join(project.paths.runs, "run-review");
+    const task = prepareTask({ text: "ship the login story", cwd: env.root, runDir });
+    let wakes = 0;
+    let struck = false;
+    setFaultHook((step) => {
+      if (!struck && step === "wake:ready" && wakes === 1) {
+        struck = true;
+        throw new Error("no verdict checkpoint");
+      }
+    });
+    await expect(
+      runTeam({
+        project,
+        task,
+        runDir,
+        soloAgent: "fe-member",
+        soloReviewer: "qa-member",
+        invoker: async (i) => {
+          if (i.agent.name === "fe-member") {
+            write(path.join(outboxDir(i.project, "fe-member"), "author.md"), `---\ntype: done\nsubject: initial\noutcome: completed\n---\n\n${FULL_DONE}`);
+          } else wakes += 1;
+          return OK;
+        },
+        log: () => {},
+      }),
+    ).rejects.toThrow("no verdict checkpoint");
+    setFaultHook(undefined);
+    expect(loadRunState(runDir).solo_review?.record?.owed ?? 0).toBe(0);
+    const woken: string[] = [];
+    const summary = await runTeam({
+      project: env.project(),
+      resume: loadRunState(runDir),
+      runDir,
+      invoker: async (i) => {
+        woken.push(i.agent.name);
+        write(
+          path.join(outboxDir(i.project, "qa-member"), "pass.md"),
+          `---\nto: fe-member\ntype: reply\nsubject: reminder-pass\nverdict: pass\n---\n\n${withSections("reply", "reminder-pass")}\n`,
+        );
+        return OK;
+      },
+      log: () => {},
+    });
+    expect(woken).toEqual(["qa-member"]);
+    expect(summary.endReason).toBe("done");
+    expect(summary.outcome).toBe("completed");
+    expect(loadRunState(runDir).solo_review?.pending_source).toBeUndefined();
+    expect(fs.readFileSync(path.join(runDir, "result.md"), "utf8")).toContain("reminder-pass");
+  });
+
+  it("ends done partial when the third no-verdict claim is marked and the reminder budget is spent", async () => {
+    env = makeEnv();
+    initGitRepo(env.repo);
+    const project = env.project();
+    const runDir = path.join(project.paths.runs, "run-review");
+    const task = prepareTask({ text: "ship the login story", cwd: env.root, runDir });
+    let wakes = 0;
+    let struck = false;
+    await expect(
+      runTeam({
+        project,
+        task,
+        runDir,
+        soloAgent: "fe-member",
+        soloReviewer: "qa-member",
+        invoker: async (i) => {
+          if (i.agent.name === "fe-member") {
+            write(path.join(outboxDir(i.project, "fe-member"), "author.md"), `---\ntype: done\nsubject: initial\noutcome: completed\n---\n\n${FULL_DONE}`);
+          } else if (++wakes === 3) {
+            setFaultHook((step) => {
+              if (!struck && step === "claim:marked") {
+                struck = true;
+                throw new Error("no verdict checkpoint");
+              }
+            });
+          }
+          return OK;
+        },
+        log: () => {},
+      }),
+    ).rejects.toThrow("no verdict checkpoint");
+    setFaultHook(undefined);
+    const woken: string[] = [];
+    const summary = await runTeam({
+      project: env.project(),
+      resume: loadRunState(runDir),
+      runDir,
+      invoker: async (i) => {
+        woken.push(i.agent.name);
+        return OK;
+      },
+      log: () => {},
+    });
+    expect(woken).toEqual([]);
+    expect(summary.endReason).toBe("done");
+    expect(summary.outcome).toBe("partial");
+    expect(loadRunState(runDir).solo_review?.pending_source).toBeUndefined();
+    expect(loadRunState(runDir).solo_review?.record?.phase).toBe("settled");
+  });
+
+  it("replays a judged no-verdict exhaustion without waking anyone", async () => {
+    env = makeEnv();
+    initGitRepo(env.repo);
+    const project = env.project();
+    const runDir = path.join(project.paths.runs, "run-review");
+    const task = prepareTask({ text: "ship the login story", cwd: env.root, runDir });
+    let armed = false;
+    setFaultHook((step) => {
+      if (armed && step === "review:settled") throw new Error("no verdict settlement crash");
+    });
+    await expect(
+      runTeam({
+        project,
+        task,
+        runDir,
+        soloAgent: "fe-member",
+        soloReviewer: "qa-member",
+        invoker: async (i) => {
+          if (i.agent.name === "fe-member") {
+            write(path.join(outboxDir(i.project, "fe-member"), "author.md"), `---\ntype: done\nsubject: initial\noutcome: completed\n---\n\n${FULL_DONE}`);
+          } else armed = true;
+          return OK;
+        },
+        log: () => {},
+      }),
+    ).rejects.toThrow("no verdict settlement crash");
+    setFaultHook(undefined);
+    expect(loadRunState(runDir).solo_review?.record?.phase).toBe("judged");
+    const summary = await runTeam({
+      project: env.project(),
+      resume: loadRunState(runDir),
+      runDir,
+      invoker: async () => {
+        throw new Error("unexpected wake");
+      },
+      log: () => {},
+    });
+    expect(summary.endReason).toBe("done");
+    expect(summary.outcome).toBe("partial");
+    expect(loadRunState(runDir).solo_review?.pending_source).toBeUndefined();
+    expect(loadRunState(runDir).solo_review?.record?.phase).toBe("settled");
+  });
+
+  it("keeps the reminder cap across a revised report", async () => {
+    env = makeEnv();
+    initGitRepo(env.repo);
+    const project = env.project();
+    const runDir = path.join(project.paths.runs, "run-review");
+    const task = prepareTask({ text: "ship the login story", cwd: env.root, runDir });
+    let qa = 0;
+    let author = 0;
+    const summary = await runTeam({
+      project,
+      task,
+      runDir,
+      soloAgent: "fe-member",
+      soloReviewer: "qa-member",
+      invoker: async (i) => {
+        if (i.agent.name === "fe-member") {
+          author += 1;
+          write(path.join(outboxDir(i.project, "fe-member"), `author-${author}.md`), `---\ntype: done\nsubject: revision ${author}\noutcome: completed\n---\n\n${FULL_DONE}`);
+          return OK;
+        }
+        qa += 1;
+        if (qa === 3) {
+          write(
+            path.join(outboxDir(i.project, "qa-member"), "change.md"),
+            `---\nto: fe-member\ntype: reply\nsubject: revise\nverdict: changes_requested\n---\n\n${withSections("reply", "revise")}\n`,
+          );
+        }
+        if (qa === 5) {
+          write(
+            path.join(outboxDir(i.project, "qa-member"), "pass.md"),
+            `---\nto: fe-member\ntype: reply\nsubject: after-extra-reminder\nverdict: pass\n---\n\n${withSections("reply", "after-extra-reminder")}\n`,
+          );
+        }
+        return OK;
+      },
+      log: () => {},
+    });
+    expect(summary.endReason).toBe("done");
+    expect(summary.outcome).toBe("partial");
+    expect(qa).toBe(4);
+    expect(loadRunState(runDir).solo_review?.nudges).toBe(2);
+    expect(fs.readFileSync(path.join(runDir, "result.md"), "utf8")).not.toContain("after-extra-reminder");
+  });
+
+  it("appends a fresh verdict instead of backfilling a bare row from the previous segment", async () => {
+    env = makeEnv();
+    initGitRepo(env.repo);
+    const project = env.project();
+    const runDir = path.join(project.paths.runs, "run-review");
+    const task = prepareTask({ text: "ship the login story", cwd: env.root, runDir });
+    await runTeam({
+      project,
+      task,
+      runDir,
+      soloAgent: "fe-member",
+      soloReviewer: "qa-member",
+      invoker: async (i) => {
+        if (i.agent.name === "fe-member") {
+          write(path.join(outboxDir(i.project, "fe-member"), "first.md"), `---\ntype: done\nsubject: first\noutcome: completed\n---\n\n${FULL_DONE}`);
+          return OK;
+        }
+        write(
+          path.join(outboxDir(i.project, "qa-member"), "first.md"),
+          `---\nto: fe-member\ntype: reply\nsubject: same-subject\nverdict: pass\n---\n\n${withSections("reply", "same-subject")}\n`,
+        );
+        return OK;
+      },
+      log: () => {},
+    });
+    const raw = JSON.parse(fs.readFileSync(path.join(runDir, "state.json"), "utf8")) as {
+      solo_review?: { record?: unknown };
+      reviews?: { id?: string; consumed?: boolean; at?: string }[];
+    };
+    delete raw.solo_review?.record;
+    for (const row of raw.reviews ?? []) {
+      delete row.id;
+      delete row.consumed;
+    }
+    const previousAt = raw.reviews?.[0]?.at;
+    fs.writeFileSync(path.join(runDir, "state.json"), JSON.stringify(raw));
+    const summary = await runTeam({
+      project: env.project(),
+      resume: loadRunState(runDir),
+      runDir,
+      followup: { text: "second segment" },
+      invoker: async (i) => {
+        if (i.agent.name === "fe-member") {
+          write(path.join(outboxDir(i.project, "fe-member"), "second.md"), `---\ntype: done\nsubject: second\noutcome: completed\n---\n\n${FULL_DONE}`);
+          return OK;
+        }
+        write(
+          path.join(outboxDir(i.project, "qa-member"), "second.md"),
+          `---\nto: fe-member\ntype: reply\nsubject: same-subject\nverdict: pass\n---\n\n${withSections("reply", "same-subject")}\n`,
+        );
+        return OK;
+      },
+      log: () => {},
+    });
+    const reviews = loadRunState(runDir).reviews ?? [];
+    const segment = loadRunState(runDir).reopened?.at(-1)?.at ?? "";
+    expect(summary.outcome).toBe("completed");
+    expect(reviews).toHaveLength(2);
+    expect(reviews[0]?.id).toBeUndefined();
+    expect(reviews[0]?.at).toBe(previousAt);
+    expect(reviews[1]?.id).toBeTruthy();
+    expect(reviews[1]?.at >= segment).toBe(true);
+  });
+
+  it("publishes the fail reply body in both report copies after review:settled", async () => {
+    env = makeEnv();
+    initGitRepo(env.repo);
+    const project = env.project();
+    const runDir = path.join(project.paths.runs, "run-review");
+    const task = prepareTask({ text: "ship the login story", cwd: env.root, runDir });
+    let armed = false;
+    setFaultHook((step) => {
+      if (armed && step === "review:settled") throw new Error("fail settlement crash");
+    });
+    await expect(
+      runTeam({
+        project,
+        task,
+        runDir,
+        soloAgent: "fe-member",
+        soloReviewer: "qa-member",
+        invoker: async (i) => {
+          if (i.agent.name === "fe-member") {
+            write(path.join(outboxDir(i.project, "fe-member"), "author.md"), `---\ntype: done\nsubject: initial\noutcome: completed\n---\n\n${FULL_DONE}`);
+            return OK;
+          }
+          armed = true;
+          write(
+            path.join(outboxDir(i.project, "qa-member"), "fail.md"),
+            `---\nto: fe-member\ntype: reply\nsubject: no\nverdict: fail\n---\n\n${withSections("reply", "specific-fail-feedback")}\n`,
+          );
+          return OK;
+        },
+        log: () => {},
+      }),
+    ).rejects.toThrow("fail settlement crash");
+    setFaultHook(undefined);
+    const summary = await runTeam({
+      project: env.project(),
+      resume: loadRunState(runDir),
+      runDir,
+      invoker: async () => {
+        throw new Error("unexpected wake");
+      },
+      log: () => {},
+    });
+    const result = fs.readFileSync(path.join(runDir, "result.md"), "utf8");
+    const copy = fs.readFileSync(path.join(runDir, "done-1.md"), "utf8");
+    expect(summary.endReason).toBe("done");
+    expect(summary.outcome).toBe("partial");
+    expect(result).toContain("specific-fail-feedback");
+    expect(copy).toBe(result);
+    expect(archivedHas(runDir, "specific-fail-feedback")).toBe(true);
+  });
+
+  it("leaves a no-reviewer follow-up without a user_task wrapper", async () => {
+    env = makeEnv();
+    initGitRepo(env.repo);
+    const project = env.project();
+    const runDir = path.join(project.paths.runs, "run-plain");
+    const task = prepareTask({ text: "original-plain-task-token", cwd: env.root, runDir });
+    await runTeam({
+      project,
+      task,
+      runDir,
+      soloAgent: "fe-member",
+      invoker: async (i) => {
+        write(path.join(outboxDir(i.project, "fe-member"), "first.md"), `---\ntype: done\nsubject: shipped\noutcome: completed\n---\n\n${FULL_DONE}`);
+        return OK;
+      },
+      log: () => {},
+    });
+    let prompt = "";
+    const summary = await runTeam({
+      project: env.project(),
+      resume: loadRunState(runDir),
+      runDir,
+      followup: { text: "new-plain-task-token" },
+      invoker: async (i) => {
+        prompt = i.userPrompt;
+        write(path.join(outboxDir(i.project, "fe-member"), "second.md"), `---\ntype: done\nsubject: shipped\noutcome: completed\n---\n\n${FULL_DONE}`);
+        return OK;
+      },
+      log: () => {},
+    });
+    expect(summary.outcome).toBe("completed");
+    expect(prompt).toContain("new-plain-task-token");
+    expect(prompt).not.toContain("<user_task");
+    expect(prompt).toContain("## Goal\nnew-plain-task-token");
+  });
 });

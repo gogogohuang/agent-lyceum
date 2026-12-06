@@ -1,4 +1,3 @@
-import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { invokeWithSandboxChecks } from "./sandbox-invocation.js";
@@ -446,7 +445,8 @@ export class RunSession {
         // The previous segment has ended. An unread verdict would be picked before the new task.
         if (state.solo_review) markRead(listUnread(project, project.lead).filter((m) => m.meta.type === "reply" && m.meta.verdict).map((m) => m.file));
         const taskFile = path.join(runDir, "task.md");
-        const original = fs.existsSync(taskFile) ? fs.readFileSync(taskFile, "utf8").trim() : "";
+        // A run without a reviewer keeps the follow-up mail it had before solo review. The wrapper is only for a review.
+        const original = state.solo_review && fs.existsSync(taskFile) ? fs.readFileSync(taskFile, "utf8").trim() : "";
         const quoted = original
           ? `<user_task note="the user's original request, verbatim; judge the work against it, not only against the lead's acceptance criteria">\n${original}\n</user_task>\n\n`
           : "";
@@ -862,6 +862,7 @@ export class RunSession {
     const coordinate = agent.name === project.lead && !project.solo;
     // The reviewer stays read-only for the whole run. A failure mail must not make the next wake writable.
     const reviewerWake = project.reviewer !== undefined && agent.name === project.reviewer;
+    if (reviewerWake) this.bindReviewWake(claim.id);
     const readOnly = coordinate || reviewerWake || (agent.name !== project.lead && wakeIsReadOnly(unread.map((m) => ({ type: m.meta.type, playbook: m.meta.playbook, read_only: m.meta.read_only }))));
     const base = {
       project: aproject,
@@ -1273,26 +1274,46 @@ export class RunSession {
     this.deliverHeldReview(source, report);
   }
 
-  /** A new wake record, saved before the reviewer is woken. Files already in the outbox belong to an older wake. */
+  /**
+   * A new record for `source`. The segment's reminder count is kept.
+   * Nothing is admitted until `bindReviewWake` stores the claim id.
+   */
   private openReviewRecord(source: string): void {
     const review = this.state.solo_review;
     if (!review) return;
-    const dir = outboxDir(this.project, review.reviewer);
-    const prior = fs.existsSync(dir) ? fs.readdirSync(dir).filter((name) => name.endsWith(".md") && !name.startsWith(".")) : [];
+    const carried = review.nudges ?? 0;
     review.record = {
       source,
-      wake: crypto.randomBytes(8).toString("hex"),
-      owed: 0,
-      sent: 0,
+      wake: "",
+      owed: carried,
+      sent: carried,
+      ...(carried > 0 ? { floor: carried } : {}),
       phase: "pending",
-      ...(prior.length ? { prior } : {}),
+      bound: false,
     };
     delete review.transition;
   }
 
-  private reviewAdmission(): ReviewAdmission {
+  /** The reviewer wake is claimed. Only output settled with this claim may be admitted. Files already in the outbox are older. */
+  private bindReviewWake(claimId: string): void {
+    const review = this.state.solo_review;
+    const record = review?.record;
+    if (!review?.pending_source || !record || !review.reviewer) return;
+    if (record.phase !== "pending" || record.reply || record.source !== review.pending_source) return;
+    const dir = outboxDir(this.project, review.reviewer);
+    const prior = fs.existsSync(dir) ? fs.readdirSync(dir).filter((name) => name.endsWith(".md") && !name.startsWith(".")) : [];
+    record.wake = claimId;
+    record.bound = true;
+    if (prior.length) record.prior = prior;
+    else delete record.prior;
+    this.saveState();
+  }
+
+  private reviewAdmission(batch: ResolvedAgent[]): ReviewAdmission {
+    const reviewer = this.state.solo_review?.reviewer;
+    const owningWake = reviewer && batch.some((agent) => agent.name === reviewer) ? this.claims.get(reviewer)?.id : undefined;
     return {
-      decide: (basename) => reviewAdmission(this.state.solo_review?.record, basename),
+      decide: (basename) => reviewAdmission(this.state.solo_review?.record, basename, owningWake),
       chose: (reply) => {
         const record = this.state.solo_review?.record;
         if (!record || record.reply) return;
@@ -1422,7 +1443,7 @@ export class RunSession {
     }
     if (reply?.verdict === "fail") {
       this.noteConsumed(reply.id);
-      this.closeHeldReview("Review verdict: fail.", undefined, reply.id);
+      this.closeHeldReview("Review verdict: fail.", readMessageNoFollow(reply.file).body, reply.id);
       markReadIfUnread(reply.file);
       return true;
     }
@@ -1445,7 +1466,12 @@ export class RunSession {
    */
   private applyRecord(record: ReviewWakeRecord, faulting: boolean): boolean {
     const review = this.state.solo_review;
-    if (!review?.pending_source || record.source !== review.pending_source || !record.verdict || !record.reply) return false;
+    if (!review?.pending_source || record.source !== review.pending_source) return false;
+    if (record.terminal === "no-verdict") {
+      this.closeHeldReview(record.note ?? "The reviewer did not send a reply with a verdict.", undefined, undefined, faulting);
+      return true;
+    }
+    if (!record.verdict || !record.reply) return false;
     const file = this.replyFileById(record.reply);
     if (file) {
       const reply = readMessageNoFollow(file);
@@ -1468,7 +1494,8 @@ export class RunSession {
       this.saveState();
       return true;
     }
-    this.closeHeldReview(record.note ?? "Review verdict: fail.", undefined, record.reply, faulting);
+    const body = file ? readMessageNoFollow(file).body : undefined;
+    this.closeHeldReview(record.note ?? "Review verdict: fail.", body, record.reply, faulting);
     return true;
   }
 
@@ -1524,6 +1551,7 @@ export class RunSession {
       review.record.note = note;
       review.record.phase = "judged";
       if (replyId) review.record.reply = replyId;
+      else review.record.terminal = "no-verdict";
     } else if (review?.pending_source && !review.record) {
       review.transition = { source: review.pending_source, reply: replyId ?? "", outcome: "partial", note };
     }
@@ -1574,7 +1602,7 @@ export class RunSession {
       }
       if (ws && results[i]?.ok) this.integrateMember(a, ws, id ?? `${a.name}-${state.rounds}`);
     });
-    const route = routeOutboxes(project, this.routing(), state.solo_review?.record ? this.reviewAdmission() : undefined);
+    const route = routeOutboxes(project, this.routing(), state.solo_review?.record ? this.reviewAdmission(batch) : undefined);
     for (const m of route.delivered) {
       const a = m.verdict ? (project.agents[m.from] ?? project.agents[roleOfName(project.agents, m.from)]) : undefined;
       if (!m.verdict || !a) continue;
@@ -2033,7 +2061,19 @@ export class RunSession {
       }
     }
     for (const c of rec.abandoned) say(`  ${c.agent}'s unfinished wake-up is redone: its ${c.message_ids.length} message(s) stay unread`);
-    await this.settle([], []);
+    // A reviewer wake that finished before the crash still owes its verdict or its reminder. Settle it before its mail is consumed.
+    const reviewerName = this.state.solo_review?.reviewer;
+    const readyReview = reviewerName ? rec.ready.filter((c) => c.agent === reviewerName) : [];
+    const reviewBatch: ResolvedAgent[] = [];
+    const reviewResults: WakeOutcome[] = [];
+    for (const c of readyReview) {
+      const agent = project.agents[c.agent];
+      if (!agent) continue;
+      this.claims.set(c.agent, c);
+      reviewBatch.push(agent);
+      reviewResults.push({ ok: true });
+    }
+    await this.settle(reviewBatch, reviewResults);
     // Wake-ups that had finished before the crash: their output is routed now, so their input is consumed.
     for (const c of rec.ready) commitClaim(runDir, c.id);
   }
@@ -2065,7 +2105,8 @@ export class RunSession {
     const rows = this.state.reviews ?? [];
     if (solo && rows.some((r) => r.id === reply.meta.id)) return;
     if (solo) {
-      const bare = rows.filter((r) => !r.id && r.reviewer === reply.meta.from && r.verdict === reply.meta.verdict && r.subject === reply.meta.subject);
+      const segmentStart = this.state.reopened?.[this.state.reopened.length - 1]?.at ?? "";
+      const bare = rows.filter((r) => !r.id && r.reviewer === reply.meta.from && r.verdict === reply.meta.verdict && r.subject === reply.meta.subject && (segmentStart === "" || r.at >= segmentStart));
       if (bare.length === 1) {
         this.state.reviews = rows.map((r) => (r === bare[0] ? { ...r, id: reply.meta.id } : r));
         return;
@@ -2148,7 +2189,7 @@ export class RunSession {
         this.saveState();
         return;
       }
-      if (record.sent > 0) {
+      if (record.sent > (record.floor ?? 0)) {
         this.deliverReviewNudge(record.source, record.sent);
         return;
       }
@@ -2186,6 +2227,7 @@ export class RunSession {
       this.adoptHeldVerdict();
       if (this.endReason) break;
       this.ensureReviewTask();
+      if (this.endReason) break;
       if (opts.signal?.aborted) {
         this.endReason = "cancelled";
         break;
