@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ProtectedGuard, proposalForeignPrefixes, runsStartedAfter } from "../src/guard.js";
 import { proposalsDir, recordsDir } from "../src/policy.js";
 import { bindRunProject } from "../src/run-store.js";
-import { soloProject } from "../src/solo.js";
+import { soloProject, soloReviewProject } from "../src/solo.js";
 import { makeEnv, registerReviewer, write, type TestEnv } from "./helpers.js";
 
 let env: TestEnv;
@@ -357,5 +357,46 @@ describe("guard: a reviewer in an ordinary run (issue 177)", () => {
     expect(fs.existsSync(fromCall)).toBe(true);
     expect(fs.existsSync(fromRun)).toBe(true);
     expect(fs.existsSync(own)).toBe(false);
+  });
+});
+
+describe("guard: a solo reviewer does not keep proposals", () => {
+  function reviewed() {
+    const base = env.project();
+    const p = bindRunProject(soloReviewProject(base, "fe-member", "qa-member"), path.join(env.root, RUN), "run");
+    return {
+      p,
+      author: p.agents["fe-member"]!,
+      reviewer: p.agents["qa-member"]!,
+      file: path.join(proposalsDir(p), "lessons", `${MINE}-note.md`),
+    };
+  }
+
+  it("removes a proposal the reviewer writes, even with this run's prefix", () => {
+    env = makeEnv();
+    const { p, reviewer, file } = reviewed();
+    const g = new ProtectedGuard(p);
+    write(file, prop());
+    expect(g.check([reviewer])).toMatchObject([{ file, action: "removed" }]);
+    expect(fs.existsSync(file)).toBe(false);
+  });
+
+  it("keeps the implementer's own proposal when the reviewer is not running", () => {
+    env = makeEnv();
+    const { p, author, file } = reviewed();
+    const g = new ProtectedGuard(p);
+    write(file, prop());
+    expect(g.check([author])).toEqual([]);
+    expect(fs.existsSync(file)).toBe(true);
+  });
+
+  it("still removes a reviewer's proposal while another run is live", () => {
+    env = makeEnv();
+    const { p, reviewer, file } = reviewed();
+    const g = new ProtectedGuard(p, () => ["other-run"]);
+    write(file, prop());
+    expect(g.check([reviewer])).toMatchObject([{ file, action: "removed" }]);
+    expect(fs.existsSync(file)).toBe(false);
+    expect(g.takeUnattributed()).toEqual([]);
   });
 });
