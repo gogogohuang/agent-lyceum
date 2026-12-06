@@ -1,3 +1,5 @@
+import { missingSections } from "./format.js";
+
 /** Newest state format a run that names a reviewer is written as. Checkout runs stay at 4. */
 export const SOLO_REVIEW_SCHEMA_VERSION = 5;
 /** How many `changes_requested` replies one segment accepts before the run ends `partial`. */
@@ -47,3 +49,31 @@ export function reviewsInSegment<T extends { at: string }>(reviews: readonly T[]
   if (segmentStart === "") return [...reviews];
   return reviews.filter((review) => review.at >= segmentStart);
 }
+
+export type ReviewerMail =
+  | { kind: "verdict"; verdict: "pass" | "changes_requested" | "fail" }
+  | { kind: "no-verdict" };
+
+/** Phrase every refusal of a solo reviewer's outbox carries. No `failure` mail is sent with it. */
+export const SOLO_REVIEWER_MAIL_REASON = "only one reply with a verdict";
+
+/** A reply to the implementer with one of the three verdicts and every required section. Anything else is `no-verdict`. */
+export function classifyReviewerMail(input: {
+  type: string;
+  to?: string;
+  verdict?: string;
+  body: string;
+  implementer: string;
+}): ReviewerMail {
+  const verdict = input.verdict;
+  if (
+    input.type === "reply" &&
+    input.to === input.implementer &&
+    (verdict === "pass" || verdict === "changes_requested" || verdict === "fail") &&
+    missingSections("reply", input.body).length === 0
+  ) {
+    return { kind: "verdict", verdict };
+  }
+  return { kind: "no-verdict" };
+}
+

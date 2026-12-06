@@ -16,6 +16,7 @@ import { deterministicId, fault, RouteJournal, sourceIdOf } from "./message-stor
 import { inboxDir, outboxDir, sharedDir } from "./policy.js";
 import { checkDecisions, listProposals } from "./proposals.js";
 import { RECORDS_BUDGET, recordsOverBudget } from "./records.js";
+import { classifyReviewerMail, SOLO_REVIEWER_MAIL_REASON } from "./solo-review.js";
 import { must } from "./assert.js";
 
 export { atomicWrite };
@@ -343,6 +344,7 @@ export interface InstanceRouting {
 export function routeOutboxes(project: ResolvedProject, routing?: InstanceRouting): RouteResult {
   const res: RouteResult = { delivered: [], rejected: [], warnings: [], asks: [], tierIgnored: [], playbookIgnored: [], readOnlyIgnored: [] };
   const journal = project.run ? new RouteJournal(project.run.dir) : undefined;
+  let reviewerVerdicts = 0;
   for (const sender of Object.values(project.agents)) {
     const dir = outboxDir(project, sender.name);
     if (!fs.existsSync(dir)) continue;
@@ -381,6 +383,22 @@ export function routeOutboxes(project: ResolvedProject, routing?: InstanceRoutin
       if (project.run?.layout === "run" && d.run_id !== undefined && String(d.run_id) !== project.run.id) {
         reject(`it is addressed to run "${String(d.run_id)}", but this is run "${project.run.id}"; mail never crosses runs.`);
         continue;
+      }
+      if (project.reviewer && sender.name === project.reviewer) {
+        const targets = Array.isArray(d.to) ? d.to.map(String) : d.to ? [String(d.to)] : [];
+        const verdict = d.verdict === undefined || d.verdict === null || d.verdict === "" ? undefined : String(d.verdict);
+        const classified = classifyReviewerMail({
+          type: String(d.type ?? "reply"),
+          to: targets.length === 1 ? targets[0] : undefined,
+          verdict,
+          body: parsed.body,
+          implementer: project.lead,
+        });
+        if (classified.kind !== "verdict" || reviewerVerdicts > 0) {
+          reject(`${SOLO_REVIEWER_MAIL_REASON} is accepted from "${sender.name}" (type reply, to ${project.lead}, verdict pass, changes_requested or fail, with every reply section).`, false);
+          continue;
+        }
+        reviewerVerdicts += 1;
       }
       const type = (d.type ?? "reply") as MessageType;
       if (!MESSAGE_TYPES.includes(type) || type === "failure") {
@@ -537,7 +555,9 @@ export function routeOutboxes(project: ResolvedProject, routing?: InstanceRoutin
       const repeats = new Map<string, Message>();
       for (const to of targets) {
         if (journal?.get(source, to)) continue;
-        const earlier = earlierDuplicate(project, sender.name, to, type, replyTo, parsed.body, !!routing?.held(roleOf(to)), tierOf(to) ?? "high", playbook, readOnly);
+        const earlier = project.reviewer === sender.name
+          ? undefined
+          : earlierDuplicate(project, sender.name, to, type, replyTo, parsed.body, !!routing?.held(roleOf(to)), tierOf(to) ?? "high", playbook, readOnly);
         if (earlier) repeats.set(to, earlier);
       }
       const repeatNote = (): string =>
