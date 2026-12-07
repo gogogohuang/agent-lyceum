@@ -26,7 +26,13 @@ const prompt = fs.readFileSync(0, "utf8");
 
 const me = process.env.AGENT_LYCEUM_AGENT ?? "";
 const dirs = args.flatMap((x, i) => (x === "--add-dir" ? [args[i + 1]] : []));
-const outbox = dirs.find((d) => d.endsWith(path.join("outbox", me)));
+const sysIdx = args.indexOf("--append-system-prompt-file");
+const systemText = sysIdx >= 0 && args[sysIdx + 1] && fs.existsSync(args[sysIdx + 1]) ? fs.readFileSync(args[sysIdx + 1], "utf8") : "";
+const told = `${prompt}\n${systemText}`;
+const outboxSuffix = path.join("outbox", me);
+const outboxRoot = dirs.find((d) => d.endsWith(outboxSuffix));
+const outboxWake = dirs.find((d) => path.dirname(d).endsWith(outboxSuffix) && told.includes(d));
+const outbox = outboxWake ?? outboxRoot;
 const FULL = "## Result\nok\n\n## Files\n- a\n\n## Verification\nran tests\n\n## Decisions\nNone\n\n## Not done\nNone\n";
 
 const lifetimeMs = (() => {
