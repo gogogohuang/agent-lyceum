@@ -12,7 +12,7 @@ import { describeProposals, pendingProposals } from "./proposals.js";
 import { fromPr } from "./proposals-from-pr.js";
 import { reviewProposals } from "./proposals-review.js";
 import { RESULT_FILE, runTeam, type RunSummary } from "./dispatcher.js";
-import { executeRunCleanup, planRunCleanup } from "./run-cleanup.js";
+import { executeRunCleanup, parseAge, planMergedCleanup, planRunCleanup } from "./run-cleanup.js";
 import { diagnoseProject, formatDoctor, preflightRuntimes, runtimesUsed } from "./doctor.js";
 import { acquireProjectLock, forceUnlock, inspectRunLock, listRunLocks, listUnreadableRunLocks, LOCK_FILE, lockForPlan, lockHolderAlive, type ProjectLease } from "./project-lock.js";
 import { assertCheckoutResumable, borrowsCheckout, checkoutBlockedNow, currentCheckoutRef, planWorkspace, type WorkspacePlan } from "./worktree.js";
@@ -511,6 +511,62 @@ function unlockProject(pr: ResolvedProject, runId: string | undefined, force: bo
   console.log(`Lock removed. Resume the run with: agent-lyceum resume ${target}`);
 }
 
+/** Clear one run (what `clear <run>` does). Returns false when the run was refused (nothing deleted); a failed step exits. */
+function clearOneRun(pr: ResolvedProject, full: string, label: string, opts: { dryRun: boolean; keepWorktrees?: boolean }): boolean {
+  const showPlan = (plan: ReturnType<typeof planRunCleanup>) => {
+    console.log(`Run ${label}${plan.summary.slice(full.length)}`);
+    for (const i of plan.items) console.log(`  ${opts.dryRun ? "would delete" : "delete      "}  ${i.label}`);
+    for (const k of plan.keep) {
+      if (k.reason) console.log(`  kept          branch ${k.branch}: ${k.reason}`);
+      else console.log(`  kept          worktree of ${k.agent}: ${k.path} (branch ${k.branch})${k.files.length ? `, holding ${k.files.join(", ")}` : ""}`);
+    }
+  };
+  const refused = (plan: ReturnType<typeof planRunCleanup>): false => {
+    for (const r of plan.refusals) console.error(`REFUSED  ${r}`);
+    return false;
+  };
+  if (opts.dryRun) {
+    const plan = planRunCleanup(pr, full, { keepWorktrees: opts.keepWorktrees });
+    console.log("Dry run: nothing is deleted.");
+    showPlan(plan);
+    console.log("  would keep    the run's ## Decisions in the project's decision log (shared/common/decision-log/)");
+    return plan.refusals.length ? refused(plan) : true;
+  }
+  const lease = takeLock(pr, full, { checkout: false });
+  try {
+    const plan = planRunCleanup(pr, full, { keepWorktrees: opts.keepWorktrees, lockHeld: true });
+    if (plan.refusals.length) return refused(plan);
+    showPlan(plan);
+    // The run folder (and its report) is about to go: keep the decisions first, and stop if they cannot be kept.
+    const kept = saveRunDecisions(pr, full);
+    if (kept.status === "saved") console.log(`  kept          decisions -> ${kept.file}`);
+    else if (kept.status === "none") console.log(`  no decisions to keep (${kept.reason})`);
+    const report = executeRunCleanup(plan);
+    if (report.failed.length) {
+      for (const f of report.failed) console.error(`FAILED  ${f.item.label}: ${f.error}`);
+      fail("Cleanup stopped at the first failure; fix it and repeat the same command to finish.");
+    }
+    console.log(`Deleted run ${label}: ${plan.summary.slice(full.length + 2)}`);
+    return true;
+  } finally {
+    lease.release();
+  }
+}
+
+/** `clear --merged`: every finished run that leaves nothing behind is cleared; the others are listed and left alone. */
+function clearMerged(pr: ResolvedProject, opts: { dryRun: boolean; olderThan?: string }): void {
+  const { clearable, skipped } = planMergedCleanup(pr, opts.olderThan ? parseAge(opts.olderThan) : 0);
+  if (!clearable.length && !skipped.length) return void console.log("No finished runs to clear.");
+  let deleted = 0;
+  for (const id of clearable) {
+    const state = findRun(pr, id).state;
+    if (clearOneRun(pr, id, runLabel(state), { dryRun: opts.dryRun })) deleted++;
+    else skipped.push({ runId: id, reason: "refused when its turn came (see above)" });
+  }
+  for (const s of skipped) console.log(`  skipped       ${s.runId}: ${s.reason}`);
+  console.log(`${opts.dryRun ? "Dry run: would clear" : "Cleared"} ${deleted} run(s); ${skipped.length} skipped (they still hold work that is not in the repo, or are in use).`);
+}
+
 program
   .command("clear [run-id]")
   .summary("Delete a run by id, or remove a stale run lock")
@@ -527,56 +583,25 @@ program
   .option("--lock", "remove the run lock left behind by a crashed run (give its run id when several runs hold a lock; needs --force)")
   .option("--force", "with --lock: remove the lock even though its owner cannot be confirmed dead")
   .option("--keep-worktrees", "keep the agents' worktrees and branches (and their snapshots), and still clear the run and its task memory")
-  .action((runId: string | undefined, opts: { project?: string; dryRun?: boolean; keepWorktrees?: boolean; lock?: boolean; force?: boolean }) => {
+  .option("--merged", "clear every finished run whose work is already in the repo; runs that still hold unmerged work are skipped and listed (combine with --dry-run to preview)")
+  .option("--older-than <age>", "with --merged: only runs that ended at least this long ago (14d, 12h, or a number of days)")
+  .action((runId: string | undefined, opts: { project?: string; dryRun?: boolean; keepWorktrees?: boolean; lock?: boolean; force?: boolean; merged?: boolean; olderThan?: string }) => {
     try {
       if (opts.lock) {
         if (runId) assertName("run", runId);
         return unlockProject(loadProject(opts.project), runId, !!opts.force);
       }
       if (opts.force) fail("--force only goes with --lock.");
-      if (!runId) fail("Give the run id to clear (see `agent-lyceum status --task-list`), or use --lock.");
+      if (opts.olderThan && !opts.merged) fail("--older-than only goes with --merged.");
+      if (opts.merged) {
+        if (runId) fail("--merged clears every finished run whose work is in the repo; do not name a run.");
+        if (opts.keepWorktrees) fail("--merged and --keep-worktrees do not go together: --merged only clears runs that leave nothing behind.");
+        return clearMerged(loadProject(opts.project), { dryRun: !!opts.dryRun, olderThan: opts.olderThan });
+      }
+      if (!runId) fail("Give the run id to clear (see `agent-lyceum status --task-list`), or use --merged or --lock.");
       const pr = loadProject(opts.project);
       const target = findRun(pr, runId).state;
-      const full = target.run_id;
-      const label = runLabel(target);
-      const showPlan = (plan: ReturnType<typeof planRunCleanup>) => {
-        console.log(`Run ${label}${plan.summary.slice(full.length)}`);
-        for (const i of plan.items) console.log(`  ${opts.dryRun ? "would delete" : "delete      "}  ${i.label}`);
-        for (const k of plan.keep) {
-          if (k.reason) console.log(`  kept          branch ${k.branch}: ${k.reason}`);
-          else console.log(`  kept          worktree of ${k.agent}: ${k.path} (branch ${k.branch})${k.files.length ? `, holding ${k.files.join(", ")}` : ""}`);
-        }
-      };
-      const refuse = (plan: ReturnType<typeof planRunCleanup>): never => {
-        for (const r of plan.refusals) console.error(`REFUSED  ${r}`);
-        return fail("Nothing was deleted.");
-      };
-      if (opts.dryRun) {
-        const plan = planRunCleanup(pr, full, { keepWorktrees: opts.keepWorktrees });
-        console.log("Dry run: nothing is deleted.");
-        showPlan(plan);
-        console.log("  would keep    the run's ## Decisions in the project's decision log (shared/common/decision-log/)");
-        if (plan.refusals.length) refuse(plan);
-        return;
-      }
-      const lease = takeLock(pr, full, { checkout: false });
-      try {
-        const plan = planRunCleanup(pr, full, { keepWorktrees: opts.keepWorktrees, lockHeld: true });
-        if (plan.refusals.length) refuse(plan);
-        showPlan(plan);
-        // The run folder (and its report) is about to go: keep the decisions first, and stop if they cannot be kept.
-        const kept = saveRunDecisions(pr, full);
-        if (kept.status === "saved") console.log(`  kept          decisions -> ${kept.file}`);
-        else if (kept.status === "none") console.log(`  no decisions to keep (${kept.reason})`);
-        const report = executeRunCleanup(plan);
-        if (report.failed.length) {
-          for (const f of report.failed) console.error(`FAILED  ${f.item.label}: ${f.error}`);
-          fail("Cleanup stopped at the first failure; fix it and repeat the same command to finish.");
-        }
-        console.log(`Deleted run ${label}: ${plan.summary.slice(full.length + 2)}`);
-      } finally {
-        lease.release();
-      }
+      if (!clearOneRun(pr, target.run_id, runLabel(target), { dryRun: !!opts.dryRun, keepWorktrees: !!opts.keepWorktrees })) fail("Nothing was deleted.");
     } catch (e) {
       fail((e as Error).message);
     }

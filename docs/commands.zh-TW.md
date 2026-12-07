@@ -152,7 +152,7 @@ agent 設有 `fallback` 備援鏈（見[備援模型](configuration.zh-TW.md#備
 
 ## clear
 
-**用法:** `clear <run> [-p name] [--dry-run] [--keep-worktrees]` · `clear --lock [run-id] [-p name] --force`
+**用法:** `clear <run> [-p name] [--dry-run] [--keep-worktrees]` · `clear --merged [--older-than age] [-p name] [--dry-run]` · `clear --lock [run-id] [-p name] --force`
 
 依 id、名稱或唯一前綴（前綴有歧義時會列出候選並以 `1` 結束）刪除一個任務（run）：它的 run 目錄（狀態、log、結果、被還原的受保護檔案修改的留存副本、信箱）、**任務記憶**（含交接筆記），以及各 agent 的 git worktree、branch 與快照 ref。全域與專案層（長期）記憶一律不會動。刪除前，`clear` 會先保留這個 run 的決策：把 `result.md` 的 `## Decisions`（以任務作為 Context、`## Not done` 作為 Consequences）寫到 `shared/common/decision-log/run-<id>.md`，每個 run 只存一次（已存在的檔案不會被覆寫），web console 的**決策**頁會顯示它。報告沒有列出決策（缺少、空白或寫 `None`）就不存。如果這筆紀錄寫不進去，就不會刪除任何東西。`--dry-run` 不會寫入。被中斷的 run（process 已不存在、也沒有正常結束）可直接 `clear`，不必先 `clear --lock --force`；殘留的 run 鎖由 `clear` 自行取代並移除。run 的 process 仍在執行（有存活的 process 持有它的鎖），或有 worktree 內的成果不在你的 repo 裡（未提交，或已提交但尚未整合進來）時會拒絕且什麼都不刪，並列出那些成果。絕不會順著 symlink 刪到專案 home 之外。進度會記在 `projects/<name>/cleanup/` 的 journal，所以中斷後重跑同一個指令即可完成。id 可用 `status --task-list` 查。
 
@@ -161,6 +161,13 @@ agent 設有 `fallback` 備援鏈（見[備援模型](configuration.zh-TW.md#備
 - `-p name`：專案。
 - `--dry-run`：只列出會刪除與會保留的項目。
 - `--keep-worktrees`：保留 worktree 與 branch，其餘照樣清除。
+
+**`clear --merged`** 一次清掉所有「不會留下任何東西」的已結束 run：它的 worktree 與 branch 都已進 repo，計畫沒有拒絕項、也沒有要保留的東西。仍在執行、含有未進 repo 的工作、或會保留 branch 的 run 都會跳過並列出原因，不會強刪。每個被清的 run 的處理方式和 `clear <run>` 完全相同（先保存決策）。它不接 run id，也不能和 `--keep-worktrees` 一起用。
+
+- `--older-than age`：只清結束至少這麼久的 run：`14d`、`12h`，或單純的天數。
+- `--dry-run`：只列出會清哪些、跳過哪些。
+
+每個 run 都有自己的 worktree 與各自安裝的相依套件，已結束的 run 會越積越多。已結束超過 7 天的 run 仍留著 worktree 時，`status` 與 `doctor` 會提示（`status --json` 的 `cleanup_advice`）；run 結束於結果分支時，也會印出合併後可用的 `clear` 指令。這些都只是建議；`clear` 只在你執行時才會跑。
 
 **`clear --lock`** 移除當機 run 留下的 run 鎖。每個執行中的 run 各持有一把鎖。沒有 `--force` 時只顯示鎖的持有者。不帶 run id 時處理唯一的那把鎖；有多個 run 各持有一把時會列出它們，並要求你指定是哪個 run。無法讀取的鎖檔也會一併清除。
 

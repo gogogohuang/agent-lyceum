@@ -152,7 +152,7 @@ Options:
 
 ## clear
 
-**Usage:** `clear <run> [-p name] [--dry-run] [--keep-worktrees]` · `clear --lock [run-id] [-p name] --force`
+**Usage:** `clear <run> [-p name] [--dry-run] [--keep-worktrees]` · `clear --merged [--older-than age] [-p name] [--dry-run]` · `clear --lock [run-id] [-p name] --force`
 
 Delete a task (run) by id, name or unique prefix (an ambiguous prefix lists the candidates and exits `1`): its run directory (state, log, result, kept copies of reverted protected-file edits, mailboxes), its **task memory** (the handoff notes included), and its agents' git worktrees, branches and snapshot refs. Global and project (long-term) memory is never touched. Before deleting, `clear` keeps what the run decided: the `## Decisions` of its `result.md` (with the task as context and `## Not done` as consequences) is written to `shared/common/decision-log/run-<id>.md`, once per run (an existing file is never overwritten), and the **決策** page of the web console shows it. A run whose report lists no decision (missing, empty or `None`) saves nothing. If the entry cannot be written, nothing is deleted. `--dry-run` writes nothing. A run that was interrupted (its process is gone, it never ended) is cleared directly, without `clear --lock --force` first; `clear` replaces and removes the stale run lock itself. It refuses, and deletes nothing, while the run's process is still running (a live process holds its lock) or while a worktree holds work that is not in your repo (uncommitted, or committed but not brought in); it lists that work. Symlinks are never followed out of the project home. Progress is journaled in `projects/<name>/cleanup/`, so an interrupted `clear` is finished by repeating the same command. List ids with `status --task-list`.
 
@@ -161,6 +161,13 @@ Options:
 - `-p name`: the project.
 - `--dry-run`: only print what would be deleted and kept.
 - `--keep-worktrees`: keep the worktrees and their branches, and still clear the rest.
+
+**`clear --merged`** clears, in one go, every finished run that leaves nothing behind: its worktrees and branches are all in the repo, so the plan has no refusal and keeps nothing. Runs that are still running, that hold work not in the repo, or that would keep a branch are skipped and listed with the reason; nothing is forced. Each cleared run is handled exactly like `clear <run>` (its decisions are kept first). It takes no run id and does not combine with `--keep-worktrees`.
+
+- `--older-than age`: only runs that ended at least this long ago: `14d`, `12h`, or a bare number of days.
+- `--dry-run`: print what would be cleared and what is skipped.
+
+Each run keeps its own worktrees with their own installed dependencies, so finished runs add up on disk. `status` and `doctor` say so (`cleanup_advice` in `status --json`) when finished runs older than 7 days still hold worktrees, and a run that ends on a result branch prints the `clear` command to use after the merge. They only suggest; `clear` runs only when you run it.
 
 **`clear --lock`** removes the run lock a crashed run left behind. Each active run holds its own lock. Without `--force` it only shows who holds the lock. Without a run id it acts on the only lock; when several runs hold one it lists them and asks you to name the run. A lock file that cannot be read is cleared too.
 
