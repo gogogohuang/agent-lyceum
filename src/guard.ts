@@ -279,6 +279,7 @@ export class ProtectedGuard {
     if (isLink(path.dirname(root)) || isLink(path.dirname(path.dirname(root)))) return;
     const now = readTree(root);
     const suspects = running.map((a) => a.name);
+    const reviewerInBatch = this.project.reviewer !== undefined && running.some((a) => a.name === this.project.reviewer);
     const fixedDirs = new Set<string>();
     const theirs = new Set(this.opts.otherPrefixes?.(this.baseStamp) ?? []);
     const own = new RegExp(`^(?:lessons|decisions)${escapeRe(path.sep)}${escapeRe(prefix)}-[a-z0-9-]+\\.md$`);
@@ -286,13 +287,20 @@ export class ProtectedGuard {
       const before = this.proposals.get(file) ?? null;
       const cur = now.get(file) ?? null;
       if (same(before, cur)) continue;
-      if (other.length) {
+      const ours = own.test(path.relative(root, file));
+      // Another live run keeps every change while only this run's author is awake, including the author's own.
+      if (!reviewerInBatch && other.length) {
         this.unattributed.push({ file, agents: suspects, otherRuns: other });
         continue;
       }
-      // A proposal of another live or just-finished call is that call's own, not a change by this agent.
+      // A proposal of another call or run is that writer's, including while this run's reviewer is awake.
       if (theirs.has(prefixOf(path.basename(file)))) continue;
-      let ok = own.test(path.relative(root, file));
+      // A reviewer batch restores only a change this run's own prefix can claim. Anything else, with another run live, stays.
+      if (reviewerInBatch && !ours && other.length) {
+        this.unattributed.push({ file, agents: suspects, otherRuns: other });
+        continue;
+      }
+      let ok = !reviewerInBatch && ours;
       if (ok && before && proposalStatusOf(before) !== "proposed" && proposalStatusOf(before) !== undefined) ok = false;
       if (ok && cur) {
         const st = proposalStatusOf(cur);

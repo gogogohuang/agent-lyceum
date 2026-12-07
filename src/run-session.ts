@@ -11,17 +11,17 @@ import { briefOf, digestOf, doneContract, mergeSteps, parseSteps, type DoneContr
 import { otherCallPrefixes, proposalForeignPrefixes, ProtectedGuard, runsStartedAfter, type GuardOptions } from "./guard.js";
 import { listRunLocks, lockHolderAlive } from "./project-lock.js";
 import { addBatch, askersWithAnswers, askReplyPath, checkAnswers, describeCheck, isComplete, markDelivered, parseAskBody, readAskReply, renderAnswers, resolveOptionLetters, writeAskReply } from "./ask-reply.js";
-import { deliver, deliverOnce, ensureAgentDirs, ensureProjectDirs, finishDone, listUnread, PENDING_DIR, readMessageNoFollow, rejectDone, routeOutboxes, unreadFiles, type InstanceRouting, type RouteResult } from "./mailbox.js";
+import { deliver, deliverOnce, ensureAgentDirs, ensureProjectDirs, finishDone, listUnread, markRead, PENDING_DIR, readMessageNoFollow, rejectDone, routeOutboxes, unreadFiles, type InstanceRouting, type ReviewAdmission, type RouteResult } from "./mailbox.js";
 import { type InstanceContainment, instanceContainment } from "./instance-containment.js";
 import { DEFAULT_MAX_INSTANCES, assertInstancesResumable, heldStallKey, instanceCap, ownersOf, parseSlotName, planAssignments, roleOfName, type HeldMsg } from "./instances.js";
-import { abandonClaim, attemptLogDir, sourceIdOf, beginAttempt, claimMessages, commitClaim, fault, finishAttempt, loadClaim, markOutputReady, parkOutbox, previousClaim, recoverRunMail, setClaimReadOnly, RouteJournal, type AttemptRecord, type ClaimRecord } from "./message-store.js";
+import { abandonClaim, attemptLogDir, sourceIdOf, beginAttempt, claimMessages, commitClaim, fault, finishAttempt, listAttempts, loadClaim, markOutputReady, parkOutbox, previousClaim, recoverRunMail, setClaimReadOnly, RouteJournal, type AttemptRecord, type ClaimRecord } from "./message-store.js";
 import { createRunLog } from "./run-log.js";
 import { endOutcome, resolveDoneOutcome } from "./run-outcome.js";
 import { crossRuntimeBlock } from "./review-gate.js";
 import { unboundCommands } from "./task-bind.js";
 import { capBatch, DEFAULT_MAX_AWAKE } from "./wake-cap.js";
 import { wakeIsReadOnly } from "./playbook.js";
-import { coordinatePolicy, ensureReviewerProposalDir, inboxDir, osSandboxAvailable, outboxDir, proposalsDir, readOnlyPolicy, sharedIndex } from "./policy.js";
+import { coordinatePolicy, ensureReviewerProposalDir, inboxDir, osSandboxAvailable, outboxDir, proposalsDir, readOnlyPolicy, reviewWakeDir, sharedIndex } from "./policy.js";
 import { buildSystemPrompt, buildUserPrompt, pickMessages } from "./prompt.js";
 import { collectDrafts, priorFailedAttempts, redoUserPrompt, type DraftsResult, type PriorAttempt } from "./redo.js";
 import { atomicWrite, readFileCapped } from "./fs-util.js";
@@ -29,7 +29,9 @@ import type { RunOutcome } from "./schema.js";
 import { trailers, withTrailers, type WorkerRef } from "./attribution.js";
 import { agentGit, assertWorktreeRunnable, beginCheckoutRun, checkoutHeadProblem, collectAgentChanges, commitWorkspace, dirtyPaths, existingAgentWorkspace, finishCheckoutBranch, finishLeadBranch, integrateAgentChanges, prepareAgentWorkspace, recutLeadWorkspace, refusedIntegration, remoteBaseNote, borrowedEdits, restoreWorkspaceEdits, rollbackCheckoutStart, snapshotBase, snapshotCheckout, snapshotCommit, snapshotHead, toplevel, workspaceDirty, workspaceStatusPaths, workingTreeHash, PINNED_CONFIG, type AgentWorkspace, type ChangeSet, type IntegrationResult, type ResultBranch, type WorkspacePlan, type WorkspaceMode } from "./worktree.js";
 import { bindRunProject, CHECKOUT_SCHEMA_VERSION, newRunId, newRunState, roundLimit, roundsLabel, saveRunState, type EndReason, type InstanceTable, type RunFailure, type RunState, type SentTopic, type VerifyRecord, type TriedModel } from "./run-store.js";
-import { soloProject } from "./solo.js";
+import { soloProject, soloReviewProject } from "./solo.js";
+import { MAX_REVIEW_NUDGES, MAX_REVIEW_SEND_BACKS, reviewAdmission, reviewsInSegment, reviewerWorkspaceBlock, SOLO_REVIEW_SCHEMA_VERSION, type ReviewWakeRecord } from "./solo-review.js";
+import YAML from "yaml";
 import { taskMessageBody, type PreparedTask } from "./task.js";
 import { must } from "./assert.js";
 import { modelForTier, wakeTier } from "./tiers.js";
@@ -142,6 +144,8 @@ export interface RunOptions {
   name?: string;
   /** Run only this member of the project, alone (`run --agent`). A resumed run uses the one recorded in its state. */
   soloAgent?: string;
+  /** Review that member's completed `done` inside the same run (`run --agent --reviewer`). A resumed run uses `state.solo_review`. */
+  soloReviewer?: string;
   /** Mark a new run as a commit tidy (`run --tidy`). */
   tidy?: boolean;
   /** The task for a new run; omit when resuming. */
@@ -271,19 +275,23 @@ export class RunSession {
   constructor(opts: RunOptions) {
 
     const { task, resume, runDir } = opts;
+    const soloName = resume ? resume.solo_agent : opts.soloAgent;
+    const reviewerName = resume ? resume.solo_review?.reviewer : opts.soloReviewer;
+    if (reviewerName && opts.plan.mode === "shared") {
+      const why = reviewerWorkspaceBlock("shared");
+      if (why) throw new Error(why);
+    }
+    const narrowed = soloName ? (reviewerName ? soloReviewProject(opts.project, soloName, reviewerName) : soloProject(opts.project, soloName)) : opts.project;
     // A run whose slot table no longer fits the configuration is refused before anything is written.
     if (resume?.instances) {
-      const soloOf = resume.solo_agent;
-      const cfgBase = soloOf ? soloProject(opts.project, soloOf) : opts.project;
-      assertInstancesResumable(cfgBase, resume.instances, path.basename(runDir), cfgBase.name, opts.instanceCheck ?? instanceContainment(cfgBase, runDir, resume.mail_layout).check);
+      assertInstancesResumable(narrowed, resume.instances, path.basename(runDir), narrowed.name, opts.instanceCheck ?? instanceContainment(narrowed, runDir, resume.mail_layout).check);
     }
     if (resume?.end_reason === "waiting") RunSession.assertAnswered(runDir, resume.run_id);
     if (opts.followup && resume?.end_reason !== "done") throw new Error("followup needs a finished (done) run");
     if (!task && !resume) throw new Error("runTeam needs a task or a run to resume");
     const invoke = opts.invoker ?? realInvoker;
     const say = opts.log ?? ((s: string) => console.log(s));
-    const soloName = resume ? resume.solo_agent : opts.soloAgent;
-    const base = soloName ? soloProject(opts.project, soloName) : opts.project;
+    const base = narrowed;
     const cfg = base.dispatcher;
     const runId = path.basename(runDir);
     const layout = resume ? resume.mail_layout : "run";
@@ -361,6 +369,15 @@ export class RunSession {
         state.max_rounds = roundLimit(state, cfg.max_rounds);
         state.result_branch = undefined;
         state.done_rejections = 0;
+        if (state.solo_review) {
+          state.solo_review.send_backs = 0;
+          state.solo_review.nudges = 0;
+          delete state.solo_review.pending_source;
+          delete state.solo_review.keep_session;
+          delete state.solo_review.consumed_reply;
+          delete state.solo_review.record;
+          delete state.solo_review.transition;
+        }
         state.verify_rejections = undefined;
         state.verify_rejected = undefined;
         // The progress so far stays shown: the follow-up's own steps are added after it.
@@ -388,6 +405,7 @@ export class RunSession {
         mail_layout: layout,
         workspace_mode: stateMode,
         solo_agent: soloName,
+        ...(reviewerName ? { solo_review: { reviewer: reviewerName, send_backs: 0, nudges: 0 } } : {}),
         lead_workspace: concurrent ? true : undefined,
         ...(plan.taskBranch !== undefined
           ? { task_branch: plan.taskBranch, base_ref: plan.baseRef, base_sha: plan.baseSha, origin_url: plan.originUrl, ...(plan.checkoutFrom !== undefined ? { checkout_from: plan.checkoutFrom } : {}) }
@@ -396,7 +414,9 @@ export class RunSession {
             : {}),
       });
       // Only a checkout run is written as v4 (it must not be started by a binary that does not know its branch); the others stay as they were.
+      // A reviewer run is v5, and that assignment stays after the checkout line so a checkout run with a reviewer is not left at 4.
       if (plan.taskBranch !== undefined) state.schema_version = CHECKOUT_SCHEMA_VERSION;
+      if (state.solo_review) state.schema_version = SOLO_REVIEW_SCHEMA_VERSION;
       const seed = parseSteps(task!.content, false);
       if (seed.length) state.steps = seed;
     }
@@ -422,12 +442,20 @@ export class RunSession {
         if (!fs.existsSync(prev) && fs.existsSync(legacy)) fs.copyFileSync(legacy, prev);
         const handoffIdx = sharedIndex(project);
         const handoffLine = handoffIdx && fs.existsSync(handoffIdx) ? ` The handoff notes written for follow-ups are in \`${handoffIdx}\`.` : "";
+        // The previous segment has ended. An unread verdict would be picked before the new task.
+        if (state.solo_review) markRead(listUnread(project, project.lead).filter((m) => m.meta.type === "reply" && m.meta.verdict).map((m) => m.file));
+        const taskFile = path.join(runDir, "task.md");
+        // A run without a reviewer keeps the follow-up mail it had before solo review. The wrapper is only for a review.
+        const original = state.solo_review && fs.existsSync(taskFile) ? fs.readFileSync(taskFile, "utf8").trim() : "";
+        const quoted = original
+          ? `<user_task note="the user's original request, verbatim; judge the work against it, not only against the lead's acceptance criteria">\n${original}\n</user_task>\n\n`
+          : "";
         deliver(project, {
           from: "user",
           to: project.lead,
           type: "task",
           subject: opts.followup.text.split("\n").find((l) => l.trim())?.slice(0, 80) ?? "Follow-up",
-          body: `## Goal\n${opts.followup.text.trimEnd()}\n\n## Acceptance criteria\n${followupAcceptance(path.join(runDir, "task.md"))}\n\n## Scope\nThis run's earlier work and files.\n\n## Upstream\nThe previous final report is in \`${path.join(runDir, `done-${n}.md`)}\`; the original task is in \`${path.join(runDir, "task.md")}\`.${handoffLine}\n${state.step_base?.length ? "\n## Progress\nThe earlier checklist stays in the progress; your `## Steps` lists only this follow-up's steps, which are shown after it.\n" : ""}`,
+          body: `${quoted}## Goal\n${opts.followup.text.trimEnd()}\n\n## Acceptance criteria\n${followupAcceptance(taskFile)}\n\n## Scope\nThis run's earlier work and files.\n\n## Upstream\nThe previous final report is in \`${path.join(runDir, `done-${n}.md`)}\`; the original task is in \`${taskFile}\`.${handoffLine}\n${state.step_base?.length ? "\n## Progress\nThe earlier checklist stays in the progress; your `## Steps` lists only this follow-up's steps, which are shown after it.\n" : ""}`,
         });
         log("reopen", { n });
       }
@@ -796,9 +824,10 @@ export class RunSession {
 
 
   private pendingAgents(): ResolvedAgent[] {
-    const { project } = this;
+    const { project, state } = this;
     const rows = Object.values(project.agents)
       .filter((a) => !this.refused.has(a.name))
+      .filter((a) => !(state.solo_review?.pending_source && a.name === project.lead))
       .map((a) => ({ a, files: unreadFiles(project, a.name) }))
       .flatMap((r) => (r.files[0] ? [{ a: r.a, first: path.basename(r.files[0]) }] : []));
     rows.sort((x, y) => x.first.localeCompare(y.first));
@@ -831,16 +860,20 @@ export class RunSession {
     const spaces = this.leadSpace ? { ...this.batchSpaces, [project.lead]: this.leadSpace } : this.batchSpaces;
     const aproject = Object.keys(spaces).length ? { ...project, workspaces: spaces } : project;
     const coordinate = agent.name === project.lead && !project.solo;
-    const readOnly = coordinate || (agent.name !== project.lead && wakeIsReadOnly(unread.map((m) => ({ type: m.meta.type, playbook: m.meta.playbook, read_only: m.meta.read_only }))));
+    // The reviewer stays read-only for the whole run. A failure mail must not make the next wake writable.
+    const reviewerWake = project.reviewer !== undefined && agent.name === project.reviewer;
+    if (reviewerWake) this.bindReviewWake(claim.id);
+    const replyDir = reviewerWake && state.solo_review?.record?.wake === claim.id ? reviewWakeDir(project, agent.name, claim.id) : undefined;
+    const readOnly = coordinate || reviewerWake || (agent.name !== project.lead && wakeIsReadOnly(unread.map((m) => ({ type: m.meta.type, playbook: m.meta.playbook, read_only: m.meta.read_only }))));
     const base = {
       project: aproject,
       agent,
       workDir,
       workspace: spaces[agent.name],
-      systemPrompt: buildSystemPrompt(aproject, agent),
+      systemPrompt: buildSystemPrompt(aproject, agent, replyDir),
       userPrompt: buildUserPrompt(project, agent, queue, unread.length, (state.reopened?.length ?? 0) > 0, this.userTask()),
       timeoutSec: cfg.wake_timeout_sec,
-      policy: coordinate ? coordinatePolicy(aproject, agent) : readOnly ? readOnlyPolicy(aproject, agent) : undefined,
+      policy: coordinate ? coordinatePolicy(aproject, agent) : readOnly ? readOnlyPolicy(aproject, agent, replyDir) : undefined,
     };
     const ws = spaces[agent.name];
     if (readOnly) {
@@ -880,8 +913,11 @@ export class RunSession {
     // A lead's `tier` (spec 24.5.3): only for an agent with a ladder, and only a valid value counts.
     const messageIds = unread.map((m) => m.meta.id);
     const tag = mailTag(messageIds);
+    // A review send-back keeps the implementer's transcript even when `resume` is off.
+    const soloAuthor = !!state.solo_review && agent.name === project.lead;
+    const keepSession = soloAuthor && state.solo_review?.keep_session === true;
     // A new mail drops every stored transcript. A redo keeps only a session saved for this same mail.
-    if (agent.resume) {
+    if (agent.resume && !keepSession) {
       const opening = priorFailedAttempts(runDir, agent.name, messageIds, "wake");
       if (opening.prior.length > 0) retainSessionsForMail(state, agent.name, tag);
       else dropAgentSessions(state, agent.name);
@@ -964,7 +1000,14 @@ export class RunSession {
         const retryN = chain ? ctx.candidateAttempt : attempt;
         say(`[round ${roundsLabel(state.rounds, state.max_rounds)}] waking ${agent.name} (${chain ? modelLabel(c) : agent.runtime}${c.tiered ? `, tier ${tier}` : ""})${retryN ? ` — retry ${retryN}` : ""}`);
         // Retry and redo load the session stored before this attempt. A new mail stored nothing (it was dropped above).
-        const sessionId = agent.resume && (attempt > 0 || redo.prior.length > 0) ? state.sessions[sessionKey] : undefined;
+        // A solo review send-back passes the stored session even when `resume` is off.
+        const sessionId = soloAuthor
+          ? keepSession || attempt > 0 || redo.prior.length > 0
+            ? state.sessions[sessionKey]
+            : undefined
+          : agent.resume && (attempt > 0 || redo.prior.length > 0)
+            ? state.sessions[sessionKey]
+            : undefined;
         const userPrompt = redoUserPrompt(base.userPrompt, { attempt, error: ctx.previous?.error, prior: redo.prior, drafts: redo.drafts, taskMemory: agent.memory.task });
         const handling = unread.map((m) => ({ from: m.meta.from, type: m.meta.type, subject: m.meta.subject, brief: briefOf(m.body), digest: digestOf(m.meta.type, m.body) }));
         // What the panel shows for the message being worked on is uncut; the wake record below keeps the short digest.
@@ -991,10 +1034,11 @@ export class RunSession {
           timedOut: false,
           error: e.message,
         }));
-        if (result.ok && result.sessionId && agent.resume) {
+        if (result.ok && result.sessionId && (agent.resume || soloAuthor)) {
           state.sessions[sessionKey] = result.sessionId;
           state.session_mail = { ...state.session_mail, [sessionKey]: tag };
         }
+        if (result.ok && keepSession && state.solo_review) delete state.solo_review.keep_session;
         if (result.outputTokens) state.output_tokens += result.outputTokens;
         state.cache_read_tokens += result.cacheReadTokens ?? 0;
         state.cache_write_tokens += result.cacheWriteTokens ?? 0;
@@ -1042,13 +1086,13 @@ export class RunSession {
         }
         if (result.cancelled) {
           // Stopped on purpose: not a failure to report. Its output is set aside (its input stays unread for the resume, below).
-          const parked = parkOutbox(runDir, outboxDir(project, agent.name), att.id);
+          const parked = parkOutbox(runDir, this.attemptOutbox(agent.name, claim.id), att.id);
           fault("park:before-finish");
           finishAttempt(runDir, att.id, "failed", { error: "cancelled", parked });
           return result;
         }
         // A failed attempt's output is never trusted: park it under the attempt, away from the next attempt's result.
-        const parked = parkOutbox(runDir, outboxDir(project, agent.name), att.id);
+        const parked = parkOutbox(runDir, this.attemptOutbox(agent.name, claim.id), att.id);
         fault("park:before-finish");
         finishAttempt(runDir, att.id, "failed", { error: result.error, parked });
         say(`  ${agent.name} failed: ${result.error ?? "unknown error"}`);
@@ -1217,6 +1261,329 @@ export class RunSession {
     this.saveState();
   }
 
+  /** Park a completed `done` and ask the reviewer to judge it. The run stays open. */
+  private holdDoneForReview(done: NonNullable<RouteResult["done"]>, report: string): void {
+    const review = this.state.solo_review;
+    if (!review) return;
+    const source = sourceIdOf(done.from, done.file);
+    const file = path.join(this.runDir, "pending-done.md");
+    atomicWrite(file, serializePendingDone({ subject: done.subject, body: done.body, open_pr: done.meta.open_pr === true, report, verification: this.doneVerification }));
+    review.pending_source = source;
+    this.openReviewRecord(source);
+    this.saveState();
+    parkDoneFile(done.file);
+    this.deliverHeldReview(source, report);
+  }
+
+  /**
+   * A new record for `source`. The segment's reminder count is kept.
+   * Nothing is admitted until `bindReviewWake` stores the claim id.
+   */
+  private openReviewRecord(source: string): void {
+    const review = this.state.solo_review;
+    if (!review) return;
+    const carried = review.nudges ?? 0;
+    review.record = {
+      source,
+      wake: "",
+      owed: carried,
+      sent: carried,
+      ...(carried > 0 ? { floor: carried } : {}),
+      phase: "pending",
+      bound: false,
+    };
+    delete review.transition;
+  }
+
+  /** The reviewer wake is claimed. Its reply directory is created here. Only that directory may be admitted. */
+  private bindReviewWake(claimId: string): void {
+    const review = this.state.solo_review;
+    const record = review?.record;
+    if (!review?.pending_source || !record || !review.reviewer) return;
+    if (record.phase !== "pending" || record.reply || record.source !== review.pending_source) return;
+    fs.mkdirSync(reviewWakeDir(this.project, review.reviewer, claimId), { recursive: true });
+    record.wake = claimId;
+    record.bound = true;
+    delete record.prior;
+    this.saveState();
+  }
+
+  /** Where this attempt's mail is. A bound reviewer wake uses its own directory, so a failed attempt cannot leave a verdict behind. */
+  private attemptOutbox(agentName: string, claimId: string): string {
+    const review = this.state.solo_review;
+    if (review?.reviewer === agentName && review.record?.bound === true && review.record.wake === claimId) return reviewWakeDir(this.project, agentName, claimId);
+    return outboxDir(this.project, agentName);
+  }
+
+  private reviewAdmission(batch: ResolvedAgent[]): ReviewAdmission {
+    const review = this.state.solo_review;
+    const reviewer = review?.reviewer;
+    const record = review?.record;
+    const owningWake = reviewer && batch.some((agent) => agent.name === reviewer) ? this.claims.get(reviewer)?.id : undefined;
+    const owningDir = reviewer && record?.bound === true && record.wake ? reviewWakeDir(this.project, reviewer, record.wake) : undefined;
+    return {
+      dir: owningDir,
+      decide: (file) => reviewAdmission(record, path.dirname(file), owningWake, owningDir),
+      chose: (reply) => {
+        const record = this.state.solo_review?.record;
+        if (!record || record.reply) return;
+        record.reply = reply.id;
+        record.verdict = reply.verdict;
+        record.phase = "judged";
+        this.saveState();
+      },
+    };
+  }
+
+  /** The `done` is already parked and `pending_source` matches: move it if it is still in the outbox, then send the review task again. */
+  private redeliverHeldReview(done: NonNullable<RouteResult["done"]>): void {
+    const source = this.state.solo_review?.pending_source;
+    if (!source) return;
+    const file = path.join(this.runDir, "pending-done.md");
+    const pending = parsePendingDone(fs.readFileSync(file, "utf8"), file);
+    parkDoneFile(done.file);
+    this.deliverHeldReview(source, pending.report);
+  }
+
+  private deliverHeldReview(source: string, report: string): void {
+    const reviewer = this.state.solo_review?.reviewer;
+    if (!reviewer) return;
+    const task = this.userTask();
+    const quoted = task
+      ? `<user_task note="the user's original request, verbatim; judge the work against it, not only against the lead's acceptance criteria">\n${task.text.trimEnd()}\n</user_task>\n\n`
+      : "";
+    deliverOnce(this.project, this.journal(), `solo-review:${source}`, {
+      from: "dispatcher",
+      to: reviewer,
+      type: "task",
+      subject: `Review ${this.project.lead}'s done`,
+      body: `${quoted}${report}`,
+      read_only: true,
+    });
+  }
+
+  /** The reminder already counted in `nudges`. The same source key writes it again after a crash. */
+  private deliverReviewNudge(source: string, n: number): void {
+    const reviewer = this.state.solo_review?.reviewer;
+    if (!reviewer) return;
+    deliverOnce(this.project, this.journal(), `solo-review-nudge:${source}:${n}`, {
+      from: "dispatcher",
+      to: reviewer,
+      type: "task",
+      subject: `Review ${this.project.lead}'s done`,
+      body: `Send one reply to ${this.project.lead} with a verdict (\`pass\`, \`changes_requested\` or \`fail\`). A reply without a verdict does not count.`,
+      read_only: true,
+    });
+  }
+
+  /** A `pass` in this segment ends the run with the parked report. The reply body is part of the published report. Archiving waits until after `review:settled`. */
+  private finishReviewedDone(replyFile: string | undefined, faulting = true): void {
+    const file = path.join(this.runDir, "pending-done.md");
+    const pending = parsePendingDone(fs.readFileSync(file, "utf8"), file);
+    const reply = replyFile && fs.existsSync(replyFile) ? readMessageNoFollow(replyFile) : undefined;
+    const note = "Review verdict: pass.";
+    const merged = reply ? `${pending.report.trimEnd()}\n\n${reply.body.trim()}\n` : pending.report;
+    const n = (this.state.reopened?.length ?? 0) + 1;
+    const report = publishReviewReport(merged, "completed", note);
+    atomicWrite(path.join(this.runDir, RESULT_FILE), report);
+    atomicWrite(path.join(this.runDir, `done-${n}.md`), report);
+    this.doneMessage = { subject: pending.subject, body: pending.body };
+    this.doneOutcome = "completed";
+    this.doneNote = note;
+    this.doneVerification = pending.verification ?? this.doneVerification;
+    this.openPrRequested = pending.open_pr;
+    const review = this.state.solo_review;
+    if (reply && review?.pending_source) this.noteConsumed(reply.meta.id);
+    if (review?.record && review.pending_source && review.record.source === review.pending_source) {
+      review.record.note = note;
+      review.record.phase = "judged";
+      if (reply) review.record.reply = reply.meta.id;
+      review.record.verdict = "pass";
+    } else if (review?.pending_source && !review.record && reply) {
+      review.transition = { source: review.pending_source, reply: reply.meta.id, outcome: "completed" };
+    }
+    this.endReason = "done";
+    this.saveState();
+    if (faulting) fault("review:settled");
+    if (replyFile) markReadIfUnread(replyFile);
+  }
+
+  /**
+   * Judge a parked done. Returns true when this settle consumed the review
+   * (a verdict, a nudge, or the run ending), so nothing later may end it another way.
+   * The oldest unconsumed verdict wins. A later reply cannot replace it.
+   */
+  private judgeHeldReview(batch: ResolvedAgent[], results: WakeOutcome[], delivered: RouteResult["delivered"]): boolean {
+    const review = this.state.solo_review;
+    if (!review?.pending_source) return false;
+    if (review.record) {
+      if (review.record.source !== review.pending_source) return false;
+      if (review.record.phase === "judged" && review.record.reply && review.record.verdict) return this.applyRecord(review.record, true);
+      if (review.record.phase === "pending" && !review.record.reply) return this.countReminder(batch, results);
+      return false;
+    }
+    if (review.transition) return false;
+    const winner = this.unconsumedReviewReply();
+    const deliveredReply = [...delivered].reverse().find((d) => d.from === review.reviewer && d.verdict);
+    const reply = winner
+      ? { from: winner.meta.from, to: winner.meta.to, id: winner.meta.id, file: winner.file, type: winner.meta.type, subject: winner.meta.subject, verdict: winner.meta.verdict }
+      : deliveredReply;
+    if (winner) this.rememberReview(winner, true);
+    if (reply?.verdict === "pass") {
+      const segmentStart = this.state.reopened?.[this.state.reopened.length - 1]?.at ?? "";
+      const recorded = reviewsInSegment(this.state.reviews ?? [], segmentStart).some((r) => r.id === reply.id || (r.id === undefined && r.reviewer === review.reviewer && r.verdict === "pass"));
+      if (recorded) {
+        this.finishReviewedDone(reply.file);
+        return true;
+      }
+    }
+    if (reply?.verdict === "changes_requested") {
+      this.noteConsumed(reply.id);
+      if ((review.send_backs ?? 0) >= MAX_REVIEW_SEND_BACKS) {
+        const body = readMessageNoFollow(reply.file).body;
+        this.closeHeldReview(`Review ended on changes_requested after ${review.send_backs} send-backs.`, body, reply.id);
+        markReadIfUnread(reply.file);
+      } else {
+        review.send_backs = (review.send_backs ?? 0) + 1;
+        delete review.pending_source;
+        review.keep_session = true;
+        this.saveState();
+      }
+      return true;
+    }
+    if (reply?.verdict === "fail") {
+      this.noteConsumed(reply.id);
+      this.closeHeldReview("Review verdict: fail.", readMessageNoFollow(reply.file).body, reply.id);
+      markReadIfUnread(reply.file);
+      return true;
+    }
+    const idx = batch.findIndex((a) => a.name === review.reviewer);
+    if (idx < 0 || results[idx]?.ok !== true) return false;
+    if ((review.nudges ?? 0) >= MAX_REVIEW_NUDGES) {
+      this.closeHeldReview("The reviewer did not send a reply with a verdict.");
+      return true;
+    }
+    review.nudges = (review.nudges ?? 0) + 1;
+    this.saveState();
+    fault("review:nudge");
+    this.deliverReviewNudge(review.pending_source, review.nudges);
+    return true;
+  }
+
+  /**
+   * Apply a judged wake record. Terminal steps (publish, archive) are safe to repeat.
+   * `pending_source` stays until the same save that writes the outcome.
+   */
+  private applyRecord(record: ReviewWakeRecord, faulting: boolean): boolean {
+    const review = this.state.solo_review;
+    if (!review?.pending_source || record.source !== review.pending_source) return false;
+    if (record.terminal === "no-verdict" || this.legacyJudgedExhaustion(record)) {
+      this.closeHeldReview(record.note ?? "The reviewer did not send a reply with a verdict.", undefined, undefined, faulting);
+      return true;
+    }
+    if (!record.verdict || !record.reply) return false;
+    const file = this.replyFileById(record.reply);
+    if (file) {
+      const reply = readMessageNoFollow(file);
+      this.rememberReview({ meta: { id: reply.meta.id, from: reply.meta.from, verdict: reply.meta.verdict, subject: reply.meta.subject } });
+    }
+    if (record.verdict === "pass") {
+      this.finishReviewedDone(file, faulting);
+      return true;
+    }
+    if (record.verdict === "changes_requested") {
+      if ((review.send_backs ?? 0) >= MAX_REVIEW_SEND_BACKS) {
+        const body = file ? readMessageNoFollow(file).body : undefined;
+        this.closeHeldReview(`Review ended on changes_requested after ${review.send_backs} send-backs.`, body, record.reply, faulting);
+        return true;
+      }
+      this.noteConsumed(record.reply);
+      review.send_backs = (review.send_backs ?? 0) + 1;
+      delete review.pending_source;
+      review.keep_session = true;
+      this.saveState();
+      return true;
+    }
+    const body = file ? readMessageNoFollow(file).body : undefined;
+    this.closeHeldReview(record.note ?? "Review verdict: fail.", body, record.reply, faulting);
+    return true;
+  }
+
+  /**
+   * A v5 judged exhaustion saved before `terminal` existed: a note, no reply, no verdict, and the reminder counters already used up.
+   * A pending review with no verdict is not this shape; that one still gets its reminder.
+   */
+  private legacyJudgedExhaustion(record: ReviewWakeRecord): boolean {
+    const review = this.state.solo_review;
+    if (!review || record.phase !== "judged" || record.reply || record.verdict || record.terminal || !record.note) return false;
+    return record.sent >= MAX_REVIEW_NUDGES || (review.nudges ?? 0) >= MAX_REVIEW_NUDGES;
+  }
+
+  /** A successful reviewer wake with no verdict owes a reminder. Saved before the claim is committed, so a crash there still sends it. */
+  private noteOwedReminder(batch: ResolvedAgent[], results: WakeOutcome[]): void {
+    const review = this.state.solo_review;
+    if (!review?.record) return;
+    const record = review.record;
+    if (record.phase !== "pending" || record.reply) return;
+    if (!review.pending_source || record.source !== review.pending_source) return;
+    const idx = batch.findIndex((a) => a.name === review.reviewer);
+    if (idx < 0 || results[idx]?.ok !== true) return;
+    if (record.owed !== record.sent) return;
+    record.owed = record.sent + 1;
+  }
+
+  /** The reviewer woke with no verdict. The owed reminder was recorded before this count. */
+  private countReminder(batch: ResolvedAgent[], results: WakeOutcome[]): boolean {
+    const review = this.state.solo_review;
+    const record = review?.record;
+    if (!review?.pending_source || !record) return false;
+    const idx = batch.findIndex((a) => a.name === review.reviewer);
+    if (idx < 0 || results[idx]?.ok !== true) return false;
+    if (record.sent >= MAX_REVIEW_NUDGES) {
+      this.closeHeldReview("The reviewer did not send a reply with a verdict.");
+      return true;
+    }
+    const n = record.sent + 1;
+    if (record.owed < n) record.owed = n;
+    record.sent = n;
+    review.nudges = n;
+    this.saveState();
+    fault("review:nudge");
+    this.deliverReviewNudge(review.pending_source, n);
+    return true;
+  }
+
+  /** End a parked review as partial. `extra` is appended to the stored report (the reply body). `pending_source` stays until the terminal outcome is saved. */
+  private closeHeldReview(note: string, extra?: string, replyId?: string, faulting = true): void {
+    const file = path.join(this.runDir, "pending-done.md");
+    const pending = parsePendingDone(fs.readFileSync(file, "utf8"), file);
+    const n = (this.state.reopened?.length ?? 0) + 1;
+    const merged = extra ? `${pending.report.trimEnd()}\n\n${extra.trim()}\n` : pending.report;
+    const report = publishReviewReport(merged, "partial", note);
+    atomicWrite(path.join(this.runDir, RESULT_FILE), report);
+    atomicWrite(path.join(this.runDir, `done-${n}.md`), report);
+    this.doneMessage = { subject: pending.subject, body: pending.body };
+    this.doneOutcome = "partial";
+    this.doneNote = note;
+    const review = this.state.solo_review;
+    if (replyId && review) this.noteConsumed(replyId);
+    if (review?.record && review.pending_source && review.record.source === review.pending_source) {
+      review.record.note = note;
+      review.record.phase = "judged";
+      if (replyId) review.record.reply = replyId;
+      else review.record.terminal = "no-verdict";
+    } else if (review?.pending_source && !review.record) {
+      review.transition = { source: review.pending_source, reply: replyId ?? "", outcome: "partial", note };
+    }
+    this.endReason = "done";
+    this.saveState();
+    if (faulting) fault("review:settled");
+    if (replyId) {
+      const replyFile = this.replyFileById(replyId);
+      if (replyFile) markReadIfUnread(replyFile);
+    }
+  }
+
 
   /** After a batch (or, on resume, before the first one): revert guarded edits, route mail, detect done / lead failure. */
   private async settle(batch: ResolvedAgent[], results: WakeOutcome[]): Promise<void> {
@@ -1255,14 +1622,22 @@ export class RunSession {
       }
       if (ws && results[i]?.ok) this.integrateMember(a, ws, id ?? `${a.name}-${state.rounds}`);
     });
-    const route = routeOutboxes(project, this.routing());
+    const route = routeOutboxes(project, this.routing(), state.solo_review?.record ? this.reviewAdmission(batch) : undefined);
     for (const m of route.delivered) {
       const a = m.verdict ? (project.agents[m.from] ?? project.agents[roleOfName(project.agents, m.from)]) : undefined;
       if (!m.verdict || !a) continue;
-      state.reviews = [...(state.reviews ?? []), { reviewer: a.name, ...(this.workerRef(a).model ? { model: this.workerRef(a).model } : {}), verdict: m.verdict, subject: m.subject, at: new Date().toISOString() }];
+      if (state.solo_review && m.from === state.solo_review.reviewer) {
+        const winner = state.solo_review.record?.reply;
+        if (winner && winner !== m.id) continue;
+      }
+      this.rememberReview({ meta: { id: m.id, from: a.name, verdict: m.verdict, subject: m.subject } });
     }
     // A done that breaks the completion contract goes back to the lead (a limited number of times).
     let contract: DoneContract | undefined;
+    if (route.done && state.solo_review?.pending_source && sourceIdOf(route.done.from, route.done.file) === state.solo_review.pending_source) {
+      this.redeliverHeldReview(route.done);
+      route.done = undefined;
+    }
     if (route.done) {
       // Steps from before the last reopen were judged by the earlier done; only this segment's must be ticked.
       const earlier = new Set((state.step_base ?? []).map((x) => x.text));
@@ -1285,7 +1660,7 @@ export class RunSession {
       }
     }
     let gateFailure: { note: string } | undefined;
-    if (route.done && contract && contract.missing.length === 0 && contract.outcome === "completed") {
+    if (route.done && contract && contract.missing.length === 0 && contract.outcome === "completed" && !state.solo_review) {
       const why = crossRuntimeBlock(project, state, this.opts.plan.mode === "worktree" ? "worktree" : "shared");
       if (why && (state.done_rejections ?? 0) < MAX_DONE_REJECTIONS) {
         state.done_rejections = (state.done_rejections ?? 0) + 1;
@@ -1322,6 +1697,7 @@ export class RunSession {
     this.noteTierIgnored(route);
     this.noteFlagIgnored("playbook", route.playbookIgnored);
     this.noteFlagIgnored("read_only", route.readOnlyIgnored);
+    this.noteOwedReminder(batch, results);
     const askAccepted = this.handleAsks(route);
     for (const d of route.delivered) log("route", d);
     const handedOff = (from: string, t: SentTopic) => {
@@ -1364,7 +1740,6 @@ export class RunSession {
         );
       }
       this.doneMessage = { subject: route.done.subject, body: route.done.body };
-      this.openPrRequested = route.done.meta.open_pr === true;
       const resolved = resolveDoneOutcome(must(contract, "completion contract of the done report"), state.done_rejections ?? 0, state.blocked_integrations ?? [], verified?.failure, gateFailure);
       this.doneOutcome = resolved.outcome;
       this.doneNote = resolved.note;
@@ -1380,6 +1755,11 @@ export class RunSession {
         log("done-advisory", { missing: contract?.warnings });
       }
       const report = `# ${route.done.subject}\n\n**Outcome:** ${this.doneOutcome}${this.doneNote ? ` (${this.doneNote})` : ""}\n\n${advisory}${route.done.body.trimEnd()}\n${verified ? `\n${verificationSection(verified.record, must(project.verify, "verify settings"), verified.cwd)}` : ""}`;
+      if (state.solo_review && resolved.outcome === "completed") {
+        this.holdDoneForReview(route.done, report);
+        return;
+      }
+      this.openPrRequested = route.done.meta.open_pr === true;
       atomicWrite(path.join(runDir, RESULT_FILE), report);
       atomicWrite(path.join(runDir, `done-${(state.reopened?.length ?? 0) + 1}.md`), report);
       this.pendingDoneFile = route.done.file;
@@ -1387,6 +1767,7 @@ export class RunSession {
       this.endReason = "done";
       return;
     }
+    if (this.judgeHeldReview(batch, results, route.delivered)) return;
     if (this.endReason) return; // cancelled while verifying: nothing later may change why the run ended
     if (askAccepted) {
       this.endReason = "waiting";
@@ -1561,7 +1942,12 @@ export class RunSession {
       const message = withTrailers(
         `agent-lyceum: ${project.lead}'s work for run ${runId}`,
         state.task_summary,
-        trailers({ implementers: state.implementers, lead: lead ? this.workerRef(lead) : undefined, reviews: state.reviews, runId }),
+        trailers({
+          implementers: state.implementers,
+          lead: lead ? this.workerRef(lead) : undefined,
+          reviews: state.solo_review ? reviewsInSegment(state.reviews ?? [], state.reopened?.[state.reopened.length - 1]?.at ?? "") : state.reviews,
+          runId,
+        }),
       );
       const patch = path.join(runDir, "lead.patch");
       const rb = this.leadSpace ? finishLeadBranch(this.leadSpace, message, patch) : finishCheckoutBranch(project.dir, where.branch, must(state.base_sha, "base_sha"), message, patch);
@@ -1665,6 +2051,7 @@ export class RunSession {
   private async recover(): Promise<void> {
     const { say, runId, runDir, project, wsMode, log } = this;
     if (this.resume?.end_reason === "waiting") this.deliverAnswers();
+    this.reconcileReviewAttempt();
     const rec = recoverRunMail(runDir, { outboxOf: (agent) => outboxDir(project, agent) });
     for (const i of rec.interrupted) {
       this.note(
@@ -1695,14 +2082,180 @@ export class RunSession {
       }
     }
     for (const c of rec.abandoned) say(`  ${c.agent}'s unfinished wake-up is redone: its ${c.message_ids.length} message(s) stay unread`);
-    await this.settle([], []);
+    // A reviewer wake that finished before the crash still owes its verdict or its reminder. Settle it before its mail is consumed.
+    const reviewerName = this.state.solo_review?.reviewer;
+    const readyReview = reviewerName ? rec.ready.filter((c) => c.agent === reviewerName) : [];
+    const reviewBatch: ResolvedAgent[] = [];
+    const reviewResults: WakeOutcome[] = [];
+    for (const c of readyReview) {
+      const agent = project.agents[c.agent];
+      if (!agent) continue;
+      this.claims.set(c.agent, c);
+      reviewBatch.push(agent);
+      reviewResults.push({ ok: true });
+    }
+    await this.settle(reviewBatch, reviewResults);
     // Wake-ups that had finished before the crash: their output is routed now, so their input is consumed.
     for (const c of rec.ready) commitClaim(runDir, c.id);
   }
 
 
+  /**
+   * A reviewer attempt can be `output_ready` while its claim is still `claimed`: the attempt is saved first.
+   * Promote that claim before recovery abandons it, so the reply in the wake directory is routed.
+   * An attempt that is still `started` is unfinished and is left for the normal abandon path.
+   */
+  private reconcileReviewAttempt(): void {
+    const review = this.state.solo_review;
+    const record = review?.record;
+    if (!review?.reviewer || !record || record.bound !== true || !record.wake) return;
+    if (record.phase !== "pending" || record.reply || record.verdict) return;
+    let claim: ClaimRecord;
+    try {
+      claim = loadClaim(this.runDir, record.wake);
+    } catch {
+      return;
+    }
+    if (claim.agent !== review.reviewer || claim.status !== "claimed") return;
+    const attempts = listAttempts(this.runDir).filter((a) => a.claim_id === claim.id);
+    if (attempts.some((a) => a.status === "started")) return;
+    if (!attempts.some((a) => a.status === "output_ready")) return;
+    markOutputReady(this.runDir, claim.id);
+  }
+
+  /** The oldest verdict reply in this segment that has not been consumed. A later reply does not replace it. */
+  private unconsumedReviewReply() {
+    const review = this.state.solo_review;
+    if (!review?.reviewer) return undefined;
+    const segmentStart = this.state.reopened?.[this.state.reopened.length - 1]?.at ?? "";
+    const readDir = path.join(inboxDir(this.project, this.project.lead), "read");
+    const read = fs.existsSync(readDir) ? fs.readdirSync(readDir).filter((n) => n.endsWith(".md")).map((n) => readMessageNoFollow(path.join(readDir, n))) : [];
+    const judged = new Set((this.state.reviews ?? []).filter((r) => r.consumed && r.id).map((r) => r.id as string));
+    if (review.consumed_reply) judged.add(review.consumed_reply);
+    const hits = [...listUnread(this.project, this.project.lead), ...read].filter((m) => m.meta.from === review.reviewer && m.meta.type === "reply" && m.meta.verdict && !judged.has(m.meta.id) && (!segmentStart || m.meta.created >= segmentStart));
+    return hits.sort((a, b) => a.file.localeCompare(b.file))[0];
+  }
+
+  /** The reply was judged. Later replies in this segment must not elect it again. */
+  private noteConsumed(id: string): void {
+    if (this.state.solo_review) this.state.solo_review.consumed_reply = id;
+    this.state.reviews = (this.state.reviews ?? []).map((r) => (r.id === id ? { ...r, consumed: true } : r));
+  }
+
+  /**
+   * Record `reply` once. A fresh admission always appends a row.
+   * `replay` recognizes a bare legacy row that already records this pass and does not add a second one.
+   * An id is never written onto that bare row.
+   */
+  private rememberReview(reply: { meta: { id: string; from: string; verdict?: "pass" | "changes_requested" | "fail"; subject: string } }, replay = false): void {
+    if (!reply.meta.verdict) return;
+    const solo = this.state.solo_review !== undefined;
+    const rows = this.state.reviews ?? [];
+    if (solo && rows.some((r) => r.id === reply.meta.id)) return;
+    if (solo && replay && rows.some((r) => !r.id && r.reviewer === reply.meta.from && r.verdict === reply.meta.verdict && r.subject === reply.meta.subject)) return;
+    const agent = this.project.agents[reply.meta.from];
+    this.state.reviews = [...rows, { reviewer: reply.meta.from, ...(agent && this.workerRef(agent).model ? { model: this.workerRef(agent).model } : {}), verdict: reply.meta.verdict, subject: reply.meta.subject, at: new Date().toISOString(), ...(solo ? { id: reply.meta.id } : {}) }];
+  }
+
+  private replyFileById(id: string): string | undefined {
+    const root = inboxDir(this.project, this.project.lead);
+    for (const dir of [root, path.join(root, "read")]) {
+      if (!fs.existsSync(dir)) continue;
+      for (const name of fs.readdirSync(dir)) {
+        if (!name.endsWith(".md") || name.startsWith(".")) continue;
+        const file = path.join(dir, name);
+        try {
+          if (readMessageNoFollow(file).meta.id === id) return file;
+        } catch {
+          /* an unreadable file is not this reply */
+        }
+      }
+    }
+    return undefined;
+  }
+
+  /**
+   * Resume can see a reply that was delivered before `state.reviews` was saved.
+   * Judge that mail by its id. A recorded row is not proof the run already finished.
+   */
+  private adoptHeldVerdict(): void {
+    const review = this.state.solo_review;
+    if (review?.record) return;
+    if (!review?.pending_source || review.transition) return;
+    const reply = this.unconsumedReviewReply();
+    if (!reply?.meta.verdict) return;
+    this.rememberReview(reply, true);
+    this.judgeHeldReview([], [], [{ from: reply.meta.from, to: reply.meta.to, id: reply.meta.id, file: reply.file, type: reply.meta.type, subject: reply.meta.subject, verdict: reply.meta.verdict }]);
+  }
+
+  /** Replay a transition that was saved before the terminal outcome. Does not clear `pending_source`. */
+  private replaySettledReview(): void {
+    const review = this.state.solo_review;
+    if (review?.record) {
+      if (review.record.phase === "judged") this.applyRecord(review.record, false);
+      return;
+    }
+    const settled = review?.transition;
+    if (!settled || !review?.pending_source || settled.source !== review.pending_source || this.endReason) return;
+    const file = path.join(this.runDir, "pending-done.md");
+    if (!fs.existsSync(file)) return;
+    const pending = parsePendingDone(fs.readFileSync(file, "utf8"), file);
+    const n = (this.state.reopened?.length ?? 0) + 1;
+    const report = publishReviewReport(pending.report, settled.outcome, settled.note);
+    atomicWrite(path.join(this.runDir, RESULT_FILE), report);
+    atomicWrite(path.join(this.runDir, `done-${n}.md`), report);
+    this.doneMessage = { subject: pending.subject, body: pending.body };
+    this.doneOutcome = settled.outcome;
+    this.doneNote = settled.note;
+    this.doneVerification = pending.verification ?? this.doneVerification;
+    if (settled.outcome === "completed") this.openPrRequested = pending.open_pr;
+    this.endReason = "done";
+  }
+
+  /** The review task, or the nudge already counted, is still owed. */
+  private ensureReviewTask(): void {
+    const review = this.state.solo_review;
+    const record = review?.record;
+    if (record) {
+      if (record.phase !== "pending" || record.reply || !review?.pending_source || record.source !== review.pending_source || !review.reviewer) return;
+      if (record.owed > record.sent) {
+        const n = record.sent + 1;
+        if (n > MAX_REVIEW_NUDGES) {
+          this.closeHeldReview("The reviewer did not send a reply with a verdict.", undefined, undefined, false);
+          return;
+        }
+        this.deliverReviewNudge(record.source, n);
+        record.sent = n;
+        review.nudges = n;
+        this.saveState();
+        return;
+      }
+      if (record.sent > (record.floor ?? 0)) {
+        this.deliverReviewNudge(record.source, record.sent);
+        return;
+      }
+      if (unreadFiles(this.project, review.reviewer).length > 0) return;
+      const file = path.join(this.runDir, "pending-done.md");
+      if (!fs.existsSync(file)) return;
+      this.deliverHeldReview(record.source, parsePendingDone(fs.readFileSync(file, "utf8"), file).report);
+      return;
+    }
+    if (!review?.pending_source || !review.reviewer || review.transition) return;
+    if (this.unconsumedReviewReply()) return;
+    if (unreadFiles(this.project, review.reviewer).length > 0) return;
+    const nudges = review.nudges ?? 0;
+    if (nudges > 0) {
+      this.deliverReviewNudge(review.pending_source, nudges);
+      return;
+    }
+    const file = path.join(this.runDir, "pending-done.md");
+    if (!fs.existsSync(file)) return;
+    this.deliverHeldReview(review.pending_source, parsePendingDone(fs.readFileSync(file, "utf8"), file).report);
+  }
+
   async run(): Promise<RunSummary> {
     if (this.resume) await this.recover();
+    this.replaySettledReview();
     this.bindNote = this.bindMismatch();
     if (this.bindNote) this.note(this.bindNote);
 
@@ -1712,6 +2265,10 @@ export class RunSession {
     let leadWasLast = false;
     let nudged = false;
     while (!this.endReason) {
+      this.adoptHeldVerdict();
+      if (this.endReason) break;
+      this.ensureReviewTask();
+      if (this.endReason) break;
       if (opts.signal?.aborted) {
         this.endReason = "cancelled";
         break;
@@ -1796,12 +2353,24 @@ export class RunSession {
     }
 
     const endReason = must(this.endReason, "end reason");
-    const { outcome, note: outcomeNote } = endOutcome(endReason, endReason === "done" ? { outcome: this.doneOutcome ?? "partial", note: this.doneNote } : undefined, this.failure);
+    let { outcome, note: outcomeNote } = endOutcome(endReason, endReason === "done" ? { outcome: this.doneOutcome ?? "partial", note: this.doneNote } : undefined, this.failure);
+    const parked = state.solo_review?.pending_source ? path.join(runDir, "pending-done.md") : undefined;
+    if (parked && fs.existsSync(parked) && (endReason === "max_rounds" || endReason === "agent_failed" || endReason === "cancelled" || endReason === "idle")) {
+      const pending = parsePendingDone(fs.readFileSync(parked, "utf8"), parked);
+      outcomeNote = outcomeNote ? `${outcomeNote} review did not finish` : "review did not finish";
+      atomicWrite(path.join(runDir, RESULT_FILE), publishReviewReport(pending.report, outcome, outcomeNote));
+    }
     state.end_reason = endReason;
     state.outcome = outcome;
     state.outcome_note = outcomeNote;
     state.verification = this.doneVerification;
     state.ended_at = new Date().toISOString();
+    if (endReason === "done" && state.solo_review?.record?.phase === "judged" && state.solo_review.pending_source === state.solo_review.record.source) {
+      delete state.solo_review.pending_source;
+      state.solo_review.record.phase = "settled";
+    } else if (endReason === "done" && state.solo_review?.transition && !state.solo_review.record && state.solo_review.pending_source === state.solo_review.transition.source) {
+      delete state.solo_review.pending_source;
+    }
     const resultBranch = this.finishLead(endReason);
     let pr: PrOutcome | undefined;
     if (this.openPrRequested) {
@@ -1817,4 +2386,60 @@ export class RunSession {
     if (this.pendingDoneFile) finishDone(this.pendingDoneFile);
     return { runId, name: state.name, runDir, rounds: state.rounds, endReason, outcome, outcomeNote, verification: this.doneVerification, ...(this.dispatcherVerification ? { dispatcherVerification: this.dispatcherVerification } : {}), doneMessage: this.doneMessage, askReplyPath: endReason === "waiting" ? askReplyPath(runDir) : undefined, resultBranch, pr, project: project.name, failure: this.failure };
   }
+}
+
+interface PendingDoneFile {
+  subject: string;
+  body: string;
+  open_pr: boolean;
+  report: string;
+  /** `doneContract` verification text, so a resumed pass can put it back on the summary. */
+  verification?: string;
+}
+
+function serializePendingDone(pending: PendingDoneFile): string {
+  const front = YAML.stringify({
+    subject: pending.subject,
+    body: pending.body,
+    open_pr: pending.open_pr,
+    ...(pending.verification ? { verification: pending.verification } : {}),
+  });
+  const report = pending.report.endsWith("\n") ? pending.report : `${pending.report}\n`;
+  return `---\n${front}---\n${report}`;
+}
+
+function parsePendingDone(text: string, file: string): PendingDoneFile {
+  const matched = text.match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/);
+  if (!matched) throw new Error(`pending done report is missing its frontmatter (${file})`);
+  const data = YAML.parse(matched[1] ?? "") as { subject?: unknown; body?: unknown; open_pr?: unknown; verification?: unknown };
+  if (!data || typeof data.subject !== "string" || typeof data.body !== "string") {
+    throw new Error(`pending done report is missing subject or body (${file})`);
+  }
+  return {
+    subject: data.subject,
+    body: data.body,
+    open_pr: data.open_pr === true,
+    report: matched[2] ?? "",
+    ...(typeof data.verification === "string" ? { verification: data.verification } : {}),
+  };
+}
+
+/** Replace the parked report's outcome line with the dispatcher's outcome and reason. */
+function publishReviewReport(report: string, outcome: string, note?: string): string {
+  const line = `**Outcome:** ${outcome}${note ? ` (${note})` : ""}`;
+  if (report.includes("**Outcome:**")) return report.replace(/\*\*Outcome:\*\*[^\n]*/, line);
+  return report;
+}
+
+/** `markRead` of a file that is already in `read/` would nest `read/read`. */
+function markReadIfUnread(file: string): void {
+  if (path.basename(path.dirname(file)) === "read") return;
+  markRead([file]);
+}
+
+function parkDoneFile(file: string): void {
+  if (!fs.existsSync(file)) return;
+  const dest = path.join(path.dirname(file), "parked", path.basename(file));
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  fs.renameSync(file, dest);
 }

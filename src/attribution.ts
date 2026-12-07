@@ -14,6 +14,10 @@ export interface ReviewRecord {
   verdict: Verdict;
   subject: string;
   at: string;
+  /** The reply this review came from. Recovery matches this, not reviewer + verdict + subject. */
+  id?: string;
+  /** This reply was already judged. A later reply must not make it the winner again. Absent until the verdict is applied. */
+  consumed?: boolean;
 }
 
 export interface WorkerRef {

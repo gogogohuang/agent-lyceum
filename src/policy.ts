@@ -91,6 +91,11 @@ export function outboxDir(project: ResolvedProject, agent: string): string {
   return path.join(project.paths.outboxRoot, agent);
 }
 
+/** One reviewer wake's reply directory. The claim id is the name. Created when that wake is claimed. */
+export function reviewWakeDir(project: ResolvedProject, agent: string, claimId: string): string {
+  return path.join(outboxDir(project, agent), claimId);
+}
+
 export function inboxDir(project: ResolvedProject, agent: string): string {
   return path.join(project.paths.inboxRoot, agent);
 }
@@ -316,13 +321,15 @@ export function coordinatePolicy(project: ResolvedProject, agent: ResolvedAgent)
  * The repo stays readable via `readDirs`. A reviewer may still write `proposals/`: a review task is read-only, and that
  * is when a blocker or major finding is filed. Records stay out.
  */
-export function readOnlyPolicy(project: ResolvedProject, agent: ResolvedAgent): WritePolicy {
+export function readOnlyPolicy(project: ResolvedProject, agent: ResolvedAgent, replyDir?: string): WritePolicy {
   const normal = writePolicy(project, agent);
   const ownDir = projectAgentDir(project, agent.name);
   const grantOwnDir = ownAgentDirAllowed(project, agent);
+  // A reviewer wake may write only its own reply directory. The rest of the outbox stays out of the allow list.
+  const mail = replyDir ?? (project.solo === "call" ? undefined : outboxDir(project, agent.name));
   const allowDirs = [
     ...memoryDirs(agent),
-    ...(project.solo === "call" ? [] : [outboxDir(project, agent.name)]),
+    ...(mail ? [mail] : []),
     ...(grantOwnDir ? [ownDir] : []),
     ...(isReviewer(project, agent) ? [proposalsDir(project)] : []),
   ];

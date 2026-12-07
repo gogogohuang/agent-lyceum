@@ -47,6 +47,8 @@ export type Run = {
   ended_at?: string;
   rounds: number;
   max_rounds: number;
+  /** Set only when the run named a reviewer. */
+  review?: { reviewer: string; pending: boolean; verdict?: "pass" | "changes_requested" | "fail" };
   output_tokens: number;
   cache_read_tokens: number;
   cache_write_tokens: number;

@@ -26,7 +26,13 @@ const prompt = fs.readFileSync(0, "utf8");
 
 const me = process.env.AGENT_LYCEUM_AGENT ?? "";
 const dirs = args.flatMap((x, i) => (x === "--add-dir" ? [args[i + 1]] : []));
-const outbox = dirs.find((d) => d.endsWith(path.join("outbox", me)));
+const sysIdx = args.indexOf("--append-system-prompt-file");
+const systemText = sysIdx >= 0 && args[sysIdx + 1] && fs.existsSync(args[sysIdx + 1]) ? fs.readFileSync(args[sysIdx + 1], "utf8") : "";
+const told = `${prompt}\n${systemText}`;
+const outboxSuffix = path.join("outbox", me);
+const outboxRoot = dirs.find((d) => d.endsWith(outboxSuffix));
+const outboxWake = dirs.find((d) => path.dirname(d).endsWith(outboxSuffix) && told.includes(d));
+const outbox = outboxWake ?? outboxRoot;
 const FULL = "## Result\nok\n\n## Files\n- a\n\n## Verification\nran tests\n\n## Decisions\nNone\n\n## Not done\nNone\n";
 
 const lifetimeMs = (() => {
@@ -41,7 +47,7 @@ const sleepForever = () => {
   setInterval(() => {}, 1000);
 };
 const sendMail = (m) => {
-  const fm = [`to: ${m.to ?? "lead"}`, `type: ${m.type ?? "reply"}`, `subject: ${m.subject ?? "re"}`, ...(m.outcome ? [`outcome: ${m.outcome}`] : [])].join("\n");
+  const fm = [`to: ${m.to ?? "lead"}`, `type: ${m.type ?? "reply"}`, `subject: ${m.subject ?? "re"}`, ...(m.outcome ? [`outcome: ${m.outcome}`] : []), ...(m.verdict ? [`verdict: ${m.verdict}`] : [])].join("\n");
   const body = m.body ?? (m.type === "done" ? FULL : m.type === "task" ? "## Goal\nx\n\n## Acceptance criteria\n- `npm test`\n\n## Scope\nNone\n\n## Upstream\nNone\n" : "## Changes\n- done\n\n## Verification\nok\n\n## Open items\nNone\n\n## Risks\nNone\n");
   fs.writeFileSync(path.join(outbox, `m${Date.now()}-${Math.random().toString(16).slice(2)}.md`), `---\n${fm}\n---\n\n${body}\n`);
 };

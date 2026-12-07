@@ -16,6 +16,7 @@ import { deterministicId, fault, RouteJournal, sourceIdOf } from "./message-stor
 import { inboxDir, outboxDir, sharedDir } from "./policy.js";
 import { checkDecisions, listProposals } from "./proposals.js";
 import { RECORDS_BUDGET, recordsOverBudget } from "./records.js";
+import { classifyReviewerMail, SOLO_REVIEWER_MAIL_REASON } from "./solo-review.js";
 import { must } from "./assert.js";
 
 export { atomicWrite };
@@ -40,6 +41,8 @@ export interface MessageMeta {
   playbook?: Playbook;
   /** The task runs read-only. Written only as `true`: an `investigate` playbook or an explicit `read_only: true`. */
   read_only?: true;
+  /** A reply's review result. Written only when the reply carried one, so a resume can still see it. */
+  verdict?: Verdict;
 }
 
 export interface Message {
@@ -117,6 +120,8 @@ export interface DeliverInput {
   playbook?: Playbook;
   /** Written to the mail only as `true`. */
   read_only?: true;
+  /** Written only when this reply carried a verdict. */
+  verdict?: Verdict;
 }
 
 /** Deliver a message into `to`'s inbox (dispatcher-side; senders other than agents allowed). */
@@ -135,6 +140,7 @@ export function deliver(project: ResolvedProject, input: DeliverInput & { id?: s
     ...(input.tier ? { tier: input.tier } : {}),
     ...(input.playbook ? { playbook: input.playbook } : {}),
     ...(input.read_only ? { read_only: true as const } : {}),
+    ...(project.reviewer && input.verdict ? { verdict: input.verdict } : {}),
   };
   const file = path.join(inboxDir(project, input.to), input.fileName ?? `${stamp()}-${input.from}-${id}.md`);
   atomicWrite(file, serialize(meta, input.body));
@@ -206,6 +212,7 @@ function deliveredMeta(project: ResolvedProject, input: DeliverInput, planned: {
     ...(input.tier ? { tier: input.tier } : {}),
     ...(input.playbook ? { playbook: input.playbook } : {}),
     ...(input.read_only ? { read_only: true as const } : {}),
+    ...(project.reviewer && input.verdict ? { verdict: input.verdict } : {}),
   };
 }
 
@@ -339,23 +346,73 @@ export interface InstanceRouting {
   ignored(reason: string, meta: { from: string; id: string; to: string; subject: string }): void;
 }
 
+/** How a solo reviewer's reply is admitted. The decision is the durable wake record, saved in `chose` before the next file. */
+export interface ReviewAdmission {
+  /** Absolute directory whose files may be this wake's verdict. */
+  dir?: string;
+  decide(file: string): "admit" | "second" | "older";
+  chose(reply: { id: string; verdict: Verdict }): void;
+}
+
+const MAIL_SKIP_DIRS = new Set(["rejected", "sent"]);
+
+function markdownFiles(dir: string): string[] {
+  if (!fs.existsSync(dir)) return [];
+  return fs
+    .readdirSync(dir, { withFileTypes: true })
+    .filter((e) => e.isFile() && !e.isSymbolicLink() && e.name.endsWith(".md") && !e.name.startsWith("."))
+    .map((e) => path.join(dir, e.name));
+}
+
+/** Root mail plus one level of wake directories. `rejected/` and `sent/` are not wakes. */
+function reviewerMailFiles(outbox: string): string[] {
+  const nested: string[] = [];
+  if (fs.existsSync(outbox)) {
+    for (const e of fs.readdirSync(outbox, { withFileTypes: true })) {
+      if (!e.isDirectory() || e.isSymbolicLink() || e.name.startsWith(".") || MAIL_SKIP_DIRS.has(e.name)) continue;
+      nested.push(...markdownFiles(path.join(outbox, e.name)));
+    }
+  }
+  return [...markdownFiles(outbox), ...nested];
+}
+
+function byMailOrder(files: string[], owningDir: string | undefined): string[] {
+  const own = owningDir ? path.resolve(owningDir) : undefined;
+  return files.sort((a, b) => {
+    const rank = (file: string) => (own && path.resolve(path.dirname(file)) === own ? 0 : 1);
+    const byPlace = rank(a) - rank(b);
+    if (byPlace !== 0) return byPlace;
+    return fs.statSync(a).mtimeMs - fs.statSync(b).mtimeMs || a.localeCompare(b);
+  });
+}
+
+/** Move `file` into `root/folder`. A second file with the same basename keeps its parent directory in the name. */
+function placeAside(root: string, file: string, folder: "rejected" | "sent"): string {
+  const destDir = path.join(root, folder);
+  fs.mkdirSync(destDir, { recursive: true });
+  const base = path.basename(file);
+  let dest = path.join(destDir, base);
+  if (fs.existsSync(dest)) dest = path.join(destDir, `${path.basename(path.dirname(file))}-${base}`);
+  fs.renameSync(file, dest);
+  return dest;
+}
+
 /** Validate each agent's outbox and move accepted mail into recipients' inboxes. Safe to run again after a crash. */
-export function routeOutboxes(project: ResolvedProject, routing?: InstanceRouting): RouteResult {
+export function routeOutboxes(project: ResolvedProject, routing?: InstanceRouting, admission?: ReviewAdmission): RouteResult {
   const res: RouteResult = { delivered: [], rejected: [], warnings: [], asks: [], tierIgnored: [], playbookIgnored: [], readOnlyIgnored: [] };
   const journal = project.run ? new RouteJournal(project.run.dir) : undefined;
+  let reviewerVerdicts = 0;
   for (const sender of Object.values(project.agents)) {
     const dir = outboxDir(project, sender.name);
     if (!fs.existsSync(dir)) continue;
-    const files = fs
-      .readdirSync(dir, { withFileTypes: true })
-      .filter((e) => e.isFile() && e.name.endsWith(".md") && !e.name.startsWith("."))
-      .map((e) => path.join(dir, e.name))
-      .sort((a, b) => fs.statSync(a).mtimeMs - fs.statSync(b).mtimeMs || a.localeCompare(b));
+    const reviewerSender = project.reviewer !== undefined && sender.name === project.reviewer;
+    const files = byMailOrder(reviewerSender && admission ? reviewerMailFiles(dir) : markdownFiles(dir), admission?.dir);
 
     for (const file of files) {
       const source = sourceIdOf(sender.name, file);
       const reject = (reason: string, notify = true) => {
-        if (notify)
+        // A failure mail would wake the reviewer as an implementer. Every rejection stays silent.
+        if (notify && !reviewerSender)
           deliverOnce(project, journal, `reject:${source}`, {
             from: "dispatcher",
             to: sender.name,
@@ -363,9 +420,7 @@ export function routeOutboxes(project: ResolvedProject, routing?: InstanceRoutin
             subject: `Message ${path.basename(file)} was rejected`,
             body: `Your outbox message \`${path.basename(file)}\` was not delivered: ${reason}\n\nIt was moved to \`rejected/\`.`,
           });
-        const dest = path.join(dir, "rejected", path.basename(file));
-        fs.mkdirSync(path.dirname(dest), { recursive: true });
-        fs.renameSync(file, dest);
+        const dest = placeAside(dir, file, "rejected");
         fault("route:moved");
         res.rejected.push({ from: sender.name, file: dest, reason });
       };
@@ -381,6 +436,36 @@ export function routeOutboxes(project: ResolvedProject, routing?: InstanceRoutin
       if (project.run?.layout === "run" && d.run_id !== undefined && String(d.run_id) !== project.run.id) {
         reject(`it is addressed to run "${String(d.run_id)}", but this is run "${project.run.id}"; mail never crosses runs.`);
         continue;
+      }
+      if (project.reviewer && sender.name === project.reviewer) {
+        const targets = Array.isArray(d.to) ? d.to.map(String) : d.to ? [String(d.to)] : [];
+        const verdict = d.verdict === undefined || d.verdict === null || d.verdict === "" ? undefined : String(d.verdict);
+        const classified = classifyReviewerMail({
+          type: String(d.type ?? "reply"),
+          to: targets.length === 1 ? targets[0] : undefined,
+          verdict,
+          body: parsed.body,
+          implementer: project.lead,
+        });
+        if (classified.kind !== "verdict") {
+          reject(`${SOLO_REVIEWER_MAIL_REASON} is accepted from "${sender.name}" (type reply, to ${project.lead}, verdict pass, changes_requested or fail, with every reply section).`, false);
+          continue;
+        }
+        if (admission) {
+          const decision = admission.decide(file);
+          if (decision !== "admit") {
+            const why =
+              decision === "second"
+                ? `${SOLO_REVIEWER_MAIL_REASON} is accepted from "${sender.name}" (a second reply for this review wake was rejected).`
+                : `it belongs to an older review wake and was ignored.`;
+            reject(why, false);
+            continue;
+          }
+        } else if (reviewerVerdicts > 0) {
+          reject(`${SOLO_REVIEWER_MAIL_REASON} is accepted from "${sender.name}" (type reply, to ${project.lead}, verdict pass, changes_requested or fail, with every reply section).`, false);
+          continue;
+        }
+        reviewerVerdicts += 1;
       }
       const type = (d.type ?? "reply") as MessageType;
       if (!MESSAGE_TYPES.includes(type) || type === "failure") {
@@ -537,7 +622,9 @@ export function routeOutboxes(project: ResolvedProject, routing?: InstanceRoutin
       const repeats = new Map<string, Message>();
       for (const to of targets) {
         if (journal?.get(source, to)) continue;
-        const earlier = earlierDuplicate(project, sender.name, to, type, replyTo, parsed.body, !!routing?.held(roleOf(to)), tierOf(to) ?? "high", playbook, readOnly);
+        const earlier = project.reviewer === sender.name
+          ? undefined
+          : earlierDuplicate(project, sender.name, to, type, replyTo, parsed.body, !!routing?.held(roleOf(to)), tierOf(to) ?? "high", playbook, readOnly);
         if (earlier) repeats.set(to, earlier);
       }
       const repeatNote = (): string =>
@@ -569,6 +656,7 @@ export function routeOutboxes(project: ResolvedProject, routing?: InstanceRoutin
         res.rejected.push({ from: sender.name, file, reason: `duplicate: ${repeatNote()}` });
       }
       const body = missing.length || acceptance.length ? `${formatWarning(type, missing, acceptance)}\n\n${parsed.body}` : parsed.body;
+      let admitted: { id: string; verdict: Verdict } | undefined;
       if (sender.name === project.lead) {
         const st = parseSteps(parsed.body);
         if (st.length) res.steps = st;
@@ -589,20 +677,21 @@ export function routeOutboxes(project: ResolvedProject, routing?: InstanceRoutin
           project,
           journal,
           source,
-          { from: sender.name, to, type, subject, body, thread, reply_to: replyTo, ...(tierOf(to) ? { tier: tierOf(to) } : {}), ...(playbook ? { playbook } : {}), ...(readOnly ? { read_only: true as const } : {}) },
+          { from: sender.name, to, type, subject, body, thread, reply_to: replyTo, ...(tierOf(to) ? { tier: tierOf(to) } : {}), ...(playbook ? { playbook } : {}), ...(readOnly ? { read_only: true as const } : {}), ...(verdict ? { verdict } : {}) },
           {
             ...(held ? { held: true } : {}),
             ...(held && flag === "on" ? { parallel: true } : {}),
             ...(routing?.held(roleOf(sender.name)) ? { from: sender.name } : {}),
           },
         );
+        if (admission && verdict && sender.name === project.reviewer) admitted = { id: msg.meta.id, verdict };
         if (!fresh) continue;
         res.delivered.push({ from: sender.name, to, id: msg.meta.id, file: msg.file, type, subject, ...(verdict ? { verdict } : {}) });
         if (missing.length || acceptance.length) res.warnings.push({ from: sender.name, id: msg.meta.id, subject, missing, ...(acceptance.length ? { acceptance } : {}) });
       }
+      if (admitted) admission?.chose(admitted);
       fault("route:source-done");
-      fs.mkdirSync(path.join(dir, "sent"), { recursive: true });
-      fs.renameSync(file, path.join(dir, "sent", path.basename(file)));
+      placeAside(dir, file, "sent");
       fault("route:moved");
     }
   }

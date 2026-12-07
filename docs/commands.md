@@ -23,7 +23,7 @@ Register a project: creates `projects/<name>/project.yaml`, shared folders and `
 
 ## run
 
-**Usage:** `run ["task"] [--task-file f] [--name n] [--tidy] [--agent a] [--assume-defaults] [-p name]`
+**Usage:** `run ["task"] [--task-file f] [--name n] [--tidy] [--agent a] [--reviewer name] [--assume-defaults] [-p name]`
 
 Give the task to the lead and run the dispatcher until done. If an agent asks you something the run pauses; see [Answering questions](#answering-questions).
 
@@ -46,6 +46,8 @@ With `--agent`:
 - it is an ordinary run otherwise: it has a run id and the project lock, shows in `status`, and can be resumed (the run remembers that it is solo) and cleared;
 - `--assume-defaults` has no effect;
 - a name that is not a member is refused with the member list; a name that only exists in the global library is pointed to [call](#call).
+
+`run --agent <name> --reviewer <other>` keeps the implementation and the review in the same run. `--reviewer` requires `--agent` and must name a different member of the project. A shared folder (no separate git worktree) cannot use it. The reviewer can send the work back at most 2 times; after that the outcome is `partial`. The same runtime prints a warning and the review still runs. Without this flag, behavior is unchanged.
 
 In a git repo with a commit the run (solo `--agent` runs too) by default branches from the remote's default branch as `agent-lyceum/<run-id>/<lead>` and you stay in the project folder. The lead uses a worktree instead when the tree is dirty, `HEAD` is not that branch's commit, `HEAD` is already on `agent-lyceum/*`, or another checkout run holds the folder; the base is still that commit, and with no remote base the worktree starts from your local `HEAD`. After the run, `HEAD` stays on the task branch, and a `resume` needs you to still be on `task_branch`. A run ends with a branch to merge (`git merge <branch>` or `open_pr`). Two projects that share one repo do not share a lock. Elsewhere it works directly in the folder, one agent at a time. See "Several runs at once" in [How a run works](how-it-works.md#several-runs-at-once).
 

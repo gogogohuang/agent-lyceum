@@ -194,6 +194,7 @@ export function buildSoloSystemPrompt(project: ResolvedProject, agent: ResolvedA
       "",
       "That ends the run. `## Result` is the actual deliverable or conclusion (not just \"done\"), `## Files` the paths you created or changed, `## Verification` what you ran or checked and what it showed, `## Decisions` the choices you made that the task did not specify and the assumptions you relied on (or `None`). Hold one `### <short decision title>` block per decision, each with the labelled lines `**Context:**` (why a choice was needed), `**Decision:**` (what was chosen), `**Alternatives:**` (what was rejected and why) and `**Consequences:**` (what follows from the choice: trade-offs, things to watch); leave follow-ups to `## Not done`, `## Not done` anything skipped or unverified (or `None`). Only `completed` means success and it needs all five headings; it should also carry `## Spot-check` (which sources you re-opened and what they showed) and `## Quiz` (questions the user should be able to answer if they read your work), which are not enforced but flagged when missing; if work remains or is blocked say `partial`/`blocked`/`failed` (those need only `## Result` and `## Not done`). A summary in your reply text is never delivered: without a `done` mail the run ends as idle with no report. " + OPEN_PR_RULE,
     );
+    if (project.reviewer) lines.push("If a review sends the work back, your inbox has a reply. Fix it, then send `type: done` again.");
   }
   const shared = sharedDir(project);
   if (!isCall && shared) lines.push(...handoffRule(shared));
@@ -216,6 +217,28 @@ export function buildSoloSystemPrompt(project: ResolvedProject, agent: ResolvedA
     PR_ATTRIBUTION_RULE,
     NO_DAEMONS_RULE,
   );
+  return lines.join("\n");
+}
+
+/** What the reviewer of a solo run is told: one read-only verdict reply, never a `done` mail and never a proposal. */
+export function buildReviewerSystemPrompt(project: ResolvedProject, agent: ResolvedAgent, replyDir?: string): string {
+  const author = project.lead;
+  const mailbox = replyDir ?? outboxDir(project, agent.name);
+  const sections = (REQUIRED_SECTIONS.reply ?? []).map((heading) => `## ${heading}`).join(", ");
+  const lines = [
+    readPersona(agent),
+    "",
+    "---",
+    "",
+    "# Review protocol (injected by agent-lyceum)",
+    "",
+    `You are **${agent.name}**, reviewing **${author}**'s work in \`${repoDirFor(project, agent.name)}\`.`,
+    "This wake is read-only. Paths you change are restored.",
+    `When you finish, leave exactly one mail in \`${mailbox}\`: \`type: reply\`, \`to: ${author}\`, with frontmatter \`verdict: pass | changes_requested | fail\`.`,
+    `The body must include ${sections}.`,
+    "`pass` means you checked the work. A read-only wake cannot write a build cache; write any check you could not run in the reply.",
+    "Do not send a done mail, do not ask the user, do not edit `AGENT.md`, and do not write proposals or records.",
+  ];
   return lines.join("\n");
 }
 
@@ -376,7 +399,8 @@ export function buildCallUserPrompt(agent: ResolvedAgent, task: string, project?
 }
 
 /** Everything that goes to the runtime's system prompt: the persona plus the team protocol. */
-export function buildSystemPrompt(project: ResolvedProject, agent: ResolvedAgent): string {
+export function buildSystemPrompt(project: ResolvedProject, agent: ResolvedAgent, replyDir?: string): string {
+  if (project.solo && agent.name === project.reviewer) return buildReviewerSystemPrompt(project, agent, replyDir);
   if (project.solo) return buildSoloSystemPrompt(project, agent);
   const outbox = outboxDir(project, agent.name);
   // Instances 2 and up are not listed (the lead is told their names separately), and an instance does not list its own role's other instances.
