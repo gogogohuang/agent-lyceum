@@ -5,7 +5,7 @@ import { atomicWrite } from "./fs-util.js";
 import { assertName } from "./paths.js";
 import { inspectRunLock } from "./project-lock.js";
 import { loadRunState, type RunState } from "./run-store.js";
-import { runIsAlive } from "./status.js";
+import { listRuns, runIsAlive } from "./status.js";
 import { deleteSnapshotRefs, existingAgentWorkspace, inspectWorkspace, deleteTaskBranch, listSnapshotRefs, listWorkspaceAgents, removeAgentWorkspace, resolveCommit, taskBranchState } from "./worktree.js";
 import { must } from "./assert.js";
 import type { ResultBranch } from "./worktree.js";
@@ -224,4 +224,41 @@ export function executeRunCleanup(plan: CleanupPlan, hooks: ExecuteHooks = {}): 
   fs.rmSync(jf, { force: true });
   if (fs.existsSync(journalDir(project)) && fs.readdirSync(journalDir(project)).length === 0) fs.rmdirSync(journalDir(project));
   return report;
+}
+
+/** `--older-than`: "14d", "12h" or a bare number of days. Returns milliseconds; throws on anything else. */
+export function parseAge(text: string): number {
+  const m = /^(\d+(?:\.\d+)?)([dh]?)$/.exec(text.trim());
+  if (!m) throw new Error(`--older-than must look like 14d, 12h or 14 (days); got "${text}".`);
+  return Number(m[1]) * (m[2] === "h" ? 3_600_000 : 86_400_000);
+}
+
+/** Runs that have ended (not running, not reopenable work in progress) and ended at least `olderThanMs` ago. Newest first. State files only: no git. */
+export function endedRuns(project: ResolvedProject, olderThanMs = 0, now = Date.now()): { dir: string; state: RunState }[] {
+  return listRuns(project, Infinity).filter((r) => {
+    if (!r.state.end_reason) return false;
+    const at = Date.parse(r.state.ended_at ?? "");
+    return olderThanMs <= 0 || (Number.isFinite(at) && now - at >= olderThanMs);
+  });
+}
+
+/**
+ * Which ended runs `clear --merged` would delete in full: nothing refused and nothing kept, so every worktree
+ * and branch is already in the repo. The rest are listed with why they stay. Deletes nothing.
+ */
+export function planMergedCleanup(project: ResolvedProject, olderThanMs = 0): { clearable: string[]; skipped: { runId: string; reason: string }[] } {
+  const clearable: string[] = [];
+  const skipped: { runId: string; reason: string }[] = [];
+  for (const r of endedRuns(project, olderThanMs)) {
+    const id = r.state.run_id;
+    try {
+      const plan = planRunCleanup(project, id);
+      if (plan.refusals.length) skipped.push({ runId: id, reason: plan.refusals[0]!.split("\n")[0]! });
+      else if (plan.keep.length) skipped.push({ runId: id, reason: `would keep ${plan.keep.map((k) => k.branch).join(", ")}` });
+      else clearable.push(id);
+    } catch (e) {
+      skipped.push({ runId: id, reason: (e as Error).message.split("\n")[0]! });
+    }
+  }
+  return { clearable, skipped };
 }

@@ -11,6 +11,7 @@ import { PENDING_DIR, listUnread, readMessageNoFollow } from "./mailbox.js";
 import { parseSlotName } from "./instances.js";
 import { inboxDir } from "./policy.js";
 import { tidyAdvice } from "./memory-tidy.js";
+import { listWorkspaceAgents } from "./worktree.js";
 import { inspectRunLock, lockHolderAlive } from "./project-lock.js";
 import { oldestPending, pendingProposals } from "./proposals.js";
 
@@ -262,6 +263,8 @@ export interface StatusReport {
   run?: RunReport;
   /** Hints that a `tidy` might help. Only a suggestion; nothing runs it. */
   memory_advice?: string[];
+  /** Hints that `clear --merged` might free disk. Only a suggestion; nothing runs it. */
+  cleanup_advice?: string[];
 }
 
 export interface TaskListReport {
@@ -422,6 +425,20 @@ function fallbackView(a: ResolvedProject["agents"][string], state: RunState | un
   return { runtime: ran?.runtime ?? a.runtime, ...(model ? { model } : {}), ...(fallback ? { fallback } : {}), ...(cooldowns.length ? { cooldowns } : {}) };
 }
 
+/** Hint: ended runs that still hold worktrees (the disk cost of old runs). State files and one readdir per run; a failure is an empty list. Only a suggestion; nothing runs `clear`. */
+export function cleanupAdviceLines(project: ResolvedProject, minAgeDays = 7, now = Date.now()): string[] {
+  try {
+    const cutoff = minAgeDays * 86_400_000;
+    const n = listRuns(project, Infinity).filter((r) => {
+      const at = Date.parse(r.state.ended_at ?? "");
+      return !!r.state.end_reason && Number.isFinite(at) && now - at >= cutoff && listWorkspaceAgents(project, r.state.run_id).length > 0;
+    }).length;
+    return n ? [`${n} 個已結束超過 ${minAgeDays} 天的任務仍留著 worktree`] : [];
+  } catch {
+    return [];
+  }
+}
+
 /** Tidy hints for a status report. A failure is an empty list: a hint must not break status. */
 export function memoryAdviceLines(project: ResolvedProject): string[] {
   try {
@@ -443,6 +460,7 @@ export function buildStatusReport(base: ResolvedProject, runId?: string, now = D
   const project = run ? bindRunProject(base, run.dir, run.state.mail_layout, run.state.instances) : base;
   const report = run ? buildRunReport(run, base) : undefined;
   const advice = memoryAdvice ?? memoryAdviceLines(base);
+  const cleanup = cleanupAdviceLines(base, 7, now);
   const wakes = run?.state.wakes ?? [];
   const below = new Set<string>();
   for (const a of Object.values(project.agents)) {
@@ -464,6 +482,7 @@ export function buildStatusReport(base: ResolvedProject, runId?: string, now = D
     })),
     run: report,
     ...(advice.length ? { memory_advice: advice } : {}),
+    ...(cleanup.length ? { cleanup_advice: cleanup } : {}),
   };
   belowCeiling.set(out, below);
   const waiting = pendingProposals(project);
@@ -703,6 +722,7 @@ export function formatStatusReport(report: StatusReport, now = Date.now(), color
   if (tl.length) lines.push(...(fb.length ? [] : [""]), ...tl);
   if (run) lines.push("", `輸出 tokens：${tokens(run.output_tokens)}${cacheText(run.cache_read_tokens, run.cache_write_tokens) ? `　${cacheText(run.cache_read_tokens, run.cache_write_tokens)}` : ""}`);
   if (report.memory_advice?.length) lines.push("", `記憶：${report.memory_advice.join("；")}（建議執行 agent-lyceum tidy -p ${report.project.name}；status 只提示，不會自動整理）`);
+  if (report.cleanup_advice?.length) lines.push("", `清理：${report.cleanup_advice.join("；")}（建議先執行 agent-lyceum clear --merged --dry-run -p ${report.project.name}；status 只提示，不會自動刪除）`);
   const waiting = pendingOf.get(report);
   if (waiting) lines.push("", `提案：${waiting.count} 筆待審${waiting.oldest ? `（最舊 ${waiting.oldest}）` : ""}（agent-lyceum proposals review -p ${report.project.name}；status 只提示，不會自動審）`);
   return lines.join("\n");

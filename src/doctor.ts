@@ -6,6 +6,7 @@ import type { Invocation } from "./adapters/types.js";
 import type { ResolvedProject } from "./config.js";
 import { findOnPath } from "./fs-util.js";
 import { tidyAdvice } from "./memory-tidy.js";
+import { cleanupAdviceLines } from "./status.js";
 import { teamRunFindings } from "./review-gate.js";
 import { lessonGuardFindings, listRecords, RECORD_KINDS } from "./records.js";
 import { listRunLocks, listUnreadableRunLocks, lockHolderAlive } from "./project-lock.js";
@@ -252,6 +253,8 @@ export async function diagnoseProject(project: ResolvedProject, opts: ProbeOptio
   }
 
   for (const a of tidyAdvice(project)) checks.push({ level: "info", subject: "memory", message: `${a.agent}: ${a.reason}. Consider: agent-lyceum tidy -p ${project.name} --agent ${a.agent} (doctor only suggests; it never tidies).` });
+
+  for (const line of cleanupAdviceLines(project)) checks.push({ level: "info", subject: "cleanup", message: `${line}. Consider: agent-lyceum clear --merged --dry-run -p ${project.name} (doctor only suggests; it never deletes).` });
 
   for (const kind of RECORD_KINDS) {
     const recs = listRecords(project, kind);

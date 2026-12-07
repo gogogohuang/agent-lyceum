@@ -11,7 +11,7 @@ export function printRun(summary: RunSummary, runDir: string): void {
   if (summary.verification) console.log(summary.dispatcherVerification ? `Verification (the lead's own report): ${summary.verification}` : `Verification (as reported by the lead, not checked by agent-lyceum): ${summary.verification}`);
   if (summary.dispatcherVerification) console.log(`Dispatcher verification (run by agent-lyceum): ${summary.dispatcherVerification.text}`);
   if (summary.resultBranch?.files) {
-    console.log(`\nThe work is on branch ${summary.resultBranch.branch} (${summary.resultBranch.files} file(s)); your working tree was not touched.\nBring it in with: git merge ${summary.resultBranch.branch}${summary.resultBranch.patch ? `\n(or apply the patch: git apply ${summary.resultBranch.patch})` : ""}`);
+    console.log(`\nThe work is on branch ${summary.resultBranch.branch} (${summary.resultBranch.files} file(s)); your working tree was not touched.\nBring it in with: git merge ${summary.resultBranch.branch}${summary.resultBranch.patch ? `\n(or apply the patch: git apply ${summary.resultBranch.patch})` : ""}\nAfter it is merged, free the disk with: agent-lyceum clear ${summary.name ?? summary.runId} -p ${summary.project}`);
   }
   if (summary.pr) {
     if (summary.pr.status === "opened") console.log(`\nPull request ${summary.pr.updated ? "updated" : "opened"}: ${summary.pr.url}`);
