@@ -452,21 +452,43 @@ export function assertReportBackup(file: string, sourceSha: string): void {
   if (!buf || sha256(buf) !== sourceSha) throw new Error(`decision report backup ${file} does not match the report read at the start; nothing was deleted`);
 }
 
+/** Re-read the live report and the backup without following links. Name every path whose bytes are no longer `sourceSha`. */
+export function assertLiveReportMatches(resultPath: string, backupPath: string, sourceSha: string): void {
+  const mismatch = (file: string): boolean => {
+    const buf = readRegularFileNoFollow(file);
+    return buf === undefined || sha256(buf) !== sourceSha;
+  };
+  const paths = [resultPath, backupPath].filter(mismatch);
+  if (paths.length > 0) throw new Error(`decision report ${paths.join(", ")} does not match the report read at the start; nothing was deleted`);
+}
+
+function loadRunDecisions(project: ResolvedProject, runId: string): { source: Buffer; built: Built } | { reason: string } {
+  const resultPath = path.join(project.paths.runs, runId, "result.md");
+  let source: Buffer;
+  try {
+    source = fs.readFileSync(resultPath);
+  } catch {
+    return { reason: "no result.md" };
+  }
+  const built = buildBodies(project, runId, source.toString("utf8"));
+  if ("reason" in built) return built;
+  return { source, built };
+}
+
+/** Read-only. True when `saveRunDecisions` would keep this run's decisions. */
+export function reportHasDecisions(project: ResolvedProject, runId: string): boolean {
+  return !("reason" in loadRunDecisions(project, runId));
+}
+
 /**
  * Keep what a run decided before `clear` deletes the run folder: a verbatim report copy, then one ADR file per decision.
  * An existing decision-log path that is not a complete file for this run is a warning. The call still returns, because the backup holds the report.
  * Throws when the backup cannot be verified, so the caller can stop before deleting anything.
  */
 export function saveRunDecisions(project: ResolvedProject, runId: string): DecisionLogResult {
-  const resultPath = path.join(project.paths.runs, runId, "result.md");
-  let source: Buffer;
-  try {
-    source = fs.readFileSync(resultPath);
-  } catch {
-    return { status: "none", reason: "no result.md" };
-  }
-  const built = buildBodies(project, runId, source.toString("utf8"));
-  if ("reason" in built) return { status: "none", reason: built.reason };
+  const loaded = loadRunDecisions(project, runId);
+  if ("reason" in loaded) return { status: "none", reason: loaded.reason };
+  const { source, built } = loaded;
   assertWritableChain(project);
   const backup = writeReportBackup(project, runId, source);
   const sourceSha = sha256(source);

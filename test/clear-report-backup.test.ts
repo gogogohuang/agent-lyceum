@@ -282,4 +282,59 @@ describe("clear keeps a verbatim report backup", () => {
     expect(fs.existsSync(backupOf(runId))).toBe(false);
     expect(fs.existsSync(path.join(env.project().paths.runs, runId))).toBe(false);
   });
+
+  it("follow-up 5: rewriting result.md from the decision-log fault before cleanup makes clear fail and keeps the run", () => {
+    env = makeMemoryEnv();
+    const runId = "20261108T064809631Z-live";
+    seedRun(runId, report("- keep the journal"));
+    const project = env.project();
+    const resultPath = path.join(project.paths.runs, runId, "result.md");
+    const original = fs.readFileSync(resultPath);
+    const root = path.resolve(here, "..");
+    const script = path.join(env.root, "clear-rewrite-report.mts");
+    fs.writeFileSync(
+      script,
+      [
+        `import fs from "node:fs";`,
+        `import { setDecisionLogFault } from ${JSON.stringify(path.join(root, "src/decision-log.ts"))};`,
+        `setDecisionLogFault(() => { fs.writeFileSync(${JSON.stringify(resultPath)}, "tampered report\\n"); });`,
+        `process.argv = [process.argv[0]!, "agent-lyceum", "--home", ${JSON.stringify(env.home)}, "clear", ${JSON.stringify(runId)}, "-p", "demo"];`,
+        `await import(${JSON.stringify(path.join(root, "src/cli.ts"))});`,
+        "",
+      ].join("\n"),
+    );
+    const cleared = spawnSync(tsx, [script], { encoding: "utf8", cwd: root });
+    expect(cleared.status, cleared.stderr).not.toBe(0);
+    expect(cleared.stderr).toContain(resultPath);
+    expect(fs.existsSync(path.join(project.paths.runs, runId))).toBe(true);
+    expect(fs.readFileSync(resultPath, "utf8")).toBe("tampered report\n");
+    expect(fs.readFileSync(backupOf(runId))).toEqual(original);
+  });
+
+  it("follow-up 5: Decisions None clears when decision-log is a symlink; real decisions still refuse", () => {
+    env = makeMemoryEnv();
+    const project = env.project();
+    const dir = decisionLogDir(project);
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "clear-decision-log-"));
+    fs.mkdirSync(path.dirname(dir), { recursive: true });
+    fs.symlinkSync(outside, dir);
+    try {
+      const noneId = "20261108T064809631Z-symnone";
+      seedRun(noneId, "# Task\n\n**Outcome:** completed\n\n## Decisions\nNone\n");
+      const cleared = run(["clear", noneId, "-p", "demo"]);
+      expect(cleared.code, cleared.err).toBe(0);
+      expect(fs.existsSync(path.join(project.paths.runs, noneId))).toBe(false);
+      expect(fs.readdirSync(outside).filter((name) => name.endsWith(".md") || name.endsWith(".tmp"))).toEqual([]);
+
+      const keptId = "20261108T064809631Z-symkeep";
+      seedRun(keptId, report("- keep the journal"));
+      const refused = run(["clear", keptId, "-p", "demo"]);
+      expect(refused.code, refused.err).toBe(1);
+      expect(refused.err).toContain(dir);
+      expect(fs.existsSync(path.join(project.paths.runs, keptId))).toBe(true);
+      expect(fs.readdirSync(outside).filter((name) => name.endsWith(".md") || name.endsWith(".tmp"))).toEqual([]);
+    } finally {
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
+  });
 });
