@@ -8,7 +8,7 @@ import { atomicWrite } from "./fs-util.js";
 import { ensureProjectDirs } from "./mailbox.js";
 import { commonFile, memoryDirs, proposalsDir, recordsDir, repoDirFor, writePolicy, type WritePolicy } from "./policy.js";
 import { parseProposal, PROPOSAL_KINDS, type Proposal } from "./proposals.js";
-import { listPromotable, promoteDecisions, undoPromoted } from "./decision-log.js";
+import { listPromotable, promoteDecisions, promotionSkips, undoPromoted } from "./decision-log.js";
 import { buildTidyPrompts, MEMORY_INDEX_LIMIT, type TidyProposalsContext, type TidyRecordsContext } from "./prompt.js";
 import { activeRecordsBytes, effectiveActive, listRecords, RECORD_KINDS, RECORDS_BUDGET } from "./records.js";
 import { git, isGitRepo } from "./worktree.js";
@@ -560,6 +560,7 @@ export async function tidyMemory(o: TidyOptions): Promise<TidyResult[]> {
   const stamp = tidyStamp(o.now?.()); // one per tidy, for every agent
   // Before the lead tidies the records, decisions that runs reported become records, so the tidy can merge them with what is there.
   if (recordsInScope(o)) {
+    for (const s of promotionSkips(o.project)) say(`skipped ${s.file}: ${s.reason}`);
     if (o.dryRun) {
       const todo = listPromotable(o.project);
       if (todo.length) say(`decisions to promote into the project records: ${todo.map((e) => e.id).join(", ")}`);

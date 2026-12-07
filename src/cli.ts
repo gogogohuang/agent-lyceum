@@ -35,7 +35,7 @@ import { onlyAgent, soloProject } from "./solo.js";
 import { DEMO_PROJECT, DEMO_TASK, defaultDemoDir, detectRuntime, prepareDemo } from "./demo.js";
 import { claudeQuota, codexQuota, cursorQuota, type QuotaReport } from "./quota.js";
 import { summarizeProgress } from "./summarize.js";
-import { saveRunDecisions } from "./decision-log.js";
+import { assertDecisionWriteChain, assertLiveReportMatches, assertReportBackup, reportHasDecisions, saveRunDecisions } from "./decision-log.js";
 import { createConsoleDeps } from "./web-console.js";
 
 const program = new Command();
@@ -532,15 +532,22 @@ function clearOneRun(pr: ResolvedProject, full: string, label: string, opts: { d
     console.log("  would keep    the run's ## Decisions in the project's decision log (shared/common/decision-log/)");
     return plan.refusals.length ? refused(plan) : true;
   }
+  if (reportHasDecisions(pr, full)) assertDecisionWriteChain(pr);
   const lease = takeLock(pr, full, { checkout: false });
   try {
     const plan = planRunCleanup(pr, full, { keepWorktrees: opts.keepWorktrees, lockHeld: true });
     if (plan.refusals.length) return refused(plan);
     showPlan(plan);
-    // The run folder (and its report) is about to go: keep the decisions first, and stop if they cannot be kept.
+    // The report is copied first. An ADR that cannot be written is a warning; a backup that does not match stops the delete.
     const kept = saveRunDecisions(pr, full);
-    if (kept.status === "saved") console.log(`  kept          decisions -> ${kept.file}`);
+    if (kept.backup) console.log(`  kept          report -> ${kept.backup}`);
+    if (kept.status === "saved") for (const file of kept.files ?? (kept.file ? [kept.file] : [])) console.log(`  kept          decisions -> ${file}`);
     else if (kept.status === "none") console.log(`  no decisions to keep (${kept.reason})`);
+    for (const w of kept.warnings ?? []) console.log(`  warning       ${w.file}: ${w.reason}`);
+    if (kept.backup && kept.sourceSha) {
+      assertReportBackup(kept.backup, kept.sourceSha);
+      assertLiveReportMatches(path.join(pr.paths.runs, full, "result.md"), kept.backup, kept.sourceSha);
+    }
     const report = executeRunCleanup(plan);
     if (report.failed.length) {
       for (const f of report.failed) console.error(`FAILED  ${f.item.label}: ${f.error}`);
@@ -721,6 +728,7 @@ program
         if (opts.dryRun) fail("--undo cannot be combined with --dry-run.");
         if (!opts.agent) fail("--undo needs --agent <name>: an archive belongs to one agent's memory.");
         const target = loadProject(opts.project);
+        assertDecisionWriteChain(target);
         const undoLease = takeLock(target, `restore-${tidyStamp()}`, { exclusive: true });
         try {
           const r = restoreMemory({ project: target, agent: opts.agent, layer, stamp: opts.undo });

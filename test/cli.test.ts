@@ -123,8 +123,9 @@ describe("clear keeps the run's decisions", { timeout: 30_000 }, () => {
     expect(del.out).toContain("kept          decisions");
     expect(fs.existsSync(runDir)).toBe(false);
     const files = fs.readdirSync(log);
-    expect(files).toHaveLength(1);
-    expect(fs.readFileSync(path.join(log, files[0]!), "utf8")).toContain("Session cookies, not JWT.");
+    expect(files.filter((name) => name.endsWith(".md"))).toEqual(["run-20261014-010000.md"]);
+    expect(files).toContain("reports");
+    expect(fs.readFileSync(path.join(log, "run-20261014-010000.md"), "utf8")).toContain("Session cookies, not JWT.");
   });
   it("a run without decisions is still cleared", () => {
     env = makeEnv();

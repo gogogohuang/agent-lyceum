@@ -9,7 +9,7 @@ export const LEAD_PARALLEL_HINT =
 
 /** The lead's guidance on the `## Decisions` and `## Not done` sections of `done`. Only `init` writes it, into a new lead AGENT.md. */
 export const LEAD_DONE_HINT =
-  " Under `## Decisions` list every decision or assumption made without an answer from the user, each with the alternative you rejected; under `## Not done` say what the checks did not cover. When a new lesson repeats an active lesson's title, do not add a second file. Set `seen` to the next integer on the existing one. Set `guard: verify-configured` only when the fix is that project.yaml should list verify commands. Do not put a shell command in the lesson.";
+  " Under `## Decisions` hold one `### <short decision title>` block per decision or assumption made without an answer from the user, each with `**Context:**`, `**Decision:**`, `**Alternatives:**` (what was rejected and why) and `**Consequences:**` (what follows from the choice); under `## Not done` say what the checks did not cover. When a new lesson repeats an active lesson's title, do not add a second file. Set `seen` to the next integer on the existing one. Set `guard: verify-configured` only when the fix is that project.yaml should list verify commands. Do not put a shell command in the lesson.";
 
 const PERSONAS: Record<string, string> = {
   lead: `# Lead
