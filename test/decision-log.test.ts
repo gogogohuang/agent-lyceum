@@ -1,9 +1,11 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { resolveProject } from "../src/config.js";
-import { decisionLogId, saveRunDecisions, setDecisionLogFault } from "../src/decision-log.js";
-import { decisionLogDir } from "../src/policy.js";
+import { decisionLogId, listPromotable, saveRunDecisions, setDecisionLogFault } from "../src/decision-log.js";
+import { decisionLogDir, recordsDir } from "../src/policy.js";
 import { listDecisionLog } from "../src/records.js";
 import { createConsoleDeps } from "../src/web-console.js";
 import { makeEnv, type TestEnv } from "./helpers.js";
@@ -249,7 +251,7 @@ describe("decision id ownership", () => {
     expect(fs.readFileSync(path.join(decisionLogDir(project), "run-20261108t064809631z-aaaa-6b1455-2.md"), "utf8")).toContain("## Decision\ntwo");
   });
 
-  it("throws and leaves the report when no free id can be established", () => {
+  it("uses 12 hex characters, then a counter, and does not throw when shorter ids are taken", () => {
     env = makeEnv();
     const runB = "20261108T064809631Z-aaaaaaaa2222";
     seedAt(runB, "# T\n\n**Outcome:** completed\n\n## Decisions\n- keep\n");
@@ -257,13 +259,18 @@ describe("decision id ownership", () => {
     const dir = decisionLogDir(project);
     fs.mkdirSync(dir, { recursive: true });
     const base = "run-20261108t064809631z-aaaaaaaa";
+    const digest = crypto.createHash("sha256").update(runB).digest("hex");
     const foreign = (run: string) => `---\nstatus: active\ndate: 2026-11-08\ntitle: "x"\nrun: ${JSON.stringify(run)}\n---\n## Decision\nkept\n`;
     fs.writeFileSync(path.join(dir, `${base}.md`), foreign("other-a"));
-    fs.writeFileSync(path.join(dir, `${base}-000c2a.md`), foreign("other-b"));
-    expect(() => saveRunDecisions(project, runB)).toThrow(path.join(dir, `${base}-000c2a.md`));
-    expect(fs.existsSync(path.join(env.home, "projects", "demo", "runs", runB, "result.md"))).toBe(true);
+    fs.writeFileSync(path.join(dir, `${base}-${digest.slice(0, 6)}.md`), foreign("other-b"));
+    fs.writeFileSync(path.join(dir, `${base}-${digest.slice(0, 12)}.md`), foreign("other-c"));
+    const saved = saveRunDecisions(project, runB);
+    expect(saved.status).toBe("saved");
+    expect(saved.ids).toEqual([`${base}-${digest.slice(0, 12)}-2`]);
+    expect(listPromotable(project).map((e) => e.id)).toEqual(saved.ids);
     expect(fs.readFileSync(path.join(dir, `${base}.md`), "utf8")).toContain("other-a");
-    expect(fs.readFileSync(path.join(dir, `${base}-000c2a.md`), "utf8")).toContain("other-b");
+    expect(fs.readFileSync(path.join(dir, `${base}-${digest.slice(0, 6)}.md`), "utf8")).toContain("other-b");
+    expect(fs.readFileSync(path.join(dir, `${base}-${digest.slice(0, 12)}.md`), "utf8")).toContain("other-c");
   });
 
   it("rejects a directory or a half-written file instead of reporting it saved", () => {
@@ -308,6 +315,154 @@ describe("decision id ownership", () => {
   });
 });
 
+describe("complete entries, fences, one id and symlink ancestors", () => {
+  function seedAt(runId: string, result: string) {
+    const dir = path.join(env.home, "projects", "demo", "runs", runId);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "result.md"), result);
+    fs.writeFileSync(path.join(dir, "state.json"), JSON.stringify({ task_summary: "Let /robots.txt skip auth", started_at: "2026-11-08T06:48:11.057Z", outcome: "completed" }));
+  }
+
+  it("does not treat a truncated file as saved, and a legacy Decision section still counts", () => {
+    env = makeEnv();
+    seed("# T\n\n**Outcome:** completed\n\n## Decisions\n- keep the journal\n");
+    const project = resolveProject(env.home, "demo");
+    const dir = decisionLogDir(project);
+    const target = path.join(dir, `${decisionLogId(RUN)}.md`);
+    const legacy = [
+      "---",
+      "status: active",
+      "date: 2026-11-08",
+      'title: "P0-1 robots"',
+      `run: ${JSON.stringify(RUN)}`,
+      "outcome: completed",
+      "---",
+      "## Context",
+      "Let /robots.txt skip auth",
+      "",
+      "## Decision",
+      "- Anchored",
+      "",
+      "## Consequences",
+      "- Check production",
+      "",
+    ].join("\n");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(target, legacy);
+    const again = saveRunDecisions(project, RUN);
+    expect(again.status).toBe("exists");
+    expect(fs.readFileSync(target, "utf8")).toBe(legacy);
+    const truncated = `${legacy.split("## Decision")[0]}## Context\nonly this\n`;
+    fs.writeFileSync(target, truncated);
+    expect(() => saveRunDecisions(project, RUN)).toThrow(target);
+    expect(() => saveRunDecisions(project, RUN)).toThrow(target);
+    expect(fs.readFileSync(target, "utf8")).toBe(truncated);
+    expect(fs.existsSync(path.join(env.home, "projects", "demo", "runs", RUN, "result.md"))).toBe(true);
+  });
+
+  it("keeps a fenced example inside the first decision and a real second heading", () => {
+    env = makeEnv();
+    const report = [
+      "# T",
+      "",
+      "**Outcome:** completed",
+      "",
+      "## Decisions",
+      "Preamble stays.",
+      "",
+      "### First",
+      "**Decision:** one",
+      "",
+      "```",
+      "## Example",
+      "### Inside",
+      "**Alternatives:** fenced",
+      "```",
+      "",
+      "### Second",
+      "**Decision:** two",
+      "",
+    ].join("\n");
+    seed(report);
+    const project = resolveProject(env.home, "demo");
+    const base = decisionLogId(RUN);
+    const saved = saveRunDecisions(project, RUN);
+    expect(saved.ids).toEqual([base, `${base}-2`]);
+    const first = fs.readFileSync(saved.files![0]!, "utf8");
+    const second = fs.readFileSync(saved.files![1]!, "utf8");
+    expect(first).toContain("## Decision\nPreamble stays.");
+    expect(first).toContain("one");
+    expect(first).toContain("## Example");
+    expect(first).toContain("**Alternatives:** fenced");
+    expect(first).not.toContain("## Alternatives");
+    expect(second).toContain('title: "Second"');
+    expect(second).toContain("## Decision\ntwo");
+    expect(second).not.toContain("## Example");
+  });
+
+  it("picks the same id from either store, reuses a saved title, and the web reads that file", () => {
+    env = makeEnv();
+    const runB = "20261108T064809631Z-aaaaaaaa2222";
+    seedAt(runB, "# T\n\n**Outcome:** completed\n\n## Decisions\n### Keep ours\n**Decision:** our decision text\n");
+    const project = resolveProject(env.home, "demo");
+    const base = "run-20261108t064809631z-aaaaaaaa";
+    const hash6 = crypto.createHash("sha256").update(runB).digest("hex").slice(0, 6);
+    const records = path.join(recordsDir(project), "decisions");
+    fs.mkdirSync(records, { recursive: true });
+    const foreign = `---\nstatus: active\ndate: 2026-11-08\ntitle: "other"\nrun: "someone-else"\n---\n## Decision\nforeign body\n`;
+    fs.writeFileSync(path.join(records, `${base}.md`), foreign);
+    const saved = saveRunDecisions(project, runB);
+    expect(saved.ids).toEqual([`${base}-${hash6}`]);
+    expect(listPromotable(project).map((e) => e.id)).toEqual([`${base}-${hash6}`]);
+    const deps = createConsoleDeps(env.home, "/x/cli.js");
+    expect(deps.readDecision("demo", `${base}-${hash6}`)?.id).toBe(`${base}-${hash6}`);
+    expect(deps.readDecision("demo", `${base}-${hash6}`)?.markdown).toContain("our decision text");
+    expect(deps.readDecision("demo", `${base}-${hash6}`)?.markdown).not.toContain("foreign body");
+    expect(deps.readDecision("demo", base)?.markdown).toContain("foreign body");
+    expect(deps.readDecision("demo", base)?.markdown).not.toContain("our decision text");
+
+    fs.rmSync(path.join(records, `${base}.md`));
+    fs.rmSync(decisionLogDir(project), { recursive: true, force: true });
+    const reused = [
+      "---",
+      "status: active",
+      "date: 2026-11-08",
+      'title: "Keep ours"',
+      `run: ${JSON.stringify(runB)}`,
+      "outcome: completed",
+      "---",
+      "## Decision",
+      "saved earlier",
+      "",
+    ].join("\n");
+    const hashFile = path.join(decisionLogDir(project), `${base}-${hash6}.md`);
+    fs.mkdirSync(path.dirname(hashFile), { recursive: true });
+    fs.writeFileSync(hashFile, reused);
+    expect(saveRunDecisions(project, runB).ids).toEqual([`${base}-${hash6}`]);
+    expect(fs.existsSync(path.join(decisionLogDir(project), `${base}.md`))).toBe(false);
+    expect(listPromotable(project).map((e) => e.id)).toEqual([`${base}-${hash6}`]);
+    expect(fs.readFileSync(hashFile, "utf8")).toBe(reused);
+  });
+
+  it("refuses a symlinked decision-log and writes nothing outside the project home", () => {
+    env = makeEnv();
+    seed("# T\n\n**Outcome:** completed\n\n## Decisions\n- keep the journal\n");
+    const project = resolveProject(env.home, "demo");
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "decision-log-outside-"));
+    const dir = decisionLogDir(project);
+    fs.mkdirSync(path.dirname(dir), { recursive: true });
+    fs.symlinkSync(outside, dir);
+    try {
+      expect(() => saveRunDecisions(project, RUN)).toThrow(dir);
+      expect(fs.readdirSync(outside).filter((name) => name.endsWith(".md") || name.endsWith(".tmp"))).toEqual([]);
+      expect(fs.lstatSync(dir).isSymbolicLink()).toBe(true);
+      expect(fs.existsSync(path.join(env.home, "projects", "demo", "runs", RUN, "result.md"))).toBe(true);
+    } finally {
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("decision log docs", () => {
   it("says sections are optional, free text stays one file, collisions use a hash, and a failed save deletes nothing", () => {
     const root = path.resolve(import.meta.dirname, "..");
@@ -316,6 +471,9 @@ describe("decision log docs", () => {
       expect(text, file).toContain("only when the block has");
       expect(text, file).toMatch(/[Ff]ree text/);
       expect(text, file).toContain("6 hex characters");
+      expect(text, file).toContain("12 hex characters");
+      expect(text, file).toContain("non-empty `## Decision`");
+      expect(text, file).toMatch(/symlink/i);
       expect(text, file).toMatch(/nothing is deleted|deletes nothing/);
     }
     for (const file of ["docs/commands.zh-TW.md", "docs/web-console.zh-TW.md"]) {
@@ -323,7 +481,12 @@ describe("decision log docs", () => {
       expect(text, file).toContain("只有區塊有這段文字時");
       expect(text, file).toContain("自由文字");
       expect(text, file).toContain("6 個十六進位");
+      expect(text, file).toContain("12 個十六進位");
+      expect(text, file).toContain("非空的 `## Decision`");
+      expect(text, file).toMatch(/symlink/i);
       expect(text, file).toMatch(/不會刪除/);
     }
+    expect(fs.readFileSync(path.join(root, "docs/commands.md"), "utf8")).toContain("pending manifest");
+    expect(fs.readFileSync(path.join(root, "docs/commands.zh-TW.md"), "utf8")).toContain("pending");
   });
 });

@@ -34,7 +34,7 @@
 **決策**（`#!decisions`）列出每個已註冊專案的決策，一個專案一個分頁，每筆以 ADR 呈現（狀態、日期、來源 run、取代／被取代，然後是內文）。資料不是從 run 目錄讀的，所以 `clear` 不會移除它們。已被取代的條目預設隱藏，勾選後才顯示。
 
 - `GET /api/decisions` 回傳每個專案的清單；`GET /api/decision?project=&id=` 以 markdown 回傳一筆。兩者都是唯讀；`id` 必須是紀錄 id（`[a-z0-9-]`），所以讀不到其他檔案。
-- 兩個來源：lead 寫的專案紀錄，以及 `shared/common/decision-log/`：`clear`（CLI 或**刪除這次任務**按鈕）在刪除 run 之前，會把 `## Decisions` 裡的每一則決策各留成一個檔（`run-<id>.md`、`run-<id>-2.md`、…）。有結構的決策只有區塊有這段文字時才寫 `## Context`、`## Decision`、`## Alternatives`、`## Consequences`；非空的 `## Not done` 只出現在第一個檔的 `## Follow-ups`。沒有 `###` 標題的自由文字仍是單一檔。plain id 若屬於別的 run，檔名會加上該 run id 的 6 個十六進位字元。這一筆存不了時，不會刪除 run。這份 log 不是一種紀錄類型，所以不會出現在 prompt 裡，也不計入 12 KB 的紀錄預算。
+- 兩個來源：lead 寫的專案紀錄，以及 `shared/common/decision-log/`：`clear`（CLI 或**刪除這次任務**按鈕）在刪除 run 之前，會把 `## Decisions` 裡的每一則決策各留成一個檔（`run-<id>.md`、`run-<id>-2.md`、…）。有結構的決策只有區塊有這段文字時才寫 `## Context`、`## Decision`、`## Alternatives`、`## Consequences`；非空的 `## Not done` 只出現在第一個檔的 `## Follow-ups`。沒有 `###` 標題的自由文字仍是單一檔。既有檔案只有在位元組與這次會寫的內容相同，或有非空的 `## Decision` 時，才算已經存過。plain id 若屬於別的 run（decision log 或紀錄裡都算），檔名會加上該 run id 的 6 個十六進位字元，接著 12 個十六進位字元，然後是計數。這個 run 與同一個標題已經存過的檔，沿用那個 id，頁面讀到的是該 id 在其所在存放區裡的那一筆。從專案 home 到 `decision-log/` 的任何一層目錄若是 symlink，什麼都不寫。這一筆存不了時，不會刪除 run。被殺掉的 tidy 會從它的 pending 清單收回。這份 log 不是一種紀錄類型，所以不會出現在 prompt 裡，也不計入 12 KB 的紀錄預算。
 
 ## 確認
 

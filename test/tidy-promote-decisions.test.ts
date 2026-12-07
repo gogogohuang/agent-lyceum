@@ -1,4 +1,6 @@
+import { spawn } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { listPromotable, promoteDecisions, setDecisionLogFault, undoPromoted } from "../src/decision-log.js";
@@ -165,6 +167,126 @@ describe("promotion collisions and partial writes", () => {
     expect(undone.removed).toEqual([`decisions/${base}.md`, `decisions/${base}-2.md`]);
     expect(fs.existsSync(path.join(dir, `${base}.md`))).toBe(false);
     expect(fs.existsSync(path.join(dir, `${base}-2.md`))).toBe(false);
+  });
+});
+
+describe("review follow-up: pending promotion, legacy ids, kept bytes", () => {
+  const root = path.resolve(import.meta.dirname, "..");
+
+  function killOnSecondLink(home: string, stamp: string): Promise<NodeJS.Signals | null> {
+    const script = path.join(os.tmpdir(), `promote-kill-${process.pid}-${stamp}.ts`);
+    fs.writeFileSync(
+      script,
+      [
+        `import { resolveProject } from ${JSON.stringify(path.join(root, "src/config.ts"))};`,
+        `import { promoteDecisions, setDecisionLogFault } from ${JSON.stringify(path.join(root, "src/decision-log.ts"))};`,
+        "let n = 0;",
+        "setDecisionLogFault(() => { n += 1; if (n === 2) process.kill(process.pid, 'SIGKILL'); });",
+        "promoteDecisions(resolveProject(process.argv[2]!, 'demo'), process.argv[3]!);",
+        "",
+      ].join("\n"),
+    );
+    return new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, ["--import", "tsx", script, home, stamp], { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
+      const timer = setTimeout(() => child.kill("SIGKILL"), 20_000);
+      let stderr = "";
+      child.stderr?.on("data", (chunk: Buffer) => {
+        stderr += chunk.toString("utf8");
+      });
+      child.on("exit", (code, signal) => {
+        clearTimeout(timer);
+        fs.rmSync(script, { force: true });
+        if (signal === "SIGKILL") resolve(signal);
+        else reject(new Error(`child exited ${code} signal ${signal}: ${stderr}`));
+      });
+    });
+  }
+
+  it("a kill before the second link leaves a pending manifest that undo removes", async () => {
+    env = makeMemoryEnv();
+    seedRun(RUN_A, "completed", STRUCTURED);
+    const project = env.project();
+    const base = "run-20261108t064809631z-aaaa";
+    const dir = path.join(recordsDir(project), "decisions");
+    await killOnSecondLink(env.home, STAMP);
+    const manifest = path.join(project.paths.root, "tidy-promoted", `${STAMP}.json`);
+    expect(JSON.parse(fs.readFileSync(manifest, "utf8")).pending).toBe(true);
+    expect(fs.existsSync(path.join(dir, `${base}.md`))).toBe(true);
+    expect(fs.existsSync(path.join(dir, `${base}-2.md`))).toBe(false);
+    const undone = undoPromoted(project, STAMP);
+    expect(undone.removed).toContain(`decisions/${base}.md`);
+    expect(fs.existsSync(path.join(dir, `${base}.md`))).toBe(false);
+    expect(fs.readdirSync(dir).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+    expect(fs.existsSync(manifest)).toBe(false);
+  });
+
+  it("a later stamp recovers a pending manifest and publishes the whole batch", async () => {
+    env = makeMemoryEnv();
+    seedRun(RUN_A, "completed", STRUCTURED);
+    const project = env.project();
+    const base = "run-20261108t064809631z-aaaa";
+    const dir = path.join(recordsDir(project), "decisions");
+    await killOnSecondLink(env.home, STAMP);
+    const stamp2 = "20261126T000000Z";
+    expect(promoteDecisions(project, stamp2)).toEqual([base, `${base}-2`]);
+    expect(fs.existsSync(path.join(project.paths.root, "tidy-promoted", `${STAMP}.json`))).toBe(false);
+    const body = JSON.parse(fs.readFileSync(path.join(project.paths.root, "tidy-promoted", `${stamp2}.json`), "utf8")) as { pending?: boolean };
+    expect(body.pending).toBeUndefined();
+    expect(fs.existsSync(path.join(dir, `${base}.md`))).toBe(true);
+    expect(fs.existsSync(path.join(dir, `${base}-2.md`))).toBe(true);
+    expect(fs.readdirSync(dir).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+  });
+
+  it("skips a valid record that has no run field, and throws when a torn file claims this run", () => {
+    env = makeMemoryEnv();
+    seedRun(RUN_A, "completed", "- from the report");
+    const project = env.project();
+    const base = "run-20261108t064809631z-aaaa";
+    const legacy = "---\nstatus: active\ndate: 2026-11-08\ntitle: \"hand written\"\n---\n## Decision\nkept by hand\n";
+    const recordsFile = path.join(recordsDir(project), "decisions", `${base}.md`);
+    fs.mkdirSync(path.dirname(recordsFile), { recursive: true });
+    fs.writeFileSync(recordsFile, legacy);
+    expect(listPromotable(project)).toEqual([]);
+    expect(promoteDecisions(project, STAMP)).toEqual([]);
+    expect(fs.readFileSync(recordsFile, "utf8")).toBe(legacy);
+
+    fs.rmSync(recordsFile);
+    const logFile = path.join(decisionLogDir(project), `${base}.md`);
+    fs.mkdirSync(path.dirname(logFile), { recursive: true });
+    fs.writeFileSync(logFile, legacy);
+    expect(listPromotable(project)).toEqual([]);
+    expect(fs.readFileSync(logFile, "utf8")).toBe(legacy);
+
+    const torn = `---\nstatus: active\ndate: 2026-11-08\ntitle: "torn"\nrun: ${JSON.stringify(RUN_A)}\n---\n## Context\nonly\n`;
+    fs.writeFileSync(recordsFile, torn);
+    expect(() => listPromotable(project)).toThrow(recordsFile);
+    expect(fs.readFileSync(recordsFile, "utf8")).toBe(torn);
+  });
+
+  it("promotes a kept decision-log file's bytes instead of the live report", () => {
+    env = makeMemoryEnv();
+    seedRun(RUN_A, "completed", "- from the report");
+    const project = env.project();
+    const base = "run-20261108t064809631z-aaaa";
+    const kept = [
+      "---",
+      "status: active",
+      "date: 2026-11-08",
+      'title: "kept title"',
+      `run: ${JSON.stringify(RUN_A)}`,
+      "outcome: completed",
+      "---",
+      "## Decision",
+      "KEPT BYTES",
+      "",
+    ].join("\n");
+    const logFile = path.join(decisionLogDir(project), `${base}.md`);
+    fs.mkdirSync(path.dirname(logFile), { recursive: true });
+    fs.writeFileSync(logFile, kept);
+    expect(listPromotable(project)).toEqual([{ id: base, text: kept, outcome: "completed" }]);
+    expect(promoteDecisions(project, STAMP)).toEqual([base]);
+    expect(fs.readFileSync(path.join(recordsDir(project), "decisions", `${base}.md`), "utf8")).toBe(kept);
+    expect(fs.readFileSync(logFile, "utf8")).toBe(kept);
   });
 });
 
