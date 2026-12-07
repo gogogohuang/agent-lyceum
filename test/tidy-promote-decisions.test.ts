@@ -1,9 +1,10 @@
 import { spawn } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { listPromotable, promoteDecisions, setDecisionLogFault, undoPromoted } from "../src/decision-log.js";
+import { listPromotable, promoteDecisions, saveRunDecisions, setDecisionLogFault, undoPromoted } from "../src/decision-log.js";
 import { restoreMemory, tidyMemory } from "../src/memory-tidy.js";
 import { decisionLogDir, recordsDir } from "../src/policy.js";
 import type { Invoker, WakeResult } from "../src/adapters/index.js";
@@ -116,16 +117,18 @@ describe("multi-entry promotion", () => {
 });
 
 describe("promotion collisions and partial writes", () => {
-  it("gives two runs that share a prefix different ids, and does not skip another run's record", () => {
+  it("keeps one plain id when two runs share a prefix, and keeps the first run's text", () => {
     env = makeMemoryEnv();
     const runA = "20261108T064809631Z-aaaaaaaa1111";
     const runB = "20261108T064809631Z-aaaaaaaa2222";
     seedRun(runA, "completed", "- keep A");
     seedRun(runB, "completed", "- keep B");
-    expect(listPromotable(env.project()).map((e) => e.id)).toEqual(["run-20261108t064809631z-aaaaaaaa", "run-20261108t064809631z-aaaaaaaa-000c2a"]);
+    const entries = listPromotable(env.project());
+    expect(entries.map((e) => e.id)).toEqual(["run-20261108t064809631z-aaaaaaaa"]);
+    expect(entries[0]!.text).toContain("- keep A");
   });
 
-  it("writes this run under a hash id when the plain id belongs to another run", () => {
+  it("skips an id the records already hold and still promotes the next entry", () => {
     env = makeMemoryEnv();
     seedRun(RUN_A, "completed", STRUCTURED);
     const project = env.project();
@@ -133,9 +136,9 @@ describe("promotion collisions and partial writes", () => {
     const blocker = path.join(recordsDir(project), "decisions", `${base}.md`);
     fs.mkdirSync(path.dirname(blocker), { recursive: true });
     fs.writeFileSync(blocker, `---\nstatus: active\ndate: 2026-11-08\ntitle: "other"\nrun: "someone-else"\n---\n## Decision\nother\n`);
-    expect(promoteDecisions(project, STAMP)).toEqual([`${base}-6b1455`, `${base}-2`]);
+    expect(promoteDecisions(project, STAMP)).toEqual([`${base}-2`]);
     expect(fs.readFileSync(blocker, "utf8")).toContain("## Decision\nother");
-    expect(fs.readFileSync(path.join(recordsDir(project), "decisions", `${base}-6b1455.md`), "utf8")).toContain('run: "20261108T064809631Z-aaaa"');
+    expect(fs.existsSync(path.join(recordsDir(project), "decisions", `${base}-6b1455.md`))).toBe(false);
     expect(fs.readFileSync(path.join(recordsDir(project), "decisions", `${base}-2.md`), "utf8")).toContain("## Decision\nanchor the pattern");
   });
 
@@ -237,7 +240,7 @@ describe("review follow-up: pending promotion, legacy ids, kept bytes", () => {
     expect(fs.readdirSync(dir).filter((name) => name.endsWith(".tmp"))).toEqual([]);
   });
 
-  it("skips a valid record that has no run field, and throws when a torn file claims this run", () => {
+  it("skips a record with no run field, and does not throw when a torn file claims this run", () => {
     env = makeMemoryEnv();
     seedRun(RUN_A, "completed", "- from the report");
     const project = env.project();
@@ -259,7 +262,7 @@ describe("review follow-up: pending promotion, legacy ids, kept bytes", () => {
 
     const torn = `---\nstatus: active\ndate: 2026-11-08\ntitle: "torn"\nrun: ${JSON.stringify(RUN_A)}\n---\n## Context\nonly\n`;
     fs.writeFileSync(recordsFile, torn);
-    expect(() => listPromotable(project)).toThrow(recordsFile);
+    expect(listPromotable(project)).toEqual([]);
     expect(fs.readFileSync(recordsFile, "utf8")).toBe(torn);
   });
 
@@ -287,6 +290,69 @@ describe("review follow-up: pending promotion, legacy ids, kept bytes", () => {
     expect(promoteDecisions(project, STAMP)).toEqual([base]);
     expect(fs.readFileSync(path.join(recordsDir(project), "decisions", `${base}.md`), "utf8")).toBe(kept);
     expect(fs.readFileSync(logFile, "utf8")).toBe(kept);
+  });
+});
+
+describe("explicit end marker on tidy", () => {
+  it("case 4: undo leaves an empty unpublished final path and an unrelated temp file", () => {
+    env = makeMemoryEnv();
+    const project = env.project();
+    const dir = path.join(recordsDir(project), "decisions");
+    fs.mkdirSync(dir, { recursive: true });
+    const finalRel = "decisions/run-unpublished.md";
+    const finalFile = path.join(recordsDir(project), finalRel);
+    const draft = path.join(dir, ".manual-draft.tmp");
+    fs.writeFileSync(finalFile, "");
+    fs.writeFileSync(draft, "leave me\n");
+    const manifest = path.join(project.paths.root, "tidy-promoted", `${STAMP}.json`);
+    fs.mkdirSync(path.dirname(manifest), { recursive: true });
+    const expected = "---\nstatus: active\n---\n## Decision\nreal\n";
+    fs.writeFileSync(manifest, JSON.stringify({ pending: true, files: [{ rel: finalRel, sha: crypto.createHash("sha256").update(expected).digest("hex"), temp: "decisions/.run-unpublished.planned.tmp" }] }));
+    const undone = undoPromoted(project, STAMP);
+    expect(fs.readFileSync(finalFile, "utf8")).toBe("");
+    expect(fs.readFileSync(draft, "utf8")).toBe("leave me\n");
+    expect(undone.removed).not.toContain(finalRel);
+    expect(undone.removed).not.toContain("decisions/.manual-draft.tmp");
+    expect(undone.kept.map((k) => k.rel)).toEqual(expect.arrayContaining([finalRel, "decisions/.manual-draft.tmp"]));
+  });
+
+  it("case 5: tidy promotes an ownerless completed decision-log file byte for byte", () => {
+    env = makeMemoryEnv();
+    const project = env.project();
+    const kept = ["---", "status: active", "date: 2026-11-08", 'title: "legacy decision"', "outcome: completed", "---", "## Decision", "legacy decision", ""].join("\n");
+    const logFile = path.join(decisionLogDir(project), "run-ownerless.md");
+    write(logFile, kept);
+    expect(listPromotable(project)).toEqual([{ id: "run-ownerless", text: kept, outcome: "completed" }]);
+    expect(promoteDecisions(project, STAMP)).toEqual(["run-ownerless"]);
+    expect(fs.readFileSync(path.join(recordsDir(project), "decisions", "run-ownerless.md"), "utf8")).toBe(kept);
+    expect(fs.readFileSync(logFile, "utf8")).toBe(kept);
+  });
+
+  it("case 6: a kept file without a Decision section is promoted as kept when the report changes", () => {
+    env = makeMemoryEnv();
+    seedRun(RUN_A, "completed", "### Keep\n**Context:** why a choice was needed\n**Alternatives:** the other one\n");
+    const project = env.project();
+    const saved = saveRunDecisions(project, RUN_A);
+    const kept = fs.readFileSync(saved.file!, "utf8");
+    expect(kept).not.toContain("## Decision");
+    expect(kept).toContain("<!-- adr-end ");
+    seedRun(RUN_A, "completed", "### Keep\n**Context:** edited later\n**Decision:** a different choice\n**Alternatives:** still the other one\n");
+    expect(listPromotable(project)).toEqual([{ id: saved.id, text: kept, outcome: "completed" }]);
+    expect(promoteDecisions(project, STAMP)).toEqual([saved.id]);
+    expect(fs.readFileSync(path.join(recordsDir(project), "decisions", `${saved.id}.md`), "utf8")).toBe(kept);
+  });
+
+  it("prints a skip note for a completed decision-log file that is not a complete entry", async () => {
+    env = makeMemoryEnv();
+    const project = env.project();
+    const file = path.join(decisionLogDir(project), "run-kept.md");
+    write(file, "---\nstatus: active\ndate: 2026-11-08\ntitle: \"t\"\nrun: \"r\"\noutcome: completed\n---\n## Context\nonly\n");
+    expect(listPromotable(project)).toEqual([]);
+    const lines: string[] = [];
+    await tidyMemory({ project, layer: "project", dryRun: true, say: (l) => lines.push(l) });
+    expect(lines.join("\n")).toContain(`skipped ${file}:`);
+    expect(promoteDecisions(project, STAMP)).toEqual([]);
+    expect(fs.readFileSync(file, "utf8")).toContain("## Context\nonly");
   });
 });
 

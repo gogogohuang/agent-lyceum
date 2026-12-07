@@ -82,19 +82,17 @@ export function decisionLogId(runId: string): string {
   return `run-${runId.toLowerCase().replace(/[^a-z0-9-]/g, "").slice(0, 28)}`;
 }
 
-function preferredId(base: string, index: number): string {
+/** Plain id of entry `index` (0-based). The first is `run-<id>`; later ones are `run-<id>-2`, `run-<id>-3`, … */
+function entryId(runId: string, index: number): string {
+  const base = decisionLogId(runId);
   return index === 0 ? base : `${base}-${index + 1}`;
-}
-
-function hashedId(base: string, hash: string, index: number): string {
-  const stem = `${base}-${hash}`;
-  return index === 0 ? stem : `${stem}-${index + 1}`;
 }
 
 type DecisionEntry = { id: string; text: string; outcome?: string };
 type BuiltEntry = { title: string; text: string; outcome?: string };
+type Built = { entries: BuiltEntry[]; legacy: boolean };
 type Label = "context" | "decision" | "alternatives" | "consequences";
-type Slot = "free" | "ours" | "other" | "known" | "bad";
+export type PromotionSkip = { file: string; reason: string };
 const LABELS: readonly Label[] = ["context", "decision", "alternatives", "consequences"];
 const LABEL_HEADING: Record<Label, string> = { context: "Context", decision: "Decision", alternatives: "Alternatives", consequences: "Consequences" };
 
@@ -145,8 +143,27 @@ function parseLabels(body: string): { labels: Partial<Record<Label, string>>; le
   return { labels, leading: leading.join("\n").trim() };
 }
 
-function renderEntry(o: { title: string; date: string; runId: string; outcome?: string; sections: [string, string][] }): string {
-  return [
+const END_RE = /^<!-- adr-end run=(.+) n=(\d+)\/(\d+) -->$/;
+
+function endLine(runId: string, n: number, total: number): string {
+  return `<!-- adr-end run=${runId} n=${n}/${total} -->`;
+}
+
+/** The last non-empty line when it is an end marker. Anything else is not a marker. */
+function markerOf(text: string): { run: string; n: number; total: number } | undefined {
+  const lines = text.split(/\r?\n/);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i]!.trim();
+    if (line === "") continue;
+    const m = END_RE.exec(line);
+    if (!m?.[1] || !m[2] || !m[3]) return undefined;
+    return { run: m[1], n: Number(m[2]), total: Number(m[3]) };
+  }
+  return undefined;
+}
+
+function renderEntry(o: { title: string; date: string; runId: string; outcome?: string; sections: [string, string][]; n: number; total: number }): string {
+  const body = [
     "---",
     "status: active",
     `date: ${o.date}`,
@@ -154,8 +171,9 @@ function renderEntry(o: { title: string; date: string; runId: string; outcome?: 
     `run: ${JSON.stringify(o.runId)}`,
     ...(o.outcome ? [`outcome: ${o.outcome}`] : []),
     "---",
-    ...o.sections.flatMap(([heading, body]) => [heading, body, ""]),
-  ].join("\n");
+    ...o.sections.flatMap(([heading, text]) => [heading, text, ""]),
+  ].join("\n").replace(/\n+$/, "");
+  return `${body}\n${endLine(o.runId, o.n, o.total)}\n`;
 }
 
 function frontmatter(text: string): Record<string, unknown> | undefined {
@@ -175,60 +193,57 @@ function readText(file: string): string | undefined {
   return buf ? buf.toString("utf8") : undefined;
 }
 
-/**
- * A regular file of this run is saved when its bytes are what we would write now, or (an older file)
- * it has a non-empty `## Decision`. A matching-run file that is neither is `bad`. A file that does
- * not claim this run is `known` (no `run`) or `other` (a different run), never an error.
- */
-function inspectFile(file: string, runId: string, expected?: string): Slot {
-  let listed: fs.Stats;
-  try {
-    listed = fs.lstatSync(file);
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return "free";
-    return "bad";
-  }
-  if (!listed.isFile()) return "bad";
-  const text = readText(file);
-  if (text === undefined) return "bad";
-  const fm = frontmatter(text);
-  if (!fm) return "bad";
-  const run = fm.run;
-  if (typeof run !== "string") return "known";
-  if (run !== runId) return "other";
-  if (expected !== undefined && text === expected) return "ours";
-  if (section(text, "Decision").length > 0) return "ours";
-  return "bad";
-}
-
 function runOf(text: string): string | undefined {
   const run = frontmatter(text)?.run;
   return typeof run === "string" ? run : undefined;
 }
 
-function titleOf(text: string): string | undefined {
-  const title = frontmatter(text)?.title;
-  return typeof title === "string" ? oneLine(title) : undefined;
+function cannotSave(file: string): Error {
+  return new Error(`decision entry cannot be saved at ${file}: the path is not a complete decision for this run`);
 }
 
-function cannotSave(dir: string, id: string): Error {
-  return new Error(`decision entry cannot be saved at ${path.join(dir, `${id}.md`)}: the path is not a complete decision for this run`);
+/** Marker for this entry, or a marker-less file of this run with a Decision when the report is free text. */
+function savedText(text: string, runId: string, n: number, total: number, legacyReport: boolean): boolean {
+  const marker = markerOf(text);
+  if (marker) return marker.run === runId && marker.n === n && marker.total === total;
+  if (!legacyReport) return false;
+  return runOf(text) === runId && section(text, "Decision").length > 0;
 }
 
-/** Refuse a symlink (or a non-directory) on the way from the project home to `dir`. A missing tail is fine. */
+type Occupancy = "missing" | "saved" | "bad";
+
+function occupancy(file: string, runId: string, n: number, total: number, legacyReport: boolean): Occupancy {
+  let listed: fs.Stats;
+  try {
+    listed = fs.lstatSync(file);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return "missing";
+    return "bad";
+  }
+  if (!listed.isFile()) return "bad";
+  const text = readText(file);
+  if (text === undefined) return "bad";
+  return savedText(text, runId, n, total, legacyReport) ? "saved" : "bad";
+}
+
+/** lstat the config home itself and every component down to `dir`. A missing tail is fine. A symlink throws. */
 function assertRealChain(home: string, dir: string): void {
   const rel = path.relative(home, dir);
   if (rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
-    throw new Error(`decision entry cannot be saved at ${dir}: the path is outside the project home`);
+    throw new Error(`decision entry cannot be saved at ${dir}: the path is outside the config home`);
   }
+  const parts = rel.split(path.sep).filter((p) => p.length > 0);
   let cur = home;
-  for (const part of rel.split(path.sep).filter((p) => p.length > 0)) {
-    cur = path.join(cur, part);
+  for (let i = 0; i <= parts.length; i++) {
+    if (i > 0) cur = path.join(cur, parts[i - 1]!);
     let st: fs.Stats;
     try {
       st = fs.lstatSync(cur);
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === "ENOENT") return;
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+        if (i === 0) throw new Error(`decision entry cannot be saved at ${dir}: ${cur} is not a directory`);
+        return;
+      }
       throw new Error(`decision entry cannot be saved at ${dir}: ${(err as Error).message}`);
     }
     if (st.isSymbolicLink()) throw new Error(`decision entry cannot be saved at ${dir}: ${cur} is a symlink`);
@@ -236,126 +251,77 @@ function assertRealChain(home: string, dir: string): void {
   }
 }
 
+function assertWritableChain(project: ResolvedProject): void {
+  const root = project.paths.root;
+  for (const dir of [root, path.join(root, "tidy-promoted"), decisionLogDir(project), recordsKindDir(project, "decisions"), path.join(recordsDir(project), ".archive")]) {
+    assertRealChain(project.home, dir);
+  }
+}
+
 const ID_FILE_RE = /^[a-z0-9-]+\.md$/;
 
-function storeDirs(project: ResolvedProject): string[] {
-  return [decisionLogDir(project), recordsKindDir(project, "decisions"), ...archiveDecisionDirs(project)];
+function idPaths(project: ResolvedProject, id: string): string[] {
+  return [path.join(decisionLogDir(project), `${id}.md`), path.join(recordsKindDir(project, "decisions"), `${id}.md`), ...archiveDecisionDirs(project).map((dir) => path.join(dir, `${id}.md`))];
 }
 
-/** The strictest slot of `id` across the decision log, the records and the archives. */
-function inspectId(dirs: readonly string[], id: string, runId: string, expected: string | undefined, reserved: ReadonlyMap<string, string>): Slot {
-  const owner = reserved.get(id);
-  if (owner !== undefined && owner !== runId) return "other";
-  let sawOurs = false;
-  let sawKnown = false;
-  for (const dir of dirs) {
-    const slot = inspectFile(path.join(dir, `${id}.md`), runId, expected);
-    if (slot === "bad") return "bad";
-    if (slot === "other") return "other";
-    if (slot === "ours") sawOurs = true;
-    if (slot === "known") sawKnown = true;
-  }
-  if (sawOurs || owner === runId) return "ours";
-  if (sawKnown) return "known";
-  return "free";
-}
-
-/** A file this run already saved under this title, in any store. A truncated match is an error. */
-function findSavedId(dirs: readonly string[], runId: string, title: string, expected: string, used: ReadonlySet<string>): string | undefined {
-  const want = oneLine(title);
-  for (const dir of dirs) {
-    let names: string[] = [];
-    try {
-      names = fs.readdirSync(dir).filter((n) => ID_FILE_RE.test(n)).sort();
-    } catch {
-      continue;
-    }
-    for (const name of names) {
-      const id = name.slice(0, -3);
-      if (used.has(id)) continue;
-      const file = path.join(dir, name);
-      const text = readText(file);
-      if (text === undefined || runOf(text) !== runId || titleOf(text) !== want) continue;
-      const slot = inspectFile(file, runId, expected);
-      if (slot === "bad") throw cannotSave(dir, id);
-      if (slot === "ours") return id;
-    }
-  }
-  return undefined;
-}
-
-/**
- * One id assignment for clear, tidy and anything that must agree with them.
- * A previous file of this run and title is reused. Otherwise the plain id, then 6 hex, then 12 hex, then a counter.
- */
-function assignIds(project: ResolvedProject, runId: string, entries: readonly BuiltEntry[], reserved: Map<string, string>): string[] {
-  const dirs = storeDirs(project);
-  const base = decisionLogId(runId);
-  const digest = crypto.createHash("sha256").update(runId).digest("hex");
-  const hash6 = digest.slice(0, 6);
-  const hash12 = digest.slice(0, 12);
-  const used = new Set<string>();
-  const ids: string[] = [];
-  for (let index = 0; index < entries.length; index++) {
-    const entry = entries[index]!;
-    const reused = findSavedId(dirs, runId, entry.title, entry.text, used);
-    const reusedOwner = reused ? reserved.get(reused) : undefined;
-    const id = reused && (reusedOwner === undefined || reusedOwner === runId) ? reused : chooseId(dirs, base, hash6, hash12, index, runId, entry.text, used, reserved);
-    ids.push(id);
-    used.add(id);
-    reserved.set(id, runId);
-  }
-  return ids;
-}
-
-function dirOf(dirs: readonly string[], id: string, runId: string, expected: string, slot: Slot): string {
-  for (const dir of dirs) {
-    if (inspectFile(path.join(dir, `${id}.md`), runId, expected) === slot) return dir;
-  }
-  return dirs[0] ?? "";
-}
-
-function chooseId(dirs: readonly string[], base: string, hash6: string, hash12: string, index: number, runId: string, expected: string, used: ReadonlySet<string>, reserved: Map<string, string>): string {
-  const inspect = (id: string): Slot => (used.has(id) ? "other" : inspectId(dirs, id, runId, expected, reserved));
-  const candidates = [preferredId(base, index), hashedId(base, hash6, index), hashedId(base, hash12, index)];
-  for (const id of candidates) {
-    const slot = inspect(id);
-    if (slot === "free" || slot === "ours" || slot === "known") return id;
-    if (slot === "bad") throw cannotSave(dirOf(dirs, id, runId, expected, "bad"), id);
-  }
-  const stem = hashedId(base, hash12, index);
-  for (let n = 2; n < 10000; n++) {
-    const id = `${stem}-${n}`;
-    const slot = inspect(id);
-    if (slot === "free" || slot === "ours" || slot === "known") return id;
-    if (slot === "bad") throw cannotSave(dirOf(dirs, id, runId, expected, "bad"), id);
-  }
-  return `${stem}-10000`;
-}
-
-/** Write `text` to `dir/id.md` by linking a finished temp file. Never replaces an existing path. Removes the temp afterwards, including when the write fails. */
-function publishNew(dir: string, id: string, text: string, runId: string): "wrote" | "ours" {
-  const file = path.join(dir, `${id}.md`);
-  const tmp = path.join(dir, `.${id}.${process.pid}.${crypto.randomBytes(3).toString("hex")}.tmp`);
+function existsPath(file: string): boolean {
   try {
-    fs.writeFileSync(tmp, text, { flag: "wx" });
+    fs.lstatSync(file);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** `records/decisions/` or an archive already has something at this id. The bytes do not matter. */
+function recordHolds(project: ResolvedProject, id: string): boolean {
+  return idPaths(project, id).slice(1).some((file) => existsPath(file));
+}
+
+type Placed = { id: string; file: string; text: string; n: number; kind: "free" | "saved" };
+
+function placeEntries(project: ResolvedProject, runId: string, entries: readonly BuiltEntry[], legacy: boolean): Placed[] {
+  const total = entries.length;
+  const placed: Placed[] = [];
+  for (let index = 0; index < entries.length; index++) {
+    const id = entryId(runId, index);
+    const n = index + 1;
+    const paths = idPaths(project, id);
+    let saved = false;
+    for (const file of paths) {
+      const slot = occupancy(file, runId, n, total, legacy);
+      if (slot === "bad") throw cannotSave(file);
+      if (slot === "saved") saved = true;
+    }
+    const logFile = paths[0]!;
+    placed.push({ id, file: logFile, text: entries[index]!.text, n, kind: occupancy(logFile, runId, n, total, legacy) === "saved" || saved ? "saved" : "free" });
+  }
+  return placed;
+}
+
+/** Link a finished temp file into place. Never replaces an existing path. The temp is removed afterwards, including when the write fails. */
+function publishNew(dir: string, id: string, text: string, runId: string, n: number, total: number, legacy: boolean, tmp?: string): "wrote" | "ours" {
+  const file = path.join(dir, `${id}.md`);
+  const temp = tmp ?? path.join(dir, `.${id}.${process.pid}.${crypto.randomBytes(3).toString("hex")}.tmp`);
+  try {
+    fs.writeFileSync(temp, text, { flag: "wx" });
     decisionLogFault?.();
     try {
-      fs.linkSync(tmp, file);
+      fs.linkSync(temp, file);
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code;
-      if (code === "EEXIST" && inspectFile(file, runId, text) === "ours") return "ours";
+      if (code === "EEXIST" && occupancy(file, runId, n, total, legacy) === "saved") return "ours";
       const why = code === "EEXIST" ? "the path is not a complete decision for this run" : (err as Error).message;
       throw new Error(`decision entry cannot be saved at ${file}: ${why}`);
     }
     return "wrote";
   } finally {
-    fs.rmSync(tmp, { force: true });
+    fs.rmSync(temp, { force: true });
   }
 }
 
 /** The decision-log bodies of one run, without ids. The same report yields the same bodies. */
-function buildBodies(project: ResolvedProject, runId: string): { entries: BuiltEntry[] } | { reason: string } {
+function buildBodies(project: ResolvedProject, runId: string): Built | { reason: string } {
   const runDir = path.join(project.paths.runs, runId);
   let result: string;
   try {
@@ -389,7 +355,7 @@ function buildBodies(project: ResolvedProject, runId: string): { entries: BuiltE
       ["## Decision", decisions],
     ];
     if (follow) sections.push(["## Follow-ups", follow]);
-    return { entries: [withOutcome(title, renderEntry({ title, date, runId, outcome, sections }))] };
+    return { legacy: true, entries: [withOutcome(title, renderEntry({ title, date, runId, outcome, sections, n: 1, total: 1 }))] };
   }
   const entries = blocks.map((block, index) => {
     const { labels, leading } = parseLabels(block.body);
@@ -399,9 +365,9 @@ function buildBodies(project: ResolvedProject, runId: string): { entries: BuiltE
     if (labels.alternatives) sections.push([`## ${LABEL_HEADING.alternatives}`, labels.alternatives]);
     if (labels.consequences) sections.push([`## ${LABEL_HEADING.consequences}`, labels.consequences]);
     if (index === 0 && follow) sections.push(["## Follow-ups", follow]);
-    return withOutcome(block.title, renderEntry({ title: block.title, date, runId, outcome, sections }));
+    return withOutcome(block.title, renderEntry({ title: block.title, date, runId, outcome, sections, n: index + 1, total: blocks.length }));
   });
-  return { entries };
+  return { legacy: false, entries };
 }
 
 /**
@@ -412,30 +378,25 @@ function buildBodies(project: ResolvedProject, runId: string): { entries: BuiltE
 export function saveRunDecisions(project: ResolvedProject, runId: string): DecisionLogResult {
   const built = buildBodies(project, runId);
   if ("reason" in built) return { status: "none", reason: built.reason };
+  assertWritableChain(project);
+  const placed = placeEntries(project, runId, built.entries, built.legacy);
   const dir = decisionLogDir(project);
-  assertRealChain(project.paths.root, dir);
   fs.mkdirSync(dir, { recursive: true });
-  const ids = assignIds(project, runId, built.entries, new Map());
   const written: string[] = [];
   const existing: string[] = [];
-  for (let i = 0; i < built.entries.length; i++) {
-    const id = ids[i]!;
-    const file = path.join(dir, `${id}.md`);
-    const text = built.entries[i]!.text;
-    const slot = inspectFile(file, runId, text);
-    if (slot === "ours" || slot === "known") {
-      existing.push(file);
+  for (const entry of placed) {
+    if (entry.kind === "saved") {
+      existing.push(entry.file);
       continue;
     }
-    if (slot !== "free") throw cannotSave(dir, id);
-    const published = publishNew(dir, id, text, runId);
-    if (published === "wrote") written.push(file);
-    else existing.push(file);
+    const published = publishNew(dir, entry.id, entry.text, runId, entry.n, placed.length, built.legacy);
+    if (published === "wrote") written.push(entry.file);
+    else existing.push(entry.file);
   }
-  const first = ids[0]!;
-  const firstFile = path.join(dir, `${first}.md`);
-  if (!written.length) return { status: "exists", id: first, file: firstFile, ids, files: existing };
-  return { status: "saved", id: first, file: firstFile, ids, files: written };
+  const first = placed[0]!;
+  const ids = placed.map((entry) => entry.id);
+  if (!written.length) return { status: "exists", id: first.id, file: first.file, ids, files: existing };
+  return { status: "saved", id: first.id, file: first.file, ids, files: written };
 }
 
 const sha = (text: string): string => crypto.createHash("sha256").update(text).digest("hex");
@@ -449,35 +410,44 @@ function archiveDecisionDirs(project: ResolvedProject): string[] {
   }
 }
 
-/** True when records, live or archived, already hold a complete entry of this run at `id`. */
-function heldByRun(project: ResolvedProject, id: string, runId: string, expected?: string): boolean {
-  if (inspectFile(path.join(recordsKindDir(project, "decisions"), `${id}.md`), runId, expected) === "ours") return true;
-  for (const dir of archiveDecisionDirs(project)) {
-    if (inspectFile(path.join(dir, `${id}.md`), runId, expected) === "ours") return true;
-  }
-  return false;
+const SKIP_REASON = "no end marker and not a legacy decision";
+
+function ownerless(fm: Record<string, unknown>, text: string): boolean {
+  if (typeof fm.run === "string") return false;
+  if (fm.status !== "active" && fm.status !== "superseded") return false;
+  if (typeof fm.title !== "string" || !fm.title.trim()) return false;
+  const date = fm.date instanceof Date ? fm.date.toISOString().slice(0, 10) : fm.date;
+  if (typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
+  return section(text, "Decision").length > 0;
 }
 
-function knownId(project: ResolvedProject, id: string): boolean {
-  for (const dir of storeDirs(project)) {
-    if (inspectFile(path.join(dir, `${id}.md`), "") === "known") return true;
-  }
-  return false;
-}
-
-/** Exact bytes of a completed ADR already kept in the decision log for this id. */
-function keptCompleted(file: string): string | undefined {
+/**
+ * Bytes to copy when `file` is a complete kept entry: a matching end marker, a marker-less legacy file
+ * (unless this run's live report is structured), or an ownerless record with a Decision body.
+ */
+function completeKept(file: string, id: string, live: { runId: string; legacy: boolean } | undefined): string | undefined {
   const text = readText(file);
   if (text === undefined) return undefined;
   const fm = frontmatter(text);
-  if (!fm) return undefined;
-  if (fm.outcome !== "completed") return undefined;
-  if (fm.status !== "active" && fm.status !== "superseded") return undefined;
-  if (typeof fm.title !== "string" || !fm.title.trim()) return undefined;
-  const date = fm.date instanceof Date ? fm.date.toISOString().slice(0, 10) : fm.date;
-  if (typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return undefined;
-  if (section(text, "Decision").length === 0) return undefined;
-  return text;
+  if (fm?.outcome !== "completed") return undefined;
+  const run = typeof fm.run === "string" ? fm.run : undefined;
+  const marker = markerOf(text);
+  if (marker && run && marker.run === run && marker.n >= 1 && entryId(run, marker.n - 1) === id) return text;
+  if (marker) return undefined;
+  if (run && section(text, "Decision").length > 0) {
+    if (live && live.runId === run && !live.legacy) return undefined;
+    return text;
+  }
+  if (!run && ownerless(fm, text)) return text;
+  return undefined;
+}
+
+function runNames(project: ResolvedProject): string[] {
+  try {
+    return fs.readdirSync(project.paths.runs, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
+  } catch {
+    return [];
+  }
 }
 
 /**
@@ -485,74 +455,98 @@ function keptCompleted(file: string): string | undefined {
  * kept in the decision log (those files are copied as they stand), minus entries this run already holds. Only completed runs
  * count; a partial or failed run's choices are often provisional. Writes nothing.
  */
-export function listPromotable(project: ResolvedProject): DecisionEntry[] {
-  const writeDir = recordsKindDir(project, "decisions");
+function planPromotion(project: ResolvedProject): { entries: DecisionEntry[]; skipped: PromotionSkip[] } {
+  const entries: DecisionEntry[] = [];
+  const skipped: PromotionSkip[] = [];
+  const claimed = new Set<string>();
   const logDir = decisionLogDir(project);
-  const reserved = new Map<string, string>();
-  const out = new Map<string, DecisionEntry>();
-  let runs: string[] = [];
-  try {
-    runs = fs.readdirSync(project.paths.runs, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
-  } catch {
-    // No runs yet.
-  }
-  for (const runId of runs) {
+  const live = new Map<string, boolean>();
+  for (const runId of runNames(project)) {
     const built = buildBodies(project, runId);
     if ("reason" in built) continue;
     if (built.entries[0]?.outcome !== "completed") continue;
-    const ids = assignIds(project, runId, built.entries, reserved);
-    for (let i = 0; i < ids.length; i++) {
-      const id = ids[i]!;
+    live.set(runId, built.legacy);
+    for (let i = 0; i < built.entries.length; i++) {
       const entry = built.entries[i]!;
       if (entry.outcome !== "completed") continue;
-      if (knownId(project, id)) continue;
-      const kept = keptCompleted(path.join(logDir, `${id}.md`));
-      const text = kept ?? entry.text;
-      if (heldByRun(project, id, runId, text)) continue;
-      const slot = inspectFile(path.join(writeDir, `${id}.md`), runId, text);
-      if (slot === "ours" || slot === "known") continue;
-      if (slot === "bad") throw cannotSave(writeDir, id);
-      if (slot !== "free") throw cannotSave(writeDir, id);
-      out.set(id, { id, text, outcome: "completed" });
+      const id = entryId(runId, i);
+      if (claimed.has(id)) continue;
+      const logFile = path.join(logDir, `${id}.md`);
+      if (existsPath(logFile)) {
+        const kept = completeKept(logFile, id, { runId, legacy: built.legacy });
+        if (kept && !recordHolds(project, id)) entries.push({ id, text: kept, outcome: "completed" });
+        else if (!kept) skipped.push({ file: logFile, reason: SKIP_REASON });
+        claimed.add(id);
+        continue;
+      }
+      if (recordHolds(project, id)) {
+        claimed.add(id);
+        continue;
+      }
+      entries.push({ id, text: entry.text, outcome: "completed" });
+      claimed.add(id);
     }
   }
-  let kept: string[] = [];
+  let names: string[] = [];
   try {
-    kept = fs.readdirSync(logDir).filter((n) => ID_FILE_RE.test(n)).sort();
+    names = fs.readdirSync(logDir).filter((n) => ID_FILE_RE.test(n)).sort();
   } catch {
-    // No decision log.
+    names = [];
   }
-  for (const n of kept) {
-    const id = n.slice(0, -3);
-    if (out.has(id)) continue;
-    const text = readText(path.join(logDir, n));
-    if (text === undefined) continue;
-    const fm = frontmatter(text);
+  for (const name of names) {
+    const id = name.slice(0, -3);
+    if (claimed.has(id)) continue;
+    const file = path.join(logDir, name);
+    const fm = frontmatter(readText(file) ?? "");
     if (fm?.outcome !== "completed") continue;
-    const run = runOf(text);
-    if (!run || knownId(project, id) || heldByRun(project, id, run, text)) continue;
-    const slot = inspectFile(path.join(writeDir, `${id}.md`), run, text);
-    if (slot === "ours" || slot === "known") continue;
-    if (slot !== "free") throw cannotSave(writeDir, id);
-    out.set(id, { id, text, outcome: "completed" });
+    if (recordHolds(project, id)) continue;
+    const run = typeof fm.run === "string" ? fm.run : undefined;
+    const reportLegacy = run === undefined ? undefined : live.get(run);
+    const kept = completeKept(file, id, reportLegacy === undefined || run === undefined ? undefined : { runId: run, legacy: reportLegacy });
+    if (!kept) {
+      skipped.push({ file, reason: SKIP_REASON });
+      continue;
+    }
+    entries.push({ id, text: kept, outcome: "completed" });
   }
-  return [...out.values()];
+  return { entries, skipped };
+}
+
+/** Decisions tidy should turn into records. Writes nothing. */
+export function listPromotable(project: ResolvedProject): DecisionEntry[] {
+  return planPromotion(project).entries;
+}
+
+/** Kept decision-log files that are not complete. Tidy prints these and does not promote them. */
+export function promotionSkips(project: ResolvedProject): PromotionSkip[] {
+  return planPromotion(project).skipped;
 }
 
 export const promotedManifest = (project: ResolvedProject, stamp: string): string => path.join(project.paths.root, "tidy-promoted", `${stamp}.json`);
 
-type ManifestFile = { rel: string; sha?: string };
+type ManifestFile = { rel: string; sha?: string; temp?: string };
 type Manifest = { pending: boolean; files: ManifestFile[] };
 
 function readManifest(file: string): Manifest | undefined {
   try {
     const raw = JSON.parse(fs.readFileSync(file, "utf8")) as { pending?: unknown; files?: unknown };
     if (!Array.isArray(raw.files)) return undefined;
-    const files = raw.files.filter((f): f is ManifestFile => !!f && typeof f === "object" && typeof (f as ManifestFile).rel === "string");
+    const files: ManifestFile[] = [];
+    for (const item of raw.files) {
+      if (!item || typeof item !== "object" || typeof (item as ManifestFile).rel !== "string") continue;
+      const f = item as ManifestFile;
+      files.push({ rel: f.rel, ...(typeof f.sha === "string" ? { sha: f.sha } : {}), ...(typeof f.temp === "string" ? { temp: f.temp } : {}) });
+    }
     return { pending: raw.pending === true, files };
   } catch {
     return undefined;
   }
+}
+
+function safeRel(rel: string): boolean {
+  if (!rel || path.isAbsolute(rel)) return false;
+  const parts = rel.split(/[/\\]/);
+  return parts.length === 2 && parts[0] === "decisions" && parts[1] !== "" && parts[1] !== "." && parts[1] !== "..";
 }
 
 function writeJsonAtomic(file: string, value: unknown): void {
@@ -566,37 +560,54 @@ function writeJsonAtomic(file: string, value: unknown): void {
   }
 }
 
-function removePublishTemps(dir: string): void {
+/** Delete a listed final path only when its sha still matches, and a listed temp path only by that exact name. */
+function releaseManifest(project: ResolvedProject, manifestFile: string, manifest: Manifest): { removed: string[]; kept: { rel: string; reason: string }[] } {
+  assertWritableChain(project);
+  const removed: string[] = [];
+  const kept: { rel: string; reason: string }[] = [];
+  const records = recordsDir(project);
+  const dir = recordsKindDir(project, "decisions");
+  const seen = new Set<string>();
+  for (const f of manifest.files) {
+    if (!safeRel(f.rel)) {
+      kept.push({ rel: f.rel, reason: "the path is not inside the records directory" });
+      continue;
+    }
+    seen.add(f.rel);
+    const text = readText(path.join(records, f.rel));
+    if (text !== undefined && f.sha !== undefined && sha(text) === f.sha) {
+      fs.rmSync(path.join(records, f.rel), { force: true });
+      removed.push(f.rel);
+    } else if (text !== undefined) {
+      kept.push({ rel: f.rel, reason: "it was changed after the tidy; it was not removed" });
+    } else {
+      kept.push({ rel: f.rel, reason: "it is gone already (archived or deleted)" });
+    }
+    if (!f.temp || !safeRel(f.temp)) continue;
+    seen.add(f.temp);
+    const tempAbs = path.join(records, f.temp);
+    let st: fs.Stats | undefined;
+    try {
+      st = fs.lstatSync(tempAbs);
+    } catch {
+      st = undefined;
+    }
+    if (!st) continue;
+    if (st.isFile() || st.isSymbolicLink()) {
+      fs.rmSync(tempAbs, { force: true });
+      removed.push(f.temp);
+    } else kept.push({ rel: f.temp, reason: "left alone" });
+  }
   let names: string[] = [];
   try {
     names = fs.readdirSync(dir);
   } catch {
-    return;
+    names = [];
   }
   for (const name of names) {
-    if (/^\..+\.tmp$/.test(name)) fs.rmSync(path.join(dir, name), { force: true });
+    const rel = `decisions/${name}`;
+    if (!seen.has(rel)) kept.push({ rel, reason: "left alone" });
   }
-}
-
-/** Drop a killed batch: matching files, empty files, and leftover temp files. Leave a file whose bytes changed. */
-function recoverManifest(project: ResolvedProject, manifestFile: string, manifest: Manifest): { removed: string[]; kept: { rel: string; reason: string }[] } {
-  const removed: string[] = [];
-  const kept: { rel: string; reason: string }[] = [];
-  const dir = recordsKindDir(project, "decisions");
-  assertRealChain(project.paths.root, dir);
-  for (const f of manifest.files) {
-    if (!f.rel || f.rel.includes("..") || path.isAbsolute(f.rel)) continue;
-    const abs = path.join(recordsDir(project), f.rel);
-    const text = readText(abs);
-    if (text === undefined) continue;
-    if ((f.sha !== undefined && sha(text) === f.sha) || text.length === 0) {
-      fs.rmSync(abs, { force: true });
-      removed.push(f.rel);
-    } else {
-      kept.push({ rel: f.rel, reason: "it was changed after the tidy; it was not removed" });
-    }
-  }
-  removePublishTemps(dir);
   fs.rmSync(manifestFile, { force: true });
   return { removed, kept };
 }
@@ -612,7 +623,7 @@ function recoverPendingManifests(project: ResolvedProject): void {
   for (const name of names) {
     const file = path.join(dir, name);
     const manifest = readManifest(file);
-    if (manifest?.pending) recoverManifest(project, file, manifest);
+    if (manifest?.pending) releaseManifest(project, file, manifest);
   }
 }
 
@@ -622,35 +633,45 @@ function recoverPendingManifests(project: ResolvedProject): void {
  * A killed batch stays recoverable; a thrown error removes what this call created.
  */
 export function promoteDecisions(project: ResolvedProject, stamp: string): string[] {
+  assertWritableChain(project);
   recoverPendingManifests(project);
   const todo = listPromotable(project);
   const dir = recordsKindDir(project, "decisions");
-  assertRealChain(project.paths.root, dir);
-  const planned: { id: string; rel: string; sha: string; text: string; runId: string }[] = [];
+  const planned: { id: string; rel: string; sha: string; text: string; runId: string; n: number; total: number; legacy: boolean; tempRel: string; tempAbs: string }[] = [];
   for (const e of todo) {
-    const runId = runOf(e.text) ?? "";
-    const slot = inspectFile(path.join(dir, `${e.id}.md`), runId, e.text);
-    if (slot === "ours" || slot === "known") continue;
-    if (slot !== "free") throw cannotSave(dir, e.id);
-    planned.push({ id: e.id, rel: `decisions/${e.id}.md`, sha: sha(e.text), text: e.text, runId });
+    if (recordHolds(project, e.id) || existsPath(path.join(dir, `${e.id}.md`))) continue;
+    const marker = markerOf(e.text);
+    const tempName = `.${e.id}.${process.pid}.${crypto.randomBytes(3).toString("hex")}.tmp`;
+    planned.push({
+      id: e.id,
+      rel: `decisions/${e.id}.md`,
+      sha: sha(e.text),
+      text: e.text,
+      runId: runOf(e.text) ?? "",
+      n: marker?.n ?? 1,
+      total: marker?.total ?? 1,
+      legacy: !marker,
+      tempRel: `decisions/${tempName}`,
+      tempAbs: path.join(dir, tempName),
+    });
   }
   if (!planned.length) return [];
   const manifest = promotedManifest(project, stamp);
-  const listed = planned.map((p) => ({ rel: p.rel, sha: p.sha }));
+  const listed = planned.map((p) => ({ rel: p.rel, sha: p.sha, temp: p.tempRel }));
   writeJsonAtomic(manifest, { pending: true, files: listed });
   const created: string[] = [];
   try {
     fs.mkdirSync(dir, { recursive: true });
     for (const e of planned) {
-      const published = publishNew(dir, e.id, e.text, e.runId);
+      const published = publishNew(dir, e.id, e.text, e.runId, e.n, e.total, e.legacy, e.tempAbs);
       if (published !== "wrote") continue;
       created.push(path.join(dir, `${e.id}.md`));
     }
     writeJsonAtomic(manifest, { files: listed });
   } catch (err) {
     for (const file of created) fs.rmSync(file, { force: true });
+    for (const e of planned) fs.rmSync(e.tempAbs, { force: true });
     fs.rmSync(manifest, { force: true });
-    removePublishTemps(dir);
     throw err;
   }
   return planned.map((p) => p.id);
@@ -658,26 +679,8 @@ export function promoteDecisions(project: ResolvedProject, stamp: string): strin
 
 /** Remove what the tidy `stamp` promoted, except files someone has changed since. A pending manifest is a killed batch. */
 export function undoPromoted(project: ResolvedProject, stamp: string): { removed: string[]; kept: { rel: string; reason: string }[] } {
-  const removed: string[] = [];
-  const kept: { rel: string; reason: string }[] = [];
   const manifestFile = promotedManifest(project, stamp);
   const manifest = readManifest(manifestFile);
-  if (!manifest) return { removed, kept };
-  if (manifest.pending) return recoverManifest(project, manifestFile, manifest);
-  for (const f of manifest.files) {
-    const file = path.join(recordsDir(project), f.rel);
-    const text = readText(file);
-    if (text === undefined) {
-      kept.push({ rel: f.rel, reason: "it is gone already (archived or deleted)" });
-      continue;
-    }
-    if (f.sha === undefined || sha(text) !== f.sha) {
-      kept.push({ rel: f.rel, reason: "it was changed after the tidy; it was not removed" });
-      continue;
-    }
-    fs.rmSync(file);
-    removed.push(f.rel);
-  }
-  fs.rmSync(manifestFile, { force: true });
-  return { removed, kept };
+  if (!manifest) return { removed: [], kept: [] };
+  return releaseManifest(project, manifestFile, manifest);
 }
