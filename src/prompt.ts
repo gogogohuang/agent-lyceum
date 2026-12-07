@@ -221,8 +221,9 @@ export function buildSoloSystemPrompt(project: ResolvedProject, agent: ResolvedA
 }
 
 /** What the reviewer of a solo run is told: one read-only verdict reply, never a `done` mail and never a proposal. */
-export function buildReviewerSystemPrompt(project: ResolvedProject, agent: ResolvedAgent): string {
+export function buildReviewerSystemPrompt(project: ResolvedProject, agent: ResolvedAgent, replyDir?: string): string {
   const author = project.lead;
+  const mailbox = replyDir ?? outboxDir(project, agent.name);
   const sections = (REQUIRED_SECTIONS.reply ?? []).map((heading) => `## ${heading}`).join(", ");
   const lines = [
     readPersona(agent),
@@ -233,7 +234,7 @@ export function buildReviewerSystemPrompt(project: ResolvedProject, agent: Resol
     "",
     `You are **${agent.name}**, reviewing **${author}**'s work in \`${repoDirFor(project, agent.name)}\`.`,
     "This wake is read-only. Paths you change are restored.",
-    `When you finish, leave exactly one mail in \`${outboxDir(project, agent.name)}\`: \`type: reply\`, \`to: ${author}\`, with frontmatter \`verdict: pass | changes_requested | fail\`.`,
+    `When you finish, leave exactly one mail in \`${mailbox}\`: \`type: reply\`, \`to: ${author}\`, with frontmatter \`verdict: pass | changes_requested | fail\`.`,
     `The body must include ${sections}.`,
     "`pass` means you checked the work. A read-only wake cannot write a build cache; write any check you could not run in the reply.",
     "Do not send a done mail, do not ask the user, do not edit `AGENT.md`, and do not write proposals or records.",
@@ -398,8 +399,8 @@ export function buildCallUserPrompt(agent: ResolvedAgent, task: string, project?
 }
 
 /** Everything that goes to the runtime's system prompt: the persona plus the team protocol. */
-export function buildSystemPrompt(project: ResolvedProject, agent: ResolvedAgent): string {
-  if (project.solo && agent.name === project.reviewer) return buildReviewerSystemPrompt(project, agent);
+export function buildSystemPrompt(project: ResolvedProject, agent: ResolvedAgent, replyDir?: string): string {
+  if (project.solo && agent.name === project.reviewer) return buildReviewerSystemPrompt(project, agent, replyDir);
   if (project.solo) return buildSoloSystemPrompt(project, agent);
   const outbox = outboxDir(project, agent.name);
   // Instances 2 and up are not listed (the lead is told their names separately), and an instance does not list its own role's other instances.

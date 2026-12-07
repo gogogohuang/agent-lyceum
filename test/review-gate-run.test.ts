@@ -95,8 +95,9 @@ describe("cross-runtime gate in a run", () => {
           write(path.join(outboxDir(i.project, "fe-member"), "done.md"), `---\ntype: done\nsubject: shipped\noutcome: completed\n---\n\n${FULL_DONE}`);
           return OK;
         }
+        const wake = loadRunState(runDir).solo_review?.record?.wake;
         write(
-          path.join(outboxDir(i.project, "qa-member"), "verdict.md"),
+          path.join(outboxDir(i.project, "qa-member"), ...(wake ? [wake] : []), "verdict.md"),
           `---\nto: fe-member\ntype: reply\nsubject: looks good\nverdict: pass\n---\n\n${withSections("reply", "pass")}\n`,
         );
         return OK;

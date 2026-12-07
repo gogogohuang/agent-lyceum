@@ -348,8 +348,53 @@ export interface InstanceRouting {
 
 /** How a solo reviewer's reply is admitted. The decision is the durable wake record, saved in `chose` before the next file. */
 export interface ReviewAdmission {
-  decide(basename: string): "admit" | "second" | "older";
+  /** Absolute directory whose files may be this wake's verdict. */
+  dir?: string;
+  decide(file: string): "admit" | "second" | "older";
   chose(reply: { id: string; verdict: Verdict }): void;
+}
+
+const MAIL_SKIP_DIRS = new Set(["rejected", "sent"]);
+
+function markdownFiles(dir: string): string[] {
+  if (!fs.existsSync(dir)) return [];
+  return fs
+    .readdirSync(dir, { withFileTypes: true })
+    .filter((e) => e.isFile() && !e.isSymbolicLink() && e.name.endsWith(".md") && !e.name.startsWith("."))
+    .map((e) => path.join(dir, e.name));
+}
+
+/** Root mail plus one level of wake directories. `rejected/` and `sent/` are not wakes. */
+function reviewerMailFiles(outbox: string): string[] {
+  const nested: string[] = [];
+  if (fs.existsSync(outbox)) {
+    for (const e of fs.readdirSync(outbox, { withFileTypes: true })) {
+      if (!e.isDirectory() || e.isSymbolicLink() || e.name.startsWith(".") || MAIL_SKIP_DIRS.has(e.name)) continue;
+      nested.push(...markdownFiles(path.join(outbox, e.name)));
+    }
+  }
+  return [...markdownFiles(outbox), ...nested];
+}
+
+function byMailOrder(files: string[], owningDir: string | undefined): string[] {
+  const own = owningDir ? path.resolve(owningDir) : undefined;
+  return files.sort((a, b) => {
+    const rank = (file: string) => (own && path.resolve(path.dirname(file)) === own ? 0 : 1);
+    const byPlace = rank(a) - rank(b);
+    if (byPlace !== 0) return byPlace;
+    return fs.statSync(a).mtimeMs - fs.statSync(b).mtimeMs || a.localeCompare(b);
+  });
+}
+
+/** Move `file` into `root/folder`. A second file with the same basename keeps its parent directory in the name. */
+function placeAside(root: string, file: string, folder: "rejected" | "sent"): string {
+  const destDir = path.join(root, folder);
+  fs.mkdirSync(destDir, { recursive: true });
+  const base = path.basename(file);
+  let dest = path.join(destDir, base);
+  if (fs.existsSync(dest)) dest = path.join(destDir, `${path.basename(path.dirname(file))}-${base}`);
+  fs.renameSync(file, dest);
+  return dest;
 }
 
 /** Validate each agent's outbox and move accepted mail into recipients' inboxes. Safe to run again after a crash. */
@@ -360,15 +405,11 @@ export function routeOutboxes(project: ResolvedProject, routing?: InstanceRoutin
   for (const sender of Object.values(project.agents)) {
     const dir = outboxDir(project, sender.name);
     if (!fs.existsSync(dir)) continue;
-    const files = fs
-      .readdirSync(dir, { withFileTypes: true })
-      .filter((e) => e.isFile() && e.name.endsWith(".md") && !e.name.startsWith("."))
-      .map((e) => path.join(dir, e.name))
-      .sort((a, b) => fs.statSync(a).mtimeMs - fs.statSync(b).mtimeMs || a.localeCompare(b));
+    const reviewerSender = project.reviewer !== undefined && sender.name === project.reviewer;
+    const files = byMailOrder(reviewerSender && admission ? reviewerMailFiles(dir) : markdownFiles(dir), admission?.dir);
 
     for (const file of files) {
       const source = sourceIdOf(sender.name, file);
-      const reviewerSender = project.reviewer !== undefined && sender.name === project.reviewer;
       const reject = (reason: string, notify = true) => {
         // A failure mail would wake the reviewer as an implementer. Every rejection stays silent.
         if (notify && !reviewerSender)
@@ -379,9 +420,7 @@ export function routeOutboxes(project: ResolvedProject, routing?: InstanceRoutin
             subject: `Message ${path.basename(file)} was rejected`,
             body: `Your outbox message \`${path.basename(file)}\` was not delivered: ${reason}\n\nIt was moved to \`rejected/\`.`,
           });
-        const dest = path.join(dir, "rejected", path.basename(file));
-        fs.mkdirSync(path.dirname(dest), { recursive: true });
-        fs.renameSync(file, dest);
+        const dest = placeAside(dir, file, "rejected");
         fault("route:moved");
         res.rejected.push({ from: sender.name, file: dest, reason });
       };
@@ -413,7 +452,7 @@ export function routeOutboxes(project: ResolvedProject, routing?: InstanceRoutin
           continue;
         }
         if (admission) {
-          const decision = admission.decide(path.basename(file));
+          const decision = admission.decide(file);
           if (decision !== "admit") {
             const why =
               decision === "second"
@@ -652,8 +691,7 @@ export function routeOutboxes(project: ResolvedProject, routing?: InstanceRoutin
       }
       if (admitted) admission?.chose(admitted);
       fault("route:source-done");
-      fs.mkdirSync(path.join(dir, "sent"), { recursive: true });
-      fs.renameSync(file, path.join(dir, "sent", path.basename(file)));
+      placeAside(dir, file, "sent");
       fault("route:moved");
     }
   }

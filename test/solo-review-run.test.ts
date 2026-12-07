@@ -22,6 +22,19 @@ afterEach(() => {
 const OK: WakeResult = { ok: true, text: "", exitCode: 0, timedOut: false };
 const CANCELLED: WakeResult = { ok: false, text: "", exitCode: null, timedOut: false, cancelled: true };
 
+/** A claimed reviewer wake writes into its own directory. A file planted before the wake stays at the outbox root. */
+function qaMail(runDir: string, project: Parameters<typeof outboxDir>[0], name: string): string {
+  const record = loadRunState(runDir).solo_review?.record;
+  const root = outboxDir(project, "qa-member");
+  return record?.bound === true && record.wake ? path.join(root, record.wake, name) : path.join(root, name);
+}
+
+function mailNamed(out: string, name: string): boolean {
+  if (fs.existsSync(path.join(out, name))) return true;
+  if (!fs.existsSync(out)) return false;
+  return fs.readdirSync(out, { withFileTypes: true }).some((e) => e.isDirectory() && e.name !== "sent" && e.name !== "rejected" && !e.name.startsWith(".") && fs.existsSync(path.join(out, e.name, name)));
+}
+
 function archivedHas(runDir: string, text: string): boolean {
   const bound = bindRunProject(soloReviewProject(env.project(), "fe-member", "qa-member"), runDir, "run");
   const readDir = path.join(inboxDir(bound, "fe-member"), "read");
@@ -52,7 +65,7 @@ describe("solo review run", () => {
       expect(i.systemPrompt).toContain("reviewing **fe-member**");
       expect(i.userPrompt).toContain("<user_task");
       write(
-        path.join(outboxDir(i.project, "qa-member"), "verdict.md"),
+        qaMail(runDir, i.project, "verdict.md"),
         `---\nto: fe-member\ntype: reply\nsubject: looks good\nverdict: pass\n---\n\n${withSections("reply", "pass")}\n`,
       );
       return OK;
@@ -90,7 +103,7 @@ describe("solo review run", () => {
       qa++;
       const verdict = qa === 1 ? "changes_requested" : "pass";
       write(
-        path.join(outboxDir(i.project, "qa-member"), `verdict-${qa}.md`),
+        qaMail(runDir, i.project, `verdict-${qa}.md`),
         `---\nto: fe-member\ntype: reply\nsubject: round ${qa}\nverdict: ${verdict}\n---\n\n${withSections("reply", "round text")}\n`,
       );
       return OK;
@@ -122,7 +135,7 @@ describe("solo review run", () => {
       }
       qa++;
       write(
-        path.join(outboxDir(i.project, "qa-member"), `verdict-${qa}.md`),
+        qaMail(runDir, i.project, `verdict-${qa}.md`),
         `---\nto: fe-member\ntype: reply\nsubject: again ${qa}\nverdict: changes_requested\n---\n\n${withSections("reply", "same text")}\n`,
       );
       return OK;
@@ -161,7 +174,7 @@ describe("solo review run", () => {
         return OK;
       }
       write(
-        path.join(outboxDir(i.project, "qa-member"), "verdict.md"),
+        qaMail(runDir, i.project, "verdict.md"),
         `---\nto: fe-member\ntype: reply\nsubject: no\nverdict: fail\n---\n\n${withSections("reply", "blocked")}\n`,
       );
       return OK;
@@ -277,7 +290,7 @@ describe("solo review run", () => {
       invoker: async (i) => {
         woken.push(i.agent.name);
         write(
-          path.join(outboxDir(i.project, "qa-member"), "verdict.md"),
+          qaMail(runDir, i.project, "verdict.md"),
           `---\nto: fe-member\ntype: reply\nsubject: looks good\nverdict: pass\n---\n\n${withSections("reply", "pass")}\n`,
         );
         return OK;
@@ -317,7 +330,7 @@ describe("solo review run", () => {
         return OK;
       }
       write(
-        path.join(outboxDir(i.project, "qa-member"), "verdict.md"),
+        qaMail(runDir, i.project, "verdict.md"),
         `---\nto: fe-member\ntype: reply\nsubject: looks good\nverdict: pass\n---\n\n${withSections("reply", "pass")}\n`,
       );
       return OK;
@@ -404,7 +417,7 @@ describe("solo review run", () => {
           qa++;
           const verdict = qa === 1 ? "changes_requested" : "pass";
           write(
-            path.join(outboxDir(i.project, "qa-member"), `verdict-${qa}.md`),
+            qaMail(runDir, i.project, `verdict-${qa}.md`),
             `---\nto: fe-member\ntype: reply\nsubject: round ${qa}\nverdict: ${verdict}\n---\n\n${withSections("reply", "note")}\n`,
           );
           return OK;
@@ -435,7 +448,7 @@ describe("solo review run", () => {
           return OK;
         }
         write(
-          path.join(outboxDir(i.project, "qa-member"), "verdict.md"),
+          qaMail(runDir, i.project, "verdict.md"),
           `---\nto: fe-member\ntype: reply\nsubject: earlier-review-subject\nverdict: pass\n---\n\n${withSections("reply", "pass")}\n`,
         );
         return OK;
@@ -455,7 +468,7 @@ describe("solo review run", () => {
           return OK;
         }
         write(
-          path.join(outboxDir(i.project, "qa-member"), "verdict-2.md"),
+          qaMail(runDir, i.project, "verdict-2.md"),
           `---\nto: fe-member\ntype: reply\nsubject: fresh-pass\nverdict: pass\n---\n\n${withSections("reply", "fresh-segment-pass")}\n`,
         );
         return OK;
@@ -492,7 +505,7 @@ describe("solo review run", () => {
         }
         policies.push(i.policy !== undefined);
         if (i.workspace) write(path.join(i.workspace.dir, "sneak.txt"), "nope\n");
-        if (policies.length === 1) write(path.join(outboxDir(i.project, "qa-member"), "bad.md"), "not frontmatter\n");
+        if (policies.length === 1) write(qaMail(runDir, i.project, "bad.md"), "not frontmatter\n");
         return OK;
       },
       log: () => {},
@@ -543,7 +556,7 @@ describe("solo review run", () => {
             return OK;
           }
           write(
-            path.join(outboxDir(i.project, "qa-member"), "verdict.md"),
+            qaMail(runDir, i.project, "verdict.md"),
             `---\nto: fe-member\ntype: reply\nsubject: looks good\nverdict: pass\n---\n\n${withSections("reply", "pass")}\n`,
           );
           return OK;
@@ -601,11 +614,11 @@ describe("solo review run", () => {
             return OK;
           }
           write(
-            path.join(outboxDir(i.project, "qa-member"), "a-pass.md"),
+            qaMail(runDir, i.project, "a-pass.md"),
             `---\nto: fe-member\ntype: reply\nsubject: first\nverdict: pass\n---\n\n${withSections("reply", "pass")}\n`,
           );
           write(
-            path.join(outboxDir(i.project, "qa-member"), "b-fail.md"),
+            qaMail(runDir, i.project, "b-fail.md"),
             `---\nto: fe-member\ntype: reply\nsubject: second\nverdict: fail\n---\n\n${withSections("reply", "fail")}\n`,
           );
           return OK;
@@ -644,7 +657,7 @@ describe("solo review run", () => {
           return OK;
         }
         write(
-          path.join(outboxDir(i.project, "qa-member"), "verdict.md"),
+          qaMail(runDir, i.project, "verdict.md"),
           `---\nto: fe-member\ntype: reply\nsubject: no\nverdict: fail\n---\n\n${withSections("reply", "blocked")}\n`,
         );
         return OK;
@@ -682,7 +695,7 @@ describe("solo review run", () => {
         expect(fs.readFileSync(mark, "utf8")).toBe("x".repeat(qa));
         const verdict = qa === 1 ? "changes_requested" : "pass";
         write(
-          path.join(outboxDir(i.project, "qa-member"), `verdict-${qa}.md`),
+          qaMail(runDir, i.project, `verdict-${qa}.md`),
           `---\nto: fe-member\ntype: reply\nsubject: round ${qa}\nverdict: ${verdict}\n---\n\n${withSections("reply", verdict)}\n`,
         );
         return OK;
@@ -743,7 +756,7 @@ describe("solo review run", () => {
         qa++;
         const verdict = qa === 1 ? "changes_requested" : "pass";
         write(
-          path.join(outboxDir(i.project, "qa-member"), `verdict-${qa}.md`),
+          qaMail(runDir, i.project, `verdict-${qa}.md`),
           `---\nto: fe-member\ntype: reply\nsubject: first-segment\nverdict: ${verdict}\n---\n\n${withSections("reply", verdict)}\n`,
         );
         return OK;
@@ -770,7 +783,7 @@ describe("solo review run", () => {
           return OK;
         }
         write(
-          path.join(outboxDir(i.project, "qa-member"), "verdict-new.md"),
+          qaMail(runDir, i.project, "verdict-new.md"),
           `---\nto: fe-member\ntype: reply\nsubject: second-segment\nverdict: pass\n---\n\n${withSections("reply", "second-segment-pass")}\n`,
         );
         return OK;
@@ -826,7 +839,7 @@ describe("solo review run", () => {
       invoker: async (i) => {
         woken.push(i.agent.name);
         write(
-          path.join(outboxDir(i.project, "qa-member"), "verdict.md"),
+          qaMail(runDir, i.project, "verdict.md"),
           `---\nto: fe-member\ntype: reply\nsubject: now\nverdict: pass\n---\n\n${withSections("reply", "pass")}\n`,
         );
         return OK;
@@ -861,7 +874,7 @@ describe("solo review run", () => {
             return OK;
           }
           write(
-            path.join(outboxDir(i.project, "qa-member"), "verdict.md"),
+            qaMail(runDir, i.project, "verdict.md"),
             `---\nto: fe-member\ntype: reply\nsubject: looks good\nverdict: pass\n---\n\n${withSections("reply", "pass")}\n`,
           );
           return OK;
@@ -903,7 +916,7 @@ describe("solo review run", () => {
       if (step !== "route:moved") return;
       const out = outboxDir(bound, "qa-member");
       const sent = path.join(out, "sent");
-      if (!fs.existsSync(path.join(out, "pass.md")) || !fs.existsSync(sent)) return;
+      if (!mailNamed(out, "pass.md") || !fs.existsSync(sent)) return;
       const moved = fs.readdirSync(sent).some((name) => fs.readFileSync(path.join(sent, name), "utf8").includes("verdict: changes_requested"));
       if (moved) throw new Error("crash");
     });
@@ -921,11 +934,11 @@ describe("solo review run", () => {
             return OK;
           }
           write(
-            path.join(outboxDir(i.project, "qa-member"), "changes.md"),
+            qaMail(runDir, i.project, "changes.md"),
             `---\nto: fe-member\ntype: reply\nsubject: send back\nverdict: changes_requested\n---\n\n${withSections("reply", "please revise")}\n`,
           );
           write(
-            path.join(outboxDir(i.project, "qa-member"), "pass.md"),
+            qaMail(runDir, i.project, "pass.md"),
             `---\nto: fe-member\ntype: reply\nsubject: surplus\nverdict: pass\n---\n\n${withSections("reply", "surplus-pass")}\n`,
           );
           return OK;
@@ -946,7 +959,7 @@ describe("solo review run", () => {
           return OK;
         }
         write(
-          path.join(outboxDir(i.project, "qa-member"), "fresh.md"),
+          qaMail(runDir, i.project, "fresh.md"),
           `---\nto: fe-member\ntype: reply\nsubject: fresh\nverdict: pass\n---\n\n${withSections("reply", "fresh-after-revise")}\n`,
         );
         return OK;
@@ -998,7 +1011,7 @@ describe("solo review run", () => {
       invoker: async (i) => {
         woken.push(i.agent.name);
         write(
-          path.join(outboxDir(i.project, "qa-member"), "verdict.md"),
+          qaMail(runDir, i.project, "verdict.md"),
           `---\nto: fe-member\ntype: reply\nsubject: now\nverdict: pass\n---\n\n${withSections("reply", "after-reminder")}\n`,
         );
         return OK;
@@ -1035,7 +1048,7 @@ describe("solo review run", () => {
           }
           qa += 1;
           write(
-            path.join(outboxDir(i.project, "qa-member"), `verdict-${qa}.md`),
+            qaMail(runDir, i.project, `verdict-${qa}.md`),
             `---\nto: fe-member\ntype: reply\nsubject: again ${qa}\nverdict: changes_requested\n---\n\n${withSections("reply", qa === 3 ? "third-feedback" : "earlier")}\n`,
           );
           return OK;
@@ -1090,7 +1103,7 @@ describe("solo review run", () => {
         qa += 1;
         const verdict = qa === 1 ? "changes_requested" : "pass";
         write(
-          path.join(outboxDir(i.project, "qa-member"), `verdict-${qa}.md`),
+          qaMail(runDir, i.project, `verdict-${qa}.md`),
           `---\nto: fe-member\ntype: reply\nsubject: round ${qa}\nverdict: ${verdict}\n---\n\n${withSections("reply", verdict === "pass" ? "valid-second" : "revise")}\n`,
         );
         return OK;
@@ -1128,7 +1141,7 @@ describe("solo review run", () => {
         if (qa === 1) return OK;
         const verdict = qa === 2 ? "changes_requested" : "pass";
         write(
-          path.join(outboxDir(i.project, "qa-member"), `verdict-${qa}.md`),
+          qaMail(runDir, i.project, `verdict-${qa}.md`),
           `---\nto: fe-member\ntype: reply\nsubject: first ${qa}\nverdict: ${verdict}\n---\n\n${withSections("reply", verdict)}\n`,
         );
         return OK;
@@ -1158,7 +1171,7 @@ describe("solo review run", () => {
           return OK;
         }
         write(
-          path.join(outboxDir(i.project, "qa-member"), "verdict-gamma.md"),
+          qaMail(runDir, i.project, "verdict-gamma.md"),
           `---\nto: fe-member\ntype: reply\nsubject: gamma\nverdict: pass\n---\n\n${withSections("reply", "gamma-pass")}\n`,
         );
         return OK;
@@ -1198,7 +1211,7 @@ describe("solo review run", () => {
             return OK;
           }
           write(
-            path.join(outboxDir(i.project, "qa-member"), "verdict.md"),
+            qaMail(runDir, i.project, "verdict.md"),
             `---\nto: fe-member\ntype: reply\nsubject: looks good\nverdict: pass\n---\n\n${withSections("reply", "legacy-pass")}\n`,
           );
           return OK;
@@ -1294,7 +1307,7 @@ describe("solo review run", () => {
             return OK;
           }
           write(
-            path.join(outboxDir(i.project, "qa-member"), "change.md"),
+            qaMail(runDir, i.project, "change.md"),
             `---\nto: fe-member\ntype: reply\nsubject: revise\nverdict: changes_requested\n---\n\n${withSections("reply", "revise")}\n`,
           );
           return OK;
@@ -1318,7 +1331,7 @@ describe("solo review run", () => {
       invoker: async (i) => {
         woken.push(i.agent.name);
         write(
-          path.join(outboxDir(i.project, "qa-member"), "fresh.md"),
+          qaMail(runDir, i.project, "fresh.md"),
           `---\nto: fe-member\ntype: reply\nsubject: fresh-review-fail\nverdict: fail\n---\n\n${withSections("reply", "fresh-review-fail")}\n`,
         );
         return OK;
@@ -1358,13 +1371,13 @@ describe("solo review run", () => {
         qa += 1;
         if (qa === 2) {
           write(
-            path.join(outboxDir(i.project, "qa-member"), "reply.md"),
+            qaMail(runDir, i.project, "reply.md"),
             `---\nto: fe-member\ntype: reply\nsubject: revise\nverdict: changes_requested\n---\n\n${withSections("reply", "revise")}\n`,
           );
         }
         if (qa === 3) {
           write(
-            path.join(outboxDir(i.project, "qa-member"), "reply.md"),
+            qaMail(runDir, i.project, "reply.md"),
             `---\nto: fe-member\ntype: reply\nsubject: accepted-revision\nverdict: pass\n---\n\n${withSections("reply", "accepted-revision")}\n`,
           );
         }
@@ -1418,7 +1431,7 @@ describe("solo review run", () => {
       invoker: async (i) => {
         woken.push(i.agent.name);
         write(
-          path.join(outboxDir(i.project, "qa-member"), "pass.md"),
+          qaMail(runDir, i.project, "pass.md"),
           `---\nto: fe-member\ntype: reply\nsubject: reminder-pass\nverdict: pass\n---\n\n${withSections("reply", "reminder-pass")}\n`,
         );
         return OK;
@@ -1548,13 +1561,13 @@ describe("solo review run", () => {
         qa += 1;
         if (qa === 3) {
           write(
-            path.join(outboxDir(i.project, "qa-member"), "change.md"),
+            qaMail(runDir, i.project, "change.md"),
             `---\nto: fe-member\ntype: reply\nsubject: revise\nverdict: changes_requested\n---\n\n${withSections("reply", "revise")}\n`,
           );
         }
         if (qa === 5) {
           write(
-            path.join(outboxDir(i.project, "qa-member"), "pass.md"),
+            qaMail(runDir, i.project, "pass.md"),
             `---\nto: fe-member\ntype: reply\nsubject: after-extra-reminder\nverdict: pass\n---\n\n${withSections("reply", "after-extra-reminder")}\n`,
           );
         }
@@ -1587,7 +1600,7 @@ describe("solo review run", () => {
           return OK;
         }
         write(
-          path.join(outboxDir(i.project, "qa-member"), "first.md"),
+          qaMail(runDir, i.project, "first.md"),
           `---\nto: fe-member\ntype: reply\nsubject: same-subject\nverdict: pass\n---\n\n${withSections("reply", "same-subject")}\n`,
         );
         return OK;
@@ -1616,7 +1629,7 @@ describe("solo review run", () => {
           return OK;
         }
         write(
-          path.join(outboxDir(i.project, "qa-member"), "second.md"),
+          qaMail(runDir, i.project, "second.md"),
           `---\nto: fe-member\ntype: reply\nsubject: same-subject\nverdict: pass\n---\n\n${withSections("reply", "same-subject")}\n`,
         );
         return OK;
@@ -1657,7 +1670,7 @@ describe("solo review run", () => {
           }
           armed = true;
           write(
-            path.join(outboxDir(i.project, "qa-member"), "fail.md"),
+            qaMail(runDir, i.project, "fail.md"),
             `---\nto: fe-member\ntype: reply\nsubject: no\nverdict: fail\n---\n\n${withSections("reply", "specific-fail-feedback")}\n`,
           );
           return OK;

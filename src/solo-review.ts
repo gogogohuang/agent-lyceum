@@ -1,3 +1,4 @@
+import path from "node:path";
 import { missingSections } from "./format.js";
 
 /** Newest state format a run that names a reviewer is written as. Checkout runs stay at 4. */
@@ -36,7 +37,7 @@ export interface ReviewWakeRecord {
   bound?: boolean;
   /** `sent` already counted for the segment when this record was opened. A nudge is redelivered only above this. */
   floor?: number;
-  /** Outbox file names present when `wake` was claimed. They belong to an older wake. */
+  /** Ignored. Older saves listed outbox names here. A reply is admitted only from this wake's own directory. */
   prior?: string[];
   /** The segment ended with no verdict. Replay closes the run again without a reply id. */
   terminal?: "no-verdict";
@@ -46,13 +47,17 @@ export interface ReviewWakeRecord {
 
 /**
  * `admit` may be recorded. `second` is another reply for this wake. `older` is not this wake.
- * `owningWake` is the claim id being settled. A bound record admits only that claim's output.
+ * A bound record admits a file only when it is inside the directory of the claim being settled.
  */
-export function reviewAdmission(record: ReviewWakeRecord | undefined, basename: string, owningWake?: string): "admit" | "second" | "older" {
+export function reviewAdmission(
+  record: ReviewWakeRecord | undefined,
+  fileDir: string,
+  owningWake: string | undefined,
+  owningDir: string | undefined,
+): "admit" | "second" | "older" {
   if (!record || record.phase === "settled") return "older";
-  if (record.bound === false) return "older";
-  if (record.bound === true && record.wake !== owningWake) return "older";
-  if (record.prior?.includes(basename)) return "older";
+  if (record.bound !== true || !owningWake || record.wake !== owningWake) return "older";
+  if (!owningDir || path.resolve(fileDir) !== path.resolve(owningDir)) return "older";
   if (record.reply) return "second";
   return "admit";
 }

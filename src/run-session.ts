@@ -14,14 +14,14 @@ import { addBatch, askersWithAnswers, askReplyPath, checkAnswers, describeCheck,
 import { deliver, deliverOnce, ensureAgentDirs, ensureProjectDirs, finishDone, listUnread, markRead, PENDING_DIR, readMessageNoFollow, rejectDone, routeOutboxes, unreadFiles, type InstanceRouting, type ReviewAdmission, type RouteResult } from "./mailbox.js";
 import { type InstanceContainment, instanceContainment } from "./instance-containment.js";
 import { DEFAULT_MAX_INSTANCES, assertInstancesResumable, heldStallKey, instanceCap, ownersOf, parseSlotName, planAssignments, roleOfName, type HeldMsg } from "./instances.js";
-import { abandonClaim, attemptLogDir, sourceIdOf, beginAttempt, claimMessages, commitClaim, fault, finishAttempt, loadClaim, markOutputReady, parkOutbox, previousClaim, recoverRunMail, setClaimReadOnly, RouteJournal, type AttemptRecord, type ClaimRecord } from "./message-store.js";
+import { abandonClaim, attemptLogDir, sourceIdOf, beginAttempt, claimMessages, commitClaim, fault, finishAttempt, listAttempts, loadClaim, markOutputReady, parkOutbox, previousClaim, recoverRunMail, setClaimReadOnly, RouteJournal, type AttemptRecord, type ClaimRecord } from "./message-store.js";
 import { createRunLog } from "./run-log.js";
 import { endOutcome, resolveDoneOutcome } from "./run-outcome.js";
 import { crossRuntimeBlock } from "./review-gate.js";
 import { unboundCommands } from "./task-bind.js";
 import { capBatch, DEFAULT_MAX_AWAKE } from "./wake-cap.js";
 import { wakeIsReadOnly } from "./playbook.js";
-import { coordinatePolicy, ensureReviewerProposalDir, inboxDir, osSandboxAvailable, outboxDir, proposalsDir, readOnlyPolicy, sharedIndex } from "./policy.js";
+import { coordinatePolicy, ensureReviewerProposalDir, inboxDir, osSandboxAvailable, outboxDir, proposalsDir, readOnlyPolicy, reviewWakeDir, sharedIndex } from "./policy.js";
 import { buildSystemPrompt, buildUserPrompt, pickMessages } from "./prompt.js";
 import { collectDrafts, priorFailedAttempts, redoUserPrompt, type DraftsResult, type PriorAttempt } from "./redo.js";
 import { atomicWrite, readFileCapped } from "./fs-util.js";
@@ -863,16 +863,17 @@ export class RunSession {
     // The reviewer stays read-only for the whole run. A failure mail must not make the next wake writable.
     const reviewerWake = project.reviewer !== undefined && agent.name === project.reviewer;
     if (reviewerWake) this.bindReviewWake(claim.id);
+    const replyDir = reviewerWake && state.solo_review?.record?.wake === claim.id ? reviewWakeDir(project, agent.name, claim.id) : undefined;
     const readOnly = coordinate || reviewerWake || (agent.name !== project.lead && wakeIsReadOnly(unread.map((m) => ({ type: m.meta.type, playbook: m.meta.playbook, read_only: m.meta.read_only }))));
     const base = {
       project: aproject,
       agent,
       workDir,
       workspace: spaces[agent.name],
-      systemPrompt: buildSystemPrompt(aproject, agent),
+      systemPrompt: buildSystemPrompt(aproject, agent, replyDir),
       userPrompt: buildUserPrompt(project, agent, queue, unread.length, (state.reopened?.length ?? 0) > 0, this.userTask()),
       timeoutSec: cfg.wake_timeout_sec,
-      policy: coordinate ? coordinatePolicy(aproject, agent) : readOnly ? readOnlyPolicy(aproject, agent) : undefined,
+      policy: coordinate ? coordinatePolicy(aproject, agent) : readOnly ? readOnlyPolicy(aproject, agent, replyDir) : undefined,
     };
     const ws = spaces[agent.name];
     if (readOnly) {
@@ -1085,13 +1086,13 @@ export class RunSession {
         }
         if (result.cancelled) {
           // Stopped on purpose: not a failure to report. Its output is set aside (its input stays unread for the resume, below).
-          const parked = parkOutbox(runDir, outboxDir(project, agent.name), att.id);
+          const parked = parkOutbox(runDir, this.attemptOutbox(agent.name, claim.id), att.id);
           fault("park:before-finish");
           finishAttempt(runDir, att.id, "failed", { error: "cancelled", parked });
           return result;
         }
         // A failed attempt's output is never trusted: park it under the attempt, away from the next attempt's result.
-        const parked = parkOutbox(runDir, outboxDir(project, agent.name), att.id);
+        const parked = parkOutbox(runDir, this.attemptOutbox(agent.name, claim.id), att.id);
         fault("park:before-finish");
         finishAttempt(runDir, att.id, "failed", { error: result.error, parked });
         say(`  ${agent.name} failed: ${result.error ?? "unknown error"}`);
@@ -1294,26 +1295,35 @@ export class RunSession {
     delete review.transition;
   }
 
-  /** The reviewer wake is claimed. Only output settled with this claim may be admitted. Files already in the outbox are older. */
+  /** The reviewer wake is claimed. Its reply directory is created here. Only that directory may be admitted. */
   private bindReviewWake(claimId: string): void {
     const review = this.state.solo_review;
     const record = review?.record;
     if (!review?.pending_source || !record || !review.reviewer) return;
     if (record.phase !== "pending" || record.reply || record.source !== review.pending_source) return;
-    const dir = outboxDir(this.project, review.reviewer);
-    const prior = fs.existsSync(dir) ? fs.readdirSync(dir).filter((name) => name.endsWith(".md") && !name.startsWith(".")) : [];
+    fs.mkdirSync(reviewWakeDir(this.project, review.reviewer, claimId), { recursive: true });
     record.wake = claimId;
     record.bound = true;
-    if (prior.length) record.prior = prior;
-    else delete record.prior;
+    delete record.prior;
     this.saveState();
   }
 
+  /** Where this attempt's mail is. A bound reviewer wake uses its own directory, so a failed attempt cannot leave a verdict behind. */
+  private attemptOutbox(agentName: string, claimId: string): string {
+    const review = this.state.solo_review;
+    if (review?.reviewer === agentName && review.record?.bound === true && review.record.wake === claimId) return reviewWakeDir(this.project, agentName, claimId);
+    return outboxDir(this.project, agentName);
+  }
+
   private reviewAdmission(batch: ResolvedAgent[]): ReviewAdmission {
-    const reviewer = this.state.solo_review?.reviewer;
+    const review = this.state.solo_review;
+    const reviewer = review?.reviewer;
+    const record = review?.record;
     const owningWake = reviewer && batch.some((agent) => agent.name === reviewer) ? this.claims.get(reviewer)?.id : undefined;
+    const owningDir = reviewer && record?.bound === true && record.wake ? reviewWakeDir(this.project, reviewer, record.wake) : undefined;
     return {
-      decide: (basename) => reviewAdmission(this.state.solo_review?.record, basename, owningWake),
+      dir: owningDir,
+      decide: (file) => reviewAdmission(record, path.dirname(file), owningWake, owningDir),
       chose: (reply) => {
         const record = this.state.solo_review?.record;
         if (!record || record.reply) return;
@@ -1418,7 +1428,7 @@ export class RunSession {
     const reply = winner
       ? { from: winner.meta.from, to: winner.meta.to, id: winner.meta.id, file: winner.file, type: winner.meta.type, subject: winner.meta.subject, verdict: winner.meta.verdict }
       : deliveredReply;
-    if (winner) this.rememberReview(winner);
+    if (winner) this.rememberReview(winner, true);
     if (reply?.verdict === "pass") {
       const segmentStart = this.state.reopened?.[this.state.reopened.length - 1]?.at ?? "";
       const recorded = reviewsInSegment(this.state.reviews ?? [], segmentStart).some((r) => r.id === reply.id || (r.id === undefined && r.reviewer === review.reviewer && r.verdict === "pass"));
@@ -1467,7 +1477,7 @@ export class RunSession {
   private applyRecord(record: ReviewWakeRecord, faulting: boolean): boolean {
     const review = this.state.solo_review;
     if (!review?.pending_source || record.source !== review.pending_source) return false;
-    if (record.terminal === "no-verdict") {
+    if (record.terminal === "no-verdict" || this.legacyJudgedExhaustion(record)) {
       this.closeHeldReview(record.note ?? "The reviewer did not send a reply with a verdict.", undefined, undefined, faulting);
       return true;
     }
@@ -1497,6 +1507,16 @@ export class RunSession {
     const body = file ? readMessageNoFollow(file).body : undefined;
     this.closeHeldReview(record.note ?? "Review verdict: fail.", body, record.reply, faulting);
     return true;
+  }
+
+  /**
+   * A v5 judged exhaustion saved before `terminal` existed: a note, no reply, no verdict, and the reminder counters already used up.
+   * A pending review with no verdict is not this shape; that one still gets its reminder.
+   */
+  private legacyJudgedExhaustion(record: ReviewWakeRecord): boolean {
+    const review = this.state.solo_review;
+    if (!review || record.phase !== "judged" || record.reply || record.verdict || record.terminal || !record.note) return false;
+    return record.sent >= MAX_REVIEW_NUDGES || (review.nudges ?? 0) >= MAX_REVIEW_NUDGES;
   }
 
   /** A successful reviewer wake with no verdict owes a reminder. Saved before the claim is committed, so a crash there still sends it. */
@@ -2031,6 +2051,7 @@ export class RunSession {
   private async recover(): Promise<void> {
     const { say, runId, runDir, project, wsMode, log } = this;
     if (this.resume?.end_reason === "waiting") this.deliverAnswers();
+    this.reconcileReviewAttempt();
     const rec = recoverRunMail(runDir, { outboxOf: (agent) => outboxDir(project, agent) });
     for (const i of rec.interrupted) {
       this.note(
@@ -2079,6 +2100,29 @@ export class RunSession {
   }
 
 
+  /**
+   * A reviewer attempt can be `output_ready` while its claim is still `claimed`: the attempt is saved first.
+   * Promote that claim before recovery abandons it, so the reply in the wake directory is routed.
+   * An attempt that is still `started` is unfinished and is left for the normal abandon path.
+   */
+  private reconcileReviewAttempt(): void {
+    const review = this.state.solo_review;
+    const record = review?.record;
+    if (!review?.reviewer || !record || record.bound !== true || !record.wake) return;
+    if (record.phase !== "pending" || record.reply || record.verdict) return;
+    let claim: ClaimRecord;
+    try {
+      claim = loadClaim(this.runDir, record.wake);
+    } catch {
+      return;
+    }
+    if (claim.agent !== review.reviewer || claim.status !== "claimed") return;
+    const attempts = listAttempts(this.runDir).filter((a) => a.claim_id === claim.id);
+    if (attempts.some((a) => a.status === "started")) return;
+    if (!attempts.some((a) => a.status === "output_ready")) return;
+    markOutputReady(this.runDir, claim.id);
+  }
+
   /** The oldest verdict reply in this segment that has not been consumed. A later reply does not replace it. */
   private unconsumedReviewReply() {
     const review = this.state.solo_review;
@@ -2098,20 +2142,17 @@ export class RunSession {
     this.state.reviews = (this.state.reviews ?? []).map((r) => (r.id === id ? { ...r, consumed: true } : r));
   }
 
-  /** Record `reply` once. Solo rows keep the reply id; a team row keeps the shape it had before solo review. A legacy solo row with no id is updated instead of copied. */
-  private rememberReview(reply: { meta: { id: string; from: string; verdict?: "pass" | "changes_requested" | "fail"; subject: string } }): void {
+  /**
+   * Record `reply` once. A fresh admission always appends a row.
+   * `replay` recognizes a bare legacy row that already records this pass and does not add a second one.
+   * An id is never written onto that bare row.
+   */
+  private rememberReview(reply: { meta: { id: string; from: string; verdict?: "pass" | "changes_requested" | "fail"; subject: string } }, replay = false): void {
     if (!reply.meta.verdict) return;
     const solo = this.state.solo_review !== undefined;
     const rows = this.state.reviews ?? [];
     if (solo && rows.some((r) => r.id === reply.meta.id)) return;
-    if (solo) {
-      const segmentStart = this.state.reopened?.[this.state.reopened.length - 1]?.at ?? "";
-      const bare = rows.filter((r) => !r.id && r.reviewer === reply.meta.from && r.verdict === reply.meta.verdict && r.subject === reply.meta.subject && (segmentStart === "" || r.at >= segmentStart));
-      if (bare.length === 1) {
-        this.state.reviews = rows.map((r) => (r === bare[0] ? { ...r, id: reply.meta.id } : r));
-        return;
-      }
-    }
+    if (solo && replay && rows.some((r) => !r.id && r.reviewer === reply.meta.from && r.verdict === reply.meta.verdict && r.subject === reply.meta.subject)) return;
     const agent = this.project.agents[reply.meta.from];
     this.state.reviews = [...rows, { reviewer: reply.meta.from, ...(agent && this.workerRef(agent).model ? { model: this.workerRef(agent).model } : {}), verdict: reply.meta.verdict, subject: reply.meta.subject, at: new Date().toISOString(), ...(solo ? { id: reply.meta.id } : {}) }];
   }
@@ -2143,7 +2184,7 @@ export class RunSession {
     if (!review?.pending_source || review.transition) return;
     const reply = this.unconsumedReviewReply();
     if (!reply?.meta.verdict) return;
-    this.rememberReview(reply);
+    this.rememberReview(reply, true);
     this.judgeHeldReview([], [], [{ from: reply.meta.from, to: reply.meta.to, id: reply.meta.id, file: reply.file, type: reply.meta.type, subject: reply.meta.subject, verdict: reply.meta.verdict }]);
   }
 
