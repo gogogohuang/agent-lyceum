@@ -539,7 +539,7 @@ function clearOneRun(pr: ResolvedProject, full: string, label: string, opts: { d
     showPlan(plan);
     // The run folder (and its report) is about to go: keep the decisions first, and stop if they cannot be kept.
     const kept = saveRunDecisions(pr, full);
-    if (kept.status === "saved") console.log(`  kept          decisions -> ${kept.file}`);
+    if (kept.status === "saved") for (const file of kept.files ?? (kept.file ? [kept.file] : [])) console.log(`  kept          decisions -> ${file}`);
     else if (kept.status === "none") console.log(`  no decisions to keep (${kept.reason})`);
     const report = executeRunCleanup(plan);
     if (report.failed.length) {

@@ -34,7 +34,7 @@ Commands that can run for a long time (`run`, `resume`, `call`, `tidy`, `demo`) 
 **決策** (`#!decisions`) lists the decisions of every registered project, one tab per project, and shows each as an ADR (status, date, source run, supersedes / superseded by, then the body). They are read from `shared/common/records/decisions/`, not from the run folders, so `clear` does not remove them. Superseded entries are hidden until you tick the box.
 
 - `GET /api/decisions` returns every project's list; `GET /api/decision?project=&id=` returns one entry as markdown. Both are read-only; `id` must be a record id (`[a-z0-9-]`), so no other file can be read.
-- Two sources: the lead's records, and `shared/common/decision-log/`, where `clear` (CLI or the **刪除這次任務** button) keeps a run's `## Decisions` before deleting the run. The log is not a record kind, so it is never shown in prompts and does not count against the 12 KB records budget.
+- Two sources: the lead's records, and `shared/common/decision-log/`, where `clear` (CLI or the **刪除這次任務** button) keeps each decision from a run's `## Decisions` as its own file (`run-<id>.md`, `run-<id>-2.md`, …) before deleting the run. A structured decision has `## Context`, `## Decision`, `## Alternatives` and `## Consequences`; `## Follow-ups` carries a non-empty `## Not done` on the first file only. The log is not a record kind, so it is never shown in prompts and does not count against the 12 KB records budget.
 
 ## Confirmation
 

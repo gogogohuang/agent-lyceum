@@ -64,6 +64,55 @@ describe("listPromotable / promoteDecisions", () => {
   });
 });
 
+const STRUCTURED = [
+  "### Use cookies",
+  "**Context:** the app already has a session store",
+  "**Decision:** session cookies",
+  "**Alternatives:** JWT, rejected because it is large",
+  "**Consequences:** rotate the signing key",
+  "",
+  "### Skip robots",
+  "**Decision:** anchor the pattern",
+  "**Alternatives:** a bare prefix matches too much",
+].join("\n");
+
+describe("multi-entry promotion", () => {
+  it("promotes each decision of a completed run once, skips a known id, and undo removes every file", () => {
+    env = makeMemoryEnv();
+    seedRun(RUN_A, "completed", STRUCTURED);
+    seedRun(RUN_B, "partial", STRUCTURED);
+    const project = env.project();
+    const base = "run-20261108t064809631z-aaaa";
+    const ids = promoteDecisions(project, STAMP);
+    expect(ids).toEqual([base, `${base}-2`]);
+    const first = path.join(recordsDir(project), "decisions", `${base}.md`);
+    const second = path.join(recordsDir(project), "decisions", `${base}-2.md`);
+    const firstText = fs.readFileSync(first, "utf8");
+    expect(firstText).toContain('title: "Use cookies"');
+    expect(firstText).toContain("## Context\nthe app already has a session store");
+    expect(firstText).toContain("## Decision\nsession cookies");
+    expect(firstText).toContain("## Alternatives\nJWT, rejected because it is large");
+    expect(firstText).toContain("## Consequences\nrotate the signing key");
+    expect(firstText).toContain("## Follow-ups\n- follow up");
+    const secondText = fs.readFileSync(second, "utf8");
+    expect(secondText).toContain('title: "Skip robots"');
+    expect(secondText).toContain(`## Context\nsummary ${RUN_A}`);
+    expect(secondText).not.toContain("## Follow-ups");
+    expect(secondText).not.toContain("## Consequences");
+    expect(promoteDecisions(project, "20261126T000000Z")).toEqual([]);
+    const undone = undoPromoted(project, STAMP);
+    expect(undone.removed).toEqual([`decisions/${base}.md`, `decisions/${base}-2.md`]);
+    expect(undone.kept).toEqual([]);
+    expect(fs.existsSync(first)).toBe(false);
+    expect(fs.existsSync(second)).toBe(false);
+
+    fs.mkdirSync(path.dirname(first), { recursive: true });
+    fs.writeFileSync(first, '---\nstatus: active\ndate: 2026-11-08\ntitle: "kept"\n---\n## Decision\nkept\n');
+    expect(promoteDecisions(project, "20261126T000000Z")).toEqual([`${base}-2`]);
+    expect(fs.readFileSync(first, "utf8")).toContain("kept");
+  });
+});
+
 describe("undoPromoted", () => {
   it("removes what the tidy promoted, but not a file changed since", () => {
     env = makeMemoryEnv();

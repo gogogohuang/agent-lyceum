@@ -4,7 +4,17 @@ import path from "node:path";
 import type { ResolvedProject } from "./config.js";
 import { decisionLogDir, recordsDir, recordsKindDir } from "./policy.js";
 
-export type DecisionLogResult = { status: "saved" | "exists" | "none"; id?: string; file?: string; reason?: string };
+export type DecisionLogResult = {
+  status: "saved" | "exists" | "none";
+  /** First entry. Callers that read one id still work when a report has several. */
+  id?: string;
+  file?: string;
+  /** Every entry of this report, in order. */
+  ids?: string[];
+  /** Files written on this call. When every file already existed, the paths that were left untouched. */
+  files?: string[];
+  reason?: string;
+};
 
 /** Body of the `## <name>` section of a done report, up to the next `## ` heading. */
 function section(text: string, name: string): string {
@@ -19,15 +29,66 @@ function isEmpty(body: string): boolean {
 
 const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
 
-/** Where the entry for a run goes: one stable file per run, so saving twice is harmless. */
+/** Where the first entry for a run goes. Later decisions of the same report use `<id>-2`, `<id>-3`, … */
 export function decisionLogId(runId: string): string {
   return `run-${runId.toLowerCase().replace(/[^a-z0-9-]/g, "").slice(0, 28)}`;
 }
 
 type DecisionEntry = { id: string; text: string; outcome?: string };
+type Label = "context" | "decision" | "alternatives" | "consequences";
+const LABELS: readonly Label[] = ["context", "decision", "alternatives", "consequences"];
+const LABEL_HEADING: Record<Label, string> = { context: "Context", decision: "Decision", alternatives: "Alternatives", consequences: "Consequences" };
 
-/** The decision-log entry of one run, or why there is none. Reads the run's report and state; writes nothing. */
-function buildEntry(project: ResolvedProject, runId: string): { entry: DecisionEntry } | { reason: string } {
+/** `###` blocks, or undefined when the section is free text (no heading). */
+function splitBlocks(decisions: string): { title: string; body: string }[] | undefined {
+  const re = /^###[ \t]+(\S.*?)\s*$/gm;
+  const heads: { title: string; bodyStart: number; headingStart: number }[] = [];
+  let m = re.exec(decisions);
+  while (m) {
+    const title = oneLine(m[1] ?? "").slice(0, 200);
+    if (title) heads.push({ title, bodyStart: m.index + m[0].length, headingStart: m.index });
+    m = re.exec(decisions);
+  }
+  if (!heads.length) return undefined;
+  return heads.map((h, i) => ({ title: h.title, body: decisions.slice(h.bodyStart, heads[i + 1]?.headingStart ?? decisions.length).trim() }));
+}
+
+/** Labelled lines inside one block. Match is case-insensitive; order does not matter; a missing label is absent. */
+function parseLabels(body: string): Partial<Record<Label, string>> {
+  const buckets: Record<Label, string[]> = { context: [], decision: [], alternatives: [], consequences: [] };
+  let current: Label | undefined;
+  for (const line of body.split(/\r?\n/)) {
+    const found = /^\*\*(Context|Decision|Alternatives|Consequences):\*\*[ \t]?(.*)$/i.exec(line);
+    if (found?.[1]) {
+      current = found[1].toLowerCase() as Label;
+      buckets[current].push(found[2] ?? "");
+      continue;
+    }
+    if (current) buckets[current].push(line);
+  }
+  const out: Partial<Record<Label, string>> = {};
+  for (const k of LABELS) {
+    const text = buckets[k].join("\n").trim();
+    if (text) out[k] = text;
+  }
+  return out;
+}
+
+function renderEntry(o: { title: string; date: string; runId: string; outcome?: string; sections: [string, string][] }): string {
+  return [
+    "---",
+    "status: active",
+    `date: ${o.date}`,
+    `title: ${JSON.stringify(o.title)}`,
+    `run: ${JSON.stringify(o.runId)}`,
+    ...(o.outcome ? [`outcome: ${o.outcome}`] : []),
+    "---",
+    ...o.sections.flatMap(([heading, body]) => [heading, body, ""]),
+  ].join("\n");
+}
+
+/** The decision-log entries of one run, or why there are none. Reads the report and state; writes nothing. The same report yields the same ids. */
+function buildEntries(project: ResolvedProject, runId: string): { entries: DecisionEntry[] } | { reason: string } {
   const runDir = path.join(project.paths.runs, runId);
   let result: string;
   try {
@@ -49,48 +110,61 @@ function buildEntry(project: ResolvedProject, runId: string): { entry: DecisionE
     // The report is enough to keep.
   }
   const heading = /^#\s+(.+)$/m.exec(result)?.[1]?.trim();
-  const title = oneLine(heading || summary || runId).slice(0, 200);
   const date = /^\d{4}-\d{2}-\d{2}/.exec(started)?.[0] ?? new Date().toISOString().slice(0, 10);
   const outcome = /^\*\*Outcome:\*\*\s*(\S+)/m.exec(result)?.[1] ?? stateOutcome;
-  const notDone = section(result, "Not done");
-  const id = decisionLogId(runId);
-  const text = [
-    "---",
-    "status: active",
-    `date: ${date}`,
-    `title: ${JSON.stringify(title)}`,
-    `run: ${JSON.stringify(runId)}`,
-    ...(outcome ? [`outcome: ${outcome}`] : []),
-    "---",
-    "## Context",
-    summary.trim() || title,
-    "",
-    "## Decision",
-    decisions,
-    ...(isEmpty(notDone) ? [] : ["", "## Consequences", notDone]),
-    "",
-  ].join("\n");
-  return { entry: { id, text, ...(outcome ? { outcome } : {}) } };
+  const follow = isEmpty(section(result, "Not done")) ? undefined : section(result, "Not done");
+  const base = decisionLogId(runId);
+  const withOutcome = (id: string, text: string): DecisionEntry => ({ id, text, ...(outcome ? { outcome } : {}) });
+  const blocks = splitBlocks(decisions);
+  if (!blocks) {
+    const title = oneLine(heading || summary || runId).slice(0, 200);
+    const sections: [string, string][] = [
+      ["## Context", summary.trim() || title],
+      ["## Decision", decisions],
+    ];
+    if (follow) sections.push(["## Follow-ups", follow]);
+    return { entries: [withOutcome(base, renderEntry({ title, date, runId, outcome, sections }))] };
+  }
+  const entries = blocks.map((block, index) => {
+    const labels = parseLabels(block.body);
+    const sections: [string, string][] = [["## Context", labels.context ?? (summary.trim() || block.title)]];
+    for (const k of LABELS) if (k !== "context" && labels[k]) sections.push([`## ${LABEL_HEADING[k]}`, labels[k]]);
+    if (index === 0 && follow) sections.push(["## Follow-ups", follow]);
+    return withOutcome(index === 0 ? base : `${base}-${index + 1}`, renderEntry({ title: block.title, date, runId, outcome, sections }));
+  });
+  return { entries };
 }
 
 /**
- * Keep what a run decided before `clear` deletes the run folder: its `## Decisions` (and `## Not done` as consequences) with the
- * task as context. Never overwrites an existing entry. Returns `none` when the run reported no decision.
- * Throws when the entry cannot be written, so the caller can stop before deleting anything.
+ * Keep what a run decided before `clear` deletes the run folder: one file per `###` decision (free text stays one file).
+ * Never overwrites an existing file. Returns `none` when the run reported no decision.
+ * Throws when an entry cannot be written, so the caller can stop before deleting anything.
  */
 export function saveRunDecisions(project: ResolvedProject, runId: string): DecisionLogResult {
-  const built = buildEntry(project, runId);
+  const built = buildEntries(project, runId);
   if ("reason" in built) return { status: "none", reason: built.reason };
-  const { id, text } = built.entry;
-  const file = path.join(decisionLogDir(project), `${id}.md`);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  try {
-    fs.writeFileSync(file, text, { flag: "wx" });
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "EEXIST") return { status: "exists", id, file };
-    throw e;
+  const dir = decisionLogDir(project);
+  fs.mkdirSync(dir, { recursive: true });
+  const written: string[] = [];
+  const existing: string[] = [];
+  for (const e of built.entries) {
+    const file = path.join(dir, `${e.id}.md`);
+    try {
+      fs.writeFileSync(file, e.text, { flag: "wx" });
+      written.push(file);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "EEXIST") {
+        existing.push(file);
+        continue;
+      }
+      throw err;
+    }
   }
-  return { status: "saved", id, file };
+  const first = built.entries[0]!;
+  const ids = built.entries.map((e) => e.id);
+  const firstFile = path.join(dir, `${first.id}.md`);
+  if (!written.length) return { status: "exists", id: first.id, file: firstFile, ids, files: existing };
+  return { status: "saved", id: first.id, file: firstFile, ids, files: written };
 }
 
 const ID_FILE_RE = /^[a-z0-9-]+\.md$/;
@@ -117,9 +191,9 @@ function knownDecisionIds(project: ResolvedProject): Set<string> {
 }
 
 /**
- * The decisions a tidy should turn into records before it tidies: the `## Decisions` of every completed run, plus what `clear`
- * kept in the decision log, minus what the records already hold. Only completed runs count; a partial or failed run's choices
- * are often provisional. Writes nothing.
+ * The decisions a tidy should turn into records before it tidies: each decision of every completed run, plus what `clear`
+ * kept in the decision log (those files are copied as they stand), minus ids the records already hold. Only completed runs
+ * count; a partial or failed run's choices are often provisional. Writes nothing.
  */
 export function listPromotable(project: ResolvedProject): DecisionEntry[] {
   const known = knownDecisionIds(project);
@@ -131,9 +205,12 @@ export function listPromotable(project: ResolvedProject): DecisionEntry[] {
     // No runs yet.
   }
   for (const runId of runs) {
-    const built = buildEntry(project, runId);
-    if ("reason" in built || built.entry.outcome !== "completed" || known.has(built.entry.id)) continue;
-    out.set(built.entry.id, built.entry);
+    const built = buildEntries(project, runId);
+    if ("reason" in built) continue;
+    for (const entry of built.entries) {
+      if (entry.outcome !== "completed" || known.has(entry.id)) continue;
+      out.set(entry.id, entry);
+    }
   }
   let kept: string[] = [];
   try {

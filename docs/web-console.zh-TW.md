@@ -34,7 +34,7 @@
 **決策**（`#!decisions`）列出每個已註冊專案的決策，一個專案一個分頁，每筆以 ADR 呈現（狀態、日期、來源 run、取代／被取代，然後是內文）。資料不是從 run 目錄讀的，所以 `clear` 不會移除它們。已被取代的條目預設隱藏，勾選後才顯示。
 
 - `GET /api/decisions` 回傳每個專案的清單；`GET /api/decision?project=&id=` 以 markdown 回傳一筆。兩者都是唯讀；`id` 必須是紀錄 id（`[a-z0-9-]`），所以讀不到其他檔案。
-- 兩個來源：lead 寫的專案紀錄，以及 `shared/common/decision-log/`：`clear`（CLI 或**刪除這次任務**按鈕）在刪除 run 之前，會把它的 `## Decisions` 留在這裡。這份 log 不是一種紀錄類型，所以不會出現在 prompt 裡，也不計入 12 KB 的紀錄預算。
+- 兩個來源：lead 寫的專案紀錄，以及 `shared/common/decision-log/`：`clear`（CLI 或**刪除這次任務**按鈕）在刪除 run 之前，會把 `## Decisions` 裡的每一則決策各留成一個檔（`run-<id>.md`、`run-<id>-2.md`、…）。有結構的決策含 `## Context`、`## Decision`、`## Alternatives`、`## Consequences`；非空的 `## Not done` 只出現在第一個檔的 `## Follow-ups`。這份 log 不是一種紀錄類型，所以不會出現在 prompt 裡，也不計入 12 KB 的紀錄預算。
 
 ## 確認
 
