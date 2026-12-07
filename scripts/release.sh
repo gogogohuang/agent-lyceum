@@ -78,7 +78,7 @@ echo "▶ $latest_tag → ${next_tag}，先跑驗證"
 verify_log="$(mktemp)"
 trap 'rm -f "$verify_log"' EXIT
 for step in typecheck test build; do
-  if [[ "$step" == test ]]; then cmd=(npm test); else cmd=(npm run "$step"); fi
+  if [[ "$step" == test ]]; then cmd=(pnpm test); else cmd=(pnpm run "$step"); fi
   if "${cmd[@]}" > "$verify_log" 2>&1; then
     echo "  ✓ $step"
   else
