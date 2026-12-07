@@ -22,6 +22,12 @@ export type DecisionLogResult = {
   /** Files written on this call. When every file already existed, the paths that were left untouched. */
   files?: string[];
   reason?: string;
+  /** An existing decision-log path this call left alone. The report backup still holds the run. */
+  warnings?: { file: string; reason: string }[];
+  /** Verbatim `result.md` for a run that had decisions. */
+  backup?: string;
+  /** sha256 of the report bytes read before this call wrote anything. */
+  sourceSha?: string;
 };
 
 type LineVisit = (line: string, masked: boolean, start: number, next: number) => boolean | undefined;
@@ -162,6 +168,11 @@ function markerOf(text: string): { run: string; n: number; total: number } | und
   return undefined;
 }
 
+/** A body line that looks like a footer cannot be one: the real footer is appended after the body. */
+function shieldFooter(text: string): string {
+  return text.split("\n").map((line) => (/^\s*<!--\s*adr-end\b/.test(line) ? `\\${line}` : line)).join("\n");
+}
+
 function renderEntry(o: { title: string; date: string; runId: string; outcome?: string; sections: [string, string][]; n: number; total: number }): string {
   const body = [
     "---",
@@ -171,7 +182,7 @@ function renderEntry(o: { title: string; date: string; runId: string; outcome?: 
     `run: ${JSON.stringify(o.runId)}`,
     ...(o.outcome ? [`outcome: ${o.outcome}`] : []),
     "---",
-    ...o.sections.flatMap(([heading, text]) => [heading, text, ""]),
+    ...o.sections.flatMap(([heading, text]) => [heading, shieldFooter(text), ""]),
   ].join("\n").replace(/\n+$/, "");
   return `${body}\n${endLine(o.runId, o.n, o.total)}\n`;
 }
@@ -198,21 +209,35 @@ function runOf(text: string): string | undefined {
   return typeof run === "string" ? run : undefined;
 }
 
-function cannotSave(file: string): Error {
-  return new Error(`decision entry cannot be saved at ${file}: the path is not a complete decision for this run`);
+const NOT_COMPLETE = "the path is not a complete decision for this run";
+
+/** An `adr-end` line that is not the last non-empty line. A shielded body line (`\\<!--`) does not count. */
+function misplacedFooter(text: string): boolean {
+  const lines = text.split(/\r?\n/);
+  let last = -1;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (lines[i]!.trim() !== "") {
+      last = i;
+      break;
+    }
+  }
+  return lines.some((line, i) => i !== last && /^\s*<!--\s*adr-end\b/.test(line));
 }
 
-/** Marker for this entry, or a marker-less file of this run with a Decision when the report is free text. */
-function savedText(text: string, runId: string, n: number, total: number, legacyReport: boolean): boolean {
+/**
+ * Complete means the last non-empty line is this entry's footer AND frontmatter `run:` is this run.
+ * A footer with no `run:`, or a footer that is not last, is not complete.
+ */
+function completeFor(text: string, runId: string, n: number, total: number): boolean {
+  if (misplacedFooter(text)) return false;
   const marker = markerOf(text);
-  if (marker) return marker.run === runId && marker.n === n && marker.total === total;
-  if (!legacyReport) return false;
-  return runOf(text) === runId && section(text, "Decision").length > 0;
+  if (!marker || marker.run !== runId || marker.n !== n || marker.total !== total) return false;
+  return runOf(text) === runId;
 }
 
 type Occupancy = "missing" | "saved" | "bad";
 
-function occupancy(file: string, runId: string, n: number, total: number, legacyReport: boolean): Occupancy {
+function occupancy(file: string, runId: string, n: number, total: number): Occupancy {
   let listed: fs.Stats;
   try {
     listed = fs.lstatSync(file);
@@ -223,7 +248,7 @@ function occupancy(file: string, runId: string, n: number, total: number, legacy
   if (!listed.isFile()) return "bad";
   const text = readText(file);
   if (text === undefined) return "bad";
-  return savedText(text, runId, n, total, legacyReport) ? "saved" : "bad";
+  return completeFor(text, runId, n, total) ? "saved" : "bad";
 }
 
 /** lstat the config home itself and every component down to `dir`. A missing tail is fine. A symlink throws. */
@@ -253,9 +278,14 @@ function assertRealChain(home: string, dir: string): void {
 
 function assertWritableChain(project: ResolvedProject): void {
   const root = project.paths.root;
-  for (const dir of [root, path.join(root, "tidy-promoted"), decisionLogDir(project), recordsKindDir(project, "decisions"), path.join(recordsDir(project), ".archive")]) {
+  for (const dir of [root, path.join(root, "tidy-promoted"), decisionLogDir(project), path.join(decisionLogDir(project), "reports"), recordsKindDir(project, "decisions"), path.join(recordsDir(project), ".archive")]) {
     assertRealChain(project.home, dir);
   }
+}
+
+/** The directory check `clear` and `tidy --undo` run before they take the project lock. */
+export function assertDecisionWriteChain(project: ResolvedProject): void {
+  assertWritableChain(project);
 }
 
 const ID_FILE_RE = /^[a-z0-9-]+\.md$/;
@@ -278,29 +308,27 @@ function recordHolds(project: ResolvedProject, id: string): boolean {
   return idPaths(project, id).slice(1).some((file) => existsPath(file));
 }
 
-type Placed = { id: string; file: string; text: string; n: number; kind: "free" | "saved" };
+type Placed = { id: string; file: string; text: string; n: number; kind: "free" | "saved" | "blocked" };
+type PathWarning = { file: string; reason: string };
 
-function placeEntries(project: ResolvedProject, runId: string, entries: readonly BuiltEntry[], legacy: boolean): Placed[] {
+/** Only the decision-log path matters. A file already under `records/decisions/` does not skip this write. */
+function placeEntries(project: ResolvedProject, runId: string, entries: readonly BuiltEntry[]): { placed: Placed[]; warnings: PathWarning[] } {
   const total = entries.length;
   const placed: Placed[] = [];
+  const warnings: PathWarning[] = [];
   for (let index = 0; index < entries.length; index++) {
     const id = entryId(runId, index);
     const n = index + 1;
-    const paths = idPaths(project, id);
-    let saved = false;
-    for (const file of paths) {
-      const slot = occupancy(file, runId, n, total, legacy);
-      if (slot === "bad") throw cannotSave(file);
-      if (slot === "saved") saved = true;
-    }
-    const logFile = paths[0]!;
-    placed.push({ id, file: logFile, text: entries[index]!.text, n, kind: occupancy(logFile, runId, n, total, legacy) === "saved" || saved ? "saved" : "free" });
+    const file = path.join(decisionLogDir(project), `${id}.md`);
+    const slot = occupancy(file, runId, n, total);
+    if (slot === "bad") warnings.push({ file, reason: NOT_COMPLETE });
+    placed.push({ id, file, text: entries[index]!.text, n, kind: slot === "saved" ? "saved" : slot === "missing" ? "free" : "blocked" });
   }
-  return placed;
+  return { placed, warnings };
 }
 
 /** Link a finished temp file into place. Never replaces an existing path. The temp is removed afterwards, including when the write fails. */
-function publishNew(dir: string, id: string, text: string, runId: string, n: number, total: number, legacy: boolean, tmp?: string): "wrote" | "ours" {
+function publishNew(dir: string, id: string, text: string, runId: string, n: number, total: number, tmp?: string): "wrote" | "ours" | "blocked" {
   const file = path.join(dir, `${id}.md`);
   const temp = tmp ?? path.join(dir, `.${id}.${process.pid}.${crypto.randomBytes(3).toString("hex")}.tmp`);
   try {
@@ -310,9 +338,8 @@ function publishNew(dir: string, id: string, text: string, runId: string, n: num
       fs.linkSync(temp, file);
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code;
-      if (code === "EEXIST" && occupancy(file, runId, n, total, legacy) === "saved") return "ours";
-      const why = code === "EEXIST" ? "the path is not a complete decision for this run" : (err as Error).message;
-      throw new Error(`decision entry cannot be saved at ${file}: ${why}`);
+      if (code === "EEXIST") return occupancy(file, runId, n, total) === "saved" ? "ours" : "blocked";
+      throw new Error(`decision entry cannot be saved at ${file}: ${(err as Error).message}`);
     }
     return "wrote";
   } finally {
@@ -321,13 +348,15 @@ function publishNew(dir: string, id: string, text: string, runId: string, n: num
 }
 
 /** The decision-log bodies of one run, without ids. The same report yields the same bodies. */
-function buildBodies(project: ResolvedProject, runId: string): Built | { reason: string } {
+function buildBodies(project: ResolvedProject, runId: string, resultText?: string): Built | { reason: string } {
   const runDir = path.join(project.paths.runs, runId);
-  let result: string;
-  try {
-    result = fs.readFileSync(path.join(runDir, "result.md"), "utf8");
-  } catch {
-    return { reason: "no result.md" };
+  let result = resultText;
+  if (result === undefined) {
+    try {
+      result = fs.readFileSync(path.join(runDir, "result.md"), "utf8");
+    } catch {
+      return { reason: "no result.md" };
+    }
   }
   const decisions = section(result, "Decisions");
   if (isEmpty(decisions)) return { reason: "the report lists no decisions" };
@@ -370,16 +399,78 @@ function buildBodies(project: ResolvedProject, runId: string): Built | { reason:
   return { legacy: false, entries };
 }
 
+function sha256(bytes: Buffer): string {
+  return crypto.createHash("sha256").update(bytes).digest("hex");
+}
+
+function reportBackupFile(project: ResolvedProject, runId: string): string {
+  if (runId.length === 0 || runId !== path.basename(runId) || runId === "." || runId === "..") {
+    throw new Error(`decision report backup cannot be saved for run ${runId}: the id is not a single path segment`);
+  }
+  return path.join(decisionLogDir(project), "reports", `${runId}.result.md`);
+}
+
+/** Copy `source` to the report backup. An identical file is kept. Different bytes throw, and nothing of the run is deleted. */
+function writeReportBackup(project: ResolvedProject, runId: string, source: Buffer): string {
+  const file = reportBackupFile(project, runId);
+  const sourceSha = sha256(source);
+  const same = (buf: Buffer | undefined) => buf !== undefined && sha256(buf) === sourceSha;
+  let listed: fs.Stats | undefined;
+  try {
+    listed = fs.lstatSync(file);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw new Error(`decision report backup ${file} cannot be read: ${(err as Error).message}`);
+  }
+  if (listed) {
+    if (same(listed.isFile() ? readRegularFileNoFollow(file) : undefined)) return file;
+    throw new Error(`decision report backup ${file} already exists and differs; nothing was deleted`);
+  }
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const temp = path.join(path.dirname(file), `.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`);
+  try {
+    fs.writeFileSync(temp, source, { flag: "wx" });
+    try {
+      fs.linkSync(temp, file);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "EEXIST") {
+        if (same(readRegularFileNoFollow(file))) return file;
+        throw new Error(`decision report backup ${file} already exists and differs; nothing was deleted`);
+      }
+      throw new Error(`decision report backup ${file} cannot be saved: ${(err as Error).message}`);
+    }
+  } finally {
+    fs.rmSync(temp, { force: true });
+  }
+  const again = readRegularFileNoFollow(file);
+  if (!same(again)) throw new Error(`decision report backup ${file} does not match the report; nothing was deleted`);
+  return file;
+}
+
+/** Re-read a backup and refuse when it is no longer the report captured at the start. */
+export function assertReportBackup(file: string, sourceSha: string): void {
+  const buf = readRegularFileNoFollow(file);
+  if (!buf || sha256(buf) !== sourceSha) throw new Error(`decision report backup ${file} does not match the report read at the start; nothing was deleted`);
+}
+
 /**
- * Keep what a run decided before `clear` deletes the run folder: one file per `###` decision (free text stays one file).
- * Never overwrites an existing file. Returns `none` when the run reported no decision.
- * Throws when an entry cannot be saved, so the caller can stop before deleting anything.
+ * Keep what a run decided before `clear` deletes the run folder: a verbatim report copy, then one ADR file per decision.
+ * An existing decision-log path that is not a complete file for this run is a warning. The call still returns, because the backup holds the report.
+ * Throws when the backup cannot be verified, so the caller can stop before deleting anything.
  */
 export function saveRunDecisions(project: ResolvedProject, runId: string): DecisionLogResult {
-  const built = buildBodies(project, runId);
+  const resultPath = path.join(project.paths.runs, runId, "result.md");
+  let source: Buffer;
+  try {
+    source = fs.readFileSync(resultPath);
+  } catch {
+    return { status: "none", reason: "no result.md" };
+  }
+  const built = buildBodies(project, runId, source.toString("utf8"));
   if ("reason" in built) return { status: "none", reason: built.reason };
   assertWritableChain(project);
-  const placed = placeEntries(project, runId, built.entries, built.legacy);
+  const backup = writeReportBackup(project, runId, source);
+  const sourceSha = sha256(source);
+  const { placed, warnings } = placeEntries(project, runId, built.entries);
   const dir = decisionLogDir(project);
   fs.mkdirSync(dir, { recursive: true });
   const written: string[] = [];
@@ -389,17 +480,19 @@ export function saveRunDecisions(project: ResolvedProject, runId: string): Decis
       existing.push(entry.file);
       continue;
     }
-    const published = publishNew(dir, entry.id, entry.text, runId, entry.n, placed.length, built.legacy);
+    if (entry.kind === "blocked") continue;
+    const published = publishNew(dir, entry.id, entry.text, runId, entry.n, placed.length);
     if (published === "wrote") written.push(entry.file);
-    else existing.push(entry.file);
+    else if (published === "ours") existing.push(entry.file);
+    else warnings.push({ file: entry.file, reason: NOT_COMPLETE });
   }
+  assertReportBackup(backup, sourceSha);
   const first = placed[0]!;
   const ids = placed.map((entry) => entry.id);
-  if (!written.length) return { status: "exists", id: first.id, file: first.file, ids, files: existing };
-  return { status: "saved", id: first.id, file: first.file, ids, files: written };
+  const warned = warnings.length ? warnings : undefined;
+  if (!written.length) return { status: "exists", id: first.id, file: first.file, ids, files: existing, backup, sourceSha, ...(warned ? { warnings: warned } : {}) };
+  return { status: "saved", id: first.id, file: first.file, ids, files: written, backup, sourceSha, ...(warned ? { warnings: warned } : {}) };
 }
-
-const sha = (text: string): string => crypto.createHash("sha256").update(text).digest("hex");
 
 function archiveDecisionDirs(project: ResolvedProject): string[] {
   const archive = path.join(recordsDir(project), ".archive");
@@ -428,6 +521,7 @@ function ownerless(fm: Record<string, unknown>, text: string): boolean {
 function completeKept(file: string, id: string, live: { runId: string; legacy: boolean } | undefined): string | undefined {
   const text = readText(file);
   if (text === undefined) return undefined;
+  if (misplacedFooter(text)) return undefined;
   const fm = frontmatter(text);
   if (fm?.outcome !== "completed") return undefined;
   const run = typeof fm.run === "string" ? fm.run : undefined;
@@ -574,11 +668,11 @@ function releaseManifest(project: ResolvedProject, manifestFile: string, manifes
       continue;
     }
     seen.add(f.rel);
-    const text = readText(path.join(records, f.rel));
-    if (text !== undefined && f.sha !== undefined && sha(text) === f.sha) {
+    const buf = readRegularFileNoFollow(path.join(records, f.rel));
+    if (buf && f.sha !== undefined && sha256(buf) === f.sha) {
       fs.rmSync(path.join(records, f.rel), { force: true });
       removed.push(f.rel);
-    } else if (text !== undefined) {
+    } else if (buf) {
       kept.push({ rel: f.rel, reason: "it was changed after the tidy; it was not removed" });
     } else {
       kept.push({ rel: f.rel, reason: "it is gone already (archived or deleted)" });
@@ -637,7 +731,7 @@ export function promoteDecisions(project: ResolvedProject, stamp: string): strin
   recoverPendingManifests(project);
   const todo = listPromotable(project);
   const dir = recordsKindDir(project, "decisions");
-  const planned: { id: string; rel: string; sha: string; text: string; runId: string; n: number; total: number; legacy: boolean; tempRel: string; tempAbs: string }[] = [];
+  const planned: { id: string; rel: string; sha: string; text: string; runId: string; n: number; total: number; tempRel: string; tempAbs: string }[] = [];
   for (const e of todo) {
     if (recordHolds(project, e.id) || existsPath(path.join(dir, `${e.id}.md`))) continue;
     const marker = markerOf(e.text);
@@ -645,12 +739,11 @@ export function promoteDecisions(project: ResolvedProject, stamp: string): strin
     planned.push({
       id: e.id,
       rel: `decisions/${e.id}.md`,
-      sha: sha(e.text),
+      sha: sha256(Buffer.from(e.text, "utf8")),
       text: e.text,
       runId: runOf(e.text) ?? "",
       n: marker?.n ?? 1,
       total: marker?.total ?? 1,
-      legacy: !marker,
       tempRel: `decisions/${tempName}`,
       tempAbs: path.join(dir, tempName),
     });
@@ -663,13 +756,18 @@ export function promoteDecisions(project: ResolvedProject, stamp: string): strin
   try {
     fs.mkdirSync(dir, { recursive: true });
     for (const e of planned) {
-      const published = publishNew(dir, e.id, e.text, e.runId, e.n, e.total, e.legacy, e.tempAbs);
+      const published = publishNew(dir, e.id, e.text, e.runId, e.n, e.total, e.tempAbs);
       if (published !== "wrote") continue;
       created.push(path.join(dir, `${e.id}.md`));
     }
     writeJsonAtomic(manifest, { files: listed });
   } catch (err) {
-    for (const file of created) fs.rmSync(file, { force: true });
+    for (const e of planned) {
+      const file = path.join(dir, `${e.id}.md`);
+      if (!created.includes(file)) continue;
+      const buf = readRegularFileNoFollow(file);
+      if (buf && sha256(buf) === e.sha) fs.rmSync(file, { force: true });
+    }
     for (const e of planned) fs.rmSync(e.tempAbs, { force: true });
     fs.rmSync(manifest, { force: true });
     throw err;

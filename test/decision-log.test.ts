@@ -121,7 +121,7 @@ describe("saveRunDecisions", () => {
 
     const extra = report.replace("## Not done", "### Log the choice\n**Decision:** write both files\n\n## Not done");
     seed(extra);
-    expect(() => saveRunDecisions(project, RUN)).toThrow(saved.files![0]!);
+    expect(() => saveRunDecisions(project, RUN)).toThrow(path.join(decisionLogDir(project), "reports", `${RUN}.result.md`));
     expect(saved.files!.map((f) => fs.readFileSync(f, "utf8"))).toEqual(before);
     expect(fs.existsSync(path.join(decisionLogDir(project), `${base}-3.md`))).toBe(false);
     expect(fs.existsSync(path.join(env.home, "projects", "demo", "runs", RUN, "result.md"))).toBe(true);
@@ -215,7 +215,8 @@ describe("decision id ownership", () => {
     const project = resolveProject(env.home, "demo");
     const savedA = saveRunDecisions(project, runA);
     expect(savedA.ids).toEqual(["run-20261108t064809631z-aaaaaaaa"]);
-    expect(() => saveRunDecisions(project, runB)).toThrow(savedA.file!);
+    const savedB = saveRunDecisions(project, runB);
+    expect(savedB.warnings?.map((w) => w.file)).toContain(savedA.file!);
     expect(fs.readFileSync(savedA.file!, "utf8")).toContain('run: "20261108T064809631Z-aaaaaaaa1111"');
     expect(fs.existsSync(path.join(env.home, "projects", "demo", "runs", runB, "result.md"))).toBe(true);
   });
@@ -232,11 +233,12 @@ describe("decision id ownership", () => {
     const project = resolveProject(env.home, "demo");
     const kept = saveRunDecisions(project, legacy);
     expect(kept.ids).toEqual(["run-20261108t064809631z-aaaa-2"]);
-    expect(() => saveRunDecisions(project, structured)).toThrow(kept.file!);
+    const saved = saveRunDecisions(project, structured);
+    expect(saved.warnings?.map((w) => w.file)).toContain(kept.file!);
     expect(fs.readFileSync(kept.file!, "utf8")).toContain("- legacy note");
     expect(fs.readFileSync(kept.file!, "utf8")).toContain(`run: ${JSON.stringify(legacy)}`);
+    expect(fs.readFileSync(path.join(decisionLogDir(project), "run-20261108t064809631z-aaaa.md"), "utf8")).toContain("one");
     expect(fs.existsSync(path.join(env.home, "projects", "demo", "runs", structured, "result.md"))).toBe(true);
-    expect(fs.existsSync(path.join(decisionLogDir(project), "run-20261108t064809631z-aaaa.md"))).toBe(false);
   });
 
   it("throws when the plain id is taken, and does not mint a hash id", () => {
@@ -250,7 +252,7 @@ describe("decision id ownership", () => {
     const foreign = (run: string) => `---\nstatus: active\ndate: 2026-11-08\ntitle: "x"\nrun: ${JSON.stringify(run)}\n---\n## Decision\nkept\n`;
     const taken = path.join(dir, `${base}.md`);
     fs.writeFileSync(taken, foreign("other-a"));
-    expect(() => saveRunDecisions(project, runB)).toThrow(taken);
+    expect(saveRunDecisions(project, runB).warnings?.map((w) => w.file)).toContain(taken);
     expect(fs.readFileSync(taken, "utf8")).toContain("other-a");
     expect(fs.readdirSync(dir).filter((name) => name.endsWith(".md"))).toEqual([`${base}.md`]);
     expect(fs.existsSync(path.join(env.home, "projects", "demo", "runs", runB, "result.md"))).toBe(true);
@@ -263,11 +265,12 @@ describe("decision id ownership", () => {
     const dir = decisionLogDir(project);
     const target = path.join(dir, `${decisionLogId(RUN)}.md`);
     fs.mkdirSync(target, { recursive: true });
-    expect(() => saveRunDecisions(project, RUN)).toThrow(target);
+    expect(saveRunDecisions(project, RUN).warnings?.map((w) => w.file)).toContain(target);
+    expect(fs.statSync(target).isDirectory()).toBe(true);
     expect(fs.existsSync(path.join(env.home, "projects", "demo", "runs", RUN, "result.md"))).toBe(true);
     fs.rmSync(target, { recursive: true });
     fs.writeFileSync(target, "---\nstatus: active\n");
-    expect(() => saveRunDecisions(project, RUN)).toThrow(target);
+    expect(saveRunDecisions(project, RUN).warnings?.map((w) => w.file)).toContain(target);
     expect(fs.readFileSync(target, "utf8")).toBe("---\nstatus: active\n");
     expect(fs.readdirSync(dir).filter((name) => name.endsWith(".tmp"))).toEqual([]);
     expect(fs.existsSync(path.join(env.home, "projects", "demo", "runs", RUN, "result.md"))).toBe(true);
@@ -333,12 +336,12 @@ describe("complete entries, fences, one id and symlink ancestors", () => {
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(target, legacy);
     const again = saveRunDecisions(project, RUN);
-    expect(again.status).toBe("exists");
+    expect(again.warnings?.map((w) => w.file)).toContain(target);
     expect(fs.readFileSync(target, "utf8")).toBe(legacy);
     const truncated = `${legacy.split("## Decision")[0]}## Context\nonly this\n`;
     fs.writeFileSync(target, truncated);
-    expect(() => saveRunDecisions(project, RUN)).toThrow(target);
-    expect(() => saveRunDecisions(project, RUN)).toThrow(target);
+    expect(saveRunDecisions(project, RUN).warnings?.map((w) => w.file)).toContain(target);
+    expect(saveRunDecisions(project, RUN).warnings?.map((w) => w.file)).toContain(target);
     expect(fs.readFileSync(target, "utf8")).toBe(truncated);
     expect(fs.existsSync(path.join(env.home, "projects", "demo", "runs", RUN, "result.md"))).toBe(true);
   });
@@ -394,9 +397,10 @@ describe("complete entries, fences, one id and symlink ancestors", () => {
     const foreign = `---\nstatus: active\ndate: 2026-11-08\ntitle: "other"\nrun: "someone-else"\n---\n## Decision\nforeign body\n`;
     const recordsFile = path.join(records, `${base}.md`);
     fs.writeFileSync(recordsFile, foreign);
-    expect(() => saveRunDecisions(project, runB)).toThrow(recordsFile);
+    const savedFirst = saveRunDecisions(project, runB);
+    expect(savedFirst.status).toBe("saved");
     expect(fs.readFileSync(recordsFile, "utf8")).toBe(foreign);
-    expect(fs.existsSync(path.join(decisionLogDir(project), `${base}.md`))).toBe(false);
+    expect(fs.readFileSync(path.join(decisionLogDir(project), `${base}.md`), "utf8")).toContain("our decision text");
     expect(fs.existsSync(path.join(env.home, "projects", "demo", "runs", runB, "result.md"))).toBe(true);
     const deps = createConsoleDeps(env.home, "/x/cli.js");
     expect(deps.readDecision("demo", base)?.markdown).toContain("foreign body");
@@ -449,8 +453,8 @@ describe("explicit end marker", () => {
     expect(full.trimEnd().endsWith(`<!-- adr-end run=${RUN} n=1/1 -->`)).toBe(true);
     const truncated = full.split("## Alternatives")[0] + "## Decision\nthis\n";
     fs.writeFileSync(target, truncated);
-    expect(() => saveRunDecisions(project, RUN)).toThrow(target);
-    expect(() => saveRunDecisions(project, RUN)).toThrow(target);
+    expect(saveRunDecisions(project, RUN).warnings?.map((w) => w.file)).toContain(target);
+    expect(saveRunDecisions(project, RUN).warnings?.map((w) => w.file)).toContain(target);
     expect(fs.readFileSync(target, "utf8")).toBe(truncated);
     expect(fs.existsSync(path.join(env.home, "projects", "demo", "runs", RUN, "result.md"))).toBe(true);
   });
@@ -463,7 +467,7 @@ describe("explicit end marker", () => {
     const ownerless = ["---", "status: active", "date: 2026-11-08", 'title: "hand"', "---", "## Decision", "legacy decision", ""].join("\n");
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.writeFileSync(target, ownerless);
-    expect(() => saveRunDecisions(project, RUN)).toThrow(target);
+    expect(saveRunDecisions(project, RUN).warnings?.map((w) => w.file)).toContain(target);
     expect(fs.readFileSync(target, "utf8")).toBe(ownerless);
     expect(fs.existsSync(path.join(env.home, "projects", "demo", "runs", RUN, "result.md"))).toBe(true);
   });
@@ -542,7 +546,7 @@ describe("explicit end marker", () => {
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.writeFileSync(target, legacy);
     const again = saveRunDecisions(project, RUN);
-    expect(again.status).toBe("exists");
+    expect(again.warnings?.map((w) => w.file)).toContain(target);
     expect(fs.readFileSync(target, "utf8")).toBe(legacy);
   });
 
@@ -556,7 +560,7 @@ describe("explicit end marker", () => {
     const project = resolveProject(env.home, "demo");
     const savedA = saveRunDecisions(project, runA);
     expect(savedA.ids).toEqual(["run-20261108t064809631z-aaaaaaaa"]);
-    expect(() => saveRunDecisions(project, runB)).toThrow(savedA.file!);
+    expect(saveRunDecisions(project, runB).warnings?.map((w) => w.file)).toContain(savedA.file!);
     expect(fs.existsSync(path.join(env.home, "projects", "demo", "runs", runA, "result.md"))).toBe(true);
     expect(fs.existsSync(path.join(env.home, "projects", "demo", "runs", runB, "result.md"))).toBe(true);
     expect(fs.readFileSync(savedA.file!, "utf8")).toContain(`run: ${JSON.stringify(runA)}`);
@@ -572,6 +576,7 @@ describe("decision log docs", () => {
       expect(text, file).toContain("only when the block has");
       expect(text, file).toMatch(/[Ff]ree text/);
       expect(text, file).toContain("adr-end");
+      expect(text, file).toContain("decision-log/reports/");
       expect(text, file).toContain("no hash suffix");
       expect(text, file).not.toContain("6 hex characters");
       expect(text, file).not.toContain("12 hex characters");
@@ -583,6 +588,7 @@ describe("decision log docs", () => {
       expect(text, file).toContain("只有區塊有這段文字時");
       expect(text, file).toContain("自由文字");
       expect(text, file).toContain("adr-end");
+      expect(text, file).toContain("decision-log/reports/");
       expect(text, file).toContain("沒有雜湊後綴");
       expect(text, file).not.toContain("6 個十六進位");
       expect(text, file).not.toContain("12 個十六進位");
