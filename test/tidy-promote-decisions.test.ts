@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { listPromotable, promoteDecisions, undoPromoted } from "../src/decision-log.js";
+import { listPromotable, promoteDecisions, setDecisionLogFault, undoPromoted } from "../src/decision-log.js";
 import { restoreMemory, tidyMemory } from "../src/memory-tidy.js";
 import { decisionLogDir, recordsDir } from "../src/policy.js";
 import type { Invoker, WakeResult } from "../src/adapters/index.js";
@@ -107,9 +107,64 @@ describe("multi-entry promotion", () => {
     expect(fs.existsSync(second)).toBe(false);
 
     fs.mkdirSync(path.dirname(first), { recursive: true });
-    fs.writeFileSync(first, '---\nstatus: active\ndate: 2026-11-08\ntitle: "kept"\n---\n## Decision\nkept\n');
+    fs.writeFileSync(first, `---\nstatus: active\ndate: 2026-11-08\ntitle: "kept"\nrun: ${JSON.stringify(RUN_A)}\n---\n## Decision\nkept\n`);
     expect(promoteDecisions(project, "20261126T000000Z")).toEqual([`${base}-2`]);
     expect(fs.readFileSync(first, "utf8")).toContain("kept");
+  });
+});
+
+describe("promotion collisions and partial writes", () => {
+  it("gives two runs that share a prefix different ids, and does not skip another run's record", () => {
+    env = makeMemoryEnv();
+    const runA = "20261108T064809631Z-aaaaaaaa1111";
+    const runB = "20261108T064809631Z-aaaaaaaa2222";
+    seedRun(runA, "completed", "- keep A");
+    seedRun(runB, "completed", "- keep B");
+    expect(listPromotable(env.project()).map((e) => e.id)).toEqual(["run-20261108t064809631z-aaaaaaaa", "run-20261108t064809631z-aaaaaaaa-000c2a"]);
+  });
+
+  it("writes this run under a hash id when the plain id belongs to another run", () => {
+    env = makeMemoryEnv();
+    seedRun(RUN_A, "completed", STRUCTURED);
+    const project = env.project();
+    const base = "run-20261108t064809631z-aaaa";
+    const blocker = path.join(recordsDir(project), "decisions", `${base}.md`);
+    fs.mkdirSync(path.dirname(blocker), { recursive: true });
+    fs.writeFileSync(blocker, `---\nstatus: active\ndate: 2026-11-08\ntitle: "other"\nrun: "someone-else"\n---\n## Decision\nother\n`);
+    expect(promoteDecisions(project, STAMP)).toEqual([`${base}-6b1455`, `${base}-2`]);
+    expect(fs.readFileSync(blocker, "utf8")).toContain("## Decision\nother");
+    expect(fs.readFileSync(path.join(recordsDir(project), "decisions", `${base}-6b1455.md`), "utf8")).toContain('run: "20261108T064809631Z-aaaa"');
+    expect(fs.readFileSync(path.join(recordsDir(project), "decisions", `${base}-2.md`), "utf8")).toContain("## Decision\nanchor the pattern");
+  });
+
+  it("removes files this batch created when a later publish fails, then a new stamp can undo both", () => {
+    env = makeMemoryEnv();
+    seedRun(RUN_A, "completed", STRUCTURED);
+    const project = env.project();
+    const base = "run-20261108t064809631z-aaaa";
+    const dir = path.join(recordsDir(project), "decisions");
+    let n = 0;
+    setDecisionLogFault(() => {
+      n += 1;
+      if (n === 2) throw new Error("disk full");
+    });
+    try {
+      expect(() => promoteDecisions(project, STAMP)).toThrow(/disk full/);
+    } finally {
+      setDecisionLogFault(undefined);
+    }
+    expect(fs.existsSync(path.join(dir, `${base}.md`))).toBe(false);
+    expect(fs.existsSync(path.join(dir, `${base}-2.md`))).toBe(false);
+    expect(fs.existsSync(dir) ? fs.readdirSync(dir).filter((name) => name.endsWith(".tmp")) : []).toEqual([]);
+    expect(fs.existsSync(path.join(project.paths.root, "tidy-promoted", `${STAMP}.json`))).toBe(false);
+    const stamp2 = "20261126T000000Z";
+    expect(promoteDecisions(project, stamp2)).toEqual([base, `${base}-2`]);
+    expect(undoPromoted(project, STAMP)).toEqual({ removed: [], kept: [] });
+    expect(fs.existsSync(path.join(dir, `${base}.md`))).toBe(true);
+    const undone = undoPromoted(project, stamp2);
+    expect(undone.removed).toEqual([`decisions/${base}.md`, `decisions/${base}-2.md`]);
+    expect(fs.existsSync(path.join(dir, `${base}.md`))).toBe(false);
+    expect(fs.existsSync(path.join(dir, `${base}-2.md`))).toBe(false);
   });
 });
 
