@@ -20,14 +20,12 @@ jobs:
     environment: npm
     steps:
       - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6 # 版本取自 package.json 的 packageManager
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-          cache: npm
+          cache: pnpm
           registry-url: https://registry.npmjs.org
-      - uses: pnpm/action-setup@v6
-        with:
-          version: 9
       - name: 以 Release tag 設定版本
         env:
           TAG: ${{ github.event.release.tag_name }}
@@ -39,6 +37,6 @@ jobs:
           fi
           npm pkg set version="$version"
       - run: npm install -g npm@latest # Trusted Publishing 需要 npm 11.5.1 以上
-      - run: npm ci
+      - run: pnpm install --frozen-lockfile
       # prepublishOnly 會再跑 typecheck、test、build
       - run: npm publish --provenance --access public --tag ${{ github.event.release.prerelease && 'next' || 'latest' }}
