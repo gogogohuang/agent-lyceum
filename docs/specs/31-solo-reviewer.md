@@ -1,6 +1,6 @@
 # 31 solo run 內接 reviewer
 
-狀態：已確認，待實作（2026-12-06 確認 D-01～D-17，D-06 與 D-14～D-17 採實作計畫版本；31.8 第二、四項已由 D-14、D-15 回答）。追蹤：[#189](https://github.com/gogogohuang/agent-lyceum/issues/189)
+狀態：決策已確認（2026-12-06 確認 D-01～D-17，D-06 與 D-14～D-17 採實作計畫版本；31.8 第二、四項已由 D-14、D-15 回答），第一次實作未通過審查，實作待重做（見 31.9）。追蹤：[#189](https://github.com/gogogohuang/agent-lyceum/issues/189)
 
 ## 31.1 問題
 
@@ -87,3 +87,17 @@ D-14～D-17 來自 [實作計畫](../plans/2026-11-28-31-solo-reviewer.md)，202
 - 非 worktree（非 git）專案的唯讀喚醒能否保證還原 reviewer 的改動。
 - `project.solo` 目前用來判斷「不是協調者」的地方，對 reviewer（非 lead）是否仍成立。
 - [spec 30](30-solo-lesson-proposals.md) 的提案寫入權限是否也給 reviewer。
+
+## 31.9 第一次實作嘗試的結論
+
+第一次實作（node-engineer 單一 agent，依 [實作計畫](../plans/2026-11-28-31-solo-reviewer.md)）經 5 次跨 runtime 審查（codex）、4 輪修正，最後一次仍是 `changes_requested`，因此不合併。分支保留在 draft PR 供參考。D-01～D-17 的決策沒有被推翻；問題在實作的狀態管理。重做時要滿足：
+
+1. *來源要綁定到每一次嘗試，不是每個 claim。* 重試與 fallback 共用同一個輸出位置時，失敗嘗試遲到的 `pass` 會贏過下一次嘗試的 `fail`。輸出位置、prompt、可寫路徑與路由都要以「嘗試」為單位，park 也以同一個身分為準。
+2. *每個崩潰邊界各一個測試。* 審查狀態（`output_ready`、claim 標記、judged、settled、終結）跨越多次分開的寫入；補丁式的修正每輪都在更深一層冒出新的缺口。設計要讓 resume 只讀一筆持久紀錄，且每個步驟可重做。
+3. *升級相容。* 在前一個格式的 `wake:ready` 中斷的 run，resume 後有效的 verdict 不能被丟掉；不明確的檔案才拒絕。
+4. *message ID 要包含來源身分。* 不同 wake 目錄裡檔名、內容、mtime 相同的 reply 不能得到同一個 ID。
+5. *越權寫入的還原要涵蓋 run 自己所有舊的 outbox 目錄。*
+6. *提案回滾要有能在中斷後保留的基準。* guard 執行前被中斷時，越權寫的提案不能在 resume 後保留（這是 D-15 在中斷情況下的缺口，既有問題）。
+7. 舊 v5 狀態要能載入；沒帶 `--reviewer` 的 inbox、solo prompt、team 列與 `status --json` 逐位元組不變。
+
+重做前先用一個小任務驗證這些前提，再寫計畫。
