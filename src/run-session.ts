@@ -1,3 +1,4 @@
+import { tidyAgent } from "./memory-tidy.js";
 import fs from "node:fs";
 import path from "node:path";
 import { invokeWithSandboxChecks } from "./sandbox-invocation.js";
@@ -187,6 +188,16 @@ function withCapability(project: ResolvedProject, mode: WorkspaceMode, check: (r
     return instanceCap(project, mode, role, check, table?.roles[role] ?? []).n > 1;
   });
   return possible ? { ...project, run: { ...project.run, instances: { max: project.dispatcher.max_instances ?? DEFAULT_MAX_INSTANCES } } } : project;
+}
+
+/**
+ * A `run --tidy` runs every agent on the project's `tidy` setting (runtime, model, effort), like the other tidy wakes:
+ * no configured model, tier ladder or fallback chain.
+ */
+export function tidyRunProject(project: ResolvedProject, tidy: boolean): ResolvedProject {
+  if (!tidy) return project;
+  const agents = Object.fromEntries(Object.entries(project.agents).map(([n, a]) => [n, { ...tidyAgent(a, project.tidy), tiers: undefined, fallback: [] }]));
+  return { ...project, agents };
 }
 
 /** A held mail the assigner could not place this round. */
@@ -484,7 +495,7 @@ export class RunSession {
     this.runDir = runDir;
     this.containment = instanceContainment(base, runDir, layout);
     this.instanceCheck = opts.instanceCheck ?? this.containment.check;
-    this.project = withCapability(project, wsMode, opts.instanceCheck ?? this.containment.check, resume?.instances);
+    this.project = withCapability(tidyRunProject(project, opts.tidy === true || resume?.tidy === true), wsMode, opts.instanceCheck ?? this.containment.check, resume?.instances);
     this.base = base;
     this.layout = layout;
     this.wsMode = wsMode;
@@ -616,7 +627,7 @@ export class RunSession {
 
   /** Bind the project to this run again, after its slot table changed. */
   private rebind(): void {
-    this.project = withCapability(bindRunProject(this.base, this.runDir, this.layout, this.state.instances), this.wsMode, this.instanceCheck, this.state.instances);
+    this.project = withCapability(tidyRunProject(bindRunProject(this.base, this.runDir, this.layout, this.state.instances), this.state.tidy === true), this.wsMode, this.instanceCheck, this.state.instances);
   }
 
   /** What the router needs to hold and place mail for roles with several instances (spec 23.7.1). */
