@@ -44,7 +44,7 @@
 
 ### 5.1 設定快照（新增，run 開始時寫入 `runs/<id>/eval-snapshot.json`）
 - `lyceum_version`
-- `agents`：每個參與 agent 的 `AGENT.md` sha256（全域與專案層各一，沒有則 null）
+- `agents`：每個參與 agent 實際解析到、該 run 真正使用的 `AGENT.md` 的 sha256（沒有則 null）
 - `common_md_sha256`
 - `records`：生效中（active 且未被 supersede）的 decision／lesson id 清單
 

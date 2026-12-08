@@ -67,4 +67,30 @@ describe("eval snapshot", () => {
     writeEvalSnapshot(dir, { ...first, lyceum_version: "changed" });
     expect(readEvalSnapshot(dir)).toEqual(first);
   });
+
+  it("returns undefined for a wrong-typed or wrong-version snapshot", () => {
+    env = makeEnv();
+    const dir = path.join(env.root, "run");
+    fs.mkdirSync(dir);
+    const good = buildEvalSnapshot(env.project());
+    const bad: Record<string, unknown>[] = [
+      { ...good, version: 2 },
+      { ...good, agents: "x" },
+      { ...good, agents: [] },
+      { ...good, agents: { lead: 5 } },
+      { ...good, records: { ...good.records, decisions: {} } },
+      { ...good, records: { ...good.records, decisions: 5 } },
+      { ...good, records: { ...good.records, lessons: [1] } },
+      { ...good, records: "x" },
+      { ...good, common_md_sha256: 7 },
+      { ...good, lyceum_version: null },
+      { ...good, lyceum_version: 1 },
+    ];
+    for (const b of bad) {
+      write(path.join(dir, "eval-snapshot.json"), JSON.stringify(b));
+      expect(readEvalSnapshot(dir), JSON.stringify(b)).toBeUndefined();
+    }
+    write(path.join(dir, "eval-snapshot.json"), JSON.stringify({ ...good, agents: { a: null, b: "h" }, common_md_sha256: null }));
+    expect(readEvalSnapshot(dir)).toBeDefined();
+  });
 });

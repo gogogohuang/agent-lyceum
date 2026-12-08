@@ -171,4 +171,18 @@ describe("loadEvalRuns", () => {
     const dir = setup();
     expect(loadEvalRuns(path.join(dir, "nope"), "lead")).toEqual({ runs: [], skipped: 0 });
   });
+
+  it("treats a wrong-typed snapshot as missing; changePoints does not throw", () => {
+    const dir = setup();
+    write(path.join(dir, "r1", "state.json"), state({ run_id: "r1", started_at: "2026-01-01T00:00:00Z" }));
+    write(path.join(dir, "r2", "state.json"), state({ run_id: "r2", started_at: "2026-01-02T00:00:00Z" }));
+    write(path.join(dir, "r3", "state.json"), state({ run_id: "r3", started_at: "2026-01-03T00:00:00Z" }));
+    write(path.join(dir, "r1", "eval-snapshot.json"), JSON.stringify(snap()));
+    write(path.join(dir, "r2", "eval-snapshot.json"), JSON.stringify({ ...snap(), records: { decisions: {}, lessons: 5 }, agents: "x" }));
+    write(path.join(dir, "r3", "eval-snapshot.json"), JSON.stringify(snap({ lyceum_version: "2.0.0" })));
+    const { runs } = loadEvalRuns(dir, "lead");
+    expect(runs.filter((r) => !r.snapshot).map((r) => r.id)).toEqual(["r2"]);
+    expect(() => changePoints(runs)).not.toThrow();
+    expect(changePoints(runs).flatMap((c) => c.changed)).toEqual(["version"]); // r1 vs r3 only; r2 never contributes
+  });
 });

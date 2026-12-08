@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { readMessage } from "./mailbox.js";
+import { readMessageNoFollow } from "./mailbox.js";
 import { loadRunState } from "./run-store.js";
 import { readEvalSnapshot, type EvalSnapshot } from "./eval-snapshot.js";
 
@@ -45,7 +45,7 @@ function leadPlaybook(runDir: string, lead: string): string {
     const files = fs.readdirSync(dir).filter((f) => f.endsWith(".md")).sort();
     for (const f of files) {
       try {
-        const pb = (readMessage(path.join(dir, f)).meta as { playbook?: unknown }).playbook;
+        const pb = (readMessageNoFollow(path.join(dir, f)).meta as { playbook?: unknown }).playbook;
         if (typeof pb === "string" && pb) return pb;
       } catch {
         // unreadable mail: try the next one
@@ -156,9 +156,10 @@ function diff(a: EvalSnapshot, b: EvalSnapshot): string[] {
 
 /**
  * A change point sits at the later of two adjacent snapshotted runs whose snapshots differ.
- * Its windows hold same-playbook runs of one config period only: `before` starts after the
- * previous change point's predecessor period began and after the last snapshot-less run (config
- * unknown); `after` ends before the next change point. Each side keeps up to `size` runs nearest the boundary.
+ * Its windows hold same-playbook runs of one config period only. `before` starts at the previous
+ * change point's run (inclusive: it is the first run on that config) and after the last snapshot-less
+ * run (config unknown); `after` ends before the next change point. Each side keeps up to `size` runs
+ * nearest the boundary. Only the boundary run's playbook is compared.
  */
 export function changePoints(runs: EvalRun[], size = 10, minSample = 5): ChangePoint[] {
   const found: { idx: number; changed: string[] }[] = [];

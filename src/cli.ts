@@ -1169,17 +1169,15 @@ for (const sub of ["trend", "changes"] as const) {
         const size = opts.window === undefined ? 10 : Number(opts.window);
         const pr = loadProject(opts.project);
         const loaded = loadEvalRuns(pr.paths.runs, pr.lead);
-        const runs = opts.playbook ? loaded.runs.filter((r) => r.playbook === opts.playbook) : loaded.runs;
-        if (runs.length === 0) {
-          console.log(opts.json ? JSON.stringify(sub === "trend" ? { windows: [], skipped: loaded.skipped } : { changes: [], skipped: loaded.skipped }) : "無資料");
-          return;
-        }
+        const runs = opts.playbook !== undefined ? loaded.runs.filter((r) => r.playbook === opts.playbook) : loaded.runs;
+        const snapshotMissing = runs.filter((r) => !r.snapshot).length;
+        const emit = (json: unknown, text: string): void => console.log(opts.json ? JSON.stringify(json, null, 2) : text);
         if (sub === "trend") {
           const stats = windows(runs, size);
-          console.log(opts.json ? JSON.stringify({ windows: stats, skipped: loaded.skipped }, null, 2) : formatTrend(stats, loaded.skipped));
+          emit({ windows: stats, skipped: loaded.skipped, snapshotMissing }, formatTrend(stats, loaded.skipped, snapshotMissing));
         } else {
           const points = changePoints(runs, size);
-          console.log(opts.json ? JSON.stringify({ changes: points, skipped: loaded.skipped }, null, 2) : formatChanges(points, loaded.skipped));
+          emit({ changes: points, skipped: loaded.skipped, snapshotMissing }, formatChanges(points, loaded.skipped, snapshotMissing, runs.length));
         }
       } catch (e) {
         fail(e instanceof ConfigError ? e.message : (e as Error).message);

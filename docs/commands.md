@@ -294,7 +294,7 @@ Reads the runs of a project and compares them. Both subcommands only read: they 
 - `--window n`: a positive integer, otherwise the exit code is `1`.
 - `--json`: prints `{ "windows": [...], "skipped": n }` or `{ "changes": [...], "skipped": n }`.
 
-**Metrics.** *Clean completion* is `outcome: completed` and `end_reason: done`. Rounds and output tokens come from `state.json`. A window with fewer than 5 runs shows `樣本不足` and no rate or median; `eval changes` does not compare a side with fewer than 5 runs. Runs whose `state.json` cannot be read are skipped and counted in the output.
+**Metrics.** *Clean completion* is `outcome: completed` and `end_reason: done`. Rounds and output tokens come from `state.json`. A window with fewer than 5 runs shows `樣本不足` and no rate or median; `eval changes` does not compare a side with fewer than 5 runs. Runs whose `state.json` cannot be read are skipped and counted in the output. Runs without a valid `eval-snapshot.json` are counted too (`N 個 run 沒有快照（snapshot missing）`); with fewer than 2 snapshotted runs `eval changes` says `快照不足，無法判斷設定變動` instead of reporting no change. `--json` carries `skipped` and `snapshotMissing`.
 
 **Limits.** The numbers are correlations, not causes (相關，非因果): tasks differ in difficulty and the playbook is only a rough control. Only runs started after this feature carry `eval-snapshot.json`; older runs still appear in `eval trend` but cannot be tied to a config change.
 

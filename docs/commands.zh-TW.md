@@ -294,7 +294,7 @@ agent-lyceum 會驗證結果：整理前存在的每個檔案，都必須還在�
 - `--window n`：必須是正整數，否則退出碼為 `1`。
 - `--json`：輸出 `{ "windows": [...], "skipped": n }` 或 `{ "changes": [...], "skipped": n }`。
 
-**指標。** *乾淨完成* 指 `outcome: completed` 且 `end_reason: done`。rounds 與 output tokens 取自 `state.json`。少於 5 個 run 的視窗顯示 `樣本不足`，不給比率或中位數；`eval changes` 也不比較少於 5 個 run 的一側。`state.json` 讀不了的 run 會被略過，並在輸出中列出略過的數量。
+**指標。** *乾淨完成* 指 `outcome: completed` 且 `end_reason: done`。rounds 與 output tokens 取自 `state.json`。少於 5 個 run 的視窗顯示 `樣本不足`，不給比率或中位數；`eval changes` 也不比較少於 5 個 run 的一側。`state.json` 讀不了的 run 會被略過，並在輸出中列出略過的數量。沒有有效 `eval-snapshot.json` 的 run 也會計數（`N 個 run 沒有快照（snapshot missing）`）；快照少於 2 個時，`eval changes` 顯示 `快照不足，無法判斷設定變動`，而不是回報沒有變動。`--json` 輸出含 `skipped` 與 `snapshotMissing`。
 
 **限制。** 這些數字是相關，非因果：任務難度各異，playbook 只是粗略的控制。只有此功能之後開始的 run 才有 `eval-snapshot.json`；較舊的 run 仍會出現在 `eval trend`，但無法對應到設定變動。
 

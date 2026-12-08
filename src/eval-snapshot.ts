@@ -58,10 +58,23 @@ export function writeEvalSnapshot(runDir: string, snap: EvalSnapshot): void {
   }
 }
 
+const isStr = (x: unknown): x is string => typeof x === "string";
+const isStrOrNull = (x: unknown): x is string | null => x === null || typeof x === "string";
+const isObj = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x);
+
+function validSnapshot(v: unknown): v is EvalSnapshot {
+  if (!isObj(v) || v.version !== 1) return false;
+  if (!isStr(v.lyceum_version) || !isStrOrNull(v.common_md_sha256)) return false;
+  if (!isObj(v.agents) || !Object.values(v.agents).every(isStrOrNull)) return false;
+  const r = v.records;
+  return isObj(r) && Array.isArray(r.decisions) && r.decisions.every(isStr) && Array.isArray(r.lessons) && r.lessons.every(isStr);
+}
+
+/** A hand-edited or wrong-typed file counts as no snapshot (`undefined`), same as a missing one. */
 export function readEvalSnapshot(runDir: string): EvalSnapshot | undefined {
   try {
-    const v = JSON.parse(fs.readFileSync(path.join(runDir, FILE), "utf8")) as EvalSnapshot;
-    return v && typeof v === "object" && v.version === 1 ? v : undefined;
+    const v: unknown = JSON.parse(fs.readFileSync(path.join(runDir, FILE), "utf8"));
+    return validSnapshot(v) ? v : undefined;
   } catch {
     return undefined;
   }

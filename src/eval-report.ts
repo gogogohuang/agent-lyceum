@@ -13,18 +13,26 @@ function skippedLine(skipped: number): string[] {
   return skipped > 0 ? [`略過 ${skipped} 個無法讀取的 run`] : [];
 }
 
-export function formatTrend(stats: WindowStat[], skipped: number): string {
-  const lines = stats.length === 0 ? ["無資料"] : stats.map((w, i) => `#${i + 1}  ${describeWindow(w)}`);
-  return [...lines, ...skippedLine(skipped), CAVEAT].join("\n");
+function missingLine(snapshotMissing: number): string[] {
+  return snapshotMissing > 0 ? [`${snapshotMissing} 個 run 沒有快照（snapshot missing），無法歸屬到設定變動`] : [];
 }
 
-export function formatChanges(points: ChangePoint[], skipped: number): string {
+export function formatTrend(stats: WindowStat[], skipped: number, snapshotMissing = 0): string {
+  const lines = stats.length === 0 ? ["無資料"] : stats.map((w, i) => `#${i + 1}  ${describeWindow(w)}`);
+  return [...lines, ...missingLine(snapshotMissing), ...skippedLine(skipped), CAVEAT].join("\n");
+}
+
+/** `runCount` is the number of runs considered; when omitted the snapshot-count checks are skipped. */
+export function formatChanges(points: ChangePoint[], skipped: number, snapshotMissing = 0, runCount?: number): string {
   const lines: string[] = [];
-  if (points.length === 0) lines.push("沒有設定變動");
+  if (runCount === 0) lines.push("無資料");
+  else if (points.length === 0) {
+    lines.push(runCount !== undefined && runCount - snapshotMissing < 2 ? "快照不足，無法判斷設定變動" : "沒有設定變動");
+  }
   for (const p of points) {
     lines.push(`@ ${p.atRunId}  變動：${p.changed.join(", ")}`);
     lines.push(`  前：${describeWindow(p.before)}`);
     lines.push(`  後：${describeWindow(p.after)}`);
   }
-  return [...lines, ...skippedLine(skipped), CAVEAT].join("\n");
+  return [...lines, ...missingLine(snapshotMissing), ...skippedLine(skipped), CAVEAT].join("\n");
 }
