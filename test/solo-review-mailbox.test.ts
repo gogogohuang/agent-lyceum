@@ -977,6 +977,89 @@ describe("reviewer reply routing", () => {
     expect(fs.readFileSync(draft, "utf8")).toBe(live);
   });
 
+  it.each(["inbox", "read"] as const)("a pass→fail change to the %s copy with only a pending snapshot is corruption", (location) => {
+    const p = project();
+    put(p, REVIEWER, reviewReplyFileName(ATTEMPT), mail(goodFm()));
+    setFaultHook((step) => {
+      if (step === "route:source-done") throw new Error("stop before sent rename");
+    });
+    expect(() => routeOutboxes(p, undefined, routing())).toThrow("stop before sent rename");
+    setFaultHook(undefined);
+
+    const root = settlementDir(p);
+    const snapshots = fs.readdirSync(path.join(root, "pending"));
+    expect(snapshots).toHaveLength(1);
+    expect(fs.existsSync(path.join(root, "sent"))).toBe(false);
+    const journalFile = path.join(p.run?.dir ?? "", "mail", "journal.jsonl");
+    const journalBytes = fs.readFileSync(journalFile);
+    const [intent] = new RouteJournal(p.run?.dir ?? "").intentsEnding(`@${ATTEMPT}`, IMPLEMENTER);
+    expect(intent?.delivered).toBe(true);
+    const inbox = inboxDir(p, IMPLEMENTER);
+    const inboxCopy = path.join(inbox, intent?.file ?? "");
+    const readCopy = path.join(inbox, "read", intent?.file ?? "");
+    const copy = location === "inbox" ? inboxCopy : readCopy;
+    const other = location === "inbox" ? readCopy : inboxCopy;
+    if (location === "read") {
+      fs.mkdirSync(path.dirname(readCopy), { recursive: true });
+      fs.renameSync(inboxCopy, readCopy);
+    }
+    const damaged = fs.readFileSync(copy, "utf8").replace("verdict: pass", "verdict: fail");
+    expect(damaged).toContain("verdict: fail");
+    fs.writeFileSync(copy, damaged);
+    const draftBytes = mail(goodFm());
+    const draft = put(p, REVIEWER, reviewReplyFileName(ATTEMPT), draftBytes);
+
+    expect(() => routeOutboxes(p, undefined, routing())).toThrow(/reviewer settlement corrupt.*planned copy/);
+    expect(fs.readFileSync(draft, "utf8")).toBe(draftBytes);
+    expect(fs.existsSync(path.join(root, "rejected"))).toBe(false);
+    expect(fs.existsSync(path.join(root, "sent"))).toBe(false);
+    expect(fs.readdirSync(path.join(root, "pending"))).toEqual(snapshots);
+    expect(fs.readFileSync(journalFile)).toEqual(journalBytes);
+    expect(fs.readFileSync(copy, "utf8")).toBe(damaged);
+    expect(fs.existsSync(other)).toBe(false);
+  });
+
+  it("pending replay accepts a dispatcher copy that grew past the reviewer cap after decoding", () => {
+    const p = project();
+    // 0xF0 repeated is invalid UTF-8: each byte decodes to U+FFFD (3 bytes), so 40,000 bytes become 120,000.
+    const raw = Buffer.concat([Buffer.from(`---\n${goodFm()}\n---\n\n`), Buffer.alloc(40_000, 0xf0), Buffer.from("\n")]);
+    expect(raw.length).toBeLessThanOrEqual(64 * 1024);
+    const draft = path.join(outboxDir(p, REVIEWER), reviewReplyFileName(ATTEMPT));
+    fs.mkdirSync(path.dirname(draft), { recursive: true });
+    fs.writeFileSync(draft, raw);
+    setFaultHook((step) => {
+      if (step === "route:source-done") throw new Error("stop before sent rename");
+    });
+    expect(() => routeOutboxes(p, undefined, routing())).toThrow("stop before sent rename");
+    setFaultHook(undefined);
+
+    const root = settlementDir(p);
+    const [intent] = new RouteJournal(p.run?.dir ?? "").intentsEnding(`@${ATTEMPT}`, IMPLEMENTER);
+    const copy = path.join(inboxDir(p, IMPLEMENTER), intent?.file ?? "");
+    const before = fs.readFileSync(copy);
+    expect(before.length).toBeGreaterThan(81_920);
+    expect(fs.readdirSync(path.join(root, "pending"))).toHaveLength(1);
+
+    expect(() => routeOutboxes(p, undefined, routing())).not.toThrow();
+    expect(fs.readdirSync(path.join(root, "sent"))).toHaveLength(1);
+    expect(fs.existsSync(path.join(root, "pending")) ? fs.readdirSync(path.join(root, "pending")) : []).toEqual([]);
+    expect(fs.readFileSync(copy).equals(before)).toBe(true);
+  });
+
+  it("a delivered copy one byte longer than expected is corruption", () => {
+    const p = project();
+    put(p, REVIEWER, reviewReplyFileName(ATTEMPT), mail(goodFm()));
+    setFaultHook((step) => {
+      if (step === "route:source-done") throw new Error("stop before sent rename");
+    });
+    expect(() => routeOutboxes(p, undefined, routing())).toThrow("stop before sent rename");
+    setFaultHook(undefined);
+    const [intent] = new RouteJournal(p.run?.dir ?? "").intentsEnding(`@${ATTEMPT}`, IMPLEMENTER);
+    const copy = path.join(inboxDir(p, IMPLEMENTER), intent?.file ?? "");
+    fs.appendFileSync(copy, "x");
+    expect(() => routeOutboxes(p, undefined, routing())).toThrow(/reviewer settlement corrupt.*planned copy/);
+  });
+
   it("a sent snapshot with no journal intent is corruption", () => {
     const p = project();
     const text = mail(goodFm());

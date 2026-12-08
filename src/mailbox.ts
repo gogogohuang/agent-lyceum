@@ -637,12 +637,13 @@ const PLANNED_COPY_HEADER_ALLOWANCE = 16 * 1024;
 
 /** Check one planned location against the exact delivery bytes. Only an absent entry can be skipped. */
 function matchesSentCopy(copy: string, want: Buffer, where: string): boolean {
-  const opened = readRegularFileBoundedStat(copy, REVIEWER_MAIL_MAX_BYTES + PLANNED_COPY_HEADER_ALLOWANCE);
+  // The compare is exact, so read at most the expected length: decoding can grow the copy past the reviewer cap.
+  const opened = readRegularFileBoundedStat(copy, want.length);
   if (!opened.ok) {
     if (opened.reason === "open_error:ENOENT") return false;
     throw new Error(`${where}: planned copy ${copy} is unreadable (${opened.reason})`);
   }
-  if (!opened.bytes.equals(want)) throw new Error(`${where}: planned copy ${copy} differs from sent snapshot delivery`);
+  if (!opened.bytes.equals(want)) throw new Error(`${where}: planned copy ${copy} differs from snapshot delivery`);
   return true;
 }
 
@@ -657,7 +658,9 @@ function assertReviewerEvidence(project: ResolvedProject, journal: RouteJournal 
   const pending = oneSnapshot(path.join(root, "pending"));
   const intents = journal.intentsEnding(`@${attemptId}`, review.implementer);
   if (sent && intents.length === 0) throw new Error(`${where}: sent snapshot ${path.basename(sent)} has no journal intent for attempt ${attemptId}`);
-  const sentInput = sent && reviewerDeliveryInput(review, readReviewerSnapshot(project, review, attemptId, sent).accepted);
+  // Delivery happens before the rename to sent/, so a pending snapshot is the same evidence.
+  const snapshot = sent ?? (intents.length > 0 ? pending : undefined);
+  const sentInput = snapshot && reviewerDeliveryInput(review, readReviewerSnapshot(project, review, attemptId, snapshot).accepted);
   const inbox = inboxDir(project, review.implementer);
   for (const intent of intents) {
     const locations = [path.join(inbox, intent.file), path.join(inbox, "read", intent.file)];
