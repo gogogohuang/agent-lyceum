@@ -1,0 +1,173 @@
+import fs from "node:fs";
+import path from "node:path";
+import { readMessage } from "./mailbox.js";
+import { loadRunState } from "./run-store.js";
+import { readEvalSnapshot, type EvalSnapshot } from "./eval-snapshot.js";
+
+/** One run reduced to the numbers eval compares. */
+export interface EvalRun {
+  id: string;
+  startedAt?: string;
+  /** Completed and the lead declared done. */
+  clean: boolean;
+  outcome?: string;
+  endReason?: string;
+  rounds: number;
+  outputTokens: number;
+  wakes: number;
+  failedWakes: number;
+  wallMs?: number;
+  playbook: string;
+  snapshot?: EvalSnapshot;
+}
+
+export interface WindowStat {
+  /** Run ids of the first and last run in the window. */
+  from: string;
+  to: string;
+  n: number;
+  cleanRate?: number;
+  medianRounds?: number;
+  medianTokens?: number;
+  insufficient: boolean;
+}
+
+export interface ChangePoint {
+  atRunId: string;
+  changed: string[];
+  before: WindowStat;
+  after: WindowStat;
+}
+
+function leadPlaybook(runDir: string, lead: string): string {
+  try {
+    const dir = path.join(runDir, "mail", "outbox", lead, "sent");
+    const files = fs.readdirSync(dir).filter((f) => f.endsWith(".md")).sort();
+    for (const f of files) {
+      try {
+        const pb = (readMessage(path.join(dir, f)).meta as { playbook?: unknown }).playbook;
+        if (typeof pb === "string" && pb) return pb;
+      } catch {
+        // unreadable mail: try the next one
+      }
+    }
+  } catch {
+    // no mail dir (legacy layout) or unreadable
+  }
+  return "unknown";
+}
+
+/** Read-only. Runs are ordered by start time, oldest first; those without a start time go last. */
+export function loadEvalRuns(runsDir: string, lead: string): { runs: EvalRun[]; skipped: number } {
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(runsDir, { withFileTypes: true }).filter((e) => e.isDirectory());
+  } catch {
+    return { runs: [], skipped: 0 };
+  }
+  const runs: EvalRun[] = [];
+  let skipped = 0;
+  for (const e of entries) {
+    const dir = path.join(runsDir, e.name);
+    let s: ReturnType<typeof loadRunState>;
+    try {
+      s = loadRunState(dir);
+    } catch {
+      skipped++;
+      continue;
+    }
+    const start = s.started_at ? Date.parse(s.started_at) : NaN;
+    const end = s.ended_at ? Date.parse(s.ended_at) : NaN;
+    const snapshot = readEvalSnapshot(dir);
+    runs.push({
+      id: s.run_id || e.name,
+      ...(s.started_at ? { startedAt: s.started_at } : {}),
+      clean: s.outcome === "completed" && s.end_reason === "done",
+      ...(s.outcome ? { outcome: s.outcome } : {}),
+      ...(s.end_reason ? { endReason: s.end_reason } : {}),
+      rounds: s.rounds ?? 0,
+      outputTokens: s.output_tokens ?? 0,
+      wakes: (s.wakes ?? []).length,
+      failedWakes: (s.wakes ?? []).filter((w) => w.ok === false).length,
+      ...(Number.isFinite(start) && Number.isFinite(end) ? { wallMs: end - start } : {}),
+      playbook: leadPlaybook(dir, lead),
+      ...(snapshot ? { snapshot } : {}),
+    });
+  }
+  const key = (r: EvalRun): number => {
+    const t = r.startedAt ? Date.parse(r.startedAt) : NaN;
+    return Number.isFinite(t) ? t : Infinity;
+  };
+  runs.sort((a, b) => {
+    const ka = key(a);
+    const kb = key(b);
+    if (ka === kb) return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+    return ka < kb ? -1 : 1;
+  });
+  return { runs, skipped };
+}
+
+/** Sorted middle; an even count takes the lower one. */
+function median(xs: number[]): number {
+  const s = [...xs].sort((a, b) => a - b);
+  return s[Math.floor((s.length - 1) / 2)]!;
+}
+
+function stat(slice: EvalRun[], minSample: number): WindowStat {
+  const n = slice.length;
+  const base = { from: slice[0]!.id, to: slice[n - 1]!.id, n };
+  if (n < minSample) return { ...base, insufficient: true };
+  return {
+    ...base,
+    cleanRate: slice.filter((r) => r.clean).length / n,
+    medianRounds: median(slice.map((r) => r.rounds)),
+    medianTokens: median(slice.map((r) => r.outputTokens)),
+    insufficient: false,
+  };
+}
+
+/** Non-overlapping windows, oldest first; the last may be shorter than `size`. */
+export function windows(runs: EvalRun[], size = 10, minSample = 5): WindowStat[] {
+  const out: WindowStat[] = [];
+  for (let i = 0; i < runs.length; i += size) out.push(stat(runs.slice(i, i + size), minSample));
+  return out;
+}
+
+function diff(a: EvalSnapshot, b: EvalSnapshot): string[] {
+  const changed: string[] = [];
+  const aa = a.agents ?? {};
+  const ba = b.agents ?? {};
+  for (const name of [...new Set([...Object.keys(aa), ...Object.keys(ba)])].sort()) {
+    if ((aa[name] ?? null) !== (ba[name] ?? null)) changed.push(`agent:${name}`);
+  }
+  if ((a.common_md_sha256 ?? null) !== (b.common_md_sha256 ?? null)) changed.push("common");
+  for (const kind of ["decisions", "lessons"] as const) {
+    const x = new Set(a.records?.[kind] ?? []);
+    const y = new Set(b.records?.[kind] ?? []);
+    const added = [...y].filter((id) => !x.has(id)).length;
+    const removed = [...x].filter((id) => !y.has(id)).length;
+    if (added) changed.push(`records:${kind}+${added}`);
+    if (removed) changed.push(`records:${kind}-${removed}`);
+  }
+  if ((a.lyceum_version ?? null) !== (b.lyceum_version ?? null)) changed.push("version");
+  return changed;
+}
+
+/** A change point sits at the later of two adjacent snapshotted runs whose snapshots differ. */
+export function changePoints(runs: EvalRun[], size = 10, minSample = 5): ChangePoint[] {
+  const out: ChangePoint[] = [];
+  let prev: EvalRun | undefined;
+  runs.forEach((r, idx) => {
+    if (!r.snapshot) return;
+    const p = prev;
+    prev = r;
+    if (!p?.snapshot) return;
+    const changed = diff(p.snapshot, r.snapshot);
+    if (changed.length === 0) return;
+    const same = (x: EvalRun): boolean => x.playbook === r.playbook;
+    const before = runs.slice(0, idx).filter(same).slice(-size);
+    const after = runs.slice(idx).filter(same).slice(0, size);
+    out.push({ atRunId: r.id, changed, before: stat(before, minSample), after: stat(after, minSample) });
+  });
+  return out;
+}
