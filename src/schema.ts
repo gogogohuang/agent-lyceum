@@ -143,12 +143,23 @@ export const ModelTiersPartial = z
   })
   .strict();
 
+/** The model maintenance wakes (`tidy`, proposals review, from-pr) run on, whatever the agent's own model is. Unset fields = the runtime's own default. */
+export const TidyPartial = z
+  .object({
+    runtime: z.enum(RUNTIMES).optional(),
+    model: z.string().trim().min(1).optional(),
+    effort: z.enum(EFFORTS).optional(),
+  })
+  .strict();
+export type TidySettings = z.infer<typeof TidyPartial>;
+
 export const TIERS = ["low", "mid", "high"] as const;
 export type Tier = (typeof TIERS)[number];
 
 export const GlobalConfig = z
   .object({
     model_tiers: ModelTiersPartial.optional(),
+    tidy: TidyPartial.optional(),
     agents: z.record(z.string(), AgentPartial).default({}),
   })
   .strict();
@@ -195,6 +206,7 @@ export const ProjectConfig = z
     dir: z.string(),
     team: z.object({ lead: z.string() }).strict(),
     model_tiers: ModelTiersPartial.optional(),
+    tidy: TidyPartial.optional(),
     verify: VerifyPartial.optional(),
     dispatcher: DispatcherPartial.default({}),
     agents: z.record(z.string(), AgentPartial).default({}),

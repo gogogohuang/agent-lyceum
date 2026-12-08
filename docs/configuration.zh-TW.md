@@ -221,6 +221,20 @@ agents:
 
 **Lead 指引：** 至少一個成員能低於自己的 `model` 時，harness 會在 lead 的系統提示加 `## Task tiers` 段落；沒有階梯時提示不變。續接的 Claude lead 可能保留舊系統提示，run 中途新增階梯時它可能看不到（未驗證）。（24.10）
 
+## Tidy 的 model
+
+所有 tidy 喚醒都不用 agent 自己的 `model`、tier 階梯與 fallback：`tidy`（含 web 按鈕）、proposals review、from-pr、`run --tidy`。它們改用 `tidy` 設定，每個欄位都可省略：
+
+```yaml
+# team.yaml（全域）或 projects/<name>/project.yaml；project.yaml 逐欄位優先
+tidy:
+  runtime: claude-code        # 預設：該 agent 自己的 runtime
+  model: claude-sonnet-5-5    # 預設：該 runtime 的 CLI 預設 model
+  effort: low                 # 預設：agent 的 effort；runtime 與 agent 不同時預設為不設
+```
+
+沒有 fallback：該 runtime 額度用完時喚醒會失敗（記憶整理會還原記憶）。舊版 binary 會拒絕含 `tidy` 的設定。
+
 ## 驗證（verify）
 
 `verify` 讓 dispatcher 在接受 lead 的 `outcome: completed` `done` 之前，先執行你設定的指令。只能寫在 `project.yaml`。流程見[怎麼運作](how-it-works.zh-TW.md#驗證-completed-的-done)。（spec 27.4）

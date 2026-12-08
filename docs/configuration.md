@@ -219,6 +219,20 @@ Config fails to load (`doctor` and `run` report an error) when: (24.3.4)
 
 **Lead guidance:** when at least one member can run below its `model`, the harness adds a `## Task tiers` section to the lead's system prompt; without a ladder the prompt is unchanged. A resumed Claude lead may keep its old system prompt, so a ladder added mid-run may not reach it (unverified). (24.10)
 
+## Tidy model
+
+Every tidy wake ignores the agent's own `model`, tier ladder and fallback chain: `tidy` (incl. the web button), proposals review, from-pr, and `run --tidy`. They run on the `tidy` setting, each field optional:
+
+```yaml
+# team.yaml (global) or projects/<name>/project.yaml; project.yaml wins per field
+tidy:
+  runtime: claude-code        # default: the agent's own runtime
+  model: claude-sonnet-5-5    # default: the runtime's own CLI default model
+  effort: low                 # default: the agent's effort, or none when `runtime` differs from the agent's
+```
+
+There is no fallback: when that runtime is out of quota, the wake fails (a memory tidy restores the memory). Older binaries refuse a config with `tidy`.
+
 ## Verify
 
 `verify` makes the dispatcher run your commands before it accepts a lead's `done` with `outcome: completed`. It is a `project.yaml` key only. See [How a run works](how-it-works.md#verifying-a-completed-done) for the flow. (Spec 27.4)

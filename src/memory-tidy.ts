@@ -3,7 +3,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { realInvoker, type Invoker } from "./adapters/index.js";
-import type { ResolvedProject } from "./config.js";
+import type { ResolvedAgent, ResolvedProject } from "./config.js";
+import type { TidySettings } from "./schema.js";
 import { atomicWrite } from "./fs-util.js";
 import { ensureProjectDirs } from "./mailbox.js";
 import { commonFile, memoryDirs, proposalsDir, recordsDir, repoDirFor, writePolicy, type WritePolicy } from "./policy.js";
@@ -408,6 +409,15 @@ function isAncestor(parent: string, child: string): boolean {
   return rel !== "" && rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
 }
 
+/** The agent as a maintenance wake runs it: its own runtime and effort unless `tidy` names others; the model only from `tidy`. */
+export function tidyAgent(agent: ResolvedAgent, tidy: TidySettings | undefined): ResolvedAgent {
+  const runtime = tidy?.runtime ?? agent.runtime;
+  const switched = runtime !== agent.runtime;
+  const effort = tidy?.effort ?? (switched ? undefined : agent.effort);
+  const allowWeb = agent.allowWeb ?? (switched && agent.runtime === "claude-code" && runtime === "codex" ? "none" : undefined);
+  return { ...agent, runtime, model: tidy?.model, effort, allowWeb };
+}
+
 /**
  * One maintenance wake (a memory tidy, a proposals review) with all-or-nothing effect: the directories are copied aside, the
  * agent may write only `allowDirs`, the shared COMMON.md and every directory in `others` must come out unchanged, and anything
@@ -415,8 +425,8 @@ function isAncestor(parent: string, child: string): boolean {
  */
 export async function wakeWithRollback(j: RollbackWake): Promise<{ ok: true } | { ok: false; problems: string[] }> {
   const { project } = j;
-  // Maintenance wakes (tidy, proposals review, from-pr) use the runtime CLI default, not the agent's task model.
-  const agent = { ...project.agents[j.agentName]!, model: undefined };
+  // Maintenance wakes (tidy, proposals review, from-pr) never use the agent's task model: the `tidy` setting, else the runtime CLI default.
+  const agent = tidyAgent(project.agents[j.agentName]!, project.tidy);
   const watched = [commonFile(project)].filter((f) => fs.existsSync(f));
   const watchedBefore = watched.map((f) => fs.readFileSync(f, "utf8"));
   const othersBefore = j.others.map((d) => fingerprint(d));
