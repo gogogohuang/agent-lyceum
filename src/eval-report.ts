@@ -1,0 +1,30 @@
+import type { ChangePoint, WindowStat } from "./eval-metrics.js";
+
+const CAVEAT = "注意：以上為相關，非因果；視窗內的難度與其他條件並未受控。";
+
+function describeWindow(w: WindowStat): string {
+  if (w.n === 0) return "無資料";
+  if (w.insufficient) return `${w.from}..${w.to}  n=${w.n}  樣本不足`;
+  const rate = `${Math.round((w.cleanRate ?? 0) * 100)}%`;
+  return `${w.from}..${w.to}  n=${w.n}  乾淨完成 ${rate}  中位 rounds ${w.medianRounds}  中位 output_tokens ${w.medianTokens}`;
+}
+
+function skippedLine(skipped: number): string[] {
+  return skipped > 0 ? [`略過 ${skipped} 個無法讀取的 run`] : [];
+}
+
+export function formatTrend(stats: WindowStat[], skipped: number): string {
+  const lines = stats.length === 0 ? ["無資料"] : stats.map((w, i) => `#${i + 1}  ${describeWindow(w)}`);
+  return [...lines, ...skippedLine(skipped), CAVEAT].join("\n");
+}
+
+export function formatChanges(points: ChangePoint[], skipped: number): string {
+  const lines: string[] = [];
+  if (points.length === 0) lines.push("沒有設定變動");
+  for (const p of points) {
+    lines.push(`@ ${p.atRunId}  變動：${p.changed.join(", ")}`);
+    lines.push(`  前：${describeWindow(p.before)}`);
+    lines.push(`  後：${describeWindow(p.after)}`);
+  }
+  return [...lines, ...skippedLine(skipped), CAVEAT].join("\n");
+}

@@ -47,7 +47,8 @@
 - `agents`：每個參與 agent 的 `AGENT.md` sha256（全域與專案層各一，沒有則 null）
 - `common_md_sha256`
 - `records`：生效中（active 且未被 supersede）的 decision／lesson id 清單
-- `playbook`：lead 派給任務的類型（investigate／fix／feature／refactor），run 結束時若有多個取第一個，沒有則 `unknown`
+
+playbook **不放進快照**：快照在 run 開始時寫，當時 lead 尚未派任務。eval 讀取時從 lead 的外寄信（`mail/outbox/<lead>/sent/`）推導，取第一封帶 `playbook` 的信，沒有則 `unknown`。
 
 快照只做讀取與雜湊，寫在 run 目錄，不放進 prompt，不影響 agent 行為。舊 run 沒有快照，視為 `snapshot: missing`，趨勢仍可畫，但不能歸屬到設定變動。
 
@@ -58,7 +59,7 @@
 
 ### 5.3 指令 `agent-lyceum eval`（唯讀）
 - `eval trend [--project p] [--playbook t] [--window n]`：依 `started_at` 排序，每個視窗輸出乾淨完成率、中位 rounds、中位 output_tokens、樣本數。預設視窗 10。
-- `eval changes [--project p]`：以「設定快照變動」為分界（AGENT.md hash 改變、records 清單新增、lyceum 版本改變），輸出分界前後各 n 個同 playbook 的 run 的指標對照。任一側樣本少於 5 時顯示「樣本不足」，不輸出比較結論。
+- `eval changes [--project p]`：以「設定快照變動」為分界（AGENT.md hash 改變、records 清單新增、lyceum 版本改變），輸出分界前後各 n 個同 playbook 的 run 的指標對照。任一側樣本少於 5 時顯示「樣本不足」，不輸出比較結論。每個分界的前後視窗以相鄰分界為界：前視窗從上一個分界的 run 起算，且在最後一個沒有快照的 run 之後才開始；後視窗在下一個分界之前結束。每側取最靠近分界、同 playbook 的至多 `size` 個 run。
 - `--json` 輸出供其他工具使用。
 - 兩個指令都只讀 `runs/`，不修改任何檔案。
 

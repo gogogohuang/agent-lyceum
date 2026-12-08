@@ -282,6 +282,22 @@ Only the lead decides a proposal: it accepts it by creating a **new** record and
 
 `tidy` archives a decided proposal to `proposals/.archive/<timestamp>/` once its `decided` date is more than 30 days old; `tidy --undo` brings it back.
 
+## eval
+
+**Usage:** `eval trend [-p name] [--playbook type] [--window n] [--json]` · `eval changes [-p name] [--playbook type] [--window n] [--json]`
+
+Reads the runs of a project and compares them. Both subcommands only read: they never write to `runs/`.
+
+- `eval trend`: puts the runs in start-time order and cuts them into windows of `--window` runs (default 10). Each window shows its first and last run, the number of runs, the clean-completion rate, the median rounds and the median output tokens.
+- `eval changes`: finds every point where the config snapshot of a run differs from the one before it (an `AGENT.md` changed, `COMMON.md` changed, active records were added or removed, or the agent-lyceum version changed) and shows the same numbers for the runs before and after it. Each side takes up to `--window` runs of the same playbook nearest the change, and is bounded by the neighbouring change points. A side never reaches back past a run that has no snapshot.
+- `--playbook type`: only runs of that playbook. The playbook is read from the first task the lead sent in the run (`unknown` when there is none). If no run is left, the output is `無資料` and the exit code is `0`.
+- `--window n`: a positive integer, otherwise the exit code is `1`.
+- `--json`: prints `{ "windows": [...], "skipped": n }` or `{ "changes": [...], "skipped": n }`.
+
+**Metrics.** *Clean completion* is `outcome: completed` and `end_reason: done`. Rounds and output tokens come from `state.json`. A window with fewer than 5 runs shows `樣本不足` and no rate or median; `eval changes` does not compare a side with fewer than 5 runs. Runs whose `state.json` cannot be read are skipped and counted in the output.
+
+**Limits.** The numbers are correlations, not causes (相關，非因果): tasks differ in difficulty and the playbook is only a rough control. Only runs started after this feature carry `eval-snapshot.json`; older runs still appear in `eval trend` but cannot be tied to a config change.
+
 ## Stopping a run
 
 **Stopping a run:** Ctrl-C (or SIGTERM) cancels it cleanly: running agents get SIGTERM, then SIGKILL after 5 s (their whole process tree), unread mail is kept, the lock is released and the exit code is `130`; continue later with `agent-lyceum resume`. A second Ctrl-C quits at once. `npx`, `npm exec`/`npm run` and `tsx` do not pass SIGHUP on: if such a launcher exits (for example, the terminal is closed), `run`, `resume` and `call` are cancelled the same way (exit `130`), while `tidy` restores its snapshot and exits `1`. To keep a run going after its launcher exits, run the installed `agent-lyceum` binary directly; inside an npm script, which inherits `npm_execpath`, use `env -u npm_execpath agent-lyceum …`. A wake-up that exceeds `wake_timeout_sec` is stopped the same way as Ctrl-C and counts as a failed attempt. Each attempt's complete stdout/stderr is written to `runs/<run-id>/mail/attempts/<attempt>/log/`; only the last 64 KiB of each stream is kept in memory.

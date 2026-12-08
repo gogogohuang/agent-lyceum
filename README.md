@@ -50,6 +50,7 @@ Its own data (config, mailboxes, logs, memory, worktrees) lives in `~/agent-lyce
 | `project add` / `project` / `project remove` | Register, list or remove projects. [details](docs/commands.md#project-add) |
 | `doctor` | Check config, git, lock and runtime CLIs without running agents. [details](docs/commands.md#doctor) |
 | `status` | Show agents, mail, the current wake-up and past runs. `status --web` opens every registered project in a browser (**breaking:** it now rejects unknown `Host` names; use `--allow-host`). [details](docs/commands.md#status) |
+| `eval` | Compare clean-completion rate, rounds and tokens across windows of runs (`eval trend`) and around config changes (`eval changes`). Reads only; a correlation, not a cause. [details](docs/commands.md#eval) |
 | `run` | Give the task to the lead and run until done. [details](docs/commands.md#run) |
 | `resume` | Continue an interrupted run, or reopen a finished one with a follow-up. [details](docs/commands.md#resume) |
 | `clear` | Delete a run, or remove a stale lock. [details](docs/commands.md#clear) |
