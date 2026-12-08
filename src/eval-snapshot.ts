@@ -1,0 +1,68 @@
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import type { ResolvedProject } from "./config.js";
+import { commonFile } from "./policy.js";
+import { effectiveActive, listRecords } from "./records.js";
+
+/** What the team ran with, frozen at the start of a run. For eval only: never put it in an agent prompt. */
+export interface EvalSnapshot {
+  version: 1;
+  lyceum_version: string;
+  /** sha256 of each agent's AGENT.md; null when the file is missing. */
+  agents: Record<string, string | null>;
+  common_md_sha256: string | null;
+  records: { decisions: string[]; lessons: string[] };
+}
+
+const FILE = "eval-snapshot.json";
+
+function sha256File(file: string): string | null {
+  try {
+    return crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+  } catch {
+    return null;
+  }
+}
+
+function lyceumVersion(): string {
+  try {
+    const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+    const v = (JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")) as { version?: unknown }).version;
+    return typeof v === "string" ? v : "unknown";
+  } catch {
+    return "unknown";
+  }
+}
+
+export function buildEvalSnapshot(project: ResolvedProject): EvalSnapshot {
+  const agents: Record<string, string | null> = {};
+  for (const [name, a] of Object.entries(project.agents)) agents[name] = sha256File(a.agentMd);
+  const ids = (kind: "decisions" | "lessons"): string[] => effectiveActive(listRecords(project, kind)).map((r) => r.id).sort();
+  return {
+    version: 1,
+    lyceum_version: lyceumVersion(),
+    agents,
+    common_md_sha256: sha256File(commonFile(project)),
+    records: { decisions: ids("decisions"), lessons: ids("lessons") },
+  };
+}
+
+/** Writes `eval-snapshot.json` once; a second call leaves the first untouched. */
+export function writeEvalSnapshot(runDir: string, snap: EvalSnapshot): void {
+  try {
+    fs.writeFileSync(path.join(runDir, FILE), `${JSON.stringify(snap, null, 2)}\n`, { flag: "wx" });
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+  }
+}
+
+export function readEvalSnapshot(runDir: string): EvalSnapshot | undefined {
+  try {
+    const v = JSON.parse(fs.readFileSync(path.join(runDir, FILE), "utf8")) as EvalSnapshot;
+    return v && typeof v === "object" && v.version === 1 ? v : undefined;
+  } catch {
+    return undefined;
+  }
+}
