@@ -394,12 +394,33 @@ export function reviewerSnapshotName(basename: string, mtimeMs: number): string 
   return `${Math.round(mtimeMs)}~${basename}`;
 }
 
+/** NAME_MAX of macOS (APFS) and Linux (ext4, xfs): 255 bytes of one path component. */
+const NAME_MAX_BYTES = 255;
+/**
+ * Longest prefix the dispatcher puts before a reviewer's basename, from the one file name it derives:
+ * `<mtime>~` in `pending/`, `sent/` (a safe integer: 16 digits, or 17 with a sign, plus `~` = 18) and `<code>~` in `rejected/`
+ * (`open_` + the errno name capped at 16 by `reviewReasonCode` + `~` = 22; `second_reply~` is 13).
+ */
+export const REVIEWER_NAME_PREFIX_MAX = 22;
+/** `vacantLeaf` inserts `~N` (N < 1000) before the extension: at most `~999`. */
+export const REVIEWER_NAME_COLLISION_MAX = 4;
+
+/**
+ * Whether a reviewer outbox basename may be claimed. The one rule behind the claim, the `incoming.leaf` sidecar and the snapshot name:
+ * a non-hidden `.md` name with no separator or NUL whose derived names (`<prefix>~name`, `name~999`) still fit NAME_MAX.
+ */
+export function isClaimableReviewerBasename(name: string): boolean {
+  if (name.length === 0 || name.startsWith(".") || !name.endsWith(".md")) return false;
+  if (name.includes("/") || name.includes("\\") || name.includes("\0")) return false;
+  return Buffer.byteLength(name, "utf8") + REVIEWER_NAME_PREFIX_MAX + REVIEWER_NAME_COLLISION_MAX <= NAME_MAX_BYTES;
+}
+
 export function parseReviewerSnapshotName(name: string): { basename: string; mtimeMs: number } | undefined {
   const cut = name.indexOf("~");
   if (cut <= 0) return undefined;
   const mtimeMs = Number(name.slice(0, cut));
   const basename = name.slice(cut + 1);
-  if (!Number.isSafeInteger(mtimeMs) || basename.length === 0 || basename.includes("/") || basename.includes("\\")) return undefined;
+  if (!Number.isSafeInteger(mtimeMs) || !isClaimableReviewerBasename(basename)) return undefined;
   return { basename, mtimeMs };
 }
 

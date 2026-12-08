@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Invoker, WakeResult } from "../src/adapters/index.js";
 import { runTeam } from "../src/dispatcher.js";
 import { finishDone, listUnread, routeOutboxes } from "../src/mailbox.js";
-import { beginAttempt, claimMessages, commitClaim, loadClaim, parkOutbox, publishExclusiveFile, recoverRunMail, setFaultHook } from "../src/message-store.js";
+import { beginAttempt, claimMessages, commitClaim, isClaimableReviewerBasename, loadClaim, parkOutbox, parseReviewerSnapshotName, publishExclusiveFile, recoverRunMail, reviewerSnapshotName, setFaultHook } from "../src/message-store.js";
 import { inboxDir, outboxDir } from "../src/policy.js";
 import { bindRunProject, loadRunState } from "../src/run-store.js";
 import { prepareTask } from "../src/task.js";
@@ -364,5 +364,24 @@ describe("publishExclusiveFile", () => {
       fs.rmSync = origRm;
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it("isClaimableReviewerBasename draws one line at the derived-name budget", () => {
+    const ok = [`${"a".repeat(226)}.md`, `${"é".repeat(113)}.md`, "x.md", "a b.md"];
+    const no = [`${"a".repeat(227)}.md`, `${"é".repeat(114)}.md`, `${"é".repeat(113)}a.md`, "", ".md.md", ".hidden.md", "a.txt", "a\\b.md", "a/b.md", "a\0b.md"];
+    for (const name of ok) expect(isClaimableReviewerBasename(name), name).toBe(true);
+    for (const name of no) expect(isClaimableReviewerBasename(name), name).toBe(false);
+    // The budget is real: the longest accepted name, with the longest prefix and collision suffix, is a legal file name.
+    const longest = `${"a".repeat(226)}.md`;
+    const worst = `${"open_ABCDEFGHIJKLMNOP"}~${longest.slice(0, -3)}~999.md`;
+    expect(Buffer.byteLength(worst)).toBeLessThanOrEqual(255);
+    expect(Buffer.byteLength(`${"é".repeat(113)}.md`) + 22 + 4).toBeLessThanOrEqual(255);
+  });
+
+  it("parseReviewerSnapshotName refuses a basename the claim would refuse", () => {
+    expect(parseReviewerSnapshotName(reviewerSnapshotName("ok.md", 5))).toEqual({ basename: "ok.md", mtimeMs: 5 });
+    expect(parseReviewerSnapshotName(`5~${"a".repeat(227)}.md`)).toBeUndefined();
+    expect(parseReviewerSnapshotName("5~a\\b.md")).toBeUndefined();
+    expect(parseReviewerSnapshotName("5~noext")).toBeUndefined();
   });
 });
