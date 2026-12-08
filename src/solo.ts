@@ -7,7 +7,7 @@ import { ConfigError, type ResolvedProject } from "./config.js";
  * `globalAgents` (names in team.yaml) only improves the error message.
  */
 export function soloProject(project: ResolvedProject, name: string, hints: { globalAgents?: string[] } = {}): ResolvedProject {
-  const a = project.agents[name];
+  const a = Object.hasOwn(project.agents, name) ? project.agents[name] : undefined;
   if (!a) {
     const call = hints.globalAgents?.includes(name) ? ` "${name}" is in the global library: use \`agent-lyceum call ${name}\` to run it outside the project.` : "";
     throw new ConfigError(`Agent "${name}" is not a member of project "${project.name}" (members: ${Object.keys(project.agents).join(", ")}).${call}`);
@@ -17,6 +17,24 @@ export function soloProject(project: ResolvedProject, name: string, hints: { glo
     solo: "run",
     lead: name,
     agents: { ...project.agents, [name]: { ...a, canMessage: [], canAskUser: false, canEditAgentMd: false } },
+  };
+}
+
+/**
+ * `soloProject` for `implementer`, plus `reviewer` who may mail only that implementer.
+ * A reviewer that is not a member is refused with the same sentence `soloProject` uses.
+ */
+export function soloReviewProject(project: ResolvedProject, implementer: string, reviewer: string, hints: { globalAgents?: string[] } = {}): ResolvedProject {
+  const base = soloProject(project, implementer, hints);
+  const r = Object.hasOwn(base.agents, reviewer) ? base.agents[reviewer] : undefined;
+  if (!r) {
+    const call = hints.globalAgents?.includes(reviewer) ? ` "${reviewer}" is in the global library: use \`agent-lyceum call ${reviewer}\` to run it outside the project.` : "";
+    throw new ConfigError(`Agent "${reviewer}" is not a member of project "${project.name}" (members: ${Object.keys(project.agents).join(", ")}).${call}`);
+  }
+  return {
+    ...base,
+    reviewer,
+    agents: { ...base.agents, [reviewer]: { ...r, canMessage: [implementer], canAskUser: false, canEditAgentMd: false } },
   };
 }
 

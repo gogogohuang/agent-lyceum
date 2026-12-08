@@ -75,6 +75,45 @@ describe("readRegularFileCappedNoFollow", () => {
   });
 });
 
+describe("readRegularFileBoundedStat", () => {
+  it("returns the bytes and the same fd stat, including nlink", async () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "lyceum-bound-"));
+    const { readRegularFileBoundedStat } = await import("../src/fs-util.js");
+    const f = path.join(dir, "f");
+    fs.writeFileSync(f, "hello");
+    const fd = fs.openSync(f, "r");
+    const st = fs.fstatSync(fd);
+    fs.closeSync(fd);
+    const r = readRegularFileBoundedStat(f, 100);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.bytes.equals(Buffer.from("hello"))).toBe(true);
+    expect(r.size).toBe(st.size);
+    expect(r.mtimeMs).toBe(st.mtimeMs);
+    expect(r.nlink).toBe(st.nlink);
+  });
+
+  it("accepts a hard link and reports nlink 2", async () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "lyceum-bound-"));
+    const { readRegularFileBoundedStat } = await import("../src/fs-util.js");
+    const f = path.join(dir, "f");
+    fs.writeFileSync(f, "hello");
+    fs.linkSync(f, path.join(dir, "g"));
+    const r = readRegularFileBoundedStat(f, 100);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.nlink).toBe(2);
+  });
+
+  it("refuses 65537 bytes at a 64 KiB limit", async () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "lyceum-bound-"));
+    const { readRegularFileBoundedStat } = await import("../src/fs-util.js");
+    const f = path.join(dir, "f");
+    fs.writeFileSync(f, Buffer.alloc(65537, 1));
+    expect(readRegularFileBoundedStat(f, 65536)).toEqual({ ok: false, reason: "oversize" });
+  });
+});
+
 describe("trimPartialUtf8", () => {
   it("drops only an incomplete trailing character", () => {
     for (const ch of ["é", "中", "😀"]) {

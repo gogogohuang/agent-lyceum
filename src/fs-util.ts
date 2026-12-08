@@ -75,6 +75,28 @@ export function readRegularFileNoFollow(file: string): Buffer | undefined {
   }
 }
 
+/**
+ * `readRegularFileNoFollow` plus the mtime from that same descriptor. One open: the bytes and `mtimeMs` cannot come from a second path read.
+ * undefined for a symlink, anything that is not a regular file, or any error. Never throws, never follows, never hangs.
+ */
+export function readRegularFileNoFollowStat(file: string): { bytes: Buffer; mtimeMs: number } | undefined {
+  let fd: number | undefined;
+  try {
+    fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0));
+    const st = fs.fstatSync(fd);
+    if (!st.isFile()) return undefined;
+    return { bytes: fs.readFileSync(fd), mtimeMs: st.mtimeMs };
+  } catch {
+    return undefined;
+  } finally {
+    if (fd !== undefined) {
+      try {
+        fs.closeSync(fd);
+      } catch {}
+    }
+  }
+}
+
 /** `buf` cut to at most `limit` bytes, backed up to a character boundary so a multi-byte character is never split. */
 export function cutUtf8(buf: Buffer, limit: number): Buffer {
   if (buf.length <= limit) return buf;
@@ -92,6 +114,76 @@ export function trimPartialUtf8(buf: Buffer): Buffer {
     return need > i ? buf.subarray(0, buf.length - i) : buf;
   }
   return buf;
+}
+
+export type BoundedStat =
+  | {
+      ok: true;
+      bytes: Buffer;
+      mtimeMs: number;
+      nlink: number;
+      ino: number;
+      size: number;
+      ctimeMs: number;
+    }
+  | { ok: false; reason: "symlink" | "not_regular" | "oversize" | "changed" | `open_error:${string}` };
+
+const FILE_TYPE_MASK = 0o170000;
+
+/**
+ * One no-follow read of a regular file, capped at `limit`.
+ * `size > limit` or a read that passes `limit` is `oversize` (no truncated success bytes).
+ * A second fstat whose type, ino, size, mtime or ctime differs is `changed`.
+ * `nlink !== 1` is still success; the caller decides what to do with it.
+ */
+export function readRegularFileBoundedStat(file: string, limit: number): BoundedStat {
+  let fd: number | undefined;
+  try {
+    fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0));
+    const first = fs.fstatSync(fd);
+    if (!first.isFile()) return { ok: false, reason: "not_regular" };
+    const cap = limit + 1;
+    const buf = Buffer.alloc(cap);
+    let n = 0;
+    while (n < cap) {
+      const got = fs.readSync(fd, buf, n, cap - n, n);
+      if (got === 0) break;
+      n += got;
+    }
+    if (n > limit) return { ok: false, reason: "oversize" };
+    const second = fs.fstatSync(fd);
+    if (
+      (first.mode & FILE_TYPE_MASK) !== (second.mode & FILE_TYPE_MASK) ||
+      first.ino !== second.ino ||
+      first.size !== second.size ||
+      first.mtimeMs !== second.mtimeMs ||
+      first.ctimeMs !== second.ctimeMs
+    ) {
+      return { ok: false, reason: "changed" };
+    }
+    return {
+      ok: true,
+      bytes: buf.subarray(0, n),
+      mtimeMs: first.mtimeMs,
+      nlink: first.nlink,
+      ino: first.ino,
+      size: first.size,
+      ctimeMs: first.ctimeMs,
+    };
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code ?? "unknown";
+    if (code === "ELOOP") return { ok: false, reason: "symlink" };
+    if (code === "EISDIR") return { ok: false, reason: "not_regular" };
+    return { ok: false, reason: `open_error:${code}` };
+  } finally {
+    if (fd !== undefined) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        /* the caller still gets the reason from the open */
+      }
+    }
+  }
 }
 
 export type CappedRead = { ok: true; buf: Buffer; size: number; truncated: boolean } | { ok: false; reason: string };

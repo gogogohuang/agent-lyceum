@@ -4,7 +4,7 @@ import { ConfigError, loadGlobal, resolveProjectFrom } from "../src/config.js";
 import { commonFile, projectAgentDir, projectCommonDir, sharedIndex, writePolicy } from "../src/policy.js";
 import { buildSystemPrompt } from "../src/prompt.js";
 import { bindRunProject } from "../src/run-store.js";
-import { soloProject } from "../src/solo.js";
+import { soloProject, soloReviewProject } from "../src/solo.js";
 import { makeEnv, type TestEnv } from "./helpers.js";
 
 let env: TestEnv;
@@ -68,5 +68,51 @@ describe("soloProject", () => {
     expect(sys).toMatch(/type: done/);
     expect(sys).not.toMatch(/Teammates/);
     expect(sys).not.toMatch(/Asking the user/);
+  });
+});
+
+describe("soloReviewProject", () => {
+  it("soloReviewProject: reviewer may message only the implementer", () => {
+    env = makeEnv();
+    const p = soloReviewProject(env.project(), "fe-member", "qa-member");
+    expect(p.lead).toBe("fe-member");
+    expect(p.reviewer).toBe("qa-member");
+    expect(p.agents["qa-member"]!.canMessage).toEqual(["fe-member"]);
+    expect(p.agents["qa-member"]!.canAskUser).toBe(false);
+    expect(p.agents["qa-member"]!.canEditAgentMd).toBe(false);
+    expect(p.agents["fe-member"]!.canMessage).toEqual([]);
+  });
+
+  it("soloReviewProject: non-member reviewer has the soloProject sentence", () => {
+    env = makeEnv();
+    const plain = 'Agent "nobody" is not a member of project "demo" (members: lead, fe-member, qa-member).';
+    const global = 'Agent "pm" is not a member of project "demo" (members: lead, fe-member, qa-member). "pm" is in the global library: use `agent-lyceum call pm` to run it outside the project.';
+    const thrown = (reviewer: string, hints?: { globalAgents?: string[] }) => {
+      try {
+        soloReviewProject(env.project(), "fe-member", reviewer, hints);
+      } catch (e) {
+        expect(e).toBeInstanceOf(ConfigError);
+        return (e as Error).message;
+      }
+      throw new Error("did not throw");
+    };
+    expect(thrown("nobody")).toBe(plain);
+    expect(thrown("pm", { globalAgents: ["pm"] })).toBe(global);
+  });
+
+  it("soloProject and soloReviewProject: an inherited Object property is not a member", () => {
+    env = makeEnv();
+    const sentence = 'Agent "toString" is not a member of project "demo" (members: lead, fe-member, qa-member).';
+    const thrown = (fn: () => void) => {
+      try {
+        fn();
+      } catch (e) {
+        expect(e).toBeInstanceOf(ConfigError);
+        return (e as Error).message;
+      }
+      throw new Error("did not throw");
+    };
+    expect(thrown(() => soloProject(env.project(), "toString"))).toBe(sentence);
+    expect(thrown(() => soloReviewProject(env.project(), "fe-member", "toString"))).toBe(sentence);
   });
 });

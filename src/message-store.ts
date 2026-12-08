@@ -106,6 +106,14 @@ export class RouteJournal {
     return this.entries.get(`${source}\u0000${to}`);
   }
 
+  /** Read-only: a journaled delivery to `to` whose source ends with `suffix` (a replayed line cut short never counts). */
+  hasSourceSuffix(suffix: string, to: string): boolean {
+    for (const entry of this.entries.values()) {
+      if (entry.to === to && entry.source.endsWith(suffix)) return true;
+    }
+    return false;
+  }
+
   private append(obj: Record<string, unknown>): void {
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
     const fd = fs.openSync(this.file, "a+");
@@ -171,15 +179,20 @@ export class RouteJournal {
   }
 }
 
+/** Stable id of one outbox file instance. `mtimeMs` is the raw stat value; rounding stays here so every caller matches. */
+export function sourceIdFrom(sender: string, basename: string, mtimeMs: number, bytes: Buffer): string {
+  return crypto
+    .createHash("sha256")
+    .update(`${sender}\0${basename}\0${Math.round(mtimeMs)}\0`)
+    .update(bytes)
+    .digest("hex")
+    .slice(0, 16);
+}
+
 /** Stable id of one outbox file instance: who wrote it, its name, when, and what it said. */
 export function sourceIdOf(sender: string, file: string): string {
   const st = fs.statSync(file);
-  return crypto
-    .createHash("sha256")
-    .update(`${sender}\0${path.basename(file)}\0${Math.round(st.mtimeMs)}\0`)
-    .update(fs.readFileSync(file))
-    .digest("hex")
-    .slice(0, 16);
+  return sourceIdFrom(sender, path.basename(file), st.mtimeMs, fs.readFileSync(file));
 }
 
 export function deterministicId(sourceKey: string, to: string): string {

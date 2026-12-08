@@ -5,14 +5,15 @@ import YAML from "yaml";
 import type { ResolvedProject } from "./config.js";
 import { duplicateNoticeKey, shouldNotifyDuplicate } from "./duplicate-notices.js";
 import { acceptanceIssues, formatWarning, missingSections, parseSteps, sectionText, type Step } from "./format.js";
-import { atomicWrite, readRegularFileNoFollow } from "./fs-util.js";
+import { atomicWrite, readRegularFileBoundedStat, readRegularFileNoFollow } from "./fs-util.js";
 import { countFormatRejection, formatRejectionKey, formatRejections, MAX_FORMAT_REJECTIONS } from "./format-rejections.js";
 import { type InstanceCap, parallelFlag, roleOfName } from "./instances.js";
 import type { Tier } from "./schema.js";
 import { effectiveTier, tierFlag } from "./tiers.js";
 import { effectiveReadOnly, extraSections, playbookFlag, readOnlyFlag, type Playbook } from "./playbook.js";
 import { isVerdict, type Verdict } from "./attribution.js";
-import { deterministicId, fault, RouteJournal, sourceIdOf } from "./message-store.js";
+import { deterministicId, fault, RouteJournal, sourceIdFrom, sourceIdOf } from "./message-store.js";
+import { classifyReviewerMail, REVIEWER_MAIL_MAX_BYTES, REVIEWER_OTHER_CAP, reviewReplyFileName, reviewReplyToken, reviewerFrontmatterBudget, reviewerIoDisposition, reviewerScalars } from "./solo-review.js";
 import { inboxDir, outboxDir, sharedDir } from "./policy.js";
 import { checkDecisions, listProposals } from "./proposals.js";
 import { RECORDS_BUDGET, recordsOverBudget } from "./records.js";
@@ -40,6 +41,8 @@ export interface MessageMeta {
   playbook?: Playbook;
   /** The task runs read-only. Written only as `true`: an `investigate` playbook or an explicit `read_only: true`. */
   read_only?: true;
+  /** A reviewer's verdict. Written only by the solo-review reply route, and only when set. */
+  verdict?: Verdict;
 }
 
 export interface Message {
@@ -117,6 +120,8 @@ export interface DeliverInput {
   playbook?: Playbook;
   /** Written to the mail only as `true`. */
   read_only?: true;
+  /** Written to the mail only when set. Only the solo-review reply route passes it. */
+  verdict?: Verdict;
 }
 
 /** Deliver a message into `to`'s inbox (dispatcher-side; senders other than agents allowed). */
@@ -206,6 +211,7 @@ function deliveredMeta(project: ResolvedProject, input: DeliverInput, planned: {
     ...(input.tier ? { tier: input.tier } : {}),
     ...(input.playbook ? { playbook: input.playbook } : {}),
     ...(input.read_only ? { read_only: true as const } : {}),
+    ...(input.verdict ? { verdict: input.verdict } : {}),
   };
 }
 
@@ -327,6 +333,23 @@ function earlierDuplicate(project: ResolvedProject, from: string, to: string, ty
   return undefined;
 }
 
+/** Journal source of one reviewer reply: the file's source id salted with the attempt, so two attempts never share a key. */
+export function reviewerReplySourceKey(base: string, attemptId: string): string {
+  return `${base}@${attemptId}`;
+}
+
+/** Binding the caller computed for the reviewer reply being routed. Absent on every run that is not settling a reviewer wake. */
+export interface ReviewRouting {
+  reviewer: string;
+  implementer: string;
+  /** The settling claim's output_ready attempt. undefined = no reviewer wake produced output to route. */
+  attemptId: string | undefined;
+  /** Id of the last review input (task or nudge) in that claim. undefined = no binding. */
+  inputId: string | undefined;
+  /** Thread root of the review task. */
+  thread: string;
+}
+
 /** What the router needs from the run to handle same-role instances (spec 23.7.1); a call without it routes as before. */
 export interface InstanceRouting {
   /** The most instances `role` may have, and why it is lower than configured. */
@@ -339,13 +362,146 @@ export interface InstanceRouting {
   ignored(reason: string, meta: { from: string; id: string; to: string; subject: string }): void;
 }
 
+type ReviewerFileOutcome = "delivered" | "content" | "item" | "absent" | "basename" | "unbound";
+
+function reviewerMarkdownNames(dir: string): string[] {
+  const names: string[] = [];
+  for (const name of fs.readdirSync(dir)) {
+    if (name.startsWith(".") || !name.endsWith(".md")) continue;
+    names.push(name);
+  }
+  return names;
+}
+
+function reviewerIoError(reason: string): NodeJS.ErrnoException {
+  const code = reason.startsWith("open_error:") ? reason.slice("open_error:".length) : "unknown";
+  const err = new Error(`reviewer outbox read failed (${reason})`) as NodeJS.ErrnoException;
+  err.code = code;
+  return err;
+}
+
+/**
+ * One reviewer outbox file. Rejections send no failure mail. A delivered source id is hashed from the same
+ * no-follow read that supplied the bytes; the path is not read again.
+ * `acceptWrongName` opens a non-expected name. That is used only after the expected file was rejected for its contents, and only until one such sibling is delivered.
+ */
+function routeReviewerFile(project: ResolvedProject, journal: RouteJournal | undefined, review: ReviewRouting, dir: string, file: string, res: RouteResult, acceptWrongName: boolean): ReviewerFileOutcome {
+  const reject = (reason: string) => {
+    const dest = path.join(dir, "rejected", path.basename(file));
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.renameSync(file, dest);
+    fault("route:moved");
+    res.rejected.push({ from: review.reviewer, file: dest, reason });
+  };
+
+  if (review.attemptId === undefined || review.inputId === undefined) {
+    reject("written outside a reviewer wake");
+    return "unbound";
+  }
+  const attemptId = review.attemptId;
+  const inputId = review.inputId;
+  if (!acceptWrongName && path.basename(file) !== reviewReplyFileName(attemptId)) {
+    res.rejected.push({ from: review.reviewer, file, reason: `not the reply file of attempt ${attemptId}` });
+    return "basename";
+  }
+  if (!acceptWrongName) fault("review:before-open");
+  const opened = readRegularFileBoundedStat(file, REVIEWER_MAIL_MAX_BYTES);
+  fault("review:read");
+  if (!opened.ok) {
+    const how = reviewerIoDisposition(opened.reason);
+    if (how === "throw") throw reviewerIoError(opened.reason);
+    if (how === "absent") return "absent";
+    reject(opened.reason);
+    return "item";
+  }
+  const budget = reviewerFrontmatterBudget(opened.bytes);
+  if (budget !== undefined) {
+    reject(budget);
+    return "content";
+  }
+  let parsed: { data: Record<string, unknown>; body: string };
+  try {
+    parsed = parseRaw(opened.bytes.toString("utf8"));
+  } catch (e) {
+    reject(`unparseable (${(e as Error).message})`);
+    return "content";
+  }
+  const runId = project.run?.layout === "run" ? project.run.id : undefined;
+  const fields = reviewerScalars(parsed.data, { runId, replyToken: reviewReplyToken(inputId, attemptId) });
+  if (!fields.ok) {
+    const reason = "literal" in fields ? `it is addressed to run "${fields.literal}", but this is run "${runId}"; mail never crosses runs.` : fields.reason;
+    reject(reason);
+    return "content";
+  }
+  const classified = classifyReviewerMail({ type: fields.type, to: fields.to, verdict: fields.verdict, implementer: review.implementer });
+  if (!classified.ok) {
+    reject(classified.reason);
+    return "content";
+  }
+  const source = reviewerReplySourceKey(sourceIdFrom(review.reviewer, path.basename(file), opened.mtimeMs, opened.bytes), attemptId);
+  if (journal && !journal.get(source, review.implementer) && journal.hasSourceSuffix(`@${attemptId}`, review.implementer)) {
+    reject(`second reply in attempt ${attemptId}`);
+    return "content";
+  }
+  const subject = fields.subject;
+  const missing = missingSections("reply", parsed.body);
+  const body = missing.length ? `${formatWarning("reply", missing)}\n\n${parsed.body}` : parsed.body;
+  const { msg, fresh } = deliverOnce(project, journal, source, {
+    from: review.reviewer,
+    to: review.implementer,
+    type: "reply",
+    subject,
+    body,
+    thread: review.thread,
+    reply_to: inputId,
+    verdict: classified.verdict,
+  });
+  if (fresh) {
+    res.delivered.push({ from: review.reviewer, to: review.implementer, id: msg.meta.id, file: msg.file, type: "reply", subject, verdict: classified.verdict });
+    if (missing.length) res.warnings.push({ from: review.reviewer, id: msg.meta.id, subject, missing });
+  }
+  fault("route:source-done");
+  fs.mkdirSync(path.join(dir, "sent"), { recursive: true });
+  fs.renameSync(file, path.join(dir, "sent", path.basename(file)));
+  fault("route:moved");
+  return "delivered";
+}
+
+/** Expected reply file first, then other non-hidden `.md` names in readdir order, without statting them to sort. */
+function routeReviewerOutbox(project: ResolvedProject, journal: RouteJournal | undefined, review: ReviewRouting, dir: string, res: RouteResult): void {
+  const names = reviewerMarkdownNames(dir);
+  if (review.attemptId === undefined || review.inputId === undefined) {
+    for (const name of names) routeReviewerFile(project, journal, review, dir, path.join(dir, name), res, false);
+    return;
+  }
+  const expected = reviewReplyFileName(review.attemptId);
+  const outcome = routeReviewerFile(project, journal, review, dir, path.join(dir, expected), res, false);
+  const others = names.filter((name) => name !== expected);
+  const capped = others.slice(0, REVIEWER_OTHER_CAP);
+  let deliveredSibling = false;
+  for (const name of capped) {
+    const file = path.join(dir, name);
+    if (outcome === "content" && !deliveredSibling) {
+      const sibling = routeReviewerFile(project, journal, review, dir, file, res, true);
+      if (sibling === "delivered") deliveredSibling = true;
+      continue;
+    }
+    routeReviewerFile(project, journal, review, dir, file, res, false);
+  }
+  if (others.length > REVIEWER_OTHER_CAP) res.rejected.push({ from: review.reviewer, file: dir, reason: "entry_cap" });
+}
+
 /** Validate each agent's outbox and move accepted mail into recipients' inboxes. Safe to run again after a crash. */
-export function routeOutboxes(project: ResolvedProject, routing?: InstanceRouting): RouteResult {
+export function routeOutboxes(project: ResolvedProject, routing?: InstanceRouting, review?: ReviewRouting): RouteResult {
   const res: RouteResult = { delivered: [], rejected: [], warnings: [], asks: [], tierIgnored: [], playbookIgnored: [], readOnlyIgnored: [] };
   const journal = project.run ? new RouteJournal(project.run.dir) : undefined;
   for (const sender of Object.values(project.agents)) {
     const dir = outboxDir(project, sender.name);
     if (!fs.existsSync(dir)) continue;
+    if (review !== undefined && sender.name === review.reviewer) {
+      routeReviewerOutbox(project, journal, review, dir, res);
+      continue;
+    }
     const files = fs
       .readdirSync(dir, { withFileTypes: true })
       .filter((e) => e.isFile() && e.name.endsWith(".md") && !e.name.startsWith("."))
