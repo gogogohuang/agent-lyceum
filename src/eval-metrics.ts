@@ -115,6 +115,7 @@ function median(xs: number[]): number {
 
 function stat(slice: EvalRun[], minSample: number): WindowStat {
   const n = slice.length;
+  if (n === 0) return { from: "", to: "", n: 0, insufficient: true };
   const base = { from: slice[0]!.id, to: slice[n - 1]!.id, n };
   if (n < minSample) return { ...base, insufficient: true };
   return {
@@ -153,9 +154,14 @@ function diff(a: EvalSnapshot, b: EvalSnapshot): string[] {
   return changed;
 }
 
-/** A change point sits at the later of two adjacent snapshotted runs whose snapshots differ. */
+/**
+ * A change point sits at the later of two adjacent snapshotted runs whose snapshots differ.
+ * Its windows hold same-playbook runs of one config period only: `before` starts after the
+ * previous change point's predecessor period began and after the last snapshot-less run (config
+ * unknown); `after` ends before the next change point. Each side keeps up to `size` runs nearest the boundary.
+ */
 export function changePoints(runs: EvalRun[], size = 10, minSample = 5): ChangePoint[] {
-  const out: ChangePoint[] = [];
+  const found: { idx: number; changed: string[] }[] = [];
   let prev: EvalRun | undefined;
   runs.forEach((r, idx) => {
     if (!r.snapshot) return;
@@ -163,11 +169,21 @@ export function changePoints(runs: EvalRun[], size = 10, minSample = 5): ChangeP
     prev = r;
     if (!p?.snapshot) return;
     const changed = diff(p.snapshot, r.snapshot);
-    if (changed.length === 0) return;
-    const same = (x: EvalRun): boolean => x.playbook === r.playbook;
-    const before = runs.slice(0, idx).filter(same).slice(-size);
-    const after = runs.slice(idx).filter(same).slice(0, size);
-    out.push({ atRunId: r.id, changed, before: stat(before, minSample), after: stat(after, minSample) });
+    if (changed.length > 0) found.push({ idx, changed });
   });
-  return out;
+  return found.map(({ idx, changed }, k) => {
+    const r = runs[idx]!;
+    const same = (x: EvalRun): boolean => x.playbook === r.playbook;
+    let lower = k > 0 ? found[k - 1]!.idx : 0;
+    for (let i = idx - 1; i >= lower; i--) {
+      if (!runs[i]!.snapshot) {
+        lower = i + 1;
+        break;
+      }
+    }
+    const upper = k + 1 < found.length ? found[k + 1]!.idx : runs.length;
+    const before = runs.slice(lower, idx).filter(same).slice(-size);
+    const after = runs.slice(idx, upper).filter(same).slice(0, size);
+    return { atRunId: r.id, changed, before: stat(before, minSample), after: stat(after, minSample) };
+  });
 }

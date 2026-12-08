@@ -92,6 +92,31 @@ describe("changePoints", () => {
     expect(cps[0]!.before.to).toBe("r013");
     expect(cps[0]!.after.from).toBe("r015");
   });
+  it("does not throw when a side has no same-playbook runs", () => {
+    const a = run(0, { playbook: "feature", snapshot: snap() });
+    const b = run(1, { playbook: "fix", snapshot: snap({ lyceum_version: "2" }) });
+    const cp = changePoints([a, b])[0]!;
+    expect(cp.before).toEqual({ from: "", to: "", n: 0, insufficient: true });
+    expect(cp.after.n).toBe(1);
+    expect(cp.after.insufficient).toBe(true);
+  });
+  it("keeps each window inside its own config period", () => {
+    const v = (n: number): EvalSnapshot => snap({ lyceum_version: `v${n}` });
+    const runs = Array.from({ length: 20 }, (_, i) => run(i, { snapshot: i < 5 ? v(1) : i < 8 ? v(2) : v(3) }));
+    const [A, B] = changePoints(runs, 10, 1);
+    expect(A!.atRunId).toBe("r005");
+    expect(B!.atRunId).toBe("r008");
+    expect(A!.before).toMatchObject({ from: "r000", to: "r004", n: 5 });
+    expect(A!.after).toMatchObject({ from: "r005", to: "r007", n: 3 });
+    expect(B!.before).toMatchObject({ from: "r005", to: "r007", n: 3 });
+    expect(B!.after).toMatchObject({ from: "r008", to: "r017", n: 10 });
+  });
+  it("excludes runs at or before the last snapshot-less run from before", () => {
+    const runs = [0, 1, 2, 3, 4, 5].map((i) => run(i, { snapshot: i === 2 ? undefined : i < 4 ? snap() : snap({ lyceum_version: "2" }) }));
+    const cp = changePoints(runs, 10, 1)[0]!;
+    expect(cp.atRunId).toBe("r004");
+    expect(cp.before).toMatchObject({ from: "r003", to: "r003", n: 1 });
+  });
   it("tolerates a partial hand-edited snapshot without throwing", () => {
     const partial = { version: 1, lyceum_version: "1.0.0" } as unknown as EvalSnapshot;
     expect(() => changePoints(withSnaps([partial, snap()]))).not.toThrow();
