@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { atomicWrite } from "./fs-util.js";
+import { atomicWrite, readRegularFileBoundedStat } from "./fs-util.js";
 
 /** Test seam: called after every durable step of routing and claim commits, so a test can "kill the process" there. */
 let faultHook: ((step: string) => void) | undefined;
@@ -112,6 +112,15 @@ export class RouteJournal {
       if (entry.to === to && entry.source.endsWith(suffix)) return true;
     }
     return false;
+  }
+
+  /** Intents to `to` whose source ends with `suffix`, in journal order. A torn tail never counts. */
+  intentsEnding(suffix: string, to: string): JournalEntry[] {
+    const found: JournalEntry[] = [];
+    for (const entry of this.entries.values()) {
+      if (entry.to === to && entry.source.endsWith(suffix)) found.push(entry);
+    }
+    return found;
   }
 
   private append(obj: Record<string, unknown>): void {
@@ -375,15 +384,170 @@ export function finishAttempt(runDir: string, attemptId: string, status: Exclude
   return rec;
 }
 
+/** Dispatcher-owned reviewer archive for one attempt. Not a path any agent may write. */
+export function reviewerSettlementDir(runDir: string, attemptId: string): string {
+  return path.join(mailDir(runDir), "attempts", attemptId, "settlement");
+}
+
+/** `sourceIdFrom` rounds `mtimeMs`, so the snapshot name stores that rounded value beside the logical basename. */
+export function reviewerSnapshotName(basename: string, mtimeMs: number): string {
+  return `${Math.round(mtimeMs)}~${basename}`;
+}
+
+export function parseReviewerSnapshotName(name: string): { basename: string; mtimeMs: number } | undefined {
+  const cut = name.indexOf("~");
+  if (cut <= 0) return undefined;
+  const mtimeMs = Number(name.slice(0, cut));
+  const basename = name.slice(cut + 1);
+  if (!Number.isSafeInteger(mtimeMs) || basename.length === 0 || basename.includes("/") || basename.includes("\\")) return undefined;
+  return { basename, mtimeMs };
+}
+
+function leafTaken(file: string): boolean {
+  try {
+    fs.lstatSync(file);
+    return true;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw e;
+  }
+}
+
+/** A path under `dir` that does not exist yet. An occupied leaf keeps its bytes; the new name is `stem~N.ext`. */
+export function vacantLeaf(dir: string, leaf: string): string {
+  const direct = path.join(dir, leaf);
+  if (!leafTaken(direct)) return direct;
+  const dot = leaf.lastIndexOf(".");
+  const stem = dot > 0 ? leaf.slice(0, dot) : leaf;
+  const ext = dot > 0 ? leaf.slice(dot) : "";
+  for (let n = 2; n < 1000; n++) {
+    const candidate = path.join(dir, `${stem}~${n}${ext}`);
+    if (!leafTaken(candidate)) return candidate;
+  }
+  throw new Error(`no free file name for ${leaf} in ${dir}`);
+}
+
+function fsyncDir(dir: string): void {
+  const fd = fs.openSync(dir, "r");
+  try {
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+let publishSeq = 0;
+
+/** A failed temp removal must not replace the write or link error that caused the cleanup. */
+function removeTemp(tmp: string, error: unknown): void {
+  try {
+    fs.rmSync(tmp, { force: true });
+  } catch (cleanup) {
+    if (typeof error === "object" && error !== null) (error as { cause?: unknown }).cause = cleanup;
+  }
+}
+
+/**
+ * New inode in `dir`. `O_EXCL` temp, write, fsync, then `link` onto `name`.
+ * `link` fails with EEXIST instead of replacing, which `rename` would do. The temp is not evidence.
+ * Same bytes on EEXIST are the publish already done. Different bytes are an error.
+ */
+export function publishExclusiveFile(dir: string, name: string, bytes: Buffer): void {
+  fs.mkdirSync(dir, { recursive: true });
+  const dest = path.join(dir, name);
+  const tmp = path.join(dir, `.tmp-${process.pid}-${publishSeq++}`);
+  const fd = fs.openSync(tmp, fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY, 0o644);
+  try {
+    let offset = 0;
+    while (offset < bytes.length) {
+      const n = fs.writeSync(fd, bytes, offset);
+      if (n <= 0) {
+        const err = new Error(`short write to ${dest}`) as NodeJS.ErrnoException;
+        err.code = "ENOSPC";
+        throw err;
+      }
+      offset += n;
+    }
+    fs.fsyncSync(fd);
+  } catch (e) {
+    try {
+      fs.closeSync(fd);
+    } catch {
+      /* the write error is the one to surface */
+    }
+    removeTemp(tmp, e);
+    throw e;
+  }
+  fs.closeSync(fd);
+  try {
+    fs.linkSync(tmp, dest);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "EEXIST") {
+      const opened = readRegularFileBoundedStat(dest, bytes.length);
+      const mismatch = !opened.ok || !opened.bytes.equals(bytes);
+      const reported = mismatch ? Object.assign(new Error(`exclusive publish ${dest} already exists with different bytes`), { code: "EEXIST" }) : e;
+      removeTemp(tmp, reported);
+      if (mismatch || (reported as { cause?: unknown }).cause !== undefined) throw reported;
+      return;
+    }
+    removeTemp(tmp, e);
+    throw e;
+  }
+  // After the link, before the temp name is removed. A crash here leaves two names for one inode.
+  if (path.basename(dir) === "pending") fault("review:pending-linked");
+  fs.rmSync(tmp, { force: true });
+  fsyncDir(dir);
+}
+
+/**
+ * Unlink dispatcher temp names in the same directory that are extra hard links of `file`.
+ * A crash after `link` and before removing the temp leaves `nlink > 1`. Only a same-inode regular file counts.
+ */
+export function releasePublishAlias(file: string): void {
+  let st: fs.Stats;
+  try {
+    st = fs.lstatSync(file);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw e;
+  }
+  if (!st.isFile() || st.nlink < 2) return;
+  const dir = path.dirname(file);
+  for (const name of fs.readdirSync(dir)) {
+    if (!name.startsWith(".tmp-")) continue;
+    const alias = path.join(dir, name);
+    let aliasSt: fs.Stats;
+    try {
+      aliasSt = fs.lstatSync(alias);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") continue;
+      throw e;
+    }
+    if (!aliasSt.isFile() || aliasSt.dev !== st.dev || aliasSt.ino !== st.ino) continue;
+    fs.unlinkSync(alias);
+  }
+  fsyncDir(dir);
+}
+
+/** Move a snapshot we published. Never replaces a name that is already there. */
+export function movePublished(from: string, toDir: string): void {
+  fs.mkdirSync(toDir, { recursive: true });
+  const dest = path.join(toDir, path.basename(from));
+  if (from !== dest && !leafTaken(dest)) fs.renameSync(from, dest);
+  fsyncDir(toDir);
+}
+
 /** Move whatever is in an agent's outbox into the attempt's own folder, so it can never be mistaken for a later attempt's result. */
-export function parkOutbox(runDir: string, outbox: string, attemptId: string): string[] {
+export function parkOutbox(runDir: string, outbox: string, attemptId: string, opts: { noOverwrite?: boolean } = {}): string[] {
   if (!fs.existsSync(outbox)) return [];
   const moved: string[] = [];
   const dest = attemptOutboxDir(runDir, attemptId);
   for (const e of fs.readdirSync(outbox, { withFileTypes: true })) {
     if (!e.isFile() || e.name.startsWith(".")) continue;
     fs.mkdirSync(dest, { recursive: true });
-    fs.renameSync(path.join(outbox, e.name), path.join(dest, e.name));
+    const plain = path.join(dest, e.name);
+    const target = opts.noOverwrite && leafTaken(plain) ? vacantLeaf(dest, e.name) : plain;
+    fs.renameSync(path.join(outbox, e.name), target);
     fault("park:moved");
     moved.push(e.name);
   }

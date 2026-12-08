@@ -3,11 +3,11 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import YAML from "yaml";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { formatWarning } from "../src/format.js";
 import { formatRejectionKey, formatRejections } from "../src/format-rejections.js";
-import { ensureProjectDirs, parseRaw, reviewerReplySourceKey, routeOutboxes } from "../src/mailbox.js";
-import { deterministicId, RouteJournal, setFaultHook, sourceIdFrom, sourceIdOf } from "../src/message-store.js";
+import { ensureProjectDirs, parseRaw, reviewerReplySourceKey, routeOutboxes, serialize } from "../src/mailbox.js";
+import { deterministicId, parseReviewerSnapshotName, reviewerSnapshotName, RouteJournal, setFaultHook, sourceIdFrom, sourceIdOf } from "../src/message-store.js";
 import { inboxDir, outboxDir } from "../src/policy.js";
 import { bindRunProject } from "../src/run-store.js";
 import { reviewReplyFileName, reviewReplyToken } from "../src/solo-review.js";
@@ -116,6 +116,34 @@ function openCounts(files: readonly string[], fn: () => void, guard?: (file: str
   return counts;
 }
 
+function settlementDir(p: ReturnType<typeof project>, attempt = ATTEMPT): string {
+  return path.join(p.run?.dir ?? "", "mail", "attempts", attempt, "settlement");
+}
+
+function readSide(p: ReturnType<typeof project>, agent: string): { inbox: string[]; read: string[] } {
+  const dir = inboxDir(p, agent);
+  const inbox = fs.existsSync(dir) ? fs.readdirSync(dir).filter((name) => name.endsWith(".md")).sort() : [];
+  const readDir = path.join(dir, "read");
+  const read = fs.existsSync(readDir) ? fs.readdirSync(readDir).filter((name) => name.endsWith(".md")).sort() : [];
+  return { inbox, read };
+}
+
+/** How many times `dir` itself is listed while `fn` runs. Children are not counted. */
+function outboxLists(dir: string, fn: () => void): number {
+  const orig = fs.readdirSync;
+  let n = 0;
+  fs.readdirSync = function (this: unknown, target: fs.PathLike, ...args: unknown[]) {
+    if (String(target) === dir) n += 1;
+    return Reflect.apply(orig, this, [target, ...args]) as ReturnType<typeof fs.readdirSync>;
+  } as typeof fs.readdirSync;
+  try {
+    fn();
+  } finally {
+    fs.readdirSync = orig;
+  }
+  return n;
+}
+
 function rejectedNames(p: ReturnType<typeof project>, agent: string): string[] {
   const dir = path.join(outboxDir(p, agent), "rejected");
   if (!fs.existsSync(dir)) return [];
@@ -181,7 +209,7 @@ describe("reviewer reply routing", () => {
     expect(before.toString("utf8")).toContain("verdict: pass");
     const againRoute = routeOutboxes(p, undefined, routing());
     expect(againRoute.rejected).toEqual([]);
-    expect(fs.existsSync(path.join(outboxDir(p, REVIEWER), "sent", reviewReplyFileName(ATTEMPT)))).toBe(true);
+    expect(fs.readdirSync(path.join(settlementDir(p), "sent")).some((item) => item.endsWith(`~${reviewReplyFileName(ATTEMPT)}`))).toBe(true);
     const again = fs.readdirSync(inboxDir(p, IMPLEMENTER)).filter((name) => name.endsWith(".md"));
     expect(again).toEqual(first);
     expect(fs.readFileSync(file).equals(before)).toBe(true);
@@ -197,7 +225,7 @@ describe("reviewer reply routing", () => {
       const r = routeOutboxes(p, undefined, bound);
       expect(r.rejected.map((item) => item.reason)).toEqual([reason]);
       expect(fs.existsSync(r.rejected[0]?.file ?? "")).toBe(true);
-      expect(path.basename(r.rejected[0]?.file ?? "")).toBe(fileName);
+      expect(path.basename(r.rejected[0]?.file ?? "")).toContain(path.basename(fileName, ".md"));
       expect(reviewerFailures(p)).toEqual([]);
       const left = path.join(outboxDir(p, REVIEWER), fileName);
       if (fs.existsSync(left)) fs.rmSync(left);
@@ -255,7 +283,7 @@ describe("reviewer reply routing", () => {
     });
     expect(() => routeOutboxes(p, undefined, routing())).toThrow(/crash at route:moved/);
     setFaultHook(undefined);
-    expect(fs.existsSync(path.join(outboxDir(p, REVIEWER), "sent", name))).toBe(true);
+    expect(fs.readdirSync(path.join(settlementDir(p), "sent")).some((item) => item.endsWith(`~${name}`))).toBe(true);
     put(p, REVIEWER, name, mail(goodFm(), "## Changes\nlate\n## Verification\nNone\n## Open items\nNone\n## Risks\nNone"));
     const r = routeOutboxes(p, undefined, routing());
     expect(r.rejected.map((item) => item.reason)).toEqual([`second reply in attempt ${ATTEMPT}`]);
@@ -385,25 +413,26 @@ describe("reviewer reply routing", () => {
     const parked = path.join(env.root, "pipe.md");
     fs.renameSync(fifo, parked);
     fs.renameSync(bad, expected);
-    const parsed = openCounts([expected], () => {
+    const slot = path.join(settlementDir(p), "incoming");
+    const parsed = openCounts([slot], () => {
       const r = routeOutboxes(p, undefined, routing());
       expect(r.rejected.map((item) => item.reason).join("\n")).toMatch(/^unparseable \(/);
     });
-    expect(parsed.get(expected)).toBeGreaterThan(0);
+    expect(parsed.get(slot)).toBeGreaterThan(0);
 
     if (fs.existsSync(expected)) fs.rmSync(expected);
     fs.renameSync(parked, expected);
     const flags = fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK;
-    const opened = openCounts([expected], () => {
+    const opened = openCounts([slot], () => {
       const started = Date.now();
       const r = routeOutboxes(p, undefined, routing());
       expect(Date.now() - started).toBeLessThan(2000);
       expect(r.rejected.map((item) => item.reason)).toContain("not_regular");
       expect(r.delivered).toEqual([]);
     }, (file, mode) => {
-      if (file === expected && (mode & flags) !== flags) throw new Error(`FIFO opened without O_NOFOLLOW|O_NONBLOCK (${mode})`);
+      if (file === slot && (mode & flags) !== flags) throw new Error(`FIFO opened without O_NOFOLLOW|O_NONBLOCK (${mode})`);
     });
-    expect(opened.get(expected)).toBeGreaterThan(0);
+    expect(opened.get(slot)).toBeGreaterThan(0);
   });
 
   it("other recipient does not consume the attempt", () => {
@@ -545,7 +574,7 @@ describe("reviewer reply routing", () => {
     expect(wrongOpens).toBe(0);
     expect(wrongStats).toBe(0);
     expect(r.delivered.map((item) => item.verdict)).toEqual(["pass"]);
-    expect(fs.existsSync(path.join(dir, "sent", expected))).toBe(true);
+    expect(fs.readdirSync(path.join(settlementDir(p), "sent")).some((item) => item.endsWith(`~${expected}`))).toBe(true);
     expect(r.rejected.filter((item) => item.reason === "entry_cap")).toEqual([{ from: REVIEWER, file: dir, reason: "entry_cap" }]);
     for (const name of wrong) {
       expect(fs.existsSync(path.join(dir, name))).toBe(true);
@@ -575,11 +604,13 @@ describe("reviewer reply routing", () => {
     const flags = fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK;
     const started = Date.now();
     let piped: ReturnType<typeof routeOutboxes> | undefined;
-    openCounts([expected], () => {
+    const slot = path.join(settlementDir(p), "incoming");
+    const opened = openCounts([slot], () => {
       piped = routeOutboxes(p, undefined, routing());
     }, (file, mode) => {
-      if (file === expected && (mode & flags) !== flags) throw new Error(`FIFO opened without O_NOFOLLOW|O_NONBLOCK (${mode})`);
+      if (file === slot && (mode & flags) !== flags) throw new Error(`FIFO opened without O_NOFOLLOW|O_NONBLOCK (${mode})`);
     });
+    expect(opened.get(slot)).toBeGreaterThan(0);
     expect(Date.now() - started).toBeLessThan(2000);
     expect(piped?.delivered).toEqual([]);
     expect(piped?.rejected.map((item) => item.reason)).toContain("not_regular");
@@ -621,5 +652,563 @@ describe("reviewer reply routing", () => {
     expect(solo.reviewerIoDisposition("open_error:EIO")).toBe("throw");
     expect(solo.reviewerIoDisposition("open_error:EACCES")).toBe("item");
     expect(solo.reviewerIoDisposition("open_error:ENOENT")).toBe("absent");
+  });
+
+  it("hard link is rejected and the captured bytes stay in settlement/rejected", () => {
+    const p = project();
+    const name = reviewReplyFileName(ATTEMPT);
+    const text = mail(goodFm());
+    const file = put(p, REVIEWER, name, text);
+    const alias = path.join(env.root, "alias");
+    fs.linkSync(file, alias);
+    const r = routeOutboxes(p, undefined, routing());
+    expect(r.delivered).toEqual([]);
+    expect(r.rejected.map((item) => item.reason)).toEqual(["hard_link"]);
+    expect(reviewerFailures(p)).toEqual([]);
+    const rejectedDir = path.join(p.run?.dir ?? "", "mail", "attempts", ATTEMPT, "settlement", "rejected");
+    const archived = fs.readdirSync(rejectedDir).filter((item) => item.startsWith("hard_link~"));
+    expect(archived).toHaveLength(1);
+    const archive = path.join(rejectedDir, archived[0] ?? "");
+    expect(fs.readFileSync(archive).equals(Buffer.from(text))).toBe(true);
+    expect(fs.statSync(archive).ino).not.toBe(fs.statSync(alias).ino);
+    fs.writeFileSync(alias, "MUTATED-LINK");
+    expect(fs.readFileSync(archive).equals(Buffer.from(text))).toBe(true);
+    expect(inboxTexts(p, IMPLEMENTER)).toEqual([]);
+  });
+
+  it("freezes the delivered verdict in a new inode", () => {
+    const p = project();
+    const name = reviewReplyFileName(ATTEMPT);
+    const text = mail(goodFm());
+    const file = put(p, REVIEWER, name, text);
+    const fd = fs.openSync(file, "r+");
+    try {
+      const srcIno = fs.fstatSync(fd).ino;
+      const r = routeOutboxes(p, undefined, routing());
+      expect(r.rejected).toEqual([]);
+      expect(r.delivered).toHaveLength(1);
+      const sentDir = path.join(p.run?.dir ?? "", "mail", "attempts", ATTEMPT, "settlement", "sent");
+      const snaps = fs.readdirSync(sentDir).filter((item) => !item.startsWith("."));
+      expect(snaps).toHaveLength(1);
+      const snapPath = path.join(sentDir, snaps[0] ?? "");
+      expect(fs.statSync(snapPath).ino).not.toBe(srcIno);
+      fs.writeSync(fd, Buffer.from("MUTATED-BY-FD"));
+      fs.fsyncSync(fd);
+      expect(fs.readFileSync(snapPath).equals(Buffer.from(text))).toBe(true);
+      const [inbox] = inboxTexts(p, IMPLEMENTER);
+      expect(inbox).toContain("verdict: pass");
+      expect(inbox).not.toContain("MUTATED-BY-FD");
+    } finally {
+      fs.closeSync(fd);
+    }
+  });
+
+  it("unbound reviewer mail stays at its path", () => {
+    const p = project();
+    const text = mail(goodFm());
+    const file = put(p, REVIEWER, "outside.md", text);
+    const before = fs.readFileSync(file);
+    const mtimeNs = fs.lstatSync(file, { bigint: true }).mtimeNs;
+    const rejectedDir = path.join(outboxDir(p, REVIEWER), "rejected");
+    const beforeNames = fs.readdirSync(rejectedDir);
+    const r = routeOutboxes(p, undefined, routing({ attemptId: undefined, inputId: undefined }));
+    expect(r.rejected).toEqual([{ from: REVIEWER, file, reason: "written outside a reviewer wake" }]);
+    expect(r.delivered).toEqual([]);
+    expect(fs.readFileSync(file).equals(before)).toBe(true);
+    expect(fs.lstatSync(file, { bigint: true }).mtimeNs).toBe(mtimeNs);
+    expect(fs.readdirSync(rejectedDir)).toEqual(beforeNames);
+    expect(fs.existsSync(path.join(p.run?.dir ?? "", "mail", "attempts"))).toBe(false);
+    expect(reviewerFailures(p)).toEqual([]);
+  });
+
+  it.each([
+    "review:source-claimed",
+    "review:source-staged",
+    "review:source-slot-cleared",
+    "route:intent",
+    "route:written",
+    "route:delivered",
+    "route:source-done",
+    "route:moved",
+  ])("replay after %s keeps the first verdict and ignores a second draft", (step) => {
+    const p = project();
+    const name = reviewReplyFileName(ATTEMPT);
+    const first = mail(goodFm());
+    const second = mail(
+      goodFm().replace("verdict: pass", "verdict: fail"),
+      "## Changes\nsecond draft\n## Verification\nNone\n## Open items\nNone\n## Risks\nNone",
+    );
+    put(p, REVIEWER, name, first);
+    setFaultHook((hit) => {
+      if (hit === step) throw new Error(`crash at ${step}`);
+    });
+    expect(() => routeOutboxes(p, undefined, routing())).toThrow(`crash at ${step}`);
+    setFaultHook(undefined);
+    put(p, REVIEWER, name, second);
+    const r = routeOutboxes(p, undefined, routing());
+    expect(r.rejected.map((item) => item.reason)).toEqual([`second reply in attempt ${ATTEMPT}`]);
+    expect(reviewerFailures(p)).toEqual([]);
+    const sentDir = path.join(p.run?.dir ?? "", "mail", "attempts", ATTEMPT, "settlement", "sent");
+    const snaps = fs.readdirSync(sentDir).filter((item) => !item.startsWith("."));
+    expect(snaps).toHaveLength(1);
+    expect(fs.readFileSync(path.join(sentDir, snaps[0] ?? "")).equals(Buffer.from(first))).toBe(true);
+    const journal = fs.readFileSync(path.join(p.run?.dir ?? "", "mail", "journal.jsonl"), "utf8");
+    expect(journal.split("\n").filter((line) => line.includes('"t":"intent"'))).toHaveLength(1);
+    const texts = inboxTexts(p, IMPLEMENTER);
+    expect(texts).toHaveLength(1);
+    expect(texts[0]).toContain("verdict: pass");
+    expect(texts[0]).not.toContain("verdict: fail");
+    expect(texts[0]).not.toContain("second draft");
+    expect(fs.existsSync(path.join(outboxDir(p, REVIEWER), "sent", name))).toBe(false);
+    const parsed = parseReviewerSnapshotName(snaps[0] ?? "");
+    expect(parsed?.basename).toBe(name);
+    const source = reviewerReplySourceKey(sourceIdFrom(REVIEWER, name, parsed?.mtimeMs ?? 0, Buffer.from(first)), ATTEMPT);
+    const id = deterministicId(source, IMPLEMENTER);
+    expect(r.delivered.map((item) => item.id).every((item) => item === id)).toBe(true);
+    const loaded = new RouteJournal(p.run?.dir ?? "");
+    const entry = loaded.get(source, IMPLEMENTER);
+    expect(entry?.msg_id).toBe(id);
+    expect(entry?.delivered).toBe(true);
+    const want = serialize(
+      {
+        id,
+        from: REVIEWER,
+        to: IMPLEMENTER,
+        thread: THREAD,
+        reply_to: INPUT,
+        type: "reply",
+        subject: "review",
+        created: entry?.created ?? "",
+        run_id: "run-a",
+        verdict: "pass",
+      },
+      REPLY_BODY,
+    );
+    const inboxRaw = fs.readFileSync(path.join(inboxDir(p, IMPLEMENTER), entry?.file ?? ""), "utf8");
+    expect(inboxRaw).toBe(want);
+    expect(parseRaw(inboxRaw).data.id).toBe(id);
+    expect(readSide(p, IMPLEMENTER)).toEqual({ inbox: [entry?.file ?? ""], read: [] });
+  });
+
+  it("planted outbox sent and rejected symlinks do not receive the verdict", () => {
+    const p = project();
+    const outside = path.join(env.root, "outside-sent");
+    fs.mkdirSync(outside);
+    const marker = path.join(outside, "marker");
+    fs.writeFileSync(marker, "MARKER");
+    const markerNs = fs.lstatSync(marker, { bigint: true }).mtimeNs;
+    const rejectedMarker = path.join(env.root, "rejected-marker");
+    fs.writeFileSync(rejectedMarker, "REJECT-MARKER");
+    const rejectedNs = fs.lstatSync(rejectedMarker, { bigint: true }).mtimeNs;
+    const out = outboxDir(p, REVIEWER);
+    fs.rmSync(path.join(out, "rejected"), { recursive: true });
+    fs.symlinkSync(outside, path.join(out, "sent"));
+    fs.symlinkSync(rejectedMarker, path.join(out, "rejected"));
+    put(p, REVIEWER, reviewReplyFileName(ATTEMPT), mail(goodFm()));
+    const r = routeOutboxes(p, undefined, routing());
+    expect(r.delivered).toHaveLength(1);
+    expect(r.rejected).toEqual([]);
+    expect(fs.readdirSync(outside)).toEqual(["marker"]);
+    expect(fs.readFileSync(marker, "utf8")).toBe("MARKER");
+    expect(fs.lstatSync(marker, { bigint: true }).mtimeNs).toBe(markerNs);
+    expect(fs.readFileSync(rejectedMarker, "utf8")).toBe("REJECT-MARKER");
+    expect(fs.lstatSync(rejectedMarker, { bigint: true }).mtimeNs).toBe(rejectedNs);
+  });
+
+  it("ENOSPC on the snapshot link is thrown", () => {
+    const p = project();
+    put(p, REVIEWER, reviewReplyFileName(ATTEMPT), mail(goodFm()));
+    const orig = fs.linkSync;
+    fs.linkSync = () => {
+      const err = new Error("no space") as NodeJS.ErrnoException;
+      err.code = "ENOSPC";
+      throw err;
+    };
+    try {
+      expect(() => routeOutboxes(p, undefined, routing())).toThrow(expect.objectContaining({ code: "ENOSPC" }));
+    } finally {
+      fs.linkSync = orig;
+    }
+    expect(fs.existsSync(path.join(p.run?.dir ?? "", "mail", "attempts", ATTEMPT, "settlement", "rejected"))).toBe(false);
+  });
+
+  it("EIO on the exclusive snapshot write is thrown", () => {
+    const p = project();
+    put(p, REVIEWER, reviewReplyFileName(ATTEMPT), mail(goodFm()));
+    const origOpen = fs.openSync;
+    const origWrite = fs.writeSync;
+    let snapshotFd: number | undefined;
+    const journalFds = new Set<number>();
+    let journalWrites = 0;
+    fs.openSync = ((target: fs.PathOrFileDescriptor, flags?: fs.OpenMode, ...rest: unknown[]) => {
+      const fd = Reflect.apply(origOpen, fs, [target, flags, ...rest]) as number;
+      if (typeof target === "string" && target.includes(`${path.sep}pending${path.sep}`) && typeof flags === "number" && (flags & fs.constants.O_EXCL) !== 0) snapshotFd = fd;
+      if (typeof target === "string" && target.endsWith(`${path.sep}journal.jsonl`)) journalFds.add(fd);
+      return fd;
+    }) as typeof fs.openSync;
+    fs.writeSync = ((fd: number, buffer: NodeJS.ArrayBufferView, offset?: number, length?: number, position?: number) => {
+      if (snapshotFd !== undefined && fd === snapshotFd) {
+        const err = new Error("io") as NodeJS.ErrnoException;
+        err.code = "EIO";
+        throw err;
+      }
+      if (journalFds.has(fd)) journalWrites += 1;
+      return origWrite.call(fs, fd, buffer, offset, length, position) as number;
+    }) as typeof fs.writeSync;
+    try {
+      expect(() => routeOutboxes(p, undefined, routing())).toThrow(expect.objectContaining({ code: "EIO" }));
+      expect(journalWrites).toBe(0);
+    } finally {
+      fs.openSync = origOpen;
+      fs.writeSync = origWrite;
+    }
+    expect(fs.existsSync(path.join(p.run?.dir ?? "", "mail", "attempts", ATTEMPT, "settlement", "rejected"))).toBe(false);
+  });
+
+  it("EXDEV on the claim rename is thrown", () => {
+    const p = project();
+    put(p, REVIEWER, reviewReplyFileName(ATTEMPT), mail(goodFm()));
+    const orig = fs.renameSync;
+    fs.renameSync = ((from: fs.PathLike, to: fs.PathLike) => {
+      if (String(to).endsWith(`${path.sep}incoming`)) {
+        const err = new Error("cross device") as NodeJS.ErrnoException;
+        err.code = "EXDEV";
+        throw err;
+      }
+      return orig(from, to);
+    }) as typeof fs.renameSync;
+    try {
+      expect(() => routeOutboxes(p, undefined, routing())).toThrow(expect.objectContaining({ code: "EXDEV" }));
+    } finally {
+      fs.renameSync = orig;
+    }
+    expect(fs.existsSync(path.join(p.run?.dir ?? "", "mail", "attempts", ATTEMPT, "settlement", "rejected"))).toBe(false);
+    expect(fs.existsSync(path.join(outboxDir(p, REVIEWER), reviewReplyFileName(ATTEMPT)))).toBe(true);
+  });
+
+  it("replay after the pending link drops the temp alias and delivers the first verdict once", () => {
+    const text = mail(goodFm());
+    const name = reviewReplyFileName(ATTEMPT);
+    const clean = project();
+    const cleanEnv = env;
+    const cleanFile = put(clean, REVIEWER, name, text);
+    fs.utimesSync(cleanFile, new Date("2026-06-01T00:00:00.000Z"), new Date("2026-06-01T00:00:00.000Z"));
+    let cleanId = "";
+    let cleanInbox = Buffer.alloc(0);
+    let cleanSnap = Buffer.alloc(0);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-06-01T00:00:00.000Z"));
+    try {
+      const once = routeOutboxes(clean, undefined, routing());
+      cleanId = once.delivered[0]?.id ?? "";
+      cleanInbox = fs.readFileSync(once.delivered[0]?.file ?? "");
+      const sentName = fs.readdirSync(path.join(settlementDir(clean), "sent")).find((item) => !item.startsWith(".")) ?? "";
+      cleanSnap = fs.readFileSync(path.join(settlementDir(clean), "sent", sentName));
+    } finally {
+      vi.useRealTimers();
+    }
+    cleanEnv.cleanup();
+
+    const p = project();
+    const file = put(p, REVIEWER, name, text);
+    fs.utimesSync(file, new Date("2026-06-01T00:00:00.000Z"), new Date("2026-06-01T00:00:00.000Z"));
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-06-01T00:00:00.000Z"));
+    try {
+      setFaultHook((step) => {
+        if (step === "review:pending-linked") throw new Error("crash at review:pending-linked");
+      });
+      expect(() => routeOutboxes(p, undefined, routing())).toThrow(/crash at review:pending-linked/);
+      setFaultHook(undefined);
+      const pending = path.join(settlementDir(p), "pending");
+      const visible = fs.readdirSync(pending).filter((item) => !item.startsWith("."));
+      expect(visible).toHaveLength(1);
+      expect(fs.statSync(path.join(pending, visible[0] ?? "")).nlink).toBe(2);
+      expect(fs.readdirSync(pending).some((item) => item.startsWith(".tmp-"))).toBe(true);
+      const again = routeOutboxes(p, undefined, routing());
+      expect(again.delivered.map((item) => item.id)).toEqual([cleanId]);
+      expect(fs.readFileSync(again.delivered[0]?.file ?? "").equals(cleanInbox)).toBe(true);
+      const sentDir = path.join(settlementDir(p), "sent");
+      const sent = fs.readdirSync(sentDir).filter((item) => !item.startsWith("."));
+      expect(sent).toHaveLength(1);
+      expect(fs.readFileSync(path.join(sentDir, sent[0] ?? "")).equals(cleanSnap)).toBe(true);
+      expect(fs.statSync(path.join(sentDir, sent[0] ?? "")).nlink).toBe(1);
+      expect(fs.readdirSync(sentDir).filter((item) => item.startsWith(".tmp-"))).toEqual([]);
+      expect(fs.readdirSync(pending).filter((item) => item.startsWith(".tmp-"))).toEqual([]);
+      expect(routeOutboxes(p, undefined, routing()).delivered).toEqual([]);
+      expect(inboxTexts(p, IMPLEMENTER)).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("intent with no snapshot and no inbox or read copy is corruption", () => {
+    const p = project();
+    const journal = new RouteJournal(p.run?.dir ?? "");
+    journal.intent({
+      source: `0123456789abcdef@${ATTEMPT}`,
+      to: IMPLEMENTER,
+      msg_id: "aa11bb22",
+      file: "planned.md",
+      created: "2026-01-01T00:00:00.000Z",
+    });
+    const live = mail(goodFm().replace("verdict: pass", "verdict: fail"));
+    const draft = put(p, REVIEWER, reviewReplyFileName(ATTEMPT), live);
+    const listed = outboxLists(outboxDir(p, REVIEWER), () => {
+      expect(() => routeOutboxes(p, undefined, routing())).toThrow(/reviewer settlement corrupt for attempt claim-1-a1: intent 0123456789abcdef@claim-1-a1 has no snapshot and no inbox or read copy/);
+    });
+    expect(listed).toBe(0);
+    expect(fs.readFileSync(draft, "utf8")).toBe(live);
+    expect(inboxTexts(p, IMPLEMENTER)).toEqual([]);
+    expect(reviewerFailures(p)).toEqual([]);
+    expect(fs.existsSync(path.join(settlementDir(p), "incoming"))).toBe(false);
+    expect(() => routeOutboxes(p, undefined, routing())).toThrow(/no snapshot and no inbox or read copy/);
+    expect(inboxTexts(p, IMPLEMENTER)).toEqual([]);
+    expect(fs.readFileSync(draft, "utf8")).toBe(live);
+  });
+
+  it("a sent snapshot with no journal intent is corruption", () => {
+    const p = project();
+    const text = mail(goodFm());
+    const snap = reviewerSnapshotName(reviewReplyFileName(ATTEMPT), 1_700_000_000_000);
+    const sentDir = path.join(settlementDir(p), "sent");
+    fs.mkdirSync(sentDir, { recursive: true });
+    fs.writeFileSync(path.join(sentDir, snap), text);
+    const live = mail(goodFm().replace("verdict: pass", "verdict: fail"));
+    const draft = put(p, REVIEWER, reviewReplyFileName(ATTEMPT), live);
+    const listed = outboxLists(outboxDir(p, REVIEWER), () => {
+      expect(() => routeOutboxes(p, undefined, routing())).toThrow(new RegExp(`sent snapshot ${snap} has no journal intent for attempt ${ATTEMPT}`));
+    });
+    expect(listed).toBe(0);
+    expect(fs.existsSync(path.join(p.run?.dir ?? "", "mail", "journal.jsonl"))).toBe(false);
+    expect(fs.readFileSync(draft, "utf8")).toBe(live);
+    expect(inboxTexts(p, IMPLEMENTER)).toEqual([]);
+    expect(reviewerFailures(p)).toEqual([]);
+    env.cleanup();
+
+    const other = project();
+    new RouteJournal(other.run?.dir ?? "").intent({
+      source: `abcdef0123456789@other-attempt`,
+      to: IMPLEMENTER,
+      msg_id: "abcd1234",
+      file: "other.md",
+      created: "2026-01-01T00:00:00.000Z",
+    });
+    const otherSent = path.join(settlementDir(other), "sent");
+    fs.mkdirSync(otherSent, { recursive: true });
+    fs.writeFileSync(path.join(otherSent, snap), text);
+    const otherDraft = put(other, REVIEWER, reviewReplyFileName(ATTEMPT), live);
+    expect(() => routeOutboxes(other, undefined, routing())).toThrow(/has no journal intent/);
+    expect(fs.readFileSync(otherDraft, "utf8")).toBe(live);
+    expect(inboxTexts(other, IMPLEMENTER)).toEqual([]);
+    expect(reviewerFailures(other)).toEqual([]);
+  });
+
+  it("a delivered intent with neither inbox nor read copy is corruption", () => {
+    const p = project();
+    put(p, REVIEWER, reviewReplyFileName(ATTEMPT), mail(goodFm()));
+    const first = routeOutboxes(p, undefined, routing());
+    expect(first.delivered).toHaveLength(1);
+    fs.rmSync(first.delivered[0]?.file ?? "");
+    const live = mail(goodFm().replace("verdict: pass", "verdict: fail"));
+    const draft = put(p, REVIEWER, reviewReplyFileName(ATTEMPT), live);
+    const listed = outboxLists(outboxDir(p, REVIEWER), () => {
+      expect(() => routeOutboxes(p, undefined, routing())).toThrow(/delivered intent for attempt claim-1-a1 has no inbox or read copy/);
+    });
+    expect(listed).toBe(0);
+    expect(inboxTexts(p, IMPLEMENTER)).toEqual([]);
+    expect(reviewerFailures(p)).toEqual([]);
+    expect(fs.readFileSync(draft, "utf8")).toBe(live);
+    expect(() => routeOutboxes(p, undefined, routing())).toThrow(/no inbox or read copy/);
+    expect(inboxTexts(p, IMPLEMENTER)).toEqual([]);
+  });
+
+  it("replay after the expected file's rejection still delivers the sibling once", () => {
+    const p = project();
+    const token = reviewReplyToken(INPUT, ATTEMPT);
+    put(p, REVIEWER, reviewReplyFileName(ATTEMPT), mail(`to:\n  toString: boom\ntype: reply\nsubject: bad\nverdict: pass\nreply_to: ${token}`));
+    const good = mail(goodFm());
+    put(p, REVIEWER, "legal.md", good);
+    setFaultHook((step) => {
+      if (step === "route:moved") throw new Error("crash after rejection moved");
+    });
+    expect(() => routeOutboxes(p, undefined, routing())).toThrow(/crash after rejection moved/);
+    setFaultHook(undefined);
+    const again = routeOutboxes(p, undefined, routing());
+    expect(again.delivered.map((item) => item.verdict)).toEqual(["pass"]);
+    expect(inboxTexts(p, IMPLEMENTER)).toEqual([expect.stringContaining("verdict: pass")]);
+    expect(inboxTexts(p, IMPLEMENTER)[0]).not.toContain("toString");
+    expect(routeOutboxes(p, undefined, routing()).delivered).toEqual([]);
+    expect(inboxTexts(p, IMPLEMENTER)).toHaveLength(1);
+  });
+
+  it("replay after the sibling claim keeps that basename's message id", () => {
+    const token = reviewReplyToken(INPUT, ATTEMPT);
+    const bad = mail(`to:\n  toString: boom\ntype: reply\nsubject: bad\nverdict: pass\nreply_to: ${token}`);
+    const good = mail(goodFm());
+    const when = new Date("2026-06-01T00:00:00.000Z");
+    const clean = project();
+    const cleanEnv = env;
+    put(clean, REVIEWER, reviewReplyFileName(ATTEMPT), bad);
+    const cleanSibling = put(clean, REVIEWER, "legal.md", good);
+    fs.utimesSync(cleanSibling, when, when);
+    const mtime = fs.statSync(cleanSibling).mtimeMs;
+    const expectedId = deterministicId(reviewerReplySourceKey(sourceIdFrom(REVIEWER, "legal.md", mtime, Buffer.from(good)), ATTEMPT), IMPLEMENTER);
+    const once = routeOutboxes(clean, undefined, routing());
+    expect(once.delivered.map((item) => item.id)).toEqual([expectedId]);
+    cleanEnv.cleanup();
+
+    const p = project();
+    put(p, REVIEWER, reviewReplyFileName(ATTEMPT), bad);
+    const sibling = put(p, REVIEWER, "legal.md", good);
+    fs.utimesSync(sibling, when, when);
+    expect(fs.statSync(sibling).mtimeMs).toBe(mtime);
+    let claims = 0;
+    setFaultHook((step) => {
+      if (step === "review:source-claimed" && ++claims === 2) throw new Error("crash after sibling claim");
+    });
+    expect(() => routeOutboxes(p, undefined, routing())).toThrow(/crash after sibling claim/);
+    setFaultHook(undefined);
+    const again = routeOutboxes(p, undefined, routing());
+    expect(again.delivered.map((item) => item.id)).toEqual([expectedId]);
+    expect(inboxTexts(p, IMPLEMENTER)).toHaveLength(1);
+    expect(routeOutboxes(p, undefined, routing()).delivered).toEqual([]);
+  });
+
+  it("a directory at the expected name is one not_regular reject", () => {
+    const p = project();
+    const name = reviewReplyFileName(ATTEMPT);
+    const dir = path.join(outboxDir(p, REVIEWER), name);
+    fs.mkdirSync(dir);
+    fs.writeFileSync(path.join(dir, "x"), "SECRET-CHILD");
+    let walked = false;
+    const origRead = fs.readdirSync;
+    const origOpen = fs.openSync;
+    const hit = (target: unknown) => {
+      if (typeof target !== "string") return;
+      if (target.includes(`${path.sep}incoming${path.sep}`) || target.includes(`${path.sep}${name}${path.sep}`) || target.includes(`${path.sep}not_regular~${name}${path.sep}`)) walked = true;
+    };
+    fs.readdirSync = function (this: unknown, target: fs.PathLike, ...args: unknown[]) {
+      hit(target);
+      return Reflect.apply(origRead, this, [target, ...args]) as ReturnType<typeof fs.readdirSync>;
+    } as typeof fs.readdirSync;
+    fs.openSync = function (this: unknown, target: fs.PathOrFileDescriptor, ...args: unknown[]) {
+      hit(target);
+      return Reflect.apply(origOpen, this, [target, ...args]) as ReturnType<typeof fs.openSync>;
+    } as typeof fs.openSync;
+    let r: ReturnType<typeof routeOutboxes>;
+    try {
+      r = routeOutboxes(p, undefined, routing());
+    } finally {
+      fs.readdirSync = origRead;
+      fs.openSync = origOpen;
+    }
+    expect(walked).toBe(false);
+    expect(r.rejected.map((item) => item.reason)).toEqual(["not_regular"]);
+    expect(r.delivered).toEqual([]);
+    const rejectedDir = path.join(settlementDir(p), "rejected");
+    const archived = fs.readdirSync(rejectedDir);
+    expect(archived).toEqual([`not_regular~${name}`]);
+    expect(fs.lstatSync(path.join(rejectedDir, archived[0] ?? "")).isDirectory()).toBe(true);
+    expect(fs.readFileSync(path.join(rejectedDir, archived[0] ?? "", "x"), "utf8")).toBe("SECRET-CHILD");
+    expect(inboxTexts(p, IMPLEMENTER)).toEqual([]);
+    put(p, REVIEWER, name, mail(goodFm()));
+    const next = routeOutboxes(p, undefined, routing());
+    expect(next.delivered.map((item) => item.verdict)).toEqual(["pass"]);
+    expect(inboxTexts(p, IMPLEMENTER)).toHaveLength(1);
+  });
+
+  it("a directory at a sibling name is one not_regular reject", () => {
+    const p = project();
+    const token = reviewReplyToken(INPUT, ATTEMPT);
+    put(p, REVIEWER, reviewReplyFileName(ATTEMPT), mail(`to:\n  toString: boom\ntype: reply\nsubject: bad\nverdict: pass\nreply_to: ${token}`));
+    const sibling = path.join(outboxDir(p, REVIEWER), "side.md");
+    fs.mkdirSync(sibling);
+    fs.writeFileSync(path.join(sibling, "x"), "SECRET-CHILD");
+    let walked = false;
+    const origRead = fs.readdirSync;
+    const origOpen = fs.openSync;
+    const hit = (target: unknown) => {
+      if (typeof target === "string" && (target.includes(`${path.sep}incoming${path.sep}`) || target.includes(`${path.sep}side.md${path.sep}`) || target.includes(`${path.sep}not_regular~side.md${path.sep}`))) walked = true;
+    };
+    fs.readdirSync = function (this: unknown, target: fs.PathLike, ...args: unknown[]) {
+      hit(target);
+      return Reflect.apply(origRead, this, [target, ...args]) as ReturnType<typeof fs.readdirSync>;
+    } as typeof fs.readdirSync;
+    fs.openSync = function (this: unknown, target: fs.PathOrFileDescriptor, ...args: unknown[]) {
+      hit(target);
+      return Reflect.apply(origOpen, this, [target, ...args]) as ReturnType<typeof fs.openSync>;
+    } as typeof fs.openSync;
+    let r: ReturnType<typeof routeOutboxes>;
+    try {
+      r = routeOutboxes(p, undefined, routing());
+    } finally {
+      fs.readdirSync = origRead;
+      fs.openSync = origOpen;
+    }
+    expect(walked).toBe(false);
+    expect(r.rejected.filter((item) => item.reason === "not_regular")).toHaveLength(1);
+    expect(r.delivered).toEqual([]);
+    const rejectedDir = path.join(settlementDir(p), "rejected");
+    expect(fs.lstatSync(path.join(rejectedDir, "not_regular~side.md")).isDirectory()).toBe(true);
+    expect(fs.readFileSync(path.join(rejectedDir, "not_regular~side.md", "x"), "utf8")).toBe("SECRET-CHILD");
+    expect(inboxTexts(p, IMPLEMENTER)).toEqual([]);
+    put(p, REVIEWER, reviewReplyFileName(ATTEMPT), mail(goodFm()));
+    const next = routeOutboxes(p, undefined, routing());
+    expect(next.delivered.map((item) => item.verdict)).toEqual(["pass"]);
+    expect(inboxTexts(p, IMPLEMENTER)).toHaveLength(1);
+  });
+
+  it("a file swapped for a directory at the claim seam is one not_regular reject", () => {
+    const p = project();
+    const name = reviewReplyFileName(ATTEMPT);
+    put(p, REVIEWER, name, mail(goodFm()));
+    const incoming = path.join(settlementDir(p), "incoming");
+    let planting = false;
+    setFaultHook((step) => {
+      if (step !== "review:source-claimed") return;
+      planting = true;
+      try {
+        fs.rmSync(incoming, { force: true });
+        fs.mkdirSync(incoming);
+        fs.writeFileSync(path.join(incoming, "x"), "SECRET-CHILD");
+      } finally {
+        planting = false;
+      }
+    });
+    let walked = false;
+    const origRead = fs.readdirSync;
+    const origOpen = fs.openSync;
+    const hit = (target: unknown) => {
+      if (planting) return;
+      if (typeof target === "string" && (target.includes(`${path.sep}incoming${path.sep}`) || target.includes(`${path.sep}not_regular~${name}${path.sep}`))) walked = true;
+    };
+    fs.readdirSync = function (this: unknown, target: fs.PathLike, ...args: unknown[]) {
+      hit(target);
+      return Reflect.apply(origRead, this, [target, ...args]) as ReturnType<typeof fs.readdirSync>;
+    } as typeof fs.readdirSync;
+    fs.openSync = function (this: unknown, target: fs.PathOrFileDescriptor, ...args: unknown[]) {
+      hit(target);
+      return Reflect.apply(origOpen, this, [target, ...args]) as ReturnType<typeof fs.openSync>;
+    } as typeof fs.openSync;
+    let r: ReturnType<typeof routeOutboxes>;
+    try {
+      r = routeOutboxes(p, undefined, routing());
+    } finally {
+      fs.readdirSync = origRead;
+      fs.openSync = origOpen;
+      setFaultHook(undefined);
+    }
+    expect(walked).toBe(false);
+    expect(r.rejected.map((item) => item.reason)).toEqual(["not_regular"]);
+    expect(r.delivered).toEqual([]);
+    const archived = path.join(settlementDir(p), "rejected", `not_regular~${name}`);
+    expect(fs.lstatSync(archived).isDirectory()).toBe(true);
+    expect(fs.readFileSync(path.join(archived, "x"), "utf8")).toBe("SECRET-CHILD");
+    expect(inboxTexts(p, IMPLEMENTER)).toEqual([]);
+    put(p, REVIEWER, name, mail(goodFm()));
+    const next = routeOutboxes(p, undefined, routing());
+    expect(next.delivered.map((item) => item.verdict)).toEqual(["pass"]);
+    expect(inboxTexts(p, IMPLEMENTER)).toHaveLength(1);
   });
 });

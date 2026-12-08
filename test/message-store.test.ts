@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Invoker, WakeResult } from "../src/adapters/index.js";
 import { runTeam } from "../src/dispatcher.js";
 import { finishDone, listUnread, routeOutboxes } from "../src/mailbox.js";
-import { beginAttempt, claimMessages, commitClaim, loadClaim, recoverRunMail, setFaultHook } from "../src/message-store.js";
+import { beginAttempt, claimMessages, commitClaim, loadClaim, parkOutbox, publishExclusiveFile, recoverRunMail, setFaultHook } from "../src/message-store.js";
 import { inboxDir, outboxDir } from "../src/policy.js";
 import { bindRunProject, loadRunState } from "../src/run-store.js";
 import { prepareTask } from "../src/task.js";
@@ -295,5 +295,74 @@ describe("beginAttempt numbering", () => {
     expect(() => beginAttempt(runDir, claim.id)).toThrow(/attempt numbers exhausted/);
     expect(snapshot(dir)).toEqual(before);
     expect(fs.readdirSync(dir).sort()).toEqual(names);
+  });
+});
+
+describe("parkOutbox overwrite", () => {
+  it("default park replaces a same-named earlier file", () => {
+    const runDir = fs.mkdtempSync(path.join(os.tmpdir(), "lyceum-park-"));
+    const outbox = path.join(runDir, "outbox");
+    fs.mkdirSync(outbox);
+    fs.writeFileSync(path.join(outbox, "a.md"), "first");
+    parkOutbox(runDir, outbox, "c-a1");
+    fs.writeFileSync(path.join(outbox, "a.md"), "second");
+    parkOutbox(runDir, outbox, "c-a1");
+    const parked = path.join(runDir, "mail", "attempts", "c-a1", "outbox", "a.md");
+    expect(fs.readFileSync(parked, "utf8")).toBe("second");
+    expect(fs.readdirSync(path.dirname(parked))).toEqual(["a.md"]);
+    fs.rmSync(runDir, { recursive: true, force: true });
+  });
+
+  it("noOverwrite keeps the earlier bytes and stores the new file beside them", () => {
+    const runDir = fs.mkdtempSync(path.join(os.tmpdir(), "lyceum-park-"));
+    const outbox = path.join(runDir, "outbox");
+    fs.mkdirSync(outbox);
+    fs.writeFileSync(path.join(outbox, "a.md"), "first");
+    parkOutbox(runDir, outbox, "c-a1");
+    fs.writeFileSync(path.join(outbox, "a.md"), "second");
+    parkOutbox(runDir, outbox, "c-a1", { noOverwrite: true });
+    const dest = path.join(runDir, "mail", "attempts", "c-a1", "outbox");
+    expect(fs.readFileSync(path.join(dest, "a.md"), "utf8")).toBe("first");
+    const extra = fs.readdirSync(dest).filter((name) => name !== "a.md");
+    expect(extra).toHaveLength(1);
+    expect(fs.readFileSync(path.join(dest, extra[0] ?? ""), "utf8")).toBe("second");
+    fs.rmSync(runDir, { recursive: true, force: true });
+  });
+});
+
+describe("publishExclusiveFile", () => {
+  it("rejects an exclusive publish whose existing bytes differ", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lyceum-pub-"));
+    try {
+      publishExclusiveFile(dir, "snap.md", Buffer.from("same"));
+      expect(() => publishExclusiveFile(dir, "snap.md", Buffer.from("same"))).not.toThrow();
+      expect(() => publishExclusiveFile(dir, "snap.md", Buffer.from("other"))).toThrow(expect.objectContaining({ code: "EEXIST", message: expect.stringMatching(/different bytes/) }));
+      expect(fs.readFileSync(path.join(dir, "snap.md")).equals(Buffer.from("same"))).toBe(true);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps the write errno when temp cleanup fails", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lyceum-pub-"));
+    const origWrite = fs.writeSync;
+    const origRm = fs.rmSync;
+    fs.writeSync = (() => {
+      const err = new Error("disk") as NodeJS.ErrnoException;
+      err.code = "ENOSPC";
+      throw err;
+    }) as typeof fs.writeSync;
+    fs.rmSync = (() => {
+      const err = new Error("cleanup") as NodeJS.ErrnoException;
+      err.code = "EIO";
+      throw err;
+    }) as typeof fs.rmSync;
+    try {
+      expect(() => publishExclusiveFile(dir, "snap.md", Buffer.from("bytes"))).toThrow(expect.objectContaining({ code: "ENOSPC", cause: expect.objectContaining({ code: "EIO" }) }));
+    } finally {
+      fs.writeSync = origWrite;
+      fs.rmSync = origRm;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { cutUtf8, findOnPath, readRegularFileCappedNoFollow, trimPartialUtf8 } from "../src/fs-util.js";
 
 let dir: string;
@@ -111,6 +111,46 @@ describe("readRegularFileBoundedStat", () => {
     const f = path.join(dir, "f");
     fs.writeFileSync(f, Buffer.alloc(65537, 1));
     expect(readRegularFileBoundedStat(f, 65536)).toEqual({ ok: false, reason: "oversize" });
+  });
+
+  /** The second `fstatSync` inside one bounded read. Deleting that one comparison must turn the matching test red. */
+  async function changedStat(field: string, patch: (st: fs.Stats) => fs.Stats): Promise<void> {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "lyceum-bound-"));
+    const f = path.join(dir, "f");
+    fs.writeFileSync(f, "hello");
+    const { readRegularFileBoundedStat } = await import("../src/fs-util.js");
+    const orig = fs.fstatSync.bind(fs);
+    let n = 0;
+    const spy = vi.spyOn(fs, "fstatSync").mockImplementation((fd) => {
+      const st = orig(fd as number);
+      n += 1;
+      return n === 2 ? patch(st) : st;
+    });
+    try {
+      expect(readRegularFileBoundedStat(f, 100), field).toEqual({ ok: false, reason: "changed" });
+    } finally {
+      spy.mockRestore();
+    }
+  }
+
+  it("changed when the second fstat type differs", async () => {
+    await changedStat("type", (st) => Object.assign(Object.create(Object.getPrototypeOf(st)), st, { mode: (st.mode & ~0o170000) | 0o040000 }));
+  });
+
+  it("changed when the second fstat ino differs", async () => {
+    await changedStat("ino", (st) => Object.assign(Object.create(Object.getPrototypeOf(st)), st, { ino: st.ino + 1 }));
+  });
+
+  it("changed when the second fstat size differs", async () => {
+    await changedStat("size", (st) => Object.assign(Object.create(Object.getPrototypeOf(st)), st, { size: st.size + 1 }));
+  });
+
+  it("changed when the second fstat mtime differs", async () => {
+    await changedStat("mtime", (st) => Object.assign(Object.create(Object.getPrototypeOf(st)), st, { mtimeMs: st.mtimeMs + 1 }));
+  });
+
+  it("changed when the second fstat ctime differs", async () => {
+    await changedStat("ctime", (st) => Object.assign(Object.create(Object.getPrototypeOf(st)), st, { ctimeMs: st.ctimeMs + 1 }));
   });
 });
 
