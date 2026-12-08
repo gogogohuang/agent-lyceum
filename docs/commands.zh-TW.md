@@ -282,6 +282,22 @@ agent-lyceum 會驗證結果：整理前存在的每個檔案，都必須還在�
 
 `tidy` 會把 `decided` 超過 30 天的已決議提案封存到 `proposals/.archive/<時間戳>/`；`tidy --undo` 可還原。
 
+## eval
+
+**用法：** `eval trend [-p name] [--playbook type] [--window n] [--json]` · `eval changes [-p name] [--playbook type] [--window n] [--json]`
+
+讀取專案的 run 並做比較。兩個子指令都只讀取，絕不寫入 `runs/`。
+
+- `eval trend`：把 run 依開始時間排序，每 `--window` 個 run（預設 10）切成一個視窗。每個視窗顯示第一個與最後一個 run、run 數、乾淨完成率、rounds 中位數與 output tokens 中位數。
+- `eval changes`：找出每一個 run 的設定快照與前一個 run 不同的分界點（`AGENT.md` 改變、`COMMON.md` 改變、生效中的 records 新增或移除、agent-lyceum 版本改變），並顯示分界前後的同樣數字。每一側取最靠近分界、同 playbook 的至多 `--window` 個 run，並以相鄰分界為界；任一側都不會越過沒有快照的 run 往前取。
+- `--playbook type`：只看該 playbook 的 run。playbook 取自 lead 在該 run 寄出的第一個任務（沒有則為 `unknown`）。篩完沒有 run 時輸出 `無資料`，退出碼為 `0`。
+- `--window n`：必須是正整數，否則退出碼為 `1`。
+- `--json`：輸出 `{ "windows": [...], "skipped": n }` 或 `{ "changes": [...], "skipped": n }`。
+
+**指標。** *乾淨完成* 指 `outcome: completed` 且 `end_reason: done`。rounds 與 output tokens 取自 `state.json`。少於 5 個 run 的視窗顯示 `樣本不足`，不給比率或中位數；`eval changes` 也不比較少於 5 個 run 的一側。`state.json` 讀不了的 run 會被略過，並在輸出中列出略過的數量。
+
+**限制。** 這些數字是相關，非因果：任務難度各異，playbook 只是粗略的控制。只有此功能之後開始的 run 才有 `eval-snapshot.json`；較舊的 run 仍會出現在 `eval trend`，但無法對應到設定變動。
+
 ## 中止 run
 
 **中止 run：** Ctrl-C（或 SIGTERM）會乾淨地取消 run：執行中的 agent 先收到 SIGTERM，5 秒後 SIGKILL（連同整個子程序樹），未讀信件保留、專案鎖釋放，exit code 為 `130`；之後可用 `agent-lyceum resume` 接續。再按一次 Ctrl-C 會立刻結束。`npx`、`npm exec`／`npm run` 與 `tsx` 不會轉送 SIGHUP：這類啟動器結束時（例如關閉終端機），`run`、`resume`、`call` 會以同樣方式取消（exit code `130`），`tidy` 則還原快照並以 `1` 結束。若要讓 run 在啟動器結束後繼續，請直接執行已安裝的 `agent-lyceum`；在 npm script 內會繼承 `npm_execpath`，須改用 `env -u npm_execpath agent-lyceum …`。超過 `wake_timeout_sec` 的喚醒也以與 Ctrl-C 相同的方式停止，並算作一次失敗的嘗試。每次嘗試完整的 stdout／stderr 都寫在 `runs/<run-id>/mail/attempts/<attempt>/log/`，記憶體中每個串流只保留最後 64 KiB。
