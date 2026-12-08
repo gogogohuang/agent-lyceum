@@ -37,6 +37,8 @@ import { claudeQuota, codexQuota, cursorQuota, type QuotaReport } from "./quota.
 import { summarizeProgress } from "./summarize.js";
 import { assertDecisionWriteChain, assertLiveReportMatches, assertReportBackup, reportHasDecisions, saveRunDecisions } from "./decision-log.js";
 import { createConsoleDeps } from "./web-console.js";
+import { changePoints, loadEvalRuns, windows } from "./eval-metrics.js";
+import { formatChanges, formatTrend } from "./eval-report.js";
 
 const program = new Command();
 program
@@ -1144,10 +1146,49 @@ program
     }
   });
 
+const evalCmd = program
+  .command("eval")
+  .summary("Compare run results across windows and across config changes (reads only)")
+  .description(
+    "Read-only. Compares runs by clean completion (outcome completed and end_reason done), median rounds and median output tokens.\n\n" +
+      "Subcommands:\n  - trend: one line per window of runs, oldest first\n  - changes: before/after windows around each config change recorded in the run snapshots\n\n" +
+      "The numbers are correlations, not causes. Only runs started after snapshots were added can be tied to a config change.",
+  );
+
+for (const sub of ["trend", "changes"] as const) {
+  evalCmd
+    .command(sub)
+    .description(sub === "trend" ? "Clean-completion rate, median rounds and tokens per window of runs." : "Metrics before and after each config change. Needs at least 5 runs on each side.")
+    .option("-p, --project <name>")
+    .option("--playbook <type>", "only runs of this playbook")
+    .option("--window <n>", "runs per window (default 10)")
+    .option("--json", "print JSON")
+    .action((opts: { project?: string; playbook?: string; window?: string; json?: boolean }) => {
+      try {
+        if (opts.window !== undefined && !/^[1-9][0-9]*$/.test(opts.window)) fail("--window must be a positive integer.");
+        const size = opts.window === undefined ? 10 : Number(opts.window);
+        const pr = loadProject(opts.project);
+        const loaded = loadEvalRuns(pr.paths.runs, pr.lead);
+        const runs = opts.playbook !== undefined ? loaded.runs.filter((r) => r.playbook === opts.playbook) : loaded.runs;
+        const snapshotMissing = runs.filter((r) => !r.snapshot).length;
+        const emit = (json: unknown, text: string): void => console.log(opts.json ? JSON.stringify(json, null, 2) : text);
+        if (sub === "trend") {
+          const stats = windows(runs, size);
+          emit({ windows: stats, skipped: loaded.skipped, snapshotMissing }, formatTrend(stats, loaded.skipped, snapshotMissing));
+        } else {
+          const points = changePoints(runs, size);
+          emit({ changes: points, skipped: loaded.skipped, snapshotMissing }, formatChanges(points, loaded.skipped, snapshotMissing, runs.length));
+        }
+      } catch (e) {
+        fail(e instanceof ConfigError ? e.message : (e as Error).message);
+      }
+    });
+}
+
 // `--help` lists the commands in three layers.
 const HELP_LAYERS: Record<string, string[]> = {
   "Project:": ["init", "project"],
-  "Diagnose:": ["doctor", "status"],
+  "Diagnose:": ["doctor", "status", "eval"],
   "Run:": ["run", "resume", "clear", "call", "tidy", "proposals"],
   "Try it:": ["demo"],
 };

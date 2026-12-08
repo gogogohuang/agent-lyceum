@@ -32,6 +32,7 @@ import { bindRunProject, CHECKOUT_SCHEMA_VERSION, newRunId, newRunState, roundLi
 import { soloProject } from "./solo.js";
 import { taskMessageBody, type PreparedTask } from "./task.js";
 import { must } from "./assert.js";
+import { buildEvalSnapshot, writeEvalSnapshot } from "./eval-snapshot.js";
 import { modelForTier, wakeTier } from "./tiers.js";
 import { manualPrCommands, openPullRequest, prBody, prTitle, realRunner, type CommandRunner, type PrOutcome } from "./open-pr.js";
 
@@ -399,6 +400,12 @@ export class RunSession {
       if (plan.taskBranch !== undefined) state.schema_version = CHECKOUT_SCHEMA_VERSION;
       const seed = parseSteps(task!.content, false);
       if (seed.length) state.steps = seed;
+      // What the team ran with, kept for eval only (never given to an agent). A failure here must not stop the run.
+      try {
+        writeEvalSnapshot(runDir, buildEvalSnapshot(project));
+      } catch (e) {
+        state.notes = [...(state.notes ?? []), `Could not write the eval snapshot: ${e instanceof Error ? e.message : String(e)}`];
+      }
     }
     const saveState = () => saveRunState(runDir, state);
 
