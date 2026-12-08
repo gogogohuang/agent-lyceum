@@ -415,7 +415,8 @@ function isAncestor(parent: string, child: string): boolean {
  */
 export async function wakeWithRollback(j: RollbackWake): Promise<{ ok: true } | { ok: false; problems: string[] }> {
   const { project } = j;
-  const agent = project.agents[j.agentName]!;
+  // Maintenance wakes (tidy, proposals review, from-pr) use the runtime CLI default, not the agent's task model.
+  const agent = { ...project.agents[j.agentName]!, model: undefined };
   const watched = [commonFile(project)].filter((f) => fs.existsSync(f));
   const watchedBefore = watched.map((f) => fs.readFileSync(f, "utf8"));
   const othersBefore = j.others.map((d) => fingerprint(d));
