@@ -289,6 +289,23 @@ describe("tidyMemory", () => {
     expect(readTidyState(d)).toMatchObject({ head: git(env.repo, "rev-parse", "HEAD"), archive: res[0]!.archive });
   });
 
+  it("wakes on the runtime's default model, not the agent's configured model", async () => {
+    env = makeMemoryEnv();
+    seed(env);
+    const project = env.project();
+    project.agents.lead!.model = "claude-opus-5-5";
+    let seen: string | undefined = "unset";
+    const invoker: Invoker = async (input) => {
+      seen = input.agent.model;
+      report(archiveOf(input.userPrompt));
+      return OK;
+    };
+    const res = await tidyMemory({ project, layer: "project", agent: "lead", invoker, say: () => {} });
+    expect(res[0]?.status).toBe("tidied");
+    expect(seen).toBeUndefined();
+    expect(project.agents.lead!.model).toBe("claude-opus-5-5");
+  });
+
   it("rolls everything back and keeps the old baseline when a file vanished", async () => {
     env = makeMemoryEnv();
     initGitRepo(env.repo);
