@@ -312,17 +312,30 @@ agent-lyceum 會驗證結果：整理前存在的每個檔案，都必須還在�
 
 **`reason` 值與優先序。** `fallback` → `retry` → `redo` → `dispatcher_failure` → lead user/task 的 `follow_up`|`init` → `mail:<type>`（若 `<type>` 不符合 `[A-Za-z0-9_.-]{1,32}` 則為 `mail:other`）→ `unknown`。`attempt == 0` 只做字面計數（不證明「沒有 fallback」）。
 
-**彙總。** 總 wake 數（去重後的列 = attempts）與有列的 distinct rounds；reason 分布；duration/contextBuild/runtime 的總和與平均；contextBytes 總和／平均與依來源的總和／平均；outcome 計數（`success`、`failed`、`cancelled`）。每個總和／平均只算有該值的列，並顯示樣本數 `n`；零樣本時文字顯示 `n/a`，JSON 為 `null` 且 `n: 0` — 從不捏造 0。Phase 1 永不產生 `blocked`：顯示 `n/a` 並註明未分類。Token 指標（`inputTokens`／`outputTokens`／`cacheReadTokens`）為 `n/a`（Phase 1 未收集）。Prompt-cache 的 write tokens 不是 cached input，不進此欄位。
+**彙總。** 總 wake 數（去重後的 `kind: "wake"` 列 = attempts）與有列的 distinct rounds；reason 分布；duration/contextBuild/runtime 的總和與平均；contextBytes 總和／平均與依來源的總和／平均；outcome 計數（`success`、`failed`、`cancelled`）。每個總和／平均只算有該值的 wake 列，並顯示樣本數 `n`；零樣本時文字顯示 `n/a`，JSON 為 `null` 且 `n: 0` — 從不捏造 0。Phase 1 永不產生 `blocked`：顯示 `n/a` 並註明未分類。Token 指標（`inputTokens`／`outputTokens`／`cacheReadTokens`）為 `n/a`（Phase 1 未收集）。Prompt-cache 的 write tokens 不是 cached input，不進此欄位。skip 列永不進入這些合計（見下）。
 
-**覆蓋率。** 分母 = 選取的已結束 run 的 `state.wakes` distinct rounds（含 legacy；legacy rounds 算未覆蓋）。報告：有列的 rounds；`roundsInInstrumentedRuns`（有可讀 metrics 檔的 run 的 rounds）；legacy run（僅 ENOENT — 完全沒有 `wake-metrics.jsonl`）及其 rounds；無法讀取的 metrics 路徑（目錄／symlink／權限／IO）及其 rounds（與 legacy 分開）；中斷且無列的 rounds（`WakeRecord.error === "interrupted"`）；其他缺漏（缺口或寫入失敗）；孤兒列；重複列；畸形行；無效列；截斷尾；超長／截斷讀取。僅在分母非零時給百分比。當 `legacyRuns > 0` 時，文字輸出會提示 instrumented-only 視圖是 `roundsWithRow` 對 `roundsInInstrumentedRuns`。覆蓋率以已記錄的 wake state 為準；state 存檔與 append 之間的崩潰可能留下缺口；持久化非原子。
+**跳過決策（`kind: "wake-skip"`）。** 以 best-effort 寫進同一個 `wake-metrics.jsonl`，與 `WakeRecord`、attempt、round、`status --json` 無關。skip 不是 attempt：沒有 `wakeId`、不加 round、不呼叫 runtime。JSON 永遠含 `skips: { "total": n, "byReason": { "no-actionable-work": a, "already-running": b, "already-processed": c } }`（沒有 skip 時為 0）。文字輸出 `skips  total=N  no-actionable-work=a  already-running=b  already-processed=c`。三種 reason：
 
-**讀取上限。** 軟上限：每行本文 **64 KiB**（`WAKE_METRICS_MAX_LINE_BYTES`），每個 run 檔合計讀取 **16 MiB**（`WAKE_METRICS_MAX_TOTAL_BYTES`）。剛好等於上限且以 LF 結尾的檔不算 `truncatedRead`；上限切在行中間才是 `truncatedRead`（不是 torn tail）。完整但 schema 錯誤、且沒有結尾 LF 的 JSON 算無效／畸形列，不是 torn tail。
+- `no-actionable-work` — 候選 wake 的未讀佇列為空（信箱空本身不是這項；會先跑 held／`pending` 指派、nudge、stall）。
+- `already-running` — 同一個執行身分已經排定：收件匣未讀或在 `pending/`，或在未結束的 claim（`claimed`／`output_ready`）裡，包括處理它的 wake 已結束、但該 claim 尚未 commit／retired。選填 `earlier` 為 `queued` 或 `claimed`。
+- `already-processed` — 先前那封信已完成／已讀（在 `read/` 或 claim 已 `committed`）。選填 `earlier` 為 `read`。勿與上方「已排定」混淆。
+
+**覆蓋率。** 分母 = 選取的已結束 run 的 `state.wakes` distinct rounds（含 legacy；legacy rounds 算未覆蓋）。報告：有列的 rounds；`roundsInInstrumentedRuns`（有可讀 metrics 檔、且至少有一類非 skip 列的 run 的 rounds）；legacy run（ENOENT — 完全沒有 `wake-metrics.jsonl` — **或** 可讀檔內只保留有效的 `wake-skip` 列）及其 rounds；無法讀取的 metrics 路徑（目錄／symlink／權限／IO）及其 rounds（與 legacy 分開）；中斷且無列的 rounds（`WakeRecord.error === "interrupted"`）；其他缺漏（缺口或寫入失敗）；孤兒列；重複列；畸形行；無效列；截斷尾；超長／截斷讀取。僅含有效 skip 的檔仍會計入 skip 數，即使覆蓋率把它算成 legacy。僅在分母非零時給百分比。當 `legacyRuns > 0` 時，文字輸出會提示 instrumented-only 視圖是 `roundsWithRow` 對 `roundsInInstrumentedRuns`。覆蓋率以已記錄的 wake state 為準；state 存檔與 append 之間的崩潰可能留下缺口；持久化非原子。
+
+**讀取上限。** 軟上限：每行本文 **64 KiB**（`WAKE_METRICS_MAX_LINE_BYTES`），每個 run 檔合計讀取 **16 MiB**（`WAKE_METRICS_MAX_TOTAL_BYTES`）。wake 列與 skip 列共用這 16 MiB；上限在 EOF 前停下會設 `truncatedReads`，檔尾任一類列都可能被略過。剛好等於上限且以 LF 結尾的檔不算 `truncatedRead`；上限切在行中間才是 `truncatedRead`（不是 torn tail）。完整但 schema 錯誤、且沒有結尾 LF 的 JSON 算無效／畸形列，不是 torn tail。
 
 **resume 做什麼。** 中斷的 active wake 會在 `state.wakes` 重建為 `error: "interrupted"`，且不捏造 metrics 列。被截斷的 JSONL 尾保留原樣；下一次 append 會插入 LF，讓不完整位元組自成一行（計為畸形），新列保持有效。同一 round 若有衝突的重複 state 記錄，以第一筆決定是否算中斷。
 
-**擷取基準線。** 用 `eval wakes --run <id> --json` 記錄優化前基準，並註明所用的 runtime、model、專案與任務。fake-invoker 執行只驗證儀器本身。
+**擷取基準線。** 用 `eval wakes --run <id> --json` 記錄優化前基準，並註明所用的 runtime、model、專案與任務。fake-invoker 執行只驗證儀器與 skip 報告，不是真實 runtime 的減少量測。
 
 *已記錄基準線（2026-12-09，`main` 於 723c089，runtime `claude-code`）。* 工作負載：`agent-lyceum demo --runtime claude-code`（lead 把 `slugify()` 交給 `fe-member`，`qa-member` 驗證），在各自獨立的 sandbox 跑 3 次。3 次皆 exit 0；每次 5 個 wake、皆為 attempt 0、皆 `success`，reason 為 `init` 1／`mail:task` 2／`mail:reply` 2，coverage 100%。`durationMs` 總計 67,696–72,015（每 wake 平均 13.5–14.4 秒，幾乎全是 `runtimeMs`；`contextBuildMs` 約 3–5 ms）。`contextBytes` 總計 70,714–71,515（每 wake 平均約 14.1–14.3 KB）。每個 run 各來源 bytes：protocol 51,604、persona 7,475、memory 6,640、project 2,160（3 次完全相同）、mailbox 2,835–3,636、redo 0。Token：n/a（Phase 2）。限制：小型玩具工作負載、僅 3 次、僅 Claude，不代表真實專案，耗時也不能跨機器比較。此基準沒有冗餘 wake（無 retry/fallback/redo），對 #210 只能支撐「不退化」檢查，不能支撐「減少 wake」的宣稱。
+
+*Fake-invoker 比較（#210／spec 33）。* 來源：fixture 經 `loadEvalRuns` + `aggregateWakeMetrics` 的彙總 JSON（與 `eval wakes --json` 同一路徑），不是貼上的 CLI stdout。fixture：[test/wake-guards-baseline.test.ts](../test/wake-guards-baseline.test.ts)。on／off 開關（`setDuplicateRejectionForTest`）只影響 T16 重送拒絕，且僅測試可用 — 沒有 CLI 旗標、環境變數或 `project.yaml` key。以下兩組結果與上方 Claude 基準分開：
+
+- **W0（demo 形狀、無冗餘信件）：** 守衛 on 與 off 皆為 `totalWakes` 5、`skips.total` 0，角色 lead 3／fe-member 1／qa-member 1。相對五次 wake 的 demo 形狀無退步。
+- **W1（刻意把同一封 fe-member task 再投一次）：** on → `totalWakes` 6、`skips.total` 1、`already-processed` 1（`earlier: "read"`），角色 lead 4／fe-member 1／qa-member 1（拒信通知會多叫醒 lead 一次）。off → `totalWakes` 7、`skips.total` 0，角色 lead 4／fe-member 2／qa-member 1（重送到達 fe-member；它的 reply 叫醒 lead，取代拒信通知）。off 減 on = 1 次實際執行的 wake。冗餘 fixture 只多存這一筆 skip，不是五次 wake 的不退化宣稱。
+
+限制：fake invoker、劇本玩具工作量、未做真實 runtime 驗證、沒有通用的 wake 減少比率。
 
 **限制。** 僅 best-effort；無 fsync；可能有缺口；Phase 1 不收集 `blocked` 與 tokens；較舊的 run 沒有列；時長不可跨機器比較；dispatcher／scheduler 從不讀 metrics 來決定工作。
 
