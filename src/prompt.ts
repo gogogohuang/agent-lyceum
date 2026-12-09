@@ -131,13 +131,23 @@ export interface PromptSegment {
   text: string;
 }
 
-type AttrLine = { source: PromptSource; line: string };
+type AttrLine = {
+  source: PromptSource;
+  line: string;
+  /** Separator placed on this piece when appending after the previous piece. Default `"\\n"` (join separators belong to the following segment). Use `""` for mid-line splits. */
+  sep?: "\n" | "";
+};
 
 function attrLines(source: PromptSource, lines: readonly string[]): AttrLine[] {
   return lines.map((line) => ({ source, line }));
 }
 
-/** Merge consecutive same-source lines with `\\n`; a source change keeps the joining `\\n` on the following segment. */
+/** One logical line split across sources; pieces after the first glue with `sep: ""` (no invented separator). */
+function splitAttributedLine(pieces: ReadonlyArray<{ source: PromptSource; text: string }>): AttrLine[] {
+  return pieces.map((p, i) => (i === 0 ? { source: p.source, line: p.text } : { source: p.source, line: p.text, sep: "" as const }));
+}
+
+/** Merge consecutive same-source pieces; a source change keeps the joining separator on the following segment. */
 function joinAttributed(lines: AttrLine[]): PromptSegment[] {
   if (lines.length === 0) return [];
   const parts: PromptSegment[] = [];
@@ -145,11 +155,12 @@ function joinAttributed(lines: AttrLine[]): PromptSegment[] {
   let text = lines[0]!.line;
   for (let i = 1; i < lines.length; i++) {
     const L = lines[i]!;
-    if (L.source === source) text += `\n${L.line}`;
+    const sep = L.sep ?? "\n";
+    if (L.source === source) text += `${sep}${L.line}`;
     else {
       parts.push({ source, text });
       source = L.source;
-      text = `\n${L.line}`;
+      text = `${sep}${L.line}`;
     }
   }
   parts.push({ source, text });
@@ -455,15 +466,40 @@ export function buildSystemPromptParts(project: ResolvedProject, agent: Resolved
   const recipients =
     agent.canMessage === "all" ? mates : agent.canMessage.filter((n) => project.agents[n] && n !== agent.name);
   const isLead = agent.name === project.lead;
+  const intro: AttrLine[] = isLead
+    ? splitAttributedLine([
+        { source: "protocol", text: `You are **${agent.name}**, the lead of the team "` },
+        { source: "project", text: project.name },
+        {
+          source: "protocol",
+          text: `". You do not edit product code. You read the repository \`${repoDirFor(project, agent.name)}\` and send the change to a teammate. A one-line fix is \`run --agent <name>\` of the agent who writes it.`,
+        },
+      ])
+    : agent.instance && agent.instance.k >= 2
+      ? splitAttributedLine([
+          {
+            source: "protocol",
+            text: `You are **${agent.name}**, instance ${agent.instance.k} of **${agent.instance.role}** in the team "`,
+          },
+          { source: "project", text: project.name },
+          {
+            source: "protocol",
+            text: `". Other instances of ${agent.instance.role} may be working on other tasks at the same time, each in its own worktree. You work in the repository \`${repoDirFor(project, agent.name)}\`.`,
+          },
+        ])
+      : splitAttributedLine([
+          { source: "protocol", text: `You are **${agent.name}**, a member of the team "` },
+          { source: "project", text: project.name },
+          {
+            source: "protocol",
+            text: `". You work in the repository \`${repoDirFor(project, agent.name)}\`.`,
+          },
+        ]);
   const lines: AttrLine[] = [
     { source: "persona", line: readPersona(agent) },
     ...attrLines("protocol", ["", "---", "", "# Team protocol (injected by agent-lyceum)", ""]),
+    ...intro,
     ...attrLines("protocol", [
-      isLead
-        ? `You are **${agent.name}**, the lead of the team "${project.name}". You do not edit product code. You read the repository \`${repoDirFor(project, agent.name)}\` and send the change to a teammate. A one-line fix is \`run --agent <name>\` of the agent who writes it.`
-        : agent.instance && agent.instance.k >= 2
-          ? `You are **${agent.name}**, instance ${agent.instance.k} of **${agent.instance.role}** in the team "${project.name}". Other instances of ${agent.instance.role} may be working on other tasks at the same time, each in its own worktree. You work in the repository \`${repoDirFor(project, agent.name)}\`.`
-          : `You are **${agent.name}**, a member of the team "${project.name}". You work in the repository \`${repoDirFor(project, agent.name)}\`.`,
       ...(agent.instance?.k === 1
         ? [
             `Other instances of you${(() => {
