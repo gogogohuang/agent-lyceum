@@ -124,6 +124,26 @@ describe("readWakeMetricsFile", () => {
     expect(r.skips).toEqual([]);
   });
 
+  it("skip row with impossible calendar at is invalid", () => {
+    const impossible = "2026-02-30T00:00:00.000Z";
+    expect(Number.isFinite(Date.parse(impossible))).toBe(true);
+    const bad = {
+      kind: "wake-skip",
+      v: 1,
+      runId: "run-a",
+      skipId: "ready:c1",
+      at: impossible,
+      agentId: "lead",
+      reason: "already-processed",
+      messageIds: ["m1"],
+      afterRound: 1,
+    };
+    const file = writeFile(WAKE_METRICS_FILE, `${JSON.stringify(bad)}\n`);
+    const r = readWakeMetricsFile(file, { knownRounds: new Set([1]), runId: "run-a" });
+    expect(r.diagnostics.invalidRows).toBe(1);
+    expect(r.skips).toEqual([]);
+  });
+
   it("parses wake-skip rows: first skipId wins, v!==1 and future stay unknownKind, bad reason is invalid", () => {
     const a = row(1);
     const b = row(2);

@@ -224,23 +224,39 @@ export function previousClaim(runDir: string, agent: string, exceptId: string): 
 const CLAIM_STATUSES: ReadonlySet<ClaimStatus> = new Set(["claimed", "output_ready", "committed", "abandoned"]);
 
 /**
+ * Writer `created` must be a finite instant whose exact form is `new Date(ms).toISOString()`.
+ * Rejects offset spellings and impossible calendar dates that Date.parse still accepts.
+ */
+function writerCreatedInstantMs(created: string): number | undefined {
+  const ms = Date.parse(created);
+  if (!Number.isFinite(ms)) return undefined;
+  if (new Date(ms).toISOString() !== created) return undefined;
+  return ms;
+}
+
+/**
  * Fields the skip classifier uses for ordering/status. Invalid → unusable (omit via metrics_error),
  * not a silent clean miss. A valid claim for another messageId is fine.
  */
-function usableClaimForLookup(parsed: unknown): { message_ids: string[]; status: ClaimStatus; created: string } | undefined {
+function usableClaimForLookup(
+  parsed: unknown,
+): { message_ids: string[]; status: ClaimStatus; created: string; createdMs: number } | undefined {
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
   const c = parsed as Record<string, unknown>;
   if (!Array.isArray(c.message_ids) || !c.message_ids.every((id) => typeof id === "string" && id.length > 0)) return undefined;
   if (typeof c.status !== "string" || !CLAIM_STATUSES.has(c.status as ClaimStatus)) return undefined;
-  if (typeof c.created !== "string" || !Number.isFinite(Date.parse(c.created))) return undefined;
-  return { message_ids: c.message_ids as string[], status: c.status as ClaimStatus, created: c.created };
+  if (typeof c.created !== "string") return undefined;
+  const createdMs = writerCreatedInstantMs(c.created);
+  if (createdMs === undefined) return undefined;
+  return { message_ids: c.message_ids as string[], status: c.status as ClaimStatus, created: c.created, createdMs };
 }
 
 /**
  * Read-only: the newest usable claim that lists `messageId`, or undefined when the scan is clean and finds none.
  * Confirmed absence of `claims/` (ENOENT) is a clean miss. Enumeration errors (ELOOP, EIO, …) and unusable
- * `.json` candidates (FIFO, symlink, bad JSON, invalid classifier fields) throw so the skip emitter omits the
- * row — never a false queued. A valid match beside an unusable sibling still wins. Never blocks on a FIFO.
+ * `.json` candidates (FIFO, symlink, bad JSON, invalid classifier fields, non-writer `created`) throw so the
+ * skip emitter omits the row — never a false queued. Ranking uses the parsed instant. A valid match beside an
+ * unusable sibling still wins. Never blocks on a FIFO.
  */
 export function openClaimStatusOf(runDir: string, messageId: string): ClaimStatus | undefined {
   const dir = path.join(mailDir(runDir), "claims");
@@ -251,7 +267,7 @@ export function openClaimStatusOf(runDir: string, messageId: string): ClaimStatu
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return undefined;
     throw new Error(`claim status lookup failed for ${dir}: ${err instanceof Error ? err.message : String(err)}`);
   }
-  let best: { status: ClaimStatus; created: string } | undefined;
+  let best: { status: ClaimStatus; createdMs: number } | undefined;
   let unusable = false;
   for (const name of names) {
     const file = path.join(dir, name);
@@ -273,7 +289,7 @@ export function openClaimStatusOf(runDir: string, messageId: string): ClaimStatu
       continue;
     }
     if (!c.message_ids.includes(messageId)) continue;
-    if (!best || c.created > best.created) best = { status: c.status, created: c.created };
+    if (!best || c.createdMs > best.createdMs) best = { status: c.status, createdMs: c.createdMs };
   }
   if (best) return best.status;
   if (unusable) {

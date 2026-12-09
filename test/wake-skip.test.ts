@@ -118,6 +118,41 @@ describe("buildWakeSkipRow / parseWakeSkipRow", () => {
     expect(parseWakeSkipRow(null)).toBeNull();
   });
 
+  it("rejects an impossible calendar at even when Date.parse is finite", () => {
+    const impossible = "2026-02-30T00:00:00.000Z";
+    expect(Number.isFinite(Date.parse(impossible))).toBe(true);
+    expect(new Date(impossible).toISOString()).not.toBe(impossible);
+    const base = {
+      kind: "wake-skip",
+      v: 1,
+      runId: "run-a",
+      skipId: "ready:c1",
+      at: impossible,
+      agentId: "lead",
+      reason: "already-processed",
+      messageIds: ["m1"],
+      afterRound: 1,
+    };
+    expect(parseWakeSkipRow(base)).toBeNull();
+  });
+
+  it("still accepts valid UTC at with optional millisecond precision", () => {
+    const base = {
+      kind: "wake-skip",
+      v: 1,
+      runId: "run-a",
+      skipId: "ready:c1",
+      agentId: "lead",
+      reason: "already-processed",
+      messageIds: ["m1"],
+      afterRound: 1,
+    };
+    const withMs = { ...base, at: "2026-12-09T12:00:00.000Z" };
+    const withoutMs = { ...base, at: "2026-12-09T12:00:00Z" };
+    expect(parseWakeSkipRow(withMs)).toEqual(withMs);
+    expect(parseWakeSkipRow(withoutMs)).toEqual(withoutMs);
+  });
+
   it("returns null when earlier is invalid or mismatches reason", () => {
     const base = {
       kind: "wake-skip",

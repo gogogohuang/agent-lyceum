@@ -626,6 +626,65 @@ describe("openClaimStatusOf: unusable claims vs clean miss", () => {
     );
     expect(openClaimStatusOf(runDir, "m1")).toBeUndefined();
   });
+
+  it("noncanonical offset loses to a newer writer toISOString sibling (both enum orders)", () => {
+    const { runDir, claims } = claimsDir();
+    const offset = "2026-01-01T01:00:00.000+02:00";
+    const writer = "2026-01-01T00:00:00.001Z";
+    expect(Date.parse(offset)).toBeLessThan(Date.parse(writer));
+    expect(offset > writer).toBe(true);
+    expect(new Date(offset).toISOString()).not.toBe(offset);
+    const bodies = {
+      "a-offset.json": {
+        message_ids: ["m1"],
+        status: "committed",
+        created: offset,
+      },
+      "b-writer.json": {
+        message_ids: ["m1"],
+        status: "output_ready",
+        created: writer,
+      },
+    } as const;
+    for (const order of [
+      ["a-offset.json", "b-writer.json"],
+      ["b-writer.json", "a-offset.json"],
+    ] as const) {
+      for (const name of fs.readdirSync(claims)) fs.rmSync(path.join(claims, name));
+      for (const name of order) write(path.join(claims, name), JSON.stringify(bodies[name]));
+      expect(openClaimStatusOf(runDir, "m1")).toBe("output_ready");
+    }
+  });
+
+  it("impossible calendar created with no usable match is unusable", () => {
+    const { runDir, claims } = claimsDir();
+    const impossible = "2026-02-30T00:00:00.000Z";
+    expect(Number.isFinite(Date.parse(impossible))).toBe(true);
+    expect(new Date(impossible).toISOString()).not.toBe(impossible);
+    write(
+      path.join(claims, "bad-date.json"),
+      JSON.stringify({ message_ids: ["m1"], status: "committed", created: impossible }),
+    );
+    expect(() => openClaimStatusOf(runDir, "m1")).toThrow(/unusable|claim status lookup/);
+  });
+
+  it("ranks two valid writer timestamps one millisecond apart by instant (both enum orders)", () => {
+    const { runDir, claims } = claimsDir();
+    const older = "2026-01-01T00:00:00.000Z";
+    const newer = "2026-01-01T00:00:00.001Z";
+    const bodies = {
+      "older.json": { message_ids: ["m1"], status: "claimed", created: older },
+      "newer.json": { message_ids: ["m1"], status: "output_ready", created: newer },
+    } as const;
+    for (const order of [
+      ["older.json", "newer.json"],
+      ["newer.json", "older.json"],
+    ] as const) {
+      for (const name of fs.readdirSync(claims)) fs.rmSync(path.join(claims, name));
+      for (const name of order) write(path.join(claims, name), JSON.stringify(bodies[name]));
+      expect(openClaimStatusOf(runDir, "m1")).toBe("output_ready");
+    }
+  });
 });
 
 describe("first-settlement duplicate telemetry", () => {

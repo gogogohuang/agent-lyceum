@@ -76,12 +76,16 @@ function isSafeId(id: unknown): id is string {
   return true;
 }
 
-/** `new Date().toISOString()` shape: `YYYY-MM-DDTHH:mm:ss(.sss)?Z` with a finite Date.parse. */
+/** Writer-shaped UTC: `YYYY-MM-DDTHH:mm:ss(.sss)?Z`. Impossible calendars fail the round-trip below. */
 const ISO_AT_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{3})?Z$/;
 
 function isIsoAt(v: unknown): v is string {
   if (typeof v !== "string" || !ISO_AT_RE.test(v)) return false;
-  return Number.isFinite(Date.parse(v));
+  const ms = Date.parse(v);
+  if (!Number.isFinite(ms)) return false;
+  const iso = new Date(ms).toISOString();
+  // Exact toISOString, or the same instant without a trailing `.000` fraction.
+  return iso === v || (iso.endsWith(".000Z") && v === `${iso.slice(0, -5)}Z`);
 }
 
 /**
