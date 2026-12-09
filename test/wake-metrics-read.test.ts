@@ -106,6 +106,24 @@ describe("readWakeMetricsFile", () => {
     expect(r.diagnostics.malformedLines).toBe(0);
   });
 
+  it("skip row with non-ISO at is invalid", () => {
+    const bad = {
+      kind: "wake-skip",
+      v: 1,
+      runId: "run-a",
+      skipId: "ready:c1",
+      at: "yesterday",
+      agentId: "lead",
+      reason: "already-processed",
+      messageIds: ["m1"],
+      afterRound: 1,
+    };
+    const file = writeFile(WAKE_METRICS_FILE, `${JSON.stringify(bad)}\n`);
+    const r = readWakeMetricsFile(file, { knownRounds: new Set([1]), runId: "run-a" });
+    expect(r.diagnostics.invalidRows).toBe(1);
+    expect(r.skips).toEqual([]);
+  });
+
   it("parses wake-skip rows: first skipId wins, v!==1 and future stay unknownKind, bad reason is invalid", () => {
     const a = row(1);
     const b = row(2);

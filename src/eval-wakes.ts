@@ -7,7 +7,12 @@
  */
 import type { EvalRun } from "./eval-metrics.js";
 import type { PromptSource } from "./prompt.js";
-import { readWakeMetricsForRun, roundFromWakeId, type WakeMetricsReadDiagnostics } from "./wake-metrics-read.js";
+import {
+  readWakeMetricsForRun,
+  roundFromWakeId,
+  type WakeMetricsReadDiagnostics,
+  type WakeMetricsReadResult,
+} from "./wake-metrics-read.js";
 import type { WakeMetricRow } from "./wake-metrics.js";
 import type { WakeSkipReason } from "./wake-skip.js";
 import { WAKE_SKIP_REASONS } from "./wake-skip.js";
@@ -180,6 +185,21 @@ function applyRow(
 }
 
 /**
+ * Readable sidecar whose only kept lines are valid `wake-skip` rows (no wake row, orphan,
+ * invalid/malformed/unknown-kind line, torn tail, over-long line, or truncated read).
+ * Classified like a missing file for coverage; skips are still counted by the caller.
+ */
+function isSkipOnlySidecar(read: WakeMetricsReadResult): boolean {
+  if (read.skips.length < 1) return false;
+  if (read.rows.length > 0 || read.orphans.length > 0) return false;
+  const d = read.diagnostics;
+  if (d.malformedLines > 0 || d.invalidRows > 0 || d.tornTail > 0 || d.unknownKind > 0) return false;
+  // Over-long / truncated content is another non-skip line class; keep those runs instrumented.
+  if (d.overLongLines > 0 || d.truncatedRead) return false;
+  return true;
+}
+
+/**
  * Aggregate wake metrics for the selected finished runs. Uses `runDir` / `wakeRounds` when present
  * (filled by `loadEvalRuns`); otherwise skips metrics for that run.
  * Rows are not retained after their contribution is recorded.
@@ -274,12 +294,20 @@ export function aggregateWakeMetrics(input: AggregateWakeMetricsInput): WakeEval
       continue;
     }
 
-    roundsInInstrumentedRuns += distinctRounds.size;
-
     for (const skip of read.skips) {
       skipTotal++;
       skipByReason[skip.reason]++;
     }
+
+    // Skip-only sidecar (valid wake-skip rows, no other line of any kind): same coverage
+    // class as a missing file. Spec 33: skips do not enter coverage / instrumentation.
+    if (isSkipOnlySidecar(read)) {
+      legacyRuns++;
+      legacyRounds += distinctRounds.size;
+      continue;
+    }
+
+    roundsInInstrumentedRuns += distinctRounds.size;
 
     const rowRounds = new Set<number>();
     const dirKey = run.runDir;

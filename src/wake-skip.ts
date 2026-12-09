@@ -55,8 +55,12 @@ function isSafeId(id: unknown): id is string {
   return true;
 }
 
+/** `new Date().toISOString()` shape: `YYYY-MM-DDTHH:mm:ss(.sss)?Z` with a finite Date.parse. */
+const ISO_AT_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{3})?Z$/;
+
 function isIsoAt(v: unknown): v is string {
-  return typeof v === "string" && v.length >= 1 && v.length <= 64;
+  if (typeof v !== "string" || !ISO_AT_RE.test(v)) return false;
+  return Number.isFinite(Date.parse(v));
 }
 
 /** Build a v1 wake-skip row. Caller supplies a deterministic skipId and ISO `at`. */
