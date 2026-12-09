@@ -11,6 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { PromptSource } from "./prompt.js";
 import { WAKE_METRICS_FILE, type WakeContextItemRef, type WakeMetricOutcome, type WakeMetricRow } from "./wake-metrics.js";
+import { parseWakeSkipRow, type WakeSkipRow } from "./wake-skip.js";
 
 /** Soft cap for a single JSONL line body. A longer line is skipped and counted; its bytes still count toward the total. */
 export const WAKE_METRICS_MAX_LINE_BYTES = 64 * 1024;
@@ -51,10 +52,12 @@ export interface WakeMetricsReadDiagnostics {
   invalidRows: number;
   /** Last line has no trailing LF and cannot be parsed as JSON (0 or 1). */
   tornTail: number;
-  /** Lines whose `kind` is present but not `"wake"` (reserved for #210); ignored for aggregates. */
+  /** Lines whose `kind` is present but not `"wake"` / recognized `"wake-skip"` v1; ignored for aggregates. */
   unknownKind: number;
   /** Extra rows sharing a `wakeId` already kept (first wins). */
   duplicateWakeIds: number;
+  /** Extra rows sharing a `skipId` already kept (first wins). */
+  duplicateSkipIds: number;
   /** Valid wake rows whose wakeId round is not in the provided state rounds. */
   orphanRows: number;
   /** Lines that exceeded {@link WAKE_METRICS_MAX_LINE_BYTES} before a LF. */
@@ -74,6 +77,8 @@ export interface WakeMetricsReadResult {
   rows: WakeMetricRow[];
   /** Valid wake rows excluded from aggregates because their round is not in state.wakes. */
   orphans: WakeMetricRow[];
+  /** Deduplicated `kind:"wake-skip"` v1 rows (first skipId wins). Not part of wake coverage. */
+  skips: WakeSkipRow[];
   diagnostics: WakeMetricsReadDiagnostics;
 }
 
@@ -84,6 +89,7 @@ function emptyDiagnostics(): WakeMetricsReadDiagnostics {
     tornTail: 0,
     unknownKind: 0,
     duplicateWakeIds: 0,
+    duplicateSkipIds: 0,
     orphanRows: 0,
     overLongLines: 0,
     truncatedRead: false,
@@ -136,17 +142,24 @@ function parseContextSources(v: unknown): Record<PromptSource, number> | undefin
 }
 
 /**
- * Validate a parsed JSON value as a Phase-1 wake metrics row.
- * Returns `"unknown-kind"` when `kind` is a non-"wake" string (counted separately, not malformed).
- * When `expectedRunId` is set, `runId` must equal it and `wakeId` must be `${runId}:${canonicalRound}`.
+ * Validate a parsed JSON value as a Phase-1 wake metrics row, or a v1 wake-skip row.
+ * Returns `"unknown-kind"` when `kind` is neither `"wake"` nor recognized `"wake-skip"` (`v === 1`).
+ * When `expectedRunId` is set, `runId` must equal it; for wakes, `wakeId` must be `${runId}:${canonicalRound}`.
  */
 export function parseWakeMetricRow(
   value: unknown,
   opts: { expectedRunId?: string } = {},
-): WakeMetricRow | "unknown-kind" | undefined {
+): WakeMetricRow | WakeSkipRow | "unknown-kind" | undefined {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
   const o = value as Record<string, unknown>;
   if (typeof o.kind !== "string") return undefined;
+  if (o.kind === "wake-skip") {
+    if (o.v !== 1) return "unknown-kind";
+    const skip = parseWakeSkipRow(value);
+    if (!skip) return undefined;
+    if (opts.expectedRunId !== undefined && skip.runId !== opts.expectedRunId) return undefined;
+    return skip;
+  }
   if (o.kind !== "wake") return "unknown-kind";
   if (typeof o.runId !== "string" || typeof o.wakeId !== "string" || typeof o.agentId !== "string") return undefined;
   if (!isValidReason(o.reason) || !isSafeNonNegInt(o.attempt) || !isOutcome(o.outcome)) return undefined;
@@ -260,7 +273,7 @@ export interface ReadWakeMetricsOptions {
 function markUnreadable(diag: WakeMetricsReadDiagnostics, code: string): WakeMetricsReadResult {
   diag.unreadable = true;
   diag.unreadableCode = code;
-  return { rows: [], orphans: [], diagnostics: diag };
+  return { rows: [], orphans: [], skips: [], diagnostics: diag };
 }
 
 /**
@@ -274,7 +287,9 @@ export function readWakeMetricsFile(filePath: string, opts: ReadWakeMetricsOptio
   const diag = emptyDiagnostics();
   const rows: WakeMetricRow[] = [];
   const orphans: WakeMetricRow[] = [];
+  const skips: WakeSkipRow[] = [];
   const seen = new Set<string>();
+  const seenSkipIds = new Set<string>();
 
   let fd: number | undefined;
   try {
@@ -286,7 +301,7 @@ export function readWakeMetricsFile(filePath: string, opts: ReadWakeMetricsOptio
     const code = (e as NodeJS.ErrnoException).code ?? "unknown";
     if (code === "ENOENT") {
       diag.missingFile = true;
-      return { rows, orphans, diagnostics: diag };
+      return { rows, orphans, skips, diagnostics: diag };
     }
     return markUnreadable(diag, code === "ELOOP" ? "symlink" : code);
   }
@@ -326,6 +341,15 @@ export function readWakeMetricsFile(filePath: string, opts: ReadWakeMetricsOptio
       }
       if (row === "unknown-kind") {
         diag.unknownKind++;
+        return;
+      }
+      if (row.kind === "wake-skip") {
+        if (seenSkipIds.has(row.skipId)) {
+          diag.duplicateSkipIds++;
+          return;
+        }
+        seenSkipIds.add(row.skipId);
+        skips.push(row);
         return;
       }
       if (seen.has(row.wakeId)) {
@@ -436,7 +460,7 @@ export function readWakeMetricsFile(filePath: string, opts: ReadWakeMetricsOptio
       flushLine(false);
     }
 
-    return { rows, orphans, diagnostics: diag };
+    return { rows, orphans, skips, diagnostics: diag };
   } catch (e) {
     const code = (e as NodeJS.ErrnoException).code ?? "unknown";
     return markUnreadable(emptyDiagnostics(), code);

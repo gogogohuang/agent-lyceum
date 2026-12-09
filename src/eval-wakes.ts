@@ -7,8 +7,15 @@
  */
 import type { EvalRun } from "./eval-metrics.js";
 import type { PromptSource } from "./prompt.js";
-import { readWakeMetricsForRun, roundFromWakeId, type WakeMetricsReadDiagnostics } from "./wake-metrics-read.js";
+import {
+  readWakeMetricsForRun,
+  roundFromWakeId,
+  type WakeMetricsReadDiagnostics,
+  type WakeMetricsReadResult,
+} from "./wake-metrics-read.js";
 import type { WakeMetricRow } from "./wake-metrics.js";
+import type { WakeSkipReason } from "./wake-skip.js";
+import { WAKE_SKIP_REASONS } from "./wake-skip.js";
 
 const PROMPT_SOURCES: readonly PromptSource[] = ["protocol", "persona", "project", "memory", "mailbox", "redo"];
 
@@ -98,6 +105,11 @@ export interface WakeEvalReport {
   };
   coverage: WakeCoverage;
   coverageNote: string;
+  /** Deduplicated wake-skip rows; always present (zeros when none). Not counted in totalWakes. */
+  skips: {
+    total: number;
+    byReason: Record<WakeSkipReason, number>;
+  };
 }
 
 interface AccSample {
@@ -112,6 +124,14 @@ function toStat(a: AccSample): SampleStat {
 
 function emptyAcc(): AccSample {
   return { total: 0, n: 0 };
+}
+
+function emptySkipByReason(): Record<WakeSkipReason, number> {
+  return {
+    "no-actionable-work": 0,
+    "already-running": 0,
+    "already-processed": 0,
+  };
 }
 
 function addSample(a: AccSample, v: number): void {
@@ -175,6 +195,21 @@ function applyRow(
 }
 
 /**
+ * Readable sidecar whose only kept lines are valid `wake-skip` rows (no wake row, orphan,
+ * invalid/malformed/unknown-kind line, torn tail, over-long line, or truncated read).
+ * Classified like a missing file for coverage; skips are still counted by the caller.
+ */
+function isSkipOnlySidecar(read: WakeMetricsReadResult): boolean {
+  if (read.skips.length < 1) return false;
+  if (read.rows.length > 0 || read.orphans.length > 0) return false;
+  const d = read.diagnostics;
+  if (d.malformedLines > 0 || d.invalidRows > 0 || d.tornTail > 0 || d.unknownKind > 0) return false;
+  // Over-long / truncated content is another non-skip line class; keep those runs instrumented.
+  if (d.overLongLines > 0 || d.truncatedRead) return false;
+  return true;
+}
+
+/**
  * Aggregate wake metrics for the selected finished runs. Uses `runDir` / `wakeRounds` when present
  * (filled by `loadEvalRuns`); otherwise skips metrics for that run.
  * Rows are not retained after their contribution is recorded.
@@ -212,6 +247,8 @@ export function aggregateWakeMetrics(input: AggregateWakeMetricsInput): WakeEval
   let truncatedReads = 0;
   let denominatorRounds = 0;
   let roundsInInstrumentedRuns = 0;
+  const skipByReason = emptySkipByReason();
+  let skipTotal = 0;
 
   const rowAcc = {
     totalWakes,
@@ -268,6 +305,19 @@ export function aggregateWakeMetrics(input: AggregateWakeMetricsInput): WakeEval
       if (unreadableErrors.length < UNREADABLE_ERROR_CAP) {
         unreadableErrors.push({ runId: run.id, code: d.unreadableCode ?? "unknown" });
       }
+      continue;
+    }
+
+    for (const skip of read.skips) {
+      skipTotal++;
+      skipByReason[skip.reason]++;
+    }
+
+    // Skip-only sidecar (valid wake-skip rows, no other line of any kind): same coverage
+    // class as a missing file. Spec 33: skips do not enter coverage / instrumentation.
+    if (isSkipOnlySidecar(read)) {
+      legacyRuns++;
+      legacyRounds += distinctRounds.size;
       continue;
     }
 
@@ -343,6 +393,7 @@ export function aggregateWakeMetrics(input: AggregateWakeMetricsInput): WakeEval
       coveragePct,
     },
     coverageNote: COVERAGE_NOTE,
+    skips: { total: skipTotal, byReason: skipByReason },
   };
 }
 
@@ -376,6 +427,9 @@ export function formatWakes(report: WakeEvalReport): string {
     .map((k) => `${k}=${report.reasonCounts[k]}`)
     .join("  ");
   lines.push(`reason  ${reasons || "(none)"}`);
+  lines.push(
+    `skips  total=${report.skips.total}  ${WAKE_SKIP_REASONS.map((r) => `${r}=${report.skips.byReason[r]}`).join("  ")}`,
+  );
   lines.push(fmtSample("durationMs", report.durationMs, "ms"));
   lines.push(fmtSample("contextBuildMs", report.contextBuildMs, "ms"));
   lines.push(fmtSample("runtimeMs", report.runtimeMs, "ms"));

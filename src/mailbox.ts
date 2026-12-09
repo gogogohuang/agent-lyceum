@@ -17,6 +17,7 @@ import { inboxDir, outboxDir, sharedDir } from "./policy.js";
 import { checkDecisions, listProposals } from "./proposals.js";
 import { RECORDS_BUDGET, recordsOverBudget } from "./records.js";
 import { must } from "./assert.js";
+import { isDuplicateRejectionEnabled } from "./wake-skip.js";
 
 export { atomicWrite };
 
@@ -40,6 +41,8 @@ export interface MessageMeta {
   playbook?: Playbook;
   /** The task runs read-only. Written only as `true`: an `investigate` playbook or an explicit `read_only: true`. */
   read_only?: true;
+  /** A reply's review result. Written only when set (spec 33 / #210). Absent on pre-upgrade mail. */
+  verdict?: Verdict;
 }
 
 export interface Message {
@@ -117,6 +120,8 @@ export interface DeliverInput {
   playbook?: Playbook;
   /** Written to the mail only as `true`. */
   read_only?: true;
+  /** Written to the mail only when set (a reply's review result). */
+  verdict?: Verdict;
 }
 
 /** Deliver a message into `to`'s inbox (dispatcher-side; senders other than agents allowed). */
@@ -135,6 +140,7 @@ export function deliver(project: ResolvedProject, input: DeliverInput & { id?: s
     ...(input.tier ? { tier: input.tier } : {}),
     ...(input.playbook ? { playbook: input.playbook } : {}),
     ...(input.read_only ? { read_only: true as const } : {}),
+    ...(input.verdict ? { verdict: input.verdict } : {}),
   };
   const file = path.join(inboxDir(project, input.to), input.fileName ?? `${stamp()}-${input.from}-${id}.md`);
   atomicWrite(file, serialize(meta, input.body));
@@ -206,6 +212,7 @@ function deliveredMeta(project: ResolvedProject, input: DeliverInput, planned: {
     ...(input.tier ? { tier: input.tier } : {}),
     ...(input.playbook ? { playbook: input.playbook } : {}),
     ...(input.read_only ? { read_only: true as const } : {}),
+    ...(input.verdict ? { verdict: input.verdict } : {}),
   };
 }
 
@@ -278,6 +285,11 @@ export interface RouteResult {
   playbookIgnored: { from: string; id: string; to: string; subject: string; type: string; reason: "not-lead" | "not-a-task" }[];
   /** `read_only` fields delivered without effect; same shape as `tierIgnored`. */
   readOnlyIgnored: { from: string; id: string; to: string; subject: string; type: string; reason: "not-lead" | "not-a-task" }[];
+  /**
+   * Duplicate outbox mail that was not delivered again (reporting only: does not change delivery, moves, rejections,
+   * notices or the journal). `earlierAt` is the directory where the earlier mail was found.
+   */
+  duplicates: { from: string; to: string; source: string; duplicateOf: string; earlierAt: "inbox" | "pending" | "read" }[];
 }
 
 /** Move a handled `done` file out of the outbox (to `read/`). */
@@ -301,11 +313,37 @@ function sameText(body: string): string {
   return body.replace(/^\[agent-lyceum\][^\n]*(\n|$)\s*/, "").replace(/\s+/g, " ").trim();
 }
 
+/** Which mailbox directory an earlier-duplicate hit came from. */
+function duplicateLocationOf(dir: string): "inbox" | "pending" | "read" {
+  const base = path.basename(dir);
+  if (base === PENDING_DIR) return "pending";
+  if (base === "read") return "read";
+  return "inbox";
+}
+
 /**
  * An earlier mail from `from` to `to` with the same type, the same reply target and the same text (unread or already read):
  * sending it again changes nothing and is how two agents end up in a loop. Texts too short to mean anything are never duplicates.
+ *
+ * When `verdictRevisions` is true (never-reopened isolated `run` layout only), `verdict` is compared only when the
+ * earlier mail already carries a `verdict` key (stamped by a binary that writes it). An unstamped earlier mail matches
+ * as today, ignoring the new message's verdict. When `verdictRevisions` is false (default; reopened runs, legacy layout,
+ * or no context), verdict is ignored and a same-body same-target repeat is a duplicate (pre-#210).
  */
-function earlierDuplicate(project: ResolvedProject, from: string, to: string, type: string, replyTo: string | undefined, body: string, held = false, tier: Tier = "high", playbook?: Playbook, readOnly = false): Message | undefined {
+function earlierDuplicate(
+  project: ResolvedProject,
+  from: string,
+  to: string,
+  type: string,
+  replyTo: string | undefined,
+  body: string,
+  held = false,
+  tier: Tier = "high",
+  playbook?: Playbook,
+  readOnly = false,
+  verdict?: Verdict,
+  verdictRevisions = false,
+): { message: Message; earlierAt: "inbox" | "pending" | "read" } | undefined {
   const text = sameText(body);
   if (text.length < 20) return undefined;
   const dir = inboxDir(project, to);
@@ -318,7 +356,18 @@ function earlierDuplicate(project: ResolvedProject, from: string, to: string, ty
       if (!e.isFile() || !e.name.endsWith(".md") || e.name.startsWith(".")) continue;
       try {
         const m = readMessage(path.join(d, e.name));
-        if (m.meta.from === from && m.meta.type === type && (m.meta.reply_to ?? "") === (replyTo ?? "") && sameText(m.body) === text && effectiveTier(m.meta) === tier && m.meta.playbook === playbook && (m.meta.read_only === true) === readOnly) return m;
+        if (
+          m.meta.from === from &&
+          m.meta.type === type &&
+          (m.meta.reply_to ?? "") === (replyTo ?? "") &&
+          sameText(m.body) === text &&
+          effectiveTier(m.meta) === tier &&
+          m.meta.playbook === playbook &&
+          (m.meta.read_only === true) === readOnly &&
+          (!verdictRevisions || m.meta.verdict === undefined || m.meta.verdict === verdict)
+        ) {
+          return { message: m, earlierAt: duplicateLocationOf(d) };
+        }
       } catch {
         /* an unreadable file is not a duplicate of anything */
       }
@@ -339,9 +388,13 @@ export interface InstanceRouting {
   ignored(reason: string, meta: { from: string; id: string; to: string; subject: string }): void;
 }
 
-/** Validate each agent's outbox and move accepted mail into recipients' inboxes. Safe to run again after a crash. */
-export function routeOutboxes(project: ResolvedProject, routing?: InstanceRouting): RouteResult {
-  const res: RouteResult = { delivered: [], rejected: [], warnings: [], asks: [], tierIgnored: [], playbookIgnored: [], readOnlyIgnored: [] };
+/**
+ * Validate each agent's outbox and move accepted mail into recipients' inboxes. Safe to run again after a crash.
+ * `verdictRevisions` (default false) enables the first-segment verdict-only correction; callers decide from run state
+ * and mail layout, never from outbox contents.
+ */
+export function routeOutboxes(project: ResolvedProject, routing?: InstanceRouting, verdictRevisions = false): RouteResult {
+  const res: RouteResult = { delivered: [], rejected: [], warnings: [], asks: [], tierIgnored: [], playbookIgnored: [], readOnlyIgnored: [], duplicates: [] };
   const journal = project.run ? new RouteJournal(project.run.dir) : undefined;
   for (const sender of Object.values(project.agents)) {
     const dir = outboxDir(project, sender.name);
@@ -534,15 +587,42 @@ export function routeOutboxes(project: ResolvedProject, routing?: InstanceRoutin
       const replyTo = d.reply_to ? String(d.reply_to) : undefined;
       const thread = d.thread ? String(d.thread) : undefined;
       // Mail whose delivery was already planned (a replay after a crash) is not a repeat of itself.
-      const repeats = new Map<string, Message>();
+      const repeats = new Map<string, { message: Message; earlierAt: "inbox" | "pending" | "read" }>();
       for (const to of targets) {
         if (journal?.get(source, to)) continue;
-        const earlier = earlierDuplicate(project, sender.name, to, type, replyTo, parsed.body, !!routing?.held(roleOf(to)), tierOf(to) ?? "high", playbook, readOnly);
+        // Spec 33 §4 test seam: when false, skip earlierDuplicate so the repeat is delivered (comparison only).
+        const earlier = isDuplicateRejectionEnabled()
+          ? earlierDuplicate(
+              project,
+              sender.name,
+              to,
+              type,
+              replyTo,
+              parsed.body,
+              !!routing?.held(roleOf(to)),
+              tierOf(to) ?? "high",
+              playbook,
+              readOnly,
+              verdict,
+              verdictRevisions,
+            )
+          : undefined;
         if (earlier) repeats.set(to, earlier);
       }
+      const noteDuplicates = () => {
+        for (const [to, hit] of repeats) {
+          res.duplicates.push({
+            from: sender.name,
+            to,
+            source,
+            duplicateOf: hit.message.meta.id,
+            earlierAt: hit.earlierAt,
+          });
+        }
+      };
       const repeatNote = (): string =>
         [...repeats]
-          .map(([to, m]) => `to "${to}" it repeats mail ${m.meta.id} ("${m.meta.subject}", ${m.meta.created}) with the same content`)
+          .map(([to, hit]) => `to "${to}" it repeats mail ${hit.message.meta.id} ("${hit.message.meta.subject}", ${hit.message.meta.created}) with the same content`)
           .join("; ");
       const REPEAT_HELP =
         "Do not send it again: if that mail has not been answered yet, wait for the reply; if you need something different, change what you ask for; if the work is finished, the lead sends `done`.";
@@ -552,12 +632,14 @@ export function routeOutboxes(project: ResolvedProject, routing?: InstanceRoutin
       const notifyRepeat =
         !repeats.size ||
         !project.run ||
-        shouldNotifyDuplicate(project.run.dir, duplicateNoticeKey(sender.name, [...repeats].map(([to, m]) => [to, m.meta.id])), source);
+        shouldNotifyDuplicate(project.run.dir, duplicateNoticeKey(sender.name, [...repeats].map(([to, hit]) => [to, hit.message.meta.id])), source);
       if (repeats.size === targets.length) {
+        noteDuplicates();
         reject(`it is a duplicate: ${repeatNote()}, so it was not sent again. ${REPEAT_HELP}`, notifyRepeat);
         continue;
       }
       if (repeats.size) {
+        noteDuplicates();
         if (notifyRepeat)
           deliverOnce(project, journal, `dup:${source}`, {
             from: "dispatcher",
@@ -589,7 +671,19 @@ export function routeOutboxes(project: ResolvedProject, routing?: InstanceRoutin
           project,
           journal,
           source,
-          { from: sender.name, to, type, subject, body, thread, reply_to: replyTo, ...(tierOf(to) ? { tier: tierOf(to) } : {}), ...(playbook ? { playbook } : {}), ...(readOnly ? { read_only: true as const } : {}) },
+          {
+            from: sender.name,
+            to,
+            type,
+            subject,
+            body,
+            thread,
+            reply_to: replyTo,
+            ...(tierOf(to) ? { tier: tierOf(to) } : {}),
+            ...(playbook ? { playbook } : {}),
+            ...(readOnly ? { read_only: true as const } : {}),
+            ...(verdict ? { verdict } : {}),
+          },
           {
             ...(held ? { held: true } : {}),
             ...(held && flag === "on" ? { parallel: true } : {}),

@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { EvalRun } from "../src/eval-metrics.js";
 import { aggregateWakeMetrics, formatWakes, takeRecentRuns } from "../src/eval-wakes.js";
 import { buildWakeMetricRow, WAKE_METRICS_FILE } from "../src/wake-metrics.js";
+import { buildWakeSkipRow } from "../src/wake-skip.js";
 
 let dir: string;
 afterEach(() => {
@@ -185,6 +186,118 @@ describe("aggregateWakeMetrics", () => {
     expect(out).toContain("無資料");
     expect(out).toMatch(/略過.*2/);
     expect(out).toContain("進行中");
+  });
+
+  it("skip-only sidecar keeps legacy coverage", () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "lyceum-ew-"));
+    const rounds = [{ round: 1 }, { round: 2 }];
+    const noSidecar = mkRun("legacy-no-file", rounds);
+    const before = aggregateWakeMetrics({ runs: [noSidecar], skipped: 0, inFlight: 0 });
+    expect(before.coverage.legacyRuns).toBe(1);
+    expect(before.coverage.legacyRounds).toBe(2);
+    expect(before.coverage.roundsInInstrumentedRuns).toBe(0);
+    expect(before.coverage.otherMissingRounds).toBe(0);
+    expect(before.coverage.coveragePct).toBe(0);
+    expect(before.skips.total).toBe(0);
+
+    const skip = buildWakeSkipRow({
+      runId: "legacy-skip-only",
+      skipId: "ready:c1",
+      at: "2026-12-09T12:00:00.000Z",
+      agentId: "lead",
+      reason: "already-processed",
+      messageIds: ["m1"],
+      afterRound: 2,
+    });
+    const skipOnly = mkRun("legacy-skip-only", rounds, `${JSON.stringify(skip)}\n`);
+    const after = aggregateWakeMetrics({ runs: [skipOnly], skipped: 0, inFlight: 0 });
+    expect(after.coverage.legacyRuns).toBe(before.coverage.legacyRuns);
+    expect(after.coverage.legacyRounds).toBe(before.coverage.legacyRounds);
+    expect(after.coverage.roundsInInstrumentedRuns).toBe(before.coverage.roundsInInstrumentedRuns);
+    expect(after.coverage.otherMissingRounds).toBe(before.coverage.otherMissingRounds);
+    expect(after.coverage.coveragePct).toBe(before.coverage.coveragePct);
+    expect(after.skips.total).toBe(1);
+  });
+
+  it("skip plus invalid line keeps instrumented coverage", () => {
+    const skip = buildWakeSkipRow({
+      runId: "r-mixed",
+      skipId: "ready:c1",
+      at: "2026-12-09T12:00:00.000Z",
+      agentId: "lead",
+      reason: "already-processed",
+      messageIds: ["m1"],
+      afterRound: 1,
+    });
+    const bad = { kind: "wake-skip", v: 1, runId: "r-mixed", skipId: "ready:bad", at: "yesterday", agentId: "lead", reason: "already-processed", messageIds: [], afterRound: 0 };
+    const run = mkRun(
+      "r-mixed",
+      [{ round: 1 }, { round: 2 }],
+      `${JSON.stringify(skip)}\n${JSON.stringify(bad)}\n`,
+    );
+    const report = aggregateWakeMetrics({ runs: [run], skipped: 0, inFlight: 0 });
+    expect(report.coverage.legacyRuns).toBe(0);
+    expect(report.coverage.roundsInInstrumentedRuns).toBe(2);
+    expect(report.coverage.otherMissingRounds).toBe(2);
+    expect(report.coverage.invalidRows).toBe(1);
+    expect(report.skips.total).toBe(1);
+  });
+
+  it("reports skips separately from wake stats; zeros when none; text and json include skips", () => {
+    const skip = buildWakeSkipRow({
+      runId: "r1",
+      skipId: "ready:c1",
+      at: "2026-12-09T12:00:00.000Z",
+      agentId: "lead",
+      reason: "already-processed",
+      messageIds: ["m1"],
+      afterRound: 2,
+    });
+    const dup = { ...skip, at: "2026-12-09T12:01:00.000Z" };
+    const future = { kind: "future", runId: "r1" };
+    const withSkips = mkRun(
+      "r1",
+      [{ round: 1 }, { round: 2 }],
+      line(1, { durationMs: 10 }) +
+        line(2, { durationMs: 20, reason: "mail:task" }) +
+        `${JSON.stringify(skip)}\n` +
+        `${JSON.stringify(dup)}\n` +
+        `${JSON.stringify(future)}\n`,
+    );
+    const report = aggregateWakeMetrics({ runs: [withSkips], skipped: 0, inFlight: 0 });
+    expect(report.totalWakes).toBe(2);
+    expect(report.durationMs).toEqual({ total: 30, average: 15, n: 2 });
+    expect(report.skips).toEqual({
+      total: 1,
+      byReason: {
+        "no-actionable-work": 0,
+        "already-running": 0,
+        "already-processed": 1,
+      },
+    });
+    const text = formatWakes(report);
+    expect(text).toContain(
+      "skips  total=1  no-actionable-work=0  already-running=0  already-processed=1",
+    );
+    expect(JSON.parse(JSON.stringify(report)).skips.total).toBe(1);
+
+    const old = mkRun(
+      "old",
+      [{ round: 1 }],
+      `${JSON.stringify(buildWakeMetricRow({ runId: "old", round: 1, agentId: "lead", reason: "init", attempt: 0, durationMs: 1, ok: true }))}\n`,
+    );
+    const zero = aggregateWakeMetrics({ runs: [old], skipped: 0, inFlight: 0 });
+    expect(zero.skips).toEqual({
+      total: 0,
+      byReason: {
+        "no-actionable-work": 0,
+        "already-running": 0,
+        "already-processed": 0,
+      },
+    });
+    expect(formatWakes(zero)).toContain(
+      "skips  total=0  no-actionable-work=0  already-running=0  already-processed=0",
+    );
   });
 
   it("takeRecentRuns keeps the newest n runs", () => {

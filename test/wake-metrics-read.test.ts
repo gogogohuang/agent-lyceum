@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { buildWakeMetricRow, WAKE_METRICS_FILE } from "../src/wake-metrics.js";
 import { readWakeMetricsFile, readWakeMetricsForRun } from "../src/wake-metrics-read.js";
+import { buildWakeSkipRow } from "../src/wake-skip.js";
 
 let dir: string;
 afterEach(() => {
@@ -105,6 +106,90 @@ describe("readWakeMetricsFile", () => {
     expect(r.diagnostics.malformedLines).toBe(0);
   });
 
+  it("skip row with non-ISO at is invalid", () => {
+    const bad = {
+      kind: "wake-skip",
+      v: 1,
+      runId: "run-a",
+      skipId: "ready:c1",
+      at: "yesterday",
+      agentId: "lead",
+      reason: "already-processed",
+      messageIds: ["m1"],
+      afterRound: 1,
+    };
+    const file = writeFile(WAKE_METRICS_FILE, `${JSON.stringify(bad)}\n`);
+    const r = readWakeMetricsFile(file, { knownRounds: new Set([1]), runId: "run-a" });
+    expect(r.diagnostics.invalidRows).toBe(1);
+    expect(r.skips).toEqual([]);
+  });
+
+  it("skip row with impossible calendar at is invalid", () => {
+    const impossible = "2026-02-30T00:00:00.000Z";
+    expect(Number.isFinite(Date.parse(impossible))).toBe(true);
+    const bad = {
+      kind: "wake-skip",
+      v: 1,
+      runId: "run-a",
+      skipId: "ready:c1",
+      at: impossible,
+      agentId: "lead",
+      reason: "already-processed",
+      messageIds: ["m1"],
+      afterRound: 1,
+    };
+    const file = writeFile(WAKE_METRICS_FILE, `${JSON.stringify(bad)}\n`);
+    const r = readWakeMetricsFile(file, { knownRounds: new Set([1]), runId: "run-a" });
+    expect(r.diagnostics.invalidRows).toBe(1);
+    expect(r.skips).toEqual([]);
+  });
+
+  it("parses wake-skip rows: first skipId wins, v!==1 and future stay unknownKind, bad reason is invalid", () => {
+    const a = row(1);
+    const b = row(2);
+    const skip = buildWakeSkipRow({
+      runId: "run-a",
+      skipId: "ready:claim-1",
+      at: "2026-12-09T12:00:00.000Z",
+      agentId: "lead",
+      reason: "already-processed",
+      messageIds: ["m1"],
+      afterRound: 2,
+    });
+    const dup = buildWakeSkipRow({
+      runId: "run-a",
+      skipId: "ready:claim-1",
+      at: "2026-12-09T12:01:00.000Z",
+      agentId: "lead",
+      reason: "already-processed",
+      messageIds: ["m1"],
+      afterRound: 2,
+    });
+    const future = { kind: "future", runId: "run-a" };
+    const v2 = { ...skip, skipId: "ready:claim-2", v: 2 };
+    const badReason = { ...skip, skipId: "ready:claim-3", reason: "other" };
+    const file = writeFile(
+      WAKE_METRICS_FILE,
+      [
+        JSON.stringify(a),
+        JSON.stringify(b),
+        JSON.stringify(skip),
+        JSON.stringify(dup),
+        JSON.stringify(future),
+        JSON.stringify(v2),
+        JSON.stringify(badReason),
+      ].join("\n") + "\n",
+    );
+    const r = readWakeMetricsFile(file, { knownRounds: new Set([1, 2]), runId: "run-a" });
+    expect(r.rows).toHaveLength(2);
+    expect(r.skips).toHaveLength(1);
+    expect(r.skips[0]!.skipId).toBe("ready:claim-1");
+    expect(r.skips[0]!.reason).toBe("already-processed");
+    expect(r.diagnostics.duplicateSkipIds).toBe(1);
+    expect(r.diagnostics.unknownKind).toBe(2); // future + v:2
+    expect(r.diagnostics.invalidRows).toBe(1); // unknown reason
+  });
+
   it("skips an over-long line and keeps later rows", () => {
     const a = row(1);
     const c = row(3);
@@ -135,6 +220,49 @@ describe("readWakeMetricsFile", () => {
     });
     expect(r.rows.map((x) => x.wakeId)).toEqual([a.wakeId]);
     expect(r.diagnostics.truncatedRead).toBe(true);
+  });
+
+  it("16 MiB boundary: skip rows that fill the cap leave a later wake unparsed (known limit)", () => {
+    const skip = buildWakeSkipRow({
+      runId: "run-a",
+      skipId: "empty:lead:0",
+      at: "2026-12-09T12:00:00.000Z",
+      agentId: "lead",
+      reason: "no-actionable-work",
+      messageIds: [],
+      afterRound: 0,
+    });
+    const wake = row(1);
+    const skipLine = `${JSON.stringify(skip)}\n`;
+    const wakeLine = `${JSON.stringify(wake)}\n`;
+    const file = writeFile(WAKE_METRICS_FILE, skipLine + skipLine + wakeLine);
+    const r = readWakeMetricsFile(file, {
+      knownRounds: new Set([1]),
+      runId: "run-a",
+      maxTotalBytes: Buffer.byteLength(skipLine) * 2,
+    });
+    expect(r.diagnostics.truncatedRead).toBe(true);
+    expect(r.skips).toHaveLength(1); // first-wins on duplicate skipId
+    expect(r.diagnostics.duplicateSkipIds).toBe(1);
+    expect(r.rows).toHaveLength(0);
+  });
+
+  it("earlier mismatch with reason counts as invalidRows", () => {
+    const bad = buildWakeSkipRow({
+      runId: "run-a",
+      skipId: "dup:s:fe",
+      at: "2026-12-09T12:00:00.000Z",
+      agentId: "fe",
+      reason: "already-running",
+      messageIds: ["m1"],
+      afterRound: 1,
+      earlier: "queued",
+    });
+    const raw = { ...bad, earlier: "read" };
+    const file = writeFile(WAKE_METRICS_FILE, `${JSON.stringify(raw)}\n`);
+    const r = readWakeMetricsFile(file, { knownRounds: new Set([1]), runId: "run-a" });
+    expect(r.diagnostics.invalidRows).toBe(1);
+    expect(r.skips).toEqual([]);
   });
 
   it("keeps all 1000 writer-shaped rows when chunk boundaries reuse the read buffer", () => {
