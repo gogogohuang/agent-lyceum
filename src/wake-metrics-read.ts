@@ -10,7 +10,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { PromptSource } from "./prompt.js";
-import { WAKE_METRICS_FILE, type WakeMetricOutcome, type WakeMetricRow } from "./wake-metrics.js";
+import { WAKE_METRICS_FILE, type WakeContextItemRef, type WakeMetricOutcome, type WakeMetricRow } from "./wake-metrics.js";
 
 /** Soft cap for a single JSONL line body. A longer line is skipped and counted; its bytes still count toward the total. */
 export const WAKE_METRICS_MAX_LINE_BYTES = 64 * 1024;
@@ -203,7 +203,36 @@ export function parseWakeMetricRow(
     if (o.cancelled !== true) return undefined;
     row.cancelled = true;
   }
+
+  // #211 additive fields: absent on old rows; when present they must be well-formed.
+  if (o.contextBytesBeforeSelection !== undefined) {
+    if (!isSafeNonNegInt(o.contextBytesBeforeSelection)) return undefined;
+    row.contextBytesBeforeSelection = o.contextBytesBeforeSelection;
+  }
+  if (o.includedContext !== undefined) {
+    const refs = parseContextItemRefs(o.includedContext);
+    if (!refs) return undefined;
+    row.includedContext = refs;
+  }
+  if (o.excludedContext !== undefined) {
+    const refs = parseContextItemRefs(o.excludedContext);
+    if (!refs) return undefined;
+    row.excludedContext = refs;
+  }
   return row;
+}
+
+function parseContextItemRefs(v: unknown): WakeContextItemRef[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const out: WakeContextItemRef[] = [];
+  for (const el of v) {
+    if (typeof el !== "object" || el === null || Array.isArray(el)) return undefined;
+    const r = el as Record<string, unknown>;
+    if (typeof r.id !== "string" || r.id.length < 1 || r.id.length > 1024) return undefined;
+    if (!(PROMPT_SOURCES as readonly string[]).includes(r.source as string)) return undefined;
+    out.push({ id: r.id, source: r.source as PromptSource });
+  }
+  return out;
 }
 
 /** Canonical round from a validated wakeId, or undefined. */

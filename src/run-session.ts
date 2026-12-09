@@ -23,7 +23,7 @@ import { unboundCommands } from "./task-bind.js";
 import { capBatch, DEFAULT_MAX_AWAKE } from "./wake-cap.js";
 import { wakeIsReadOnly } from "./playbook.js";
 import { coordinatePolicy, ensureReviewerProposalDir, inboxDir, osSandboxAvailable, outboxDir, proposalsDir, readOnlyPolicy, sharedIndex } from "./policy.js";
-import { buildSystemPromptParts, buildUserPromptParts, pickMessages } from "./prompt.js";
+import { buildSystemPromptParts, buildUserPromptWithSelection, pickMessages } from "./prompt.js";
 import { collectDrafts, priorFailedAttempts, redoUserPromptParts, type DraftsResult, type PriorAttempt } from "./redo.js";
 import { atomicWrite, readFileCapped } from "./fs-util.js";
 import {
@@ -866,7 +866,18 @@ export class RunSession {
     const baseFailures = createWakeMetricsFailureCollector();
     const baseBuildStart = wakeMetricsNow(baseFailures);
     const systemParts = buildSystemPromptParts(aproject, agent);
-    const userParts = buildUserPromptParts(project, agent, queue, unread.length, (state.reopened?.length ?? 0) > 0, this.userTask());
+    const userBuilt = buildUserPromptWithSelection(
+      project,
+      agent,
+      queue,
+      unread.length,
+      (state.reopened?.length ?? 0) > 0,
+      this.userTask(),
+      { maxOptionalBytes: project.dispatcher.max_optional_bytes ?? null },
+    );
+    const userParts = userBuilt.parts;
+    const userPartsBeforeSelection = userBuilt.partsBeforeSelection;
+    const contextSelection = userBuilt.selection;
     const systemPrompt = joinParts(systemParts);
     const baseBuildMs = wakeMetricsDurationMs(baseBuildStart, undefined, baseFailures);
     const base = {
@@ -1114,6 +1125,14 @@ export class RunSession {
           build: () => {
             // Attribution stays inside the best-effort build so a throw cannot abort or retry the wake.
             const context = safePromptSourceBytes([...systemParts, ...finalUserParts], attemptFailures);
+            const beforeParts = redoUserPromptParts(userPartsBeforeSelection, {
+              attempt,
+              error: ctx.previous?.error,
+              prior: redo.prior,
+              drafts: redo.drafts,
+              taskMemory: agent.memory.task,
+            });
+            const before = safePromptSourceBytes([...systemParts, ...beforeParts], attemptFailures);
             return buildWakeMetricRow({
               runId: state.run_id,
               round,
@@ -1133,6 +1152,9 @@ export class RunSession {
               runtimeMs,
               contextBytes: context?.total,
               contextSources: context?.bySource,
+              contextBytesBeforeSelection: before?.total,
+              includedContext: contextSelection.included.map((i) => ({ id: i.id, source: i.source })),
+              excludedContext: contextSelection.excluded.map((i) => ({ id: i.id, source: i.source })),
               ok: result.ok,
               cancelled: result.cancelled,
             });

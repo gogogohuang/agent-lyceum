@@ -310,9 +310,29 @@ agent-lyceum 會驗證結果：整理前存在的每個檔案，都必須還在�
 
 **`contextBytes`。** 交給 invoker 的 system + user prompts 的 UTF-8 位元組（*在* adapter 改寫之前；不是 provider 的 input tokens）。adapter 內追加的 ship 段不計入。依來源的合計（`protocol`、`persona`、`project`、`memory`、`mailbox`、`redo`）遵循 `src/prompt.ts` 中 `PromptSource` 上方的歸屬邊界；join 分隔字元歸後一段。
 
+**可選 context 預算（#211）。** `dispatcher.max_optional_bytes`（非負整數或 `null`；未寫／`null` = 舊行為）只限制 user prompt 裡*可選*項目的 UTF-8 位元組，含呼叫端計入的區段標頭與 join 分隔（`src/context-select.ts` 的 `framingBytes`，或併入 `content`）。必選項目永不拿掉。預算未寫／`null` 時，prompt 本文與 Phase 1 各來源位元組合計與 #211 之前位元組完全相同。選擇不會刪檔；被排除的可選項目仍在磁碟上，既有指標（系統提示的 memory 目錄路徑、queued 包裝）仍保留。
+
+**Context 來源稽核（對照 `src/prompt.ts` 的 `buildSystemPromptParts`／`buildUserPromptParts` 驗證）。**
+
+| 注入項目 | 既有上限 | 分類 | 理由 |
+| --- | --- | --- | --- |
+| Persona（`readPersona`） | `PERSONA_LIMIT` 64 KiB | 必選 | 代理身分與常設指示 |
+| Protocol（solo／team 規則、playbook、wake economy、parallel／tier、write-scope 等） | 無（固定文案） | 必選 | 作用中的運作約束 |
+| COMMON.md（`<shared_context>`） | `COMMON_LIMIT` 8 KiB | 必選 | 共用團隊脈絡／約束 |
+| 專案 decisions／lessons（`buildRecordsView`） | `RECORDS_BUDGET`／`CONTEXT_LIMIT` 每類 12 KiB | 必選 | 作用中約束（不能只因來源類型就當可選） |
+| 待審 proposals 清單（非 solo 的 lead） | `PENDING_SHOWN` 10 | 必選 | lead 必須裁決的進行中工作 |
+| 給隊友的 `<user_task>` | `USER_TASK_LIMIT` 4 KiB | 必選 | 本 wake 的驗收基準 |
+| Handoff notes | `HANDOFF_LIMIT` 8 KiB | 必選 | 重開任務的延續 |
+| 每一個 `MEMORY.md` 區塊（task／project／global／shared） | 各 `MEMORY_INDEX_LIMIT` 4 KiB | 必選 | 常設教訓與回饋規則（作用中約束）；系統提示 Memory 段也會列出目錄 |
+| 本 wake 處理的 `<messages>` 本文 | `MAIL_BODY_LIMIT`／`MAIL_BATCH_LIMIT`／reply 上限 | 必選 | 本 wake 的工作 |
+| 佇列信件標題列 | 無（僅標題） | 可選 | 明確寫「本 wake 不處理」；有佇列時保留包裝（本最小範圍裡唯一的可選項） |
+| Redo／retry 通知與草稿 | redo 模組上限 | 必選 | 本次 attempt 的復原脈絡 |
+
+**附加 metrics 欄位（#211；舊列缺省 → `eval wakes` 顯示 n/a）。** `contextBytesBeforeSelection`（去掉可選項目前的 system+user UTF-8）；`includedContext`／`excludedContext`（僅 `{ id, source }` 陣列 — 從不帶原文）。`contextBytes`／`contextSources` 仍是選擇後合計。可觀測性不回饋進選擇；metrics 失敗仍隔離。
+
 **`reason` 值與優先序。** `fallback` → `retry` → `redo` → `dispatcher_failure` → lead user/task 的 `follow_up`|`init` → `mail:<type>`（若 `<type>` 不符合 `[A-Za-z0-9_.-]{1,32}` 則為 `mail:other`）→ `unknown`。`attempt == 0` 只做字面計數（不證明「沒有 fallback」）。
 
-**彙總。** 總 wake 數（去重後的列 = attempts）與有列的 distinct rounds；reason 分布；duration/contextBuild/runtime 的總和與平均；contextBytes 總和／平均與依來源的總和／平均；outcome 計數（`success`、`failed`、`cancelled`）。每個總和／平均只算有該值的列，並顯示樣本數 `n`；零樣本時文字顯示 `n/a`，JSON 為 `null` 且 `n: 0` — 從不捏造 0。Phase 1 永不產生 `blocked`：顯示 `n/a` 並註明未分類。Token 指標（`inputTokens`／`outputTokens`／`cacheReadTokens`）為 `n/a`（Phase 1 未收集）。Prompt-cache 的 write tokens 不是 cached input，不進此欄位。
+**彙總。** 總 wake 數（去重後的列 = attempts）與有列的 distinct rounds；reason 分布；duration/contextBuild/runtime 的總和與平均；contextBytes 總和／平均與依來源的總和／平均；有資料時含 `contextBytesBeforeSelection` 與 `excludedContextItems`（否則 n/a）；outcome 計數（`success`、`failed`、`cancelled`）。每個總和／平均只算有該值的列，並顯示樣本數 `n`；零樣本時文字顯示 `n/a`，JSON 為 `null` 且 `n: 0` — 從不捏造 0。Phase 1 永不產生 `blocked`：顯示 `n/a` 並註明未分類。Token 指標（`inputTokens`／`outputTokens`／`cacheReadTokens`）為 `n/a`（Phase 1 未收集）。Prompt-cache 的 write tokens 不是 cached input，不進此欄位。
 
 **覆蓋率。** 分母 = 選取的已結束 run 的 `state.wakes` distinct rounds（含 legacy；legacy rounds 算未覆蓋）。報告：有列的 rounds；`roundsInInstrumentedRuns`（有可讀 metrics 檔的 run 的 rounds）；legacy run（僅 ENOENT — 完全沒有 `wake-metrics.jsonl`）及其 rounds；無法讀取的 metrics 路徑（目錄／symlink／權限／IO）及其 rounds（與 legacy 分開）；中斷且無列的 rounds（`WakeRecord.error === "interrupted"`）；其他缺漏（缺口或寫入失敗）；孤兒列；重複列；畸形行；無效列；截斷尾；超長／截斷讀取。僅在分母非零時給百分比。當 `legacyRuns > 0` 時，文字輸出會提示 instrumented-only 視圖是 `roundsWithRow` 對 `roundsInInstrumentedRuns`。覆蓋率以已記錄的 wake state 為準；state 存檔與 append 之間的崩潰可能留下缺口；持久化非原子。
 
@@ -322,9 +342,9 @@ agent-lyceum 會驗證結果：整理前存在的每個檔案，都必須還在�
 
 **擷取基準線。** 用 `eval wakes --run <id> --json` 記錄優化前基準，並註明所用的 runtime、model、專案與任務。fake-invoker 執行只驗證儀器本身。
 
-*已記錄基準線（2026-12-09，`main` 於 723c089，runtime `claude-code`）。* 工作負載：`agent-lyceum demo --runtime claude-code`（lead 把 `slugify()` 交給 `fe-member`，`qa-member` 驗證），在各自獨立的 sandbox 跑 3 次。3 次皆 exit 0；每次 5 個 wake、皆為 attempt 0、皆 `success`，reason 為 `init` 1／`mail:task` 2／`mail:reply` 2，coverage 100%。`durationMs` 總計 67,696–72,015（每 wake 平均 13.5–14.4 秒，幾乎全是 `runtimeMs`；`contextBuildMs` 約 3–5 ms）。`contextBytes` 總計 70,714–71,515（每 wake 平均約 14.1–14.3 KB）。每個 run 各來源 bytes：protocol 51,604、persona 7,475、memory 6,640、project 2,160（3 次完全相同）、mailbox 2,835–3,636、redo 0。Token：n/a（Phase 2）。限制：小型玩具工作負載、僅 3 次、僅 Claude，不代表真實專案，耗時也不能跨機器比較。此基準沒有冗餘 wake（無 retry/fallback/redo），對 #210 只能支撐「不退化」檢查，不能支撐「減少 wake」的宣稱。
+*已記錄基準線（2026-12-09，`main` 於 723c089，runtime `claude-code`）。* 工作負載：`agent-lyceum demo --runtime claude-code`（lead 把 `slugify()` 交給 `fe-member`，`qa-member` 驗證），在各自獨立的 sandbox 跑 3 次。3 次皆 exit 0；每次 5 個 wake、皆為 attempt 0、皆 `success`，reason 為 `init` 1／`mail:task` 2／`mail:reply` 2，coverage 100%。`durationMs` 總計 67,696–72,015（每 wake 平均 13.5–14.4 秒，幾乎全是 `runtimeMs`；`contextBuildMs` 約 3–5 ms）。`contextBytes` 總計 70,714–71,515（每 wake 平均約 14.1–14.3 KB）。每個 run 各來源 bytes：protocol 51,604、persona 7,475、memory 6,640、project 2,160（3 次完全相同）、mailbox 2,835–3,636、redo 0。Token：n/a（Phase 2）。限制：小型玩具工作負載、僅 3 次、僅 Claude，不代表真實專案，耗時也不能跨機器比較。此基準沒有冗餘 wake（無 retry/fallback/redo），對 #210 只能支撐「不退化」檢查，不能支撐「減少 wake」的宣稱。Protocol + persona 占大宗（約 73%+）；此玩具負載上可選 context 占比很小 — **在沒有真實工作負載量測前，不要宣稱 `max_optional_bytes` 節省 token 或延遲**。
 
-**限制。** 僅 best-effort；無 fsync；可能有缺口；Phase 1 不收集 `blocked` 與 tokens；較舊的 run 沒有列；時長不可跨機器比較；dispatcher／scheduler 從不讀 metrics 來決定工作。
+**限制。** 僅 best-effort；無 fsync；可能有缺口；Phase 1 不收集 `blocked` 與 tokens；較舊的 run 沒有列；時長不可跨機器比較；dispatcher／scheduler 從不讀 metrics 來決定工作；可選 context 選擇不會縮小必選的 protocol／persona，且在已記錄基準線上沒有已量測的節省。
 
 ## 中止 run
 

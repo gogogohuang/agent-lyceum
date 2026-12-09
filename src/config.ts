@@ -467,6 +467,9 @@ export function resolveProjectWithSources(home: string, name: string): { project
   }
   if (raw.dispatcher.max_instances !== undefined) sources["dispatcher.max_instances"] = { file: projectFile, key: "dispatcher.max_instances" };
   if (raw.dispatcher.max_awake !== undefined) sources["dispatcher.max_awake"] = { file: projectFile, key: "dispatcher.max_awake" };
+  if (raw.dispatcher.max_optional_bytes !== undefined) {
+    sources["dispatcher.max_optional_bytes"] = { file: projectFile, key: "dispatcher.max_optional_bytes" };
+  }
   for (const rt of RUNTIMES) {
     const from = project.modelTiersFrom[rt];
     if (from) sources[`model_tiers.${rt}`] = { file: from === "project" ? projectFile : globalFile, key: `model_tiers.${rt}` };

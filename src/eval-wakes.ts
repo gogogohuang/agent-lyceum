@@ -78,6 +78,10 @@ export interface WakeEvalReport {
   contextBuildMs: SampleStat;
   runtimeMs: SampleStat;
   contextBytes: SampleStat;
+  /** #211; n/a when no row carries the field (pre-#211). */
+  contextBytesBeforeSelection: SampleStat;
+  /** Mean count of excluded context item refs per row that has `excludedContext`. */
+  excludedContextItems: SampleStat;
   bytesBySource: Record<PromptSource, SourceBytesStat>;
   outcomes: {
     success: number;
@@ -143,6 +147,8 @@ function applyRow(
     contextBuild: AccSample;
     runtime: AccSample;
     contextBytes: AccSample;
+    contextBytesBeforeSelection: AccSample;
+    excludedContextItems: AccSample;
     sourceAcc: Record<PromptSource, AccSample>;
     success: { n: number };
     failed: { n: number };
@@ -156,6 +162,10 @@ function applyRow(
   if (row.contextBuildMs !== undefined) addSample(acc.contextBuild, row.contextBuildMs);
   if (row.runtimeMs !== undefined) addSample(acc.runtime, row.runtimeMs);
   if (row.contextBytes !== undefined) addSample(acc.contextBytes, row.contextBytes);
+  if (row.contextBytesBeforeSelection !== undefined) {
+    addSample(acc.contextBytesBeforeSelection, row.contextBytesBeforeSelection);
+  }
+  if (row.excludedContext !== undefined) addSample(acc.excludedContextItems, row.excludedContext.length);
   if (row.contextSources) {
     for (const s of PROMPT_SOURCES) addSample(acc.sourceAcc[s], row.contextSources[s]);
   }
@@ -175,6 +185,8 @@ export function aggregateWakeMetrics(input: AggregateWakeMetricsInput): WakeEval
   const contextBuild = emptyAcc();
   const runtime = emptyAcc();
   const contextBytes = emptyAcc();
+  const contextBytesBeforeSelection = emptyAcc();
+  const excludedContextItems = emptyAcc();
   const sourceAcc = emptySourceAcc();
   const success = { n: 0 };
   const failed = { n: 0 };
@@ -209,6 +221,8 @@ export function aggregateWakeMetrics(input: AggregateWakeMetricsInput): WakeEval
     contextBuild,
     runtime,
     contextBytes,
+    contextBytesBeforeSelection,
+    excludedContextItems,
     sourceAcc,
     success,
     failed,
@@ -298,6 +312,8 @@ export function aggregateWakeMetrics(input: AggregateWakeMetricsInput): WakeEval
     contextBuildMs: toStat(contextBuild),
     runtimeMs: toStat(runtime),
     contextBytes: toStat(contextBytes),
+    contextBytesBeforeSelection: toStat(contextBytesBeforeSelection),
+    excludedContextItems: toStat(excludedContextItems),
     bytesBySource,
     outcomes: { success: success.n, failed: failed.n, blocked: null, cancelled: cancelled.n },
     tokens: {
@@ -364,6 +380,8 @@ export function formatWakes(report: WakeEvalReport): string {
   lines.push(fmtSample("contextBuildMs", report.contextBuildMs, "ms"));
   lines.push(fmtSample("runtimeMs", report.runtimeMs, "ms"));
   lines.push(fmtSample("contextBytes", report.contextBytes));
+  lines.push(fmtSample("contextBytesBeforeSelection", report.contextBytesBeforeSelection));
+  lines.push(fmtSample("excludedContextItems", report.excludedContextItems));
   for (const s of PROMPT_SOURCES) {
     lines.push(fmtSample(`contextSources.${s}`, report.bytesBySource[s]));
   }
