@@ -5,6 +5,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { ResolvedAgent } from "../src/config.js";
 import { canonicalPath } from "../src/paths.js";
 import { coordinatePolicy, outboxDir, readOnlyPolicy, recordsDir, repoDirFor, writePolicy } from "../src/policy.js";
+import { bindRunProject } from "../src/run-store.js";
+import { WAKE_METRICS_FILE } from "../src/wake-metrics.js";
 import { prepareAgentWorkspace, snapshotBase } from "../src/worktree.js";
 import { initGitRepo, makeEnv, type TestEnv } from "./helpers.js";
 
@@ -36,6 +38,17 @@ describe("readOnlyPolicy", () => {
     expect(pol.readDirs).toContain(repoDirFor(bound, "fe-member"));
     expect(pol.deny).toEqual(normal.deny);
     fs.rmSync(scratch, { recursive: true, force: true });
+  });
+});
+
+describe("run deny entries", () => {
+  it("denies wake-metrics.jsonl inside a run-scoped layout", () => {
+    env = makeEnv();
+    const base = env.project();
+    const runDir = path.join(base.paths.runs, "run-a");
+    const bound = bindRunProject(base, runDir, "run");
+    const pol = writePolicy(bound, bound.agents["fe-member"]!);
+    expect(pol.deny).toContain(path.join(runDir, WAKE_METRICS_FILE));
   });
 });
 
