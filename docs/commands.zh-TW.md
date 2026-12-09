@@ -320,7 +320,9 @@ agent-lyceum 會驗證結果：整理前存在的每個檔案，都必須還在�
 
 **resume 做什麼。** 中斷的 active wake 會在 `state.wakes` 重建為 `error: "interrupted"`，且不捏造 metrics 列。被截斷的 JSONL 尾保留原樣；下一次 append 會插入 LF，讓不完整位元組自成一行（計為畸形），新列保持有效。同一 round 若有衝突的重複 state 記錄，以第一筆決定是否算中斷。
 
-**擷取基準線。** 用 `eval wakes --run <id> --json` 記錄優化前基準，並註明所用的 runtime、model、專案與任務。**尚未擷取任何真實 runtime 基準線（pending）**；fake-invoker 執行只驗證儀器本身。
+**擷取基準線。** 用 `eval wakes --run <id> --json` 記錄優化前基準，並註明所用的 runtime、model、專案與任務。fake-invoker 執行只驗證儀器本身。
+
+*已記錄基準線（2026-12-09，`main` 於 723c089，runtime `claude-code`）。* 工作負載：`agent-lyceum demo --runtime claude-code`（lead 把 `slugify()` 交給 `fe-member`，`qa-member` 驗證），在各自獨立的 sandbox 跑 3 次。3 次皆 exit 0；每次 5 個 wake、皆為 attempt 0、皆 `success`，reason 為 `init` 1／`mail:task` 2／`mail:reply` 2，coverage 100%。`durationMs` 總計 67,696–72,015（每 wake 平均 13.5–14.4 秒，幾乎全是 `runtimeMs`；`contextBuildMs` 約 3–5 ms）。`contextBytes` 總計 70,714–71,515（每 wake 平均約 14.1–14.3 KB）。每個 run 各來源 bytes：protocol 51,604、persona 7,475、memory 6,640、project 2,160（3 次完全相同）、mailbox 2,835–3,636、redo 0。Token：n/a（Phase 2）。限制：小型玩具工作負載、僅 3 次、僅 Claude，不代表真實專案，耗時也不能跨機器比較。此基準沒有冗餘 wake（無 retry/fallback/redo），對 #210 只能支撐「不退化」檢查，不能支撐「減少 wake」的宣稱。
 
 **限制。** 僅 best-effort；無 fsync；可能有缺口；Phase 1 不收集 `blocked` 與 tokens；較舊的 run 沒有列；時長不可跨機器比較；dispatcher／scheduler 從不讀 metrics 來決定工作。
 
