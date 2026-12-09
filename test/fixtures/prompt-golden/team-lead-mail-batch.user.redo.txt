@@ -1,0 +1,41 @@
+<shared_context source="COMMON.md">
+# shared
+目標：穩定 🚀
+中文與 emoji 測試
+</shared_context>
+
+<memory scope="global" dir="<ROOT>/agents/lead/memory" index="MEMORY.md">
+- lesson: 用 UTF-8 算位元組 📎
+</memory>
+
+<memory scope="task" dir="<ROOT>/projects/demo/task-memory/20261209T120000000Z-abcdef0123456789abcdef0123456789/lead" index="MEMORY.md">
+- lesson: 用 UTF-8 算位元組 📎
+</memory>
+
+<messages count="2" order="oldest first" note="decide on them together">
+<message n="1" of="2">
+id: id1
+from: fe-member
+type: reply
+thread: t1
+subject: first
+
+回覆一 😀
+</message>
+<message n="2" of="2">
+id: id2
+from: fe-member
+type: reply
+thread: t1
+subject: second
+
+回覆二
+</message>
+</messages>
+
+<queued_messages note="not handled in this wake-up; each gets its own wake-up later, titles only">
+- from qa-member [reply] "queued" -> /inbox/lead/m3.md
+</queued_messages>
+
+# Redo notice
+An earlier attempt at this message did not finish (boom; attempt claim-a1). It may have changed files already, and its mail was set aside, not delivered. Check the current state of the repository before redoing the work, and send the mail again. Read your task memory (`<ROOT>/projects/demo/task-memory/20261209T120000000Z-abcdef0123456789abcdef0123456789/lead`) first: progress you recorded there survives a failed attempt.

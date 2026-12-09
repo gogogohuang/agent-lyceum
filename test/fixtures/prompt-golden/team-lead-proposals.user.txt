@@ -1,0 +1,46 @@
+<shared_context source="COMMON.md">
+# shared
+目標：穩定 🚀
+中文與 emoji 測試
+</shared_context>
+
+<project_decisions>
+## Use sessions [use-sessions]
+## Context
+c
+## Decision
+d
+## Alternatives
+a
+## Consequences
+x
+</project_decisions>
+
+<project_lessons>
+## Count UTF-8 bytes 中文 [utf8-bytes]
+## Context
+c
+## Decision
+d
+## Alternatives
+a
+## Consequences
+x
+</project_lessons>
+
+## Proposals waiting for you
+1 proposals await a decision (oldest: 2026-12-01). Showing 1:
+- `<ROOT>/projects/demo/proposals/lessons/abcdef01-a.md` — Golden proposal — no machine-verifiable evidence
+For each one, check the evidence yourself, then either create the record (a new file, not a copy) and set the proposal to `status: accepted` with `accepted_as: <kind>/<id>`, or set `status: rejected` with `reject_reason`. In both cases also write `decided: <today's date>`. Put a short summary of the evidence in the record's body. Active entries use decisions 93 of 12288 bytes, lessons 103 of 12288 bytes; merge or supersede before you exceed it.
+
+<memory scope="global" dir="<ROOT>/agents/lead/memory" index="MEMORY.md">
+- lesson: 用 UTF-8 算位元組 📎
+</memory>
+
+<memory scope="task" dir="<ROOT>/projects/demo/task-memory/20261209T120000000Z-abcdef0123456789abcdef0123456789/lead" index="MEMORY.md">
+- lesson: 用 UTF-8 算位元組 📎
+</memory>
+
+<messages count="0">
+(no message)
+</messages>

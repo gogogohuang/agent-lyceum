@@ -1,0 +1,25 @@
+<shared_context source="COMMON.md">
+# shared
+目標：穩定 🚀
+中文與 emoji 測試
+</shared_context>
+
+<memory scope="global" dir="<ROOT>/agents/fe-member/memory" index="MEMORY.md">
+- lesson: 用 UTF-8 算位元組 📎
+</memory>
+
+<memory scope="task" dir="<ROOT>/projects/demo/task-memory/20261209T120000000Z-abcdef0123456789abcdef0123456789/fe-member" index="MEMORY.md">
+- lesson: 用 UTF-8 算位元組 📎
+</memory>
+
+<messages count="1">
+<message>
+id: id1
+from: user
+type: task
+thread: t1
+subject: solo
+
+alone 任務
+</message>
+</messages>
