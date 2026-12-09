@@ -36,6 +36,9 @@ export const WAKE_METRICS_FILE = "wake-metrics.jsonl";
 
 export type WakeMetricOutcome = "success" | "failed";
 
+/** Id + source only (never raw prompt text) for #211 selection observability. */
+export type WakeContextItemRef = { id: string; source: PromptSource };
+
 export interface WakeMetricRow {
   kind: "wake";
   runId: string;
@@ -49,6 +52,12 @@ export interface WakeMetricRow {
   runtimeMs?: number;
   contextBytes?: number;
   contextSources?: Record<PromptSource, number>;
+  /** UTF-8 prompt bytes before optional-context selection (#211). Absent on pre-#211 rows. */
+  contextBytesBeforeSelection?: number;
+  /** Optional items kept after selection (ids only). */
+  includedContext?: WakeContextItemRef[];
+  /** Optional/required items left out by the budget (ids only; required are never listed here). */
+  excludedContext?: WakeContextItemRef[];
   outcome: WakeMetricOutcome;
   cancelled?: true;
 }
@@ -124,6 +133,9 @@ export function buildWakeMetricRow(input: {
   runtimeMs?: number;
   contextBytes?: number;
   contextSources?: Record<PromptSource, number>;
+  contextBytesBeforeSelection?: number;
+  includedContext?: WakeContextItemRef[];
+  excludedContext?: WakeContextItemRef[];
   ok: boolean;
   cancelled?: boolean;
 }): WakeMetricRow {
@@ -141,6 +153,9 @@ export function buildWakeMetricRow(input: {
   if (input.runtimeMs !== undefined) row.runtimeMs = input.runtimeMs;
   if (input.contextBytes !== undefined) row.contextBytes = input.contextBytes;
   if (input.contextSources !== undefined) row.contextSources = input.contextSources;
+  if (input.contextBytesBeforeSelection !== undefined) row.contextBytesBeforeSelection = input.contextBytesBeforeSelection;
+  if (input.includedContext !== undefined) row.includedContext = input.includedContext;
+  if (input.excludedContext !== undefined) row.excludedContext = input.excludedContext;
   if (input.cancelled) row.cancelled = true;
   return row;
 }

@@ -8,6 +8,7 @@ import type { Layer, MemoryFile, MissingPath, ProjectChanges } from "./memory-ti
 import { modelForTier } from "./tiers.js";
 import { checkEvidence, oldestPending, pendingProposals, PENDING_SHOWN, proposalOwner, reviewerNames, shortIdOf, type Proposal } from "./proposals.js";
 import type { PrCandidate } from "./pr-comments.js";
+import { selectContext, type ContextItem, type ContextSelection } from "./context-select.js";
 import { activeRecordsBytes, buildRecordsView, effectiveActive, listRecords, RECORD_KINDS, RECORDS_BUDGET } from "./records.js";
 import { commonFile, isReviewer, mayPropose, memoryDirs, outboxDir, ownAgentDirAllowed, projectAgentDir, proposalsDir, recordsKindDir, repoDirFor, sharedDir, sharedIndex } from "./policy.js";
 
@@ -712,60 +713,119 @@ export function userTaskBlock(project: ResolvedProject, agent: ResolvedAgent, un
   return ["", '<user_task note="the user\'s original request, verbatim; judge the work against it, not only against the lead\'s acceptance criteria">', text, "</user_task>"];
 }
 
-export function buildUserPromptParts(
+/** Options for optional-context budget (#211). `maxOptionalBytes` unset/`null` = legacy (include every optional item). */
+export interface UserPromptBuildOpts {
+  maxOptionalBytes?: number | null;
+}
+
+export interface UserPromptBuildResult {
+  parts: PromptSegment[];
+  /** Parts with every optional item kept (byte-identical to `parts` when the budget is null). */
+  partsBeforeSelection: PromptSegment[];
+  selection: ContextSelection;
+}
+
+type UserPromptStep =
+  | { kind: "fixed"; lines: AttrLine[] }
+  | { kind: "item"; item: ContextItem; lines: AttrLine[] };
+
+function emitUserPromptSteps(steps: readonly UserPromptStep[], includedIds: ReadonlySet<string>): PromptSegment[] {
+  const lines: AttrLine[] = [];
+  for (const step of steps) {
+    if (step.kind === "fixed") lines.push(...step.lines);
+    else if (includedIds.has(step.item.id)) lines.push(...step.lines);
+  }
+  return joinAttributed(lines);
+}
+
+/**
+ * Build the user prompt as attributed segments, applying `maxOptionalBytes` when set.
+ *
+ * Optional items (see docs audit table): MEMORY.md blocks other than the task memory (dirs remain listed in the
+ * system prompt), and each queued-message title line (wrapper kept so the agent still sees that mail waits).
+ * Active constraints (COMMON, records, handled mail, handoff, task memory, …) stay required.
+ */
+export function buildUserPromptWithSelection(
   project: ResolvedProject,
   agent: ResolvedAgent,
   unread: Message[],
   handleCount = 1,
   handoff = false,
   userTask?: { text: string; file?: string },
-): PromptSegment[] {
-  const lines: AttrLine[] = [];
+  opts?: UserPromptBuildOpts,
+): UserPromptBuildResult {
+  const budget = opts?.maxOptionalBytes ?? null;
+  const steps: UserPromptStep[] = [];
+  const pushFixed = (...lines: AttrLine[]) => {
+    if (lines.length) steps.push({ kind: "fixed", lines });
+  };
+  const pushItem = (item: ContextItem, lines: AttrLine[]) => {
+    steps.push({ kind: "item", item, lines });
+  };
 
   const common = readCapped(commonFile(project), COMMON_LIMIT);
-  lines.push({ source: "project", line: '<shared_context source="COMMON.md">' });
-  if (!common) lines.push({ source: "project", line: "(empty)" });
+  const commonLines: AttrLine[] = [{ source: "project", line: '<shared_context source="COMMON.md">' }];
+  if (!common) commonLines.push({ source: "project", line: "(empty)" });
   else {
-    lines.push({ source: "project", line: common.text.trim() });
+    commonLines.push({ source: "project", line: common.text.trim() });
     if (common.truncated) {
-      lines.push({ source: "project", line: `\n[COMMON.md was truncated at ${COMMON_LIMIT} bytes — the lead should condense it.]` });
+      commonLines.push({ source: "project", line: `\n[COMMON.md was truncated at ${COMMON_LIMIT} bytes — the lead should condense it.]` });
     }
   }
-  lines.push({ source: "project", line: "</shared_context>" });
+  commonLines.push({ source: "project", line: "</shared_context>" });
+  pushFixed(...commonLines);
 
   for (const [tag, kind] of [
     ["project_decisions", "decisions"],
     ["project_lessons", "lessons"],
   ] as const) {
     const view = buildRecordsView(project, kind, CONTEXT_LIMIT);
-    if (view) lines.push(...attrLines("project", ["", `<${tag}>`, view, `</${tag}>`])); // nothing recorded yet: no tag, no tokens
+    if (view) pushFixed(...attrLines("project", ["", `<${tag}>`, view, `</${tag}>`])); // nothing recorded yet: no tag, no tokens
   }
 
   // Only the real lead decides proposals: a solo agent is the lead of a team of one and must not be told to (spec 30, D-02).
-  if (agent.name === project.lead && !project.solo) lines.push(...attrLines("project", pendingProposalLines(project)));
+  if (agent.name === project.lead && !project.solo) pushFixed(...attrLines("project", pendingProposalLines(project)));
 
-  lines.push(...attrLines("project", userTaskBlock(project, agent, unread, userTask?.text, userTask?.file)));
+  pushFixed(...attrLines("project", userTaskBlock(project, agent, unread, userTask?.text, userTask?.file)));
 
   const handoffFile = handoff ? sharedIndex(project) : undefined;
   const notes = handoffFile ? readCapped(handoffFile, HANDOFF_LIMIT) : undefined;
   if (handoffFile && notes?.text.trim()) {
-    lines.push(
-      ...attrLines("memory", ["", `<handoff_notes from="earlier segments of this task" file="${attr(handoffFile)}">`, notes.text.trim()]),
-    );
+    const handoffLines = attrLines("memory", ["", `<handoff_notes from="earlier segments of this task" file="${attr(handoffFile)}">`, notes.text.trim()]);
     if (notes.truncated) {
-      lines.push({ source: "memory", line: `\n[handoff index truncated at ${HANDOFF_LIMIT} bytes — the lead should condense it.]` });
+      handoffLines.push({ source: "memory", line: `\n[handoff index truncated at ${HANDOFF_LIMIT} bytes — the lead should condense it.]` });
     }
-    lines.push(...attrLines("memory", ["The other files in that folder are there to read on demand.", "</handoff_notes>"]));
+    handoffLines.push(...attrLines("memory", ["The other files in that folder are there to read on demand.", "</handoff_notes>"]));
+    pushFixed(...handoffLines);
   }
 
-  for (const dir of [...Object.values(agent.sharedMemory ?? {}), ...memoryDirs(agent)]) {
-    lines.push(...attrLines("memory", ["", ...memoryBlock(agent, dir)]));
+  const memDirs = [...Object.values(agent.sharedMemory ?? {}), ...memoryDirs(agent)];
+  const taskDir = agent.memory.task;
+  const requiredMemDir = taskDir && memDirs.includes(taskDir) ? taskDir : memDirs[memDirs.length - 1];
+  let memOptionalRank = memDirs.length;
+  for (const dir of memDirs) {
+    const blockLines = attrLines("memory", ["", ...memoryBlock(agent, dir)]);
+    const content = ["", ...memoryBlock(agent, dir)].join("\n");
+    const required = dir === requiredMemDir;
+    // Leading "\n" from join with the previous segment is charged as framing on optional items.
+    pushItem(
+      {
+        id: `memory:${dir}`,
+        source: "memory",
+        content,
+        required,
+        priority: required ? 0 : memOptionalRank,
+        framingBytes: required ? 0 : 1,
+      },
+      blockLines,
+    );
+    memOptionalRank -= 1;
   }
 
   const sorted = [...unread].sort((a, b) => path.basename(a.file).localeCompare(path.basename(b.file)));
   const current = sorted.slice(0, handleCount);
   const queued = sorted.slice(handleCount);
-  lines.push(
+  pushFixed(
     ...attrLines("mailbox", [
       "",
       current.length > 1
@@ -773,10 +833,12 @@ export function buildUserPromptParts(
         : `<messages count="${current.length}">`,
     ]),
   );
-  if (current.length === 0) lines.push({ source: "mailbox", line: "(no message)" });
+  if (current.length === 0) pushFixed({ source: "mailbox", line: "(no message)" });
   let remaining = MAIL_BATCH_LIMIT;
   current.forEach((m, i) => {
-    lines.push({ source: "mailbox", line: current.length > 1 ? `<message n="${i + 1}" of="${current.length}">` : "<message>" });
+    const msgLines: AttrLine[] = [
+      { source: "mailbox", line: current.length > 1 ? `<message n="${i + 1}" of="${current.length}">` : "<message>" },
+    ];
     const raw = Buffer.from(m.body, "utf8");
     const shown = cutUtf8(raw, Math.min(MAIL_BODY_LIMIT, remaining));
     remaining -= shown.length;
@@ -784,7 +846,7 @@ export function buildUserPromptParts(
       shown.length === raw.length
         ? m.body
         : `${shown.toString("utf8")}\n[agent-lyceum: this message was cut at ${shown.length} of ${raw.length} bytes; read the whole message in \`${m.file}\` (it moves to \`read/\` in the same folder after this wake-up)]`;
-    lines.push(
+    msgLines.push(
       ...attrLines("mailbox", [
         `id: ${m.meta.id}`,
         `from: ${senderLabel(m.meta.from, project.agents)}`,
@@ -796,25 +858,59 @@ export function buildUserPromptParts(
         "</message>",
       ]),
     );
+    pushFixed(...msgLines);
   });
-  lines.push({ source: "mailbox", line: "</messages>" });
+  pushFixed({ source: "mailbox", line: "</messages>" });
   if (queued.length) {
-    lines.push(
-      ...attrLines("mailbox", ["", '<queued_messages note="not handled in this wake-up; each gets its own wake-up later, titles only">']),
-    );
-    for (const m of queued) {
-      lines.push({
-        source: "mailbox",
-        line: `- from ${senderLabel(m.meta.from, project.agents)} [${m.meta.type}] "${m.meta.subject}" -> ${m.file}`,
-      });
-    }
-    lines.push({ source: "mailbox", line: "</queued_messages>" });
+    pushFixed(...attrLines("mailbox", ["", '<queued_messages note="not handled in this wake-up; each gets its own wake-up later, titles only">']));
+    queued.forEach((m, qi) => {
+      const line = `- from ${senderLabel(m.meta.from, project.agents)} [${m.meta.type}] "${m.meta.subject}" -> ${m.file}`;
+      pushItem(
+        {
+          id: `queued:${m.meta.id}`,
+          source: "mailbox",
+          content: line,
+          required: false,
+          // Prefer earlier (older) queued titles when the budget is tight.
+          priority: 1000 - qi,
+          framingBytes: 1,
+        },
+        [{ source: "mailbox", line }],
+      );
+    });
+    pushFixed({ source: "mailbox", line: "</queued_messages>" });
   }
-  return joinAttributed(lines);
+
+  const items = steps.filter((s): s is Extract<UserPromptStep, { kind: "item" }> => s.kind === "item").map((s) => s.item);
+  const selectionAll = selectContext(items, null);
+  const selection = selectContext(items, budget);
+  const partsBeforeSelection = emitUserPromptSteps(steps, new Set(selectionAll.included.map((i) => i.id)));
+  const parts = emitUserPromptSteps(steps, new Set(selection.included.map((i) => i.id)));
+  return { parts, partsBeforeSelection, selection };
 }
 
-export function buildUserPrompt(project: ResolvedProject, agent: ResolvedAgent, unread: Message[], handleCount = 1, handoff = false, userTask?: { text: string; file?: string }): string {
-  return joinPromptParts(buildUserPromptParts(project, agent, unread, handleCount, handoff, userTask));
+export function buildUserPromptParts(
+  project: ResolvedProject,
+  agent: ResolvedAgent,
+  unread: Message[],
+  handleCount = 1,
+  handoff = false,
+  userTask?: { text: string; file?: string },
+  opts?: UserPromptBuildOpts,
+): PromptSegment[] {
+  return buildUserPromptWithSelection(project, agent, unread, handleCount, handoff, userTask, opts).parts;
+}
+
+export function buildUserPrompt(
+  project: ResolvedProject,
+  agent: ResolvedAgent,
+  unread: Message[],
+  handleCount = 1,
+  handoff = false,
+  userTask?: { text: string; file?: string },
+  opts?: UserPromptBuildOpts,
+): string {
+  return joinPromptParts(buildUserPromptParts(project, agent, unread, handleCount, handoff, userTask, opts));
 }
 
 export interface TidyRecordsContext {
