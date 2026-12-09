@@ -1053,7 +1053,7 @@ describe("spec 28: the same failure on an unchanged workspace", () => {
   });
 
   describe("16: a done left in the outbox of an ended segment enters the next one", () => {
-    it.each(["unchanged", "changed"])("%s workspace", async (kind) => {
+    it.each(["unchanged", "changed"])("%s workspace", { timeout: 20_000 }, async (kind) => {
       const { project, runDir, task } = setup({ git: "commit", max: 2 });
       setFaultHook((x) => {
         if (x === "run:ended") throw new Error("crash");

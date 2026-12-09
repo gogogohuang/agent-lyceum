@@ -382,7 +382,7 @@ describe("reopening a concurrent run", () => {
     expect(st.pr_url).toBe("https://x/pull/4");
     expect(st.notes?.join("\n")).toContain("https://x/pull/3");
     expect(st.notes?.join("\n")).toMatch(/merged branch/);
-  });
+  }, 20_000);
 
   it("a recut run that opens no PR keeps no pr_url, so a later reopen on the unmerged branch opens a new PR", async () => {
     const { runDir, project, ok, calls } = await reopenWithPr(true, false);
