@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { EvalRun } from "../src/eval-metrics.js";
 import { aggregateWakeMetrics, formatWakes, takeRecentRuns } from "../src/eval-wakes.js";
 import { buildWakeMetricRow, WAKE_METRICS_FILE } from "../src/wake-metrics.js";
+import { buildWakeSkipRow } from "../src/wake-skip.js";
 
 let dir: string;
 afterEach(() => {
@@ -185,6 +186,63 @@ describe("aggregateWakeMetrics", () => {
     expect(out).toContain("無資料");
     expect(out).toMatch(/略過.*2/);
     expect(out).toContain("進行中");
+  });
+
+  it("reports skips separately from wake stats; zeros when none; text and json include skips", () => {
+    const skip = buildWakeSkipRow({
+      runId: "r1",
+      skipId: "ready:c1",
+      at: "2026-12-09T12:00:00.000Z",
+      agentId: "lead",
+      reason: "already-processed",
+      messageIds: ["m1"],
+      afterRound: 2,
+    });
+    const dup = { ...skip, at: "2026-12-09T12:01:00.000Z" };
+    const future = { kind: "future", runId: "r1" };
+    const withSkips = mkRun(
+      "r1",
+      [{ round: 1 }, { round: 2 }],
+      line(1, { durationMs: 10 }) +
+        line(2, { durationMs: 20, reason: "mail:task" }) +
+        `${JSON.stringify(skip)}\n` +
+        `${JSON.stringify(dup)}\n` +
+        `${JSON.stringify(future)}\n`,
+    );
+    const report = aggregateWakeMetrics({ runs: [withSkips], skipped: 0, inFlight: 0 });
+    expect(report.totalWakes).toBe(2);
+    expect(report.durationMs).toEqual({ total: 30, average: 15, n: 2 });
+    expect(report.skips).toEqual({
+      total: 1,
+      byReason: {
+        "no-actionable-work": 0,
+        "already-running": 0,
+        "already-processed": 1,
+      },
+    });
+    const text = formatWakes(report);
+    expect(text).toContain(
+      "skips  total=1  no-actionable-work=0  already-running=0  already-processed=1",
+    );
+    expect(JSON.parse(JSON.stringify(report)).skips.total).toBe(1);
+
+    const old = mkRun(
+      "old",
+      [{ round: 1 }],
+      `${JSON.stringify(buildWakeMetricRow({ runId: "old", round: 1, agentId: "lead", reason: "init", attempt: 0, durationMs: 1, ok: true }))}\n`,
+    );
+    const zero = aggregateWakeMetrics({ runs: [old], skipped: 0, inFlight: 0 });
+    expect(zero.skips).toEqual({
+      total: 0,
+      byReason: {
+        "no-actionable-work": 0,
+        "already-running": 0,
+        "already-processed": 0,
+      },
+    });
+    expect(formatWakes(zero)).toContain(
+      "skips  total=0  no-actionable-work=0  already-running=0  already-processed=0",
+    );
   });
 
   it("takeRecentRuns keeps the newest n runs", () => {

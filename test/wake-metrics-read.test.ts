@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { buildWakeMetricRow, WAKE_METRICS_FILE } from "../src/wake-metrics.js";
 import { readWakeMetricsFile, readWakeMetricsForRun } from "../src/wake-metrics-read.js";
+import { buildWakeSkipRow } from "../src/wake-skip.js";
 
 let dir: string;
 afterEach(() => {
@@ -103,6 +104,52 @@ describe("readWakeMetricsFile", () => {
     expect(r.rows).toHaveLength(1);
     expect(r.diagnostics.unknownKind).toBe(1);
     expect(r.diagnostics.malformedLines).toBe(0);
+  });
+
+  it("parses wake-skip rows: first skipId wins, v!==1 and future stay unknownKind, bad reason is invalid", () => {
+    const a = row(1);
+    const b = row(2);
+    const skip = buildWakeSkipRow({
+      runId: "run-a",
+      skipId: "ready:claim-1",
+      at: "2026-12-09T12:00:00.000Z",
+      agentId: "lead",
+      reason: "already-processed",
+      messageIds: ["m1"],
+      afterRound: 2,
+    });
+    const dup = buildWakeSkipRow({
+      runId: "run-a",
+      skipId: "ready:claim-1",
+      at: "2026-12-09T12:01:00.000Z",
+      agentId: "lead",
+      reason: "already-processed",
+      messageIds: ["m1"],
+      afterRound: 2,
+    });
+    const future = { kind: "future", runId: "run-a" };
+    const v2 = { ...skip, skipId: "ready:claim-2", v: 2 };
+    const badReason = { ...skip, skipId: "ready:claim-3", reason: "other" };
+    const file = writeFile(
+      WAKE_METRICS_FILE,
+      [
+        JSON.stringify(a),
+        JSON.stringify(b),
+        JSON.stringify(skip),
+        JSON.stringify(dup),
+        JSON.stringify(future),
+        JSON.stringify(v2),
+        JSON.stringify(badReason),
+      ].join("\n") + "\n",
+    );
+    const r = readWakeMetricsFile(file, { knownRounds: new Set([1, 2]), runId: "run-a" });
+    expect(r.rows).toHaveLength(2);
+    expect(r.skips).toHaveLength(1);
+    expect(r.skips[0]!.skipId).toBe("ready:claim-1");
+    expect(r.skips[0]!.reason).toBe("already-processed");
+    expect(r.diagnostics.duplicateSkipIds).toBe(1);
+    expect(r.diagnostics.unknownKind).toBe(2); // future + v:2
+    expect(r.diagnostics.invalidRows).toBe(1); // unknown reason
   });
 
   it("skips an over-long line and keeps later rows", () => {

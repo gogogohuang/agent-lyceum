@@ -9,6 +9,8 @@ import type { EvalRun } from "./eval-metrics.js";
 import type { PromptSource } from "./prompt.js";
 import { readWakeMetricsForRun, roundFromWakeId, type WakeMetricsReadDiagnostics } from "./wake-metrics-read.js";
 import type { WakeMetricRow } from "./wake-metrics.js";
+import type { WakeSkipReason } from "./wake-skip.js";
+import { WAKE_SKIP_REASONS } from "./wake-skip.js";
 
 const PROMPT_SOURCES: readonly PromptSource[] = ["protocol", "persona", "project", "memory", "mailbox", "redo"];
 
@@ -94,6 +96,11 @@ export interface WakeEvalReport {
   };
   coverage: WakeCoverage;
   coverageNote: string;
+  /** Deduplicated wake-skip rows; always present (zeros when none). Not counted in totalWakes. */
+  skips: {
+    total: number;
+    byReason: Record<WakeSkipReason, number>;
+  };
 }
 
 interface AccSample {
@@ -108,6 +115,14 @@ function toStat(a: AccSample): SampleStat {
 
 function emptyAcc(): AccSample {
   return { total: 0, n: 0 };
+}
+
+function emptySkipByReason(): Record<WakeSkipReason, number> {
+  return {
+    "no-actionable-work": 0,
+    "already-running": 0,
+    "already-processed": 0,
+  };
 }
 
 function addSample(a: AccSample, v: number): void {
@@ -200,6 +215,8 @@ export function aggregateWakeMetrics(input: AggregateWakeMetricsInput): WakeEval
   let truncatedReads = 0;
   let denominatorRounds = 0;
   let roundsInInstrumentedRuns = 0;
+  const skipByReason = emptySkipByReason();
+  let skipTotal = 0;
 
   const rowAcc = {
     totalWakes,
@@ -258,6 +275,11 @@ export function aggregateWakeMetrics(input: AggregateWakeMetricsInput): WakeEval
     }
 
     roundsInInstrumentedRuns += distinctRounds.size;
+
+    for (const skip of read.skips) {
+      skipTotal++;
+      skipByReason[skip.reason]++;
+    }
 
     const rowRounds = new Set<number>();
     const dirKey = run.runDir;
@@ -327,6 +349,7 @@ export function aggregateWakeMetrics(input: AggregateWakeMetricsInput): WakeEval
       coveragePct,
     },
     coverageNote: COVERAGE_NOTE,
+    skips: { total: skipTotal, byReason: skipByReason },
   };
 }
 
@@ -360,6 +383,9 @@ export function formatWakes(report: WakeEvalReport): string {
     .map((k) => `${k}=${report.reasonCounts[k]}`)
     .join("  ");
   lines.push(`reason  ${reasons || "(none)"}`);
+  lines.push(
+    `skips  total=${report.skips.total}  ${WAKE_SKIP_REASONS.map((r) => `${r}=${report.skips.byReason[r]}`).join("  ")}`,
+  );
   lines.push(fmtSample("durationMs", report.durationMs, "ms"));
   lines.push(fmtSample("contextBuildMs", report.contextBuildMs, "ms"));
   lines.push(fmtSample("runtimeMs", report.runtimeMs, "ms"));
