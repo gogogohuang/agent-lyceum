@@ -22,7 +22,8 @@ import {
   WAKE_METRICS_FILE,
   type WakeMetricRow,
 } from "../src/wake-metrics.js";
-import { FULL_DONE, makeEnv, withSections, write, type TestEnv } from "./helpers.js";
+import { readWakeMetricsForRun } from "../src/wake-metrics-read.js";
+import { FULL_DONE, initGitRepo, makeEnv, withSections, write, type TestEnv } from "./helpers.js";
 
 let env: TestEnv;
 afterEach(() => {
@@ -873,58 +874,99 @@ describe("wake-metrics must not abort or retry the wake", () => {
 });
 
 describe("wake-metrics attempt-local collectors under parallel wakes", () => {
-  it("two overlapping member wakes: a failing clock labels neither leak nor lose metrics_error", async () => {
-    env = makeEnv();
-    const project = env.project();
-    const runDir = path.join(project.paths.runs, "run-a");
-    let clockCalls = 0;
-    setWakeMetricsClock(() => {
-      clockCalls++;
-      // Fail every clock read during the first member's measurement window only would be racy;
-      // fail all clocks so both attempts omit duration fields — isolation is proven by per-wake
-      // metrics_error lines (one per attempt) rather than a stolen/cleared shared list.
-      throw new Error("clock down");
-    });
-    await runTeam({
-      project,
-      task: prepareTask({ text: "go", cwd: env.root, runDir }),
-      runDir,
-      invoker: async (i) => {
-        if (i.agent.name === "lead") {
-          const st = loadRunState(runDir);
-          const wakes = st.wakes ?? [];
-          // First lead wake: task both members. Later lead wake: done.
-          if (!wakes.some((w) => w.agent === "fe-member")) {
-            send(i.project, "lead", "fe-member", "job-fe", "task");
-            send(i.project, "lead", "qa-member", "job-qa", "task");
+  it(
+    "two overlapping member wakes: only the hostile clock loses fields; the peer stays complete",
+    async () => {
+      env = makeEnv();
+      initGitRepo(env.repo); // committed fixture → real worktree batch path for parallel member wakes
+      const project = env.project();
+      const runDir = path.join(project.paths.runs, "run-a");
+      let killClock = false;
+      let arrived = 0;
+      let releaseBarrier!: () => void;
+      const barrier = new Promise<void>((r) => {
+        releaseBarrier = r;
+      });
+      setWakeMetricsClock(() => {
+        if (killClock) throw new Error("clock down");
+        return performance.now();
+      });
+      await runTeam({
+        project,
+        task: prepareTask({ text: "go", cwd: env.root, runDir }),
+        runDir,
+        invoker: async (i) => {
+          if (i.agent.name === "lead") {
+            const st = loadRunState(runDir);
+            const wakes = st.wakes ?? [];
+            if (!wakes.some((w) => w.agent === "fe-member")) {
+              send(i.project, "lead", "fe-member", "job-fe", "task");
+              send(i.project, "lead", "qa-member", "job-qa", "task");
+              return OK;
+            }
+            done(i.project);
             return OK;
           }
-          done(i.project);
+          if (i.agent.name === "fe-member" || i.agent.name === "qa-member") {
+            arrived++;
+            if (arrived >= 2) releaseBarrier();
+            await Promise.race([barrier, new Promise<void>((r) => setTimeout(r, 100))]);
+            if (i.agent.name === "fe-member") {
+              killClock = true;
+              send(i.project, i.agent.name, "lead", `done-${i.agent.name}`, "reply");
+              return OK;
+            }
+            const start = Date.now();
+            while (Date.now() - start < 5000) {
+              if (readMetrics(runDir).some((r) => r.agentId === "fe-member")) break;
+              await new Promise((r) => setImmediate(r));
+            }
+            killClock = false;
+            send(i.project, i.agent.name, "lead", `done-${i.agent.name}`, "reply");
+            return OK;
+          }
+          send(i.project, i.agent.name, "lead", `done-${i.agent.name}`, "reply");
           return OK;
-        }
-        send(i.project, i.agent.name, "lead", `done-${i.agent.name}`, "reply");
-        return OK;
-      },
-      log: () => {},
-    });
-    setWakeMetricsClock(undefined);
-    expect(clockCalls).toBeGreaterThan(0);
-    const rows = readMetrics(runDir);
-    expect(rows.length).toBeGreaterThanOrEqual(3);
-    for (const row of rows) {
-      expect(row).not.toHaveProperty("durationMs");
-    }
-    // createRunLog writes metrics_error to log.jsonl (the invoker log callback is optional).
-    const logText = fs.readFileSync(path.join(runDir, "log.jsonl"), "utf8");
-    const measurement = logText
-      .split("\n")
-      .filter(Boolean)
-      .map((l) => JSON.parse(l) as { event?: string; error?: string })
-      .filter((e) => e.event === "metrics_error" && String(e.error ?? "").startsWith("measurement_failed:"));
-    // One metrics_error per completed attempt; labels stay attempt-local (not cleared by the peer).
-    expect(measurement.length).toBe(rows.length);
-    expect(measurement.every((e) => String(e.error).includes("clock"))).toBe(true);
-  });
+        },
+        log: () => {},
+      });
+      setWakeMetricsClock(undefined);
+      expect(arrived).toBeGreaterThanOrEqual(2);
+      const rows = readMetrics(runDir);
+      const fe = rows.filter((r) => r.agentId === "fe-member");
+      const qa = rows.filter((r) => r.agentId === "qa-member");
+      expect(fe.length).toBeGreaterThanOrEqual(1);
+      expect(qa.length).toBeGreaterThanOrEqual(1);
+      for (const row of fe) {
+        expect(row).not.toHaveProperty("durationMs");
+        expect(row).not.toHaveProperty("runtimeMs");
+      }
+      for (const row of qa) {
+        expect(row.durationMs).toBeTypeOf("number");
+        expect(row.runtimeMs).toBeTypeOf("number");
+      }
+      const logText = fs.readFileSync(path.join(runDir, "log.jsonl"), "utf8");
+      const events = logText
+        .split("\n")
+        .filter(Boolean)
+        .map((l) => JSON.parse(l) as { event?: string; error?: string; agent?: string; measurement?: string[] });
+      const feClockErrors = events.filter(
+        (e) =>
+          e.event === "metrics_error" &&
+          e.agent === "fe-member" &&
+          (String(e.error ?? "").includes("clock") || (e.measurement ?? []).includes("clock")),
+      );
+      expect(feClockErrors.length).toBeGreaterThanOrEqual(1);
+      const qaClockErrors = events.filter(
+        (e) =>
+          e.event === "metrics_error" &&
+          e.agent === "qa-member" &&
+          (String(e.error ?? "").includes("clock") || (e.measurement ?? []).includes("clock")),
+      );
+      expect(qaClockErrors).toHaveLength(0);
+    },
+    30_000,
+  );
 });
 
 describe("eval wakes after kill-between-save-and-append", () => {
@@ -933,19 +975,9 @@ describe("eval wakes after kill-between-save-and-append", () => {
     const project = env.project();
     const runDir = path.join(project.paths.runs, "run-a");
     fs.mkdirSync(runDir, { recursive: true });
-    const runId = "run-a";
-    const row1 = buildWakeMetricRow({
-      runId,
-      round: 99,
-      agentId: "lead",
-      reason: "init",
-      attempt: 0,
-      durationMs: 1,
-      ok: true,
-    });
     const file = path.join(runDir, WAKE_METRICS_FILE);
-    const incomplete = '{"kind":"wake","torn":true';
-    fs.writeFileSync(file, `${JSON.stringify(row1)}\n${incomplete}`);
+    // Empty file so a post-save kill is a coverage gap (otherMissing), not a legacy ENOENT.
+    fs.writeFileSync(file, "");
 
     setWakeMetricsFaultHook(() => {
       throw new Error("killed before metrics");
@@ -967,28 +999,36 @@ describe("eval wakes after kill-between-save-and-append", () => {
     const stGap = loadRunState(runDir);
     const gapRound = stGap.wakes[0]!.round;
     const gapWakeId = `${stGap.run_id}:${gapRound}`;
-
-    // End the run so loadEvalRuns includes it (no ended_at yet after crash).
-    saveRunState(runDir, {
-      ...stGap,
-      ended_at: new Date().toISOString(),
-      outcome: "failed",
-      end_reason: "agent_failed",
-    });
-
-    const loaded1 = loadEvalRuns(project.paths.runs, project.lead, project);
-    const report1 = aggregateWakeMetrics({
-      runs: loaded1.runs.filter((r) => r.id === stGap.run_id || r.id === runId || r.runDir === runDir),
+    // Pre-resume: metrics file must not contain the gap wake (kill was between save and append).
+    expect(fs.readFileSync(file, "utf8")).not.toContain(gapWakeId);
+    // Exact pre-resume coverage from state + reader (run is still in-flight for loadEvalRuns).
+    const preRounds = new Set(stGap.wakes.map((w) => w.round));
+    const preRead = readWakeMetricsForRun(runDir, { knownRounds: preRounds, runId: stGap.run_id });
+    expect(preRead.rows.filter((r) => r.wakeId === gapWakeId)).toHaveLength(0);
+    const preReport = aggregateWakeMetrics({
+      runs: [
+        {
+          id: stGap.run_id,
+          clean: false,
+          rounds: stGap.rounds,
+          outputTokens: 0,
+          wakes: stGap.wakes.length,
+          failedWakes: 0,
+          playbook: "unknown",
+          runDir,
+          wakeRounds: stGap.wakes.map((w) => ({ round: w.round, interrupted: w.error === "interrupted" })),
+        },
+      ],
       skipped: 0,
       inFlight: 0,
     });
-    // Seeded row 99 is an orphan (not in state.wakes); gap round has no row.
-    expect(report1.coverage.orphanRows).toBeGreaterThanOrEqual(1);
-    expect(report1.coverage.otherMissingRounds + report1.coverage.interruptedWithoutRow).toBeGreaterThanOrEqual(1);
-    expect(report1.coverage.tornTails + report1.coverage.malformedLines).toBeGreaterThanOrEqual(1);
+    expect(preReport.coverage.legacyRuns).toBe(0);
+    expect(preReport.coverage.roundsWithRow).toBe(0);
+    expect(preReport.coverage.otherMissingRounds + preReport.coverage.interruptedWithoutRow).toBe(preRounds.size);
+    expect(preReport.totalWakes).toBe(0);
 
-    // Resume: repair boundary + new row; gap round still has no row.
-    await runTeam({
+    // Real resume path (no hand-edit of ended_at): lead finishes with done.
+    const resumed = await runTeam({
       project: env.project(),
       resume: loadRunState(runDir),
       runDir,
@@ -998,33 +1038,25 @@ describe("eval wakes after kill-between-save-and-append", () => {
       },
       log: () => {},
     });
+    expect(resumed.endReason).toBe("done");
+
     const stFinal = loadRunState(runDir);
-    saveRunState(runDir, {
-      ...stFinal,
-      ended_at: stFinal.ended_at ?? new Date().toISOString(),
-      outcome: stFinal.outcome ?? "completed",
-      end_reason: stFinal.end_reason ?? "done",
-    });
+    expect(stFinal.ended_at).toBeTruthy();
     const loaded2 = loadEvalRuns(project.paths.runs, project.lead, env.project());
     const target = loaded2.runs.find((r) => r.runDir === runDir)!;
     const report2 = aggregateWakeMetrics({ runs: [target], skipped: 0, inFlight: 0 });
-    const wakeIds = new Set(
-      fs
-        .readFileSync(file, "utf8")
-        .split("\n")
-        .filter(Boolean)
-        .flatMap((l) => {
-          try {
-            const o = JSON.parse(l) as WakeMetricRow;
-            return o.wakeId ? [o.wakeId] : [];
-          } catch {
-            return [];
-          }
-        }),
-    );
+    const parsedRows = readMetrics(runDir);
+    const wakeIds = new Set(parsedRows.map((r) => r.wakeId));
     expect(wakeIds.has(gapWakeId)).toBe(false);
-    // Deduped kept rows exclude orphan 99 and the gap; resumed attempt is counted once.
-    expect(report2.totalWakes).toBeGreaterThanOrEqual(1);
-    expect(report2.coverage.otherMissingRounds).toBeGreaterThanOrEqual(1);
+    // Gap round still missing; resumed success round present exactly once.
+    const successRounds = new Set(
+      parsedRows.filter((r) => r.outcome === "success").map((r) => Number(r.wakeId.split(":").pop())),
+    );
+    expect(successRounds.has(gapRound)).toBe(false);
+    expect(report2.coverage.otherMissingRounds).toBe(1);
+    expect(report2.coverage.interruptedWithoutRow).toBe(0);
+    expect(report2.totalWakes).toBe(parsedRows.length);
+    expect(report2.coverage.roundsWithRow).toBe(successRounds.size);
+    expect(report2.coverage.denominatorRounds).toBe(stFinal.wakes.length);
   });
 });

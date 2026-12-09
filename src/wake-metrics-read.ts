@@ -17,12 +17,39 @@ export const WAKE_METRICS_MAX_LINE_BYTES = 64 * 1024;
 /** Soft cap for bytes read from one run's metrics file. Remaining content is not parsed (`truncatedRead`). */
 export const WAKE_METRICS_MAX_TOTAL_BYTES = 16 * 1024 * 1024;
 
+/** Reject durations larger than a week (ms). */
+const MAX_DURATION_MS = 7 * 24 * 60 * 60 * 1000;
+
 const PROMPT_SOURCES: readonly PromptSource[] = ["protocol", "persona", "project", "memory", "mailbox", "redo"];
 
+const KNOWN_REASONS = new Set([
+  "fallback",
+  "retry",
+  "redo",
+  "dispatcher_failure",
+  "follow_up",
+  "init",
+  "unknown",
+]);
+
+const MAIL_REASON_RE = /^mail:([A-Za-z0-9_.-]{1,32})$/;
+const CANONICAL_ROUND_RE = /^(0|[1-9][0-9]*)$/;
+
+function isValidAgentId(id: string): boolean {
+  if (id.length < 1 || id.length > 256) return false;
+  for (let i = 0; i < id.length; i++) {
+    const c = id.charCodeAt(i);
+    if (c <= 0x1f || c === 0x7f) return false;
+  }
+  return true;
+}
+
 export interface WakeMetricsReadDiagnostics {
-  /** Bad JSON or wrong shape (including a complete middle line that is not a wake row). */
+  /** Bad JSON (including a complete middle line that is not JSON). */
   malformedLines: number;
-  /** Last line has no trailing LF and cannot be parsed as a valid row (0 or 1). */
+  /** Parsed JSON that fails Phase-1 row validation (never an aggregate sample). */
+  invalidRows: number;
+  /** Last line has no trailing LF and cannot be parsed as JSON (0 or 1). */
   tornTail: number;
   /** Lines whose `kind` is present but not `"wake"` (reserved for #210); ignored for aggregates. */
   unknownKind: number;
@@ -32,10 +59,14 @@ export interface WakeMetricsReadDiagnostics {
   orphanRows: number;
   /** Lines that exceeded {@link WAKE_METRICS_MAX_LINE_BYTES} before a LF. */
   overLongLines: number;
-  /** Stopped early because {@link WAKE_METRICS_MAX_TOTAL_BYTES} was reached. */
+  /** Stopped early because {@link WAKE_METRICS_MAX_TOTAL_BYTES} was reached before EOF. */
   truncatedRead: boolean;
-  /** File does not exist (legacy run). */
+  /** File does not exist (ENOENT only — legacy run). */
   missingFile: boolean;
+  /** Present but not a readable regular file (directory, symlink, EACCES, EIO, …). */
+  unreadable: boolean;
+  /** Errno / reason code when `unreadable` (bounded for reports). */
+  unreadableCode?: string;
 }
 
 export interface WakeMetricsReadResult {
@@ -46,34 +77,44 @@ export interface WakeMetricsReadResult {
   diagnostics: WakeMetricsReadDiagnostics;
 }
 
-function emptyDiagnostics(missingFile = false): WakeMetricsReadDiagnostics {
+function emptyDiagnostics(): WakeMetricsReadDiagnostics {
   return {
     malformedLines: 0,
+    invalidRows: 0,
     tornTail: 0,
     unknownKind: 0,
     duplicateWakeIds: 0,
     orphanRows: 0,
     overLongLines: 0,
     truncatedRead: false,
-    missingFile,
+    missingFile: false,
+    unreadable: false,
   };
 }
 
-function isNonNegInt(n: unknown): n is number {
-  return typeof n === "number" && Number.isInteger(n) && n >= 0 && Number.isFinite(n);
+function isSafeNonNegInt(n: unknown): n is number {
+  return typeof n === "number" && Number.isInteger(n) && n >= 0 && Number.isSafeInteger(n);
 }
 
-function isFiniteNumber(n: unknown): n is number {
-  return typeof n === "number" && Number.isFinite(n);
+function isDurationMs(n: unknown): n is number {
+  return typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= MAX_DURATION_MS;
 }
 
 function isOutcome(v: unknown): v is WakeMetricOutcome {
   return v === "success" || v === "failed";
 }
 
+function isValidReason(v: unknown): v is string {
+  if (typeof v !== "string") return false;
+  if (KNOWN_REASONS.has(v)) return true;
+  return MAIL_REASON_RE.test(v);
+}
+
 function parseContextSources(v: unknown): Record<PromptSource, number> | undefined {
-  if (v === undefined) return undefined;
   if (typeof v !== "object" || v === null || Array.isArray(v)) return undefined;
+  const raw = v as Record<string, unknown>;
+  const keys = Object.keys(raw);
+  if (keys.length !== PROMPT_SOURCES.length) return undefined;
   const out: Record<PromptSource, number> = {
     protocol: 0,
     persona: 0,
@@ -83,11 +124,12 @@ function parseContextSources(v: unknown): Record<PromptSource, number> | undefin
     redo: 0,
   };
   for (const key of PROMPT_SOURCES) {
-    const n = (v as Record<string, unknown>)[key];
-    if (!isFiniteNumber(n)) return undefined;
+    if (!Object.hasOwn(raw, key)) return undefined;
+    const n = raw[key];
+    if (!isSafeNonNegInt(n)) return undefined;
     out[key] = n;
   }
-  for (const key of Object.keys(v as object)) {
+  for (const key of keys) {
     if (!(PROMPT_SOURCES as readonly string[]).includes(key)) return undefined;
   }
   return out;
@@ -96,44 +138,67 @@ function parseContextSources(v: unknown): Record<PromptSource, number> | undefin
 /**
  * Validate a parsed JSON value as a Phase-1 wake metrics row.
  * Returns `"unknown-kind"` when `kind` is a non-"wake" string (counted separately, not malformed).
+ * When `expectedRunId` is set, `runId` must equal it and `wakeId` must be `${runId}:${canonicalRound}`.
  */
-export function parseWakeMetricRow(value: unknown): WakeMetricRow | "unknown-kind" | undefined {
+export function parseWakeMetricRow(
+  value: unknown,
+  opts: { expectedRunId?: string } = {},
+): WakeMetricRow | "unknown-kind" | undefined {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
   const o = value as Record<string, unknown>;
   if (typeof o.kind !== "string") return undefined;
   if (o.kind !== "wake") return "unknown-kind";
   if (typeof o.runId !== "string" || typeof o.wakeId !== "string" || typeof o.agentId !== "string") return undefined;
-  if (typeof o.reason !== "string" || !isNonNegInt(o.attempt) || !isOutcome(o.outcome)) return undefined;
+  if (!isValidReason(o.reason) || !isSafeNonNegInt(o.attempt) || !isOutcome(o.outcome)) return undefined;
+  if (!isValidAgentId(o.agentId)) return undefined;
+
+  const runId = o.runId;
+  if (opts.expectedRunId !== undefined && runId !== opts.expectedRunId) return undefined;
+
+  const prefix = `${runId}:`;
+  if (!o.wakeId.startsWith(prefix)) return undefined;
+  const roundText = o.wakeId.slice(prefix.length);
+  if (!CANONICAL_ROUND_RE.test(roundText)) return undefined;
+  const round = Number(roundText);
+  if (!Number.isSafeInteger(round)) return undefined;
+
   const row: WakeMetricRow = {
     kind: "wake",
-    runId: o.runId,
+    runId,
     wakeId: o.wakeId,
     agentId: o.agentId,
     reason: o.reason,
     attempt: o.attempt,
     outcome: o.outcome,
   };
+
   if (o.durationMs !== undefined) {
-    if (!isFiniteNumber(o.durationMs)) return undefined;
+    if (!isDurationMs(o.durationMs)) return undefined;
     row.durationMs = o.durationMs;
   }
   if (o.contextBuildMs !== undefined) {
-    if (!isFiniteNumber(o.contextBuildMs)) return undefined;
+    if (!isDurationMs(o.contextBuildMs)) return undefined;
     row.contextBuildMs = o.contextBuildMs;
   }
   if (o.runtimeMs !== undefined) {
-    if (!isFiniteNumber(o.runtimeMs)) return undefined;
+    if (!isDurationMs(o.runtimeMs)) return undefined;
     row.runtimeMs = o.runtimeMs;
   }
-  if (o.contextBytes !== undefined) {
-    if (!isFiniteNumber(o.contextBytes)) return undefined;
-    row.contextBytes = o.contextBytes;
-  }
-  if (o.contextSources !== undefined) {
+
+  const hasBytes = o.contextBytes !== undefined;
+  const hasSources = o.contextSources !== undefined;
+  if (hasBytes !== hasSources) return undefined;
+  if (hasBytes) {
+    if (!isSafeNonNegInt(o.contextBytes)) return undefined;
     const sources = parseContextSources(o.contextSources);
     if (!sources) return undefined;
+    let sum = 0;
+    for (const s of PROMPT_SOURCES) sum += sources[s];
+    if (sum !== o.contextBytes) return undefined;
+    row.contextBytes = o.contextBytes;
     row.contextSources = sources;
   }
+
   if (o.cancelled !== undefined) {
     if (o.cancelled !== true) return undefined;
     row.cancelled = true;
@@ -141,11 +206,12 @@ export function parseWakeMetricRow(value: unknown): WakeMetricRow | "unknown-kin
   return row;
 }
 
-function roundFromWakeId(wakeId: string, runId: string): number | undefined {
+/** Canonical round from a validated wakeId, or undefined. */
+export function roundFromWakeId(wakeId: string, runId: string): number | undefined {
   const prefix = `${runId}:`;
   if (!wakeId.startsWith(prefix)) return undefined;
   const rest = wakeId.slice(prefix.length);
-  if (!/^[0-9]+$/.test(rest)) return undefined;
+  if (!CANONICAL_ROUND_RE.test(rest)) return undefined;
   const n = Number(rest);
   return Number.isSafeInteger(n) ? n : undefined;
 }
@@ -158,12 +224,19 @@ export interface ReadWakeMetricsOptions {
    * is counted as an orphan and excluded from `rows`. When omitted, no orphan classification is done.
    */
   knownRounds?: ReadonlySet<number>;
-  /** Expected `runId` for orphan/wakeId parsing; defaults to each row's own `runId`. */
+  /** Expected `runId` from state; required for runId/wakeId matching when aggregating a real run. */
   runId?: string;
+}
+
+function markUnreadable(diag: WakeMetricsReadDiagnostics, code: string): WakeMetricsReadResult {
+  diag.unreadable = true;
+  diag.unreadableCode = code;
+  return { rows: [], orphans: [], diagnostics: diag };
 }
 
 /**
  * Stream-read one metrics file. Never throws for missing/unreadable content (returns diagnostics).
+ * Only ENOENT is legacy (`missingFile`). Every other open/type failure is `unreadable`.
  * `knownRounds` (from `state.wakes`) drives orphan classification when provided.
  */
 export function readWakeMetricsFile(filePath: string, opts: ReadWakeMetricsOptions = {}): WakeMetricsReadResult {
@@ -174,36 +247,40 @@ export function readWakeMetricsFile(filePath: string, opts: ReadWakeMetricsOptio
   const orphans: WakeMetricRow[] = [];
   const seen = new Set<string>();
 
-  let st: fs.Stats;
-  try {
-    st = fs.lstatSync(filePath);
-  } catch {
-    diag.missingFile = true;
-    return { rows, orphans, diagnostics: diag };
-  }
-  if (!st.isFile()) {
-    diag.missingFile = true;
-    return { rows, orphans, diagnostics: diag };
-  }
-
   let fd: number | undefined;
   try {
-    fd = fs.openSync(filePath, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0));
-    if (!fs.fstatSync(fd).isFile()) {
+    fd = fs.openSync(
+      filePath,
+      fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0),
+    );
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code ?? "unknown";
+    if (code === "ENOENT") {
       diag.missingFile = true;
       return { rows, orphans, diagnostics: diag };
     }
+    return markUnreadable(diag, code === "ELOOP" ? "symlink" : code);
+  }
+
+  try {
+    const st = fs.fstatSync(fd);
+    if (!st.isFile()) {
+      return markUnreadable(diag, "not_regular");
+    }
+    const fileSize = st.size;
 
     const chunkSize = Math.min(64 * 1024, Math.max(1, maxTotal));
     const chunk = Buffer.alloc(chunkSize);
     let totalRead = 0;
+    /** Owned buffers only — never a view into `chunk` (next read would overwrite). */
     let lineParts: Buffer[] = [];
     let lineLen = 0;
     let skippingOverLong = false;
     let truncated = false;
 
     const accept = (raw: Buffer, hadLf: boolean): void => {
-      const text = raw.toString("utf8");
+      let text = raw.toString("utf8");
+      if (text.endsWith("\r")) text = text.slice(0, -1);
       if (text.length === 0) return;
       let parsed: unknown;
       try {
@@ -213,10 +290,9 @@ export function readWakeMetricsFile(filePath: string, opts: ReadWakeMetricsOptio
         else diag.malformedLines++;
         return;
       }
-      const row = parseWakeMetricRow(parsed);
+      const row = parseWakeMetricRow(parsed, { expectedRunId: opts.runId });
       if (row === undefined) {
-        if (!hadLf) diag.tornTail++;
-        else diag.malformedLines++;
+        diag.invalidRows++;
         return;
       }
       if (row === "unknown-kind") {
@@ -252,6 +328,12 @@ export function readWakeMetricsFile(filePath: string, opts: ReadWakeMetricsOptio
       accept(line, hadLf);
     };
 
+    const pushOwned = (buf: Buffer): void => {
+      // Always copy: `buf` may be a view into the reusable chunk.
+      lineParts.push(Buffer.from(buf));
+      lineLen += buf.length;
+    };
+
     const pushBytes = (buf: Buffer): void => {
       let offset = 0;
       while (offset < buf.length) {
@@ -274,25 +356,19 @@ export function readWakeMetricsFile(filePath: string, opts: ReadWakeMetricsOptio
             lineLen = 0;
             return;
           }
-          lineParts.push(rest);
-          lineLen += rest.length;
+          pushOwned(rest);
           return;
         }
         const piece = buf.subarray(offset, nl);
         if (lineLen + piece.length > maxLine) {
           diag.overLongLines++;
-          skippingOverLong = true;
+          skippingOverLong = false;
           lineParts = [];
           lineLen = 0;
           offset = nl + 1;
-          // consume the over-long line's LF via the skippingOverLong path next iter — already past LF
-          skippingOverLong = false;
           continue;
         }
-        if (piece.length) {
-          lineParts.push(piece);
-          lineLen += piece.length;
-        }
+        if (piece.length) pushOwned(piece);
         flushLine(true);
         offset = nl + 1;
       }
@@ -300,31 +376,41 @@ export function readWakeMetricsFile(filePath: string, opts: ReadWakeMetricsOptio
 
     for (;;) {
       if (totalRead >= maxTotal) {
-        truncated = true;
+        truncated = totalRead < fileSize;
         break;
       }
       const want = Math.min(chunk.length, maxTotal - totalRead);
-      const n = fs.readSync(fd, chunk, 0, want, totalRead);
+      let n: number;
+      try {
+        n = fs.readSync(fd, chunk, 0, want, totalRead);
+      } catch (e) {
+        const code = (e as NodeJS.ErrnoException).code ?? "unknown";
+        return markUnreadable(diag, code);
+      }
       if (n === 0) break;
       totalRead += n;
       pushBytes(chunk.subarray(0, n));
       if (totalRead >= maxTotal) {
-        truncated = true;
+        truncated = totalRead < fileSize;
         break;
       }
     }
 
-    if (truncated) diag.truncatedRead = true;
-
-    if (skippingOverLong) {
+    if (truncated) {
+      diag.truncatedRead = true;
+      lineParts = [];
+      lineLen = 0;
+      skippingOverLong = false;
+    } else if (skippingOverLong) {
       // over-long line hit EOF without LF — already counted
     } else if (lineLen > 0) {
       flushLine(false);
     }
 
     return { rows, orphans, diagnostics: diag };
-  } catch {
-    return { rows: [], orphans: [], diagnostics: emptyDiagnostics(true) };
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code ?? "unknown";
+    return markUnreadable(emptyDiagnostics(), code);
   } finally {
     if (fd !== undefined) {
       try {

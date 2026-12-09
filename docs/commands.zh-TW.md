@@ -310,13 +310,15 @@ agent-lyceum 會驗證結果：整理前存在的每個檔案，都必須還在�
 
 **`contextBytes`。** 交給 invoker 的 system + user prompts 的 UTF-8 位元組（*在* adapter 改寫之前；不是 provider 的 input tokens）。adapter 內追加的 ship 段不計入。依來源的合計（`protocol`、`persona`、`project`、`memory`、`mailbox`、`redo`）遵循 `src/prompt.ts` 中 `PromptSource` 上方的歸屬邊界；join 分隔字元歸後一段。
 
-**`reason` 值與優先序。** `fallback` → `retry` → `redo` → `dispatcher_failure` → lead user/task 的 `follow_up`|`init` → `mail:<type>` → `unknown`。`attempt == 0` 只做字面計數（不證明「沒有 fallback」）。
+**`reason` 值與優先序。** `fallback` → `retry` → `redo` → `dispatcher_failure` → lead user/task 的 `follow_up`|`init` → `mail:<type>`（若 `<type>` 不符合 `[A-Za-z0-9_.-]{1,32}` 則為 `mail:other`）→ `unknown`。`attempt == 0` 只做字面計數（不證明「沒有 fallback」）。
 
-**彙總。** 總 wake 數（去重後的列 = attempts）與有列的 distinct rounds；reason 分布；duration/contextBuild/runtime 的總和與平均；contextBytes 總和／平均與依來源的總和／平均；outcome 計數（`success`、`failed`、`cancelled`）。每個總和／平均只算有該值的列，並顯示樣本數 `n`；零樣本時文字顯示 `n/a`，JSON 為 `null` 且 `n: 0` — 從不捏造 0。Phase 1 永不產生 `blocked`：顯示 `n/a` 並註明未分類。Token 指標（`inputTokens`／`outputTokens`／`cachedInputTokens`）為 `n/a`（Phase 1 未收集）。
+**彙總。** 總 wake 數（去重後的列 = attempts）與有列的 distinct rounds；reason 分布；duration/contextBuild/runtime 的總和與平均；contextBytes 總和／平均與依來源的總和／平均；outcome 計數（`success`、`failed`、`cancelled`）。每個總和／平均只算有該值的列，並顯示樣本數 `n`；零樣本時文字顯示 `n/a`，JSON 為 `null` 且 `n: 0` — 從不捏造 0。Phase 1 永不產生 `blocked`：顯示 `n/a` 並註明未分類。Token 指標（`inputTokens`／`outputTokens`／`cacheReadTokens`）為 `n/a`（Phase 1 未收集）。Prompt-cache 的 write tokens 不是 cached input，不進此欄位。
 
-**覆蓋率。** 分母 = 選取的已結束 run 的 `state.wakes` distinct rounds（含 legacy）。報告：有列的 rounds；legacy run（完全沒有 `wake-metrics.jsonl`）及其 rounds；中斷且無列的 rounds（`WakeRecord.error === "interrupted"`）；其他缺漏（缺口或寫入失敗）；孤兒列；重複列；畸形行；截斷尾；超長／截斷讀取。僅在分母非零時給百分比。覆蓋率以已記錄的 wake state 為準；state 存檔與 append 之間的崩潰可能留下缺口；持久化非原子。
+**覆蓋率。** 分母 = 選取的已結束 run 的 `state.wakes` distinct rounds（含 legacy；legacy rounds 算未覆蓋）。報告：有列的 rounds；`roundsInInstrumentedRuns`（有可讀 metrics 檔的 run 的 rounds）；legacy run（僅 ENOENT — 完全沒有 `wake-metrics.jsonl`）及其 rounds；無法讀取的 metrics 路徑（目錄／symlink／權限／IO）及其 rounds（與 legacy 分開）；中斷且無列的 rounds（`WakeRecord.error === "interrupted"`）；其他缺漏（缺口或寫入失敗）；孤兒列；重複列；畸形行；無效列；截斷尾；超長／截斷讀取。僅在分母非零時給百分比。當 `legacyRuns > 0` 時，文字輸出會提示 instrumented-only 視圖是 `roundsWithRow` 對 `roundsInInstrumentedRuns`。覆蓋率以已記錄的 wake state 為準；state 存檔與 append 之間的崩潰可能留下缺口；持久化非原子。
 
-**resume 做什麼。** 中斷的 active wake 會在 `state.wakes` 重建為 `error: "interrupted"`，且不捏造 metrics 列。被截斷的 JSONL 尾保留原樣；下一次 append 會插入 LF，讓不完整位元組自成一行（計為畸形），新列保持有效。
+**讀取上限。** 軟上限：每行本文 **64 KiB**（`WAKE_METRICS_MAX_LINE_BYTES`），每個 run 檔合計讀取 **16 MiB**（`WAKE_METRICS_MAX_TOTAL_BYTES`）。剛好等於上限且以 LF 結尾的檔不算 `truncatedRead`；上限切在行中間才是 `truncatedRead`（不是 torn tail）。完整但 schema 錯誤、且沒有結尾 LF 的 JSON 算無效／畸形列，不是 torn tail。
+
+**resume 做什麼。** 中斷的 active wake 會在 `state.wakes` 重建為 `error: "interrupted"`，且不捏造 metrics 列。被截斷的 JSONL 尾保留原樣；下一次 append 會插入 LF，讓不完整位元組自成一行（計為畸形），新列保持有效。同一 round 若有衝突的重複 state 記錄，以第一筆決定是否算中斷。
 
 **擷取基準線。** 用 `eval wakes --run <id> --json` 記錄優化前基準，並註明所用的 runtime、model、專案與任務。**尚未擷取任何真實 runtime 基準線（pending）**；fake-invoker 執行只驗證儀器本身。
 

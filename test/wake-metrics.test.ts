@@ -107,6 +107,15 @@ describe("classifyWakeReason", () => {
     ).toBe("mail:reply");
   });
 
+  it("emits mail:other when the mail type is not a safe token", () => {
+    expect(
+      classifyWakeReason(base({ agentId: "fe", messages: [{ from: "lead", type: "bad type", created: "t" }] })),
+    ).toBe("mail:other");
+    expect(
+      classifyWakeReason(base({ agentId: "fe", messages: [{ from: "lead", type: "x".repeat(33), created: "t" }] })),
+    ).toBe("mail:other");
+  });
+
   it("returns unknown when there are no handled messages", () => {
     expect(classifyWakeReason(base({ messages: [] }))).toBe("unknown");
   });
@@ -286,15 +295,35 @@ describe("wake-metrics safe clock and attribution", () => {
     await Promise.all([
       Promise.resolve().then(() => {
         expect(wakeMetricsNow(a)).toBeUndefined();
-        expect(a.snapshot()).toEqual(["clock"]);
+        expect(a.take()).toEqual(["clock"]);
       }),
       Promise.resolve().then(() => {
         expect(wakeMetricsNow(b)).toBeUndefined();
-        expect(b.snapshot()).toEqual(["clock"]);
+        expect(b.take()).toEqual(["clock"]);
       }),
     ]);
-    expect(a.take()).toEqual(["clock"]);
-    expect(b.take()).toEqual(["clock"]);
+  });
+
+  it("emits at most one metrics_error combining append and measurement failures", () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "lyceum-wm-"));
+    // runDir as a file → mkdir/append fails (same seam as the write-failure isolation test).
+    const blocked = path.join(dir, "as-file");
+    fs.writeFileSync(blocked, "x");
+    const failures = createWakeMetricsFailureCollector();
+    failures.note("clock");
+    const logged: { e: string; f?: Record<string, unknown> }[] = [];
+    emitWakeMetricBestEffort({
+      runDir: blocked,
+      failures,
+      build: () => buildWakeMetricRow({ runId: "r", round: 1, agentId: "a", reason: "init", attempt: 0, durationMs: 1, ok: true }),
+      log: (e, f) => {
+        logged.push({ e, f });
+      },
+    });
+    expect(logged).toHaveLength(1);
+    expect(logged[0]!.e).toBe("metrics_error");
+    expect(String(logged[0]!.f?.error)).toMatch(/\S/);
+    expect(logged[0]!.f?.measurement).toEqual(["clock"]);
   });
 
   it("omits durationMs from the row when the measurement is absent", () => {

@@ -10,11 +10,11 @@ afterEach(() => {
   if (dir) fs.rmSync(dir, { recursive: true, force: true });
 });
 
-const row = (round: number, over: { durationMs?: number; reason?: string } = {}) =>
+const row = (round: number, over: { durationMs?: number; reason?: string; agentId?: string } = {}) =>
   buildWakeMetricRow({
     runId: "run-a",
     round,
-    agentId: "lead",
+    agentId: over.agentId ?? "lead",
     reason: over.reason ?? "init",
     attempt: 0,
     durationMs: over.durationMs ?? 10,
@@ -34,6 +34,7 @@ describe("readWakeMetricsFile", () => {
     const r = readWakeMetricsForRun(dir, { knownRounds: new Set([1]) });
     expect(r.rows).toEqual([]);
     expect(r.diagnostics.missingFile).toBe(true);
+    expect(r.diagnostics.unreadable).toBe(false);
   });
 
   it("reads an empty file as zero rows (not missing)", () => {
@@ -66,7 +67,6 @@ describe("readWakeMetricsFile", () => {
     const a = row(1);
     const b = row(2);
     const incomplete = '{"kind":"wake","torn":true';
-    // Writer resume inserts LF after the torn bytes, then appends a complete row.
     const file = writeFile(WAKE_METRICS_FILE, `${JSON.stringify(a)}\n${incomplete}\n${JSON.stringify(b)}\n`);
     const r = readWakeMetricsFile(file, { knownRounds: new Set([1, 2]), runId: "run-a" });
     expect(r.rows.map((x) => x.wakeId)).toEqual([a.wakeId, b.wakeId]);
@@ -135,5 +135,154 @@ describe("readWakeMetricsFile", () => {
     });
     expect(r.rows.map((x) => x.wakeId)).toEqual([a.wakeId]);
     expect(r.diagnostics.truncatedRead).toBe(true);
+  });
+
+  it("keeps all 1000 writer-shaped rows when chunk boundaries reuse the read buffer", () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "lyceum-wmr-"));
+    const file = path.join(dir, WAKE_METRICS_FILE);
+    const lines: string[] = [];
+    for (let i = 1; i <= 1000; i++) lines.push(JSON.stringify(row(i)));
+    fs.writeFileSync(file, `${lines.join("\n")}\n`);
+    const known = new Set(Array.from({ length: 1000 }, (_, i) => i + 1));
+    const r = readWakeMetricsFile(file, { knownRounds: known, runId: "run-a" });
+    expect(r.rows).toHaveLength(1000);
+    expect(r.diagnostics.malformedLines + r.diagnostics.invalidRows + r.diagnostics.tornTail).toBe(0);
+  });
+
+  it("keeps a row split inside a multi-byte UTF-8 character across a full second chunk", () => {
+    const emoji = "😀";
+    const mid = Buffer.from(emoji, "utf8");
+    const valid = row(1, { agentId: `lead-${emoji}` });
+    const validBuf = Buffer.from(`${JSON.stringify(valid)}\n`, "utf8");
+    const ei = validBuf.indexOf(mid);
+    expect(ei).toBeGreaterThan(0);
+    // Pad with LFs so the reader's first 64 KiB chunk ends exactly 2 bytes into the emoji.
+    const prefixPad = Buffer.alloc(64 * 1024 - (ei + 2), 0x0a);
+    const file = writeFile(WAKE_METRICS_FILE, Buffer.concat([prefixPad, validBuf]));
+    const r = readWakeMetricsFile(file, { knownRounds: new Set([1]), runId: "run-a" });
+    expect(r.rows).toHaveLength(1);
+    expect(r.rows[0]!.agentId).toBe(`lead-${emoji}`);
+    expect(r.diagnostics.malformedLines + r.diagnostics.invalidRows + r.diagnostics.tornTail).toBe(0);
+  });
+
+  it("accepts CRLF and a last line without LF", () => {
+    const a = row(1);
+    const b = row(2);
+    const file = writeFile(WAKE_METRICS_FILE, `${JSON.stringify(a)}\r\n${JSON.stringify(b)}`);
+    const r = readWakeMetricsFile(file, { knownRounds: new Set([1, 2]), runId: "run-a" });
+    expect(r.rows.map((x) => x.wakeId)).toEqual(["run-a:1", "run-a:2"]);
+    expect(r.diagnostics.tornTail).toBe(0);
+  });
+
+  it("accepts a line whose body is exactly the line cap", () => {
+    const c = row(3);
+    const exact = JSON.stringify(c);
+    const cap = Buffer.byteLength(exact);
+    const file = writeFile(WAKE_METRICS_FILE, `${exact}\n`);
+    const r = readWakeMetricsFile(file, { knownRounds: new Set([3]), runId: "run-a", maxLineBytes: cap });
+    expect(r.rows.map((x) => x.wakeId)).toEqual(["run-a:3"]);
+    expect(r.diagnostics.overLongLines).toBe(0);
+  });
+
+  it("does not mark truncatedRead when the file ends exactly at the byte cap on an LF", () => {
+    const a = row(1);
+    const lineA = `${JSON.stringify(a)}\n`;
+    const file = writeFile(WAKE_METRICS_FILE, lineA);
+    const r = readWakeMetricsFile(file, {
+      knownRounds: new Set([1]),
+      runId: "run-a",
+      maxTotalBytes: Buffer.byteLength(lineA),
+    });
+    expect(r.rows).toHaveLength(1);
+    expect(r.diagnostics.truncatedRead).toBe(false);
+  });
+
+  it("treats a cap that cuts inside a line as truncatedRead, not a torn tail", () => {
+    const a = row(1);
+    const b = row(2);
+    const lineA = `${JSON.stringify(a)}\n`;
+    const lineB = `${JSON.stringify(b)}\n`;
+    const file = writeFile(WAKE_METRICS_FILE, lineA + lineB);
+    const cut = Buffer.byteLength(lineA) + Math.floor(Buffer.byteLength(lineB) / 2);
+    const r = readWakeMetricsFile(file, { knownRounds: new Set([1, 2]), runId: "run-a", maxTotalBytes: cut });
+    expect(r.rows.map((x) => x.wakeId)).toEqual([a.wakeId]);
+    expect(r.diagnostics.truncatedRead).toBe(true);
+    expect(r.diagnostics.tornTail).toBe(0);
+  });
+
+  it("counts a complete wrong-schema object without trailing LF as invalid, not torn", () => {
+    const a = row(1);
+    const bad =
+      '{"kind":"wake","runId":"run-a","wakeId":"run-a:2","agentId":"lead","reason":"init","attempt":0,"outcome":"success","durationMs":-1}';
+    const file = writeFile(WAKE_METRICS_FILE, `${JSON.stringify(a)}\n${bad}`);
+    const r = readWakeMetricsFile(file, { knownRounds: new Set([1, 2]), runId: "run-a" });
+    expect(r.rows.map((x) => x.wakeId)).toEqual([a.wakeId]);
+    expect(r.diagnostics.tornTail).toBe(0);
+    expect(r.diagnostics.invalidRows).toBe(1);
+  });
+
+  it("rejects negative durations, mismatched context totals, bad wakeId/runId, and unknown reasons as invalidRows", () => {
+    const base = {
+      kind: "wake",
+      runId: "run-a",
+      wakeId: "run-a:1",
+      agentId: "lead",
+      reason: "init",
+      attempt: 0,
+      outcome: "success",
+    };
+    const cases = [
+      { ...base, durationMs: -1 },
+      { ...base, wakeId: "run-a:01" },
+      { ...base, wakeId: "other:1" },
+      { ...base, runId: "other", wakeId: "other:1" },
+      { ...base, reason: "mail:bad type" },
+      { ...base, reason: "__proto__" },
+      {
+        ...base,
+        contextBytes: 2,
+        contextSources: { protocol: 1, persona: 1, project: 1, memory: 1, mailbox: 1, redo: 2 },
+      },
+      { ...base, contextBytes: 1 },
+    ];
+    const file = writeFile(WAKE_METRICS_FILE, `${cases.map((c) => JSON.stringify(c)).join("\n")}\n`);
+    const r = readWakeMetricsFile(file, { knownRounds: new Set([1]), runId: "run-a" });
+    expect(r.rows).toHaveLength(0);
+    expect(r.diagnostics.invalidRows).toBe(cases.length);
+  });
+
+  it("reports a directory/symlink metrics path as unreadable, not legacy", () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "lyceum-wmr-"));
+    const asDir = path.join(dir, WAKE_METRICS_FILE);
+    fs.mkdirSync(asDir);
+    const rDir = readWakeMetricsFile(asDir, { runId: "run-a" });
+    expect(rDir.diagnostics.missingFile).toBe(false);
+    expect(rDir.diagnostics.unreadable).toBe(true);
+
+    const target = path.join(dir, "target.jsonl");
+    fs.writeFileSync(target, "");
+    const link = path.join(dir, "link.jsonl");
+    fs.symlinkSync(target, link);
+    const rLink = readWakeMetricsFile(link, { runId: "run-a" });
+    expect(rLink.diagnostics.missingFile).toBe(false);
+    expect(rLink.diagnostics.unreadable).toBe(true);
+  });
+
+  it("reports permission failures as unreadable when the platform can make the file unreadable", () => {
+    if (process.platform === "win32") return;
+    const file = writeFile(WAKE_METRICS_FILE, `${JSON.stringify(row(1))}\n`);
+    fs.chmodSync(file, 0);
+    let stillReadable = false;
+    try {
+      fs.readFileSync(file);
+      stillReadable = true;
+    } catch {
+      // expected when chmod took effect
+    }
+    if (stillReadable) return;
+    const r = readWakeMetricsFile(file, { runId: "run-a", knownRounds: new Set([1]) });
+    expect(r.diagnostics.missingFile).toBe(false);
+    expect(r.diagnostics.unreadable).toBe(true);
+    fs.chmodSync(file, 0o644);
   });
 });

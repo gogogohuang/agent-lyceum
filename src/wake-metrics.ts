@@ -18,7 +18,8 @@
  * reason precedence (first match): fallback (non-primary, non-tiered candidate, including its retries and a cooldown-skipped
  * primary that makes a fallback the first call) → retry (ctx.attempt > 0, including a tier step-up back onto the primary) →
  * redo (attempt 0 with prior failed attempts) → dispatcher_failure → lead user/task: follow_up if message.created >= last
- * state.reopened[].at else init → mail:<type> → unknown. "blocked" is reserved and never produced here.
+ * state.reopened[].at else init → mail:<type> (or `mail:other` when type is not `[A-Za-z0-9_.-]{1,32}`) → unknown.
+ * "blocked" is reserved and never produced here.
  *
  * Metrics-only helpers (`wakeMetricsNow`, attribution, row build/append) must never throw into the wake execution path.
  * A failed clock or measurement leaves the affected field ABSENT (never a fake 0); the invoker result is unchanged.
@@ -70,8 +71,6 @@ export interface WakeMetricsFailureCollector {
   note(label: string): void;
   /** Take and clear. */
   take(): string[];
-  /** Copy without clearing (for merging base-build labels into the first attempt). */
-  snapshot(): readonly string[];
 }
 
 export function createWakeMetricsFailureCollector(): WakeMetricsFailureCollector {
@@ -85,10 +84,14 @@ export function createWakeMetricsFailureCollector(): WakeMetricsFailureCollector
       labels.length = 0;
       return out;
     },
-    snapshot(): readonly string[] {
-      return labels.slice();
-    },
   };
+}
+
+const MAIL_TYPE_RE = /^[A-Za-z0-9_.-]{1,32}$/;
+
+/** Sanitize a mail type for `mail:<type>` so the writer never emits a row the reader rejects. */
+export function mailWakeReason(type: string): string {
+  return MAIL_TYPE_RE.test(type) ? `mail:${type}` : "mail:other";
 }
 
 /**
@@ -107,7 +110,7 @@ export function classifyWakeReason(i: WakeReasonInput): string {
     if (i.lastReopenedAt !== undefined && first.created >= i.lastReopenedAt) return "follow_up";
     return "init";
   }
-  return `mail:${first.type}`;
+  return mailWakeReason(first.type);
 }
 
 export function buildWakeMetricRow(input: {
@@ -249,7 +252,7 @@ export function setWakeMetricsFaultHook(fn: (() => void) | undefined): void {
   wakeMetricsFaultHook = fn;
 }
 
-/** Build + append; never throws. On failure emits best-effort `metrics_error` (logger may also throw). */
+/** Build + append; never throws. On failure emits at most one best-effort `metrics_error` per attempt. */
 export function emitWakeMetricBestEffort(opts: {
   runDir: string;
   build: () => WakeMetricRow;
@@ -259,21 +262,21 @@ export function emitWakeMetricBestEffort(opts: {
 }): void {
   // Crash hook is intentionally outside the best-effort try so a simulated kill is not swallowed.
   wakeMetricsFaultHook?.();
+  let appendError: string | undefined;
   try {
     appendWakeMetric(opts.runDir, opts.build());
   } catch (err) {
-    try {
-      opts.log?.("metrics_error", { error: err instanceof Error ? err.message : String(err) });
-    } catch {
-      // logger appends to a file and may throw
-    }
+    appendError = err instanceof Error ? err.message : String(err);
   }
-  const fails = opts.failures?.take() ?? [];
-  if (fails.length) {
-    try {
-      opts.log?.("metrics_error", { error: `measurement_failed:${fails.join(",")}` });
-    } catch {
-      // logger appends to a file and may throw
-    }
+  const measurement = opts.failures?.take() ?? [];
+  if (appendError === undefined && measurement.length === 0) return;
+  const fields: Record<string, unknown> = {
+    error: appendError ?? `measurement_failed:${measurement.join(",")}`,
+  };
+  if (appendError !== undefined && measurement.length) fields.measurement = measurement;
+  try {
+    opts.log?.("metrics_error", fields);
+  } catch {
+    // logger appends to a file and may throw — isolated from the wake path
   }
 }

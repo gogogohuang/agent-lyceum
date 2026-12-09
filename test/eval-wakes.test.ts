@@ -67,10 +67,12 @@ describe("aggregateWakeMetrics", () => {
     expect(report.contextBytes).toEqual({ total: 65, average: 65, n: 1 });
     expect(report.contextBuildMs).toEqual({ total: null, average: null, n: 0 });
     expect(report.bytesBySource.protocol).toEqual({ total: 10, average: 10, n: 1 });
-    const sumSources = Object.values(sources).reduce((a, b) => a + b, 0);
-    expect(sumSources).toBe(65);
+    const reportedSourceSum = Object.values(report.bytesBySource).reduce((a, s) => a + (s.total ?? 0), 0);
+    expect(reportedSourceSum).toBe(report.contextBytes.total);
     expect(report.outcomes).toEqual({ success: 1, failed: 1, blocked: null, cancelled: 0 });
     expect(report.tokens.inputTokens).toBeNull();
+    expect(report.tokens.cacheReadTokens).toBeNull();
+    expect(report.tokens).not.toHaveProperty("cachedInputTokens");
   });
 
   it("counts cancelled and leaves blocked as null", () => {
@@ -127,6 +129,55 @@ describe("aggregateWakeMetrics", () => {
     expect(report.coverage.otherMissingRounds).toBe(1); // gap round 2
     expect(report.coverage.orphanRows).toBe(1);
     expect(report.totalWakes).toBe(3);
+    expect(report.coverage.roundsInInstrumentedRuns).toBe(5); // complete1 + interrupted1 + gap2 + orphan1
+    expect(formatWakes(report)).toContain("Legacy rounds count as not covered");
+  });
+
+  it("counts an unreadable metrics path separately from legacy", () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "lyceum-ew-"));
+    const bad = mkRun("bad", [{ round: 1 }, { round: 2 }]);
+    fs.mkdirSync(path.join(bad.runDir!, WAKE_METRICS_FILE), { recursive: true });
+    const report = aggregateWakeMetrics({ runs: [bad], skipped: 0, inFlight: 0 });
+    expect(report.coverage.legacyRuns).toBe(0);
+    expect(report.coverage.unreadableFiles).toBe(1);
+    expect(report.coverage.unreadableRounds).toBe(2);
+    expect(report.coverage.roundsWithRow).toBe(0);
+    expect(report.coverage.otherMissingRounds).toBe(0);
+  });
+
+  it("aggregates tens of thousands of rows under the file cap without retaining them", () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "lyceum-ew-"));
+    const runDir = path.join(dir, "big");
+    fs.mkdirSync(runDir, { recursive: true });
+    // Stay under WAKE_METRICS_MAX_TOTAL_BYTES (16 MiB) while still stressing incremental aggregation.
+    const n = 40_000;
+    const fd = fs.openSync(path.join(runDir, WAKE_METRICS_FILE), "w");
+    const rounds: Array<{ round: number }> = [];
+    for (let i = 1; i <= n; i++) {
+      const line = `${JSON.stringify(buildWakeMetricRow({ runId: "big", round: i, agentId: "lead", reason: "init", attempt: 0, durationMs: 1, ok: true }))}\n`;
+      fs.writeSync(fd, line);
+      rounds.push({ round: i });
+    }
+    fs.closeSync(fd);
+    const run: EvalRun = {
+      id: "big",
+      clean: true,
+      rounds: n,
+      outputTokens: 0,
+      wakes: n,
+      failedWakes: 0,
+      playbook: "unknown",
+      runDir,
+      wakeRounds: rounds,
+    };
+    const before = process.memoryUsage().heapUsed;
+    const report = aggregateWakeMetrics({ runs: [run], skipped: 0, inFlight: 0 });
+    const after = process.memoryUsage().heapUsed;
+    expect(report.totalWakes).toBe(n);
+    expect(report.durationMs).toEqual({ total: n, average: 1, n });
+    expect(report.coverage.truncatedReads).toBe(0);
+    // Soft bound: must not keep ~n full row objects after streaming (tens of MB would show retention).
+    expect(after - before).toBeLessThan(64 * 1024 * 1024);
   });
 
   it("formatWakes prints 無資料 when there are no runs", () => {

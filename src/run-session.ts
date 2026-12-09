@@ -1110,7 +1110,7 @@ export class RunSession {
         emitWakeMetricBestEffort({
           runDir,
           failures: attemptFailures,
-          log: (event, fields) => log(event, fields),
+          log: (event, fields) => log(event, { agent: agent.name, ...fields }),
           build: () => {
             // Attribution stays inside the best-effort build so a throw cannot abort or retry the wake.
             const context = safePromptSourceBytes([...systemParts, ...finalUserParts], attemptFailures);
