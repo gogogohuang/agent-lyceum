@@ -47,6 +47,8 @@ const HAS_PARTS =
   typeof partsApi.buildUserPromptParts === "function" &&
   typeof partsApi.promptSourceBytes === "function" &&
   typeof redoPartsApi.redoUserPromptParts === "function";
+/** When set, fixtures are compared against pre-refactor string APIs; parts exports may be absent. */
+const GOLDEN_BASELINE = process.env.GOLDEN_BASELINE === "1";
 
 const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures", "prompt-golden");
 const RUN = "20261209T120000000Z-abcdef0123456789abcdef0123456789";
@@ -502,8 +504,13 @@ describe("prompt golden fixtures (string APIs)", () => {
   });
 });
 
-describe.skipIf(!HAS_PARTS)("prompt parts invariants (after refactor)", () => {
+describe.skipIf(GOLDEN_BASELINE)("prompt parts invariants (after refactor)", () => {
+  it("requires parts API exports (unless GOLDEN_BASELINE=1)", () => {
+    expect(HAS_PARTS, "buildSystemPromptParts / buildUserPromptParts / promptSourceBytes / redoUserPromptParts").toBe(true);
+  });
+
   it("join(parts) === string API; UTF-8 totals reconcile; sources are known", () => {
+    expect(HAS_PARTS).toBe(true);
     const cases = matrix();
     for (const c of cases) {
       assertParts(c.systemParts!, c.system, `${c.name} system`);
@@ -528,6 +535,7 @@ describe.skipIf(!HAS_PARTS)("prompt parts invariants (after refactor)", () => {
   });
 
   it("attributes project.name to project with independent expected byte counts", () => {
+    expect(HAS_PARTS).toBe(true);
     // Expectations are literals / hand-built strings — not taken from parts output.
     const PROJECT_NAME = "demo";
     const nameBytes = Buffer.byteLength(PROJECT_NAME, "utf8");
