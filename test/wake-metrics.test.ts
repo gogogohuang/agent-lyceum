@@ -8,9 +8,11 @@ import {
   buildWakeMetricRow,
   classifyWakeReason,
   emitWakeMetricBestEffort,
+  resetWakeMetricsMeasurementFailures,
   safePromptSourceBytes,
   setWakeMetricsAttributionHook,
   setWakeMetricsClock,
+  takeWakeMetricsMeasurementFailures,
   wakeMetricsAddMs,
   wakeMetricsDurationMs,
   wakeMetricsNow,
@@ -22,6 +24,7 @@ let dir: string;
 afterEach(() => {
   setWakeMetricsClock(undefined);
   setWakeMetricsAttributionHook(undefined);
+  resetWakeMetricsMeasurementFailures();
   if (dir) fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -217,9 +220,62 @@ describe("wake-metrics safe clock and attribution", () => {
     expect(wakeMetricsDurationMs(1)).toBeUndefined();
     expect(wakeMetricsDurationMs(undefined, 2)).toBeUndefined();
     expect(wakeMetricsAddMs(undefined, undefined)).toBeUndefined();
-    expect(wakeMetricsAddMs(3, undefined)).toBe(3);
-    expect(wakeMetricsAddMs(undefined, 4)).toBe(4);
+    // First-attempt contextBuildMs needs both contributions; a partial sample is absent.
+    expect(wakeMetricsAddMs(3, undefined)).toBeUndefined();
+    expect(wakeMetricsAddMs(undefined, 4)).toBeUndefined();
     expect(wakeMetricsAddMs(3, 4)).toBe(7);
+  });
+
+  it("notes clock / attribution measurement failures for a best-effort diagnostic", () => {
+    resetWakeMetricsMeasurementFailures();
+    setWakeMetricsClock(() => {
+      throw new Error("clock down");
+    });
+    expect(wakeMetricsNow()).toBeUndefined();
+    expect(takeWakeMetricsMeasurementFailures()).toEqual(["clock"]);
+
+    resetWakeMetricsMeasurementFailures();
+    setWakeMetricsClock(undefined);
+    expect(wakeMetricsAddMs(5, undefined)).toBeUndefined();
+    expect(takeWakeMetricsMeasurementFailures()).toEqual(["clock"]);
+
+    resetWakeMetricsMeasurementFailures();
+    setWakeMetricsAttributionHook(() => {
+      throw "attr string throw";
+    });
+    expect(safePromptSourceBytes([{ source: "protocol", text: "x" }])).toBeUndefined();
+    expect(takeWakeMetricsMeasurementFailures()).toEqual(["attribution"]);
+  });
+
+  it("emits metrics_error when measurement failed even if the row append succeeds", () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "lyceum-wm-"));
+    resetWakeMetricsMeasurementFailures();
+    setWakeMetricsAttributionHook(() => {
+      throw 42;
+    });
+    const logged: { e: string; f?: Record<string, unknown> }[] = [];
+    emitWakeMetricBestEffort({
+      runDir: dir,
+      build: () => {
+        const context = safePromptSourceBytes([{ source: "protocol", text: "x" }]);
+        return buildWakeMetricRow({
+          runId: "r",
+          round: 1,
+          agentId: "a",
+          reason: "init",
+          attempt: 0,
+          durationMs: 1,
+          contextBytes: context?.total,
+          ok: true,
+        });
+      },
+      log: (e, f) => {
+        logged.push({ e, f });
+      },
+    });
+    const row = JSON.parse(fs.readFileSync(path.join(dir, WAKE_METRICS_FILE), "utf8").trim()) as WakeMetricRow;
+    expect(row).not.toHaveProperty("contextBytes");
+    expect(logged).toEqual([{ e: "metrics_error", f: { error: "measurement_failed:attribution" } }]);
   });
 
   it("omits durationMs from the row when the measurement is absent", () => {

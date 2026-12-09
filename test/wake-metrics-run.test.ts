@@ -4,16 +4,17 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Invoker, WakeInput, WakeResult } from "../src/adapters/index.js";
 import type { ResolvedProject } from "../src/config.js";
 import { runTeam } from "../src/dispatcher.js";
-import { deliver } from "../src/mailbox.js";
+import { deliver, listUnread } from "../src/mailbox.js";
 import { outboxDir, writePolicy } from "../src/policy.js";
-import { buildSystemPrompt, buildUserPrompt } from "../src/prompt.js";
-import { redoUserPrompt } from "../src/redo.js";
+import { buildSystemPrompt, buildUserPrompt, pickMessages } from "../src/prompt.js";
+import { collectDrafts, priorFailedAttempts, redoUserPrompt } from "../src/redo.js";
 import { bindRunProject, loadRunState, newRunState, saveRunState } from "../src/run-store.js";
 import { buildStatusReport } from "../src/status.js";
 import type { ErrorKind, FallbackEntry } from "../src/schema.js";
 import { prepareTask } from "../src/task.js";
 import {
   buildWakeMetricRow,
+  resetWakeMetricsMeasurementFailures,
   setWakeMetricsAttributionHook,
   setWakeMetricsClock,
   setWakeMetricsFaultHook,
@@ -27,6 +28,7 @@ afterEach(() => {
   setWakeMetricsFaultHook(undefined);
   setWakeMetricsClock(undefined);
   setWakeMetricsAttributionHook(undefined);
+  resetWakeMetricsMeasurementFailures();
   env?.cleanup();
 });
 
@@ -530,9 +532,14 @@ describe("wake-metrics isolation, kill gap, interrupted, status, policy", () => 
     expect(lines[1]).toBe(incomplete);
     const last = JSON.parse(lines[lines.length - 1]!) as WakeMetricRow;
     expect(last.kind).toBe("wake");
-    expect(last.wakeId).toMatch(new RegExp(`^${st.run_id}:\\d+$`));
+    // Exact wakeId from the resumed round saved in state.json (not a loose regex that accepts +1000).
+    const stFinal = loadRunState(runDir);
+    const resumedWake = stFinal.wakes[stFinal.wakes.length - 1]!;
+    const expectedWakeId = `${stFinal.run_id}:${resumedWake.round}`;
+    expect(expectedWakeId).not.toBe(gapWakeId);
+    expect(last.wakeId).toBe(expectedWakeId);
     expect(last.wakeId).not.toBe(gapWakeId);
-    // Gap wake still has no row after resume.
+    // Complete parseable row set: earlier valid row + new row; crash-gap round has none; torn line stays unparsed.
     const wakeIds = lines.flatMap((l) => {
       try {
         const o = JSON.parse(l) as WakeMetricRow;
@@ -541,6 +548,7 @@ describe("wake-metrics isolation, kill gap, interrupted, status, policy", () => 
         return [];
       }
     });
+    expect(wakeIds).toEqual([row1.wakeId, expectedWakeId]);
     expect(wakeIds).not.toContain(gapWakeId);
   });
 
@@ -677,6 +685,23 @@ describe("wake-metrics prompt string parity", () => {
       log: () => {},
     });
     env.editProjectYaml((t) => t.replace("max_rounds: 1", "max_rounds: 10"));
+    const bRedo = bindRunProject(env.project(), rdRedo, "run");
+    const agentRedo = bRedo.agents.lead!;
+    const queueRedo = listUnread(bRedo, "lead");
+    const unreadRedo = pickMessages(bRedo, agentRedo, queueRedo);
+    const stRedo = loadRunState(rdRedo);
+    const priorRedo = priorFailedAttempts(
+      rdRedo,
+      "lead",
+      unreadRedo.map((m) => m.meta.id),
+      "none",
+    ).prior;
+    const draftsRedo = priorRedo.length ? collectDrafts(rdRedo, priorRedo).text : "";
+    const expectedRedoSystem = buildSystemPrompt(bRedo, agentRedo);
+    const expectedRedoUser = redoUserPrompt(
+      buildUserPrompt(bRedo, agentRedo, queueRedo, unreadRedo.length, (stRedo.reopened?.length ?? 0) > 0, undefined),
+      { attempt: 0, prior: priorRedo, drafts: draftsRedo, taskMemory: agentRedo.memory.task },
+    );
     let redoCaptured: WakeInput | undefined;
     await runTeam({
       project: env.project(),
@@ -689,9 +714,9 @@ describe("wake-metrics prompt string parity", () => {
       },
       log: () => {},
     });
-    expect(redoCaptured!.userPrompt).toMatch(/# Redo notice\n/);
-    expect(redoCaptured!.systemPrompt).toBe(buildSystemPrompt(redoCaptured!.project, redoCaptured!.project.agents.lead!));
-    expect(bytes(redoCaptured!.userPrompt)).toBeGreaterThan(0);
+    expect(redoCaptured!.systemPrompt).toBe(expectedRedoSystem);
+    expect(redoCaptured!.userPrompt).toBe(expectedRedoUser);
+    expect(bytes(redoCaptured!.userPrompt)).toBe(bytes(expectedRedoUser));
 
     // --- redo with drafts (round budget stops before an in-wake retry; resume is a redo) ---
     env.cleanup();
@@ -719,6 +744,25 @@ describe("wake-metrics prompt string parity", () => {
       log: () => {},
     });
     env.editProjectYaml((t) => t.replace("max_rounds: 2", "max_rounds: 20"));
+    const bDraft = bindRunProject(env.project(), rdDraft, "run");
+    const agentDraft = bDraft.agents["fe-member"]!;
+    const queueDraft = listUnread(bDraft, "fe-member");
+    const unreadDraft = pickMessages(bDraft, agentDraft, queueDraft);
+    const stDraft = loadRunState(rdDraft);
+    const priorDraft = priorFailedAttempts(
+      rdDraft,
+      "fe-member",
+      unreadDraft.map((m) => m.meta.id),
+      "none",
+    ).prior;
+    const draftsText = priorDraft.length ? collectDrafts(rdDraft, priorDraft).text : "";
+    const taskFile = path.join(rdDraft, "task.md");
+    const taskGot = fs.existsSync(taskFile) ? fs.readFileSync(taskFile, "utf8") : "";
+    const userTask = taskGot.trim() ? { text: taskGot, file: taskFile } : undefined;
+    const expectedDraftUser = redoUserPrompt(
+      buildUserPrompt(bDraft, agentDraft, queueDraft, unreadDraft.length, (stDraft.reopened?.length ?? 0) > 0, userTask),
+      { attempt: 0, prior: priorDraft, drafts: draftsText, taskMemory: agentDraft.memory.task },
+    );
     let draftPrompt: string | undefined;
     await runTeam({
       project: env.project(),
@@ -738,17 +782,33 @@ describe("wake-metrics prompt string parity", () => {
       },
       log: () => {},
     });
-    expect(draftPrompt).toMatch(/# Redo notice\n/);
-    expect(draftPrompt).toContain("see the drafts below");
+    expect(draftPrompt).toBe(expectedDraftUser);
     expect(draftPrompt).toContain(MARK);
-    expect(bytes(draftPrompt!)).toBeGreaterThan(bytes(MARK));
+    expect(bytes(draftPrompt!)).toBe(bytes(expectedDraftUser));
   });
 });
 
 describe("wake-metrics must not abort or retry the wake", () => {
+  it("durationMs ends at post-wake saveState and excludes later attribution work", async () => {
+    let now = 1_000;
+    setWakeMetricsClock(() => now);
+    setWakeMetricsAttributionHook(() => {
+      now += 500;
+    });
+    const { s, runDir } = await soloLead(async (i) => {
+      now += 10;
+      done(i.project);
+      return OK;
+    });
+    expect(s.endReason).toBe("done");
+    const row = readMetrics(runDir)[0]!;
+    expect(row.runtimeMs).toBe(10);
+    expect(row.durationMs).toBe(10);
+  });
+
   it("attribution throw leaves context fields absent; invoker runs once; wake completes", async () => {
     setWakeMetricsAttributionHook(() => {
-      throw new Error("attr boom");
+      throw "attr boom non-Error";
     });
     let calls = 0;
     const { s, runDir } = await soloLead(async (i) => {
@@ -763,6 +823,7 @@ describe("wake-metrics must not abort or retry the wake", () => {
     expect(rows[0]!.outcome).toBe("success");
     expect(rows[0]!).not.toHaveProperty("contextBytes");
     expect(rows[0]!).not.toHaveProperty("contextSources");
+    expect(fs.readFileSync(path.join(runDir, "log.jsonl"), "utf8")).toMatch(/measurement_failed:attribution/);
   });
 
   it("clock throw after a successful invoke does not retry; runtimeMs absent", async () => {

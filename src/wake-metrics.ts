@@ -22,6 +22,8 @@
  *
  * Metrics-only helpers (`wakeMetricsNow`, attribution, row build/append) must never throw into the wake execution path.
  * A failed clock or measurement leaves the affected field ABSENT (never a fake 0); the invoker result is unchanged.
+ * Measurement failures are also recorded as labels (`clock`, `attribution`) and reported once via best-effort `metrics_error`
+ * (no prompt text or paths). durationMs must be sampled immediately after the post-wake saveState, before attribution.
  */
 import path from "node:path";
 import { appendJsonLine } from "./fs-util.js";
@@ -115,6 +117,25 @@ export function buildWakeMetricRow(input: {
 type WakeMetricsClock = () => number;
 let wakeMetricsClock: WakeMetricsClock = () => performance.now();
 
+/** Labels for measurement failures in the current attempt (reported once by `emitWakeMetricBestEffort`). */
+let measurementFailures: string[] = [];
+
+function noteMeasurementFailure(label: string): void {
+  if (!measurementFailures.includes(label)) measurementFailures.push(label);
+}
+
+/** Clear pending measurement-failure labels (call at the start of each attempt). */
+export function resetWakeMetricsMeasurementFailures(): void {
+  measurementFailures = [];
+}
+
+/** Take and clear pending measurement-failure labels (test seam / emit diagnostic). */
+export function takeWakeMetricsMeasurementFailures(): string[] {
+  const out = measurementFailures;
+  measurementFailures = [];
+  return out;
+}
+
 /** Test seam: replace the metrics clock. Pass undefined to restore `performance.now`. */
 export function setWakeMetricsClock(fn: WakeMetricsClock | undefined): void {
   wakeMetricsClock = fn ?? (() => performance.now());
@@ -124,31 +145,48 @@ export function setWakeMetricsClock(fn: WakeMetricsClock | undefined): void {
 export function wakeMetricsNow(): number | undefined {
   try {
     const n = wakeMetricsClock();
-    return typeof n === "number" && Number.isFinite(n) ? n : undefined;
+    if (typeof n === "number" && Number.isFinite(n)) return n;
+    noteMeasurementFailure("clock");
+    return undefined;
   } catch {
+    noteMeasurementFailure("clock");
     return undefined;
   }
 }
 
 /** Rounded duration in ms. Undefined if either endpoint is missing or arithmetic fails — never a fake 0. */
 export function wakeMetricsDurationMs(start: number | undefined, end: number | undefined = wakeMetricsNow()): number | undefined {
-  if (start === undefined || end === undefined) return undefined;
+  if (start === undefined || end === undefined) {
+    noteMeasurementFailure("clock");
+    return undefined;
+  }
   try {
     const d = Math.round(end - start);
-    return Number.isFinite(d) ? d : undefined;
+    if (Number.isFinite(d)) return d;
+    noteMeasurementFailure("clock");
+    return undefined;
   } catch {
+    noteMeasurementFailure("clock");
     return undefined;
   }
 }
 
-/** Add two optional ms contributions; undefined only when both are absent. */
+/**
+ * Add two optional ms contributions. Undefined unless BOTH were measured — a partial sum must not be presented as a
+ * full first-attempt contextBuildMs sample.
+ */
 export function wakeMetricsAddMs(a: number | undefined, b: number | undefined): number | undefined {
-  if (a === undefined) return b;
-  if (b === undefined) return a;
+  if (a === undefined || b === undefined) {
+    noteMeasurementFailure("clock");
+    return undefined;
+  }
   try {
     const s = a + b;
-    return Number.isFinite(s) ? s : undefined;
+    if (Number.isFinite(s)) return s;
+    noteMeasurementFailure("clock");
+    return undefined;
   } catch {
+    noteMeasurementFailure("clock");
     return undefined;
   }
 }
@@ -167,6 +205,7 @@ export function safePromptSourceBytes(
     wakeMetricsAttributionHook?.();
     return promptSourceBytes(parts);
   } catch {
+    noteMeasurementFailure("attribution");
     return undefined;
   }
 }
@@ -195,6 +234,14 @@ export function emitWakeMetricBestEffort(opts: {
   } catch (err) {
     try {
       opts.log?.("metrics_error", { error: err instanceof Error ? err.message : String(err) });
+    } catch {
+      // logger appends to a file and may throw
+    }
+  }
+  const fails = takeWakeMetricsMeasurementFailures();
+  if (fails.length) {
+    try {
+      opts.log?.("metrics_error", { error: `measurement_failed:${fails.join(",")}` });
     } catch {
       // logger appends to a file and may throw
     }

@@ -30,6 +30,7 @@ import {
   buildWakeMetricRow,
   classifyWakeReason,
   emitWakeMetricBestEffort,
+  resetWakeMetricsMeasurementFailures,
   safePromptSourceBytes,
   wakeMetricsAddMs,
   wakeMetricsDurationMs,
@@ -987,6 +988,7 @@ export class RunSession {
         );
       },
       invoke: async (c, ctx) => {
+        resetWakeMetricsMeasurementFailures();
         const durationStart = wakeMetricsNow();
         calls++;
         this.syncCooldowns();
@@ -1097,6 +1099,8 @@ export class RunSession {
           ...(tier ? { tier } : {}),
         });
         this.saveState();
+        // Sample duration immediately after saveState — before attribution/classification work in build().
+        const durationMs = wakeMetricsDurationMs(durationStart);
         emitWakeMetricBestEffort({
           runDir,
           log: (event, fields) => log(event, fields),
@@ -1117,7 +1121,7 @@ export class RunSession {
                 lastReopenedAt: state.reopened?.at(-1)?.at,
               }),
               attempt,
-              durationMs: wakeMetricsDurationMs(durationStart),
+              durationMs,
               contextBuildMs,
               runtimeMs,
               contextBytes: context?.total,
