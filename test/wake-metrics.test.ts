@@ -8,12 +8,20 @@ import {
   buildWakeMetricRow,
   classifyWakeReason,
   emitWakeMetricBestEffort,
+  safePromptSourceBytes,
+  setWakeMetricsAttributionHook,
+  setWakeMetricsClock,
+  wakeMetricsAddMs,
+  wakeMetricsDurationMs,
+  wakeMetricsNow,
   type WakeMetricRow,
   type WakeReasonInput,
 } from "../src/wake-metrics.js";
 
 let dir: string;
 afterEach(() => {
+  setWakeMetricsClock(undefined);
+  setWakeMetricsAttributionHook(undefined);
   if (dir) fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -197,5 +205,39 @@ describe("appendWakeMetric / emitWakeMetricBestEffort", () => {
       },
     });
     expect(logged).toMatchObject({ e: "metrics_error" });
+  });
+});
+
+describe("wake-metrics safe clock and attribution", () => {
+  it("returns undefined from wakeMetricsNow/Duration when the clock throws; never a fake 0", () => {
+    setWakeMetricsClock(() => {
+      throw new Error("clock down");
+    });
+    expect(wakeMetricsNow()).toBeUndefined();
+    expect(wakeMetricsDurationMs(1)).toBeUndefined();
+    expect(wakeMetricsDurationMs(undefined, 2)).toBeUndefined();
+    expect(wakeMetricsAddMs(undefined, undefined)).toBeUndefined();
+    expect(wakeMetricsAddMs(3, undefined)).toBe(3);
+    expect(wakeMetricsAddMs(undefined, 4)).toBe(4);
+    expect(wakeMetricsAddMs(3, 4)).toBe(7);
+  });
+
+  it("omits durationMs from the row when the measurement is absent", () => {
+    const row = buildWakeMetricRow({
+      runId: "r",
+      round: 1,
+      agentId: "a",
+      reason: "init",
+      attempt: 0,
+      ok: true,
+    });
+    expect(row).not.toHaveProperty("durationMs");
+  });
+
+  it("safePromptSourceBytes swallows an attribution hook throw", () => {
+    setWakeMetricsAttributionHook(() => {
+      throw new Error("attr");
+    });
+    expect(safePromptSourceBytes([{ source: "protocol", text: "x" }])).toBeUndefined();
   });
 });

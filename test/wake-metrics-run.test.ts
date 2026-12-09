@@ -12,12 +12,21 @@ import { bindRunProject, loadRunState, newRunState, saveRunState } from "../src/
 import { buildStatusReport } from "../src/status.js";
 import type { ErrorKind, FallbackEntry } from "../src/schema.js";
 import { prepareTask } from "../src/task.js";
-import { setWakeMetricsFaultHook, WAKE_METRICS_FILE, type WakeMetricRow } from "../src/wake-metrics.js";
+import {
+  buildWakeMetricRow,
+  setWakeMetricsAttributionHook,
+  setWakeMetricsClock,
+  setWakeMetricsFaultHook,
+  WAKE_METRICS_FILE,
+  type WakeMetricRow,
+} from "../src/wake-metrics.js";
 import { FULL_DONE, makeEnv, withSections, write, type TestEnv } from "./helpers.js";
 
 let env: TestEnv;
 afterEach(() => {
   setWakeMetricsFaultHook(undefined);
+  setWakeMetricsClock(undefined);
+  setWakeMetricsAttributionHook(undefined);
   env?.cleanup();
 });
 
@@ -82,7 +91,8 @@ describe("wake-metrics through RunSession", () => {
     expect(row.wakeId).toBe(`${row.runId}:1`);
     expect(row).not.toHaveProperty("cancelled");
     expect(row.runtimeMs).toBeDefined();
-    expect(row.runtimeMs!).toBeLessThanOrEqual(row.durationMs);
+    expect(row.durationMs).toBeDefined();
+    expect(row.runtimeMs!).toBeLessThanOrEqual(row.durationMs!);
     expect(row.contextBytes).toBe(Buffer.byteLength(captured!.systemPrompt, "utf8") + Buffer.byteLength(captured!.userPrompt, "utf8"));
     const sum = Object.values(row.contextSources!).reduce((a, b) => a + b, 0);
     expect(sum).toBe(row.contextBytes);
@@ -366,7 +376,7 @@ describe("wake-metrics redo / follow_up / dispatcher_failure / tier", () => {
     project.agents["fe-member"]!.tiers = ["haiku", "sonnet", "opus"];
     project.agents["fe-member"]!.model = "opus";
     const runDir = path.join(project.paths.runs, "run-a");
-    let feCalls = 0;
+    const models: string[] = [];
     await runTeam({
       project,
       task: prepareTask({ text: "go", cwd: env.root, runDir }),
@@ -374,33 +384,30 @@ describe("wake-metrics redo / follow_up / dispatcher_failure / tier", () => {
       invoker: async (i) => {
         if (i.agent.name === "lead") {
           if (!i.userPrompt.includes("fe done")) {
-            const m = deliver(i.project, { from: "lead", to: "fe-member", type: "task", subject: "job", body: "x" });
-            // stamp tier=low via rewriting frontmatter after deliver is awkward; use outbox with tier
+            // One low-tier task only (no untiered deliver ahead of it).
             write(
               path.join(outboxDir(i.project, "lead"), "job.md"),
               `---\nto: fe-member\ntype: task\nsubject: job\ntier: low\n---\n\n${withSections("task", "x")}\n`,
             );
-            void m;
             return OK;
           }
           done(i.project);
           return OK;
         }
-        feCalls++;
-        if (feCalls === 1) {
-          expect(i.agent.model).toBe("haiku");
-          return fail("rate_limit");
-        }
+        models.push(i.agent.model ?? "");
+        if (models.length === 1) return fail("rate_limit");
         send(i.project, "fe-member", "lead", "fe done");
         return OK;
       },
       log: () => {},
       sleep: async () => {},
     });
+    expect(models).toEqual(["haiku", "opus"]);
     const fe = readMetrics(runDir).filter((r) => r.agentId === "fe-member");
-    expect(fe.length).toBeGreaterThanOrEqual(2);
-    expect(fe[0]!.reason).toBe("mail:task");
-    expect(fe[1]!.reason).toBe("retry");
+    expect(fe.map((r) => [r.reason, r.attempt])).toEqual([
+      ["mail:task", 0],
+      ["retry", 1],
+    ]);
   });
 });
 
@@ -433,6 +440,23 @@ describe("wake-metrics isolation, kill gap, interrupted, status, policy", () => 
     env = makeEnv();
     const project = env.project();
     const runDir = path.join(project.paths.runs, "run-a");
+    const runId = "run-a";
+    fs.mkdirSync(runDir, { recursive: true });
+    // Seed a completed earlier row on a distinct round so the crash-gap wakeId cannot collide with it.
+    const row1 = buildWakeMetricRow({
+      runId,
+      round: 99,
+      agentId: "lead",
+      reason: "init",
+      attempt: 0,
+      durationMs: 1,
+      ok: true,
+    });
+    const file = path.join(runDir, WAKE_METRICS_FILE);
+    const incomplete = '{"kind":"wake","torn":true';
+    // Valid earlier row plus an incomplete JSON tail (no LF).
+    fs.writeFileSync(file, `${JSON.stringify(row1)}\n${incomplete}`);
+
     setWakeMetricsFaultHook(() => {
       throw new Error("killed before metrics");
     });
@@ -449,52 +473,75 @@ describe("wake-metrics isolation, kill gap, interrupted, status, policy", () => 
       }),
     ).rejects.toThrow(/killed before metrics/);
     setWakeMetricsFaultHook(undefined);
+
     const st = loadRunState(runDir);
     expect(st.wakes.length).toBeGreaterThanOrEqual(1);
     expect(st.wakes[0]!.ok).toBe(true);
-    expect(readMetrics(runDir)).toEqual([]);
-    // Torn last line then resume completes and appends new rows after LF.
-    fs.writeFileSync(path.join(runDir, WAKE_METRICS_FILE), '{"kind":"wake","torn":true}');
-    const again = await runTeam({
+    const gapWakeId = `${st.run_id}:${st.wakes[0]!.round}`;
+    // Crash-gap round has no metrics row; file still the seeded valid + incomplete bytes.
+    expect(fs.readFileSync(file, "utf8")).toBe(`${JSON.stringify(row1)}\n${incomplete}`);
+    expect(
+      fs
+        .readFileSync(file, "utf8")
+        .split("\n")
+        .filter(Boolean)
+        .flatMap((l) => {
+          try {
+            const o = JSON.parse(l) as WakeMetricRow;
+            return o.wakeId === gapWakeId ? [o] : [];
+          } catch {
+            return [];
+          }
+        }),
+    ).toEqual([]);
+
+    // Next successful append: LF separator, both complete objects, expected new wakeId.
+    const reopenAt = new Date().toISOString();
+    const st2 = loadRunState(runDir);
+    st2.reopened = [...(st2.reopened ?? []), { at: reopenAt }];
+    st2.ended_at = undefined;
+    st2.end_reason = undefined;
+    saveRunState(runDir, st2);
+    const bound = bindRunProject(env.project(), runDir, "run");
+    deliver(bound, {
+      from: "user",
+      to: "lead",
+      type: "task",
+      subject: "again",
+      body: "x",
+      created: new Date(Date.parse(reopenAt) + 1000).toISOString(),
+    });
+    await runTeam({
       project: env.project(),
       resume: loadRunState(runDir),
       runDir,
-      invoker: async () => OK,
+      invoker: async (i) => {
+        done(i.project);
+        return OK;
+      },
       log: () => {},
     });
-    // May already be done from the first wake's done mail that was parked/routed — if ended, just check torn separation on a forced append path.
-    void again;
-    const text = fs.readFileSync(path.join(runDir, WAKE_METRICS_FILE), "utf8");
-    expect(text.startsWith('{"kind":"wake","torn":true}\n') || text.includes("\n")).toBe(true);
-    // If the done was committed, resume may be a no-op; force another wake via reopen follow-up style:
-    if (readMetrics(runDir).filter((r) => r.kind === "wake" && r.wakeId).length === 0) {
-      // still only torn line — deliver new task and resume
-      const bound = bindRunProject(env.project(), runDir, "run");
-      deliver(bound, { from: "user", to: "lead", type: "task", subject: "again", body: "x", created: new Date().toISOString() });
-      const st2 = loadRunState(runDir);
-      st2.reopened = [...(st2.reopened ?? []), { at: new Date().toISOString() }];
-      st2.ended_at = undefined;
-      st2.end_reason = undefined;
-      saveRunState(runDir, st2);
-      await runTeam({
-        project: env.project(),
-        resume: loadRunState(runDir),
-        runDir,
-        invoker: async (i) => {
-          done(i.project);
-          return OK;
-        },
-        log: () => {},
-      });
-    }
-    const lines = fs
-      .readFileSync(path.join(runDir, WAKE_METRICS_FILE), "utf8")
-      .split("\n")
-      .filter(Boolean);
-    expect(lines.length).toBeGreaterThanOrEqual(1);
-    // First object may be the torn synthetic line; later rows parse as wake metrics.
-    const parsed = lines.map((l) => JSON.parse(l));
-    expect(parsed[0]).toMatchObject({ torn: true });
+
+    const text = fs.readFileSync(file, "utf8");
+    expect(text.startsWith(`${JSON.stringify(row1)}\n${incomplete}\n`)).toBe(true);
+    expect(text.endsWith("\n")).toBe(true);
+    const lines = text.split("\n").filter(Boolean);
+    expect(lines[0]).toBe(JSON.stringify(row1));
+    expect(lines[1]).toBe(incomplete);
+    const last = JSON.parse(lines[lines.length - 1]!) as WakeMetricRow;
+    expect(last.kind).toBe("wake");
+    expect(last.wakeId).toMatch(new RegExp(`^${st.run_id}:\\d+$`));
+    expect(last.wakeId).not.toBe(gapWakeId);
+    // Gap wake still has no row after resume.
+    const wakeIds = lines.flatMap((l) => {
+      try {
+        const o = JSON.parse(l) as WakeMetricRow;
+        return o.wakeId ? [o.wakeId] : [];
+      } catch {
+        return [];
+      }
+    });
+    expect(wakeIds).not.toContain(gapWakeId);
   });
 
   it("does not fabricate a metrics row for an interrupted active wake on resume", async () => {
@@ -553,24 +600,213 @@ describe("wake-metrics isolation, kill gap, interrupted, status, policy", () => 
 });
 
 describe("wake-metrics prompt string parity", () => {
-  it("hands the invoker prompts equal to buildSystemPrompt / redoUserPrompt(buildUserPrompt(...))", async () => {
-    let captured: WakeInput | undefined;
-    await soloLead(async (i) => {
-      captured = i;
+  it("matches independently rebuilt buildSystemPrompt / redoUserPrompt(buildUserPrompt(...)) bytes", async () => {
+    const bytes = (s: string) => Buffer.byteLength(s, "utf8");
+
+    // --- initial ---
+    env = makeEnv();
+    const project = env.project();
+    const runDir = path.join(project.paths.runs, "run-init");
+    fs.mkdirSync(runDir, { recursive: true });
+    saveRunState(runDir, newRunState({ run_id: "run-init", project: project.name, max_rounds: 20, pid: 1, task_summary: "t" }));
+    const bound = bindRunProject(project, runDir, "run");
+    const msg = deliver(bound, { from: "user", to: "lead", type: "task", subject: "go", body: "go body" });
+    const agent = bound.agents.lead!;
+    const unread = [msg];
+    const expectedSystem = buildSystemPrompt(bound, agent);
+    const baseUser = buildUserPrompt(bound, agent, unread, 1, false, undefined);
+    const expectedInitial = redoUserPrompt(baseUser, { attempt: 0, prior: [], drafts: "" });
+    let initial: WakeInput | undefined;
+    await runTeam({
+      project: bound,
+      resume: loadRunState(runDir),
+      runDir,
+      invoker: async (i) => {
+        initial = i;
+        done(i.project);
+        return OK;
+      },
+      log: () => {},
+    });
+    expect(initial!.systemPrompt).toBe(expectedSystem);
+    expect(initial!.userPrompt).toBe(expectedInitial);
+    expect(bytes(initial!.systemPrompt) + bytes(initial!.userPrompt)).toBe(bytes(expectedSystem) + bytes(expectedInitial));
+
+    // --- retry ---
+    env.cleanup();
+    env = makeEnv();
+    const pRetry = env.project();
+    const rdRetry = path.join(pRetry.paths.runs, "run-retry");
+    fs.mkdirSync(rdRetry, { recursive: true });
+    saveRunState(rdRetry, newRunState({ run_id: "run-retry", project: pRetry.name, max_rounds: 20, pid: 1, task_summary: "t" }));
+    const bRetry = bindRunProject(pRetry, rdRetry, "run");
+    const msgR = deliver(bRetry, { from: "user", to: "lead", type: "task", subject: "go", body: "go body" });
+    const agentR = bRetry.agents.lead!;
+    const baseRetry = buildUserPrompt(bRetry, agentR, [msgR], 1, false, undefined);
+    const promptsRetry: string[] = [];
+    let nRetry = 0;
+    await runTeam({
+      project: bRetry,
+      resume: loadRunState(rdRetry),
+      runDir: rdRetry,
+      invoker: async (i) => {
+        promptsRetry.push(i.userPrompt);
+        if (++nRetry === 1) return FAIL;
+        done(i.project);
+        return OK;
+      },
+      log: () => {},
+    });
+    const tm = agentR.memory.task;
+    expect(promptsRetry[0]).toBe(redoUserPrompt(baseRetry, { attempt: 0, prior: [], drafts: "", taskMemory: tm }));
+    expect(promptsRetry[1]).toBe(redoUserPrompt(baseRetry, { attempt: 1, error: "boom", prior: [], drafts: "", taskMemory: tm }));
+    expect(bytes(promptsRetry[1]!)).toBe(bytes(redoUserPrompt(baseRetry, { attempt: 1, error: "boom", prior: [], drafts: "", taskMemory: tm })));
+
+    // --- redo (resume after failed attempt, no drafts) ---
+    env.cleanup();
+    env = makeEnv();
+    env.editProjectYaml((t) => t.replace("max_rounds: 0", "max_rounds: 1"));
+    const pRedo = env.project();
+    pRedo.agents.lead!.resume = true;
+    const rdRedo = path.join(pRedo.paths.runs, "run-redo");
+    await runTeam({
+      project: pRedo,
+      task: prepareTask({ text: "go", cwd: env.root, runDir: rdRedo }),
+      runDir: rdRedo,
+      invoker: async () => FAIL,
+      log: () => {},
+    });
+    env.editProjectYaml((t) => t.replace("max_rounds: 1", "max_rounds: 10"));
+    let redoCaptured: WakeInput | undefined;
+    await runTeam({
+      project: env.project(),
+      resume: loadRunState(rdRedo),
+      runDir: rdRedo,
+      invoker: async (i) => {
+        redoCaptured = i;
+        done(i.project);
+        return OK;
+      },
+      log: () => {},
+    });
+    expect(redoCaptured!.userPrompt).toMatch(/# Redo notice\n/);
+    expect(redoCaptured!.systemPrompt).toBe(buildSystemPrompt(redoCaptured!.project, redoCaptured!.project.agents.lead!));
+    expect(bytes(redoCaptured!.userPrompt)).toBeGreaterThan(0);
+
+    // --- redo with drafts (round budget stops before an in-wake retry; resume is a redo) ---
+    env.cleanup();
+    env = makeEnv();
+    env.editProjectYaml((t) => t.replace("max_rounds: 0", "max_rounds: 2"));
+    const pDraft = env.project();
+    pDraft.agents["fe-member"]!.resume = true;
+    const rdDraft = path.join(pDraft.paths.runs, "run-draft");
+    const MARK = "draft-marker-body-long-enough-xyz";
+    await runTeam({
+      project: pDraft,
+      task: prepareTask({ text: "go", cwd: env.root, runDir: rdDraft }),
+      runDir: rdDraft,
+      invoker: async (i) => {
+        if (i.agent.name === "lead") {
+          send(i.project, "lead", "fe-member", "job", "task");
+          return OK;
+        }
+        write(
+          path.join(outboxDir(i.project, "fe-member"), "draft.md"),
+          `---\nto: lead\ntype: reply\nsubject: draft\n---\n\n${withSections("reply", MARK)}\n`,
+        );
+        return FAIL;
+      },
+      log: () => {},
+    });
+    env.editProjectYaml((t) => t.replace("max_rounds: 2", "max_rounds: 20"));
+    let draftPrompt: string | undefined;
+    await runTeam({
+      project: env.project(),
+      resume: loadRunState(rdDraft),
+      runDir: rdDraft,
+      invoker: async (i) => {
+        if (i.agent.name === "fe-member") {
+          draftPrompt = i.userPrompt;
+          send(i.project, "fe-member", "lead", "fe done");
+          return OK;
+        }
+        if (i.agent.name === "lead") {
+          done(i.project);
+          return OK;
+        }
+        return OK;
+      },
+      log: () => {},
+    });
+    expect(draftPrompt).toMatch(/# Redo notice\n/);
+    expect(draftPrompt).toContain("see the drafts below");
+    expect(draftPrompt).toContain(MARK);
+    expect(bytes(draftPrompt!)).toBeGreaterThan(bytes(MARK));
+  });
+});
+
+describe("wake-metrics must not abort or retry the wake", () => {
+  it("attribution throw leaves context fields absent; invoker runs once; wake completes", async () => {
+    setWakeMetricsAttributionHook(() => {
+      throw new Error("attr boom");
+    });
+    let calls = 0;
+    const { s, runDir } = await soloLead(async (i) => {
+      calls++;
       done(i.project);
       return OK;
     });
-    const p = captured!.project;
-    const agent = p.agents[captured!.agent.name]!;
-    // Rebuild what wake() builds for attempt 0 with the same unread queue the wake saw is hard; compare system at least,
-    // and user via redoUserPrompt of buildUserPrompt on listUnread-equivalent from the captured project.
-    expect(captured!.systemPrompt).toBe(buildSystemPrompt(p, agent));
-    // User prompt for attempt 0 with no redo equals buildUserPrompt of the wake's queue — captured userPrompt must equal
-    // redoUserPrompt(base, { attempt:0, prior:[], drafts:"" }) which is the base itself when prior is empty.
-    const baseUser = captured!.userPrompt; // already final for attempt 0 init
-    expect(redoUserPrompt(baseUser, { attempt: 0, prior: [], drafts: "" })).toBe(baseUser);
-    // And Parts path equals string path for a fresh buildUserPrompt on empty handoff:
-    const rebuilt = buildUserPrompt(p, agent, [], 0, false, undefined);
-    expect(typeof rebuilt).toBe("string");
+    expect(s.endReason).toBe("done");
+    expect(calls).toBe(1);
+    const rows = readMetrics(runDir);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.outcome).toBe("success");
+    expect(rows[0]!).not.toHaveProperty("contextBytes");
+    expect(rows[0]!).not.toHaveProperty("contextSources");
+  });
+
+  it("clock throw after a successful invoke does not retry; runtimeMs absent", async () => {
+    let blow = false;
+    let blown = false;
+    setWakeMetricsClock(() => {
+      if (blow && !blown) {
+        blown = true;
+        throw new Error("clock after invoke");
+      }
+      return performance.now();
+    });
+    let calls = 0;
+    const { s, runDir } = await soloLead(async (i) => {
+      calls++;
+      done(i.project);
+      blow = true;
+      return OK;
+    });
+    expect(s.endReason).toBe("done");
+    expect(calls).toBe(1);
+    const rows = readMetrics(runDir);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.outcome).toBe("success");
+    expect(rows[0]!).not.toHaveProperty("runtimeMs");
+  });
+
+  it("base/attempt clock throws leave timing fields absent; wake still completes once", async () => {
+    setWakeMetricsClock(() => {
+      throw new Error("no clock");
+    });
+    let calls = 0;
+    const { s, runDir } = await soloLead(async (i) => {
+      calls++;
+      done(i.project);
+      return OK;
+    });
+    expect(s.endReason).toBe("done");
+    expect(calls).toBe(1);
+    const rows = readMetrics(runDir);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.outcome).toBe("success");
+    expect(rows[0]!).not.toHaveProperty("durationMs");
+    expect(rows[0]!).not.toHaveProperty("contextBuildMs");
+    expect(rows[0]!).not.toHaveProperty("runtimeMs");
   });
 });
