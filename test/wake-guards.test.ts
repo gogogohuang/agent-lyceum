@@ -28,14 +28,7 @@ import { buildStatusReport } from "../src/status.js";
 import { prepareTask } from "../src/task.js";
 import { WAKE_METRICS_FILE } from "../src/wake-metrics.js";
 import { readWakeMetricsForRun } from "../src/wake-metrics-read.js";
-import {
-  buildWakeSkipRow,
-  earlierState,
-  emitWakeSkipBestEffort,
-  reasonFromEarlier,
-  setWakeSkipFaultHook,
-  type WakeSkipRow,
-} from "../src/wake-skip.js";
+import { emitWakeSkipBestEffort, setWakeSkipFaultHook, type WakeSkipRow } from "../src/wake-skip.js";
 import { FULL_DONE, initGitRepo, makeEnv, registerReviewer, REPLY_BODY, withSections, write, type TestEnv } from "./helpers.js";
 
 const hasMkfifo = spawnSync("mkfifo", ["--help"]).error === undefined;
@@ -55,6 +48,189 @@ const LONG = "the same long completed result body for duplicate detection xx";
 
 function skipsOf(runDir: string): WakeSkipRow[] {
   return readWakeMetricsForRun(runDir).skips;
+}
+
+function metricsErrorCount(runDir: string): number {
+  const file = path.join(runDir, "log.jsonl");
+  if (!fs.existsSync(file)) return 0;
+  return fs.readFileSync(file, "utf8").split("\n").filter((l) => l.includes('"metrics_error"')).length;
+}
+
+const FIRST_SETTLE_BODY = "Identical long task body for first-settlement claim probe xx";
+
+/** Fresh runTeam first-settlement (reviewer probe shape): lead wake seeds twin + fault, then settle. */
+async function firstSettlement(mode: string): Promise<{
+  endReason: string;
+  calls: number;
+  enumerations: number;
+  runDir: string;
+  rejected: boolean;
+  skips: WakeSkipRow[];
+  metricsErrors: number;
+  fifoPresent: boolean;
+}> {
+  if (mode.endsWith("pending")) initGitRepo(env.repo);
+  const runDir = path.join(env.project().paths.runs, `fs-${mode}`);
+  const claims = path.join(runDir, "mail", "claims");
+  const broken = path.join(claims, "broken.json");
+  const realReadDir = fs.readdirSync;
+  let enumerations = 0;
+  let calls = 0;
+  try {
+    const summary = await runTeam({
+      project: env.project(),
+      runDir,
+      task: prepareTask({ text: "go", cwd: env.root, runDir }),
+      invoker: async ({ project }) => {
+        calls++;
+        const body = withSections("task", FIRST_SETTLE_BODY);
+        const msg = deliver(project, {
+          from: "lead",
+          to: "fe-member",
+          type: "task",
+          subject: "work",
+          body: mode.endsWith("pending") ? `${body} different` : body,
+        });
+        if (mode === "fifo-read") markRead([msg.file]);
+        fs.mkdirSync(claims, { recursive: true });
+        if (mode.startsWith("fifo")) {
+          expect(spawnSync("mkfifo", [broken]).status).toBe(0);
+        }
+        if (mode === "claimed") {
+          const claim = claimMessages(runDir, "fe-member", [msg]);
+          markOutputReady(runDir, claim.id);
+        }
+        if (mode === "enum-error") {
+          fs.readdirSync = ((file: unknown, ...args: unknown[]) => {
+            if (file === claims) {
+              enumerations++;
+              throw Object.assign(new Error("EIO injected"), { code: "EIO" });
+            }
+            return Reflect.apply(realReadDir, fs, [file, ...args]);
+          }) as typeof fs.readdirSync;
+        } else {
+          fs.readdirSync = ((file: unknown, ...args: unknown[]) => {
+            if (file === claims) enumerations++;
+            return Reflect.apply(realReadDir, fs, [file, ...args]);
+          }) as typeof fs.readdirSync;
+        }
+        const outbox = outboxDir(project, "lead");
+        const twin = `---\nto: fe-member\ntype: task\nsubject: work\n${mode.endsWith("pending") ? "parallel: true\n" : ""}---\n\n${body}\n`;
+        if (mode.endsWith("pending")) write(path.join(outbox, "a-first.md"), twin);
+        write(path.join(outbox, "dupe.md"), twin);
+        write(
+          path.join(outbox, "done.md"),
+          `---\nto: lead\ntype: done\nsubject: shipped\noutcome: completed\n---\n\n${FULL_DONE}\n`,
+        );
+        return OK;
+      },
+      log: () => {},
+      sleep: async () => {},
+    });
+    return {
+      endReason: summary.endReason ?? "",
+      calls,
+      enumerations,
+      runDir,
+      rejected: fs.existsSync(path.join(runDir, "mail", "outbox", "lead", "rejected", "dupe.md")),
+      skips: skipsOf(runDir),
+      metricsErrors: metricsErrorCount(runDir),
+      fifoPresent: fs.existsSync(broken) && !fs.statSync(broken).isFile(),
+    };
+  } finally {
+    fs.readdirSync = realReadDir;
+  }
+}
+
+/** Child-bounded first settlement for FIFO modes (hard 4s SIGKILL). */
+function firstSettlementChild(mode: string): {
+  status: number | null;
+  signal: NodeJS.Signals | null;
+  errorCode?: string;
+  out: Record<string, unknown>;
+} {
+  const scratch = path.join(env.root, `child-${mode}`);
+  fs.mkdirSync(scratch, { recursive: true });
+  const script = path.join(scratch, "settle.mjs");
+  const root = path.resolve(import.meta.dirname, "..");
+  fs.writeFileSync(
+    script,
+    `import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { runTeam } from ${JSON.stringify(pathToFileURL(path.join(root, "src/dispatcher.ts")).href)};
+import { deliver, markRead } from ${JSON.stringify(pathToFileURL(path.join(root, "src/mailbox.ts")).href)};
+import { prepareTask } from ${JSON.stringify(pathToFileURL(path.join(root, "src/task.ts")).href)};
+import { outboxDir } from ${JSON.stringify(pathToFileURL(path.join(root, "src/policy.ts")).href)};
+import { readWakeMetricsForRun } from ${JSON.stringify(pathToFileURL(path.join(root, "src/wake-metrics-read.ts")).href)};
+import { resolveProject } from ${JSON.stringify(pathToFileURL(path.join(root, "src/config.ts")).href)};
+import { FULL_DONE, withSections, write } from ${JSON.stringify(pathToFileURL(path.join(root, "test/helpers.ts")).href)};
+const home = ${JSON.stringify(env.home)};
+const name = ${JSON.stringify(env.project().name)};
+const root = ${JSON.stringify(env.root)};
+const mode = ${JSON.stringify(mode)};
+const project = resolveProject(home, name);
+const runDir = path.join(project.paths.runs, "child-" + mode);
+const claims = path.join(runDir, "mail", "claims");
+const broken = path.join(claims, "broken.json");
+const realReadDir = fs.readdirSync;
+let enumerations = 0;
+let calls = 0;
+const summary = await runTeam({
+  project, runDir, task: prepareTask({ text: "go", cwd: root, runDir }),
+  invoker: async ({ project: p }) => {
+    calls++;
+    const body = withSections("task", ${JSON.stringify(FIRST_SETTLE_BODY)});
+    const msg = deliver(p, { from: "lead", to: "fe-member", type: "task", subject: "work", body });
+    if (mode === "fifo-read") markRead([msg.file]);
+    fs.mkdirSync(claims, { recursive: true });
+    if (spawnSync("mkfifo", [broken]).status !== 0) throw new Error("mkfifo failed");
+    fs.readdirSync = ((file, ...args) => {
+      if (file === claims) enumerations++;
+      return Reflect.apply(realReadDir, fs, [file, ...args]);
+    });
+    const outbox = outboxDir(p, "lead");
+    const twin = "---\\nto: fe-member\\ntype: task\\nsubject: work\\n---\\n\\n" + body + "\\n";
+    write(path.join(outbox, "dupe.md"), twin);
+    write(path.join(outbox, "done.md"), "---\\nto: lead\\ntype: done\\nsubject: shipped\\noutcome: completed\\n---\\n\\n" + ${JSON.stringify(FULL_DONE)} + "\\n");
+    return { ok: true, text: "", exitCode: 0, timedOut: false };
+  },
+  log: () => {},
+  sleep: async () => {},
+});
+fs.readdirSync = realReadDir;
+const log = fs.existsSync(path.join(runDir, "log.jsonl")) ? fs.readFileSync(path.join(runDir, "log.jsonl"), "utf8") : "";
+console.log(JSON.stringify({
+  endReason: summary.endReason,
+  calls,
+  enumerations,
+  rejected: fs.existsSync(path.join(runDir, "mail", "outbox", "lead", "rejected", "dupe.md")),
+  skips: readWakeMetricsForRun(runDir).skips.map((s) => ({ reason: s.reason, earlier: s.earlier })),
+  metricsErrors: log.split("\\n").filter((l) => l.includes('"metrics_error"')).length,
+  fifoPresent: fs.existsSync(broken),
+}));
+`,
+  );
+  const r = spawnSync(process.execPath, ["--import", "tsx", script], {
+    encoding: "utf8",
+    timeout: 4_000,
+    killSignal: "SIGKILL",
+    env: { ...process.env, AGENT_LYCEUM_HOME: env.home },
+  });
+  let out: Record<string, unknown> = {};
+  if (r.status === 0 && r.stdout.trim()) {
+    try {
+      out = JSON.parse(r.stdout.trim().split("\n").at(-1)!) as Record<string, unknown>;
+    } catch {
+      out = { parseError: r.stdout };
+    }
+  }
+  return {
+    status: r.status,
+    signal: r.signal,
+    errorCode: (r.error as NodeJS.ErrnoException | undefined)?.code,
+    out,
+  };
 }
 
 function outboxReply(
@@ -364,189 +540,143 @@ describe("wake-guards: duplicate classifications + emit", () => {
     expect(r.duplicates[0]!.earlierAt).toBe("pending");
   });
 
-  it("claims enumeration failure: reject dup, omit false queued, healthy control emits queued", async () => {
-    env = makeEnv();
-    const runDir = path.join(env.project().paths.runs, "run-claim-enum");
-    const p = bindRunProject(env.project(), runDir, "run");
-    ensureProjectDirs(p);
-    const body = "lookup failure twin body long enough here xx";
-    const first = deliver(p, {
-      from: "lead",
-      to: "fe-member",
-      type: "task",
-      subject: "job",
-      body: withSections("task", body),
-    });
-    // Make claims path a file so readdir fails (enumeration unclean).
-    const claimsPath = path.join(runDir, "mail", "claims");
-    fs.mkdirSync(path.dirname(claimsPath), { recursive: true });
-    if (fs.existsSync(claimsPath)) fs.rmSync(claimsPath, { recursive: true, force: true });
-    fs.writeFileSync(claimsPath, "not-a-dir");
-    outboxTask(p, "lead", "fe-member", body, "dup.md");
-    const r = routeOutboxes(p);
-    expect(r.duplicates).toHaveLength(1);
-    expect(r.duplicates[0]!.earlierAt).toBe("inbox");
-    expect(r.rejected.some((x) => /duplicate/.test(x.reason))).toBe(true);
-    expect(r.delivered).toHaveLength(0);
-    expect(() => openClaimStatusOf(runDir, r.duplicates[0]!.duplicateOf)).toThrow(/claim status lookup/);
-    // Settle-shaped emit: classification failure must omit the row (no false queued).
-    emitWakeSkipBestEffort({
-      runDir,
-      build: () => {
-        const claimStatus = openClaimStatusOf(runDir, r.duplicates[0]!.duplicateOf);
-        const earlier = earlierState(r.duplicates[0]!.earlierAt, claimStatus);
-        return buildWakeSkipRow({
-          runId: "run-claim-enum",
-          skipId: `dup:${r.duplicates[0]!.source}:${r.duplicates[0]!.to}`,
-          at: new Date().toISOString(),
-          agentId: r.duplicates[0]!.to,
-          reason: reasonFromEarlier(earlier),
-          messageIds: [r.duplicates[0]!.duplicateOf],
-          afterRound: 0,
-          from: r.duplicates[0]!.from,
-          source: r.duplicates[0]!.source,
-          earlier,
-        });
-      },
-    });
-    expect(skipsOf(runDir).filter((s) => s.skipId.startsWith("dup:"))).toHaveLength(0);
+});
 
-    // Healthy control: same inbox twin with a real claims dir → settle emits queued; run reaches done.
-    fs.rmSync(claimsPath, { force: true });
-    fs.mkdirSync(claimsPath, { recursive: true });
-    const healthyDir = path.join(env.project().paths.runs, "run-claim-enum-ok");
-    const hp = bindRunProject(env.project(), healthyDir, "run");
-    ensureProjectDirs(hp);
-    const hBody = "healthy queued twin body long enough here xx";
-    deliver(hp, {
-      from: "lead",
-      to: "fe-member",
-      type: "task",
-      subject: "job",
-      body: withSections("task", hBody),
-    });
-    saveRunState(
-      healthyDir,
-      newRunState({
-        run_id: "run-claim-enum-ok",
-        project: env.project().name,
-        max_rounds: 20,
-        pid: 1,
-        task_summary: "t",
-        task_sent: true,
-        rounds: 1,
-      }),
-    );
-    outboxTask(hp, "lead", "fe-member", hBody, "dup-ok.md");
-    write(
-      path.join(outboxDir(hp, "lead"), "done.md"),
-      `---\nto: lead\ntype: done\nsubject: shipped\noutcome: completed\n---\n\n${FULL_DONE}\n`,
-    );
-    const healthy = await runTeam({
-      project: env.project(),
-      resume: loadRunState(healthyDir),
-      runDir: healthyDir,
-      invoker: async () => {
-        throw new Error("should not wake after recover settle done");
-      },
-      log: () => {},
-      sleep: async () => {},
-    });
-    expect(healthy.endReason).toBe("done");
-    const queued = skipsOf(healthyDir).filter((s) => s.reason === "already-running" && s.earlier === "queued");
-    expect(queued.length).toBeGreaterThanOrEqual(1);
-    void first;
+describe("openClaimStatusOf: unusable claims vs clean miss", () => {
+  function claimsDir(): { runDir: string; claims: string } {
+    env = makeEnv();
+    const runDir = path.join(env.project().paths.runs, "claim-lookup");
+    const claims = path.join(runDir, "mail", "claims");
+    fs.mkdirSync(claims, { recursive: true });
+    return { runDir, claims };
+  }
+
+  it("confirmed absence of claims/ is a clean miss", () => {
+    env = makeEnv();
+    const runDir = path.join(env.project().paths.runs, "claim-absent");
+    fs.mkdirSync(path.join(runDir, "mail"), { recursive: true });
+    expect(openClaimStatusOf(runDir, "any")).toBeUndefined();
   });
 
-  it("claim file read failure: reject dup, omit false queued, healthy control emits claimed", async () => {
-    env = makeEnv();
-    const runDir = path.join(env.project().paths.runs, "run-claim-read-fail");
-    const p = bindRunProject(env.project(), runDir, "run");
-    ensureProjectDirs(p);
-    const body = "claim read failure twin body long enough here xx";
-    const first = deliver(p, {
-      from: "lead",
-      to: "fe-member",
-      type: "task",
-      subject: "job",
-      body: withSections("task", body),
-    });
-    const claimsDir = path.join(runDir, "mail", "claims");
-    fs.mkdirSync(claimsDir, { recursive: true });
-    // Unusable candidate: garbage JSON must not masquerade as a clean miss.
-    fs.writeFileSync(path.join(claimsDir, "broken.json"), "{not-json");
-    outboxTask(p, "lead", "fe-member", body, "dup.md");
-    const r = routeOutboxes(p);
-    expect(r.duplicates).toHaveLength(1);
-    expect(r.duplicates[0]!.earlierAt).toBe("inbox");
-    expect(r.rejected.some((x) => /duplicate/.test(x.reason))).toBe(true);
-    expect(() => openClaimStatusOf(runDir, r.duplicates[0]!.duplicateOf)).toThrow(/unusable|claim status lookup/);
-    emitWakeSkipBestEffort({
-      runDir,
-      build: () => {
-        const claimStatus = openClaimStatusOf(runDir, r.duplicates[0]!.duplicateOf);
-        const earlier = earlierState(r.duplicates[0]!.earlierAt, claimStatus);
-        return buildWakeSkipRow({
-          runId: "run-claim-read-fail",
-          skipId: `dup:${r.duplicates[0]!.source}:${r.duplicates[0]!.to}`,
-          at: new Date().toISOString(),
-          agentId: r.duplicates[0]!.to,
-          reason: reasonFromEarlier(earlier),
-          messageIds: [r.duplicates[0]!.duplicateOf],
-          afterRound: 0,
-          from: r.duplicates[0]!.from,
-          source: r.duplicates[0]!.source,
-          earlier,
-        });
-      },
-    });
-    expect(skipsOf(runDir).filter((s) => s.skipId.startsWith("dup:"))).toHaveLength(0);
+  it("symlink loop at claims/ throws (existsSync false-miss is not enough)", () => {
+    const { runDir, claims } = claimsDir();
+    fs.rmSync(claims, { recursive: true, force: true });
+    fs.symlinkSync("claims", claims);
+    expect(fs.existsSync(claims)).toBe(false);
+    expect(() => openClaimStatusOf(runDir, "any")).toThrow(/claim status lookup|ELOOP/);
+  });
 
-    // Healthy control: output_ready claim survives recover into settle → emits claimed; run reaches done.
-    const healthyDir = path.join(env.project().paths.runs, "run-claim-read-ok");
-    const hp = bindRunProject(env.project(), healthyDir, "run");
-    ensureProjectDirs(hp);
-    const hBody = "healthy claimed twin body long enough here xx";
-    const held = deliver(hp, {
-      from: "lead",
-      to: "fe-member",
-      type: "task",
-      subject: "job",
-      body: withSections("task", hBody),
-    });
-    const claim = claimMessages(healthyDir, "fe-member", [held]);
-    markOutputReady(healthyDir, claim.id);
-    saveRunState(
-      healthyDir,
-      newRunState({
-        run_id: "run-claim-read-ok",
-        project: env.project().name,
-        max_rounds: 20,
-        pid: 1,
-        task_summary: "t",
-        task_sent: true,
-        rounds: 1,
+  it("empty object / null / unknown status / null message_ids are unusable", () => {
+    const { runDir, claims } = claimsDir();
+    write(path.join(claims, "empty.json"), "{}");
+    expect(() => openClaimStatusOf(runDir, "m1")).toThrow(/unusable|claim status lookup/);
+    fs.rmSync(path.join(claims, "empty.json"));
+    write(path.join(claims, "null.json"), "null");
+    expect(() => openClaimStatusOf(runDir, "m1")).toThrow(/unusable|claim status lookup/);
+    fs.rmSync(path.join(claims, "null.json"));
+    write(
+      path.join(claims, "bad-status.json"),
+      JSON.stringify({ message_ids: ["m1"], status: "nonsense", created: "2026-01-01T00:00:00.000Z" }),
+    );
+    expect(() => openClaimStatusOf(runDir, "m1")).toThrow(/unusable|claim status lookup/);
+    fs.rmSync(path.join(claims, "bad-status.json"));
+    write(
+      path.join(claims, "null-ids.json"),
+      JSON.stringify({ message_ids: null, status: "claimed", created: "2026-01-01T00:00:00.000Z" }),
+    );
+    expect(() => openClaimStatusOf(runDir, "m1")).toThrow(/unusable|claim status lookup/);
+  });
+
+  it("valid match beside null or unknown-status sibling still wins", () => {
+    const { runDir, claims } = claimsDir();
+    const created = "2026-06-01T00:00:00.000Z";
+    write(
+      path.join(claims, "good.json"),
+      JSON.stringify({
+        id: "g",
+        agent: "fe-member",
+        message_ids: ["m1"],
+        files: [],
+        status: "claimed",
+        created,
       }),
     );
-    outboxTask(hp, "lead", "fe-member", hBody, "dup-ok.md");
+    write(path.join(claims, "null.json"), "null");
+    expect(openClaimStatusOf(runDir, "m1")).toBe("claimed");
+    fs.rmSync(path.join(claims, "null.json"));
     write(
-      path.join(outboxDir(hp, "lead"), "done.md"),
-      `---\nto: lead\ntype: done\nsubject: shipped\noutcome: completed\n---\n\n${FULL_DONE}\n`,
+      path.join(claims, "bad.json"),
+      JSON.stringify({ message_ids: ["m1"], status: "nonsense", created: "2099-01-01T00:00:00.000Z" }),
     );
-    const healthy = await runTeam({
-      project: env.project(),
-      resume: loadRunState(healthyDir),
-      runDir: healthyDir,
-      invoker: async () => {
-        throw new Error("should not wake after recover settle done");
-      },
-      log: () => {},
-      sleep: async () => {},
-    });
-    expect(healthy.endReason).toBe("done");
-    const claimed = skipsOf(healthyDir).filter((s) => s.reason === "already-running" && s.earlier === "claimed");
-    expect(claimed.length).toBeGreaterThanOrEqual(1);
-    void first;
+    expect(openClaimStatusOf(runDir, "m1")).toBe("claimed");
+  });
+
+  it("healthy unmatched claim stays a clean miss (queued)", () => {
+    const { runDir, claims } = claimsDir();
+    write(
+      path.join(claims, "other.json"),
+      JSON.stringify({
+        id: "o",
+        agent: "fe-member",
+        message_ids: ["other"],
+        files: [],
+        status: "claimed",
+        created: "2026-01-01T00:00:00.000Z",
+      }),
+    );
+    expect(openClaimStatusOf(runDir, "m1")).toBeUndefined();
+  });
+});
+
+describe("first-settlement duplicate telemetry", () => {
+  it("inbox enum failure: reject, done, one metrics_error, zero skip rows", async () => {
+    env = makeEnv();
+    const bad = await firstSettlement("enum-error");
+    expect(bad.endReason).toBe("done");
+    expect(bad.rejected).toBe(true);
+    expect(bad.metricsErrors).toBe(1);
+    expect(bad.skips).toHaveLength(0);
+    expect(bad.enumerations).toBeGreaterThanOrEqual(1);
+  });
+
+  it("healthy queued control emits already-running/queued", async () => {
+    env = makeEnv();
+    const ok = await firstSettlement("queued");
+    expect(ok.endReason).toBe("done");
+    expect(ok.skips.filter((s) => s.reason === "already-running" && s.earlier === "queued").length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("healthy claimed control emits already-running/claimed", async () => {
+    env = makeEnv();
+    const ok = await firstSettlement("claimed");
+    expect(ok.endReason).toBe("done");
+    expect(ok.skips.filter((s) => s.reason === "already-running" && s.earlier === "claimed").length).toBeGreaterThanOrEqual(1);
+  });
+
+  it.skipIf(!hasMkfifo)("fifo-read first settlement: zero claims enumerations, one already-processed/read, FIFO kept", () => {
+    env = makeEnv();
+    const r = firstSettlementChild("fifo-read");
+    expect(r.errorCode, JSON.stringify(r)).toBeUndefined();
+    expect(r.status, JSON.stringify(r)).toBe(0);
+    expect(r.out.enumerations).toBe(0);
+    expect(r.out.endReason).toBe("done");
+    expect(r.out.rejected).toBe(true);
+    expect(r.out.fifoPresent).toBe(true);
+    const skips = r.out.skips as { reason: string; earlier?: string }[];
+    expect(skips.filter((s) => s.reason === "already-processed" && s.earlier === "read")).toHaveLength(1);
+  });
+
+  it.skipIf(!hasMkfifo)("fifo-inbox first settlement: reject, done, one metrics_error, zero skips, FIFO kept", () => {
+    env = makeEnv();
+    const r = firstSettlementChild("fifo-inbox");
+    expect(r.errorCode, JSON.stringify(r)).toBeUndefined();
+    expect(r.status, JSON.stringify(r)).toBe(0);
+    expect(r.out.endReason).toBe("done");
+    expect(r.out.rejected).toBe(true);
+    expect(r.out.fifoPresent).toBe(true);
+    expect(r.out.metricsErrors).toBe(1);
+    expect(r.out.skips).toEqual([]);
+    expect(r.out.enumerations).toBe(1);
   });
 });
 
@@ -1004,171 +1134,6 @@ describe("wake-guards: empty queue / recover / mandatory wakes", () => {
     const withSkip = JSON.stringify(buildStatusReport(p, "run-bytes", Date.now()));
     expect(withSkip).toBe(without);
   });
-
-  it.skipIf(!hasMkfifo)(
-    "claims FIFO: buggy readFileSync times out; fixed scan and read/ settle stay bounded",
-    async () => {
-      env = makeEnv();
-      const scratch = path.join(env.root, "fifo-scratch");
-      fs.mkdirSync(scratch, { recursive: true });
-      const runDir = path.join(scratch, "run-fifo");
-      const p = bindRunProject(env.project(), runDir, "run");
-      ensureProjectDirs(p);
-      const claimsDir = path.join(runDir, "mail", "claims");
-      fs.mkdirSync(claimsDir, { recursive: true });
-      const fifoPath = path.join(claimsDir, "broken.json");
-      expect(spawnSync("mkfifo", [fifoPath]).status).toBe(0);
-
-      // Red: synchronous readFileSync on the FIFO never returns — outer kill proves the hang class.
-      const buggyScript = path.join(scratch, "buggy-fifo.mjs");
-      fs.writeFileSync(
-        buggyScript,
-        `import fs from "node:fs";\nfs.readFileSync(${JSON.stringify(fifoPath)}, "utf8");\nconsole.log("reached");\n`,
-      );
-      const buggy = spawnSync(process.execPath, [buggyScript], {
-        encoding: "utf8",
-        timeout: 2_000,
-        killSignal: "SIGKILL",
-      });
-      expect((buggy.error as NodeJS.ErrnoException | undefined)?.code).toBe("ETIMEDOUT");
-      expect(buggy.stdout).not.toContain("reached");
-
-      // Green: openClaimStatusOf must not block (throws unclean rather than hang).
-      const root = path.resolve(import.meta.dirname, "..");
-      const scanScript = path.join(scratch, "scan-fifo.mjs");
-      fs.writeFileSync(
-        scanScript,
-        `import { openClaimStatusOf } from ${JSON.stringify(pathToFileURL(path.join(root, "src/message-store.ts")).href)};
-try {
-  openClaimStatusOf(${JSON.stringify(runDir)}, "no-such-id");
-  console.log(JSON.stringify({ ok: true, threw: false }));
-} catch (e) {
-  console.log(JSON.stringify({ ok: true, threw: true, msg: String(e instanceof Error ? e.message : e) }));
-}
-`,
-      );
-      const scanned = spawnSync(process.execPath, ["--import", "tsx", scanScript], {
-        encoding: "utf8",
-        timeout: 15_000,
-        killSignal: "SIGKILL",
-      });
-      expect((scanned.error as NodeJS.ErrnoException | undefined)?.code).toBeUndefined();
-      expect(scanned.status).toBe(0);
-      const scanOut = JSON.parse(scanned.stdout) as { ok: boolean; threw: boolean };
-      expect(scanOut.ok).toBe(true);
-      expect(scanOut.threw).toBe(true);
-
-      // Green: read/ duplicate — route + settle emit already-processed without consulting claims.
-      const body = "fifo read dup body that is long enough here xx";
-      const first = deliver(p, {
-        from: "fe-member",
-        to: "lead",
-        type: "reply",
-        subject: "done",
-        body: withSections("reply", body),
-        verdict: "pass",
-      });
-      markRead([first.file]);
-      saveRunState(
-        runDir,
-        newRunState({
-          run_id: "run-fifo",
-          project: env.project().name,
-          max_rounds: 20,
-          pid: 1,
-          task_summary: "t",
-          task_sent: true,
-          rounds: 1,
-        }),
-      );
-      outboxReply(p, "fe-member", "lead", {
-        subject: "done",
-        body,
-        verdict: "pass",
-        file: "dup-fifo.md",
-      });
-      write(
-        path.join(outboxDir(p, "lead"), "done.md"),
-        `---\nto: lead\ntype: done\nsubject: shipped\noutcome: completed\n---\n\n${FULL_DONE}\n`,
-      );
-      const routed = routeOutboxes(p);
-      expect(routed.duplicates).toHaveLength(1);
-      expect(routed.duplicates[0]!.earlierAt).toBe("read");
-      expect(routed.rejected.some((x) => /duplicate/.test(x.reason))).toBe(true);
-      // Production short-circuit path (same as run-session settle): no openClaimStatusOf.
-      emitWakeSkipBestEffort({
-        runDir,
-        build: () => {
-          const d = routed.duplicates[0]!;
-          if (d.earlierAt !== "read") throw new Error("expected read/");
-          return buildWakeSkipRow({
-            runId: "run-fifo",
-            skipId: `dup:${d.source}:${d.to}`,
-            at: new Date().toISOString(),
-            agentId: d.to,
-            reason: "already-processed",
-            messageIds: [d.duplicateOf],
-            afterRound: 1,
-            from: d.from,
-            source: d.source,
-            earlier: "read",
-          });
-        },
-      });
-      expect(skipsOf(runDir).filter((s) => s.reason === "already-processed" && s.earlier === "read").length).toBeGreaterThanOrEqual(1);
-
-      // Re-seed outbox mail for a full resume settle (in-process route already consumed the first dup).
-      // Remove the FIFO before resume: recoverRunMail still uses blocking reads (out of this revision's
-      // scope). read/ settle itself must not consult claims — proven by the short-circuit emit above and
-      // by the child below finishing with already-processed while claims stays empty.
-      fs.unlinkSync(fifoPath);
-      outboxReply(p, "fe-member", "lead", {
-        subject: "done",
-        body,
-        verdict: "pass",
-        file: "dup-fifo-2.md",
-      });
-      write(
-        path.join(outboxDir(p, "lead"), "done.md"),
-        `---\nto: lead\ntype: done\nsubject: shipped\noutcome: completed\n---\n\n${FULL_DONE}\n`,
-      );
-
-      const fullScript = path.join(scratch, "full-fifo.mjs");
-      fs.writeFileSync(
-        fullScript,
-        `import { runTeam } from ${JSON.stringify(pathToFileURL(path.join(root, "src/dispatcher.ts")).href)};
-import { resolveProject } from ${JSON.stringify(pathToFileURL(path.join(root, "src/config.ts")).href)};
-import { loadRunState } from ${JSON.stringify(pathToFileURL(path.join(root, "src/run-store.ts")).href)};
-import { readWakeMetricsForRun } from ${JSON.stringify(pathToFileURL(path.join(root, "src/wake-metrics-read.ts")).href)};
-const home = ${JSON.stringify(env.home)};
-const name = ${JSON.stringify(env.project().name)};
-const project = resolveProject(home, name);
-const runDir = ${JSON.stringify(runDir)};
-const summary = await runTeam({
-  project,
-  resume: loadRunState(runDir),
-  runDir,
-  invoker: async () => { throw new Error("should not wake"); },
-  log: () => {},
-  sleep: async () => {},
-});
-const skips = readWakeMetricsForRun(runDir).skips.filter((s) => s.reason === "already-processed" && s.earlier === "read");
-console.log(JSON.stringify({ endReason: summary.endReason, skips: skips.length }));
-`,
-      );
-      const full = spawnSync(process.execPath, ["--import", "tsx", fullScript], {
-        encoding: "utf8",
-        timeout: 30_000,
-        killSignal: "SIGKILL",
-        env: { ...process.env, AGENT_LYCEUM_HOME: env.home },
-      });
-      expect((full.error as NodeJS.ErrnoException | undefined)?.code).toBeUndefined();
-      expect(full.status, full.stderr || full.stdout).toBe(0);
-      const fullOut = JSON.parse(full.stdout) as { endReason: string; skips: number };
-      expect(fullOut.endReason).toBe("done");
-      expect(fullOut.skips).toBeGreaterThanOrEqual(1);
-    },
-  );
 
   it("same-thread different body still wakes (no skip)", async () => {
     env = makeEnv();

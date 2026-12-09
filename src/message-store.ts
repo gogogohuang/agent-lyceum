@@ -221,21 +221,37 @@ export function previousClaim(runDir: string, agent: string, exceptId: string): 
   return best;
 }
 
+const CLAIM_STATUSES: ReadonlySet<ClaimStatus> = new Set(["claimed", "output_ready", "committed", "abandoned"]);
+
 /**
- * Read-only: the newest claim that lists `messageId`, or undefined when the scan is clean and finds none.
- * Throws when enumeration fails, or when an unusable `.json` candidate (FIFO, symlink, unreadable, or
- * unparseable) would otherwise look like a clean miss — the skip emitter omits the row. Never blocks on a FIFO.
+ * Fields the skip classifier uses for ordering/status. Invalid → unusable (omit via metrics_error),
+ * not a silent clean miss. A valid claim for another messageId is fine.
+ */
+function usableClaimForLookup(parsed: unknown): { message_ids: string[]; status: ClaimStatus; created: string } | undefined {
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
+  const c = parsed as Record<string, unknown>;
+  if (!Array.isArray(c.message_ids) || !c.message_ids.every((id) => typeof id === "string" && id.length > 0)) return undefined;
+  if (typeof c.status !== "string" || !CLAIM_STATUSES.has(c.status as ClaimStatus)) return undefined;
+  if (typeof c.created !== "string" || !Number.isFinite(Date.parse(c.created))) return undefined;
+  return { message_ids: c.message_ids as string[], status: c.status as ClaimStatus, created: c.created };
+}
+
+/**
+ * Read-only: the newest usable claim that lists `messageId`, or undefined when the scan is clean and finds none.
+ * Confirmed absence of `claims/` (ENOENT) is a clean miss. Enumeration errors (ELOOP, EIO, …) and unusable
+ * `.json` candidates (FIFO, symlink, bad JSON, invalid classifier fields) throw so the skip emitter omits the
+ * row — never a false queued. A valid match beside an unusable sibling still wins. Never blocks on a FIFO.
  */
 export function openClaimStatusOf(runDir: string, messageId: string): ClaimStatus | undefined {
   const dir = path.join(mailDir(runDir), "claims");
-  if (!fs.existsSync(dir)) return undefined;
   let names: string[];
   try {
     names = fs.readdirSync(dir).filter((f) => f.endsWith(".json"));
   } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return undefined;
     throw new Error(`claim status lookup failed for ${dir}: ${err instanceof Error ? err.message : String(err)}`);
   }
-  let best: ClaimRecord | undefined;
+  let best: { status: ClaimStatus; created: string } | undefined;
   let unusable = false;
   for (const name of names) {
     const file = path.join(dir, name);
@@ -244,15 +260,20 @@ export function openClaimStatusOf(runDir: string, messageId: string): ClaimStatu
       unusable = true;
       continue;
     }
-    let c: ClaimRecord;
+    let parsed: unknown;
     try {
-      c = JSON.parse(buf.toString("utf8")) as ClaimRecord;
+      parsed = JSON.parse(buf.toString("utf8"));
     } catch {
       unusable = true;
       continue;
     }
-    if (!Array.isArray(c.message_ids) || !c.message_ids.includes(messageId)) continue;
-    if (!best || c.created > best.created) best = c;
+    const c = usableClaimForLookup(parsed);
+    if (!c) {
+      unusable = true;
+      continue;
+    }
+    if (!c.message_ids.includes(messageId)) continue;
+    if (!best || c.created > best.created) best = { status: c.status, created: c.created };
   }
   if (best) return best.status;
   if (unusable) {
