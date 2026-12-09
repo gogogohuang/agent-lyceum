@@ -176,7 +176,7 @@ describe("eval commands", { timeout: 30_000 }, () => {
   it("leaves a live run out, says so in text and JSON, and keeps the old JSON keys", () => {
     env = makeEnv();
     for (let i = 1; i <= 5; i++) seedLegacyRun(`2026010${i}-000000`, `2026-01-0${i}T00:00:00Z`);
-    write(path.join(env.project().paths.runs, "live", "state.json"), JSON.stringify({ run_id: "live", rounds: 0, wakes: [], started_at: "2026-01-09T00:00:00Z" }));
+    write(path.join(env.project().paths.runs, "live", "state.json"), JSON.stringify({ run_id: "live", pid: process.pid, rounds: 0, wakes: [], started_at: "2026-01-09T00:00:00Z" }));
     const text = run(["eval", "trend", "-p", "demo"]).out;
     expect(text).toContain("1 個進行中，未計入");
     expect(text).toContain("n=5");

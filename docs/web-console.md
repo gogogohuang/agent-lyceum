@@ -42,7 +42,7 @@ Commands that can run for a long time (`run`, `resume`, `call`, `tidy`, `demo`) 
 
 - The report holds `caveat` (the 相關，非因果 text, one constant shared with the CLI), `minSample` (5), `runCount`, `skipped`, `snapshotMissing`, `inFlight`, `playbooks`, `windows`, `changes` and `snapshotState` (`none`, `insufficient` or `ok`; anything but `ok` means no config change can be judged).
 - Every window is `{kind:"empty"}` (no runs), `{kind:"insufficient", from, to, n}` (fewer than 5 runs, no rate) or `{kind:"ok", from, to, n, cleanRate, medianRounds, medianTokens}`. Numbers exist only on `ok`, so a page cannot show a percent for a thin window. The server decides this; a client only renders it.
-- A run with no `ended_at` is in flight: it is left out of every window, change point and count, and reported as `inFlight` (the CLI prints `N 個進行中，未計入`). The `eval --json` output keeps its old keys and adds `runCount`, `inFlight`, `minSample` and `caveat`.
+- A run with no `ended_at` that is still alive (judged the way `status` does: run lock, else recorded pid) is in flight: it is left out of every window, change point and count, and reported as `inFlight`. One with no `ended_at` and no live process was killed or crashed: it stays in the windows as not clean. If liveness cannot be told it counts as not alive (the CLI prints `N 個進行中，未計入`). The `eval --json` output keeps its old keys and adds `runCount`, `inFlight`, `minSample` and `caveat`.
 - Like `/api/decisions`, the report is served to anyone who can reach the server; with a non-loopback `--host` that includes run ids and playbook names.
 
 ## Confirmation

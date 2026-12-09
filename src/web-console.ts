@@ -160,7 +160,7 @@ export function createConsoleDeps(home: string, cliFile: string) {
     readEval(project: string, opts: { window: number; playbook?: string }): EvalReport | undefined {
       if (!NAME_RE.test(project) || !projectDir(project)) return undefined;
       const pr = resolveProject(home, project);
-      const loaded = loadEvalRuns(pr.paths.runs, pr.lead);
+      const loaded = loadEvalRuns(pr.paths.runs, pr.lead, pr);
       return buildEvalReport({ project, runs: loaded.runs, skipped: loaded.skipped, inFlight: loaded.inFlight, size: opts.window, ...(opts.playbook !== undefined ? { playbook: opts.playbook } : {}) });
     },
     markRunTidy(project: string, runId: string): boolean {

@@ -1169,7 +1169,7 @@ for (const sub of ["trend", "changes"] as const) {
         if (opts.window !== undefined && !/^[1-9][0-9]*$/.test(opts.window)) fail("--window must be a positive integer.");
         const size = opts.window === undefined ? 10 : Number(opts.window);
         const pr = loadProject(opts.project);
-        const loaded = loadEvalRuns(pr.paths.runs, pr.lead);
+        const loaded = loadEvalRuns(pr.paths.runs, pr.lead, pr);
         const runs = opts.playbook !== undefined ? loaded.runs.filter((r) => r.playbook === opts.playbook) : loaded.runs;
         const snapshotMissing = runs.filter((r) => !r.snapshot).length;
         const extras = evalJsonExtras(runs.length, loaded.inFlight);

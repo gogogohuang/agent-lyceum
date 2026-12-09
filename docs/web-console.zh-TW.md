@@ -42,7 +42,7 @@
 
 - 報告包含 `caveat`（相關，非因果的說明，與 CLI 共用同一個常數）、`minSample`（5）、`runCount`、`skipped`、`snapshotMissing`、`inFlight`、`playbooks`、`windows`、`changes` 與 `snapshotState`（`none`、`insufficient` 或 `ok`；不是 `ok` 就無法判斷設定變動）。
 - 每個視窗是 `{kind:"empty"}`（沒有 run）、`{kind:"insufficient", from, to, n}`（少於 5 個 run，沒有比率）或 `{kind:"ok", from, to, n, cleanRate, medianRounds, medianTokens}`。數字只存在於 `ok`，頁面不可能替樣本不足的視窗顯示百分比。判斷由伺服器做，用戶端只負責呈現。
-- 沒有 `ended_at` 的 run 還在進行中：不計入任何視窗、分界或數量，只以 `inFlight` 回報（CLI 會印 `N 個進行中，未計入`）。`eval --json` 保留原有的 key，另外多了 `runCount`、`inFlight`、`minSample` 與 `caveat`。
+- 沒有 `ended_at` 且仍存活的 run（判斷方式同 `status`：run lock，否則記錄的 pid）是進行中：不計入任何視窗、分界或數量，只以 `inFlight` 回報。沒有 `ended_at` 但行程已不在的 run 是被殺或當掉的 run：照舊以未乾淨完成留在視窗內。無法判斷存活時視為不存活（CLI 會印 `N 個進行中，未計入`）。`eval --json` 保留原有的 key，另外多了 `runCount`、`inFlight`、`minSample` 與 `caveat`。
 - 和 `/api/decisions` 一樣，能連到伺服器的人都讀得到這份報告；`--host` 不是 loopback 時，這包含 run id 與 playbook 名稱。
 
 ## 確認

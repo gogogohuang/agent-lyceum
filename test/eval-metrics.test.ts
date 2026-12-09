@@ -167,14 +167,34 @@ describe("loadEvalRuns", () => {
     expect(runs[1]!.snapshot).toBeUndefined();
   });
 
-  it("leaves a run with no ended_at out of runs and counts it as in flight", () => {
+  it("leaves a live run with no ended_at out of runs and counts it as in flight", () => {
     const dir = setup();
     write(path.join(dir, "done", "state.json"), state({ run_id: "done", started_at: "2026-01-01T00:00:00Z", ended_at: "2026-01-01T00:01:00Z", outcome: "completed", end_reason: "done" }));
-    write(path.join(dir, "live", "state.json"), state({ run_id: "live", started_at: "2026-01-02T00:00:00Z" }));
+    write(path.join(dir, "live", "state.json"), state({ run_id: "live", started_at: "2026-01-02T00:00:00Z", schema_version: 1, pid: process.pid }));
     write(path.join(dir, "live", "eval-snapshot.json"), JSON.stringify(snap()));
     const { runs, skipped, inFlight } = loadEvalRuns(dir, "lead");
     expect(runs.map((r) => r.id)).toEqual(["done"]);
     expect({ skipped, inFlight }).toEqual({ skipped: 0, inFlight: 1 });
+  });
+
+  it("keeps a run with no ended_at and no live process as an unclean run, not in flight", () => {
+    const dir = setup();
+    write(path.join(dir, "dead", "state.json"), state({ run_id: "dead", started_at: "2026-01-02T00:00:00Z", schema_version: 1, pid: 2147483646 }));
+    write(path.join(dir, "nopid", "state.json"), state({ run_id: "nopid", started_at: "2026-01-03T00:00:00Z", schema_version: 1 }));
+    const { runs, inFlight } = loadEvalRuns(dir, "lead");
+    expect(inFlight).toBe(0);
+    expect(runs.map((r) => [r.id, r.clean])).toEqual([["dead", false], ["nopid", false]]);
+  });
+
+  it("5 clean + 5 crashed runs give cleanRate 0.5", () => {
+    const dir = setup();
+    for (let i = 1; i <= 5; i++) {
+      write(path.join(dir, `ok${i}`, "state.json"), state({ run_id: `ok${i}`, started_at: `2026-01-0${i}T00:00:00Z`, ended_at: `2026-01-0${i}T01:00:00Z`, outcome: "completed", end_reason: "done" }));
+      write(path.join(dir, `crash${i}`, "state.json"), state({ run_id: `crash${i}`, started_at: `2026-02-0${i}T00:00:00Z`, schema_version: 1, pid: 2147483646 }));
+    }
+    const { runs, inFlight } = loadEvalRuns(dir, "lead");
+    expect(inFlight).toBe(0);
+    expect(windows(runs, 10, 5)[0]).toMatchObject({ n: 10, cleanRate: 0.5 });
   });
 
   it("returns empty for a missing runs dir and never writes", () => {

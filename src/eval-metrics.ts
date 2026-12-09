@@ -2,6 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { readMessageNoFollow } from "./mailbox.js";
 import { loadRunState } from "./run-store.js";
+import type { ResolvedProject } from "./config.js";
+import { runIsAlive } from "./status.js";
 import { readEvalSnapshot, type EvalSnapshot } from "./eval-snapshot.js";
 
 /** One run reduced to the numbers eval compares. */
@@ -59,10 +61,12 @@ function leadPlaybook(runDir: string, lead: string): string {
 
 /**
  * Read-only. Runs are ordered by start time, oldest first; those without a start time go last.
- * A run whose state has no `ended_at` is still in flight (or never finished): it is counted in `inFlight`
- * and left out of `runs`, so a live run never moves a window's rate.
+ * A run whose state has no `ended_at` and that is alive (judged by `runIsAlive`, as `status` does) is in flight:
+ * it is counted in `inFlight` and left out of `runs`, so a live run never moves a window's rate. One with no
+ * `ended_at` that is not alive was killed or crashed: it stays in `runs` as not clean. Without `project`
+ * liveness falls back to the recorded pid; when it cannot be told, the run counts as not alive.
  */
-export function loadEvalRuns(runsDir: string, lead: string): { runs: EvalRun[]; skipped: number; inFlight: number } {
+export function loadEvalRuns(runsDir: string, lead: string, project?: ResolvedProject): { runs: EvalRun[]; skipped: number; inFlight: number } {
   let entries: fs.Dirent[];
   try {
     entries = fs.readdirSync(runsDir, { withFileTypes: true }).filter((e) => e.isDirectory());
@@ -82,8 +86,16 @@ export function loadEvalRuns(runsDir: string, lead: string): { runs: EvalRun[]; 
       continue;
     }
     if (!s.ended_at) {
-      inFlight++;
-      continue;
+      let live = false;
+      try {
+        live = runIsAlive(s, project);
+      } catch {
+        // liveness unknown: treat as not alive, so a crashed run is never hidden
+      }
+      if (live) {
+        inFlight++;
+        continue;
+      }
     }
     const start = s.started_at ? Date.parse(s.started_at) : NaN;
     const end = s.ended_at ? Date.parse(s.ended_at) : NaN;
