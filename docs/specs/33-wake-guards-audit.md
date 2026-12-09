@@ -129,25 +129,28 @@ export interface WakeSkipRow {
 
 **attempt vs task revision**：
 - retry／fallback 是同一個 claim 的下一個 attempt（`message-store.ts:317-341`）。redo 是 abandoned claim 的信仍未讀。這三個跳過點都不讀 attempt，所以 retry 和 redo 不可能被跳過。
-- 同一個 thread 上的新信只要內文、type、reply_to、tier、playbook、read_only 或 **verdict** 有任何一項不同，就是新的 revision：`earlierDuplicate` 不會把它當重送，會照常投遞並叫醒。
+- 同一個 thread 上的新信只要內文、type、reply_to、tier、playbook 或 read_only 有任何一項不同，就是新的 revision：`earlierDuplicate` 不會把它當重送，會照常投遞並叫醒。`verdict` 另依下面的 verdict-only 規則處理，不是「只要不同就一律算新 revision」。
 
-**verdict 也是 revision 的一部分**（審查 major 2，修訂 1）：
-- 問題：QA 回 `verdict: changes_requested`，lead 讀了；QA 用**相同內文**再回 `verdict: pass`。router 先解析 verdict（`mailbox.ts:391-399`），但比對時沒用它（`:308-321`、呼叫在 `:540`），於是第二封被當重送拒絕。verdict 只對真的投遞的信記錄（`:600`，`run-session.ts:1364-1368`），所以 `state.reviews` 沒有 pass，跨 runtime 閘門（`review-gate.ts:43-50`）一直擋住 `completed` 的 done。這違反任務驗收 4（去重要分得出 revision）和 5（必要的 review 要保留）。
-- 前提：目前投遞出去的信**不帶** verdict。`MessageMeta`（`mailbox.ts:26-43`）和 `deliveredMeta`（`:195-210`）都沒有這個欄位，`deliverOnce` 的 input 也沒傳（`:588-592`）。所以「比對時加 verdict」必須先讓投遞的信記下 verdict，否則先前那封永遠是 `undefined`。
-- 改法（slice B，都在 `src/mailbox.ts`）：
-  1. `MessageMeta` 和 `DeliverInput` 加選填 `verdict?: Verdict`。`deliveredMeta` 只在有值時寫入，和 `tier`／`playbook` 同一種寫法。`routeOutboxes` 把已解析的 `verdict` 傳進 `deliverOnce`。
-  2. `earlierDuplicate` 多一個參數 `verdict?: Verdict`。**只有先前那封帶有 `verdict` key（新 binary 蓋過章）時才比對 verdict**：`"verdict" in m.meta ? m.meta.verdict === verdict : true`。先前那封沒有 `verdict` key（升級前的舊信，或根本沒有 verdict 的 reply），就和現在完全一樣，不看新信的 verdict，仍算重送。（lead 裁決，設計審查第 2 輪後取代修訂 1 的「undefined 對 pass 算不同」。）
-- 結果：
-  - 先前那封蓋章 `changes_requested`、新信內文相同但 `pass` → 新 revision，會投遞，`state.reviews` 記下 pass，閘門放行（verdict-only 修正）。
-  - 先前那封蓋章的 verdict 和新信相同、內文也相同 → 仍被拒（防迴圈保護不變）。
-  - 先前那封沒有 `verdict` key，新信不論帶什麼 verdict → 仍被拒（舊行為；作者要改內文，和現在一樣）。
-  - 兩封都沒有 verdict → 和現在完全相同。
-- 相容：
-  - 舊信沒有 `verdict` 欄位。新 binary 拿「新的、帶 verdict 的 reply」去比「升級前、沒記 verdict 的舊信」時，依上面的規則**仍算重送**，不投遞。理由（lead 裁決）：QA 的 pass 在舊 binary 下被讀過 → reopen → 升級 → 同內文從新的 outbox 檔名、帶舊的 `reply_to` 重送；若算新 revision，reopen 之前的舊 pass 會讓新 segment 通過跨 runtime 閘門。舊 binary 會拒絕它，新 binary 也必須拒絕。代價：升級邊界上，內文相同、只差 verdict 的 reply 仍要作者改內文（和現在一樣），不退步。
-  - 已拒絕：「undefined 對 pass 算不同 → 投遞」（舊 pass 會進閘門）；比對 `reply_to` 是否屬於目前 segment（新的設計面，超出最小範圍）。
-  - 舊 binary 讀到帶 `verdict` 的信：`readMessage` 照收所有 key（`mailbox.ts:212-216`），舊的 `earlierDuplicate` 不看它，行為和現在一樣。
-  - 收件人的 prompt 只印挑選過的欄位（`prompt.ts:790-793`），不會多一行 `verdict`，prompt 位元不變。
-  - 崩潰後 replay：如果 journal 的 plan 是舊 binary 寫的，新 binary 重寫未讀的檔時會多一行 `verdict`（`deliverOnce` 會比對位元後重寫，`mailbox.ts:176`）。內容不變，只多 metadata；已讀的信不會重寫。
+**verdict-only revision**（lead 裁決；取代修訂 1「verdict 也是 revision 的一部分」，並撤銷先前接受「reopen 後蓋章 `changes_requested` → 同內文 `pass` 仍投遞」的例子）：
+- 問題（仍成立）：QA 回 `verdict: changes_requested`，lead 讀了；QA 用**相同內文**再回 `verdict: pass`。若 `earlierDuplicate` 完全不看 verdict，第二封被當重送拒絕，`state.reviews` 沒有 pass，跨 runtime 閘門一直擋住 `completed` 的 done。這違反任務驗收 4（去重要分得出 revision）和 5（必要的 review 要保留）。
+- 前提：投遞出去的信必須能蓋上選填 `verdict`（`MessageMeta`／`DeliverInput`／`deliveredMeta`；`routeOutboxes` 把已解析的 `verdict` 傳進 `deliverOnce`），否則先前那封永遠沒有章，verdict-only 路徑永遠走不到。
+- 規則（`earlierDuplicate`，`src/mailbox.ts`；實作細節由 node-engineer 並行落地，此處不以未合併行號為準）：
+  1. 一封 reply 與先前已蓋章的 reply 只差 `verdict`（同一個寄件者、type、`reply_to`、內文、tier、playbook、`read_only`）時，**只有**在「從未 reopen、且使用隔離 run 信箱配置（isolated run mail layout）」的 run 裡才算新 revision，會投遞。
+  2. 一旦 reopen（含對已 reopen 的 run 做普通 resume）、在 legacy／共用信箱配置、或先前那封沒有 `verdict` 章時，沿用舊比對：該重送是 duplicate，**不投遞**。
+  3. 先前那封蓋章的 verdict 和新信相同、內文也相同 → 仍被拒（防迴圈保護不變）。
+  4. 兩封都沒有 verdict → 和現在完全相同。
+- 理由：reopen 之後若把舊審查的 verdict-only 重送當成新 revision，會以當下時間記入，並讓沒有人審查過的 segment 通過跨 runtime 閘門（已確認的 security major，class `stale-review-credit`）。reopen 後的正確做法是：reviewer 寄一封有實質更新的審查，或 lead 寄一封新的 review task。
+- 結果（例子）：
+  - 從未 reopen + 隔離 run 信箱 + 先前蓋章 `changes_requested`、新信內文相同但 `pass` → 新 revision，會投遞，`state.reviews` 記下 pass，閘門放行。
+  - 同一對信，但 run 已經 reopen（或 legacy／共用信箱、或先前無章）→ **不投遞**（舊比對）。
+  - 先前蓋章的 verdict 和新信相同、內文也相同 → 仍被拒。
+  - 先前沒有 `verdict` 章，新信不論帶什麼 verdict → 仍被拒（作者要改內文）。
+- 已拒絕的替代方案：以記憶體見證 recovery 之後投遞的 task（為罕見路徑加太多歸因邏輯）；時間戳截止；持久化的 segment 章；改動 review gate。先前接受「reopen 後蓋章 `changes_requested` → 同內文 `pass` 仍投遞」的例子一併撤銷。
+- 相容（仍適用的部分）：
+  - 舊信沒有 `verdict` 欄位 → 依規則 2 仍算重送，不投遞。
+  - 舊 binary 讀到帶 `verdict` 的信：`readMessage` 照收所有 key；舊的 `earlierDuplicate` 不看它，行為和現在一樣。
+  - 收件人的 prompt 只印挑選過的欄位，不會多一行 `verdict`，prompt 位元不變。
+  - 崩潰後 replay：若 journal 的 plan 是舊 binary 寫的，新 binary 重寫未讀檔時可能多一行 `verdict`；內容不變，只多 metadata；已讀的信不會重寫。
 
 **Check-and-claim**：沿用既有同步機制，不新增鎖。
 - per-run lock（`project-lock.ts:373`）保證只有一個 dispatcher 行程。
@@ -217,9 +220,10 @@ npm run typecheck && npx vitest run test/wake-skip.test.ts test/wake-metrics-rea
   - 路由出來的 message id 是 `deterministicId`（`message-store.ts:167`）。`dup:` 的 skipId 由 outbox 檔名組成（測試自己命名），是確定的。`ready:` 的 skipId 用 claim id，含時間和隨機位元組（`message-store.ts:227`）：對同一個 claim 穩定，但每次執行不同，所以測試用前綴和數量斷言，不比對完整值。
   - 每個測試用自己的暫存 `AGENT_LYCEUM_HOME` 和暫存 git repo，不碰真的 `~/agent-lyceum-config`。
 - 測試（`test/wake-guards.test.ts`，scripted fake invoker）：
-  - **"verdict-only revision is delivered"**（先紅後綠）：QA（和實作者不同 runtime）回 lead `verdict: changes_requested`，lead 醒來讀完；QA 用相同內文回 `verdict: pass`。
+  - **"verdict-only revision is delivered" (never reopened, isolated run mail layout)**（先紅後綠；§4 lead 裁決）：QA（和實作者不同 runtime）回 lead `verdict: changes_requested`，lead 醒來讀完；QA 用相同內文回 `verdict: pass`。run 從未 reopen，且信箱是隔離 run 配置。
     - 改之前：第二封在 `RouteResult.rejected` 裡（duplicate），`state.reviews` 沒有 pass，`crossRuntimeBlock(...)` 回傳字串。
     - 改之後：第二封被投遞，收件匣的檔案有 `verdict: pass`，`state.reviews` 最後一筆是 pass，`crossRuntimeBlock(...)` 回傳 `undefined`，沒有 skip 列。
+  - **"verdict-only after reopen is still a duplicate"**：同上兩封，但 run 已 reopen（含對已 reopen 的 run 再 resume）→ 第二封仍被拒為重送，不投遞（§4；撤銷「reopen 後仍投遞」的舊例子）。
   - **"same verdict and same body is still a duplicate"**：同一封 `pass` reply 寄兩次 → 第二封被拒，1 列 skip（`earlier: "read"`，`already-processed`）。
   - **"mail without verdict compares as before"**：手寫一封沒有 `verdict` key 的舊信放進 `read/`，再送一封沒有 verdict、內容相同的 reply → 仍被拒。
   - **"upgrade + reopen replay"**：先前那封 reply 在 `read/`、沒有 `verdict` key；同內文、帶 `verdict: pass`、從新的 outbox 檔名重送 → 被拒為重送，`crossRuntimeBlock(...)` 仍回傳字串。
@@ -251,8 +255,8 @@ npm run typecheck && npx vitest run test/wake-skip.test.ts test/wake-metrics-rea
     - `status --json`：用同一份存好的 `state.json` fixture，在 `wake-metrics.jsonl` 有 skip 列和沒有 skip 列兩種情況下各跑一次 `status --json`，用 `vi.useFakeTimers()`＋`vi.setSystemTime` 固定時鐘（若輸出含相對時間也不會漂）→ 兩次輸出位元相同（`status.ts:360-382` 不讀 `wake-metrics.jsonl`）。
   - **16 MiB 邊界**（`test/wake-metrics-read.test.ts`）：`maxTotalBytes` 設成剛好容納前 N 列 skip 列；後面接一列 wake → `truncatedRead === true`、那列 wake 不在 `rows` 裡。斷言這是已知限制，不是錯誤。
 - Red→green：
-  - 改之前，"verdict-only revision is delivered" 失敗（第二封被拒），「重送時 skip 列數 === 1」也失敗（目前是 0）。
-  - 改之後兩者都通過；其餘回歸測試改前改後都通過。
+  - 改之前，"verdict-only revision is delivered (never reopened, isolated run mail layout)" 失敗（第二封被拒），「重送時 skip 列數 === 1」也失敗（目前是 0）。
+  - 改之後：從未 reopen 的隔離 run 案例通過；"verdict-only after reopen is still a duplicate" 斷言第二封仍被拒；其餘回歸測試改前改後都通過。
 - 驗證：
 
 ```
@@ -268,7 +272,7 @@ npm run typecheck && npx vitest run test/wake-guards.test.ts test/wake-skip.test
 npm run typecheck && npx vitest run test/wake-guards-compare.test.ts
 ```
 
-之後：docs-writer（`docs/commands*.md` 兩種語言）寫比較結果和限制，並寫明三件事：`already-running` 包含「同一批剛做完、尚未 commit」（`earlier: "claimed"`）；skip 列和 wake 列共用 16 MiB 讀取上限，超過時看 `truncatedReads`；只有 verdict 不同的 reply 會被投遞。→ qa 跑完整 DoD。
+之後：docs-writer（`docs/commands*.md` 兩種語言）寫比較結果和限制，並寫明：`already-running` 包含「同一批剛做完、尚未 commit」（`earlier: "claimed"`）；skip 列和 wake 列共用 16 MiB 讀取上限，超過時看 `truncatedReads`；verdict-only revision 依 §4（僅從未 reopen 的隔離 run 信箱；reopen／legacy／無章則不投遞）。→ qa 跑完整 DoD。
 
 ## 6. 否決的方案
 

@@ -325,8 +325,10 @@ function duplicateLocationOf(dir: string): "inbox" | "pending" | "read" {
  * An earlier mail from `from` to `to` with the same type, the same reply target and the same text (unread or already read):
  * sending it again changes nothing and is how two agents end up in a loop. Texts too short to mean anything are never duplicates.
  *
- * `verdict` is compared only when the earlier mail already carries a `verdict` key (stamped by a binary that writes it).
- * An unstamped earlier mail matches as today, ignoring the new message's verdict (lead ruling for #210 upgrade reopen).
+ * When `verdictRevisions` is true (never-reopened isolated `run` layout only), `verdict` is compared only when the
+ * earlier mail already carries a `verdict` key (stamped by a binary that writes it). An unstamped earlier mail matches
+ * as today, ignoring the new message's verdict. When `verdictRevisions` is false (default; reopened runs, legacy layout,
+ * or no context), verdict is ignored and a same-body same-target repeat is a duplicate (pre-#210).
  */
 function earlierDuplicate(
   project: ResolvedProject,
@@ -340,6 +342,7 @@ function earlierDuplicate(
   playbook?: Playbook,
   readOnly = false,
   verdict?: Verdict,
+  verdictRevisions = false,
 ): { message: Message; earlierAt: "inbox" | "pending" | "read" } | undefined {
   const text = sameText(body);
   if (text.length < 20) return undefined;
@@ -361,7 +364,7 @@ function earlierDuplicate(
           effectiveTier(m.meta) === tier &&
           m.meta.playbook === playbook &&
           (m.meta.read_only === true) === readOnly &&
-          (m.meta.verdict === undefined || m.meta.verdict === verdict)
+          (!verdictRevisions || m.meta.verdict === undefined || m.meta.verdict === verdict)
         ) {
           return { message: m, earlierAt: duplicateLocationOf(d) };
         }
@@ -385,8 +388,12 @@ export interface InstanceRouting {
   ignored(reason: string, meta: { from: string; id: string; to: string; subject: string }): void;
 }
 
-/** Validate each agent's outbox and move accepted mail into recipients' inboxes. Safe to run again after a crash. */
-export function routeOutboxes(project: ResolvedProject, routing?: InstanceRouting): RouteResult {
+/**
+ * Validate each agent's outbox and move accepted mail into recipients' inboxes. Safe to run again after a crash.
+ * `verdictRevisions` (default false) enables the first-segment verdict-only correction; callers decide from run state
+ * and mail layout, never from outbox contents.
+ */
+export function routeOutboxes(project: ResolvedProject, routing?: InstanceRouting, verdictRevisions = false): RouteResult {
   const res: RouteResult = { delivered: [], rejected: [], warnings: [], asks: [], tierIgnored: [], playbookIgnored: [], readOnlyIgnored: [], duplicates: [] };
   const journal = project.run ? new RouteJournal(project.run.dir) : undefined;
   for (const sender of Object.values(project.agents)) {
@@ -597,6 +604,7 @@ export function routeOutboxes(project: ResolvedProject, routing?: InstanceRoutin
               playbook,
               readOnly,
               verdict,
+              verdictRevisions,
             )
           : undefined;
         if (earlier) repeats.set(to, earlier);

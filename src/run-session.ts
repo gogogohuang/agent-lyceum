@@ -1384,7 +1384,9 @@ export class RunSession {
       }
       if (ws && results[i]?.ok) this.integrateMember(a, ws, id ?? `${a.name}-${state.rounds}`);
     });
-    const route = routeOutboxes(project, this.routing());
+    // Verdict-only correction is only for a never-reopened isolated run layout (stale-review-credit).
+    const verdictRevisions = (state.reopened?.length ?? 0) === 0 && project.run?.layout === "run";
+    const route = routeOutboxes(project, this.routing(), verdictRevisions);
     for (const d of route.duplicates) {
       emitWakeSkipBestEffort({
         runDir,

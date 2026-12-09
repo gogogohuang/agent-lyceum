@@ -279,7 +279,8 @@ describe("wake-guards: verdict dedup (lead ruling)", () => {
       file: "rev-pass.md",
       reply_to: "thread-review",
     });
-    const routed = routeOutboxes(bound);
+    // First segment of an isolated run: enable the verdict-only exception (run-session computes the same flag).
+    const routed = routeOutboxes(bound, undefined, true);
     expect(routed.rejected.filter((r) => /duplicate/.test(r.reason))).toHaveLength(0);
     expect(routed.delivered.some((d) => d.verdict === "pass")).toBe(true);
     const inboxPass = listUnread(bound, "lead").find((m) => m.meta.verdict === "pass");
@@ -296,6 +297,70 @@ describe("wake-guards: verdict dedup (lead ruling)", () => {
       ],
     });
     expect(crossRuntimeBlock(bound, loadRunState(runDir), "shared")).toBeUndefined();
+  });
+
+  it("first-segment verdict-only correction reaches state.reviews through settlement", async () => {
+    env = makeEnv();
+    initGitRepo(env.repo);
+    env.editProjectYaml((t) =>
+      t.replace("  qa-member:\n    can_message: [lead]", "  qa-member:\n    runtime: codex\n    can_message: [lead]"),
+    );
+    const runDir = path.join(env.project().paths.runs, "run-verdict-settle");
+    const BODY = "first segment verdict correction body long enough xx";
+    const replyTo = "thread-verdict-settle";
+    let leadWake = 0;
+    let qaWake = 0;
+    await runTeam({
+      project: env.project(),
+      task: prepareTask({ text: "ship", cwd: env.root, runDir }),
+      runDir,
+      log: () => {},
+      sleep: async () => {},
+      invoker: async (i) => {
+        if (i.agent.name === "fe-member") {
+          write(path.join(i.workspace!.dir, "kept.txt"), "kept\n");
+          outboxReply(i.project, "fe-member", "lead", {
+            subject: "implemented",
+            body: "feature for first-segment verdict settlement probe",
+          });
+          return OK;
+        }
+        if (i.agent.name === "qa-member") {
+          qaWake++;
+          outboxReply(i.project, "qa-member", "lead", {
+            subject: "review",
+            body: BODY,
+            verdict: qaWake === 1 ? "changes_requested" : "pass",
+            reply_to: replyTo,
+            file: qaWake === 1 ? "rev-cr.md" : "rev-pass.md",
+          });
+          return OK;
+        }
+        leadWake++;
+        if (leadWake === 1) {
+          outboxTask(i.project, "lead", "fe-member", "please implement the feature carefully now");
+          return OK;
+        }
+        if (qaWake === 0) {
+          outboxTask(i.project, "lead", "qa-member", "please review the feature carefully now");
+          return OK;
+        }
+        if (qaWake === 1) {
+          outboxTask(i.project, "lead", "qa-member", "please correct the review carefully now");
+          return OK;
+        }
+        write(
+          path.join(outboxDir(i.project, "lead"), "done.md"),
+          `---\nto: lead\ntype: done\nsubject: shipped\noutcome: completed\n---\n\n${FULL_DONE}\n`,
+        );
+        return OK;
+      },
+    });
+    const st = loadRunState(runDir);
+    expect(st.reopened ?? []).toHaveLength(0);
+    expect(st.reviews?.some((r) => r.verdict === "changes_requested")).toBe(true);
+    expect(st.reviews?.some((r) => r.verdict === "pass")).toBe(true);
+    expect(crossRuntimeBlock(bindRunProject(env.project(), runDir, "run"), st, "worktree")).toBeUndefined();
   });
 
   it("same verdict and same body is still a duplicate", () => {
@@ -368,6 +433,153 @@ describe("wake-guards: verdict dedup (lead ruling)", () => {
       reviews: [],
     });
     expect(typeof crossRuntimeBlock(p, loadRunState(runDir), "shared")).toBe("string");
+  });
+
+  it("verdict-only resend with no routing context / non-run layout is a duplicate (pre-#210)", () => {
+    env = makeEnv();
+    env.editProjectYaml((t) => t.replace("  qa-member:\n    can_message: [lead]", "  qa-member:\n    runtime: codex\n    can_message: [lead]"));
+    // No routeOutboxes context (default) and a legacy layout bind: both are pre-#210.
+    for (const layout of ["run", "legacy"] as const) {
+      const runDir = path.join(env.project().paths.runs, `run-nocxt-${layout}`);
+      const p = bindRunProject(env.project(), runDir, layout);
+      ensureProjectDirs(p);
+      const first = deliver(p, {
+        from: "qa-member",
+        to: "lead",
+        type: "reply",
+        subject: "review",
+        body: withSections("reply", LONG),
+        reply_to: "thread-nocxt",
+        verdict: "changes_requested",
+      });
+      markRead([first.file]);
+      outboxReply(p, "qa-member", "lead", {
+        subject: "review",
+        body: LONG,
+        verdict: "pass",
+        file: `rev-pass-${layout}.md`,
+        reply_to: "thread-nocxt",
+      });
+      const routed = routeOutboxes(p);
+      expect(routed.rejected.some((x) => /duplicate/.test(x.reason))).toBe(true);
+      expect(routed.delivered.filter((d) => d.verdict === "pass")).toHaveLength(0);
+    }
+  });
+
+  it("reopened run: verdict-only resend of an old review is a duplicate and earns no review credit", async () => {
+    env = makeEnv();
+    initGitRepo(env.repo);
+    env.editProjectYaml((t) =>
+      t.replace("  qa-member:\n    can_message: [lead]", "  qa-member:\n    runtime: codex\n    can_message: [lead]"),
+    );
+    const runDir = path.join(env.project().paths.runs, "run-stale-credit");
+    const BODY = "stale review credit body that is long enough xx";
+    const replyTo = "thread-stale-credit";
+    let leadWake = 0;
+    let qaWake = 0;
+
+    await runTeam({
+      project: env.project(),
+      task: prepareTask({ text: "ship feature", cwd: env.root, runDir }),
+      runDir,
+      log: () => {},
+      sleep: async () => {},
+      invoker: async (i) => {
+        if (i.agent.name === "fe-member") {
+          write(path.join(i.workspace!.dir, "kept.txt"), "kept\n");
+          outboxReply(i.project, "fe-member", "lead", {
+            subject: "implemented",
+            body: "feature implemented for the stale credit probe",
+          });
+          return OK;
+        }
+        if (i.agent.name === "qa-member") {
+          qaWake++;
+          outboxReply(i.project, "qa-member", "lead", {
+            subject: "review",
+            body: BODY,
+            verdict: "changes_requested",
+            reply_to: replyTo,
+            file: "rev-cr.md",
+          });
+          return OK;
+        }
+        leadWake++;
+        if (leadWake === 1) {
+          outboxTask(i.project, "lead", "fe-member", "please implement the feature carefully now");
+          return OK;
+        }
+        if (qaWake === 0) {
+          outboxTask(i.project, "lead", "qa-member", "please review the feature carefully now");
+          return OK;
+        }
+        write(
+          path.join(outboxDir(i.project, "lead"), "done.md"),
+          `---\nto: lead\ntype: done\nsubject: shipped\noutcome: completed\n---\n\n${FULL_DONE}\n`,
+        );
+        return OK;
+      },
+    });
+
+    const st1 = loadRunState(runDir);
+    expect(st1.reviews?.some((r) => r.verdict === "changes_requested")).toBe(true);
+    expect(qaWake).toBe(1);
+    const bound1 = bindRunProject(env.project(), runDir, "run");
+    const readDir = path.join(inboxDir(bound1, "lead"), "read");
+    expect(
+      fs.readdirSync(readDir).some((f) => fs.readFileSync(path.join(readDir, f), "utf8").includes("verdict: changes_requested")),
+    ).toBe(true);
+
+    leadWake = 0;
+    qaWake = 0;
+    const s2 = await runTeam({
+      project: env.project(),
+      resume: loadRunState(runDir),
+      followup: { text: "Address the review and finish" },
+      runDir,
+      log: () => {},
+      sleep: async () => {},
+      invoker: async (i) => {
+        if (i.agent.name === "qa-member") {
+          qaWake++;
+          outboxReply(i.project, "qa-member", "lead", {
+            subject: "review",
+            body: BODY,
+            verdict: "pass",
+            reply_to: replyTo,
+            file: "rev-pass-stale.md",
+          });
+          return OK;
+        }
+        if (i.agent.name === "fe-member") {
+          outboxReply(i.project, "fe-member", "lead", {
+            subject: "noop",
+            body: "no further code changes in this reopen segment xx",
+          });
+          return OK;
+        }
+        leadWake++;
+        if (qaWake === 0) {
+          outboxTask(i.project, "lead", "qa-member", "please re-review after the follow-up carefully");
+          return OK;
+        }
+        write(
+          path.join(outboxDir(i.project, "lead"), "done2.md"),
+          `---\nto: lead\ntype: done\nsubject: shipped\noutcome: completed\n---\n\n${FULL_DONE}\n`,
+        );
+        return OK;
+      },
+    });
+
+    const st2 = loadRunState(runDir);
+    expect(st2.reopened).toHaveLength(1);
+    const reopenAt = st2.reopened![0]!.at;
+    expect((st2.reviews ?? []).filter((r) => r.verdict === "pass" && r.at >= reopenAt)).toHaveLength(0);
+    const rejected = path.join(runDir, "mail", "outbox", "qa-member", "rejected");
+    expect(fs.existsSync(rejected) && fs.readdirSync(rejected).some((f) => f.includes("rev-pass-stale"))).toBe(true);
+    const bound2 = bindRunProject(env.project(), runDir, "run");
+    expect(typeof crossRuntimeBlock(bound2, st2, "worktree")).toBe("string");
+    expect(s2.outcome === "partial" || (st2.done_rejections ?? 0) > 0).toBe(true);
   });
 });
 
