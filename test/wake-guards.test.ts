@@ -1,5 +1,7 @@
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Invoker, WakeResult } from "../src/adapters/index.js";
 import { runTeam } from "../src/dispatcher.js";
@@ -27,11 +29,16 @@ import { prepareTask } from "../src/task.js";
 import { WAKE_METRICS_FILE } from "../src/wake-metrics.js";
 import { readWakeMetricsForRun } from "../src/wake-metrics-read.js";
 import {
+  buildWakeSkipRow,
+  earlierState,
   emitWakeSkipBestEffort,
+  reasonFromEarlier,
   setWakeSkipFaultHook,
   type WakeSkipRow,
 } from "../src/wake-skip.js";
 import { FULL_DONE, initGitRepo, makeEnv, registerReviewer, REPLY_BODY, withSections, write, type TestEnv } from "./helpers.js";
+
+const hasMkfifo = spawnSync("mkfifo", ["--help"]).error === undefined;
 
 let env: TestEnv;
 afterEach(() => {
@@ -357,9 +364,9 @@ describe("wake-guards: duplicate classifications + emit", () => {
     expect(r.duplicates[0]!.earlierAt).toBe("pending");
   });
 
-  it("claim lookup failure leaves routing unchanged", () => {
+  it("claims enumeration failure: reject dup, omit false queued, healthy control emits queued", async () => {
     env = makeEnv();
-    const runDir = path.join(env.project().paths.runs, "run-claim-fail");
+    const runDir = path.join(env.project().paths.runs, "run-claim-enum");
     const p = bindRunProject(env.project(), runDir, "run");
     ensureProjectDirs(p);
     const body = "lookup failure twin body long enough here xx";
@@ -370,8 +377,7 @@ describe("wake-guards: duplicate classifications + emit", () => {
       subject: "job",
       body: withSections("task", body),
     });
-    markRead([first.file]);
-    // Make claims path a file so readdir fails.
+    // Make claims path a file so readdir fails (enumeration unclean).
     const claimsPath = path.join(runDir, "mail", "claims");
     fs.mkdirSync(path.dirname(claimsPath), { recursive: true });
     if (fs.existsSync(claimsPath)) fs.rmSync(claimsPath, { recursive: true, force: true });
@@ -379,10 +385,168 @@ describe("wake-guards: duplicate classifications + emit", () => {
     outboxTask(p, "lead", "fe-member", body, "dup.md");
     const r = routeOutboxes(p);
     expect(r.duplicates).toHaveLength(1);
+    expect(r.duplicates[0]!.earlierAt).toBe("inbox");
     expect(r.rejected.some((x) => /duplicate/.test(x.reason))).toBe(true);
-    expect(openClaimStatusOf(runDir, r.duplicates[0]!.duplicateOf)).toBeUndefined();
-    // Routing already decided; lookup failure must not throw or clear duplicates.
     expect(r.delivered).toHaveLength(0);
+    expect(() => openClaimStatusOf(runDir, r.duplicates[0]!.duplicateOf)).toThrow(/claim status lookup/);
+    // Settle-shaped emit: classification failure must omit the row (no false queued).
+    emitWakeSkipBestEffort({
+      runDir,
+      build: () => {
+        const claimStatus = openClaimStatusOf(runDir, r.duplicates[0]!.duplicateOf);
+        const earlier = earlierState(r.duplicates[0]!.earlierAt, claimStatus);
+        return buildWakeSkipRow({
+          runId: "run-claim-enum",
+          skipId: `dup:${r.duplicates[0]!.source}:${r.duplicates[0]!.to}`,
+          at: new Date().toISOString(),
+          agentId: r.duplicates[0]!.to,
+          reason: reasonFromEarlier(earlier),
+          messageIds: [r.duplicates[0]!.duplicateOf],
+          afterRound: 0,
+          from: r.duplicates[0]!.from,
+          source: r.duplicates[0]!.source,
+          earlier,
+        });
+      },
+    });
+    expect(skipsOf(runDir).filter((s) => s.skipId.startsWith("dup:"))).toHaveLength(0);
+
+    // Healthy control: same inbox twin with a real claims dir → settle emits queued; run reaches done.
+    fs.rmSync(claimsPath, { force: true });
+    fs.mkdirSync(claimsPath, { recursive: true });
+    const healthyDir = path.join(env.project().paths.runs, "run-claim-enum-ok");
+    const hp = bindRunProject(env.project(), healthyDir, "run");
+    ensureProjectDirs(hp);
+    const hBody = "healthy queued twin body long enough here xx";
+    deliver(hp, {
+      from: "lead",
+      to: "fe-member",
+      type: "task",
+      subject: "job",
+      body: withSections("task", hBody),
+    });
+    saveRunState(
+      healthyDir,
+      newRunState({
+        run_id: "run-claim-enum-ok",
+        project: env.project().name,
+        max_rounds: 20,
+        pid: 1,
+        task_summary: "t",
+        task_sent: true,
+        rounds: 1,
+      }),
+    );
+    outboxTask(hp, "lead", "fe-member", hBody, "dup-ok.md");
+    write(
+      path.join(outboxDir(hp, "lead"), "done.md"),
+      `---\nto: lead\ntype: done\nsubject: shipped\noutcome: completed\n---\n\n${FULL_DONE}\n`,
+    );
+    const healthy = await runTeam({
+      project: env.project(),
+      resume: loadRunState(healthyDir),
+      runDir: healthyDir,
+      invoker: async () => {
+        throw new Error("should not wake after recover settle done");
+      },
+      log: () => {},
+      sleep: async () => {},
+    });
+    expect(healthy.endReason).toBe("done");
+    const queued = skipsOf(healthyDir).filter((s) => s.reason === "already-running" && s.earlier === "queued");
+    expect(queued.length).toBeGreaterThanOrEqual(1);
+    void first;
+  });
+
+  it("claim file read failure: reject dup, omit false queued, healthy control emits claimed", async () => {
+    env = makeEnv();
+    const runDir = path.join(env.project().paths.runs, "run-claim-read-fail");
+    const p = bindRunProject(env.project(), runDir, "run");
+    ensureProjectDirs(p);
+    const body = "claim read failure twin body long enough here xx";
+    const first = deliver(p, {
+      from: "lead",
+      to: "fe-member",
+      type: "task",
+      subject: "job",
+      body: withSections("task", body),
+    });
+    const claimsDir = path.join(runDir, "mail", "claims");
+    fs.mkdirSync(claimsDir, { recursive: true });
+    // Unusable candidate: garbage JSON must not masquerade as a clean miss.
+    fs.writeFileSync(path.join(claimsDir, "broken.json"), "{not-json");
+    outboxTask(p, "lead", "fe-member", body, "dup.md");
+    const r = routeOutboxes(p);
+    expect(r.duplicates).toHaveLength(1);
+    expect(r.duplicates[0]!.earlierAt).toBe("inbox");
+    expect(r.rejected.some((x) => /duplicate/.test(x.reason))).toBe(true);
+    expect(() => openClaimStatusOf(runDir, r.duplicates[0]!.duplicateOf)).toThrow(/unusable|claim status lookup/);
+    emitWakeSkipBestEffort({
+      runDir,
+      build: () => {
+        const claimStatus = openClaimStatusOf(runDir, r.duplicates[0]!.duplicateOf);
+        const earlier = earlierState(r.duplicates[0]!.earlierAt, claimStatus);
+        return buildWakeSkipRow({
+          runId: "run-claim-read-fail",
+          skipId: `dup:${r.duplicates[0]!.source}:${r.duplicates[0]!.to}`,
+          at: new Date().toISOString(),
+          agentId: r.duplicates[0]!.to,
+          reason: reasonFromEarlier(earlier),
+          messageIds: [r.duplicates[0]!.duplicateOf],
+          afterRound: 0,
+          from: r.duplicates[0]!.from,
+          source: r.duplicates[0]!.source,
+          earlier,
+        });
+      },
+    });
+    expect(skipsOf(runDir).filter((s) => s.skipId.startsWith("dup:"))).toHaveLength(0);
+
+    // Healthy control: output_ready claim survives recover into settle → emits claimed; run reaches done.
+    const healthyDir = path.join(env.project().paths.runs, "run-claim-read-ok");
+    const hp = bindRunProject(env.project(), healthyDir, "run");
+    ensureProjectDirs(hp);
+    const hBody = "healthy claimed twin body long enough here xx";
+    const held = deliver(hp, {
+      from: "lead",
+      to: "fe-member",
+      type: "task",
+      subject: "job",
+      body: withSections("task", hBody),
+    });
+    const claim = claimMessages(healthyDir, "fe-member", [held]);
+    markOutputReady(healthyDir, claim.id);
+    saveRunState(
+      healthyDir,
+      newRunState({
+        run_id: "run-claim-read-ok",
+        project: env.project().name,
+        max_rounds: 20,
+        pid: 1,
+        task_summary: "t",
+        task_sent: true,
+        rounds: 1,
+      }),
+    );
+    outboxTask(hp, "lead", "fe-member", hBody, "dup-ok.md");
+    write(
+      path.join(outboxDir(hp, "lead"), "done.md"),
+      `---\nto: lead\ntype: done\nsubject: shipped\noutcome: completed\n---\n\n${FULL_DONE}\n`,
+    );
+    const healthy = await runTeam({
+      project: env.project(),
+      resume: loadRunState(healthyDir),
+      runDir: healthyDir,
+      invoker: async () => {
+        throw new Error("should not wake after recover settle done");
+      },
+      log: () => {},
+      sleep: async () => {},
+    });
+    expect(healthy.endReason).toBe("done");
+    const claimed = skipsOf(healthyDir).filter((s) => s.reason === "already-running" && s.earlier === "claimed");
+    expect(claimed.length).toBeGreaterThanOrEqual(1);
+    void first;
   });
 });
 
@@ -805,6 +969,14 @@ describe("wake-guards: empty queue / recover / mandatory wakes", () => {
     saveRunState(runDir, state);
     const statePath = path.join(runDir, "state.json");
     const before = fs.readFileSync(statePath);
+    const metricsPath = path.join(runDir, WAKE_METRICS_FILE);
+    expect(fs.existsSync(metricsPath)).toBe(false);
+
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-09T12:00:00.000Z"));
+    const p = env.project();
+    const without = JSON.stringify(buildStatusReport(p, "run-bytes", Date.now()));
+
     let mid: Buffer | undefined;
     setWakeSkipFaultHook(() => {
       mid = fs.readFileSync(statePath);
@@ -826,29 +998,177 @@ describe("wake-guards: empty queue / recover / mandatory wakes", () => {
     const after = fs.readFileSync(statePath);
     expect(mid!.equals(before)).toBe(true);
     expect(after.equals(before)).toBe(true);
+    expect(fs.existsSync(metricsPath)).toBe(true);
+    expect(skipsOf(runDir).length).toBeGreaterThanOrEqual(1);
 
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date("2026-12-09T12:00:00.000Z"));
-    const p = env.project();
-    const without = JSON.stringify(buildStatusReport(p, "run-bytes", Date.now()));
-    fs.appendFileSync(
-      path.join(runDir, WAKE_METRICS_FILE),
-      `${JSON.stringify({
-        kind: "wake-skip",
-        v: 1,
-        runId: "run-bytes",
-        skipId: "dup:x:lead",
-        at: "2026-12-09T12:00:00.000Z",
-        agentId: "lead",
-        reason: "already-processed",
-        messageIds: ["m"],
-        afterRound: 0,
-        earlier: "read",
-      })}\n`,
-    );
     const withSkip = JSON.stringify(buildStatusReport(p, "run-bytes", Date.now()));
     expect(withSkip).toBe(without);
   });
+
+  it.skipIf(!hasMkfifo)(
+    "claims FIFO: buggy readFileSync times out; fixed scan and read/ settle stay bounded",
+    async () => {
+      env = makeEnv();
+      const scratch = path.join(env.root, "fifo-scratch");
+      fs.mkdirSync(scratch, { recursive: true });
+      const runDir = path.join(scratch, "run-fifo");
+      const p = bindRunProject(env.project(), runDir, "run");
+      ensureProjectDirs(p);
+      const claimsDir = path.join(runDir, "mail", "claims");
+      fs.mkdirSync(claimsDir, { recursive: true });
+      const fifoPath = path.join(claimsDir, "broken.json");
+      expect(spawnSync("mkfifo", [fifoPath]).status).toBe(0);
+
+      // Red: synchronous readFileSync on the FIFO never returns — outer kill proves the hang class.
+      const buggyScript = path.join(scratch, "buggy-fifo.mjs");
+      fs.writeFileSync(
+        buggyScript,
+        `import fs from "node:fs";\nfs.readFileSync(${JSON.stringify(fifoPath)}, "utf8");\nconsole.log("reached");\n`,
+      );
+      const buggy = spawnSync(process.execPath, [buggyScript], {
+        encoding: "utf8",
+        timeout: 2_000,
+        killSignal: "SIGKILL",
+      });
+      expect((buggy.error as NodeJS.ErrnoException | undefined)?.code).toBe("ETIMEDOUT");
+      expect(buggy.stdout).not.toContain("reached");
+
+      // Green: openClaimStatusOf must not block (throws unclean rather than hang).
+      const root = path.resolve(import.meta.dirname, "..");
+      const scanScript = path.join(scratch, "scan-fifo.mjs");
+      fs.writeFileSync(
+        scanScript,
+        `import { openClaimStatusOf } from ${JSON.stringify(pathToFileURL(path.join(root, "src/message-store.ts")).href)};
+try {
+  openClaimStatusOf(${JSON.stringify(runDir)}, "no-such-id");
+  console.log(JSON.stringify({ ok: true, threw: false }));
+} catch (e) {
+  console.log(JSON.stringify({ ok: true, threw: true, msg: String(e instanceof Error ? e.message : e) }));
+}
+`,
+      );
+      const scanned = spawnSync(process.execPath, ["--import", "tsx", scanScript], {
+        encoding: "utf8",
+        timeout: 15_000,
+        killSignal: "SIGKILL",
+      });
+      expect((scanned.error as NodeJS.ErrnoException | undefined)?.code).toBeUndefined();
+      expect(scanned.status).toBe(0);
+      const scanOut = JSON.parse(scanned.stdout) as { ok: boolean; threw: boolean };
+      expect(scanOut.ok).toBe(true);
+      expect(scanOut.threw).toBe(true);
+
+      // Green: read/ duplicate — route + settle emit already-processed without consulting claims.
+      const body = "fifo read dup body that is long enough here xx";
+      const first = deliver(p, {
+        from: "fe-member",
+        to: "lead",
+        type: "reply",
+        subject: "done",
+        body: withSections("reply", body),
+        verdict: "pass",
+      });
+      markRead([first.file]);
+      saveRunState(
+        runDir,
+        newRunState({
+          run_id: "run-fifo",
+          project: env.project().name,
+          max_rounds: 20,
+          pid: 1,
+          task_summary: "t",
+          task_sent: true,
+          rounds: 1,
+        }),
+      );
+      outboxReply(p, "fe-member", "lead", {
+        subject: "done",
+        body,
+        verdict: "pass",
+        file: "dup-fifo.md",
+      });
+      write(
+        path.join(outboxDir(p, "lead"), "done.md"),
+        `---\nto: lead\ntype: done\nsubject: shipped\noutcome: completed\n---\n\n${FULL_DONE}\n`,
+      );
+      const routed = routeOutboxes(p);
+      expect(routed.duplicates).toHaveLength(1);
+      expect(routed.duplicates[0]!.earlierAt).toBe("read");
+      expect(routed.rejected.some((x) => /duplicate/.test(x.reason))).toBe(true);
+      // Production short-circuit path (same as run-session settle): no openClaimStatusOf.
+      emitWakeSkipBestEffort({
+        runDir,
+        build: () => {
+          const d = routed.duplicates[0]!;
+          if (d.earlierAt !== "read") throw new Error("expected read/");
+          return buildWakeSkipRow({
+            runId: "run-fifo",
+            skipId: `dup:${d.source}:${d.to}`,
+            at: new Date().toISOString(),
+            agentId: d.to,
+            reason: "already-processed",
+            messageIds: [d.duplicateOf],
+            afterRound: 1,
+            from: d.from,
+            source: d.source,
+            earlier: "read",
+          });
+        },
+      });
+      expect(skipsOf(runDir).filter((s) => s.reason === "already-processed" && s.earlier === "read").length).toBeGreaterThanOrEqual(1);
+
+      // Re-seed outbox mail for a full resume settle (in-process route already consumed the first dup).
+      // Remove the FIFO before resume: recoverRunMail still uses blocking reads (out of this revision's
+      // scope). read/ settle itself must not consult claims — proven by the short-circuit emit above and
+      // by the child below finishing with already-processed while claims stays empty.
+      fs.unlinkSync(fifoPath);
+      outboxReply(p, "fe-member", "lead", {
+        subject: "done",
+        body,
+        verdict: "pass",
+        file: "dup-fifo-2.md",
+      });
+      write(
+        path.join(outboxDir(p, "lead"), "done.md"),
+        `---\nto: lead\ntype: done\nsubject: shipped\noutcome: completed\n---\n\n${FULL_DONE}\n`,
+      );
+
+      const fullScript = path.join(scratch, "full-fifo.mjs");
+      fs.writeFileSync(
+        fullScript,
+        `import { runTeam } from ${JSON.stringify(pathToFileURL(path.join(root, "src/dispatcher.ts")).href)};
+import { resolveProject } from ${JSON.stringify(pathToFileURL(path.join(root, "src/config.ts")).href)};
+import { loadRunState } from ${JSON.stringify(pathToFileURL(path.join(root, "src/run-store.ts")).href)};
+import { readWakeMetricsForRun } from ${JSON.stringify(pathToFileURL(path.join(root, "src/wake-metrics-read.ts")).href)};
+const home = ${JSON.stringify(env.home)};
+const name = ${JSON.stringify(env.project().name)};
+const project = resolveProject(home, name);
+const runDir = ${JSON.stringify(runDir)};
+const summary = await runTeam({
+  project,
+  resume: loadRunState(runDir),
+  runDir,
+  invoker: async () => { throw new Error("should not wake"); },
+  log: () => {},
+  sleep: async () => {},
+});
+const skips = readWakeMetricsForRun(runDir).skips.filter((s) => s.reason === "already-processed" && s.earlier === "read");
+console.log(JSON.stringify({ endReason: summary.endReason, skips: skips.length }));
+`,
+      );
+      const full = spawnSync(process.execPath, ["--import", "tsx", fullScript], {
+        encoding: "utf8",
+        timeout: 30_000,
+        killSignal: "SIGKILL",
+        env: { ...process.env, AGENT_LYCEUM_HOME: env.home },
+      });
+      expect((full.error as NodeJS.ErrnoException | undefined)?.code).toBeUndefined();
+      expect(full.status, full.stderr || full.stdout).toBe(0);
+      const fullOut = JSON.parse(full.stdout) as { endReason: string; skips: number };
+      expect(fullOut.endReason).toBe("done");
+      expect(fullOut.skips).toBeGreaterThanOrEqual(1);
+    },
+  );
 
   it("same-thread different body still wakes (no skip)", async () => {
     env = makeEnv();

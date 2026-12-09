@@ -1389,6 +1389,21 @@ export class RunSession {
       emitWakeSkipBestEffort({
         runDir,
         build: () => {
+          // read/ is already consumed: classify without touching claims/ (FIFO or bad claim files must not block settle).
+          if (d.earlierAt === "read") {
+            return buildWakeSkipRow({
+              runId: this.runId,
+              skipId: `dup:${d.source}:${d.to}`,
+              at: new Date().toISOString(),
+              agentId: d.to,
+              reason: "already-processed",
+              messageIds: [d.duplicateOf],
+              afterRound: state.rounds,
+              from: d.from,
+              source: d.source,
+              earlier: "read",
+            });
+          }
           const claimStatus = openClaimStatusOf(runDir, d.duplicateOf);
           const earlier = earlierState(d.earlierAt, claimStatus);
           return buildWakeSkipRow({

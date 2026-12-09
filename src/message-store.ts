@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { appendJsonLine, atomicWrite } from "./fs-util.js";
+import { appendJsonLine, atomicWrite, readRegularFileNoFollow } from "./fs-util.js";
 
 /** Test seam: called after every durable step of routing and claim commits, so a test can "kill the process" there. */
 let faultHook: ((step: string) => void) | undefined;
@@ -222,28 +222,43 @@ export function previousClaim(runDir: string, agent: string, exceptId: string): 
 }
 
 /**
- * Read-only: the newest claim that lists `messageId`, or undefined.
- * Fail-open: any readdir/parse/IO error returns undefined (does not throw).
+ * Read-only: the newest claim that lists `messageId`, or undefined when the scan is clean and finds none.
+ * Throws when enumeration fails, or when an unusable `.json` candidate (FIFO, symlink, unreadable, or
+ * unparseable) would otherwise look like a clean miss — the skip emitter omits the row. Never blocks on a FIFO.
  */
 export function openClaimStatusOf(runDir: string, messageId: string): ClaimStatus | undefined {
+  const dir = path.join(mailDir(runDir), "claims");
+  if (!fs.existsSync(dir)) return undefined;
+  let names: string[];
   try {
-    const dir = path.join(mailDir(runDir), "claims");
-    if (!fs.existsSync(dir)) return undefined;
-    let best: ClaimRecord | undefined;
-    for (const name of fs.readdirSync(dir).filter((f) => f.endsWith(".json"))) {
-      let c: ClaimRecord;
-      try {
-        c = JSON.parse(fs.readFileSync(path.join(dir, name), "utf8")) as ClaimRecord;
-      } catch {
-        continue;
-      }
-      if (!Array.isArray(c.message_ids) || !c.message_ids.includes(messageId)) continue;
-      if (!best || c.created > best.created) best = c;
-    }
-    return best?.status;
-  } catch {
-    return undefined;
+    names = fs.readdirSync(dir).filter((f) => f.endsWith(".json"));
+  } catch (err) {
+    throw new Error(`claim status lookup failed for ${dir}: ${err instanceof Error ? err.message : String(err)}`);
   }
+  let best: ClaimRecord | undefined;
+  let unusable = false;
+  for (const name of names) {
+    const file = path.join(dir, name);
+    const buf = readRegularFileNoFollow(file);
+    if (buf === undefined) {
+      unusable = true;
+      continue;
+    }
+    let c: ClaimRecord;
+    try {
+      c = JSON.parse(buf.toString("utf8")) as ClaimRecord;
+    } catch {
+      unusable = true;
+      continue;
+    }
+    if (!Array.isArray(c.message_ids) || !c.message_ids.includes(messageId)) continue;
+    if (!best || c.created > best.created) best = c;
+  }
+  if (best) return best.status;
+  if (unusable) {
+    throw new Error(`claim status lookup for ${messageId} saw unusable claim file(s) under ${dir}`);
+  }
+  return undefined;
 }
 
 /** Record that `agent` is about to handle these messages. They stay unread until `commitClaim`. */
