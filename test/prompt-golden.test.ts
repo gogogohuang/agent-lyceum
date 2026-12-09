@@ -14,7 +14,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Message } from "../src/mailbox.js";
-import { commonFile, proposalsDir, recordsKindDir, sharedIndex } from "../src/policy.js";
+import { commonFile, projectAgentDir, proposalsDir, recordsKindDir, sharedIndex } from "../src/policy.js";
 import {
   buildSoloSystemPrompt,
   buildSystemPrompt,
@@ -534,53 +534,118 @@ describe.skipIf(GOLDEN_BASELINE)("prompt parts invariants (after refactor)", () 
     }
   });
 
-  it("attributes project.name to project with independent expected byte counts", () => {
+  it("asserts complete independent per-source byte counts (member empty + solo)", () => {
     expect(HAS_PARTS).toBe(true);
-    // Expectations are literals / hand-built strings — not taken from parts output.
+    // Literals / hand-built strings — not taken from parts output. Scaffold fe-member persona (trimmed).
+    const PERSONA_FE = [
+      "# Frontend member",
+      "",
+      "You implement frontend work assigned by the lead: components, pages, styling, client-side logic.",
+      "",
+      "- Read the lead's message carefully and restate the acceptance criteria to yourself before editing.",
+      "- Keep changes small and focused; run the project's own checks (lint, type-check, tests) when they exist.",
+      "- When the task says `playbook: investigate` or `read_only: true`, do not edit the repo.",
+      "- Fill the standard reply headings: list changed files under Changes, how you checked them under Verification, and note anything unfinished or risky.",
+    ].join("\n");
     const PROJECT_NAME = "demo";
-    const nameBytes = Buffer.byteLength(PROJECT_NAME, "utf8");
+    const PROJECT_LEAD = "lead";
     const commonBody = "# shared\n目標：穩定 🚀\n中文與 emoji 測試";
     const expectedUserProject = Buffer.byteLength(
       `<shared_context source="COMMON.md">\n${commonBody}\n</shared_context>`,
       "utf8",
     );
+    const expectedPersona = Buffer.byteLength(PERSONA_FE, "utf8");
 
-    // Case 1: empty-mailbox member — system project bytes are exactly the one name occurrence.
+    // Case 1: empty-mailbox member — project bytes = name + lead + configured dir.
     {
       const p = teamBound();
       seedCommonAndMemory(p, "fe-member");
       const agent = p.agents["fe-member"]!;
+      const roots = [env.root, env.home, env.repo];
       const sysParts = partsApi.buildSystemPromptParts!(p, agent);
       const userPartsBuilt = partsApi.buildUserPromptParts!(p, agent, []);
       const sysBytes = partsApi.promptSourceBytes!(sysParts);
       const userBytes = partsApi.promptSourceBytes!(userPartsBuilt);
 
-      const projectSysText = sysParts.filter((s) => s.source === "project").map((s) => s.text).join("");
-      expect(projectSysText, "member system project text is only the name").toBe(PROJECT_NAME);
-      expect(sysBytes.bySource.project, "member system project bytes").toBe(nameBytes);
-      expect(userBytes.bySource.project, "member user project bytes (COMMON only)").toBe(expectedUserProject);
+      const expectedProject =
+        Buffer.byteLength(PROJECT_NAME, "utf8") +
+        Buffer.byteLength(PROJECT_LEAD, "utf8") +
+        Buffer.byteLength(p.dir, "utf8");
+      const ownDir = projectAgentDir(p, agent.name);
+      const memoryLines = [
+        "",
+        "## Memory",
+        `- global (all projects): \`${agent.memory.global}\``,
+        `- task (this task only, isolated): \`${agent.memory.task}\``,
+        `Keep a \`MEMORY.md\` index in each memory directory (one line per entry, pointing at a file). Its contents are shown in your prompt on every wake-up. You may also write \`${ownDir}/\`.`,
+        "Put anything specific to the current task (decisions, progress, findings, branch names) in the **task** memory: it is private to this task and starts empty for every new task.",
+        "Also record approaches you considered but rejected, with the reason, so they can be revisited or reversed later.",
+        "Use the global/project memory only for durable lessons that stay true across tasks; never record task-specific details there.",
+      ];
+      // Join separator before the memory block belongs to the following (memory) segment.
+      const expectedMemory = Buffer.byteLength(`\n${memoryLines.join("\n")}`, "utf8");
 
-      // Exact per-source for the system prompt: persona + protocol + project + memory (+ empty others).
+      expect(sysBytes.bySource.persona, "member persona").toBe(expectedPersona);
+      expect(sysBytes.bySource.project, "member system project (name+lead+dir)").toBe(expectedProject);
+      expect(sysBytes.bySource.memory, "member memory").toBe(expectedMemory);
       expect(sysBytes.bySource.mailbox).toBe(0);
       expect(sysBytes.bySource.redo).toBe(0);
-      expect(sysBytes.bySource.persona + sysBytes.bySource.protocol + sysBytes.bySource.project + sysBytes.bySource.memory).toBe(
-        sysBytes.total,
+      expect(userBytes.bySource.project, "member user project (COMMON only)").toBe(expectedUserProject);
+
+      const golden = fs.readFileSync(path.join(FIXTURES, "team-member-empty.system.txt"), "utf8");
+      const projectNorm =
+        Buffer.byteLength(PROJECT_NAME, "utf8") +
+        Buffer.byteLength(PROJECT_LEAD, "utf8") +
+        Buffer.byteLength("<ROOT>", "utf8");
+      const memoryNorm = Buffer.byteLength(normalize(`\n${memoryLines.join("\n")}`, roots), "utf8");
+      const expectedProtocol = Buffer.byteLength(golden, "utf8") - expectedPersona - projectNorm - memoryNorm;
+      const normBytes = partsApi.promptSourceBytes!(sysParts.map((s) => ({ ...s, text: normalize(s.text, roots) })));
+      expect(normBytes.bySource.protocol, "member protocol from golden − others").toBe(expectedProtocol);
+      expect(normBytes.bySource.project).toBe(projectNorm);
+      expect(normBytes.bySource.memory).toBe(memoryNorm);
+      expect(sysBytes.bySource.protocol).toBe(
+        Buffer.byteLength(joinParts(sysParts), "utf8") - expectedPersona - expectedProject - expectedMemory,
       );
       env.cleanup();
     }
 
-    // Case 2: empty-mailbox lead — same name attribution on the system prompt.
+    // Case 2: solo — configured dir only (name/lead are not rendered in the solo intro).
     {
-      const p = teamBound();
-      seedCommonAndMemory(p, p.lead);
-      const agent = p.agents[p.lead]!;
+      env = makeEnv();
+      const p = bindRunProject(soloProject(env.project(), "fe-member"), path.join(env.root, RUN), "run");
+      seedCommonAndMemory(p, "fe-member");
+      const agent = p.agents["fe-member"]!;
+      const roots = [env.root, env.home, env.repo];
       const sysParts = partsApi.buildSystemPromptParts!(p, agent);
       const sysBytes = partsApi.promptSourceBytes!(sysParts);
-      const projectSysText = sysParts.filter((s) => s.source === "project").map((s) => s.text).join("");
-      expect(projectSysText, "lead system project text is only the name").toBe(PROJECT_NAME);
-      expect(sysBytes.bySource.project, "lead system project bytes").toBe(nameBytes);
+
+      const expectedProject = Buffer.byteLength(p.dir, "utf8");
+      const ownDir = projectAgentDir(p, agent.name);
+      const memoryLines = [
+        "",
+        "## Memory",
+        `- global (all projects): \`${agent.memory.global}\``,
+        `- task (this task only, isolated): \`${agent.memory.task}\``,
+        `Keep a \`MEMORY.md\` index in each memory directory (one line per entry, pointing at a file). Its contents are shown in your prompt on every wake-up. You may also write \`${ownDir}/\`.`,
+        "Use memory only for durable lessons that stay true across tasks; never record task-specific details there.",
+      ];
+      const expectedMemory = Buffer.byteLength(`\n${memoryLines.join("\n")}`, "utf8");
+
+      expect(sysBytes.bySource.persona, "solo persona").toBe(expectedPersona);
+      expect(sysBytes.bySource.project, "solo system project (configured dir)").toBe(expectedProject);
+      expect(sysBytes.bySource.memory, "solo memory").toBe(expectedMemory);
       expect(sysBytes.bySource.mailbox).toBe(0);
       expect(sysBytes.bySource.redo).toBe(0);
+
+      const golden = fs.readFileSync(path.join(FIXTURES, "solo-agent.system.txt"), "utf8");
+      const projectNorm = Buffer.byteLength("<ROOT>", "utf8");
+      const memoryNorm = Buffer.byteLength(normalize(`\n${memoryLines.join("\n")}`, roots), "utf8");
+      const expectedProtocol = Buffer.byteLength(golden, "utf8") - expectedPersona - projectNorm - memoryNorm;
+      const normBytes = partsApi.promptSourceBytes!(sysParts.map((s) => ({ ...s, text: normalize(s.text, roots) })));
+      expect(normBytes.bySource.protocol, "solo protocol from golden − others").toBe(expectedProtocol);
+      expect(sysBytes.bySource.protocol).toBe(
+        Buffer.byteLength(joinParts(sysParts), "utf8") - expectedPersona - expectedProject - expectedMemory,
+      );
       env.cleanup();
     }
   });
