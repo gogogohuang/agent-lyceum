@@ -9,6 +9,32 @@ export function atomicWrite(file: string, content: string | Buffer): void {
   fs.renameSync(tmp, file);
 }
 
+/**
+ * Append one JSON object as a line. If the file already has bytes and does not end with LF, prefix a newline so a torn
+ * last line is not glued to the new one. Optional fsync (journals keep durability; metrics omit it — no durability promise).
+ */
+export function appendJsonLine(file: string, obj: unknown, opts?: { fsync?: boolean }): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const fd = fs.openSync(file, "a+");
+  try {
+    let text = `${JSON.stringify(obj)}\n`;
+    // A crash or a short write can leave the last line without its newline; appending straight after it would glue the two into one
+    // unreadable line. The real tail is read on every append (one byte), so no cached check can go stale, even with another writer.
+    const size = fs.fstatSync(fd).size;
+    if (size > 0) {
+      const last = Buffer.alloc(1);
+      fs.readSync(fd, last, 0, 1, size - 1);
+      if (last[0] !== 0x0a) text = `\n${text}`;
+    }
+    const bytes = Buffer.from(text);
+    const written = fs.writeSync(fd, bytes);
+    if (written < bytes.length) throw new Error(`Short write to ${file}: ${written} of ${bytes.length} bytes (disk full?). Resume the run after freeing space.`);
+    if (opts?.fsync) fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 /** Is `cmd` an executable file in one of the PATH directories? (No `which`: it may be missing in slim containers.) */
 export function findOnPath(cmd: string, pathVar: string = process.env.PATH ?? ""): boolean {
   return pathVar

@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { cutUtf8, findOnPath, readRegularFileCappedNoFollow, trimPartialUtf8 } from "../src/fs-util.js";
+import { appendJsonLine, cutUtf8, findOnPath, readRegularFileCappedNoFollow, trimPartialUtf8 } from "../src/fs-util.js";
 
 let dir: string;
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -86,5 +86,34 @@ describe("trimPartialUtf8", () => {
       }
     }
     expect(trimPartialUtf8(Buffer.alloc(0)).length).toBe(0);
+  });
+});
+
+describe("appendJsonLine", () => {
+  it("appends one JSON object per line and creates the parent dir", () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "lyceum-ajl-"));
+    const file = path.join(dir, "nested", "log.jsonl");
+    appendJsonLine(file, { a: 1 });
+    appendJsonLine(file, { b: 2 });
+    expect(fs.readFileSync(file, "utf8")).toBe('{"a":1}\n{"b":2}\n');
+  });
+
+  it("prefixes LF when the file does not end with one, so earlier rows stay readable", () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "lyceum-ajl-"));
+    const file = path.join(dir, "torn.jsonl");
+    fs.writeFileSync(file, '{"torn":true}');
+    appendJsonLine(file, { ok: 1 });
+    const text = fs.readFileSync(file, "utf8");
+    expect(text).toBe('{"torn":true}\n{"ok":1}\n');
+    expect(text.split("\n").filter(Boolean).map((l) => JSON.parse(l))).toEqual([{ torn: true }, { ok: 1 }]);
+  });
+
+  it("does not fsync by default; fsync:true still appends the same bytes", () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "lyceum-ajl-"));
+    const a = path.join(dir, "a.jsonl");
+    const b = path.join(dir, "b.jsonl");
+    appendJsonLine(a, { x: 1 });
+    appendJsonLine(b, { x: 1 }, { fsync: true });
+    expect(fs.readFileSync(a)).toEqual(fs.readFileSync(b));
   });
 });

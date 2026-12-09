@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { atomicWrite } from "./fs-util.js";
+import { appendJsonLine, atomicWrite } from "./fs-util.js";
 
 /** Test seam: called after every durable step of routing and claim commits, so a test can "kill the process" there. */
 let faultHook: ((step: string) => void) | undefined;
@@ -107,25 +107,7 @@ export class RouteJournal {
   }
 
   private append(obj: Record<string, unknown>): void {
-    fs.mkdirSync(path.dirname(this.file), { recursive: true });
-    const fd = fs.openSync(this.file, "a+");
-    try {
-      let text = `${JSON.stringify(obj)}\n`;
-      // A crash or a short write can leave the last line without its newline; appending straight after it would glue the two into one
-      // unreadable line. The real tail is read on every append (one byte), so no cached check can go stale, even with another writer.
-      const size = fs.fstatSync(fd).size;
-      if (size > 0) {
-        const last = Buffer.alloc(1);
-        fs.readSync(fd, last, 0, 1, size - 1);
-        if (last[0] !== 0x0a) text = `\n${text}`;
-      }
-      const bytes = Buffer.from(text);
-      const written = fs.writeSync(fd, bytes);
-      if (written < bytes.length) throw new Error(`Short write to ${this.file}: ${written} of ${bytes.length} bytes (disk full?). Resume the run after freeing space.`);
-      fs.fsyncSync(fd);
-    } finally {
-      fs.closeSync(fd);
-    }
+    appendJsonLine(this.file, obj, { fsync: true });
   }
 
   intent(e: Omit<JournalEntry, "delivered" | "seq">): JournalEntry {
