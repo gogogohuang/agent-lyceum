@@ -90,6 +90,18 @@ export interface WakeEvalReport {
   /** Mean count of excluded context item refs per row that has `excludedContext`. */
   excludedContextItems: SampleStat;
   bytesBySource: Record<PromptSource, SourceBytesStat>;
+  /** #213 S3 Context Resolver; rows without the field do not contribute (n/a when n=0). */
+  contextResolution: {
+    wakesWithResolution: number;
+    outcomesByProvider: Record<string, { resolved: number; unavailable: number; ambiguous: number }>;
+    providerDurationMs: SampleStat;
+    factBytes: SampleStat;
+    /** Always null — no adapter reports tool-call counts. */
+    toolCalls: null;
+    /** Always null — no adapter reports LLM-inference counts. */
+    llmInferences: null;
+    note: string;
+  };
   outcomes: {
     success: number;
     failed: number;
@@ -151,10 +163,17 @@ export const COVERAGE_NOTE =
 export const LEGACY_COVERAGE_HINT =
   "Legacy rounds count as not covered. For an instrumented-only picture compare roundsWithRow to roundsInInstrumentedRuns.";
 
+export const CONTEXT_RESOLUTION_NOTE =
+  "No cache fields (S2 not implemented). toolCalls and llmInferences are n/a — no adapter reports them.";
+
 export interface AggregateWakeMetricsInput {
   runs: EvalRun[];
   skipped: number;
   inFlight: number;
+}
+
+function emptyProviderOutcomes(): { resolved: number; unavailable: number; ambiguous: number } {
+  return { resolved: 0, unavailable: 0, ambiguous: 0 };
 }
 
 function applyRow(
@@ -173,6 +192,10 @@ function applyRow(
     success: { n: number };
     failed: { n: number };
     cancelled: { n: number };
+    wakesWithResolution: { n: number };
+    resolutionFactBytes: AccSample;
+    providerDuration: AccSample;
+    outcomesByProvider: Map<string, { resolved: number; unavailable: number; ambiguous: number }>;
   },
 ): void {
   acc.totalWakes.n++;
@@ -188,6 +211,19 @@ function applyRow(
   if (row.excludedContext !== undefined) addSample(acc.excludedContextItems, row.excludedContext.length);
   if (row.contextSources) {
     for (const s of PROMPT_SOURCES) addSample(acc.sourceAcc[s], row.contextSources[s]);
+  }
+  if (row.contextResolution !== undefined) {
+    acc.wakesWithResolution.n++;
+    addSample(acc.resolutionFactBytes, row.contextResolution.factBytes);
+    for (const p of row.contextResolution.providers) {
+      let bucket = acc.outcomesByProvider.get(p.provider);
+      if (!bucket) {
+        bucket = emptyProviderOutcomes();
+        acc.outcomesByProvider.set(p.provider, bucket);
+      }
+      bucket[p.outcome]++;
+      if (p.durationMs !== undefined) addSample(acc.providerDuration, p.durationMs);
+    }
   }
   if (row.outcome === "success") acc.success.n++;
   else acc.failed.n++;
@@ -249,6 +285,10 @@ export function aggregateWakeMetrics(input: AggregateWakeMetricsInput): WakeEval
   let roundsInInstrumentedRuns = 0;
   const skipByReason = emptySkipByReason();
   let skipTotal = 0;
+  const wakesWithResolution = { n: 0 };
+  const resolutionFactBytes = emptyAcc();
+  const providerDuration = emptyAcc();
+  const outcomesByProvider = new Map<string, { resolved: number; unavailable: number; ambiguous: number }>();
 
   const rowAcc = {
     totalWakes,
@@ -264,6 +304,10 @@ export function aggregateWakeMetrics(input: AggregateWakeMetricsInput): WakeEval
     success,
     failed,
     cancelled,
+    wakesWithResolution,
+    resolutionFactBytes,
+    providerDuration,
+    outcomesByProvider,
   };
 
   for (const run of input.runs) {
@@ -365,6 +409,20 @@ export function aggregateWakeMetrics(input: AggregateWakeMetricsInput): WakeEval
     contextBytesBeforeSelection: toStat(contextBytesBeforeSelection),
     excludedContextItems: toStat(excludedContextItems),
     bytesBySource,
+    contextResolution: (() => {
+      const byProvider: Record<string, { resolved: number; unavailable: number; ambiguous: number }> =
+        Object.create(null) as Record<string, { resolved: number; unavailable: number; ambiguous: number }>;
+      for (const [name, counts] of outcomesByProvider) byProvider[name] = counts;
+      return {
+        wakesWithResolution: wakesWithResolution.n,
+        outcomesByProvider: byProvider,
+        providerDurationMs: toStat(providerDuration),
+        factBytes: toStat(resolutionFactBytes),
+        toolCalls: null,
+        llmInferences: null,
+        note: CONTEXT_RESOLUTION_NOTE,
+      };
+    })(),
     outcomes: { success: success.n, failed: failed.n, blocked: null, cancelled: cancelled.n },
     tokens: {
       inputTokens: null,
@@ -439,6 +497,22 @@ export function formatWakes(report: WakeEvalReport): string {
   for (const s of PROMPT_SOURCES) {
     lines.push(fmtSample(`contextSources.${s}`, report.bytesBySource[s]));
   }
+  const cr = report.contextResolution;
+  if (cr.wakesWithResolution === 0) {
+    lines.push("contextResolution  n/a (n=0)");
+  } else {
+    lines.push(
+      `contextResolution  wakesWithResolution=${cr.wakesWithResolution}  ${fmtSample("factBytes", cr.factBytes).replace(/^factBytes {2}/, "")}`,
+    );
+    lines.push(fmtSample("contextResolution.providerDurationMs", cr.providerDurationMs, "ms"));
+    for (const name of Object.keys(cr.outcomesByProvider).sort()) {
+      const o = cr.outcomesByProvider[name]!;
+      lines.push(
+        `contextResolution.${name}  resolved=${o.resolved}  unavailable=${o.unavailable}  ambiguous=${o.ambiguous}`,
+      );
+    }
+  }
+  lines.push(`contextResolution  toolCalls=n/a  llmInferences=n/a (${cr.note})`);
   lines.push(
     `outcome  success=${report.outcomes.success}  failed=${report.outcomes.failed}  cancelled=${report.outcomes.cancelled}  blocked=n/a (not classified in Phase 1)`,
   );

@@ -10,7 +10,15 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { PromptSource } from "./prompt.js";
-import { WAKE_METRICS_FILE, type WakeContextItemRef, type WakeMetricOutcome, type WakeMetricRow } from "./wake-metrics.js";
+import {
+  WAKE_METRICS_FILE,
+  type ContextResolutionMetric,
+  type ContextResolutionOutcome,
+  type ContextResolutionProviderMetric,
+  type WakeContextItemRef,
+  type WakeMetricOutcome,
+  type WakeMetricRow,
+} from "./wake-metrics.js";
 import { parseWakeSkipRow, type WakeSkipRow } from "./wake-skip.js";
 
 /** Soft cap for a single JSONL line body. A longer line is skipped and counted; its bytes still count toward the total. */
@@ -232,7 +240,38 @@ export function parseWakeMetricRow(
     if (!refs) return undefined;
     row.excludedContext = refs;
   }
+
+  // #213 S3 additive field: absent on older rows; when present it must be well-formed.
+  if (o.contextResolution !== undefined) {
+    const resolution = parseContextResolution(o.contextResolution);
+    if (!resolution) return undefined;
+    row.contextResolution = resolution;
+  }
   return row;
+}
+
+function isContextResolutionOutcome(v: unknown): v is ContextResolutionOutcome {
+  return v === "resolved" || v === "unavailable" || v === "ambiguous";
+}
+
+function parseContextResolution(v: unknown): ContextResolutionMetric | undefined {
+  if (typeof v !== "object" || v === null || Array.isArray(v)) return undefined;
+  const o = v as Record<string, unknown>;
+  if (!Array.isArray(o.providers) || !isSafeNonNegInt(o.factBytes)) return undefined;
+  const providers: ContextResolutionProviderMetric[] = [];
+  for (const raw of o.providers) {
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return undefined;
+    const p = raw as Record<string, unknown>;
+    if (typeof p.provider !== "string" || p.provider.length < 1 || p.provider.length > 64) return undefined;
+    if (!isContextResolutionOutcome(p.outcome)) return undefined;
+    const entry: ContextResolutionProviderMetric = { provider: p.provider, outcome: p.outcome };
+    if (p.durationMs !== undefined) {
+      if (!isDurationMs(p.durationMs)) return undefined;
+      entry.durationMs = p.durationMs;
+    }
+    providers.push(entry);
+  }
+  return { providers, factBytes: o.factBytes };
 }
 
 function parseContextItemRefs(v: unknown): WakeContextItemRef[] | undefined {

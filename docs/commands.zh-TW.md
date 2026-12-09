@@ -330,9 +330,11 @@ agent-lyceum 會驗證結果：整理前存在的每個檔案，都必須還在�
 
 **附加 metrics 欄位（#211；舊列缺省 → `eval wakes` 顯示 n/a）。** `contextBytesBeforeSelection`（去掉可選項目前的 system+user UTF-8）；`includedContext`／`excludedContext`（僅 `{ id, source }` 陣列 — 從不帶原文）。`contextBytes`／`contextSources` 仍是選擇後合計。可觀測性不回饋進選擇；metrics 失敗仍隔離。
 
+**附加 metrics 欄位（#213 S3 Context Resolver；`dispatcher.context_providers` 未寫／`[]` 或舊列缺省 → `eval wakes` 顯示 n/a）。** `contextResolution` 只含：每個實際執行的 provider `{ provider, outcome: resolved|unavailable|ambiguous, durationMs? }`（單調 `#209` 時鐘；時鐘失敗則省略該筆 `durationMs`）與 `factBytes`（`#211` 選擇後納入的已解析事實 UTF-8 位元組，含呼叫端 `framingBytes`；未納入時為 `0`）。從不記錄事實值、遠端 URL、host、owner/repo 字串（超出 outcome 以外）、路徑、stderr 或憑證。**沒有 cache 欄位**（S2 未實作 — 不要發明 hit／miss）。量測失敗走既有 best-effort `metrics_error`，從不讓 wake 失敗。
+
 **`reason` 值與優先序。** `fallback` → `retry` → `redo` → `dispatcher_failure` → lead user/task 的 `follow_up`|`init` → `mail:<type>`（若 `<type>` 不符合 `[A-Za-z0-9_.-]{1,32}` 則為 `mail:other`）→ `unknown`。`attempt == 0` 只做字面計數（不證明「沒有 fallback」）。
 
-**彙總。** 總 wake 數（去重後的列 = attempts）與有列的 distinct rounds；reason 分布；duration/contextBuild/runtime 的總和與平均；contextBytes 總和／平均與依來源的總和／平均；有資料時含 `contextBytesBeforeSelection` 與 `excludedContextItems`（否則 n/a）；outcome 計數（`success`、`failed`、`cancelled`）。每個總和／平均只算有該值的列，並顯示樣本數 `n`；零樣本時文字顯示 `n/a`，JSON 為 `null` 且 `n: 0` — 從不捏造 0。Phase 1 永不產生 `blocked`：顯示 `n/a` 並註明未分類。Token 指標（`inputTokens`／`outputTokens`／`cacheReadTokens`）為 `n/a`（Phase 1 未收集）。Prompt-cache 的 write tokens 不是 cached input，不進此欄位。 Skip 列不進入這些總和（見下）。
+**彙總。** 總 wake 數（去重後的列 = attempts）與有列的 distinct rounds；reason 分布；duration/contextBuild/runtime 的總和與平均；contextBytes 總和／平均與依來源的總和／平均；有資料時含 `contextBytesBeforeSelection` 與 `excludedContextItems`（否則 n/a）；有資料時含 `#213` `contextResolution`：`wakesWithResolution`、各 provider 的 outcome 計數、provider `durationMs` 總和／平均／`n`、`factBytes` 總和／平均／`n`（否則文字 `contextResolution  n/a`）；outcome 計數（`success`、`failed`、`cancelled`）。每個總和／平均只算有該值的列，並顯示樣本數 `n`；零樣本時文字顯示 `n/a`，JSON 為 `null` 且 `n: 0` — 從不捏造 0。Phase 1 永不產生 `blocked`：顯示 `n/a` 並註明未分類。Token 指標（`inputTokens`／`outputTokens`／`cacheReadTokens`）為 `n/a`（Phase 1／`#209` Phase 2 未收集）。Prompt-cache 的 write tokens 不是 cached input，不進此欄位。內部 tool-call 與 LLM-inference 次數為 `n/a` — 沒有 adapter 回報（不要估算）。Skip 列不進入這些總和（見下）。
 
 **跳過決策（`kind: "wake-skip"`）。** 以 best-effort 寫進同一個 `wake-metrics.jsonl`，與 `WakeRecord`、attempt、round、`status --json` 無關。skip 不是 attempt：沒有 `wakeId`、不加 round、不呼叫 runtime。至少選到一個已結束的 run 時，JSON 永遠含 `skips: { "total": n, "byReason": { "no-actionable-work": a, "already-running": b, "already-processed": c } }`（沒有 skip 時為 0），文字輸出 `skips  total=N  no-actionable-work=a  already-running=b  already-processed=c`。沒有選到任何已結束的 run 時，文字印 `無資料`、覆蓋率註記（`Coverage is measured against recorded wake state…`），以及可選的無法讀取／進行中註記，沒有 `skips` 行；JSON 仍回傳零 skip。三種 reason：
 
@@ -348,6 +350,15 @@ agent-lyceum 會驗證結果：整理前存在的每個檔案，都必須還在�
 
 **擷取基準線。** 用 `eval wakes --run <id> --json` 記錄優化前基準，並註明所用的 runtime、model、專案與任務。fake-invoker 執行只驗證儀器與 skip 報告，不是真實 runtime 的減少量測。
 
+**比較舊行為與開啟 Context Resolver（#213 S3）。** 建議對**同一任務**各跑一個已結束的 run（相同 runtime／model／專案措辭），一個 `dispatcher.context_providers` 未寫／`[]`（舊行為），一個 `["repository"]`，然後：
+
+```bash
+agent-lyceum eval wakes --run <legacy-id> --json
+agent-lyceum eval wakes --run <enabled-id> --json
+```
+
+並排比較：`contextBuildMs`、`durationMs`、`contextBytes`、`outcomes`，以及 token 欄位（目前皆 `n/a`）。開啟的那次再看 `contextResolution`（`wakesWithResolution`、各 provider outcome、provider 耗時、`factBytes`）。舊列完全沒有 `contextResolution`（彙總為 `n/a` — 勿當成 0）。沒有另做 compare 子命令；逐 run 的 JSON 已夠用。**尚未做真實 runtime 的 A/B 量測 — 不要宣稱延遲或 token 節省。** Fake-invoker fixture：[test/context-resolution-metrics.test.ts](../test/context-resolution-metrics.test.ts)（與 `--json` 同一條 `loadEvalRuns` + `aggregateWakeMetrics` 路徑）。
+
 *已記錄基準線（2026-12-09，`main` 於 723c089，runtime `claude-code`）。* 工作負載：`agent-lyceum demo --runtime claude-code`（lead 把 `slugify()` 交給 `fe-member`，`qa-member` 驗證），在各自獨立的 sandbox 跑 3 次。3 次皆 exit 0；每次 5 個 wake、皆為 attempt 0、皆 `success`，reason 為 `init` 1／`mail:task` 2／`mail:reply` 2，coverage 100%。`durationMs` 總計 67,696–72,015（每 wake 平均 13.5–14.4 秒，幾乎全是 `runtimeMs`；`contextBuildMs` 約 3–5 ms）。`contextBytes` 總計 70,714–71,515（每 wake 平均約 14.1–14.3 KB）。每個 run 各來源 bytes：protocol 51,604、persona 7,475、memory 6,640、project 2,160（3 次完全相同）、mailbox 2,835–3,636、redo 0。Token：n/a（Phase 2）。限制：小型玩具工作負載、僅 3 次、僅 Claude，不代表真實專案，耗時也不能跨機器比較。此基準沒有冗餘 wake（無 retry/fallback/redo），對 #210 只能支撐「不退化」檢查，不能支撐「減少 wake」的宣稱。Protocol + persona 占大宗（約 73%+）；此玩具負載上可選 context 占比很小 — **在沒有真實工作負載量測前，不要宣稱 `max_optional_bytes` 節省 token 或延遲**。
 
 *Fake-invoker 比較（#210／spec 33）。* 來源：fixture 經 `loadEvalRuns` + `aggregateWakeMetrics` 的彙總 JSON（與 `eval wakes --json` 同一路徑），不是貼上的 CLI stdout。fixture：[test/wake-guards-baseline.test.ts](../test/wake-guards-baseline.test.ts)。on／off 開關（`setDuplicateRejectionForTest`）只影響 T16 重送拒絕，且僅測試可用 — 沒有 CLI 旗標、環境變數或 `project.yaml` key。以下兩組結果與上方 Claude 基準分開：
@@ -357,8 +368,7 @@ agent-lyceum 會驗證結果：整理前存在的每個檔案，都必須還在�
 
 限制：fake invoker、劇本玩具工作量、未做真實 runtime 驗證、沒有通用的 wake 減少比率。
 
-**限制。** 僅 best-effort；無 fsync；可能有缺口；Phase 1 不收集 `blocked` 與 tokens；較舊的 run 沒有列；時長不可跨機器比較；dispatcher／scheduler 從不讀 metrics 來決定工作。
-**限制。** 僅 best-effort；無 fsync；可能有缺口；Phase 1 不收集 `blocked` 與 tokens；較舊的 run 沒有列；時長不可跨機器比較；dispatcher／scheduler 從不讀 metrics 來決定工作；可選 context 選擇不會縮小必選的 protocol／persona，且在已記錄基準線上沒有已量測的節省。
+**限制。** 僅 best-effort；無 fsync；可能有缺口；Phase 1 不收集 `blocked` 與 tokens；較舊的 run 沒有列；時長不可跨機器比較；dispatcher／scheduler 從不讀 metrics 來決定工作；可選 context 選擇不會縮小必選的 protocol／persona，且在已記錄基準線上沒有已量測的節省；Context Resolver 快取尚未實作（S2）；尚未記錄真實 runtime 的舊行為對開啟比較 — **不宣稱任何節省**。
 
 ## 中止 run
 
