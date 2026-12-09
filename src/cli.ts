@@ -39,6 +39,7 @@ import { assertDecisionWriteChain, assertLiveReportMatches, assertReportBackup, 
 import { createConsoleDeps } from "./web-console.js";
 import { changePoints, loadEvalRuns, windows } from "./eval-metrics.js";
 import { formatChanges, formatTrend } from "./eval-report.js";
+import { aggregateWakeMetrics, formatWakes, pickEvalRunById, takeRecentRuns } from "./eval-wakes.js";
 import { evalJsonExtras } from "./eval-view.js";
 
 const program = new Command();
@@ -1151,9 +1152,9 @@ const evalCmd = program
   .command("eval")
   .summary("Compare run results across windows and across config changes (reads only)")
   .description(
-    "Read-only. Compares runs by clean completion (outcome completed and end_reason done), median rounds and median output tokens.\n\n" +
-      "Subcommands:\n  - trend: one line per window of runs, oldest first\n  - changes: before/after windows around each config change recorded in the run snapshots\n\n" +
-      "The numbers are correlations, not causes. Only runs started after snapshots were added can be tied to a config change.",
+    "Read-only. Compares runs by clean completion (outcome completed and end_reason done), median rounds and median output tokens; also aggregates per-wake metrics.\n\n" +
+      "Subcommands:\n  - trend: one line per window of runs, oldest first\n  - changes: before/after windows around each config change recorded in the run snapshots\n  - wakes: aggregates from wake-metrics.jsonl with coverage against state.wakes\n\n" +
+      "The trend/changes numbers are correlations, not causes. Only runs started after snapshots were added can be tied to a config change. Eval never writes to runs/.",
   );
 
 for (const sub of ["trend", "changes"] as const) {
@@ -1186,6 +1187,36 @@ for (const sub of ["trend", "changes"] as const) {
       }
     });
 }
+
+evalCmd
+  .command("wakes")
+  .description("Aggregate per-wake metrics from wake-metrics.jsonl with coverage against state.wakes. Read-only.")
+  .option("-p, --project <name>")
+  .option("--playbook <type>", "only runs of this playbook")
+  .option("--window <n>", "only the n most recent selected runs (default: all)")
+  .option("--run <id>", "exactly this finished run id")
+  .option("--json", "print JSON")
+  .action((opts: { project?: string; playbook?: string; window?: string; run?: string; json?: boolean }) => {
+    try {
+      if (opts.window !== undefined && !/^[1-9][0-9]*$/.test(opts.window)) fail("--window must be a positive integer.");
+      const pr = loadProject(opts.project);
+      const loaded = loadEvalRuns(pr.paths.runs, pr.lead, pr);
+      let runs =
+        opts.playbook !== undefined ? loaded.runs.filter((r) => r.playbook === opts.playbook) : loaded.runs;
+      if (opts.run !== undefined) {
+        runs = [pickEvalRunById(loaded, opts.run)];
+        if (opts.playbook !== undefined && runs[0]!.playbook !== opts.playbook) {
+          fail(`Run ${opts.run} has playbook ${runs[0]!.playbook}, not ${opts.playbook}.`);
+        }
+      } else if (opts.window !== undefined) {
+        runs = takeRecentRuns(runs, Number(opts.window));
+      }
+      const report = aggregateWakeMetrics({ runs, skipped: loaded.skipped, inFlight: loaded.inFlight });
+      console.log(opts.json ? JSON.stringify(report, null, 2) : formatWakes(report));
+    } catch (e) {
+      fail(e instanceof ConfigError ? e.message : (e as Error).message);
+    }
+  });
 
 // `--help` lists the commands in three layers.
 const HELP_LAYERS: Record<string, string[]> = {
