@@ -284,19 +284,43 @@ agent-lyceum 會驗證結果：整理前存在的每個檔案，都必須還在�
 
 ## eval
 
-**用法：** `eval trend [-p name] [--playbook type] [--window n] [--json]` · `eval changes [-p name] [--playbook type] [--window n] [--json]`
+**用法：** `eval trend [-p name] [--playbook type] [--window n] [--json]` · `eval changes [-p name] [--playbook type] [--window n] [--json]` · `eval wakes [-p name] [--playbook type] [--window n] [--run id] [--json]`
 
-讀取專案的 run 並做比較。兩個子指令都只讀取，絕不寫入 `runs/`。
+讀取專案的 run 並做比較。每個 eval 子指令都只讀取，絕不寫入 `runs/`。
 
 - `eval trend`：把 run 依開始時間排序，每 `--window` 個 run（預設 10）切成一個視窗。每個視窗顯示第一個與最後一個 run、run 數、乾淨完成率、rounds 中位數與 output tokens 中位數。
 - `eval changes`：找出每一個 run 的設定快照與前一個 run 不同的分界點（`AGENT.md` 改變、`COMMON.md` 改變、生效中的 records 新增或移除、agent-lyceum 版本改變），並顯示分界前後的同樣數字。每一側取最靠近分界、同 playbook 的至多 `--window` 個 run，並以相鄰分界為界；任一側都不會越過沒有快照的 run 往前取。
+- `eval wakes`：彙總每個已結束 run 的 `wake-metrics.jsonl`，並對照 `state.wakes` 報告覆蓋率。詳見下方。
 - `--playbook type`：只看該 playbook 的 run。playbook 取自 lead 在該 run 寄出的第一個任務（沒有則為 `unknown`）。篩完沒有 run 時輸出 `無資料`，退出碼為 `0`。
-- `--window n`：必須是正整數，否則退出碼為 `1`。
-- `--json`：輸出 `{ "windows": [...], "skipped": n }` 或 `{ "changes": [...], "skipped": n }`。
+- `--window n`：必須是正整數，否則退出碼為 `1`。對 `trend`/`changes` 是視窗大小（預設 10）；對 `wakes` 表示只取最近 *n* 個已選 run（預設：全部已選 run）。
+- `--run id`（僅 `wakes`）：只看該已結束的 run。未知或仍在進行中的 id 會以退出碼 `1` 並給出清楚訊息。
+- `--json`：輸出 `{ "windows": [...], "skipped": n }` 或 `{ "changes": [...], "skipped": n }`，或 wakes 報告物件。
 
-**指標。** *乾淨完成* 指 `outcome: completed` 且 `end_reason: done`。rounds 與 output tokens 取自 `state.json`。少於 5 個 run 的視窗顯示 `樣本不足`，不給比率或中位數；`eval changes` 也不比較少於 5 個 run 的一側。`state.json` 讀不了的 run 會被略過，並在輸出中列出略過的數量。沒有有效 `eval-snapshot.json` 的 run 也會計數（`N 個 run 沒有快照（snapshot missing）`）；快照少於 2 個時，`eval changes` 顯示 `快照不足，無法判斷設定變動`，而不是回報沒有變動。`--json` 輸出含 `skipped` 與 `snapshotMissing`。
+**指標（trend/changes）。** *乾淨完成* 指 `outcome: completed` 且 `end_reason: done`。rounds 與 output tokens 取自 `state.json`。少於 5 個 run 的視窗顯示 `樣本不足`，不給比率或中位數；`eval changes` 也不比較少於 5 個 run 的一側。`state.json` 讀不了的 run 會被略過，並在輸出中列出略過的數量。沒有有效 `eval-snapshot.json` 的 run 也會計數（`N 個 run 沒有快照（snapshot missing）`）；快照少於 2 個時，`eval changes` 顯示 `快照不足，無法判斷設定變動`，而不是回報沒有變動。`--json` 輸出含 `skipped` 與 `snapshotMissing`。
 
-**限制。** 這些數字是相關，非因果：任務難度各異，playbook 只是粗略的控制。只有此功能之後開始的 run 才有 `eval-snapshot.json`；較舊的 run 仍會出現在 `eval trend`，但無法對應到設定變動。
+**限制（trend/changes）。** 這些數字是相關，非因果：任務難度各異，playbook 只是粗略的控制。只有此功能之後開始的 run 才有 `eval-snapshot.json`；較舊的 run 仍會出現在 `eval trend`，但無法對應到設定變動。
+
+### eval wakes
+
+彙總每次完成的 wake attempt 寫下的列（issue #209 Phase 1）。進行中的 run 與 trend/changes 一樣排除。
+
+**列檔。** `<run>/wake-metrics.jsonl` — 每行一個 JSON 物件，在 WakeRecord 存檔後才 append。不做 fsync；若在 state 存檔與 append 之間崩潰，會留下覆蓋率缺口。resume 時若最後一行被截斷，會先插入 LF 再 append，讓兩邊都可讀。
+
+**計時邊界（單調 `performance.now()`；三者之間無順序保證；都不是端到端延遲）。** `durationMs`：進入 attempt body → 已完成的 WakeRecord 存檔之後（不含共用的 base prompt 組裝、冷卻、輸出路由）。`runtimeMs`：只包 invoker callback（不含 sandbox preflight；含 invoker 內的 adapter 工作）；若 invoker 從未被呼叫則缺省。`contextBuildMs`：該 attempt 的 redo/retry 組裝，加上（僅第一個實際 attempt）一次性的 base system/user 組裝。`WakeRecord.duration_ms` 是另一個 wall-clock 數字，維持不變。
+
+**`contextBytes`。** 交給 invoker 的 system + user prompts 的 UTF-8 位元組（*在* adapter 改寫之前；不是 provider 的 input tokens）。adapter 內追加的 ship 段不計入。依來源的合計（`protocol`、`persona`、`project`、`memory`、`mailbox`、`redo`）遵循 `src/prompt.ts` 中 `PromptSource` 上方的歸屬邊界；join 分隔字元歸後一段。
+
+**`reason` 值與優先序。** `fallback` → `retry` → `redo` → `dispatcher_failure` → lead user/task 的 `follow_up`|`init` → `mail:<type>` → `unknown`。`attempt == 0` 只做字面計數（不證明「沒有 fallback」）。
+
+**彙總。** 總 wake 數（去重後的列 = attempts）與有列的 distinct rounds；reason 分布；duration/contextBuild/runtime 的總和與平均；contextBytes 總和／平均與依來源的總和／平均；outcome 計數（`success`、`failed`、`cancelled`）。每個總和／平均只算有該值的列，並顯示樣本數 `n`；零樣本時文字顯示 `n/a`，JSON 為 `null` 且 `n: 0` — 從不捏造 0。Phase 1 永不產生 `blocked`：顯示 `n/a` 並註明未分類。Token 指標（`inputTokens`／`outputTokens`／`cachedInputTokens`）為 `n/a`（Phase 1 未收集）。
+
+**覆蓋率。** 分母 = 選取的已結束 run 的 `state.wakes` distinct rounds（含 legacy）。報告：有列的 rounds；legacy run（完全沒有 `wake-metrics.jsonl`）及其 rounds；中斷且無列的 rounds（`WakeRecord.error === "interrupted"`）；其他缺漏（缺口或寫入失敗）；孤兒列；重複列；畸形行；截斷尾；超長／截斷讀取。僅在分母非零時給百分比。覆蓋率以已記錄的 wake state 為準；state 存檔與 append 之間的崩潰可能留下缺口；持久化非原子。
+
+**resume 做什麼。** 中斷的 active wake 會在 `state.wakes` 重建為 `error: "interrupted"`，且不捏造 metrics 列。被截斷的 JSONL 尾保留原樣；下一次 append 會插入 LF，讓不完整位元組自成一行（計為畸形），新列保持有效。
+
+**擷取基準線。** 用 `eval wakes --run <id> --json` 記錄優化前基準，並註明所用的 runtime、model、專案與任務。**尚未擷取任何真實 runtime 基準線（pending）**；fake-invoker 執行只驗證儀器本身。
+
+**限制。** 僅 best-effort；無 fsync；可能有缺口；Phase 1 不收集 `blocked` 與 tokens；較舊的 run 沒有列；時長不可跨機器比較；dispatcher／scheduler 從不讀 metrics 來決定工作。
 
 ## 中止 run
 

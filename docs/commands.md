@@ -284,19 +284,43 @@ Only the lead decides a proposal: it accepts it by creating a **new** record and
 
 ## eval
 
-**Usage:** `eval trend [-p name] [--playbook type] [--window n] [--json]` · `eval changes [-p name] [--playbook type] [--window n] [--json]`
+**Usage:** `eval trend [-p name] [--playbook type] [--window n] [--json]` · `eval changes [-p name] [--playbook type] [--window n] [--json]` · `eval wakes [-p name] [--playbook type] [--window n] [--run id] [--json]`
 
-Reads the runs of a project and compares them. Both subcommands only read: they never write to `runs/`.
+Reads the runs of a project and compares them. Every eval subcommand only reads: they never write to `runs/`.
 
 - `eval trend`: puts the runs in start-time order and cuts them into windows of `--window` runs (default 10). Each window shows its first and last run, the number of runs, the clean-completion rate, the median rounds and the median output tokens.
 - `eval changes`: finds every point where the config snapshot of a run differs from the one before it (an `AGENT.md` changed, `COMMON.md` changed, active records were added or removed, or the agent-lyceum version changed) and shows the same numbers for the runs before and after it. Each side takes up to `--window` runs of the same playbook nearest the change, and is bounded by the neighbouring change points. A side never reaches back past a run that has no snapshot.
+- `eval wakes`: aggregates per-wake attempt rows from each finished run's `wake-metrics.jsonl` and reports coverage against `state.wakes`. See below.
 - `--playbook type`: only runs of that playbook. The playbook is read from the first task the lead sent in the run (`unknown` when there is none). If no run is left, the output is `無資料` and the exit code is `0`.
-- `--window n`: a positive integer, otherwise the exit code is `1`.
-- `--json`: prints `{ "windows": [...], "skipped": n }` or `{ "changes": [...], "skipped": n }`.
+- `--window n`: a positive integer, otherwise the exit code is `1`. For `trend`/`changes` this is the window size (default 10). For `wakes` it means only the *n* most recent selected runs (default: all selected runs).
+- `--run id` (`wakes` only): exactly that finished run. Unknown or still in-flight ids exit `1` with a clear message.
+- `--json`: prints `{ "windows": [...], "skipped": n }` or `{ "changes": [...], "skipped": n }`, or the wakes report object.
 
-**Metrics.** *Clean completion* is `outcome: completed` and `end_reason: done`. Rounds and output tokens come from `state.json`. A window with fewer than 5 runs shows `樣本不足` and no rate or median; `eval changes` does not compare a side with fewer than 5 runs. Runs whose `state.json` cannot be read are skipped and counted in the output. Runs without a valid `eval-snapshot.json` are counted too (`N 個 run 沒有快照（snapshot missing）`); with fewer than 2 snapshotted runs `eval changes` says `快照不足，無法判斷設定變動` instead of reporting no change. `--json` carries `skipped` and `snapshotMissing`.
+**Metrics (trend/changes).** *Clean completion* is `outcome: completed` and `end_reason: done`. Rounds and output tokens come from `state.json`. A window with fewer than 5 runs shows `樣本不足` and no rate or median; `eval changes` does not compare a side with fewer than 5 runs. Runs whose `state.json` cannot be read are skipped and counted in the output. Runs without a valid `eval-snapshot.json` are counted too (`N 個 run 沒有快照（snapshot missing）`); with fewer than 2 snapshotted runs `eval changes` says `快照不足，無法判斷設定變動` instead of reporting no change. `--json` carries `skipped` and `snapshotMissing`.
 
-**Limits.** The numbers are correlations, not causes (相關，非因果): tasks differ in difficulty and the playbook is only a rough control. Only runs started after this feature carry `eval-snapshot.json`; older runs still appear in `eval trend` but cannot be tied to a config change.
+**Limits (trend/changes).** The numbers are correlations, not causes (相關，非因果): tasks differ in difficulty and the playbook is only a rough control. Only runs started after this feature carry `eval-snapshot.json`; older runs still appear in `eval trend` but cannot be tied to a config change.
+
+### eval wakes
+
+Aggregates rows written after each completed wake attempt (issue #209 Phase 1). In-flight runs are excluded, same as trend/changes.
+
+**Row file.** `<run>/wake-metrics.jsonl` — one JSON object per line, appended after the WakeRecord is saved. No fsync; a crash between state save and append leaves a coverage gap. On resume, a torn last line is separated with an LF before the next append so both sides stay readable.
+
+**Timing boundaries (monotonic `performance.now()`; no ordering guarantee between the three; none is end-to-end latency).** `durationMs`: entry into the attempt body → after the completed WakeRecord is saved (excludes shared base prompt construction, cooldown, output routing). `runtimeMs`: only the invoker callback (excludes sandbox preflight; includes adapter work inside the invoker); absent if the invoker was never called. `contextBuildMs`: redo/retry assembly for that attempt, plus (first actual attempt only) the one-time base system/user build. `WakeRecord.duration_ms` is a different, wall-clock number and is unchanged.
+
+**`contextBytes`.** UTF-8 bytes of the system + user prompts handed to the invoker *before* adapter rewrites (not provider input tokens). Ship sections added inside adapters are not counted. Per-source totals (`protocol`, `persona`, `project`, `memory`, `mailbox`, `redo`) follow the attribution boundary above `PromptSource` in `src/prompt.ts`; join separators belong to the following segment.
+
+**`reason` values and precedence.** `fallback` → `retry` → `redo` → `dispatcher_failure` → lead user/task `follow_up`|`init` → `mail:<type>` → `unknown`. Count `attempt == 0` literally (not proof of “no fallback”).
+
+**Aggregates.** Total wake count (deduplicated rows = attempts) and distinct rounds with a row; reason breakdown; duration/contextBuild/runtime totals and averages; contextBytes total/average and per-source totals/averages; outcome counts (`success`, `failed`, `cancelled`). Every total/average is over rows that have the value and shows sample count `n`; zero samples print `n/a` in text and `null` plus `n: 0` in JSON — never a fabricated 0. `blocked` is never produced in Phase 1: shown as `n/a` with a “not classified” note. Token metrics (`inputTokens` / `outputTokens` / `cachedInputTokens`) are `n/a` (not collected in Phase 1).
+
+**Coverage.** Denominator = distinct rounds in `state.wakes` of the selected finished runs (legacy runs included). Report: rounds with a row; legacy runs (no `wake-metrics.jsonl`) and their rounds; interrupted rounds without a row (`WakeRecord.error === "interrupted"`); other missing rounds (gap or write failure); orphan rows; duplicate rows; malformed lines; torn tails; truncated/over-long reads. Percentages only when the denominator is non-zero. Coverage is measured against recorded wake state; a crash between state save and append can leave gaps; persistence is not atomic.
+
+**What a resume does.** Interrupted active wakes are reconstructed in `state.wakes` with `error: "interrupted"` and get no fabricated metrics row. A torn JSONL tail is left in place; the next append inserts an LF so the incomplete bytes become their own (malformed) line and the new row stays valid.
+
+**Capturing a baseline.** Record a pre-optimization baseline with `eval wakes --run <id> --json` and note the runtime, model, project and task used. **No real-runtime baseline has been captured yet (pending)**; fake-invoker runs only validate the instrumentation.
+
+**Limits.** Best-effort only; no fsync; gaps possible; `blocked` and tokens not collected in Phase 1; older runs have no rows; durations are not comparable across machines; dispatcher/scheduler never read metrics to decide work.
 
 ## Stopping a run
 
