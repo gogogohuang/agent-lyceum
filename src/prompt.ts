@@ -113,16 +113,22 @@ const OPEN_PR_RULE =
 /**
  * Prompt byte attribution (issue #209 / plan D11). These are UTF-8 assembly bytes, not provider input tokens.
  *
- * - protocol: fixed protocol text, including `reviewerProposalRules`, playbook / wake-economy / parallel / tier sections, shared rules constants.
+ * Boundary (reviewer-approved; PR-B metrics docs may copy this):
+ * - project = configured project fields rendered verbatim (`name`, `lead`, configured `dir` when
+ *   `repoDirFor` returns `project.dir`) plus COMMON.md, records, pending proposals, user task.
+ * - protocol = run-specific routing coordinates and instruction text: generated workspace paths and
+ *   branch strings, derived recipient/mate name lists, outbox and write-scope instructions, proposal
+ *   destinations and run prefixes, the handoff destination directory. Fixed protocol text also
+ *   includes `reviewerProposalRules`, playbook / wake-economy / parallel / tier sections, shared rules.
  * - persona: the agent persona text (`readPersona`).
- * - project: COMMON.md shared context, decisions/lessons records view, pending proposals lines, user task block, project description/fields.
  * - memory: the Memory section in the system prompt (team and solo), `memoryBlock` output, handoff notes.
  * - mailbox: handled and queued messages including their wrapper tags.
  * - redo: Retry notice / Redo notice and the drafts block.
  *
  * Wrapper tags and placeholders (`(empty)`, `(no message)`, truncation notes) belong to the source they wrap.
- * Join separators (`\n`) belong to the FOLLOWING segment. No invented separator: the sum of all segment bytes
- * equals `Buffer.byteLength` of the final string.
+ * Join separators (`\n`) belong to the FOLLOWING segment. Split interpolated values only at the value;
+ * join separators still belong to the following segment. No invented separator: the sum of all segment
+ * bytes equals `Buffer.byteLength` of the final string.
  */
 export type PromptSource = "protocol" | "persona" | "project" | "memory" | "mailbox" | "redo";
 
@@ -145,6 +151,12 @@ function attrLines(source: PromptSource, lines: readonly string[]): AttrLine[] {
 /** One logical line split across sources; pieces after the first glue with `sep: ""` (no invented separator). */
 function splitAttributedLine(pieces: ReadonlyArray<{ source: PromptSource; text: string }>): AttrLine[] {
   return pieces.map((p, i) => (i === 0 ? { source: p.source, line: p.text } : { source: p.source, line: p.text, sep: "" as const }));
+}
+
+/** Configured `project.dir` → project; a generated workspace path from `repoDirFor` → protocol. */
+function attributedRepoDir(project: ResolvedProject, agentName: string): { source: PromptSource; text: string } {
+  const dir = repoDirFor(project, agentName);
+  return { source: dir === project.dir ? "project" : "protocol", text: dir };
 }
 
 /** Merge consecutive same-source pieces; a source change keeps the joining separator on the following segment. */
@@ -248,8 +260,16 @@ function buildSoloSystemPromptParts(project: ResolvedProject, agent: ResolvedAge
   const lines: AttrLine[] = [
     { source: "persona", line: readPersona(agent) },
     ...attrLines("protocol", ["", "---", "", "# Solo protocol (injected by agent-lyceum)", ""]),
+    ...splitAttributedLine([
+      {
+        source: "protocol",
+        text: `You are **${agent.name}**, working alone: there is no team, no lead and nobody to mail, and you cannot ask the user questions. You work in \``,
+      },
+      attributedRepoDir(project, agent.name),
+      { source: "protocol", text: "`." },
+    ]),
+    // Preserve the old second-line slot: call instruction, or "" so Finishing stays after a blank line.
     ...attrLines("protocol", [
-      `You are **${agent.name}**, working alone: there is no team, no lead and nobody to mail, and you cannot ask the user questions. You work in \`${repoDirFor(project, agent.name)}\`.`,
       isCall
         ? "Do the task you are given. Your final reply text is printed to the user as your answer, so end with the answer or a short report of what you did; nothing else is delivered."
         : "",
@@ -475,9 +495,11 @@ export function buildSystemPromptParts(project: ResolvedProject, agent: Resolved
     ? splitAttributedLine([
         { source: "protocol", text: `You are **${agent.name}**, the lead of the team "` },
         { source: "project", text: project.name },
+        { source: "protocol", text: `". You do not edit product code. You read the repository \`` },
+        attributedRepoDir(project, agent.name),
         {
           source: "protocol",
-          text: `". You do not edit product code. You read the repository \`${repoDirFor(project, agent.name)}\` and send the change to a teammate. A one-line fix is \`run --agent <name>\` of the agent who writes it.`,
+          text: "` and send the change to a teammate. A one-line fix is `run --agent <name>` of the agent who writes it.",
         },
       ])
     : agent.instance && agent.instance.k >= 2
@@ -489,16 +511,17 @@ export function buildSystemPromptParts(project: ResolvedProject, agent: Resolved
           { source: "project", text: project.name },
           {
             source: "protocol",
-            text: `". Other instances of ${agent.instance.role} may be working on other tasks at the same time, each in its own worktree. You work in the repository \`${repoDirFor(project, agent.name)}\`.`,
+            text: `". Other instances of ${agent.instance.role} may be working on other tasks at the same time, each in its own worktree. You work in the repository \``,
           },
+          attributedRepoDir(project, agent.name),
+          { source: "protocol", text: "`." },
         ])
       : splitAttributedLine([
           { source: "protocol", text: `You are **${agent.name}**, a member of the team "` },
           { source: "project", text: project.name },
-          {
-            source: "protocol",
-            text: `". You work in the repository \`${repoDirFor(project, agent.name)}\`.`,
-          },
+          { source: "protocol", text: `". You work in the repository \`` },
+          attributedRepoDir(project, agent.name),
+          { source: "protocol", text: "`." },
         ]);
   const lines: AttrLine[] = [
     { source: "persona", line: readPersona(agent) },
@@ -520,7 +543,16 @@ export function buildSystemPromptParts(project: ResolvedProject, agent: Resolved
               : `That directory is your own isolated git worktree (branch \`${project.workspaces?.[agent.name]?.branch}\`): teammates cannot see your changes while you work, and you cannot see theirs. Do not commit, push, switch branches or touch any other checkout; the dispatcher collects your changes from this directory after you finish.`,
           ]
         : []),
-      `The team lead is **${project.lead}**${isLead ? " (that is you)" : ""}. Teammates: ${mates.join(", ") || "(none)"}.`,
+    ]),
+    ...splitAttributedLine([
+      { source: "protocol", text: "The team lead is **" },
+      { source: "project", text: project.lead },
+      {
+        source: "protocol",
+        text: `**${isLead ? " (that is you)" : ""}. Teammates: ${mates.join(", ") || "(none)"}.`,
+      },
+    ]),
+    ...attrLines("protocol", [
       "",
       "## Sending mail",
       "You cannot talk to teammates directly. Mail you receive is shown in your prompt. To send mail, create a Markdown file",
