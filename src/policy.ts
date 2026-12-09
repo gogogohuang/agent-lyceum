@@ -120,7 +120,7 @@ export function sharedIndex(project: ResolvedProject): string | undefined {
   return dir ? path.join(dir, "MEMORY.md") : undefined;
 }
 
-const RUN_ENTRIES = ["state.json", "log.jsonl", "log.1.jsonl", "result.md", "task.md", "snapshots", "violations", "agents", "mail"];
+const RUN_ENTRIES = ["state.json", "log.jsonl", "log.1.jsonl", "result.md", "task.md", "snapshots", "violations", "agents", "mail", "wake-metrics.jsonl"];
 const MAIL_ENTRIES = ["inbox", "claims", "attempts", "journal.jsonl"];
 
 function entries(dir: string): string[] {
