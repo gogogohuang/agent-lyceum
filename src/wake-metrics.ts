@@ -22,8 +22,10 @@
  *
  * Metrics-only helpers (`wakeMetricsNow`, attribution, row build/append) must never throw into the wake execution path.
  * A failed clock or measurement leaves the affected field ABSENT (never a fake 0); the invoker result is unchanged.
- * Measurement failures are also recorded as labels (`clock`, `attribution`) and reported once via best-effort `metrics_error`
- * (no prompt text or paths). durationMs must be sampled immediately after the post-wake saveState, before attribution.
+ * Measurement failures are recorded on an **attempt-local** collector (never module-level state) and reported once via
+ * best-effort `metrics_error` (no prompt text or paths). Base-build failures live on a wake-local collector and are
+ * merged into the first actual attempt only. durationMs must be sampled immediately after the post-wake saveState,
+ * before attribution. Concurrent wakes must not clear or steal each other's labels.
  */
 import path from "node:path";
 import { appendJsonLine } from "./fs-util.js";
@@ -61,6 +63,32 @@ export interface WakeReasonInput {
   messages: ReadonlyArray<{ from: string; type: string; created: string }>;
   /** ISO timestamp of the last `state.reopened` entry, when any. */
   lastReopenedAt?: string;
+}
+
+/** Attempt- or wake-local collector for measurement-failure labels (`clock`, `attribution`). */
+export interface WakeMetricsFailureCollector {
+  note(label: string): void;
+  /** Take and clear. */
+  take(): string[];
+  /** Copy without clearing (for merging base-build labels into the first attempt). */
+  snapshot(): readonly string[];
+}
+
+export function createWakeMetricsFailureCollector(): WakeMetricsFailureCollector {
+  const labels: string[] = [];
+  return {
+    note(label: string): void {
+      if (!labels.includes(label)) labels.push(label);
+    },
+    take(): string[] {
+      const out = labels.slice();
+      labels.length = 0;
+      return out;
+    },
+    snapshot(): readonly string[] {
+      return labels.slice();
+    },
+  };
 }
 
 /**
@@ -117,56 +145,51 @@ export function buildWakeMetricRow(input: {
 type WakeMetricsClock = () => number;
 let wakeMetricsClock: WakeMetricsClock = () => performance.now();
 
-/** Labels for measurement failures in the current attempt (reported once by `emitWakeMetricBestEffort`). */
-let measurementFailures: string[] = [];
-
-function noteMeasurementFailure(label: string): void {
-  if (!measurementFailures.includes(label)) measurementFailures.push(label);
-}
-
-/** Clear pending measurement-failure labels (call at the start of each attempt). */
-export function resetWakeMetricsMeasurementFailures(): void {
-  measurementFailures = [];
-}
-
-/** Take and clear pending measurement-failure labels (test seam / emit diagnostic). */
-export function takeWakeMetricsMeasurementFailures(): string[] {
-  const out = measurementFailures;
-  measurementFailures = [];
-  return out;
-}
-
 /** Test seam: replace the metrics clock. Pass undefined to restore `performance.now`. */
 export function setWakeMetricsClock(fn: WakeMetricsClock | undefined): void {
   wakeMetricsClock = fn ?? (() => performance.now());
 }
 
+function noteFailure(failures: WakeMetricsFailureCollector | undefined, label: string): void {
+  failures?.note(label);
+}
+
 /** Metrics-only clock read. Returns undefined on throw or non-finite; never throws. */
-export function wakeMetricsNow(): number | undefined {
+export function wakeMetricsNow(failures?: WakeMetricsFailureCollector): number | undefined {
   try {
     const n = wakeMetricsClock();
     if (typeof n === "number" && Number.isFinite(n)) return n;
-    noteMeasurementFailure("clock");
+    noteFailure(failures, "clock");
     return undefined;
   } catch {
-    noteMeasurementFailure("clock");
+    noteFailure(failures, "clock");
     return undefined;
   }
 }
 
-/** Rounded duration in ms. Undefined if either endpoint is missing or arithmetic fails — never a fake 0. */
-export function wakeMetricsDurationMs(start: number | undefined, end: number | undefined = wakeMetricsNow()): number | undefined {
-  if (start === undefined || end === undefined) {
-    noteMeasurementFailure("clock");
+/**
+ * Rounded duration in ms. Undefined if either endpoint is missing or arithmetic fails — never a fake 0.
+ * When `end` is omitted, samples `wakeMetricsNow(failures)` as the end.
+ * Pass `end` explicitly as `undefined` with a third `failures` arg to sample now into that collector.
+ */
+export function wakeMetricsDurationMs(
+  start: number | undefined,
+  end?: number | undefined,
+  failures?: WakeMetricsFailureCollector,
+): number | undefined {
+  // `end === undefined` covers both "omitted" and "explicit undefined + failures" — sample now either way.
+  const endMs = end !== undefined ? end : wakeMetricsNow(failures);
+  if (start === undefined || endMs === undefined) {
+    noteFailure(failures, "clock");
     return undefined;
   }
   try {
-    const d = Math.round(end - start);
+    const d = Math.round(endMs - start);
     if (Number.isFinite(d)) return d;
-    noteMeasurementFailure("clock");
+    noteFailure(failures, "clock");
     return undefined;
   } catch {
-    noteMeasurementFailure("clock");
+    noteFailure(failures, "clock");
     return undefined;
   }
 }
@@ -175,18 +198,22 @@ export function wakeMetricsDurationMs(start: number | undefined, end: number | u
  * Add two optional ms contributions. Undefined unless BOTH were measured — a partial sum must not be presented as a
  * full first-attempt contextBuildMs sample.
  */
-export function wakeMetricsAddMs(a: number | undefined, b: number | undefined): number | undefined {
+export function wakeMetricsAddMs(
+  a: number | undefined,
+  b: number | undefined,
+  failures?: WakeMetricsFailureCollector,
+): number | undefined {
   if (a === undefined || b === undefined) {
-    noteMeasurementFailure("clock");
+    noteFailure(failures, "clock");
     return undefined;
   }
   try {
     const s = a + b;
     if (Number.isFinite(s)) return s;
-    noteMeasurementFailure("clock");
+    noteFailure(failures, "clock");
     return undefined;
   } catch {
-    noteMeasurementFailure("clock");
+    noteFailure(failures, "clock");
     return undefined;
   }
 }
@@ -200,12 +227,13 @@ export function setWakeMetricsAttributionHook(fn: (() => void) | undefined): voi
 /** Metrics-only UTF-8 attribution over retained Parts. Undefined on failure; never throws. */
 export function safePromptSourceBytes(
   parts: readonly PromptSegment[],
+  failures?: WakeMetricsFailureCollector,
 ): { total: number; bySource: Record<PromptSource, number> } | undefined {
   try {
     wakeMetricsAttributionHook?.();
     return promptSourceBytes(parts);
   } catch {
-    noteMeasurementFailure("attribution");
+    noteFailure(failures, "attribution");
     return undefined;
   }
 }
@@ -226,6 +254,8 @@ export function emitWakeMetricBestEffort(opts: {
   runDir: string;
   build: () => WakeMetricRow;
   log?: (event: string, fields?: Record<string, unknown>) => void;
+  /** Attempt-local failure labels; taken once after append (or append failure). */
+  failures?: WakeMetricsFailureCollector;
 }): void {
   // Crash hook is intentionally outside the best-effort try so a simulated kill is not swallowed.
   wakeMetricsFaultHook?.();
@@ -238,7 +268,7 @@ export function emitWakeMetricBestEffort(opts: {
       // logger appends to a file and may throw
     }
   }
-  const fails = takeWakeMetricsMeasurementFailures();
+  const fails = opts.failures?.take() ?? [];
   if (fails.length) {
     try {
       opts.log?.("metrics_error", { error: `measurement_failed:${fails.join(",")}` });
