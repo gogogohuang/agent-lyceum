@@ -22,7 +22,8 @@ import { crossRuntimeBlock } from "./review-gate.js";
 import { unboundCommands } from "./task-bind.js";
 import { capBatch, DEFAULT_MAX_AWAKE } from "./wake-cap.js";
 import { wakeIsReadOnly } from "./playbook.js";
-import { coordinatePolicy, ensureReviewerProposalDir, inboxDir, osSandboxAvailable, outboxDir, proposalsDir, readOnlyPolicy, sharedIndex } from "./policy.js";
+import { coordinatePolicy, ensureReviewerProposalDir, inboxDir, osSandboxAvailable, outboxDir, proposalsDir, readOnlyPolicy, repoDirFor, sharedIndex } from "./policy.js";
+import { environmentFactItems, resolveConfiguredProviders } from "./context-resolve.js";
 import { buildSystemPromptParts, buildUserPromptWithSelection, pickMessages } from "./prompt.js";
 import { collectDrafts, priorFailedAttempts, redoUserPromptParts, type DraftsResult, type PriorAttempt } from "./redo.js";
 import { atomicWrite, readFileCapped } from "./fs-util.js";
@@ -889,6 +890,10 @@ export class RunSession {
     const baseFailures = createWakeMetricsFailureCollector();
     const baseBuildStart = wakeMetricsNow(baseFailures);
     const systemParts = buildSystemPromptParts(aproject, agent);
+    // #213: re-resolve per wake in this agent's repo dir (no cache; resume does not reuse stale facts).
+    const environmentFacts = environmentFactItems(
+      resolveConfiguredProviders(project.dispatcher.context_providers, repoDirFor(aproject, agent.name)),
+    );
     const userBuilt = buildUserPromptWithSelection(
       project,
       agent,
@@ -896,7 +901,7 @@ export class RunSession {
       unread.length,
       (state.reopened?.length ?? 0) > 0,
       this.userTask(),
-      { maxOptionalBytes: project.dispatcher.max_optional_bytes ?? null },
+      { maxOptionalBytes: project.dispatcher.max_optional_bytes ?? null, environmentFacts },
     );
     const userParts = userBuilt.parts;
     const userPartsBeforeSelection = userBuilt.partsBeforeSelection;

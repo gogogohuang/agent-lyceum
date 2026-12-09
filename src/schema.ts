@@ -137,6 +137,26 @@ export const DispatcherPartial = z
      * Does not remove required context. Not in `DISPATCHER_DEFAULTS` (doctor lists it only when written).
      */
     max_optional_bytes: z.number().int().min(0).nullable().optional(),
+    /**
+     * Opt-in environment Context Resolver providers (#213). Unset/empty = legacy (no resolution).
+     * Unknown names fail to load. Not in `DISPATCHER_DEFAULTS` (doctor lists it only when written).
+     */
+    context_providers: z
+      .array(z.enum(["repository"]))
+      .superRefine((arr, ctx) => {
+        const seen = new Set<string>();
+        arr.forEach((name, i) => {
+          if (seen.has(name)) {
+            ctx.addIssue({
+              code: "custom",
+              path: [i],
+              message: `"${name}" is used twice; names must be unique`,
+            });
+          }
+          seen.add(name);
+        });
+      })
+      .optional(),
   })
   .strict();
 
@@ -241,6 +261,10 @@ export interface DispatcherSettings {
    * Not in `DISPATCHER_DEFAULTS`, so `doctor --resolved` lists it only when written.
    */
   max_optional_bytes?: number | null;
+  /**
+   * Opt-in Context Resolver providers (#213). Unset/empty = legacy. Not in `DISPATCHER_DEFAULTS`.
+   */
+  context_providers?: ("repository")[];
 }
 
 export const DISPATCHER_DEFAULTS: DispatcherSettings = {

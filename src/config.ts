@@ -470,6 +470,9 @@ export function resolveProjectWithSources(home: string, name: string): { project
   if (raw.dispatcher.max_optional_bytes !== undefined) {
     sources["dispatcher.max_optional_bytes"] = { file: projectFile, key: "dispatcher.max_optional_bytes" };
   }
+  if (raw.dispatcher.context_providers !== undefined) {
+    sources["dispatcher.context_providers"] = { file: projectFile, key: "dispatcher.context_providers" };
+  }
   for (const rt of RUNTIMES) {
     const from = project.modelTiersFrom[rt];
     if (from) sources[`model_tiers.${rt}`] = { file: from === "project" ? projectFile : globalFile, key: `model_tiers.${rt}` };
