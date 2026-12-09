@@ -142,4 +142,22 @@ describe("selectContext", () => {
     );
     expect(out.included[0]?.content).toBe(body);
   });
+
+  it("treats duplicate ids as distinct slots (budget charged per occurrence)", () => {
+    // Two optional items share an id (e.g. the same memory path listed twice).
+    // Selection must charge each occurrence and keep/exclude by slot, not collapse on id.
+    const items = [
+      item({ id: "dup", content: "aa", required: false, priority: 1 }),
+      item({ id: "dup", content: "bb", required: false, priority: 1 }),
+      item({ id: "other", content: "c", required: false, priority: 1 }),
+    ];
+    // Budget fits one 2-byte item only → first "dup" by id tie-break among equals is both "dup"s then "other".
+    // With index-based selection: ranked by id then encounter — take first that fits.
+    const out = selectContext(items, 2);
+    expect(out.included).toHaveLength(1);
+    expect(out.excluded).toHaveLength(2);
+    expect(out.optionalBytes).toBe(2);
+    // Both remaining excluded even if one shares the taken id.
+    expect(out.excluded.map((i) => i.content).sort()).toEqual(["bb", "c"].sort());
+  });
 });

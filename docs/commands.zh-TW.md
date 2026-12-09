@@ -323,10 +323,9 @@ agent-lyceum 會驗證結果：整理前存在的每個檔案，都必須還在�
 | 待審 proposals 清單（非 solo 的 lead） | `PENDING_SHOWN` 10 | 必選 | lead 必須裁決的進行中工作 |
 | 給隊友的 `<user_task>` | `USER_TASK_LIMIT` 4 KiB | 必選 | 本 wake 的驗收基準 |
 | Handoff notes | `HANDOFF_LIMIT` 8 KiB | 必選 | 重開任務的延續 |
-| Task 的 `MEMORY.md` 區塊（無 task memory 時則為唯一 memory 目錄） | `MEMORY_INDEX_LIMIT` 4 KiB | 必選 | 此代理的持久教訓 |
-| 其他 `MEMORY.md` 區塊（global／project／shared） | 各 `MEMORY_INDEX_LIMIT` 4 KiB | 可選 | 系統提示 Memory 段仍列出目錄（指標）；超出必選者可暫緩 |
+| 每一個 `MEMORY.md` 區塊（task／project／global／shared） | 各 `MEMORY_INDEX_LIMIT` 4 KiB | 必選 | 常設教訓與回饋規則（作用中約束）；系統提示 Memory 段也會列出目錄 |
 | 本 wake 處理的 `<messages>` 本文 | `MAIL_BODY_LIMIT`／`MAIL_BATCH_LIMIT`／reply 上限 | 必選 | 本 wake 的工作 |
-| 佇列信件標題列 | 無（僅標題） | 可選 | 明確寫「本 wake 不處理」；有佇列時保留包裝 |
+| 佇列信件標題列 | 無（僅標題） | 可選 | 明確寫「本 wake 不處理」；有佇列時保留包裝（本最小範圍裡唯一的可選項） |
 | Redo／retry 通知與草稿 | redo 模組上限 | 必選 | 本次 attempt 的復原脈絡 |
 
 **附加 metrics 欄位（#211；舊列缺省 → `eval wakes` 顯示 n/a）。** `contextBytesBeforeSelection`（去掉可選項目前的 system+user UTF-8）；`includedContext`／`excludedContext`（僅 `{ id, source }` 陣列 — 從不帶原文）。`contextBytes`／`contextSources` 仍是選擇後合計。可觀測性不回饋進選擇；metrics 失敗仍隔離。

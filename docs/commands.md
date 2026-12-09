@@ -323,10 +323,9 @@ Aggregates rows written after each completed wake attempt (issue #209 Phase 1). 
 | Pending proposals list (lead, non-solo) | `PENDING_SHOWN` 10 | required | Lead must decide; live work |
 | `<user_task>` for teammates | `USER_TASK_LIMIT` 4 KiB | required | Acceptance baseline for the wake |
 | Handoff notes | `HANDOFF_LIMIT` 8 KiB | required | Task continuity on reopen |
-| Task `MEMORY.md` block (or the sole memory dir when no task memory) | `MEMORY_INDEX_LIMIT` 4 KiB | required | Durable lessons for this agent |
-| Other `MEMORY.md` blocks (global/project/shared) | `MEMORY_INDEX_LIMIT` 4 KiB each | optional | Dirs stay listed in the system Memory section (pointer); indexes beyond the required one may wait |
+| Every `MEMORY.md` block (task / project / global / shared) | `MEMORY_INDEX_LIMIT` 4 KiB each | required | Standing lessons and feedback rules (active constraints); dirs also listed in the system Memory section |
 | Handled `<messages>` bodies | `MAIL_BODY_LIMIT` / `MAIL_BATCH_LIMIT` / reply caps | required | Work for this wake |
-| Queued-message title lines | none (titles only) | optional | Explicitly not handled this wake; wrapper kept when any queued mail exists |
+| Queued-message title lines | none (titles only) | optional | Explicitly not handled this wake; wrapper kept when any queued mail exists (the only optional item in this minimum scope) |
 | Redo / retry notices and drafts | redo module caps | required | Current-attempt recovery context |
 
 **Additive metrics fields (#211; absent on older rows → `eval wakes` shows n/a).** `contextBytesBeforeSelection` (system+user UTF-8 before dropping optional items); `includedContext` / `excludedContext` (arrays of `{ id, source }` only — never raw text). `contextBytes` / `contextSources` remain the after-selection totals. Observability never feeds back into selection; metrics failures stay isolated.

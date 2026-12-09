@@ -1,9 +1,12 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Invoker, WakeResult } from "../src/adapters/index.js";
 import { ConfigError } from "../src/config.js";
 import { runTeam } from "../src/dispatcher.js";
+import type { Message } from "../src/mailbox.js";
 import { outboxDir } from "../src/policy.js";
 import {
   buildSystemPromptParts,
@@ -12,16 +15,20 @@ import {
   buildUserPromptWithSelection,
   promptSourceBytes,
 } from "../src/prompt.js";
+import { bindRunProject } from "../src/run-store.js";
 import { soloProject } from "../src/solo.js";
 import { prepareTask } from "../src/task.js";
 import { WAKE_METRICS_FILE, type WakeMetricRow } from "../src/wake-metrics.js";
 import { FULL_DONE, makeEnv, makeMemoryEnv, withSections, write, type TestEnv } from "./helpers.js";
-import type { Message } from "../src/mailbox.js";
 
 let env: TestEnv;
 afterEach(() => env?.cleanup());
 
 const OK: WakeResult = { ok: true, text: "", exitCode: 0, timedOut: false };
+
+/** Same run id as the origin/main capture script (test/fixtures/context-budget-main/META.json). */
+const GOLDEN_RUN = "20261209T120000000Z-abcdef0123456789abcdef0123456789";
+const GOLDEN_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures", "context-budget-main");
 
 function msg(
   partial: Partial<Message["meta"]> & Pick<Message["meta"], "id" | "from" | "type" | "subject">,
@@ -42,6 +49,52 @@ function msg(
 
 function join(parts: { text: string }[]): string {
   return parts.map((p) => p.text).join("");
+}
+
+function normalize(text: string, roots: string[]): string {
+  let out = text;
+  const ordered = [...new Set(roots.filter(Boolean))].sort((a, b) => b.length - a.length);
+  for (const r of ordered) out = out.split(r).join("<ROOT>");
+  const home = os.homedir();
+  if (home) out = out.split(home).join("<HOME>");
+  const envHome = process.env.HOME;
+  if (envHome && envHome !== home) out = out.split(envHome).join("<HOME>");
+  return out;
+}
+
+/** Fixture matching the origin/main capture: global + project + task MEMORY.md present. */
+function seedBudgetGolden(env: TestEnv) {
+  const runDir = path.join(env.root, GOLDEN_RUN);
+  fs.mkdirSync(runDir, { recursive: true });
+  const team = bindRunProject(env.project(), runDir, "run");
+  const lead = team.agents[team.lead]!;
+  for (const [dir, text] of [
+    [lead.memory.global!, "- [g](g.md) — global lesson\n"],
+    [lead.memory.project!, "- [p](p.md) — project lesson\n"],
+    [lead.memory.task!, "- [t](t.md) — task lesson\n"],
+  ] as const) {
+    write(path.join(dir, "MEMORY.md"), text);
+  }
+  write(path.join(team.paths.shared, "common", "COMMON.md"), "shared common for budget golden\n");
+
+  const solo = soloProject(team, "fe-member");
+  const soloAgent = solo.agents["fe-member"]!;
+  for (const [dir, text] of [
+    [soloAgent.memory.global!, "- [g](g.md) — global lesson\n"],
+    [soloAgent.memory.project!, "- [p](p.md) — project lesson\n"],
+    [soloAgent.memory.task!, "- [t](t.md) — task lesson\n"],
+  ] as const) {
+    write(path.join(dir, "MEMORY.md"), text);
+  }
+
+  const one: Message[] = [
+    msg({ id: "m1", from: "user", type: "task", subject: "do" }, withSections("task", "please"), path.join(env.root, "m1.md")),
+  ];
+  const two: Message[] = [
+    ...one,
+    msg({ id: "m2", from: "fe-member", type: "reply", subject: "later" }, withSections("reply", "queued"), path.join(env.root, "m2.md")),
+  ];
+  return { team, lead, solo, soloAgent, one, two, roots: [env.root, env.home, env.repo] };
 }
 
 describe("max_optional_bytes config", () => {
@@ -73,38 +126,63 @@ describe("max_optional_bytes config", () => {
   });
 });
 
-describe("null-budget byte identity", () => {
-  it("solo and team user prompts match the legacy assembly when budget is null", () => {
-    env = makeMemoryEnv();
-    const team = env.project();
-    const lead = team.agents[team.lead]!;
-    const member = team.agents["fe-member"]!;
-    const unread: Message[] = [
-      msg({ id: "m1", from: "user", type: "task", subject: "do" }, withSections("task", "please"), path.join(env.root, "m1.md")),
-      msg({ id: "m2", from: "fe-member", type: "reply", subject: "later" }, withSections("reply", "queued"), path.join(env.root, "m2.md")),
-    ];
+describe("origin/main byte identity (pinned goldens)", () => {
+  it("null/unset and a large budget reproduce origin/main prompts for team and solo", () => {
+    env = makeMemoryEnv("budget-golden");
+    const { team, lead, solo, soloAgent, one, two, roots } = seedBudgetGolden(env);
 
-    const teamNull = buildUserPromptWithSelection(team, lead, unread, 1, false, undefined, { maxOptionalBytes: null });
-    const teamDefault = buildUserPromptParts(team, lead, unread, 1, false);
-    expect(join(teamNull.parts)).toBe(join(teamDefault));
-    expect(join(teamNull.partsBeforeSelection)).toBe(join(teamNull.parts));
-    expect(teamNull.selection.excluded).toEqual([]);
+    const cases = [
+      { name: "team-no-queue.user.txt", project: team, agent: lead, unread: one },
+      { name: "team-queued.user.txt", project: team, agent: lead, unread: two },
+      { name: "solo-no-queue.user.txt", project: solo, agent: soloAgent, unread: one },
+      { name: "solo-queued.user.txt", project: solo, agent: soloAgent, unread: two },
+    ] as const;
 
-    const solo = soloProject(team, "fe-member");
-    const soloAgent = solo.agents["fe-member"]!;
-    const soloNull = buildUserPromptWithSelection(solo, soloAgent, unread.slice(0, 1), 1, false, undefined, {
-      maxOptionalBytes: null,
+    for (const c of cases) {
+      const golden = fs.readFileSync(path.join(GOLDEN_DIR, c.name), "utf8");
+      const unset = normalize(buildUserPrompt(c.project, c.agent, c.unread, 1, false), roots);
+      const withNull = normalize(
+        join(buildUserPromptWithSelection(c.project, c.agent, c.unread, 1, false, undefined, { maxOptionalBytes: null }).parts),
+        roots,
+      );
+      const large = normalize(
+        join(
+          buildUserPromptWithSelection(c.project, c.agent, c.unread, 1, false, undefined, {
+            maxOptionalBytes: 1_000_000,
+          }).parts,
+        ),
+        roots,
+      );
+      expect(unset, `${c.name} unset`).toBe(golden);
+      expect(withNull, `${c.name} null`).toBe(golden);
+      expect(large, `${c.name} large budget`).toBe(golden);
+    }
+  });
+});
+
+describe("required memory vs optional queued titles", () => {
+  it("keeps every memory block under budget 0 and only drops queued titles", () => {
+    env = makeMemoryEnv("budget-golden");
+    const { team, lead, two } = seedBudgetGolden(env);
+
+    const sel = buildUserPromptWithSelection(team, lead, two, 1, false, undefined, { maxOptionalBytes: 0 });
+    expect(sel.selection.excluded.length).toBeGreaterThan(0);
+    expect(sel.selection.excluded.every((i) => !i.required && i.source === "mailbox")).toBe(true);
+    expect(sel.selection.excluded.every((i) => i.id.startsWith("queued:"))).toBe(true);
+
+    const text = join(sel.parts);
+    expect(text).toContain('scope="global"');
+    expect(text).toContain('scope="project"');
+    expect(text).toContain('scope="task"');
+    expect(text).toContain("<queued_messages");
+    expect(text).toContain("</queued_messages>");
+    expect(text).not.toContain('"later"');
+
+    // No queued mail → nothing optional → excluded empty even at budget 0.
+    const noQueue = buildUserPromptWithSelection(team, lead, two.slice(0, 1), 1, false, undefined, {
+      maxOptionalBytes: 0,
     });
-    expect(join(soloNull.parts)).toBe(buildUserPrompt(solo, soloAgent, unread.slice(0, 1), 1, false));
-    expect(soloNull.selection.excluded).toEqual([]);
-
-    const withBudget = buildUserPromptWithSelection(team, member, unread, 1, false, { text: "user ask" }, { maxOptionalBytes: 0 });
-    expect(withBudget.selection.excluded.length).toBeGreaterThan(0);
-    expect(withBudget.selection.excluded.every((i) => !i.required)).toBe(true);
-    expect(join(withBudget.parts).length).toBeLessThan(join(withBudget.partsBeforeSelection).length);
-    expect(join(withBudget.parts)).toContain("<shared_context");
-    expect(join(withBudget.parts)).toContain("<messages");
-    expect(join(withBudget.parts)).not.toContain('"later"');
+    expect(noQueue.selection.excluded).toEqual([]);
   });
 });
 

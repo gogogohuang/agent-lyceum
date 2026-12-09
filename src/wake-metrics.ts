@@ -56,7 +56,7 @@ export interface WakeMetricRow {
   contextBytesBeforeSelection?: number;
   /** Optional items kept after selection (ids only). */
   includedContext?: WakeContextItemRef[];
-  /** Optional/required items left out by the budget (ids only; required are never listed here). */
+  /** Optional items left out by the budget (ids only). Required items never appear here. */
   excludedContext?: WakeContextItemRef[];
   outcome: WakeMetricOutcome;
   cancelled?: true;

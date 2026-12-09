@@ -741,9 +741,9 @@ function emitUserPromptSteps(steps: readonly UserPromptStep[], includedIds: Read
 /**
  * Build the user prompt as attributed segments, applying `maxOptionalBytes` when set.
  *
- * Optional items (see docs audit table): MEMORY.md blocks other than the task memory (dirs remain listed in the
- * system prompt), and each queued-message title line (wrapper kept so the agent still sees that mail waits).
- * Active constraints (COMMON, records, handled mail, handoff, task memory, …) stay required.
+ * Optional items (see docs audit table): each queued-message title line only (wrapper kept so the agent still
+ * sees that mail waits). Every MEMORY.md block (task/project/global/shared), COMMON, records, handled mail,
+ * handoff, … stay required.
  */
 export function buildUserPromptWithSelection(
   project: ResolvedProject,
@@ -800,26 +800,24 @@ export function buildUserPromptWithSelection(
   }
 
   const memDirs = [...Object.values(agent.sharedMemory ?? {}), ...memoryDirs(agent)];
-  const taskDir = agent.memory.task;
-  const requiredMemDir = taskDir && memDirs.includes(taskDir) ? taskDir : memDirs[memDirs.length - 1];
-  let memOptionalRank = memDirs.length;
+  const seenMemDirs = new Map<string, number>();
   for (const dir of memDirs) {
-    const blockLines = attrLines("memory", ["", ...memoryBlock(agent, dir)]);
-    const content = ["", ...memoryBlock(agent, dir)].join("\n");
-    const required = dir === requiredMemDir;
-    // Leading "\n" from join with the previous segment is charged as framing on optional items.
+    const block = memoryBlock(agent, dir);
+    const blockLines = attrLines("memory", ["", ...block]);
+    const content = ["", ...block].join("\n");
+    const n = seenMemDirs.get(dir) ?? 0;
+    seenMemDirs.set(dir, n + 1);
+    // Standing lessons: every memory index is required. Unique id if the same path is listed twice.
     pushItem(
       {
-        id: `memory:${dir}`,
+        id: n === 0 ? `memory:${dir}` : `memory:${dir}#${n}`,
         source: "memory",
         content,
-        required,
-        priority: required ? 0 : memOptionalRank,
-        framingBytes: required ? 0 : 1,
+        required: true,
+        priority: 0,
       },
       blockLines,
     );
-    memOptionalRank -= 1;
   }
 
   const sorted = [...unread].sort((a, b) => path.basename(a.file).localeCompare(path.basename(b.file)));

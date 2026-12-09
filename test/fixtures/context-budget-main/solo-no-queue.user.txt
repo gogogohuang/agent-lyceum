@@ -1,0 +1,36 @@
+<shared_context source="COMMON.md">
+shared common for budget golden
+</shared_context>
+
+<memory scope="global" dir="<ROOT>/agents/fe-member/memory" index="MEMORY.md">
+- [g](g.md) — global lesson
+</memory>
+
+<memory scope="project" dir="<ROOT>/projects/budget-golden/agents/fe-member/memory" index="MEMORY.md">
+- [p](p.md) — project lesson
+</memory>
+
+<memory scope="task" dir="<ROOT>/projects/budget-golden/task-memory/20261209T120000000Z-abcdef0123456789abcdef0123456789/fe-member" index="MEMORY.md">
+- [t](t.md) — task lesson
+</memory>
+
+<messages count="1">
+<message>
+id: m1
+from: user
+type: task
+thread: m1
+subject: do
+
+please
+
+## Goal
+x
+## Acceptance criteria
+- `npm test`
+## Scope
+None
+## Upstream
+None
+</message>
+</messages>

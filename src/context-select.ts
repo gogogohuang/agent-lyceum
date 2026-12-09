@@ -52,11 +52,10 @@ export function compareContextItemIds(a: string, b: string): number {
  */
 export function selectContext(items: readonly ContextItem[], budget: number | null): ContextSelection {
   const required = items.filter((i) => i.required);
-  const optional = items.filter((i) => !i.required);
   const requiredBytes = required.reduce((n, i) => n + contextItemBytes(i), 0);
 
   if (budget === null) {
-    const optionalBytes = optional.reduce((n, i) => n + contextItemBytes(i), 0);
+    const optionalBytes = items.filter((i) => !i.required).reduce((n, i) => n + contextItemBytes(i), 0);
     return {
       included: [...items],
       excluded: [],
@@ -66,18 +65,24 @@ export function selectContext(items: readonly ContextItem[], budget: number | nu
     };
   }
 
-  const ranked = [...optional].sort((a, b) => {
-    if (b.priority !== a.priority) return b.priority - a.priority;
-    return compareContextItemIds(a.id, b.id);
+  // Index-based take: duplicate ids are distinct slots (budget charged per occurrence).
+  const optionalIndexed = items
+    .map((item, index) => ({ item, index }))
+    .filter((x) => !x.item.required);
+  const ranked = [...optionalIndexed].sort((a, b) => {
+    if (b.item.priority !== a.item.priority) return b.item.priority - a.item.priority;
+    const byId = compareContextItemIds(a.item.id, b.item.id);
+    if (byId !== 0) return byId;
+    return a.index - b.index;
   });
 
-  const take = new Set<string>();
+  const take = new Set<number>();
   let remaining = budget;
   let optionalBytes = 0;
   for (const cand of ranked) {
-    const cost = contextItemBytes(cand);
+    const cost = contextItemBytes(cand.item);
     if (cost <= remaining) {
-      take.add(cand.id);
+      take.add(cand.index);
       remaining -= cost;
       optionalBytes += cost;
     }
@@ -85,10 +90,10 @@ export function selectContext(items: readonly ContextItem[], budget: number | nu
 
   const included: ContextItem[] = [];
   const excluded: ContextItem[] = [];
-  for (const i of items) {
-    if (i.required || take.has(i.id)) included.push(i);
+  items.forEach((i, index) => {
+    if (i.required || take.has(index)) included.push(i);
     else excluded.push(i);
-  }
+  });
 
   return {
     included,
