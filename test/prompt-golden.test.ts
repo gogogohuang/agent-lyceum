@@ -494,4 +494,54 @@ describe.skipIf(!HAS_PARTS)("prompt parts invariants (after refactor)", () => {
       }
     }
   });
+
+  it("attributes project.name to project with independent expected byte counts", () => {
+    // Expectations are literals / hand-built strings — not taken from parts output.
+    const PROJECT_NAME = "demo";
+    const nameBytes = Buffer.byteLength(PROJECT_NAME, "utf8");
+    const commonBody = "# shared\n目標：穩定 🚀\n中文與 emoji 測試";
+    const expectedUserProject = Buffer.byteLength(
+      `<shared_context source="COMMON.md">\n${commonBody}\n</shared_context>`,
+      "utf8",
+    );
+
+    // Case 1: empty-mailbox member — system project bytes are exactly the one name occurrence.
+    {
+      const p = teamBound();
+      seedCommonAndMemory(p, "fe-member");
+      const agent = p.agents["fe-member"]!;
+      const sysParts = partsApi.buildSystemPromptParts!(p, agent);
+      const userPartsBuilt = partsApi.buildUserPromptParts!(p, agent, []);
+      const sysBytes = partsApi.promptSourceBytes!(sysParts);
+      const userBytes = partsApi.promptSourceBytes!(userPartsBuilt);
+
+      const projectSysText = sysParts.filter((s) => s.source === "project").map((s) => s.text).join("");
+      expect(projectSysText, "member system project text is only the name").toBe(PROJECT_NAME);
+      expect(sysBytes.bySource.project, "member system project bytes").toBe(nameBytes);
+      expect(userBytes.bySource.project, "member user project bytes (COMMON only)").toBe(expectedUserProject);
+
+      // Exact per-source for the system prompt: persona + protocol + project + memory (+ empty others).
+      expect(sysBytes.bySource.mailbox).toBe(0);
+      expect(sysBytes.bySource.redo).toBe(0);
+      expect(sysBytes.bySource.persona + sysBytes.bySource.protocol + sysBytes.bySource.project + sysBytes.bySource.memory).toBe(
+        sysBytes.total,
+      );
+      env.cleanup();
+    }
+
+    // Case 2: empty-mailbox lead — same name attribution on the system prompt.
+    {
+      const p = teamBound();
+      seedCommonAndMemory(p, p.lead);
+      const agent = p.agents[p.lead]!;
+      const sysParts = partsApi.buildSystemPromptParts!(p, agent);
+      const sysBytes = partsApi.promptSourceBytes!(sysParts);
+      const projectSysText = sysParts.filter((s) => s.source === "project").map((s) => s.text).join("");
+      expect(projectSysText, "lead system project text is only the name").toBe(PROJECT_NAME);
+      expect(sysBytes.bySource.project, "lead system project bytes").toBe(nameBytes);
+      expect(sysBytes.bySource.mailbox).toBe(0);
+      expect(sysBytes.bySource.redo).toBe(0);
+      env.cleanup();
+    }
+  });
 });
