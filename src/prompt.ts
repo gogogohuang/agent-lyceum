@@ -716,6 +716,11 @@ export function userTaskBlock(project: ResolvedProject, agent: ResolvedAgent, un
 /** Options for optional-context budget (#211). `maxOptionalBytes` unset/`null` = legacy (include every optional item). */
 export interface UserPromptBuildOpts {
   maxOptionalBytes?: number | null;
+  /**
+   * Optional environment facts from the Context Resolver (#213), already turned into ContextItems.
+   * Empty/undefined keeps prompts byte-identical to before #213.
+   */
+  environmentFacts?: ContextItem[];
 }
 
 export interface UserPromptBuildResult {
@@ -787,6 +792,11 @@ export function buildUserPromptWithSelection(
   if (agent.name === project.lead && !project.solo) pushFixed(...attrLines("project", pendingProposalLines(project)));
 
   pushFixed(...attrLines("project", userTaskBlock(project, agent, unread, userTask?.text, userTask?.file)));
+
+  for (const item of opts?.environmentFacts ?? []) {
+    const blockLines = attrLines(item.source, item.content.split("\n"));
+    pushItem(item, blockLines);
+  }
 
   const handoffFile = handoff ? sharedIndex(project) : undefined;
   const notes = handoffFile ? readCapped(handoffFile, HANDOFF_LIMIT) : undefined;
