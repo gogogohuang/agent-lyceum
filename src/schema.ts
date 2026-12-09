@@ -18,6 +18,11 @@ export function isGrokModel(model: string | undefined): boolean {
   return !!model && model.trim().toLowerCase().startsWith("grok");
 }
 
+/** Models the cursor runtime accepts: grok-* or Cursor's own `auto` router (never inferred; needs an explicit `runtime: cursor`). */
+export function isCursorModel(model: string | undefined): boolean {
+  return isGrokModel(model) || model?.trim().toLowerCase() === "auto";
+}
+
 /** Guess the runtime from a model name: Claude aliases/IDs -> claude-code, GPT/o-series/codex names -> codex. */
 export function inferRuntime(model: string | undefined): Runtime | undefined {
   if (!model) return undefined;
