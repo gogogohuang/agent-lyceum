@@ -1,6 +1,7 @@
 import { tidyAgent } from "./memory-tidy.js";
 import fs from "node:fs";
 import path from "node:path";
+import { performance } from "node:perf_hooks";
 import { invokeWithSandboxChecks } from "./sandbox-invocation.js";
 import { realInvoker, type Invoker, type WakeResult } from "./adapters/index.js";
 import type { ResolvedAgent, ResolvedProject } from "./config.js";
@@ -23,9 +24,10 @@ import { unboundCommands } from "./task-bind.js";
 import { capBatch, DEFAULT_MAX_AWAKE } from "./wake-cap.js";
 import { wakeIsReadOnly } from "./playbook.js";
 import { coordinatePolicy, ensureReviewerProposalDir, inboxDir, osSandboxAvailable, outboxDir, proposalsDir, readOnlyPolicy, sharedIndex } from "./policy.js";
-import { buildSystemPrompt, buildUserPrompt, pickMessages } from "./prompt.js";
-import { collectDrafts, priorFailedAttempts, redoUserPrompt, type DraftsResult, type PriorAttempt } from "./redo.js";
+import { buildSystemPromptParts, buildUserPromptParts, pickMessages, promptSourceBytes } from "./prompt.js";
+import { collectDrafts, priorFailedAttempts, redoUserPromptParts, type DraftsResult, type PriorAttempt } from "./redo.js";
 import { atomicWrite, readFileCapped } from "./fs-util.js";
+import { buildWakeMetricRow, classifyWakeReason, emitWakeMetricBestEffort } from "./wake-metrics.js";
 import type { RunOutcome } from "./schema.js";
 import { trailers, withTrailers, type WorkerRef } from "./attribution.js";
 import { agentGit, assertWorktreeRunnable, beginCheckoutRun, checkoutHeadProblem, collectAgentChanges, commitWorkspace, dirtyPaths, existingAgentWorkspace, finishCheckoutBranch, finishLeadBranch, integrateAgentChanges, prepareAgentWorkspace, recutLeadWorkspace, refusedIntegration, remoteBaseNote, borrowedEdits, restoreWorkspaceEdits, rollbackCheckoutStart, snapshotBase, snapshotCheckout, snapshotCommit, snapshotHead, toplevel, workspaceDirty, workspaceStatusPaths, workingTreeHash, PINNED_CONFIG, type AgentWorkspace, type ChangeSet, type IntegrationResult, type ResultBranch, type WorkspacePlan, type WorkspaceMode } from "./worktree.js";
@@ -850,16 +852,23 @@ export class RunSession {
     const aproject = Object.keys(spaces).length ? { ...project, workspaces: spaces } : project;
     const coordinate = agent.name === project.lead && !project.solo;
     const readOnly = coordinate || (agent.name !== project.lead && wakeIsReadOnly(unread.map((m) => ({ type: m.meta.type, playbook: m.meta.playbook, read_only: m.meta.read_only }))));
+    const joinParts = (parts: ReadonlyArray<{ text: string }>) => parts.map((p) => p.text).join("");
+    const baseBuildStart = performance.now();
+    const systemParts = buildSystemPromptParts(aproject, agent);
+    const userParts = buildUserPromptParts(project, agent, queue, unread.length, (state.reopened?.length ?? 0) > 0, this.userTask());
+    const baseBuildMs = Math.round(performance.now() - baseBuildStart);
     const base = {
       project: aproject,
       agent,
       workDir,
       workspace: spaces[agent.name],
-      systemPrompt: buildSystemPrompt(aproject, agent),
-      userPrompt: buildUserPrompt(project, agent, queue, unread.length, (state.reopened?.length ?? 0) > 0, this.userTask()),
+      systemPrompt: joinParts(systemParts),
+      userPrompt: joinParts(userParts),
       timeoutSec: cfg.wake_timeout_sec,
       policy: coordinate ? coordinatePolicy(aproject, agent) : readOnly ? readOnlyPolicy(aproject, agent) : undefined,
     };
+    // First actual attempt of this wake owns the one-time base prompt construction time.
+    let baseAttributed = false;
     const ws = spaces[agent.name];
     if (readOnly) {
       try {
@@ -968,6 +977,7 @@ export class RunSession {
         );
       },
       invoke: async (c, ctx) => {
+        const durationStart = performance.now();
         calls++;
         this.syncCooldowns();
         const attempt = ctx.attempt;
@@ -983,14 +993,37 @@ export class RunSession {
         say(`[round ${roundsLabel(state.rounds, state.max_rounds)}] waking ${agent.name} (${chain ? modelLabel(c) : agent.runtime}${c.tiered ? `, tier ${tier}` : ""})${retryN ? ` — retry ${retryN}` : ""}`);
         // Retry and redo load the session stored before this attempt. A new mail stored nothing (it was dropped above).
         const sessionId = agent.resume && (attempt > 0 || redo.prior.length > 0) ? state.sessions[sessionKey] : undefined;
-        const userPrompt = redoUserPrompt(base.userPrompt, { attempt, error: ctx.previous?.error, prior: redo.prior, drafts: redo.drafts, taskMemory: agent.memory.task });
+        const attemptBuildStart = performance.now();
+        const finalUserParts = redoUserPromptParts(userParts, {
+          attempt,
+          error: ctx.previous?.error,
+          prior: redo.prior,
+          drafts: redo.drafts,
+          taskMemory: agent.memory.task,
+        });
+        const userPrompt = joinParts(finalUserParts);
+        let contextBuildMs = Math.round(performance.now() - attemptBuildStart);
+        if (!baseAttributed) {
+          contextBuildMs += baseBuildMs;
+          baseAttributed = true;
+        }
+        const context = promptSourceBytes([...systemParts, ...finalUserParts]);
         const handling = unread.map((m) => ({ from: m.meta.from, type: m.meta.type, subject: m.meta.subject, brief: briefOf(m.body), digest: digestOf(m.meta.type, m.body) }));
         // What the panel shows for the message being worked on is uncut; the wake record below keeps the short digest.
         const activeHandling = unread.map((m, i) => ({ ...handling[i]!, digest: digestOf(m.meta.type, m.body, true) }));
         state.active[agent.name] = { round, since: new Date(started).toISOString(), handling: activeHandling };
         this.saveState();
+        let runtimeMs: number | undefined;
+        const timedInvoke: Invoker = async (input) => {
+          const t0 = performance.now();
+          try {
+            return await invoke(input);
+          } finally {
+            runtimeMs = Math.round(performance.now() - t0);
+          }
+        };
         const result: WakeResult = await invokeWithSandboxChecks(
-          invoke,
+          timedInvoke,
           {
             ...base,
             agent: runAs,
@@ -1050,6 +1083,34 @@ export class RunSession {
           ...(tier ? { tier } : {}),
         });
         this.saveState();
+        fault("wake-metrics:before-append");
+        emitWakeMetricBestEffort({
+          runDir,
+          log: (event, fields) => log(event, fields),
+          build: () =>
+            buildWakeMetricRow({
+              runId: state.run_id,
+              round,
+              agentId: agent.name,
+              reason: classifyWakeReason({
+                candidate: c,
+                attempt,
+                redoPriorCount: redo.prior.length,
+                agentId: agent.name,
+                leadId: project.lead,
+                messages: unread.map((m) => ({ from: m.meta.from, type: m.meta.type, created: m.meta.created })),
+                lastReopenedAt: state.reopened?.at(-1)?.at,
+              }),
+              attempt,
+              durationMs: Math.round(performance.now() - durationStart),
+              contextBuildMs,
+              runtimeMs,
+              contextBytes: context.total,
+              contextSources: context.bySource,
+              ok: result.ok,
+              cancelled: result.cancelled,
+            }),
+        });
         if (result.ok) {
           attempts.set(agent.name, finishAttempt(runDir, att.id, "output_ready"));
           if (agent.resume && !result.sessionId && !state.sessions[sessionKey] && !noSessionNoted.has(agent.name)) {
