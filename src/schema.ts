@@ -150,7 +150,7 @@ export const DispatcherPartial = z
             ctx.addIssue({
               code: "custom",
               path: [i],
-              message: `dispatcher.context_providers: "${name}" is used twice; names must be unique`,
+              message: `"${name}" is used twice; names must be unique`,
             });
           }
           seen.add(name);

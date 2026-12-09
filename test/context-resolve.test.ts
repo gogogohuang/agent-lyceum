@@ -379,6 +379,39 @@ describe("follow-up: remote grammar", () => {
     expect(parseGithubStyleRemote("file:///tmp/repo.git")).toBeNull();
     expect(parseGithubStyleRemote("git@github.com:owner//repo.git")).toBeNull();
   });
+
+  it("treats an SCP authority ending at the first colon as ambiguous when the path is not owner/repo", () => {
+    // Git addresses host `mirror` with path `upstream@github.com:team/widgets.git`.
+    const raw = "mirror:upstream@github.com:team/widgets.git";
+    expect(parseGithubStyleRemote(raw)).toBeNull();
+    expect(parseGithubStyleRemote("git@github.com:owner/repo.git")).toEqual({
+      host: "github.com",
+      ownerRepo: "owner/repo",
+    });
+    expect(parseGithubStyleRemote("github.com:owner/repo")).toEqual({
+      host: "github.com",
+      ownerRepo: "owner/repo",
+    });
+
+    const fact = resolveRepository("/wt/mirror-scp", (_cwd, args) => {
+      if (args[0] === "rev-parse") return { ok: true, stdout: "true" };
+      return { ok: true, stdout: raw };
+    });
+    expect(fact.status).toBe("ambiguous");
+    expect(fact.value).toBeUndefined();
+
+    env = makeEnv();
+    const team = bindRunProject(env.project(), path.join(env.root, "run"), "run");
+    const lead = team.agents[team.lead]!;
+    write(path.join(team.paths.shared, "common", "COMMON.md"), "common\n");
+    const unread = [msg("m1", withSections("task", "please"), path.join(env.root, "m1.md"))];
+    const built = buildUserPromptWithSelection(team, lead, unread, 1, false, undefined, {
+      environmentFacts: environmentFactItems([fact]),
+    });
+    const text = built.parts.map((p) => p.text).join("");
+    expect(text).not.toContain("<environment_facts>");
+    expect(text).not.toMatch(/github\.com\/team\/widgets|mirror\/upstream/);
+  });
 });
 
 describe("follow-up: worktree check and GIT_DIR", () => {
@@ -473,7 +506,18 @@ describe("follow-up: duplicate context_providers", () => {
       ),
     );
     expect(() => env.project()).toThrow(ConfigError);
-    expect(() => env.project()).toThrow(/context_providers/);
+    try {
+      env.project();
+      expect.unreachable("expected ConfigError");
+    } catch (e) {
+      expect(e).toBeInstanceOf(ConfigError);
+      expect((e as Error).message).toMatch(
+        /dispatcher\.context_providers\.1: "repository" is used twice; names must be unique/,
+      );
+      expect((e as Error).message).not.toMatch(
+        /dispatcher\.context_providers\.1: dispatcher\.context_providers:/,
+      );
+    }
   });
 });
 
@@ -550,6 +594,7 @@ describe("follow-up: wake entry point", () => {
     originByDir.set(firstDirs.lead!, "git@github.com:org/lead-v2.git");
     originByDir.set(firstDirs["fe-member"]!, "git@github.com:org/fe-member-v2.git");
 
+    let resumeEnvBlock: string | undefined;
     await runTeam({
       project: env.project(),
       resume: loadRunState(runDir),
@@ -557,17 +602,19 @@ describe("follow-up: wake entry point", () => {
       log: () => {},
       invoker: async (i) => {
         if (i.agent.name === "lead") {
-          expect(i.userPrompt).toContain("repository: github.com/org/lead-v2");
+          const m = i.userPrompt.match(/<environment_facts>[\s\S]*?<\/environment_facts>/);
+          if (resumeEnvBlock === undefined && m) resumeEnvBlock = m[0]!;
           send(i, "lead", "done", "again");
         }
         return OK;
       },
     });
+    expect(resumeEnvBlock).toContain("repository: github.com/org/lead-v2");
     expect(calls.length).toBeGreaterThan(beforeResume);
 
     setContextGitRunnerForTest(undefined);
     const afterEnabled = calls.length;
-    env.editProjectYaml((t) => t.replace(/\n  context_providers: \["repository"\]/, ""));
+    env.editProjectYaml((t) => t.replace(/\n {2}context_providers: \["repository"\]/, ""));
     const projectOff = env.project();
     expect(projectOff.dispatcher.context_providers).toBeUndefined();
     const callsOff: typeof calls = [];

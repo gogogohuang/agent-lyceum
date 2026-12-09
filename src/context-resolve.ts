@@ -104,10 +104,11 @@ export function parseGithubStyleRemote(raw: string): ParsedRemote | null {
     return ownerRepoFromHostPath(host, url.pathname);
   }
 
-  // Unambiguous SCP: [user@]host:path — host has no `/`, path does not start with `/`.
-  const scp = /^(?:[^@\s/]+@)?([^:/\s]+):([^/].*)$/.exec(trimmed);
+  // Unambiguous SCP: [user@]host:path — authority ends at the first colon
+  // (optional user must not contain `:`), host has no `/`, path does not start with `/`.
+  const scp = /^(?:([^:@\s/]+)@)?([^:/\s]+):([^/].*)$/.exec(trimmed);
   if (scp) {
-    return ownerRepoFromHostPath(scp[1]!, scp[2]!);
+    return ownerRepoFromHostPath(scp[2]!, scp[3]!);
   }
 
   return null;
