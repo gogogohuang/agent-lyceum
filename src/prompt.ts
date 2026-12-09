@@ -171,7 +171,12 @@ function joinPromptParts(parts: readonly PromptSegment[]): string {
   return parts.map((p) => p.text).join("");
 }
 
-/** Sum UTF-8 bytes already present in `parts`; does not rebuild or reread sources. */
+/**
+ * Sum UTF-8 bytes already present in `parts`; does not rebuild or reread sources.
+ *
+ * Totals are exact only when segment boundaries do not split a UTF-16 surrogate pair.
+ * Builders only split at ASCII separators/tags, so normal assembly stays well-formed.
+ */
 export function promptSourceBytes(parts: readonly PromptSegment[]): { total: number; bySource: Record<PromptSource, number> } {
   const bySource: Record<PromptSource, number> = { protocol: 0, persona: 0, project: 0, memory: 0, mailbox: 0, redo: 0 };
   let total = 0;
