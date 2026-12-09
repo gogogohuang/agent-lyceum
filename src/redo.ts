@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { cutUtf8, readRegularFileCappedNoFollow, trimPartialUtf8 } from "./fs-util.js";
 import type { AttemptRecord, ClaimRecord } from "./message-store.js";
+import type { PromptSegment } from "./prompt.js";
 
 /** An earlier attempt of the same agent at the same message that failed: what a redo starts from. */
 export interface PriorAttempt {
@@ -289,17 +290,47 @@ export function collectDrafts(runDir: string, prior: PriorAttempt[], budget = DR
 
 const TASK_MEMORY = (dir?: string) => (dir ? ` Read your task memory (\`${dir}\`) first: progress you recorded there survives a failed attempt.` : "");
 
+function retryNotice(error: string | undefined, drafts: boolean, taskMemory?: string): string {
+  const mail = drafts ? "Its mail was set aside, not delivered: see the drafts below." : "Its mail was discarded.";
+  return `\n\n# Retry notice\nYour previous attempt at this wake-up failed${error ? ` (${error})` : ""} after possibly changing files already. ${mail} Check the current state of the repository before redoing the work, and send the mail again.${TASK_MEMORY(taskMemory)}`;
+}
+
+function redoNotice(last: PriorAttempt, drafts: boolean, taskMemory?: string): string {
+  return `\n\n# Redo notice\nAn earlier attempt at this message did not finish (${last.error}; attempt ${last.id}). It may have changed files already, and its mail was set aside, not delivered${drafts ? ": see the drafts below" : ""}. Check the current state of the repository before redoing the work, and send the mail again.${TASK_MEMORY(taskMemory)}`;
+}
+
+/**
+ * Attribute redo/retry notice (and optional drafts) onto an already-built user-prompt parts list.
+ * The leading `\\n\\n` of each notice belongs to the redo segment (separator → following).
+ */
+export function redoUserPromptParts(
+  base: PromptSegment[],
+  o: { attempt: number; error?: string; prior: PriorAttempt[]; drafts: string; taskMemory?: string },
+): PromptSegment[] {
+  if (o.attempt > 0) {
+    const out: PromptSegment[] = [...base, { source: "redo", text: retryNotice(o.error, !!o.drafts, o.taskMemory) }];
+    if (o.drafts) out.push({ source: "redo", text: `\n\n${o.drafts}` });
+    return out;
+  }
+  const last = o.prior[0];
+  if (!last) return base;
+  const out: PromptSegment[] = [...base, { source: "redo", text: redoNotice(last, !!o.drafts, o.taskMemory) }];
+  if (o.drafts) out.push({ source: "redo", text: `\n\n${o.drafts}` });
+  return out;
+}
+
 /** Prompt for a repeat attempt in the same wake-up: the earlier one failed and may have changed things already. */
 export function retryPrompt(prompt: string, error: string | undefined, o: { drafts: boolean; taskMemory?: string }): string {
-  const mail = o.drafts ? "Its mail was set aside, not delivered: see the drafts below." : "Its mail was discarded.";
-  return `${prompt}\n\n# Retry notice\nYour previous attempt at this wake-up failed${error ? ` (${error})` : ""} after possibly changing files already. ${mail} Check the current state of the repository before redoing the work, and send the mail again.${TASK_MEMORY(o.taskMemory)}`;
+  // Opaque string base: attribution of the base is lost; Parts API is the attributed path.
+  return [{ source: "project" as const, text: prompt }, { source: "redo" as const, text: retryNotice(error, o.drafts, o.taskMemory) }]
+    .map((p) => p.text)
+    .join("");
 }
 
 /** The user prompt for this invoke: `base`, a Retry or Redo notice when there is something to redo, then the drafts. No IO. */
 export function redoUserPrompt(base: string, o: { attempt: number; error?: string; prior: PriorAttempt[]; drafts: string; taskMemory?: string }): string {
-  const tail = o.drafts ? `\n\n${o.drafts}` : "";
-  if (o.attempt > 0) return `${retryPrompt(base, o.error, { drafts: !!o.drafts, taskMemory: o.taskMemory })}${tail}`;
-  const last = o.prior[0];
-  if (!last) return base;
-  return `${base}\n\n# Redo notice\nAn earlier attempt at this message did not finish (${last.error}; attempt ${last.id}). It may have changed files already, and its mail was set aside, not delivered${o.drafts ? ": see the drafts below" : ""}. Check the current state of the repository before redoing the work, and send the mail again.${TASK_MEMORY(o.taskMemory)}${tail}`;
+  // Opaque string base cannot keep per-source split; wrap as one project segment for the single assembly path.
+  return redoUserPromptParts([{ source: "project", text: base }], o)
+    .map((p) => p.text)
+    .join("");
 }

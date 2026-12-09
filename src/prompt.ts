@@ -110,6 +110,96 @@ const NO_DAEMONS_RULE =
 const OPEN_PR_RULE =
   "Add the frontmatter line `open_pr: true` to `done` only when the user's task explicitly asks for a pull request; otherwise leave it out. It only has an effect when the run ends `completed` with changes on its own branch, and agent-lyceum (not you) then pushes the branch and opens the pull request. Keep agent and role names out of the report, because it becomes the pull request description.";
 
+/**
+ * Prompt byte attribution (issue #209 / plan D11). These are UTF-8 assembly bytes, not provider input tokens.
+ *
+ * Boundary (reviewer-approved; PR-B metrics docs may copy this):
+ * - project = configured project fields rendered verbatim (`name`, `lead`, configured `dir` when
+ *   `repoDirFor` returns `project.dir`) plus COMMON.md, records, pending proposals, user task.
+ * - protocol = run-specific routing coordinates and instruction text: generated workspace paths and
+ *   branch strings, derived recipient/mate name lists, outbox and write-scope instructions, proposal
+ *   destinations and run prefixes, the handoff destination directory. Fixed protocol text also
+ *   includes `reviewerProposalRules`, playbook / wake-economy / parallel / tier sections, shared rules.
+ * - persona: the agent persona text (`readPersona`).
+ * - memory: the Memory section in the system prompt (team and solo), `memoryBlock` output, handoff notes.
+ * - mailbox: handled and queued messages including their wrapper tags.
+ * - redo: Retry notice / Redo notice and the drafts block.
+ *
+ * Wrapper tags and placeholders (`(empty)`, `(no message)`, truncation notes) belong to the source they wrap.
+ * Join separators (`\n`) belong to the FOLLOWING segment. Split interpolated values only at the value;
+ * join separators still belong to the following segment. No invented separator: the sum of all segment
+ * bytes equals `Buffer.byteLength` of the final string.
+ */
+export type PromptSource = "protocol" | "persona" | "project" | "memory" | "mailbox" | "redo";
+
+export interface PromptSegment {
+  source: PromptSource;
+  text: string;
+}
+
+type AttrLine = {
+  source: PromptSource;
+  line: string;
+  /** Separator placed on this piece when appending after the previous piece. Default `"\\n"` (join separators belong to the following segment). Use `""` for mid-line splits. */
+  sep?: "\n" | "";
+};
+
+function attrLines(source: PromptSource, lines: readonly string[]): AttrLine[] {
+  return lines.map((line) => ({ source, line }));
+}
+
+/** One logical line split across sources; pieces after the first glue with `sep: ""` (no invented separator). */
+function splitAttributedLine(pieces: ReadonlyArray<{ source: PromptSource; text: string }>): AttrLine[] {
+  return pieces.map((p, i) => (i === 0 ? { source: p.source, line: p.text } : { source: p.source, line: p.text, sep: "" as const }));
+}
+
+/** Configured `project.dir` → project; a generated workspace path from `repoDirFor` → protocol. */
+function attributedRepoDir(project: ResolvedProject, agentName: string): { source: PromptSource; text: string } {
+  const dir = repoDirFor(project, agentName);
+  return { source: dir === project.dir ? "project" : "protocol", text: dir };
+}
+
+/** Merge consecutive same-source pieces; a source change keeps the joining separator on the following segment. */
+function joinAttributed(lines: AttrLine[]): PromptSegment[] {
+  if (lines.length === 0) return [];
+  const parts: PromptSegment[] = [];
+  let source = lines[0]!.source;
+  let text = lines[0]!.line;
+  for (let i = 1; i < lines.length; i++) {
+    const L = lines[i]!;
+    const sep = L.sep ?? "\n";
+    if (L.source === source) text += `${sep}${L.line}`;
+    else {
+      parts.push({ source, text });
+      source = L.source;
+      text = `${sep}${L.line}`;
+    }
+  }
+  parts.push({ source, text });
+  return parts;
+}
+
+function joinPromptParts(parts: readonly PromptSegment[]): string {
+  return parts.map((p) => p.text).join("");
+}
+
+/**
+ * Sum UTF-8 bytes already present in `parts`; does not rebuild or reread sources.
+ *
+ * Totals are exact only when segment boundaries do not split a UTF-16 surrogate pair.
+ * Builders only split at ASCII separators/tags, so normal assembly stays well-formed.
+ */
+export function promptSourceBytes(parts: readonly PromptSegment[]): { total: number; bySource: Record<PromptSource, number> } {
+  const bySource: Record<PromptSource, number> = { protocol: 0, persona: 0, project: 0, memory: 0, mailbox: 0, redo: 0 };
+  let total = 0;
+  for (const p of parts) {
+    const n = Buffer.byteLength(p.text, "utf8");
+    bySource[p.source] += n;
+    total += n;
+  }
+  return { total, bySource };
+}
+
 /** A project persona is injected into every wake-up. Cap it, and refuse a FIFO or other non-file, so one write cannot stall the dispatcher. */
 export const PERSONA_LIMIT = 64 * 1024;
 
@@ -164,59 +254,76 @@ function writeScopeRules(project: ResolvedProject, agent: ResolvedAgent): string
   ];
 }
 
-/** The protocol of an agent working alone: no teammates, no ask. `run --agent` still ends with a `done` mail; `call` just answers. */
-export function buildSoloSystemPrompt(project: ResolvedProject, agent: ResolvedAgent): string {
+/** Solo system prompt as attributed segments (persona / protocol / memory). */
+function buildSoloSystemPromptParts(project: ResolvedProject, agent: ResolvedAgent): PromptSegment[] {
   const isCall = project.solo === "call";
-  const lines: string[] = [readPersona(agent), "", "---", "", "# Solo protocol (injected by agent-lyceum)", ""];
-  lines.push(
-    `You are **${agent.name}**, working alone: there is no team, no lead and nobody to mail, and you cannot ask the user questions. You work in \`${repoDirFor(project, agent.name)}\`.`,
-    isCall
-      ? "Do the task you are given. Your final reply text is printed to the user as your answer, so end with the answer or a short report of what you did; nothing else is delivered."
-      : "",
-  );
+  const lines: AttrLine[] = [
+    { source: "persona", line: readPersona(agent) },
+    ...attrLines("protocol", ["", "---", "", "# Solo protocol (injected by agent-lyceum)", ""]),
+    ...splitAttributedLine([
+      {
+        source: "protocol",
+        text: `You are **${agent.name}**, working alone: there is no team, no lead and nobody to mail, and you cannot ask the user questions. You work in \``,
+      },
+      attributedRepoDir(project, agent.name),
+      { source: "protocol", text: "`." },
+    ]),
+    // Preserve the old second-line slot: call instruction, or "" so Finishing stays after a blank line.
+    ...attrLines("protocol", [
+      isCall
+        ? "Do the task you are given. Your final reply text is printed to the user as your answer, so end with the answer or a short report of what you did; nothing else is delivered."
+        : "",
+    ]),
+  ];
   if (!isCall) {
     lines.push(
-      "## Finishing",
-      `When the job is finished, create a Markdown file (any name ending in \`.md\`) directly inside \`${outboxDir(project, agent.name)}\` with this exact shape:`,
-      "",
-      "```",
-      "---",
-      "type: done",
-      "subject: <short subject>",
-      "outcome: completed|partial|blocked|failed",
-      "---",
-      "",
-      "## Result",
-      "## Files",
-      "## Verification",
-      "## Not done",
-      "```",
-      "",
-      "That ends the run. `## Result` is the actual deliverable or conclusion (not just \"done\"), `## Files` the paths you created or changed, `## Verification` what you ran or checked and what it showed, `## Decisions` the choices you made that the task did not specify and the assumptions you relied on (or `None`). Hold one `### <short decision title>` block per decision, each with the labelled lines `**Context:**` (why a choice was needed), `**Decision:**` (what was chosen), `**Alternatives:**` (what was rejected and why) and `**Consequences:**` (what follows from the choice: trade-offs, things to watch); leave follow-ups to `## Not done`, `## Not done` anything skipped or unverified (or `None`). Only `completed` means success and it needs all five headings; it should also carry `## Spot-check` (which sources you re-opened and what they showed) and `## Quiz` (questions the user should be able to answer if they read your work), which are not enforced but flagged when missing; if work remains or is blocked say `partial`/`blocked`/`failed` (those need only `## Result` and `## Not done`). A summary in your reply text is never delivered: without a `done` mail the run ends as idle with no report. " + OPEN_PR_RULE,
+      ...attrLines("protocol", [
+        "## Finishing",
+        `When the job is finished, create a Markdown file (any name ending in \`.md\`) directly inside \`${outboxDir(project, agent.name)}\` with this exact shape:`,
+        "",
+        "```",
+        "---",
+        "type: done",
+        "subject: <short subject>",
+        "outcome: completed|partial|blocked|failed",
+        "---",
+        "",
+        "## Result",
+        "## Files",
+        "## Verification",
+        "## Not done",
+        "```",
+        "",
+        "That ends the run. `## Result` is the actual deliverable or conclusion (not just \"done\"), `## Files` the paths you created or changed, `## Verification` what you ran or checked and what it showed, `## Decisions` the choices you made that the task did not specify and the assumptions you relied on (or `None`). Hold one `### <short decision title>` block per decision, each with the labelled lines `**Context:**` (why a choice was needed), `**Decision:**` (what was chosen), `**Alternatives:**` (what was rejected and why) and `**Consequences:**` (what follows from the choice: trade-offs, things to watch); leave follow-ups to `## Not done`, `## Not done` anything skipped or unverified (or `None`). Only `completed` means success and it needs all five headings; it should also carry `## Spot-check` (which sources you re-opened and what they showed) and `## Quiz` (questions the user should be able to answer if they read your work), which are not enforced but flagged when missing; if work remains or is blocked say `partial`/`blocked`/`failed` (those need only `## Result` and `## Not done`). A summary in your reply text is never delivered: without a `done` mail the run ends as idle with no report. " + OPEN_PR_RULE,
+      ]),
     );
   }
   const shared = sharedDir(project);
-  if (!isCall && shared) lines.push(...handoffRule(shared));
-  lines.push("", "## Memory");
+  // Handoff *instructions* are protocol; the notes body in the user prompt is memory.
+  if (!isCall && shared) lines.push(...attrLines("protocol", handoffRule(shared)));
+  lines.push(...attrLines("memory", ["", "## Memory"]));
   const mems = memoryDirs(agent);
-  if (mems.length === 0) lines.push("You have no long-term memory directory.");
-  for (const m of mems) lines.push(`- ${memoryLabel(agent, m)}: \`${m}\``);
+  if (mems.length === 0) lines.push({ source: "memory", line: "You have no long-term memory directory." });
+  for (const m of mems) lines.push({ source: "memory", line: `- ${memoryLabel(agent, m)}: \`${m}\`` });
   if (mems.length) {
     const extra = extraWritableDirs(project, agent);
     lines.push(
-      `Keep a \`MEMORY.md\` index in each memory directory (one line per entry, pointing at a file). Its contents are shown in your prompt on every wake-up.${extraWriteClause(extra)}`,
-      "Use memory only for durable lessons that stay true across tasks; never record task-specific details there.",
+      ...attrLines("memory", [
+        `Keep a \`MEMORY.md\` index in each memory directory (one line per entry, pointing at a file). Its contents are shown in your prompt on every wake-up.${extraWriteClause(extra)}`,
+        "Use memory only for durable lessons that stay true across tasks; never record task-specific details there.",
+      ]),
     );
   }
-  lines.push(...proposalRules(project, isCall));
+  lines.push(...attrLines("protocol", proposalRules(project, isCall)));
   lines.push(
-    "",
-    "## Rules",
-    ...writeScopeRules(project, agent),
-    PR_ATTRIBUTION_RULE,
-    NO_DAEMONS_RULE,
+    ...attrLines("protocol", ["", "## Rules", ...writeScopeRules(project, agent), PR_ATTRIBUTION_RULE, NO_DAEMONS_RULE]),
   );
-  return lines.join("\n");
+  return joinAttributed(lines);
+}
+
+/** The protocol of an agent working alone: no teammates, no ask. `run --agent` still ends with a `done` mail; `call` just answers. */
+export function buildSoloSystemPrompt(project: ResolvedProject, agent: ResolvedAgent): string {
+  return joinPromptParts(buildSoloSystemPromptParts(project, agent));
 }
 
 /**
@@ -375,141 +482,187 @@ export function buildCallUserPrompt(agent: ResolvedAgent, task: string, project?
   return parts.join("\n");
 }
 
-/** Everything that goes to the runtime's system prompt: the persona plus the team protocol. */
-export function buildSystemPrompt(project: ResolvedProject, agent: ResolvedAgent): string {
-  if (project.solo) return buildSoloSystemPrompt(project, agent);
+/** Everything that goes to the runtime's system prompt, as attributed segments. */
+export function buildSystemPromptParts(project: ResolvedProject, agent: ResolvedAgent): PromptSegment[] {
+  if (project.solo) return buildSoloSystemPromptParts(project, agent);
   const outbox = outboxDir(project, agent.name);
   // Instances 2 and up are not listed (the lead is told their names separately), and an instance does not list its own role's other instances.
   const mates = Object.keys(project.agents).filter((n) => n !== agent.name && (project.agents[n]?.instance?.k ?? 1) < 2 && (!agent.instance || project.agents[n]?.instance?.role !== agent.instance.role));
   const recipients =
     agent.canMessage === "all" ? mates : agent.canMessage.filter((n) => project.agents[n] && n !== agent.name);
   const isLead = agent.name === project.lead;
-  const lines: string[] = [];
-  lines.push(readPersona(agent), "", "---", "", "# Team protocol (injected by agent-lyceum)", "");
-  lines.push(
-    isLead
-      ? `You are **${agent.name}**, the lead of the team "${project.name}". You do not edit product code. You read the repository \`${repoDirFor(project, agent.name)}\` and send the change to a teammate. A one-line fix is \`run --agent <name>\` of the agent who writes it.`
-      : agent.instance && agent.instance.k >= 2
-        ? `You are **${agent.name}**, instance ${agent.instance.k} of **${agent.instance.role}** in the team "${project.name}". Other instances of ${agent.instance.role} may be working on other tasks at the same time, each in its own worktree. You work in the repository \`${repoDirFor(project, agent.name)}\`.`
-        : `You are **${agent.name}**, a member of the team "${project.name}". You work in the repository \`${repoDirFor(project, agent.name)}\`.`,
-    ...(agent.instance?.k === 1
-      ? [
-          `Other instances of you${(() => {
-            const names = Object.values(project.agents).filter((a) => a.instance?.role === agent.name && a.instance.k >= 2).map((a) => a.name);
-            return names.length ? ` (${names.join(", ")})` : "";
-          })()} may work in parallel; only you write your global/project memory.`,
-        ]
-      : []),
-    ...(project.workspaces?.[agent.name]
-      ? [
-          isLead
-            ? `That directory is the run's checkout (branch \`${project.workspaces[agent.name]?.branch}\`). Edits you make there are removed when this wake ends. Do not commit, push, switch branches or touch any other checkout. A one-line fix is \`run --agent <name>\` of the agent who writes it.`
-            : `That directory is your own isolated git worktree (branch \`${project.workspaces?.[agent.name]?.branch}\`): teammates cannot see your changes while you work, and you cannot see theirs. Do not commit, push, switch branches or touch any other checkout; the dispatcher collects your changes from this directory after you finish.`,
-        ]
-      : []),
-    `The team lead is **${project.lead}**${isLead ? " (that is you)" : ""}. Teammates: ${mates.join(", ") || "(none)"}.`,
-    "",
-    "## Sending mail",
-    "You cannot talk to teammates directly. Mail you receive is shown in your prompt. To send mail, create a Markdown file",
-    `(any name ending in \`.md\`) directly inside \`${outbox}\` with this exact shape:`,
-    "",
-    "```",
-    "---",
-    "to: <agent-name>",
-    `type: reply        # task | reply${agent.canAskUser ? " | ask" : ""}${isLead ? " | done" : ""}`,
-    "subject: <short subject>",
-    "reply_to: <message id>   # optional",
-    "verdict: pass | changes_requested | fail   # optional; only in a reply that reviews someone's work, it is recorded as `Reviewed-by` in the commit",
-    "---",
-    "",
-    "<body>",
-    "```",
-    "",
-    `You may send to: ${recipients.join(", ") || "(nobody)"}.`,
-    isLead
-      ? `When the whole job is finished, send a message with \`type: done\` (no \`to\` needed). That ends the run. A summary in your reply text is never delivered and does not end the run: after the last teammate reply is verified you MUST send \`done\` (or a \`task\` for the remaining work), or the run stops as "idle" with no final report.`
-      : `Report results to the lead by mail; the lead decides what happens next.`,
-    isLead
-      ? "Each wake-up handles one message, except that several `reply`/`failure` messages waiting together are handed to you in one wake-up: weigh them together, then decide the next step once."
-      : "Each wake-up handles one message, except that consecutive `reply`/`failure` messages on the same thread may be handed to you together: handle them together. Do the work it asks, then send the replies that are needed, then stop.",
-    "Mail that repeats an earlier mail of yours to the same agent (same type, same text) is not sent again; you are told, and should wait for the answer or ask for something different instead of resending.",
-    "",
-    ...PLAYBOOK_SECTION,
-    "",
-    "## Message format",
-    "The body of every `task` and `reply` must contain these `##` headings, exactly as written (write `None` under a heading if there is nothing to say, except `## Acceptance criteria`: that section needs a `command` in backticks, a file name or a test name, and writing `None` is sent back).",
-    "A `task` or `reply` missing a heading is sent back to you (at most twice per sender + type + subject); after that it is delivered with a warning flagged to the recipient.",
-    "",
-    `- \`task\`: ${REQUIRED_SECTIONS.task!.map((h) => `\`## ${h}\``).join(", ")} (Upstream = id of the mail this task derives from, or \`None\`).`,
-    `- \`reply\`: ${REQUIRED_SECTIONS.reply!.map((h) => `\`## ${h}\``).join(", ")}.`,
-    isLead
-      ? "- `done`: your final report to the user (shown when the run ends, saved as `result.md`). Its frontmatter must contain `outcome: completed|partial|blocked|failed`, and the body the headings `## Result` (the actual deliverable or conclusion, not just \"done\"), `## Files` (paths created or changed), `## Verification` (what you ran or checked, and what it showed), `## Decisions` (choices you made that the task did not specify and assumptions you relied on, or `None`. Hold one `### <short decision title>` block per decision, each with `**Context:**` (why a choice was needed), `**Decision:**` (what was chosen), `**Alternatives:**` (what was rejected and why) and `**Consequences:**` (what follows: trade-offs, things to watch); leave follow-ups to `## Not done`) and `## Not done` (anything skipped or unverified, or `None`). Only `completed` means success, and it needs all five headings and every checklist step ticked; it should also carry `## Spot-check` (which sources you re-opened and what they showed) and `## Quiz` (questions the user should be able to answer if they read your work), which are not enforced but flagged when missing; if work remains or is blocked, say `partial`/`blocked`/`failed` (those need only `## Result` and `## Not done`). A `done` that breaks this is sent back to you and does not end the run. " + OPEN_PR_RULE
-      : "- `done` has no required headings.",
-    ...(agent.canAskUser
-      ? [
-          "",
-          "## Asking the user",
-          "You may ask the human user with `type: ask` (no `to` needed). The run then pauses until they answer, so ask only when the answer changes what you do next and you cannot work it out from the code, the memory or the task. Ask everything you need in ONE batch (at most 10 questions); prefer questions with `<options>` and a `<suggested>` value (with a `reason`) so the user can answer quickly. Write each option as its full content (what it does and what follows from it), never a bare letter or short code like A or b); the user must be able to choose without re-reading the question. The `<suggested>` value must repeat one option's text exactly. The body is exactly this:",
-          "",
-          "```",
-          "<ask>",
-          '  <question id="q1">',
-          "    <text>Session or JWT for login?</text>",
-          "    <options><option>session</option><option>jwt</option></options>",
-          '    <suggested reason="existing code already uses cookies">session</suggested>',
-          "  </question>",
-          "</ask>",
-          "```",
-          "",
-          "The answers come back to you as a `reply` mail containing an `<answers>` block. A user answer may be one of your options or any free text of their own (it may start with `other:`). Do not ask what you could decide yourself, and do not ask again for something already answered.",
-        ]
-      : []),
-    ...(isLead
-      ? [
-          "",
-          "## Progress tracking (optional, shown in `agent-lyceum status`)",
-          "Put a `## Steps` heading with a checklist (`- [ ] step`, `- [x] finished step`) in the mail you send. Each time you send mail, re-list the full",
-          "checklist with finished steps ticked; the latest one you send is what `status` reports as task progress.",
-          "Your final `done` mail must also include the full `## Steps` checklist. Tick only steps that were actually done and verified; leave undone ones",
-          "(e.g. build, app start, commit) unticked and say so in the mail instead of reporting them as finished.",
-        ]
-      : []),
-    ...(isLead ? ["", ...WAKE_ECONOMY_SECTION] : []),
-    ...(isLead && sharedDir(project) ? handoffRule(sharedDir(project) as string) : []),
-    "",
-    "## Memory",
-  );
+  const intro: AttrLine[] = isLead
+    ? splitAttributedLine([
+        { source: "protocol", text: `You are **${agent.name}**, the lead of the team "` },
+        { source: "project", text: project.name },
+        { source: "protocol", text: `". You do not edit product code. You read the repository \`` },
+        attributedRepoDir(project, agent.name),
+        {
+          source: "protocol",
+          text: "` and send the change to a teammate. A one-line fix is `run --agent <name>` of the agent who writes it.",
+        },
+      ])
+    : agent.instance && agent.instance.k >= 2
+      ? splitAttributedLine([
+          {
+            source: "protocol",
+            text: `You are **${agent.name}**, instance ${agent.instance.k} of **${agent.instance.role}** in the team "`,
+          },
+          { source: "project", text: project.name },
+          {
+            source: "protocol",
+            text: `". Other instances of ${agent.instance.role} may be working on other tasks at the same time, each in its own worktree. You work in the repository \``,
+          },
+          attributedRepoDir(project, agent.name),
+          { source: "protocol", text: "`." },
+        ])
+      : splitAttributedLine([
+          { source: "protocol", text: `You are **${agent.name}**, a member of the team "` },
+          { source: "project", text: project.name },
+          { source: "protocol", text: `". You work in the repository \`` },
+          attributedRepoDir(project, agent.name),
+          { source: "protocol", text: "`." },
+        ]);
+  const lines: AttrLine[] = [
+    { source: "persona", line: readPersona(agent) },
+    ...attrLines("protocol", ["", "---", "", "# Team protocol (injected by agent-lyceum)", ""]),
+    ...intro,
+    ...attrLines("protocol", [
+      ...(agent.instance?.k === 1
+        ? [
+            `Other instances of you${(() => {
+              const names = Object.values(project.agents).filter((a) => a.instance?.role === agent.name && a.instance.k >= 2).map((a) => a.name);
+              return names.length ? ` (${names.join(", ")})` : "";
+            })()} may work in parallel; only you write your global/project memory.`,
+          ]
+        : []),
+      ...(project.workspaces?.[agent.name]
+        ? [
+            isLead
+              ? `That directory is the run's checkout (branch \`${project.workspaces[agent.name]?.branch}\`). Edits you make there are removed when this wake ends. Do not commit, push, switch branches or touch any other checkout. A one-line fix is \`run --agent <name>\` of the agent who writes it.`
+              : `That directory is your own isolated git worktree (branch \`${project.workspaces?.[agent.name]?.branch}\`): teammates cannot see your changes while you work, and you cannot see theirs. Do not commit, push, switch branches or touch any other checkout; the dispatcher collects your changes from this directory after you finish.`,
+          ]
+        : []),
+    ]),
+    ...splitAttributedLine([
+      { source: "protocol", text: "The team lead is **" },
+      { source: "project", text: project.lead },
+      {
+        source: "protocol",
+        text: `**${isLead ? " (that is you)" : ""}. Teammates: ${mates.join(", ") || "(none)"}.`,
+      },
+    ]),
+    ...attrLines("protocol", [
+      "",
+      "## Sending mail",
+      "You cannot talk to teammates directly. Mail you receive is shown in your prompt. To send mail, create a Markdown file",
+      `(any name ending in \`.md\`) directly inside \`${outbox}\` with this exact shape:`,
+      "",
+      "```",
+      "---",
+      "to: <agent-name>",
+      `type: reply        # task | reply${agent.canAskUser ? " | ask" : ""}${isLead ? " | done" : ""}`,
+      "subject: <short subject>",
+      "reply_to: <message id>   # optional",
+      "verdict: pass | changes_requested | fail   # optional; only in a reply that reviews someone's work, it is recorded as `Reviewed-by` in the commit",
+      "---",
+      "",
+      "<body>",
+      "```",
+      "",
+      `You may send to: ${recipients.join(", ") || "(nobody)"}.`,
+      isLead
+        ? `When the whole job is finished, send a message with \`type: done\` (no \`to\` needed). That ends the run. A summary in your reply text is never delivered and does not end the run: after the last teammate reply is verified you MUST send \`done\` (or a \`task\` for the remaining work), or the run stops as "idle" with no final report.`
+        : `Report results to the lead by mail; the lead decides what happens next.`,
+      isLead
+        ? "Each wake-up handles one message, except that several `reply`/`failure` messages waiting together are handed to you in one wake-up: weigh them together, then decide the next step once."
+        : "Each wake-up handles one message, except that consecutive `reply`/`failure` messages on the same thread may be handed to you together: handle them together. Do the work it asks, then send the replies that are needed, then stop.",
+      "Mail that repeats an earlier mail of yours to the same agent (same type, same text) is not sent again; you are told, and should wait for the answer or ask for something different instead of resending.",
+      "",
+      ...PLAYBOOK_SECTION,
+      "",
+      "## Message format",
+      "The body of every `task` and `reply` must contain these `##` headings, exactly as written (write `None` under a heading if there is nothing to say, except `## Acceptance criteria`: that section needs a `command` in backticks, a file name or a test name, and writing `None` is sent back).",
+      "A `task` or `reply` missing a heading is sent back to you (at most twice per sender + type + subject); after that it is delivered with a warning flagged to the recipient.",
+      "",
+      `- \`task\`: ${REQUIRED_SECTIONS.task!.map((h) => `\`## ${h}\``).join(", ")} (Upstream = id of the mail this task derives from, or \`None\`).`,
+      `- \`reply\`: ${REQUIRED_SECTIONS.reply!.map((h) => `\`## ${h}\``).join(", ")}.`,
+      isLead
+        ? "- `done`: your final report to the user (shown when the run ends, saved as `result.md`). Its frontmatter must contain `outcome: completed|partial|blocked|failed`, and the body the headings `## Result` (the actual deliverable or conclusion, not just \"done\"), `## Files` (paths created or changed), `## Verification` (what you ran or checked, and what it showed), `## Decisions` (choices you made that the task did not specify and assumptions you relied on, or `None`. Hold one `### <short decision title>` block per decision, each with `**Context:**` (why a choice was needed), `**Decision:**` (what was chosen), `**Alternatives:**` (what was rejected and why) and `**Consequences:**` (what follows: trade-offs, things to watch); leave follow-ups to `## Not done`) and `## Not done` (anything skipped or unverified, or `None`). Only `completed` means success, and it needs all five headings and every checklist step ticked; it should also carry `## Spot-check` (which sources you re-opened and what they showed) and `## Quiz` (questions the user should be able to answer if they read your work), which are not enforced but flagged when missing; if work remains or is blocked, say `partial`/`blocked`/`failed` (those need only `## Result` and `## Not done`). A `done` that breaks this is sent back to you and does not end the run. " + OPEN_PR_RULE
+        : "- `done` has no required headings.",
+      ...(agent.canAskUser
+        ? [
+            "",
+            "## Asking the user",
+            "You may ask the human user with `type: ask` (no `to` needed). The run then pauses until they answer, so ask only when the answer changes what you do next and you cannot work it out from the code, the memory or the task. Ask everything you need in ONE batch (at most 10 questions); prefer questions with `<options>` and a `<suggested>` value (with a `reason`) so the user can answer quickly. Write each option as its full content (what it does and what follows from it), never a bare letter or short code like A or b); the user must be able to choose without re-reading the question. The `<suggested>` value must repeat one option's text exactly. The body is exactly this:",
+            "",
+            "```",
+            "<ask>",
+            '  <question id="q1">',
+            "    <text>Session or JWT for login?</text>",
+            "    <options><option>session</option><option>jwt</option></options>",
+            '    <suggested reason="existing code already uses cookies">session</suggested>',
+            "  </question>",
+            "</ask>",
+            "```",
+            "",
+            "The answers come back to you as a `reply` mail containing an `<answers>` block. A user answer may be one of your options or any free text of their own (it may start with `other:`). Do not ask what you could decide yourself, and do not ask again for something already answered.",
+          ]
+        : []),
+      ...(isLead
+        ? [
+            "",
+            "## Progress tracking (optional, shown in `agent-lyceum status`)",
+            "Put a `## Steps` heading with a checklist (`- [ ] step`, `- [x] finished step`) in the mail you send. Each time you send mail, re-list the full",
+            "checklist with finished steps ticked; the latest one you send is what `status` reports as task progress.",
+            "Your final `done` mail must also include the full `## Steps` checklist. Tick only steps that were actually done and verified; leave undone ones",
+            "(e.g. build, app start, commit) unticked and say so in the mail instead of reporting them as finished.",
+          ]
+        : []),
+      ...(isLead ? ["", ...WAKE_ECONOMY_SECTION] : []),
+      ...(isLead && sharedDir(project) ? handoffRule(sharedDir(project) as string) : []),
+    ]),
+    ...attrLines("memory", ["", "## Memory"]),
+  ];
   const mems = memoryDirs(agent);
   const sharedMems = Object.values(agent.sharedMemory ?? {});
-  if (mems.length === 0) lines.push("You have no long-term memory directory.");
+  if (mems.length === 0) lines.push({ source: "memory", line: "You have no long-term memory directory." });
   for (const m of [...sharedMems, ...mems]) {
-    const label = memoryLabel(agent, m);
-    lines.push(`- ${label}: \`${m}\``);
+    lines.push({ source: "memory", line: `- ${memoryLabel(agent, m)}: \`${m}\`` });
   }
   if (mems.length) {
     const extra = extraWritableDirs(project, agent);
     lines.push(
-      `Keep a \`MEMORY.md\` index in each memory directory (one line per entry, pointing at a file). Its contents are shown in your prompt on every wake-up.${extraWriteClause(extra)}`,
-      "Put anything specific to the current task (decisions, progress, findings, branch names) in the **task** memory: it is private to this task and starts empty for every new task.",
-      "Also record approaches you considered but rejected, with the reason, so they can be revisited or reversed later.",
-      ...(sharedMems.length
-        ? ["You cannot write the shared memory: put lessons worth keeping in your reply to the lead."]
-        : ["Use the global/project memory only for durable lessons that stay true across tasks; never record task-specific details there."]),
+      ...attrLines("memory", [
+        `Keep a \`MEMORY.md\` index in each memory directory (one line per entry, pointing at a file). Its contents are shown in your prompt on every wake-up.${extraWriteClause(extra)}`,
+        "Put anything specific to the current task (decisions, progress, findings, branch names) in the **task** memory: it is private to this task and starts empty for every new task.",
+        "Also record approaches you considered but rejected, with the reason, so they can be revisited or reversed later.",
+        ...(sharedMems.length
+          ? ["You cannot write the shared memory: put lessons worth keeping in your reply to the lead."]
+          : ["Use the global/project memory only for durable lessons that stay true across tasks; never record task-specific details there."]),
+      ]),
     );
   }
-  lines.push("", "## Rules");
-  lines.push(...writeScopeRules(project, agent), PR_ATTRIBUTION_RULE, NO_DAEMONS_RULE);
-  let text = lines.join("\n");
-  if (isLead && project.run?.instances) text = `${text}\n\n${PARALLEL_SECTION(project.run.instances.max)}`;
-  text += reviewerProposalRules(project, agent).join("\n");
+  lines.push(...attrLines("protocol", ["", "## Rules", ...writeScopeRules(project, agent), PR_ATTRIBUTION_RULE, NO_DAEMONS_RULE]));
+  let parts = joinAttributed(lines);
+  if (isLead && project.run?.instances) {
+    parts = [...parts, { source: "protocol", text: `\n\n${PARALLEL_SECTION(project.run.instances.max)}` }];
+  }
+  const review = reviewerProposalRules(project, agent);
+  if (review.length) parts = [...parts, { source: "protocol", text: review.join("\n") }];
   if (isLead) {
     const members = Object.values(project.agents)
       .filter((a) => a.name !== project.lead && (!a.instance || a.instance.k === 1) && (a.tiers?.length ?? 0) >= 2)
       .sort((x, y) => (x.name < y.name ? -1 : x.name > y.name ? 1 : 0))
       .map((a) => ({ name: a.name, low: modelForTier(a.tiers!, "low"), mid: modelForTier(a.tiers!, "mid"), high: modelForTier(a.tiers!, "high") }));
-    if (members.length) text = `${text}\n\n${TIER_SECTION(members)}`;
+    if (members.length) parts = [...parts, { source: "protocol", text: `\n\n${TIER_SECTION(members)}` }];
   }
-  return text;
+  return parts;
+}
+
+/** Everything that goes to the runtime's system prompt: the persona plus the team protocol. */
+export function buildSystemPrompt(project: ResolvedProject, agent: ResolvedAgent): string {
+  return joinPromptParts(buildSystemPromptParts(project, agent));
 }
 
 /** Bytes of `body` this wake-up would actually show, using the same caps as the prompt. */
@@ -559,51 +712,71 @@ export function userTaskBlock(project: ResolvedProject, agent: ResolvedAgent, un
   return ["", '<user_task note="the user\'s original request, verbatim; judge the work against it, not only against the lead\'s acceptance criteria">', text, "</user_task>"];
 }
 
-export function buildUserPrompt(project: ResolvedProject, agent: ResolvedAgent, unread: Message[], handleCount = 1, handoff = false, userTask?: { text: string; file?: string }): string {
-  const parts: string[] = [];
+export function buildUserPromptParts(
+  project: ResolvedProject,
+  agent: ResolvedAgent,
+  unread: Message[],
+  handleCount = 1,
+  handoff = false,
+  userTask?: { text: string; file?: string },
+): PromptSegment[] {
+  const lines: AttrLine[] = [];
 
   const common = readCapped(commonFile(project), COMMON_LIMIT);
-  parts.push('<shared_context source="COMMON.md">');
-  if (!common) parts.push("(empty)");
+  lines.push({ source: "project", line: '<shared_context source="COMMON.md">' });
+  if (!common) lines.push({ source: "project", line: "(empty)" });
   else {
-    parts.push(common.text.trim());
+    lines.push({ source: "project", line: common.text.trim() });
     if (common.truncated) {
-      parts.push(`\n[COMMON.md was truncated at ${COMMON_LIMIT} bytes — the lead should condense it.]`);
+      lines.push({ source: "project", line: `\n[COMMON.md was truncated at ${COMMON_LIMIT} bytes — the lead should condense it.]` });
     }
   }
-  parts.push("</shared_context>");
+  lines.push({ source: "project", line: "</shared_context>" });
 
   for (const [tag, kind] of [
     ["project_decisions", "decisions"],
     ["project_lessons", "lessons"],
   ] as const) {
     const view = buildRecordsView(project, kind, CONTEXT_LIMIT);
-    if (view) parts.push("", `<${tag}>`, view, `</${tag}>`); // nothing recorded yet: no tag, no tokens
+    if (view) lines.push(...attrLines("project", ["", `<${tag}>`, view, `</${tag}>`])); // nothing recorded yet: no tag, no tokens
   }
 
   // Only the real lead decides proposals: a solo agent is the lead of a team of one and must not be told to (spec 30, D-02).
-  if (agent.name === project.lead && !project.solo) parts.push(...pendingProposalLines(project));
+  if (agent.name === project.lead && !project.solo) lines.push(...attrLines("project", pendingProposalLines(project)));
 
-  parts.push(...userTaskBlock(project, agent, unread, userTask?.text, userTask?.file));
+  lines.push(...attrLines("project", userTaskBlock(project, agent, unread, userTask?.text, userTask?.file)));
 
   const handoffFile = handoff ? sharedIndex(project) : undefined;
   const notes = handoffFile ? readCapped(handoffFile, HANDOFF_LIMIT) : undefined;
   if (handoffFile && notes?.text.trim()) {
-    parts.push("", `<handoff_notes from="earlier segments of this task" file="${attr(handoffFile)}">`, notes.text.trim());
-    if (notes.truncated) parts.push(`\n[handoff index truncated at ${HANDOFF_LIMIT} bytes — the lead should condense it.]`);
-    parts.push("The other files in that folder are there to read on demand.", "</handoff_notes>");
+    lines.push(
+      ...attrLines("memory", ["", `<handoff_notes from="earlier segments of this task" file="${attr(handoffFile)}">`, notes.text.trim()]),
+    );
+    if (notes.truncated) {
+      lines.push({ source: "memory", line: `\n[handoff index truncated at ${HANDOFF_LIMIT} bytes — the lead should condense it.]` });
+    }
+    lines.push(...attrLines("memory", ["The other files in that folder are there to read on demand.", "</handoff_notes>"]));
   }
 
-  for (const dir of [...Object.values(agent.sharedMemory ?? {}), ...memoryDirs(agent)]) parts.push("", ...memoryBlock(agent, dir));
+  for (const dir of [...Object.values(agent.sharedMemory ?? {}), ...memoryDirs(agent)]) {
+    lines.push(...attrLines("memory", ["", ...memoryBlock(agent, dir)]));
+  }
 
   const sorted = [...unread].sort((a, b) => path.basename(a.file).localeCompare(path.basename(b.file)));
   const current = sorted.slice(0, handleCount);
   const queued = sorted.slice(handleCount);
-  parts.push("", current.length > 1 ? `<messages count="${current.length}" order="oldest first" note="decide on them together">` : `<messages count="${current.length}">`);
-  if (current.length === 0) parts.push("(no message)");
+  lines.push(
+    ...attrLines("mailbox", [
+      "",
+      current.length > 1
+        ? `<messages count="${current.length}" order="oldest first" note="decide on them together">`
+        : `<messages count="${current.length}">`,
+    ]),
+  );
+  if (current.length === 0) lines.push({ source: "mailbox", line: "(no message)" });
   let remaining = MAIL_BATCH_LIMIT;
   current.forEach((m, i) => {
-    parts.push(current.length > 1 ? `<message n="${i + 1}" of="${current.length}">` : "<message>");
+    lines.push({ source: "mailbox", line: current.length > 1 ? `<message n="${i + 1}" of="${current.length}">` : "<message>" });
     const raw = Buffer.from(m.body, "utf8");
     const shown = cutUtf8(raw, Math.min(MAIL_BODY_LIMIT, remaining));
     remaining -= shown.length;
@@ -611,24 +784,37 @@ export function buildUserPrompt(project: ResolvedProject, agent: ResolvedAgent, 
       shown.length === raw.length
         ? m.body
         : `${shown.toString("utf8")}\n[agent-lyceum: this message was cut at ${shown.length} of ${raw.length} bytes; read the whole message in \`${m.file}\` (it moves to \`read/\` in the same folder after this wake-up)]`;
-    parts.push(
-      `id: ${m.meta.id}`,
-      `from: ${senderLabel(m.meta.from, project.agents)}`,
-      `type: ${m.meta.type}`,
-      `thread: ${m.meta.thread}`,
-      `subject: ${m.meta.subject}`,
-      "",
-      body,
-      "</message>",
+    lines.push(
+      ...attrLines("mailbox", [
+        `id: ${m.meta.id}`,
+        `from: ${senderLabel(m.meta.from, project.agents)}`,
+        `type: ${m.meta.type}`,
+        `thread: ${m.meta.thread}`,
+        `subject: ${m.meta.subject}`,
+        "",
+        body,
+        "</message>",
+      ]),
     );
   });
-  parts.push("</messages>");
+  lines.push({ source: "mailbox", line: "</messages>" });
   if (queued.length) {
-    parts.push("", '<queued_messages note="not handled in this wake-up; each gets its own wake-up later, titles only">');
-    for (const m of queued) parts.push(`- from ${senderLabel(m.meta.from, project.agents)} [${m.meta.type}] "${m.meta.subject}" -> ${m.file}`);
-    parts.push("</queued_messages>");
+    lines.push(
+      ...attrLines("mailbox", ["", '<queued_messages note="not handled in this wake-up; each gets its own wake-up later, titles only">']),
+    );
+    for (const m of queued) {
+      lines.push({
+        source: "mailbox",
+        line: `- from ${senderLabel(m.meta.from, project.agents)} [${m.meta.type}] "${m.meta.subject}" -> ${m.file}`,
+      });
+    }
+    lines.push({ source: "mailbox", line: "</queued_messages>" });
   }
-  return parts.join("\n");
+  return joinAttributed(lines);
+}
+
+export function buildUserPrompt(project: ResolvedProject, agent: ResolvedAgent, unread: Message[], handleCount = 1, handoff = false, userTask?: { text: string; file?: string }): string {
+  return joinPromptParts(buildUserPromptParts(project, agent, unread, handleCount, handoff, userTask));
 }
 
 export interface TidyRecordsContext {

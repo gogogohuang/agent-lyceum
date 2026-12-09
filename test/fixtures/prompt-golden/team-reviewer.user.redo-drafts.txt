@@ -1,0 +1,36 @@
+<shared_context source="COMMON.md">
+# shared
+目標：穩定 🚀
+中文與 emoji 測試
+</shared_context>
+
+<memory scope="project" dir="<ROOT>/projects/demo/agents/cli-reviewer/memory" index="MEMORY.md">
+- lesson: 用 UTF-8 算位元組 📎
+</memory>
+
+<memory scope="task" dir="<ROOT>/projects/demo/task-memory/20261209T120000000Z-abcdef0123456789abcdef0123456789/cli-reviewer" index="MEMORY.md">
+- lesson: 用 UTF-8 算位元組 📎
+</memory>
+
+<messages count="1">
+<message>
+id: id1
+from: lead
+type: task
+thread: t1
+subject: review
+
+請審查
+</message>
+</messages>
+
+# Redo notice
+An earlier attempt at this message did not finish (boom; attempt claim-a1). It may have changed files already, and its mail was set aside, not delivered: see the drafts below. Check the current state of the repository before redoing the work, and send the mail again. Read your task memory (`<ROOT>/projects/demo/task-memory/20261209T120000000Z-abcdef0123456789abcdef0123456789/cli-reviewer`) first: progress you recorded there survives a failed attempt.
+
+# Drafts from your failed attempt (unverified, not delivered)
+These files were in your outbox when an earlier attempt at this message failed. They were set aside and never delivered; they may be incomplete or wrong. Check them against the repository before reusing any of them.
+
+## mail/attempts/claim-a1/outbox/a.md (attempt 1, boom)
+```
+draft 內容 ✨
+```

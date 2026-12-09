@@ -1,0 +1,20 @@
+<shared_context source="COMMON.md">
+# shared
+目標：穩定 🚀
+中文與 emoji 測試
+</shared_context>
+
+<memory scope="global" dir="<ROOT>/agents/fe-member/memory" index="MEMORY.md">
+- lesson: 用 UTF-8 算位元組 📎
+</memory>
+
+<memory scope="task" dir="<ROOT>/projects/demo/task-memory/20261209T120000000Z-abcdef0123456789abcdef0123456789/fe-member" index="MEMORY.md">
+- lesson: 用 UTF-8 算位元組 📎
+</memory>
+
+<messages count="0">
+(no message)
+</messages>
+
+# Retry notice
+Your previous attempt at this wake-up failed (boom) after possibly changing files already. Its mail was discarded. Check the current state of the repository before redoing the work, and send the mail again. Read your task memory (`<ROOT>/projects/demo/task-memory/20261209T120000000Z-abcdef0123456789abcdef0123456789/fe-member`) first: progress you recorded there survives a failed attempt.

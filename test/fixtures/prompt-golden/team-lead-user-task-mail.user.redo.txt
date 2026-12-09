@@ -1,0 +1,37 @@
+<shared_context source="COMMON.md">
+# shared
+目標：穩定 🚀
+中文與 emoji 測試
+</shared_context>
+
+<memory scope="global" dir="<ROOT>/agents/lead/memory" index="MEMORY.md">
+- lesson: 用 UTF-8 算位元組 📎
+</memory>
+
+<memory scope="task" dir="<ROOT>/projects/demo/task-memory/20261209T120000000Z-abcdef0123456789abcdef0123456789/lead" index="MEMORY.md">
+- lesson: 用 UTF-8 算位元組 📎
+</memory>
+
+<messages count="1">
+<message>
+id: id1
+from: user
+type: task
+thread: t1
+subject: user asks
+
+請實作按鈕 🟢
+
+## Goal
+x
+## Acceptance criteria
+- `npm test`
+## Scope
+None
+## Upstream
+None
+</message>
+</messages>
+
+# Redo notice
+An earlier attempt at this message did not finish (boom; attempt claim-a1). It may have changed files already, and its mail was set aside, not delivered. Check the current state of the repository before redoing the work, and send the mail again. Read your task memory (`<ROOT>/projects/demo/task-memory/20261209T120000000Z-abcdef0123456789abcdef0123456789/lead`) first: progress you recorded there survives a failed attempt.
