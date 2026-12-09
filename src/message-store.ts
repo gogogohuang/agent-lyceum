@@ -221,6 +221,31 @@ export function previousClaim(runDir: string, agent: string, exceptId: string): 
   return best;
 }
 
+/**
+ * Read-only: the newest claim that lists `messageId`, or undefined.
+ * Fail-open: any readdir/parse/IO error returns undefined (does not throw).
+ */
+export function openClaimStatusOf(runDir: string, messageId: string): ClaimStatus | undefined {
+  try {
+    const dir = path.join(mailDir(runDir), "claims");
+    if (!fs.existsSync(dir)) return undefined;
+    let best: ClaimRecord | undefined;
+    for (const name of fs.readdirSync(dir).filter((f) => f.endsWith(".json"))) {
+      let c: ClaimRecord;
+      try {
+        c = JSON.parse(fs.readFileSync(path.join(dir, name), "utf8")) as ClaimRecord;
+      } catch {
+        continue;
+      }
+      if (!Array.isArray(c.message_ids) || !c.message_ids.includes(messageId)) continue;
+      if (!best || c.created > best.created) best = c;
+    }
+    return best?.status;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Record that `agent` is about to handle these messages. They stay unread until `commitClaim`. */
 export function claimMessages(runDir: string, agent: string, messages: { file: string; meta: { id: string } }[]): ClaimRecord {
   const rec: ClaimRecord = {

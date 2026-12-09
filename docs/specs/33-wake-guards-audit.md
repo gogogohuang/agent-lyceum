@@ -116,8 +116,8 @@ export interface WakeSkipRow {
   - `WakeMetricsReadResult` 新增 `skips: WakeSkipRow[]`（同一個 skipId 只留第一筆），diagnostics 新增 `duplicateSkipIds`。skip 列不做 orphan 檢查，也不進 coverage（coverage 只看 `kind: "wake"`）。
   - 已在 slice A：skip 列的 `runId` 必須等於 run 的 id，否則算 `invalidRows`（`wake-metrics-read.ts:160 @55138a1`）。`duplicateSkipIds` 只出現在 `readWakeMetrics` 的 diagnostics（`:60 @55138a1`），`eval wakes` 的 diagnostics 行不印它（`eval-wakes.ts:406 @55138a1`）；本案接受，它只是讀取端去重的細節。
   - `earlier`（slice B）：slice A 的 `parseWakeSkipRow` 會丟掉不認得的欄位（`wake-skip.ts:97-115 @55138a1`），所以 A 讀到含 `earlier` 的列照常計數。slice B 讓 parser 認得它：值不在三者之內，或和 `reason` 對不上（例如 `earlier: "read"` 配 `already-running`），整列算 `invalidRows`，和 `from`／`source` 不合法時一樣。
-  - **16 MiB 上限**（審查 minor）：skip 列和 wake 列共用每個 run 16 MiB 的讀取上限（`WAKE_METRICS_MAX_TOTAL_BYTES`，`wake-metrics-read.ts:15-18`）。超過後剩下的內容不解析，`truncatedRead` 為真（`:402-404 @55138a1`）。所以「skip 列不影響 wake coverage」只在上限以內成立：超過時，檔尾的 wake 列和 skip 列一起被略過。一列 skip 約 250–400 bytes，要幾萬列才會碰到上限。slice B 加一個邊界測試（用可注入的 `maxTotalBytes`，`:234 @55138a1`），docs-writer 在 `eval wakes` 的文件寫明這個限制和 `truncatedReads` 的意思。
-- **舊 binary 讀到新資料**（0.62.0）：skip 列算進 `unknownKind`，所有 wake 統計不變（`wake-metrics-read.ts:150`、`:298`），不會報錯。
+  - **16 MiB 上限**（審查 minor）：skip 列和 wake 列共用每個 run 16 MiB 的讀取上限（`WAKE_METRICS_MAX_TOTAL_BYTES`，`wake-metrics-read.ts:15-18`）。超過後剩下的內容不解析，`truncatedRead` 為真（`:402-404 @55138a1`）。所以「skip 列不影響 wake 統計」只在上限以內成立：超過時，檔尾的 wake 列和 skip 列一起被略過。一列 skip 約 250–400 bytes，要幾萬列才會碰到上限。slice B 加一個邊界測試（用可注入的 `maxTotalBytes`，`:234 @55138a1`），docs-writer 在 `eval wakes` 的文件寫明這個限制和 `truncatedReads` 的意思。
+- **舊 binary 讀到新資料**（0.62.0）：skip 列算進 `unknownKind`，不會報錯；wake 統計在同一個 16 MiB 讀取上限（`WAKE_METRICS_MAX_TOTAL_BYTES`）以內不變。未知的 skip 列仍會消耗舊 reader 的位元預算（`wake-metrics-read.ts:150`、`:298`），所以 skip 列很多的檔案，舊 binary 可能比新 binary 更早截斷，檔尾的 wake 列被略過。
 - **新 binary 讀舊資料**：沒有 skip 列 → `skips.total = 0`。
 
 ### 守衛位置（只用既有 ID／狀態，不建第二份執行狀態）
@@ -125,6 +125,7 @@ export interface WakeSkipRow {
 1. `wake()` 在 `:853` return 之前呼叫 `emitWakeSkipBestEffort`。identity 用 agent 名稱和 `state.rounds`。
 2. `recover()`：對 `rec.ready` 裡的每個 claim，在 `commitClaim`（`:1806`）**之後**送出 `ready:<claimId>`。
 3. T16：`routeOutboxes` 的 `RouteResult` 新增 `duplicates: { from; to; source; duplicateOf; earlierAt: "inbox" | "pending" | "read" }[]`，在 `:556`／`:569` 兩個分支填入。`earlierDuplicate` 原本就知道是在哪個目錄找到的，只需一併回傳。這只是**回報**，投遞、搬檔、拒信、通知、journal 全部不變。`settle()` 在 `routeOutboxes` 回傳後（`:1364` 之後）逐筆用 `openClaimStatusOf`＋`earlierState` 算出 `earlier` 再送出。
+- **claim 查詢必須在和 `emitWakeSkipBestEffort` 同一道 fail-open 邊界內**（lead 裁決，審查 minor）：`openClaimStatusOf` 加 `earlierState` 的整段（含 `readdir` 目錄列舉錯誤）都包進同一個 try/catch，不可只包單檔讀取。`previousClaim` 的寫法（`message-store.ts:207-217`）把 `readdir` 放在 catch 之外，不能照抄那一段。查詢失敗 → 不送 skip 列（或 `earlier` 省略），**不改變路由結果、不改變 run 結果**，也不拋出。
 
 **attempt vs task revision**：
 - retry／fallback 是同一個 claim 的下一個 attempt（`message-store.ts:317-341`）。redo 是 abandoned claim 的信仍未讀。這三個跳過點都不讀 attempt，所以 retry 和 redo 不可能被跳過。
@@ -135,13 +136,15 @@ export interface WakeSkipRow {
 - 前提：目前投遞出去的信**不帶** verdict。`MessageMeta`（`mailbox.ts:26-43`）和 `deliveredMeta`（`:195-210`）都沒有這個欄位，`deliverOnce` 的 input 也沒傳（`:588-592`）。所以「比對時加 verdict」必須先讓投遞的信記下 verdict，否則先前那封永遠是 `undefined`。
 - 改法（slice B，都在 `src/mailbox.ts`）：
   1. `MessageMeta` 和 `DeliverInput` 加選填 `verdict?: Verdict`。`deliveredMeta` 只在有值時寫入，和 `tier`／`playbook` 同一種寫法。`routeOutboxes` 把已解析的 `verdict` 傳進 `deliverOnce`。
-  2. `earlierDuplicate` 多一個參數 `verdict?: Verdict`，條件加上 `m.meta.verdict === verdict`。
+  2. `earlierDuplicate` 多一個參數 `verdict?: Verdict`。**只有先前那封帶有 `verdict` key（新 binary 蓋過章）時才比對 verdict**：`"verdict" in m.meta ? m.meta.verdict === verdict : true`。先前那封沒有 `verdict` key（升級前的舊信，或根本沒有 verdict 的 reply），就和現在完全一樣，不看新信的 verdict，仍算重送。（lead 裁決，設計審查第 2 輪後取代修訂 1 的「undefined 對 pass 算不同」。）
 - 結果：
-  - 只有 verdict 不同的 reply 是新 revision，會投遞，`state.reviews` 記下 pass，閘門放行。
-  - verdict 和內文都相同 → 仍被拒（防迴圈保護不變）。
+  - 先前那封蓋章 `changes_requested`、新信內文相同但 `pass` → 新 revision，會投遞，`state.reviews` 記下 pass，閘門放行（verdict-only 修正）。
+  - 先前那封蓋章的 verdict 和新信相同、內文也相同 → 仍被拒（防迴圈保護不變）。
+  - 先前那封沒有 `verdict` key，新信不論帶什麼 verdict → 仍被拒（舊行為；作者要改內文，和現在一樣）。
   - 兩封都沒有 verdict → 和現在完全相同。
 - 相容：
-  - 舊信沒有 `verdict` 欄位。新 binary 拿「新的、帶 verdict 的 reply」去比「升級前、沒記 verdict 的舊信」時，兩者不同，會投遞。升級邊界上最多多投遞一封，寧可多送也不吞掉 review。
+  - 舊信沒有 `verdict` 欄位。新 binary 拿「新的、帶 verdict 的 reply」去比「升級前、沒記 verdict 的舊信」時，依上面的規則**仍算重送**，不投遞。理由（lead 裁決）：QA 的 pass 在舊 binary 下被讀過 → reopen → 升級 → 同內文從新的 outbox 檔名、帶舊的 `reply_to` 重送；若算新 revision，reopen 之前的舊 pass 會讓新 segment 通過跨 runtime 閘門。舊 binary 會拒絕它，新 binary 也必須拒絕。代價：升級邊界上，內文相同、只差 verdict 的 reply 仍要作者改內文（和現在一樣），不退步。
+  - 已拒絕：「undefined 對 pass 算不同 → 投遞」（舊 pass 會進閘門）；比對 `reply_to` 是否屬於目前 segment（新的設計面，超出最小範圍）。
   - 舊 binary 讀到帶 `verdict` 的信：`readMessage` 照收所有 key（`mailbox.ts:212-216`），舊的 `earlierDuplicate` 不看它，行為和現在一樣。
   - 收件人的 prompt 只印挑選過的欄位（`prompt.ts:790-793`），不會多一行 `verdict`，prompt 位元不變。
   - 崩潰後 replay：如果 journal 的 plan 是舊 binary 寫的，新 binary 重寫未讀的檔時會多一行 `verdict`（`deliverOnce` 會比對位元後重寫，`mailbox.ts:176`）。內容不變，只多 metadata；已讀的信不會重寫。
@@ -219,6 +222,8 @@ npm run typecheck && npx vitest run test/wake-skip.test.ts test/wake-metrics-rea
     - 改之後：第二封被投遞，收件匣的檔案有 `verdict: pass`，`state.reviews` 最後一筆是 pass，`crossRuntimeBlock(...)` 回傳 `undefined`，沒有 skip 列。
   - **"same verdict and same body is still a duplicate"**：同一封 `pass` reply 寄兩次 → 第二封被拒，1 列 skip（`earlier: "read"`，`already-processed`）。
   - **"mail without verdict compares as before"**：手寫一封沒有 `verdict` key 的舊信放進 `read/`，再送一封沒有 verdict、內容相同的 reply → 仍被拒。
+  - **"upgrade + reopen replay"**：先前那封 reply 在 `read/`、沒有 `verdict` key；同內文、帶 `verdict: pass`、從新的 outbox 檔名重送 → 被拒為重送，`crossRuntimeBlock(...)` 仍回傳字串。
+  - **"claim lookup throws → routing unchanged"**：讓 `openClaimStatusOf` 的 `readdir`（例如 `claims/` 是檔案）和單檔讀取各拋一次 → 路由結果（`rejected`／`delivered`）和 run 結果與沒拋錯時相同，沒有 skip 列（或 `earlier` 省略），run 不結束於錯誤。
   - **重送分類**，各一列、`reason` 和 `earlier` 都斷言：
     - 先前那封在 `read/` → `already-processed`／`read`。
     - lead 在同一輪 outbox 放兩封相同的 task 給同一個成員 → 第二封被拒，`already-running`／`queued`；第一封沒有 claim 檔。
@@ -282,9 +287,9 @@ npm run typecheck && npx vitest run test/wake-guards-compare.test.ts
 
 ## 7. 維度涵蓋
 
-1. **相容與格式**：只在 jsonl 新增一種 kind，並帶自己的 `v`。舊 binary 把它算進 `unknownKind`；新 binary 讀舊 run 時 skip 為 0。`earlier` 是選填欄位，slice A 的 parser 會忽略它。投遞的信多一個選填 `verdict`：舊 binary 讀得到但不用它；新 binary 比對舊信時，升級邊界上最多多投遞一封（§4）。`state.json`、`WakeRecord`、`status --json`、`project.yaml`、`team.yaml` 都不變。
+1. **相容與格式**：只在 jsonl 新增一種 kind，並帶自己的 `v`。舊 binary 把它算進 `unknownKind`；新 binary 讀舊 run 時 skip 為 0。`earlier` 是選填欄位，slice A 的 parser 會忽略它。投遞的信多一個選填 `verdict`：舊 binary 讀得到但不用它；新 binary 只在先前那封帶 `verdict` key 時才比對 verdict，舊信照舊算重送（§4）。`state.json`、`WakeRecord`、`status --json`、`project.yaml`、`team.yaml` 都不變。
 2. **檔案與行程安全**：skip 只 append 到 run 目錄裡的 `wake-metrics.jsonl`，不碰信、claim 或 worktree。沒有新的寫入範圍，也沒有新的子行程。
-3. **並發與復原**：不新增鎖，沿用 per-run lock、無 await 的 claim 區段、journal。崩潰順序見 §4：允許缺口，靠 skipId 去重避免重複計數；resume 不會遺失 pending 信（skip 不移動信）。batch settle 時間窗內的重送標為 `already-running`／`claimed`（§4）。`openClaimStatusOf` 是唯讀掃描，讀到寫到一半的 claim 檔就略過（照 `previousClaim` 的 try/catch）。
+3. **並發與復原**：不新增鎖，沿用 per-run lock、無 await 的 claim 區段、journal。崩潰順序見 §4：允許缺口，靠 skipId 去重避免重複計數；resume 不會遺失 pending 信（skip 不移動信）。batch settle 時間窗內的重送標為 `already-running`／`claimed`（§4）。`openClaimStatusOf` 是唯讀掃描，讀到寫到一半的 claim 檔就略過；整段查詢（含 `readdir`）和 emit 在同一道 fail-open 邊界內，失敗不改路由（§4）。
 4. **平台與可維運**：純 Node 檔案 I/O，macOS 和 Linux 相同。與 runtime adapter 無關。每個決定點只多一次 append。不新增依賴。
 5. **可測試與可維護**：`wake-skip.ts` 的 build／parse／`earlierState` 是純函式；時間經 `setWakeMetricsClock` 注入（測試可固定）。空佇列的 seam 是 instance 層級的 opts，不是模組全域。所有測試用 fake invoker 和暫存 home。`dup:`／`empty:` 的 skipId 是確定的；`ready:` 用 claim id（含隨機位元組），對同一個 claim 穩定，測試只比前綴和數量。
 6. **可觀測與可診斷**：`eval wakes`（文字和 `--json`）顯示總數和各 reason 的數量。寫入失敗記 `metrics_error`（同樣 best-effort）。讀取端的 `invalidRows`、`duplicateSkipIds`、`unknownKind` 可以說明異常資料。

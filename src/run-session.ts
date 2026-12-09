@@ -15,7 +15,7 @@ import { addBatch, askersWithAnswers, askReplyPath, checkAnswers, describeCheck,
 import { deliver, deliverOnce, ensureAgentDirs, ensureProjectDirs, finishDone, listUnread, PENDING_DIR, readMessageNoFollow, rejectDone, routeOutboxes, unreadFiles, type InstanceRouting, type RouteResult } from "./mailbox.js";
 import { type InstanceContainment, instanceContainment } from "./instance-containment.js";
 import { DEFAULT_MAX_INSTANCES, assertInstancesResumable, heldStallKey, instanceCap, ownersOf, parseSlotName, planAssignments, roleOfName, type HeldMsg } from "./instances.js";
-import { abandonClaim, attemptLogDir, sourceIdOf, beginAttempt, claimMessages, commitClaim, fault, finishAttempt, loadClaim, markOutputReady, parkOutbox, previousClaim, recoverRunMail, setClaimReadOnly, RouteJournal, type AttemptRecord, type ClaimRecord } from "./message-store.js";
+import { abandonClaim, attemptLogDir, sourceIdOf, beginAttempt, claimMessages, commitClaim, fault, finishAttempt, loadClaim, markOutputReady, openClaimStatusOf, parkOutbox, previousClaim, recoverRunMail, setClaimReadOnly, RouteJournal, type AttemptRecord, type ClaimRecord } from "./message-store.js";
 import { createRunLog } from "./run-log.js";
 import { endOutcome, resolveDoneOutcome } from "./run-outcome.js";
 import { crossRuntimeBlock } from "./review-gate.js";
@@ -36,6 +36,7 @@ import {
   wakeMetricsDurationMs,
   wakeMetricsNow,
 } from "./wake-metrics.js";
+import { buildWakeSkipRow, earlierState, emitWakeSkipBestEffort, reasonFromEarlier } from "./wake-skip.js";
 import type { RunOutcome } from "./schema.js";
 import { trailers, withTrailers, type WorkerRef } from "./attribution.js";
 import { agentGit, assertWorktreeRunnable, beginCheckoutRun, checkoutHeadProblem, collectAgentChanges, commitWorkspace, dirtyPaths, existingAgentWorkspace, finishCheckoutBranch, finishLeadBranch, integrateAgentChanges, prepareAgentWorkspace, recutLeadWorkspace, refusedIntegration, remoteBaseNote, borrowedEdits, restoreWorkspaceEdits, rollbackCheckoutStart, snapshotBase, snapshotCheckout, snapshotCommit, snapshotHead, toplevel, workspaceDirty, workspaceStatusPaths, workingTreeHash, PINNED_CONFIG, type AgentWorkspace, type ChangeSet, type IntegrationResult, type ResultBranch, type WorkspacePlan, type WorkspaceMode } from "./worktree.js";
@@ -185,6 +186,11 @@ export interface RunOptions {
   instanceCheck?: (role: string, k: number) => string | undefined;
   /** Spec 27: kill grace and pipe wait of verify commands (milliseconds); tests shorten them. */
   verifyTiming?: { killGraceMs?: number; settleWaitMs?: number };
+  /**
+   * Test seam (spec 33 / #210): called at the start of `wake()` before `listUnread`, so a test can empty the inbox
+   * and observe the `no-actionable-work` skip. Instance-scoped; the CLI never sets it.
+   */
+  beforeWakeQueue?: (agent: string) => void;
 }
 
 /**
@@ -848,9 +854,26 @@ export class RunSession {
   }
 
   private async wake(agent: ResolvedAgent): Promise<WakeOutcome> {
-    const { invoke, say, cfg, runDir, project, log, state, claims, attempts, noSessionNoted, opts, cooldowns } = this;
+    const { invoke, say, cfg, runDir, runId, project, log, state, claims, attempts, noSessionNoted, opts, cooldowns } = this;
+    opts.beforeWakeQueue?.(agent.name);
     const queue = listUnread(project, agent.name);
-    if (queue.length === 0) return { ok: true };
+    if (queue.length === 0) {
+      emitWakeSkipBestEffort({
+        runDir,
+        build: () =>
+          buildWakeSkipRow({
+            runId,
+            skipId: `empty:${agent.name}:${state.rounds}`,
+            at: new Date().toISOString(),
+            agentId: agent.name,
+            reason: "no-actionable-work",
+            messageIds: [],
+            afterRound: state.rounds,
+          }),
+        log: (event, fields) => log(event, fields),
+      });
+      return { ok: true };
+    }
     // Oldest message per wake-up (the lead takes a run of replies at once); the rest stay unread for later wake-ups.
     const unread = pickMessages(project, agent, queue);
     const claim = claimMessages(runDir, agent.name, unread);
@@ -1362,6 +1385,28 @@ export class RunSession {
       if (ws && results[i]?.ok) this.integrateMember(a, ws, id ?? `${a.name}-${state.rounds}`);
     });
     const route = routeOutboxes(project, this.routing());
+    for (const d of route.duplicates) {
+      emitWakeSkipBestEffort({
+        runDir,
+        build: () => {
+          const claimStatus = openClaimStatusOf(runDir, d.duplicateOf);
+          const earlier = earlierState(d.earlierAt, claimStatus);
+          return buildWakeSkipRow({
+            runId: this.runId,
+            skipId: `dup:${d.source}:${d.to}`,
+            at: new Date().toISOString(),
+            agentId: d.to,
+            reason: reasonFromEarlier(earlier),
+            messageIds: [d.duplicateOf],
+            afterRound: state.rounds,
+            from: d.from,
+            source: d.source,
+            earlier,
+          });
+        },
+        log: (event, fields) => log(event, fields),
+      });
+    }
     for (const m of route.delivered) {
       const a = m.verdict ? (project.agents[m.from] ?? project.agents[roleOfName(project.agents, m.from)]) : undefined;
       if (!m.verdict || !a) continue;
@@ -1803,7 +1848,24 @@ export class RunSession {
     for (const c of rec.abandoned) say(`  ${c.agent}'s unfinished wake-up is redone: its ${c.message_ids.length} message(s) stay unread`);
     await this.settle([], []);
     // Wake-ups that had finished before the crash: their output is routed now, so their input is consumed.
-    for (const c of rec.ready) commitClaim(runDir, c.id);
+    // Skip append is after commitClaim completes (spec 33 T6): a kill between committed and append leaves a gap.
+    for (const c of rec.ready) {
+      commitClaim(runDir, c.id);
+      emitWakeSkipBestEffort({
+        runDir,
+        build: () =>
+          buildWakeSkipRow({
+            runId,
+            skipId: `ready:${c.id}`,
+            at: new Date().toISOString(),
+            agentId: c.agent,
+            reason: "already-processed",
+            messageIds: c.message_ids.slice(),
+            afterRound: this.state.rounds,
+          }),
+        log: (event, fields) => log(event, fields),
+      });
+    }
   }
 
 

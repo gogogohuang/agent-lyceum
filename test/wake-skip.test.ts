@@ -1,5 +1,19 @@
-import { describe, expect, it } from "vitest";
-import { buildWakeSkipRow, parseWakeSkipRow } from "../src/wake-skip.js";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import type { ClaimStatus } from "../src/message-store.js";
+import { WAKE_METRICS_FILE } from "../src/wake-metrics.js";
+import {
+  buildWakeSkipRow,
+  earlierState,
+  emitWakeSkipBestEffort,
+  parseWakeSkipRow,
+  setWakeSkipFaultHook,
+  type WakeSkipEarlier,
+} from "../src/wake-skip.js";
+
+afterEach(() => setWakeSkipFaultHook(undefined));
 
 describe("buildWakeSkipRow / parseWakeSkipRow", () => {
   it("round-trips a required-fields skip row", () => {
@@ -56,6 +70,32 @@ describe("buildWakeSkipRow / parseWakeSkipRow", () => {
     expect(parseWakeSkipRow(row)).toEqual(row);
   });
 
+  it("round-trips optional earlier when it matches reason", () => {
+    const row = buildWakeSkipRow({
+      runId: "run-a",
+      skipId: "dup:src:fe",
+      at: "2026-12-09T12:00:00.000Z",
+      agentId: "fe",
+      reason: "already-running",
+      messageIds: ["m1"],
+      afterRound: 1,
+      earlier: "queued",
+    });
+    expect(row.earlier).toBe("queued");
+    expect(parseWakeSkipRow(row)).toEqual(row);
+    const read = buildWakeSkipRow({
+      runId: "run-a",
+      skipId: "dup:src:fe2",
+      at: "2026-12-09T12:00:00.000Z",
+      agentId: "fe",
+      reason: "already-processed",
+      messageIds: ["m1"],
+      afterRound: 1,
+      earlier: "read",
+    });
+    expect(parseWakeSkipRow(read)).toEqual(read);
+  });
+
   it("returns null for unknown reason, wrong kind, or bad fields", () => {
     const base = {
       kind: "wake-skip",
@@ -76,5 +116,143 @@ describe("buildWakeSkipRow / parseWakeSkipRow", () => {
     expect(parseWakeSkipRow({ ...base, messageIds: [1] })).toBeNull();
     expect(parseWakeSkipRow({ ...base, agentId: "" })).toBeNull();
     expect(parseWakeSkipRow(null)).toBeNull();
+  });
+
+  it("returns null when earlier is invalid or mismatches reason", () => {
+    const base = {
+      kind: "wake-skip",
+      v: 1,
+      runId: "run-a",
+      skipId: "dup:s:fe",
+      at: "2026-12-09T12:00:00.000Z",
+      agentId: "fe",
+      reason: "already-running",
+      messageIds: ["m1"],
+      afterRound: 1,
+    };
+    expect(parseWakeSkipRow({ ...base, earlier: "bogus" })).toBeNull();
+    expect(parseWakeSkipRow({ ...base, earlier: "read" })).toBeNull();
+    expect(
+      parseWakeSkipRow({
+        ...base,
+        reason: "already-processed",
+        earlier: "queued",
+      }),
+    ).toBeNull();
+    expect(
+      parseWakeSkipRow({
+        ...base,
+        reason: "no-actionable-work",
+        earlier: "queued",
+      }),
+    ).toBeNull();
+  });
+
+  it("still parses a slice-A row that has no earlier field", () => {
+    const raw = {
+      kind: "wake-skip",
+      v: 1,
+      runId: "run-a",
+      skipId: "ready:c1",
+      at: "2026-12-09T12:00:00.000Z",
+      agentId: "lead",
+      reason: "already-processed",
+      messageIds: ["m1"],
+      afterRound: 1,
+    };
+    expect(parseWakeSkipRow(raw)).toEqual(raw);
+  });
+});
+
+describe("earlierState", () => {
+  const locations = ["inbox", "pending", "read"] as const;
+  const statuses: Array<ClaimStatus | undefined> = [
+    undefined,
+    "claimed",
+    "output_ready",
+    "committed",
+    "abandoned",
+  ];
+  const expected: Record<string, WakeSkipEarlier> = {
+    "inbox|undefined": "queued",
+    "inbox|claimed": "claimed",
+    "inbox|output_ready": "claimed",
+    "inbox|committed": "read",
+    "inbox|abandoned": "queued",
+    "pending|undefined": "queued",
+    "pending|claimed": "claimed",
+    "pending|output_ready": "claimed",
+    "pending|committed": "read",
+    "pending|abandoned": "queued",
+    "read|undefined": "read",
+    "read|claimed": "read",
+    "read|output_ready": "read",
+    "read|committed": "read",
+    "read|abandoned": "read",
+  };
+
+  for (const loc of locations) {
+    for (const st of statuses) {
+      const key = `${loc}|${st}`;
+      it(`${key} → ${expected[key]}`, () => {
+        expect(earlierState(loc, st)).toBe(expected[key]);
+      });
+    }
+  }
+});
+
+describe("emitWakeSkipBestEffort", () => {
+  it("appends a wake-skip row", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lyceum-skip-"));
+    try {
+      emitWakeSkipBestEffort({
+        runDir: dir,
+        build: () =>
+          buildWakeSkipRow({
+            runId: "run-a",
+            skipId: "empty:lead:0",
+            at: "2026-12-09T12:00:00.000Z",
+            agentId: "lead",
+            reason: "no-actionable-work",
+            messageIds: [],
+            afterRound: 0,
+          }),
+      });
+      const lines = fs.readFileSync(path.join(dir, WAKE_METRICS_FILE), "utf8").trim().split("\n");
+      expect(lines).toHaveLength(1);
+      expect(JSON.parse(lines[0]!).kind).toBe("wake-skip");
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("both sinks failing still returns without throw", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lyceum-skip-"));
+    try {
+      fs.mkdirSync(path.join(dir, WAKE_METRICS_FILE));
+      setWakeSkipFaultHook(() => {
+        /* append path will EISDIR without needing the hook */
+      });
+      expect(() =>
+        emitWakeSkipBestEffort({
+          runDir: dir,
+          build: () =>
+            buildWakeSkipRow({
+              runId: "run-a",
+              skipId: "empty:lead:0",
+              at: "2026-12-09T12:00:00.000Z",
+              agentId: "lead",
+              reason: "no-actionable-work",
+              messageIds: [],
+              afterRound: 0,
+            }),
+          log: () => {
+            throw new Error("log also failed");
+          },
+        }),
+      ).not.toThrow();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

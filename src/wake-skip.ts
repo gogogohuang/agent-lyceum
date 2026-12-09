@@ -2,6 +2,10 @@
  * Deterministic wake-skip metrics rows (issue #210 / spec 33). Append-only observability for
  * decisions that do not invoke a runtime. Not an attempt: no wakeId, no WakeRecord, no round bump.
  */
+import path from "node:path";
+import { appendJsonLine } from "./fs-util.js";
+import type { ClaimStatus } from "./message-store.js";
+import { WAKE_METRICS_FILE } from "./wake-metrics.js";
 
 export type WakeSkipReason = "no-actionable-work" | "already-running" | "already-processed";
 
@@ -10,6 +14,12 @@ export const WAKE_SKIP_REASONS: readonly WakeSkipReason[] = [
   "already-running",
   "already-processed",
 ];
+
+/** Where an earlier duplicate mail was found (mailbox reporting only). */
+export type DuplicateLocation = "inbox" | "pending" | "read";
+
+/** Claim-aware classification written on skip rows for T16. */
+export type WakeSkipEarlier = "queued" | "claimed" | "read";
 
 export interface WakeSkipRow {
   kind: "wake-skip";
@@ -23,6 +33,7 @@ export interface WakeSkipRow {
   afterRound: number;
   from?: string;
   source?: string;
+  earlier?: WakeSkipEarlier;
 }
 
 export interface BuildWakeSkipRowInput {
@@ -35,10 +46,20 @@ export interface BuildWakeSkipRowInput {
   afterRound: number;
   from?: string;
   source?: string;
+  earlier?: WakeSkipEarlier;
 }
 
 function isWakeSkipReason(v: unknown): v is WakeSkipReason {
   return v === "no-actionable-work" || v === "already-running" || v === "already-processed";
+}
+
+function isWakeSkipEarlier(v: unknown): v is WakeSkipEarlier {
+  return v === "queued" || v === "claimed" || v === "read";
+}
+
+function earlierMatchesReason(earlier: WakeSkipEarlier, reason: WakeSkipReason): boolean {
+  if (earlier === "read") return reason === "already-processed";
+  return reason === "already-running";
 }
 
 function isSafeNonNegInt(n: unknown): n is number {
@@ -63,6 +84,22 @@ function isIsoAt(v: unknown): v is string {
   return Number.isFinite(Date.parse(v));
 }
 
+/**
+ * Map mailbox location + optional open claim status to the skip row's `earlier` value.
+ * `read` location or a `committed` claim → `read`; open `claimed`/`output_ready` → `claimed`;
+ * otherwise (`abandoned`, missing, pending/) → `queued`.
+ */
+export function earlierState(location: DuplicateLocation, claimStatus: ClaimStatus | undefined): WakeSkipEarlier {
+  if (location === "read" || claimStatus === "committed") return "read";
+  if (claimStatus === "claimed" || claimStatus === "output_ready") return "claimed";
+  return "queued";
+}
+
+/** Reason implied by `earlier` (T16 only). */
+export function reasonFromEarlier(earlier: WakeSkipEarlier): WakeSkipReason {
+  return earlier === "read" ? "already-processed" : "already-running";
+}
+
 /** Build a v1 wake-skip row. Caller supplies a deterministic skipId and ISO `at`. */
 export function buildWakeSkipRow(input: BuildWakeSkipRowInput): WakeSkipRow {
   const row: WakeSkipRow = {
@@ -78,12 +115,13 @@ export function buildWakeSkipRow(input: BuildWakeSkipRowInput): WakeSkipRow {
   };
   if (input.from !== undefined) row.from = input.from;
   if (input.source !== undefined) row.source = input.source;
+  if (input.earlier !== undefined) row.earlier = input.earlier;
   return row;
 }
 
 /**
  * Validate a parsed JSON value as a v1 wake-skip row.
- * Returns null when fields are wrong (including `v !== 1` or unknown reason).
+ * Returns null when fields are wrong (including `v !== 1`, unknown reason, or mismatched `earlier`).
  */
 export function parseWakeSkipRow(raw: unknown): WakeSkipRow | null {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
@@ -117,5 +155,42 @@ export function parseWakeSkipRow(raw: unknown): WakeSkipRow | null {
     if (!isSafeId(o.source)) return null;
     row.source = o.source;
   }
+  if (o.earlier !== undefined) {
+    if (!isWakeSkipEarlier(o.earlier) || !earlierMatchesReason(o.earlier, o.reason)) return null;
+    row.earlier = o.earlier;
+  }
   return row;
+}
+
+/** Dedicated crash seam for skip append — not on the shared `fault()` stream. */
+let wakeSkipFaultHook: (() => void) | undefined;
+export function setWakeSkipFaultHook(fn: (() => void) | undefined): void {
+  wakeSkipFaultHook = fn;
+}
+
+/** Append one skip row without fsync (no durability promise). */
+export function appendWakeSkip(runDir: string, row: WakeSkipRow): void {
+  appendJsonLine(path.join(runDir, WAKE_METRICS_FILE), row);
+}
+
+/** Build + append; never throws. On failure emits at most one best-effort `metrics_error`. */
+export function emitWakeSkipBestEffort(opts: {
+  runDir: string;
+  build: () => WakeSkipRow;
+  log?: (event: string, fields?: Record<string, unknown>) => void;
+}): void {
+  // Crash hook is intentionally outside the best-effort try so a simulated kill is not swallowed.
+  wakeSkipFaultHook?.();
+  let appendError: string | undefined;
+  try {
+    appendWakeSkip(opts.runDir, opts.build());
+  } catch (err) {
+    appendError = err instanceof Error ? err.message : String(err);
+  }
+  if (appendError === undefined) return;
+  try {
+    opts.log?.("metrics_error", { error: appendError });
+  } catch {
+    // logger appends to a file and may throw — isolated from the wake path
+  }
 }
