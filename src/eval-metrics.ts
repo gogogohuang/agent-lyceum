@@ -6,6 +6,13 @@ import type { ResolvedProject } from "./config.js";
 import { runIsAlive } from "./status.js";
 import { readEvalSnapshot, type EvalSnapshot } from "./eval-snapshot.js";
 
+/** One recorded wake round from `state.wakes` (for `eval wakes` coverage). */
+export interface EvalWakeRound {
+  round: number;
+  /** True when `WakeRecord.error === "interrupted"`. */
+  interrupted: boolean;
+}
+
 /** One run reduced to the numbers eval compares. */
 export interface EvalRun {
   id: string;
@@ -21,6 +28,13 @@ export interface EvalRun {
   wallMs?: number;
   playbook: string;
   snapshot?: EvalSnapshot;
+  /**
+   * Absolute path of the run directory. Additive for `eval wakes`; unused by trend/changes formatters
+   * and not serialised into their JSON.
+   */
+  runDir?: string;
+  /** Distinct rounds from `state.wakes` (additive; for wake-metrics coverage). */
+  wakeRounds?: EvalWakeRound[];
 }
 
 export interface WindowStat {
@@ -100,6 +114,10 @@ export function loadEvalRuns(runsDir: string, lead: string, project?: ResolvedPr
     const start = s.started_at ? Date.parse(s.started_at) : NaN;
     const end = s.ended_at ? Date.parse(s.ended_at) : NaN;
     const snapshot = readEvalSnapshot(dir);
+    const wakeRounds = (s.wakes ?? []).map((w) => ({
+      round: w.round,
+      interrupted: w.error === "interrupted",
+    }));
     runs.push({
       id: s.run_id || e.name,
       ...(s.started_at ? { startedAt: s.started_at } : {}),
@@ -113,6 +131,8 @@ export function loadEvalRuns(runsDir: string, lead: string, project?: ResolvedPr
       ...(Number.isFinite(start) && Number.isFinite(end) ? { wallMs: end - start } : {}),
       playbook: leadPlaybook(dir, lead),
       ...(snapshot ? { snapshot } : {}),
+      runDir: dir,
+      wakeRounds,
     });
   }
   const key = (r: EvalRun): number => {
