@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { formatChanges, formatTrend } from "../src/eval-report.js";
+import { CAVEAT, formatChanges, formatTrend } from "../src/eval-report.js";
 import type { ChangePoint, WindowStat } from "../src/eval-metrics.js";
 import { makeEnv, write, type TestEnv } from "./helpers.js";
 
@@ -171,6 +171,29 @@ describe("eval commands", { timeout: 30_000 }, () => {
     const c = JSON.parse(run(["eval", "changes", "-p", "demo", "--json"]).out);
     expect(Array.isArray(c.changes)).toBe(true);
     expect(c.skipped).toBe(1);
+  });
+
+  it("leaves a live run out, says so in text and JSON, and keeps the old JSON keys", () => {
+    env = makeEnv();
+    for (let i = 1; i <= 5; i++) seedLegacyRun(`2026010${i}-000000`, `2026-01-0${i}T00:00:00Z`);
+    write(path.join(env.project().paths.runs, "live", "state.json"), JSON.stringify({ run_id: "live", pid: process.pid, rounds: 0, wakes: [], started_at: "2026-01-09T00:00:00Z" }));
+    const text = run(["eval", "trend", "-p", "demo"]).out;
+    expect(text).toContain("1 個進行中，未計入");
+    expect(text).toContain("n=5");
+    expect(text).not.toContain("live");
+    const t = JSON.parse(run(["eval", "trend", "-p", "demo", "--json"]).out);
+    expect(Object.keys(t).sort()).toEqual(["caveat", "inFlight", "minSample", "runCount", "skipped", "snapshotMissing", "windows"]);
+    expect(t).toMatchObject({ runCount: 5, inFlight: 1, minSample: 5, skipped: 0, snapshotMissing: 5, caveat: CAVEAT });
+    expect(t.windows).toEqual([{ from: "20260101-000000", to: "20260105-000000", n: 5, cleanRate: 1, medianRounds: 2, medianTokens: 10, insufficient: false }]);
+    const c = JSON.parse(run(["eval", "changes", "-p", "demo", "--json"]).out);
+    expect(Object.keys(c).sort()).toEqual(["caveat", "changes", "inFlight", "minSample", "runCount", "skipped", "snapshotMissing"]);
+    expect(run(["eval", "changes", "-p", "demo"]).out).toContain("1 個進行中，未計入");
+  });
+
+  it("prints no in-flight line when nothing is live", () => {
+    env = makeEnv();
+    seedLegacyRun("20260101-000000", "2026-01-01T00:00:00Z");
+    expect(run(["eval", "trend", "-p", "demo"]).out).not.toContain("進行中");
   });
 
   it("is strictly read-only on the runs tree", () => {

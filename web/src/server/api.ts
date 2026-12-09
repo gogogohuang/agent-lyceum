@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import { ArgError, COMMANDS, type Body, type CommandId } from "../commands.js";
+import type { EvalReport } from "../types.js";
 import { listJobs, readJob, runShort, startJob, type CliLauncher } from "./runner.js";
 
 export type AskQuestionView = { id: string; text: string; asker: string; options?: string[]; suggested?: { value: string; reason?: string }; answer?: string; delivered: boolean };
@@ -22,6 +23,8 @@ export type ConsoleDeps = {
   readReport: (project: string, runId: string, id: string) => { id: string; title: string; markdown: string } | undefined;
   listDecisions: () => DecisionGroup[];
   readDecision: (project: string, id: string) => (DecisionItem & { markdown: string }) | undefined;
+  /** Read-only eval report of a registered project; undefined when the project is unknown. */
+  readEval: (project: string, opts: { window: number; playbook?: string }) => EvalReport | undefined;
   saveAnswers: (project: string, runId: string, answers: Record<string, string>, assumeDefaults: boolean) => { complete: boolean; problems: string[] };
   /** Set after a real memory tidy is accepted, so the selected run shows 「已 tidy」. */
   markRunTidy?: (project: string, runId: string) => boolean;
@@ -30,6 +33,10 @@ export type ConsoleDeps = {
 
 const BODY_LIMIT = 256 * 1024;
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,119}$/;
+const EVAL_WINDOW_RE = /^[1-9][0-9]*$/;
+const EVAL_WINDOW_MAX = 200;
+const EVAL_WINDOW_DEFAULT = 10;
+const EVAL_PLAYBOOK_MAX = 64;
 const JSON_HEADERS = { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" };
 
 class BodyTooLarge extends Error {}
@@ -188,6 +195,18 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, url: 
       const decision = deps.readDecision(project, url.searchParams.get("id") ?? "");
       if (decision) send(res, 200, decision);
       else send(res, 404, { error: "找不到這個決策。" });
+    } else if (req.method === "GET" && p === "/api/eval") {
+      const project = url.searchParams.get("project") ?? "";
+      const windowParam = url.searchParams.get("window");
+      const playbook = url.searchParams.get("playbook");
+      const size = windowParam === null ? EVAL_WINDOW_DEFAULT : EVAL_WINDOW_RE.test(windowParam) ? Number(windowParam) : 0;
+      if (!NAME_RE.test(project) || size < 1 || size > EVAL_WINDOW_MAX || (playbook !== null && (playbook.length > EVAL_PLAYBOOK_MAX || !NAME_RE.test(playbook)))) {
+        send(res, 400, { error: "請求格式不對。" });
+        return true;
+      }
+      const report = deps.projectDir(project) ? deps.readEval(project, { window: size, ...(playbook !== null ? { playbook } : {}) }) : undefined;
+      if (report) send(res, 200, report);
+      else send(res, 404, { error: "沒有這個專案。" });
     } else if (req.method === "POST" && p === "/api/ask/answers") {
       const b = await body(req, res);
       if (!b) return true;

@@ -102,3 +102,26 @@ export type WebEvent =
   | { type: "frame"; name: string; frame: WatchFrame }
   | { type: "removed"; name: string }
   | { type: "quota"; reports: QuotaReport[] };
+
+/** Hand-copied from `src/eval-view.ts` (`web/` cannot import `src/`); `test/eval-view.test.ts` compares the key lists. */
+export type EvalWindow =
+  | { kind: "empty" }
+  | { kind: "insufficient"; from: string; to: string; n: number }
+  | { kind: "ok"; from: string; to: string; n: number; cleanRate: number; medianRounds: number; medianTokens: number };
+
+export type EvalChange = { atRunId: string; changed: string[]; before: EvalWindow; after: EvalWindow };
+
+export type EvalReport = {
+  project: string;
+  runCount: number;
+  skipped: number;
+  inFlight: number;
+  snapshotMissing: number;
+  minSample: 5;
+  size: number;
+  caveat: string;
+  playbooks: string[];
+  windows: EvalWindow[];
+  changes: EvalChange[];
+  snapshotState: "none" | "insufficient" | "ok";
+};

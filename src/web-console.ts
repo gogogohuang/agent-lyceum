@@ -6,6 +6,8 @@ import { listProjects, resolveProject } from "./config.js";
 import { parseRaw } from "./mailbox.js";
 import { NAME_RE, projectPaths } from "./paths.js";
 import { listDecisionLog, listRecords, type ProjectRecord } from "./records.js";
+import { loadEvalRuns } from "./eval-metrics.js";
+import { buildEvalReport, type EvalReport } from "./eval-view.js";
 import { loadRunState, saveRunState } from "./run-store.js";
 
 export type ReportItem = { id: string; kind: "result" | "done" | "agent"; title: string; agent?: string; outcome?: string; created?: string };
@@ -153,6 +155,13 @@ export function createConsoleDeps(home: string, cliFile: string) {
       } catch {
         return undefined;
       }
+    },
+    /** Same loader and metrics as `eval trend|changes`, in-process: no spawn, no write channel. */
+    readEval(project: string, opts: { window: number; playbook?: string }): EvalReport | undefined {
+      if (!NAME_RE.test(project) || !projectDir(project)) return undefined;
+      const pr = resolveProject(home, project);
+      const loaded = loadEvalRuns(pr.paths.runs, pr.lead, pr);
+      return buildEvalReport({ project, runs: loaded.runs, skipped: loaded.skipped, inFlight: loaded.inFlight, size: opts.window, ...(opts.playbook !== undefined ? { playbook: opts.playbook } : {}) });
     },
     markRunTidy(project: string, runId: string): boolean {
       const dir = runDirOf(project, runId);

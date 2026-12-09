@@ -39,6 +39,7 @@ import { assertDecisionWriteChain, assertLiveReportMatches, assertReportBackup, 
 import { createConsoleDeps } from "./web-console.js";
 import { changePoints, loadEvalRuns, windows } from "./eval-metrics.js";
 import { formatChanges, formatTrend } from "./eval-report.js";
+import { evalJsonExtras } from "./eval-view.js";
 
 const program = new Command();
 program
@@ -1168,16 +1169,17 @@ for (const sub of ["trend", "changes"] as const) {
         if (opts.window !== undefined && !/^[1-9][0-9]*$/.test(opts.window)) fail("--window must be a positive integer.");
         const size = opts.window === undefined ? 10 : Number(opts.window);
         const pr = loadProject(opts.project);
-        const loaded = loadEvalRuns(pr.paths.runs, pr.lead);
+        const loaded = loadEvalRuns(pr.paths.runs, pr.lead, pr);
         const runs = opts.playbook !== undefined ? loaded.runs.filter((r) => r.playbook === opts.playbook) : loaded.runs;
         const snapshotMissing = runs.filter((r) => !r.snapshot).length;
+        const extras = evalJsonExtras(runs.length, loaded.inFlight);
         const emit = (json: unknown, text: string): void => console.log(opts.json ? JSON.stringify(json, null, 2) : text);
         if (sub === "trend") {
           const stats = windows(runs, size);
-          emit({ windows: stats, skipped: loaded.skipped, snapshotMissing }, formatTrend(stats, loaded.skipped, snapshotMissing));
+          emit({ windows: stats, skipped: loaded.skipped, snapshotMissing, ...extras }, formatTrend(stats, loaded.skipped, snapshotMissing, loaded.inFlight));
         } else {
           const points = changePoints(runs, size);
-          emit({ changes: points, skipped: loaded.skipped, snapshotMissing }, formatChanges(points, loaded.skipped, snapshotMissing, runs.length));
+          emit({ changes: points, skipped: loaded.skipped, snapshotMissing, ...extras }, formatChanges(points, loaded.skipped, snapshotMissing, runs.length, loaded.inFlight));
         }
       } catch (e) {
         fail(e instanceof ConfigError ? e.message : (e as Error).message);

@@ -138,9 +138,9 @@ describe("loadEvalRuns", () => {
   it("skips and counts a corrupt state, sorts missing started_at last, derives metrics", () => {
     const dir = setup();
     write(path.join(dir, "b", "state.json"), state({ run_id: "b", started_at: "2026-01-02T00:00:00Z", ended_at: "2026-01-02T00:01:00Z", outcome: "completed", end_reason: "done", rounds: 4, output_tokens: 50, wakes: [{ ok: true }, { ok: false }, { ok: false }] }));
-    write(path.join(dir, "a", "state.json"), state({ run_id: "a", outcome: "partial", end_reason: "idle" }));
+    write(path.join(dir, "a", "state.json"), state({ run_id: "a", ended_at: "2026-02-01T00:00:00Z", outcome: "partial", end_reason: "idle" }));
     write(path.join(dir, "c", "state.json"), "{not json");
-    write(path.join(dir, "early", "state.json"), state({ run_id: "early", started_at: "2026-01-01T00:00:00Z", outcome: "completed", end_reason: "idle" }));
+    write(path.join(dir, "early", "state.json"), state({ run_id: "early", started_at: "2026-01-01T00:00:00Z", ended_at: "2026-01-01T00:05:00Z", outcome: "completed", end_reason: "idle" }));
     const { runs, skipped } = loadEvalRuns(dir, "lead");
     expect(skipped).toBe(1);
     expect(runs.map((r) => r.id)).toEqual(["early", "b", "a"]);
@@ -153,13 +153,13 @@ describe("loadEvalRuns", () => {
 
   it("reads the first lead mail that has a playbook, and the snapshot", () => {
     const dir = setup();
-    write(path.join(dir, "r1", "state.json"), state({ run_id: "r1", started_at: "2026-01-01T00:00:00Z" }));
+    write(path.join(dir, "r1", "state.json"), state({ run_id: "r1", started_at: "2026-01-01T00:00:00Z", ended_at: "2026-01-01T00:01:00Z" }));
     const sent = path.join(dir, "r1", "mail", "outbox", "lead", "sent");
     write(path.join(sent, "001-a.md"), "---\nid: m1\nfrom: lead\nto: x\n---\nhello\n");
     write(path.join(sent, "002-b.md"), "---\nid: m2\nfrom: lead\nto: x\nplaybook: feature\n---\nhello\n");
     write(path.join(sent, "003-c.md"), "---\nid: m3\nfrom: lead\nto: x\nplaybook: fix\n---\nhello\n");
     write(path.join(dir, "r1", "eval-snapshot.json"), JSON.stringify(snap()));
-    write(path.join(dir, "r2", "state.json"), state({ run_id: "r2", started_at: "2026-01-02T00:00:00Z", mail_layout: "legacy" }));
+    write(path.join(dir, "r2", "state.json"), state({ run_id: "r2", started_at: "2026-01-02T00:00:00Z", ended_at: "2026-01-02T00:01:00Z", mail_layout: "legacy" }));
     const { runs } = loadEvalRuns(dir, "lead");
     expect(runs[0]!.playbook).toBe("feature");
     expect(runs[0]!.snapshot?.lyceum_version).toBe("1.0.0");
@@ -167,16 +167,46 @@ describe("loadEvalRuns", () => {
     expect(runs[1]!.snapshot).toBeUndefined();
   });
 
+  it("leaves a live run with no ended_at out of runs and counts it as in flight", () => {
+    const dir = setup();
+    write(path.join(dir, "done", "state.json"), state({ run_id: "done", started_at: "2026-01-01T00:00:00Z", ended_at: "2026-01-01T00:01:00Z", outcome: "completed", end_reason: "done" }));
+    write(path.join(dir, "live", "state.json"), state({ run_id: "live", started_at: "2026-01-02T00:00:00Z", schema_version: 1, pid: process.pid }));
+    write(path.join(dir, "live", "eval-snapshot.json"), JSON.stringify(snap()));
+    const { runs, skipped, inFlight } = loadEvalRuns(dir, "lead");
+    expect(runs.map((r) => r.id)).toEqual(["done"]);
+    expect({ skipped, inFlight }).toEqual({ skipped: 0, inFlight: 1 });
+  });
+
+  it("keeps a run with no ended_at and no live process as an unclean run, not in flight", () => {
+    const dir = setup();
+    write(path.join(dir, "dead", "state.json"), state({ run_id: "dead", started_at: "2026-01-02T00:00:00Z", schema_version: 1, pid: 2147483646 }));
+    write(path.join(dir, "nopid", "state.json"), state({ run_id: "nopid", started_at: "2026-01-03T00:00:00Z", schema_version: 1 }));
+    const { runs, inFlight } = loadEvalRuns(dir, "lead");
+    expect(inFlight).toBe(0);
+    expect(runs.map((r) => [r.id, r.clean])).toEqual([["dead", false], ["nopid", false]]);
+  });
+
+  it("5 clean + 5 crashed runs give cleanRate 0.5", () => {
+    const dir = setup();
+    for (let i = 1; i <= 5; i++) {
+      write(path.join(dir, `ok${i}`, "state.json"), state({ run_id: `ok${i}`, started_at: `2026-01-0${i}T00:00:00Z`, ended_at: `2026-01-0${i}T01:00:00Z`, outcome: "completed", end_reason: "done" }));
+      write(path.join(dir, `crash${i}`, "state.json"), state({ run_id: `crash${i}`, started_at: `2026-02-0${i}T00:00:00Z`, schema_version: 1, pid: 2147483646 }));
+    }
+    const { runs, inFlight } = loadEvalRuns(dir, "lead");
+    expect(inFlight).toBe(0);
+    expect(windows(runs, 10, 5)[0]).toMatchObject({ n: 10, cleanRate: 0.5 });
+  });
+
   it("returns empty for a missing runs dir and never writes", () => {
     const dir = setup();
-    expect(loadEvalRuns(path.join(dir, "nope"), "lead")).toEqual({ runs: [], skipped: 0 });
+    expect(loadEvalRuns(path.join(dir, "nope"), "lead")).toEqual({ runs: [], skipped: 0, inFlight: 0 });
   });
 
   it("treats a wrong-typed snapshot as missing; changePoints does not throw", () => {
     const dir = setup();
-    write(path.join(dir, "r1", "state.json"), state({ run_id: "r1", started_at: "2026-01-01T00:00:00Z" }));
-    write(path.join(dir, "r2", "state.json"), state({ run_id: "r2", started_at: "2026-01-02T00:00:00Z" }));
-    write(path.join(dir, "r3", "state.json"), state({ run_id: "r3", started_at: "2026-01-03T00:00:00Z" }));
+    write(path.join(dir, "r1", "state.json"), state({ run_id: "r1", started_at: "2026-01-01T00:00:00Z", ended_at: "2026-01-01T01:00:00Z" }));
+    write(path.join(dir, "r2", "state.json"), state({ run_id: "r2", started_at: "2026-01-02T00:00:00Z", ended_at: "2026-01-02T01:00:00Z" }));
+    write(path.join(dir, "r3", "state.json"), state({ run_id: "r3", started_at: "2026-01-03T00:00:00Z", ended_at: "2026-01-03T01:00:00Z" }));
     write(path.join(dir, "r1", "eval-snapshot.json"), JSON.stringify(snap()));
     write(path.join(dir, "r2", "eval-snapshot.json"), JSON.stringify({ ...snap(), records: { decisions: {}, lessons: 5 }, agents: "x" }));
     write(path.join(dir, "r3", "eval-snapshot.json"), JSON.stringify(snap({ lyceum_version: "2.0.0" })));
