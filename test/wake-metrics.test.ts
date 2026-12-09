@@ -1,0 +1,201 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  WAKE_METRICS_FILE,
+  appendWakeMetric,
+  buildWakeMetricRow,
+  classifyWakeReason,
+  emitWakeMetricBestEffort,
+  type WakeMetricRow,
+  type WakeReasonInput,
+} from "../src/wake-metrics.js";
+
+let dir: string;
+afterEach(() => {
+  if (dir) fs.rmSync(dir, { recursive: true, force: true });
+});
+
+const base = (over: Partial<WakeReasonInput> = {}): WakeReasonInput => ({
+  candidate: { primary: true },
+  attempt: 0,
+  redoPriorCount: 0,
+  agentId: "lead",
+  leadId: "lead",
+  messages: [{ from: "user", type: "task", created: "2026-01-01T00:00:00.000Z" }],
+  ...over,
+});
+
+describe("classifyWakeReason", () => {
+  it("prefers fallback over retry when the executing candidate is a chain entry", () => {
+    expect(classifyWakeReason(base({ candidate: { primary: false }, attempt: 2 }))).toBe("fallback");
+  });
+
+  it("labels a cooldown-skipped primary that starts on a fallback as fallback", () => {
+    expect(classifyWakeReason(base({ candidate: { primary: false }, attempt: 0 }))).toBe("fallback");
+  });
+
+  it("labels attempt > 0 on primary or tiered as retry (tier step-up included)", () => {
+    expect(classifyWakeReason(base({ attempt: 1 }))).toBe("retry");
+    expect(classifyWakeReason(base({ candidate: { primary: false, tiered: true }, attempt: 1 }))).toBe("retry");
+  });
+
+  it("labels a first tiered call (attempt 0) by mail, not fallback or retry", () => {
+    expect(
+      classifyWakeReason(
+        base({
+          candidate: { primary: false, tiered: true },
+          agentId: "fe-member",
+          messages: [{ from: "lead", type: "task", created: "2026-01-01T00:00:00.000Z" }],
+        }),
+      ),
+    ).toBe("mail:task");
+  });
+
+  it("labels attempt 0 with redo priors as redo", () => {
+    expect(classifyWakeReason(base({ redoPriorCount: 1, messages: [{ from: "lead", type: "task", created: "t" }], agentId: "fe" }))).toBe(
+      "redo",
+    );
+  });
+
+  it("labels dispatcher failure before mail:<type>", () => {
+    expect(
+      classifyWakeReason(base({ messages: [{ from: "dispatcher", type: "failure", created: "t" }], agentId: "fe", leadId: "lead" })),
+    ).toBe("dispatcher_failure");
+  });
+
+  it("labels lead user/task as init when there is no reopen, or message predates the last reopen", () => {
+    expect(classifyWakeReason(base({ lastReopenedAt: undefined }))).toBe("init");
+    expect(classifyWakeReason(base({ lastReopenedAt: "2026-01-02T00:00:00.000Z", messages: [{ from: "user", type: "task", created: "2026-01-01T00:00:00.000Z" }] }))).toBe(
+      "init",
+    );
+  });
+
+  it("labels lead user/task as follow_up when created at or after the last reopen", () => {
+    const at = "2026-01-02T00:00:00.000Z";
+    expect(classifyWakeReason(base({ lastReopenedAt: at, messages: [{ from: "user", type: "task", created: at }] }))).toBe("follow_up");
+    expect(classifyWakeReason(base({ lastReopenedAt: at, messages: [{ from: "user", type: "task", created: "2026-01-02T00:00:01.000Z" }] }))).toBe(
+      "follow_up",
+    );
+  });
+
+  it("does not treat a non-lead user/task as init/follow_up", () => {
+    expect(
+      classifyWakeReason(
+        base({
+          agentId: "fe-member",
+          leadId: "lead",
+          messages: [{ from: "user", type: "task", created: "t" }],
+        }),
+      ),
+    ).toBe("mail:task");
+  });
+
+  it("uses mail:<type> for the first handled message otherwise", () => {
+    expect(
+      classifyWakeReason(base({ agentId: "fe", messages: [{ from: "lead", type: "reply", created: "t" }] })),
+    ).toBe("mail:reply");
+  });
+
+  it("returns unknown when there are no handled messages", () => {
+    expect(classifyWakeReason(base({ messages: [] }))).toBe("unknown");
+  });
+});
+
+describe("buildWakeMetricRow", () => {
+  it("builds success and failed rows with wakeId runId:round and omits unknown optionals", () => {
+    const ok = buildWakeMetricRow({
+      runId: "r1",
+      round: 3,
+      agentId: "lead",
+      reason: "init",
+      attempt: 0,
+      durationMs: 10,
+      ok: true,
+    });
+    expect(ok).toEqual({
+      kind: "wake",
+      runId: "r1",
+      wakeId: "r1:3",
+      agentId: "lead",
+      reason: "init",
+      attempt: 0,
+      durationMs: 10,
+      outcome: "success",
+    });
+    expect(Object.keys(ok).sort()).toEqual(["agentId", "attempt", "durationMs", "kind", "outcome", "reason", "runId", "wakeId"]);
+
+    const fail = buildWakeMetricRow({
+      runId: "r1",
+      round: 4,
+      agentId: "lead",
+      reason: "retry",
+      attempt: 1,
+      durationMs: 5,
+      ok: false,
+      cancelled: true,
+      runtimeMs: 2,
+    });
+    expect(fail.outcome).toBe("failed");
+    expect(fail.cancelled).toBe(true);
+    expect(fail.runtimeMs).toBe(2);
+    expect(fail).not.toHaveProperty("contextBuildMs");
+    expect(fail).not.toHaveProperty("contextBytes");
+  });
+
+  it("never writes outcome blocked", () => {
+    const row = buildWakeMetricRow({
+      runId: "r",
+      round: 1,
+      agentId: "a",
+      reason: "mail:task",
+      attempt: 0,
+      durationMs: 1,
+      ok: false,
+    });
+    expect(row.outcome).toBe("failed");
+  });
+});
+
+describe("appendWakeMetric / emitWakeMetricBestEffort", () => {
+  it("appends rows and separates a torn last line with LF", () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "lyceum-wm-"));
+    const row1 = buildWakeMetricRow({ runId: "r", round: 1, agentId: "a", reason: "init", attempt: 0, durationMs: 1, ok: true });
+    appendWakeMetric(dir, row1);
+    const file = path.join(dir, WAKE_METRICS_FILE);
+    fs.writeFileSync(file, fs.readFileSync(file, "utf8").trimEnd()); // tear trailing LF
+    const row2 = buildWakeMetricRow({ runId: "r", round: 2, agentId: "a", reason: "mail:reply", attempt: 0, durationMs: 2, ok: true });
+    appendWakeMetric(dir, row2);
+    const lines = fs.readFileSync(file, "utf8").split("\n").filter(Boolean);
+    expect(lines.map((l) => JSON.parse(l) as WakeMetricRow).map((r) => r.wakeId)).toEqual(["r:1", "r:2"]);
+  });
+
+  it("isolates write failures and a throwing logger", () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "lyceum-wm-"));
+    const blocked = path.join(dir, "as-file");
+    fs.writeFileSync(blocked, "x");
+    // make runDir a file so mkdir/append fails
+    expect(() =>
+      emitWakeMetricBestEffort({
+        runDir: blocked,
+        build: () => {
+          throw new Error("build boom");
+        },
+        log: () => {
+          throw new Error("log boom");
+        },
+      }),
+    ).not.toThrow();
+
+    let logged: unknown;
+    emitWakeMetricBestEffort({
+      runDir: blocked,
+      build: () => buildWakeMetricRow({ runId: "r", round: 1, agentId: "a", reason: "x", attempt: 0, durationMs: 1, ok: true }),
+      log: (e, f) => {
+        logged = { e, f };
+      },
+    });
+    expect(logged).toMatchObject({ e: "metrics_error" });
+  });
+});
