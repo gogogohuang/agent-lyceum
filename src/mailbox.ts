@@ -17,6 +17,7 @@ import { inboxDir, outboxDir, sharedDir } from "./policy.js";
 import { checkDecisions, listProposals } from "./proposals.js";
 import { RECORDS_BUDGET, recordsOverBudget } from "./records.js";
 import { must } from "./assert.js";
+import { isDuplicateRejectionEnabled } from "./wake-skip.js";
 
 export { atomicWrite };
 
@@ -582,19 +583,22 @@ export function routeOutboxes(project: ResolvedProject, routing?: InstanceRoutin
       const repeats = new Map<string, { message: Message; earlierAt: "inbox" | "pending" | "read" }>();
       for (const to of targets) {
         if (journal?.get(source, to)) continue;
-        const earlier = earlierDuplicate(
-          project,
-          sender.name,
-          to,
-          type,
-          replyTo,
-          parsed.body,
-          !!routing?.held(roleOf(to)),
-          tierOf(to) ?? "high",
-          playbook,
-          readOnly,
-          verdict,
-        );
+        // Spec 33 §4 test seam: when false, skip earlierDuplicate so the repeat is delivered (comparison only).
+        const earlier = isDuplicateRejectionEnabled()
+          ? earlierDuplicate(
+              project,
+              sender.name,
+              to,
+              type,
+              replyTo,
+              parsed.body,
+              !!routing?.held(roleOf(to)),
+              tierOf(to) ?? "high",
+              playbook,
+              readOnly,
+              verdict,
+            )
+          : undefined;
         if (earlier) repeats.set(to, earlier);
       }
       const noteDuplicates = () => {

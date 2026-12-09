@@ -172,6 +172,21 @@ export function setWakeSkipFaultHook(fn: (() => void) | undefined): void {
   wakeSkipFaultHook = fn;
 }
 
+/**
+ * Test-only seam for spec 33 §4 on/off comparison (T16). Default is on.
+ * `routeOutboxes` skips `earlierDuplicate` when this is false. Not an env/CLI/settings switch.
+ * Pass `undefined` (or `true`) to restore production behaviour.
+ */
+let duplicateRejectionEnabled = true;
+export function setDuplicateRejectionForTest(enabled: boolean | undefined): void {
+  duplicateRejectionEnabled = enabled ?? true;
+}
+
+/** Whether T16 duplicate rejection is active (always true outside tests). */
+export function isDuplicateRejectionEnabled(): boolean {
+  return duplicateRejectionEnabled;
+}
+
 /** Append one skip row without fsync (no durability promise). */
 export function appendWakeSkip(runDir: string, row: WakeSkipRow): void {
   appendJsonLine(path.join(runDir, WAKE_METRICS_FILE), row);
