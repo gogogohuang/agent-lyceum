@@ -163,8 +163,9 @@ describe("resolveConfiguredProviders", () => {
     });
     const facts = resolveConfiguredProviders(["repository"], "/wt/a", run, () => new Date("2026-12-10T01:00:00.000Z"));
     expect(facts).toHaveLength(1);
-    expect(facts[0]?.status).toBe("resolved");
-    expect(facts[0]?.value).toBe("github.com/acme/a");
+    expect(facts[0]?.fact.status).toBe("resolved");
+    expect(facts[0]?.fact.value).toBe("github.com/acme/a");
+    expect(facts[0]).not.toHaveProperty("durationMs");
     expect(calls.length).toBeGreaterThan(0);
   });
 
@@ -177,9 +178,26 @@ describe("resolveConfiguredProviders", () => {
     };
     const a = resolveConfiguredProviders(["repository"], "/wt/alice", run, () => new Date("2026-12-10T02:00:00.000Z"));
     const b = resolveConfiguredProviders(["repository"], "/wt/bob", run, () => new Date("2026-12-10T02:00:00.000Z"));
-    expect(a[0]?.value).toBe("github.com/org/alice");
-    expect(b[0]?.value).toBe("github.com/org/bob");
-    expect(a[0]?.scope).not.toBe(b[0]?.scope);
+    expect(a[0]?.fact.value).toBe("github.com/org/alice");
+    expect(b[0]?.fact.value).toBe("github.com/org/bob");
+    expect(a[0]?.fact.scope).not.toBe(b[0]?.fact.scope);
+  });
+
+  it("times each provider when a metrics clock is supplied", () => {
+    const { run } = countingRunner((_cwd, args) => {
+      if (args[0] === "rev-parse") return { ok: true, stdout: "true" };
+      return { ok: true, stdout: "git@github.com:acme/a.git" };
+    });
+    let t = 0;
+    const timed = resolveConfiguredProviders(["repository"], "/wt", run, () => new Date("2026-12-10T01:00:00.000Z"), {
+      now: () => {
+        t += 5;
+        return t;
+      },
+      durationMs: (start) => (start === undefined ? undefined : 5),
+    });
+    expect(timed[0]?.durationMs).toBe(5);
+    expect(timed[0]?.fact.status).toBe("resolved");
   });
 });
 
@@ -314,8 +332,8 @@ describe("re-resolve vs stale state", () => {
     };
     const first = resolveConfiguredProviders(["repository"], "/wt", run, () => new Date("2026-12-10T03:00:00.000Z"));
     const second = resolveConfiguredProviders(["repository"], "/wt", run, () => new Date("2026-12-10T03:01:00.000Z"));
-    expect(first[0]?.value).toBe("github.com/org/first");
-    expect(second[0]?.value).toBe("github.com/org/second");
+    expect(first[0]?.fact.value).toBe("github.com/org/first");
+    expect(second[0]?.fact.value).toBe("github.com/org/second");
     expect(n).toBe(2);
   });
 });

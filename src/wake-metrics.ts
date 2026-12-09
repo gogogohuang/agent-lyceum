@@ -49,7 +49,11 @@ export interface ContextResolutionProviderMetric {
   durationMs?: number;
 }
 
-/** Written only when dispatcher.context_providers is non-empty. No cache fields (S2 not done). */
+/**
+ * Written only when dispatcher.context_providers is non-empty. No cache fields (S2 not done).
+ * `providers` (name/outcome/duration) are recorded on the first actual attempt of the wake only;
+ * later retry/fallback/redo rows keep `factBytes` with `providers: []`.
+ */
 export interface ContextResolutionMetric {
   providers: ContextResolutionProviderMetric[];
   /** UTF-8 bytes of resolved facts included after #211 selection (0 when none included). */

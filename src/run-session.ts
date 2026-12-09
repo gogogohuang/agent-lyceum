@@ -23,7 +23,7 @@ import { unboundCommands } from "./task-bind.js";
 import { capBatch, DEFAULT_MAX_AWAKE } from "./wake-cap.js";
 import { wakeIsReadOnly } from "./playbook.js";
 import { coordinatePolicy, ensureReviewerProposalDir, inboxDir, osSandboxAvailable, outboxDir, proposalsDir, readOnlyPolicy, repoDirFor, sharedIndex } from "./policy.js";
-import { environmentFactItems, resolveRepository } from "./context-resolve.js";
+import { environmentFactItems, resolveConfiguredProviders } from "./context-resolve.js";
 import { contextItemBytes } from "./context-select.js";
 import { buildSystemPromptParts, buildUserPromptWithSelection, pickMessages } from "./prompt.js";
 import { collectDrafts, priorFailedAttempts, redoUserPromptParts, type DraftsResult, type PriorAttempt } from "./redo.js";
@@ -892,31 +892,25 @@ export class RunSession {
     const baseBuildStart = wakeMetricsNow(baseFailures);
     const systemParts = buildSystemPromptParts(aproject, agent);
     // #213: re-resolve per wake in this agent's repo dir (no cache; resume does not reuse stale facts).
-    // S3: time each configured provider with the #209 metrics clock; field omitted when unset/[].
+    // S3: time each configured provider inside resolveConfiguredProviders (single dispatch); field omitted when unset/[].
     const configuredProviders = project.dispatcher.context_providers;
     const repoDir = repoDirFor(aproject, agent.name);
-    const resolutionProviders: Array<{
-      provider: string;
-      outcome: "resolved" | "unavailable" | "ambiguous";
-      durationMs?: number;
-    }> = [];
-    const resolvedFacts = [];
-    if (configuredProviders?.length) {
-      for (const name of configuredProviders) {
-        if (name === "repository") {
-          const start = wakeMetricsNow(baseFailures);
-          const fact = resolveRepository(repoDir);
-          const durationMs = wakeMetricsDurationMs(start, undefined, baseFailures);
-          resolvedFacts.push(fact);
-          const entry: (typeof resolutionProviders)[number] = {
-            provider: fact.provider,
-            outcome: fact.status,
-          };
-          if (durationMs !== undefined) entry.durationMs = durationMs;
-          resolutionProviders.push(entry);
-        }
-      }
-    }
+    const timedProviders = configuredProviders?.length
+      ? resolveConfiguredProviders(configuredProviders, repoDir, undefined, undefined, {
+          now: () => wakeMetricsNow(baseFailures),
+          durationMs: (start) => wakeMetricsDurationMs(start, undefined, baseFailures),
+        })
+      : [];
+    const resolvedFacts = timedProviders.map((t) => t.fact);
+    const resolutionProviders = timedProviders.map((t) => {
+      const entry: {
+        provider: string;
+        outcome: "resolved" | "unavailable" | "ambiguous";
+        durationMs?: number;
+      } = { provider: t.fact.provider, outcome: t.fact.status };
+      if (t.durationMs !== undefined) entry.durationMs = t.durationMs;
+      return entry;
+    });
     const environmentFacts = environmentFactItems(resolvedFacts);
     const recordContextResolution = Boolean(configuredProviders?.length);
     const userBuilt = buildUserPromptWithSelection(
@@ -1085,7 +1079,9 @@ export class RunSession {
         });
         const userPrompt = joinParts(finalUserParts);
         let contextBuildMs = wakeMetricsDurationMs(attemptBuildStart, undefined, attemptFailures);
-        if (!baseAttributed) {
+        // First actual attempt owns base build time and the one-time provider resolution metrics.
+        const chargeBase = !baseAttributed;
+        if (chargeBase) {
           contextBuildMs = wakeMetricsAddMs(contextBuildMs, baseBuildMs, attemptFailures);
           baseAttributed = true;
         }
@@ -1210,7 +1206,9 @@ export class RunSession {
               excludedContext: contextSelection.excluded.map((i) => ({ id: i.id, source: i.source })),
               contextResolution: recordContextResolution
                 ? {
-                    providers: resolutionProviders,
+                    // providers/duration/outcome only on the first actual attempt (same guard as baseAttributed).
+                    providers: chargeBase ? resolutionProviders : [],
+                    // factBytes on every attempt — each prompt still contains (or excludes) the block.
                     factBytes: environmentFacts
                       .filter((item) => contextSelection.included.some((i) => i.id === item.id))
                       .reduce((n, item) => n + contextItemBytes(item), 0),

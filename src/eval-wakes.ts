@@ -92,6 +92,7 @@ export interface WakeEvalReport {
   bytesBySource: Record<PromptSource, SourceBytesStat>;
   /** #213 S3 Context Resolver; rows without the field do not contribute (n/a when n=0). */
   contextResolution: {
+    /** Count of resolutions (rows with non-empty providers), not attempt rows. */
     wakesWithResolution: number;
     outcomesByProvider: Record<string, { resolved: number; unavailable: number; ambiguous: number }>;
     providerDurationMs: SampleStat;
@@ -213,7 +214,8 @@ function applyRow(
     for (const s of PROMPT_SOURCES) addSample(acc.sourceAcc[s], row.contextSources[s]);
   }
   if (row.contextResolution !== undefined) {
-    acc.wakesWithResolution.n++;
+    // wakesWithResolution = resolutions (rows that recorded providers), not every attempt row.
+    if (row.contextResolution.providers.length > 0) acc.wakesWithResolution.n++;
     addSample(acc.resolutionFactBytes, row.contextResolution.factBytes);
     for (const p of row.contextResolution.providers) {
       let bucket = acc.outcomesByProvider.get(p.provider);
@@ -502,7 +504,7 @@ export function formatWakes(report: WakeEvalReport): string {
     lines.push("contextResolution  n/a (n=0)");
   } else {
     lines.push(
-      `contextResolution  wakesWithResolution=${cr.wakesWithResolution}  ${fmtSample("factBytes", cr.factBytes).replace(/^factBytes {2}/, "")}`,
+      `contextResolution  wakesWithResolution=${cr.wakesWithResolution}  ${fmtSample("factBytes", cr.factBytes)}`,
     );
     lines.push(fmtSample("contextResolution.providerDurationMs", cr.providerDurationMs, "ms"));
     for (const name of Object.keys(cr.outcomesByProvider).sort()) {

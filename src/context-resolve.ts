@@ -178,20 +178,55 @@ export function resolveRepository(
   };
 }
 
+/** Optional #209 metrics clock for per-provider timing (best-effort; never throws). */
+export interface ContextResolveMetricsClock {
+  now: () => number | undefined;
+  durationMs: (start: number | undefined) => number | undefined;
+}
+
+/** One configured provider's fact plus optional timing when a clock was supplied. */
+export interface ResolvedProviderResult {
+  fact: ContextFact;
+  /** Absent when no clock was passed or the measurement failed. */
+  durationMs?: number;
+}
+
 /**
  * Run only the providers listed in config. Unset/empty → no calls (legacy).
  * Unknown names are rejected by the config schema before this runs.
+ * When `clock` is set, time each provider inside this loop (single dispatch point).
  */
 export function resolveConfiguredProviders(
   providers: readonly string[] | undefined,
   dir: string,
   run: ContextGitRunner = defaultContextGitRunner,
   now: () => Date = () => new Date(),
-): ContextFact[] {
+  clock?: ContextResolveMetricsClock,
+): ResolvedProviderResult[] {
   if (!providers?.length) return [];
-  const out: ContextFact[] = [];
+  const out: ResolvedProviderResult[] = [];
   for (const name of providers) {
-    if (name === "repository") out.push(resolveRepository(dir, run, now));
+    if (name === "repository") {
+      let start: number | undefined;
+      if (clock) {
+        try {
+          start = clock.now();
+        } catch {
+          start = undefined;
+        }
+      }
+      const fact = resolveRepository(dir, run, now);
+      const entry: ResolvedProviderResult = { fact };
+      if (clock) {
+        try {
+          const durationMs = clock.durationMs(start);
+          if (durationMs !== undefined) entry.durationMs = durationMs;
+        } catch {
+          // omit durationMs — measurement must not fail the wake
+        }
+      }
+      out.push(entry);
+    }
   }
   return out;
 }
