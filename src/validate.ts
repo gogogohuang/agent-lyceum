@@ -4,7 +4,7 @@ import { enforcementFor, memoryDirs, type AgentEnforcement, type Level } from ".
 import { describeConflict, fallbackCapExcess, sandboxConflictsOf } from "./sandbox-invocation.js";
 import { isInside } from "./paths.js";
 import { shipCommands, shipEnabled } from "./ship-wire.js";
-import { inferRuntime, isGrokModel, RUNTIME_EFFORTS, RUNTIMES, type Runtime } from "./schema.js";
+import { inferRuntime, isCursorModel, RUNTIME_EFFORTS, RUNTIMES, type Runtime } from "./schema.js";
 import { ladderIndex } from "./tiers.js";
 import { must } from "./assert.js";
 
@@ -54,8 +54,8 @@ export function validateProject(project: ResolvedProject): ValidationResult {
     }
     if (!a.runtime) err(`Agent "${a.name}" has no runtime (set runtime, or a recognizable model such as opus/sonnet/haiku/claude-*, gpt-*/codex-* or grok-*).`);
     if (a.runtime === "cursor") {
-      if (!a.model?.trim()) err(`Agent "${a.name}": runtime cursor requires a grok-* model.`);
-      else if (!isGrokModel(a.model)) err(`Agent "${a.name}": runtime cursor only allows grok-* models (got "${a.model}").`);
+      if (!a.model?.trim()) err(`Agent "${a.name}": runtime cursor requires a grok-* model or "auto".`);
+      else if (!isCursorModel(a.model)) err(`Agent "${a.name}": runtime cursor only allows grok-* models or "auto" (got "${a.model}").`);
     }
     const modelRuntime = inferRuntime(a.model);
     if (a.runtime && modelRuntime && modelRuntime !== a.runtime) {
@@ -147,8 +147,8 @@ function validateFallback(project: ResolvedProject, a: ResolvedAgent, err: (mess
     if (f.effort && !RUNTIME_EFFORTS[f.runtime].includes(f.effort)) {
       err(`agent ${a.name}: fallback ${label}: effort "${f.effort}" is not supported by ${f.runtime}${effortHint(f.runtime)}.`);
     }
-    if (f.runtime === "cursor" && !isGrokModel(f.model)) {
-      err(`agent ${a.name}: fallback ${label} needs a grok-* model (runtime cursor only allows grok-* models).`);
+    if (f.runtime === "cursor" && !isCursorModel(f.model)) {
+      err(`agent ${a.name}: fallback ${label} needs a grok-* model or "auto" (runtime cursor only allows those).`);
     }
     if (!primary) continue;
     // `prompt-only` is the one level that is no enforcement at all; everything else (os, tool-rules, post-hoc) still holds the line.

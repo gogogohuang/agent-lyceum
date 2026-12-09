@@ -21,7 +21,13 @@ describe("validate cursor runtime", () => {
   it("rejects runtime cursor with a non-grok model", () => {
     env = makeEnv();
     setFe(env, "    runtime: cursor\n    model: sonnet");
-    expect(errors(env).join("\n")).toMatch(/Agent "fe-member": runtime cursor only allows grok-\* models \(got "sonnet"\)/);
+    expect(errors(env).join("\n")).toMatch(/Agent "fe-member": runtime cursor only allows grok-\* models or "auto" \(got "sonnet"\)/);
+  });
+
+  it("accepts runtime cursor with model auto", () => {
+    env = makeEnv();
+    setFe(env, "    runtime: cursor\n    model: auto");
+    expect(errors(env)).toEqual([]);
   });
 
   it("rejects effort on cursor with 'not supported by cursor'", () => {
