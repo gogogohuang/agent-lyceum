@@ -29,8 +29,8 @@ import { atomicWrite, readFileCapped } from "./fs-util.js";
 import type { RunOutcome } from "./schema.js";
 import { trailers, withTrailers, type WorkerRef } from "./attribution.js";
 import { agentGit, assertWorktreeRunnable, beginCheckoutRun, checkoutHeadProblem, collectAgentChanges, commitWorkspace, dirtyPaths, existingAgentWorkspace, finishCheckoutBranch, finishLeadBranch, integrateAgentChanges, prepareAgentWorkspace, recutLeadWorkspace, refusedIntegration, remoteBaseNote, borrowedEdits, restoreWorkspaceEdits, rollbackCheckoutStart, snapshotBase, snapshotCheckout, snapshotCommit, snapshotHead, toplevel, workspaceDirty, workspaceStatusPaths, workingTreeHash, PINNED_CONFIG, type AgentWorkspace, type ChangeSet, type IntegrationResult, type ResultBranch, type WorkspacePlan, type WorkspaceMode } from "./worktree.js";
-import { bindRunProject, CHECKOUT_SCHEMA_VERSION, newRunId, newRunState, roundLimit, roundsLabel, saveRunState, type EndReason, type InstanceTable, type RunFailure, type RunState, type SentTopic, type VerifyRecord, type TriedModel } from "./run-store.js";
-import { soloProject } from "./solo.js";
+import { bindRunProject, CHECKOUT_SCHEMA_VERSION, newRunId, newRunState, roundLimit, roundsLabel, saveRunState, SOLO_REVIEW_SCHEMA_VERSION, type EndReason, type InstanceTable, type RunFailure, type RunState, type SentTopic, type VerifyRecord, type TriedModel } from "./run-store.js";
+import { soloProject, soloReviewProject } from "./solo.js";
 import { taskMessageBody, type PreparedTask } from "./task.js";
 import { must } from "./assert.js";
 import { buildEvalSnapshot, writeEvalSnapshot } from "./eval-snapshot.js";
@@ -144,6 +144,8 @@ export interface RunOptions {
   name?: string;
   /** Run only this member of the project, alone (`run --agent`). A resumed run uses the one recorded in its state. */
   soloAgent?: string;
+  /** Reviewer for a new `soloAgent` run (spec 31). A resumed run reads `state.solo_review` instead. Refused before any write when set without `soloAgent`. */
+  soloReviewer?: string;
   /** Mark a new run as a commit tidy (`run --tidy`). */
   tidy?: boolean;
   /** The task for a new run; omit when resuming. */
@@ -281,12 +283,14 @@ export class RunSession {
   private readonly attempts = new Map<string, AttemptRecord>();
 
   constructor(opts: RunOptions) {
+    if (opts.soloReviewer !== undefined && !opts.soloAgent) throw new Error("soloReviewer requires soloAgent");
 
     const { task, resume, runDir } = opts;
+    const soloName = resume ? resume.solo_agent : opts.soloAgent;
+    const reviewer = resume ? resume.solo_review?.reviewer : opts.soloReviewer;
     // A run whose slot table no longer fits the configuration is refused before anything is written.
     if (resume?.instances) {
-      const soloOf = resume.solo_agent;
-      const cfgBase = soloOf ? soloProject(opts.project, soloOf) : opts.project;
+      const cfgBase = soloName ? (reviewer !== undefined ? soloReviewProject(opts.project, soloName, reviewer) : soloProject(opts.project, soloName)) : opts.project;
       assertInstancesResumable(cfgBase, resume.instances, path.basename(runDir), cfgBase.name, opts.instanceCheck ?? instanceContainment(cfgBase, runDir, resume.mail_layout).check);
     }
     if (resume?.end_reason === "waiting") RunSession.assertAnswered(runDir, resume.run_id);
@@ -294,8 +298,7 @@ export class RunSession {
     if (!task && !resume) throw new Error("runTeam needs a task or a run to resume");
     const invoke = opts.invoker ?? realInvoker;
     const say = opts.log ?? ((s: string) => console.log(s));
-    const soloName = resume ? resume.solo_agent : opts.soloAgent;
-    const base = soloName ? soloProject(opts.project, soloName) : opts.project;
+    const base = soloName ? (reviewer !== undefined ? soloReviewProject(opts.project, soloName, reviewer) : soloProject(opts.project, soloName)) : opts.project;
     const cfg = base.dispatcher;
     const runId = path.basename(runDir);
     const layout = resume ? resume.mail_layout : "run";
@@ -373,6 +376,7 @@ export class RunSession {
         state.max_rounds = roundLimit(state, cfg.max_rounds);
         state.result_branch = undefined;
         state.done_rejections = 0;
+        if (state.solo_review) state.solo_review = { reviewer: state.solo_review.reviewer, send_backs: 0, nudges: 0, counted: [] };
         state.verify_rejections = undefined;
         state.verify_rejected = undefined;
         // The progress so far stays shown: the follow-up's own steps are added after it.
@@ -407,8 +411,10 @@ export class RunSession {
             ? { base_ref: plan.baseRef, base_sha: plan.baseSha, ...(plan.originUrl !== undefined ? { origin_url: plan.originUrl } : {}) }
             : {}),
       });
+      if (reviewer !== undefined) state.solo_review = { reviewer, send_backs: 0, nudges: 0, counted: [] };
       // Only a checkout run is written as v4 (it must not be started by a binary that does not know its branch); the others stay as they were.
       if (plan.taskBranch !== undefined) state.schema_version = CHECKOUT_SCHEMA_VERSION;
+      if (state.solo_review) state.schema_version = SOLO_REVIEW_SCHEMA_VERSION;
       const seed = parseSteps(task!.content, false);
       if (seed.length) state.steps = seed;
       // What the team ran with, kept for eval only (never given to an agent). A failure here must not stop the run.
@@ -638,7 +644,7 @@ export class RunSession {
       held: (role) => !!state.instances?.roles[role],
       enable: (role) => {
         // Durable before any file of the mail that opens the role's instances exists; a crash after this replays into `pending/`.
-        if (state.schema_version !== CHECKOUT_SCHEMA_VERSION) state.schema_version = 3;
+        if (state.schema_version < 3) state.schema_version = 3;
         state.instances = { roles: { ...(state.instances?.roles ?? {}), [role]: [role] } };
         this.saveState();
         fault("instances:enabled");

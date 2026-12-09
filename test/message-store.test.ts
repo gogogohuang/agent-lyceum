@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Invoker, WakeResult } from "../src/adapters/index.js";
 import { runTeam } from "../src/dispatcher.js";
 import { finishDone, listUnread, routeOutboxes } from "../src/mailbox.js";
-import { beginAttempt, claimMessages, commitClaim, loadClaim, recoverRunMail, setFaultHook } from "../src/message-store.js";
+import { beginAttempt, claimMessages, commitClaim, isClaimableReviewerBasename, loadClaim, parkOutbox, parseReviewerSnapshotName, publishExclusiveFile, recoverRunMail, reviewerSnapshotName, setFaultHook } from "../src/message-store.js";
 import { inboxDir, outboxDir } from "../src/policy.js";
 import { bindRunProject, loadRunState } from "../src/run-store.js";
 import { prepareTask } from "../src/task.js";
@@ -295,5 +295,93 @@ describe("beginAttempt numbering", () => {
     expect(() => beginAttempt(runDir, claim.id)).toThrow(/attempt numbers exhausted/);
     expect(snapshot(dir)).toEqual(before);
     expect(fs.readdirSync(dir).sort()).toEqual(names);
+  });
+});
+
+describe("parkOutbox overwrite", () => {
+  it("default park replaces a same-named earlier file", () => {
+    const runDir = fs.mkdtempSync(path.join(os.tmpdir(), "lyceum-park-"));
+    const outbox = path.join(runDir, "outbox");
+    fs.mkdirSync(outbox);
+    fs.writeFileSync(path.join(outbox, "a.md"), "first");
+    parkOutbox(runDir, outbox, "c-a1");
+    fs.writeFileSync(path.join(outbox, "a.md"), "second");
+    parkOutbox(runDir, outbox, "c-a1");
+    const parked = path.join(runDir, "mail", "attempts", "c-a1", "outbox", "a.md");
+    expect(fs.readFileSync(parked, "utf8")).toBe("second");
+    expect(fs.readdirSync(path.dirname(parked))).toEqual(["a.md"]);
+    fs.rmSync(runDir, { recursive: true, force: true });
+  });
+
+  it("noOverwrite keeps the earlier bytes and stores the new file beside them", () => {
+    const runDir = fs.mkdtempSync(path.join(os.tmpdir(), "lyceum-park-"));
+    const outbox = path.join(runDir, "outbox");
+    fs.mkdirSync(outbox);
+    fs.writeFileSync(path.join(outbox, "a.md"), "first");
+    parkOutbox(runDir, outbox, "c-a1");
+    fs.writeFileSync(path.join(outbox, "a.md"), "second");
+    parkOutbox(runDir, outbox, "c-a1", { noOverwrite: true });
+    const dest = path.join(runDir, "mail", "attempts", "c-a1", "outbox");
+    expect(fs.readFileSync(path.join(dest, "a.md"), "utf8")).toBe("first");
+    const extra = fs.readdirSync(dest).filter((name) => name !== "a.md");
+    expect(extra).toHaveLength(1);
+    expect(fs.readFileSync(path.join(dest, extra[0] ?? ""), "utf8")).toBe("second");
+    fs.rmSync(runDir, { recursive: true, force: true });
+  });
+});
+
+describe("publishExclusiveFile", () => {
+  it("rejects an exclusive publish whose existing bytes differ", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lyceum-pub-"));
+    try {
+      publishExclusiveFile(dir, "snap.md", Buffer.from("same"));
+      expect(() => publishExclusiveFile(dir, "snap.md", Buffer.from("same"))).not.toThrow();
+      expect(() => publishExclusiveFile(dir, "snap.md", Buffer.from("other"))).toThrow(expect.objectContaining({ code: "EEXIST", message: expect.stringMatching(/different bytes/) }));
+      expect(fs.readFileSync(path.join(dir, "snap.md")).equals(Buffer.from("same"))).toBe(true);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps the write errno when temp cleanup fails", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lyceum-pub-"));
+    const origWrite = fs.writeSync;
+    const origRm = fs.rmSync;
+    fs.writeSync = (() => {
+      const err = new Error("disk") as NodeJS.ErrnoException;
+      err.code = "ENOSPC";
+      throw err;
+    }) as typeof fs.writeSync;
+    fs.rmSync = (() => {
+      const err = new Error("cleanup") as NodeJS.ErrnoException;
+      err.code = "EIO";
+      throw err;
+    }) as typeof fs.rmSync;
+    try {
+      expect(() => publishExclusiveFile(dir, "snap.md", Buffer.from("bytes"))).toThrow(expect.objectContaining({ code: "ENOSPC", cause: expect.objectContaining({ code: "EIO" }) }));
+    } finally {
+      fs.writeSync = origWrite;
+      fs.rmSync = origRm;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("isClaimableReviewerBasename draws one line at the derived-name budget", () => {
+    const ok = [`${"a".repeat(226)}.md`, `${"é".repeat(113)}.md`, "x.md", "a b.md"];
+    const no = [`${"a".repeat(227)}.md`, `${"é".repeat(114)}.md`, `${"é".repeat(113)}a.md`, "", ".md.md", ".hidden.md", "a.txt", "a\\b.md", "a/b.md", "a\0b.md"];
+    for (const name of ok) expect(isClaimableReviewerBasename(name), name).toBe(true);
+    for (const name of no) expect(isClaimableReviewerBasename(name), name).toBe(false);
+    // The budget is real: the longest accepted name, with the longest prefix and collision suffix, is a legal file name.
+    const longest = `${"a".repeat(226)}.md`;
+    const worst = `${"open_ABCDEFGHIJKLMNOP"}~${longest.slice(0, -3)}~999.md`;
+    expect(Buffer.byteLength(worst)).toBeLessThanOrEqual(255);
+    expect(Buffer.byteLength(`${"é".repeat(113)}.md`) + 22 + 4).toBeLessThanOrEqual(255);
+  });
+
+  it("parseReviewerSnapshotName refuses a basename the claim would refuse", () => {
+    expect(parseReviewerSnapshotName(reviewerSnapshotName("ok.md", 5))).toEqual({ basename: "ok.md", mtimeMs: 5 });
+    expect(parseReviewerSnapshotName(`5~${"a".repeat(227)}.md`)).toBeUndefined();
+    expect(parseReviewerSnapshotName("5~a\\b.md")).toBeUndefined();
+    expect(parseReviewerSnapshotName("5~noext")).toBeUndefined();
   });
 });

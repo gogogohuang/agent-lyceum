@@ -11,12 +11,14 @@ import type { ResultBranch } from "./worktree.js";
 import type { ReviewRecord, WorkerRef } from "./attribution.js";
 
 export const STATE_FILE = "state.json";
-/** The newest state format this version reads. */
-export const STATE_SCHEMA_VERSION = 4;
-/** What a new run is written as: v3 only appears when the first parallel task opens instances (spec 23.6); v4 only on a run that works in the project checkout on its own branch. */
+/** The newest state format this version reads. v5 is a solo run that has a reviewer; a run without one is never written as v5. */
+export const STATE_SCHEMA_VERSION = 5;
+/** What a new run is written as: v3 only appears when the first parallel task opens instances (spec 23.6); v4 only on a checkout run without a reviewer; v5 only when that run has `solo_review`. */
 export const NEW_RUN_SCHEMA_VERSION = 2;
-/** What a run that works in the project checkout on its own branch is written as; opening instances never lowers it. */
-export const CHECKOUT_SCHEMA_VERSION = STATE_SCHEMA_VERSION;
+/** What a checkout run without a reviewer is written as. A literal 4, not the newest version: opening instances never lowers 4 or 5. */
+export const CHECKOUT_SCHEMA_VERSION = 4;
+/** spec 31: only a run that has `solo_review`. */
+export const SOLO_REVIEW_SCHEMA_VERSION = 5;
 
 /** Refuse a state newer than `supported`, before anything is written (the failure an older binary gives a v3 run). */
 export function assertSupportedVersion(version: number | undefined, supported: number, file: string): void {
@@ -118,6 +120,21 @@ export interface VerifyRecord {
   commands: VerifyCommandRecord[];
 }
 
+/** spec 31: a solo run with a reviewer. Absent on every other run (and then never written). */
+export interface SoloReviewState {
+  reviewer: string;
+  /** D-09, cap 2. */
+  send_backs: number;
+  /** D-11, cap 2. */
+  nudges: number;
+  /** Keys already counted in this segment, so a replay does not count twice. */
+  counted: string[];
+  /** sourceIdOf of the implementer's done under review. */
+  pending_source?: string;
+  /** D-17: the implementer's next wake resumes its stored session. */
+  keep_session?: boolean;
+}
+
 export interface RunState {
   /** 1 for runs written before versioning; 2 for runs with their own mailboxes. */
   schema_version: number;
@@ -164,6 +181,8 @@ export interface RunState {
   task_sent?: true;
   /** Set when the run was started with `run --agent <name>`: that member works alone (a resumed run keeps it). */
   solo_agent?: string;
+  /** spec 31: a solo run with a reviewer. Absent on every other run (and then never written). */
+  solo_review?: SoloReviewState;
   /** Agents whose finished work could not be brought into the repo yet; their work is kept on their branch. */
   blocked_integrations?: { agent: string; branch: string; reason: string; report: string }[];
   /** Snapshots of the repo taken so far (`refs/agent-lyceum/<run>/base-<n>`). */
@@ -230,6 +249,7 @@ export function newRunId(d = new Date()): string {
 }
 
 const nonNeg = z.number().finite();
+const nonNegInt = z.number().int().nonnegative();
 const CooldownEntry = z.object({ until: z.string(), kind: z.enum(ERROR_KINDS) });
 
 /** `state.cooldowns` is advisory: keep the entries that parse and drop the rest, so one bad entry never makes the run unreadable. */
@@ -275,6 +295,16 @@ const WireState = z
     active: z.record(z.string(), z.any()).optional(),
     wakes: z.array(z.any()).optional(),
     solo_agent: z.string().optional(),
+    solo_review: z
+      .object({
+        reviewer: z.string().min(1),
+        send_backs: nonNegInt,
+        nudges: nonNegInt,
+        counted: z.array(z.string()),
+        pending_source: z.string().optional(),
+        keep_session: z.boolean().optional(),
+      })
+      .optional(),
     reviews: z.array(z.any()).optional(),
     implementers: z.array(z.any()).optional(),
     steps: z.array(z.object({ text: z.string(), done: z.boolean() })).optional(),
@@ -309,7 +339,7 @@ export function newRunState(init: Partial<RunState> & { run_id: string }): RunSt
 
 function normalize(w: z.infer<typeof WireState>): RunState {
   const version = w.schema_version ?? 1;
-  return {
+  const state = {
     ...(w as object),
     schema_version: version,
     mail_layout: version >= 2 ? (w.mail_layout ?? "run") : "legacy",
@@ -329,6 +359,9 @@ function normalize(w: z.infer<typeof WireState>): RunState {
     active: w.active ?? {},
     wakes: w.wakes ?? [],
   } as RunState;
+  // Absent means the key is not there. An `undefined` value would still be a key, and a later save must stay byte-identical.
+  if (state.solo_review === undefined) delete state.solo_review;
+  return state;
 }
 
 /** Read and validate `<runDir>/state.json`; throws an error naming the file and the problem. */

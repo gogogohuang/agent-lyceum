@@ -44,8 +44,8 @@ function resumeOf(runDir: string, state: RunState = loadRunState(runDir)) {
 }
 
 describe("state schema 4", () => {
-  it("is the newest version this build reads; a v5 state is refused; a new non-checkout run is still v2", () => {
-    expect(STATE_SCHEMA_VERSION).toBe(4);
+  it("this build's schema constant is 5; a reader capped at 4 refuses schema 5; a new non-checkout run is still v2", () => {
+    expect(STATE_SCHEMA_VERSION).toBe(5);
     expect(() => assertSupportedVersion(4, 3, "state.json")).toThrow(/schema_version 4/);
     expect(() => assertSupportedVersion(5, 4, "state.json")).toThrow(/schema_version 5/);
     expect(() => assertSupportedVersion(4, 4, "state.json")).not.toThrow();
