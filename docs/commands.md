@@ -310,9 +310,29 @@ Aggregates rows written after each completed wake attempt (issue #209 Phase 1). 
 
 **`contextBytes`.** UTF-8 bytes of the system + user prompts handed to the invoker *before* adapter rewrites (not provider input tokens). Ship sections added inside adapters are not counted. Per-source totals (`protocol`, `persona`, `project`, `memory`, `mailbox`, `redo`) follow the attribution boundary above `PromptSource` in `src/prompt.ts`; join separators belong to the following segment.
 
+**Optional-context budget (#211).** `dispatcher.max_optional_bytes` (non-negative integer or `null`; unset/`null` = legacy) caps only *optional* UTF-8 bytes in the user prompt, including each optional item’s section headers and join separators as charged by the caller (`framingBytes` / folded into `content` in `src/context-select.ts`). Required items are never dropped. When the budget is unset/`null`, prompt text and Phase-1 per-source byte totals stay byte-identical to pre-#211. Selection never deletes files; excluded optional items stay on disk, and existing prompt pointers (memory directory paths in the system prompt; queued-mail wrapper) remain.
+
+**Context-source audit (verified against `buildSystemPromptParts` / `buildUserPromptParts` in `src/prompt.ts`).**
+
+| Injected item | Existing limit | Class | Why |
+| --- | --- | --- | --- |
+| Persona (`readPersona`) | `PERSONA_LIMIT` 64 KiB | required | Agent identity and standing instructions |
+| Protocol (solo/team rules, playbooks, wake economy, parallel/tier, write-scope, …) | none (fixed text) | required | Active operating constraints |
+| COMMON.md (`<shared_context>`) | `COMMON_LIMIT` 8 KiB | required | Shared team context / constraints |
+| Project decisions / lessons (`buildRecordsView`) | `RECORDS_BUDGET` / `CONTEXT_LIMIT` 12 KiB per kind | required | Active constraints (not optional by source type) |
+| Pending proposals list (lead, non-solo) | `PENDING_SHOWN` 10 | required | Lead must decide; live work |
+| `<user_task>` for teammates | `USER_TASK_LIMIT` 4 KiB | required | Acceptance baseline for the wake |
+| Handoff notes | `HANDOFF_LIMIT` 8 KiB | required | Task continuity on reopen |
+| Every `MEMORY.md` block (task / project / global / shared) | `MEMORY_INDEX_LIMIT` 4 KiB each | required | Standing lessons and feedback rules (active constraints); dirs also listed in the system Memory section |
+| Handled `<messages>` bodies | `MAIL_BODY_LIMIT` / `MAIL_BATCH_LIMIT` / reply caps | required | Work for this wake |
+| Queued-message title lines | none (titles only) | optional | Explicitly not handled this wake; wrapper kept when any queued mail exists (the only optional item in this minimum scope) |
+| Redo / retry notices and drafts | redo module caps | required | Current-attempt recovery context |
+
+**Additive metrics fields (#211; absent on older rows → `eval wakes` shows n/a).** `contextBytesBeforeSelection` (system+user UTF-8 before dropping optional items); `includedContext` / `excludedContext` (arrays of `{ id, source }` only — never raw text). `contextBytes` / `contextSources` remain the after-selection totals. Observability never feeds back into selection; metrics failures stay isolated.
+
 **`reason` values and precedence.** `fallback` → `retry` → `redo` → `dispatcher_failure` → lead user/task `follow_up`|`init` → `mail:<type>` (or `mail:other` when `<type>` is not `[A-Za-z0-9_.-]{1,32}`) → `unknown`. Count `attempt == 0` literally (not proof of “no fallback”).
 
-**Aggregates.** Total wake count (deduplicated `kind: "wake"` rows = attempts) and distinct rounds with a row; reason breakdown; duration/contextBuild/runtime totals and averages; contextBytes total/average and per-source totals/averages; outcome counts (`success`, `failed`, `cancelled`). Every total/average is over wake rows that have the value and shows sample count `n`; zero samples print `n/a` in text and `null` plus `n: 0` in JSON — never a fabricated 0. `blocked` is never produced in Phase 1: shown as `n/a` with a “not classified” note. Token metrics (`inputTokens` / `outputTokens` / `cacheReadTokens`) are `n/a` (not collected in Phase 1). Prompt-cache write tokens are not “cached input” and stay out of this field. Skip rows never enter these totals (see below).
+**Aggregates.** Total wake count (deduplicated rows = attempts) and distinct rounds with a row; reason breakdown; duration/contextBuild/runtime totals and averages; contextBytes total/average and per-source totals/averages; `contextBytesBeforeSelection` and `excludedContextItems` when present (else n/a); outcome counts (`success`, `failed`, `cancelled`). Every total/average is over rows that have the value and shows sample count `n`; zero samples print `n/a` in text and `null` plus `n: 0` in JSON — never a fabricated 0. `blocked` is never produced in Phase 1: shown as `n/a` with a “not classified” note. Token metrics (`inputTokens` / `outputTokens` / `cacheReadTokens`) are `n/a` (not collected in Phase 1). Prompt-cache write tokens are not “cached input” and stay out of this field. Skip rows never enter these totals (see below).
 
 **Skipped decisions (`kind: "wake-skip"`).** Best-effort appends to the same `wake-metrics.jsonl`, independent of `WakeRecord`, attempts, rounds, and `status --json`. A skip is not an attempt: no `wakeId`, no round bump, no runtime invoke. When at least one finished run is selected, JSON always includes `skips: { "total": n, "byReason": { "no-actionable-work": a, "already-running": b, "already-processed": c } }` (zeros when none) and text prints `skips  total=N  no-actionable-work=a  already-running=b  already-processed=c`. With no finished runs selected, text prints `無資料`, the coverage note (`Coverage is measured against recorded wake state…`), and optional unreadable-run / in-flight notes, and has no `skips` line; JSON still returns zero skips. Reasons:
 
@@ -328,7 +348,7 @@ Aggregates rows written after each completed wake attempt (issue #209 Phase 1). 
 
 **Capturing a baseline.** Record a pre-optimization baseline with `eval wakes --run <id> --json` and note the runtime, model, project and task used. Fake-invoker runs only validate the instrumentation and the skip report; they are not a real-runtime reduction measurement.
 
-*Recorded baseline (2026-12-09, `main` at 723c089, runtime `claude-code`).* Workload: `agent-lyceum demo --runtime claude-code` (the lead hands `slugify()` to `fe-member`, `qa-member` verifies), run 3 times in separate sandboxes. All 3 runs exited 0; each had 5 wakes, all attempt 0, all `success`, reasons `init` 1 / `mail:task` 2 / `mail:reply` 2, coverage 100%. Total `durationMs` 67,696–72,015 (average per wake 13.5–14.4 s, almost all `runtimeMs`; `contextBuildMs` about 3–5 ms). Total `contextBytes` 70,714–71,515 (average per wake about 14.1–14.3 KB). Bytes per run by source: protocol 51,604, persona 7,475, memory 6,640, project 2,160 (identical in all 3 runs), mailbox 2,835–3,636, redo 0. Tokens: n/a (Phase 2). Limits: a small toy workload, 3 runs, Claude only; it does not represent real projects, and durations are not comparable across machines. It shows no redundant wakes (no retry/fallback/redo), so it only supports a "no regression" check for #210, not a wake-reduction claim.
+*Recorded baseline (2026-12-09, `main` at 723c089, runtime `claude-code`).* Workload: `agent-lyceum demo --runtime claude-code` (the lead hands `slugify()` to `fe-member`, `qa-member` verifies), run 3 times in separate sandboxes. All 3 runs exited 0; each had 5 wakes, all attempt 0, all `success`, reasons `init` 1 / `mail:task` 2 / `mail:reply` 2, coverage 100%. Total `durationMs` 67,696–72,015 (average per wake 13.5–14.4 s, almost all `runtimeMs`; `contextBuildMs` about 3–5 ms). Total `contextBytes` 70,714–71,515 (average per wake about 14.1–14.3 KB). Bytes per run by source: protocol 51,604, persona 7,475, memory 6,640, project 2,160 (identical in all 3 runs), mailbox 2,835–3,636, redo 0. Tokens: n/a (Phase 2). Limits: a small toy workload, 3 runs, Claude only; it does not represent real projects, and durations are not comparable across machines. It shows no redundant wakes (no retry/fallback/redo), so it only supports a "no regression" check for #210, not a wake-reduction claim. Protocol + persona dominate (~73%+); optional context is a small share on this toy workload — **do not claim token or latency savings from `max_optional_bytes` without a real-workload measurement**.
 
 *Fake-invoker comparison (#210 / spec 33).* Source: fixture aggregate JSON from `loadEvalRuns` + `aggregateWakeMetrics` (same path as `eval wakes --json`), not a pasted CLI stdout capture. Fixture: [test/wake-guards-baseline.test.ts](../test/wake-guards-baseline.test.ts). The on/off switch (`setDuplicateRejectionForTest`) affects only T16 duplicate rejection and exists in tests only — no CLI flag, env, or `project.yaml` key. Keep these two results distinct from the Claude baseline above:
 
@@ -337,7 +357,7 @@ Aggregates rows written after each completed wake attempt (issue #209 Phase 1). 
 
 Limits: fake invoker, toy scripted workload, no real-runtime verification, and no general wake-reduction rate.
 
-**Limits.** Best-effort only; no fsync; gaps possible; `blocked` and tokens not collected in Phase 1; older runs have no rows; durations are not comparable across machines; dispatcher/scheduler never read metrics to decide work.
+**Limits.** Best-effort only; no fsync; gaps possible; `blocked` and tokens not collected in Phase 1; older runs have no rows; durations are not comparable across machines; dispatcher/scheduler never read metrics to decide work; optional-context selection does not shrink required protocol/persona and has no measured savings on the recorded baseline.
 
 ## Stopping a run
 

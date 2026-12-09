@@ -132,6 +132,11 @@ export const DispatcherPartial = z
     max_instances: z.number().int().min(1).max(8).optional(),
     /** Most non-lead agents woken in one worktree round. Unset = `DEFAULT_MAX_AWAKE`. */
     max_awake: z.number().int().min(1).max(16).optional(),
+    /**
+     * Cap on optional context UTF-8 bytes per wake (#211). `null` or unset = legacy (include every optional item).
+     * Does not remove required context. Not in `DISPATCHER_DEFAULTS` (doctor lists it only when written).
+     */
+    max_optional_bytes: z.number().int().min(0).nullable().optional(),
   })
   .strict();
 
@@ -231,6 +236,11 @@ export interface DispatcherSettings {
   max_instances?: number;
   /** Most non-lead agents woken in one worktree round. Not in `DISPATCHER_DEFAULTS`; the default lives in `wake-cap.ts`. */
   max_awake?: number;
+  /**
+   * Optional-context budget in UTF-8 bytes (#211). Unset = legacy. Explicit `null` also means legacy.
+   * Not in `DISPATCHER_DEFAULTS`, so `doctor --resolved` lists it only when written.
+   */
+  max_optional_bytes?: number | null;
 }
 
 export const DISPATCHER_DEFAULTS: DispatcherSettings = {
