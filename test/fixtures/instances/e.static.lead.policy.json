@@ -41,6 +41,7 @@
     "<ROOT>/home/projects/demo/runs/run-1/snapshots",
     "<ROOT>/home/projects/demo/runs/run-1/violations",
     "<ROOT>/home/projects/demo/runs/run-1/agents",
+    "<ROOT>/home/projects/demo/runs/run-1/wake-metrics.jsonl",
     "<ROOT>/home/projects/demo/runs/run-1/done-1.md",
     "<ROOT>/home/projects/demo/runs/run-1/eval-snapshot.json",
     "<ROOT>/home/projects/demo/runs/run-1/lead.patch",
