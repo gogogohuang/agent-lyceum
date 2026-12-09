@@ -1,0 +1,403 @@
+/**
+ * `eval wakes` aggregates (issue #209 Phase 1 / PR-C). Pure load/aggregate/format — the CLI only wires them.
+ * Coverage is measured against recorded `state.wakes` (not against live execution). Persistence is best-effort:
+ * a crash between state save and metrics append leaves a gap; there is no fsync and no atomicity claim.
+ *
+ * Aggregation is incremental: each row updates totals/counts then is discarded (memory does not grow with row count).
+ */
+import type { EvalRun } from "./eval-metrics.js";
+import type { PromptSource } from "./prompt.js";
+import { readWakeMetricsForRun, roundFromWakeId, type WakeMetricsReadDiagnostics } from "./wake-metrics-read.js";
+import type { WakeMetricRow } from "./wake-metrics.js";
+
+const PROMPT_SOURCES: readonly PromptSource[] = ["protocol", "persona", "project", "memory", "mailbox", "redo"];
+
+/** Bound how many unreadable (runId, code) pairs we keep for the report. */
+const UNREADABLE_ERROR_CAP = 32;
+
+export interface SampleStat {
+  /** Sum over rows that have the value; null when n === 0. */
+  total: number | null;
+  /** total / n; null when n === 0. */
+  average: number | null;
+  n: number;
+}
+
+export interface SourceBytesStat {
+  total: number | null;
+  average: number | null;
+  n: number;
+}
+
+export interface WakeCoverage {
+  /** Distinct rounds in state.wakes across selected finished runs (denominator). */
+  denominatorRounds: number;
+  /** Distinct state rounds that have at least one kept metrics row. */
+  roundsWithRow: number;
+  /** Distinct rounds belonging to runs that have a readable metrics file (instrumented). */
+  roundsInInstrumentedRuns: number;
+  /** Runs with no wake-metrics.jsonl at all (ENOENT). */
+  legacyRuns: number;
+  /** Distinct rounds belonging to legacy runs. */
+  legacyRounds: number;
+  /** Runs whose metrics path exists but could not be read as a regular file. */
+  unreadableFiles: number;
+  /** Distinct rounds belonging to unreadable runs (not legacy, not covered). */
+  unreadableRounds: number;
+  /** Bounded list of (run id, error code) for unreadable files. */
+  unreadableErrors: Array<{ runId: string; code: string }>;
+  /** WakeRecords with error === "interrupted" and no kept row for that round. */
+  interruptedWithoutRow: number;
+  /** Other state rounds with no kept row (gap / write failure), excluding interrupted, legacy, and unreadable. */
+  otherMissingRounds: number;
+  orphanRows: number;
+  duplicateRows: number;
+  malformedLines: number;
+  invalidRows: number;
+  tornTails: number;
+  overLongLines: number;
+  truncatedReads: number;
+  /**
+   * roundsWithRow / denominator when denominator > 0; otherwise null.
+   * Measured against recorded wake state; gaps between save and append are possible.
+   */
+  coveragePct: number | null;
+}
+
+export interface WakeEvalReport {
+  runsSelected: number;
+  skipped: number;
+  inFlight: number;
+  /** Deduplicated metrics rows kept for aggregates (= attempts). */
+  totalWakes: number;
+  /** Distinct wakeId rounds among kept rows. */
+  distinctRoundsWithRow: number;
+  attemptZeroCount: number;
+  reasonCounts: Record<string, number>;
+  durationMs: SampleStat;
+  contextBuildMs: SampleStat;
+  runtimeMs: SampleStat;
+  contextBytes: SampleStat;
+  bytesBySource: Record<PromptSource, SourceBytesStat>;
+  outcomes: {
+    success: number;
+    failed: number;
+    /** Phase 1 never produces blocked — always null with note. */
+    blocked: null;
+    cancelled: number;
+  };
+  tokens: {
+    inputTokens: null;
+    outputTokens: null;
+    cacheReadTokens: null;
+    note: string;
+  };
+  coverage: WakeCoverage;
+  coverageNote: string;
+}
+
+interface AccSample {
+  total: number;
+  n: number;
+}
+
+function toStat(a: AccSample): SampleStat {
+  if (a.n === 0) return { total: null, average: null, n: 0 };
+  return { total: a.total, average: a.total / a.n, n: a.n };
+}
+
+function emptyAcc(): AccSample {
+  return { total: 0, n: 0 };
+}
+
+function addSample(a: AccSample, v: number): void {
+  a.total += v;
+  a.n++;
+}
+
+function emptySourceAcc(): Record<PromptSource, AccSample> {
+  const out = {} as Record<PromptSource, AccSample>;
+  for (const s of PROMPT_SOURCES) out[s] = emptyAcc();
+  return out;
+}
+
+export const COVERAGE_NOTE =
+  "Coverage is measured against recorded wake state (state.wakes). A crash between state save and metrics append can leave gaps; persistence is best-effort (no fsync, not atomic).";
+
+export const LEGACY_COVERAGE_HINT =
+  "Legacy rounds count as not covered. For an instrumented-only picture compare roundsWithRow to roundsInInstrumentedRuns.";
+
+export interface AggregateWakeMetricsInput {
+  runs: EvalRun[];
+  skipped: number;
+  inFlight: number;
+}
+
+function applyRow(
+  row: WakeMetricRow,
+  acc: {
+    totalWakes: { n: number };
+    attemptZero: { n: number };
+    reasonCounts: Map<string, number>;
+    duration: AccSample;
+    contextBuild: AccSample;
+    runtime: AccSample;
+    contextBytes: AccSample;
+    sourceAcc: Record<PromptSource, AccSample>;
+    success: { n: number };
+    failed: { n: number };
+    cancelled: { n: number };
+  },
+): void {
+  acc.totalWakes.n++;
+  if (row.attempt === 0) acc.attemptZero.n++;
+  acc.reasonCounts.set(row.reason, (acc.reasonCounts.get(row.reason) ?? 0) + 1);
+  if (row.durationMs !== undefined) addSample(acc.duration, row.durationMs);
+  if (row.contextBuildMs !== undefined) addSample(acc.contextBuild, row.contextBuildMs);
+  if (row.runtimeMs !== undefined) addSample(acc.runtime, row.runtimeMs);
+  if (row.contextBytes !== undefined) addSample(acc.contextBytes, row.contextBytes);
+  if (row.contextSources) {
+    for (const s of PROMPT_SOURCES) addSample(acc.sourceAcc[s], row.contextSources[s]);
+  }
+  if (row.outcome === "success") acc.success.n++;
+  else acc.failed.n++;
+  if (row.cancelled) acc.cancelled.n++;
+}
+
+/**
+ * Aggregate wake metrics for the selected finished runs. Uses `runDir` / `wakeRounds` when present
+ * (filled by `loadEvalRuns`); otherwise skips metrics for that run.
+ * Rows are not retained after their contribution is recorded.
+ */
+export function aggregateWakeMetrics(input: AggregateWakeMetricsInput): WakeEvalReport {
+  const reasonCounts = new Map<string, number>();
+  const duration = emptyAcc();
+  const contextBuild = emptyAcc();
+  const runtime = emptyAcc();
+  const contextBytes = emptyAcc();
+  const sourceAcc = emptySourceAcc();
+  const success = { n: 0 };
+  const failed = { n: 0 };
+  const cancelled = { n: 0 };
+  const attemptZero = { n: 0 };
+  const totalWakes = { n: 0 };
+  /** Per run-directory key so two dirs that share a state run id cannot collapse each other. */
+  const roundsWithRow = new Set<string>();
+
+  let legacyRuns = 0;
+  let legacyRounds = 0;
+  let unreadableFiles = 0;
+  let unreadableRounds = 0;
+  const unreadableErrors: Array<{ runId: string; code: string }> = [];
+  let interruptedWithoutRow = 0;
+  let otherMissingRounds = 0;
+  let orphanRows = 0;
+  let duplicateRows = 0;
+  let malformedLines = 0;
+  let invalidRows = 0;
+  let tornTails = 0;
+  let overLongLines = 0;
+  let truncatedReads = 0;
+  let denominatorRounds = 0;
+  let roundsInInstrumentedRuns = 0;
+
+  const rowAcc = {
+    totalWakes,
+    attemptZero,
+    reasonCounts,
+    duration,
+    contextBuild,
+    runtime,
+    contextBytes,
+    sourceAcc,
+    success,
+    failed,
+    cancelled,
+  };
+
+  for (const run of input.runs) {
+    const wakeRounds = run.wakeRounds ?? [];
+    // Index recorded rounds once per run (and keep first-seen interruption flag on conflicts).
+    const roundInterrupted = new Map<number, boolean>();
+    for (const w of wakeRounds) {
+      if (!roundInterrupted.has(w.round)) roundInterrupted.set(w.round, w.interrupted === true);
+    }
+    const distinctRounds = roundInterrupted;
+    denominatorRounds += distinctRounds.size;
+
+    if (!run.runDir) {
+      legacyRuns++;
+      legacyRounds += distinctRounds.size;
+      continue;
+    }
+
+    const knownRounds = new Set(distinctRounds.keys());
+    const read = readWakeMetricsForRun(run.runDir, { knownRounds, runId: run.id });
+    const d: WakeMetricsReadDiagnostics = read.diagnostics;
+    orphanRows += d.orphanRows;
+    duplicateRows += d.duplicateWakeIds;
+    malformedLines += d.malformedLines;
+    invalidRows += d.invalidRows;
+    tornTails += d.tornTail;
+    overLongLines += d.overLongLines;
+    if (d.truncatedRead) truncatedReads++;
+
+    if (d.missingFile) {
+      legacyRuns++;
+      legacyRounds += distinctRounds.size;
+      continue;
+    }
+
+    if (d.unreadable) {
+      unreadableFiles++;
+      unreadableRounds += distinctRounds.size;
+      if (unreadableErrors.length < UNREADABLE_ERROR_CAP) {
+        unreadableErrors.push({ runId: run.id, code: d.unreadableCode ?? "unknown" });
+      }
+      continue;
+    }
+
+    roundsInInstrumentedRuns += distinctRounds.size;
+
+    const rowRounds = new Set<number>();
+    const dirKey = run.runDir;
+    for (const row of read.rows) {
+      const round = roundFromWakeId(row.wakeId, run.id);
+      if (round !== undefined) {
+        rowRounds.add(round);
+        roundsWithRow.add(`${dirKey}:${round}`);
+      }
+      applyRow(row, rowAcc);
+    }
+    // Drop row objects — read.rows goes out of scope after this iteration.
+
+    for (const [round, interrupted] of distinctRounds) {
+      if (rowRounds.has(round)) continue;
+      if (interrupted) interruptedWithoutRow++;
+      else otherMissingRounds++;
+    }
+  }
+
+  const bytesBySource = {} as Record<PromptSource, SourceBytesStat>;
+  for (const s of PROMPT_SOURCES) bytesBySource[s] = toStat(sourceAcc[s]);
+
+  const coveragePct = denominatorRounds > 0 ? (roundsWithRow.size / denominatorRounds) * 100 : null;
+
+  const reasonOut: Record<string, number> = Object.create(null) as Record<string, number>;
+  for (const [k, v] of reasonCounts) reasonOut[k] = v;
+
+  return {
+    runsSelected: input.runs.length,
+    skipped: input.skipped,
+    inFlight: input.inFlight,
+    totalWakes: totalWakes.n,
+    distinctRoundsWithRow: roundsWithRow.size,
+    attemptZeroCount: attemptZero.n,
+    reasonCounts: reasonOut,
+    durationMs: toStat(duration),
+    contextBuildMs: toStat(contextBuild),
+    runtimeMs: toStat(runtime),
+    contextBytes: toStat(contextBytes),
+    bytesBySource,
+    outcomes: { success: success.n, failed: failed.n, blocked: null, cancelled: cancelled.n },
+    tokens: {
+      inputTokens: null,
+      outputTokens: null,
+      cacheReadTokens: null,
+      note: "not collected in Phase 1",
+    },
+    coverage: {
+      denominatorRounds,
+      roundsWithRow: roundsWithRow.size,
+      roundsInInstrumentedRuns,
+      legacyRuns,
+      legacyRounds,
+      unreadableFiles,
+      unreadableRounds,
+      unreadableErrors,
+      interruptedWithoutRow,
+      otherMissingRounds,
+      orphanRows,
+      duplicateRows,
+      malformedLines,
+      invalidRows,
+      tornTails,
+      overLongLines,
+      truncatedReads,
+      coveragePct,
+    },
+    coverageNote: COVERAGE_NOTE,
+  };
+}
+
+function fmtSample(label: string, s: SampleStat, unit = ""): string {
+  if (s.n === 0) return `${label}  n/a (n=0)`;
+  const avg = s.average === null ? "n/a" : String(Math.round(s.average * 1000) / 1000);
+  const tot = s.total === null ? "n/a" : String(s.total);
+  return `${label}  total ${tot}${unit}  avg ${avg}${unit}  n=${s.n}`;
+}
+
+function fmtPct(n: number | null): string {
+  if (n === null) return "n/a";
+  return `${Math.round(n * 10) / 10}%`;
+}
+
+/** Traditional Chinese labels; English field names where existing eval output keeps them. */
+export function formatWakes(report: WakeEvalReport): string {
+  if (report.runsSelected === 0) {
+    const lines = ["無資料"];
+    if (report.skipped > 0) lines.push(`略過 ${report.skipped} 個無法讀取的 run`);
+    if (report.inFlight > 0) lines.push(`${report.inFlight} 個進行中，未計入`);
+    lines.push(report.coverageNote);
+    return lines.join("\n");
+  }
+
+  const lines: string[] = [];
+  lines.push(`runs ${report.runsSelected}  wakes(attempts) ${report.totalWakes}  distinct rounds(with row) ${report.distinctRoundsWithRow}`);
+  lines.push(`attempt==0  ${report.attemptZeroCount}`);
+  const reasons = Object.keys(report.reasonCounts)
+    .sort()
+    .map((k) => `${k}=${report.reasonCounts[k]}`)
+    .join("  ");
+  lines.push(`reason  ${reasons || "(none)"}`);
+  lines.push(fmtSample("durationMs", report.durationMs, "ms"));
+  lines.push(fmtSample("contextBuildMs", report.contextBuildMs, "ms"));
+  lines.push(fmtSample("runtimeMs", report.runtimeMs, "ms"));
+  lines.push(fmtSample("contextBytes", report.contextBytes));
+  for (const s of PROMPT_SOURCES) {
+    lines.push(fmtSample(`contextSources.${s}`, report.bytesBySource[s]));
+  }
+  lines.push(
+    `outcome  success=${report.outcomes.success}  failed=${report.outcomes.failed}  cancelled=${report.outcomes.cancelled}  blocked=n/a (not classified in Phase 1)`,
+  );
+  lines.push(`tokens  input/output/cacheRead=n/a (${report.tokens.note})`);
+  const c = report.coverage;
+  lines.push(
+    `coverage  ${fmtPct(c.coveragePct)}  roundsWithRow=${c.roundsWithRow}/${c.denominatorRounds}  roundsInInstrumentedRuns=${c.roundsInInstrumentedRuns}  legacyRuns=${c.legacyRuns} (rounds ${c.legacyRounds})  unreadableFiles=${c.unreadableFiles} (rounds ${c.unreadableRounds})  interruptedWithoutRow=${c.interruptedWithoutRow}  otherMissing=${c.otherMissingRounds}`,
+  );
+  if (c.legacyRuns > 0) lines.push(LEGACY_COVERAGE_HINT);
+  lines.push(
+    `diagnostics  orphans=${c.orphanRows}  duplicates=${c.duplicateRows}  malformed=${c.malformedLines}  invalidRows=${c.invalidRows}  tornTails=${c.tornTails}  overLong=${c.overLongLines}  truncatedReads=${c.truncatedReads}`,
+  );
+  if (report.skipped > 0) lines.push(`略過 ${report.skipped} 個無法讀取的 run`);
+  if (report.inFlight > 0) lines.push(`${report.inFlight} 個進行中，未計入`);
+  lines.push(report.coverageNote);
+  return lines.join("\n");
+}
+
+/** Select the n most recent runs (EvalRun is oldest-first). */
+export function takeRecentRuns(runs: EvalRun[], window: number | undefined): EvalRun[] {
+  if (window === undefined) return runs;
+  if (window >= runs.length) return runs;
+  return runs.slice(runs.length - window);
+}
+
+/**
+ * Resolve `--run id` against finished runs. Throws a clear Error for CLI `fail()` when the id is unknown
+ * or still in flight (in-flight runs are excluded from `loaded.runs`).
+ */
+export function pickEvalRunById(loaded: { runs: EvalRun[] }, id: string): EvalRun {
+  const found = loaded.runs.find((r) => r.id === id);
+  if (found) return found;
+  throw new Error(`Unknown or in-flight run id: ${id}. Use a finished run id from status, or omit --run.`);
+}

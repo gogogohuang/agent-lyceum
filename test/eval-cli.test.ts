@@ -96,6 +96,36 @@ function seedLegacyRun(id: string, started: string) {
   );
 }
 
+function seedInstrumentedRun(id: string, started: string) {
+  const runDir = path.join(env.project().paths.runs, id);
+  write(
+    path.join(runDir, "state.json"),
+    JSON.stringify({
+      run_id: id,
+      rounds: 1,
+      wakes: [{ round: 1, agent: "lead", ok: true }],
+      end_reason: "done",
+      outcome: "completed",
+      started_at: started,
+      ended_at: started,
+      output_tokens: 10,
+    }),
+  );
+  write(
+    path.join(runDir, "wake-metrics.jsonl"),
+    `${JSON.stringify({
+      kind: "wake",
+      runId: id,
+      wakeId: `${id}:1`,
+      agentId: "lead",
+      reason: "init",
+      attempt: 0,
+      durationMs: 3,
+      outcome: "success",
+    })}\n`,
+  );
+}
+
 describe("eval commands", { timeout: 30_000 }, () => {
   it("trend on legacy runs (no snapshot) exits 0", () => {
     env = makeEnv();
@@ -199,7 +229,7 @@ describe("eval commands", { timeout: 30_000 }, () => {
   it("is strictly read-only on the runs tree", () => {
     env = makeEnv();
     seedLegacyRun("20260101-000000", "2026-01-01T00:00:00Z");
-    seedLegacyRun("20260102-000000", "2026-01-02T00:00:00Z");
+    seedInstrumentedRun("20260102-000000", "2026-01-02T00:00:00Z");
     const runs = env.project().paths.runs;
     const lead = env.project().lead;
     write(path.join(runs, "20260101-000000", "eval-snapshot.json"), JSON.stringify({ version: 1, lyceum_version: "1.0.0", agents: {}, common_md_sha256: null, records: { decisions: [], lessons: [] } }));
@@ -207,7 +237,45 @@ describe("eval commands", { timeout: 30_000 }, () => {
     const before = hashTree(env.home);
     expect(before.some((l) => l.includes("eval-snapshot.json"))).toBe(true);
     expect(before.some((l) => l.includes("001-a.md"))).toBe(true);
-    for (const args of [["trend"], ["changes"], ["trend", "--json"], ["changes", "--playbook", "x"]]) run(["eval", ...args, "-p", "demo"]);
+    expect(before.some((l) => l.includes("wake-metrics.jsonl"))).toBe(true);
+    for (const args of [["trend"], ["changes"], ["trend", "--json"], ["changes", "--playbook", "x"], ["wakes"], ["wakes", "--json"]]) {
+      const r = run(["eval", ...args, "-p", "demo"]);
+      expect(r.code, `eval ${args.join(" ")}`).toBe(0);
+    }
     expect(hashTree(env.home)).toEqual(before);
+  });
+
+  it("eval wakes: text and --json, --playbook, --window, --run, no runs, bad --window", () => {
+    env = makeEnv();
+    const empty = run(["eval", "wakes", "-p", "demo"]);
+    expect(empty.code).toBe(0);
+    expect(empty.out).toContain("無資料");
+
+    seedLegacyRun("20260101-000000", "2026-01-01T00:00:00Z");
+    seedInstrumentedRun("20260102-000000", "2026-01-02T00:00:00Z");
+    const text = run(["eval", "wakes", "-p", "demo"]);
+    expect(text.code).toBe(0);
+    expect(text.out).toContain("legacyRuns=");
+    expect(text.out).toContain("roundsInInstrumentedRuns=");
+    expect(text.out).toContain("Legacy rounds count as not covered");
+    expect(text.out).toContain("Coverage is measured against recorded wake state");
+
+    const j = JSON.parse(run(["eval", "wakes", "-p", "demo", "--json"]).out);
+    expect(j.coverage.legacyRuns).toBe(1);
+    expect(j.coverage.roundsInInstrumentedRuns).toBe(1);
+    expect(j.outcomes.blocked).toBeNull();
+    expect(j.tokens.inputTokens).toBeNull();
+    expect(j.tokens.cacheReadTokens).toBeNull();
+    expect(j.tokens).not.toHaveProperty("cachedInputTokens");
+
+    expect(run(["eval", "wakes", "-p", "demo", "--playbook", "nosuch"]).out).toContain("無資料");
+    expect(run(["eval", "wakes", "-p", "demo", "--window", "1"]).code).toBe(0);
+    expect(run(["eval", "wakes", "-p", "demo", "--run", "20260101-000000"]).code).toBe(0);
+    expect(run(["eval", "wakes", "-p", "demo", "--run", "missing-id"]).code).toBe(1);
+    for (const w of ["0", "-3", "abc"]) {
+      const r = run(["eval", "wakes", "-p", "demo", "--window", w]);
+      expect(r.code).toBe(1);
+      expect(r.err).toContain("--window");
+    }
   });
 });

@@ -12,23 +12,24 @@ import { bindRunProject, loadRunState, newRunState, saveRunState } from "../src/
 import { buildStatusReport } from "../src/status.js";
 import type { ErrorKind, FallbackEntry } from "../src/schema.js";
 import { prepareTask } from "../src/task.js";
+import { loadEvalRuns } from "../src/eval-metrics.js";
+import { aggregateWakeMetrics } from "../src/eval-wakes.js";
 import {
   buildWakeMetricRow,
-  resetWakeMetricsMeasurementFailures,
   setWakeMetricsAttributionHook,
   setWakeMetricsClock,
   setWakeMetricsFaultHook,
   WAKE_METRICS_FILE,
   type WakeMetricRow,
 } from "../src/wake-metrics.js";
-import { FULL_DONE, makeEnv, withSections, write, type TestEnv } from "./helpers.js";
+import { readWakeMetricsForRun } from "../src/wake-metrics-read.js";
+import { FULL_DONE, initGitRepo, makeEnv, withSections, write, type TestEnv } from "./helpers.js";
 
 let env: TestEnv;
 afterEach(() => {
   setWakeMetricsFaultHook(undefined);
   setWakeMetricsClock(undefined);
   setWakeMetricsAttributionHook(undefined);
-  resetWakeMetricsMeasurementFailures();
   env?.cleanup();
 });
 
@@ -869,5 +870,193 @@ describe("wake-metrics must not abort or retry the wake", () => {
     expect(rows[0]!).not.toHaveProperty("durationMs");
     expect(rows[0]!).not.toHaveProperty("contextBuildMs");
     expect(rows[0]!).not.toHaveProperty("runtimeMs");
+  });
+});
+
+describe("wake-metrics attempt-local collectors under parallel wakes", () => {
+  it(
+    "two overlapping member wakes: only the hostile clock loses fields; the peer stays complete",
+    async () => {
+      env = makeEnv();
+      initGitRepo(env.repo); // committed fixture → real worktree batch path for parallel member wakes
+      const project = env.project();
+      const runDir = path.join(project.paths.runs, "run-a");
+      let killClock = false;
+      let arrived = 0;
+      let releaseBarrier!: () => void;
+      const barrier = new Promise<void>((r) => {
+        releaseBarrier = r;
+      });
+      setWakeMetricsClock(() => {
+        if (killClock) throw new Error("clock down");
+        return performance.now();
+      });
+      await runTeam({
+        project,
+        task: prepareTask({ text: "go", cwd: env.root, runDir }),
+        runDir,
+        invoker: async (i) => {
+          if (i.agent.name === "lead") {
+            const st = loadRunState(runDir);
+            const wakes = st.wakes ?? [];
+            if (!wakes.some((w) => w.agent === "fe-member")) {
+              send(i.project, "lead", "fe-member", "job-fe", "task");
+              send(i.project, "lead", "qa-member", "job-qa", "task");
+              return OK;
+            }
+            done(i.project);
+            return OK;
+          }
+          if (i.agent.name === "fe-member" || i.agent.name === "qa-member") {
+            arrived++;
+            if (arrived >= 2) releaseBarrier();
+            await Promise.race([barrier, new Promise<void>((r) => setTimeout(r, 100))]);
+            if (i.agent.name === "fe-member") {
+              killClock = true;
+              send(i.project, i.agent.name, "lead", `done-${i.agent.name}`, "reply");
+              return OK;
+            }
+            const start = Date.now();
+            while (Date.now() - start < 5000) {
+              if (readMetrics(runDir).some((r) => r.agentId === "fe-member")) break;
+              await new Promise((r) => setImmediate(r));
+            }
+            killClock = false;
+            send(i.project, i.agent.name, "lead", `done-${i.agent.name}`, "reply");
+            return OK;
+          }
+          send(i.project, i.agent.name, "lead", `done-${i.agent.name}`, "reply");
+          return OK;
+        },
+        log: () => {},
+      });
+      setWakeMetricsClock(undefined);
+      expect(arrived).toBeGreaterThanOrEqual(2);
+      const rows = readMetrics(runDir);
+      const fe = rows.filter((r) => r.agentId === "fe-member");
+      const qa = rows.filter((r) => r.agentId === "qa-member");
+      expect(fe.length).toBeGreaterThanOrEqual(1);
+      expect(qa.length).toBeGreaterThanOrEqual(1);
+      for (const row of fe) {
+        expect(row).not.toHaveProperty("durationMs");
+        expect(row).not.toHaveProperty("runtimeMs");
+      }
+      for (const row of qa) {
+        expect(row.durationMs).toBeTypeOf("number");
+        expect(row.runtimeMs).toBeTypeOf("number");
+      }
+      const logText = fs.readFileSync(path.join(runDir, "log.jsonl"), "utf8");
+      const events = logText
+        .split("\n")
+        .filter(Boolean)
+        .map((l) => JSON.parse(l) as { event?: string; error?: string; agent?: string; measurement?: string[] });
+      const feClockErrors = events.filter(
+        (e) =>
+          e.event === "metrics_error" &&
+          e.agent === "fe-member" &&
+          (String(e.error ?? "").includes("clock") || (e.measurement ?? []).includes("clock")),
+      );
+      expect(feClockErrors.length).toBeGreaterThanOrEqual(1);
+      const qaClockErrors = events.filter(
+        (e) =>
+          e.event === "metrics_error" &&
+          e.agent === "qa-member" &&
+          (String(e.error ?? "").includes("clock") || (e.measurement ?? []).includes("clock")),
+      );
+      expect(qaClockErrors).toHaveLength(0);
+    },
+    30_000,
+  );
+});
+
+describe("eval wakes after kill-between-save-and-append", () => {
+  it("exposes the coverage gap exactly and does not double-count on resume", async () => {
+    env = makeEnv();
+    const project = env.project();
+    const runDir = path.join(project.paths.runs, "run-a");
+    fs.mkdirSync(runDir, { recursive: true });
+    const file = path.join(runDir, WAKE_METRICS_FILE);
+    // Empty file so a post-save kill is a coverage gap (otherMissing), not a legacy ENOENT.
+    fs.writeFileSync(file, "");
+
+    setWakeMetricsFaultHook(() => {
+      throw new Error("killed before metrics");
+    });
+    await expect(
+      runTeam({
+        project,
+        task: prepareTask({ text: "go", cwd: env.root, runDir }),
+        runDir,
+        invoker: async (i) => {
+          done(i.project);
+          return OK;
+        },
+        log: () => {},
+      }),
+    ).rejects.toThrow(/killed before metrics/);
+    setWakeMetricsFaultHook(undefined);
+
+    const stGap = loadRunState(runDir);
+    const gapRound = stGap.wakes[0]!.round;
+    const gapWakeId = `${stGap.run_id}:${gapRound}`;
+    // Pre-resume: metrics file must not contain the gap wake (kill was between save and append).
+    expect(fs.readFileSync(file, "utf8")).not.toContain(gapWakeId);
+    // Exact pre-resume coverage from state + reader (run is still in-flight for loadEvalRuns).
+    const preRounds = new Set(stGap.wakes.map((w) => w.round));
+    const preRead = readWakeMetricsForRun(runDir, { knownRounds: preRounds, runId: stGap.run_id });
+    expect(preRead.rows.filter((r) => r.wakeId === gapWakeId)).toHaveLength(0);
+    const preReport = aggregateWakeMetrics({
+      runs: [
+        {
+          id: stGap.run_id,
+          clean: false,
+          rounds: stGap.rounds,
+          outputTokens: 0,
+          wakes: stGap.wakes.length,
+          failedWakes: 0,
+          playbook: "unknown",
+          runDir,
+          wakeRounds: stGap.wakes.map((w) => ({ round: w.round, interrupted: w.error === "interrupted" })),
+        },
+      ],
+      skipped: 0,
+      inFlight: 0,
+    });
+    expect(preReport.coverage.legacyRuns).toBe(0);
+    expect(preReport.coverage.roundsWithRow).toBe(0);
+    expect(preReport.coverage.otherMissingRounds + preReport.coverage.interruptedWithoutRow).toBe(preRounds.size);
+    expect(preReport.totalWakes).toBe(0);
+
+    // Real resume path (no hand-edit of ended_at): lead finishes with done.
+    const resumed = await runTeam({
+      project: env.project(),
+      resume: loadRunState(runDir),
+      runDir,
+      invoker: async (i) => {
+        done(i.project);
+        return OK;
+      },
+      log: () => {},
+    });
+    expect(resumed.endReason).toBe("done");
+
+    const stFinal = loadRunState(runDir);
+    expect(stFinal.ended_at).toBeTruthy();
+    const loaded2 = loadEvalRuns(project.paths.runs, project.lead, env.project());
+    const target = loaded2.runs.find((r) => r.runDir === runDir)!;
+    const report2 = aggregateWakeMetrics({ runs: [target], skipped: 0, inFlight: 0 });
+    const parsedRows = readMetrics(runDir);
+    const wakeIds = new Set(parsedRows.map((r) => r.wakeId));
+    expect(wakeIds.has(gapWakeId)).toBe(false);
+    // Gap round still missing; resumed success round present exactly once.
+    const successRounds = new Set(
+      parsedRows.filter((r) => r.outcome === "success").map((r) => Number(r.wakeId.split(":").pop())),
+    );
+    expect(successRounds.has(gapRound)).toBe(false);
+    expect(report2.coverage.otherMissingRounds).toBe(1);
+    expect(report2.coverage.interruptedWithoutRow).toBe(0);
+    expect(report2.totalWakes).toBe(parsedRows.length);
+    expect(report2.coverage.roundsWithRow).toBe(successRounds.size);
+    expect(report2.coverage.denominatorRounds).toBe(stFinal.wakes.length);
   });
 });

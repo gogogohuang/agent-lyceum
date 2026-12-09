@@ -17,6 +17,8 @@ import { workingTreeHash } from "../src/worktree.js";
 import { buildRunReport, formatStatusReport } from "../src/status.js";
 import { FULL_DONE, git, initGitRepo, makeEnv, withSections, write, type TestEnv } from "./helpers.js";
 
+vi.setConfig({ testTimeout: 20_000 }); // real git work; macOS CI varies up to ~3x vs local 5s default
+
 let env: TestEnv;
 afterEach(() => {
   setFaultHook(undefined);
