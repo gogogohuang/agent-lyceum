@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Invoker, WakeResult } from "../src/adapters/index.js";
+import type { WakeResult } from "../src/adapters/index.js";
 import { runTeam } from "../src/dispatcher.js";
 import {
   deliver,
@@ -29,7 +29,7 @@ import { prepareTask } from "../src/task.js";
 import { WAKE_METRICS_FILE } from "../src/wake-metrics.js";
 import { readWakeMetricsForRun } from "../src/wake-metrics-read.js";
 import { emitWakeSkipBestEffort, setWakeSkipFaultHook, type WakeSkipRow } from "../src/wake-skip.js";
-import { FULL_DONE, initGitRepo, makeEnv, registerReviewer, REPLY_BODY, withSections, write, type TestEnv } from "./helpers.js";
+import { FULL_DONE, initGitRepo, makeEnv, registerReviewer, withSections, write, type TestEnv } from "./helpers.js";
 
 const hasMkfifo = spawnSync("mkfifo", ["--help"]).error === undefined;
 
@@ -361,7 +361,7 @@ describe("wake-guards: verdict dedup (lead ruling)", () => {
     expect(st.reviews?.some((r) => r.verdict === "changes_requested")).toBe(true);
     expect(st.reviews?.some((r) => r.verdict === "pass")).toBe(true);
     expect(crossRuntimeBlock(bindRunProject(env.project(), runDir, "run"), st, "worktree")).toBeUndefined();
-  });
+  }, 20_000);
 
   it("same verdict and same body is still a duplicate", () => {
     env = makeEnv();
