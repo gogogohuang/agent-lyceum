@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Invoker, WakeInput, WakeResult } from "../src/adapters/index.js";
 import { runTeam } from "../src/dispatcher.js";
 import { outboxDir } from "../src/policy.js";
@@ -8,6 +8,8 @@ import { loadRunState, saveRunState } from "../src/run-store.js";
 import { prepareTask } from "../src/task.js";
 import type { CommandRunner } from "../src/open-pr.js";
 import { FULL_DONE, git, initGitRepo, makeConcurrent, makeEnv, withSections, write, type TestEnv } from "./helpers.js";
+
+vi.setConfig({ testTimeout: 20_000 }); // real git work; macOS CI varies up to ~3x vs local 5s default
 
 let env: TestEnv;
 afterEach(() => env?.cleanup());
@@ -382,7 +384,7 @@ describe("reopening a concurrent run", () => {
     expect(st.pr_url).toBe("https://x/pull/4");
     expect(st.notes?.join("\n")).toContain("https://x/pull/3");
     expect(st.notes?.join("\n")).toMatch(/merged branch/);
-  }, 20_000);
+  });
 
   it("a recut run that opens no PR keeps no pr_url, so a later reopen on the unmerged branch opens a new PR", async () => {
     const { runDir, project, ok, calls } = await reopenWithPr(true, false);

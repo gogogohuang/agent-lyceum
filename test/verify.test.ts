@@ -17,6 +17,8 @@ import { workingTreeHash } from "../src/worktree.js";
 import { buildRunReport, formatStatusReport } from "../src/status.js";
 import { FULL_DONE, git, initGitRepo, makeEnv, withSections, write, type TestEnv } from "./helpers.js";
 
+vi.setConfig({ testTimeout: 20_000 }); // real git work; macOS CI varies up to ~3x vs local 5s default
+
 let env: TestEnv;
 afterEach(() => {
   setFaultHook(undefined);
@@ -1053,7 +1055,7 @@ describe("spec 28: the same failure on an unchanged workspace", () => {
   });
 
   describe("16: a done left in the outbox of an ended segment enters the next one", () => {
-    it.each(["unchanged", "changed"])("%s workspace", { timeout: 20_000 }, async (kind) => {
+    it.each(["unchanged", "changed"])("%s workspace", async (kind) => {
       const { project, runDir, task } = setup({ git: "commit", max: 2 });
       setFaultHook((x) => {
         if (x === "run:ended") throw new Error("crash");
