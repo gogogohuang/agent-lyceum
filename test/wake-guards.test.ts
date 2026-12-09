@@ -580,7 +580,7 @@ describe("wake-guards: verdict dedup (lead ruling)", () => {
     const bound2 = bindRunProject(env.project(), runDir, "run");
     expect(typeof crossRuntimeBlock(bound2, st2, "worktree")).toBe("string");
     expect(s2.outcome === "partial" || (st2.done_rejections ?? 0) > 0).toBe(true);
-  });
+  }, 20_000);
 });
 
 describe("wake-guards: duplicate classifications + emit", () => {

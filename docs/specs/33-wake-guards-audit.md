@@ -134,13 +134,13 @@ export interface WakeSkipRow {
 **verdict-only revision**（lead 裁決；取代修訂 1「verdict 也是 revision 的一部分」，並撤銷先前接受「reopen 後蓋章 `changes_requested` → 同內文 `pass` 仍投遞」的例子）：
 - 問題（仍成立）：QA 回 `verdict: changes_requested`，lead 讀了；QA 用**相同內文**再回 `verdict: pass`。若 `earlierDuplicate` 完全不看 verdict，第二封被當重送拒絕，`state.reviews` 沒有 pass，跨 runtime 閘門一直擋住 `completed` 的 done。這違反任務驗收 4（去重要分得出 revision）和 5（必要的 review 要保留）。
 - 前提：投遞出去的信必須能蓋上選填 `verdict`（`MessageMeta`／`DeliverInput`／`deliveredMeta`；`routeOutboxes` 把已解析的 `verdict` 傳進 `deliverOnce`），否則先前那封永遠沒有章，verdict-only 路徑永遠走不到。
-- 規則（`earlierDuplicate`，`src/mailbox.ts`；實作細節由 node-engineer 並行落地，此處不以未合併行號為準）：
-  1. 一封 reply 與先前已蓋章的 reply 只差 `verdict`（同一個寄件者、type、`reply_to`、內文、tier、playbook、`read_only`）時，**只有**在「從未 reopen、且使用隔離 run 信箱配置（isolated run mail layout）」的 run 裡才算新 revision，會投遞。
+- 規則（`earlierDuplicate`；閘門在 `src/run-session.ts:1387–1389`，比對在 `src/mailbox.ts:347–369`；正規化後內文至少 20 字元才進入 duplicate 比對，見 `src/mailbox.ts:312–314,347–348`）：
+  1. 一封**否則會通過 duplicate 比對**的 reply，若與先前已蓋章的 reply 只差 `verdict`（同一個寄件者、type、`reply_to`、內文、tier、playbook、`read_only`）時，**只有**在「從未 reopen、且使用隔離 run 信箱配置（isolated run mail layout）」的 run 裡才算新 revision，會投遞。
   2. 一旦 reopen（含對已 reopen 的 run 做普通 resume）、在 legacy／共用信箱配置、或先前那封沒有 `verdict` 章時，沿用舊比對：該重送是 duplicate，**不投遞**。
   3. 先前那封蓋章的 verdict 和新信相同、內文也相同 → 仍被拒（防迴圈保護不變）。
   4. 兩封都沒有 verdict → 和現在完全相同。
 - 理由：reopen 之後若把舊審查的 verdict-only 重送當成新 revision，會以當下時間記入，並讓沒有人審查過的 segment 通過跨 runtime 閘門（已確認的 security major，class `stale-review-credit`）。reopen 後的正確做法是：reviewer 寄一封有實質更新的審查，或 lead 寄一封新的 review task。
-- 結果（例子）：
+- 結果（例子；皆假設該 reply 否則會通過 duplicate 比對）：
   - 從未 reopen + 隔離 run 信箱 + 先前蓋章 `changes_requested`、新信內文相同但 `pass` → 新 revision，會投遞，`state.reviews` 記下 pass，閘門放行。
   - 同一對信，但 run 已經 reopen（或 legacy／共用信箱、或先前無章）→ **不投遞**（舊比對）。
   - 先前蓋章的 verdict 和新信相同、內文也相同 → 仍被拒。
@@ -223,7 +223,7 @@ npm run typecheck && npx vitest run test/wake-skip.test.ts test/wake-metrics-rea
   - **"verdict-only revision is delivered" (never reopened, isolated run mail layout)**（先紅後綠；§4 lead 裁決）：QA（和實作者不同 runtime）回 lead `verdict: changes_requested`，lead 醒來讀完；QA 用相同內文回 `verdict: pass`。run 從未 reopen，且信箱是隔離 run 配置。
     - 改之前：第二封在 `RouteResult.rejected` 裡（duplicate），`state.reviews` 沒有 pass，`crossRuntimeBlock(...)` 回傳字串。
     - 改之後：第二封被投遞，收件匣的檔案有 `verdict: pass`，`state.reviews` 最後一筆是 pass，`crossRuntimeBlock(...)` 回傳 `undefined`，沒有 skip 列。
-  - **"verdict-only after reopen is still a duplicate"**：同上兩封，但 run 已 reopen（含對已 reopen 的 run 再 resume）→ 第二封仍被拒為重送，不投遞（§4；撤銷「reopen 後仍投遞」的舊例子）。
+  - **"verdict-only after reopen is still a duplicate"**（`test/wake-guards.test.ts:469,535–582`）：同上兩封，但 run 已 reopen → 第二封仍被拒為重送，不投遞（§4；撤銷「reopen 後仍投遞」的舊例子）。fixture 覆蓋 reopen 本身；普通 resume 以原始碼追蹤（`src/run-session.ts:371–387`）。
   - **"same verdict and same body is still a duplicate"**：同一封 `pass` reply 寄兩次 → 第二封被拒，1 列 skip（`earlier: "read"`，`already-processed`）。
   - **"mail without verdict compares as before"**：手寫一封沒有 `verdict` key 的舊信放進 `read/`，再送一封沒有 verdict、內容相同的 reply → 仍被拒。
   - **"upgrade + reopen replay"**：先前那封 reply 在 `read/`、沒有 `verdict` key；同內文、帶 `verdict: pass`、從新的 outbox 檔名重送 → 被拒為重送，`crossRuntimeBlock(...)` 仍回傳字串。
@@ -264,12 +264,12 @@ npm run typecheck && npx vitest run test/wake-guards.test.ts test/wake-skip.test
 ```
 
 **C. on/off 比較**（碰 `mailbox.ts`：只加測試 seam，預設行為不變）
-- 可改：`src/wake-skip.ts`（`setDuplicateRejectionForTest`）、`src/mailbox.ts`（讀這個 seam 的一行判斷）、`test/wake-guards-compare.test.ts`（新增）。
+- 可改：`src/wake-skip.ts`（`setDuplicateRejectionForTest`）、`src/mailbox.ts`（讀這個 seam 的一行判斷）、`test/wake-guards-baseline.test.ts`（新增）。
 - Red→green：W0 on/off 都是 5 wakes、0 skip；W1 off 的 `totalWakes` 比 on 多，on 的 `skips.byReason["already-processed"] === 1`，那一列 `earlier === "read"`。測試結束後還原 seam（`afterEach`）。
 - 驗證：
 
 ```
-npm run typecheck && npx vitest run test/wake-guards-compare.test.ts
+npm run typecheck && npx vitest run test/wake-guards-baseline.test.ts
 ```
 
 之後：docs-writer（`docs/commands*.md` 兩種語言）寫比較結果和限制，並寫明：`already-running` 包含「同一批剛做完、尚未 commit」（`earlier: "claimed"`）；skip 列和 wake 列共用 16 MiB 讀取上限，超過時看 `truncatedReads`；verdict-only revision 依 §4（僅從未 reopen 的隔離 run 信箱；reopen／legacy／無章則不投遞）。→ qa 跑完整 DoD。
