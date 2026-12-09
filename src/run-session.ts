@@ -1083,7 +1083,6 @@ export class RunSession {
           ...(tier ? { tier } : {}),
         });
         this.saveState();
-        fault("wake-metrics:before-append");
         emitWakeMetricBestEffort({
           runDir,
           log: (event, fields) => log(event, fields),

@@ -113,12 +113,20 @@ export function appendWakeMetric(runDir: string, row: WakeMetricRow): void {
   appendJsonLine(path.join(runDir, WAKE_METRICS_FILE), row);
 }
 
+/** Dedicated crash seam for metrics append — not on the shared `fault()` stream (integration tests throw on every other step). */
+let wakeMetricsFaultHook: (() => void) | undefined;
+export function setWakeMetricsFaultHook(fn: (() => void) | undefined): void {
+  wakeMetricsFaultHook = fn;
+}
+
 /** Build + append; never throws. On failure emits best-effort `metrics_error` (logger may also throw). */
 export function emitWakeMetricBestEffort(opts: {
   runDir: string;
   build: () => WakeMetricRow;
   log?: (event: string, fields?: Record<string, unknown>) => void;
 }): void {
+  // Outside the best-effort try so a simulated kill is not swallowed.
+  wakeMetricsFaultHook?.();
   try {
     appendWakeMetric(opts.runDir, opts.build());
   } catch (err) {

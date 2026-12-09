@@ -5,7 +5,6 @@ import type { Invoker, WakeInput, WakeResult } from "../src/adapters/index.js";
 import type { ResolvedProject } from "../src/config.js";
 import { runTeam } from "../src/dispatcher.js";
 import { deliver } from "../src/mailbox.js";
-import { setFaultHook } from "../src/message-store.js";
 import { outboxDir, writePolicy } from "../src/policy.js";
 import { buildSystemPrompt, buildUserPrompt } from "../src/prompt.js";
 import { redoUserPrompt } from "../src/redo.js";
@@ -13,12 +12,12 @@ import { bindRunProject, loadRunState, newRunState, saveRunState } from "../src/
 import { buildStatusReport } from "../src/status.js";
 import type { ErrorKind, FallbackEntry } from "../src/schema.js";
 import { prepareTask } from "../src/task.js";
-import { WAKE_METRICS_FILE, type WakeMetricRow } from "../src/wake-metrics.js";
+import { setWakeMetricsFaultHook, WAKE_METRICS_FILE, type WakeMetricRow } from "../src/wake-metrics.js";
 import { FULL_DONE, makeEnv, withSections, write, type TestEnv } from "./helpers.js";
 
 let env: TestEnv;
 afterEach(() => {
-  setFaultHook(undefined);
+  setWakeMetricsFaultHook(undefined);
   env?.cleanup();
 });
 
@@ -434,8 +433,8 @@ describe("wake-metrics isolation, kill gap, interrupted, status, policy", () => 
     env = makeEnv();
     const project = env.project();
     const runDir = path.join(project.paths.runs, "run-a");
-    setFaultHook((step) => {
-      if (step === "wake-metrics:before-append") throw new Error("killed before metrics");
+    setWakeMetricsFaultHook(() => {
+      throw new Error("killed before metrics");
     });
     await expect(
       runTeam({
@@ -449,7 +448,7 @@ describe("wake-metrics isolation, kill gap, interrupted, status, policy", () => 
         log: () => {},
       }),
     ).rejects.toThrow(/killed before metrics/);
-    setFaultHook(undefined);
+    setWakeMetricsFaultHook(undefined);
     const st = loadRunState(runDir);
     expect(st.wakes.length).toBeGreaterThanOrEqual(1);
     expect(st.wakes[0]!.ok).toBe(true);
