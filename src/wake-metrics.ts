@@ -39,6 +39,27 @@ export type WakeMetricOutcome = "success" | "failed";
 /** Id + source only (never raw prompt text) for #211 selection observability. */
 export type WakeContextItemRef = { id: string; source: PromptSource };
 
+/** Per-provider Context Resolver timing (#213 S3). Never holds fact values, URLs, paths, or stderr. */
+export type ContextResolutionOutcome = "resolved" | "unavailable" | "ambiguous";
+
+export interface ContextResolutionProviderMetric {
+  provider: string;
+  outcome: ContextResolutionOutcome;
+  /** Absent when the metrics clock could not measure this provider. */
+  durationMs?: number;
+}
+
+/**
+ * Written only when dispatcher.context_providers is non-empty. No cache fields (S2 not done).
+ * `providers` (name/outcome/duration) are recorded on the first actual attempt of the wake only;
+ * later retry/fallback/redo rows keep `factBytes` with `providers: []`.
+ */
+export interface ContextResolutionMetric {
+  providers: ContextResolutionProviderMetric[];
+  /** UTF-8 bytes of resolved facts included after #211 selection (0 when none included). */
+  factBytes: number;
+}
+
 export interface WakeMetricRow {
   kind: "wake";
   runId: string;
@@ -58,6 +79,8 @@ export interface WakeMetricRow {
   includedContext?: WakeContextItemRef[];
   /** Optional items left out by the budget (ids only). Required items never appear here. */
   excludedContext?: WakeContextItemRef[];
+  /** #213 S3; absent when context_providers is unset/empty or on pre-S3 rows. */
+  contextResolution?: ContextResolutionMetric;
   outcome: WakeMetricOutcome;
   cancelled?: true;
 }
@@ -136,6 +159,7 @@ export function buildWakeMetricRow(input: {
   contextBytesBeforeSelection?: number;
   includedContext?: WakeContextItemRef[];
   excludedContext?: WakeContextItemRef[];
+  contextResolution?: ContextResolutionMetric;
   ok: boolean;
   cancelled?: boolean;
 }): WakeMetricRow {
@@ -156,6 +180,7 @@ export function buildWakeMetricRow(input: {
   if (input.contextBytesBeforeSelection !== undefined) row.contextBytesBeforeSelection = input.contextBytesBeforeSelection;
   if (input.includedContext !== undefined) row.includedContext = input.includedContext;
   if (input.excludedContext !== undefined) row.excludedContext = input.excludedContext;
+  if (input.contextResolution !== undefined) row.contextResolution = input.contextResolution;
   if (input.cancelled) row.cancelled = true;
   return row;
 }

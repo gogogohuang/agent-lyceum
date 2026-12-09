@@ -24,6 +24,7 @@ import { capBatch, DEFAULT_MAX_AWAKE } from "./wake-cap.js";
 import { wakeIsReadOnly } from "./playbook.js";
 import { coordinatePolicy, ensureReviewerProposalDir, inboxDir, osSandboxAvailable, outboxDir, proposalsDir, readOnlyPolicy, repoDirFor, sharedIndex } from "./policy.js";
 import { environmentFactItems, resolveConfiguredProviders } from "./context-resolve.js";
+import { contextItemBytes } from "./context-select.js";
 import { buildSystemPromptParts, buildUserPromptWithSelection, pickMessages } from "./prompt.js";
 import { collectDrafts, priorFailedAttempts, redoUserPromptParts, type DraftsResult, type PriorAttempt } from "./redo.js";
 import { atomicWrite, readFileCapped } from "./fs-util.js";
@@ -891,9 +892,27 @@ export class RunSession {
     const baseBuildStart = wakeMetricsNow(baseFailures);
     const systemParts = buildSystemPromptParts(aproject, agent);
     // #213: re-resolve per wake in this agent's repo dir (no cache; resume does not reuse stale facts).
-    const environmentFacts = environmentFactItems(
-      resolveConfiguredProviders(project.dispatcher.context_providers, repoDirFor(aproject, agent.name)),
-    );
+    // S3: time each configured provider inside resolveConfiguredProviders (single dispatch); field omitted when unset/[].
+    const configuredProviders = project.dispatcher.context_providers;
+    const repoDir = repoDirFor(aproject, agent.name);
+    const timedProviders = configuredProviders?.length
+      ? resolveConfiguredProviders(configuredProviders, repoDir, undefined, undefined, {
+          now: () => wakeMetricsNow(baseFailures),
+          durationMs: (start) => wakeMetricsDurationMs(start, undefined, baseFailures),
+        })
+      : [];
+    const resolvedFacts = timedProviders.map((t) => t.fact);
+    const resolutionProviders = timedProviders.map((t) => {
+      const entry: {
+        provider: string;
+        outcome: "resolved" | "unavailable" | "ambiguous";
+        durationMs?: number;
+      } = { provider: t.fact.provider, outcome: t.fact.status };
+      if (t.durationMs !== undefined) entry.durationMs = t.durationMs;
+      return entry;
+    });
+    const environmentFacts = environmentFactItems(resolvedFacts);
+    const recordContextResolution = Boolean(configuredProviders?.length);
     const userBuilt = buildUserPromptWithSelection(
       project,
       agent,
@@ -1060,7 +1079,9 @@ export class RunSession {
         });
         const userPrompt = joinParts(finalUserParts);
         let contextBuildMs = wakeMetricsDurationMs(attemptBuildStart, undefined, attemptFailures);
-        if (!baseAttributed) {
+        // First actual attempt owns base build time and the one-time provider resolution metrics.
+        const chargeBase = !baseAttributed;
+        if (chargeBase) {
           contextBuildMs = wakeMetricsAddMs(contextBuildMs, baseBuildMs, attemptFailures);
           baseAttributed = true;
         }
@@ -1183,6 +1204,16 @@ export class RunSession {
               contextBytesBeforeSelection: before?.total,
               includedContext: contextSelection.included.map((i) => ({ id: i.id, source: i.source })),
               excludedContext: contextSelection.excluded.map((i) => ({ id: i.id, source: i.source })),
+              contextResolution: recordContextResolution
+                ? {
+                    // providers/duration/outcome only on the first actual attempt (same guard as baseAttributed).
+                    providers: chargeBase ? resolutionProviders : [],
+                    // factBytes on every attempt — each prompt still contains (or excludes) the block.
+                    factBytes: environmentFacts
+                      .filter((item) => contextSelection.included.some((i) => i.id === item.id))
+                      .reduce((n, item) => n + contextItemBytes(item), 0),
+                  }
+                : undefined,
               ok: result.ok,
               cancelled: result.cancelled,
             });
