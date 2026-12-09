@@ -1,21 +1,29 @@
 /**
  * #213 S1 — opt-in Context Resolver (repository provider).
- * Unit tests use fake runners only (no network, no real git).
+ * Unit tests use fake runners only (no network, no real git), except one offline polluted-GIT_DIR case.
  */
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import type { WakeInput, WakeResult } from "../src/adapters/index.js";
 import {
   environmentFactItems,
   parseGithubStyleRemote,
   resolveConfiguredProviders,
   resolveRepository,
+  setContextGitRunnerForTest,
   type ContextGitRunner,
 } from "../src/context-resolve.js";
 import { ConfigError } from "../src/config.js";
+import { contextItemBytes } from "../src/context-select.js";
+import { runTeam } from "../src/dispatcher.js";
+import { outboxDir, repoDirFor } from "../src/policy.js";
 import { buildUserPrompt, buildUserPromptWithSelection } from "../src/prompt.js";
-import { bindRunProject } from "../src/run-store.js";
+import { bindRunProject, loadRunState } from "../src/run-store.js";
 import type { Message } from "../src/mailbox.js";
-import { makeEnv, withSections, write, type TestEnv } from "./helpers.js";
-import path from "node:path";
+import { prepareTask } from "../src/task.js";
+import { FULL_DONE, git, initGitRepo, makeEnv, withSections, write, type TestEnv } from "./helpers.js";
 
 let env: TestEnv;
 afterEach(() => env?.cleanup());
@@ -309,5 +317,277 @@ describe("re-resolve vs stale state", () => {
     expect(first[0]?.value).toBe("github.com/org/first");
     expect(second[0]?.value).toBe("github.com/org/second");
     expect(n).toBe(2);
+  });
+});
+
+describe("follow-up: credential allow-list and rendered prompt", () => {
+  it("rejects SCP/https origins whose components are not host/owner/repo allow-list chars", () => {
+    expect(parseGithubStyleRemote("git@github.com:x-access-token:ghs_SCP_SECRET/widgets.git")).toBeNull();
+    expect(parseGithubStyleRemote("https://github.com/acme/widget$s.git")).toBeNull();
+    expect(parseGithubStyleRemote("https://github.com/acme/owner/extra")).toBeNull();
+  });
+
+  it("keeps only host/owner/repo in the rendered user prompt; secrets never appear", () => {
+    env = makeEnv();
+    const team = bindRunProject(env.project(), path.join(env.root, "run"), "run");
+    const lead = team.agents[team.lead]!;
+    write(path.join(team.paths.shared, "common", "COMMON.md"), "common\n");
+    const unread = [msg("m1", withSections("task", "please"), path.join(env.root, "m1.md"))];
+
+    const scpSecret = "ghs_SCP_SECRET_TOKEN";
+    const httpsSecret = "ghs_HTTPS_SECRET_TOKEN";
+    const scpRaw = `git@github.com:x-access-token:${scpSecret}/widgets.git`;
+    const httpsRaw = `https://user:${httpsSecret}@github.com/acme/widgets.git`;
+
+    const scpFact = resolveRepository("/wt/scp", (_cwd, args) => {
+      if (args[0] === "rev-parse") return { ok: true, stdout: "true" };
+      return { ok: true, stdout: scpRaw };
+    });
+    expect(scpFact.status).toBe("ambiguous");
+    expect(JSON.stringify(scpFact)).not.toMatch(new RegExp(scpSecret));
+
+    const httpsFact = resolveRepository("/wt/https", (_cwd, args) => {
+      if (args[0] === "rev-parse") return { ok: true, stdout: "true" };
+      return { ok: true, stdout: httpsRaw };
+    });
+    expect(httpsFact).toMatchObject({ status: "resolved", value: "github.com/acme/widgets" });
+
+    const built = buildUserPromptWithSelection(team, lead, unread, 1, false, undefined, {
+      environmentFacts: environmentFactItems([httpsFact, scpFact]),
+    });
+    const text = built.parts.map((p) => p.text).join("");
+    expect(text).toContain("repository: github.com/acme/widgets");
+    expect(text).toMatch(/github\.com\/acme\/widgets/);
+    expect(text).not.toMatch(new RegExp(`${scpSecret}|${httpsSecret}|x-access-token|user:`));
+    expect(text).not.toContain(httpsRaw);
+    expect(text).not.toContain(scpRaw);
+  });
+});
+
+describe("follow-up: remote grammar", () => {
+  it("dispatches scheme:// before SCP so an ssh port is not the owner", () => {
+    expect(parseGithubStyleRemote("ssh://git@git.example.com:2222/org/repo.git")).toEqual({
+      host: "git.example.com",
+      ownerRepo: "org/repo",
+    });
+  });
+
+  it("returns null for one-component ssh paths with a port, local lookalikes, file://, and doubled separators", () => {
+    expect(parseGithubStyleRemote("ssh://git@git.example.com:2222/only-repo.git")).toBeNull();
+    expect(parseGithubStyleRemote("./a@b:c/d")).toBeNull();
+    expect(parseGithubStyleRemote("/tmp/x@y:z/w")).toBeNull();
+    expect(parseGithubStyleRemote("file:///tmp/repo.git")).toBeNull();
+    expect(parseGithubStyleRemote("git@github.com:owner//repo.git")).toBeNull();
+  });
+});
+
+describe("follow-up: worktree check and GIT_DIR", () => {
+  it("treats rev-parse stdout 'false' as unavailable even when ok", () => {
+    const { run, calls } = countingRunner((_cwd, args) => {
+      if (args[0] === "rev-parse") return { ok: true, stdout: "false" };
+      throw new Error(`unexpected git ${args.join(" ")}`);
+    });
+    const fact = resolveRepository("/bare-or-not", run, () => new Date("2026-12-10T00:00:00.000Z"));
+    expect(fact.status).toBe("unavailable");
+    expect(fact.value).toBeUndefined();
+    expect(calls).toEqual([["rev-parse", "--is-inside-work-tree"]]);
+  });
+
+  it("default runner ignores a polluted GIT_DIR and reads the cwd repo", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "ctx-git-dir-"));
+    const repoA = path.join(root, "a");
+    const repoB = path.join(root, "b");
+    fs.mkdirSync(repoA);
+    fs.mkdirSync(repoB);
+    initGitRepo(repoA);
+    initGitRepo(repoB);
+    git(repoA, "remote", "add", "origin", "git@github.com:org/repo-a.git");
+    git(repoB, "remote", "add", "origin", "git@github.com:org/repo-b.git");
+    const prev = process.env.GIT_DIR;
+    process.env.GIT_DIR = path.join(repoA, ".git");
+    try {
+      const fact = resolveRepository(repoB);
+      expect(fact).toMatchObject({ status: "resolved", value: "github.com/org/repo-b", scope: repoB });
+      expect(JSON.stringify(fact)).not.toMatch(/repo-a/);
+    } finally {
+      if (prev === undefined) delete process.env.GIT_DIR;
+      else process.env.GIT_DIR = prev;
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("follow-up: optional block join byte", () => {
+  it("exact-fit budget includes the block with prompt delta equal to the charge; one byte under excludes it", () => {
+    env = makeEnv();
+    const team = bindRunProject(env.project(), path.join(env.root, "run"), "run");
+    const lead = team.agents[team.lead]!;
+    write(path.join(team.paths.shared, "common", "COMMON.md"), "common\n");
+    const unread = [msg("m1", withSections("task", "please"), path.join(env.root, "m1.md"))];
+    const items = environmentFactItems([
+      {
+        provider: "repository",
+        status: "resolved",
+        value: "github.com/acme/widgets",
+        source: "git origin of /wt",
+        observedAt: "2026-12-10T00:00:00.000Z",
+        scope: "/wt",
+      },
+    ]);
+    const item = items[0]!;
+    const cost = contextItemBytes(item);
+    expect(cost).toBeGreaterThan(0);
+
+    const baseline = buildUserPrompt(team, lead, unread, 1, false, undefined, {
+      maxOptionalBytes: cost,
+      environmentFacts: [],
+    });
+    const exact = buildUserPromptWithSelection(team, lead, unread, 1, false, undefined, {
+      maxOptionalBytes: cost,
+      environmentFacts: items,
+    });
+    const under = buildUserPromptWithSelection(team, lead, unread, 1, false, undefined, {
+      maxOptionalBytes: cost - 1,
+      environmentFacts: items,
+    });
+
+    expect(exact.selection.included.some((i) => i.id === "environment:repository")).toBe(true);
+    expect(under.selection.included.some((i) => i.id === "environment:repository")).toBe(false);
+    const exactText = exact.parts.map((p) => p.text).join("");
+    const underText = under.parts.map((p) => p.text).join("");
+    expect(exactText).toContain("<environment_facts>");
+    expect(underText).not.toContain("<environment_facts>");
+    expect(underText).toBe(baseline);
+    const delta = Buffer.byteLength(exactText, "utf8") - Buffer.byteLength(baseline, "utf8");
+    expect(delta).toBe(cost);
+  });
+});
+
+describe("follow-up: duplicate context_providers", () => {
+  it("rejects repeated provider names and names the key", () => {
+    env = makeEnv();
+    env.editProjectYaml((t) =>
+      t.replace(
+        "wake_timeout_sec: 600",
+        'wake_timeout_sec: 600\n  context_providers: ["repository", "repository"]',
+      ),
+    );
+    expect(() => env.project()).toThrow(ConfigError);
+    expect(() => env.project()).toThrow(/context_providers/);
+  });
+});
+
+describe("follow-up: wake entry point", () => {
+  const OK: WakeResult = { ok: true, text: "", exitCode: 0, timedOut: false };
+  let seq = 0;
+  const send = (i: WakeInput, to: string, type: string, subject: string) =>
+    write(
+      path.join(outboxDir(i.project, i.agent.name), `${String(++seq).padStart(6, "0")}.md`),
+      `---\nto: ${to}\ntype: ${type}\nsubject: ${subject}\n${type === "done" ? "outcome: completed\n" : ""}---\n\n${type === "done" ? FULL_DONE : withSections(type, subject)}\n`,
+    );
+
+  afterEach(() => {
+    setContextGitRunnerForTest(undefined);
+    seq = 0;
+  });
+
+  it("resolves each agent in its own repoDirFor, re-resolves on resume, and skips git when unset", async () => {
+    env = makeEnv();
+    initGitRepo(env.repo);
+    env.editProjectYaml((t) =>
+      t.replace("wake_timeout_sec: 600", 'wake_timeout_sec: 600\n  context_providers: ["repository"]'),
+    );
+
+    const calls: { cwd: string; args: string[] }[] = [];
+    const originByDir = new Map<string, string>();
+    const FAIL: WakeResult = { ok: false, text: "", exitCode: 1, timedOut: false, error: "boom" };
+    setContextGitRunnerForTest((cwd, args) => {
+      calls.push({ cwd, args: [...args] });
+      if (args[0] === "rev-parse") return { ok: true, stdout: "true" };
+      const override = originByDir.get(cwd);
+      if (override) return { ok: true, stdout: override };
+      // Resolve runs before the invoker; derive a stable identity from the workspace path.
+      const base = path.basename(cwd);
+      const agent = base === path.basename(env.repo) ? "lead" : base;
+      return { ok: true, stdout: `git@github.com:org/${agent}.git` };
+    });
+
+    const project = env.project();
+    const runDir = path.join(project.paths.runs, "run-ctx");
+    const task = prepareTask({ text: "go", cwd: env.root, runDir });
+
+    const firstDirs: Record<string, string> = {};
+    await runTeam({
+      project,
+      task,
+      runDir,
+      log: () => {},
+      invoker: async (i) => {
+        const dir = repoDirFor(i.project, i.agent.name);
+        firstDirs[i.agent.name] = dir;
+        if (i.agent.name === "lead") {
+          if (i.userPrompt.includes("fe finished")) return FAIL;
+          send(i, "fe-member", "task", "job");
+        } else {
+          expect(i.userPrompt).toContain(`repository: github.com/org/${i.agent.name}`);
+          expect(dir).not.toBe(project.dir);
+          send(i, "lead", "reply", "fe finished");
+        }
+        return OK;
+      },
+    });
+
+    expect(firstDirs.lead).toBeTruthy();
+    expect(firstDirs["fe-member"]).toBeTruthy();
+    expect(firstDirs["fe-member"]).not.toBe(project.dir);
+    const memberResolveCwds = calls
+      .filter((c) => c.args[0] === "remote" && c.args[1] === "get-url")
+      .map((c) => c.cwd);
+    expect(memberResolveCwds).toContain(firstDirs["fe-member"]);
+    expect(memberResolveCwds.some((c) => c === firstDirs["fe-member"] && c !== project.dir)).toBe(true);
+
+    const beforeResume = calls.length;
+    originByDir.set(firstDirs.lead!, "git@github.com:org/lead-v2.git");
+    originByDir.set(firstDirs["fe-member"]!, "git@github.com:org/fe-member-v2.git");
+
+    await runTeam({
+      project: env.project(),
+      resume: loadRunState(runDir),
+      runDir,
+      log: () => {},
+      invoker: async (i) => {
+        if (i.agent.name === "lead") {
+          expect(i.userPrompt).toContain("repository: github.com/org/lead-v2");
+          send(i, "lead", "done", "again");
+        }
+        return OK;
+      },
+    });
+    expect(calls.length).toBeGreaterThan(beforeResume);
+
+    setContextGitRunnerForTest(undefined);
+    const afterEnabled = calls.length;
+    env.editProjectYaml((t) => t.replace(/\n  context_providers: \["repository"\]/, ""));
+    const projectOff = env.project();
+    expect(projectOff.dispatcher.context_providers).toBeUndefined();
+    const callsOff: typeof calls = [];
+    setContextGitRunnerForTest((cwd, args) => {
+      callsOff.push({ cwd, args: [...args] });
+      return { ok: false };
+    });
+    const runDirOff = path.join(projectOff.paths.runs, "run-off");
+    await runTeam({
+      project: projectOff,
+      task: prepareTask({ text: "go", cwd: env.root, runDir: runDirOff }),
+      runDir: runDirOff,
+      log: () => {},
+      invoker: async (i) => {
+        expect(i.userPrompt).not.toContain("environment_facts");
+        send(i, "lead", "done", "off");
+        return OK;
+      },
+    });
+    expect(callsOff).toEqual([]);
+    expect(calls.length).toBe(afterEnabled);
   });
 });

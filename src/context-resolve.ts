@@ -37,9 +37,36 @@ export interface ParsedRemote {
   ownerRepo: string;
 }
 
+/** Test-only seam: replace the default spawnSync runner. Pass `undefined` to restore. */
+let contextGitRunnerForTest: ContextGitRunner | undefined;
+export function setContextGitRunnerForTest(run: ContextGitRunner | undefined): void {
+  contextGitRunnerForTest = run;
+}
+
+/** Git env vars that relocate which repository a child sees (must not leak across cwd). */
+const GIT_REPO_LOCATING_ENV = [
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_COMMON_DIR",
+  "GIT_INDEX_FILE",
+  "GIT_NAMESPACE",
+  "GIT_CEILING_DIRECTORIES",
+  "GIT_DISCOVERY_ACROSS_FILESYSTEM",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+] as const;
+
+function childEnvWithoutGitRepoOverrides(): NodeJS.ProcessEnv {
+  const env = { ...process.env };
+  for (const key of GIT_REPO_LOCATING_ENV) delete env[key];
+  return env;
+}
+
 const defaultContextGitRunner: ContextGitRunner = (cwd, args) => {
+  if (contextGitRunnerForTest) return contextGitRunnerForTest(cwd, args);
   const r = spawnSync("git", args, {
     cwd,
+    env: childEnvWithoutGitRepoOverrides(),
     encoding: "utf8",
     timeout: 10_000,
     killSignal: "SIGKILL",
@@ -53,40 +80,48 @@ const defaultContextGitRunner: ContextGitRunner = (cwd, args) => {
  * Parse a GitHub-style remote URL into host + `owner/repo`.
  * Strips userinfo before any value is returned. Returns null when the shape is not host + owner/repo.
  */
+const REMOTE_HOST_RE = /^[A-Za-z0-9.-]+$/;
+const REMOTE_OWNER_REPO_RE = /^[A-Za-z0-9._-]+$/;
+
 export function parseGithubStyleRemote(raw: string): ParsedRemote | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
 
-  // scp-like: git@host:owner/repo(.git)
-  const scp = /^[^@\s]+@([^:/\s]+):(.+)$/.exec(trimmed);
+  // Explicit URI syntax first so ssh://host:port/owner/repo is not read as SCP.
+  if (/^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(trimmed)) {
+    let url: URL;
+    try {
+      url = new URL(trimmed);
+    } catch {
+      return null;
+    }
+    if (url.protocol !== "http:" && url.protocol !== "https:" && url.protocol !== "ssh:") {
+      return null;
+    }
+    // hostname never includes userinfo or port; credentials stay off the returned value.
+    const host = url.hostname;
+    if (!host) return null;
+    return ownerRepoFromHostPath(host, url.pathname);
+  }
+
+  // Unambiguous SCP: [user@]host:path — host has no `/`, path does not start with `/`.
+  const scp = /^(?:[^@\s/]+@)?([^:/\s]+):([^/].*)$/.exec(trimmed);
   if (scp) {
     return ownerRepoFromHostPath(scp[1]!, scp[2]!);
   }
 
-  let url: URL;
-  try {
-    url = new URL(trimmed);
-  } catch {
-    return null;
-  }
-
-  if (url.protocol !== "http:" && url.protocol !== "https:" && url.protocol !== "ssh:") {
-    return null;
-  }
-
-  // hostname never includes userinfo; credentials stay off the returned value.
-  const host = url.hostname;
-  if (!host) return null;
-  return ownerRepoFromHostPath(host, url.pathname);
+  return null;
 }
 
 function ownerRepoFromHostPath(host: string, pathPart: string): ParsedRemote | null {
+  if (!REMOTE_HOST_RE.test(host)) return null;
   const cleaned = pathPart.replace(/^\/+/, "").replace(/\.git$/i, "").replace(/\/+$/, "");
-  const parts = cleaned.split("/").filter(Boolean);
+  if (!cleaned || cleaned.includes("//")) return null;
+  const parts = cleaned.split("/");
   if (parts.length !== 2) return null;
   const owner = parts[0]!;
   const repo = parts[1]!;
-  if (!owner || !repo) return null;
+  if (!REMOTE_OWNER_REPO_RE.test(owner) || !REMOTE_OWNER_REPO_RE.test(repo)) return null;
   return { host, ownerRepo: `${owner}/${repo}` };
 }
 
@@ -98,7 +133,8 @@ export function resolveRepository(
   const observedAt = now().toISOString();
   const scope = dir;
   const inside = run(dir, ["rev-parse", "--is-inside-work-tree"]);
-  if (!inside.ok) {
+  // Bare repos print "false" with exit 0; require an actual work tree.
+  if (!inside.ok || inside.stdout !== "true") {
     return {
       provider: "repository",
       status: "unavailable",
@@ -169,14 +205,15 @@ export function environmentFactItems(facts: readonly ContextFact[]): ContextItem
     }
   }
   if (!lines.length) return [];
-  // Leading blank matches memory blocks: separator is inside content so selector bytes match the prompt.
-  const content = ["", "<environment_facts>", ...lines, "</environment_facts>"].join("\n");
+  // Join newline before the block is charged via framingBytes (same pattern as queued titles).
+  const content = ["<environment_facts>", ...lines, "</environment_facts>"].join("\n");
   return [
     {
       id: "environment:repository",
       source: "project",
       content,
       required: false,
+      framingBytes: 1,
       // Prefer over queued-mail titles (priority 1000 - qi) when the optional budget is tight.
       priority: 1500,
     },

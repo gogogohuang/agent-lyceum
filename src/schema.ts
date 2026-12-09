@@ -141,7 +141,22 @@ export const DispatcherPartial = z
      * Opt-in environment Context Resolver providers (#213). Unset/empty = legacy (no resolution).
      * Unknown names fail to load. Not in `DISPATCHER_DEFAULTS` (doctor lists it only when written).
      */
-    context_providers: z.array(z.enum(["repository"])).optional(),
+    context_providers: z
+      .array(z.enum(["repository"]))
+      .superRefine((arr, ctx) => {
+        const seen = new Set<string>();
+        arr.forEach((name, i) => {
+          if (seen.has(name)) {
+            ctx.addIssue({
+              code: "custom",
+              path: [i],
+              message: `dispatcher.context_providers: "${name}" is used twice; names must be unique`,
+            });
+          }
+          seen.add(name);
+        });
+      })
+      .optional(),
   })
   .strict();
 

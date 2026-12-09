@@ -27,7 +27,7 @@ Optional items today are mainly queued-message title lines (`required: false`); 
 | Worktree / workspace | `AgentWorkspace`; `project.workspaces`; `repoDirFor` → `workspaces[agent].dir ?? project.dir` | `src/policy.ts:155–157`; wake overlays spaces at `src/run-session.ts:883–886` |
 | Task / wake | Unread mail + optional `userTask`; handoff when reopened | `src/run-session.ts:892–898`; `buildUserPromptWithSelection` args |
 
-**Resume:** `resume?: RunState` keeps the same run dir, sessions and counters (`src/run-session.ts:162–163`). Workspace *plan* is decided before the lock and not recomputed by the session (`:164`). Per wake, prompts are rebuilt from current mail, memory files and config (`:891–899`). There is no durable “environment facts” field on `RunState`; a resumed wake would need to re-resolve any such facts (nothing to trust as stale).
+**Resume:** `resume?: RunState` keeps the same run dir, sessions and counters (`src/run-session.ts:163–166` @ 30e53ea). Workspace *plan* is decided before the lock and not recomputed by the session (`:164–166`). Per wake, prompts are rebuilt from current mail, memory files and config (`:891–899`). There is no durable “environment facts” field on `RunState`; a resumed wake would need to re-resolve any such facts (nothing to trust as stale).
 
 ## 3. Environment resolution that already exists (do not duplicate behaviour)
 
@@ -36,7 +36,7 @@ Optional items today are mainly queued-message title lines (`required: false`); 
 | `resolveRemoteBase` | Pick remote base ref/sha for new worktrees; may `git fetch origin` | Yes (fetch) | `src/worktree.ts:373–380`; records `originUrl` |
 | Run state `origin_url` | Snapshot of origin when the workspace plan was made | n/a (stored) | `src/run-session.ts:421–423`; `src/run-store.ts:160` |
 | `readOrigin` | `git remote get-url origin` for PR→proposal import | Local git | `src/proposals-from-pr.ts:221–227` (private) |
-| `defaultBase` | Default PR base: `origin/HEAD`, else `gh repo view`, else `main` | `gh` may network | `src/open-pr.ts:45–50` |
+| `defaultBase` | Default PR base: `origin/HEAD`, else `gh repo view`, else `main` | `gh` may network | `src/open-pr.ts:51` @ 30e53ea |
 | Doctor `gh` + `origin` | Info whether a run can open a PR | Path + local remotes | `src/doctor.ts:209–222` |
 | `GitRunner` | Injectable git seam (used for fetch / tests) | Depends on args | `src/worktree.ts:338–348` |
 
