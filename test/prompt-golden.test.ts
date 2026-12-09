@@ -371,7 +371,38 @@ function matrix(): CaseResult[] {
     env.cleanup();
   }
 
-  // 9) solo run --agent
+  // 9) lead handles a user-originated task mail through the mailbox
+  {
+    const p = teamBound();
+    write(commonFile(p), "# shared\n目標：穩定 🚀\n中文與 emoji 測試\n");
+    const agent = p.agents[p.lead]!;
+    for (const dir of [agent.memory.global, agent.memory.project, agent.memory.task].filter((d): d is string => !!d)) {
+      write(path.join(dir, "MEMORY.md"), `- lesson: 用 UTF-8 算位元組 📎\n`);
+    }
+    const unread = [
+      msg(1, {
+        from: "user",
+        to: "lead",
+        type: "task",
+        subject: "user asks",
+        body: "請實作按鈕 🟢\n\n## Goal\nx\n## Acceptance criteria\n- `npm test`\n## Scope\nNone\n## Upstream\nNone",
+      }),
+    ];
+    cases.push(
+      withRedoVariants({
+        name: "team-lead-user-task-mail",
+        system: buildSystemPrompt(p, agent),
+        user: buildUserPrompt(p, agent, unread),
+        roots: [env.root, env.home, env.repo],
+        systemParts: systemParts(p, agent),
+        userParts: userParts(p, agent, unread),
+        taskMemory: agent.memory.task,
+      }),
+    );
+    env.cleanup();
+  }
+
+  // 10) solo run --agent
   {
     env = makeEnv();
     const p = bindRunProject(soloProject(env.project(), "fe-member"), path.join(env.root, RUN), "run");
@@ -394,7 +425,7 @@ function matrix(): CaseResult[] {
     env.cleanup();
   }
 
-  // 10) empty mailbox multi-byte stress on member (CJK + emoji already in common/memory)
+  // 11) empty mailbox multi-byte stress on member (CJK + emoji already in common/memory)
   {
     const p = teamBound();
     write(commonFile(p), "🔥🔥🔥 很長的中文內容用來確認 UTF-8 位元組不是字元數\n");
@@ -443,6 +474,7 @@ describe("prompt golden fixtures (string APIs)", () => {
         "team-lead-empty",
         "team-lead-mail-batch",
         "team-lead-proposals",
+        "team-lead-user-task-mail",
         "team-member-empty",
         "team-member-multibyte",
         "team-member-user-task",
