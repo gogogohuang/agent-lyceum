@@ -36,6 +36,15 @@
 - `GET /api/decisions` 回傳每個專案的清單；`GET /api/decision?project=&id=` 以 markdown 回傳一筆。兩者都是唯讀；`id` 必須是紀錄 id（`[a-z0-9-]`），所以讀不到其他檔案。
 - 兩個來源：lead 寫的專案紀錄，以及 `shared/common/decision-log/`：`clear`（CLI 或**刪除這次任務**按鈕）在刪除 run 之前，會把 `## Decisions` 裡的每一則決策各留成一個檔（`run-<id>.md`、`run-<id>-2.md`、…）。有結構的決策只有區塊有這段文字時才寫 `## Context`、`## Decision`、`## Alternatives`、`## Consequences`；非空的 `## Not done` 只出現在第一個檔的 `## Follow-ups`。沒有 `###` 標題的自由文字仍是單一檔。寫出的每個檔最後一行都是 `<!-- adr-end run=<完整 run id> n=<k>/<total> -->`。只有這個標記是這個 run、這個 `n` 的最後一個非空行，而且 frontmatter 的 `run:` 也是這個 run，才算已經存過。不是最後一個非空行的 footer 算不完整。刪除有決策的 run 之前，`clear` 也會把 `result.md` 逐位元組複製到 `decision-log/reports/<完整 run id>.result.md`。這份複本不會被提升，`tidy --undo` 不會刪它，不會出現在 prompt，這個頁面也不列出它。既有的 ADR 路徑有問題時，輸出會有一行警告並帶上該路徑；`clear` 仍會刪除這個 run。`clear` 一律把自己的檔寫進 `decision-log/`，不會因為 `records/decisions/` 已經有同一筆就略過。報告複本的位元組不一致時，`clear` 會擲出，什麼都不刪。沒有雜湊後綴。頁面讀的是 `run-<id>` 或 `run-<id>-2` 底下的那一筆，不是 `reports/` 裡的檔。從設定 home 往下經過專案目錄、`tidy-promoted/`、`decision-log/`、`decision-log/reports/`、`records/decisions/` 或 `records/.archive` 的任何一層是 symlink，什麼都不寫。被殺掉的 tidy 從它的 pending 清單收回：清單列出確切的最終路徑與暫存路徑，以及原始位元組的 sha256，最終路徑只有原始位元組的 sha256 仍相符才刪，暫存路徑只依那個確切檔名刪。這份 log 不是一種紀錄類型，所以不會出現在 prompt 裡，也不計入 12 KB 的紀錄預算。
 
+## Eval
+
+`GET /api/eval?project=<name>[&window=<n>][&playbook=<type>]` 回傳與 `agent-lyceum eval trend`、`eval changes` 相同的數字，直接在行程內讀專案的 `runs/`（沒有指令 id、沒有 `POST`、不需要 token）。`window` 是不超過 200 的正整數（預設 10）；`playbook` 只接受 `[A-Za-z0-9_-]`，最長 64 字元。格式不對回 HTTP 400，未註冊的專案回 404；回應帶 `Cache-Control: no-store`。
+
+- 報告包含 `caveat`（相關，非因果的說明，與 CLI 共用同一個常數）、`minSample`（5）、`runCount`、`skipped`、`snapshotMissing`、`inFlight`、`playbooks`、`windows`、`changes` 與 `snapshotState`（`none`、`insufficient` 或 `ok`；不是 `ok` 就無法判斷設定變動）。
+- 每個視窗是 `{kind:"empty"}`（沒有 run）、`{kind:"insufficient", from, to, n}`（少於 5 個 run，沒有比率）或 `{kind:"ok", from, to, n, cleanRate, medianRounds, medianTokens}`。數字只存在於 `ok`，頁面不可能替樣本不足的視窗顯示百分比。判斷由伺服器做，用戶端只負責呈現。
+- 沒有 `ended_at` 的 run 還在進行中：不計入任何視窗、分界或數量，只以 `inFlight` 回報（CLI 會印 `N 個進行中，未計入`）。`eval --json` 保留原有的 key，另外多了 `runCount`、`inFlight`、`minSample` 與 `caveat`。
+- 和 `/api/decisions` 一樣，能連到伺服器的人都讀得到這份報告；`--host` 不是 loopback 時，這包含 run id 與 playbook 名稱。
+
 ## 確認
 
 確認等級由伺服器強制執行，頁面只是先問一次。等級可能隨請求內容而變，以 `web/src/commands.ts` 為準。

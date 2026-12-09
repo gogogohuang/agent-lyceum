@@ -34,6 +34,7 @@ beforeEach(() => {
     readAsk: (p, r) => (p === "web" && r === "r1" ? { status: "pending", questions: [{ id: "q1", text: "A or B?", asker: "lead", options: ["A", "B"], delivered: false }] } : undefined),
     listDecisions: () => [{ project: "web", decisions: [{ id: "d1", title: "Use X", status: "active", date: "2026-01-01", supersedes: [], supersededBy: [] }] }],
     readDecision: (p, id) => (p === "web" && id === "d1" ? { id, title: "Use X", status: "active", date: "2026-01-01", supersedes: [], supersededBy: [], markdown: "why" } : undefined),
+    readEval: (p, o) => (p === "web" ? ({ project: p, runCount: 0, skipped: 0, inFlight: 0, snapshotMissing: 0, minSample: 5, size: o.window, caveat: "c", playbooks: o.playbook ? [o.playbook] : [], windows: [], changes: [], snapshotState: "none" } as const) : undefined),
     saveAnswers: (p, r, a, d) => {
       saved.args = [p, r, a, d];
       return { complete: true, problems: [] };
@@ -47,18 +48,19 @@ afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 function call(method: string, url: string, body?: unknown, raw?: Buffer) {
   const payload = raw ?? (body === undefined ? Buffer.alloc(0) : Buffer.from(JSON.stringify(body)));
   const req = Object.assign(Readable.from(payload.length ? [payload] : []), { method, url, headers: {} }) as unknown as IncomingMessage;
-  const out: { status: number; body: string } = { status: 0, body: "" };
+  const out: { status: number; body: string; headers: Record<string, string> } = { status: 0, body: "", headers: {} };
   const res = {
     headersSent: false,
-    writeHead(status: number) {
+    writeHead(status: number, headers?: Record<string, string>) {
       out.status = status;
+      out.headers = headers ?? {};
       this.headersSent = true;
     },
     end(chunk?: string) {
       out.body += chunk ?? "";
     },
   } as unknown as ServerResponse;
-  return handleApi(req, res, new URL(url, "http://127.0.0.1:8787"), deps).then((handled) => ({ handled, status: out.status, json: out.body ? (JSON.parse(out.body) as Record<string, any>) : {} }));
+  return handleApi(req, res, new URL(url, "http://127.0.0.1:8787"), deps).then((handled) => ({ handled, status: out.status, headers: out.headers, json: out.body ? (JSON.parse(out.body) as Record<string, any>) : {} }));
 }
 
 describe("POST /api/cmd/:id", () => {
@@ -248,6 +250,28 @@ describe("errors", () => {
     deps.readAsk = orig;
     expect(r.status).toBe(500);
     expect(JSON.stringify(r.json)).not.toContain("secret");
+  });
+});
+
+describe("eval route", () => {
+  it("answers 200 with the report, the window default 10 and no-store", async () => {
+    const r = await call("GET", "/api/eval?project=web");
+    expect(r.status).toBe(200);
+    expect(r.json).toMatchObject({ project: "web", minSample: 5, size: 10, caveat: "c" });
+    expect(r.headers["Cache-Control"]).toBe("no-store");
+  });
+  it("passes window and playbook through", async () => {
+    const r = await call("GET", "/api/eval?project=web&window=200&playbook=feature");
+    expect(r.json).toMatchObject({ size: 200, playbooks: ["feature"] });
+  });
+  it("answers 400 for a bad project, window or playbook", async () => {
+    for (const q of ["project=..%2Fx", "project=", "project=web&window=0", "project=web&window=201", "project=web&window=1.5", "project=web&window=-1", "project=web&window=x", "project=web&playbook=a%20b", `project=web&playbook=${"a".repeat(65)}`, "project=web&playbook="]) {
+      expect((await call("GET", `/api/eval?${q}`)).status, q).toBe(400);
+    }
+  });
+  it("answers 404 for an unknown project and for POST", async () => {
+    expect((await call("GET", "/api/eval?project=nope")).status).toBe(404);
+    expect((await call("POST", "/api/eval?project=web", {})).status).toBe(404);
   });
 });
 

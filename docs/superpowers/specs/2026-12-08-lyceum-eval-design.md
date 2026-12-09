@@ -56,6 +56,7 @@ playbook **不放進快照**：快照在 run 開始時寫，當時 lead 尚未�
 - 結果：`outcome`、`end_reason`。「乾淨完成」定義為 `outcome=completed` 且 `end_reason=done`。
 - 成本：`rounds`、總 `output_tokens`、wake 數、牆鐘時間（`ended_at - started_at`）。
 - 品質代理：`wakes[].ok=false` 的次數（失敗 wake）、`reviews` 退回次數（有才算）、`verification` 結果（有才算）。缺資料的欄位標「無資料」，不當成 0。
+- 進行中的 run（`state.json` 沒有 `ended_at`）不計入任何視窗、分界或樣本數，因為它尚無結果，計入會讓最新視窗的乾淨完成率在 run 開始時下降、結束時回升。`eval` 的文字輸出與 `--json` 都回報數量（`N 個進行中，未計入`；JSON 的 `inFlight`）。CLI 與 web 共用同一個載入層，所以兩邊數字一致。
 
 ### 5.3 指令 `agent-lyceum eval`（唯讀）
 - `eval trend [--project p] [--playbook t] [--window n]`：依 `started_at` 排序，每個視窗輸出乾淨完成率、中位 rounds、中位 output_tokens、樣本數。預設視窗 10。

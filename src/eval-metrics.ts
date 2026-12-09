@@ -57,16 +57,21 @@ function leadPlaybook(runDir: string, lead: string): string {
   return "unknown";
 }
 
-/** Read-only. Runs are ordered by start time, oldest first; those without a start time go last. */
-export function loadEvalRuns(runsDir: string, lead: string): { runs: EvalRun[]; skipped: number } {
+/**
+ * Read-only. Runs are ordered by start time, oldest first; those without a start time go last.
+ * A run whose state has no `ended_at` is still in flight (or never finished): it is counted in `inFlight`
+ * and left out of `runs`, so a live run never moves a window's rate.
+ */
+export function loadEvalRuns(runsDir: string, lead: string): { runs: EvalRun[]; skipped: number; inFlight: number } {
   let entries: fs.Dirent[];
   try {
     entries = fs.readdirSync(runsDir, { withFileTypes: true }).filter((e) => e.isDirectory());
   } catch {
-    return { runs: [], skipped: 0 };
+    return { runs: [], skipped: 0, inFlight: 0 };
   }
   const runs: EvalRun[] = [];
   let skipped = 0;
+  let inFlight = 0;
   for (const e of entries) {
     const dir = path.join(runsDir, e.name);
     let s: ReturnType<typeof loadRunState>;
@@ -74,6 +79,10 @@ export function loadEvalRuns(runsDir: string, lead: string): { runs: EvalRun[]; 
       s = loadRunState(dir);
     } catch {
       skipped++;
+      continue;
+    }
+    if (!s.ended_at) {
+      inFlight++;
       continue;
     }
     const start = s.started_at ? Date.parse(s.started_at) : NaN;
@@ -104,7 +113,7 @@ export function loadEvalRuns(runsDir: string, lead: string): { runs: EvalRun[]; 
     if (ka === kb) return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
     return ka < kb ? -1 : 1;
   });
-  return { runs, skipped };
+  return { runs, skipped, inFlight };
 }
 
 /** Sorted middle; an even count takes the lower one. */
