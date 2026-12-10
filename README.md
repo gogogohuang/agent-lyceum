@@ -57,7 +57,7 @@ Its own data (config, mailboxes, logs, memory, worktrees) lives in `~/agent-lyce
 | `call <agent>` | Ask one global agent on its own, outside any project. [details](docs/commands.md#call) |
 | `demo` | Try a 3-agent team on a throwaway sample repo. [details](docs/commands.md#demo) |
 | `tidy` | Have agents tidy their own memory (archives, never deletes). [details](docs/commands.md#tidy) |
-| `proposals` | List proposals (`list`), have the lead decide them (`review`), or have the lead turn pull-request review comments into records (`from-pr`). An agent that ran alone proposes a lesson or a decision; in a normal run, a role whose name ends with `-reviewer` can propose a lesson from a blocker or major finding. [details](docs/commands.md#proposals) |
+| `proposals` | List proposals (`list`), have the lead decide them (`review`), or have the lead turn pull-request review comments that a later commit changed into records (`from-pr`). An agent that ran alone proposes a lesson or a decision; in a normal run, a role whose name ends with `-reviewer` can propose a lesson from a blocker or major finding. [details](docs/commands.md#proposals) |
 
 `agent-lyceum <command> --help` prints the full options. Ctrl-C cancels cleanly; [exit codes](docs/commands.md#exit-codes) tell scripts how a run ended.
 
@@ -83,7 +83,7 @@ Older versions refuse a `team.yaml` or `project.yaml` that contains `model_tiers
 
 Likewise, older versions refuse a `project.yaml` that contains `verify` ("Unrecognized key"). Remove the `verify` block before using an older binary. Run state is unaffected. See [Verify](docs/configuration.md#verify). (Spec 27.4)
 
-Older versions also refuse a `project.yaml` that contains `dispatcher.max_awake`, `dispatcher.max_optional_bytes`, `dispatcher.context_providers`, `verify.bind_task` or `verify.cross_runtime` ("Unrecognized key"). Remove those keys before using an older binary. Omitting `verify.cross_runtime` leaves the gate on, so an existing file does not need the key. The same load error applies to a top-level `tidy` block and to agent fields `ship` and `sandbox` that older binaries do not know. Current mail parsing ignores unknown frontmatter keys, so `playbook` and `read_only` on a letter do not by themselves make an older binary fail. Do not leave unread mail that carries those keys if the older parser you are going back to rejects unknown keys. Do not leave a run that still has an unfinished read-only wake: an older `recover()` integrates a claim that reached `output_ready`, and edits from that wake would enter the repo.
+Older versions also refuse a `project.yaml` that contains `dispatcher.max_awake`, `dispatcher.max_optional_bytes`, `dispatcher.context_providers`, `verify.bind_task` or `verify.cross_runtime` ("Unrecognized key"). Remove those keys before using an older binary. Omitting `verify.cross_runtime` leaves the gate on, so an existing file does not need the key. The same load error applies, in both `project.yaml` and `team.yaml`, to a top-level `tidy` block and to agent fields `ship` and `sandbox` that older binaries do not know. Current mail parsing ignores unknown frontmatter keys, so `playbook` and `read_only` on a letter do not by themselves make an older binary fail. Do not leave unread mail that carries those keys if the older parser you are going back to rejects unknown keys. Do not leave a run that still has an unfinished read-only wake: an older `recover()` integrates a claim that reached `output_ready`, and edits from that wake would enter the repo.
 
 ## Topics
 

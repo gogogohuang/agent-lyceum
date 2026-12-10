@@ -57,7 +57,7 @@ npx agent-lyceum status
 | `call <agent>` | 在任何專案之外單獨呼叫一個全域 agent。 [詳細](docs/commands.zh-TW.md#call) |
 | `demo` | 在拋棄式範例 repo 上試跑 3 個 agent 的團隊。 [詳細](docs/commands.zh-TW.md#demo) |
 | `tidy` | 讓 agent 整理自己的記憶（只封存，不刪除）。 [詳細](docs/commands.zh-TW.md#tidy) |
-| `proposals` | 列出提案（`list`）、讓 lead 決議（`review`），或讓 lead 把 PR 審查留言寫成紀錄（`from-pr`）。單獨執行的 agent 可提案 lesson 或 decision；一般 run 裡，角色名以 `-reviewer` 結尾的成員可把 blocker 或 major finding 寫成 lesson 提案。 [詳細](docs/commands.zh-TW.md#proposals) |
+| `proposals` | 列出提案（`list`）、讓 lead 決議（`review`），或讓 lead 把之後的 commit 有改到的 pull request 審查留言轉成紀錄（`from-pr`）。單獨執行的 agent 可提案 lesson 或 decision；一般 run 裡，角色名以 `-reviewer` 結尾的成員可把 blocker 或 major finding 寫成 lesson 提案。 [詳細](docs/commands.zh-TW.md#proposals) |
 
 `agent-lyceum <指令> --help` 會印出完整選項。Ctrl-C 可乾淨取消；腳本可依[結束碼](docs/commands.zh-TW.md#退出碼)判斷 run 的結果。
 
@@ -83,7 +83,7 @@ agents:
 
 同樣地，舊版程式會拒絕載入含 `verify` 的 `project.yaml`（「Unrecognized key」）。改用舊版前，請先拿掉 `verify` 區塊。run 狀態不受影響。見[驗證](docs/configuration.zh-TW.md#驗證verify)。（spec 27.4）
 
-舊版也會拒絕載入含 `dispatcher.max_awake`、`dispatcher.max_optional_bytes`、`dispatcher.context_providers`、`verify.bind_task` 或 `verify.cross_runtime` 的 `project.yaml`（「Unrecognized key」）。改用舊版前拿掉這些鍵即可。沒寫 `verify.cross_runtime` 時閘門仍開，既有檔案不必加這個鍵。頂層的 `tidy` 區塊，以及舊版不認識的 agent 欄位 `ship`、`sandbox`，同樣會載入失敗。現在的信件解析會忽略未知的 frontmatter 鍵，所以信上的 `playbook` 與 `read_only` 本身不會讓舊版失敗。若你要退回的那個舊版會因未知鍵拒絕信件，降版前不要留下帶這兩個鍵的未讀信。也不要留下還有未完成唯讀喚醒的 run：舊版 `recover()` 看到 `output_ready` 會照樣整合，那次喚醒裡的改動會進 repo。
+舊版也會拒絕載入含 `dispatcher.max_awake`、`dispatcher.max_optional_bytes`、`dispatcher.context_providers`、`verify.bind_task` 或 `verify.cross_runtime` 的 `project.yaml`（「Unrecognized key」）。改用舊版前拿掉這些鍵即可。沒寫 `verify.cross_runtime` 時閘門仍開，既有檔案不必加這個鍵。不論寫在 `project.yaml` 或 `team.yaml`，頂層的 `tidy` 區塊，以及舊版不認識的 agent 欄位 `ship`、`sandbox`，同樣會載入失敗。現在的信件解析會忽略未知的 frontmatter 鍵，所以信上的 `playbook` 與 `read_only` 本身不會讓舊版失敗。若你要退回的那個舊版會因未知鍵拒絕信件，降版前不要留下帶這兩個鍵的未讀信。也不要留下還有未完成唯讀喚醒的 run：舊版 `recover()` 看到 `output_ready` 會照樣整合，那次喚醒裡的改動會進 repo。
 
 ## 主題
 
