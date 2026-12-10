@@ -1,0 +1,804 @@
+/**
+ * Authorized memory snapshot for #212 (Spec 34 §2.1).
+ * Linux: /proc/self/fd per-component O_NOFOLLOW opens.
+ * Darwin: O_NOFOLLOW_ANY + O_RESOLVE_BENEATH relative opens (helper / explicit backend only).
+ * Other platforms: unsupported unless a test-only nofollow walker is enabled.
+ */
+import fs from "node:fs";
+import path from "node:path";
+import {
+  ENTRY_READ_LIMIT,
+  type MemoryRead,
+  type MemoryReadSkip,
+  type MemoryRoot,
+  type MemoryScope,
+  type MemorySkips,
+  type MemorySnapshot,
+} from "./memory-retrieval.js";
+
+export const MAX_SCAN_FILES = 1000;
+export const MAX_SCAN_DIRENTS = 4096;
+export const MAX_SCAN_DEPTH = 16;
+export const MEMORY_INDEX_READ_LIMIT = 4 * 1024;
+
+export type { MemoryRoot };
+
+export type PinnedMemoryRoot = { dir: string; fd: number; dev: bigint; ino: bigint };
+
+export type MemoryRetrievalFsHooks = {
+  anchoringAvailable?: boolean;
+  /** Test-only: path walker with per-component lstat + O_NOFOLLOW leaf (Darwin CI). */
+  useTestNofollowBackend?: boolean;
+  /** Explicit Darwin backend (helper / Darwin tests). Never the default for snapshotMemoryRoots. */
+  useDarwinBackend?: boolean;
+  beforeOpen?: (kind: "dir" | "file", components: string[]) => void;
+  afterLeafOpen?: (components: string[]) => void;
+  onRead?: (absPath: string, buf: Buffer) => void;
+};
+
+let hooks: MemoryRetrievalFsHooks = {};
+
+export function setMemoryRetrievalFsForTest(next: MemoryRetrievalFsHooks | undefined): void {
+  hooks = next ?? {};
+}
+
+const O_NOFOLLOW = fs.constants.O_NOFOLLOW ?? 0;
+const O_DIRECTORY = fs.constants.O_DIRECTORY ?? 0;
+const O_NONBLOCK = fs.constants.O_NONBLOCK ?? 0;
+const O_RDONLY = fs.constants.O_RDONLY;
+/** macOS SDK sys/fcntl.h — do not combine with O_NOFOLLOW (EINVAL). */
+const O_NOFOLLOW_ANY = 0x20000000;
+const O_RESOLVE_BENEATH = 0x1000;
+const DARWIN_ENOTCAPABLE_ERRNO = -107;
+
+let forceBackend: "darwin" | undefined;
+/** Set when a Darwin chdir restore fails; stop that root. */
+let darwinCwdBroken = false;
+let darwinCapability: boolean | undefined;
+
+function bump(skips: MemorySkips, reason: MemoryReadSkip): void {
+  skips[reason] = (skips[reason] ?? 0) + 1;
+}
+
+export function procFdAnchoringAvailable(): boolean {
+  if (hooks.anchoringAvailable !== undefined) return hooks.anchoringAvailable;
+  if (process.platform !== "linux") return false;
+  try {
+    fs.accessSync("/proc/self/fd", fs.constants.R_OK);
+    return O_NOFOLLOW !== 0 && O_DIRECTORY !== 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Probe Darwin open flags before any pathname walk (Spec 34 §2.1 step 3).
+ * Failure → unsupported; never fall back to plain-path reads.
+ */
+export function darwinNoFollowAvailable(): boolean {
+  if (darwinCapability !== undefined) return darwinCapability;
+  if (process.platform !== "darwin") {
+    darwinCapability = false;
+    return false;
+  }
+  const saved = process.cwd();
+  let ok = false;
+  try {
+    const varStat = fs.lstatSync("/var");
+    if (!varStat.isSymbolicLink()) {
+      darwinCapability = false;
+      return false;
+    }
+    try {
+      const fd = fs.openSync("/var/.", O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_NONBLOCK);
+      fs.closeSync(fd);
+      darwinCapability = false;
+      return false;
+    } catch (e) {
+      const err = e as NodeJS.ErrnoException;
+      if (err.code !== "ELOOP") {
+        darwinCapability = false;
+        return false;
+      }
+    }
+    const rootFd = fs.openSync("/", O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_NONBLOCK);
+    fs.closeSync(rootFd);
+
+    process.chdir("/private");
+    const beneath = O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_RESOLVE_BENEATH | O_NONBLOCK;
+    const dot = fs.openSync(".", beneath);
+    fs.closeSync(dot);
+    try {
+      const escaped = fs.openSync("../private", beneath);
+      fs.closeSync(escaped);
+      darwinCapability = false;
+      return false;
+    } catch (e) {
+      const err = e as NodeJS.ErrnoException;
+      if (err.code !== "ENOTCAPABLE" && err.errno !== DARWIN_ENOTCAPABLE_ERRNO) {
+        darwinCapability = false;
+        return false;
+      }
+    }
+    ok = true;
+  } catch {
+    ok = false;
+  } finally {
+    try {
+      process.chdir(saved);
+    } catch {
+      /* ignore */
+    }
+  }
+  darwinCapability = ok;
+  return ok;
+}
+
+function backendKind(): "linux" | "test" | "darwin" | "none" {
+  if (hooks.useTestNofollowBackend) return "test";
+  if (forceBackend === "darwin" || hooks.useDarwinBackend) return "darwin";
+  if (procFdAnchoringAvailable()) return "linux";
+  return "none";
+}
+
+function childProcPath(parentFd: number, name: string): string {
+  return `/proc/self/fd/${parentFd}/${name}`;
+}
+
+function classifyOpenError(e: unknown): MemoryReadSkip {
+  const err = e as NodeJS.ErrnoException;
+  const code = err.code;
+  if (
+    code === "ELOOP" ||
+    code === "ENOTDIR" ||
+    code === "ENOTCAPABLE" ||
+    err.errno === DARWIN_ENOTCAPABLE_ERRNO
+  ) {
+    return "unsafe_path";
+  }
+  if (code === "ENOENT") return "identity_changed";
+  return "io";
+}
+
+function isEnoent(e: unknown): boolean {
+  return (e as NodeJS.ErrnoException).code === "ENOENT";
+}
+
+function validComponent(c: string): boolean {
+  if (!c || c === "." || c === "..") return false;
+  if (c.includes("\0") || c.includes("/") || (path.sep !== "/" && c.includes(path.sep))) return false;
+  return true;
+}
+
+function validateComponents(components: readonly string[]): MemoryReadSkip | undefined {
+  for (const c of components) {
+    if (!validComponent(c)) return "unsafe_path";
+  }
+  return undefined;
+}
+
+function closeQuiet(fd: number | undefined): void {
+  if (fd === undefined) return;
+  try {
+    fs.closeSync(fd);
+  } catch {
+    /* ignore */
+  }
+}
+
+function readFdLink(fd: number): string | undefined {
+  try {
+    return fs.readlinkSync(`/proc/self/fd/${fd}`);
+  } catch {
+    return undefined;
+  }
+}
+
+function fdLinkOk(link: string | undefined, expectedAbs: string): boolean {
+  if (!link || !link.startsWith("/") || link.includes(" (deleted)")) return false;
+  return path.resolve(link) === path.resolve(expectedAbs);
+}
+
+function underRoot(canonicalRoot: string, candidate: string): boolean {
+  const rel = path.relative(canonicalRoot, candidate);
+  return rel !== "" && !path.isAbsolute(rel) && !rel.split(path.sep).includes("..");
+}
+
+function pinLinux(dir: string): PinnedMemoryRoot | { reason: MemoryReadSkip; missing?: boolean } {
+  const resolved = path.resolve(dir);
+  if (!path.isAbsolute(resolved)) return { reason: "unsafe_path" };
+  const parts = resolved.split(path.sep).filter(Boolean);
+  const opened: number[] = [];
+  try {
+    let parentFd = fs.openSync("/", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK);
+    opened.push(parentFd);
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i]!;
+      hooks.beforeOpen?.("dir", parts.slice(0, i + 1));
+      const childFd = fs.openSync(childProcPath(parentFd, part), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK);
+      opened.push(childFd);
+      parentFd = childFd;
+    }
+    const st = fs.fstatSync(parentFd, { bigint: true });
+    if (!fdLinkOk(readFdLink(parentFd), resolved)) {
+      for (const fd of opened) closeQuiet(fd);
+      return { reason: "identity_changed" };
+    }
+    // Keep only the final fd; close intermediates.
+    for (let i = 0; i < opened.length - 1; i++) closeQuiet(opened[i]);
+    return { dir: resolved, fd: parentFd, dev: st.dev, ino: st.ino };
+  } catch (e) {
+    for (const fd of opened) closeQuiet(fd);
+    if (isEnoent(e)) return { reason: "identity_changed", missing: true };
+    return { reason: classifyOpenError(e) };
+  }
+}
+
+/** Test walker: reject symlink components via lstat (after hooks), hold a directory fd. */
+function pinTest(dir: string): PinnedMemoryRoot | { reason: MemoryReadSkip; missing?: boolean } {
+  const resolved = path.resolve(dir);
+  if (!path.isAbsolute(resolved)) return { reason: "unsafe_path" };
+  const parts = resolved.split(path.sep).filter(Boolean);
+  let cur = "/";
+  try {
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i]!;
+      hooks.beforeOpen?.("dir", parts.slice(0, i + 1));
+      cur = `${cur === "/" ? "" : cur}/${part}`;
+      let lst: fs.Stats;
+      try {
+        lst = fs.lstatSync(cur);
+      } catch (e) {
+        if (isEnoent(e)) return { reason: "identity_changed", missing: true };
+        return { reason: classifyOpenError(e) };
+      }
+      if (lst.isSymbolicLink()) return { reason: "unsafe_path" };
+      if (!lst.isDirectory()) return { reason: "unsafe_path" };
+    }
+    const fd = fs.openSync(resolved, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK);
+    const st = fs.fstatSync(fd, { bigint: true });
+    return { dir: resolved, fd, dev: st.dev, ino: st.ino };
+  } catch (e) {
+    if (isEnoent(e)) return { reason: "identity_changed", missing: true };
+    return { reason: classifyOpenError(e) };
+  }
+}
+
+function restoreDarwinRoot(root: PinnedMemoryRoot): boolean {
+  try {
+    process.chdir(root.dir);
+    const st = fs.statSync(".", { bigint: true });
+    const pinned = fs.fstatSync(root.fd, { bigint: true });
+    if (st.dev !== pinned.dev || st.ino !== pinned.ino) {
+      darwinCwdBroken = true;
+      return false;
+    }
+    return true;
+  } catch {
+    darwinCwdBroken = true;
+    return false;
+  }
+}
+
+function pinDarwin(dir: string): PinnedMemoryRoot | { reason: MemoryReadSkip; missing?: boolean } {
+  if (!darwinNoFollowAvailable()) return { reason: "unsupported" };
+  const resolved = path.resolve(dir);
+  if (!path.isAbsolute(resolved)) return { reason: "unsafe_path" };
+  let fd: number | undefined;
+  try {
+    hooks.beforeOpen?.("dir", resolved.split(path.sep).filter(Boolean));
+    fd = fs.openSync(resolved, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_NONBLOCK);
+    const st = fs.fstatSync(fd, { bigint: true });
+    process.chdir(resolved);
+    const cur = fs.statSync(".", { bigint: true });
+    if (cur.dev !== st.dev || cur.ino !== st.ino) {
+      closeQuiet(fd);
+      return { reason: "identity_changed" };
+    }
+    return { dir: resolved, fd, dev: st.dev, ino: st.ino };
+  } catch (e) {
+    closeQuiet(fd);
+    if (isEnoent(e)) return { reason: "identity_changed", missing: true };
+    return { reason: classifyOpenError(e) };
+  }
+}
+
+export function pinMemoryRoot(dir: string): PinnedMemoryRoot | { reason: MemoryReadSkip; missing?: boolean } {
+  const kind = backendKind();
+  if (kind === "none") return { reason: "unsupported" };
+  if (kind === "linux") return pinLinux(dir);
+  if (kind === "darwin") return pinDarwin(dir);
+  return pinTest(dir);
+}
+
+type DirEntKind = "dir" | "file" | "symlink" | "other";
+
+type ListedEntry = { name: string; kind: DirEntKind };
+
+/**
+ * Open each directory component under a pinned root. On success, intermediates stay in
+ * `opened` (caller closes them); `parentFd` is the deepest directory (may be root.fd).
+ */
+function openDirChainFromPinned(
+  root: PinnedMemoryRoot,
+  components: readonly string[],
+): { ok: true; parentFd: number; opened: number[] } | { ok: false; reason: MemoryReadSkip } {
+  const bad = validateComponents(components);
+  if (bad) return { ok: false, reason: bad };
+
+  const opened: number[] = [];
+  try {
+    if (backendKind() === "linux") {
+      let parentFd = root.fd;
+      for (let i = 0; i < components.length; i++) {
+        const name = components[i]!;
+        hooks.beforeOpen?.("dir", components.slice(0, i + 1) as string[]);
+        const child = fs.openSync(childProcPath(parentFd, name), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK);
+        opened.push(child);
+        parentFd = child;
+      }
+      return { ok: true, parentFd, opened };
+    }
+
+    let cur = root.dir;
+    for (let i = 0; i < components.length; i++) {
+      const name = components[i]!;
+      hooks.beforeOpen?.("dir", components.slice(0, i + 1) as string[]);
+      cur = path.join(cur, name);
+      const lst = fs.lstatSync(cur);
+      if (lst.isSymbolicLink()) return { ok: false, reason: "unsafe_path" };
+      if (!lst.isDirectory()) return { ok: false, reason: "unsafe_path" };
+    }
+    if (components.length === 0) return { ok: true, parentFd: root.fd, opened };
+    const fd = fs.openSync(cur, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK);
+    opened.push(fd);
+    return { ok: true, parentFd: fd, opened };
+  } catch (e) {
+    for (const fd of opened) closeQuiet(fd);
+    return { ok: false, reason: classifyOpenError(e) };
+  }
+}
+
+function direntKind(ent: fs.Dirent): DirEntKind {
+  if (ent.isSymbolicLink()) return "symlink";
+  if (ent.isDirectory()) return "dir";
+  if (ent.isFile()) return "file";
+  return "other";
+}
+
+/**
+ * Bound directory listing: pull at most `remaining + 1` dirents via opendir/readSync.
+ * Overflow → `{ overflow: true }` (directory unused; caller stops the walk).
+ */
+function listPinnedDirectoryDarwin(
+  root: PinnedMemoryRoot,
+  components: readonly string[],
+  remaining: number,
+): { ok: true; entries: ListedEntry[] } | { ok: false; reason: MemoryReadSkip } | { overflow: true } {
+  if (darwinCwdBroken) return { ok: false, reason: "identity_changed" };
+  const bad = validateComponents(components);
+  if (bad) return { ok: false, reason: bad };
+
+  const rel = components.length === 0 ? "." : components.join("/");
+  let dirFd: number | undefined;
+  let dir: fs.Dir | undefined;
+  try {
+    const rootSt = fs.fstatSync(root.fd, { bigint: true });
+    const cwdSt = fs.statSync(".", { bigint: true });
+    if (cwdSt.dev !== rootSt.dev || cwdSt.ino !== rootSt.ino) {
+      darwinCwdBroken = true;
+      return { ok: false, reason: "identity_changed" };
+    }
+
+    hooks.beforeOpen?.("dir", components as string[]);
+    dirFd = fs.openSync(rel, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_RESOLVE_BENEATH | O_NONBLOCK);
+    process.chdir(rel);
+    const dot = fs.statSync(".", { bigint: true });
+    const opened = fs.fstatSync(dirFd, { bigint: true });
+    if (dot.dev !== opened.dev || dot.ino !== opened.ino) {
+      return { ok: false, reason: "identity_changed" };
+    }
+
+    dir = fs.opendirSync(".");
+    const collected: ListedEntry[] = [];
+    const limit = remaining + 1;
+    while (collected.length < limit) {
+      const ent = dir.readSync();
+      if (ent === null) break;
+      collected.push({ name: ent.name, kind: direntKind(ent) });
+    }
+    if (collected.length > remaining) {
+      return { overflow: true };
+    }
+    collected.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    return { ok: true, entries: collected };
+  } catch (e) {
+    return { ok: false, reason: classifyOpenError(e) };
+  } finally {
+    if (dir) {
+      try {
+        dir.closeSync();
+      } catch {
+        /* ignore */
+      }
+    }
+    closeQuiet(dirFd);
+    if (!restoreDarwinRoot(root)) {
+      /* stop further ops on this root */
+    }
+  }
+}
+
+function listPinnedDirectory(
+  root: PinnedMemoryRoot,
+  components: readonly string[],
+  remaining: number,
+): { ok: true; entries: ListedEntry[] } | { ok: false; reason: MemoryReadSkip } | { overflow: true } {
+  if (backendKind() === "darwin") return listPinnedDirectoryDarwin(root, components, remaining);
+
+  const opened = openDirChainFromPinned(root, components);
+  if (!opened.ok) return { ok: false, reason: opened.reason };
+  const dirFd = opened.parentFd;
+  const closeExtras = () => {
+    for (const fd of opened.opened) closeQuiet(fd);
+  };
+
+  let dir: fs.Dir | undefined;
+  try {
+    const dirPath = backendKind() === "linux" ? `/proc/self/fd/${dirFd}` : path.join(root.dir, ...components);
+    dir = fs.opendirSync(dirPath);
+    const collected: ListedEntry[] = [];
+    const limit = remaining + 1;
+    while (collected.length < limit) {
+      const ent = dir.readSync();
+      if (ent === null) break;
+      collected.push({ name: ent.name, kind: direntKind(ent) });
+    }
+    if (collected.length > remaining) {
+      return { overflow: true };
+    }
+    collected.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    return { ok: true, entries: collected };
+  } catch (e) {
+    return { ok: false, reason: classifyOpenError(e) };
+  } finally {
+    if (dir) {
+      try {
+        dir.closeSync();
+      } catch {
+        /* ignore */
+      }
+    }
+    closeExtras();
+  }
+}
+
+function readPinnedMemoryFileDarwin(root: PinnedMemoryRoot, components: string[], limit: number): MemoryRead {
+  if (darwinCwdBroken) return { ok: false, reason: "identity_changed" };
+  const bad = validateComponents(components);
+  if (bad) return { ok: false, reason: bad };
+  if (components.length === 0) return { ok: false, reason: "unsafe_path" };
+
+  let leafFd: number | undefined;
+  try {
+    const rootSt = fs.fstatSync(root.fd, { bigint: true });
+    const cwdSt = fs.statSync(".", { bigint: true });
+    if (cwdSt.dev !== rootSt.dev || cwdSt.ino !== rootSt.ino) {
+      darwinCwdBroken = true;
+      return { ok: false, reason: "identity_changed" };
+    }
+
+    hooks.beforeOpen?.("file", components);
+    const rel = components.join("/");
+    leafFd = fs.openSync(rel, O_RDONLY | O_NOFOLLOW_ANY | O_RESOLVE_BENEATH | O_NONBLOCK);
+    hooks.afterLeafOpen?.(components);
+
+    const st = fs.fstatSync(leafFd, { bigint: true });
+    if (!st.isFile()) return { ok: false, reason: "not_regular" };
+    if (st.nlink !== 1n && Number(st.nlink) !== 1) return { ok: false, reason: "unsafe_path" };
+
+    let canonicalRoot: string;
+    try {
+      canonicalRoot = fs.realpathSync.native(root.dir);
+      const rootReal = fs.statSync(canonicalRoot, { bigint: true });
+      const pinned = fs.fstatSync(root.fd, { bigint: true });
+      if (rootReal.dev !== pinned.dev || rootReal.ino !== pinned.ino) return { ok: false, reason: "identity_changed" };
+    } catch {
+      return { ok: false, reason: "identity_changed" };
+    }
+
+    let candidatePath: string;
+    try {
+      candidatePath = fs.realpathSync.native(path.join(root.dir, ...components));
+    } catch {
+      return { ok: false, reason: "identity_changed" };
+    }
+    if (!underRoot(canonicalRoot, candidatePath)) return { ok: false, reason: "unsafe_path" };
+
+    const candSt = fs.statSync(candidatePath, { bigint: true });
+    if (candSt.dev !== st.dev || candSt.ino !== st.ino) return { ok: false, reason: "identity_changed" };
+
+    const buf = Buffer.alloc(limit);
+    let n = 0;
+    while (n < limit) {
+      const r = fs.readSync(leafFd, buf, n, limit - n, n);
+      if (r === 0) break;
+      n += r;
+    }
+    const truncated = n === limit;
+    const out = Buffer.from(buf.subarray(0, n));
+    const abs = path.join(root.dir, ...components);
+    hooks.onRead?.(abs, out);
+    const mtimeMs = Number(st.mtimeMs);
+    return { ok: true, buf: out, mtimeMs: Number.isFinite(mtimeMs) ? mtimeMs : 0, truncated };
+  } catch (e) {
+    return { ok: false, reason: classifyOpenError(e) };
+  } finally {
+    closeQuiet(leafFd);
+  }
+}
+
+export function readPinnedMemoryFile(root: PinnedMemoryRoot, components: string[], limit: number): MemoryRead {
+  if (backendKind() === "darwin") return readPinnedMemoryFileDarwin(root, components, limit);
+
+  const bad = validateComponents(components);
+  if (bad) return { ok: false, reason: bad };
+  if (components.length === 0) return { ok: false, reason: "unsafe_path" };
+
+  const dirs = components.slice(0, -1);
+  const leaf = components[components.length - 1]!;
+  const opened: number[] = [];
+  let leafFd: number | undefined;
+  try {
+    hooks.beforeOpen?.("file", components);
+
+    if (backendKind() === "linux") {
+      let parentFd = root.fd;
+      for (const name of dirs) {
+        const child = fs.openSync(childProcPath(parentFd, name), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK);
+        opened.push(child);
+        parentFd = child;
+      }
+      leafFd = fs.openSync(childProcPath(parentFd, leaf), O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+    } else {
+      // Re-validate after beforeOpen (TOCTOU hook may have swapped ancestors).
+      let cur = root.dir;
+      for (const name of dirs) {
+        cur = path.join(cur, name);
+        const lst = fs.lstatSync(cur);
+        if (lst.isSymbolicLink() || !lst.isDirectory()) return { ok: false, reason: "unsafe_path" };
+      }
+      const leafPath = path.join(cur, leaf);
+      const leafLst = fs.lstatSync(leafPath);
+      if (leafLst.isSymbolicLink()) return { ok: false, reason: "unsafe_path" };
+      leafFd = fs.openSync(leafPath, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+    }
+
+    hooks.afterLeafOpen?.(components);
+
+    const st = fs.fstatSync(leafFd, { bigint: true });
+    if (!st.isFile()) return { ok: false, reason: "not_regular" };
+    if (st.nlink !== 1n && Number(st.nlink) !== 1) return { ok: false, reason: "unsafe_path" };
+
+    if (backendKind() === "linux") {
+      const expectedLeaf = path.join(root.dir, ...components);
+      if (!fdLinkOk(readFdLink(root.fd), root.dir) || !fdLinkOk(readFdLink(leafFd), expectedLeaf)) {
+        return { ok: false, reason: "identity_changed" };
+      }
+    }
+
+    let canonicalRoot: string;
+    try {
+      canonicalRoot = fs.realpathSync.native(root.dir);
+      const rootSt = fs.statSync(canonicalRoot, { bigint: true });
+      const pinned = fs.fstatSync(root.fd, { bigint: true });
+      if (rootSt.dev !== pinned.dev || rootSt.ino !== pinned.ino) return { ok: false, reason: "identity_changed" };
+    } catch {
+      return { ok: false, reason: "identity_changed" };
+    }
+
+    let candidatePath: string;
+    try {
+      candidatePath = fs.realpathSync.native(path.join(root.dir, ...components));
+    } catch {
+      return { ok: false, reason: "identity_changed" };
+    }
+    if (!underRoot(canonicalRoot, candidatePath)) return { ok: false, reason: "unsafe_path" };
+
+    const candSt = fs.statSync(candidatePath, { bigint: true });
+    if (candSt.dev !== st.dev || candSt.ino !== st.ino) return { ok: false, reason: "identity_changed" };
+
+    const buf = Buffer.alloc(limit);
+    let n = 0;
+    while (n < limit) {
+      const r = fs.readSync(leafFd, buf, n, limit - n, n);
+      if (r === 0) break;
+      n += r;
+    }
+    // Conservative truncation: filled the limit buffer.
+    const truncated = n === limit;
+    // Copy the n bytes so callers do not retain the full limit-sized backing store.
+    const out = Buffer.from(buf.subarray(0, n));
+    const abs = path.join(root.dir, ...components);
+    hooks.onRead?.(abs, out);
+    const mtimeMs = Number(st.mtimeMs);
+    return { ok: true, buf: out, mtimeMs: Number.isFinite(mtimeMs) ? mtimeMs : 0, truncated };
+  } catch (e) {
+    return { ok: false, reason: classifyOpenError(e) };
+  } finally {
+    closeQuiet(leafFd);
+    for (const fd of opened) closeQuiet(fd);
+  }
+}
+
+type ScanState = {
+  indexes: MemorySnapshot["indexes"];
+  files: MemorySnapshot["files"];
+  skips: MemorySkips;
+  scanTruncated: boolean;
+  fileCount: number;
+  direntCount: number;
+};
+
+function capsExhausted(state: ScanState): boolean {
+  return state.scanTruncated || state.fileCount >= MAX_SCAN_FILES || state.direntCount >= MAX_SCAN_DIRENTS;
+}
+
+function scanDir(root: PinnedMemoryRoot, scope: MemoryScope, components: string[], depth: number, state: ScanState): void {
+  // File/dirent caps stop the whole walk; depth only skips deeper directories (Spec 34 §2.1).
+  if (capsExhausted(state)) return;
+  if (darwinCwdBroken) return;
+
+  const remaining = MAX_SCAN_DIRENTS - state.direntCount;
+  const listed = listPinnedDirectory(root, components, remaining);
+  if ("overflow" in listed) {
+    state.scanTruncated = true;
+    state.direntCount = MAX_SCAN_DIRENTS;
+    return;
+  }
+  if (!listed.ok) {
+    bump(state.skips, listed.reason);
+    return;
+  }
+
+  state.direntCount += listed.entries.length;
+
+  for (const ent of listed.entries) {
+    if (state.scanTruncated || state.direntCount >= MAX_SCAN_DIRENTS) return;
+
+    const name = ent.name;
+    if (name.startsWith(".")) continue;
+    if (name === "MEMORY.md") continue;
+
+    const child = [...components, name];
+    const abs = path.join(root.dir, ...child);
+
+    if (ent.kind === "symlink") {
+      bump(state.skips, "unsafe_path");
+      continue;
+    }
+    if (ent.kind === "dir") {
+      if (state.fileCount >= MAX_SCAN_FILES) {
+        state.scanTruncated = true;
+        return;
+      }
+      if (depth + 1 > MAX_SCAN_DEPTH) {
+        state.scanTruncated = true;
+        continue;
+      }
+      scanDir(root, scope, child, depth + 1, state);
+      continue;
+    }
+    if (ent.kind !== "file") {
+      // FIFO / socket / device encountered as a candidate name.
+      if (name.endsWith(".md")) {
+        if (state.fileCount >= MAX_SCAN_FILES) {
+          state.scanTruncated = true;
+          return;
+        }
+        state.fileCount++;
+        bump(state.skips, "not_regular");
+      }
+      continue;
+    }
+    if (!name.endsWith(".md")) continue;
+
+    if (state.fileCount >= MAX_SCAN_FILES) {
+      state.scanTruncated = true;
+      return;
+    }
+    state.fileCount++;
+
+    const read = readPinnedMemoryFile(root, child, ENTRY_READ_LIMIT);
+    if (!read.ok) {
+      bump(state.skips, read.reason);
+      continue;
+    }
+    state.files.push({ scope, rel: child.join("/"), path: abs, read });
+  }
+}
+
+export function snapshotMemoryRoots(roots: readonly MemoryRoot[]): MemorySnapshot {
+  const state: ScanState = {
+    indexes: [],
+    files: [],
+    skips: {},
+    scanTruncated: false,
+    fileCount: 0,
+    direntCount: 0,
+  };
+
+  const seen = new Set<string>();
+
+  for (const root of roots) {
+    if (backendKind() === "none") {
+      bump(state.skips, "unsupported");
+      continue;
+    }
+
+    darwinCwdBroken = false;
+    const pinned = pinMemoryRoot(root.dir);
+    if ("reason" in pinned) {
+      // ENOENT on the root itself: memory dir was never created — not a skip (lead call).
+      if (pinned.missing) continue;
+      bump(state.skips, pinned.reason);
+      continue;
+    }
+
+    const key = `${pinned.dev}:${pinned.ino}`;
+    if (seen.has(key)) {
+      closeQuiet(pinned.fd);
+      continue;
+    }
+    seen.add(key);
+
+    try {
+      const indexRead = readPinnedMemoryFile(pinned, ["MEMORY.md"], MEMORY_INDEX_READ_LIMIT);
+      if (indexRead.ok) {
+        state.indexes.push({ scope: root.scope, buf: indexRead.buf });
+      }
+      // Missing index is fine; do not count as skip noise for normal absence.
+      else if (indexRead.reason !== "identity_changed" && indexRead.reason !== "io") {
+        // symlink/not_regular MEMORY.md at root: count; ENOENT-like identity_changed from missing file: ignore
+        if (indexRead.reason === "unsafe_path" || indexRead.reason === "not_regular" || indexRead.reason === "unsupported") {
+          bump(state.skips, indexRead.reason);
+        }
+      }
+
+      if (!darwinCwdBroken) scanDir(pinned, root.scope, [], 0, state);
+    } finally {
+      closeQuiet(pinned.fd);
+    }
+
+    if (capsExhausted(state)) break;
+  }
+
+  return {
+    indexes: state.indexes,
+    files: state.files,
+    scanTruncated: state.scanTruncated,
+    skips: state.skips,
+  };
+}
+
+/**
+ * Darwin FS snapshot for the out-of-process helper and Darwin unit tests.
+ * Temporarily enables the Darwin backend; restores the caller's cwd afterwards.
+ * Never used as the default for in-process `snapshotMemoryRoots` on macOS.
+ */
+export function snapshotMemoryRootsDarwin(roots: readonly MemoryRoot[]): MemorySnapshot {
+  const saved = process.cwd();
+  forceBackend = "darwin";
+  darwinCwdBroken = false;
+  try {
+    return snapshotMemoryRoots(roots);
+  } finally {
+    forceBackend = undefined;
+    darwinCwdBroken = false;
+    try {
+      process.chdir(saved);
+    } catch {
+      /* ignore */
+    }
+  }
+}

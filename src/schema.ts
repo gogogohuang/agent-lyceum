@@ -116,6 +116,37 @@ export const AgentPartial = z
   .strict();
 export type AgentPartialT = z.infer<typeof AgentPartial>;
 
+/** Opt-in memory keyword retrieval (#212). Defaults for omitted `top_k`/`weights` match `MEMORY_RETRIEVAL_DEFAULTS`. */
+export const MemoryRetrievalPartial = z
+  .object({
+    enabled: z.boolean(),
+    top_k: z.number().int().min(1).max(50).optional(),
+    weights: z
+      .object({
+        title: z.number().int().min(0).max(100).optional(),
+        tag: z.number().int().min(0).max(100).optional(),
+        path: z.number().int().min(0).max(100).optional(),
+        content: z.number().int().min(0).max(100).optional(),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict()
+  .superRefine((v, ctx) => {
+    const title = v.weights?.title ?? 3;
+    const tag = v.weights?.tag ?? 3;
+    const pathW = v.weights?.path ?? 3;
+    const content = v.weights?.content ?? 1;
+    if (title <= 0 && tag <= 0 && pathW <= 0 && content <= 0) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["weights"],
+        message: "at least one of title/tag/path/content must be > 0 after defaults (3/3/3/1)",
+      });
+    }
+  });
+export type MemoryRetrievalConfig = z.infer<typeof MemoryRetrievalPartial>;
+
 export const DispatcherPartial = z
   .object({
     max_rounds: z.number().int().min(0).optional(),
@@ -137,6 +168,11 @@ export const DispatcherPartial = z
      * Does not remove required context. Not in `DISPATCHER_DEFAULTS` (doctor lists it only when written).
      */
     max_optional_bytes: z.number().int().min(0).nullable().optional(),
+    /**
+     * Opt-in memory keyword retrieval (#212). Unset = off. Not in `DISPATCHER_DEFAULTS`
+     * (doctor lists it only when written). `enabled: false` equals omitting the key at resolve time.
+     */
+    memory_retrieval: MemoryRetrievalPartial.optional(),
     /**
      * Opt-in environment Context Resolver providers (#213). Unset/empty = legacy (no resolution).
      * Unknown names fail to load. Not in `DISPATCHER_DEFAULTS` (doctor lists it only when written).
@@ -261,6 +297,11 @@ export interface DispatcherSettings {
    * Not in `DISPATCHER_DEFAULTS`, so `doctor --resolved` lists it only when written.
    */
   max_optional_bytes?: number | null;
+  /**
+   * Opt-in memory keyword retrieval (#212). Unset = off. Not in `DISPATCHER_DEFAULTS`.
+   * Resolve with `resolveMemoryRetrievalSettings` (`null` when absent or `enabled: false`).
+   */
+  memory_retrieval?: MemoryRetrievalConfig;
   /**
    * Opt-in Context Resolver providers (#213). Unset/empty = legacy. Not in `DISPATCHER_DEFAULTS`.
    */
