@@ -38,7 +38,11 @@ describe("cross-runtime gate in a run", () => {
         if (i.agent.name === "lead") {
           lead += 1;
           if (lead === 1) send(i, "fe-member", "task", "write it");
-          else send(i, "lead", "done", "bye");
+          else {
+            expect(i.userPrompt).toContain("<completion_gate>");
+            expect(i.userPrompt).toContain("Teammates who can give it: qa-member");
+            send(i, "lead", "done", "bye");
+          }
         } else {
           write(path.join(i.workspace!.dir, "kept.txt"), "kept\n");
           send(i, "lead", "reply", "wrote");
