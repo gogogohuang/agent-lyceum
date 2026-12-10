@@ -12,17 +12,19 @@ import path from "node:path";
 import type { PromptSource } from "./prompt.js";
 import {
   WAKE_METRICS_FILE,
+  WAKE_METRICS_MAX_LINE_BYTES as WRITER_WAKE_METRICS_MAX_LINE_BYTES,
   type ContextResolutionMetric,
   type ContextResolutionOutcome,
   type ContextResolutionProviderMetric,
   type WakeContextItemRef,
+  type WakeMemoryRetrievalMetric,
   type WakeMetricOutcome,
   type WakeMetricRow,
 } from "./wake-metrics.js";
 import { parseWakeSkipRow, type WakeSkipRow } from "./wake-skip.js";
 
-/** Soft cap for a single JSONL line body. A longer line is skipped and counted; its bytes still count toward the total. */
-export const WAKE_METRICS_MAX_LINE_BYTES = 64 * 1024;
+/** Soft cap for a single JSONL line body. Re-exported from the writer so both share one constant. */
+export const WAKE_METRICS_MAX_LINE_BYTES = WRITER_WAKE_METRICS_MAX_LINE_BYTES;
 /** Soft cap for bytes read from one run's metrics file. Remaining content is not parsed (`truncatedRead`). */
 export const WAKE_METRICS_MAX_TOTAL_BYTES = 16 * 1024 * 1024;
 
@@ -247,6 +249,13 @@ export function parseWakeMetricRow(
     if (!resolution) return undefined;
     row.contextResolution = resolution;
   }
+
+  // #212 additive field: absent on older rows; when present it must be well-formed.
+  if (o.memoryRetrieval !== undefined) {
+    const retrieval = parseWakeMemoryRetrievalMetric(o.memoryRetrieval);
+    if (!retrieval) return undefined;
+    row.memoryRetrieval = retrieval;
+  }
   return row;
 }
 
@@ -272,6 +281,72 @@ function parseContextResolution(v: unknown): ContextResolutionMetric | undefined
     providers.push(entry);
   }
   return { providers, factBytes: o.factBytes };
+}
+
+const MEMORY_SKIP_KEYS = new Set([
+  "unsupported",
+  "unsafe_path",
+  "identity_changed",
+  "not_regular",
+  "io",
+  "invalid_frontmatter",
+]);
+const MAX_MEMORY_RETRIEVED = 50;
+const MAX_MEMORY_SCORE = 51_200;
+const MAX_MEMORY_REASONS = 16;
+const MAX_MEMORY_REASON_LEN = 64;
+
+/** Validate `#212` memoryRetrieval (absent on legacy rows). Unknown keys / excerpts / paths → reject the row. */
+export function parseWakeMemoryRetrievalMetric(v: unknown): WakeMemoryRetrievalMetric | undefined {
+  if (typeof v !== "object" || v === null || Array.isArray(v)) return undefined;
+  const o = v as Record<string, unknown>;
+  if (o.error !== undefined) {
+    if (Object.keys(o).length !== 1 || o.error !== "exception") return undefined;
+    return { error: "exception" };
+  }
+  if (!isDurationMs(o.durationMs) || !isSafeNonNegInt(o.candidates) || !Array.isArray(o.retrieved)) return undefined;
+  if (o.retrieved.length > MAX_MEMORY_RETRIEVED) return undefined;
+  if (o.scanTruncated !== undefined && o.scanTruncated !== true) return undefined;
+  if (o.telemetryTruncated !== undefined && o.telemetryTruncated !== true) return undefined;
+
+  let skipsOut: NonNullable<Exclude<WakeMemoryRetrievalMetric, { error: "exception" }>["skips"]> | undefined;
+  if (o.skips !== undefined) {
+    if (typeof o.skips !== "object" || o.skips === null || Array.isArray(o.skips)) return undefined;
+    skipsOut = {};
+    for (const [k, n] of Object.entries(o.skips as Record<string, unknown>)) {
+      if (!MEMORY_SKIP_KEYS.has(k) || !isSafeNonNegInt(n)) return undefined;
+      skipsOut[k as keyof typeof skipsOut] = n;
+    }
+  }
+
+  const retrieved: { id: string; score: number; reasons: string[] }[] = [];
+  for (const raw of o.retrieved) {
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return undefined;
+    const r = raw as Record<string, unknown>;
+    const keys = Object.keys(r);
+    if (keys.some((k) => k !== "id" && k !== "score" && k !== "reasons")) return undefined;
+    if (typeof r.id !== "string" || r.id.length < 1 || r.id.length > 1024) return undefined;
+    if (typeof r.score !== "number" || !Number.isInteger(r.score) || r.score < 1 || r.score > MAX_MEMORY_SCORE) {
+      return undefined;
+    }
+    if (!Array.isArray(r.reasons) || r.reasons.length > MAX_MEMORY_REASONS) return undefined;
+    const reasons: string[] = [];
+    for (const reason of r.reasons) {
+      if (typeof reason !== "string" || reason.length > MAX_MEMORY_REASON_LEN) return undefined;
+      reasons.push(reason);
+    }
+    retrieved.push({ id: r.id, score: r.score, reasons });
+  }
+
+  const out: Exclude<WakeMemoryRetrievalMetric, { error: "exception" }> = {
+    durationMs: o.durationMs,
+    candidates: o.candidates,
+    retrieved,
+  };
+  if (o.scanTruncated === true) out.scanTruncated = true;
+  if (o.telemetryTruncated === true) out.telemetryTruncated = true;
+  if (skipsOut && Object.keys(skipsOut).length) out.skips = skipsOut;
+  return out;
 }
 
 function parseContextItemRefs(v: unknown): WakeContextItemRef[] | undefined {

@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { invokeWithSandboxChecks } from "./sandbox-invocation.js";
 import { realInvoker, type Invoker, type WakeResult } from "./adapters/index.js";
-import type { ResolvedAgent, ResolvedProject } from "./config.js";
+import { resolveMemoryRetrievalSettings, type ResolvedAgent, type ResolvedProject } from "./config.js";
 import { agentForCandidate, candidatesFor, Cooldowns, defaultSleep, deferredAttempts, planAttempts, runWithFallback, type Candidate, type Tried } from "./fallback.js";
 import type { DispatcherSettings, VerifySettings } from "./schema.js";
 import { compareWithLastRejection, repeatAction, repeatStopNote, stoppedInSegment, withRepeatLabel } from "./repeat-detect.js";
@@ -24,14 +24,18 @@ import { capBatch, DEFAULT_MAX_AWAKE } from "./wake-cap.js";
 import { wakeIsReadOnly } from "./playbook.js";
 import { coordinatePolicy, ensureReviewerProposalDir, inboxDir, osSandboxAvailable, outboxDir, proposalsDir, readOnlyPolicy, repoDirFor, sharedIndex } from "./policy.js";
 import { environmentFactItems, resolveConfiguredProviders } from "./context-resolve.js";
-import { contextItemBytes } from "./context-select.js";
+import { contextItemBytes, type ContextItem } from "./context-select.js";
+import { memoryRetrievalItems, memoryRetrievalQuery } from "./memory-retrieval-context.js";
+import { retrieveMemory, type MemoryRetrievalResult } from "./memory-retrieval.js";
 import { buildSystemPromptParts, buildUserPromptWithSelection, pickMessages } from "./prompt.js";
 import { collectDrafts, priorFailedAttempts, redoUserPromptParts, type DraftsResult, type PriorAttempt } from "./redo.js";
 import { atomicWrite, readFileCapped } from "./fs-util.js";
 import {
+  attachMemoryRetrievalMetric,
   buildWakeMetricRow,
   classifyWakeReason,
   createWakeMetricsFailureCollector,
+  type WakeMemoryRetrievalMetric,
   emitWakeMetricBestEffort,
   safePromptSourceBytes,
   wakeMetricsAddMs,
@@ -58,6 +62,22 @@ export const RESULT_FILE = "result.md";
 /** The acceptance line of a follow-up task. It names the task file, so the mail's acceptance check can see a real path. */
 export function followupAcceptance(taskFile: string): string {
   return `- The follow-up's Goal is met, and every item under Acceptance criteria in \`${taskFile}\` still holds.`;
+}
+
+/** Metrics shape for a successful #212 retrieval (ids only — never excerpt/path). */
+function memoryRetrievalMetricFromResult(result: MemoryRetrievalResult): WakeMemoryRetrievalMetric {
+  const metric: Exclude<WakeMemoryRetrievalMetric, { error: "exception" }> = {
+    durationMs: Math.round(result.durationMs),
+    candidates: result.candidates,
+    retrieved: result.entries.map((e) => ({
+      id: `memret:${e.id}`,
+      score: e.score,
+      reasons: [...e.reasons],
+    })),
+  };
+  if (result.scanTruncated) metric.scanTruncated = true;
+  if (Object.keys(result.skips).length > 0) metric.skips = { ...result.skips };
+  return metric;
 }
 
 export const MAX_DONE_REJECTIONS = 2;
@@ -913,6 +933,26 @@ export class RunSession {
     });
     const environmentFacts = environmentFactItems(resolvedFacts);
     const recordContextResolution = Boolean(configuredProviders?.length);
+    // #212: one retrieval per wake (reuse across retry/fallback); call/tidy never reach here with settings on.
+    // `call` uses buildCallUserPrompt; tidy runs skip via state.tidy / opts.tidy.
+    let retrievedMemories: ContextItem[] = [];
+    let memoryRetrievalMetric: WakeMemoryRetrievalMetric | undefined;
+    const memorySettings =
+      opts.tidy === true || state.tidy === true ? null : resolveMemoryRetrievalSettings(project);
+    if (memorySettings) {
+      try {
+        const query = memoryRetrievalQuery(unread, {
+          taskText: this.userTask()?.text,
+          agentIsLead: agent.name === project.lead,
+        });
+        const retrieved = retrieveMemory(query, agent, memorySettings);
+        retrievedMemories = memoryRetrievalItems(retrieved);
+        memoryRetrievalMetric = memoryRetrievalMetricFromResult(retrieved);
+      } catch {
+        retrievedMemories = [];
+        memoryRetrievalMetric = { error: "exception" };
+      }
+    }
     const userBuilt = buildUserPromptWithSelection(
       project,
       agent,
@@ -920,7 +960,11 @@ export class RunSession {
       unread.length,
       (state.reopened?.length ?? 0) > 0,
       this.userTask(),
-      { maxOptionalBytes: project.dispatcher.max_optional_bytes ?? null, environmentFacts },
+      {
+        maxOptionalBytes: project.dispatcher.max_optional_bytes ?? null,
+        environmentFacts,
+        retrievedMemories,
+      },
     );
     const userParts = userBuilt.parts;
     const userPartsBeforeSelection = userBuilt.partsBeforeSelection;
@@ -1182,7 +1226,7 @@ export class RunSession {
               taskMemory: agent.memory.task,
             });
             const before = safePromptSourceBytes([...systemParts, ...beforeParts], attemptFailures);
-            return buildWakeMetricRow({
+            const baseRow = buildWakeMetricRow({
               runId: state.run_id,
               round,
               agentId: agent.name,
@@ -1217,6 +1261,10 @@ export class RunSession {
               ok: result.ok,
               cancelled: result.cancelled,
             });
+            // #212: one retrieval per wake; every attempt row carries the same memoryRetrieval (or none when off).
+            return memoryRetrievalMetric
+              ? attachMemoryRetrievalMetric(baseRow, memoryRetrievalMetric, attemptFailures)
+              : baseRow;
           },
         });
         if (result.ok) {

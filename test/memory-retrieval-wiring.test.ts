@@ -1,0 +1,621 @@
+/**
+ * #212 slice B — wire memory retrieval into user prompt + wake-metrics (off/on fixture).
+ */
+import fs from "node:fs";
+import path from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { WakeResult } from "../src/adapters/index.js";
+import { callAgent } from "../src/call.js";
+import { runTeam } from "../src/dispatcher.js";
+import {
+  memoryRetrievalItems,
+  memoryRetrievalQuery,
+  MEMRET_ID_PREFIX,
+} from "../src/memory-retrieval-context.js";
+import {
+  memoryRetrievalRoots,
+  retrieveMemoryDefault,
+  setRetrieveMemoryForTest,
+  type MemoryRetrievalResult,
+  type MemoryRoot,
+  type MemorySnapshot,
+  type RetrievedMemory,
+} from "../src/memory-retrieval.js";
+import { outboxDir } from "../src/policy.js";
+import { buildUserPromptWithSelection } from "../src/prompt.js";
+import { prepareTask } from "../src/task.js";
+import {
+  attachMemoryRetrievalMetric,
+  buildWakeMetricRow,
+  MEMORY_RETRIEVAL_METRICS_MAX_BYTES,
+  WAKE_METRICS_FILE,
+  WAKE_METRICS_MAX_LINE_BYTES,
+  type WakeMemoryRetrievalMetric,
+  type WakeMetricRow,
+} from "../src/wake-metrics.js";
+import { parseWakeMetricRow, readWakeMetricsForRun } from "../src/wake-metrics-read.js";
+import { FULL_DONE, initGitRepo, makeMemoryEnv, withSections, write, type TestEnv } from "./helpers.js";
+
+const OK: WakeResult = { ok: true, text: "", exitCode: 0, timedOut: false };
+
+let env: TestEnv;
+
+afterEach(() => {
+  setRetrieveMemoryForTest(undefined);
+  env?.cleanup();
+});
+
+function scrubPrompt(text: string, runDir: string): string {
+  const runName = path.basename(runDir);
+  return text
+    .split(runDir)
+    .join("<RUN>")
+    .split(`task-memory/${runName}/`)
+    .join("task-memory/<RUN>/")
+    .replace(/\bid:\s*[0-9a-f]+\b/gi, "id: <ID>")
+    .replace(/\bthread:\s*[0-9a-f]+\b/gi, "thread: <ID>");
+}
+
+function send(project: ReturnType<TestEnv["project"]>, from: string, to: string, type: string, subject: string, bodyExtra = ""): void {
+  write(
+    path.join(outboxDir(project, from), `${Date.now().toString(36)}-${Math.random().toString(16).slice(2)}.md`),
+    `---\nto: ${to}\ntype: ${type}\nsubject: ${subject}\n${type === "done" ? "outcome: completed\n" : ""}---\n\n${type === "done" ? FULL_DONE : withSections(type, subject)}${bodyExtra}\n`,
+  );
+}
+
+function parsedWakeRows(runDir: string): WakeMetricRow[] {
+  return readWakeMetricsForRun(runDir, { knownRounds: undefined }).rows;
+}
+
+function rawMetrics(runDir: string): string {
+  const file = path.join(runDir, WAKE_METRICS_FILE);
+  return fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+}
+
+function leadMemDir(): string {
+  return path.join(env.home, "projects", "demo", "agents", "lead", "memory");
+}
+
+function feMemDir(): string {
+  return path.join(env.home, "projects", "demo", "agents", "fe-member", "memory");
+}
+
+function seedLeadEntry(rel: string, body: string): void {
+  const dir = leadMemDir();
+  fs.mkdirSync(dir, { recursive: true });
+  const index = path.join(dir, "MEMORY.md");
+  const prev = fs.existsSync(index) ? fs.readFileSync(index, "utf8") : "";
+  if (!prev.includes(`(${rel})`)) {
+    fs.writeFileSync(index, `${prev}- [${rel}](${rel})\n`);
+  }
+  fs.writeFileSync(path.join(dir, rel), body);
+}
+
+/** Plain-read snapshot of authorized roots (macOS hardened FS returns `unsupported` in this sandbox). */
+function snapshotAuthorizedRoots(roots: readonly MemoryRoot[]): MemorySnapshot {
+  const files: MemorySnapshot["files"] = [];
+  const indexes: MemorySnapshot["indexes"] = [];
+  for (const root of roots) {
+    if (!fs.existsSync(root.dir)) continue;
+    for (const name of fs.readdirSync(root.dir)) {
+      if (name.startsWith(".") || !name.endsWith(".md")) continue;
+      const abs = path.join(root.dir, name);
+      const st = fs.statSync(abs);
+      if (!st.isFile()) continue;
+      const buf = fs.readFileSync(abs);
+      if (name === "MEMORY.md") {
+        indexes.push({ scope: root.scope, buf });
+        continue;
+      }
+      files.push({
+        scope: root.scope,
+        rel: name,
+        path: abs,
+        read: { ok: true, buf, mtimeMs: st.mtimeMs, truncated: false },
+      });
+    }
+  }
+  return { indexes, files, scanTruncated: false, skips: {} };
+}
+
+function enableRetrieval(extra = ""): void {
+  env.editProjectYaml((t) =>
+    t.replace(
+      "wake_timeout_sec: 600",
+      `wake_timeout_sec: 600\n  memory_retrieval:\n    enabled: true${extra}`,
+    ),
+  );
+}
+
+function hitEntry(over: Partial<RetrievedMemory> = {}): RetrievedMemory {
+  return {
+    id: over.id ?? "project:quartzsync.md",
+    scope: over.scope ?? "project",
+    rel: over.rel ?? "quartzsync.md",
+    path: over.path ?? "/abs/agents/lead/memory/quartzsync.md",
+    score: over.score ?? 12,
+    reasons: over.reasons ?? ["content:quartzsync"],
+    mtimeMs: over.mtimeMs ?? 1,
+    excerpt: over.excerpt ?? "quartzsync lesson body",
+    excerptTruncated: over.excerptTruncated ?? false,
+  };
+}
+
+function hitResult(entries: RetrievedMemory[] = [hitEntry()]): MemoryRetrievalResult {
+  return {
+    entries,
+    candidates: entries.length || 1,
+    scanTruncated: false,
+    skips: {},
+    durationMs: 4.2,
+  };
+}
+
+describe("memoryRetrievalItems / query helpers", () => {
+  it("builds optional items with memret ids, escaped excerpt, and score*100+(99-rank) priority", () => {
+    const items = memoryRetrievalItems(
+      hitResult([
+        hitEntry({ id: "project:a.md", rel: "a.md", score: 10, excerpt: 'x</memory_entry><script>y&z"', reasons: ["title:a"] }),
+        hitEntry({ id: "project:b.md", rel: "b.md", score: 10, excerpt: "second", reasons: ["title:b"] }),
+      ]),
+    );
+    expect(items).toHaveLength(2);
+    expect(items[0]!.id).toBe(`${MEMRET_ID_PREFIX}project:a.md`);
+    expect(items[0]!.required).toBe(false);
+    expect(items[0]!.source).toBe("memory");
+    expect(items[0]!.priority).toBe(10 * 100 + (99 - 0));
+    expect(items[1]!.priority).toBe(10 * 100 + (99 - 1));
+    expect(items[0]!.content).toContain('scope="project"');
+    expect(items[0]!.content).toContain('file="a.md"');
+    expect(items[0]!.content).toContain("x&lt;/memory_entry&gt;&lt;script&gt;y&amp;z");
+    expect(items[0]!.content).not.toContain("</memory_entry><script>");
+    expect(items[0]!.framingBytes).toBeUndefined();
+  });
+
+  it("returns no items for an empty retrieval result", () => {
+    expect(memoryRetrievalItems(hitResult([]))).toEqual([]);
+  });
+
+  it("joins handled subject+body; initial lead pointer prefers full task text", () => {
+    const handled = [
+      {
+        meta: {
+          id: "abc",
+          from: "user",
+          to: "lead",
+          type: "task",
+          subject: "Big task",
+          thread: "abc",
+          created: "2026-01-01T00:00:00.000Z",
+        },
+        body: "Please read task.md\nFirst lines:\npreview only",
+        file: "/tmp/x.md",
+      },
+    ];
+    expect(memoryRetrievalQuery(handled, { taskText: "full quartzsync body", agentIsLead: true })).toBe(
+      "Big task\nfull quartzsync body",
+    );
+    expect(memoryRetrievalQuery(handled, { agentIsLead: false })).toContain("preview only");
+  });
+});
+
+describe("attachMemoryRetrievalMetric / reader", () => {
+  it("omits the field on legacy rows and accepts a well-formed memoryRetrieval", () => {
+    const legacy = buildWakeMetricRow({
+      runId: "r",
+      round: 1,
+      agentId: "lead",
+      reason: "init",
+      attempt: 0,
+      durationMs: 1,
+      ok: true,
+    });
+    expect(legacy).not.toHaveProperty("memoryRetrieval");
+    expect(parseWakeMetricRow(legacy)).toEqual(expect.objectContaining({ kind: "wake", runId: "r" }));
+
+    const withField = attachMemoryRetrievalMetric(legacy, {
+      durationMs: 5,
+      candidates: 2,
+      retrieved: [{ id: "memret:project:a.md", score: 3, reasons: ["content:a"] }],
+    });
+    expect(withField.memoryRetrieval).toEqual({
+      durationMs: 5,
+      candidates: 2,
+      retrieved: [{ id: "memret:project:a.md", score: 3, reasons: ["content:a"] }],
+    });
+    const parsed = parseWakeMetricRow(withField);
+    expect(parsed).toEqual(expect.objectContaining({ memoryRetrieval: withField.memoryRetrieval }));
+  });
+
+  it("accepts { error: exception } and rejects malformed memoryRetrieval", () => {
+    const base = buildWakeMetricRow({
+      runId: "r",
+      round: 1,
+      agentId: "lead",
+      reason: "init",
+      attempt: 0,
+      durationMs: 1,
+      ok: true,
+    });
+    const errRow = attachMemoryRetrievalMetric(base, { error: "exception" });
+    expect(errRow.memoryRetrieval).toEqual({ error: "exception" });
+    expect(parseWakeMetricRow(errRow)).toEqual(expect.objectContaining({ memoryRetrieval: { error: "exception" } }));
+
+    expect(
+      parseWakeMetricRow({
+        ...base,
+        memoryRetrieval: { durationMs: 1, candidates: 0, retrieved: [{ id: "x", score: 1, reasons: [], path: "/abs" }] },
+      }),
+    ).toBeUndefined();
+  });
+
+  it("keeps the 16 KiB incremental budget under the line cap", () => {
+    expect(MEMORY_RETRIEVAL_METRICS_MAX_BYTES).toBe(16 * 1024);
+    expect(WAKE_METRICS_MAX_LINE_BYTES).toBe(64 * 1024);
+    const base = buildWakeMetricRow({
+      runId: "r",
+      round: 1,
+      agentId: "lead",
+      reason: "init",
+      attempt: 0,
+      durationMs: 1,
+      ok: true,
+      includedContext: [{ id: "queued:1", source: "mailbox" }],
+      excludedContext: [],
+    });
+    const many: WakeMemoryRetrievalMetric = {
+      durationMs: 1,
+      candidates: 50,
+      retrieved: Array.from({ length: 50 }, (_, i) => ({
+        id: `memret:project:${"p".repeat(40)}-${i}.md`,
+        score: 50 - (i % 40),
+        reasons: Array.from({ length: 16 }, (_, j) => `content:${"k".repeat(60)}${j}`),
+      })),
+    };
+    // Pretend selector kept all retrieval ids.
+    const withRefs: WakeMetricRow = {
+      ...base,
+      includedContext: [
+        ...(base.includedContext ?? []),
+        ...many.retrieved.map((r) => ({ id: r.id, source: "memory" as const })),
+      ],
+    };
+    const attached = attachMemoryRetrievalMetric(withRefs, many);
+    expect(attached.memoryRetrieval).toBeDefined();
+    if (attached.memoryRetrieval && !("error" in attached.memoryRetrieval)) {
+      expect(attached.memoryRetrieval.telemetryTruncated).toBe(true);
+      const trimmed =
+        attached.memoryRetrieval.retrieved.length < 50 ||
+        attached.memoryRetrieval.retrieved.some((r) => r.reasons.length === 0);
+      expect(trimmed).toBe(true);
+      const raw = JSON.stringify(attached.memoryRetrieval);
+      expect(raw).not.toContain("/abs/");
+      expect(Buffer.byteLength(JSON.stringify(attached), "utf8")).toBeLessThanOrEqual(WAKE_METRICS_MAX_LINE_BYTES);
+      const delta =
+        Buffer.byteLength(JSON.stringify(attached), "utf8") - Buffer.byteLength(JSON.stringify(withRefs), "utf8");
+      expect(delta).toBeLessThanOrEqual(MEMORY_RETRIEVAL_METRICS_MAX_BYTES);
+    }
+  });
+});
+
+describe("fake-invoker memory retrieval wiring", () => {
+  it("off (absent and enabled:false): prompt+metrics byte-identical; retrieveMemory never called", async () => {
+    env = makeMemoryEnv();
+    initGitRepo(env.repo);
+    const spy = vi.fn(() => hitResult());
+    setRetrieveMemoryForTest(spy);
+
+    const absentDir = path.join(env.project().paths.runs, "mr-absent");
+    let absentPrompt = "";
+    await runTeam({
+      project: env.project(),
+      task: prepareTask({ text: "quartzsync please", cwd: env.root, runDir: absentDir }),
+      runDir: absentDir,
+      log: () => {},
+      invoker: async (i) => {
+        if (!absentPrompt && i.agent.name === "lead") absentPrompt = i.userPrompt;
+        send(i.project, "lead", "lead", "done", "absent");
+        return OK;
+      },
+    });
+    expect(spy).not.toHaveBeenCalled();
+    const absentRows = parsedWakeRows(absentDir);
+    expect(absentRows.length).toBeGreaterThan(0);
+    for (const row of absentRows) expect(row).not.toHaveProperty("memoryRetrieval");
+    expect(absentPrompt).not.toContain("<memory_entry");
+
+    env.editProjectYaml((t) =>
+      t.replace("wake_timeout_sec: 600", "wake_timeout_sec: 600\n  memory_retrieval:\n    enabled: false"),
+    );
+    const falseDir = path.join(env.project().paths.runs, "mr-false");
+    let falsePrompt = "";
+    spy.mockClear();
+    await runTeam({
+      project: env.project(),
+      task: prepareTask({ text: "quartzsync please", cwd: env.root, runDir: falseDir }),
+      runDir: falseDir,
+      log: () => {},
+      invoker: async (i) => {
+        if (!falsePrompt && i.agent.name === "lead") falsePrompt = i.userPrompt;
+        send(i.project, "lead", "lead", "done", "false");
+        return OK;
+      },
+    });
+    expect(spy).not.toHaveBeenCalled();
+    const falseRows = parsedWakeRows(falseDir);
+    for (const row of falseRows) expect(row).not.toHaveProperty("memoryRetrieval");
+    expect(scrubPrompt(falsePrompt, falseDir)).toBe(scrubPrompt(absentPrompt, absentDir));
+    // Metric rows (minus volatile ids/times) stay free of the new key in both modes.
+    expect(rawMetrics(falseDir)).not.toContain("memoryRetrieval");
+    expect(rawMetrics(absentDir)).not.toContain("memoryRetrieval");
+  });
+
+  it("on with matches: items in prompt Top-K order; metrics ids/scores/reasons only", async () => {
+    env = makeMemoryEnv();
+    initGitRepo(env.repo);
+    enableRetrieval();
+    setRetrieveMemoryForTest(() =>
+      hitResult([
+        hitEntry({ id: "project:first.md", rel: "first.md", score: 20, excerpt: "FIRST_EXCERPT_TOKEN", reasons: ["content:quartzsync"] }),
+        hitEntry({ id: "project:second.md", rel: "second.md", score: 10, excerpt: "SECOND_EXCERPT_TOKEN", reasons: ["title:quartzsync"] }),
+      ]),
+    );
+
+    const onDir = path.join(env.project().paths.runs, "mr-on");
+    let leadPrompt = "";
+    await runTeam({
+      project: env.project(),
+      task: prepareTask({ text: "need quartzsync guidance", cwd: env.root, runDir: onDir }),
+      runDir: onDir,
+      log: () => {},
+      invoker: async (i) => {
+        if (!leadPrompt && i.agent.name === "lead") leadPrompt = i.userPrompt;
+        send(i.project, "lead", "lead", "done", "on");
+        return OK;
+      },
+    });
+
+    expect(leadPrompt).toContain("<memory_entry");
+    expect(leadPrompt.indexOf("FIRST_EXCERPT_TOKEN")).toBeLessThan(leadPrompt.indexOf("SECOND_EXCERPT_TOKEN"));
+    expect(leadPrompt).toContain('file="first.md"');
+    expect(leadPrompt).toContain('file="second.md"');
+
+    const rows = parsedWakeRows(onDir);
+    expect(rows.length).toBeGreaterThan(0);
+    const row = rows[0]!;
+    expect(row.memoryRetrieval).toBeDefined();
+    expect(row.memoryRetrieval).not.toHaveProperty("error");
+    if (row.memoryRetrieval && !("error" in row.memoryRetrieval)) {
+      expect(row.memoryRetrieval.retrieved.map((r) => r.id)).toEqual([
+        "memret:project:first.md",
+        "memret:project:second.md",
+      ]);
+      expect(row.memoryRetrieval.retrieved[0]).toEqual({
+        id: "memret:project:first.md",
+        score: 20,
+        reasons: ["content:quartzsync"],
+      });
+    }
+    const mr = JSON.stringify(row.memoryRetrieval);
+    expect(mr).not.toContain("FIRST_EXCERPT_TOKEN");
+    expect(mr).not.toContain("/abs/");
+    expect(mr).not.toContain(leadMemDir());
+    expect(mr).not.toMatch(/"path"\s*:/);
+  });
+
+  it("on with zero matches: prompt identical to off; metrics retrieved: [] (no history fallback)", async () => {
+    env = makeMemoryEnv();
+    initGitRepo(env.repo);
+    seedLeadEntry("unrelated.md", "nothing useful here\n");
+
+    const offDir = path.join(env.project().paths.runs, "mr-zero-off");
+    let offPrompt = "";
+    await runTeam({
+      project: env.project(),
+      task: prepareTask({ text: "quartzsync please", cwd: env.root, runDir: offDir }),
+      runDir: offDir,
+      log: () => {},
+      invoker: async (i) => {
+        if (!offPrompt && i.agent.name === "lead") offPrompt = i.userPrompt;
+        send(i.project, "lead", "lead", "done", "off");
+        return OK;
+      },
+    });
+
+    enableRetrieval();
+    setRetrieveMemoryForTest(() => hitResult([]));
+    const onDir = path.join(env.project().paths.runs, "mr-zero-on");
+    let onPrompt = "";
+    await runTeam({
+      project: env.project(),
+      task: prepareTask({ text: "quartzsync please", cwd: env.root, runDir: onDir }),
+      runDir: onDir,
+      log: () => {},
+      invoker: async (i) => {
+        if (!onPrompt && i.agent.name === "lead") onPrompt = i.userPrompt;
+        send(i.project, "lead", "lead", "done", "on");
+        return OK;
+      },
+    });
+
+    expect(onPrompt).not.toContain("<memory_entry");
+    expect(scrubPrompt(onPrompt, onDir)).toBe(scrubPrompt(offPrompt, offDir));
+    const row = parsedWakeRows(onDir)[0]!;
+    expect(row.memoryRetrieval).toEqual(
+      expect.objectContaining({ candidates: expect.any(Number), retrieved: [] }),
+    );
+  });
+
+  it("invalidated, superseded, and another agent's entries never reach prompt or metrics", async () => {
+    env = makeMemoryEnv();
+    initGitRepo(env.repo);
+    enableRetrieval();
+    seedLeadEntry("live.md", "---\n---\nquartzsync live body\n");
+    seedLeadEntry("dead.md", "---\nstatus: invalidated\n---\nquartzsync dead body\n");
+    seedLeadEntry(
+      "newer.md",
+      "---\nname: newer\nsupersedes: [older]\n---\nquartzsync newer body\n",
+    );
+    seedLeadEntry("older.md", "---\nname: older\n---\nquartzsync older body\n");
+    fs.mkdirSync(feMemDir(), { recursive: true });
+    fs.writeFileSync(path.join(feMemDir(), "MEMORY.md"), "- [secret](secret.md)\n");
+    fs.writeFileSync(path.join(feMemDir(), "secret.md"), "quartzsync foreign secret body\n");
+
+    // Through run-session → retrieveMemory → authorized roots + ranker filters (plain-read snapshot).
+    setRetrieveMemoryForTest((query, agent, settings) =>
+      retrieveMemoryDefault(query, agent, settings, {
+        snapshot: (roots) => snapshotAuthorizedRoots(roots.length ? roots : memoryRetrievalRoots(agent)),
+      }),
+    );
+
+    const runDir = path.join(env.project().paths.runs, "mr-auth");
+    let leadPrompt = "";
+    await runTeam({
+      project: env.project(),
+      task: prepareTask({ text: "please use quartzsync", cwd: env.root, runDir }),
+      runDir,
+      log: () => {},
+      invoker: async (i) => {
+        if (!leadPrompt && i.agent.name === "lead") leadPrompt = i.userPrompt;
+        send(i.project, "lead", "lead", "done", "auth");
+        return OK;
+      },
+    });
+
+    expect(leadPrompt).toContain("quartzsync live body");
+    expect(leadPrompt).toContain("quartzsync newer body");
+    expect(leadPrompt).not.toContain("quartzsync dead body");
+    expect(leadPrompt).not.toContain("quartzsync older body");
+    expect(leadPrompt).not.toContain("foreign secret");
+    expect(leadPrompt).not.toContain("secret.md");
+
+    const mr = JSON.stringify(parsedWakeRows(runDir)[0]!.memoryRetrieval);
+    expect(mr).toContain("memret:project:live.md");
+    expect(mr).not.toContain("dead.md");
+    expect(mr).not.toContain("older.md");
+    expect(mr).not.toContain("secret.md");
+    expect(mr).not.toContain(feMemDir());
+    expect(mr).not.toContain(leadMemDir());
+  });
+
+  it("tight max_optional_bytes drops retrieved items into excludedContext; required blocks stay", async () => {
+    env = makeMemoryEnv();
+    initGitRepo(env.repo);
+    seedLeadEntry("keep-index.md", "index pointer only\n");
+    env.editProjectYaml((t) =>
+      t.replace(
+        "wake_timeout_sec: 600",
+        "wake_timeout_sec: 600\n  max_optional_bytes: 1\n  memory_retrieval:\n    enabled: true",
+      ),
+    );
+    setRetrieveMemoryForTest(() =>
+      hitResult([hitEntry({ excerpt: "HUGE_OPTIONAL_MEMORY_BLOCK that must be dropped by the selector" })]),
+    );
+
+    const runDir = path.join(env.project().paths.runs, "mr-budget");
+    let leadPrompt = "";
+    await runTeam({
+      project: env.project(),
+      task: prepareTask({ text: "quartzsync", cwd: env.root, runDir }),
+      runDir,
+      log: () => {},
+      invoker: async (i) => {
+        if (!leadPrompt && i.agent.name === "lead") leadPrompt = i.userPrompt;
+        send(i.project, "lead", "lead", "done", "budget");
+        return OK;
+      },
+    });
+
+    expect(leadPrompt).not.toContain("HUGE_OPTIONAL_MEMORY_BLOCK");
+    expect(leadPrompt).toContain("<memory"); // required MEMORY.md indexes remain
+    const row = parsedWakeRows(runDir)[0]!;
+    expect(row.excludedContext?.some((c) => c.id.startsWith(MEMRET_ID_PREFIX))).toBe(true);
+    expect(row.includedContext?.some((c) => c.id.startsWith("memory:") && !c.id.startsWith(MEMRET_ID_PREFIX))).toBe(
+      true,
+    );
+  });
+
+  it("retrieveMemory throwing leaves wake ok, prompt like off, metrics error exception", async () => {
+    env = makeMemoryEnv();
+    initGitRepo(env.repo);
+
+    const offDir = path.join(env.project().paths.runs, "mr-throw-off");
+    let offPrompt = "";
+    await runTeam({
+      project: env.project(),
+      task: prepareTask({ text: "quartzsync", cwd: env.root, runDir: offDir }),
+      runDir: offDir,
+      log: () => {},
+      invoker: async (i) => {
+        if (!offPrompt && i.agent.name === "lead") offPrompt = i.userPrompt;
+        send(i.project, "lead", "lead", "done", "off");
+        return OK;
+      },
+    });
+
+    enableRetrieval();
+    setRetrieveMemoryForTest(() => {
+      throw new Error("boom");
+    });
+    const onDir = path.join(env.project().paths.runs, "mr-throw-on");
+    let onPrompt = "";
+    const summary = await runTeam({
+      project: env.project(),
+      task: prepareTask({ text: "quartzsync", cwd: env.root, runDir: onDir }),
+      runDir: onDir,
+      log: () => {},
+      invoker: async (i) => {
+        if (!onPrompt && i.agent.name === "lead") onPrompt = i.userPrompt;
+        send(i.project, "lead", "lead", "done", "on");
+        return OK;
+      },
+    });
+    expect(summary.outcome).toBe("completed");
+    expect(scrubPrompt(onPrompt, onDir)).toBe(scrubPrompt(offPrompt, offDir));
+    expect(parsedWakeRows(onDir)[0]!.memoryRetrieval).toEqual({ error: "exception" });
+  });
+
+  it("call never reaches retrieval; tidy skips retrieval even when enabled", async () => {
+    env = makeMemoryEnv();
+    initGitRepo(env.repo);
+    enableRetrieval();
+    const spy = vi.fn(() => hitResult());
+    setRetrieveMemoryForTest(spy);
+
+    await callAgent({
+      home: env.home,
+      agent: "lead",
+      task: "quartzsync call task",
+      dir: env.repo,
+      invoker: async () => OK,
+    });
+    expect(spy).not.toHaveBeenCalled();
+
+    // Direct prompt path used by call: no retrievedMemories option exists on buildCallUserPrompt.
+    const project = env.project();
+    const callPrompt = (await import("../src/prompt.js")).buildCallUserPrompt(project.agents.lead!, "quartzsync");
+    expect(callPrompt).not.toContain("<memory_entry");
+
+    // buildUserPromptWithSelection without retrievedMemories stays free of entries (tidy/call never pass them).
+    const built = buildUserPromptWithSelection(project, project.agents.lead!, [], 0);
+    expect(built.parts.map((p) => p.text).join("")).not.toContain("<memory_entry");
+
+    spy.mockClear();
+    const tidyDir = path.join(project.paths.runs, "mr-tidy");
+    await runTeam({
+      project,
+      task: prepareTask({ text: "quartzsync tidy", cwd: env.root, runDir: tidyDir }),
+      runDir: tidyDir,
+      tidy: true,
+      log: () => {},
+      invoker: async (i) => {
+        send(i.project, "lead", "lead", "done", "tidy");
+        return OK;
+      },
+    });
+    expect(spy).not.toHaveBeenCalled();
+    for (const row of parsedWakeRows(tidyDir)) {
+      expect(row).not.toHaveProperty("memoryRetrieval");
+    }
+  });
+});

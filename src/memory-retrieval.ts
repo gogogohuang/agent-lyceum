@@ -702,7 +702,7 @@ function defaultSnapshot(roots: readonly MemoryRoot[]): MemorySnapshot {
 /**
  * Retrieve task-relevant memories for a resolved agent. Empty keywords → no I/O.
  */
-export function retrieveMemory(
+export function retrieveMemoryDefault(
   query: string,
   agent: ResolvedAgent,
   settings: MemoryRetrievalSettings,
@@ -735,4 +735,22 @@ export function retrieveMemory(
     ...ranked,
     durationMs: durationMsOf(start, now()),
   };
+}
+
+type RetrieveMemoryFn = typeof retrieveMemoryDefault;
+let retrieveMemoryImpl: RetrieveMemoryFn = retrieveMemoryDefault;
+
+/** Test-only seam: replace `retrieveMemory`. Pass `undefined` to restore. */
+export function setRetrieveMemoryForTest(fn: RetrieveMemoryFn | undefined): void {
+  retrieveMemoryImpl = fn ?? retrieveMemoryDefault;
+}
+
+/** Retrieve task-relevant memories (overridable in tests via {@link setRetrieveMemoryForTest}). */
+export function retrieveMemory(
+  query: string,
+  agent: ResolvedAgent,
+  settings: MemoryRetrievalSettings,
+  deps?: MemoryRetrievalDeps,
+): MemoryRetrievalResult {
+  return retrieveMemoryImpl(query, agent, settings, deps);
 }
