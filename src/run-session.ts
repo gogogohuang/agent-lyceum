@@ -12,7 +12,7 @@ import { briefOf, digestOf, doneContract, mergeSteps, parseSteps, type DoneContr
 import { otherCallPrefixes, proposalForeignPrefixes, ProtectedGuard, runsStartedAfter, type GuardOptions } from "./guard.js";
 import { listRunLocks, lockHolderAlive } from "./project-lock.js";
 import { addBatch, askersWithAnswers, askReplyPath, checkAnswers, describeCheck, isComplete, markDelivered, parseAskBody, readAskReply, renderAnswers, resolveOptionLetters, writeAskReply } from "./ask-reply.js";
-import { deliver, deliverOnce, ensureAgentDirs, ensureProjectDirs, finishDone, listUnread, PENDING_DIR, readMessageNoFollow, rejectDone, routeOutboxes, unreadFiles, type InstanceRouting, type RouteResult } from "./mailbox.js";
+import { deliver, deliverOnce, ensureAgentDirs, ensureProjectDirs, finishDone, listUnread, PENDING_DIR, readMessageNoFollow, rejectDone, routeOutboxes, unreadFiles, type InstanceRouting, type Message, type RouteResult } from "./mailbox.js";
 import { type InstanceContainment, instanceContainment } from "./instance-containment.js";
 import { DEFAULT_MAX_INSTANCES, assertInstancesResumable, heldStallKey, instanceCap, ownersOf, parseSlotName, planAssignments, roleOfName, type HeldMsg } from "./instances.js";
 import { abandonClaim, attemptLogDir, sourceIdOf, beginAttempt, claimMessages, commitClaim, fault, finishAttempt, loadClaim, markOutputReady, openClaimStatusOf, parkOutbox, previousClaim, recoverRunMail, setClaimReadOnly, RouteJournal, type AttemptRecord, type ClaimRecord } from "./message-store.js";
@@ -29,7 +29,7 @@ import { memoryRetrievalItems, memoryRetrievalQuery } from "./memory-retrieval-c
 import { retrieveMemory, type MemoryRetrievalResult } from "./memory-retrieval.js";
 import { buildSystemPromptParts, buildUserPromptWithSelection, pickMessages } from "./prompt.js";
 import { collectDrafts, priorFailedAttempts, redoUserPromptParts, type DraftsResult, type PriorAttempt } from "./redo.js";
-import { atomicWrite, readFileCapped } from "./fs-util.js";
+import { atomicWrite, readFileCapped, readRegularFileCappedNoFollow } from "./fs-util.js";
 import {
   attachMemoryRetrievalMetric,
   buildWakeMetricRow,
@@ -48,7 +48,7 @@ import { trailers, withTrailers, type WorkerRef } from "./attribution.js";
 import { agentGit, assertWorktreeRunnable, beginCheckoutRun, checkoutHeadProblem, collectAgentChanges, commitWorkspace, dirtyPaths, existingAgentWorkspace, finishCheckoutBranch, finishLeadBranch, integrateAgentChanges, prepareAgentWorkspace, recutLeadWorkspace, refusedIntegration, remoteBaseNote, borrowedEdits, restoreWorkspaceEdits, rollbackCheckoutStart, snapshotBase, snapshotCheckout, snapshotCommit, snapshotHead, toplevel, workspaceDirty, workspaceStatusPaths, workingTreeHash, PINNED_CONFIG, type AgentWorkspace, type ChangeSet, type IntegrationResult, type ResultBranch, type WorkspacePlan, type WorkspaceMode } from "./worktree.js";
 import { bindRunProject, CHECKOUT_SCHEMA_VERSION, newRunId, newRunState, roundLimit, roundsLabel, saveRunState, type EndReason, type InstanceTable, type RunFailure, type RunState, type SentTopic, type VerifyRecord, type TriedModel } from "./run-store.js";
 import { soloProject } from "./solo.js";
-import { taskMessageBody, type PreparedTask } from "./task.js";
+import { TASK_FILE_MAX, TASK_INLINE_MAX, TASK_POINTER_PREFIX, taskMessageBody, type PreparedTask } from "./task.js";
 import { must } from "./assert.js";
 import { buildEvalSnapshot, writeEvalSnapshot } from "./eval-snapshot.js";
 import { modelForTier, wakeTier } from "./tiers.js";
@@ -875,6 +875,37 @@ export class RunSession {
     return got?.text.trim() ? { text: got.text, file } : undefined;
   }
 
+  /**
+   * Spec 34 §2.3 `initial-pointer`: the full task text, only when the single handled mail is this run's never-reopened
+   * user→lead initial task AND it is exactly the dispatcher's pointer-only envelope for that text. Never reads a path named in mail.
+   * Fresh run: `opts.task`. Resume with the initial mail still pending: the run's `task.md`, no-follow, capped.
+   */
+  private initialPointerTaskText(handled: readonly Message[]): string | undefined {
+    const { project, runDir, state } = this;
+    const m = handled[0];
+    if (handled.length !== 1 || !m || (state.reopened?.length ?? 0) > 0) return undefined;
+    const meta = m.meta;
+    if (meta.from !== "user" || meta.to !== project.lead || meta.type !== "task" || meta.reply_to || meta.thread !== meta.id) return undefined;
+    if (!m.body.startsWith(TASK_POINTER_PREFIX)) return undefined;
+    const copyPath = path.join(runDir, "task.md");
+    let candidates: string[];
+    if (this.opts.task) {
+      candidates = [this.opts.task.content];
+    } else {
+      const got = readRegularFileCappedNoFollow(copyPath, TASK_FILE_MAX + 1);
+      if (!got.ok || got.truncated) return undefined;
+      const text = got.buf.toString("utf8");
+      candidates = text.endsWith("\n") ? [text, text.slice(0, -1)] : [text];
+    }
+    for (const content of candidates) {
+      const bytes = Buffer.byteLength(content);
+      if (bytes <= TASK_INLINE_MAX) continue;
+      const built = taskMessageBody({ source: "text", copyPath, content, inline: false, bytes });
+      if (built.subject === meta.subject && built.body.trim() === m.body) return content;
+    }
+    return undefined;
+  }
+
   private async wake(agent: ResolvedAgent): Promise<WakeOutcome> {
     const { invoke, say, cfg, runDir, runId, project, log, state, claims, attempts, noSessionNoted, opts, cooldowns } = this;
     opts.beforeWakeQueue?.(agent.name);
@@ -941,10 +972,7 @@ export class RunSession {
       opts.tidy === true || state.tidy === true ? null : resolveMemoryRetrievalSettings(project);
     if (memorySettings) {
       try {
-        const query = memoryRetrievalQuery(unread, {
-          taskText: this.userTask()?.text,
-          agentIsLead: agent.name === project.lead,
-        });
+        const query = memoryRetrievalQuery(unread, this.initialPointerTaskText(unread));
         const retrieved = retrieveMemory(query, agent, memorySettings);
         retrievedMemories = memoryRetrievalItems(retrieved);
         memoryRetrievalMetric = memoryRetrievalMetricFromResult(retrieved);

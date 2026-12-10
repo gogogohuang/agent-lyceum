@@ -50,14 +50,45 @@ describe("dispatcher.memory_retrieval config", () => {
       clearMemoryRetrieval();
     }
 
-    for (const bad of ["-1", "101", "1.5", '"hi"']) {
-      setMemoryRetrieval(`    enabled: true\n    weights:\n      title: ${bad}\n`);
-      expect(() => env.project()).toThrow(ConfigError);
-      clearMemoryRetrieval();
+    for (const w of ["title", "tag", "path", "content"]) {
+      for (const bad of ["-1", "101", "1.5", '"hi"']) {
+        setMemoryRetrieval(`    enabled: true\n    weights:\n      ${w}: ${bad}\n`);
+        expect(() => env.project()).toThrow(ConfigError);
+        clearMemoryRetrieval();
+      }
     }
 
     setMemoryRetrieval("    enabled: true\n    weights:\n      title: 0\n      tag: 0\n      path: 0\n      content: 0\n");
     expect(() => env.project()).toThrow(ConfigError);
+  });
+
+  it("each weight accepts 0 and 100 at the bounds", () => {
+    env = makeEnv();
+    for (const w of ["title", "tag", "path", "content"]) {
+      for (const ok of [0, 100]) {
+        // keep one other weight positive so the all-zero rule does not interfere
+        const other = w === "title" ? "tag" : "title";
+        setMemoryRetrieval(`    enabled: true\n    weights:\n      ${w}: ${ok}\n      ${other}: 1\n`);
+        expect(resolveMemoryRetrievalSettings(env.project())!.weights[w as "title"]).toBe(ok);
+        clearMemoryRetrieval();
+      }
+    }
+  });
+
+  it("an omitted weight resolves to its own default, checked with the other three at 0", () => {
+    env = makeEnv();
+    const expected = { title: 3, tag: 3, path: 3, content: 1 } as const;
+    for (const omit of ["title", "tag", "path", "content"] as const) {
+      const lines = (["title", "tag", "path", "content"] as const)
+        .filter((k) => k !== omit)
+        .map((k) => `      ${k}: 0\n`)
+        .join("");
+      setMemoryRetrieval(`    enabled: true\n    weights:\n${lines}`);
+      const w = resolveMemoryRetrievalSettings(env.project())!.weights;
+      expect(w[omit]).toBe(expected[omit]);
+      for (const k of ["title", "tag", "path", "content"] as const) if (k !== omit) expect(w[k]).toBe(0);
+      clearMemoryRetrieval();
+    }
   });
 
   it("resolves a valid custom config onto MemoryRetrievalSettings", () => {

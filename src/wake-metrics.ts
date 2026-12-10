@@ -246,29 +246,15 @@ function sanitizeRetrievalMetric(metric: WakeMemoryRetrievalMetric): WakeMemoryR
   return out;
 }
 
-function withMetric(
-  base: WakeMetricRow,
-  metric: WakeMemoryRetrievalMetric,
-  included: WakeContextItemRef[] | undefined,
-  excluded: WakeContextItemRef[] | undefined,
-): WakeMetricRow {
-  const row: WakeMetricRow = { ...base, memoryRetrieval: metric };
-  if (included !== undefined) row.includedContext = included;
-  else if (base.includedContext === undefined) delete row.includedContext;
-  if (excluded !== undefined) row.excludedContext = excluded;
-  else if (base.excludedContext === undefined) delete row.excludedContext;
-  return row;
-}
-
-function fitsBudget(baseBytes: number, room: number, row: WakeMetricRow): boolean {
-  const bytes = rowBodyBytes(row);
-  if (bytes > WAKE_METRICS_MAX_LINE_BYTES) return false;
-  return bytes - baseBytes <= room;
+function withoutMemretRefs(refs: WakeContextItemRef[] | undefined): WakeContextItemRef[] | undefined {
+  return refs?.filter((r) => !isMemretRef(r.id));
 }
 
 /**
  * Attach `#212` `memoryRetrieval` under a 16 KiB incremental budget (and the line cap).
- * On failure, returns `base` unchanged and notes `memory_retrieval_budget` / `memory_retrieval_metrics`.
+ * Spec 34 §2.4: the budget is measured against a feature-free base (no `memret:` refs); each retrieval id costs
+ * its serialized size in `retrieved` AND in the selector refs, and is evicted from both together.
+ * When even the minimal summary does not fit, returns the feature-free base and notes `memory_retrieval_budget`.
  */
 export function attachMemoryRetrievalMetric(
   base: WakeMetricRow,
@@ -276,74 +262,58 @@ export function attachMemoryRetrievalMetric(
   failures?: WakeMetricsFailureCollector,
 ): WakeMetricRow {
   try {
-    const baseBytes = rowBodyBytes(base);
+    const included0 = base.includedContext;
+    const excluded0 = base.excludedContext;
+    const free: WakeMetricRow = { ...base };
+    if (included0 !== undefined) free.includedContext = withoutMemretRefs(included0);
+    if (excluded0 !== undefined) free.excludedContext = withoutMemretRefs(excluded0);
+    const baseBytes = rowBodyBytes(free);
     const room = Math.min(MEMORY_RETRIEVAL_METRICS_MAX_BYTES, WAKE_METRICS_MAX_LINE_BYTES - baseBytes);
     if (room <= 0) {
       failures?.note("memory_retrieval_budget");
-      return base;
+      return free;
     }
-
-    let candidate = sanitizeRetrievalMetric(metric);
-    const included0 = base.includedContext ? [...base.includedContext] : undefined;
-    const excluded0 = base.excludedContext ? [...base.excludedContext] : undefined;
-
-    const tryRow = (m: WakeMemoryRetrievalMetric, included = included0, excluded = excluded0) => {
-      const row = withMetric(base, m, included, excluded);
-      return fitsBudget(baseBytes, room, row) ? row : undefined;
+    const fits = (row: WakeMetricRow): boolean => {
+      const bytes = rowBodyBytes(row);
+      return bytes <= WAKE_METRICS_MAX_LINE_BYTES && bytes - baseBytes <= room;
     };
 
-    let hit = tryRow(candidate);
-    if (hit) return hit;
-
+    const candidate = sanitizeRetrievalMetric(metric);
     if ("error" in candidate) {
+      const row: WakeMetricRow = { ...free, memoryRetrieval: candidate };
+      if (fits(row)) return row;
       failures?.note("memory_retrieval_budget");
-      return base;
+      return free;
     }
 
-    // Strip reasons from lowest rank upward until it fits.
-    const retrieved = candidate.retrieved.map((r) => ({ ...r, reasons: [...r.reasons] }));
-    let truncated = false;
-    for (let i = retrieved.length - 1; i >= 0; i--) {
-      if (retrieved[i]!.reasons.length === 0) continue;
-      retrieved[i] = { ...retrieved[i]!, reasons: [] };
-      truncated = true;
-      candidate = { ...candidate, retrieved: retrieved.map((r) => ({ ...r })), telemetryTruncated: true };
-      hit = tryRow(candidate);
-      if (hit) return hit;
-    }
-
-    // Drop lowest-ranked retrieved entries (and matching selector refs) until it fits.
-    while (retrieved.length > 0) {
-      const dropped = retrieved.pop()!;
-      truncated = true;
-      const dropId = dropped.id;
-      const included = included0?.filter((r) => r.id !== dropId);
-      const excluded = excluded0?.filter((r) => r.id !== dropId);
-      candidate = {
-        ...candidate,
-        retrieved: retrieved.map((r) => ({ ...r })),
-        telemetryTruncated: true,
-      };
-      hit = tryRow(candidate, included, excluded);
-      if (hit) return hit;
-    }
-
-    // Minimal success shape with empty retrieved.
-    candidate = {
-      durationMs: candidate.durationMs,
-      candidates: candidate.candidates,
-      retrieved: [],
-      ...(candidate.scanTruncated ? { scanTruncated: true as const } : {}),
-      ...(truncated || candidate.telemetryTruncated ? { telemetryTruncated: true as const } : {}),
-      ...(candidate.skips ? { skips: candidate.skips } : {}),
+    // Every shape is recomputed from the full arrays: first n ranks kept, reasons cleared from rank `strip` down.
+    const entries = candidate.retrieved;
+    const build = (n: number, strip: number): WakeMetricRow => {
+      const kept = entries.slice(0, n).map((r, i) => (i >= strip ? { ...r, reasons: [] } : r));
+      const keptIds = new Set(kept.map((r) => r.id));
+      const changed = n < entries.length || entries.slice(0, n).some((r, i) => i >= strip && r.reasons.length > 0);
+      const m: Exclude<WakeMemoryRetrievalMetric, { error: "exception" }> = { ...candidate, retrieved: kept };
+      if (changed || candidate.telemetryTruncated) m.telemetryTruncated = true;
+      const row: WakeMetricRow = { ...free, memoryRetrieval: m };
+      const keepRefs = (refs: WakeContextItemRef[] | undefined) =>
+        refs?.filter((r) => !isMemretRef(r.id) || keptIds.has(r.id));
+      if (included0 !== undefined) row.includedContext = keepRefs(included0);
+      if (excluded0 !== undefined) row.excludedContext = keepRefs(excluded0);
+      return row;
     };
-    const included = included0?.filter((r) => !isMemretRef(r.id));
-    const excluded = excluded0?.filter((r) => !isMemretRef(r.id));
-    hit = tryRow(candidate, included, excluded);
-    if (hit) return hit;
 
+    const len = entries.length;
+    // Full, then reasons cleared from the lowest rank upward, then whole entries evicted from the lowest rank.
+    for (let strip = len; strip >= 0; strip--) {
+      const row = build(len, strip);
+      if (fits(row)) return row;
+    }
+    for (let n = len - 1; n >= 0; n--) {
+      const row = build(n, 0);
+      if (fits(row)) return row;
+    }
     failures?.note("memory_retrieval_budget");
-    return base;
+    return free;
   } catch {
     failures?.note("memory_retrieval_metrics");
     return base;

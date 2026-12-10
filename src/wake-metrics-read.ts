@@ -291,6 +291,7 @@ const MEMORY_SKIP_KEYS = new Set([
   "io",
   "invalid_frontmatter",
 ]);
+const MEMORY_SUCCESS_KEYS = new Set(["durationMs", "candidates", "scanTruncated", "telemetryTruncated", "skips", "retrieved"]);
 const MAX_MEMORY_RETRIEVED = 50;
 const MAX_MEMORY_SCORE = 51_200;
 const MAX_MEMORY_REASONS = 16;
@@ -304,6 +305,7 @@ export function parseWakeMemoryRetrievalMetric(v: unknown): WakeMemoryRetrievalM
     if (Object.keys(o).length !== 1 || o.error !== "exception") return undefined;
     return { error: "exception" };
   }
+  if (Object.keys(o).some((k) => !MEMORY_SUCCESS_KEYS.has(k))) return undefined;
   if (!isDurationMs(o.durationMs) || !isSafeNonNegInt(o.candidates) || !Array.isArray(o.retrieved)) return undefined;
   if (o.retrieved.length > MAX_MEMORY_RETRIEVED) return undefined;
   if (o.scanTruncated !== undefined && o.scanTruncated !== true) return undefined;

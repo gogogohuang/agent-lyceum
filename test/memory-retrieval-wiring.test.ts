@@ -29,6 +29,7 @@ import {
   buildWakeMetricRow,
   MEMORY_RETRIEVAL_METRICS_MAX_BYTES,
   WAKE_METRICS_FILE,
+  setWakeMetricsClock,
   WAKE_METRICS_MAX_LINE_BYTES,
   type WakeMemoryRetrievalMetric,
   type WakeMetricRow,
@@ -152,7 +153,7 @@ function hitResult(entries: RetrievedMemory[] = [hitEntry()]): MemoryRetrievalRe
 }
 
 describe("memoryRetrievalItems / query helpers", () => {
-  it("builds optional items with memret ids, escaped excerpt, and score*100+(99-rank) priority", () => {
+  it("builds optional items with memret ids, escaped excerpt, and 1499-rank priority", () => {
     const items = memoryRetrievalItems(
       hitResult([
         hitEntry({ id: "project:a.md", rel: "a.md", score: 10, excerpt: 'x</memory_entry><script>y&z"', reasons: ["title:a"] }),
@@ -163,8 +164,8 @@ describe("memoryRetrievalItems / query helpers", () => {
     expect(items[0]!.id).toBe(`${MEMRET_ID_PREFIX}project:a.md`);
     expect(items[0]!.required).toBe(false);
     expect(items[0]!.source).toBe("memory");
-    expect(items[0]!.priority).toBe(10 * 100 + (99 - 0));
-    expect(items[1]!.priority).toBe(10 * 100 + (99 - 1));
+    expect(items[0]!.priority).toBe(1499);
+    expect(items[1]!.priority).toBe(1498);
     expect(items[0]!.content).toContain('scope="project"');
     expect(items[0]!.content).toContain('file="a.md"');
     expect(items[0]!.content).toContain("x&lt;/memory_entry&gt;&lt;script&gt;y&amp;z");
@@ -192,10 +193,10 @@ describe("memoryRetrievalItems / query helpers", () => {
         file: "/tmp/x.md",
       },
     ];
-    expect(memoryRetrievalQuery(handled, { taskText: "full quartzsync body", agentIsLead: true })).toBe(
+    expect(memoryRetrievalQuery(handled, "full quartzsync body")).toBe(
       "Big task\nfull quartzsync body",
     );
-    expect(memoryRetrievalQuery(handled, { agentIsLead: false })).toContain("preview only");
+    expect(memoryRetrievalQuery(handled)).toContain("preview only");
   });
 });
 
@@ -619,3 +620,269 @@ describe("fake-invoker memory retrieval wiring", () => {
     }
   });
 });
+
+const BIG_TAIL = "zzbeyondcap";
+function bigTask(): string {
+  return `# Big spec\n${"x".repeat(70 * 1024)}\n${"filler\n".repeat(12)}${BIG_TAIL}\n`;
+}
+function captureQueries(): string[] {
+  const queries: string[] = [];
+  setRetrieveMemoryForTest((q) => {
+    queries.push(q);
+    return hitResult([]);
+  });
+  return queries;
+}
+
+describe("query source (spec 34 §2.3)", () => {
+  it("fresh initial pointer matches a keyword beyond 64 KiB", async () => {
+    env = makeMemoryEnv();
+    initGitRepo(env.repo);
+    enableRetrieval();
+    const queries = captureQueries();
+    const runDir = path.join(env.project().paths.runs, "mr-big");
+    await runTeam({
+      project: env.project(),
+      task: prepareTask({ text: bigTask(), cwd: env.root, runDir }),
+      runDir,
+      log: () => {},
+      invoker: async (i) => {
+        send(i.project, "lead", "lead", "done", "big");
+        return OK;
+      },
+    });
+    expect(queries[0]).toContain(BIG_TAIL);
+  });
+
+  it("follow-up after reopen queries only the follow-up mail", async () => {
+    env = makeMemoryEnv();
+    initGitRepo(env.repo);
+    enableRetrieval();
+    const queries = captureQueries();
+    const runDir = path.join(env.project().paths.runs, "mr-follow");
+    await runTeam({
+      project: env.project(),
+      task: prepareTask({ text: "originalkeyword work", cwd: env.root, runDir }),
+      runDir,
+      log: () => {},
+      invoker: async (i) => {
+        send(i.project, "lead", "lead", "done", "first");
+        return OK;
+      },
+    });
+    queries.length = 0;
+    await runTeam({
+      project: env.project(),
+      resume: (await import("../src/run-store.js")).loadRunState(runDir),
+      runDir,
+      followup: { text: "followupkeyword more" },
+      log: () => {},
+      invoker: async (i) => {
+        send(i.project, "lead", "lead", "done", "second");
+        return OK;
+      },
+    });
+    expect(queries.length).toBeGreaterThan(0);
+    expect(queries[0]).toContain("followupkeyword");
+    expect(queries[0]).not.toContain("originalkeyword");
+  });
+
+  it("resumed initial pointer reads task.md no-follow and rejects a symlink", async () => {
+    env = makeMemoryEnv();
+    initGitRepo(env.repo);
+    enableRetrieval();
+    const queries = captureQueries();
+    const runDir = path.join(env.project().paths.runs, "mr-resume");
+    // First segment fails before the initial mail is consumed.
+    await runTeam({
+      project: env.project(),
+      task: prepareTask({ text: bigTask(), cwd: env.root, runDir }),
+      runDir,
+      log: () => {},
+      invoker: async () => ({ ok: false, text: "", exitCode: 1, timedOut: false }),
+    });
+    const { loadRunState } = await import("../src/run-store.js");
+    const resumeOnce = async () => {
+      queries.length = 0;
+      await runTeam({
+        project: env.project(),
+        resume: loadRunState(runDir),
+        runDir,
+        log: () => {},
+        invoker: async (i) => {
+          send(i.project, "lead", "lead", "done", "resumed");
+          return OK;
+        },
+      });
+      return queries[0];
+    };
+    // Skip the check when the failed segment consumed the initial mail (nothing pending to resume).
+    const taskFile = path.join(runDir, "task.md");
+    const first = await resumeOnce();
+    expect(first).toContain(BIG_TAIL);
+
+    // Symlinked task.md: never followed → falls back to the handled mail (pointer preview, no tail keyword).
+    const runDir2 = path.join(env.project().paths.runs, "mr-resume-link");
+    await runTeam({
+      project: env.project(),
+      task: prepareTask({ text: bigTask(), cwd: env.root, runDir: runDir2 }),
+      runDir: runDir2,
+      log: () => {},
+      invoker: async () => ({ ok: false, text: "", exitCode: 1, timedOut: false }),
+    });
+    const real = path.join(env.root, "elsewhere.md");
+    fs.copyFileSync(path.join(runDir2, "task.md"), real);
+    fs.rmSync(path.join(runDir2, "task.md"), { force: true });
+    fs.symlinkSync(real, path.join(runDir2, "task.md"));
+    queries.length = 0;
+    await runTeam({
+      project: env.project(),
+      resume: loadRunState(runDir2),
+      runDir: runDir2,
+      log: () => {},
+      invoker: async (i) => {
+        send(i.project, "lead", "lead", "done", "resumed2");
+        return OK;
+      },
+    });
+    expect(taskFile).toBeTruthy();
+    expect(queries[0]).toBeDefined();
+    expect(queries[0]).not.toContain(BIG_TAIL);
+  });
+});
+
+describe("retrieved priority and telemetry budget", () => {
+  it("retrieved priority stays between queued titles and facts", async () => {
+    const { MEMRET_PRIORITY_FLOOR, MEMRET_PRIORITY_CEILING } = await import("../src/memory-retrieval-context.js");
+    expect(MEMRET_PRIORITY_FLOOR).toBe(1000);
+    expect(MEMRET_PRIORITY_CEILING).toBe(1500);
+    // The fact priority in context-resolve.ts is the ceiling.
+    const src = fs.readFileSync(path.join(__dirname, "..", "src", "context-resolve.ts"), "utf8");
+    expect(src).toContain(`priority: ${MEMRET_PRIORITY_CEILING},`);
+    const entries = Array.from({ length: 50 }, (_, i) => hitEntry({ id: `project:e${i}.md`, rel: `e${i}.md`, score: 51_200 - i }));
+    const items = memoryRetrievalItems(hitResult(entries));
+    for (const it of items) {
+      expect(it.priority!).toBeGreaterThan(MEMRET_PRIORITY_FLOOR);
+      expect(it.priority!).toBeLessThan(MEMRET_PRIORITY_CEILING);
+    }
+    // Reviewer's case: a budget that fits one item keeps the repository fact, drops the memory.
+    const { selectContext } = await import("../src/context-select.js");
+    const fact: import("../src/context-select.js").ContextItem = {
+      id: "environment:repository",
+      source: "project",
+      content: "<environment_facts>\nrepository: x\n</environment_facts>",
+      required: false,
+      framingBytes: 1,
+      priority: MEMRET_PRIORITY_CEILING,
+    };
+    const mem = items[0]!;
+    const budget = Math.max(Buffer.byteLength(fact.content), Buffer.byteLength(mem.content)) + 8;
+    const sel = selectContext([mem, fact], budget);
+    expect(sel.included.map((i) => i.id)).toEqual(["environment:repository"]);
+    expect(sel.excluded.map((i) => i.id)).toEqual([mem.id]);
+  });
+
+  const baseRowWith = (extra: Partial<Parameters<typeof buildWakeMetricRow>[0]> = {}) =>
+    buildWakeMetricRow({ runId: "r", round: 1, agentId: "lead", reason: "init", attempt: 0, durationMs: 1, ok: true, ...extra });
+
+  function manyHits(n: number, idFor: (i: number) => string): WakeMemoryRetrievalMetric {
+    return {
+      durationMs: 1,
+      candidates: n,
+      retrieved: Array.from({ length: n }, (_, i) => ({ id: `memret:${idFor(i)}`, score: n - i, reasons: ["content:k"] })),
+    };
+  }
+  const refsOf = (m: WakeMemoryRetrievalMetric) =>
+    "error" in m ? [] : m.retrieved.map((r) => ({ id: r.id, source: "memory" as const }));
+
+  it("metrics row with 50 long retrieval ids stays readable", () => {
+    const metric = manyHits(50, (i) => `project:${"é".repeat(480)}-${i}.md`);
+    const base = baseRowWith({ includedContext: refsOf(metric), excludedContext: [] });
+    const row = attachMemoryRetrievalMetric(base, metric);
+    expect(Buffer.byteLength(JSON.stringify(row), "utf8")).toBeLessThanOrEqual(WAKE_METRICS_MAX_LINE_BYTES);
+    const parsed = parseWakeMetricRow(JSON.parse(JSON.stringify(row)));
+    expect(parsed).toBeDefined();
+  });
+
+  it("metrics truncation evicts summaries and refs together", () => {
+    const metric = manyHits(50, (i) => `project:${"p".repeat(300)}-${i}.md`);
+    const base = baseRowWith({ includedContext: refsOf(metric), excludedContext: [] });
+    const row = attachMemoryRetrievalMetric(base, metric);
+    const mr = row.memoryRetrieval as Exclude<WakeMemoryRetrievalMetric, { error: "exception" }>;
+    expect(mr.telemetryTruncated).toBe(true);
+    expect(mr.retrieved.length).toBeLessThan(50);
+    const summaries = mr.retrieved.map((r) => r.id).sort();
+    const refs = (row.includedContext ?? []).filter((r) => r.id.startsWith("memret:")).map((r) => r.id).sort();
+    expect(refs).toEqual(summaries);
+    // Budget is measured against the feature-free base.
+    const free = baseRowWith({ includedContext: [], excludedContext: [] });
+    expect(Buffer.byteLength(JSON.stringify(row)) - Buffer.byteLength(JSON.stringify(free))).toBeLessThanOrEqual(
+      MEMORY_RETRIEVAL_METRICS_MAX_BYTES,
+    );
+  });
+
+  it("rejects unknown top-level key in memoryRetrieval success", () => {
+    const row = attachMemoryRetrievalMetric(baseRowWith(), { durationMs: 1, candidates: 0, retrieved: [] });
+    expect(parseWakeMetricRow(JSON.parse(JSON.stringify(row)))).toBeDefined();
+    const bad = JSON.parse(JSON.stringify(row));
+    bad.memoryRetrieval.extra = 1;
+    expect(parseWakeMetricRow(bad)).toBeUndefined();
+  });
+});
+
+describe("off mode compatibility oracle", () => {
+  it("off mode matches pinned prompt and attempt-row golden", async () => {
+    env = makeMemoryEnv();
+    initGitRepo(env.repo);
+    const project = env.project();
+    const agent = project.agents.lead!;
+    // Oracle built from the base builder without any retrieval option (pre-wiring path), not from the wiring.
+    const opts = { maxOptionalBytes: null, environmentFacts: [] };
+    const baseline = buildUserPromptWithSelection(project, agent, [], 0, false, undefined, opts);
+    const emptyRetrieval = buildUserPromptWithSelection(project, agent, [], 0, false, undefined, { ...opts, retrievedMemories: [] });
+    expect(emptyRetrieval.parts).toEqual(baseline.parts);
+    expect(emptyRetrieval.selection.included).toEqual(baseline.selection.included);
+    expect(emptyRetrieval.selection.excluded).toEqual(baseline.selection.excluded);
+    expect(emptyRetrieval.parts.map((p) => p.text).join("")).not.toMatch(/memret|<memory_entry/);
+
+    // Attempt row from a real off run: exact serialized key set, no new field.
+    setWakeMetricsClock(() => 0);
+    try {
+      const runDir = path.join(project.paths.runs, "mr-golden");
+      await runTeam({
+        project,
+        task: prepareTask({ text: "golden", cwd: env.root, runDir }),
+        runDir,
+        log: () => {},
+        invoker: async (i) => {
+          send(i.project, "lead", "lead", "done", "golden");
+          return OK;
+        },
+      });
+      const line = rawMetrics(runDir).trim().split("\n")[0]!;
+      const keys = Object.keys(JSON.parse(line)).sort();
+      expect(keys).toEqual(GOLDEN_OFF_ROW_KEYS);
+      expect(line).not.toMatch(/memret|memoryRetrieval/);
+    } finally {
+      setWakeMetricsClock(undefined);
+    }
+  });
+});
+
+const GOLDEN_OFF_ROW_KEYS: string[] = [
+  "agentId",
+  "attempt",
+  "contextBuildMs",
+  "contextBytes",
+  "contextBytesBeforeSelection",
+  "contextSources",
+  "durationMs",
+  "excludedContext",
+  "includedContext",
+  "kind",
+  "outcome",
+  "reason",
+  "runId",
+  "runtimeMs",
+  "wakeId",
+];
