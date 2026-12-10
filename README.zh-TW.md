@@ -4,21 +4,21 @@
 
 [English](README.md) | **繁體中文**
 
-把任務交給一個 **agent 團隊**（Claude Code 和／或 Codex），而不是塞給單一個負荷過重的 session。lead 拆分工作，前端、reviewer、PM 等專長角色在你的 repo 裡各做各的，lead 回報 done 即結束。
+把任務交給一個 **agent 團隊**（Claude Code、Codex 和／或 Cursor），而不是塞給單一個負荷過重的 session。lead 拆分工作，前端、reviewer、PM 等專長角色在你的 repo 裡各做各的，lead 回報 done 即結束。
 
 ## 為什麼用它
 
 - **角色不會跑掉。** 每個 agent 有自己的人設（`AGENT.md`）與長期記憶，reviewer 會一直做 review，不會漸漸變成在寫程式。
 - **agent 改不了規則。** agent 可以寫自己的記憶、寄件匣（outbox），以及自己的專案 agent 目錄（`agents/<name>/`，含它在那裡建立的專案人設）。它不能改其他 agent 的 context、`COMMON.md`、專案紀錄，或全域人設。能做到的地方由 OS 沙箱強制，而不只靠 prompt。見 [Write scope](docs/write-scope.zh-TW.md)。
-- **混用 runtime。** Claude Code 與 Codex agent 可在同一個團隊。
+- **混用 runtime。** Claude Code、Codex 與 Cursor agent 可在同一個團隊。
 - **備用模型。** 模型被限流、額度用完或連不上時，run 可以改用備用的模型或 runtime 繼續，而不是直接停下。見[設定](docs/configuration.zh-TW.md#備援模型)。
 - **沒有黑箱。** agent 透過純檔案信箱溝通，每則訊息、決策與記憶都是你能讀、能 grep、能 diff 的檔案；dispatcher 不會替你 merge。
 
-**不適合**小而單次的修改：單一 Claude Code 或 Codex session 更快更省。任務大到值得拆分、review 或平行執行時，再用團隊。
+**不適合**小而單次的修改：單一 Claude Code、Codex 或 Cursor session 更快更省。任務大到值得拆分、review 或平行執行時，再用團隊。
 
 ## 快速開始
 
-需求：Node 20+，以及 `PATH` 中有 `claude` 和／或 `codex`（已登入）。支援 macOS 與 Linux（Linux 需要 `bwrap` 才有 OS 沙箱）；Windows 只會顯示警告。
+需求：Node 20+，以及你要用的 runtime CLI 在 `PATH` 上且已登入：`claude`（Claude Code）、`codex`（Codex）和／或 `agent`（Cursor）。支援 macOS 與 Linux（Linux 需要 `bwrap` 才有 OS 沙箱）；Windows 只會顯示警告。
 
 ```bash
 npx agent-lyceum demo                       # 3 個 agent 在拋棄式沙箱裡修好一個失敗的測試（真實呼叫）
@@ -36,7 +36,7 @@ npx agent-lyceum status
 ## 運作方式
 
 1. 你的任務會成為寄給 **lead** 的第一封信。
-2. dispatcher 喚醒有未讀信的 agent（無頭模式的 `claude -p` / `codex exec`）。
+2. dispatcher 喚醒有未讀信的 agent（無頭模式的 `claude -p` / `codex exec`／Cursor 的 `agent`）。
 3. agent 把回信寫進自己的 `outbox/`，dispatcher 檢查 `can_message` 後投遞。
 4. lead 寄出 `done` 時，run 結束。
 
@@ -51,13 +51,13 @@ npx agent-lyceum status
 | `doctor` | 不執行 agent，檢查設定、git、鎖與 runtime CLI。 [詳細](docs/commands.zh-TW.md#doctor) |
 | `status` | 顯示 agent、信件、目前的喚醒與過去的 run。`status --web` 在瀏覽器看全部已註冊專案（**breaking：** 現在會拒絕未知的 `Host` 名稱，請用 `--allow-host`）。 [詳細](docs/commands.zh-TW.md#status) |
 | `eval` | 比較各視窗的 run（`eval trend`）與設定變動前後（`eval changes`）的乾淨完成率、rounds 與 tokens；並彙總每次 wake 的指標（`eval wakes`）。只讀取；trend/changes 是相關，不是因果。 [詳細](docs/commands.zh-TW.md#eval) |
-| `run` | 把任務交給 lead，執行到完成。 [詳細](docs/commands.zh-TW.md#run) |
+| `run` | 把任務交給 lead，執行到完成。加上 `--agent <name>` 時只跑該成員一人（它自己的 `done` 就結束 run）。 [詳細](docs/commands.zh-TW.md#run) |
 | `resume` | 繼續中斷的 run，或用追加需求重開已完成的 run。 [詳細](docs/commands.zh-TW.md#resume) |
 | `clear` | 刪除 run，或移除殘留的鎖。 [詳細](docs/commands.zh-TW.md#clear) |
 | `call <agent>` | 在任何專案之外單獨呼叫一個全域 agent。 [詳細](docs/commands.zh-TW.md#call) |
 | `demo` | 在拋棄式範例 repo 上試跑 3 個 agent 的團隊。 [詳細](docs/commands.zh-TW.md#demo) |
 | `tidy` | 讓 agent 整理自己的記憶（只封存，不刪除）。 [詳細](docs/commands.zh-TW.md#tidy) |
-| `proposals` | 列出提案，或讓 lead 決議。單獨執行的 agent 可提案 lesson 或 decision；一般 run 裡，角色名以 `-reviewer` 結尾的成員可把 blocker 或 major finding 寫成 lesson 提案。 [詳細](docs/commands.zh-TW.md#proposals) |
+| `proposals` | 列出提案（`list`）、讓 lead 決議（`review`），或讓 lead 把 PR 審查留言寫成紀錄（`from-pr`）。單獨執行的 agent 可提案 lesson 或 decision；一般 run 裡，角色名以 `-reviewer` 結尾的成員可把 blocker 或 major finding 寫成 lesson 提案。 [詳細](docs/commands.zh-TW.md#proposals) |
 
 `agent-lyceum <指令> --help` 會印出完整選項。Ctrl-C 可乾淨取消；腳本可依[結束碼](docs/commands.zh-TW.md#退出碼)判斷 run 的結果。
 
@@ -83,7 +83,7 @@ agents:
 
 同樣地，舊版程式會拒絕載入含 `verify` 的 `project.yaml`（「Unrecognized key」）。改用舊版前，請先拿掉 `verify` 區塊。run 狀態不受影響。見[驗證](docs/configuration.zh-TW.md#驗證verify)。（spec 27.4）
 
-舊版也會拒絕載入含 `dispatcher.max_awake`、`dispatcher.max_optional_bytes`、`verify.bind_task` 或 `verify.cross_runtime` 的 `project.yaml`（「Unrecognized key」）。改用舊版前拿掉這些鍵即可。沒寫 `verify.cross_runtime` 時閘門仍開，既有檔案不必加這個鍵。現在的信件解析會忽略未知的 frontmatter 鍵，所以信上的 `playbook` 與 `read_only` 本身不會讓舊版失敗。若你要退回的那個舊版會因未知鍵拒絕信件，降版前不要留下帶這兩個鍵的未讀信。也不要留下還有未完成唯讀喚醒的 run：舊版 `recover()` 看到 `output_ready` 會照樣整合，那次喚醒裡的改動會進 repo。
+舊版也會拒絕載入含 `dispatcher.max_awake`、`dispatcher.max_optional_bytes`、`dispatcher.context_providers`、`verify.bind_task` 或 `verify.cross_runtime` 的 `project.yaml`（「Unrecognized key」）。改用舊版前拿掉這些鍵即可。沒寫 `verify.cross_runtime` 時閘門仍開，既有檔案不必加這個鍵。頂層的 `tidy` 區塊，以及舊版不認識的 agent 欄位 `ship`、`sandbox`，同樣會載入失敗。現在的信件解析會忽略未知的 frontmatter 鍵，所以信上的 `playbook` 與 `read_only` 本身不會讓舊版失敗。若你要退回的那個舊版會因未知鍵拒絕信件，降版前不要留下帶這兩個鍵的未讀信。也不要留下還有未完成唯讀喚醒的 run：舊版 `recover()` 看到 `output_ready` 會照樣整合，那次喚醒裡的改動會進 repo。
 
 ## 主題
 
