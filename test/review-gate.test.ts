@@ -154,3 +154,27 @@ describe("crossRuntimeBlock", () => {
     ).toBeUndefined();
   });
 });
+
+it("marks a mixed-runtime solo change as awaiting external review", () => {
+  const p = project({ lead: "claude-code", qa: "codex" });
+  p.solo = "run";
+  expect(crossRuntimeBlock(p, { implementers: [{ agent: "lead" }] }, "worktree")).toContain("external review");
+});
+
+it("allows a solo delivery with no tracked changes", () => {
+  const p = project({ lead: "claude-code", qa: "codex" });
+  p.solo = "run";
+  expect(crossRuntimeBlock(p, {}, "worktree")).toBeUndefined();
+});
+
+it("requires a pass for the selected review head", () => {
+  const p = project({ lead: "claude-code", qa: "codex" });
+  const head = "a".repeat(40);
+  const state = {
+    review_target: { base: "b".repeat(40), head },
+    reviews: [{ reviewer: "qa", verdict: "pass", at: "", head: "c".repeat(40) }],
+  };
+  expect(crossRuntimeBlock(p, state, "worktree")).toContain("qa");
+  state.reviews[0]!.head = head;
+  expect(crossRuntimeBlock(p, state, "worktree")).toBeUndefined();
+});

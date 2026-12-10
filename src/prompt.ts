@@ -704,8 +704,8 @@ export const USER_TASK_LIMIT = 4 * 1024;
  * The user's original task for a teammate's wake-up (`<user_task>`), so a reviewer or QA can judge the work against what the user asked,
  * not only against the lead's reading of it. Not for the lead (it has the task as its first mail), and not when a mail already carries the tag.
  */
-export function userTaskBlock(project: ResolvedProject, agent: ResolvedAgent, unread: Message[], task: string | undefined, file?: string): string[] {
-  if (!task?.trim() || agent.name === project.lead) return [];
+export function userTaskBlock(project: ResolvedProject, agent: ResolvedAgent, unread: Message[], task: string | undefined, file?: string, includeLead = false): string[] {
+  if (!task?.trim() || (agent.name === project.lead && !includeLead)) return [];
   if (unread.some((m) => m.body.includes("<user_task>"))) return [];
   const raw = Buffer.from(task.trim(), "utf8");
   const shown = cutUtf8(raw, USER_TASK_LIMIT);
@@ -722,6 +722,8 @@ export interface UserPromptBuildOpts {
    */
   environmentFacts?: ContextItem[];
   completionGate?: string;
+  includeOriginalTask?: boolean;
+  reviewTarget?: import("./attribution.js").ReviewTarget;
 }
 
 export interface UserPromptBuildResult {
@@ -792,7 +794,18 @@ export function buildUserPromptWithSelection(
   // Only the real lead decides proposals: a solo agent is the lead of a team of one and must not be told to (spec 30, D-02).
   if (agent.name === project.lead && !project.solo) pushFixed(...attrLines("project", pendingProposalLines(project)));
 
-  pushFixed(...attrLines("project", userTaskBlock(project, agent, unread, userTask?.text, userTask?.file)));
+  pushFixed(...attrLines("project", userTaskBlock(project, agent, unread, userTask?.text, userTask?.file, opts?.includeOriginalTask)));
+
+  if (opts?.reviewTarget) {
+    const { base, head } = opts.reviewTarget;
+    pushFixed(...attrLines("project", [
+      "", "<review_target>", `Base: ${base}`, `Head: ${head}`,
+      project.solo
+        ? "Review this exact commit range. Set verdict (pass, changes_requested, or fail) and review_head on your done report."
+        : "Review this exact commit range. Set review_head to the head above when sending a verdict in a reply.",
+      "</review_target>",
+    ]));
+  }
 
   if (opts?.completionGate) {
     pushFixed(...attrLines("project", ["", "<completion_gate>", opts.completionGate, "</completion_gate>"]));

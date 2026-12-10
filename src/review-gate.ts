@@ -1,10 +1,12 @@
+import type { ReviewTarget } from "./attribution.js";
 import type { ResolvedProject } from "./config.js";
 import { roleOfName } from "./instances.js";
 
 export function crossRuntimeBlock(
   project: ResolvedProject,
   state: {
-    reviews?: readonly { reviewer: string; verdict: string; at: string }[];
+    reviews?: readonly { reviewer: string; verdict: string; at: string; head?: string }[];
+    review_target?: ReviewTarget;
     /** `at` is when the files were integrated. A record with no `at` counts only when this segment has no reopen. */
     implementers?: readonly { agent: string; at?: string }[];
     reopened?: readonly { at: string }[];
@@ -30,6 +32,7 @@ export function crossRuntimeBlock(
     if (since && (i.at === undefined || i.at < since)) continue;
     authors.add(role(i.agent));
   }
+  if (project.solo && authors.size === 0) return undefined;
   const authorRuntimes = new Set<string>();
   for (const name of authors) {
     const rt = runtimeOf(name);
@@ -45,8 +48,11 @@ export function crossRuntimeBlock(
     .sort();
   // Nobody can give the pass (only the lead is on the other runtime, or every other-runtime teammate wrote code). Do not block.
   if (names.length === 0) return undefined;
-  const passed = (state.reviews ?? []).some((r) => r.verdict === "pass" && r.at >= since && names.includes(role(r.reviewer)));
+  const matching = (state.reviews ?? []).filter((r) => r.at >= since && (!state.review_target || r.head === state.review_target.head));
+  const latest = new Map(matching.map((r) => [role(r.reviewer), r]));
+  const passed = names.some((name) => latest.get(name)?.verdict === "pass");
   if (passed) return undefined;
+  if (project.solo) return "Tracked changes require external review by another runtime. This solo run cannot dispatch a reviewer and will finish partial while review is pending.";
   return `A completed report needs \`verdict: pass\` from a teammate whose runtime is not the implementer's. Teammates who can give it: ${names.join(", ")}.`;
 }
 
