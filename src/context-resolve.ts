@@ -13,9 +13,12 @@ export type ContextProviderName = (typeof CONTEXT_PROVIDERS)[number];
 
 export type ContextFactStatus = "resolved" | "unavailable" | "ambiguous";
 
+export type ContextFactReason = "missing" | "permission_denied" | "unrecognized" | "read_failed" | "truncated";
+
 export interface ContextFact {
   provider: ContextProviderName;
   status: ContextFactStatus;
+  reason?: ContextFactReason;
   /** Present only when `status === "resolved"` (never holds credentials). */
   value?: string;
   /** Where the observation came from (safe to show; no secrets). */
@@ -28,6 +31,7 @@ export interface ContextFact {
 export interface ContextGitResult {
   ok: boolean;
   stdout?: string;
+  reason?: ContextFactReason;
 }
 
 /** Local git only; tests pass a fake. Unlike worktree `GitRunner`, no env bag (no fetch). */
@@ -63,6 +67,13 @@ function childEnvWithoutGitRepoOverrides(): NodeJS.ProcessEnv {
   return env;
 }
 
+function failureReason(error: unknown): ContextFactReason {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  if (code === "EACCES" || code === "EPERM") return "permission_denied";
+  if (code === "ENOENT" || code === "ENOTDIR") return "missing";
+  return "read_failed";
+}
+
 const defaultContextGitRunner: ContextGitRunner = (cwd, args) => {
   if (contextGitRunnerForTest) return contextGitRunnerForTest(cwd, args);
   const r = spawnSync("git", args, {
@@ -73,7 +84,8 @@ const defaultContextGitRunner: ContextGitRunner = (cwd, args) => {
     killSignal: "SIGKILL",
     stdio: ["ignore", "pipe", "pipe"],
   });
-  if (r.error || r.status !== 0) return { ok: false };
+  if (r.error) return { ok: false, reason: failureReason(r.error) };
+  if (r.status !== 0) return { ok: false, reason: r.signal ? "read_failed" : undefined };
   return { ok: true, stdout: (r.stdout ?? "").replace(/\n$/, "") };
 };
 
@@ -140,6 +152,7 @@ export function resolveRepository(
     return {
       provider: "repository",
       status: "unavailable",
+      reason: inside.reason ?? "missing",
       source: `not a git repository: ${dir}`,
       observedAt,
       scope,
@@ -151,6 +164,7 @@ export function resolveRepository(
     return {
       provider: "repository",
       status: "unavailable",
+      reason: origin.reason ?? "missing",
       source: `no git origin in ${dir}`,
       observedAt,
       scope,
@@ -163,6 +177,7 @@ export function resolveRepository(
     return {
       provider: "repository",
       status: "ambiguous",
+      reason: "unrecognized",
       source,
       observedAt,
       scope,
@@ -220,21 +235,25 @@ export function resolveConfiguredProviders(
       fact = resolveRepository(dir, run, now);
     } else {
       let value: string | undefined;
+      let reason: ContextFactReason | undefined;
       try {
         if (name === "verification_environment") {
-          value = describeVerificationEnvironment(dir);
+          const observation = describeVerificationEnvironment(dir);
+          value = observation.value;
+          if (observation.truncated) reason = "truncated";
         } else {
           const head = run(dir, ["rev-parse", "--verify", "HEAD"]);
+          reason = head.reason;
           if (head.ok && /^[0-9a-f]{40,64}$/.test(head.stdout ?? "")) {
             const access = workspace?.readOnly ? "read-only repository" : "writes subject to run policy";
             value = `cwd=${JSON.stringify(dir)}, HEAD=${head.stdout}, ${access}`;
             if (workspace) value += `, project checkout=${JSON.stringify(workspace.projectDir)}`;
           }
         }
-      } catch {
-        // The local environment can change between observations.
+      } catch (error) {
+        reason = failureReason(error);
       }
-      fact = { provider: name, status: value ? "resolved" : "unavailable", value, source: name, observedAt: now().toISOString(), scope: dir };
+      fact = { provider: name, status: value ? "resolved" : "unavailable", ...(reason || !value ? { reason: reason ?? "missing" } : {}), value, source: name, observedAt: now().toISOString(), scope: dir };
     }
     const entry: ResolvedProviderResult = { fact };
     try {

@@ -14,16 +14,12 @@ function lockBytes(file: string): Buffer | undefined {
 }
 
 function childDirectories(dir: string): string[] {
-  try {
-    return fs.readdirSync(dir, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory() && entry.name !== "node_modules" && !entry.name.startsWith("."))
-      .map((entry) => path.join(dir, entry.name)).sort().slice(0, 128);
-  } catch {
-    return [];
-  }
+  return fs.readdirSync(dir, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && entry.name !== "node_modules" && !entry.name.startsWith("."))
+    .map((entry) => path.join(dir, entry.name)).sort().slice(0, 128);
 }
 
-export function describeVerificationEnvironment(dir: string): string | undefined {
+export function describeVerificationEnvironment(dir: string): { value?: string; truncated: boolean } {
   const root = fs.realpathSync(dir);
   const packages = [root, ...childDirectories(root)];
   for (const folder of ["packages", "apps", "services"]) {
@@ -33,6 +29,7 @@ export function describeVerificationEnvironment(dir: string): string | undefined
   const descriptions: string[] = [];
   for (const pkg of packages) {
     if (!fs.existsSync(path.join(pkg, "package.json"))) continue;
+    if (descriptions.length === 6) return { value: descriptions.join(" | "), truncated: true };
     const lockfiles = LOCKFILES.filter((name) => fs.existsSync(path.join(pkg, name)));
     const modules = path.join(pkg, "node_modules");
     let dependencyPath: string | undefined;
@@ -50,7 +47,6 @@ export function describeVerificationEnvironment(dir: string): string | undefined
       ? `node_modules present (${match}${dependencyPath === modules ? "" : `; resolves to ${JSON.stringify(dependencyPath)}`})`
       : "local node_modules missing (check workspace root for shared dependencies)";
     descriptions.push(`${JSON.stringify(path.relative(root, pkg) || ".")}: ${lockfiles.join(", ") || "no local lockfile"}; ${dependencies}`);
-    if (descriptions.length === 6) break;
   }
-  return descriptions.length ? descriptions.join(" | ") : undefined;
+  return { value: descriptions.length ? descriptions.join(" | ") : undefined, truncated: false };
 }

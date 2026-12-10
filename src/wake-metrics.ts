@@ -45,6 +45,7 @@ export type ContextResolutionOutcome = "resolved" | "unavailable" | "ambiguous";
 export interface ContextResolutionProviderMetric {
   provider: string;
   outcome: ContextResolutionOutcome;
+  reason?: import("./context-resolve.js").ContextFactReason | "budget_excluded";
   /** Absent when the metrics clock could not measure this provider. */
   durationMs?: number;
 }

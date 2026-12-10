@@ -708,3 +708,28 @@ it("describes local package dependencies and the actual Git workspace", () => {
   expect(items[1]?.content).toContain("read-only");
   expect(items[1]?.content).toContain("a".repeat(40));
 });
+
+it("reports a safe reason when a provider cannot read the workspace", () => {
+  const [result] = resolveConfiguredProviders(["workspace"], "/denied", () => ({
+    ok: false,
+    reason: "permission_denied",
+  }));
+  expect(result?.fact).toMatchObject({ status: "unavailable", reason: "permission_denied" });
+  expect(environmentFactItems(result ? [result.fact] : [])).toEqual([]);
+});
+
+it("marks a verification observation truncated when more package facts are available", () => {
+  env = makeEnv();
+  for (let i = 0; i < 7; i += 1) write(path.join(env.repo, `pkg-${i}`, "package.json"), "{}");
+  const [result] = resolveConfiguredProviders(["verification_environment"], env.repo);
+  expect(result?.fact).toMatchObject({ status: "resolved", reason: "truncated" });
+  expect(result?.fact.value).not.toContain("pkg-6");
+});
+
+it("reports missing dependencies through a broken node_modules symlink", () => {
+  env = makeEnv();
+  write(path.join(env.repo, "package.json"), "{}");
+  fs.symlinkSync(path.join(env.repo, "missing-dependencies"), path.join(env.repo, "node_modules"));
+  const [result] = resolveConfiguredProviders(["verification_environment"], env.repo);
+  expect(result?.fact.value).toContain("local node_modules missing");
+});

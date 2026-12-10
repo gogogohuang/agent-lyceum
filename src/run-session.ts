@@ -12,7 +12,7 @@ import { briefOf, digestOf, doneContract, mergeSteps, parseSteps, type DoneContr
 import { otherCallPrefixes, proposalForeignPrefixes, ProtectedGuard, runsStartedAfter, type GuardOptions } from "./guard.js";
 import { listRunLocks, lockHolderAlive } from "./project-lock.js";
 import { addBatch, askersWithAnswers, askReplyPath, checkAnswers, describeCheck, isComplete, markDelivered, parseAskBody, readAskReply, renderAnswers, resolveOptionLetters, writeAskReply } from "./ask-reply.js";
-import { deliver, deliverOnce, ensureAgentDirs, ensureProjectDirs, finishDone, listUnread, PENDING_DIR, readMessageNoFollow, rejectDone, routeOutboxes, unreadFiles, type InstanceRouting, type RouteResult } from "./mailbox.js";
+import { deliver, deliverOnce, ensureAgentDirs, ensureProjectDirs, finishDone, listUnread, parseRaw, PENDING_DIR, readMessageNoFollow, rejectDone, routeOutboxes, unreadFiles, type InstanceRouting, type RouteResult } from "./mailbox.js";
 import { type InstanceContainment, instanceContainment } from "./instance-containment.js";
 import { DEFAULT_MAX_INSTANCES, assertInstancesResumable, heldStallKey, instanceCap, ownersOf, parseSlotName, planAssignments, roleOfName, type HeldMsg } from "./instances.js";
 import { abandonClaim, attemptLogDir, sourceIdOf, beginAttempt, claimMessages, commitClaim, fault, finishAttempt, loadClaim, markOutputReady, openClaimStatusOf, parkOutbox, previousClaim, recoverRunMail, setClaimReadOnly, RouteJournal, type AttemptRecord, type ClaimRecord } from "./message-store.js";
@@ -40,8 +40,8 @@ import {
 } from "./wake-metrics.js";
 import { buildWakeSkipRow, earlierState, emitWakeSkipBestEffort, reasonFromEarlier } from "./wake-skip.js";
 import type { RunOutcome } from "./schema.js";
-import { trailers, withTrailers, type WorkerRef } from "./attribution.js";
-import { agentGit, assertWorktreeRunnable, beginCheckoutRun, checkoutHeadProblem, collectAgentChanges, commitWorkspace, dirtyPaths, existingAgentWorkspace, finishCheckoutBranch, finishLeadBranch, integrateAgentChanges, prepareAgentWorkspace, recutLeadWorkspace, refusedIntegration, remoteBaseNote, borrowedEdits, restoreWorkspaceEdits, rollbackCheckoutStart, snapshotBase, snapshotCheckout, snapshotCommit, snapshotHead, toplevel, workspaceDirty, workspaceStatusPaths, workingTreeHash, PINNED_CONFIG, type AgentWorkspace, type ChangeSet, type IntegrationResult, type ResultBranch, type WorkspacePlan, type WorkspaceMode } from "./worktree.js";
+import { isCommitId, isVerdict, trailers, withTrailers, type WorkerRef } from "./attribution.js";
+import { agentGit, assertWorktreeRunnable, beginCheckoutRun, checkoutHeadProblem, collectAgentChanges, commitWorkspace, dirtyPaths, existingAgentWorkspace, finishCheckoutBranch, finishLeadBranch, git, integrateAgentChanges, prepareAgentWorkspace, recutLeadWorkspace, refusedIntegration, remoteBaseNote, borrowedEdits, restoreWorkspaceEdits, rollbackCheckoutStart, snapshotBase, snapshotCheckout, snapshotCommit, snapshotHead, toplevel, workspaceDirty, workspaceStatusPaths, workingTreeHash, PINNED_CONFIG, type AgentWorkspace, type ChangeSet, type IntegrationResult, type ResultBranch, type WorkspacePlan, type WorkspaceMode } from "./worktree.js";
 import { bindRunProject, CHECKOUT_SCHEMA_VERSION, newRunId, newRunState, roundLimit, roundsLabel, saveRunState, type EndReason, type InstanceTable, type RunFailure, type RunState, type SentTopic, type VerifyRecord, type TriedModel } from "./run-store.js";
 import { soloProject } from "./solo.js";
 import { taskMessageBody, type PreparedTask } from "./task.js";
@@ -63,6 +63,22 @@ export function followupAcceptance(taskFile: string): string {
 export const MAX_DONE_REJECTIONS = 2;
 /** How many times a malformed `ask` goes back to its sender before the lead is told instead. */
 export const MAX_ASK_REJECTIONS = 2;
+
+function parseReviewTarget(content: string): RunState["review_target"] {
+  if (!/^---\r?\n/.test(content)) return undefined;
+  let data: Record<string, unknown>;
+  try {
+    ({ data } = parseRaw(content));
+  } catch {
+    return undefined;
+  }
+  const { review_base: base, review_head: head } = data;
+  if (base === undefined && head === undefined) return undefined;
+  if (!isCommitId(base) || !isCommitId(head) || base.length !== head.length) {
+    throw new Error("review_base and review_head must both be full lowercase Git commit IDs of the same length.");
+  }
+  return { base, head };
+}
 
 /** How much of the handoff index is compared; the prompts show far less. */
 const INDEX_COMPARE_LIMIT = 1024 * 1024;
@@ -301,6 +317,8 @@ export class RunSession {
   constructor(opts: RunOptions) {
 
     const { task, resume, runDir } = opts;
+    const reviewTarget = task ? parseReviewTarget(task.content) : undefined;
+    const followupReviewTarget = opts.followup ? parseReviewTarget(opts.followup.text) : undefined;
     // A run whose slot table no longer fits the configuration is refused before anything is written.
     if (resume?.instances) {
       const soloOf = resume.solo_agent;
@@ -395,6 +413,7 @@ export class RunSession {
         state.verify_rejected = undefined;
         // The progress so far stays shown: the follow-up's own steps are added after it.
         state.step_base = resume.steps;
+        if (followupReviewTarget) state.review_target = followupReviewTarget;
         if (recut && resume.pr_url) {
           // The recorded pull request is the merged branch's: it must not be mistaken for the new segment's.
           state.notes = [...(resume.notes ?? []), `The earlier pull request ${resume.pr_url} belongs to the merged branch; a new one is opened for the follow-up work.`];
@@ -402,7 +421,7 @@ export class RunSession {
         }
       }
     } else {
-      const t = taskMessageBody(task!);
+      const t = taskMessageBody(reviewTarget ? { ...task!, content: parseRaw(task!.content).body } : task!);
       state = newRunState({
         run_id: runId,
         name: opts.name,
@@ -415,6 +434,7 @@ export class RunSession {
         max_rounds: cfg.max_rounds,
         pid: process.pid,
         task_summary: t.subject,
+        ...(reviewTarget ? { review_target: reviewTarget } : {}),
         mail_layout: layout,
         workspace_mode: stateMode,
         solo_agent: soloName,
@@ -468,7 +488,7 @@ export class RunSession {
         log("reopen", { n });
       }
     } else {
-      const t = taskMessageBody(task!);
+      const t = taskMessageBody(reviewTarget ? { ...task!, content: parseRaw(task!.content).body } : task!);
       const cutting = checkout && opts.startCheckout === true;
       if (cutting) {
         // The state names the branch before git creates it, so a start that dies in between can be told from one that never began.
@@ -848,7 +868,32 @@ export class RunSession {
   }
 
 
-  /** The run's original task as the user wrote it (`task.md` in the run folder), for the teammates' prompts; undefined when there is none. */
+  private completionBlock(preview = false): string | undefined {
+    const { project, state } = this;
+    const mode = this.opts.plan.mode === "worktree" ? "worktree" : "shared";
+    if (!project.solo) return crossRuntimeBlock(project, state, mode);
+    if (state.review_target) return undefined;
+    const ws = this.leadSpace;
+    const base = ws?.base ?? state.base_sha;
+    let changed = preview;
+    try {
+      if (!preview && ws && base) {
+        changed = workspaceDirty(ws) || agentGit(ws, ["diff", "--name-only", base, "HEAD", "--"]) !== "";
+      } else if (!preview && state.task_branch && base) {
+        const dir = project.dir;
+        changed = git(dir, ["diff", "--name-only", base, "--"]) !== "" || dirtyPaths(dir).length > 0;
+      }
+    } catch {
+      // A failed inspection cannot establish that the delivery left the repository unchanged.
+      changed = true;
+    }
+    return crossRuntimeBlock(project, {
+      ...state,
+      implementers: changed ? [{ agent: project.lead, at: new Date().toISOString() }] : [],
+    }, mode);
+  }
+
+  /** The original task copied into the run folder. */
   private userTask(): { text: string; file: string } | undefined {
     const file = path.join(this.runDir, "task.md");
     const got = readFileCapped(file, 64 * 1024);
@@ -884,7 +929,7 @@ export class RunSession {
     const spaces = this.leadSpace ? { ...this.batchSpaces, [project.lead]: this.leadSpace } : this.batchSpaces;
     const aproject = Object.keys(spaces).length ? { ...project, workspaces: spaces } : project;
     const coordinate = agent.name === project.lead && !project.solo;
-    const readOnly = coordinate || (agent.name !== project.lead && wakeIsReadOnly(unread.map((m) => ({ type: m.meta.type, playbook: m.meta.playbook, read_only: m.meta.read_only }))));
+    const readOnly = coordinate || Boolean(project.solo && state.review_target) || (agent.name !== project.lead && wakeIsReadOnly(unread.map((m) => ({ type: m.meta.type, playbook: m.meta.playbook, read_only: m.meta.read_only }))));
     const joinParts = (parts: ReadonlyArray<{ text: string }>) => parts.map((p) => p.text).join("");
     // Base assembly boundary (system + user Parts, plus the system join the invoker needs). Metrics-only clocks.
     // Wake-local collector: base-build failures are reported on the first actual attempt only (not shared across wakes).
@@ -906,8 +951,10 @@ export class RunSession {
       const entry: {
         provider: string;
         outcome: "resolved" | "unavailable" | "ambiguous";
+        reason?: import("./context-resolve.js").ContextFactReason;
         durationMs?: number;
       } = { provider: t.fact.provider, outcome: t.fact.status };
+      if (t.fact.reason) entry.reason = t.fact.reason;
       if (t.durationMs !== undefined) entry.durationMs = t.durationMs;
       return entry;
     });
@@ -923,9 +970,10 @@ export class RunSession {
       {
         maxOptionalBytes: project.dispatcher.max_optional_bytes ?? null,
         environmentFacts,
-        completionGate: coordinate && state.implementers?.length
-          ? crossRuntimeBlock(project, state, this.opts.plan.mode === "worktree" ? "worktree" : "shared")
-          : undefined,
+        includeOriginalTask: Boolean(project.solo) || (readOnly && !coordinate),
+        reviewTarget: state.review_target,
+        completionGate: project.solo ? (readOnly ? undefined : this.completionBlock(true))
+          : coordinate && state.implementers?.length ? this.completionBlock() : undefined,
       },
     );
     const userParts = userBuilt.parts;
@@ -1213,7 +1261,11 @@ export class RunSession {
               contextResolution: recordContextResolution
                 ? {
                     // providers/duration/outcome only on the first actual attempt (same guard as baseAttributed).
-                    providers: chargeBase ? resolutionProviders : [],
+                    providers: chargeBase ? resolutionProviders.map((provider) =>
+                      contextSelection.excluded.some((item) => item.id === `environment:${provider.provider}`)
+                        ? { ...provider, reason: "budget_excluded" as const }
+                        : provider,
+                    ) : [],
                     // factBytes on every attempt — each prompt still contains (or excludes) the block.
                     factBytes: environmentFacts
                       .filter((item) => contextSelection.included.some((i) => i.id === item.id))
@@ -1491,7 +1543,7 @@ export class RunSession {
     for (const m of route.delivered) {
       const a = m.verdict ? (project.agents[m.from] ?? project.agents[roleOfName(project.agents, m.from)]) : undefined;
       if (!m.verdict || !a) continue;
-      state.reviews = [...(state.reviews ?? []), { reviewer: a.name, ...(this.workerRef(a).model ? { model: this.workerRef(a).model } : {}), verdict: m.verdict, subject: m.subject, at: new Date().toISOString() }];
+      state.reviews = [...(state.reviews ?? []), { reviewer: a.name, ...(this.workerRef(a).model ? { model: this.workerRef(a).model } : {}), verdict: m.verdict, subject: m.subject, ...(m.reviewHead ? { head: m.reviewHead } : {}), at: new Date().toISOString() }];
     }
     // A done that breaks the completion contract goes back to the lead (a limited number of times).
     let contract: DoneContract | undefined;
@@ -1518,8 +1570,11 @@ export class RunSession {
     }
     let gateFailure: { note: string } | undefined;
     if (route.done && contract && contract.missing.length === 0 && contract.outcome === "completed") {
-      const why = crossRuntimeBlock(project, state, this.opts.plan.mode === "worktree" ? "worktree" : "shared");
-      if (why && (state.done_rejections ?? 0) < MAX_DONE_REJECTIONS) {
+      const head = project.solo ? state.review_target?.head : undefined;
+      const why = head && (route.done.meta.review_head !== head || !isVerdict(route.done.meta.verdict))
+        ? "The solo review verdict must name the pinned review_head."
+        : this.completionBlock();
+      if (why && !project.solo && (state.done_rejections ?? 0) < MAX_DONE_REJECTIONS) {
         state.done_rejections = (state.done_rejections ?? 0) + 1;
         deliverOnce(project, this.journal(), `done-gate:${sourceIdOf(route.done.from, route.done.file)}`, {
           from: "dispatcher",
@@ -1594,6 +1649,17 @@ export class RunSession {
             ? `shared-not-updated: the lead did not change the handoff notes (${handoffIdx}) in this segment; a follow-up will see them as they are.`
             : `shared-not-updated: the lead did not write handoff notes (${handoffIdx}) in this segment, so a follow-up will start without handoff notes.`,
         );
+      }
+      const { verdict, review_head: reviewHead } = route.done.meta;
+      if (project.solo && state.review_target && reviewHead === state.review_target.head && isVerdict(verdict)) {
+        const since = state.reopened?.at(-1)?.at ?? "";
+        if (!state.reviews?.some((item) => item.reviewer === route.done!.from && item.head === reviewHead && item.verdict === verdict && item.at >= since)) {
+          state.reviews = [...(state.reviews ?? []), {
+            reviewer: route.done.from, model: this.workerRef(project.agents[project.lead]!).model,
+            verdict, head: reviewHead, subject: route.done.subject, at: new Date().toISOString(),
+          }];
+          this.saveState();
+        }
       }
       this.doneMessage = { subject: route.done.subject, body: route.done.body };
       this.openPrRequested = route.done.meta.open_pr === true;
