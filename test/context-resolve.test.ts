@@ -656,3 +656,55 @@ describe("follow-up: wake entry point", () => {
     expect(calls.length).toBe(afterEnabled);
   });
 });
+
+it("injects both new providers in a real dispatcher wake", async () => {
+  env = makeEnv();
+  initGitRepo(env.repo);
+  write(path.join(env.repo, "package.json"), "{}");
+  git(env.repo, "add", "package.json");
+  git(env.repo, "commit", "-m", "Add package manifest");
+  env.editProjectYaml((yaml) => yaml.replace(
+    "wake_timeout_sec: 600",
+    'wake_timeout_sec: 600\n  context_providers: ["verification_environment", "workspace"]',
+  ));
+  const project = env.project();
+  const runDir = path.join(project.paths.runs, "run-environment");
+  const prompts: string[] = [];
+  await runTeam({
+    project,
+    runDir,
+    task: prepareTask({ text: "Inspect the current workspace", cwd: env.root, runDir }),
+    log: () => {},
+    invoker: async (input) => {
+      prompts.push(input.userPrompt);
+      write(path.join(outboxDir(input.project, input.agent.name), "done.md"),
+        "---\nto: lead\ntype: done\nsubject: finished\noutcome: partial\n---\n\n## Result\nChecked.\n\n## Not done\nNo changes.\n");
+      return { ok: true, text: "", exitCode: 0, timedOut: false };
+    },
+  });
+  expect(prompts[0]).toContain("verification_environment:");
+  expect(prompts[0]).toContain("local node_modules missing");
+  expect(prompts[0]).toContain("workspace: cwd=");
+  expect(prompts[0]).toContain("read-only repository");
+});
+
+it("describes local package dependencies and the actual Git workspace", () => {
+  env = makeEnv();
+  write(path.join(env.repo, "packages", "app", "package.json"), "{}");
+  write(path.join(env.repo, "packages", "app", "pnpm-lock.yaml"), "expected");
+  write(path.join(env.repo, "packages", "app", "node_modules", ".pnpm", "lock.yaml"), "stale");
+  const facts = resolveConfiguredProviders(
+    ["verification_environment", "workspace"],
+    env.repo,
+    (_cwd, args) => ({ ok: true, stdout: args.includes("HEAD") ? "a".repeat(40) : env.repo }),
+    undefined,
+    undefined,
+    { projectDir: env.root, readOnly: true },
+  ).map(({ fact }) => fact);
+  const items = environmentFactItems(facts);
+  expect(items).toHaveLength(2);
+  expect(items[0]?.content).toContain("packages/app");
+  expect(items[0]?.content).toContain("lockfile mismatch");
+  expect(items[1]?.content).toContain("read-only");
+  expect(items[1]?.content).toContain("a".repeat(40));
+});

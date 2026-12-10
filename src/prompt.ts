@@ -721,6 +721,7 @@ export interface UserPromptBuildOpts {
    * Empty/undefined keeps prompts byte-identical to before #213.
    */
   environmentFacts?: ContextItem[];
+  completionGate?: string;
 }
 
 export interface UserPromptBuildResult {
@@ -792,6 +793,10 @@ export function buildUserPromptWithSelection(
   if (agent.name === project.lead && !project.solo) pushFixed(...attrLines("project", pendingProposalLines(project)));
 
   pushFixed(...attrLines("project", userTaskBlock(project, agent, unread, userTask?.text, userTask?.file)));
+
+  if (opts?.completionGate) {
+    pushFixed(...attrLines("project", ["", "<completion_gate>", opts.completionGate, "</completion_gate>"]));
+  }
 
   for (const item of opts?.environmentFacts ?? []) {
     const blockLines = attrLines(item.source, item.content.split("\n"));

@@ -899,7 +899,7 @@ export class RunSession {
       ? resolveConfiguredProviders(configuredProviders, repoDir, undefined, undefined, {
           now: () => wakeMetricsNow(baseFailures),
           durationMs: (start) => wakeMetricsDurationMs(start, undefined, baseFailures),
-        })
+        }, { projectDir: project.dir, readOnly })
       : [];
     const resolvedFacts = timedProviders.map((t) => t.fact);
     const resolutionProviders = timedProviders.map((t) => {
@@ -920,7 +920,13 @@ export class RunSession {
       unread.length,
       (state.reopened?.length ?? 0) > 0,
       this.userTask(),
-      { maxOptionalBytes: project.dispatcher.max_optional_bytes ?? null, environmentFacts },
+      {
+        maxOptionalBytes: project.dispatcher.max_optional_bytes ?? null,
+        environmentFacts,
+        completionGate: coordinate && state.implementers?.length
+          ? crossRuntimeBlock(project, state, this.opts.plan.mode === "worktree" ? "worktree" : "shared")
+          : undefined,
+      },
     );
     const userParts = userBuilt.parts;
     const userPartsBeforeSelection = userBuilt.partsBeforeSelection;

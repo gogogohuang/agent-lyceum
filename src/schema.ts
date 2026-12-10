@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CONTEXT_PROVIDERS, type ContextProviderName } from "./context-resolve.js";
 
 export const RUNTIMES = ["claude-code", "codex", "cursor"] as const;
 export type Runtime = (typeof RUNTIMES)[number];
@@ -142,7 +143,7 @@ export const DispatcherPartial = z
      * Unknown names fail to load. Not in `DISPATCHER_DEFAULTS` (doctor lists it only when written).
      */
     context_providers: z
-      .array(z.enum(["repository"]))
+      .array(z.enum(CONTEXT_PROVIDERS))
       .superRefine((arr, ctx) => {
         const seen = new Set<string>();
         arr.forEach((name, i) => {
@@ -264,7 +265,7 @@ export interface DispatcherSettings {
   /**
    * Opt-in Context Resolver providers (#213). Unset/empty = legacy. Not in `DISPATCHER_DEFAULTS`.
    */
-  context_providers?: ("repository")[];
+  context_providers?: ContextProviderName[];
 }
 
 export const DISPATCHER_DEFAULTS: DispatcherSettings = {
