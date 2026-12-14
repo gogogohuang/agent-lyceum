@@ -22,14 +22,14 @@ import {
 } from "./metrics.js";
 import { MEMORY_FIXTURE_VERSION, type MemoryCase } from "./memory-fixtures.js";
 
-export type MemoryOutcome = "included" | "retrieval_miss" | "selector_budget" | "not_admitted";
+export type MemoryOutcome = "included" | "not_ranked" | "selector_budget" | "not_admitted";
 
 export interface MemoryCaseResult {
   ranked: string[];
   /** Included item ids (memory ids without the `memret:` prefix, plus required item ids). */
   included: string[];
   excluded: string[];
-  /** Per fixture memory: where it ended up. A superseded memory reports retrieval_miss (never ranked). */
+  /** Per fixture memory: where it ended up. not_ranked = admitted but never ranked (vetoed, no keyword match, or below top K). */
   perId: Record<string, MemoryOutcome>;
   metrics: {
     precisionAtK: Ratio;
@@ -85,7 +85,7 @@ export function evaluateMemoryCase(c: MemoryCase, settings: MemoryRetrievalSetti
         ? "included"
         : excluded.includes(id)
           ? "selector_budget"
-          : "retrieval_miss";
+          : "not_ranked";
   }
 
   const k = settings.topK;

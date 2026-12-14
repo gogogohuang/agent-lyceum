@@ -36,7 +36,7 @@ describe("context quality: memory retrieval + selector", () => {
   it("separates retrieval misses from selector budget exclusion", () => {
     const miss = evaluateMemoryCase(byId("synonym-miss"), settings);
     expect(byId("synonym-miss").limitation).toBeTruthy();
-    expect(miss.perId["project:auth-flow.md"]).toBe("retrieval_miss");
+    expect(miss.perId["project:auth-flow.md"]).toBe("not_ranked");
     const budget = evaluateMemoryCase(byId("optional-budget-exclusion"), settings);
     expect(Object.values(budget.perId)).toContain("selector_budget");
     expect(budget.excluded.length).toBeGreaterThan(0);

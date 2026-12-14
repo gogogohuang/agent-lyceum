@@ -46,8 +46,8 @@
       "excluded": [],
       "perId": {
         "project:cache-eviction.md": "included",
-        "project:billing-notes.md": "retrieval_miss",
-        "global:style.md": "retrieval_miss",
+        "project:billing-notes.md": "not_ranked",
+        "global:style.md": "not_ranked",
         "shared-project:cache-eviction-shared.md": "not_admitted"
       },
       "metrics": {
@@ -87,7 +87,7 @@
       "perId": {
         "project:calibration-lab.md": "included",
         "global:mirror-bathroom.md": "included",
-        "project:payroll.md": "retrieval_miss"
+        "project:payroll.md": "not_ranked"
       },
       "metrics": {
         "precisionAtK": 0,
@@ -125,8 +125,8 @@
       ],
       "excluded": [],
       "perId": {
-        "project:auth-flow.md": "retrieval_miss",
-        "project:release.md": "retrieval_miss"
+        "project:auth-flow.md": "not_ranked",
+        "project:release.md": "not_ranked"
       },
       "metrics": {
         "precisionAtK": "n/a",
@@ -165,7 +165,7 @@
       ],
       "excluded": [],
       "perId": {
-        "project:queue-old.md": "retrieval_miss",
+        "project:queue-old.md": "not_ranked",
         "project:queue-new.md": "included"
       },
       "metrics": {

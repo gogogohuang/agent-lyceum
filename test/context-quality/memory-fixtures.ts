@@ -98,7 +98,7 @@ export const MEMORY_CASES: MemoryCase[] = [
     agent: "lead",
     memories: [
       mem("project", "queue-old.md", note("ingest worker queue backend", "The ingest worker uses the polling queue backend.", "status: superseded\n")),
-      mem("project", "queue-new.md", note("ingest worker queue backend", "The ingest worker queue backend is the stream queue.", "supersedes: [queue-old.md]\n")),
+      mem("project", "queue-new.md", note("ingest worker queue backend", "The ingest worker queue backend is the stream queue.")),
     ],
     relevant: ["project:queue-new.md"],
     required: ["task:main"],
