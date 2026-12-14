@@ -11,7 +11,7 @@ import { type InstanceCap, parallelFlag, roleOfName } from "./instances.js";
 import type { Tier } from "./schema.js";
 import { effectiveTier, tierFlag } from "./tiers.js";
 import { effectiveReadOnly, extraSections, playbookFlag, readOnlyFlag, type Playbook } from "./playbook.js";
-import { isVerdict, type Verdict } from "./attribution.js";
+import { isCommitId, isVerdict, type Verdict } from "./attribution.js";
 import { deterministicId, fault, RouteJournal, sourceIdOf } from "./message-store.js";
 import { inboxDir, outboxDir, sharedDir } from "./policy.js";
 import { checkDecisions, listProposals } from "./proposals.js";
@@ -43,6 +43,7 @@ export interface MessageMeta {
   read_only?: true;
   /** A reply's review result. Written only when set (spec 33 / #210). Absent on pre-upgrade mail. */
   verdict?: Verdict;
+  review_head?: string;
 }
 
 export interface Message {
@@ -122,6 +123,7 @@ export interface DeliverInput {
   read_only?: true;
   /** Written to the mail only when set (a reply's review result). */
   verdict?: Verdict;
+  review_head?: string;
 }
 
 /** Deliver a message into `to`'s inbox (dispatcher-side; senders other than agents allowed). */
@@ -141,6 +143,7 @@ export function deliver(project: ResolvedProject, input: DeliverInput & { id?: s
     ...(input.playbook ? { playbook: input.playbook } : {}),
     ...(input.read_only ? { read_only: true as const } : {}),
     ...(input.verdict ? { verdict: input.verdict } : {}),
+    ...(input.review_head ? { review_head: input.review_head } : {}),
   };
   const file = path.join(inboxDir(project, input.to), input.fileName ?? `${stamp()}-${input.from}-${id}.md`);
   atomicWrite(file, serialize(meta, input.body));
@@ -213,6 +216,7 @@ function deliveredMeta(project: ResolvedProject, input: DeliverInput, planned: {
     ...(input.playbook ? { playbook: input.playbook } : {}),
     ...(input.read_only ? { read_only: true as const } : {}),
     ...(input.verdict ? { verdict: input.verdict } : {}),
+    ...(input.review_head ? { review_head: input.review_head } : {}),
   };
 }
 
@@ -269,7 +273,7 @@ export function markRead(files: string[]): void {
 
 export interface RouteResult {
   /** Mail delivered by this pass (mail a previous pass already delivered is not repeated). */
-  delivered: { from: string; to: string; id: string; file: string; type: MessageType; subject: string; /** A reply's `verdict:` (a review result). */ verdict?: Verdict }[];
+  delivered: { from: string; to: string; id: string; file: string; type: MessageType; subject: string; /** A reply's `verdict:` (a review result). */ verdict?: Verdict; reviewHead?: string }[];
   rejected: { from: string; file: string; reason: string }[];
   /** Mail that was delivered but lacks required sections (see format.ts). */
   warnings: { from: string; id: string; subject: string; missing: string[]; /** `acceptanceIssues` sentences; kept apart from the heading names in `missing`. */ acceptance?: string[] }[];
@@ -343,6 +347,7 @@ function earlierDuplicate(
   readOnly = false,
   verdict?: Verdict,
   verdictRevisions = false,
+  reviewHead?: string,
 ): { message: Message; earlierAt: "inbox" | "pending" | "read" } | undefined {
   const text = sameText(body);
   if (text.length < 20) return undefined;
@@ -364,6 +369,7 @@ function earlierDuplicate(
           effectiveTier(m.meta) === tier &&
           m.meta.playbook === playbook &&
           (m.meta.read_only === true) === readOnly &&
+          m.meta.review_head === reviewHead &&
           (!verdictRevisions || m.meta.verdict === undefined || m.meta.verdict === verdict)
         ) {
           return { message: m, earlierAt: duplicateLocationOf(d) };
@@ -441,15 +447,21 @@ export function routeOutboxes(project: ResolvedProject, routing?: InstanceRoutin
         continue;
       }
       const subject = String(d.subject ?? "(no subject)");
-      // `verdict` is how a reviewer's result is recorded (it ends up as a `Reviewed-by` trailer); it is only meaningful on a reply.
+      // `verdict` is how a reviewer's result is recorded (it ends up as a `Reviewed-by` trailer); it is meaningful on a reply or a pinned solo review.
       let verdict: Verdict | undefined;
       if (d.verdict !== undefined && d.verdict !== null && d.verdict !== "") {
-        if (!isVerdict(d.verdict) || type !== "reply") {
-          reject(`verdict must be pass, changes_requested or fail, and only a \`reply\` carries one (got ${JSON.stringify(d.verdict)} on a ${type}). Leave the line out if you did not review anything.`);
+        if (!isVerdict(d.verdict) || (type !== "reply" && !(type === "done" && project.solo === "run" && isCommitId(d.review_head)))) {
+          reject(`verdict must be pass, changes_requested or fail, and only a \`reply\` or a solo review \`done\` with \`review_head\` carries one (got ${JSON.stringify(d.verdict)} on a ${type}). Leave the line out if you did not review anything.`);
           continue;
         }
         verdict = d.verdict;
       }
+      const reviewHead = d.review_head;
+      if (reviewHead !== undefined && (!verdict || !isCommitId(reviewHead))) {
+        reject("review_head requires a verdict and a full lowercase Git commit ID.");
+        continue;
+      }
+
 
       if (type === "ask") {
         if (!sender.canAskUser) {
@@ -605,6 +617,7 @@ export function routeOutboxes(project: ResolvedProject, routing?: InstanceRoutin
               readOnly,
               verdict,
               verdictRevisions,
+              isCommitId(reviewHead) ? reviewHead : undefined,
             )
           : undefined;
         if (earlier) repeats.set(to, earlier);
@@ -683,6 +696,7 @@ export function routeOutboxes(project: ResolvedProject, routing?: InstanceRoutin
             ...(playbook ? { playbook } : {}),
             ...(readOnly ? { read_only: true as const } : {}),
             ...(verdict ? { verdict } : {}),
+            ...(isCommitId(reviewHead) ? { review_head: reviewHead } : {}),
           },
           {
             ...(held ? { held: true } : {}),
@@ -691,7 +705,7 @@ export function routeOutboxes(project: ResolvedProject, routing?: InstanceRoutin
           },
         );
         if (!fresh) continue;
-        res.delivered.push({ from: sender.name, to, id: msg.meta.id, file: msg.file, type, subject, ...(verdict ? { verdict } : {}) });
+        res.delivered.push({ from: sender.name, to, id: msg.meta.id, file: msg.file, type, subject, ...(verdict ? { verdict } : {}), ...(isCommitId(reviewHead) ? { reviewHead } : {}) });
         if (missing.length || acceptance.length) res.warnings.push({ from: sender.name, id: msg.meta.id, subject, missing, ...(acceptance.length ? { acceptance } : {}) });
       }
       fault("route:source-done");

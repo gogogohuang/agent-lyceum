@@ -174,6 +174,7 @@ export interface RunState {
   lead_workspace?: true;
   /** Reviews given in this run (a reply's `verdict:`), oldest first; written into the lead's commit as `Reviewed-by`. */
   reviews?: ReviewRecord[];
+  review_target?: import("./attribution.js").ReviewTarget;
   /** Members whose files were brought into the repo, with the model they last ran on; written into the lead's commit as `Implemented-by`. */
   implementers?: WorkerRef[];
   /** The pull request the dispatcher opened for this run (when the lead asked for one and it worked). */

@@ -5,16 +5,20 @@
  * Only `resolved` facts become optional `ContextItem`s for #211 selection.
  */
 import { spawnSync } from "node:child_process";
+import { describeVerificationEnvironment } from "./verification-environment.js";
 import type { ContextItem } from "./context-select.js";
 
-export const CONTEXT_PROVIDERS = ["repository"] as const;
+export const CONTEXT_PROVIDERS = ["repository", "verification_environment", "workspace"] as const;
 export type ContextProviderName = (typeof CONTEXT_PROVIDERS)[number];
 
 export type ContextFactStatus = "resolved" | "unavailable" | "ambiguous";
 
+export type ContextFactReason = "missing" | "permission_denied" | "unrecognized" | "read_failed" | "truncated";
+
 export interface ContextFact {
   provider: ContextProviderName;
   status: ContextFactStatus;
+  reason?: ContextFactReason;
   /** Present only when `status === "resolved"` (never holds credentials). */
   value?: string;
   /** Where the observation came from (safe to show; no secrets). */
@@ -27,6 +31,7 @@ export interface ContextFact {
 export interface ContextGitResult {
   ok: boolean;
   stdout?: string;
+  reason?: ContextFactReason;
 }
 
 /** Local git only; tests pass a fake. Unlike worktree `GitRunner`, no env bag (no fetch). */
@@ -62,6 +67,13 @@ function childEnvWithoutGitRepoOverrides(): NodeJS.ProcessEnv {
   return env;
 }
 
+function failureReason(error: unknown): ContextFactReason {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  if (code === "EACCES" || code === "EPERM") return "permission_denied";
+  if (code === "ENOENT" || code === "ENOTDIR") return "missing";
+  return "read_failed";
+}
+
 const defaultContextGitRunner: ContextGitRunner = (cwd, args) => {
   if (contextGitRunnerForTest) return contextGitRunnerForTest(cwd, args);
   const r = spawnSync("git", args, {
@@ -72,7 +84,8 @@ const defaultContextGitRunner: ContextGitRunner = (cwd, args) => {
     killSignal: "SIGKILL",
     stdio: ["ignore", "pipe", "pipe"],
   });
-  if (r.error || r.status !== 0) return { ok: false };
+  if (r.error) return { ok: false, reason: failureReason(r.error) };
+  if (r.status !== 0) return { ok: false, reason: r.signal ? "read_failed" : undefined };
   return { ok: true, stdout: (r.stdout ?? "").replace(/\n$/, "") };
 };
 
@@ -139,6 +152,7 @@ export function resolveRepository(
     return {
       provider: "repository",
       status: "unavailable",
+      reason: inside.reason ?? "missing",
       source: `not a git repository: ${dir}`,
       observedAt,
       scope,
@@ -150,6 +164,7 @@ export function resolveRepository(
     return {
       provider: "repository",
       status: "unavailable",
+      reason: origin.reason ?? "missing",
       source: `no git origin in ${dir}`,
       observedAt,
       scope,
@@ -162,6 +177,7 @@ export function resolveRepository(
     return {
       provider: "repository",
       status: "ambiguous",
+      reason: "unrecognized",
       source,
       observedAt,
       scope,
@@ -202,56 +218,67 @@ export function resolveConfiguredProviders(
   run: ContextGitRunner = defaultContextGitRunner,
   now: () => Date = () => new Date(),
   clock?: ContextResolveMetricsClock,
+  workspace?: { projectDir: string; readOnly: boolean },
 ): ResolvedProviderResult[] {
   if (!providers?.length) return [];
   const out: ResolvedProviderResult[] = [];
   for (const name of providers) {
-    if (name === "repository") {
-      let start: number | undefined;
-      if (clock) {
-        try {
-          start = clock.now();
-        } catch {
-          start = undefined;
-        }
-      }
-      const fact = resolveRepository(dir, run, now);
-      const entry: ResolvedProviderResult = { fact };
-      if (clock) {
-        try {
-          const durationMs = clock.durationMs(start);
-          if (durationMs !== undefined) entry.durationMs = durationMs;
-        } catch {
-          // omit durationMs — measurement must not fail the wake
-        }
-      }
-      out.push(entry);
+    if (name !== "repository" && name !== "verification_environment" && name !== "workspace") continue;
+    let start: number | undefined;
+    try {
+      start = clock?.now();
+    } catch {
+      // Metrics must not fail the wake.
     }
+    let fact: ContextFact;
+    if (name === "repository") {
+      fact = resolveRepository(dir, run, now);
+    } else {
+      let value: string | undefined;
+      let reason: ContextFactReason | undefined;
+      try {
+        if (name === "verification_environment") {
+          const observation = describeVerificationEnvironment(dir);
+          value = observation.value;
+          if (observation.truncated) reason = "truncated";
+        } else {
+          const head = run(dir, ["rev-parse", "--verify", "HEAD"]);
+          reason = head.reason;
+          if (head.ok && /^[0-9a-f]{40,64}$/.test(head.stdout ?? "")) {
+            const access = workspace?.readOnly ? "read-only repository" : "writes subject to run policy";
+            value = `cwd=${JSON.stringify(dir)}, HEAD=${head.stdout}, ${access}`;
+            if (workspace) value += `, project checkout=${JSON.stringify(workspace.projectDir)}`;
+          }
+        }
+      } catch (error) {
+        reason = failureReason(error);
+      }
+      fact = { provider: name, status: value ? "resolved" : "unavailable", ...(reason || !value ? { reason: reason ?? "missing" } : {}), value, source: name, observedAt: now().toISOString(), scope: dir };
+    }
+    const entry: ResolvedProviderResult = { fact };
+    try {
+      const durationMs = clock?.durationMs(start);
+      if (durationMs !== undefined) entry.durationMs = durationMs;
+    } catch {
+      // Metrics must not fail the wake.
+    }
+    out.push(entry);
   }
   return out;
 }
 
 /** Turn resolved facts into optional ContextItems for #211. Unavailable/ambiguous are omitted. */
 export function environmentFactItems(facts: readonly ContextFact[]): ContextItem[] {
-  const lines: string[] = [];
-  for (const f of facts) {
-    if (f.status !== "resolved" || !f.value) continue;
-    if (f.provider === "repository") {
-      lines.push(`repository: ${f.value} (from ${f.source})`);
-    }
-  }
-  if (!lines.length) return [];
-  // Join newline before the block is charged via framingBytes (same pattern as queued titles).
-  const content = ["<environment_facts>", ...lines, "</environment_facts>"].join("\n");
-  return [
-    {
-      id: "environment:repository",
+  return facts.flatMap((fact): ContextItem[] => {
+    if (fact.status !== "resolved" || !fact.value) return [];
+    const value = fact.provider === "repository" ? `${fact.value} (from ${fact.source})` : fact.value;
+    return [{
+      id: `environment:${fact.provider}`,
       source: "project",
-      content,
+      content: ["<environment_facts>", `${fact.provider}: ${value}`, "</environment_facts>"].join("\n"),
       required: false,
       framingBytes: 1,
-      // Prefer over queued-mail titles (priority 1000 - qi) when the optional budget is tight.
       priority: 1500,
-    },
-  ];
+    }];
+  });
 }

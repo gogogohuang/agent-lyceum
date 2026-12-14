@@ -7,11 +7,21 @@ export function isVerdict(v: unknown): v is Verdict {
   return typeof v === "string" && (VERDICTS as readonly string[]).includes(v);
 }
 
+export interface ReviewTarget {
+  base: string;
+  head: string;
+}
+
+export function isCommitId(value: unknown): value is string {
+  return typeof value === "string" && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(value);
+}
+
 /** A review a teammate gave in a `reply` that carried `verdict:`. */
 export interface ReviewRecord {
   reviewer: string;
   model?: string;
   verdict: Verdict;
+  head?: string;
   subject: string;
   at: string;
 }
