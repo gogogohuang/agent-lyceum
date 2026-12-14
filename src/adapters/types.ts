@@ -29,10 +29,24 @@ export interface WakeResult {
   ok: boolean;
   text: string;
   sessionId?: string;
+  /**
+   * Token usage as reported by the runtime; absent = not reported (never 0, never estimated). `inputTokens` is uncached
+   * input: it excludes cache reads and, for Claude, cache writes. For Codex, whether it includes cache writes is unverified.
+   */
+  inputTokens?: number;
   outputTokens?: number;
-  /** Prompt-cache usage (claude only): input tokens read from / written to the cache. */
+  /** Prompt-cache usage: input tokens read from / written to the cache. */
   cacheReadTokens?: number;
   cacheWriteTokens?: number;
+  /** The counts may include earlier invocations of the resumed session, so they are not this attempt's own. */
+  sessionCumulative?: true;
+  /** The runtime printed its all-zero placeholder instead of measured usage, so wake metrics record no tokens. */
+  usageUnreported?: true;
+  /**
+   * Usage printed before a timeout or cancel killed the process. Kept apart from the fields above so that state.json
+   * counts exactly what it did before; only wake metrics read it.
+   */
+  killedUsage?: ParsedUsage;
   exitCode: number | null;
   timedOut: boolean;
   error?: string;
@@ -46,18 +60,28 @@ export type Parsed = {
   ok: boolean;
   text: string;
   sessionId?: string;
+  inputTokens?: number;
   outputTokens?: number;
   cacheReadTokens?: number;
   cacheWriteTokens?: number;
+  sessionCumulative?: true;
+  usageUnreported?: true;
   error?: string;
   /** Set on failure only; `unknown` when no rule recognizes the output. */
   kind?: ErrorKind;
 };
 
+export type ParsedUsage = Pick<Parsed, "inputTokens" | "outputTokens" | "cacheReadTokens" | "cacheWriteTokens" | "sessionCumulative" | "usageUnreported">;
+
 /** Reads a runtime's stdout line by line while it runs, keeping only what it needs. */
 export interface StreamParser {
   line(text: string): void;
   finish(out: { code: number | null; stdoutTail: string; stderrTail: string }): Parsed;
+  /**
+   * Opt-in, for a killed process: the usage in the lines seen so far. It must not do any I/O, because it runs on the
+   * dispatcher's thread after the timers are gone.
+   */
+  usage?(): ParsedUsage;
 }
 
 export interface Invocation {

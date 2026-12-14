@@ -71,8 +71,8 @@ describe("aggregateWakeMetrics", () => {
     const reportedSourceSum = Object.values(report.bytesBySource).reduce((a, s) => a + (s.total ?? 0), 0);
     expect(reportedSourceSum).toBe(report.contextBytes.total);
     expect(report.outcomes).toEqual({ success: 1, failed: 1, blocked: null, cancelled: 0 });
-    expect(report.tokens.inputTokens).toBeNull();
-    expect(report.tokens.cacheReadTokens).toBeNull();
+    expect(report.tokens.inputTokens).toMatchObject({ total: null, n: 0 });
+    expect(report.tokens.cacheReadTokens).toMatchObject({ total: null, n: 0 });
     expect(report.tokens).not.toHaveProperty("cachedInputTokens");
   });
 

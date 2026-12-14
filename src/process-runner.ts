@@ -214,11 +214,21 @@ export function runInvocation(inv: Invocation, opts: RunnerOptions): Promise<Wak
           const kind = hint ? ("crash" as const) : ("unknown" as const);
           return resolve({ ok: false, text: "", exitCode: null, timedOut: false, error: `${spawnError.message}${hint}`, kind });
         }
-        if (reason === "cancel") return resolve({ ...cancelled, exitCode: exitCode ?? null });
-        if (reason === "timeout") return resolve({ ok: false, text: "", exitCode: exitCode ?? null, timedOut: true, error: `timed out after ${opts.timeoutSec}s`, kind: "timeout" });
-        const parsed = parser
-          ? parser.finish({ code: exitCode ?? null, stdoutTail: stdoutTail.text(), stderrTail: stderrTail.text() })
-          : inv.parse({ stdout: fallback.length ? fallback.toString("utf8") : stdoutTail.text(), stderr: stderrTail.text(), code: exitCode ?? null });
+        const parse = () =>
+          parser
+            ? parser.finish({ code: exitCode ?? null, stdoutTail: stdoutTail.text(), stderrTail: stderrTail.text() })
+            : inv.parse({ stdout: fallback.length ? fallback.toString("utf8") : stdoutTail.text(), stderr: stderrTail.text(), code: exitCode ?? null });
+        // Only the opt-in, I/O-free extractor: full finalization may read files and block. Best effort.
+        const killedUsage = () => {
+          try {
+            return parser?.usage?.();
+          } catch {
+            return undefined;
+          }
+        };
+        if (reason === "cancel") return resolve({ ...cancelled, exitCode: exitCode ?? null, killedUsage: killedUsage() });
+        if (reason === "timeout") return resolve({ ok: false, text: "", exitCode: exitCode ?? null, timedOut: true, error: `timed out after ${opts.timeoutSec}s`, kind: "timeout", killedUsage: killedUsage() });
+        const parsed = parse();
         resolve({ ...parsed, exitCode: exitCode ?? null, timedOut: false });
       });
     };

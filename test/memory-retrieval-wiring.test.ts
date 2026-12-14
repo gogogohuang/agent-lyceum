@@ -919,6 +919,7 @@ const GOLDEN_OFF_ROW_KEYS: string[] = [
   "outcome",
   "reason",
   "runId",
+  "runtime",
   "runtimeMs",
   "wakeId",
 ];

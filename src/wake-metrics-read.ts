@@ -11,6 +11,8 @@ import fs from "node:fs";
 import path from "node:path";
 import type { PromptSource } from "./prompt.js";
 import {
+  isTokenCount,
+  TOKEN_FIELDS,
   WAKE_METRICS_FILE,
   WAKE_METRICS_MAX_LINE_BYTES as WRITER_WAKE_METRICS_MAX_LINE_BYTES,
   type ContextResolutionMetric,
@@ -21,6 +23,7 @@ import {
   type WakeMetricOutcome,
   type WakeMetricRow,
 } from "./wake-metrics.js";
+import { RUNTIMES } from "./schema.js";
 import { parseWakeSkipRow, type WakeSkipRow } from "./wake-skip.js";
 
 /** Soft cap for a single JSONL line body. Re-exported from the writer so both share one constant. */
@@ -194,6 +197,14 @@ export function parseWakeMetricRow(
     attempt: o.attempt,
     outcome: o.outcome,
   };
+
+  // #209 S4 additive fields. A bad value only drops that field: the rest of the row stays usable.
+  const runtime = RUNTIMES.find((r) => r === o.runtime);
+  if (runtime) row.runtime = runtime;
+  for (const field of TOKEN_FIELDS) {
+    const v = o[field];
+    if (isTokenCount(v)) row[field] = v;
+  }
 
   if (o.durationMs !== undefined) {
     if (!isDurationMs(o.durationMs)) return undefined;

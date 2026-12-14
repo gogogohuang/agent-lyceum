@@ -5,7 +5,7 @@ import type { ResolvedAgent, ResolvedProject } from "../config.js";
 import type { ErrorKind } from "../schema.js";
 import { canonicalPath } from "../paths.js";
 import { applyShipToWake } from "../ship-wire.js";
-import type { Invocation, Parsed, StreamParser, WakeInput } from "./types.js";
+import type { Invocation, Parsed, ParsedUsage, StreamParser, WakeInput } from "./types.js";
 
 /** Claude Code path rules: `//abs/path` — a leading "/" plus the absolute path. */
 const rule = (tool: string, p: string) => `${tool}(/${p})`;
@@ -155,6 +155,16 @@ export function classifyClaudeError(out: { code: number | null; stdout: string; 
   return classifyWith(CLAUDE_RULES, out.code, [message, out.stderr, status ? `HTTP ${status}` : ""].join("\n"));
 }
 
+/** `usage` is the only source: `iterations` and `modelUsage` repeat it. `input_tokens` already excludes cache. */
+function claudeUsage(j: ClaudeResult): ParsedUsage {
+  return {
+    inputTokens: j.usage?.input_tokens,
+    outputTokens: j.usage?.output_tokens,
+    cacheReadTokens: j.usage?.cache_read_input_tokens,
+    cacheWriteTokens: j.usage?.cache_creation_input_tokens,
+  };
+}
+
 function interpretClaude(j: ClaudeResult | undefined, stdout: string, stderr: string, code: number | null): Parsed {
   if (!j) return { ok: false, text: stdout, error: (stderr || stdout || `exit code ${code}`).slice(0, 500), kind: classifyClaudeError({ code, stdout, stderr }) };
   const ok = code === 0 && !j.is_error;
@@ -162,9 +172,7 @@ function interpretClaude(j: ClaudeResult | undefined, stdout: string, stderr: st
     ok,
     text: String(j.result ?? ""),
     sessionId: j.session_id,
-    outputTokens: j.usage?.output_tokens,
-    cacheReadTokens: j.usage?.cache_read_input_tokens,
-    cacheWriteTokens: j.usage?.cache_creation_input_tokens,
+    ...claudeUsage(j),
     error: ok ? undefined : String(j.result ?? stderr).slice(0, 500),
     kind: ok ? undefined : classifyClaudeError({ code, stdout, stderr, result: j.is_error && j.result !== undefined ? String(j.result) : undefined }),
   };
@@ -173,6 +181,13 @@ function interpretClaude(j: ClaudeResult | undefined, stdout: string, stderr: st
 /** Reads `--output-format json` output line by line: only JSON lines are kept, and only the last few, so a flood of other output costs nothing. */
 function claudeStream(): StreamParser {
   const candidates: unknown[] = [];
+  const lastResult = () => {
+    for (const parsed of [...candidates].reverse()) {
+      const j = pickClaudeResult(parsed);
+      if (j) return j;
+    }
+    return undefined;
+  };
   return {
     line(text) {
       if (text[0] !== "{" && text[0] !== "[") return;
@@ -183,20 +198,18 @@ function claudeStream(): StreamParser {
         /* not JSON: ignore the line */
       }
     },
-    finish({ code, stdoutTail, stderrTail }) {
-      for (const parsed of [...candidates].reverse()) {
-        const j = pickClaudeResult(parsed);
-        if (j) return interpretClaude(j, stdoutTail, stderrTail, code);
-      }
-      return interpretClaude(undefined, stdoutTail, stderrTail, code);
+    usage() {
+      const j = lastResult();
+      return j ? claudeUsage(j) : {};
     },
+    finish: ({ code, stdoutTail, stderrTail }) => interpretClaude(lastResult(), stdoutTail, stderrTail, code),
   };
 }
 
 interface ClaudeResult {
   result?: string;
   session_id?: string;
-  usage?: { output_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number };
+  usage?: { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number };
   is_error?: boolean;
 }
 
