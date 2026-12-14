@@ -35,15 +35,50 @@ const IDENTITY = {
   GIT_COMMITTER_EMAIL: "agent-lyceum@localhost",
 };
 
+/** How long one git call may take before it is killed: the calls are synchronous, so a stuck one stops the whole run. */
+const GIT_TIMEOUT_MS = 10 * 60_000;
+const gitTimeoutMs = (): number => Number(process.env.AGENT_LYCEUM_GIT_TIMEOUT_MS) || GIT_TIMEOUT_MS;
+
+/**
+ * A read-only file descriptor holding `input`, for git's stdin. Not a pipe: a `git apply` was once left waiting forever for the end
+ * of its input (issue #248), and a file always has one. The file is removed before anything is written to it, so nothing else can
+ * open it and change what git reads.
+ */
+function inputFd(input: string | Buffer): number {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agent-lyceum-stdin-"));
+  try {
+    const file = path.join(dir, "input");
+    const fd = fs.openSync(file, "wx+", 0o600);
+    fs.unlinkSync(file);
+    const data = Buffer.from(input);
+    // Written at explicit positions, which leaves the descriptor's own offset at the start for git to read from.
+    for (let done = 0; done < data.length; ) done += fs.writeSync(fd, data, done, data.length - done, done);
+    return fd;
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 function runGit(cwd: string, args: string[], env: NodeJS.ProcessEnv = {}, input?: string | Buffer): string {
-  return execFileSync("git", args, {
-    cwd,
-    encoding: "utf8",
-    maxBuffer: 256 * 1024 * 1024,
-    stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
-    input,
-    env: { ...process.env, ...env },
-  }).replace(/\n$/, "");
+  const stdin = input === undefined ? "ignore" : inputFd(input);
+  const timeout = gitTimeoutMs();
+  try {
+    return execFileSync("git", args, {
+      cwd,
+      encoding: "utf8",
+      maxBuffer: 256 * 1024 * 1024,
+      stdio: [stdin, "pipe", "pipe"],
+      timeout,
+      killSignal: "SIGKILL",
+      env: { ...process.env, ...env },
+    }).replace(/\n$/, "");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ETIMEDOUT") throw e;
+    const shown = args.filter((a, i) => a !== "-c" && args[i - 1] !== "-c").join(" ");
+    throw new Error(`git ${shown} (in ${cwd}) did not finish within ${timeout} ms and was killed`);
+  } finally {
+    if (typeof stdin === "number") fs.closeSync(stdin);
+  }
 }
 
 export function git(cwd: string, args: string[], env: NodeJS.ProcessEnv = {}): string {
@@ -1045,7 +1080,10 @@ export function integrateAgentChanges(project: ResolvedProject, changes: ChangeS
       gitAt(at, ["apply", "--binary", "--whitespace=nowarn", "-"], {}, patch);
     } catch (e) {
       const err = e as { stderr?: string; message: string };
-      return block(`git could not apply the patch, so none of the changes were applied: ${(err.stderr || err.message).trim()}`);
+      // A killed `apply` may have stopped part way through writing, so what it left is looked at rather than assumed.
+      const touched = pending.filter((f) => workingBlob(at, f.path) !== blobAt(at, base, f.path)).map((f) => f.path);
+      const state = touched.length ? `${touched.join(", ")} may be partly applied` : "none of the changes were applied";
+      return block(`git could not apply the patch, so ${state}: ${(err.stderr || err.message).trim()}`);
     }
   }
   advanceBase(workspace, head);
