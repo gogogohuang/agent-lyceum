@@ -66,6 +66,9 @@ export function prepareTask(opts: { text?: string; file?: string; cwd: string; r
   };
 }
 
+/** First words of the dispatcher's pointer-only task body (cheap gate before an exact rebuild). */
+export const TASK_POINTER_PREFIX = "The task is large (";
+
 export function taskMessageBody(task: PreparedTask): { subject: string; body: string } {
   const first = task.content.split("\n").find((l) => l.trim()) ?? "Task";
   const subject = first.replace(/^#+\s*/, "").slice(0, 80);
@@ -73,7 +76,7 @@ export function taskMessageBody(task: PreparedTask): { subject: string; body: st
   return {
     subject,
     body:
-      `The task is large (${task.bytes} bytes), so it is not inlined here. Read it from \`${task.copyPath}\` before doing anything else.\n\n` +
+      `${TASK_POINTER_PREFIX}${task.bytes} bytes), so it is not inlined here. Read it from \`${task.copyPath}\` before doing anything else.\n\n` +
       `First lines:\n\n${task.content.split("\n").slice(0, 10).join("\n")}\n`,
   };
 }

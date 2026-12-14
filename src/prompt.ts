@@ -721,6 +721,11 @@ export interface UserPromptBuildOpts {
    * Empty/undefined keeps prompts byte-identical to before #213.
    */
   environmentFacts?: ContextItem[];
+  /**
+   * Optional retrieved memory entries (#212), already turned into ContextItems by the caller.
+   * Empty/undefined keeps prompts byte-identical to before #212. Retrieval itself stays outside this module.
+   */
+  retrievedMemories?: ContextItem[];
   completionGate?: string;
   includeOriginalTask?: boolean;
   reviewTarget?: import("./attribution.js").ReviewTarget;
@@ -812,6 +817,11 @@ export function buildUserPromptWithSelection(
   }
 
   for (const item of opts?.environmentFacts ?? []) {
+    const blockLines = attrLines(item.source, item.content.split("\n"));
+    pushItem(item, blockLines);
+  }
+
+  for (const item of opts?.retrievedMemories ?? []) {
     const blockLines = attrLines(item.source, item.content.split("\n"));
     pushItem(item, blockLines);
   }

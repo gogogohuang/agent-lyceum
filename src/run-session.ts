@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { invokeWithSandboxChecks } from "./sandbox-invocation.js";
 import { realInvoker, type Invoker, type WakeResult } from "./adapters/index.js";
-import type { ResolvedAgent, ResolvedProject } from "./config.js";
+import { resolveMemoryRetrievalSettings, type ResolvedAgent, type ResolvedProject } from "./config.js";
 import { agentForCandidate, candidatesFor, Cooldowns, defaultSleep, deferredAttempts, planAttempts, runWithFallback, type Candidate, type Tried } from "./fallback.js";
 import type { DispatcherSettings, VerifySettings } from "./schema.js";
 import { compareWithLastRejection, repeatAction, repeatStopNote, stoppedInSegment, withRepeatLabel } from "./repeat-detect.js";
@@ -12,7 +12,7 @@ import { briefOf, digestOf, doneContract, mergeSteps, parseSteps, type DoneContr
 import { otherCallPrefixes, proposalForeignPrefixes, ProtectedGuard, runsStartedAfter, type GuardOptions } from "./guard.js";
 import { listRunLocks, lockHolderAlive } from "./project-lock.js";
 import { addBatch, askersWithAnswers, askReplyPath, checkAnswers, describeCheck, isComplete, markDelivered, parseAskBody, readAskReply, renderAnswers, resolveOptionLetters, writeAskReply } from "./ask-reply.js";
-import { deliver, deliverOnce, ensureAgentDirs, ensureProjectDirs, finishDone, listUnread, parseRaw, PENDING_DIR, readMessageNoFollow, rejectDone, routeOutboxes, unreadFiles, type InstanceRouting, type RouteResult } from "./mailbox.js";
+import { deliver, deliverOnce, ensureAgentDirs, ensureProjectDirs, finishDone, listUnread, parseRaw, PENDING_DIR, readMessageNoFollow, rejectDone, routeOutboxes, unreadFiles, type InstanceRouting, type Message, type RouteResult } from "./mailbox.js";
 import { type InstanceContainment, instanceContainment } from "./instance-containment.js";
 import { DEFAULT_MAX_INSTANCES, assertInstancesResumable, heldStallKey, instanceCap, ownersOf, parseSlotName, planAssignments, roleOfName, type HeldMsg } from "./instances.js";
 import { abandonClaim, attemptLogDir, sourceIdOf, beginAttempt, claimMessages, commitClaim, fault, finishAttempt, loadClaim, markOutputReady, openClaimStatusOf, parkOutbox, previousClaim, recoverRunMail, setClaimReadOnly, RouteJournal, type AttemptRecord, type ClaimRecord } from "./message-store.js";
@@ -24,14 +24,18 @@ import { capBatch, DEFAULT_MAX_AWAKE } from "./wake-cap.js";
 import { wakeIsReadOnly } from "./playbook.js";
 import { coordinatePolicy, ensureReviewerProposalDir, inboxDir, osSandboxAvailable, outboxDir, proposalsDir, readOnlyPolicy, repoDirFor, sharedIndex } from "./policy.js";
 import { environmentFactItems, resolveConfiguredProviders } from "./context-resolve.js";
-import { contextItemBytes } from "./context-select.js";
+import { contextItemBytes, type ContextItem } from "./context-select.js";
+import { memoryRetrievalItems, memoryRetrievalQuery } from "./memory-retrieval-context.js";
+import { retrieveMemory, type MemoryRetrievalResult } from "./memory-retrieval.js";
 import { buildSystemPromptParts, buildUserPromptWithSelection, pickMessages } from "./prompt.js";
 import { collectDrafts, priorFailedAttempts, redoUserPromptParts, type DraftsResult, type PriorAttempt } from "./redo.js";
-import { atomicWrite, readFileCapped } from "./fs-util.js";
+import { atomicWrite, readFileCapped, readRegularFileCappedNoFollow } from "./fs-util.js";
 import {
+  attachMemoryRetrievalMetric,
   buildWakeMetricRow,
   classifyWakeReason,
   createWakeMetricsFailureCollector,
+  type WakeMemoryRetrievalMetric,
   emitWakeMetricBestEffort,
   safePromptSourceBytes,
   wakeMetricsAddMs,
@@ -44,7 +48,7 @@ import { isCommitId, isVerdict, trailers, withTrailers, type WorkerRef } from ".
 import { agentGit, assertWorktreeRunnable, beginCheckoutRun, checkoutHeadProblem, collectAgentChanges, commitWorkspace, dirtyPaths, existingAgentWorkspace, finishCheckoutBranch, finishLeadBranch, git, integrateAgentChanges, prepareAgentWorkspace, recutLeadWorkspace, refusedIntegration, remoteBaseNote, borrowedEdits, restoreWorkspaceEdits, rollbackCheckoutStart, snapshotBase, snapshotCheckout, snapshotCommit, snapshotHead, toplevel, workspaceDirty, workspaceStatusPaths, workingTreeHash, PINNED_CONFIG, type AgentWorkspace, type ChangeSet, type IntegrationResult, type ResultBranch, type WorkspacePlan, type WorkspaceMode } from "./worktree.js";
 import { bindRunProject, CHECKOUT_SCHEMA_VERSION, newRunId, newRunState, roundLimit, roundsLabel, saveRunState, type EndReason, type InstanceTable, type RunFailure, type RunState, type SentTopic, type VerifyRecord, type TriedModel } from "./run-store.js";
 import { soloProject } from "./solo.js";
-import { taskMessageBody, type PreparedTask } from "./task.js";
+import { TASK_FILE_MAX, TASK_INLINE_MAX, TASK_POINTER_PREFIX, taskMessageBody, type PreparedTask } from "./task.js";
 import { must } from "./assert.js";
 import { buildEvalSnapshot, writeEvalSnapshot } from "./eval-snapshot.js";
 import { modelForTier, wakeTier } from "./tiers.js";
@@ -58,6 +62,22 @@ export const RESULT_FILE = "result.md";
 /** The acceptance line of a follow-up task. It names the task file, so the mail's acceptance check can see a real path. */
 export function followupAcceptance(taskFile: string): string {
   return `- The follow-up's Goal is met, and every item under Acceptance criteria in \`${taskFile}\` still holds.`;
+}
+
+/** Metrics shape for a successful #212 retrieval (ids only — never excerpt/path). */
+function memoryRetrievalMetricFromResult(result: MemoryRetrievalResult): WakeMemoryRetrievalMetric {
+  const metric: Exclude<WakeMemoryRetrievalMetric, { error: "exception" }> = {
+    durationMs: Math.round(result.durationMs),
+    candidates: result.candidates,
+    retrieved: result.entries.map((e) => ({
+      id: `memret:${e.id}`,
+      score: e.score,
+      reasons: [...e.reasons],
+    })),
+  };
+  if (result.scanTruncated) metric.scanTruncated = true;
+  if (Object.keys(result.skips).length > 0) metric.skips = { ...result.skips };
+  return metric;
 }
 
 export const MAX_DONE_REJECTIONS = 2;
@@ -900,6 +920,37 @@ export class RunSession {
     return got?.text.trim() ? { text: got.text, file } : undefined;
   }
 
+  /**
+   * Spec 34 §2.3 `initial-pointer`: the full task text, only when the single handled mail is this run's never-reopened
+   * user→lead initial task AND it is exactly the dispatcher's pointer-only envelope for that text. Never reads a path named in mail.
+   * Fresh run: `opts.task`. Resume with the initial mail still pending: the run's `task.md`, no-follow, capped.
+   */
+  private initialPointerTaskText(handled: readonly Message[]): string | undefined {
+    const { project, runDir, state } = this;
+    const m = handled[0];
+    if (handled.length !== 1 || !m || (state.reopened?.length ?? 0) > 0) return undefined;
+    const meta = m.meta;
+    if (meta.from !== "user" || meta.to !== project.lead || meta.type !== "task" || meta.reply_to || meta.thread !== meta.id) return undefined;
+    if (!m.body.startsWith(TASK_POINTER_PREFIX)) return undefined;
+    const copyPath = path.join(runDir, "task.md");
+    let candidates: string[];
+    if (this.opts.task) {
+      candidates = [this.opts.task.content];
+    } else {
+      const got = readRegularFileCappedNoFollow(copyPath, TASK_FILE_MAX + 1);
+      if (!got.ok || got.truncated) return undefined;
+      const text = got.buf.toString("utf8");
+      candidates = text.endsWith("\n") ? [text, text.slice(0, -1)] : [text];
+    }
+    for (const content of candidates) {
+      const bytes = Buffer.byteLength(content);
+      if (bytes <= TASK_INLINE_MAX) continue;
+      const built = taskMessageBody({ source: "text", copyPath, content, inline: false, bytes });
+      if (built.subject === meta.subject && built.body.trim() === m.body) return content;
+    }
+    return undefined;
+  }
+
   private async wake(agent: ResolvedAgent): Promise<WakeOutcome> {
     const { invoke, say, cfg, runDir, runId, project, log, state, claims, attempts, noSessionNoted, opts, cooldowns } = this;
     opts.beforeWakeQueue?.(agent.name);
@@ -960,6 +1011,23 @@ export class RunSession {
     });
     const environmentFacts = environmentFactItems(resolvedFacts);
     const recordContextResolution = Boolean(configuredProviders?.length);
+    // #212: one retrieval per wake (reuse across retry/fallback); call/tidy never reach here with settings on.
+    // `call` uses buildCallUserPrompt; tidy runs skip via state.tidy / opts.tidy.
+    let retrievedMemories: ContextItem[] = [];
+    let memoryRetrievalMetric: WakeMemoryRetrievalMetric | undefined;
+    const memorySettings =
+      opts.tidy === true || state.tidy === true ? null : resolveMemoryRetrievalSettings(project);
+    if (memorySettings) {
+      try {
+        const query = memoryRetrievalQuery(unread, this.initialPointerTaskText(unread));
+        const retrieved = retrieveMemory(query, agent, memorySettings);
+        retrievedMemories = memoryRetrievalItems(retrieved);
+        memoryRetrievalMetric = memoryRetrievalMetricFromResult(retrieved);
+      } catch {
+        retrievedMemories = [];
+        memoryRetrievalMetric = { error: "exception" };
+      }
+    }
     const userBuilt = buildUserPromptWithSelection(
       project,
       agent,
@@ -970,6 +1038,7 @@ export class RunSession {
       {
         maxOptionalBytes: project.dispatcher.max_optional_bytes ?? null,
         environmentFacts,
+        retrievedMemories,
         includeOriginalTask: Boolean(project.solo) || (readOnly && !coordinate),
         reviewTarget: state.review_target,
         completionGate: project.solo ? (readOnly ? undefined : this.completionBlock(true))
@@ -1236,7 +1305,7 @@ export class RunSession {
               taskMemory: agent.memory.task,
             });
             const before = safePromptSourceBytes([...systemParts, ...beforeParts], attemptFailures);
-            return buildWakeMetricRow({
+            const baseRow = buildWakeMetricRow({
               runId: state.run_id,
               round,
               agentId: agent.name,
@@ -1275,6 +1344,10 @@ export class RunSession {
               ok: result.ok,
               cancelled: result.cancelled,
             });
+            // #212: one retrieval per wake; every attempt row carries the same memoryRetrieval (or none when off).
+            return memoryRetrievalMetric
+              ? attachMemoryRetrievalMetric(baseRow, memoryRetrievalMetric, attemptFailures)
+              : baseRow;
           },
         });
         if (result.ok) {

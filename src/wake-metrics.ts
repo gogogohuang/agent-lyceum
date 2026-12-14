@@ -29,10 +29,18 @@
  * before attribution. Concurrent wakes must not clear or steal each other's labels.
  */
 import path from "node:path";
-import { appendJsonLine } from "./fs-util.js";
+import { cutUtf8, appendJsonLine } from "./fs-util.js";
+import type { MemorySkips } from "./memory-retrieval.js";
 import { promptSourceBytes, type PromptSegment, type PromptSource } from "./prompt.js";
 
+/** Must match `MEMRET_ID_PREFIX` in `memory-retrieval-context.ts` (kept local to avoid a write-cycle). */
+const MEMRET_ID_PREFIX = "memret:";
+
 export const WAKE_METRICS_FILE = "wake-metrics.jsonl";
+/** Soft cap for a single JSONL line body (excluding trailing LF). Shared with the reader. */
+export const WAKE_METRICS_MAX_LINE_BYTES = 64 * 1024;
+/** Incremental serialization budget for the #212 `memoryRetrieval` field under the line cap. */
+export const MEMORY_RETRIEVAL_METRICS_MAX_BYTES = 16 * 1024;
 
 export type WakeMetricOutcome = "success" | "failed";
 
@@ -61,6 +69,18 @@ export interface ContextResolutionMetric {
   factBytes: number;
 }
 
+/** #212 memory retrieval observability. Never holds excerpts or absolute paths. */
+export type WakeMemoryRetrievalMetric =
+  | { error: "exception" }
+  | {
+      durationMs: number;
+      candidates: number;
+      scanTruncated?: true;
+      telemetryTruncated?: true;
+      skips?: MemorySkips;
+      retrieved: { id: string; score: number; reasons: string[] }[];
+    };
+
 export interface WakeMetricRow {
   kind: "wake";
   runId: string;
@@ -82,6 +102,8 @@ export interface WakeMetricRow {
   excludedContext?: WakeContextItemRef[];
   /** #213 S3; absent when context_providers is unset/empty or on pre-S3 rows. */
   contextResolution?: ContextResolutionMetric;
+  /** #212; absent when memory_retrieval is off or on pre-#212 rows. */
+  memoryRetrieval?: WakeMemoryRetrievalMetric;
   outcome: WakeMetricOutcome;
   cancelled?: true;
 }
@@ -161,6 +183,7 @@ export function buildWakeMetricRow(input: {
   includedContext?: WakeContextItemRef[];
   excludedContext?: WakeContextItemRef[];
   contextResolution?: ContextResolutionMetric;
+  memoryRetrieval?: WakeMemoryRetrievalMetric;
   ok: boolean;
   cancelled?: boolean;
 }): WakeMetricRow {
@@ -182,8 +205,123 @@ export function buildWakeMetricRow(input: {
   if (input.includedContext !== undefined) row.includedContext = input.includedContext;
   if (input.excludedContext !== undefined) row.excludedContext = input.excludedContext;
   if (input.contextResolution !== undefined) row.contextResolution = input.contextResolution;
+  if (input.memoryRetrieval !== undefined) row.memoryRetrieval = input.memoryRetrieval;
   if (input.cancelled) row.cancelled = true;
   return row;
+}
+
+const MAX_RETRIEVED_REASONS = 16;
+const MAX_REASON_BYTES = 64;
+const MAX_REF_ID_LEN = 1024;
+
+function rowBodyBytes(row: WakeMetricRow): number {
+  return Buffer.byteLength(JSON.stringify(row), "utf8");
+}
+
+function isMemretRef(id: string): boolean {
+  return id.startsWith(MEMRET_ID_PREFIX);
+}
+
+function sanitizeRetrievalMetric(metric: WakeMemoryRetrievalMetric): WakeMemoryRetrievalMetric {
+  if ("error" in metric) return { error: "exception" };
+  const retrieved: { id: string; score: number; reasons: string[] }[] = [];
+  let cut = false;
+  for (const hit of metric.retrieved) {
+    if (typeof hit.id !== "string" || hit.id.length < 1 || hit.id.length > MAX_REF_ID_LEN || !isMemretRef(hit.id)) {
+      cut = true;
+      continue;
+    }
+    if (hit.reasons.length > MAX_RETRIEVED_REASONS) cut = true;
+    const reasons = hit.reasons.slice(0, MAX_RETRIEVED_REASONS).map((r) => {
+      const raw = Buffer.from(String(r), "utf8");
+      if (raw.length > MAX_REASON_BYTES) cut = true;
+      return cutUtf8(raw, MAX_REASON_BYTES).toString("utf8");
+    });
+    retrieved.push({ id: hit.id, score: hit.score, reasons });
+  }
+  const out: Exclude<WakeMemoryRetrievalMetric, { error: "exception" }> = {
+    durationMs: metric.durationMs,
+    candidates: metric.candidates,
+    retrieved,
+  };
+  if (metric.scanTruncated) out.scanTruncated = true;
+  if (metric.telemetryTruncated || cut) out.telemetryTruncated = true;
+  if (metric.skips && Object.keys(metric.skips).length > 0) out.skips = { ...metric.skips };
+  return out;
+}
+
+function withoutMemretRefs(refs: WakeContextItemRef[] | undefined): WakeContextItemRef[] | undefined {
+  return refs?.filter((r) => !isMemretRef(r.id));
+}
+
+/**
+ * Attach `#212` `memoryRetrieval` under a 16 KiB incremental budget (and the line cap).
+ * Spec 34 §2.4: the budget is measured against a feature-free base (no `memret:` refs); each retrieval id costs
+ * its serialized size in `retrieved` AND in the selector refs, and is evicted from both together.
+ * When even the minimal summary does not fit, returns the feature-free base and notes `memory_retrieval_budget`.
+ */
+export function attachMemoryRetrievalMetric(
+  base: WakeMetricRow,
+  metric: WakeMemoryRetrievalMetric,
+  failures?: WakeMetricsFailureCollector,
+): WakeMetricRow {
+  try {
+    const included0 = base.includedContext;
+    const excluded0 = base.excludedContext;
+    const free: WakeMetricRow = { ...base };
+    if (included0 !== undefined) free.includedContext = withoutMemretRefs(included0);
+    if (excluded0 !== undefined) free.excludedContext = withoutMemretRefs(excluded0);
+    const baseBytes = rowBodyBytes(free);
+    const room = Math.min(MEMORY_RETRIEVAL_METRICS_MAX_BYTES, WAKE_METRICS_MAX_LINE_BYTES - baseBytes);
+    if (room <= 0) {
+      failures?.note("memory_retrieval_budget");
+      return free;
+    }
+    const fits = (row: WakeMetricRow): boolean => {
+      const bytes = rowBodyBytes(row);
+      return bytes <= WAKE_METRICS_MAX_LINE_BYTES && bytes - baseBytes <= room;
+    };
+
+    const candidate = sanitizeRetrievalMetric(metric);
+    if ("error" in candidate) {
+      const row: WakeMetricRow = { ...free, memoryRetrieval: candidate };
+      if (fits(row)) return row;
+      failures?.note("memory_retrieval_budget");
+      return free;
+    }
+
+    // Every shape is recomputed from the full arrays: first n ranks kept, reasons cleared from rank `strip` down.
+    const entries = candidate.retrieved;
+    const build = (n: number, strip: number): WakeMetricRow => {
+      const kept = entries.slice(0, n).map((r, i) => (i >= strip ? { ...r, reasons: [] } : r));
+      const keptIds = new Set(kept.map((r) => r.id));
+      const changed = n < entries.length || entries.slice(0, n).some((r, i) => i >= strip && r.reasons.length > 0);
+      const m: Exclude<WakeMemoryRetrievalMetric, { error: "exception" }> = { ...candidate, retrieved: kept };
+      if (changed || candidate.telemetryTruncated) m.telemetryTruncated = true;
+      const row: WakeMetricRow = { ...free, memoryRetrieval: m };
+      const keepRefs = (refs: WakeContextItemRef[] | undefined) =>
+        refs?.filter((r) => !isMemretRef(r.id) || keptIds.has(r.id));
+      if (included0 !== undefined) row.includedContext = keepRefs(included0);
+      if (excluded0 !== undefined) row.excludedContext = keepRefs(excluded0);
+      return row;
+    };
+
+    const len = entries.length;
+    // Full, then reasons cleared from the lowest rank upward, then whole entries evicted from the lowest rank.
+    for (let strip = len; strip >= 0; strip--) {
+      const row = build(len, strip);
+      if (fits(row)) return row;
+    }
+    for (let n = len - 1; n >= 0; n--) {
+      const row = build(n, 0);
+      if (fits(row)) return row;
+    }
+    failures?.note("memory_retrieval_budget");
+    return free;
+  } catch {
+    failures?.note("memory_retrieval_metrics");
+    return base;
+  }
 }
 
 type WakeMetricsClock = () => number;

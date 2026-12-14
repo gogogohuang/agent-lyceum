@@ -34,6 +34,7 @@
 | [30](30-solo-lesson-proposals.md) | 單獨執行的 agent 提案 lesson／decision，由 lead 決議（`proposals review／list`、`call -p`） | 中 | 中（guard 授權條件、提案區寫入面、各 runtime 強制程度不一） | [plan](../plans/2026-11-23-30-solo-lesson-proposals.md) |
 | [31](31-solo-reviewer.md) | solo run 內接 reviewer（`run --agent --reviewer`；決策已確認，實作待重做） | 中 | 中（done 處理新增階段、resume 重播） | [plan](../plans/2026-11-28-31-solo-reviewer.md) |
 | [33](33-wake-guards-audit.md) | Wake 守衛審計與可觀測性（`wake-skip` 指標；slice A 已做，B／C 未做） | 中 | 低 | — |
+| [34](34-memory-retrieval-audit.md) | 記憶相關性檢索（審計＋設計，opt-in `dispatcher.memory_retrieval`，結果交給 #211 selector） | 中 | 中（權限過濾在讀檔前、新設定鍵讓舊 binary 拒載） | — |
 
 建議順序：01 → 02 → 04（只做 tsconfig 與 lint）→ 03 → 04（重構）→ 05 → 06。
 

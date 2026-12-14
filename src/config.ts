@@ -33,6 +33,7 @@ import {
   type TidySettings,
   type WebLevel,
 } from "./schema.js";
+import { MEMORY_RETRIEVAL_DEFAULTS, type MemoryRetrievalSettings } from "./memory-retrieval.js";
 
 export class ConfigError extends Error {}
 
@@ -158,6 +159,24 @@ function resolveLayer(p: AgentPartialT | undefined, base: string): AgentPartialT
 
 export function resolveProject(home: string, name: string): ResolvedProject {
   return resolveProjectFrom(home, name, loadGlobal(home), loadProjectRaw(home, name));
+}
+
+/**
+ * Map `dispatcher.memory_retrieval` onto retrieval settings (#212).
+ * Absent key or `enabled: false` → `null` (off). Does not change retrieval logic.
+ */
+export function resolveMemoryRetrievalSettings(project: ResolvedProject): MemoryRetrievalSettings | null {
+  const raw = project.dispatcher.memory_retrieval;
+  if (!raw || raw.enabled !== true) return null;
+  return {
+    topK: raw.top_k ?? MEMORY_RETRIEVAL_DEFAULTS.topK,
+    weights: {
+      title: raw.weights?.title ?? MEMORY_RETRIEVAL_DEFAULTS.weights.title,
+      tag: raw.weights?.tag ?? MEMORY_RETRIEVAL_DEFAULTS.weights.tag,
+      path: raw.weights?.path ?? MEMORY_RETRIEVAL_DEFAULTS.weights.path,
+      content: raw.weights?.content ?? MEMORY_RETRIEVAL_DEFAULTS.weights.content,
+    },
+  };
 }
 
 /** The merge `resolveProject` does, from configs already read: `call` uses it with a made-up project that lists one global agent. */
@@ -469,6 +488,9 @@ export function resolveProjectWithSources(home: string, name: string): { project
   if (raw.dispatcher.max_awake !== undefined) sources["dispatcher.max_awake"] = { file: projectFile, key: "dispatcher.max_awake" };
   if (raw.dispatcher.max_optional_bytes !== undefined) {
     sources["dispatcher.max_optional_bytes"] = { file: projectFile, key: "dispatcher.max_optional_bytes" };
+  }
+  if (raw.dispatcher.memory_retrieval !== undefined) {
+    sources["dispatcher.memory_retrieval"] = { file: projectFile, key: "dispatcher.memory_retrieval" };
   }
   if (raw.dispatcher.context_providers !== undefined) {
     sources["dispatcher.context_providers"] = { file: projectFile, key: "dispatcher.context_providers" };
