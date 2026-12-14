@@ -18,7 +18,7 @@
 
 ## 快速開始
 
-需求：Node 20+，以及你要用的 runtime CLI 在 `PATH` 上且已登入：`claude`（Claude Code）、`codex`（Codex）和／或 `agent`（Cursor）。支援 macOS 與 Linux（Linux 需要 `bwrap` 才有 OS 沙箱）；Windows 只會顯示警告。
+需求：Node 22+，以及你要用的 runtime CLI 在 `PATH` 上且已登入：`claude`（Claude Code）、`codex`（Codex）和／或 `agent`（Cursor）。支援 macOS 與 Linux（Linux 需要 `bwrap` 才有 OS 沙箱）；Windows 只會顯示警告。
 
 ```bash
 npx agent-lyceum demo                       # 3 個 agent 在拋棄式沙箱裡修好一個失敗的測試（真實呼叫）
