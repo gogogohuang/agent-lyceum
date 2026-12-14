@@ -18,7 +18,7 @@ Give a task to a **team of agents** (Claude Code, Codex and/or Cursor) instead o
 
 ## Quick start
 
-Requires Node 20+, plus the runtime CLIs you use on your `PATH` and logged in: `claude` (Claude Code), `codex` (Codex), and/or `agent` (Cursor). macOS and Linux (Linux needs `bwrap` for OS sandboxing); Windows only gets warnings.
+Requires Node 22+, plus the runtime CLIs you use on your `PATH` and logged in: `claude` (Claude Code), `codex` (Codex), and/or `agent` (Cursor). macOS and Linux (Linux needs `bwrap` for OS sandboxing); Windows only gets warnings.
 
 ```bash
 npx agent-lyceum demo                       # 3 agents fix a failing test in a throwaway sandbox (real calls)

@@ -328,7 +328,6 @@ export function cursorApiBase(env: NodeJS.ProcessEnv = process.env): string {
 }
 
 export async function fetchCursorPeriodUsage(token: string, signal?: AbortSignal, timeoutMs = 20_000): Promise<unknown> {
-  // Combined by hand: AbortSignal.any needs Node 20.3, engines allows 20.0.
   const controller = new AbortController();
   const onAbort = () => controller.abort();
   const timer = setTimeout(onAbort, timeoutMs);
