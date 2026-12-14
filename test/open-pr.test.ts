@@ -328,18 +328,25 @@ describe("opening a pull request from a run (pinned push)", () => {
     expect(r.calls).toEqual([]);
   });
 
-  it("a worktree run with a base_ref uses the same URL check and base; a mismatch does not push", async () => {
+  const baseRefRun = (pushUrl: string) => {
     const mk = (pushUrl: string) => {
       const c = checkout();
       const r = runner({ pushUrl });
       return { r, go: () => new RunSession({ project: c.project, plan: { mode: "worktree", leadWorktree: true, baseRef: "origin/release", baseSha: sha(), originUrl: REMOTE }, task: c.task, runDir: c.runDir, log: () => {}, pr: r.run, verifyTiming: { killGraceMs: 100, settleWaitMs: 100 },
         invoker: memberChangeThenDone() }).run() };
     };
-    const ok = mk(REMOTE);
+    return mk(pushUrl);
+  };
+
+  it("a worktree run with a base_ref uses the same URL check and base", async () => {
+    const ok = baseRefRun(REMOTE);
     expect((await ok.go()).pr).toMatchObject({ status: "opened" });
     expect(ok.r.names()).toEqual(["git remote", "git push", "gh pr"]);
     expect(ok.r.calls.find((c) => c.cmd === "gh")!.args).toContain("release");
-    const bad = mk("git@evil.example:o/r.git");
+  });
+
+  it("a worktree run with a base_ref whose push URL mismatches does not push", async () => {
+    const bad = baseRefRun("git@evil.example:o/r.git");
     expect((await bad.go()).pr).toMatchObject({ status: "skipped" });
     expect(bad.r.calls.some((c) => c.args.includes("push"))).toBe(false);
   });
