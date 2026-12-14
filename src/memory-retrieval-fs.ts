@@ -34,6 +34,8 @@ export type MemoryRetrievalFsHooks = {
   beforeOpen?: (kind: "dir" | "file", components: string[]) => void;
   afterLeafOpen?: (components: string[]) => void;
   onRead?: (absPath: string, buf: Buffer) => void;
+  /** Test-only: lower the scan caps (production defaults are the MAX_SCAN_* constants). */
+  caps?: { files?: number; dirents?: number; depth?: number };
 };
 
 let hooks: MemoryRetrievalFsHooks = {};
@@ -530,7 +532,7 @@ function readPinnedMemoryFileDarwin(root: PinnedMemoryRoot, components: string[]
     const abs = path.join(root.dir, ...components);
     hooks.onRead?.(abs, out);
     const mtimeMs = Number(st.mtimeMs);
-    return { ok: true, buf: out, mtimeMs: Number.isFinite(mtimeMs) ? mtimeMs : 0, truncated };
+    return { ok: true, buf: out, mtimeMs: Number.isFinite(mtimeMs) ? mtimeMs : 0, mtimeNs: st.mtimeNs, truncated };
   } catch (e) {
     return { ok: false, reason: classifyOpenError(e) };
   } finally {
@@ -622,7 +624,7 @@ export function readPinnedMemoryFile(root: PinnedMemoryRoot, components: string[
     const abs = path.join(root.dir, ...components);
     hooks.onRead?.(abs, out);
     const mtimeMs = Number(st.mtimeMs);
-    return { ok: true, buf: out, mtimeMs: Number.isFinite(mtimeMs) ? mtimeMs : 0, truncated };
+    return { ok: true, buf: out, mtimeMs: Number.isFinite(mtimeMs) ? mtimeMs : 0, mtimeNs: st.mtimeNs, truncated };
   } catch (e) {
     return { ok: false, reason: classifyOpenError(e) };
   } finally {
@@ -635,25 +637,34 @@ type ScanState = {
   indexes: MemorySnapshot["indexes"];
   files: MemorySnapshot["files"];
   skips: MemorySkips;
-  scanTruncated: boolean;
+  /** Something that should have been scanned was not. */
+  truncated: boolean;
+  /** No further work is possible or useful (file cap exceeded). */
+  stop: boolean;
+  /** Dirent cap hit: open no new directory listings; collected entries still finish. */
+  noList: boolean;
   fileCount: number;
   direntCount: number;
 };
 
-function capsExhausted(state: ScanState): boolean {
-  return state.scanTruncated || state.fileCount >= MAX_SCAN_FILES || state.direntCount >= MAX_SCAN_DIRENTS;
+function scanMiss(state: ScanState): void {
+  state.truncated = true;
+  state.stop = true;
 }
 
 function scanDir(root: PinnedMemoryRoot, scope: MemoryScope, components: string[], depth: number, state: ScanState): void {
-  // File/dirent caps stop the whole walk; depth only skips deeper directories (Spec 34 §2.1).
-  if (capsExhausted(state)) return;
-  if (darwinCwdBroken) return;
+  // Depth only skips deeper directories. The file cap only means "keep looking for one more
+  // candidate"; the dirent cap only limits listing more directories (Spec 34 §2.1).
+  if (state.stop || state.noList || darwinCwdBroken) return;
+  const maxFiles = hooks.caps?.files ?? MAX_SCAN_FILES;
+  const maxDirents = hooks.caps?.dirents ?? MAX_SCAN_DIRENTS;
+  const maxDepth = hooks.caps?.depth ?? MAX_SCAN_DEPTH;
 
-  const remaining = MAX_SCAN_DIRENTS - state.direntCount;
-  const listed = listPinnedDirectory(root, components, remaining);
+  // remaining === 0 reports overflow only for a non-empty directory: an empty one is no miss.
+  const listed = listPinnedDirectory(root, components, Math.max(0, maxDirents - state.direntCount));
   if ("overflow" in listed) {
-    state.scanTruncated = true;
-    state.direntCount = MAX_SCAN_DIRENTS;
+    state.truncated = true;
+    state.noList = true;
     return;
   }
   if (!listed.ok) {
@@ -663,8 +674,9 @@ function scanDir(root: PinnedMemoryRoot, scope: MemoryScope, components: string[
 
   state.direntCount += listed.entries.length;
 
+  // The listed batch is always processed in full.
   for (const ent of listed.entries) {
-    if (state.scanTruncated || state.direntCount >= MAX_SCAN_DIRENTS) return;
+    if (state.stop) return;
 
     const name = ent.name;
     if (name.startsWith(".")) continue;
@@ -678,36 +690,28 @@ function scanDir(root: PinnedMemoryRoot, scope: MemoryScope, components: string[
       continue;
     }
     if (ent.kind === "dir") {
-      if (state.fileCount >= MAX_SCAN_FILES) {
-        state.scanTruncated = true;
-        return;
-      }
-      if (depth + 1 > MAX_SCAN_DEPTH) {
-        state.scanTruncated = true;
+      if (depth + 1 > maxDepth) {
+        state.truncated = true;
         continue;
       }
       scanDir(root, scope, child, depth + 1, state);
       continue;
     }
-    if (ent.kind !== "file") {
-      // FIFO / socket / device encountered as a candidate name.
-      if (name.endsWith(".md")) {
-        if (state.fileCount >= MAX_SCAN_FILES) {
-          state.scanTruncated = true;
-          return;
-        }
-        state.fileCount++;
-        bump(state.skips, "not_regular");
-      }
-      continue;
-    }
+    const regular = ent.kind === "file";
     if (!name.endsWith(".md")) continue;
 
-    if (state.fileCount >= MAX_SCAN_FILES) {
-      state.scanTruncated = true;
+    // A further candidate past the file cap is a real miss.
+    if (state.fileCount >= maxFiles) {
+      scanMiss(state);
       return;
     }
     state.fileCount++;
+
+    if (!regular) {
+      // FIFO / socket / device encountered as a candidate name.
+      bump(state.skips, "not_regular");
+      continue;
+    }
 
     const read = readPinnedMemoryFile(root, child, ENTRY_READ_LIMIT);
     if (!read.ok) {
@@ -723,7 +727,9 @@ export function snapshotMemoryRoots(roots: readonly MemoryRoot[]): MemorySnapsho
     indexes: [],
     files: [],
     skips: {},
-    scanTruncated: false,
+    truncated: false,
+    stop: false,
+    noList: false,
     fileCount: 0,
     direntCount: 0,
   };
@@ -770,13 +776,13 @@ export function snapshotMemoryRoots(roots: readonly MemoryRoot[]): MemorySnapsho
       closeQuiet(pinned.fd);
     }
 
-    if (capsExhausted(state)) break;
+    if (state.stop) break;
   }
 
   return {
     indexes: state.indexes,
     files: state.files,
-    scanTruncated: state.scanTruncated,
+    scanTruncated: state.truncated,
     skips: state.skips,
   };
 }

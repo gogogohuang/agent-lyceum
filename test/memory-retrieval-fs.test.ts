@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   MAX_SCAN_DEPTH,
   MAX_SCAN_DIRENTS,
@@ -15,7 +15,7 @@ import {
   snapshotMemoryRoots,
   type MemoryRoot,
 } from "../src/memory-retrieval-fs.js";
-import type { MemoryScope } from "../src/memory-retrieval.js";
+import { MEMORY_RETRIEVAL_DEFAULTS, rankMemorySnapshot, type MemoryScope } from "../src/memory-retrieval.js";
 
 const hasMkfifo = spawnSync("mkfifo", ["--help"]).error === undefined;
 const onLinux = process.platform === "linux";
@@ -524,11 +524,27 @@ describe("scan limits and exclusions", () => {
     const dir = tmp();
     try {
       writeTree(dir, { "MEMORY.md": "", "tiny.md": "0123456789" });
-      const snap = snapshotMemoryRoots([rootOf("task", dir)]);
+      // Capture every Buffer.alloc result; the limit-sized read buffer is among them.
+      const allocated: Buffer[] = [];
+      const realAlloc = Buffer.alloc.bind(Buffer);
+      const spy = vi.spyOn(Buffer, "alloc").mockImplementation((...args: Parameters<typeof Buffer.alloc>) => {
+        const b = realAlloc(...args);
+        allocated.push(b);
+        return b;
+      });
+      let snap: ReturnType<typeof snapshotMemoryRoots>;
+      try {
+        snap = snapshotMemoryRoots([rootOf("task", dir)]);
+      } finally {
+        spy.mockRestore();
+      }
       expect(snap.files).toHaveLength(1);
       const buf = snap.files[0]!.read.buf;
+      expect(buf.toString("utf8")).toBe("0123456789");
       expect(buf.length).toBe(10);
-      expect(buf.buffer.byteLength).toBeLessThan(64 * 1024);
+      const readBuffers = allocated.filter((b) => b.length > 1024);
+      expect(readBuffers.length).toBeGreaterThan(0);
+      for (const rb of readBuffers) expect(buf.buffer).not.toBe(rb.buffer);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -601,6 +617,158 @@ describe("fd cleanup", () => {
       runLeakCase("linux-native");
     } else {
       withLinuxFdEmulation(() => runLeakCase("linux-emulated"));
+    }
+  });
+});
+
+describe("scan caps: truncation vs stop (defect A)", () => {
+  const dirs: string[] = [];
+  afterEach(() => {
+    setMemoryRetrievalFsForTest(undefined);
+    for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
+  });
+
+  function root(files: Record<string, string> = {}): string {
+    const d = tmp();
+    dirs.push(d);
+    writeTree(d, files);
+    return d;
+  }
+  function run(roots: string[], caps?: { files?: number; dirents?: number; depth?: number }) {
+    setMemoryRetrievalFsForTest({ useTestNofollowBackend: true, caps });
+    const snap = snapshotMemoryRoots(roots.map((d) => rootOf("project", d)));
+    return { rels: snap.files.map((f) => f.rel).sort(), truncated: snap.scanTruncated };
+  }
+  /** n dirents in one dir: `hit.md` plus n-1 non-candidate `.txt` files. */
+  function flat(n: number): string {
+    const d = root({ "hit.md": "x" });
+    for (let i = 0; i < n - 1; i++) fs.writeFileSync(path.join(d, `f${String(i).padStart(5, "0")}.txt`), "");
+    return d;
+  }
+
+  it("dirent cap, real default: exactly MAX_SCAN_DIRENTS keeps the hit, not truncated", () => {
+    const r = run([flat(MAX_SCAN_DIRENTS)]);
+    expect(r.rels).toEqual(["hit.md"]);
+    expect(r.truncated).toBe(false);
+  });
+
+  it("dirent cap, real default: MAX_SCAN_DIRENTS+1 is truncated", () => {
+    expect(run([flat(MAX_SCAN_DIRENTS + 1)]).truncated).toBe(true);
+  });
+
+  it("dirent overflow in an earlier child keeps the already-listed parent sibling (real default)", () => {
+    const d = root({ "a-child/extra.md": "x", "z-hit.md": "x" });
+    for (let i = 0; i < MAX_SCAN_DIRENTS - 2; i++) fs.writeFileSync(path.join(d, `f${String(i).padStart(5, "0")}.txt`), "");
+    const r = run([d]);
+    expect(r.rels).toEqual(["z-hit.md"]);
+    expect(r.truncated).toBe(true);
+  });
+
+  it("dirent overflow in an earlier child keeps the parent sibling (small cap), later roots contribute no listed files", () => {
+    const r = run([root({ "a/extra.md": "x", "z-hit.md": "x" }), root({ "other.md": "x" })], { dirents: 2 });
+    expect(r.rels).toEqual(["z-hit.md"]);
+    expect(r.truncated).toBe(true);
+  });
+
+  it("dirent cap exact fit and -1 (small cap)", () => {
+    for (const n of [5, 4]) {
+      const r = run([flat(n)], { dirents: 5 });
+      expect(r.rels).toEqual(["hit.md"]);
+      expect(r.truncated).toBe(false);
+    }
+    expect(run([flat(6)], { dirents: 5 }).truncated).toBe(true);
+  });
+
+  it("dirent budget used up by root 1: root 2 with a .md is a miss, empty or missing is not", () => {
+    const first = flat(5);
+    expect(run([first, root({ "b.md": "x" })], { dirents: 5 }).truncated).toBe(true);
+    expect(run([first, root()], { dirents: 5 }).truncated).toBe(false);
+    expect(run([first, path.join(first, "absent")], { dirents: 5 }).truncated).toBe(false);
+  });
+
+  it("dirent budget used up inside a root: a non-empty sibling subdir is a miss, an empty one is not", () => {
+    const miss = root({ "a.md": "x", "sub/c.md": "x" }); // listing: a.md, sub = 2 dirents
+    expect(run([miss], { dirents: 2 }).truncated).toBe(true);
+    const ok = root({ "a.md": "x" });
+    fs.mkdirSync(path.join(ok, "sub"));
+    const r = run([ok], { dirents: 2 });
+    expect(r.rels).toEqual(["a.md"]);
+    expect(r.truncated).toBe(false);
+  });
+
+  it("depth cap skips only deeper dirs: later siblings and roots are still scanned", () => {
+    const deep = ["a", "b", "c"].join("/"); // depth 3 with cap 2
+    const r1 = root({ [`d/${deep}/x.md`]: "x", "z.md": "x" });
+    const r2 = root({ "second.md": "x" });
+    const r = run([r1, r2], { depth: 2 });
+    expect(r.rels).toEqual(["second.md", "z.md"]);
+    expect(r.truncated).toBe(true);
+  });
+
+  it("depth cap, real default: a MAX_SCAN_DEPTH+1 deep dir before z.md", () => {
+    const deep = Array.from({ length: MAX_SCAN_DEPTH + 1 }, (_, i) => `d${i}`).join("/");
+    const r1 = root({ [`a/${deep}/x.md`]: "x", "z.md": "x" });
+    const r2 = root({ "second.md": "x" });
+    const r = run([r1, r2]);
+    expect(r.rels).toEqual(["second.md", "z.md"]);
+    expect(r.truncated).toBe(true);
+  });
+
+  it("file cap: exactly N candidates then only non-.md siblings and a second root is not truncated", () => {
+    for (const n of [3, 2]) {
+      const files: Record<string, string> = {};
+      for (let i = 0; i < n; i++) files[`f${i}.md`] = "x";
+      files["sub/note.txt"] = "x";
+      const r = run([root(files), root({ "other.txt": "x" })], { files: 3 });
+      expect(r.rels).toHaveLength(n);
+      expect(r.truncated).toBe(false);
+    }
+  });
+
+  it("file cap: one more .md in a later subdir or root is truncated and the first N are kept", () => {
+    const base = { "a.md": "x", "b.md": "x", "c.md": "x" };
+    const inSub = run([root({ ...base, "sub/note.txt": "x", "sub/d.md": "x" })], { files: 3 });
+    expect(inSub.rels).toEqual(["a.md", "b.md", "c.md"]);
+    expect(inSub.truncated).toBe(true);
+    const inRoot2 = run([root(base), root({ "d.md": "x" })], { files: 3 });
+    expect(inRoot2.rels).toEqual(["a.md", "b.md", "c.md"]);
+    expect(inRoot2.truncated).toBe(true);
+  });
+
+  it("file cap, real default: exactly MAX_SCAN_FILES is not truncated, one more is", () => {
+    const d = root();
+    for (let i = 0; i < MAX_SCAN_FILES; i++) fs.writeFileSync(path.join(d, `f${String(i).padStart(4, "0")}.md`), "x");
+    const other = root({ "o.txt": "x" });
+    const exact = run([d, other]);
+    expect(exact.rels).toHaveLength(MAX_SCAN_FILES);
+    expect(exact.truncated).toBe(false);
+    const more = run([d, root({ "z.md": "x" })]);
+    expect(more.rels).toHaveLength(MAX_SCAN_FILES);
+    expect(more.truncated).toBe(true);
+  });
+});
+
+describe("mtime precision on real files", () => {
+  it("Top-K=1 returns the file newer by less than 1 ms, not the id-first older one", (ctx) => {
+    const dir = tmp();
+    try {
+      // Ids ordered so id-asc would pick the older file (a.md).
+      writeTree(dir, { "a.md": "sharedterm", "z.md": "sharedterm" });
+      // Same whole millisecond; both within one millisecond: 1000.0002 s vs 1000.0007 s.
+      fs.utimesSync(path.join(dir, "a.md"), 1000.0002, 1000.0002);
+      fs.utimesSync(path.join(dir, "z.md"), 1000.0007, 1000.0007);
+      const a = fs.statSync(path.join(dir, "a.md"), { bigint: true });
+      const z = fs.statSync(path.join(dir, "z.md"), { bigint: true });
+      if (a.mtimeNs === z.mtimeNs || Math.floor(Number(a.mtimeNs) / 1e6) !== Math.floor(Number(z.mtimeNs) / 1e6)) {
+        ctx.skip("filesystem cannot store distinct sub-millisecond mtimes");
+        return;
+      }
+      enableTestWalker();
+      const snap = snapshotMemoryRoots([rootOf("task", dir)]);
+      const out = rankMemorySnapshot(["sharedterm"], snap, { ...MEMORY_RETRIEVAL_DEFAULTS, topK: 1 });
+      expect(out.entries.map((e) => e.id)).toEqual(["task:z.md"]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 });

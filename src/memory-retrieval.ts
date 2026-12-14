@@ -44,7 +44,7 @@ export type MemorySkip = MemoryReadSkip | "invalid_frontmatter";
 export type MemorySkips = Partial<Record<MemorySkip, number>>;
 
 export type MemoryRead =
-  | { ok: true; buf: Buffer; mtimeMs: number; truncated: boolean }
+  | { ok: true; buf: Buffer; mtimeMs: number; /** Full stat precision; sort key only, never serialized. Absent in fake reads: derived from mtimeMs. */ mtimeNs?: bigint; truncated: boolean }
   | { ok: false; reason: MemoryReadSkip };
 
 export interface MemorySnapshot {
@@ -407,6 +407,7 @@ type RankCandidate = {
   rel: string;
   path: string;
   mtimeMs: number;
+  mtimeNs: bigint;
   body: string;
   data: Record<string, unknown>;
   aliases: Set<string>;
@@ -608,6 +609,7 @@ export function rankMemorySnapshot(
       rel: file.rel,
       path: file.path,
       mtimeMs: file.read.mtimeMs,
+      mtimeNs: file.read.mtimeNs ?? BigInt(Math.round(file.read.mtimeMs * 1e6)),
       body,
       data,
       aliases: entryAliases(file.rel, data),
@@ -625,7 +627,7 @@ export function rankMemorySnapshot(
   }
 
   const titlesByScope = indexTitlesByScope(snapshot.indexes);
-  const scored: RetrievedMemory[] = [];
+  const scored: { entry: RetrievedMemory; ns: bigint }[] = [];
   for (const cand of active) {
     const titles = titlesByScope.get(cand.scope) ?? new Map();
     const fields: Record<FieldName, Set<string>> = {
@@ -637,7 +639,7 @@ export function rankMemorySnapshot(
     const { score, reasons } = scoreEntry(uniqueKeywords, fields, settings.weights);
     if (score <= 0) continue;
     const { excerpt, excerptTruncated } = excerptOf(cand.body, cand.readTruncated);
-    scored.push({
+    scored.push({ ns: cand.mtimeNs, entry: {
       id: cand.id,
       scope: cand.scope,
       rel: cand.rel,
@@ -647,17 +649,17 @@ export function rankMemorySnapshot(
       mtimeMs: cand.mtimeMs,
       excerpt,
       excerptTruncated,
-    });
+    } });
   }
 
   scored.sort((a, b) => {
-    if (b.score !== a.score) return b.score - a.score;
-    if (b.mtimeMs !== a.mtimeMs) return b.mtimeMs - a.mtimeMs;
-    return compareContextItemIds(a.id, b.id);
+    if (b.entry.score !== a.entry.score) return b.entry.score - a.entry.score;
+    if (b.ns !== a.ns) return b.ns > a.ns ? 1 : -1;
+    return compareContextItemIds(a.entry.id, b.entry.id);
   });
 
   return {
-    entries: scored.slice(0, settings.topK),
+    entries: scored.slice(0, settings.topK).map((x) => x.entry),
     // Admitted + not invalidated/superseded; includes zero-score rows that never enter `entries`.
     candidates: active.length,
     scanTruncated,

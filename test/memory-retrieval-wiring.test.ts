@@ -821,6 +821,42 @@ describe("retrieved priority and telemetry budget", () => {
     );
   });
 
+  describe("fixed-cap cuts set telemetryTruncated", () => {
+    const mrOf = (row: ReturnType<typeof baseRowWith>) =>
+      row.memoryRetrieval as Exclude<WakeMemoryRetrievalMetric, { error: "exception" }>;
+    const one = (hit: { id: string; reasons: string[] }): WakeMemoryRetrievalMetric => ({
+      durationMs: 1,
+      candidates: 1,
+      retrieved: [{ id: hit.id, score: 1, reasons: hit.reasons }],
+    });
+
+    it("17 reasons keep 16 and flag the cut", () => {
+      const reasons = Array.from({ length: 17 }, (_, i) => `r${i}`);
+      const mr = mrOf(attachMemoryRetrievalMetric(baseRowWith(), one({ id: "memret:project:a.md", reasons })));
+      expect(mr.retrieved[0]!.reasons).toHaveLength(16);
+      expect(mr.telemetryTruncated).toBe(true);
+    });
+
+    it("an over-long reason is cut and flagged", () => {
+      const mr = mrOf(attachMemoryRetrievalMetric(baseRowWith(), one({ id: "memret:project:a.md", reasons: ["x".repeat(65)] })));
+      expect(Buffer.byteLength(mr.retrieved[0]!.reasons[0]!, "utf8")).toBeLessThanOrEqual(64);
+      expect(mr.telemetryTruncated).toBe(true);
+    });
+
+    it("a hit with an over-long id is dropped and flagged", () => {
+      const mr = mrOf(attachMemoryRetrievalMetric(baseRowWith(), one({ id: `memret:${"p".repeat(1100)}`, reasons: ["k"] })));
+      expect(mr.retrieved).toEqual([]);
+      expect(mr.telemetryTruncated).toBe(true);
+    });
+
+    it("nothing cut leaves the field absent", () => {
+      const reasons = Array.from({ length: 16 }, () => "x".repeat(64));
+      const mr = mrOf(attachMemoryRetrievalMetric(baseRowWith(), one({ id: "memret:project:a.md", reasons })));
+      expect(mr.retrieved[0]!.reasons).toHaveLength(16);
+      expect(mr).not.toHaveProperty("telemetryTruncated");
+    });
+  });
+
   it("rejects unknown top-level key in memoryRetrieval success", () => {
     const row = attachMemoryRetrievalMetric(baseRowWith(), { durationMs: 1, candidates: 0, retrieved: [] });
     expect(parseWakeMetricRow(JSON.parse(JSON.stringify(row)))).toBeDefined();

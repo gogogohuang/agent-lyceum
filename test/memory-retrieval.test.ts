@@ -196,6 +196,28 @@ Body mentions quartzsync once more and again quartzsync.
     ]);
   });
 
+  it("breaks score ties on sub-millisecond mtime (newer first), then id asc when equal", () => {
+    const mk = (rel: string, ns: bigint) => {
+      const e = entry("project", rel, "sharedterm", Number(ns / 1_000_000n));
+      return { ...e, read: { ...e.read, mtimeNs: ns } };
+    };
+    // Same whole millisecond; "z" is newer by 500 ns, "a" would win on id alone.
+    const out = rankMemorySnapshot(
+      ["sharedterm"],
+      snap({ files: [mk("a.md", 1_000_000_000n), mk("z.md", 1_000_000_500n)] }),
+      { ...defaults, topK: 1 },
+    );
+    expect(out.entries.map((e) => e.id)).toEqual(["project:z.md"]);
+    // The result stays JSON-serializable (no bigint on entries).
+    expect(() => JSON.stringify(out.entries)).not.toThrow();
+    const tied = rankMemorySnapshot(
+      ["sharedterm"],
+      snap({ files: [mk("z.md", 7n), mk("a.md", 7n)] }),
+      defaults,
+    );
+    expect(tied.entries.map((e) => e.id)).toEqual(["project:a.md", "project:z.md"]);
+  });
+
   it("returns empty entries for empty keywords and preserves snapshot skips/truncation without mutation", () => {
     const snapshot = snap({
       files: [entry("task", "x.md", "alpha", 1)],

@@ -224,16 +224,19 @@ function isMemretRef(id: string): boolean {
 function sanitizeRetrievalMetric(metric: WakeMemoryRetrievalMetric): WakeMemoryRetrievalMetric {
   if ("error" in metric) return { error: "exception" };
   const retrieved: { id: string; score: number; reasons: string[] }[] = [];
+  let cut = false;
   for (const hit of metric.retrieved) {
-    if (typeof hit.id !== "string" || hit.id.length < 1 || hit.id.length > MAX_REF_ID_LEN) continue;
-    if (!isMemretRef(hit.id)) continue;
-    retrieved.push({
-      id: hit.id,
-      score: hit.score,
-      reasons: hit.reasons
-        .slice(0, MAX_RETRIEVED_REASONS)
-        .map((r) => cutUtf8(Buffer.from(String(r), "utf8"), MAX_REASON_BYTES).toString("utf8")),
+    if (typeof hit.id !== "string" || hit.id.length < 1 || hit.id.length > MAX_REF_ID_LEN || !isMemretRef(hit.id)) {
+      cut = true;
+      continue;
+    }
+    if (hit.reasons.length > MAX_RETRIEVED_REASONS) cut = true;
+    const reasons = hit.reasons.slice(0, MAX_RETRIEVED_REASONS).map((r) => {
+      const raw = Buffer.from(String(r), "utf8");
+      if (raw.length > MAX_REASON_BYTES) cut = true;
+      return cutUtf8(raw, MAX_REASON_BYTES).toString("utf8");
     });
+    retrieved.push({ id: hit.id, score: hit.score, reasons });
   }
   const out: Exclude<WakeMemoryRetrievalMetric, { error: "exception" }> = {
     durationMs: metric.durationMs,
@@ -241,7 +244,7 @@ function sanitizeRetrievalMetric(metric: WakeMemoryRetrievalMetric): WakeMemoryR
     retrieved,
   };
   if (metric.scanTruncated) out.scanTruncated = true;
-  if (metric.telemetryTruncated) out.telemetryTruncated = true;
+  if (metric.telemetryTruncated || cut) out.telemetryTruncated = true;
   if (metric.skips && Object.keys(metric.skips).length > 0) out.skips = { ...metric.skips };
   return out;
 }
