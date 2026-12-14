@@ -67,7 +67,13 @@ function summarize(c: ProviderCase, facts: ContextFact[], dir: string) {
       match,
     };
   });
-  return { id: c.id, providers, matched, total: providers.length };
+  const settings = {
+    providers: c.providers,
+    directory: c.dir,
+    files: c.files ?? {},
+    workspace: c.workspace,
+  };
+  return { id: c.id, settings, providers, matched, total: providers.length };
 }
 
 describe("provider fixtures", () => {
@@ -126,10 +132,30 @@ describe("provider fixtures", () => {
     const total = cases.reduce((n, c) => n + c.total, 0);
     const report = {
       fixtureVersion: PROVIDER_FIXTURE_VERSION,
+      settings: { now: NOW.toISOString() },
       cases,
       aggregate: { cases: total, matched, mismatched: total - matched },
     };
     expect(report.aggregate.mismatched).toBe(0);
-    await expect(`${JSON.stringify(report, null, 2)}\n`).toMatchFileSnapshot("./context-quality/__baseline__/provider.json");
+    expect(report).toHaveProperty("settings.now", "2026-01-01T00:00:00.000Z");
+    expect(cases.find((c) => c.id === "workspace-normal")).toHaveProperty("settings", {
+      providers: ["workspace"],
+      directory: "create",
+      files: {},
+      workspace: { projectDir: "/fixture/project", readOnly: false },
+    });
+    expect(cases.find((c) => c.id === "verification-environment-normal")).toHaveProperty("settings", {
+      providers: ["verification_environment"],
+      directory: "create",
+      files: { "package.json": "{}", "pnpm-lock.yaml": "lockfileVersion: 9\n" },
+    });
+    expect(cases.find((c) => c.id === "verification-environment-missing-dir")).toHaveProperty("settings", {
+      providers: ["verification_environment"],
+      directory: "absent",
+      files: {},
+    });
+    const json = `${JSON.stringify(report, null, 2)}\n`;
+    expect(json).not.toContain(root);
+    await expect(json).toMatchFileSnapshot("./context-quality/__baseline__/provider.json");
   });
 });

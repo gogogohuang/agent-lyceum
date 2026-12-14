@@ -1,8 +1,18 @@
 {
   "fixtureVersion": 1,
+  "settings": {
+    "now": "2026-01-01T00:00:00.000Z"
+  },
   "cases": [
     {
       "id": "repository-normal",
+      "settings": {
+        "providers": [
+          "repository"
+        ],
+        "directory": "create",
+        "files": {}
+      },
       "providers": [
         {
           "provider": "repository",
@@ -24,6 +34,13 @@
     },
     {
       "id": "repository-normal-userinfo-stripped",
+      "settings": {
+        "providers": [
+          "repository"
+        ],
+        "directory": "create",
+        "files": {}
+      },
       "providers": [
         {
           "provider": "repository",
@@ -45,6 +62,13 @@
     },
     {
       "id": "repository-missing-not-work-tree",
+      "settings": {
+        "providers": [
+          "repository"
+        ],
+        "directory": "create",
+        "files": {}
+      },
       "providers": [
         {
           "provider": "repository",
@@ -66,6 +90,13 @@
     },
     {
       "id": "repository-missing-bare-repo",
+      "settings": {
+        "providers": [
+          "repository"
+        ],
+        "directory": "create",
+        "files": {}
+      },
       "providers": [
         {
           "provider": "repository",
@@ -87,6 +118,13 @@
     },
     {
       "id": "repository-missing-no-origin",
+      "settings": {
+        "providers": [
+          "repository"
+        ],
+        "directory": "create",
+        "files": {}
+      },
       "providers": [
         {
           "provider": "repository",
@@ -108,6 +146,13 @@
     },
     {
       "id": "repository-ambiguous-no-repo-segment",
+      "settings": {
+        "providers": [
+          "repository"
+        ],
+        "directory": "create",
+        "files": {}
+      },
       "providers": [
         {
           "provider": "repository",
@@ -129,6 +174,13 @@
     },
     {
       "id": "repository-ambiguous-local-path",
+      "settings": {
+        "providers": [
+          "repository"
+        ],
+        "directory": "create",
+        "files": {}
+      },
       "providers": [
         {
           "provider": "repository",
@@ -150,6 +202,17 @@
     },
     {
       "id": "workspace-normal",
+      "settings": {
+        "providers": [
+          "workspace"
+        ],
+        "directory": "create",
+        "files": {},
+        "workspace": {
+          "projectDir": "/fixture/project",
+          "readOnly": false
+        }
+      },
       "providers": [
         {
           "provider": "workspace",
@@ -171,6 +234,17 @@
     },
     {
       "id": "workspace-missing-no-head",
+      "settings": {
+        "providers": [
+          "workspace"
+        ],
+        "directory": "create",
+        "files": {},
+        "workspace": {
+          "projectDir": "/fixture/project",
+          "readOnly": false
+        }
+      },
       "providers": [
         {
           "provider": "workspace",
@@ -192,6 +266,13 @@
     },
     {
       "id": "workspace-missing-malformed-head",
+      "settings": {
+        "providers": [
+          "workspace"
+        ],
+        "directory": "create",
+        "files": {}
+      },
       "providers": [
         {
           "provider": "workspace",
@@ -213,6 +294,16 @@
     },
     {
       "id": "verification-environment-normal",
+      "settings": {
+        "providers": [
+          "verification_environment"
+        ],
+        "directory": "create",
+        "files": {
+          "package.json": "{}",
+          "pnpm-lock.yaml": "lockfileVersion: 9\n"
+        }
+      },
       "providers": [
         {
           "provider": "verification_environment",
@@ -234,6 +325,13 @@
     },
     {
       "id": "verification-environment-missing-no-package",
+      "settings": {
+        "providers": [
+          "verification_environment"
+        ],
+        "directory": "create",
+        "files": {}
+      },
       "providers": [
         {
           "provider": "verification_environment",
@@ -255,6 +353,13 @@
     },
     {
       "id": "verification-environment-missing-dir",
+      "settings": {
+        "providers": [
+          "verification_environment"
+        ],
+        "directory": "absent",
+        "files": {}
+      },
       "providers": [
         {
           "provider": "verification_environment",

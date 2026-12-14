@@ -12,15 +12,22 @@ describe("context quality: memory retrieval + selector", () => {
     expect(new Set(MEMORY_CASES.map((c) => c.id)).size).toBe(MEMORY_CASES.length);
   });
 
-  it("keeps every required id included and no forbidden or non-admitted id", () => {
+  it("keeps every required id included and excludes forbidden ids", () => {
     for (const c of MEMORY_CASES) {
       const r = evaluateMemoryCase(c, settings);
       for (const id of c.required) expect(r.included, `${c.id}: required ${id}`).toContain(id);
       expect(r.violations, `${c.id}: violations`).toEqual([]);
-      for (const m of c.memories) {
-        if (r.perId[m.id] === "not_admitted") expect(r.included, `${c.id}: ${m.id}`).not.toContain(m.id);
-      }
     }
+  });
+
+  it("does not admit the hand-labelled shared-project memory to the lead", () => {
+    const c = byId("general-relevant");
+    const id = "shared-project:cache-eviction-shared.md";
+    expect(c.forbidden).toContain(id);
+    const r = evaluateMemoryCase(c, settings);
+    expect(r.perId[id]).toBe("not_admitted");
+    expect(r.ranked).not.toContain(id);
+    expect(r.included).not.toContain(id);
   });
 
   it("excludes the superseded memory from both ranking and selection", () => {
