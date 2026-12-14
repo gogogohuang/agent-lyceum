@@ -275,9 +275,9 @@ const WAIT_TEXT: Record<string, string> = {
 };
 
 
-/** Token fields for a wake-metrics row; a session-cumulative count is not this attempt's own, so it is left out. */
-function metricTokens({ sessionCumulative, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens }: NonNullable<WakeResult["killedUsage"]>) {
-  return sessionCumulative ? {} : { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens };
+/** Token fields for a wake-metrics row; left out when unreported, or session-cumulative (not this attempt's own). */
+function metricTokens({ sessionCumulative, usageUnreported, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens }: NonNullable<WakeResult["killedUsage"]>) {
+  return sessionCumulative || usageUnreported ? {} : { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens };
 }
 
 export class RunSession {

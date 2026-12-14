@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildClaudeInvocation } from "../src/adapters/claude.js";
 import { buildCodexInvocation } from "../src/adapters/codex.js";
 import { runInvocation } from "../src/process-runner.js";
@@ -85,10 +85,10 @@ describe("Claude usage", () => {
 });
 
 describe("Codex usage", () => {
-  it("subtracts cached input and does not collect cache writes or add reasoning output", () => {
+  it("subtracts cached input, keeps a reported zero cache write and does not add reasoning output", () => {
     const parsed = parseBoth(invocation("codex"), [CODEX_TURN]);
     expect(parsed).toMatchObject({ inputTokens: 7477, cacheReadTokens: 12928, outputTokens: 5 });
-    expect(parsed.cacheWriteTokens).toBeUndefined();
+    expect(parsed.cacheWriteTokens).toBe(0);
     expect(parsed.sessionCumulative).toBeUndefined();
   });
 
@@ -105,6 +105,26 @@ describe("Codex usage", () => {
     const impossible = parseBoth(invocation("codex"), [{ type: "turn.completed", usage: { input_tokens: 1, cached_input_tokens: 5 } }]);
     expect(impossible.inputTokens).toBeUndefined();
     expect(parseBoth(invocation("codex"), [{ type: "turn.failed", error: { message: "x" } }], 1).inputTokens).toBeUndefined();
+  });
+
+  it("records cache writes as reported, without subtracting them from input", () => {
+    const turn = { type: "turn.completed", usage: { ...CODEX_TURN.usage, cache_write_input_tokens: 40 } };
+    expect(parseBoth(invocation("codex"), [turn, turn])).toMatchObject({ inputTokens: 14954, cacheWriteTokens: 80 });
+    const noWrite = { type: "turn.completed", usage: { input_tokens: 100, cached_input_tokens: 1, output_tokens: 1 } };
+    expect(parseBoth(invocation("codex"), [turn, noWrite]).cacheWriteTokens).toBeUndefined();
+  });
+
+  it("treats an all-zero usage object as not reported", () => {
+    const zero = { type: "turn.completed", usage: { input_tokens: 0, cached_input_tokens: 0, cache_write_input_tokens: 0, output_tokens: 0, reasoning_output_tokens: 0 } };
+    for (const turns of [[zero], [CODEX_TURN, zero]]) {
+      const parsed = parseBoth(invocation("codex"), turns);
+      expect(parsed.usageUnreported).toBe(true);
+      expect(parsed.inputTokens).toBeUndefined();
+      expect(parsed.cacheReadTokens).toBeUndefined();
+      expect(parsed.cacheWriteTokens).toBeUndefined();
+    }
+    // state.json keeps counting output exactly as before
+    expect(parseBoth(invocation("codex"), [zero]).outputTokens).toBe(0);
   });
 
   it("flags a resumed session, whose counts may include earlier invocations", () => {
@@ -151,6 +171,13 @@ describe("usage through RunSession", () => {
     expect(state.cache_write_tokens).toBe(0);
     expect(state.wakes[0]!.cache_read_tokens).toBeUndefined();
     expect(state.output_tokens).toBe(3 * state.wakes.length);
+  });
+
+  it("writes no token fields for an unreported (all-zero) usage", async () => {
+    const { rows } = await failThenDone("codex", { usageUnreported: true, outputTokens: 0 });
+    for (const row of rows) {
+      for (const key of Object.keys(usage)) expect(row).not.toHaveProperty(key);
+    }
   });
 
   it("writes no token fields for a session-cumulative result", async () => {
@@ -230,6 +257,31 @@ describe("usage of a killed attempt", () => {
     expect(res).toMatchObject({ ok: false, timedOut: true, killedUsage: { inputTokens: 2, outputTokens: 4, cacheReadTokens: 11693, cacheWriteTokens: 32981 } });
     expect(res.outputTokens).toBeUndefined();
     expect(res.cacheReadTokens).toBeUndefined();
+  }, 15_000);
+
+  it("never reads the codex last-message file for a killed process", async () => {
+    env = makeEnv();
+    const inv = invocation("codex");
+    const script = `process.stdout.write(${JSON.stringify(`${JSON.stringify(CODEX_TURN)}\n`)}); setInterval(() => {}, 1000);`;
+    const read = vi.spyOn(fs, "readFileSync");
+    try {
+      const res = await runInvocation({ ...inv, cmd: process.execPath, args: ["-e", script], cwd: env.root }, { timeoutSec: 3, logDir: path.join(env.root, "logs") });
+      expect(res).toMatchObject({ timedOut: true, killedUsage: { inputTokens: 7477, outputTokens: 5, cacheReadTokens: 12928, cacheWriteTokens: 0 } });
+      expect(read.mock.calls.filter(([p]) => String(p).endsWith("codex-last-message.txt"))).toEqual([]);
+    } finally {
+      read.mockRestore();
+    }
+  }, 15_000);
+
+  it("does not run result finalization of an invocation that did not opt in", async () => {
+    env = makeEnv();
+    const parse = vi.fn(() => ({ ok: true, text: "" }));
+    const res = await runInvocation(
+      { cmd: process.execPath, args: ["-e", "setInterval(() => {}, 1000)"], stdin: "", cwd: env.root, parse },
+      { timeoutSec: 1, logDir: path.join(env.root, "logs") },
+    );
+    expect(res.timedOut).toBe(true);
+    expect(parse).not.toHaveBeenCalled();
   }, 15_000);
 
   it("reaches the wake-metrics row and not state.json", async () => {

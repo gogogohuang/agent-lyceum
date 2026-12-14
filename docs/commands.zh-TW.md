@@ -345,9 +345,9 @@ agent-lyceum 會驗證結果：整理前存在的每個檔案，都必須還在�
 | `inputTokens` | `input_tokens`（不含快取） | `input_tokens` − `cached_input_tokens` | 不收集 |
 | `outputTokens` | `output_tokens` | `output_tokens` | 不收集 |
 | `cacheReadTokens` | `cache_read_input_tokens` | `cached_input_tokens` | 不收集 |
-| `cacheWriteTokens` | `cache_creation_input_tokens` | 不收集 | 不收集 |
+| `cacheWriteTokens` | `cache_creation_input_tokens` | `cache_write_input_tokens` | 不收集 |
 
-Codex 的 `input_tokens` 解讀為包含 `cached_input_tokens`；這點尚未對照 Codex 原始碼或官方文件確認。`cache_write_input_tokens` 不讀（它與 `input_tokens` 的關係未驗證，所以 Codex 的 `inputTokens` 可能含快取寫入），`reasoning_output_tokens` 也不加到 `outputTokens`。任一 turn 缺數字時，該 attempt 的對應輸入或快取欄位整個不寫。續接（resume）的 Codex session 不寫任何 token 欄位，因為尚未驗證它的數字是這次呼叫的量還是整個 thread 的累計。`state.json` 與 `status` 不計 Codex 的快取用量。
+Codex 的 `input_tokens` 包含 `cached_input_tokens`（以 codex-cli 0.177.3 實測；未對照 Codex 原始碼）。`cache_write_input_tokens` 照回報值記錄；`input_tokens` 是否包含它尚未驗證，所以不相減，Codex 的 `inputTokens` 可能含快取寫入。`reasoning_output_tokens` 不加到 `outputTokens`。用量物件的數字全為 0 代表 Codex 沒收到 token 用量，該 attempt 不寫任何 token 欄位。任一 turn 缺數字時，該 attempt 的對應輸入或快取欄位整個不寫。續接（resume）的 Codex session 不寫任何 token 欄位，因為它的數字是整個 thread 的累計。`state.json` 與 `status` 不計 Codex 的快取用量。
 
 `eval wakes` 以所選 run 的全部 attempt 回報 `tokens.<欄位>`，格式為 `{ total, average, n, attempts, complete }`，另有 `tokens.byRuntime.<runtime>`（舊列為 `unknown`）與 `tokens.note`。`n` 是有值的列數，`attempts` 是範圍內的列數。只有當每一列都有值、且沒有已知的缺列（沒有被略過的 run、未覆蓋的 round 或壞行）時 `complete` 才是 true；否則總和只是下限，文字輸出標示 `(partial)`。沒有樣本時文字顯示 `n/a`，JSON 為 `total: null`、`n: 0`。各 runtime 的計法不同，出現一種以上時請比較各 runtime 的行，不要比較整體總和。不宣稱任何 token 節省。
 

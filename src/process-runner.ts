@@ -218,11 +218,10 @@ export function runInvocation(inv: Invocation, opts: RunnerOptions): Promise<Wak
           parser
             ? parser.finish({ code: exitCode ?? null, stdoutTail: stdoutTail.text(), stderrTail: stderrTail.text() })
             : inv.parse({ stdout: fallback.length ? fallback.toString("utf8") : stdoutTail.text(), stderr: stderrTail.text(), code: exitCode ?? null });
-        // Best effort: reading usage must never change how a killed wake is reported.
+        // Only the opt-in, I/O-free extractor: full finalization may read files and block. Best effort.
         const killedUsage = () => {
           try {
-            const { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, sessionCumulative } = parse();
-            return { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, sessionCumulative };
+            return parser?.usage?.();
           } catch {
             return undefined;
           }
