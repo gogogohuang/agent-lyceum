@@ -58,7 +58,7 @@ The harness (`test/context-quality/memory-harness.ts`) maps these to report fiel
 - `metrics.requiredRecall`: `setRecall(included, required)`. Required items are kept apart from relevant optional ones.
 - `metrics.relevantOptionalRecall`: `setRecall(included, relevant)`, i.e. recall after the selector, not before.
 - `violations`: forbidden ids found in `included`. `falseRetrievals`: top-K ids that are not relevant.
-- `aggregate.noRelevantMisRetrieval`: the number of cases whose `relevant` list is empty (`cases`), how many of those retrieved at least one top-K item (`casesWithFalseRetrieval`), and which ids they retrieved (`falseRetrievalIds`). The unreleased `rate` field divides `casesWithFalseRetrieval` by `cases` and reports `n/a` when no case qualifies.
+- `aggregate.noRelevantMisRetrieval`: the number of cases whose `relevant` list is empty (`cases`), how many of those retrieved at least one top-K item (`casesWithFalseRetrieval`), and which ids they retrieved (`falseRetrievalIds`). The `rate` field divides `casesWithFalseRetrieval` by `cases` and reports `n/a` when no case qualifies.
 - `optionalBytes`, `requiredBytes`: selector byte totals. `aggregate.violations` sums violations; `aggregate.optionalBytes` sums optional bytes.
 
 ### Per-memory outcome labels (`perId`)
@@ -153,6 +153,6 @@ Run the focused tests again with snapshot comparison enabled using the command u
 
 ## 6. When a real runtime A/B is needed
 
-This baseline shows that the selected context is correct and stable on fixed inputs. It does not show that an agent behaves better. Run a real runtime A/B when you need to claim reduced exploration, fewer wakes, or better task outcome. Hold constant: the model and version, the task set, and the environment (repository state, tools, sandbox); change only the context setting; score with an independent grader, not the same model. Record cost and wake counts separately from quality. See the follow-up section of issue #246.
+The harness checks repeatability on fixed inputs, asserts fixture invariants, and records measured quality on labeled cases in the baseline, including the known synonym miss. Run a real runtime A/B to evaluate reduced exploration, fewer wakes, or better task outcomes. Keep the model and version, task set, and environment (repository state, tools, sandbox) fixed. Vary only the context setting and use an independent grader that differs from the model under test. Record cost and wake counts separately from quality. See the follow-up section of issue #246.
 
 This MVI itself uses no paid model, no network call and no new CLI command or config field.
