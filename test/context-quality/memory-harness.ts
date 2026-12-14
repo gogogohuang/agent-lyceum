@@ -128,6 +128,8 @@ export function buildMemoryReport(cases: readonly MemoryCase[], settings: Memory
   });
   const metricNames = ["precisionAtK", "recallAtK", "mrr", "requiredRecall", "relevantOptionalRecall"] as const;
   const noRel = rows.filter((r) => r.relevant.length === 0);
+  const casesWithFalseRetrieval = noRel.filter((r) => r.falseRetrievals.length > 0).length;
+  const rate: Ratio = noRel.length === 0 ? "n/a" : casesWithFalseRetrieval / noRel.length;
   return {
     fixtureVersion: MEMORY_FIXTURE_VERSION,
     config: {
@@ -144,8 +146,9 @@ export function buildMemoryReport(cases: readonly MemoryCase[], settings: Memory
       optionalBytes: rows.reduce((n, r) => n + r.optionalBytes, 0),
       noRelevantMisRetrieval: {
         cases: noRel.length,
-        casesWithFalseRetrieval: noRel.filter((r) => r.falseRetrievals.length > 0).length,
+        casesWithFalseRetrieval,
         falseRetrievalIds: noRel.flatMap((r) => r.falseRetrievals),
+        rate,
       },
     },
   };

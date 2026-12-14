@@ -349,7 +349,8 @@
       "falseRetrievalIds": [
         "global:mirror-bathroom.md",
         "project:calibration-lab.md"
-      ]
+      ],
+      "rate": 1
     }
   }
 }

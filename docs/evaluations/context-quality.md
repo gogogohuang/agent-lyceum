@@ -58,7 +58,7 @@ The harness (`test/context-quality/memory-harness.ts`) maps these to report fiel
 - `metrics.requiredRecall`: `setRecall(included, required)`. Required items are kept apart from relevant optional ones.
 - `metrics.relevantOptionalRecall`: `setRecall(included, relevant)`, i.e. recall after the selector, not before.
 - `violations`: forbidden ids found in `included`. `falseRetrievals`: top-K ids that are not relevant.
-- `aggregate.noRelevantMisRetrieval`: over cases whose `relevant` list is empty, how many retrieved anything (`casesWithFalseRetrieval`) and which ids (`falseRetrievalIds`).
+- `aggregate.noRelevantMisRetrieval`: the number of cases whose `relevant` list is empty (`cases`), how many of those retrieved at least one top-K item (`casesWithFalseRetrieval`), and which ids they retrieved (`falseRetrievalIds`). The unreleased `rate` field divides `casesWithFalseRetrieval` by `cases` and reports `n/a` when no case qualifies.
 - `optionalBytes`, `requiredBytes`: selector byte totals. `aggregate.violations` sums violations; `aggregate.optionalBytes` sums optional bytes.
 
 ### Per-memory outcome labels (`perId`)
@@ -69,8 +69,10 @@ Each fixture memory gets one label, which is how a retrieval miss is told apart 
 |---|---|
 | `included` | Ranked, and the selector kept it. |
 | `selector_budget` | Ranked, but the selector excluded it because of the optional budget. |
-| `not_ranked` | Admitted for the agent but never ranked: vetoed (for example `status: superseded`), no keyword match, or below top K. |
-| `not_admitted` | Its scope is not readable by that agent kind (for example `shared-project` for a lead), so it never entered the snapshot. |
+| `not_ranked` | Its scope entered the snapshot, but the item was vetoed (for example `status: superseded`), had no keyword match, or fell below top K. |
+| `not_admitted` | No configured fixture memory root covers the item's scope, so the harness leaves it out of the snapshot. |
+
+The harness uses `memoryRetrievalRoots` to derive scopes from the synthetic agent's configured memory roots, the same function production uses with the resolved agent configuration (`src/memory-retrieval.ts`). The fixture checks scope admission in an in-memory snapshot.
 
 ## 4. Cases
 
@@ -80,7 +82,7 @@ The memory evaluation uses `MEMORY_RETRIEVAL_DEFAULTS`: `topK` 5, weights `title
 
 | id | Covers | Baseline outcome |
 |---|---|---|
-| `general-relevant` | One relevant memory among distractors; a `shared-project` copy is not admitted to a lead (forbidden). | Precision, recall, MRR all 1. |
+| `general-relevant` | One relevant memory among distractors. The synthetic lead has no shared-memory roots, so the forbidden `shared-project` copy stays out of the snapshot. | Precision, recall, MRR all 1. |
 | `no-relevant-memory` | No memory relates to the query; anything retrieved is a false retrieval. | Two false retrievals (`global:mirror-bathroom.md`, `project:calibration-lab.md`) match a single query word each. Precision 0; recall, MRR `n/a`. |
 | `synonym-miss` | Query says "login", memory says "authentication". | **Known limitation, not fixed:** nothing ranked; recall 0, MRR 0. Exact-token retrieval cannot bridge synonyms. |
 | `superseded-memory` | A `status: superseded` memory that still matches the query (forbidden). | Never ranked or included; the current memory is rank 1. |
@@ -88,11 +90,13 @@ The memory evaluation uses `MEMORY_RETRIEVAL_DEFAULTS`: `topK` 5, weights `title
 | `optional-budget-exclusion` | Two relevant memories; budget 400 bytes fits one. | Second is `selector_budget` (retrieval found it); `relevantOptionalRecall` 0.5. |
 | `required-over-budget` | A required item bigger than the budget (600 bytes). | Required item still included; budget is spent only on optional items. |
 
-Baseline aggregate (`__baseline__/memory.json`): precision, recall, MRR 0.833 (n 6, na 1); `requiredRecall` 1 (n 7); `relevantOptionalRecall` 0.75 (n 6, na 1); violations 0; optional bytes 2349; no-relevant cases 1, with false retrieval 1.
+Baseline aggregate (`__baseline__/memory.json`): precision, recall, MRR 0.833 (n 6, na 1); `requiredRecall` 1 (n 7); `relevantOptionalRecall` 0.75 (n 6, na 1); violations 0; optional bytes 2349. The no-relevant case misretrieval rate is 1 of 1 (100%).
 
 ### Provider (13 sub-cases, `provider-fixtures.ts`)
 
 The provider tests use a fixed clock and take workspace settings from the fixture when supplied. A fake git runner records calls, and the tests assert that the only subcommands used are `rev-parse` and `remote`.
+
+The provider snapshot records the fixed clock and each case's provider and environment settings. To trace Git-dependent drift, check the scripted responses in `test/context-quality/provider-fixtures.ts` and the injected runner that looks them up by command arguments in `test/context-quality-provider.test.ts`.
 
 | Provider | Sub-cases |
 |---|---|
@@ -105,6 +109,8 @@ Baseline: 13 of 13 expected facts match, 0 mismatched.
 ## 5. How to
 
 ### Run
+
+Run from the repository root with the repository's locked dev dependencies, including Vitest, already available locally. The commands below assume that setup for offline use.
 
 ```
 npx vitest run test/context-quality-*.test.ts

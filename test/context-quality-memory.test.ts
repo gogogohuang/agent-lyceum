@@ -68,6 +68,28 @@ describe("context quality: memory retrieval + selector", () => {
     ]);
   });
 
+  it("reports a misretrieval rate of 1 for the checked-in cases", () => {
+    const report = buildMemoryReport(MEMORY_CASES, settings);
+    expect(report.aggregate.noRelevantMisRetrieval).toHaveProperty("rate", 1);
+  });
+
+  it("reports an n/a misretrieval rate when every case has relevant memories", () => {
+    const report = buildMemoryReport([byId("general-relevant")], settings);
+    expect(report.aggregate.noRelevantMisRetrieval).toHaveProperty("rate", "n/a");
+  });
+
+  it("reports a misretrieval rate of 0 when an eligible case retrieves nothing", () => {
+    const report = buildMemoryReport([{ ...byId("no-relevant-memory"), memories: [] }], settings);
+    expect(report.aggregate.noRelevantMisRetrieval).toHaveProperty("rate", 0);
+  });
+
+  it("divides affected cases by all eligible cases", () => {
+    const noRelevant = byId("no-relevant-memory");
+    const empty = { ...noRelevant, id: "no-relevant-empty", memories: [] };
+    const report = buildMemoryReport([noRelevant, empty, byId("general-relevant")], settings);
+    expect(report.aggregate.noRelevantMisRetrieval).toHaveProperty("rate", 0.5);
+  });
+
   it("is deterministic across two evaluations", () => {
     expect(buildMemoryReport(MEMORY_CASES, settings)).toEqual(buildMemoryReport(MEMORY_CASES, settings));
   });
