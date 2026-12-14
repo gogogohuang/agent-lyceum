@@ -162,6 +162,8 @@ function interpretClaude(j: ClaudeResult | undefined, stdout: string, stderr: st
     ok,
     text: String(j.result ?? ""),
     sessionId: j.session_id,
+    // `usage` is the only source: `iterations` and `modelUsage` repeat it. `input_tokens` already excludes cache.
+    inputTokens: j.usage?.input_tokens,
     outputTokens: j.usage?.output_tokens,
     cacheReadTokens: j.usage?.cache_read_input_tokens,
     cacheWriteTokens: j.usage?.cache_creation_input_tokens,
@@ -196,7 +198,7 @@ function claudeStream(): StreamParser {
 interface ClaudeResult {
   result?: string;
   session_id?: string;
-  usage?: { output_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number };
+  usage?: { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number };
   is_error?: boolean;
 }
 

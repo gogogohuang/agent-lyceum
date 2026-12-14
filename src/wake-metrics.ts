@@ -32,6 +32,7 @@ import path from "node:path";
 import { cutUtf8, appendJsonLine } from "./fs-util.js";
 import type { MemorySkips } from "./memory-retrieval.js";
 import { promptSourceBytes, type PromptSegment, type PromptSource } from "./prompt.js";
+import type { Runtime } from "./schema.js";
 
 /** Must match `MEMRET_ID_PREFIX` in `memory-retrieval-context.ts` (kept local to avoid a write-cycle). */
 const MEMRET_ID_PREFIX = "memret:";
@@ -81,7 +82,16 @@ export type WakeMemoryRetrievalMetric =
       retrieved: { id: string; score: number; reasons: string[] }[];
     };
 
-export interface WakeMetricRow {
+/** Token fields of a row (#209 S4); see `WakeResult` for the definitions. Each is absent when not reported. */
+export const TOKEN_FIELDS = ["inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens"] as const;
+export type TokenField = (typeof TOKEN_FIELDS)[number];
+export type WakeTokens = Partial<Record<TokenField, number>>;
+
+export const isTokenCount = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
+
+export interface WakeMetricRow extends WakeTokens {
+  /** Runtime that executed the attempt; absent on older rows. */
+  runtime?: Runtime;
   kind: "wake";
   runId: string;
   wakeId: string;
@@ -168,7 +178,8 @@ export function classifyWakeReason(i: WakeReasonInput): string {
   return mailWakeReason(first.type);
 }
 
-export function buildWakeMetricRow(input: {
+export function buildWakeMetricRow(input: WakeTokens & {
+  runtime?: Runtime;
   runId: string;
   round: number;
   agentId: string;
@@ -196,6 +207,12 @@ export function buildWakeMetricRow(input: {
     attempt: input.attempt,
     outcome: input.ok ? "success" : "failed",
   };
+  if (input.runtime !== undefined) row.runtime = input.runtime;
+  for (const field of TOKEN_FIELDS) {
+    // An unusable number from a CLI is dropped here, so it cannot make the reader reject the whole row.
+    const v: unknown = input[field];
+    if (isTokenCount(v)) row[field] = v;
+  }
   if (input.durationMs !== undefined) row.durationMs = input.durationMs;
   if (input.contextBuildMs !== undefined) row.contextBuildMs = input.contextBuildMs;
   if (input.runtimeMs !== undefined) row.runtimeMs = input.runtimeMs;

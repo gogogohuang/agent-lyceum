@@ -54,6 +54,39 @@ export function codexOutputTokens(jsonl: string): number | undefined {
   return total;
 }
 
+interface CodexInputUsage {
+  inputTokens?: number;
+  cacheReadTokens?: number;
+}
+
+/**
+ * Adds one line's `turn.completed` input usage. Codex `input_tokens` includes `cached_input_tokens`, so uncached input is
+ * the difference. A turn that lacks either number (or reports more cached than input) leaves the field unknown for the
+ * whole invocation: a partial sum is never reported. `cache_write_input_tokens` and `reasoning_output_tokens` are not read.
+ */
+function inputUsageAdder(): { line(text: string): void; usage(): CodexInputUsage } {
+  let turns = 0;
+  let input: number | undefined = 0;
+  let cached: number | undefined = 0;
+  return {
+    line(text) {
+      if (!text.trim().startsWith("{")) return;
+      try {
+        const j = JSON.parse(text);
+        if (j.type !== "turn.completed") return;
+        turns++;
+        const all: unknown = j.usage?.input_tokens;
+        const hit: unknown = j.usage?.cached_input_tokens;
+        cached = typeof hit === "number" && cached !== undefined ? cached + hit : undefined;
+        input = typeof all === "number" && typeof hit === "number" && hit <= all && input !== undefined ? input + all - hit : undefined;
+      } catch {
+        /* not json */
+      }
+    },
+    usage: () => (turns ? { inputTokens: input, cacheReadTokens: cached } : {}),
+  };
+}
+
 /** Codex has one `web_search` setting: `cached` answers from an index, `live` browses. */
 const CODEX_WEB_SEARCH = { none: "disabled", search: "cached", fetch: "live" } as const;
 
@@ -85,6 +118,9 @@ export function buildCodexInvocation(raw: WakeInput): Invocation {
     ? ["exec", "resume", input.sessionId, "-c", 'sandbox_mode="workspace-write"', ...common, "-"]
     : ["exec", "-C", repo, "-s", "workspace-write", "--skip-git-repo-check", ...common, "-"];
 
+  // Not verified whether a resumed session's `turn.completed` counts this invocation or the whole thread: flag it.
+  const cumulative = input.sessionId ? ({ sessionCumulative: true } as const) : {};
+
   return {
     cmd: "codex",
     args,
@@ -93,19 +129,23 @@ export function buildCodexInvocation(raw: WakeInput): Invocation {
     cwd: repo,
     env: { ...process.env, AGENT_LYCEUM_AGENT: agent.name },
     parse({ stdout, stderr, code }) {
-      return finishCodex(lastFile, findSessionId(stdout), codexOutputTokens(stdout), stdout, stderr, code);
+      const inputs = inputUsageAdder();
+      for (const l of stdout.split("\n")) inputs.line(l);
+      return { ...finishCodex(lastFile, findSessionId(stdout), codexOutputTokens(stdout), stdout, stderr, code), ...inputs.usage(), ...cumulative };
     },
     stream(): StreamParser {
-      // one pass over the events as they arrive; only the session id and the token total are kept
+      // one pass over the events as they arrive; only the session id and the token totals are kept
       let sessionId: string | undefined;
       let tokens: number | undefined;
+      const inputs = inputUsageAdder();
       return {
         line(l) {
           sessionId ??= sessionIdOf(l);
           const n = tokensOf(l);
           if (n !== undefined) tokens = (tokens ?? 0) + n;
+          inputs.line(l);
         },
-        finish: ({ code, stdoutTail, stderrTail }) => finishCodex(lastFile, sessionId, tokens, stdoutTail, stderrTail, code),
+        finish: ({ code, stdoutTail, stderrTail }) => ({ ...finishCodex(lastFile, sessionId, tokens, stdoutTail, stderrTail, code), ...inputs.usage(), ...cumulative }),
       };
     },
   };

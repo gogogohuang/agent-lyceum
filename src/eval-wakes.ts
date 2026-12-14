@@ -13,7 +13,7 @@ import {
   type WakeMetricsReadDiagnostics,
   type WakeMetricsReadResult,
 } from "./wake-metrics-read.js";
-import type { WakeMetricRow } from "./wake-metrics.js";
+import { TOKEN_FIELDS, type TokenField, type WakeMetricRow } from "./wake-metrics.js";
 import type { WakeSkipReason } from "./wake-skip.js";
 import { WAKE_SKIP_REASONS } from "./wake-skip.js";
 
@@ -35,6 +35,15 @@ export interface SourceBytesStat {
   average: number | null;
   n: number;
 }
+
+export interface TokenStat extends SampleStat {
+  /** Kept rows (attempts) in scope. */
+  attempts: number;
+  /** True only when `total` covers every attempt: n == attempts and no attempt is missing from the metrics. */
+  complete: boolean;
+}
+
+export type TokenStats = Record<TokenField, TokenStat>;
 
 export interface WakeCoverage {
   /** Distinct rounds in state.wakes across selected finished runs (denominator). */
@@ -110,10 +119,9 @@ export interface WakeEvalReport {
     blocked: null;
     cancelled: number;
   };
-  tokens: {
-    inputTokens: null;
-    outputTokens: null;
-    cacheReadTokens: null;
+  tokens: TokenStats & {
+    /** Keyed by the row's runtime; `unknown` for rows that do not record one. */
+    byRuntime: Record<string, TokenStats & { attempts: number }>;
     note: string;
   };
   coverage: WakeCoverage;
@@ -161,6 +169,37 @@ function emptySourceAcc(): Record<PromptSource, AccSample> {
 export const COVERAGE_NOTE =
   "Coverage is measured against recorded wake state (state.wakes). A crash between state save and metrics append can leave gaps; persistence is best-effort (no fsync, not atomic).";
 
+export const TOKENS_NOTE =
+  "input = input not read from cache (claude also excludes cache writes; codex cache writes are not collected and may be inside input). Runtimes count tokens differently: compare per runtime. A partial total is a lower bound. No savings are implied.";
+
+interface TokenAcc {
+  attempts: number;
+  fields: Record<TokenField, AccSample>;
+}
+
+function emptyTokenAcc(): TokenAcc {
+  const fields = {} as Record<TokenField, AccSample>;
+  for (const f of TOKEN_FIELDS) fields[f] = emptyAcc();
+  return { attempts: 0, fields };
+}
+
+function addTokens(a: TokenAcc, row: WakeMetricRow): void {
+  a.attempts++;
+  for (const f of TOKEN_FIELDS) {
+    const v = row[f];
+    if (v !== undefined) addSample(a.fields[f], v);
+  }
+}
+
+function toTokenStats(a: TokenAcc, allAttemptsKept: boolean): TokenStats {
+  const out = {} as TokenStats;
+  for (const f of TOKEN_FIELDS) {
+    const s = toStat(a.fields[f]);
+    out[f] = { ...s, attempts: a.attempts, complete: allAttemptsKept && s.n > 0 && s.n === a.attempts };
+  }
+  return out;
+}
+
 export const LEGACY_COVERAGE_HINT =
   "Legacy rounds count as not covered. For an instrumented-only picture compare roundsWithRow to roundsInInstrumentedRuns.";
 
@@ -196,10 +235,20 @@ function applyRow(
     wakesWithResolution: { n: number };
     resolutionFactBytes: AccSample;
     providerDuration: AccSample;
+    tokensByRuntime: Map<string, TokenAcc>;
+    tokens: TokenAcc;
     outcomesByProvider: Map<string, { resolved: number; unavailable: number; ambiguous: number }>;
   },
 ): void {
   acc.totalWakes.n++;
+  addTokens(acc.tokens, row);
+  const runtimeKey = row.runtime ?? "unknown";
+  let runtimeAcc = acc.tokensByRuntime.get(runtimeKey);
+  if (!runtimeAcc) {
+    runtimeAcc = emptyTokenAcc();
+    acc.tokensByRuntime.set(runtimeKey, runtimeAcc);
+  }
+  addTokens(runtimeAcc, row);
   if (row.attempt === 0) acc.attemptZero.n++;
   acc.reasonCounts.set(row.reason, (acc.reasonCounts.get(row.reason) ?? 0) + 1);
   if (row.durationMs !== undefined) addSample(acc.duration, row.durationMs);
@@ -292,7 +341,12 @@ export function aggregateWakeMetrics(input: AggregateWakeMetricsInput): WakeEval
   const providerDuration = emptyAcc();
   const outcomesByProvider = new Map<string, { resolved: number; unavailable: number; ambiguous: number }>();
 
+  const tokens = emptyTokenAcc();
+  const tokensByRuntime = new Map<string, TokenAcc>();
+
   const rowAcc = {
+    tokens,
+    tokensByRuntime,
     totalWakes,
     attemptZero,
     reasonCounts,
@@ -396,6 +450,17 @@ export function aggregateWakeMetrics(input: AggregateWakeMetricsInput): WakeEval
   const reasonOut: Record<string, number> = Object.create(null) as Record<string, number>;
   for (const [k, v] of reasonCounts) reasonOut[k] = v;
 
+  // A total is complete only if no attempt can be missing from the kept rows.
+  const allAttemptsKept =
+    input.skipped === 0 &&
+    roundsWithRow.size === denominatorRounds &&
+    orphanRows + malformedLines + invalidRows + tornTails + overLongLines + truncatedReads === 0;
+  const byRuntime: Record<string, TokenStats & { attempts: number }> = Object.create(null) as Record<
+    string,
+    TokenStats & { attempts: number }
+  >;
+  for (const [runtime, a] of tokensByRuntime) byRuntime[runtime] = { ...toTokenStats(a, allAttemptsKept), attempts: a.attempts };
+
   return {
     runsSelected: input.runs.length,
     skipped: input.skipped,
@@ -426,12 +491,7 @@ export function aggregateWakeMetrics(input: AggregateWakeMetricsInput): WakeEval
       };
     })(),
     outcomes: { success: success.n, failed: failed.n, blocked: null, cancelled: cancelled.n },
-    tokens: {
-      inputTokens: null,
-      outputTokens: null,
-      cacheReadTokens: null,
-      note: "not collected in Phase 1",
-    },
+    tokens: { ...toTokenStats(tokens, allAttemptsKept), byRuntime, note: TOKENS_NOTE },
     coverage: {
       denominatorRounds,
       roundsWithRow: roundsWithRow.size,
@@ -467,6 +527,15 @@ function fmtSample(label: string, s: SampleStat, unit = ""): string {
 function fmtPct(n: number | null): string {
   if (n === null) return "n/a";
   return `${Math.round(n * 10) / 10}%`;
+}
+
+function fmtTokens(prefix: string, stats: TokenStats): string[] {
+  return TOKEN_FIELDS.map((f) => {
+    const s = stats[f];
+    const label = `${prefix}.${f.replace("Tokens", "")}`;
+    if (s.n === 0) return `${label}  n/a (n=0/${s.attempts} attempts)`;
+    return `${label}  total ${s.total}  n=${s.n}/${s.attempts} attempts${s.complete ? "" : "  (partial)"}`;
+  });
 }
 
 /** Traditional Chinese labels; English field names where existing eval output keeps them. */
@@ -518,7 +587,13 @@ export function formatWakes(report: WakeEvalReport): string {
   lines.push(
     `outcome  success=${report.outcomes.success}  failed=${report.outcomes.failed}  cancelled=${report.outcomes.cancelled}  blocked=n/a (not classified in Phase 1)`,
   );
-  lines.push(`tokens  input/output/cacheRead=n/a (${report.tokens.note})`);
+  lines.push(...fmtTokens("tokens", report.tokens));
+  const runtimes = Object.keys(report.tokens.byRuntime).sort();
+  if (runtimes.length > 1) {
+    lines.push(`tokens  mixed runtimes (${runtimes.join(", ")}): totals above are not comparable across them`);
+  }
+  for (const r of runtimes) lines.push(...fmtTokens(`tokens[${r}]`, report.tokens.byRuntime[r]!));
+  lines.push(`tokens  note: ${report.tokens.note}`);
   const c = report.coverage;
   lines.push(
     `coverage  ${fmtPct(c.coveragePct)}  roundsWithRow=${c.roundsWithRow}/${c.denominatorRounds}  roundsInInstrumentedRuns=${c.roundsInInstrumentedRuns}  legacyRuns=${c.legacyRuns} (rounds ${c.legacyRounds})  unreadableFiles=${c.unreadableFiles} (rounds ${c.unreadableRounds})  interruptedWithoutRow=${c.interruptedWithoutRow}  otherMissing=${c.otherMissingRounds}`,

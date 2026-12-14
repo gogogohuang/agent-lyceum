@@ -275,6 +275,11 @@ const WAIT_TEXT: Record<string, string> = {
 };
 
 
+/** Token fields for a wake-metrics row; a session-cumulative count is not this attempt's own, so it is left out. */
+function metricTokens({ sessionCumulative, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens }: NonNullable<WakeResult["killedUsage"]>) {
+  return sessionCumulative ? {} : { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens };
+}
+
 export class RunSession {
   private readonly opts: RunOptions;
   private readonly resume: RunState | undefined;
@@ -1252,8 +1257,12 @@ export class RunSession {
           state.session_mail = { ...state.session_mail, [sessionKey]: tag };
         }
         if (result.outputTokens) state.output_tokens += result.outputTokens;
-        state.cache_read_tokens += result.cacheReadTokens ?? 0;
-        state.cache_write_tokens += result.cacheWriteTokens ?? 0;
+        // state.json and `status` count prompt cache for claude only; codex cache usage goes to wake metrics alone.
+        const cacheInState = c.runtime !== "codex";
+        const cacheReadTokens = cacheInState ? result.cacheReadTokens : undefined;
+        const cacheWriteTokens = cacheInState ? result.cacheWriteTokens : undefined;
+        state.cache_read_tokens += cacheReadTokens ?? 0;
+        state.cache_write_tokens += cacheWriteTokens ?? 0;
         delete state.active[agent.name];
         // With a chain only: which model ran, what it replaced, why it failed.
         const which = chain ? { runtime: c.runtime, model: c.model, fallback_from: c.primary || c.tiered ? undefined : modelLabel(replaced ?? ceiling), kind: result.kind } : {};
@@ -1264,8 +1273,8 @@ export class RunSession {
           duration_ms: Date.now() - started,
           ok: result.ok,
           output_tokens: result.outputTokens,
-          cache_read_tokens: result.cacheReadTokens,
-          cache_write_tokens: result.cacheWriteTokens,
+          cache_read_tokens: cacheReadTokens,
+          cache_write_tokens: cacheWriteTokens,
           handling,
           error: result.error,
           ...which,
@@ -1322,6 +1331,8 @@ export class RunSession {
               durationMs,
               contextBuildMs,
               runtimeMs,
+              runtime: c.runtime,
+              ...metricTokens(result.killedUsage ?? result),
               contextBytes: context?.total,
               contextSources: context?.bySource,
               contextBytesBeforeSelection: before?.total,

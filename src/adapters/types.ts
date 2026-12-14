@@ -29,10 +29,22 @@ export interface WakeResult {
   ok: boolean;
   text: string;
   sessionId?: string;
+  /**
+   * Token usage as reported by the runtime; absent = not reported (never 0, never estimated). `inputTokens` is uncached
+   * input: it excludes cache reads and, for Claude, cache writes. Codex cache writes are not collected and may be included.
+   */
+  inputTokens?: number;
   outputTokens?: number;
-  /** Prompt-cache usage (claude only): input tokens read from / written to the cache. */
+  /** Prompt-cache usage: input tokens read from / written to the cache. */
   cacheReadTokens?: number;
   cacheWriteTokens?: number;
+  /** The counts may include earlier invocations of the resumed session, so they are not this attempt's own. */
+  sessionCumulative?: true;
+  /**
+   * Usage printed before a timeout or cancel killed the process. Kept apart from the fields above so that state.json
+   * counts exactly what it did before; only wake metrics read it.
+   */
+  killedUsage?: Pick<Parsed, "inputTokens" | "outputTokens" | "cacheReadTokens" | "cacheWriteTokens" | "sessionCumulative">;
   exitCode: number | null;
   timedOut: boolean;
   error?: string;
@@ -46,9 +58,11 @@ export type Parsed = {
   ok: boolean;
   text: string;
   sessionId?: string;
+  inputTokens?: number;
   outputTokens?: number;
   cacheReadTokens?: number;
   cacheWriteTokens?: number;
+  sessionCumulative?: true;
   error?: string;
   /** Set on failure only; `unknown` when no rule recognizes the output. */
   kind?: ErrorKind;

@@ -264,8 +264,8 @@ describe("eval commands", { timeout: 30_000 }, () => {
     expect(j.coverage.legacyRuns).toBe(1);
     expect(j.coverage.roundsInInstrumentedRuns).toBe(1);
     expect(j.outcomes.blocked).toBeNull();
-    expect(j.tokens.inputTokens).toBeNull();
-    expect(j.tokens.cacheReadTokens).toBeNull();
+    expect(j.tokens.inputTokens).toMatchObject({ total: null, n: 0 });
+    expect(j.tokens.cacheReadTokens).toMatchObject({ total: null, n: 0 });
     expect(j.tokens).not.toHaveProperty("cachedInputTokens");
 
     expect(run(["eval", "wakes", "-p", "demo", "--playbook", "nosuch"]).out).toContain("無資料");
