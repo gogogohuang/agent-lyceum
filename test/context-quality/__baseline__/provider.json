@@ -1,0 +1,388 @@
+{
+  "fixtureVersion": 1,
+  "settings": {
+    "now": "2026-01-01T00:00:00.000Z"
+  },
+  "cases": [
+    {
+      "id": "repository-normal",
+      "settings": {
+        "providers": [
+          "repository"
+        ],
+        "directory": "create",
+        "files": {}
+      },
+      "providers": [
+        {
+          "provider": "repository",
+          "expected": {
+            "status": "resolved",
+            "reason": null,
+            "value": "github.com/acme/widgets"
+          },
+          "actual": {
+            "status": "resolved",
+            "reason": null,
+            "value": "github.com/acme/widgets"
+          },
+          "match": true
+        }
+      ],
+      "matched": 1,
+      "total": 1
+    },
+    {
+      "id": "repository-normal-userinfo-stripped",
+      "settings": {
+        "providers": [
+          "repository"
+        ],
+        "directory": "create",
+        "files": {}
+      },
+      "providers": [
+        {
+          "provider": "repository",
+          "expected": {
+            "status": "resolved",
+            "reason": null,
+            "value": "github.com/acme/widgets"
+          },
+          "actual": {
+            "status": "resolved",
+            "reason": null,
+            "value": "github.com/acme/widgets"
+          },
+          "match": true
+        }
+      ],
+      "matched": 1,
+      "total": 1
+    },
+    {
+      "id": "repository-missing-not-work-tree",
+      "settings": {
+        "providers": [
+          "repository"
+        ],
+        "directory": "create",
+        "files": {}
+      },
+      "providers": [
+        {
+          "provider": "repository",
+          "expected": {
+            "status": "unavailable",
+            "reason": "missing",
+            "value": null
+          },
+          "actual": {
+            "status": "unavailable",
+            "reason": "missing",
+            "value": null
+          },
+          "match": true
+        }
+      ],
+      "matched": 1,
+      "total": 1
+    },
+    {
+      "id": "repository-missing-bare-repo",
+      "settings": {
+        "providers": [
+          "repository"
+        ],
+        "directory": "create",
+        "files": {}
+      },
+      "providers": [
+        {
+          "provider": "repository",
+          "expected": {
+            "status": "unavailable",
+            "reason": "missing",
+            "value": null
+          },
+          "actual": {
+            "status": "unavailable",
+            "reason": "missing",
+            "value": null
+          },
+          "match": true
+        }
+      ],
+      "matched": 1,
+      "total": 1
+    },
+    {
+      "id": "repository-missing-no-origin",
+      "settings": {
+        "providers": [
+          "repository"
+        ],
+        "directory": "create",
+        "files": {}
+      },
+      "providers": [
+        {
+          "provider": "repository",
+          "expected": {
+            "status": "unavailable",
+            "reason": "missing",
+            "value": null
+          },
+          "actual": {
+            "status": "unavailable",
+            "reason": "missing",
+            "value": null
+          },
+          "match": true
+        }
+      ],
+      "matched": 1,
+      "total": 1
+    },
+    {
+      "id": "repository-ambiguous-no-repo-segment",
+      "settings": {
+        "providers": [
+          "repository"
+        ],
+        "directory": "create",
+        "files": {}
+      },
+      "providers": [
+        {
+          "provider": "repository",
+          "expected": {
+            "status": "ambiguous",
+            "reason": "unrecognized",
+            "value": null
+          },
+          "actual": {
+            "status": "ambiguous",
+            "reason": "unrecognized",
+            "value": null
+          },
+          "match": true
+        }
+      ],
+      "matched": 1,
+      "total": 1
+    },
+    {
+      "id": "repository-ambiguous-local-path",
+      "settings": {
+        "providers": [
+          "repository"
+        ],
+        "directory": "create",
+        "files": {}
+      },
+      "providers": [
+        {
+          "provider": "repository",
+          "expected": {
+            "status": "ambiguous",
+            "reason": "unrecognized",
+            "value": null
+          },
+          "actual": {
+            "status": "ambiguous",
+            "reason": "unrecognized",
+            "value": null
+          },
+          "match": true
+        }
+      ],
+      "matched": 1,
+      "total": 1
+    },
+    {
+      "id": "workspace-normal",
+      "settings": {
+        "providers": [
+          "workspace"
+        ],
+        "directory": "create",
+        "files": {},
+        "workspace": {
+          "projectDir": "/fixture/project",
+          "readOnly": false
+        }
+      },
+      "providers": [
+        {
+          "provider": "workspace",
+          "expected": {
+            "status": "resolved",
+            "reason": null,
+            "value": "cwd=\"<DIR>\", HEAD=0123456789abcdef0123456789abcdef01234567, writes subject to run policy, project checkout=\"/fixture/project\""
+          },
+          "actual": {
+            "status": "resolved",
+            "reason": null,
+            "value": "cwd=\"<DIR>\", HEAD=0123456789abcdef0123456789abcdef01234567, writes subject to run policy, project checkout=\"/fixture/project\""
+          },
+          "match": true
+        }
+      ],
+      "matched": 1,
+      "total": 1
+    },
+    {
+      "id": "workspace-missing-no-head",
+      "settings": {
+        "providers": [
+          "workspace"
+        ],
+        "directory": "create",
+        "files": {},
+        "workspace": {
+          "projectDir": "/fixture/project",
+          "readOnly": false
+        }
+      },
+      "providers": [
+        {
+          "provider": "workspace",
+          "expected": {
+            "status": "unavailable",
+            "reason": "missing",
+            "value": null
+          },
+          "actual": {
+            "status": "unavailable",
+            "reason": "missing",
+            "value": null
+          },
+          "match": true
+        }
+      ],
+      "matched": 1,
+      "total": 1
+    },
+    {
+      "id": "workspace-missing-malformed-head",
+      "settings": {
+        "providers": [
+          "workspace"
+        ],
+        "directory": "create",
+        "files": {}
+      },
+      "providers": [
+        {
+          "provider": "workspace",
+          "expected": {
+            "status": "unavailable",
+            "reason": "missing",
+            "value": null
+          },
+          "actual": {
+            "status": "unavailable",
+            "reason": "missing",
+            "value": null
+          },
+          "match": true
+        }
+      ],
+      "matched": 1,
+      "total": 1
+    },
+    {
+      "id": "verification-environment-normal",
+      "settings": {
+        "providers": [
+          "verification_environment"
+        ],
+        "directory": "create",
+        "files": {
+          "package.json": "{}",
+          "pnpm-lock.yaml": "lockfileVersion: 9\n"
+        }
+      },
+      "providers": [
+        {
+          "provider": "verification_environment",
+          "expected": {
+            "status": "resolved",
+            "reason": null,
+            "value": "\".\": pnpm-lock.yaml; local node_modules missing (check workspace root for shared dependencies)"
+          },
+          "actual": {
+            "status": "resolved",
+            "reason": null,
+            "value": "\".\": pnpm-lock.yaml; local node_modules missing (check workspace root for shared dependencies)"
+          },
+          "match": true
+        }
+      ],
+      "matched": 1,
+      "total": 1
+    },
+    {
+      "id": "verification-environment-missing-no-package",
+      "settings": {
+        "providers": [
+          "verification_environment"
+        ],
+        "directory": "create",
+        "files": {}
+      },
+      "providers": [
+        {
+          "provider": "verification_environment",
+          "expected": {
+            "status": "unavailable",
+            "reason": "missing",
+            "value": null
+          },
+          "actual": {
+            "status": "unavailable",
+            "reason": "missing",
+            "value": null
+          },
+          "match": true
+        }
+      ],
+      "matched": 1,
+      "total": 1
+    },
+    {
+      "id": "verification-environment-missing-dir",
+      "settings": {
+        "providers": [
+          "verification_environment"
+        ],
+        "directory": "absent",
+        "files": {}
+      },
+      "providers": [
+        {
+          "provider": "verification_environment",
+          "expected": {
+            "status": "unavailable",
+            "reason": "missing",
+            "value": null
+          },
+          "actual": {
+            "status": "unavailable",
+            "reason": "missing",
+            "value": null
+          },
+          "match": true
+        }
+      ],
+      "matched": 1,
+      "total": 1
+    }
+  ],
+  "aggregate": {
+    "cases": 13,
+    "matched": 13,
+    "mismatched": 0
+  }
+}
