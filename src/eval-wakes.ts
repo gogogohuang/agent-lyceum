@@ -170,7 +170,7 @@ export const COVERAGE_NOTE =
   "Coverage is measured against recorded wake state (state.wakes). A crash between state save and metrics append can leave gaps; persistence is best-effort (no fsync, not atomic).";
 
 export const TOKENS_NOTE =
-  "input = input not read from cache (claude also excludes cache writes; codex cache writes are not collected and may be inside input). Runtimes count tokens differently: compare per runtime. A partial total is a lower bound. No savings are implied.";
+  "input = input not read from cache (claude also excludes cache writes; codex cache writes are recorded when reported and may be included in codex input, unverified). Runtimes count tokens differently: compare per runtime. A partial total is a lower bound. No savings are implied.";
 
 interface TokenAcc {
   attempts: number;
