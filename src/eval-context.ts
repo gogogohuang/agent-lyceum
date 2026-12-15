@@ -1,26 +1,34 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { ResolvedAgent, ResolvedProject } from "./config.js";
 import { countInjections, type DupReport, type DupSource, findDuplicates } from "./context-dup.js";
 import type { EvalRun } from "./eval-metrics.js";
 import { readRegularFileCappedNoFollow } from "./fs-util.js";
-import { commonFile, memoryDirs } from "./policy.js";
-import { effectiveActive, listRecords, RECORD_KINDS } from "./records.js";
+import { memoryRetrievalRoots } from "./memory-retrieval.js";
+import { commonFile } from "./policy.js";
+import { COMMON_LIMIT, CONTEXT_LIMIT, MEMORY_INDEX_LIMIT, PERSONA_LIMIT } from "./prompt.js";
+import { listRecords, RECORD_KINDS, recordsViewParts } from "./records.js";
 import { readWakeMetricsForRun } from "./wake-metrics-read.js";
 
 /** An agent whose same-prompt duplicate text reaches this many bytes makes the verdict "significant". */
 export const DUP_SIGNIFICANT_BYTES = 1024;
 
-const FILE_CAP = 256 * 1024;
-const MAX_DEPTH = 4;
-const MAX_FILES = 200;
 const TOP_GROUPS = 3;
 const TOP_INJECTIONS = 10;
+
+export interface InjectionCount {
+  label: string;
+  count: number;
+}
 
 export interface ContextAuditReport {
   agents: { name: string; promptFileBytes: number; samePromptDuplicateBytes: number; groups: DupReport["groups"] }[];
   crossFile: { persona: DupReport };
-  injections: { id: string; count: number }[] | null;
+  /** Optional context items (mail, retrieved memory, environment facts) by path-free label. */
+  injections: InjectionCount[] | null;
+  /** Memory indexes: required, so each one is in every wake of its agent. */
+  requiredInjections: InjectionCount[] | null;
   wakesWithItems: number | null;
   skippedFiles: number;
   significant: boolean;
@@ -30,83 +38,101 @@ interface Skips {
   n: number;
 }
 
-/** Read one regular file (never through a symlink, at most 256 KiB); a refusal counts as skipped. */
-function readSource(file: string, label: string, kind: DupSource["kind"], skips: Skips, optional = false): DupSource | undefined {
-  const r = readRegularFileCappedNoFollow(file, FILE_CAP);
+/**
+ * Read one regular file the way the prompt builder does, cut at `limit` bytes (never through a symlink).
+ * A refusal counts as skipped; a missing optional file does not.
+ */
+function readSource(file: string, limit: number, label: string, kind: DupSource["kind"], skips: Skips): DupSource | undefined {
+  const r = readRegularFileCappedNoFollow(file, limit);
   if (!r.ok) {
-    if (!(optional && r.reason === "open_error:ENOENT")) skips.n += 1;
+    if (r.reason !== "open_error:ENOENT") skips.n += 1;
     return undefined;
   }
   return { label, kind, text: r.buf.toString("utf8") };
 }
 
-/** Every `*.md` below `dir` (depth <= 4, <= 200 files), never through a symlink. */
-function walkMarkdown(dir: string, skips: Skips): string[] {
-  const out: string[] = [];
-  const visit = (d: string, depth: number): void => {
-    let names: string[];
-    try {
-      names = fs.readdirSync(d).sort();
-    } catch {
-      return;
-    }
-    for (const n of names) {
-      const p = path.join(d, n);
-      let st: fs.Stats;
-      try {
-        st = fs.lstatSync(p);
-      } catch {
-        continue;
-      }
-      if (st.isSymbolicLink()) {
-        skips.n += 1;
-      } else if (st.isDirectory()) {
-        if (depth < MAX_DEPTH) visit(p, depth + 1);
-        else skips.n += 1;
-      } else if (st.isFile() && n.endsWith(".md")) {
-        if (out.length < MAX_FILES) out.push(p);
-        else skips.n += 1;
-      }
-    }
-  };
+/** One memory dir's `MEMORY.md` index, cut at the prompt limit. A missing dir is normal; a symlinked or non-directory one is skipped. */
+function memoryIndex(dir: string, scope: string, skips: Skips): DupSource | undefined {
+  let st: fs.Stats;
   try {
-    if (!fs.lstatSync(dir).isDirectory()) {
-      skips.n += 1;
-      return out;
-    }
+    st = fs.lstatSync(dir);
   } catch {
-    return out; // a missing memory dir is normal
+    return undefined;
   }
-  visit(dir, 1);
+  if (!st.isDirectory()) {
+    skips.n += 1;
+    return undefined;
+  }
+  return readSource(path.join(dir, "MEMORY.md"), MEMORY_INDEX_LIMIT, `memory:${scope}/MEMORY.md`, "memory", skips);
+}
+
+/** Project-wide prompt parts, read once: COMMON.md and the records each wake shows whole. */
+function projectSources(project: ResolvedProject, skips: Skips): DupSource[] {
+  const out: DupSource[] = [];
+  const common = readSource(commonFile(project), COMMON_LIMIT, "COMMON.md", "common", skips);
+  if (common) out.push(common);
+  for (const kind of RECORD_KINDS) {
+    for (const r of recordsViewParts(listRecords(project, kind), CONTEXT_LIMIT).shown) {
+      out.push({ label: `records/${kind}/${r.id}`, kind: "records", text: r.text });
+    }
+  }
   return out;
 }
 
-function agentSources(project: ResolvedProject, agent: ResolvedAgent, skips: Skips): { persona: DupSource | undefined; all: DupSource[] } {
-  const persona = readSource(agent.agentMd, "persona", "persona", skips, true);
-  const all: DupSource[] = persona ? [persona] : [];
-  const common = readSource(commonFile(project), "COMMON.md", "common", skips, true);
-  if (common) all.push(common);
-  for (const kind of RECORD_KINDS) {
-    for (const r of effectiveActive(listRecords(project, kind))) {
-      all.push({ label: `records/${kind}/${r.id}`, kind: "records", text: r.body });
+function shortHash(s: string): string {
+  return crypto.createHash("sha256").update(s).digest("hex").slice(0, 8);
+}
+
+/** resolved memory dir -> scope name, across every agent of the project. */
+function memoryScopes(project: ResolvedProject): Map<string, string> {
+  const scopes = new Map<string, string>();
+  for (const agent of Object.values(project.agents)) {
+    for (const root of memoryRetrievalRoots(agent)) if (!scopes.has(root.dir)) scopes.set(root.dir, root.scope);
+  }
+  return scopes;
+}
+
+/**
+ * A path-free label for an injected context id. `memory:<abs dir>[#n]` (a required memory index) becomes
+ * `memory:<scope>[#n]`, or `memory:other#<hash>` for a dir no agent has now. Any other id that looks like it holds a
+ * path becomes `<source>:#<hash>`. Other ids (mail ids and the like) are kept.
+ */
+function injectionLabel(
+  ref: { id: string; source: string },
+  scopes: Map<string, string>,
+  taskRoot: string,
+): { label: string; required: boolean } {
+  if (ref.id.startsWith("memory:")) {
+    const m = /^(.*?)(#\d+)?$/s.exec(ref.id.slice("memory:".length))!;
+    const dir = m[1] ?? "";
+    if (path.isAbsolute(dir) || /[\\/]/.test(dir)) {
+      const resolved = path.resolve(dir);
+      const scope = scopes.get(resolved) ?? (resolved.startsWith(taskRoot + path.sep) ? "task" : undefined);
+      return { label: scope ? `memory:${scope}${m[2] ?? ""}` : `memory:other#${shortHash(ref.id)}`, required: true };
     }
   }
-  for (const dir of memoryDirs(agent)) {
-    for (const f of walkMarkdown(dir, skips)) {
-      const s = readSource(f, `memory/${path.relative(dir, f)}`, "memory", skips);
-      if (s) all.push(s);
-    }
-  }
-  return { persona, all };
+  if (/[\\/~]/.test(ref.id)) return { label: `${ref.source}:#${shortHash(ref.id)}`, required: false };
+  return { label: ref.id, required: false };
+}
+
+function toCounts(rows: { includedContext: { id: string }[] }[]): InjectionCount[] {
+  return countInjections(rows).map((c) => ({ label: c.id, count: c.count }));
 }
 
 export function buildContextAudit(project: ResolvedProject, runs: EvalRun[]): ContextAuditReport {
   const skips: Skips = { n: 0 };
+  const shared = projectSources(project, skips);
   const agents: ContextAuditReport["agents"] = [];
   const personas: DupSource[] = [];
   for (const agent of Object.values(project.agents)) {
-    const { persona, all } = agentSources(project, agent, skips);
-    if (persona) personas.push({ ...persona, label: `persona:${agent.name}` });
+    const all: DupSource[] = [];
+    const persona = readSource(agent.agentMd, PERSONA_LIMIT, "persona", "persona", skips);
+    if (persona) {
+      all.push(persona);
+      personas.push({ ...persona, label: `persona:${agent.name}` });
+    }
+    all.push(...shared);
+    all.push(...agentMemoryIndexes(agent, skips));
     const dup = findDuplicates(all);
     agents.push({
       name: agent.name,
@@ -115,20 +141,52 @@ export function buildContextAudit(project: ResolvedProject, runs: EvalRun[]): Co
       groups: dup.groups,
     });
   }
-  const rows: { includedContext?: { id: string }[] }[] = [];
+
+  const scopes = memoryScopes(project);
+  const taskRoot = path.resolve(project.paths.taskMemory);
+  const optional: { includedContext: { id: string }[] }[] = [];
+  const required: { includedContext: { id: string }[] }[] = [];
   for (const run of runs) {
     if (!run.runDir) continue;
-    for (const row of readWakeMetricsForRun(run.runDir).rows) if (row.includedContext !== undefined) rows.push(row);
+    for (const row of readWakeMetricsForRun(run.runDir).rows) {
+      if (row.includedContext === undefined) continue;
+      const opt: { id: string }[] = [];
+      const req: { id: string }[] = [];
+      for (const ref of row.includedContext) {
+        const l = injectionLabel(ref, scopes, taskRoot);
+        (l.required ? req : opt).push({ id: l.label });
+      }
+      optional.push({ includedContext: opt });
+      required.push({ includedContext: req });
+    }
   }
   const maxDup = agents.reduce((m, a) => Math.max(m, a.samePromptDuplicateBytes), 0);
+  const haveRows = optional.length > 0;
   return {
     agents,
     crossFile: { persona: findDuplicates(personas) },
-    injections: rows.length === 0 ? null : countInjections(rows),
-    wakesWithItems: rows.length === 0 ? null : rows.length,
+    injections: haveRows ? toCounts(optional) : null,
+    requiredInjections: haveRows ? toCounts(required) : null,
+    wakesWithItems: haveRows ? optional.length : null,
     skippedFiles: skips.n,
     significant: maxDup >= DUP_SIGNIFICANT_BYTES,
   };
+}
+
+/** The memory indexes in this agent's prompt: shared global/project, then its own global/project/task, each dir once. */
+function agentMemoryIndexes(agent: ResolvedAgent, skips: Skips): DupSource[] {
+  const out: DupSource[] = [];
+  for (const root of memoryRetrievalRoots(agent)) {
+    const s = memoryIndex(root.dir, root.scope, skips);
+    if (s) out.push(s);
+  }
+  return out;
+}
+
+function pushCounts(lines: string[], counts: InjectionCount[] | null, limit: number): void {
+  if (counts === null) lines.push("  n/a");
+  else if (counts.length === 0) lines.push("  none");
+  else for (const i of counts.slice(0, limit)) lines.push(`  ${i.label}: ${i.count}`);
 }
 
 export function formatContextAudit(r: ContextAuditReport): string {
@@ -142,13 +200,15 @@ export function formatContextAudit(r: ContextAuditReport): string {
   const p = r.crossFile.persona;
   lines.push(`  ${p.duplicateBytes} B`);
   for (const g of p.groups.slice(0, TOP_GROUPS)) lines.push(`    ${g.bytes} B x${g.occurrences}: ${g.labels.join(", ")}`);
-  lines.push("", "Injection frequency (top 10)");
+  lines.push("", `Injection frequency (top ${TOP_INJECTIONS} optional items)`);
   if (r.injections === null) lines.push("  n/a");
   else {
     lines.push(`  wakes with items: ${r.wakesWithItems ?? "n/a"}`);
-    for (const i of r.injections.slice(0, TOP_INJECTIONS)) lines.push(`  ${i.id}: ${i.count}`);
+    for (const i of r.injections.slice(0, TOP_INJECTIONS)) lines.push(`  ${i.label}: ${i.count}`);
   }
-  lines.push("", `skipped files: ${r.skippedFiles}`, "bytes per source and selector savings: run lyceum eval wakes", "");
+  lines.push("", "Required memory indexes (in every wake of their agent)");
+  pushCounts(lines, r.requiredInjections, Number.POSITIVE_INFINITY);
+  lines.push("", `skipped files: ${r.skippedFiles}`, "per-source byte totals and context bytes before/after selection: run lyceum eval wakes", "");
   lines.push(r.significant ? `significant duplication (>= ${DUP_SIGNIFICANT_BYTES} B in at least one agent)` : "no significant duplication");
   return `${lines.join("\n")}\n`;
 }

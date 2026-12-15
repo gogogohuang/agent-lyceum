@@ -5,6 +5,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { buildContextAudit, DUP_SIGNIFICANT_BYTES, formatContextAudit } from "../src/eval-context.js";
 import type { EvalRun } from "../src/eval-metrics.js";
 import { commonFile, recordsKindDir } from "../src/policy.js";
+import { COMMON_LIMIT, MEMORY_INDEX_LIMIT } from "../src/prompt.js";
+import { RECORDS_BUDGET } from "../src/records.js";
 import { buildWakeMetricRow, WAKE_METRICS_FILE } from "../src/wake-metrics.js";
 import { makeEnv, type TestEnv, write } from "./helpers.js";
 
@@ -33,8 +35,28 @@ function mkRun(id: string, rows?: string): EvalRun {
   return { id, clean: true, rounds: 1, outputTokens: 0, wakes: 1, failedWakes: 0, playbook: "unknown", runDir, wakeRounds: [{ round: 1, interrupted: false }] };
 }
 
-const row = (runId: string, ids: string[]): string =>
-  `${JSON.stringify(buildWakeMetricRow({ runId, round: 1, agentId: "lead", reason: "init", attempt: 0, ok: true, includedContext: ids.map((id) => ({ id, source: "memory" })) }))}\n`;
+const row = (runId: string, ids: (string | { id: string; source: "memory" | "mailbox" | "project" })[]): string =>
+  `${JSON.stringify(buildWakeMetricRow({ runId, round: 1, agentId: "lead", reason: "init", attempt: 0, ok: true, includedContext: ids.map((id) => (typeof id === "string" ? { id, source: "memory" as const } : id)) }))}\n`;
+
+const bytes = (s: string): number => Buffer.byteLength(s, "utf8");
+
+function scratch(): string {
+  tmp ??= fs.mkdtempSync(path.join(os.tmpdir(), "lyceum-ec-"));
+  return tmp;
+}
+
+/** The lines under a section header, up to the next blank line. */
+function section(text: string, header: string): string[] {
+  const lines = text.split("\n");
+  const i = lines.findIndex((l) => l.startsWith(header));
+  if (i < 0) return [];
+  const out: string[] = [];
+  for (const l of lines.slice(i + 1)) {
+    if (l.trim() === "") break;
+    out.push(l);
+  }
+  return out;
+}
 
 describe("buildContextAudit", () => {
   it("counts a paragraph shared by persona and COMMON.md; verdict flips at the threshold", () => {
@@ -43,7 +65,8 @@ describe("buildContextAudit", () => {
     write(lead.agentMd, `# Lead\n\n${PARA}\n`);
     write(commonFile(p), `${PARA}\n`);
     let r = buildContextAudit(p, []);
-    expect(r.agents.find((a) => a.name === "lead")!.samePromptDuplicateBytes).toBeGreaterThan(0);
+    expect(r.agents.find((a) => a.name === "lead")!.samePromptDuplicateBytes).toBe(bytes(PARA));
+    expect(r.agents.find((a) => a.name === "lead")!.groups[0]!.labels).toEqual(["persona", "COMMON.md"]);
     expect(r.significant).toBe(false);
     expect(formatContextAudit(r)).toContain("no significant duplication");
     const big = para("beta", DUP_SIGNIFICANT_BYTES + 200);
@@ -81,7 +104,10 @@ describe("buildContextAudit", () => {
     expect(r.significant).toBe(false);
     expect(r.agents.every((a) => a.samePromptDuplicateBytes === 0)).toBe(true);
     expect(r.crossFile.persona.duplicateBytes).toBe(0);
-    expect(() => formatContextAudit(r)).not.toThrow();
+    const text = formatContextAudit(r);
+    expect(text).toContain("no significant duplication");
+    expect(text).toContain("skipped files: 0");
+    expect(section(text, "Injection frequency")).toEqual(["  n/a"]);
   });
 
   it("skips a symlinked memory dir", () => {
@@ -94,19 +120,19 @@ describe("buildContextAudit", () => {
     write(commonFile(p), `${PARA}\n`);
     p.agents.lead!.memory = { project: link };
     const r = buildContextAudit(p, []);
-    expect(r.skippedFiles).toBeGreaterThanOrEqual(1);
+    expect(r.skippedFiles).toBe(1);
     expect(r.agents.find((a) => a.name === "lead")!.samePromptDuplicateBytes).toBe(0);
   });
 
   it("counts injections across runs; n/a without metrics", () => {
     const p = setup();
     const r = buildContextAudit(p, [mkRun("r1", row("r1", ["m1", "m2"])), mkRun("r2", row("r2", ["m1"]))]);
-    expect(r.injections?.find((i) => i.id === "m1")?.count).toBe(2);
+    expect(r.injections?.find((i) => i.label === "m1")?.count).toBe(2);
     expect(r.wakesWithItems).toBe(2);
     const none = buildContextAudit(p, [mkRun("r3")]);
     expect(none.injections).toBeNull();
-    expect(formatContextAudit(none)).toContain("n/a");
-    expect(formatContextAudit(r)).toContain("bytes per source and selector savings: run lyceum eval wakes");
+    expect(section(formatContextAudit(none), "Injection frequency")).toEqual(["  n/a"]);
+    expect(section(formatContextAudit(r), "Injection frequency")).toEqual(["  wakes with items: 2", "  m1: 2", "  m2: 1"]);
   });
 
   it("never prints the duplicated text", () => {
@@ -116,5 +142,151 @@ describe("buildContextAudit", () => {
     write(commonFile(p), `${secret}\n`);
     const text = formatContextAudit(buildContextAudit(p, []));
     expect(text).not.toContain("zzsecret");
+  });
+
+  it("legacy run: rows without includedContext and torn/invalid lines give n/a, valid rows still count", () => {
+    const p = setup();
+    const legacy = `${JSON.stringify(buildWakeMetricRow({ runId: "r1", round: 1, agentId: "lead", reason: "init", attempt: 0, ok: true }))}\nnot json\n{"kind":"wake","runId":"r1"`;
+    const only = buildContextAudit(p, [mkRun("r1", legacy)]);
+    expect(only.injections).toBeNull();
+    expect(only.wakesWithItems).toBeNull();
+    expect(section(formatContextAudit(only), "Injection frequency")).toEqual(["  n/a"]);
+    const mixed = buildContextAudit(p, [mkRun("r1", legacy), mkRun("r2", row("r2", ["queued:m-1"]))]);
+    expect(mixed.wakesWithItems).toBe(1);
+    expect(mixed.injections).toEqual([{ label: "queued:m-1", count: 1 }]);
+  });
+});
+
+describe("injection labels never carry absolute paths (C1)", () => {
+  it("maps memory:<abs dir> to its scope, redacts other path-bearing ids, lists memory indexes separately", () => {
+    const p = setup();
+    const base = scratch();
+    const projDir = path.join(base, "secret-home", "proj-mem");
+    const globDir = path.join(base, "secret-home", "glob-mem");
+    p.agents.lead!.memory = { global: globDir, project: projDir };
+    const unknownDir = path.join(base, "secret-home", "gone");
+    const runs = [
+      mkRun(
+        "r1",
+        row("r1", [`memory:${projDir}`, `memory:${globDir}`, `memory:${projDir}#1`, `memory:${unknownDir}`, "queued:abc", `memret:${path.join(base, "secret-home", "t.md")}`, { id: "env/repo:main", source: "project" }]),
+      ),
+      mkRun("r2", row("r2", [`memory:${projDir}`])),
+    ];
+    const r = buildContextAudit(p, runs);
+    const text = formatContextAudit(r);
+    const json = JSON.stringify(r);
+    for (const out of [text, json]) {
+      expect(out).not.toContain(base);
+      expect(out).not.toContain("secret-home");
+      expect(out).not.toContain(projDir);
+    }
+    expect(r.requiredInjections).toEqual([
+      { label: "memory:project", count: 2 },
+      { label: "memory:global", count: 1 },
+      { label: expect.stringMatching(/^memory:other#[0-9a-f]{8}$/), count: 1 },
+      { label: "memory:project#1", count: 1 },
+    ]);
+    const labels = r.injections!.map((i) => i.label);
+    expect(labels).toContain("queued:abc");
+    expect(labels.some((l) => /^memory:#[0-9a-f]{8}$/.test(l))).toBe(true);
+    expect(labels.some((l) => /^project:#[0-9a-f]{8}$/.test(l))).toBe(true);
+    expect(labels.some((l) => l.startsWith("memory:project"))).toBe(false);
+    expect(text).toContain("Required memory indexes");
+    expect(section(text, "Required memory indexes")).toContain("  memory:project: 2");
+  });
+});
+
+describe("same-prompt view matches what a wake sends", () => {
+  function memSetup() {
+    const p = setup();
+    const base = scratch();
+    const g = path.join(base, "g");
+    const pr = path.join(base, "p");
+    p.agents.lead!.memory = { global: g, project: pr };
+    return { p, g, pr, base };
+  }
+  const lead = (r: ReturnType<typeof buildContextAudit>) => r.agents.find((a) => a.name === "lead")!;
+
+  it("finds the same paragraph in two scopes' MEMORY.md (I1) with scope-qualified labels", () => {
+    const { p, g, pr, base } = memSetup();
+    write(path.join(g, "MEMORY.md"), `${PARA}\n`);
+    write(path.join(pr, "MEMORY.md"), `${PARA}\n`);
+    const r = buildContextAudit(p, []);
+    expect(lead(r).samePromptDuplicateBytes).toBe(bytes(PARA));
+    expect(lead(r).groups[0]!.labels).toEqual(["memory:global/MEMORY.md", "memory:project/MEMORY.md"]);
+    expect(JSON.stringify(r)).not.toContain(base);
+  });
+
+  it("does not count non-index memory files (I2)", () => {
+    const { p, pr } = memSetup();
+    write(path.join(pr, "MEMORY.md"), "- [topic](topic.md)\n");
+    write(path.join(pr, "topic.md"), `${PARA}\n`);
+    write(commonFile(p), `${PARA}\n`);
+    expect(lead(buildContextAudit(p, [])).samePromptDuplicateBytes).toBe(0);
+  });
+
+  it("cuts MEMORY.md and COMMON.md at their prompt limits (I2)", () => {
+    const { p, pr } = memSetup();
+    const filler = (n: number) => "short line\n".repeat(Math.ceil(n / 11));
+    write(path.join(pr, "MEMORY.md"), `${filler(MEMORY_INDEX_LIMIT + 10)}\n${PARA}\n`);
+    write(p.agents.lead!.agentMd, `${PARA}\n`);
+    expect(lead(buildContextAudit(p, [])).samePromptDuplicateBytes).toBe(0);
+    write(commonFile(p), `${filler(COMMON_LIMIT + 10)}\n${PARA}\n`);
+    expect(lead(buildContextAudit(p, [])).samePromptDuplicateBytes).toBe(0);
+  });
+
+  it("counts only records that fit in the prompt budget (I2)", () => {
+    const p = setup();
+    write(commonFile(p), `${PARA}\n`);
+    const dir = recordsKindDir(p, "decisions");
+    write(path.join(dir, "old.md"), `---\nstatus: active\ndate: 2026-01-01\ntitle: Old\n---\n${PARA}\n`);
+    expect(buildContextAudit(p, []).agents.every((a) => a.samePromptDuplicateBytes === bytes(PARA))).toBe(true);
+    write(path.join(dir, "big.md"), `---\nstatus: active\ndate: 2026-02-01\ntitle: Big\n---\n${"word ".repeat(RECORDS_BUDGET / 5 + 10)}\n`);
+    expect(buildContextAudit(p, []).agents.every((a) => a.samePromptDuplicateBytes === 0)).toBe(true);
+  });
+
+  it("includes shared memory and dedupes dirs by resolved path (I3)", () => {
+    const { p, pr, base } = memSetup();
+    const sg = path.join(base, "shared-g");
+    p.agents.lead!.sharedMemory = { global: sg, project: `${pr}/.` };
+    write(path.join(sg, "MEMORY.md"), `${PARA}\n`);
+    write(commonFile(p), `${PARA}\n`);
+    let r = buildContextAudit(p, []);
+    expect(lead(r).groups[0]!.labels).toEqual(["COMMON.md", "memory:shared-global/MEMORY.md"]);
+    write(commonFile(p), "");
+    write(path.join(pr, "MEMORY.md"), `${para("gamma")}\n`);
+    r = buildContextAudit(p, []);
+    // The project dir is listed twice (shared project and own project): read once, so no self-duplicate.
+    expect(lead(r).samePromptDuplicateBytes).toBe(0);
+  });
+
+  it("a missing memory dir is not an error and not skipped", () => {
+    const p = setup();
+    p.agents.lead!.memory = { project: path.join(scratch(), "nope") };
+    const r = buildContextAudit(p, []);
+    expect(r.skippedFiles).toBe(0);
+    expect(lead(r).samePromptDuplicateBytes).toBe(0);
+  });
+
+  it("reads COMMON.md once: a symlinked COMMON.md is skipped once, not per agent (M1)", () => {
+    const p = setup();
+    const real = path.join(scratch(), "common-real.md");
+    fs.writeFileSync(real, `${PARA}\n`);
+    fs.rmSync(commonFile(p), { force: true });
+    fs.mkdirSync(path.dirname(commonFile(p)), { recursive: true });
+    fs.symlinkSync(real, commonFile(p));
+    expect(Object.keys(p.agents).length).toBeGreaterThan(1);
+    expect(buildContextAudit(p, []).skippedFiles).toBe(1);
+  });
+
+  it("counts CJK duplicates in UTF-8 bytes at report level", () => {
+    const p = setup();
+    const c = "每次提交變更之前都必須先執行完整的測試套件並確認全部通過，不得有任何例外情況發生，請務必遵守這項規定以維持品質，並且在每一次審查流程中重新確認。";
+    write(p.agents.lead!.agentMd, `${c}\n`);
+    write(commonFile(p), `${c}\n`);
+    const r = buildContextAudit(p, []);
+    expect(lead(r).samePromptDuplicateBytes).toBe(bytes(c));
+    expect(formatContextAudit(r)).toContain(`lead: ${bytes(c)} B duplicated`);
+    expect(formatContextAudit(r)).not.toContain("每次提交");
   });
 });
