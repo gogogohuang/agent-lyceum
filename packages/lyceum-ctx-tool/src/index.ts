@@ -209,7 +209,8 @@ export function inspect(request: ContextRequest = {}) {
     if (!check.ok) diagnostics.push(issue(source, check.reason));
     return { ...sourceInfo(source), status: check.ok ? "available" : check.reason };
   });
-  return { ...state, sources: statuses, diagnostics, durationMs: performance.now() - start };
+  const { discoveryDiagnostics: _notes, ...rest } = state; // already merged into diagnostics
+  return { ...rest, sources: statuses, diagnostics, durationMs: performance.now() - start };
 }
 
 function builtInProvider(source: Source): ContextProvider {

@@ -233,6 +233,33 @@ describe("standalone context", () => {
     expect(ids()).toEqual([]);
   }, 90_000); // macOS CI spawns a helper per filesystem operation
 
+  it("scans breadth-first so a huge or hidden directory cannot hide a shallow memory directory", () => {
+    const root = path.join(scratch, "wide");
+    fs.mkdirSync(path.join(root, "aaa"), { recursive: true });
+    for (let i = 0; i < 700; i++) fs.writeFileSync(path.join(root, "aaa", `f${i}.txt`), "");
+    fs.mkdirSync(path.join(root, ".cache", "memory"), { recursive: true });
+    fs.writeFileSync(path.join(root, ".cache", "memory", "x.md"), "x");
+    fs.mkdirSync(path.join(root, "Library", "memory"), { recursive: true });
+    fs.writeFileSync(path.join(root, "Library", "memory", "x.md"), "x");
+    fs.mkdirSync(path.join(root, "zzz", "memory"), { recursive: true });
+    fs.writeFileSync(path.join(root, "zzz", "memory", "x.md"), "x");
+    const result = inspect({ cwd: root });
+    expect(result.sources.map((s) => s.id)).toEqual(["memory-zzz-memory", "checks"]);
+    expect(result.diagnostics.map((d) => d.code)).toEqual(["discovery_incomplete"]);
+    expect(result).not.toHaveProperty("discoveryDiagnostics");
+  });
+
+  it("tells the user to pick a project root when the scan finds nothing", () => {
+    const root = path.join(scratch, "home");
+    for (let d = 0; d < 6; d++) {
+      fs.mkdirSync(path.join(root, `d${d}`), { recursive: true });
+      for (let i = 0; i < 450; i++) fs.writeFileSync(path.join(root, `d${d}`, `f${i}.txt`), "");
+    }
+    const result = inspect({ cwd: root });
+    expect(result.sources).toEqual([]);
+    expect(result.diagnostics[0]?.message).toContain("--cwd");
+  }, 90_000);
+
   it("checks duplicates, reads UTF-8 prefixes and leaves unconfigured directories untouched", () => {
     const empty = path.join(scratch, "empty");
     fs.mkdirSync(empty);

@@ -19,7 +19,7 @@ With `npx`, name the package (`lyceum-ctx-tool`), not the command (`lyceum-ctx`)
 
 ### Zero-config discovery
 
-With no `.ctx/config.json` and no source flags, the tool scans the working directory (up to 3 levels deep, skipping symlinks, `node_modules`, `.git`, `dist` and similar) and classifies what it finds:
+With no `.ctx/config.json` and no source flags, the tool scans the working directory (breadth-first, up to 3 levels deep and 2000 entries; skips symlinks, hidden directories other than `.memory`/`.claude`, `node_modules`, `dist`, and home-directory folders such as `Library`) and classifies what it finds:
 
 | Found | Classified as |
 | --- | --- |
