@@ -6,22 +6,30 @@ Requires Node.js 22 or later. Source reads use the pinned filesystem backend on 
 
 ## Install and try it
 
-From the top of this checkout, install the repository development dependencies and pack the standalone package. Install that tarball into the project that will use it.
+No install and no configuration needed. From the root of any project:
 
 ```sh
-pnpm install --frozen-lockfile
-npm pack ./packages/lyceum-ctx-tool --pack-destination /tmp
-npm install /tmp/lyceum-ctx-tool-0.1.0.tgz
+npx lyceum-ctx-tool@latest brief --query 'retry jitter seed' --format markdown
+npx lyceum-ctx-tool@latest search 'retry jitter seed'
+npx lyceum-ctx-tool@latest get 'HANDLE_FROM_SEARCH' --max-bytes 4096
+npx lyceum-ctx-tool@latest inspect      # show what was auto-discovered
 ```
 
-With the tarball installed, call its local binary or use `npx --no-install lyceum-ctx`.
+With `npx`, name the package (`lyceum-ctx-tool`), not the command (`lyceum-ctx`). To install it in a project, run `npm install -D lyceum-ctx-tool`; then `npx lyceum-ctx <command>` works.
 
-```sh
-lyceum-ctx inspect
-lyceum-ctx brief --query 'retry jitter seed' --max-bytes 8000 --explain
-lyceum-ctx search 'retry jitter seed'
-lyceum-ctx get 'HANDLE_FROM_SEARCH' --max-bytes 4096
-```
+### Zero-config discovery
+
+With no `.ctx/config.json` and no source flags, the tool scans the working directory (up to 3 levels deep, skipping symlinks, `node_modules`, `.git`, `dist` and similar) and classifies what it finds:
+
+| Found | Classified as |
+| --- | --- |
+| `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.cursorrules`, `.github/copilot-instructions.md` | required rules |
+| a directory named `memory`/`.memory`, or containing `MEMORY.md`, or with 2+ Markdown notes that have YAML frontmatter (up to 8) | project memory |
+| any of the above found | plus local verification facts |
+
+Discovery trusts the repository the same way `AGENTS.md` does: a repository you do not control can place a notes folder that is then offered as memory (data, never instructions). Use a config file to pin the exact sources. If the scan stops early (2000 entries or 8 memory directories), `inspect` and `brief` report a `discovery_incomplete` warning, and `inspect` shows `"discovered": true`. Memory ids derive from the path (`memory-docs-notes`) so they stay stable as directories are added.
+
+An empty directory discovers nothing. A config file, source flags, or `config: false` in the SDK turn discovery off.
 
 Use `--format markdown` for Markdown. JSON is the default. Results go to stdout. Diagnostics are available in the result and are also printed to stderr. Exit codes are stable.
 
@@ -35,7 +43,7 @@ Use `--format markdown` for Markdown. JSON is the default. Results go to stdout.
 
 ## Configuration and roots
 
-The default config is `.ctx/config.json`, looked up only in the current working directory or the directory supplied with `--cwd`. The tool resolves relative roots from the config file's directory. SDK inline config and CLI root flags resolve relative roots from the working directory. With no config and no explicit sources, the result is empty.
+The default config is `.ctx/config.json`, looked up only in the current working directory or the directory supplied with `--cwd`. The tool resolves relative roots from the config file's directory. SDK inline config and CLI root flags resolve relative roots from the working directory. With no config and no explicit sources, well-known files are auto-discovered (see above); an empty directory gives an empty result.
 
 ```json
 {

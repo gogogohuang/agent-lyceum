@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { runDarwinAuthorizedOperation } from "./core/memory-retrieval-darwin.js";
@@ -67,12 +68,124 @@ export function authorizedOperation(request: AuthorizedRequest) {
   return process.platform === "darwin" ? runDarwinAuthorizedOperation(request) : runPinnedOperation(request);
 }
 
+const RULE_FILES = [
+  ["agents", "AGENTS.md"], ["claude", "CLAUDE.md"], ["gemini", "GEMINI.md"],
+  ["cursor", ".cursorrules"], ["copilot", ".github/copilot-instructions.md"],
+] as const;
+const SKIP_DIRS = new Set(["node_modules", ".git", "dist", "build", "coverage", ".next", ".venv", "vendor", "target"]);
+const MAX_SCAN_DEPTH = 3;
+const MAX_SCAN_ENTRIES = 2000;
+const MAX_MEMORY_SOURCES = 8;
+
+type Notes = { code: string; severity: "warning"; message: string }[];
+
+/** Plain scan of one directory: regular .md files and subdirectories. Symlinks are never followed. Stops at `budget` entries. */
+function listDir(dir: string, budget: number): { files: string[]; dirs: string[]; read: number; capped: boolean } {
+  const files: string[] = [];
+  const dirs: string[] = [];
+  let read = 0;
+  let capped = false;
+  try {
+    const handle = fs.opendirSync(dir);
+    try {
+      for (let entry = handle.readSync(); entry; entry = handle.readSync()) {
+        if (read >= budget) { capped = true; break; }
+        read += 1;
+        if (entry.isSymbolicLink()) continue;
+        if (entry.isDirectory()) { if (!SKIP_DIRS.has(entry.name) && !entry.name.startsWith(".git")) dirs.push(entry.name); }
+        else if (entry.isFile() && entry.name.endsWith(".md")) files.push(entry.name);
+      }
+    } finally { handle.closeSync(); }
+  } catch { /* unreadable directories are simply not discovered */ }
+  return { files: files.sort(), dirs: dirs.sort(), read, capped };
+}
+
+function hasFrontmatter(file: string): boolean {
+  try {
+    const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+    try {
+      const buf = Buffer.alloc(5);
+      const n = fs.readSync(fd, buf, 0, 5, 0);
+      const head = buf.toString("utf8", 0, n);
+      return head.startsWith("---\n") || head.startsWith("---\r\n");
+    } finally { fs.closeSync(fd); }
+  } catch { return false; }
+}
+
+/** A directory is memory when it is named like it, has a MEMORY.md index, or has at least two notes with YAML frontmatter. */
+function looksLikeMemory(dir: string, files: string[]): boolean {
+  if (files.length && /^\.?(memory|memories)$/.test(path.basename(dir))) return true;
+  if (files.includes("MEMORY.md")) return true;
+  return files.filter((name) => hasFrontmatter(path.join(dir, name))).length >= 2;
+}
+
+function scanMemory(cwd: string, notes: Notes): string[] {
+  const found: string[] = [];
+  let seen = 0;
+  let stopped: string | undefined;
+  const walk = (rel: string, depth: number) => {
+    if (stopped) return;
+    if (found.length >= MAX_MEMORY_SOURCES) { stopped = `found ${MAX_MEMORY_SOURCES} memory directories`; return; }
+    if (seen >= MAX_SCAN_ENTRIES) { stopped = `scanned ${MAX_SCAN_ENTRIES} entries`; return; }
+    const { files, dirs, read, capped } = listDir(path.join(cwd, rel), MAX_SCAN_ENTRIES - seen);
+    seen += read;
+    if (capped) stopped = `scanned ${MAX_SCAN_ENTRIES} entries`;
+    if (rel && looksLikeMemory(path.join(cwd, rel), files)) { found.push(rel); return; }
+    if (depth >= MAX_SCAN_DEPTH) return;
+    for (const dir of dirs) walk(rel ? `${rel}/${dir}` : dir, depth + 1);
+  };
+  walk("", 0);
+  if (stopped) {
+    notes.push({ code: "discovery_incomplete", severity: "warning",
+      message: `Auto-discovery stopped early (${stopped}); some memory directories may be missing. Add .ctx/config.json to list them.` });
+  }
+  return found;
+}
+
+/** Stable id from the relative path, so adding a directory never renumbers the others. */
+function memoryId(rel: string, taken: Set<string>): string {
+  const base = rel === "memory" ? "memory" : `memory-${rel.replace(/[^a-zA-Z0-9_-]+/g, "-")}`.slice(0, 60);
+  let id = base;
+  for (let n = 2; taken.has(id); n += 1) id = `${base}-${n}`;
+  taken.add(id);
+  return id;
+}
+
+/**
+ * Zero-config discovery: scan cwd and classify what is found as rules / memory / environment.
+ * Only runs when no config was given. An empty directory discovers nothing.
+ */
+function discoverConfig(cwd: string, notes: Notes): z.input<typeof contextConfigSchema> {
+  const roots: Record<string, string> = {};
+  const sources: z.input<typeof contextConfigSchema>["sources"] = [];
+  for (const [id, file] of RULE_FILES) {
+    const read = authorizedOperation({ kind: "read", root: cwd, components: file.split("/"), limit: 1 });
+    if (!read.ok || read.kind !== "read") continue;
+    roots.repo = ".";
+    sources.push({ id, kind: "rules", root: "repo", file, required: true });
+  }
+  const taken = new Set<string>(["repo", "checks", ...RULE_FILES.map(([id]) => id)]);
+  for (const dir of scanMemory(cwd, notes)) {
+    if (!authorizedOperation({ kind: "probe", root: path.join(cwd, dir) }).ok) continue;
+    const id = memoryId(dir, taken);
+    roots[id] = dir;
+    sources.push({ id, kind: "memory", root: id, scope: "project" });
+  }
+  if (sources.length) {
+    roots.repo = ".";
+    sources.push({ id: "checks", kind: "environment", root: "repo" });
+  }
+  return { version: 1, roots, sources };
+}
+
 export function loadContextConfig(request: ContextRequest) {
   const cwd = path.resolve(request.cwd ?? process.cwd());
   const source = request.config;
   const configPath = typeof source === "string" ? path.resolve(cwd, source) : undefined;
   let raw: unknown = { version: 1, roots: {}, sources: [] };
   let configFile: string | undefined;
+  let discovered = false;
+  const discoveryDiagnostics: Notes = [];
   if (typeof source === "object") raw = source;
   else if (source !== false) {
     const read = authorizedOperation({
@@ -91,6 +204,9 @@ export function loadContextConfig(request: ContextRequest) {
       }
     } else if (!read.ok && (configPath || !["missing", "identity_changed"].includes(read.reason))) {
       throw new ContextInputError(`Cannot read configuration (${read.reason})`);
+    } else if (source === undefined) {
+      raw = discoverConfig(cwd, discoveryDiagnostics);
+      discovered = true;
     }
   }
 
@@ -119,5 +235,5 @@ export function loadContextConfig(request: ContextRequest) {
   if (request.scopes?.some((scope) => !contextScopeSchema.safeParse(scope).success)) {
     throw new ContextInputError("Unknown context scope");
   }
-  return { config, configFile };
+  return { config, configFile, discovered, discoveryDiagnostics };
 }

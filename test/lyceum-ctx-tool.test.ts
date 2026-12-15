@@ -186,6 +186,53 @@ describe("standalone context", () => {
     expect(() => inspect({ cwd })).toThrow("unsafe_path");
   });
 
+  it("auto-discovers rules, memory and environment with no config", () => {
+    const bare = path.join(scratch, "bare");
+    fs.mkdirSync(path.join(bare, "memory"), { recursive: true });
+    fs.writeFileSync(path.join(bare, "CLAUDE.md"), "# Rules\n- run tests\n");
+    fs.writeFileSync(path.join(bare, "memory", "retry-note.md"), "Harbor retry jitter seed is fixed.\n");
+    expect(resolve({ cwd: bare }).items.map((item) => item.origin?.kind)).toEqual(["rules"]);
+    expect(search({ cwd: bare, query }).matches[0]?.file).toBe("retry-note.md");
+    const nested = path.join(bare, "docs", "notes");
+    fs.mkdirSync(nested, { recursive: true });
+    for (const name of ["a.md", "b.md"]) fs.writeFileSync(path.join(nested, name), "---\nname: x\n---\nquartzmanifold detail\n");
+    fs.mkdirSync(path.join(bare, "node_modules", "p"), { recursive: true });
+    fs.writeFileSync(path.join(bare, "node_modules", "p", "MEMORY.md"), "x");
+    expect(search({ cwd: bare, query: "quartzmanifold" }).matches.map((m) => m.file).sort()).toEqual(["a.md", "b.md"]);
+    expect(resolve({ cwd: bare, config: false }).items).toEqual([]);
+    expect(fs.readdirSync(bare).sort()).toEqual(["CLAUDE.md", "docs", "memory", "node_modules"]);
+  });
+
+  it("discovery honors limits, symlinks, copilot rules, stable ids and config opt-out", () => {
+    const bare = path.join(scratch, "limits");
+    const note = (dir: string, count = 2, eol = "\n") => {
+      fs.mkdirSync(path.join(bare, dir), { recursive: true });
+      for (let i = 0; i < count; i++) fs.writeFileSync(path.join(bare, dir, `n${i}.md`), `---${eol}name: x${eol}---${eol}body${eol}`);
+    };
+    fs.mkdirSync(path.join(bare, ".github"), { recursive: true });
+    fs.writeFileSync(path.join(bare, ".github", "copilot-instructions.md"), "# copilot\n");
+    note("zeta/notes", 2, "\r\n"); // CRLF frontmatter
+    note("a/b/c/d"); // depth 4: beyond the limit
+    note("docs/one", 1); // a single note is not memory
+    const ids = () => inspect({ cwd: bare }).sources.map((s) => s.id);
+    expect(ids()).toEqual(["copilot", "memory-zeta-notes", "checks"]);
+    note("alpha/notes"); // sorts earlier; must not renumber existing ids
+    expect(ids()).toEqual(["copilot", "memory-alpha-notes", "memory-zeta-notes", "checks"]);
+    const outside = path.join(scratch, "outside");
+    fs.mkdirSync(outside);
+    for (let i = 0; i < 2; i++) fs.writeFileSync(path.join(outside, `n${i}.md`), "---\nname: x\n---\n");
+    fs.symlinkSync(outside, path.join(bare, "linked"));
+    expect(ids()).not.toContain("memory-linked");
+    for (let i = 0; i < 12; i++) note(`m${String(i).padStart(2, "0")}`);
+    const capped = inspect({ cwd: bare });
+    expect(capped.sources.filter((s) => s.id.startsWith("memory-"))).toHaveLength(8);
+    expect(capped.diagnostics.map((d) => d.code)).toContain("discovery_incomplete");
+    expect(inspect({ cwd: bare, config: { version: 1, roots: {}, sources: [] } }).sources).toEqual([]);
+    fs.mkdirSync(path.join(bare, ".ctx"));
+    fs.writeFileSync(path.join(bare, ".ctx", "config.json"), JSON.stringify({ version: 1, roots: {}, sources: [] }));
+    expect(ids()).toEqual([]);
+  }, 90_000); // macOS CI spawns a helper per filesystem operation
+
   it("checks duplicates, reads UTF-8 prefixes and leaves unconfigured directories untouched", () => {
     const empty = path.join(scratch, "empty");
     fs.mkdirSync(empty);
