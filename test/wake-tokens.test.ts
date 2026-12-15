@@ -323,6 +323,8 @@ interface SeedOpts {
   /** Mutates the saved state before the run resumes, e.g. to drop `usage_baselines`. */
   edit?: (s: RunState) => void;
   signal?: AbortSignal;
+  /** Attempts the saved state still lists as running (an interrupted wake). */
+  active?: RunState["active"];
 }
 
 /** A run whose `fe-member` (codex, resume) has a session saved for its pending mail, so every attempt is a resume of THREAD. */
@@ -336,7 +338,7 @@ async function resumedRun(member: (call: number, i: Parameters<Invoker>[0], runD
   fs.mkdirSync(runDir, { recursive: true });
   saveRunState(
     runDir,
-    newRunState({ run_id: "run-a", project: project.name, max_rounds: 10, rounds: 1, pid: 1, task_summary: "t", active: { "fe-member": { round: 1, since: new Date().toISOString(), handling: [] } } }),
+    newRunState({ run_id: "run-a", project: project.name, max_rounds: 10, rounds: 1, pid: 1, task_summary: "t", active: opts.active ?? {} }),
   );
   deliver(p, { from: "lead", to: "fe-member", type: "task", subject: "job", body: "x" });
   const claim = claimMessages(runDir, "fe-member", listUnread(p, "fe-member"));
@@ -347,6 +349,7 @@ async function resumedRun(member: (call: number, i: Parameters<Invoker>[0], runD
   seeded.session_mail = { "fe-member": [...claim.message_ids].sort().join("\n") };
   seeded.output_tokens = opts.tokens ?? 5;
   if (opts.baseline) seeded.usage_baselines = opts.baseline;
+  seeded.usage_wakes = seeded.wakes.length; // this version saved it; `edit` models an older binary
   opts.edit?.(seeded);
   saveRunState(runDir, seeded);
 
@@ -496,6 +499,75 @@ describe("usage normalization: fallback and cancel (#264)", () => {
     expect(wakes.slice(1).every((w) => w.output_tokens === undefined)).toBe(true);
     expect(rows.map((r) => r.outputTokens)).toEqual(wakes.map((w) => w.output_tokens));
     expect(state.output_tokens).toBe(11);
+  });
+});
+
+describe("baseline trust after a signal kill and after an older binary (#264 review)", () => {
+  const OLDER_WAKE = { round: 1, agent: "older-binary", at: "2026-12-15T00:00:00.000Z", duration_ms: 1, ok: true, handling: [] };
+  const turn = (n: number) => JSON.stringify({ type: "turn.completed", usage: { input_tokens: n * 100, cached_input_tokens: n * 10, cache_write_input_tokens: 0, output_tokens: n } });
+
+  it("a real child killed by SIGKILL after printing usage is counted once and leaves the baseline stale", async () => {
+    const { state, rows, wakes } = await resumedRun(
+      async (n) => {
+        if (n > 0) return cumulative(17);
+        const script = `process.stdout.write(${JSON.stringify(`${JSON.stringify({ type: "thread.started", thread_id: THREAD })}\n${turn(11)}\n`)}); setTimeout(() => process.kill(process.pid, "SIGKILL"), 50);`;
+        const res = await runInvocation({ ...invocation("codex"), cmd: process.execPath, args: ["-e", script], cwd: env!.root }, { timeoutSec: 10, logDir: path.join(env!.root, "logs") });
+        expect(res).toMatchObject({ ok: false, exitCode: null });
+        return res;
+      },
+      { baseline: S0_BASELINE },
+    );
+    expect(wakes.map((w) => w.output_tokens)).toEqual([6, undefined]);
+    expect(rows.map((r) => r.outputTokens)).toEqual([6, undefined]);
+    expect(rows[1]).not.toHaveProperty("outputTokens");
+    expect(state.output_tokens).toBe(11);
+    expect(state.usage_baselines?.["fe-member"]).toEqual({ thread_id: THREAD, input_tokens: 1700, output_tokens: 17, cache_read_tokens: 170 });
+  }, 30_000);
+
+  it("a wake an older binary added is not counted twice: the next resume is n/a, the one after is a delta", async () => {
+    const { state, rows, wakes } = await resumedRun((n) => (n === 0 ? cumulative(17, FAILED) : cumulative(23)), {
+      baseline: S0_BASELINE,
+      edit: (s) => s.wakes.push(OLDER_WAKE), // usage_wakes still says 0
+    });
+    expect(wakes.map((w) => w.output_tokens)).toEqual([undefined, 6]);
+    expect(rows.map((r) => r.outputTokens)).toEqual([undefined, 6]);
+    expect(state.output_tokens).toBe(11);
+    expect(state.usage_baselines?.["fe-member"]).toMatchObject({ output_tokens: 23 });
+    expect(state.usage_baselines?.["fe-member"]?.stale).toBeUndefined();
+    expect(state.usage_wakes).toBe(state.wakes.length);
+  });
+
+  it("an older binary that left only `active`: that agent's keys are n/a; other agents, even sharing a prefix, keep their baseline", async () => {
+    const fresh = { thread_id: "T-x", output_tokens: 9 };
+    const { state, wakes } = await resumedRun((n) => (n === 0 ? cumulative(11, FAILED) : cumulative(17)), {
+      baseline: { ...S0_BASELINE, "fe-member@other": { ...S0_BASELINE["fe-member"]! }, fe: fresh, "fe-member-2": fresh, "fe-memberx@m": fresh },
+      active: { "fe-member": { round: 1, since: new Date().toISOString(), handling: [] } },
+    });
+    expect(wakes.map((w) => w.output_tokens)).toEqual([undefined, 6]);
+    expect(state.usage_baselines?.["fe-member@other"]).toMatchObject({ stale: true });
+    for (const k of ["fe", "fe-member-2", "fe-memberx@m"]) expect(state.usage_baselines?.[k]).toEqual(fresh);
+  });
+
+  it("guard: a stop and resume by this version alone keeps the delta", async () => {
+    const { state, wakes } = await resumedRun((n) => (n === 0 ? cumulative(11, FAILED) : cumulative(17)), { baseline: S0_BASELINE });
+    expect(wakes.map((w) => w.output_tokens)).toEqual([6, 6]);
+    expect(state.usage_wakes).toBe(state.wakes.length);
+  });
+
+  it.each([
+    ["missing", (s: RunState) => void delete s.usage_wakes],
+    ["malformed", (s: RunState) => void ((s as unknown as Record<string, unknown>).usage_wakes = "many")],
+  ])("a %s usage_wakes loads; the first Codex resume is n/a", async (_n, edit) => {
+    const { wakes } = await resumedRun((n) => (n === 0 ? cumulative(11, FAILED) : cumulative(17)), { baseline: S0_BASELINE, edit });
+    expect(wakes.map((w) => w.output_tokens)).toEqual([undefined, 6]);
+  });
+
+  it("the stream and the one-shot parser both leave output absent when the last turn has none", () => {
+    const withOut = { type: "turn.completed", usage: { input_tokens: 100, cached_input_tokens: 10, output_tokens: 11 } };
+    const later = { type: "turn.completed", usage: { input_tokens: 300, cached_input_tokens: 30 } };
+    const parsed = parseBoth(invocation("codex"), [{ type: "thread.started", thread_id: "t" }, withOut, later]);
+    expect(parsed.outputTokens).toBeUndefined();
+    expect(parsed.inputTokens).toBe(270);
   });
 });
 

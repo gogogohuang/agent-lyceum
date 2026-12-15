@@ -48,7 +48,7 @@ import type { RunOutcome } from "./schema.js";
 import { isCommitId, isVerdict, trailers, withTrailers, type WorkerRef } from "./attribution.js";
 import { agentGit, assertWorktreeRunnable, beginCheckoutRun, checkoutHeadProblem, collectAgentChanges, commitWorkspace, dirtyPaths, existingAgentWorkspace, finishCheckoutBranch, finishLeadBranch, git, integrateAgentChanges, prepareAgentWorkspace, recutLeadWorkspace, refusedIntegration, remoteBaseNote, borrowedEdits, restoreWorkspaceEdits, rollbackCheckoutStart, snapshotBase, snapshotCheckout, snapshotCommit, snapshotHead, toplevel, workspaceDirty, workspaceStatusPaths, workingTreeHash, PINNED_CONFIG, type AgentWorkspace, type ChangeSet, type IntegrationResult, type ResultBranch, type WorkspacePlan, type WorkspaceMode } from "./worktree.js";
 import { bindRunProject, CHECKOUT_SCHEMA_VERSION, newRunId, newRunState, roundLimit, roundsLabel, saveRunState, type EndReason, type InstanceTable, type RunFailure, type RunState, type SentTopic, type VerifyRecord, type TriedModel } from "./run-store.js";
-import { normalizeUsage } from "./usage-normalize.js";
+import { normalizeUsage, staleBaselines } from "./usage-normalize.js";
 import { soloProject } from "./solo.js";
 import { TASK_FILE_MAX, TASK_INLINE_MAX, TASK_POINTER_PREFIX, taskMessageBody, type PreparedTask } from "./task.js";
 import { must } from "./assert.js";
@@ -412,7 +412,7 @@ export class RunSession {
 
     let state: RunState;
     if (resume) {
-      state = { ...resume, max_rounds: roundLimit(resume, cfg.max_rounds), pid: process.pid, ended_at: undefined, end_reason: undefined, failure: undefined, workspace_mode: stateMode, outcome: undefined, outcome_note: undefined, verification: undefined, active: {}, wakes: [...resume.wakes] };
+      state = { ...resume, max_rounds: roundLimit(resume, cfg.max_rounds), pid: process.pid, ended_at: undefined, end_reason: undefined, failure: undefined, workspace_mode: stateMode, outcome: undefined, outcome_note: undefined, verification: undefined, active: {}, wakes: [...resume.wakes], usage_baselines: staleBaselines(resume.usage_baselines, resume.usage_wakes, resume.wakes.length, Object.keys(resume.active ?? {})) };
       // A wake that was running when the process died never finished; keep it in the history as interrupted.
       for (const [agent, a] of Object.entries(resume.active ?? {})) {
         state.wakes.push({
@@ -425,6 +425,7 @@ export class RunSession {
           error: "interrupted",
         });
       }
+      state.usage_wakes = state.wakes.length;
       if (opts.followup) {
         state.reopened = [...(resume.reopened ?? []), { at: new Date().toISOString() }];
         const references = taskReferences(opts.followup.text);
@@ -1312,6 +1313,7 @@ export class RunSession {
           ...(tier ? { tier } : {}),
           ...(readOnly ? { read_only: true as const } : {}),
         });
+        state.usage_wakes = state.wakes.length;
         state.last_wake[agent.name] = { at: new Date().toISOString(), ok: result.ok, error: result.error, ...(chain ? { runtime: c.runtime, model: c.model } : {}), ...(tier ? { tier } : {}) };
         log("wake", {
           agent: agent.name,

@@ -34,13 +34,15 @@ function findSessionId(jsonl: string): string | undefined {
   return undefined;
 }
 
-function tokensOf(line: string): number | undefined {
-  if (!line.trim().startsWith("{")) return undefined;
+/** `null`: not a `turn.completed` line. `undefined`: one without a numeric `output_tokens`. */
+function tokensOf(line: string): number | undefined | null {
+  if (!line.trim().startsWith("{")) return null;
   try {
     const j = JSON.parse(line);
-    return j.type === "turn.completed" && typeof j.usage?.output_tokens === "number" ? j.usage.output_tokens : undefined;
+    if (j.type !== "turn.completed") return null;
+    return typeof j.usage?.output_tokens === "number" ? j.usage.output_tokens : undefined;
   } catch {
-    return undefined; // not json
+    return null; // not json
   }
 }
 
@@ -49,7 +51,7 @@ export function codexOutputTokens(jsonl: string): number | undefined {
   let last: number | undefined;
   for (const line of jsonl.split("\n")) {
     const n = tokensOf(line);
-    if (n !== undefined) last = n;
+    if (n !== null) last = n;
   }
   return last;
 }
@@ -164,7 +166,7 @@ export function buildCodexInvocation(raw: WakeInput): Invocation {
         line(l) {
           sessionId ??= sessionIdOf(l);
           const n = tokensOf(l);
-          if (n !== undefined) tokens = n;
+          if (n !== null) tokens = n;
           inputs.line(l);
         },
         usage: () => ({ ...inputs.usage(), outputTokens: tokens, sessionId, ...cumulative }),

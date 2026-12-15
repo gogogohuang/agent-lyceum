@@ -43,7 +43,7 @@ function rawUsage(src: ParsedUsage): NormalizedUsage {
  * are the attempt's own; a resumed one's are the current counts minus the baseline, and only when that baseline is
  * trustworthy (present, not stale, same thread, no field below its baseline). Anything else is absent, never 0.
  * `baseline` in the result is the one to store: set only by a finished attempt that named its thread and reported usage.
- * A killed attempt (`killedUsage`) never sets one, so the next attempt cannot subtract against a partial count.
+ * A killed attempt (`killedUsage`, or `exitCode === null`: a signal kill) never sets one, so the next attempt cannot subtract against a partial count.
  */
 export function normalizeUsage(input: { result: WakeResult; resumed: boolean; baseline: UsageBaseline | undefined }): { usage: NormalizedUsage; baseline?: UsageBaseline } {
   try {
@@ -71,11 +71,29 @@ export function normalizeUsage(input: { result: WakeResult; resumed: boolean; ba
       }
     }
 
-    if (result.killedUsage || typeof threadId !== "string" || !threadId || !Object.keys(raw).length) return { usage };
+    // A process that did not exit by itself (signal, timeout, cancel) leaves the thread at an unknown point: no new baseline.
+    if (result.killedUsage || result.exitCode === null || typeof threadId !== "string" || !threadId || !Object.keys(raw).length) return { usage };
     const next: UsageBaseline = { thread_id: threadId };
     for (const [k, b] of FIELDS) if (raw[k] !== undefined) next[b] = raw[k];
     return { usage, baseline: next };
   } catch {
     return { usage: {} };
   }
+}
+
+/**
+ * Baselines to resume with. `covered` is `state.usage_wakes`, the wake count this version has accounted for: when it differs
+ * from the saved wakes, an older binary resumed the thread in between, so every baseline is stale. An agent still in
+ * `active` was cut off mid-attempt (possibly by an older binary, which does not mark it), so its own keys
+ * (`<agent>` and `<agent>@<model>`) go stale too. Returns a new object; the input is not changed.
+ */
+export function staleBaselines(baselines: Record<string, UsageBaseline> | undefined, covered: number | undefined, wakes: number, active: string[]): Record<string, UsageBaseline> | undefined {
+  if (!baselines) return undefined;
+  const all = covered !== wakes;
+  const out: Record<string, UsageBaseline> = {};
+  for (const [key, b] of Object.entries(baselines)) {
+    const cut = all || active.some((a) => key === a || key.startsWith(`${a}@`));
+    out[key] = cut ? { ...b, stale: true } : b;
+  }
+  return out;
 }

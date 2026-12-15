@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { buildCodexInvocation } from "../src/adapters/codex.js";
 import type { WakeResult } from "../src/adapters/types.js";
 import { makeEnv } from "./helpers.js";
-import { normalizeUsage, type UsageBaseline } from "../src/usage-normalize.js";
+import { normalizeUsage, staleBaselines, type UsageBaseline } from "../src/usage-normalize.js";
 
 interface Inv { resumed: boolean; usage: Record<string, number>; expectedDelta: Record<string, number> }
 const fixture = JSON.parse(fs.readFileSync(new URL("./fixtures/usage/codex-thread-cumulative.json", import.meta.url), "utf8")) as {
@@ -121,5 +121,32 @@ describe("normalizeUsage", () => {
     expect(() => normalizeUsage({ result, resumed: true, baseline: base(0) })).not.toThrow();
     expect(normalizeUsage({ result, resumed: true, baseline: base(0) }).usage).toEqual({});
     expect(normalizeUsage({ result, resumed: true, baseline: { thread_id: "thread-A", output_tokens: "x" } as unknown as UsageBaseline }).usage).toEqual({});
+  });
+});
+
+describe("baseline after a process that did not exit by itself (#264 review)", () => {
+  it("a signal kill (exitCode null, no killedUsage) counts its usage once and sets no baseline", () => {
+    const r = normalizeUsage({ result: { ...codexResult(A, 1), ok: false, exitCode: null }, resumed: true, baseline: base(0) });
+    expect(r.usage).toEqual(A.invocations[1]!.expectedDelta);
+    expect(r.baseline).toBeUndefined();
+  });
+  it("a nonzero numeric exit still sets one", () => {
+    expect(normalizeUsage({ result: { ...codexResult(A, 1), ok: false, exitCode: 1 }, resumed: true, baseline: base(0) }).baseline).toEqual(base(1));
+  });
+});
+
+describe("staleBaselines", () => {
+  const b = (id: string): UsageBaseline => ({ thread_id: id, output_tokens: 1 });
+  const all = { lead: b("1"), "lead@m": b("2"), "leader": b("3") };
+  it("marks everything when the covered count differs or is unknown, without changing the input", () => {
+    for (const covered of [undefined, 2]) expect(Object.values(staleBaselines(all, covered, 3, [])!).every((x) => x.stale)).toBe(true);
+    expect(all.lead).toEqual(b("1"));
+  });
+  it("marks only an active agent's own keys when the count matches", () => {
+    const out = staleBaselines(all, 3, 3, ["lead"])!;
+    expect(out.lead!.stale && out["lead@m"]!.stale).toBe(true);
+    expect(out.leader).toEqual(b("3"));
+    expect(staleBaselines(all, 3, 3, [])).toEqual(all);
+    expect(staleBaselines(undefined, undefined, 0, ["lead"])).toBeUndefined();
   });
 });

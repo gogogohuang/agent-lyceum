@@ -40,7 +40,8 @@ export interface WakeResult {
   cacheWriteTokens?: number;
   /**
    * The counts are cumulative for the session's thread (Codex, fresh or resumed), not this attempt's own. Read them only
-   * through `normalizeUsage`, which subtracts the stored baseline.
+   * through `normalizeUsage`, which subtracts the stored baseline. A process that did not exit by itself (`exitCode` null)
+   * never sets a new baseline, and `state.usage_wakes` marks baselines stale after wakes an older binary added.
    */
   sessionCumulative?: true;
   /** The runtime printed its all-zero placeholder instead of measured usage, so wake metrics record no tokens. */

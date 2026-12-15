@@ -197,6 +197,11 @@ export interface RunState {
    * resume can subtract them (see `normalizeUsage`). Absent on runs saved before, and for other runtimes.
    */
   usage_baselines?: Record<string, UsageBaseline>;
+  /**
+   * `wakes.length` this version has accounted for in `usage_baselines`. A resume that finds a different count knows an older
+   * binary added wakes without moving the baselines, and marks them all stale. Absent (or malformed) counts as unknown.
+   */
+  usage_wakes?: number;
   /** `runtime`/`model` only for agents with a fallback chain. */
   last_wake: Record<string, { at: string; ok: boolean; error?: string; runtime?: Runtime; model?: string; tier?: Tier }>;
   /** Process running this dispatcher, so a monitor can tell "running" from "interrupted". */
@@ -318,6 +323,7 @@ const WireState = z
       .optional(),
     cooldowns: z.unknown().transform(lenientCooldowns).optional(),
     usage_baselines: z.unknown().transform(lenientBaselines).optional(),
+    usage_wakes: z.unknown().transform((v) => (typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : undefined)).optional(),
     step_base: z.array(z.object({ text: z.string(), done: z.boolean() })).optional(),
     name: z.string().optional(),
     tidy: z.boolean().optional(),
