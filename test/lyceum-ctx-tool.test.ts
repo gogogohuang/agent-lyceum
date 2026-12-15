@@ -36,7 +36,12 @@ describe("standalone context", () => {
     expect(brief.items[2]?.reference?.handle).toBe(match.handle);
     expect(search({ cwd, query }).matches).toHaveLength(1);
     expect(search({ cwd, query: "quartzmanifold" }).matches).toEqual([]);
-    expect(search({ cwd, query: "keyboard IME" }).matches[0]?.source.scope).toBe("global");
+    const ime = search({ cwd, query: "keyboard IME" }).matches[0];
+    expect(ime).toMatchObject({ file: "ime-shortcuts.md", source: { scope: "global" } });
+    expect(get({ cwd, handle: ime!.handle, scopes: ["global"] }).content).toContain("event.isComposing");
+    const dates = search({ cwd, query: "timezone", scopes: ["global"] }).matches[0];
+    expect(dates).toMatchObject({ file: "dates.md", source: { scope: "global" } });
+    expect(get({ cwd, handle: dates!.handle }).content).toContain("UTC");
     expect(get({ cwd, handle: match.handle })).toMatchObject({
       found: true, classification: "data", content: expect.stringContaining("workspaceId"),
     });
@@ -48,6 +53,23 @@ describe("standalone context", () => {
     expect(global.items).toEqual([]);
     expect(global.diagnostics).toMatchObject([{ code: "required_scope_excluded", source: "project-rules" }]);
     expect(global.excluded?.filter((excluded) => excluded.id === "project-rules")).toMatchObject([{ reason: "scope" }]);
+    fs.unlinkSync(path.join(cwd, "memory/project/retry-current.md"));
+    const previous = search({ cwd, query }).matches[0];
+    expect(previous?.file).toBe("retry-obsolete.md");
+    expect(get({ cwd, handle: previous!.handle }).content).toContain("requestId");
+  });
+
+  it("loads the standalone README's JSON configuration through the default config path", () => {
+    const readme = fs.readFileSync(new URL("../packages/lyceum-ctx-tool/README.md", import.meta.url), "utf8");
+    const json = /```json\r?\n([\s\S]+?)\r?\n```/.exec(readme)?.[1];
+    expect(json).toBeDefined();
+    fs.writeFileSync(path.join(cwd, ".ctx/config.json"), json!);
+    expect(inspect({ cwd }).sources).toMatchObject([
+      { id: "project", required: true, status: "available" },
+      { id: "checks", kind: "environment", status: "available" },
+      { id: "decisions", scope: "project", status: "available" },
+    ]);
+    expect(search({ cwd, query }).matches.map(({ file }) => file)).toEqual(["project/retry-current.md"]);
   });
 
   it("gives identical results through the CLI and SDK, with structured stderr and exit codes", () => {

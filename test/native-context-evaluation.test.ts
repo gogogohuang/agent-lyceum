@@ -3,7 +3,33 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import { parse } from "yaml";
+import { RetrySettings } from "../examples/native-context/project/src/RetrySettings.js";
+import { retryLimit } from "../examples/native-context/project/src/retry.js";
+
+const example = fileURLToPath(new URL("../examples/native-context/", import.meta.url));
+
+vi.mock("react/jsx-dev-runtime", () => ({
+  jsxDEV: (type: string, props: object) => ({ type, props }),
+}));
+
+it("shows the current retry limit in the example's accessible settings output", () => {
+  expect(RetrySettings({ retryLimit: retryLimit() })).toEqual({
+    type: "output", props: { "aria-label": "Retry limit", children: 2 },
+  });
+  expect(RetrySettings({ retryLimit: retryLimit(0) })).toEqual({
+    type: "output", props: { "aria-label": "Retry limit", children: 0 },
+  });
+});
+
+it("documents a discoverable skill that supports both lookup steps", () => {
+  const skill = fs.readFileSync(path.join(example, ".agents/skills/context-retrieval/SKILL.md"), "utf8");
+  const header = /^---\r?\n([\s\S]+?)\r?\n---/.exec(skill)?.[1];
+  expect(header).toBeDefined();
+  expect(parse(header!)).toMatchObject({ name: "context-retrieval", description: expect.stringMatching(/historical.+failure/) });
+  expect(skill).toMatch(/lyceum-ctx search[\s\S]+lyceum-ctx get/);
+});
 
 it("runs both native comparison arms, grades evidence and preserves missing token metrics", () => {
   const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "lyceum-evaluation-test-")));
@@ -44,7 +70,7 @@ if (process.argv.includes("--version")) {
   emit({type: "turn.completed", usage: routine ? undefined : {input_tokens: 10, output_tokens: 3}});
 }
 `, { mode: 0o755 });
-    const entry = fileURLToPath(new URL("../examples/native-context/evaluate.mjs", import.meta.url));
+    const entry = path.join(example, "evaluate.mjs");
     const run = spawnSync(process.execPath, [entry, cli, output, "fixture-model"], {
       encoding: "utf8", env: { ...process.env, PATH: `${binaries}${path.delimiter}${process.env.PATH ?? ""}` },
     });
@@ -59,6 +85,22 @@ if (process.argv.includes("--version")) {
       toolCalls: 2, usage: { input_tokens: 10, output_tokens: 3 },
     });
     expect(fs.existsSync(path.join(output, "historical-context.jsonl"))).toBe(true);
+
+    // Check that the recorded comparison still describes the runner's two arms and evidence sources.
+    const readme = fs.readFileSync(path.join(example, "README.md"), "utf8");
+    const reportLink = /\[Native context comparison\]\(([^)]+)\)/.exec(readme)?.[1];
+    expect(reportLink).toBeDefined();
+    const recorded = fs.readFileSync(path.join(example, reportLink!), "utf8");
+    const rows = recorded.split("\n").filter((line) => /^\|[^|]+\| (?:Native|Context) \|/.test(line)).map((line) =>
+      line.split("|").slice(1, -1).map((cell) => cell.trim()),
+    );
+    expect(rows.map(([, arm, source]) => [arm?.toLowerCase(), source?.replaceAll("`", "")])).toEqual(
+      report.runs.map((run: { name: string; expectedSource: string }) => [run.name.split("-").at(-1), run.expectedSource]),
+    );
+
+    const fixtureTest = spawnSync("npm", ["test"], { cwd: path.join(output, "routine-native"), encoding: "utf8" });
+    expect(fixtureTest.status, fixtureTest.stderr || fixtureTest.stdout).toBe(0);
+    expect(fixtureTest.stdout).toContain("the default retry limit is two");
   } finally {
     fs.rmSync(scratch, { recursive: true, force: true });
   }
