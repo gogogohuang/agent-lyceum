@@ -6,11 +6,11 @@ The [project prompt](AGENTS.md) is the first deliverable for [Native Context Int
 
 In a fresh workspace, place [AGENTS.md](AGENTS.md) at the root and start Codex there. In an existing project, merge the relevant instructions into its existing project guidance and keep its verification commands and constraints. Codex discovers the project instructions at session start. [Codex AGENTS.md guide](https://learn.chatgpt.com/docs/agent-configuration/agents-md)
 
-The prompt works on its own. After the standalone CLI is available, it can also direct lookup without a skill. Codex can discover the optional workflow at `.agents/skills/context-retrieval/SKILL.md`, and callers can use the underlying memory via the CLI or SDK without Codex. The runtime decides when to load the skill and applies its shell permissions to CLI calls. [Codex skill discovery](https://learn.chatgpt.com/docs/build-skills#where-codex-loads-local-skills)
+The prompt works on its own and can direct lookup using the standalone CLI. Codex can discover the optional workflow at `.agents/skills/context-retrieval/SKILL.md`, and callers can use the underlying memory via the CLI or SDK without Codex. The runtime decides when to load the skill and applies its shell permissions to CLI calls. [Codex skill discovery](https://learn.chatgpt.com/docs/build-skills#where-codex-loads-local-skills)
 
 ## Standalone CLI
 
-The standalone package provides these commands.
+The standalone package from [#245](https://github.com/gogogohuang/agent-lyceum/issues/245) provides these commands.
 
 | Command | Purpose |
 | --- | --- |
@@ -58,7 +58,7 @@ On 0.177.4, the following direct shell check returned exit code 1 with `Operatio
 codex sandbox -P :read-only -C "$probe_dir/project" -- /usr/bin/touch sandbox-direct-write-probe
 ```
 
-This discovery probe was the S0 verification. The standalone install and historical lookup use the fixture and runner below.
+During the S0 rerun, the proposed standalone package path on GitHub and the npm registry entry both returned 404. The standalone install and historical lookup are now available through the fixture and runner below.
 
 ## Run the standalone example
 
@@ -94,5 +94,7 @@ node examples/native-context/evaluate.mjs \
 ```
 
 The runner records raw JSONL, stderr and a report containing the expected source, evidence hits, successful handle retrieval, task and verification-rule outcomes, tool calls, UTF-8 output bytes, reported token usage and wall time. The recorded prompt bytes cover the task and project prompt fixtures. Command output bytes come from Codex tool events. Either measure can differ from the text delivered in model requests. Missing observations are `n/a`.
+
+For additional negative cases and source expectations, see the [#246 memory fixtures](../../test/context-quality/memory-fixtures.ts). The runner records reported token usage from Codex's `turn.completed` event, consistent with [#209](https://github.com/gogogohuang/agent-lyceum/issues/209).
 
 The recorded comparison contains all six task outcomes, tool usage and timings. [Native context comparison](RESULTS.md)
