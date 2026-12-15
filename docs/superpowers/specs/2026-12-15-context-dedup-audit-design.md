@@ -7,8 +7,9 @@ Issue: #241 (Context Deduplication & Compact Records, MVI). Status: approved by 
 
 ## Goals
 - `lyceum eval context`: read-only, works on any run directory and config directory.
-- Runtime view from `wake-metrics.jsonl` (existing reader): bytes and share per source (project/persona/protocol/memory/mailbox/redo), grouped by wake reason; times each `includedContext` id was injected; bytes saved by the selector (`contextBytesBeforeSelection` vs `contextBytes`). Missing values print n/a.
-- Static view: exact duplicate paragraphs (normalized) among files one wake can load together (COMMON.md, records, persona, memory), split into *same-prompt* duplicates (real runtime cost) and *cross-file only* duplicates (maintenance cost, never in one prompt).
+- Runtime view from `wake-metrics.jsonl` (existing reader): how many times each `includedContext` item was injected, shown with path-free labels (ids that carry absolute paths are mapped to scope labels). Missing values print n/a.
+- Out of scope, amended after the independent review (2026-12-15): per-source bytes grouped by wake reason, per-source share, and selector savings. `eval wakes` already reports per-source totals/averages across all wakes, `contextBytesBeforeSelection` and `contextBytes`; the per-reason breakdown, share and a `saved` figure do not exist yet and are deferred to a separate issue. Docs must say exactly what `eval wakes` gives and not promise more.
+- Static view: exact duplicate paragraphs (normalized) among exactly what one wake's prompt contains: persona, COMMON.md (cut to its prompt limit), effective-active records as rendered, and each memory directory's `MEMORY.md` index (cut to its prompt limit) for shared global/project and the agent's own global/project/task scopes, each with a scope-qualified label. Other memory files are not in the prompt and do not drive the verdict, split into *same-prompt* duplicates (real runtime cost) and *cross-file only* duplicates (maintenance cost, never in one prompt).
 - Text plus `--json`; a one-line verdict ("no significant duplication" under a threshold).
 - Docs (en + zh-TW) including how to do a before/after comparison with the existing `eval wakes`.
 
