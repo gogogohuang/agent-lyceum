@@ -284,21 +284,39 @@ agent-lyceum 會驗證結果：整理前存在的每個檔案，都必須還在�
 
 ## eval
 
-**用法：** `eval trend [-p name] [--playbook type] [--window n] [--json]` · `eval changes [-p name] [--playbook type] [--window n] [--json]` · `eval wakes [-p name] [--playbook type] [--window n] [--run id] [--json]`
+**用法：** `eval trend [-p name] [--playbook type] [--window n] [--json]` · `eval changes [-p name] [--playbook type] [--window n] [--json]` · `eval wakes [-p name] [--playbook type] [--window n] [--run id] [--json]` · `eval context [-p name] [--playbook type] [--window n] [--run id] [--json]`
 
 讀取專案的 run 並做比較。每個 eval 子指令都只讀取，絕不寫入 `runs/`。
 
 - `eval trend`：把 run 依開始時間排序，每 `--window` 個 run（預設 10）切成一個視窗。每個視窗顯示第一個與最後一個 run、run 數、乾淨完成率、rounds 中位數與 output tokens 中位數。
 - `eval changes`：找出每一個 run 的設定快照與前一個 run 不同的分界點（`AGENT.md` 改變、`COMMON.md` 改變、生效中的 records 新增或移除、agent-lyceum 版本改變），並顯示分界前後的同樣數字。每一側取最靠近分界、同 playbook 的至多 `--window` 個 run，並以相鄰分界為界；任一側都不會越過沒有快照的 run 往前取。
 - `eval wakes`：彙總每個已結束 run 的 `wake-metrics.jsonl`，並對照 `state.wakes` 報告覆蓋率。詳見下方。
-- `--playbook type`：只看該 playbook 的 run。playbook 取自 lead 在該 run 寄出的第一個任務（沒有則為 `unknown`）。篩完沒有 run 時輸出 `無資料`，退出碼為 `0`。
-- `--window n`：必須是正整數，否則退出碼為 `1`。對 `trend`/`changes` 是視窗大小（預設 10）；對 `wakes` 表示只取最近 *n* 個已選 run（預設：全部已選 run）。
-- `--run id`（僅 `wakes`）：只看該已結束的 run。未知或仍在進行中的 id 會以退出碼 `1` 並給出清楚訊息。
-- `--json`：輸出 `{ "windows": [...], "skipped": n }` 或 `{ "changes": [...], "skipped": n }`，或 wakes 報告物件。
+- `eval context`：稽核設定的 prompt 檔案中重複的內容。詳見下方。
+- `--playbook type`：只看該 playbook 的 run。playbook 取自 lead 在該 run 寄出的第一個任務（沒有則為 `unknown`）。篩完沒有 run 時輸出 `無資料`，退出碼為 `0`；`context` 例外：仍會輸出靜態視圖，注入次數顯示 `n/a`。
+- `--window n`：必須是正整數，否則退出碼為 `1`。對 `trend`/`changes` 是視窗大小（預設 10）；對 `wakes` 與 `context` 表示只取最近 *n* 個已選 run（預設：全部已選 run）。
+- `--run id`（僅 `wakes` 與 `context`）：只看該已結束的 run。未知或仍在進行中的 id 會以退出碼 `1` 並給出清楚訊息。
+- `--json`：輸出 `{ "windows": [...], "skipped": n }` 或 `{ "changes": [...], "skipped": n }`，或 wakes／context 報告物件（`eval context --json` 輸出 context 稽核報告）。
 
 **指標（trend/changes）。** *乾淨完成* 指 `outcome: completed` 且 `end_reason: done`。rounds 與 output tokens 取自 `state.json`。少於 5 個 run 的視窗顯示 `樣本不足`，不給比率或中位數；`eval changes` 也不比較少於 5 個 run 的一側。`state.json` 讀不了的 run 會被略過，並在輸出中列出略過的數量。沒有有效 `eval-snapshot.json` 的 run 也會計數（`N 個 run 沒有快照（snapshot missing）`）；快照少於 2 個時，`eval changes` 顯示 `快照不足，無法判斷設定變動`，而不是回報沒有變動。`--json` 輸出含 `skipped` 與 `snapshotMissing`。
 
 **限制（trend/changes）。** 這些數字是相關，非因果：任務難度各異，playbook 只是粗略的控制。只有此功能之後開始的 run 才有 `eval-snapshot.json`；較舊的 run 仍會出現在 `eval trend`，但無法對應到設定變動。
+
+### eval context
+
+稽核組成 agent prompt 的內容裡，同一段文字被寫了多次的地方。唯讀且決定性：只做精確文字比對，不用 LLM 或語意比對。輸出（文字與 `--json`）從不含檔案內容或絕對路徑，只有大小、標籤與計數。開檔一律不跟隨 symlink。persona、`COMMON.md` 與每個 `MEMORY.md` 依 prompt 對它們的位元組上限讀取；存在但無法當一般檔案讀取的檔（例如 symlink），以及是 symlink 或不是目錄的 memory 目錄，會計入 `skipped files`。檔案或 memory 目錄不存在是正常情況，不計入。records 用與 prompt 相同的載入器讀取：讀不了的 record 會被略過，且不計入 `skipped files`。
+
+它有兩個不同的視圖：
+
+- **同 prompt 重複（每個 agent）。** 一次 wake 的 prompt 所含的各部分之間，出現不只一次的段落、條列或標題（正規化：忽略大小寫與標點、至少 60 字元）。這些部分是主要的幾項：persona（至多 64 KiB）；截在 8 KiB 的 `COMMON.md`；prompt 在每類 12 KiB 預算內完整顯示的生效中 records（標籤 `records/<kind>/<id>`）；以及每個 memory 目錄的 `MEMORY.md` 索引，截在 4 KiB：共用的 global 與 project memory，接著是 agent 自己的 global、project 與 task memory，每個目錄只算一次（標籤如 `memory:global/MEMORY.md` 或 `memory:shared-project/MEMORY.md`）。不在稽核範圍：run 的 handoff 筆記（`_shared`）與每個 run 的 task memory，它們只存在於 run 之內，CLI 看不到。memory 目錄中的其他檔案是按需讀取，不會隨每個 prompt 送出，所以不在稽核範圍，也從不影響結論。這裡找到的文字會在同一個 prompt 裡被多次送進模型，是真實的 prompt 成本。以每個 agent 的重複位元組對上述各部分的位元組呈現，並列出最大的幾組。
+- **跨檔 persona 重複。** 不同 agent 的 persona 中出現相同段落。每個 prompt 只含自己的 persona，所以這是維護成本（要在多處修改），不是 prompt 內重複的文字。
+
+另外依所選 run 的 `wake-metrics.jsonl` 列中 `includedContext`，計算各 context 項目被注入的次數。沒有該欄位的列（較舊的 run）以及截斷或無效的行會被忽略；沒有剩下任何列時計數為 `n/a`。項目 id 以不含路徑的標籤顯示：memory 索引 id（`memory:<dir>`）變成 `memory:<scope>`（過去 run 的 task memory 為 `memory:task`，目前沒有 agent 使用的目錄為 `memory:other#<hash>`），其他含路徑的 id 變成 `<source>:#<hash>`。memory 索引是必要項目，出現在其 agent 的每次 wake，因此另列於 `Required memory indexes`；前 10 名清單只列選擇性項目（郵件、檢索到的 memory、環境事實）。`--json` 以 `injections` 與 `requiredInjections`（皆為 `{ label, count }` 清單）及 `wakesWithItems` 提供，沒有任何列帶該欄位時皆為 `null`。
+
+**結論。** 只要有一個 agent 的同 prompt 重複位元組達 `DUP_SIGNIFICANT_BYTES` = 1024，`significant` 為 true（文字：`significant duplication`）。跨檔重複不影響結論。缺少的值顯示 `n/a`。
+
+**`eval wakes` 提供什麼、不提供什麼。** `eval context` 不報告各來源位元組。`eval wakes` 針對所有已選 wake 提供：各來源位元組總和與平均（`bytesBySource`）、`contextBytes` 與 `contextBytesBeforeSelection`（各有總和與平均），以及各 wake 原因的次數（`reasonCounts`）。依 wake 原因分組的各來源位元組、各來源占比，以及 selector 節省量，目前兩個指令都還沒有提供。
+
+**前後比較。** 要確認設定變更是否有效：先跑 `eval context --json`，改設定，跑同一個固定任務，再把兩個指令重跑一次並比較。`eval context --json` 看：`agents[].samePromptDuplicateBytes` 與 `significant`。`eval wakes --window n --json` 看：`runsSelected`、`totalWakes`、`contextBytes.total`／`contextBytes.average`／`contextBytes.n`、`contextBytesBeforeSelection.total`、`bytesBySource.<source>.total`，以及 `tokens.inputTokens`、`tokens.outputTokens`、`tokens.cacheReadTokens`、`tokens.cacheWriteTokens`（各有 `total`、`average`、`n`、`attempts`、`complete`）。`null`（`n/a`）不是 0，token 總和只有在 `complete` 為 true 時才完整。
 
 ### eval wakes
 

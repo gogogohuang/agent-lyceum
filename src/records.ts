@@ -178,19 +178,9 @@ export function activeRecordsBytes(project: ResolvedProject, kind: RecordKind): 
  * used (never cut inside one); the rest are one line each, to read on demand. Undefined when there is nothing to show.
  */
 export function buildRecordsView(project: ResolvedProject, kind: RecordKind, budgetBytes: number = RECORDS_BUDGET): string | undefined {
-  const entries = newestFirst(effectiveActive(listRecords(project, kind)));
-  if (entries.length === 0) return undefined;
-  const shown: string[] = [];
-  let used = 0;
-  let i = 0;
-  for (; i < entries.length; i++) {
-    const text = renderEntry(entries[i]!);
-    const size = Buffer.byteLength(text) + (shown.length ? 2 : 0);
-    if (used + size > budgetBytes) break;
-    shown.push(text);
-    used += size;
-  }
-  const rest = entries.slice(i);
+  const { shown: shownParts, rest } = recordsViewParts(listRecords(project, kind), budgetBytes);
+  if (shownParts.length === 0 && rest.length === 0) return undefined;
+  const shown = shownParts.map((s) => s.text);
   const parts = [...shown];
   if (rest.length) {
     parts.push(
@@ -199,4 +189,23 @@ export function buildRecordsView(project: ResolvedProject, kind: RecordKind, bud
     );
   }
   return parts.join("\n\n");
+}
+
+/** The entries {@link buildRecordsView} shows whole (id and rendered text), and those it lists on one line. */
+export function recordsViewParts(
+  records: ProjectRecord[],
+  budgetBytes: number = RECORDS_BUDGET,
+): { shown: { id: string; text: string }[]; rest: ProjectRecord[] } {
+  const entries = newestFirst(effectiveActive(records));
+  const shown: { id: string; text: string }[] = [];
+  let used = 0;
+  let i = 0;
+  for (; i < entries.length; i++) {
+    const text = renderEntry(entries[i]!);
+    const size = Buffer.byteLength(text) + (shown.length ? 2 : 0);
+    if (used + size > budgetBytes) break;
+    shown.push({ id: entries[i]!.id, text });
+    used += size;
+  }
+  return { shown, rest: entries.slice(i) };
 }

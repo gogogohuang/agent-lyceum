@@ -278,4 +278,32 @@ describe("eval commands", { timeout: 30_000 }, () => {
       expect(r.err).toContain("--window");
     }
   });
+
+  it("eval context: text and --json, --run, bad --window, read-only", () => {
+    env = makeEnv();
+    seedInstrumentedRun("20260102-000000", "2026-01-02T00:00:00Z");
+    const before = hashTree(env.home);
+    const j = JSON.parse(run(["eval", "context", "-p", "demo", "--json"]).out);
+    expect(j.significant).toBe(false);
+    expect(j.skippedFiles).toBe(0);
+    expect(j.injections).toBeNull();
+    expect(j.requiredInjections).toBeNull();
+    expect(j.wakesWithItems).toBeNull();
+    expect(j.agents.map((a: { name: string }) => a.name).sort()).toEqual(Object.keys(env.project().agents).sort());
+    for (const a of j.agents) expect(a.samePromptDuplicateBytes).toBe(0);
+    const text = run(["eval", "context", "-p", "demo"]);
+    expect(text.code).toBe(0);
+    expect(text.out).toContain("no significant duplication");
+    expect(text.out).toContain("skipped files: 0");
+    expect(text.out).not.toContain(env.home);
+    expect(run(["eval", "context", "-p", "demo", "--run", "20260102-000000"]).code).toBe(0);
+    expect(run(["eval", "context", "-p", "demo", "--run", "missing-id"]).code).toBe(1);
+    expect(run(["eval", "context", "-p", "demo", "--playbook", "nosuch", "--json"]).code).toBe(0);
+    for (const w of ["0", "-3", "abc"]) {
+      const r = run(["eval", "context", "-p", "demo", "--window", w]);
+      expect(r.code).toBe(1);
+      expect(r.err).toContain("--window");
+    }
+    expect(hashTree(env.home)).toEqual(before);
+  });
 });

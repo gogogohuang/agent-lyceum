@@ -284,21 +284,39 @@ Only the lead decides a proposal: it accepts it by creating a **new** record and
 
 ## eval
 
-**Usage:** `eval trend [-p name] [--playbook type] [--window n] [--json]` · `eval changes [-p name] [--playbook type] [--window n] [--json]` · `eval wakes [-p name] [--playbook type] [--window n] [--run id] [--json]`
+**Usage:** `eval trend [-p name] [--playbook type] [--window n] [--json]` · `eval changes [-p name] [--playbook type] [--window n] [--json]` · `eval wakes [-p name] [--playbook type] [--window n] [--run id] [--json]` · `eval context [-p name] [--playbook type] [--window n] [--run id] [--json]`
 
 Reads the runs of a project and compares them. Every eval subcommand only reads: they never write to `runs/`.
 
 - `eval trend`: puts the runs in start-time order and cuts them into windows of `--window` runs (default 10). Each window shows its first and last run, the number of runs, the clean-completion rate, the median rounds and the median output tokens.
 - `eval changes`: finds every point where the config snapshot of a run differs from the one before it (an `AGENT.md` changed, `COMMON.md` changed, active records were added or removed, or the agent-lyceum version changed) and shows the same numbers for the runs before and after it. Each side takes up to `--window` runs of the same playbook nearest the change, and is bounded by the neighbouring change points. A side never reaches back past a run that has no snapshot.
 - `eval wakes`: aggregates per-wake attempt rows from each finished run's `wake-metrics.jsonl` and reports coverage against `state.wakes`. See below.
-- `--playbook type`: only runs of that playbook. The playbook is read from the first task the lead sent in the run (`unknown` when there is none). If no run is left, the output is `無資料` and the exit code is `0`.
-- `--window n`: a positive integer, otherwise the exit code is `1`. For `trend`/`changes` this is the window size (default 10). For `wakes` it means only the *n* most recent selected runs (default: all selected runs).
-- `--run id` (`wakes` only): exactly that finished run. Unknown or still in-flight ids exit `1` with a clear message.
-- `--json`: prints `{ "windows": [...], "skipped": n }` or `{ "changes": [...], "skipped": n }`, or the wakes report object.
+- `eval context`: audits duplicated context in the configured prompt files. See below.
+- `--playbook type`: only runs of that playbook. The playbook is read from the first task the lead sent in the run (`unknown` when there is none). If no run is left, the output is `無資料` and the exit code is `0`; `context` is the exception: it still prints the static view, and its injection counts show `n/a`.
+- `--window n`: a positive integer, otherwise the exit code is `1`. For `trend`/`changes` this is the window size (default 10). For `wakes` and `context` it means only the *n* most recent selected runs (default: all selected runs).
+- `--run id` (`wakes` and `context` only): exactly that finished run. Unknown or still in-flight ids exit `1` with a clear message.
+- `--json`: prints `{ "windows": [...], "skipped": n }` or `{ "changes": [...], "skipped": n }`, or the wakes / context report object (`eval context --json` prints the context audit report).
 
 **Metrics (trend/changes).** *Clean completion* is `outcome: completed` and `end_reason: done`. Rounds and output tokens come from `state.json`. A window with fewer than 5 runs shows `樣本不足` and no rate or median; `eval changes` does not compare a side with fewer than 5 runs. Runs whose `state.json` cannot be read are skipped and counted in the output. Runs without a valid `eval-snapshot.json` are counted too (`N 個 run 沒有快照（snapshot missing）`); with fewer than 2 snapshotted runs `eval changes` says `快照不足，無法判斷設定變動` instead of reporting no change. `--json` carries `skipped` and `snapshotMissing`.
 
 **Limits (trend/changes).** The numbers are correlations, not causes (相關，非因果): tasks differ in difficulty and the playbook is only a rough control. Only runs started after this feature carry `eval-snapshot.json`; older runs still appear in `eval trend` but cannot be tied to a config change.
+
+### eval context
+
+Audits where the same text is written more than once in what makes up an agent's prompt. It is read-only and deterministic: exact text matching only, no LLM or semantic matching. Output (text and `--json`) never contains file contents or absolute paths, only sizes, labels and counts. Files are opened without following a symlink. The persona, `COMMON.md` and each `MEMORY.md` are read up to the byte limit the prompt uses for them; one that exists but cannot be read as a regular file (for example a symlink), and a memory directory that is a symlink or not a directory, are counted under `skipped files`. A missing file or memory directory is normal and not counted. Records are read with the same loader the prompt uses: a record that cannot be read is left out and is not counted under `skipped files`.
+
+It has two views, which are not the same thing:
+
+- **Same-prompt duplicates (per agent).** Paragraphs, bullets or headings (normalised: case and punctuation ignored, at least 60 characters) that appear in more than one part of what one wake's prompt holds. Those parts are the main ones: the persona (up to 64 KiB); `COMMON.md` cut at 8 KiB; the effective-active records the prompt shows whole within its 12 KiB budget per kind (labels `records/<kind>/<id>`); and the `MEMORY.md` index of each memory directory, cut at 4 KiB: the shared global and project memory, then the agent's own global, project and task memory, each directory once (labels such as `memory:global/MEMORY.md` or `memory:shared-project/MEMORY.md`). Not audited: the run's handoff notes (`_shared`) and per-run task memory, which only exist inside a run, so the CLI does not see them. Other files in a memory directory are read on demand, not sent with every prompt, so they are not audited and never change the verdict. Text found here is sent to the model more than once in one prompt, so it is real prompt cost. Reported per agent as duplicated bytes against the bytes of those parts, with the largest groups.
+- **Cross-file persona duplicates.** The same paragraph in the personas of different agents. Each prompt only contains its own persona, so this is a maintenance cost (the text must be edited in several places), not repeated prompt text.
+
+It also counts how often each context item was injected, from `includedContext` in the selected runs' `wake-metrics.jsonl` rows. Rows without the field (older runs) and torn or invalid lines are ignored; with no row left the counts are `n/a`. Item ids are shown as path-free labels: a memory index id (`memory:<dir>`) becomes `memory:<scope>` (`memory:task` for task memory of past runs, `memory:other#<hash>` for a directory no agent uses now), and any other id that holds a path becomes `<source>:#<hash>`. Memory indexes are required items, in every wake of their agent, so they are listed apart under `Required memory indexes`; the top-10 list shows only optional items (mail, retrieved memory, environment facts). `--json` carries them as `injections` and `requiredInjections` (each a list of `{ label, count }`) and `wakesWithItems`, all `null` when no row has the field.
+
+**Verdict.** `significant` is true (text: `significant duplication`) when at least one agent's same-prompt duplicate bytes reach `DUP_SIGNIFICANT_BYTES` = 1024. Cross-file duplicates never change the verdict. Missing values print `n/a`.
+
+**What `eval wakes` gives, and what it does not.** `eval context` reports no bytes per source. `eval wakes` gives, over all selected wakes: per-source byte totals and averages (`bytesBySource`), `contextBytes` and `contextBytesBeforeSelection` (each a total and an average), and the number of wakes per reason (`reasonCounts`). Per-source bytes grouped by wake reason, a per-source share, and a selector-savings figure are not provided yet by either command.
+
+**Before/after comparison.** To check whether a config change helped: run `eval context --json`, change the config, run the same fixed task, then run both commands again and compare. From `eval context --json`: `agents[].samePromptDuplicateBytes` and `significant`. From `eval wakes --window n --json`: `runsSelected`, `totalWakes`, `contextBytes.total` / `contextBytes.average` / `contextBytes.n`, `contextBytesBeforeSelection.total`, `bytesBySource.<source>.total`, and `tokens.inputTokens`, `tokens.outputTokens`, `tokens.cacheReadTokens`, `tokens.cacheWriteTokens` (each with `total`, `average`, `n`, `attempts`, `complete`). `null` (`n/a`) is not 0, and a token total is complete only when `complete` is true.
 
 ### eval wakes
 
