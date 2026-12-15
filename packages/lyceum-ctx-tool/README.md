@@ -95,6 +95,8 @@ npm --prefix packages/lyceum-ctx-tool run build
 npm --prefix packages/lyceum-ctx-tool run check:pack
 ```
 
+`check:pack` installs the packed tarball and its dependencies from the npm registry. Set `LYCEUM_CTX_PACK_OFFLINE=1` to install from the local npm cache only.
+
 The repository includes a standalone TS/React project, a Codex skill, an SDK example and a repeatable baseline comparison under `examples/native-context`.
 
 | Change | Regression coverage |

@@ -849,3 +849,21 @@ it("omits unsafe baseline labels, duplicate commits and a mismatched review pair
   expect(invalid?.fact).toMatchObject({ status: "unavailable", reason: "missing" });
   expect(environmentFactItems(invalid ? [invalid.fact] : [])).toEqual([]);
 });
+
+import { resolveConfiguredProviders as resolveForScanFailure } from "../src/context-resolve.js";
+describe("verification_environment scan failure", () => {
+  it("keeps execution facts when the package scan throws", () => {
+    const [entry] = resolveForScanFailure(["verification_environment"], "/nonexistent-lyceum-dir", undefined, undefined, undefined, {
+      projectDir: "/p",
+      readOnly: false,
+      verification: {
+        primaryRuntime: "codex",
+        allowances: { network: "none", localBinding: false, unixSockets: false } as never,
+        dispatchDir: "/p",
+      },
+    });
+    expect(entry?.fact.status).toBe("resolved");
+    expect(entry?.fact.reason).toBe("missing");
+    expect(entry?.fact.value).toContain("primary agent runtime=codex");
+  });
+});

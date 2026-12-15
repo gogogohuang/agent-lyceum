@@ -97,9 +97,15 @@ export function resolveConfiguredProviders(
       let reason: ContextFactReason | undefined;
       try {
         if (name === "verification_environment") {
-          const observation = describeVerificationEnvironment(dir);
-          value = observation.value;
-          if (observation.truncated) reason = "truncated";
+          try {
+            const observation = describeVerificationEnvironment(dir);
+            value = observation.value;
+            if (observation.truncated) reason = "truncated";
+          } catch (error) {
+            // Keep the execution facts below when only the package scan fails.
+            if (!context?.verification) throw error;
+            reason = failureReason(error);
+          }
           if (context?.verification) {
             value = [value, `agent cwd=${JSON.stringify(dir)}`, describeVerificationExecution(context.verification)]
               .filter(Boolean).join(" | ");
