@@ -1,0 +1,9 @@
+{
+  "note": "Codex reports thread-cumulative usage on every invocation. Each entry is the raw usage of one invocation, in order: a fresh exec then two resumes of the same thread. Output is 5, 11, 17 cumulative (deltas 5/6/6).",
+  "thread_id": "t-1",
+  "invocations": [
+    { "resumed": false, "usage": { "input_tokens": 20405, "cached_input_tokens": 12928, "output_tokens": 5 }, "expectedDelta": { "inputTokens": 7477, "cacheReadTokens": 12928, "outputTokens": 5 } },
+    { "resumed": true, "usage": { "input_tokens": 41000, "cached_input_tokens": 26000, "output_tokens": 11 }, "expectedDelta": { "inputTokens": 7523, "cacheReadTokens": 13072, "outputTokens": 6 } },
+    { "resumed": true, "usage": { "input_tokens": 62000, "cached_input_tokens": 40000, "output_tokens": 17 }, "expectedDelta": { "inputTokens": 7000, "cacheReadTokens": 14000, "outputTokens": 6 } }
+  ]
+}

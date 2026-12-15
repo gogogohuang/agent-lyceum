@@ -360,10 +360,10 @@ describe("runtime output variants", () => {
     expect(feed(inv, ["not json at all"], 1).ok).toBe(false);
   });
 
-  it("Codex: finds the session id and adds up tokens over events, and copes with having none", () => {
+  it("Codex: finds the session id and takes the last turn's tokens, and copes with having none", () => {
     const inv = buildCodexInvocation(input("codex"));
     const lines = ['{"type":"thread.started","thread_id":"t-1"}', "garbage", '{"type":"turn.completed","usage":{"output_tokens":5}}', '{"type":"turn.completed","usage":{"output_tokens":7}}'];
-    expect(feed(inv, lines)).toMatchObject({ ok: true, sessionId: "t-1", outputTokens: 12 });
+    expect(feed(inv, lines)).toMatchObject({ ok: true, sessionId: "t-1", outputTokens: 7 });
     const none = feed(inv, ["only text"]);
     expect(none.sessionId).toBeUndefined();
     expect(none.outputTokens).toBeUndefined();

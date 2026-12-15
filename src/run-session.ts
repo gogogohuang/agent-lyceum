@@ -48,6 +48,7 @@ import type { RunOutcome } from "./schema.js";
 import { isCommitId, isVerdict, trailers, withTrailers, type WorkerRef } from "./attribution.js";
 import { agentGit, assertWorktreeRunnable, beginCheckoutRun, checkoutHeadProblem, collectAgentChanges, commitWorkspace, dirtyPaths, existingAgentWorkspace, finishCheckoutBranch, finishLeadBranch, git, integrateAgentChanges, prepareAgentWorkspace, recutLeadWorkspace, refusedIntegration, remoteBaseNote, borrowedEdits, restoreWorkspaceEdits, rollbackCheckoutStart, snapshotBase, snapshotCheckout, snapshotCommit, snapshotHead, toplevel, workspaceDirty, workspaceStatusPaths, workingTreeHash, PINNED_CONFIG, type AgentWorkspace, type ChangeSet, type IntegrationResult, type ResultBranch, type WorkspacePlan, type WorkspaceMode } from "./worktree.js";
 import { bindRunProject, CHECKOUT_SCHEMA_VERSION, newRunId, newRunState, roundLimit, roundsLabel, saveRunState, type EndReason, type InstanceTable, type RunFailure, type RunState, type SentTopic, type VerifyRecord, type TriedModel } from "./run-store.js";
+import { normalizeUsage } from "./usage-normalize.js";
 import { soloProject } from "./solo.js";
 import { TASK_FILE_MAX, TASK_INLINE_MAX, TASK_POINTER_PREFIX, taskMessageBody, type PreparedTask } from "./task.js";
 import { must } from "./assert.js";
@@ -275,11 +276,6 @@ const WAIT_TEXT: Record<string, string> = {
   "unknown-slot": "no such instance",
 };
 
-
-/** Token fields for a wake-metrics row; left out when unreported, or session-cumulative (not this attempt's own). */
-function metricTokens({ sessionCumulative, usageUnreported, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens }: NonNullable<WakeResult["killedUsage"]>) {
-  return sessionCumulative || usageUnreported ? {} : { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens };
-}
 
 export class RunSession {
   private readonly opts: RunOptions;
@@ -1244,6 +1240,10 @@ export class RunSession {
         // What the panel shows for the message being worked on is uncut; the wake record below keeps the short digest.
         const activeHandling = unread.map((m, i) => ({ ...handling[i]!, digest: digestOf(m.meta.type, m.body, true) }));
         state.active[agent.name] = { round, since: new Date(started).toISOString(), handling: activeHandling };
+        // Write-ahead: until this attempt finishes and stores the thread's new counts, the old baseline is stale. A crash,
+        // a kill or a throwing invoker then leaves it stale, so the next resume reports n/a rather than a wrong delta.
+        const usageBaseline = c.runtime === "codex" ? state.usage_baselines?.[sessionKey] : undefined;
+        if (usageBaseline && !usageBaseline.stale) state.usage_baselines![sessionKey] = { ...usageBaseline, stale: true };
         this.saveState();
         let runtimeMs: number | undefined;
         const timedInvoke: Invoker = async (input) => {
@@ -1283,11 +1283,15 @@ export class RunSession {
           state.sessions[sessionKey] = result.sessionId;
           state.session_mail = { ...state.session_mail, [sessionKey]: tag };
         }
-        if (result.outputTokens) state.output_tokens += result.outputTokens;
+        // One per-attempt usage feeds state.json, `status` and wake metrics; a failed normalization is absent usage, not a failed wake.
+        const normalized = normalizeUsage({ result, resumed: sessionId !== undefined, baseline: usageBaseline });
+        const usage = normalized.usage;
+        if (normalized.baseline) state.usage_baselines = { ...state.usage_baselines, [sessionKey]: normalized.baseline };
+        if (usage.outputTokens) state.output_tokens += usage.outputTokens;
         // state.json and `status` count prompt cache for claude only; codex cache usage goes to wake metrics alone.
         const cacheInState = c.runtime !== "codex";
-        const cacheReadTokens = cacheInState ? result.cacheReadTokens : undefined;
-        const cacheWriteTokens = cacheInState ? result.cacheWriteTokens : undefined;
+        const cacheReadTokens = cacheInState ? usage.cacheReadTokens : undefined;
+        const cacheWriteTokens = cacheInState ? usage.cacheWriteTokens : undefined;
         state.cache_read_tokens += cacheReadTokens ?? 0;
         state.cache_write_tokens += cacheWriteTokens ?? 0;
         delete state.active[agent.name];
@@ -1299,7 +1303,7 @@ export class RunSession {
           at: new Date().toISOString(),
           duration_ms: Date.now() - started,
           ok: result.ok,
-          output_tokens: result.outputTokens,
+          output_tokens: usage.outputTokens,
           cache_read_tokens: cacheReadTokens,
           cache_write_tokens: cacheWriteTokens,
           handling,
@@ -1359,7 +1363,7 @@ export class RunSession {
               contextBuildMs,
               runtimeMs,
               runtime: c.runtime,
-              ...metricTokens(result.killedUsage ?? result),
+              ...usage,
               contextBytes: context?.total,
               contextSources: context?.bySource,
               contextBytesBeforeSelection: before?.total,

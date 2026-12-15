@@ -372,3 +372,25 @@ describe("status: fallback", () => {
     expect(out).not.toMatch(/fallback|備援|冷卻/);
   });
 });
+
+describe("status: wake usage that is not known (#264)", () => {
+  const wake = (output_tokens: number | undefined) => ({ round: 1, agent: "lead", at: "2026-01-01T00:00:10Z", duration_ms: 1000, ok: true, output_tokens, handling: [], sent: [] });
+
+  it("prints n/a for a wake without output_tokens and 0 for a real 0", () => {
+    env = makeEnv();
+    writeRun(env, { wakes: [wake(undefined), { ...wake(0), round: 2 }, { ...wake(1234), round: 3 }], end_reason: "done" });
+    const dir = path.join(env.project().paths.runs, "20260101-000000");
+    const text = formatRunDetail({ dir, state: loadRunState(dir) }, NOW);
+    expect(text).toContain("n/a tok");
+    expect(text).toContain("0 tok");
+    expect(text).toContain("1,234 tok");
+  });
+
+  it("keeps usage_baselines out of the status report", () => {
+    env = makeEnv();
+    writeRun(env, { end_reason: "done", usage_baselines: { lead: { thread_id: "t-1", output_tokens: 5 } } });
+    const report = buildStatusReport(env.project(), undefined, NOW);
+    expect(JSON.stringify(report)).not.toContain("usage_baselines");
+    expect(JSON.stringify(report)).not.toContain("t-1");
+  });
+});
