@@ -1,0 +1,146 @@
+# Context tool（`lyceum-ctx-tool`）
+
+`lyceum-ctx-tool` 是唯讀的命令列工具，也是 TypeScript SDK，用來在你或 agent 開始做事前整理好專案的背景。它會載入你的規則、回報本機驗證環境的事實，並在你的 Markdown 記憶裡搜尋。它絕不會寫入你的專案。完整參考見[套件 README](../packages/lyceum-ctx-tool/README.md)，這一頁是教學。
+
+## 安裝與執行
+
+npm 套件名是 `lyceum-ctx-tool`，裝好後的指令名是 `lyceum-ctx`。需要 Node.js 22 以上。
+
+```sh
+npx lyceum-ctx-tool@latest inspect
+```
+
+用 `npx` 時要寫套件名，不是指令名。`npx lyceum-ctx` 不能用，因為沒有叫這個名字的套件。`@latest` 可避開舊的快取版本。要裝進專案就執行 `npm install -D lyceum-ctx-tool`，之後就能用 `npx lyceum-ctx <指令>`。
+
+## 設定專案
+
+在專案根目錄建立下面三樣東西，只有設定檔是必要的。
+
+```
+your-project/
+├── AGENTS.md              # 一定要載入的規則
+├── memory/                # Markdown 筆記，YAML frontmatter 選用
+│   ├── MEMORY.md          # 索引，選用
+│   └── retry-jitter.md
+└── .ctx/config.json
+```
+
+```json
+{
+  "version": 1,
+  "roots": { "repo": "..", "memory": "../memory" },
+  "sources": [
+    { "id": "project", "kind": "rules", "root": "repo", "file": "AGENTS.md", "required": true },
+    { "id": "checks", "kind": "environment", "root": "repo" },
+    { "id": "decisions", "kind": "memory", "root": "memory", "scope": "project" }
+  ],
+  "budget": 8000
+}
+```
+
+`roots` 的相對路徑從設定檔所在的資料夾算起，這裡是 `.ctx/`，所以 `..` 就是專案根目錄。工具只會在工作目錄，或用 `--cwd` 指定的目錄裡找 `.ctx/config.json`。
+
+來源有三種：
+
+| 種類 | 載入的內容 |
+|---|---|
+| `rules` | 指定的一個檔案，一律納入。`required: true` 時，即使超過預算也會保留。 |
+| `environment` | 某個目錄的本機驗證事實，例如套件結構與 lockfile 狀態。 |
+| `memory` | Markdown 筆記，`search` 會排序、`get` 可讀取。 |
+
+## 四個指令
+
+下面每個範例前面都要加 `npx lyceum-ctx-tool@latest`，為了簡潔省略不寫。
+
+### inspect
+
+```sh
+inspect
+```
+
+顯示實際生效的設定、每個來源與它的診斷。第一次用先跑它，確認每個 root 和來源都解析成功。
+
+### brief
+
+```sh
+brief --query 'retry jitter' --format markdown --max-bytes 4000
+```
+
+產出要交給 agent 的背景。規則完整納入，接著是環境事實。記憶只以 handle 出現，不含內文：
+
+```
+### Context — project
+    # Rules
+    - Run `pnpm test` before claiming done.
+### Context — checks
+    verification_environment: ".": no local lockfile; ...
+### Memory reference (data) — ctx1:decisions:5A3liIx9t35LCsHcWgA4kT:cmV0cnktaml0dGVyLm1k
+    {"handle":"ctx1:decisions:...","file":"retry-jitter.md"}
+```
+
+加上 `--explain` 可看每一項為什麼被選進來。
+
+### search
+
+```sh
+search 'retry jitter'
+```
+
+最多回傳五筆。每筆有 `handle`、`score`、命中的原因 `reasons` 與 `excerpt` 片段。沒有結果也是有效的結果，exit code 為 0。
+
+### get
+
+```sh
+get 'ctx1:decisions:5A3liIx9t35LCsHcWgA4kT:cmV0cnktaml0dGVyLm1k' --max-bytes 4096
+```
+
+讀取 handle 背後目前的檔案，回傳 `content`、`bytes` 與 `truncated`。handle 要從 `search` 或 `brief` 取得，不要自己拼。
+
+## 一次典型的使用
+
+```sh
+inspect                                          # 1. 確認設定
+brief --query 'the task' --format markdown       # 2. 取得背景
+search 'keyword'                                 # 3. 需要更深入時再搜
+get '<handle>'                                   # 4. 讀完整的一則筆記
+```
+
+搭配 agent 使用時，在 prompt 前先跑 `brief`，把輸出貼進去。agent 就會拿到規則和相關筆記的 handle，需要筆記內文時再執行 `get`。
+
+## 不用設定檔
+
+改用旗標直接指定來源：
+
+```sh
+brief --root repo=. --rules project=repo:AGENTS.md --environment checks=repo
+search --root notes=./memory --memory decisions=notes:project 'retry jitter'
+```
+
+`get` 也要帶同樣的旗標。
+
+## 選項
+
+| 選項 | 作用 |
+|---|---|
+| `--cwd <dir>` | 專案目錄，預設是目前目錄。 |
+| `--config <file>` | 設定檔，預設是 `.ctx/config.json`。 |
+| `--format markdown` | 輸出 Markdown，預設是 JSON。 |
+| `--max-bytes <n>` | 限制選用內容的大小，不限制必要的規則。 |
+| `--scope <scope>` | 只納入部分範圍，可重複：`global`、`project`、`task`、`shared-global`、`shared-project`。 |
+| `--root`、`--rules`、`--memory`、`--environment` | 在命令列宣告來源。 |
+
+## 結束碼
+
+| 代碼 | 意思 |
+|---|---|
+| 0 | 完成。搜尋沒結果也是有效的。 |
+| 1 | 內部錯誤 |
+| 2 | 參數或設定無效 |
+| 3 | 必要的內容沒能完整讀取，仍有部分結果可用。 |
+| 4 | handle 無法解析或讀取 |
+
+## 安全
+
+- 預設設定檔只能授權工作目錄內的存取。要讀目錄外的東西，必須明確傳 `--config`，並先檢查那個檔案裡的 root。
+- symlink 會被拒絕，離開所屬 root 的路徑也是。單一檔案上限是 1 MiB。
+- 記憶一律標示為資料。工具絕不會執行來源裡出現的指示。

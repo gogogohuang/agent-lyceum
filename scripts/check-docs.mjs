@@ -12,6 +12,7 @@ const PAIRS = [
   ['docs/web-console.md', 'docs/web-console.zh-TW.md'],
   ['docs/task-template.md', 'docs/task-template.zh-TW.md'],
   ['docs/write-scope.md', 'docs/write-scope.zh-TW.md'],
+  ['docs/context-tool.md', 'docs/context-tool.zh-TW.md'],
 ]
 const LINKED = [...PAIRS.flat(), 'docs/upgrading-run-v2.md']
 const errors = []

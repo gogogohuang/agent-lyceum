@@ -1,0 +1,146 @@
+# Context tool (`lyceum-ctx-tool`)
+
+`lyceum-ctx-tool` is a read-only command-line tool and TypeScript SDK that assembles project context before you or an agent start work. It loads your rules, reports local verification facts, and searches your Markdown memory. It never writes to your project. The full reference is in the [package README](../packages/lyceum-ctx-tool/README.md); this page is the tutorial.
+
+## Install and run
+
+The npm package is `lyceum-ctx-tool`; the command it installs is `lyceum-ctx`. Node.js 22 or later is required.
+
+```sh
+npx lyceum-ctx-tool@latest inspect
+```
+
+With `npx`, name the package, not the command. `npx lyceum-ctx` does not work because no package has that name. `@latest` avoids a stale cached version. To install it in a project, run `npm install -D lyceum-ctx-tool`, after which `npx lyceum-ctx <command>` works.
+
+## Set up a project
+
+Create three things in the project root. Only the config file is required.
+
+```
+your-project/
+├── AGENTS.md              # rules to always load
+├── memory/                # Markdown notes, optional YAML frontmatter
+│   ├── MEMORY.md          # optional index
+│   └── retry-jitter.md
+└── .ctx/config.json
+```
+
+```json
+{
+  "version": 1,
+  "roots": { "repo": "..", "memory": "../memory" },
+  "sources": [
+    { "id": "project", "kind": "rules", "root": "repo", "file": "AGENTS.md", "required": true },
+    { "id": "checks", "kind": "environment", "root": "repo" },
+    { "id": "decisions", "kind": "memory", "root": "memory", "scope": "project" }
+  ],
+  "budget": 8000
+}
+```
+
+Relative `roots` are resolved from the folder that holds the config file, here `.ctx/`, so `..` is the project root. The tool looks for `.ctx/config.json` only in the working directory or the directory given with `--cwd`.
+
+There are three kinds of source:
+
+| Kind | What it loads |
+|---|---|
+| `rules` | One named file, always included. `required: true` keeps it even when it exceeds the budget. |
+| `environment` | Local verification facts for a directory, such as package layout and lockfile state. |
+| `memory` | Markdown notes that `search` can rank and `get` can read. |
+
+## The four commands
+
+Each example below starts with `npx lyceum-ctx-tool@latest`, which is left out.
+
+### inspect
+
+```sh
+inspect
+```
+
+Shows the effective config, each source and its diagnostics. Run it first to confirm every root and source resolved.
+
+### brief
+
+```sh
+brief --query 'retry jitter' --format markdown --max-bytes 4000
+```
+
+Produces the context to hand to an agent. The rules are included in full, followed by the environment facts. Memory appears only as handles, without its text:
+
+```
+### Context — project
+    # Rules
+    - Run `pnpm test` before claiming done.
+### Context — checks
+    verification_environment: ".": no local lockfile; ...
+### Memory reference (data) — ctx1:decisions:5A3liIx9t35LCsHcWgA4kT:cmV0cnktaml0dGVyLm1k
+    {"handle":"ctx1:decisions:...","file":"retry-jitter.md"}
+```
+
+Add `--explain` to see why each item was selected.
+
+### search
+
+```sh
+search 'retry jitter'
+```
+
+Returns up to five matches. Each has a `handle`, a `score`, the `reasons` it matched and an `excerpt`. No match is a valid result and exits 0.
+
+### get
+
+```sh
+get 'ctx1:decisions:5A3liIx9t35LCsHcWgA4kT:cmV0cnktaml0dGVyLm1k' --max-bytes 4096
+```
+
+Reads the current file behind a handle and returns `content`, `bytes` and `truncated`. Take handles from `search` or `brief`. Do not build them by hand.
+
+## A typical session
+
+```sh
+inspect                                          # 1. confirm the setup
+brief --query 'the task' --format markdown       # 2. get the background
+search 'keyword'                                 # 3. look deeper if needed
+get '<handle>'                                   # 4. read one note in full
+```
+
+To use it with an agent, run `brief` before the prompt and paste the output in. The agent then holds the rules and the handles of relevant notes, and can run `get` when it needs a note's text.
+
+## Without a config file
+
+Pass sources as flags instead:
+
+```sh
+brief --root repo=. --rules project=repo:AGENTS.md --environment checks=repo
+search --root notes=./memory --memory decisions=notes:project 'retry jitter'
+```
+
+Use the same flags with `get`.
+
+## Options
+
+| Option | Effect |
+|---|---|
+| `--cwd <dir>` | Project directory. Defaults to the current directory. |
+| `--config <file>` | Config file. Defaults to `.ctx/config.json`. |
+| `--format markdown` | Markdown output. JSON is the default. |
+| `--max-bytes <n>` | Limit the optional content, not the required rules. |
+| `--scope <scope>` | Admit only some scopes. Repeatable: `global`, `project`, `task`, `shared-global`, `shared-project`. |
+| `--root`, `--rules`, `--memory`, `--environment` | Declare sources on the command line. |
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Done. An empty search is valid. |
+| 1 | Internal error |
+| 2 | Invalid arguments or configuration |
+| 3 | Required context could not be read completely. A partial result is available. |
+| 4 | A handle could not be resolved or read |
+
+## Safety
+
+- The default config can grant access only inside the working directory. To read outside it, pass `--config` explicitly, and review the roots in that file first.
+- Symlinks are rejected, as is any path that leaves its root. A single file is capped at 1 MiB.
+- Memory is always labeled as data. The tool never runs instructions found in a source.
