@@ -20,4 +20,9 @@ for (const required of ['web/dist/start.js', 'web/dist/public/index.html']) {
     process.exit(1)
   }
 }
+for (const required of ['dist/src/cli.js', 'dist/packages/lyceum-ctx-tool/src/core/memory-retrieval-darwin.js']) {
+  if (!files.includes(required)) throw new Error(`pack is missing ${required}`)
+}
+const help = execFileSync(process.execPath, ['dist/cli.js', '--help'], { encoding: 'utf8' })
+if (!help.startsWith('Usage: agent-lyceum')) throw new Error('The packaged agent-lyceum entry point did not start')
 console.log(`pack ok: ${files.length} files`)

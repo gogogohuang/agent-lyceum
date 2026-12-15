@@ -1,0 +1,239 @@
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { collect, select, type ContextProvider } from "../packages/lyceum-ctx-tool/src/core.js";
+import { type ContextConfig, get, inspect, resolve, search } from "../packages/lyceum-ctx-tool/src/index.js";
+
+const example = fileURLToPath(new URL("../examples/native-context/", import.meta.url));
+const cli = fileURLToPath(new URL("../packages/lyceum-ctx-tool/src/cli.ts", import.meta.url));
+const tsx = fileURLToPath(new URL("../node_modules/tsx/dist/loader.mjs", import.meta.url));
+
+describe("standalone context", () => {
+  let scratch: string;
+  let cwd: string;
+
+  beforeEach(() => {
+    scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "lyceum-ctx-test-")));
+    cwd = path.join(scratch, "project");
+    fs.cpSync(path.join(example, "project"), cwd, { recursive: true });
+    fs.copyFileSync(path.join(example, "AGENTS.md"), path.join(cwd, "AGENTS.md"));
+  });
+
+  afterEach(() => fs.rmSync(scratch, { recursive: true, force: true }));
+
+  const query = "Harbor retry jitter seed";
+  const command = (cwd: string, ...args: string[]) =>
+    spawnSync(process.execPath, ["--import", tsx, cli, ...args], { cwd, encoding: "utf8" });
+
+  it("runs brief → search → get and admits only relevant, current entries", () => {
+    const brief = resolve({ cwd, query, explain: true });
+    expect(brief.items.map((item) => item.origin?.kind)).toEqual(["rules", "environment", "memory"]);
+    const match = search({ cwd, query }).matches[0]!;
+    expect(match.file).toBe("retry-current.md");
+    expect(brief.items[2]?.reference?.handle).toBe(match.handle);
+    expect(search({ cwd, query }).matches).toHaveLength(1);
+    expect(search({ cwd, query: "quartzmanifold" }).matches).toEqual([]);
+    const ime = search({ cwd, query: "keyboard IME" }).matches[0];
+    expect(ime).toMatchObject({ file: "ime-shortcuts.md", source: { scope: "global" } });
+    expect(get({ cwd, handle: ime!.handle, scopes: ["global"] }).content).toContain("event.isComposing");
+    const dates = search({ cwd, query: "timezone", scopes: ["global"] }).matches[0];
+    expect(dates).toMatchObject({ file: "dates.md", source: { scope: "global" } });
+    expect(get({ cwd, handle: dates!.handle }).content).toContain("UTC");
+    expect(get({ cwd, handle: match.handle })).toMatchObject({
+      found: true, classification: "data", content: expect.stringContaining("workspaceId"),
+    });
+    expect(get({ cwd, handle: match.handle, scopes: ["global"] })).toMatchObject({
+      found: false, diagnostics: [{ code: "unauthorized_handle" }],
+    });
+    expect(search({ cwd, query, scopes: ["global"] }).matches).toEqual([]);
+    const global = resolve({ cwd, scopes: ["global"], explain: true });
+    expect(global.items).toEqual([]);
+    expect(global.diagnostics).toMatchObject([{ code: "required_scope_excluded", source: "project-rules" }]);
+    expect(global.excluded?.filter((excluded) => excluded.id === "project-rules")).toMatchObject([{ reason: "scope" }]);
+    fs.unlinkSync(path.join(cwd, "memory/project/retry-current.md"));
+    const previous = search({ cwd, query }).matches[0];
+    expect(previous?.file).toBe("retry-obsolete.md");
+    expect(get({ cwd, handle: previous!.handle }).content).toContain("requestId");
+  });
+
+  it("loads the standalone README's JSON configuration through the default config path", () => {
+    const readme = fs.readFileSync(new URL("../packages/lyceum-ctx-tool/README.md", import.meta.url), "utf8");
+    const json = /```json\r?\n([\s\S]+?)\r?\n```/.exec(readme)?.[1];
+    expect(json).toBeDefined();
+    fs.writeFileSync(path.join(cwd, ".ctx/config.json"), json!);
+    expect(inspect({ cwd }).sources).toMatchObject([
+      { id: "project", required: true, status: "available" },
+      { id: "checks", kind: "environment", status: "available" },
+      { id: "decisions", scope: "project", status: "available" },
+    ]);
+    expect(search({ cwd, query }).matches.map(({ file }) => file)).toEqual(["project/retry-current.md"]);
+  });
+
+  it("gives identical results through the CLI and SDK, with structured stderr and exit codes", () => {
+    const run = (...args: string[]) => command(cwd, ...args);
+    const output = run("brief", "--query", query, "--max-bytes", "0", "--explain");
+    expect(output.status, output.stderr).toBe(0);
+    const actual = JSON.parse(output.stdout);
+    const sdk = resolve({ cwd, query, maxBytes: 0, explain: true });
+    expect(actual.items).toEqual(sdk.items);
+    expect(actual.budget).toEqual(sdk.budget);
+    expect(actual.excluded).toEqual(sdk.excluded);
+    expect(actual.items).toHaveLength(1);
+    expect(actual.items[0].content).toBe(fs.readFileSync(path.join(cwd, "AGENTS.md"), "utf8"));
+    expect(output.stderr).toContain("required_over_budget");
+    expect(output.stderr).toContain("optional_excluded");
+    expect(run("get", "invalid").status).toBe(4);
+    expect(run("brief", "--max-bytes=-1").status).toBe(2);
+    expect(run("search", "--format", "markdown", query).stdout).toContain("Memory (data)");
+    fs.unlinkSync(path.join(cwd, "AGENTS.md"));
+    const missing = run("brief");
+    expect(missing.status).toBe(3);
+    expect(missing.stderr).toContain("missing_or_changed");
+    expect(JSON.parse(missing.stdout).items.some((item: { id: string }) => item.id === "verification")).toBe(true);
+  });
+
+  it("supports explicit CLI roots, source flags and inspect without a project config", () => {
+    const options = [
+      "--root", "repo=.", "--rules", "rules=repo:AGENTS.md", "--environment", "check=repo",
+      "--root", "memory=memory/project", "--memory", "notes=memory:project",
+    ];
+    const examined = command(cwd, "inspect", ...options);
+    expect(examined.status, examined.stderr).toBe(0);
+    expect(JSON.parse(examined.stdout).sources).toMatchObject([
+      { id: "rules", required: true, status: "available" },
+      { id: "notes", scope: "project", status: "available" },
+      { id: "check", kind: "environment", status: "available" },
+    ]);
+    const narrowed = command(cwd, "search", query, ...options, "--scope", "global");
+    expect(narrowed.status, narrowed.stderr).toBe(0);
+    expect(JSON.parse(narrowed.stdout).matches).toEqual([]);
+    const invalid = command(cwd, "inspect", ...options, "--config", ".ctx/config.json");
+    expect(invalid).toMatchObject({ status: 2, stdout: "", stderr: expect.stringContaining("Use --config or explicit source flags") });
+  });
+
+  it("reports verification facts and ignores symlinked dependencies and source commands", () => {
+    const pnpmLock = path.join(cwd, "pnpm-lock.yaml");
+    const modules = path.join(cwd, "node_modules");
+    fs.writeFileSync(pnpmLock, "test lock");
+    fs.mkdirSync(path.join(modules, ".pnpm"), { recursive: true });
+    fs.writeFileSync(path.join(modules, ".pnpm/lock.yaml"), "test lock");
+    const marker = path.join(cwd, "script-executed");
+    fs.writeFileSync(path.join(cwd, "package.json"), JSON.stringify({ scripts: { test: `touch "${marker}"` } }));
+    const config: ContextConfig = {
+      version: 1, roots: { repo: "." },
+      sources: [{ id: "facts", root: "repo", kind: "environment", required: true }],
+    };
+    expect(resolve({ cwd, config }).items[0]?.content).toMatch(/node_modules present \(lockfile match\)/);
+    fs.renameSync(modules, path.join(scratch, "outside-modules"));
+    fs.symlinkSync(path.join(scratch, "outside-modules"), modules);
+    const safe = resolve({ cwd, config });
+    expect(safe.items[0]?.content).toContain("local node_modules missing");
+    expect(safe.diagnostics).toMatchObject([{ source: "facts", code: "unsafe_path" }]);
+    expect(fs.existsSync(marker)).toBe(false);
+  });
+
+  it("maintains distinct handles for same-scope files from different roots", () => {
+    const one = path.join(cwd, "memory/project/evidence.md");
+    const two = path.join(cwd, "memory/global/evidence.md");
+    fs.writeFileSync(one, "quartzmanifold from the project");
+    fs.writeFileSync(two, "quartzmanifold from the other root");
+    const config: ContextConfig = {
+      version: 1, roots: { first: "memory/project", second: "memory/global" },
+      sources: [
+        { id: "first", kind: "memory", root: "first", scope: "project" },
+        { id: "second", kind: "memory", root: "second", scope: "project" },
+      ],
+    };
+    const { matches } = search({ cwd, config, query: "quartzmanifold" });
+    expect(new Set(matches.map((match) => match.handle)).size).toBe(2);
+    for (const match of matches) {
+      expect(get({ cwd, config, handle: match.handle })).toMatchObject({
+        found: true, delivery: "on-demand",
+        content: match.source.id === "first" ? "quartzmanifold from the project" : "quartzmanifold from the other root",
+      });
+    }
+  });
+
+  it("refuses path traversal, external default roots, symlinks and stale handles", () => {
+    const match = search({ cwd, query }).matches[0]!;
+    const forged = match.handle.replace(/[^:]+$/, Buffer.from("../AGENTS.md").toString("base64url"));
+    expect(get({ cwd, handle: forged })).toMatchObject({ found: false, diagnostics: [{ code: "invalid_handle" }] });
+    const target = path.join(cwd, "memory/project/retry-current.md");
+    fs.unlinkSync(target);
+    expect(get({ cwd, handle: match.handle })).toMatchObject({
+      found: false, diagnostics: [{ code: "missing_or_changed" }],
+    });
+    const external = path.join(scratch, "secret.md");
+    fs.writeFileSync(external, "OUTSIDE_SECRET");
+    fs.symlinkSync(external, target);
+    const escaped = get({ cwd, handle: match.handle });
+    expect(escaped).toMatchObject({ found: false, diagnostics: [{ code: "unsafe_path" }] });
+    expect(JSON.stringify(search({ cwd, query }))).not.toContain("OUTSIDE_SECRET");
+    fs.unlinkSync(target);
+    fs.symlinkSync(scratch, path.join(cwd, "memory/project/nested"));
+    expect(search({ cwd, query }).diagnostics).toEqual(expect.arrayContaining([expect.objectContaining({ code: "unsafe_path" })]));
+    const configPath = path.join(cwd, ".ctx/config.json");
+    const config = JSON.parse(fs.readFileSync(configPath, "utf8"));
+    config.roots.decisions = scratch;
+    fs.writeFileSync(configPath, JSON.stringify(config));
+    expect(() => inspect({ cwd })).toThrow("leaves the working directory");
+    expect(inspect({ cwd, config: configPath }).config.roots.decisions).toBe(scratch);
+    fs.unlinkSync(configPath);
+    fs.symlinkSync(external, configPath);
+    expect(() => inspect({ cwd })).toThrow("unsafe_path");
+  });
+
+  it("checks duplicates, reads UTF-8 prefixes and leaves unconfigured directories untouched", () => {
+    const empty = path.join(scratch, "empty");
+    fs.mkdirSync(empty);
+    expect(resolve({ cwd: empty }).items).toEqual([]);
+    expect(fs.readdirSync(empty)).toEqual([]);
+    const match = search({ cwd, query }).matches[0]!;
+    fs.writeFileSync(path.join(cwd, "memory/project/retry-current.md"), "é🧪");
+    expect(get({ cwd, handle: match.handle, maxBytes: 3 })).toMatchObject({
+      content: "é", bytes: 2, truncated: true, diagnostics: [{ code: "file_truncated" }],
+    });
+    expect(get({ cwd, handle: match.handle, maxBytes: 6 })).toMatchObject({ content: "é🧪", truncated: false });
+    const source = { id: "rules", root: "root", kind: "rules", file: "AGENTS.md" } as const;
+    expect(() => inspect({ cwd, config: { version: 1, roots: { root: "." }, sources: [source, source] } }))
+      .toThrow("Duplicate source id");
+  });
+
+  it("validates config versions, regular files and source-relative paths", () => {
+    const configPath = path.join(cwd, ".ctx/config.json");
+    fs.writeFileSync(configPath, "{");
+    expect(() => inspect({ cwd })).toThrow("valid UTF-8 JSON");
+    fs.writeFileSync(configPath, JSON.stringify({ version: 2, roots: {}, sources: [] }));
+    expect(() => inspect({ cwd })).toThrow("version");
+    const config: ContextConfig = {
+      version: 1, roots: { repo: "." },
+      sources: [{ id: "rules", kind: "rules", root: "repo", file: "../AGENTS.md", required: true }],
+    };
+    expect(() => inspect({ cwd, config })).toThrow("relative path inside the root");
+    config.sources = [{ id: "rules", kind: "rules", root: "repo", file: "memory", required: true }];
+    expect(resolve({ cwd, config }).diagnostics).toMatchObject([{ code: "not_regular", severity: "error" }]);
+    expect(() => inspect({ cwd, config, scopes: ["unknown" as "project"] })).toThrow("Unknown context scope");
+  });
+
+  it("composes standalone providers and selectors while preserving required items", () => {
+    const provider: ContextProvider = { id: "custom", collect: () => ({
+      items: [
+        { id: "required", source: "project", content: "必須", required: true, priority: 0 },
+        { id: "optional", source: "project", content: "extra", required: false, priority: 100 },
+      ],
+    }) };
+    const { items } = collect([provider]);
+    expect(select(items, 0)).toMatchObject({ requiredBytes: 6, optionalBytes: 0 });
+    const selector = () => select([], 0);
+    const actual = resolve({ config: false, providers: [provider], selector, maxBytes: 0, explain: true });
+    expect(actual.items).toMatchObject([{ id: "required", provider: "custom", bytes: 6 }]);
+    expect(() => resolve({
+      config: false, providers: [provider], maxBytes: 0, selector: (items) => select(items, 100),
+    })).toThrow("Custom selector exceeded");
+    expect(() => resolve({ config: false, providers: [provider, provider] })).toThrow("Conflicting context item id");
+    expect(actual.excluded).toMatchObject([{ id: "optional", reason: "selector" }]);
+  });
+});

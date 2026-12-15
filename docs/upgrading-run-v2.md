@@ -48,6 +48,7 @@ A lead's `done` mail must carry `outcome: completed|partial|blocked|failed` in i
 A run that has used same-role parallel instances (see [How a run works](how-it-works.md#parallel-instances-of-one-member)) is written as `schema_version: 3` with an `instances` table. Runs that never use them stay `schema_version: 2` and are read by older binaries as before. (Spec 23.6, 23.10)
 
 - **Older binaries cannot see a v3 run.** They skip it in `status`; `resume <run>` and `clear <run>` print `Run "…" not found` and change nothing; `resume` without a run may pick another unfinished run; a path that loads the state directly says it is newer than that version understands and to upgrade. The "not found" wording is unclear but cannot be changed in released versions. This follows from reading the 0.25.1 source; the published package was not run. Finish or `resume` such a run with the new version.
+- **`state.json` may contain `followup_references`** when `dispatcher.context_providers` includes `task_references` and a follow-up cites issues, PRs or runs. Older binaries read the file anyway (the state schema is permissive) but drop the field if they rewrite it. They reject a `project.yaml` that lists `run_baseline` or `task_references` (unknown provider name).
 - **Older binaries reject a `project.yaml` with `dispatcher.max_instances`** ("Unrecognized key"). Leave the key out while mixing versions (the default is 4).
 - **Journal repair (all runs):** the mail delivery journal now repairs a torn last line (power loss, short write) on its next write. Before, the next record was glued to the torn line and both were lost. A well-formed journal is written byte-for-byte as before; a journal already damaged is not repaired retroactively.
 
@@ -117,6 +118,7 @@ lead 的 `done` 信 frontmatter 必須有 `outcome: completed|partial|blocked|fa
 用過同角色平行實例的 run（見[一次執行如何運作](how-it-works.zh-TW.md#同一成員的平行實例)）會以 `schema_version: 3` 寫入，並帶有 `instances` 表。從不使用的 run 仍是 `schema_version: 2`，舊版 binary 照舊讀得到。（規格 23.6、23.10）
 
 - **舊版 binary 看不到 v3 的 run。** 它們在 `status` 會略過它；`resume <run>` 與 `clear <run>` 會印 `Run "…" not found` 且什麼都不改；不指定 run 的 `resume` 可能改挑另一個未完成的 run；直接載入 state 的路徑會說它比該版本能讀的新、請升級。「not found」的字樣不夠清楚，但已發佈的版本無法修改。這是讀 0.25.1 原始碼推得的結果，沒有實際執行已發佈的套件。請用新版完成或 `resume` 這類 run。
+- **`state.json` 可能含 `followup_references`**：當 `dispatcher.context_providers` 含 `task_references` 且 follow-up 引用了工單、PR 或 run 時會寫入。舊版仍讀得到（state schema 寬鬆），但重寫檔案時會丟掉此欄位。舊版會拒絕列出 `run_baseline` 或 `task_references` 的 `project.yaml`（未知的 provider 名稱）。
 - **舊版 binary 會拒絕含 `dispatcher.max_instances` 的 `project.yaml`**（「Unrecognized key」）。混用版本期間請不要寫這個鍵（預設是 4）。
 - **Journal 修復（所有 run）：** 信件投遞 journal 現在會在下一次寫入時修復寫斷的最後一行（斷電、短寫入）。以前下一筆紀錄會黏在斷行後面，兩筆一起遺失。格式正常的 journal 寫出的位元組與以前完全相同；已經損壞的 journal 不會事後修復。
 

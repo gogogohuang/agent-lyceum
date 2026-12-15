@@ -22,9 +22,10 @@ import { crossRuntimeBlock } from "./review-gate.js";
 import { unboundCommands } from "./task-bind.js";
 import { capBatch, DEFAULT_MAX_AWAKE } from "./wake-cap.js";
 import { wakeIsReadOnly } from "./playbook.js";
-import { coordinatePolicy, ensureReviewerProposalDir, inboxDir, osSandboxAvailable, outboxDir, proposalsDir, readOnlyPolicy, repoDirFor, sharedIndex } from "./policy.js";
+import { coordinatePolicy, ensureReviewerProposalDir, inboxDir, osSandboxAvailable, outboxDir, proposalsDir, readOnlyPolicy, repoDirFor, sandboxCaps, sharedIndex } from "./policy.js";
 import { environmentFactItems, resolveConfiguredProviders } from "./context-resolve.js";
-import { contextItemBytes, type ContextItem } from "./context-select.js";
+import { taskReferences } from "./task-references.js";
+import { contextItemBytes, type ContextItem } from "../packages/lyceum-ctx-tool/src/core/context-select.js";
 import { memoryRetrievalItems, memoryRetrievalQuery } from "./memory-retrieval-context.js";
 import { retrieveMemory, type MemoryRetrievalResult } from "./memory-retrieval.js";
 import { buildSystemPromptParts, buildUserPromptWithSelection, pickMessages } from "./prompt.js";
@@ -430,6 +431,8 @@ export class RunSession {
       }
       if (opts.followup) {
         state.reopened = [...(resume.reopened ?? []), { at: new Date().toISOString() }];
+        const references = taskReferences(opts.followup.text);
+        state.followup_references = references.length ? references : undefined;
         state.round_floor = resume.rounds;
         state.max_rounds = roundLimit(state, cfg.max_rounds);
         state.result_branch = undefined;
@@ -996,11 +999,35 @@ export class RunSession {
     // S3: time each configured provider inside resolveConfiguredProviders (single dispatch); field omitted when unset/[].
     const configuredProviders = project.dispatcher.context_providers;
     const repoDir = repoDirFor(aproject, agent.name);
+    const userTask = this.userTask();
     const timedProviders = configuredProviders?.length
       ? resolveConfiguredProviders(configuredProviders, repoDir, undefined, undefined, {
           now: () => wakeMetricsNow(baseFailures),
           durationMs: (start) => wakeMetricsDurationMs(start, undefined, baseFailures),
-        }, { projectDir: project.dir, readOnly })
+        }, {
+          projectDir: project.dir,
+          readOnly,
+          verification: configuredProviders.includes("verification_environment") ? {
+            primaryRuntime: agent.runtime ?? "unknown",
+            allowances: sandboxCaps(agent),
+            dispatchDir: this.leadSpace?.dir ?? project.dir,
+            commands: project.verify?.commands,
+            lastCheck: state.verify?.at(-1),
+          } : undefined,
+          baseline: {
+            baseRef: state.base_ref,
+            baseSha: state.base_sha,
+            workspaceBase: spaces[agent.name]?.base,
+            reviewTarget: state.review_target,
+          },
+          references: {
+            text: userTask?.text ?? "",
+            followup: state.followup_references,
+            runs: project.paths.runs,
+            project: state.project,
+            runId,
+          },
+        })
       : [];
     const resolvedFacts = timedProviders.map((t) => t.fact);
     const resolutionProviders = timedProviders.map((t) => {
@@ -1039,7 +1066,7 @@ export class RunSession {
       queue,
       unread.length,
       (state.reopened?.length ?? 0) > 0,
-      this.userTask(),
+      userTask,
       {
         maxOptionalBytes: project.dispatcher.max_optional_bytes ?? null,
         environmentFacts,

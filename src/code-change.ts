@@ -37,3 +37,14 @@ export function watchCodeChange(read: () => string): () => boolean {
     return changed;
   };
 }
+
+/** Watch both the CLI and the shared core in source and packaged layouts. */
+export function watchCliCode(file: string): () => boolean {
+  const ext = path.extname(file);
+  const dir = path.dirname(file);
+  const core = path.resolve(dir, "../packages/lyceum-ctx-tool/src/core");
+  return watchCodeChange(() => {
+    const main = codeFingerprint(dir, ext);
+    return main ? JSON.stringify([main, codeFingerprint(core, ext)]) : "";
+  });
+}

@@ -27,7 +27,8 @@ import { callAgent, callProject, callsDir, resolveCallAgent } from "./call.js";
 import { formatEnforcement, validateProject } from "./validate.js";
 import { must } from "./assert.js";
 import { runMonitor } from "./monitor-lifecycle.js";
-import { codeFingerprint, watchCodeChange, WATCH_RESTART_EXIT, WATCH_RESTART_MESSAGE } from "./code-change.js";
+import { watchCliCode, WATCH_RESTART_EXIT, WATCH_RESTART_MESSAGE } from "./code-change.js";
+import { packageRootFrom } from "./package-layout.js";
 import { probeHealth, runAttachedWeb } from "./web-attach.js";
 import { createStatusWatcher } from "./status-watch.js";
 import { LAUNCH_PPID, startedByWrapper, watchParent } from "./parent-watch.js";
@@ -911,7 +912,7 @@ program
         if (!Number.isInteger(port) || port < 0 || port > 65535) fail("--port must be a TCP port (0 picks a free one).");
         const beat = Number(opts.heartbeat);
         if (!(beat > 0)) fail("--heartbeat must be a positive number of seconds.");
-        const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+        const root = packageRootFrom(import.meta.url);
         const entry = path.join(root, "web", "dist", "start.js");
         const staticDir = path.join(root, "web", "dist", "public");
         if (!fs.existsSync(entry) || !fs.existsSync(path.join(staticDir, "index.html"))) {
@@ -961,8 +962,7 @@ program
           },
         };
         if (opts.exitWithParent) {
-          const codeFile = fileURLToPath(import.meta.url);
-          const changed = watchCodeChange(() => codeFingerprint(path.dirname(codeFile), path.extname(codeFile)));
+          const changed = watchCliCode(fileURLToPath(import.meta.url));
           await runAttachedWeb({
             start: () => mod.startWebServer(startOptions),
             port,
@@ -1007,8 +1007,7 @@ program
           write: (line) => process.stdout.write(`${line}\n`),
           debounceMs: 100,
         });
-        const codeFile = fileURLToPath(import.meta.url);
-        const changed = watchCodeChange(() => codeFingerprint(path.dirname(codeFile), path.extname(codeFile)));
+        const changed = watchCliCode(fileURLToPath(import.meta.url));
         runMonitor({
           draw: () => {
             if (changed()) {

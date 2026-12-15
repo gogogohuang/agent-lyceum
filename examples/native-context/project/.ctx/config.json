@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "roots": { "project": "..", "decisions": "../memory/project", "global": "../memory/global" },
+  "sources": [
+    { "id": "project-rules", "root": "project", "kind": "rules", "file": "AGENTS.md", "required": true },
+    { "id": "verification", "root": "project", "kind": "environment" },
+    { "id": "decisions", "root": "decisions", "kind": "memory", "scope": "project", "priority": 10 },
+    { "id": "lessons", "root": "global", "kind": "memory", "scope": "global" }
+  ],
+  "budget": 8000
+}

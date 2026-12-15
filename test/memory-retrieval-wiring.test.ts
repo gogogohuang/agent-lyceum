@@ -376,6 +376,7 @@ describe("fake-invoker memory retrieval wiring", () => {
       },
     });
 
+    expect(fs.existsSync(path.join(env.repo, ".ctx"))).toBe(false);
     expect(leadPrompt).toContain("<memory_entry");
     expect(leadPrompt.indexOf("FIRST_EXCERPT_TOKEN")).toBeLessThan(leadPrompt.indexOf("SECOND_EXCERPT_TOKEN"));
     expect(leadPrompt).toContain('file="first.md"');
@@ -756,9 +757,6 @@ describe("retrieved priority and telemetry budget", () => {
     const { MEMRET_PRIORITY_FLOOR, MEMRET_PRIORITY_CEILING } = await import("../src/memory-retrieval-context.js");
     expect(MEMRET_PRIORITY_FLOOR).toBe(1000);
     expect(MEMRET_PRIORITY_CEILING).toBe(1500);
-    // The fact priority in context-resolve.ts is the ceiling.
-    const src = fs.readFileSync(path.join(__dirname, "..", "src", "context-resolve.ts"), "utf8");
-    expect(src).toContain(`priority: ${MEMRET_PRIORITY_CEILING},`);
     const entries = Array.from({ length: 50 }, (_, i) => hitEntry({ id: `project:e${i}.md`, rel: `e${i}.md`, score: 51_200 - i }));
     const items = memoryRetrievalItems(hitResult(entries));
     for (const it of items) {
@@ -767,17 +765,15 @@ describe("retrieved priority and telemetry budget", () => {
     }
     // Reviewer's case: a budget that fits one item keeps the repository fact, drops the memory.
     const { selectContext } = await import("../src/context-select.js");
-    const fact: import("../src/context-select.js").ContextItem = {
-      id: "environment:repository",
-      source: "project",
-      content: "<environment_facts>\nrepository: x\n</environment_facts>",
-      required: false,
-      framingBytes: 1,
-      priority: MEMRET_PRIORITY_CEILING,
-    };
+    const { environmentFactItems } = await import("../src/context-resolve.js");
+    const [fact] = environmentFactItems([{
+      provider: "repository", status: "resolved", value: "example.com/owner/repo",
+      source: "git origin", observedAt: "", scope: "/project",
+    }]);
+    expect(fact?.priority).toBe(MEMRET_PRIORITY_CEILING);
     const mem = items[0]!;
-    const budget = Math.max(Buffer.byteLength(fact.content), Buffer.byteLength(mem.content)) + 8;
-    const sel = selectContext([mem, fact], budget);
+    const budget = Math.max(Buffer.byteLength(fact!.content), Buffer.byteLength(mem.content)) + 8;
+    const sel = selectContext([mem, fact!], budget);
     expect(sel.included.map((i) => i.id)).toEqual(["environment:repository"]);
     expect(sel.excluded.map((i) => i.id)).toEqual([mem.id]);
   });

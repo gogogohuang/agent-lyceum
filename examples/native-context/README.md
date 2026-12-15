@@ -6,11 +6,11 @@ The [project prompt](AGENTS.md) is the first deliverable for [Native Context Int
 
 In a fresh workspace, place [AGENTS.md](AGENTS.md) at the root and start Codex there. In an existing project, merge the relevant instructions into its existing project guidance and keep its verification commands and constraints. Codex discovers the project instructions at session start. [Codex AGENTS.md guide](https://learn.chatgpt.com/docs/agent-configuration/agents-md)
 
-The prompt works on its own. After the standalone CLI is available, it can also direct lookup without a skill. Codex can discover the optional workflow at `.agents/skills/context-retrieval/SKILL.md`, and callers can use the underlying memory via the CLI or SDK without Codex. The runtime decides when to load the skill and applies its shell permissions to CLI calls. [Codex skill discovery](https://learn.chatgpt.com/docs/build-skills#where-codex-loads-local-skills)
+The prompt works on its own and can direct lookup using the standalone CLI. Codex can discover the optional workflow at `.agents/skills/context-retrieval/SKILL.md`, and callers can use the underlying memory via the CLI or SDK without Codex. The runtime decides when to load the skill and applies its shell permissions to CLI calls. [Codex skill discovery](https://learn.chatgpt.com/docs/build-skills#where-codex-loads-local-skills)
 
-## Standalone CLI dependency
+## Standalone CLI
 
-The interface proposed in [#245](https://github.com/gogogohuang/agent-lyceum/issues/245) assigns these responsibilities to `lyceum-ctx`.
+The standalone package from [#245](https://github.com/gogogohuang/agent-lyceum/issues/245) provides these commands.
 
 | Command | Purpose |
 | --- | --- |
@@ -19,7 +19,7 @@ The interface proposed in [#245](https://github.com/gogogohuang/agent-lyceum/iss
 | `get <handle>` | Read the relevant content through an authorized handle |
 | `inspect` | Show effective configuration, sources and diagnostics |
 
-This checkout has no standalone package. S0 can verify the native runtime and review the proposed command names. Verifying the CLI and delivering S2–S4 require the implementation from #245 M0–M2, including the `.ctx/config.json` schema and scope, budget and handle diagnostics.
+The project fixture contains a normal TS/React package, project and global memory, an obsolete decision and a versioned context config. The SDK example `sdk.mts` uses the same fixture. The optional `context-retrieval` skill lives under `.agents/skills/`.
 
 ## Reproduce the Codex smoke check
 
@@ -58,10 +58,43 @@ On 0.177.4, the following direct shell check returned exit code 1 with `Operatio
 codex sandbox -P :read-only -C "$probe_dir/project" -- /usr/bin/touch sandbox-direct-write-probe
 ```
 
-The standalone package path on GitHub and its npm registry entry both returned 404 during this rerun. Executable CLI compatibility, standalone install, memory retrieval, memory scope enforcement and autonomous retrieval on historical tasks remain unmeasured.
+During the S0 rerun, the proposed standalone package path on GitHub and the npm registry entry both returned 404. The standalone install and historical lookup are now available through the fixture and runner below.
 
-## Full comparison after the standalone CLI lands
+## Run the standalone example
 
-Use the [#246 memory fixtures](../../test/context-quality/memory-fixtures.ts) for expected sources and negative cases. Use fresh copies of the same TS/React workspace with identical task prompts, required project rules, model, runtime version and permissions. Compare native exploration against the same project with retrieval guidance, the optional skill and the installed standalone CLI. Include a routine edit, a historical decision and a known failure. Verify the no-match, superseded source, unauthorized scope, invalid handle and budget cases directly through the CLI as well.
+From the repository root, build the tarball and make a disposable copy. This installs the CLI and SDK without installing Lyceum.
 
-Grade task success and rule adherence independently of the model under test. Report the number of successful runs over the number attempted for each group. Record missed and unrelated retrievals, tool calls, UTF-8 bytes at the CLI output boundary, wall time and provider-reported tokens where available. Record unavailable measurements as `n/a` and report bytes and tokens as separate measurements. Share a single result with #245 M4. For fresh Codex runs, use the `turn.completed` usage event as in [#209](https://github.com/gogogohuang/agent-lyceum/issues/209).
+```sh
+sample_dir="$(mktemp -d)"
+cp -R examples/native-context/project "$sample_dir/project"
+cp examples/native-context/AGENTS.md "$sample_dir/project/AGENTS.md"
+cp -R examples/native-context/.agents "$sample_dir/project/"
+cp examples/native-context/sdk.mts "$sample_dir/"
+npm pack ./packages/lyceum-ctx-tool --pack-destination "$sample_dir"
+npm --prefix "$sample_dir" install "$sample_dir/lyceum-ctx-tool-0.1.0.tgz"
+cd "$sample_dir/project"
+export PATH="$sample_dir/node_modules/.bin:$PATH"
+
+lyceum-ctx brief --query 'Harbor retry jitter seed' --explain
+lyceum-ctx search 'Harbor retry jitter seed'
+lyceum-ctx get 'HANDLE_FROM_SEARCH'
+node --experimental-strip-types ../sdk.mts
+npm test
+```
+
+The expected search hit is `retry-current.md`. It names `workspaceId` and supersedes the old `requestId` proposal. `search 'keyboard IME'` hits the global lesson. `search 'quartzmanifold'` has no hits. A project handle used with `--scope global` returns exit 4. A brief with `--max-bytes 0` keeps the complete project prompt and reports optional exclusions.
+
+## Reproduce the comparison
+
+Run the following from the repository root after the standalone install. Supply an available Codex model and a new results directory. The runner uses identical prompts, source files and read-only permissions for both arms. It adds the native skill and the installed CLI to the context arm. Each task starts in a fresh copy.
+
+```sh
+node examples/native-context/evaluate.mjs \
+  "$sample_dir/node_modules/.bin/lyceum-ctx" "$sample_dir/results" gpt-6.2-sol
+```
+
+The runner records raw JSONL, stderr and a report containing the expected source, evidence hits, successful handle retrieval, task and verification-rule outcomes, tool calls, UTF-8 output bytes, reported token usage and wall time. The recorded prompt bytes cover the task and project prompt fixtures. Command output bytes come from Codex tool events. Either measure can differ from the text delivered in model requests. Missing observations are `n/a`.
+
+For additional negative cases and source expectations, see the [#246 memory fixtures](../../test/context-quality/memory-fixtures.ts). The runner records reported token usage from Codex's `turn.completed` event, consistent with [#209](https://github.com/gogogohuang/agent-lyceum/issues/209).
+
+The recorded comparison contains all six task outcomes, tool usage and timings. [Native context comparison](RESULTS.md)

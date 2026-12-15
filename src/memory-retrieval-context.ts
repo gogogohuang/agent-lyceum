@@ -2,7 +2,7 @@
  * Pure helpers that turn #212 retrieval results into optional ContextItems / query text.
  * Retrieval I/O stays in `retrieveMemory`; prompt assembly only places the returned items.
  */
-import type { ContextItem } from "./context-select.js";
+import type { ContextItem } from "../packages/lyceum-ctx-tool/src/core/context-select.js";
 import type { Message } from "./mailbox.js";
 import type { MemoryRetrievalResult, RetrievedMemory } from "./memory-retrieval.js";
 
