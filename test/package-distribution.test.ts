@@ -80,7 +80,9 @@ it("ships standalone JavaScript, declarations, documentation and license without
     output(run("npm", ["run", "build"], pkg));
     const manifest = JSON.parse(fs.readFileSync(path.join(pkg, "package.json"), "utf8"));
     const npmEnv = { npm_config_cache: path.join(env.root, "npm-cache") };
-    const [pack] = JSON.parse(output(run("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], pkg, npmEnv)));
+    // npm <=11 prints an array of packs; npm 12 prints an object keyed by package name.
+    const packed = JSON.parse(output(run("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], pkg, npmEnv)));
+    const pack = Array.isArray(packed) ? packed[0] : Object.values(packed)[0];
     const files = pack.files.map((file: { path: string }) => file.path);
     const entries = [manifest.exports["."], manifest.exports["./core"]];
     expect(files).toEqual(expect.arrayContaining([

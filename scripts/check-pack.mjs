@@ -2,7 +2,9 @@
 import { execFileSync } from 'node:child_process'
 
 const out = execFileSync('npm', ['pack', '--dry-run', '--json', '--ignore-scripts'], { encoding: 'utf8' })
-const files = JSON.parse(out)[0].files.map((f) => f.path)
+// npm <=11 prints an array of packs; npm 12 prints an object keyed by package name.
+const parsed = JSON.parse(out)
+const files = (Array.isArray(parsed) ? parsed[0] : Object.values(parsed)[0]).files.map((f) => f.path)
 const allowed = /^(dist\/.+\.(js|d\.ts)|web\/dist\/.+\.(js|css|html|svg)|package\.json|README(\.zh-TW)?\.md|LICENSE)$/
 
 const extra = files.filter((p) => !allowed.test(p))
