@@ -8,9 +8,11 @@ import { fileURLToPath } from "node:url";
 const project = fileURLToPath(new URL("../packages/lyceum-ctx-tool/", import.meta.url));
 const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "lyceum-ctx-pack-")));
 try {
-  const [pack] = JSON.parse(execFileSync("npm", ["pack", "--json", "--pack-destination", scratch], {
+  // npm <=11 prints an array of packs; npm 12 prints an object keyed by package name.
+  const packed = JSON.parse(execFileSync("npm", ["pack", "--json", "--pack-destination", scratch], {
     cwd: project, encoding: "utf8",
   }));
+  const pack = Array.isArray(packed) ? packed[0] : Object.values(packed)[0];
   const files = pack.files.map(({ path }) => path);
   assert(files.every((file) => /^(?:dist\/.+\.(?:js|d\.ts)|package\.json|README\.md|LICENSE)$/.test(file)));
   for (const file of ["dist/cli.js", "dist/index.js", "dist/index.d.ts", "dist/core.js", "dist/core.d.ts", "dist/core/memory-retrieval-darwin.js", "LICENSE"]) {
