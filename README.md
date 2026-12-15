@@ -96,4 +96,5 @@ Older versions also refuse a `project.yaml` that contains `dispatcher.max_awake`
 | Live run status inside Claude Code (a framed, state-coloured tree of agents; pane or full-width band) | [Monitor mod](docs/monitor.md) |
 | All commands in full | [Commands](docs/commands.md) |
 | A task file template (scope, acceptance criteria, verification) | [Task template](docs/task-template.md) |
+| Assembling read-only project context with `npx lyceum-ctx-tool` (rules, memory search, handles) | [Context tool](docs/context-tool.md) |
 | Coming from an older version | [Upgrading to run v2](docs/upgrading-run-v2.md) |
