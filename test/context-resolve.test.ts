@@ -20,7 +20,7 @@ import { contextItemBytes } from "../src/context-select.js";
 import { runTeam } from "../src/dispatcher.js";
 import { outboxDir, repoDirFor } from "../src/policy.js";
 import { buildUserPrompt, buildUserPromptWithSelection } from "../src/prompt.js";
-import { bindRunProject, loadRunState } from "../src/run-store.js";
+import { bindRunProject, loadRunState, newRunState, saveRunState } from "../src/run-store.js";
 import type { Message } from "../src/mailbox.js";
 import { prepareTask } from "../src/task.js";
 import { FULL_DONE, git, initGitRepo, makeEnv, withSections, write, type TestEnv } from "./helpers.js";
@@ -732,4 +732,78 @@ it("reports missing dependencies through a broken node_modules symlink", () => {
   fs.symlinkSync(path.join(env.repo, "missing-dependencies"), path.join(env.repo, "node_modules"));
   const [result] = resolveConfiguredProviders(["verification_environment"], env.repo);
   expect(result?.fact.value).toContain("local node_modules missing");
+});
+
+it("resolves verification, the pinned baseline, and explicit task references in dispatcher wakes", async () => {
+  env = makeEnv();
+  initGitRepo(env.repo);
+  env.editProjectYaml((yaml) => `${yaml.replace(
+    "wake_timeout_sec: 600",
+    'wake_timeout_sec: 600\n  context_providers: ["verification_environment", "run_baseline", "task_references"]',
+  )}\nverify:\n  commands:\n    - { name: tests, run: pnpm test }\n    - { name: custom, run: 'TOKEN=example-secret ./verify.sh' }\n`);
+  const project = env.project();
+  const previousId = `20261215T010000000Z-${"a".repeat(32)}`;
+  const base = git(env.repo, "rev-parse", "HEAD").trim();
+  const head = "b".repeat(40);
+  saveRunState(path.join(project.paths.runs, previousId), newRunState({
+    run_id: previousId, project: project.name, ended_at: "2026-12-15T01:15:00Z", outcome: "partial",
+    result_branch: { branch: "previous", head, base, files: 1 },
+    verify: [{ at: "2026-12-15T01:14:00Z", source: "done", passed: false, commands: [] }],
+  }));
+  const runDir = path.join(project.paths.runs, "run-context");
+  const task = prepareTask({
+    text: `---\nreview_base: ${base}\nreview_head: ${head}\n---\nContinue LT-30591 from ${previousId}. See https://github.com/owner/repo/pull/729?token=private.\n`,
+    cwd: env.root,
+    runDir,
+  });
+  const prompts: string[] = [];
+  const invoker = async (input: WakeInput): Promise<WakeResult> => {
+    prompts.push(input.userPrompt);
+    write(path.join(outboxDir(input.project, input.agent.name), "done.md"),
+      "---\nto: lead\ntype: done\nsubject: finished\noutcome: partial\n---\n\n## Result\nChecked.\n\n## Not done\nNo changes.\n");
+    return { ok: true, text: "", exitCode: 0, timedOut: false };
+  };
+  await runTeam({ project, runDir, task, log: () => {}, invoker });
+  const facts = prompts[0]?.match(/<environment_facts>[\s\S]*?<\/environment_facts>/g)?.join("\n");
+  expect(facts).toContain("configured checks: tests (pnpm test), custom");
+  expect(facts).toContain("effective test capabilities (including loopback and IPC) unprobed");
+  expect(facts).not.toContain("example-secret");
+  expect(facts).toContain(`run_baseline: workspace start commit=${base}`);
+  expect(facts).toContain(`pinned review comparison: base=${base}, head=${head}`);
+  expect(facts).toContain("LT-30591");
+  expect(facts).toContain(`${previousId} (outcome=partial, result commit=${head}, last dispatcher verification=failed)`);
+  expect(facts).toContain("https://github.com/owner/repo/pull/729");
+  expect(facts).not.toContain("token=private");
+
+  await runTeam({
+    project, runDir, resume: loadRunState(runDir), followup: { text: "Also see PR #730." }, log: () => {}, invoker,
+  });
+  expect(prompts[1]).toMatch(/<environment_facts>\ntask_references: PR #730/);
+  expect(loadRunState(runDir).followup_references).toEqual(["PR #730"]);
+});
+
+it("uses the recorded run base and omits unknown or foreign task records", () => {
+  env = makeEnv();
+  const { paths, name } = env.project();
+  const id = `20261215T010000000Z-${"c".repeat(32)}`;
+  saveRunState(path.join(paths.runs, id), newRunState({
+    run_id: id, project: "different-project", ended_at: "2026-12-15T01:15:00Z", outcome: "completed",
+  }));
+  const baseSha = "a".repeat(40);
+  const workspaceBase = "b".repeat(40);
+  const run = (): never => { throw new Error("not needed"); };
+  const [baseline, refs] = resolveConfiguredProviders(
+    ["run_baseline", "task_references"], env.repo, run, undefined, undefined,
+    {
+      projectDir: env.repo,
+      readOnly: false,
+      baseline: { baseRef: "origin/main", baseSha, workspaceBase },
+      references: { text: `Look up ${id} and https://github.com/example/api/blob/${baseSha}/docs/api.yaml`,
+        project: name, runs: paths.runs, runId: "current" },
+    },
+  );
+  expect(baseline?.fact.value).toBe(`recorded run base=origin/main @ ${baseSha} | workspace start commit=${workspaceBase}`);
+  expect(refs?.fact.value).toContain(`${id} (no completed local record for this project)`);
+  expect(refs?.fact.value).not.toContain("outcome=completed");
+  expect(refs?.fact.value).toContain(`https://github.com/example/api/blob/${baseSha}/docs/api.yaml`);
 });

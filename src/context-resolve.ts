@@ -5,10 +5,12 @@
  * Only `resolved` facts become optional `ContextItem`s for #211 selection.
  */
 import { spawnSync } from "node:child_process";
-import { describeVerificationEnvironment } from "./verification-environment.js";
+import { isCommitId, type ReviewTarget } from "./attribution.js";
+import { describeTaskReferences } from "./task-references.js";
+import { describeVerificationEnvironment, describeVerificationExecution, type VerificationContext } from "./verification-environment.js";
 import type { ContextItem } from "./context-select.js";
 
-export const CONTEXT_PROVIDERS = ["repository", "verification_environment", "workspace"] as const;
+export const CONTEXT_PROVIDERS = ["repository", "verification_environment", "workspace", "run_baseline", "task_references"] as const;
 export type ContextProviderName = (typeof CONTEXT_PROVIDERS)[number];
 
 export type ContextFactStatus = "resolved" | "unavailable" | "ambiguous";
@@ -207,6 +209,31 @@ export interface ResolvedProviderResult {
   durationMs?: number;
 }
 
+interface ProviderContext {
+  projectDir: string;
+  readOnly: boolean;
+  verification?: VerificationContext;
+  baseline?: {
+    baseRef?: string;
+    baseSha?: string;
+    workspaceBase?: string;
+    reviewTarget?: ReviewTarget;
+  };
+  references?: Parameters<typeof describeTaskReferences>[0];
+}
+
+function describeRunBaseline(baseline: NonNullable<ProviderContext["baseline"]>): string | undefined {
+  const { baseRef, baseSha, workspaceBase, reviewTarget } = baseline;
+  const parts: string[] = [];
+  const ref = baseRef && /^[\w./-]{1,200}$/.test(baseRef) ? `${baseRef} @ ` : "";
+  if (isCommitId(baseSha)) parts.push(`recorded run base=${ref}${baseSha}`);
+  if (isCommitId(workspaceBase) && workspaceBase !== baseSha) parts.push(`workspace start commit=${workspaceBase}`);
+  if (isCommitId(reviewTarget?.base) && isCommitId(reviewTarget?.head) && reviewTarget.base.length === reviewTarget.head.length) {
+    parts.push(`pinned review comparison: base=${reviewTarget.base}, head=${reviewTarget.head}`);
+  }
+  return parts.length ? parts.join(" | ") : undefined;
+}
+
 /**
  * Run only the providers listed in config. Unset/empty → no calls (legacy).
  * Unknown names are rejected by the config schema before this runs.
@@ -218,12 +245,12 @@ export function resolveConfiguredProviders(
   run: ContextGitRunner = defaultContextGitRunner,
   now: () => Date = () => new Date(),
   clock?: ContextResolveMetricsClock,
-  workspace?: { projectDir: string; readOnly: boolean },
+  context?: ProviderContext,
 ): ResolvedProviderResult[] {
   if (!providers?.length) return [];
   const out: ResolvedProviderResult[] = [];
   for (const name of providers) {
-    if (name !== "repository" && name !== "verification_environment" && name !== "workspace") continue;
+    if (!isContextProvider(name)) continue;
     let start: number | undefined;
     try {
       start = clock?.now();
@@ -241,13 +268,21 @@ export function resolveConfiguredProviders(
           const observation = describeVerificationEnvironment(dir);
           value = observation.value;
           if (observation.truncated) reason = "truncated";
+          if (context?.verification) {
+            value = [value, `agent cwd=${JSON.stringify(dir)}`, describeVerificationExecution(context.verification)]
+              .filter(Boolean).join(" | ");
+          }
+        } else if (name === "run_baseline") {
+          if (context?.baseline) value = describeRunBaseline(context.baseline);
+        } else if (name === "task_references") {
+          if (context?.references) value = describeTaskReferences(context.references);
         } else {
           const head = run(dir, ["rev-parse", "--verify", "HEAD"]);
           reason = head.reason;
           if (head.ok && /^[0-9a-f]{40,64}$/.test(head.stdout ?? "")) {
-            const access = workspace?.readOnly ? "read-only repository" : "writes subject to run policy";
+            const access = context?.readOnly ? "read-only repository" : "writes subject to run policy";
             value = `cwd=${JSON.stringify(dir)}, HEAD=${head.stdout}, ${access}`;
-            if (workspace) value += `, project checkout=${JSON.stringify(workspace.projectDir)}`;
+            if (context) value += `, project checkout=${JSON.stringify(context.projectDir)}`;
           }
         }
       } catch (error) {
@@ -267,15 +302,20 @@ export function resolveConfiguredProviders(
   return out;
 }
 
+function isContextProvider(name: string): name is ContextProviderName {
+  return (CONTEXT_PROVIDERS as readonly string[]).includes(name);
+}
+
 /** Turn resolved facts into optional ContextItems for #211. Unavailable/ambiguous are omitted. */
 export function environmentFactItems(facts: readonly ContextFact[]): ContextItem[] {
   return facts.flatMap((fact): ContextItem[] => {
     if (fact.status !== "resolved" || !fact.value) return [];
     const value = fact.provider === "repository" ? `${fact.value} (from ${fact.source})` : fact.value;
+    const escaped = value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
     return [{
       id: `environment:${fact.provider}`,
       source: "project",
-      content: ["<environment_facts>", `${fact.provider}: ${value}`, "</environment_facts>"].join("\n"),
+      content: ["<environment_facts>", `${fact.provider}: ${escaped}`, "</environment_facts>"].join("\n"),
       required: false,
       framingBytes: 1,
       priority: 1500,
