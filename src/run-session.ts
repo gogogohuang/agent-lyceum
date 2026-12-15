@@ -425,7 +425,7 @@ export class RunSession {
           error: "interrupted",
         });
       }
-      state.usage_wakes = state.wakes.length;
+      if (state.usage_baselines) state.usage_wakes = state.wakes.length; // only a run holding a baseline carries it
       if (opts.followup) {
         state.reopened = [...(resume.reopened ?? []), { at: new Date().toISOString() }];
         const references = taskReferences(opts.followup.text);
@@ -1313,7 +1313,7 @@ export class RunSession {
           ...(tier ? { tier } : {}),
           ...(readOnly ? { read_only: true as const } : {}),
         });
-        state.usage_wakes = state.wakes.length;
+        if (state.usage_baselines) state.usage_wakes = state.wakes.length; // only a run holding a baseline carries it
         state.last_wake[agent.name] = { at: new Date().toISOString(), ok: result.ok, error: result.error, ...(chain ? { runtime: c.runtime, model: c.model } : {}), ...(tier ? { tier } : {}) };
         log("wake", {
           agent: agent.name,
