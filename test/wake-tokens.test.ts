@@ -556,7 +556,12 @@ describe("baseline trust after a signal kill and after an older binary (#264 rev
 
   it.each([
     ["missing", (s: RunState) => void delete s.usage_wakes],
-    ["malformed", (s: RunState) => void ((s as unknown as Record<string, unknown>).usage_wakes = "many")],
+    [
+      "malformed",
+      (s: RunState) => {
+        (s as unknown as Record<string, unknown>).usage_wakes = "many";
+      },
+    ],
   ])("a %s usage_wakes loads; the first Codex resume is n/a", async (_n, edit) => {
     const { wakes } = await resumedRun((n) => (n === 0 ? cumulative(11, FAILED) : cumulative(17)), { baseline: S0_BASELINE, edit });
     expect(wakes.map((w) => w.output_tokens)).toEqual([undefined, 6]);
