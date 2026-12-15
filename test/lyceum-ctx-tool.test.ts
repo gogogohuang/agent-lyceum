@@ -224,13 +224,14 @@ describe("standalone context", () => {
     fs.symlinkSync(outside, path.join(bare, "linked"));
     expect(ids()).not.toContain("memory-linked");
     for (let i = 0; i < 12; i++) note(`m${String(i).padStart(2, "0")}`);
-    expect(ids().filter((id) => id.startsWith("memory-"))).toHaveLength(8);
-    expect(inspect({ cwd: bare }).diagnostics.map((d) => d.code)).toContain("discovery_incomplete");
+    const capped = inspect({ cwd: bare });
+    expect(capped.sources.filter((s) => s.id.startsWith("memory-"))).toHaveLength(8);
+    expect(capped.diagnostics.map((d) => d.code)).toContain("discovery_incomplete");
     expect(inspect({ cwd: bare, config: { version: 1, roots: {}, sources: [] } }).sources).toEqual([]);
     fs.mkdirSync(path.join(bare, ".ctx"));
     fs.writeFileSync(path.join(bare, ".ctx", "config.json"), JSON.stringify({ version: 1, roots: {}, sources: [] }));
     expect(ids()).toEqual([]);
-  });
+  }, 90_000); // macOS CI spawns a helper per filesystem operation
 
   it("checks duplicates, reads UTF-8 prefixes and leaves unconfigured directories untouched", () => {
     const empty = path.join(scratch, "empty");
