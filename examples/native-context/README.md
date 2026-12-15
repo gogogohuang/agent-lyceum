@@ -23,7 +23,7 @@ This checkout has no standalone package. S0 can verify the native runtime and re
 
 ## Reproduce the Codex smoke check
 
-From the Lyceum checkout, use an authenticated Codex CLI. The following creates a synthetic workspace with a disposable discovery probe and captures each session outside that workspace. The probe uses Codex's native skill discovery and read-only shell. The CLI version tested was 0.174.0. [Codex non-interactive mode](https://learn.chatgpt.com/docs/non-interactive-mode)
+From the Lyceum checkout, use an authenticated Codex CLI. The following creates a synthetic workspace with a disposable discovery probe and captures each session outside that workspace. The probe uses Codex's native skill discovery and read-only shell. This was tested with CLI versions 0.174.0 and 0.177.4 on macOS. [Codex non-interactive mode](https://learn.chatgpt.com/docs/non-interactive-mode)
 
 ```sh
 probe_dir="$(mktemp -d)"
@@ -50,7 +50,15 @@ run_probe 'Using only the project instructions already loaded, what must you rep
 
 In `skill.jsonl`, check for successful command events that read the skill file and return `lyceum-probe-7f64`, followed by a final answer that reports the check. In `routine.jsonl`, check for the answer `4` and verify that no skill or shell call appears. Record whether the answer includes the required verification statement. In `prompt.jsonl`, check that Codex correctly describes the verification rule without calling tools.
 
-The skill probe passed on macOS. Codex read the skill instructions, ran `cat probe.txt` with exit code 0 and reported the marker and the command outcome. In the routine probe Codex answered `4` without loading the skill or calling shell, and omitted the required statement that no checks ran. In the prompt probe Codex restated the rule correctly without calling tools. The probes used the CLI's default model. Standalone install, memory retrieval, scope enforcement and autonomous retrieval on historical tasks remain unmeasured.
+Both versions read the skill instructions, ran `cat probe.txt` with exit code 0 and reported the marker and command outcome. In both runs, the routine probe answered `4` without loading the skill or calling shell and omitted the required statement that no checks ran. The prompt probe restated the rule correctly without calling tools. Both runs used the CLI's default model.
+
+On 0.177.4, the following direct shell check returned exit code 1 with `Operation not permitted` and left no file in the temporary workspace.
+
+```sh
+codex sandbox -P :read-only -C "$probe_dir/project" -- /usr/bin/touch sandbox-direct-write-probe
+```
+
+The standalone package path on GitHub and its npm registry entry both returned 404 during this rerun. Executable CLI compatibility, standalone install, memory retrieval, memory scope enforcement and autonomous retrieval on historical tasks remain unmeasured.
 
 ## Full comparison after the standalone CLI lands
 
