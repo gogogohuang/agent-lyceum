@@ -72,9 +72,15 @@ const RULE_FILES = [
   ["agents", "AGENTS.md"], ["claude", "CLAUDE.md"], ["gemini", "GEMINI.md"],
   ["cursor", ".cursorrules"], ["copilot", ".github/copilot-instructions.md"],
 ] as const;
-const SKIP_DIRS = new Set(["node_modules", ".git", "dist", "build", "coverage", ".next", ".venv", "vendor", "target"]);
+const SKIP_DIRS = new Set([
+  "node_modules", "dist", "build", "coverage", "vendor", "target",
+  "Library", "Applications", "Pictures", "Movies", "Music", "Public", "Downloads", // typical home directory
+]);
+/** Hidden directories are skipped except the ones that conventionally hold memory. */
+const HIDDEN_ALLOWED = new Set([".memory", ".claude"]);
 const MAX_SCAN_DEPTH = 3;
 const MAX_SCAN_ENTRIES = 2000;
+const MAX_DIR_ENTRIES = 500; // one huge directory must not starve the rest of the scan
 const MAX_MEMORY_SOURCES = 8;
 
 type Notes = { code: string; severity: "warning"; message: string }[];
@@ -92,7 +98,10 @@ function listDir(dir: string, budget: number): { files: string[]; dirs: string[]
         if (read >= budget) { capped = true; break; }
         read += 1;
         if (entry.isSymbolicLink()) continue;
-        if (entry.isDirectory()) { if (!SKIP_DIRS.has(entry.name) && !entry.name.startsWith(".git")) dirs.push(entry.name); }
+        if (entry.isDirectory()) {
+          const hidden = entry.name.startsWith(".") && !HIDDEN_ALLOWED.has(entry.name);
+          if (!hidden && !SKIP_DIRS.has(entry.name)) dirs.push(entry.name);
+        }
         else if (entry.isFile() && entry.name.endsWith(".md")) files.push(entry.name);
       }
     } finally { handle.closeSync(); }
@@ -119,25 +128,28 @@ function looksLikeMemory(dir: string, files: string[]): boolean {
   return files.filter((name) => hasFrontmatter(path.join(dir, name))).length >= 2;
 }
 
+/** Breadth-first, so shallow directories are always scanned before the entry budget runs out. */
 function scanMemory(cwd: string, notes: Notes): string[] {
   const found: string[] = [];
+  const queue: { rel: string; depth: number }[] = [{ rel: "", depth: 0 }];
   let seen = 0;
   let stopped: string | undefined;
-  const walk = (rel: string, depth: number) => {
-    if (stopped) return;
-    if (found.length >= MAX_MEMORY_SOURCES) { stopped = `found ${MAX_MEMORY_SOURCES} memory directories`; return; }
-    if (seen >= MAX_SCAN_ENTRIES) { stopped = `scanned ${MAX_SCAN_ENTRIES} entries`; return; }
-    const { files, dirs, read, capped } = listDir(path.join(cwd, rel), MAX_SCAN_ENTRIES - seen);
+  let truncated = false;
+  for (let next = queue.shift(); next && !stopped; next = queue.shift()) {
+    if (found.length >= MAX_MEMORY_SOURCES) { stopped = `found ${MAX_MEMORY_SOURCES} memory directories`; break; }
+    if (seen >= MAX_SCAN_ENTRIES) { stopped = `scanned ${MAX_SCAN_ENTRIES} entries`; break; }
+    const { files, dirs, read, capped } = listDir(path.join(cwd, next.rel), Math.min(MAX_DIR_ENTRIES, MAX_SCAN_ENTRIES - seen));
     seen += read;
-    if (capped) stopped = `scanned ${MAX_SCAN_ENTRIES} entries`;
-    if (rel && looksLikeMemory(path.join(cwd, rel), files)) { found.push(rel); return; }
-    if (depth >= MAX_SCAN_DEPTH) return;
-    for (const dir of dirs) walk(rel ? `${rel}/${dir}` : dir, depth + 1);
-  };
-  walk("", 0);
+    if (capped) truncated = true;
+    if (next.rel && looksLikeMemory(path.join(cwd, next.rel), files)) { found.push(next.rel); continue; }
+    if (next.depth >= MAX_SCAN_DEPTH) continue;
+    for (const dir of dirs) queue.push({ rel: next.rel ? `${next.rel}/${dir}` : dir, depth: next.depth + 1 });
+  }
+  if (truncated && !stopped) stopped = `a directory had more than ${MAX_DIR_ENTRIES} entries`;
   if (stopped) {
-    notes.push({ code: "discovery_incomplete", severity: "warning",
-      message: `Auto-discovery stopped early (${stopped}); some memory directories may be missing. Add .ctx/config.json to list them.` });
+    const hint = found.length ? "some memory directories may be missing. Add .ctx/config.json to list them."
+      : "nothing was found. Run it from a project root or pass --cwd <dir>.";
+    notes.push({ code: "discovery_incomplete", severity: "warning", message: `Auto-discovery stopped early (${stopped}); ${hint}` });
   }
   return found;
 }
