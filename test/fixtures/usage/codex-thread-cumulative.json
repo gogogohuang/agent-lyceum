@@ -1,0 +1,20 @@
+{
+  "note": "Measured with codex-cli 0.177.4 (`codex exec --json`, resume = `codex exec resume <thread_id>`). Each invocation prints one turn.completed whose usage is thread-cumulative. `usage` is the raw event usage; expectedDelta is the attempt's own usage as normalizeUsage reports it (input uncached). Thread B's lines had reasoning_output_tokens cut off in the measurement notes, so it is left out, not invented.",
+  "threads": [
+    {
+      "thread_id": "thread-A",
+      "invocations": [
+        { "resumed": false, "usage": { "input_tokens": 15970, "cached_input_tokens": 11392, "cache_write_input_tokens": 0, "output_tokens": 5, "reasoning_output_tokens": 0 }, "expectedDelta": { "inputTokens": 4578, "cacheReadTokens": 11392, "cacheWriteTokens": 0, "outputTokens": 5 } },
+        { "resumed": true, "usage": { "input_tokens": 31958, "cached_input_tokens": 27359, "cache_write_input_tokens": 0, "output_tokens": 11, "reasoning_output_tokens": 0 }, "expectedDelta": { "inputTokens": 21, "cacheReadTokens": 15967, "cacheWriteTokens": 0, "outputTokens": 6 } },
+        { "resumed": true, "usage": { "input_tokens": 47965, "cached_input_tokens": 43344, "cache_write_input_tokens": 0, "output_tokens": 17, "reasoning_output_tokens": 0 }, "expectedDelta": { "inputTokens": 22, "cacheReadTokens": 15985, "cacheWriteTokens": 0, "outputTokens": 6 } }
+      ]
+    },
+    {
+      "thread_id": "thread-B",
+      "invocations": [
+        { "resumed": false, "usage": { "input_tokens": 32104, "cached_input_tokens": 27370, "cache_write_input_tokens": 0, "output_tokens": 54 }, "expectedDelta": { "inputTokens": 4734, "cacheReadTokens": 27370, "cacheWriteTokens": 0, "outputTokens": 54 } },
+        { "resumed": true, "usage": { "input_tokens": 64485, "cached_input_tokens": 59631, "cache_write_input_tokens": 0, "output_tokens": 96 }, "expectedDelta": { "inputTokens": 120, "cacheReadTokens": 32261, "cacheWriteTokens": 0, "outputTokens": 42 } }
+      ]
+    }
+  ]
+}

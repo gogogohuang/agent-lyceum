@@ -356,16 +356,20 @@ agent-lyceum 會驗證結果：整理前存在的每個檔案，都必須還在�
 
 **彙總。** 總 wake 數（去重後的列 = attempts）與有列的 distinct rounds；reason 分布；duration/contextBuild/runtime 的總和與平均；contextBytes 總和／平均與依來源的總和／平均；有資料時含 `contextBytesBeforeSelection` 與 `excludedContextItems`（否則 n/a）；有資料時含 `#213` `contextResolution`：`wakesWithResolution`（**解析次數** — `providers` 非空的列，不是每個 attempt 列）、各 provider 的 outcome 計數（同樣每 resolution 一次）、provider `durationMs` 總和／平均／`n`、帶該欄位之列的 `factBytes` 總和／平均／`n`（否則文字 `contextResolution  n/a`）；outcome 計數（`success`、`failed`、`cancelled`）。每個總和／平均只算有該值的列，並顯示樣本數 `n`；零樣本時文字顯示 `n/a`，JSON 為 `null` 且 `n: 0` — 從不捏造 0。Phase 1 永不產生 `blocked`：顯示 `n/a` 並註明未分類。Token 指標見下方 **Token 用量**。內部 tool-call 與 LLM-inference 次數為 `n/a` — 沒有 adapter 回報（不要估算）。Skip 列不進入這些總和（見下）。
 
-**Token 用量（#209）。** 每個 attempt 列帶有 `runtime`，以及僅在 runtime 有回報時才有的 `inputTokens`、`outputTokens`、`cacheReadTokens`、`cacheWriteTokens`。包含成功、失敗、重試、備援的 attempt，也包含逾時或取消、但在行程被終止前已印出用量的 attempt。沒回報的欄位就不存在，絕不填 0，也不從位元組估算。
+**Token 用量（#209）。** 每個 attempt 列帶有 `runtime`，以及僅在 runtime 有回報時才有的 `inputTokens`、`outputTokens`、`cacheReadTokens`、`cacheWriteTokens`。包含成功、失敗、重試、備援的 attempt，也包含逾時或取消、但在行程被終止前已印出用量的 attempt。每個 attempt 的用量在 runtime 回傳後只正規化一次；`state.json`（run 總計與每個 wake 的 `output_tokens`）、`status` 與 `wake-metrics.jsonl` 的 token 欄位都來自這同一個 per-attempt 結果。n/a 的欄位就不存在，絕不填 0，也不從位元組估算。`status` 對這類 wake 顯示 `n/a`，run 總計略過這些 attempt，因此只是下限。
 
-| 欄位 | Claude Code（result 事件的 `usage`；不另加 `iterations` 與 `modelUsage`） | Codex（加總所有 `turn.completed` 事件） | Cursor |
+| 欄位 | Claude Code（result 事件的 `usage`；不另加 `iterations` 與 `modelUsage`） | Codex（`turn.completed`；thread 累計值，見下） | Cursor |
 | --- | --- | --- | --- |
 | `inputTokens` | `input_tokens`（不含快取） | `input_tokens` − `cached_input_tokens` | 不收集 |
 | `outputTokens` | `output_tokens` | `output_tokens` | 不收集 |
 | `cacheReadTokens` | `cache_read_input_tokens` | `cached_input_tokens` | 不收集 |
 | `cacheWriteTokens` | `cache_creation_input_tokens` | `cache_write_input_tokens` | 不收集 |
 
-Codex 的 `input_tokens` 包含 `cached_input_tokens`（以 codex-cli 0.177.3 實測；未對照 Codex 原始碼）。`cache_write_input_tokens` 照回報值記錄；`input_tokens` 是否包含它尚未驗證，所以不相減，Codex 的 `inputTokens` 可能含快取寫入。`reasoning_output_tokens` 不加到 `outputTokens`。用量物件的數字全為 0 代表 Codex 沒收到 token 用量，該 attempt 不寫任何 token 欄位。任一 turn 缺數字時，該 attempt 的對應輸入或快取欄位整個不寫。續接（resume）的 Codex session 不寫任何 token 欄位，因為它的數字是整個 thread 的累計。`state.json` 與 `status` 不計 Codex 的快取用量。
+Claude Code：result 事件最上層的 `usage` 就是該次 invocation 自己的總量，續接時也一樣。`iterations` 可能只含其中一部分，不相加（以 Claude Code 2.1.345 實測）。Claude Code 的數值不做轉換。
+
+Codex 的 `turn.completed` 回報整個 thread 的累計值，fresh 與續接（resume）皆然（以 codex-cli 0.177.4 實測）。fresh attempt 採用回報值。續接 attempt 會從目前數字扣除 `state.json` 裡的基準（`usage_baselines`，以 session key 為鍵，儲存 thread id 與各累計數字）。若一次 invocation 印出多個 `turn.completed`，採用最後一個事件的數字。缺漏的數字依下段規則記為 n/a。目前每次 invocation 只觀察到一個事件。續接 attempt 在下列情況為 n/a：基準缺漏或過期（stale）、未回報 thread id 或與基準不同、或任一數字低於基準。從舊版寫入的 state 首次續接時，也可能沒有基準。attempt 結束後，若有回報 thread id 和可用的數字，就能建立新基準。未回報用量的 attempt 為 n/a。attempt 因逾時、取消或收到 signal 而終止時，fresh attempt 的已回報用量可計入一次，續接 attempt 則須有可信且相符的基準才能計入差值。可歸屬於該次 attempt 的輸出 token 會計入 `state.json` 和 wake metrics。續接 attempt 終止時若缺少可信的基準，即使印出數字仍為 n/a。遭終止的 attempt 無法建立新基準。attempt 遭終止、當機而中斷用量核算，或未回報用量時，現有基準會維持過期。如果舊版新增了 wake 卻未更新用量核算計數器（`usage_wakes`），續接時所有基準都會標記為過期。若有尚未結束的 attempt，續接時也會把該 agent 所有 session key 的基準標記為過期，包含備援 key。舊版若未新增 wake，也未留下尚未結束的 attempt，就不會使基準過期。舊版已記錄的總計保留原值。
+
+Codex 的 `input_tokens` 包含 `cached_input_tokens`（以 codex-cli 0.177.4 實測；未對照 Codex 原始碼）。`cache_write_input_tokens` 照回報值記錄；`input_tokens` 是否包含它尚未驗證，所以不相減，Codex 的 `inputTokens` 可能含快取寫入。`reasoning_output_tokens` 不加到 `outputTokens`。用量物件的數字全為 0 代表 Codex 沒收到 token 用量，該 attempt 為 n/a。任一數字缺漏時，該 attempt 的對應輸入或快取欄位整個不寫。`state.json` 與 `status` 不計 Codex 的快取用量（Codex 快取欄位只出現在 wake metrics）。舊版本記下的用量不會被改寫，所以有續接的舊 Codex run 總計可能仍被灌大。
 
 `eval wakes` 以所選 run 的全部 attempt 回報 `tokens.<欄位>`，格式為 `{ total, average, n, attempts, complete }`，另有 `tokens.byRuntime.<runtime>`（舊列為 `unknown`）與 `tokens.note`。`n` 是有值的列數，`attempts` 是範圍內的列數。只有當每一列都有值、且沒有已知的缺列（沒有被略過的 run、未覆蓋的 round 或壞行）時 `complete` 才是 true；否則總和只是下限，文字輸出標示 `(partial)`。沒有樣本時文字顯示 `n/a`，JSON 為 `total: null`、`n: 0`。各 runtime 的計法不同，出現一種以上時請比較各 runtime 的行，不要比較整體總和。不宣稱任何 token 節省。
 

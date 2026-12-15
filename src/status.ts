@@ -576,7 +576,7 @@ function describeRun(s: RunReport, now: number, c: Paint, limit = Infinity): str
   if (wakes.length > limit) lines.push(c.dim(`  … 省略較早的 ${wakes.length - limit} 筆（不帶 --monitor 可看完整紀錄）`));
   for (const w of limit < wakes.length ? wakes.slice(-limit) : wakes) {
     lines.push(
-      `  #${w.round} ${c.cyan(shownName(w.agent, s.instances))} ${okText(c, w.ok)} (${Math.round(w.duration_ms / 1000)}s, ${tokens(w.output_tokens)} tok) — ${handlingText(w.handling)}`,
+      `  #${w.round} ${c.cyan(shownName(w.agent, s.instances))} ${okText(c, w.ok)} (${Math.round(w.duration_ms / 1000)}s, ${w.output_tokens === undefined ? "n/a" : tokens(w.output_tokens)} tok) — ${handlingText(w.handling)}`,
       `      → ${sentText(w.sent)}`,
     );
   }

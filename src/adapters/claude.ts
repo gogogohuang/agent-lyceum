@@ -155,7 +155,10 @@ export function classifyClaudeError(out: { code: number | null; stdout: string; 
   return classifyWith(CLAUDE_RULES, out.code, [message, out.stderr, status ? `HTTP ${status}` : ""].join("\n"));
 }
 
-/** `usage` is the only source: `iterations` and `modelUsage` repeat it. `input_tokens` already excludes cache. */
+/**
+ * Top-level `usage` is the invocation total and the only source. `iterations` may hold only part of it and `modelUsage`
+ * repeats it, so neither is summed. `input_tokens` already excludes cache.
+ */
 function claudeUsage(j: ClaudeResult): ParsedUsage {
   return {
     inputTokens: j.usage?.input_tokens,

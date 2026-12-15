@@ -38,13 +38,17 @@ export interface WakeResult {
   /** Prompt-cache usage: input tokens read from / written to the cache. */
   cacheReadTokens?: number;
   cacheWriteTokens?: number;
-  /** The counts may include earlier invocations of the resumed session, so they are not this attempt's own. */
+  /**
+   * The counts are cumulative for the session's thread (Codex, fresh or resumed), not this attempt's own. Read them only
+   * through `normalizeUsage`, which subtracts the stored baseline. A process that did not exit by itself (`exitCode` null)
+   * never sets a new baseline, and `state.usage_wakes` marks baselines stale after wakes an older binary added.
+   */
   sessionCumulative?: true;
   /** The runtime printed its all-zero placeholder instead of measured usage, so wake metrics record no tokens. */
   usageUnreported?: true;
   /**
-   * Usage printed before a timeout or cancel killed the process. Kept apart from the fields above so that state.json
-   * counts exactly what it did before; only wake metrics read it.
+   * Usage printed before a timeout or cancel killed the process, with the thread id seen so far. Kept apart from the
+   * fields above, which stay empty for a killed attempt; `normalizeUsage` prefers it, so state and wake metrics agree.
    */
   killedUsage?: ParsedUsage;
   exitCode: number | null;
@@ -71,7 +75,7 @@ export type Parsed = {
   kind?: ErrorKind;
 };
 
-export type ParsedUsage = Pick<Parsed, "inputTokens" | "outputTokens" | "cacheReadTokens" | "cacheWriteTokens" | "sessionCumulative" | "usageUnreported">;
+export type ParsedUsage = Pick<Parsed, "sessionId" | "inputTokens" | "outputTokens" | "cacheReadTokens" | "cacheWriteTokens" | "sessionCumulative" | "usageUnreported">;
 
 /** Reads a runtime's stdout line by line while it runs, keeping only what it needs. */
 export interface StreamParser {

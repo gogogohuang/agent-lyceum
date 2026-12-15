@@ -34,24 +34,26 @@ function findSessionId(jsonl: string): string | undefined {
   return undefined;
 }
 
-function tokensOf(line: string): number | undefined {
-  if (!line.trim().startsWith("{")) return undefined;
+/** `null`: not a `turn.completed` line. `undefined`: one without a numeric `output_tokens`. */
+function tokensOf(line: string): number | undefined | null {
+  if (!line.trim().startsWith("{")) return null;
   try {
     const j = JSON.parse(line);
-    return j.type === "turn.completed" && typeof j.usage?.output_tokens === "number" ? j.usage.output_tokens : undefined;
+    if (j.type !== "turn.completed") return null;
+    return typeof j.usage?.output_tokens === "number" ? j.usage.output_tokens : undefined;
   } catch {
-    return undefined; // not json
+    return null; // not json
   }
 }
 
-/** Sum `output_tokens` over `turn.completed` events in `codex exec --json` output. */
+/** `output_tokens` of the last `turn.completed` event in `codex exec --json` output: the counts are cumulative, so summing double-counts. */
 export function codexOutputTokens(jsonl: string): number | undefined {
-  let total: number | undefined;
+  let last: number | undefined;
   for (const line of jsonl.split("\n")) {
     const n = tokensOf(line);
-    if (n !== undefined) total = (total ?? 0) + n;
+    if (n !== null) last = n;
   }
-  return total;
+  return last;
 }
 
 interface CodexInputUsage {
@@ -62,18 +64,22 @@ interface CodexInputUsage {
 }
 
 /**
- * Adds one line's `turn.completed` input usage. Codex `input_tokens` includes `cached_input_tokens`, so uncached input is
- * the difference. A turn that lacks a number a field needs (or reports more cached than input) leaves that field unknown
- * for the whole invocation: a partial sum is never reported. `cache_write_input_tokens` is summed as reported; whether
- * `input_tokens` includes it is unverified, so nothing is subtracted. `reasoning_output_tokens` is not read.
+ * Keeps the last `turn.completed` input usage: the counts are cumulative for the thread, so several turns are not added.
+ * Codex `input_tokens` includes `cached_input_tokens`, so uncached input is the difference. A turn that lacks a number a
+ * field needs (or reports more cached than input) leaves that field unknown for the whole invocation, whichever turn is
+ * last. `cache_write_input_tokens` is taken as reported; whether `input_tokens` includes it is unverified, so nothing is
+ * subtracted. `reasoning_output_tokens` is not read.
  * A usage object whose numbers are all zero is what codex prints when it got no token-usage notification: it marks the
  * whole invocation's usage as not reported.
  */
 function inputUsageAdder(): { line(text: string): void; usage(): CodexInputUsage } {
   let turns = 0;
-  let input: number | undefined = 0;
-  let cached: number | undefined = 0;
-  let written: number | undefined = 0;
+  let input: number | undefined;
+  let cached: number | undefined;
+  let written: number | undefined;
+  let inputMissing = false;
+  let cacheMissing = false;
+  let writeMissing = false;
   let unreported = false;
   return {
     line(text) {
@@ -85,11 +91,15 @@ function inputUsageAdder(): { line(text: string): void; usage(): CodexInputUsage
         const counts = Object.values(j.usage ?? {});
         if (counts.length && counts.every((n) => n === 0)) unreported = true;
         const write: unknown = j.usage?.cache_write_input_tokens;
-        written = typeof write === "number" && written !== undefined ? written + write : undefined;
+        written = typeof write === "number" && !writeMissing ? write : undefined;
+        writeMissing ||= typeof write !== "number";
         const all: unknown = j.usage?.input_tokens;
         const hit: unknown = j.usage?.cached_input_tokens;
-        cached = typeof hit === "number" && cached !== undefined ? cached + hit : undefined;
-        input = typeof all === "number" && typeof hit === "number" && hit <= all && input !== undefined ? input + all - hit : undefined;
+        cached = typeof hit === "number" && !cacheMissing ? hit : undefined;
+        cacheMissing ||= typeof hit !== "number";
+        const inputOk = typeof all === "number" && typeof hit === "number" && hit <= all;
+        input = inputOk && !inputMissing ? all - hit : undefined;
+        inputMissing ||= !inputOk;
       } catch {
         /* not json */
       }
@@ -132,8 +142,8 @@ export function buildCodexInvocation(raw: WakeInput): Invocation {
     ? ["exec", "resume", input.sessionId, "-c", 'sandbox_mode="workspace-write"', ...common, "-"]
     : ["exec", "-C", repo, "-s", "workspace-write", "--skip-git-repo-check", ...common, "-"];
 
-  // A resumed session's `turn.completed` counts are cumulative for the thread (measured with codex-cli 0.177.3): flag it.
-  const cumulative = input.sessionId ? ({ sessionCumulative: true } as const) : {};
+  // `turn.completed` counts are cumulative for the thread, fresh or resumed (codex-cli 0.177.4): always flag it.
+  const cumulative = { sessionCumulative: true } as const;
 
   return {
     cmd: "codex",
@@ -156,10 +166,10 @@ export function buildCodexInvocation(raw: WakeInput): Invocation {
         line(l) {
           sessionId ??= sessionIdOf(l);
           const n = tokensOf(l);
-          if (n !== undefined) tokens = (tokens ?? 0) + n;
+          if (n !== null) tokens = n;
           inputs.line(l);
         },
-        usage: () => ({ ...inputs.usage(), outputTokens: tokens, ...cumulative }),
+        usage: () => ({ ...inputs.usage(), outputTokens: tokens, sessionId, ...cumulative }),
         finish: ({ code, stdoutTail, stderrTail }) => ({ ...finishCodex(lastFile, sessionId, tokens, stdoutTail, stderrTail, code), ...inputs.usage(), ...cumulative }),
       };
     },

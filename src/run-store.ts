@@ -9,6 +9,7 @@ import { atomicWrite } from "./fs-util.js";
 import { ERROR_KINDS, RUNTIMES, type ErrorKind, type Runtime, type RunOutcome, type Tier } from "./schema.js";
 import type { ResultBranch } from "./worktree.js";
 import type { ReviewRecord, WorkerRef } from "./attribution.js";
+import type { UsageBaseline } from "./usage-normalize.js";
 
 export const STATE_FILE = "state.json";
 /** The newest state format this version reads. */
@@ -191,6 +192,16 @@ export interface RunState {
   /** Run totals of the wakes' prompt-cache input tokens (0 for runs before this was recorded, and for codex). */
   cache_read_tokens: number;
   cache_write_tokens: number;
+  /**
+   * Codex reports thread-cumulative usage; per session key, the counts after the last finished attempt, so the next
+   * resume can subtract them (see `normalizeUsage`). Absent on runs saved before, and for other runtimes.
+   */
+  usage_baselines?: Record<string, UsageBaseline>;
+  /**
+   * `wakes.length` this version has accounted for in `usage_baselines`. A resume that finds a different count knows an older
+   * binary added wakes without moving the baselines, and marks them all stale. Absent (or malformed) counts as unknown.
+   */
+  usage_wakes?: number;
   /** `runtime`/`model` only for agents with a fallback chain. */
   last_wake: Record<string, { at: string; ok: boolean; error?: string; runtime?: Runtime; model?: string; tier?: Tier }>;
   /** Process running this dispatcher, so a monitor can tell "running" from "interrupted". */
@@ -245,6 +256,26 @@ function lenientCooldowns(raw: unknown): RunState["cooldowns"] {
   }
   return out;
 }
+const count = z.number().finite().nonnegative().optional();
+const BaselineEntry = z.object({
+  thread_id: z.string().min(1),
+  input_tokens: count,
+  output_tokens: count,
+  cache_read_tokens: count,
+  cache_write_tokens: count,
+  stale: z.literal(true).optional(),
+});
+
+/** `state.usage_baselines` is advisory too: a malformed entry is dropped (the next resume then reports usage as n/a). */
+function lenientBaselines(raw: unknown): RunState["usage_baselines"] {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const out: NonNullable<RunState["usage_baselines"]> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    const e = BaselineEntry.safeParse(v);
+    if (e.success) out[k] = e.data;
+  }
+  return out;
+}
 const WireState = z
   .object({
     schema_version: z.number().int().optional(),
@@ -291,6 +322,8 @@ const WireState = z
       })
       .optional(),
     cooldowns: z.unknown().transform(lenientCooldowns).optional(),
+    usage_baselines: z.unknown().transform(lenientBaselines).optional(),
+    usage_wakes: z.unknown().transform((v) => (typeof v === "number" && Number.isInteger(v) && v >= 0 ? v : undefined)).optional(),
     step_base: z.array(z.object({ text: z.string(), done: z.boolean() })).optional(),
     name: z.string().optional(),
     tidy: z.boolean().optional(),

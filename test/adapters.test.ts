@@ -239,10 +239,10 @@ describe("effort", () => {
 });
 
 describe("codexOutputTokens", () => {
-  it("sums output_tokens over turn.completed events", async () => {
+  it("takes output_tokens of the last turn.completed event (counts are thread-cumulative)", async () => {
     const { codexOutputTokens } = await import("../src/adapters/codex.js");
     const out = ['{"type":"turn.completed","usage":{"output_tokens":5}}', "noise", '{"type":"turn.completed","usage":{"output_tokens":7}}'].join("\n");
-    expect(codexOutputTokens(out)).toBe(12);
+    expect(codexOutputTokens(out)).toBe(7);
     expect(codexOutputTokens("nothing")).toBeUndefined();
   });
 });
