@@ -71,6 +71,32 @@ describe("loadRunState", () => {
   });
 });
 
+describe("follow-up references", () => {
+  it("round-trips references in order and leaves the field optional for existing runs", () => {
+    const dir = tmp();
+    const state = newRunState({ run_id: "r2", project: "p" });
+    saveRunState(dir, state);
+    expect(loadRunState(dir).followup_references).toBeUndefined();
+
+    state.followup_references = ["PR #730", "LT-30591"];
+    saveRunState(dir, state);
+    expect(loadRunState(dir).followup_references).toEqual(["PR #730", "LT-30591"]);
+
+    state.followup_references = undefined;
+    saveRunState(dir, state);
+    expect(loadRunState(dir).followup_references).toBeUndefined();
+  });
+
+  it.each([
+    { value: "PR #730" },
+    { value: ["PR #730", 2] },
+  ])("rejects malformed follow-up references ($value)", ({ value }) => {
+    const dir = tmp();
+    fs.writeFileSync(path.join(dir, "state.json"), JSON.stringify({ run_id: "r2", followup_references: value }));
+    expect(() => loadRunState(dir)).toThrow(/followup_references/);
+  });
+});
+
 describe("legacy state", () => {
   it("still reads a state.json written before schema_version existed", () => {
     const dir = tmp();

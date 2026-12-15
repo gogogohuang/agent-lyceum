@@ -25,7 +25,7 @@ import { wakeIsReadOnly } from "./playbook.js";
 import { coordinatePolicy, ensureReviewerProposalDir, inboxDir, osSandboxAvailable, outboxDir, proposalsDir, readOnlyPolicy, repoDirFor, sandboxCaps, sharedIndex } from "./policy.js";
 import { environmentFactItems, resolveConfiguredProviders } from "./context-resolve.js";
 import { taskReferences } from "./task-references.js";
-import { contextItemBytes, type ContextItem } from "./context-select.js";
+import { contextItemBytes, type ContextItem } from "../packages/lyceum-ctx-tool/src/core/context-select.js";
 import { memoryRetrievalItems, memoryRetrievalQuery } from "./memory-retrieval-context.js";
 import { retrieveMemory, type MemoryRetrievalResult } from "./memory-retrieval.js";
 import { buildSystemPromptParts, buildUserPromptWithSelection, pickMessages } from "./prompt.js";

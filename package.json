@@ -26,7 +26,10 @@
     "agent-lyceum": "dist/cli.js"
   },
   "files": [
-    "dist",
+    "dist/cli.js",
+    "dist/cli.d.ts",
+    "dist/src",
+    "dist/packages/lyceum-ctx-tool/src/core",
     "!dist/**/*.map",
     "web/dist",
     "!web/dist/**/*.map"

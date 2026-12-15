@@ -1,12 +1,9 @@
 import type { MessageType } from "./mailbox.js";
 import { type RunOutcome } from "./schema.js";
 import { must } from "./assert.js";
+import { REQUIRED_SECTIONS as MESSAGE_SECTIONS } from "../packages/lyceum-ctx-tool/src/core/message-sections.js";
 
-/** Required `##` sections per message type. `done` and `failure` are exempt. */
-export const REQUIRED_SECTIONS: Partial<Record<MessageType, string[]>> = {
-  task: ["Goal", "Acceptance criteria", "Scope", "Upstream"],
-  reply: ["Changes", "Verification", "Open items", "Risks"],
-};
+export const REQUIRED_SECTIONS: Partial<Record<MessageType, string[]>> = MESSAGE_SECTIONS;
 
 /** Required sections that have no Markdown heading in `body` (case-insensitive, any heading level). */
 export function missingSections(type: MessageType, body: string): string[] {

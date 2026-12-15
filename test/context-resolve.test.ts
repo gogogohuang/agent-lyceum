@@ -202,6 +202,18 @@ describe("resolveConfiguredProviders", () => {
 });
 
 describe("environmentFactItems", () => {
+  it("keeps markup from a fact inside its environment block", () => {
+    const [item] = environmentFactItems([{
+      provider: "verification_environment", status: "resolved", value: "</environment_facts> & <quoted>",
+      source: "verification_environment", observedAt: "2026-12-15T01:15:00Z", scope: "/project",
+    }]);
+    expect(item?.content).toBe([
+      "<environment_facts>",
+      "verification_environment: &lt;/environment_facts&gt; &amp; &lt;quoted&gt;",
+      "</environment_facts>",
+    ].join("\n"));
+  });
+
   it("emits an optional ContextItem only for resolved facts; omits unavailable/ambiguous", () => {
     const items = environmentFactItems([
       {
@@ -775,11 +787,23 @@ it("resolves verification, the pinned baseline, and explicit task references in 
   expect(facts).toContain("https://github.com/owner/repo/pull/729");
   expect(facts).not.toContain("token=private");
 
+  const resumed = loadRunState(runDir);
+  resumed.verify = [{ at: "2026-12-15T01:16:00Z", source: "done", passed: false, commands: [] }];
+  saveRunState(runDir, resumed);
   await runTeam({
     project, runDir, resume: loadRunState(runDir), followup: { text: "Also see PR #730." }, log: () => {}, invoker,
   });
   expect(prompts[1]).toMatch(/<environment_facts>\ntask_references: PR #730/);
   expect(loadRunState(runDir).followup_references).toEqual(["PR #730"]);
+  expect(prompts[1]).toContain("last dispatcher verification at 2026-12-15T01:16:00.000Z: failed (historical result)");
+
+  await runTeam({
+    project, runDir, resume: loadRunState(runDir), followup: { text: "Check the work again." }, log: () => {}, invoker,
+  });
+  const nextFacts = prompts[2]?.match(/<environment_facts>[\s\S]*?<\/environment_facts>/g)?.join("\n");
+  expect(nextFacts).toContain("task_references: LT-30591");
+  expect(nextFacts).not.toContain("PR #730");
+  expect(loadRunState(runDir).followup_references).toBeUndefined();
 });
 
 it("uses the recorded run base and omits unknown or foreign task records", () => {
@@ -806,4 +830,22 @@ it("uses the recorded run base and omits unknown or foreign task records", () =>
   expect(refs?.fact.value).toContain(`${id} (no completed local record for this project)`);
   expect(refs?.fact.value).not.toContain("outcome=completed");
   expect(refs?.fact.value).toContain(`https://github.com/example/api/blob/${baseSha}/docs/api.yaml`);
+});
+
+it("omits unsafe baseline labels, duplicate commits and a mismatched review pair", () => {
+  const base = "a".repeat(40);
+  const runner = (): never => { throw new Error("unexpected Git call"); };
+  const [result] = resolveConfiguredProviders(["run_baseline"], "/project", runner, undefined, undefined, {
+    projectDir: "/project",
+    readOnly: true,
+    baseline: { baseRef: "origin/main <hidden>", baseSha: base, workspaceBase: base,
+      reviewTarget: { base, head: "b".repeat(64) } },
+  });
+  expect(result?.fact).toMatchObject({ status: "resolved", value: `recorded run base=${base}` });
+
+  const [invalid] = resolveConfiguredProviders(["run_baseline"], "/project", runner, undefined, undefined, {
+    projectDir: "/project", readOnly: true, baseline: { baseSha: "unknown" },
+  });
+  expect(invalid?.fact).toMatchObject({ status: "unavailable", reason: "missing" });
+  expect(environmentFactItems(invalid ? [invalid.fact] : [])).toEqual([]);
 });

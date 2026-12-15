@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { packageRootFrom } from "./package-layout.js";
 import type { ResolvedProject } from "./config.js";
 import { commonFile } from "./policy.js";
 import { effectiveActive, listRecords } from "./records.js";
@@ -28,7 +28,7 @@ function sha256File(file: string): string | null {
 
 function lyceumVersion(): string {
   try {
-    const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+    const root = packageRootFrom(import.meta.url);
     const v = (JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")) as { version?: unknown }).version;
     return typeof v === "string" ? v : "unknown";
   } catch {

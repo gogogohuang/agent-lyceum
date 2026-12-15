@@ -29,3 +29,5 @@ jobs:
       - run: pnpm run typecheck # includes the mod's pure logic
       - run: pnpm test # includes the mod's pure-logic tests
       - run: pnpm run check:pack # `pnpm install` already ran `prepare`, which builds
+      - run: npm --prefix packages/lyceum-ctx-tool run typecheck
+      - run: npm --prefix packages/lyceum-ctx-tool run check:pack

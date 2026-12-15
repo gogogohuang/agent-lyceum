@@ -8,7 +8,7 @@ import type { Layer, MemoryFile, MissingPath, ProjectChanges } from "./memory-ti
 import { modelForTier } from "./tiers.js";
 import { checkEvidence, oldestPending, pendingProposals, PENDING_SHOWN, proposalOwner, reviewerNames, shortIdOf, type Proposal } from "./proposals.js";
 import type { PrCandidate } from "./pr-comments.js";
-import { selectContext, type ContextItem, type ContextSelection } from "./context-select.js";
+import { selectContext, type ContextItem, type ContextSelection, type ContextSource } from "../packages/lyceum-ctx-tool/src/core/context-select.js";
 import { activeRecordsBytes, buildRecordsView, effectiveActive, listRecords, RECORD_KINDS, RECORDS_BUDGET } from "./records.js";
 import { commonFile, isReviewer, mayPropose, memoryDirs, outboxDir, ownAgentDirAllowed, projectAgentDir, proposalsDir, recordsKindDir, repoDirFor, sharedDir, sharedIndex } from "./policy.js";
 
@@ -131,7 +131,7 @@ const OPEN_PR_RULE =
  * join separators still belong to the following segment. No invented separator: the sum of all segment
  * bytes equals `Buffer.byteLength` of the final string.
  */
-export type PromptSource = "protocol" | "persona" | "project" | "memory" | "mailbox" | "redo";
+export type PromptSource = ContextSource;
 
 export interface PromptSegment {
   source: PromptSource;

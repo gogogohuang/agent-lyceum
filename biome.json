@@ -9,5 +9,5 @@
       "correctness": { "noUnusedImports": "error" }
     }
   },
-  "files": { "includes": ["src/**", "test/**"] }
+  "files": { "includes": ["cli.ts", "src/**", "test/**", "packages/lyceum-ctx-tool/src/**"] }
 }
