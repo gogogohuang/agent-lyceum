@@ -10,6 +10,8 @@
 
 **Spec:** docs/superpowers/specs/2026-12-15-context-dedup-audit-design.md
 
+> **Superseded in part:** two independent reviews changed the implementation after this plan was written (see the fix commits). The spec is the authority: same-prompt parts are persona, COMMON.md, rendered records and each `MEMORY.md` index at its prompt limit; injection output is path-free labels plus `requiredInjections`; per-reason bytes, share and selector savings are deferred. Where this plan differs (256 KiB memory walker, `{id,count}` injections, the old `eval wakes` pointer line), the code and spec win.
+
 ## Global Constraints
 
 - Read-only: never write under `runs/`, config, or memory.
