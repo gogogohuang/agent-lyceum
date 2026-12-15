@@ -84,3 +84,8 @@ describe("local task references", () => {
     expect(describeText(id)).toBe(`${id} (no completed local record for this project)`);
   });
 });
+
+it("ignores technical terms that look like issue keys", () => {
+  expect(taskReferences("Use UTF-8 and SHA-256, see GPT-4, ISO-8601, then fix LT-30591 and PR #729"))
+    .toEqual(["LT-30591", "PR #729"]);
+});

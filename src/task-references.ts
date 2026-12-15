@@ -6,6 +6,8 @@ import type { RunState } from "./run-store.js";
 
 const RUN_ID = /^(?:\d{8}T\d{6,9}Z-[a-f0-9]{32})$/;
 const MAX_REFERENCES = 8;
+/** Hyphenated technical terms that look like issue keys (UTF-8, SHA-256, GPT-4, ...). */
+const NOT_ISSUE_PREFIX = /^(?:UTF|UCS|SHA|MD|ISO|RFC|GPT|CVE|CWE|AES|RSA|HTTP|TLS|SSL|IEEE|ECMA|TS|ARM|X|K|COVID|SARS|WCAG|ANSI|BASE|CP|ASCII|IPV|PEP|HS|RS|ES|PS|SQL)$/;
 const MAX_STATE_BYTES = 2 * 1024 * 1024;
 
 function referenceUrl(raw: string): string | undefined {
@@ -31,6 +33,8 @@ export function taskReferences(text: string): string[] {
   const pattern = /https:\/\/[^\s<>"'`)\]]+|\b\d{8}T\d{6,9}Z-[a-f0-9]{32}\b|\bPR +#\d{1,12}\b|\b[A-Z][A-Z0-9]{1,15}-\d{1,12}\b/g;
   const refs = new Set<string>();
   for (const [raw] of text.slice(0, 64 * 1024).matchAll(pattern)) {
+    const isKey = !raw.startsWith("https://") && /^[A-Z][A-Z0-9]*-\d/.test(raw);
+    if (isKey && NOT_ISSUE_PREFIX.test(raw.slice(0, raw.lastIndexOf("-")))) continue;
     const ref = raw.startsWith("https://") ? referenceUrl(raw) : raw.replace(/ +/g, " ");
     if (ref) refs.add(ref);
     if (refs.size === MAX_REFERENCES) break;
