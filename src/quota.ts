@@ -27,8 +27,8 @@ export type CursorQuotaDeps = {
 };
 
 export function parseClaudeUsage(text: string): QuotaWindow[] {
-  const session = text.match(/Current session:\s*(\d+(?:\.\d+)?)%\s*used\s*·\s*resets\s+(.+)/);
-  const week = text.match(/Current week(?: \([^)]*\))?:\s*(\d+(?:\.\d+)?)%\s*used\s*·\s*resets\s+(.+)/);
+  const session = text.match(/Current session:\s*(\d+(?:\.\d+)?)%\s*used\s*·\s*(?:[^·\n]*·\s*)?resets\s+(.+)/);
+  const week = text.match(/Current week(?: \([^)]*\))?:\s*(\d+(?:\.\d+)?)%\s*used\s*·\s*(?:[^·\n]*·\s*)?resets\s+(.+)/);
   const windows: QuotaWindow[] = [];
   if (session) windows.push(windowOf("這 5 小時", Number(session[1]), (session[2] ?? "").trim()));
   if (week) windows.push(windowOf("本週", Number(week[1]), (week[2] ?? "").trim()));
