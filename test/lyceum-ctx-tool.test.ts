@@ -203,6 +203,35 @@ describe("standalone context", () => {
     expect(fs.readdirSync(bare).sort()).toEqual(["CLAUDE.md", "docs", "memory", "node_modules"]);
   });
 
+  it("discovery honors limits, symlinks, copilot rules, stable ids and config opt-out", () => {
+    const bare = path.join(scratch, "limits");
+    const note = (dir: string, count = 2, eol = "\n") => {
+      fs.mkdirSync(path.join(bare, dir), { recursive: true });
+      for (let i = 0; i < count; i++) fs.writeFileSync(path.join(bare, dir, `n${i}.md`), `---${eol}name: x${eol}---${eol}body${eol}`);
+    };
+    fs.mkdirSync(path.join(bare, ".github"), { recursive: true });
+    fs.writeFileSync(path.join(bare, ".github", "copilot-instructions.md"), "# copilot\n");
+    note("zeta/notes", 2, "\r\n"); // CRLF frontmatter
+    note("a/b/c/d"); // depth 4: beyond the limit
+    note("docs/one", 1); // a single note is not memory
+    const ids = () => inspect({ cwd: bare }).sources.map((s) => s.id);
+    expect(ids()).toEqual(["copilot", "memory-zeta-notes", "checks"]);
+    note("alpha/notes"); // sorts earlier; must not renumber existing ids
+    expect(ids()).toEqual(["copilot", "memory-alpha-notes", "memory-zeta-notes", "checks"]);
+    const outside = path.join(scratch, "outside");
+    fs.mkdirSync(outside);
+    for (let i = 0; i < 2; i++) fs.writeFileSync(path.join(outside, `n${i}.md`), "---\nname: x\n---\n");
+    fs.symlinkSync(outside, path.join(bare, "linked"));
+    expect(ids()).not.toContain("memory-linked");
+    for (let i = 0; i < 12; i++) note(`m${String(i).padStart(2, "0")}`);
+    expect(ids().filter((id) => id.startsWith("memory-"))).toHaveLength(8);
+    expect(inspect({ cwd: bare }).diagnostics.map((d) => d.code)).toContain("discovery_incomplete");
+    expect(inspect({ cwd: bare, config: { version: 1, roots: {}, sources: [] } }).sources).toEqual([]);
+    fs.mkdirSync(path.join(bare, ".ctx"));
+    fs.writeFileSync(path.join(bare, ".ctx", "config.json"), JSON.stringify({ version: 1, roots: {}, sources: [] }));
+    expect(ids()).toEqual([]);
+  });
+
   it("checks duplicates, reads UTF-8 prefixes and leaves unconfigured directories untouched", () => {
     const empty = path.join(scratch, "empty");
     fs.mkdirSync(empty);

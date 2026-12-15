@@ -14,7 +14,7 @@ With `npx`, name the package, not the command. `npx lyceum-ctx` does not work be
 
 ## Zero-config
 
-Run it in any project root with no setup. The tool scans the directory (3 levels deep, no symlinks, skipping `node_modules`, `.git`, `dist`) and classifies what it finds: `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.cursorrules` and `.github/copilot-instructions.md` become rules; any directory named `memory`, containing `MEMORY.md`, or holding two or more Markdown notes with YAML frontmatter becomes searchable memory; verification facts are added. Run `inspect` to see what was found. Create `.ctx/config.json` only to change this; a config, source flags, or SDK `config: false` turn discovery off.
+Run it in any project root with no setup. The tool scans the directory (3 levels deep, no symlinks, skipping `node_modules`, `.git`, `dist`) and classifies what it finds: `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.cursorrules` and `.github/copilot-instructions.md` become rules; any directory named `memory`, containing `MEMORY.md`, or holding two or more Markdown notes with YAML frontmatter becomes searchable memory; verification facts are added. Run `inspect` to see what was found. If the scan stops early (2000 entries or 8 memory directories) a `discovery_incomplete` warning is reported; memory ids derive from the path, e.g. `memory-docs-notes`. Discovery trusts the repository like `AGENTS.md` does, so pin sources with a config for repositories you do not control. Create `.ctx/config.json` only to change this; a config, source flags, or SDK `config: false` turn discovery off.
 
 ## Set up a project
 

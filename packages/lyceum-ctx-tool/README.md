@@ -27,6 +27,8 @@ With no `.ctx/config.json` and no source flags, the tool scans the working direc
 | a directory named `memory`/`.memory`, or containing `MEMORY.md`, or with 2+ Markdown notes that have YAML frontmatter (up to 8) | project memory |
 | any of the above found | plus local verification facts |
 
+Discovery trusts the repository the same way `AGENTS.md` does: a repository you do not control can place a notes folder that is then offered as memory (data, never instructions). Use a config file to pin the exact sources. If the scan stops early (2000 entries or 8 memory directories), `inspect` and `brief` report a `discovery_incomplete` warning, and `inspect` shows `"discovered": true`. Memory ids derive from the path (`memory-docs-notes`) so they stay stable as directories are added.
+
 An empty directory discovers nothing. A config file, source flags, or `config: false` in the SDK turn discovery off.
 
 Use `--format markdown` for Markdown. JSON is the default. Results go to stdout. Diagnostics are available in the result and are also printed to stderr. Exit codes are stable.

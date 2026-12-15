@@ -14,7 +14,7 @@ npx lyceum-ctx-tool@latest inspect
 
 ## 零設定
 
-在任何專案根目錄直接執行，不用先設定。工具會掃描目錄（最深 3 層、不跟隨 symlink、略過 `node_modules`、`.git`、`dist`）並自動分類：`AGENTS.md`、`CLAUDE.md`、`GEMINI.md`、`.cursorrules`、`.github/copilot-instructions.md` 當成規則；名為 `memory`、含 `MEMORY.md`，或有兩份以上帶 YAML frontmatter 的 Markdown 筆記的目錄，當成可搜尋的記憶；再附上本機驗證事實。用 `inspect` 看實際找到什麼。只有想改變預設時才需要建立 `.ctx/config.json`；有設定檔、來源旗標，或 SDK 的 `config: false` 時，自動探測會關閉。
+在任何專案根目錄直接執行，不用先設定。工具會掃描目錄（最深 3 層、不跟隨 symlink、略過 `node_modules`、`.git`、`dist`）並自動分類：`AGENTS.md`、`CLAUDE.md`、`GEMINI.md`、`.cursorrules`、`.github/copilot-instructions.md` 當成規則；名為 `memory`、含 `MEMORY.md`，或有兩份以上帶 YAML frontmatter 的 Markdown 筆記的目錄，當成可搜尋的記憶；再附上本機驗證事實。用 `inspect` 看實際找到什麼。掃描提前停止（2000 個項目或 8 個記憶目錄）時會回報 `discovery_incomplete` 警告；記憶的 id 由路徑產生，例如 `memory-docs-notes`。自動探測對 repo 的信任程度和 `AGENTS.md` 相同，來源不明的 repo 請用設定檔固定來源。只有想改變預設時才需要建立 `.ctx/config.json`；有設定檔、來源旗標，或 SDK 的 `config: false` 時，自動探測會關閉。
 
 ## 設定專案
 

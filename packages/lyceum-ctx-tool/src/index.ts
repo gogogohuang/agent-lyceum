@@ -200,7 +200,7 @@ export function get(request: GetRequest) {
 export function inspect(request: ContextRequest = {}) {
   const start = performance.now();
   const state = loadContextConfig(request);
-  const diagnostics: ContextDiagnostic[] = [];
+  const diagnostics: ContextDiagnostic[] = [...state.discoveryDiagnostics];
   const statuses = sources(state).map((source) => {
     if (!allowed(request, source)) return { ...sourceInfo(source), status: "scope_excluded" };
     const check = authorizedOperation(source.kind === "rules"
@@ -261,7 +261,7 @@ export function resolve(request: ResolveRequest = {}) {
     ...admitted.filter((source) => source.kind !== "memory").map(builtInProvider),
     ...(request.providers ?? []),
   ], request);
-  const diagnostics = collected.diagnostics;
+  const diagnostics: ContextDiagnostic[] = [...state.discoveryDiagnostics, ...collected.diagnostics];
   for (const source of all) {
     if (source.required && !allowed(request, source)) diagnostics.push(issue(source, "required_scope_excluded", false));
   }
