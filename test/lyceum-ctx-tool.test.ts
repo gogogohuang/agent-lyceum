@@ -186,6 +186,23 @@ describe("standalone context", () => {
     expect(() => inspect({ cwd })).toThrow("unsafe_path");
   });
 
+  it("auto-discovers rules, memory and environment with no config", () => {
+    const bare = path.join(scratch, "bare");
+    fs.mkdirSync(path.join(bare, "memory"), { recursive: true });
+    fs.writeFileSync(path.join(bare, "CLAUDE.md"), "# Rules\n- run tests\n");
+    fs.writeFileSync(path.join(bare, "memory", "retry-note.md"), "Harbor retry jitter seed is fixed.\n");
+    expect(resolve({ cwd: bare }).items.map((item) => item.origin?.kind)).toEqual(["rules"]);
+    expect(search({ cwd: bare, query }).matches[0]?.file).toBe("retry-note.md");
+    const nested = path.join(bare, "docs", "notes");
+    fs.mkdirSync(nested, { recursive: true });
+    for (const name of ["a.md", "b.md"]) fs.writeFileSync(path.join(nested, name), "---\nname: x\n---\nquartzmanifold detail\n");
+    fs.mkdirSync(path.join(bare, "node_modules", "p"), { recursive: true });
+    fs.writeFileSync(path.join(bare, "node_modules", "p", "MEMORY.md"), "x");
+    expect(search({ cwd: bare, query: "quartzmanifold" }).matches.map((m) => m.file).sort()).toEqual(["a.md", "b.md"]);
+    expect(resolve({ cwd: bare, config: false }).items).toEqual([]);
+    expect(fs.readdirSync(bare).sort()).toEqual(["CLAUDE.md", "docs", "memory", "node_modules"]);
+  });
+
   it("checks duplicates, reads UTF-8 prefixes and leaves unconfigured directories untouched", () => {
     const empty = path.join(scratch, "empty");
     fs.mkdirSync(empty);

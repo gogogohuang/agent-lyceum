@@ -12,6 +12,10 @@ npx lyceum-ctx-tool@latest inspect
 
 用 `npx` 時要寫套件名，不是指令名。`npx lyceum-ctx` 不能用，因為沒有叫這個名字的套件。`@latest` 可避開舊的快取版本。要裝進專案就執行 `npm install -D lyceum-ctx-tool`，之後就能用 `npx lyceum-ctx <指令>`。
 
+## 零設定
+
+在任何專案根目錄直接執行，不用先設定。工具會掃描目錄（最深 3 層、不跟隨 symlink、略過 `node_modules`、`.git`、`dist`）並自動分類：`AGENTS.md`、`CLAUDE.md`、`GEMINI.md`、`.cursorrules`、`.github/copilot-instructions.md` 當成規則；名為 `memory`、含 `MEMORY.md`，或有兩份以上帶 YAML frontmatter 的 Markdown 筆記的目錄，當成可搜尋的記憶；再附上本機驗證事實。用 `inspect` 看實際找到什麼。只有想改變預設時才需要建立 `.ctx/config.json`；有設定檔、來源旗標，或 SDK 的 `config: false` 時，自動探測會關閉。
+
 ## 設定專案
 
 在專案根目錄建立下面三樣東西，只有設定檔是必要的。
