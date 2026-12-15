@@ -349,7 +349,7 @@ agent-lyceum 會驗證結果：整理前存在的每個檔案，都必須還在�
 
 Claude Code：result 事件最上層的 `usage` 就是該次 invocation 自己的總量，續接時也一樣。`iterations` 可能只含其中一部分，不相加（以 Claude Code 2.1.345 實測）。Claude Code 的數值不做轉換。
 
-Codex：`turn.completed` 的數字是整個 thread 的累計值，fresh 與續接（resume）皆然（以 codex-cli 0.177.4 實測）。fresh 的 attempt 照回報值記錄；續接的 attempt 記為「目前數字 − `state.json` 內存的基準」（`usage_baselines`，以 session key 為鍵，內含 thread id 與各累計數字）。若一次 invocation 印出多個 `turn.completed`，取最後一個；目前只觀察過一個。續接的 attempt 在下列情況為 n/a，且基準重設為目前數字：沒有基準（包含舊版本 run 的第一次續接）、任一數字小於基準、thread id 不同、或未回報用量。attempt 被終止、逾時、取消、當機或沒有回報用量之後，同一 thread 的下一次續接 attempt 為 n/a。逾時或取消前已印出的用量現在也會計入 `state.json`，不只是 wake metrics。
+Codex：`turn.completed` 的數字是整個 thread 的累計值，fresh 與續接（resume）皆然（以 codex-cli 0.177.4 實測）。fresh 的 attempt 照回報值記錄；續接的 attempt 記為「目前數字 − `state.json` 內存的基準」（`usage_baselines`，以 session key 為鍵，內含 thread id 與各累計數字）。若一次 invocation 印出多個 `turn.completed`，取最後一個；目前只觀察過一個。續接的 attempt 在下列情況為 n/a，且目前數字成為新的基準：沒有基準（包含舊版本 run 的第一次續接）、基準已標記為過期（stale）、任一數字小於基準、或 thread id 不同。attempt 被終止、逾時、取消、當機或沒有回報用量，會讓基準維持過期，因此同一 thread 的下一次續接 attempt 為 n/a，並設定新的基準。未回報用量的 attempt 本身為 n/a。逾時或取消前已印出的用量現在也會計入 `state.json`，不只是 wake metrics。
 
 Codex 的 `input_tokens` 包含 `cached_input_tokens`（以 codex-cli 0.177.4 實測；未對照 Codex 原始碼）。`cache_write_input_tokens` 照回報值記錄；`input_tokens` 是否包含它尚未驗證，所以不相減，Codex 的 `inputTokens` 可能含快取寫入。`reasoning_output_tokens` 不加到 `outputTokens`。用量物件的數字全為 0 代表 Codex 沒收到 token 用量，該 attempt 為 n/a。任一數字缺漏時，該 attempt 的對應輸入或快取欄位整個不寫。`state.json` 與 `status` 不計 Codex 的快取用量（Codex 快取欄位只出現在 wake metrics）。舊版本記下的用量不會被改寫，所以有續接的舊 Codex run 總計可能仍被灌大。
 

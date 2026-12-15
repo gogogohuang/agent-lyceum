@@ -1,9 +1,20 @@
 {
-  "note": "Codex reports thread-cumulative usage on every invocation. Each entry is the raw usage of one invocation, in order: a fresh exec then two resumes of the same thread. Output is 5, 11, 17 cumulative (deltas 5/6/6).",
-  "thread_id": "t-1",
-  "invocations": [
-    { "resumed": false, "usage": { "input_tokens": 20405, "cached_input_tokens": 12928, "output_tokens": 5 }, "expectedDelta": { "inputTokens": 7477, "cacheReadTokens": 12928, "outputTokens": 5 } },
-    { "resumed": true, "usage": { "input_tokens": 41000, "cached_input_tokens": 26000, "output_tokens": 11 }, "expectedDelta": { "inputTokens": 7523, "cacheReadTokens": 13072, "outputTokens": 6 } },
-    { "resumed": true, "usage": { "input_tokens": 62000, "cached_input_tokens": 40000, "output_tokens": 17 }, "expectedDelta": { "inputTokens": 7000, "cacheReadTokens": 14000, "outputTokens": 6 } }
+  "note": "Measured with codex-cli 0.177.4 (`codex exec --json`, resume = `codex exec resume <thread_id>`). Each invocation prints one turn.completed whose usage is thread-cumulative. `usage` is the raw event usage; expectedDelta is the attempt's own usage as normalizeUsage reports it (input uncached). Thread B's lines had reasoning_output_tokens cut off in the measurement notes, so it is left out, not invented.",
+  "threads": [
+    {
+      "thread_id": "thread-A",
+      "invocations": [
+        { "resumed": false, "usage": { "input_tokens": 15970, "cached_input_tokens": 11392, "cache_write_input_tokens": 0, "output_tokens": 5, "reasoning_output_tokens": 0 }, "expectedDelta": { "inputTokens": 4578, "cacheReadTokens": 11392, "cacheWriteTokens": 0, "outputTokens": 5 } },
+        { "resumed": true, "usage": { "input_tokens": 31958, "cached_input_tokens": 27359, "cache_write_input_tokens": 0, "output_tokens": 11, "reasoning_output_tokens": 0 }, "expectedDelta": { "inputTokens": 21, "cacheReadTokens": 15967, "cacheWriteTokens": 0, "outputTokens": 6 } },
+        { "resumed": true, "usage": { "input_tokens": 47965, "cached_input_tokens": 43344, "cache_write_input_tokens": 0, "output_tokens": 17, "reasoning_output_tokens": 0 }, "expectedDelta": { "inputTokens": 22, "cacheReadTokens": 15985, "cacheWriteTokens": 0, "outputTokens": 6 } }
+      ]
+    },
+    {
+      "thread_id": "thread-B",
+      "invocations": [
+        { "resumed": false, "usage": { "input_tokens": 32104, "cached_input_tokens": 27370, "cache_write_input_tokens": 0, "output_tokens": 54 }, "expectedDelta": { "inputTokens": 4734, "cacheReadTokens": 27370, "cacheWriteTokens": 0, "outputTokens": 54 } },
+        { "resumed": true, "usage": { "input_tokens": 64485, "cached_input_tokens": 59631, "cache_write_input_tokens": 0, "output_tokens": 96 }, "expectedDelta": { "inputTokens": 120, "cacheReadTokens": 32261, "cacheWriteTokens": 0, "outputTokens": 42 } }
+      ]
+    }
   ]
 }

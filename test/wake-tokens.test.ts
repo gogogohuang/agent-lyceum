@@ -24,7 +24,7 @@ afterEach(() => {
   env = undefined;
 });
 
-// Real records captured 2026-12-14 (trivial prompt). Claude Code 2.1.346 result event, codex-cli 0.177.3 `exec --json`.
+// Real records captured 2026-12-14 (trivial prompt). Claude Code 2.1.346 result event, codex-cli 0.177.4 `exec --json`.
 const CLAUDE_RESULT = {
   type: "result",
   subtype: "success",
@@ -322,6 +322,7 @@ interface SeedOpts {
   tokens?: number;
   /** Mutates the saved state before the run resumes, e.g. to drop `usage_baselines`. */
   edit?: (s: RunState) => void;
+  signal?: AbortSignal;
 }
 
 /** A run whose `fe-member` (codex, resume) has a session saved for its pending mail, so every attempt is a resume of THREAD. */
@@ -356,6 +357,7 @@ async function resumedRun(member: (call: number, i: Parameters<Invoker>[0], runD
     runDir,
     log: () => {},
     sleep: async () => {},
+    signal: opts.signal,
     invoker: async (i) => {
       if (i.agent.name === "lead") {
         write(path.join(outboxDir(i.project, "lead"), "done.md"), `---\nto: lead\ntype: done\nsubject: s\noutcome: completed\n---\n\n${FULL_DONE}\n`);
@@ -443,6 +445,57 @@ describe("usage normalization through RunSession (#264)", () => {
     const { state, wakes } = await resumedRun((n) => (n === 0 ? cumulative(11, { ...FAILED, outputTokens: Number.NaN }) : cumulative(17)), { baseline: S0_BASELINE });
     expect(wakes[0]!.output_tokens).toBeUndefined();
     expect(state.end_reason).toBe("done");
+  });
+});
+
+describe("usage normalization: fallback and cancel (#264)", () => {
+  it("a Codex fallback attempt reports one usage in state and metrics, with its baseline under the fallback's own key", async () => {
+    env = makeEnv();
+    const project = env.project();
+    project.agents.lead!.runtime = "claude-code";
+    project.agents.lead!.fallback = [{ runtime: "codex", model: "gpt-5" }];
+    const runDir = path.join(project.paths.runs, "run-a");
+    const task = prepareTask({ text: "go", cwd: env.root, runDir });
+    const seen: string[] = [];
+    const invoker: Invoker = async (i) => {
+      seen.push(i.agent.runtime as string);
+      if (i.agent.runtime !== "codex") return result({ ok: false, exitCode: 1, error: "limit", kind: "rate_limit", ...usage });
+      write(path.join(outboxDir(i.project, "lead"), "done.md"), `---\nto: lead\ntype: done\nsubject: s\noutcome: completed\n---\n\n${FULL_DONE}\n`);
+      return result({ sessionId: "T-fb", sessionCumulative: true, inputTokens: 700, cacheReadTokens: 70, outputTokens: 7 });
+    };
+    await runTeam({ project, task, runDir, invoker, log: () => {}, sleep: async () => {} });
+    const state = loadRunState(runDir);
+    const rows = readWakeMetricsForRun(runDir, { knownRounds: new Set(state.wakes.map((w) => w.round)), runId: state.run_id }).rows;
+    expect(seen).toEqual(["claude-code", "codex"]);
+    const wake = state.wakes.find((w) => w.runtime === "codex")!;
+    const row = rows.find((r) => r.runtime === "codex")!;
+    expect(wake.output_tokens).toBe(7);
+    expect(row.outputTokens).toBe(7);
+    expect(row.cacheReadTokens).toBe(70);
+    // The run total is the sum of the attempts: claude's failed attempt (3) plus codex's (7).
+    expect(state.output_tokens).toBe(10);
+    expect(state.wakes.reduce((n, w) => n + (w.output_tokens ?? 0), 0)).toBe(10);
+    // Only the Codex candidate has a baseline, under its own session key.
+    expect(Object.keys(state.usage_baselines ?? {})).toEqual(["lead@codex/gpt-5"]);
+    expect(state.usage_baselines?.["lead@codex/gpt-5"]).toMatchObject({ thread_id: "T-fb", output_tokens: 7, input_tokens: 700, cache_read_tokens: 70 });
+    expect(state.usage_baselines?.["lead@codex/gpt-5"]).not.toHaveProperty("stale");
+  });
+
+  it("a cancelled resumed Codex attempt leaves its baseline stale and counts killedUsage once in state and metrics", async () => {
+    const ctl = new AbortController();
+    const { state, rows, wakes } = await resumedRun(
+      () => {
+        ctl.abort();
+        return cumulative(11, { ok: false, exitCode: null, timedOut: false, error: "cancelled", killedUsage: cumulative(11) });
+      },
+      { baseline: S0_BASELINE, signal: ctl.signal },
+    );
+    expect(state.usage_baselines?.["fe-member"]).toMatchObject({ thread_id: THREAD, output_tokens: 5, stale: true });
+    // Without a chain the call is retried after the cancel; the stale baseline makes those retries n/a, so 6 is counted once.
+    expect(wakes[0]!.output_tokens).toBe(6);
+    expect(wakes.slice(1).every((w) => w.output_tokens === undefined)).toBe(true);
+    expect(rows.map((r) => r.outputTokens)).toEqual(wakes.map((w) => w.output_tokens));
+    expect(state.output_tokens).toBe(11);
   });
 });
 

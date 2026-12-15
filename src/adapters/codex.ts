@@ -140,7 +140,7 @@ export function buildCodexInvocation(raw: WakeInput): Invocation {
     ? ["exec", "resume", input.sessionId, "-c", 'sandbox_mode="workspace-write"', ...common, "-"]
     : ["exec", "-C", repo, "-s", "workspace-write", "--skip-git-repo-check", ...common, "-"];
 
-  // `turn.completed` counts are cumulative for the thread, fresh or resumed (codex-cli 0.177.3): always flag it.
+  // `turn.completed` counts are cumulative for the thread, fresh or resumed (codex-cli 0.177.4): always flag it.
   const cumulative = { sessionCumulative: true } as const;
 
   return {
