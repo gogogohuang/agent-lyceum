@@ -15,6 +15,13 @@ describe("splitParagraphs", () => {
   it("splits on blank lines and list items", () => {
     expect(splitParagraphs("a\n\nb\n- c\n* d")).toEqual(["a", "b", "- c", "* d"]);
   });
+  it("starts a new paragraph at an ATX heading", () => {
+    expect(splitParagraphs("## Rules\nbody line\n### Next\nmore\n#nohash")).toEqual(["## Rules", "body line", "### Next", "more\n#nohash"]);
+  });
+  it("finds a paragraph glued to a heading", () => {
+    const r = findDuplicates([src("a", "persona", `## Rules\n${P}`), src("b", "common", P)]);
+    expect(r.duplicateBytes).toBe(bytes(P));
+  });
 });
 
 describe("normalizeParagraph", () => {

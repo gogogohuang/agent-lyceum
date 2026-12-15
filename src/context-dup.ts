@@ -21,7 +21,12 @@ export function splitParagraphs(text: string): string[] {
   };
   for (const line of text.split(/\r?\n/)) {
     if (line.trim() === "") flush();
-    else {
+    else if (/^#{1,6}\s/.test(line)) {
+      // An ATX heading is a paragraph of its own, so a heading glued to its text does not hide a duplicate.
+      flush();
+      cur.push(line);
+      flush();
+    } else {
       if (/^\s*[-*] /.test(line)) flush();
       cur.push(line);
     }
