@@ -131,6 +131,12 @@ describe("eval tasks: attempts and reliability", () => {
     expect(report().diagnostics.orphanRows).toBe(1);
   });
 
+  it("names the runtime from the metrics row when the wake record has none", () => {
+    mkRun("a", { wakes: [wake(1, { runtime: undefined, model: undefined })] }, [row("a", 1, { runtime: "codex" })]);
+    expect(task("a").runtimes).toEqual(["codex"]);
+    expect(Object.keys(task("a").tokens)).toEqual(["codex"]);
+  });
+
   it("counts the wake a killed run never recorded, before any resume", () => {
     mkRun("a", { ended_at: undefined, end_reason: undefined, outcome: undefined, pid: 0, wakes: [], active: { dev: { round: 1, since: at(1), handling: [] } } });
     expect(task("a")).toMatchObject({ attempts: 1, interrupted: 1, failedAttempts: 1 });

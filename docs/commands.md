@@ -321,6 +321,45 @@ One run is one task (a follow-up reopens the same run). `--window n` keeps the *
 
 `retries` needs metrics rows, so older runs show `n/a`. A review pass is not correctness, and differences between tasks are not causes.
 
+**Sample report.** Made-up runs: two tasks and one independent review run. The report's section labels are in Chinese in every locale (`可判定` = results that could be determined, `待查` = worth a look, `無` = none).
+
+```text
+tasks 2  review runs 1  tidy runs 0  期間 2026-01-05T09:00:00.000Z .. 2026-01-07T09:00:00.000Z
+
+20260105T090000000Z-example-a  add-export
+  solo  claude-code/model-a  outcome=completed  end=done  elapsed=720s
+  attempts=1  failed=0  retries=0 (1/1)  fallbacks=0  interrupted=0  reopens=0
+  verification=pass  review=unknown  verifyFailures=0  changesRequested=0  sentBack=0  doneRejections=0
+  tokens[claude-code]  input=120  output=4200  cacheRead=90000  cacheWrite=8000  attempts=1
+
+20260106T090000000Z-example-b  fix-login
+  team  claude-code/model-a, codex/model-b  outcome=partial  end=done  elapsed=2400s（含 follow-up 間閒置）
+  attempts=3  failed=1  retries=1 (3/3)  fallbacks=0  interrupted=0  reopens=1
+  verification=fail  review=changes_requested  verifyFailures=1  changesRequested=1  sentBack=2  doneRejections=0
+  tokens[claude-code]  input=280  output=9400  cacheRead=n/a  cacheWrite=n/a  attempts=2
+  tokens[codex]  input=15000  output=1500  cacheRead=n/a  cacheWrite=n/a  attempts=1
+
+Review runs（unlinked：沒有紀錄可對應到實作任務，不計入任務分母）
+20260107T090000000Z-example-c  review-login
+  solo  codex/model-b  outcome=completed  end=done  elapsed=240s
+  attempts=1  failed=0  retries=n/a  fallbacks=0  interrupted=0  reopens=0
+  verification=unknown  review=unknown  verifyFailures=0  changesRequested=0  sentBack=0  doneRejections=0
+  tokens[codex]  input=n/a  output=900  cacheRead=n/a  cacheWrite=n/a  attempts=1
+
+outcome  completed=1  partial=1  blocked=0  failed=0  waiting=0  cancelled=0  unknown=0
+verification  pass=1  fail=1  unknown=0  通過 1/2 (50%)，可判定 2/2
+review  pass=0  changes_requested=1  fail=0  pending=0  unknown=1  通過 0/1 (0%)，可判定 1/2
+tokens[claude-code]  input=400  output=13600  cacheRead=90000 (1/3)  cacheWrite=8000 (1/3)  attempts=3
+tokens[codex]  input=15000  output=1500  cacheRead=n/a  cacheWrite=n/a  attempts=1
+review runs tokens[codex]  input=n/a  output=900  cacheRead=n/a  cacheWrite=n/a  attempts=1
+待查  output 最高[claude-code]: 20260106T090000000Z-example-b 9400 (2/2), 20260105T090000000Z-example-a 4200 (1/1)
+待查  output 最高[codex]: 20260106T090000000Z-example-b 1500 (1/1)
+待查  退回最多: 20260106T090000000Z-example-b
+待查  失敗／中斷: 無
+metrics diagnostics  orphanRows=0  duplicateRows=0  badLines=0  truncatedReads=0  unreadableFiles=0
+Tokens are what each runtime reported, listed per runtime and never converted to money. (n/m) means only n of m attempts reported the value. Review pass is not correctness, and differences between tasks are not causes.
+```
+
 ### eval context
 
 Audits where the same text is written more than once in what makes up an agent's prompt. It is read-only and deterministic: exact text matching only, no LLM or semantic matching. Output (text and `--json`) never contains file contents or absolute paths, only sizes, labels and counts. Files are opened without following a symlink. The persona, `COMMON.md` and each `MEMORY.md` are read up to the byte limit the prompt uses for them; one that exists but cannot be read as a regular file (for example a symlink), and a memory directory that is a symlink or not a directory, are counted under `skipped files`. A missing file or memory directory is normal and not counted. Records are read with the same loader the prompt uses: a record that cannot be read is left out and is not counted under `skipped files`.

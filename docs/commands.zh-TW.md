@@ -321,6 +321,45 @@ agent-lyceum eval tasks --run <id> --json  # 單一 run，JSON 輸出
 
 `retries` 需要 metrics 列，所以舊 run 顯示 `n/a`。審查通過不代表正確，任務之間的差異也不是因果。
 
+**報表範例。** 虛構的 run：兩個任務與一個獨立 review run。欄位名稱與狀態值維持英文。
+
+```text
+tasks 2  review runs 1  tidy runs 0  期間 2026-01-05T09:00:00.000Z .. 2026-01-07T09:00:00.000Z
+
+20260105T090000000Z-example-a  add-export
+  solo  claude-code/model-a  outcome=completed  end=done  elapsed=720s
+  attempts=1  failed=0  retries=0 (1/1)  fallbacks=0  interrupted=0  reopens=0
+  verification=pass  review=unknown  verifyFailures=0  changesRequested=0  sentBack=0  doneRejections=0
+  tokens[claude-code]  input=120  output=4200  cacheRead=90000  cacheWrite=8000  attempts=1
+
+20260106T090000000Z-example-b  fix-login
+  team  claude-code/model-a, codex/model-b  outcome=partial  end=done  elapsed=2400s（含 follow-up 間閒置）
+  attempts=3  failed=1  retries=1 (3/3)  fallbacks=0  interrupted=0  reopens=1
+  verification=fail  review=changes_requested  verifyFailures=1  changesRequested=1  sentBack=2  doneRejections=0
+  tokens[claude-code]  input=280  output=9400  cacheRead=n/a  cacheWrite=n/a  attempts=2
+  tokens[codex]  input=15000  output=1500  cacheRead=n/a  cacheWrite=n/a  attempts=1
+
+Review runs（unlinked：沒有紀錄可對應到實作任務，不計入任務分母）
+20260107T090000000Z-example-c  review-login
+  solo  codex/model-b  outcome=completed  end=done  elapsed=240s
+  attempts=1  failed=0  retries=n/a  fallbacks=0  interrupted=0  reopens=0
+  verification=unknown  review=unknown  verifyFailures=0  changesRequested=0  sentBack=0  doneRejections=0
+  tokens[codex]  input=n/a  output=900  cacheRead=n/a  cacheWrite=n/a  attempts=1
+
+outcome  completed=1  partial=1  blocked=0  failed=0  waiting=0  cancelled=0  unknown=0
+verification  pass=1  fail=1  unknown=0  通過 1/2 (50%)，可判定 2/2
+review  pass=0  changes_requested=1  fail=0  pending=0  unknown=1  通過 0/1 (0%)，可判定 1/2
+tokens[claude-code]  input=400  output=13600  cacheRead=90000 (1/3)  cacheWrite=8000 (1/3)  attempts=3
+tokens[codex]  input=15000  output=1500  cacheRead=n/a  cacheWrite=n/a  attempts=1
+review runs tokens[codex]  input=n/a  output=900  cacheRead=n/a  cacheWrite=n/a  attempts=1
+待查  output 最高[claude-code]: 20260106T090000000Z-example-b 9400 (2/2), 20260105T090000000Z-example-a 4200 (1/1)
+待查  output 最高[codex]: 20260106T090000000Z-example-b 1500 (1/1)
+待查  退回最多: 20260106T090000000Z-example-b
+待查  失敗／中斷: 無
+metrics diagnostics  orphanRows=0  duplicateRows=0  badLines=0  truncatedReads=0  unreadableFiles=0
+Tokens are what each runtime reported, listed per runtime and never converted to money. (n/m) means only n of m attempts reported the value. Review pass is not correctness, and differences between tasks are not causes.
+```
+
 ### eval context
 
 稽核組成 agent prompt 的內容裡，同一段文字被寫了多次的地方。唯讀且決定性：只做精確文字比對，不用 LLM 或語意比對。輸出（文字與 `--json`）從不含檔案內容或絕對路徑，只有大小、標籤與計數。開檔一律不跟隨 symlink。persona、`COMMON.md` 與每個 `MEMORY.md` 依 prompt 對它們的位元組上限讀取；存在但無法當一般檔案讀取的檔（例如 symlink），以及是 symlink 或不是目錄的 memory 目錄，會計入 `skipped files`。檔案或 memory 目錄不存在是正常情況，不計入。records 用與 prompt 相同的載入器讀取：讀不了的 record 會被略過，且不計入 `skipped files`。
