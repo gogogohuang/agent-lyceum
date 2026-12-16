@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { atomicWrite } from "./fs-util.js";
-import { attemptOutboxDir, listAttempts, mailDir, type AttemptRecord } from "./message-store.js";
+import { attemptOutboxDir, listAttempts, type AttemptRecord } from "./message-store.js";
 
 /**
  * The attempt of a claim whose folder may hold the reviewer's verdict: the one that is `output_ready` or `committed`.
@@ -14,39 +14,63 @@ export function winningAttempt(runDir: string, claimId: string): AttemptRecord |
   return won[0];
 }
 
-const attemptsDir = (runDir: string) => path.join(mailDir(runDir), "attempts");
 /** Where the files a snapshot saw are kept, by content hash, so a changed or removed file can be put back after a crash too. */
 const blobDir = (runDir: string) => path.join(runDir, "guard", "reviewer-outbox-blobs");
 const sha256 = (data: Buffer) => crypto.createHash("sha256").update(data).digest("hex");
+/** The snapshot value of an entry that is not a regular file (a folder, a link): it was there before, so it is left alone. */
+const NOT_A_FILE = "not-a-file";
 
-/** Every regular file under `mail/attempts/*\/outbox`, absolute. */
-function attemptOutboxFiles(runDir: string): string[] {
-  const root = attemptsDir(runDir);
-  if (!fs.existsSync(root)) return [];
+/** Which folders a reviewer wake is held to: the reviewer's own attempt outboxes and its shared outbox. */
+export interface ReviewerScope {
+  reviewer: string;
+  /** `outboxDir(project, reviewer)` without an attempt: nothing the reviewer writes there may survive its wake. */
+  sharedOutbox: string;
+}
+
+/** The folders a scope covers: every attempt outbox of the reviewer (by attempt record; other agents' are never touched), and its shared outbox. */
+function scopeDirs(runDir: string, scope: ReviewerScope): string[] {
+  const own = listAttempts(runDir).filter((a) => a.agent === scope.reviewer).map((a) => attemptOutboxDir(runDir, a.id));
+  return [...own, scope.sharedOutbox];
+}
+
+/** The entries directly inside `dirs`, absolute; a folder that does not exist has none. */
+function entriesIn(dirs: string[]): string[] {
   const out: string[] = [];
-  for (const e of fs.readdirSync(root, { withFileTypes: true })) {
-    if (!e.isDirectory()) continue;
-    const box = attemptOutboxDir(runDir, e.name);
-    let names: fs.Dirent[];
+  for (const dir of dirs) {
+    let names: string[];
     try {
-      names = fs.readdirSync(box, { withFileTypes: true });
+      names = fs.readdirSync(dir);
     } catch {
       continue;
     }
-    for (const f of names) out.push(path.join(box, f.name));
+    for (const n of names) out.push(path.join(dir, n));
   }
   return out.sort();
 }
 
+/** lstat that reads a path removed since it was listed as missing. */
+function lstatIfThere(file: string): fs.Stats | undefined {
+  try {
+    return fs.lstatSync(file);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw e;
+  }
+}
+
 /**
- * Hashes of every file in the run's attempt outboxes (path → sha256), taken before a reviewer wake. Each file's content is kept
+ * What the reviewer's folders hold before its wake (path → sha256), taken before the first attempt. Each file's content is kept
  * under `guard/` by hash, so `revertStaleReviewerDirs` can put a changed or removed file back.
  */
-export function snapshotReviewerDirs(runDir: string): Map<string, string> {
+export function snapshotReviewerDirs(runDir: string, scope: ReviewerScope): Map<string, string> {
   const before = new Map<string, string>();
-  for (const file of attemptOutboxFiles(runDir)) {
-    const st = fs.lstatSync(file);
-    if (!st.isFile()) continue;
+  for (const file of entriesIn(scopeDirs(runDir, scope))) {
+    const st = lstatIfThere(file);
+    if (!st) continue;
+    if (!st.isFile()) {
+      before.set(file, NOT_A_FILE);
+      continue;
+    }
     const data = fs.readFileSync(file);
     const hash = sha256(data);
     const blob = path.join(blobDir(runDir), hash);
@@ -57,17 +81,20 @@ export function snapshotReviewerDirs(runDir: string): Map<string, string> {
 }
 
 /**
- * Undo what changed in the run's attempt outboxes since `before`, except in attempt `keep` (an attempt id; "" keeps none):
- * a new file is removed, a changed or removed one is restored. Returns the paths it touched.
+ * Undo what changed in the reviewer's folders since `before`, except in attempt `keep` (an attempt id; "" keeps none): a new
+ * entry is removed, a changed or removed file is restored; an entry that was not a file before is left as it is.
+ * Returns the paths it touched.
  */
-export function revertStaleReviewerDirs(runDir: string, keep: string, before: Map<string, string>): string[] {
+export function revertStaleReviewerDirs(runDir: string, keep: string, before: Map<string, string>, scope: ReviewerScope): string[] {
   const kept = keep ? attemptOutboxDir(runDir, keep) + path.sep : undefined;
   const mine = (file: string) => kept !== undefined && file.startsWith(kept);
   const touched: string[] = [];
-  for (const file of attemptOutboxFiles(runDir)) {
+  for (const file of entriesIn(scopeDirs(runDir, scope))) {
     if (mine(file)) continue;
     const want = before.get(file);
-    const st = fs.lstatSync(file);
+    if (want === NOT_A_FILE) continue;
+    const st = lstatIfThere(file);
+    if (!st) continue; // gone since it was listed: the loop over `before` below puts it back if it was there
     if (want === undefined || !st.isFile()) {
       fs.rmSync(file, { recursive: true, force: true });
       if (want !== undefined) restore(runDir, file, want);
@@ -78,11 +105,11 @@ export function revertStaleReviewerDirs(runDir: string, keep: string, before: Ma
     }
   }
   for (const [file, hash] of before) {
-    if (mine(file) || fs.existsSync(file)) continue;
+    if (hash === NOT_A_FILE || mine(file) || lstatIfThere(file)) continue;
     restore(runDir, file, hash);
     touched.push(file);
   }
-  return touched.sort();
+  return [...new Set(touched)].sort();
 }
 
 function restore(runDir: string, file: string, hash: string): void {

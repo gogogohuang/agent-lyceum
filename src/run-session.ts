@@ -29,7 +29,7 @@ import { contextItemBytes, type ContextItem } from "../packages/lyceum-ctx-tool/
 import { memoryRetrievalItems, memoryRetrievalQuery } from "./memory-retrieval-context.js";
 import { retrieveMemory, type MemoryRetrievalResult } from "./memory-retrieval.js";
 import { buildSystemPromptParts, buildUserPromptWithSelection, pickMessages } from "./prompt.js";
-import { revertStaleReviewerDirs, snapshotReviewerDirs, winningAttempt } from "./solo-review-io.js";
+import { revertStaleReviewerDirs, snapshotReviewerDirs, winningAttempt, type ReviewerScope } from "./solo-review-io.js";
 import { collectDrafts, priorFailedAttempts, redoUserPromptParts, type DraftsResult, type PriorAttempt } from "./redo.js";
 import { atomicWrite, readFileCapped, readRegularFileCappedNoFollow } from "./fs-util.js";
 import {
@@ -1158,7 +1158,8 @@ export class RunSession {
     let calls = 0;
     let stoppedByCancel = false;
     // What the run's attempt folders hold before the reviewer's first attempt: afterwards only the winning attempt's folder may differ.
-    const reviewerBefore = reviewerWake ? snapshotReviewerDirs(runDir) : undefined;
+    const reviewerScope = reviewerWake ? { reviewer: agent.name, sharedOutbox: outboxDir(project, agent.name) } : undefined;
+    const reviewerBefore = reviewerScope ? snapshotReviewerDirs(runDir, reviewerScope) : undefined;
     const outcome = await runWithFallback<WakeResult>({
       candidates,
       deferred,
@@ -1436,7 +1437,7 @@ export class RunSession {
     });
     if (this.syncCooldowns()) this.saveState();
     const { result } = outcome;
-    if (reviewerBefore) this.revertReviewerDirs(agent, claim.id, reviewerBefore);
+    if (reviewerScope && reviewerBefore) this.revertReviewerDirs(agent, claim.id, reviewerBefore, reviewerScope);
     if (result?.ok) {
       markOutputReady(runDir, claim.id);
       return { ok: true };
@@ -1456,12 +1457,12 @@ export class RunSession {
   }
 
   /**
-   * After a solo reviewer's wake: what changed in any attempt folder but the winning one's is put back, so a failed or late
-   * attempt can never leave a verdict behind (spec 31).
+   * After a solo reviewer's wake: what changed in its attempt folders (but the winning one's) and in its shared outbox is put
+   * back, so a failed or late attempt, or a write past the policy, can never leave a verdict behind (spec 31.9 rule 5).
    */
-  private revertReviewerDirs(agent: ResolvedAgent, claimId: string, before: Map<string, string>): void {
+  private revertReviewerDirs(agent: ResolvedAgent, claimId: string, before: Map<string, string>, scope: ReviewerScope): void {
     const keep = winningAttempt(this.runDir, claimId)?.id ?? "";
-    const touched = revertStaleReviewerDirs(this.runDir, keep, before);
+    const touched = revertStaleReviewerDirs(this.runDir, keep, before, scope);
     if (!touched.length) return;
     const rel = touched.map((f) => path.relative(this.runDir, f));
     const winner = keep ? `the folder of its successful attempt ${keep}` : "the folder of a successful attempt, and this wake had none";

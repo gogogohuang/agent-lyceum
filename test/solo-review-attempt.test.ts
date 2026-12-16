@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Invoker, WakeInput, WakeResult } from "../src/adapters/index.js";
 import { runTeam } from "../src/dispatcher.js";
 import { deliver, listUnread } from "../src/mailbox.js";
@@ -62,20 +62,72 @@ describe("reviewer attempt directories", () => {
     const gone = path.join(attemptOutboxDir(runDir, a1.id), "gone.md");
     write(old, "before");
     write(gone, "was here");
-    const before = snapshotReviewerDirs(runDir);
+    const scope = { reviewer: "qa-member", sharedOutbox: outboxDir(p, "qa-member") };
+    const before = snapshotReviewerDirs(runDir, scope);
     write(old, "after");
     fs.rmSync(gone);
     const added = path.join(attemptOutboxDir(runDir, a1.id), "late.md");
     write(added, verdict("pass"));
     const kept = path.join(attemptOutboxDir(runDir, a2.id), "verdict.md");
     write(kept, verdict("fail"));
-    const touched = revertStaleReviewerDirs(runDir, a2.id, before);
+    const touched = revertStaleReviewerDirs(runDir, a2.id, before, scope);
     expect(touched.sort()).toEqual([added, gone, old].sort());
     expect(fs.readFileSync(old, "utf8")).toBe("before");
     expect(fs.readFileSync(gone, "utf8")).toBe("was here");
     expect(fs.existsSync(added)).toBe(false);
     expect(fs.readFileSync(kept, "utf8")).toBe(verdict("fail"));
-    expect(revertStaleReviewerDirs(runDir, a2.id, before)).toEqual([]);
+    expect(revertStaleReviewerDirs(runDir, a2.id, before, scope)).toEqual([]);
+  });
+
+  it("puts back the reviewer's shared outbox too, and leaves the implementer's attempts and old folders alone", () => {
+    const { p, runDir } = bound();
+    const claim = claimFor(p, runDir);
+    const a1 = beginAttempt(runDir, claim.id);
+    deliver(p, { from: "dispatcher", to: "fe-member", type: "task", subject: "build", body: withSections("task", "build") });
+    const implClaim = claimMessages(runDir, "fe-member", listUnread(p, "fe-member"));
+    const impl = beginAttempt(runDir, implClaim.id);
+    const shared = outboxDir(p, "qa-member");
+    const keptShared = path.join(shared, "earlier.md");
+    write(keptShared, "earlier");
+    const oldFolder = path.join(attemptOutboxDir(runDir, a1.id), "notes");
+    fs.mkdirSync(oldFolder, { recursive: true });
+    const scope = { reviewer: "qa-member", sharedOutbox: shared };
+    const before = snapshotReviewerDirs(runDir, scope);
+    const stray = path.join(shared, "pass.md");
+    write(stray, verdict("pass"));
+    write(keptShared, "changed");
+    const implParked = path.join(attemptOutboxDir(runDir, impl.id), "draft.md");
+    write(implParked, "the implementer's failed draft");
+    const touched = revertStaleReviewerDirs(runDir, "", before, scope);
+    expect(touched).toEqual([keptShared, stray].sort());
+    expect(fs.existsSync(stray)).toBe(false);
+    expect(fs.readFileSync(keptShared, "utf8")).toBe("earlier");
+    expect(fs.readFileSync(implParked, "utf8")).toBe("the implementer's failed draft");
+    expect(fs.statSync(oldFolder).isDirectory()).toBe(true);
+  });
+
+  it("skips a file that disappears between listing it and looking at it", () => {
+    const { p, runDir } = bound();
+    const claim = claimFor(p, runDir);
+    const a1 = beginAttempt(runDir, claim.id);
+    const scope = { reviewer: "qa-member", sharedOutbox: outboxDir(p, "qa-member") };
+    const before = snapshotReviewerDirs(runDir, scope);
+    const vanishing = path.join(attemptOutboxDir(runDir, a1.id), "vanishing.md");
+    write(vanishing, verdict("pass"));
+    const real = fs.lstatSync;
+    const spy = vi.spyOn(fs, "lstatSync").mockImplementation(((file: fs.PathLike, ...rest: unknown[]) => {
+      if (String(file) === vanishing) {
+        fs.unlinkSync(vanishing); // removed by someone else after readdir listed it
+        throw Object.assign(new Error(`ENOENT: no such file or directory, lstat '${vanishing}'`), { code: "ENOENT" });
+      }
+      return (real as (...a: unknown[]) => fs.Stats)(file, ...rest);
+    }) as typeof fs.lstatSync);
+    try {
+      expect(revertStaleReviewerDirs(runDir, "", before, scope)).toEqual([]);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(fs.existsSync(vanishing)).toBe(false);
   });
 
   it("policy allows writing only this attempt's outbox", () => {
@@ -152,6 +204,37 @@ describe("reviewer attempt directories", () => {
     const state = loadRunState(runDir);
     expect((state.reviews ?? []).some((r) => r.verdict === "pass")).toBe(false);
     expect(state.notes?.some((n) => n.includes(a1.id))).toBe(true);
+  });
+
+  it("a verdict the reviewer writes into its shared outbox is gone after the wake and never delivered", async () => {
+    env = makeEnv();
+    initGitRepo(env.repo);
+    const project = soloReviewProject(env.project(), "fe-member", "qa-member");
+    const runDir = path.join(project.paths.runs, "run-shared");
+    const task = prepareTask({ text: "build the login page", cwd: env.root, runDir });
+    const shared = path.join(runDir, "mail", "outbox", "qa-member");
+    let sent = false;
+    let reviewerWoken = 0;
+    const invoker: Invoker = async (i) => {
+      if (i.agent.name === "fe-member") {
+        if (!sent) {
+          sent = true;
+          deliver(i.project, { from: "dispatcher", to: "qa-member", type: "task", subject: "review", body: withSections("task", "review"), read_only: true });
+        }
+        return OK;
+      }
+      reviewerWoken++;
+      write(path.join(shared, "sneaky-pass.md"), verdict("pass"));
+      return OK;
+    };
+    const s = await runTeam({ project, task, runDir, soloAgent: "fe-member", invoker, log: () => {}, sleep: async () => {} });
+    expect(s.outcome).toBe("partial");
+    expect(reviewerWoken).toBe(1);
+    expect(fs.existsSync(path.join(shared, "sneaky-pass.md"))).toBe(false);
+    const feInbox = path.join(runDir, "mail", "inbox", "fe-member");
+    const received = [feInbox, path.join(feInbox, "read")].flatMap((d) => (fs.existsSync(d) ? fs.readdirSync(d).filter((f) => f.endsWith(".md")) : []));
+    expect(received.map((f) => fs.readFileSync(path.join(fs.existsSync(path.join(feInbox, f)) ? feInbox : path.join(feInbox, "read"), f), "utf8")).some((x) => x.includes("verdict: pass"))).toBe(false);
+    expect(loadRunState(runDir).notes?.some((n) => n.includes("sneaky-pass.md"))).toBe(true);
   });
 
   it("a fe-member wake in a reviewer run keeps the shared outbox and no attempt policy", async () => {
