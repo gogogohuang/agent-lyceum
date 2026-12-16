@@ -1,0 +1,97 @@
+import { attemptsFor, type LedgerEntry } from "./review-ledger.js";
+
+/** Why `review gate` refuses a delivery (spec 35.5). */
+export type GateReason =
+  | "no-run"
+  | "not-committed"
+  | "head-moved"
+  | "no-entry"
+  | "ledger-corrupt"
+  | "replayed"
+  | "wrong-version"
+  | "stale-input"
+  | "verify-missing"
+  | "verify-stale"
+  | "runtime-missing"
+  | "runtime-policy"
+  | "retry-limit"
+  | "verdict-changes_requested"
+  | "verdict-fail";
+
+/** What the gate decides on, collected fresh by the caller each time (spec 35 G-12). */
+export interface GateFacts {
+  /** Undefined when the implementation Run is not found. */
+  run?: {
+    id: string;
+    base?: string;
+    /** result_branch.head; undefined when the Run has no commit. */
+    head?: string;
+    /** The branch's tip now; undefined when the branch is gone. */
+    branchTip?: string;
+    /** git rev-parse <head>^{tree}. */
+    headTree?: string;
+    /** The Run's last verify: whether it passed and its diff_hash. */
+    verify?: { passed: boolean; diffHash?: string };
+    implRuntime?: string;
+  };
+  /** Recomputed now. */
+  inputDigest?: string;
+  verifyRequired: boolean;
+  crossRuntimeRequired: boolean;
+  ledger: { entries: readonly LedgerEntry[]; corrupt: boolean };
+}
+
+export type GateResult = { ok: true; entry: LedgerEntry } | { ok: false; reason: GateReason; detail: string };
+
+const no = (reason: GateReason, detail: string): GateResult => ({ ok: false, reason, detail });
+
+/**
+ * The delivery gate (spec 35 G-11). Pure: it reads only `facts`, never the file system, git, the clock or the agents' own words.
+ * The rules run in a fixed order and the first one that fails is the reason.
+ */
+export function evaluateReviewGate(facts: GateFacts): GateResult {
+  const run = facts.run;
+  if (!run) return no("no-run", "the implementation run was not found");
+  const { head, base } = run;
+  if (!head || !base) return no("not-committed", `run ${run.id} has no committed result branch`);
+  if (run.branchTip !== head) return no("head-moved", `the result branch tip is ${run.branchTip ?? "missing"}, not the recorded head ${head}`);
+  if (facts.ledger.corrupt) return no("ledger-corrupt", "the review ledger has a line that does not parse");
+
+  const mine = facts.ledger.entries.filter((e) => e.impl_run_id === run.id);
+  const seen = new Set<string>();
+  for (const e of mine) {
+    if (seen.has(e.review_id)) return no("replayed", `review_id ${e.review_id} appears more than once`);
+    seen.add(e.review_id);
+  }
+
+  const forHead = mine.filter((e) => e.head === head);
+  const entry = forHead[forHead.length - 1];
+  if (!entry) {
+    if (mine.length > 0) return no("wrong-version", `run ${run.id} was reviewed only at other heads, not ${head}`);
+    return no("no-entry", `run ${run.id} has no review`);
+  }
+
+  if (entry.verdict !== "pass") {
+    const { changesRequested } = attemptsFor(facts.ledger.entries, run.id);
+    if (changesRequested >= 2) return no("retry-limit", `run ${run.id} has ${changesRequested} changes_requested reviews and no later pass`);
+    return no(`verdict-${entry.verdict}`, `review ${entry.review_id} of ${head} is ${entry.verdict}`);
+  }
+
+  if (entry.base !== base) return no("wrong-version", `review ${entry.review_id} was of base ${entry.base}, the run's base is ${base}`);
+  if (entry.input_digest !== facts.inputDigest) return no("stale-input", `the requirements digest is ${facts.inputDigest ?? "missing"}, the review saw ${entry.input_digest}`);
+
+  if (facts.verifyRequired) {
+    const v = run.verify;
+    if (!v?.passed || !v.diffHash) return no("verify-missing", `run ${run.id} has no passing verify bound to a tree`);
+    if (entry.verify_head !== head) return no("verify-stale", `review ${entry.review_id} recorded verify_head ${entry.verify_head ?? "null"}, not ${head}`);
+    if (run.headTree !== v.diffHash) return no("verify-stale", `the tree of ${head} is ${run.headTree ?? "unknown"}, verify ran on ${v.diffHash}`);
+  }
+
+  if (!entry.reviewer_runtime) return no("runtime-missing", `review ${entry.review_id} has no reviewer runtime`);
+  if (facts.crossRuntimeRequired) {
+    const impl = [entry.impl_runtime, run.implRuntime].filter((r): r is string => Boolean(r));
+    if (impl.length === 0) return no("runtime-missing", `the implementer runtime of run ${run.id} is unknown`);
+    if (impl.includes(entry.reviewer_runtime)) return no("runtime-policy", `cross-runtime review is required but the reviewer ran on ${entry.reviewer_runtime}, the implementer's runtime`);
+  }
+  return { ok: true, entry };
+}
