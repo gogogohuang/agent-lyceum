@@ -308,7 +308,12 @@ function sleepSync(ms: number): void {
  * A short-lived mutex file serialises them; a holder that died leaves it behind for at most 10 s.
  */
 function withAdmission<T>(root: string, fn: () => T): T {
-  const mutex = path.join(root, LOCKS_DIR, ADMIT_FILE);
+  return withMutexFile(path.join(root, LOCKS_DIR, ADMIT_FILE), fn, "the project's admission lock");
+}
+
+/** Run `fn` while holding a short-lived mutex file (created exclusively, removed after; a holder that died leaves it for at most 10 s). `what` names it in the timeout error. */
+export function withMutexFile<T>(mutex: string, fn: () => T, what: string): T {
+  fs.mkdirSync(path.dirname(mutex), { recursive: true });
   const deadline = Date.now() + 5000;
   for (;;) {
     let fd: number | undefined;
@@ -330,7 +335,7 @@ function withAdmission<T>(root: string, fn: () => T): T {
     } catch {
       /* released meanwhile */
     }
-    if (Date.now() > deadline) throw new Error(`Could not take the project's admission lock ${mutex}; another process holds it. Try again.`);
+    if (Date.now() > deadline) throw new Error(`Could not take ${what} ${mutex}; another process holds it. Try again.`);
     sleepSync(20);
   }
 }

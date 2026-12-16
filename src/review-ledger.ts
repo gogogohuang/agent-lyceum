@@ -1,0 +1,75 @@
+import fs from "node:fs";
+import path from "node:path";
+import { z } from "zod";
+import { isCommitId } from "./attribution.js";
+import { appendJsonLine } from "./fs-util.js";
+import { projectPaths } from "./paths.js";
+import { withMutexFile } from "./project-lock.js";
+
+const commitId = z.string().refine(isCommitId, "must be a full lowercase commit id");
+
+/** One review of one committed head (spec 35.4). Only SHAs, digests, ids and runtime names: no local paths. */
+export const LedgerEntrySchema = z
+  .object({
+    v: z.literal(1),
+    impl_run_id: z.string().min(1),
+    review_id: z.string().min(1),
+    base: commitId,
+    head: commitId,
+    input_digest: z.string().min(1),
+    verify_head: commitId.nullable(),
+    impl_runtime: z.string(),
+    reviewer_runtime: z.string(),
+    reviewer_model: z.string().nullable(),
+    verdict: z.enum(["pass", "changes_requested", "fail"]),
+    attempt_no: z.number().int().min(1),
+    at: z.string(),
+    usage: z.record(z.string(), z.unknown()).optional(),
+  })
+  .strict();
+
+export type LedgerEntry = z.infer<typeof LedgerEntrySchema>;
+
+export const LEDGER_FILE = "review-ledger.jsonl";
+
+export function ledgerPath(home: string, project: string): string {
+  return path.join(projectPaths(home, project).root, LEDGER_FILE);
+}
+
+/** Append one entry under an exclusive lock, in one write. A `review_id` already in the file is a replay and throws `replayed`. */
+export function appendEntry(file: string, entry: LedgerEntry): void {
+  const parsed = LedgerEntrySchema.parse(entry);
+  withMutexFile(`${file}.lock`, () => {
+    if (readLedger(file).entries.some((e) => e.review_id === parsed.review_id)) throw new Error(`replayed: review_id ${parsed.review_id} is already in the ledger`);
+    appendJsonLine(file, parsed, { fsync: true });
+  }, "the review ledger lock");
+}
+
+/** Every line that parses. `corrupt` is true when any non-blank line does not (a torn write, a hand edit): the caller must not skip it silently. */
+export function readLedger(file: string): { entries: LedgerEntry[]; corrupt: boolean } {
+  let text: string;
+  try {
+    text = fs.readFileSync(file, "utf8");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return { entries: [], corrupt: false };
+    throw e;
+  }
+  const entries: LedgerEntry[] = [];
+  let corrupt = false;
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const r = LedgerEntrySchema.safeParse(JSON.parse(line));
+      if (r.success) entries.push(r.data);
+      else corrupt = true;
+    } catch {
+      corrupt = true;
+    }
+  }
+  return { entries, corrupt };
+}
+
+export function attemptsFor(entries: readonly LedgerEntry[], implRunId: string): { total: number; changesRequested: number } {
+  const mine = entries.filter((e) => e.impl_run_id === implRunId);
+  return { total: mine.length, changesRequested: mine.filter((e) => e.verdict === "changes_requested").length };
+}
