@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { collectFacts } from "../src/review-facts.js";
 import { collectRequirements, inputDigest } from "../src/review-input.js";
 import { appendEntry, type LedgerEntry } from "../src/review-ledger.js";
+import { buildWakeMetricRow, WAKE_METRICS_FILE } from "../src/wake-metrics.js";
 import { BRANCH, makeReviewFixture, type ReviewFixture, wake } from "./review-fixture.js";
 import { git } from "./helpers.js";
 
@@ -81,6 +82,13 @@ describe("collectFacts", () => {
     expect(c.implRuntimes).toEqual(["claude-code", "codex", "cursor"]);
     expect(c.implRuntime).toBe("claude-code,codex,cursor");
     expect(c.facts.run!.implRuntime).toBe("claude-code,codex,cursor");
+  });
+
+  it("prefers what a wake really ran on over the runtime its agent is configured with now", () => {
+    fx = makeReviewFixture();
+    const row = buildWakeMetricRow({ runId: fx.runId, round: 1, agentId: "lead", reason: "init", attempt: 0, ok: true, runtime: "codex" });
+    fs.writeFileSync(path.join(fx.runDir, WAKE_METRICS_FILE), `${JSON.stringify(row)}\n`);
+    expect(collectFacts(input()).implRuntimes).toEqual(["codex"]);
   });
 
   it("has no implementer runtime when the run recorded no successful writing wake", () => {
