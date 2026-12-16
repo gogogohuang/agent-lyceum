@@ -5,7 +5,9 @@ import { atomicWrite } from "./fs-util.js";
 import type { ResolvedProject } from "./config.js";
 import { deliverOnce, readMessageNoFollow } from "./mailbox.js";
 import { attemptOutboxDir, deterministicId, listAttempts, mailDir, type AttemptRecord, type ClaimRecord, type RouteJournal } from "./message-store.js";
+import { runStamp } from "./guard.js";
 import { reviewTaskMail } from "./prompt.js";
+import { prefixOf, proposalStatusOf } from "./proposals.js";
 import { classifyReviewerMail, type ReviewReport, type ReviewVerdict } from "./solo-review.js";
 
 /**
@@ -220,8 +222,19 @@ export function sendReviewTask(
 // ---- the proposals tree before a reviewer wake (spec 31.9 rule 6, D-15) ----
 
 const baselineDir = (runDir: string) => path.join(runDir, "guard", "proposals-baseline");
-/** Written last: a baseline without it was cut short and is never restored. */
+/** Written last, holding the baseline's stamp (a run-id timestamp): a baseline without it was cut short and is never restored. */
 const baselineMark = (runDir: string) => path.join(runDir, "guard", "proposals-baseline.complete");
+
+function isLink(p: string): boolean {
+  try {
+    return fs.lstatSync(p).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+/** The guard's rule: a proposals tree reached through a linked parent folder is not watched, so it is not saved or written either. */
+const linkedRoot = (root: string) => isLink(root) || isLink(path.dirname(root)) || isLink(path.dirname(path.dirname(root)));
 
 /** Regular files under `root`, relative; links and other entries are not followed or kept. */
 function filesUnder(root: string, rel = ""): string[] {
@@ -240,21 +253,58 @@ function filesUnder(root: string, rel = ""): string[] {
   return out.sort();
 }
 
+function readIfFile(file: string): Buffer | undefined {
+  try {
+    return fs.lstatSync(file).isFile() ? fs.readFileSync(file) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Make every folder from `root` down to `dir` a real folder: a link or a file in the way is removed, never written through. */
+function realDirs(root: string, dir: string): void {
+  let cur = root;
+  for (const part of path.relative(root, dir).split(path.sep).filter(Boolean)) {
+    cur = path.join(cur, part);
+    let st: fs.Stats | undefined;
+    try {
+      st = fs.lstatSync(cur);
+    } catch {}
+    if (st?.isDirectory()) continue;
+    if (st) fs.rmSync(cur, { force: true });
+    fs.mkdirSync(cur);
+  }
+}
+
+/** Remove the folders between `dir` and `root` that are empty now. */
+function pruneEmpty(root: string, dir: string): void {
+  let cur = dir;
+  while (cur !== root && cur.startsWith(root + path.sep)) {
+    try {
+      fs.rmdirSync(cur);
+    } catch {
+      return;
+    }
+    cur = path.dirname(cur);
+  }
+}
+
 /**
  * Keep a copy of the proposals tree before the reviewer is woken: written to a temporary folder, renamed into place, and only
- * then marked complete. A crash before the guard has looked at the reviewer's batch is undone from it on resume.
+ * then marked complete with `stamp`. A crash before the guard has looked at the reviewer's batch is undone from it on resume.
+ * A tree behind a linked parent folder is not copied (the guard does not watch it either).
  */
-export function saveProposalBaseline(runDir: string, proposalsRoot: string): void {
+export function saveProposalBaseline(runDir: string, proposalsRoot: string, stamp: string = runStamp()): void {
   dropProposalBaseline(runDir);
+  if (linkedRoot(proposalsRoot)) return;
   const tmp = `${baselineDir(runDir)}.tmp`;
-  fs.rmSync(tmp, { recursive: true, force: true });
   fs.mkdirSync(tmp, { recursive: true });
   for (const rel of filesUnder(proposalsRoot)) {
     fs.mkdirSync(path.dirname(path.join(tmp, rel)), { recursive: true });
     fs.copyFileSync(path.join(proposalsRoot, rel), path.join(tmp, rel));
   }
   fs.renameSync(tmp, baselineDir(runDir));
-  atomicWrite(baselineMark(runDir), `${new Date().toISOString()}\n`);
+  atomicWrite(baselineMark(runDir), `${stamp}\n`);
 }
 
 /** Forget the baseline (the guard has judged the reviewer's batch). The mark goes first, so a half-removed baseline is never used. */
@@ -264,30 +314,49 @@ export function dropProposalBaseline(runDir: string): void {
   fs.rmSync(`${baselineDir(runDir)}.tmp`, { recursive: true, force: true });
 }
 
+const decided = (buf: Buffer | undefined) => {
+  const st = buf ? proposalStatusOf(buf) : undefined;
+  return st === "accepted" || st === "rejected" ? st : undefined;
+};
+
 /**
- * On resume: when a complete baseline is there, put the proposals tree back to it (new files removed, changed or removed ones
- * restored), then remove the baseline. True when it was restored. An incomplete one is only removed.
+ * On resume: when a complete baseline is there, put this run's part of the proposals tree back to it (new files removed, changed
+ * or removed ones restored), then remove the baseline. True when it was restored; an incomplete one is only removed.
+ * The tree is shared by the project's runs, so, like the guard, it leaves alone:
+ * - files whose short-id prefix is in `foreignPrefixes(stamp)` (other calls, and runs started after the baseline was taken);
+ * - a file whose status was moved to `accepted` or `rejected` since the baseline (that is a person deciding it).
  */
-export function restoreProposalBaseline(runDir: string, proposalsRoot: string): boolean {
-  if (!fs.existsSync(baselineMark(runDir))) {
+export function restoreProposalBaseline(runDir: string, proposalsRoot: string, opts: { foreignPrefixes?: (stamp: string) => string[] } = {}): boolean {
+  let stamp: string;
+  try {
+    stamp = fs.readFileSync(baselineMark(runDir), "utf8").trim();
+  } catch {
+    dropProposalBaseline(runDir);
+    return false;
+  }
+  if (linkedRoot(proposalsRoot)) {
     dropProposalBaseline(runDir);
     return false;
   }
   const base = baselineDir(runDir);
-  const want = new Set(filesUnder(base));
-  for (const rel of filesUnder(proposalsRoot)) if (!want.has(rel)) fs.rmSync(path.join(proposalsRoot, rel), { force: true });
-  for (const rel of want) {
-    const data = fs.readFileSync(path.join(base, rel));
+  const theirs = new Set(opts.foreignPrefixes?.(stamp) ?? []);
+  const was = new Set(filesUnder(base));
+  for (const rel of new Set([...was, ...filesUnder(proposalsRoot)])) {
+    if (theirs.has(prefixOf(path.basename(rel)))) continue;
     const dest = path.join(proposalsRoot, rel);
-    let cur: Buffer | undefined;
-    try {
-      cur = fs.lstatSync(dest).isFile() ? fs.readFileSync(dest) : undefined;
-    } catch {
-      cur = undefined;
+    const before = was.has(rel) ? fs.readFileSync(path.join(base, rel)) : undefined;
+    const cur = readIfFile(dest);
+    if (cur && before && cur.equals(before)) continue;
+    const now = decided(cur);
+    if (now && now !== decided(before)) continue;
+    if (!before) {
+      fs.rmSync(dest, { force: true });
+      pruneEmpty(proposalsRoot, path.dirname(dest));
+      continue;
     }
-    if (cur?.equals(data)) continue;
+    realDirs(proposalsRoot, path.dirname(dest));
     fs.rmSync(dest, { recursive: true, force: true });
-    atomicWrite(dest, data);
+    atomicWrite(dest, before);
   }
   dropProposalBaseline(runDir);
   return true;

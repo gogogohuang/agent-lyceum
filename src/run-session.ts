@@ -1631,7 +1631,7 @@ export class RunSession {
     const { say, runDir, project, log, state, guard, claims, attempts } = this;
     const violations = guard.check(batch);
     // The guard has put back what a reviewer wrote in the proposals tree: the copy kept for a crash is no longer needed.
-    dropProposalBaseline(runDir);
+    if (state.solo_review) dropProposalBaseline(runDir);
     for (const v of violations) {
       say(`  protected file ${v.action}: ${v.file} (suspects: ${v.suspects.join(", ")})`);
       log("violation", { ...v });
@@ -2348,7 +2348,7 @@ export class RunSession {
     const { say, runId, runDir, project, wsMode, log } = this;
     if (this.resume?.end_reason === "waiting") this.deliverAnswers();
     // A reviewer wake that died before the guard judged it: its proposal edits are undone from the copy kept on disk (D-15).
-    if (restoreProposalBaseline(runDir, proposalsDir(project))) {
+    if (restoreProposalBaseline(runDir, proposalsDir(project), { foreignPrefixes: proposalForeignPrefixes(project.home, project.paths.root, project.paths.runs, runId) })) {
       this.guard.adoptProposals();
       this.note("The proposals tree was put back to how it was before the interrupted review: a reviewer writes no proposals.");
     }

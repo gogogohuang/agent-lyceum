@@ -250,16 +250,82 @@ describe("resume after an interrupted reviewer wake", () => {
     await expect(runTeam({ project: r.project, task: r.task, runDir: r.runDir, soloAgent: "fe-member", soloReviewer: "qa-member", invoker: sc.invoker, log: quiet })).rejects.toThrow("crash in the reviewer's wake");
     setFaultHook(undefined);
     expect(fs.existsSync(theirs)).toBe(true);
+    // A run that starts after the crash writes a proposal under its own short id before this one is resumed.
+    fs.mkdirSync(path.join(env.project().paths.runs, "29991231T000000000Z-zz99zz99"), { recursive: true });
+    const otherRun = path.join(props, "decisions", "zz99zz99-their-note.md");
+    write(otherRun, proposal);
     const s = await runTeam({ project: env.project(), resume: loadRunState(r.runDir), runDir: r.runDir, invoker: sc.invoker, log: quiet });
     expect(s.outcome).toBe("completed");
     expect(sc.woken).toEqual(["fe-member", "qa-member", "qa-member"]);
     expect(fs.existsSync(theirs)).toBe(false);
     expect(fs.readFileSync(mine, "utf8")).toBe(proposal);
+    // Another run's proposal written between the crash and the resume is that run's own.
+    expect(fs.readFileSync(otherRun, "utf8")).toBe(proposal);
     expect(fs.existsSync(path.join(r.runDir, "guard", "proposals-baseline"))).toBe(false);
   });
 });
 
+const propOf = (status: string, run = "run-rev") => `---\nstatus: ${status}\ndate: 2026-12-16\ntitle: T\nproposed_by: fe-member\nrun: ${run}\n---\nfacts\n`;
+
 describe("the proposal baseline", () => {
+  it("leaves alone what is not this run's to undo: other runs' proposals, and a status a person decided", () => {
+    env = makeEnv();
+    const runDir = path.join(env.root, "run-b");
+    const root = path.join(env.root, "proposals");
+    const decidedFile = path.join(root, "lessons", "rev-decided.md");
+    write(decidedFile, propOf("proposed"));
+    saveProposalBaseline(runDir, root, "20261216T000000000Z");
+    // Between the reviewer's wake and the resume: another run writes its own proposal, you accept one, the reviewer adds one.
+    const other = path.join(root, "decisions", "zz99-other.md");
+    write(other, propOf("proposed", "run-zz99"));
+    write(decidedFile, propOf("accepted"));
+    const illegit = path.join(root, "notes", "rev-reviewer.md");
+    write(illegit, propOf("proposed"));
+    const stamps: string[] = [];
+    expect(
+      restoreProposalBaseline(runDir, root, {
+        foreignPrefixes: (stamp) => {
+          stamps.push(stamp);
+          return ["zz99"];
+        },
+      }),
+    ).toBe(true);
+    expect(stamps).toEqual(["20261216T000000000Z"]);
+    expect(fs.readFileSync(other, "utf8")).toBe(propOf("proposed", "run-zz99"));
+    expect(fs.readFileSync(decidedFile, "utf8")).toBe(propOf("accepted"));
+    expect(fs.existsSync(illegit)).toBe(false);
+    // The folder the reviewer's file needed is gone with it.
+    expect(fs.existsSync(path.join(root, "notes"))).toBe(false);
+  });
+
+  it("never writes through a link: a linked folder under the tree is replaced, a linked parent of the tree is not restored", () => {
+    env = makeEnv();
+    const runDir = path.join(env.root, "run-b");
+    const root = path.join(env.root, "proposals");
+    const outside = path.join(env.root, "outside");
+    fs.mkdirSync(outside);
+    write(path.join(root, "lessons", "rev-a.md"), propOf("proposed"));
+    saveProposalBaseline(runDir, root);
+    fs.rmSync(path.join(root, "lessons"), { recursive: true });
+    fs.symlinkSync(outside, path.join(root, "lessons"));
+    expect(restoreProposalBaseline(runDir, root)).toBe(true);
+    expect(fs.readdirSync(outside)).toEqual([]);
+    expect(fs.lstatSync(path.join(root, "lessons")).isDirectory()).toBe(true);
+    expect(fs.readFileSync(path.join(root, "lessons", "rev-a.md"), "utf8")).toBe(propOf("proposed"));
+
+    // The tree's parent folder became a link after the baseline: nothing is written there.
+    const home = path.join(env.root, "home2");
+    const tree = path.join(home, "p", "proposals");
+    write(path.join(tree, "lessons", "rev-b.md"), propOf("proposed"));
+    saveProposalBaseline(runDir, tree);
+    fs.renameSync(path.join(home, "p"), path.join(home, "real-p"));
+    fs.symlinkSync(path.join(home, "real-p"), path.join(home, "p"));
+    write(path.join(tree, "lessons", "rev-new.md"), propOf("proposed"));
+    expect(restoreProposalBaseline(runDir, tree)).toBe(false);
+    expect(fs.existsSync(path.join(tree, "lessons", "rev-new.md"))).toBe(true);
+    expect(fs.existsSync(path.join(runDir, "guard", "proposals-baseline"))).toBe(false);
+  });
+
   it("restores the tree only when the baseline is complete, then removes it", () => {
     env = makeEnv();
     const runDir = path.join(env.root, "run-b");
