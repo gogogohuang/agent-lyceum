@@ -10,6 +10,8 @@ import { openInEditor, prepareAnswers } from "./ask-answer.js";
 import { restoreMemory, tidyMemory, tidyStamp, type Layer } from "./memory-tidy.js";
 import { describeProposals, pendingProposals } from "./proposals.js";
 import { fromPr } from "./proposals-from-pr.js";
+import { collectFacts, gateWithFacts } from "./review-facts.js";
+import { submitReview } from "./review-submit.js";
 import { reviewProposals } from "./proposals-review.js";
 import { RESULT_FILE, runTeam, type RunSummary } from "./dispatcher.js";
 import { executeRunCleanup, parseAge, planMergedCleanup, planRunCleanup } from "./run-cleanup.js";
@@ -882,6 +884,107 @@ proposals
     }
   });
 
+/** What to do next, per gate or submit refusal (spec 35.5). `detail` says which of two meanings a reason has. */
+const REVIEW_NEXT: Record<string, string> = {
+  "no-run": "Check the run id with `agent-lyceum status --task-list`.",
+  "not-git": "Reviews need a git repository with at least one commit.",
+  "not-committed": "Finish the run so it commits its work, then submit a review.",
+  "head-moved": "The result branch moved after the run recorded its head. Put the branch back, or record the new commit in a follow-up run, then submit a new review.",
+  "no-entry": "Submit a review: agent-lyceum review submit <run> --reviewer <agent>.",
+  "ledger-corrupt": "Fix or remove the line of the review ledger that does not parse.",
+  replayed: "A review_id appears twice in the review ledger. Remove the duplicate line.",
+  "wrong-version": "The run was reviewed at another head or base. Submit a new review of the current head.",
+  "stale-input": "The task or requirements changed after the review. Submit a new review.",
+  "verify-missing": "Let the run's verify pass on the committed work, then submit a review.",
+  "verify-stale": "Files changed during or after verify. Re-run verify on the committed head, then submit a new review.",
+  "runtime-missing": "Read the detail: the reviewer's or the implementer's runtime was not recorded. Submit a new review.",
+  "runtime-policy": "A cross-runtime review is required (verify.cross_runtime or verify.require_solo_review). Submit with a reviewer whose runtime, and whose fallbacks, are none of the runtimes the run ran on.",
+  "retry-limit": "Two reviews already asked for changes. Rework the task in a new run.",
+  "verdict-changes_requested": "Fix what the review asked for in a follow-up run, then submit a new review.",
+  "verdict-fail": "The review failed the change. Rework the task in a new run.",
+  "requirements-too-large": "Shorten the task, follow-ups and acceptance criteria so they fit the review limit.",
+  "requirements-not-text": "The task or requirements are not valid text. Fix the file, then submit again.",
+  "requirements-unreadable": "The requirements could not be read. Check the run's task.md, then submit again.",
+  "reviewer-unknown": "Pick a reviewer from the global library with --reviewer.",
+  "reviewer-is-implementer": "Pick a reviewer from the global library that did not work on the run.",
+  "call-failed": "Nothing was recorded. Submit again.",
+  "no-verdict": "Nothing was recorded. Submit again.",
+  voided: "Nothing was recorded. Submit again.",
+};
+
+/** The full run id for a typed id, name or prefix; an unknown one is passed through so the gate itself reports no-run. */
+function runIdFor(pr: ResolvedProject, query: string): string {
+  if (!query.trim()) return fail("Give a run id or name (see `agent-lyceum status --task-list`).");
+  assertName("run", query);
+  const r = resolveRun(listRuns(pr, Infinity), query);
+  if (r.ok) return r.run.state.run_id;
+  if (r.reason === "none") return query;
+  return findRun(pr, query).state.run_id;
+}
+
+const review = program
+  .command("review")
+  .summary("Have an independent agent review a run with a committed result branch, and check that a delivery has that review")
+  .description(
+    "An independent review of what a run with a committed result branch committed, and the gate that decides whether it may be delivered.\n\n" +
+      "Subcommands:\n  - submit: one read-only review of the run's committed head by a global-library agent; it is recorded in the project's review ledger\n  - gate: check that the run's current head has a passing review that still holds (reads only)\n\n" +
+      "A review does not change the run. Whether a delivery may go ahead is the gate's answer, not the verdict alone.",
+  );
+
+review
+  .command("submit <run>")
+  .description("Review the committed head of a run with a committed result branch once, read-only, with a global-library agent.\n\n  - exits 0 when a verdict was recorded, whether it is pass, changes_requested or fail; the gate decides\n  - exits 1 when the review was refused, voided or failed: nothing is recorded\n  - exits 130 when cancelled")
+  .requiredOption("--reviewer <agent>", "a global-library agent that reviews")
+  .option("-p, --project <name>")
+  .action(async (runQuery: string, opts: { reviewer: string; project?: string }) => {
+    try {
+      const pr = loadProject(opts.project);
+      const implRunId = runIdFor(pr, runQuery);
+      const cancel = cancelOnSignals();
+      let r: Awaited<ReturnType<typeof submitReview>>;
+      try {
+        r = await submitReview({ home: home(), project: pr.name, implRunId, reviewer: opts.reviewer, signal: cancel.signal });
+      } finally {
+        cancel.dispose();
+      }
+      if (r.ok) {
+        const e = r.entry;
+        console.log(`verdict: ${e.verdict}`);
+        console.log(`review_id: ${e.review_id}`);
+        console.log(`runtime: ${e.reviewer_runtime}${e.reviewer_model ? ` (${e.reviewer_model})` : ""}`);
+        console.log(`Check whether it lets the run through: agent-lyceum review gate ${e.impl_run_id} -p ${pr.name}`);
+        return;
+      }
+      if (r.reason === "cancelled") fail("Cancelled.", 130);
+      fail(`${r.reason}: ${r.detail}${REVIEW_NEXT[r.reason] ? `\nNext: ${REVIEW_NEXT[r.reason]}` : ""}`);
+    } catch (e) {
+      fail(e instanceof ConfigError ? e.message : (e as Error).message);
+    }
+  });
+
+review
+  .command("gate <run>")
+  .description("Check that the run's current head has a passing independent review that still holds. Reads only: no lock, nothing is written.\n\n  - exit 0: the gate passes\n  - exit 1: rejected; stdout has one line `reject <reason>: <detail>`")
+  .option("-p, --project <name>")
+  .option("--json", "print { ok, reason?, detail?, entry? } as JSON")
+  .action((runQuery: string, opts: { project?: string; json?: boolean }) => {
+    try {
+      const pr = loadProject(opts.project);
+      const implRunId = runIdFor(pr, runQuery);
+      const c = collectFacts({ home: home(), project: pr.name, implRunId });
+      const res = gateWithFacts(c);
+      if (opts.json) console.log(JSON.stringify(res.ok ? { ok: true, entry: res.entry } : { ok: false, reason: res.reason, detail: res.detail }));
+      else if (res.ok) console.log(`ok: run ${implRunId} head ${res.entry.head} passed review ${res.entry.review_id} (reviewer runtime ${res.entry.reviewer_runtime})`);
+      else {
+        console.log(`reject ${res.reason}: ${res.detail}`);
+        if (REVIEW_NEXT[res.reason]) console.error(`Next: ${REVIEW_NEXT[res.reason]}`);
+      }
+      process.exit(res.ok ? 0 : 1);
+    } catch (e) {
+      fail(e instanceof ConfigError ? e.message : (e as Error).message);
+    }
+  });
+
 function useColor(): boolean {
   if (process.env.NO_COLOR) return false;
   if (process.env.FORCE_COLOR) return process.env.FORCE_COLOR !== "0";
@@ -1275,7 +1378,7 @@ evalCmd
 const HELP_LAYERS: Record<string, string[]> = {
   "Project:": ["init", "project"],
   "Diagnose:": ["doctor", "status", "eval"],
-  "Run:": ["run", "resume", "clear", "call", "tidy", "proposals"],
+  "Run:": ["run", "resume", "clear", "call", "tidy", "proposals", "review"],
   "Try it:": ["demo"],
 };
 for (const [heading, names] of Object.entries(HELP_LAYERS)) for (const c of program.commands) if (names.includes(c.name())) c.helpGroup(heading);

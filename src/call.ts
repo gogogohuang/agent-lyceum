@@ -8,7 +8,7 @@ import { agentForCandidate, type Candidate, candidatesFor, Cooldowns, runWithFal
 import { atomicWrite } from "./fs-util.js";
 import { otherCallPrefixes, ProtectedGuard, runsStartedAfter } from "./guard.js";
 import { assertName, configPath, homePaths, isInside, projectPaths, type ProjectPaths } from "./paths.js";
-import { memoryDirs } from "./policy.js";
+import { memoryDirs, osSandboxAvailable, readOnlyPolicy, type WritePolicy } from "./policy.js";
 import { acquireProjectLock, listRunLocks, lockHolderAlive, type LockInfo, type ProjectLease } from "./project-lock.js";
 import { shortIdOf } from "./proposals.js";
 import { buildCallUserPrompt, buildSoloSystemPrompt } from "./prompt.js";
@@ -32,6 +32,19 @@ export interface CallOptions {
   say?: (line: string) => void;
   /** Only used with a fallback chain, to wait out a cooldown; tests pass one that does not wait. */
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  /**
+   * The agent may read `dir` but write nothing: not `dir`, not its memory, not the call's own folders, no proposal. It starts in an
+   * empty scratch folder and reads `dir` by path. Unset: the call is exactly what it always was.
+   */
+  readOnly?: boolean;
+}
+
+/** Token counts the runtime reported for the attempt that answered; a field the runtime did not report is left out. */
+export interface CallUsage {
+  inputTokens?: number;
+  outputTokens?: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
 }
 
 export interface CallResult {
@@ -46,7 +59,32 @@ export interface CallResult {
   tried?: Tried[];
   /** Protected files the agent changed and agent-lyceum put back. */
   reverted: string[];
+  /** The runtime and model that produced `text`: the attempt that succeeded, after any fallback. Absent when no attempt succeeded. `model` is absent when the runtime's own default ran. */
+  used?: { runtime: string; model?: string };
+  /** Absent when the runtime reported no usage. */
+  usage?: CallUsage;
+  /** Only with `readOnly` and an attempt that succeeded: `off` when nothing but the agent's own tool rules stops a write (cursor, or no OS sandbox), so the caller must check afterwards. */
+  sandbox?: "on" | "off";
 }
+
+/** What `readOnly` hands the invoker: `readOnlyPolicy` with every writable path made read-only (it keeps memory and the call's own dirs writable). */
+export function callReadOnlyPolicy(project: ResolvedProject, agent: ResolvedAgent): WritePolicy {
+  const p = readOnlyPolicy(project, agent);
+  return { allowDirs: [], allowFiles: [], readDirs: [...new Set([...p.readDirs, ...p.allowDirs])], deny: p.deny };
+}
+
+function usageOf(r: WakeResult): CallUsage | undefined {
+  if (r.usageUnreported) return undefined;
+  const u: CallUsage = {};
+  if (r.inputTokens !== undefined) u.inputTokens = r.inputTokens;
+  if (r.outputTokens !== undefined) u.outputTokens = r.outputTokens;
+  if (r.cacheReadTokens !== undefined) u.cacheReadTokens = r.cacheReadTokens;
+  if (r.cacheWriteTokens !== undefined) u.cacheWriteTokens = r.cacheWriteTokens;
+  return Object.keys(u).length ? u : undefined;
+}
+
+const readOnlyNotice = (dir: string): string =>
+  ["", "<read_only>", `This call is read-only. The directory to work on is \`${dir}\`; you start in an empty scratch folder, so read it by path. Write nothing: not in that directory, not in your memory, not anywhere else.`, "</read_only>"].join("\n");
 
 /** A global agent (from team.yaml) as a `call` uses it: global persona and memory, nobody to mail, nothing to ask, nothing to edit. */
 export function resolveCallAgent(home: string, name: string): ResolvedAgent {
@@ -199,6 +237,9 @@ export async function callAgent(o: CallOptions): Promise<CallResult> {
     // The primary logs to log/ as always; each backup to a directory of its own, so its run does not overwrite the primary's logs.
     const logDirFor = (c: Candidate) => (c.primary ? path.join(callDir, "log") : path.join(callDir, "log", `fallback-${all.indexOf(c)}`));
     // A call is a single shot: no retries on one model, and cooldowns that live only as long as it does.
+    const policy = o.readOnly ? callReadOnlyPolicy(project, agent) : undefined;
+    const userPrompt = buildCallUserPrompt(agent, o.task, project, { readOnly: o.readOnly }) + (o.readOnly ? readOnlyNotice(dir) : "");
+    let lastTried: Candidate | undefined;
     const outcome = await runWithFallback<WakeResult>({
       candidates: all,
       legacy: !chain,
@@ -211,23 +252,26 @@ export async function callAgent(o: CallOptions): Promise<CallResult> {
         if (o.signal?.aborted) return;
         say(`  ${agent.name} falling back to ${to.model ? `${to.runtime}/${to.model}` : to.runtime} (${kind ?? "unknown error"})`);
       },
-      invoke: (c, ctx) =>
-        invokeWithSandboxChecks(
+      invoke: (c, ctx) => {
+        lastTried = c;
+        return invokeWithSandboxChecks(
           invoke,
           {
             project,
             agent: agentForCandidate(agent, c),
             workDir: callDir,
-            systemPrompt: buildSoloSystemPrompt(project, agent),
-            userPrompt: buildCallUserPrompt(agent, o.task, project),
+            systemPrompt: buildSoloSystemPrompt(project, agent, { readOnly: o.readOnly }),
+            userPrompt,
             timeoutSec: project.dispatcher.wake_timeout_sec,
             signal: o.signal,
             logDir: logDirFor(c),
+            ...(policy ? { policy } : {}),
           },
           agent,
           { event: (name, fields) => say(JSON.stringify({ event: name, ...fields })) },
           ctx.attempt,
-        ).catch((e: Error) => ({ ok: false, text: "", exitCode: null, timedOut: false, error: e.message })),
+        ).catch((e: Error) => ({ ok: false, text: "", exitCode: null, timedOut: false, error: e.message }));
+      },
     });
     const result = must(outcome.result, "the call's result");
     const tried = chain ? outcome.tried : undefined;
@@ -238,7 +282,24 @@ export async function callAgent(o: CallOptions): Promise<CallResult> {
     const error = result.ok ? undefined : cancelled ? "cancelled" : (result.error ?? (result.timedOut ? "timed out" : "failed"));
     const triedList = !result.ok && !cancelled && tried?.length ? `\nTried:\n${tried.map((t) => `- ${t.model ? `${t.runtime}/${t.model}` : t.runtime} (${t.kind ?? "unknown"}): ${t.error ?? "failed"}`).join("\n")}\n` : "";
     atomicWrite(path.join(callDir, "result.md"), result.ok ? `${result.text.trimEnd()}\n` : `# Call ${cancelled ? "cancelled" : "failed"}\n\n${error}\n${triedList}`);
-    return { callId, callDir, ok: result.ok, cancelled, text: result.ok ? result.text : "", error, ...(tried ? { tried } : {}), reverted };
+    // The last attempt is the one that answered; `runWithFallback` stops at the first success.
+    const used = result.ok && lastTried ? { runtime: lastTried.runtime, ...(lastTried.model ? { model: lastTried.model } : {}) } : undefined;
+    const usage = result.ok ? usageOf(result) : undefined;
+    const sandboxOff = used?.runtime === "cursor" || ((used?.runtime === "claude-code" || used?.runtime === "codex") && !osSandboxAvailable());
+    return {
+      callId,
+      callDir,
+      ok: result.ok,
+      cancelled,
+      text: result.ok ? result.text : "",
+      error,
+      ...(tried ? { tried } : {}),
+      reverted,
+      ...(used ? { used } : {}),
+      ...(usage ? { usage } : {}),
+      // Only an attempt that answered ran under a sandbox worth reporting.
+      ...(o.readOnly && used ? { sandbox: (sandboxOff ? "off" : "on") as "on" | "off" } : {}),
+    };
   } finally {
     projectLease?.release();
     lease.release();

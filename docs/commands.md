@@ -282,6 +282,38 @@ Only the lead decides a proposal: it accepts it by creating a **new** record and
 
 `tidy` archives a decided proposal to `proposals/.archive/<timestamp>/` once its `decided` date is more than 30 days old; `tidy --undo` brings it back.
 
+## review
+
+**Usage:** `review submit <run> --reviewer <agent> [-p name]` · `review gate <run> [-p name] [--json]`
+
+An independent, read-only review of what a run with a committed result branch committed, and a gate that checks the delivery has that review. It is for a project where one agent did the work (`run --agent`). [How it works](how-it-works.md#independent-review-gate) has the flow, the ledger and the limits. Nothing here changes the run: it stays `partial`, and `state.json` and `state.reviews` are not written.
+
+- `review submit <run> --reviewer <agent>`: one review of the run's committed head. `--reviewer` is required and names an agent of the global library (the same ones `call` reaches); it does not have to be a project member. The run must have a committed result branch whose tip is its recorded head (whether it is finished is not checked). The review runs in a throw-away checkout of that head with a read-only policy. Exit `0` when a verdict was recorded, whether `pass` or `changes_requested` or `fail`; the gate decides, not the verdict alone. Exit `1` when the submit was refused, voided or failed (nothing is recorded); it prints `<reason>: <detail>` and a `Next:` line.
+- `review gate <run>`: recomputes every fact now and checks the run's current head has a passing review that still holds. It reads only: no lock, nothing is written. Exit `0` when it passes (`ok: ...`); exit `1` when rejected, with one line `reject <reason>: <detail>` on stdout and a `Next:` hint on stderr. `--json` prints `{ ok, reason?, detail?, entry? }`.
+
+**Reasons.** Both commands print the same reason codes:
+
+| Reason | Meaning |
+|---|---|
+| `no-run` | the run id does not exist |
+| `not-git` | the project is not a git repository with a commit |
+| `not-committed` | the run has no committed result branch |
+| `head-moved` | the result branch tip is no longer the run's recorded head |
+| `no-entry` | the run has no review |
+| `ledger-corrupt` | a line of the review ledger does not parse (it is never skipped) |
+| `replayed` | a `review_id` appears twice in the ledger |
+| `wrong-version` | the run was reviewed only at another head, or another base |
+| `stale-input` | the task, follow-ups or repo guidance changed after the review |
+| `verify-missing` | the project has verify commands and the run has no passing verify bound to a tree |
+| `verify-stale` | files changed during or after verify: the tree of the head is not what verify ran on |
+| `runtime-missing` | two meanings, told apart by the detail: the review has no reviewer runtime, or the implementer's runtime is unknown (needed when `verify.cross_runtime` is on) |
+| `runtime-policy` | a cross-runtime review is required (`verify.cross_runtime: true` or `verify.require_solo_review: true`) and the reviewer is configured on, or answered on, one of the runtimes the run ran on (`impl_runtime`: every runtime of the run's successful, non-read-only wakes, of any agent). `submit` refuses a configured one before the call and records nothing when a fallback answers on one. `submit` also prints it when the run recorded no such wake; the gate prints `runtime-missing` for that case |
+| `verdict-changes_requested` / `verdict-fail` | the latest review of this head is not a pass |
+| `retry-limit` | `submit` refuses when the run already has two `changes_requested` reviews, without looking for a later pass. The gate prints it only when the latest review of the head is not a pass and the run has two or more `changes_requested` |
+| `requirements-too-large` / `requirements-not-text` / `requirements-unreadable` | the review input could not be built (requirements over 256 KiB, not valid text, not readable); they replace `stale-input` only when the digest is missing for that reason |
+
+`submit` can also stop with `reviewer-unknown` (not in the global library), `reviewer-is-implementer` (the reviewer is the run's lead or an agent that woke in the run), `call-failed`, `no-verdict` (no `REVIEW_VERDICT:` line in the reply) or `voided` (the checkout or a ref changed during the review, see [how it works](how-it-works.md#independent-review-gate)). Each prints a `Next:` hint; `cancelled` exits `130`.
+
 ## eval
 
 **Usage:** `eval trend [-p name] [--playbook type] [--window n] [--json]` · `eval changes [-p name] [--playbook type] [--window n] [--json]` · `eval wakes [-p name] [--playbook type] [--window n] [--run id] [--json]` · `eval context [-p name] [--playbook type] [--window n] [--run id] [--json]` · `eval tasks [-p name] [--window n] [--run id] [--json]`

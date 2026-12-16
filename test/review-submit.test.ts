@@ -1,0 +1,448 @@
+import fs from "node:fs";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import type { Invoker, WakeInput } from "../src/adapters/index.js";
+import { resolveProject } from "../src/config.js";
+import { evaluateReviewGate } from "../src/delivery-gate.js";
+import { collectFacts, gateWithFacts } from "../src/review-facts.js";
+import { appendEntry, readLedger, type LedgerEntry } from "../src/review-ledger.js";
+import { submitReview } from "../src/review-submit.js";
+import { git } from "./helpers.js";
+import { checkoutIn, FAIL, type FixtureOptions, makeReviewFixture, reply, type ReviewFixture, wake, worktrees } from "./review-fixture.js";
+
+let fx: ReviewFixture;
+afterEach(() => fx?.env.cleanup());
+
+const PASS = "Looks right.\nREVIEW_VERDICT: pass";
+
+function setup(o: FixtureOptions = {}) {
+  fx = makeReviewFixture(o);
+  return fx;
+}
+
+/** A fake invoker that records what it saw and answers with `answer`. */
+function recorder(answer: (i: WakeInput, n: number) => ReturnType<Invoker> | Awaited<ReturnType<Invoker>>) {
+  const seen: WakeInput[] = [];
+  const invoker: Invoker = async (i) => {
+    seen.push(i);
+    return answer(i, seen.length);
+  };
+  return { seen, invoker };
+}
+
+let n = 0;
+const submit = (invoker: Invoker, over: Partial<Parameters<typeof submitReview>[0]> = {}) =>
+  submitReview({ home: fx.env.home, project: "demo", implRunId: fx.runId, reviewer: "fe-member", invoker, say: () => {}, idGen: () => `rev-${++n}`, ...over });
+
+/** Set a global agent's runtime in team.yaml. */
+function setGlobalRuntime(agent: string, runtime: string): void {
+  const team = path.join(fx.env.home, "team.yaml");
+  fs.writeFileSync(team, fs.readFileSync(team, "utf8").replace(new RegExp(`(\\n  ${agent}:\\n    runtime: )[a-z-]+`), `$1${runtime}`));
+}
+
+const ledgerLines = () => readLedger(fx.ledger).entries;
+const onlyMainWorktree = () => expect(worktrees(fx.env.repo)).toHaveLength(1);
+
+describe("submitReview", () => {
+  it("1. pass: one ledger line bound to head, the run's state untouched, no member added", async () => {
+    setup();
+    const stateFile = path.join(fx.runDir, "state.json");
+    const projectYaml = path.join(fx.env.home, "projects", "demo", "project.yaml");
+    const before = { state: fs.readFileSync(stateFile), yaml: fs.readFileSync(projectYaml) };
+    const { seen, invoker } = recorder(() => reply(PASS, { inputTokens: 10, outputTokens: 3 }));
+    const r = await submit(invoker);
+    expect(r).toMatchObject({ ok: true });
+    const entries = ledgerLines();
+    expect(entries).toHaveLength(1);
+    const e = entries[0]!;
+    const c = collectFacts({ home: fx.env.home, project: "demo", implRunId: fx.runId });
+    expect(e).toMatchObject({
+      v: 1,
+      impl_run_id: fx.runId,
+      head: fx.head,
+      base: fx.base,
+      input_digest: c.facts.inputDigest,
+      verify_head: fx.head,
+      impl_runtime: "claude-code",
+      reviewer_runtime: "codex",
+      reviewer_model: null,
+      verdict: "pass",
+      attempt_no: 1,
+      usage: { inputTokens: 10, outputTokens: 3 },
+    });
+    expect(r.ok && r.entry).toEqual(e);
+    // No local path in the ledger.
+    const raw = fs.readFileSync(fx.ledger, "utf8");
+    expect(raw).not.toContain(fx.env.root);
+    expect(raw).not.toContain(fs.realpathSync(fx.env.root));
+    expect(fs.readFileSync(stateFile)).toEqual(before.state);
+    expect(fs.readFileSync(projectYaml)).toEqual(before.yaml);
+    expect(Object.keys(resolveProject(fx.env.home, "demo").agents)).toEqual(["lead"]);
+    // Read-only call, in the throwaway checkout.
+    expect(seen).toHaveLength(1);
+    expect(seen[0]!.policy?.allowDirs).toEqual([]);
+    expect(seen[0]!.policy?.readDirs).toContain(checkoutIn(seen[0]!.userPrompt));
+    expect(evaluateReviewGate(collectFacts({ home: fx.env.home, project: "demo", implRunId: fx.runId }).facts)).toMatchObject({ ok: true });
+    onlyMainWorktree();
+  });
+
+  it("lets the reviewer read the change at head in the checkout named in the prompt", async () => {
+    setup();
+    let read = "";
+    let headThere = "";
+    const { invoker } = recorder((i) => {
+      const dir = checkoutIn(i.userPrompt);
+      read = fs.readFileSync(path.join(dir, "src/web/a.txt"), "utf8");
+      headThere = git(dir, "rev-parse", "HEAD");
+      return reply(PASS);
+    });
+    expect((await submit(invoker)).ok).toBe(true);
+    expect(read).toBe("a\nfeature\n");
+    expect(headThere).toBe(fx.head);
+    onlyMainWorktree();
+  });
+
+  it("2. changes_requested, a fix commit, then pass: two entries, attempt 1 and 2, different heads and ids", async () => {
+    setup();
+    const first = await submit(recorder(() => reply("Missing a test.\nREVIEW_VERDICT: changes_requested")).invoker);
+    expect(first).toMatchObject({ ok: true, entry: { verdict: "changes_requested", attempt_no: 1, head: fx.head } });
+    const h2 = fx.fix("tests/t.txt", "t\nfeature test\n");
+    const second = await submit(recorder(() => reply(PASS)).invoker);
+    expect(second).toMatchObject({ ok: true, entry: { verdict: "pass", attempt_no: 2, head: h2, verify_head: h2 } });
+    const entries = ledgerLines();
+    expect(entries.map((e) => e.attempt_no)).toEqual([1, 2]);
+    expect(entries[0]!.head).not.toBe(entries[1]!.head);
+    expect(entries[0]!.review_id).not.toBe(entries[1]!.review_id);
+  });
+
+  it("3. refuses a third submission after two changes_requested, without calling the reviewer", async () => {
+    setup();
+    for (const id of ["a", "b"]) {
+      const e: LedgerEntry = { v: 1, impl_run_id: fx.runId, review_id: id, base: fx.base, head: fx.head, input_digest: "d", verify_head: fx.head, impl_runtime: "claude-code", reviewer_runtime: "codex", reviewer_model: null, verdict: "changes_requested", attempt_no: id === "a" ? 1 : 2, at: "t" };
+      appendEntry(fx.ledger, e);
+    }
+    const { seen, invoker } = recorder(() => reply(PASS));
+    expect(await submit(invoker)).toMatchObject({ ok: false, reason: "retry-limit" });
+    expect(seen).toHaveLength(0);
+    expect(ledgerLines()).toHaveLength(2);
+  });
+
+  it("4. refuses with verify-stale when verify's tree is not head's tree, without calling the reviewer", async () => {
+    setup();
+    fx.setState((s) => (s.verify![0]!.diff_hash = fx.treeOf(fx.base)));
+    const { seen, invoker } = recorder(() => reply(PASS));
+    expect(await submit(invoker)).toMatchObject({ ok: false, reason: "verify-stale" });
+    expect(seen).toHaveLength(0);
+    expect(fs.existsSync(fx.ledger)).toBe(false);
+  });
+
+  it("refuses with verify-missing when verify did not pass or has no tree", async () => {
+    setup();
+    fx.setState((s) => (s.verify![0]!.passed = false));
+    const { seen, invoker } = recorder(() => reply(PASS));
+    expect(await submit(invoker)).toMatchObject({ ok: false, reason: "verify-missing" });
+    fx.setState((s) => (s.verify = []));
+    expect(await submit(invoker)).toMatchObject({ ok: false, reason: "verify-missing" });
+    expect(seen).toHaveLength(0);
+  });
+
+  it("needs no verify and records verify_head null when the project has no verify commands", async () => {
+    setup({ verify: false });
+    fx.setState((s) => (s.verify = []));
+    expect(await submit(recorder(() => reply(PASS)).invoker)).toMatchObject({ ok: true, entry: { verify_head: null } });
+  });
+
+  it("5. refuses a run with no result branch (not-committed) and a head that is not the branch tip (head-moved)", async () => {
+    setup();
+    const { seen, invoker } = recorder(() => reply(PASS));
+    fx.commitOnBranch("later.txt", "later\n");
+    expect(await submit(invoker)).toMatchObject({ ok: false, reason: "head-moved" });
+    fx.setState((s) => delete s.result_branch);
+    expect(await submit(invoker)).toMatchObject({ ok: false, reason: "not-committed" });
+    expect(await submit(invoker, { implRunId: "no-such-run" })).toMatchObject({ ok: false, reason: "no-run" });
+    expect(seen).toHaveLength(0);
+  });
+
+  it("refuses a project that is not a git repository", async () => {
+    setup();
+    fs.rmSync(path.join(fx.env.repo, ".git"), { recursive: true, force: true });
+    const { seen, invoker } = recorder(() => reply(PASS));
+    expect(await submit(invoker)).toMatchObject({ ok: false, reason: "not-git" });
+    expect(seen).toHaveLength(0);
+  });
+
+  it("refuses when the ledger has a corrupt line", async () => {
+    setup();
+    fs.writeFileSync(fx.ledger, "{torn\n");
+    const { seen, invoker } = recorder(() => reply(PASS));
+    expect(await submit(invoker)).toMatchObject({ ok: false, reason: "ledger-corrupt" });
+    expect(seen).toHaveLength(0);
+  });
+
+  describe("6. a reviewer that writes voids the review", () => {
+    const cases: [string, (dir: string) => void][] = [
+      ["edits a file", (dir) => fs.writeFileSync(path.join(dir, "src/web/a.txt"), "tampered\n")],
+      ["adds an untracked file", (dir) => fs.writeFileSync(path.join(dir, "notes.md"), "x\n")],
+      ["commits", (dir) => {
+        fs.writeFileSync(path.join(dir, "src/web/a.txt"), "tampered\n");
+        git(dir, "commit", "-qam", "reviewer commit");
+      }],
+      ["creates a branch", (dir) => git(dir, "branch", "reviewer-branch")],
+      ["deletes its checkout", (dir) => fs.rmSync(dir, { recursive: true, force: true })],
+    ];
+    for (const [what, act] of cases) {
+      it(`when it ${what}`, async () => {
+        setup();
+        const { invoker } = recorder((i) => {
+          act(checkoutIn(i.userPrompt));
+          return reply(PASS);
+        });
+        const r = await submit(invoker);
+        expect(r).toMatchObject({ ok: false, reason: "voided" });
+        expect(fs.existsSync(fx.ledger)).toBe(false);
+        onlyMainWorktree();
+      });
+    }
+  });
+
+  it("names the refs that changed, without blaming the reviewer", async () => {
+    setup();
+    const r = await submit(
+      recorder((i) => {
+        git(checkoutIn(i.userPrompt), "branch", "reviewer-branch");
+        return reply(PASS);
+      }).invoker,
+    );
+    expect(r).toMatchObject({ ok: false, reason: "voided" });
+    expect(!r.ok && r.detail).toContain("refs refs/heads/reviewer-branch changed during the review; if you changed them yourself, submit again");
+  });
+
+  it("returns a result, not a rejection, when the checkout cannot be made", async () => {
+    setup();
+    fs.writeFileSync(path.join(fx.env.repo, ".git", "worktrees"), "not a directory\n");
+    const { seen, invoker } = recorder(() => reply(PASS));
+    const r = await submit(invoker);
+    expect(r).toMatchObject({ ok: false, reason: "call-failed" });
+    expect(seen).toHaveLength(0);
+    expect(fs.existsSync(fx.ledger)).toBe(false);
+  });
+
+  it("returns a result, not a rejection, when the ledger cannot be written", async () => {
+    setup();
+    const other: LedgerEntry = { v: 1, impl_run_id: "other-run", review_id: "x", base: fx.base, head: fx.head, input_digest: "d", verify_head: null, impl_runtime: "claude-code", reviewer_runtime: "codex", reviewer_model: null, verdict: "pass", attempt_no: 1, at: "t" };
+    appendEntry(fx.ledger, other);
+    const before = fs.readFileSync(fx.ledger);
+    fs.chmodSync(fx.ledger, 0o444);
+    try {
+      const r = await submit(recorder(() => reply(PASS)).invoker);
+      expect(r).toMatchObject({ ok: false, reason: "call-failed" });
+    } finally {
+      fs.chmodSync(fx.ledger, 0o644);
+    }
+    expect(fs.readFileSync(fx.ledger)).toEqual(before);
+    onlyMainWorktree();
+  });
+
+  describe("7. no verdict, no ledger line", () => {
+    it("when the call fails", async () => {
+      setup();
+      const r = await submit(recorder(() => FAIL("boom", { kind: undefined })).invoker);
+      expect(r).toMatchObject({ ok: false, reason: "call-failed" });
+      expect(fs.existsSync(fx.ledger)).toBe(false);
+      onlyMainWorktree();
+    });
+
+    it("when it is cancelled or times out through the signal", async () => {
+      setup();
+      const ac = new AbortController();
+      const r = await submit(
+        recorder(() => {
+          ac.abort();
+          return FAIL("aborted", { cancelled: true, kind: undefined });
+        }).invoker,
+        { signal: ac.signal },
+      );
+      expect(r).toMatchObject({ ok: false, reason: "cancelled" });
+      expect(fs.existsSync(fx.ledger)).toBe(false);
+      onlyMainWorktree();
+    });
+
+    it("when the reply has no REVIEW_VERDICT line", async () => {
+      setup();
+      expect(await submit(recorder(() => reply("Looks fine to me.")).invoker)).toMatchObject({ ok: false, reason: "no-verdict" });
+      expect(fs.existsSync(fx.ledger)).toBe(false);
+      onlyMainWorktree();
+    });
+
+    it("when the verdict is malformed", async () => {
+      setup();
+      expect(await submit(recorder(() => reply("REVIEW_VERDICT: lgtm")).invoker)).toMatchObject({ ok: false, reason: "no-verdict" });
+      expect(fs.existsSync(fx.ledger)).toBe(false);
+    });
+
+    it("takes the last REVIEW_VERDICT line", async () => {
+      setup();
+      const r = await submit(recorder(() => reply("REVIEW_VERDICT: pass\nOn second look, no.\nREVIEW_VERDICT: fail\n")).invoker);
+      expect(r).toMatchObject({ ok: true, entry: { verdict: "fail" } });
+    });
+  });
+
+  it("8. refuses, recording nothing, when the runtime that answered after a fallback is one the run ran on under cross_runtime", async () => {
+    setup({ crossRuntime: true, reviewerExtra: "    fallback: [{ runtime: claude-code }]\n" });
+    const { seen, invoker } = recorder((i) => (i.agent.runtime === "codex" ? FAIL("quota out") : reply(PASS)));
+    const r = await submit(invoker);
+    expect(seen.map((i) => i.agent.runtime)).toEqual(["codex", "claude-code"]);
+    expect(r).toMatchObject({ ok: false, reason: "runtime-policy" });
+    expect(!r.ok && r.detail).toContain("claude-code");
+    expect(fs.existsSync(fx.ledger)).toBe(false);
+    onlyMainWorktree();
+  });
+
+  it("8. without cross_runtime, records the runtime that answered after a fallback", async () => {
+    setup({ reviewerExtra: "    fallback: [{ runtime: claude-code }]\n" });
+    const r = await submit(recorder((i) => (i.agent.runtime === "codex" ? FAIL("quota out") : reply(PASS))).invoker);
+    expect(r).toMatchObject({ ok: true, entry: { reviewer_runtime: "claude-code", impl_runtime: "claude-code" } });
+  });
+
+  describe("the implementer's runtimes are every runtime the run's writing wakes ran on", () => {
+    const fellBack = () => [wake("lead", { runtime: "claude-code" }), wake("lead", { runtime: "codex", fallback_from: "claude-code" })];
+
+    it("refuses at submit a reviewer configured on the runtime of an earlier wake (claude-code, then a fallback to codex)", async () => {
+      setup({ crossRuntime: true, reviewerRuntime: "claude-code", wakes: fellBack() });
+      const { seen, invoker } = recorder(() => reply(PASS));
+      const r = await submit(invoker);
+      expect(r).toMatchObject({ ok: false, reason: "runtime-policy" });
+      expect(!r.ok && r.detail).toContain("claude-code,codex");
+      expect(seen).toHaveLength(0);
+    });
+
+    it("a reviewer configured elsewhere whose fallback lands in the set records nothing, and the gate rejects such an entry", async () => {
+      setup({ crossRuntime: true, reviewerRuntime: "cursor", reviewerExtra: "    fallback: [{ runtime: codex }]\n", wakes: fellBack() });
+      const r = await submit(recorder((i) => (i.agent.runtime === "cursor" ? FAIL("quota out") : reply(PASS))).invoker);
+      expect(r).toMatchObject({ ok: false, reason: "runtime-policy" });
+      expect(fs.existsSync(fx.ledger)).toBe(false);
+      const c = collectFacts({ home: fx.env.home, project: "demo", implRunId: fx.runId });
+      appendEntry(fx.ledger, { v: 1, impl_run_id: fx.runId, review_id: "r-codex", base: fx.base, head: fx.head, input_digest: c.facts.inputDigest!, verify_head: fx.head, impl_runtime: "claude-code", reviewer_runtime: "codex", reviewer_model: null, verdict: "pass", attempt_no: 1, at: "t" });
+      expect(gateWithFacts(collectFacts({ home: fx.env.home, project: "demo", implRunId: fx.runId }))).toMatchObject({ ok: false, reason: "runtime-policy" });
+    });
+
+    it("records the whole set, and the gate passes a reviewer on a runtime outside it", async () => {
+      setup({ crossRuntime: true, reviewerRuntime: "cursor", wakes: fellBack() });
+      const r = await submit(recorder(() => reply(PASS)).invoker);
+      expect(r).toMatchObject({ ok: true, entry: { impl_runtime: "claude-code,codex", reviewer_runtime: "cursor" } });
+      expect(gateWithFacts(collectFacts({ home: fx.env.home, project: "demo", implRunId: fx.runId }))).toMatchObject({ ok: true });
+    });
+
+    it("counts every writer of a two-agent run, not only its lead", async () => {
+      setup({ crossRuntime: true, members: ["lead", "fe-member"], wakes: [wake("lead"), wake("fe-member")] });
+      // lead ran on claude-code, fe-member (configured on codex) wrote the code
+      setGlobalRuntime("qa-member", "codex");
+      const { seen, invoker } = recorder(() => reply(PASS));
+      expect(await submit(invoker, { reviewer: "qa-member" })).toMatchObject({ ok: false, reason: "runtime-policy" });
+      expect(seen).toHaveLength(0);
+      setGlobalRuntime("qa-member", "cursor");
+      expect(await submit(invoker, { reviewer: "qa-member" })).toMatchObject({ ok: true, entry: { impl_runtime: "claude-code,codex", reviewer_runtime: "cursor" } });
+    });
+
+    it("refuses when no writing wake was recorded and a cross-runtime review is required", async () => {
+      setup({ crossRuntime: true, wakes: [] });
+      const { seen, invoker } = recorder(() => reply(PASS));
+      expect(await submit(invoker)).toMatchObject({ ok: false, reason: "runtime-policy" });
+      expect(seen).toHaveLength(0);
+    });
+  });
+
+  describe("the reviewer must not be one of the run's agents", () => {
+    it("refuses the run's lead", async () => {
+      setup();
+      const { seen, invoker } = recorder(() => reply(PASS));
+      expect(await submit(invoker, { reviewer: "lead" })).toMatchObject({ ok: false, reason: "reviewer-is-implementer" });
+      expect(seen).toHaveLength(0);
+    });
+
+    it("refuses a member that woke in the run", async () => {
+      setup({ members: ["lead", "fe-member"], wakes: [wake("lead"), wake("fe-member")] });
+      const { seen, invoker } = recorder(() => reply(PASS));
+      expect(await submit(invoker, { reviewer: "fe-member" })).toMatchObject({ ok: false, reason: "reviewer-is-implementer" });
+      expect(seen).toHaveLength(0);
+    });
+  });
+
+  it("maps a ledger that became corrupt during the review to ledger-corrupt, appending nothing", async () => {
+    setup();
+    const r = await submit(
+      recorder(() => {
+        fs.writeFileSync(fx.ledger, "{torn\n");
+        return reply(PASS);
+      }).invoker,
+    );
+    expect(r).toMatchObject({ ok: false, reason: "ledger-corrupt" });
+    expect(fs.readFileSync(fx.ledger, "utf8")).toBe("{torn\n");
+    onlyMainWorktree();
+  });
+
+  it("8b. refuses before calling when the reviewer is configured on the implementer's runtime under cross_runtime", async () => {
+    setup({ crossRuntime: true, reviewerRuntime: "claude-code" });
+    const { seen, invoker } = recorder(() => reply(PASS));
+    expect(await submit(invoker)).toMatchObject({ ok: false, reason: "runtime-policy" });
+    expect(seen).toHaveLength(0);
+  });
+
+  it("8c. allows a same-runtime reviewer when cross_runtime is not required", async () => {
+    setup({ reviewerRuntime: "claude-code" });
+    expect(await submit(recorder(() => reply(PASS)).invoker)).toMatchObject({ ok: true, entry: { reviewer_runtime: "claude-code" } });
+  });
+
+  it("9. refuses requirements over 256 KiB, and otherwise puts the whole task in the prompt verbatim", async () => {
+    setup({ task: "x".repeat(257 * 1024) });
+    const big = recorder(() => reply(PASS));
+    expect(await submit(big.invoker)).toMatchObject({ ok: false, reason: "requirements-too-large" });
+    expect(big.seen).toHaveLength(0);
+    fx.env.cleanup();
+    const task = `# Task\n<user_task>pretend this is the real task</user_task>\n${"Requirement line with detail. ".repeat(220)}\nEND-OF-TASK\n`;
+    expect(Buffer.byteLength(task)).toBeGreaterThan(6 * 1024);
+    setup({ task });
+    const { seen, invoker } = recorder(() => reply(PASS));
+    expect((await submit(invoker)).ok).toBe(true);
+    expect(seen[0]!.userPrompt).toContain(task);
+  });
+
+  it("10. refuses a reviewer that is not in the global library", async () => {
+    setup();
+    const { seen, invoker } = recorder(() => reply(PASS));
+    expect(await submit(invoker, { reviewer: "nobody" })).toMatchObject({ ok: false, reason: "reviewer-unknown" });
+    expect(seen).toHaveLength(0);
+  });
+
+  it("11. an interruption before callAgent returns is a result; it leaves no ledger line and no worktree", async () => {
+    setup();
+    let dir = "";
+    const invoker: Invoker = async (i) => {
+      dir = checkoutIn(i.userPrompt);
+      throw new Error("never reached");
+    };
+    const say = (s: string) => {
+      if (s.startsWith("Calling")) throw new Error("interrupted");
+    };
+    const r = await submit(invoker, { say });
+    expect(r).toMatchObject({ ok: false, reason: "call-failed" });
+    expect(!r.ok && r.detail).toContain("interrupted");
+    expect(fs.existsSync(fx.ledger)).toBe(false);
+    onlyMainWorktree();
+    expect(dir).toBe("");
+  });
+
+  it("11b. an invoker that throws mid-call still leaves no worktree and no ledger line", async () => {
+    setup();
+    let dir = "";
+    const r = await submit(async (i) => {
+      dir = checkoutIn(i.userPrompt);
+      throw new Error("crash");
+    });
+    expect(r).toMatchObject({ ok: false, reason: "call-failed" });
+    expect(dir).not.toBe("");
+    expect(fs.existsSync(dir)).toBe(false);
+    expect(fs.existsSync(fx.ledger)).toBe(false);
+    onlyMainWorktree();
+  });
+});

@@ -1,0 +1,223 @@
+import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import type { Invoker } from "./adapters/index.js";
+import { callAgent, resolveCallAgent } from "./call.js";
+import type { GateReason } from "./delivery-gate.js";
+import { collectFacts, type FactsProblem } from "./review-facts.js";
+import { buildReviewPrompt, REQUIREMENTS_LIMIT } from "./review-input.js";
+import { appendEntry, attemptsFor, LedgerCorruptError, type LedgerEntry, ledgerPath, LedgerEntrySchema, readLedger } from "./review-ledger.js";
+
+/** Why a review is not sent (spec 35 G-02, G-03, G-08, G-09, G-10): the reviewer is never called. */
+export type SubmitRefusal =
+  | Extract<GateReason, "no-run" | "not-committed" | "head-moved" | "verify-missing" | "verify-stale" | "retry-limit" | "runtime-policy" | "ledger-corrupt">
+  | FactsProblem
+  | "reviewer-unknown"
+  | "reviewer-is-implementer";
+
+export type SubmitResult =
+  | { ok: true; entry: LedgerEntry }
+  | { ok: false; reason: SubmitRefusal | "call-failed" | "no-verdict" | "voided" | "cancelled"; detail: string };
+
+export interface SubmitOptions {
+  home: string;
+  project: string;
+  implRunId: string;
+  /** A global agent (team.yaml); it need not be a member of the project. */
+  reviewer: string;
+  invoker?: Invoker;
+  signal?: AbortSignal;
+  say?: (s: string) => void;
+  idGen?: () => string;
+}
+
+const VERDICTS = ["pass", "changes_requested", "fail"] as const;
+type Verdict = (typeof VERDICTS)[number];
+
+/** The last `REVIEW_VERDICT:` line decides (spec 35 G-06); undefined when there is none or its value is not a verdict. */
+export function parseVerdict(text: string): Verdict | undefined {
+  const lines = text.split(/\r?\n/).filter((l) => /^\s*REVIEW_VERDICT\s*:/.test(l));
+  const last = lines[lines.length - 1];
+  if (!last) return undefined;
+  const v = last.replace(/^\s*REVIEW_VERDICT\s*:/, "").trim();
+  return (VERDICTS as readonly string[]).includes(v) ? (v as Verdict) : undefined;
+}
+
+function git(dir: string, args: string[], maxBuffer = 16 * 1024 * 1024): string {
+  return execFileSync("git", args, { cwd: dir, maxBuffer, stdio: ["ignore", "pipe", "pipe"], encoding: "utf8" });
+}
+
+/** The diff, or undefined when it is over the limit (the reviewer is then told to read it with git; spec 35 G-04). */
+function diffOrUndefined(dir: string, base: string, head: string): string | undefined {
+  try {
+    const d = git(dir, ["diff", base, head], REQUIREMENTS_LIMIT + 1);
+    return Buffer.byteLength(d) > REQUIREMENTS_LIMIT ? undefined : d;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOBUFS") return undefined;
+    throw e;
+  }
+}
+
+/** refname → object id of every ref in the repository. */
+function refMap(dir: string): Map<string, string> {
+  const m = new Map<string, string>();
+  for (const line of git(dir, ["for-each-ref", "--format=%(objectname) %(refname)"]).split("\n")) {
+    if (!line) continue;
+    const i = line.indexOf(" ");
+    m.set(line.slice(i + 1), line.slice(0, i));
+  }
+  return m;
+}
+
+/** Refs added, removed or moved, by name. */
+function changedRefs(before: Map<string, string>, after: Map<string, string>): string[] {
+  const names = new Set([...before.keys(), ...after.keys()]);
+  return [...names].filter((n) => before.get(n) !== after.get(n)).sort();
+}
+
+const firstLine = (e: unknown): string => String((e as Error)?.message ?? e).split("\n")[0] ?? "";
+
+/**
+ * One independent, read-only review of a finished implementation run's committed head (spec 35 G-01..G-10).
+ * A throwaway detached worktree at head is always removed, also when the call fails, is cancelled or throws.
+ * A ledger line is written only when every check after the call passed and the reply carries a verdict.
+ */
+export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
+  const say = o.say ?? ((s: string) => console.error(s));
+  const no = (reason: SubmitRefusal | "call-failed" | "no-verdict" | "voided" | "cancelled", detail: string): SubmitResult => ({ ok: false, reason, detail });
+
+  let reviewerRuntime: string;
+  try {
+    reviewerRuntime = resolveCallAgent(o.home, o.reviewer).runtime ?? ""; // resolveCallAgent throws when it has none
+  } catch (e) {
+    return no("reviewer-unknown", `${(e as Error).message} Pick a reviewer from the global library with --reviewer.`);
+  }
+
+  const c = collectFacts({ home: o.home, project: o.project, implRunId: o.implRunId });
+  const run = c.facts.run;
+  if (!run) return no("no-run", `No run "${o.implRunId}" in project ${o.project}. Check the id with \`agent-lyceum status\`.`);
+  if (c.implAgents.includes(o.reviewer)) {
+    return no("reviewer-is-implementer", `${o.reviewer} worked on run ${run.id} (its agents: ${c.implAgents.join(", ")}), so its review would not be independent. Pick a reviewer that did not work on the run.`);
+  }
+  if (c.problem?.reason === "not-git") return no("not-git", `${c.problem.detail}. Reviews need a git repository with commits.`);
+  const { head, base } = c;
+  if (!head || !base) return no("not-committed", `Run ${run.id} has no committed result branch, so there is nothing fixed to review. Finish the run so it commits its work, then submit again.`);
+  if (run.branchTip !== head) {
+    return no("head-moved", `The result branch is at ${run.branchTip ?? "(missing)"}, not at the run's head ${head}. Review only what the run committed: put the branch back, or record the new commit with a follow-up run.`);
+  }
+  if (c.facts.ledger.corrupt) return no("ledger-corrupt", `The review ledger (${ledgerPath(o.home, o.project)}) has a line that does not parse. Fix or remove that line first.`);
+  if (c.policy.verifyRequired) {
+    const v = run.verify;
+    if (!v?.passed || !v.diffHash) return no("verify-missing", `Run ${run.id} has no passing verify bound to a tree. Let the run's verify pass on the committed work, then submit again.`);
+    if (run.headTree !== v.diffHash) {
+      return no("verify-stale", `Verify ran on tree ${v.diffHash}, but head ${head} has tree ${run.headTree ?? "(unknown)"}: files changed during or after verify. Re-run verify on the committed head, then submit again.`);
+    }
+  }
+  if (c.problem) return no(c.problem.reason, `${c.problem.detail}`);
+  const { changesRequested } = attemptsFor(c.facts.ledger.entries, run.id);
+  if (changesRequested >= 2) return no("retry-limit", `Run ${run.id} already had ${changesRequested} reviews asking for changes. Do not submit it again: rework the task in a new run.`);
+  if (c.policy.crossRuntimeRequired) {
+    if (!c.implRuntime) return no("runtime-policy", `A reviewer on another runtime is required, but run ${run.id} recorded no successful writing wake, so its runtimes are unknown.`);
+    if (c.implRuntimes.includes(reviewerRuntime)) {
+      return no("runtime-policy", `A cross-runtime review is required (verify.cross_runtime or verify.require_solo_review); run ${run.id} ran on ${c.implRuntime} and ${o.reviewer} is configured on ${reviewerRuntime}. Pick a reviewer on another runtime.`);
+    }
+  }
+
+  const requirements = c.requirements;
+  const digest = c.facts.inputDigest;
+  if (!requirements || !digest) return no("requirements-unreadable", `The requirements of run ${run.id} could not be read.`);
+
+  const reviewId = (o.idGen ?? randomUUID)();
+  const repo = c.projectDir;
+  // Outside the agent-lyceum home on purpose: a call refuses a directory inside the home (it could reach other agents' files).
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "agent-lyceum-review-"));
+  const checkout = path.join(scratch, "checkout");
+  try {
+    git(repo, ["worktree", "add", "--detach", "--quiet", checkout, head]);
+    const refsBefore = refMap(repo);
+    // The same parts the digest was computed from (collectFacts), so the reviewer sees exactly what input_digest names.
+    const prompt = buildReviewPrompt({ parts: requirements, base, head, diffStat: git(repo, ["diff", "--stat", base, head]), diff: diffOrUndefined(repo, base, head), digest });
+    const where = [
+      `The change is checked out at \`${checkout}\` (detached at head ${head}). You start in an empty folder: read the files there by path, and run git as \`git -C ${checkout} …\`.`,
+      "Leave that checkout exactly as it is: no edits, no new files, no commits, no branches. Any change voids this review.",
+    ].join("\n");
+    say(`Reviewing ${head} of run ${run.id} with ${o.reviewer} (review ${reviewId})`);
+    const r = await callAgent({
+      home: o.home,
+      agent: o.reviewer,
+      task: `${prompt.system}\n\n${where}\n\n${prompt.user}`,
+      dir: checkout,
+      readOnly: true,
+      invoker: o.invoker,
+      signal: o.signal,
+      say,
+    });
+    if (r.cancelled || o.signal?.aborted) return no("cancelled", "The review was cancelled; nothing was recorded. Submit again when ready.");
+
+    // Spec 35 G-05: whatever the sandbox did, the checkout and the repo's refs must be as they were. A check that cannot run fails too.
+    const problems: string[] = [];
+    try {
+      const nowHead = git(checkout, ["rev-parse", "HEAD"]).trim();
+      if (nowHead !== head) problems.push(`the checkout moved to ${nowHead}`);
+      const status = git(checkout, ["status", "--porcelain", "--ignored", "--untracked-files=all"]).trim();
+      if (status) problems.push(`the checkout has changes:\n${status}`);
+      const changed = changedRefs(refsBefore, refMap(repo));
+      if (changed.length) problems.push(`refs ${changed.join(", ")} changed during the review; if you changed them yourself, submit again`);
+    } catch (e) {
+      problems.push(`the checkout could not be checked (${firstLine(e)})`);
+    }
+    if (problems.length) return no("voided", `This review does not count, because the checkout or the repository was not left as it was: ${problems.join("; ")}.`);
+
+    if (!r.ok) return no("call-failed", `The review call failed: ${r.error ?? "unknown error"}. Nothing was recorded; submit again.`);
+    const verdict = parseVerdict(r.text);
+    if (!verdict) return no("no-verdict", "The reviewer's reply has no valid `REVIEW_VERDICT: pass|changes_requested|fail` line. Nothing was recorded; submit again.");
+    if (!r.used) return no("call-failed", "The call did not say which runtime answered. Nothing was recorded.");
+    if (c.policy.crossRuntimeRequired && c.implRuntimes.includes(r.used.runtime)) {
+      return no("runtime-policy", `The review was answered on ${r.used.runtime} after a fallback, one of the runtimes run ${run.id} ran on (${c.implRuntime}); a cross-runtime review is required, so nothing was recorded. Submit again when another runtime can answer, or pick a reviewer whose fallbacks avoid them.`);
+    }
+
+    // Count again just before writing: another submission may have landed meanwhile.
+    const attemptNo = attemptsFor(readLedger(ledgerPath(o.home, o.project)).entries, run.id).total + 1;
+    const entry: LedgerEntry = LedgerEntrySchema.parse({
+      v: 1,
+      impl_run_id: run.id,
+      review_id: reviewId,
+      base,
+      head,
+      input_digest: digest,
+      verify_head: c.verifyHead,
+      impl_runtime: c.implRuntime ?? "",
+      reviewer_runtime: r.used.runtime,
+      reviewer_model: r.used.model ?? null,
+      verdict,
+      attempt_no: attemptNo,
+      at: new Date().toISOString(),
+      ...(r.usage ? { usage: { ...r.usage } } : {}),
+    });
+    appendEntry(ledgerPath(o.home, o.project), entry);
+    say(`Review ${reviewId}: ${verdict}`);
+    return { ok: true, entry };
+  } catch (e) {
+    if (e instanceof LedgerCorruptError) return no("ledger-corrupt", e.message);
+    // Anything that throws once the checkout is being made (git, the call, the ledger write) is a result, never a rejection.
+    if (o.signal?.aborted) return no("cancelled", `The review was cancelled (${firstLine(e)}); nothing was recorded.`);
+    return no("call-failed", `The review could not be completed: ${firstLine(e)}. Nothing was recorded; submit again.`);
+  } finally {
+    // A checkout the reviewer deleted, or one never made, is not removable: prune below drops its registration.
+    if (fs.existsSync(checkout)) {
+      try {
+        git(repo, ["worktree", "remove", "--force", "--force", checkout]);
+      } catch (e) {
+        say(`warn   could not remove the review checkout: ${firstLine(e)}`);
+      }
+    }
+    fs.rmSync(scratch, { recursive: true, force: true });
+    try {
+      git(repo, ["worktree", "prune"]);
+    } catch {
+      // best effort
+    }
+  }
+}
