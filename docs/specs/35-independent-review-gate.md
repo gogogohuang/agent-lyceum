@@ -33,8 +33,8 @@
 | G-04 | **Review 輸入由 harness 提供。** 「需求包」＝實作 Run 的 `task.md` 全文＋依序的 `followups/*.md`＋head 上的 repo 指引檔（`AGENTS.md`、`CLAUDE.md`，有才算）。直接嵌入原檔，不截斷（總量超過 256 KiB 就拒絕送審，不靜默截斷）；`input_digest`＝sha256(各部分以「標籤＋長度＋位元組」串接)。審查 prompt 另含 base、head、`git diff --stat` 與 diff（超過 256 KiB 只給 stat 並要求 reviewer 用 git 讀）。信件或實作者的 `done` 本文不進 prompt，也不能取代需求包。 |
 | G-05 | **唯讀、拋棄式 checkout。** 在專案 repo 建 `git worktree add --detach` 到 head，cwd 為該目錄，用唯讀政策（repo 可讀、不可寫、沒有信箱、不寫記憶／提案）；呼叫結束後檢查 worktree 的 HEAD 仍是 head、沒有改動、專案 repo 的 refs 沒有變：任一不成立，整次 verdict 作廢（不寫 ledger，exit `1`）。最後移除 worktree。 |
 | G-06 | **verdict 是該次呼叫的結構化輸出。** reviewer 的最終回覆必須有一行 `REVIEW_VERDICT: pass|changes_requested|fail`（取最後一次出現），其餘文字為審查意見。沒有、格式錯、呼叫失敗、逾時、被取消：不寫 ledger。 |
-| G-07 | **記錄實際 runtime。** ledger 記錄 reviewer 實際跑的 runtime 與 model（含 fallback 之後）與實作者的實際 runtime（`state.last_wake` 有就用，否則設定值）。 |
-| G-08 | **跨 runtime 政策。** `verify.cross_runtime: true`（含單成員專案的 `require_solo_review`）時為必要政策；預設維持 warn。必要時送審前先拒絕「設定上同 runtime」，Gate 再以**實際** runtime 判定；找不到合格 reviewer 不放行。 |
+| G-07 | **記錄實際 runtime。** ledger 記錄 reviewer 實際跑的 runtime 與 model（含 fallback 之後）與實作者的實際 runtime 集合：Run 裡任何 agent 成功且非唯讀的喚醒所跑過的每個 runtime（`wakes[].runtime`；沒記的喚醒以該 agent 當下設定值計），排序後以 `,` 串接成 `impl_runtime`。reviewer 不能是該 Run 的 lead 或在該 Run 醒過的 agent。 |
+| G-08 | **跨 runtime 政策。** `verify.cross_runtime: true`（含單成員專案的 `require_solo_review`）時為必要政策；預設維持 warn。必要時送審前先拒絕「設定在集合內的 runtime」，fallback 實際落在集合內時不寫 ledger，Gate 再以**實際** runtime 對整個集合判定；找不到合格 reviewer 不放行。 |
 | G-09 | **退回計數在 ledger。** 以 `impl_run_id` 為 key，累計 `changes_requested`；已有 2 次後，第 3 次送審前拒絕。 |
 | G-10 | **ledger。** `<project root>/review-ledger.jsonl`，append-only，每行一筆（schema 見 35.4），寫入用獨占鎖與一次 append；損壞的行讓 Gate 拒絕（不略過）。 |
 | G-11 | **Gate 是純函式。** `evaluateReviewGate(input)` 只依 ledger 與事實，不讀 Agent 自述；`agent-lyceum review gate <impl-run-id>` 蒐集事實後呼叫它：通過 exit `0`，拒絕 exit `1` 並印出原因代碼。Gate 通過不改寫實作 Run 的 `partial`。 |
@@ -56,6 +56,8 @@
 `no-run`（找不到實作 Run）、`not-committed`（沒有 result branch）、`head-moved`（branch tip ≠ 紀錄的 head）、`no-entry`、`ledger-corrupt`、`replayed`（review_id 重複）、`wrong-version`（紀錄的 base／head 與現在不同）、`stale-input`（digest 不同）、`verify-missing`、`verify-stale`（tree ≠ diff_hash 或 verify_head ≠ head）、`runtime-missing`、`runtime-policy`（必要跨 runtime 但實際相同）、`verdict-<v>`（最新一筆不是 pass）、`retry-limit`。同一個 head 有多筆時，以最新一筆為準。
 
 `review gate` 另外會印出事實收集階段的代碼（不屬於純 Gate，但同樣 exit 1）：`not-git`（不是有 commit 的 git repo）、`requirements-too-large`、`requirements-not-text`、`requirements-unreadable`（需求輸入讀不到或不合規，因而沒有 digest；只在原本會回 `stale-input` 時取代它）。`runtime-missing` 有兩種意思（審查者 runtime 沒記錄，或實作者 runtime 未知），以 detail 字串區分。
+
+`review submit` 另有送審前的代碼 `reviewer-is-implementer`（reviewer 是實作 Run 的 lead，或在該 Run 醒過的 agent）。
 
 ## 35.6 驗收
 

@@ -897,7 +897,7 @@ const REVIEW_NEXT: Record<string, string> = {
   "verify-missing": "Let the run's verify pass on the committed work, then submit a review.",
   "verify-stale": "Files changed during or after verify. Re-run verify on the committed head, then submit a new review.",
   "runtime-missing": "Read the detail: the reviewer's or the implementer's runtime was not recorded. Submit a new review.",
-  "runtime-policy": "verify.cross_runtime needs a reviewer on another runtime than the implementer's. Submit with a reviewer on another runtime.",
+  "runtime-policy": "A cross-runtime review is required (verify.cross_runtime or verify.require_solo_review). Submit with a reviewer whose runtime, and whose fallbacks, are none of the runtimes the run ran on.",
   "retry-limit": "Two reviews already asked for changes. Rework the task in a new run.",
   "verdict-changes_requested": "Fix what the review asked for in a follow-up run, then submit a new review.",
   "verdict-fail": "The review failed the change. Rework the task in a new run.",
@@ -905,6 +905,7 @@ const REVIEW_NEXT: Record<string, string> = {
   "requirements-not-text": "The task or requirements are not valid text. Fix the file, then submit again.",
   "requirements-unreadable": "The requirements could not be read. Check the run's task.md, then submit again.",
   "reviewer-unknown": "Pick a reviewer from the global library with --reviewer.",
+  "reviewer-is-implementer": "Pick a reviewer from the global library that did not work on the run.",
   "call-failed": "Nothing was recorded. Submit again.",
   "no-verdict": "Nothing was recorded. Submit again.",
   voided: "Nothing was recorded. Submit again.",
@@ -922,16 +923,16 @@ function runIdFor(pr: ResolvedProject, query: string): string {
 
 const review = program
   .command("review")
-  .summary("Have an independent agent review a finished run, and check that a delivery has that review")
+  .summary("Have an independent agent review a run with a committed result branch, and check that a delivery has that review")
   .description(
-    "An independent review of what a finished run committed, and the gate that decides whether it may be delivered.\n\n" +
+    "An independent review of what a run with a committed result branch committed, and the gate that decides whether it may be delivered.\n\n" +
       "Subcommands:\n  - submit: one read-only review of the run's committed head by a global-library agent; it is recorded in the project's review ledger\n  - gate: check that the run's current head has a passing review that still holds (reads only)\n\n" +
       "A review does not change the run. Whether a delivery may go ahead is the gate's answer, not the verdict alone.",
   );
 
 review
   .command("submit <run>")
-  .description("Review the committed head of a finished run once, read-only, with a global-library agent.\n\n  - exits 0 when a verdict was recorded, whether it is pass or changes_requested; the gate decides\n  - exits 1 when the review was refused, voided or failed: nothing is recorded")
+  .description("Review the committed head of a run with a committed result branch once, read-only, with a global-library agent.\n\n  - exits 0 when a verdict was recorded, whether it is pass, changes_requested or fail; the gate decides\n  - exits 1 when the review was refused, voided or failed: nothing is recorded\n  - exits 130 when cancelled")
   .requiredOption("--reviewer <agent>", "a global-library agent that reviews")
   .option("-p, --project <name>")
   .action(async (runQuery: string, opts: { reviewer: string; project?: string }) => {
