@@ -71,7 +71,9 @@ it.each([false, true])("settles a mixed-runtime solo run without a rejected wake
     invoker: async (i) => {
       wakes += 1;
       expect(i.userPrompt).toContain("external review");
-      expect(i.userPrompt).toContain("Do not report `partial` because of the pending review");
+      expect(i.userPrompt).toContain("Do not report `partial` because of the missing review");
+      expect(i.userPrompt).toContain("review submit");
+      expect(i.userPrompt).not.toContain("arranges it after");
       expect(i.userPrompt).not.toContain("will finish partial");
       expect(i.userPrompt).toContain("<user_task");
       if (changed) write(path.join(i.workspace!.dir, "changed.txt"), "changed\n");

@@ -14,7 +14,7 @@ const SOLO_EXTERNAL_PENDING = "Tracked changes require external review by anothe
  * has no verify to bind to (`verify-missing`). So the agent is told to report the outcome of its own work.
  */
 export const SOLO_REVIEW_PROMPT =
-  "Repository changes need an independent external review by another runtime. The harness arranges it after your delivery; you cannot and need not request it. Report the outcome of your own work: send `outcome: completed` when the task is done and your checks passed (the project's verify commands run only on a `completed` report). Do not report `partial` because of the pending review: the harness marks the run `partial` until the review passes.";
+  "Repository changes need an independent external review by another runtime. Nobody arranges it for you: the operator starts it after your delivery with `agent-lyceum review submit <run> --reviewer <agent>`, and the delivery is accepted only when `review gate` passes. Do not tell the user that a review is scheduled or has happened. Report the outcome of your own work: send `outcome: completed` when the task is done and your checks passed (the project's verify commands run only on a `completed` report). Do not report `partial` because of the missing review: the run stays `partial` and review does not change it."
 
 /** The wake-prompt wording for a solo gate note; any other note is shown as is. */
 export function soloGatePrompt(note: string | undefined): string | undefined {

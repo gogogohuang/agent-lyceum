@@ -1,0 +1,9 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { clampRetryLimit } from "./retry.ts";
+
+test("clampRetryLimit keeps the limit between 0 and 5", () => {
+  assert.equal(clampRetryLimit(-3), 0);
+  assert.equal(clampRetryLimit(3), 3);
+  assert.equal(clampRetryLimit(9), 5);
+});

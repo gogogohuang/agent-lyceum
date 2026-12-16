@@ -1,0 +1,15 @@
+dir: <scratch>/real-repo
+team:
+  lead: engineer
+dispatcher:
+  max_rounds: 20
+  wake_timeout_sec: 1500
+  retry: 1
+verify:
+  cross_runtime: true
+  max_rejections: 2
+  commands:
+    - { name: typecheck, run: 'ln -sfn <home>/Documents/gogo/agent-lyceum-s15/node_modules node_modules && pnpm run typecheck', timeout_sec: 300 }
+    - { name: review-submit-tests, run: 'ln -sfn <home>/Documents/gogo/agent-lyceum-s15/node_modules node_modules && npx vitest run test/review-submit.test.ts', timeout_sec: 300 }
+agents:
+  engineer: {}

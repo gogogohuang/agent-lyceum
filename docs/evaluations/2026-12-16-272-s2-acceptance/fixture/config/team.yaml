@@ -1,0 +1,17 @@
+agents:
+  engineer:
+    runtime: codex
+    model: gpt-6.2-sol
+    effort: low
+    agent_md: agents/engineer/AGENT.md
+    memory: { global: agents/engineer/memory }
+  reviewer:
+    runtime: claude-code
+    model: claude-sonnet-5-5
+    agent_md: agents/reviewer/AGENT.md
+    memory: { global: agents/reviewer/memory }
+  reviewer-codex:
+    runtime: codex
+    model: gpt-6.2-sol
+    agent_md: agents/reviewer/AGENT.md
+    memory: { global: agents/reviewer-codex/memory }

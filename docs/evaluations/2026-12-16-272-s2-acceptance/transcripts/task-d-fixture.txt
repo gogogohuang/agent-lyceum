@@ -1,0 +1,12 @@
+# task-d-fixture (s2/s2-task-d)
+# Codex sessions: 01a27f2b-b04b-7532-a278-7677b5689b28
+# Shell commands in order with their exit codes, from the runtime's own event log. Paths are de-identified.
+# "verify.mjs printed" lines come from the command output, not from the agent's report.
+
+## session 01a27f2b-b04b-7532-a278-7677b5689b28
+1. exit=0  git status --short && cat AGENTS.md .agents/skills/verify/SKILL.md src/retry.ts src/retry.test.mts package.json
+2. exit=0  git diff --check && git diff -- src/retry.ts src/retry.test.mts
+3. exit=0  node .agents/skills/verify/verify.mjs
+   verify.mjs printed: {"status":"passed","exitCode":0,"durationMs":169,"command":"npm test","evidence":".evidence/verify-1797429912387.json"}
+4. exit=0  base=<scratch>/home/projects/s2 run=20261216T140458933Z-37bf8525f54de1acf0a99531951bd054 shared="$base/task-memory/$run/_shared" outbox="$base/runs/$run/mail/outbox/engineer" mkdir -p "$shared" "$outbox" cat > "$shared/retry-status.md" <<'EOF' Added the public isRetryable(status: number): boolean export in src/retry.ts. It accepts 429 and integer statuses 50
+command executions: 4

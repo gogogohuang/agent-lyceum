@@ -83,6 +83,8 @@
 
 ## 35.8 #272 S1.5／S2 整合驗收（2026-12-16，main 55ace1e）
 
+可重現的材料（verify Skill、任務文字、設定、各 run 的 shell 指令與 exit code）在 [docs/evaluations/2026-12-16-272-s2-acceptance](../evaluations/2026-12-16-272-s2-acceptance/README.md)。以下的 fixture 專案結果是 smoke test；真實 repo 的結果見「真實 repo」一節。
+
 拋棄式 `AGENT_LYCEUM_HOME` 與單成員專案（不碰使用者的真實設定）；implementer＝codex（gpt-6.2-sol，global agent `engineer`），reviewer＝claude-code（claude-sonnet-5-5，global agent `reviewer`）；`verify.cross_runtime: true`，verify 指令 `npm test`。repo 為 `examples/native-context/project` 加上 committed 的 `.agents/skills/context-retrieval` 與一個可執行的 `.agents/skills/verify`（包 `npm test`，輸出 status／exitCode／evidence 檔）。證據取自 Codex 原生 transcript（`~/.codex/sessions`，session id 記在 run 的 `state.json`）；Lyceum 的 run log 只留 token 用量，不留工具事件。
 
 | 任務 | 觀察（取自 transcript，非 agent 自述） |
@@ -101,14 +103,24 @@
 | 步驟 | 結果 |
 |---|---|
 | 送審前 `review gate` | `reject no-entry` |
-| `--reviewer` 為專案 override 才有的名稱／實作者本人／global 的 codex reviewer | `reviewer-unknown`／`reviewer-is-implementer`／（run 沒有 verify 時先被 `verify-missing` 擋下，未到 runtime 檢查） |
+| `--reviewer` 為專案 override 才有的名稱／實作者本人 | `reviewer-unknown`／`reviewer-is-implementer` |
+| 有有效 verify 的交付（run D）以 global 的 codex reviewer 送審 | `runtime-policy`（run 跑在 codex，reviewer 設在 codex）；之後 gate 仍 `reject no-entry`，ledger 沒有該 run 的紀錄。（run A 第一次嘗試時沒有 verify，先被 `verify-missing` 擋下，沒有走到這一步，所以另補 run D） |
 | 以 follow-up 回報 `completed` 後 `review submit --reviewer reviewer` | `pass`；ledger：`impl_runtime: codex`、`reviewer_runtime: claude-code`、`reviewer_model: claude-sonnet-5-5`、`verify_head` ＝ head、`usage` 有值 |
 | `review gate` | `ok`，run 本身仍是 `partial` |
 
 發現：
-1. **單成員 run 第一次交付走不到審查（已在本 PR 修正）。** wake prompt 的 `<completion_gate>` 原本告訴 agent「交付會以 partial 結束」，agent（codex）自己回報 `outcome: partial`；verify 只在 `completed` 時跑，所以沒有 verify 紀錄，`review submit` 回 `verify-missing`，而原訊息要求「讓 verify 通過」卻沒有可執行的辦法（當時走通的路徑是 follow-up 回報 `completed`）。修正：給 agent 的 prompt 改用 `SOLO_REVIEW_PROMPT`（照實回報自己的工作結果，不要因為待審而回報 `partial`；由 harness 把 run 標成 `partial`），run 的 `outcome_note` 與 `doctor` 的措辭不變（`REVIEW_PENDING_MARKERS` 與 `eval tasks` 仍靠它）。`verify-missing` 訊息也補上「只有 `completed` 才跑 verify」。修正後以真實 runtime 重跑（run C，codex → claude-code）：agent 第一次交付就回報 `completed`，有 verify 紀錄，run 仍為 `partial`，不需 follow-up 即可 `review submit` → `pass`、gate `ok`。
+1. **單成員 run 第一次交付走不到審查（已在本 PR 修正）。** wake prompt 的 `<completion_gate>` 原本告訴 agent「交付會以 partial 結束」，agent（codex）自己回報 `outcome: partial`；verify 只在 `completed` 時跑，所以沒有 verify 紀錄，`review submit` 回 `verify-missing`，而原訊息要求「讓 verify 通過」卻沒有可執行的辦法（當時走通的路徑是 follow-up 回報 `completed`）。修正：給 agent 的 prompt 改用 `SOLO_REVIEW_PROMPT`：照實回報自己的工作結果，不要因為缺審查而回報 `partial`；並說明審查不會自動安排，由操作者執行 `review submit <run> --reviewer <agent>`，交付以 `review gate` 為準，run 本身維持 `partial`，不得告訴使用者審查已安排或已完成，run 的 `outcome_note` 與 `doctor` 的措辭不變（`REVIEW_PENDING_MARKERS` 與 `eval tasks` 仍靠它）。`verify-missing` 訊息也補上「只有 `completed` 才跑 verify」。修正後以真實 runtime 重跑（run C，codex → claude-code）：agent 第一次交付就回報 `completed`，有 verify 紀錄，run 仍為 `partial`，不需 follow-up 即可 `review submit` → `pass`、gate `ok`。
 2. **review 的 `pass` 不等於跑過檢查。** reviewer 回覆明說「沒有執行測試或 verify skill」，仍給 `pass`；它還指出測試有一點循環。Gate 只保證「有一筆綁定該 head 的 pass」，不保證正確。
 3. **Reviewer 只認 global 定義。** `review submit` 用 `resolveCallAgent`，不讀 `project.yaml` 的 override：只靠專案 override 才在 codex 上的 reviewer 會以 claude-code 解析，專案內才有的 reviewer 名稱是 `reviewer-unknown`。要用 codex reviewer，必須在 global `team.yaml` 設 `runtime: codex`。不全面遷移既有專案，只在文件寫明。
 4. codex 在只問答的任務第一次只在回覆文字作答、沒有寄 done，被 dispatcher 提醒後才補寄（persona 太偏 member 時發生；改成「唯一的 agent，總是用 done 收尾」的 persona 後沒再發生）。
+
+### 真實 repo
+
+專案為 `agent-lyceum` 本身的 clone（main 55ace1e，無 remote），verify 指令為 `typecheck` 與 `vitest run test/review-submit.test.ts`，同樣 `verify.cross_runtime: true`；任務：為 `parseVerdict` 補測試。
+
+- dispatcher 的第一次 verify 失敗（`typecheck` 找不到 `tsc`：scratch 設定裡的 node_modules 符號連結沒有 `.bin`），agent 修好 worktree 內被忽略的 node_modules 配置後第二次通過，帶 tree。這是這份 scratch 設定的問題，不是 harness 的行為。
+- 以 global 的 codex reviewer 送審：`runtime-policy`，gate `reject no-entry`；改用 claude-code reviewer：`pass`，gate `ok`，ledger 記錄 `impl_runtime: codex`、`reviewer_runtime: claude-code`、`reviewer_model`、`verify_head` 與 usage。
+- 這個 repo 沒有自己的 Skill，所以這一次驗的是 S1.5 不是 S2。
+- 沒有測：不存在任何合格 reviewer 時整體維持 blocked/partial 的「設定層」情境（如專案只有 codex agent 可用）；已有的 fake invoker 單元測試涵蓋 fallback 落在同 runtime、整個 runtime 集合與 `retry-limit`（`test/review-submit.test.ts`），`runtime-policy` 與 `no-entry` 則以上面兩個真實 run 驗證。
 
 未以真實 runtime 測：`retry-limit`、fallback 落回同 runtime、中斷（已有 fake invoker 測試，見 `test/review-submit.test.ts`）。
