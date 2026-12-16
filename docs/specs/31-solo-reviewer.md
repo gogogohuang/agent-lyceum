@@ -1,6 +1,6 @@
 # 31 solo run 內接 reviewer
 
-狀態：決策已確認（2026-12-06 確認 D-01～D-17，D-06 與 D-14～D-17 採實作計畫版本；31.8 第二、四項已由 D-14、D-15 回答），第一次實作未通過審查，實作待重做（見 31.9）。追蹤：[#189](https://github.com/gogogohuang/agent-lyceum/issues/189)
+狀態：作為 MVI 已由 [spec 35](35-independent-review-gate.md) 取代（同 Run 方案見 #198／#275）。原狀態：決策已確認（2026-12-06 確認 D-01～D-17，D-06 與 D-14～D-17 採實作計畫版本；31.8 第二、四項已由 D-14、D-15 回答），第一次實作未通過審查，實作待重做（見 31.9）。追蹤：[#189](https://github.com/gogogohuang/agent-lyceum/issues/189)
 
 ## 31.1 問題
 

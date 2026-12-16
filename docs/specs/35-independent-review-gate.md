@@ -1,6 +1,6 @@
 # 35 獨立 Review Gate（MVI）
 
-狀態：設計中（#189 的 MVI 版；取代 [spec 31](31-solo-reviewer.md) 的同 Run reviewer，後者為歷史方案，見 PR #198、#275）。追蹤：[#189](https://github.com/gogogohuang/agent-lyceum/issues/189)
+狀態：已實作，待 smoke test（#189 的 MVI 版；真實 runtime 的 smoke test 與 sandbox 對 repo `.git` 的讀取權限尚未驗證；取代 [spec 31](31-solo-reviewer.md) 的同 Run reviewer，後者為歷史方案，見 PR #198、#275）。追蹤：[#189](https://github.com/gogogohuang/agent-lyceum/issues/189)
 
 ## 35.1 問題與範圍
 
