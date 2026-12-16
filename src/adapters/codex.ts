@@ -134,6 +134,9 @@ export function buildCodexInvocation(raw: WakeInput): Invocation {
     "-o",
     lastFile,
   ];
+  // A Solo Run is one agent doing the work itself: no native sub-agents (#282). codex-cli 0.177.4 removes the tool only
+  // for `agents.enabled`; the feature flag alone leaves `spawn_agent` there.
+  if (project.solo === "run") common.push("-c", "agents.enabled=false", "-c", "features.multi_agent=false");
   if (agent.model) common.push("-m", agent.model);
   if (agent.effort) common.push("-c", `model_reasoning_effort="${agent.effort}"`);
   if (agent.allowWeb) common.push("-c", `web_search="${CODEX_WEB_SEARCH[agent.allowWeb]}"`);

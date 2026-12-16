@@ -70,6 +70,17 @@ reviewers:
 
 `review submit` looks a reviewer up in `reviewers:`, then `agents:`, then the global `team.yaml`; runs never wake a `reviewers:` entry. Omit the key for Solo tasks that do not require independent review.
 
+### One Skill folder for every runtime
+
+Codex reads project Skills from `.agents/skills`. Claude Code reads them only from `.claude/skills`. Keep the Skills in `.agents/skills` and commit a link, so there is one copy (a run works in a git worktree, which holds only committed files):
+
+```sh
+mkdir -p .claude && ln -s ../.agents/skills .claude/skills
+git add .agents/skills .claude/skills
+```
+
+If the repository already has a `.claude/skills` folder, move its contents into `.agents/skills` first: `ln -s` would otherwise put the link inside it. Git symlinks need extra setup on Windows, which has not been tested.
+
 ## Parallel instances
 
 A lead can run one member as several instances at once; see [Parallel instances of one member](how-it-works.md#parallel-instances-of-one-member). The only setting is optional:

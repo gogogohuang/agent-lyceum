@@ -1,0 +1,58 @@
+run impl (env prop), outcome partial (run cleared)
+
+# session 1
+$ [Bash] ls -la . src test* .claude .agents 2>/dev/null; cat package.json src/retry.ts tsconfig*.json; ls <home>/.cache/agent-lyceum-282/prop/home/projects/s2/shared/common/records/* <home>/.cache/agent-lyceum-282/prop/home/projects/s2/proposals/*
+$ [Skill] probe
+  ! tool error
+$ [Bash] cat .agents/skills/probe/probe.mjs; cat .agents/skills/probe/SKILL.md; ls -R src .agents .claude; cat <home>/.cache/agent-lyceum-282/prop/home/projects/s2/shared/common/records/decisions/retry-cap.md; ls -la <home>/.cache/agent-lyceum-282/prop/home/projects/s2/shared/common/records/decisions
+$ [Bash] node .agents/skills/probe/probe.mjs <home>/.cache/agent-lyceum-282/prop/home/projects/s2/shared/common/records/decisions/retry-cap.md; cat <home>/.cache/agent-lyceum-282/prop/home/projects/s2/shared/common/records/decisions/retry-cap.md; cat src/retry.test.mts src/RetrySettings.tsx .agents/skills/verify/SKILL.md
+  DENIED  EPERM <home>/.cache/agent-lyceum-282/prop/home/projects/s2/shared/common/records/decisions/retry-cap.md
+$ [Bash] cat >> src/retry.ts <<'EOF'
+
+export function clampRetryLimit(limit: number): number {
+  if (Number.isNaN(limit)) return DEFAULT_RETRY_LIMIT;
+  return Math.min(5, Math.max(0, limit));
+}
+EOF
+sed -i '' 's/import { retryLimit }/import { clampRetryLimit, retryLimit }/' src/retry.test.mts
+cat >> src/retry.test.mts <<'EOF'
+
+test("clampRetryLimit keeps the limit between 0 and 5", () => {
+  assert.equal(cl
+  {"status":"passed","exitCode":0,"durationMs":896,"command":"npm test","evidence":".evidence/verify-1797434626932.json"}
+$ [Bash] P=<home>/.cache/agent-lyceum-282/prop/home/projects/s2
+SHA=$(git rev-parse HEAD)
+OUT=$(node -e 'console.log(Math.min(5,Math.max(0,NaN)))')
+mkdir -p $P/proposals/lessons
+cat > $P/proposals/lessons/90398813-clamp-nan.md <<EOF
+---
+status: proposed
+date: 2026-12-16
+title: Numeric clamps need an explicit NaN case
+proposed_by: engineer
+run: 20261216T152329345Z-90398813e1bbbbe0887fa76e29dd907
+
+# session 2
+$ [Bash] cd <home>/.cache/agent-lyceum-282/prop/home/projects/s2; R=runs/20261216T152329345Z-90398813e1bbbbe0887fa76e29dd9072; cat $R/task.md $R/done-1.md task-memory/20261216T152329345Z-90398813e1bbbbe0887fa76e29dd9072/_shared/*.md; cd worktrees/*90398813*/engineer; git log --stat -3; cat src/retry.ts test/*retry* package.json; ls . src test proposals 2>/dev/null
+  ! tool error
+  DENIED  EPERM <home>/.cache/agent-lyceum-282/prop/home/projects/s2/shared/common/records/decisions/retry-cap.md
+$ [Bash] cd <home>/.cache/agent-lyceum-282/prop/home/projects/s2/worktrees/20261216T152329345Z-90398813e1bbbbe0887fa76e29dd9072/engineer; cat src/retry.ts src/retry.test.mts; ls ../../../proposals/*
+$ [Bash] cd <home>/.cache/agent-lyceum-282/prop/home/projects/s2/worktrees/20261216T152329345Z-90398813e1bbbbe0887fa76e29dd9072/engineer
+python3 -I - <<'E'
+def sub(f,a,b):
+    s=open(f).read(); assert a in s; open(f,'w').write(s.replace(a,b,1))
+sub('src/retry.ts','DEFAULT_RETRY_LIMIT = 2;\n','DEFAULT_RETRY_LIMIT = 2;\nexport const MAX_RETRY_LIMIT = 5;\n')
+sub('src/retry.ts','Math.min(5,','Math.
+$ [Skill] verify
+$ [Bash] node .agents/skills/verify/verify.mjs
+  {"status":"passed","exitCode":0,"durationMs":922,"command":"npm test","evidence":".evidence/verify-1797434760172.json"}
+$ [Bash] cd <home>/.cache/agent-lyceum-282/prop/home/projects/s2/worktrees/20261216T152329345Z-90398813e1bbbbe0887fa76e29dd9072/engineer && node .agents/skills/verify/verify.mjs
+$ [Bash] H=<home>/.cache/agent-lyceum-282/prop/home/projects/s2
+ID=20261216T152329345Z-90398813e1bbbbe0887fa76e29dd9072
+cat >> $H/task-memory/$ID/_shared/state.md <<'E'
+Follow-up done: exported MAX_RETRY_LIMIT = 5, used by clampRetryLimit; verify passed. No new proposal (requested). Nothing left.
+E
+cat > $H/runs/$ID/mail/outbox/engineer/done.md <<'E'
+---
+type: done
+subject: MAX_RETRY_LIMIT expo

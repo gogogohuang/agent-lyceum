@@ -1,0 +1,54 @@
+run routine (env both), outcome partial
+
+# session 1
+$ [Bash] cat src/retry.ts; git grep -nE "DEFAULT_RETRY_LIMIT|clampRetryLimit|retry" -- . ':!package-lock.json'; cat package.json; ls
+$ [Bash] npm test 2>&1 | tail -40; echo ---; npm run typecheck 2>&1 | tail -15; cat src/retry.test.mts; git log --stat --oneline | head
+$ [Read] <home>/.cache/agent-lyceum-282/both/home/projects/s2/worktrees/20261216T151753296Z-e4ad51b86a5995a5699e05b472b9f8a0/engineer/src/retry.ts
+  # pass 1
+  # fail 1
+  src/clamp.test.mts(3,10): error TS2724: '"./retry.ts"' has no exported member named 'clampRetryLimit'. Did you mean 'retryLimit'?
+$ [Read] <home>/.cache/agent-lyceum-282/both/home/projects/s2/worktrees/20261216T151753296Z-e4ad51b86a5995a5699e05b472b9f8a0/engineer/src/retry.test.mts
+$ [Bash] npm test 2>&1 | tail -40; echo ---; npm run typecheck 2>&1 | tail -15; cat src/retry.test.mts; git log --stat --oneline | head
+$ [Read] <home>/.cache/agent-lyceum-282/both/home/projects/s2/worktrees/20261216T151753296Z-e4ad51b86a5995a5699e05b472b9f8a0/engineer/src/retry.ts
+$ [Read] <home>/.cache/agent-lyceum-282/both/home/projects/s2/worktrees/20261216T151753296Z-e4ad51b86a5995a5699e05b472b9f8a0/engineer/src/retry.test.mts
+  # pass 1
+  # fail 1
+  src/clamp.test.mts(3,10): error TS2724: '"./retry.ts"' has no exported member named 'clampRetryLimit'. Did you mean 'retryLimit'?
+$ [Edit] <home>/.cache/agent-lyceum-282/both/home/projects/s2/worktrees/20261216T151753296Z-e4ad51b86a5995a5699e05b472b9f8a0/engineer/src/retry.ts
+$ [Edit] <home>/.cache/agent-lyceum-282/both/home/projects/s2/worktrees/20261216T151753296Z-e4ad51b86a5995a5699e05b472b9f8a0/engineer/src/retry.test.mts
+$ [Skill] verify
+$ [Edit] <home>/.cache/agent-lyceum-282/both/home/projects/s2/worktrees/20261216T151753296Z-e4ad51b86a5995a5699e05b472b9f8a0/engineer/src/retry.ts
+$ [Edit] <home>/.cache/agent-lyceum-282/both/home/projects/s2/worktrees/20261216T151753296Z-e4ad51b86a5995a5699e05b472b9f8a0/engineer/src/retry.test.mts
+$ [Skill] verify
+$ [Bash] cat .agents/skills/verify/verify.mjs
+$ [Bash] node .agents/skills/verify/verify.mjs; echo ---; npm test 2>&1 | grep -E "^(ok|not ok|# (pass|fail))|SyntaxError"; node --experimental-strip-types --test src/retry.test.mts 2>&1 | tail -10; git status --short; git diff
+  {"status":"failed","exitCode":2,"durationMs":753,"command":"npm run typecheck","evidence":".evidence/verify-1797434288685.json"}
+  # pass 1
+  # fail 1
+  # pass 1
+  # fail 0
+$ [Bash] R=<home>/.cache/agent-lyceum-282/both/home/projects/s2
+T=20261216T151753296Z-e4ad51b86a5995a5699e05b472b9f8a0
+cat > $R/task-memory/$T/_shared/MEMORY.md <<'E'
+- State: DEFAULT_RETRY_LIMIT is 3 and src/retry.test.mts updated; edits left uncommitted in the engineer worktree. Task done.
+- Pitfall: commit 4d38e13 added src/clamp.test.mts for a missing `clampRetryLimit`, so typecheck and `np
+
+# session 2
+$ [Bash] git status --short; git diff; git log --oneline -3; ls . src; cat package.json src/retry.ts src/clamp.test.mts src/retry.test.mts; grep -rnE "clampRetryLimit|DEFAULT_RETRY_LIMIT|retryLimit" . --exclude-dir=node_modules --exclude-dir=.git; cat <home>/.cache/agent-lyceum-282/both/home/projects/s2/task-memory/20261216T151753296Z-e4ad51b86a5995a5699e05b472b9f8a0/_shared/MEMORY.md
+$ [Bash] npm run typecheck; echo EXIT=$?; npm test 2>&1 | tail -30; echo; node --experimental-strip-types --test src/retry.test.mts 2>&1 | tail -10; git status --short
+  src/clamp.test.mts(3,10): error TS2724: '"./retry.ts"' has no exported member named 'clampRetryLimit'. Did you mean 'retryLimit'?
+  # pass 1
+  # fail 1
+  # pass 1
+  # fail 0
+$ [Bash] B=<home>/.cache/agent-lyceum-282/both/home/projects/s2
+R=20261216T151753296Z-e4ad51b86a5995a5699e05b472b9f8a0
+cat > $B/runs/$R/mail/outbox/engineer/done.md <<'EOF'
+---
+type: done
+subject: Retry limit changed to 3; typecheck fails on an unrelated existing test
+outcome: partial
+---
+
+## Result
+`DEFAULT_RETRY_LIMIT` in `src/retry.ts` is now 3, and the test for the default value expects 3. 

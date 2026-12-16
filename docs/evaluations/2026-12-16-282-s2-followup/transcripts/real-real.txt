@@ -1,0 +1,36 @@
+run real (env real), outcome completed
+
+# session 1
+$ [Bash] cat AGENTS.md; cat test/review-submit.test.ts | head -60; grep -n "parseVerdict" -r src test; git log --oneline -2; git show --stat HEAD; ls .claude .claude/skills .claude/skills/* 2>/dev/null
+$ [Skill] verify
+$ [Bash] sed -n 25,70p src/review-submit.ts; grep -n "^describe\|^import\|parseVerdict" test/review-submit.test.ts; tail -20 test/review-submit.test.ts
+$ [Bash] python3 - <<'E'
+p="test/review-submit.test.ts"
+s=open(p).read()
+s=s.replace('import { submitReview } from','import { parseVerdict, submitReview } from',1)
+s=s.replace('describe("submitReview", () => {','''describe("parseVerdict", () => {
+  it("returns undefined for a reply with no verdict line", () => {
+    expect(parseVerdict("Looks right.\\nThe change is fine; I would pass it.")).toBeUndefined()
+  {"status":"failed","exitCode":1,"durationMs":613,"command":"npm test","evidence":".evidence/verify-1797434890954.json"}
+$ [Bash] cat .evidence/verify-1797434890954.json; echo; cat package.json; cat .agents/skills/verify/verify.mjs; ls -d node_modules; ls .evidence; git status --short
+    "status": "failed",
+$ [Bash] ls -ld ../../../../../../real/node_modules <home>/.cache/agent-lyceum-282/real/node_modules; timeout 110 npx --no-install vitest run test/review-submit.test.ts --configLoader runner --no-cache 2>&1 | tail -40; echo "---"; npx --no-install biome lint test/review-submit.test.ts 2>&1 | tail -10; git status --short
+$ [Bash] timeout 590 npx --no-install vitest run --configLoader runner --no-cache > "$TMPDIR/full.log" 2>&1; echo EXIT=$?; grep -E "Test Files|Tests |✗|×|FAIL|EPERM" "$TMPDIR/full.log" | head -60; git status --short
+$ [Bash] grep -aE "Test Files|      Tests|review-submit" "$TMPDIR/full.log" | tail -8; grep -aoE "(EPERM|EACCES)[^'\n]*('[^']{0,60})?|operation not permitted[^,]{0,30}" "$TMPDIR/full.log" | sort | uniq -c | sort -rn | head; grep -a "FAIL " "$TMPDIR/full.log" | awk '{print $2,$3}' | sort | uniq -c
+$ [Bash] H=<home>/.cache/agent-lyceum-282/real/home/projects/s2
+S=$H/task-memory/20261216T152801654Z-0cbee67be2bd4dd6684bf08081bf4656/_shared
+cp .evidence/verify-1797434890954.json $S/ && rm .evidence/verify-1797434890954.json && rmdir .evidence
+cat > $S/state.md <<'E'
+State: parseVerdict no-verdict-line test added to test/review-submit.test.ts (uncommitted by me). Nothing left to do.
+Pitfall: 
+$ [Bash] H=<home>/.cache/agent-lyceum-282/real/home/projects/s2
+mkdir -p $H/proposals/lessons && cat > $H/proposals/lessons/0cbee67b-vitest-config-loader-in-sandbox.md <<'E'
+---
+status: proposed
+date: 2026-12-16
+title: Vitest config loading can fail with EPERM in a sandboxed worktree
+proposed_by: engineer
+run: 20261216T152801654Z-0cbee67be2bd4dd6684bf08081bf4656
+evidence:
+  - output: "node .age
+$ [Bash] D=<home>/.cache/agent-lyceum-282/real/home/projects/s2/runs/20261216T152801654Z-0cbee67be2bd4dd6684bf08081bf4656/mail/outbox/engineer; ls $D/rejected; head -8 $D/done.md; wc -l $D/done.md
