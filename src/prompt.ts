@@ -535,9 +535,9 @@ export function buildCallUserPrompt(agent: ResolvedAgent, task: string, project?
 }
 
 /** Everything that goes to the runtime's system prompt, as attributed segments. */
-export function buildSystemPromptParts(project: ResolvedProject, agent: ResolvedAgent): PromptSegment[] {
+export function buildSystemPromptParts(project: ResolvedProject, agent: ResolvedAgent, attemptId?: string): PromptSegment[] {
   if (project.solo && project.reviewer !== undefined && agent.name === project.reviewer) {
-    return buildReviewerSystemPromptParts(project, agent, outboxDir(project, agent.name));
+    return buildReviewerSystemPromptParts(project, agent, outboxDir(project, agent.name, attemptId));
   }
   if (project.solo) return buildSoloSystemPromptParts(project, agent);
   const outbox = outboxDir(project, agent.name);

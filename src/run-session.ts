@@ -29,6 +29,7 @@ import { contextItemBytes, type ContextItem } from "../packages/lyceum-ctx-tool/
 import { memoryRetrievalItems, memoryRetrievalQuery } from "./memory-retrieval-context.js";
 import { retrieveMemory, type MemoryRetrievalResult } from "./memory-retrieval.js";
 import { buildSystemPromptParts, buildUserPromptWithSelection, pickMessages } from "./prompt.js";
+import { revertStaleReviewerDirs, snapshotReviewerDirs, winningAttempt } from "./solo-review-io.js";
 import { collectDrafts, priorFailedAttempts, redoUserPromptParts, type DraftsResult, type PriorAttempt } from "./redo.js";
 import { atomicWrite, readFileCapped, readRegularFileCappedNoFollow } from "./fs-util.js";
 import {
@@ -985,7 +986,9 @@ export class RunSession {
     const spaces = this.leadSpace ? { ...this.batchSpaces, [project.lead]: this.leadSpace } : this.batchSpaces;
     const aproject = Object.keys(spaces).length ? { ...project, workspaces: spaces } : project;
     const coordinate = agent.name === project.lead && !project.solo;
-    const readOnly = coordinate || Boolean(project.solo && state.review_target) || (agent.name !== project.lead && wakeIsReadOnly(unread.map((m) => ({ type: m.meta.type, playbook: m.meta.playbook, read_only: m.meta.read_only }))));
+    // The reviewer of a solo run only reads, and each of its attempts writes into a folder of its own (spec 31).
+    const reviewerWake = Boolean(project.solo) && project.reviewer === agent.name;
+    const readOnly = coordinate || reviewerWake || Boolean(project.solo && state.review_target) || (agent.name !== project.lead && wakeIsReadOnly(unread.map((m) => ({ type: m.meta.type, playbook: m.meta.playbook, read_only: m.meta.read_only }))));
     const joinParts = (parts: ReadonlyArray<{ text: string }>) => parts.map((p) => p.text).join("");
     // Base assembly boundary (system + user Parts, plus the system join the invoker needs). Metrics-only clocks.
     // Wake-local collector: base-build failures are reported on the first actual attempt only (not shared across wakes).
@@ -1154,6 +1157,8 @@ export class RunSession {
     }
     let calls = 0;
     let stoppedByCancel = false;
+    // What the run's attempt folders hold before the reviewer's first attempt: afterwards only the winning attempt's folder may differ.
+    const reviewerBefore = reviewerWake ? snapshotReviewerDirs(runDir) : undefined;
     const outcome = await runWithFallback<WakeResult>({
       candidates,
       deferred,
@@ -1215,6 +1220,9 @@ export class RunSession {
         const round = ++state.rounds;
         const started = Date.now();
         const att = beginAttempt(runDir, claim.id);
+        // The reviewer is told, and allowed, to write only this attempt's folder; everyone else keeps the wake's prompt and policy.
+        const attemptSystemParts = reviewerWake ? buildSystemPromptParts(aproject, agent, att.id) : systemParts;
+        if (reviewerWake) fs.mkdirSync(outboxDir(aproject, agent.name, att.id), { recursive: true });
         // Looked up again for every call: a retry sees what the attempt before it just set aside.
         const redo = this.redoContext(agent.name, messageIds, att.id, attempt);
         const retryN = chain ? ctx.candidateAttempt : attempt;
@@ -1269,6 +1277,7 @@ export class RunSession {
             logDir: attemptLogDir(runDir, att.id),
             userPrompt,
             sessionId,
+            ...(reviewerWake ? { systemPrompt: joinParts(attemptSystemParts), policy: readOnlyPolicy(aproject, agent, { attemptId: att.id }) } : {}),
           },
           agent,
           { event: (name, fields) => log(name, fields) },
@@ -1338,7 +1347,7 @@ export class RunSession {
           log: (event, fields) => log(event, { agent: agent.name, ...fields }),
           build: () => {
             // Attribution stays inside the best-effort build so a throw cannot abort or retry the wake.
-            const context = safePromptSourceBytes([...systemParts, ...finalUserParts], attemptFailures);
+            const context = safePromptSourceBytes([...attemptSystemParts, ...finalUserParts], attemptFailures);
             const beforeParts = redoUserPromptParts(userPartsBeforeSelection, {
               attempt,
               error: ctx.previous?.error,
@@ -1346,7 +1355,7 @@ export class RunSession {
               drafts: redo.drafts,
               taskMemory: agent.memory.task,
             });
-            const before = safePromptSourceBytes([...systemParts, ...beforeParts], attemptFailures);
+            const before = safePromptSourceBytes([...attemptSystemParts, ...beforeParts], attemptFailures);
             const baseRow = buildWakeMetricRow({
               runId: state.run_id,
               round,
@@ -1404,13 +1413,13 @@ export class RunSession {
         }
         if (result.cancelled) {
           // Stopped on purpose: not a failure to report. Its output is set aside (its input stays unread for the resume, below).
-          const parked = parkOutbox(runDir, outboxDir(project, agent.name), att.id);
+          const parked = parkOutbox(runDir, outboxDir(project, agent.name, att.id), att.id);
           fault("park:before-finish");
           finishAttempt(runDir, att.id, "failed", { error: "cancelled", parked });
           return result;
         }
         // A failed attempt's output is never trusted: park it under the attempt, away from the next attempt's result.
-        const parked = parkOutbox(runDir, outboxDir(project, agent.name), att.id);
+        const parked = parkOutbox(runDir, outboxDir(project, agent.name, att.id), att.id);
         fault("park:before-finish");
         finishAttempt(runDir, att.id, "failed", { error: result.error, parked });
         say(`  ${agent.name} failed: ${result.error ?? "unknown error"}`);
@@ -1427,6 +1436,7 @@ export class RunSession {
     });
     if (this.syncCooldowns()) this.saveState();
     const { result } = outcome;
+    if (reviewerBefore) this.revertReviewerDirs(agent, claim.id, reviewerBefore);
     if (result?.ok) {
       markOutputReady(runDir, claim.id);
       return { ok: true };
@@ -1443,6 +1453,19 @@ export class RunSession {
     }
     // The agent failed every time it was called: the run stops here (see settle) and its message stays unread for the resume.
     return { ok: false, error: result?.error, attempts: calls, ...(chain ? { tried: lastPerModel(outcome.tried) } : {}) };
+  }
+
+  /**
+   * After a solo reviewer's wake: what changed in any attempt folder but the winning one's is put back, so a failed or late
+   * attempt can never leave a verdict behind (spec 31).
+   */
+  private revertReviewerDirs(agent: ResolvedAgent, claimId: string, before: Map<string, string>): void {
+    const keep = winningAttempt(this.runDir, claimId)?.id ?? "";
+    const touched = revertStaleReviewerDirs(this.runDir, keep, before);
+    if (!touched.length) return;
+    const rel = touched.map((f) => path.relative(this.runDir, f));
+    const winner = keep ? `the folder of its successful attempt ${keep}` : "the folder of a successful attempt, and this wake had none";
+    this.note(`Files written by ${agent.name} outside its own attempt's folder were put back: ${rel.join(", ")}. Only ${winner} can hold its verdict.`);
   }
 
   /**

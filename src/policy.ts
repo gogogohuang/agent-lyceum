@@ -3,6 +3,7 @@ import path from "node:path";
 import type { ResolvedAgent, ResolvedProject } from "./config.js";
 import { findOnPath } from "./fs-util.js";
 import { roleOfName } from "./instances.js";
+import { attemptOutboxDir } from "./message-store.js";
 import { canonicalPath } from "./paths.js";
 
 export type Level = "os" | "tool-rules" | "post-hoc" | "prompt-only" | "n/a";
@@ -87,7 +88,15 @@ export function sharedContextFiles(project: ResolvedProject): string[] {
   return [commonFile(project)];
 }
 
-export function outboxDir(project: ResolvedProject, agent: string): string {
+/**
+ * Where an agent writes its mail. The reviewer of a solo run writes each attempt into that attempt's own folder, so a failed or
+ * stray attempt can never stand in for the one that succeeded; everyone else (and the reviewer outside an attempt) has one outbox.
+ */
+export function outboxDir(project: ResolvedProject, agent: string, attemptId?: string): string {
+  if (attemptId !== undefined && project.reviewer === agent) {
+    if (!project.run) throw new Error(`the outbox of ${agent}'s attempt ${attemptId} needs a run directory`);
+    return attemptOutboxDir(project.run.dir, attemptId);
+  }
   return path.join(project.paths.outboxRoot, agent);
 }
 
@@ -316,7 +325,8 @@ export function coordinatePolicy(project: ResolvedProject, agent: ResolvedAgent)
  * The repo stays readable via `readDirs`. A reviewer may still write `proposals/`: a review task is read-only, and that
  * is when a blocker or major finding is filed. Records stay out.
  */
-export function readOnlyPolicy(project: ResolvedProject, agent: ResolvedAgent): WritePolicy {
+export function readOnlyPolicy(project: ResolvedProject, agent: ResolvedAgent, opts: { attemptId?: string } = {}): WritePolicy {
+  if (opts.attemptId !== undefined && project.reviewer === agent.name && project.run) return reviewerAttemptPolicy(project, agent, opts.attemptId);
   const normal = writePolicy(project, agent);
   const ownDir = projectAgentDir(project, agent.name);
   const grantOwnDir = ownAgentDirAllowed(project, agent);
@@ -331,6 +341,26 @@ export function readOnlyPolicy(project: ResolvedProject, agent: ResolvedAgent): 
     allowFiles: [],
     readDirs: [...new Set([repoDirFor(project, agent.name), ...normal.readDirs, ...normal.allowDirs.filter((d) => !allowDirs.includes(d))])],
     deny: normal.deny,
+  };
+}
+
+/**
+ * The read-only policy of one attempt of a solo run's reviewer: its only outbox is the attempt's own folder. The run's other
+ * attempt folders and records, this attempt's log, and the reviewer's shared outbox are denied (the dispatcher alone decides
+ * which attempt won, and reads the verdict only from that folder).
+ */
+function reviewerAttemptPolicy(project: ResolvedProject, agent: ResolvedAgent, attemptId: string): WritePolicy {
+  const plain = readOnlyPolicy(project, agent);
+  const runDir = project.run!.dir;
+  const shared = outboxDir(project, agent.name);
+  const own = outboxDir(project, agent.name, attemptId);
+  const attemptsDir = path.join(runDir, "mail", "attempts");
+  const siblings = entries(attemptsDir).filter((e) => e !== attemptId).map((e) => path.join(attemptsDir, e));
+  return {
+    ...plain,
+    allowDirs: [...plain.allowDirs.filter((d) => d !== shared), own],
+    readDirs: plain.readDirs.filter((d) => d !== shared),
+    deny: [...new Set([...plain.deny.filter((d) => d !== attemptsDir), ...siblings, path.join(attemptsDir, attemptId, "log"), shared])],
   };
 }
 
