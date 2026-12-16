@@ -4,7 +4,7 @@ import path from "node:path";
 import { loadProjectRaw, resolveProject } from "./config.js";
 import type { GateFacts } from "./delivery-gate.js";
 import { NAME_RE } from "./paths.js";
-import { collectRequirements, inputDigest, RequirementsNotText, RequirementsTooLarge } from "./review-input.js";
+import { collectRequirements, inputDigest, type RequirementPart, RequirementsNotText, RequirementsTooLarge } from "./review-input.js";
 import { ledgerPath, readLedger } from "./review-ledger.js";
 import { loadRunState, type RunState } from "./run-store.js";
 
@@ -23,6 +23,8 @@ export interface CollectedFacts {
   runDir: string;
   /** The implementation run's lead (its solo agent, else the project's lead). */
   lead?: string;
+  /** The requirement parts `facts.inputDigest` was computed from; absent when they could not be read. */
+  requirements?: RequirementPart[];
   problem?: { reason: FactsProblem; detail: string };
 }
 
@@ -89,7 +91,9 @@ export function collectFacts(input: { home: string; project: string; implRunId: 
   if (policy.verifyRequired && last?.passed && last.diff_hash === headTree) out.verifyHead = rb.head;
 
   try {
-    out.facts.inputDigest = inputDigest(collectRequirements(runDir, projectDir, rb.head).parts);
+    const { parts } = collectRequirements(runDir, projectDir, rb.head);
+    out.requirements = parts;
+    out.facts.inputDigest = inputDigest(parts);
   } catch (e) {
     const reason: FactsProblem = e instanceof RequirementsTooLarge ? "requirements-too-large" : e instanceof RequirementsNotText ? "requirements-not-text" : "requirements-unreadable";
     out.problem = { reason, detail: (e as Error).message };

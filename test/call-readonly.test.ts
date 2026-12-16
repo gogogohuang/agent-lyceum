@@ -2,9 +2,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Invoker, WakeInput, WakeResult } from "../src/adapters/index.js";
-import { callAgent, callProject, callsDir, resolveCallAgent } from "../src/call.js";
+import { callAgent, callProject, resolveCallAgent } from "../src/call.js";
 import { readOnlyPolicy, setOsSandboxForTest } from "../src/policy.js";
-import { makeEnv, write, type TestEnv } from "./helpers.js";
+import { makeEnv, type TestEnv } from "./helpers.js";
 
 let env: TestEnv;
 afterEach(() => {
@@ -55,7 +55,12 @@ describe("a call without readOnly", () => {
   it("hands the invoker exactly what it got before readOnly existed (snapshot taken before the change)", async () => {
     env = makeEnv();
     let seen: WakeInput | undefined;
-    const r = await callAgent(opts(async (i) => ((seen = i), reply("ok"))));
+    const r = await callAgent(
+      opts(async (i) => {
+        seen = i;
+        return reply("ok");
+      }),
+    );
     await expect(seenBy(seen!, r.callDir)).toMatchFileSnapshot("fixtures/call-plain-wakeinput.json");
   });
 });
@@ -118,7 +123,12 @@ describe("callAgent usage", () => {
 describe("callAgent readOnly", () => {
   const plain = async (over: Partial<Parameters<typeof callAgent>[0]> = {}) => {
     const seen: WakeInput[] = [];
-    const r = await callAgent(opts(async (i) => (seen.push(i), reply("ok")), over));
+    const r = await callAgent(
+      opts(async (i) => {
+        seen.push(i);
+        return reply("ok");
+      }, over),
+    );
     return { seen, r };
   };
 
@@ -180,7 +190,15 @@ describe("callAgent readOnly", () => {
     const f = path.join(env.home, "team.yaml");
     fs.writeFileSync(f, fs.readFileSync(f, "utf8").replace("  fe-member:", "  fe-member:\n    fallback: [{ runtime: codex, model: gpt-5 }]"));
     const seen: WakeInput[] = [];
-    const r = await callAgent(opts(async (i) => (seen.push(i), seen.length === 1 ? FAIL("quota") : reply("ok")), { readOnly: true }));
+    const r = await callAgent(
+      opts(
+        async (i) => {
+          seen.push(i);
+          return seen.length === 1 ? FAIL("quota") : reply("ok");
+        },
+        { readOnly: true },
+      ),
+    );
     expect(seen.map((i) => i.agent.runtime)).toEqual(["claude-code", "codex"]);
     expect(seen[1]!.policy).toEqual(seen[0]!.policy);
     expect(r.used).toEqual({ runtime: "codex", model: "gpt-5" });

@@ -35,7 +35,9 @@ describe("collectFacts", () => {
   it("recomputes the input digest from the original requirements at head", () => {
     fx = makeReviewFixture();
     const c = collectFacts(input());
-    expect(c.facts.inputDigest).toBe(inputDigest(collectRequirements(fx.runDir, fx.env.repo, fx.head).parts));
+    const parts = collectRequirements(fx.runDir, fx.env.repo, fx.head).parts;
+    expect(c.facts.inputDigest).toBe(inputDigest(parts));
+    expect(c.requirements).toEqual(parts);
     fs.writeFileSync(path.join(fx.runDir, "task.md"), "changed\n");
     expect(collectFacts(input()).facts.inputDigest).not.toBe(c.facts.inputDigest);
   });

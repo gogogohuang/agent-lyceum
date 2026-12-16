@@ -182,6 +182,7 @@ describe("submitReview", () => {
         git(dir, "commit", "-qam", "reviewer commit");
       }],
       ["creates a branch", (dir) => git(dir, "branch", "reviewer-branch")],
+      ["deletes its checkout", (dir) => fs.rmSync(dir, { recursive: true, force: true })],
     ];
     for (const [what, act] of cases) {
       it(`when it ${what}`, async () => {
@@ -196,6 +197,44 @@ describe("submitReview", () => {
         onlyMainWorktree();
       });
     }
+  });
+
+  it("names the refs that changed, without blaming the reviewer", async () => {
+    setup();
+    const r = await submit(
+      recorder((i) => {
+        git(checkoutIn(i.userPrompt), "branch", "reviewer-branch");
+        return reply(PASS);
+      }).invoker,
+    );
+    expect(r).toMatchObject({ ok: false, reason: "voided" });
+    expect(!r.ok && r.detail).toContain("refs refs/heads/reviewer-branch changed during the review; if you changed them yourself, submit again");
+  });
+
+  it("returns a result, not a rejection, when the checkout cannot be made", async () => {
+    setup();
+    fs.writeFileSync(path.join(fx.env.repo, ".git", "worktrees"), "not a directory\n");
+    const { seen, invoker } = recorder(() => reply(PASS));
+    const r = await submit(invoker);
+    expect(r).toMatchObject({ ok: false, reason: "call-failed" });
+    expect(seen).toHaveLength(0);
+    expect(fs.existsSync(fx.ledger)).toBe(false);
+  });
+
+  it("returns a result, not a rejection, when the ledger cannot be written", async () => {
+    setup();
+    const other: LedgerEntry = { v: 1, impl_run_id: "other-run", review_id: "x", base: fx.base, head: fx.head, input_digest: "d", verify_head: null, impl_runtime: "claude-code", reviewer_runtime: "codex", reviewer_model: null, verdict: "pass", attempt_no: 1, at: "t" };
+    appendEntry(fx.ledger, other);
+    const before = fs.readFileSync(fx.ledger);
+    fs.chmodSync(fx.ledger, 0o444);
+    try {
+      const r = await submit(recorder(() => reply(PASS)).invoker);
+      expect(r).toMatchObject({ ok: false, reason: "call-failed" });
+    } finally {
+      fs.chmodSync(fx.ledger, 0o644);
+    }
+    expect(fs.readFileSync(fx.ledger)).toEqual(before);
+    onlyMainWorktree();
   });
 
   describe("7. no verdict, no ledger line", () => {
@@ -285,7 +324,7 @@ describe("submitReview", () => {
     expect(seen).toHaveLength(0);
   });
 
-  it("11. an interruption before callAgent returns leaves no ledger line and no worktree", async () => {
+  it("11. an interruption before callAgent returns is a result; it leaves no ledger line and no worktree", async () => {
     setup();
     let dir = "";
     const invoker: Invoker = async (i) => {
@@ -295,7 +334,9 @@ describe("submitReview", () => {
     const say = (s: string) => {
       if (s.startsWith("Calling")) throw new Error("interrupted");
     };
-    await expect(submit(invoker, { say })).rejects.toThrow("interrupted");
+    const r = await submit(invoker, { say });
+    expect(r).toMatchObject({ ok: false, reason: "call-failed" });
+    expect(!r.ok && r.detail).toContain("interrupted");
     expect(fs.existsSync(fx.ledger)).toBe(false);
     onlyMainWorktree();
     expect(dir).toBe("");

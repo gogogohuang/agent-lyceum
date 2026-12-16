@@ -7,7 +7,7 @@ import type { Invoker } from "./adapters/index.js";
 import { callAgent, resolveCallAgent } from "./call.js";
 import type { GateReason } from "./delivery-gate.js";
 import { collectFacts, type FactsProblem } from "./review-facts.js";
-import { buildReviewPrompt, collectRequirements, inputDigest, REQUIREMENTS_LIMIT } from "./review-input.js";
+import { buildReviewPrompt, REQUIREMENTS_LIMIT } from "./review-input.js";
 import { appendEntry, attemptsFor, type LedgerEntry, ledgerPath, LedgerEntrySchema, readLedger } from "./review-ledger.js";
 
 /** Why a review is not sent (spec 35 G-02, G-03, G-08, G-09, G-10): the reviewer is never called. */
@@ -59,7 +59,24 @@ function diffOrUndefined(dir: string, base: string, head: string): string | unde
   }
 }
 
-const refs = (dir: string): string => git(dir, ["for-each-ref", "--format=%(refname) %(objectname)"]);
+/** refname → object id of every ref in the repository. */
+function refMap(dir: string): Map<string, string> {
+  const m = new Map<string, string>();
+  for (const line of git(dir, ["for-each-ref", "--format=%(objectname) %(refname)"]).split("\n")) {
+    if (!line) continue;
+    const i = line.indexOf(" ");
+    m.set(line.slice(i + 1), line.slice(0, i));
+  }
+  return m;
+}
+
+/** Refs added, removed or moved, by name. */
+function changedRefs(before: Map<string, string>, after: Map<string, string>): string[] {
+  const names = new Set([...before.keys(), ...after.keys()]);
+  return [...names].filter((n) => before.get(n) !== after.get(n)).sort();
+}
+
+const firstLine = (e: unknown): string => String((e as Error)?.message ?? e).split("\n")[0] ?? "";
 
 /**
  * One independent, read-only review of a finished implementation run's committed head (spec 35 G-01..G-10).
@@ -104,20 +121,20 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
     }
   }
 
+  const requirements = c.requirements;
+  const digest = c.facts.inputDigest;
+  if (!requirements || !digest) return no("requirements-unreadable", `The requirements of run ${run.id} could not be read.`);
+
   const reviewId = (o.idGen ?? randomUUID)();
   const repo = c.projectDir;
   // Outside the agent-lyceum home on purpose: a call refuses a directory inside the home (it could reach other agents' files).
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "agent-lyceum-review-"));
   const checkout = path.join(scratch, "checkout");
-  let added = false;
   try {
     git(repo, ["worktree", "add", "--detach", "--quiet", checkout, head]);
-    added = true;
-    const refsBefore = refs(repo);
-    const req = collectRequirements(c.runDir, repo, head);
-    // The digest of exactly what the reviewer is shown (the gate recomputes it later; spec 35 G-12).
-    const digest = inputDigest(req.parts);
-    const prompt = buildReviewPrompt({ parts: req.parts, base, head, diffStat: git(repo, ["diff", "--stat", base, head]), diff: diffOrUndefined(repo, base, head), digest });
+    const refsBefore = refMap(repo);
+    // The same parts the digest was computed from (collectFacts), so the reviewer sees exactly what input_digest names.
+    const prompt = buildReviewPrompt({ parts: requirements, base, head, diffStat: git(repo, ["diff", "--stat", base, head]), diff: diffOrUndefined(repo, base, head), digest });
     const where = [
       `The change is checked out at \`${checkout}\` (detached at head ${head}). You start in an empty folder: read the files there by path, and run git as \`git -C ${checkout} …\`.`,
       "Leave that checkout exactly as it is: no edits, no new files, no commits, no branches. Any change voids this review.",
@@ -135,14 +152,19 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
     });
     if (r.cancelled || o.signal?.aborted) return no("cancelled", "The review was cancelled; nothing was recorded. Submit again when ready.");
 
-    // Spec 35 G-05: whatever the sandbox did, the checkout and the repo's refs must be as they were.
+    // Spec 35 G-05: whatever the sandbox did, the checkout and the repo's refs must be as they were. A check that cannot run fails too.
     const problems: string[] = [];
-    const nowHead = git(checkout, ["rev-parse", "HEAD"]).trim();
-    if (nowHead !== head) problems.push(`the checkout moved to ${nowHead}`);
-    const status = git(checkout, ["status", "--porcelain", "--ignored", "--untracked-files=all"]).trim();
-    if (status) problems.push(`the checkout has changes:\n${status}`);
-    if (refs(repo) !== refsBefore) problems.push("the repository's refs changed");
-    if (problems.length) return no("voided", `The reviewer changed things it must only read, so this review does not count: ${problems.join("; ")}. Submit again, with a reviewer that does not write.`);
+    try {
+      const nowHead = git(checkout, ["rev-parse", "HEAD"]).trim();
+      if (nowHead !== head) problems.push(`the checkout moved to ${nowHead}`);
+      const status = git(checkout, ["status", "--porcelain", "--ignored", "--untracked-files=all"]).trim();
+      if (status) problems.push(`the checkout has changes:\n${status}`);
+      const changed = changedRefs(refsBefore, refMap(repo));
+      if (changed.length) problems.push(`refs ${changed.join(", ")} changed during the review; if you changed them yourself, submit again`);
+    } catch (e) {
+      problems.push(`the checkout could not be checked (${firstLine(e)})`);
+    }
+    if (problems.length) return no("voided", `This review does not count, because the checkout or the repository was not left as it was: ${problems.join("; ")}.`);
 
     if (!r.ok) return no("call-failed", `The review call failed: ${r.error ?? "unknown error"}. Nothing was recorded; submit again.`);
     const verdict = parseVerdict(r.text);
@@ -170,12 +192,17 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
     appendEntry(ledgerPath(o.home, o.project), entry);
     say(`Review ${reviewId}: ${verdict}`);
     return { ok: true, entry };
+  } catch (e) {
+    // Anything that throws once the checkout is being made (git, the call, the ledger write) is a result, never a rejection.
+    if (o.signal?.aborted) return no("cancelled", `The review was cancelled (${firstLine(e)}); nothing was recorded.`);
+    return no("call-failed", `The review could not be completed: ${firstLine(e)}. Nothing was recorded; submit again.`);
   } finally {
-    if (added) {
+    // A checkout the reviewer deleted, or one never made, is not removable: prune below drops its registration.
+    if (fs.existsSync(checkout)) {
       try {
         git(repo, ["worktree", "remove", "--force", "--force", checkout]);
       } catch (e) {
-        say(`warn   could not remove the review checkout: ${(e as Error).message.split("\n")[0]}`);
+        say(`warn   could not remove the review checkout: ${firstLine(e)}`);
       }
     }
     fs.rmSync(scratch, { recursive: true, force: true });
