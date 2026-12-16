@@ -345,10 +345,11 @@ agent-lyceum eval tasks --run <id> --json  # one run, as JSON
 
 One run is one task (a follow-up reopens the same run). `--window n` keeps the *n* most recent tasks, and the review and tidy runs started since the first of them.
 
-- **Not counted as tasks.** A review run (its task named a `review_base`/`review_head` and every wake was read-only; interrupted wakes are ignored) is listed separately as `unlinked`: nothing records which implementation run it reviewed, so its cost is not added to any task. `tidy` runs are only counted.
+- **Not counted as tasks.** A review run (its task named a `review_base`/`review_head` and every wake was read-only; interrupted wakes are ignored) is listed separately as `unlinked`: nothing records which implementation run it reviewed, so its cost is not added to any task. `tidy` runs are only counted. Reviews sent with `review submit` are not runs: see below.
 - **Per task.** Run id and name, `solo` (`run --agent` or a Solo default) or `team`, the runtimes/models recorded, outcome, end reason (`interrupted` when the run never ended), start-to-end elapsed time (after a reopen it includes the wait between follow-ups), attempts (including a wake a killed run never recorded), failed attempts, retries (the same model again within one wake), fallbacks (a switch to a backup), interrupted wakes, reopens, verify failures, `changes_requested` verdicts, times sent back (rejected `done` reports in `log.jsonl` plus `changes_requested`; `n/a` without a log) and `done_rejections` of the current segment.
 - **Tokens.** Input, output, cache read and cache write, per runtime and never added across runtimes. Input exists only in `wake-metrics.jsonl`; codex cache counts too. `(n/m)` means only *n* of *m* attempts reported the value, and `n/a` means none did. No money is estimated.
 - **Verification and review.** `verification` is the last verify result since the last reopen. `review` is the latest verdict per reviewer since then (the worst one wins). A verdict counts only when the records show the reviewer ran on a runtime none of the implementers ran on; when the run pinned a `review_head`, only for that commit; and a `pass` only on a run that completed. Anything else is `unknown`. It is `pending` when the review gate left the run partial, even if some `pass` was recorded. Anything the run did not record is `unknown`; `eval tasks` never reports `not_required`.
+- **Independent reviews (`review submit`).** `review-ledger.jsonl` entries are joined to their implementation run by run id, once per `review_id`. The newest entry for the delivered head since the last reopen decides `review`, ahead of the run's own records, when the reviewer's runtime is none of the implementer's; a `pass` counts on a run still `partial` pending review, and `outcome` stays as recorded. Every `changes_requested` adds to `changesRequested` and `sentBack`. Their usage is listed as `review tokens (partial)`, by reviewer runtime, never added to the task's tokens: refused, failed and fallback attempts are not in the ledger. A ledger line that does not parse makes every `review` `unknown` (`ledgerCorrupt=1`).
 - **Summary.** Counts per outcome and status, pass counts over the tasks with a final result (with how many of all tasks that is), tokens per runtime for tasks and for review runs, up to three run ids with the highest output tokens per runtime (with how many attempts reported them) and the most often sent back, every failed, blocked, cancelled or interrupted run (including one that was resumed and finished), and what the metrics reader set aside. Metrics rows whose round the run never recorded are not counted.
 
 `retries` needs metrics rows, so older runs show `n/a`. A review pass is not correctness, and differences between tasks are not causes.
@@ -388,8 +389,8 @@ review runs tokens[codex]  input=n/a  output=900  cacheRead=n/a  cacheWrite=n/a 
 待查  output 最高[codex]: 20260106T090000000Z-example-b 1500 (1/1)
 待查  退回最多: 20260106T090000000Z-example-b
 待查  失敗／中斷: 無
-metrics diagnostics  orphanRows=0  duplicateRows=0  badLines=0  truncatedReads=0  unreadableFiles=0
-Tokens are what each runtime reported, listed per runtime and never converted to money. (n/m) means only n of m attempts reported the value. Review pass is not correctness, and differences between tasks are not causes.
+metrics diagnostics  orphanRows=0  duplicateRows=0  badLines=0  truncatedReads=0  unreadableFiles=0  ledgerCorrupt=0
+Tokens are what each runtime reported, listed per runtime and never converted to money. (n/m) means only n of m attempts reported the value. Review tokens cover only the reviews recorded in the ledger. Review pass is not correctness, and differences between tasks are not causes.
 ```
 
 ### eval context

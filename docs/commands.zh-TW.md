@@ -345,10 +345,11 @@ agent-lyceum eval tasks --run <id> --json  # 單一 run，JSON 輸出
 
 一個 run 算一個任務（follow-up 會重開同一個 run）。`--window n` 取最近 *n* 個任務，以及從其中最早一個之後開始的 review run 與 tidy run。
 
-- **不計入任務。** review run（任務帶有 `review_base`／`review_head`，且每次 wake 都是唯讀；被中斷的 wake 不列入判斷）另列並標 `unlinked`：沒有紀錄可知道它審的是哪個實作 run，所以它的成本不併入任何任務。`tidy` run 只計數量。
+- **不計入任務。** review run（任務帶有 `review_base`／`review_head`，且每次 wake 都是唯讀；被中斷的 wake 不列入判斷）另列並標 `unlinked`：沒有紀錄可知道它審的是哪個實作 run，所以它的成本不併入任何任務。`tidy` run 只計數量。以 `review submit` 送出的審查不是 run，見下方。
 - **每個任務。** run id 與名稱、`solo`（`run --agent` 或 Solo 預設）或 `team`、紀錄到的 runtime／model、outcome、結束原因（從未結束的 run 為 `interrupted`）、起訖耗時（重開過的包含 follow-up 之間的等待）、attempt 數（含被強制終止而未寫入紀錄的 wake）、失敗 attempt、retry（同一次 wake 內重叫同一模型）、fallback（切換到備援）、被中斷的 wake、reopen、驗證失敗、`changes_requested` 次數、退回次數（`log.jsonl` 中被退回的 `done` 加上 `changes_requested`；沒有 log 為 `n/a`），以及目前段落的 `done_rejections`。
 - **Token。** input、output、cache read、cache write，按 runtime 分列，不跨 runtime 相加。input 只存在於 `wake-metrics.jsonl`，codex 的 cache 計數也是。`(n/m)` 表示 *m* 次 attempt 中只有 *n* 次回報該值，`n/a` 表示都沒有回報。不估算金額。
 - **驗證與審查。** `verification` 是最後一次重開之後的最後一次 verify 結果。`review` 是那之後每位 reviewer 的最新 verdict（取最差者）。只有紀錄能證明 reviewer 的 runtime 與所有實作者都不同時才採計；run 有固定 `review_head` 時只採計該 commit；`pass` 另需 run 已完成。其餘為 `unknown`。若審查關卡讓 run 停在 partial 則為 `pending`，即使另有 `pass` 紀錄。run 沒有記錄的一律是 `unknown`；`eval tasks` 不會回報 `not_required`。
+- **獨立審查（`review submit`）。** `review-ledger.jsonl` 的紀錄以 run id 併回實作任務，同一個 `review_id` 只算一次。reviewer 的 runtime 不在實作者的 runtime 之內時，最後一次重開之後、針對目前交付 head 的最新一筆決定 `review`，優先於 run 自己的紀錄；仍停在 `partial` 等待審查的 run 也採計 `pass`，`outcome` 照實列。每一筆 `changes_requested` 都計入 `changesRequested` 與 `sentBack`。審查 usage 以 `review tokens (partial)` 按 reviewer runtime 列出，不併入任務 token：被拒絕、失敗與 fallback 的嘗試不在 ledger。ledger 有無法解析的行時，所有 `review` 都是 `unknown`（`ledgerCorrupt=1`）。
 - **彙總。** 各 outcome 與狀態的數量、以「有最終結果的任務」為分母的通過數（並列出占全部任務幾個）、任務與 review run 各自按 runtime 的 token、各 runtime 中 output token 最高（附回報該值的 attempt 數）與退回最多的各至多三個 run id、所有 failed、blocked、cancelled 或中斷的 run（含續跑後完成者），以及 metrics 讀取時排除的內容。round 不在 run 紀錄內的 metrics 列不計入。
 
 `retries` 需要 metrics 列，所以舊 run 顯示 `n/a`。審查通過不代表正確，任務之間的差異也不是因果。
@@ -388,8 +389,8 @@ review runs tokens[codex]  input=n/a  output=900  cacheRead=n/a  cacheWrite=n/a 
 待查  output 最高[codex]: 20260106T090000000Z-example-b 1500 (1/1)
 待查  退回最多: 20260106T090000000Z-example-b
 待查  失敗／中斷: 無
-metrics diagnostics  orphanRows=0  duplicateRows=0  badLines=0  truncatedReads=0  unreadableFiles=0
-Tokens are what each runtime reported, listed per runtime and never converted to money. (n/m) means only n of m attempts reported the value. Review pass is not correctness, and differences between tasks are not causes.
+metrics diagnostics  orphanRows=0  duplicateRows=0  badLines=0  truncatedReads=0  unreadableFiles=0  ledgerCorrupt=0
+Tokens are what each runtime reported, listed per runtime and never converted to money. (n/m) means only n of m attempts reported the value. Review tokens cover only the reviews recorded in the ledger. Review pass is not correctness, and differences between tasks are not causes.
 ```
 
 ### eval context

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { loadEvalRuns } from "../src/eval-metrics.js";
 import { buildTaskReport, formatTasks } from "../src/eval-tasks.js";
 import { SOLO_REVIEW_PENDING } from "../src/review-gate.js";
+import type { LedgerEntry } from "../src/review-ledger.js";
 import { buildWakeMetricRow, WAKE_METRICS_FILE } from "../src/wake-metrics.js";
 
 let dir: string;
@@ -296,5 +297,87 @@ describe("eval tasks: denominator and summary", () => {
     expect(out).toContain("n/a");
     expect(out).toContain("unlinked");
     expect(formatTasks(buildTaskReport({ runs: [], skipped: 2, inFlight: 0 }))).toContain("無資料");
+  });
+});
+
+describe("eval tasks: review ledger", () => {
+  const head = "b".repeat(40);
+  const base = "a".repeat(40);
+  const delivered = { result_branch: { branch: "agent-lyceum/x", base, head }, outcome: "partial", outcome_note: SOLO_REVIEW_PENDING };
+  let n = 0;
+  const entry = (impl_run_id: string, over: Partial<LedgerEntry> = {}): LedgerEntry => ({
+    v: 1,
+    impl_run_id,
+    review_id: `r${++n}`,
+    base,
+    head,
+    input_digest: "d",
+    verify_head: null,
+    impl_runtime: "claude-code",
+    reviewer_runtime: "codex",
+    reviewer_model: null,
+    verdict: "pass",
+    attempt_no: 1,
+    at: at(3),
+    ...over,
+  });
+  const withLedger = (entries: LedgerEntry[], corrupt = false) => {
+    const loaded = loadEvalRuns(dir, "lead");
+    return buildTaskReport({ runs: loaded.runs, skipped: 0, inFlight: 0, ledger: { entries, corrupt } });
+  };
+
+  it("takes a pass for the delivered head, also on a run left partial pending review", () => {
+    mkRun("a", delivered);
+    const r = withLedger([entry("a")]);
+    expect(r.tasks[0]).toMatchObject({ review: "pass", outcome: "partial", changesRequested: 0 });
+    expect(r.summary.reviewPass).toEqual({ passed: 1, determined: 1, total: 1 });
+  });
+
+  it("lets the latest entry decide and counts every changes_requested as sent back", () => {
+    mkRun("a", delivered);
+    logs("a", "wake");
+    const old = entry("a", { head: "c".repeat(40), verdict: "changes_requested" });
+    const r = withLedger([old, entry("a", { verdict: "changes_requested" }), entry("a")]);
+    expect(r.tasks[0]).toMatchObject({ review: "pass", changesRequested: 2, sentBack: 2 });
+  });
+
+  it("does not count a verdict for another head, from before a reopen, or from an implementer's runtime", () => {
+    mkRun("oldhead", delivered);
+    mkRun("reopened", { ...delivered, reopened: [{ at: at(5) }] });
+    mkRun("same", delivered);
+    mkRun("unknown", delivered);
+    const r = withLedger([
+      entry("oldhead", { head: "c".repeat(40) }),
+      entry("reopened"),
+      entry("same", { reviewer_runtime: "claude-code" }),
+      entry("unknown", { impl_runtime: "" }),
+    ]);
+    expect(r.tasks.map((t) => [t.id, t.review]).sort()).toEqual([
+      ["oldhead", "pending"],
+      ["reopened", "pending"],
+      ["same", "pending"],
+      ["unknown", "pending"],
+    ]);
+  });
+
+  it("keeps review tokens by reviewer runtime, apart from the task's own, once per review_id, marked partial", () => {
+    mkRun("a", { ...delivered, wakes: [wake(1, { output_tokens: 5 })] });
+    mkRun("b");
+    const one = entry("a", { usage: { inputTokens: 10, outputTokens: 4 } });
+    const r = withLedger([one, one, entry("a"), entry("nowhere", { usage: { outputTokens: 99 } })]);
+    const a = r.tasks.find((t) => t.id === "a")!;
+    expect(a.reviewTokens.codex).toMatchObject({ attempts: 2, inputTokens: { total: 10, n: 1 }, outputTokens: { total: 4, n: 1 } });
+    expect(a.tokens["claude-code"]!.outputTokens).toEqual({ total: 5, n: 1 });
+    expect(a.reviewCost).toBe("partial");
+    expect(r.tasks.find((t) => t.id === "b")!.reviewCost).toBeUndefined();
+    expect(r.summary.ledgerReviewTokens.codex!.outputTokens).toEqual({ total: 4, n: 1 });
+    expect(formatTasks(r)).toContain("review tokens (partial) tokens[codex]  input=10 (1/2)  output=4 (1/2)");
+  });
+
+  it("reads every review as unknown when the ledger has a bad line, and says so", () => {
+    mkRun("a", reviewed("pass"));
+    const r = withLedger([], true);
+    expect(r.tasks[0]!.review).toBe("unknown");
+    expect(r.diagnostics.ledgerCorrupt).toBe(1);
   });
 });
