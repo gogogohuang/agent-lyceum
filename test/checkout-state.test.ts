@@ -43,12 +43,13 @@ function resumeOf(runDir: string, state: RunState = loadRunState(runDir)) {
   return new RunSession({ project, plan, resume: state, runDir, log: () => {}, invoker: async () => ({ ok: true, text: "", exitCode: 0, timedOut: false }) });
 }
 
-describe("state schema 4", () => {
-  it("is the newest version this build reads; a v5 state is refused; a new non-checkout run is still v2", () => {
-    expect(STATE_SCHEMA_VERSION).toBe(4);
+describe("state schema 5", () => {
+  it("is the newest version this build reads; a v6 state is refused; a new non-checkout run is still v2", () => {
+    expect(STATE_SCHEMA_VERSION).toBe(5);
     expect(() => assertSupportedVersion(4, 3, "state.json")).toThrow(/schema_version 4/);
     expect(() => assertSupportedVersion(5, 4, "state.json")).toThrow(/schema_version 5/);
-    expect(() => assertSupportedVersion(4, 4, "state.json")).not.toThrow();
+    expect(() => assertSupportedVersion(6, 5, "state.json")).toThrow(/schema_version 6/);
+    expect(() => assertSupportedVersion(5, 5, "state.json")).not.toThrow();
     expect(newRunState({ run_id: "r" }).schema_version).toBe(2);
   });
 });

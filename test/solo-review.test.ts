@@ -1,0 +1,68 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { rejectSoloReviewArgs, reviewerWorkspaceBlock, reviewsInSegment, SOLO_REVIEW_SCHEMA_VERSION } from "../src/solo-review.js";
+import { CHECKOUT_SCHEMA_VERSION, loadRunState, newRunState, saveRunState, STATE_SCHEMA_VERSION } from "../src/run-store.js";
+
+describe("solo review args", () => {
+  const members = ["fe-member", "lead"];
+  const base = { projectName: "demo", members };
+
+  it("accepts a run with no reviewer", () => {
+    expect(rejectSoloReviewArgs({ ...base, agent: "fe-member" })).toBeUndefined();
+  });
+
+  it("names the missing flag, the same person, a stranger, and a global-only agent", () => {
+    expect(rejectSoloReviewArgs({ ...base, reviewer: "qa-member" })).toBe("`--reviewer` needs `--agent <name>`.");
+    expect(rejectSoloReviewArgs({ ...base, agent: "fe-member", reviewer: "fe-member" })).toBe(
+      "`--reviewer` must name a different member than `--agent`.",
+    );
+    expect(rejectSoloReviewArgs({ ...base, agent: "fe-member", reviewer: "qa" })).toBe(
+      'Agent "qa" is not a member of project "demo" (members: fe-member, lead).',
+    );
+    expect(rejectSoloReviewArgs({ ...base, agent: "fe-member", reviewer: "qa", globalAgents: ["qa"] })).toBe(
+      'Agent "qa" is not a member of project "demo" (members: fe-member, lead). "qa" is in the global library: use `agent-lyceum call qa` to run it outside the project.',
+    );
+  });
+
+  it("refuses a shared folder and accepts a worktree or a checkout", () => {
+    expect(reviewerWorkspaceBlock("shared")).toContain("cannot be put back");
+    expect(reviewerWorkspaceBlock("worktree")).toBeUndefined();
+    expect(reviewerWorkspaceBlock("checkout")).toBeUndefined();
+  });
+
+  it("keeps only reviews from this segment, and leaves checkout at schema 4", () => {
+    const reviews = [
+      { at: "2026-11-28T00:00:00.000Z", verdict: "pass" },
+      { at: "2026-11-28T02:00:00.000Z", verdict: "changes_requested" },
+    ];
+    expect(reviewsInSegment(reviews, "2026-11-28T01:00:00.000Z")).toEqual([reviews[1]]);
+    expect(reviewsInSegment(reviews, "")).toEqual(reviews);
+    expect(SOLO_REVIEW_SCHEMA_VERSION).toBe(5);
+    expect(STATE_SCHEMA_VERSION).toBe(5);
+    expect(CHECKOUT_SCHEMA_VERSION).toBe(4);
+  });
+});
+
+describe("solo_review in the run state", () => {
+  function runDirWith(patch: Record<string, unknown>): string {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "solo-review-state-"));
+    saveRunState(dir, { ...newRunState({ run_id: "r" }), ...patch } as never);
+    return dir;
+  }
+
+  it("reads a v2 state without solo_review as undefined", () => {
+    expect(loadRunState(runDirWith({})).solo_review).toBeUndefined();
+  });
+
+  it("round-trips a v1 record", () => {
+    const solo_review = { v: 1, reviewer: "qa-member", send_backs: 1, nudges: 0, segment_start: "", stage: { kind: "implementing" } };
+    expect(loadRunState(runDirWith({ schema_version: 5, solo_review })).solo_review).toEqual(solo_review);
+  });
+
+  it("refuses a record whose v is not 1 and says to upgrade", () => {
+    const solo_review = { v: 2, reviewer: "qa-member", send_backs: 0, nudges: 0, segment_start: "", stage: { kind: "implementing" } };
+    expect(() => loadRunState(runDirWith({ schema_version: 5, solo_review }))).toThrow(/Upgrade agent-lyceum/);
+  });
+});

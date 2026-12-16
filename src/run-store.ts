@@ -10,14 +10,15 @@ import { ERROR_KINDS, RUNTIMES, type ErrorKind, type Runtime, type RunOutcome, t
 import type { ResultBranch } from "./worktree.js";
 import type { ReviewRecord, WorkerRef } from "./attribution.js";
 import type { UsageBaseline } from "./usage-normalize.js";
+import type { SoloReviewState } from "./solo-review.js";
 
 export const STATE_FILE = "state.json";
 /** The newest state format this version reads. */
-export const STATE_SCHEMA_VERSION = 4;
+export const STATE_SCHEMA_VERSION = 5;
 /** What a new run is written as: v3 only appears when the first parallel task opens instances (spec 23.6); v4 only on a run that works in the project checkout on its own branch. */
 export const NEW_RUN_SCHEMA_VERSION = 2;
-/** What a run that works in the project checkout on its own branch is written as; opening instances never lowers it. */
-export const CHECKOUT_SCHEMA_VERSION = STATE_SCHEMA_VERSION;
+/** What a run that works in the project checkout on its own branch is written as; opening instances never lowers it. v5 is only for a run with a solo reviewer. */
+export const CHECKOUT_SCHEMA_VERSION = 4;
 
 /** Refuse a state newer than `supported`, before anything is written (the failure an older binary gives a v3 run). */
 export function assertSupportedVersion(version: number | undefined, supported: number, file: string): void {
@@ -167,6 +168,8 @@ export interface RunState {
   task_sent?: true;
   /** Set when the run was started with `run --agent <name>`: that member works alone (a resumed run keeps it). */
   solo_agent?: string;
+  /** Solo reviewer record (schema 5): present only on a run started with `--reviewer`. */
+  solo_review?: SoloReviewState;
   /** Agents whose finished work could not be brought into the repo yet; their work is kept on their branch. */
   blocked_integrations?: { agent: string; branch: string; reason: string; report: string }[];
   /** Snapshots of the repo taken so far (`refs/agent-lyceum/<run>/base-<n>`). */
@@ -276,6 +279,39 @@ function lenientBaselines(raw: unknown): RunState["usage_baselines"] {
   }
   return out;
 }
+const ReviewVerdictWire = z.enum(["pass", "changes_requested", "fail"]);
+const ReviewReportWire = z.object({
+  subject: z.string(),
+  body: z.string(),
+  from: z.string(),
+  head: z.string().optional(),
+  open_pr: z.literal(true).optional(),
+  dispatcher_verification: z.object({ passed: z.boolean(), text: z.string() }).optional(),
+  verification_section: z.string().optional(),
+});
+const ReviewTurn = { source: z.string(), n: z.number().int().min(0) };
+const ReviewStageWire = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("implementing") }),
+  z.object({ kind: z.literal("review"), ...ReviewTurn, report: ReviewReportWire }),
+  z.object({
+    kind: z.literal("judged"),
+    ...ReviewTurn,
+    attempt: z.string(),
+    verdict: ReviewVerdictWire,
+    reply: z.object({ subject: z.string(), body: z.string() }),
+  }),
+  z.object({ kind: z.literal("silent"), ...ReviewTurn, attempt: z.string(), exhausted: z.boolean(), report: ReviewReportWire }),
+  z.object({ kind: z.literal("closed"), ...ReviewTurn, verdict: z.union([ReviewVerdictWire, z.literal("no-verdict")]) }),
+]);
+const SoloReviewWire = z.object({
+  v: z.literal(1),
+  reviewer: z.string(),
+  send_backs: z.number().int().min(0),
+  nudges: z.number().int().min(0),
+  segment_start: z.string(),
+  keep_session: z.literal(true).optional(),
+  stage: ReviewStageWire,
+});
 const WireState = z
   .object({
     schema_version: z.number().int().optional(),
@@ -310,6 +346,7 @@ const WireState = z
     active: z.record(z.string(), z.any()).optional(),
     wakes: z.array(z.any()).optional(),
     solo_agent: z.string().optional(),
+    solo_review: SoloReviewWire.optional(),
     reviews: z.array(z.any()).optional(),
     implementers: z.array(z.any()).optional(),
     steps: z.array(z.object({ text: z.string(), done: z.boolean() })).optional(),
@@ -382,6 +419,10 @@ export function loadRunState(runDir: string): RunState {
     raw = JSON.parse(text);
   } catch (e) {
     throw new Error(`Run state is not valid JSON (${file}): ${(e as Error).message}`);
+  }
+  const reviewV = (raw as { solo_review?: { v?: unknown } } | null)?.solo_review?.v;
+  if (reviewV !== undefined && reviewV !== 1) {
+    throw new Error(`Run state ${file} has a solo_review record of version ${String(reviewV)}, which this agent-lyceum does not understand. Upgrade agent-lyceum.`);
   }
   const parsed = WireState.safeParse(raw);
   if (!parsed.success) {

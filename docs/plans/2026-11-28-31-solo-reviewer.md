@@ -1,5 +1,7 @@
 # solo run 內接 reviewer 實作計畫
 
+> **已被取代：** 這份計畫由 `docs/plans/2026-12-16-31-solo-reviewer-redo.md` 取代；只留作 Interfaces 句子表的來源。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** `run --agent <impl> --reviewer <name>` 讓實作、審查、退回修正留在同一個 run，不喚醒 lead。
