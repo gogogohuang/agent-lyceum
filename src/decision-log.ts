@@ -5,6 +5,7 @@ import { parse as parseYaml } from "yaml";
 import type { ResolvedProject } from "./config.js";
 import { readRegularFileNoFollow } from "./fs-util.js";
 import { decisionLogDir, recordsDir, recordsKindDir } from "./policy.js";
+import { collectFacts, gateWithFacts } from "./review-facts.js";
 
 /** Test seam: runs after a decision file is written to its temp path and before it is linked into place. */
 let decisionLogFault: (() => void) | undefined;
@@ -95,8 +96,7 @@ function entryId(runId: string, index: number): string {
 }
 
 type DecisionEntry = { id: string; text: string; outcome?: string };
-type BuiltEntry = { title: string; text: string; outcome?: string };
-type Built = { entries: BuiltEntry[]; legacy: boolean };
+type Built = { entries: string[]; legacy: boolean; outcome?: string; solo: boolean };
 type Label = "context" | "decision" | "alternatives" | "consequences";
 export type PromotionSkip = { file: string; reason: string };
 const LABELS: readonly Label[] = ["context", "decision", "alternatives", "consequences"];
@@ -312,7 +312,7 @@ type Placed = { id: string; file: string; text: string; n: number; kind: "free" 
 type PathWarning = { file: string; reason: string };
 
 /** Only the decision-log path matters. A file already under `records/decisions/` does not skip this write. */
-function placeEntries(project: ResolvedProject, runId: string, entries: readonly BuiltEntry[]): { placed: Placed[]; warnings: PathWarning[] } {
+function placeEntries(project: ResolvedProject, runId: string, entries: readonly string[]): { placed: Placed[]; warnings: PathWarning[] } {
   const total = entries.length;
   const placed: Placed[] = [];
   const warnings: PathWarning[] = [];
@@ -322,7 +322,7 @@ function placeEntries(project: ResolvedProject, runId: string, entries: readonly
     const file = path.join(decisionLogDir(project), `${id}.md`);
     const slot = occupancy(file, runId, n, total);
     if (slot === "bad") warnings.push({ file, reason: NOT_COMPLETE });
-    placed.push({ id, file, text: entries[index]!.text, n, kind: slot === "saved" ? "saved" : slot === "missing" ? "free" : "blocked" });
+    placed.push({ id, file, text: entries[index]!, n, kind: slot === "saved" ? "saved" : slot === "missing" ? "free" : "blocked" });
   }
   return { placed, warnings };
 }
@@ -348,34 +348,27 @@ function publishNew(dir: string, id: string, text: string, runId: string, n: num
 }
 
 /** The decision-log bodies of one run, without ids. The same report yields the same bodies. */
-function buildBodies(project: ResolvedProject, runId: string, resultText?: string): Built | { reason: string } {
+function buildBodies(project: ResolvedProject, runId: string, result: string): Built | { reason: string } {
   const runDir = path.join(project.paths.runs, runId);
-  let result = resultText;
-  if (result === undefined) {
-    try {
-      result = fs.readFileSync(path.join(runDir, "result.md"), "utf8");
-    } catch {
-      return { reason: "no result.md" };
-    }
-  }
   const decisions = section(result, "Decisions");
   if (isEmpty(decisions)) return { reason: "the report lists no decisions" };
   let summary = "";
   let started = "";
   let stateOutcome: string | undefined;
+  let solo = false;
   try {
-    const state = JSON.parse(fs.readFileSync(path.join(runDir, "state.json"), "utf8")) as { task_summary?: string; started_at?: string; outcome?: string };
+    const state = JSON.parse(fs.readFileSync(path.join(runDir, "state.json"), "utf8")) as { task_summary?: string; started_at?: string; outcome?: string; solo_agent?: string };
     summary = state.task_summary ?? "";
     started = state.started_at ?? "";
     stateOutcome = state.outcome;
+    solo = Boolean(state.solo_agent);
   } catch {
     // The report is enough to keep.
   }
   const heading = /^#\s+(.+)$/m.exec(result)?.[1]?.trim();
   const date = /^\d{4}-\d{2}-\d{2}/.exec(started)?.[0] ?? new Date().toISOString().slice(0, 10);
-  const outcome = /^\*\*Outcome:\*\*\s*(\S+)/m.exec(result)?.[1] ?? stateOutcome;
+  const outcome = stateOutcome ?? /^\*\*Outcome:\*\*\s*(\S+)/m.exec(result)?.[1];
   const follow = isEmpty(section(result, "Not done")) ? undefined : section(result, "Not done");
-  const withOutcome = (title: string, text: string): BuiltEntry => ({ title, text, ...(outcome ? { outcome } : {}) });
   const blocks = splitBlocks(decisions);
   if (!blocks) {
     const title = oneLine(heading || summary || runId).slice(0, 200);
@@ -384,7 +377,7 @@ function buildBodies(project: ResolvedProject, runId: string, resultText?: strin
       ["## Decision", decisions],
     ];
     if (follow) sections.push(["## Follow-ups", follow]);
-    return { legacy: true, entries: [withOutcome(title, renderEntry({ title, date, runId, outcome, sections, n: 1, total: 1 }))] };
+    return { legacy: true, outcome, solo, entries: [renderEntry({ title, date, runId, outcome, sections, n: 1, total: 1 })] };
   }
   const entries = blocks.map((block, index) => {
     const { labels, leading } = parseLabels(block.body);
@@ -394,9 +387,9 @@ function buildBodies(project: ResolvedProject, runId: string, resultText?: strin
     if (labels.alternatives) sections.push([`## ${LABEL_HEADING.alternatives}`, labels.alternatives]);
     if (labels.consequences) sections.push([`## ${LABEL_HEADING.consequences}`, labels.consequences]);
     if (index === 0 && follow) sections.push(["## Follow-ups", follow]);
-    return withOutcome(block.title, renderEntry({ title: block.title, date, runId, outcome, sections, n: index + 1, total: blocks.length }));
+    return renderEntry({ title: block.title, date, runId, outcome, sections, n: index + 1, total: blocks.length });
   });
-  return { legacy: false, entries };
+  return { legacy: false, outcome, solo, entries };
 }
 
 function sha256(bytes: Buffer): string {
@@ -408,6 +401,51 @@ function reportBackupFile(project: ResolvedProject, runId: string): string {
     throw new Error(`decision report backup cannot be saved for run ${runId}: the id is not a single path segment`);
   }
   return path.join(decisionLogDir(project), "reports", `${runId}.result.md`);
+}
+
+function deliveryFile(project: ResolvedProject, runId: string): string {
+  return `${reportBackupFile(project, runId)}.delivery.json`;
+}
+
+function reviewedDelivery(project: ResolvedProject, runId: string, built: Built, clearedBranch?: string) {
+  if (built.outcome !== "partial" || !built.solo) return undefined;
+  try {
+    const collected = collectFacts({ home: project.home, project: project.name, implRunId: runId });
+    const { facts, state } = collected;
+    if (state?.outcome !== "partial" || !state.solo_agent || state.end_reason !== "done" || facts.run?.verify?.passed === false) return undefined;
+    const branch = state.result_branch?.branch;
+    if (clearedBranch && branch === clearedBranch && facts.run && !facts.run.branchTip && facts.run.headTree) {
+      facts.run.branchTip = facts.run.head;
+    }
+    const gate = gateWithFacts(collected);
+    if (!gate.ok) return undefined;
+    const { review_id, head, base, input_digest, verify_head } = gate.entry;
+    return { branch, review_id, head, base, input_digest, verify_head };
+  } catch {
+    return undefined;
+  }
+}
+
+type DeliverySnapshot = {
+  version: 1;
+  run: string;
+  sourceSha: string;
+  review?: NonNullable<ReturnType<typeof reviewedDelivery>>;
+  decisions: Record<string, string>;
+};
+
+function readDeliverySnapshot(project: ResolvedProject, runId: string): DeliverySnapshot | undefined {
+  try {
+    const file = deliveryFile(project, runId);
+    assertRealChain(project.home, path.dirname(file));
+    const raw = readText(file);
+    if (!raw) return undefined;
+    const snapshot = JSON.parse(raw) as DeliverySnapshot;
+    if (snapshot.version !== 1 || snapshot.run !== runId || !snapshot.decisions) return undefined;
+    return snapshot;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Copy `source` to the report backup. An identical file is kept. Different bytes throw, and nothing of the run is deleted. */
@@ -485,9 +523,15 @@ export function reportHasDecisions(project: ResolvedProject, runId: string): boo
  * An existing decision-log path that is not a complete file for this run is a warning. The call still returns, because the backup holds the report.
  * Throws when the backup cannot be verified, so the caller can stop before deleting anything.
  */
-export function saveRunDecisions(project: ResolvedProject, runId: string): DecisionLogResult {
+export function saveRunDecisions(project: ResolvedProject, runId: string, opts: { resumingCleanup?: boolean } = {}): DecisionLogResult {
   const loaded = loadRunDecisions(project, runId);
-  if ("reason" in loaded) return { status: "none", reason: loaded.reason };
+  if ("reason" in loaded) {
+    const prior = readDeliverySnapshot(project, runId);
+    const runDir = path.join(project.paths.runs, runId);
+    const runRemoved = opts.resumingCleanup && !existsPath(path.join(runDir, "result.md")) && !existsPath(path.join(runDir, "state.json"));
+    if (prior && !runRemoved) fs.unlinkSync(deliveryFile(project, runId));
+    return { status: "none", reason: loaded.reason };
+  }
   const { source, built } = loaded;
   assertWritableChain(project);
   const backup = writeReportBackup(project, runId, source);
@@ -509,6 +553,25 @@ export function saveRunDecisions(project: ResolvedProject, runId: string): Decis
     else warnings.push({ file: entry.file, reason: NOT_COMPLETE });
   }
   assertReportBackup(backup, sourceSha);
+  const file = deliveryFile(project, runId);
+  const decisions = () => Object.fromEntries(placed.map((entry) => [entry.id, sha256(Buffer.from(entry.text))]));
+  let review = reviewedDelivery(project, runId, built);
+  // A first cleanup attempt may already have removed the result branch. In that case reuse the
+  // earlier branch check only if the report and all the other gate bindings still match.
+  if (!review && opts.resumingCleanup) {
+    const prior = readDeliverySnapshot(project, runId);
+    if (prior?.sourceSha === sourceSha && prior.review?.branch) {
+      const retried = reviewedDelivery(project, runId, built, prior.review.branch);
+      if (JSON.stringify(retried) === JSON.stringify(prior.review) && JSON.stringify(decisions()) === JSON.stringify(prior.decisions)) review = retried;
+    }
+  }
+  if (built.outcome !== "completed") {
+    assertLiveReportMatches(path.join(project.paths.runs, runId, "result.md"), backup, sourceSha);
+    const snapshot: DeliverySnapshot = { version: 1, run: runId, sourceSha, review, decisions: review ? decisions() : {} };
+    writeJsonAtomic(file, snapshot);
+  } else if (existsPath(file)) {
+    fs.unlinkSync(file);
+  }
   const first = placed[0]!;
   const ids = placed.map((entry) => entry.id);
   const warned = warnings.length ? warnings : undefined;
@@ -540,22 +603,34 @@ function ownerless(fm: Record<string, unknown>, text: string): boolean {
  * Bytes to copy when `file` is a complete kept entry: a matching end marker, a marker-less legacy file
  * (unless this run's live report is structured), or an ownerless record with a Decision body.
  */
-function completeKept(file: string, id: string, live: { runId: string; legacy: boolean } | undefined): string | undefined {
-  const text = readText(file);
+function completeKept(text: string | undefined, id: string, outcome: "completed" | "partial", live?: { runId: string; legacy: boolean }): string | undefined {
   if (text === undefined) return undefined;
   if (misplacedFooter(text)) return undefined;
   const fm = frontmatter(text);
-  if (fm?.outcome !== "completed") return undefined;
+  if (fm?.outcome !== outcome) return undefined;
   const run = typeof fm.run === "string" ? fm.run : undefined;
   const marker = markerOf(text);
   if (marker && run && marker.run === run && marker.n >= 1 && entryId(run, marker.n - 1) === id) return text;
   if (marker) return undefined;
+  if (outcome === "partial") return undefined;
   if (run && section(text, "Decision").length > 0) {
     if (live && live.runId === run && !live.legacy) return undefined;
     return text;
   }
   if (!run && ownerless(fm, text)) return text;
   return undefined;
+}
+
+function archivedDelivery(project: ResolvedProject, runId: string): DeliverySnapshot | null | undefined {
+  // A live run must always go through the live gate, including while clear is still in progress.
+  if (runId !== path.basename(runId) || !runId || runId === "." || runId === ".." || existsPath(path.join(project.paths.runs, runId))) return undefined;
+  if (!existsPath(deliveryFile(project, runId))) return undefined;
+  // A damaged snapshot still prevents treating this as a legacy completed entry.
+  const snapshot = readDeliverySnapshot(project, runId);
+  if (!snapshot) return null;
+  const backup = readRegularFileNoFollow(reportBackupFile(project, runId));
+  if (backup && sha256(backup) === snapshot.sourceSha) return snapshot;
+  return null;
 }
 
 function runNames(project: ResolvedProject): string[] {
@@ -568,30 +643,34 @@ function runNames(project: ResolvedProject): string[] {
 
 /**
  * The decisions a tidy should turn into records before it tidies: each decision of every completed run, plus what `clear`
- * kept in the decision log (those files are copied as they stand), minus entries this run already holds. Only completed runs
- * count; a partial or failed run's choices are often provisional. Writes nothing.
+ * kept in the decision log (those files are copied as they stand), minus entries already held by Records.
+ * Partial Solo runs need a passing delivery gate, live or captured by clear. Writes nothing.
  */
 function planPromotion(project: ResolvedProject): { entries: DecisionEntry[]; skipped: PromotionSkip[] } {
   const entries: DecisionEntry[] = [];
   const skipped: PromotionSkip[] = [];
   const claimed = new Set<string>();
   const logDir = decisionLogDir(project);
-  const live = new Map<string, boolean>();
+  const live = new Map<string, Built>();
   for (const runId of runNames(project)) {
-    const built = buildBodies(project, runId);
-    if ("reason" in built) continue;
-    if (built.entries[0]?.outcome !== "completed") continue;
-    live.set(runId, built.legacy);
+    const loaded = loadRunDecisions(project, runId);
+    if ("reason" in loaded) continue;
+    const { built } = loaded;
+    live.set(runId, built);
+    const outcome = built.outcome === "completed" ? "completed" : reviewedDelivery(project, runId, built) ? "partial" : undefined;
+    if (!outcome) continue;
     for (let i = 0; i < built.entries.length; i++) {
       const entry = built.entries[i]!;
-      if (entry.outcome !== "completed") continue;
       const id = entryId(runId, i);
       if (claimed.has(id)) continue;
       const logFile = path.join(logDir, `${id}.md`);
       if (existsPath(logFile)) {
-        const kept = completeKept(logFile, id, { runId, legacy: built.legacy });
-        if (kept && !recordHolds(project, id)) entries.push({ id, text: kept, outcome: "completed" });
-        else if (!kept) skipped.push({ file: logFile, reason: SKIP_REASON });
+        const bytes = readRegularFileNoFollow(logFile);
+        const kept = completeKept(bytes?.toString("utf8"), id, outcome, { runId, legacy: built.legacy });
+        if (kept && (outcome === "completed" || bytes?.equals(Buffer.from(entry)))) {
+          if (!recordHolds(project, id)) entries.push({ id, text: kept, outcome });
+        } else if (!kept) skipped.push({ file: logFile, reason: SKIP_REASON });
+        else skipped.push({ file: logFile, reason: "does not match the current reviewed report" });
         claimed.add(id);
         continue;
       }
@@ -599,7 +678,7 @@ function planPromotion(project: ResolvedProject): { entries: DecisionEntry[]; sk
         claimed.add(id);
         continue;
       }
-      entries.push({ id, text: entry.text, outcome: "completed" });
+      entries.push({ id, text: entry, outcome });
       claimed.add(id);
     }
   }
@@ -609,21 +688,35 @@ function planPromotion(project: ResolvedProject): { entries: DecisionEntry[]; sk
   } catch {
     names = [];
   }
+  const archived = new Map<string, DeliverySnapshot | null | undefined>();
   for (const name of names) {
     const id = name.slice(0, -3);
     if (claimed.has(id)) continue;
     const file = path.join(logDir, name);
-    const fm = frontmatter(readText(file) ?? "");
-    if (fm?.outcome !== "completed") continue;
+    const bytes = readRegularFileNoFollow(file);
+    if (!bytes) continue;
+    const text = bytes.toString("utf8");
+    const fm = frontmatter(text);
+    if (!fm) continue;
+    const outcome = fm.outcome;
+    if (outcome !== "completed" && outcome !== "partial") continue;
     if (recordHolds(project, id)) continue;
     const run = typeof fm.run === "string" ? fm.run : undefined;
-    const reportLegacy = run === undefined ? undefined : live.get(run);
-    const kept = completeKept(file, id, reportLegacy === undefined || run === undefined ? undefined : { runId: run, legacy: reportLegacy });
+    const built = run === undefined ? undefined : live.get(run);
+    if (built && built.outcome !== outcome) continue;
+    if (run) {
+      if (!archived.has(run)) archived.set(run, archivedDelivery(project, run));
+    }
+    const snapshot = run ? archived.get(run) : undefined;
+    if (outcome === "partial" || snapshot !== undefined) {
+      if (outcome !== "partial" || !snapshot?.review?.review_id || snapshot.decisions[id] !== sha256(bytes)) continue;
+    }
+    const kept = completeKept(text, id, outcome, run && built ? { runId: run, legacy: built.legacy } : undefined);
     if (!kept) {
       skipped.push({ file, reason: SKIP_REASON });
       continue;
     }
-    entries.push({ id, text: kept, outcome: "completed" });
+    entries.push({ id, text: kept, outcome });
   }
   return { entries, skipped };
 }

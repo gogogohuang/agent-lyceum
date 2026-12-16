@@ -550,7 +550,7 @@ function clearOneRun(pr: ResolvedProject, full: string, label: string, opts: { d
     if (plan.refusals.length) return refused(plan);
     showPlan(plan);
     // The report is copied first. An ADR that cannot be written is a warning; a backup that does not match stops the delete.
-    const kept = saveRunDecisions(pr, full);
+    const kept = saveRunDecisions(pr, full, { resumingCleanup: plan.resuming });
     if (kept.backup) console.log(`  kept          report -> ${kept.backup}`);
     if (kept.status === "saved") for (const file of kept.files ?? (kept.file ? [kept.file] : [])) console.log(`  kept          decisions -> ${file}`);
     else if (kept.status === "none") console.log(`  no decisions to keep (${kept.reason})`);

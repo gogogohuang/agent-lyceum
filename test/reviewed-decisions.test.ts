@@ -1,0 +1,150 @@
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, expect, it } from "vitest";
+import { decisionLogId, listPromotable, saveRunDecisions } from "../src/decision-log.js";
+import { runTeam } from "../src/dispatcher.js";
+import { restoreMemory, tidyMemory, tidyStamp } from "../src/memory-tidy.js";
+import { decisionLogDir, outboxDir, recordsDir, recordsKindDir } from "../src/policy.js";
+import { collectFacts, gateWithFacts } from "../src/review-facts.js";
+import { submitReview } from "../src/review-submit.js";
+import { executeRunCleanup, planRunCleanup } from "../src/run-cleanup.js";
+import { loadRunState } from "../src/run-store.js";
+import { prepareTask } from "../src/task.js";
+import { FULL_DONE, git, initGitRepo, makeEnv, write, type TestEnv } from "./helpers.js";
+import { makeReviewFixture, reply } from "./review-fixture.js";
+
+let env: TestEnv;
+afterEach(() => env?.cleanup());
+
+const decisions = "### First choice\n**Decision:** Use A.\n\n### Second choice\n**Decision:** Use B.\n\n### Third choice\n**Decision:** Use C.";
+const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
+const clear = (runId: string) => spawnSync(process.execPath, ["--import", "tsx", cli, "--home", env.home, "clear", runId, "-p", "demo"], { encoding: "utf8" });
+const submit = (runId: string, verdict = "pass") => submitReview({
+  home: env.home, project: "demo", implRunId: runId, reviewer: "fe-member",
+  invoker: async () => reply(`REVIEW_VERDICT: ${verdict}`), say: () => {},
+});
+
+it("tidies a reviewed partial Solo delivery before and after clear, with deduplication and undo", async () => {
+  env = makeEnv();
+  initGitRepo(env.repo);
+  env.editProjectYaml(() => `dir: ${env.repo}\nteam:\n  lead: lead\nagents:\n  lead: {}\nverify:\n  cross_runtime: true\n  commands:\n    - { name: test, run: 'true' }\n`);
+  const teamFile = path.join(env.home, "team.yaml");
+  fs.writeFileSync(teamFile, fs.readFileSync(teamFile, "utf8").replace("  fe-member:\n    runtime: claude-code", "  fe-member:\n    runtime: codex"));
+  const project = env.project();
+  const runId = "solo-287";
+  const runDir = path.join(project.paths.runs, runId);
+  const summary = await runTeam({
+    project, runDir, task: prepareTask({ text: "Implement the change", cwd: env.repo, runDir }), log: () => {},
+    invoker: async (i) => {
+      write(path.join(i.workspace!.dir, "changed.txt"), "changed\n");
+      write(path.join(outboxDir(i.project, i.agent.name), "done.md"),
+        `---\nto: lead\ntype: done\nsubject: Finished\noutcome: completed\n---\n\n${FULL_DONE.replace("## Decisions\nNone", `## Decisions\n${decisions}`)}`);
+      return reply("");
+    },
+  });
+  const state = loadRunState(runDir);
+  expect(summary.outcome).toBe("partial");
+  expect(state).toMatchObject({ outcome: "partial", solo_agent: "lead", verify: [expect.objectContaining({ passed: true })] });
+  expect(listPromotable(project)).toEqual([]);
+  expect(await submit(runId)).toMatchObject({ ok: true, entry: { verdict: "pass", reviewer_runtime: "codex" } });
+  expect(gateWithFacts(collectFacts({ home: env.home, project: "demo", implRunId: runId })).ok).toBe(true);
+
+  const base = decisionLogId(runId);
+  const files = [base, `${base}-2`, `${base}-3`].map((id) => `${id}.md`);
+  expect(listPromotable(project).map((entry) => entry.id)).toEqual([base, `${base}-2`, `${base}-3`]);
+  const tidy = (second: number) => {
+    const now = new Date(`2026-12-16T00:00:0${second}Z`);
+    return tidyMemory({
+      project, layer: "project", agent: "lead", say: () => {}, now: () => now,
+      invoker: async () => {
+        write(path.join(recordsDir(project), ".archive", tidyStamp(now), "tidy-report.md"), "## Archived\nNone\n");
+        return reply("");
+      },
+    });
+  };
+  expect(await tidy(1)).toEqual([expect.objectContaining({ status: "tidied" })]);
+  const records = recordsKindDir(project, "decisions");
+  expect(fs.readdirSync(records).sort()).toEqual([...files].sort());
+  expect(loadRunState(runDir)).toEqual(state);
+
+  git(env.repo, "merge", "--ff-only", state.result_branch!.branch);
+  const cleared = clear(runId);
+  expect(cleared, cleared.stderr || cleared.stdout).toMatchObject({ status: 0 });
+  expect(fs.existsSync(runDir)).toBe(false);
+  expect(git(env.repo, "branch", "--list", state.result_branch!.branch)).toBe("");
+  expect(listPromotable(project)).toEqual([]);
+
+  restoreMemory({ project, stamp: "20261216T000001Z", agent: "lead", layer: "project" });
+  expect(listPromotable(project).map((e) => e.id).sort()).toEqual([base, `${base}-2`, `${base}-3`].sort());
+  const first = path.join(decisionLogDir(project), files[0]!);
+  const original = fs.readFileSync(first, "utf8");
+  for (const edited of [original.replace("Use A.", "Use something else."), original.replace("outcome: partial", "outcome: completed")]) {
+    fs.writeFileSync(first, edited);
+    expect(listPromotable(project).map((e) => e.id).sort()).toEqual([`${base}-2`, `${base}-3`]);
+  }
+  fs.writeFileSync(first, original);
+  expect(await tidy(2)).toEqual([expect.objectContaining({ status: "tidied" })]);
+  for (const file of files) {
+    const kept = fs.readFileSync(path.join(decisionLogDir(project), file));
+    expect(kept.toString()).toContain("outcome: partial");
+    expect(fs.readFileSync(path.join(records, file))).toEqual(kept);
+  }
+  const archived = path.join(recordsDir(project), ".archive", "20261216T000002Z", "decisions");
+  fs.mkdirSync(archived);
+  fs.renameSync(path.join(records, files[0]!), path.join(archived, files[0]!));
+  expect(listPromotable(project)).toEqual([]);
+});
+
+it.each(["unreviewed", "rejected", "new head", "moved branch", "changed task", "failed verify", "stale verify", "failed", "blocked"])("skips %s Solo decisions before and after clear", async (reason) => {
+  const fx = makeReviewFixture({ crossRuntime: true });
+  env = fx.env;
+  const project = env.project();
+  write(path.join(fx.runDir, "result.md"), `# Delivery\n\n**Outcome:** partial\n\n## Decisions\n${decisions}\n`);
+  if (reason !== "unreviewed") expect(await submit(fx.runId)).toMatchObject({ ok: true });
+  if (reason === "rejected") expect(await submit(fx.runId, "changes_requested")).toMatchObject({ ok: true });
+  if (reason === "new head") fx.fix("later.txt", "follow-up\n");
+  if (reason === "moved branch") fx.commitOnBranch("later.txt", "branch moved\n");
+  if (reason === "changed task") fs.appendFileSync(path.join(fx.runDir, "task.md"), "Another requirement.\n");
+  if (reason === "failed verify") fx.setState((s) => { s.verify!.at(-1)!.passed = false; });
+  if (reason === "stale verify") fx.setState((s) => { s.verify!.at(-1)!.diff_hash = fx.treeOf(fx.base); });
+  if (reason === "failed" || reason === "blocked") {
+    fx.setState((s) => { s.outcome = reason; });
+    write(path.join(fx.runDir, "result.md"), `# Delivery\n\n**Outcome:** completed\n\n## Decisions\n${decisions}\n`);
+  }
+  expect(listPromotable(project)).toEqual([]);
+  const kept = saveRunDecisions(project, fx.runId);
+  expect(kept.status).toBe("saved");
+  fs.rmSync(fx.runDir, { recursive: true });
+  expect(listPromotable(project)).toEqual([]);
+  const file = kept.file!;
+  fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace(`outcome: ${reason === "failed" || reason === "blocked" ? reason : "partial"}`, "outcome: completed"));
+  expect(listPromotable(project)).toEqual([]);
+});
+
+it.each([false, true])("rechecks an interrupted clear after it removed the result branch (changed requirements: %s)", async (changed) => {
+  const fx = makeReviewFixture({ crossRuntime: true });
+  env = fx.env;
+  const project = env.project();
+  const branch = loadRunState(fx.runDir).result_branch!.branch;
+  fx.setState((s) => {
+    s.workspace_mode = "checkout";
+    s.task_branch = branch;
+  });
+  write(path.join(fx.runDir, "result.md"), `# Delivery\n\n**Outcome:** partial\n\n## Decisions\n${decisions}\n`);
+  expect(await submit(fx.runId)).toMatchObject({ ok: true });
+  git(env.repo, "merge", "--ff-only", branch);
+  const plan = planRunCleanup(project, fx.runId);
+  expect(saveRunDecisions(project, fx.runId).status).toBe("saved");
+  expect(() => executeRunCleanup(plan, { afterItem: (item) => {
+    if (item.kind === "task-branch") throw new Error("interrupted");
+  } })).toThrow("interrupted");
+  expect(fs.existsSync(fx.runDir)).toBe(true);
+  expect(listPromotable(project)).toEqual([]);
+  if (changed) fs.appendFileSync(path.join(fx.runDir, "task.md"), "Another requirement.\n");
+  const cleared = clear(fx.runId);
+  expect(cleared, cleared.stderr || cleared.stdout).toMatchObject({ status: 0 });
+  expect(fs.existsSync(fx.runDir)).toBe(false);
+  expect(listPromotable(project)).toHaveLength(changed ? 0 : 3);
+});
