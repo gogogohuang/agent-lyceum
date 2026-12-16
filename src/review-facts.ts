@@ -8,6 +8,7 @@ import { NAME_RE } from "./paths.js";
 import { collectRequirements, inputDigest, type RequirementPart, RequirementsNotText, RequirementsTooLarge } from "./review-input.js";
 import { ledgerPath, readLedger } from "./review-ledger.js";
 import { loadRunState, type RunState } from "./run-store.js";
+import { readWakeMetricsForRun, roundFromWakeId } from "./wake-metrics-read.js";
 
 /** Why the facts could not be gathered in full; `submitReview` refuses with this reason, the gate sees the missing fact. */
 export type FactsProblemCode = "not-git" | "requirements-too-large" | "requirements-not-text" | "requirements-unreadable";
@@ -52,14 +53,17 @@ const roleOf = (agent: string): string => agent.split("--")[0] ?? agent;
 
 /**
  * Every runtime the run's code may have been written on (spec 35 G-07, G-08): the runtimes of all successful wakes that were
- * not read-only, of any agent (lead and members), sorted. A wake records its runtime only with a fallback chain; a wake that
- * recorded none counts as its agent's runtime as configured now, which is the runtime it ran on unless the config changed since.
+ * not read-only, of any agent (lead and members), sorted. The wake's metrics row says what it ran on, else the wake record
+ * (which has it only with a fallback chain); only a wake with neither counts as its agent's runtime as configured now.
  */
-function implRuntimesOf(state: RunState, project: ResolvedProject): string[] {
+function implRuntimesOf(state: RunState, project: ResolvedProject, runDir: string): string[] {
+  const wakes = state.wakes ?? [];
+  const { rows } = readWakeMetricsForRun(runDir, { knownRounds: new Set(wakes.map((w) => w.round)), runId: state.run_id });
+  const ran = new Map(rows.map((r) => [roundFromWakeId(r.wakeId, state.run_id), r.runtime]));
   const set = new Set<string>();
   for (const w of state.wakes ?? []) {
     if (!w.ok || w.read_only) continue;
-    const rt = w.runtime ?? project.agents[w.agent]?.runtime ?? project.agents[roleOf(w.agent)]?.runtime;
+    const rt = ran.get(w.round) ?? w.runtime ?? project.agents[w.agent]?.runtime ?? project.agents[roleOf(w.agent)]?.runtime;
     if (rt) set.add(rt);
   }
   return [...set].sort();
@@ -84,7 +88,7 @@ export function collectFacts(input: { home: string; project: string; implRunId: 
 
   const state = loadRunState(runDir);
   const lead = state.solo_agent ?? project.lead;
-  const implRuntimes = implRuntimesOf(state, project);
+  const implRuntimes = implRuntimesOf(state, project, runDir);
   const implRuntime = implRuntimes.length ? implRuntimes.join(",") : undefined;
   const implAgents = [...new Set([lead, ...(state.wakes ?? []).map((w) => roleOf(w.agent))])].sort();
   const rb = state.result_branch;

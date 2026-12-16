@@ -45,8 +45,8 @@ import { formatChanges, formatTrend } from "./eval-report.js";
 import { buildContextAudit, formatContextAudit } from "./eval-context.js";
 import { aggregateWakeMetrics, formatWakes, pickEvalRunById, takeRecentRuns } from "./eval-wakes.js";
 import { evalJsonExtras } from "./eval-view.js";
-import { buildTaskReport, formatTasks } from "./eval-tasks.js";
-import { ledgerPath, readLedger } from "./review-ledger.js";
+import { buildTaskReport, formatTasks, loadTaskLedger } from "./eval-tasks.js";
+import { ledgerPath } from "./review-ledger.js";
 
 const program = new Command();
 program
@@ -1366,7 +1366,8 @@ evalCmd
       const pr = loadProject(opts.project);
       const report = buildTaskReport({
         ...loadEvalRuns(pr.paths.runs, pr.lead, pr),
-        ledger: readLedger(ledgerPath(home(), pr.name)),
+        ledger: loadTaskLedger(ledgerPath(home(), pr.name)),
+        repoDir: pr.dir,
         ...(opts.window !== undefined ? { window: Number(opts.window) } : {}),
         ...(opts.run !== undefined ? { run: opts.run } : {}),
       });

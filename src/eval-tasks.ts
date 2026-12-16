@@ -9,7 +9,8 @@ import { pickEvalRunById } from "./eval-wakes.js";
 import type { EvalRun } from "./eval-metrics.js";
 import { readRegularFileCappedNoFollow } from "./fs-util.js";
 import { REVIEW_PENDING_MARKERS } from "./review-gate.js";
-import type { LedgerEntry } from "./review-ledger.js";
+import { collectRequirements, inputDigest } from "./review-input.js";
+import { type LedgerEntry, readLedger } from "./review-ledger.js";
 import { loadRunState, outcomeOf, type RunState } from "./run-store.js";
 import { readWakeMetricsForRun, roundFromWakeId, type WakeMetricsReadDiagnostics } from "./wake-metrics-read.js";
 import { TOKEN_FIELDS, type TokenField, type WakeMetricRow } from "./wake-metrics.js";
@@ -101,6 +102,8 @@ export interface TaskReport {
   tidyRuns: number;
   skipped: number;
   inFlight: number;
+  /** Why the review ledger could not be read (an error code); every review is `unknown` then. */
+  ledgerError?: string;
   period: { from: string; to: string } | null;
   diagnostics: MetricsDiagnostics;
   summary: {
@@ -185,6 +188,8 @@ function independentReviewer(s: RunState, since: string, runtimeOf: (w: RunState
   };
 }
 
+const delivered = (s: RunState): boolean => s.outcome === "completed" && s.end_reason === "done";
+
 /**
  * The last verify result, and the latest verdict per reviewer, since the last reopen. Only verdicts of a confirmed
  * independent reviewer count (for the pinned head, when there is one), a `pass` only on a delivery that completed,
@@ -197,8 +202,7 @@ function statuses(s: RunState, runtimeOf: (w: RunState["wakes"][number]) => stri
   const applicable = (s.reviews ?? []).filter((r) => r.at >= since && (!s.review_target || r.head === s.review_target.head) && independent(r.reviewer));
   const latest = new Map(applicable.map((r) => [r.reviewer, r.verdict]));
   const verdicts = new Set<string>(latest.values());
-  const delivered = s.outcome === "completed" && s.end_reason === "done";
-  const verdict = (["fail", "changes_requested", "pass"] as const).find((v) => verdicts.has(v) && (v !== "pass" || delivered));
+  const verdict = (["fail", "changes_requested", "pass"] as const).find((v) => verdicts.has(v) && (v !== "pass" || delivered(s)));
   const pending = REVIEW_PENDING_MARKERS.some((m) => s.outcome_note?.includes(m));
   return {
     verification: lastVerify ? (lastVerify.passed ? "pass" : "fail") : "unknown",
@@ -211,16 +215,36 @@ function ledgerEntriesFor(entries: readonly LedgerEntry[], runId: string): Ledge
   return [...new Map(entries.filter((e) => e.impl_run_id === runId).map((e) => [e.review_id, e])).values()];
 }
 
+/** The digest a review submitted now would see (spec 35 G-04); undefined when it cannot be computed. */
+function currentDigest(runDir: string, repoDir: string, head: string): string | undefined {
+  try {
+    return inputDigest(collectRequirements(runDir, repoDir, head).parts);
+  } catch {
+    return undefined;
+  }
+}
+
 /**
- * The newest review of the delivered head since the last reopen. Like a verdict in the run state, it counts only
- * when the reviewer's runtime is known and is none of the implementer's.
+ * The newest review of the delivered head since the last reopen, counted only when it saw the requirements as they
+ * are now and the reviewer's runtime is none the run's code was written on. The ledger's `impl_runtime` can hold a
+ * runtime configured later, so every writing wake must also show what it ran on. A `pass` needs a completed run.
  */
-function ledgerVerdict(s: RunState, entries: LedgerEntry[]): Verdict | undefined {
+function ledgerVerdict(
+  s: RunState,
+  entries: LedgerEntry[],
+  runtimeOf: (w: RunState["wakes"][number]) => string | undefined,
+  digest: (head: string) => string | undefined,
+): Verdict | undefined {
   const rb = s.result_branch;
+  if (!rb || (s.review_target && s.review_target.head !== rb.head)) return undefined;
   const since = s.reopened?.at(-1)?.at ?? "";
-  const last = entries.filter((e) => rb !== undefined && e.base === rb.base && e.head === rb.head && e.at >= since).at(-1);
+  const last = entries.filter((e) => e.base === rb.base && e.head === rb.head && e.at >= since).at(-1);
   if (!last?.impl_runtime || !last.reviewer_runtime) return undefined;
-  return last.impl_runtime.split(",").includes(last.reviewer_runtime) ? undefined : last.verdict;
+  if (last.verdict === "pass" && !delivered(s)) return undefined;
+  const written = (s.wakes ?? []).filter((w) => w.ok && !w.read_only).map(runtimeOf);
+  if (written.length === 0 || written.some((r) => r === undefined)) return undefined;
+  if ([...last.impl_runtime.split(","), ...written].includes(last.reviewer_runtime)) return undefined;
+  return digest(rb.head) === last.input_digest ? last.verdict : undefined;
 }
 
 function ledgerTokens(entries: LedgerEntry[]): TokensByRuntime {
@@ -281,9 +305,18 @@ function retriesAndFallbacks(wakes: RunState["wakes"], rowBy: Map<number, WakeMe
   return { retries, fallbacks };
 }
 
-type Ledger = { entries: readonly LedgerEntry[]; corrupt: boolean };
+export type Ledger = { entries: readonly LedgerEntry[]; corrupt: boolean; error?: string };
 
-function toRow(run: EvalRun, s: RunState, diagnostics: MetricsDiagnostics, ledger: Ledger): TaskRow {
+/** The ledger as far as it can be read: a report never fails on it, it only stops trusting reviews. */
+export function loadTaskLedger(file: string): Ledger {
+  try {
+    return readLedger(file);
+  } catch (e) {
+    return { entries: [], corrupt: false, error: (e as NodeJS.ErrnoException).code ?? (e as Error).message };
+  }
+}
+
+function toRow(run: EvalRun, s: RunState, diagnostics: MetricsDiagnostics, ledger: Ledger, repoDir: string | undefined): TaskRow {
   const wakes = allWakes(s);
   // As `eval wakes` does: a row whose round the run never recorded is an orphan and counts for nothing.
   const read = run.runDir ? readWakeMetricsForRun(run.runDir, { knownRounds: new Set(wakes.map((w) => w.round)), runId: run.id }) : undefined;
@@ -294,8 +327,9 @@ function toRow(run: EvalRun, s: RunState, diagnostics: MetricsDiagnostics, ledge
   const reviews = ledgerEntriesFor(ledger.entries, run.id);
   const changesRequested = [...(s.reviews ?? []), ...reviews].filter((r) => r.verdict === "changes_requested").length;
   const recorded = statuses(s, runtimeOf);
-  // A bad ledger line could be a newer verdict, so no review result can be trusted then (the gate refuses too).
-  const review = ledger.corrupt ? "unknown" : (ledgerVerdict(s, reviews) ?? recorded.review);
+  const digest = (head: string): string | undefined => (repoDir && run.runDir ? currentDigest(run.runDir, repoDir, head) : undefined);
+  // What could not be read may hold a newer verdict, so no review result can be trusted then (the gate refuses too).
+  const review = ledger.corrupt || ledger.error ? "unknown" : (ledgerVerdict(s, reviews, runtimeOf, digest) ?? recorded.review);
   const sentBack = run.runDir ? loggedSendBacks(run.runDir) : null;
   const elapsed = Date.parse(s.ended_at ?? "") - Date.parse(s.started_at);
   return {
@@ -355,8 +389,9 @@ const returnsOf = (t: TaskRow): number => t.sentBack ?? 0;
 /** Runtimes count tokens differently, so each one has a ranking of its own. */
 function highestOutput(tasks: TaskRow[]): Record<string, OutputRank[]> {
   const out: Record<string, OutputRank[]> = {};
-  for (const runtime of [...new Set(tasks.flatMap((t) => Object.keys(t.tokens)))].sort()) {
-    const ranked = tasks
+  const all = tasks.map((t) => ({ id: t.id, tokens: mergeTokens([t.tokens, t.reviewTokens]) }));
+  for (const runtime of [...new Set(all.flatMap((t) => Object.keys(t.tokens)))].sort()) {
+    const ranked = all
       .flatMap((t) => {
         const sums = t.tokens[runtime];
         return sums?.outputTokens.total ? [{ id: t.id, output: sums.outputTokens.total, n: sums.outputTokens.n, attempts: sums.attempts }] : [];
@@ -401,7 +436,7 @@ function summarize(tasks: TaskRow[], reviewRuns: ReviewRunRow[]): TaskReport["su
  * `runs` is what `loadEvalRuns` returned (oldest first). `window` keeps the n most recent tasks, and the review and
  * tidy runs started since the first of them; `run` keeps exactly that run.
  */
-export function buildTaskReport(input: { runs: EvalRun[]; skipped: number; inFlight: number; window?: number; run?: string; ledger?: Ledger }): TaskReport {
+export function buildTaskReport(input: { runs: EvalRun[]; skipped: number; inFlight: number; window?: number; run?: string; ledger?: Ledger; repoDir?: string }): TaskReport {
   const ledger = input.ledger ?? { entries: [], corrupt: false };
   const selected = input.run !== undefined ? [pickEvalRunById(input, input.run)] : input.runs;
   let skipped = input.skipped;
@@ -420,8 +455,8 @@ export function buildTaskReport(input: { runs: EvalRun[]; skipped: number; inFli
     if (taskAt.length > input.window) loaded = loaded.slice(taskAt[taskAt.length - input.window]);
   }
   const diagnostics: MetricsDiagnostics = { orphanRows: 0, duplicateRows: 0, badLines: 0, truncatedReads: 0, unreadableFiles: 0, ledgerCorrupt: ledger.corrupt ? 1 : 0 };
-  const tasks = loaded.filter((l) => l.kind === "task").map((l) => toRow(l.run, l.state, diagnostics, ledger));
-  const reviewRuns = loaded.filter((l) => l.kind === "review").map((l): ReviewRunRow => ({ ...toRow(l.run, l.state, diagnostics, ledger), link: "unlinked" }));
+  const tasks = loaded.filter((l) => l.kind === "task").map((l) => toRow(l.run, l.state, diagnostics, ledger, input.repoDir));
+  const reviewRuns = loaded.filter((l) => l.kind === "review").map((l): ReviewRunRow => ({ ...toRow(l.run, l.state, diagnostics, ledger, input.repoDir), link: "unlinked" }));
   const starts = loaded.flatMap((l) => (l.run.startedAt ? [l.run.startedAt] : []));
   return {
     tasks,
@@ -429,6 +464,7 @@ export function buildTaskReport(input: { runs: EvalRun[]; skipped: number; inFli
     tidyRuns: loaded.filter((l) => l.kind === "tidy").length,
     skipped,
     inFlight: input.inFlight,
+    ...(ledger.error ? { ledgerError: ledger.error } : {}),
     period: starts.length ? { from: starts[0]!, to: starts[starts.length - 1]! } : null,
     diagnostics,
     summary: summarize(tasks, reviewRuns),
@@ -492,6 +528,7 @@ export function formatTasks(r: TaskReport): string {
     lines.push(`待查  失敗／中斷: ${ids(s.look.failedOrInterrupted)}`);
     lines.push(`metrics diagnostics  ${counts({ ...r.diagnostics })}`);
   }
+  if (r.ledgerError) lines.push(`review ledger 讀取失敗（${r.ledgerError}），所有 review 為 unknown`);
   if (r.skipped > 0) lines.push(`略過 ${r.skipped} 個無法讀取的 run`);
   if (r.inFlight > 0) lines.push(`${r.inFlight} 個進行中，未計入`);
   lines.push(TASKS_NOTE);

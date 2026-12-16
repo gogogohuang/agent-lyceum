@@ -3,10 +3,12 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { loadEvalRuns } from "../src/eval-metrics.js";
-import { buildTaskReport, formatTasks } from "../src/eval-tasks.js";
+import { buildTaskReport, formatTasks, loadTaskLedger } from "../src/eval-tasks.js";
 import { SOLO_REVIEW_PENDING } from "../src/review-gate.js";
+import { collectRequirements, inputDigest } from "../src/review-input.js";
 import type { LedgerEntry } from "../src/review-ledger.js";
 import { buildWakeMetricRow, WAKE_METRICS_FILE } from "../src/wake-metrics.js";
+import { git, initGitRepo } from "./helpers.js";
 
 let dir: string;
 beforeEach(() => {
@@ -301,17 +303,33 @@ describe("eval tasks: denominator and summary", () => {
 });
 
 describe("eval tasks: review ledger", () => {
-  const head = "b".repeat(40);
   const base = "a".repeat(40);
-  const delivered = { result_branch: { branch: "agent-lyceum/x", base, head }, outcome: "partial", outcome_note: SOLO_REVIEW_PENDING };
+  let repo: string;
+  let repoRoot: string;
+  let head: string;
   let n = 0;
+  beforeEach(() => {
+    repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), "lyceum-et-repo-"));
+    repo = path.join(repoRoot, "repo");
+    fs.mkdirSync(repo);
+    initGitRepo(repo);
+    head = git(repo, "rev-parse", "HEAD");
+  });
+  afterEach(() => fs.rmSync(repoRoot, { recursive: true, force: true }));
+
+  /** A completed run with a committed delivery and its task file. */
+  const mkDelivered = (id: string, state: Record<string, unknown> = {}) => {
+    mkRun(id, { result_branch: { branch: "agent-lyceum/x", base, head, files: 1 }, ...state });
+    fs.writeFileSync(path.join(dir, id, "task.md"), `task ${id}\n`);
+  };
+  const digestOf = (id: string) => inputDigest(collectRequirements(path.join(dir, id), repo, head).parts);
   const entry = (impl_run_id: string, over: Partial<LedgerEntry> = {}): LedgerEntry => ({
     v: 1,
     impl_run_id,
     review_id: `r${++n}`,
     base,
     head,
-    input_digest: "d",
+    input_digest: digestOf(impl_run_id),
     verify_head: null,
     impl_runtime: "claude-code",
     reviewer_runtime: "codex",
@@ -323,48 +341,62 @@ describe("eval tasks: review ledger", () => {
   });
   const withLedger = (entries: LedgerEntry[], corrupt = false) => {
     const loaded = loadEvalRuns(dir, "lead");
-    return buildTaskReport({ runs: loaded.runs, skipped: 0, inFlight: 0, ledger: { entries, corrupt } });
+    return buildTaskReport({ runs: loaded.runs, skipped: 0, inFlight: 0, repoDir: repo, ledger: { entries, corrupt } });
   };
+  const reviewOf = (r: ReturnType<typeof withLedger>) => Object.fromEntries(r.tasks.map((t) => [t.id, t.review]));
 
-  it("takes a pass for the delivered head, also on a run left partial pending review", () => {
-    mkRun("a", delivered);
+  it("takes a pass of the delivered revision on a completed run", () => {
+    mkDelivered("a");
     const r = withLedger([entry("a")]);
-    expect(r.tasks[0]).toMatchObject({ review: "pass", outcome: "partial", changesRequested: 0 });
+    expect(r.tasks[0]).toMatchObject({ review: "pass", changesRequested: 0 });
     expect(r.summary.reviewPass).toEqual({ passed: 1, determined: 1, total: 1 });
   });
 
+  it("never counts a pass on a run that did not complete, but keeps its changes_requested", () => {
+    mkDelivered("waiting", { outcome: "partial", outcome_note: SOLO_REVIEW_PENDING });
+    mkDelivered("cancelled", { outcome: "cancelled", end_reason: "cancelled" });
+    mkDelivered("returned", { outcome: "partial", outcome_note: SOLO_REVIEW_PENDING });
+    const r = withLedger([entry("waiting"), entry("cancelled"), entry("returned", { verdict: "changes_requested" })]);
+    expect(reviewOf(r)).toEqual({ waiting: "pending", cancelled: "unknown", returned: "changes_requested" });
+  });
+
   it("lets the latest entry decide and counts every changes_requested as sent back", () => {
-    mkRun("a", delivered);
+    mkDelivered("a");
     logs("a", "wake");
     const old = entry("a", { head: "c".repeat(40), verdict: "changes_requested" });
     const r = withLedger([old, entry("a", { verdict: "changes_requested" }), entry("a")]);
     expect(r.tasks[0]).toMatchObject({ review: "pass", changesRequested: 2, sentBack: 2 });
   });
 
-  it("does not count a verdict for another head, from before a reopen, or from an implementer's runtime", () => {
-    mkRun("oldhead", delivered);
-    mkRun("reopened", { ...delivered, reopened: [{ at: at(5) }] });
-    mkRun("same", delivered);
-    mkRun("unknown", delivered);
-    const r = withLedger([
-      entry("oldhead", { head: "c".repeat(40) }),
-      entry("reopened"),
-      entry("same", { reviewer_runtime: "claude-code" }),
-      entry("unknown", { impl_runtime: "" }),
-    ]);
-    expect(r.tasks.map((t) => [t.id, t.review]).sort()).toEqual([
-      ["oldhead", "pending"],
-      ["reopened", "pending"],
-      ["same", "pending"],
-      ["unknown", "pending"],
-    ]);
+  it("does not count another head, a pinned other head, a reopen since, or requirements the review never saw", () => {
+    mkDelivered("oldhead");
+    mkDelivered("pinned", { review_target: { base, head: "c".repeat(40) } });
+    mkDelivered("reopened", { reopened: [{ at: at(5) }] });
+    mkDelivered("followup");
+    mkDelivered("notask");
+    const entries = [entry("oldhead", { head: "c".repeat(40) }), entry("pinned"), entry("reopened"), entry("followup"), entry("notask")];
+    // Sent in after the review started: the verdict is written later, on the same commit.
+    fs.mkdirSync(path.join(dir, "followup", "followups"));
+    fs.writeFileSync(path.join(dir, "followup", "followups", "1.md"), "also do this\n");
+    fs.rmSync(path.join(dir, "notask", "task.md"));
+    expect(reviewOf(withLedger(entries))).toEqual({ oldhead: "unknown", pinned: "unknown", reopened: "unknown", followup: "unknown", notask: "unknown" });
+  });
+
+  it("takes the runtimes the run really ran on over the ledger's record of them", () => {
+    mkDelivered("switched");
+    fs.writeFileSync(path.join(dir, "switched", WAKE_METRICS_FILE), row("switched", 1, { runtime: "codex" }));
+    mkDelivered("unrecorded", { wakes: [wake(1, { runtime: undefined })] });
+    mkDelivered("same");
+    mkDelivered("noimpl");
+    const r = withLedger([entry("switched"), entry("unrecorded"), entry("same", { reviewer_runtime: "claude-code" }), entry("noimpl", { impl_runtime: "" })]);
+    expect(reviewOf(r)).toEqual({ switched: "unknown", unrecorded: "unknown", same: "unknown", noimpl: "unknown" });
   });
 
   it("keeps review tokens by reviewer runtime, apart from the task's own, once per review_id, marked partial", () => {
-    mkRun("a", { ...delivered, wakes: [wake(1, { output_tokens: 5 })] });
+    mkDelivered("a", { wakes: [wake(1, { output_tokens: 5 })] });
     mkRun("b");
     const one = entry("a", { usage: { inputTokens: 10, outputTokens: 4 } });
-    const r = withLedger([one, one, entry("a"), entry("nowhere", { usage: { outputTokens: 99 } })]);
+    const r = withLedger([one, one, entry("a"), { ...one, review_id: "x", impl_run_id: "nowhere", usage: { outputTokens: 99 } }]);
     const a = r.tasks.find((t) => t.id === "a")!;
     expect(a.reviewTokens.codex).toMatchObject({ attempts: 2, inputTokens: { total: 10, n: 1 }, outputTokens: { total: 4, n: 1 } });
     expect(a.tokens["claude-code"]!.outputTokens).toEqual({ total: 5, n: 1 });
@@ -374,10 +406,31 @@ describe("eval tasks: review ledger", () => {
     expect(formatTasks(r)).toContain("review tokens (partial) tokens[codex]  input=10 (1/2)  output=4 (1/2)");
   });
 
+  it("ranks a task by its own and its reviews' output per runtime, with the coverage of both", () => {
+    mkDelivered("small", { wakes: [wake(1, { runtime: "codex", output_tokens: 1000 })] });
+    mkDelivered("reviewed", { wakes: [wake(1, { runtime: "codex", output_tokens: 10 })] });
+    const r = withLedger([entry("reviewed", { usage: { outputTokens: 100_000 } }), entry("reviewed")]);
+    expect(r.summary.look.highestOutput.codex).toEqual([
+      { id: "reviewed", output: 100_010, n: 2, attempts: 3 },
+      { id: "small", output: 1000, n: 1, attempts: 1 },
+    ]);
+  });
+
   it("reads every review as unknown when the ledger has a bad line, and says so", () => {
     mkRun("a", reviewed("pass"));
     const r = withLedger([], true);
     expect(r.tasks[0]!.review).toBe("unknown");
     expect(r.diagnostics.ledgerCorrupt).toBe(1);
+  });
+
+  it("keeps the report when the ledger cannot be read, with every review unknown and the error named", () => {
+    mkRun("a", reviewed("pass"));
+    const file = path.join(repoRoot, "ledger-is-a-folder");
+    fs.mkdirSync(file);
+    const loaded = loadEvalRuns(dir, "lead");
+    const r = buildTaskReport({ runs: loaded.runs, skipped: 0, inFlight: 0, ledger: loadTaskLedger(file) });
+    expect(r.tasks[0]).toMatchObject({ review: "unknown", outcome: "completed" });
+    expect(r.ledgerError).toBe("EISDIR");
+    expect(formatTasks(r)).toContain("EISDIR");
   });
 });
