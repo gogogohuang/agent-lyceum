@@ -72,6 +72,17 @@ reviewers:
 
 `review submit` 依序查 `reviewers:`、`agents:`、global `team.yaml`；run 不會喚醒 `reviewers:` 的項目。
 
+### 各 runtime 共用一個 Skill 目錄
+
+Codex 從 `.agents/skills` 讀取專案 Skill，Claude Code 只從 `.claude/skills` 讀取。把 Skill 放在 `.agents/skills`，再 commit 一個連結，就只需要維護一份（run 在 git worktree 裡工作，裡面只有已 commit 的檔案）：
+
+```sh
+mkdir -p .claude && ln -s ../.agents/skills .claude/skills
+git add .agents/skills .claude/skills
+```
+
+repo 已經有 `.claude/skills` 目錄時，先把內容搬到 `.agents/skills`，否則 `ln -s` 會把連結建在那個目錄裡面。Windows 上 git 的 symlink 需要另外設定，尚未測試。
+
 ## 平行實例
 
 lead 可以讓一位成員同時以多個實例執行；見[同一成員的平行實例](how-it-works.zh-TW.md#同一成員的平行實例)。唯一的設定是選填的：
