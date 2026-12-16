@@ -23,7 +23,7 @@ Register a project: creates `projects/<name>/project.yaml`, shared folders and `
 
 ## run
 
-**Usage:** `run ["task"] [--task-file f] [--name n] [--tidy] [--agent a] [--assume-defaults] [-p name]`
+**Usage:** `run ["task"] [--task-file f] [--name n] [--tidy] [--agent a [--reviewer r]] [--assume-defaults] [-p name]`
 
 Give the task to the lead and run the dispatcher until done. If an agent asks you something the run pauses; see [Answering questions](#answering-questions).
 
@@ -38,6 +38,17 @@ Options:
 - `-p name`: the project (default: inferred from the current directory).
 - `--assume-defaults`: when a question has a suggested value, use it instead of pausing. Questions without a suggestion still pause.
 - `--agent a`: give the task to that one member of the project, and wake nobody else. See below. For small tasks this can cost far fewer wake-ups than the whole team; [When you do not need the whole team](configuration.md#when-you-do-not-need-the-whole-team) has four questions to decide, and notes that this project usually needs the cross-runtime review, so the team stays the default here.
+- `--reviewer r`: with `--agent`, another member reviews the agent's `done` before the run ends. See below.
+
+With `--reviewer`:
+
+- it needs `--agent`; `r` must be a member of the project and a different one than `--agent` (a name only in the global library is pointed to [call](#call));
+- it is refused when the run would share the project folder (not a worktree and not the project checkout), because a reviewer's edits could not be put back;
+- the `done` of the implementer is checked as usual, and a `completed` one is then sent to the reviewer. `pass` ends the run. `changes_requested` sends it back to the implementer, at most 2 times. `fail`, a `changes_requested` after the 2nd send-back, or no verdict after 2 reminders ends the run `partial`, exit code `2`;
+- the reviewer is read-only: its wake is read-only, and a write that gets through is put back (see the link below for the limits), as are proposals it wrote;
+- same runtime for both only prints a warning; the review still runs;
+- `resume` continues a reviewed run from its saved state (the reviewer comes from the state), `status` and the web console show the review line;
+- without `--reviewer` nothing changes. See [Reviewing a solo run](how-it-works.md#reviewing-a-solo-run).
 
 With `--agent`:
 

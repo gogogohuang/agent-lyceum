@@ -90,6 +90,16 @@ lead 可以讓一位成員同時處理幾個互不相依的 task：該成員會�
 - **記錄在哪：** `result.md` 與 `done-<n>.md` 的結尾有 dispatcher 寫的 `## Dispatcher verification` 段落（每條指令：通過、FAILED 或未執行、耗時、log 路徑）。它是最後一個標題，但 lead 的報告也可能寫出同樣的文字，所以請以 `state.json` 的 `verify` 為準，那才是真正的記錄。各指令輸出在 `runs/<run-id>/verify/<n>-<name>.log`（最後 1 MiB；`n` 累計整個 run 跑過的每條指令，跨多次驗證）。逾時或 Ctrl-C 會停止指令的 process group；自行另開 process group 的子行程不會被停止。`status` 會顯示最近一次驗證；`status --json` 不會。
 - **安全：** 預設關閉，只有你能開。指令在 **agent 的 sandbox 之外，以你的權限與未過濾的環境變數**執行，而且執行的是 agent 寫的程式，所以 agent 可以藉由它們做你帳號能做的任何事，包括改寫 `project.yaml` 與 `runs/`。exit 0 不保證測試真的跑了（agent 可能改了 `package.json`）。worktree 只是工作目錄，不是隔離。**沒有 worktree 時，指令直接在 `project.dir`（你實際的工作目錄）執行。** 指令產生、且 git 沒有忽略的檔案，會和 lead 的成果一起被 commit。`doctor` 的 sandbox 等級與 `dispatcher.strict` 都不涵蓋這條路徑。詳見[設定](configuration.zh-TW.md#驗證verify)。
 
+## 審查 solo run
+
+`run --agent <impl> --reviewer <name>` 讓 run 在結束前多一個審查步驟。實作者的 `done` 仍先過 contract 與 `verify`；不是 `completed` 的 `done` 不送審。通過後 dispatcher 喚醒 reviewer，由 verdict 決定：`pass` 依實作者回報的結果結束 run；`changes_requested` 把工作退回給實作者（沿用它自己的 session），最多退回 2 次；`fail` 讓 run 以 `partial` 結束。reviewer 沒給 verdict 時最多提醒 2 次，之後 run 以 `partial` 結束。`partial` 的 exit code 是 `2`。沒帶 `--reviewer` 時什麼都不變。
+
+- **reviewer 唯讀。** 審查那次是唯讀喚醒（審查信帶 `read_only: true`），也不能寫提案。若有寫入穿過 sandbox，dispatcher 照一般唯讀喚醒的做法把有變的路徑還原（原本就有改動的路徑不動；喚醒沒有自己的 worktree 時只記一筆註記），reviewer 寫的提案也會還原，喚醒中途被打斷後 `resume` 時同樣處理。
+- **一筆紀錄。** 審查狀態只有一筆紀錄，即 `state.json` 的 `solo_review`：reviewer、退回與提醒次數、目前階段。每次換階段是一次存檔，所以 `resume` 只讀這筆紀錄，只重做沒完成的那一步：不會重跑實作者，也不會重複寄審查信。`resume` 的 reviewer 取自 state，不是旗標。
+- **每次 attempt 有自己的輸出位置。** reviewer 的回信從產生它的那次 attempt 的目錄讀取，所以失敗的 attempt 遲到的回信不會蓋過下一次 attempt（重試或 fallback 模型）的 verdict。回信的 message id 包含它的來源。
+- **接續**（`resume <run> "<follow-up>"`）開始新的一段：退回與提醒次數重算，前一段的 `pass` 不沿用。
+- **哪裡看得到：** `status` 會多一行審查（例如「審查中（reviewer）」或「審查已結束（reviewer，退回 1/2）；最後 verdict：pass」）；`status --json` 只在有 reviewer 的 run 才有 `review` 物件；web console 顯示同一行。verdict 記在 `state.json` 的 `reviews`。沒有 reviewer 的 run 沒有這些，輸出不變。
+
 ## 喚醒失敗時
 
 一次喚醒只有一個候選模型時（沒有 `fallback` 備援鏈，見[備援模型](configuration.zh-TW.md#備援模型)，這次喚醒也沒有比上限便宜的 tier 模型），喚醒失敗不論原因，都在同一個模型上重試最多 `retry` 次，之後停止 run，這部分不變。有多個候選（有備援鏈，或有低於上限的 tier 模型）時，會先為失敗分類：

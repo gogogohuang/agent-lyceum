@@ -23,7 +23,7 @@
 
 ## run
 
-**用法:** `run ["task"] [--task-file f] [--name n] [--tidy] [--agent a] [--assume-defaults] [-p name]`
+**用法:** `run ["task"] [--task-file f] [--name n] [--tidy] [--agent a [--reviewer r]] [--assume-defaults] [-p name]`
 
 把任務交給 lead，並執行 dispatcher 直到完成。agent 向你提問時 run 會暫停，見 [回答問題](#回答問題)。
 
@@ -38,6 +38,17 @@
 - `-p name`：專案（預設由目前目錄推斷）。
 - `--assume-defaults`：題目有建議值時直接採用，不暫停。沒有建議值的題目仍然暫停。
 - `--agent a`：任務只交給專案裡的這一個成員，其他人都不會被喚醒。見下方。小任務用它可以省下大量喚醒；是否適用請看 [什麼時候不需要整個團隊](configuration.zh-TW.md#什麼時候不需要整個團隊) 的四個問題，其中提到本專案通常需要跨 runtime review，所以預設仍是整個團隊。
+- `--reviewer r`：與 `--agent` 一起用，由另一位成員在 run 結束前審查該 agent 的 `done`。見下方。
+
+加上 `--reviewer` 時：
+
+- 必須同時有 `--agent`；`r` 必須是專案成員，且不能與 `--agent` 同一人（名字只存在於 global 資料庫時，會提示改用 [call](#call)）；
+- run 會共用專案資料夾（不是 worktree，也不是專案本身的 checkout）時拒絕，因為 reviewer 的改動無法還原；
+- 實作者的 `done` 照常檢查，`completed` 的才送給 reviewer。`pass` 結束 run。`changes_requested` 退回給實作者，最多 2 次。`fail`、第 2 次退回後仍是 `changes_requested`，或提醒 2 次後仍沒有 verdict，run 以 `partial` 結束，exit code `2`；
+- reviewer 唯讀：它的喚醒是唯讀喚醒，穿過去的寫入會被還原（限制見下方連結），它寫的提案也會還原；
+- 兩人用同一個 runtime 只會印警告，審查照常進行；
+- `resume` 依存下來的狀態繼續（reviewer 取自 state），`status` 與 web console 會顯示審查行；
+- 沒帶 `--reviewer` 時什麼都不變。見 [一次執行如何運作](how-it-works.zh-TW.md#審查-solo-run)。
 
 加上 `--agent` 時：
 

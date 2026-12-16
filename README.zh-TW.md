@@ -51,7 +51,7 @@ npx agent-lyceum status
 | `doctor` | 不執行 agent，檢查設定、git、鎖與 runtime CLI。 [詳細](docs/commands.zh-TW.md#doctor) |
 | `status` | 顯示 agent、信件、目前的喚醒與過去的 run。`status --web` 在瀏覽器看全部已註冊專案（**breaking：** 現在會拒絕未知的 `Host` 名稱，請用 `--allow-host`）。 [詳細](docs/commands.zh-TW.md#status) |
 | `eval` | 比較各視窗的 run（`eval trend`）與設定變動前後（`eval changes`）的乾淨完成率、rounds 與 tokens；並彙總每次 wake 的指標（`eval wakes`）。只讀取；trend/changes 是相關，不是因果。 [詳細](docs/commands.zh-TW.md#eval) |
-| `run` | 把任務交給 lead，執行到完成。加上 `--agent <name>` 時只跑該成員一人（它自己的 `done` 就結束 run）。 [詳細](docs/commands.zh-TW.md#run) |
+| `run` | 把任務交給 lead，執行到完成。加上 `--agent <name>` 時只跑該成員一人（它自己的 `done` 就結束 run）；再加 `--reviewer <name>`，由另一位成員先審查那個 `done`。 [詳細](docs/commands.zh-TW.md#run) |
 | `resume` | 繼續中斷的 run，或用追加需求重開已完成的 run。 [詳細](docs/commands.zh-TW.md#resume) |
 | `clear` | 刪除 run，或移除殘留的鎖。 [詳細](docs/commands.zh-TW.md#clear) |
 | `call <agent>` | 在任何專案之外單獨呼叫一個全域 agent。 [詳細](docs/commands.zh-TW.md#call) |
