@@ -304,7 +304,7 @@ An independent, read-only review of what a run with a committed result branch co
 | `replayed` | a `review_id` appears twice in the ledger |
 | `wrong-version` | the run was reviewed only at another head, or another base |
 | `stale-input` | the task, follow-ups or repo guidance changed after the review |
-| `verify-missing` | the project has verify commands and the run has no passing verify bound to a tree |
+| `verify-missing` | the project has verify commands and the run has no passing verify bound to a tree. Verify runs only when the run reports `completed`: a run that reported `partial` has none, so resume it with a follow-up that ends `completed` |
 | `verify-stale` | files changed during or after verify: the tree of the head is not what verify ran on |
 | `runtime-missing` | two meanings, told apart by the detail: the review has no reviewer runtime, or the implementer's runtime is unknown (needed when `verify.cross_runtime` is on) |
 | `runtime-policy` | a cross-runtime review is required (`verify.cross_runtime: true` or `verify.require_solo_review: true`) and the reviewer is configured on, or answered on, one of the runtimes the run ran on (`impl_runtime`: every runtime of the run's successful, non-read-only wakes, of any agent). `submit` refuses a configured one before the call and records nothing when a fallback answers on one. `submit` also prints it when the run recorded no such wake; the gate prints `runtime-missing` for that case |
@@ -312,7 +312,7 @@ An independent, read-only review of what a run with a committed result branch co
 | `retry-limit` | `submit` refuses when the run already has two `changes_requested` reviews, without looking for a later pass. The gate prints it only when the latest review of the head is not a pass and the run has two or more `changes_requested` |
 | `requirements-too-large` / `requirements-not-text` / `requirements-unreadable` | the review input could not be built (requirements over 256 KiB, not valid text, not readable); they replace `stale-input` only when the digest is missing for that reason |
 
-`submit` can also stop with `reviewer-unknown` (not in the global library), `reviewer-is-implementer` (the reviewer is the run's lead or an agent that woke in the run), `call-failed`, `no-verdict` (no `REVIEW_VERDICT:` line in the reply) or `voided` (the checkout or a ref changed during the review, see [how it works](how-it-works.md#independent-review-gate)). Each prints a `Next:` hint; `cancelled` exits `130`.
+`submit` can also stop with `reviewer-unknown` (not in the global library; a reviewer that exists only as a `project.yaml` override is not found, and a global agent is resolved with its global runtime, so an agent that is on `codex` only through a project override is a `claude-code` reviewer here), `reviewer-is-implementer` (the reviewer is the run's lead or an agent that woke in the run), `call-failed`, `no-verdict` (no `REVIEW_VERDICT:` line in the reply) or `voided` (the checkout or a ref changed during the review, see [how it works](how-it-works.md#independent-review-gate)). Each prints a `Next:` hint; `cancelled` exits `130`.
 
 ## eval
 

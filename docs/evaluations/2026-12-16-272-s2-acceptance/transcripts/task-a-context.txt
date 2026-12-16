@@ -1,0 +1,22 @@
+# task-a-context (s2/s2-task-a)
+# Codex sessions: 01a27f0c-0f28-71e0-bc1a-410a997d1d1f, 01a27f10-7ceb-7da0-bba3-53e8a3c21877
+# Shell commands in order with their exit codes, from the runtime's own event log. Paths are de-identified.
+# "verify.mjs printed" lines come from the command output, not from the agent's report.
+
+## session 01a27f0c-0f28-71e0-bc1a-410a997d1d1f
+1. exit=0  cat .agents/skills/{context-retrieval,verify}/SKILL.md; git status --short; ls; cat src/retry{.ts,.test.mts}
+2. exit=1  lyceum-ctx search 'Harbor retry jitter seed workspace' rg -in 'harbor|jitter' src memory cat AGENTS.md package.json ls ../../../shared/common/records/decisions
+   ctx output starts: { "matches": [ { "source": { "id": "decisions", "root": "decisions", "kind": "memory", "scope": "project", "priority": 10, "required": false }, "file": "retry-c
+3. exit=0  lyceum-ctx get 'ctx1:decisions:CzjKHkmUakYLlO89BJniOR:cmV0cnktY3VycmVudC5tZA' cat memory/project/retry-obsolete.md rg --files src node -v
+   ctx output starts: { "found": true, "source": { "id": "decisions", "root": "decisions", "kind": "memory", "scope": "project", "priority": 10, "required": false }, "handle": "ctx1:
+4. exit=0  cat src/RetrySettings.tsx cat >> src/retry.ts <<'EOF' export function retryJitterSeed(workspaceId: string): string { return workspaceId; } EOF sed -i '' 's/import { retryLimit }/import { retryJitterSeed, retryLimit }/' src/retry.test.mts cat >> src/retry.test.mts <<'EOF' test("two retries for one workspace use the same jitter seed", () => { const firstRetry 
+   verify.mjs printed: {"status":"passed","exitCode":0,"durationMs":175,"command":"npm test","evidence":".evidence/verify-1797427850853.json"}
+5. exit=0  git status --short base=<scratch>/home/projects/s2 run=20261216T133026160Z-fe72436cb8623fb6fb8a3a6b10153933 shared="$base/task-memory/$run/_shared" out="$base/runs/$run/mail/outbox/engineer" mkdir -p "$shared" "$out" cat > "$shared/MEMORY.md" <<'EOF' - [Harbor retry jitter seed](retry-jitter.md) — API, verification, and pending review. EOF cat > "$shared/ret
+command executions: 5
+## session 01a27f10-7ceb-7da0-bba3-53e8a3c21877
+1. exit=0  cat .agents/skills/verify/SKILL.md p=../../.. ls git status --short cat "$p"/runs/*/task.md "$p"/runs/*/done-1.md
+2. exit=0  r=../../../runs/20261216T133026160Z-fe72436cb8623fb6fb8a3a6b10153933 cat "$r/task.md" "$r/done-1.md" cat src/retry{.ts,.test.mts} git log -3 --oneline git diff --check node .agents/skills/verify/verify.mjs
+   verify.mjs printed: {"status":"passed","exitCode":0,"durationMs":164,"command":"npm test","evidence":".evidence/verify-1797428128675.json"}
+3. exit=0  git diff --check HEAD^ HEAD && git diff --check && git status --short git diff HEAD^ HEAD -- src/retry.ts rg -n -i 'workspace|supersedes' ../../../shared/common/records/decisions cat .evidence/verify-1797428128675.json cat ../../../task-memory/20261216T133026160Z-fe72436cb8623fb6fb8a3a6b10153933/_shared/retry-jitter.md
+4. exit=0  cat memory/project/retry-current.md p=../../.. id=20261216T133026160Z-fe72436cb8623fb6fb8a3a6b10153933 m="$p/task-memory/$id/_shared" d="$p/runs/$id/mail/outbox/engineer" cat >> "$m/retry-jitter.md" <<'EOF' Follow-up reran verification against revision eae8a59 with no source edits. Both tests passed. The new evidence is .evidence/verify-1797428128675.json. T
+command executions: 4

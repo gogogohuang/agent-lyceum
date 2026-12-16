@@ -1,0 +1,9 @@
+# control (s2/s2-control2)
+# Codex sessions: 01a27f0b-a642-7903-ada8-0c5d82262a1b
+# Shell commands in order with their exit codes, from the runtime's own event log. Paths are de-identified.
+# "verify.mjs printed" lines come from the command output, not from the agent's report.
+
+## session 01a27f0b-a642-7903-ada8-0c5d82262a1b
+1. exit=0  rg -n 'DEFAULT_RETRY_LIMIT' src/retry.ts
+2. exit=0  set -e project=<scratch>/home/projects/s2 run=20261216T132959314Z-35044d1a5e21dd040d5eece159c8d0d0 handoff="$project/task-memory/$run/_shared" outbox="$project/runs/$run/mail/outbox/engineer" sed -n '1,8p' src/retry.ts git status --short mkdir -p "$handoff" "$outbox" cat > "$handoff/retry-limit.md" <<'EOF' The exported DEFAULT_RETRY_LIMIT in src/retry.ts is 
+command executions: 2

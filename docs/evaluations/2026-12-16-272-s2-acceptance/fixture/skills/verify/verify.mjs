@@ -1,0 +1,20 @@
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
+const command = ["npm", "test"];
+const timeoutMs = 120_000;
+const started = Date.now();
+const r = spawnSync(command[0], command.slice(1), { cwd: root, encoding: "utf8", timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024 });
+const durationMs = Date.now() - started;
+const ran = r.error === undefined && r.status !== null;
+const status = !ran ? "unverified" : r.status === 0 ? "passed" : "failed";
+const exitCode = ran ? r.status : null;
+fs.mkdirSync(path.join(root, ".evidence"), { recursive: true });
+const evidence = path.join(".evidence", `verify-${started}.json`);
+const log = `${r.stdout ?? ""}${r.stderr ?? ""}`;
+fs.writeFileSync(path.join(root, evidence), JSON.stringify({ status, exitCode, durationMs, command: command.join(" "), error: r.error?.message, logTail: log.slice(-4000) }, null, 2));
+process.stdout.write(`${JSON.stringify({ status, exitCode, durationMs, command: command.join(" "), evidence })}\n`);
+process.exit(ran ? r.status : 2);

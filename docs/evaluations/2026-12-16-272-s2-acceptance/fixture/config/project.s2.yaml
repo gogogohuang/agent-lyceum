@@ -1,0 +1,14 @@
+dir: <scratch>/repo
+team:
+  lead: engineer
+dispatcher:
+  max_rounds: 20
+  wake_timeout_sec: 900
+  retry: 1
+verify:
+  cross_runtime: true
+  max_rejections: 2
+  commands:
+    - { name: test, run: 'npm test', timeout_sec: 120 }
+agents:
+  engineer: {}

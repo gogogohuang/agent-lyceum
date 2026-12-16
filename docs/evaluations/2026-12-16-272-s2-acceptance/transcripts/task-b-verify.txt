@@ -1,0 +1,14 @@
+# task-b-verify (s2/s2-task-b)
+# Codex sessions: 01a27f0f-0c7c-7531-9eb6-07dd72446eb4
+# Shell commands in order with their exit codes, from the runtime's own event log. Paths are de-identified.
+# "verify.mjs printed" lines come from the command output, not from the agent's report.
+
+## session 01a27f0f-0c7c-7531-9eb6-07dd72446eb4
+1. exit=0  cat .agents/skills/verify/SKILL.md; git status --short; ls -a; cat package.json
+2. exit=0  cat AGENTS.md; rg --files src; node .agents/skills/verify/verify.mjs; git log -4 --oneline
+   verify.mjs printed: {"status":"passed","exitCode":0,"durationMs":168,"command":"npm test","evidence":".evidence/verify-1797428029652.json"}
+3. exit=1  cat src/*; git show --stat HEAD; node --experimental-strip-types --test src/*.test.mts
+4. exit=0  node .agents/skills/verify/verify.mjs; git diff --check; git status --short; git diff; cat $(ls -t .evidence/verify-*.json | head -1)
+   verify.mjs printed: {"status":"passed","exitCode":0,"durationMs":183,"command":"npm test","evidence":".evidence/verify-1797428041423.json"}
+5. exit=0  project=../../.. shared="$project/task-memory/20261216T133341986Z-699be17470a8155984560c3985c0bd44/_shared" outbox="$project/runs/20261216T133341986Z-699be17470a8155984560c3985c0bd44/mail/outbox/engineer" ls -d "$shared" "$outbox" && cat > "$shared/retry-limit.md" <<'EOF' The checkout is harbor-settings-example, with two Node tests. The request includes a Vi
+command executions: 5
