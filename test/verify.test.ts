@@ -13,7 +13,7 @@ import { bindRunProject, loadRunState, saveRunState } from "../src/run-store.js"
 import { ProjectConfig } from "../src/schema.js";
 import { prepareTask } from "../src/task.js";
 import { logBody, nextLogNumber, runCommand, tailText, VERIFY_LOG_BYTES } from "../src/verify.js";
-import { workingTreeHash } from "../src/worktree.js";
+import * as worktree from "../src/worktree.js";
 import { buildRunReport, formatStatusReport } from "../src/status.js";
 import { FULL_DONE, git, initGitRepo, makeEnv, withSections, write, type TestEnv } from "./helpers.js";
 
@@ -278,7 +278,7 @@ describe("a completed done is verified by the dispatcher", () => {
     const rec = loadRunState(runDir).verify![0]!;
     expect(rec.diff_hash).toMatch(/^[0-9a-f]{40}$/);
     // the file the command made was not in the hash taken before it ran: hashing the tree now gives another value
-    const after = await workingTreeHash(project, { agent: "lead", root: cwd, dir: cwd, gitDir: "", commonDir: "", branch: "", base: "" });
+    const after = await worktree.workingTreeHash(project, { agent: "lead", root: cwd, dir: cwd, gitDir: "", commonDir: "", branch: "", base: "" });
     expect(after === undefined || after !== rec.diff_hash).toBe(true);
   });
 
@@ -486,6 +486,68 @@ describe("a completed done is verified by the dispatcher", () => {
     const s = await runTeam({ project, task, runDir, log: () => {}, invoker: leadDones({ n: 0 }) });
     expect(s.outcome).toBe("partial");
   });
+
+  it.each([
+    ["exit 1", false, false, "partial"],
+    ["true", false, true, "completed"],
+    ["true", true, true, "completed"],
+  ] as const)("verifies one-agent runs (%s, required review: %s)", async (run, review, passed, outcome) => {
+    env = makeEnv();
+    env.editProjectYaml((t) => t.replace(/  fe-member:[\s\S]*$/, ""));
+    withVerify([{ name: "test", run }], 0);
+    if (review) env.editProjectYaml((t) => t.replace("\nverify:\n", "\nverify:\n  cross_runtime: true\n"));
+    const { project, runDir, task } = start();
+    const s = await runTeam({ project, task, runDir, log: () => {}, invoker: leadDones({ n: 0 }) });
+    expect(s.outcome).toBe(outcome);
+    expect(loadRunState(runDir).verify?.at(-1)?.passed).toBe(passed);
+    if (review) expect(fs.readFileSync(path.join(runDir, "result.md"), "utf8")).not.toContain("pending review");
+  });
+
+  it.each(["unchanged", "modified", "committed", "inspection failed"] as const)(
+    "applies the explicit solo review gate for a %s delivery",
+    async (delivery) => {
+      env = makeEnv();
+      env.editProjectYaml((text) => text.replace(/ {2}fe-member:[\s\S]*$/, "\nverify:\n  cross_runtime: true\n"));
+      initGitRepo(env.repo);
+      const { project, runDir, task } = start();
+      const agentGit = worktree.agentGit;
+      let failedInspection = false;
+      const gitInspection = delivery === "inspection failed" ? vi.spyOn(worktree, "agentGit").mockImplementation((ws, args) => {
+        if (args[0] === "diff" && args[1] === "--name-only" && args[3] === "HEAD") {
+          failedInspection = true;
+          throw new Error("Git diff unavailable");
+        }
+        return agentGit(ws, args);
+      }) : undefined;
+      try {
+        const summary = await runTeam({ project, task, runDir, log: () => {}, invoker: async (input) => {
+          expect(input.agent.name).toBe("lead");
+          if (delivery === "modified" || delivery === "committed") {
+            const dir = input.workspace!.dir;
+            write(path.join(dir, "src/web/a.txt"), "updated\n");
+            if (delivery === "committed") {
+              git(dir, "add", "src/web/a.txt");
+              git(dir, "commit", "-m", "update tracked file");
+            }
+          }
+          sendDone(input);
+          return OK;
+        } });
+        expect(loadRunState(runDir).wakes.map((wake) => wake.agent)).toEqual(["lead"]);
+        expect(failedInspection).toBe(delivery === "inspection failed");
+        const result = fs.readFileSync(path.join(runDir, "result.md"), "utf8");
+        if (delivery === "unchanged") {
+          expect(summary.outcome).toBe("completed");
+          expect(result).not.toContain("pending review");
+        } else {
+          expect(summary.outcome).toBe("partial");
+          expect(result).toContain("pending review");
+        }
+      } finally {
+        gitInspection?.mockRestore();
+      }
+    },
+  );
 });
 
 describe("cancel and crash replay", () => {
@@ -662,7 +724,7 @@ describe("tree hash is bounded and runs no hooks", () => {
   it("non-worktree mode: the hook is not run and the hash comes back quickly", async () => {
     const project = hookRepo();
     const t = Date.now();
-    const h = await workingTreeHash(project);
+    const h = await worktree.workingTreeHash(project);
     expect(h).toMatch(/^[0-9a-f]{40}$/);
     expect(Date.now() - t).toBeLessThan(4000);
     expect(fs.existsSync(path.join(env.root, "hook-called"))).toBe(false);
@@ -674,7 +736,7 @@ describe("tree hash is bounded and runs no hooks", () => {
     const survived = path.join(env.root, "filter-survived");
     execFileSync("git", ["-C", env.repo, "config", "filter.slow.clean", `sh -c 'touch ${started}; sleep 1.5; touch ${survived}'`]);
     const t = Date.now();
-    expect(await workingTreeHash(project, undefined, { timeoutMs: 500 })).toBeUndefined();
+    expect(await worktree.workingTreeHash(project, undefined, { timeoutMs: 500 })).toBeUndefined();
     expect(Date.now() - t).toBeLessThan(3000);
     expect(fs.existsSync(started)).toBe(true);
     await new Promise((r) => setTimeout(r, 2000)); // the filter would have finished by now had it not been killed
@@ -687,7 +749,7 @@ describe("tree hash is bounded and runs no hooks", () => {
     const ac = new AbortController();
     setTimeout(() => ac.abort(), 100);
     const t = Date.now();
-    expect(await workingTreeHash(project, undefined, { signal: ac.signal })).toBeUndefined();
+    expect(await worktree.workingTreeHash(project, undefined, { signal: ac.signal })).toBeUndefined();
     expect(Date.now() - t).toBeLessThan(2000);
   });
 });
@@ -767,7 +829,7 @@ describe("run epilogue and temp index lock", () => {
     const old = process.env.TMPDIR;
     process.env.TMPDIR = tmp;
     try {
-      expect(await workingTreeHash(env.project(), undefined, { timeoutMs: 500 })).toBeUndefined();
+      expect(await worktree.workingTreeHash(env.project(), undefined, { timeoutMs: 500 })).toBeUndefined();
     } finally {
       if (old === undefined) delete process.env.TMPDIR;
       else process.env.TMPDIR = old;

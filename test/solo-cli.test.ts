@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { listRunLocks } from "../src/project-lock.js";
-import { loadRunState } from "../src/run-store.js";
+import { loadRunState, newRunState, saveRunState } from "../src/run-store.js";
 import { makeEnv, write, type TestEnv } from "./helpers.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -39,6 +39,25 @@ function addGlobalAgent(name: string) {
   fs.appendFileSync(path.join(env.home, "team.yaml"), `  ${name}:\n    runtime: claude-code\n    agent_md: agents/${name}/AGENT.md\n    memory: { global: agents/${name}/memory }\n`);
 }
 
+describe("one-agent projects", { timeout: 60_000 }, () => {
+  it("starts Solo without --agent, keeps the owner through fallback, and reports it in status", () => {
+    const t = setup({ calls: [
+      { agent: "lead", fail: "rate_limit" },
+      { agent: "lead", mail: [{ type: "done", outcome: "completed" }] },
+    ] }, { noCodex: true });
+    env.editProjectYaml((y) => y.replace(/  fe-member:[\s\S]*$/, "    fallback: [{ model: haiku }]\n"));
+    const r = t.sync(["run", "x", "-p", "demo"]);
+    expect(r).toMatchObject({ code: 0, out: expect.stringContaining("solo: lead") });
+    const runs = env.project().paths.runs;
+    const [id] = fs.readdirSync(runs);
+    const state = loadRunState(path.join(runs, id!));
+    expect(state.solo_agent).toBe("lead");
+    expect(state.wakes).toMatchObject([{ agent: "lead", ok: false }, { agent: "lead", ok: true, model: "haiku" }]);
+    const status = t.sync(["status", "-p", "demo", "--json"]);
+    expect(JSON.parse(status.out).run).toMatchObject({ solo_agent: "lead", outcome: "completed" });
+  });
+});
+
 describe("run --agent", { timeout: 60_000 }, () => {
   it("runs one member alone to its done and exits 0", () => {
     const t = setup({ calls: [{ agent: "fe-member", mail: [{ type: "done", subject: "r", outcome: "completed" }] }] });
@@ -67,6 +86,20 @@ describe("run --agent", { timeout: 60_000 }, () => {
     expect(r.code).toBe(0);
     expect(r.err).toMatch(/--assume-defaults.*ignored/);
   });
+});
+
+it("diagnoses a team run whose project now has one agent", () => {
+  const t = setup({ calls: [] }, { noCodex: true });
+  const project = env.project();
+  const runDir = path.join(project.paths.runs, "old-team");
+  saveRunState(runDir, newRunState({ run_id: "old-team", project: project.name, end_reason: "waiting" }));
+  env.editProjectYaml((text) => text.replace(/ {2}fe-member:[\s\S]*$/, ""));
+
+  const result = t.sync(["resume", "old-team", "-p", "demo"]);
+  expect(result.code).toBe(1);
+  expect(result.err).toMatch(/started as a team run.*now has only one agent/i);
+  expect(fs.readdirSync(runDir)).toEqual(["state.json"]);
+  expect(listRunLocks(project.paths.root)).toEqual([]);
 });
 
 describe("resume of a solo run", { timeout: 60_000 }, () => {

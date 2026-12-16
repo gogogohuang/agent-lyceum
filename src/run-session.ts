@@ -18,7 +18,7 @@ import { DEFAULT_MAX_INSTANCES, assertInstancesResumable, heldStallKey, instance
 import { abandonClaim, attemptLogDir, sourceIdOf, beginAttempt, claimMessages, commitClaim, fault, finishAttempt, loadClaim, markOutputReady, openClaimStatusOf, parkOutbox, previousClaim, recoverRunMail, setClaimReadOnly, RouteJournal, type AttemptRecord, type ClaimRecord } from "./message-store.js";
 import { createRunLog } from "./run-log.js";
 import { endOutcome, resolveDoneOutcome } from "./run-outcome.js";
-import { crossRuntimeBlock } from "./review-gate.js";
+import { crossRuntimeBlock, SOLO_REVIEW_PENDING } from "./review-gate.js";
 import { unboundCommands } from "./task-bind.js";
 import { capBatch, DEFAULT_MAX_AWAKE } from "./wake-cap.js";
 import { wakeIsReadOnly } from "./playbook.js";
@@ -49,7 +49,7 @@ import { isCommitId, isVerdict, trailers, withTrailers, type WorkerRef } from ".
 import { agentGit, assertWorktreeRunnable, beginCheckoutRun, checkoutHeadProblem, collectAgentChanges, commitWorkspace, dirtyPaths, existingAgentWorkspace, finishCheckoutBranch, finishLeadBranch, git, integrateAgentChanges, prepareAgentWorkspace, recutLeadWorkspace, refusedIntegration, remoteBaseNote, borrowedEdits, restoreWorkspaceEdits, rollbackCheckoutStart, snapshotBase, snapshotCheckout, snapshotCommit, snapshotHead, toplevel, workspaceDirty, workspaceStatusPaths, workingTreeHash, PINNED_CONFIG, type AgentWorkspace, type ChangeSet, type IntegrationResult, type ResultBranch, type WorkspacePlan, type WorkspaceMode } from "./worktree.js";
 import { bindRunProject, CHECKOUT_SCHEMA_VERSION, newRunId, newRunState, roundLimit, roundsLabel, saveRunState, type EndReason, type InstanceTable, type RunFailure, type RunState, type SentTopic, type VerifyRecord, type TriedModel } from "./run-store.js";
 import { normalizeUsage, staleBaselines } from "./usage-normalize.js";
-import { soloProject } from "./solo.js";
+import { assertResumeRoster, defaultSoloAgent, soloProject } from "./solo.js";
 import { TASK_FILE_MAX, TASK_INLINE_MAX, TASK_POINTER_PREFIX, taskMessageBody, type PreparedTask } from "./task.js";
 import { must } from "./assert.js";
 import { buildEvalSnapshot, writeEvalSnapshot } from "./eval-snapshot.js";
@@ -339,6 +339,7 @@ export class RunSession {
   constructor(opts: RunOptions) {
 
     const { task, resume, runDir } = opts;
+    if (resume) assertResumeRoster(opts.project, resume);
     const reviewTarget = task ? parseReviewTarget(task.content) : undefined;
     const followupReviewTarget = opts.followup ? parseReviewTarget(opts.followup.text) : undefined;
     // A run whose slot table no longer fits the configuration is refused before anything is written.
@@ -352,7 +353,7 @@ export class RunSession {
     if (!task && !resume) throw new Error("runTeam needs a task or a run to resume");
     const invoke = opts.invoker ?? realInvoker;
     const say = opts.log ?? ((s: string) => console.log(s));
-    const soloName = resume ? resume.solo_agent : opts.soloAgent;
+    const soloName = resume ? resume.solo_agent : (opts.soloAgent ?? defaultSoloAgent(opts.project));
     const base = soloName ? soloProject(opts.project, soloName) : opts.project;
     const cfg = base.dispatcher;
     const runId = path.basename(runDir);
@@ -912,6 +913,7 @@ export class RunSession {
       // A failed inspection cannot establish that the delivery left the repository unchanged.
       changed = true;
     }
+    if (changed && project.verify?.require_solo_review) return SOLO_REVIEW_PENDING;
     return crossRuntimeBlock(project, {
       ...state,
       implementers: changed ? [{ agent: project.lead, at: new Date().toISOString() }] : [],

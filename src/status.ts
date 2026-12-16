@@ -188,6 +188,7 @@ export interface QueueItem {
 }
 
 export interface RunReport {
+  solo_agent?: string;
   run_id: string;
   /** Absent on runs from older versions. */
   name?: string;
@@ -346,6 +347,7 @@ export function buildRunReport(run: { dir: string; state: RunState }, project?: 
   }
   const report: RunReport = {
     run_id: s.run_id,
+    ...(s.solo_agent ? { solo_agent: s.solo_agent } : {}),
     name: s.name,
     ...(s.tidy ? { tidy: true } : {}),
     dir: run.dir,
