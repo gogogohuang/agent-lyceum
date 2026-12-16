@@ -1,6 +1,10 @@
 import type { ReviewTarget } from "./attribution.js";
 import type { ResolvedProject } from "./config.js";
 import { roleOfName } from "./instances.js";
+import { defaultSoloAgent } from "./solo.js";
+
+export const SOLO_REVIEW_PENDING =
+  "Independent cross-runtime review is required. This run will finish partial pending review of the delivered revision in a separate read-only review run.";
 
 export function crossRuntimeBlock(
   project: ResolvedProject,
@@ -62,6 +66,13 @@ export function crossRuntimeBlock(
  */
 export function teamRunFindings(project: ResolvedProject): { level: "info" | "warn"; message: string }[] {
   if (project.solo) return [];
+  const soloAgent = defaultSoloAgent(project);
+  if (soloAgent) {
+    return [
+      { level: "info", message: `Runs default to Solo with ${soloAgent}.` },
+      ...(project.verify?.require_solo_review ? [{ level: "warn" as const, message: SOLO_REVIEW_PENDING }] : []),
+    ];
+  }
   const lead = project.agents[project.lead];
   if (!lead) return [];
   const others = Object.values(project.agents).filter((a) => a.name !== project.lead);

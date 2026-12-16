@@ -486,6 +486,22 @@ describe("a completed done is verified by the dispatcher", () => {
     const s = await runTeam({ project, task, runDir, log: () => {}, invoker: leadDones({ n: 0 }) });
     expect(s.outcome).toBe("partial");
   });
+
+  it.each([
+    ["exit 1", false, false, "partial"],
+    ["true", false, true, "completed"],
+    ["true", true, true, "partial"],
+  ] as const)("verifies one-agent runs (%s, required review: %s)", async (run, review, passed, outcome) => {
+    env = makeEnv();
+    env.editProjectYaml((t) => t.replace(/  fe-member:[\s\S]*$/, ""));
+    withVerify([{ name: "test", run }], 0);
+    if (review) env.editProjectYaml((t) => t.replace("\nverify:\n", "\nverify:\n  cross_runtime: true\n"));
+    const { project, runDir, task } = start();
+    const s = await runTeam({ project, task, runDir, log: () => {}, invoker: leadDones({ n: 0 }) });
+    expect(s.outcome).toBe(outcome);
+    expect(loadRunState(runDir).verify?.at(-1)?.passed).toBe(passed);
+    if (review) expect(fs.readFileSync(path.join(runDir, "result.md"), "utf8")).toContain("Independent cross-runtime review is required");
+  });
 });
 
 describe("cancel and crash replay", () => {

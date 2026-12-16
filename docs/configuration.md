@@ -46,6 +46,22 @@ agents:
 
 Concurrency needs no configuration: in a git repo with a commit a run by default branches from the remote's default branch as `agent-lyceum/<run-id>/<lead>` and you stay in the project folder, with each member in its own worktree. The lead uses a worktree instead when the tree is dirty, `HEAD` is not that branch's commit, `HEAD` is already on `agent-lyceum/*`, or another checkout run holds the folder; the base is still that commit, and with no remote base the worktree starts from your local `HEAD`. After the run, `HEAD` stays on the task branch, and a `resume` needs you to still be on `task_branch`. Two projects that share one repo do not share a lock. Otherwise the run works directly in the folder, one agent at a time. See [How a run works](how-it-works.md#several-runs-at-once).
 
+## Single-agent projects
+
+To use one agent, list only that agent in `project.yaml` and set `team.lead` to its name. This example inherits the runtime and persona of `fe-member` from the global library created by `agent-lyceum init`.
+
+```yaml
+dir: /path/to/repo
+team:
+  lead: fe-member
+agents:
+  fe-member: {}
+```
+
+`agent-lyceum run -p <project> "<task>"` automatically starts a Solo run. The agent owns the task and works in the usual run workspace with access to its configured context and memory. It can edit the workspace and submit proposals. Its own `done` goes through the completion contract and configured verification commands. The dispatcher records the Solo owner for `resume` and `status --json`. Projects with multiple agents still default to a team run and can select one member with `run --agent <name>`.
+
+For a one-agent project that requires independent review, set `verify.cross_runtime: true` explicitly. A delivery that reports completion finishes as `partial` pending a separate read-only review of the delivered revision, even if the verification commands pass. Use a distinct reviewer on another runtime through a separately configured review project or your external review workflow. Same-run independent review is tracked in [#189](https://github.com/gogogohuang/agent-lyceum/issues/189). Omit the key for Solo tasks that do not require independent review.
+
 ## Parallel instances
 
 A lead can run one member as several instances at once; see [Parallel instances of one member](how-it-works.md#parallel-instances-of-one-member). The only setting is optional:
@@ -257,7 +273,7 @@ verify:
 
 - **Off by default:** `verify` absent, or `commands: []` without `bind_task: true`, is off; one command or more turns it on. Nothing runs and nothing changes for a project without it.
 - **`bind_task`:** default off. When true, every check the task names in `## Verification` must already be a `commands[].run`. A check is either a bullet that is only one command in backticks, or a non-empty line inside a fence whose opening line is ` ``` ` or ` ```lang ` (for example ` ```bash `). A backtick inside a sentence does not count. A mismatch does not send the done back, does not use a `done` rejection, and does not change the outcome: the run notes it at the start. The dispatcher does not run text taken from the task. `bind_task: true` with an empty `commands` list is kept (so the mismatch can be reported) and `doctor` errors instead of printing the "about to run N commands" warning. When `commands` is not empty, that warning stays.
-- **`cross_runtime`:** default on. Set `false` to accept a `completed` done without a cross-runtime `verdict: pass`. When the key is omitted the gate stays on. It also stays on, and does not block, when nobody except the lead can give that pass.
+- **`cross_runtime`:** in a multi-agent project, the gate defaults to on and applies when an eligible teammate can give a cross-runtime `verdict: pass`. Set `false` to turn it off. In a [single-agent project](#single-agent-projects), setting `true` explicitly requires external review.
 
 A mixed-runtime solo run with repository changes ends as `partial` while an external review is pending. A solo delivery with no repository changes can complete. A task file can include quoted full commit IDs in frontmatter as `review_base` and `review_head` to pin a review range. A solo task with a pinned range runs read-only. The range is kept across retries, fallback and resume. A follow-up can supply a new range. A reviewer reply carrying a verdict for a pinned range must include the matching `review_head` to meet the gate. For a solo review, put `verdict` and `review_head` in the final `done` report.
 - **`max_rejections`:** integer 0-5, default 2. How many times a failed verification sends the `done` back to the lead before the run is accepted as `partial`. `0` accepts as `partial` at once. The limit can end early: when a `done` fails exactly as the previously rejected one did and the lead's worktree has not changed, it is accepted as `partial` without using another rejection (see [How a run works](how-it-works.md#verifying-a-completed-done)). (Spec 28)

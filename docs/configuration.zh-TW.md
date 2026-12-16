@@ -46,6 +46,22 @@ agents:
 
 並行不需要設定：在有 commit 的 git repo 裡，run 預設從 remote 的預設分支開出 `agent-lyceum/<run-id>/<lead>`，你留在專案資料夾，每個成員在自己的 worktree。目錄不乾淨、`HEAD` 不是那個分支的 commit、`HEAD` 已在 `agent-lyceum/*`，或已有 checkout run 佔著資料夾時，lead 改走 worktree，基準仍是那顆 commit；沒有 remote 基準則從你本地的 `HEAD` 開 worktree。run 結束後 `HEAD` 留在任務分支，`resume` 時你必須還在 `task_branch` 上。兩個專案共用一個 repo 沒有跨專案鎖。否則 run 直接在該資料夾工作、一次一個 agent。見[一次執行如何運作](how-it-works.zh-TW.md#同時執行多個-task)。
 
+## 單一 Agent 專案
+
+在 `project.yaml` 的 `agents` 只列一個 Agent，並讓 `team.lead` 指向同一個名稱。以下範例沿用 `agent-lyceum init` 在全域 Agent Library 建立的 `fe-member` Runtime 與 Persona。
+
+```yaml
+dir: /path/to/repo
+team:
+  lead: fe-member
+agents:
+  fe-member: {}
+```
+
+`agent-lyceum run -p <project> "<task>"` 會自動啟動 Solo Run。該 Agent 負責任務，沿用既有的 Run 工作區、Context 與 Memory，可在工作區修改檔案並提出 proposals。它送出的 `done` 仍須通過完成契約及設定的驗證指令。Dispatcher 會保存 Solo 執行者供 `resume` 和 `status --json` 使用。多成員專案預設走 Team Run，也可以用 `run --agent <name>` 指定單一成員。
+
+單成員專案若要求獨立審查，請明確設定 `verify.cross_runtime: true`。即使驗證指令全數通過，宣告完成的交付也會回報 `partial`，等待對交付版本進行獨立唯讀審查。請透過另行設定的審查專案或外部審查流程，使用不同 Runtime 的獨立 Reviewer。同一 Run 的獨立審查由 [#189](https://github.com/gogogohuang/agent-lyceum/issues/189) 追蹤。不需要獨立審查的 Solo 任務可以省略此欄位。
+
 ## 平行實例
 
 lead 可以讓一位成員同時以多個實例執行；見[同一成員的平行實例](how-it-works.zh-TW.md#同一成員的平行實例)。唯一的設定是選填的：
@@ -259,7 +275,7 @@ verify:
 
 - **預設關閉：** 沒有 `verify`，或 `commands: []` 且沒有 `bind_task: true`，即為關閉；至少一條指令才啟用。沒設的專案什麼都不會執行，也不會有任何改變。
 - **`bind_task`：** 預設關。打開後，任務 `## Verification` 裡點名的每一項檢查都必須已經是某條 `commands[].run`。算得上的寫法只有兩種：整條 bullet 就是一對反引號包住的指令，或 fenced code block 裡的非空行（開頭一行是三個反引號，或三個反引號加語言名，例如 bash）。句子裡夾著的反引號不算。對不上不退信，也不計入 `done` 的退回次數，也不改變結果：run 一開始記一筆 note。dispatcher 不執行任務文字裡的指令。`bind_task: true` 且 `commands` 是空的仍會留下這組設定（才能回報對不上），`doctor` 會報錯，且不印「即將在 sandbox 外跑 N 條指令」的警告。`commands` 不是空的時，那段警告仍在。
-- **`cross_runtime`：** 預設開。設成 `false` 時，`completed` 不需要跨 runtime 的 `verdict: pass`。沒寫這個鍵時閘門仍開。沒有 lead 以外的人能給這則 pass 時，閘門也開著，但不擋下。
+- **`cross_runtime`：** 多成員專案預設開啟。當有合格隊友可提供跨 Runtime 的 `verdict: pass` 時適用。設為 `false` 可關閉。[單一 Agent 專案](#單一-agent-專案)明確設為 `true` 時要求外部審查。
 
 混合 runtime 的 solo run 若有 repo 變更，等待外部審查時會以 `partial` 結束。沒有 repo 變更的 solo 交付可以完成。可在任務檔 frontmatter 貼上加引號的完整 commit ID，用 `review_base` 和 `review_head` 固定審查範圍。有指定範圍的 solo 任務以唯讀執行。這個範圍會保留到 retry、fallback 和 resume，follow-up 可以指定新範圍。審查者的 verdict 回覆需帶相符的 `review_head`，才能通過固定範圍的關卡。Solo 審查在最後的 `done` 報告填寫 `verdict` 和 `review_head`。
 - **`max_rejections`：** 整數 0–5，預設 2。驗證失敗時把 `done` 退回 lead 的次數；用完後以 `partial` 收下。`0` 表示直接以 `partial` 收下。次數可能提早結束：若 `done` 的失敗與上一次被退回的完全相同，且 lead 的 worktree 沒有變動，就不再退回、不消耗次數，直接以 `partial` 收下（見[怎麼運作](how-it-works.zh-TW.md#驗證-completed-的-done)）。（spec 28）

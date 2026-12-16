@@ -136,3 +136,32 @@ describe("runTeam with soloAgent", () => {
     expect(fs.existsSync(path.join(runDir, "state.json"))).toBe(false);
   });
 });
+
+describe("automatic Solo runs", () => {
+  it("restores the original Solo owner after cancellation even if a teammate was added", async () => {
+    env = makeEnv();
+    const team = env.project();
+    const project = { ...team, agents: { lead: team.agents.lead! } };
+    const runDir = path.join(project.paths.runs, "automatic-solo");
+    const task = prepareTask({ text: "Implement the task", cwd: env.root, runDir });
+    const ac = new AbortController();
+    const first = await runTeam({ project, task, runDir, signal: ac.signal, log: () => {}, invoker: async (i) => {
+      expect(i.systemPrompt).toMatch(/working alone/);
+      ac.abort();
+      return CANCELLED;
+    } });
+    expect(first.endReason).toBe("cancelled");
+    const resume = loadRunState(runDir);
+    expect(resume.solo_agent).toBe("lead");
+    const rec = path.join(recordsDir(team), "lessons", "unauthorized.md");
+    const second = await runTeam({ project: team, resume, runDir, log: () => {}, invoker: async (i) => {
+      expect(i.agent.name).toBe("lead");
+      expect(i.policy).toBeUndefined();
+      write(rec, "unauthorized\n");
+      mail(i.project, "lead", "lead", "done", "all done");
+      return OK;
+    } });
+    expect(second.outcome).toBe("completed");
+    expect(fs.existsSync(rec)).toBe(false);
+  });
+});

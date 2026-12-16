@@ -1,5 +1,11 @@
 import { ConfigError, type ResolvedProject } from "./config.js";
 
+/** The default run owner when the configured lead is the entire project roster. */
+export function defaultSoloAgent(project: ResolvedProject): string | undefined {
+  const names = Object.keys(project.agents);
+  return names.length === 1 && names[0] === project.lead ? project.lead : undefined;
+}
+
 /**
  * The project as `run --agent <name>` sees it: `name` is the lead of a team of one, so the task goes to it and its `done` ends the run.
  * It cannot mail anyone, ask the user, edit any AGENT.md or share the repo with a parallel agent. The other members stay listed, only
@@ -7,7 +13,7 @@ import { ConfigError, type ResolvedProject } from "./config.js";
  * `globalAgents` (names in team.yaml) only improves the error message.
  */
 export function soloProject(project: ResolvedProject, name: string, hints: { globalAgents?: string[] } = {}): ResolvedProject {
-  const a = project.agents[name];
+  const a = Object.hasOwn(project.agents, name) ? project.agents[name] : undefined;
   if (!a) {
     const call = hints.globalAgents?.includes(name) ? ` "${name}" is in the global library: use \`agent-lyceum call ${name}\` to run it outside the project.` : "";
     throw new ConfigError(`Agent "${name}" is not a member of project "${project.name}" (members: ${Object.keys(project.agents).join(", ")}).${call}`);
@@ -22,7 +28,7 @@ export function soloProject(project: ResolvedProject, name: string, hints: { glo
 
 /** `project` with only `name` listed: what a preflight of a solo run needs to look at. */
 export function onlyAgent(project: ResolvedProject, name: string): ResolvedProject {
-  const a = project.agents[name];
+  const a = Object.hasOwn(project.agents, name) ? project.agents[name] : undefined;
   if (!a) throw new ConfigError(`Agent "${name}" is not a member of project "${project.name}" (members: ${Object.keys(project.agents).join(", ")}).`);
   return { ...project, agents: { [name]: a } };
 }

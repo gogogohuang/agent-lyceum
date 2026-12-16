@@ -32,7 +32,7 @@ import { packageRootFrom } from "./package-layout.js";
 import { probeHealth, runAttachedWeb } from "./web-attach.js";
 import { createStatusWatcher } from "./status-watch.js";
 import { LAUNCH_PPID, startedByWrapper, watchParent } from "./parent-watch.js";
-import { onlyAgent, soloProject } from "./solo.js";
+import { defaultSoloAgent, onlyAgent, soloProject } from "./solo.js";
 import { DEMO_PROJECT, DEMO_TASK, defaultDemoDir, detectRuntime, prepareDemo } from "./demo.js";
 import { claudeQuota, codexQuota, cursorQuota, type QuotaReport } from "./quota.js";
 import { summarizeProgress } from "./summarize.js";
@@ -299,7 +299,7 @@ async function driveRun(pr: ResolvedProject, runDir: string, first: RunSummary, 
 program
   .command("run [task]")
   .summary("Start the dispatcher with a task for the lead")
-  .description('Start the dispatcher: give the task to the lead.\n\nGive the task either way:\n  - "<task>": as text\n  - --task-file <path>: from a file\n\nWho gets it:\n  - by default, the lead\n  - --agent <name>: that one member alone')
+  .description('Start the dispatcher: give the task to the lead.\n\nGive the task either way:\n  - "<task>": as text\n  - --task-file <path>: from a file\n\nWho gets it:\n  - by default, the lead (Solo in a one-agent project)\n  - --agent <name>: that one member alone')
   .option("-p, --project <name>")
   .option("--task-file <path>", "read the task from a file")
   .option("--agent <name>", "run only this member of the project, alone: it cannot mail teammates or ask you, and its own `done` ends the run")
@@ -312,13 +312,13 @@ program
       const res = validateProject(pr);
       for (const i of res.issues) console.error(`${i.level === "error" ? "ERROR" : "warn "}  ${i.message}`);
       if (!res.ok) fail("Configuration is invalid; fix the errors above (see `agent-lyceum doctor`).");
+      const soloAgent = opts.agent ?? defaultSoloAgent(pr);
       let checked = pr;
-      if (opts.agent) {
-        assertName("agent", opts.agent);
-        if (opts.assumeDefaults) console.error("warn   --assume-defaults is ignored with --agent: a solo agent cannot ask questions.");
-        // Fails with the member list (and a hint for a global-only agent) before anything is written.
-        const sp = soloProject(pr, opts.agent, { globalAgents: Object.keys(loadGlobal(home()).agents) });
-        checked = onlyAgent(sp, opts.agent);
+      if (soloAgent !== undefined) {
+        assertName("agent", soloAgent);
+        if (opts.assumeDefaults) console.error("warn   --assume-defaults is ignored in Solo runs: a solo agent cannot ask questions.");
+        const hints = opts.agent ? { globalAgents: Object.keys(loadGlobal(home()).agents) } : undefined;
+        checked = onlyAgent(soloProject(pr, soloAgent, hints), soloAgent);
       }
       await preflight(checked);
 
@@ -355,16 +355,16 @@ program
       let { plan } = locked;
       // The lock is held and the checkout is still the lead's to borrow: it works on its own branch there. `--agent`: that member is the lead of its run.
       const startCheckout = borrowsCheckout(plan);
-      if (startCheckout) plan = { ...plan, taskBranch: `agent-lyceum/${runId}/${opts.agent ?? pr.lead}`, checkoutFrom: currentCheckoutRef(pr.dir) };
+      if (startCheckout) plan = { ...plan, taskBranch: `agent-lyceum/${runId}/${soloAgent ?? pr.lead}`, checkoutFrom: currentCheckoutRef(pr.dir) };
       let summary: RunSummary;
       const cancel = cancelOnSignals();
       try {
         const prepared = prepareTask({ text: task, file: opts.taskFile, cwd: process.cwd(), runDir });
-        console.log(`Project ${pr.name} — repo ${pr.dir}${opts.agent ? ` — solo: ${opts.agent}` : ""}`);
+        console.log(`Project ${pr.name} — repo ${pr.dir}${soloAgent ? ` — solo: ${soloAgent}` : ""}`);
         console.log(`Task: ${prepared.source === "file" ? `file ${prepared.sourcePath}` : "text"} (${prepared.bytes} bytes${prepared.inline ? "" : ", passed by reference"})`);
         if (prepared.source === "file") for (const w of lintTaskContent(prepared.content)) console.error(`warning: task file ${w}`);
         const name = chosenName ?? uniqueName(slugify(taskMessageBody(prepared).subject), taken);
-        summary = await runTeam({ project: pr, name, plan, task: prepared, runDir, soloAgent: opts.agent, tidy: opts.tidy, startCheckout, signal: cancel.signal });
+        summary = await runTeam({ project: pr, name, plan, task: prepared, runDir, soloAgent, tidy: opts.tidy, startCheckout, signal: cancel.signal });
       } finally {
         cancel.dispose();
         lease.release();

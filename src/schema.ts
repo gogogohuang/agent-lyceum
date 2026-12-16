@@ -264,6 +264,8 @@ export interface VerifySettings {
   bind_task: boolean;
   /** A completed done needs a cross-runtime pass when this is true. Default true. */
   cross_runtime: boolean;
+  /** An explicit cross_runtime: true on a one-agent project requires independent review. */
+  require_solo_review?: true;
   commands: { name: string; run: string; timeout_sec: number }[];
 }
 export const VERIFY_DEFAULTS = { max_rejections: 2, timeout_sec: 600 } as const;
