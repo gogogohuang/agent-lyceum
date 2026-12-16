@@ -43,6 +43,7 @@
 
 - 該成員不能寄信給隊友、不能向你提問、不能修改任何 `AGENT.md`；
 - 要靠它自己寄出的 `done` 來結束 run，所以它必須寄一封；
+- runtime 原生的 sub-agent 會停用，工作由這一個 agent 自己完成。所有 Solo Run 都適用，包含單成員專案的預設行為（Claude Code：`--disallowedTools Agent,Workflow`；Codex：`agents.enabled=false`；Cursor 不變）；
 - 其餘行為與一般 run 相同：有 run id 與專案鎖、會出現在 `status`、可以 `resume`（run 會記得它是 solo）與 `clear`；
 - `--assume-defaults` 沒有作用；
 - 名字不是專案成員時會拒絕並列出成員；名字只存在於 global 資料庫時，會提示改用 [call](#call)。

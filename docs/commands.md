@@ -43,6 +43,7 @@ With `--agent`:
 
 - the member cannot mail teammates, cannot ask you and cannot edit any `AGENT.md`;
 - its own `done` mail ends the run, so it must send one;
+- the runtime's native sub-agents are turned off, so the one agent does the work itself. This applies to every Solo Run, including the default one in a single-member project (Claude Code: `--disallowedTools Agent,Workflow`; Codex: `agents.enabled=false`; Cursor: unchanged);
 - it is an ordinary run otherwise: it has a run id and the project lock, shows in `status`, and can be resumed (the run remembers that it is solo) and cleared;
 - `--assume-defaults` has no effect;
 - a name that is not a member is refused with the member list; a name that only exists in the global library is pointed to [call](#call).

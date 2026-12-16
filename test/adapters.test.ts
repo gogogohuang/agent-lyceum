@@ -219,6 +219,39 @@ describe("prompts", () => {
   });
 });
 
+describe("native sub-agents in a Solo Run (#282)", () => {
+  beforeEach(() => {
+    env = makeEnv();
+  });
+  afterEach(() => env.cleanup());
+
+  const solo = (runtime: "claude-code" | "codex", mode?: "call", sessionId?: string) => {
+    const base = soloProject(env.project(), "fe-member");
+    const project = mode ? { ...base, solo: mode } : base;
+    const agent = { ...project.agents["fe-member"]!, runtime };
+    const wake = { project, agent, workDir: path.join(env.root, "w"), systemPrompt: "S", userPrompt: "U", timeoutSec: 5, sessionId };
+    return (runtime === "codex" ? buildCodexInvocation(wake) : buildClaudeInvocation(wake)).args.join(" ");
+  };
+  const team = (runtime: "claude-code" | "codex") => {
+    const project = env.project();
+    const wake = { project, agent: { ...project.agents["fe-member"]!, runtime }, workDir: path.join(env.root, "w"), systemPrompt: "S", userPrompt: "U", timeoutSec: 5 };
+    return (runtime === "codex" ? buildCodexInvocation(wake) : buildClaudeInvocation(wake)).args.join(" ");
+  };
+
+  it("turns them off, fresh and resumed", () => {
+    for (const session of [undefined, "s-1"]) {
+      expect(solo("claude-code", undefined, session)).toContain("--disallowedTools Agent,Workflow ");
+      expect(solo("codex", undefined, session)).toContain("-c agents.enabled=false -c features.multi_agent=false ");
+    }
+  });
+
+  it("leaves a team wake and a call alone", () => {
+    for (const args of [team("claude-code"), team("codex"), solo("claude-code", "call"), solo("codex", "call")]) {
+      expect(args).not.toMatch(/disallowedTools|agents\.enabled|multi_agent/);
+    }
+  });
+});
+
 describe("effort", () => {
   it("passes effort to claude as --effort and to codex as model_reasoning_effort", () => {
     env = makeEnv();

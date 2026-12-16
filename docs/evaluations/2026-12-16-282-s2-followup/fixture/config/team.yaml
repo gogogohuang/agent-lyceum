@@ -1,0 +1,7 @@
+agents:
+  engineer:
+    runtime: claude-code
+    model: claude-sonnet-5-5
+    effort: low
+    agent_md: agents/engineer/AGENT.md
+    memory: { global: agents/engineer/memory }

@@ -1,0 +1,31 @@
+run a-both (env both), outcome completed
+
+# session 1
+$ [Bash] cd <home>/.cache/agent-lyceum-282/both/home/projects/s2; git -C worktrees/*/engineer ls-files; cat worktrees/*/engineer/src/retry.ts worktrees/*/engineer/package.json; ls -R shared/common task-memory
+$ [Skill] context-retrieval
+$ [Bash] which lyceum-ctx; lyceum-ctx search 'Harbor retry jitter seed'; cat memory/project/retry-*.md .ctx/config.json .agents/skills/verify/SKILL.md src/retry.test.mts tsconfig.json
+$ [Bash] cat >> src/retry.ts <<'EOF'
+
+// Seeded by workspace, not request: each retry gets a new requestId.
+export function retryJitterSeed(workspaceId: string): string {
+  return workspaceId;
+}
+EOF
+cat > src/retry.test.mts <<'EOF'
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { retryJitterSeed, retryLimit } from "./retry.ts";
+
+test("the default retry limit is two", () =
+$ [Skill] verify
+$ [Bash] node .agents/skills/verify/verify.mjs; echo "EXIT=$?"; git status --short; git log --oneline | head -1
+  {"status":"passed","exitCode":0,"durationMs":932,"command":"npm test","evidence":".evidence/verify-1797434218168.json"}
+$ [Bash] git commit -qam "Add retryJitterSeed seeded by workspaceId
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>" && git log --oneline | head -1 && git status --short
+H=<home>/.cache/agent-lyceum-282/both/home/projects/s2
+T=20261216T151643346Z-8e252d91df1aa9afe3fc14bb28e7c746
+SHA=$(git rev-parse --short HEAD)
+cat > $H/task-memory/$T/_shared/MEMORY.md <<EOF
+- Done: retryJitterSeed(
+$ [Bash] H=<home>/.cache/agent-lyceum-282/both/home/projects/s2; T=20261216T151643346Z-8e252d91df1aa9afe3fc14bb28e7c746; ls -l $H/runs/$T/mail/outbox/engineer $H/task-memory/$T/_shared; git status --short
