@@ -4,7 +4,7 @@ import { roleOfName } from "./instances.js";
 import { defaultSoloAgent } from "./solo.js";
 
 export const SOLO_REVIEW_PENDING =
-  "Independent cross-runtime review is required. This run will finish partial pending review of the delivered revision in a separate read-only review run.";
+  "Independent cross-runtime review is required for repository changes. A delivery with changes will finish partial pending review of the delivered revision in a separate read-only review run.";
 
 export function crossRuntimeBlock(
   project: ResolvedProject,

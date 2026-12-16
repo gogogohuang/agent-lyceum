@@ -32,7 +32,7 @@ import { packageRootFrom } from "./package-layout.js";
 import { probeHealth, runAttachedWeb } from "./web-attach.js";
 import { createStatusWatcher } from "./status-watch.js";
 import { LAUNCH_PPID, startedByWrapper, watchParent } from "./parent-watch.js";
-import { defaultSoloAgent, onlyAgent, soloProject } from "./solo.js";
+import { assertResumeRoster, defaultSoloAgent, onlyAgent, soloProject } from "./solo.js";
 import { DEMO_PROJECT, DEMO_TASK, defaultDemoDir, detectRuntime, prepareDemo } from "./demo.js";
 import { claudeQuota, codexQuota, cursorQuota, type QuotaReport } from "./quota.js";
 import { summarizeProgress } from "./summarize.js";
@@ -440,6 +440,7 @@ program
         if (!found) fail("No unfinished run to resume. Start one with: agent-lyceum run \"<task>\"");
       }
       const { dir, state } = found!;
+      if (text !== undefined || state.end_reason !== "done") assertResumeRoster(pr, state);
       // A solo run needs only its own agent's runtime, as when it started.
       await preflight(state.solo_agent ? onlyAgent(soloProject(pr, state.solo_agent), state.solo_agent) : pr);
       if (!state.end_reason && runIsAlive(state, pr)) fail(`Run ${runLabel(state)} is still running (pid ${state.pid}).`);

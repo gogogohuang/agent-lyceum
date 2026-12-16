@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Invoker, WakeResult } from "../src/adapters/index.js";
 import { runTeam } from "../src/dispatcher.js";
 import { outboxDir, proposalsDir, recordsDir } from "../src/policy.js";
-import { loadRunState } from "../src/run-store.js";
+import { loadRunState, newRunState, saveRunState } from "../src/run-store.js";
 import { prepareTask } from "../src/task.js";
 import { FULL_DONE, makeEnv, write, type TestEnv } from "./helpers.js";
 
@@ -128,6 +128,25 @@ describe("runTeam with soloAgent", () => {
     expect(woken).toEqual(["fe-member"]);
     expect(s2.endReason).toBe("done");
     expect(fs.existsSync(path.join(runDir, "result.md"))).toBe(true);
+  });
+
+  it("refuses to resume a team run after the project shrinks to one agent", async () => {
+    const { project, runDir } = setup();
+    const old = newRunState({ run_id: path.basename(runDir), project: project.name });
+    saveRunState(runDir, old);
+    const stateFile = path.join(runDir, "state.json");
+    const before = fs.readFileSync(stateFile, "utf8");
+    const files = fs.readdirSync(runDir).sort();
+    env.editProjectYaml((text) => text.replace(/ {2}fe-member:[\s\S]*$/, ""));
+
+    let woke = false;
+    await expect(runTeam({ project: env.project(), resume: loadRunState(runDir), runDir, log: () => {}, invoker: async () => {
+      woke = true;
+      return OK;
+    } })).rejects.toThrow(/started as a team run.*now has only one agent/i);
+    expect(woke).toBe(false);
+    expect(fs.readFileSync(stateFile, "utf8")).toBe(before);
+    expect(fs.readdirSync(runDir).sort()).toEqual(files);
   });
 
   it("refuses an agent that is not a member of the project, before writing anything", async () => {

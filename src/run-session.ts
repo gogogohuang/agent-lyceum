@@ -49,7 +49,7 @@ import { isCommitId, isVerdict, trailers, withTrailers, type WorkerRef } from ".
 import { agentGit, assertWorktreeRunnable, beginCheckoutRun, checkoutHeadProblem, collectAgentChanges, commitWorkspace, dirtyPaths, existingAgentWorkspace, finishCheckoutBranch, finishLeadBranch, git, integrateAgentChanges, prepareAgentWorkspace, recutLeadWorkspace, refusedIntegration, remoteBaseNote, borrowedEdits, restoreWorkspaceEdits, rollbackCheckoutStart, snapshotBase, snapshotCheckout, snapshotCommit, snapshotHead, toplevel, workspaceDirty, workspaceStatusPaths, workingTreeHash, PINNED_CONFIG, type AgentWorkspace, type ChangeSet, type IntegrationResult, type ResultBranch, type WorkspacePlan, type WorkspaceMode } from "./worktree.js";
 import { bindRunProject, CHECKOUT_SCHEMA_VERSION, newRunId, newRunState, roundLimit, roundsLabel, saveRunState, type EndReason, type InstanceTable, type RunFailure, type RunState, type SentTopic, type VerifyRecord, type TriedModel } from "./run-store.js";
 import { normalizeUsage, staleBaselines } from "./usage-normalize.js";
-import { defaultSoloAgent, soloProject } from "./solo.js";
+import { assertResumeRoster, defaultSoloAgent, soloProject } from "./solo.js";
 import { TASK_FILE_MAX, TASK_INLINE_MAX, TASK_POINTER_PREFIX, taskMessageBody, type PreparedTask } from "./task.js";
 import { must } from "./assert.js";
 import { buildEvalSnapshot, writeEvalSnapshot } from "./eval-snapshot.js";
@@ -339,6 +339,7 @@ export class RunSession {
   constructor(opts: RunOptions) {
 
     const { task, resume, runDir } = opts;
+    if (resume) assertResumeRoster(opts.project, resume);
     const reviewTarget = task ? parseReviewTarget(task.content) : undefined;
     const followupReviewTarget = opts.followup ? parseReviewTarget(opts.followup.text) : undefined;
     // A run whose slot table no longer fits the configuration is refused before anything is written.
@@ -898,7 +899,6 @@ export class RunSession {
     const mode = this.opts.plan.mode === "worktree" ? "worktree" : "shared";
     if (!project.solo) return crossRuntimeBlock(project, state, mode);
     if (state.review_target) return undefined;
-    if (project.verify?.require_solo_review) return SOLO_REVIEW_PENDING;
     const ws = this.leadSpace;
     const base = ws?.base ?? state.base_sha;
     let changed = preview;
@@ -913,6 +913,7 @@ export class RunSession {
       // A failed inspection cannot establish that the delivery left the repository unchanged.
       changed = true;
     }
+    if (changed && project.verify?.require_solo_review) return SOLO_REVIEW_PENDING;
     return crossRuntimeBlock(project, {
       ...state,
       implementers: changed ? [{ agent: project.lead, at: new Date().toISOString() }] : [],
