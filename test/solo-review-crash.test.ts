@@ -139,7 +139,7 @@ describe("a crash in the no-verdict path", () => {
     const script: Script = { review: () => undefined };
     const want = await uncrashed(script);
     const { s, sc, runDir, atCrash } = await crashThenResume(script, "review:applied");
-    expect(stageOf(atCrash)).toMatchObject({ kind: "silent", exhausted: false });
+    expect(stageOf(atCrash)).toMatchObject({ kind: "silent", n: 0 });
     expect(s.outcome).toBe(want.outcome);
     expect(sc.woken).toEqual(want.woken);
     const mail = reviewMail(runDir);
@@ -493,4 +493,63 @@ describe("a crash after the run ended (stage closed on disk)", () => {
     expect(sc.woken).toEqual(["fe-member", "qa-member", "fe-member", "qa-member"]);
     expect(reviewMail(runDir)).toHaveLength(2);
   });
+});
+
+describe("a crash after the verdict was applied but before the run's end was stored", () => {
+  // Final review IMPORTANT 1: the stage is closed and the done is parked, but end_reason is not stored yet.
+  const OPEN_PR_DONE = `---\ntype: done\nsubject: login page\noutcome: completed\nopen_pr: true\n---\n\n${FULL_DONE}\n`;
+  const script = (review: string): Script => ({
+    impl: (i, n) => {
+      write(path.join(i.workspace!.dir, "src", "login.ts"), `export const v = ${n};\n`);
+      write(path.join(outboxDir(i.project, "fe-member"), "done.md"), OPEN_PR_DONE);
+    },
+    review: () => review,
+  });
+  const prCalls: string[] = [];
+  const pr = (cmd: string, args: string[]) => {
+    prCalls.push(`${cmd} ${args[0]}`);
+    return cmd === "gh" ? { ok: true, out: "https://example.com/o/r/pull/1\n" } : { ok: true, out: "" };
+  };
+
+  // review:closed: right after the closed stage is stored. run:lead-finished: the work is committed, the end is not stored.
+  for (const step of ["review:closed", "run:lead-finished"]) {
+    for (const verdict of ["pass", "fail"]) {
+      it(`${step}, ${verdict}: the resume ends as without the crash (end, outcome, exit code, result.md), and open_pr is still honoured`, async () => {
+        const a = reviewSetup();
+        const scA = scripted(a.env, script(verdict));
+        prCalls.length = 0;
+        const want = await runTeam({ project: a.project, task: a.task, runDir: a.runDir, soloAgent: "fe-member", soloReviewer: "qa-member", invoker: scA.invoker, log: quiet, pr });
+        const wantResult = fs.readFileSync(path.join(a.runDir, "result.md"), "utf8");
+        const wantPr = [...prCalls];
+        a.env.cleanup();
+
+        const r = reviewSetup();
+        env = r.env;
+        const sc = scripted(env, script(verdict));
+        crashAt(step);
+        await expect(runTeam({ project: r.project, task: r.task, runDir: r.runDir, soloAgent: "fe-member", soloReviewer: "qa-member", invoker: sc.invoker, log: quiet, pr })).rejects.toThrow(`crash at ${step}`);
+        setFaultHook(undefined);
+        const atCrash = loadRunState(r.runDir);
+        expect(stageOf(atCrash)).toMatchObject({ kind: "closed", verdict });
+        expect(atCrash.end_reason).toBeUndefined();
+        prCalls.length = 0;
+        const s = await runTeam({ project: env.project(), resume: loadRunState(r.runDir), runDir: r.runDir, invoker: sc.invoker, log: quiet, pr });
+        expect(s.endReason).toBe(want.endReason);
+        expect(s.outcome).toBe(want.outcome);
+        expect(exitCodeForOutcome(s.outcome)).toBe(exitCodeForOutcome(want.outcome));
+        expect(sc.woken).toEqual(["fe-member", "qa-member"]);
+        expect(fs.readFileSync(path.join(r.runDir, "result.md"), "utf8")).toBe(wantResult);
+        const state = loadRunState(r.runDir);
+        expect(state.end_reason).toBe("done");
+        expect(state.outcome).toBe(want.outcome);
+        expect(state.reviews?.map((x) => x.verdict)).toEqual([verdict]);
+        expect(s.pr?.status).toBe(want.pr?.status);
+        expect(prCalls).toEqual(wantPr);
+        if (verdict === "pass") {
+          expect(prCalls.some((c) => c.startsWith("gh"))).toBe(true);
+          expect(s.resultBranch?.files).toBe(1);
+        }
+      });
+    }
+  }
 });

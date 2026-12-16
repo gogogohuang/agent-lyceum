@@ -274,6 +274,83 @@ describe("a reviewer that edits the repository, and identical replies", () => {
   });
 });
 
+describe("the work under review stays the work that is committed (final review IMPORTANT 2)", () => {
+  const committed = (branch: string, file: string) => execFileSync("git", ["-C", env.repo, "show", `${branch}:${file}`], { encoding: "utf8" });
+
+  it("a reviewer write past the sandbox, then no verdict: the implementer is not woken, and the commit holds the reviewed content", async () => {
+    const { project, runDir, task } = setup();
+    const sc = scripted({
+      review: (n, i) => {
+        if (n === 1) {
+          fs.writeFileSync(path.join(i.workspace!.dir, "src", "web", "a.txt"), "edited by the reviewer\n");
+          return undefined;
+        }
+        return "pass";
+      },
+    });
+    const s = await runTeam({ project, task, runDir, soloAgent: "fe-member", soloReviewer: "qa-member", invoker: sc.invoker, log: () => {} });
+    expect(sc.woken).toEqual(["fe-member", "qa-member", "qa-member"]);
+    expect(s.outcome).toBe("completed");
+    expect(inboxOf(runDir, "fe-member").filter((m) => m.meta.from === "dispatcher")).toEqual([]);
+    const state = loadRunState(runDir);
+    expect(state.notes?.some((n) => n.includes("qa-member") && n.includes("put back"))).toBe(true);
+    expect(state.notes?.some((n) => n.includes("The mail it sent was still delivered"))).toBe(false);
+    expect(committed(s.resultBranch!.branch, "src/login.ts")).toBe("export const v = 1;\n");
+    expect(execFileSync("git", ["-C", env.repo, "log", "-1", "--format=%B", s.resultBranch!.branch], { encoding: "utf8" })).toContain("Reviewed-by: qa-member");
+  });
+
+  it("the work changed after the review started: the pass does not finish the run, it ends partial (exit 2) without Reviewed-by", async () => {
+    const { project, runDir, task } = setup();
+    const sc = scripted({
+      review: () => {
+        // Something changes the implementer's worktree while the reviewer works.
+        fs.writeFileSync(path.join(sc.implInputs[0]!.workspace!.dir, "src", "login.ts"), "export const v = 99;\n");
+        return "pass";
+      },
+    });
+    const s = await runTeam({ project, task, runDir, soloAgent: "fe-member", soloReviewer: "qa-member", invoker: sc.invoker, log: () => {} });
+    expect(sc.woken).toEqual(["fe-member", "qa-member"]);
+    expect(s.endReason).toBe("done");
+    expect(s.outcome).toBe("partial");
+    expect(exitCodeForOutcome(s.outcome)).toBe(2);
+    expect(s.outcomeNote).toContain("changed after");
+    expect(fs.readFileSync(path.join(runDir, "result.md"), "utf8")).toContain("**Outcome:** partial");
+    const msg = execFileSync("git", ["-C", env.repo, "log", "-1", "--format=%B", s.resultBranch!.branch], { encoding: "utf8" });
+    expect(msg).not.toContain("[pass]");
+  });
+
+  it("a checkout run: the reviewer has its own worktree and its edit is put back there (spec 31.6 #5)", async () => {
+    env = makeEnv();
+    initGitRepo(env.repo);
+    const sha = git(env.repo, "rev-parse", "HEAD");
+    const project = env.project();
+    const runDir = path.join(project.paths.runs, "run-1");
+    const task = prepareTask({ text: "build the login page", cwd: env.root, runDir });
+    const plan: WorkspacePlan = { mode: "worktree", leadWorktree: false, taskBranch: "agent-lyceum/run-1/fe-member", baseRef: "origin/main", baseSha: sha, checkoutFrom: "main" };
+    let editedIn: string | undefined;
+    const sc = scripted({
+      impl: (i) => {
+        write(path.join(env.repo, "src", "login.ts"), "export const v = 1;\n");
+        write(path.join(outboxDir(i.project, "fe-member"), "done.md"), doneMail());
+      },
+      review: (n, i) => {
+        editedIn = i.workspace?.dir;
+        fs.writeFileSync(path.join(editedIn!, "src", "web", "a.txt"), "edited by the reviewer\n");
+        write(path.join(reviewerOutbox(i), "verdict.md"), verdictMail("pass", n));
+        return undefined;
+      },
+    });
+    const s = await new RunSession({ project, plan, task, runDir, startCheckout: true, soloAgent: "fe-member", soloReviewer: "qa-member", invoker: sc.invoker, log: () => {} }).run();
+    expect(s.outcome).toBe("completed");
+    expect(editedIn).toBeTruthy();
+    expect(path.resolve(editedIn!)).not.toBe(path.resolve(env.repo));
+    expect(fs.readFileSync(path.join(editedIn!, "src", "web", "a.txt"), "utf8")).toBe("a\n");
+    expect(fs.readFileSync(path.join(env.repo, "src", "web", "a.txt"), "utf8")).toBe("a\n");
+    expect(fs.readFileSync(path.join(runDir, "log.jsonl"), "utf8")).toContain("read-only-restored");
+    expect(sc.woken).toEqual(["fe-member", "qa-member"]);
+  });
+});
+
 describe("naming the reviewer", () => {
   it("a reviewer already on the project is not used: only soloReviewer starts a review", async () => {
     const { runDir, task } = setup();
@@ -298,8 +375,10 @@ describe("the review record and the implementer's prompt", () => {
       { kind: "review", source: "src1", n: 0, report },
       { kind: "review", source: "src1", n: 1, report, nudged: true },
       { kind: "judged", source: "src1", n: 0, attempt: "c1-a1", verdict: "changes_requested", reply: { subject: "r", body: "x" }, report },
-      { kind: "silent", source: "src1", n: 1, attempt: "c1-a2", exhausted: false, report },
+      { kind: "silent", source: "src1", n: 1, attempt: "c1-a2", report },
       { kind: "closed", source: "src1", n: 2, verdict: "no-verdict" },
+      { kind: "closed", source: "src1", n: 2, verdict: "pass", report: { ...report, tree: "4b825dc6" }, end: { outcome: "completed" } },
+      { kind: "closed", source: "src1", n: 2, verdict: "fail", report, end: { outcome: "partial", note: "The reviewer failed the work.", unresolved: { verdict: "fail", subject: "r", body: "x" } } },
     ];
     for (const stage of stages) {
       const state = newRunState({ run_id: "state-rt", project: "demo" });

@@ -21,7 +21,7 @@ function silent(nudges: number): SoloReviewState & { stage: { kind: "silent" } }
     send_backs: 1,
     nudges,
     segment_start: "2026-01-01T00:00:00Z",
-    stage: { kind: "silent", source: "m1", n: 3, attempt: "a1", exhausted: false, report },
+    stage: { kind: "silent", source: "m1", n: 3, attempt: "a1", report },
   };
 }
 

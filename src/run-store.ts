@@ -288,6 +288,12 @@ const ReviewReportWire = z.object({
   open_pr: z.literal(true).optional(),
   dispatcher_verification: z.object({ passed: z.boolean(), text: z.string() }).optional(),
   verification_section: z.string().optional(),
+  tree: z.string().optional(),
+});
+const ReviewEndWire = z.object({
+  outcome: z.enum(["completed", "partial"]),
+  note: z.string().optional(),
+  unresolved: z.object({ verdict: z.string(), subject: z.string(), body: z.string() }).optional(),
 });
 const ReviewTurn = { source: z.string(), n: z.number().int().min(0) };
 const ReviewStageWire = z.discriminatedUnion("kind", [
@@ -301,8 +307,8 @@ const ReviewStageWire = z.discriminatedUnion("kind", [
     reply: z.object({ subject: z.string(), body: z.string() }),
     report: ReviewReportWire,
   }),
-  z.object({ kind: z.literal("silent"), ...ReviewTurn, attempt: z.string(), exhausted: z.boolean(), report: ReviewReportWire }),
-  z.object({ kind: z.literal("closed"), ...ReviewTurn, verdict: z.union([ReviewVerdictWire, z.literal("no-verdict")]) }),
+  z.object({ kind: z.literal("silent"), ...ReviewTurn, attempt: z.string(), report: ReviewReportWire }),
+  z.object({ kind: z.literal("closed"), ...ReviewTurn, verdict: z.union([ReviewVerdictWire, z.literal("no-verdict")]), report: ReviewReportWire.optional(), end: ReviewEndWire.optional() }),
 ]);
 const SoloReviewWire = z.object({
   v: z.literal(1),
@@ -421,9 +427,16 @@ export function loadRunState(runDir: string): RunState {
   } catch (e) {
     throw new Error(`Run state is not valid JSON (${file}): ${(e as Error).message}`);
   }
-  const reviewV = (raw as { solo_review?: { v?: unknown } } | null)?.solo_review?.v;
-  if (reviewV !== undefined && reviewV !== 1) {
-    throw new Error(`Run state ${file} has a solo_review record of version ${String(reviewV)}, which this agent-lyceum does not understand. Upgrade agent-lyceum.`);
+  const review = (raw as { solo_review?: unknown } | null)?.solo_review;
+  if (review !== undefined && review !== null) {
+    // A record with no version is the unreleased draft format (#198); it has no released format to read, so it is refused like an unknown one.
+    const reviewV = typeof review === "object" ? (review as { v?: unknown }).v : undefined;
+    if (reviewV === undefined) {
+      throw new Error(`Run state ${file} has a solo_review record with no version (an unreleased draft format), which this agent-lyceum does not understand. Upgrade agent-lyceum, or start the run again.`);
+    }
+    if (reviewV !== 1) {
+      throw new Error(`Run state ${file} has a solo_review record of version ${String(reviewV)}, which this agent-lyceum does not understand. Upgrade agent-lyceum.`);
+    }
   }
   const parsed = WireState.safeParse(raw);
   if (!parsed.success) {

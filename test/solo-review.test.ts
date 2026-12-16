@@ -70,6 +70,14 @@ describe("solo_review in the run state", () => {
     const solo_review = { v: 2, reviewer: "qa-member", send_backs: 0, nudges: 0, segment_start: "", stage: { kind: "implementing" } };
     expect(() => loadRunState(runDirWith({ schema_version: 5, solo_review }))).toThrow(/Upgrade agent-lyceum/);
   });
+
+  it("refuses a record with no v (the unreleased draft format of #198) with the same clear message, not a schema error", () => {
+    const solo_review = { reviewer: "qa-member", send_backs: 0, nudges: 0, stage: { kind: "implementing" } };
+    const load = () => loadRunState(runDirWith({ schema_version: 5, solo_review }));
+    expect(load).toThrow(/solo_review record with no version/);
+    expect(load).toThrow(/Upgrade agent-lyceum/);
+    expect(load).not.toThrow(/Run state is invalid/);
+  });
 });
 
 describe("solo review project and reviewer prompt", () => {

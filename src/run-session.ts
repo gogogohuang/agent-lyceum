@@ -31,7 +31,7 @@ import { memoryRetrievalItems, memoryRetrievalQuery } from "./memory-retrieval-c
 import { retrieveMemory, type MemoryRetrievalResult } from "./memory-retrieval.js";
 import { buildSystemPromptParts, buildUserPromptWithSelection, pickMessages } from "./prompt.js";
 import { dropProposalBaseline, parkDone, readVerdict, restoreProposalBaseline, revertStaleReviewerDirs, reviewClaim, reviewKey, saveProposalBaseline, sendReviewTask, snapshotReviewerDirs, winningAttempt, type ReviewerScope } from "./solo-review-io.js";
-import { MAX_REVIEW_NUDGES, MAX_REVIEW_SEND_BACKS, reviewsInSegment, SOLO_REVIEW_SCHEMA_VERSION, type ReviewReport } from "./solo-review.js";
+import { MAX_REVIEW_NUDGES, MAX_REVIEW_SEND_BACKS, reviewsInSegment, SOLO_REVIEW_SCHEMA_VERSION, type ReviewEnd, type ReviewReport, type SoloReviewState } from "./solo-review.js";
 import { afterSilence, afterVerdict, reopened } from "./solo-review-stage.js";
 import { collectDrafts, priorFailedAttempts, redoUserPromptParts, type DraftsResult, type PriorAttempt } from "./redo.js";
 import { atomicWrite, readFileCapped, readRegularFileCappedNoFollow } from "./fs-util.js";
@@ -281,6 +281,13 @@ const WAIT_TEXT: Record<string, string> = {
   containment: "an instance there could write the role's shared memory",
   "unknown-slot": "no such instance",
 };
+
+/** The closed stage of a finished review, carrying what finishing the run needs so a resume can finish it the same way. */
+function closedWith(next: SoloReviewState, report: ReviewReport, end: ReviewEnd): SoloReviewState {
+  const stage = next.stage;
+  if (stage.kind !== "closed") throw new Error(`a finished review must close its stage (got ${stage.kind})`);
+  return { ...next, stage: { ...stage, report, end } };
+}
 
 
 export class RunSession {
@@ -697,6 +704,11 @@ export class RunSession {
     }
     if (!restored.length) return;
     log("read-only-restored", { agent: agent.name, files: restored, sandbox: sandboxOff ? "off" : "on" });
+    if (agent.name === this.state.solo_review?.reviewer) {
+      // A solo run's reviewer: its run's lead is the implementer under review. A mail would wake it during the review, so this is only noted.
+      this.note(`The review wake of ${agent.name} changed its own worktree. Those paths were put back${sandboxOff ? " (the sandbox did not block the write)" : ""}: ${restored.join(", ")}. Files that were already changed were left as they were. Its verdict is still read from its reply.`);
+      return;
+    }
     const leadWake = agent.name === project.lead && !project.solo;
     deliver(project, {
       from: "dispatcher",
@@ -1821,11 +1833,13 @@ export class RunSession {
       const sr = state.solo_review;
       const claim = sr.stage.kind === "review" ? reviewClaim(runDir, sr.reviewer, sr.stage) : undefined;
       if (claim) this.judgeReview(claim);
-      if (this.applyReview()) return;
+      if (await this.applyReview()) return;
       if (route.done) {
         const resolved = resolveDoneOutcome(must(contract, "completion contract of the done report"), state.done_rejections ?? 0, state.blocked_integrations ?? [], verified?.failure, gateFailure);
         if (resolved.outcome === "completed") {
-          this.startReview(route.done, verified);
+          // What the reviewer is asked to pass: the work tree as it is now (HEAD and uncommitted changes).
+          const tree = sr.stage.kind === "implementing" ? await workingTreeHash(project, this.leadSpace, { signal: this.opts.signal }) : undefined;
+          this.startReview(route.done, verified, tree);
           route.done = undefined;
         }
       }
@@ -1921,13 +1935,15 @@ export class RunSession {
    * Spec 31: a completed done that passed the contract and verify goes to the reviewer. Order (crash seams in the plan):
    * the stage with the whole report is stored, the review task is delivered once, then the done leaves the outbox.
    */
-  private startReview(done: NonNullable<RouteResult["done"]>, verified: { record: VerifyRecord; cwd: string } | undefined): void {
+  private startReview(done: NonNullable<RouteResult["done"]>, verified: { record: VerifyRecord; cwd: string } | undefined, tree: string | undefined): void {
     const { project, state, runDir, log, say } = this;
     const sr = must(state.solo_review, "solo review record");
     if (sr.stage.kind !== "implementing") {
-      // Only one review turn at a time: a done sent while the reviewer still has the last one is set aside.
+      // Only one review turn at a time: a done sent while the reviewer still has the last one is set aside. It is not mailed back:
+      // that would wake the implementer during the review. What it changed is caught when the run finishes (workChangedSinceReview).
       rejectDone(done.file);
-      this.note(`${done.from} sent another done while its last one was under review; it was set aside.`);
+      log("done-set-aside", { from: done.from, subject: done.subject, stage: sr.stage.kind });
+      this.note(`${done.from} sent another done while its last one was under review; it was set aside. A pass covers only the work as it was when the review started.`);
       return;
     }
     const head = this.reviewHead();
@@ -1936,6 +1952,7 @@ export class RunSession {
       body: done.body,
       from: done.from,
       ...(head ? { head } : {}),
+      ...(tree ? { tree } : {}),
       ...(done.meta.open_pr === true ? { open_pr: true as const } : {}),
       ...(verified ? { dispatcher_verification: this.dispatcherVerificationOf(verified.record), verification_section: verificationSection(verified.record, must(project.verify, "verify settings"), verified.cwd) } : {}),
     };
@@ -1998,7 +2015,7 @@ export class RunSession {
       log("review-judged", { reviewer: sr.reviewer, verdict: got.verdict, attempt });
       return;
     }
-    sr.stage = { kind: "silent", source, n, attempt, exhausted: sr.nudges >= MAX_REVIEW_NUDGES, report };
+    sr.stage = { kind: "silent", source, n, attempt, report };
     this.saveState();
     log("review-silent", { reviewer: sr.reviewer, attempt, nudges: sr.nudges });
   }
@@ -2006,7 +2023,7 @@ export class RunSession {
   /**
    * Apply a stored verdict or silence: its side effects first (each safe to repeat), then the next stage. True when the run ends here.
    */
-  private applyReview(): boolean {
+  private async applyReview(): Promise<boolean> {
     const { project, state, say } = this;
     const sr = state.solo_review;
     if (!sr) return false;
@@ -2014,6 +2031,7 @@ export class RunSession {
     if (stage.kind === "judged") {
       const { next, action, note } = afterVerdict({ ...sr, stage });
       const reviewerModel = project.agents[sr.reviewer] ? this.workerRef(must(project.agents[sr.reviewer], "reviewer")).model : undefined;
+      let end: ReviewEnd | undefined;
       if (action === "send_back") {
         deliverOnce(project, this.journal(), reviewKey(stage, "changes", stage.attempt), {
           from: sr.reviewer,
@@ -2024,17 +2042,28 @@ export class RunSession {
           body: `${sr.reviewer} asked for changes (send-back ${next.send_backs} of ${MAX_REVIEW_SEND_BACKS}). Fix them and send \`type: done\` again.\n\n${stage.reply.body.trimEnd()}\n`,
         });
         say(`  ${sr.reviewer} asked for changes: sent back to ${project.lead}`);
+      } else if (action === "finish") {
+        // A pass covers the work the reviewer was given. Work that changed since then is not finished as reviewed.
+        const changed = await this.workChangedSinceReview(stage.report, sr.reviewer);
+        end = changed ? { outcome: "partial", note: changed } : { outcome: "completed" };
       } else {
-        this.finishReviewed(stage.report, action === "finish" ? { outcome: "completed" } : { outcome: "partial", note, unresolved: { verdict: stage.verdict, ...stage.reply } });
+        end = { outcome: "partial", ...(note ? { note } : {}), unresolved: { verdict: stage.verdict, ...stage.reply } };
       }
       fault("review:applied");
-      state.reviews = [
-        ...(state.reviews ?? []),
-        { reviewer: sr.reviewer, ...(reviewerModel ? { model: reviewerModel } : {}), verdict: stage.verdict, subject: stage.reply.subject, ...(stage.report.head ? { head: stage.report.head } : {}), at: new Date().toISOString() },
-      ];
-      state.solo_review = next;
+      // A pass on work that changed since is not recorded: it would become a Reviewed-by [pass] on a commit nobody reviewed.
+      const stale = action === "finish" && end?.outcome !== "completed";
+      if (!stale) {
+        state.reviews = [
+          ...(state.reviews ?? []),
+          { reviewer: sr.reviewer, ...(reviewerModel ? { model: reviewerModel } : {}), verdict: stage.verdict, subject: stage.reply.subject, ...(stage.report.head ? { head: stage.report.head } : {}), at: new Date().toISOString() },
+        ];
+      }
+      state.solo_review = end ? closedWith(next, stage.report, end) : next;
       this.saveState();
-      return action !== "send_back";
+      if (!end) return false;
+      fault("review:closed");
+      this.finishReviewed(stage.report, end);
+      return true;
     }
     if (stage.kind === "silent") {
       const { next, action, note } = afterSilence({ ...sr, stage });
@@ -2048,19 +2077,40 @@ export class RunSession {
           nudge: { n: next.nudges, max: MAX_REVIEW_NUDGES },
         });
         say(`  ${sr.reviewer} gave no verdict: reminder ${next.nudges} of ${MAX_REVIEW_NUDGES}`);
-      } else {
-        this.finishReviewed(stage.report, { outcome: "partial", note });
       }
       fault("review:applied");
-      state.solo_review = next;
+      const end: ReviewEnd | undefined = action === "nudge" ? undefined : { outcome: "partial", ...(note ? { note } : {}) };
+      state.solo_review = end ? closedWith(next, stage.report, end) : next;
       this.saveState();
-      return action !== "nudge";
+      if (!end) return false;
+      fault("review:closed");
+      this.finishReviewed(stage.report, end);
+      return true;
     }
     return false;
   }
 
+  /**
+   * Final review IMPORTANT 2: the reviewed work tree (or, without its hash, HEAD) is compared with the work now. A reason when it
+   * changed (or cannot be read), so the run does not finish a pass on work nobody reviewed; undefined when it is the same.
+   */
+  private async workChangedSinceReview(report: ReviewReport, reviewer: string): Promise<string | undefined> {
+    const changed = (what: string) => `The work changed after ${reviewer} started the review (${what}), so its pass does not cover what would be committed. Resume the run with a follow-up to have the current work reviewed.`;
+    if (report.tree) {
+      const now = await workingTreeHash(this.project, this.leadSpace, { signal: this.opts.signal });
+      if (now === undefined) return changed("the work tree could not be read to compare it with the reviewed one");
+      if (now !== report.tree) return changed(`reviewed tree ${report.tree.slice(0, 12)}, now ${now.slice(0, 12)}`);
+      return undefined;
+    }
+    if (report.head) {
+      const now = this.reviewHead();
+      if (now !== report.head) return changed(`reviewed HEAD ${report.head.slice(0, 12)}, now ${now?.slice(0, 12) ?? "unreadable"}`);
+    }
+    return undefined;
+  }
+
   /** End the run on a reviewed done, from the report stored in the stage (the outbox file is gone). Writing the result again is harmless. */
-  private finishReviewed(report: ReviewReport, end: { outcome: RunOutcome; note?: string; unresolved?: { verdict: string; subject: string; body: string } }): void {
+  private finishReviewed(report: ReviewReport, end: ReviewEnd): void {
     const { runDir, state, log, say } = this;
     this.noteSharedNotUpdated();
     const contract = doneContract({ outcome: "completed" }, report.body);
@@ -2080,6 +2130,17 @@ export class RunSession {
     log("done", { subject: report.subject, reviewed: true, outcome: end.outcome });
     if (end.note) say(`  ${end.note}`);
     this.endReason = "done";
+  }
+
+  /**
+   * On resume: the review was closed (its verdict applied, the done parked) but the run's end was never stored, so nothing else
+   * would end it. Finish it again from the closed stage, as the first process did: result.md and done-N.md are written whole again.
+   */
+  private replayReviewedFinish(): void {
+    const stage = this.state.solo_review?.stage;
+    if (this.endReason || this.resume?.end_reason !== undefined || stage?.kind !== "closed" || !stage.report || !stage.end) return;
+    this.log("review-finish-replayed", { source: stage.source, verdict: stage.verdict, outcome: stage.end.outcome });
+    this.finishReviewed(stage.report, stage.end);
   }
 
   /** D-13: the run stopped while a done was under review. Its report is kept in result.md so nothing the implementer wrote is lost. */
@@ -2404,6 +2465,7 @@ export class RunSession {
     for (const c of rec.abandoned) say(`  ${c.agent}'s unfinished wake-up is redone: its ${c.message_ids.length} message(s) stay unread`);
     this.replayReview();
     await this.settle([], []);
+    this.replayReviewedFinish();
     // Wake-ups that had finished before the crash: their output is routed now, so their input is consumed.
     // Skip append is after commitClaim completes (spec 33 T6): a kill between committed and append leaves a gap.
     for (const c of rec.ready) {
@@ -2529,6 +2591,7 @@ export class RunSession {
     state.ended_at = new Date().toISOString();
     if (endReason !== "done" && endReason !== "waiting") this.reviewUnfinished(endReason, outcome);
     const resultBranch = this.finishLead(endReason);
+    fault("run:lead-finished");
     let pr: PrOutcome | undefined;
     if (this.openPrRequested) {
       // The network step can take minutes: the run is stored as ended first, so an interruption there loses nothing and a resume does not push again.

@@ -30,6 +30,15 @@ export interface ReviewReport {
   dispatcher_verification?: { passed: boolean; text: string };
   /** The verify block (already laid out as Markdown); appended to result.md as it is when the run ends. */
   verification_section?: string;
+  /** Hash of the implementer's work tree (HEAD plus uncommitted changes) when the review started; a pass covers only this tree. */
+  tree?: string;
+}
+
+/** How a reviewed run ends, stored in the closed stage so a resume can finish the run the same way. */
+export interface ReviewEnd {
+  outcome: "completed" | "partial";
+  note?: string;
+  unresolved?: { verdict: string; subject: string; body: string };
 }
 
 export type ReviewStage =
@@ -41,10 +50,13 @@ export type ReviewStage =
   | { kind: "review"; source: string; n: number; report: ReviewReport; nudged?: true }
   /** The verdict was read from the winning attempt's directory and is stored here; applying it is a pure function and can be redone. */
   | { kind: "judged"; source: string; n: number; attempt: string; verdict: ReviewVerdict; reply: { subject: string; body: string }; report: ReviewReport }
-  /** No verdict. exhausted=false: nudges are not used up; true: they are, and the run ends partial. */
-  | { kind: "silent"; source: string; n: number; attempt: string; exhausted: boolean; report: ReviewReport }
-  /** Applied. The run's end reason is stored elsewhere; this only stops a resume from judging again. */
-  | { kind: "closed"; source: string; n: number; verdict: ReviewVerdict | "no-verdict" };
+  /** No verdict. Whether a nudge is left is decided from `nudges` (afterSilence). */
+  | { kind: "silent"; source: string; n: number; attempt: string; report: ReviewReport }
+  /**
+   * Applied: a resume does not judge again. `report` and `end` are what finishing the run needs; while the run's end is not stored
+   * yet (a crash after this stage was saved), a resume finishes the run from them.
+   */
+  | { kind: "closed"; source: string; n: number; verdict: ReviewVerdict | "no-verdict"; report?: ReviewReport; end?: ReviewEnd };
 
 /** A human-readable refusal. undefined when the arguments are fine. */
 export function rejectSoloReviewArgs(input: {
