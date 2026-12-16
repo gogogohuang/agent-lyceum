@@ -288,8 +288,8 @@ Only the lead decides a proposal: it accepts it by creating a **new** record and
 
 An independent, read-only review of what a finished run committed, and a gate that checks the delivery has that review. It is for a project where one agent did the work (`run --agent`). [How it works](how-it-works.md#independent-review-gate) has the flow, the ledger and the limits. Nothing here changes the run: it stays `partial`, and `state.json` and `state.reviews` are not written.
 
-- `review submit <run> --reviewer <agent>`: one review of the run's committed head. `--reviewer` is required and names an agent of the global library (the same ones `call` reaches); it does not have to be a project member. The run must be finished and have a result branch whose tip is its recorded head. The review runs in a throw-away checkout of that head with a read-only policy. Exit `0` when a verdict was recorded, whether `pass` or `changes_requested` or `fail`; the gate decides, not the verdict alone. Exit `1` when the submit was refused, voided or failed (nothing is recorded); it prints `<reason>: <detail>` and a `Next:` line.
-- `review gate <run>`: recomputes every fact now and checks the run's current head has a passing review that still holds. It reads only: no lock, nothing is written. Exit `0` when it passes (`ok: ...`); exit `1` when rejected, with one line `reject <reason>: <detail>` on stdout. `--json` prints `{ ok, reason?, detail?, entry? }`.
+- `review submit <run> --reviewer <agent>`: one review of the run's committed head. `--reviewer` is required and names an agent of the global library (the same ones `call` reaches); it does not have to be a project member. The run must have a committed result branch whose tip is its recorded head (whether it is finished is not checked). The review runs in a throw-away checkout of that head with a read-only policy. Exit `0` when a verdict was recorded, whether `pass` or `changes_requested` or `fail`; the gate decides, not the verdict alone. Exit `1` when the submit was refused, voided or failed (nothing is recorded); it prints `<reason>: <detail>` and a `Next:` line.
+- `review gate <run>`: recomputes every fact now and checks the run's current head has a passing review that still holds. It reads only: no lock, nothing is written. Exit `0` when it passes (`ok: ...`); exit `1` when rejected, with one line `reject <reason>: <detail>` on stdout and a `Next:` hint on stderr. `--json` prints `{ ok, reason?, detail?, entry? }`.
 
 **Reasons.** Both commands print the same reason codes:
 
@@ -307,10 +307,10 @@ An independent, read-only review of what a finished run committed, and a gate th
 | `verify-missing` | the project has verify commands and the run has no passing verify bound to a tree |
 | `verify-stale` | files changed during or after verify: the tree of the head is not what verify ran on |
 | `runtime-missing` | two meanings, told apart by the detail: the review has no reviewer runtime, or the implementer's runtime is unknown (needed when `verify.cross_runtime` is on) |
-| `runtime-policy` | `verify.cross_runtime` is on and the reviewer actually ran on the implementer's runtime |
+| `runtime-policy` | a cross-runtime review is required (`verify.cross_runtime: true` or `verify.require_solo_review: true`) and the reviewer ran, or is configured, on the implementer's runtime. `submit` also prints it when the implementer's runtime is unknown; the gate prints `runtime-missing` for that case |
 | `verdict-changes_requested` / `verdict-fail` | the latest review of this head is not a pass |
-| `retry-limit` | two reviews already asked for changes and none passed later; submit refuses a third |
-| `requirements-too-large` / `requirements-not-text` / `requirements-unreadable` | the review input could not be built (over 256 KiB, not valid text, not readable); they replace `stale-input` only when the digest is missing for that reason |
+| `retry-limit` | `submit` refuses when the run already has two `changes_requested` reviews, without looking for a later pass. The gate prints it only when the latest review of the head is not a pass and the run has two or more `changes_requested` |
+| `requirements-too-large` / `requirements-not-text` / `requirements-unreadable` | the review input could not be built (requirements over 256 KiB, not valid text, not readable); they replace `stale-input` only when the digest is missing for that reason |
 
 `submit` can also stop with `reviewer-unknown` (not in the global library), `call-failed`, `no-verdict` (no `REVIEW_VERDICT:` line in the reply) or `voided` (the checkout or a ref changed during the review, see [how it works](how-it-works.md#independent-review-gate)). Each prints a `Next:` hint; `cancelled` exits `130`.
 

@@ -133,18 +133,18 @@ lead 可以讓一位成員同時處理幾個互不相依的 task：該成員會�
 
 **送審做什麼。**
 
-- 只審已提交的 head（`result_branch.base`..`head`）。專案有 verify 指令時，run 最後一次 verify 必須在該 head 的 tree 上通過，所以 verify 期間或之後改過檔會被拒絕。
+- run 必須有已提交的 result branch，其尖端等於記錄的 head；不檢查 run 是否已結束。只審已提交的 head（`result_branch.base`..`head`）。專案有 verify 指令時，run 最後一次 verify 必須在該 head 的 tree 上通過，所以 verify 期間或之後改過檔會被拒絕。
 - reviewer 取自 global agent library，必須明確指定；它不是專案成員，也不會改動該 run。
-- 審查輸入由 harness 自己組：run 的 `task.md`、依序的 follow-up、head 上的 `AGENTS.md` / `CLAUDE.md`，全文嵌入（超過 256 KiB 就拒絕，不截斷），再加 base、head 與 diff。信件與實作者自己的 `done` 本文不在其中。需求的 digest 會被記錄。
+- 審查輸入由 harness 自己組：run 的 `task.md`、依序的 follow-up、head 上的 `AGENTS.md` / `CLAUDE.md`，全文嵌入（需求超過 256 KiB 就拒絕，不截斷），再加 base、head、diff stat 與 diff。需求超過 256 KiB 會拒絕，但 diff 太大不會：此時 diff 換成 stat 加一句請 reviewer 自己跑 `git diff` 的提示。信件與實作者自己的 `done` 本文不在其中。需求的 digest 會被記錄。
 - agent 在 head 的拋棄式 `git worktree` 裡唯讀執行，沒有信箱，不寫記憶或提案。回覆必須有一行 `REVIEW_VERDICT: pass|changes_requested|fail`（取最後一個）；沒有 verdict、呼叫失敗或被取消都不寫紀錄。
 - 呼叫後 checkout 必須仍在 head 且沒有改動，專案 repo 的任何 ref 也不能變。否則整次審查作廢、不寫紀錄：審查期間 repo 的任何 ref 變動都會作廢它，連你自己做的變動也算，請重新送審。
-- 暫存 checkout 放在系統暫存目錄，名為 `agent-lyceum-review-*`，結束後移除。被強制終止（SIGKILL）時可能留下一個，可放心刪除：在專案 repo 執行 `git worktree remove --force <dir>`，再 `git worktree prune`。
+- 暫存 checkout 放在系統暫存目錄，名為 `agent-lyceum-review-*`，結束後移除。被強制終止（SIGKILL）時可能留下一個，`agent-lyceum-review-*` 是裝著 `checkout/` 的暫存上層目錄，可放心清理：在專案 repo 執行 `git worktree remove --force <上層目錄>/checkout` 與 `git worktree prune`，再刪掉上層目錄。
 
 **Ledger。** `<home>/projects/<project>/review-ledger.jsonl`，只能附加，每次審查一行 JSON，在獨占鎖下寫入。欄位：`v`、`impl_run_id`、`review_id`、`base`、`head`、`input_digest`、`verify_head`（head；專案沒有 verify 指令時為 null）、`impl_runtime`、`reviewer_runtime`、`reviewer_model`、`verdict`、`attempt_no`、`at`，以及 runtime 有回報時才有的 `usage`。只放 SHA、digest、id 與 runtime 名稱，不放本機路徑。runtime 是實際跑的（含 fallback 之後）。無法解析的行會讓 gate 拒絕（`ledger-corrupt`），不會略過。
 
-**Gate。** `review gate` 每次都重新計算，不信任先前的 pass：branch 尖端仍是 head、tree 仍與 verify 相符、需求 digest 未變，並以專案當下的 `verify` 與 `verify.cross_runtime` 設定為準。同一個 head 有多筆審查時以最新一筆為準。原因見[命令](commands.zh-TW.md#review)。除了純 gate 的原因，事實收集不全時還會印出 `not-git` 與 `requirements-*`，以及 `ledger-corrupt`。`runtime-missing` 有兩種意思（沒記 reviewer 的 runtime，或實作者的 runtime 不明），請看 detail。
+**Gate。** `review gate` 每次都重新計算，不信任先前的 pass：branch 尖端仍是 head、tree 仍與 verify 相符、需求 digest 未變，並以專案當下的 `verify` 設定為準。`verify.cross_runtime: true` 或 `verify.require_solo_review: true` 時需要跨 runtime 審查。同一個 head 有多筆審查時以最新一筆為準。原因見[命令](commands.zh-TW.md#review)。除了純 gate 的原因，事實收集不全時還會印出 `not-git` 與 `requirements-*`，以及 `ledger-corrupt`。`runtime-missing` 有兩種意思（沒記 reviewer 的 runtime，或實作者的 runtime 不明），請看 detail。實作者的 runtime 不明時，`submit` 改以 `runtime-policy` 拒絕。`retry-limit` 也不同：`submit` 在已有兩次 `changes_requested` 時就拒絕，不看之後有沒有 pass；gate 只在該 head 最新一筆審查不是 pass 時才拒絕。gate 的 `Next:` 提示印在 stderr。
 
-**run 仍是 partial。** gate 通過不會改動實作 run：它仍是 `partial`，因為既有的 `verify.cross_runtime: true` 防線沒有被關閉，也沒有新增階段。gate 是交付前另外查的一個答案。
+**run 仍是 partial。** gate 通過不會改動實作 run：它仍是 `partial`，因為既有防線沒有被關閉，也沒有新增階段：受跨 runtime 把關的 run（`verify.cross_runtime: true`），或 `verify.require_solo_review: true` 的專案且交付改了檔案，仍以 `partial` 結束。gate 是交付前另外查的一個答案。
 
 **威脅模型。** 防的是非刻意的失誤：忘記送審、拿舊 pass、verify 後又改檔、fallback 落到同一個 runtime、resume 混到舊 verdict。不防刻意偽造：能寫 ledger 或改 gate 的人可以偽造 pass。只支援有 commit 的 git repo。
 
