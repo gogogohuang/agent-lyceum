@@ -231,6 +231,49 @@ describe("solo run with a reviewer", () => {
   });
 });
 
+describe("a reviewer that edits the repository, and identical replies", () => {
+  it("a tracked file the reviewer edits is put back in the worktree, noted in the log, and its verdict still counts (spec 31.6 #5)", async () => {
+    const { project, runDir, task } = setup();
+    const lines: string[] = [];
+    let editedIn: string | undefined;
+    const sc = scripted({
+      review: (n, i) => {
+        editedIn = i.workspace?.dir;
+        expect(editedIn).toBeTruthy();
+        fs.writeFileSync(path.join(editedIn!, "src", "web", "a.txt"), "edited by the reviewer\n");
+        write(path.join(reviewerOutbox(i), "verdict.md"), verdictMail("pass", n));
+        return undefined;
+      },
+    });
+    const s = await runTeam({ project, task, runDir, soloAgent: "fe-member", soloReviewer: "qa-member", invoker: sc.invoker, log: (l: string) => lines.push(l) });
+    expect(s.outcome).toBe("completed");
+    expect(loadRunState(runDir).reviews?.map((r) => r.verdict)).toEqual(["pass"]);
+    expect(fs.readFileSync(path.join(editedIn!, "src", "web", "a.txt"), "utf8")).toBe("a\n");
+    const events = fs.readFileSync(path.join(runDir, "log.jsonl"), "utf8");
+    expect(events + lines.join("\n")).toContain("read-only-restored");
+  });
+
+  it("two replies with the same name, bytes and mtime get different message ids in the implementer's inbox (spec 31.9 #4)", async () => {
+    const { project, runDir, task } = setup({ feResume: true });
+    const FIXED = new Date("2026-01-01T00:00:00Z");
+    const sc = scripted({
+      review: (_n, i) => {
+        const f = path.join(reviewerOutbox(i), "verdict.md");
+        write(f, verdictMail("changes_requested", 1));
+        fs.utimesSync(f, FIXED, FIXED);
+        return undefined;
+      },
+    });
+    const s = await runTeam({ project, task, runDir, soloAgent: "fe-member", soloReviewer: "qa-member", invoker: sc.invoker, log: () => {} });
+    expect(s.outcome).toBe("partial");
+    const replies = inboxOf(runDir, "fe-member").filter((m) => m.meta.type === "reply");
+    expect(replies.length).toBeGreaterThanOrEqual(2);
+    expect(new Set(replies.map((m) => m.meta.id)).size).toBe(replies.length);
+    // Only the dispatcher's send-back counter differs; the reviewer's own text is the same.
+    expect(new Set(replies.map((m) => m.body.replace(/send-back \d of \d/, "send-back"))).size).toBe(1);
+  });
+});
+
 describe("naming the reviewer", () => {
   it("a reviewer already on the project is not used: only soloReviewer starts a review", async () => {
     const { runDir, task } = setup();

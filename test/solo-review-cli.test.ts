@@ -86,4 +86,22 @@ describe("run --reviewer", { timeout: 90_000 }, () => {
     const [id] = fs.readdirSync(runs);
     expect(loadRunState(path.join(runs, id!)).solo_review).toBeUndefined();
   });
+
+  it("a reviewed run that ends partial exits 2 (spec 31.6 #3)", () => {
+    // The reviewer never sends a verdict: two reminders, then partial.
+    const t = setup({
+      calls: [
+        { agent: "fe-member", writes: { "a.txt": "x" }, mail: [{ type: "done", subject: "r", outcome: "completed" }] },
+        { agent: "qa-member" },
+        { agent: "qa-member" },
+        { agent: "qa-member" },
+      ],
+    });
+    initGitRepo(env.repo);
+    const r = t.sync(["run", "tidy the form", "--agent", "fe-member", "--reviewer", "qa-member", "-p", "demo"]);
+    expect(r.code).toBe(2);
+    const runs = env.project().paths.runs;
+    const [id] = fs.readdirSync(runs);
+    expect(loadRunState(path.join(runs, id!)).outcome).toBe("partial");
+  });
 });
