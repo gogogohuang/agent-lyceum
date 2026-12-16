@@ -131,7 +131,7 @@ describe("submitReview", () => {
     setup();
     fx.setState((s) => (s.verify![0]!.diff_hash = fx.treeOf(fx.base)));
     const { seen, invoker } = recorder(() => reply(PASS));
-    expect(await submit(invoker)).toMatchObject({ ok: false, reason: "verify-stale" });
+    expect(await submit(invoker)).toMatchObject({ ok: false, reason: "verify-stale", detail: expect.stringContaining("follow-up that ends `completed`") });
     expect(seen).toHaveLength(0);
     expect(fs.existsSync(fx.ledger)).toBe(false);
   });

@@ -896,7 +896,7 @@ const REVIEW_NEXT: Record<string, string> = {
   "wrong-version": "The run was reviewed at another head or base. Submit a new review of the current head.",
   "stale-input": "The task or requirements changed after the review. Submit a new review.",
   "verify-missing": "Let the run's verify pass on the committed work, then submit a review.",
-  "verify-stale": "Files changed during or after verify. Re-run verify on the committed head, then submit a new review.",
+  "verify-stale": "Files changed during or after verify. Resume the run with a follow-up that ends `completed` (verify runs only then), then submit a new review.",
   "runtime-missing": "Read the detail: the reviewer's or the implementer's runtime was not recorded. Submit a new review.",
   "runtime-policy": "A cross-runtime review is required (verify.cross_runtime or verify.require_solo_review). Submit with a reviewer whose runtime, and whose fallbacks, are none of the runtimes the run ran on.",
   "retry-limit": "Two reviews already asked for changes. Rework the task in a new run.",
