@@ -94,7 +94,8 @@ lead 可以讓一位成員同時處理幾個互不相依的 task：該成員會�
 
 `run --agent <impl> --reviewer <name>` 讓 run 在結束前多一個審查步驟。實作者的 `done` 仍先過 contract 與 `verify`；不是 `completed` 的 `done` 不送審。通過後 dispatcher 喚醒 reviewer，由 verdict 決定：`pass` 依實作者回報的結果結束 run；`changes_requested` 把工作退回給實作者（沿用它自己的 session），最多退回 2 次；`fail` 讓 run 以 `partial` 結束。reviewer 沒給 verdict 時最多提醒 2 次，之後 run 以 `partial` 結束。`partial` 的 exit code 是 `2`。沒帶 `--reviewer` 時什麼都不變。
 
-- **reviewer 唯讀。** 審查那次是唯讀喚醒（審查信帶 `read_only: true`），也不能寫提案。若有寫入穿過 sandbox，dispatcher 照一般唯讀喚醒的做法把有變的路徑還原（原本就有改動的路徑不動；喚醒沒有自己的 worktree 時只記一筆註記），reviewer 寫的提案也會還原，喚醒中途被打斷後 `resume` 時同樣處理。
+- **reviewer 唯讀。** 審查那次是唯讀喚醒（審查信帶 `read_only: true`），也不能寫提案。reviewer 一定在自己的 git worktree 裡工作（run 共用專案資料夾時拒絕 `--reviewer`），在專案 checkout 上跑的 run 也一樣。若有寫入穿過 sandbox，dispatcher 在那個 worktree 把有變的路徑還原（原本就有改動的路徑不動），並在 run 記一筆註記；不寄信給實作者，所以審查期間不會喚醒實作者。reviewer 寫的提案也會還原，喚醒中途被打斷後 `resume` 時同樣處理。
+- **pass 只涵蓋審查過的工作。** 送審時 dispatcher 記下實作者的工作樹；reviewer 給 pass 時若工作樹已經變了，run 以 `partial` 結束並留註記，這次 pass 不寫成 `Reviewed-by`。
 - **一筆紀錄。** 審查狀態只有一筆紀錄，即 `state.json` 的 `solo_review`：reviewer、退回與提醒次數、目前階段。每次換階段是一次存檔，所以 `resume` 只讀這筆紀錄，只重做沒完成的那一步：不會重跑實作者，也不會重複寄審查信。`resume` 的 reviewer 取自 state，不是旗標。
 - **每次 attempt 有自己的輸出位置。** reviewer 的回信從產生它的那次 attempt 的目錄讀取，所以失敗的 attempt 遲到的回信不會蓋過下一次 attempt（重試或 fallback 模型）的 verdict。回信的 message id 包含它的來源。
 - **接續**（`resume <run> "<follow-up>"`）開始新的一段：退回與提醒次數重算，前一段的 `pass` 不沿用。
