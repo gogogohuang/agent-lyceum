@@ -55,6 +55,8 @@
 
 `no-run`（找不到實作 Run）、`not-committed`（沒有 result branch）、`head-moved`（branch tip ≠ 紀錄的 head）、`no-entry`、`ledger-corrupt`、`replayed`（review_id 重複）、`wrong-version`（紀錄的 base／head 與現在不同）、`stale-input`（digest 不同）、`verify-missing`、`verify-stale`（tree ≠ diff_hash 或 verify_head ≠ head）、`runtime-missing`、`runtime-policy`（必要跨 runtime 但實際相同）、`verdict-<v>`（最新一筆不是 pass）、`retry-limit`。同一個 head 有多筆時，以最新一筆為準。
 
+`review gate` 另外會印出事實收集階段的代碼（不屬於純 Gate，但同樣 exit 1）：`not-git`（不是有 commit 的 git repo）、`requirements-too-large`、`requirements-not-text`、`requirements-unreadable`（需求輸入讀不到或不合規，因而沒有 digest；只在原本會回 `stale-input` 時取代它）。`runtime-missing` 有兩種意思（審查者 runtime 沒記錄，或實作者 runtime 未知），以 detail 字串區分。
+
 ## 35.6 驗收
 
 見 [實作計畫](../plans/2026-12-16-189-independent-review-gate.md) 的「驗收對照」。

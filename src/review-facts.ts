@@ -2,14 +2,20 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { loadProjectRaw, resolveProject } from "./config.js";
-import type { GateFacts } from "./delivery-gate.js";
+import { evaluateReviewGate, type GateFacts, type GateReason } from "./delivery-gate.js";
+import type { LedgerEntry } from "./review-ledger.js";
 import { NAME_RE } from "./paths.js";
 import { collectRequirements, inputDigest, type RequirementPart, RequirementsNotText, RequirementsTooLarge } from "./review-input.js";
 import { ledgerPath, readLedger } from "./review-ledger.js";
 import { loadRunState, type RunState } from "./run-store.js";
 
 /** Why the facts could not be gathered in full; `submitReview` refuses with this reason, the gate sees the missing fact. */
-export type FactsProblem = "not-git" | "requirements-too-large" | "requirements-not-text" | "requirements-unreadable";
+export type FactsProblemCode = "not-git" | "requirements-too-large" | "requirements-not-text" | "requirements-unreadable";
+export type FactsProblem = FactsProblemCode;
+
+/** Every reason `review gate` can print: the pure gate's, and the facts that could not be gathered (spec 35.5). */
+export type GateOutcomeReason = GateReason | FactsProblemCode;
+export type GateOutcome = { ok: true; entry: LedgerEntry } | { ok: false; reason: GateOutcomeReason; detail: string };
 
 export interface CollectedFacts {
   facts: GateFacts;
@@ -99,4 +105,18 @@ export function collectFacts(input: { home: string; project: string; implRunId: 
     out.problem = { reason, detail: (e as Error).message };
   }
   return out;
+}
+
+/**
+ * The gate's answer for collected facts. A fact that could not be gathered says more than the gate's reading of its absence:
+ * `not-git` replaces any rejection (no branch tip can be read), and a requirements-* problem replaces `stale-input` only when
+ * the digest is missing because of it. Every other gate reason passes through untouched.
+ */
+export function gateWithFacts(c: CollectedFacts): GateOutcome {
+  const res = evaluateReviewGate(c.facts);
+  if (res.ok || !c.problem) return res;
+  const { reason, detail } = c.problem;
+  if (reason === "not-git") return { ok: false, reason, detail };
+  if (res.reason === "stale-input" && c.facts.inputDigest === undefined) return { ok: false, reason, detail };
+  return res;
 }

@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { git } from "./helpers.js";
+import baseline from "./fixtures/help-baseline-0464a71.json" with { type: "json" };
 import { makeReviewFixture, type ReviewFixture } from "./review-fixture.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -23,12 +24,14 @@ function setup(verdictText = "Looks right.\nREVIEW_VERDICT: pass") {
   fs.writeFileSync(path.join(bin, "claude"), `#!/bin/sh\nexec "${process.execPath}" "${fake}" "$@"\n`, { mode: 0o755 });
   const scriptFile = path.join(root, "script.json");
   fs.writeFileSync(scriptFile, JSON.stringify({ calls: [{ agent: "fe-member", result: verdictText }, { agent: "fe-member", result: verdictText }] }));
-  const vars = { ...process.env, PATH: `${bin}:${process.env.PATH}`, FAKE_SCRIPT: scriptFile };
+  const tmp = path.join(root, "tmp");
+  fs.mkdirSync(tmp);
+  const vars = { ...process.env, TMPDIR: tmp, PATH: `${bin}:${process.env.PATH}`, FAKE_SCRIPT: scriptFile };
   const sync = (args: string[]) => {
     const r = spawnSync(tsx, [cli, "--home", fx.env.home, ...args], { encoding: "utf8", env: vars, stdio: ["ignore", "pipe", "pipe"] });
     return { code: r.status, out: r.stdout, err: r.stderr };
   };
-  return { sync };
+  return { sync, tmp };
 }
 
 const submitArgs = () => ["review", "submit", fx.runId, "--reviewer", "fe-member", "-p", "demo"];
@@ -49,6 +52,9 @@ function snapshot(dir: string): Record<string, string> {
   walk(dir);
   return out;
 }
+
+/** What is in TMPDIR, apart from tsx's own transpile cache (the CLI itself runs under tsx). */
+const scratch = (tmp: string) => Object.fromEntries(Object.entries(snapshot(tmp)).filter(([p]) => !path.relative(tmp, p).startsWith("tsx-")));
 
 describe("review submit / review gate", { timeout: 90_000 }, () => {
   it("submit prints verdict, review_id and runtime and exits 0; gate then exits 0", () => {
@@ -119,19 +125,42 @@ describe("review submit / review gate", { timeout: 90_000 }, () => {
     expect(g.out).toMatch(/^reject ledger-corrupt: .*does not parse/m);
   });
 
-  it("gate is strictly read-only: the whole home and the repo refs are unchanged, also on a passing gate", () => {
+  /** HEAD, config, index and every ref of the repo: everything but the object store, which may legitimately be left alone. */
+  const gitState = () => {
+    const dir = path.join(fx.env.repo, ".git");
+    const out: Record<string, string> = {};
+    for (const f of ["HEAD", "config", "index", "packed-refs"]) if (fs.existsSync(path.join(dir, f))) out[f] = fs.readFileSync(path.join(dir, f)).toString("base64");
+    out.refs = git(fx.env.repo, "for-each-ref");
+    const walk = (d: string) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else out[path.relative(dir, p)] = fs.readFileSync(p).toString("base64"); } };
+    walk(path.join(dir, "refs"));
+    out.worktrees = fs.existsSync(path.join(dir, "worktrees")) ? fs.readdirSync(path.join(dir, "worktrees")).join(",") : "";
+    return out;
+  };
+
+  it("gate is strictly read-only: the whole home, .git state and TMPDIR are unchanged, passing or rejecting", () => {
     const t = setup();
     expect(t.sync(submitArgs()).code).toBe(0);
-    const refs = () => git(fx.env.repo, "for-each-ref");
-    const before = { files: snapshot(fx.env.home), refs: refs(), tmp: fs.readdirSync(fx.env.root).sort() };
+    const before = { files: snapshot(fx.env.home), git: gitState(), tmp: scratch(t.tmp) };
     for (const args of [gateArgs(), gateArgs("--json")]) expect(t.sync(args).code).toBe(0);
     fx.commitOnBranch("src/web/c.txt", "x\n");
-    const mid = { files: snapshot(fx.env.home), refs: refs() };
+    const mid = { git: gitState() };
     expect(t.sync(gateArgs()).code).toBe(1);
-    expect(snapshot(fx.env.home)).toEqual(mid.files);
-    expect(refs()).toEqual(mid.refs);
+    expect(gitState()).toEqual(mid.git);
     expect(snapshot(fx.env.home)).toEqual(before.files);
-    expect(fs.readdirSync(fx.env.root).sort()).toEqual(before.tmp);
+    expect(scratch(t.tmp)).toEqual(before.tmp);
+    expect(before.git).toBeDefined();
+  });
+
+  it("a first-run gate with no ledger creates no file or directory", () => {
+    const t = setup();
+    expect(fs.existsSync(fx.ledger)).toBe(false);
+    const before = { files: snapshot(fx.env.home), git: gitState(), tmp: scratch(t.tmp) };
+    expect(t.sync(gateArgs()).code).toBe(1);
+    expect(fs.existsSync(fx.ledger)).toBe(false);
+    expect(fs.existsSync(`${fx.ledger}.lock`)).toBe(false);
+    expect(snapshot(fx.env.home)).toEqual(before.files);
+    expect(gitState()).toEqual(before.git);
+    expect(scratch(t.tmp)).toEqual(before.tmp);
   });
 
   it("gate leaves the implementation run's state.json and result.md byte for byte as they were", () => {
@@ -160,14 +189,11 @@ describe("review submit / review gate", { timeout: 90_000 }, () => {
     expect(r.err).toMatch(/head-moved/);
   });
 
-  it("existing commands keep their --help output", () => {
+  it("existing commands keep their --help output (baseline: main 0464a71); only the top-level list gains review", () => {
     const t = setup();
-    const help = t.sync(["--help"]).out;
-    expect(help).toMatch(/\n\s+review\b/);
-    for (const c of ["run", "resume", "call", "proposals"]) {
-      const h = t.sync([c, "--help"]);
-      expect(h.code).toBe(0);
-      expect(h.out).not.toMatch(/review gate/);
-    }
+    for (const [c, text] of Object.entries(baseline as Record<string, string>)) expect(t.sync([c, "--help"]).out.trimEnd(), c).toBe(text.trimEnd());
+    const top = t.sync(["--help"]).out;
+    expect(top).toMatch(/\n\s+review\b/);
+    expect(top.replace(/\n {2}review [^\n]*\n(?: {4}[^\n]*\n)*/, "\n")).not.toMatch(/\n\s+review\b/);
   });
 });

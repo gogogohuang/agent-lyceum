@@ -10,8 +10,7 @@ import { openInEditor, prepareAnswers } from "./ask-answer.js";
 import { restoreMemory, tidyMemory, tidyStamp, type Layer } from "./memory-tidy.js";
 import { describeProposals, pendingProposals } from "./proposals.js";
 import { fromPr } from "./proposals-from-pr.js";
-import { evaluateReviewGate } from "./delivery-gate.js";
-import { collectFacts } from "./review-facts.js";
+import { collectFacts, gateWithFacts } from "./review-facts.js";
 import { submitReview } from "./review-submit.js";
 import { reviewProposals } from "./proposals-review.js";
 import { RESULT_FILE, runTeam, type RunSummary } from "./dispatcher.js";
@@ -971,9 +970,7 @@ review
       const pr = loadProject(opts.project);
       const implRunId = runIdFor(pr, runQuery);
       const c = collectFacts({ home: home(), project: pr.name, implRunId });
-      let res = evaluateReviewGate(c.facts);
-      // A fact that could not be gathered says more than the gate's reading of its absence (a missing digest, a missing branch tip).
-      if (!res.ok && c.problem && (c.problem.reason === "not-git" || res.reason === "stale-input")) res = { ok: false, reason: c.problem.reason as never, detail: c.problem.detail };
+      const res = gateWithFacts(c);
       if (opts.json) console.log(JSON.stringify(res.ok ? { ok: true, entry: res.entry } : { ok: false, reason: res.reason, detail: res.detail }));
       else if (res.ok) console.log(`ok: run ${implRunId} head ${res.entry.head} passed review ${res.entry.review_id} (reviewer runtime ${res.entry.reviewer_runtime})`);
       else {
