@@ -26,11 +26,11 @@ function attr(v: string): string {
 }
 
 /** One memory directory as a `<memory>` block: its MEMORY.md index, or a hint to create one. */
-function memoryBlock(agent: ResolvedAgent, dir: string): string[] {
+function memoryBlock(agent: ResolvedAgent, dir: string, readOnly = false): string[] {
   const idx = readCapped(path.join(dir, "MEMORY.md"), MEMORY_INDEX_LIMIT);
   const scope = memoryLabel(agent, dir).split(" ")[0];
   const out = [`<memory scope="${attr(scope ?? "")}" dir="${attr(dir)}" index="MEMORY.md">`];
-  if (!idx) out.push("(no MEMORY.md yet — create one when you have something worth keeping)");
+  if (!idx) out.push(readOnly ? "(no MEMORY.md)" : "(no MEMORY.md yet — create one when you have something worth keeping)");
   else {
     out.push(idx.text.trim());
     if (idx.truncated) out.push(`\n[index truncated at ${MEMORY_INDEX_LIMIT} bytes — trim it]`);
@@ -255,8 +255,13 @@ function writeScopeRules(project: ResolvedProject, agent: ResolvedAgent): string
   ];
 }
 
+/** `readOnly`: a read-only `call` (spec 35): memory is shown but the agent is not told to keep it. Unset: unchanged. */
+export interface SoloPromptOptions {
+  readOnly?: boolean;
+}
+
 /** Solo system prompt as attributed segments (persona / protocol / memory). */
-function buildSoloSystemPromptParts(project: ResolvedProject, agent: ResolvedAgent): PromptSegment[] {
+function buildSoloSystemPromptParts(project: ResolvedProject, agent: ResolvedAgent, opts: SoloPromptOptions = {}): PromptSegment[] {
   const isCall = project.solo === "call";
   const lines: AttrLine[] = [
     { source: "persona", line: readPersona(agent) },
@@ -306,7 +311,10 @@ function buildSoloSystemPromptParts(project: ResolvedProject, agent: ResolvedAge
   const mems = memoryDirs(agent);
   if (mems.length === 0) lines.push({ source: "memory", line: "You have no long-term memory directory." });
   for (const m of mems) lines.push({ source: "memory", line: `- ${memoryLabel(agent, m)}: \`${m}\`` });
-  if (mems.length) {
+  if (mems.length && opts.readOnly) {
+    // A read-only call (spec 35 G-05) may read its memory but must not be told to keep it.
+    lines.push(...attrLines("memory", ["This call is read-only: you may read these memory directories, but write nothing there."]));
+  } else if (mems.length) {
     const extra = extraWritableDirs(project, agent);
     lines.push(
       ...attrLines("memory", [
@@ -323,8 +331,8 @@ function buildSoloSystemPromptParts(project: ResolvedProject, agent: ResolvedAge
 }
 
 /** The protocol of an agent working alone: no teammates, no ask. `run --agent` still ends with a `done` mail; `call` just answers. */
-export function buildSoloSystemPrompt(project: ResolvedProject, agent: ResolvedAgent): string {
-  return joinPromptParts(buildSoloSystemPromptParts(project, agent));
+export function buildSoloSystemPrompt(project: ResolvedProject, agent: ResolvedAgent, opts: SoloPromptOptions = {}): string {
+  return joinPromptParts(buildSoloSystemPromptParts(project, agent, opts));
 }
 
 /**
@@ -473,9 +481,9 @@ function realRecordTitles(project: ResolvedProject): string[] {
 }
 
 /** The prompt of a `call`: the memory indexes the agent is used to, then the task. */
-export function buildCallUserPrompt(agent: ResolvedAgent, task: string, project?: ResolvedProject): string {
+export function buildCallUserPrompt(agent: ResolvedAgent, task: string, project?: ResolvedProject, opts: SoloPromptOptions = {}): string {
   const parts: string[] = [];
-  for (const dir of memoryDirs(agent)) parts.push(...memoryBlock(agent, dir), "");
+  for (const dir of memoryDirs(agent)) parts.push(...memoryBlock(agent, dir, opts.readOnly), "");
   // `call -p` (spec 30, D-16): the titles of what the project already records, so a proposal does not repeat it. Bodies are read on demand.
   const titles = project?.proposalsRef ? realRecordTitles(project) : [];
   if (titles.length) parts.push('<existing_records note="titles only; the files are in the project records folders">', ...titles, "</existing_records>", "");

@@ -153,14 +153,26 @@ describe("callAgent readOnly", () => {
     expect(seen[0]!.policy!.allowFiles).toEqual([]);
   });
 
-  it("tells the agent it is read-only and where the directory is, in the user prompt only", async () => {
+  it("tells the agent it is read-only and where the directory is; the system prompt differs only in the memory rule", async () => {
     env = makeEnv();
     const { seen, r } = await plain({ readOnly: true });
     expect(seen[0]!.userPrompt).toContain(env.repo);
     expect(seen[0]!.userPrompt).toMatch(/read-only/i);
     const base = await plain({});
     const norm = (i: WakeInput, dir: string) => i.systemPrompt.split(dir).join("<CALL_DIR>");
-    expect(norm(seen[0]!, r.callDir)).toBe(norm(base.seen[0]!, base.r.callDir));
+    const keep = "Keep a `MEMORY.md` index in each memory directory (one line per entry, pointing at a file). Its contents are shown in your prompt on every wake-up.\nUse memory only for durable lessons that stay true across tasks; never record task-specific details there.";
+    expect(norm(base.seen[0]!, base.r.callDir)).toContain(keep);
+    expect(norm(seen[0]!, r.callDir)).toBe(norm(base.seen[0]!, base.r.callDir).replace(keep, "This call is read-only: you may read these memory directories, but write nothing there."));
+  });
+
+  it("never tells a read-only agent to write or keep MEMORY.md, in either prompt", async () => {
+    env = makeEnv();
+    const { seen } = await plain({ readOnly: true });
+    for (const p of [seen[0]!.systemPrompt, seen[0]!.userPrompt]) {
+      expect(p).not.toMatch(/Keep a `MEMORY\.md`/);
+      expect(p).not.toMatch(/create one when/);
+    }
+    expect(seen[0]!.userPrompt).toContain("(no MEMORY.md)");
   });
 
   it("keeps the same policy on a backup attempt and reports the backup as used", async () => {
@@ -192,6 +204,14 @@ describe("callAgent readOnly", () => {
     const r = await callAgent(opts(async (i) => (i.agent.runtime === "cursor" ? reply("ok") : FAIL("quota")), { readOnly: true }));
     expect(r.used).toEqual({ runtime: "cursor" });
     expect(r.sandbox).toBe("off");
+  });
+
+  it("reports no sandbox field when no attempt succeeded", async () => {
+    env = makeEnv();
+    setOsSandboxForTest(true);
+    const r = await callAgent(opts(async () => FAIL("quota"), { readOnly: true }));
+    expect(r.ok).toBe(false);
+    expect("sandbox" in r).toBe(false);
   });
 
   it("reports no sandbox field without readOnly", async () => {

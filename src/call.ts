@@ -63,7 +63,7 @@ export interface CallResult {
   used?: { runtime: string; model?: string };
   /** Absent when the runtime reported no usage. */
   usage?: CallUsage;
-  /** Only with `readOnly`: `off` when nothing but the agent's own tool rules stops a write (cursor, or no OS sandbox), so the caller must check afterwards. */
+  /** Only with `readOnly` and an attempt that succeeded: `off` when nothing but the agent's own tool rules stops a write (cursor, or no OS sandbox), so the caller must check afterwards. */
   sandbox?: "on" | "off";
 }
 
@@ -238,7 +238,7 @@ export async function callAgent(o: CallOptions): Promise<CallResult> {
     const logDirFor = (c: Candidate) => (c.primary ? path.join(callDir, "log") : path.join(callDir, "log", `fallback-${all.indexOf(c)}`));
     // A call is a single shot: no retries on one model, and cooldowns that live only as long as it does.
     const policy = o.readOnly ? callReadOnlyPolicy(project, agent) : undefined;
-    const userPrompt = buildCallUserPrompt(agent, o.task, project) + (o.readOnly ? readOnlyNotice(dir) : "");
+    const userPrompt = buildCallUserPrompt(agent, o.task, project, { readOnly: o.readOnly }) + (o.readOnly ? readOnlyNotice(dir) : "");
     let lastTried: Candidate | undefined;
     const outcome = await runWithFallback<WakeResult>({
       candidates: all,
@@ -260,7 +260,7 @@ export async function callAgent(o: CallOptions): Promise<CallResult> {
             project,
             agent: agentForCandidate(agent, c),
             workDir: callDir,
-            systemPrompt: buildSoloSystemPrompt(project, agent),
+            systemPrompt: buildSoloSystemPrompt(project, agent, { readOnly: o.readOnly }),
             userPrompt,
             timeoutSec: project.dispatcher.wake_timeout_sec,
             signal: o.signal,
@@ -297,7 +297,8 @@ export async function callAgent(o: CallOptions): Promise<CallResult> {
       reverted,
       ...(used ? { used } : {}),
       ...(usage ? { usage } : {}),
-      ...(o.readOnly ? { sandbox: (sandboxOff ? "off" : "on") as "on" | "off" } : {}),
+      // Only an attempt that answered ran under a sandbox worth reporting.
+      ...(o.readOnly && used ? { sandbox: (sandboxOff ? "off" : "on") as "on" | "off" } : {}),
     };
   } finally {
     projectLease?.release();
