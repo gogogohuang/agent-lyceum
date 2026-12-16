@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { buildReviewPrompt, collectRequirements, inputDigest, REQUIREMENTS_LIMIT, RequirementsTooLarge } from "../src/review-input.js";
+import { buildReviewPrompt, collectRequirements, inputDigest, REQUIREMENTS_LIMIT, RequirementsNotText, RequirementsTooLarge } from "../src/review-input.js";
 
 const dirs: string[] = [];
 function tmp(): string {
@@ -73,6 +73,30 @@ describe("collectRequirements", () => {
     expect(collectRequirements(f.runDir, f.repo, f.head).parts.map((p) => p.label)).toEqual(["task"]);
   });
 
+  it("throws RequirementsTooLarge for an oversized AGENTS.md at head", () => {
+    const f = fixture({ repoFiles: { "AGENTS.md": "x".repeat(REQUIREMENTS_LIMIT + 10) } });
+    expect(() => collectRequirements(f.runDir, f.repo, f.head)).toThrow(RequirementsTooLarge);
+  });
+
+  it("counts repo files against the remaining budget", () => {
+    const f = fixture({ task: "t".repeat(REQUIREMENTS_LIMIT - 5), repoFiles: { "CLAUDE.md": "123456789" } });
+    expect(() => collectRequirements(f.runDir, f.repo, f.head)).toThrow(RequirementsTooLarge);
+  });
+
+  it("throws on a nonexistent head or a bad repo dir instead of returning no repo files", () => {
+    const f = fixture();
+    expect(() => collectRequirements(f.runDir, f.repo, "f".repeat(40))).toThrow();
+    expect(() => collectRequirements(f.runDir, path.join(f.repo, "nope"), f.head)).toThrow();
+    expect(() => collectRequirements(f.runDir, tmp(), f.head)).toThrow();
+  });
+
+  it("refuses a part that is not valid UTF-8", () => {
+    const f = fixture();
+    fs.writeFileSync(path.join(f.runDir, "task.md"), Buffer.from([0x61, 0xff, 0xfe]));
+    expect(() => collectRequirements(f.runDir, f.repo, f.head)).toThrow(RequirementsNotText);
+    expect(() => buildReviewPrompt({ parts: [{ label: "task", bytes: Buffer.from([0xff]) }], base: "a", head: "b", diffStat: "", diff: "", digest: "d" })).toThrow(/"task"/);
+  });
+
   it("throws RequirementsTooLarge over the limit", () => {
     const f = fixture({ task: "x".repeat(REQUIREMENTS_LIMIT + 1) });
     expect(() => collectRequirements(f.runDir, f.repo, f.head)).toThrow(RequirementsTooLarge);
@@ -108,9 +132,30 @@ describe("buildReviewPrompt", () => {
     expect(user).not.toContain("diff --git a b");
   });
 
-  it("uses block markers that the content cannot forge", () => {
-    const { user } = mk("x");
-    const marker = /^(={3,}[^\n]*\bBEGIN\b[^\n]*)$/m.exec(user);
-    expect(marker).not.toBeNull();
+  it("lengthens the fence when content holds the initial nonce, and each marker appears once", () => {
+    const digest = "0123456789abcdef".repeat(4);
+    const initial = digest.slice(0, 12);
+    const run = (stat: string, diff: string | undefined) =>
+      buildReviewPrompt({ parts: [part("task", `x [${initial}] y`), part("followup:1.md", "more")], base, head, diffStat: stat, diff, digest });
+    const nonceOf = (user: string) => /===== BEGIN task \[([0-9a-f]+)\] =====/.exec(user)![1];
+    for (const [stat, diff] of [[" a | 1", "d"], [` ${initial} | 1`, `+${initial}`]] as const) {
+      const { user } = run(stat, diff);
+      const n = nonceOf(user);
+      expect(n).not.toBe(initial);
+      for (const label of ["task", "followup:1.md", "diff"]) {
+        expect(user.split(`===== BEGIN ${label} [${n}] =====`).length - 1).toBe(1);
+        expect(user.split(`===== END ${label} [${n}] =====`).length - 1).toBe(1);
+      }
+      expect(user.split(n).length - 1).toBe(6);
+    }
+  });
+
+  it("keeps the initial nonce when nothing contains it", () => {
+    const { user } = mk("plain");
+    expect(user).toContain("BEGIN task [" + "d".repeat(12) + "]");
+  });
+
+  it("emits a byte-identical prompt for the same input", () => {
+    expect(mk("same <user_task>")).toEqual(mk("same <user_task>"));
   });
 });
