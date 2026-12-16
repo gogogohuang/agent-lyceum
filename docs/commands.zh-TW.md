@@ -288,7 +288,7 @@ agent-lyceum 會驗證結果：整理前存在的每個檔案，都必須還在�
 
 對有已提交 result branch 的 run 所提交的內容做一次獨立、唯讀的審查，並用一個 gate 檢查交付時確實有這次審查。適用於一個 agent 做完事的專案（`run --agent`）。流程、ledger 與限制見[運作方式](how-it-works.zh-TW.md#independent-review-gate)。這裡的命令都不改動 run：它仍是 `partial`，`state.json` 與 `state.reviews` 不會被寫入。
 
-- `review submit <run> --reviewer <agent>`：對該 run 已提交的 head 做一次審查。`--reviewer` 必填，指定 global library 的 agent（與 `call` 叫得到的相同），不必是專案成員。run 必須有已提交的 result branch，其尖端等於記錄的 head（不檢查 run 是否已結束）。審查在該 head 的拋棄式 checkout 裡以唯讀政策執行。記下 verdict 時 exit `0`（不論是 `pass`、`changes_requested` 或 `fail`），能不能交付由 gate 決定，不看 verdict 一項。送審被拒絕、作廢或失敗時 exit `1`（不寫任何紀錄），印出 `<reason>: <detail>` 與一行 `Next:`。
+- `review submit <run> --reviewer <agent>`：對該 run 已提交的 head 做一次審查。`--reviewer` 必填，指定 global library 的 agent（與 `call` 叫得到的相同）或專案裡的 agent，不必是專案成員。reviewer 有列在 `project.yaml` 時，用專案對它的設定（runtime、model、effort、`AGENT.md`、fallback、`allow_web`、`allow_mcp`、`sandbox`），與在該專案跑 run 相同；沒列則用 global 設定。global library 的 agent 仍用自己的 global 記憶；只存在於專案的 agent 用專案記憶。兩者的審查都是唯讀。run 必須有已提交的 result branch，其尖端等於記錄的 head（不檢查 run 是否已結束）。審查在該 head 的拋棄式 checkout 裡以唯讀政策執行。記下 verdict 時 exit `0`（不論是 `pass`、`changes_requested` 或 `fail`），能不能交付由 gate 決定，不看 verdict 一項。送審被拒絕、作廢或失敗時 exit `1`（不寫任何紀錄），印出 `<reason>: <detail>` 與一行 `Next:`。
 - `review gate <run>`：現在重新計算所有事實，檢查該 run 目前的 head 是否有仍然有效的 pass 審查。只讀：不取鎖、不寫任何東西。通過 exit `0`（`ok: ...`）；拒絕 exit `1`，stdout 一行 `reject <reason>: <detail>`，`Next:` 提示印在 stderr。`--json` 印出 `{ ok, reason?, detail?, entry? }`。
 
 **原因。** 兩個命令印出同一組原因代碼：
@@ -312,7 +312,7 @@ agent-lyceum 會驗證結果：整理前存在的每個檔案，都必須還在�
 | `retry-limit` | `submit`：該 run 已有兩次 `changes_requested` 就拒絕，不看之後有沒有 pass。gate：只有該 head 最新一筆審查不是 pass、且該 run 有兩次以上 `changes_requested` 時才印 |
 | `requirements-too-large` / `requirements-not-text` / `requirements-unreadable` | 審查輸入建不起來（需求超過 256 KiB、不是合法文字、讀不到）；只在 digest 因此缺少時取代 `stale-input` |
 
-`submit` 還可能以 `reviewer-unknown`（不在 global library；只存在於 `project.yaml` override 的 reviewer 找不到，global agent 也只用 global 設定的 runtime，所以只靠專案 override 才在 `codex` 上的 agent，在這裡是 `claude-code` reviewer）、`reviewer-is-implementer`（reviewer 是該 run 的 lead，或在該 run 醒過的 agent）、`call-failed`、`no-verdict`（回覆沒有 `REVIEW_VERDICT:` 行）或 `voided`（審查期間 checkout 或 ref 變了，見[運作方式](how-it-works.zh-TW.md#independent-review-gate)）停下，每個都有 `Next:` 提示；`cancelled` exit `130`。
+`submit` 還可能以 `reviewer-unknown`（不在 global library，也沒列在專案的 `project.yaml`）、`reviewer-is-implementer`（reviewer 是該 run 的 lead，或在該 run 醒過的 agent）、`call-failed`、`no-verdict`（回覆沒有 `REVIEW_VERDICT:` 行）或 `voided`（審查期間 checkout 或 ref 變了，見[運作方式](how-it-works.zh-TW.md#independent-review-gate)）停下，每個都有 `Next:` 提示；`cancelled` exit `130`。
 
 ## eval
 

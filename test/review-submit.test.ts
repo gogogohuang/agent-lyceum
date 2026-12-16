@@ -7,7 +7,7 @@ import { evaluateReviewGate } from "../src/delivery-gate.js";
 import { collectFacts, gateWithFacts } from "../src/review-facts.js";
 import { appendEntry, readLedger, type LedgerEntry } from "../src/review-ledger.js";
 import { submitReview } from "../src/review-submit.js";
-import { git } from "./helpers.js";
+import { git, write } from "./helpers.js";
 import { checkoutIn, FAIL, type FixtureOptions, makeReviewFixture, reply, type ReviewFixture, wake, worktrees } from "./review-fixture.js";
 
 let fx: ReviewFixture;
@@ -407,7 +407,53 @@ describe("submitReview", () => {
     expect(seen[0]!.userPrompt).toContain(task);
   });
 
-  it("10. refuses a reviewer that is not in the global library", async () => {
+  describe("the reviewer as the project configures it (#281)", () => {
+    /** Add a reviewer entry under `agents:` of the demo project.yaml. */
+    function addProjectAgent(name: string, body: string): void {
+      const file = path.join(fx.env.home, "projects", "demo", "project.yaml");
+      fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("agents:\n", `agents:\n  ${name}: ${body}\n`));
+    }
+
+    it("runs a reviewer on the project's model override, and records that runtime and model", async () => {
+      setup({ crossRuntime: true, reviewerRuntime: "claude-code" });
+      addProjectAgent("fe-member", "{ model: gpt-5 }");
+      const { seen, invoker } = recorder(() => reply(PASS));
+      expect(await submit(invoker)).toMatchObject({ ok: true, entry: { reviewer_runtime: "codex", reviewer_model: "gpt-5" } });
+      expect(seen[0]!.agent.runtime).toBe("codex");
+      expect(seen[0]!.policy?.allowDirs).toEqual([]);
+    });
+
+    it("applies the cross-runtime check to the project's runtime, not the global one", async () => {
+      setup({ crossRuntime: true }); // fe-member is on codex globally
+      addProjectAgent("fe-member", "{ runtime: claude-code }");
+      const { seen, invoker } = recorder(() => reply(PASS));
+      expect(await submit(invoker)).toMatchObject({ ok: false, reason: "runtime-policy" });
+      expect(seen).toHaveLength(0);
+    });
+
+    it("finds a reviewer that exists only in the project", async () => {
+      setup({ crossRuntime: true });
+      addProjectAgent("proj-reviewer", "{ runtime: codex }");
+      const agentMd = path.join(fx.env.home, "projects", "demo", "agents", "proj-reviewer", "AGENT.md");
+      write(agentMd, "You review.\n");
+      const { seen, invoker } = recorder(() => reply(PASS));
+      expect(await submit(invoker, { reviewer: "proj-reviewer" })).toMatchObject({ ok: true, entry: { reviewer_runtime: "codex" } });
+      expect(seen[0]!.agent.agentMd).toBe(agentMd);
+      // Nothing is created in the global library for it.
+      expect(fs.existsSync(path.join(fx.env.home, "agents", "proj-reviewer"))).toBe(false);
+    });
+
+    it("keeps a global agent's global memory when the project overrides it", async () => {
+      setup();
+      addProjectAgent("fe-member", "{ memory: { global: agents/fe-member/memory } }");
+      const { seen, invoker } = recorder(() => reply(PASS));
+      expect(await submit(invoker)).toMatchObject({ ok: true });
+      expect(seen[0]!.agent.memory.global).toBe(path.join(fx.env.home, "agents", "fe-member", "memory"));
+      expect(seen[0]!.agent.memory.project).toBeUndefined();
+    });
+  });
+
+  it("10. refuses a reviewer that is neither in the global library nor in the project", async () => {
     setup();
     const { seen, invoker } = recorder(() => reply(PASS));
     expect(await submit(invoker, { reviewer: "nobody" })).toMatchObject({ ok: false, reason: "reviewer-unknown" });

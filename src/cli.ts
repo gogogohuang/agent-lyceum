@@ -906,8 +906,8 @@ const REVIEW_NEXT: Record<string, string> = {
   "requirements-too-large": "Shorten the task, follow-ups and acceptance criteria so they fit the review limit.",
   "requirements-not-text": "The task or requirements are not valid text. Fix the file, then submit again.",
   "requirements-unreadable": "The requirements could not be read. Check the run's task.md, then submit again.",
-  "reviewer-unknown": "Pick a reviewer from the global library with --reviewer.",
-  "reviewer-is-implementer": "Pick a reviewer from the global library that did not work on the run.",
+  "reviewer-unknown": "Pick a reviewer from the global library or the project with --reviewer.",
+  "reviewer-is-implementer": "Pick a reviewer that did not work on the run.",
   "call-failed": "Nothing was recorded. Submit again.",
   "no-verdict": "Nothing was recorded. Submit again.",
   voided: "Nothing was recorded. Submit again.",
@@ -928,14 +928,14 @@ const review = program
   .summary("Have an independent agent review a run with a committed result branch, and check that a delivery has that review")
   .description(
     "An independent review of what a run with a committed result branch committed, and the gate that decides whether it may be delivered.\n\n" +
-      "Subcommands:\n  - submit: one read-only review of the run's committed head by a global-library agent; it is recorded in the project's review ledger\n  - gate: check that the run's current head has a passing review that still holds (reads only)\n\n" +
+      "Subcommands:\n  - submit: one read-only review of the run's committed head by a global-library or project agent; it is recorded in the project's review ledger\n  - gate: check that the run's current head has a passing review that still holds (reads only)\n\n" +
       "A review does not change the run. Whether a delivery may go ahead is the gate's answer, not the verdict alone.",
   );
 
 review
   .command("submit <run>")
-  .description("Review the committed head of a run with a committed result branch once, read-only, with a global-library agent.\n\n  - exits 0 when a verdict was recorded, whether it is pass, changes_requested or fail; the gate decides\n  - exits 1 when the review was refused, voided or failed: nothing is recorded\n  - exits 130 when cancelled")
-  .requiredOption("--reviewer <agent>", "a global-library agent that reviews")
+  .description("Review the committed head of a run with a committed result branch once, read-only, with a global-library or project agent.\n\n  - exits 0 when a verdict was recorded, whether it is pass, changes_requested or fail; the gate decides\n  - exits 1 when the review was refused, voided or failed: nothing is recorded\n  - exits 130 when cancelled")
+  .requiredOption("--reviewer <agent>", "a global-library or project agent that reviews; the project's settings apply when it lists the agent")
   .option("-p, --project <name>")
   .action(async (runQuery: string, opts: { reviewer: string; project?: string }) => {
     try {

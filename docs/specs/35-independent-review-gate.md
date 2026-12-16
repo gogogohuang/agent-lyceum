@@ -27,7 +27,7 @@
 
 | # | 內容 |
 |---|---|
-| G-01 | **一次送審 = 一個新的 review id = 一個 attempt。** 不 resume、不重用舊 verdict。入口：`agent-lyceum review submit <impl-run-id> --reviewer <global agent>`。reviewer 必須明確指定，取自 global agent library（同 `call`），不要求是專案成員。 |
+| G-01 | **一次送審 = 一個新的 review id = 一個 attempt。** 不 resume、不重用舊 verdict。入口：`agent-lyceum review submit <impl-run-id> --reviewer <global agent>`。reviewer 必須明確指定，取自 global agent library（同 `call`），不要求是專案成員。（#281 起：`project.yaml` 有列的 reviewer 以專案解析結果為準，也可只存在於專案。） |
 | G-02 | **只審已提交的 head。** 實作 Run 必須有已提交的 `result_branch`（不檢查 Run 是否已結束）；`base`＝`result_branch.base`、`head`＝`result_branch.head`。沒有 commit、head 不存在、head 不是該 branch 目前的 tip：拒絕送審。 |
 | G-03 | **verify 綁定同一個 head。** 專案有 verify 指令時：實作 Run 的最後一筆 verify 必須 `passed`，且 `git rev-parse <head>^{tree}` 等於它的 `diff_hash`（verify 開始時的工作樹）；不等於（驗證後或驗證中又改檔）、缺證據：拒絕送審；通過時 `verify_head = head`。專案沒有 verify 指令時 `verify_head` 為 `null`，Gate 也不要求。 |
 | G-04 | **Review 輸入由 harness 提供。** 「需求包」＝實作 Run 的 `task.md` 全文＋依序的 `followups/*.md`＋head 上的 repo 指引檔（`AGENTS.md`、`CLAUDE.md`，有才算）。直接嵌入原檔，不截斷（總量超過 256 KiB 就拒絕送審，不靜默截斷）；`input_digest`＝sha256(各部分以「標籤＋長度＋位元組」串接)。審查 prompt 另含 base、head、`git diff --stat` 與 diff（超過 256 KiB 只給 stat 並要求 reviewer 用 git 讀）。信件或實作者的 `done` 本文不進 prompt，也不能取代需求包。 |
@@ -111,7 +111,7 @@
 發現：
 1. **單成員 run 第一次交付走不到審查（已在本 PR 修正）。** wake prompt 的 `<completion_gate>` 原本告訴 agent「交付會以 partial 結束」，agent（codex）自己回報 `outcome: partial`；verify 只在 `completed` 時跑，所以沒有 verify 紀錄，`review submit` 回 `verify-missing`，而原訊息要求「讓 verify 通過」卻沒有可執行的辦法（當時走通的路徑是 follow-up 回報 `completed`）。修正：給 agent 的 prompt 改用 `SOLO_REVIEW_PROMPT`：照實回報自己的工作結果，不要因為缺審查而回報 `partial`；並說明審查不會自動安排，由操作者執行 `review submit <run> --reviewer <agent>`，交付以 `review gate` 為準，run 本身維持 `partial`，不得告訴使用者審查已安排或已完成，run 的 `outcome_note` 與 `doctor` 的措辭不變（`REVIEW_PENDING_MARKERS` 與 `eval tasks` 仍靠它）。`verify-missing` 訊息也補上「只有 `completed` 才跑 verify」。修正後以真實 runtime 重跑（run C，codex → claude-code）：agent 第一次交付就回報 `completed`，有 verify 紀錄，run 仍為 `partial`，不需 follow-up 即可 `review submit` → `pass`、gate `ok`。
 2. **review 的 `pass` 不等於跑過檢查。** reviewer 回覆明說「沒有執行測試或 verify skill」，仍給 `pass`；它還指出測試有一點循環。Gate 只保證「有一筆綁定該 head 的 pass」，不保證正確。
-3. **Reviewer 只認 global 定義。** `review submit` 用 `resolveCallAgent`，不讀 `project.yaml` 的 override：只靠專案 override 才在 codex 上的 reviewer 會以 claude-code 解析，專案內才有的 reviewer 名稱是 `reviewer-unknown`。要用 codex reviewer，必須在 global `team.yaml` 設 `runtime: codex`。不全面遷移既有專案，只在文件寫明。
+3. **Reviewer 只認 global 定義。** `review submit` 用 `resolveCallAgent`，不讀 `project.yaml` 的 override：只靠專案 override 才在 codex 上的 reviewer 會以 claude-code 解析，專案內才有的 reviewer 名稱是 `reviewer-unknown`。要用 codex reviewer，必須在 global `team.yaml` 設 `runtime: codex`。不全面遷移既有專案，只在文件寫明。（已由 #281 改變：見 G-01。）
 4. codex 在只問答的任務第一次只在回覆文字作答、沒有寄 done，被 dispatcher 提醒後才補寄（persona 太偏 member 時發生；改成「唯一的 agent，總是用 done 收尾」的 persona 後沒再發生）。
 
 ### 真實 repo
