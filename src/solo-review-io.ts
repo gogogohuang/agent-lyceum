@@ -2,9 +2,11 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { atomicWrite } from "./fs-util.js";
-import { readMessageNoFollow } from "./mailbox.js";
-import { attemptOutboxDir, listAttempts, type AttemptRecord } from "./message-store.js";
-import { classifyReviewerMail, type ReviewVerdict } from "./solo-review.js";
+import type { ResolvedProject } from "./config.js";
+import { deliverOnce, readMessageNoFollow } from "./mailbox.js";
+import { attemptOutboxDir, listAttempts, type AttemptRecord, type RouteJournal } from "./message-store.js";
+import { reviewTaskMail } from "./prompt.js";
+import { classifyReviewerMail, type ReviewReport, type ReviewVerdict } from "./solo-review.js";
 
 /**
  * The attempt of a claim whose folder may hold the reviewer's verdict: the one that is `output_ready` or `committed`.
@@ -139,7 +141,7 @@ export function readVerdict(
     return { kind: "none" };
   }
   for (const name of names.filter((n) => n.endsWith(".md") && !n.startsWith(".")).sort()) {
-    let msg;
+    let msg: ReturnType<typeof readMessageNoFollow>;
     try {
       msg = readMessageNoFollow(path.join(dir, name));
     } catch {
@@ -157,4 +159,29 @@ export function readVerdict(
 export function reviewKey(stage: { source: string; n: number }, purpose: "task" | "reply" | "nudge" | "changes", attempt?: string): string {
   const base = `review:${stage.source}:${stage.n}:${purpose}`;
   return attempt === undefined ? base : `${base}:${attempt}`;
+}
+
+
+/**
+ * Move a done the review took over out of the outbox, into `<runDir>/mail/parked-done/`. The name carries the done's source id,
+ * so a byte-identical done sent again after a send-back does not collide. A file that is already gone is skipped (a replay).
+ */
+export function parkDone(runDir: string, file: string, source: string): string {
+  const dest = path.join(runDir, "mail", "parked-done", `${source}-${path.basename(file)}`);
+  if (!fs.existsSync(file)) return dest;
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  fs.renameSync(file, dest);
+  return dest;
+}
+
+/** The review task (or a nudge) for one turn of the review, delivered at most once under its `reviewKey`. */
+export function sendReviewTask(
+  project: ResolvedProject,
+  journal: RouteJournal,
+  stage: { source: string; n: number },
+  purpose: "task" | "nudge",
+  input: { reviewer: string; implementer: string; report: ReviewReport; base?: string; taskFile: string; nudge?: { n: number; max: number } },
+): void {
+  const mail = reviewTaskMail({ implementer: input.implementer, report: input.report, base: input.base, head: input.report.head, taskFile: input.taskFile, nudge: input.nudge });
+  deliverOnce(project, journal, reviewKey(stage, purpose), { from: "dispatcher", to: input.reviewer, type: "task", read_only: true, subject: mail.subject, body: mail.body });
 }

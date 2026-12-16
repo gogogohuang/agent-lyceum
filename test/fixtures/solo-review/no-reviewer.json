@@ -1,0 +1,132 @@
+{
+  "inbox": [
+    {
+      "meta": {
+        "id": "<ID>",
+        "from": "user",
+        "to": "fe-member",
+        "thread": "<ID>",
+        "type": "task",
+        "subject": "clarify the login story",
+        "created": "<TIME>",
+        "run_id": "run-solo"
+      },
+      "body": "clarify the login story"
+    }
+  ],
+  "status": {
+    "schema_version": 1,
+    "project": {
+      "name": "demo",
+      "dir": "<ROOT>/repo",
+      "lead": "lead"
+    },
+    "agents": [
+      {
+        "name": "lead",
+        "runtime": "claude-code",
+        "lead": true,
+        "unread": 0,
+        "can_message": [
+          "fe-member",
+          "qa-member"
+        ]
+      },
+      {
+        "name": "fe-member",
+        "runtime": "claude-code",
+        "lead": false,
+        "unread": 0,
+        "can_message": [
+          "lead"
+        ],
+        "last_wake": {
+          "at": "<TIME>",
+          "ok": true
+        }
+      },
+      {
+        "name": "qa-member",
+        "runtime": "claude-code",
+        "lead": false,
+        "unread": 0,
+        "can_message": [
+          "lead"
+        ]
+      }
+    ],
+    "run": {
+      "run_id": "run-solo",
+      "dir": "<ROOT>/home/projects/demo/runs/run-solo",
+      "state": "ended",
+      "live": false,
+      "end_reason": "done",
+      "outcome": "completed",
+      "outcome_verified": true,
+      "verification": "npm test: passed",
+      "started_at": "<TIME>",
+      "ended_at": "<TIME>",
+      "rounds": 1,
+      "max_rounds": 0,
+      "output_tokens": 0,
+      "cache_read_tokens": 0,
+      "cache_write_tokens": 0,
+      "task_source": "text",
+      "task_summary": "clarify the login story",
+      "current_step": null,
+      "active": {},
+      "queue": [],
+      "wakes": [
+        {
+          "round": 1,
+          "agent": "fe-member",
+          "at": "<TIME>",
+          "duration_ms": 0,
+          "ok": true,
+          "handling": [
+            {
+              "from": "user",
+              "type": "task",
+              "subject": "clarify the login story",
+              "brief": "clarify the login story",
+              "digest": [
+                {
+                  "label": "摘要",
+                  "lines": [
+                    "clarify the login story"
+                  ]
+                }
+              ]
+            }
+          ],
+          "sent": [
+            {
+              "to": "(done)",
+              "type": "done",
+              "subject": "all done"
+            }
+          ]
+        }
+      ],
+      "notes": [
+        "shared-not-updated: the lead did not write handoff notes (<ROOT>/home/projects/demo/task-memory/run-solo/_shared/MEMORY.md) in this segment, so a follow-up will start without handoff notes."
+      ],
+      "blocked_integrations": [],
+      "result_path": "<ROOT>/home/projects/demo/runs/run-solo/result.md",
+      "result_head": [
+        "# all done",
+        "**Outcome:** completed",
+        "> [agent-lyceum] Format warning: this report has no `## Spot-check`, `## Quiz` section (advisory; the report was accepted).",
+        "## Result"
+      ],
+      "mail_layout": "run",
+      "workspace_mode": "shared",
+      "last_wake": {
+        "fe-member": {
+          "at": "<TIME>",
+          "ok": true
+        }
+      }
+    }
+  }
+}

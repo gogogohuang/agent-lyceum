@@ -29,7 +29,9 @@ import { contextItemBytes, type ContextItem } from "../packages/lyceum-ctx-tool/
 import { memoryRetrievalItems, memoryRetrievalQuery } from "./memory-retrieval-context.js";
 import { retrieveMemory, type MemoryRetrievalResult } from "./memory-retrieval.js";
 import { buildSystemPromptParts, buildUserPromptWithSelection, pickMessages } from "./prompt.js";
-import { revertStaleReviewerDirs, snapshotReviewerDirs, winningAttempt, type ReviewerScope } from "./solo-review-io.js";
+import { parkDone, readVerdict, revertStaleReviewerDirs, reviewKey, sendReviewTask, snapshotReviewerDirs, winningAttempt, type ReviewerScope } from "./solo-review-io.js";
+import { MAX_REVIEW_NUDGES, MAX_REVIEW_SEND_BACKS, reviewsInSegment, SOLO_REVIEW_SCHEMA_VERSION, type ReviewReport } from "./solo-review.js";
+import { afterSilence, afterVerdict, reopened } from "./solo-review-stage.js";
 import { collectDrafts, priorFailedAttempts, redoUserPromptParts, type DraftsResult, type PriorAttempt } from "./redo.js";
 import { atomicWrite, readFileCapped, readRegularFileCappedNoFollow } from "./fs-util.js";
 import {
@@ -50,7 +52,7 @@ import { isCommitId, isVerdict, trailers, withTrailers, type WorkerRef } from ".
 import { agentGit, assertWorktreeRunnable, beginCheckoutRun, checkoutHeadProblem, collectAgentChanges, commitWorkspace, dirtyPaths, existingAgentWorkspace, finishCheckoutBranch, finishLeadBranch, git, integrateAgentChanges, prepareAgentWorkspace, recutLeadWorkspace, refusedIntegration, remoteBaseNote, borrowedEdits, restoreWorkspaceEdits, rollbackCheckoutStart, snapshotBase, snapshotCheckout, snapshotCommit, snapshotHead, toplevel, workspaceDirty, workspaceStatusPaths, workingTreeHash, PINNED_CONFIG, type AgentWorkspace, type ChangeSet, type IntegrationResult, type ResultBranch, type WorkspacePlan, type WorkspaceMode } from "./worktree.js";
 import { bindRunProject, CHECKOUT_SCHEMA_VERSION, newRunId, newRunState, roundLimit, roundsLabel, saveRunState, type EndReason, type InstanceTable, type RunFailure, type RunState, type SentTopic, type VerifyRecord, type TriedModel } from "./run-store.js";
 import { normalizeUsage, staleBaselines } from "./usage-normalize.js";
-import { soloProject } from "./solo.js";
+import { soloProject, soloReviewProject } from "./solo.js";
 import { TASK_FILE_MAX, TASK_INLINE_MAX, TASK_POINTER_PREFIX, taskMessageBody, type PreparedTask } from "./task.js";
 import { must } from "./assert.js";
 import { buildEvalSnapshot, writeEvalSnapshot } from "./eval-snapshot.js";
@@ -196,6 +198,8 @@ export interface RunOptions {
   name?: string;
   /** Run only this member of the project, alone (`run --agent`). A resumed run uses the one recorded in its state. */
   soloAgent?: string;
+  /** The member who reviews the solo agent's `done` before the run ends (`run --reviewer`, spec 31). New runs only; a resumed run uses its state. */
+  soloReviewer?: string;
   /** Mark a new run as a commit tidy (`run --tidy`). */
   tidy?: boolean;
   /** The task for a new run; omit when resuming. */
@@ -354,7 +358,9 @@ export class RunSession {
     const invoke = opts.invoker ?? realInvoker;
     const say = opts.log ?? ((s: string) => console.log(s));
     const soloName = resume ? resume.solo_agent : opts.soloAgent;
-    const base = soloName ? soloProject(opts.project, soloName) : opts.project;
+    // A solo run's reviewer: named for a new run (or already on the project given), read back from the state on a resume.
+    const reviewerName = resume ? resume.solo_review?.reviewer : soloName ? (opts.soloReviewer ?? opts.project.reviewer) : undefined;
+    const base = soloName ? (reviewerName ? soloReviewProject(opts.project, soloName, reviewerName) : soloProject(opts.project, soloName)) : opts.project;
     const cfg = base.dispatcher;
     const runId = path.basename(runDir);
     const layout = resume ? resume.mail_layout : "run";
@@ -428,7 +434,10 @@ export class RunSession {
       }
       if (state.usage_baselines) state.usage_wakes = state.wakes.length; // only a run holding a baseline carries it
       if (opts.followup) {
-        state.reopened = [...(resume.reopened ?? []), { at: new Date().toISOString() }];
+        const reopenedAt = new Date().toISOString();
+        state.reopened = [...(resume.reopened ?? []), { at: reopenedAt }];
+        // A new segment of a reviewed run: counters back to 0, and the earlier segment's verdict does not count for this one (D-16).
+        if (resume.solo_review) state.solo_review = reopened(resume.solo_review, reopenedAt);
         const references = taskReferences(opts.followup.text);
         state.followup_references = references.length ? references : undefined;
         state.round_floor = resume.rounds;
@@ -473,6 +482,11 @@ export class RunSession {
       });
       // Only a checkout run is written as v4 (it must not be started by a binary that does not know its branch); the others stay as they were.
       if (plan.taskBranch !== undefined) state.schema_version = CHECKOUT_SCHEMA_VERSION;
+      // Only a run with a solo reviewer is written as v5: an older binary must not resume a review it does not know.
+      if (reviewerName) {
+        state.schema_version = SOLO_REVIEW_SCHEMA_VERSION;
+        state.solo_review = { v: 1, reviewer: reviewerName, send_backs: 0, nudges: 0, segment_start: state.started_at, stage: { kind: "implementing" } };
+      }
       const seed = parseSteps(task!.content, false);
       if (seed.length) state.steps = seed;
       // What the team ran with, kept for eval only (never given to an agent). A failure here must not stop the run.
@@ -702,7 +716,7 @@ export class RunSession {
       held: (role) => !!state.instances?.roles[role],
       enable: (role) => {
         // Durable before any file of the mail that opens the role's instances exists; a crash after this replays into `pending/`.
-        if (state.schema_version !== CHECKOUT_SCHEMA_VERSION) state.schema_version = 3;
+        if (state.schema_version !== CHECKOUT_SCHEMA_VERSION && state.schema_version !== SOLO_REVIEW_SCHEMA_VERSION) state.schema_version = 3;
         state.instances = { roles: { ...(state.instances?.roles ?? {}), [role]: [role] } };
         this.saveState();
         fault("instances:enabled");
@@ -1073,7 +1087,7 @@ export class RunSession {
         retrievedMemories,
         includeOriginalTask: Boolean(project.solo) || (readOnly && !coordinate),
         reviewTarget: state.review_target,
-        completionGate: project.solo ? (readOnly ? undefined : this.completionBlock(true))
+        completionGate: project.solo ? (readOnly || state.solo_review ? undefined : this.completionBlock(true))
           : coordinate && state.implementers?.length ? this.completionBlock() : undefined,
       },
     );
@@ -1134,7 +1148,9 @@ export class RunSession {
     const messageIds = unread.map((m) => m.meta.id);
     const tag = mailTag(messageIds);
     // A new mail drops every stored transcript. A redo keeps only a session saved for this same mail.
-    if (agent.resume) {
+    // D-17: the implementer of a reviewed solo run fixes what the reviewer sent back in the session it worked in.
+    const keepSession = agent.name === project.lead && state.solo_review?.keep_session === true;
+    if (agent.resume && !keepSession) {
       const opening = priorFailedAttempts(runDir, agent.name, messageIds, "wake");
       if (opening.prior.length > 0) retainSessionsForMail(state, agent.name, tag);
       else dropAgentSessions(state, agent.name);
@@ -1229,7 +1245,7 @@ export class RunSession {
         const retryN = chain ? ctx.candidateAttempt : attempt;
         say(`[round ${roundsLabel(state.rounds, state.max_rounds)}] waking ${agent.name} (${chain ? modelLabel(c) : agent.runtime}${c.tiered ? `, tier ${tier}` : ""})${retryN ? ` — retry ${retryN}` : ""}`);
         // Retry and redo load the session stored before this attempt. A new mail stored nothing (it was dropped above).
-        const sessionId = agent.resume && (attempt > 0 || redo.prior.length > 0) ? state.sessions[sessionKey] : undefined;
+        const sessionId = agent.resume && (attempt > 0 || redo.prior.length > 0 || keepSession) ? state.sessions[sessionKey] : undefined;
         const attemptBuildStart = wakeMetricsNow(attemptFailures);
         const finalUserParts = redoUserPromptParts(userParts, {
           attempt,
@@ -1440,6 +1456,10 @@ export class RunSession {
     if (reviewerScope && reviewerBefore) this.revertReviewerDirs(agent, claim.id, reviewerBefore, reviewerScope);
     if (result?.ok) {
       markOutputReady(runDir, claim.id);
+      if (keepSession && state.solo_review) {
+        delete state.solo_review.keep_session;
+        this.saveState();
+      }
       return { ok: true };
     }
     // Put back only what this read-only wake changed, including when the sandbox could not block the write.
@@ -1643,7 +1663,10 @@ export class RunSession {
     });
     // Verdict-only correction is only for a never-reopened isolated run layout (stale-review-credit).
     const verdictRevisions = (state.reopened?.length ?? 0) === 0 && project.run?.layout === "run";
-    const route = routeOutboxes(project, this.routing(), verdictRevisions);
+    // A solo reviewer's mail is never routed: its verdict is read from its winning attempt's folder only (judgeReview).
+    const reviewerName = state.solo_review?.reviewer;
+    const routeProject = reviewerName ? { ...project, agents: Object.fromEntries(Object.entries(project.agents).filter(([n]) => n !== reviewerName)) } : project;
+    const route = routeOutboxes(routeProject, this.routing(), verdictRevisions);
     for (const d of route.duplicates) {
       emitWakeSkipBestEffort({
         runDir,
@@ -1710,7 +1733,8 @@ export class RunSession {
       }
     }
     let gateFailure: { note: string } | undefined;
-    if (route.done && contract && contract.missing.length === 0 && contract.outcome === "completed") {
+    // D-12: a reviewed solo run is reviewed by its reviewer, so the cross-runtime gate does not apply to it.
+    if (route.done && contract && contract.missing.length === 0 && contract.outcome === "completed" && !state.solo_review) {
       const head = project.solo ? state.review_target?.head : undefined;
       const why = head && (route.done.meta.review_head !== head || !isVerdict(route.done.meta.verdict))
         ? "The solo review verdict must name the pinned review_head."
@@ -1763,6 +1787,9 @@ export class RunSession {
     if (route.done) handedOff(route.done.from, { to: "(done)", type: "done", subject: route.done.subject });
     if (route.steps) state.steps = mergeSteps(state.step_base, route.steps);
     this.saveState();
+    // The reviewer's claim from this batch, when its wake succeeded: the verdict is read from that claim's winning attempt.
+    const reviewerAt = reviewerName ? batch.findIndex((a) => a.name === reviewerName) : -1;
+    const reviewerClaim = reviewerAt >= 0 && results[reviewerAt]?.ok ? claims.get(must(reviewerName, "reviewer"))?.id : undefined;
     // Output is routed: only now is the input these wake-ups handled consumed.
     for (const a of batch) {
       const c = claims.get(a.name);
@@ -1781,16 +1808,20 @@ export class RunSession {
       say(`  rejected mail from ${r.from}: ${r.reason}`);
       log("rejected", r);
     }
-    if (route.done) {
-      const handoffIdx = sharedIndex(project);
-      const nowShared = handoffIdx && this.sharedAtStart !== undefined ? readIndex(handoffIdx) : undefined;
-      if (nowShared !== undefined && nowShared === this.sharedAtStart) {
-        this.note(
-          nowShared.trim()
-            ? `shared-not-updated: the lead did not change the handoff notes (${handoffIdx}) in this segment; a follow-up will see them as they are.`
-            : `shared-not-updated: the lead did not write handoff notes (${handoffIdx}) in this segment, so a follow-up will start without handoff notes.`,
-        );
+    if (state.solo_review) {
+      // Spec 31: judge a finished review turn, apply it, then send a new completed done to the reviewer instead of ending the run.
+      if (reviewerClaim) this.judgeReview(reviewerClaim);
+      if (this.applyReview()) return;
+      if (route.done) {
+        const resolved = resolveDoneOutcome(must(contract, "completion contract of the done report"), state.done_rejections ?? 0, state.blocked_integrations ?? [], verified?.failure, gateFailure);
+        if (resolved.outcome === "completed") {
+          this.startReview(route.done, verified);
+          route.done = undefined;
+        }
       }
+    }
+    if (route.done) {
+      this.noteSharedNotUpdated();
       const { verdict, review_head: reviewHead } = route.done.meta;
       if (project.solo && state.review_target && reviewHead === state.review_target.head && isVerdict(verdict)) {
         const since = state.reopened?.at(-1)?.at ?? "";
@@ -1808,11 +1839,7 @@ export class RunSession {
       this.doneOutcome = resolved.outcome;
       this.doneNote = resolved.note;
       this.doneVerification = resolved.verification;
-      if (verified) {
-        const bad = verified.record.commands.find((c) => !commandPassed(c));
-        const spec = bad ? project.verify?.commands.find((c) => c.name === bad.name) : undefined;
-        this.dispatcherVerification = bad ? { passed: false, text: `FAILED: ${bad.name} (${spec?.run ?? "?"}) ${describeFailure(bad, spec?.timeout_sec)}` } : { passed: true, text: `passed (${verified.record.commands.map((c) => c.name).join(", ")})` };
-      }
+      if (verified) this.dispatcherVerification = this.dispatcherVerificationOf(verified.record);
       const advisory = contract?.warnings.length ? `> [agent-lyceum] Format warning: this report has no ${contract.warnings.join(", ")} section (advisory; the report was accepted).\n\n` : "";
       if (advisory) {
         say(`  done report accepted without ${contract?.warnings.join(", ")} (advisory)`);
@@ -1842,6 +1869,181 @@ export class RunSession {
     }
   }
 
+
+
+  /** The lead did not touch the handoff notes in this segment: say so once the run ends with a done. */
+  private noteSharedNotUpdated(): void {
+    const handoffIdx = sharedIndex(this.project);
+    const nowShared = handoffIdx && this.sharedAtStart !== undefined ? readIndex(handoffIdx) : undefined;
+    if (nowShared !== undefined && nowShared === this.sharedAtStart) {
+      this.note(
+        nowShared.trim()
+          ? `shared-not-updated: the lead did not change the handoff notes (${handoffIdx}) in this segment; a follow-up will see them as they are.`
+          : `shared-not-updated: the lead did not write handoff notes (${handoffIdx}) in this segment, so a follow-up will start without handoff notes.`,
+      );
+    }
+  }
+
+  /** The one-line result of the dispatcher's own verification (spec 27). */
+  private dispatcherVerificationOf(record: VerifyRecord): { passed: boolean; text: string } {
+    const bad = record.commands.find((c) => !commandPassed(c));
+    const spec = bad ? this.project.verify?.commands.find((c) => c.name === bad.name) : undefined;
+    return bad ? { passed: false, text: `FAILED: ${bad.name} (${spec?.run ?? "?"}) ${describeFailure(bad, spec?.timeout_sec)}` } : { passed: true, text: `passed (${record.commands.map((c) => c.name).join(", ")})` };
+  }
+
+  /** Where the reviewer compares the work from: the lead's worktree base, or the recorded base commit. */
+  private reviewBase(): string | undefined {
+    return this.leadSpace?.base ?? this.state.base_sha;
+  }
+
+  /**
+   * Spec 31: a completed done that passed the contract and verify goes to the reviewer. Order (crash seams in the plan):
+   * the stage with the whole report is stored, the review task is delivered once, then the done leaves the outbox.
+   */
+  private startReview(done: NonNullable<RouteResult["done"]>, verified: { record: VerifyRecord; cwd: string } | undefined): void {
+    const { project, state, runDir, log, say } = this;
+    const sr = must(state.solo_review, "solo review record");
+    if (sr.stage.kind !== "implementing") {
+      // Only one review turn at a time: a done sent while the reviewer still has the last one is set aside.
+      rejectDone(done.file);
+      this.note(`${done.from} sent another done while its last one was under review; it was set aside.`);
+      return;
+    }
+    let head: string | undefined;
+    try {
+      head = this.leadSpace ? agentGit(this.leadSpace, ["rev-parse", "HEAD"]) : undefined;
+    } catch {
+      head = undefined;
+    }
+    const report: ReviewReport = {
+      subject: done.subject,
+      body: done.body,
+      from: done.from,
+      ...(head ? { head } : {}),
+      ...(done.meta.open_pr === true ? { open_pr: true as const } : {}),
+      ...(verified ? { dispatcher_verification: this.dispatcherVerificationOf(verified.record), verification_section: verificationSection(verified.record, must(project.verify, "verify settings"), verified.cwd) } : {}),
+    };
+    const source = sourceIdOf(done.from, done.file);
+    const stage = { kind: "review" as const, source, n: sr.send_backs + sr.nudges, report };
+    sr.stage = stage;
+    this.saveState();
+    fault("review:staged");
+    sendReviewTask(project, this.journal(), stage, "task", { reviewer: sr.reviewer, implementer: project.lead, report, base: this.reviewBase(), taskFile: path.join(runDir, "task.md") });
+    fault("review:sent");
+    parkDone(runDir, done.file, source);
+    fault("review:parked");
+    log("review-sent", { reviewer: sr.reviewer, source, n: stage.n });
+    say(`  ${project.lead}'s done sent to ${sr.reviewer} for review`);
+  }
+
+  /** After the reviewer's wake: store what its winning attempt said (or that it said nothing) in the stage. The file is not read again. */
+  private judgeReview(claimId: string): void {
+    const { runDir, project, state, log } = this;
+    const sr = state.solo_review;
+    if (sr?.stage.kind !== "review") return;
+    const { source, n, report } = sr.stage;
+    const attempt = winningAttempt(runDir, claimId)?.id ?? "";
+    const got = readVerdict(runDir, claimId, project.lead);
+    if (got.kind === "verdict") {
+      sr.stage = { kind: "judged", source, n, attempt, verdict: got.verdict, reply: got.reply, report };
+      this.saveState();
+      fault("review:judged");
+      log("review-judged", { reviewer: sr.reviewer, verdict: got.verdict, attempt });
+      return;
+    }
+    sr.stage = { kind: "silent", source, n, attempt, exhausted: sr.nudges >= MAX_REVIEW_NUDGES, report };
+    this.saveState();
+    log("review-silent", { reviewer: sr.reviewer, attempt, nudges: sr.nudges });
+  }
+
+  /**
+   * Apply a stored verdict or silence: its side effects first (each safe to repeat), then the next stage. True when the run ends here.
+   */
+  private applyReview(): boolean {
+    const { project, state, say } = this;
+    const sr = state.solo_review;
+    if (!sr) return false;
+    const stage = sr.stage;
+    if (stage.kind === "judged") {
+      const { next, action, note } = afterVerdict({ ...sr, stage });
+      const reviewer = project.agents[sr.reviewer];
+      if (action === "send_back") {
+        deliverOnce(project, this.journal(), reviewKey(stage, "changes", stage.attempt), {
+          from: sr.reviewer,
+          to: project.lead,
+          type: "reply",
+          subject: stage.reply.subject,
+          verdict: "changes_requested",
+          body: `${sr.reviewer} asked for changes (send-back ${next.send_backs} of ${MAX_REVIEW_SEND_BACKS}). Fix them and send \`type: done\` again.\n\n${stage.reply.body.trimEnd()}\n`,
+        });
+        say(`  ${sr.reviewer} asked for changes: sent back to ${project.lead}`);
+      } else {
+        this.finishReviewed(stage.report, action === "finish" ? { outcome: "completed" } : { outcome: "partial", note, unresolved: { verdict: stage.verdict, ...stage.reply } });
+      }
+      fault("review:applied");
+      state.reviews = [
+        ...(state.reviews ?? []),
+        { reviewer: sr.reviewer, ...(reviewer && this.workerRef(reviewer).model ? { model: this.workerRef(reviewer).model } : {}), verdict: stage.verdict, subject: stage.reply.subject, ...(stage.report.head ? { head: stage.report.head } : {}), at: new Date().toISOString() },
+      ];
+      state.solo_review = next;
+      this.saveState();
+      return action !== "send_back";
+    }
+    if (stage.kind === "silent") {
+      const { next, action, note } = afterSilence({ ...sr, stage });
+      if (action === "nudge") {
+        sendReviewTask(project, this.journal(), stage, "nudge", {
+          reviewer: sr.reviewer,
+          implementer: project.lead,
+          report: stage.report,
+          base: this.reviewBase(),
+          taskFile: path.join(this.runDir, "task.md"),
+          nudge: { n: next.nudges, max: MAX_REVIEW_NUDGES },
+        });
+        say(`  ${sr.reviewer} gave no verdict: reminder ${next.nudges} of ${MAX_REVIEW_NUDGES}`);
+      } else {
+        this.finishReviewed(stage.report, { outcome: "partial", note });
+      }
+      fault("review:applied");
+      state.solo_review = next;
+      this.saveState();
+      return action !== "nudge";
+    }
+    return false;
+  }
+
+  /** End the run on a reviewed done, from the report stored in the stage (the outbox file is gone). Writing the result again is harmless. */
+  private finishReviewed(report: ReviewReport, end: { outcome: RunOutcome; note?: string; unresolved?: { verdict: string; subject: string; body: string } }): void {
+    const { runDir, state, log, say } = this;
+    this.noteSharedNotUpdated();
+    const contract = doneContract({ outcome: "completed" }, report.body);
+    this.doneMessage = { subject: report.subject, body: report.body };
+    this.openPrRequested = report.open_pr === true;
+    this.doneOutcome = end.outcome;
+    this.doneNote = end.note;
+    this.doneVerification = contract.verification;
+    if (report.dispatcher_verification) this.dispatcherVerification = report.dispatcher_verification;
+    const advisory = contract.warnings.length ? `> [agent-lyceum] Format warning: this report has no ${contract.warnings.join(", ")} section (advisory; the report was accepted).\n\n` : "";
+    const unresolved = end.unresolved
+      ? `\n## Unresolved review (${state.solo_review?.reviewer ?? "reviewer"}, verdict: ${end.unresolved.verdict})\n\n### ${end.unresolved.subject}\n\n${end.unresolved.body.trimEnd()}\n`
+      : "";
+    const text = `# ${report.subject}\n\n**Outcome:** ${end.outcome}${end.note ? ` (${end.note})` : ""}\n\n${advisory}${report.body.trimEnd()}\n${report.verification_section ? `\n${report.verification_section}` : ""}${unresolved}`;
+    atomicWrite(path.join(runDir, RESULT_FILE), text);
+    atomicWrite(path.join(runDir, `done-${(state.reopened?.length ?? 0) + 1}.md`), text);
+    log("done", { subject: report.subject, reviewed: true, outcome: end.outcome });
+    if (end.note) say(`  ${end.note}`);
+    this.endReason = "done";
+  }
+
+  /** D-13: the run stopped while a done was under review. Its report is kept in result.md so nothing the implementer wrote is lost. */
+  private reviewUnfinished(endReason: EndReason, outcome: RunOutcome): void {
+    const stage = this.state.solo_review?.stage;
+    if (!stage || (stage.kind !== "review" && stage.kind !== "judged" && stage.kind !== "silent")) return;
+    const { report } = stage;
+    const why = `review did not finish (${endReason})`;
+    atomicWrite(path.join(this.runDir, RESULT_FILE), `# ${report.subject}\n\n**Outcome:** ${outcome} (${why})\n\n${report.body.trimEnd()}\n${report.verification_section ? `\n${report.verification_section}` : ""}`);
+    this.note(`The ${why}: ${report.from}'s done report is kept in result.md; resume the run to finish the review.`);
+  }
 
   /**
    * Run the project's verify commands on a completed `done` (spec 27). `passed`: accept; `exhausted`: accept as partial;
@@ -2000,7 +2202,7 @@ export class RunSession {
       const message = withTrailers(
         `agent-lyceum: ${project.lead}'s work for run ${runId}`,
         state.task_summary,
-        trailers({ implementers: state.implementers, lead: lead ? this.workerRef(lead) : undefined, reviews: state.reviews, runId }),
+        trailers({ implementers: state.implementers, lead: lead ? this.workerRef(lead) : undefined, reviews: state.solo_review ? reviewsInSegment(state.reviews ?? [], state.solo_review.segment_start) : state.reviews, runId }),
       );
       const patch = path.join(runDir, "lead.patch");
       const rb = this.leadSpace ? finishLeadBranch(this.leadSpace, message, patch) : finishCheckoutBranch(project.dir, where.branch, must(state.base_sha, "base_sha"), message, patch);
@@ -2258,6 +2460,7 @@ export class RunSession {
     state.outcome_note = outcomeNote;
     state.verification = this.doneVerification;
     state.ended_at = new Date().toISOString();
+    if (endReason !== "done" && endReason !== "waiting") this.reviewUnfinished(endReason, outcome);
     const resultBranch = this.finishLead(endReason);
     let pr: PrOutcome | undefined;
     if (this.openPrRequested) {
