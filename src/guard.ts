@@ -123,6 +123,11 @@ export class ProtectedGuard {
   private proposalsRoot = (): string => this.opts.proposalsRoot ?? proposalsDir(this.project);
   private ownPrefix = (): string | undefined => this.opts.shortId ?? (this.project.run ? shortIdOf(this.project.run.id) : undefined);
 
+  /** Take the proposals tree as it is now as the baseline (after a resume put it back from the saved copy). */
+  adoptProposals(): void {
+    this.proposals = readTree(this.proposalsRoot());
+  }
+
   /** The unattributed changes since the last call (they were kept and adopted as the baseline). */
   takeUnattributed(): Unattributed[] {
     const out = this.unattributed;
@@ -282,6 +287,8 @@ export class ProtectedGuard {
     const fixedDirs = new Set<string>();
     const theirs = new Set(this.opts.otherPrefixes?.(this.baseStamp) ?? []);
     const own = new RegExp(`^(?:lessons|decisions)${escapeRe(path.sep)}${escapeRe(prefix)}-[a-z0-9-]+\\.md$`);
+    // Spec 31, D-15: a solo run's reviewer writes no proposals. In a batch with it, every change of this run's is put back.
+    const reviewerIn = this.project.reviewer !== undefined && running.some((a) => a.name === this.project.reviewer);
     for (const file of new Set([...this.proposals.keys(), ...now.keys()])) {
       const before = this.proposals.get(file) ?? null;
       const cur = now.get(file) ?? null;
@@ -292,7 +299,7 @@ export class ProtectedGuard {
       }
       // A proposal of another live or just-finished call is that call's own, not a change by this agent.
       if (theirs.has(prefixOf(path.basename(file)))) continue;
-      let ok = own.test(path.relative(root, file));
+      let ok = !reviewerIn && own.test(path.relative(root, file));
       if (ok && before && proposalStatusOf(before) !== "proposed" && proposalStatusOf(before) !== undefined) ok = false;
       if (ok && cur) {
         const st = proposalStatusOf(cur);

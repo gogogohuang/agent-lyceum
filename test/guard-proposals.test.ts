@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ProtectedGuard, proposalForeignPrefixes, runsStartedAfter } from "../src/guard.js";
 import { proposalsDir, recordsDir } from "../src/policy.js";
 import { bindRunProject } from "../src/run-store.js";
-import { soloProject } from "../src/solo.js";
+import { soloProject, soloReviewProject } from "../src/solo.js";
 import { makeEnv, registerReviewer, write, type TestEnv } from "./helpers.js";
 
 let env: TestEnv;
@@ -357,5 +357,38 @@ describe("guard: a reviewer in an ordinary run (issue 177)", () => {
     expect(fs.existsSync(fromCall)).toBe(true);
     expect(fs.existsSync(fromRun)).toBe(true);
     expect(fs.existsSync(own)).toBe(false);
+  });
+});
+
+describe("guard: a solo run's reviewer writes no proposals (spec 31, D-15)", () => {
+  function reviewed() {
+    const p = bindRunProject(soloReviewProject(env.project(), "fe-member", "qa-member"), path.join(env.root, RUN), "run");
+    return { p, impl: p.agents["fe-member"]!, reviewer: p.agents["qa-member"]!, at: (kind: string, name: string) => path.join(proposalsDir(p), kind, name) };
+  }
+
+  it("reverts every change to the proposals tree in a batch with the reviewer, even one under the run's own prefix", () => {
+    env = makeEnv();
+    const { p, impl, reviewer, at } = reviewed();
+    const g = new ProtectedGuard(p);
+    const kept = at("lessons", `${MINE}-impl.md`);
+    write(kept, prop());
+    expect(g.check([impl])).toEqual([]);
+    const own = at("lessons", `${MINE}-review.md`);
+    write(own, prop());
+    write(kept, prop("proposed", "scope: web\n"));
+    const v = g.check([reviewer]);
+    expect(v.map((x) => [x.file, x.action])).toEqual(expect.arrayContaining([[own, "removed"], [kept, "restored"]]));
+    expect(fs.existsSync(own)).toBe(false);
+    expect(fs.readFileSync(kept, "utf8")).toBe(prop());
+  });
+
+  it("still lets the implementer keep its own proposal", () => {
+    env = makeEnv();
+    const { p, impl, at } = reviewed();
+    const g = new ProtectedGuard(p);
+    const f = at("decisions", `${MINE}-impl.md`);
+    write(f, prop());
+    expect(g.check([impl])).toEqual([]);
+    expect(fs.existsSync(f)).toBe(true);
   });
 });

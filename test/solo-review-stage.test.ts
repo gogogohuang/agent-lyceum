@@ -59,7 +59,7 @@ describe("afterSilence", () => {
     const r = afterSilence(silent(n));
     expect(r.action).toBe("nudge");
     expect(r.next.nudges).toBe(n + 1);
-    expect(r.next.stage).toEqual({ kind: "review", source: "m1", n: 4, report });
+    expect(r.next.stage).toEqual({ kind: "review", source: "m1", n: 4, report, nudged: true });
   });
 
   it("exhausted nudges finish partial", () => {

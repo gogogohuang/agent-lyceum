@@ -150,7 +150,7 @@ describe("reviewer attempt directories", () => {
   it("a late write by a failed attempt cannot become the verdict", async () => {
     env = makeEnv();
     initGitRepo(env.repo);
-    const project = soloReviewProject(env.project(), "fe-member", "qa-member");
+    const project = env.project();
     const runDir = path.join(project.paths.runs, "run-late");
     const task = prepareTask({ text: "build the login page", cwd: env.root, runDir });
     const reviewerCalls: WakeInput[] = [];
@@ -181,7 +181,7 @@ describe("reviewer attempt directories", () => {
       void done.then(() => write(lateFile(), verdict("pass")));
       return done;
     };
-    const s = await runTeam({ project, task, runDir, soloAgent: "fe-member", invoker, log: () => {}, sleep: async () => {} });
+    const s = await runTeam({ project, task, runDir, soloAgent: "fe-member", soloReviewer: "qa-member", invoker, log: () => {}, sleep: async () => {} });
 
     expect(s.outcome).toBe("partial");
     expect(reviewerCalls).toHaveLength(2);
@@ -209,7 +209,7 @@ describe("reviewer attempt directories", () => {
   it("a verdict the reviewer writes into its shared outbox is gone after the wake and never delivered", async () => {
     env = makeEnv();
     initGitRepo(env.repo);
-    const project = soloReviewProject(env.project(), "fe-member", "qa-member");
+    const project = env.project();
     const runDir = path.join(project.paths.runs, "run-shared");
     const task = prepareTask({ text: "build the login page", cwd: env.root, runDir });
     const shared = path.join(runDir, "mail", "outbox", "qa-member");
@@ -227,7 +227,7 @@ describe("reviewer attempt directories", () => {
       write(path.join(shared, "sneaky-pass.md"), verdict("pass"));
       return OK;
     };
-    const s = await runTeam({ project, task, runDir, soloAgent: "fe-member", invoker, log: () => {}, sleep: async () => {} });
+    const s = await runTeam({ project, task, runDir, soloAgent: "fe-member", soloReviewer: "qa-member", invoker, log: () => {}, sleep: async () => {} });
     expect(s.outcome).toBe("partial");
     expect(reviewerWoken).toBe(1);
     expect(fs.existsSync(path.join(shared, "sneaky-pass.md"))).toBe(false);
@@ -240,12 +240,12 @@ describe("reviewer attempt directories", () => {
   it("a fe-member wake in a reviewer run keeps the shared outbox and no attempt policy", async () => {
     env = makeEnv();
     initGitRepo(env.repo);
-    const project = soloReviewProject(env.project(), "fe-member", "qa-member");
+    const project = env.project();
     const runDir = path.join(project.paths.runs, "run-impl");
     const task = prepareTask({ text: "build the login page", cwd: env.root, runDir });
     let seen: WakeInput | undefined;
     await runTeam({
-      project, task, runDir, soloAgent: "fe-member", log: () => {},
+      project, task, runDir, soloAgent: "fe-member", soloReviewer: "qa-member", log: () => {},
       invoker: async (i) => {
         seen = i;
         return OK;

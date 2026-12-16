@@ -26,7 +26,7 @@ export function afterSilence(s: SoloReviewState & { stage: { kind: "silent" } })
 } {
   const { source, n, report } = s.stage;
   if (s.nudges < MAX_REVIEW_NUDGES) {
-    return { next: { ...s, nudges: s.nudges + 1, stage: { kind: "review", source, n: n + 1, report } }, action: "nudge" };
+    return { next: { ...s, nudges: s.nudges + 1, stage: { kind: "review", source, n: n + 1, report, nudged: true } }, action: "nudge" };
   }
   return {
     next: { ...s, stage: { kind: "closed", source, n, verdict: "no-verdict" } },

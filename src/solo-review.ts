@@ -34,8 +34,11 @@ export interface ReviewReport {
 
 export type ReviewStage =
   | { kind: "implementing" }
-  /** The done passed the contract and verify and waits for the reviewer. `report` is the done's full content. */
-  | { kind: "review"; source: string; n: number; report: ReviewReport }
+  /**
+   * The done passed the contract and verify and waits for the reviewer. `report` is the done's full content. `nudged`: this
+   * turn's mail is the nudge sent from the silent turn before it (`reviewKey(n - 1, "nudge")`), not a "task" of its own.
+   */
+  | { kind: "review"; source: string; n: number; report: ReviewReport; nudged?: true }
   /** The verdict was read from the winning attempt's directory and is stored here; applying it is a pure function and can be redone. */
   | { kind: "judged"; source: string; n: number; attempt: string; verdict: ReviewVerdict; reply: { subject: string; body: string }; report: ReviewReport }
   /** No verdict. exhausted=false: nudges are not used up; true: they are, and the run ends partial. */

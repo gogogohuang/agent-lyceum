@@ -4,7 +4,7 @@ import path from "node:path";
 import { atomicWrite } from "./fs-util.js";
 import type { ResolvedProject } from "./config.js";
 import { deliverOnce, readMessageNoFollow } from "./mailbox.js";
-import { attemptOutboxDir, listAttempts, type AttemptRecord, type RouteJournal } from "./message-store.js";
+import { attemptOutboxDir, deterministicId, listAttempts, mailDir, type AttemptRecord, type ClaimRecord, type RouteJournal } from "./message-store.js";
 import { reviewTaskMail } from "./prompt.js";
 import { classifyReviewerMail, type ReviewReport, type ReviewVerdict } from "./solo-review.js";
 
@@ -161,6 +161,37 @@ export function reviewKey(stage: { source: string; n: number }, purpose: "task" 
   return attempt === undefined ? base : `${base}:${attempt}`;
 }
 
+/** The key of the mail a review turn waits on: its own "task", or for a nudge-born turn the nudge sent from the silent turn before it. */
+export function reviewMailKey(stage: { source: string; n: number; nudged?: true }): string {
+  return stage.nudged ? reviewKey({ source: stage.source, n: stage.n - 1 }, "nudge") : reviewKey(stage, "task");
+}
+
+/**
+ * The reviewer's claim that handled this turn's mail and finished (`output_ready` or `committed`), newest first; its winning
+ * attempt holds the verdict. None while the mail is unread, or when the wake that took it failed or was cancelled (`abandoned`).
+ */
+export function reviewClaim(runDir: string, reviewer: string, stage: { source: string; n: number; nudged?: true }): string | undefined {
+  const id = deterministicId(reviewMailKey(stage), reviewer);
+  const dir = path.join(mailDir(runDir), "claims");
+  let names: string[];
+  try {
+    names = fs.readdirSync(dir).filter((f) => f.endsWith(".json"));
+  } catch {
+    return undefined;
+  }
+  let best: ClaimRecord | undefined;
+  for (const name of names) {
+    let c: ClaimRecord;
+    try {
+      c = JSON.parse(fs.readFileSync(path.join(dir, name), "utf8")) as ClaimRecord;
+    } catch {
+      continue;
+    }
+    if (c.agent !== reviewer || !c.message_ids.includes(id) || (c.status !== "output_ready" && c.status !== "committed")) continue;
+    if (!best || c.created > best.created) best = c;
+  }
+  return best?.id;
+}
 
 /**
  * Move a done the review took over out of the outbox, into `<runDir>/mail/parked-done/`. The name carries the done's source id,
@@ -184,4 +215,80 @@ export function sendReviewTask(
 ): void {
   const mail = reviewTaskMail({ implementer: input.implementer, report: input.report, base: input.base, head: input.report.head, taskFile: input.taskFile, nudge: input.nudge });
   deliverOnce(project, journal, reviewKey(stage, purpose), { from: "dispatcher", to: input.reviewer, type: "task", read_only: true, subject: mail.subject, body: mail.body });
+}
+
+// ---- the proposals tree before a reviewer wake (spec 31.9 rule 6, D-15) ----
+
+const baselineDir = (runDir: string) => path.join(runDir, "guard", "proposals-baseline");
+/** Written last: a baseline without it was cut short and is never restored. */
+const baselineMark = (runDir: string) => path.join(runDir, "guard", "proposals-baseline.complete");
+
+/** Regular files under `root`, relative; links and other entries are not followed or kept. */
+function filesUnder(root: string, rel = ""): string[] {
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(path.join(root, rel), { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const out: string[] = [];
+  for (const e of entries) {
+    const r = path.join(rel, e.name);
+    if (e.isDirectory()) out.push(...filesUnder(root, r));
+    else if (e.isFile()) out.push(r);
+  }
+  return out.sort();
+}
+
+/**
+ * Keep a copy of the proposals tree before the reviewer is woken: written to a temporary folder, renamed into place, and only
+ * then marked complete. A crash before the guard has looked at the reviewer's batch is undone from it on resume.
+ */
+export function saveProposalBaseline(runDir: string, proposalsRoot: string): void {
+  dropProposalBaseline(runDir);
+  const tmp = `${baselineDir(runDir)}.tmp`;
+  fs.rmSync(tmp, { recursive: true, force: true });
+  fs.mkdirSync(tmp, { recursive: true });
+  for (const rel of filesUnder(proposalsRoot)) {
+    fs.mkdirSync(path.dirname(path.join(tmp, rel)), { recursive: true });
+    fs.copyFileSync(path.join(proposalsRoot, rel), path.join(tmp, rel));
+  }
+  fs.renameSync(tmp, baselineDir(runDir));
+  atomicWrite(baselineMark(runDir), `${new Date().toISOString()}\n`);
+}
+
+/** Forget the baseline (the guard has judged the reviewer's batch). The mark goes first, so a half-removed baseline is never used. */
+export function dropProposalBaseline(runDir: string): void {
+  fs.rmSync(baselineMark(runDir), { force: true });
+  fs.rmSync(baselineDir(runDir), { recursive: true, force: true });
+  fs.rmSync(`${baselineDir(runDir)}.tmp`, { recursive: true, force: true });
+}
+
+/**
+ * On resume: when a complete baseline is there, put the proposals tree back to it (new files removed, changed or removed ones
+ * restored), then remove the baseline. True when it was restored. An incomplete one is only removed.
+ */
+export function restoreProposalBaseline(runDir: string, proposalsRoot: string): boolean {
+  if (!fs.existsSync(baselineMark(runDir))) {
+    dropProposalBaseline(runDir);
+    return false;
+  }
+  const base = baselineDir(runDir);
+  const want = new Set(filesUnder(base));
+  for (const rel of filesUnder(proposalsRoot)) if (!want.has(rel)) fs.rmSync(path.join(proposalsRoot, rel), { force: true });
+  for (const rel of want) {
+    const data = fs.readFileSync(path.join(base, rel));
+    const dest = path.join(proposalsRoot, rel);
+    let cur: Buffer | undefined;
+    try {
+      cur = fs.lstatSync(dest).isFile() ? fs.readFileSync(dest) : undefined;
+    } catch {
+      cur = undefined;
+    }
+    if (cur?.equals(data)) continue;
+    fs.rmSync(dest, { recursive: true, force: true });
+    atomicWrite(dest, data);
+  }
+  dropProposalBaseline(runDir);
+  return true;
 }

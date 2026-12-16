@@ -29,7 +29,7 @@ import { contextItemBytes, type ContextItem } from "../packages/lyceum-ctx-tool/
 import { memoryRetrievalItems, memoryRetrievalQuery } from "./memory-retrieval-context.js";
 import { retrieveMemory, type MemoryRetrievalResult } from "./memory-retrieval.js";
 import { buildSystemPromptParts, buildUserPromptWithSelection, pickMessages } from "./prompt.js";
-import { parkDone, readVerdict, revertStaleReviewerDirs, reviewKey, sendReviewTask, snapshotReviewerDirs, winningAttempt, type ReviewerScope } from "./solo-review-io.js";
+import { dropProposalBaseline, parkDone, readVerdict, restoreProposalBaseline, revertStaleReviewerDirs, reviewClaim, reviewKey, saveProposalBaseline, sendReviewTask, snapshotReviewerDirs, winningAttempt, type ReviewerScope } from "./solo-review-io.js";
 import { MAX_REVIEW_NUDGES, MAX_REVIEW_SEND_BACKS, reviewsInSegment, SOLO_REVIEW_SCHEMA_VERSION, type ReviewReport } from "./solo-review.js";
 import { afterSilence, afterVerdict, reopened } from "./solo-review-stage.js";
 import { collectDrafts, priorFailedAttempts, redoUserPromptParts, type DraftsResult, type PriorAttempt } from "./redo.js";
@@ -358,8 +358,8 @@ export class RunSession {
     const invoke = opts.invoker ?? realInvoker;
     const say = opts.log ?? ((s: string) => console.log(s));
     const soloName = resume ? resume.solo_agent : opts.soloAgent;
-    // A solo run's reviewer: named for a new run (or already on the project given), read back from the state on a resume.
-    const reviewerName = resume ? resume.solo_review?.reviewer : soloName ? (opts.soloReviewer ?? opts.project.reviewer) : undefined;
+    // A solo run's reviewer: named for a new run (`soloReviewer` only), read back from the state on a resume.
+    const reviewerName = resume ? resume.solo_review?.reviewer : soloName ? opts.soloReviewer : undefined;
     const base = soloName ? (reviewerName ? soloReviewProject(opts.project, soloName, reviewerName) : soloProject(opts.project, soloName)) : opts.project;
     const cfg = base.dispatcher;
     const runId = path.basename(runDir);
@@ -1176,6 +1176,8 @@ export class RunSession {
     // What the run's attempt folders hold before the reviewer's first attempt: afterwards only the winning attempt's folder may differ.
     const reviewerScope = reviewerWake ? { reviewer: agent.name, sharedOutbox: outboxDir(project, agent.name) } : undefined;
     const reviewerBefore = reviewerScope ? snapshotReviewerDirs(runDir, reviewerScope) : undefined;
+    // The proposals tree as it was, kept on disk until the guard has judged this batch: a crash before that is undone on resume (D-15).
+    if (reviewerWake) saveProposalBaseline(runDir, proposalsDir(project));
     const outcome = await runWithFallback<WakeResult>({
       candidates,
       deferred,
@@ -1628,6 +1630,8 @@ export class RunSession {
   private async settle(batch: ResolvedAgent[], results: WakeOutcome[]): Promise<void> {
     const { say, runDir, project, log, state, guard, claims, attempts } = this;
     const violations = guard.check(batch);
+    // The guard has put back what a reviewer wrote in the proposals tree: the copy kept for a crash is no longer needed.
+    dropProposalBaseline(runDir);
     for (const v of violations) {
       say(`  protected file ${v.action}: ${v.file} (suspects: ${v.suspects.join(", ")})`);
       log("violation", { ...v });
@@ -1787,9 +1791,6 @@ export class RunSession {
     if (route.done) handedOff(route.done.from, { to: "(done)", type: "done", subject: route.done.subject });
     if (route.steps) state.steps = mergeSteps(state.step_base, route.steps);
     this.saveState();
-    // The reviewer's claim from this batch, when its wake succeeded: the verdict is read from that claim's winning attempt.
-    const reviewerAt = reviewerName ? batch.findIndex((a) => a.name === reviewerName) : -1;
-    const reviewerClaim = reviewerAt >= 0 && results[reviewerAt]?.ok ? claims.get(must(reviewerName, "reviewer"))?.id : undefined;
     // Output is routed: only now is the input these wake-ups handled consumed.
     for (const a of batch) {
       const c = claims.get(a.name);
@@ -1810,7 +1811,10 @@ export class RunSession {
     }
     if (state.solo_review) {
       // Spec 31: judge a finished review turn, apply it, then send a new completed done to the reviewer instead of ending the run.
-      if (reviewerClaim) this.judgeReview(reviewerClaim);
+      // The reviewer's finished claim on this turn's mail, from this batch or (on resume) from before the crash.
+      const sr = state.solo_review;
+      const claim = sr.stage.kind === "review" ? reviewClaim(runDir, sr.reviewer, sr.stage) : undefined;
+      if (claim) this.judgeReview(claim);
       if (this.applyReview()) return;
       if (route.done) {
         const resolved = resolveDoneOutcome(must(contract, "completion contract of the done report"), state.done_rejections ?? 0, state.blocked_integrations ?? [], verified?.failure, gateFailure);
@@ -1891,6 +1895,17 @@ export class RunSession {
     return bad ? { passed: false, text: `FAILED: ${bad.name} (${spec?.run ?? "?"}) ${describeFailure(bad, spec?.timeout_sec)}` } : { passed: true, text: `passed (${record.commands.map((c) => c.name).join(", ")})` };
   }
 
+  /** The commit the reviewed work is on: the lead's worktree HEAD, or a checkout run's project checkout HEAD (its task branch). */
+  private reviewHead(): string | undefined {
+    try {
+      if (this.leadSpace) return agentGit(this.leadSpace, ["rev-parse", "HEAD"]);
+      if (this.checkoutBranch() !== undefined) return snapshotCheckout(this.project.dir)?.head;
+    } catch {
+      return undefined;
+    }
+    return undefined;
+  }
+
   /** Where the reviewer compares the work from: the lead's worktree base, or the recorded base commit. */
   private reviewBase(): string | undefined {
     return this.leadSpace?.base ?? this.state.base_sha;
@@ -1909,12 +1924,7 @@ export class RunSession {
       this.note(`${done.from} sent another done while its last one was under review; it was set aside.`);
       return;
     }
-    let head: string | undefined;
-    try {
-      head = this.leadSpace ? agentGit(this.leadSpace, ["rev-parse", "HEAD"]) : undefined;
-    } catch {
-      head = undefined;
-    }
+    const head = this.reviewHead();
     const report: ReviewReport = {
       subject: done.subject,
       body: done.body,
@@ -1934,6 +1944,37 @@ export class RunSession {
     fault("review:parked");
     log("review-sent", { reviewer: sr.reviewer, source, n: stage.n });
     say(`  ${project.lead}'s done sent to ${sr.reviewer} for review`);
+  }
+
+  /**
+   * On resume, a stored `review` stage: redo `startReview`'s side effects, each safe to repeat (the task mail under its key, the
+   * done out of the outbox when it is still there). A nudge-born turn has no task mail: its nudge was delivered before the stage
+   * was stored. Whether the reviewer is woken or its verdict judged is then up to `settle`, from the claim on this turn's mail.
+   */
+  private replayReview(): void {
+    const { project, state, runDir, log } = this;
+    const sr = state.solo_review;
+    if (sr?.stage.kind !== "review") return;
+    const stage = sr.stage;
+    if (!stage.nudged) sendReviewTask(project, this.journal(), stage, "task", { reviewer: sr.reviewer, implementer: project.lead, report: stage.report, base: this.reviewBase(), taskFile: path.join(runDir, "task.md") });
+    const outbox = outboxDir(project, stage.report.from);
+    let names: string[] = [];
+    try {
+      names = fs.readdirSync(outbox).filter((n) => n.endsWith(".md"));
+    } catch {
+      names = [];
+    }
+    for (const name of names) {
+      const file = path.join(outbox, name);
+      let id: string;
+      try {
+        id = sourceIdOf(stage.report.from, file);
+      } catch {
+        continue;
+      }
+      if (id === stage.source) parkDone(runDir, file, stage.source);
+    }
+    log("review-replayed", { reviewer: sr.reviewer, source: stage.source, n: stage.n, ...(stage.nudged ? { nudged: true } : {}) });
   }
 
   /** After the reviewer's wake: store what its winning attempt said (or that it said nothing) in the stage. The file is not read again. */
@@ -1966,7 +2007,7 @@ export class RunSession {
     const stage = sr.stage;
     if (stage.kind === "judged") {
       const { next, action, note } = afterVerdict({ ...sr, stage });
-      const reviewer = project.agents[sr.reviewer];
+      const reviewerModel = project.agents[sr.reviewer] ? this.workerRef(must(project.agents[sr.reviewer], "reviewer")).model : undefined;
       if (action === "send_back") {
         deliverOnce(project, this.journal(), reviewKey(stage, "changes", stage.attempt), {
           from: sr.reviewer,
@@ -1983,7 +2024,7 @@ export class RunSession {
       fault("review:applied");
       state.reviews = [
         ...(state.reviews ?? []),
-        { reviewer: sr.reviewer, ...(reviewer && this.workerRef(reviewer).model ? { model: this.workerRef(reviewer).model } : {}), verdict: stage.verdict, subject: stage.reply.subject, ...(stage.report.head ? { head: stage.report.head } : {}), at: new Date().toISOString() },
+        { reviewer: sr.reviewer, ...(reviewerModel ? { model: reviewerModel } : {}), verdict: stage.verdict, subject: stage.reply.subject, ...(stage.report.head ? { head: stage.report.head } : {}), at: new Date().toISOString() },
       ];
       state.solo_review = next;
       this.saveState();
@@ -2306,6 +2347,11 @@ export class RunSession {
   private async recover(): Promise<void> {
     const { say, runId, runDir, project, wsMode, log } = this;
     if (this.resume?.end_reason === "waiting") this.deliverAnswers();
+    // A reviewer wake that died before the guard judged it: its proposal edits are undone from the copy kept on disk (D-15).
+    if (restoreProposalBaseline(runDir, proposalsDir(project))) {
+      this.guard.adoptProposals();
+      this.note("The proposals tree was put back to how it was before the interrupted review: a reviewer writes no proposals.");
+    }
     const rec = recoverRunMail(runDir, { outboxOf: (agent) => outboxDir(project, agent) });
     for (const i of rec.interrupted) {
       this.note(
@@ -2336,6 +2382,7 @@ export class RunSession {
       }
     }
     for (const c of rec.abandoned) say(`  ${c.agent}'s unfinished wake-up is redone: its ${c.message_ids.length} message(s) stay unread`);
+    this.replayReview();
     await this.settle([], []);
     // Wake-ups that had finished before the crash: their output is routed now, so their input is consumed.
     // Skip append is after commitClaim completes (spec 33 T6): a kill between committed and append leaves a gap.

@@ -2,9 +2,10 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import type { Invoker, WakeInput, WakeResult } from "../src/adapters/index.js";
+import type { Invoker } from "../src/adapters/index.js";
 import { runTeam } from "../src/dispatcher.js";
-import { parseRaw } from "../src/mailbox.js";
+import { RunSession } from "../src/run-session.js";
+import type { WorkspacePlan } from "../src/worktree.js";
 import { setFaultHook } from "../src/message-store.js";
 import { outboxDir } from "../src/policy.js";
 import { buildSystemPrompt } from "../src/prompt.js";
@@ -14,7 +15,8 @@ import { soloProject, soloReviewProject } from "../src/solo.js";
 import { exitCodeForOutcome } from "../src/schema.js";
 import { buildStatusReport } from "../src/status.js";
 import { prepareTask } from "../src/task.js";
-import { FULL_DONE, initGitRepo, makeEnv, withSections, write, type TestEnv } from "./helpers.js";
+import { FULL_DONE, git, initGitRepo, makeEnv, write, type TestEnv } from "./helpers.js";
+import { doneMail, inboxOf, OK, reviewerOutbox, reviewSetup, scripted as scriptedBy, verdictMail, type Script } from "./solo-review-helpers.js";
 
 let env: TestEnv;
 afterEach(() => {
@@ -22,78 +24,15 @@ afterEach(() => {
   env?.cleanup();
 });
 
-const OK: WakeResult = { ok: true, text: "", exitCode: 0, timedOut: false };
 const FIXTURE = path.join(__dirname, "fixtures", "solo-review", "no-reviewer.json");
 
-/** The verdict reply a reviewer writes; `n` makes each one's text its own. */
-const verdictMail = (v: string, n: number) =>
-  `---\nto: fe-member\ntype: reply\nsubject: review ${n}\nverdict: ${v}\n---\n\n${withSections("reply", `Finding ${n}: ${v} because of the login check.`)}\n`;
-/** The implementer's done: the same bytes every time (Review Focus 3). */
-const doneMail = (outcome = "completed") => `---\ntype: done\nsubject: login page\noutcome: ${outcome}\n---\n\n${FULL_DONE}\n`;
-
-/** The attempt outbox the reviewer's prompt names. */
-function reviewerOutbox(i: WakeInput): string {
-  const m = /`([^`]*attempts[^`]*outbox)`/.exec(i.systemPrompt);
-  if (!m) throw new Error("the reviewer prompt names no attempt outbox");
-  return m[1]!;
-}
-
 function setup(opts: { feResume?: boolean; verify?: string; maxRounds?: number } = {}) {
-  env = makeEnv();
-  initGitRepo(env.repo);
-  if (opts.feResume) env.editProjectYaml((t) => t.replace("  fe-member:\n    can_message: [lead]", "  fe-member:\n    resume: true\n    can_message: [lead]"));
-  if (opts.maxRounds) env.editProjectYaml((t) => t.replace("max_rounds: 0", `max_rounds: ${opts.maxRounds}`));
-  if (opts.verify) env.editProjectYaml((t) => `${t}\nverify:\n  max_rejections: 2\n  commands:\n    - { name: test, run: ${JSON.stringify(opts.verify)} }\n`);
-  const project = env.project();
-  const runDir = path.join(project.paths.runs, "run-rev");
-  const task = prepareTask({ text: "build the login page", cwd: env.root, runDir });
-  return { project, runDir, task };
+  const r = reviewSetup(opts);
+  env = r.env;
+  return r;
 }
 
-interface Script {
-  /** What the implementer does on its n-th wake (1-based); default: change a file and send a completed done. */
-  impl?: (i: WakeInput, n: number) => void;
-  /** The verdict of the reviewer's n-th wake; undefined writes nothing. */
-  review?: (n: number) => string | undefined;
-}
-
-function scripted(s: Script) {
-  const woken: string[] = [];
-  const implInputs: WakeInput[] = [];
-  const reviewInputs: WakeInput[] = [];
-  const invoker: Invoker = async (i) => {
-    woken.push(i.agent.name);
-    if (i.agent.name === "fe-member") {
-      implInputs.push(i);
-      const n = implInputs.length;
-      if (s.impl) s.impl(i, n);
-      else {
-        write(path.join(i.workspace?.dir ?? env.repo, "src", "login.ts"), `export const v = ${n};\n`);
-        write(path.join(outboxDir(i.project, "fe-member"), "done.md"), doneMail());
-      }
-      return { ...OK, sessionId: "impl-session" };
-    }
-    reviewInputs.push(i);
-    const v = s.review?.(reviewInputs.length);
-    if (v) write(path.join(reviewerOutbox(i), "verdict.md"), verdictMail(v, reviewInputs.length));
-    return OK;
-  };
-  return { invoker, woken, implInputs, reviewInputs };
-}
-
-/** Every mail an agent got, read or not, parsed. */
-function inboxOf(runDir: string, agent: string): { meta: Record<string, unknown>; body: string; name: string }[] {
-  const dir = path.join(runDir, "mail", "inbox", agent);
-  const out: { meta: Record<string, unknown>; body: string; name: string }[] = [];
-  for (const d of [dir, path.join(dir, "read")]) {
-    if (!fs.existsSync(d)) continue;
-    for (const f of fs.readdirSync(d).filter((x) => x.endsWith(".md"))) {
-      const p = parseRaw(fs.readFileSync(path.join(d, f), "utf8"));
-      out.push({ meta: p.data, body: p.body, name: f });
-    }
-  }
-  return out.sort((a, b) => a.name.localeCompare(b.name));
-}
+const scripted = (s: Script) => scriptedBy(env, s);
 
 const reviewOf = (s: RunState) => s.solo_review!;
 
@@ -243,6 +182,65 @@ describe("solo run with a reviewer", () => {
     const state = loadRunState(runDir);
     expect(reviewOf(state)).toMatchObject({ send_backs: 0, nudges: 0, reviewer: "qa-member" });
     expect(reviewOf(state).segment_start).toBe(state.reopened?.at(-1)?.at);
+    // The second segment's commit names only its own review, not the first segment's changes_requested and pass.
+    const msg = execFileSync("git", ["-C", env.repo, "log", "-1", "--format=%B", s2.resultBranch!.branch], { encoding: "utf8" });
+    expect(msg.match(/^Reviewed-by: .*$/gm)).toEqual(["Reviewed-by: qa-member [pass]"]);
+    expect(msg).not.toContain("[changes_requested]");
+  });
+
+  it("the reviewer's shared outbox is never routed: a pass written there after the wake is not delivered", async () => {
+    const { project, runDir, task } = setup();
+    const sc = scripted({ review: () => "fail" });
+    const shared = path.join(runDir, "mail", "outbox", "qa-member");
+    setFaultHook((step) => {
+      // After the reviewer's wake and its folder check, before anything is routed.
+      if (step === "wake:ready" && sc.reviewInputs.length === 1 && !fs.existsSync(path.join(shared, "late-pass.md"))) write(path.join(shared, "late-pass.md"), verdictMail("pass", 7));
+    });
+    const s = await runTeam({ project, task, runDir, soloAgent: "fe-member", soloReviewer: "qa-member", invoker: sc.invoker, log: () => {} });
+    expect(s.outcome).toBe("partial");
+    expect(inboxOf(runDir, "fe-member").some((m) => m.meta.verdict === "pass" || m.body.includes("Finding 7"))).toBe(false);
+    expect(loadRunState(runDir).reviews?.map((r) => r.verdict)).toEqual(["fail"]);
+  });
+
+  it("a checkout run: the review mail's range and the review record use the checkout's head", async () => {
+    env = makeEnv();
+    initGitRepo(env.repo);
+    const sha = git(env.repo, "rev-parse", "HEAD");
+    const project = env.project();
+    const runDir = path.join(project.paths.runs, "run-1");
+    const task = prepareTask({ text: "build the login page", cwd: env.root, runDir });
+    const plan: WorkspacePlan = { mode: "worktree", leadWorktree: false, taskBranch: "agent-lyceum/run-1/fe-member", baseRef: "origin/main", baseSha: sha, checkoutFrom: "main" };
+    let head = "";
+    const sc = scripted({
+      impl: (i) => {
+        write(path.join(env.repo, "src", "login.ts"), "export const v = 1;\n");
+        git(env.repo, "add", "-A");
+        git(env.repo, "commit", "-qm", "login");
+        head = git(env.repo, "rev-parse", "HEAD");
+        write(path.join(outboxDir(i.project, "fe-member"), "done.md"), doneMail());
+      },
+      review: () => "pass",
+    });
+    const s = await new RunSession({ project, plan, task, runDir, startCheckout: true, soloAgent: "fe-member", soloReviewer: "qa-member", invoker: sc.invoker, log: () => {} }).run();
+    expect(s.outcome).toBe("completed");
+    expect(head).not.toBe(sha);
+    const mail = inboxOf(runDir, "qa-member");
+    expect(mail).toHaveLength(1);
+    expect(mail[0]!.body).toContain(`${sha}..${head}`);
+    expect(loadRunState(runDir).reviews?.at(-1)?.head).toBe(head);
+  });
+});
+
+describe("naming the reviewer", () => {
+  it("a reviewer already on the project is not used: only soloReviewer starts a review", async () => {
+    const { runDir, task } = setup();
+    const sc = scripted({ review: () => "pass" });
+    const s = await runTeam({ project: soloReviewProject(env.project(), "fe-member", "qa-member"), task, runDir, soloAgent: "fe-member", invoker: sc.invoker, log: () => {} });
+    expect(sc.woken).toEqual(["fe-member"]);
+    expect(s.outcome).toBe("completed");
+    const state = loadRunState(runDir);
+    expect(state.solo_review).toBeUndefined();
+    expect(state.schema_version).toBe(2);
   });
 });
 
@@ -255,6 +253,7 @@ describe("the review record and the implementer's prompt", () => {
     const stages: ReviewStage[] = [
       { kind: "implementing" },
       { kind: "review", source: "src1", n: 0, report },
+      { kind: "review", source: "src1", n: 1, report, nudged: true },
       { kind: "judged", source: "src1", n: 0, attempt: "c1-a1", verdict: "changes_requested", reply: { subject: "r", body: "x" }, report },
       { kind: "silent", source: "src1", n: 1, attempt: "c1-a2", exhausted: false, report },
       { kind: "closed", source: "src1", n: 2, verdict: "no-verdict" },

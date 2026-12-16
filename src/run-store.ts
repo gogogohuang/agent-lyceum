@@ -292,7 +292,7 @@ const ReviewReportWire = z.object({
 const ReviewTurn = { source: z.string(), n: z.number().int().min(0) };
 const ReviewStageWire = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("implementing") }),
-  z.object({ kind: z.literal("review"), ...ReviewTurn, report: ReviewReportWire }),
+  z.object({ kind: z.literal("review"), ...ReviewTurn, report: ReviewReportWire, nudged: z.literal(true).optional() }),
   z.object({
     kind: z.literal("judged"),
     ...ReviewTurn,
