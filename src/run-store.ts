@@ -299,6 +299,7 @@ const ReviewStageWire = z.discriminatedUnion("kind", [
     attempt: z.string(),
     verdict: ReviewVerdictWire,
     reply: z.object({ subject: z.string(), body: z.string() }),
+    report: ReviewReportWire,
   }),
   z.object({ kind: z.literal("silent"), ...ReviewTurn, attempt: z.string(), exhausted: z.boolean(), report: ReviewReportWire }),
   z.object({ kind: z.literal("closed"), ...ReviewTurn, verdict: z.union([ReviewVerdictWire, z.literal("no-verdict")]) }),

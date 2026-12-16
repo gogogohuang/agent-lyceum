@@ -37,7 +37,7 @@ export type ReviewStage =
   /** The done passed the contract and verify and waits for the reviewer. `report` is the done's full content. */
   | { kind: "review"; source: string; n: number; report: ReviewReport }
   /** The verdict was read from the winning attempt's directory and is stored here; applying it is a pure function and can be redone. */
-  | { kind: "judged"; source: string; n: number; attempt: string; verdict: ReviewVerdict; reply: { subject: string; body: string } }
+  | { kind: "judged"; source: string; n: number; attempt: string; verdict: ReviewVerdict; reply: { subject: string; body: string }; report: ReviewReport }
   /** No verdict. exhausted=false: nudges are not used up; true: they are, and the run ends partial. */
   | { kind: "silent"; source: string; n: number; attempt: string; exhausted: boolean; report: ReviewReport }
   /** Applied. The run's end reason is stored elsewhere; this only stops a resume from judging again. */
