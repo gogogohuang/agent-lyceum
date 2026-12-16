@@ -349,7 +349,7 @@ agent-lyceum eval tasks --run <id> --json  # 單一 run，JSON 輸出
 - **每個任務。** run id 與名稱、`solo`（`run --agent` 或 Solo 預設）或 `team`、紀錄到的 runtime／model、outcome、結束原因（從未結束的 run 為 `interrupted`）、起訖耗時（重開過的包含 follow-up 之間的等待）、attempt 數（含被強制終止而未寫入紀錄的 wake）、失敗 attempt、retry（同一次 wake 內重叫同一模型）、fallback（切換到備援）、被中斷的 wake、reopen、驗證失敗、`changes_requested` 次數、退回次數（`log.jsonl` 中被退回的 `done` 加上 `changes_requested`；沒有 log 為 `n/a`），以及目前段落的 `done_rejections`。
 - **Token。** input、output、cache read、cache write，按 runtime 分列，不跨 runtime 相加。input 只存在於 `wake-metrics.jsonl`，codex 的 cache 計數也是。`(n/m)` 表示 *m* 次 attempt 中只有 *n* 次回報該值，`n/a` 表示都沒有回報。不估算金額。
 - **驗證與審查。** `verification` 是最後一次重開之後的最後一次 verify 結果。`review` 是那之後每位 reviewer 的最新 verdict（取最差者）。只有紀錄能證明 reviewer 的 runtime 與所有實作者都不同時才採計；run 有固定 `review_head` 時只採計該 commit；`pass` 另需 run 已完成。其餘為 `unknown`。若審查關卡讓 run 停在 partial 則為 `pending`，即使另有 `pass` 紀錄。run 沒有記錄的一律是 `unknown`；`eval tasks` 不會回報 `not_required`。
-- **獨立審查（`review submit`）。** `review-ledger.jsonl` 的紀錄以 run id 併回實作任務，同一個 `review_id` 只算一次。最後一次重開之後、針對目前交付 head 的最新一筆決定 `review`，優先於 run 自己的紀錄；前提是它的 `input_digest` 與目前的需求（task、follow-up、repo 指引檔）相同，且依 ledger 與 wake 紀錄，reviewer 的 runtime 都不是寫程式用過的（寫入型 wake 沒有紀錄 runtime 時視為無法確認）。和其他審查一樣，`pass` 需要 run 已完成（停在 `partial` 等審查的仍是 `pending`），有固定 `review_head` 時必須相符。每一筆 `changes_requested` 都計入 `changesRequested` 與 `sentBack`。審查 usage 以 `review tokens (partial)` 按 reviewer runtime 另列，不併入任務 token；output 最高的排行兩者相加。被拒絕、失敗與 fallback 的嘗試不在 ledger。ledger 有無法解析的行或讀不到時，所有 `review` 都是 `unknown`（`ledgerCorrupt=1`，或 `ledgerError` 附錯誤代碼）。
+- **獨立審查（`review submit`）。** `review-ledger.jsonl` 的紀錄以 run id 併回實作任務，同一個 `review_id` 只算一次。最後一次重開之後、針對目前交付 head 的最新一筆決定 `review`，優先於 run 自己的紀錄；前提是它的 `input_digest` 與目前的需求（task、follow-up、repo 指引檔）相同，且依 ledger 與 wake 紀錄，reviewer 的 runtime 都不是寫程式用過的（寫入型 wake 沒有紀錄 runtime 時視為無法確認）。與 run 的 outcome 無關，也不改寫 run：停在 `partial` 等這次審查的 run 顯示 `outcome=partial review=pass`。有固定 `review_head` 時必須相符。`gate` 是另外的第三個值：`review gate`（同一套程式）現在的答案，`passed`、`rejected` 附原因代碼、`unknown`，ledger 沒有該 run 的審查時為 `n/a`。因為是當下重算，result branch 之後被刪除或移動的交付會是 `rejected(head-moved)`。每一筆 `changes_requested` 都計入 `changesRequested` 與 `sentBack`。審查 usage 以 `review tokens (partial)` 按 reviewer runtime 另列，不併入任務 token；output 最高的排行兩者相加。被拒絕、失敗與 fallback 的嘗試不在 ledger。ledger 有無法解析的行或讀不到時，所有 `review` 都是 `unknown`（`ledgerCorrupt=1`，或 `ledgerError` 附錯誤代碼）。
 - **彙總。** 各 outcome 與狀態的數量、以「有最終結果的任務」為分母的通過數（並列出占全部任務幾個）、任務與 review run 各自按 runtime 的 token、各 runtime 中 output token 最高（附回報該值的 attempt 數）與退回最多的各至多三個 run id、所有 failed、blocked、cancelled 或中斷的 run（含續跑後完成者），以及 metrics 讀取時排除的內容。round 不在 run 紀錄內的 metrics 列不計入。
 
 `retries` 需要 metrics 列，所以舊 run 顯示 `n/a`。審查通過不代表正確，任務之間的差異也不是因果。
@@ -362,13 +362,13 @@ tasks 2  review runs 1  tidy runs 0  期間 2026-01-05T09:00:00.000Z .. 2026-01-
 20260105T090000000Z-example-a  add-export
   solo  claude-code/model-a  outcome=completed  end=done  elapsed=720s
   attempts=1  failed=0  retries=0 (1/1)  fallbacks=0  interrupted=0  reopens=0
-  verification=pass  review=unknown  verifyFailures=0  changesRequested=0  sentBack=0  doneRejections=0
+  verification=pass  review=unknown  gate=n/a  verifyFailures=0  changesRequested=0  sentBack=0  doneRejections=0
   tokens[claude-code]  input=120  output=4200  cacheRead=90000  cacheWrite=8000  attempts=1
 
 20260106T090000000Z-example-b  fix-login
   team  claude-code/model-a, codex/model-b  outcome=partial  end=done  elapsed=2400s（含 follow-up 間閒置）
   attempts=3  failed=1  retries=1 (3/3)  fallbacks=0  interrupted=0  reopens=1
-  verification=fail  review=changes_requested  verifyFailures=1  changesRequested=1  sentBack=2  doneRejections=0
+  verification=fail  review=changes_requested  gate=n/a  verifyFailures=1  changesRequested=1  sentBack=2  doneRejections=0
   tokens[claude-code]  input=280  output=9400  cacheRead=n/a  cacheWrite=n/a  attempts=2
   tokens[codex]  input=15000  output=1500  cacheRead=n/a  cacheWrite=n/a  attempts=1
 
@@ -376,12 +376,13 @@ Review runs（unlinked：沒有紀錄可對應到實作任務，不計入任務�
 20260107T090000000Z-example-c  review-login
   solo  codex/model-b  outcome=completed  end=done  elapsed=240s
   attempts=1  failed=0  retries=n/a  fallbacks=0  interrupted=0  reopens=0
-  verification=unknown  review=unknown  verifyFailures=0  changesRequested=0  sentBack=0  doneRejections=0
+  verification=unknown  review=unknown  gate=n/a  verifyFailures=0  changesRequested=0  sentBack=0  doneRejections=0
   tokens[codex]  input=n/a  output=900  cacheRead=n/a  cacheWrite=n/a  attempts=1
 
 outcome  completed=1  partial=1  blocked=0  failed=0  waiting=0  cancelled=0  unknown=0
 verification  pass=1  fail=1  unknown=0  通過 1/2 (50%)，可判定 2/2
 review  pass=0  changes_requested=1  fail=0  pending=0  unknown=1  通過 0/1 (0%)，可判定 1/2
+delivery gate  passed=0  rejected=0  unknown=0  n/a=2
 tokens[claude-code]  input=400  output=13600  cacheRead=90000 (1/3)  cacheWrite=8000 (1/3)  attempts=3
 tokens[codex]  input=15000  output=1500  cacheRead=n/a  cacheWrite=n/a  attempts=1
 review runs tokens[codex]  input=n/a  output=900  cacheRead=n/a  cacheWrite=n/a  attempts=1

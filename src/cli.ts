@@ -1368,6 +1368,7 @@ evalCmd
         ...loadEvalRuns(pr.paths.runs, pr.lead, pr),
         ledger: loadTaskLedger(ledgerPath(home(), pr.name)),
         repoDir: pr.dir,
+        gate: (implRunId) => gateWithFacts(collectFacts({ home: home(), project: pr.name, implRunId })),
         ...(opts.window !== undefined ? { window: Number(opts.window) } : {}),
         ...(opts.run !== undefined ? { run: opts.run } : {}),
       });

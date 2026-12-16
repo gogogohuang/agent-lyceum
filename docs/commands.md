@@ -349,7 +349,7 @@ One run is one task (a follow-up reopens the same run). `--window n` keeps the *
 - **Per task.** Run id and name, `solo` (`run --agent` or a Solo default) or `team`, the runtimes/models recorded, outcome, end reason (`interrupted` when the run never ended), start-to-end elapsed time (after a reopen it includes the wait between follow-ups), attempts (including a wake a killed run never recorded), failed attempts, retries (the same model again within one wake), fallbacks (a switch to a backup), interrupted wakes, reopens, verify failures, `changes_requested` verdicts, times sent back (rejected `done` reports in `log.jsonl` plus `changes_requested`; `n/a` without a log) and `done_rejections` of the current segment.
 - **Tokens.** Input, output, cache read and cache write, per runtime and never added across runtimes. Input exists only in `wake-metrics.jsonl`; codex cache counts too. `(n/m)` means only *n* of *m* attempts reported the value, and `n/a` means none did. No money is estimated.
 - **Verification and review.** `verification` is the last verify result since the last reopen. `review` is the latest verdict per reviewer since then (the worst one wins). A verdict counts only when the records show the reviewer ran on a runtime none of the implementers ran on; when the run pinned a `review_head`, only for that commit; and a `pass` only on a run that completed. Anything else is `unknown`. It is `pending` when the review gate left the run partial, even if some `pass` was recorded. Anything the run did not record is `unknown`; `eval tasks` never reports `not_required`.
-- **Independent reviews (`review submit`).** `review-ledger.jsonl` entries are joined to their implementation run by run id, once per `review_id`. The newest entry for the delivered head since the last reopen decides `review`, ahead of the run's own records, only when its `input_digest` matches the requirements as they are now (task, follow-ups, repo instruction files), and the reviewer's runtime is none the run's code was written on, by both the ledger and the recorded wakes (a writing wake with no recorded runtime leaves it unconfirmed). As for any review, a `pass` needs a completed run (a run left `partial` pending review stays `pending`) and a pinned `review_head` must match. Every `changes_requested` adds to `changesRequested` and `sentBack`. Their usage is listed as `review tokens (partial)`, by reviewer runtime, apart from the task's tokens; the highest-output ranking adds both. Refused, failed and fallback attempts are not in the ledger. A ledger line that does not parse, or a ledger that cannot be read, makes every `review` `unknown` (`ledgerCorrupt=1`, or `ledgerError` with the error code).
+- **Independent reviews (`review submit`).** `review-ledger.jsonl` entries are joined to their implementation run by run id, once per `review_id`. The newest entry for the delivered head since the last reopen decides `review`, ahead of the run's own records, only when its `input_digest` matches the requirements as they are now (task, follow-ups, repo instruction files), and the reviewer's runtime is none the run's code was written on, by both the ledger and the recorded wakes (a writing wake with no recorded runtime leaves it unconfirmed). The run's outcome does not matter and is never rewritten: a run left `partial` waiting for this review shows `outcome=partial review=pass`. A pinned `review_head` must match. `gate` is a third, separate value: what `review gate` (the same code) answers now, `passed`, `rejected` with its reason code, `unknown`, or `n/a` when the ledger has no review of the run. Being a current check, it rejects a delivery whose result branch has since been deleted or moved (`head-moved`). Every `changes_requested` adds to `changesRequested` and `sentBack`. Their usage is listed as `review tokens (partial)`, by reviewer runtime, apart from the task's tokens; the highest-output ranking adds both. Refused, failed and fallback attempts are not in the ledger. A ledger line that does not parse, or a ledger that cannot be read, makes every `review` `unknown` (`ledgerCorrupt=1`, or `ledgerError` with the error code).
 - **Summary.** Counts per outcome and status, pass counts over the tasks with a final result (with how many of all tasks that is), tokens per runtime for tasks and for review runs, up to three run ids with the highest output tokens per runtime (with how many attempts reported them) and the most often sent back, every failed, blocked, cancelled or interrupted run (including one that was resumed and finished), and what the metrics reader set aside. Metrics rows whose round the run never recorded are not counted.
 
 `retries` needs metrics rows, so older runs show `n/a`. A review pass is not correctness, and differences between tasks are not causes.
@@ -362,13 +362,13 @@ tasks 2  review runs 1  tidy runs 0  期間 2026-01-05T09:00:00.000Z .. 2026-01-
 20260105T090000000Z-example-a  add-export
   solo  claude-code/model-a  outcome=completed  end=done  elapsed=720s
   attempts=1  failed=0  retries=0 (1/1)  fallbacks=0  interrupted=0  reopens=0
-  verification=pass  review=unknown  verifyFailures=0  changesRequested=0  sentBack=0  doneRejections=0
+  verification=pass  review=unknown  gate=n/a  verifyFailures=0  changesRequested=0  sentBack=0  doneRejections=0
   tokens[claude-code]  input=120  output=4200  cacheRead=90000  cacheWrite=8000  attempts=1
 
 20260106T090000000Z-example-b  fix-login
   team  claude-code/model-a, codex/model-b  outcome=partial  end=done  elapsed=2400s（含 follow-up 間閒置）
   attempts=3  failed=1  retries=1 (3/3)  fallbacks=0  interrupted=0  reopens=1
-  verification=fail  review=changes_requested  verifyFailures=1  changesRequested=1  sentBack=2  doneRejections=0
+  verification=fail  review=changes_requested  gate=n/a  verifyFailures=1  changesRequested=1  sentBack=2  doneRejections=0
   tokens[claude-code]  input=280  output=9400  cacheRead=n/a  cacheWrite=n/a  attempts=2
   tokens[codex]  input=15000  output=1500  cacheRead=n/a  cacheWrite=n/a  attempts=1
 
@@ -376,12 +376,13 @@ Review runs（unlinked：沒有紀錄可對應到實作任務，不計入任務�
 20260107T090000000Z-example-c  review-login
   solo  codex/model-b  outcome=completed  end=done  elapsed=240s
   attempts=1  failed=0  retries=n/a  fallbacks=0  interrupted=0  reopens=0
-  verification=unknown  review=unknown  verifyFailures=0  changesRequested=0  sentBack=0  doneRejections=0
+  verification=unknown  review=unknown  gate=n/a  verifyFailures=0  changesRequested=0  sentBack=0  doneRejections=0
   tokens[codex]  input=n/a  output=900  cacheRead=n/a  cacheWrite=n/a  attempts=1
 
 outcome  completed=1  partial=1  blocked=0  failed=0  waiting=0  cancelled=0  unknown=0
 verification  pass=1  fail=1  unknown=0  通過 1/2 (50%)，可判定 2/2
 review  pass=0  changes_requested=1  fail=0  pending=0  unknown=1  通過 0/1 (0%)，可判定 1/2
+delivery gate  passed=0  rejected=0  unknown=0  n/a=2
 tokens[claude-code]  input=400  output=13600  cacheRead=90000 (1/3)  cacheWrite=8000 (1/3)  attempts=3
 tokens[codex]  input=15000  output=1500  cacheRead=n/a  cacheWrite=n/a  attempts=1
 review runs tokens[codex]  input=n/a  output=900  cacheRead=n/a  cacheWrite=n/a  attempts=1

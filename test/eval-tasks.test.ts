@@ -6,9 +6,11 @@ import { loadEvalRuns } from "../src/eval-metrics.js";
 import { buildTaskReport, formatTasks, loadTaskLedger } from "../src/eval-tasks.js";
 import { SOLO_REVIEW_PENDING } from "../src/review-gate.js";
 import { collectRequirements, inputDigest } from "../src/review-input.js";
-import type { LedgerEntry } from "../src/review-ledger.js";
+import { collectFacts, gateWithFacts } from "../src/review-facts.js";
+import { appendEntry, type LedgerEntry } from "../src/review-ledger.js";
 import { buildWakeMetricRow, WAKE_METRICS_FILE } from "../src/wake-metrics.js";
 import { git, initGitRepo } from "./helpers.js";
+import { makeReviewFixture, type ReviewFixture } from "./review-fixture.js";
 
 let dir: string;
 beforeEach(() => {
@@ -352,12 +354,44 @@ describe("eval tasks: review ledger", () => {
     expect(r.summary.reviewPass).toEqual({ passed: 1, determined: 1, total: 1 });
   });
 
-  it("never counts a pass on a run that did not complete, but keeps its changes_requested", () => {
+  it("takes a ledger verdict whatever the run's outcome, and leaves the outcome as recorded", () => {
     mkDelivered("waiting", { outcome: "partial", outcome_note: SOLO_REVIEW_PENDING });
-    mkDelivered("cancelled", { outcome: "cancelled", end_reason: "cancelled" });
     mkDelivered("returned", { outcome: "partial", outcome_note: SOLO_REVIEW_PENDING });
-    const r = withLedger([entry("waiting"), entry("cancelled"), entry("returned", { verdict: "changes_requested" })]);
-    expect(reviewOf(r)).toEqual({ waiting: "pending", cancelled: "unknown", returned: "changes_requested" });
+    const r = withLedger([entry("waiting"), entry("returned", { verdict: "changes_requested" })]);
+    expect(reviewOf(r)).toEqual({ waiting: "pass", returned: "changes_requested" });
+    expect(r.tasks.map((t) => t.outcome)).toEqual(["partial", "partial"]);
+    expect(r.summary.reviewPass).toEqual({ passed: 1, determined: 2, total: 2 });
+  });
+
+  it("reports the delivery gate's own answer beside the verdict, only for tasks the ledger reviewed", () => {
+    mkDelivered("ok", { outcome: "partial" });
+    mkDelivered("moved", { outcome: "partial" });
+    mkDelivered("broken", { outcome: "partial" });
+    mkRun("unreviewed");
+    const entries = [entry("ok"), entry("moved"), entry("broken")];
+    const loaded = loadEvalRuns(dir, "lead");
+    const asked: string[] = [];
+    const r = buildTaskReport({
+      runs: loaded.runs,
+      skipped: 0,
+      inFlight: 0,
+      repoDir: repo,
+      ledger: { entries, corrupt: false },
+      gate: (id) => {
+        asked.push(id);
+        if (id === "broken") throw new Error("boom");
+        return id === "ok" ? { ok: true, entry: entries[0]! } : { ok: false, reason: "head-moved", detail: "x" };
+      },
+    });
+    expect(Object.fromEntries(r.tasks.map((t) => [t.id, [t.review, t.gate, t.gateReason]]))).toEqual({
+      ok: ["pass", "passed", undefined],
+      moved: ["pass", "rejected", "head-moved"],
+      broken: ["pass", "unknown", undefined],
+      unreviewed: ["unknown", "n/a", undefined],
+    });
+    expect(asked.sort()).toEqual(["broken", "moved", "ok"]);
+    expect(r.summary.gate).toEqual({ passed: 1, rejected: 1, unknown: 1, "n/a": 1 });
+    expect(formatTasks(r)).toContain("gate=rejected(head-moved)");
   });
 
   it("lets the latest entry decide and counts every changes_requested as sent back", () => {
@@ -432,5 +466,37 @@ describe("eval tasks: review ledger", () => {
     expect(r.tasks[0]).toMatchObject({ review: "unknown", outcome: "completed" });
     expect(r.ledgerError).toBe("EISDIR");
     expect(formatTasks(r)).toContain("EISDIR");
+  });
+});
+
+describe("eval tasks: with #189's own delivery gate", () => {
+  let fx: ReviewFixture;
+  afterEach(() => fx.env.cleanup());
+
+  it("shows a partial run that passed the external gate as partial, pass and passed, without rewriting it", () => {
+    fx = makeReviewFixture();
+    const row1 = buildWakeMetricRow({ runId: fx.runId, round: 1, agentId: "lead", reason: "init", attempt: 0, ok: true, runtime: "claude-code" });
+    fs.writeFileSync(path.join(fx.runDir, WAKE_METRICS_FILE), `${JSON.stringify(row1)}\n`);
+    const facts = () => collectFacts({ home: fx.env.home, project: "demo", implRunId: fx.runId });
+    appendEntry(fx.ledger, {
+      v: 1,
+      impl_run_id: fx.runId,
+      review_id: "r1",
+      base: fx.base,
+      head: fx.head,
+      input_digest: facts().facts.inputDigest!,
+      verify_head: fx.head,
+      impl_runtime: "claude-code",
+      reviewer_runtime: "codex",
+      reviewer_model: null,
+      verdict: "pass",
+      attempt_no: 1,
+      at: "2026-12-16T02:00:00.000Z",
+    });
+    const state = fs.readFileSync(path.join(fx.runDir, "state.json"));
+    const loaded = loadEvalRuns(path.dirname(fx.runDir), "lead");
+    const r = buildTaskReport({ ...loaded, repoDir: fx.env.repo, ledger: loadTaskLedger(fx.ledger), gate: () => gateWithFacts(facts()) });
+    expect(r.tasks[0]).toMatchObject({ outcome: "partial", review: "pass", gate: "passed" });
+    expect(fs.readFileSync(path.join(fx.runDir, "state.json"))).toEqual(state);
   });
 });
