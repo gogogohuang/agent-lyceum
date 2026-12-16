@@ -43,6 +43,7 @@ import { formatChanges, formatTrend } from "./eval-report.js";
 import { buildContextAudit, formatContextAudit } from "./eval-context.js";
 import { aggregateWakeMetrics, formatWakes, pickEvalRunById, takeRecentRuns } from "./eval-wakes.js";
 import { evalJsonExtras } from "./eval-view.js";
+import { buildTaskReport, formatTasks } from "./eval-tasks.js";
 
 const program = new Command();
 program
@@ -1154,7 +1155,7 @@ const evalCmd = program
   .summary("Compare run results across windows and across config changes (reads only)")
   .description(
     "Read-only. Compares runs by clean completion (outcome completed and end_reason done), median rounds and median output tokens; also aggregates per-wake metrics.\n\n" +
-      "Subcommands:\n  - trend: one line per window of runs, oldest first\n  - changes: before/after windows around each config change recorded in the run snapshots\n  - wakes: aggregates from wake-metrics.jsonl with coverage against state.wakes\n  - context: duplicate-context audit of the configured files (same-prompt and cross-file)\n\n" +
+      "Subcommands:\n  - trend: one line per window of runs, oldest first\n  - changes: before/after windows around each config change recorded in the run snapshots\n  - wakes: aggregates from wake-metrics.jsonl with coverage against state.wakes\n  - context: duplicate-context audit of the configured files (same-prompt and cross-file)\n  - tasks: cost and delivery quality per task, with the runs worth a look\n\n" +
       "The trend/changes numbers are correlations, not causes. Only runs started after snapshots were added can be tied to a config change. Eval never writes to runs/.",
   );
 
@@ -1243,6 +1244,28 @@ evalCmd
       }
       const report = buildContextAudit(pr, runs);
       console.log(opts.json ? JSON.stringify(report, null, 2) : formatContextAudit(report));
+    } catch (e) {
+      fail(e instanceof ConfigError ? e.message : (e as Error).message);
+    }
+  });
+
+evalCmd
+  .command("tasks")
+  .description("Cost, reliability and verification/review status per task, from recorded runs. Read-only.")
+  .option("-p, --project <name>")
+  .option("--window <n>", "only the n most recent tasks (default: all)")
+  .option("--run <id>", "exactly this finished run id")
+  .option("--json", "print JSON")
+  .action((opts: { project?: string; window?: string; run?: string; json?: boolean }) => {
+    try {
+      if (opts.window !== undefined && !/^[1-9][0-9]*$/.test(opts.window)) fail("--window must be a positive integer.");
+      const pr = loadProject(opts.project);
+      const report = buildTaskReport({
+        ...loadEvalRuns(pr.paths.runs, pr.lead, pr),
+        ...(opts.window !== undefined ? { window: Number(opts.window) } : {}),
+        ...(opts.run !== undefined ? { run: opts.run } : {}),
+      });
+      console.log(opts.json ? JSON.stringify(report, null, 2) : formatTasks(report));
     } catch (e) {
       fail(e instanceof ConfigError ? e.message : (e as Error).message);
     }
