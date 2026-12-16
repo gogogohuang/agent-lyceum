@@ -284,7 +284,7 @@ agent-lyceum 會驗證結果：整理前存在的每個檔案，都必須還在�
 
 ## eval
 
-**用法：** `eval trend [-p name] [--playbook type] [--window n] [--json]` · `eval changes [-p name] [--playbook type] [--window n] [--json]` · `eval wakes [-p name] [--playbook type] [--window n] [--run id] [--json]` · `eval context [-p name] [--playbook type] [--window n] [--run id] [--json]`
+**用法：** `eval trend [-p name] [--playbook type] [--window n] [--json]` · `eval changes [-p name] [--playbook type] [--window n] [--json]` · `eval wakes [-p name] [--playbook type] [--window n] [--run id] [--json]` · `eval context [-p name] [--playbook type] [--window n] [--run id] [--json]` · `eval tasks [-p name] [--window n] [--run id] [--json]`
 
 讀取專案的 run 並做比較。每個 eval 子指令都只讀取，絕不寫入 `runs/`。
 
@@ -292,6 +292,7 @@ agent-lyceum 會驗證結果：整理前存在的每個檔案，都必須還在�
 - `eval changes`：找出每一個 run 的設定快照與前一個 run 不同的分界點（`AGENT.md` 改變、`COMMON.md` 改變、生效中的 records 新增或移除、agent-lyceum 版本改變），並顯示分界前後的同樣數字。每一側取最靠近分界、同 playbook 的至多 `--window` 個 run，並以相鄰分界為界；任一側都不會越過沒有快照的 run 往前取。
 - `eval wakes`：彙總每個已結束 run 的 `wake-metrics.jsonl`，並對照 `state.wakes` 報告覆蓋率。詳見下方。
 - `eval context`：稽核設定的 prompt 檔案中重複的內容。詳見下方。
+- `eval tasks`：每個任務的成本、可靠性與驗證／審查狀態。詳見下方。
 - `--playbook type`：只看該 playbook 的 run。playbook 取自 lead 在該 run 寄出的第一個任務（沒有則為 `unknown`）。篩完沒有 run 時輸出 `無資料`，退出碼為 `0`；`context` 例外：仍會輸出靜態視圖，注入次數顯示 `n/a`。
 - `--window n`：必須是正整數，否則退出碼為 `1`。對 `trend`/`changes` 是視窗大小（預設 10）；對 `wakes` 與 `context` 表示只取最近 *n* 個已選 run（預設：全部已選 run）。
 - `--run id`（僅 `wakes` 與 `context`）：只看該已結束的 run。未知或仍在進行中的 id 會以退出碼 `1` 並給出清楚訊息。
@@ -300,6 +301,64 @@ agent-lyceum 會驗證結果：整理前存在的每個檔案，都必須還在�
 **指標（trend/changes）。** *乾淨完成* 指 `outcome: completed` 且 `end_reason: done`。rounds 與 output tokens 取自 `state.json`。少於 5 個 run 的視窗顯示 `樣本不足`，不給比率或中位數；`eval changes` 也不比較少於 5 個 run 的一側。`state.json` 讀不了的 run 會被略過，並在輸出中列出略過的數量。沒有有效 `eval-snapshot.json` 的 run 也會計數（`N 個 run 沒有快照（snapshot missing）`）；快照少於 2 個時，`eval changes` 顯示 `快照不足，無法判斷設定變動`，而不是回報沒有變動。`--json` 輸出含 `skipped` 與 `snapshotMissing`。
 
 **限制（trend/changes）。** 這些數字是相關，非因果：任務難度各異，playbook 只是粗略的控制。只有此功能之後開始的 run 才有 `eval-snapshot.json`；較舊的 run 仍會出現在 `eval trend`，但無法對應到設定變動。
+
+### eval tasks
+
+`eval tasks [-p name] [--window n] [--run id] [--json]` 從已結束 run 既有的紀錄，列出每個任務的成本與交付品質。不呼叫模型，也不寫入任何東西。
+
+```sh
+agent-lyceum eval tasks --window 10        # 最近 10 個任務
+agent-lyceum eval tasks --run <id> --json  # 單一 run，JSON 輸出
+```
+
+一個 run 算一個任務（follow-up 會重開同一個 run）。`--window n` 取最近 *n* 個任務，以及從其中最早一個之後開始的 review run 與 tidy run。
+
+- **不計入任務。** review run（任務帶有 `review_base`／`review_head`，且每次 wake 都是唯讀；被中斷的 wake 不列入判斷）另列並標 `unlinked`：沒有紀錄可知道它審的是哪個實作 run，所以它的成本不併入任何任務。`tidy` run 只計數量。
+- **每個任務。** run id 與名稱、`solo`（`run --agent` 或 Solo 預設）或 `team`、紀錄到的 runtime／model、outcome、結束原因（從未結束的 run 為 `interrupted`）、起訖耗時（重開過的包含 follow-up 之間的等待）、attempt 數（含被強制終止而未寫入紀錄的 wake）、失敗 attempt、retry（同一次 wake 內重叫同一模型）、fallback（切換到備援）、被中斷的 wake、reopen、驗證失敗、`changes_requested` 次數、退回次數（`log.jsonl` 中被退回的 `done` 加上 `changes_requested`；沒有 log 為 `n/a`），以及目前段落的 `done_rejections`。
+- **Token。** input、output、cache read、cache write，按 runtime 分列，不跨 runtime 相加。input 只存在於 `wake-metrics.jsonl`，codex 的 cache 計數也是。`(n/m)` 表示 *m* 次 attempt 中只有 *n* 次回報該值，`n/a` 表示都沒有回報。不估算金額。
+- **驗證與審查。** `verification` 是最後一次重開之後的最後一次 verify 結果。`review` 是那之後每位 reviewer 的最新 verdict（取最差者）。只有紀錄能證明 reviewer 的 runtime 與所有實作者都不同時才採計；run 有固定 `review_head` 時只採計該 commit；`pass` 另需 run 已完成。其餘為 `unknown`。若審查關卡讓 run 停在 partial 則為 `pending`，即使另有 `pass` 紀錄。run 沒有記錄的一律是 `unknown`；`eval tasks` 不會回報 `not_required`。
+- **彙總。** 各 outcome 與狀態的數量、以「有最終結果的任務」為分母的通過數（並列出占全部任務幾個）、任務與 review run 各自按 runtime 的 token、各 runtime 中 output token 最高（附回報該值的 attempt 數）與退回最多的各至多三個 run id、所有 failed、blocked、cancelled 或中斷的 run（含續跑後完成者），以及 metrics 讀取時排除的內容。round 不在 run 紀錄內的 metrics 列不計入。
+
+`retries` 需要 metrics 列，所以舊 run 顯示 `n/a`。審查通過不代表正確，任務之間的差異也不是因果。
+
+**報表範例。** 虛構的 run：兩個任務與一個獨立 review run。欄位名稱與狀態值維持英文。
+
+```text
+tasks 2  review runs 1  tidy runs 0  期間 2026-01-05T09:00:00.000Z .. 2026-01-07T09:00:00.000Z
+
+20260105T090000000Z-example-a  add-export
+  solo  claude-code/model-a  outcome=completed  end=done  elapsed=720s
+  attempts=1  failed=0  retries=0 (1/1)  fallbacks=0  interrupted=0  reopens=0
+  verification=pass  review=unknown  verifyFailures=0  changesRequested=0  sentBack=0  doneRejections=0
+  tokens[claude-code]  input=120  output=4200  cacheRead=90000  cacheWrite=8000  attempts=1
+
+20260106T090000000Z-example-b  fix-login
+  team  claude-code/model-a, codex/model-b  outcome=partial  end=done  elapsed=2400s（含 follow-up 間閒置）
+  attempts=3  failed=1  retries=1 (3/3)  fallbacks=0  interrupted=0  reopens=1
+  verification=fail  review=changes_requested  verifyFailures=1  changesRequested=1  sentBack=2  doneRejections=0
+  tokens[claude-code]  input=280  output=9400  cacheRead=n/a  cacheWrite=n/a  attempts=2
+  tokens[codex]  input=15000  output=1500  cacheRead=n/a  cacheWrite=n/a  attempts=1
+
+Review runs（unlinked：沒有紀錄可對應到實作任務，不計入任務分母）
+20260107T090000000Z-example-c  review-login
+  solo  codex/model-b  outcome=completed  end=done  elapsed=240s
+  attempts=1  failed=0  retries=n/a  fallbacks=0  interrupted=0  reopens=0
+  verification=unknown  review=unknown  verifyFailures=0  changesRequested=0  sentBack=0  doneRejections=0
+  tokens[codex]  input=n/a  output=900  cacheRead=n/a  cacheWrite=n/a  attempts=1
+
+outcome  completed=1  partial=1  blocked=0  failed=0  waiting=0  cancelled=0  unknown=0
+verification  pass=1  fail=1  unknown=0  通過 1/2 (50%)，可判定 2/2
+review  pass=0  changes_requested=1  fail=0  pending=0  unknown=1  通過 0/1 (0%)，可判定 1/2
+tokens[claude-code]  input=400  output=13600  cacheRead=90000 (1/3)  cacheWrite=8000 (1/3)  attempts=3
+tokens[codex]  input=15000  output=1500  cacheRead=n/a  cacheWrite=n/a  attempts=1
+review runs tokens[codex]  input=n/a  output=900  cacheRead=n/a  cacheWrite=n/a  attempts=1
+待查  output 最高[claude-code]: 20260106T090000000Z-example-b 9400 (2/2), 20260105T090000000Z-example-a 4200 (1/1)
+待查  output 最高[codex]: 20260106T090000000Z-example-b 1500 (1/1)
+待查  退回最多: 20260106T090000000Z-example-b
+待查  失敗／中斷: 無
+metrics diagnostics  orphanRows=0  duplicateRows=0  badLines=0  truncatedReads=0  unreadableFiles=0
+Tokens are what each runtime reported, listed per runtime and never converted to money. (n/m) means only n of m attempts reported the value. Review pass is not correctness, and differences between tasks are not causes.
+```
 
 ### eval context
 

@@ -284,7 +284,7 @@ Only the lead decides a proposal: it accepts it by creating a **new** record and
 
 ## eval
 
-**Usage:** `eval trend [-p name] [--playbook type] [--window n] [--json]` · `eval changes [-p name] [--playbook type] [--window n] [--json]` · `eval wakes [-p name] [--playbook type] [--window n] [--run id] [--json]` · `eval context [-p name] [--playbook type] [--window n] [--run id] [--json]`
+**Usage:** `eval trend [-p name] [--playbook type] [--window n] [--json]` · `eval changes [-p name] [--playbook type] [--window n] [--json]` · `eval wakes [-p name] [--playbook type] [--window n] [--run id] [--json]` · `eval context [-p name] [--playbook type] [--window n] [--run id] [--json]` · `eval tasks [-p name] [--window n] [--run id] [--json]`
 
 Reads the runs of a project and compares them. Every eval subcommand only reads: they never write to `runs/`.
 
@@ -292,6 +292,7 @@ Reads the runs of a project and compares them. Every eval subcommand only reads:
 - `eval changes`: finds every point where the config snapshot of a run differs from the one before it (an `AGENT.md` changed, `COMMON.md` changed, active records were added or removed, or the agent-lyceum version changed) and shows the same numbers for the runs before and after it. Each side takes up to `--window` runs of the same playbook nearest the change, and is bounded by the neighbouring change points. A side never reaches back past a run that has no snapshot.
 - `eval wakes`: aggregates per-wake attempt rows from each finished run's `wake-metrics.jsonl` and reports coverage against `state.wakes`. See below.
 - `eval context`: audits duplicated context in the configured prompt files. See below.
+- `eval tasks`: cost, reliability and verification/review status per task. See below.
 - `--playbook type`: only runs of that playbook. The playbook is read from the first task the lead sent in the run (`unknown` when there is none). If no run is left, the output is `無資料` and the exit code is `0`; `context` is the exception: it still prints the static view, and its injection counts show `n/a`.
 - `--window n`: a positive integer, otherwise the exit code is `1`. For `trend`/`changes` this is the window size (default 10). For `wakes` and `context` it means only the *n* most recent selected runs (default: all selected runs).
 - `--run id` (`wakes` and `context` only): exactly that finished run. Unknown or still in-flight ids exit `1` with a clear message.
@@ -300,6 +301,64 @@ Reads the runs of a project and compares them. Every eval subcommand only reads:
 **Metrics (trend/changes).** *Clean completion* is `outcome: completed` and `end_reason: done`. Rounds and output tokens come from `state.json`. A window with fewer than 5 runs shows `樣本不足` and no rate or median; `eval changes` does not compare a side with fewer than 5 runs. Runs whose `state.json` cannot be read are skipped and counted in the output. Runs without a valid `eval-snapshot.json` are counted too (`N 個 run 沒有快照（snapshot missing）`); with fewer than 2 snapshotted runs `eval changes` says `快照不足，無法判斷設定變動` instead of reporting no change. `--json` carries `skipped` and `snapshotMissing`.
 
 **Limits (trend/changes).** The numbers are correlations, not causes (相關，非因果): tasks differ in difficulty and the playbook is only a rough control. Only runs started after this feature carry `eval-snapshot.json`; older runs still appear in `eval trend` but cannot be tied to a config change.
+
+### eval tasks
+
+`eval tasks [-p name] [--window n] [--run id] [--json]` shows cost and delivery quality per task from what finished runs already recorded. It makes no model call and writes nothing.
+
+```sh
+agent-lyceum eval tasks --window 10        # the 10 most recent tasks
+agent-lyceum eval tasks --run <id> --json  # one run, as JSON
+```
+
+One run is one task (a follow-up reopens the same run). `--window n` keeps the *n* most recent tasks, and the review and tidy runs started since the first of them.
+
+- **Not counted as tasks.** A review run (its task named a `review_base`/`review_head` and every wake was read-only; interrupted wakes are ignored) is listed separately as `unlinked`: nothing records which implementation run it reviewed, so its cost is not added to any task. `tidy` runs are only counted.
+- **Per task.** Run id and name, `solo` (`run --agent` or a Solo default) or `team`, the runtimes/models recorded, outcome, end reason (`interrupted` when the run never ended), start-to-end elapsed time (after a reopen it includes the wait between follow-ups), attempts (including a wake a killed run never recorded), failed attempts, retries (the same model again within one wake), fallbacks (a switch to a backup), interrupted wakes, reopens, verify failures, `changes_requested` verdicts, times sent back (rejected `done` reports in `log.jsonl` plus `changes_requested`; `n/a` without a log) and `done_rejections` of the current segment.
+- **Tokens.** Input, output, cache read and cache write, per runtime and never added across runtimes. Input exists only in `wake-metrics.jsonl`; codex cache counts too. `(n/m)` means only *n* of *m* attempts reported the value, and `n/a` means none did. No money is estimated.
+- **Verification and review.** `verification` is the last verify result since the last reopen. `review` is the latest verdict per reviewer since then (the worst one wins). A verdict counts only when the records show the reviewer ran on a runtime none of the implementers ran on; when the run pinned a `review_head`, only for that commit; and a `pass` only on a run that completed. Anything else is `unknown`. It is `pending` when the review gate left the run partial, even if some `pass` was recorded. Anything the run did not record is `unknown`; `eval tasks` never reports `not_required`.
+- **Summary.** Counts per outcome and status, pass counts over the tasks with a final result (with how many of all tasks that is), tokens per runtime for tasks and for review runs, up to three run ids with the highest output tokens per runtime (with how many attempts reported them) and the most often sent back, every failed, blocked, cancelled or interrupted run (including one that was resumed and finished), and what the metrics reader set aside. Metrics rows whose round the run never recorded are not counted.
+
+`retries` needs metrics rows, so older runs show `n/a`. A review pass is not correctness, and differences between tasks are not causes.
+
+**Sample report.** Made-up runs: two tasks and one independent review run. The report's section labels are in Chinese in every locale (`可判定` = results that could be determined, `待查` = worth a look, `無` = none).
+
+```text
+tasks 2  review runs 1  tidy runs 0  期間 2026-01-05T09:00:00.000Z .. 2026-01-07T09:00:00.000Z
+
+20260105T090000000Z-example-a  add-export
+  solo  claude-code/model-a  outcome=completed  end=done  elapsed=720s
+  attempts=1  failed=0  retries=0 (1/1)  fallbacks=0  interrupted=0  reopens=0
+  verification=pass  review=unknown  verifyFailures=0  changesRequested=0  sentBack=0  doneRejections=0
+  tokens[claude-code]  input=120  output=4200  cacheRead=90000  cacheWrite=8000  attempts=1
+
+20260106T090000000Z-example-b  fix-login
+  team  claude-code/model-a, codex/model-b  outcome=partial  end=done  elapsed=2400s（含 follow-up 間閒置）
+  attempts=3  failed=1  retries=1 (3/3)  fallbacks=0  interrupted=0  reopens=1
+  verification=fail  review=changes_requested  verifyFailures=1  changesRequested=1  sentBack=2  doneRejections=0
+  tokens[claude-code]  input=280  output=9400  cacheRead=n/a  cacheWrite=n/a  attempts=2
+  tokens[codex]  input=15000  output=1500  cacheRead=n/a  cacheWrite=n/a  attempts=1
+
+Review runs（unlinked：沒有紀錄可對應到實作任務，不計入任務分母）
+20260107T090000000Z-example-c  review-login
+  solo  codex/model-b  outcome=completed  end=done  elapsed=240s
+  attempts=1  failed=0  retries=n/a  fallbacks=0  interrupted=0  reopens=0
+  verification=unknown  review=unknown  verifyFailures=0  changesRequested=0  sentBack=0  doneRejections=0
+  tokens[codex]  input=n/a  output=900  cacheRead=n/a  cacheWrite=n/a  attempts=1
+
+outcome  completed=1  partial=1  blocked=0  failed=0  waiting=0  cancelled=0  unknown=0
+verification  pass=1  fail=1  unknown=0  通過 1/2 (50%)，可判定 2/2
+review  pass=0  changes_requested=1  fail=0  pending=0  unknown=1  通過 0/1 (0%)，可判定 1/2
+tokens[claude-code]  input=400  output=13600  cacheRead=90000 (1/3)  cacheWrite=8000 (1/3)  attempts=3
+tokens[codex]  input=15000  output=1500  cacheRead=n/a  cacheWrite=n/a  attempts=1
+review runs tokens[codex]  input=n/a  output=900  cacheRead=n/a  cacheWrite=n/a  attempts=1
+待查  output 最高[claude-code]: 20260106T090000000Z-example-b 9400 (2/2), 20260105T090000000Z-example-a 4200 (1/1)
+待查  output 最高[codex]: 20260106T090000000Z-example-b 1500 (1/1)
+待查  退回最多: 20260106T090000000Z-example-b
+待查  失敗／中斷: 無
+metrics diagnostics  orphanRows=0  duplicateRows=0  badLines=0  truncatedReads=0  unreadableFiles=0
+Tokens are what each runtime reported, listed per runtime and never converted to money. (n/m) means only n of m attempts reported the value. Review pass is not correctness, and differences between tasks are not causes.
+```
 
 ### eval context
 

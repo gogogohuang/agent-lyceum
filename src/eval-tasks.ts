@@ -1,0 +1,449 @@
+/**
+ * `eval tasks` (issue #274): cost and delivery quality per task, from what finished runs already recorded.
+ * Read-only and deterministic. One run is one task (a follow-up reopens the same run). Nothing is inferred
+ * from names: a value the run did not record is `unknown` or n/a, never 0 or a success.
+ */
+import path from "node:path";
+import type { Verdict } from "./attribution.js";
+import { pickEvalRunById } from "./eval-wakes.js";
+import type { EvalRun } from "./eval-metrics.js";
+import { readRegularFileCappedNoFollow } from "./fs-util.js";
+import { REVIEW_PENDING_MARKERS } from "./review-gate.js";
+import { loadRunState, outcomeOf, type RunState } from "./run-store.js";
+import { readWakeMetricsForRun, roundFromWakeId, type WakeMetricsReadDiagnostics } from "./wake-metrics-read.js";
+import { TOKEN_FIELDS, type TokenField, type WakeMetricRow } from "./wake-metrics.js";
+
+/** How many run ids each "look at these" list holds. */
+const LOOK_LIMIT = 3;
+/** Read cap for one log file; the default `log_max_bytes` is 8 MiB. */
+const LOG_LIMIT = 16 * 1024 * 1024;
+/** `log.jsonl` events written when a `done` report was sent back to the lead. */
+const SENT_BACK_EVENTS: ReadonlySet<string> = new Set(["done-rejected", "verify-rejected"]);
+
+export interface TokenSum {
+  /** Sum over the attempts that reported the value; null when none did. */
+  total: number | null;
+  n: number;
+}
+export type RuntimeTokens = Record<TokenField, TokenSum> & { attempts: number };
+/** Keyed by runtime: runtimes count tokens differently, so they are never added together. */
+export type TokensByRuntime = Record<string, RuntimeTokens>;
+
+export type VerificationStatus = "pass" | "fail" | "unknown";
+export type ReviewStatus = Verdict | "pending" | "unknown";
+
+export interface TaskRow {
+  id: string;
+  name?: string;
+  mode: "solo" | "team";
+  runtimes: string[];
+  startedAt?: string;
+  endedAt?: string;
+  elapsedMs: number | null;
+  /** A reopened run's elapsed time includes the wait between follow-ups. */
+  elapsedIncludesIdle: boolean;
+  outcome: string;
+  endReason: string;
+  attempts: number;
+  failedAttempts: number;
+  fallbacks: number;
+  interrupted: number;
+  /** `count` is null when there are no metrics rows; otherwise it covers `rows` of `attempts`. */
+  retries: { count: number | null; rows: number };
+  reopens: number;
+  verifyFailures: number;
+  changesRequested: number;
+  /** Times work was sent back: rejected `done` reports in the run log plus `changes_requested`; null without a log. */
+  sentBack: number | null;
+  doneRejections: number;
+  verification: VerificationStatus;
+  review: ReviewStatus;
+  tokens: TokensByRuntime;
+}
+
+export interface OutputRank {
+  id: string;
+  output: number;
+  /** `n` of this runtime's `attempts` reported output tokens. */
+  n: number;
+  attempts: number;
+}
+
+/** What the metrics reader set aside, so that a short total can be explained. */
+export interface MetricsDiagnostics {
+  orphanRows: number;
+  duplicateRows: number;
+  badLines: number;
+  truncatedReads: number;
+  unreadableFiles: number;
+}
+
+export type ReviewRunRow = TaskRow & { link: "unlinked" };
+
+interface PassCount {
+  passed: number;
+  /** Tasks with a final result; `total - determined` are pending or unknown. */
+  determined: number;
+  total: number;
+}
+
+export interface TaskReport {
+  tasks: TaskRow[];
+  /** Independent review runs. Nothing records which implementation run they reviewed, so they stay separate. */
+  reviewRuns: ReviewRunRow[];
+  tidyRuns: number;
+  skipped: number;
+  inFlight: number;
+  period: { from: string; to: string } | null;
+  diagnostics: MetricsDiagnostics;
+  summary: {
+    tasks: number;
+    outcomes: Record<string, number>;
+    verification: Record<VerificationStatus, number>;
+    review: Record<ReviewStatus, number>;
+    verificationPass: PassCount;
+    reviewPass: PassCount;
+    tokens: TokensByRuntime;
+    reviewRunTokens: TokensByRuntime;
+    look: { highestOutput: Record<string, OutputRank[]>; mostReturned: string[]; failedOrInterrupted: string[] };
+  };
+}
+
+function emptyTokens(): RuntimeTokens {
+  const out = { attempts: 0 } as RuntimeTokens;
+  for (const f of TOKEN_FIELDS) out[f] = { total: null, n: 0 };
+  return out;
+}
+
+function addSum(into: TokenSum, total: number, n: number): void {
+  into.total = (into.total ?? 0) + total;
+  into.n += n;
+}
+
+const STATE_FIELD: Partial<Record<TokenField, "output_tokens" | "cache_read_tokens" | "cache_write_tokens">> = {
+  outputTokens: "output_tokens",
+  cacheReadTokens: "cache_read_tokens",
+  cacheWriteTokens: "cache_write_tokens",
+};
+
+function sumsFor(tokens: TokensByRuntime, runtime: string): RuntimeTokens {
+  const found = tokens[runtime];
+  if (found) return found;
+  const made = emptyTokens();
+  tokens[runtime] = made;
+  return made;
+}
+
+/** One attempt per round: the metrics row when it has the value, else the wake record (which has no input tokens). */
+function attemptTokens(wakes: RunState["wakes"], rowBy: Map<number, WakeMetricRow>): TokensByRuntime {
+  const out: TokensByRuntime = {};
+  for (const w of wakes) {
+    const r = rowBy.get(w.round);
+    const sums = sumsFor(out, r?.runtime ?? w.runtime ?? "unknown");
+    sums.attempts++;
+    for (const f of TOKEN_FIELDS) {
+      const stateField = STATE_FIELD[f];
+      const v = r?.[f] ?? (stateField ? w[stateField] : undefined);
+      if (typeof v === "number") addSum(sums[f], v, 1);
+    }
+  }
+  return out;
+}
+
+function mergeTokens(rows: TaskRow[]): TokensByRuntime {
+  const out: TokensByRuntime = {};
+  for (const row of rows) {
+    for (const [runtime, t] of Object.entries(row.tokens)) {
+      const sums = sumsFor(out, runtime);
+      sums.attempts += t.attempts;
+      for (const f of TOKEN_FIELDS) if (t[f].total !== null) addSum(sums[f], t[f].total, t[f].n);
+    }
+  }
+  return out;
+}
+
+/**
+ * Whether a reviewer's verdict is known to be an independent one: files were integrated by someone, and the
+ * reviewer ran on a runtime none of those authors ran on. Anything not recorded makes it unconfirmed.
+ */
+function independentReviewer(s: RunState, since: string, runtimeOf: (w: RunState["wakes"][number]) => string | undefined): (reviewer: string) => boolean {
+  const runtimes = (agent: string): (string | undefined)[] => (s.wakes ?? []).filter((w) => w.agent === agent && w.at >= since && w.error !== "interrupted").map(runtimeOf);
+  const authors = (s.implementers ?? []).filter((i) => !since || (i.at !== undefined && i.at >= since)).map((i) => runtimes(i.agent));
+  const known = authors.length > 0 && authors.every((a) => a.length > 0 && a.every((r) => r !== undefined));
+  const used = new Set(authors.flat());
+  return (reviewer) => {
+    const mine = runtimes(reviewer);
+    return known && mine.length > 0 && mine.every((r) => r !== undefined && !used.has(r));
+  };
+}
+
+/**
+ * The last verify result, and the latest verdict per reviewer, since the last reopen. Only verdicts of a confirmed
+ * independent reviewer count (for the pinned head, when there is one), a `pass` only on a delivery that completed,
+ * and a review the gate left pending is never turned into a pass.
+ */
+function statuses(s: RunState, runtimeOf: (w: RunState["wakes"][number]) => string | undefined): { verification: VerificationStatus; review: ReviewStatus } {
+  const since = s.reopened?.at(-1)?.at ?? "";
+  const lastVerify = (s.verify ?? []).filter((v) => v.at >= since).at(-1);
+  const independent = independentReviewer(s, since, runtimeOf);
+  const applicable = (s.reviews ?? []).filter((r) => r.at >= since && (!s.review_target || r.head === s.review_target.head) && independent(r.reviewer));
+  const latest = new Map(applicable.map((r) => [r.reviewer, r.verdict]));
+  const verdicts = new Set<string>(latest.values());
+  const delivered = s.outcome === "completed" && s.end_reason === "done";
+  const verdict = (["fail", "changes_requested", "pass"] as const).find((v) => verdicts.has(v) && (v !== "pass" || delivered));
+  const pending = REVIEW_PENDING_MARKERS.some((m) => s.outcome_note?.includes(m));
+  return {
+    verification: lastVerify ? (lastVerify.passed ? "pass" : "fail") : "unknown",
+    review: pending && (verdict === undefined || verdict === "pass") ? "pending" : (verdict ?? "unknown"),
+  };
+}
+
+/** The recorded wakes, plus those still marked active: a killed run keeps them there until a resume records them. */
+function allWakes(s: RunState): RunState["wakes"] {
+  const unrecorded = Object.entries(s.active ?? {}).map(([agent, a]) => ({ round: a.round, agent, at: a.since, duration_ms: 0, ok: false, handling: a.handling, error: "interrupted" }));
+  return [...(s.wakes ?? []), ...unrecorded].sort((a, b) => a.round - b.round);
+}
+
+/** How often the run log says a `done` was sent back; null when there is no readable log to say. */
+function loggedSendBacks(runDir: string): number | null {
+  let count: number | null = null;
+  for (const name of ["log.1.jsonl", "log.jsonl"]) {
+    const read = readRegularFileCappedNoFollow(path.join(runDir, name), LOG_LIMIT);
+    if (!read.ok) continue;
+    if (read.truncated) return null;
+    count ??= 0;
+    for (const line of read.buf.toString("utf8").split("\n")) {
+      try {
+        if (SENT_BACK_EVENTS.has((JSON.parse(line) as { event?: string }).event ?? "")) count++;
+      } catch {
+        // a torn or empty line says nothing
+      }
+    }
+  }
+  return count;
+}
+
+/**
+ * A retry calls the same model again within one wake; a fallback moves to a backup. Without a metrics row there is
+ * no attempt number, so a repeat is told by the same agent's previous wake having failed on the same model.
+ */
+function retriesAndFallbacks(wakes: RunState["wakes"], rowBy: Map<number, WakeMetricRow>): { retries: number; fallbacks: number } {
+  const previous = new Map<string, RunState["wakes"][number]>();
+  let retries = 0;
+  let fallbacks = 0;
+  for (const w of wakes) {
+    const prev = previous.get(w.agent);
+    previous.set(w.agent, w);
+    const row = rowBy.get(w.round);
+    const same = prev !== undefined && prev.runtime === w.runtime && prev.model === w.model;
+    const repeat = same && (row ? row.attempt > 0 : !prev.ok);
+    if (repeat && row) retries++;
+    if (w.fallback_from && !repeat) fallbacks++;
+  }
+  return { retries, fallbacks };
+}
+
+function toRow(run: EvalRun, s: RunState, diagnostics: MetricsDiagnostics): TaskRow {
+  const wakes = allWakes(s);
+  // As `eval wakes` does: a row whose round the run never recorded is an orphan and counts for nothing.
+  const read = run.runDir ? readWakeMetricsForRun(run.runDir, { knownRounds: new Set(wakes.map((w) => w.round)), runId: run.id }) : undefined;
+  if (read) addDiagnostics(diagnostics, read.diagnostics);
+  const rowBy = new Map((read?.rows ?? []).map((r) => [roundFromWakeId(r.wakeId, run.id)!, r]));
+  const runtimeOf = (w: RunState["wakes"][number]): string | undefined => rowBy.get(w.round)?.runtime ?? w.runtime;
+  const { retries, fallbacks } = retriesAndFallbacks(wakes, rowBy);
+  const changesRequested = (s.reviews ?? []).filter((r) => r.verdict === "changes_requested").length;
+  const sentBack = run.runDir ? loggedSendBacks(run.runDir) : null;
+  const elapsed = Date.parse(s.ended_at ?? "") - Date.parse(s.started_at);
+  return {
+    id: run.id,
+    ...(s.name ? { name: s.name } : {}),
+    mode: s.solo_agent ? "solo" : "team",
+    runtimes: [...new Set(wakes.flatMap((w) => (runtimeOf(w) ? [w.model ? `${runtimeOf(w)}/${w.model}` : runtimeOf(w)!] : [])))].sort(),
+    ...(s.started_at ? { startedAt: s.started_at } : {}),
+    ...(s.ended_at ? { endedAt: s.ended_at } : {}),
+    elapsedMs: Number.isFinite(elapsed) ? elapsed : null,
+    elapsedIncludesIdle: (s.reopened?.length ?? 0) > 0,
+    outcome: outcomeOf(s)?.outcome ?? "unknown",
+    // In-flight runs never get here, so no `ended_at` means the run was killed or crashed.
+    endReason: s.end_reason ?? "interrupted",
+    attempts: wakes.length,
+    failedAttempts: wakes.filter((w) => w.ok === false).length,
+    fallbacks,
+    interrupted: wakes.filter((w) => w.error === "interrupted").length,
+    retries: { count: rowBy.size ? retries : null, rows: rowBy.size },
+    reopens: s.reopened?.length ?? 0,
+    verifyFailures: (s.verify ?? []).filter((v) => !v.passed).length,
+    changesRequested,
+    sentBack: sentBack === null ? null : sentBack + changesRequested,
+    doneRejections: s.done_rejections ?? 0,
+    ...statuses(s, runtimeOf),
+    tokens: attemptTokens(wakes, rowBy),
+  };
+}
+
+function addDiagnostics(into: MetricsDiagnostics, d: WakeMetricsReadDiagnostics): void {
+  into.orphanRows += d.orphanRows;
+  into.duplicateRows += d.duplicateWakeIds;
+  into.badLines += d.malformedLines + d.invalidRows + d.tornTail + d.overLongLines;
+  if (d.truncatedRead) into.truncatedReads++;
+  if (d.unreadable) into.unreadableFiles++;
+}
+
+/**
+ * A run that only reviewed: it was given a commit range and never had a wake that could write. A wake a resume
+ * records as interrupted carries no `read_only`, so it says nothing either way.
+ */
+function isReviewRun(s: RunState): boolean {
+  return s.review_target !== undefined && (s.wakes ?? []).every((w) => w.read_only === true || w.error === "interrupted");
+}
+
+function countBy<K extends string>(keys: readonly K[], values: K[]): Record<K, number> {
+  const out = Object.fromEntries(keys.map((k) => [k, 0])) as Record<K, number>;
+  for (const v of values) out[v] = (out[v] ?? 0) + 1;
+  return out;
+}
+
+const returnsOf = (t: TaskRow): number => t.sentBack ?? 0;
+
+/** Runtimes count tokens differently, so each one has a ranking of its own. */
+function highestOutput(tasks: TaskRow[]): Record<string, OutputRank[]> {
+  const out: Record<string, OutputRank[]> = {};
+  for (const runtime of [...new Set(tasks.flatMap((t) => Object.keys(t.tokens)))].sort()) {
+    const ranked = tasks
+      .flatMap((t) => {
+        const sums = t.tokens[runtime];
+        return sums?.outputTokens.total ? [{ id: t.id, output: sums.outputTokens.total, n: sums.outputTokens.n, attempts: sums.attempts }] : [];
+      })
+      .sort((a, b) => b.output - a.output)
+      .slice(0, LOOK_LIMIT);
+    if (ranked.length) out[runtime] = ranked;
+  }
+  return out;
+}
+
+function top(rows: TaskRow[], score: (t: TaskRow) => number): string[] {
+  return rows
+    .filter((t) => score(t) > 0)
+    .sort((a, b) => score(b) - score(a))
+    .slice(0, LOOK_LIMIT)
+    .map((t) => t.id);
+}
+
+function summarize(tasks: TaskRow[], reviewRuns: ReviewRunRow[]): TaskReport["summary"] {
+  const verification = countBy<VerificationStatus>(["pass", "fail", "unknown"], tasks.map((t) => t.verification));
+  const review = countBy<ReviewStatus>(["pass", "changes_requested", "fail", "pending", "unknown"], tasks.map((t) => t.review));
+  return {
+    tasks: tasks.length,
+    outcomes: countBy<string>(["completed", "partial", "blocked", "failed", "waiting", "cancelled", "unknown"], tasks.map((t) => t.outcome)),
+    verification,
+    review,
+    verificationPass: { passed: verification.pass, determined: verification.pass + verification.fail, total: tasks.length },
+    reviewPass: { passed: review.pass, determined: review.pass + review.changes_requested + review.fail, total: tasks.length },
+    tokens: mergeTokens(tasks),
+    reviewRunTokens: mergeTokens(reviewRuns),
+    look: {
+      highestOutput: highestOutput(tasks),
+      mostReturned: top(tasks, returnsOf),
+      failedOrInterrupted: tasks.filter((t) => ["failed", "blocked", "cancelled"].includes(t.outcome) || t.endReason === "interrupted" || t.interrupted > 0).map((t) => t.id),
+    },
+  };
+}
+
+/**
+ * `runs` is what `loadEvalRuns` returned (oldest first). `window` keeps the n most recent tasks, and the review and
+ * tidy runs started since the first of them; `run` keeps exactly that run.
+ */
+export function buildTaskReport(input: { runs: EvalRun[]; skipped: number; inFlight: number; window?: number; run?: string }): TaskReport {
+  const selected = input.run !== undefined ? [pickEvalRunById(input, input.run)] : input.runs;
+  let skipped = input.skipped;
+  let loaded: { run: EvalRun; state: RunState; kind: "task" | "review" | "tidy" }[] = [];
+  for (const run of selected) {
+    if (!run.runDir) continue;
+    try {
+      const state = loadRunState(run.runDir);
+      loaded.push({ run, state, kind: state.tidy ? "tidy" : isReviewRun(state) ? "review" : "task" });
+    } catch {
+      skipped++;
+    }
+  }
+  if (input.window !== undefined) {
+    const taskAt = loaded.flatMap((l, i) => (l.kind === "task" ? [i] : []));
+    if (taskAt.length > input.window) loaded = loaded.slice(taskAt[taskAt.length - input.window]);
+  }
+  const diagnostics: MetricsDiagnostics = { orphanRows: 0, duplicateRows: 0, badLines: 0, truncatedReads: 0, unreadableFiles: 0 };
+  const tasks = loaded.filter((l) => l.kind === "task").map((l) => toRow(l.run, l.state, diagnostics));
+  const reviewRuns = loaded.filter((l) => l.kind === "review").map((l): ReviewRunRow => ({ ...toRow(l.run, l.state, diagnostics), link: "unlinked" }));
+  const starts = loaded.flatMap((l) => (l.run.startedAt ? [l.run.startedAt] : []));
+  return {
+    tasks,
+    reviewRuns,
+    tidyRuns: loaded.filter((l) => l.kind === "tidy").length,
+    skipped,
+    inFlight: input.inFlight,
+    period: starts.length ? { from: starts[0]!, to: starts[starts.length - 1]! } : null,
+    diagnostics,
+    summary: summarize(tasks, reviewRuns),
+  };
+}
+
+const num = (s: TokenSum, attempts: number): string => (s.total === null ? "n/a" : `${s.total}${s.n < attempts ? ` (${s.n}/${attempts})` : ""}`);
+
+function tokenLines(prefix: string, tokens: TokensByRuntime): string[] {
+  return Object.keys(tokens)
+    .sort()
+    .map((r) => {
+      const t = tokens[r]!;
+      const fields = TOKEN_FIELDS.map((f) => `${f.replace("Tokens", "")}=${num(t[f], t.attempts)}`).join("  ");
+      return `${prefix}tokens[${r}]  ${fields}  attempts=${t.attempts}`;
+    });
+}
+
+const duration = (ms: number | null): string => (ms === null ? "n/a" : `${Math.round(ms / 1000)}s`);
+const counts = (c: Record<string, number>): string =>
+  Object.entries(c)
+    .map(([k, v]) => `${k}=${v}`)
+    .join("  ");
+const ids = (xs: string[]): string => (xs.length ? xs.join(", ") : "無");
+const rate = (p: PassCount): string =>
+  `${p.determined ? `${p.passed}/${p.determined} (${Math.round((p.passed / p.determined) * 100)}%)` : "n/a"}，可判定 ${p.determined}/${p.total}`;
+
+function rowLines(t: TaskRow): string[] {
+  return [
+    `${t.id}${t.name ? `  ${t.name}` : ""}`,
+    `  ${t.mode}  ${t.runtimes.join(", ") || "runtime n/a"}  outcome=${t.outcome}  end=${t.endReason}  elapsed=${duration(t.elapsedMs)}${t.elapsedIncludesIdle ? "（含 follow-up 間閒置）" : ""}`,
+    `  attempts=${t.attempts}  failed=${t.failedAttempts}  retries=${t.retries.count === null ? "n/a" : `${t.retries.count} (${t.retries.rows}/${t.attempts})`}  fallbacks=${t.fallbacks}  interrupted=${t.interrupted}  reopens=${t.reopens}`,
+    `  verification=${t.verification}  review=${t.review}  verifyFailures=${t.verifyFailures}  changesRequested=${t.changesRequested}  sentBack=${t.sentBack ?? "n/a"}  doneRejections=${t.doneRejections}`,
+    ...tokenLines("  ", t.tokens),
+  ];
+}
+
+export const TASKS_NOTE =
+  "Tokens are what each runtime reported, listed per runtime and never converted to money. (n/m) means only n of m attempts reported the value. Review pass is not correctness, and differences between tasks are not causes.";
+
+export function formatTasks(r: TaskReport): string {
+  const lines: string[] = [];
+  if (r.tasks.length === 0 && r.reviewRuns.length === 0) lines.push("無資料");
+  else {
+    const s = r.summary;
+    lines.push(`tasks ${s.tasks}  review runs ${r.reviewRuns.length}  tidy runs ${r.tidyRuns}  期間 ${r.period ? `${r.period.from} .. ${r.period.to}` : "n/a"}`);
+    for (const t of r.tasks) lines.push("", ...rowLines(t));
+    if (r.reviewRuns.length) {
+      lines.push("", "Review runs（unlinked：沒有紀錄可對應到實作任務，不計入任務分母）");
+      for (const t of r.reviewRuns) lines.push(...rowLines(t));
+    }
+    lines.push("", `outcome  ${counts(s.outcomes)}`);
+    lines.push(`verification  ${counts(s.verification)}  通過 ${rate(s.verificationPass)}`);
+    lines.push(`review  ${counts(s.review)}  通過 ${rate(s.reviewPass)}`);
+    lines.push(...tokenLines("", s.tokens), ...tokenLines("review runs ", s.reviewRunTokens));
+    const ranks = Object.entries(s.look.highestOutput);
+    if (!ranks.length) lines.push("待查  output 最高: 無");
+    for (const [runtime, top3] of ranks) lines.push(`待查  output 最高[${runtime}]: ${top3.map((t) => `${t.id} ${t.output} (${t.n}/${t.attempts})`).join(", ")}`);
+    lines.push(`待查  退回最多: ${ids(s.look.mostReturned)}`);
+    lines.push(`待查  失敗／中斷: ${ids(s.look.failedOrInterrupted)}`);
+    lines.push(`metrics diagnostics  ${counts({ ...r.diagnostics })}`);
+  }
+  if (r.skipped > 0) lines.push(`略過 ${r.skipped} 個無法讀取的 run`);
+  if (r.inFlight > 0) lines.push(`${r.inFlight} 個進行中，未計入`);
+  lines.push(TASKS_NOTE);
+  return lines.join("\n");
+}

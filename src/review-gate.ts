@@ -6,6 +6,11 @@ import { defaultSoloAgent } from "./solo.js";
 export const SOLO_REVIEW_PENDING =
   "Independent cross-runtime review is required for repository changes. A delivery with changes will finish partial pending review of the delivered revision in a separate read-only review run.";
 
+const SOLO_EXTERNAL_PENDING = "Tracked changes require external review by another runtime.";
+const TEAM_PASS_PENDING = "A completed report needs `verdict: pass`";
+/** How a run's `outcome_note` reads when this gate left it waiting for a review. */
+export const REVIEW_PENDING_MARKERS: readonly string[] = [SOLO_REVIEW_PENDING, SOLO_EXTERNAL_PENDING, TEAM_PASS_PENDING];
+
 export function crossRuntimeBlock(
   project: ResolvedProject,
   state: {
@@ -56,8 +61,8 @@ export function crossRuntimeBlock(
   const latest = new Map(matching.map((r) => [role(r.reviewer), r]));
   const passed = names.some((name) => latest.get(name)?.verdict === "pass");
   if (passed) return undefined;
-  if (project.solo) return "Tracked changes require external review by another runtime. This solo run cannot dispatch a reviewer and will finish partial while review is pending.";
-  return `A completed report needs \`verdict: pass\` from a teammate whose runtime is not the implementer's. Teammates who can give it: ${names.join(", ")}.`;
+  if (project.solo) return `${SOLO_EXTERNAL_PENDING} This solo run cannot dispatch a reviewer and will finish partial while review is pending.`;
+  return `${TEAM_PASS_PENDING} from a teammate whose runtime is not the implementer's. Teammates who can give it: ${names.join(", ")}.`;
 }
 
 /**
