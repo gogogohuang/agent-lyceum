@@ -60,7 +60,17 @@ agents:
 
 `agent-lyceum run -p <project> "<task>"` 會自動啟動 Solo Run。該 Agent 負責任務，沿用既有的 Run 工作區、Context 與 Memory，可在工作區修改檔案並提出 proposals。它送出的 `done` 仍須通過完成契約及設定的驗證指令。Dispatcher 會保存 Solo 執行者供 `resume` 和 `status --json` 使用。多成員專案預設走 Team Run，也可以用 `run --agent <name>` 指定單一成員。若專案縮減為單一成員，須先恢復團隊設定，才能繼續原本的 Team Run。
 
-單成員專案若要求獨立審查，請明確設定 `verify.cross_runtime: true`。若交付包含 repo 變更，即使驗證指令全數通過，仍會回報 `partial`，等待對交付版本進行獨立唯讀審查。若無法檢查 repo，會視同有變更。沒有 repo 變更的交付可以完成。請透過另行設定的審查專案或外部審查流程，使用不同 Runtime 的獨立 Reviewer。同一 Run 的獨立審查由 [#189](https://github.com/gogogohuang/agent-lyceum/issues/189) 追蹤。不需要獨立審查的 Solo 任務可以省略此欄位。
+單成員專案若要求獨立審查，請明確設定 `verify.cross_runtime: true`。若交付包含 repo 變更，即使驗證指令全數通過，仍會回報 `partial`，等待對交付版本進行獨立唯讀審查。若無法檢查 repo，會視同有變更。沒有 repo 變更的交付可以完成。不需要獨立審查的 Solo 任務可以省略此欄位。
+
+可用 [`review submit`](commands.zh-TW.md) 指定另一個 runtime 的 reviewer 審查，再用 `review gate` 確認。要給 reviewer 專案設定，或定義只屬於本專案的 reviewer，請放在 `reviewers:` 而不是 `agents:`（`agents:` 多一筆就不再是單一 agent 專案）：
+
+```yaml
+reviewers:
+  code-reviewer:
+    model: gpt-5   # 實作者跑在 codex 時改用 runtime: claude-code
+```
+
+`review submit` 依序查 `reviewers:`、`agents:`、global `team.yaml`；run 不會喚醒 `reviewers:` 的項目。
 
 ## 平行實例
 

@@ -134,7 +134,7 @@ lead 可以讓一位成員同時處理幾個互不相依的 task：該成員會�
 **送審做什麼。**
 
 - run 必須有已提交的 result branch，其尖端等於記錄的 head；不檢查 run 是否已結束。只審已提交的 head（`result_branch.base`..`head`）。專案有 verify 指令時，run 最後一次 verify 必須在該 head 的 tree 上通過，所以 verify 期間或之後改過檔會被拒絕。
-- reviewer 取自 global agent library，必須明確指定；它不是專案成員，也不會改動該 run。它不能是該 run 的 lead，或在該 run 醒過的任何 agent（`reviewer-is-implementer`）。
+- reviewer 必須明確指定：global agent library 或專案裡的 agent（`project.yaml` 的 `reviewers:` 或 `agents:` 有列時用專案的設定；`reviewers:` 不會讓它成為團隊成員）。它不必是專案成員，也不會改動該 run。它不能是該 run 的 lead，或在該 run 醒過的任何 agent（`reviewer-is-implementer`）。
 - 審查輸入由 harness 自己組：run 的 `task.md`、依序的 follow-up、head 上的 `AGENTS.md` / `CLAUDE.md`，全文嵌入（需求超過 256 KiB 就拒絕，不截斷），再加 base、head、diff stat 與 diff。diff 太大不會被拒絕：此時 diff 換成 stat 加一句請 reviewer 自己跑 `git diff` 的提示。信件與實作者自己的 `done` 本文不在其中。需求的 digest 會被記錄。
 - agent 在 head 的拋棄式 `git worktree` 裡唯讀執行，沒有信箱，不寫記憶或提案。回覆必須有一行 `REVIEW_VERDICT: pass|changes_requested|fail`（取最後一個）；沒有 verdict、呼叫失敗或被取消都不寫紀錄。
 - 呼叫後 checkout 必須仍在 head 且沒有改動，專案 repo 的任何 ref 也不能變。否則整次審查作廢、不寫紀錄：審查期間 repo 的任何 ref 變動都會作廢它，連你自己做的變動也算，請重新送審。

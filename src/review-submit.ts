@@ -25,7 +25,7 @@ export interface SubmitOptions {
   home: string;
   project: string;
   implRunId: string;
-  /** A global agent (team.yaml); it need not be a member of the project. */
+  /** A global agent (team.yaml), which need not be a member of the project, or an agent the project lists under `agents` or `reviewers`; the project's settings apply when it does. */
   reviewer: string;
   invoker?: Invoker;
   signal?: AbortSignal;
@@ -90,9 +90,9 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
 
   let reviewerRuntime: string;
   try {
-    reviewerRuntime = resolveCallAgent(o.home, o.reviewer).runtime ?? ""; // resolveCallAgent throws when it has none
+    reviewerRuntime = resolveCallAgent(o.home, o.reviewer, o.project).runtime ?? ""; // resolveCallAgent throws when it has none
   } catch (e) {
-    return no("reviewer-unknown", `${(e as Error).message} Pick a reviewer from the global library with --reviewer.`);
+    return no("reviewer-unknown", `${(e as Error).message} Pick a reviewer from the global library or the project with --reviewer.`);
   }
 
   const c = collectFacts({ home: o.home, project: o.project, implRunId: o.implRunId });
@@ -147,6 +147,7 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
     const r = await callAgent({
       home: o.home,
       agent: o.reviewer,
+      agentProject: o.project,
       task: `${prompt.system}\n\n${where}\n\n${prompt.user}`,
       dir: checkout,
       readOnly: true,

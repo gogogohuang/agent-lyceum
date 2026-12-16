@@ -60,7 +60,15 @@ agents:
 
 `agent-lyceum run -p <project> "<task>"` automatically starts a Solo run. The agent owns the task and works in the usual run workspace with access to its configured context and memory. It can edit the workspace and submit proposals. Its own `done` goes through the completion contract and configured verification commands. The dispatcher records the Solo owner for `resume` and `status --json`. Projects with multiple agents still default to a team run and can select one member with `run --agent <name>`. If a project shrinks to one agent, restore its team configuration to resume a team run.
 
-For a one-agent project that requires independent review, set `verify.cross_runtime: true` explicitly. A completed delivery with repository changes finishes as `partial` pending a separate read-only review of the delivered revision, even if the verification commands pass. A failed repository check is treated as a change. A delivery with no repository changes can complete. Use a distinct reviewer on another runtime through a separately configured review project or your external review workflow. Same-run independent review is tracked in [#189](https://github.com/gogogohuang/agent-lyceum/issues/189). Omit the key for Solo tasks that do not require independent review.
+For a one-agent project that requires independent review, set `verify.cross_runtime: true` explicitly. A completed delivery with repository changes finishes as `partial` pending a separate read-only review of the delivered revision, even if the verification commands pass. A failed repository check is treated as a change. A delivery with no repository changes can complete. Review it with [`review submit`](commands.md) and a reviewer on another runtime, then check with `review gate`. To give the reviewer project settings, or to define one only for this project, add it under `reviewers:`, not `agents:` (a second `agents:` entry ends the one-agent setup):
+
+```yaml
+reviewers:
+  code-reviewer:
+    model: gpt-5   # or runtime: claude-code, when the implementer runs on codex
+```
+
+`review submit` looks a reviewer up in `reviewers:`, then `agents:`, then the global `team.yaml`; runs never wake a `reviewers:` entry. Omit the key for Solo tasks that do not require independent review.
 
 ## Parallel instances
 

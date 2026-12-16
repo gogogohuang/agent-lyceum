@@ -7,7 +7,13 @@ import { evaluateReviewGate } from "../src/delivery-gate.js";
 import { collectFacts, gateWithFacts } from "../src/review-facts.js";
 import { appendEntry, readLedger, type LedgerEntry } from "../src/review-ledger.js";
 import { submitReview } from "../src/review-submit.js";
-import { git } from "./helpers.js";
+import { FULL_DONE, git, write } from "./helpers.js";
+import { lockAgent } from "../src/call.js";
+import { runTeam } from "../src/dispatcher.js";
+import { outboxDir } from "../src/policy.js";
+import { loadRunState } from "../src/run-store.js";
+import { defaultSoloAgent, soloProject } from "../src/solo.js";
+import { prepareTask } from "../src/task.js";
 import { checkoutIn, FAIL, type FixtureOptions, makeReviewFixture, reply, type ReviewFixture, wake, worktrees } from "./review-fixture.js";
 
 let fx: ReviewFixture;
@@ -407,7 +413,133 @@ describe("submitReview", () => {
     expect(seen[0]!.userPrompt).toContain(task);
   });
 
-  it("10. refuses a reviewer that is not in the global library", async () => {
+  describe("the reviewer as the project configures it (#281)", () => {
+    /** Add a reviewer entry under `agents:` of the demo project.yaml. */
+    function addProjectAgent(name: string, body: string): void {
+      const file = path.join(fx.env.home, "projects", "demo", "project.yaml");
+      fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("agents:\n", `agents:\n  ${name}: ${body}\n`));
+    }
+
+    it("runs a reviewer on the project's model override, and records that runtime and model", async () => {
+      setup({ crossRuntime: true, reviewerRuntime: "claude-code" });
+      addProjectAgent("fe-member", "{ model: gpt-5 }");
+      const { seen, invoker } = recorder(() => reply(PASS));
+      expect(await submit(invoker)).toMatchObject({ ok: true, entry: { reviewer_runtime: "codex", reviewer_model: "gpt-5" } });
+      expect(seen[0]!.agent.runtime).toBe("codex");
+      expect(seen[0]!.policy?.allowDirs).toEqual([]);
+    });
+
+    it("applies the cross-runtime check to the project's runtime, not the global one", async () => {
+      setup({ crossRuntime: true }); // fe-member is on codex globally
+      addProjectAgent("fe-member", "{ runtime: claude-code }");
+      const { seen, invoker } = recorder(() => reply(PASS));
+      expect(await submit(invoker)).toMatchObject({ ok: false, reason: "runtime-policy" });
+      expect(seen).toHaveLength(0);
+    });
+
+    it("finds a reviewer that exists only in the project", async () => {
+      setup({ crossRuntime: true });
+      addProjectAgent("proj-reviewer", "{ runtime: codex }");
+      const agentMd = path.join(fx.env.home, "projects", "demo", "agents", "proj-reviewer", "AGENT.md");
+      write(agentMd, "You review.\n");
+      const { seen, invoker } = recorder(() => reply(PASS));
+      expect(await submit(invoker, { reviewer: "proj-reviewer" })).toMatchObject({ ok: true, entry: { reviewer_runtime: "codex" } });
+      expect(seen[0]!.agent.agentMd).toBe(agentMd);
+      // Nothing is created in the global library for it.
+      expect(fs.existsSync(path.join(fx.env.home, "agents", "proj-reviewer"))).toBe(false);
+    });
+
+    /** Add a `reviewers:` section to the demo project.yaml. */
+    function addReviewers(yaml: string): void {
+      const file = path.join(fx.env.home, "projects", "demo", "project.yaml");
+      fs.appendFileSync(file, `reviewers:\n${yaml}\n`);
+    }
+
+    const gate = (implRunId: string) => gateWithFacts(collectFacts({ home: fx.env.home, project: "demo", implRunId }));
+
+    /** The run `run` without --agent starts: the project's default solo agent, which changes a file and reports completed. */
+    async function defaultRun(): Promise<{ implRunId: string; outcome: string | undefined; woken: string[] }> {
+      const project = resolveProject(fx.env.home, "demo");
+      const agent = defaultSoloAgent(project)!;
+      expect(agent).toBe("lead");
+      const runDir = path.join(project.paths.runs, "run-solo");
+      const woken: string[] = [];
+      const summary = await runTeam({
+        project: soloProject(project, agent),
+        soloAgent: agent,
+        task: prepareTask({ text: "go", cwd: fx.env.root, runDir }),
+        runDir,
+        log: () => {},
+        invoker: async (i) => {
+          woken.push(i.agent.name);
+          write(path.join(i.workspace!.dir, "src/web/a.txt"), "solo change\n");
+          write(path.join(outboxDir(i.project, "lead"), "done-1.md"), `---\ntype: done\nsubject: finished\noutcome: completed\n---\n\n${FULL_DONE}\n`);
+          return reply("");
+        },
+      });
+      return { implRunId: loadRunState(runDir).run_id, outcome: summary.outcome, woken };
+    }
+
+    it("a reviewers: entry keeps the default run solo, and only its review of the run's commit passes the gate", async () => {
+      setup({ crossRuntime: true, reviewerRuntime: "claude-code" });
+      addReviewers("  fe-member: { model: gpt-5 }");
+      const { implRunId, outcome, woken } = await defaultRun();
+      expect(woken).toEqual(["lead"]);
+      expect(outcome).toBe("partial");
+      expect(gate(implRunId)).toMatchObject({ ok: false, reason: "no-entry" });
+      const head = collectFacts({ home: fx.env.home, project: "demo", implRunId }).head;
+      expect(await submit(recorder(() => reply(PASS)).invoker, { implRunId })).toMatchObject({ ok: true, entry: { head, reviewer_runtime: "codex", reviewer_model: "gpt-5" } });
+      expect(gate(implRunId)).toMatchObject({ ok: true });
+    });
+
+    it("records nothing when a reviewers: fallback answers on the implementer's runtime", async () => {
+      setup({ crossRuntime: true });
+      addReviewers("  fe-member: { runtime: codex, fallback: [{ runtime: claude-code }] }");
+      const { implRunId } = await defaultRun();
+      const r = await submit(recorder((i) => (i.agent.runtime === "codex" ? FAIL("quota out") : reply(PASS))).invoker, { implRunId });
+      expect(r).toMatchObject({ ok: false, reason: "runtime-policy" });
+      expect(fs.existsSync(fx.ledger)).toBe(false);
+      expect(gate(implRunId)).toMatchObject({ ok: false, reason: "no-entry" });
+    });
+
+    it("takes the reviewers: entry whole over the agents: one", async () => {
+      setup();
+      addProjectAgent("fe-member", "{ model: gpt-5 }");
+      addReviewers("  fe-member: { runtime: claude-code }");
+      const { seen, invoker } = recorder(() => reply(PASS));
+      expect(await submit(invoker)).toMatchObject({ ok: true, entry: { reviewer_runtime: "claude-code", reviewer_model: null } });
+      expect(seen[0]!.agent.model).toBeUndefined();
+    });
+
+    it("gives project-only reviewers of the same name in two projects their own call lock", async () => {
+      setup();
+      addReviewers("  proj-reviewer: { runtime: codex }");
+      write(path.join(fx.env.home, "projects", "demo", "agents", "proj-reviewer", "AGENT.md"), "You review.\n");
+      const other = lockAgent(fx.env.home, "other.proj-reviewer", "held");
+      try {
+        expect(await submit(recorder(() => reply(PASS)).invoker, { reviewer: "proj-reviewer" })).toMatchObject({ ok: true });
+        const mine = lockAgent(fx.env.home, "demo.proj-reviewer", "held-too");
+        try {
+          expect(await submit(recorder(() => reply(PASS)).invoker, { reviewer: "proj-reviewer" })).toMatchObject({ ok: false, reason: "call-failed" });
+        } finally {
+          mine.release();
+        }
+      } finally {
+        other.release();
+      }
+    });
+
+    it("keeps a global agent's global memory when the project overrides it", async () => {
+      setup();
+      addProjectAgent("fe-member", "{ memory: { global: agents/fe-member/memory } }");
+      const { seen, invoker } = recorder(() => reply(PASS));
+      expect(await submit(invoker)).toMatchObject({ ok: true });
+      expect(seen[0]!.agent.memory.global).toBe(path.join(fx.env.home, "agents", "fe-member", "memory"));
+      expect(seen[0]!.agent.memory.project).toBeUndefined();
+    });
+  });
+
+  it("10. refuses a reviewer that is neither in the global library nor in the project", async () => {
     setup();
     const { seen, invoker } = recorder(() => reply(PASS));
     expect(await submit(invoker, { reviewer: "nobody" })).toMatchObject({ ok: false, reason: "reviewer-unknown" });

@@ -27,6 +27,8 @@ export interface CallOptions {
   dir: string;
   /** `call -p`: a registered project this call may write proposals to (spec 30). Without it a call reads and writes no project. */
   project?: string;
+  /** Resolve the agent as this registered project does when it lists it (`review submit`, #281). Gives no access to the project. */
+  agentProject?: string;
   invoker?: Invoker;
   signal?: AbortSignal;
   say?: (line: string) => void;
@@ -86,20 +88,33 @@ function usageOf(r: WakeResult): CallUsage | undefined {
 const readOnlyNotice = (dir: string): string =>
   ["", "<read_only>", `This call is read-only. The directory to work on is \`${dir}\`; you start in an empty scratch folder, so read it by path. Write nothing: not in that directory, not in your memory, not anywhere else.`, "</read_only>"].join("\n");
 
-/** A global agent (from team.yaml) as a `call` uses it: global persona and memory, nobody to mail, nothing to ask, nothing to edit. */
-export function resolveCallAgent(home: string, name: string): ResolvedAgent {
+/**
+ * A global agent (from team.yaml) as a `call` uses it: global persona and memory, nobody to mail, nothing to ask, nothing to edit.
+ * With `projectName`, the project's entry for the agent (`reviewers`, else `agents`; one whole entry, never a mix) is layered
+ * over the global one, so it is resolved as the
+ * project resolves it (runtime, model, persona, fallback, permissions), and may exist only there. A global agent keeps its
+ * global memory either way.
+ */
+export function resolveCallAgent(home: string, name: string, projectName?: string): ResolvedAgent {
   assertName("agent", name);
   const g = loadGlobal(home);
-  if (!g.agents[name]) {
-    throw new ConfigError(`"${name}" is not an agent of the global library (${homePaths(home).globalConfig}). Global agents: ${Object.keys(g.agents).join(", ") || "(none)"}.`);
+  const raw = projectName === undefined ? undefined : loadProjectRaw(home, projectName);
+  const own = <T>(m: Record<string, T> | undefined): T | undefined => (m && Object.hasOwn(m, name) ? m[name] : undefined);
+  const entry = own(raw?.reviewers) ?? own(raw?.agents);
+  const listed = entry !== undefined;
+  const global = Object.hasOwn(g.agents, name);
+  if (!global && !listed) {
+    const inProject = projectName === undefined ? "" : ` and not listed in project ${projectName}`;
+    throw new ConfigError(`"${name}" is not an agent of the global library (${homePaths(home).globalConfig})${inProject}. Global agents: ${Object.keys(g.agents).join(", ") || "(none)"}.`);
   }
-  const p = resolveProjectFrom(home, CALL_PROJECT, g, { dir: home, team: { lead: name }, dispatcher: {}, agents: { [name]: {} } });
-  const a = must(p.agents[name], "the resolved agent");
-  if (!a.runtime) throw new ConfigError(`Agent "${name}" has no runtime: set runtime (or a model) for it in team.yaml.`);
+  const resolve = (projName: string, p: ReturnType<typeof loadProjectRaw>): ResolvedAgent => must(resolveProjectFrom(home, projName, g, p).agents[name], "the resolved agent");
+  const alone = (): ResolvedAgent => resolve(CALL_PROJECT, { dir: home, team: { lead: name }, dispatcher: {}, agents: { [name]: {} } });
+  const a = entry ? resolve(projectName!, { ...raw!, agents: { [name]: entry } }) : alone();
+  if (!a.runtime) throw new ConfigError(`Agent "${name}" has no runtime: set runtime (or a model) for it in team.yaml${listed ? " or project.yaml" : ""}.`);
   if (!fs.existsSync(a.agentMd)) throw new ConfigError(`AGENT.md of "${name}" not found: ${a.agentMd}`);
   return {
     ...a,
-    memory: { global: a.memory.global ?? path.join(homePaths(home).globalAgentsDir, name, "memory") },
+    memory: global ? { global: (listed ? alone() : a).memory.global ?? path.join(homePaths(home).globalAgentsDir, name, "memory") } : a.memory,
     resume: false,
     canMessage: [],
     canAskUser: false,
@@ -155,7 +170,7 @@ function readHolder(file: string): Holder | undefined {
   }
 }
 
-/** One call per agent at a time (two would write the same global memory). A lock whose process is gone, or that cannot be read, is taken over. */
+/** One call per `agent` key at a time (two would write the same global memory); a project-only agent's key is `<project>.<name>`. A lock whose process is gone, or that cannot be read, is taken over. */
 export function lockAgent(home: string, agent: string, callId: string): { release(): void } {
   const dir = callsDir(home);
   fs.mkdirSync(dir, { recursive: true });
@@ -187,7 +202,7 @@ export function lockAgent(home: string, agent: string, callId: string): { releas
 /** Wake one global agent once, alone, in `dir`. Leaves task.md, log/ and result.md in `<home>/calls/<call-id>/`. */
 export async function callAgent(o: CallOptions): Promise<CallResult> {
   const say = o.say ?? ((s: string) => console.error(s));
-  const agent = resolveCallAgent(o.home, o.agent);
+  const agent = resolveCallAgent(o.home, o.agent, o.agentProject);
   const dir = path.resolve(o.dir);
   if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) throw new Error(`Working directory not found: ${dir}`);
   const real = (p: string): string => {
@@ -208,7 +223,9 @@ export async function callAgent(o: CallOptions): Promise<CallResult> {
 
   const callId = newRunId();
   const callDir = path.join(callsDir(o.home), callId);
-  const lease = lockAgent(o.home, agent.name, callId);
+  // Two projects may each define their own agent of one name; "." cannot occur in a name, so the keys never collide.
+  const lockKey = o.agentProject && !Object.hasOwn(loadGlobal(o.home).agents, agent.name) ? `${o.agentProject}.${agent.name}` : agent.name;
+  const lease = lockAgent(o.home, lockKey, callId);
   let projectLease: ProjectLease | undefined;
   try {
     // A `call -p` is active in the project like a run without being one: a memory tidy or `proposals review` must wait for it, other runs need not (spec 30, D-04).
