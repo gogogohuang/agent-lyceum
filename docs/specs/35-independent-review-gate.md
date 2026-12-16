@@ -1,6 +1,6 @@
 # 35 獨立 Review Gate（MVI）
 
-狀態：已實作，待 smoke test（#189 的 MVI 版；真實 runtime 的 smoke test 與 sandbox 對 repo `.git` 的讀取權限尚未驗證；取代 [spec 31](31-solo-reviewer.md) 的同 Run reviewer，後者為歷史方案，見 PR #198、#275）。追蹤：[#189](https://github.com/gogogohuang/agent-lyceum/issues/189)
+狀態：已實作，smoke test 通過（見 35.7）（#189 的 MVI 版；取代 [spec 31](31-solo-reviewer.md) 的同 Run reviewer，後者為歷史方案，見 PR #198、#275）。追蹤：[#189](https://github.com/gogogohuang/agent-lyceum/issues/189)
 
 ## 35.1 問題與範圍
 
@@ -62,3 +62,21 @@
 ## 35.6 驗收
 
 見 [實作計畫](../plans/2026-12-16-189-independent-review-gate.md) 的「驗收對照」。
+
+## 35.7 真實 runtime smoke test（2026-12-16，main ee81677）
+
+本地 build、拋棄式單成員 TS 專案（非 React）、`verify.cross_runtime: true`；實作 claude-code（claude-sonnet-5-5），審查 codex（gpt-6.2-sol）。
+
+| 步驟 | 結果 |
+|---|---|
+| 實作 run | `partial`（等待獨立審查） |
+| 未送審跑 gate | `reject no-entry` |
+| 送審 1 → gate | `pass`，gate `ok` |
+| follow-up（回報 `partial`）後 gate／送審 | `reject wrong-version`／`verify-stale` |
+| follow-up（刻意不改 README、回報 `completed`）→ 送審 2 | `changes_requested`（指出 README），gate 拒絕 |
+| follow-up 修 README → 送審 3 → gate | `pass`，gate `ok` |
+
+- 退回情境是在 follow-up 裡刻意安排的缺漏。
+- codex reviewer 在唯讀 sandbox 內的 11 個 `git` 指令全部成功，可經拋棄式 checkout 讀到 repo 的 `.git`；暫存 checkout 事後已移除。claude-code 當 reviewer 未測。
+- 未以真實 runtime 測：`retry-limit`、fallback 落回同 runtime、中斷。
+- 發現：回報非 `completed` 的 run 不跑 verify，送審得到 `verify-stale`，原訊息要求「Re-run verify」，但沒有單獨重跑 verify 的指令；訊息已改為請使用者下一個以 `completed` 結束的 follow-up。

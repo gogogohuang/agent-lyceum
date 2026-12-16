@@ -35,7 +35,7 @@
 | [31](31-solo-reviewer.md) | solo run 內接 reviewer（`run --agent --reviewer`；決策已確認，實作待重做；MVI 由 35 取代） | 中 | 中（done 處理新增階段、resume 重播） | [plan](../plans/2026-11-28-31-solo-reviewer.md) |
 | [33](33-wake-guards-audit.md) | Wake 守衛審計與可觀測性（`wake-skip` 指標；slice A 已做，B／C 未做） | 中 | 低 | — |
 | [34](34-memory-retrieval-audit.md) | 記憶相關性檢索（審計＋設計，opt-in `dispatcher.memory_retrieval`，結果交給 #211 selector） | 中 | 中（權限過濾在讀檔前、新設定鍵讓舊 binary 拒載） | — |
-| [35](35-independent-review-gate.md) | 獨立 Review Gate（MVI；`review submit`／`review gate`，ledger 綁定已提交 head；取代 31 的 MVI） | 中 | 中（唯讀 checkout、ref 變動作廢、sandbox 讀 .git 未驗證） | [plan](../plans/2026-12-16-189-independent-review-gate.md) |
+| [35](35-independent-review-gate.md) | 獨立 Review Gate（MVI；`review submit`／`review gate`，ledger 綁定已提交 head；取代 31 的 MVI） | 中 | 中（唯讀 checkout、ref 變動作廢；smoke test 已通過，claude-code 當 reviewer 的 sandbox 讀取未測） | [plan](../plans/2026-12-16-189-independent-review-gate.md) |
 
 建議順序：01 → 02 → 04（只做 tsconfig 與 lint）→ 03 → 04（重構）→ 05 → 06。
 

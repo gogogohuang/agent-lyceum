@@ -112,7 +112,7 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
     const v = run.verify;
     if (!v?.passed || !v.diffHash) return no("verify-missing", `Run ${run.id} has no passing verify bound to a tree. Let the run's verify pass on the committed work, then submit again.`);
     if (run.headTree !== v.diffHash) {
-      return no("verify-stale", `Verify ran on tree ${v.diffHash}, but head ${head} has tree ${run.headTree ?? "(unknown)"}: files changed during or after verify. Re-run verify on the committed head, then submit again.`);
+      return no("verify-stale", `Verify ran on tree ${v.diffHash}, but head ${head} has tree ${run.headTree ?? "(unknown)"}: files changed during or after verify. There is no command that only re-runs verify: resume the run with a follow-up that ends \`completed\`, then submit again.`);
     }
   }
   if (c.problem) return no(c.problem.reason, `${c.problem.detail}`);
