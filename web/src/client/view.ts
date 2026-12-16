@@ -28,6 +28,13 @@ export function isOpen(run: Run): boolean {
   return !(run.state === "ended" && run.outcome === "completed");
 }
 
+/** The reviewer's state for a reviewed solo run; undefined for any other run. */
+export function reviewText(run: Run): string | undefined {
+  const r = run.review;
+  if (!r) return undefined;
+  return `${r.label}（${r.reviewer}${r.send_backs > 0 ? `，退回 ${r.send_backs}` : ""}）${r.verdict ? ` · ${r.verdict}` : ""}`;
+}
+
 export function progress(run: Run): string {
   const steps = run.steps ?? [];
   return steps.length ? `${steps.filter((step) => step.done).length}/${steps.length} 步` : `已用 ${run.rounds} 輪`;

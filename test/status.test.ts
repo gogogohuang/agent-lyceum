@@ -394,3 +394,50 @@ describe("status: wake usage that is not known (#264)", () => {
     expect(JSON.stringify(report)).not.toContain("t-1");
   });
 });
+
+describe("status: solo review (spec 31)", () => {
+  const report = { subject: "login page", body: "## Result\nok", from: "fe-member" };
+  const review = (stage: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({
+    solo_agent: "fe-member",
+    schema_version: 5,
+    reviews: [],
+    solo_review: { v: 1, reviewer: "qa-member", send_backs: 0, nudges: 0, segment_start: "2026-01-01T00:00:00Z", stage, ...extra },
+  });
+
+  it("adds nothing to the report or the page for a run without solo_review", () => {
+    env = makeEnv();
+    writeRun(env, { pid: process.pid });
+    const r = buildStatusReport(env.project(), undefined, NOW);
+    expect(Object.keys(r.run!)).not.toContain("review");
+    expect(JSON.stringify(r)).not.toContain("review");
+    expect(formatStatusReport(r, NOW)).not.toContain("審查");
+  });
+
+  it("shows a human label while the reviewer is reviewing, not the raw stage", () => {
+    env = makeEnv();
+    writeRun(env, { pid: process.pid, ...review({ kind: "review", source: "m1.md", n: 1, report }) });
+    const r = buildStatusReport(env.project(), undefined, NOW);
+    expect(r.run?.review).toMatchObject({ reviewer: "qa-member", stage: "review", send_backs: 0 });
+    const out = formatStatusReport(r, NOW);
+    expect(out).toMatch(/審查：\s+審查中（qa-member）/);
+    expect(out).not.toContain('"kind"');
+  });
+
+  it("shows the last verdict and the send-backs once the implementer is fixing", () => {
+    env = makeEnv();
+    writeRun(env, {
+      pid: process.pid,
+      ...review({ kind: "implementing" }, { send_backs: 1 }),
+      reviews: [{ reviewer: "qa-member", verdict: "changes_requested", subject: "s", at: "2026-01-01T00:00:30Z" }],
+    });
+    const out = formatStatusReport(buildStatusReport(env.project(), undefined, NOW), NOW);
+    expect(out).toMatch(/審查：\s+修正中（qa-member，退回 1\/2）；最後 verdict：changes_requested/);
+  });
+
+  it("shows the verdict of a closed stage", () => {
+    env = makeEnv();
+    writeRun(env, { end_reason: "done", outcome: "completed", ...review({ kind: "closed", source: "m1.md", n: 1, verdict: "pass" }) });
+    const out = formatStatusReport(buildStatusReport(env.project(), undefined, NOW), NOW);
+    expect(out).toMatch(/審查：\s+審查已結束（qa-member）；最後 verdict：pass/);
+  });
+});

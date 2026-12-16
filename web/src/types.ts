@@ -62,6 +62,8 @@ export type Run = {
   failure?: { agent: string; error?: string; attempts: number };
   ask?: { path: string; total: number; unanswered: number };
   instances?: Record<string, string[]>;
+  /** Only for a run with a solo reviewer. */
+  review?: { reviewer: string; stage: string; label: string; send_backs: number; verdict?: string };
 };
 
 export type Agent = {

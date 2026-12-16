@@ -14,6 +14,7 @@ import { tidyAdvice } from "./memory-tidy.js";
 import { listWorkspaceAgents } from "./worktree.js";
 import { inspectRunLock, lockHolderAlive } from "./project-lock.js";
 import { oldestPending, pendingProposals } from "./proposals.js";
+import { MAX_REVIEW_SEND_BACKS, reviewsInSegment, type ReviewStage } from "./solo-review.js";
 
 /** The run to show: the newest one still running (a resumed run keeps its old id, so newer runs may sit above it), else the newest run. */
 export function currentRun(project: ResolvedProject): { dir: string; state: RunState } | undefined {
@@ -235,6 +236,42 @@ export interface RunReport {
   instances?: Record<string, string[]>;
   /** Present while the run waits for the user: the file to fill in and how many questions are still open. */
   ask?: { path: string; total: number; unanswered: number };
+  /** Only for a run with a solo reviewer (spec 31); absent otherwise, so `status --json` of other runs is unchanged. */
+  review?: ReviewReport;
+}
+
+/** Where a reviewed solo run stands: a short label for people, not the raw stage record. */
+export interface ReviewReport {
+  reviewer: string;
+  stage: ReviewStage["kind"];
+  label: string;
+  /** Send-backs used in this segment (the limit is `MAX_REVIEW_SEND_BACKS`). */
+  send_backs: number;
+  /** The latest verdict of this segment, once there is one. */
+  verdict?: string;
+}
+
+const REVIEW_STAGE_LABEL: Record<ReviewStage["kind"], string> = {
+  implementing: "修正中",
+  review: "審查中",
+  judged: "審查中",
+  silent: "審查者未給 verdict",
+  closed: "審查已結束",
+};
+
+function reviewReportOf(s: RunState): ReviewReport | undefined {
+  const sr = s.solo_review;
+  if (!sr) return undefined;
+  const stageVerdict = sr.stage.kind === "judged" || sr.stage.kind === "closed" ? sr.stage.verdict : undefined;
+  const verdict = stageVerdict ?? reviewsInSegment(s.reviews ?? [], sr.segment_start).at(-1)?.verdict;
+  return { reviewer: sr.reviewer, stage: sr.stage.kind, label: REVIEW_STAGE_LABEL[sr.stage.kind], send_backs: sr.send_backs, ...(verdict ? { verdict } : {}) };
+}
+
+/** The status line for a reviewed run. Quiet while the implementer works on its first pass. */
+function reviewLine(r: ReviewReport): string | undefined {
+  if (r.stage === "implementing" && r.send_backs === 0 && !r.verdict) return undefined;
+  const sent = r.send_backs > 0 ? `，退回 ${r.send_backs}/${MAX_REVIEW_SEND_BACKS}` : "";
+  return `${r.label}（${r.reviewer}${sent}）${r.verdict ? `；最後 verdict：${r.verdict}` : ""}`;
 }
 
 export interface AgentReport {
@@ -382,6 +419,7 @@ export function buildRunReport(run: { dir: string; state: RunState }, project?: 
     last_wake: s.last_wake,
     ...(s.instances ? { instances: s.instances.roles } : {}),
     ...(ask ? { ask } : {}),
+    ...(s.solo_review ? { review: reviewReportOf(s) } : {}),
   };
   const lastVerify = s.verify?.at(-1);
   if (lastVerify) lastVerifyOf.set(report, lastVerify); // human output only: `status --json` stays as it was
@@ -557,6 +595,8 @@ function summaryBlock(run: RunReport | undefined, now: number, c: Paint): string
     );
   }
   if (s.ask) lines.push(`${L("等你回答：")}${s.ask.unanswered}/${s.ask.total} 題未答 → ${s.ask.path}`, c.dim(`          填完後執行 agent-lyceum resume ${s.run_id} --answer`));
+  const rl = s.review ? reviewLine(s.review) : undefined;
+  if (rl) lines.push(`${L("審查：")}${rl}`);
   lines.push(`${L("流程：")}${flowLine(s, c)}`);
   return lines;
 }

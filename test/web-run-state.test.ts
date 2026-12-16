@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import type { Run } from "../web/src/types";
+import { reviewText } from "../web/src/client/view";
 import { isIdleRun, isRunControlLocked, isTidyRun, tidyBadge, TIDY_TONE_CLASS } from "../web/src/client/run-state";
 
 describe("isIdleRun", () => {
@@ -96,5 +98,16 @@ describe("isRunControlLocked", () => {
       expect(isRunControlLocked(run)).toBe(false);
       expect(isRunControlLocked(run, "clear")).toBe(false);
     }
+  });
+});
+
+describe("reviewText", () => {
+  const base = { run_id: "r" } as Run;
+  it("is empty for a run without a reviewer", () => {
+    expect(reviewText(base)).toBeUndefined();
+  });
+  it("names the stage, the reviewer, the send-backs and the verdict", () => {
+    const review = { reviewer: "qa-member", stage: "implementing", label: "修正中", send_backs: 1, verdict: "changes_requested" };
+    expect(reviewText({ ...base, review })).toBe("修正中（qa-member，退回 1） · changes_requested");
   });
 });

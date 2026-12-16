@@ -11,7 +11,7 @@ import { readableError, resultRows, splitNote } from "./prose";
 import { ProgressSummary } from "./ProgressSummary";
 import { isRunControlLocked, tidyBadge } from "./run-state";
 import { TidyBadge } from "./TidyBadge";
-import { cacheText, focusReport, openReports, progress, runElapsed, runLabel, tokenText, workingAgents } from "./view";
+import { cacheText, focusReport, openReports, progress, reviewText, runElapsed, runLabel, tokenText, workingAgents } from "./view";
 
 export function ProjectView({
   name,
@@ -87,6 +87,7 @@ function RunHeader({ name, run, now }: { name: string; run: Run; now: number }) 
   const task = run.task_summary || run.name || run.run_id;
   const badge = tidyBadge(run);
   const cache = cacheText(run.cache_read_tokens, run.cache_write_tokens);
+  const review = reviewText(run);
   const gone = run.live === false && run.state === "running";
   return (
     <>
@@ -102,6 +103,7 @@ function RunHeader({ name, run, now }: { name: string; run: Run; now: number }) 
           <Cell label="token" value={tokenText(run.output_tokens)} />
           <Cell label="已經過" value={runElapsed(run, now)} />
           <Cell label="進度" value={progress(run)} />
+          {review && <Cell label="審查" value={review} />}
         </dl>
         <ProgressSummary key={`${name}/${run.run_id}`} project={name} runId={run.run_id} locked={isRunControlLocked(run)} />
       </div>
