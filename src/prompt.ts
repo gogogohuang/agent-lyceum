@@ -295,6 +295,9 @@ function buildSoloSystemPromptParts(project: ResolvedProject, agent: ResolvedAge
         "## Not done",
         "```",
         "",
+        ...(project.reviewer !== undefined
+          ? ["A reviewer checks your `done` first. If it sends the work back, a reply with its findings arrives in your inbox: fix them and send `type: done` again.", ""]
+          : []),
         "That ends the run. `## Result` is the actual deliverable or conclusion (not just \"done\"), `## Files` the paths you created or changed, `## Verification` what you ran or checked and what it showed, `## Decisions` the choices you made that the task did not specify and the assumptions you relied on (or `None`). Hold one `### <short decision title>` block per decision, each with the labelled lines `**Context:**` (why a choice was needed), `**Decision:**` (what was chosen), `**Alternatives:**` (what was rejected and why) and `**Consequences:**` (what follows from the choice: trade-offs, things to watch); leave follow-ups to `## Not done`, `## Not done` anything skipped or unverified (or `None`). Only `completed` means success and it needs all five headings; it should also carry `## Spot-check` (which sources you re-opened and what they showed) and `## Quiz` (questions the user should be able to answer if they read your work), which are not enforced but flagged when missing; if work remains or is blocked say `partial`/`blocked`/`failed` (those need only `## Result` and `## Not done`). A summary in your reply text is never delivered: without a `done` mail the run ends as idle with no report. " + OPEN_PR_RULE,
       ]),
     );
@@ -320,6 +323,54 @@ function buildSoloSystemPromptParts(project: ResolvedProject, agent: ResolvedAge
     ...attrLines("protocol", ["", "## Rules", ...writeScopeRules(project, agent), PR_ATTRIBUTION_RULE, NO_DAEMONS_RULE]),
   );
   return joinAttributed(lines);
+}
+
+/** The reviewer of a solo run: one read-only wake that ends with a single verdict reply. `outbox` is where this attempt's reply must go. */
+function buildReviewerSystemPromptParts(project: ResolvedProject, agent: ResolvedAgent, outbox: string): PromptSegment[] {
+  const lines: AttrLine[] = [
+    { source: "persona", line: readPersona(agent) },
+    ...attrLines("protocol", ["", "---", "", "# Review protocol (injected by agent-lyceum)", ""]),
+    ...splitAttributedLine([
+      { source: "protocol", text: `You are **${agent.name}**, reviewing **${project.lead}**'s work in \`` },
+      attributedRepoDir(project, agent.name),
+      { source: "protocol", text: "`." },
+    ]),
+    ...attrLines("protocol", [
+      "This wake-up is read-only: any path you change is restored afterwards. Read, run and check the work; do not fix it.",
+      "",
+      "## Finishing",
+      `When the review is finished, create one Markdown file (any name ending in \`.md\`) directly inside \`${outbox}\` with this exact shape:`,
+      "",
+      "```",
+      "---",
+      "type: reply",
+      `to: ${project.lead}`,
+      "subject: <short subject>",
+      "verdict: pass | changes_requested | fail",
+      "---",
+      "",
+      ...(REQUIRED_SECTIONS.reply ?? []).map((s) => `## ${s}`),
+      "```",
+      "",
+      "Send exactly one such reply; only the first one counts. `verdict: pass` means the work is acceptable and you checked it; `changes_requested` means it needs fixes and the author will get another turn (list them under `## Open items`); `fail` means it cannot be fixed by small changes. A read-only wake-up cannot write build caches, so a check you could not run is not a pass: say which checks you could not run in the reply.",
+      "",
+      "## Rules",
+      "- Do not send `done`, do not `ask`, do not edit any `AGENT.md`, and do not write proposals or records.",
+      "- Never touch another agent's memory, inbox or outbox, or the configuration files of agent-lyceum (`project.yaml`, `team.yaml`, `runs/`).",
+      PR_ATTRIBUTION_RULE,
+      NO_DAEMONS_RULE,
+    ]),
+    ...attrLines("memory", ["", "## Memory"]),
+  ];
+  const mems = memoryDirs(agent);
+  if (mems.length === 0) lines.push({ source: "memory", line: "You have no long-term memory directory." });
+  for (const m of mems) lines.push({ source: "memory", line: `- ${memoryLabel(agent, m)}: \`${m}\`` });
+  return joinAttributed(lines);
+}
+
+/** System prompt of the solo run's reviewer; `outbox` is the directory its verdict reply goes in. */
+export function buildReviewerSystemPrompt(project: ResolvedProject, agent: ResolvedAgent, outbox: string): string {
+  return joinPromptParts(buildReviewerSystemPromptParts(project, agent, outbox));
 }
 
 /** The protocol of an agent working alone: no teammates, no ask. `run --agent` still ends with a `done` mail; `call` just answers. */
@@ -485,6 +536,9 @@ export function buildCallUserPrompt(agent: ResolvedAgent, task: string, project?
 
 /** Everything that goes to the runtime's system prompt, as attributed segments. */
 export function buildSystemPromptParts(project: ResolvedProject, agent: ResolvedAgent): PromptSegment[] {
+  if (project.solo && project.reviewer !== undefined && agent.name === project.reviewer) {
+    return buildReviewerSystemPromptParts(project, agent, outboxDir(project, agent.name));
+  }
   if (project.solo) return buildSoloSystemPromptParts(project, agent);
   const outbox = outboxDir(project, agent.name);
   // Instances 2 and up are not listed (the lead is told their names separately), and an instance does not list its own role's other instances.

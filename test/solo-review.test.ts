@@ -3,6 +3,11 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { rejectSoloReviewArgs, reviewerWorkspaceBlock, reviewsInSegment, SOLO_REVIEW_SCHEMA_VERSION } from "../src/solo-review.js";
+import { soloReviewProject } from "../src/solo.js";
+import { buildReviewerSystemPrompt, buildSystemPrompt } from "../src/prompt.js";
+import { outboxDir } from "../src/policy.js";
+import { afterEach } from "vitest";
+import { makeEnv, type TestEnv } from "./helpers.js";
 import { CHECKOUT_SCHEMA_VERSION, loadRunState, newRunState, saveRunState, STATE_SCHEMA_VERSION } from "../src/run-store.js";
 
 describe("solo review args", () => {
@@ -64,5 +69,52 @@ describe("solo_review in the run state", () => {
   it("refuses a record whose v is not 1 and says to upgrade", () => {
     const solo_review = { v: 2, reviewer: "qa-member", send_backs: 0, nudges: 0, segment_start: "", stage: { kind: "implementing" } };
     expect(() => loadRunState(runDirWith({ schema_version: 5, solo_review }))).toThrow(/Upgrade agent-lyceum/);
+  });
+});
+
+describe("solo review project and reviewer prompt", () => {
+  let env: TestEnv;
+  afterEach(() => env?.cleanup());
+
+  it("keeps the implementer solo and lets the reviewer mail only that person", () => {
+    env = makeEnv();
+    const base = env.project();
+    const project = soloReviewProject(base, "fe-member", "qa-member");
+    expect(project.solo).toBe("run");
+    expect(project.lead).toBe("fe-member");
+    expect(project.reviewer).toBe("qa-member");
+    expect(project.agents["fe-member"]).toMatchObject({ canMessage: [], canAskUser: false, canEditAgentMd: false });
+    expect(project.agents["qa-member"]).toMatchObject({ canMessage: ["fe-member"], canAskUser: false, canEditAgentMd: false });
+    expect(base.reviewer).toBeUndefined();
+  });
+
+  it("tells the reviewer to send one verdict reply, and still tells the implementer they work alone", () => {
+    env = makeEnv();
+    const project = soloReviewProject(env.project(), "fe-member", "qa-member");
+    const reviewer = buildSystemPrompt(project, project.agents["qa-member"]!);
+    const author = buildSystemPrompt(project, project.agents["fe-member"]!);
+    expect(reviewer).toContain("reviewing **fe-member**");
+    expect(reviewer).toContain("verdict: pass");
+    expect(reviewer).toContain("changes_requested");
+    expect(reviewer).toContain("fail");
+    expect(reviewer).toContain("## Open items");
+    expect(reviewer).not.toContain("type: done");
+    expect(author).toContain("working alone");
+    expect(author).toContain("send `type: done` again");
+  });
+
+  it("a solo run without a reviewer does not mention send-backs", () => {
+    env = makeEnv();
+    const project = soloReviewProject(env.project(), "fe-member", "qa-member");
+    const { reviewer: _r, ...rest } = project;
+    expect(buildSystemPrompt(rest, rest.agents["fe-member"]!)).not.toContain("send `type: done` again");
+  });
+
+  it("puts the outbox path it is given into the reviewer prompt", () => {
+    env = makeEnv();
+    const project = soloReviewProject(env.project(), "fe-member", "qa-member");
+    const out = buildReviewerSystemPrompt(project, project.agents["qa-member"]!, "/x/attempts/a1/outbox");
+    expect(out).toContain("/x/attempts/a1/outbox");
+    expect(out).not.toContain(outboxDir(project, "qa-member"));
   });
 });

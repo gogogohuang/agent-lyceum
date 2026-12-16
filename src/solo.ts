@@ -20,6 +20,18 @@ export function soloProject(project: ResolvedProject, name: string, hints: { glo
   };
 }
 
+/** A solo run with a reviewer: the implementer stays solo; the reviewer may mail only the implementer, and cannot ask or edit AGENT.md. */
+export function soloReviewProject(project: ResolvedProject, implementer: string, reviewer: string): ResolvedProject {
+  const solo = soloProject(project, implementer);
+  const r = solo.agents[reviewer];
+  if (!r) throw new ConfigError(`Agent "${reviewer}" is not a member of project "${project.name}" (members: ${Object.keys(project.agents).join(", ")}).`);
+  return {
+    ...solo,
+    reviewer,
+    agents: { ...solo.agents, [reviewer]: { ...r, canMessage: [implementer], canAskUser: false, canEditAgentMd: false } },
+  };
+}
+
 /** `project` with only `name` listed: what a preflight of a solo run needs to look at. */
 export function onlyAgent(project: ResolvedProject, name: string): ResolvedProject {
   const a = project.agents[name];
