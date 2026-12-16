@@ -5,6 +5,7 @@ import type { Invoker } from "../src/adapters/index.js";
 import { runTeam } from "../src/dispatcher.js";
 import { setFaultHook } from "../src/message-store.js";
 import { outboxDir, proposalsDir } from "../src/policy.js";
+import { acquireProjectLock } from "../src/project-lock.js";
 import { loadRunState, type RunState } from "../src/run-store.js";
 import { exitCodeForOutcome } from "../src/schema.js";
 import { restoreProposalBaseline, saveProposalBaseline } from "../src/solo-review-io.js";
@@ -219,7 +220,8 @@ describe("resume after an interrupted reviewer wake", () => {
     env = r.env;
     const props = proposalsDir(env.project());
     const mine = path.join(props, "lessons", "rev-impl-note.md");
-    const theirs = path.join(props, "lessons", "x.md");
+    // Under the run's own short id: with another run started since, only those are known to be the reviewer's to undo.
+    const theirs = path.join(props, "lessons", "rev-reviewer-x.md");
     const proposal = `---\nstatus: proposed\ndate: 2026-12-16\ntitle: T\nproposed_by: fe-member\nrun: run-rev\n---\nfacts\n`;
     let crashed = false;
     const FAIL = { ok: false, text: "", exitCode: 1, timedOut: false, error: "boom" };
@@ -267,6 +269,46 @@ describe("resume after an interrupted reviewer wake", () => {
 
 const propOf = (status: string, run = "run-rev") => `---\nstatus: ${status}\ndate: 2026-12-16\ntitle: T\nproposed_by: fe-member\nrun: ${run}\n---\nfacts\n`;
 
+describe("the proposal baseline with another run live", () => {
+  it("a run that started before the baseline and holds a live lock keeps the proposal it wrote after it; the reviewer's own-id one goes", async () => {
+    const r = reviewSetup();
+    env = r.env;
+    const props = proposalsDir(env.project());
+    // A team run that started long before this one and is still running.
+    const lease = acquireProjectLock(env.project().paths.root, "20200101T000000000Z-team1234");
+    try {
+      const theirs = path.join(props, "decisions", "team1234-their-note.md");
+      const reviewers = path.join(props, "lessons", "rev-reviewer-note.md");
+      let crashed = false;
+      const FAIL = { ok: false, text: "", exitCode: 1, timedOut: false, error: "boom" };
+      const base = scripted(env, { review: () => "pass" });
+      const invoker: Invoker = async (i) => {
+        if (i.agent.name === "qa-member" && !crashed) {
+          crashed = true;
+          base.woken.push(i.agent.name);
+          write(reviewers, propOf("proposed"));
+          return FAIL;
+        }
+        return base.invoker(i);
+      };
+      setFaultHook((step) => {
+        if (step === "park:before-finish" && crashed) throw new Error("crash in the reviewer's wake");
+      });
+      await expect(runTeam({ project: r.project, task: r.task, runDir: r.runDir, soloAgent: "fe-member", soloReviewer: "qa-member", invoker, log: quiet })).rejects.toThrow("crash in the reviewer's wake");
+      setFaultHook(undefined);
+      // The team run writes its proposal during the downtime.
+      write(theirs, propOf("proposed", "20200101T000000000Z-team1234"));
+      const s = await runTeam({ project: env.project(), resume: loadRunState(r.runDir), runDir: r.runDir, invoker, log: quiet });
+      expect(s.outcome).toBe("completed");
+      expect(fs.readFileSync(theirs, "utf8")).toBe(propOf("proposed", "20200101T000000000Z-team1234"));
+      expect(fs.existsSync(reviewers)).toBe(false);
+      expect(loadRunState(r.runDir).notes?.some((n) => n.includes("put back"))).toBe(true);
+    } finally {
+      lease.release();
+    }
+  });
+});
+
 describe("the proposal baseline", () => {
   it("leaves alone what is not this run's to undo: other runs' proposals, and a status a person decided", () => {
     env = makeEnv();
@@ -274,7 +316,7 @@ describe("the proposal baseline", () => {
     const root = path.join(env.root, "proposals");
     const decidedFile = path.join(root, "lessons", "rev-decided.md");
     write(decidedFile, propOf("proposed"));
-    saveProposalBaseline(runDir, root, "20261216T000000000Z");
+    saveProposalBaseline(runDir, root, { stamp: "20261216T000000000Z" });
     // Between the reviewer's wake and the resume: another run writes its own proposal, you accept one, the reviewer adds one.
     const other = path.join(root, "decisions", "zz99-other.md");
     write(other, propOf("proposed", "run-zz99"));
@@ -296,6 +338,51 @@ describe("the proposal baseline", () => {
     expect(fs.existsSync(illegit)).toBe(false);
     // The folder the reviewer's file needed is gone with it.
     expect(fs.existsSync(path.join(root, "notes"))).toBe(false);
+  });
+
+  it("a file the reviewer created is removed even when it says accepted: only a decision on an existing proposal is kept", () => {
+    env = makeEnv();
+    const runDir = path.join(env.root, "run-b");
+    const root = path.join(env.root, "proposals");
+    write(path.join(root, "lessons", "rev-a.md"), propOf("proposed"));
+    saveProposalBaseline(runDir, root);
+    const forged = path.join(root, "lessons", "rev-forged.md");
+    write(forged, propOf("accepted"));
+    expect(restoreProposalBaseline(runDir, root)).toBe(true);
+    expect(fs.existsSync(forged)).toBe(false);
+  });
+
+  it("while another run may have written the tree, only this run's own proposals are put back; the rest is reported", () => {
+    env = makeEnv();
+    const runDir = path.join(env.root, "run-b");
+    const root = path.join(env.root, "proposals");
+    const own = path.join(root, "lessons", "rev-a.md");
+    write(own, propOf("proposed"));
+    saveProposalBaseline(runDir, root, { stamp: "20261216T000000000Z", live: ["20261201T000000000Z-team1234"] });
+    write(own, propOf("proposed", "changed"));
+    const ownNew = path.join(root, "lessons", "rev-new.md");
+    write(ownNew, propOf("proposed"));
+    const team = path.join(root, "decisions", "team1234-x.md");
+    write(team, propOf("proposed", "run-team"));
+    const unknown = path.join(root, "lessons", "x.md");
+    write(unknown, propOf("proposed"));
+    const seen: string[][] = [];
+    const left: string[] = [];
+    const ok = restoreProposalBaseline(runDir, root, {
+      othersActive: (m) => {
+        seen.push(m.live);
+        return m.live.length > 0;
+      },
+      ownPrefix: "rev",
+      left: (f) => left.push(f),
+    });
+    expect(ok).toBe(true);
+    expect(seen).toEqual([["20261201T000000000Z-team1234"]]);
+    expect(fs.readFileSync(own, "utf8")).toBe(propOf("proposed"));
+    expect(fs.existsSync(ownNew)).toBe(false);
+    expect(fs.existsSync(team)).toBe(true);
+    expect(fs.existsSync(unknown)).toBe(true);
+    expect(left.sort()).toEqual([team, unknown].sort());
   });
 
   it("never writes through a link: a linked folder under the tree is replaced, a linked parent of the tree is not restored", () => {

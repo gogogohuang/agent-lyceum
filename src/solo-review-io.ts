@@ -222,7 +222,10 @@ export function sendReviewTask(
 // ---- the proposals tree before a reviewer wake (spec 31.9 rule 6, D-15) ----
 
 const baselineDir = (runDir: string) => path.join(runDir, "guard", "proposals-baseline");
-/** Written last, holding the baseline's stamp (a run-id timestamp): a baseline without it was cut short and is never restored. */
+/**
+ * Written last, holding the baseline's stamp (a run-id timestamp) and the project's other runs that were live then: a baseline
+ * without it was cut short and is never restored.
+ */
 const baselineMark = (runDir: string) => path.join(runDir, "guard", "proposals-baseline.complete");
 
 function isLink(p: string): boolean {
@@ -289,12 +292,19 @@ function pruneEmpty(root: string, dir: string): void {
   }
 }
 
+/** What the completion marker records. */
+export interface BaselineMark {
+  stamp: string;
+  /** Ids of the project's other runs with a live lock when the baseline was taken. */
+  live: string[];
+}
+
 /**
  * Keep a copy of the proposals tree before the reviewer is woken: written to a temporary folder, renamed into place, and only
- * then marked complete with `stamp`. A crash before the guard has looked at the reviewer's batch is undone from it on resume.
- * A tree behind a linked parent folder is not copied (the guard does not watch it either).
+ * then marked complete with `stamp` and the other `live` runs. A crash before the guard has looked at the reviewer's batch is
+ * undone from it on resume. A tree behind a linked parent folder is not copied (the guard does not watch it either).
  */
-export function saveProposalBaseline(runDir: string, proposalsRoot: string, stamp: string = runStamp()): void {
+export function saveProposalBaseline(runDir: string, proposalsRoot: string, mark: Partial<BaselineMark> = {}): void {
   dropProposalBaseline(runDir);
   if (linkedRoot(proposalsRoot)) return;
   const tmp = `${baselineDir(runDir)}.tmp`;
@@ -304,7 +314,8 @@ export function saveProposalBaseline(runDir: string, proposalsRoot: string, stam
     fs.copyFileSync(path.join(proposalsRoot, rel), path.join(tmp, rel));
   }
   fs.renameSync(tmp, baselineDir(runDir));
-  atomicWrite(baselineMark(runDir), `${stamp}\n`);
+  const full: BaselineMark = { stamp: mark.stamp ?? runStamp(), live: mark.live ?? [] };
+  atomicWrite(baselineMark(runDir), `${JSON.stringify(full)}\n`);
 }
 
 /** Forget the baseline (the guard has judged the reviewer's batch). The mark goes first, so a half-removed baseline is never used. */
@@ -319,21 +330,50 @@ const decided = (buf: Buffer | undefined) => {
   return st === "accepted" || st === "rejected" ? st : undefined;
 };
 
+export interface RestoreOptions {
+  /** Short ids of other calls and runs whose proposals are their own (the guard's `otherPrefixes`), at the baseline's stamp. */
+  foreignPrefixes?: (stamp: string) => string[];
+  /**
+   * True when another run of the project may have written the tree in the window (it was live at the baseline, is live now, or
+   * started after the stamp). Then only files under `ownPrefix` are restored; everything else is left and reported to `left`.
+   */
+  othersActive?: (mark: BaselineMark) => boolean;
+  /** This run's short id: the only proposals the reviewer is known to have written when others were active. */
+  ownPrefix?: string;
+  /** Called for each changed file that was left in place because another run may have made the change (unattributed). */
+  left?: (file: string) => void;
+}
+
+function readMark(runDir: string): BaselineMark | undefined {
+  let text: string;
+  try {
+    text = fs.readFileSync(baselineMark(runDir), "utf8").trim();
+  } catch {
+    return undefined;
+  }
+  try {
+    const m = JSON.parse(text) as Partial<BaselineMark>;
+    if (typeof m.stamp === "string") return { stamp: m.stamp, live: Array.isArray(m.live) ? m.live.filter((x): x is string => typeof x === "string") : [] };
+  } catch {}
+  return undefined;
+}
+
 /**
  * On resume: when a complete baseline is there, put this run's part of the proposals tree back to it (new files removed, changed
  * or removed ones restored), then remove the baseline. True when it was restored; an incomplete one is only removed.
  * The tree is shared by the project's runs, so, like the guard, it leaves alone:
  * - files whose short-id prefix is in `foreignPrefixes(stamp)` (other calls, and runs started after the baseline was taken);
- * - a file whose status was moved to `accepted` or `rejected` since the baseline (that is a person deciding it).
+ * - when `othersActive`, every file not under `ownPrefix` (reported to `left`, as the guard keeps such a change unattributed);
+ * - a file of the baseline whose status was moved to `accepted` or `rejected` since (that is a person deciding it).
  */
-export function restoreProposalBaseline(runDir: string, proposalsRoot: string, opts: { foreignPrefixes?: (stamp: string) => string[] } = {}): boolean {
-  let stamp: string;
-  try {
-    stamp = fs.readFileSync(baselineMark(runDir), "utf8").trim();
-  } catch {
+export function restoreProposalBaseline(runDir: string, proposalsRoot: string, opts: RestoreOptions = {}): boolean {
+  const mark = readMark(runDir);
+  if (!mark) {
     dropProposalBaseline(runDir);
     return false;
   }
+  const { stamp } = mark;
+  const shared = opts.othersActive?.(mark) === true;
   if (linkedRoot(proposalsRoot)) {
     dropProposalBaseline(runDir);
     return false;
@@ -342,13 +382,18 @@ export function restoreProposalBaseline(runDir: string, proposalsRoot: string, o
   const theirs = new Set(opts.foreignPrefixes?.(stamp) ?? []);
   const was = new Set(filesUnder(base));
   for (const rel of new Set([...was, ...filesUnder(proposalsRoot)])) {
-    if (theirs.has(prefixOf(path.basename(rel)))) continue;
+    const prefix = prefixOf(path.basename(rel));
+    if (theirs.has(prefix)) continue;
     const dest = path.join(proposalsRoot, rel);
     const before = was.has(rel) ? fs.readFileSync(path.join(base, rel)) : undefined;
     const cur = readIfFile(dest);
     if (cur && before && cur.equals(before)) continue;
+    if (shared && (opts.ownPrefix === undefined || prefix !== opts.ownPrefix)) {
+      opts.left?.(dest);
+      continue;
+    }
     const now = decided(cur);
-    if (now && now !== decided(before)) continue;
+    if (before && now && now !== decided(before)) continue;
     if (!before) {
       fs.rmSync(dest, { force: true });
       pruneEmpty(proposalsRoot, path.dirname(dest));

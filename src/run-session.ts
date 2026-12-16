@@ -11,6 +11,7 @@ import { commandPassed, describeFailure, rejectionMessage, runVerify, verificati
 import { briefOf, digestOf, doneContract, mergeSteps, parseSteps, type DoneContract } from "./format.js";
 import { otherCallPrefixes, proposalForeignPrefixes, ProtectedGuard, runsStartedAfter, type GuardOptions } from "./guard.js";
 import { listRunLocks, lockHolderAlive } from "./project-lock.js";
+import { shortIdOf } from "./proposals.js";
 import { addBatch, askersWithAnswers, askReplyPath, checkAnswers, describeCheck, isComplete, markDelivered, parseAskBody, readAskReply, renderAnswers, resolveOptionLetters, writeAskReply } from "./ask-reply.js";
 import { deliver, deliverOnce, ensureAgentDirs, ensureProjectDirs, finishDone, listUnread, parseRaw, PENDING_DIR, readMessageNoFollow, rejectDone, routeOutboxes, unreadFiles, type InstanceRouting, type Message, type RouteResult } from "./mailbox.js";
 import { type InstanceContainment, instanceContainment } from "./instance-containment.js";
@@ -585,6 +586,11 @@ export class RunSession {
     this.sharedAtStart = !resume || opts.followup ? readIndex(sharedIndex(project)) : undefined;
   }
 
+
+  /** The project's other runs (not calls) whose lock holder is alive now. */
+  private otherLiveRuns(): string[] {
+    return listRunLocks(this.project.paths.root).filter((l) => !l.call && l.run_id !== this.runId && lockHolderAlive(l)).map((l) => l.run_id);
+  }
 
   /** A waiting run only continues once every unanswered question has a valid answer. */
   private static assertAnswered(runDir: string, runId: string): void {
@@ -1177,7 +1183,7 @@ export class RunSession {
     const reviewerScope = reviewerWake ? { reviewer: agent.name, sharedOutbox: outboxDir(project, agent.name) } : undefined;
     const reviewerBefore = reviewerScope ? snapshotReviewerDirs(runDir, reviewerScope) : undefined;
     // The proposals tree as it was, kept on disk until the guard has judged this batch: a crash before that is undone on resume (D-15).
-    if (reviewerWake) saveProposalBaseline(runDir, proposalsDir(project));
+    if (reviewerWake) saveProposalBaseline(runDir, proposalsDir(project), { live: this.otherLiveRuns() });
     const outcome = await runWithFallback<WakeResult>({
       candidates,
       deferred,
@@ -2348,9 +2354,23 @@ export class RunSession {
     const { say, runId, runDir, project, wsMode, log } = this;
     if (this.resume?.end_reason === "waiting") this.deliverAnswers();
     // A reviewer wake that died before the guard judged it: its proposal edits are undone from the copy kept on disk (D-15).
-    if (restoreProposalBaseline(runDir, proposalsDir(project), { foreignPrefixes: proposalForeignPrefixes(project.home, project.paths.root, project.paths.runs, runId) })) {
+    const left: string[] = [];
+    const restored = restoreProposalBaseline(runDir, proposalsDir(project), {
+      foreignPrefixes: proposalForeignPrefixes(project.home, project.paths.root, project.paths.runs, runId),
+      // Like the guard: while another run may have written the tree, only this run's own proposals are put back.
+      othersActive: (mark) => mark.live.length > 0 || this.otherLiveRuns().length > 0 || runsStartedAfter(project.paths.runs, mark.stamp, runId).length > 0,
+      ownPrefix: shortIdOf(runId),
+      left: (file) => left.push(file),
+    });
+    for (const file of left) {
+      say(`  proposal changed while another run of the project was live; kept: ${file}`);
+      log("protected-change-unattributed", { file, during: "interrupted review" });
+    }
+    if (restored) {
       this.guard.adoptProposals();
-      this.note("The proposals tree was put back to how it was before the interrupted review: a reviewer writes no proposals.");
+      this.note(
+        `The proposals tree was put back to how it was before the interrupted review: a reviewer writes no proposals.${left.length ? ` ${left.length} change(s) not under this run's own id were kept, because another run of the project may have made them: ${left.join(", ")}.` : ""}`,
+      );
     }
     const rec = recoverRunMail(runDir, { outboxOf: (agent) => outboxDir(project, agent) });
     for (const i of rec.interrupted) {
