@@ -55,14 +55,26 @@ export interface SoloReviewState {
   stage: ReviewStage;
 }
 
+/** done 的完整內容與結束時要用的 meta。送審後不再讀 outbox 那個檔，所以結束 run 需要的一切都在這裡。 */
+export interface ReviewReport {
+  subject: string;
+  body: string;
+  from: string;
+  head?: string;
+  open_pr?: true;
+  dispatcher_verification?: { passed: boolean; text: string };
+  /** verify 區塊（已排版的 Markdown），結束時原樣接進 result.md。 */
+  verification_section?: string;
+}
+
 export type ReviewStage =
   | { kind: "implementing" }
   /** done 已通過契約與 verify，等 reviewer。report 是 done 的完整內容，之後不再讀 outbox 那個檔。 */
-  | { kind: "review"; source: string; n: number; report: { subject: string; body: string; from: string; head?: string } }
+  | { kind: "review"; source: string; n: number; report: ReviewReport }
   /** 已從勝出的 attempt 目錄讀到 verdict，內容存在這裡；套用是純函式，可重做。 */
   | { kind: "judged"; source: string; n: number; attempt: string; verdict: ReviewVerdict; reply: { subject: string; body: string } }
   /** 沒有 verdict。nudge=true 表示提醒還沒寄完；false 表示已用盡、要以 partial 收尾。 */
-  | { kind: "silent"; source: string; n: number; attempt: string; exhausted: boolean }
+  | { kind: "silent"; source: string; n: number; attempt: string; exhausted: boolean; report: ReviewReport }
   /** 已套用完。run 的結束原因由 endReason/outcome 另存；這裡只防止 resume 再判一次。 */
   | { kind: "closed"; source: string; n: number; verdict: ReviewVerdict | "no-verdict" };
 ```
@@ -120,7 +132,7 @@ export type ReviewStage =
 
 - [ ] **Step 1: 寫會失敗的測試。** `test/solo-review.test.ts` 照舊計畫 Task 1 Step 1 的測試（四種拒絕句子、shared 拒絕／worktree 與 checkout 通過、`reviewsInSegment` 的空字串與篩選），再加：`STATE_SCHEMA_VERSION === 5`、`CHECKOUT_SCHEMA_VERSION === 4`；`loadState` 讀 `solo_review.v === 2` 的檔案丟錯，訊息含 `Upgrade agent-lyceum`；沒有 `solo_review` 的 v2 state 讀進來 `state.solo_review === undefined`。
 - [ ] **Step 2: 跑 `npx vitest run test/solo-review.test.ts`，預期 FAIL（檔案不存在）。**
-- [ ] **Step 3: 實作。** zod：`stage` 用 `z.discriminatedUnion("kind", …)`，`v: z.literal(1)`；`send_backs`、`nudges` 為 `int().min(0)`。`newRunState` 不變；升到 5 在 Task 7 的建立 run 處。
+- [ ] **Step 3: 實作。** zod：`stage` 用 `z.discriminatedUnion("kind", …)`，`v: z.literal(1)`；`send_backs`、`nudges` 為 `int().min(0)`。`newRunState` 不變；升到 5 在 Task 6 的建立 run 處（有 reviewer 才寫 5）。
 - [ ] **Step 4: 跑 `npm run typecheck && npx vitest run test/solo-review.test.ts test/run-store.test.ts test/instances-store.test.ts test/checkout-state.test.ts`，預期 PASS。**
 - [ ] **Step 5: Commit** `feat: check solo reviewer arguments and add the review state`
 
