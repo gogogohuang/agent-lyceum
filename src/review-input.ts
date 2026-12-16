@@ -32,7 +32,7 @@ export class RequirementsNotText extends Error {
 
 function decode(p: RequirementPart): string {
   try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(p.bytes);
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(p.bytes);
   } catch {
     throw new RequirementsNotText(p.label);
   }

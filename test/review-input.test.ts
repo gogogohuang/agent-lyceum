@@ -150,6 +150,31 @@ describe("buildReviewPrompt", () => {
     }
   });
 
+  it("lengthens the fence when only the stat, or only the diff, holds the initial nonce", () => {
+    const digest = "0123456789abcdef".repeat(4);
+    const initial = digest.slice(0, 12);
+    const nonceOf = (user: string) => /===== BEGIN task \[([0-9a-f]+)\] =====/.exec(user)![1];
+    const cases: [string, string | undefined, string[]][] = [
+      [`stat ${initial}`, "clean diff", ["task", "followup:1.md", "diff"]],
+      [" a | 1", `+${initial}`, ["task", "followup:1.md", "diff"]],
+      [`stat ${initial}`, undefined, ["task", "followup:1.md"]],
+    ];
+    for (const [stat, diff, labels] of cases) {
+      const { user } = buildReviewPrompt({ parts: [part("task", "clean"), part("followup:1.md", "more")], base, head, diffStat: stat, diff, digest });
+      const n = nonceOf(user);
+      expect(n).not.toBe(initial);
+      for (const label of labels) {
+        expect(user.split(`===== BEGIN ${label} [${n}] =====`).length - 1).toBe(1);
+        expect(user.split(`===== END ${label} [${n}] =====`).length - 1).toBe(1);
+      }
+    }
+  });
+
+  it("keeps a leading BOM verbatim", () => {
+    const task = "\u{FEFF}bom task";
+    expect(mk(task).user).toContain(task);
+  });
+
   it("keeps the initial nonce when nothing contains it", () => {
     const { user } = mk("plain");
     expect(user).toContain("BEGIN task [" + "d".repeat(12) + "]");
