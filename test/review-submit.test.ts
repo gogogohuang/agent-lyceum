@@ -4,11 +4,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Invoker, WakeInput } from "../src/adapters/index.js";
 import { resolveProject } from "../src/config.js";
 import { evaluateReviewGate } from "../src/delivery-gate.js";
-import { collectFacts } from "../src/review-facts.js";
+import { collectFacts, gateWithFacts } from "../src/review-facts.js";
 import { appendEntry, readLedger, type LedgerEntry } from "../src/review-ledger.js";
 import { submitReview } from "../src/review-submit.js";
 import { git } from "./helpers.js";
-import { checkoutIn, FAIL, type FixtureOptions, makeReviewFixture, reply, type ReviewFixture, worktrees } from "./review-fixture.js";
+import { checkoutIn, FAIL, type FixtureOptions, makeReviewFixture, reply, type ReviewFixture, wake, worktrees } from "./review-fixture.js";
 
 let fx: ReviewFixture;
 afterEach(() => fx?.env.cleanup());
@@ -33,6 +33,12 @@ function recorder(answer: (i: WakeInput, n: number) => ReturnType<Invoker> | Awa
 let n = 0;
 const submit = (invoker: Invoker, over: Partial<Parameters<typeof submitReview>[0]> = {}) =>
   submitReview({ home: fx.env.home, project: "demo", implRunId: fx.runId, reviewer: "fe-member", invoker, say: () => {}, idGen: () => `rev-${++n}`, ...over });
+
+/** Set a global agent's runtime in team.yaml. */
+function setGlobalRuntime(agent: string, runtime: string): void {
+  const team = path.join(fx.env.home, "team.yaml");
+  fs.writeFileSync(team, fs.readFileSync(team, "utf8").replace(new RegExp(`(\\n  ${agent}:\\n    runtime: )[a-z-]+`), `$1${runtime}`));
+}
 
 const ledgerLines = () => readLedger(fx.ledger).entries;
 const onlyMainWorktree = () => expect(worktrees(fx.env.repo)).toHaveLength(1);
@@ -281,14 +287,98 @@ describe("submitReview", () => {
     });
   });
 
-  it("8. records the runtime that answered after a fallback; the gate then refuses same-runtime under cross_runtime", async () => {
+  it("8. refuses, recording nothing, when the runtime that answered after a fallback is one the run ran on under cross_runtime", async () => {
     setup({ crossRuntime: true, reviewerExtra: "    fallback: [{ runtime: claude-code }]\n" });
     const { seen, invoker } = recorder((i) => (i.agent.runtime === "codex" ? FAIL("quota out") : reply(PASS)));
     const r = await submit(invoker);
     expect(seen.map((i) => i.agent.runtime)).toEqual(["codex", "claude-code"]);
+    expect(r).toMatchObject({ ok: false, reason: "runtime-policy" });
+    expect(!r.ok && r.detail).toContain("claude-code");
+    expect(fs.existsSync(fx.ledger)).toBe(false);
+    onlyMainWorktree();
+  });
+
+  it("8. without cross_runtime, records the runtime that answered after a fallback", async () => {
+    setup({ reviewerExtra: "    fallback: [{ runtime: claude-code }]\n" });
+    const r = await submit(recorder((i) => (i.agent.runtime === "codex" ? FAIL("quota out") : reply(PASS))).invoker);
     expect(r).toMatchObject({ ok: true, entry: { reviewer_runtime: "claude-code", impl_runtime: "claude-code" } });
-    expect(ledgerLines()).toHaveLength(1);
-    expect(evaluateReviewGate(collectFacts({ home: fx.env.home, project: "demo", implRunId: fx.runId }).facts)).toMatchObject({ ok: false, reason: "runtime-policy" });
+  });
+
+  describe("the implementer's runtimes are every runtime the run's writing wakes ran on", () => {
+    const fellBack = () => [wake("lead", { runtime: "claude-code" }), wake("lead", { runtime: "codex", fallback_from: "claude-code" })];
+
+    it("refuses at submit a reviewer configured on the runtime of an earlier wake (claude-code, then a fallback to codex)", async () => {
+      setup({ crossRuntime: true, reviewerRuntime: "claude-code", wakes: fellBack() });
+      const { seen, invoker } = recorder(() => reply(PASS));
+      const r = await submit(invoker);
+      expect(r).toMatchObject({ ok: false, reason: "runtime-policy" });
+      expect(!r.ok && r.detail).toContain("claude-code,codex");
+      expect(seen).toHaveLength(0);
+    });
+
+    it("a reviewer configured elsewhere whose fallback lands in the set records nothing, and the gate rejects such an entry", async () => {
+      setup({ crossRuntime: true, reviewerRuntime: "cursor", reviewerExtra: "    fallback: [{ runtime: codex }]\n", wakes: fellBack() });
+      const r = await submit(recorder((i) => (i.agent.runtime === "cursor" ? FAIL("quota out") : reply(PASS))).invoker);
+      expect(r).toMatchObject({ ok: false, reason: "runtime-policy" });
+      expect(fs.existsSync(fx.ledger)).toBe(false);
+      const c = collectFacts({ home: fx.env.home, project: "demo", implRunId: fx.runId });
+      appendEntry(fx.ledger, { v: 1, impl_run_id: fx.runId, review_id: "r-codex", base: fx.base, head: fx.head, input_digest: c.facts.inputDigest!, verify_head: fx.head, impl_runtime: "claude-code", reviewer_runtime: "codex", reviewer_model: null, verdict: "pass", attempt_no: 1, at: "t" });
+      expect(gateWithFacts(collectFacts({ home: fx.env.home, project: "demo", implRunId: fx.runId }))).toMatchObject({ ok: false, reason: "runtime-policy" });
+    });
+
+    it("records the whole set, and the gate passes a reviewer on a runtime outside it", async () => {
+      setup({ crossRuntime: true, reviewerRuntime: "cursor", wakes: fellBack() });
+      const r = await submit(recorder(() => reply(PASS)).invoker);
+      expect(r).toMatchObject({ ok: true, entry: { impl_runtime: "claude-code,codex", reviewer_runtime: "cursor" } });
+      expect(gateWithFacts(collectFacts({ home: fx.env.home, project: "demo", implRunId: fx.runId }))).toMatchObject({ ok: true });
+    });
+
+    it("counts every writer of a two-agent run, not only its lead", async () => {
+      setup({ crossRuntime: true, members: ["lead", "fe-member"], wakes: [wake("lead"), wake("fe-member")] });
+      // lead ran on claude-code, fe-member (configured on codex) wrote the code
+      setGlobalRuntime("qa-member", "codex");
+      const { seen, invoker } = recorder(() => reply(PASS));
+      expect(await submit(invoker, { reviewer: "qa-member" })).toMatchObject({ ok: false, reason: "runtime-policy" });
+      expect(seen).toHaveLength(0);
+      setGlobalRuntime("qa-member", "cursor");
+      expect(await submit(invoker, { reviewer: "qa-member" })).toMatchObject({ ok: true, entry: { impl_runtime: "claude-code,codex", reviewer_runtime: "cursor" } });
+    });
+
+    it("refuses when no writing wake was recorded and a cross-runtime review is required", async () => {
+      setup({ crossRuntime: true, wakes: [] });
+      const { seen, invoker } = recorder(() => reply(PASS));
+      expect(await submit(invoker)).toMatchObject({ ok: false, reason: "runtime-policy" });
+      expect(seen).toHaveLength(0);
+    });
+  });
+
+  describe("the reviewer must not be one of the run's agents", () => {
+    it("refuses the run's lead", async () => {
+      setup();
+      const { seen, invoker } = recorder(() => reply(PASS));
+      expect(await submit(invoker, { reviewer: "lead" })).toMatchObject({ ok: false, reason: "reviewer-is-implementer" });
+      expect(seen).toHaveLength(0);
+    });
+
+    it("refuses a member that woke in the run", async () => {
+      setup({ members: ["lead", "fe-member"], wakes: [wake("lead"), wake("fe-member")] });
+      const { seen, invoker } = recorder(() => reply(PASS));
+      expect(await submit(invoker, { reviewer: "fe-member" })).toMatchObject({ ok: false, reason: "reviewer-is-implementer" });
+      expect(seen).toHaveLength(0);
+    });
+  });
+
+  it("maps a ledger that became corrupt during the review to ledger-corrupt, appending nothing", async () => {
+    setup();
+    const r = await submit(
+      recorder(() => {
+        fs.writeFileSync(fx.ledger, "{torn\n");
+        return reply(PASS);
+      }).invoker,
+    );
+    expect(r).toMatchObject({ ok: false, reason: "ledger-corrupt" });
+    expect(fs.readFileSync(fx.ledger, "utf8")).toBe("{torn\n");
+    onlyMainWorktree();
   });
 
   it("8b. refuses before calling when the reviewer is configured on the implementer's runtime under cross_runtime", async () => {

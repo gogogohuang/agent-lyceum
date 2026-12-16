@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import type { WakeResult } from "../src/adapters/index.js";
-import { newRunState, type RunState, saveRunState, loadRunState } from "../src/run-store.js";
+import { newRunState, type RunState, saveRunState, loadRunState, type WakeRecord } from "../src/run-store.js";
 import { git, initGitRepo, makeEnv, write, type TestEnv } from "./helpers.js";
 
 export const RUN_ID = "20261216T010203456Z-impl";
@@ -33,6 +33,10 @@ export interface FixtureOptions {
   reviewerRuntime?: string;
   /** Extra YAML lines under fe-member in team.yaml. */
   reviewerExtra?: string;
+  /** Project members (default: lead only). */
+  members?: string[];
+  /** The run's wakes (default: one successful lead wake that recorded no runtime). */
+  wakes?: WakeRecord[];
 }
 
 /** A real git repo, a single-member project (lead only) and a finished implementation run whose result branch is committed. */
@@ -47,7 +51,7 @@ export function makeReviewFixture(o: FixtureOptions = {}): ReviewFixture {
   ].join("\n");
   fs.writeFileSync(
     path.join(env.home, "projects", "demo", "project.yaml"),
-    `dir: ${env.repo}\nteam:\n  lead: lead\nagents:\n  lead: {}\n${verifyYaml}\n`,
+    `dir: ${env.repo}\nteam:\n  lead: lead\nagents:\n${(o.members ?? ["lead"]).map((m) => `  ${m}: {}\n`).join("")}${verifyYaml}\n`,
   );
   const team = path.join(env.home, "team.yaml");
   fs.writeFileSync(
@@ -83,6 +87,7 @@ export function makeReviewFixture(o: FixtureOptions = {}): ReviewFixture {
     solo_agent: "lead",
     result_branch: { branch: BRANCH, head, base, files: 1 },
     verify: [{ at: "2026-12-16T01:10:00.000Z", passed: true, source: "done-1", diff_hash: treeOf(head), commands: [] }],
+    wakes: o.wakes ?? [wake("lead")],
   });
   saveRunState(runDir, state);
   const setState = (fn: (s: RunState) => void) => {
@@ -99,6 +104,11 @@ export function makeReviewFixture(o: FixtureOptions = {}): ReviewFixture {
     return h;
   };
   return { env, runId: RUN_ID, runDir, base, head, ledger: path.join(env.home, "projects", "demo", "review-ledger.jsonl"), setState, fix, commitOnBranch, treeOf };
+}
+
+/** A finished wake of `agent`; `runtime` is recorded only when given (as with a fallback chain). */
+export function wake(agent: string, over: Partial<WakeRecord> = {}): WakeRecord {
+  return { round: 1, agent, at: "2026-12-16T01:05:00.000Z", duration_ms: 1, ok: true, handling: [], ...over };
 }
 
 export const reply = (text: string, extra: Partial<WakeResult> = {}): WakeResult => ({ ok: true, text, exitCode: 0, timedOut: false, ...extra });

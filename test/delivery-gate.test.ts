@@ -211,6 +211,18 @@ describe("evaluateReviewGate", () => {
       expect(reasonOf(evaluateReviewGate(facts(withEntry({ impl_runtime: "claude-code", reviewer_runtime: "codex" }))))).toBe("ok");
     });
 
+    it("required: impl_runtime is a set joined by ','; a reviewer on any runtime in it is runtime-policy, outside it ok", () => {
+      const set = (reviewer: string) => facts(withEntry({ impl_runtime: "claude-code,codex", reviewer_runtime: reviewer }), (x) => { x.run.implRuntime = "claude-code,codex"; });
+      expect(reasonOf(evaluateReviewGate(set("claude-code")))).toBe("runtime-policy");
+      expect(reasonOf(evaluateReviewGate(set("codex")))).toBe("runtime-policy");
+      expect(reasonOf(evaluateReviewGate(set("cursor")))).toBe("ok");
+    });
+
+    it("required: the run's current set counts even when the entry recorded fewer runtimes", () => {
+      const f = facts(withEntry({ impl_runtime: "claude-code", reviewer_runtime: "codex" }), (x) => { x.run.implRuntime = "claude-code,codex"; });
+      expect(reasonOf(evaluateReviewGate(f))).toBe("runtime-policy");
+    });
+
     it("not required: the same runtime is ok", () => {
       const f = facts(withEntry({ reviewer_runtime: "claude-code" }), (x) => { x.crossRuntimeRequired = false; });
       expect(reasonOf(evaluateReviewGate(f))).toBe("ok");

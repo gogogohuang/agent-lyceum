@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { loadProjectRaw, resolveProject } from "./config.js";
+import { loadProjectRaw, type ResolvedProject, resolveProject } from "./config.js";
 import { evaluateReviewGate, type GateFacts, type GateReason } from "./delivery-gate.js";
 import type { LedgerEntry } from "./review-ledger.js";
 import { NAME_RE } from "./paths.js";
@@ -24,7 +24,12 @@ export interface CollectedFacts {
   /** `head` when the project requires verify and the run's last verify passed on head's tree; otherwise null (spec 35 G-03). */
   verifyHead: string | null;
   projectDir: string;
+  /** `implRuntimes` joined by ","; absent when the set is empty. It is what the ledger records as `impl_runtime`. */
   implRuntime?: string;
+  /** Every runtime a successful, non-read-only wake of the run ran on, sorted (see `implRuntimesOf`). */
+  implRuntimes: string[];
+  /** The run's lead and every agent that woke in it, by role, sorted: none of them may review the run. */
+  implAgents: string[];
   policy: { verifyRequired: boolean; crossRuntimeRequired: boolean };
   runDir: string;
   /** The implementation run's lead (its solo agent, else the project's lead). */
@@ -42,17 +47,22 @@ function gitOut(dir: string, args: string[]): string | undefined {
   }
 }
 
+/** An instance `fe-member--2` is its role `fe-member`. */
+const roleOf = (agent: string): string => agent.split("--")[0] ?? agent;
+
 /**
- * The runtime the implementation's lead ran on (spec 35 G-07). Runs record it only with a fallback chain, so in this order:
- * the last successful `wakes[]` entry of the lead that has a runtime; else `last_wake[lead]` when it succeeded and has one;
- * else the lead's runtime in the project config as it is now.
+ * Every runtime the run's code may have been written on (spec 35 G-07, G-08): the runtimes of all successful wakes that were
+ * not read-only, of any agent (lead and members), sorted. A wake records its runtime only with a fallback chain; a wake that
+ * recorded none counts as its agent's runtime as configured now, which is the runtime it ran on unless the config changed since.
  */
-function implRuntimeOf(state: RunState, lead: string, configured: string | undefined): string | undefined {
-  const wake = [...(state.wakes ?? [])].reverse().find((w) => w.agent === lead && w.ok && w.runtime);
-  if (wake?.runtime) return wake.runtime;
-  const last = state.last_wake?.[lead];
-  if (last?.ok && last.runtime) return last.runtime;
-  return configured;
+function implRuntimesOf(state: RunState, project: ResolvedProject): string[] {
+  const set = new Set<string>();
+  for (const w of state.wakes ?? []) {
+    if (!w.ok || w.read_only) continue;
+    const rt = w.runtime ?? project.agents[w.agent]?.runtime ?? project.agents[roleOf(w.agent)]?.runtime;
+    if (rt) set.add(rt);
+  }
+  return [...set].sort();
 }
 
 /**
@@ -69,12 +79,14 @@ export function collectFacts(input: { home: string; project: string; implRunId: 
   };
   const ledger = readLedger(ledgerPath(input.home, input.project));
   const runDir = path.join(project.paths.runs, input.implRunId);
-  const none: CollectedFacts = { facts: { ...policy, ledger }, verifyHead: null, projectDir, policy, runDir };
+  const none: CollectedFacts = { facts: { ...policy, ledger }, verifyHead: null, projectDir, policy, runDir, implAgents: [], implRuntimes: [] };
   if (!NAME_RE.test(input.implRunId) || !fs.existsSync(path.join(runDir, "state.json"))) return none;
 
   const state = loadRunState(runDir);
   const lead = state.solo_agent ?? project.lead;
-  const implRuntime = implRuntimeOf(state, lead, project.agents[lead]?.runtime);
+  const implRuntimes = implRuntimesOf(state, project);
+  const implRuntime = implRuntimes.length ? implRuntimes.join(",") : undefined;
+  const implAgents = [...new Set([lead, ...(state.wakes ?? []).map((w) => roleOf(w.agent))])].sort();
   const rb = state.result_branch;
   const last = state.verify?.[state.verify.length - 1];
   const run: NonNullable<GateFacts["run"]> = {
@@ -83,7 +95,7 @@ export function collectFacts(input: { home: string; project: string; implRunId: 
     ...(last ? { verify: { passed: last.passed, ...(last.diff_hash ? { diffHash: last.diff_hash } : {}) } } : {}),
     ...(implRuntime ? { implRuntime } : {}),
   };
-  const out: CollectedFacts = { ...none, facts: { ...none.facts, run }, lead, ...(implRuntime ? { implRuntime } : {}), ...(rb ? { head: rb.head, base: rb.base } : {}) };
+  const out: CollectedFacts = { ...none, facts: { ...none.facts, run }, lead, implAgents, implRuntimes, ...(implRuntime ? { implRuntime } : {}), ...(rb ? { head: rb.head, base: rb.base } : {}) };
 
   if (!gitOut(projectDir, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])) {
     return { ...out, problem: { reason: "not-git", detail: `${projectDir} is not a git repository with a commit` } };

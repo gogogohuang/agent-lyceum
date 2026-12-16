@@ -1,5 +1,10 @@
 import { attemptsFor, type LedgerEntry } from "./review-ledger.js";
 
+/** `impl_runtime` holds a set of runtime names, sorted and joined by ","; an empty or absent value is the empty set. */
+export function runtimeSet(joined: string | undefined): string[] {
+  return (joined ?? "").split(",").map((r) => r.trim()).filter(Boolean);
+}
+
 /** Why `review gate` refuses a delivery (spec 35.5). */
 export type GateReason =
   | "no-run"
@@ -32,6 +37,7 @@ export interface GateFacts {
     headTree?: string;
     /** The Run's last verify: whether it passed and its diff_hash. */
     verify?: { passed: boolean; diffHash?: string };
+    /** Every runtime the run's writing wakes ran on, sorted and joined by "," (see `runtimeSet`). */
     implRuntime?: string;
   };
   /** Recomputed now. */
@@ -89,9 +95,12 @@ export function evaluateReviewGate(facts: GateFacts): GateResult {
 
   if (!entry.reviewer_runtime) return no("runtime-missing", `review ${entry.review_id} has no reviewer runtime`);
   if (facts.crossRuntimeRequired) {
-    const impl = [entry.impl_runtime, run.implRuntime].filter((r): r is string => Boolean(r));
-    if (impl.length === 0) return no("runtime-missing", `the implementer runtime of run ${run.id} is unknown`);
-    if (impl.includes(entry.reviewer_runtime)) return no("runtime-policy", `cross-runtime review is required but the reviewer ran on ${entry.reviewer_runtime}, the implementer's runtime`);
+    // Both the set recorded with the review and the run's set now: every runtime any writing wake of the run ran on.
+    const impl = new Set([...runtimeSet(entry.impl_runtime), ...runtimeSet(run.implRuntime)]);
+    if (impl.size === 0) return no("runtime-missing", `the implementer runtime of run ${run.id} is unknown`);
+    if (impl.has(entry.reviewer_runtime)) {
+      return no("runtime-policy", `cross-runtime review is required but the reviewer ran on ${entry.reviewer_runtime}, one of the runtimes the run ran on (${[...impl].sort().join(",")})`);
+    }
   }
   return { ok: true, entry };
 }

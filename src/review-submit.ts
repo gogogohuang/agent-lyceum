@@ -8,13 +8,14 @@ import { callAgent, resolveCallAgent } from "./call.js";
 import type { GateReason } from "./delivery-gate.js";
 import { collectFacts, type FactsProblem } from "./review-facts.js";
 import { buildReviewPrompt, REQUIREMENTS_LIMIT } from "./review-input.js";
-import { appendEntry, attemptsFor, type LedgerEntry, ledgerPath, LedgerEntrySchema, readLedger } from "./review-ledger.js";
+import { appendEntry, attemptsFor, LedgerCorruptError, type LedgerEntry, ledgerPath, LedgerEntrySchema, readLedger } from "./review-ledger.js";
 
 /** Why a review is not sent (spec 35 G-02, G-03, G-08, G-09, G-10): the reviewer is never called. */
 export type SubmitRefusal =
   | Extract<GateReason, "no-run" | "not-committed" | "head-moved" | "verify-missing" | "verify-stale" | "retry-limit" | "runtime-policy" | "ledger-corrupt">
   | FactsProblem
-  | "reviewer-unknown";
+  | "reviewer-unknown"
+  | "reviewer-is-implementer";
 
 export type SubmitResult =
   | { ok: true; entry: LedgerEntry }
@@ -97,6 +98,9 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
   const c = collectFacts({ home: o.home, project: o.project, implRunId: o.implRunId });
   const run = c.facts.run;
   if (!run) return no("no-run", `No run "${o.implRunId}" in project ${o.project}. Check the id with \`agent-lyceum status\`.`);
+  if (c.implAgents.includes(o.reviewer)) {
+    return no("reviewer-is-implementer", `${o.reviewer} worked on run ${run.id} (its agents: ${c.implAgents.join(", ")}), so its review would not be independent. Pick a reviewer that did not work on the run.`);
+  }
   if (c.problem?.reason === "not-git") return no("not-git", `${c.problem.detail}. Reviews need a git repository with commits.`);
   const { head, base } = c;
   if (!head || !base) return no("not-committed", `Run ${run.id} has no committed result branch, so there is nothing fixed to review. Finish the run so it commits its work, then submit again.`);
@@ -115,9 +119,9 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
   const { changesRequested } = attemptsFor(c.facts.ledger.entries, run.id);
   if (changesRequested >= 2) return no("retry-limit", `Run ${run.id} already had ${changesRequested} reviews asking for changes. Do not submit it again: rework the task in a new run.`);
   if (c.policy.crossRuntimeRequired) {
-    if (!c.implRuntime) return no("runtime-policy", `A reviewer on another runtime is required, but the implementer's runtime of run ${run.id} is unknown.`);
-    if (reviewerRuntime === c.implRuntime) {
-      return no("runtime-policy", `verify.cross_runtime requires a reviewer on another runtime than the implementer's (${c.implRuntime}); ${o.reviewer} runs on ${reviewerRuntime}. Pick a reviewer on another runtime.`);
+    if (!c.implRuntime) return no("runtime-policy", `A reviewer on another runtime is required, but run ${run.id} recorded no successful writing wake, so its runtimes are unknown.`);
+    if (c.implRuntimes.includes(reviewerRuntime)) {
+      return no("runtime-policy", `A cross-runtime review is required (verify.cross_runtime or verify.require_solo_review); run ${run.id} ran on ${c.implRuntime} and ${o.reviewer} is configured on ${reviewerRuntime}. Pick a reviewer on another runtime.`);
     }
   }
 
@@ -170,6 +174,9 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
     const verdict = parseVerdict(r.text);
     if (!verdict) return no("no-verdict", "The reviewer's reply has no valid `REVIEW_VERDICT: pass|changes_requested|fail` line. Nothing was recorded; submit again.");
     if (!r.used) return no("call-failed", "The call did not say which runtime answered. Nothing was recorded.");
+    if (c.policy.crossRuntimeRequired && c.implRuntimes.includes(r.used.runtime)) {
+      return no("runtime-policy", `The review was answered on ${r.used.runtime} after a fallback, one of the runtimes run ${run.id} ran on (${c.implRuntime}); a cross-runtime review is required, so nothing was recorded. Submit again when another runtime can answer, or pick a reviewer whose fallbacks avoid them.`);
+    }
 
     // Count again just before writing: another submission may have landed meanwhile.
     const attemptNo = attemptsFor(readLedger(ledgerPath(o.home, o.project)).entries, run.id).total + 1;
@@ -193,6 +200,7 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
     say(`Review ${reviewId}: ${verdict}`);
     return { ok: true, entry };
   } catch (e) {
+    if (e instanceof LedgerCorruptError) return no("ledger-corrupt", e.message);
     // Anything that throws once the checkout is being made (git, the call, the ledger write) is a result, never a rejection.
     if (o.signal?.aborted) return no("cancelled", `The review was cancelled (${firstLine(e)}); nothing was recorded.`);
     return no("call-failed", `The review could not be completed: ${firstLine(e)}. Nothing was recorded; submit again.`);

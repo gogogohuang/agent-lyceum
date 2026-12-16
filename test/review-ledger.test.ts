@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { appendEntry, attemptsFor, ledgerPath, LedgerEntrySchema, readLedger, type LedgerEntry } from "../src/review-ledger.js";
+import { appendEntry, attemptsFor, LedgerCorruptError, ledgerPath, LedgerEntrySchema, readLedger, type LedgerEntry } from "../src/review-ledger.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const tsx = path.join(here, "..", "node_modules", ".bin", "tsx");
@@ -40,6 +40,15 @@ afterEach(() => {
 });
 
 describe("review ledger", () => {
+  it("refuses to append to a ledger with a corrupt line, and leaves it as it was", () => {
+    const f = file();
+    appendEntry(f, entry());
+    fs.appendFileSync(f, "{torn\n");
+    const before = fs.readFileSync(f);
+    expect(() => appendEntry(f, entry({ review_id: "rev-2" }))).toThrow(LedgerCorruptError);
+    expect(fs.readFileSync(f)).toEqual(before);
+  });
+
   it("puts the ledger in the project root", () => {
     expect(ledgerPath("/h", "proj")).toBe(path.join("/h", "projects", "proj", "review-ledger.jsonl"));
   });
@@ -83,13 +92,11 @@ describe("review ledger", () => {
     expect(r.entries).toHaveLength(1);
   });
 
-  it("still appends cleanly after a torn last line", () => {
+  it("refuses to append after a torn last line (spec 35 G-10: a corrupt ledger is never skipped)", () => {
     const f = file();
     fs.writeFileSync(f, '{"torn');
-    appendEntry(f, entry());
-    const r = readLedger(f);
-    expect(r.corrupt).toBe(true);
-    expect(r.entries).toEqual([entry()]);
+    expect(() => appendEntry(f, entry())).toThrow(LedgerCorruptError);
+    expect(fs.readFileSync(f, "utf8")).toBe('{"torn');
   });
 
   it("rejects a head that is not a full lowercase commit id", () => {

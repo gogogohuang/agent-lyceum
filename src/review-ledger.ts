@@ -36,11 +36,21 @@ export function ledgerPath(home: string, project: string): string {
   return path.join(projectPaths(home, project).root, LEDGER_FILE);
 }
 
-/** Append one entry under an exclusive lock, in one write. A `review_id` already in the file is a replay and throws `replayed`. */
+/** The ledger has a line that does not parse: nothing may be appended until it is fixed (spec 35 G-10). */
+export class LedgerCorruptError extends Error {
+  constructor(file: string) {
+    super(`The review ledger ${file} has a line that does not parse; fix or remove it before another review is recorded.`);
+    this.name = "LedgerCorruptError";
+  }
+}
+
+/** Append one entry under an exclusive lock, in one write. A corrupt ledger throws `LedgerCorruptError`; a `review_id` already in the file is a replay and throws `replayed`. */
 export function appendEntry(file: string, entry: LedgerEntry): void {
   const parsed = LedgerEntrySchema.parse(entry);
   withMutexFile(`${file}.lock`, () => {
-    if (readLedger(file).entries.some((e) => e.review_id === parsed.review_id)) throw new Error(`replayed: review_id ${parsed.review_id} is already in the ledger`);
+    const cur = readLedger(file);
+    if (cur.corrupt) throw new LedgerCorruptError(file);
+    if (cur.entries.some((e) => e.review_id === parsed.review_id)) throw new Error(`replayed: review_id ${parsed.review_id} is already in the ledger`);
     appendJsonLine(file, parsed, { fsync: true });
   }, "the review ledger lock");
 }

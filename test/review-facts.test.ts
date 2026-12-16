@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { collectFacts } from "../src/review-facts.js";
 import { collectRequirements, inputDigest } from "../src/review-input.js";
 import { appendEntry, type LedgerEntry } from "../src/review-ledger.js";
-import { BRANCH, makeReviewFixture, type ReviewFixture } from "./review-fixture.js";
+import { BRANCH, makeReviewFixture, type ReviewFixture, wake } from "./review-fixture.js";
 import { git } from "./helpers.js";
 
 let fx: ReviewFixture;
@@ -64,22 +64,36 @@ describe("collectFacts", () => {
     expect(c.verifyHead).toBeNull();
   });
 
-  it("takes the implementer runtime from the run's wakes when recorded, else the configured one", () => {
-    fx = makeReviewFixture();
-    expect(collectFacts(input()).implRuntime).toBe("claude-code");
+  it("collects the runtimes of every successful, writing wake of any agent: recorded, else the agent's configured one", () => {
+    fx = makeReviewFixture({ members: ["lead", "fe-member"], reviewerRuntime: "codex" });
+    expect(collectFacts(input()).implRuntimes).toEqual(["claude-code"]);
     fx.setState((s) => {
       s.wakes = [
-        { round: 1, agent: "lead", at: "a", duration_ms: 1, ok: true, handling: [], runtime: "codex", model: "gpt-5" },
-        { round: 2, agent: "lead", at: "b", duration_ms: 1, ok: false, handling: [], runtime: "cursor" },
+        wake("lead", { runtime: "claude-code" }),
+        wake("lead", { runtime: "codex", fallback_from: "claude-code" }),
+        wake("fe-member"), // no runtime recorded: fe-member's configured runtime (codex)
+        wake("fe-member--2", { runtime: "cursor" }),
+        wake("lead", { runtime: "gemini" as never, ok: false }), // failed: not counted
+        wake("qa-member", { runtime: "other" as never, read_only: true }), // read-only: not counted
       ];
     });
-    expect(collectFacts(input()).implRuntime).toBe("codex");
-    fx.setState((s) => {
-      s.wakes = [];
-      s.last_wake = { lead: { at: "c", ok: true, runtime: "cursor" } };
-    });
-    expect(collectFacts(input()).implRuntime).toBe("cursor");
-    expect(collectFacts(input()).facts.run!.implRuntime).toBe("cursor");
+    const c = collectFacts(input());
+    expect(c.implRuntimes).toEqual(["claude-code", "codex", "cursor"]);
+    expect(c.implRuntime).toBe("claude-code,codex,cursor");
+    expect(c.facts.run!.implRuntime).toBe("claude-code,codex,cursor");
+  });
+
+  it("has no implementer runtime when the run recorded no successful writing wake", () => {
+    fx = makeReviewFixture({ wakes: [] });
+    const c = collectFacts(input());
+    expect(c.implRuntimes).toEqual([]);
+    expect(c.implRuntime).toBeUndefined();
+    expect(c.facts.run!.implRuntime).toBeUndefined();
+  });
+
+  it("lists the run's agents: its lead and every agent that woke, by role", () => {
+    fx = makeReviewFixture({ wakes: [wake("lead"), wake("fe-member--2"), wake("qa-member", { read_only: true, ok: false })] });
+    expect(collectFacts(input()).implAgents).toEqual(["fe-member", "lead", "qa-member"]);
   });
 
   it("reads the ledger, corrupt lines included", () => {
