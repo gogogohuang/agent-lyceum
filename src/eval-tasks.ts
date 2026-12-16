@@ -139,17 +139,21 @@ function mergeTokens(rows: TaskRow[]): TokensByRuntime {
   return out;
 }
 
-/** The last verify result, and the latest verdict per reviewer, since the last reopen. */
+/**
+ * The last verify result, and the latest verdict per reviewer, since the last reopen. With a pinned review head only
+ * verdicts for that head count. A review the gate left pending is never turned into a pass by some verdict.
+ */
 function statuses(s: RunState): { verification: VerificationStatus; review: ReviewStatus } {
   const since = s.reopened?.at(-1)?.at ?? "";
   const lastVerify = (s.verify ?? []).filter((v) => v.at >= since).at(-1);
-  const latest = new Map((s.reviews ?? []).filter((r) => r.at >= since).map((r) => [r.reviewer, r.verdict]));
+  const applicable = (s.reviews ?? []).filter((r) => r.at >= since && (!s.review_target || r.head === s.review_target.head));
+  const latest = new Map(applicable.map((r) => [r.reviewer, r.verdict]));
   const verdicts = new Set<string>(latest.values());
   const verdict = (["fail", "changes_requested", "pass"] as const).find((v) => verdicts.has(v));
   const pending = REVIEW_PENDING_MARKERS.some((m) => s.outcome_note?.includes(m));
   return {
     verification: lastVerify ? (lastVerify.passed ? "pass" : "fail") : "unknown",
-    review: verdict ?? (pending ? "pending" : "unknown"),
+    review: pending && (verdict === undefined || verdict === "pass") ? "pending" : (verdict ?? "unknown"),
   };
 }
 
@@ -184,9 +188,12 @@ function toRow(run: EvalRun, s: RunState): TaskRow {
   };
 }
 
-/** A run that only reviewed: it was given a commit range and never had a wake that could write. */
+/**
+ * A run that only reviewed: it was given a commit range and never had a wake that could write. A wake a resume
+ * records as interrupted carries no `read_only`, so it says nothing either way.
+ */
 function isReviewRun(s: RunState): boolean {
-  return s.review_target !== undefined && (s.wakes ?? []).every((w) => w.read_only === true);
+  return s.review_target !== undefined && (s.wakes ?? []).every((w) => w.read_only === true || w.error === "interrupted");
 }
 
 function countBy<K extends string>(keys: readonly K[], values: K[]): Record<K, number> {

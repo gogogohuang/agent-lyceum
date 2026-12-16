@@ -124,6 +124,25 @@ describe("eval tasks: attempts and reliability", () => {
     expect(task("a").review).toBe("pending");
   });
 
+  it("does not let a pass hide the pending review the gate recorded", () => {
+    mkRun("a", {
+      outcome: "partial",
+      outcome_note: SOLO_REVIEW_PENDING,
+      reviews: [{ reviewer: "rev", verdict: "pass", subject: "x", at: at(1) }],
+    });
+    expect(task("a").review).toBe("pending");
+    expect(report().summary.reviewPass).toEqual({ passed: 0, determined: 0, total: 1 });
+  });
+
+  it("counts only verdicts for the run's pinned review head", () => {
+    const review_target = { base: "a".repeat(40), head: "b".repeat(40) };
+    const review = (head?: string) => [{ reviewer: "rev", verdict: "pass", subject: "x", at: at(1), ...(head ? { head } : {}) }];
+    mkRun("other", { review_target, reviews: review("c".repeat(40)) });
+    mkRun("none", { review_target, reviews: review() });
+    mkRun("same", { review_target, reviews: review(review_target.head) });
+    expect(["other", "none", "same"].map((id) => task(id).review)).toEqual(["unknown", "unknown", "pass"]);
+  });
+
   it("ignores verdicts and verify results from before the last reopen", () => {
     mkRun("a", {
       reopened: [{ at: at(5) }],
@@ -152,6 +171,18 @@ describe("eval tasks: denominator and summary", () => {
     expect(r.summary.review.unknown).toBe(1);
     expect(r.summary.tokens).toMatchObject({ "claude-code": { outputTokens: { total: null } } });
     expect(r.summary.reviewRunTokens["claude-code"]!.outputTokens).toEqual({ total: 9, n: 1 });
+  });
+
+  it("keeps a resumed solo review run, with its interrupted wake, out of the tasks", () => {
+    mkRun("b", { ...reviewState, solo_agent: "dev", wakes: [wake(1, { ok: false, error: "interrupted" }), wake(2, { read_only: true })] });
+    const r = report();
+    expect(r.tasks).toEqual([]);
+    expect(r.reviewRuns.map((t) => t.id)).toEqual(["b"]);
+  });
+
+  it("keeps a solo implementation run that was later reopened for a review", () => {
+    mkRun("a", { review_target: reviewState.review_target, solo_agent: "dev", wakes: [wake(1), wake(2, { read_only: true })] });
+    expect(report().tasks.map((t) => t.id)).toEqual(["a"]);
   });
 
   it("keeps an implementation run that also has a review target", () => {
