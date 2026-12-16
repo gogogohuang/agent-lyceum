@@ -40,6 +40,17 @@ function mkRun(id: string, state: Record<string, unknown> = {}, rows: string[] =
 const row = (runId: string, round: number, over: Partial<Parameters<typeof buildWakeMetricRow>[0]> = {}) =>
   `${JSON.stringify(buildWakeMetricRow({ runId, round, agentId: "dev", reason: "init", attempt: 0, ok: true, ...over }))}\n`;
 
+/** A delivery `dev` wrote and `rev`, on another runtime, gave a verdict on. */
+const reviewed = (verdict: string, over: Record<string, unknown> = {}) => ({
+  implementers: [{ agent: "dev", at: at(1) }],
+  wakes: [wake(1), wake(2, { agent: "rev", runtime: "codex", model: "c1" })],
+  reviews: [{ reviewer: "rev", verdict, subject: "x", at: at(2) }],
+  ...over,
+});
+
+const logs = (id: string, ...events: string[]) =>
+  fs.writeFileSync(path.join(dir, id, "log.jsonl"), events.map((event) => `${JSON.stringify({ ts: at(1), event })}\n`).join(""));
+
 const report = (opts: { window?: number; run?: string } = {}) => {
   const loaded = loadEvalRuns(dir, "lead");
   return buildTaskReport({ runs: loaded.runs, skipped: loaded.skipped, inFlight: loaded.inFlight, ...opts });
@@ -70,38 +81,77 @@ describe("eval tasks: tokens", () => {
 });
 
 describe("eval tasks: attempts and reliability", () => {
-  it("counts failures, fallbacks, interruptions, retries, reopens and both kinds of return", () => {
-    mkRun(
-      "a",
-      {
-        solo_agent: "dev",
-        reopened: [{ at: at(1) }],
-        wakes: [wake(1, { ok: false, error: "interrupted" }), wake(2, { fallback_from: "codex/c1" })],
-        verify: [
-          { at: at(1), passed: false, source: "s1", commands: [] },
-          { at: at(2), passed: true, source: "s2", commands: [] },
-        ],
-        reviews: [{ reviewer: "rev", verdict: "changes_requested", subject: "x", at: at(1) }],
-        done_rejections: 1,
-      },
-      [row("a", 1, { ok: false }), row("a", 2, { attempt: 1, reason: "retry" })],
-    );
+  it("counts failures, interruptions, reopens and what was sent back", () => {
+    mkRun("a", {
+      solo_agent: "dev",
+      reopened: [{ at: at(1) }],
+      wakes: [wake(1, { ok: false, error: "interrupted" }), wake(2)],
+      verify: [
+        { at: at(1), passed: false, source: "s1", commands: [] },
+        { at: at(2), passed: true, source: "s2", commands: [] },
+      ],
+      done_rejections: 1,
+    });
+    logs("a", "wake", "done-rejected", "verify-rejected", "verify-failed");
     expect(task("a")).toMatchObject({
       mode: "solo",
       attempts: 2,
       failedAttempts: 1,
-      fallbacks: 1,
       interrupted: 1,
-      retries: { count: 1, rows: 2 },
       reopens: 1,
       verifyFailures: 1,
-      changesRequested: 1,
+      sentBack: 2,
       doneRejections: 1,
       verification: "pass",
-      review: "changes_requested",
       elapsedMs: 3_600_000,
       elapsedIncludesIdle: true,
     });
+  });
+
+  it("counts a switch of model as a fallback and only a repeat of the same one as a retry", () => {
+    const backup = { runtime: "codex", model: "c1", fallback_from: "claude-code/m1" };
+    mkRun("a", { wakes: [wake(1, { ok: false }), wake(2, { ...backup, ok: false }), wake(3, backup)] }, [
+      row("a", 1, { ok: false }),
+      row("a", 2, { attempt: 1, reason: "fallback", ok: false }),
+      row("a", 3, { attempt: 2, reason: "fallback" }),
+    ]);
+    expect(task("a")).toMatchObject({ fallbacks: 1, retries: { count: 1, rows: 3 } });
+  });
+
+  it("counts a later wake that starts on the backup as another switch", () => {
+    const backup = { runtime: "codex", model: "c1", fallback_from: "claude-code/m1" };
+    mkRun("a", { wakes: [wake(1, backup), wake(2, backup)] }, [row("a", 1, { reason: "fallback" }), row("a", 2, { reason: "fallback" })]);
+    expect(task("a")).toMatchObject({ fallbacks: 2, retries: { count: 0, rows: 2 } });
+  });
+
+  it("leaves metrics rows of rounds the run never recorded out of every number", () => {
+    mkRun("a", { wakes: [wake(1)] }, [row("a", 1, { inputTokens: 5 }), row("a", 9, { attempt: 1, inputTokens: 900 })]);
+    expect(task("a").retries).toEqual({ count: 0, rows: 1 });
+    expect(task("a").tokens["claude-code"]!.inputTokens).toEqual({ total: 5, n: 1 });
+    expect(report().diagnostics.orphanRows).toBe(1);
+  });
+
+  it("counts the wake a killed run never recorded, before any resume", () => {
+    mkRun("a", { ended_at: undefined, end_reason: undefined, outcome: undefined, pid: 0, wakes: [], active: { dev: { round: 1, since: at(1), handling: [] } } });
+    expect(task("a")).toMatchObject({ attempts: 1, interrupted: 1, failedAttempts: 1 });
+  });
+
+  it("lists a run that was interrupted and then finished", () => {
+    mkRun("a", { wakes: [wake(1, { ok: false, error: "interrupted" }), wake(2)] });
+    expect(report().summary.look.failedOrInterrupted).toEqual(["a"]);
+  });
+
+  it("counts a verdict only when the reviewer ran on another runtime than every implementer", () => {
+    mkRun("good", reviewed("pass"));
+    mkRun("same", reviewed("pass", { wakes: [wake(1), wake(2, { agent: "rev" })] }));
+    mkRun("noauthor", reviewed("pass", { implementers: [] }));
+    mkRun("noruntime", reviewed("pass", { wakes: [wake(1), wake(2, { agent: "rev", runtime: undefined })] }));
+    mkRun("cancelled", reviewed("pass", { outcome: "cancelled", end_reason: "cancelled" }));
+    mkRun("samefail", reviewed("changes_requested", { wakes: [wake(1), wake(2, { agent: "rev" })] }));
+    expect(["good", "same", "noauthor", "noruntime", "cancelled", "samefail"].map((id) => task(id).review)).toEqual([
+      "pass", "unknown", "unknown", "unknown", "unknown", "unknown",
+    ]);
+    expect(report().summary.reviewPass).toEqual({ passed: 1, determined: 1, total: 6 });
   });
 
   it("reads an old run with almost nothing as unknown, never as a success", () => {
@@ -113,6 +163,7 @@ describe("eval tasks: attempts and reliability", () => {
       elapsedMs: null,
       attempts: 0,
       retries: { count: null, rows: 0 },
+      sentBack: null,
       verification: "unknown",
       review: "unknown",
       tokens: {},
@@ -136,10 +187,10 @@ describe("eval tasks: attempts and reliability", () => {
 
   it("counts only verdicts for the run's pinned review head", () => {
     const review_target = { base: "a".repeat(40), head: "b".repeat(40) };
-    const review = (head?: string) => [{ reviewer: "rev", verdict: "pass", subject: "x", at: at(1), ...(head ? { head } : {}) }];
-    mkRun("other", { review_target, reviews: review("c".repeat(40)) });
-    mkRun("none", { review_target, reviews: review() });
-    mkRun("same", { review_target, reviews: review(review_target.head) });
+    const head = (h?: string) => reviewed("pass", { review_target, reviews: [{ reviewer: "rev", verdict: "pass", subject: "x", at: at(2), ...(h ? { head: h } : {}) }] });
+    mkRun("other", head("c".repeat(40)));
+    mkRun("none", head());
+    mkRun("same", head(review_target.head));
     expect(["other", "none", "same"].map((id) => task(id).review)).toEqual(["unknown", "unknown", "pass"]);
   });
 
@@ -191,20 +242,31 @@ describe("eval tasks: denominator and summary", () => {
   });
 
   it("rates success only over determined results and lists the runs to look at", () => {
-    mkRun("a", { reviews: [{ reviewer: "r", verdict: "pass", subject: "x", at: at(2) }] });
-    mkRun("b", { outcome: "failed", end_reason: "agent_failed" });
-    mkRun("c", {
-      reviews: [{ reviewer: "r", verdict: "changes_requested", subject: "x", at: at(2) }],
-      wakes: [wake(1, { output_tokens: 500 })],
-    });
+    mkRun("a", reviewed("pass"));
+    mkRun("b", { outcome: "failed", end_reason: "agent_failed", verify: [{ at: at(2), passed: false, source: "s", commands: [] }] });
+    logs("b", "verify-failed");
+    mkRun("c", reviewed("changes_requested"));
+    logs("c", "wake");
     const s = report().summary;
     expect(s.tasks).toBe(3);
     expect(s.outcomes).toMatchObject({ completed: 2, failed: 1 });
     expect(s.reviewPass).toEqual({ passed: 1, determined: 2, total: 3 });
-    expect(s.verificationPass).toEqual({ passed: 0, determined: 0, total: 3 });
-    expect(s.look.highestOutput).toEqual(["c"]);
+    expect(s.verificationPass).toEqual({ passed: 0, determined: 1, total: 3 });
     expect(s.look.mostReturned).toEqual(["c"]);
     expect(s.look.failedOrInterrupted).toEqual(["b"]);
+  });
+
+  it("ranks output tokens within each runtime, with how many attempts reported them", () => {
+    mkRun("mixed", { wakes: [wake(1, { output_tokens: 70 }), wake(2, { runtime: "codex", output_tokens: 60 })] });
+    mkRun("claude", { wakes: [wake(1, { output_tokens: 100 }), wake(2)] });
+    expect(report().summary.look.highestOutput).toEqual({
+      "claude-code": [
+        { id: "claude", output: 100, n: 1, attempts: 2 },
+        { id: "mixed", output: 70, n: 1, attempts: 1 },
+      ],
+      codex: [{ id: "mixed", output: 60, n: 1, attempts: 1 }],
+    });
+    expect(formatTasks(report())).toContain("claude 100 (1/2)");
   });
 
   it("selects the most recent tasks by window, or one run by id", () => {
