@@ -7,6 +7,19 @@ export const SOLO_REVIEW_PENDING =
   "Independent cross-runtime review is required for repository changes. A delivery with changes will finish partial pending review of the delivered revision in a separate read-only review run.";
 
 const SOLO_EXTERNAL_PENDING = "Tracked changes require external review by another runtime.";
+
+/**
+ * What a solo agent is told in its wake prompt. The run notes above are for the run's result, not the agent: an agent that
+ * reads "will finish partial" reports `partial` itself, verify never runs on a non-`completed` report, and `review submit` then
+ * has no verify to bind to (`verify-missing`). So the agent is told to report the outcome of its own work.
+ */
+export const SOLO_REVIEW_PROMPT =
+  "Repository changes need an independent external review by another runtime. The harness arranges it after your delivery; you cannot and need not request it. Report the outcome of your own work: send `outcome: completed` when the task is done and your checks passed (the project's verify commands run only on a `completed` report). Do not report `partial` because of the pending review: the harness marks the run `partial` until the review passes.";
+
+/** The wake-prompt wording for a solo gate note; any other note is shown as is. */
+export function soloGatePrompt(note: string | undefined): string | undefined {
+  return note !== undefined && (note === SOLO_REVIEW_PENDING || note.startsWith(SOLO_EXTERNAL_PENDING)) ? SOLO_REVIEW_PROMPT : note;
+}
 const TEAM_PASS_PENDING = "A completed report needs `verdict: pass`";
 /** How a run's `outcome_note` reads when this gate left it waiting for a review. */
 export const REVIEW_PENDING_MARKERS: readonly string[] = [SOLO_REVIEW_PENDING, SOLO_EXTERNAL_PENDING, TEAM_PASS_PENDING];

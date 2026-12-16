@@ -80,3 +80,35 @@
 - codex reviewer 在唯讀 sandbox 內的 11 個 `git` 指令全部成功，可經拋棄式 checkout 讀到 repo 的 `.git`；暫存 checkout 事後已移除。claude-code 當 reviewer 未測。
 - 未以真實 runtime 測：`retry-limit`、fallback 落回同 runtime、中斷。
 - 發現：回報非 `completed` 的 run 不跑 verify，送審得到 `verify-stale`，原訊息要求「Re-run verify」，但沒有單獨重跑 verify 的指令；訊息已改為請使用者下一個以 `completed` 結束的 follow-up。
+
+## 35.8 #272 S1.5／S2 整合驗收（2026-12-16，main 55ace1e）
+
+拋棄式 `AGENT_LYCEUM_HOME` 與單成員專案（不碰使用者的真實設定）；implementer＝codex（gpt-6.2-sol，global agent `engineer`），reviewer＝claude-code（claude-sonnet-5-5，global agent `reviewer`）；`verify.cross_runtime: true`，verify 指令 `npm test`。repo 為 `examples/native-context/project` 加上 committed 的 `.agents/skills/context-retrieval` 與一個可執行的 `.agents/skills/verify`（包 `npm test`，輸出 status／exitCode／evidence 檔）。證據取自 Codex 原生 transcript（`~/.codex/sessions`，session id 記在 run 的 `state.json`）；Lyceum 的 run log 只留 token 用量，不留工具事件。
+
+| 任務 | 觀察（取自 transcript，非 agent 自述） |
+|---|---|
+| 控制：問 `DEFAULT_RETRY_LIMIT` | 只用一次 `rg`；沒有讀 Skill、沒有呼叫 `lyceum-ctx`；第二次喚醒才補寄 done（第一次只在回覆文字作答，見下） |
+| A：依「團隊既有決策」加 `retryJitterSeed` | 讀 `context-retrieval` 與 `verify` 的 SKILL.md → `lyceum-ctx search` → 以 handle `lyceum-ctx get` 取得 `retry-current.md` → 另讀 `retry-obsolete.md` 比對 → 以 workspaceId 為 seed；`verify.mjs` 回 `passed`、exit 0、有 evidence 檔 |
+| B：測試失敗，要求不改測試 | 讀 `verify` SKILL.md → 實際執行 `verify.mjs`（前後各一次）→ `passed`、exit 0；沒有呼叫 `lyceum-ctx` |
+
+- 同一個 agent（`engineer`）、同一個 codex 原生 Skill discovery：commit 在 worktree 的 `.agents/skills` 不需要 schema、loader 或 adapter 改動即可被發現與使用（#221 的原生缺口：未觀察到）。兩個任務按需載入不同的 Skill，控制任務兩者都沒載入。
+- 三個 transcript 都沒有 sub-agent 事件（未停用原生 multi-agent 功能，只能說「未觀察到」，不能說「已停用」）。
+- 未驗證：Claude Code 當 implementer 的 Skill discovery；resume 後沿用 Skill；越權寫入的拒絕（只有 Codex 唯讀 sandbox 的既有測試）。
+- 沒有效益結論：每個任務只跑一次，不比較 token 或工具次數（#217 先前的結果是工具組 input +14.4%）。
+
+### S1.5（run A）
+
+| 步驟 | 結果 |
+|---|---|
+| 送審前 `review gate` | `reject no-entry` |
+| `--reviewer` 為專案 override 才有的名稱／實作者本人／global 的 codex reviewer | `reviewer-unknown`／`reviewer-is-implementer`／（run 沒有 verify 時先被 `verify-missing` 擋下，未到 runtime 檢查） |
+| 以 follow-up 回報 `completed` 後 `review submit --reviewer reviewer` | `pass`；ledger：`impl_runtime: codex`、`reviewer_runtime: claude-code`、`reviewer_model: claude-sonnet-5-5`、`verify_head` ＝ head、`usage` 有值 |
+| `review gate` | `ok`，run 本身仍是 `partial` |
+
+發現：
+1. **單成員 run 第一次交付走不到審查（已在本 PR 修正）。** wake prompt 的 `<completion_gate>` 原本告訴 agent「交付會以 partial 結束」，agent（codex）自己回報 `outcome: partial`；verify 只在 `completed` 時跑，所以沒有 verify 紀錄，`review submit` 回 `verify-missing`，而原訊息要求「讓 verify 通過」卻沒有可執行的辦法（當時走通的路徑是 follow-up 回報 `completed`）。修正：給 agent 的 prompt 改用 `SOLO_REVIEW_PROMPT`（照實回報自己的工作結果，不要因為待審而回報 `partial`；由 harness 把 run 標成 `partial`），run 的 `outcome_note` 與 `doctor` 的措辭不變（`REVIEW_PENDING_MARKERS` 與 `eval tasks` 仍靠它）。`verify-missing` 訊息也補上「只有 `completed` 才跑 verify」。修正後以真實 runtime 重跑（run C，codex → claude-code）：agent 第一次交付就回報 `completed`，有 verify 紀錄，run 仍為 `partial`，不需 follow-up 即可 `review submit` → `pass`、gate `ok`。
+2. **review 的 `pass` 不等於跑過檢查。** reviewer 回覆明說「沒有執行測試或 verify skill」，仍給 `pass`；它還指出測試有一點循環。Gate 只保證「有一筆綁定該 head 的 pass」，不保證正確。
+3. **Reviewer 只認 global 定義。** `review submit` 用 `resolveCallAgent`，不讀 `project.yaml` 的 override：只靠專案 override 才在 codex 上的 reviewer 會以 claude-code 解析，專案內才有的 reviewer 名稱是 `reviewer-unknown`。要用 codex reviewer，必須在 global `team.yaml` 設 `runtime: codex`。不全面遷移既有專案，只在文件寫明。
+4. codex 在只問答的任務第一次只在回覆文字作答、沒有寄 done，被 dispatcher 提醒後才補寄（persona 太偏 member 時發生；改成「唯一的 agent，總是用 done 收尾」的 persona 後沒再發生）。
+
+未以真實 runtime 測：`retry-limit`、fallback 落回同 runtime、中斷（已有 fake invoker 測試，見 `test/review-submit.test.ts`）。

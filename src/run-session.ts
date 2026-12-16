@@ -18,7 +18,7 @@ import { DEFAULT_MAX_INSTANCES, assertInstancesResumable, heldStallKey, instance
 import { abandonClaim, attemptLogDir, sourceIdOf, beginAttempt, claimMessages, commitClaim, fault, finishAttempt, loadClaim, markOutputReady, openClaimStatusOf, parkOutbox, previousClaim, recoverRunMail, setClaimReadOnly, RouteJournal, type AttemptRecord, type ClaimRecord } from "./message-store.js";
 import { createRunLog } from "./run-log.js";
 import { endOutcome, resolveDoneOutcome } from "./run-outcome.js";
-import { crossRuntimeBlock, SOLO_REVIEW_PENDING } from "./review-gate.js";
+import { crossRuntimeBlock, SOLO_REVIEW_PENDING, soloGatePrompt } from "./review-gate.js";
 import { unboundCommands } from "./task-bind.js";
 import { capBatch, DEFAULT_MAX_AWAKE } from "./wake-cap.js";
 import { wakeIsReadOnly } from "./playbook.js";
@@ -1072,7 +1072,7 @@ export class RunSession {
         retrievedMemories,
         includeOriginalTask: Boolean(project.solo) || (readOnly && !coordinate),
         reviewTarget: state.review_target,
-        completionGate: project.solo ? (readOnly ? undefined : this.completionBlock(true))
+        completionGate: project.solo ? (readOnly ? undefined : soloGatePrompt(this.completionBlock(true)))
           : coordinate && state.implementers?.length ? this.completionBlock() : undefined,
       },
     );

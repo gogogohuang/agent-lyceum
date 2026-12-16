@@ -110,7 +110,7 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
   if (c.facts.ledger.corrupt) return no("ledger-corrupt", `The review ledger (${ledgerPath(o.home, o.project)}) has a line that does not parse. Fix or remove that line first.`);
   if (c.policy.verifyRequired) {
     const v = run.verify;
-    if (!v?.passed || !v.diffHash) return no("verify-missing", `Run ${run.id} has no passing verify bound to a tree. Let the run's verify pass on the committed work, then submit again.`);
+    if (!v?.passed || !v.diffHash) return no("verify-missing", `Run ${run.id} has no passing verify bound to a tree. Let the run's verify pass on the committed work, then submit again. Verify runs only when the run reports \`completed\` (a run that reported \`partial\` skips it): there is no command that only re-runs verify, so resume the run with a follow-up that ends \`completed\`, then submit again.`);
     if (run.headTree !== v.diffHash) {
       return no("verify-stale", `Verify ran on tree ${v.diffHash}, but head ${head} has tree ${run.headTree ?? "(unknown)"}: files changed during or after verify. There is no command that only re-runs verify: resume the run with a follow-up that ends \`completed\`, then submit again.`);
     }

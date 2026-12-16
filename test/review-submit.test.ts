@@ -142,7 +142,7 @@ describe("submitReview", () => {
     const { seen, invoker } = recorder(() => reply(PASS));
     expect(await submit(invoker)).toMatchObject({ ok: false, reason: "verify-missing" });
     fx.setState((s) => (s.verify = []));
-    expect(await submit(invoker)).toMatchObject({ ok: false, reason: "verify-missing" });
+    expect(await submit(invoker)).toMatchObject({ ok: false, reason: "verify-missing", detail: expect.stringContaining("ends `completed`") });
     expect(seen).toHaveLength(0);
   });
 
