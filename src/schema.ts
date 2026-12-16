@@ -279,6 +279,8 @@ export const ProjectConfig = z
     verify: VerifyPartial.optional(),
     dispatcher: DispatcherPartial.default({}),
     agents: z.record(z.string(), AgentPartial).default({}),
+    /** Settings `review submit` resolves a reviewer with, without making it a member of the team (#281). Looked up before `agents`. */
+    reviewers: z.record(z.string(), AgentPartial).optional(),
   })
   .strict();
 

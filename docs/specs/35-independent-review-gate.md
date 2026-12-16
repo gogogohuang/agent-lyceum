@@ -27,7 +27,7 @@
 
 | # | 內容 |
 |---|---|
-| G-01 | **一次送審 = 一個新的 review id = 一個 attempt。** 不 resume、不重用舊 verdict。入口：`agent-lyceum review submit <impl-run-id> --reviewer <global agent>`。reviewer 必須明確指定，取自 global agent library（同 `call`），不要求是專案成員。（#281 起：`project.yaml` 有列的 reviewer 以專案解析結果為準，也可只存在於專案。） |
+| G-01 | **一次送審 = 一個新的 review id = 一個 attempt。** 不 resume、不重用舊 verdict。入口：`agent-lyceum review submit <impl-run-id> --reviewer <global agent>`。reviewer 必須明確指定，取自 global agent library（同 `call`），不要求是專案成員。（#281 起：`project.yaml` 的 `reviewers:`（不算團隊成員）或 `agents:` 有列的 reviewer 以專案解析結果為準，也可只存在於專案。） |
 | G-02 | **只審已提交的 head。** 實作 Run 必須有已提交的 `result_branch`（不檢查 Run 是否已結束）；`base`＝`result_branch.base`、`head`＝`result_branch.head`。沒有 commit、head 不存在、head 不是該 branch 目前的 tip：拒絕送審。 |
 | G-03 | **verify 綁定同一個 head。** 專案有 verify 指令時：實作 Run 的最後一筆 verify 必須 `passed`，且 `git rev-parse <head>^{tree}` 等於它的 `diff_hash`（verify 開始時的工作樹）；不等於（驗證後或驗證中又改檔）、缺證據：拒絕送審；通過時 `verify_head = head`。專案沒有 verify 指令時 `verify_head` 為 `null`，Gate 也不要求。 |
 | G-04 | **Review 輸入由 harness 提供。** 「需求包」＝實作 Run 的 `task.md` 全文＋依序的 `followups/*.md`＋head 上的 repo 指引檔（`AGENTS.md`、`CLAUDE.md`，有才算）。直接嵌入原檔，不截斷（總量超過 256 KiB 就拒絕送審，不靜默截斷）；`input_digest`＝sha256(各部分以「標籤＋長度＋位元組」串接)。審查 prompt 另含 base、head、`git diff --stat` 與 diff（超過 256 KiB 只給 stat 並要求 reviewer 用 git 讀）。信件或實作者的 `done` 本文不進 prompt，也不能取代需求包。 |

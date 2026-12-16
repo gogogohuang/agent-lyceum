@@ -25,7 +25,7 @@ export interface SubmitOptions {
   home: string;
   project: string;
   implRunId: string;
-  /** A global agent (team.yaml), which need not be a member of the project, or an agent the project lists; the project's settings apply when it does. */
+  /** A global agent (team.yaml), which need not be a member of the project, or an agent the project lists under `agents` or `reviewers`; the project's settings apply when it does. */
   reviewer: string;
   invoker?: Invoker;
   signal?: AbortSignal;
