@@ -2,7 +2,9 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { atomicWrite } from "./fs-util.js";
+import { readMessageNoFollow } from "./mailbox.js";
 import { attemptOutboxDir, listAttempts, type AttemptRecord } from "./message-store.js";
+import { classifyReviewerMail, type ReviewVerdict } from "./solo-review.js";
 
 /**
  * The attempt of a claim whose folder may hold the reviewer's verdict: the one that is `output_ready` or `committed`.
@@ -116,4 +118,43 @@ function restore(runDir: string, file: string, hash: string): void {
   const blob = path.join(blobDir(runDir), hash);
   if (!fs.existsSync(blob)) throw new Error(`cannot restore ${file}: its saved copy ${blob} is missing`);
   atomicWrite(file, fs.readFileSync(blob));
+}
+
+/**
+ * The reviewer's verdict for a claim, read only from the winning attempt's own outbox. With more than one qualifying reply the
+ * first by file name wins, so a resume reads the same one. No winning attempt, or no qualifying reply, is `none`.
+ */
+export function readVerdict(
+  runDir: string,
+  claimId: string,
+  implementer: string,
+): { kind: "verdict"; verdict: ReviewVerdict; reply: { subject: string; body: string } } | { kind: "none" } {
+  const won = winningAttempt(runDir, claimId);
+  if (!won) return { kind: "none" };
+  const dir = attemptOutboxDir(runDir, won.id);
+  let names: string[];
+  try {
+    names = fs.readdirSync(dir);
+  } catch {
+    return { kind: "none" };
+  }
+  for (const name of names.filter((n) => n.endsWith(".md") && !n.startsWith(".")).sort()) {
+    let msg;
+    try {
+      msg = readMessageNoFollow(path.join(dir, name));
+    } catch {
+      continue;
+    }
+    const m = msg.meta as unknown as Record<string, unknown>;
+    const str = (v: unknown) => (typeof v === "string" ? v : undefined);
+    const c = classifyReviewerMail({ type: str(m.type) ?? "", to: str(m.to), verdict: str(m.verdict), body: msg.body, implementer });
+    if (c.kind === "verdict") return { kind: "verdict", verdict: c.verdict, reply: { subject: str(m.subject) ?? "", body: msg.body } };
+  }
+  return { kind: "none" };
+}
+
+/** The deterministic id of one piece of review mail: the same stage, purpose and attempt always give the same key. */
+export function reviewKey(stage: { source: string; n: number }, purpose: "task" | "reply" | "nudge" | "changes", attempt?: string): string {
+  const base = `review:${stage.source}:${stage.n}:${purpose}`;
+  return attempt === undefined ? base : `${base}:${attempt}`;
 }
