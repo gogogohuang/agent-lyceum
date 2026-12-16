@@ -553,8 +553,12 @@ function clearOneRun(pr: ResolvedProject, full: string, label: string, opts: { d
     const kept = saveRunDecisions(pr, full, { resumingCleanup: plan.resuming });
     if (kept.backup) console.log(`  kept          report -> ${kept.backup}`);
     if (kept.status === "saved") for (const file of kept.files ?? (kept.file ? [kept.file] : [])) console.log(`  kept          decisions -> ${file}`);
+    else if (kept.retainedReview) console.log("  kept          the previous clear's decision promotion evidence");
     else if (kept.status === "none") console.log(`  no decisions to keep (${kept.reason})`);
     for (const w of kept.warnings ?? []) console.log(`  warning       ${w.file}: ${w.reason}`);
+    if (kept.promotionWarning) {
+      console.log(`  warning       ${kept.promotionWarning}. After this clear, tidy cannot automatically promote this run's decisions. Use a decision proposal to add them to Records.`);
+    }
     if (kept.backup && kept.sourceSha) {
       assertReportBackup(kept.backup, kept.sourceSha);
       assertLiveReportMatches(path.join(pr.paths.runs, full, "result.md"), kept.backup, kept.sourceSha);

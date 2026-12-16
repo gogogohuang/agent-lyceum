@@ -21,6 +21,11 @@ afterEach(() => env?.cleanup());
 const decisions = "### First choice\n**Decision:** Use A.\n\n### Second choice\n**Decision:** Use B.\n\n### Third choice\n**Decision:** Use C.";
 const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url));
 const clear = (runId: string) => spawnSync(process.execPath, ["--import", "tsx", cli, "--home", env.home, "clear", runId, "-p", "demo"], { encoding: "utf8" });
+async function dryRunSkips(): Promise<string> {
+  const lines: string[] = [];
+  await tidyMemory({ project: env.project(), layer: "project", dryRun: true, say: (line) => lines.push(line) });
+  return lines.join("\n");
+}
 const submit = (runId: string, verdict = "pass") => submitReview({
   home: env.home, project: "demo", implRunId: runId, reviewer: "fe-member",
   invoker: async () => reply(`REVIEW_VERDICT: ${verdict}`), say: () => {},
@@ -80,9 +85,14 @@ it("tidies a reviewed partial Solo delivery before and after clear, with dedupli
   expect(listPromotable(project).map((e) => e.id).sort()).toEqual([base, `${base}-2`, `${base}-3`].sort());
   const first = path.join(decisionLogDir(project), files[0]!);
   const original = fs.readFileSync(first, "utf8");
-  for (const edited of [original.replace("Use A.", "Use something else."), original.replace("outcome: partial", "outcome: completed")]) {
+  for (const [edited, reason] of [
+    [original.replace("Use A.", "Use something else."), "decision hash does not match saved delivery evidence"],
+    [original.replace("outcome: partial", "outcome: completed"), "kept outcome does not match saved delivery outcome partial"],
+    [original.replace("outcome: partial", "outcome: failed"), "kept outcome does not match saved delivery outcome partial"],
+  ] as const) {
     fs.writeFileSync(first, edited);
     expect(listPromotable(project).map((e) => e.id).sort()).toEqual([`${base}-2`, `${base}-3`]);
+    expect(await dryRunSkips()).toContain(`skipped ${first}: ${reason}`);
   }
   fs.writeFileSync(first, original);
   expect(await tidy(2)).toEqual([expect.objectContaining({ status: "tidied" })]);
@@ -95,6 +105,41 @@ it("tidies a reviewed partial Solo delivery before and after clear, with dedupli
   fs.mkdirSync(archived);
   fs.renameSync(path.join(records, files[0]!), path.join(archived, files[0]!));
   expect(listPromotable(project)).toEqual([]);
+});
+
+it.each(["unreviewed", "branch deleted"])("warns before clear deletes a %s Solo run", async (scenario) => {
+  const fx = makeReviewFixture({ crossRuntime: true });
+  env = fx.env;
+  const result = path.join(fx.runDir, "result.md");
+  write(result, `# Delivery\n\n**Outcome:** partial\n\n## Decisions\n${decisions}\n`);
+  const reason = scenario === "unreviewed" ? "no-entry" : "head-moved";
+  if (scenario === "branch deleted") {
+    expect(await submit(fx.runId)).toMatchObject({ ok: true });
+    expect(listPromotable(env.project())).toHaveLength(3);
+    const branch = loadRunState(fx.runDir).result_branch!.branch;
+    git(env.repo, "merge", "--ff-only", branch);
+    git(env.repo, "branch", "-D", branch);
+  }
+  expect(await dryRunSkips()).toContain(`skipped ${result}: delivery gate ${reason}:`);
+  const cleared = clear(fx.runId);
+  expect(cleared.status, cleared.stderr).toBe(0);
+  expect(cleared.stdout).toContain(`warning       delivery gate ${reason}:`);
+  expect(cleared.stdout).toMatch(/tidy cannot automatically promote[^\n]+\nDeleted run/);
+  expect(await dryRunSkips()).toContain(`delivery gate ${reason}:`);
+});
+
+it("reports unreadable review facts and a kept outcome mismatch in tidy dry-run", async () => {
+  const fx = makeReviewFixture({ crossRuntime: true });
+  env = fx.env;
+  const result = path.join(fx.runDir, "result.md");
+  write(result, `# Delivery\n\n**Outcome:** partial\n\n## Decisions\n${decisions}\n`);
+  fs.mkdirSync(fx.ledger);
+  expect(await dryRunSkips()).toContain(`skipped ${result}: delivery gate facts-unavailable:`);
+  fs.rmdirSync(fx.ledger);
+  expect(await submit(fx.runId)).toMatchObject({ ok: true });
+  const kept = saveRunDecisions(env.project(), fx.runId).file!;
+  fs.writeFileSync(kept, fs.readFileSync(kept, "utf8").replace("outcome: partial", "outcome: completed"));
+  expect(await dryRunSkips()).toContain(`skipped ${kept}: kept outcome does not match live outcome partial`);
 });
 
 it.each(["unreviewed", "rejected", "new head", "moved branch", "changed task", "failed verify", "stale verify", "failed", "blocked"])("skips %s Solo decisions before and after clear", async (reason) => {
@@ -123,7 +168,7 @@ it.each(["unreviewed", "rejected", "new head", "moved branch", "changed task", "
   expect(listPromotable(project)).toEqual([]);
 });
 
-it.each([false, true])("rechecks an interrupted clear after it removed the result branch (changed requirements: %s)", async (changed) => {
+it.each(["unchanged", "changed requirements", "removed report"])("retries interrupted clear after removing the result branch (%s)", async (scenario) => {
   const fx = makeReviewFixture({ crossRuntime: true });
   env = fx.env;
   const project = env.project();
@@ -142,9 +187,14 @@ it.each([false, true])("rechecks an interrupted clear after it removed the resul
   } })).toThrow("interrupted");
   expect(fs.existsSync(fx.runDir)).toBe(true);
   expect(listPromotable(project)).toEqual([]);
-  if (changed) fs.appendFileSync(path.join(fx.runDir, "task.md"), "Another requirement.\n");
+  if (scenario === "changed requirements") fs.appendFileSync(path.join(fx.runDir, "task.md"), "Another requirement.\n");
+  if (scenario === "removed report") {
+    fs.unlinkSync(path.join(fx.runDir, "result.md"));
+    expect(fs.existsSync(path.join(fx.runDir, "state.json"))).toBe(true);
+  }
   const cleared = clear(fx.runId);
   expect(cleared, cleared.stderr || cleared.stdout).toMatchObject({ status: 0 });
   expect(fs.existsSync(fx.runDir)).toBe(false);
-  expect(listPromotable(project)).toHaveLength(changed ? 0 : 3);
+  if (scenario === "removed report") expect(cleared.stdout).toContain("kept          the previous clear's decision promotion evidence");
+  expect(listPromotable(project)).toHaveLength(scenario === "changed requirements" ? 0 : 3);
 });
