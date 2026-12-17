@@ -45,10 +45,10 @@ describe("runPipelineReview", () => {
   it("writes review pass on the run state", async () => {
     fx = makeReviewFixture();
     const events: string[] = [];
-    const r = await runPipelineReview({ ...common(fx), followup: async () => ({ ok: true }), record: (e) => events.push(e), submit: reviewing(fx, ["pass"]) });
+    const r = await runPipelineReview({ ...common(fx), followup: async () => ({ ok: true }), record: (e, data) => events.push(`${e}:${String(data?.stage)}`), submit: reviewing(fx, ["pass"]) });
     expect(r).toMatchObject({ review: "pass", needsHumanReview: false, rounds: 1 });
     expect(loadRunState(fx.runDir)).toMatchObject({ review: "pass", needs_human_review: false });
-    expect(events.at(-1)).toBe("pipeline-end");
+    expect(events.at(-1)).toBe("stage-end:pipeline");
   });
 
   it("fixes once on changes_requested with the reviewer's findings, then passes", async () => {

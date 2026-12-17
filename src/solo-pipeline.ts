@@ -1,3 +1,4 @@
+import { stageLogger } from "./stage-log.js";
 export type Verdict = "pass" | "changes_requested" | "fail";
 export interface LedgerView {
   impl_run_id: string;
@@ -41,6 +42,7 @@ export interface LoopResult {
 
 /** Review, and when changes are requested fix and review again, at most `maxRounds` reviews. Never throws for a refused review. */
 export async function driveReviewLoop(d: LoopDeps): Promise<LoopResult> {
+  const stage = stageLogger(d.record);
   let findings = "";
   let rounds = 0;
   const skipped = (reason: string): LoopResult => ({ review: "skipped", needsHumanReview: true, rounds, reason });
@@ -50,25 +52,25 @@ export async function driveReviewLoop(d: LoopDeps): Promise<LoopResult> {
     const next = nextReviewStep(d.readLedger(), { implRunId: d.implRunId, head, maxRounds: d.maxRounds });
     if (next.step === "finish") return { review: next.review, needsHumanReview: next.review !== "pass", rounds };
     if (next.step === "review") {
-      d.record("review-start", { head, round: rounds + 1 });
+      stage.start("review", { head, round: rounds + 1 });
       const r = await d.submit();
       if (!r.ok) {
-        d.record("review-end", { head, ok: false, detail: r.detail });
+        stage.end("review", { head, ok: false, detail: r.detail });
         return skipped(r.detail);
       }
       rounds++;
       findings = r.text;
-      d.record("review-end", { head, ok: true, round: rounds });
+      stage.end("review", { head, ok: true, round: rounds });
       continue;
     }
-    d.record("fix-start", { head, round: next.round });
+    stage.start("fix", { head, round: next.round });
     const f = await d.fix(findings, next.round);
     if (!f.ok) {
-      d.record("fix-end", { ok: false, detail: f.detail });
+      stage.end("fix", { ok: false, detail: f.detail });
       return skipped(f.detail);
     }
     const after = d.readHead();
-    d.record("fix-end", { ok: true, head: after });
+    stage.end("fix", { ok: true, head: after });
     if (after === head) return skipped("fix-no-change");
   }
   return skipped("loop-guard");

@@ -3,6 +3,7 @@ import { ledgerPath, readLedger } from "./review-ledger.js";
 import { submitReview, type SubmitOptions } from "./review-submit.js";
 import { loadRunState, saveRunState } from "./run-store.js";
 import { driveReviewLoop, type LoopResult } from "./solo-pipeline.js";
+import { stageLogger } from "./stage-log.js";
 
 export interface PipelineRunDeps {
   home: string;
@@ -38,6 +39,6 @@ export async function runPipelineReview(d: PipelineRunDeps): Promise<LoopResult>
   state.review = result.review;
   state.needs_human_review = result.needsHumanReview;
   saveRunState(d.runDir, state);
-  d.record("pipeline-end", { review: result.review, rounds: result.rounds, needs_human_review: result.needsHumanReview, ...(result.reason ? { reason: result.reason } : {}) });
+  stageLogger(d.record).end("pipeline", { review: result.review, rounds: result.rounds, needs_human_review: result.needsHumanReview, ...(result.reason ? { reason: result.reason } : {}) });
   return result;
 }

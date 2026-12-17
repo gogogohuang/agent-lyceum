@@ -48,7 +48,7 @@ function harness(verdicts: LedgerView["verdict"][]) {
       head = `h${n + 1}`;
       return { ok: true };
     },
-    record: (ev) => events.push(ev),
+    record: (ev, data) => events.push(`${ev}:${String(data?.stage)}`),
   };
   return { deps, events };
 }
@@ -62,7 +62,7 @@ describe("driveReviewLoop", () => {
     const { deps, events } = harness(["changes_requested", "pass"]);
     const r = await driveReviewLoop(deps);
     expect(r).toEqual({ review: "pass", needsHumanReview: false, rounds: 2 });
-    expect(events).toEqual(["review-start", "review-end", "fix-start", "fix-end", "review-start", "review-end"]);
+    expect(events).toEqual(["stage-start:review", "stage-end:review", "stage-start:fix", "stage-end:fix", "stage-start:review", "stage-end:review"]);
   });
   it("is exhausted after two changes_requested and asks for a human", async () => {
     const { deps } = harness(["changes_requested", "changes_requested"]);

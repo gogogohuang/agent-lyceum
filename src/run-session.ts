@@ -28,6 +28,7 @@ import { taskReferences } from "./task-references.js";
 import { contextItemBytes, type ContextItem } from "../packages/lyceum-ctx-tool/src/core/context-select.js";
 import { memoryRetrievalItems, memoryRetrievalQuery } from "./memory-retrieval-context.js";
 import { assembleWake, PIPELINE_MEMORY_DEFAULTS } from "./assemble-wake.js";
+import { stageLogger } from "./stage-log.js";
 import { retrieveMemory, type MemoryRetrievalResult } from "./memory-retrieval.js";
 import { buildSystemPromptParts, buildUserPromptWithSelection, pickMessages } from "./prompt.js";
 import { collectDrafts, priorFailedAttempts, redoUserPromptParts, type DraftsResult, type PriorAttempt } from "./redo.js";
@@ -1064,7 +1065,7 @@ export class RunSession {
         if (pipelineAssemble) {
           // Read from the run's own copy of the task, so a wake after review feedback or a resume keeps the same override.
           const taskPersona = parseTaskPersona(userTask?.text ?? "");
-          log("stage-start", { stage: "assemble", agent: agent.name, round: state.rounds + 1 });
+          stageLogger(log).start("assemble", { agent: agent.name, round: state.rounds + 1 });
           const a = assembleWake({
             project, agent, runDir, query, settings: memorySettings, repoDir,
             round: state.rounds + 1,
@@ -1073,7 +1074,7 @@ export class RunSession {
           });
           retrieved = a.retrieved;
           if (a.persona) assembledPersona = { name: a.persona.name, source: a.persona.agentMd, text: a.persona.text };
-          log("stage-end", { stage: "assemble", agent: agent.name, persona: a.persona?.name ?? null, manifest: a.manifestFile });
+          stageLogger(log).end("assemble", { agent: agent.name, persona: a.persona?.name ?? null, manifest: a.manifestFile });
         } else {
           retrieved = retrieveMemory(query, agent, memorySettings);
         }
