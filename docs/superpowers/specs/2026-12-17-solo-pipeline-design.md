@@ -150,7 +150,7 @@ patch 的 base 固定為 impl 開始時的 commit；之後 merge 進來的提交
 
 ## 8. 設定與升級順序
 
-- 新 key：project 的 `solo.pipeline`（預設關閉）、task 的 `persona`、agent 目錄的 `persona.yaml`。
+- 新 key：project 的 `solo.pipeline`（`enabled` 預設關閉、`max_review_rounds` 1–2 預設 2、`reviewer` 在 `enabled` 時必填，`validate` 會擋）、task 的 `persona`、agent 目錄的 `persona.yaml`。`reviewer` 可填 project 的 `reviewers` 項目、專案成員或全域 library 的 agent（同 `review submit --reviewer`）。
 - 舊版 binary 讀到新 key 會報 `Unrecognized key`。順序：**先發新版 npm，再改 config**；`doctor` 偵測到 `solo.pipeline` 而 binary 過舊時要提示。
 - `solo.pipeline` 未開啟的專案，行為完全不變。
 

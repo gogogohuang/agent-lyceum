@@ -22,6 +22,14 @@
 - 每個 task 結尾：`npm run typecheck && npx vitest run <該 task 的測試> && npm run lint` 全過再 commit。commit 訊息結尾加 `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>`。
 - 在 branch `feat/solo-pipeline` 上做，不在 `main` 上 commit。
 
+## 實作中的修正（Phase A 完成後記錄）
+
+- `solo.pipeline.reviewer` 是新增的必填欄位（`enabled: true` 時，`validateProject` 會擋）：`project.yaml` 沒有預設 reviewer，自動審查需要知道叫誰。Task 1 的 schema 與 config 因此多一個欄位。
+- driver 接在 `src/cli.ts` 的 `driveRun`（新函式 `reviewSoloRun`），fix 用既有的 `continueRun(pr, dir, runId, { text })`。只在 run 以 `done` 結束、outcome 為 `completed` 且為 solo run 時執行；其他情況照舊，不寫 `review`。
+- reopen（`opts.followup`）會清掉 `state.review` 與 `state.needs_human_review`（`run-session.ts`），避免舊的審查結果被當成新 head 的。
+- `maybeOpenPr` 在 pipeline 的 solo run 一律 skip（審查通過後再開 PR），見 Task 6。
+- Task 7 Step 6 的 CLI 驗證做成 `test/solo-cli.test.ts` 的兩個端到端案例（pass；changes_requested → fix → pass），用既有的 fake claude。
+
 ## 交付分段（每段可獨立發版）
 
 - **Phase A（Task 1–7）**：review driver。解掉「要審查才能 completed，要 completed 才跑 verify」的死結。
