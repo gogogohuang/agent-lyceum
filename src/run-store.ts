@@ -147,6 +147,8 @@ export interface RunState {
   review?: "pass" | "exhausted" | "fail" | "skipped";
   /** Solo pipeline: a person has to look at this delivery before it is merged. */
   needs_human_review?: boolean;
+  /** Why `review` is `skipped` (spec 36 D-11). Absent otherwise and on older runs. */
+  review_reason?: string;
   /** Spec 27: one record per verification the dispatcher ran, oldest first (kept across reopens). */
   verify?: VerifyRecord[];
   /** Spec 27: `done` reports sent back because a verify command failed, in the current segment (reset at reopen). */
@@ -300,6 +302,7 @@ const WireState = z
     done_rejections: nonNeg.optional(),
     review: z.enum(["pass", "exhausted", "fail", "skipped"]).optional(),
     needs_human_review: z.boolean().optional(),
+    review_reason: z.string().optional(),
     verify: z.array(z.any()).optional(),
     verify_rejections: nonNeg.optional(),
     verify_rejected: z.array(z.string()).optional(),

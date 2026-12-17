@@ -354,6 +354,22 @@ describe("eval tasks: review ledger", () => {
     expect(r.summary.reviewPass).toEqual({ passed: 1, determined: 1, total: 1 });
   });
 
+  it("reads a ledger that mixes v1 and v2 lines like one with v1 only (spec 36 D-12)", () => {
+    mkDelivered("a");
+    mkDelivered("b");
+    const v1 = [entry("a"), entry("b", { verdict: "changes_requested" })];
+    const file = path.join(repoRoot, "mixed-ledger.jsonl");
+    const v2b = { ...v1[1], v: 2, findings: { blocking: 1, nit: 0, in_scope: 1, out_of_scope: 0 }, reply_sha256: "d".repeat(64) };
+    fs.writeFileSync(file, `${JSON.stringify(v1[0])}\n${JSON.stringify(v2b)}\n`);
+    const loaded = loadTaskLedger(file);
+    expect(loaded.corrupt).toBe(false);
+    const runs = loadEvalRuns(dir, "lead").runs;
+    const same = buildTaskReport({ runs, skipped: 0, inFlight: 0, repoDir: repo, ledger: { entries: v1, corrupt: false } });
+    const mixed = buildTaskReport({ runs, skipped: 0, inFlight: 0, repoDir: repo, ledger: loaded });
+    expect(reviewOf(mixed)).toEqual(reviewOf(same));
+    expect(mixed.tasks.map((t) => t.review)).not.toContain("unknown");
+  });
+
   it("takes a ledger verdict whatever the run's outcome, and leaves the outcome as recorded", () => {
     mkDelivered("waiting", { outcome: "partial", outcome_note: SOLO_REVIEW_PENDING });
     mkDelivered("returned", { outcome: "partial", outcome_note: SOLO_REVIEW_PENDING });

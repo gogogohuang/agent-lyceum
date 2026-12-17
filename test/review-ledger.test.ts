@@ -63,6 +63,22 @@ describe("review ledger", () => {
     expect("usage" in (readLedger(f).entries[0] as object)).toBe(false);
   });
 
+  it("reads v1 and v2 lines together without calling the ledger corrupt (spec 36 D-12)", () => {
+    const f = file();
+    const v1 = entry();
+    const v2: LedgerEntry = entry({ v: 2, review_id: "rev-2", attempt_no: 2, findings: { blocking: 1, nit: 3, in_scope: 3, out_of_scope: 1 }, verdict_adjusted: false, raw_verdict: "changes_requested", reply_sha256: "d".repeat(64) } as Partial<LedgerEntry>);
+    fs.writeFileSync(f, `${JSON.stringify(v1)}\n${JSON.stringify(v2)}\n`);
+    expect(readLedger(f)).toEqual({ entries: [v1, v2], corrupt: false });
+  });
+
+  it("reads a v2 line that carries none of the new fields, and still rejects unknown fields and other versions", () => {
+    const f = file();
+    fs.writeFileSync(f, `${JSON.stringify(entry({ v: 2 } as Partial<LedgerEntry>))}\n`);
+    expect(readLedger(f).corrupt).toBe(false);
+    fs.writeFileSync(f, `${JSON.stringify({ ...entry(), extra: 1 })}\n${JSON.stringify(entry({ v: 3 } as unknown as Partial<LedgerEntry>))}\n`);
+    expect(readLedger(f)).toEqual({ entries: [], corrupt: true });
+  });
+
   it("returns an empty ledger for a missing file", () => {
     expect(readLedger(file())).toEqual({ entries: [], corrupt: false });
   });
@@ -110,7 +126,7 @@ describe("review ledger", () => {
 
   it("rejects an unknown verdict, version or extra field", () => {
     expect(LedgerEntrySchema.safeParse({ ...entry(), verdict: "maybe" }).success).toBe(false);
-    expect(LedgerEntrySchema.safeParse({ ...entry(), v: 2 }).success).toBe(false);
+    expect(LedgerEntrySchema.safeParse({ ...entry(), v: 3 }).success).toBe(false);
     expect(LedgerEntrySchema.safeParse({ ...entry(), path: "/Users/x" }).success).toBe(false);
   });
 
