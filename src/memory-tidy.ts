@@ -1,3 +1,4 @@
+import { requireRuntimeAccess } from "./runtime-access.js";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -424,6 +425,7 @@ export function tidyAgent(agent: ResolvedAgent, tidy: TidySettings | undefined):
  * `check` reports puts everything back as it was. Never goes through the guard (spec 30: it has none on this path).
  */
 export async function wakeWithRollback(j: RollbackWake): Promise<{ ok: true } | { ok: false; problems: string[] }> {
+  requireRuntimeAccess(j.project.home);
   const { project } = j;
   // Maintenance wakes (tidy, proposals review, from-pr) never use the agent's task model: the `tidy` setting, else the runtime CLI default.
   const agent = tidyAgent(project.agents[j.agentName]!, project.tidy);

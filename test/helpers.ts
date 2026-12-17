@@ -20,6 +20,8 @@ export function makeEnv(name = "demo"): TestEnv {
   const repo = path.join(root, "repo");
   fs.mkdirSync(repo, { recursive: true });
   initHome(home);
+  const team = path.join(home, "team.yaml");
+  fs.writeFileSync(team, "runtime_access: i-trust-this-host-and-providers-without-read-isolation\n" + fs.readFileSync(team, "utf8"));
   addProject(home, name, repo);
   const cfg = path.join(home, "projects", name, "project.yaml");
   return {

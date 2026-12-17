@@ -20,11 +20,13 @@
 
 需求：Node 22+，以及你要用的 runtime CLI 在 `PATH` 上且已登入：`claude`（Claude Code）、`codex`（Codex）和／或 `agent`（Cursor）。支援 macOS 與 Linux（Linux 需要 `bwrap` 才有 OS 沙箱）；Windows 只會顯示警告。
 
-```bash
-npx agent-lyceum demo                       # 3 個 agent 在拋棄式沙箱裡修好一個失敗的測試（真實呼叫）
+**執行前請確認信任範圍。** Agent 和 reviewer 可能讀取其他專案與憑證，並將資料傳給模型供應商。只有接受此風險時，才在 home 的 `team.yaml` 頂層加入 `runtime_access: i-trust-this-host-and-providers-without-read-isolation`。未設定或填入 `require-read-isolation` 時會拒絕啟動。context roots 與 sharedMemory 僅用於選取輸入。
 
+```bash
 # 用在你自己的 repo：
 npx agent-lyceum init                       # 建立 home 與全域 agent 庫
+# 閱讀 team.yaml 的說明並決定是否同意
+npx agent-lyceum demo                       # 3 個 agent 在拋棄式沙箱裡修好一個失敗的測試（真實呼叫）
 npx agent-lyceum project add web --dir ~/code/web-app
 npx agent-lyceum doctor --project web       # 檢查設定並顯示各項防護等級
 npx agent-lyceum run --task-file spec.md    # 在 repo 內執行時會自動偵測專案

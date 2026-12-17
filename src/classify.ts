@@ -1,3 +1,4 @@
+import { loadGlobal } from "./config.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -75,7 +76,7 @@ async function request(i: AssembleWakeInput, prompt: string, plan: Plan, invoke:
   try {
     fs.mkdirSync(dir);
     fs.mkdirSync(path.join(home, "agents", "classifier"), { recursive: true });
-    fs.writeFileSync(path.join(home, "team.yaml"), JSON.stringify({ agents: { classifier: { ...config, runtime, allow_web: "none" } } }));
+    fs.writeFileSync(path.join(home, "team.yaml"), JSON.stringify({ runtime_access: loadGlobal(i.project.home).runtime_access, agents: { classifier: { ...config, runtime, allow_web: "none" } } }));
     fs.writeFileSync(path.join(home, "agents", "classifier", "AGENT.md"), "Classify the supplied task. Use only the input. Return one JSON object.");
     const r = await callAgent({
       home,

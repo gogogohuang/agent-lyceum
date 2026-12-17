@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { diagnosticJson, maskCredentials } from "./redaction.js";
+import { requireRuntimeAccess } from "./runtime-access.js";
 import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline/promises";
@@ -152,6 +154,7 @@ project
 
 /** Ask the runtime CLIs what they support: refuse to start when something the team needs is explicitly missing, warn when unknown. */
 async function preflight(pr: ResolvedProject): Promise<void> {
+  requireRuntimeAccess(pr.home);
   const r = await preflightRuntimes(pr);
   for (const w of r.warnings) console.error(`warn   ${w}`);
   if (r.errors.length) fail(`${r.errors.map((e) => `ERROR  ${e}`).join("\n")}\nFix the above (see \`agent-lyceum doctor\`).`);
@@ -1144,7 +1147,10 @@ program
               }),
             quota: (signal?: AbortSignal) =>
               Promise.all([claudeQuota(signal), codexQuota(signal), ...(anyProjectUsesCursor(home()) ? [cursorQuota(signal)] : [])]),
-            summarize: ({ runtime, prompt }: { runtime: "claude" | "codex"; prompt: string }) => summarizeProgress(runtime, prompt),
+            summarize: ({ runtime, prompt }: { runtime: "claude" | "codex"; prompt: string }) => {
+              requireRuntimeAccess(home());
+              return summarizeProgress(runtime, prompt);
+            },
           },
         };
         if (opts.exitWithParent) {
@@ -1271,7 +1277,7 @@ program
   .command("demo")
   .summary("Try a 3-agent team on a tiny sample repo (real agents, a few minutes)")
   .description(
-    "Build a throwaway sandbox (a tiny git repo with one failing test, plus its own agent-lyceum home), then run a lead, a frontend member and a QA member on it until `npm test` passes.\n\nIt uses real `claude` / `codex` calls, so it spends a little of your quota. Nothing outside the sandbox directory is touched; your own home and repos are not used.",
+    "Build a throwaway sandbox (a tiny git repo with one failing test, plus its own agent-lyceum home), then run a lead, a frontend member and a QA member on it until `npm test` passes.\n\nIt uses real `claude` / `codex` calls, so it spends a little of your quota. Requires runtime_access consent in team.yaml. The sample has its own working directory but agents can read outside it.",
   )
   .option("--dir <path>", "the sandbox directory, must be empty or new (default: a new folder in the system temp dir)")
   .option("--runtime <runtime>", `${RUNTIMES.join(" | ")} (default: whichever CLI is on your PATH)`)
@@ -1293,6 +1299,7 @@ program
         rl.close();
         if (ans === "n" || ans === "no") fail("Aborted.");
       }
+      if (!opts.setupOnly) requireRuntimeAccess(home());
       const demo = prepareDemo(opts.dir ?? defaultDemoDir(), runtime);
       const h = demo.home;
       console.log(`Sandbox: ${demo.dir}  (runtime: ${runtime})\nRepo with one failing test: ${demo.repo}\n`);
@@ -1303,9 +1310,10 @@ program
       ];
       if (opts.setupOnly) {
         fs.writeFileSync(path.join(demo.dir, "task.md"), `${DEMO_TASK}\n`);
-        console.log(`Run the team yourself:\n  agent-lyceum --home ${h} run -p ${DEMO_PROJECT} --task-file ${path.join(demo.dir, "task.md")}\n\nThen:\n${next.map((l) => `  ${l}`).join("\n")}`);
+        console.log(`Review the read risks in ${h}/team.yaml and opt in there before starting.\nRun the team yourself:\n  agent-lyceum --home ${h} run -p ${DEMO_PROJECT} --task-file ${path.join(demo.dir, "task.md")}\n\nThen:\n${next.map((l) => `  ${l}`).join("\n")}`);
         return;
       }
+      fs.appendFileSync(path.join(h, "team.yaml"), `\nruntime_access: ${loadGlobal(home()).runtime_access}\n`);
       console.log(`Task for the lead:\n${DEMO_TASK.split("\n").map((l) => `  | ${l}`).join("\n")}\n`);
       // The real `run`, in a child: the demo shows exactly what a normal run does (progress, Ctrl-C, exit codes).
       const r = spawnSync(process.execPath, [...process.execArgv, process.argv[1]!, "--home", h, "run", DEMO_TASK, "-p", DEMO_PROJECT, "--name", "demo-slugify"], { stdio: "inherit", cwd: demo.repo });
@@ -1359,7 +1367,7 @@ for (const sub of ["trend", "changes"] as const) {
         const runs = opts.playbook !== undefined ? loaded.runs.filter((r) => r.playbook === opts.playbook) : loaded.runs;
         const snapshotMissing = runs.filter((r) => !r.snapshot).length;
         const extras = evalJsonExtras(runs.length, loaded.inFlight);
-        const emit = (json: unknown, text: string): void => console.log(opts.json ? JSON.stringify(json, null, 2) : text);
+        const emit = (json: unknown, text: string): void => console.log(opts.json ? diagnosticJson(json, 2) : maskCredentials(text));
         if (sub === "trend") {
           const stats = windows(runs, size);
           emit({ windows: stats, skipped: loaded.skipped, snapshotMissing, ...extras }, formatTrend(stats, loaded.skipped, snapshotMissing, loaded.inFlight));
@@ -1397,7 +1405,7 @@ evalCmd
         runs = takeRecentRuns(runs, Number(opts.window));
       }
       const report = aggregateWakeMetrics({ runs, skipped: loaded.skipped, inFlight: loaded.inFlight });
-      console.log(opts.json ? JSON.stringify(report, null, 2) : formatWakes(report));
+      console.log(opts.json ? diagnosticJson(report, 2) : maskCredentials(formatWakes(report)));
     } catch (e) {
       fail(e instanceof ConfigError ? e.message : (e as Error).message);
     }
@@ -1426,7 +1434,7 @@ evalCmd
         runs = takeRecentRuns(runs, Number(opts.window));
       }
       const report = buildContextAudit(pr, runs);
-      console.log(opts.json ? JSON.stringify(report, null, 2) : formatContextAudit(report));
+      console.log(opts.json ? diagnosticJson(report, 2) : maskCredentials(formatContextAudit(report)));
     } catch (e) {
       fail(e instanceof ConfigError ? e.message : (e as Error).message);
     }
@@ -1449,7 +1457,7 @@ evalCmd
         ledger: loadTaskLedger(ledgerPath(home(), pr.name)),
         playbook: opts.playbook, run: opts.run, window: opts.window ? Number(opts.window) : undefined,
       });
-      console.log(opts.json ? JSON.stringify(report, null, 2) : formatSolo(report));
+      console.log(opts.json ? diagnosticJson(report, 2) : maskCredentials(formatSolo(report)));
     } catch (e) {
       fail((e as Error).message);
     }
@@ -1474,7 +1482,7 @@ evalCmd
         ...(opts.window !== undefined ? { window: Number(opts.window) } : {}),
         ...(opts.run !== undefined ? { run: opts.run } : {}),
       });
-      console.log(opts.json ? JSON.stringify(report, null, 2) : formatTasks(report));
+      console.log(opts.json ? diagnosticJson(report, 2) : maskCredentials(formatTasks(report)));
     } catch (e) {
       fail(e instanceof ConfigError ? e.message : (e as Error).message);
     }

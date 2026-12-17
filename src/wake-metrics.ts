@@ -28,6 +28,7 @@
  * merged into the first actual attempt only. durationMs must be sampled immediately after the post-wake saveState,
  * before attribution. Concurrent wakes must not clear or steal each other's labels.
  */
+import { diagnosticData } from "./redaction.js";
 import path from "node:path";
 import { cutUtf8, appendJsonLine } from "./fs-util.js";
 import type { MemorySkips } from "./memory-retrieval.js";
@@ -439,7 +440,7 @@ export function safePromptSourceBytes(
 
 /** Append one row without fsync (no durability promise). */
 export function appendWakeMetric(runDir: string, row: WakeMetricRow): void {
-  appendJsonLine(path.join(runDir, WAKE_METRICS_FILE), row);
+  appendJsonLine(path.join(runDir, WAKE_METRICS_FILE), diagnosticData(row));
 }
 
 /** Dedicated crash seam for metrics append — not on the shared `fault()` stream (integration tests throw on every other step). */

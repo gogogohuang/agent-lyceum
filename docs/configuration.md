@@ -1,5 +1,7 @@
 # Layout
 
+**Before running agents**, consider that agents and reviewers can read other projects and credentials and send data to providers. Only if you accept this risk, set `runtime_access: i-trust-this-host-and-providers-without-read-isolation` at the top of your home’s `team.yaml`. Missing consent or `require-read-isolation` blocks launch. Context roots and sharedMemory only select inputs. [#286](specs/37-trusted-environment.md)
+
 ```
 ~/agent-lyceum-config/
 ├── team.yaml                         # global agent library

@@ -281,7 +281,7 @@ describe("solo pipeline: assemble per task", () => {
     const skill = manifest.items.find((i: { kind: string }) => i.kind === "skill");
     expect(skill).toMatchObject({ id: "skill:console-verify", reason: "task", scope: "project", shown: true });
     expect(manifest.missing_skills).toEqual(["ghost"]);
-    expect(fs.readFileSync(path.join(runDir, "stages", "assemble-r1", "content", `${skill.sha256}.txt`), "utf8")).toContain("verify skill body");
+    expect(JSON.stringify(manifest)).not.toContain("verify skill body");
   });
   it("marks memory the context selector dropped as not shown, so the manifest matches what the agent saw", async () => {
     const { prompt, runDir } = await firstWake("change src/Button.tsx to use the rsuite Button", true, (s) => {
@@ -308,16 +308,14 @@ describe("solo pipeline: assemble per task", () => {
     expect(end.context_sha256).toBe(manifest.context_sha256);
     expect(manifest.items.filter((i: { kind: string }) => i.kind === "instructions").every((i: { shown: unknown }) => i.shown === null)).toBe(true);
   });
-  it("snapshots hold the text that went into the prompt", async () => {
-    // Characters the prompt escapes: the snapshot must hold the escaped block the agent saw, not the raw file.
+  it("snapshots omit the escaped memory text sent to the runtime", async () => {
     const { prompt, runDir } = await firstWake("change src/Button.tsx to use the rsuite Button", true, (s) =>
       write(path.join(s.project.paths.agentsDir, "frontend", "memory", "lint.md"), "rsuite <b>lint</b> & rule\n"));
     expect(prompt).toContain("&lt;b&gt;lint&lt;/b&gt; &amp; rule");
     const dir = path.join(runDir, "stages", "assemble-r1");
     const manifest = JSON.parse(fs.readFileSync(path.join(dir, "context-manifest.json"), "utf8"));
-    for (const i of manifest.items.filter((x: { kind: string; shown: boolean | null }) => (x.kind === "memory" || x.kind === "persona") && x.shown)) {
-      expect(prompt).toContain(fs.readFileSync(path.join(dir, "content", `${i.sha256}.txt`), "utf8").trim());
-    }
+    expect(fs.existsSync(path.join(dir, "content"))).toBe(false);
+    expect(JSON.stringify(manifest)).not.toContain("&lt;b&gt;lint");
     expect(manifest.items.some((i: { kind: string; shown: boolean }) => i.kind === "memory" && i.shown)).toBe(true);
   });
   it("a follow-ups folder that cannot be listed does not switch assembly off", async () => {

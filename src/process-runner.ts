@@ -1,17 +1,16 @@
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
-import path from "node:path";
 import type { Invocation, StreamParser, WakeResult } from "./adapters/types.js";
 
-/** Most output kept in memory per stream; the rest only goes to the log files. */
+/** Most output kept in memory per stream. */
 export const TAIL_BYTES = 64 * 1024;
-/** A stdout line longer than this is not offered to the adapter's parser (it is still logged). */
+/** A stdout line longer than this is not offered to the adapter's parser. */
 export const MAX_LINE_BYTES = 16 * 1024 * 1024;
 
 export interface RunnerOptions {
   timeoutSec: number;
   signal?: AbortSignal;
-  /** `stdout.log` and `stderr.log` of this invocation are written here, in full. */
+  /** Reserved invocation directory. Raw runtime streams stay in memory. */
   logDir: string;
   /** How long a stopping process gets between SIGTERM and SIGKILL. Default 5000. */
   killGraceMs?: number;
@@ -32,20 +31,6 @@ class Tail {
 
 /** Fallback for adapters without `stream`: keep the head of stdout (bounded) for their `parse`. */
 const FALLBACK_STDOUT_BYTES = 8 * 1024 * 1024;
-
-function endStream(s: fs.WriteStream): Promise<void> {
-  return new Promise((resolve) => {
-    const t = setTimeout(() => {
-      s.destroy();
-      resolve();
-    }, 2000);
-    t.unref();
-    s.end(() => {
-      clearTimeout(t);
-      resolve();
-    });
-  });
-}
 
 /**
  * Runtimes that are running right now, with the descendants seen so far, so an exiting agent-lyceum can take them with it.
@@ -177,11 +162,6 @@ export function runInvocation(inv: Invocation, opts: RunnerOptions): Promise<Wak
 
   return new Promise((resolve) => {
     fs.mkdirSync(opts.logDir, { recursive: true });
-    const outLog = fs.createWriteStream(path.join(opts.logDir, "stdout.log"));
-    const errLog = fs.createWriteStream(path.join(opts.logDir, "stderr.log"));
-    outLog.on("error", () => {});
-    errLog.on("error", () => {});
-
     const child = spawn(inv.cmd, inv.args, { cwd: inv.cwd, env: inv.env, stdio: ["pipe", "pipe", "pipe"], detached: process.platform !== "win32" });
     if (child.pid !== undefined) register(child.pid);
     const stdoutTail = new Tail();
@@ -207,30 +187,28 @@ export function runInvocation(inv: Invocation, opts: RunnerOptions): Promise<Wak
       if (child.pid !== undefined) unregister(child.pid);
       child.stdout?.destroy();
       child.stderr?.destroy();
-      void Promise.all([endStream(outLog), endStream(errLog)]).then(() => {
-        if (spawnError) {
-          const hint = (spawnError as NodeJS.ErrnoException).code === "ENOENT" ? ` ("${inv.cmd}" not found on PATH)` : "";
-          // a missing binary is a crash the chain may route around (the next candidate can be another CLI); other spawn errors stay unclassified
-          const kind = hint ? ("crash" as const) : ("unknown" as const);
-          return resolve({ ok: false, text: "", exitCode: null, timedOut: false, error: `${spawnError.message}${hint}`, kind });
+      if (spawnError) {
+        const hint = (spawnError as NodeJS.ErrnoException).code === "ENOENT" ? ` ("${inv.cmd}" not found on PATH)` : "";
+        // a missing binary is a crash the chain may route around (the next candidate can be another CLI); other spawn errors stay unclassified
+        const kind = hint ? ("crash" as const) : ("unknown" as const);
+        return resolve({ ok: false, text: "", exitCode: null, timedOut: false, error: `${spawnError.message}${hint}`, kind });
+      }
+      const parse = () =>
+        parser
+          ? parser.finish({ code: exitCode ?? null, stdoutTail: stdoutTail.text(), stderrTail: stderrTail.text() })
+          : inv.parse({ stdout: fallback.length ? fallback.toString("utf8") : stdoutTail.text(), stderr: stderrTail.text(), code: exitCode ?? null });
+      // Only the opt-in, I/O-free extractor: full finalization may read files and block. Best effort.
+      const killedUsage = () => {
+        try {
+          return parser?.usage?.();
+        } catch {
+          return undefined;
         }
-        const parse = () =>
-          parser
-            ? parser.finish({ code: exitCode ?? null, stdoutTail: stdoutTail.text(), stderrTail: stderrTail.text() })
-            : inv.parse({ stdout: fallback.length ? fallback.toString("utf8") : stdoutTail.text(), stderr: stderrTail.text(), code: exitCode ?? null });
-        // Only the opt-in, I/O-free extractor: full finalization may read files and block. Best effort.
-        const killedUsage = () => {
-          try {
-            return parser?.usage?.();
-          } catch {
-            return undefined;
-          }
-        };
-        if (reason === "cancel") return resolve({ ...cancelled, exitCode: exitCode ?? null, killedUsage: killedUsage() });
-        if (reason === "timeout") return resolve({ ok: false, text: "", exitCode: exitCode ?? null, timedOut: true, error: `timed out after ${opts.timeoutSec}s`, kind: "timeout", killedUsage: killedUsage() });
-        const parsed = parse();
-        resolve({ ...parsed, exitCode: exitCode ?? null, timedOut: false });
-      });
+      };
+      if (reason === "cancel") return resolve({ ...cancelled, exitCode: exitCode ?? null, killedUsage: killedUsage() });
+      if (reason === "timeout") return resolve({ ok: false, text: "", exitCode: exitCode ?? null, timedOut: true, error: `timed out after ${opts.timeoutSec}s`, kind: "timeout", killedUsage: killedUsage() });
+      const parsed = parse();
+      resolve({ ...parsed, exitCode: exitCode ?? null, timedOut: false });
     };
 
     /** Stop the whole tree, then give up on the pipes shortly after, whatever still holds them. */
@@ -248,15 +226,11 @@ export function runInvocation(inv: Invocation, opts: RunnerOptions): Promise<Wak
     opts.signal?.addEventListener("abort", onAbort, { once: true });
     timers.push(setTimeout(() => stop("timeout"), opts.timeoutSec * 1000));
 
-    // stdout: log in full with backpressure, keep a tail, and give each line to the adapter
+    // stdout: keep a tail, and give each line to the adapter
     let partial = "";
     let skipping = false;
     const onLine = (l: string) => parser?.line(l);
     child.stdout.on("data", (chunk: Buffer) => {
-      if (!outLog.write(chunk)) {
-        child.stdout.pause();
-        outLog.once("drain", () => child.stdout.resume());
-      }
       stdoutTail.push(chunk);
       if (!parser && fallback.length < FALLBACK_STDOUT_BYTES) fallback = Buffer.concat([fallback, chunk]);
       if (!parser) return;
@@ -273,10 +247,6 @@ export function runInvocation(inv: Invocation, opts: RunnerOptions): Promise<Wak
       } else partial = text;
     });
     child.stderr.on("data", (chunk: Buffer) => {
-      if (!errLog.write(chunk)) {
-        child.stderr.pause();
-        errLog.once("drain", () => child.stderr.resume());
-      }
       stderrTail.push(chunk);
     });
 

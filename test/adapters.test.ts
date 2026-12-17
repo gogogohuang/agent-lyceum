@@ -506,7 +506,8 @@ describe("a write-policy override (memory tidy)", () => {
     expect(write_.join("\n")).not.toContain(env.repo);
     expect(write_.join("\n")).not.toContain("outbox");
     expect(inv.cwd).not.toBe(env.repo);
-    expect(inv.args).toContain(env.repo); // still readable
+    expect(inv.args).not.toContain(env.repo);
+    expect(s.permissions.allow).toContain("Read");
     // a normal wake is unchanged
     const normal = buildClaudeInvocation(input(env, "lead"));
     expect(normal.cwd).toBe(env.repo);

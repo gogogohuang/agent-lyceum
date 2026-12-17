@@ -1,3 +1,5 @@
+import { requireRuntimeAccess } from "../runtime-access.js";
+import fs from "node:fs";
 import path from "node:path";
 import { runInvocation } from "../process-runner.js";
 import { buildClaudeInvocation } from "./claude.js";
@@ -21,17 +23,29 @@ export function buildInvocation(input: WakeInput): Invocation {
 export const realInvoker: Invoker = async (input) => {
   let inv: Invocation;
   try {
+    requireRuntimeAccess(input.project.home);
+  } catch (e) {
+    return { ok: false, text: "", exitCode: null, timedOut: false, error: (e as Error).message, kind: "config" };
+  }
+  try {
     inv = buildInvocation(input);
   } catch (e) {
     // kind "config" stops at once and is not retried with backoff; the same oversized prompt would fail again.
     if (e instanceof CursorPromptTooLongError) return { ok: false, text: "", exitCode: null, timedOut: false, error: e.message, kind: "config" };
     throw e;
   }
-  return runInvocation(inv, {
+  const result = await runInvocation(inv, {
     timeoutSec: input.timeoutSec,
     signal: input.signal,
     logDir: input.logDir ?? path.join(input.workDir, "logs"),
+  }).finally(() => {
+    if (inv.transientFile) fs.rmSync(inv.transientFile, { force: true });
   });
+  // Failed CLI output may contain arbitrary prompt or tool bytes. Keep classification for retry/fallback.
+  if (!result.ok && result.error && !result.timedOut && !result.cancelled) {
+    result.error = `${inv.cmd} failed (${result.kind ?? "unknown"}, exit ${result.exitCode ?? "unavailable"})`;
+  }
+  return result;
 };
 
 export { runInvocation };

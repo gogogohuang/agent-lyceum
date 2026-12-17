@@ -37,6 +37,7 @@
 | [34](34-memory-retrieval-audit.md) | 記憶相關性檢索（審計＋設計，opt-in `dispatcher.memory_retrieval`，結果交給 #211 selector） | 中 | 中（權限過濾在讀檔前、新設定鍵讓舊 binary 拒載） | — |
 | [35](35-independent-review-gate.md) | 獨立 Review Gate（MVI；`review submit`／`review gate`，ledger 綁定已提交 head；取代 31 的 MVI） | 中 | 中（唯讀 checkout、ref 變動作廢；smoke test 已通過，claude-code 當 reviewer 的 sandbox 讀取未測） | [plan](../plans/2026-12-16-189-independent-review-gate.md) |
 | [36](36-solo-playbook-pipeline.md) | Solo Playbook Pipeline（草案；`classify` 階段、common agent 依 playbook 準則組 persona／memory／skill／runtime、reviewer finding 分 blocking／nit、`eval solo`） | 中 | 中（新增模型呼叫、ledger v2、runtime setting 範圍未查證） | [plan](../plans/2026-12-17-36-solo-playbook-pipeline.md) |
+| [37](37-trusted-environment.md) | 可信環境、讀取隔離拒絕與輸出遮罩（#286） | 高 | 高（啟動需明示同意、輸出格式變更） | — |
 
 建議順序：01 → 02 → 04（只做 tsconfig 與 lint）→ 03 → 04（重構）→ 05 → 06。
 

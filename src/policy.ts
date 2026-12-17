@@ -318,6 +318,7 @@ export function coordinatePolicy(project: ResolvedProject, agent: ResolvedAgent)
  */
 export function readOnlyPolicy(project: ResolvedProject, agent: ResolvedAgent): WritePolicy {
   const normal = writePolicy(project, agent);
+  const checkout = project.workspaces?.[agent.name]?.root ?? project.dir;
   const ownDir = projectAgentDir(project, agent.name);
   const grantOwnDir = ownAgentDirAllowed(project, agent);
   const allowDirs = [
@@ -325,7 +326,7 @@ export function readOnlyPolicy(project: ResolvedProject, agent: ResolvedAgent): 
     ...(project.solo === "call" ? [] : [outboxDir(project, agent.name)]),
     ...(grantOwnDir ? [ownDir] : []),
     ...(isReviewer(project, agent) ? [proposalsDir(project)] : []),
-  ];
+  ].filter((dir) => !covers(checkout, dir) && !covers(dir, checkout));
   return {
     allowDirs,
     allowFiles: [],

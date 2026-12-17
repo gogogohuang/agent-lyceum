@@ -47,6 +47,9 @@ You verify work: run and write tests, reproduce bugs, and review changes against
 
 export const GLOBAL_TEAM_YAML = `# Global agent library. Projects pick agents from here by name and may override any field.
 # Relative paths here are resolved against this folder. "~" is allowed.
+# Agents may read other projects and credentials and send data to providers.
+# Launch is blocked until you accept this risk by uncommenting the next line.
+# runtime_access: i-trust-this-host-and-providers-without-read-isolation
 agents:
   lead:
     runtime: claude-code        # claude-code | codex

@@ -1,0 +1,35 @@
+name: Check Node
+description: Install dependencies and run the complete project and standalone package checks
+inputs:
+  node:
+    description: Node.js major version
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v7
+      with:
+        node-version: ${{ inputs.node }}
+        cache: pnpm
+    - shell: bash
+      run: pnpm install --frozen-lockfile # prepare 會一併 build
+    - shell: bash
+      run: pnpm --dir web install --frozen-lockfile
+    - shell: bash
+      run: pnpm --dir web typecheck
+    - shell: bash
+      run: pnpm --dir web build
+    - shell: bash
+      run: pnpm run check:docs
+    - shell: bash
+      run: pnpm run lint
+    - shell: bash
+      run: pnpm run typecheck # includes the mod's pure logic
+    - shell: bash
+      run: pnpm test # includes the mod's pure-logic tests
+    - shell: bash
+      run: pnpm run check:pack # `pnpm install` already ran `prepare`, which builds
+    - shell: bash
+      run: npm --prefix packages/lyceum-ctx-tool run typecheck
+    - shell: bash
+      run: npm --prefix packages/lyceum-ctx-tool run check:pack
