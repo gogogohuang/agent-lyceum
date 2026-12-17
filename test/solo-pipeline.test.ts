@@ -29,7 +29,11 @@ describe("nextReviewStep", () => {
   });
 });
 
-function harness(verdicts: LedgerView["verdict"][]) {
+const BLOCK = "FINDING: blocking in-scope | Add the missing test.";
+const NIT = "FINDING: nit in-scope | Rename the helper.";
+const OUT = "FINDING: blocking out-of-scope | The old module is slow.";
+
+function harness(verdicts: LedgerView["verdict"][], reply = `${BLOCK}\n${NIT}\n${OUT}`) {
   const ledger: LedgerView[] = [];
   let head = "h1";
   let n = 0;
@@ -41,9 +45,10 @@ function harness(verdicts: LedgerView["verdict"][]) {
     readLedger: () => ledger,
     submit: async () => {
       const verdict = verdicts[n++]!;
-      ledger.push({ impl_run_id: "r1", head, verdict });
+      ledger.push({ impl_run_id: "r1", head, verdict, review_id: `rv${n}` });
       return { ok: true, text: `REVIEW_VERDICT: ${verdict}\nfinding ${n}` };
     },
+    readReply: (entry) => (entry.review_id ? reply : undefined),
     fix: async () => {
       head = `h${n + 1}`;
       return { ok: true };
@@ -67,6 +72,71 @@ describe("driveReviewLoop", () => {
   it("is exhausted after two changes_requested and asks for a human", async () => {
     const { deps } = harness(["changes_requested", "changes_requested"]);
     expect(await driveReviewLoop(deps)).toEqual({ review: "exhausted", needsHumanReview: true, rounds: 2 });
+  });
+  it("(a) hands the fix round only the blocking in-scope findings, not nits or out-of-scope ones", async () => {
+    const { deps } = harness(["changes_requested", "pass"]);
+    const seen: string[] = [];
+    const fix = deps.fix;
+    deps.fix = async (findings, round) => {
+      seen.push(findings);
+      return fix(findings, round);
+    };
+    await driveReviewLoop(deps);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toContain("Add the missing test.");
+    expect(seen[0]).not.toContain("Rename the helper.");
+    expect(seen[0]).not.toContain("The old module is slow.");
+  });
+  it("(b) after a restart the fix round reads the findings from the stored reply, not from memory", async () => {
+    const { deps } = harness([]);
+    // The ledger already holds the review: a new loop (as after `resume`) never saw the reviewer's text.
+    const ledger: LedgerView[] = [{ impl_run_id: "r1", head: "h1", verdict: "changes_requested", review_id: "rv-old" }];
+    const asked: string[] = [];
+    const seen: string[] = [];
+    let head = "h1";
+    const r = await driveReviewLoop({
+      ...deps,
+      readHead: () => head,
+      readLedger: () => ledger,
+      readReply: (entry) => {
+        asked.push(entry.review_id ?? "");
+        return `${NIT}\n${BLOCK}`;
+      },
+      submit: async () => {
+        ledger.push({ impl_run_id: "r1", head, verdict: "pass", review_id: "rv-new" });
+        return { ok: true, text: "REVIEW_VERDICT: pass" };
+      },
+      fix: async (findings) => {
+        seen.push(findings);
+        head = "h2";
+        return { ok: true };
+      },
+    });
+    expect(asked).toEqual(["rv-old"]);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toContain("Add the missing test.");
+    expect(seen[0]).not.toContain("Rename the helper.");
+    expect(r).toMatchObject({ review: "pass" });
+  });
+  it("skips with reply-missing when the stored reply cannot be read, and does not call fix", async () => {
+    const { deps } = harness(["changes_requested"]);
+    deps.readReply = () => undefined;
+    deps.fix = async () => {
+      throw new Error("fix must not run");
+    };
+    expect(await driveReviewLoop(deps)).toMatchObject({ review: "skipped", needsHumanReview: true, reason: "reply-missing" });
+  });
+  it("skips with no-findings when the stored reply holds no blocking in-scope finding, and does not call fix", async () => {
+    const { deps } = harness(["changes_requested"], `${NIT}\n${OUT}`);
+    deps.fix = async () => {
+      throw new Error("fix must not run");
+    };
+    expect(await driveReviewLoop(deps)).toMatchObject({ review: "skipped", needsHumanReview: true, reason: "no-findings" });
+  });
+  it("names a failed fix round fix-failed and keeps the detail", async () => {
+    const { deps } = harness(["changes_requested"]);
+    deps.fix = async () => ({ ok: false, detail: "the follow-up ended failed" });
+    expect(await driveReviewLoop(deps)).toMatchObject({ review: "skipped", reason: "fix-failed: the follow-up ended failed" });
   });
   it("hands a fail verdict to a human", async () => {
     const { deps } = harness(["fail"]);

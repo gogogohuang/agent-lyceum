@@ -1,8 +1,11 @@
+import { createHash } from "node:crypto";
+import path from "node:path";
+import { readRegularFileNoFollow } from "./fs-util.js";
 import { collectFacts } from "./review-facts.js";
 import { ledgerPath, readLedger } from "./review-ledger.js";
 import { submitReview, type SubmitOptions } from "./review-submit.js";
 import { loadRunState, saveRunState } from "./run-store.js";
-import { driveReviewLoop, type LoopResult } from "./solo-pipeline.js";
+import { driveReviewLoop, type LedgerView, type LoopResult, reasonCode } from "./solo-pipeline.js";
 import { stageLogger } from "./stage-log.js";
 
 export interface PipelineRunDeps {
@@ -20,6 +23,18 @@ export interface PipelineRunDeps {
   submit?: (o: SubmitOptions) => ReturnType<typeof submitReview>;
 }
 
+const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+/** The stored reply of a recorded review. undefined when the id is not a plain file name, the file is not a regular file, or its bytes do not match the ledger's digest. */
+function readStoredReply(runDir: string, entry: LedgerView): string | undefined {
+  const id = entry.review_id;
+  if (!id || !ID_RE.test(id)) return undefined;
+  const bytes = readRegularFileNoFollow(path.join(runDir, "reviews", `${id}.md`));
+  if (!bytes) return undefined;
+  if (entry.reply_sha256 && createHash("sha256").update(bytes).digest("hex") !== entry.reply_sha256) return undefined;
+  return bytes.toString("utf8");
+}
+
 /** Review the finished solo run, fix on `changes_requested`, and write how it ended on the run state. */
 export async function runPipelineReview(d: PipelineRunDeps): Promise<LoopResult> {
   const submit = d.submit ?? submitReview;
@@ -32,12 +47,15 @@ export async function runPipelineReview(d: PipelineRunDeps): Promise<LoopResult>
       const r = await submit({ home: d.home, project: d.project, implRunId: d.implRunId, reviewer: d.reviewer, signal: d.signal });
       return r.ok ? { ok: true, text: r.text } : { ok: false, detail: `${r.reason}: ${r.detail}` };
     },
-    fix: (findings, round) => d.followup(`The independent review (round ${round}) asked for changes. Address every finding below, then report done again.\n\n${findings}`),
+    readReply: (entry) => readStoredReply(d.runDir, entry),
+    fix: (findings, round) => d.followup(`The independent review (round ${round}) asked for changes. Address every blocking finding below, then report done again.\n\n${findings}`),
     record: d.record,
   });
   const state = loadRunState(d.runDir);
   state.review = result.review;
   state.needs_human_review = result.needsHumanReview;
+  if (result.review === "skipped" && result.reason) state.review_reason = reasonCode(result.reason);
+  else delete state.review_reason;
   saveRunState(d.runDir, state);
   stageLogger(d.record).end("pipeline", { review: result.review, rounds: result.rounds, needs_human_review: result.needsHumanReview, ...(result.reason ? { reason: result.reason } : {}) });
   return result;
