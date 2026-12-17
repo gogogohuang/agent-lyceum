@@ -139,10 +139,10 @@ agent 設有 `fallback` 備援鏈（見[備援模型](configuration.zh-TW.md#備
 
 1. **classify 與 assemble。** 第一次可寫 wake 將選擇與基準存入 `runs/<id>/plan.json`，模型原文存入 `plan.raw.txt`。每次 wake 都重新讀取 persona、技能與記憶。任務或後續指令的 `persona:`、`skills:` 優先。分類結果不會因 `resume` 改變，沿用時在 classify 事件記錄 `reused: true`。
 2. **implement。** agent 工作並送出 `done`；`verify` 指令照一般 run 在接受報告前先跑。
-3. **review。** 由設定的 `solo.pipeline.reviewer`（唯讀、全新的 instance；跨 runtime 政策開啟時用另一個 runtime）審查確切的 head。最多 `max_review_rounds` 次（1 或 2，預設 2）。
+3. **review。** 由設定的 `solo.pipeline.reviewer`（唯讀、全新的 instance；使用實作者未用於寫入的 runtime）審查確切的 head。最多 `max_review_rounds` 次（1 或 2，預設 2）。
 4. **fix。** 只把驗收範圍內的阻擋問題交給實作者。審查次數用完就交由人處理。
 
-每條意見一行，例如 `FINDING: blocking in-scope | 缺少失敗案例`。可用 `blocking` 或 `nit`，搭配 `in-scope` 或 `out-of-scope`。只有 nit 或範圍外問題時，`changes_requested` 會調整為 `pass`。要求修改卻沒有可解析意見，或通過但列出範圍內阻擋問題時，記為 `skipped` 並在 `state.json` 保存 `review_reason`。pipeline 的完整審查回覆在 `reviews/<review_id>.md`，ledger v2 僅保存摘要和雜湊。手動 `review submit` 仍使用 v1。
+每條意見一行，例如 `FINDING: blocking in-scope | 缺少失敗案例`。可用 `blocking` 或 `nit`，搭配 `in-scope` 或 `out-of-scope`。只有範圍內的阻擋問題才能要求修改。結論矛盾、證據不足或引用無效時，pipeline 記為 `skipped`。手動與自動 Solo 審查都須符合[證據規則](#solo-審查證據)。
 
 已完成但沒有 `review` 的 solo run 會依目前設定在 `resume <run>` 時開始或接續審查，包含啟用 pipeline 前完成的 run。審查和修正期間，第二個 `resume` 無法取得 run lock。
 
@@ -321,6 +321,17 @@ agent-lyceum 會驗證結果：整理前存在的每個檔案，都必須還在�
 - `review submit <run> --reviewer <agent>`：對該 run 已提交的 head 做一次審查。`--reviewer` 必填，指定 global library 的 agent（與 `call` 叫得到的相同）或專案裡的 agent，不必是專案成員。reviewer 有列在 `project.yaml` 的 `reviewers:` 或 `agents:` 時（兩處都有時只用 `reviewers:` 那一筆），用專案對它的設定（runtime、model、effort、`AGENT.md`、fallback、`allow_web`、`allow_mcp`、`sandbox`），與在該專案跑 run 相同；沒列則用 global 設定。global library 的 agent 仍用自己的 global 記憶；只存在於專案的 agent 用專案記憶。兩者的審查都是唯讀。只供審查用的設定或新 agent 請放在 `reviewers:`：`agents:` 的項目是團隊成員，單一 agent 專案多列一項會讓預設 run 變成團隊 run，`verify.cross_runtime: true` 的待審狀態也會消失。run 必須有已提交的 result branch，其尖端等於記錄的 head（不檢查 run 是否已結束）。審查在該 head 的拋棄式 checkout 裡以唯讀政策執行。記下 verdict 時 exit `0`（不論是 `pass`、`changes_requested` 或 `fail`），能不能交付由 gate 決定，不看 verdict 一項。送審被拒絕、作廢或失敗時 exit `1`（不寫任何紀錄），印出 `<reason>: <detail>` 與一行 `Next:`。
 - `review gate <run>`：現在重新計算所有事實，檢查該 run 目前的 head 是否有仍然有效的 pass 審查。只讀：不取鎖、不寫任何東西。通過 exit `0`（`ok: ...`）；拒絕 exit `1`，stdout 一行 `reject <reason>: <detail>`，`Next:` 提示印在 stderr。`--json` 印出 `{ ok, reason?, detail?, entry? }`。
 
+#### Solo 審查證據
+
+送審前請設定至少一項 `verify.commands`，並選擇不同 runtime 的 reviewer。`state.json` 保存指令名稱、個別與整組設定的雜湊、結束碼及紀錄路徑。系統在驗證時對原始任務、依序排列的追加指令及該 tree 的專案規範計算摘要，並將結果綁定到提交版本。指令、需求、head 或 tree 變動時要重新驗證。舊 run 缺少這些證據時，可用以 `completed` 結束的 follow-up 重新驗證。缺少實際 runtime 紀錄時須另開 run。
+
+Reviewer 需在最後一行 `REVIEW_VERDICT:` 前提供一行 `REVIEW_EVIDENCE:` JSON。從提示的 `Review target JSON` 複製 `review_id`、`head`、`tree`、`input_digest`、`verify_index`、`verify_digest` 和 `required`，再加入兩個陣列。
+
+- `checks` 每項形如 `{"id":"task","result":"pass","ref":"src/app.ts:12"}`。原始任務和每份追加指令各有一項整體檢查。Markdown 核取方塊、明示的 AC 標記，以及 Acceptance、AC 或驗收標題下的非空白行，另有如 `followup-1:L4` 的行號 ID。要判定通過，每個必要 ID 都須出現一次且結果為通過。
+- `findings` 依 `FINDING:` 行的順序逐項提供引用，例如 `["src/app.ts:12","verify:1"]`。沒有問題時填 `[]`。`fail` 必須有問題或未通過的檢查，`changes_requested` 必須有範圍內的阻擋問題。
+
+引用可指向受審 Git tree 內不超過 16 MiB 的文字檔行號，或本輪驗證的指令結果，兩者都從 1 起算。系統核對引用是否存在且版本相符，由 reviewer 判斷證據是否支持結論。v2 ledger 以 run、attempt、review ID、唯讀檢查、runtime 及驗證紀錄連結到 `reviews/<review_id>.md` 的回覆與摘要。新一輪呼叫開始時會更新 `review-attempt`，即使新回覆遭拒，舊 pass 也會失效。交付前會重新核對證據。跳過審查或用完次數時需要人工處理。可用 `eval tasks` 分別查閱原始 outcome、審查結論及目前的 gate 結果。
+
 **原因。** 兩個命令印出同一組原因代碼：
 
 | 原因 | 意思 |
@@ -330,16 +341,17 @@ agent-lyceum 會驗證結果：整理前存在的每個檔案，都必須還在�
 | `not-committed` | run 沒有已提交的 result branch |
 | `head-moved` | result branch 的尖端不再是 run 記錄的 head |
 | `no-entry` | 該 run 沒有審查 |
+| `invalid-evidence` | Solo 審查證據缺漏、無效、過期或已被取代 |
 | `ledger-corrupt` | review ledger 有一行無法解析（不會略過） |
 | `replayed` | 同一個 `review_id` 在 ledger 出現兩次 |
 | `wrong-version` | 只在別的 head 或別的 base 審查過 |
 | `stale-input` | 審查後 task、follow-up 或 repo 指引檔又變了 |
-| `verify-missing` | 專案有 verify 指令，但 run 沒有綁定 tree 的通過 verify。只有回報 `completed` 的 run 才會跑 verify：回報 `partial` 的 run 沒有 verify 紀錄，用一個以 `completed` 結束的 follow-up 續跑它 |
+| `verify-missing` | run 須驗證，但缺少綁定 tree 的成功驗證紀錄。只有回報 `completed` 的 run 才會跑 verify：回報 `partial` 的 run 沒有 verify 紀錄，用一個以 `completed` 結束的 follow-up 續跑它 |
 | `verify-stale` | verify 期間或之後檔案又改了：head 的 tree 不是 verify 跑的那份 |
 | `runtime-missing` | 兩種意思，以 detail 區分：審查沒有記 reviewer runtime，或實作者的 runtime 不明（`verify.cross_runtime` 開啟時需要） |
-| `runtime-policy` | 需要跨 runtime 審查（`verify.cross_runtime: true` 或 `verify.require_solo_review: true`），而 reviewer 設定在、或實際回覆於該 run 跑過的任一 runtime（`impl_runtime`：run 裡任何 agent 成功且非唯讀的喚醒所跑過的每個 runtime）。設定在其中時 `submit` 在呼叫前就拒絕；fallback 落到其中時不寫紀錄。run 沒有記錄這類喚醒時，`submit` 也印這個；gate 對這種情況印 `runtime-missing` |
+| `runtime-policy` | 需要跨 runtime 審查（Solo、`verify.cross_runtime: true` 或 `verify.require_solo_review: true`），而 reviewer 設定在、或實際回覆於該 run 跑過的任一 runtime（`impl_runtime`：run 裡任何 agent 成功且非唯讀的喚醒所跑過的每個 runtime）。設定在其中時 `submit` 在呼叫前就拒絕；fallback 落到其中時不寫紀錄。run 沒有記錄這類喚醒時，`submit` 也印這個；gate 對這種情況印 `runtime-missing` |
 | `verdict-changes_requested` / `verdict-fail` | 該 head 最新一次審查不是 pass |
-| `retry-limit` | `submit`：該 run 已有兩次 `changes_requested` 就拒絕，不看之後有沒有 pass。gate：只有該 head 最新一筆審查不是 pass、且該 run 有兩次以上 `changes_requested` 時才印 |
+| `retry-limit` | 已用完要求修改的次數（預設兩次）。Solo 交付時也會核對次數 |
 | `requirements-too-large` / `requirements-not-text` / `requirements-unreadable` | 審查輸入建不起來（需求超過 256 KiB、不是合法文字、讀不到）；只在 digest 因此缺少時取代 `stale-input` |
 
 `submit` 還可能以 `reviewer-unknown`（不在 global library，也沒列在專案 `project.yaml` 的 `reviewers:` 或 `agents:`）、`reviewer-is-implementer`（reviewer 是該 run 的 lead，或在該 run 醒過的 agent）、`call-failed`、`no-verdict`（回覆沒有 `REVIEW_VERDICT:` 行）或 `voided`（審查期間 checkout 或 ref 變了，見[運作方式](how-it-works.zh-TW.md#independent-review-gate)）停下，每個都有 `Next:` 提示；`cancelled` exit `130`。
