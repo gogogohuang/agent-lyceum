@@ -11,8 +11,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]
         node: [22, 24]
+        include:
+          - { os: macos-15-intel, node: 22 }
+          - { os: macos-latest, node: 24 }
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6 # 版本取自 package.json 的 packageManager
