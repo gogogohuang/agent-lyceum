@@ -10,6 +10,7 @@ export type GateReason =
   | "no-run"
   | "not-committed"
   | "head-moved"
+  | "invalid-evidence"
   | "no-entry"
   | "ledger-corrupt"
   | "replayed"
@@ -42,6 +43,7 @@ export interface GateFacts {
   };
   /** Recomputed now. */
   inputDigest?: string;
+  solo?: { error?: string; reviewId?: string; retryLimit: number };
   verifyRequired: boolean;
   crossRuntimeRequired: boolean;
   ledger: { entries: readonly LedgerEntry[]; corrupt: boolean };
@@ -101,6 +103,10 @@ export function evaluateReviewGate(facts: GateFacts): GateResult {
     if (impl.has(entry.reviewer_runtime)) {
       return no("runtime-policy", `cross-runtime review is required but the reviewer ran on ${entry.reviewer_runtime}, one of the runtimes the run ran on (${[...impl].sort().join(",")})`);
     }
+  }
+  if (facts.solo) {
+    if (attemptsFor(mine, run.id).changesRequested >= facts.solo.retryLimit) return no("retry-limit", "Solo review budget exhausted");
+    if (mine.at(-1) !== entry || facts.solo.reviewId !== entry.review_id || facts.solo.error) return no("invalid-evidence", facts.solo.error ?? "no current evidence for this review");
   }
   return { ok: true, entry };
 }

@@ -1,3 +1,4 @@
+import { collectFacts, gateWithFacts } from "./review-facts.js";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { isRealDir, readRegularFileNoFollow } from "./fs-util.js";
@@ -38,7 +39,7 @@ export function readStoredReply(runDir: string, entry: LedgerView): string | und
 /** Review the finished solo run, fix on `changes_requested`, and write how it ended on the run state. */
 export async function runPipelineReview(d: PipelineRunDeps): Promise<LoopResult> {
   const submit = d.submit ?? submitReview;
-  const result = await driveReviewLoop({
+  let result = await driveReviewLoop({
     implRunId: d.implRunId,
     maxRounds: d.maxRounds,
     readHead: () => loadRunState(d.runDir).result_branch?.head,
@@ -47,11 +48,19 @@ export async function runPipelineReview(d: PipelineRunDeps): Promise<LoopResult>
       const r = await submit({ home: d.home, project: d.project, implRunId: d.implRunId, reviewer: d.reviewer, signal: d.signal, structured: true });
       return r.ok ? { ok: true, text: r.text } : { ok: false, detail: `${r.reason}: ${r.detail}` };
     },
-    readReply: (entry) => readStoredReply(d.runDir, entry),
+    readReply: (entry) => {
+      const { facts } = collectFacts(d);
+      if (facts.ledger.corrupt || facts.run?.branchTip !== entry.head || facts.solo?.error || facts.solo?.reviewId !== entry.review_id) return undefined;
+      return readStoredReply(d.runDir, entry);
+    },
     fix: (findings, round) => d.followup(`The independent review (round ${round}) asked for changes. Address every blocking finding below, then report done again.\n\n${findings}`),
     record: d.record,
   });
   const state = loadRunState(d.runDir);
+  if (state.solo_agent && result.review === "pass") {
+    const gate = gateWithFacts(collectFacts(d));
+    if (!gate.ok) result = { ...result, review: "skipped", needsHumanReview: true, reason: `${gate.reason}: ${gate.detail}` };
+  }
   state.review = result.review;
   state.needs_human_review = result.needsHumanReview;
   if (result.review === "skipped" && result.reason) state.review_reason = reasonCode(result.reason);

@@ -1,3 +1,5 @@
+import { digestOf } from "../src/review-evidence.js";
+import { collectRequirements, inputDigest } from "../src/review-input.js";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -25,6 +27,7 @@ export interface ReviewFixture {
 }
 
 export interface FixtureOptions {
+  teamRun?: boolean;
   /** Project verify commands (default: one). */
   verify?: boolean;
   crossRuntime?: boolean;
@@ -35,7 +38,7 @@ export interface FixtureOptions {
   reviewerExtra?: string;
   /** Project members (default: lead only). */
   members?: string[];
-  /** The run's wakes (default: one successful lead wake that recorded no runtime). */
+  /** The run's wakes (default: a successful lead wake, runtime recorded for Solo). */
   wakes?: WakeRecord[];
 }
 
@@ -77,6 +80,11 @@ export function makeReviewFixture(o: FixtureOptions = {}): ReviewFixture {
   const runDir = path.join(env.home, "projects", "demo", "runs", RUN_ID);
   fs.mkdirSync(runDir, { recursive: true });
   fs.writeFileSync(path.join(runDir, "task.md"), o.task ?? "Add the feature line to a.txt.\n");
+  const snapshot = (rev: string) => o.teamRun ? {} : {
+    head: rev, input_digest: inputDigest(collectRequirements(runDir, env.repo, rev).parts),
+    commands_digest: digestOf(env.project().verify?.commands ?? []),
+    commands: [{ name: "test", exit: 0, timed_out: false, ms: 1, log: "verify/1-test.log", command_digest: digestOf(env.project().verify?.commands[0] ?? null) }],
+  };
   const state = newRunState({
     run_id: RUN_ID,
     project: "demo",
@@ -84,10 +92,10 @@ export function makeReviewFixture(o: FixtureOptions = {}): ReviewFixture {
     ended_at: "2026-12-16T01:12:03.456Z",
     end_reason: "done",
     outcome: "partial",
-    solo_agent: "lead",
+    solo_agent: o.teamRun ? undefined : "lead",
     result_branch: { branch: BRANCH, head, base, files: 1 },
-    verify: [{ at: "2026-12-16T01:10:00.000Z", passed: true, source: "done-1", diff_hash: treeOf(head), commands: [] }],
-    wakes: o.wakes ?? [wake("lead")],
+    verify: [{ at: "2026-12-16T01:10:00.000Z", passed: true, source: "done-1", diff_hash: treeOf(head), commands: [], ...snapshot(head) }],
+    wakes: o.wakes ?? [wake("lead", o.teamRun ? {} : {runtime:"claude-code"})],
   });
   saveRunState(runDir, state);
   const setState = (fn: (s: RunState) => void) => {
@@ -99,7 +107,7 @@ export function makeReviewFixture(o: FixtureOptions = {}): ReviewFixture {
     const h = commitOnBranch(file, content);
     setState((s) => {
       s.result_branch = { ...s.result_branch!, head: h };
-      s.verify = [...(s.verify ?? []), { at: new Date().toISOString(), passed: true, source: "done-2", diff_hash: treeOf(h), commands: [] }];
+      s.verify = [...(s.verify ?? []), { at: new Date().toISOString(), passed: true, source: "done-2", diff_hash: treeOf(h), commands: [], ...snapshot(h) }];
     });
     return h;
   };
@@ -125,4 +133,11 @@ export function worktrees(repo: string): string[] {
   return execFileSync("git", ["-C", repo, "worktree", "list", "--porcelain"], { encoding: "utf8" })
     .split("\n")
     .filter((l) => l.startsWith("worktree "));
+}
+
+export function evidenceReply(prompt: string, verdict = "pass", subject = "test") {
+  const target = JSON.parse(/^Review target JSON: (.+)$/m.exec(prompt)![1]!);
+  const findings = verdict === "pass" ? [] : [`FINDING: blocking in-scope | finding for ${subject}`, "FINDING: nit in-scope | only a nit"];
+  const checks = target.required.map((id:string) => ({id, result: verdict === "pass" ? "pass" : "fail", ref:"verify:1"}));
+  return reply([...findings, `REVIEW_EVIDENCE: ${JSON.stringify({...target,checks,findings:findings.map(()=>"verify:1")})}`, `REVIEW_VERDICT: ${verdict}`].join("\n"));
 }

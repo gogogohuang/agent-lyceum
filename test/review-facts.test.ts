@@ -55,18 +55,18 @@ describe("collectFacts", () => {
   });
 
   it("reads the project's policy: verify commands and an explicit cross_runtime", () => {
-    fx = makeReviewFixture({ crossRuntime: true });
+    fx = makeReviewFixture({ teamRun: true, crossRuntime: true });
     expect(collectFacts(input()).policy).toEqual({ verifyRequired: true, crossRuntimeRequired: true });
     expect(collectFacts(input()).facts).toMatchObject({ verifyRequired: true, crossRuntimeRequired: true });
     fx.env.cleanup();
-    fx = makeReviewFixture({ verify: false });
+    fx = makeReviewFixture({ teamRun: true, verify: false });
     const c = collectFacts(input());
     expect(c.policy).toEqual({ verifyRequired: false, crossRuntimeRequired: false });
     expect(c.verifyHead).toBeNull();
   });
 
   it("collects the runtimes of every successful, writing wake of any agent: recorded, else the agent's configured one", () => {
-    fx = makeReviewFixture({ members: ["lead", "fe-member"], reviewerRuntime: "codex" });
+    fx = makeReviewFixture({ teamRun: true, members: ["lead", "fe-member"], reviewerRuntime: "codex" });
     expect(collectFacts(input()).implRuntimes).toEqual(["claude-code"]);
     fx.setState((s) => {
       s.wakes = [
@@ -85,14 +85,14 @@ describe("collectFacts", () => {
   });
 
   it("prefers what a wake really ran on over the runtime its agent is configured with now", () => {
-    fx = makeReviewFixture();
+    fx = makeReviewFixture({ teamRun: true });
     const row = buildWakeMetricRow({ runId: fx.runId, round: 1, agentId: "lead", reason: "init", attempt: 0, ok: true, runtime: "codex" });
     fs.writeFileSync(path.join(fx.runDir, WAKE_METRICS_FILE), `${JSON.stringify(row)}\n`);
     expect(collectFacts(input()).implRuntimes).toEqual(["codex"]);
   });
 
   it("has no implementer runtime when the run recorded no successful writing wake", () => {
-    fx = makeReviewFixture({ wakes: [] });
+    fx = makeReviewFixture({ teamRun: true, wakes: [] });
     const c = collectFacts(input());
     expect(c.implRuntimes).toEqual([]);
     expect(c.implRuntime).toBeUndefined();
@@ -100,7 +100,7 @@ describe("collectFacts", () => {
   });
 
   it("lists the run's agents: its lead and every agent that woke, by role", () => {
-    fx = makeReviewFixture({ wakes: [wake("lead"), wake("fe-member--2"), wake("qa-member", { read_only: true, ok: false })] });
+    fx = makeReviewFixture({ teamRun: true, wakes: [wake("lead"), wake("fe-member--2"), wake("qa-member", { read_only: true, ok: false })] });
     expect(collectFacts(input()).implAgents).toEqual(["fe-member", "lead", "qa-member"]);
   });
 

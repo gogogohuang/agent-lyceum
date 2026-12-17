@@ -1,3 +1,5 @@
+import { criteria, digestOf, storedError, type Target } from "./review-evidence.js";
+import { commandPassed } from "./verify.js";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -19,6 +21,8 @@ export type GateOutcomeReason = GateReason | FactsProblemCode;
 export type GateOutcome = { ok: true; entry: LedgerEntry } | { ok: false; reason: GateOutcomeReason; detail: string };
 
 export interface CollectedFacts {
+  target?: Target;
+  verifyError?: string;
   facts: GateFacts;
   state?: RunState;
   head?: string;
@@ -57,7 +61,7 @@ const roleOf = (agent: string): string => agent.split("--")[0] ?? agent;
 /**
  * Every runtime the run's code may have been written on (spec 35 G-07, G-08): the runtimes of all successful wakes that were
  * not read-only, of any agent (lead and members), sorted. The wake's metrics row says what it ran on, else the wake record
- * (which has it only with a fallback chain); only a wake with neither counts as its agent's runtime as configured now.
+ * (which has it only with a fallback chain); only Team runs may fall back to current configuration when neither is recorded.
  */
 function implRuntimesOf(state: RunState, project: ResolvedProject, runDir: string): string[] {
   const wakes = state.wakes ?? [];
@@ -66,7 +70,9 @@ function implRuntimesOf(state: RunState, project: ResolvedProject, runDir: strin
   const set = new Set<string>();
   for (const w of state.wakes ?? []) {
     if (!w.ok || w.read_only) continue;
-    const rt = ran.get(w.round) ?? w.runtime ?? project.agents[w.agent]?.runtime ?? project.agents[roleOf(w.agent)]?.runtime;
+    const observed = ran.get(w.round);
+    if (state.solo_agent && ((!observed && !w.runtime) || (observed && w.runtime && observed !== w.runtime))) return [];
+    const rt = observed ?? w.runtime ?? project.agents[w.agent]?.runtime ?? project.agents[roleOf(w.agent)]?.runtime;
     if (rt) set.add(rt);
   }
   return [...set].sort();
@@ -90,6 +96,12 @@ export function collectFacts(input: { home: string; project: string; implRunId: 
   if (!NAME_RE.test(input.implRunId) || !fs.existsSync(path.join(runDir, "state.json"))) return none;
 
   const state = loadRunState(runDir);
+  if (state.solo_agent) {
+    const required = { crossRuntimeRequired: true, verifyRequired: true };
+    Object.assign(policy, required);
+    Object.assign(none.facts, required);
+    none.facts.solo = { retryLimit: project.pipeline.enabled ? Math.min(2, project.pipeline.maxReviewRounds) : 2 };
+  }
   const lead = state.solo_agent ?? project.lead;
   const implRuntimes = implRuntimesOf(state, project, runDir);
   const implRuntime = implRuntimes.length ? implRuntimes.join(",") : undefined;
@@ -119,6 +131,34 @@ export function collectFacts(input: { home: string; project: string; implRunId: 
     const { parts } = collectRequirements(runDir, projectDir, rb.head);
     out.requirements = parts;
     out.facts.inputDigest = inputDigest(parts);
+    const solo = out.facts.solo;
+    if (solo) {
+      const commands = project.verify?.commands ?? [];
+      const required = criteria(parts);
+      if (!required.length) out.verifyError = "Empty task or follow-up";
+      else if (!commands.length || !last?.passed || last.commands_digest !== digestOf(commands) ||
+          last.commands.length !== commands.length || last.commands.some((r, i) => !commandPassed(r) || r.name !== commands[i]?.name || r.command_digest !== digestOf(commands[i]))) {
+        out.verifyError = "Missing, failed or changed verify commands";
+      } else if (last.head !== rb.head || last.diff_hash !== headTree || last.input_digest !== out.facts.inputDigest) {
+        out.verifyError = "Verify is not bound to this head, tree and requirements digest";
+      } else {
+        out.target = { head: rb.head, tree: headTree, input_digest: out.facts.inputDigest, required,
+          verify_index: state.verify!.length, verify_digest: digestOf(last) };
+        const entry = ledger.entries.filter(e => e.impl_run_id === run.id).at(-1);
+        if (entry) {
+          if (entry.head !== rb.head || entry.base !== rb.base || entry.input_digest !== out.facts.inputDigest || entry.verify_head !== rb.head) {
+            solo.error = "Stale review target";
+          } else if (!implRuntime || entry.impl_runtime !== implRuntime || implRuntimes.includes(entry.reviewer_runtime)) {
+            solo.error = "Missing, changed or overlapping writing runtimes";
+          } else {
+            solo.error = storedError(runDir, entry, out.target, projectDir, commands.length);
+          }
+          if (!solo.error) solo.reviewId = entry.review_id;
+        }
+      }
+      if (out.verifyError) solo.error = out.verifyError;
+      if (state.review === "skipped" || state.review === "exhausted") solo.error = `Solo review was ${state.review}`;
+    }
   } catch (e) {
     const reason: FactsProblem = e instanceof RequirementsTooLarge ? "requirements-too-large" : e instanceof RequirementsNotText ? "requirements-not-text" : "requirements-unreadable";
     out.problem = { reason, detail: (e as Error).message };

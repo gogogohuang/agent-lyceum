@@ -1,12 +1,10 @@
-import { createHash } from "node:crypto";
-import { execFile, execFileSync, spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { listRunLocks } from "../src/project-lock.js";
-import { appendEntry, ledgerPath, LedgerEntrySchema } from "../src/review-ledger.js";
 import { loadRunState, newRunState, saveRunState } from "../src/run-store.js";
 import { initGitRepo, makeEnv, write, type TestEnv } from "./helpers.js";
 
@@ -24,6 +22,7 @@ function setup(script: object, o: { noCodex?: boolean } = {}) {
   const bin = path.join(env.root, "bin");
   fs.mkdirSync(bin);
   fs.writeFileSync(path.join(bin, "claude"), `#!/bin/sh\nexec "${process.execPath}" "${fake}" "$@"\n`, { mode: 0o755 });
+  if (!o.noCodex) fs.writeFileSync(path.join(bin, "codex"), `#!/bin/sh\nexec "${process.execPath}" "${fake.replace("fake-claude", "fake-codex")}" "$@"\n`, { mode: 0o755 });
   const scriptFile = path.join(env.root, "script.json");
   fs.writeFileSync(scriptFile, JSON.stringify(script));
   // noCodex: a PATH with only node, the fake claude and the system tools, so a `codex` binary is certainly missing.
@@ -163,7 +162,14 @@ describe("call", { timeout: 60_000 }, () => {
 });
 
 describe("solo pipeline", { timeout: 120_000 }, () => {
-  const enablePipeline = () => env.editProjectYaml((y) => `${y.trimEnd()}\nsolo:\n  pipeline:\n    enabled: true\n    reviewer: qa-member\n`);
+  const configureReview = () => env.editProjectYaml(y =>
+    y.replace("  qa-member:\n    can_message", "  qa-member:\n    runtime: codex\n    can_message").trimEnd() +
+    "\nverify:\n  cross_runtime: false\n  commands: [{name: test, run: 'true'}]\n");
+  const turnOnPipeline = () => env.editProjectYaml(y => y + "solo:\n  pipeline:\n    enabled: true\n    reviewer: qa-member\n");
+  const enablePipeline = () => {
+    configureReview();
+    turnOnPipeline();
+  };
   const lastRun = () => {
     const runs = env.project().paths.runs;
     const [id] = fs.readdirSync(runs);
@@ -218,25 +224,17 @@ describe("solo pipeline", { timeout: 120_000 }, () => {
     /** A finished solo run (no pipeline yet) whose ledger already holds a v2 changes_requested review and its stored reply: the process stopped before the fix started. */
     const interrupted = (t: ReturnType<typeof setup>) => {
       initGitRepo(env.repo);
+      configureReview();
       t.sync(["run", "add a file", "--agent", "fe-member", "-p", "demo"]);
       const runs = env.project().paths.runs;
       const [id] = fs.readdirSync(runs);
       const dir = path.join(runs, id!);
-      const branch = execFileSync("git", ["-C", env.repo, "branch", "--list", "agent-lyceum/*", "--format=%(refname)"], { encoding: "utf8" }).trim();
-      const head = execFileSync("git", ["-C", env.repo, "rev-parse", branch], { encoding: "utf8" }).trim();
-      const bytes = Buffer.from(reply, "utf8");
-      fs.mkdirSync(path.join(dir, "reviews"));
-      fs.writeFileSync(path.join(dir, "reviews", "rv1.md"), bytes);
-      const base = execFileSync("git", ["-C", env.repo, "rev-parse", "main"], { encoding: "utf8" }).trim();
-      appendEntry(ledgerPath(env.home, "demo"), LedgerEntrySchema.parse({
-        v: 2, impl_run_id: id, review_id: "rv1", base, head, input_digest: "d", verify_head: null, impl_runtime: "claude-code", reviewer_runtime: "claude-code",
-        reviewer_model: null, verdict: "changes_requested", attempt_no: 1, at: "2026-12-17T00:00:00.000Z",
-        findings: { blocking: 1, nit: 1, in_scope: 1, out_of_scope: 1 }, verdict_adjusted: false, raw_verdict: "changes_requested", reply_sha256: createHash("sha256").update(bytes).digest("hex"),
-      }));
+      rewrite([done, { agent: "qa-member", result: reply }]);
+      const review = t.sync(["review", "submit", id!, "--reviewer", "qa-member", "-p", "demo"]);
+      expect(review.code, review.err).toBe(0);
       return { id: id!, dir };
     };
-    const enablePipeline = () => env.editProjectYaml((y) => `${y.trimEnd()}\nsolo:\n  pipeline:\n    enabled: true\n    reviewer: qa-member\n`);
-    const rewrite = (calls: object[]) => fs.writeFileSync(path.join(env.root, "script.json"), JSON.stringify({ calls }));
+    const rewrite = (calls: (object | null)[]) => fs.writeFileSync(path.join(env.root, "script.json"), JSON.stringify({ calls }));
     const count = () => Number(fs.readFileSync(path.join(env.root, "script.json.count"), "utf8"));
 
     it("rejects an overlapping resume while the original run is reviewing the same head", async () => {
@@ -280,8 +278,8 @@ describe("solo pipeline", { timeout: 120_000 }, () => {
     it("starts the fix round with the stored blocking finding when state.review is unset", () => {
       const t = setup({ calls: [done] });
       const { id, dir } = interrupted(t);
-      enablePipeline();
-      rewrite([done, { agent: "fe-member", writes: { "src/web/fix.txt": "y\n" }, mail: [{ type: "done", subject: "fixed", outcome: "completed" }] }, { agent: "qa-member", result: "Fixed.\nREVIEW_VERDICT: pass" }]);
+      turnOnPipeline();
+      rewrite([done, null, { agent: "fe-member", writes: { "src/web/fix.txt": "y\n" }, mail: [{ type: "done", subject: "fixed", outcome: "completed" }] }, { agent: "qa-member", result: "Fixed.\nREVIEW_VERDICT: pass" }]);
       const r = t.sync(["resume", id, "-p", "demo"]);
       expect(r.out).not.toContain("already finished");
       expect(r.out).toContain("review: pass");
@@ -295,7 +293,7 @@ describe("solo pipeline", { timeout: 120_000 }, () => {
     it("keeps the already-finished answer when state.review is set, without calling the reviewer", () => {
       const t = setup({ calls: [done] });
       const { id, dir } = interrupted(t);
-      enablePipeline();
+      turnOnPipeline();
       const s = loadRunState(dir);
       s.review = "pass";
       saveRunState(dir, s);

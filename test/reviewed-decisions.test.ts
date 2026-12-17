@@ -13,7 +13,7 @@ import { executeRunCleanup, planRunCleanup } from "../src/run-cleanup.js";
 import { loadRunState } from "../src/run-store.js";
 import { prepareTask } from "../src/task.js";
 import { FULL_DONE, git, initGitRepo, makeEnv, write, type TestEnv } from "./helpers.js";
-import { makeReviewFixture, reply } from "./review-fixture.js";
+import { makeReviewFixture, evidenceReply, reply } from "./review-fixture.js";
 
 let env: TestEnv;
 afterEach(() => env?.cleanup());
@@ -28,7 +28,7 @@ async function dryRunSkips(): Promise<string> {
 }
 const submit = (runId: string, verdict = "pass") => submitReview({
   home: env.home, project: "demo", implRunId: runId, reviewer: "fe-member",
-  invoker: async () => reply(`REVIEW_VERDICT: ${verdict}`), say: () => {},
+  invoker: async i => evidenceReply(i.userPrompt, verdict), say: () => {},
 });
 
 it("tidies a reviewed partial Solo delivery before and after clear, with deduplication and undo", async () => {

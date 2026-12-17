@@ -1,3 +1,4 @@
+import { evidenceReply } from "./review-fixture.js";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -23,7 +24,7 @@ afterEach(() => fx?.env.cleanup());
 const PASS = "Looks right.\nREVIEW_VERDICT: pass";
 
 function setup(o: FixtureOptions = {}) {
-  fx = makeReviewFixture(o);
+  fx = makeReviewFixture({ teamRun: true, ...o });
   return fx;
 }
 
@@ -133,7 +134,7 @@ describe("submitReview", () => {
     expect(prompt).toContain(`base ${mainTip}`);
   });
 
-  describe("a manual review is unchanged (spec 36: structured is off by default)", () => {
+  describe("a manual Team review is unchanged (structured is off by default)", () => {
     const NOFIND = "Needs work.\nREVIEW_VERDICT: changes_requested";
 
     it("records changes_requested without a FINDING line as a v1 entry, with no reply file and no FINDING text in the prompt", async () => {
@@ -599,7 +600,7 @@ describe("submitReview", () => {
       expect(outcome).toBe("partial");
       expect(gate(implRunId)).toMatchObject({ ok: false, reason: "no-entry" });
       const head = collectFacts({ home: fx.env.home, project: "demo", implRunId }).head;
-      expect(await submit(recorder(() => reply(PASS)).invoker, { implRunId })).toMatchObject({ ok: true, entry: { head, reviewer_runtime: "codex", reviewer_model: "gpt-5" } });
+      expect(await submit(recorder(i => evidenceReply(i.userPrompt)).invoker, { implRunId })).toMatchObject({ ok: true, entry: { head, reviewer_runtime: "codex", reviewer_model: "gpt-5" } });
       expect(gate(implRunId)).toMatchObject({ ok: true });
     });
 
