@@ -23,6 +23,15 @@ function denyRules(p: string): string[] {
   return out;
 }
 
+function readOnlyWriteDenies(project: ResolvedProject, agent: ResolvedAgent, policy: WritePolicy, cwd: string): string[] {
+  const writable = [cwd, ...policy.allowDirs, ...policy.allowFiles].map(canonicalPath);
+  const root = project.workspaces?.[agent.name]?.root ?? project.dir;
+  return [...policy.readDirs, root].map(canonicalPath).filter((dir) => !writable.some((target) => {
+    const relative = path.relative(dir, target);
+    return relative === "" || (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
+  }));
+}
+
 /** `override`: a policy that replaces the agent's own; `cwd` is then the (scratch) directory the runtime starts in, in place of the repo. */
 export function buildClaudeSettings(project: ResolvedProject, agent: ResolvedAgent, override?: { policy: WritePolicy; cwd: string }): Record<string, unknown> {
   const pol = override?.policy ?? writePolicy(project, agent);
@@ -38,7 +47,8 @@ export function buildClaudeSettings(project: ResolvedProject, agent: ResolvedAge
   for (const d of pol.allowDirs) allow.push(rule("Edit", `${d}/**`));
   for (const f of pol.allowFiles) allow.push(rule("Edit", f));
 
-  const deny = pol.deny.flatMap(denyRules);
+  const denyWrite = override ? [...new Set([...pol.deny, ...readOnlyWriteDenies(project, agent, pol, repo)])] : pol.deny;
+  const deny = denyWrite.flatMap(denyRules);
 
   // Spec 25: network allowances; never with a policy override (a minimal-authority wake).
   const sb = override ? undefined : agent.sandbox;
@@ -56,7 +66,7 @@ export function buildClaudeSettings(project: ResolvedProject, agent: ResolvedAge
       allowUnsandboxedCommands: false,
       filesystem: {
         allowWrite: [override?.cwd ?? ws?.root ?? project.dir, ...pol.allowDirs, ...pol.allowFiles],
-        denyWrite: pol.deny,
+        denyWrite,
       },
       ...(Object.keys(network).length ? { network } : {}),
     },
@@ -76,7 +86,9 @@ export function buildClaudeInvocation(raw: WakeInput): Invocation {
   fs.writeFileSync(systemFile, input.systemPrompt);
 
   const pol = input.policy ?? writePolicy(project, agent);
-  const addDirs = [...pol.allowDirs, ...pol.readDirs, ...pol.allowFiles.map((f) => path.dirname(f))].filter((d) => !(d === repo || d.startsWith(repo + path.sep)));
+  // Claude makes --add-dir writable for Bash. An override reads these paths by absolute path.
+  const readDirs = scope ? [] : pol.readDirs;
+  const addDirs = [...pol.allowDirs, ...readDirs, ...pol.allowFiles.map((f) => path.dirname(f))].filter((d) => !(d === repo || d.startsWith(repo + path.sep)));
   // So Bash can read the ship session file under the run's agent workDir.
   if (ship) addDirs.push(workDir);
 
