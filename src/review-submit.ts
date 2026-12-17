@@ -33,6 +33,8 @@ export interface SubmitOptions {
   signal?: AbortSignal;
   say?: (s: string) => void;
   idGen?: () => string;
+  /** Spec 36 D-08 to D-10: findings, verdict consistency, the stored reply and a `v: 2` ledger line. Only the solo pipeline's review sets it; a manual review is unchanged. */
+  structured?: boolean;
 }
 
 const VERDICTS = ["pass", "changes_requested", "fail"] as const;
@@ -142,7 +144,7 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
     // The same parts the digest was computed from (collectFacts), so the reviewer sees exactly what input_digest names.
     // From where the run's own work starts: commits that came in with a merge of the base branch are not what is under review.
     const from = c.patchBase ?? base;
-    const prompt = buildReviewPrompt({ parts: requirements, base: from, head, diffStat: git(repo, ["diff", "--stat", from, head]), diff: diffOrUndefined(repo, from, head), digest });
+    const prompt = buildReviewPrompt({ parts: requirements, base: from, head, diffStat: git(repo, ["diff", "--stat", from, head]), diff: diffOrUndefined(repo, from, head), digest, structured: o.structured });
     const where = [
       `The change is checked out at \`${checkout}\` (detached at head ${head}). You start in an empty folder: read the files there by path, and run git as \`git -C ${checkout} …\`.`,
       "Leave that checkout exactly as it is: no edits, no new files, no commits, no branches. Any change voids this review.",
@@ -178,8 +180,8 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
     if (!r.ok) return no("call-failed", `The review call failed: ${r.error ?? "unknown error"}. Nothing was recorded; submit again.`);
     const verdict = parseVerdict(r.text);
     if (!verdict) return no("no-verdict", "The reviewer's reply has no valid `REVIEW_VERDICT: pass|changes_requested|fail` line. Nothing was recorded; submit again.");
-    const findings = parseFindings(r.text);
-    const checked = checkVerdict(verdict, findings);
+    const findings = o.structured ? parseFindings(r.text) : [];
+    const checked: ReturnType<typeof checkVerdict> = o.structured ? checkVerdict(verdict, findings) : { ok: true, verdict };
     if (!checked.ok) {
       return no(
         checked.reason,
@@ -195,12 +197,14 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
 
     // Count again just before writing: another submission may have landed meanwhile.
     const attemptNo = attemptsFor(readLedger(ledgerPath(o.home, o.project)).entries, run.id).total + 1;
-    // The full reply is kept next to the run so a later fix round can read it back; the ledger holds only its digest.
     const replyBytes = Buffer.from(r.text, "utf8");
-    fs.mkdirSync(path.join(c.runDir, "reviews"), { recursive: true });
-    atomicWrite(path.join(c.runDir, "reviews", `${reviewId}.md`), replyBytes);
+    if (o.structured) {
+      // The full reply is kept next to the run so a later fix round can read it back; the ledger holds only its digest.
+      fs.mkdirSync(path.join(c.runDir, "reviews"), { recursive: true });
+      atomicWrite(path.join(c.runDir, "reviews", `${reviewId}.md`), replyBytes);
+    }
     const entry: LedgerEntry = LedgerEntrySchema.parse({
-      v: 2,
+      v: o.structured ? 2 : 1,
       impl_run_id: run.id,
       review_id: reviewId,
       base,
@@ -213,10 +217,9 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
       verdict: checked.verdict,
       attempt_no: attemptNo,
       at: new Date().toISOString(),
-      findings: countFindings(findings),
-      verdict_adjusted: checked.adjusted !== undefined,
-      raw_verdict: verdict,
-      reply_sha256: createHash("sha256").update(replyBytes).digest("hex"),
+      ...(o.structured && checked.ok
+        ? { findings: countFindings(findings), verdict_adjusted: checked.adjusted !== undefined, raw_verdict: verdict, reply_sha256: createHash("sha256").update(replyBytes).digest("hex") }
+        : {}),
       ...(r.usage ? { usage: { ...r.usage } } : {}),
     });
     appendEntry(ledgerPath(o.home, o.project), entry);

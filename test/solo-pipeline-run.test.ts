@@ -53,6 +53,13 @@ describe("runPipelineReview: review_reason on the run state (spec 36 D-11)", () 
   const run = (f: ReviewFixture, over: Partial<Parameters<typeof runPipelineReview>[0]> = {}) =>
     runPipelineReview({ ...common(f), record: () => {}, followup: async () => ({ ok: true }), ...over });
 
+  it("passes structured: true to the submit function", async () => {
+    fx = makeReviewFixture();
+    let seen: Parameters<NonNullable<Parameters<typeof runPipelineReview>[0]["submit"]>>[0] | undefined;
+    await run(fx, { submit: async (o) => { seen = o; return refused("never")(); } });
+    expect(seen?.structured).toBe(true);
+  });
+
   it.each(["no-verdict", "no-findings", "inconsistent-verdict", "runtime-policy", "call-failed"])("a refused review (%s) is recorded as the submit reason code, without its detail", async (code) => {
     fx = makeReviewFixture();
     await run(fx, { submit: refused(code, "some detail text") });

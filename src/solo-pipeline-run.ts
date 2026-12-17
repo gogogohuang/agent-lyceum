@@ -44,7 +44,7 @@ export async function runPipelineReview(d: PipelineRunDeps): Promise<LoopResult>
     readHead: () => collectFacts({ home: d.home, project: d.project, implRunId: d.implRunId }).head,
     readLedger: () => readLedger(ledgerPath(d.home, d.project)).entries,
     submit: async () => {
-      const r = await submit({ home: d.home, project: d.project, implRunId: d.implRunId, reviewer: d.reviewer, signal: d.signal });
+      const r = await submit({ home: d.home, project: d.project, implRunId: d.implRunId, reviewer: d.reviewer, signal: d.signal, structured: true });
       return r.ok ? { ok: true, text: r.text } : { ok: false, detail: `${r.reason}: ${r.detail}` };
     },
     readReply: (entry) => readStoredReply(d.runDir, entry),

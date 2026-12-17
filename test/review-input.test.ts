@@ -106,9 +106,9 @@ describe("collectRequirements", () => {
 describe("buildReviewPrompt", () => {
   const base = "a".repeat(40);
   const head = "b".repeat(40);
-  const mk = (task: string, ...rest: [diff?: string | undefined]) => {
+  const mk = (task: string, ...rest: [diff?: string | undefined, structured?: boolean]) => {
     const diff = rest.length ? rest[0] : "diff --git a b";
-    return buildReviewPrompt({ parts: [part("task", task), part("followup:1.md", "more")], base, head, diffStat: " a.txt | 1 +", diff, digest: "d".repeat(64) });
+    return buildReviewPrompt({ parts: [part("task", task), part("followup:1.md", "more")], base, head, diffStat: " a.txt | 1 +", diff, digest: "d".repeat(64), structured: rest[1] });
   };
 
   it("keeps task text with <user_task> and 6 KiB of content byte for byte", () => {
@@ -120,11 +120,15 @@ describe("buildReviewPrompt", () => {
   });
 
   it("asks for FINDING lines and says nits and out-of-scope findings never justify changes_requested (spec 36 D-08)", () => {
-    const { system } = mk("t");
+    const { system } = mk("t", "diff --git a b", true);
     expect(system).toContain("FINDING: <blocking|nit> <in-scope|out-of-scope> | <text>");
     expect(system).toMatch(/nit/);
     expect(system).toMatch(/out-of-scope/);
     expect(system).toMatch(/not (a |an )?(reason|grounds?)[^.\n]*changes_requested|never[^.\n]*changes_requested/i);
+  });
+
+  it("does not mention FINDING lines unless asked (a manual review keeps the original prompt)", () => {
+    expect(mk("t").system).not.toContain("FINDING");
   });
 
   it("carries base, head, digest, stat, diff and the verdict line", () => {

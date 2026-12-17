@@ -65,7 +65,7 @@ describe("submitReview", () => {
     const e = entries[0]!;
     const c = collectFacts({ home: fx.env.home, project: "demo", implRunId: fx.runId });
     expect(e).toMatchObject({
-      v: 2,
+      v: 1,
       impl_run_id: fx.runId,
       head: fx.head,
       base: fx.base,
@@ -133,12 +133,34 @@ describe("submitReview", () => {
     expect(prompt).toContain(`base ${mainTip}`);
   });
 
+  describe("a manual review is unchanged (spec 36: structured is off by default)", () => {
+    const NOFIND = "Needs work.\nREVIEW_VERDICT: changes_requested";
+
+    it("records changes_requested without a FINDING line as a v1 entry, with no reply file and no FINDING text in the prompt", async () => {
+      setup();
+      const { seen, invoker } = recorder(() => reply(NOFIND));
+      const r = await submit(invoker);
+      expect(r).toMatchObject({ ok: true, entry: { v: 1, verdict: "changes_requested" } });
+      const e = ledgerLines()[0]!;
+      expect(e).toMatchObject({ v: 1, verdict: "changes_requested" });
+      for (const k of ["findings", "verdict_adjusted", "raw_verdict", "reply_sha256"]) expect(e).not.toHaveProperty(k);
+      expect(fs.existsSync(path.join(fx.runDir, "reviews"))).toBe(false);
+      expect(seen[0]!.userPrompt).not.toContain("FINDING");
+    });
+
+    it("the same reply with structured: true is voided as no-findings", async () => {
+      setup();
+      expect(await submit(recorder(() => reply(NOFIND)).invoker, { structured: true })).toMatchObject({ ok: false, reason: "no-findings" });
+      expect(ledgerLines()).toEqual([]);
+    });
+  });
+
   describe("findings and verdict consistency (spec 36 D-08, D-09)", () => {
     const B = "FINDING: blocking in-scope | Missing a test for the empty case.";
     const N = "FINDING: nit in-scope | Rename the helper.";
     const O = "FINDING: blocking out-of-scope | The old module is also slow.";
     const replyFile = (id: string) => path.join(fx.runDir, "reviews", `${id}.md`);
-    const ask = (text: string) => submit(recorder(() => reply(text)).invoker);
+    const ask = (text: string) => submit(recorder(() => reply(text)).invoker, { structured: true });
 
     it("only nits: changes_requested is recorded as pass, with the raw verdict, counts and the reply file", async () => {
       setup();
@@ -187,7 +209,7 @@ describe("submitReview", () => {
 
   it("2. changes_requested, a fix commit, then pass: two entries, attempt 1 and 2, different heads and ids", async () => {
     setup();
-    const first = await submit(recorder(() => reply("Missing a test.\nFINDING: blocking in-scope | Missing a test.\nREVIEW_VERDICT: changes_requested")).invoker);
+    const first = await submit(recorder(() => reply("Missing a test.\nREVIEW_VERDICT: changes_requested")).invoker);
     expect(first).toMatchObject({ ok: true, entry: { verdict: "changes_requested", attempt_no: 1, head: fx.head } });
     const h2 = fx.fix("tests/t.txt", "t\nfeature test\n");
     const second = await submit(recorder(() => reply(PASS)).invoker);
