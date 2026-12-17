@@ -93,6 +93,7 @@
 - [ ] **Step 1（先寫失敗的測試）：** 五種情況（對應規格 36.6 第 2 點）：只有 nit→`pass` 且記 `adjusted`；有 blocking in-scope→`changes_requested`；`changes_requested` 無可解析 finding→`no-findings`；`pass` 有 blocking in-scope→`inconsistent-verdict`；`fail` 照常。再加：reviewer prompt 含 `FINDING:` 格式說明，並寫明 nit 與 out-of-scope 不得作為 `changes_requested` 的理由。
 - [ ] **Step 2:** 實作 `review-findings.ts`；`submitReview` 在 `parseVerdict` 之後套用 `checkVerdict`，作廢時不寫 ledger、回傳帶 `reason` 的失敗（同 `no-verdict` 的路徑）。
 - [ ] **Step 3:** 寫 ledger v2：`findings` 計數、`verdict_adjusted`、`raw_verdict`、`reply_sha256`。審查回覆存 `runs/<impl-run-id>/reviews/<review_id>.md`；ledger 不放路徑。**Task 1 必須已合併。**
+- [ ] **範圍：** Step 2、3 只在 `SubmitOptions.structured`（預設 false）為 true 時生效，只有 `runPipelineReview` 會設；手動 `review submit` 的 prompt、`parseVerdict`、`v: 1` ledger 與 stdout 都不變，不存回覆檔。
 - [ ] **Step 4:** 跑 `npm run typecheck` 與上面三個測試檔，通過；既有的 `review-submit` 測試不改斷言。
 - [ ] **Step 5: Commit** `feat(review): structured findings, verdict consistency and reply files`
 
@@ -101,6 +102,7 @@
 **Files:** Modify `src/solo-pipeline.ts`、`src/solo-pipeline-run.ts`、`src/run-store.ts`；Test: `test/solo-pipeline.test.ts`、`test/solo-pipeline-run.test.ts`。
 
 - [ ] **Step 1（先寫失敗的測試）：** (a) blocking 加 out-of-scope nit：fix 回呼的輸入只含前者；(b) 審查寫進 ledger 後以新的 `driveReviewLoop` 重新進入（模擬 `resume`），fix 輸入從 `reviews/<review_id>.md` 讀出，不是空字串；(c) 審查被作廢（`no-findings`、`inconsistent-verdict`、`not-committed`、`fix-no-change`、`loop-guard`）時 `state.json` 的 `review_reason` 是對應代碼，`review` 為 `skipped`。
+- [ ] **範圍：** 手動審查（`v: 1`）沒有回覆檔；安裝時進行中的 run 若已有 v1 `changes_requested`，fix 階段以 `skipped` 與 `reply-missing` 結束，交給人審查。`review_reason` 另有 `reply-missing`、`fix-failed`。
 - [ ] **Step 2:** `driveReviewLoop` 不再用局部變數 `findings`；`fix` 步驟從最新那筆 ledger 對應的回覆檔重新解析。`runPipelineReview` 把原因寫進 `state.review_reason`。
 - [ ] **Step 3:** 跑 `npm run typecheck` 與兩個測試檔，通過。
 - [ ] **Step 4: Commit** `fix(solo): feed only in-scope blockers to the fix round and survive resume`
