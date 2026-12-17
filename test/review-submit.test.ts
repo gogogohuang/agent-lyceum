@@ -200,6 +200,18 @@ describe("submitReview", () => {
       expect(fs.existsSync(path.join(fx.runDir, "reviews"))).toBe(false);
     });
 
+    it("refuses a structured review when <run>/reviews is a symlink, writing nothing through it", async () => {
+      setup();
+      const elsewhere = path.join(fx.env.root, "elsewhere");
+      fs.mkdirSync(elsewhere);
+      fs.symlinkSync(elsewhere, path.join(fx.runDir, "reviews"));
+      const r = await ask(`${B}\nREVIEW_VERDICT: changes_requested`);
+      expect(r).toMatchObject({ ok: false, reason: "voided" });
+      expect(!r.ok && r.detail).toContain("reviews");
+      expect(fs.readdirSync(elsewhere)).toEqual([]);
+      expect(ledgerLines()).toEqual([]);
+    });
+
     it("fail is unchanged: recorded as fail with no findings required", async () => {
       setup();
       const r = await ask("This cannot work.\nREVIEW_VERDICT: fail");

@@ -118,6 +118,33 @@ describe("driveReviewLoop", () => {
     expect(seen[0]).not.toContain("Rename the helper.");
     expect(r).toMatchObject({ review: "pass" });
   });
+  it("decides the step and picks the reply entry from one ledger snapshot (a manual pass landing between two reads is ignored)", async () => {
+    const { deps } = harness(["changes_requested"]);
+    const snap1: LedgerView[] = [{ impl_run_id: "r1", head: "h1", verdict: "changes_requested", review_id: "rv-old" }];
+    const snap2: LedgerView[] = [...snap1, { impl_run_id: "r1", head: "h1", verdict: "pass", review_id: "rv-manual" }];
+    let reads = 0;
+    let head = "h1";
+    const asked: string[] = [];
+    const seen: string[] = [];
+    const r = await driveReviewLoop({
+      ...deps,
+      readHead: () => head,
+      readLedger: () => (++reads === 1 ? snap1 : snap2),
+      readReply: (entry) => {
+        asked.push(entry.review_id ?? "");
+        return entry.review_id === "rv-old" ? BLOCK : undefined;
+      },
+      submit: async () => ({ ok: true, text: "REVIEW_VERDICT: pass" }),
+      fix: async (findings) => {
+        seen.push(findings);
+        head = "h2";
+        return { ok: true };
+      },
+    });
+    expect(asked).toEqual(["rv-old"]);
+    expect(seen).toHaveLength(1);
+    expect(r.reason).not.toBe("reply-missing");
+  });
   it("skips with reply-missing when the stored reply cannot be read, and does not call fix", async () => {
     const { deps } = harness(["changes_requested"]);
     deps.readReply = () => undefined;

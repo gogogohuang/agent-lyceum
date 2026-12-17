@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
-import { readRegularFileNoFollow } from "./fs-util.js";
+import { isRealDir, readRegularFileNoFollow } from "./fs-util.js";
 import { collectFacts } from "./review-facts.js";
 import { ledgerPath, readLedger } from "./review-ledger.js";
 import { submitReview, type SubmitOptions } from "./review-submit.js";
@@ -26,9 +26,10 @@ export interface PipelineRunDeps {
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 /** The stored reply of a recorded review. undefined when the id is not a plain file name, the file is not a regular file, or its bytes do not match the ledger's digest. */
-function readStoredReply(runDir: string, entry: LedgerView): string | undefined {
+export function readStoredReply(runDir: string, entry: LedgerView): string | undefined {
   const id = entry.review_id;
   if (!id || !ID_RE.test(id)) return undefined;
+  if (!isRealDir(path.join(runDir, "reviews"))) return undefined; // O_NOFOLLOW below covers only the file name, not a symlinked directory
   const bytes = readRegularFileNoFollow(path.join(runDir, "reviews", `${id}.md`));
   if (!bytes) return undefined;
   if (entry.reply_sha256 && createHash("sha256").update(bytes).digest("hex") !== entry.reply_sha256) return undefined;

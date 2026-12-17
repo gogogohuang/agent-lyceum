@@ -58,7 +58,8 @@ export async function driveReviewLoop(d: LoopDeps): Promise<LoopResult> {
   for (let guard = 0; guard < d.maxRounds * 2 + 2; guard++) {
     const head = d.readHead();
     if (!head) return skipped("not-committed");
-    const next = nextReviewStep(d.readLedger(), { implRunId: d.implRunId, head, maxRounds: d.maxRounds });
+    const ledger = d.readLedger(); // one snapshot: the next step and the reply entry below must come from the same entries
+    const next = nextReviewStep(ledger, { implRunId: d.implRunId, head, maxRounds: d.maxRounds });
     if (next.step === "finish") return { review: next.review, needsHumanReview: next.review !== "pass", rounds };
     if (next.step === "review") {
       stage.start("review", { head, round: rounds + 1 });
@@ -72,7 +73,7 @@ export async function driveReviewLoop(d: LoopDeps): Promise<LoopResult> {
       continue;
     }
     // From the stored reply of the latest review of this head, so a restart between review and fix loses nothing (spec 36 D-10).
-    const latest = d.readLedger().filter((x) => x.impl_run_id === d.implRunId && x.head === head).at(-1);
+    const latest = ledger.filter((x) => x.impl_run_id === d.implRunId && x.head === head).at(-1);
     const reply = latest ? d.readReply(latest) : undefined;
     if (reply === undefined) return skipped("reply-missing");
     const blocking = parseFindings(reply).filter((x) => x.severity === "blocking" && x.scope === "in-scope");

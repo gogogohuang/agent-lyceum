@@ -80,6 +80,15 @@ export function readFileCapped(file: string, limit: number): { text: string; tru
   }
 }
 
+/** True for a directory that is not a symlink (and not a symlink to one): lstat, so a link is never followed. */
+export function isRealDir(p: string): boolean {
+  try {
+    return fs.lstatSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 /**
  * The bytes of a regular file, opened without following a symlink and without blocking (a FIFO opens at once and fails the
  * fstat check). undefined for anything else or on any error: never throws, never hangs.

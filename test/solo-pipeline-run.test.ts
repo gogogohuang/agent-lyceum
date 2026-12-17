@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { appendEntry, type LedgerEntry } from "../src/review-ledger.js";
 import { loadRunState } from "../src/run-store.js";
-import { runPipelineReview } from "../src/solo-pipeline-run.js";
+import { readStoredReply, runPipelineReview } from "../src/solo-pipeline-run.js";
 import { makeReviewFixture, type ReviewFixture } from "./review-fixture.js";
 
 let fx: ReviewFixture;
@@ -204,5 +204,21 @@ describe("runPipelineReview", () => {
     expect(r).toMatchObject({ review: "skipped", needsHumanReview: true });
     expect(r.reason).toContain("runtime-policy");
     expect(loadRunState(fx.runDir)).toMatchObject({ review: "skipped", needs_human_review: true });
+  });
+});
+
+describe("readStoredReply", () => {
+  it("never reads through a <run>/reviews symlink", () => {
+    fx = makeReviewFixture();
+    const elsewhere = path.join(fx.env.root, "elsewhere");
+    fs.mkdirSync(elsewhere);
+    fs.writeFileSync(path.join(elsewhere, "rv1.md"), "FINDING: blocking in-scope | x\n");
+    const entry = { impl_run_id: fx.runId, head: "h", verdict: "changes_requested" as const, review_id: "rv1" };
+    fs.symlinkSync(elsewhere, path.join(fx.runDir, "reviews"));
+    expect(readStoredReply(fx.runDir, entry)).toBeUndefined();
+    fs.rmSync(path.join(fx.runDir, "reviews"));
+    fs.mkdirSync(path.join(fx.runDir, "reviews"));
+    fs.writeFileSync(path.join(fx.runDir, "reviews", "rv1.md"), "ok\n");
+    expect(readStoredReply(fx.runDir, entry)).toBe("ok\n");
   });
 });

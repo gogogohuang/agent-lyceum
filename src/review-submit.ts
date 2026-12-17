@@ -7,7 +7,7 @@ import type { Invoker } from "./adapters/index.js";
 import { callAgent, resolveCallAgent } from "./call.js";
 import type { GateReason } from "./delivery-gate.js";
 import { collectFacts, type FactsProblem } from "./review-facts.js";
-import { atomicWrite } from "./fs-util.js";
+import { atomicWrite, isRealDir } from "./fs-util.js";
 import { checkVerdict, countFindings, parseFindings } from "./review-findings.js";
 import { buildReviewPrompt, REQUIREMENTS_LIMIT } from "./review-input.js";
 import { appendEntry, attemptsFor, LedgerCorruptError, type LedgerEntry, ledgerPath, LedgerEntrySchema, readLedger } from "./review-ledger.js";
@@ -200,8 +200,14 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
     const replyBytes = Buffer.from(r.text, "utf8");
     if (o.structured) {
       // The full reply is kept next to the run so a later fix round can read it back; the ledger holds only its digest.
-      fs.mkdirSync(path.join(c.runDir, "reviews"), { recursive: true });
-      atomicWrite(path.join(c.runDir, "reviews", `${reviewId}.md`), replyBytes);
+      const reviewsDir = path.join(c.runDir, "reviews");
+      try {
+        fs.mkdirSync(reviewsDir);
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+      }
+      if (!isRealDir(reviewsDir)) return no("voided", `${reviewsDir} is not a real directory (a symlink or a file), so the reply was not stored and nothing was recorded. Remove it, then submit again.`);
+      atomicWrite(path.join(reviewsDir, `${reviewId}.md`), replyBytes);
     }
     const entry: LedgerEntry = LedgerEntrySchema.parse({
       v: o.structured ? 2 : 1,
