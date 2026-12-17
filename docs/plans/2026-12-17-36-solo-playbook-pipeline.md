@@ -69,10 +69,10 @@
 
 **Files:** 只讀 `src/adapters/*.ts`、`src/call.ts`、`src/run-session.ts`、`docs/specs/24-model-tiers.md`；改 `docs/specs/36-solo-playbook-pipeline.md` 的 36.2、36.8。
 
-- [ ] **Step 1:** 查 model、effort 如何傳到 `claude`／`codex`／`cursor` adapter、能否逐 run 指定；與 spec 24 的 `model` 上限怎麼交互。結論寫進 36.8「runtime setting 能改到什麼範圍」，含證據（file:line）。
-- [ ] **Step 2:** 查 solo run 的唯讀判定路徑（D-07 標為未驗證）：`classify` 判成 `investigate` 時是否有任何機制會讓 run 被擋寫入。結論寫進 36.2。
-- [ ] **Step 3:** 查 `state.json` 的 zod schema 對未知欄位的處理（D-11 標為未驗證），決定升級順序的寫法。
-- [ ] **Step 4: Commit** `docs: record the S1 spike results for spec 36`。三個結論若與規格決議衝突，停下來問使用者，不自行改決議。
+- [x] **Step 1:** 查 model、effort 如何傳到 `claude`／`codex`／`cursor` adapter、能否逐 run 指定；與 spec 24 的 `model` 上限怎麼交互。結論寫進 36.8「runtime setting 能改到什麼範圍」，含證據（file:line）。
+- [x] **Step 2:** 查 solo run 的唯讀判定路徑（D-07 標為未驗證）：`classify` 判成 `investigate` 時是否有任何機制會讓 run 被擋寫入。結論寫進 36.2。
+- [x] **Step 3:** 查 `state.json` 的 zod schema 對未知欄位的處理（D-11 標為未驗證），決定升級順序的寫法。
+- [x] **Step 4: Commit** `docs: record the S1 spike results for spec 36`。三個結論若與規格決議衝突，停下來問使用者，不自行改決議。**已完成（e5090c0）：** 三個結論見 spec 36.2；與暫定決議衝突的只有 runtime setting，使用者已決定第一版只選 `tier`。
 
 ### Task 1: 讀取端相容 ledger v2 與 `review_reason`（D-12）
 
@@ -121,8 +121,8 @@
 
 **Files:** Create `src/classify.ts`；Modify `src/config.ts`（`solo.pipeline.common_agent: { runtime?, model?, effort? }`，optional）、`src/run-session.ts`（在第一次 assemble 前呼叫）；Test: `test/classify.test.ts`（新）、`test/solo-pipeline-config.test.ts`。
 
-- [ ] **Step 1（先寫失敗的測試）：** (a) 候選外的 persona／skill 名稱、超過上限的 runtime、壞 JSON、逾時、呼叫失敗：都退回確定性路徑，`playbook: "unclassified"`、`source: "deterministic"`、有 `fallback_reason`；(b) 已呼叫過模型時 `common_agent.usage` 仍保留；(c) task 的 `persona:`／`skills:` 指令出現在 common agent 的輸入作為固定限制，輸出若與指令衝突以指令為準；(d) task 寫了 `playbook:` 只記成 `declared_playbook`，不影響 `playbook`；(e) 沒設 `common_agent`：不呼叫模型，走確定性路徑；(f) `resume` 不呼叫模型、不重寫 `plan.json`，`log.jsonl` 有 `classify` 事件的 `reused: true`。
-- [ ] **Step 2:** 實作 `classify`；模型呼叫沿用 `review-submit` 使用的唯讀 `callAgent` 路徑（實作前先確認該路徑可用），不給寫入權限；原始輸出存 `plan.raw.txt`。runtime setting 的範圍依 Task 0 的結論，結論未出前只允許 effort 且不超過 spec 24 的上限。
+- [ ] **Step 1（先寫失敗的測試）：** (a) 候選外的 persona／skill 名稱、不可用的 tier、壞 JSON、逾時、呼叫失敗：都退回確定性路徑，`playbook: "unclassified"`、`source: "deterministic"`、有 `fallback_reason`；(b) 已呼叫過模型時 `common_agent.usage` 仍保留；(c) task 的 `persona:`／`skills:` 指令出現在 common agent 的輸入作為固定限制，輸出若與指令衝突以指令為準；(d) task 寫了 `playbook:` 只記成 `declared_playbook`，不影響 `playbook`；(e) 沒設 `common_agent`：不呼叫模型，走確定性路徑；(f) `resume` 不呼叫模型、不重寫 `plan.json`，`log.jsonl` 有 `classify` 事件的 `reused: true`。
+- [ ] **Step 2:** 實作 `classify`；模型呼叫沿用 `review-submit` 使用的唯讀 `callAgent` 路徑（實作前先確認該路徑可用），不給寫入權限；原始輸出存 `plan.raw.txt`。runtime setting 第一版只有 `tier`（使用者決定，見 Task 0）：輸出的 `tier` 必須在 `agent.tiers` 內，沒有可用階梯時只能是 `null`；effort 與 sandbox 不動。
 - [ ] **Step 3:** `stage-start`／`stage-end` 寫 `classify` 事件。
 - [ ] **Step 4:** 跑 `npm run typecheck` 與兩個測試檔。
 - [ ] **Step 5: Commit** `feat(solo): classify stage with a validated common agent and deterministic fallback`
@@ -131,8 +131,8 @@
 
 **Files:** Modify `src/assemble-wake.ts`、`src/assemble.ts`、`src/context-manifest.ts`、`src/run-session.ts`；Test: `test/assemble-wake.test.ts`、`test/assemble.test.ts`、`test/context-manifest.test.ts`。
 
-- [ ] **Step 1（先寫失敗的測試）：** (a) 沒有 plan（舊 run、功能未啟用）時 manifest 逐位元組不變；(b) 有 plan：載入 plan 選的 persona 與 skill，manifest 每個項目有 `origin`（`plan`／`directive`）與 `plan_id`；(c) task 寫 `persona: none` 或 `persona: X`：指令贏，項目 `origin: directive`；(d) plan 凍結後 `resume --task-file` 加 `skills:`：照常載入且 `plan.json` 位元組不變；(e) `memory.hint` 附加到該 wake 的檢索查詢，各 wake 載入的 id 可以不同，只記在該 wake 的 manifest；(f) 唯讀 wake 與 tidy：不 assemble、沒有 manifest；(g) manifest 寫入失敗：只有 `stage-end` 的 `manifest_error`，run 照跑。
-- [ ] **Step 2:** 實作；`run-session` 讀 `plan.json` 並傳入 `assembleWake`；既有的指令累積邏輯（`taskDirectives`）不動。
+- [ ] **Step 1（先寫失敗的測試）：** (a) 沒有 plan（舊 run、功能未啟用）時 manifest 逐位元組不變；(b) 有 plan：載入 plan 選的 persona 與 skill，manifest 每個項目有 `origin`（`plan`／`directive`）與 `plan_id`；(c) task 寫 `persona: none` 或 `persona: X`：指令贏，項目 `origin: directive`；(d) plan 凍結後 `resume --task-file` 加 `skills:`：照常載入且 `plan.json` 位元組不變；(e) `memory.hint` 附加到該 wake 的檢索查詢，各 wake 載入的 id 可以不同，只記在該 wake 的 manifest；(f) 唯讀 wake 與 tidy：不 assemble、沒有 manifest；(g) manifest 寫入失敗：只有 `stage-end` 的 `manifest_error`，run 照跑；(h) `tier`：沒有 lead 信帶 `tier` 時以 plan 的 `tier` 選模型，不超過 `model` 上限；agent 沒有階梯或 plan 的 `tier` 為 `null` 時行為與現在完全相同；lead 信帶 `tier` 時（team 模式）仍以它為準。
+- [ ] **Step 2:** 實作；`run-session` 讀 `plan.json` 並傳入 `assembleWake`；既有的指令累積邏輯（`taskDirectives`）不動；`src/run-session.ts:1211` 的 `wakeTier` 在 solo pipeline 下改以 plan 的 `tier` 為來源（沒有 lead 信 `tier` 時）。
 - [ ] **Step 3:** 跑 `npm run typecheck` 與三個測試檔；既有測試不改斷言。
 - [ ] **Step 4: Commit** `feat(solo): assemble applies the plan, directives still win`
 
@@ -149,7 +149,7 @@
 
 **Files:** Modify `docs/commands.md`、`docs/configuration.md`、`docs/how-it-works.md`（含各自的 `.zh-TW.md`）、`docs/specs/36-solo-playbook-pipeline.md`（狀態改為已實作）。
 
-- [ ] **Step 1:** 文件寫：新流程、`solo.pipeline.common_agent`、`PLAYBOOK.md` 的位置與寫法、`plan.json`／`reviews/`／`review_reason`、`eval solo`、finding 格式。**升級順序：** 先升級所有跑 agent-lyceum 的地方，再設 `common_agent`（舊版 binary 讀到 ledger v2 會視為損壞，可能拒絕 `state.json` 的新欄位——依 Task 0 的結論寫）。雙語標題一致。
+- [ ] **Step 1:** 文件寫：新流程、`solo.pipeline.common_agent`、`PLAYBOOK.md` 的位置與寫法、`plan.json`／`reviews/`／`review_reason`、`eval solo`、finding 格式。**升級順序：** 先升級所有跑 agent-lyceum 的地方，再設 `common_agent`（舊版 binary 讀到 ledger v2 會視為損壞；`state.json` 是 `.passthrough()`，不會拒絕 `review_reason`，所以升級順序只針對 ledger，見 spec 36.2）。雙語標題一致。
 - [ ] **Step 2:** 把下面「驗收對照」的每一行對應到實際測試名稱，寫在 PR 描述；沒有測試的列為缺口。
 - [ ] **Step 3:** 跑 `npm test && npm run lint && npm run check:docs && npm run typecheck`，預期全部通過；失敗就修，不改斷言遷就。
 - [ ] **Step 4: Commit** `docs: describe the solo playbook pipeline`
