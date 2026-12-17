@@ -18,7 +18,7 @@ export type SubmitRefusal =
   | "reviewer-is-implementer";
 
 export type SubmitResult =
-  | { ok: true; entry: LedgerEntry }
+  | { ok: true; entry: LedgerEntry; text: string }
   | { ok: false; reason: SubmitRefusal | "call-failed" | "no-verdict" | "voided" | "cancelled"; detail: string };
 
 export interface SubmitOptions {
@@ -199,7 +199,7 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
     });
     appendEntry(ledgerPath(o.home, o.project), entry);
     say(`Review ${reviewId}: ${verdict}`);
-    return { ok: true, entry };
+    return { ok: true, entry, text: r.text };
   } catch (e) {
     if (e instanceof LedgerCorruptError) return no("ledger-corrupt", e.message);
     // Anything that throws once the checkout is being made (git, the call, the ledger write) is a result, never a rejection.

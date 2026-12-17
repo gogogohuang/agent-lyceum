@@ -58,6 +58,7 @@ describe("submitReview", () => {
     const { seen, invoker } = recorder(() => reply(PASS, { inputTokens: 10, outputTokens: 3 }));
     const r = await submit(invoker);
     expect(r).toMatchObject({ ok: true });
+    expect(r.ok && r.text).toContain("REVIEW_VERDICT: pass");
     const entries = ledgerLines();
     expect(entries).toHaveLength(1);
     const e = entries[0]!;
