@@ -137,13 +137,15 @@ export function buildCodexInvocation(raw: WakeInput): Invocation {
   // A Solo Run is one agent doing the work itself: no native sub-agents (#282). codex-cli 0.177.4 removes the tool only
   // for `agents.enabled`; the feature flag alone leaves `spawn_agent` there.
   if (project.solo === "run") common.push("-c", "agents.enabled=false", "-c", "features.multi_agent=false");
+  if (input.classifyOnly) common.push("--ignore-user-config", "--ignore-rules", "-c", "agents.enabled=false", "-c", "features.multi_agent=false",
+    "-c", "features.shell_tool=false", "-c", "features.unified_exec=false", "-c", "features.view_image=false");
   if (agent.model) common.push("-m", agent.model);
   if (agent.effort) common.push("-c", `model_reasoning_effort="${agent.effort}"`);
   if (agent.allowWeb) common.push("-c", `web_search="${CODEX_WEB_SEARCH[agent.allowWeb]}"`);
 
   const args = input.sessionId
     ? ["exec", "resume", input.sessionId, "-c", 'sandbox_mode="workspace-write"', ...common, "-"]
-    : ["exec", "-C", repo, "-s", "workspace-write", "--skip-git-repo-check", ...common, "-"];
+    : ["exec", "-C", repo, "-s", input.classifyOnly ? "read-only" : "workspace-write", "--skip-git-repo-check", ...common, "-"];
 
   // `turn.completed` counts are cumulative for the thread, fresh or resumed (codex-cli 0.177.4): always flag it.
   const cumulative = { sessionCumulative: true } as const;

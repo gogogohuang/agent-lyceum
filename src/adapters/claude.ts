@@ -91,6 +91,7 @@ export function buildClaudeInvocation(raw: WakeInput): Invocation {
     "--append-system-prompt-file",
     systemFile,
   ];
+  if (input.classifyOnly) args.push("--tools", "", "--strict-mcp-config", "--disable-slash-commands");
   if (agent.model) args.push("--model", agent.model);
   if (agent.effort) args.push("--effort", agent.effort);
   // A Solo Run is one agent doing the work itself: no native sub-agents (#282).

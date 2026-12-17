@@ -27,6 +27,8 @@ import { environmentFactItems, resolveConfiguredProviders } from "./context-reso
 import { taskReferences } from "./task-references.js";
 import { contextItemBytes, type ContextItem } from "../packages/lyceum-ctx-tool/src/core/context-select.js";
 import { memoryRetrievalIds, memoryRetrievalItems, memoryRetrievalQuery } from "./memory-retrieval-context.js";
+import { classify } from "./classify.js";
+import type { Plan } from "./plan.js";
 import { assembleWake, PIPELINE_MEMORY_DEFAULTS } from "./assemble-wake.js";
 import { sealManifest, writeManifest, type BuiltManifest } from "./context-manifest.js";
 import { stageLogger } from "./stage-log.js";
@@ -284,6 +286,8 @@ const WAIT_TEXT: Record<string, string> = {
 
 export class RunSession {
   private readonly opts: RunOptions;
+  private soloPlan?: Plan;
+  private classificationChecked = false;
   private readonly resume: RunState | undefined;
   /** The handoff index as this segment started; the lead is noted when it is the same at `done`. */
   private readonly sharedAtStart: string | undefined;
@@ -1081,16 +1085,29 @@ export class RunSession {
           } catch {
             // No follow-ups, or a folder that cannot be listed: the original task's lines still apply.
           }
-          const directives = taskDirectives(readDirective(path.join(runDir, "task.md")) || (userTask?.text ?? ""), followupFiles.map((f) => readDirective(path.join(runDir, "followups", f))));
+          const original = readDirective(path.join(runDir, "task.md")) || (userTask?.text ?? "");
+          const directives = taskDirectives(original, followupFiles.map((f) => readDirective(path.join(runDir, "followups", f))));
           const taskPersona = directives.persona;
-          stageLogger(log).start("assemble", { agent: agent.name, round: state.rounds + 1 });
-          const a = assembleWake({
+          const input = {
             project, agent, runDir, query, settings: memorySettings, repoDir,
             round: state.rounds + 1,
             taskText: userTask?.text ?? query,
             ...(taskPersona ? { override: taskPersona } : {}),
             taskSkills: directives.skills,
-          });
+          };
+          if (!this.soloPlan && !this.classificationChecked) {
+            this.classificationChecked = true;
+            // Old runs without a plan keep their original assembly behaviour on resume.
+            if (!this.resume || fs.existsSync(path.join(runDir, "plan.json"))) {
+              try {
+                this.soloPlan = await classify({ ...input, taskText: original || input.taskText }, log, invoke, opts.signal);
+              } catch (error) {
+                stageLogger(log).end("classify", { error: String(error) });
+              }
+            }
+          }
+          stageLogger(log).start("assemble", { agent: agent.name, round: state.rounds + 1 });
+          const a = assembleWake(input);
           retrieved = a.retrieved;
           if (a.persona) assembledPersona = { name: a.persona.name, source: a.persona.agentMd, text: a.persona.text };
           assembledSkills = a.skills;
