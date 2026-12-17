@@ -4,6 +4,8 @@ import path from "node:path";
 import type { PersonaScore } from "./persona.js";
 
 export interface ManifestItem {
+  plan_id?: string;
+  origin?: "plan" | "directive";
   /** Stable id for the item (`memret:<scope>:<file>`, `persona:<name>`, `skill:<name>`, `instructions:<path>`): what the selector reports as dropped. */
   id: string;
   kind: "instructions" | "persona" | "memory" | "skill";

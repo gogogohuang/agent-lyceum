@@ -42,8 +42,9 @@ export function retrieveMemoryDefault(
   settings: MemoryRetrievalSettings,
   deps?: MemoryRetrievalDeps,
   extra?: readonly MemoryRoot[],
+  scopes?: readonly MemoryRoot["scope"][],
 ) {
-  return retrieveMemoryFromRoots(query, () => memoryRetrievalRoots(agent, extra), settings, deps);
+  return retrieveMemoryFromRoots(query, () => memoryRetrievalRoots(agent, extra).filter(r => !scopes?.length || scopes.includes(r.scope)), settings, deps);
 }
 
 type RetrieveMemoryFn = typeof retrieveMemoryDefault;
@@ -61,6 +62,7 @@ export function retrieveMemory(
   settings: MemoryRetrievalSettings,
   deps?: MemoryRetrievalDeps,
   extra?: readonly MemoryRoot[],
+  scopes?: readonly MemoryRoot["scope"][],
 ): MemoryRetrievalResult {
-  return retrieveMemoryImpl(query, agent, settings, deps, extra);
+  return retrieveMemoryImpl(query, agent, settings, deps, extra, scopes);
 }

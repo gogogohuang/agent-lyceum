@@ -344,3 +344,46 @@ describe("solo pipeline: assemble per task", () => {
     expect(JSON.parse(fs.readFileSync(path.join(runDir, "state.json"), "utf8")).outcome).toBe("completed");
   });
 });
+
+it("applies plan tier, skills and persona across wakes and honors new directives without reclassification", async () => {
+  env = makeEnv();
+  const project = env.project();
+  project.pipeline = {enabled:true,maxReviewRounds:2,commonAgent:{runtime:"codex"}};
+  const agent = project.agents["fe-member"]!;
+  agent.model="sonnet";
+  agent.tiers=["haiku","sonnet"];
+  write(path.join(agent.memory.global!, "excluded.md"), "quartz");
+  setRetrieveMemoryForTest((q,a,st,_d,extra,scopes)=>retrieveMemoryDefault(q,a,st,{snapshot:plainMemorySnapshot},extra,scopes));
+  const runDir = path.join(project.paths.runs,"plan-test");
+  const task = prepareTask({text:"retry",cwd:env.root,runDir});
+  for(const name of ["fix","investigate","feature","refactor"]) write(path.join(env.home,"playbooks",name,"PLAYBOOK.md"),name);
+  for(const name of ["a","b"]) write(path.join(project.paths.skillsDir,name,"SKILL.md"),name);
+  write(path.join(project.paths.agentsDir,"custom","AGENT.md"),"custom persona");
+  write(path.join(project.paths.agentsDir,"custom","memory","x.md"),"quartz quartz");
+  let classified=0;
+  const models:string[]=[];
+  const invoker:Invoker=async i=>{
+    if(i.classifyOnly){
+      classified++;
+      return {...OK,text:JSON.stringify({playbook:"fix",persona:"custom",skills:["a"],memory:{hint:"quartz",scopes:["project"]},tier:"low",
+        confidence:0.9,reasons:{playbook:"bug",persona:"custom",skills:"a",memory:"quartz",tier:"simple"}})};
+    }
+    models.push(i.agent.model!);
+    mail(i.project,"fe-member","fe-member","done","done"+models.length);
+    return OK;
+  };
+  const opts={project,runDir,soloAgent:"fe-member",invoker,log:()=>{}};
+  await runTeam({...opts,task});
+  const plan=fs.readFileSync(path.join(runDir,"plan.json"),"utf8");
+  const manifest=(n:number)=>JSON.parse(fs.readFileSync(path.join(runDir,"stages","assemble-r"+n,"context-manifest.json"),"utf8"));
+  const first=manifest(1);
+  expect(first.persona_selected).toBe("custom");
+  expect(JSON.stringify(first)).not.toContain("excluded.md");
+  expect(first.items).toEqual(expect.arrayContaining(["skill","memory","persona"].map(kind=>expect.objectContaining({kind,origin:"plan",plan_id:JSON.parse(plan).plan_id}))));
+  await runTeam({...opts,resume:loadRunState(runDir),followup:{text:"---\npersona: none\nskills: [b]\n---\nmore"}});
+  expect(manifest(2).persona_selected).toBeNull();
+  expect(manifest(2).items).toContainEqual(expect.objectContaining({id:"skill:b",origin:"directive"}));
+  expect(models).toEqual(["haiku","haiku"]);
+  expect(classified).toBe(1);
+  expect(fs.readFileSync(path.join(runDir,"plan.json"),"utf8")).toBe(plan);
+});

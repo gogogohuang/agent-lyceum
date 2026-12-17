@@ -58,7 +58,7 @@ import { assertResumeRoster, defaultSoloAgent, soloProject } from "./solo.js";
 import { taskDirectives, TASK_FILE_MAX, TASK_INLINE_MAX, TASK_POINTER_PREFIX, taskMessageBody, type PreparedTask } from "./task.js";
 import { must } from "./assert.js";
 import { buildEvalSnapshot, writeEvalSnapshot } from "./eval-snapshot.js";
-import { modelForTier, wakeTier } from "./tiers.js";
+import { availableTiers, modelForTier, wakeTier } from "./tiers.js";
 import { manualPrCommands, openPullRequest, prBody, prTitle, realRunner, type CommandRunner, type PrOutcome } from "./open-pr.js";
 
 export { newRunId };
@@ -1107,7 +1107,7 @@ export class RunSession {
             }
           }
           stageLogger(log).start("assemble", { agent: agent.name, round: state.rounds + 1 });
-          const a = assembleWake(input);
+          const a = assembleWake({ ...input, plan: this.soloPlan });
           retrieved = a.retrieved;
           if (a.persona) assembledPersona = { name: a.persona.name, source: a.persona.agentMd, text: a.persona.text };
           assembledSkills = a.skills;
@@ -1228,8 +1228,11 @@ export class RunSession {
       if (opening.prior.length > 0) retainSessionsForMail(state, agent.name, tag);
       else dropAgentSessions(state, agent.name);
     }
-    const tier = agent.tiers && agent.tiers.length >= 2 ? wakeTier(unread.map((m) => m.meta.tier)) : undefined;
-    const all = candidatesFor(agent, tier && agent.tiers ? modelForTier(agent.tiers, tier) : undefined);
+    const mailTier = agent.tiers && agent.tiers.length >= 2 ? wakeTier(unread.map((m) => m.meta.tier)) : undefined;
+    const ladder = pipelineAssemble ? availableTiers(agent.tiers, agent.model) : undefined;
+    const planTier = ladder ? this.soloPlan?.choice.tier : undefined;
+    const tier = mailTier ?? planTier ?? undefined;
+    const all = candidatesFor(agent, tier && agent.tiers ? modelForTier(ladder ?? agent.tiers, tier) : undefined);
     const chain = all.length > 1;
     const candidates = chain ? planAttempts(all, cooldowns, Date.now()) : all;
     // Models cooling down at the start are not dropped for good: when the warm ones fail they are tried last, once recovered.
