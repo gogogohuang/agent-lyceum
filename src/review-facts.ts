@@ -20,6 +20,7 @@ export type GateOutcome = { ok: true; entry: LedgerEntry } | { ok: false; reason
 
 export interface CollectedFacts {
   facts: GateFacts;
+  state?: RunState;
   head?: string;
   base?: string;
   /** `head` when the project requires verify and the run's last verify passed on head's tree; otherwise null (spec 35 G-03). */
@@ -99,7 +100,7 @@ export function collectFacts(input: { home: string; project: string; implRunId: 
     ...(last ? { verify: { passed: last.passed, ...(last.diff_hash ? { diffHash: last.diff_hash } : {}) } } : {}),
     ...(implRuntime ? { implRuntime } : {}),
   };
-  const out: CollectedFacts = { ...none, facts: { ...none.facts, run }, lead, implAgents, implRuntimes, ...(implRuntime ? { implRuntime } : {}), ...(rb ? { head: rb.head, base: rb.base } : {}) };
+  const out: CollectedFacts = { ...none, facts: { ...none.facts, run }, state, lead, implAgents, implRuntimes, ...(implRuntime ? { implRuntime } : {}), ...(rb ? { head: rb.head, base: rb.base } : {}) };
 
   if (!gitOut(projectDir, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])) {
     return { ...out, problem: { reason: "not-git", detail: `${projectDir} is not a git repository with a commit` } };

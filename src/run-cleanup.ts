@@ -29,6 +29,7 @@ export interface CleanupPlan {
   runId: string;
   runDir: string;
   keepWorktrees: boolean;
+  resuming: boolean;
   /** What will be removed, in this order (the run itself last, so an interrupted clear can be found and repeated). */
   items: CleanupItem[];
   /** Reasons not to clear at all. */
@@ -69,7 +70,7 @@ export function planRunCleanup(project: ResolvedProject, runId: string, opts: { 
   const hasJournal = fs.existsSync(journalFile(project, runId));
   if (!hasRun && !hasJournal) throw new Error(`Run "${runId}" not found in ${project.paths.runs}. List ids with: agent-lyceum status --task-list`);
 
-  const plan: CleanupPlan = { project, runId, runDir, keepWorktrees, items: [], refusals: [], keep: [], summary: runId };
+  const plan: CleanupPlan = { project, runId, runDir, keepWorktrees, resuming: hasJournal, items: [], refusals: [], keep: [], summary: runId };
   let state: RunState | undefined;
   if (hasRun) {
     state = loadRunState(runDir);
