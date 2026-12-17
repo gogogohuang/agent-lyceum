@@ -15,17 +15,26 @@ export function tokenText(n: number): string {
   return `${(n / 1_000_000).toFixed(1)}M`;
 }
 
+/**
+ * An ended solo run whose pipeline review did not settle on a pass, or that is flagged for a person. Same rule as `awaitsReview` in
+ * `src/status.ts` (`web/` cannot import `src/`): `completed` no longer means reviewed, so such a run must not read as done.
+ */
+export function awaitsReview(run: Pick<Run, "state" | "review" | "needs_human_review">): boolean {
+  return run.state === "ended" && (run.needs_human_review === true || run.review === "exhausted" || run.review === "fail" || run.review === "skipped");
+}
+
 /** Same branches as the terminal monitor's `runLabel`. */
 export function runLabel(run: Run): string {
   if (run.state === "running") return "執行中";
   if (run.state === "interrupted") return "已中斷";
   if (!run.outcome_verified) return run.end_reason === "done" ? "完成（未驗證）" : `結束：${run.end_reason === "waiting" ? "等待回答" : (run.end_reason ?? "?")}`;
+  if (run.outcome === "completed") return awaitsReview(run) ? "完成（待人工審查）" : run.review === "pass" ? "完成（審查通過）" : OUTCOME.completed!;
   return OUTCOME[run.outcome ?? ""] ?? run.outcome ?? "結束";
 }
 
-/** A task stays listed until it completed. */
+/** A task stays listed until it completed and, for a solo run, the review has no open question. */
 export function isOpen(run: Run): boolean {
-  return !(run.state === "ended" && run.outcome === "completed");
+  return !(run.state === "ended" && run.outcome === "completed") || awaitsReview(run);
 }
 
 export function progress(run: Run): string {

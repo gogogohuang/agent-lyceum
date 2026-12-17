@@ -43,6 +43,12 @@ export type Run = {
   outcome?: string;
   outcome_verified: boolean;
   outcome_note?: string;
+  /** Solo pipeline: the agent that ran the task. Absent for a team run. */
+  solo_agent?: string;
+  /** Solo pipeline: how the independent review ended; absent when the pipeline did not run. */
+  review?: "pass" | "exhausted" | "fail" | "skipped";
+  /** Solo pipeline: a person has to review this delivery before it is merged. */
+  needs_human_review?: boolean;
   started_at: string;
   ended_at?: string;
   rounds: number;

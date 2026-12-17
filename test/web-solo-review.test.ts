@@ -1,0 +1,34 @@
+import { describe, expect, it } from "vitest";
+import { awaitsReview, isOpen, runLabel } from "../web/src/client/view";
+
+const ended = (extra: Record<string, unknown> = {}) => ({ state: "ended", outcome: "completed", outcome_verified: true, end_reason: "done", ...extra }) as never;
+
+describe("web: a solo run's review", () => {
+  it("a run with no pipeline review reads as before", () => {
+    expect(runLabel(ended())).toBe("完成");
+    expect(awaitsReview(ended())).toBe(false);
+    expect(isOpen(ended())).toBe(false);
+  });
+  it("a reviewed pass says so and leaves the open list", () => {
+    expect(runLabel(ended({ review: "pass" }))).toBe("完成（審查通過）");
+    expect(awaitsReview(ended({ review: "pass" }))).toBe(false);
+    expect(isOpen(ended({ review: "pass" }))).toBe(false);
+  });
+  it.each(["exhausted", "fail", "skipped"])("a completed run whose review ended %s needs a person, and stays on the open list", (review) => {
+    expect(runLabel(ended({ review }))).toBe("完成（待人工審查）");
+    expect(awaitsReview(ended({ review }))).toBe(true);
+    expect(isOpen(ended({ review }))).toBe(true);
+  });
+  it("needs_human_review alone is enough, even next to a pass", () => {
+    expect(runLabel(ended({ needs_human_review: true }))).toBe("完成（待人工審查）");
+    expect(isOpen(ended({ review: "pass", needs_human_review: true }))).toBe(true);
+  });
+  it("only an ended run awaits review: a running or interrupted one keeps its own label", () => {
+    expect(awaitsReview({ state: "running", review: "fail" } as never)).toBe(false);
+    expect(runLabel({ state: "running", outcome_verified: false, review: "fail" } as never)).toBe("執行中");
+    expect(runLabel({ state: "ended", outcome: "partial", outcome_verified: true, review: "pass" } as never)).toBe("部分完成");
+  });
+  it("an unverified outcome keeps the unverified label", () => {
+    expect(runLabel({ state: "ended", outcome: "completed", outcome_verified: false, end_reason: "done", review: "pass" } as never)).toBe("完成（未驗證）");
+  });
+});
