@@ -418,7 +418,7 @@ It also counts how often each context item was injected, from `includedContext` 
 
 Aggregates rows written after each completed wake attempt (issue #209 Phase 1). In-flight runs are excluded, same as trend/changes.
 
-**Row file.** `<run>/wake-metrics.jsonl` — one JSON object per line, appended after the WakeRecord is saved. No fsync; a crash between state save and append leaves a coverage gap. On resume, a torn last line is separated with an LF before the next append so both sides stay readable.
+**Row file.** `<run>/wake-metrics.jsonl` — one JSON object per line, appended after the WakeRecord is saved. No fsync; a crash between state save and append leaves a coverage gap. A run that started on a build without per-attempt wake metrics (before 2026-12-09) and was resumed on a newer one has rows only for the wakes after the resume, so its coverage is partial by design, not a recording failure: compare the first covered round with the date of the first resume. On resume, a torn last line is separated with an LF before the next append so both sides stay readable.
 
 **Timing boundaries (monotonic `performance.now()`; no ordering guarantee between the three; none is end-to-end latency).** `durationMs`: entry into the attempt body → after the completed WakeRecord is saved (excludes shared base prompt construction, cooldown, output routing). `runtimeMs`: only the invoker callback (excludes sandbox preflight; includes adapter work inside the invoker); absent if the invoker was never called. `contextBuildMs`: redo/retry assembly for that attempt, plus (first actual attempt only) the one-time base system/user build. `WakeRecord.duration_ms` is a different, wall-clock number and is unchanged.
 
