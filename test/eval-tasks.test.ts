@@ -1,3 +1,4 @@
+import { readEvidence } from "../src/eval-evidence.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -120,7 +121,10 @@ describe("eval tasks: attempts and reliability", () => {
       row("a", 2, { attempt: 1, reason: "fallback", ok: false }),
       row("a", 3, { attempt: 2, reason: "fallback" }),
     ]);
-    expect(task("a")).toMatchObject({ fallbacks: 1, retries: { count: 1, rows: 3 } });
+    expect(task("a")).toMatchObject({
+      fallbacks: 1, retries: { count: 1, rows: 3 },
+      trace: { attempts: [{ attempt: 0, ok: false }, { attempt: 1, fallback: true }, { attempt: 2, fallback: true }] },
+    });
   });
 
   it("counts a later wake that starts on the backup as another switch", () => {
@@ -347,6 +351,125 @@ describe("eval tasks: review ledger", () => {
   };
   const reviewOf = (r: ReturnType<typeof withLedger>) => Object.fromEntries(r.tasks.map((t) => [t.id, t.review]));
 
+  it("counts completed first reviews and requires a new reviewed head and a fresh gate for a fix", () => {
+    for (const id of ["fixed", "same", "stale", "skipped", "missing", "failed", "passed"])
+      mkDelivered(id, {
+        solo_agent: "dev",
+        outcome: "partial",
+        ...(id === "fixed" ? { reopened: [{ at: at(2), review_fix: true }], wakes: [wake(1), wake(2, { at: at(2) })] } : {}),
+        ...(id === "skipped" ? { review: "skipped", review_reason: "reply-missing", needs_human_review: true } : {}),
+      });
+    const entries = ["fixed", "same", "stale", "skipped"].flatMap((id) => {
+      const first = entry(id, { head: id === "same" ? head : "d".repeat(40), at: at(1), verdict: "changes_requested" });
+      return [first, first, ...(id === "skipped" ? [] : [entry(id, { attempt_no: 2 })])];
+    });
+    entries.push(entry("failed", { verdict: "fail" }), entry("passed"));
+    const loaded = loadEvalRuns(dir, "lead");
+    const r = buildTaskReport({
+      ...loaded,
+      runs: [...loaded.runs, ...loaded.runs],
+      repoDir: repo,
+      ledger: { entries, corrupt: false },
+      gate: (id) =>
+        id === "stale"
+          ? { ok: false, reason: "head-moved", detail: "" }
+          : { ok: true, entry: entries.filter((e) => e.impl_run_id === id).at(-1)! },
+    });
+    expect(r.tasks).toHaveLength(7);
+    expect(r.observations).toMatchObject({
+      firstPass: { passed: 1, n: 6, missing: 1 },
+      fix: { passed: 1, n: 4 },
+      rework: 1,
+      notReReviewed: expect.arrayContaining([
+        { run: "same", reason: "same-head" },
+        { run: "skipped", reason: "reply-missing" },
+      ]),
+      comparison: { mode: "observations-only", n: 0 },
+    });
+    expect(r.tasks.find((t) => t.id === "fixed")?.trace).toMatchObject({
+      fixed: true,
+      stages: { fix: { durationMs: 5 } },
+      reviews: [{ attempt: 1 }, { attempt: 2 }],
+    });
+    expect(r.tasks.find((t) => t.id === "stale")?.trace).toMatchObject({ stale: true, fixed: false });
+    expect(withLedger(entries, true).observations.firstPass.n).toBe(0);
+  });
+
+  it("pairs only controlled cases and distinguishes shown, executed and recurring errors", () => {
+    const digest = "f".repeat(64);
+    const file = path.join(dir, "labels.json");
+    const ids = ["before", "after", "unknown", "different", "stale"];
+    const labels = ids.map((id) => {
+      mkDelivered(id, { solo_agent: "dev" });
+      if (id !== "unknown") {
+        const folder = path.join(dir, id, "stages/assemble-r1");
+        fs.mkdirSync(folder, { recursive: true });
+        fs.writeFileSync(
+          path.join(folder, "context-manifest.json"),
+          JSON.stringify({
+            round: 1,
+            context_sha256: digest,
+            persona_selected: null,
+            missing_skills: [],
+            items: [{ kind: "skill", id: "skill:x", sha256: digest, shown: id === "after", bytes: 12 }],
+          }),
+        );
+      }
+      return {
+        run: id,
+        head: id === "stale" ? base : head,
+        requiredAC: { one: true, two: null },
+        acceptance: { source: "human", passed: id !== "before" },
+        recoveryWithoutSession: id === "after",
+        attempts: [{ round: 1, attempt: 0, head }],
+        control: {
+          task: "T",
+          start: base,
+          model: "m1",
+          budget: id === "different" ? "2" : "1",
+          arm: id === "before" ? "baseline" : "candidate",
+        },
+        learning: [
+          {
+            id: "E",
+            trigger: "C",
+            kind: "skill",
+            version: "2",
+            digest,
+            phase: id === "before" ? "before" : "after",
+            triggered: true,
+            ...(id === "after" ? { executionEvidence: "test-1", repeated: false } : id === "different" ? { repeated: true } : {}),
+          },
+        ],
+      };
+    });
+    delete (labels[2] as { control?: unknown }).control;
+    const save = (tasks: unknown[]) => fs.writeFileSync(file, JSON.stringify({ v: 1, tasks }));
+    save(labels);
+    const entries = ids.map((id) => entry(id));
+    const r = buildTaskReport({
+      ...loadEvalRuns(dir, "lead"),
+      repoDir: repo,
+      ledger: { entries, corrupt: false },
+      evidence: readEvidence(file),
+      gate: (id) =>
+        id === "after" ? { ok: false, reason: "head-moved", detail: "" } : { ok: true, entry: entries.find((e) => e.impl_run_id === id)! },
+    });
+    expect(r.observations).toMatchObject({
+      comparison: { n: 1, insufficient: true, pairs: [{ baseline: "before", candidate: "after", acceptance: 1, delivery: -1 }] },
+      independent: { falseRelease: { passed: 1, n: 1 }, falseRejection: { passed: 1, n: 3 } },
+      requiredAC: { passed: 4, n: 4, missing: 4 },
+      missingACLists: 1,
+      recoveryWithoutSession: { passed: 1, n: 4 },
+      contextCoverage: { passed: 4, n: 5 },
+      learning: [
+        { recurrence: { passed: 1, n: 2, missing: 1 }, provided: 1, executed: 1, unknownLoad: 1, notLoaded: 1, comparison: { n: 1 } },
+      ],
+    });
+    expect(r.tasks.find((t) => t.id === "after")?.trace.attempts[0]?.head).toBe(head);
+    save([...labels, labels[0]]);
+    expect(() => readEvidence(file)).toThrow(/Duplicate/);
+  });
   it("takes a pass of the delivered revision on a completed run", () => {
     mkDelivered("a");
     const r = withLedger([entry("a")]);

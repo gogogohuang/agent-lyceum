@@ -66,6 +66,7 @@ it("groups unclassified separately, compares only plan choices and reports revie
   seed("two", "unclassified");
   const entry = {
     v: 2,
+    review_id: "a",
     impl_run_id: "one",
     verdict: "changes_requested",
     findings: { blocking: 1, nit: 1, in_scope: 1, out_of_scope: 1 },
@@ -73,7 +74,7 @@ it("groups unclassified separately, compares only plan choices and reports revie
     verdict_adjusted: false,
   } as LedgerEntry;
   const loaded = loadEvalRuns(env.project().paths.runs, "lead");
-  const input = { ...loaded, ledger: { entries: [entry, { ...entry, verdict: "pass" as const, verdict_adjusted: true }], corrupt: false } };
+  const input = { ...loaded, ledger: { entries: [entry, entry, { ...entry, review_id: "b", verdict: "pass" as const, verdict_adjusted: true }], corrupt: false } };
   const report = buildSoloReport(input);
   expect(report.groups.map((g) => g.playbook).sort()).toEqual(["fix", "unclassified"]);
   expect(formatSolo(report)).toContain("樣本不足");
@@ -92,4 +93,31 @@ it("groups unclassified separately, compares only plan choices and reports revie
       review: { coverage: "partial", outputTokens: 6 },
     },
   });
+});
+
+it("keeps legacy review costs separate when the reviewer runtime changes", () => {
+  env = makeEnv();
+  seed("one", "fix");
+  const entry = { v: 1, impl_run_id: "one", review_id: "a", reviewer_runtime: "codex", usage: { outputTokens: 3 } } as LedgerEntry;
+  const loaded = loadEvalRuns(env.project().paths.runs, "lead");
+  const ledger = { entries: [entry, entry, { ...entry, review_id: "b", reviewer_runtime: "claude-code" }], corrupt: false };
+  const report = buildSoloReport({ ...loaded, ledger });
+  expect(report.groups[0]?.cost.review).toMatchObject({
+    outputTokens: null,
+    byRuntime: { codex: { outputTokens: { total: 3 } }, "claude-code": { outputTokens: { total: 3 } } },
+  });
+});
+
+it("excludes tidy runs before selecting the latest Solo tasks", () => {
+  env = makeEnv();
+  seed("task", "fix");
+  const runs = env.project().paths.runs;
+  const at = "2026-12-17T01:00:00Z";
+  write(path.join(runs, "maintenance", "state.json"), JSON.stringify({
+    run_id: "maintenance", solo_agent: "lead", tidy: true, started_at: at, ended_at: at, wakes: [],
+  }));
+  const loaded = loadEvalRuns(runs, "lead");
+  expect(loaded.runs).toHaveLength(2);
+  const report = buildSoloReport({ ...loaded, ledger: { entries: [], corrupt: false }, window: 1 });
+  expect(report.runs).toEqual(["task"]);
 });

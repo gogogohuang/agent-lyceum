@@ -1,70 +1,19 @@
-import fs from "node:fs";
-import path from "node:path";
-import { z } from "zod";
+import { manifests, reviewMs } from "./eval-stages.js";
 import type { EvalRun } from "./eval-metrics.js";
-import { attemptTokens, loggedSendBacks, type Ledger } from "./eval-tasks.js";
+import {
+  type TokensByRuntime,
+  usageTokens,
+  mergeTokens,
+  allWakes,
+  attemptTokens,
+  ledgerEntriesFor,
+  loggedSendBacks,
+  type Ledger,
+} from "./eval-tasks.js";
 import { pickEvalRunById } from "./eval-wakes.js";
-import { isRealDir, readRegularFileCappedNoFollow } from "./fs-util.js";
 import { loadRunState } from "./run-store.js";
-import { TOKEN_FIELDS, type WakeTokens, isTokenCount } from "./wake-metrics.js";
+import { TOKEN_FIELDS } from "./wake-metrics.js";
 import { readWakeMetricsForRun, roundFromWakeId } from "./wake-metrics-read.js";
-
-const manifest = z.object({
-  round: z.number(),
-  persona_selected: z.string().nullable(),
-  persona_override: z.string().nullable().optional(),
-  missing_skills: z.array(z.string()),
-  items: z.array(
-    z.object({
-      kind: z.enum(["persona", "memory", "skill", "instructions"]),
-      id: z.string(),
-      bytes: z.number().nonnegative(),
-      shown: z.boolean().nullable(),
-      origin: z.enum(["directive", "plan"]).optional(),
-      plan_id: z.string().optional(),
-    }),
-  ),
-});
-function manifests(dir: string) {
-  const root = path.join(dir, "stages");
-  if (!isRealDir(root)) return [];
-  return fs
-    .readdirSync(root, { withFileTypes: true })
-    .flatMap((e) => {
-      if (!e.isDirectory() || !/^assemble-r\d+$/.test(e.name)) return [];
-      const read = readRegularFileCappedNoFollow(path.join(root, e.name, "context-manifest.json"), 8 * 1024 * 1024);
-      if (!read.ok || read.truncated) return [];
-      try {
-        return [manifest.parse(JSON.parse(read.buf.toString("utf8")))];
-      } catch {
-        return [];
-      }
-    })
-    .sort((a, b) => a.round - b.round);
-}
-
-function reviewMs(dir: string) {
-  let start: number | undefined, total: number | undefined;
-  for (const file of ["log.1.jsonl", "log.jsonl"]) {
-    const read = readRegularFileCappedNoFollow(path.join(dir, file), 16 * 1024 * 1024);
-    if (!read.ok || read.truncated) continue;
-    for (const line of read.buf.toString("utf8").split("\n")) {
-      try {
-        const e = JSON.parse(line);
-        if (e.stage !== "review") continue;
-        const ts = Date.parse(e.ts);
-        if (e.event === "stage-start") start = ts;
-        if (e.event === "stage-end" && start !== undefined) {
-          if (ts >= start && e.ok) total = (total ?? 0) + ts - start;
-          start = undefined;
-        }
-      } catch {
-        /* Ignore incomplete log lines. */
-      }
-    }
-  }
-  return total;
-}
 
 function stageCost() {
   return {
@@ -73,13 +22,14 @@ function stageCost() {
     outputTokens: null as number | null,
     cacheReadTokens: null as number | null,
     cacheWriteTokens: null as number | null,
+    byRuntime: {} as TokensByRuntime,
   };
 }
-function add(cost: ReturnType<typeof stageCost>, usage?: Record<string, unknown>, ms?: number) {
-  for (const k of TOKEN_FIELDS) {
-    const n = usage?.[k];
-    if (isTokenCount(n)) cost[k] = (cost[k] ?? 0) + n;
-  }
+function add(cost: ReturnType<typeof stageCost>, tokens: TokensByRuntime, ms?: number) {
+  cost.byRuntime = mergeTokens([cost.byRuntime, tokens]);
+  // Preserve the legacy scalar only for a single runtime.
+  const rows = Object.values(cost.byRuntime);
+  for (const k of TOKEN_FIELDS) cost[k] = rows.length === 1 ? rows[0]![k].total : null;
   if (ms !== undefined && Number.isFinite(ms)) cost.durationMs = (cost.durationMs ?? 0) + ms;
 }
 function costs(
@@ -87,20 +37,14 @@ function costs(
   state: ReturnType<typeof loadRunState>,
   cost: { implement: ReturnType<typeof stageCost>; fix: ReturnType<typeof stageCost> },
 ) {
-  const wakes = state.wakes ?? [];
+  const wakes = allWakes(state);
   const read = readWakeMetricsForRun(dir, { knownRounds: new Set(wakes.map((w) => w.round)), runId: state.run_id });
   const byRound = new Map(read.rows.map((r) => [roundFromWakeId(r.wakeId, state.run_id)!, r]));
   const segments = [...(state.reopened ?? [])].reverse();
   for (const w of wakes) {
     const segment = segments.find((r) => r.at <= w.at);
     const stage = segment?.review_fix ? cost.fix : cost.implement;
-    const usage: WakeTokens = {};
-    for (const row of Object.values(attemptTokens([w], byRound)))
-      for (const k of TOKEN_FIELDS) {
-        const value = row[k].total;
-        if (value !== null) usage[k] = value;
-      }
-    add(stage, usage, w.duration_ms);
+    add(stage, attemptTokens([w], byRound), w.duration_ms);
   }
 }
 
@@ -136,11 +80,13 @@ function group(playbook: string, runs: EvalRun[], ledger: Ledger) {
     const dir = run.runDir!;
     const state = loadRunState(dir);
     const plan = run.plan;
-    const reviews = ledger.entries.filter((e) => e.impl_run_id === run.id && e.v === 2);
+    const reviews = ledgerEntriesFor(ledger.entries, run.id);
     if (state.review) exhausted.push(state.review === "exhausted");
     if (state.review === "skipped") reasons.push(state.review_reason ?? "unknown");
-    if (reviews[0]?.verdict === "changes_requested" && reviews[1]) nextPass.push(reviews[1].verdict === "pass");
+    if (!ledger.error && !ledger.corrupt && reviews[0]?.verdict === "changes_requested" && reviews[1])
+      nextPass.push(reviews[1].verdict === "pass");
     for (const e of reviews) {
+      add(cost.review, usageTokens(e.reviewer_runtime, e.usage));
       if (e.v !== 2) continue;
       if (e.findings) {
         findings += e.findings.nit + e.findings.blocking;
@@ -148,12 +94,13 @@ function group(playbook: string, runs: EvalRun[], ledger: Ledger) {
         out += e.findings.out_of_scope;
       }
       if (e.verdict_adjusted !== undefined) adjusted.push(e.verdict_adjusted);
-      add(cost.review, e.usage);
     }
-    add(cost.review, undefined, reviewMs(dir));
-    add(cost.classify, plan?.common_agent?.usage, plan?.common_agent?.duration_ms);
+    add(cost.review, {}, reviewMs(dir));
+    const classifier = plan?.common_agent;
+    if (classifier) add(cost.classify, usageTokens(classifier.runtime, classifier.usage), classifier.duration_ms);
     costs(dir, state, cost);
-    const wakes = manifests(dir);
+    const rounds = new Set(allWakes(state).map((w) => w.round));
+    const wakes = manifests(dir).filter((m) => rounds.has(m.round));
     for (const m of wakes) {
       manifestCount++;
       personas.push(m.persona_selected ?? "none");
@@ -208,6 +155,7 @@ function group(playbook: string, runs: EvalRun[], ledger: Ledger) {
   });
   return {
     playbook,
+    runs: runs.map((r) => r.id),
     n: runs.length,
     insufficient: runs.length < 5,
     declaredAgreement: rate(declared),
@@ -241,7 +189,7 @@ export function buildSoloReport(input: {
   window?: number;
   run?: string;
 }) {
-  let runs = input.runs.filter((r) => r.solo && r.runDir);
+  let runs = [...new Map(input.runs.filter((r) => r.solo && !r.tidy && r.runDir).map((r) => [r.id, r])).values()];
   if (input.run) runs = [pickEvalRunById({ runs }, input.run)];
   if (input.playbook) runs = runs.filter((r) => r.playbook === input.playbook);
   if (input.window) runs = runs.slice(-input.window);
@@ -277,8 +225,12 @@ export function formatSolo(report: ReturnType<typeof buildSoloReport>) {
     lines.push(
       `  review nit=${pct(r.nitRate)} out-of-scope=${pct(r.outOfScopeRate)} adjusted=${pct(r.adjustedRate)} exhausted=${pct(r.exhaustedRate)} next-pass=${pct(r.nextPassRate)} skipped=${JSON.stringify(r.reasons)}`,
     );
-    for (const [stage, c] of Object.entries(g.cost))
+    for (const [stage, c] of Object.entries(g.cost)) {
       lines.push(`  ${stage} ms=${c.durationMs ?? "n/a"} ${TOKEN_FIELDS.map((k) => k + "=" + (c[k] ?? "n/a")).join(" ")}`);
+      if (Object.keys(c.byRuntime).length > 1)
+        for (const [runtime, row] of Object.entries(c.byRuntime))
+          lines.push("    " + runtime + " " + TOKEN_FIELDS.map((k) => k + "=" + (row[k].total ?? "n/a")).join(" "));
+    }
     lines.push(
       `  manifests=${g.manifestCount} loaded=${JSON.stringify(g.loaded)} personas=${JSON.stringify(g.personas)} missing=${JSON.stringify(g.missingSkills)}`,
     );

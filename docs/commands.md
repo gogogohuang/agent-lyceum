@@ -348,7 +348,7 @@ Prints the stage records of one run as JSON Lines on stdout, for evaluation and 
 
 ## eval
 
-**Usage:** `eval trend [-p name] [--playbook type] [--window n] [--json]` · `eval changes [-p name] [--playbook type] [--window n] [--json]` · `eval wakes [-p name] [--playbook type] [--window n] [--run id] [--json]` · `eval context [-p name] [--playbook type] [--window n] [--run id] [--json]` · `eval tasks [-p name] [--window n] [--run id] [--json]`
+**Usage:** `eval trend [-p name] [--playbook type] [--window n] [--json]` · `eval changes [-p name] [--playbook type] [--window n] [--json]` · `eval wakes [-p name] [--playbook type] [--window n] [--run id] [--json]` · `eval context [-p name] [--playbook type] [--window n] [--run id] [--json]` · `eval tasks [-p name] [--window n] [--run id] [--evidence file] [--json]`
 
 Reads the runs of a project and compares them. Every eval subcommand only reads: they never write to `runs/`.
 
@@ -374,7 +374,11 @@ Reads existing records and selects the latest n matching solo runs. Each playboo
 
 ### eval tasks
 
-`eval tasks [-p name] [--window n] [--run id] [--json]` shows cost and delivery quality per task from what finished runs already recorded. It makes no model call and writes nothing.
+`eval tasks [-p name] [--window n] [--run id] [--evidence file] [--json]` shows cost and delivery quality per task from what finished runs already recorded. It makes no model call and writes nothing.
+
+The JSON report adds per-run `trace` and aggregate `observations`. First pass uses completed independent first reviews. Fix success requires a pass on a new head and a passing current gate, divided by all first-round change requests. `delivery` uses determined gates and `deliveryOfAll` retains all tasks. Context coverage counts manifest metadata. Stage costs are partial and split by runtime in both reports.
+
+Use `eval tasks --evidence labels.json --json` for required AC, independent acceptance, recovery without a session, matched comparisons and learning evidence. Missing labels stay unknown. See the [schema and reconciled examples](evaluations/2026-12-17-274/README.md).
 
 ```sh
 agent-lyceum eval tasks --window 10        # the 10 most recent tasks

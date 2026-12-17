@@ -17,6 +17,7 @@ export interface EvalWakeRound {
 /** One run reduced to the numbers eval compares. */
 export interface EvalRun {
   solo?: boolean;
+  tidy?: boolean;
   plan?: Plan;
   id: string;
   startedAt?: string;
@@ -142,6 +143,7 @@ export function loadEvalRuns(runsDir: string, lead: string, project?: ResolvedPr
       failedWakes: (s.wakes ?? []).filter((w) => w.ok === false).length,
       ...(Number.isFinite(start) && Number.isFinite(end) ? { wallMs: end - start } : {}),
       ...(s.solo_agent ? { solo: true, plan } : {}),
+      ...(s.tidy ? { tidy: true } : {}),
       playbook: s.solo_agent ? (plan?.playbook ?? "unknown") : leadPlaybook(dir, lead),
       ...(snapshot ? { snapshot } : {}),
       runDir: dir,

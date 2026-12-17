@@ -51,6 +51,7 @@ import { formatChanges, formatTrend } from "./eval-report.js";
 import { buildContextAudit, formatContextAudit } from "./eval-context.js";
 import { aggregateWakeMetrics, formatWakes, pickEvalRunById, takeRecentRuns } from "./eval-wakes.js";
 import { evalJsonExtras } from "./eval-view.js";
+import { readEvidence } from "./eval-evidence.js";
 import { buildTaskReport, formatTasks, loadTaskLedger } from "./eval-tasks.js";
 import { ledgerPath } from "./review-ledger.js";
 
@@ -1469,14 +1470,16 @@ evalCmd
   .option("-p, --project <name>")
   .option("--window <n>", "only the n most recent tasks (default: all)")
   .option("--run <id>", "exactly this finished run id")
+  .option("--evidence <file>", "offline acceptance, matched controls and learning labels")
   .option("--json", "print JSON")
-  .action((opts: { project?: string; window?: string; run?: string; json?: boolean }) => {
+  .action((opts: { evidence?: string; project?: string; window?: string; run?: string; json?: boolean }) => {
     try {
       if (opts.window !== undefined && !/^[1-9][0-9]*$/.test(opts.window)) fail("--window must be a positive integer.");
       const pr = loadProject(opts.project);
       const report = buildTaskReport({
         ...loadEvalRuns(pr.paths.runs, pr.lead, pr),
         ledger: loadTaskLedger(ledgerPath(home(), pr.name)),
+        evidence: opts.evidence ? readEvidence(opts.evidence) : undefined,
         repoDir: pr.dir,
         gate: (implRunId) => gateWithFacts(collectFacts({ home: home(), project: pr.name, implRunId })),
         ...(opts.window !== undefined ? { window: Number(opts.window) } : {}),

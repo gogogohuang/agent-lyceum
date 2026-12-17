@@ -337,3 +337,19 @@ it("eval solo filters on the recorded plan and never writes the run tree", async
   expect(JSON.parse(r.out).groups).toMatchObject([{playbook:"fix",n:1}]);
   expect(hashTree(runs)).toEqual(before);
 });
+
+it("eval tasks joins offline evidence without changing the run or labels", () => {
+  env = makeEnv();
+  seedLegacyRun("legacy", "2026-12-17T00:00:00Z");
+  const file = path.join(env.home, "evidence.json");
+  write(file, JSON.stringify({ v: 1, tasks: [{ run: "legacy", head: null, requiredAC: { A: false }, recoveryWithoutSession: true }] }));
+  const before = hashTree(env.home);
+  const result = run(["eval", "tasks", "-p", "demo", "--evidence", file, "--json"]);
+  expect(result.code).toBe(0);
+  expect(JSON.parse(result.out).observations).toMatchObject({
+    requiredAC: { passed: 0, n: 1 },
+    recoveryWithoutSession: { passed: 1, n: 1 },
+    comparison: { mode: "observations-only" },
+  });
+  expect(hashTree(env.home)).toEqual(before);
+});
