@@ -21,7 +21,7 @@ import { executeRunCleanup, parseAge, planMergedCleanup, planRunCleanup } from "
 import { diagnoseProject, formatDoctor, preflightRuntimes, runtimesUsed } from "./doctor.js";
 import { acquireProjectLock, forceUnlock, inspectRunLock, listRunLocks, listUnreadableRunLocks, LOCK_FILE, lockForPlan, lockHolderAlive, type ProjectLease } from "./project-lock.js";
 import { assertCheckoutResumable, borrowsCheckout, checkoutBlockedNow, currentCheckoutRef, planWorkspace, type WorkspacePlan } from "./worktree.js";
-import { loadRunState, newRunId, outcomeOf, pickRunName, resolveRun, roundLimit, roundsLabel, runLabel, slugify, uniqueName, type RunRef } from "./run-store.js";
+import { loadRunState, newRunId, outcomeOf, pickRunName, resolveRun, roundLimit, roundsLabel, runLabel, slugify, uniqueName, type RunRef, type RunState } from "./run-store.js";
 import { printRun } from "./run-print.js";
 import { exitCodeForOutcome, RUNTIMES, type Runtime } from "./schema.js";
 import { absPath, assertName, NAME_RE, projectPaths, resolveHome } from "./paths.js";
@@ -304,6 +304,11 @@ async function driveRun(pr: ResolvedProject, runDir: string, first: RunSummary, 
   return reportRun(summary, runDir);
 }
 
+/** A finished solo run whose pipeline review has not recorded how it ended (`state.review` unset), in a project that has the pipeline on. */
+function pipelineReviewPending(pr: ResolvedProject, state: RunState): boolean {
+  return pr.pipeline.enabled && !!pr.pipeline.reviewer && state.solo_agent !== undefined && state.review === undefined && outcomeOf(state)?.outcome === "completed";
+}
+
 /**
  * Solo pipeline: review a finished solo run with the project's `solo.pipeline.reviewer`, and reopen it with the reviewer's
  * findings when changes are requested (at most `max_review_rounds` reviews). Anything else is returned as it was.
@@ -493,6 +498,12 @@ program
       const reopen = text !== undefined;
       if (reopen && state.end_reason !== "done")
         fail(`Run ${runLabel(state)} is not finished (${state.end_reason ?? "interrupted"}); resume it without text first, then follow up.`);
+      if (!reopen && state.end_reason === "done" && pipelineReviewPending(pr, state)) {
+        // The pipeline saves `done` before it reviews: a stop inside the review loop is picked up here, from the ledger and the stored replies.
+        const o = outcomeOf(state)!;
+        const pending: RunSummary = { runId: state.run_id, runDir: dir, rounds: state.rounds, endReason: "done", outcome: o.outcome, project: pr.name };
+        return reportRun(await reviewSoloRun(pr, dir, pending), dir);
+      }
       if (!reopen && state.end_reason === "done") {
         const result = path.join(dir, RESULT_FILE);
         if (!fs.existsSync(result)) fail(`Run ${runLabel(state)} already finished (done); nothing to resume.`);
