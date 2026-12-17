@@ -633,7 +633,7 @@ function clearMerged(pr: ResolvedProject, opts: { dryRun: boolean; olderThan?: s
 
 program
   .command("export <run>")
-  .description("Print a run's stage records (stage, review, fix, verify and done events, context manifests, review ledger entries) as JSONL")
+  .description("Print a run's stage records as JSONL: stage, fix, verify and done events, context manifests and ledger entries")
   .option("-p, --project <name>")
   .action((runQuery: string, opts: { project?: string }) => {
     try {
