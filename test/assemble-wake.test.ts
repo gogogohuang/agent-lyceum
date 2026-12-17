@@ -23,16 +23,22 @@ function run(query: string, personas: Record<string, { yaml?: string; memory?: R
 }
 
 describe("assembleWake", () => {
-  it("scores each candidate's memory against the best one and writes the manifest under the wake's round", () => {
-    const { a, runDir } = run("fix the quartz sync retry", {
-      alpha: { memory: { "quartz.md": "quartz sync retry backoff" } },
-      beta: { memory: { "other.md": "unrelated gardening notes" } },
+  it("scores each candidate's memory against the best one (with a floor) and writes the manifest under the wake's round", () => {
+    const { a, runDir } = run("fix the quartz sync retry gardening", {
+      alpha: { yaml: 'keywords: ["quartz"]\n', memory: { "quartz.md": "quartz sync retry backoff" } },
+      beta: { yaml: 'keywords: ["gardening"]\n', memory: { "other.md": "unrelated gardening notes" } },
     });
     const mem = Object.fromEntries(a.manifest.persona_candidates.map((c) => [c.name, c.memory]));
-    expect(mem.alpha).toBe(1);
-    expect(mem.beta).toBe(0);
+    expect(mem.alpha!).toBeGreaterThan(mem.beta!);
+    expect(mem.beta!).toBeGreaterThan(0);
+    // Both hits are weak (a few keywords), so even the best does not reach a full 1.0: the floor stops a lone weak hit from counting as strong.
+    expect(mem.alpha!).toBeLessThan(1);
     expect(a.manifestFile).toBe(path.join(runDir, "stages", "assemble-r2", "context-manifest.json"));
     expect(JSON.parse(fs.readFileSync(a.manifestFile, "utf8")).round).toBe(2);
+  });
+  it("does not scan the memory of a persona that cannot reach the threshold even with a perfect memory hit", () => {
+    const { a } = run("fix the quartz sync retry", { alpha: { memory: { "quartz.md": "quartz sync retry backoff" } } });
+    expect(a.manifest.persona_candidates.find((c) => c.name === "alpha")).toMatchObject({ scope: 0, keywords: 0, memory: 0 });
   });
   it("a memory hit alone never selects a persona (it weighs 0.2, below the 0.35 threshold)", () => {
     const { a } = run("fix the quartz sync retry", { alpha: { memory: { "quartz.md": "quartz sync retry backoff" } } });

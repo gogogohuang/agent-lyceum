@@ -29,6 +29,7 @@
 - reopen（`opts.followup`）會清掉 `state.review` 與 `state.needs_human_review`（`run-session.ts`），避免舊的審查結果被當成新 head 的。
 - `maybeOpenPr` 在 pipeline 的 solo run 一律 skip（審查通過後再開 PR），見 Task 6。
 - 真實試跑（`linego_taxigo_console` 的暫存 home 副本）抓到 Phase A 的缺口：`run-session.ts` 的 `completionBlock` 在單一 agent 加 `verify.cross_runtime` 時（`require_solo_review`）直接回傳 `SOLO_REVIEW_PENDING`，沒走到 Task 5 改的 `crossRuntimeBlock`，run 仍以 partial 結束且不審查。修正：pipeline 啟用時 `completionBlock` 的 solo 分支直接放行；`doctor` 的 `teamRunFindings` 改說「pipeline 會審查」。教訓：Task 5 的單元測試只測了 `crossRuntimeBlock`，漏了呼叫它之前的短路；要用專案真實設定（單一 agent 加 `cross_runtime: true`）做 run 層級測試。
+- Task 11 的實作與計畫的差異（真實專案離線試算後定案）：(1) 候選 persona 取自專案與全域兩個 `agents/` 目錄，排除正在跑任務的那個 agent 本身（它自己的記憶仍走檢索）；(2) pipeline 開啟但 `dispatcher.memory_retrieval` 沒開時，改用預設檢索設定，否則略過 MEMORY.md 索引後 agent 會完全沒有記憶；(3) 每個候選掃一次記憶約 70 ms，46 到 64 個候選合計約 4.7 秒，所以只掃「scope 加關鍵字分數 ≥ 門檻 − 記憶權重（0.15）」的候選，其餘的記憶訊號記 0（未評估），一次 assemble 降到約 0.15 秒；(4) 記憶訊號 = 最佳命中 ÷ max(被掃描到的最高分, 8)，下限 8（`MEMORY_SIGNAL_FLOOR`）避免只有一個候選時任何弱命中都拿滿分，真實任務的最高原始分是 7 到 12，這個 8 還沒用評估資料校準；(5) manifest 寫在 `stages/assemble-r<wake 序號>/`，不是 `01-assemble`，因為修正輪也會重新 assemble；(6) task 檔的 `persona:` 從 run 內的 task.md 副本讀，resume 和修正輪才會沿用，所以 `PreparedTask` 不加欄位；(7) 檢索器預設的硬化檔案系統讀取在測試沙箱回 unsupported，所以 `assembleWake` 收 `deps`，測試用 `setRetrieveMemoryForTest` 注入純讀取 snapshot。
 - Task 7 Step 6 的 CLI 驗證做成 `test/solo-cli.test.ts` 的兩個端到端案例（pass；changes_requested → fix → pass），用既有的 fake claude。
 
 ## 交付分段（每段可獨立發版）

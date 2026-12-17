@@ -62,10 +62,12 @@ export function scorePersonas(taskText: string, candidates: PersonaInput[]): Per
   return scores.sort((a, b) => b.total - a.total || a.name.localeCompare(b.name));
 }
 
+export const PERSONA_SELECTION = { threshold: 0.35, margin: 0.1 } as const;
+
 /** The top persona, only when it clears `threshold` and leads the runner-up by `margin`; otherwise nobody. Conservative on purpose. */
 export function selectPersona(scores: PersonaScore[], o: { threshold?: number; margin?: number } = {}): string | undefined {
-  const threshold = o.threshold ?? 0.35;
-  const margin = o.margin ?? 0.1;
+  const threshold = o.threshold ?? PERSONA_SELECTION.threshold;
+  const margin = o.margin ?? PERSONA_SELECTION.margin;
   const [top, second] = scores;
   if (!top || top.total < threshold) return undefined;
   if (second && top.total - second.total < margin) return undefined;

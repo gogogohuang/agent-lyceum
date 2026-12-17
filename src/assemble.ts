@@ -34,18 +34,22 @@ const readIf = (file: string): string | undefined => {
   }
 };
 
-/**
- * Decide what a solo instance is told besides the task. Deterministic: no model call, and the same inputs give the same manifest.
- * A `*-reviewer` is never chosen by score (the reviewer comes from config); an explicit `persona:` may name any candidate.
- */
-export function assemble(i: AssembleInput): Assembled {
-  const scored: PersonaInput[] = i.candidates
+/** The candidates that may be chosen by score (never a `*-reviewer`), with the metadata from their persona.yaml. */
+export function personaInputs(candidates: readonly PersonaCandidate[]): PersonaInput[] {
+  return candidates
     .filter((c) => !c.name.endsWith("-reviewer"))
     .map((c) => {
       const yaml = readIf(path.join(c.dir, "persona.yaml"));
       return { name: c.name, memory: c.memory, ...(yaml !== undefined ? { meta: parsePersonaMeta(yaml) } : {}) };
     });
-  const scores = scorePersonas(i.taskText, scored);
+}
+
+/**
+ * Decide what a solo instance is told besides the task. Deterministic: no model call, and the same inputs give the same manifest.
+ * A `*-reviewer` is never chosen by score (the reviewer comes from config); an explicit `persona:` may name any candidate.
+ */
+export function assemble(i: AssembleInput): Assembled {
+  const scores = scorePersonas(i.taskText, personaInputs(i.candidates));
   const wanted = i.override === "none" ? undefined : (i.override ?? selectPersona(scores));
   const chosen = wanted ? i.candidates.find((c) => c.name === wanted) : undefined;
   const agentMd = chosen ? path.join(chosen.dir, "AGENT.md") : undefined;
