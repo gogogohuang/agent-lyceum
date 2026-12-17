@@ -17,7 +17,7 @@ afterEach(() => fx?.env.cleanup());
 
 /** The real CLI, with a scripted stand-in for `claude` (the reviewer runs on claude-code). */
 function setup(verdictText = "Looks right.\nREVIEW_VERDICT: pass") {
-  fx = makeReviewFixture({ reviewerRuntime: "claude-code" });
+  fx = makeReviewFixture({ teamRun: true, reviewerRuntime: "claude-code" });
   const root = fx.env.root;
   const bin = path.join(root, "bin");
   fs.mkdirSync(bin);

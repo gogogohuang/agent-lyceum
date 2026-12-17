@@ -25,7 +25,7 @@ const LedgerFields = {
     usage: z.record(z.string(), z.unknown()).optional(),
 };
 
-/** v2 (spec 36 D-12) adds optional review-quality fields. Readers take both versions; nothing writes v2 yet. */
+/** v2 (spec 36 D-12) adds optional review-quality fields. Solo reviews include the verified tree and the index and digest of the run’s verify record. */
 export const LedgerEntrySchema = z.discriminatedUnion("v", [
   z.object({ v: z.literal(1), ...LedgerFields }).strict(),
   z
@@ -35,6 +35,7 @@ export const LedgerEntrySchema = z.discriminatedUnion("v", [
       findings: z.object({ blocking: z.number().int().min(0), nit: z.number().int().min(0), in_scope: z.number().int().min(0), out_of_scope: z.number().int().min(0) }).strict().optional(),
       verdict_adjusted: z.boolean().optional(),
       raw_verdict: z.enum(["pass", "changes_requested", "fail"]).optional(),
+      evidence: z.object({ tree: commitId, verify_digest: z.string().length(64), verify_index: z.number().int().positive(), read_only: z.literal(true) }).strict().optional(),
       reply_sha256: z.string().min(1).optional(),
     })
     .strict(),

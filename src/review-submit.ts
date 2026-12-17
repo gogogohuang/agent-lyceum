@@ -1,3 +1,4 @@
+import { evidenceError, instructions } from "./review-evidence.js";
 import { runtimeAccess } from "./runtime-access.js";
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
@@ -22,7 +23,7 @@ export type SubmitRefusal =
 
 export type SubmitResult =
   | { ok: true; entry: LedgerEntry; text: string }
-  | { ok: false; reason: SubmitRefusal | "call-failed" | "no-verdict" | "no-findings" | "inconsistent-verdict" | "voided" | "cancelled"; detail: string };
+  | { ok: false; reason: SubmitRefusal | "invalid-evidence" | "call-failed" | "no-verdict" | "no-findings" | "inconsistent-verdict" | "voided" | "cancelled"; detail: string };
 
 export interface SubmitOptions {
   home: string;
@@ -34,7 +35,7 @@ export interface SubmitOptions {
   signal?: AbortSignal;
   say?: (s: string) => void;
   idGen?: () => string;
-  /** Spec 36 D-08 to D-10: findings, verdict consistency, the stored reply and a `v: 2` ledger line. Only the solo pipeline's review sets it; a manual review is unchanged. */
+  /** Request structured findings. Every Solo review also requires evidence, including manual submissions. */
   structured?: boolean;
 }
 
@@ -121,8 +122,14 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
     }
   }
   if (c.problem) return no(c.problem.reason, `${c.problem.detail}`);
+  const solo = c.facts.solo;
+  const structured = Boolean(solo || o.structured);
+  if (solo && !c.target) return no("verify-stale", c.verifyError ?? "No verified Solo target");
   const { changesRequested } = attemptsFor(c.facts.ledger.entries, run.id);
-  if (changesRequested >= 2) return no("retry-limit", `Run ${run.id} already had ${changesRequested} reviews asking for changes. Do not submit it again: rework the task in a new run.`);
+  if (changesRequested >= (solo?.retryLimit ?? 2)) return no("retry-limit", `Run ${run.id} already had ${changesRequested} reviews asking for changes. Do not submit it again: rework the task in a new run.`);
+  if (solo && c.facts.ledger.entries.some(e => e.impl_run_id === run.id && e.head === head && e.verdict !== "pass")) {
+    return no("verify-stale", "This head was rejected. Fix the change and verify a new head before review.");
+  }
   if (c.policy.crossRuntimeRequired) {
     if (!c.implRuntime) return no("runtime-policy", `A reviewer on another runtime is required, but run ${run.id} recorded no successful writing wake, so its runtimes are unknown.`);
     if (c.implRuntimes.includes(reviewerRuntime)) {
@@ -142,12 +149,17 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "agent-lyceum-review-"));
   const checkout = path.join(scratch, "checkout");
   try {
+    if (solo) {
+      if (!/^[\w-][\w.-]*$/.test(reviewId) || c.facts.ledger.entries.some(e => e.review_id === reviewId)) return no("voided", "invalid or reused review ID");
+      atomicWrite(path.join(c.runDir, "review-attempt"), reviewId);
+    }
     git(repo, ["worktree", "add", "--detach", "--quiet", checkout, head]);
     const refsBefore = refMap(repo);
     // The same parts the digest was computed from (collectFacts), so the reviewer sees exactly what input_digest names.
     // From where the run's own work starts: commits that came in with a merge of the base branch are not what is under review.
     const from = c.patchBase ?? base;
-    const prompt = buildReviewPrompt({ parts: requirements, base: from, head, diffStat: git(repo, ["diff", "--stat", from, head]), diff: diffOrUndefined(repo, from, head), digest, structured: o.structured });
+    const prompt = buildReviewPrompt({ parts: requirements, base: from, head, diffStat: git(repo, ["diff", "--stat", from, head]), diff: diffOrUndefined(repo, from, head), digest, structured });
+    if (c.target) prompt.system += "\n" + instructions(c.target, reviewId, c.state!.verify!.at(-1)!);
     const where = [
       `The change is checked out at \`${checkout}\` (detached at head ${head}). You start in an empty folder: read the files there by path, and run git as \`git -C ${checkout} …\`.`,
       "Leave that checkout exactly as it is: no edits, no new files, no commits, no branches. Any change voids this review.",
@@ -183,8 +195,8 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
     if (!r.ok) return no("call-failed", `The review call failed: ${r.error ?? "unknown error"}. Nothing was recorded; submit again.`);
     const verdict = parseVerdict(r.text);
     if (!verdict) return no("no-verdict", "The reviewer's reply has no valid `REVIEW_VERDICT: pass|changes_requested|fail` line. Nothing was recorded; submit again.");
-    const findings = o.structured ? parseFindings(r.text) : [];
-    const checked: ReturnType<typeof checkVerdict> = o.structured ? checkVerdict(verdict, findings) : { ok: true, verdict };
+    const findings = structured ? parseFindings(r.text) : [];
+    const checked: ReturnType<typeof checkVerdict> = structured ? checkVerdict(verdict, findings) : { ok: true, verdict };
     if (!checked.ok) {
       return no(
         checked.reason,
@@ -198,10 +210,19 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
       return no("runtime-policy", `The review was answered on ${r.used.runtime} after a fallback, one of the runtimes run ${run.id} ran on (${c.implRuntime}); a cross-runtime review is required, so nothing was recorded. Submit again when another runtime can answer, or pick a reviewer whose fallbacks avoid them.`);
     }
 
+    if (c.target) {
+      const error = evidenceError(r.text, verdict, c.target, reviewId, repo, c.state!.verify!.at(-1)!.commands.length);
+      if (error) return no("invalid-evidence", error);
+      const fresh = collectFacts(o);
+      if (JSON.stringify(fresh.target) !== JSON.stringify(c.target) || fresh.implRuntime !== c.implRuntime ||
+          fresh.base !== base || fresh.facts.run?.branchTip !== head || fs.readFileSync(path.join(c.runDir, "review-attempt"), "utf8") !== reviewId) {
+        return no("voided", "Review superseded or verified target changed during review");
+      }
+    }
     // Count again just before writing: another submission may have landed meanwhile.
     const attemptNo = attemptsFor(readLedger(ledgerPath(o.home, o.project)).entries, run.id).total + 1;
     const replyBytes = Buffer.from(r.text, "utf8");
-    if (o.structured) {
+    if (structured) {
       // The full reply is kept next to the run so a later fix round can read it back; the ledger holds only its digest.
       const reviewsDir = path.join(c.runDir, "reviews");
       try {
@@ -213,20 +234,21 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
       atomicWrite(path.join(reviewsDir, `${reviewId}.md`), replyBytes);
     }
     const entry: LedgerEntry = LedgerEntrySchema.parse({
-      v: o.structured ? 2 : 1,
+      v: structured ? 2 : 1,
       impl_run_id: run.id,
       review_id: reviewId,
       base,
       head,
       input_digest: digest,
       verify_head: c.verifyHead,
+      ...(c.target ? { evidence: { tree: c.target.tree, verify_digest: c.target.verify_digest, verify_index: c.target.verify_index, read_only: true } } : {}),
       impl_runtime: c.implRuntime ?? "",
       reviewer_runtime: r.used.runtime,
       reviewer_model: r.used.model ?? null,
       verdict: checked.verdict,
       attempt_no: attemptNo,
       at: new Date().toISOString(),
-      ...(o.structured && checked.ok
+      ...(structured && checked.ok
         ? { findings: countFindings(findings), verdict_adjusted: checked.adjusted !== undefined, raw_verdict: verdict, reply_sha256: createHash("sha256").update(replyBytes).digest("hex") }
         : {}),
       ...(r.usage ? { usage: { ...r.usage } } : {}),

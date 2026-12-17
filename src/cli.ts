@@ -977,6 +977,7 @@ const REVIEW_NEXT: Record<string, string> = {
   "not-git": "Reviews need a git repository with at least one commit.",
   "not-committed": "Finish the run so it commits its work, then submit a review.",
   "head-moved": "The result branch moved after the run recorded its head. Put the branch back, or record the new commit in a follow-up run, then submit a new review.",
+  "invalid-evidence": "Check the cited evidence and submit a fresh review of the verified head.",
   "no-entry": "Submit a review: agent-lyceum review submit <run> --reviewer <agent>.",
   "ledger-corrupt": "Fix or remove the line of the review ledger that does not parse.",
   replayed: "A review_id appears twice in the review ledger. Remove the duplicate line.",

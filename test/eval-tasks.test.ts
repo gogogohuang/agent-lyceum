@@ -1,3 +1,4 @@
+import { submitReview } from "../src/review-submit.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -7,10 +8,10 @@ import { buildTaskReport, formatTasks, loadTaskLedger } from "../src/eval-tasks.
 import { SOLO_REVIEW_PENDING } from "../src/review-gate.js";
 import { collectRequirements, inputDigest } from "../src/review-input.js";
 import { collectFacts, gateWithFacts } from "../src/review-facts.js";
-import { appendEntry, type LedgerEntry } from "../src/review-ledger.js";
+import { type LedgerEntry } from "../src/review-ledger.js";
 import { buildWakeMetricRow, WAKE_METRICS_FILE } from "../src/wake-metrics.js";
 import { git, initGitRepo } from "./helpers.js";
-import { makeReviewFixture, type ReviewFixture } from "./review-fixture.js";
+import { evidenceReply, makeReviewFixture, type ReviewFixture } from "./review-fixture.js";
 
 let dir: string;
 beforeEach(() => {
@@ -489,30 +490,20 @@ describe("eval tasks: with #189's own delivery gate", () => {
   let fx: ReviewFixture;
   afterEach(() => fx.env.cleanup());
 
-  it("shows a partial run that passed the external gate as partial, pass and passed, without rewriting it", () => {
+  it("shows a partial run that passed the external gate as partial, pass and passed, without rewriting it", async () => {
     fx = makeReviewFixture();
     const row1 = buildWakeMetricRow({ runId: fx.runId, round: 1, agentId: "lead", reason: "init", attempt: 0, ok: true, runtime: "claude-code" });
     fs.writeFileSync(path.join(fx.runDir, WAKE_METRICS_FILE), `${JSON.stringify(row1)}\n`);
     const facts = () => collectFacts({ home: fx.env.home, project: "demo", implRunId: fx.runId });
-    appendEntry(fx.ledger, {
-      v: 1,
-      impl_run_id: fx.runId,
-      review_id: "r1",
-      base: fx.base,
-      head: fx.head,
-      input_digest: facts().facts.inputDigest!,
-      verify_head: fx.head,
-      impl_runtime: "claude-code",
-      reviewer_runtime: "codex",
-      reviewer_model: null,
-      verdict: "pass",
-      attempt_no: 1,
-      at: "2026-12-16T02:00:00.000Z",
-    });
+    expect(await submitReview({ home: fx.env.home, project: "demo", implRunId: fx.runId, reviewer: "fe-member",
+      invoker: async i => evidenceReply(i.userPrompt) })).toMatchObject({ok:true});
     const state = fs.readFileSync(path.join(fx.runDir, "state.json"));
     const loaded = loadEvalRuns(path.dirname(fx.runDir), "lead");
     const r = buildTaskReport({ ...loaded, repoDir: fx.env.repo, ledger: loadTaskLedger(fx.ledger), gate: () => gateWithFacts(facts()) });
     expect(r.tasks[0]).toMatchObject({ outcome: "partial", review: "pass", gate: "passed" });
+    fs.writeFileSync(path.join(fx.runDir, "review-attempt"), "new-attempt");
+    const stale = buildTaskReport({ ...loaded, repoDir: fx.env.repo, ledger: loadTaskLedger(fx.ledger), gate: () => gateWithFacts(facts()) });
+    expect(stale.tasks[0]).toMatchObject({ outcome: "partial", review: "pass", gate: "rejected", gateReason: "invalid-evidence" });
     expect(fs.readFileSync(path.join(fx.runDir, "state.json"))).toEqual(state);
   });
 });
