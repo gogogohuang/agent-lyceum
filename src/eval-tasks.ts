@@ -152,7 +152,7 @@ function sumsFor(tokens: TokensByRuntime, runtime: string): RuntimeTokens {
 }
 
 /** One attempt per round: the metrics row when it has the value, else the wake record (which has no input tokens). */
-function attemptTokens(wakes: RunState["wakes"], rowBy: Map<number, WakeMetricRow>): TokensByRuntime {
+export function attemptTokens(wakes: RunState["wakes"], rowBy: Map<number, WakeMetricRow>): TokensByRuntime {
   const out: TokensByRuntime = {};
   for (const w of wakes) {
     const r = rowBy.get(w.round);
@@ -288,7 +288,7 @@ function allWakes(s: RunState): RunState["wakes"] {
 }
 
 /** How often the run log says a `done` was sent back; null when there is no readable log to say. */
-function loggedSendBacks(runDir: string): number | null {
+export function loggedSendBacks(runDir: string): number | null {
   let count: number | null = null;
   for (const name of ["log.1.jsonl", "log.jsonl"]) {
     const read = readRegularFileCappedNoFollow(path.join(runDir, name), LOG_LIMIT);

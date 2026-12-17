@@ -217,6 +217,7 @@ export interface RunOptions {
   startCheckout?: boolean;
   /** Reopen a done run: this text becomes a new task for the lead. Only with `resume` of a run that ended `done`. */
   followup?: { text: string };
+  reviewFix?: boolean;
   runDir: string;
   invoker?: Invoker;
   /** Runs git and gh for the pull request. Tests pass a fake; the default is the real thing. */
@@ -443,7 +444,7 @@ export class RunSession {
         state.needs_human_review = undefined;
       }
       if (opts.followup) {
-        state.reopened = [...(resume.reopened ?? []), { at: new Date().toISOString() }];
+        state.reopened = [...(resume.reopened ?? []), { at: new Date().toISOString(), ...(opts.reviewFix ? { review_fix: true } : {}) }];
         const references = taskReferences(opts.followup.text);
         state.followup_references = references.length ? references : undefined;
         state.round_floor = resume.rounds;

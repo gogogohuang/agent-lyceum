@@ -231,7 +231,7 @@ export interface RunState {
   /** Set by `run --tidy`: this run only tidies existing commits. The web console marks it and disables its controls. */
   tidy?: boolean;
   /** One entry per time a finished run was reopened with a follow-up. */
-  reopened?: { at: string }[];
+  reopened?: { at: string; review_fix?: boolean }[];
   /** `rounds` at the last reopen; the round limit counts from here. */
   round_floor?: number;
   /** Same-role instances opened in this run (spec 23.6); present only from the first parallel task on, together with `schema_version` 3. */
@@ -336,7 +336,7 @@ const WireState = z
     step_base: z.array(z.object({ text: z.string(), done: z.boolean() })).optional(),
     name: z.string().optional(),
     tidy: z.boolean().optional(),
-    reopened: z.array(z.object({ at: z.string() })).optional(),
+    reopened: z.array(z.object({ at: z.string(), review_fix: z.boolean().optional() })).optional(),
     round_floor: nonNeg.optional(),
     task_branch: z.string().optional(),
     base_ref: z.string().optional(),

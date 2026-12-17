@@ -1,3 +1,4 @@
+import { readPlan, type Plan } from "./plan.js";
 import fs from "node:fs";
 import path from "node:path";
 import { readMessageNoFollow } from "./mailbox.js";
@@ -15,6 +16,8 @@ export interface EvalWakeRound {
 
 /** One run reduced to the numbers eval compares. */
 export interface EvalRun {
+  solo?: boolean;
+  plan?: Plan;
   id: string;
   startedAt?: string;
   /** Completed and the lead declared done. */
@@ -118,6 +121,15 @@ export function loadEvalRuns(runsDir: string, lead: string, project?: ResolvedPr
       round: w.round,
       interrupted: w.error === "interrupted",
     }));
+    let plan: Plan | undefined;
+    if (s.solo_agent) {
+      try {
+        const saved = readPlan(dir);
+        if (saved?.run === (s.run_id || e.name)) plan = saved;
+      } catch {
+        // Malformed plans cannot supply a playbook. Keep the run in the unknown group.
+      }
+    }
     runs.push({
       id: s.run_id || e.name,
       ...(s.started_at ? { startedAt: s.started_at } : {}),
@@ -129,7 +141,8 @@ export function loadEvalRuns(runsDir: string, lead: string, project?: ResolvedPr
       wakes: (s.wakes ?? []).length,
       failedWakes: (s.wakes ?? []).filter((w) => w.ok === false).length,
       ...(Number.isFinite(start) && Number.isFinite(end) ? { wallMs: end - start } : {}),
-      playbook: leadPlaybook(dir, lead),
+      ...(s.solo_agent ? { solo: true, plan } : {}),
+      playbook: s.solo_agent ? (plan?.playbook ?? "unknown") : leadPlaybook(dir, lead),
       ...(snapshot ? { snapshot } : {}),
       runDir: dir,
       wakeRounds,

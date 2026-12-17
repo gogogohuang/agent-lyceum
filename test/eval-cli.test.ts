@@ -307,3 +307,20 @@ describe("eval commands", { timeout: 30_000 }, () => {
     expect(hashTree(env.home)).toEqual(before);
   });
 });
+
+it("eval solo filters on the recorded plan and never writes the run tree", async () => {
+  env=makeEnv();
+  const {planId,writePlan}=await import("../src/plan.js");
+  const runs=env.project().paths.runs;
+  seedLegacyRun("solo","2026-12-17T00:00:00Z");
+  const dir=path.join(runs,"solo"), state=path.join(dir,"state.json");
+  write(state,JSON.stringify({...JSON.parse(fs.readFileSync(state,"utf8")),solo_agent:"lead"}));
+  const plan:import("../src/plan.js").Plan={v:1,run:"solo",at:"2026-12-17T00:00:00Z",source:"common-agent",playbook:"fix",declared_playbook:null,plan_id:"",choice:{persona:null,skills:[],tier:null,memory:{hint:"",scopes:[]}},baseline:{persona:null,skills:[],persona_candidates:[]},playbook_guideline:{},confidence:1,reasons:{},fallback_reason:null};
+  plan.plan_id=planId(plan);
+  writePlan(dir,plan);
+  const before=hashTree(runs);
+  const r=run(["eval","solo","-p","demo","--playbook","fix","--run","solo","--json"]);
+  expect(r.code).toBe(0);
+  expect(JSON.parse(r.out).groups).toMatchObject([{playbook:"fix",n:1}]);
+  expect(hashTree(runs)).toEqual(before);
+});

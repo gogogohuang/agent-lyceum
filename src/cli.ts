@@ -43,6 +43,7 @@ import { claudeQuota, codexQuota, cursorQuota, type QuotaReport } from "./quota.
 import { summarizeProgress } from "./summarize.js";
 import { assertDecisionWriteChain, assertLiveReportMatches, assertReportBackup, reportHasDecisions, saveRunDecisions } from "./decision-log.js";
 import { createConsoleDeps } from "./web-console.js";
+import { buildSoloReport, formatSolo } from "./eval-solo.js";
 import { changePoints, loadEvalRuns, windows } from "./eval-metrics.js";
 import { formatChanges, formatTrend } from "./eval-report.js";
 import { buildContextAudit, formatContextAudit } from "./eval-context.js";
@@ -258,7 +259,7 @@ async function continueRun(pr: ResolvedProject, dir: string, runId: string, foll
     console.log(`Project ${pr.name} — repo ${pr.dir}`);
     if (followup) console.log(`Reopening run ${runLabel(state)} (follow-up ${(state.reopened?.length ?? 0) + 1}): ${firstLine(followup.text)}`);
     else console.log(`Resuming run ${runLabel(state)} (${state.end_reason ?? "interrupted"}) at round ${roundsLabel(state.rounds, roundLimit(state, pr.dispatcher.max_rounds))}: ${state.task_summary}`);
-    return await runTeam({ project: pr, resume: state, plan, runDir: dir, signal: cancel.signal, followup });
+    return await runTeam({ project: pr, resume: state, plan, runDir: dir, signal: cancel.signal, followup, reviewFix: !!reviewLease });
   } finally {
     cancel.dispose();
     if (!reviewLease) lease.release();
@@ -1337,7 +1338,7 @@ const evalCmd = program
   .summary("Compare run results across windows and across config changes (reads only)")
   .description(
     "Read-only. Compares runs by clean completion (outcome completed and end_reason done), median rounds and median output tokens; also aggregates per-wake metrics.\n\n" +
-      "Subcommands:\n  - trend: one line per window of runs, oldest first\n  - changes: before/after windows around each config change recorded in the run snapshots\n  - wakes: aggregates from wake-metrics.jsonl with coverage against state.wakes\n  - context: duplicate-context audit of the configured files (same-prompt and cross-file)\n  - tasks: cost and delivery quality per task, with the runs worth a look\n\n" +
+      "Subcommands:\n  - trend: one line per window of runs, oldest first\n  - changes: before/after windows around each config change recorded in the run snapshots\n  - wakes: aggregates from wake-metrics.jsonl with coverage against state.wakes\n  - context: duplicate-context audit of the configured files (same-prompt and cross-file)\n  - solo: solo pipeline classification, review and cost by playbook\n  - tasks: cost and delivery quality per task, with the runs worth a look\n\n" +
       "The trend/changes numbers are correlations, not causes. Only runs started after snapshots were added can be tied to a config change. Eval never writes to runs/.",
   );
 
@@ -1428,6 +1429,29 @@ evalCmd
       console.log(opts.json ? JSON.stringify(report, null, 2) : formatContextAudit(report));
     } catch (e) {
       fail(e instanceof ConfigError ? e.message : (e as Error).message);
+    }
+  });
+
+evalCmd
+  .command("solo")
+  .description("Classification, review, context and stage costs by solo playbook. Read-only.")
+  .option("-p, --project <name>")
+  .option("--playbook <type>", "only runs of this playbook")
+  .option("--window <n>", "only the n most recent matching runs")
+  .option("--run <id>", "exactly this solo run id")
+  .option("--json", "print JSON")
+  .action((opts: { project?: string; playbook?: string; window?: string; run?: string; json?: boolean }) => {
+    try {
+      if (opts.window !== undefined && !/^[1-9][0-9]*$/.test(opts.window)) fail("--window must be a positive integer.");
+      const pr = loadProject(opts.project);
+      const report = buildSoloReport({
+        ...loadEvalRuns(pr.paths.runs, pr.lead, pr),
+        ledger: loadTaskLedger(ledgerPath(home(), pr.name)),
+        playbook: opts.playbook, run: opts.run, window: opts.window ? Number(opts.window) : undefined,
+      });
+      console.log(opts.json ? JSON.stringify(report, null, 2) : formatSolo(report));
+    } catch (e) {
+      fail((e as Error).message);
     }
   });
 
