@@ -104,3 +104,22 @@ export interface ClaudeSettingsView {
   permissions: { allow: string[]; deny: string[] };
   sandbox: { enabled: boolean; allowUnsandboxedCommands: boolean; filesystem: { allowWrite: string[]; denyWrite: string[] } };
 }
+
+/** Plain-read snapshot of memory roots: the hardened reader the dispatcher uses returns `unsupported` in this sandbox. */
+export function plainMemorySnapshot(roots: readonly { scope: "global" | "project" | "task" | "shared-global" | "shared-project"; dir: string }[]) {
+  const files: { scope: (typeof roots)[number]["scope"]; rel: string; path: string; read: { ok: true; buf: Buffer; mtimeMs: number; truncated: false } }[] = [];
+  const indexes: { scope: (typeof roots)[number]["scope"]; buf: Buffer }[] = [];
+  for (const root of roots) {
+    if (!fs.existsSync(root.dir)) continue;
+    for (const name of fs.readdirSync(root.dir)) {
+      if (name.startsWith(".") || !name.endsWith(".md")) continue;
+      const abs = path.join(root.dir, name);
+      const st = fs.statSync(abs);
+      if (!st.isFile()) continue;
+      const buf = fs.readFileSync(abs);
+      if (name === "MEMORY.md") indexes.push({ scope: root.scope, buf });
+      else files.push({ scope: root.scope, rel: name, path: abs, read: { ok: true, buf, mtimeMs: st.mtimeMs, truncated: false } });
+    }
+  }
+  return { indexes, files, scanTruncated: false as const, skips: {} };
+}

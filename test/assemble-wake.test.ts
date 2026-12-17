@@ -1,0 +1,51 @@
+import fs from "node:fs";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { assembleWake } from "../src/assemble-wake.js";
+import { MEMORY_RETRIEVAL_DEFAULTS } from "../src/memory-retrieval.js";
+import { makeEnv, plainMemorySnapshot, write, type TestEnv } from "./helpers.js";
+
+let env: TestEnv;
+afterEach(() => env?.cleanup());
+
+function run(query: string, personas: Record<string, { yaml?: string; memory?: Record<string, string> }>) {
+  env = makeEnv();
+  const project = { ...env.project(), pipeline: { enabled: true, maxReviewRounds: 2 } };
+  for (const [name, o] of Object.entries(personas)) {
+    const dir = path.join(project.paths.agentsDir, name);
+    write(path.join(dir, "AGENT.md"), `# ${name}\n`);
+    if (o.yaml) write(path.join(dir, "persona.yaml"), o.yaml);
+    for (const [f, t] of Object.entries(o.memory ?? {})) write(path.join(dir, "memory", f), `${t}\n`);
+  }
+  const runDir = path.join(project.paths.runs, "r1");
+  const a = assembleWake({ project, agent: project.agents["fe-member"]!, runDir, round: 2, taskText: query, query, settings: MEMORY_RETRIEVAL_DEFAULTS, repoDir: env.root, deps: { snapshot: plainMemorySnapshot } });
+  return { a, runDir };
+}
+
+describe("assembleWake", () => {
+  it("scores each candidate's memory against the best one and writes the manifest under the wake's round", () => {
+    const { a, runDir } = run("fix the quartz sync retry", {
+      alpha: { memory: { "quartz.md": "quartz sync retry backoff" } },
+      beta: { memory: { "other.md": "unrelated gardening notes" } },
+    });
+    const mem = Object.fromEntries(a.manifest.persona_candidates.map((c) => [c.name, c.memory]));
+    expect(mem.alpha).toBe(1);
+    expect(mem.beta).toBe(0);
+    expect(a.manifestFile).toBe(path.join(runDir, "stages", "assemble-r2", "context-manifest.json"));
+    expect(JSON.parse(fs.readFileSync(a.manifestFile, "utf8")).round).toBe(2);
+  });
+  it("a memory hit alone never selects a persona (it weighs 0.2, below the 0.35 threshold)", () => {
+    const { a } = run("fix the quartz sync retry", { alpha: { memory: { "quartz.md": "quartz sync retry backoff" } } });
+    expect(a.persona).toBeUndefined();
+  });
+  it("the agent running the task is not a candidate", () => {
+    const { a } = run("anything", { "fe-member": { yaml: 'keywords: ["anything"]\n' } });
+    expect(a.manifest.persona_candidates.map((c) => c.name)).not.toContain("fe-member");
+  });
+  it("the chosen persona's memory is retrieved and recorded as a manifest item", () => {
+    const { a } = run("change src/a.tsx for rsuite quartz", { frontend: { yaml: 'scope: ["src/**"]\nkeywords: ["rsuite"]\n', memory: { "q.md": "rsuite quartz rule" } } });
+    expect(a.persona?.name).toBe("frontend");
+    expect(a.retrieved.entries.map((e) => e.rel)).toContain("q.md");
+    expect(a.manifest.items.filter((i) => i.kind === "memory").map((i) => path.basename(i.source))).toContain("q.md");
+  });
+});

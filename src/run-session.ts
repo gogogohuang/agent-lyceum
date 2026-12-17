@@ -27,6 +27,7 @@ import { environmentFactItems, resolveConfiguredProviders } from "./context-reso
 import { taskReferences } from "./task-references.js";
 import { contextItemBytes, type ContextItem } from "../packages/lyceum-ctx-tool/src/core/context-select.js";
 import { memoryRetrievalItems, memoryRetrievalQuery } from "./memory-retrieval-context.js";
+import { assembleWake, PIPELINE_MEMORY_DEFAULTS } from "./assemble-wake.js";
 import { retrieveMemory, type MemoryRetrievalResult } from "./memory-retrieval.js";
 import { buildSystemPromptParts, buildUserPromptWithSelection, pickMessages } from "./prompt.js";
 import { collectDrafts, priorFailedAttempts, redoUserPromptParts, type DraftsResult, type PriorAttempt } from "./redo.js";
@@ -50,7 +51,7 @@ import { agentGit, assertWorktreeRunnable, beginCheckoutRun, checkoutHeadProblem
 import { bindRunProject, CHECKOUT_SCHEMA_VERSION, newRunId, newRunState, roundLimit, roundsLabel, saveRunState, type EndReason, type InstanceTable, type RunFailure, type RunState, type SentTopic, type VerifyRecord, type TriedModel } from "./run-store.js";
 import { normalizeUsage, staleBaselines } from "./usage-normalize.js";
 import { assertResumeRoster, defaultSoloAgent, soloProject } from "./solo.js";
-import { TASK_FILE_MAX, TASK_INLINE_MAX, TASK_POINTER_PREFIX, taskMessageBody, type PreparedTask } from "./task.js";
+import { parseTaskPersona, TASK_FILE_MAX, TASK_INLINE_MAX, TASK_POINTER_PREFIX, taskMessageBody, type PreparedTask } from "./task.js";
 import { must } from "./assert.js";
 import { buildEvalSnapshot, writeEvalSnapshot } from "./eval-snapshot.js";
 import { modelForTier, wakeTier } from "./tiers.js";
@@ -1051,12 +1052,31 @@ export class RunSession {
     // `call` uses buildCallUserPrompt; tidy runs skip via state.tidy / opts.tidy.
     let retrievedMemories: ContextItem[] = [];
     let memoryRetrievalMetric: WakeMemoryRetrievalMetric | undefined;
+    // The solo pipeline picks a persona and loads memory per task instead of every MEMORY.md index.
+    const pipelineAssemble = project.solo === "run" && project.pipeline.enabled && !readOnly && opts.tidy !== true && state.tidy !== true;
     const memorySettings =
-      opts.tidy === true || state.tidy === true ? null : resolveMemoryRetrievalSettings(project);
+      opts.tidy === true || state.tidy === true ? null : (resolveMemoryRetrievalSettings(project) ?? (pipelineAssemble ? PIPELINE_MEMORY_DEFAULTS : null));
+    let assembledPersona: { name: string; source: string; text: string } | undefined;
     if (memorySettings) {
       try {
         const query = memoryRetrievalQuery(unread, this.initialPointerTaskText(unread));
-        const retrieved = retrieveMemory(query, agent, memorySettings);
+        let retrieved: MemoryRetrievalResult;
+        if (pipelineAssemble) {
+          // Read from the run's own copy of the task, so a wake after review feedback or a resume keeps the same override.
+          const taskPersona = parseTaskPersona(userTask?.text ?? "");
+          log("stage-start", { stage: "assemble", agent: agent.name, round: state.rounds + 1 });
+          const a = assembleWake({
+            project, agent, runDir, query, settings: memorySettings, repoDir,
+            round: state.rounds + 1,
+            taskText: userTask?.text ?? query,
+            ...(taskPersona ? { override: taskPersona } : {}),
+          });
+          retrieved = a.retrieved;
+          if (a.persona) assembledPersona = { name: a.persona.name, source: a.persona.agentMd, text: a.persona.text };
+          log("stage-end", { stage: "assemble", agent: agent.name, persona: a.persona?.name ?? null, manifest: a.manifestFile });
+        } else {
+          retrieved = retrieveMemory(query, agent, memorySettings);
+        }
         retrievedMemories = memoryRetrievalItems(retrieved);
         memoryRetrievalMetric = memoryRetrievalMetricFromResult(retrieved);
       } catch {
@@ -1075,6 +1095,8 @@ export class RunSession {
         maxOptionalBytes: project.dispatcher.max_optional_bytes ?? null,
         environmentFacts,
         retrievedMemories,
+        ...(pipelineAssemble && memorySettings ? { skipMemoryIndex: true } : {}),
+        ...(assembledPersona ? { persona: assembledPersona } : {}),
         includeOriginalTask: Boolean(project.solo) || (readOnly && !coordinate),
         reviewTarget: state.review_target,
         completionGate: project.solo ? (readOnly ? undefined : soloGatePrompt(this.completionBlock(true)))

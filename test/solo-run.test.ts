@@ -6,10 +6,14 @@ import { runTeam } from "../src/dispatcher.js";
 import { outboxDir, proposalsDir, recordsDir } from "../src/policy.js";
 import { loadRunState, newRunState, saveRunState } from "../src/run-store.js";
 import { prepareTask } from "../src/task.js";
-import { FULL_DONE, makeEnv, write, type TestEnv } from "./helpers.js";
+import { retrieveMemoryDefault, setRetrieveMemoryForTest } from "../src/memory-retrieval.js";
+import { FULL_DONE, makeEnv, plainMemorySnapshot, write, type TestEnv } from "./helpers.js";
 
 let env: TestEnv;
-afterEach(() => env?.cleanup());
+afterEach(() => {
+  setRetrieveMemoryForTest(undefined);
+  env?.cleanup();
+});
 
 const OK: WakeResult = { ok: true, text: "", exitCode: 0, timedOut: false };
 const CANCELLED: WakeResult = { ok: false, text: "", exitCode: null, timedOut: false, cancelled: true };
@@ -199,3 +203,70 @@ describe("runTeam with soloAgent and the pipeline", () => {
   });
 });
 
+
+describe("solo pipeline: assemble per task", () => {
+  interface SoloSetup {
+    project: ReturnType<TestEnv["project"]>;
+    runDir: string;
+  }
+  /** `agents/<name>/{AGENT.md,persona.yaml,memory/}` under the test project's agents dir. */
+  function writePersona(project: SoloSetup["project"], name: string, o: { scope?: string[]; keywords?: string[]; memory?: Record<string, string> }) {
+    const dir = path.join(project.paths.agentsDir, name);
+    write(path.join(dir, "AGENT.md"), `# ${name} persona text\n`);
+    if (o.scope || o.keywords) write(path.join(dir, "persona.yaml"), `scope: ${JSON.stringify(o.scope ?? [])}\nkeywords: ${JSON.stringify(o.keywords ?? [])}\n`);
+    for (const [f, text] of Object.entries(o.memory ?? {})) write(path.join(dir, "memory", f), `${text}\n`);
+  }
+  async function firstWake(taskText: string, pipeline: boolean, prep?: (s: SoloSetup) => void) {
+    env?.cleanup();
+    env = makeEnv();
+    setRetrieveMemoryForTest((q, a, st, _d, extra) => retrieveMemoryDefault(q, a, st, { snapshot: plainMemorySnapshot }, extra));
+    const base = env.project();
+    const s: SoloSetup = { project: { ...base, pipeline: { enabled: pipeline, maxReviewRounds: 2 } }, runDir: path.join(base.paths.runs, "run-solo") };
+    const project = s.project;
+    writePersona(project, "frontend", { scope: ["src/**"], keywords: ["rsuite"], memory: { "lint.md": "rsuite lint rule" } });
+    prep?.(s);
+    const task = prepareTask({ text: taskText, cwd: env.root, runDir: s.runDir });
+    let prompt = "";
+    const invoker: Invoker = async (i) => {
+      prompt = `${i.systemPrompt}\n${i.userPrompt}`;
+      mail(i.project, "fe-member", "fe-member", "done", "all done");
+      return OK;
+    };
+    await runTeam({ project, task, runDir: s.runDir, soloAgent: "fe-member", invoker, log: () => {} });
+    return { prompt, runDir: s.runDir };
+  }
+
+  it("loads the selected persona and its memory, and not the agent's own MEMORY.md index", async () => {
+    const { prompt, runDir } = await firstWake("change src/Button.tsx to use the rsuite Button", true);
+    expect(prompt).toContain("frontend persona text");
+    expect(prompt).toContain("rsuite lint rule");
+    expect(prompt).not.toContain('index="MEMORY.md"');
+    const manifest = JSON.parse(fs.readFileSync(path.join(runDir, "stages", "assemble-r1", "context-manifest.json"), "utf8"));
+    expect(manifest).toMatchObject({ stage: "assemble", persona_selected: "frontend", persona_override: null });
+  });
+  it("an estimate task loads no persona and no persona memory", async () => {
+    const { prompt, runDir } = await firstWake("Estimate story points for LT-29210", true);
+    expect(prompt).not.toContain("frontend persona text");
+    expect(prompt).not.toContain("rsuite lint rule");
+    const manifest = JSON.parse(fs.readFileSync(path.join(runDir, "stages", "assemble-r1", "context-manifest.json"), "utf8"));
+    expect(manifest.persona_selected).toBeNull();
+    expect(manifest.persona_candidates.map((c: { name: string }) => c.name)).toContain("frontend");
+  });
+  it("a persona: line in the task file overrides the automatic choice; persona: none turns it off", async () => {
+    const forced = await firstWake("---\npersona: frontend\n---\nEstimate story points for LT-29210", true);
+    expect(forced.prompt).toContain("frontend persona text");
+    const off = await firstWake("---\npersona: none\n---\nchange src/Button.tsx to use the rsuite Button", true);
+    expect(off.prompt).not.toContain("frontend persona text");
+  });
+  it("never offers a reviewer as a persona", async () => {
+    const { runDir } = await firstWake("change src/Button.tsx to use the rsuite Button", true, (s) => writePersona(s.project, "frontend-reviewer", { scope: ["src/**"], keywords: ["rsuite"] }));
+    const manifest = JSON.parse(fs.readFileSync(path.join(runDir, "stages", "assemble-r1", "context-manifest.json"), "utf8"));
+    expect(manifest.persona_candidates.map((c: { name: string }) => c.name)).not.toContain("frontend-reviewer");
+  });
+  it("without the pipeline nothing changes: the MEMORY.md index is still loaded and no persona is added", async () => {
+    const { prompt, runDir } = await firstWake("change src/Button.tsx to use the rsuite Button", false);
+    expect(prompt).toContain('index="MEMORY.md"');
+    expect(prompt).not.toContain("frontend persona text");
+    expect(fs.existsSync(path.join(runDir, "stages"))).toBe(false);
+  });
+});
