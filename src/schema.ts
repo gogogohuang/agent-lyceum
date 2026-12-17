@@ -223,8 +223,10 @@ export type TidySettings = z.infer<typeof TidyPartial>;
 export const TIERS = ["low", "mid", "high"] as const;
 export type Tier = (typeof TIERS)[number];
 
+export const TRUSTED = "i-trust-this-host-and-providers-without-read-isolation";
 export const GlobalConfig = z
   .object({
+    runtime_access: z.enum([TRUSTED, "require-read-isolation"]).optional(),
     model_tiers: ModelTiersPartial.optional(),
     tidy: TidyPartial.optional(),
     agents: z.record(z.string(), AgentPartial).default({}),

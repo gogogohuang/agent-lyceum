@@ -1,3 +1,4 @@
+import { diagnosticJson } from "./redaction.js";
 import fs from "node:fs";
 import path from "node:path";
 import { LEDGER_FILE, readLedger } from "./review-ledger.js";
@@ -26,7 +27,7 @@ function logLines(file: string): string[] {
     if (!line.trim()) continue;
     try {
       const o = JSON.parse(line) as { event?: unknown };
-      if (wanted(o.event)) out.push(JSON.stringify(o));
+      if (wanted(o.event)) out.push(diagnosticJson(o));
     } catch {
       // A torn line is skipped; the export is a record of what parsed.
     }
@@ -49,7 +50,7 @@ export function exportRun(runDir: string, opts: ExportOptions = {}): string[] {
   for (const s of stages) {
     try {
       const m = JSON.parse(fs.readFileSync(path.join(stagesDir, s, "context-manifest.json"), "utf8")) as Record<string, unknown>;
-      lines.push(JSON.stringify({ event: "context-manifest", stage_dir: s, ...m }));
+      lines.push(diagnosticJson({ event: "context-manifest", stage_dir: s, ...m }));
     } catch {
       // no manifest in this stage directory, or it does not parse
     }
@@ -57,7 +58,7 @@ export function exportRun(runDir: string, opts: ExportOptions = {}): string[] {
 
   const ledger = opts.ledgerFile ?? path.join(path.dirname(path.dirname(runDir)), LEDGER_FILE);
   try {
-    for (const e of readLedger(ledger).entries) if (e.impl_run_id === runId) lines.push(JSON.stringify({ event: "review-ledger", ...e }));
+    for (const e of readLedger(ledger).entries) if (e.impl_run_id === runId) lines.push(diagnosticJson({ event: "review-ledger", ...e }));
   } catch {
     // an unreadable ledger leaves the ledger part out
   }

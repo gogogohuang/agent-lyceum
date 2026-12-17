@@ -158,13 +158,13 @@ export class ProtectedGuard {
     return [...files];
   }
 
-  /** Copy the current protected files into `dir` for the audit trail. */
+  /** Fingerprint the current protected files into `dir` for the audit trail. */
   saveSnapshot(dir: string): void {
     fs.mkdirSync(dir, { recursive: true });
     for (const [file, buf] of this.baseline) {
       if (!buf) continue;
-      const safe = safeName(file);
-      fs.writeFileSync(path.join(dir, safe), buf);
+      const safe = crypto.createHash("sha256").update(file).digest("hex") + ".json";
+      fs.writeFileSync(path.join(dir, safe), JSON.stringify({ sha256: crypto.createHash("sha256").update(buf).digest("hex"), bytes: buf.length }));
     }
   }
 

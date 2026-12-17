@@ -1,3 +1,4 @@
+import { requireRuntimeAccess } from "./runtime-access.js";
 import { RunSession, type RunOptions, type RunSummary } from "./run-session.js";
 import { newRunId } from "./run-store.js";
 import { borrowsCheckout, planWorkspace, toLeadWorktree, type WorkspacePlan } from "./worktree.js";
@@ -14,5 +15,6 @@ function defaultPlan(opts: Pick<RunOptions, "project" | "resume">): WorkspacePla
 
 /** `plan` is what the CLI decided before taking the run's lock. The CLI always passes it; the fallback exists only for direct callers and tests. */
 export async function runTeam(opts: Omit<RunOptions, "plan"> & Partial<Pick<RunOptions, "plan">>): Promise<RunSummary> {
+  requireRuntimeAccess(opts.project.home);
   return new RunSession({ ...opts, plan: opts.plan ?? defaultPlan(opts) }).run();
 }

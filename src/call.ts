@@ -1,3 +1,4 @@
+import { requireRuntimeAccess } from "./runtime-access.js";
 import fs from "node:fs";
 import path from "node:path";
 import { invokeWithSandboxChecks } from "./sandbox-invocation.js";
@@ -223,6 +224,7 @@ export async function callAgent(o: CallOptions): Promise<CallResult> {
   if (!o.task.trim()) throw new Error("No task given: pass it as text or with --task-file.");
   const ref = o.project ? resolveProjectRef(o.home, o.project) : undefined;
 
+  requireRuntimeAccess(o.home);
   const callId = newRunId();
   const callDir = path.join(callsDir(o.home), callId);
   // Two projects may each define their own agent of one name; "." cannot occur in a name, so the keys never collide.

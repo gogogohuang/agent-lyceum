@@ -1,3 +1,4 @@
+import { runtimeAccess } from "./runtime-access.js";
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
@@ -133,6 +134,8 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
   const digest = c.facts.inputDigest;
   if (!requirements || !digest) return no("requirements-unreadable", `The requirements of run ${run.id} could not be read.`);
 
+  const access = runtimeAccess(o.home);
+  if (!access.allowed) return no("runtime-policy", access.message);
   const reviewId = (o.idGen ?? randomUUID)();
   const repo = c.projectDir;
   // Outside the agent-lyceum home on purpose: a call refuses a directory inside the home (it could reach other agents' files).

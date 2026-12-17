@@ -1,3 +1,4 @@
+import { diagnosticData } from "./redaction.js";
 import fs from "node:fs";
 import path from "node:path";
 import { prepareAnswers } from "./ask-answer.js";
@@ -161,7 +162,8 @@ export function createConsoleDeps(home: string, cliFile: string) {
       if (!NAME_RE.test(project) || !projectDir(project)) return undefined;
       const pr = resolveProject(home, project);
       const loaded = loadEvalRuns(pr.paths.runs, pr.lead, pr);
-      return buildEvalReport({ project, runs: loaded.runs, skipped: loaded.skipped, inFlight: loaded.inFlight, size: opts.window, ...(opts.playbook !== undefined ? { playbook: opts.playbook } : {}) });
+      const report = buildEvalReport({ project, runs: loaded.runs, skipped: loaded.skipped, inFlight: loaded.inFlight, size: opts.window, ...(opts.playbook !== undefined ? { playbook: opts.playbook } : {}) });
+      return diagnosticData(report) as EvalReport;
     },
     markRunTidy(project: string, runId: string): boolean {
       const dir = runDirOf(project, runId);

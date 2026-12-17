@@ -1,3 +1,4 @@
+import { diagnosticJson } from "./redaction.js";
 import fs from "node:fs";
 
 /**
@@ -7,7 +8,7 @@ import fs from "node:fs";
 export function createRunLog(file: string, maxBytes: number): (event: string, data?: Record<string, unknown>) => void {
   let size = fs.existsSync(file) ? fs.statSync(file).size : 0;
   return (event, data = {}) => {
-    const line = JSON.stringify({ ts: new Date().toISOString(), event, ...data }) + "\n";
+    const line = diagnosticJson({ ts: new Date().toISOString(), event, ...data }) + "\n";
     const bytes = Buffer.byteLength(line);
     if (maxBytes > 0 && size > 0 && size + bytes > maxBytes) {
       fs.renameSync(file, file.replace(/\.jsonl$/, ".1.jsonl"));

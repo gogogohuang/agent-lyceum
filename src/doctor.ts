@@ -1,3 +1,4 @@
+import { runtimeAccess } from "./runtime-access.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -208,6 +209,8 @@ function hasPipelineKey(project: ResolvedProject): boolean {
 /** Everything `agent-lyceum doctor` reports. Reads configuration and asks the CLIs for `--version`/`--help`; never runs an agent. */
 export async function diagnoseProject(project: ResolvedProject, opts: ProbeOptions = {}): Promise<DoctorReport> {
   const checks: DoctorCheck[] = [];
+  const access = runtimeAccess(project.home);
+  checks.push({ level: access.allowed ? "warn" : "error", subject: "runtime_access", message: access.message });
   const v = validateProject(project);
   for (const i of v.issues) checks.push({ level: i.level === "error" ? "error" : "warn", subject: "config", message: i.message });
   if (!v.issues.length) checks.push({ level: "ok", subject: "config", message: "Configuration is valid." });

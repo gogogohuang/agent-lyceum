@@ -26,12 +26,13 @@ describe("context manifest", () => {
     const file = writeManifest(dir, buildManifest({ round: 1, items: [], candidates: [] }));
     expect(JSON.parse(fs.readFileSync(file, "utf8")).stage).toBe("assemble");
   });
-  it("keeps the content each item showed in a content-addressed snapshot, not in the manifest json", () => {
+  it("keeps the hash and byte count without retaining the memory body", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cm-"));
     const file = writeManifest(dir, buildManifest({ round: 1, items: [item("a.md", "hello memory")], candidates: [] }));
     const raw = fs.readFileSync(file, "utf8");
     expect(raw).not.toContain("hello memory");
-    expect(fs.readFileSync(path.join(dir, "content", `${sha256Of("hello memory")}.txt`), "utf8")).toBe("hello memory");
+    expect(JSON.parse(raw).items[0].sha256).toBe(sha256Of("hello memory"));
+    expect(fs.existsSync(path.join(dir, "content"))).toBe(false);
     expect(JSON.parse(raw).items[0]).toMatchObject({ id: "memret:a.md", shown: true, bytes: 12 });
   });
   it("seals the manifest with what the selector dropped, and hashes only what was shown", () => {
@@ -63,8 +64,7 @@ describe("context manifest", () => {
     const m = buildManifest({ round: 1, items: [item("a.md", "x")], candidates: [] });
     writeManifest(dir, m);
     writeManifest(dir, sealManifest(m, new Set(["memret:a.md"])));
-    expect(fs.readdirSync(dir).sort()).toEqual(["content", "context-manifest.json"]);
-    expect(fs.readdirSync(path.join(dir, "content"))).toEqual([`${sha256Of("x")}.txt`]);
+    expect(fs.readdirSync(dir).sort()).toEqual(["context-manifest.json"]);
     expect(JSON.parse(fs.readFileSync(path.join(dir, "context-manifest.json"), "utf8")).items[0].shown).toBe(false);
   });
   it("records skills that were asked for but not found", () => {

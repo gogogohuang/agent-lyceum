@@ -1,3 +1,4 @@
+import { maskCredentials } from "./redaction.js";
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -155,13 +156,14 @@ export async function runVerify(verify: VerifySettings, runDir: string, records:
     hooks.start?.(c.name);
     const r = await runCommand(c.run, { cwd: opts.cwd, timeoutSec: c.timeout_sec, signal: opts.signal, killGraceMs: opts.killGraceMs, settleWaitMs: opts.settleWaitMs });
     if (r.cancelled) return { cancelled: true };
-    const body = logBody(r.output);
+    const safeOutput = Buffer.from(maskCredentials(r.output.toString("utf8")));
+    const body = logBody(safeOutput);
     fs.mkdirSync(path.join(runDir, VERIFY_DIR), { recursive: true });
     atomicWrite(path.join(runDir, rel), body);
     const rec: VerifyCommandRecord = { name: c.name, exit: r.exit, ms: r.ms, timed_out: r.timedOut, log: rel, ...(r.error ? { error: r.error } : {}) };
     if (!commandPassed(rec)) rec.fingerprint = failureFingerprint(rec, tailText(r.output, FINGERPRINT_WINDOW_BYTES), fingerprintPaths(opts.cwd, runDir));
     commands.push(rec);
-    tails[c.name] = tailText(r.output, VERIFY_TAIL_BYTES).replace(/\r\n/g, "\n");
+    tails[c.name] = tailText(safeOutput, VERIFY_TAIL_BYTES).replace(/\r\n/g, "\n");
     hooks.end?.(rec);
     if (!commandPassed(rec)) return { cancelled: false, passed: false, commands, tails, failed: rec };
   }

@@ -127,6 +127,19 @@ function seedInstrumentedRun(id: string, started: string) {
 }
 
 describe("eval commands", { timeout: 30_000 }, () => {
+  it("masks a credential in a legacy run id in both task exports", () => {
+    env = makeEnv();
+    const id = "ghp_286SyntheticCredential";
+    seedLegacyRun(id, "2026-01-01T00:00:00Z");
+    for (const flags of [[], ["--json"]]) {
+      const r = run(["eval", "tasks", "-p", "demo", ...flags]);
+      expect(r.code).toBe(0);
+      expect(r.out).not.toContain(id);
+      expect(r.out).toContain("[redacted]");
+      if (flags.length) expect(JSON.parse(r.out).tasks[0].id).toBe("[redacted]");
+    }
+  });
+
   it("trend on legacy runs (no snapshot) exits 0", () => {
     env = makeEnv();
     seedLegacyRun("20260101-000000", "2026-01-01T00:00:00Z");

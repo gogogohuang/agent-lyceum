@@ -56,13 +56,13 @@ const until = async (cond: () => boolean, ms = 3000) => {
 };
 
 describe("runInvocation", () => {
-  it("returns what the adapter parses from a normal run, and writes the full output to log files", async () => {
+  it("returns what the adapter parses from a normal run, without persisting raw streams", async () => {
     const logDir = tmp();
     const r = await runInvocation(inv("ok"), { timeoutSec: 20, logDir });
     expect(r.ok).toBe(true);
     expect(r.exitCode).toBe(0);
-    expect(fs.readFileSync(path.join(logDir, "stdout.log"), "utf8")).toContain('"result":"hello"');
-    expect(fs.existsSync(path.join(logDir, "stderr.log"))).toBe(true);
+    expect(r.text).toContain("hello");
+    expect(fs.readdirSync(logDir)).toEqual([]);
   });
 
   it("hands the adapter each stdout line as it arrives, so bad JSON lines cannot break it", async () => {
@@ -280,7 +280,7 @@ describe("runInvocation", () => {
     expect(alive(gc)).toBe(false);
   }, 15_000);
 
-  it("keeps at most 64 KiB of a 100 MiB output in memory, writes all of it to the log, and still finds the final result", async () => {
+  it("keeps at most 64 KiB of a 100 MiB output in memory, and still finds the final result", async () => {
     const logDir = tmp();
     let tailSeen = 0;
     let lastResult = "";
@@ -305,7 +305,7 @@ describe("runInvocation", () => {
     expect(r.ok).toBe(true);
     expect(r.text).toBe('{"result":"tail result"}');
     expect(tailSeen).toBeLessThanOrEqual(TAIL_BYTES * 2);
-    expect(fs.statSync(path.join(logDir, "stdout.log")).size).toBeGreaterThanOrEqual(100 * 1024 * 1024);
+    expect(fs.readdirSync(logDir)).toEqual([]);
   }, 60_000);
 
   it("settles only once however the events fall", async () => {

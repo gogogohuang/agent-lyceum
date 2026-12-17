@@ -3,7 +3,7 @@ import path from "node:path";
 import { repoDirFor, scratchCwd, writePolicy, type WritePolicy } from "../policy.js";
 import type { ResolvedAgent, ResolvedProject } from "../config.js";
 import type { ErrorKind } from "../schema.js";
-import { canonicalPath } from "../paths.js";
+import { canonicalPath, isInside } from "../paths.js";
 import { applyShipToWake } from "../ship-wire.js";
 import type { Invocation, Parsed, ParsedUsage, StreamParser, WakeInput } from "./types.js";
 
@@ -26,10 +26,8 @@ function denyRules(p: string): string[] {
 function readOnlyWriteDenies(project: ResolvedProject, agent: ResolvedAgent, policy: WritePolicy, cwd: string): string[] {
   const writable = [cwd, ...policy.allowDirs, ...policy.allowFiles].map(canonicalPath);
   const root = project.workspaces?.[agent.name]?.root ?? project.dir;
-  return [...policy.readDirs, root].map(canonicalPath).filter((dir) => !writable.some((target) => {
-    const relative = path.relative(dir, target);
-    return relative === "" || (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
-  }));
+  // A parent deny also denies a deliberately granted child (e.g. one memory being tidied).
+  return [...policy.readDirs, root].map(canonicalPath).filter((dir) => !writable.some((target) => isInside(dir, target)));
 }
 
 /** `override`: a policy that replaces the agent's own; `cwd` is then the (scratch) directory the runtime starts in, in place of the repo. */
@@ -83,7 +81,7 @@ export function buildClaudeInvocation(raw: WakeInput): Invocation {
   const scope = input.policy ? { policy: input.policy, cwd: repo } : undefined;
   if (scope) fs.mkdirSync(repo, { recursive: true });
   fs.writeFileSync(settingsFile, JSON.stringify(buildClaudeSettings(project, agent, scope), null, 2));
-  fs.writeFileSync(systemFile, input.systemPrompt);
+  fs.writeFileSync(systemFile, input.systemPrompt, { mode: 0o600 });
 
   const pol = input.policy ?? writePolicy(project, agent);
   // Claude makes --add-dir writable for Bash. An override reads these paths by absolute path.
@@ -114,6 +112,7 @@ export function buildClaudeInvocation(raw: WakeInput): Invocation {
 
   return {
     cmd: "claude",
+    transientFile: systemFile,
     args,
     stdin: input.userPrompt, // prompt via stdin: --add-dir is variadic and would swallow a positional prompt
     cwd: repo,

@@ -1,3 +1,4 @@
+import { diagnosticJson } from "./redaction.js";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -47,7 +48,7 @@ const contextHash = (items: readonly ManifestItem[], dropped: readonly string[])
   sha256Of([...items.filter((x) => x.shown !== false).map((x) => `${x.kind}:${x.source}:${x.sha256}`), ...[...dropped].sort().map((id) => `dropped:${id}`)].join("\n"));
 
 export interface BuiltManifest extends ContextManifest {
-  /** Not serialized: the content behind each item, for `writeManifest` to snapshot. */
+  /** Not serialized: the content behind each item, for in-memory inspection only. */
   snapshots: Map<string, string>;
 }
 
@@ -91,17 +92,12 @@ function writeAtomic(file: string, text: string): void {
   }
 }
 
-/** Writes `context-manifest.json` and, next to it, one `content/<sha256>.txt` per item: the manifest says what was shown, the snapshot says what it said. */
+/** Persist only metadata. Even dropped candidates may contain private memory. */
 export function writeManifest(stageDir: string, m: BuiltManifest | ContextManifest): string {
   fs.mkdirSync(stageDir, { recursive: true });
-  const { snapshots, ...plain } = m as BuiltManifest;
-  if (snapshots?.size) {
-    const dir = path.join(stageDir, "content");
-    fs.mkdirSync(dir, { recursive: true });
-    for (const [sha, text] of snapshots) writeAtomic(path.join(dir, `${sha}.txt`), text);
-  }
+  const { snapshots: _snapshots, ...plain } = m as BuiltManifest;
   const file = path.join(stageDir, "context-manifest.json");
-  writeAtomic(file, `${JSON.stringify(plain, null, 2)}\n`);
+  writeAtomic(file, `${diagnosticJson(plain, 2)}\n`);
   return file;
 }
 

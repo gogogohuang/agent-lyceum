@@ -18,7 +18,7 @@ export interface WakeInput {
   workspace?: AgentWorkspace;
   /** Stop the wake-up (kill its process tree) when this fires. */
   signal?: AbortSignal;
-  /** Where the full stdout/stderr of this invocation are written. */
+  /** Invocation directory. Raw streams are never persisted by the runner. */
   logDir?: string;
   /**
    * Replaces the agent's normal write policy (memory tidy: only the dirs being tidied). The repo is then not writable
@@ -91,6 +91,8 @@ export interface StreamParser {
 }
 
 export interface Invocation {
+  /** Runtime input/output file to discard after parsing, including failure and cancellation. */
+  transientFile?: string;
   cmd: string;
   args: string[];
   stdin: string;

@@ -61,21 +61,22 @@ it.each([
   }
 });
 
-it("keeps a writable memory subtree reached through a repository alias", () => {
+it("withholds memory inside the checkout even through an alias", () => {
   const project = env.project();
   const name = "cli-reviewer";
   const agent = project.agents[name];
   const alias = path.join(env.root, "repo-alias");
   fs.symlinkSync(project.dir, alias);
   const memory = path.join(alias, "memory");
+  agent.memory.global = memory;
   const policy = readOnlyPolicy(project, agent);
-  policy.allowDirs.push(memory);
+  expect(policy.allowDirs).not.toContain(memory);
   const { settings, addDirs } = invoke(project, name, policy);
-  expect(settings.sandbox.filesystem.allowWrite).toContain(memory);
-  expect(settings.sandbox.filesystem.denyWrite.map(canonicalPath)).not.toContain(canonicalPath(project.dir));
-  expect(settings.permissions.deny).not.toContain(`Edit(/${canonicalPath(project.dir)}/**)`);
+  expect(settings.sandbox.filesystem.allowWrite).not.toContain(memory);
+  expect(settings.sandbox.filesystem.denyWrite.map(canonicalPath)).toContain(canonicalPath(project.dir));
+  expect(settings.permissions.deny).toContain(`Edit(/${canonicalPath(project.dir)}/**)`);
   expect(addDirs.map(canonicalPath)).not.toContain(canonicalPath(project.dir));
-  expect(addDirs).toContain(memory);
+  expect(addDirs).not.toContain(memory);
 });
 
 it("preserves the implementer settings and argv", () => {

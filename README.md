@@ -20,11 +20,13 @@ Give a task to a **team of agents** (Claude Code, Codex and/or Cursor) instead o
 
 Requires Node 22+, plus the runtime CLIs you use on your `PATH` and logged in: `claude` (Claude Code), `codex` (Codex), and/or `agent` (Cursor). macOS and Linux (Linux needs `bwrap` for OS sandboxing); Windows only gets warnings.
 
-```bash
-npx agent-lyceum demo                       # 3 agents fix a failing test in a throwaway sandbox (real calls)
+**Before running agents**, consider that agents and reviewers can read other projects and credentials and send data to providers. Only if you accept this risk, set `runtime_access: i-trust-this-host-and-providers-without-read-isolation` at the top of your home’s `team.yaml`. Missing consent or `require-read-isolation` blocks launch. Context roots and sharedMemory only select inputs.
 
+```bash
 # on your own repo:
 npx agent-lyceum init                       # create the home + global agent library
+# Review team.yaml and decide whether to opt in
+npx agent-lyceum demo                       # 3 agents fix a failing test in a throwaway sandbox (real calls)
 npx agent-lyceum project add web --dir ~/code/web-app
 npx agent-lyceum doctor --project web       # check config, show enforcement levels
 npx agent-lyceum run --task-file spec.md    # inside the repo the project is auto-detected

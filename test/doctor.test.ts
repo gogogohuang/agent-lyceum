@@ -248,6 +248,17 @@ describe("diagnoseProject", () => {
     expect(r.ok).toBe(true);
     expect(r.checks.filter((c) => c.level === "error")).toEqual([]);
     expect(JSON.stringify(r)).toMatch(/login.*unknown/i);
+    expect(r.checks).toContainEqual(expect.objectContaining({ subject: "runtime_access", level: "warn", message: expect.stringContaining("No OS read isolation") }));
+  });
+
+  it("reports unsupported read isolation as a launch error even with healthy CLIs", async () => {
+    env = makeEnv();
+    const file = path.join(env.home, "team.yaml");
+    fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace(/^runtime_access: .*/m, "runtime_access: require-read-isolation"));
+    const { bin } = fakeBin(env.root);
+    const r = await diagnoseProject(env.project(), { env: envWith(bin, "full") });
+    expect(r.ok).toBe(false);
+    expect(r.checks).toContainEqual(expect.objectContaining({ subject: "runtime_access", level: "error", message: expect.stringContaining("unsupported") }));
   });
 
   it("errors for a missing binary and for a required feature the CLI explicitly lacks", async () => {

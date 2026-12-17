@@ -143,15 +143,19 @@ export function buildCodexInvocation(raw: WakeInput): Invocation {
   if (agent.effort) common.push("-c", `model_reasoning_effort="${agent.effort}"`);
   if (agent.allowWeb) common.push("-c", `web_search="${CODEX_WEB_SEARCH[agent.allowWeb]}"`);
 
+  // Independent reviews inspect a checkout under the OS temp directory. Workspace-write
+  // can grant that directory even with an empty writable_roots list.
+  const sandbox = input.classifyOnly || (input.policy && !input.policy.allowDirs.length && !input.policy.allowFiles.length) ? "read-only" : "workspace-write";
   const args = input.sessionId
-    ? ["exec", "resume", input.sessionId, "-c", 'sandbox_mode="workspace-write"', ...common, "-"]
-    : ["exec", "-C", repo, "-s", input.classifyOnly ? "read-only" : "workspace-write", "--skip-git-repo-check", ...common, "-"];
+    ? ["exec", "resume", input.sessionId, "-c", `sandbox_mode="${sandbox}"`, ...common, "-"]
+    : ["exec", "-C", repo, "-s", sandbox, "--skip-git-repo-check", ...common, "-"];
 
   // `turn.completed` counts are cumulative for the thread, fresh or resumed (codex-cli 0.177.4): always flag it.
   const cumulative = { sessionCumulative: true } as const;
 
   return {
     cmd: "codex",
+    transientFile: lastFile,
     args,
     // Codex has no flag for a custom instruction file, so the persona travels in the prompt.
     stdin: `${input.systemPrompt}\n\n=====\n\n${input.userPrompt}`,

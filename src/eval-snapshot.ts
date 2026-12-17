@@ -1,3 +1,4 @@
+import { diagnosticJson } from "./redaction.js";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -52,7 +53,7 @@ export function buildEvalSnapshot(project: ResolvedProject): EvalSnapshot {
 /** Writes `eval-snapshot.json` once; a second call leaves the first untouched. */
 export function writeEvalSnapshot(runDir: string, snap: EvalSnapshot): void {
   try {
-    fs.writeFileSync(path.join(runDir, FILE), `${JSON.stringify(snap, null, 2)}\n`, { flag: "wx" });
+    fs.writeFileSync(path.join(runDir, FILE), `${diagnosticJson(snap, 2)}\n`, { flag: "wx" });
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
   }

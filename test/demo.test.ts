@@ -47,6 +47,8 @@ describe("demo command", { timeout: 60_000 }, () => {
     fs.writeFileSync(path.join(bin, "claude"), `#!/bin/sh\nexec "${process.execPath}" "${fake}" "$@"\n`, { mode: 0o755 });
     const env: NodeJS.ProcessEnv = { ...process.env, PATH: `${bin}:${process.env.PATH}`, AGENT_LYCEUM_HOME: path.join(root, "unused-home") };
     if (script) {
+      fs.mkdirSync(env.AGENT_LYCEUM_HOME!);
+      fs.writeFileSync(path.join(env.AGENT_LYCEUM_HOME!, "team.yaml"), "runtime_access: i-trust-this-host-and-providers-without-read-isolation\n");
       fs.writeFileSync(path.join(root, "script.json"), JSON.stringify(script));
       env.FAKE_SCRIPT = path.join(root, "script.json");
     }
