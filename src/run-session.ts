@@ -2009,7 +2009,7 @@ export class RunSession {
         trailers({ implementers: state.implementers, lead: lead ? this.workerRef(lead) : undefined, reviews: state.reviews, runId }),
       );
       const patch = path.join(runDir, "lead.patch");
-      const rb = this.leadSpace ? finishLeadBranch(this.leadSpace, message, patch) : finishCheckoutBranch(project.dir, where.branch, must(state.base_sha, "base_sha"), message, patch);
+      const rb = this.leadSpace ? finishLeadBranch(this.leadSpace, message, patch, state.base_ref) : finishCheckoutBranch(project.dir, where.branch, must(state.base_sha, "base_sha"), message, patch, undefined, state.base_ref);
       if (!rb) {
         // Nothing was committed: HEAD is not the task branch, so a commit would land on whatever it names now.
         this.note(`The work was not committed: ${checkoutHeadProblem(project.dir, where.branch) ?? `the project checkout is not on ${where.branch}`} It is still in ${where.dir}; no result branch is recorded.`);

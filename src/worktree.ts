@@ -7,6 +7,7 @@ import type { ResolvedProject } from "./config.js";
 import { atomicWrite } from "./fs-util.js";
 import { escapesParent } from "./paths.js";
 import { killTree, register, unregister } from "./process-runner.js";
+import { patchBaseFor } from "./patch-base.js";
 import type { RunState } from "./run-store.js";
 
 export type WorkspaceMode = "shared" | "worktree";
@@ -1179,21 +1180,33 @@ export interface ResultBranch {
   head: string;
   /** The snapshot the run started from. */
   base: string;
-  /** Files the branch changes relative to `base`. */
+  /**
+   * Where the agent's own work starts when that is not `base`: the merge base with the base branch, after the agent merged that
+   * branch in. Absent when it equals `base`. `files` and `patch` are measured from it; `base` stays what the review ledger records.
+   */
+  patch_base?: string;
+  /** Files the branch changes relative to `patch_base ?? base`. */
   files: number;
   /** The same changes as a patch file (absent when nothing changed). */
   patch?: string;
 }
 
 /** Commit the lead's checkout on its branch (once, at the end of a run) and write what changed as a patch. Never touches your repo's working tree. */
-export function finishLeadBranch(ws: AgentWorkspace, message: string, patchFile: string): ResultBranch {
+export function finishLeadBranch(ws: AgentWorkspace, message: string, patchFile: string, baseRef?: string): ResultBranch {
   const { head, committed } = commitWorkspace(ws, message);
   // Member integrations are committed before a team lead wakes, so the tree can already be clean while the branch is ahead of its base. The closing commit still carries the run's message.
   if (!committed && head !== ws.base) agentGit(ws, ["commit", "-q", "--no-verify", "--allow-empty", "-m", message], IDENTITY);
   const tip = agentGit(ws, ["rev-parse", "HEAD"]);
-  const files = tip === ws.base ? [] : agentGit(ws, ["diff", "--name-only", ws.base, tip]).split("\n").filter(Boolean);
-  if (files.length) fs.writeFileSync(patchFile, agentGit(ws, ["diff", "--binary", "--full-index", ws.base, tip]) + "\n");
-  return { branch: ws.branch, head: tip, base: ws.base, files: files.length, patch: files.length ? patchFile : undefined };
+  const from = tip === ws.base ? ws.base : patchBaseFor(ws.root, tip, ws.base, baseRef, (args) => {
+    try {
+      return agentGit(ws, args);
+    } catch {
+      return undefined;
+    }
+  });
+  const files = tip === from ? [] : agentGit(ws, ["diff", "--name-only", from, tip]).split("\n").filter(Boolean);
+  if (files.length) fs.writeFileSync(patchFile, agentGit(ws, ["diff", "--binary", "--full-index", from, tip]) + "\n");
+  return { branch: ws.branch, head: tip, base: ws.base, ...(from !== ws.base ? { patch_base: from } : {}), files: files.length, patch: files.length ? patchFile : undefined };
 }
 
 /** What a checkout run's task branch is now, for `clear`: its tip (undefined when the branch is gone), whether HEAD names it, and whether the tip is in HEAD. */
@@ -1244,7 +1257,7 @@ const checkoutRunner: GitRunner = (cwd, args, env) => {
  * would land on the branch HEAD names now). `add -A` and `commit` run with the pinned config (no hooks, no fsmonitor, no signing, `--no-verify`),
  * and a nested git repository in the checkout is refused first, as in an agent's worktree. `run` is a test seam, as for `resolveRemoteBase`.
  */
-export function finishCheckoutBranch(dir: string, branch: string, baseSha: string, message: string, patchFile: string, run: GitRunner = checkoutRunner): ResultBranch | undefined {
+export function finishCheckoutBranch(dir: string, branch: string, baseSha: string, message: string, patchFile: string, run: GitRunner = checkoutRunner, baseRef?: string): ResultBranch | undefined {
   if (checkoutHeadProblem(dir, branch) !== undefined) return undefined;
   const pinned = (args: string[], env: NodeJS.ProcessEnv = {}): GitRunResult => run(dir, pinnedArgs(args), env);
   const need = (args: string[], env?: NodeJS.ProcessEnv): string => {
@@ -1258,9 +1271,13 @@ export function finishCheckoutBranch(dir: string, branch: string, baseSha: strin
   need(["add", "-A"]);
   if (!pinned(["diff", "--cached", "--quiet"]).ok) need(["commit", "-q", "--no-verify", "-m", message], IDENTITY);
   const head = need(["rev-parse", "HEAD"]);
-  const files = head === baseSha ? [] : need(["diff", "--name-only", baseSha, head]).split("\n").filter(Boolean);
-  if (files.length) fs.writeFileSync(patchFile, need(["diff", "--binary", "--full-index", baseSha, head]) + "\n");
-  return { branch, head, base: baseSha, files: files.length, patch: files.length ? patchFile : undefined };
+  const from = head === baseSha ? baseSha : patchBaseFor(dir, head, baseSha, baseRef, (args) => {
+    const r = pinned(args);
+    return r.ok ? (r.stdout ?? "") : undefined;
+  });
+  const files = head === from ? [] : need(["diff", "--name-only", from, head]).split("\n").filter(Boolean);
+  if (files.length) fs.writeFileSync(patchFile, need(["diff", "--binary", "--full-index", from, head]) + "\n");
+  return { branch, head, base: baseSha, ...(from !== baseSha ? { patch_base: from } : {}), files: files.length, patch: files.length ? patchFile : undefined };
 }
 
 /**

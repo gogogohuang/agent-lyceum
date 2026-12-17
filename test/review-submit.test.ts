@@ -109,6 +109,29 @@ describe("submitReview", () => {
     onlyMainWorktree();
   });
 
+  it("shows the reviewer only the run's own diff when the base branch was merged into the result branch", async () => {
+    setup();
+    write(path.join(fx.env.repo, "merged-in.txt"), "from main\n");
+    git(fx.env.repo, "add", "-A");
+    git(fx.env.repo, "commit", "-q", "-m", "main moves on");
+    const mainTip = git(fx.env.repo, "rev-parse", "main");
+    git(fx.env.repo, "checkout", "-q", "agent-lyceum/20261216T010203456Z-impl/lead");
+    git(fx.env.repo, "-c", "user.email=t@example.com", "-c", "user.name=t", "merge", "-q", "--no-edit", "main");
+    const head = git(fx.env.repo, "rev-parse", "HEAD");
+    git(fx.env.repo, "checkout", "-q", "main");
+    fx.setState((st) => {
+      st.result_branch = { ...st.result_branch!, head, patch_base: mainTip, files: 1 };
+      st.verify = [{ at: "x", passed: true, source: "done-2", diff_hash: fx.treeOf(head), commands: [] }];
+    });
+    expect(collectFacts({ home: fx.env.home, project: "demo", implRunId: fx.runId })).toMatchObject({ base: fx.base, patchBase: mainTip });
+    const { seen, invoker } = recorder(() => reply(PASS));
+    expect(await submit(invoker)).toMatchObject({ ok: true, entry: { base: fx.base, head } });
+    const prompt = seen[0]!.userPrompt;
+    expect(prompt).toContain("src/web/a.txt");
+    expect(prompt).not.toContain("merged-in.txt");
+    expect(prompt).toContain(`base ${mainTip}`);
+  });
+
   it("2. changes_requested, a fix commit, then pass: two entries, attempt 1 and 2, different heads and ids", async () => {
     setup();
     const first = await submit(recorder(() => reply("Missing a test.\nREVIEW_VERDICT: changes_requested")).invoker);
