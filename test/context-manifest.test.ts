@@ -35,13 +35,18 @@ describe("context manifest", () => {
     expect(JSON.parse(raw).items[0]).toMatchObject({ id: "memret:a.md", shown: true, bytes: 12 });
   });
   it("seals the manifest with what the selector dropped, and hashes only what was shown", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cm-"));
     const m = buildManifest({ round: 1, items: [item("a.md", "x"), item("b.md", "y")], candidates: [] });
-    const file = writeManifest(dir, m);
-    const sealed = sealManifest(file, new Set(["memret:b.md"]));
+    const sealed = sealManifest(m, new Set(["memret:b.md"]));
     expect(sealed.items.map((i) => [i.source, i.shown])).toEqual([["a.md", true], ["b.md", false]]);
     expect(sealed.context_sha256).toBe(buildManifest({ round: 1, items: [item("a.md", "x")], candidates: [] }).context_sha256);
-    expect(JSON.parse(fs.readFileSync(file, "utf8")).items[1].shown).toBe(false);
+    expect(m.items[1]!.shown).toBe(true);
+  });
+  it("an item the runtime loads itself is neither shown nor dropped: shown is null and it stays in the hash", () => {
+    const rt = { ...item("AGENTS.md", "rules"), kind: "instructions" as const, id: "instructions:AGENTS.md", viaRuntime: true };
+    const m = buildManifest({ round: 1, items: [rt], candidates: [] });
+    expect(m.items[0]).toMatchObject({ shown: null });
+    expect(sealManifest(m, new Set(["instructions:AGENTS.md"])).items[0]!.shown).toBeNull();
+    expect(m.context_sha256).not.toBe(buildManifest({ round: 1, items: [], candidates: [] }).context_sha256);
   });
   it("records skills that were asked for but not found", () => {
     expect(buildManifest({ round: 1, items: [], candidates: [], missingSkills: ["nope"] }).missing_skills).toEqual(["nope"]);

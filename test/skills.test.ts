@@ -7,6 +7,8 @@ import { MAX_SKILL_BYTES, resolveSkills } from "../src/skills.js";
 import { parseTaskSkills } from "../src/task.js";
 import { write } from "./helpers.js";
 
+const canChmod = process.platform !== "win32" && process.getuid?.() !== 0;
+
 const dirs: string[] = [];
 const tmp = () => {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), "lyceum-skills-test-"));
@@ -22,6 +24,10 @@ describe("parseTaskSkills", () => {
     expect(parseTaskSkills("---\nskills: [a, b-c]\n---\nbody")).toEqual(["a", "b-c"]);
     expect(parseTaskSkills("---\nskills: a, b\n---\nbody")).toEqual(["a", "b"]);
     expect(parseTaskSkills("---\npersona: x\nskills: [a]\n---\nbody")).toEqual(["a"]);
+  });
+  it("accepts quoted names and a trailing comment", () => {
+    expect(parseTaskSkills('---\nskills: ["a", \'b\', c] # note\n---\nbody')).toEqual(["a", "b", "c"]);
+    expect(parseTaskSkills("---\nskills: a, \"b\"  # note\n---\nbody")).toEqual(["a", "b"]);
   });
   it("ignores a skills line outside a leading block and gives [] without one", () => {
     expect(parseTaskSkills("body\n---\nskills: [a]\n---\n")).toEqual([]);
@@ -75,5 +81,44 @@ describe("resolveSkills", () => {
     const s = resolveSkills(["big"], roots).found[0]!;
     expect(Buffer.byteLength(s.text)).toBeLessThanOrEqual(MAX_SKILL_BYTES);
     expect(s.truncated).toBe(true);
+  });
+  it("does not follow a SKILL.md or a skill folder that links out of its root", () => {
+    const { roots, project } = lib();
+    const outside = tmp();
+    write(path.join(outside, "secret.md"), "SECRET\n");
+    write(path.join(outside, "dir", "SKILL.md"), "OUTSIDE DIR\n");
+    fs.mkdirSync(path.join(project, "leak"), { recursive: true });
+    fs.symlinkSync(path.join(outside, "secret.md"), path.join(project, "leak", "SKILL.md"));
+    fs.symlinkSync(path.join(outside, "dir"), path.join(project, "dirleak"));
+    expect(resolveSkills(["leak", "dirleak"], roots)).toMatchObject({ found: [], missing: ["leak", "dirleak"] });
+  });
+  it("still follows a link that stays inside its root", () => {
+    const { roots, project } = lib();
+    write(path.join(project, "real", "SKILL.md"), "real\n");
+    fs.symlinkSync(path.join(project, "real"), path.join(project, "alias"));
+    expect(resolveSkills(["alias"], roots).found.map((s) => s.text.trim())).toEqual(["real"]);
+  });
+  it("reads only up to the cap, so a huge SKILL.md is cut without being loaded whole", () => {
+    const { roots, project } = lib();
+    write(path.join(project, "huge", "SKILL.md"), "y".repeat(5 * 1024 * 1024));
+    const s = resolveSkills(["huge"], roots).found[0]!;
+    expect(s.truncated).toBe(true);
+    expect(Buffer.byteLength(s.text)).toBeLessThanOrEqual(MAX_SKILL_BYTES);
+  });
+  it.skipIf(!canChmod)("an unreadable global copy does not hide a readable project one, and an unreadable lone skill is only missing", () => {
+    const { roots, project, global } = lib();
+    write(path.join(project, "a", "SKILL.md"), "project a\n");
+    write(path.join(global, "a", "SKILL.md"), "global a\n");
+    write(path.join(global, "b", "SKILL.md"), "global b\n");
+    fs.chmodSync(path.join(global, "a", "SKILL.md"), 0o000);
+    fs.chmodSync(path.join(global, "b", "SKILL.md"), 0o000);
+    try {
+      const r = resolveSkills(["a", "b"], roots);
+      expect(r.found.map((s) => [s.name, s.scope])).toEqual([["a", "project"]]);
+      expect(r.missing).toEqual(["b"]);
+    } finally {
+      fs.chmodSync(path.join(global, "a", "SKILL.md"), 0o644);
+      fs.chmodSync(path.join(global, "b", "SKILL.md"), 0o644);
+    }
   });
 });

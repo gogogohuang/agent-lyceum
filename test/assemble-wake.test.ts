@@ -33,8 +33,9 @@ describe("assembleWake", () => {
     expect(mem.beta!).toBeGreaterThan(0);
     // Both hits are weak (a few keywords), so even the best does not reach a full 1.0: the floor stops a lone weak hit from counting as strong.
     expect(mem.alpha!).toBeLessThan(1);
-    expect(a.manifestFile).toBe(path.join(runDir, "stages", "assemble-r2", "context-manifest.json"));
-    expect(JSON.parse(fs.readFileSync(a.manifestFile, "utf8")).round).toBe(2);
+    expect(a.stageDir).toBe(path.join(runDir, "stages", "assemble-r2"));
+    expect(a.manifest.round).toBe(2);
+    expect(fs.existsSync(a.stageDir)).toBe(false);
   });
   it("does not scan the memory of a persona that cannot reach the threshold even with a perfect memory hit", () => {
     const { a } = run("fix the quartz sync retry", { alpha: { memory: { "quartz.md": "quartz sync retry backoff" } } });

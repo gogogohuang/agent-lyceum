@@ -19,7 +19,7 @@ export interface AssembleInput {
   candidates: PersonaCandidate[];
   /** AGENTS.md / CLAUDE.md of the repo the agent works in: recorded when they exist. */
   instructionFiles: string[];
-  /** The memory excerpts that will be shown to the agent: `id` is what the context selector reports if it drops one. */
+  /** The memory blocks that will be shown to the agent, exactly as placed in the prompt: `id` is what the context selector reports if it drops one. */
   memories?: { id: string; source: string; scope: string; score: number; text: string }[];
   /** `skills:` from the task file, and where skill folders live (project first). */
   taskSkills?: string[];
@@ -64,10 +64,12 @@ export function assemble(i: AssembleInput): Assembled {
   const items: ManifestItemInput[] = [];
   for (const f of i.instructionFiles) {
     const t = readIf(f);
-    if (t !== undefined) items.push({ id: `instructions:${f}`, kind: "instructions", source: f, sha256: sha256Of(t), reason: "fixed", text: t });
+    if (t !== undefined) items.push({ id: `instructions:${f}`, kind: "instructions", source: f, sha256: sha256Of(t), reason: "loaded by the runtime", text: t, viaRuntime: true });
   }
   if (chosen && agentMd && text !== undefined) {
-    items.push({ id: `persona:${chosen.name}`, kind: "persona", source: agentMd, sha256: sha256Of(text), reason: i.override ? "override" : "scope+keywords+memory", text });
+    // The prompt places the trimmed text, so that is what is hashed and kept.
+    const shownText = text.trim();
+    items.push({ id: `persona:${chosen.name}`, kind: "persona", source: agentMd, sha256: sha256Of(shownText), reason: i.override ? "override" : "scope+keywords+memory", text: shownText });
   }
   for (const m of i.memories ?? []) {
     items.push({ id: m.id, kind: "memory", source: m.source, sha256: sha256Of(m.text), reason: "retrieval", scope: m.scope, score: m.score, text: m.text });
@@ -79,7 +81,10 @@ export function assemble(i: AssembleInput): Assembled {
   const skillNames = [...new Set([...(i.taskSkills ?? []), ...personaSkills])];
   const resolved = resolveSkills(skillNames, i.skillRoots ?? []);
   const skills = resolved.found.map((s) => ({ ...s, reason: taskSet.has(s.name) ? ("task" as const) : ("persona" as const) }));
-  for (const s of skills) items.push({ id: `skill:${s.name}`, kind: "skill", source: s.file, sha256: sha256Of(s.text), reason: s.reason, scope: s.scope, text: s.text });
+  for (const s of skills) {
+    const shownText = s.text.trim();
+    items.push({ id: `skill:${s.name}`, kind: "skill", source: s.file, sha256: sha256Of(shownText), reason: s.reason, scope: s.scope, text: shownText });
+  }
   const manifest = buildManifest({
     round: i.round,
     items,

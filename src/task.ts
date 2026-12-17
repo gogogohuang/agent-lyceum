@@ -27,7 +27,8 @@ export function parseTaskSkills(content: string): string[] {
   const block = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(content);
   const line = block ? /^skills:[ \t]*(.*)$/m.exec(block[1]!)?.[1] : undefined;
   if (line === undefined) return [];
-  return line.replace(/^\[|\]\s*$/g, "").split(",").map((s) => s.trim()).filter(Boolean);
+  // `[a, "b"] # note`: drop the comment, the brackets and any quotes around a name.
+  return line.replace(/\s+#.*$/, "").replace(/^\s*\[|\]\s*$/g, "").split(",").map((n) => n.trim().replace(/^(["'])(.*)\1$/, "$2")).filter(Boolean);
 }
 
 export function readTaskFile(file: string): string {

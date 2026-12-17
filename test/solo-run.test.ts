@@ -295,4 +295,36 @@ describe("solo pipeline: assemble per task", () => {
     expect(mem.every((i: { shown: boolean }) => i.shown === false)).toBe(true);
     expect(manifest.items.find((i: { kind: string }) => i.kind === "persona").shown).toBe(true);
   });
+  const stageEnd = (runDir: string) =>
+    fs.readFileSync(path.join(runDir, "log.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l))
+      .find((e) => e.event === "stage-end" && e.stage === "assemble");
+  it("stage-end lists everything the selector dropped, and the manifest is written once, already sealed", async () => {
+    const { runDir } = await firstWake("change src/Button.tsx to use the rsuite Button", true, (s) => {
+      s.project.dispatcher.max_optional_bytes = 1;
+    });
+    const manifest = JSON.parse(fs.readFileSync(path.join(runDir, "stages", "assemble-r1", "context-manifest.json"), "utf8"));
+    const end = stageEnd(runDir);
+    expect(end.dropped).toEqual(expect.arrayContaining(manifest.items.filter((i: { shown: boolean | null }) => i.shown === false).map((i: { id: string }) => i.id)));
+    expect(end.context_sha256).toBe(manifest.context_sha256);
+    expect(manifest.items.filter((i: { kind: string }) => i.kind === "instructions").every((i: { shown: unknown }) => i.shown === null)).toBe(true);
+  });
+  it("snapshots hold the text that went into the prompt", async () => {
+    // Characters the prompt escapes: the snapshot must hold the escaped block the agent saw, not the raw file.
+    const { prompt, runDir } = await firstWake("change src/Button.tsx to use the rsuite Button", true, (s) =>
+      write(path.join(s.project.paths.agentsDir, "frontend", "memory", "lint.md"), "rsuite <b>lint</b> & rule\n"));
+    expect(prompt).toContain("&lt;b&gt;lint&lt;/b&gt; &amp; rule");
+    const dir = path.join(runDir, "stages", "assemble-r1");
+    const manifest = JSON.parse(fs.readFileSync(path.join(dir, "context-manifest.json"), "utf8"));
+    for (const i of manifest.items.filter((x: { kind: string; shown: boolean | null }) => (x.kind === "memory" || x.kind === "persona") && x.shown)) {
+      expect(prompt).toContain(fs.readFileSync(path.join(dir, "content", `${i.sha256}.txt`), "utf8").trim());
+    }
+    expect(manifest.items.some((i: { kind: string; shown: boolean }) => i.kind === "memory" && i.shown)).toBe(true);
+  });
+  it("a manifest that cannot be written is reported on the event and does not stop the run", async () => {
+    const { runDir } = await firstWake("change src/Button.tsx to use the rsuite Button", true, (s) => {
+      write(path.join(s.runDir, "stages", "assemble-r1"), "in the way: a file where the folder should be\n");
+    });
+    expect(stageEnd(runDir).manifest_error).toEqual(expect.any(String));
+    expect(JSON.parse(fs.readFileSync(path.join(runDir, "state.json"), "utf8")).outcome).toBe("completed");
+  });
 });

@@ -28,7 +28,7 @@ import { taskReferences } from "./task-references.js";
 import { contextItemBytes, type ContextItem } from "../packages/lyceum-ctx-tool/src/core/context-select.js";
 import { memoryRetrievalItems, memoryRetrievalQuery } from "./memory-retrieval-context.js";
 import { assembleWake, PIPELINE_MEMORY_DEFAULTS } from "./assemble-wake.js";
-import { sealManifest } from "./context-manifest.js";
+import { sealManifest, writeManifest, type BuiltManifest } from "./context-manifest.js";
 import { stageLogger } from "./stage-log.js";
 import { retrieveMemory, type MemoryRetrievalResult } from "./memory-retrieval.js";
 import { buildSystemPromptParts, buildUserPromptWithSelection, pickMessages } from "./prompt.js";
@@ -1060,7 +1060,7 @@ export class RunSession {
       opts.tidy === true || state.tidy === true ? null : (resolveMemoryRetrievalSettings(project) ?? (pipelineAssemble ? PIPELINE_MEMORY_DEFAULTS : null));
     let assembledPersona: { name: string; source: string; text: string } | undefined;
     let assembledSkills: { name: string; dir: string; file: string; text: string; truncated: boolean }[] = [];
-    let assembledManifestFile: string | undefined;
+    let assembled: { manifest: BuiltManifest; stageDir: string } | undefined;
     if (memorySettings) {
       try {
         const query = memoryRetrievalQuery(unread, this.initialPointerTaskText(unread));
@@ -1079,7 +1079,7 @@ export class RunSession {
           retrieved = a.retrieved;
           if (a.persona) assembledPersona = { name: a.persona.name, source: a.persona.agentMd, text: a.persona.text };
           assembledSkills = a.skills;
-          assembledManifestFile = a.manifestFile;
+          assembled = { manifest: a.manifest, stageDir: a.stageDir };
         } else {
           retrieved = retrieveMemory(query, agent, memorySettings);
         }
@@ -1110,18 +1110,27 @@ export class RunSession {
           : coordinate && state.implementers?.length ? this.completionBlock() : undefined,
       },
     );
-    if (assembledManifestFile) {
-      // The selector runs after assembly: what it dropped was found but never shown, and the manifest must say so.
+    if (assembled) {
+      // The selector runs after assembly. Seal the manifest with what it dropped and write it once: the record on disk never claims
+      // content was shown that the agent did not get. A manifest that cannot be written is reported, and the run goes on.
       const dropped = new Set(userBuilt.selection.excluded.map((x) => x.id));
-      const sealed = sealManifest(assembledManifestFile, dropped);
+      const sealed = sealManifest(assembled.manifest, dropped);
+      let manifest: string | undefined;
+      let manifestError: string | undefined;
+      try {
+        manifest = writeManifest(assembled.stageDir, sealed);
+      } catch (e) {
+        manifestError = (e as Error).message.split("\n")[0];
+      }
       stageLogger(log).end("assemble", {
         agent: agent.name,
         persona: assembledPersona?.name ?? null,
         skills: sealed.items.filter((x) => x.kind === "skill" && x.shown).map((x) => x.id.slice("skill:".length)),
         missing_skills: sealed.missing_skills,
-        dropped: sealed.items.filter((x) => !x.shown).map((x) => x.id),
+        // Everything the selector dropped, manifest item or not (a provider block, a queued mail title).
+        dropped: [...dropped],
         context_sha256: sealed.context_sha256,
-        manifest: assembledManifestFile,
+        ...(manifest ? { manifest } : { manifest_error: manifestError ?? "unknown" }),
       });
     }
     const userParts = userBuilt.parts;

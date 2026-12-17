@@ -12,12 +12,15 @@ export interface ManifestItem {
   reason: string;
   scope?: string;
   score?: number;
-  /** False when the context selector dropped it: it was found but the agent was never shown it. */
-  shown: boolean;
+  /**
+   * true: placed in the prompt. false: found, but the context selector dropped it, so the agent was never shown it.
+   * null: loaded by the runtime itself (the repo's AGENTS.md / CLAUDE.md), which lyceum cannot see: unverified either way.
+   */
+  shown: boolean | null;
   bytes: number;
 }
 /** What a caller hands over: `text` is the exact content shown, kept as a snapshot next to the manifest and not inside it. */
-export type ManifestItemInput = Omit<ManifestItem, "shown" | "bytes"> & { text: string };
+export type ManifestItemInput = Omit<ManifestItem, "shown" | "bytes"> & { text: string; viaRuntime?: boolean };
 export interface ContextManifest {
   schema_version: 2;
   stage: "assemble";
@@ -28,14 +31,14 @@ export interface ContextManifest {
   persona_override: string | null;
   /** Skills a task or the chosen persona asked for that no skill folder had. */
   missing_skills: string[];
-  /** Over the items the agent was actually shown. */
+  /** Over every item except the ones the selector dropped (runtime-loaded items count: their content shapes the run). */
   context_sha256: string;
 }
 
 export const sha256Of = (text: string): string => crypto.createHash("sha256").update(text).digest("hex");
 
 const contextHash = (items: readonly ManifestItem[]): string =>
-  sha256Of(items.filter((x) => x.shown).map((x) => `${x.kind}:${x.source}:${x.sha256}`).join("\n"));
+  sha256Of(items.filter((x) => x.shown !== false).map((x) => `${x.kind}:${x.source}:${x.sha256}`).join("\n"));
 
 export interface BuiltManifest extends ContextManifest {
   /** Not serialized: the content behind each item, for `writeManifest` to snapshot. */
@@ -52,7 +55,7 @@ export function buildManifest(i: {
 }): BuiltManifest {
   const sorted = [...i.items].sort((a, b) => a.source.localeCompare(b.source));
   const snapshots = new Map(sorted.map((x) => [x.sha256, x.text] as const));
-  const items: ManifestItem[] = sorted.map(({ text, ...rest }) => ({ ...rest, shown: true, bytes: Buffer.byteLength(text, "utf8") }));
+  const items: ManifestItem[] = sorted.map(({ text, viaRuntime, ...rest }) => ({ ...rest, shown: viaRuntime ? null : true, bytes: Buffer.byteLength(text, "utf8") }));
   return {
     schema_version: 2,
     stage: "assemble",
@@ -81,11 +84,11 @@ export function writeManifest(stageDir: string, m: BuiltManifest | ContextManife
   return file;
 }
 
-/** After the prompt is built: mark the items the selector dropped as not shown, and re-hash over what the agent actually got. */
-export function sealManifest(file: string, droppedIds: ReadonlySet<string>): ContextManifest {
-  const m = JSON.parse(fs.readFileSync(file, "utf8")) as ContextManifest;
-  m.items = m.items.map((x) => (droppedIds.has(x.id) ? { ...x, shown: false } : x));
-  m.context_sha256 = contextHash(m.items);
-  fs.writeFileSync(file, `${JSON.stringify(m, null, 2)}\n`);
-  return m;
+/**
+ * After the prompt is built: a copy with the items the selector dropped marked as not shown and the hash redone. Pure, so the manifest
+ * is written once, already sealed: a record on disk never claims content was shown that the agent did not get.
+ */
+export function sealManifest(m: BuiltManifest, droppedIds: ReadonlySet<string>): BuiltManifest {
+  const items = m.items.map((x) => (droppedIds.has(x.id) && x.shown === true ? { ...x, shown: false } : x));
+  return { ...m, items, context_sha256: contextHash(items) };
 }

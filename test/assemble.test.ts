@@ -51,6 +51,7 @@ describe("assemble", () => {
     });
     expect(a.persona?.name).toBe("frontend");
     expect(a.manifest.persona_candidates.map((c) => c.name)).toEqual(["frontend", "backend"]);
+    expect(a.manifest.items.filter((i) => i.kind === "instructions").every((i) => i.shown === null)).toBe(true);
     expect(a.manifest.items.map((i) => [i.kind, path.basename(i.source)])).toEqual([
       ["instructions", "CLAUDE.md"],
       ["persona", "AGENT.md"],
@@ -126,6 +127,21 @@ describe("personaDirs", () => {
       const none = assemble({ ...input, taskText: "rsuite", override: "none" });
       expect(none.skills).toEqual([]);
     });
+  });
+
+  it("snapshots the persona and skill text as the prompt places it: trimmed", () => {
+    const root = tmp();
+    write(path.join(root, "frontend", "AGENT.md"), "\n\n  # frontend\n\n");
+    const fe = path.join(root, "frontend");
+    const sk = tmp();
+    write(path.join(sk, "s", "SKILL.md"), "  indented first line\n\n");
+    const a = assemble({
+      taskText: "x", override: "frontend", round: 1, candidates: [{ name: "frontend", dir: fe, memory: 0 }], instructionFiles: [],
+      taskSkills: ["s"], skillRoots: [{ scope: "project", dir: sk }],
+    });
+    expect(a.manifest.snapshots.get(a.manifest.items.find((i) => i.kind === "persona")!.sha256)).toBe("# frontend");
+    expect(a.manifest.snapshots.get(a.manifest.items.find((i) => i.kind === "skill")!.sha256)).toBe("indented first line");
+    expect(a.persona?.text.trim()).toBe("# frontend");
   });
 });
 
