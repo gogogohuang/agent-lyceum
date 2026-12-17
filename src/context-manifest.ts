@@ -31,16 +31,18 @@ export interface ContextManifest {
   persona_override: string | null;
   /** Skills a task or the chosen persona asked for that no skill folder had. */
   missing_skills: string[];
+  /** Every id the context selector dropped, manifest item or not (a provider block, a queued mail title): set when the manifest is sealed. */
+  dropped: string[];
   /** Things that were skipped rather than failing the wake, e.g. a persona.yaml that does not parse. */
   warnings: string[];
-  /** Over every item except the ones the selector dropped (runtime-loaded items count: their content shapes the run). */
+  /** Over every item except the ones the selector dropped (runtime-loaded items count: their content shapes the run), plus the ids that were dropped. */
   context_sha256: string;
 }
 
 export const sha256Of = (text: string): string => crypto.createHash("sha256").update(text).digest("hex");
 
-const contextHash = (items: readonly ManifestItem[]): string =>
-  sha256Of(items.filter((x) => x.shown !== false).map((x) => `${x.kind}:${x.source}:${x.sha256}`).join("\n"));
+const contextHash = (items: readonly ManifestItem[], dropped: readonly string[]): string =>
+  sha256Of([...items.filter((x) => x.shown !== false).map((x) => `${x.kind}:${x.source}:${x.sha256}`), ...[...dropped].sort().map((id) => `dropped:${id}`)].join("\n"));
 
 export interface BuiltManifest extends ContextManifest {
   /** Not serialized: the content behind each item, for `writeManifest` to snapshot. */
@@ -69,7 +71,8 @@ export function buildManifest(i: {
     persona_override: i.override ?? null,
     missing_skills: i.missingSkills ?? [],
     warnings: i.warnings ?? [],
-    context_sha256: contextHash(items),
+    dropped: [],
+    context_sha256: contextHash(items, []),
     snapshots,
   };
 }
@@ -106,5 +109,6 @@ export function writeManifest(stageDir: string, m: BuiltManifest | ContextManife
  */
 export function sealManifest(m: BuiltManifest, droppedIds: ReadonlySet<string>): BuiltManifest {
   const items = m.items.map((x) => (droppedIds.has(x.id) && x.shown === true ? { ...x, shown: false } : x));
-  return { ...m, items, context_sha256: contextHash(items) };
+  const dropped = [...droppedIds].sort();
+  return { ...m, items, dropped, context_sha256: contextHash(items, dropped) };
 }

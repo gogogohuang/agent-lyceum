@@ -1072,9 +1072,12 @@ export class RunSession {
           // The original task's lines plus every follow-up's (`resume --task-file`; an automatic fix follow-up has none and changes nothing).
           // Read with the task-file cap, not the 64 KB prompt cap: a long task must not push its closing `---` out of view.
           const readDirective = (f: string) => readFileCapped(f, TASK_FILE_MAX)?.text ?? "";
-          const followupFiles = fs.existsSync(path.join(runDir, "followups"))
-            ? fs.readdirSync(path.join(runDir, "followups")).filter((f) => /^\d+\.md$/.test(f)).sort((a, b) => parseInt(a, 10) - parseInt(b, 10))
-            : [];
+          let followupFiles: string[] = [];
+          try {
+            followupFiles = fs.readdirSync(path.join(runDir, "followups")).filter((f) => /^\d+\.md$/.test(f)).sort((a, b) => parseInt(a, 10) - parseInt(b, 10));
+          } catch {
+            // No follow-ups, or a folder that cannot be listed: the original task's lines still apply.
+          }
           const directives = taskDirectives(readDirective(path.join(runDir, "task.md")) || (userTask?.text ?? ""), followupFiles.map((f) => readDirective(path.join(runDir, "followups", f))));
           const taskPersona = directives.persona;
           stageLogger(log).start("assemble", { agent: agent.name, round: state.rounds + 1 });
@@ -1138,7 +1141,7 @@ export class RunSession {
         missing_skills: sealed.missing_skills,
         warnings: sealed.warnings,
         // Everything the selector dropped, manifest item or not (a provider block, a queued mail title).
-        dropped: [...dropped],
+        dropped: sealed.dropped,
         context_sha256: sealed.context_sha256,
         ...(manifest ? { manifest } : { manifest_error: manifestError ?? "unknown" }),
       });

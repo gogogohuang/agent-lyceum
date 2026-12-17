@@ -38,8 +38,18 @@ describe("context manifest", () => {
     const m = buildManifest({ round: 1, items: [item("a.md", "x"), item("b.md", "y")], candidates: [] });
     const sealed = sealManifest(m, new Set(["memret:b.md"]));
     expect(sealed.items.map((i) => [i.source, i.shown])).toEqual([["a.md", true], ["b.md", false]]);
-    expect(sealed.context_sha256).toBe(buildManifest({ round: 1, items: [item("a.md", "x")], candidates: [] }).context_sha256);
+    // Deterministic, and it does not hash the dropped item's content: changing b.md changes nothing.
+    const again = sealManifest(buildManifest({ round: 1, items: [item("a.md", "x"), item("b.md", "CHANGED")], candidates: [] }), new Set(["memret:b.md"]));
+    expect(again.context_sha256).toBe(sealed.context_sha256);
+    expect(sealed.context_sha256).not.toBe(m.context_sha256);
     expect(m.items[1]!.shown).toBe(true);
+  });
+  it("records every id the selector dropped, manifest item or not, and the hash covers them", () => {
+    const m = buildManifest({ round: 1, items: [item("a.md", "x")], candidates: [] });
+    const sealed = sealManifest(m, new Set(["environment:repository"]));
+    expect(sealed.dropped).toEqual(["environment:repository"]);
+    expect(sealed.items[0]!.shown).toBe(true);
+    expect(sealed.context_sha256).not.toBe(sealManifest(m, new Set()).context_sha256);
   });
   it("an item the runtime loads itself is neither shown nor dropped: shown is null and it stays in the hash", () => {
     const rt = { ...item("AGENTS.md", "rules"), kind: "instructions" as const, id: "instructions:AGENTS.md", viaRuntime: true };

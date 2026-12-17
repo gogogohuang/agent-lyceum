@@ -112,6 +112,21 @@ describe("resolveSkills", () => {
     fs.symlinkSync(path.join(outside, "dir"), path.join(project, "dirleak"));
     expect(resolveSkills(["leak", "dirleak"], roots)).toMatchObject({ found: [], missing: ["leak", "dirleak"] });
   });
+  it("rejects a skill folder that links out even when its SKILL.md links back in", () => {
+    const { roots, project } = lib();
+    const outside = tmp();
+    write(path.join(project, "real", "SKILL.md"), "inside\n");
+    fs.symlinkSync(path.join(project, "real", "SKILL.md"), path.join(outside, "SKILL.md"));
+    fs.symlinkSync(outside, path.join(project, "trick"));
+    expect(resolveSkills(["trick"], roots)).toMatchObject({ found: [], missing: ["trick"] });
+  });
+  it("keeps the decoded text within the cap even when the bytes decode to something longer", () => {
+    const { roots, project } = lib();
+    fs.mkdirSync(path.join(project, "bin"), { recursive: true });
+    fs.writeFileSync(path.join(project, "bin", "SKILL.md"), Buffer.alloc(MAX_SKILL_BYTES, 0xff));
+    const s = resolveSkills(["bin"], roots).found[0]!;
+    expect(Buffer.byteLength(s.text)).toBeLessThanOrEqual(MAX_SKILL_BYTES);
+  });
   it("still follows a link that stays inside its root", () => {
     const { roots, project } = lib();
     write(path.join(project, "real", "SKILL.md"), "real\n");

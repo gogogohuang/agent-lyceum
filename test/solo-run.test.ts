@@ -320,6 +320,11 @@ describe("solo pipeline: assemble per task", () => {
     }
     expect(manifest.items.some((i: { kind: string; shown: boolean }) => i.kind === "memory" && i.shown)).toBe(true);
   });
+  it("a follow-ups folder that cannot be listed does not switch assembly off", async () => {
+    const { prompt, runDir } = await firstWake("change src/Button.tsx to use the rsuite Button", true, (s) => write(path.join(s.runDir, "followups"), "a file where the folder should be\n"));
+    expect(prompt).toContain("frontend persona text");
+    expect(fs.existsSync(path.join(runDir, "stages", "assemble-r1", "context-manifest.json"))).toBe(true);
+  });
   it("wake metrics give the agent's lint.md and the persona's lint.md separate ids too", async () => {
     const { runDir } = await firstWake("change src/Button.tsx to use the rsuite Button", true, (s) => {
       const own = path.join(s.project.paths.agentsDir, "fe-member", "memory");

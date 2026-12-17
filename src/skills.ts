@@ -25,29 +25,41 @@ export interface ResolvedSkills {
 
 const SKILL_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 
-/** True when `file` really lives under `root`: symlinks are resolved first, so a link cannot lead out of the skill folder. */
-function insideRoot(root: string, file: string): boolean {
+/** True when `target` really lives under `root`: symlinks are resolved first, so a link cannot lead out of the skill folder. */
+function insideRoot(root: string, target: string): boolean {
   try {
-    const rel = path.relative(fs.realpathSync(root), fs.realpathSync(file));
+    const rel = path.relative(fs.realpathSync(root), fs.realpathSync(target));
     return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
   } catch {
     return false;
   }
 }
 
+/** Cuts `text` so its UTF-8 form fits `max` bytes (bad bytes decode to a 3-byte replacement character, so the bytes read are not the bytes kept). */
+function fitBytes(text: string, max: number): { text: string; cut: boolean } {
+  if (Buffer.byteLength(text, "utf8") <= max) return { text, cut: false };
+  let out = text;
+  while (Buffer.byteLength(out, "utf8") > max) out = out.slice(0, Math.floor(out.length * 0.9));
+  return { text: out, cut: true };
+}
+
 /** Reads at most the cap (plus one byte, to know it was cut), never the whole file. Any failure is "not there". */
 function readCapped(root: string, file: string): { text: string; truncated: boolean } | undefined {
   try {
-    if (!insideRoot(root, file) || !fs.statSync(file).isFile()) return undefined;
+    // Both the folder and the file: a folder that links out must not be rescued by a SKILL.md that links back in.
+    if (!insideRoot(root, path.dirname(file)) || !insideRoot(root, file) || !fs.statSync(file).isFile()) return undefined;
     const fd = fs.openSync(file, "r");
     try {
       const buf = Buffer.alloc(MAX_SKILL_BYTES + 1);
-      const n = fs.readSync(fd, buf, 0, buf.length, 0);
-      if (n <= MAX_SKILL_BYTES) return { text: buf.subarray(0, n).toString("utf8"), truncated: false };
-      // Cut at a character boundary so the text stays valid UTF-8 and still fits the cap.
-      let end = MAX_SKILL_BYTES;
-      while (end > 0 && (buf[end]! & 0xc0) === 0x80) end--;
-      return { text: buf.subarray(0, end).toString("utf8"), truncated: true };
+      let n = 0;
+      // A read may return less than asked: keep going until the buffer is full or the file ends.
+      for (let got = 1; got > 0 && n < buf.length; n += got) got = fs.readSync(fd, buf, n, buf.length - n, n);
+      const over = n > MAX_SKILL_BYTES;
+      // Cut at a character boundary so the text stays valid UTF-8.
+      let end = Math.min(n, MAX_SKILL_BYTES);
+      if (over) while (end > 0 && (buf[end]! & 0xc0) === 0x80) end--;
+      const fit = fitBytes(buf.subarray(0, end).toString("utf8"), MAX_SKILL_BYTES);
+      return { text: fit.text, truncated: over || fit.cut };
     } finally {
       fs.closeSync(fd);
     }

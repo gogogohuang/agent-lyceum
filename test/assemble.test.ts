@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { assemble, personaDirs } from "../src/assemble.js";
+import { MAX_SKILL_BYTES } from "../src/skills.js";
 import { parseTaskPersona } from "../src/task.js";
 import { write } from "./helpers.js";
 
@@ -161,5 +162,16 @@ describe("personaDirs", () => {
     const brokenChosen = assemble({ taskText: "x", override: "broken", round: 1, instructionFiles: [], candidates: [{ name: "broken", dir: bad, memory: 0 }] });
     expect(brokenChosen.persona?.name).toBe("broken");
     expect(brokenChosen.skills).toEqual([]);
+  });
+
+  it("a skill cut at the cap snapshots the cut notice the prompt carries, so it hashes differently from one that just fits", () => {
+    const sk = tmp();
+    write(path.join(sk, "fits", "SKILL.md"), "z".repeat(MAX_SKILL_BYTES));
+    write(path.join(sk, "cut", "SKILL.md"), "z".repeat(MAX_SKILL_BYTES + 1));
+    const a = assemble({ taskText: "x", round: 1, candidates: [], instructionFiles: [], taskSkills: ["fits", "cut"], skillRoots: [{ scope: "project", dir: sk }] });
+    const [cut, fits] = ["skill:cut", "skill:fits"].map((id) => a.manifest.items.find((i) => i.id === id)!);
+    expect(a.manifest.snapshots.get(cut!.sha256)).toContain("[skill truncated");
+    expect(a.manifest.snapshots.get(fits!.sha256)).not.toContain("[skill truncated");
+    expect(cut!.sha256).not.toBe(fits!.sha256);
   });
 });

@@ -95,7 +95,8 @@ export function assemble(i: AssembleInput): Assembled {
   const resolved = resolveSkills(skillNames, i.skillRoots ?? []);
   const skills = resolved.found.map((s) => ({ ...s, reason: taskSet.has(s.name) ? ("task" as const) : ("persona" as const) }));
   for (const s of skills) {
-    const shownText = s.text.trim();
+    // The prompt adds this notice to a cut skill, so it belongs to the text that is hashed and kept.
+    const shownText = `${s.text.trim()}${s.truncated ? "\n[skill truncated: read the file for the rest]" : ""}`;
     items.push({ id: `skill:${s.name}`, kind: "skill", source: s.file, sha256: sha256Of(shownText), reason: s.reason, scope: s.scope, text: shownText });
   }
   const manifest = buildManifest({
