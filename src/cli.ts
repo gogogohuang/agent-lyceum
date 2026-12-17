@@ -875,11 +875,11 @@ program
 
 const proposals = program
   .command("proposals")
-  .summary("List, or have the lead decide, lesson and decision proposals of agents that ran alone")
+  .summary("List or review lesson and decision proposals of agents that ran alone")
   .description(
-    "Agents that run alone (`run --agent`, `call -p`) write lesson and decision proposals; only the lead decides them.\n\n" +
-      "Subcommands:\n  - list: show the proposals (reads only)\n  - review: wake the lead once to accept or reject the pending ones and write the records\n  - from-pr: wake the lead once for pull-request comments a later commit changed\n\n" +
-      "None of these writes a proposal or a record itself. A review or a from-pr wake that leaves the records wrong is rolled back.",
+    "Agents that run alone (`run --agent`, `call -p`) write lesson and decision proposals; the lead or an independent reviewer decides them.\n\n" +
+      "Subcommands:\n  - list: show the proposals (reads only)\n  - review: wake the lead or specify --reviewer for independent Solo review\n  - from-pr: wake the lead once for pull-request comments a later commit changed\n\n" +
+      "Independent review saves validated findings on behalf of a read-only reviewer. A review or a from-pr wake that leaves the records wrong is rolled back.",
   );
 
 proposals
@@ -896,9 +896,10 @@ proposals
 
 proposals
   .command("review")
-  .description("Wake the project's lead once to decide the pending proposals.\n\n  - needs the project to itself: refused while a run or a `call -p` is active\n  - the lead may write only the records and the proposals\n  - an incomplete decision, a deleted record or proposal, or a records kind over budget undoes the whole review")
+  .description("Review pending proposals with the lead or a read-only independent reviewer.\n\n  - needs the project to itself: refused while a run or a `call -p` is active\n  - the lead may write only the records and the proposals\n  - an incomplete decision, a deleted record or proposal, or a records kind over budget undoes the whole review")
   .option("-p, --project <name>")
-  .action(async (opts: { project?: string }) => {
+  .option("--reviewer <name>", "use a read-only reviewer on a different runtime for attributable Solo proposals")
+  .action(async (opts: { project?: string; reviewer?: string }) => {
     try {
       const pr = loadProject(opts.project);
       if (pendingProposals(pr).length === 0) {
@@ -908,12 +909,15 @@ proposals
       const res = validateProject(pr);
       for (const i of res.issues) console.error(`${i.level === "error" ? "ERROR" : "warn "}  ${i.message}`);
       if (!res.ok) fail("Configuration is invalid; fix the errors above (see `agent-lyceum doctor`).");
-      await preflight(pr);
+      if (opts.reviewer !== undefined) {
+        const reviewer = resolveCallAgent(pr.home, opts.reviewer, pr.name);
+        await preflight(callProject(pr.home, reviewer, pr.dir, path.join(callsDir(pr.home), "preflight")));
+      } else await preflight(pr);
       const lease = takeLock(pr, `review-${tidyStamp()}`, { exclusive: true });
       const cancel = cancelOnSignals();
       let r: Awaited<ReturnType<typeof reviewProposals>>;
       try {
-        r = await reviewProposals({ project: pr, signal: cancel.signal });
+        r = await reviewProposals({ project: pr, reviewer: opts.reviewer, signal: cancel.signal });
       } finally {
         cancel.dispose();
         lease.release();

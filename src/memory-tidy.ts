@@ -3,7 +3,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { realInvoker, type Invoker } from "./adapters/index.js";
+import { realInvoker, type Invoker, type WakeResult } from "./adapters/index.js";
 import type { ResolvedAgent, ResolvedProject } from "./config.js";
 import type { TidySettings } from "./schema.js";
 import { atomicWrite } from "./fs-util.js";
@@ -393,7 +393,9 @@ export interface RollbackWake {
   invoker?: Invoker;
   signal?: AbortSignal;
   /** Problems with what the wake left behind; a throw counts as a failed wake. */
-  check: () => string[];
+  check: (result: WakeResult) => string[];
+  /** A single prompt-only invocation, with no tidy overrides, filesystem grants or fallback. */
+  promptOnlyReviewer?: ResolvedAgent;
   /** Runs once the wake is accepted, before the snapshot is dropped. */
   onSuccess?: () => void;
   /**
@@ -428,7 +430,7 @@ export async function wakeWithRollback(j: RollbackWake): Promise<{ ok: true } | 
   requireRuntimeAccess(j.project.home);
   const { project } = j;
   // Maintenance wakes (tidy, proposals review, from-pr) never use the agent's task model: the `tidy` setting, else the runtime CLI default.
-  const agent = tidyAgent(project.agents[j.agentName]!, project.tidy);
+  const agent = j.promptOnlyReviewer ?? tidyAgent(project.agents[j.agentName]!, project.tidy);
   const watched = [commonFile(project)].filter((f) => fs.existsSync(f));
   const watchedBefore = watched.map((f) => fs.readFileSync(f, "utf8"));
   const othersBefore = j.others.map((d) => fingerprint(d));
@@ -464,7 +466,9 @@ export async function wakeWithRollback(j: RollbackWake): Promise<{ ok: true } | 
     timeoutSec: project.dispatcher.wake_timeout_sec,
     signal: j.signal,
     logDir: path.join(j.workDir, "log"),
-    policy,
+    ...(j.promptOnlyReviewer
+      ? { classifyOnly: true, policy: { allowDirs: [], allowFiles: [], readDirs: [], deny: [] } }
+      : { policy }),
   }).catch((e: Error) => ({ ok: false, text: "", exitCode: null, timedOut: false, error: e.message }));
   if (!result.ok) return fail([`the wake-up failed: ${result.error ?? "unknown error"}`]);
 
@@ -477,7 +481,7 @@ export async function wakeWithRollback(j: RollbackWake): Promise<{ ok: true } | 
     watched.forEach((f, i) => {
       if (!fs.existsSync(f) || fs.readFileSync(f, "utf8") !== watchedBefore[i]) problems.push(`the agent changed ${f}, which a tidy may not touch`);
     });
-    problems.push(...j.check());
+    if (!j.promptOnlyReviewer || !problems.length) problems.push(...j.check(result));
     if (!problems.length) j.onSuccess?.();
   } catch (e) {
     problems = [...problems, `the tidy could not be checked or finished: ${(e as Error).message}`];

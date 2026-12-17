@@ -294,7 +294,7 @@ agent-lyceum 會驗證結果：整理前存在的每個檔案，都必須還在�
 
 ## proposals
 
-**用法:** `proposals list [-p name]` · `proposals review [-p name]` · `proposals from-pr <PR#> [-p name] [--dry-run]`
+**用法:** `proposals list [-p name]` · `proposals review [-p name] [--reviewer name]` · `proposals from-pr <PR#> [-p name] [--dry-run]`
 
 單獨執行的 agent（`run --agent` 或 `call -p`）不屬於任何團隊，它學到的東西沒有路徑進入專案 records，因為只有 lead 能寫 records。它可以改寫**提案**：在專案資料夾的 `proposals/lessons/` 或 `proposals/decisions/`（與 `shared/` 同層，不在 `records/` 之下）寫一個 Markdown 檔，`status: proposed`，寫下觀察到的事實、對原因的推測，以及至少一項 `evidence`（檔案路徑加行號與 commit、commit、信件，或指令加重點輸出）。檔名以這次 run 的短 id 開頭，prompt 會直接給它字面值。它只能新增與修改自己的 `proposed` 檔：在那裡寫的其他東西，以及寫進 records 的東西，都會被還原並回報。
 
@@ -303,7 +303,11 @@ agent-lyceum 會驗證結果：整理前存在的每個檔案，都必須還在�
 只有 lead 能決議提案：收下就**新建**一筆正式 record，並把提案標為 `status: accepted`、`accepted_as: <kind>/<id>`、`decided: <日期>`；拒絕就寫 `reject_reason` 與 `decided`。一般 run 的 lead 會看到待審提案（最多 10 筆，最舊的在前，附證據可驗證的程度），而 `accepted` 或 `rejected` 的決議不完整時，它的 `done` 會被拒絕。待審的提案永遠不擋 `done`。
 
 - `proposals list`：顯示有幾筆待審、最舊日期、證據與每一筆不完整的決議。不改任何東西。`status` 與 `doctor` 也會提示待審數量。
-- `proposals review`：給沒有一般 run 的專案（只有 `run --agent` 或 `call -p`）用，喚醒 lead 一次，由它決議待審提案並寫 records。它需要獨占專案（有 run 或 `call -p` 在執行時會被拒絕）；lead 只能寫 records 與 proposals；決議不完整、有 record 或提案被刪、已決議的提案被改、某類 records 超過 12 KB，或缺少報告 `proposals/.reviews/<時間戳>.md`，整個 review 都會還原。`proposals review` 與 `proposals list` 自己不會寫任何提案或 record，也沒有替你收下或拒絕的指令。
+- `proposals review`：給沒有一般 run 的專案（只有 `run --agent` 或 `call -p`）用，喚醒 lead 一次，由它決議待審提案並寫 records。它需要獨占專案（有 run 或 `call -p` 在執行時會被拒絕）；lead 只能寫 records 與 proposals；決議不完整、有 record 或提案被刪、已決議的提案被改、某類 records 超過 12 KB，或缺少報告 `proposals/.reviews/<時間戳>.md`，整個 review 都會還原。未指定 reviewer 時沿用 Lead 與 tidy 設定。
+- `proposals review -p demo --reviewer cli-reviewer` 可選用獨立審查。依序解析專案的 `reviewers`、`agents`、全域 agent。可在單人成員專案指定全域角色。指定的 Claude Code 或 Codex reviewer 只收到審查資料，工具停用，不使用 tidy 覆寫或 fallback。需要可用的 sandbox 和已明示信任的 runtime 環境，仍無 OS 讀取隔離。
+  - Solo 自行修正、驗證失敗、審查退回、未交付都可以提出 lesson。分開寫觀察、推測及複驗過的修法。提供完整 run ID、實作者名稱、專案內的 commit 或 `path: src/a.ts:42 @ <sha>`。僅有 mail 或 output 無法核准。已符合自動提升的決策不必再提案。
+  - 每批核對 Solo state 和 wake log，包含失敗嘗試。來源身分和 runtime 都須與 reviewer 不同。混合 runtime、紀錄不足、`call -p` 或 reviewer 無法使用時，整批保留待審。可用的 verify、review 與 ledger 資料只供核對。交付成功或不同模型都不能保證結論正確。
+  - reviewer 比對證據摘錄、適用範圍、重複與衝突。誤報和一次性環境問題應拒絕，根因未明可留待查。程式驗證回覆後，持獨占鎖寫入決議與新 record，失敗時還原。待查保留 `proposed`。在 `proposals/.reviews/` 查閱來源、證據、理由、核准位置、CLI runtime、指定模型或 CLI 預設值，以及可用的用量。這個選項不改變一般 Lead、tidy 或 from-pr 的寫入流程。
 - `proposals from-pr <PR#>`：喚醒 lead 一次，處理該 pull request 上、之後有 commit 真的改到那一行的 review 留言。倉庫取自專案 git `origin`，而且必須是 GitHub 倉庫。lead 直接寫 `records/lessons/` 或 `records/decisions/`（每筆留下的留言一個檔 `pr-<PR#>-<留言 id>.md`），並寫報告 `proposals/.reviews/<時間戳>.md`；它不寫提案。已經記錄、略過或封存的留言不會再拿出來。新 record 沒有在 `## Evidence` 底下原樣抄下留言並標出改到該行的 commit、records 或 proposals 底下還有其他檔案變動，或這次新增的 record 讓某類 records 超過 12 KB，整次喚醒都會還原。它和 `proposals review` 一樣需要獨占專案。`--dry-run` 只列出會拿給 lead 的留言，不取鎖。
 
 `tidy` 會把 `decided` 超過 30 天的已決議提案封存到 `proposals/.archive/<時間戳>/`；`tidy --undo` 可還原。

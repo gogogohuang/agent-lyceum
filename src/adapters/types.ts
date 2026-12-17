@@ -4,7 +4,7 @@ import type { WritePolicy } from "../policy.js";
 import type { AgentWorkspace } from "../worktree.js";
 
 export interface WakeInput {
-  /** Isolated, prompt-only solo classification. */
+  /** Isolated, prompt-only classification or independent proposal review. */
   classifyOnly?: boolean;
   project: ResolvedProject;
   agent: ResolvedAgent;
@@ -28,6 +28,9 @@ export interface WakeInput {
 }
 
 export interface WakeResult {
+  /** CLI selected by the adapter, independent of any claim in the reply. */
+  invokedRuntime?: string;
+  invokedModel?: string;
   ok: boolean;
   text: string;
   sessionId?: string;
