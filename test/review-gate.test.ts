@@ -4,7 +4,7 @@ import type { ResolvedProject } from "../src/config.js";
 
 function project(runtimes: Record<string, string>): ResolvedProject {
   const agents = Object.fromEntries(Object.entries(runtimes).map(([name, runtime]) => [name, { name, runtime }]));
-  return { lead: "lead", agents } as unknown as ResolvedProject;
+  return { lead: "lead", agents, pipeline: { enabled: false, maxReviewRounds: 2 } } as unknown as ResolvedProject;
 }
 
 describe("crossRuntimeBlock", () => {
@@ -177,4 +177,20 @@ it("requires a pass for the selected review head", () => {
   expect(crossRuntimeBlock(p, state, "worktree")).toContain("qa");
   state.reviews[0]!.head = head;
   expect(crossRuntimeBlock(p, state, "worktree")).toBeUndefined();
+});
+
+describe("crossRuntimeBlock with the solo pipeline", () => {
+  const authored = { implementers: [{ agent: "lead" }] };
+  it("does not block a solo run on review when the pipeline reviews it", () => {
+    const p = project({ lead: "claude-code", fe: "codex" });
+    p.solo = "run";
+    p.pipeline = { enabled: true, maxReviewRounds: 2 };
+    expect(crossRuntimeBlock(p, authored, "worktree")).toBeUndefined();
+  });
+  it("still blocks a solo run without the pipeline", () => {
+    const p = project({ lead: "claude-code", fe: "codex" });
+    p.solo = "run";
+    p.pipeline = { enabled: false, maxReviewRounds: 2 };
+    expect(crossRuntimeBlock(p, authored, "worktree")).toContain("external review");
+  });
 });

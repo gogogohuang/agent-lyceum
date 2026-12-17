@@ -55,6 +55,8 @@ export function crossRuntimeBlock(
     authors.add(role(i.agent));
   }
   if (project.solo && authors.size === 0) return undefined;
+  // The solo pipeline reviews the delivery itself after the run ends; the run does not wait for it.
+  if (project.solo && project.pipeline.enabled) return undefined;
   const authorRuntimes = new Set<string>();
   for (const name of authors) {
     const rt = runtimeOf(name);
