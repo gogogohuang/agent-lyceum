@@ -684,7 +684,7 @@ function runNames(project: ResolvedProject): string[] {
  * kept in the decision log (those files are copied as they stand), minus entries already held by Records.
  * Partial Solo runs need a passing delivery gate, live or captured by clear. Writes nothing.
  */
-function planPromotion(project: ResolvedProject): { entries: DecisionEntry[]; skipped: PromotionSkip[] } {
+function planPromotion(project: ResolvedProject, includeHeld = false): { entries: DecisionEntry[]; skipped: PromotionSkip[] } {
   const entries: DecisionEntry[] = [];
   const skipped: PromotionSkip[] = [];
   const claimed = new Set<string>();
@@ -712,7 +712,7 @@ function planPromotion(project: ResolvedProject): { entries: DecisionEntry[]; sk
         const text = bytes?.toString("utf8");
         const kept = completeKept(text, id, outcome, { runId, legacy: built.legacy });
         if (kept && (outcome === "completed" || bytes?.equals(Buffer.from(entry)))) {
-          if (!recordHolds(project, id)) entries.push({ id, text: kept, outcome });
+          if (includeHeld || !recordHolds(project, id)) entries.push({ id, text: kept, outcome });
         } else if (!kept) {
           const fm = text === undefined ? undefined : frontmatter(text);
           const reason = fm && fm.outcome !== outcome ? `kept outcome does not match live outcome ${outcome}` : SKIP_REASON;
@@ -722,7 +722,7 @@ function planPromotion(project: ResolvedProject): { entries: DecisionEntry[]; sk
         claimed.add(id);
         continue;
       }
-      if (recordHolds(project, id)) {
+      if (!includeHeld && recordHolds(project, id)) {
         claimed.add(id);
         continue;
       }
@@ -747,7 +747,7 @@ function planPromotion(project: ResolvedProject): { entries: DecisionEntry[]; sk
     const fm = frontmatter(text);
     if (!fm) continue;
     const outcome = fm.outcome;
-    if (recordHolds(project, id)) continue;
+    if (!includeHeld && recordHolds(project, id)) continue;
     const run = typeof fm.run === "string" ? fm.run : undefined;
     const built = run === undefined ? undefined : live.get(run);
     if (built && (built.outcome !== outcome || outcome === "partial" || built.unreviewed)) continue;
@@ -771,6 +771,12 @@ function planPromotion(project: ResolvedProject): { entries: DecisionEntry[]; sk
     entries.push({ id, text: kept, outcome });
   }
   return { entries, skipped };
+}
+
+/** Recheck the original delivery rules even when a record already occupies this ID. */
+export function reviewedDecisions(project: ResolvedProject) {
+  const plan = planPromotion(project, true);
+  return { ...plan, unheld: plan.entries.filter((e) => !recordHolds(project, e.id)) };
 }
 
 /** Decisions tidy should turn into records. Writes nothing. */

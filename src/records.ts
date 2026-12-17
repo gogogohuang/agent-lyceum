@@ -33,11 +33,10 @@ export interface ProjectRecord {
   invalid?: string;
 }
 
-function parseEntry(kind: RecordKind, file: string): ProjectRecord {
+export function parseEntry(kind: RecordKind, file: string, buf = readRegularFileNoFollow(file)): ProjectRecord {
   const id = path.basename(file, ".md");
   const fallback: ProjectRecord = { kind, id, file, status: "active", date: "", supersedes: [], title: path.basename(file), body: "" };
   // Never open a symlink (it could point into .archive/ or outside the tree) or a FIFO/device (it blocks the reader).
-  const buf = readRegularFileNoFollow(file);
   if (!buf) return { ...fallback, invalid: "not a readable regular file (symlinks and special files are never read)" };
   const text = buf.toString("utf8");
   const m = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n([\s\S]*))?$/.exec(text);
@@ -170,7 +169,11 @@ export function recordsOverBudget(project: ResolvedProject): { kind: RecordKind;
 
 /** Bytes the effective-active entries of a kind take in a prompt (each rendered whole, as `buildRecordsView` does). */
 export function activeRecordsBytes(project: ResolvedProject, kind: RecordKind): number {
-  return Buffer.byteLength(effectiveActive(listRecords(project, kind)).map(renderEntry).join("\n\n"));
+  return renderedBytes(effectiveActive(listRecords(project, kind)));
+}
+
+export function renderedBytes(records: ProjectRecord[]): number {
+  return Buffer.byteLength(records.map(renderEntry).join("\n\n"));
 }
 
 /**

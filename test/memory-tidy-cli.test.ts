@@ -174,3 +174,25 @@ describe("tidy → tidy --undo", { timeout: 60_000 }, () => {
     expect(r.err).toMatch(/unknown command/);
   });
 });
+
+it("previews, applies and undoes reviewed project memory without a runtime", { timeout: 60_000 }, () => {
+  const t = setup(() => ({ calls: [] }));
+  const dir = path.join(env.project().paths.runs, "20261217T010000000Z-abc12345");
+  write(path.join(dir, "state.json"), JSON.stringify({ outcome: "completed", started_at: "2026-12-17" }));
+  write(path.join(dir, "result.md"), "# Cache\n\n## Decisions\nUse a stable cache key.\n");
+  const args = ["tidy", "-p", "demo", "--agent", "lead", "--reuse"];
+  const before = fingerprint(t.memDir);
+  const dry = t.sync([...args, "all", "--dry-run"]);
+  expect(dry.code, dry.err).toBe(0);
+  const [plan] = JSON.parse(dry.out);
+  expect(plan.action).toBe("add");
+  expect(fingerprint(t.memDir)).toEqual(before);
+  expect(t.sync([...args, plan.id, "--layer", "global", "--approve", plan.approval]).code).toBe(1);
+  const applied = t.sync([...args, plan.id, "--approve", plan.approval]);
+  expect(applied.code, applied.err).toBe(0);
+  expect(fs.readFileSync(path.join(t.memDir, "reviewed.md"), "utf8")).toContain("stable cache key");
+  const undo = t.sync(["tidy", "-p", "demo", "--undo-reuse", JSON.parse(applied.out).id]);
+  expect(undo.code, undo.err).toBe(0);
+  expect(fingerprint(t.memDir)).toEqual(before);
+  expect(fs.existsSync(t.counter)).toBe(false);
+});

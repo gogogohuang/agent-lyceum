@@ -1,3 +1,4 @@
+import { reviewedTidy } from "../src/reviewed-tidy.js";
 import { startRecovery, record } from "../src/recovery.js";
 import { loadRunState } from "../src/run-store.js";
 import { spawnSync } from "node:child_process";
@@ -205,4 +206,24 @@ it.each(["confirmed", "environment", "unresolved", "false-positive", "superseded
   expect(invoker, r.problems.join(", ")).toHaveBeenCalledTimes(1);
   expect(r.accepted).toBe(status === "confirmed" ? 1 : 0);
   expect(listProposals(project())[0]?.status).toBe(status === "confirmed" ? "accepted" : "proposed");
+});
+
+it("binds Skill creation to the independently accepted record, even after the proposal is archived", async () => {
+  const p = project();
+  const record = "## Skill\ncache\n## Trigger\nCache miss\n## Steps\nRebuild cache\n## Verification\nSecond read hits";
+  const result = await reviewProposals({ project: p, reviewer: "fe-member", invoker: async () => reply([{ ...accept, record }]) });
+  expect(result.status).toBe("reviewed");
+  const opts = { reuse: id };
+  const rows = reviewedTidy(p, opts);
+  expect(rows).toMatchObject([{ action: "add", target: { skill: "cache" } }]);
+  if (!Array.isArray(rows) || !rows[0] || !("approval" in rows[0])) throw new Error("No approval");
+  const file = path.join(proposalsDir(p), id + ".md");
+  const archived = path.join(proposalsDir(p), ".archive", "20261217T120000Z", id + ".md");
+  fs.mkdirSync(path.dirname(archived), { recursive: true });
+  fs.renameSync(file, archived);
+  reviewedTidy(p, { ...opts, approve: rows[0].approval });
+  expect(fs.readFileSync(path.join(p.paths.skillsDir, "cache", "SKILL.md"), "utf8")).toContain("Second read hits");
+  expect(reviewedTidy(p, opts)).toMatchObject([{ action: "skip" }]);
+  fs.appendFileSync(path.join(recordsDir(p), id + ".md"), "changed");
+  expect(reviewedTidy(p, opts)).toMatchObject([{ action: "pending" }]);
 });
