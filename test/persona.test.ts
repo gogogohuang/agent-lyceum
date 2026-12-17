@@ -12,7 +12,7 @@ describe("globToRegExp", () => {
 
 describe("parsePersonaMeta", () => {
   it("defaults missing keys and rejects unknown ones", () => {
-    expect(parsePersonaMeta("scope: ['a/**']")).toEqual({ scope: ["a/**"], keywords: [] });
+    expect(parsePersonaMeta("scope: ['a/**']")).toEqual({ scope: ["a/**"], keywords: [], skills: [] });
     expect(() => parsePersonaMeta("nope: 1")).toThrow();
   });
 });

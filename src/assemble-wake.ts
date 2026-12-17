@@ -1,7 +1,6 @@
 import path from "node:path";
 import { assemble, personaDirs, personaInputs, type Assembled } from "./assemble.js";
 import type { ResolvedAgent, ResolvedProject } from "./config.js";
-import { writeManifest } from "./context-manifest.js";
 import {
   MEMORY_RETRIEVAL_DEFAULTS,
   retrieveMemory,
@@ -10,6 +9,7 @@ import {
   type MemoryRetrievalResult,
   type MemoryRetrievalSettings,
 } from "./memory-retrieval.js";
+import { memoryRetrievalIds, memoryRetrievalItems } from "./memory-retrieval-context.js";
 import { homePaths } from "./paths.js";
 import { PERSONA_SELECTION, PERSONA_WEIGHTS, scorePersonas } from "./persona.js";
 
@@ -24,6 +24,8 @@ export interface AssembleWakeInput {
   /** What the retrieval query is built from this wake. */
   query: string;
   override?: string;
+  /** `skills:` from the task file. */
+  taskSkills?: string[];
   settings: MemoryRetrievalSettings;
   /** The repo the agent works in; its AGENTS.md and CLAUDE.md are recorded as the fixed instructions. */
   repoDir: string;
@@ -32,7 +34,8 @@ export interface AssembleWakeInput {
 }
 export interface WakeAssembly extends Assembled {
   retrieved: MemoryRetrievalResult;
-  manifestFile: string;
+  /** Where the sealed manifest goes: the caller writes it once the context selector has run (see `sealManifest`). */
+  stageDir: string;
 }
 
 /** Retrieval settings a pipeline run uses when `dispatcher.memory_retrieval` is not turned on: memory is loaded per task either way. */
@@ -69,14 +72,22 @@ export function assembleWake(i: AssembleWakeInput): WakeAssembly {
   const extra = preview.persona ? [{ scope: "project" as const, dir: preview.persona.memoryDir }] : [];
   const retrieved = retrieveMemory(i.query, i.agent, i.settings, i.deps, extra);
 
+  // What the agent is shown for a memory is the whole block, not the bare excerpt: keep that, so a snapshot matches the prompt.
+  const ids = memoryRetrievalIds(retrieved);
+  const blocks = memoryRetrievalItems(retrieved);
   const assembled = assemble({
     taskText: i.taskText,
     ...(i.override ? { override: i.override } : {}),
     round: i.round,
     candidates,
     instructionFiles: [path.join(i.repoDir, "AGENTS.md"), path.join(i.repoDir, "CLAUDE.md")],
-    memories: retrieved.entries.map((e) => ({ source: e.path, scope: e.scope, score: e.score, text: e.excerpt })),
+    // The id is the one the context selector reports for this entry (`memret:` + the entry id), so a dropped one can be marked afterwards.
+    memories: retrieved.entries.map((e, n) => ({ id: ids[n]!, source: e.path, scope: e.scope, score: e.score, text: blocks[n]!.content })),
+    ...(i.taskSkills?.length ? { taskSkills: i.taskSkills } : {}),
+    skillRoots: [
+      { scope: "project", dir: i.project.paths.skillsDir },
+      { scope: "global", dir: homePaths(i.project.home).globalSkillsDir },
+    ],
   });
-  const manifestFile = writeManifest(path.join(i.runDir, "stages", `assemble-r${i.round}`), assembled.manifest);
-  return { ...assembled, retrieved, manifestFile };
+  return { ...assembled, retrieved, stageDir: path.join(i.runDir, "stages", `assemble-r${i.round}`) };
 }

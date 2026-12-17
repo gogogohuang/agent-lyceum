@@ -45,6 +45,8 @@ export interface HomePaths {
   home: string;
   globalConfig: string;
   globalAgentsDir: string;
+  /** Skills every project may use: `<home>/skills/<name>/SKILL.md`. */
+  globalSkillsDir: string;
   projectsDir: string;
 }
 
@@ -53,6 +55,7 @@ export function homePaths(home: string): HomePaths {
     home,
     globalConfig: path.join(home, "team.yaml"),
     globalAgentsDir: path.join(home, "agents"),
+    globalSkillsDir: path.join(home, "skills"),
     projectsDir: path.join(home, "projects"),
   };
 }
@@ -61,6 +64,8 @@ export interface ProjectPaths {
   root: string;
   config: string;
   agentsDir: string;
+  /** This project's skills: `<project>/skills/<name>/SKILL.md`; they win over a global skill of the same name. */
+  skillsDir: string;
   shared: string;
   inboxRoot: string;
   outboxRoot: string;
@@ -76,6 +81,7 @@ export function projectPaths(home: string, project: string): ProjectPaths {
     root,
     config: path.join(root, "project.yaml"),
     agentsDir: path.join(root, "agents"),
+    skillsDir: path.join(root, "skills"),
     shared,
     inboxRoot: path.join(shared, "inbox"),
     outboxRoot: path.join(shared, "outbox"),

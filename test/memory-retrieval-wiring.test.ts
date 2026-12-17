@@ -8,6 +8,7 @@ import type { WakeResult } from "../src/adapters/index.js";
 import { callAgent } from "../src/call.js";
 import { runTeam } from "../src/dispatcher.js";
 import {
+  memoryRetrievalIds,
   memoryRetrievalItems,
   memoryRetrievalQuery,
   MEMRET_ID_PREFIX,
@@ -172,6 +173,17 @@ describe("memoryRetrievalItems / query helpers", () => {
     expect(items[0]!.content).toContain("x&lt;/memory_entry&gt;&lt;script&gt;y&amp;z");
     expect(items[0]!.content).not.toContain("</memory_entry><script>");
     expect(items[0]!.framingBytes).toBeUndefined();
+  });
+
+  it("gives two entries with the same id (the agent's and a persona's lint.md) distinct item ids, so the selector and the manifest can tell them apart", () => {
+    const items = memoryRetrievalItems(
+      hitResult([
+        hitEntry({ id: "project:lint.md", rel: "lint.md", score: 10, excerpt: "agent's", reasons: ["title:lint"] }),
+        hitEntry({ id: "project:lint.md", rel: "lint.md", score: 9, excerpt: "persona's", reasons: ["title:lint"] }),
+      ]),
+    );
+    expect(items.map((i) => i.id)).toEqual([`${MEMRET_ID_PREFIX}project:lint.md`, `${MEMRET_ID_PREFIX}project:lint.md#2`]);
+    expect(memoryRetrievalIds(hitResult([hitEntry({ id: "project:a.md", rel: "a.md", score: 1, excerpt: "x", reasons: [] })]))).toEqual([`${MEMRET_ID_PREFIX}project:a.md`]);
   });
 
   it("returns no items for an empty retrieval result", () => {

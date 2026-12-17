@@ -736,6 +736,8 @@ export interface UserPromptBuildOpts {
   retrievedMemories?: ContextItem[];
   /** The solo pipeline's persona choice for this task: its AGENT.md as read-only role guidance. */
   persona?: { name: string; source: string; text: string };
+  /** Skills from the config's skill folders (the task's, then the persona's): shown in full, with the folder their scripts and references sit in. */
+  skills?: { name: string; dir: string; file: string; text: string; truncated: boolean }[];
   /** The solo pipeline loads memory by retrieval instead of every MEMORY.md index. */
   skipMemoryIndex?: boolean;
   completionGate?: string;
@@ -857,6 +859,18 @@ export function buildUserPromptWithSelection(
         `<selected_persona name="${attr(name)}" source="${attr(source)}" note="role guidance chosen for this task; follow the project's own instructions where they differ">`,
         text.trim(),
         "</selected_persona>",
+      ]),
+    );
+  }
+
+  for (const sk of opts?.skills ?? []) {
+    pushFixed(
+      ...attrLines("persona", [
+        "",
+        `<skill name="${attr(sk.name)}" source="${attr(sk.file)}" dir="${attr(sk.dir)}" note="a skill from the config's skill folder: follow it for this task; files it mentions are in dir">`,
+        sk.text.trim(),
+        ...(sk.truncated ? ["[skill truncated: read the file for the rest]"] : []),
+        "</skill>",
       ]),
     );
   }

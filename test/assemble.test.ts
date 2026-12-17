@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { assemble, personaDirs } from "../src/assemble.js";
+import { MAX_SKILL_BYTES } from "../src/skills.js";
 import { parseTaskPersona } from "../src/task.js";
 import { write } from "./helpers.js";
 
@@ -51,6 +52,7 @@ describe("assemble", () => {
     });
     expect(a.persona?.name).toBe("frontend");
     expect(a.manifest.persona_candidates.map((c) => c.name)).toEqual(["frontend", "backend"]);
+    expect(a.manifest.items.filter((i) => i.kind === "instructions").every((i) => i.shown === null)).toBe(true);
     expect(a.manifest.items.map((i) => [i.kind, path.basename(i.source)])).toEqual([
       ["instructions", "CLAUDE.md"],
       ["persona", "AGENT.md"],
@@ -93,5 +95,83 @@ describe("personaDirs", () => {
     const got = personaDirs([a, path.join(a, "missing"), b]);
     expect(got.map((d) => d.name).sort()).toEqual(["backend", "frontend"]);
     expect(got.find((d) => d.name === "frontend")?.dir).toBe(path.join(a, "frontend"));
+  });
+
+  describe("skills", () => {
+    const skillRoot = (root: string, names: string[]) => {
+      for (const n of names) write(path.join(root, n, "SKILL.md"), `skill ${n}\n`);
+      return [{ scope: "project" as const, dir: root }];
+    };
+    it("loads the skills a task asks for and the chosen persona's, each once, and records both reasons", () => {
+      const root = tmp();
+      const fe = persona(root, "frontend", 'keywords: ["rsuite"]\nskills: ["verify", "lint"]\n');
+      const skills = skillRoot(tmp(), ["verify", "lint", "extra"]);
+      const a = assemble({
+        taskText: "rsuite", override: "frontend", round: 1, candidates: [{ name: "frontend", dir: fe, memory: 0 }], instructionFiles: [],
+        taskSkills: ["extra", "verify"], skillRoots: skills,
+      });
+      expect(a.skills.map((s) => s.name)).toEqual(["extra", "verify", "lint"]);
+      const items = a.manifest.items.filter((i) => i.kind === "skill");
+      expect(items.map((i) => [i.id, i.reason, i.scope])).toEqual([
+        ["skill:extra", "task", "project"],
+        ["skill:lint", "persona", "project"],
+        ["skill:verify", "task", "project"],
+      ]);
+    });
+    it("reports a skill nobody has instead of failing, and loads the persona's skills only when it is chosen", () => {
+      const root = tmp();
+      const fe = persona(root, "frontend", 'keywords: ["rsuite"]\nskills: ["verify"]\n');
+      const input = { round: 1, candidates: [{ name: "frontend", dir: fe, memory: 0 }], instructionFiles: [], skillRoots: skillRoot(tmp(), ["verify"]) };
+      const chosen = assemble({ ...input, taskText: "rsuite", override: "frontend", taskSkills: ["ghost"] });
+      expect(chosen.manifest.missing_skills).toEqual(["ghost"]);
+      expect(chosen.skills.map((s) => s.name)).toEqual(["verify"]);
+      const none = assemble({ ...input, taskText: "rsuite", override: "none" });
+      expect(none.skills).toEqual([]);
+    });
+  });
+
+  it("snapshots the persona and skill text as the prompt places it: trimmed", () => {
+    const root = tmp();
+    write(path.join(root, "frontend", "AGENT.md"), "\n\n  # frontend\n\n");
+    const fe = path.join(root, "frontend");
+    const sk = tmp();
+    write(path.join(sk, "s", "SKILL.md"), "  indented first line\n\n");
+    const a = assemble({
+      taskText: "x", override: "frontend", round: 1, candidates: [{ name: "frontend", dir: fe, memory: 0 }], instructionFiles: [],
+      taskSkills: ["s"], skillRoots: [{ scope: "project", dir: sk }],
+    });
+    expect(a.manifest.snapshots.get(a.manifest.items.find((i) => i.kind === "persona")!.sha256)).toBe("# frontend");
+    expect(a.manifest.snapshots.get(a.manifest.items.find((i) => i.kind === "skill")!.sha256)).toBe("indented first line");
+    expect(a.persona?.text.trim()).toBe("# frontend");
+  });
+
+  it("a persona.yaml that does not parse is ignored with a warning; it does not stop the other candidates or the skills", () => {
+    const root = tmp();
+    const bad = persona(root, "broken", "skills: lint\n");
+    const fe = persona(root, "frontend", 'keywords: ["rsuite"]\nskills: ["verify"]\n');
+    const sk = tmp();
+    write(path.join(sk, "verify", "SKILL.md"), "v\n");
+    const a = assemble({
+      taskText: "rsuite", override: "frontend", round: 1, instructionFiles: [],
+      candidates: [{ name: "broken", dir: bad, memory: 0 }, { name: "frontend", dir: fe, memory: 0 }],
+      skillRoots: [{ scope: "project", dir: sk }],
+    });
+    expect(a.persona?.name).toBe("frontend");
+    expect(a.skills.map((s) => s.name)).toEqual(["verify"]);
+    expect(a.manifest.warnings).toEqual([expect.stringContaining("broken")]);
+    const brokenChosen = assemble({ taskText: "x", override: "broken", round: 1, instructionFiles: [], candidates: [{ name: "broken", dir: bad, memory: 0 }] });
+    expect(brokenChosen.persona?.name).toBe("broken");
+    expect(brokenChosen.skills).toEqual([]);
+  });
+
+  it("a skill cut at the cap snapshots the cut notice the prompt carries, so it hashes differently from one that just fits", () => {
+    const sk = tmp();
+    write(path.join(sk, "fits", "SKILL.md"), "z".repeat(MAX_SKILL_BYTES));
+    write(path.join(sk, "cut", "SKILL.md"), "z".repeat(MAX_SKILL_BYTES + 1));
+    const a = assemble({ taskText: "x", round: 1, candidates: [], instructionFiles: [], taskSkills: ["fits", "cut"], skillRoots: [{ scope: "project", dir: sk }] });
+    const [cut, fits] = ["skill:cut", "skill:fits"].map((id) => a.manifest.items.find((i) => i.id === id)!);
+    expect(a.manifest.snapshots.get(cut!.sha256)).toContain("[skill truncated");
+    expect(a.manifest.snapshots.get(fits!.sha256)).not.toContain("[skill truncated");
+    expect(cut!.sha256).not.toBe(fits!.sha256);
   });
 });

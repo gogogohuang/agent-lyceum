@@ -33,8 +33,9 @@ describe("assembleWake", () => {
     expect(mem.beta!).toBeGreaterThan(0);
     // Both hits are weak (a few keywords), so even the best does not reach a full 1.0: the floor stops a lone weak hit from counting as strong.
     expect(mem.alpha!).toBeLessThan(1);
-    expect(a.manifestFile).toBe(path.join(runDir, "stages", "assemble-r2", "context-manifest.json"));
-    expect(JSON.parse(fs.readFileSync(a.manifestFile, "utf8")).round).toBe(2);
+    expect(a.stageDir).toBe(path.join(runDir, "stages", "assemble-r2"));
+    expect(a.manifest.round).toBe(2);
+    expect(fs.existsSync(a.stageDir)).toBe(false);
   });
   it("does not scan the memory of a persona that cannot reach the threshold even with a perfect memory hit", () => {
     const { a } = run("fix the quartz sync retry", { alpha: { memory: { "quartz.md": "quartz sync retry backoff" } } });
@@ -53,5 +54,26 @@ describe("assembleWake", () => {
     expect(a.persona?.name).toBe("frontend");
     expect(a.retrieved.entries.map((e) => e.rel)).toContain("q.md");
     expect(a.manifest.items.filter((i) => i.kind === "memory").map((i) => path.basename(i.source))).toContain("q.md");
+  });
+
+  it("keeps the agent's lint.md and a persona's lint.md apart in the manifest: distinct ids, each with its own text", () => {
+    env = makeEnv();
+    const project = { ...env.project(), pipeline: { enabled: true, maxReviewRounds: 2 } };
+    const agent = project.agents["fe-member"]!;
+    // The agent's own project memory root: give it one (the test agent has none configured).
+    const own = path.join(project.paths.agentsDir, "fe-member", "memory");
+    agent.memory.project = own;
+    write(path.join(own, "quartz.md"), "quartz from the agent\n");
+    const pdir = path.join(project.paths.agentsDir, "alpha");
+    write(path.join(pdir, "AGENT.md"), "# alpha\n");
+    write(path.join(pdir, "memory", "quartz.md"), "quartz from the persona\n");
+    const q = "quartz";
+    const a = assembleWake({ project, agent, runDir: path.join(project.paths.runs, "r1"), round: 1, taskText: q, query: q, override: "alpha", settings: MEMORY_RETRIEVAL_DEFAULTS, repoDir: env.root, deps: { snapshot: plainMemorySnapshot } });
+    const mem = a.manifest.items.filter((i) => i.kind === "memory");
+    expect(mem).toHaveLength(2);
+    expect(new Set(mem.map((i) => i.id)).size).toBe(2);
+    const texts = mem.map((i) => a.manifest.snapshots.get(i.sha256) ?? "").join("\n");
+    expect(texts).toContain("quartz from the agent");
+    expect(texts).toContain("quartz from the persona");
   });
 });

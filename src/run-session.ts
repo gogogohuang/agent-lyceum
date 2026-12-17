@@ -26,8 +26,9 @@ import { coordinatePolicy, ensureReviewerProposalDir, inboxDir, osSandboxAvailab
 import { environmentFactItems, resolveConfiguredProviders } from "./context-resolve.js";
 import { taskReferences } from "./task-references.js";
 import { contextItemBytes, type ContextItem } from "../packages/lyceum-ctx-tool/src/core/context-select.js";
-import { memoryRetrievalItems, memoryRetrievalQuery } from "./memory-retrieval-context.js";
+import { memoryRetrievalIds, memoryRetrievalItems, memoryRetrievalQuery } from "./memory-retrieval-context.js";
 import { assembleWake, PIPELINE_MEMORY_DEFAULTS } from "./assemble-wake.js";
+import { sealManifest, writeManifest, type BuiltManifest } from "./context-manifest.js";
 import { stageLogger } from "./stage-log.js";
 import { retrieveMemory, type MemoryRetrievalResult } from "./memory-retrieval.js";
 import { buildSystemPromptParts, buildUserPromptWithSelection, pickMessages } from "./prompt.js";
@@ -52,7 +53,7 @@ import { agentGit, assertWorktreeRunnable, beginCheckoutRun, checkoutHeadProblem
 import { bindRunProject, CHECKOUT_SCHEMA_VERSION, newRunId, newRunState, roundLimit, roundsLabel, saveRunState, type EndReason, type InstanceTable, type RunFailure, type RunState, type SentTopic, type VerifyRecord, type TriedModel } from "./run-store.js";
 import { normalizeUsage, staleBaselines } from "./usage-normalize.js";
 import { assertResumeRoster, defaultSoloAgent, soloProject } from "./solo.js";
-import { parseTaskPersona, TASK_FILE_MAX, TASK_INLINE_MAX, TASK_POINTER_PREFIX, taskMessageBody, type PreparedTask } from "./task.js";
+import { taskDirectives, TASK_FILE_MAX, TASK_INLINE_MAX, TASK_POINTER_PREFIX, taskMessageBody, type PreparedTask } from "./task.js";
 import { must } from "./assert.js";
 import { buildEvalSnapshot, writeEvalSnapshot } from "./eval-snapshot.js";
 import { modelForTier, wakeTier } from "./tiers.js";
@@ -70,11 +71,13 @@ export function followupAcceptance(taskFile: string): string {
 
 /** Metrics shape for a successful #212 retrieval (ids only — never excerpt/path). */
 function memoryRetrievalMetricFromResult(result: MemoryRetrievalResult): WakeMemoryRetrievalMetric {
+  // The same ids the context selector uses, so a repeated `scope:file` stays two entries in the included/excluded accounting.
+  const ids = memoryRetrievalIds(result);
   const metric: Exclude<WakeMemoryRetrievalMetric, { error: "exception" }> = {
     durationMs: Math.round(result.durationMs),
     candidates: result.candidates,
-    retrieved: result.entries.map((e) => ({
-      id: `memret:${e.id}`,
+    retrieved: result.entries.map((e, n) => ({
+      id: ids[n]!,
       score: e.score,
       reasons: [...e.reasons],
     })),
@@ -1058,23 +1061,37 @@ export class RunSession {
     const memorySettings =
       opts.tidy === true || state.tidy === true ? null : (resolveMemoryRetrievalSettings(project) ?? (pipelineAssemble ? PIPELINE_MEMORY_DEFAULTS : null));
     let assembledPersona: { name: string; source: string; text: string } | undefined;
+    let assembledSkills: { name: string; dir: string; file: string; text: string; truncated: boolean }[] = [];
+    let assembled: { manifest: BuiltManifest; stageDir: string } | undefined;
     if (memorySettings) {
       try {
         const query = memoryRetrievalQuery(unread, this.initialPointerTaskText(unread));
         let retrieved: MemoryRetrievalResult;
         if (pipelineAssemble) {
           // Read from the run's own copy of the task, so a wake after review feedback or a resume keeps the same override.
-          const taskPersona = parseTaskPersona(userTask?.text ?? "");
+          // The original task's lines plus every follow-up's (`resume --task-file`; an automatic fix follow-up has none and changes nothing).
+          // Read with the task-file cap, not the 64 KB prompt cap: a long task must not push its closing `---` out of view.
+          const readDirective = (f: string) => readFileCapped(f, TASK_FILE_MAX)?.text ?? "";
+          let followupFiles: string[] = [];
+          try {
+            followupFiles = fs.readdirSync(path.join(runDir, "followups")).filter((f) => /^\d+\.md$/.test(f)).sort((a, b) => parseInt(a, 10) - parseInt(b, 10));
+          } catch {
+            // No follow-ups, or a folder that cannot be listed: the original task's lines still apply.
+          }
+          const directives = taskDirectives(readDirective(path.join(runDir, "task.md")) || (userTask?.text ?? ""), followupFiles.map((f) => readDirective(path.join(runDir, "followups", f))));
+          const taskPersona = directives.persona;
           stageLogger(log).start("assemble", { agent: agent.name, round: state.rounds + 1 });
           const a = assembleWake({
             project, agent, runDir, query, settings: memorySettings, repoDir,
             round: state.rounds + 1,
             taskText: userTask?.text ?? query,
             ...(taskPersona ? { override: taskPersona } : {}),
+            taskSkills: directives.skills,
           });
           retrieved = a.retrieved;
           if (a.persona) assembledPersona = { name: a.persona.name, source: a.persona.agentMd, text: a.persona.text };
-          stageLogger(log).end("assemble", { agent: agent.name, persona: a.persona?.name ?? null, manifest: a.manifestFile });
+          assembledSkills = a.skills;
+          assembled = { manifest: a.manifest, stageDir: a.stageDir };
         } else {
           retrieved = retrieveMemory(query, agent, memorySettings);
         }
@@ -1098,12 +1115,37 @@ export class RunSession {
         retrievedMemories,
         ...(pipelineAssemble && memorySettings ? { skipMemoryIndex: true } : {}),
         ...(assembledPersona ? { persona: assembledPersona } : {}),
+        ...(assembledSkills.length ? { skills: assembledSkills } : {}),
         includeOriginalTask: Boolean(project.solo) || (readOnly && !coordinate),
         reviewTarget: state.review_target,
         completionGate: project.solo ? (readOnly ? undefined : soloGatePrompt(this.completionBlock(true)))
           : coordinate && state.implementers?.length ? this.completionBlock() : undefined,
       },
     );
+    if (assembled) {
+      // The selector runs after assembly. Seal the manifest with what it dropped and write it once: the record on disk never claims
+      // content was shown that the agent did not get. A manifest that cannot be written is reported, and the run goes on.
+      const dropped = new Set(userBuilt.selection.excluded.map((x) => x.id));
+      const sealed = sealManifest(assembled.manifest, dropped);
+      let manifest: string | undefined;
+      let manifestError: string | undefined;
+      try {
+        manifest = writeManifest(assembled.stageDir, sealed);
+      } catch (e) {
+        manifestError = (e as Error).message.split("\n")[0];
+      }
+      stageLogger(log).end("assemble", {
+        agent: agent.name,
+        persona: assembledPersona?.name ?? null,
+        skills: sealed.items.filter((x) => x.kind === "skill" && x.shown).map((x) => x.id.slice("skill:".length)),
+        missing_skills: sealed.missing_skills,
+        warnings: sealed.warnings,
+        // Everything the selector dropped, manifest item or not (a provider block, a queued mail title).
+        dropped: sealed.dropped,
+        context_sha256: sealed.context_sha256,
+        ...(manifest ? { manifest } : { manifest_error: manifestError ?? "unknown" }),
+      });
+    }
     const userParts = userBuilt.parts;
     const userPartsBeforeSelection = userBuilt.partsBeforeSelection;
     const contextSelection = userBuilt.selection;

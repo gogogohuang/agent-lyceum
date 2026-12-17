@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
-import { buildManifest, sha256Of, type ContextManifest, type ManifestItem } from "./context-manifest.js";
-import { parsePersonaMeta, scorePersonas, selectPersona, type PersonaInput } from "./persona.js";
+import { buildManifest, sha256Of, type BuiltManifest, type ManifestItemInput } from "./context-manifest.js";
+import { parsePersonaMeta, scorePersonas, selectPersona, type PersonaInput, type PersonaMeta } from "./persona.js";
+import { resolveSkills, type ResolvedSkill, type SkillRoot } from "./skills.js";
 
 export interface PersonaCandidate {
   name: string;
@@ -18,11 +19,16 @@ export interface AssembleInput {
   candidates: PersonaCandidate[];
   /** AGENTS.md / CLAUDE.md of the repo the agent works in: recorded when they exist. */
   instructionFiles: string[];
-  /** The memory excerpts that will be shown to the agent. */
-  memories?: { source: string; scope: string; score: number; text: string }[];
+  /** The memory blocks that will be shown to the agent, exactly as placed in the prompt: `id` is what the context selector reports if it drops one. */
+  memories?: { id: string; source: string; scope: string; score: number; text: string }[];
+  /** `skills:` from the task file, and where skill folders live (project first). */
+  taskSkills?: string[];
+  skillRoots?: SkillRoot[];
 }
 export interface Assembled {
-  manifest: ContextManifest;
+  manifest: BuiltManifest;
+  /** Task skills first, then the chosen persona's; each name once. */
+  skills: (ResolvedSkill & { reason: "task" | "persona" })[];
   persona?: { name: string; agentMd: string; text: string; memoryDir: string };
 }
 
@@ -35,13 +41,26 @@ const readIf = (file: string): string | undefined => {
 };
 
 /** The candidates that may be chosen by score (never a `*-reviewer`), with the metadata from their persona.yaml. */
-export function personaInputs(candidates: readonly PersonaCandidate[]): PersonaInput[] {
+export function personaInputs(candidates: readonly PersonaCandidate[], warnings: string[] = []): PersonaInput[] {
   return candidates
     .filter((c) => !c.name.endsWith("-reviewer"))
     .map((c) => {
-      const yaml = readIf(path.join(c.dir, "persona.yaml"));
-      return { name: c.name, memory: c.memory, ...(yaml !== undefined ? { meta: parsePersonaMeta(yaml) } : {}) };
+      const meta = readMeta(c, warnings);
+      return { name: c.name, memory: c.memory, ...(meta ? { meta } : {}) };
     });
+}
+
+/** A persona.yaml that does not parse is skipped with a warning: one bad file must not switch off assembly for every task. */
+function readMeta(c: PersonaCandidate, warnings: string[]): PersonaMeta | undefined {
+  const yaml = readIf(path.join(c.dir, "persona.yaml"));
+  if (yaml === undefined) return undefined;
+  try {
+    return parsePersonaMeta(yaml);
+  } catch (e) {
+    const w = `persona.yaml of ${c.name} ignored: ${(e as Error).message.split("\n")[0]}`;
+    if (!warnings.includes(w)) warnings.push(w);
+    return undefined;
+  }
 }
 
 /**
@@ -49,22 +68,36 @@ export function personaInputs(candidates: readonly PersonaCandidate[]): PersonaI
  * A `*-reviewer` is never chosen by score (the reviewer comes from config); an explicit `persona:` may name any candidate.
  */
 export function assemble(i: AssembleInput): Assembled {
-  const scores = scorePersonas(i.taskText, personaInputs(i.candidates));
+  const warnings: string[] = [];
+  const scores = scorePersonas(i.taskText, personaInputs(i.candidates, warnings));
   const wanted = i.override === "none" ? undefined : (i.override ?? selectPersona(scores));
   const chosen = wanted ? i.candidates.find((c) => c.name === wanted) : undefined;
   const agentMd = chosen ? path.join(chosen.dir, "AGENT.md") : undefined;
   const text = agentMd ? readIf(agentMd) : undefined;
 
-  const items: ManifestItem[] = [];
+  const items: ManifestItemInput[] = [];
   for (const f of i.instructionFiles) {
     const t = readIf(f);
-    if (t !== undefined) items.push({ kind: "instructions", source: f, sha256: sha256Of(t), reason: "fixed" });
+    if (t !== undefined) items.push({ id: `instructions:${f}`, kind: "instructions", source: f, sha256: sha256Of(t), reason: "loaded by the runtime", text: t, viaRuntime: true });
   }
   if (chosen && agentMd && text !== undefined) {
-    items.push({ kind: "persona", source: agentMd, sha256: sha256Of(text), reason: i.override ? "override" : "scope+keywords+memory" });
+    // The prompt places the trimmed text, so that is what is hashed and kept.
+    const shownText = text.trim();
+    items.push({ id: `persona:${chosen.name}`, kind: "persona", source: agentMd, sha256: sha256Of(shownText), reason: i.override ? "override" : "scope+keywords+memory", text: shownText });
   }
   for (const m of i.memories ?? []) {
-    items.push({ kind: "memory", source: m.source, sha256: sha256Of(m.text), reason: "retrieval", scope: m.scope, score: m.score });
+    items.push({ id: m.id, kind: "memory", source: m.source, sha256: sha256Of(m.text), reason: "retrieval", scope: m.scope, score: m.score, text: m.text });
+  }
+  // A persona's own skills only come with a persona that is actually loaded.
+  const personaSkills = chosen && text !== undefined ? (readMeta(chosen, warnings)?.skills ?? []) : [];
+  const taskSet = new Set(i.taskSkills ?? []);
+  const skillNames = [...new Set([...(i.taskSkills ?? []), ...personaSkills])];
+  const resolved = resolveSkills(skillNames, i.skillRoots ?? []);
+  const skills = resolved.found.map((s) => ({ ...s, reason: taskSet.has(s.name) ? ("task" as const) : ("persona" as const) }));
+  for (const s of skills) {
+    // The prompt adds this notice to a cut skill, so it belongs to the text that is hashed and kept.
+    const shownText = `${s.text.trim()}${s.truncated ? "\n[skill truncated: read the file for the rest]" : ""}`;
+    items.push({ id: `skill:${s.name}`, kind: "skill", source: s.file, sha256: sha256Of(shownText), reason: s.reason, scope: s.scope, text: shownText });
   }
   const manifest = buildManifest({
     round: i.round,
@@ -72,8 +105,10 @@ export function assemble(i: AssembleInput): Assembled {
     candidates: scores,
     ...(chosen && text !== undefined ? { selected: chosen.name } : {}),
     ...(i.override ? { override: i.override } : {}),
+    missingSkills: resolved.missing,
+    warnings,
   });
-  return { manifest, ...(chosen && agentMd && text !== undefined ? { persona: { name: chosen.name, agentMd, text, memoryDir: path.join(chosen.dir, "memory") } } : {}) };
+  return { manifest, skills, ...(chosen && agentMd && text !== undefined ? { persona: { name: chosen.name, agentMd, text, memoryDir: path.join(chosen.dir, "memory") } } : {}) };
 }
 
 /** Persona directories under `roots` (first root wins on a repeated name): every `<root>/<name>/AGENT.md`. */

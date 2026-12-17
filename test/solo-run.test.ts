@@ -269,4 +269,78 @@ describe("solo pipeline: assemble per task", () => {
     expect(prompt).not.toContain("frontend persona text");
     expect(fs.existsSync(path.join(runDir, "stages"))).toBe(false);
   });
+  it("loads the skills the task asks for from the project's skills folder and records them with a content snapshot", async () => {
+    const { prompt, runDir } = await firstWake(
+      "---\nskills: [console-verify, ghost]\n---\nchange src/Button.tsx to use the rsuite Button",
+      true,
+      (s) => write(path.join(s.project.paths.skillsDir, "console-verify", "SKILL.md"), "# verify skill body\nrun verify.ts\n"),
+    );
+    expect(prompt).toContain('<skill name="console-verify"');
+    expect(prompt).toContain("verify skill body");
+    const manifest = JSON.parse(fs.readFileSync(path.join(runDir, "stages", "assemble-r1", "context-manifest.json"), "utf8"));
+    const skill = manifest.items.find((i: { kind: string }) => i.kind === "skill");
+    expect(skill).toMatchObject({ id: "skill:console-verify", reason: "task", scope: "project", shown: true });
+    expect(manifest.missing_skills).toEqual(["ghost"]);
+    expect(fs.readFileSync(path.join(runDir, "stages", "assemble-r1", "content", `${skill.sha256}.txt`), "utf8")).toContain("verify skill body");
+  });
+  it("marks memory the context selector dropped as not shown, so the manifest matches what the agent saw", async () => {
+    const { prompt, runDir } = await firstWake("change src/Button.tsx to use the rsuite Button", true, (s) => {
+      s.project.dispatcher.max_optional_bytes = 1;
+      writePersona(s.project, "frontend", { scope: ["src/**"], keywords: ["rsuite"], memory: { "lint.md": "rsuite lint rule" } });
+    });
+    expect(prompt).not.toContain("rsuite lint rule");
+    const manifest = JSON.parse(fs.readFileSync(path.join(runDir, "stages", "assemble-r1", "context-manifest.json"), "utf8"));
+    const mem = manifest.items.filter((i: { kind: string }) => i.kind === "memory");
+    expect(mem.length).toBeGreaterThan(0);
+    expect(mem.every((i: { shown: boolean }) => i.shown === false)).toBe(true);
+    expect(manifest.items.find((i: { kind: string }) => i.kind === "persona").shown).toBe(true);
+  });
+  const stageEnd = (runDir: string) =>
+    fs.readFileSync(path.join(runDir, "log.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l))
+      .find((e) => e.event === "stage-end" && e.stage === "assemble");
+  it("stage-end reports what the selector dropped and the manifest on disk is already sealed", async () => {
+    const { runDir } = await firstWake("change src/Button.tsx to use the rsuite Button", true, (s) => {
+      s.project.dispatcher.max_optional_bytes = 1;
+    });
+    const manifest = JSON.parse(fs.readFileSync(path.join(runDir, "stages", "assemble-r1", "context-manifest.json"), "utf8"));
+    const end = stageEnd(runDir);
+    expect(end.dropped).toEqual(expect.arrayContaining(manifest.items.filter((i: { shown: boolean | null }) => i.shown === false).map((i: { id: string }) => i.id)));
+    expect(end.context_sha256).toBe(manifest.context_sha256);
+    expect(manifest.items.filter((i: { kind: string }) => i.kind === "instructions").every((i: { shown: unknown }) => i.shown === null)).toBe(true);
+  });
+  it("snapshots hold the text that went into the prompt", async () => {
+    // Characters the prompt escapes: the snapshot must hold the escaped block the agent saw, not the raw file.
+    const { prompt, runDir } = await firstWake("change src/Button.tsx to use the rsuite Button", true, (s) =>
+      write(path.join(s.project.paths.agentsDir, "frontend", "memory", "lint.md"), "rsuite <b>lint</b> & rule\n"));
+    expect(prompt).toContain("&lt;b&gt;lint&lt;/b&gt; &amp; rule");
+    const dir = path.join(runDir, "stages", "assemble-r1");
+    const manifest = JSON.parse(fs.readFileSync(path.join(dir, "context-manifest.json"), "utf8"));
+    for (const i of manifest.items.filter((x: { kind: string; shown: boolean | null }) => (x.kind === "memory" || x.kind === "persona") && x.shown)) {
+      expect(prompt).toContain(fs.readFileSync(path.join(dir, "content", `${i.sha256}.txt`), "utf8").trim());
+    }
+    expect(manifest.items.some((i: { kind: string; shown: boolean }) => i.kind === "memory" && i.shown)).toBe(true);
+  });
+  it("a follow-ups folder that cannot be listed does not switch assembly off", async () => {
+    const { prompt, runDir } = await firstWake("change src/Button.tsx to use the rsuite Button", true, (s) => write(path.join(s.runDir, "followups"), "a file where the folder should be\n"));
+    expect(prompt).toContain("frontend persona text");
+    expect(fs.existsSync(path.join(runDir, "stages", "assemble-r1", "context-manifest.json"))).toBe(true);
+  });
+  it("wake metrics give the agent's lint.md and the persona's lint.md separate ids too", async () => {
+    const { runDir } = await firstWake("change src/Button.tsx to use the rsuite Button", true, (s) => {
+      const own = path.join(s.project.paths.agentsDir, "fe-member", "memory");
+      s.project.agents["fe-member"]!.memory.project = own;
+      write(path.join(own, "lint.md"), "rsuite lint from the agent\n");
+    });
+    const row = JSON.parse(fs.readFileSync(path.join(runDir, "wake-metrics.jsonl"), "utf8").split("\n").filter(Boolean)[0]!);
+    const ids: string[] = row.memoryRetrieval.retrieved.map((r: { id: string }) => r.id);
+    expect(ids.length).toBeGreaterThan(1);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+  it("a manifest that cannot be written is reported on the event and does not stop the run", async () => {
+    const { runDir } = await firstWake("change src/Button.tsx to use the rsuite Button", true, (s) => {
+      write(path.join(s.runDir, "stages", "assemble-r1"), "in the way: a file where the folder should be\n");
+    });
+    expect(stageEnd(runDir).manifest_error).toEqual(expect.any(String));
+    expect(JSON.parse(fs.readFileSync(path.join(runDir, "state.json"), "utf8")).outcome).toBe("completed");
+  });
 });

@@ -97,7 +97,8 @@ solo:
 
 - 開啟後，只有一個 Agent 且 `verify.cross_runtime: true` 的專案不再因等待審查而以 `partial` 結束：run 以 `completed` 結束，再由 pipeline 審查，所以請看 `review`（`pass`、`exhausted`、`fail`、`skipped`）與 `needs_human_review`，不要只信 `completed`。細節見 [Solo pipeline](commands.zh-TW.md#solo-pipeline)。
 - **升級順序。** 不認得 `solo.pipeline` 的 agent-lyceum 版本會拒絕這個檔案（`Unrecognized key`）。先把每個執行 CLI 的地方升級，再改 `project.yaml`。key 存在時 `doctor` 會印出提醒。
-- persona 選取可用選用的 `agents/<name>/persona.yaml`（`scope`、`keywords`）。關鍵字清單要短，因為分數是任務裡找到的關鍵字比例。
+- persona 選取可用選用的 `agents/<name>/persona.yaml`（`scope`、`keywords`、`skills`）。關鍵字清單要短，因為分數是任務裡找到的關鍵字比例。
+- Skill 是 `projects/<name>/skills/` 或 `<home>/skills/` 底下含 `SKILL.md` 的資料夾；任務檔（front matter 的 `skills: [a, b]`）或 persona（`persona.yaml` 的 `skills`）用名稱指定。見 [commands.zh-TW.md](commands.zh-TW.md#solo-pipeline)。
 
 ## 平行實例
 
