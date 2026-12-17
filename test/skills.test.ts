@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { parsePersonaMeta } from "../src/persona.js";
 import { MAX_SKILL_BYTES, resolveSkills } from "../src/skills.js";
-import { parseTaskSkills } from "../src/task.js";
+import { parseTaskSkills, taskDirectives } from "../src/task.js";
 import { write } from "./helpers.js";
 
 const canChmod = process.platform !== "win32" && process.getuid?.() !== 0;
@@ -25,6 +25,10 @@ describe("parseTaskSkills", () => {
     expect(parseTaskSkills("---\nskills: a, b\n---\nbody")).toEqual(["a", "b"]);
     expect(parseTaskSkills("---\npersona: x\nskills: [a]\n---\nbody")).toEqual(["a"]);
   });
+  it("keeps a # that sits inside quotes, and only a comment after the list is dropped", () => {
+    expect(parseTaskSkills('---\nskills: ["bad # label", good]\n---\nbody')).toEqual(["bad # label", "good"]);
+    expect(parseTaskSkills("---\nskills: [a#b, c]\n---\nbody")).toEqual(["a#b", "c"]);
+  });
   it("accepts quoted names and a trailing comment", () => {
     expect(parseTaskSkills('---\nskills: ["a", \'b\', c] # note\n---\nbody')).toEqual(["a", "b", "c"]);
     expect(parseTaskSkills("---\nskills: a, \"b\"  # note\n---\nbody")).toEqual(["a", "b"]);
@@ -33,6 +37,16 @@ describe("parseTaskSkills", () => {
     expect(parseTaskSkills("body\n---\nskills: [a]\n---\n")).toEqual([]);
     expect(parseTaskSkills("no front matter")).toEqual([]);
     expect(parseTaskSkills("---\nskills: []\n---\nbody")).toEqual([]);
+  });
+});
+
+describe("taskDirectives", () => {
+  it("a follow-up adds its skills to the original task's and its persona line wins", () => {
+    const first = "---\npersona: frontend\nskills: [lint]\n---\nbody";
+    expect(taskDirectives(first)).toEqual({ persona: "frontend", skills: ["lint"] });
+    expect(taskDirectives(first, "---\nskills: [deploy, lint]\n---\nmore")).toEqual({ persona: "frontend", skills: ["lint", "deploy"] });
+    expect(taskDirectives(first, "---\npersona: none\n---\nmore")).toEqual({ persona: "none", skills: ["lint"] });
+    expect(taskDirectives("plain", undefined)).toEqual({ persona: undefined, skills: [] });
   });
 });
 
@@ -98,9 +112,11 @@ describe("resolveSkills", () => {
     fs.symlinkSync(path.join(project, "real"), path.join(project, "alias"));
     expect(resolveSkills(["alias"], roots).found.map((s) => s.text.trim())).toEqual(["real"]);
   });
-  it("reads only up to the cap, so a huge SKILL.md is cut without being loaded whole", () => {
+  it("reads only up to the cap: a 3 GiB sparse SKILL.md (too big for a whole-file read) is still cut and loaded", () => {
     const { roots, project } = lib();
-    write(path.join(project, "huge", "SKILL.md"), "y".repeat(5 * 1024 * 1024));
+    const file = path.join(project, "huge", "SKILL.md");
+    write(file, "y");
+    fs.truncateSync(file, 3 * 1024 * 1024 * 1024);
     const s = resolveSkills(["huge"], roots).found[0]!;
     expect(s.truncated).toBe(true);
     expect(Buffer.byteLength(s.text)).toBeLessThanOrEqual(MAX_SKILL_BYTES);

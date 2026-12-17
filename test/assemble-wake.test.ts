@@ -55,4 +55,25 @@ describe("assembleWake", () => {
     expect(a.retrieved.entries.map((e) => e.rel)).toContain("q.md");
     expect(a.manifest.items.filter((i) => i.kind === "memory").map((i) => path.basename(i.source))).toContain("q.md");
   });
+
+  it("keeps the agent's lint.md and a persona's lint.md apart in the manifest: distinct ids, each with its own text", () => {
+    env = makeEnv();
+    const project = { ...env.project(), pipeline: { enabled: true, maxReviewRounds: 2 } };
+    const agent = project.agents["fe-member"]!;
+    // The agent's own project memory root: give it one (the test agent has none configured).
+    const own = path.join(project.paths.agentsDir, "fe-member", "memory");
+    agent.memory.project = own;
+    write(path.join(own, "quartz.md"), "quartz from the agent\n");
+    const pdir = path.join(project.paths.agentsDir, "alpha");
+    write(path.join(pdir, "AGENT.md"), "# alpha\n");
+    write(path.join(pdir, "memory", "quartz.md"), "quartz from the persona\n");
+    const q = "quartz";
+    const a = assembleWake({ project, agent, runDir: path.join(project.paths.runs, "r1"), round: 1, taskText: q, query: q, override: "alpha", settings: MEMORY_RETRIEVAL_DEFAULTS, repoDir: env.root, deps: { snapshot: plainMemorySnapshot } });
+    const mem = a.manifest.items.filter((i) => i.kind === "memory");
+    expect(mem).toHaveLength(2);
+    expect(new Set(mem.map((i) => i.id)).size).toBe(2);
+    const texts = mem.map((i) => a.manifest.snapshots.get(i.sha256) ?? "").join("\n");
+    expect(texts).toContain("quartz from the agent");
+    expect(texts).toContain("quartz from the persona");
+  });
 });

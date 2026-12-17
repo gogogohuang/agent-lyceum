@@ -9,7 +9,7 @@ import {
   type MemoryRetrievalResult,
   type MemoryRetrievalSettings,
 } from "./memory-retrieval.js";
-import { memoryRetrievalItems, MEMRET_ID_PREFIX } from "./memory-retrieval-context.js";
+import { memoryRetrievalIds, memoryRetrievalItems } from "./memory-retrieval-context.js";
 import { homePaths } from "./paths.js";
 import { PERSONA_SELECTION, PERSONA_WEIGHTS, scorePersonas } from "./persona.js";
 
@@ -73,7 +73,8 @@ export function assembleWake(i: AssembleWakeInput): WakeAssembly {
   const retrieved = retrieveMemory(i.query, i.agent, i.settings, i.deps, extra);
 
   // What the agent is shown for a memory is the whole block, not the bare excerpt: keep that, so a snapshot matches the prompt.
-  const blocks = new Map(memoryRetrievalItems(retrieved).map((m) => [m.id, m.content]));
+  const ids = memoryRetrievalIds(retrieved);
+  const blocks = memoryRetrievalItems(retrieved);
   const assembled = assemble({
     taskText: i.taskText,
     ...(i.override ? { override: i.override } : {}),
@@ -81,7 +82,7 @@ export function assembleWake(i: AssembleWakeInput): WakeAssembly {
     candidates,
     instructionFiles: [path.join(i.repoDir, "AGENTS.md"), path.join(i.repoDir, "CLAUDE.md")],
     // The id is the one the context selector reports for this entry (`memret:` + the entry id), so a dropped one can be marked afterwards.
-    memories: retrieved.entries.map((e) => ({ id: `${MEMRET_ID_PREFIX}${e.id}`, source: e.path, scope: e.scope, score: e.score, text: blocks.get(`${MEMRET_ID_PREFIX}${e.id}`) ?? e.excerpt })),
+    memories: retrieved.entries.map((e, n) => ({ id: ids[n]!, source: e.path, scope: e.scope, score: e.score, text: blocks[n]!.content })),
     ...(i.taskSkills?.length ? { taskSkills: i.taskSkills } : {}),
     skillRoots: [
       { scope: "project", dir: i.project.paths.skillsDir },

@@ -298,7 +298,7 @@ describe("solo pipeline: assemble per task", () => {
   const stageEnd = (runDir: string) =>
     fs.readFileSync(path.join(runDir, "log.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l))
       .find((e) => e.event === "stage-end" && e.stage === "assemble");
-  it("stage-end lists everything the selector dropped, and the manifest is written once, already sealed", async () => {
+  it("stage-end reports what the selector dropped and the manifest on disk is already sealed", async () => {
     const { runDir } = await firstWake("change src/Button.tsx to use the rsuite Button", true, (s) => {
       s.project.dispatcher.max_optional_bytes = 1;
     });

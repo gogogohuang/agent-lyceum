@@ -22,13 +22,49 @@ export function parseTaskPersona(content: string): string | undefined {
   return block ? /^persona:[ \t]*([A-Za-z0-9_-]+)[ \t]*$/m.exec(block[1]!)?.[1] : undefined;
 }
 
-/** The `skills:` line of a task's leading `---` block: `[a, b]` or `a, b`. Names are looked up in the config's skill folders. */
+/** Walks `text` outside quotes. A `#` after whitespace (or at the start) begins a YAML comment and ends the line; the pieces are the top-level comma-separated parts. */
+function scanFlowList(text: string): string[] {
+  const out: string[] = [];
+  let cur = "";
+  let quote = "";
+  for (const c of text) {
+    if (quote) {
+      if (c === quote) quote = "";
+      cur += c;
+    } else if (c === '"' || c === "'") {
+      quote = c;
+      cur += c;
+    } else if (c === "#" && (cur === "" || /\s$/.test(cur))) break;
+    else if (c === ",") {
+      out.push(cur);
+      cur = "";
+    } else cur += c;
+  }
+  out.push(cur);
+  return out;
+}
+
+/** The `skills:` line of a task's leading `---` block: `[a, "b"]` or `a, b`, with an optional trailing comment. Names are looked up in the config's skill folders. */
 export function parseTaskSkills(content: string): string[] {
   const block = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(content);
   const line = block ? /^skills:[ \t]*(.*)$/m.exec(block[1]!)?.[1] : undefined;
   if (line === undefined) return [];
-  // `[a, "b"] # note`: drop the comment, the brackets and any quotes around a name.
-  return line.replace(/\s+#.*$/, "").replace(/^\s*\[|\]\s*$/g, "").split(",").map((n) => n.trim().replace(/^(["'])(.*)\1$/, "$2")).filter(Boolean);
+  const parts = scanFlowList(line).map((n) => n.trim());
+  if (parts[0]?.startsWith("[")) parts[0] = parts[0].slice(1).trim();
+  const last = parts.length - 1;
+  if (parts[last]?.endsWith("]")) parts[last] = parts[last]!.slice(0, -1).trim();
+  return parts.map((n) => n.replace(/^(["'])(.*)\1$/, "$2")).filter(Boolean);
+}
+
+/**
+ * What a task asks for besides its text: the original task's `persona:` and `skills:`, with the latest follow-up added.
+ * A follow-up's persona line wins; its skills are added to the original's (each name once).
+ */
+export function taskDirectives(original: string, followup?: string): { persona: string | undefined; skills: string[] } {
+  return {
+    persona: (followup !== undefined ? parseTaskPersona(followup) : undefined) ?? parseTaskPersona(original),
+    skills: [...new Set([...parseTaskSkills(original), ...(followup !== undefined ? parseTaskSkills(followup) : [])])],
+  };
 }
 
 export function readTaskFile(file: string): string {

@@ -53,7 +53,7 @@ import { agentGit, assertWorktreeRunnable, beginCheckoutRun, checkoutHeadProblem
 import { bindRunProject, CHECKOUT_SCHEMA_VERSION, newRunId, newRunState, roundLimit, roundsLabel, saveRunState, type EndReason, type InstanceTable, type RunFailure, type RunState, type SentTopic, type VerifyRecord, type TriedModel } from "./run-store.js";
 import { normalizeUsage, staleBaselines } from "./usage-normalize.js";
 import { assertResumeRoster, defaultSoloAgent, soloProject } from "./solo.js";
-import { parseTaskPersona, parseTaskSkills, TASK_FILE_MAX, TASK_INLINE_MAX, TASK_POINTER_PREFIX, taskMessageBody, type PreparedTask } from "./task.js";
+import { taskDirectives, TASK_FILE_MAX, TASK_INLINE_MAX, TASK_POINTER_PREFIX, taskMessageBody, type PreparedTask } from "./task.js";
 import { must } from "./assert.js";
 import { buildEvalSnapshot, writeEvalSnapshot } from "./eval-snapshot.js";
 import { modelForTier, wakeTier } from "./tiers.js";
@@ -1067,14 +1067,17 @@ export class RunSession {
         let retrieved: MemoryRetrievalResult;
         if (pipelineAssemble) {
           // Read from the run's own copy of the task, so a wake after review feedback or a resume keeps the same override.
-          const taskPersona = parseTaskPersona(userTask?.text ?? "");
+          // The original task's lines, plus the latest follow-up's (`resume --task-file`): a follow-up may ask for other skills or persona.
+          const followupText = readFileCapped(path.join(runDir, "followups", `${state.reopened?.length ?? 1}.md`), 64 * 1024)?.text;
+          const directives = taskDirectives(userTask?.text ?? "", followupText);
+          const taskPersona = directives.persona;
           stageLogger(log).start("assemble", { agent: agent.name, round: state.rounds + 1 });
           const a = assembleWake({
             project, agent, runDir, query, settings: memorySettings, repoDir,
             round: state.rounds + 1,
             taskText: userTask?.text ?? query,
             ...(taskPersona ? { override: taskPersona } : {}),
-            taskSkills: parseTaskSkills(userTask?.text ?? ""),
+            taskSkills: directives.skills,
           });
           retrieved = a.retrieved;
           if (a.persona) assembledPersona = { name: a.persona.name, source: a.persona.agentMd, text: a.persona.text };

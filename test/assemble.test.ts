@@ -144,4 +144,3 @@ describe("personaDirs", () => {
     expect(a.persona?.text.trim()).toBe("# frontend");
   });
 });
-

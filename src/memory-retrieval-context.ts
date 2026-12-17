@@ -39,10 +39,24 @@ function entryBlock(entry: RetrievedMemory): string {
   return lines.join("\n");
 }
 
+/**
+ * The item id of each entry, in order. Two roots can hold the same `scope:file` (the agent's own `lint.md` and a persona's), so a repeat
+ * gets `#2`, `#3`…: the context selector and the manifest then see them as the separate items they are.
+ */
+export function memoryRetrievalIds(result: MemoryRetrievalResult): string[] {
+  const seen = new Map<string, number>();
+  return result.entries.map((entry) => {
+    const n = (seen.get(entry.id) ?? 0) + 1;
+    seen.set(entry.id, n);
+    return `${MEMRET_ID_PREFIX}${entry.id}${n > 1 ? `#${n}` : ""}`;
+  });
+}
+
 /** Convert a retrieval result into optional ContextItems (Top-K order). Empty → []. */
 export function memoryRetrievalItems(result: MemoryRetrievalResult): ContextItem[] {
+  const ids = memoryRetrievalIds(result);
   return result.entries.map((entry, rank) => ({
-    id: `${MEMRET_ID_PREFIX}${entry.id}`,
+    id: ids[rank]!,
     source: "memory" as const,
     content: entryBlock(entry),
     required: false,
