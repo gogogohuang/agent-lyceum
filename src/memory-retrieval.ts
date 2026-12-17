@@ -12,16 +12,18 @@ export * from "../packages/lyceum-ctx-tool/src/core/memory-retrieval.js";
 
 /**
  * Authorized memory roots for an agent: shared global, shared project, then
- * memoryDirs (global → project → task). Dedupe by resolved path (first wins);
+ * memoryDirs (global → project → task), then any `extra` roots (e.g. a selected
+ * persona's memory). Dedupe by resolved path (first wins);
  * inode dedupe of live pins happens again inside snapshotMemoryRoots.
  */
-export function memoryRetrievalRoots(agent: ResolvedAgent): MemoryRoot[] {
+export function memoryRetrievalRoots(agent: ResolvedAgent, extra: readonly MemoryRoot[] = []): MemoryRoot[] {
   const ordered: MemoryRoot[] = [];
   if (agent.sharedMemory?.global) ordered.push({ scope: "shared-global", dir: agent.sharedMemory.global });
   if (agent.sharedMemory?.project) ordered.push({ scope: "shared-project", dir: agent.sharedMemory.project });
   if (agent.memory.global) ordered.push({ scope: "global", dir: agent.memory.global });
   if (agent.memory.project) ordered.push({ scope: "project", dir: agent.memory.project });
   if (agent.memory.task) ordered.push({ scope: "task", dir: agent.memory.task });
+  ordered.push(...extra);
 
   const seen = new Set<string>();
   const out: MemoryRoot[] = [];
@@ -39,8 +41,9 @@ export function retrieveMemoryDefault(
   agent: ResolvedAgent,
   settings: MemoryRetrievalSettings,
   deps?: MemoryRetrievalDeps,
+  extra?: readonly MemoryRoot[],
 ) {
-  return retrieveMemoryFromRoots(query, () => memoryRetrievalRoots(agent), settings, deps);
+  return retrieveMemoryFromRoots(query, () => memoryRetrievalRoots(agent, extra), settings, deps);
 }
 
 type RetrieveMemoryFn = typeof retrieveMemoryDefault;
@@ -57,6 +60,7 @@ export function retrieveMemory(
   agent: ResolvedAgent,
   settings: MemoryRetrievalSettings,
   deps?: MemoryRetrievalDeps,
+  extra?: readonly MemoryRoot[],
 ): MemoryRetrievalResult {
-  return retrieveMemoryImpl(query, agent, settings, deps);
+  return retrieveMemoryImpl(query, agent, settings, deps, extra);
 }

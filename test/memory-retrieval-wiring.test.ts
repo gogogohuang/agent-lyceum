@@ -14,6 +14,7 @@ import {
 } from "../src/memory-retrieval-context.js";
 import {
   memoryRetrievalRoots,
+  retrieveMemory,
   retrieveMemoryDefault,
   setRetrieveMemoryForTest,
   type MemoryRetrievalResult,
@@ -197,6 +198,34 @@ describe("memoryRetrievalItems / query helpers", () => {
       "Big task\nfull quartzsync body",
     );
     expect(memoryRetrievalQuery(handled)).toContain("preview only");
+  });
+});
+
+describe("memoryRetrievalRoots extra roots", () => {
+  it("adds extra roots after the agent's own and dedupes by resolved path", () => {
+    env = makeMemoryEnv();
+    const agent = env.project().agents.lead!;
+    const own = memoryRetrievalRoots(agent);
+    const ownDir = own[0]!.dir;
+    const roots = memoryRetrievalRoots(agent, [
+      { scope: "project", dir: "/m/frontend" },
+      { scope: "project", dir: `${ownDir}/` },
+    ]);
+    expect(roots.map((r) => r.dir)).toEqual([...own.map((r) => r.dir), "/m/frontend"]);
+    expect(memoryRetrievalRoots(agent).map((r) => r.dir)).toEqual(own.map((r) => r.dir));
+  });
+
+  it("threads extra through retrieveMemory to the implementation as the fifth argument", () => {
+    env = makeMemoryEnv();
+    const agent = env.project().agents.lead!;
+    const extra = [{ scope: "project" as const, dir: "/m/frontend" }];
+    const seen: unknown[] = [];
+    setRetrieveMemoryForTest((_q, _a, _s, _d, x) => {
+      seen.push(x);
+      return hitResult([]);
+    });
+    retrieveMemory("quartzsync", agent, { enabled: true } as never, undefined, extra);
+    expect(seen).toEqual([extra]);
   });
 });
 
