@@ -123,6 +123,7 @@ function promptArg(systemPrompt: string, userPrompt: string): string {
 
 export function buildCursorInvocation(raw: WakeInput): Invocation {
   const { input } = applyShipToWake(raw);
+  input.observePrompt?.(input.systemPrompt, input.userPrompt);
   const { project, agent, workDir } = input;
   const prompt = promptArg(input.systemPrompt, input.userPrompt); // before any file is created
   const repo = input.policy ? scratchCwd(workDir) : repoDirFor(project, agent.name);

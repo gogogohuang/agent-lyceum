@@ -5,7 +5,9 @@ import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { Invoker } from "./adapters/index.js";
+import { saveReview } from "./recovery-review.js";
+import { observe } from "./recovery-wake.js";
+import { realInvoker, type Invoker } from "./adapters/index.js";
 import { callAgent, resolveCallAgent } from "./call.js";
 import type { GateReason } from "./delivery-gate.js";
 import { collectFacts, type FactsProblem } from "./review-facts.js";
@@ -165,6 +167,11 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
       "Leave that checkout exactly as it is: no edits, no new files, no commits, no branches. Any change voids this review.",
     ].join("\n");
     say(`Reviewing ${head} of run ${run.id} with ${o.reviewer} (review ${reviewId})`);
+    let attempt = 0;
+    const invoker: Invoker | undefined = c.state?.recovery && structured
+      ? (input) => observe(c.runDir, "review", { round: changesRequested + 1, head, attempt: reviewId + "/" + ++attempt },
+          { reviewId, digest, base: from, fallbackOrRetry: attempt > 1 }, o.invoker ?? realInvoker)(input)
+      : o.invoker;
     const r = await callAgent({
       home: o.home,
       agent: o.reviewer,
@@ -172,7 +179,7 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
       task: `${prompt.system}\n\n${where}\n\n${prompt.user}`,
       dir: checkout,
       readOnly: true,
-      invoker: o.invoker,
+      invoker,
       signal: o.signal,
       say,
     });
@@ -254,6 +261,7 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
       ...(r.usage ? { usage: { ...r.usage } } : {}),
     });
     appendEntry(ledgerPath(o.home, o.project), entry);
+    if (c.state?.recovery && structured) saveReview(c.runDir, entry, r.text);
     say(`Review ${reviewId}: ${checked.verdict}`);
     return { ok: true, entry, text: r.text };
   } catch (e) {

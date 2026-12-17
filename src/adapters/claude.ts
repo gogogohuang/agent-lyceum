@@ -73,6 +73,7 @@ export function buildClaudeSettings(project: ResolvedProject, agent: ResolvedAge
 
 export function buildClaudeInvocation(raw: WakeInput): Invocation {
   const { input, ship } = applyShipToWake(raw);
+  input.observePrompt?.(input.systemPrompt, input.userPrompt);
   const { project, agent, workDir } = input;
   fs.mkdirSync(workDir, { recursive: true });
   const settingsFile = path.join(workDir, "claude-settings.json");

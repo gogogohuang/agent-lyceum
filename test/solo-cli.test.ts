@@ -1,3 +1,4 @@
+import { readRecovery } from "../src/recovery.js";
 import { execFile, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -268,11 +269,19 @@ describe("solo pipeline", { timeout: 120_000 }, () => {
         { agent: "fe-member", writes: { "src/web/fix.txt": "y\n" }, mail: [{ type: "done", subject: "fixed", outcome: "completed" }] },
         { agent: "qa-member", result: "REVIEW_VERDICT: pass" },
       ]);
+      const runDir = path.join(env.project().paths.runs, stopped.run_id);
+      stopped.sessions = {};
+      saveRunState(runDir, stopped);
       const r = t.sync(["resume", stopped.run_id, "-p", "demo"]);
-      expect(r.code).toBe(0);
+      expect(r.code, r.err + r.out).toBe(0);
       expect(r.out).toContain("review: pass");
       expect(lastRun()).toMatchObject({ review: "pass", needs_human_review: false });
       expect(lastRun().review_reason).toBeUndefined();
+      const rows = readRecovery(runDir);
+      expect(rows.filter((e) => e.source === "review-input")).toHaveLength(2);
+      expect(rows.filter((e) => e.source === "review").map((e) => e.data.verdict)).toEqual(["changes_requested", "pass"]);
+      expect(rows.filter((e) => e.source === "followup")).toHaveLength(1);
+      expect(rows.filter((e) => e.source === "input").at(-1)?.data.userPrompt).toContain("add a test");
     });
 
     it("starts the fix round with the stored blocking finding when state.review is unset", () => {

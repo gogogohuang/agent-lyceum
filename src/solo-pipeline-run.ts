@@ -1,3 +1,5 @@
+import { checkedLedger } from "./recovery-review.js";
+import { record } from "./recovery.js";
 import { collectFacts, gateWithFacts } from "./review-facts.js";
 import { createHash } from "node:crypto";
 import path from "node:path";
@@ -43,7 +45,7 @@ export async function runPipelineReview(d: PipelineRunDeps): Promise<LoopResult>
     implRunId: d.implRunId,
     maxRounds: d.maxRounds,
     readHead: () => loadRunState(d.runDir).result_branch?.head,
-    readLedger: () => readLedger(ledgerPath(d.home, d.project)).entries,
+    readLedger: () => checkedLedger(d.runDir, loadRunState(d.runDir), readLedger(ledgerPath(d.home, d.project))),
     submit: async () => {
       const r = await submit({ home: d.home, project: d.project, implRunId: d.implRunId, reviewer: d.reviewer, signal: d.signal, structured: true });
       return r.ok ? { ok: true, text: r.text } : { ok: false, detail: `${r.reason}: ${r.detail}` };
@@ -65,6 +67,9 @@ export async function runPipelineReview(d: PipelineRunDeps): Promise<LoopResult>
   state.needs_human_review = result.needsHumanReview;
   if (result.review === "skipped" && result.reason) state.review_reason = reasonCode(result.reason);
   else delete state.review_reason;
+  if (state.recovery) record(d.runDir, "gate", String(state.rounds) + "/" + result.review + "/" + (state.review_reason ?? ""), { round: state.rounds, head: state.result_branch?.head }, {
+    verdict: result.review, reason: state.review_reason, next: result.needsHumanReview ? "human-review" : "delivery-gate",
+  });
   saveRunState(d.runDir, state);
   stageLogger(d.record).end("pipeline", { review: result.review, rounds: result.rounds, needs_human_review: result.needsHumanReview, ...(result.reason ? { reason: result.reason } : {}) });
   return result;

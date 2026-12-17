@@ -1,3 +1,4 @@
+import { archiveRecovery } from "./recovery.js";
 import fs from "node:fs";
 import path from "node:path";
 import type { ResolvedProject } from "./config.js";
@@ -197,6 +198,7 @@ export interface ExecuteHooks {
 export function executeRunCleanup(plan: CleanupPlan, hooks: ExecuteHooks = {}): CleanupReport {
   if (plan.refusals.length) throw new Error(`Cleanup refused:\n${plan.refusals.map((r) => `- ${r}`).join("\n")}`);
   const { project, runId } = plan;
+  if (fs.existsSync(path.join(plan.runDir, "state.json"))) archiveRecovery(plan.runDir, project.paths.root, loadRunState(plan.runDir));
   const report: CleanupReport = { done: [], failed: [] };
   const jf = journalFile(project, runId);
   const record = (state: { started_at: string; items: (CleanupItem & { done: boolean })[] }) => atomicWrite(jf, JSON.stringify({ run_id: runId, ...state }, null, 2));

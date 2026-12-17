@@ -1,3 +1,5 @@
+import { saveVerification, checkRecovery, followupEvidence, record, requiredText, startRecovery } from "./recovery.js";
+import { currentHead, importNotes, observe, policyDigest, transfer } from "./recovery-wake.js";
 import { tidyAgent } from "./memory-tidy.js";
 import fs from "node:fs";
 import path from "node:path";
@@ -32,7 +34,7 @@ import { memoryRetrievalIds, memoryRetrievalItems, memoryRetrievalQuery } from "
 import { classify } from "./classify.js";
 import type { Plan } from "./plan.js";
 import { assembleWake, PIPELINE_MEMORY_DEFAULTS } from "./assemble-wake.js";
-import { sealManifest, writeManifest, type BuiltManifest } from "./context-manifest.js";
+import { sha256Of, type ContextManifest, sealManifest, writeManifest, type BuiltManifest } from "./context-manifest.js";
 import { stageLogger } from "./stage-log.js";
 import { retrieveMemory, type MemoryRetrievalResult } from "./memory-retrieval.js";
 import { buildSystemPromptParts, buildUserPromptWithSelection, pickMessages } from "./prompt.js";
@@ -367,6 +369,7 @@ export class RunSession {
     const say = opts.log ?? ((s: string) => console.log(s));
     const soloName = resume ? resume.solo_agent : (opts.soloAgent ?? defaultSoloAgent(opts.project));
     const base = soloName ? soloProject(opts.project, soloName) : opts.project;
+    if (resume?.recovery) checkRecovery(runDir, resume, policyDigest(base, base.lead));
     const cfg = base.dispatcher;
     const runId = path.basename(runDir);
     const layout = resume ? resume.mail_layout : "run";
@@ -491,6 +494,7 @@ export class RunSession {
       });
       // Only a checkout run is written as v4 (it must not be started by a binary that does not know its branch); the others stay as they were.
       if (plan.taskBranch !== undefined) state.schema_version = CHECKOUT_SCHEMA_VERSION;
+      if (soloName && project.pipeline.enabled) state.recovery = startRecovery(runDir, policyDigest(base, soloName));
       const seed = parseSteps(task!.content, false);
       if (seed.length) state.steps = seed;
       // What the team ran with, kept for eval only (never given to an agent). A failure here must not stop the run.
@@ -529,6 +533,7 @@ export class RunSession {
           subject: opts.followup.text.split("\n").find((l) => l.trim())?.slice(0, 80) ?? "Follow-up",
           body: `## Goal\n${opts.followup.text.trimEnd()}\n\n## Acceptance criteria\n${followupAcceptance(path.join(runDir, "task.md"))}\n\n## Scope\nThis run's earlier work and files.\n\n## Upstream\nThe previous final report is in \`${path.join(runDir, `done-${n}.md`)}\`; the original task is in \`${path.join(runDir, "task.md")}\`.${handoffLine}\n${state.step_base?.length ? "\n## Progress\nThe earlier checklist stays in the progress; your `## Steps` lists only this follow-up's steps, which are shown after it.\n" : ""}`,
         });
+        if (state.recovery) followupEvidence(runDir, n, state.rounds, !!opts.reviewFix);
         log("reopen", { n });
       }
     } else {
@@ -1145,11 +1150,14 @@ export class RunSession {
           : coordinate && state.implementers?.length ? this.completionBlock() : undefined,
       },
     );
+    let recoveryManifest: ContextManifest | undefined;
     if (assembled) {
       // The selector runs after assembly. Seal the manifest with what it dropped and write it once: the record on disk never claims
       // content was shown that the agent did not get. A manifest that cannot be written is reported, and the run goes on.
       const dropped = new Set(userBuilt.selection.excluded.map((x) => x.id));
       const sealed = sealManifest(assembled.manifest, dropped);
+      const { snapshots: _privateContent, ...metadata } = sealed;
+      recoveryManifest = metadata;
       let manifest: string | undefined;
       let manifestError: string | undefined;
       try {
@@ -1168,6 +1176,10 @@ export class RunSession {
         context_sha256: sealed.context_sha256,
         ...(manifest ? { manifest } : { manifest_error: manifestError ?? "unknown" }),
       });
+    }
+    if (state.recovery && this.soloPlan) {
+      const text = requiredText(path.join(runDir, "plan.json"));
+      record(runDir, "plan", "plan", { round: 0 }, { text, digest: sha256Of(text) });
     }
     const userParts = userBuilt.parts;
     const userPartsBeforeSelection = userBuilt.partsBeforeSelection;
@@ -1320,7 +1332,17 @@ export class RunSession {
         // Retry and redo load the session stored before this attempt. A new mail stored nothing (it was dropped above).
         const sessionId = agent.resume && (attempt > 0 || redo.prior.length > 0) ? state.sessions[sessionKey] : undefined;
         const attemptBuildStart = wakeMetricsNow(attemptFailures);
-        const finalUserParts = redoUserPromptParts(userParts, {
+        const loc = { round, attempt: att.id, head: state.recovery ? currentHead(project, ws) : undefined };
+        const cwd = ws?.dir ?? project.dir;
+        const instructions = state.recovery ? Object.fromEntries([
+          ["system", sha256Of(systemPrompt)],
+          ...(recoveryManifest?.items ?? []).filter((i) => i.kind !== "memory").map((i) => [i.id, i.sha256]),
+        ]) : {};
+        const beforeTree = state.recovery ? await workingTreeHash(project, ws) : undefined;
+        const handover = state.recovery ? transfer(runDir, agent.memory.task!, cwd, loc, redo.prior[0]?.id, state, instructions, beforeTree) : undefined;
+        if (handover) log("checkpoint", { attempt: att.id, status: handover.status });
+        const augmented = handover ? [...userParts, { source: "redo" as const, text: handover.prompt }] : userParts;
+        const finalUserParts = redoUserPromptParts(augmented, {
           attempt,
           error: ctx.previous?.error,
           prior: redo.prior,
@@ -1345,10 +1367,20 @@ export class RunSession {
         if (usageBaseline && !usageBaseline.stale) state.usage_baselines![sessionKey] = { ...usageBaseline, stale: true };
         this.saveState();
         let runtimeMs: number | undefined;
+        let evidenceFailure: unknown;
         const timedInvoke: Invoker = async (input) => {
           const t0 = wakeMetricsNow(attemptFailures);
           try {
-            return await invoke(input);
+            if (!state.recovery) return await invoke(input);
+            return await observe(runDir, "impl", loc, {
+              cwd, instructions, messageIds, verify: project.verify?.commands.map((cmd) => ({ name: cmd.name, digest: evidenceDigest(cmd) })), pipeline: project.pipeline, strict: project.dispatcher.strict,
+              manifest: recoveryManifest, providers: resolutionProviders,
+              included: contextSelection.included.map(({ id, source, content }) => ({ id, source, digest: sha256Of(content) })),
+              excluded: contextSelection.excluded.map(({ id, source, content }) => ({ id, source, bytes: Buffer.byteLength(content), digest: sha256Of(content) })),
+              parts: [...systemParts, ...finalUserParts].map(({ source, text }) => ({ source, bytes: Buffer.byteLength(text), digest: sha256Of(text) })),
+              fix: state.reopened?.at(-1)?.review_fix, fallback: !c.primary && !c.tiered, prior: redo.prior.map((a) => a.id),
+              tree: beforeTree,
+            }, invoke, (error) => { evidenceFailure = error; })(input);
           } finally {
             // Must not replace the invoker's return or exception: bookkeeping itself cannot throw.
             try {
@@ -1378,6 +1410,11 @@ export class RunSession {
           timedOut: false,
           error: e.message,
         }));
+        if (state.recovery) {
+          if (evidenceFailure) throw evidenceFailure;
+          const notes = importNotes(runDir, agent.memory.task!, cwd, loc);
+          record(runDir, "workspace", att.id, loc, { notes, tree: await workingTreeHash(project, ws), ok: result.ok, kind: result.kind });
+        }
         if (result.ok && result.sessionId && agent.resume) {
           state.sessions[sessionKey] = result.sessionId;
           state.session_mail = { ...state.session_mail, [sessionKey]: tag };
@@ -1438,7 +1475,7 @@ export class RunSession {
           build: () => {
             // Attribution stays inside the best-effort build so a throw cannot abort or retry the wake.
             const context = safePromptSourceBytes([...systemParts, ...finalUserParts], attemptFailures);
-            const beforeParts = redoUserPromptParts(userPartsBeforeSelection, {
+            const beforeParts = redoUserPromptParts(handover ? [...userPartsBeforeSelection, { source: "redo" as const, text: handover.prompt }] : userPartsBeforeSelection, {
               attempt,
               error: ctx.previous?.error,
               prior: redo.prior,
@@ -1953,6 +1990,7 @@ export class RunSession {
       commands: state.solo_agent ? out.commands.map((result, i) => ({ ...result, command_digest: evidenceDigest(verify.commands[i]) })) : out.commands,
       ...(input_digest ? { input_digest, commands_digest: evidenceDigest(verify.commands) } : {}),
     };
+    if (state.recovery) saveVerification(runDir, state, record, currentHead(project, this.leadSpace));
     state.verify = [...(state.verify ?? []), record];
     if (out.passed) return { kind: "passed", record, cwd };
     const failed = must(out.failed, "failed verify command");
@@ -2350,6 +2388,9 @@ export class RunSession {
     state.verification = this.doneVerification;
     state.ended_at = new Date().toISOString();
     const resultBranch = this.finishLead(endReason);
+    if (state.recovery) record(runDir, "end", String(state.rounds) + ":" + state.ended_at, { round: state.rounds, head: state.result_branch?.head }, {
+      endReason, outcome, steps: state.steps, result: state.result_branch, next: endReason !== "done" ? "resume" : outcome === "completed" && project.pipeline.reviewer ? "review" : "stop",
+    });
     let pr: PrOutcome | undefined;
     if (this.openPrRequested) {
       // The network step can take minutes: the run is stored as ended first, so an interruption there loses nothing and a resume does not push again.
