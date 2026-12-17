@@ -28,6 +28,7 @@
 - driver 接在 `src/cli.ts` 的 `driveRun`（新函式 `reviewSoloRun`），fix 用既有的 `continueRun(pr, dir, runId, { text })`。只在 run 以 `done` 結束、outcome 為 `completed` 且為 solo run 時執行；其他情況照舊，不寫 `review`。
 - reopen（`opts.followup`）會清掉 `state.review` 與 `state.needs_human_review`（`run-session.ts`），避免舊的審查結果被當成新 head 的。
 - `maybeOpenPr` 在 pipeline 的 solo run 一律 skip（審查通過後再開 PR），見 Task 6。
+- 真實試跑（`linego_taxigo_console` 的暫存 home 副本）抓到 Phase A 的缺口：`run-session.ts` 的 `completionBlock` 在單一 agent 加 `verify.cross_runtime` 時（`require_solo_review`）直接回傳 `SOLO_REVIEW_PENDING`，沒走到 Task 5 改的 `crossRuntimeBlock`，run 仍以 partial 結束且不審查。修正：pipeline 啟用時 `completionBlock` 的 solo 分支直接放行；`doctor` 的 `teamRunFindings` 改說「pipeline 會審查」。教訓：Task 5 的單元測試只測了 `crossRuntimeBlock`，漏了呼叫它之前的短路；要用專案真實設定（單一 agent 加 `cross_runtime: true`）做 run 層級測試。
 - Task 7 Step 6 的 CLI 驗證做成 `test/solo-cli.test.ts` 的兩個端到端案例（pass；changes_requested → fix → pass），用既有的 fake claude。
 
 ## 交付分段（每段可獨立發版）
