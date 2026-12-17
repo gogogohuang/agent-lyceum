@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { nextReviewStep, type LedgerView } from "../src/solo-pipeline.js";
+import { driveReviewLoop, type LedgerView, type LoopDeps, nextReviewStep } from "../src/solo-pipeline.js";
 
 const e = (head: string, verdict: LedgerView["verdict"]): LedgerView => ({ impl_run_id: "r1", head, verdict });
 const o = { implRunId: "r1", head: "h1", maxRounds: 2 };
@@ -26,5 +26,60 @@ describe("nextReviewStep", () => {
   });
   it("ignores other runs' entries", () => {
     expect(nextReviewStep([{ impl_run_id: "other", head: "h1", verdict: "pass" }], o)).toEqual({ step: "review" });
+  });
+});
+
+function harness(verdicts: LedgerView["verdict"][]) {
+  const ledger: LedgerView[] = [];
+  let head = "h1";
+  let n = 0;
+  const events: string[] = [];
+  const deps: LoopDeps = {
+    implRunId: "r1",
+    maxRounds: 2,
+    readHead: () => head,
+    readLedger: () => ledger,
+    submit: async () => {
+      const verdict = verdicts[n++]!;
+      ledger.push({ impl_run_id: "r1", head, verdict });
+      return { ok: true, text: `REVIEW_VERDICT: ${verdict}\nfinding ${n}` };
+    },
+    fix: async () => {
+      head = `h${n + 1}`;
+      return { ok: true };
+    },
+    record: (ev) => events.push(ev),
+  };
+  return { deps, events };
+}
+
+describe("driveReviewLoop", () => {
+  it("passes on the first review", async () => {
+    const { deps } = harness(["pass"]);
+    expect(await driveReviewLoop(deps)).toEqual({ review: "pass", needsHumanReview: false, rounds: 1 });
+  });
+  it("fixes once, then passes", async () => {
+    const { deps, events } = harness(["changes_requested", "pass"]);
+    const r = await driveReviewLoop(deps);
+    expect(r).toEqual({ review: "pass", needsHumanReview: false, rounds: 2 });
+    expect(events).toEqual(["review-start", "review-end", "fix-start", "fix-end", "review-start", "review-end"]);
+  });
+  it("is exhausted after two changes_requested and asks for a human", async () => {
+    const { deps } = harness(["changes_requested", "changes_requested"]);
+    expect(await driveReviewLoop(deps)).toEqual({ review: "exhausted", needsHumanReview: true, rounds: 2 });
+  });
+  it("hands a fail verdict to a human", async () => {
+    const { deps } = harness(["fail"]);
+    expect(await driveReviewLoop(deps)).toMatchObject({ review: "fail", needsHumanReview: true });
+  });
+  it("skips (and asks for a human) when the review cannot run", async () => {
+    const { deps } = harness([]);
+    deps.submit = async () => ({ ok: false, detail: "runtime-policy: no other runtime" });
+    expect(await driveReviewLoop(deps)).toEqual({ review: "skipped", needsHumanReview: true, rounds: 0, reason: "runtime-policy: no other runtime" });
+  });
+  it("skips when a fix leaves the head unchanged", async () => {
+    const { deps } = harness(["changes_requested"]);
+    deps.fix = async () => ({ ok: true });
+    expect(await driveReviewLoop(deps)).toMatchObject({ review: "skipped", needsHumanReview: true, reason: "fix-no-change" });
   });
 });

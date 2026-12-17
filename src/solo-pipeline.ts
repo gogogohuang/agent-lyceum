@@ -20,3 +20,56 @@ export function nextReviewStep(entries: readonly LedgerView[], o: { implRunId: s
   if (last?.verdict === "changes_requested") return requested >= o.maxRounds ? { step: "finish", review: "exhausted" } : { step: "fix", round: requested };
   return requested >= o.maxRounds ? { step: "finish", review: "exhausted" } : { step: "review" };
 }
+
+export interface LoopDeps {
+  implRunId: string;
+  maxRounds: number;
+  /** The run's result branch head now; undefined when nothing is committed. */
+  readHead(): string | undefined;
+  readLedger(): LedgerView[];
+  submit(): Promise<{ ok: true; text: string } | { ok: false; detail: string }>;
+  /** Reopen the run with the reviewer's findings; returns after the run ended again (verify included). */
+  fix(findings: string, round: number): Promise<{ ok: true } | { ok: false; detail: string }>;
+  record(event: string, data: Record<string, unknown>): void;
+}
+export interface LoopResult {
+  review: ReviewOutcome | "skipped";
+  needsHumanReview: boolean;
+  rounds: number;
+  reason?: string;
+}
+
+/** Review, and when changes are requested fix and review again, at most `maxRounds` reviews. Never throws for a refused review. */
+export async function driveReviewLoop(d: LoopDeps): Promise<LoopResult> {
+  let findings = "";
+  let rounds = 0;
+  const skipped = (reason: string): LoopResult => ({ review: "skipped", needsHumanReview: true, rounds, reason });
+  for (let guard = 0; guard < d.maxRounds * 2 + 2; guard++) {
+    const head = d.readHead();
+    if (!head) return skipped("not-committed");
+    const next = nextReviewStep(d.readLedger(), { implRunId: d.implRunId, head, maxRounds: d.maxRounds });
+    if (next.step === "finish") return { review: next.review, needsHumanReview: next.review !== "pass", rounds };
+    if (next.step === "review") {
+      d.record("review-start", { head, round: rounds + 1 });
+      const r = await d.submit();
+      if (!r.ok) {
+        d.record("review-end", { head, ok: false, detail: r.detail });
+        return skipped(r.detail);
+      }
+      rounds++;
+      findings = r.text;
+      d.record("review-end", { head, ok: true, round: rounds });
+      continue;
+    }
+    d.record("fix-start", { head, round: next.round });
+    const f = await d.fix(findings, next.round);
+    if (!f.ok) {
+      d.record("fix-end", { ok: false, detail: f.detail });
+      return skipped(f.detail);
+    }
+    const after = d.readHead();
+    d.record("fix-end", { ok: true, head: after });
+    if (after === head) return skipped("fix-no-change");
+  }
+  return skipped("loop-guard");
+}
