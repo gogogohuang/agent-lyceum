@@ -10,6 +10,7 @@ import {
   type MemoryRetrievalResult,
   type MemoryRetrievalSettings,
 } from "./memory-retrieval.js";
+import { MEMRET_ID_PREFIX } from "./memory-retrieval-context.js";
 import { homePaths } from "./paths.js";
 import { PERSONA_SELECTION, PERSONA_WEIGHTS, scorePersonas } from "./persona.js";
 
@@ -24,6 +25,8 @@ export interface AssembleWakeInput {
   /** What the retrieval query is built from this wake. */
   query: string;
   override?: string;
+  /** `skills:` from the task file. */
+  taskSkills?: string[];
   settings: MemoryRetrievalSettings;
   /** The repo the agent works in; its AGENTS.md and CLAUDE.md are recorded as the fixed instructions. */
   repoDir: string;
@@ -75,7 +78,13 @@ export function assembleWake(i: AssembleWakeInput): WakeAssembly {
     round: i.round,
     candidates,
     instructionFiles: [path.join(i.repoDir, "AGENTS.md"), path.join(i.repoDir, "CLAUDE.md")],
-    memories: retrieved.entries.map((e) => ({ source: e.path, scope: e.scope, score: e.score, text: e.excerpt })),
+    // The id is the one the context selector reports for this entry (`memret:` + the entry id), so a dropped one can be marked afterwards.
+    memories: retrieved.entries.map((e) => ({ id: `${MEMRET_ID_PREFIX}${e.id}`, source: e.path, scope: e.scope, score: e.score, text: e.excerpt })),
+    ...(i.taskSkills?.length ? { taskSkills: i.taskSkills } : {}),
+    skillRoots: [
+      { scope: "project", dir: i.project.paths.skillsDir },
+      { scope: "global", dir: homePaths(i.project.home).globalSkillsDir },
+    ],
   });
   const manifestFile = writeManifest(path.join(i.runDir, "stages", `assemble-r${i.round}`), assembled.manifest);
   return { ...assembled, retrieved, manifestFile };

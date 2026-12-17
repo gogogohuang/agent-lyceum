@@ -1,7 +1,7 @@
 import YAML from "yaml";
 import { z } from "zod";
 
-const MetaSchema = z.object({ scope: z.array(z.string()).default([]), keywords: z.array(z.string()).default([]) }).strict();
+const MetaSchema = z.object({ scope: z.array(z.string()).default([]), keywords: z.array(z.string()).default([]), skills: z.array(z.string()).default([]) }).strict();
 export type PersonaMeta = z.infer<typeof MetaSchema>;
 
 export function parsePersonaMeta(yamlText: string): PersonaMeta {

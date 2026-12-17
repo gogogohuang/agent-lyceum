@@ -28,6 +28,7 @@ import { taskReferences } from "./task-references.js";
 import { contextItemBytes, type ContextItem } from "../packages/lyceum-ctx-tool/src/core/context-select.js";
 import { memoryRetrievalItems, memoryRetrievalQuery } from "./memory-retrieval-context.js";
 import { assembleWake, PIPELINE_MEMORY_DEFAULTS } from "./assemble-wake.js";
+import { sealManifest } from "./context-manifest.js";
 import { stageLogger } from "./stage-log.js";
 import { retrieveMemory, type MemoryRetrievalResult } from "./memory-retrieval.js";
 import { buildSystemPromptParts, buildUserPromptWithSelection, pickMessages } from "./prompt.js";
@@ -52,7 +53,7 @@ import { agentGit, assertWorktreeRunnable, beginCheckoutRun, checkoutHeadProblem
 import { bindRunProject, CHECKOUT_SCHEMA_VERSION, newRunId, newRunState, roundLimit, roundsLabel, saveRunState, type EndReason, type InstanceTable, type RunFailure, type RunState, type SentTopic, type VerifyRecord, type TriedModel } from "./run-store.js";
 import { normalizeUsage, staleBaselines } from "./usage-normalize.js";
 import { assertResumeRoster, defaultSoloAgent, soloProject } from "./solo.js";
-import { parseTaskPersona, TASK_FILE_MAX, TASK_INLINE_MAX, TASK_POINTER_PREFIX, taskMessageBody, type PreparedTask } from "./task.js";
+import { parseTaskPersona, parseTaskSkills, TASK_FILE_MAX, TASK_INLINE_MAX, TASK_POINTER_PREFIX, taskMessageBody, type PreparedTask } from "./task.js";
 import { must } from "./assert.js";
 import { buildEvalSnapshot, writeEvalSnapshot } from "./eval-snapshot.js";
 import { modelForTier, wakeTier } from "./tiers.js";
@@ -1058,6 +1059,8 @@ export class RunSession {
     const memorySettings =
       opts.tidy === true || state.tidy === true ? null : (resolveMemoryRetrievalSettings(project) ?? (pipelineAssemble ? PIPELINE_MEMORY_DEFAULTS : null));
     let assembledPersona: { name: string; source: string; text: string } | undefined;
+    let assembledSkills: { name: string; dir: string; file: string; text: string; truncated: boolean }[] = [];
+    let assembledManifestFile: string | undefined;
     if (memorySettings) {
       try {
         const query = memoryRetrievalQuery(unread, this.initialPointerTaskText(unread));
@@ -1071,10 +1074,12 @@ export class RunSession {
             round: state.rounds + 1,
             taskText: userTask?.text ?? query,
             ...(taskPersona ? { override: taskPersona } : {}),
+            taskSkills: parseTaskSkills(userTask?.text ?? ""),
           });
           retrieved = a.retrieved;
           if (a.persona) assembledPersona = { name: a.persona.name, source: a.persona.agentMd, text: a.persona.text };
-          stageLogger(log).end("assemble", { agent: agent.name, persona: a.persona?.name ?? null, manifest: a.manifestFile });
+          assembledSkills = a.skills;
+          assembledManifestFile = a.manifestFile;
         } else {
           retrieved = retrieveMemory(query, agent, memorySettings);
         }
@@ -1098,12 +1103,27 @@ export class RunSession {
         retrievedMemories,
         ...(pipelineAssemble && memorySettings ? { skipMemoryIndex: true } : {}),
         ...(assembledPersona ? { persona: assembledPersona } : {}),
+        ...(assembledSkills.length ? { skills: assembledSkills } : {}),
         includeOriginalTask: Boolean(project.solo) || (readOnly && !coordinate),
         reviewTarget: state.review_target,
         completionGate: project.solo ? (readOnly ? undefined : soloGatePrompt(this.completionBlock(true)))
           : coordinate && state.implementers?.length ? this.completionBlock() : undefined,
       },
     );
+    if (assembledManifestFile) {
+      // The selector runs after assembly: what it dropped was found but never shown, and the manifest must say so.
+      const dropped = new Set(userBuilt.selection.excluded.map((x) => x.id));
+      const sealed = sealManifest(assembledManifestFile, dropped);
+      stageLogger(log).end("assemble", {
+        agent: agent.name,
+        persona: assembledPersona?.name ?? null,
+        skills: sealed.items.filter((x) => x.kind === "skill" && x.shown).map((x) => x.id.slice("skill:".length)),
+        missing_skills: sealed.missing_skills,
+        dropped: sealed.items.filter((x) => !x.shown).map((x) => x.id),
+        context_sha256: sealed.context_sha256,
+        manifest: assembledManifestFile,
+      });
+    }
     const userParts = userBuilt.parts;
     const userPartsBeforeSelection = userBuilt.partsBeforeSelection;
     const contextSelection = userBuilt.selection;

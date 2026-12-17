@@ -94,4 +94,38 @@ describe("personaDirs", () => {
     expect(got.map((d) => d.name).sort()).toEqual(["backend", "frontend"]);
     expect(got.find((d) => d.name === "frontend")?.dir).toBe(path.join(a, "frontend"));
   });
+
+  describe("skills", () => {
+    const skillRoot = (root: string, names: string[]) => {
+      for (const n of names) write(path.join(root, n, "SKILL.md"), `skill ${n}\n`);
+      return [{ scope: "project" as const, dir: root }];
+    };
+    it("loads the skills a task asks for and the chosen persona's, each once, and records both reasons", () => {
+      const root = tmp();
+      const fe = persona(root, "frontend", 'keywords: ["rsuite"]\nskills: ["verify", "lint"]\n');
+      const skills = skillRoot(tmp(), ["verify", "lint", "extra"]);
+      const a = assemble({
+        taskText: "rsuite", override: "frontend", round: 1, candidates: [{ name: "frontend", dir: fe, memory: 0 }], instructionFiles: [],
+        taskSkills: ["extra", "verify"], skillRoots: skills,
+      });
+      expect(a.skills.map((s) => s.name)).toEqual(["extra", "verify", "lint"]);
+      const items = a.manifest.items.filter((i) => i.kind === "skill");
+      expect(items.map((i) => [i.id, i.reason, i.scope])).toEqual([
+        ["skill:extra", "task", "project"],
+        ["skill:lint", "persona", "project"],
+        ["skill:verify", "task", "project"],
+      ]);
+    });
+    it("reports a skill nobody has instead of failing, and loads the persona's skills only when it is chosen", () => {
+      const root = tmp();
+      const fe = persona(root, "frontend", 'keywords: ["rsuite"]\nskills: ["verify"]\n');
+      const input = { round: 1, candidates: [{ name: "frontend", dir: fe, memory: 0 }], instructionFiles: [], skillRoots: skillRoot(tmp(), ["verify"]) };
+      const chosen = assemble({ ...input, taskText: "rsuite", override: "frontend", taskSkills: ["ghost"] });
+      expect(chosen.manifest.missing_skills).toEqual(["ghost"]);
+      expect(chosen.skills.map((s) => s.name)).toEqual(["verify"]);
+      const none = assemble({ ...input, taskText: "rsuite", override: "none" });
+      expect(none.skills).toEqual([]);
+    });
+  });
 });
+

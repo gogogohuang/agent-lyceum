@@ -2,9 +2,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { buildManifest, sha256Of, writeManifest } from "../src/context-manifest.js";
+import { buildManifest, sealManifest, sha256Of, writeManifest } from "../src/context-manifest.js";
 
-const item = (source: string, text: string) => ({ kind: "memory" as const, source, sha256: sha256Of(text), reason: "retrieval" });
+const item = (source: string, text: string) => ({ id: `memret:${source}`, kind: "memory" as const, source, sha256: sha256Of(text), reason: "retrieval", text });
 
 describe("context manifest", () => {
   it("hashes the context independent of item order", () => {
@@ -19,11 +19,31 @@ describe("context manifest", () => {
   });
   it("records the override and an empty selection as null", () => {
     const m = buildManifest({ round: 1, items: [], candidates: [], override: "none" });
-    expect(m).toMatchObject({ persona_selected: null, persona_override: "none", schema_version: 1 });
+    expect(m).toMatchObject({ persona_selected: null, persona_override: "none", schema_version: 2, missing_skills: [] });
   });
   it("writes context-manifest.json", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cm-"));
     const file = writeManifest(dir, buildManifest({ round: 1, items: [], candidates: [] }));
     expect(JSON.parse(fs.readFileSync(file, "utf8")).stage).toBe("assemble");
+  });
+  it("keeps the content each item showed in a content-addressed snapshot, not in the manifest json", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cm-"));
+    const file = writeManifest(dir, buildManifest({ round: 1, items: [item("a.md", "hello memory")], candidates: [] }));
+    const raw = fs.readFileSync(file, "utf8");
+    expect(raw).not.toContain("hello memory");
+    expect(fs.readFileSync(path.join(dir, "content", `${sha256Of("hello memory")}.txt`), "utf8")).toBe("hello memory");
+    expect(JSON.parse(raw).items[0]).toMatchObject({ id: "memret:a.md", shown: true, bytes: 12 });
+  });
+  it("seals the manifest with what the selector dropped, and hashes only what was shown", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cm-"));
+    const m = buildManifest({ round: 1, items: [item("a.md", "x"), item("b.md", "y")], candidates: [] });
+    const file = writeManifest(dir, m);
+    const sealed = sealManifest(file, new Set(["memret:b.md"]));
+    expect(sealed.items.map((i) => [i.source, i.shown])).toEqual([["a.md", true], ["b.md", false]]);
+    expect(sealed.context_sha256).toBe(buildManifest({ round: 1, items: [item("a.md", "x")], candidates: [] }).context_sha256);
+    expect(JSON.parse(fs.readFileSync(file, "utf8")).items[1].shown).toBe(false);
+  });
+  it("records skills that were asked for but not found", () => {
+    expect(buildManifest({ round: 1, items: [], candidates: [], missingSkills: ["nope"] }).missing_skills).toEqual(["nope"]);
   });
 });

@@ -269,4 +269,30 @@ describe("solo pipeline: assemble per task", () => {
     expect(prompt).not.toContain("frontend persona text");
     expect(fs.existsSync(path.join(runDir, "stages"))).toBe(false);
   });
+  it("loads the skills the task asks for from the project's skills folder and records them with a content snapshot", async () => {
+    const { prompt, runDir } = await firstWake(
+      "---\nskills: [console-verify, ghost]\n---\nchange src/Button.tsx to use the rsuite Button",
+      true,
+      (s) => write(path.join(s.project.paths.skillsDir, "console-verify", "SKILL.md"), "# verify skill body\nrun verify.ts\n"),
+    );
+    expect(prompt).toContain('<skill name="console-verify"');
+    expect(prompt).toContain("verify skill body");
+    const manifest = JSON.parse(fs.readFileSync(path.join(runDir, "stages", "assemble-r1", "context-manifest.json"), "utf8"));
+    const skill = manifest.items.find((i: { kind: string }) => i.kind === "skill");
+    expect(skill).toMatchObject({ id: "skill:console-verify", reason: "task", scope: "project", shown: true });
+    expect(manifest.missing_skills).toEqual(["ghost"]);
+    expect(fs.readFileSync(path.join(runDir, "stages", "assemble-r1", "content", `${skill.sha256}.txt`), "utf8")).toContain("verify skill body");
+  });
+  it("marks memory the context selector dropped as not shown, so the manifest matches what the agent saw", async () => {
+    const { prompt, runDir } = await firstWake("change src/Button.tsx to use the rsuite Button", true, (s) => {
+      s.project.dispatcher.max_optional_bytes = 1;
+      writePersona(s.project, "frontend", { scope: ["src/**"], keywords: ["rsuite"], memory: { "lint.md": "rsuite lint rule" } });
+    });
+    expect(prompt).not.toContain("rsuite lint rule");
+    const manifest = JSON.parse(fs.readFileSync(path.join(runDir, "stages", "assemble-r1", "context-manifest.json"), "utf8"));
+    const mem = manifest.items.filter((i: { kind: string }) => i.kind === "memory");
+    expect(mem.length).toBeGreaterThan(0);
+    expect(mem.every((i: { shown: boolean }) => i.shown === false)).toBe(true);
+    expect(manifest.items.find((i: { kind: string }) => i.kind === "persona").shown).toBe(true);
+  });
 });

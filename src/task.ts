@@ -22,6 +22,14 @@ export function parseTaskPersona(content: string): string | undefined {
   return block ? /^persona:[ \t]*([A-Za-z0-9_-]+)[ \t]*$/m.exec(block[1]!)?.[1] : undefined;
 }
 
+/** The `skills:` line of a task's leading `---` block: `[a, b]` or `a, b`. Names are looked up in the config's skill folders. */
+export function parseTaskSkills(content: string): string[] {
+  const block = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(content);
+  const line = block ? /^skills:[ \t]*(.*)$/m.exec(block[1]!)?.[1] : undefined;
+  if (line === undefined) return [];
+  return line.replace(/^\[|\]\s*$/g, "").split(",").map((s) => s.trim()).filter(Boolean);
+}
+
 export function readTaskFile(file: string): string {
   let st: fs.Stats;
   try {

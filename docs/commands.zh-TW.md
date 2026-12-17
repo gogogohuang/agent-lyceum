@@ -146,7 +146,9 @@ agent 設有 `fallback` 備援鏈（見[備援模型](configuration.zh-TW.md#備
 
 **Persona 與記憶。** 候選是專案 `agents/` 與全域 agent 庫底下有 `AGENT.md` 的目錄（正在執行的 agent 和所有 `*-reviewer` 除外）。`AGENT.md` 旁可放選用的 `agents/<name>/persona.yaml`，宣告 `scope`（對上任務提到路徑的 glob）與 `keywords`。分數是 `0.5 × scope + 0.3 × keywords + 0.2 × memory`，memory 是該 persona 記憶的最佳命中相對被掃描到的最高命中（除數不小於 8）。分數至少 0.35 且領先第二名至少 0.1 才載入；最多一個，否則都不載。memory 最多只加 0.2，所以只掃描「記憶滿分也有機會達 0.35」的 persona。任務檔開頭的 front matter 寫 `persona: <name>` 可強制指定，寫 `persona: none` 可關閉。記憶檢索的範圍是 agent 自己的記憶根目錄加上被選中 persona 的 `memory/`；沒設 `dispatcher.memory_retrieval` 時使用預設檢索設定。
 
-**紀錄。** `runs/<id>/stages/assemble-r<wake>/context-manifest.json` 記錄 instruction 檔、選中的 persona、每個候選的各項分數、顯示給 agent 的記憶（含 hash）與整份 context 的 hash。`log.jsonl` 有 `stage-start`／`stage-end` 事件（`schema_version: 1`，`stage` 為 `assemble`、`review`、`fix` 或 `pipeline`）。用 [`export`](#export) 印出。
+**Skill。** Skill 放在 config，不放在 repo：`projects/<name>/skills/<skill>/SKILL.md`（該專案）與 `<home>/skills/<skill>/SKILL.md`（所有專案；同名時專案的優先）。任務檔開頭的 front matter 寫 `skills: [a, b]` 指定，persona 也可在 `persona.yaml` 列自己的（`skills: ["a"]`，該 persona 被載入時才載）。每個 SKILL.md（超過 16 KB 會截斷）整份放進 `<skill name=… dir=…>` 區塊，`dir` 是該 skill 的資料夾，旁邊的腳本找得到。沒有這個名字的 skill 會記為 missing，run 照常進行。lyceum 負責載入並記錄 skill，不會知道 agent 有沒有照做；runtime 自己載入的 skill（例如 repo 的 `.claude/skills`）不在記錄內。
+
+**紀錄。** `runs/<id>/stages/assemble-r<wake>/context-manifest.json` 記錄 instruction 檔、選中的 persona、skill、每個候選的各項分數、找到的記憶（含 hash）與 context 的 hash。每個項目有 `shown` 表示 agent 是否真的看到：被 context selector 因 `dispatcher.max_optional_bytes` 丟掉的記憶會列出但 `shown: false`，`context_sha256` 只涵蓋有顯示的內容。旁邊的 `content/<sha256>.txt` 保存每個項目的完整文字，記憶檔或 worktree 之後被改掉或刪掉，仍能重建當時的 context。`log.jsonl` 有 `stage-start`／`stage-end` 事件（`schema_version: 1`；`assemble` 的 end 事件另有 `skills`、`missing_skills`、`dropped`，`stage` 為 `assemble`、`review`、`fix` 或 `pipeline`）。用 [`export`](#export) 印出。
 
 **Patch base。** 任務分支把 base 分支 merge 進來後，`lead.patch`、檔案數和審查者看到的 diff 從與 base ref 的 merge base 開始算，隨 merge 進來的提交不會算成 agent 的工作。`result_branch.base` 不變；兩者不同時另有 `result_branch.patch_base`。
 

@@ -95,7 +95,8 @@ solo:
 
 - With it on, a one-agent project with `verify.cross_runtime: true` no longer ends `partial` waiting for review: the run ends `completed` and the pipeline reviews it, so read `review` (`pass`, `exhausted`, `fail`, `skipped`) and `needs_human_review` instead of trusting `completed`. Details: [Solo pipeline](commands.md#solo-pipeline).
 - **Upgrade order.** An agent-lyceum build that does not know `solo.pipeline` rejects the file (`Unrecognized key`). Upgrade the CLI everywhere it runs first, then edit `project.yaml`. `doctor` prints a note while the key is present.
-- Persona selection uses an optional `agents/<name>/persona.yaml` (`scope`, `keywords`); keep keyword lists short, because the score is the fraction of listed keywords found in the task.
+- Persona selection uses an optional `agents/<name>/persona.yaml` (`scope`, `keywords`, `skills`); keep keyword lists short, because the score is the fraction of listed keywords found in the task.
+- Skills are folders with a `SKILL.md` under `projects/<name>/skills/` or `<home>/skills/`; a task file (`skills: [a, b]` in its front matter) or a persona (`skills` in `persona.yaml`) asks for them by name. See [commands.md](commands.md#solo-pipeline).
 
 ## Parallel instances
 

@@ -136,6 +136,7 @@ export function callProject(home: string, agent: ResolvedAgent, dir: string, cal
     root: callDir,
     config: path.join(callDir, "call.yaml"),
     agentsDir: path.join(callDir, "agents"),
+    skillsDir: path.join(callDir, "skills"),
     shared: path.join(callDir, "shared"),
     inboxRoot: path.join(callDir, "mail", "inbox"),
     outboxRoot: path.join(callDir, "mail", "outbox"),
