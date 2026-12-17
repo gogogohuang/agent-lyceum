@@ -83,7 +83,7 @@ If the repository already has a `.claude/skills` folder, move its contents into 
 
 ## Solo pipeline
 
-`solo.pipeline` in `project.yaml` turns a solo run into assemble, implement, review, fix, with the review done by an independent reviewer. It is off by default.
+`solo.pipeline` in `project.yaml` turns a solo run into classify, assemble, implement, review, fix, with the review done by an independent reviewer. It is off by default.
 
 ```yaml
 solo:
@@ -91,7 +91,17 @@ solo:
     enabled: true
     max_review_rounds: 2   # 1 or 2 (default 2)
     reviewer: frontend-reviewer   # required when enabled: the read-only reviewer agent
+    common_agent:             # optional
+      runtime: codex
+      model: gpt-5
+      effort: low
 ```
+
+Upgrade every CLI that reads or writes this project before enabling the pipeline or adding `common_agent`. Older clients treat a ledger containing v2 reviews as corrupt. They can ignore the new `review_reason` field in `state.json`.
+
+All three fields under `common_agent` are optional. The runtime defaults to the one inferred from the model, then to the implementer's runtime. Model and effort otherwise use runtime defaults. Classification supports Codex and Claude Code. Cursor lacks equivalent tool restrictions and falls back to deterministic selection. Omitting the block skips the model call.
+
+Write one `PLAYBOOK.md` each for `investigate`, `fix`, `feature` and `refactor`. The project file at `projects/<project>/playbooks/<name>/PLAYBOOK.md` takes precedence over `<home>/playbooks/<name>/PLAYBOOK.md`. Describe how to choose context in plain language. For example, “For a regression, prefer a persona familiar with the module. Look for prior failures and testing skills. Prefer low for a local change.” If any guideline is missing, classification skips the model and records `unclassified`.
 
 - With it on, a one-agent project with `verify.cross_runtime: true` no longer ends `partial` waiting for review: the run ends `completed` and the pipeline reviews it, so read `review` (`pass`, `exhausted`, `fail`, `skipped`) and `needs_human_review` instead of trusting `completed`. Details: [Solo pipeline](commands.md#solo-pipeline).
 - **Upgrade order.** An agent-lyceum build that does not know `solo.pipeline` rejects the file (`Unrecognized key`). Upgrade the CLI everywhere it runs first, then edit `project.yaml`. `doctor` prints a note while the key is present.

@@ -127,7 +127,11 @@ With a `model_tiers` ladder (see [Configuration](configuration.md#model-tiers)) 
 
 ## Solo pipeline
 
-With `solo.pipeline` on, a solo run is not the end of the work. Around the run, outside the wake loop: **assemble** picks a persona and memory for the task before each wake; the agent **implements** and `verify` runs before `done` is accepted; a driver then **reviews** the delivery with the configured reviewer and, on `changes_requested`, reopens the same run with the findings (**fix**) for at most two reviews. The outcome is on the run as `review` and `needs_human_review`; a run that was not passed still ends `completed`, so `completed` alone does not tell you it was reviewed. The records (`stages/assemble-r<N>/context-manifest.json`, stage events in `log.jsonl`, the review ledger) can be printed with `export <run>`. The commands are in [Solo pipeline](commands.md#solo-pipeline).
+The first writable wake computes a deterministic baseline. With a configured classifier and all four guidelines available, the dispatcher starts one read-only call in an isolated scratch directory. It supplies the task, fixed directives, guidelines, persona and skill summaries, memory matches and available tiers. The task's `playbook:` is reserved for later comparison. Invalid output, timeouts and call failures fall back to the baseline with a recorded reason. Classification never changes write access.
+
+`plan.json` freezes the selection. Each writable wake retrieves memory again from current unread mail, reserving up to a quarter of the keyword budget for hints. Each manifest item records its `plan_id` and `origin`. Explicit directives take precedence. Tiers respect the agent's model ceiling and existing fallback order. Read-only and tidy wakes skip assembly.
+
+After the implementer sends `done` and verification succeeds, the independent reviewer gets at most two rounds. Review and automatic fixes share the run lock. See [Solo pipeline](commands.md#solo-pipeline).
 
 ## Independent review gate
 

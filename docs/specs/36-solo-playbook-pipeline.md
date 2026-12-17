@@ -1,6 +1,6 @@
-# 36 Solo Playbook Pipeline（草案）
+# 36 Solo Playbook Pipeline
 
-狀態：草案，尚未實作，沒有 issue 編號。基準：main `530dd75`（0.71.0）。實作計畫：[plan](../plans/2026-12-17-36-solo-playbook-pipeline.md)。這份文件取代的是 solo pipeline 的「assemble」階段設計；`review submit`／`review gate`（[spec 35](35-independent-review-gate.md)）的流程不變，但 ledger 的欄位格式要改，見 D-12。
+狀態：已實作，真實 runtime smoke 尚未驗證。基準：main `530dd75`（0.71.0）。實作計畫：[plan](../plans/2026-12-17-36-solo-playbook-pipeline.md)。這份文件取代的是 solo pipeline 的「assemble」階段設計；`review submit`／`review gate`（[spec 35](35-independent-review-gate.md)）的流程不變，但 ledger 的欄位格式要改，見 D-12。
 
 ## 36.1 問題與範圍
 
@@ -43,7 +43,7 @@
 | # | 內容 |
 |---|---|
 | D-01 | **新增 `classify` 階段，每個 run 一次，在第一次 assemble 之前。** 一律自動判斷：不論 task file 有沒有寫 `playbook:`，都由 common agent 判斷。`resume` 沿用該 run 已有的 `plan.json`，不重判；「沿用」只記在 `log.jsonl` 的 `classify` 事件（`reused: true`），**不寫回 `plan.json`**。`plan.json` 寫入後不再修改。 |
-| D-02 | **task file 的 `playbook:` 不參與決定，只記錄為 `declared`。** 這是為了給 eval 一小組免費的「正確答案」。**這點是草案新增的，請確認。** |
+| D-02 | **task file 的 `playbook:` 不參與決定，只記錄為 `declared`。** 這是為了給 eval 一小組免費的「正確答案」。 |
 | D-03 | **playbook 是挑選 context 的準則，不是固定的 context 組合。** 準則放在 `playbooks/<name>/PLAYBOOK.md`：專案層 `projects/<name>/playbooks/` 優先，其次 `<home>/playbooks/`（與 skill 同一種解析規則）。內容是自然語言，說明這類任務該優先什麼 persona、memory、skill，以及 runtime setting 的取向。四個內建名稱沿用 `PLAYBOOKS`。檔案缺失時退回 D-06 的確定性路徑，並記 `playbook_guideline: missing`。 |
 | D-04 | **common agent 是一次唯讀的模型呼叫。** 輸入：task 全文、四個 playbook 的準則、候選清單（persona 名稱與 `persona.yaml` 摘要、skill 名稱與 SKILL.md 首段、memory 檢索命中的 id 與摘要、該 agent 可用的 tier（`agent.tiers`，見 spec 24；沒有階梯或不足兩階時不提供）。task file 與 follow-up 裡的 `persona:`、`skills:` 指令當作**固定限制**一併給它，它只能在指令之外補選。輸出是一段結構化 JSON：`playbook`、`persona`、`skills[]`、`memory`（`{ hint, scopes }`：一段附加到每個 wake 檢索查詢的關鍵字，以及要搜的記憶範圍；**不是固定的 id 清單**）、`tier`（`low`／`mid`／`high`，沒有可用階梯時為 `null`）、`reasons`（每個選擇一句）、`confidence`（0 到 1）。模型與 effort 由新設定 `solo.pipeline.common_agent` 指定。 |
 | D-05 | **harness 驗證輸出，不信任它。** persona、skill、memory id 必須在候選清單內；`tier` 必須是該 agent 可用的 tier（階梯至少兩階且 `model` 在階梯上；沒有可用階梯時只能是 `null`），所以選到的 model 永遠不超過 `model` 上限；JSON 壞掉、逾時、呼叫失敗：整個決定退回 D-06，記 `fallback_reason`。現有 assemble 只產生 persona、skill、memory，**不產生 playbook**（`src/assemble-wake.ts`），所以退回時 `plan.json` 的 `playbook` 記為 `unclassified`（不是 `PLAYBOOKS` 的值，eval 單獨一列）。已經呼叫過模型時，`common_agent` 區塊（含 `usage`）照樣保留。common agent 不能讀寫 repo。 |
@@ -94,7 +94,9 @@ ledger 一筆在 spec 35 的 v1 之上多 v2 欄位，缺值整個省略：
 | 成本與效率 | 按階段（classify、implement、review、fix）拆 token 與時間；classify 的用量取自 `plan.json`（含退回確定性路徑的那次呼叫），review 取自 ledger 的 `usage`。被拒絕、失敗或沒有 verdict 的審查呼叫不寫 ledger（`src/review-submit.ts`），所以 review 成本是**部分**數字，`eval tasks` 已用 `reviewCost: partial` 標示同一個限制。 |
 | 載入了什麼 | 彙整各 wake 的 manifest：每種 `kind` 的項目數與位元組數、`shown: false`（被 selector 丟掉）的數量、`persona_selected` 的分布、`missing_skills`。 |
 
-## 36.6 驗收（草案，實作時補成可執行的指令）
+## 36.6 驗收
+
+`npm test && npm run lint && npm run check:docs && npm run typecheck`。未設定 `common_agent` 時不呼叫模型，記錄 `unclassified`。
 
 1. 單元測試：`plan.json` 的驗證——候選外的名稱、不可用的 tier、壞 JSON 都退回確定性路徑並記 `fallback_reason`。
 2. 單元測試：D-09／D-10 的五種情況：只有 nit（改判 `pass`，記 `verdict_adjusted`）、有 blocking 且 in-scope（`changes_requested`）、`changes_requested` 但無可解析 finding（作廢，`no-findings`）、`pass` 卻有 blocking 且 in-scope（作廢，`inconsistent-verdict`）、blocking 加 out-of-scope nit（fix 的輸入只含前者）。
