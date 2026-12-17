@@ -432,6 +432,12 @@ export class RunSession {
         });
       }
       if (state.usage_baselines) state.usage_wakes = state.wakes.length; // only a run holding a baseline carries it
+      // A follow-up or a resumed fix can produce a new head. The earlier review cannot cover it.
+      if (opts.followup || (resume.review === "skipped" && resume.review_reason === "fix-failed")) {
+        state.review = undefined;
+        delete state.review_reason;
+        state.needs_human_review = undefined;
+      }
       if (opts.followup) {
         state.reopened = [...(resume.reopened ?? []), { at: new Date().toISOString() }];
         const references = taskReferences(opts.followup.text);
@@ -442,9 +448,6 @@ export class RunSession {
         state.done_rejections = 0;
         state.verify_rejections = undefined;
         state.verify_rejected = undefined;
-        // The earlier review judged the earlier head; the follow-up's work has not been reviewed.
-        state.review = undefined;
-        state.needs_human_review = undefined;
         // The progress so far stays shown: the follow-up's own steps are added after it.
         state.step_base = resume.steps;
         if (followupReviewTarget) state.review_target = followupReviewTarget;

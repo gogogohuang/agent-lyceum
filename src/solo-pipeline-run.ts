@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { isRealDir, readRegularFileNoFollow } from "./fs-util.js";
-import { collectFacts } from "./review-facts.js";
 import { ledgerPath, readLedger } from "./review-ledger.js";
 import { submitReview, type SubmitOptions } from "./review-submit.js";
 import { loadRunState, saveRunState } from "./run-store.js";
@@ -42,7 +41,7 @@ export async function runPipelineReview(d: PipelineRunDeps): Promise<LoopResult>
   const result = await driveReviewLoop({
     implRunId: d.implRunId,
     maxRounds: d.maxRounds,
-    readHead: () => collectFacts({ home: d.home, project: d.project, implRunId: d.implRunId }).head,
+    readHead: () => loadRunState(d.runDir).result_branch?.head,
     readLedger: () => readLedger(ledgerPath(d.home, d.project)).entries,
     submit: async () => {
       const r = await submit({ home: d.home, project: d.project, implRunId: d.implRunId, reviewer: d.reviewer, signal: d.signal, structured: true });

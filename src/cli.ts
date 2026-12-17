@@ -241,11 +241,11 @@ function reportRun(summary: RunSummary, runDir: string): never {
 const firstLine = (t: string): string => t.trim().split("\n")[0]!.trim();
 
 /** Take the lock and continue a run; the lock is released when it stops (also when it stops because it waits for answers). */
-async function continueRun(pr: ResolvedProject, dir: string, runId: string, followup?: { text: string }): Promise<RunSummary> {
+async function continueRun(pr: ResolvedProject, dir: string, runId: string, followup?: { text: string }, reviewLease?: ProjectLease): Promise<RunSummary> {
   const planned = loadRunState(dir);
   // Where the run works is decided (from its state) before the lock is taken, and handed to the session as is.
   const plan = planWorkspace(pr, planned);
-  const lease = takeLock(pr, runId, { checkout: !plan.leadWorktree, reason: "it was started without its own worktree" });
+  const lease = reviewLease ?? takeLock(pr, runId, { checkout: !plan.leadWorktree, reason: "it was started without its own worktree" });
   const cancel = cancelOnSignals();
   try {
     // Read the state again under the lock: another process may have changed it while we were checking.
@@ -261,7 +261,7 @@ async function continueRun(pr: ResolvedProject, dir: string, runId: string, foll
     return await runTeam({ project: pr, resume: state, plan, runDir: dir, signal: cancel.signal, followup });
   } finally {
     cancel.dispose();
-    lease.release();
+    if (!reviewLease) lease.release();
   }
 }
 
@@ -317,11 +317,17 @@ async function reviewSoloRun(pr: ResolvedProject, runDir: string, first: RunSumm
   const reviewer = pr.pipeline.reviewer;
   if (!pr.pipeline.enabled || !reviewer) return first;
   if (first.endReason !== "done" || first.outcome !== "completed") return first;
-  if (loadRunState(runDir).solo_agent === undefined) return first;
+  const planned = loadRunState(runDir);
+  if (planned.solo_agent === undefined) return first;
+  // Both run and resume own the same run lock through review, any fixes and the final state write.
+  const plan = planWorkspace(pr, planned);
+  const lease = takeLock(pr, first.runId, { checkout: !plan.leadWorktree, reason: "it was started without its own worktree" });
   let summary = first;
   const log = createRunLog(path.join(runDir, "log.jsonl"), pr.dispatcher.log_max_bytes);
   const cancel = cancelOnSignals();
   try {
+    const state = loadRunState(runDir);
+    if (state.end_reason !== "done" || !pipelineReviewPending(pr, state)) return first;
     console.log(`\nReviewing the delivery with ${reviewer} (up to ${pr.pipeline.maxReviewRounds} rounds)...`);
     const result = await runPipelineReview({
       home: home(),
@@ -333,7 +339,7 @@ async function reviewSoloRun(pr: ResolvedProject, runDir: string, first: RunSumm
       signal: cancel.signal,
       record: log,
       followup: async (text) => {
-        summary = await continueRun(pr, runDir, first.runId, { text });
+        summary = await continueRun(pr, runDir, first.runId, { text }, lease);
         return summary.endReason === "done" && summary.outcome === "completed"
           ? { ok: true }
           : { ok: false, detail: `the follow-up ended ${summary.endReason} with outcome ${summary.outcome}` };
@@ -343,6 +349,7 @@ async function reviewSoloRun(pr: ResolvedProject, runDir: string, first: RunSumm
     if (result.needsHumanReview) console.log("This delivery needs a human review before it is merged.");
   } finally {
     cancel.dispose();
+    lease.release();
   }
   return summary;
 }
