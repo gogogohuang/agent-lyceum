@@ -34,6 +34,17 @@ const first = async (invoker: Invoker) => {
 };
 
 describe("reopening a done run", () => {
+  it("clears how the earlier review ended: the follow-up's work is not reviewed yet", async () => {
+    env = makeEnv();
+    const { project, runDir } = await first(leadDone("first result"));
+    const st = loadRunState(runDir);
+    saveRunState(runDir, { ...st, review: "pass", needs_human_review: false });
+    await runTeam({ project, resume: loadRunState(runDir), runDir, log: () => {}, followup: { text: "Also add rate limiting" }, invoker: leadDone("second result") });
+    const after = loadRunState(runDir);
+    expect(after.review).toBeUndefined();
+    expect(after.needs_human_review).toBeUndefined();
+  });
+
   it("mails the follow-up to the lead and ends done again, keeping every done report", async () => {
     env = makeEnv();
     const { project, runDir, summary } = await first(leadDone("first result"));

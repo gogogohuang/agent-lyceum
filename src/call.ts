@@ -151,6 +151,7 @@ export function callProject(home: string, agent: ResolvedAgent, dir: string, cal
     agents: { [agent.name]: agent },
     modelTiers: {},
     modelTiersFrom: {},
+    pipeline: { enabled: false, maxReviewRounds: 2 },
     paths,
     solo: "call",
   };

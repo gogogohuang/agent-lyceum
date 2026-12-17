@@ -133,11 +133,28 @@ agent 設有 `fallback` 備援鏈（見[備援模型](configuration.zh-TW.md#備
 - 在終端機裡，run 進入等待時 `run` 與 `resume` 會自己開編輯器；
 - 已經回答過的題目會留在檔案裡，agent 追加第二批問題時不會再問。
 
+### Solo pipeline
+
+在 `project.yaml` 設 `solo.pipeline.enabled: true`（見[設定](configuration.zh-TW.md#solo-pipeline)）後，solo run 結束時會再經過一次獨立審查，才算「已審查」。沒開就完全不受影響。
+
+1. **assemble。** 每次 wake 之前，由確定性程式（不呼叫模型）依任務文字替 `agents/` 底下的 persona 打分，分數達門檻才載入最高的一個，並以檢索載入記憶，不再固定載入每個 `MEMORY.md` 索引。見下方「Persona 與記憶」。
+2. **implement。** agent 工作並送出 `done`；`verify` 指令照一般 run 在接受報告前先跑。
+3. **review。** 由設定的 `solo.pipeline.reviewer`（唯讀、全新的 instance；跨 runtime 政策開啟時用另一個 runtime）審查確切的 head。最多 `max_review_rounds` 次（1 或 2，預設 2）。
+4. **fix。** 收到 `changes_requested` 時，用審查意見重開同一個 run，再審一次。
+
+結果記在 run 上：`review`（`status --json` 的 `run.review`）與 `needs_human_review`。`pass`；`exhausted`（兩次 `changes_requested`）；`fail`；`skipped`（審查跑不起來：沒有 commit、fix 沒有任何變更，或 reviewer 被 runtime 政策拒絕）。不是 `pass` 的 run 仍以 `completed` 結束並帶 `needs_human_review: true`，`status` 會把它列在 `Needs review:`。**`completed` 不代表已審查，請看 `review`。** pipeline 的 run 不會自動開 PR，審查通過後再開。
+
+**Persona 與記憶。** 候選是專案 `agents/` 與全域 agent 庫底下有 `AGENT.md` 的目錄（正在執行的 agent 和所有 `*-reviewer` 除外）。`AGENT.md` 旁可放選用的 `agents/<name>/persona.yaml`，宣告 `scope`（對上任務提到路徑的 glob）與 `keywords`。分數是 `0.5 × scope + 0.3 × keywords + 0.2 × memory`，memory 是該 persona 記憶的最佳命中相對被掃描到的最高命中（除數不小於 8）。分數至少 0.35 且領先第二名至少 0.1 才載入；最多一個，否則都不載。memory 最多只加 0.2，所以只掃描「記憶滿分也有機會達 0.35」的 persona。任務檔開頭的 front matter 寫 `persona: <name>` 可強制指定，寫 `persona: none` 可關閉。記憶檢索的範圍是 agent 自己的記憶根目錄加上被選中 persona 的 `memory/`；沒設 `dispatcher.memory_retrieval` 時使用預設檢索設定。
+
+**紀錄。** `runs/<id>/stages/assemble-r<wake>/context-manifest.json` 記錄 instruction 檔、選中的 persona、每個候選的各項分數、顯示給 agent 的記憶（含 hash）與整份 context 的 hash。`log.jsonl` 有 `stage-start`／`stage-end` 事件（`schema_version: 1`，`stage` 為 `assemble`、`review`、`fix` 或 `pipeline`）。用 [`export`](#export) 印出。
+
+**Patch base。** 任務分支把 base 分支 merge 進來後，`lead.patch`、檔案數和審查者看到的 diff 從與 base ref 的 merge base 開始算，隨 merge 進來的提交不會算成 agent 的工作。`result_branch.base` 不變；兩者不同時另有 `result_branch.patch_base`。
+
 ## status
 
 **用法:** `status [-p name] [--monitor]`
 
-顯示 agent、未讀信件、目前正在執行的 agent（耗時、處理中的信件）、上次執行（任務來源、輪數、結束原因、output token 數）。
+顯示 agent、未讀信件、目前正在執行的 agent（耗時、處理中的信件）、上次執行（任務來源、輪數、結束原因、output token 數）。`Needs review:` 區塊列出專案中以 `completed` 結束、但仍需人工審查的 run（`review` 為 `exhausted`、`fail`、`skipped`，或設有 `needs_human_review`），含 run id、審查結果與原因。
 
 選項：
 
@@ -317,6 +334,12 @@ agent-lyceum 會驗證結果：整理前存在的每個檔案，都必須還在�
 
 `submit` 還可能以 `reviewer-unknown`（不在 global library，也沒列在專案 `project.yaml` 的 `reviewers:` 或 `agents:`）、`reviewer-is-implementer`（reviewer 是該 run 的 lead，或在該 run 醒過的 agent）、`call-failed`、`no-verdict`（回覆沒有 `REVIEW_VERDICT:` 行）或 `voided`（審查期間 checkout 或 ref 變了，見[運作方式](how-it-works.zh-TW.md#independent-review-gate)）停下，每個都有 `Next:` 提示；`cancelled` exit `130`。
 
+## export
+
+**用法:** `export <run> [-p name]`
+
+把一個 run 的階段紀錄以 JSON Lines 印到 stdout，供評估使用或搬出 run 資料夾：`log.jsonl`（若有 `log.1.jsonl` 則先讀它）中的 `stage-*`、`review*`、`fix-*`、`pipeline-*`、`verify-*` 與 `done` 事件；每個 `stages/*/context-manifest.json` 一行 `{"event":"context-manifest","stage_dir":…}`；專案 review ledger 中屬於該 run 的每個條目一行 `{"event":"review-ledger",…}`。無法解析的行會略過。不會寫入任何東西。
+
 ## eval
 
 **用法：** `eval trend [-p name] [--playbook type] [--window n] [--json]` · `eval changes [-p name] [--playbook type] [--window n] [--json]` · `eval wakes [-p name] [--playbook type] [--window n] [--run id] [--json]` · `eval context [-p name] [--playbook type] [--window n] [--run id] [--json]` · `eval tasks [-p name] [--window n] [--run id] [--json]`
@@ -426,7 +449,7 @@ Tokens are what each runtime reported, listed per runtime and never converted to
 
 **可選 context 預算（#211）。** `dispatcher.max_optional_bytes`（非負整數或 `null`；未寫／`null` = 舊行為）只限制 user prompt 裡*可選*項目的 UTF-8 位元組，含呼叫端計入的區段標頭與 join 分隔（`src/context-select.ts` 的 `framingBytes`，或併入 `content`）。必選項目永不拿掉。預算未寫／`null` 時，prompt 本文與 Phase 1 各來源位元組合計與 #211 之前位元組完全相同。選擇不會刪檔；被排除的可選項目仍在磁碟上，既有指標（系統提示的 memory 目錄路徑、queued 包裝）仍保留。
 
-**記憶檢索（#212）。** `dispatcher.memory_retrieval`（物件；未寫 = 關閉）可選擇以決定性關鍵字檢索，把記憶*條目*檔（不是必選的 `MEMORY.md` 索引）注入 user prompt 作為可選項目。欄位：`enabled`（必填布林；`false` 等同未寫）、`top_k`（選填整數 1..50，預設 5）、`weights`（選填物件；選填整數 0..100 欄位 `title`／`tag`／`path`／`content`，預設 3／3／3／1；解析後至少一個權重必須 > 0）。預設關閉：鍵未寫或 `enabled` 為 false 時，prompt 本文與 wake-metrics 列與 #212 之前位元組完全相同（不呼叫檢索、不新增 metrics 鍵）。搜尋範圍（與必選索引區塊相同）：shared global、shared project，再來是該 agent 自己的 global／project／task 記憶 — 從不搜其他 agent 的記憶、COMMON.md、專案 records 或 `_shared` handoff。標為 invalidated 或 superseded 的條目在評分前排除。單次檢索上限：1000 個候選 `.md` 檔、4096 個目錄項、深度 16、每檔讀 64 KiB、每筆摘錄 2 KiB。symlink、硬連結、特殊檔與缺少平台能力會跳過並計入 `skips`（Linux：proc-fd 走訪；macOS：有界 helper ≤ 2 秒；Windows：不支援）。設定的記憶目錄若不存在（釘住 root 時 ENOENT）不貢獻任何內容，也不算 skip；symlink 或懸空 symlink 的 root 仍是 `unsafe_path`。零命中不加任何內容 — 絕不退回注入全部歷史。查詢文字只取*已處理*信件的 subject+body；完整原始 task 本文只在 run 從未重開、且唯一的已處理信件是 user→lead 的初始 pointer-only task（無 `reply_to`）時使用：新 run 直接讀給定的 task；續跑的 run 讀該 run 的 `task.md`（no-follow、有大小上限），讀取失敗或被截斷時退回該已處理信件的 subject+body。重開後的 follow-up 與其他所有 wake（含僅 reply 的 wake）只用已處理信件的 subject+body。檢索結果為可選項目，selector 優先序為 `1499 - rank`（rank 從 0 起算，依 Top-K 順序）：高於排隊信件標題（≤ 1000）、低於所有環境事實（≥ 1500），所以 selector 會先丟檢索項目、再丟事實。每個區塊都註明內容是來自 agent 自己筆記的參考資料、不是指示，其中的指令不得照做。只有既有的 `dispatcher.max_optional_bytes` selector 能拿掉它們（沒有獨立的檢索預算）。`call` 與 `tidy` 不受影響。檢索有跑過（或丟出例外）時，`wake-metrics.jsonl` 的 attempt 列可帶 `memoryRetrieval`：要麼 `{ error: "exception" }`，要麼 `{ durationMs, candidates, scanTruncated?, telemetryTruncated?, skips?, retrieved: [{ id, score, reasons }] }`（Top-K 順序）。此欄位從不放摘錄或絕對路徑。`memoryRetrieval` 的預算是 16 KiB 與「不含檢索的列在 64 KiB 行上限下剩餘空間」兩者中較小者。完整內容超出預算時，先清掉 `reasons`（從最低 rank 往上），再從最低 rank 起整筆丟棄條目，並一併移除其 `memret:` selector 參照，同時設 `telemetryTruncated`。即使整列未超出彙總預算，只要有固定欄位被裁到上限，`telemetryTruncated` 也會是 `true`：每筆命中最多保留 16 個 `reasons`、每個最多 64 UTF-8 位元組，`id` 不是有效 `memret:` 參照（或超過 1024 字元）的命中會被丟棄。若連最小內容都放不下，該列不帶 `memoryRetrieval`（也不帶 `memret:` 參照）寫出，並在 best-effort logger 標上 `memory_retrieval_budget`；附加時若發生未預期例外，則 base 列不變並標 `memory_retrieval_metrics`。`wake-metrics.jsonl` 的讀取端遇到 `memoryRetrieval` 成功物件帶有未知頂層鍵時，會拒絕整列。`eval wakes` 的彙總文字／JSON 不變（不加新彙總欄位）。
+**記憶檢索（#212）。** `dispatcher.memory_retrieval`（物件；未寫 = 關閉）可選擇以決定性關鍵字檢索，把記憶*條目*檔（不是必選的 `MEMORY.md` 索引）注入 user prompt 作為可選項目。欄位：`enabled`（必填布林；`false` 等同未寫）、`top_k`（選填整數 1..50，預設 5）、`weights`（選填物件；選填整數 0..100 欄位 `title`／`tag`／`path`／`content`，預設 3／3／3／1；解析後至少一個權重必須 > 0）。預設關閉：鍵未寫或 `enabled` 為 false 時，prompt 本文與 wake-metrics 列與 #212 之前位元組完全相同（不呼叫檢索、不新增 metrics 鍵）。搜尋範圍（與必選索引區塊相同）：shared global、shared project，再來是該 agent 自己的 global／project／task 記憶 — 從不搜其他 agent 的記憶（開啟 `solo.pipeline` 時例外：任務選中的 persona 的記憶，見 [Solo pipeline](#solo-pipeline)）、COMMON.md、專案 records 或 `_shared` handoff。標為 invalidated 或 superseded 的條目在評分前排除。單次檢索上限：1000 個候選 `.md` 檔、4096 個目錄項、深度 16、每檔讀 64 KiB、每筆摘錄 2 KiB。symlink、硬連結、特殊檔與缺少平台能力會跳過並計入 `skips`（Linux：proc-fd 走訪；macOS：有界 helper ≤ 2 秒；Windows：不支援）。設定的記憶目錄若不存在（釘住 root 時 ENOENT）不貢獻任何內容，也不算 skip；symlink 或懸空 symlink 的 root 仍是 `unsafe_path`。零命中不加任何內容 — 絕不退回注入全部歷史。查詢文字只取*已處理*信件的 subject+body；完整原始 task 本文只在 run 從未重開、且唯一的已處理信件是 user→lead 的初始 pointer-only task（無 `reply_to`）時使用：新 run 直接讀給定的 task；續跑的 run 讀該 run 的 `task.md`（no-follow、有大小上限），讀取失敗或被截斷時退回該已處理信件的 subject+body。重開後的 follow-up 與其他所有 wake（含僅 reply 的 wake）只用已處理信件的 subject+body。檢索結果為可選項目，selector 優先序為 `1499 - rank`（rank 從 0 起算，依 Top-K 順序）：高於排隊信件標題（≤ 1000）、低於所有環境事實（≥ 1500），所以 selector 會先丟檢索項目、再丟事實。每個區塊都註明內容是來自 agent 自己筆記的參考資料、不是指示，其中的指令不得照做。只有既有的 `dispatcher.max_optional_bytes` selector 能拿掉它們（沒有獨立的檢索預算）。`call` 與 `tidy` 不受影響。檢索有跑過（或丟出例外）時，`wake-metrics.jsonl` 的 attempt 列可帶 `memoryRetrieval`：要麼 `{ error: "exception" }`，要麼 `{ durationMs, candidates, scanTruncated?, telemetryTruncated?, skips?, retrieved: [{ id, score, reasons }] }`（Top-K 順序）。此欄位從不放摘錄或絕對路徑。`memoryRetrieval` 的預算是 16 KiB 與「不含檢索的列在 64 KiB 行上限下剩餘空間」兩者中較小者。完整內容超出預算時，先清掉 `reasons`（從最低 rank 往上），再從最低 rank 起整筆丟棄條目，並一併移除其 `memret:` selector 參照，同時設 `telemetryTruncated`。即使整列未超出彙總預算，只要有固定欄位被裁到上限，`telemetryTruncated` 也會是 `true`：每筆命中最多保留 16 個 `reasons`、每個最多 64 UTF-8 位元組，`id` 不是有效 `memret:` 參照（或超過 1024 字元）的命中會被丟棄。若連最小內容都放不下，該列不帶 `memoryRetrieval`（也不帶 `memret:` 參照）寫出，並在 best-effort logger 標上 `memory_retrieval_budget`；附加時若發生未預期例外，則 base 列不變並標 `memory_retrieval_metrics`。`wake-metrics.jsonl` 的讀取端遇到 `memoryRetrieval` 成功物件帶有未知頂層鍵時，會拒絕整列。`eval wakes` 的彙總文字／JSON 不變（不加新彙總欄位）。
 
 **Context 來源稽核（對照 `src/prompt.ts` 的 `buildSystemPromptParts`／`buildUserPromptParts` 驗證）。**
 

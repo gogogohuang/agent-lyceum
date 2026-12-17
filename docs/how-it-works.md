@@ -125,6 +125,10 @@ With a `model_tiers` ladder (see [Configuration](configuration.md#model-tiers)) 
 - **Where it shows:** a tiered wake-up's line reads `waking <agent> (<runtime>/<model>, tier <tier>)`; the `wake` log event and `state.wakes[]` get `tier` and `model`, and `status` adds a line `<agent> tier <tier>（<runtime>/<model>）` (full-width brackets, no space before them) when an agent's last wake-up ran on a tier model below its ceiling (not when it stepped up to the ceiling or moved to a fallback model). `status --json` only gains these optional fields. (24.7.3, 24.9)
 - **Cost of a wrong tier:** a tier set too low can lower quality or cost an extra wake-up; the lead prompt says to use `high` when unsure. The effect has not been measured. (24.13 R-2)
 
+## Solo pipeline
+
+With `solo.pipeline` on, a solo run is not the end of the work. Around the run, outside the wake loop: **assemble** picks a persona and memory for the task before each wake; the agent **implements** and `verify` runs before `done` is accepted; a driver then **reviews** the delivery with the configured reviewer and, on `changes_requested`, reopens the same run with the findings (**fix**) for at most two reviews. The outcome is on the run as `review` and `needs_human_review`; a run that was not passed still ends `completed`, so `completed` alone does not tell you it was reviewed. The records (`stages/assemble-r<N>/context-manifest.json`, stage events in `log.jsonl`, the review ledger) can be printed with `export <run>`. The commands are in [Solo pipeline](commands.md#solo-pipeline).
+
 ## Independent review gate
 
 For a project where one agent did the work, `review submit` and `review gate` give a delivery an independent, read-only review that is bound to the exact commit. It is opt-in: without these commands nothing about a run changes. The design is [spec 35](specs/35-independent-review-gate.md); it replaces the same-run reviewer of [spec 31](specs/31-solo-reviewer.md) for the first version.

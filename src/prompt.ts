@@ -734,6 +734,10 @@ export interface UserPromptBuildOpts {
    * Empty/undefined keeps prompts byte-identical to before #212. Retrieval itself stays outside this module.
    */
   retrievedMemories?: ContextItem[];
+  /** The solo pipeline's persona choice for this task: its AGENT.md as read-only role guidance. */
+  persona?: { name: string; source: string; text: string };
+  /** The solo pipeline loads memory by retrieval instead of every MEMORY.md index. */
+  skipMemoryIndex?: boolean;
   completionGate?: string;
   includeOriginalTask?: boolean;
   reviewTarget?: import("./attribution.js").ReviewTarget;
@@ -845,7 +849,19 @@ export function buildUserPromptWithSelection(
     pushFixed(...handoffLines);
   }
 
-  const memDirs = [...Object.values(agent.sharedMemory ?? {}), ...memoryDirs(agent)];
+  if (opts?.persona) {
+    const { name, source, text } = opts.persona;
+    pushFixed(
+      ...attrLines("persona", [
+        "",
+        `<selected_persona name="${attr(name)}" source="${attr(source)}" note="role guidance chosen for this task; follow the project's own instructions where they differ">`,
+        text.trim(),
+        "</selected_persona>",
+      ]),
+    );
+  }
+
+  const memDirs = opts?.skipMemoryIndex ? [] : [...Object.values(agent.sharedMemory ?? {}), ...memoryDirs(agent)];
   const seenMemDirs = new Map<string, number>();
   for (const dir of memDirs) {
     const block = memoryBlock(agent, dir);

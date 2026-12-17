@@ -30,6 +30,9 @@ export function validateProject(project: ResolvedProject): ValidationResult {
   if (!fs.existsSync(project.dir) || !fs.statSync(project.dir).isDirectory()) {
     err(`Project dir does not exist: ${project.dir}`);
   }
+  if (project.pipeline.enabled && !project.pipeline.reviewer) {
+    err("solo.pipeline.reviewer is required when solo.pipeline.enabled is true: name the agent that reviews a finished solo run (a `reviewers` entry, a project agent or a global-library agent).");
+  }
 
   for (const rt of RUNTIMES) {
     const ladder = project.modelTiers[rt];

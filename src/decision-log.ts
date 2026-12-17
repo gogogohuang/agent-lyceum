@@ -100,7 +100,7 @@ function entryId(runId: string, index: number): string {
 }
 
 type DecisionEntry = { id: string; text: string; outcome?: string };
-type Built = { entries: string[]; legacy: boolean; outcome?: string; solo: boolean };
+type Built = { entries: string[]; legacy: boolean; outcome?: string; solo: boolean; /** Solo pipeline: completed, but the independent review did not pass, so it is not promoted as a completed run. */ unreviewed?: boolean };
 type Label = "context" | "decision" | "alternatives" | "consequences";
 export type PromotionSkip = { file: string; reason: string };
 const LABELS: readonly Label[] = ["context", "decision", "alternatives", "consequences"];
@@ -360,12 +360,14 @@ function buildBodies(project: ResolvedProject, runId: string, result: string): B
   let started = "";
   let stateOutcome: string | undefined;
   let solo = false;
+  let unreviewed = false;
   try {
-    const state = JSON.parse(fs.readFileSync(path.join(runDir, "state.json"), "utf8")) as { task_summary?: string; started_at?: string; outcome?: string; solo_agent?: string };
+    const state = JSON.parse(fs.readFileSync(path.join(runDir, "state.json"), "utf8")) as { task_summary?: string; started_at?: string; outcome?: string; solo_agent?: string; review?: string };
     summary = state.task_summary ?? "";
     started = state.started_at ?? "";
     stateOutcome = state.outcome;
     solo = Boolean(state.solo_agent);
+    unreviewed = state.review !== undefined && state.review !== "pass";
   } catch {
     // The report is enough to keep.
   }
@@ -381,7 +383,7 @@ function buildBodies(project: ResolvedProject, runId: string, result: string): B
       ["## Decision", decisions],
     ];
     if (follow) sections.push(["## Follow-ups", follow]);
-    return { legacy: true, outcome, solo, entries: [renderEntry({ title, date, runId, outcome, sections, n: 1, total: 1 })] };
+    return { legacy: true, outcome, solo, ...(unreviewed ? { unreviewed } : {}), entries: [renderEntry({ title, date, runId, outcome, sections, n: 1, total: 1 })] };
   }
   const entries = blocks.map((block, index) => {
     const { labels, leading } = parseLabels(block.body);
@@ -393,7 +395,7 @@ function buildBodies(project: ResolvedProject, runId: string, result: string): B
     if (index === 0 && follow) sections.push(["## Follow-ups", follow]);
     return renderEntry({ title: block.title, date, runId, outcome, sections, n: index + 1, total: blocks.length });
   });
-  return { legacy: false, outcome, solo, entries };
+  return { legacy: false, outcome, solo, ...(unreviewed ? { unreviewed } : {}), entries };
 }
 
 function sha256(bytes: Buffer): string {
@@ -591,7 +593,7 @@ export function saveRunDecisions(project: ResolvedProject, runId: string, opts: 
     }
   }
   const promotionWarning = !review && check?.ok === false ? deliveryRejection(check) : undefined;
-  if (built.outcome !== "completed") {
+  if (built.outcome !== "completed" || built.unreviewed) {
     assertLiveReportMatches(path.join(project.paths.runs, runId, "result.md"), backup, sourceSha);
     const snapshot: DeliverySnapshot = { version: 1, run: runId, sourceSha, review, rejection: promotionWarning, decisions: review ? decisions() : {} };
     writeJsonAtomic(file, snapshot);
@@ -698,7 +700,7 @@ function planPromotion(project: ResolvedProject): { entries: DecisionEntry[]; sk
       skipped.push({ file: path.join(project.paths.runs, runId, "result.md"), reason: deliveryRejection(check) });
       continue;
     }
-    const outcome = built.outcome === "completed" ? "completed" : check?.ok ? "partial" : undefined;
+    const outcome = built.outcome === "completed" && !built.unreviewed ? "completed" : check?.ok ? "partial" : undefined;
     if (!outcome) continue;
     for (let i = 0; i < built.entries.length; i++) {
       const entry = built.entries[i]!;
@@ -748,7 +750,7 @@ function planPromotion(project: ResolvedProject): { entries: DecisionEntry[]; sk
     if (recordHolds(project, id)) continue;
     const run = typeof fm.run === "string" ? fm.run : undefined;
     const built = run === undefined ? undefined : live.get(run);
-    if (built && (built.outcome !== outcome || outcome === "partial")) continue;
+    if (built && (built.outcome !== outcome || outcome === "partial" || built.unreviewed)) continue;
     if (run) {
       if (!archived.has(run)) archived.set(run, archivedDelivery(project, run));
     }

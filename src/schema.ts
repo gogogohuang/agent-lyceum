@@ -281,6 +281,21 @@ export const ProjectConfig = z
     agents: z.record(z.string(), AgentPartial).default({}),
     /** Settings `review submit` resolves a reviewer with, without making it a member of the team (#281). Looked up before `agents`. */
     reviewers: z.record(z.string(), AgentPartial).optional(),
+    /** Solo pipeline (docs/superpowers/specs/2026-12-17-solo-pipeline-design.md). Off unless `enabled: true`. */
+    solo: z
+      .object({
+        pipeline: z
+          .object({
+            enabled: z.boolean().default(false),
+            max_review_rounds: z.number().int().min(1).max(2).default(2),
+            /** The agent that reviews a finished solo run: a name `review submit --reviewer` accepts (a project `reviewers` entry, a project agent or a global-library agent). Required when `enabled`. */
+            reviewer: z.string().min(1).optional(),
+          })
+          .strict()
+          .optional(),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 

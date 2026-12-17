@@ -18,7 +18,7 @@ export type SubmitRefusal =
   | "reviewer-is-implementer";
 
 export type SubmitResult =
-  | { ok: true; entry: LedgerEntry }
+  | { ok: true; entry: LedgerEntry; text: string }
   | { ok: false; reason: SubmitRefusal | "call-failed" | "no-verdict" | "voided" | "cancelled"; detail: string };
 
 export interface SubmitOptions {
@@ -138,7 +138,9 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
     git(repo, ["worktree", "add", "--detach", "--quiet", checkout, head]);
     const refsBefore = refMap(repo);
     // The same parts the digest was computed from (collectFacts), so the reviewer sees exactly what input_digest names.
-    const prompt = buildReviewPrompt({ parts: requirements, base, head, diffStat: git(repo, ["diff", "--stat", base, head]), diff: diffOrUndefined(repo, base, head), digest });
+    // From where the run's own work starts: commits that came in with a merge of the base branch are not what is under review.
+    const from = c.patchBase ?? base;
+    const prompt = buildReviewPrompt({ parts: requirements, base: from, head, diffStat: git(repo, ["diff", "--stat", from, head]), diff: diffOrUndefined(repo, from, head), digest });
     const where = [
       `The change is checked out at \`${checkout}\` (detached at head ${head}). You start in an empty folder: read the files there by path, and run git as \`git -C ${checkout} …\`.`,
       "Leave that checkout exactly as it is: no edits, no new files, no commits, no branches. Any change voids this review.",
@@ -199,7 +201,7 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
     });
     appendEntry(ledgerPath(o.home, o.project), entry);
     say(`Review ${reviewId}: ${verdict}`);
-    return { ok: true, entry };
+    return { ok: true, entry, text: r.text };
   } catch (e) {
     if (e instanceof LedgerCorruptError) return no("ledger-corrupt", e.message);
     // Anything that throws once the checkout is being made (git, the call, the ledger write) is a result, never a rejection.

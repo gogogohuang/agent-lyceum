@@ -23,6 +23,20 @@ describe("validate", () => {
     expect(errors(env)).toEqual([]);
   });
 
+  it("requires a reviewer when the solo pipeline is enabled", () => {
+    env = makeEnv();
+    env.editProjectYaml((t) => `${t.trimEnd()}\nsolo:\n  pipeline:\n    enabled: true\n`);
+    expect(errors(env)).toEqual([expect.stringContaining("solo.pipeline.reviewer is required")]);
+    env.editProjectYaml((t) => `${t.trimEnd()}\n    reviewer: some-reviewer\n`);
+    expect(errors(env)).toEqual([]);
+  });
+
+  it("does not ask for a reviewer when the pipeline is off", () => {
+    env = makeEnv();
+    env.editProjectYaml((t) => `${t.trimEnd()}\nsolo:\n  pipeline:\n    enabled: false\n`);
+    expect(errors(env)).toEqual([]);
+  });
+
   it("accepts a project with only its lead", () => {
     env = makeEnv();
     env.editProjectYaml((t) => t.replace(/ {2}fe-member:[\s\S]*$/, ""));

@@ -27,6 +27,8 @@ import { environmentFactItems, resolveConfiguredProviders } from "./context-reso
 import { taskReferences } from "./task-references.js";
 import { contextItemBytes, type ContextItem } from "../packages/lyceum-ctx-tool/src/core/context-select.js";
 import { memoryRetrievalItems, memoryRetrievalQuery } from "./memory-retrieval-context.js";
+import { assembleWake, PIPELINE_MEMORY_DEFAULTS } from "./assemble-wake.js";
+import { stageLogger } from "./stage-log.js";
 import { retrieveMemory, type MemoryRetrievalResult } from "./memory-retrieval.js";
 import { buildSystemPromptParts, buildUserPromptWithSelection, pickMessages } from "./prompt.js";
 import { collectDrafts, priorFailedAttempts, redoUserPromptParts, type DraftsResult, type PriorAttempt } from "./redo.js";
@@ -50,7 +52,7 @@ import { agentGit, assertWorktreeRunnable, beginCheckoutRun, checkoutHeadProblem
 import { bindRunProject, CHECKOUT_SCHEMA_VERSION, newRunId, newRunState, roundLimit, roundsLabel, saveRunState, type EndReason, type InstanceTable, type RunFailure, type RunState, type SentTopic, type VerifyRecord, type TriedModel } from "./run-store.js";
 import { normalizeUsage, staleBaselines } from "./usage-normalize.js";
 import { assertResumeRoster, defaultSoloAgent, soloProject } from "./solo.js";
-import { TASK_FILE_MAX, TASK_INLINE_MAX, TASK_POINTER_PREFIX, taskMessageBody, type PreparedTask } from "./task.js";
+import { parseTaskPersona, TASK_FILE_MAX, TASK_INLINE_MAX, TASK_POINTER_PREFIX, taskMessageBody, type PreparedTask } from "./task.js";
 import { must } from "./assert.js";
 import { buildEvalSnapshot, writeEvalSnapshot } from "./eval-snapshot.js";
 import { modelForTier, wakeTier } from "./tiers.js";
@@ -437,6 +439,9 @@ export class RunSession {
         state.done_rejections = 0;
         state.verify_rejections = undefined;
         state.verify_rejected = undefined;
+        // The earlier review judged the earlier head; the follow-up's work has not been reviewed.
+        state.review = undefined;
+        state.needs_human_review = undefined;
         // The progress so far stays shown: the follow-up's own steps are added after it.
         state.step_base = resume.steps;
         if (followupReviewTarget) state.review_target = followupReviewTarget;
@@ -898,6 +903,8 @@ export class RunSession {
     const { project, state } = this;
     const mode = this.opts.plan.mode === "worktree" ? "worktree" : "shared";
     if (!project.solo) return crossRuntimeBlock(project, state, mode);
+    // The solo pipeline reviews the delivery itself once the run has ended, so the run does not wait for a review.
+    if (project.pipeline.enabled) return undefined;
     if (state.review_target) return undefined;
     const ws = this.leadSpace;
     const base = ws?.base ?? state.base_sha;
@@ -1046,12 +1053,31 @@ export class RunSession {
     // `call` uses buildCallUserPrompt; tidy runs skip via state.tidy / opts.tidy.
     let retrievedMemories: ContextItem[] = [];
     let memoryRetrievalMetric: WakeMemoryRetrievalMetric | undefined;
+    // The solo pipeline picks a persona and loads memory per task instead of every MEMORY.md index.
+    const pipelineAssemble = project.solo === "run" && project.pipeline.enabled && !readOnly && opts.tidy !== true && state.tidy !== true;
     const memorySettings =
-      opts.tidy === true || state.tidy === true ? null : resolveMemoryRetrievalSettings(project);
+      opts.tidy === true || state.tidy === true ? null : (resolveMemoryRetrievalSettings(project) ?? (pipelineAssemble ? PIPELINE_MEMORY_DEFAULTS : null));
+    let assembledPersona: { name: string; source: string; text: string } | undefined;
     if (memorySettings) {
       try {
         const query = memoryRetrievalQuery(unread, this.initialPointerTaskText(unread));
-        const retrieved = retrieveMemory(query, agent, memorySettings);
+        let retrieved: MemoryRetrievalResult;
+        if (pipelineAssemble) {
+          // Read from the run's own copy of the task, so a wake after review feedback or a resume keeps the same override.
+          const taskPersona = parseTaskPersona(userTask?.text ?? "");
+          stageLogger(log).start("assemble", { agent: agent.name, round: state.rounds + 1 });
+          const a = assembleWake({
+            project, agent, runDir, query, settings: memorySettings, repoDir,
+            round: state.rounds + 1,
+            taskText: userTask?.text ?? query,
+            ...(taskPersona ? { override: taskPersona } : {}),
+          });
+          retrieved = a.retrieved;
+          if (a.persona) assembledPersona = { name: a.persona.name, source: a.persona.agentMd, text: a.persona.text };
+          stageLogger(log).end("assemble", { agent: agent.name, persona: a.persona?.name ?? null, manifest: a.manifestFile });
+        } else {
+          retrieved = retrieveMemory(query, agent, memorySettings);
+        }
         retrievedMemories = memoryRetrievalItems(retrieved);
         memoryRetrievalMetric = memoryRetrievalMetricFromResult(retrieved);
       } catch {
@@ -1070,6 +1096,8 @@ export class RunSession {
         maxOptionalBytes: project.dispatcher.max_optional_bytes ?? null,
         environmentFacts,
         retrievedMemories,
+        ...(pipelineAssemble && memorySettings ? { skipMemoryIndex: true } : {}),
+        ...(assembledPersona ? { persona: assembledPersona } : {}),
         includeOriginalTask: Boolean(project.solo) || (readOnly && !coordinate),
         reviewTarget: state.review_target,
         completionGate: project.solo ? (readOnly ? undefined : soloGatePrompt(this.completionBlock(true)))
@@ -1981,7 +2009,7 @@ export class RunSession {
         trailers({ implementers: state.implementers, lead: lead ? this.workerRef(lead) : undefined, reviews: state.reviews, runId }),
       );
       const patch = path.join(runDir, "lead.patch");
-      const rb = this.leadSpace ? finishLeadBranch(this.leadSpace, message, patch) : finishCheckoutBranch(project.dir, where.branch, must(state.base_sha, "base_sha"), message, patch);
+      const rb = this.leadSpace ? finishLeadBranch(this.leadSpace, message, patch, state.base_ref) : finishCheckoutBranch(project.dir, where.branch, must(state.base_sha, "base_sha"), message, patch, undefined, state.base_ref);
       if (!rb) {
         // Nothing was committed: HEAD is not the task branch, so a commit would land on whatever it names now.
         this.note(`The work was not committed: ${checkoutHeadProblem(project.dir, where.branch) ?? `the project checkout is not on ${where.branch}`} It is still in ${where.dir}; no result branch is recorded.`);
@@ -2008,6 +2036,7 @@ export class RunSession {
       this.note(`A pull request was asked for but not opened: ${reason}`);
       return { status: "skipped", reason };
     };
+    if (project.solo && project.pipeline.enabled) return skip("the solo pipeline reviews the delivery first; open the pull request after the review passes.");
     if (endReason !== "done" || outcome !== "completed") return skip(`the run did not end completed (${endReason}, outcome ${outcome}).`);
     const checkout = state.workspace_mode === "checkout";
     const branchName = this.leadSpace?.branch ?? state.task_branch;

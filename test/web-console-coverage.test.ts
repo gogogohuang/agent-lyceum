@@ -32,6 +32,7 @@ const UNSUPPORTED: Record<string, string> = {
   proposals: "not in the web console in v1 (spec 30): `list` only reads and `review` wakes the lead with the project to itself; use the CLI",
   review: "independent review of a committed head (spec 35): `submit` calls a reviewer agent and `gate` is a delivery check; CLI only",
   eval: "read-only page via /api/eval; no command id",
+  export: "read-only: prints one run's stage records as JSONL to stdout for evaluation; not a console action",
   ship: "agent-facing wake CLI (edits+verify+rollback); not a console user action",
 };
 

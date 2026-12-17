@@ -1,0 +1,97 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { assemble, personaDirs } from "../src/assemble.js";
+import { parseTaskPersona } from "../src/task.js";
+import { write } from "./helpers.js";
+
+const dirs: string[] = [];
+const tmp = () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), "lyceum-assemble-test-"));
+  dirs.push(d);
+  return d;
+};
+afterEach(() => {
+  for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
+});
+
+function persona(root: string, name: string, yaml?: string) {
+  write(path.join(root, name, "AGENT.md"), `# ${name}\n`);
+  if (yaml) write(path.join(root, name, "persona.yaml"), yaml);
+  return path.join(root, name);
+}
+
+describe("parseTaskPersona", () => {
+  it("reads the persona line of a leading front matter block", () => {
+    expect(parseTaskPersona("---\npersona: frontend\n---\nbody")).toBe("frontend");
+    expect(parseTaskPersona("---\r\npersona: none\r\n---\r\nbody")).toBe("none");
+  });
+  it("ignores a persona line outside a leading block, or an invalid name", () => {
+    expect(parseTaskPersona("body\n---\npersona: frontend\n---\n")).toBeUndefined();
+    expect(parseTaskPersona("persona: frontend\n")).toBeUndefined();
+    expect(parseTaskPersona("---\npersona: ../x y\n---\nbody")).toBeUndefined();
+  });
+});
+
+describe("assemble", () => {
+  it("records every candidate's scores and the instruction files that exist", () => {
+    const root = tmp();
+    const fe = persona(root, "frontend", 'scope: ["src/**"]\nkeywords: ["rsuite"]\n');
+    const be = persona(root, "backend", 'scope: ["api/**"]\nkeywords: ["grpc"]\n');
+    write(path.join(root, "CLAUDE.md"), "rules\n");
+    const a = assemble({
+      taskText: "change src/a.tsx for rsuite",
+      round: 1,
+      candidates: [
+        { name: "frontend", dir: fe, memory: 0 },
+        { name: "backend", dir: be, memory: 0 },
+      ],
+      instructionFiles: [path.join(root, "CLAUDE.md"), path.join(root, "AGENTS.md")],
+    });
+    expect(a.persona?.name).toBe("frontend");
+    expect(a.manifest.persona_candidates.map((c) => c.name)).toEqual(["frontend", "backend"]);
+    expect(a.manifest.items.map((i) => [i.kind, path.basename(i.source)])).toEqual([
+      ["instructions", "CLAUDE.md"],
+      ["persona", "AGENT.md"],
+    ]);
+  });
+  it("never picks a reviewer by score, but an explicit override may name any candidate", () => {
+    const root = tmp();
+    const rv = persona(root, "frontend-reviewer", 'scope: ["src/**"]\nkeywords: ["rsuite"]\n');
+    const input = { taskText: "change src/a.tsx for rsuite", round: 1, candidates: [{ name: "frontend-reviewer", dir: rv, memory: 1 }], instructionFiles: [] };
+    const auto = assemble(input);
+    expect(auto.persona).toBeUndefined();
+    expect(auto.manifest.persona_candidates).toEqual([]);
+    expect(assemble({ ...input, override: "frontend-reviewer" }).persona?.name).toBe("frontend-reviewer");
+  });
+  it("an override naming nobody loads nothing but is still recorded; none turns the choice off", () => {
+    const root = tmp();
+    const fe = persona(root, "frontend", 'scope: ["src/**"]\nkeywords: ["rsuite"]\n');
+    const input = { taskText: "change src/a.tsx for rsuite", round: 1, candidates: [{ name: "frontend", dir: fe, memory: 0 }], instructionFiles: [] };
+    const ghost = assemble({ ...input, override: "ghost" });
+    expect(ghost.persona).toBeUndefined();
+    expect(ghost.manifest).toMatchObject({ persona_selected: null, persona_override: "ghost" });
+    expect(assemble({ ...input, override: "none" }).persona).toBeUndefined();
+  });
+  it("the same inputs give the same context hash", () => {
+    const root = tmp();
+    const fe = persona(root, "frontend", 'keywords: ["rsuite"]\n');
+    const input = { taskText: "rsuite", round: 1, candidates: [{ name: "frontend", dir: fe, memory: 0 }], instructionFiles: [] };
+    expect(assemble(input).manifest.context_sha256).toBe(assemble(input).manifest.context_sha256);
+  });
+});
+
+describe("personaDirs", () => {
+  it("lists directories holding an AGENT.md; the first root wins a repeated name; a missing root is skipped", () => {
+    const a = tmp();
+    const b = tmp();
+    persona(a, "frontend");
+    persona(b, "frontend");
+    persona(b, "backend");
+    write(path.join(b, "notes", "x.md"), "no AGENT.md here\n");
+    const got = personaDirs([a, path.join(a, "missing"), b]);
+    expect(got.map((d) => d.name).sort()).toEqual(["backend", "frontend"]);
+    expect(got.find((d) => d.name === "frontend")?.dir).toBe(path.join(a, "frontend"));
+  });
+});

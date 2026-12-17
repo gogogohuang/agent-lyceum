@@ -96,13 +96,13 @@ function alive(pid: number | undefined): boolean {
 
 const OUTCOME_ZH = { completed: "完成", partial: "部分完成", blocked: "受阻", failed: "失敗", waiting: "等待回答", cancelled: "已取消" } as const;
 
-export function runStateLabel(s: Pick<RunState, "outcome" | "end_reason"> & { pid?: number }, live = alive(s.pid)): string {
+export function runStateLabel(s: Pick<RunState, "outcome" | "end_reason" | "needs_human_review"> & { pid?: number }, live = alive(s.pid)): string {
   if (s.end_reason === "waiting") return "等待回答";
   if (s.end_reason) {
     const o = outcomeOf(s)!;
     // Runs from before outcomes existed: keep what they recorded, but never present it as a checked success.
     if (!o.verified) return s.end_reason === "done" ? "已結束：完成（未驗證）" : `已結束：${s.end_reason}`;
-    return o.outcome === "completed" ? "已結束：完成" : `已結束：${OUTCOME_ZH[o.outcome]}${s.end_reason === "done" ? "" : `（${s.end_reason}）`}`;
+    return o.outcome === "completed" ? (s.needs_human_review ? "已結束：完成（待人工審查）" : "已結束：完成") : `已結束：${OUTCOME_ZH[o.outcome]}${s.end_reason === "done" ? "" : `（${s.end_reason}）`}`;
   }
   return live ? "執行中" : "已中斷";
 }
@@ -203,6 +203,10 @@ export interface RunReport {
   /** False for runs that ended before outcomes were recorded: `outcome` is then only a cautious reading. */
   outcome_verified: boolean;
   outcome_note?: string;
+  /** Solo pipeline: a person has to review this delivery before it is merged. */
+  needs_human_review?: boolean;
+  /** Solo pipeline: how the independent review ended; absent when the pipeline did not run. */
+  review?: "pass" | "exhausted" | "fail" | "skipped";
   verification?: string;
   started_at: string;
   ended_at?: string;
@@ -357,6 +361,8 @@ export function buildRunReport(run: { dir: string; state: RunState }, project?: 
     outcome: o?.outcome,
     outcome_verified: o?.verified ?? false,
     outcome_note: s.outcome_note,
+    ...(s.needs_human_review ? { needs_human_review: true } : {}),
+    ...(s.review ? { review: s.review } : {}),
     verification: s.verification,
     started_at: s.started_at,
     ended_at: s.ended_at,
@@ -395,6 +401,31 @@ const lastVerifyOf = new WeakMap<RunReport, VerifyRecord>();
 
 /** A run that ended with a `completed` or `partial` outcome: the only kinds the monitor stops listing (blocked, failed and cancelled stay). */
 export const isFinishedRun = (r: Pick<RunReport, "state" | "outcome">): boolean => r.state === "ended" && (r.outcome === "completed" || r.outcome === "partial");
+
+/** An ended run whose pipeline review did not settle on a pass (or that is flagged for a person): the monitor keeps listing it as needing a human. */
+export const awaitsReview = (r: Pick<RunReport, "state" | "review" | "needs_human_review">): boolean =>
+  r.state === "ended" && (r.needs_human_review === true || r.review === "exhausted" || r.review === "fail" || r.review === "skipped");
+
+/** The `reason` the pipeline recorded when it ended, from the run's log; empty when there is none. */
+function pipelineReason(dir: string): string {
+  let text: string;
+  try {
+    text = fs.readFileSync(path.join(dir, "log.jsonl"), "utf8");
+  } catch {
+    return "";
+  }
+  let reason = "";
+  for (const line of text.split("\n")) {
+    if (!line.includes("pipeline")) continue;
+    try {
+      const o = JSON.parse(line) as { event?: string; stage?: string; reason?: unknown };
+      if ((o.event === "pipeline-end" || (o.event === "stage-end" && o.stage === "pipeline")) && typeof o.reason === "string") reason = o.reason;
+    } catch {
+      // a torn line is skipped
+    }
+  }
+  return reason;
+}
 
 const projectInfo = (p: ResolvedProject) => ({ name: p.name, dir: p.dir, lead: p.lead });
 
@@ -487,6 +518,10 @@ export function buildStatusReport(base: ResolvedProject, runId?: string, now = D
     ...(cleanup.length ? { cleanup_advice: cleanup } : {}),
   };
   belowCeiling.set(out, below);
+  const needReview = listRuns(base, Infinity)
+    .filter((r) => awaitsReview({ state: r.state.end_reason && r.state.end_reason !== "waiting" ? "ended" : "running", review: r.state.review, needs_human_review: r.state.needs_human_review }))
+    .map((r) => ({ run_id: r.state.run_id, review: r.state.review ?? "needs_human_review", reason: pipelineReason(r.dir) }));
+  if (needReview.length) reviewQueueOf.set(out, needReview);
   const waiting = pendingProposals(project);
   if (waiting.length) pendingOf.set(out, { count: waiting.length, ...(oldestPending(waiting) ? { oldest: oldestPending(waiting) } : {}) });
   return out;
@@ -511,7 +546,7 @@ function flowLine(r: RunReport, c: Paint): string {
 }
 
 /** The state label of a report: an outcome that was only inferred (old runs) is not shown as a checked result. */
-const reportLabel = (r: RunReport) => runStateLabel({ end_reason: r.end_reason, outcome: r.outcome_verified ? r.outcome : undefined }, r.live);
+const reportLabel = (r: RunReport) => runStateLabel({ end_reason: r.end_reason, outcome: r.outcome_verified ? r.outcome : undefined, needs_human_review: r.needs_human_review }, r.live);
 const mailText = (m: QueueItem, slots?: Record<string, string[]>) => `來自 ${shownName(m.from, slots)} 的 ${m.type}：「${clip(m.subject, 60)}」${m.held ? "（保留中，等待空閒實例）" : ""}`;
 const taskText = (s: RunReport) => s.task_summary ?? (s.task_source === "file" ? `檔案 ${s.task_path}` : "文字");
 
@@ -679,6 +714,8 @@ function fallbackLines(agents: AgentReport[], c: Paint): string[] {
 
 /** Proposals waiting for the lead (spec 30), for the human page only: `status --json` stays as it was (it carries `schema_version: 1` for the web monitor). */
 const pendingOf = new WeakMap<StatusReport, { count: number; oldest?: string }>();
+/** Runs of the project that await a human review, kept off the report so `status --json` only gains `run.review`. */
+const reviewQueueOf = new WeakMap<StatusReport, { run_id: string; review: string; reason: string }[]>();
 
 /** Agents whose latest wake ran on a tiered model below the ceiling; kept off the report so `status --json` is unchanged. */
 const belowCeiling = new WeakMap<StatusReport, Set<string>>();
@@ -725,6 +762,8 @@ export function formatStatusReport(report: StatusReport, now = Date.now(), color
   if (run) lines.push("", `輸出 tokens：${tokens(run.output_tokens)}${cacheText(run.cache_read_tokens, run.cache_write_tokens) ? `　${cacheText(run.cache_read_tokens, run.cache_write_tokens)}` : ""}`);
   if (report.memory_advice?.length) lines.push("", `記憶：${report.memory_advice.join("；")}（建議執行 agent-lyceum tidy -p ${report.project.name}；status 只提示，不會自動整理）`);
   if (report.cleanup_advice?.length) lines.push("", `清理：${report.cleanup_advice.join("；")}（建議先執行 agent-lyceum clear --merged --dry-run -p ${report.project.name}；status 只提示，不會自動刪除）`);
+  const queue = reviewQueueOf.get(report);
+  if (queue) lines.push("", "Needs review:", ...queue.map((q) => `  ${q.run_id}  ${q.review}  ${q.reason}`.trimEnd()));
   const waiting = pendingOf.get(report);
   if (waiting) lines.push("", `提案：${waiting.count} 筆待審${waiting.oldest ? `（最舊 ${waiting.oldest}）` : ""}（agent-lyceum proposals review -p ${report.project.name}；status 只提示，不會自動審）`);
   return lines.join("\n");

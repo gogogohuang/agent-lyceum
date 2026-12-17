@@ -83,6 +83,22 @@ git add .agents/skills .claude/skills
 
 repo 已經有 `.claude/skills` 目錄時，先把內容搬到 `.agents/skills`，否則 `ln -s` 會把連結建在那個目錄裡面。Windows 上 git 的 symlink 需要另外設定，尚未測試。
 
+## Solo pipeline
+
+`project.yaml` 的 `solo.pipeline` 讓 solo run 變成 assemble、implement、review、fix，並由獨立的 reviewer 審查。預設關閉。
+
+```yaml
+solo:
+  pipeline:
+    enabled: true
+    max_review_rounds: 2   # 1 或 2（預設 2）
+    reviewer: frontend-reviewer   # 開啟時必填：唯讀的 reviewer agent
+```
+
+- 開啟後，只有一個 Agent 且 `verify.cross_runtime: true` 的專案不再因等待審查而以 `partial` 結束：run 以 `completed` 結束，再由 pipeline 審查，所以請看 `review`（`pass`、`exhausted`、`fail`、`skipped`）與 `needs_human_review`，不要只信 `completed`。細節見 [Solo pipeline](commands.zh-TW.md#solo-pipeline)。
+- **升級順序。** 不認得 `solo.pipeline` 的 agent-lyceum 版本會拒絕這個檔案（`Unrecognized key`）。先把每個執行 CLI 的地方升級，再改 `project.yaml`。key 存在時 `doctor` 會印出提醒。
+- persona 選取可用選用的 `agents/<name>/persona.yaml`（`scope`、`keywords`）。關鍵字清單要短，因為分數是任務裡找到的關鍵字比例。
+
 ## 平行實例
 
 lead 可以讓一位成員同時以多個實例執行；見[同一成員的平行實例](how-it-works.zh-TW.md#同一成員的平行實例)。唯一的設定是選填的：

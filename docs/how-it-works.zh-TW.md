@@ -125,6 +125,10 @@ lead 可以讓一位成員同時處理幾個互不相依的 task：該成員會�
 - **哪裡看得到：** 降級喚醒的行是 `waking <agent> (<runtime>/<model>, tier <tier>)`；`wake` log 事件與 `state.wakes[]` 多出 `tier` 與 `model`；某 agent 最後一次喚醒實際跑在低於上限的 tier 模型上時（升回上限或改用備援模型時不算），`status` 多一行 `<agent> tier <tier>（<runtime>/<model>）`（全形括號，前面無空格）。`status --json` 只增加這些選填欄位。（24.7.3、24.9）
 - **標錯的代價：** tier 設太低可能降低品質或多一次喚醒；lead 提示要求不確定時用 `high`。效果未量測。（24.13 R-2）
 
+## Solo pipeline
+
+開啟 `solo.pipeline` 後，solo run 結束不代表工作結束。在 wake 迴圈之外：每次 wake 前由 **assemble** 為任務選 persona 與記憶；agent **implement**，`done` 被接受前先跑 `verify`；接著由 driver 用設定的 reviewer **review** 這次交付，收到 `changes_requested` 就帶著審查意見重開同一個 run（**fix**），最多審兩次。結果記在 run 的 `review` 與 `needs_human_review`；沒通過的 run 仍以 `completed` 結束，所以光看 `completed` 不知道有沒有審查過。紀錄（`stages/assemble-r<N>/context-manifest.json`、`log.jsonl` 的階段事件、review ledger）可用 `export <run>` 印出。指令說明見 [Solo pipeline](commands.zh-TW.md#solo-pipeline)。
+
 ## Independent review gate
 
 對一個 agent 做完事的專案，`review submit` 與 `review gate` 為交付提供一次綁定確切 commit 的獨立唯讀審查。它是選用的：不用這兩個命令，run 的一切都不變。設計見 [spec 35](specs/35-independent-review-gate.md)；第一版以它取代 [spec 31](specs/31-solo-reviewer.md) 的同 run reviewer。

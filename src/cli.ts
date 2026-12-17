@@ -11,7 +11,10 @@ import { restoreMemory, tidyMemory, tidyStamp, type Layer } from "./memory-tidy.
 import { describeProposals, pendingProposals } from "./proposals.js";
 import { fromPr } from "./proposals-from-pr.js";
 import { collectFacts, gateWithFacts } from "./review-facts.js";
+import { exportRun } from "./export-run.js";
 import { submitReview } from "./review-submit.js";
+import { createRunLog } from "./run-log.js";
+import { runPipelineReview } from "./solo-pipeline-run.js";
 import { reviewProposals } from "./proposals-review.js";
 import { RESULT_FILE, runTeam, type RunSummary } from "./dispatcher.js";
 import { executeRunCleanup, parseAge, planMergedCleanup, planRunCleanup } from "./run-cleanup.js";
@@ -297,7 +300,46 @@ async function driveRun(pr: ResolvedProject, runDir: string, first: RunSummary, 
     }
     summary = await continueRun(pr, runDir, summary.runId);
   }
+  summary = await reviewSoloRun(pr, runDir, summary);
   return reportRun(summary, runDir);
+}
+
+/**
+ * Solo pipeline: review a finished solo run with the project's `solo.pipeline.reviewer`, and reopen it with the reviewer's
+ * findings when changes are requested (at most `max_review_rounds` reviews). Anything else is returned as it was.
+ */
+async function reviewSoloRun(pr: ResolvedProject, runDir: string, first: RunSummary): Promise<RunSummary> {
+  const reviewer = pr.pipeline.reviewer;
+  if (!pr.pipeline.enabled || !reviewer) return first;
+  if (first.endReason !== "done" || first.outcome !== "completed") return first;
+  if (loadRunState(runDir).solo_agent === undefined) return first;
+  let summary = first;
+  const log = createRunLog(path.join(runDir, "log.jsonl"), pr.dispatcher.log_max_bytes);
+  const cancel = cancelOnSignals();
+  try {
+    console.log(`\nReviewing the delivery with ${reviewer} (up to ${pr.pipeline.maxReviewRounds} rounds)...`);
+    const result = await runPipelineReview({
+      home: home(),
+      project: pr.name,
+      implRunId: first.runId,
+      runDir,
+      maxRounds: pr.pipeline.maxReviewRounds,
+      reviewer,
+      signal: cancel.signal,
+      record: log,
+      followup: async (text) => {
+        summary = await continueRun(pr, runDir, first.runId, { text });
+        return summary.endReason === "done" && summary.outcome === "completed"
+          ? { ok: true }
+          : { ok: false, detail: `the follow-up ended ${summary.endReason} with outcome ${summary.outcome}` };
+      },
+    });
+    console.log(`review: ${result.review} (${result.rounds} round${result.rounds === 1 ? "" : "s"})${result.reason ? ` - ${result.reason}` : ""}`);
+    if (result.needsHumanReview) console.log("This delivery needs a human review before it is merged.");
+  } finally {
+    cancel.dispose();
+  }
+  return summary;
 }
 
 program
@@ -588,6 +630,20 @@ function clearMerged(pr: ResolvedProject, opts: { dryRun: boolean; olderThan?: s
   for (const s of skipped) console.log(`  skipped       ${s.runId}: ${s.reason}`);
   console.log(`${opts.dryRun ? "Dry run: would clear" : "Cleared"} ${deleted} run(s); ${skipped.length} skipped (they still hold work that is not in the repo, or are in use).`);
 }
+
+program
+  .command("export <run>")
+  .description("Print a run's stage records as JSONL: stage, fix, verify and done events, context manifests and ledger entries")
+  .option("-p, --project <name>")
+  .action((runQuery: string, opts: { project?: string }) => {
+    try {
+      const pr = loadProject(opts.project);
+      const run = findRun(pr, runQuery);
+      for (const line of exportRun(run.dir, { runId: run.state.run_id, ledgerFile: ledgerPath(pr.home, pr.name) })) console.log(line);
+    } catch (e) {
+      fail((e as Error).message);
+    }
+  });
 
 program
   .command("clear [run-id]")
@@ -1386,7 +1442,7 @@ evalCmd
 const HELP_LAYERS: Record<string, string[]> = {
   "Project:": ["init", "project"],
   "Diagnose:": ["doctor", "status", "eval"],
-  "Run:": ["run", "resume", "clear", "call", "tidy", "proposals", "review"],
+  "Run:": ["run", "resume", "clear", "export", "call", "tidy", "proposals", "review"],
   "Try it:": ["demo"],
 };
 for (const [heading, names] of Object.entries(HELP_LAYERS)) for (const c of program.commands) if (names.includes(c.name())) c.helpGroup(heading);

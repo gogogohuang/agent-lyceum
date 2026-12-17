@@ -6,7 +6,7 @@ import { briefOf, parseSteps } from "../src/format.js";
 import { deliver } from "../src/mailbox.js";
 import { acquireProjectLock } from "../src/project-lock.js";
 import { loadRunState, newRunState, saveRunState } from "../src/run-store.js";
-import { buildStatusReport, buildTaskListReport, formatRunDetail, formatStatus, formatStatusReport, formatTaskList } from "../src/status.js";
+import { awaitsReview, buildStatusReport, buildTaskListReport, formatRunDetail, formatStatus, formatStatusReport, formatTaskList } from "../src/status.js";
 import { makeEnv, makeMemoryEnv, write, type TestEnv } from "./helpers.js";
 
 let env: TestEnv;
@@ -392,5 +392,51 @@ describe("status: wake usage that is not known (#264)", () => {
     const report = buildStatusReport(env.project(), undefined, NOW);
     expect(JSON.stringify(report)).not.toContain("usage_baselines");
     expect(JSON.stringify(report)).not.toContain("t-1");
+  });
+});
+
+describe("status: solo pipeline review", () => {
+  it("marks a completed run that needs a person to review it", () => {
+    env = makeEnv();
+    writeRun(env, { end_reason: "done", outcome: "completed", outcome_verified: true, needs_human_review: true, review: "exhausted" });
+    expect(formatStatus(env.project(), NOW)).toContain("已結束：完成（待人工審查）");
+  });
+});
+
+
+describe("status: runs that need a human review", () => {
+  const ended = { end_reason: "done", outcome: "completed" };
+
+  it("awaitsReview is true only for an ended run with an unresolved review", () => {
+    expect(awaitsReview({ state: "ended", review: "exhausted", needs_human_review: true })).toBe(true);
+    expect(awaitsReview({ state: "ended", review: "fail" })).toBe(true);
+    expect(awaitsReview({ state: "ended", review: "skipped" })).toBe(true);
+    expect(awaitsReview({ state: "ended", review: "pass", needs_human_review: false })).toBe(false);
+    expect(awaitsReview({ state: "ended" })).toBe(false);
+    expect(awaitsReview({ state: "running", review: "exhausted", needs_human_review: true })).toBe(false);
+  });
+
+  it("carries review in the run report only when set, and lists the run under Needs review with its reason", () => {
+    env = makeEnv();
+    writeRun(env, { ...ended, review: "exhausted", needs_human_review: true });
+    const dir = path.join(env.project().paths.runs, "20260101-000000");
+    write(path.join(dir, "log.jsonl"), `${JSON.stringify({ event: "stage-end", stage: "pipeline", review: "exhausted", reason: "still failing after 2 rounds" })}\n`);
+    const report = buildStatusReport(env.project(), "20260101-000000");
+    expect(report.run?.review).toBe("exhausted");
+    const text = formatStatusReport(report, NOW, false);
+    expect(text).toContain("Needs review:");
+    expect(text).toContain("20260101-000000  exhausted  still failing after 2 rounds");
+  });
+
+  it("adds neither the field nor the block for a reviewed run", () => {
+    env = makeEnv();
+    writeRun(env, { ...ended, review: "pass", needs_human_review: false });
+    const report = buildStatusReport(env.project(), "20260101-000000");
+    expect(JSON.parse(JSON.stringify(report.run))).toMatchObject({ review: "pass" });
+    expect(formatStatusReport(report, NOW, false)).not.toContain("Needs review:");
+    const plain = makeEnv("plain");
+    writeRun(plain, { ...ended });
+    expect("review" in (buildStatusReport(plain.project(), "20260101-000000").run ?? {})).toBe(false);
+    plain.cleanup();
   });
 });

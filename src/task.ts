@@ -16,6 +16,12 @@ export interface PreparedTask {
   bytes: number;
 }
 
+/** The `persona:` line of a task's leading `---` block (`none` turns the automatic persona choice off), if it has one. */
+export function parseTaskPersona(content: string): string | undefined {
+  const block = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(content);
+  return block ? /^persona:[ \t]*([A-Za-z0-9_-]+)[ \t]*$/m.exec(block[1]!)?.[1] : undefined;
+}
+
 export function readTaskFile(file: string): string {
   let st: fs.Stats;
   try {
