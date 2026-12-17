@@ -348,7 +348,7 @@ agent-lyceum 會驗證結果：整理前存在的每個檔案，都必須還在�
 
 ## eval
 
-**用法：** `eval trend [-p name] [--playbook type] [--window n] [--json]` · `eval changes [-p name] [--playbook type] [--window n] [--json]` · `eval wakes [-p name] [--playbook type] [--window n] [--run id] [--json]` · `eval context [-p name] [--playbook type] [--window n] [--run id] [--json]` · `eval tasks [-p name] [--window n] [--run id] [--json]`
+**用法：** `eval trend [-p name] [--playbook type] [--window n] [--json]` · `eval changes [-p name] [--playbook type] [--window n] [--json]` · `eval wakes [-p name] [--playbook type] [--window n] [--run id] [--json]` · `eval context [-p name] [--playbook type] [--window n] [--run id] [--json]` · `eval tasks [-p name] [--window n] [--run id] [--evidence file] [--json]`
 
 讀取專案的 run 並做比較。每個 eval 子指令都只讀取，絕不寫入 `runs/`。
 
@@ -374,7 +374,11 @@ agent-lyceum 會驗證結果：整理前存在的每個檔案，都必須還在�
 
 ### eval tasks
 
-`eval tasks [-p name] [--window n] [--run id] [--json]` 從已結束 run 既有的紀錄，列出每個任務的成本與交付品質。不呼叫模型，也不寫入任何東西。
+`eval tasks [-p name] [--window n] [--run id] [--evidence file] [--json]` 從已結束 run 既有的紀錄，列出每個任務的成本與交付品質。不呼叫模型，也不寫入任何東西。
+
+JSON 的 `trace` 可追到每個 run，`observations` 列彙總。首審通過率以已完成且能證明獨立的首審為分母。修正成功率以首審要求修改的任務為分母，須換 head、複審通過且目前 gate 放行。`delivery` 只計可判定的 gate，`deliveryOfAll` 保留所有任務。快照覆蓋率計算 manifest 中繼資料。兩份報表的階段成本按 runtime 分列，缺漏標 partial。
+
+用 `eval tasks --evidence labels.json --json` 加入必要 AC、獨立驗收、無 session 恢復、成對比較和學習證據。缺少標註時保留未知。詳見[格式及對帳範例](evaluations/2026-12-17-274/README.md)。
 
 ```sh
 agent-lyceum eval tasks --window 10        # 最近 10 個任務

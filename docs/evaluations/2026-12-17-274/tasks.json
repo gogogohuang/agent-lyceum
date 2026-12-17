@@ -1,0 +1,757 @@
+{
+  "tasks": [
+    {
+      "id": "run-3786933dfb1e",
+      "mode": "solo",
+      "runtimes": [
+        "claude-code/claude-sonnet-5-5"
+      ],
+      "elapsedMs": 3639933,
+      "elapsedIncludesIdle": true,
+      "outcome": "partial",
+      "endReason": "done",
+      "attempts": 5,
+      "failedAttempts": 0,
+      "fallbacks": 0,
+      "interrupted": 0,
+      "retries": {
+        "count": 0,
+        "rows": 5
+      },
+      "reopens": 2,
+      "verifyFailures": 1,
+      "changesRequested": 2,
+      "sentBack": 3,
+      "doneRejections": 0,
+      "verification": "pass",
+      "review": "changes_requested",
+      "gate": "rejected",
+      "gateReason": "head-moved",
+      "trace": {
+        "run": "run-3786933dfb1e",
+        "head": "head-3",
+        "duplicateLedgerRows": 0,
+        "playbook": "unknown",
+        "planId": null,
+        "attempts": [
+          {
+            "stage": "implement",
+            "round": 1,
+            "attempt": 0,
+            "head": null,
+            "model": "claude-sonnet-5-5",
+            "runtime": "claude-code",
+            "ok": true,
+            "fallback": false,
+            "reason": "init",
+            "durationMs": 891708,
+            "snapshot": false,
+            "tokens": {
+              "claude-code": {
+                "attempts": 1,
+                "inputTokens": {
+                  "total": 82,
+                  "n": 1
+                },
+                "outputTokens": {
+                  "total": 40411,
+                  "n": 1
+                },
+                "cacheReadTokens": {
+                  "total": 5704198,
+                  "n": 1
+                },
+                "cacheWriteTokens": {
+                  "total": 183865,
+                  "n": 1
+                }
+              }
+            }
+          },
+          {
+            "stage": "implement",
+            "round": 2,
+            "attempt": 0,
+            "head": null,
+            "model": "claude-sonnet-5-5",
+            "runtime": "claude-code",
+            "ok": true,
+            "fallback": false,
+            "reason": "dispatcher_failure",
+            "durationMs": 25592,
+            "snapshot": false,
+            "tokens": {
+              "claude-code": {
+                "attempts": 1,
+                "inputTokens": {
+                  "total": 14,
+                  "n": 1
+                },
+                "outputTokens": {
+                  "total": 1748,
+                  "n": 1
+                },
+                "cacheReadTokens": {
+                  "total": 527955,
+                  "n": 1
+                },
+                "cacheWriteTokens": {
+                  "total": 72671,
+                  "n": 1
+                }
+              }
+            }
+          },
+          {
+            "stage": "implement",
+            "round": 3,
+            "attempt": 0,
+            "head": null,
+            "model": "claude-sonnet-5-5",
+            "runtime": "claude-code",
+            "ok": true,
+            "fallback": false,
+            "reason": "follow_up",
+            "durationMs": 148771,
+            "snapshot": false,
+            "tokens": {
+              "claude-code": {
+                "attempts": 1,
+                "inputTokens": {
+                  "total": 36,
+                  "n": 1
+                },
+                "outputTokens": {
+                  "total": 11407,
+                  "n": 1
+                },
+                "cacheReadTokens": {
+                  "total": 1820978,
+                  "n": 1
+                },
+                "cacheWriteTokens": {
+                  "total": 104212,
+                  "n": 1
+                }
+              }
+            }
+          },
+          {
+            "stage": "implement",
+            "round": 4,
+            "attempt": 0,
+            "head": null,
+            "model": "claude-sonnet-5-5",
+            "runtime": "claude-code",
+            "ok": true,
+            "fallback": false,
+            "reason": "dispatcher_failure",
+            "durationMs": 15949,
+            "snapshot": false,
+            "tokens": {
+              "claude-code": {
+                "attempts": 1,
+                "inputTokens": {
+                  "total": 6,
+                  "n": 1
+                },
+                "outputTokens": {
+                  "total": 953,
+                  "n": 1
+                },
+                "cacheReadTokens": {
+                  "total": 172544,
+                  "n": 1
+                },
+                "cacheWriteTokens": {
+                  "total": 70262,
+                  "n": 1
+                }
+              }
+            }
+          },
+          {
+            "stage": "implement",
+            "round": 5,
+            "attempt": 0,
+            "head": null,
+            "model": "claude-sonnet-5-5",
+            "runtime": "claude-code",
+            "ok": true,
+            "fallback": false,
+            "reason": "follow_up",
+            "durationMs": 520123,
+            "snapshot": false,
+            "tokens": {
+              "claude-code": {
+                "attempts": 1,
+                "inputTokens": {
+                  "total": 82,
+                  "n": 1
+                },
+                "outputTokens": {
+                  "total": 26986,
+                  "n": 1
+                },
+                "cacheReadTokens": {
+                  "total": 4992254,
+                  "n": 1
+                },
+                "cacheWriteTokens": {
+                  "total": 137036,
+                  "n": 1
+                }
+              }
+            }
+          }
+        ],
+        "stages": {
+          "classify": {
+            "durationMs": null,
+            "tokens": {}
+          },
+          "implement": {
+            "durationMs": 1602143,
+            "tokens": {
+              "claude-code": {
+                "attempts": 5,
+                "inputTokens": {
+                  "total": 220,
+                  "n": 5
+                },
+                "outputTokens": {
+                  "total": 81505,
+                  "n": 5
+                },
+                "cacheReadTokens": {
+                  "total": 13217929,
+                  "n": 5
+                },
+                "cacheWriteTokens": {
+                  "total": 568046,
+                  "n": 5
+                }
+              }
+            }
+          },
+          "fix": {
+            "durationMs": null,
+            "tokens": {}
+          },
+          "verify": {
+            "durationMs": 345188,
+            "tokens": {}
+          },
+          "review": {
+            "durationMs": null,
+            "tokens": {
+              "claude-code": {
+                "attempts": 1,
+                "inputTokens": {
+                  "total": 8,
+                  "n": 1
+                },
+                "outputTokens": {
+                  "total": 2542,
+                  "n": 1
+                },
+                "cacheReadTokens": {
+                  "total": 283239,
+                  "n": 1
+                },
+                "cacheWriteTokens": {
+                  "total": 87183,
+                  "n": 1
+                }
+              },
+              "codex": {
+                "attempts": 2,
+                "inputTokens": {
+                  "total": 181523,
+                  "n": 2
+                },
+                "outputTokens": {
+                  "total": 15459,
+                  "n": 2
+                },
+                "cacheReadTokens": {
+                  "total": 1947717,
+                  "n": 2
+                },
+                "cacheWriteTokens": {
+                  "total": 0,
+                  "n": 2
+                }
+              }
+            }
+          }
+        },
+        "cost": {
+          "claude-code": {
+            "attempts": 6,
+            "inputTokens": {
+              "total": 228,
+              "n": 6
+            },
+            "outputTokens": {
+              "total": 84047,
+              "n": 6
+            },
+            "cacheReadTokens": {
+              "total": 13501168,
+              "n": 6
+            },
+            "cacheWriteTokens": {
+              "total": 655229,
+              "n": 6
+            }
+          },
+          "codex": {
+            "attempts": 2,
+            "inputTokens": {
+              "total": 181523,
+              "n": 2
+            },
+            "outputTokens": {
+              "total": 15459,
+              "n": 2
+            },
+            "cacheReadTokens": {
+              "total": 1947717,
+              "n": 2
+            },
+            "cacheWriteTokens": {
+              "total": 0,
+              "n": 2
+            }
+          }
+        },
+        "costCoverage": "partial",
+        "reviews": [
+          {
+            "id": "review-1",
+            "stage": "review",
+            "attempt": 1,
+            "head": "head-1",
+            "version": 1,
+            "independent": false,
+            "verdict": "pass",
+            "runtime": "claude-code",
+            "model": "claude-sonnet-5-5",
+            "findings": null,
+            "tokens": {
+              "claude-code": {
+                "attempts": 1,
+                "inputTokens": {
+                  "total": 8,
+                  "n": 1
+                },
+                "outputTokens": {
+                  "total": 2542,
+                  "n": 1
+                },
+                "cacheReadTokens": {
+                  "total": 283239,
+                  "n": 1
+                },
+                "cacheWriteTokens": {
+                  "total": 87183,
+                  "n": 1
+                }
+              }
+            }
+          },
+          {
+            "id": "review-2",
+            "stage": "review",
+            "attempt": 2,
+            "head": "head-2",
+            "version": 1,
+            "independent": true,
+            "verdict": "changes_requested",
+            "runtime": "codex",
+            "model": "gpt-6.2-sol",
+            "findings": null,
+            "tokens": {
+              "codex": {
+                "attempts": 1,
+                "inputTokens": {
+                  "total": 83156,
+                  "n": 1
+                },
+                "outputTokens": {
+                  "total": 6507,
+                  "n": 1
+                },
+                "cacheReadTokens": {
+                  "total": 695320,
+                  "n": 1
+                },
+                "cacheWriteTokens": {
+                  "total": 0,
+                  "n": 1
+                }
+              }
+            }
+          },
+          {
+            "id": "review-3",
+            "stage": "review",
+            "attempt": 3,
+            "head": "head-3",
+            "version": 1,
+            "independent": true,
+            "verdict": "changes_requested",
+            "runtime": "codex",
+            "model": "gpt-6.2-sol",
+            "findings": null,
+            "tokens": {
+              "codex": {
+                "attempts": 1,
+                "inputTokens": {
+                  "total": 98367,
+                  "n": 1
+                },
+                "outputTokens": {
+                  "total": 8952,
+                  "n": 1
+                },
+                "cacheReadTokens": {
+                  "total": 1252397,
+                  "n": 1
+                },
+                "cacheWriteTokens": {
+                  "total": 0,
+                  "n": 1
+                }
+              }
+            }
+          }
+        ],
+        "pipeline": "unknown",
+        "skipReason": null,
+        "needsHumanReview": null,
+        "classifierFallback": null,
+        "stale": true,
+        "firstVerdict": null,
+        "firstPass": null,
+        "delivery": false,
+        "fixed": null,
+        "noReReview": null,
+        "rework": 0,
+        "evidence": "missing",
+        "requiredAC": null,
+        "humanIntervention": null,
+        "learning": []
+      },
+      "tokens": {
+        "claude-code": {
+          "attempts": 5,
+          "inputTokens": {
+            "total": 220,
+            "n": 5
+          },
+          "outputTokens": {
+            "total": 81505,
+            "n": 5
+          },
+          "cacheReadTokens": {
+            "total": 13217929,
+            "n": 5
+          },
+          "cacheWriteTokens": {
+            "total": 568046,
+            "n": 5
+          }
+        }
+      },
+      "reviewTokens": {
+        "claude-code": {
+          "attempts": 1,
+          "inputTokens": {
+            "total": 8,
+            "n": 1
+          },
+          "outputTokens": {
+            "total": 2542,
+            "n": 1
+          },
+          "cacheReadTokens": {
+            "total": 283239,
+            "n": 1
+          },
+          "cacheWriteTokens": {
+            "total": 87183,
+            "n": 1
+          }
+        },
+        "codex": {
+          "attempts": 2,
+          "inputTokens": {
+            "total": 181523,
+            "n": 2
+          },
+          "outputTokens": {
+            "total": 15459,
+            "n": 2
+          },
+          "cacheReadTokens": {
+            "total": 1947717,
+            "n": 2
+          },
+          "cacheWriteTokens": {
+            "total": 0,
+            "n": 2
+          }
+        }
+      },
+      "reviewCost": "partial"
+    }
+  ],
+  "reviewRuns": [],
+  "tidyRuns": 0,
+  "skipped": 0,
+  "inFlight": 0,
+  "diagnostics": {
+    "orphanRows": 0,
+    "duplicateRows": 0,
+    "badLines": 0,
+    "truncatedReads": 0,
+    "unreadableFiles": 0,
+    "ledgerCorrupt": 0
+  },
+  "observations": {
+    "byPlaybook": [
+      {
+        "playbook": "unknown",
+        "runs": [
+          "run-3786933dfb1e"
+        ],
+        "n": 1,
+        "firstPass": {
+          "passed": 0,
+          "n": 0,
+          "missing": 1,
+          "rate": null,
+          "insufficient": true
+        },
+        "delivery": {
+          "passed": 0,
+          "n": 1,
+          "missing": 0,
+          "rate": 0,
+          "insufficient": true
+        }
+      }
+    ],
+    "firstPass": {
+      "passed": 0,
+      "n": 0,
+      "missing": 1,
+      "rate": null,
+      "insufficient": true
+    },
+    "fix": {
+      "passed": 0,
+      "n": 0,
+      "missing": 0,
+      "rate": null,
+      "insufficient": true,
+      "unknown": 0
+    },
+    "notReReviewed": [],
+    "delivery": {
+      "passed": 0,
+      "n": 1,
+      "missing": 0,
+      "rate": 0,
+      "insufficient": true
+    },
+    "deliveryOfAll": {
+      "passed": 0,
+      "n": 1,
+      "missing": 0,
+      "rate": 0,
+      "insufficient": true,
+      "total": 1,
+      "unknown": 0
+    },
+    "requiredAC": {
+      "passed": 0,
+      "n": 0,
+      "missing": 0,
+      "rate": null,
+      "insufficient": true
+    },
+    "missingACLists": 1,
+    "recoveryWithoutSession": {
+      "passed": 0,
+      "n": 0,
+      "missing": 0,
+      "rate": null,
+      "insufficient": true
+    },
+    "missingRecoveryLabels": 1,
+    "contextCoverage": {
+      "passed": 0,
+      "n": 5,
+      "missing": 0,
+      "rate": 0,
+      "insufficient": false
+    },
+    "rework": 0,
+    "independent": {
+      "n": 0,
+      "missing": 1,
+      "falseRelease": {
+        "passed": 0,
+        "n": 0,
+        "missing": 0,
+        "rate": null,
+        "insufficient": true
+      },
+      "falseRejection": {
+        "passed": 0,
+        "n": 0,
+        "missing": 0,
+        "rate": null,
+        "insufficient": true
+      }
+    },
+    "comparison": {
+      "mode": "observations-only",
+      "n": 0,
+      "insufficient": true,
+      "unpaired": 1,
+      "pairs": []
+    },
+    "learning": [],
+    "missingLearning": 1
+  },
+  "summary": {
+    "tasks": 1,
+    "outcomes": {
+      "completed": 0,
+      "partial": 1,
+      "blocked": 0,
+      "failed": 0,
+      "waiting": 0,
+      "cancelled": 0,
+      "unknown": 0
+    },
+    "verification": {
+      "pass": 1,
+      "fail": 0,
+      "unknown": 0
+    },
+    "review": {
+      "pass": 0,
+      "changes_requested": 1,
+      "fail": 0,
+      "pending": 0,
+      "unknown": 0
+    },
+    "gate": {
+      "passed": 0,
+      "rejected": 1,
+      "unknown": 0,
+      "n/a": 0
+    },
+    "verificationPass": {
+      "passed": 1,
+      "determined": 1,
+      "total": 1
+    },
+    "reviewPass": {
+      "passed": 0,
+      "determined": 1,
+      "total": 1
+    },
+    "tokens": {
+      "claude-code": {
+        "attempts": 5,
+        "inputTokens": {
+          "total": 220,
+          "n": 5
+        },
+        "outputTokens": {
+          "total": 81505,
+          "n": 5
+        },
+        "cacheReadTokens": {
+          "total": 13217929,
+          "n": 5
+        },
+        "cacheWriteTokens": {
+          "total": 568046,
+          "n": 5
+        }
+      }
+    },
+    "reviewRunTokens": {},
+    "ledgerReviewTokens": {
+      "claude-code": {
+        "attempts": 1,
+        "inputTokens": {
+          "total": 8,
+          "n": 1
+        },
+        "outputTokens": {
+          "total": 2542,
+          "n": 1
+        },
+        "cacheReadTokens": {
+          "total": 283239,
+          "n": 1
+        },
+        "cacheWriteTokens": {
+          "total": 87183,
+          "n": 1
+        }
+      },
+      "codex": {
+        "attempts": 2,
+        "inputTokens": {
+          "total": 181523,
+          "n": 2
+        },
+        "outputTokens": {
+          "total": 15459,
+          "n": 2
+        },
+        "cacheReadTokens": {
+          "total": 1947717,
+          "n": 2
+        },
+        "cacheWriteTokens": {
+          "total": 0,
+          "n": 2
+        }
+      }
+    },
+    "look": {
+      "highestOutput": {
+        "claude-code": [
+          {
+            "id": "run-3786933dfb1e",
+            "output": 84047,
+            "n": 6,
+            "attempts": 6
+          }
+        ],
+        "codex": [
+          {
+            "id": "run-3786933dfb1e",
+            "output": 15459,
+            "n": 2,
+            "attempts": 2
+          }
+        ]
+      },
+      "mostReturned": [
+        "run-3786933dfb1e"
+      ],
+      "failedOrInterrupted": []
+    }
+  }
+}

@@ -1,0 +1,151 @@
+{
+  "runs": [
+    "run-3786933dfb1e"
+  ],
+  "groups": [
+    {
+      "playbook": "unknown",
+      "runs": [
+        "run-3786933dfb1e"
+      ],
+      "n": 1,
+      "insufficient": true,
+      "declaredAgreement": null,
+      "declaredCount": 0,
+      "confidence": [],
+      "changedRate": null,
+      "comparison": [
+        {
+          "changed": false,
+          "n": 0,
+          "insufficient": true,
+          "cleanRate": null,
+          "meanRounds": null,
+          "meanSentBack": null,
+          "meanOutputTokens": null
+        },
+        {
+          "changed": true,
+          "n": 0,
+          "insufficient": true,
+          "cleanRate": null,
+          "meanRounds": null,
+          "meanSentBack": null,
+          "meanOutputTokens": null
+        }
+      ],
+      "review": {
+        "nitRate": null,
+        "outOfScopeRate": null,
+        "adjustedRate": null,
+        "reasons": {},
+        "exhaustedRate": null,
+        "nextPassRate": null,
+        "nextRoundCount": 0
+      },
+      "cost": {
+        "classify": {
+          "durationMs": null,
+          "inputTokens": null,
+          "outputTokens": null,
+          "cacheReadTokens": null,
+          "cacheWriteTokens": null,
+          "byRuntime": {}
+        },
+        "implement": {
+          "durationMs": 1602143,
+          "inputTokens": 220,
+          "outputTokens": 81505,
+          "cacheReadTokens": 13217929,
+          "cacheWriteTokens": 568046,
+          "byRuntime": {
+            "claude-code": {
+              "attempts": 5,
+              "inputTokens": {
+                "total": 220,
+                "n": 5
+              },
+              "outputTokens": {
+                "total": 81505,
+                "n": 5
+              },
+              "cacheReadTokens": {
+                "total": 13217929,
+                "n": 5
+              },
+              "cacheWriteTokens": {
+                "total": 568046,
+                "n": 5
+              }
+            }
+          }
+        },
+        "review": {
+          "durationMs": null,
+          "inputTokens": null,
+          "outputTokens": null,
+          "cacheReadTokens": null,
+          "cacheWriteTokens": null,
+          "byRuntime": {
+            "claude-code": {
+              "attempts": 1,
+              "inputTokens": {
+                "total": 8,
+                "n": 1
+              },
+              "outputTokens": {
+                "total": 2542,
+                "n": 1
+              },
+              "cacheReadTokens": {
+                "total": 283239,
+                "n": 1
+              },
+              "cacheWriteTokens": {
+                "total": 87183,
+                "n": 1
+              }
+            },
+            "codex": {
+              "attempts": 2,
+              "inputTokens": {
+                "total": 181523,
+                "n": 2
+              },
+              "outputTokens": {
+                "total": 15459,
+                "n": 2
+              },
+              "cacheReadTokens": {
+                "total": 1947717,
+                "n": 2
+              },
+              "cacheWriteTokens": {
+                "total": 0,
+                "n": 2
+              }
+            }
+          },
+          "coverage": "partial"
+        },
+        "fix": {
+          "durationMs": null,
+          "inputTokens": null,
+          "outputTokens": null,
+          "cacheReadTokens": null,
+          "cacheWriteTokens": null,
+          "byRuntime": {}
+        }
+      },
+      "manifestCount": 0,
+      "loaded": {},
+      "personas": {},
+      "missingSkills": {}
+    }
+  ],
+  "skipped": 0,
+  "inFlight": 0,
+  "ledger": "ok",
+  "reviewCost": "partial",
+  "caveat": "相關，非因果。Review cost is partial."
+}

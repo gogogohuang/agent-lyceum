@@ -3,6 +3,9 @@
  * Read-only and deterministic. One run is one task (a follow-up reopens the same run). Nothing is inferred
  * from names: a value the run did not record is `unknown` or n/a, never 0 or a success.
  */
+import { runtimeSet } from "./delivery-gate.js";
+import { manifests, reviewMs } from "./eval-stages.js";
+import { observations, type Annotation } from "./eval-evidence.js";
 import path from "node:path";
 import type { Verdict } from "./attribution.js";
 import { pickEvalRunById } from "./eval-wakes.js";
@@ -14,7 +17,7 @@ import { collectRequirements, inputDigest } from "./review-input.js";
 import { type LedgerEntry, readLedger } from "./review-ledger.js";
 import { loadRunState, outcomeOf, type RunState } from "./run-store.js";
 import { readWakeMetricsForRun, roundFromWakeId, type WakeMetricsReadDiagnostics } from "./wake-metrics-read.js";
-import { TOKEN_FIELDS, type TokenField, type WakeMetricRow } from "./wake-metrics.js";
+import { isTokenCount, TOKEN_FIELDS, type TokenField, type WakeMetricRow } from "./wake-metrics.js";
 
 /** How many run ids each "look at these" list holds. */
 const LOOK_LIMIT = 3;
@@ -38,6 +41,7 @@ export type ReviewStatus = Verdict | "pending" | "unknown";
 export type GateStatus = "passed" | "rejected" | "unknown" | "n/a";
 
 export interface TaskRow {
+  trace: ReturnType<typeof taskTrace>;
   id: string;
   name?: string;
   mode: "solo" | "team";
@@ -101,6 +105,7 @@ interface PassCount {
 }
 
 export interface TaskReport {
+  observations: ReturnType<typeof observations>;
   tasks: TaskRow[];
   /** Review-only runs. Nothing records which implementation run they reviewed, so they stay separate. */
   reviewRuns: ReviewRunRow[];
@@ -144,10 +149,10 @@ const STATE_FIELD: Partial<Record<TokenField, "output_tokens" | "cache_read_toke
 };
 
 function sumsFor(tokens: TokensByRuntime, runtime: string): RuntimeTokens {
-  const found = tokens[runtime];
+  const found = Object.hasOwn(tokens, runtime) ? tokens[runtime] : undefined;
   if (found) return found;
   const made = emptyTokens();
-  tokens[runtime] = made;
+  Object.defineProperty(tokens, runtime, { value: made, enumerable: true, configurable: true, writable: true });
   return made;
 }
 
@@ -161,13 +166,13 @@ export function attemptTokens(wakes: RunState["wakes"], rowBy: Map<number, WakeM
     for (const f of TOKEN_FIELDS) {
       const stateField = STATE_FIELD[f];
       const v = r?.[f] ?? (stateField ? w[stateField] : undefined);
-      if (typeof v === "number") addSum(sums[f], v, 1);
+      if (isTokenCount(v)) addSum(sums[f], v, 1);
     }
   }
   return out;
 }
 
-function mergeTokens(all: TokensByRuntime[]): TokensByRuntime {
+export function mergeTokens(all: TokensByRuntime[]): TokensByRuntime {
   const out: TokensByRuntime = {};
   for (const tokens of all) {
     for (const [runtime, t] of Object.entries(tokens)) {
@@ -183,8 +188,13 @@ function mergeTokens(all: TokensByRuntime[]): TokensByRuntime {
  * Whether a reviewer's verdict is known to be an independent one: files were integrated by someone, and the
  * reviewer ran on a runtime none of those authors ran on. Anything not recorded makes it unconfirmed.
  */
-function independentReviewer(s: RunState, since: string, runtimeOf: (w: RunState["wakes"][number]) => string | undefined): (reviewer: string) => boolean {
-  const runtimes = (agent: string): (string | undefined)[] => (s.wakes ?? []).filter((w) => w.agent === agent && w.at >= since && w.error !== "interrupted").map(runtimeOf);
+function independentReviewer(
+  s: RunState,
+  since: string,
+  runtimeOf: (w: RunState["wakes"][number]) => string | undefined,
+): (reviewer: string) => boolean {
+  const runtimes = (agent: string): (string | undefined)[] =>
+    (s.wakes ?? []).filter((w) => w.agent === agent && w.at >= since && w.error !== "interrupted").map(runtimeOf);
   const authors = (s.implementers ?? []).filter((i) => !since || (i.at !== undefined && i.at >= since)).map((i) => runtimes(i.agent));
   const known = authors.length > 0 && authors.every((a) => a.length > 0 && a.every((r) => r !== undefined));
   const used = new Set(authors.flat());
@@ -201,11 +211,16 @@ const delivered = (s: RunState): boolean => s.outcome === "completed" && s.end_r
  * independent reviewer count (for the pinned head, when there is one), a `pass` only on a delivery that completed,
  * and a review the gate left pending is never turned into a pass.
  */
-function statuses(s: RunState, runtimeOf: (w: RunState["wakes"][number]) => string | undefined): { verification: VerificationStatus; review: ReviewStatus } {
+function statuses(
+  s: RunState,
+  runtimeOf: (w: RunState["wakes"][number]) => string | undefined,
+): { verification: VerificationStatus; review: ReviewStatus } {
   const since = s.reopened?.at(-1)?.at ?? "";
   const lastVerify = (s.verify ?? []).filter((v) => v.at >= since).at(-1);
   const independent = independentReviewer(s, since, runtimeOf);
-  const applicable = (s.reviews ?? []).filter((r) => r.at >= since && (!s.review_target || r.head === s.review_target.head) && independent(r.reviewer));
+  const applicable = (s.reviews ?? []).filter(
+    (r) => r.at >= since && (!s.review_target || r.head === s.review_target.head) && independent(r.reviewer),
+  );
   const latest = new Map(applicable.map((r) => [r.reviewer, r.verdict]));
   const verdicts = new Set<string>(latest.values());
   const verdict = (["fail", "changes_requested", "pass"] as const).find((v) => verdicts.has(v) && (v !== "pass" || delivered(s)));
@@ -217,7 +232,7 @@ function statuses(s: RunState, runtimeOf: (w: RunState["wakes"][number]) => stri
 }
 
 /** This run's entries in the review ledger (spec 35.4), once per `review_id`, in the order they were written. */
-function ledgerEntriesFor(entries: readonly LedgerEntry[], runId: string): LedgerEntry[] {
+export function ledgerEntriesFor(entries: readonly LedgerEntry[], runId: string): LedgerEntry[] {
   return [...new Map(entries.filter((e) => e.impl_run_id === runId).map((e) => [e.review_id, e])).values()];
 }
 
@@ -253,23 +268,29 @@ function ledgerVerdict(
   return digest(rb.head) === last.input_digest ? last.verdict : undefined;
 }
 
-function ledgerTokens(entries: LedgerEntry[]): TokensByRuntime {
-  const out: TokensByRuntime = {};
-  for (const e of entries) {
-    const sums = sumsFor(out, e.reviewer_runtime || "unknown");
-    sums.attempts++;
-    for (const f of TOKEN_FIELDS) {
-      const v = e.usage?.[f];
-      if (typeof v === "number") addSum(sums[f], v, 1);
-    }
+export function usageTokens(runtime: string, usage?: Record<string, unknown>): TokensByRuntime {
+  const sums = emptyTokens();
+  sums.attempts = 1;
+  for (const f of TOKEN_FIELDS) {
+    const v = usage?.[f];
+    if (isTokenCount(v)) addSum(sums[f], v, 1);
   }
-  return out;
+  return { [runtime || "unknown"]: sums };
+}
+
+function ledgerTokens(entries: LedgerEntry[]) {
+  return mergeTokens(entries.map((e) => usageTokens(e.reviewer_runtime, e.usage)));
 }
 
 type Gate = (runId: string) => GateOutcome;
 
 /** The delivery gate's answer as of now, so a result branch deleted since shows as rejected. */
-function gateStatus(gate: Gate | undefined, ledger: Ledger, runId: string, reviewed: boolean): { gate: GateStatus; gateReason?: GateOutcomeReason } {
+function gateStatus(
+  gate: Gate | undefined,
+  ledger: Ledger,
+  runId: string,
+  reviewed: boolean,
+): { gate: GateStatus; gateReason?: GateOutcomeReason } {
   if (ledger.corrupt || ledger.error) return { gate: "unknown" };
   if (!reviewed) return { gate: "n/a" };
   try {
@@ -282,9 +303,17 @@ function gateStatus(gate: Gate | undefined, ledger: Ledger, runId: string, revie
 }
 
 /** The recorded wakes, plus those still marked active: a killed run keeps them there until a resume records them. */
-function allWakes(s: RunState): RunState["wakes"] {
-  const unrecorded = Object.entries(s.active ?? {}).map(([agent, a]) => ({ round: a.round, agent, at: a.since, duration_ms: 0, ok: false, handling: a.handling, error: "interrupted" }));
-  return [...(s.wakes ?? []), ...unrecorded].sort((a, b) => a.round - b.round);
+export function allWakes(s: RunState): RunState["wakes"] {
+  const unrecorded = Object.entries(s.active ?? {}).map(([agent, a]) => ({
+    round: a.round,
+    agent,
+    at: a.since,
+    duration_ms: 0,
+    ok: false,
+    handling: a.handling,
+    error: "interrupted",
+  }));
+  return [...new Map([...unrecorded, ...(s.wakes ?? [])].map((w) => [w.round, w])).values()].sort((a, b) => a.round - b.round);
 }
 
 /** How often the run log says a `done` was sent back; null when there is no readable log to say. */
@@ -318,10 +347,10 @@ function retriesAndFallbacks(wakes: RunState["wakes"], rowBy: Map<number, WakeMe
     const prev = previous.get(w.agent);
     previous.set(w.agent, w);
     const row = rowBy.get(w.round);
-    const same = prev !== undefined && prev.runtime === w.runtime && prev.model === w.model;
+    const same = prev !== undefined && (rowBy.get(prev.round)?.runtime ?? prev.runtime) === (row?.runtime ?? w.runtime) && prev.model === w.model;
     const repeat = same && (row ? row.attempt > 0 : !prev.ok);
     if (repeat && row) retries++;
-    if (w.fallback_from && !repeat) fallbacks++;
+    if ((w.fallback_from || row?.reason === "fallback") && !repeat) fallbacks++;
   }
   return { retries, fallbacks };
 }
@@ -337,7 +366,158 @@ export function loadTaskLedger(file: string): Ledger {
   }
 }
 
-function toRow(run: EvalRun, s: RunState, diagnostics: MetricsDiagnostics, ledger: Ledger, repoDir: string | undefined, gate: Gate | undefined): TaskRow {
+function taskTrace(
+  run: EvalRun,
+  s: RunState,
+  wakes: RunState["wakes"],
+  byRound: Map<number, WakeMetricRow>,
+  reviews: LedgerEntry[],
+  ledger: Ledger,
+  gate: ReturnType<typeof gateStatus>,
+  verdict: ReviewStatus,
+  annotation?: Annotation,
+) {
+  const head = s.result_branch?.head ?? null;
+  const evidence = annotation?.head === head ? annotation : undefined;
+  const annotatedAttempts = new Map(evidence?.attempts?.map((a) => [a.round, a]));
+  const manifestsByRound = new Map(manifests(run.runDir!).map((m) => [m.round, m]));
+  const segments = [...(s.reopened ?? [])].reverse();
+  const attempts = wakes.map((w) => {
+    const metric = byRound.get(w.round);
+    const m = manifestsByRound.get(w.round);
+    const ref = annotatedAttempts.get(w.round);
+    const segment = segments.find((r) => r.at <= w.at);
+    return {
+      stage: segment?.review_fix ? "fix" : "implement",
+      round: w.round,
+      attempt: metric?.attempt ?? ref?.attempt ?? null,
+      head: ref && (!metric || metric.attempt === ref.attempt) ? ref.head : null,
+      model: w.model ?? null,
+      runtime: metric?.runtime ?? w.runtime ?? null,
+      ok: w.ok ?? null,
+      fallback: !!w.fallback_from || metric?.reason === "fallback",
+      reason: metric?.reason ?? (w.error === "interrupted" ? "interrupted" : null),
+      durationMs: w.error === "interrupted" && !w.duration_ms ? null : (w.duration_ms ?? null),
+      snapshot: !!m?.context_sha256 && /^[a-f0-9]{64}$/.test(m.context_sha256),
+      tokens: attemptTokens([w], byRound),
+    };
+  });
+  const learning = (evidence?.learning ?? []).map((l) => {
+    const matches = wakes.flatMap(
+      (w) => manifestsByRound.get(w.round)?.items.filter((i) => i.kind === l.kind && i.sha256 === l.digest) ?? [],
+    );
+    const provided = matches.some((i) => i.shown === true)
+      ? true
+      : !attempts.length || attempts.some((a) => !a.snapshot) || matches.some((i) => i.shown === null)
+        ? null
+        : false;
+    return { ...l, provided };
+  });
+  const first = reviews[0];
+  // Keep a historical first verdict independent of subsequent fixes and the current gate.
+  const independent = (e: LedgerEntry) =>
+    wakes.some((w) => w.ok && !w.read_only && w.at <= e.at) &&
+    runtimeSet(e.impl_runtime).length > 0 &&
+    !!e.reviewer_runtime &&
+    !runtimeSet(e.impl_runtime).includes(e.reviewer_runtime) &&
+    wakes
+      .filter((w) => w.ok && !w.read_only && w.at <= e.at)
+      .every((w) => {
+        const runtime = byRound.get(w.round)?.runtime ?? w.runtime;
+        return !!runtime && runtime !== e.reviewer_runtime;
+      });
+  const trustworthy = !ledger.corrupt && !ledger.error &&
+    reviews.every((e, i) => e.attempt_no === i + 1 && (i === 0 || e.at >= reviews[i - 1]!.at));
+  const firstVerdict = trustworthy && first?.attempt_no === 1 && independent(first) ? first.verdict : null;
+  const returned = firstVerdict === "changes_requested";
+  const again = reviews.slice(1).filter((e) => e.head !== first?.head && independent(e));
+  const delivery = gate.gate === "passed" ? true : gate.gate === "rejected" ? false : null;
+  const latest = again.at(-1);
+  function missingReviewReason() {
+    if (!returned || latest) return null;
+    if (s.review_reason) return s.review_reason;
+    if (s.review === "exhausted") return "exhausted";
+    if (reviews.some(e => e.head !== first?.head)) return "unqualified-review";
+    if (reviews.length > 1) return "same-head";
+    return head === first?.head ? "no-new-head" : s.end_reason ?? "unknown";
+  }
+  function fixResult() {
+    if (!returned) return null;
+    if (!latest || latest.head !== head || latest.verdict !== "pass") return false;
+    if (delivery === null || verdict === "unknown") return null;
+    return delivery && verdict === "pass";
+  }
+  const classifier = run.plan?.common_agent;
+  const stage = (name: string) => {
+    const rows = attempts.filter((a) => a.stage === name);
+    return { durationMs: sumMs(rows.map((a) => a.durationMs)), tokens: mergeTokens(rows.map((a) => a.tokens)) };
+  };
+  const stages = {
+    classify: { durationMs: classifier?.duration_ms ?? null, tokens: classifier ? usageTokens(classifier.runtime, classifier.usage) : {} },
+    implement: stage("implement"),
+    fix: stage("fix"),
+    verify: { durationMs: sumMs((s.verify ?? []).flatMap((v) => (v.commands ?? []).map((c) => c.ms))), tokens: {} },
+    review: { durationMs: reviewMs(run.runDir!) ?? null, tokens: ledgerTokens(reviews) },
+  };
+  return {
+    run: run.id,
+    head,
+    duplicateLedgerRows: ledger.entries.filter((e) => e.impl_run_id === run.id).length - reviews.length,
+    playbook: run.playbook,
+    planId: run.plan?.plan_id ?? null,
+    attempts,
+    stages,
+    cost: mergeTokens(Object.values(stages).map((x) => x.tokens)),
+    costCoverage: "partial",
+    reviews: reviews.map((e) => ({
+      id: e.review_id,
+      stage: "review",
+      attempt: e.attempt_no,
+      head: e.head,
+      version: e.v,
+      independent: trustworthy ? independent(e) : null,
+      verdict: e.verdict,
+      runtime: e.reviewer_runtime,
+      model: e.reviewer_model,
+      findings: e.v === 2 ? (e.findings ?? null) : null,
+      tokens: ledgerTokens([e]),
+    })),
+    pipeline: s.review ?? "unknown",
+    skipReason: s.review_reason ?? null,
+    needsHumanReview: s.needs_human_review ?? null,
+    classifierFallback: run.plan ? !!run.plan.fallback_reason : null,
+    stale:
+      ["head-moved", "wrong-version", "stale-input", "verify-stale"].includes(gate.gateReason ?? "") ||
+      !!(reviews.length && reviews.at(-1)?.head !== head),
+    firstVerdict,
+    firstPass: firstVerdict === null ? null : firstVerdict === "pass",
+    delivery,
+    fixed: fixResult(),
+    noReReview: missingReviewReason(),
+    rework: segments.filter((r) => r.review_fix).length,
+    evidence: !annotation ? "missing" : evidence ? "matched" : "stale",
+    requiredAC: evidence?.requiredAC ?? null,
+    recovery: evidence?.recoveryWithoutSession,
+    humanIntervention: evidence?.humanIntervention ?? null,
+    acceptance: evidence?.acceptance,
+    control: evidence?.control,
+    learning,
+  };
+}
+
+function sumMs(values: (number | null)[]) {
+  return values.length && values.every((n) => n !== null && Number.isFinite(n)) ? values.reduce<number>((a, b) => a + b!, 0) : null;
+}
+
+function toRow(
+  run: EvalRun,
+  s: RunState,
+  diagnostics: MetricsDiagnostics,
+  ledger: Ledger,
+  repoDir: string | undefined,
+  gate: Gate | undefined,
+  annotation?: Annotation,
+): TaskRow {
   const wakes = allWakes(s);
   // As `eval wakes` does: a row whose round the run never recorded is an orphan and counts for nothing.
   const read = run.runDir ? readWakeMetricsForRun(run.runDir, { knownRounds: new Set(wakes.map((w) => w.round)), runId: run.id }) : undefined;
@@ -352,6 +532,7 @@ function toRow(run: EvalRun, s: RunState, diagnostics: MetricsDiagnostics, ledge
   // What could not be read may hold a newer verdict, so no review result can be trusted then (the gate refuses too).
   const review = ledger.corrupt || ledger.error ? "unknown" : (ledgerVerdict(s, reviews, runtimeOf, digest) ?? recorded.review);
   const sentBack = run.runDir ? loggedSendBacks(run.runDir) : null;
+  const status = gateStatus(gate, ledger, run.id, reviews.length > 0);
   const elapsed = Date.parse(s.ended_at ?? "") - Date.parse(s.started_at);
   return {
     id: run.id,
@@ -377,7 +558,8 @@ function toRow(run: EvalRun, s: RunState, diagnostics: MetricsDiagnostics, ledge
     doneRejections: s.done_rejections ?? 0,
     verification: recorded.verification,
     review,
-    ...gateStatus(gate, ledger, run.id, reviews.length > 0),
+    ...status,
+    trace: taskTrace(run, s, wakes, rowBy, reviews, ledger, status, review, annotation),
     tokens: attemptTokens(wakes, rowBy),
     reviewTokens: ledgerTokens(reviews),
     ...(reviews.length ? { reviewCost: "partial" as const } : {}),
@@ -434,14 +616,26 @@ function top(rows: TaskRow[], score: (t: TaskRow) => number): string[] {
 }
 
 function summarize(tasks: TaskRow[], reviewRuns: ReviewRunRow[]): TaskReport["summary"] {
-  const verification = countBy<VerificationStatus>(["pass", "fail", "unknown"], tasks.map((t) => t.verification));
-  const review = countBy<ReviewStatus>(["pass", "changes_requested", "fail", "pending", "unknown"], tasks.map((t) => t.review));
+  const verification = countBy<VerificationStatus>(
+    ["pass", "fail", "unknown"],
+    tasks.map((t) => t.verification),
+  );
+  const review = countBy<ReviewStatus>(
+    ["pass", "changes_requested", "fail", "pending", "unknown"],
+    tasks.map((t) => t.review),
+  );
   return {
     tasks: tasks.length,
-    outcomes: countBy<string>(["completed", "partial", "blocked", "failed", "waiting", "cancelled", "unknown"], tasks.map((t) => t.outcome)),
+    outcomes: countBy<string>(
+      ["completed", "partial", "blocked", "failed", "waiting", "cancelled", "unknown"],
+      tasks.map((t) => t.outcome),
+    ),
     verification,
     review,
-    gate: countBy<GateStatus>(["passed", "rejected", "unknown", "n/a"], tasks.map((t) => t.gate)),
+    gate: countBy<GateStatus>(
+      ["passed", "rejected", "unknown", "n/a"],
+      tasks.map((t) => t.gate),
+    ),
     verificationPass: { passed: verification.pass, determined: verification.pass + verification.fail, total: tasks.length },
     reviewPass: { passed: review.pass, determined: review.pass + review.changes_requested + review.fail, total: tasks.length },
     tokens: mergeTokens(tasks.map((t) => t.tokens)),
@@ -459,12 +653,22 @@ function summarize(tasks: TaskRow[], reviewRuns: ReviewRunRow[]): TaskReport["su
  * `runs` is what `loadEvalRuns` returned (oldest first). `window` keeps the n most recent tasks, and the review and
  * tidy runs started since the first of them; `run` keeps exactly that run.
  */
-export function buildTaskReport(input: { runs: EvalRun[]; skipped: number; inFlight: number; window?: number; run?: string; ledger?: Ledger; repoDir?: string; gate?: Gate }): TaskReport {
+export function buildTaskReport(input: {
+  runs: EvalRun[];
+  skipped: number;
+  inFlight: number;
+  window?: number;
+  run?: string;
+  ledger?: Ledger;
+  repoDir?: string;
+  gate?: Gate;
+  evidence?: Map<string, Annotation>;
+}): TaskReport {
   const ledger = input.ledger ?? { entries: [], corrupt: false };
   const selected = input.run !== undefined ? [pickEvalRunById(input, input.run)] : input.runs;
   let skipped = input.skipped;
   let loaded: { run: EvalRun; state: RunState; kind: "task" | "review" | "tidy" }[] = [];
-  for (const run of selected) {
+  for (const run of new Map(selected.map((r) => [r.id, r])).values()) {
     if (!run.runDir) continue;
     try {
       const state = loadRunState(run.runDir);
@@ -477,9 +681,20 @@ export function buildTaskReport(input: { runs: EvalRun[]; skipped: number; inFli
     const taskAt = loaded.flatMap((l, i) => (l.kind === "task" ? [i] : []));
     if (taskAt.length > input.window) loaded = loaded.slice(taskAt[taskAt.length - input.window]);
   }
-  const diagnostics: MetricsDiagnostics = { orphanRows: 0, duplicateRows: 0, badLines: 0, truncatedReads: 0, unreadableFiles: 0, ledgerCorrupt: ledger.corrupt ? 1 : 0 };
-  const tasks = loaded.filter((l) => l.kind === "task").map((l) => toRow(l.run, l.state, diagnostics, ledger, input.repoDir, input.gate));
-  const reviewRuns = loaded.filter((l) => l.kind === "review").map((l): ReviewRunRow => ({ ...toRow(l.run, l.state, diagnostics, ledger, input.repoDir, input.gate), link: "unlinked" }));
+  const diagnostics: MetricsDiagnostics = {
+    orphanRows: 0,
+    duplicateRows: 0,
+    badLines: 0,
+    truncatedReads: 0,
+    unreadableFiles: 0,
+    ledgerCorrupt: ledger.corrupt ? 1 : 0,
+  };
+  const tasks = loaded
+    .filter((l) => l.kind === "task")
+    .map((l) => toRow(l.run, l.state, diagnostics, ledger, input.repoDir, input.gate, input.evidence?.get(l.run.id)));
+  const reviewRuns = loaded
+    .filter((l) => l.kind === "review")
+    .map((l): ReviewRunRow => ({ ...toRow(l.run, l.state, diagnostics, ledger, input.repoDir, input.gate), link: "unlinked" }));
   const starts = loaded.flatMap((l) => (l.run.startedAt ? [l.run.startedAt] : []));
   return {
     tasks,
@@ -490,11 +705,13 @@ export function buildTaskReport(input: { runs: EvalRun[]; skipped: number; inFli
     ...(ledger.error ? { ledgerError: ledger.error } : {}),
     period: starts.length ? { from: starts[0]!, to: starts[starts.length - 1]! } : null,
     diagnostics,
+    observations: observations(tasks),
     summary: summarize(tasks, reviewRuns),
   };
 }
 
-const num = (s: TokenSum, attempts: number): string => (s.total === null ? "n/a" : `${s.total}${s.n < attempts ? ` (${s.n}/${attempts})` : ""}`);
+const num = (s: TokenSum, attempts: number): string =>
+  s.total === null ? "n/a" : `${s.total}${s.n < attempts ? ` (${s.n}/${attempts})` : ""}`;
 
 function tokenLines(prefix: string, tokens: TokensByRuntime): string[] {
   return Object.keys(tokens)
@@ -521,6 +738,7 @@ function rowLines(t: TaskRow): string[] {
     `  ${t.mode}  ${t.runtimes.join(", ") || "runtime n/a"}  outcome=${t.outcome}  end=${t.endReason}  elapsed=${duration(t.elapsedMs)}${t.elapsedIncludesIdle ? "（含 follow-up 間閒置）" : ""}`,
     `  attempts=${t.attempts}  failed=${t.failedAttempts}  retries=${t.retries.count === null ? "n/a" : `${t.retries.count} (${t.retries.rows}/${t.attempts})`}  fallbacks=${t.fallbacks}  interrupted=${t.interrupted}  reopens=${t.reopens}`,
     `  verification=${t.verification}  review=${t.review}  gate=${t.gate}${t.gateReason ? `(${t.gateReason})` : ""}  verifyFailures=${t.verifyFailures}  changesRequested=${t.changesRequested}  sentBack=${t.sentBack ?? "n/a"}  doneRejections=${t.doneRejections}`,
+    `  pipeline=${t.trace.pipeline} stale=${t.trace.stale} first=${t.trace.firstVerdict ?? "unknown"} rework=${t.trace.rework} needsHumanReview=${t.trace.needsHumanReview ?? "unknown"} noReReview=${t.trace.noReReview ?? "n/a"}`,
     ...tokenLines("  ", t.tokens),
     ...tokenLines("  review tokens (partial) ", t.reviewTokens),
   ];
@@ -534,7 +752,9 @@ export function formatTasks(r: TaskReport): string {
   if (r.tasks.length === 0 && r.reviewRuns.length === 0) lines.push("無資料");
   else {
     const s = r.summary;
-    lines.push(`tasks ${s.tasks}  review runs ${r.reviewRuns.length}  tidy runs ${r.tidyRuns}  期間 ${r.period ? `${r.period.from} .. ${r.period.to}` : "n/a"}`);
+    lines.push(
+      `tasks ${s.tasks}  review runs ${r.reviewRuns.length}  tidy runs ${r.tidyRuns}  期間 ${r.period ? `${r.period.from} .. ${r.period.to}` : "n/a"}`,
+    );
     for (const t of r.tasks) lines.push("", ...rowLines(t));
     if (r.reviewRuns.length) {
       lines.push("", "Review runs（unlinked：沒有紀錄可對應到實作任務，不計入任務分母）");
@@ -544,7 +764,24 @@ export function formatTasks(r: TaskReport): string {
     lines.push(`verification  ${counts(s.verification)}  通過 ${rate(s.verificationPass)}`);
     lines.push(`review  ${counts(s.review)}  通過 ${rate(s.reviewPass)}`);
     lines.push(`delivery gate  ${counts(s.gate)}`);
-    lines.push(...tokenLines("", s.tokens), ...tokenLines("review runs ", s.reviewRunTokens), ...tokenLines("review tokens (partial) ", s.ledgerReviewTokens));
+    const o = r.observations;
+    for (const [key, m] of Object.entries({
+      firstPass: o.firstPass,
+      fix: o.fix,
+      delivery: o.delivery,
+      requiredAC: o.requiredAC,
+      recoveryWithoutSession: o.recoveryWithoutSession,
+      contextCoverage: o.contextCoverage,
+    }))
+      lines.push(key + " " + m.passed + "/" + m.n + " missing=" + m.missing + (m.insufficient ? " 樣本不足" : ""));
+    lines.push("rework=" + o.rework + " no-re-review=" + o.notReReviewed.length + " " + o.comparison.mode + " pairs=" + o.comparison.n);
+    for (const l of o.learning)
+      lines.push("recurrence " + l.id + " " + l.recurrence.passed + "/" + l.recurrence.n + " missing=" + l.recurrence.missing);
+    lines.push(
+      ...tokenLines("", s.tokens),
+      ...tokenLines("review runs ", s.reviewRunTokens),
+      ...tokenLines("review tokens (partial) ", s.ledgerReviewTokens),
+    );
     const ranks = Object.entries(s.look.highestOutput);
     if (!ranks.length) lines.push("待查  output 最高: 無");
     for (const [runtime, top3] of ranks) lines.push(`待查  output 最高[${runtime}]: ${top3.map((t) => `${t.id} ${t.output} (${t.n}/${t.attempts})`).join(", ")}`);
