@@ -294,6 +294,20 @@ agent-lyceum 會驗證結果：整理前存在的每個檔案，都必須還在�
 - `--dry-run` 不能與 `--undo` 並用。
 - 若現在已有同名檔案，不會覆蓋，只會回報並留在封存裡。
 
+**重用已審核的專案知識。** 用 `--reuse` 預覽 JSON，不會喚醒 agent。選一筆來源 ID 和適用的 agent 或 Skill，檢查證據、審核結果、範圍和差異，再以相同選項傳入預覽的 `approval` 雜湊。一次核准一筆，來源或目標變動後需重新預覽。
+
+```sh
+agent-lyceum tidy -p demo --reuse all --agent lead --dry-run
+agent-lyceum tidy -p demo --reuse decisions/run-example --agent lead --approve <digest>
+agent-lyceum tidy -p demo --reuse lessons/abc12345-cache --skill cache --dry-run
+agent-lyceum tidy -p demo --reuse lessons/abc12345-cache --skill cache --approve <digest>
+agent-lyceum tidy -p demo --undo-reuse <report-id>
+```
+
+來源限於符合既有晉升規則的決策，以及 SHA-256 符合獨立提案審核報告的有效 record。舊報告缺少原文雜湊會列為待查。新決策會保留在 records，且須符合有效紀錄的容量限制。Memory 寫入指定 agent 專案記憶的 `reviewed.md`，並在 `MEMORY.md` 建立連結。可重複的流程以 `## Trigger`、`## Steps`、`## Verification` 分節，可用 `## Skill` 指定專案 Skill 名稱。run 決策內可分行寫 `**Trigger:** 快取未命中`、`**Steps:** 重建快取`、`**Verification:** 第二次讀取命中`。優先更新同名專案 Skill。來源沒有名稱時，用 `--skill` 選擇既有 Skill 或提議新名稱。
+
+預覽會列出新增、合併、取代、略過或待查。取代先前寫入的區塊時，預覽和套用都要帶 `--replace <舊來源 ID>`。套用時會獨占專案鎖並回讀檔案驗證，不執行操作步驟或驗證指令。`projects/<name>/tidy-history/` 含審核資料、完整前後版本與獨立的驗證結果檔，請妥善保護。回復會檢查後續編輯並保留來源 records。寫入中斷時可以報告檔名去掉副檔名作為回復 ID。新增 Skill 仍須由任務或 persona 選用。
+
 ## proposals
 
 **用法:** `proposals list [-p name]` · `proposals review [-p name] [--reviewer name]` · `proposals from-pr <PR#> [-p name] [--dry-run]`

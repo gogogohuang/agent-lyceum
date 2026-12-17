@@ -1,3 +1,4 @@
+import { sha256Of } from "./context-manifest.js";
 import { validateReviews } from "./recovery-review.js";
 import { checkRecovery } from "./recovery.js";
 import { knowledge } from "./recovery-wake.js";
@@ -103,6 +104,7 @@ For recovery-enabled runs require confirmed Recovery-ID evidence in addition to 
 Check cited excerpts against each claim, applicability, duplicates and conflicts with rules and records. Explain your evidence and scope in reason.
 Delivery and code review do not prove a lesson. Reject false positives, duplicates and one-off environment failures. Leave uncertain evidence or causes pending.
 Accept only verified evidence supporting a reusable claim. Separate observations from hypotheses. Include only verified fixes in record, a concise Markdown body without frontmatter.
+For verified repeatable procedures, use ## Trigger, ## Steps and ## Verification with a concrete test case. Include ## Skill only for a known project Skill name.
 Decisions require ## Context, ## Decision, ## Alternatives and ## Consequences headings. Never write files.`;
 
 function decide(p: Proposal, item: z.infer<typeof finding>, date: string, project: ResolvedProject) {
@@ -196,7 +198,8 @@ export function prepareIndependentReview(project: ResolvedProject, pending: Prop
           }
         }
         const accepted_as = decide(p, item, date, project);
-        return { id, origin, evidence: p.evidenceText, verified: proof.verified, status: item.status, reason: item.reason, accepted_as };
+        const recordSha = accepted_as && sha256Of(read(path.join(rDir, accepted_as + ".md")));
+        return { id, origin, recordSha, evidence: p.evidenceText, verified: proof.verified, status: item.status, reason: item.reason, accepted_as };
       });
       const { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens } = result;
       const audit = {

@@ -11,6 +11,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { Command } from "commander";
 import { ConfigError, findProjectForCwd, flattenResolved, listProjects, loadGlobal, resolveProject, resolveProjectWithSources, type ResolvedProject, type SourceInfo } from "./config.js";
 import { openInEditor, prepareAnswers } from "./ask-answer.js";
+import { reviewedTidy } from "./reviewed-tidy.js";
+import { undoReuse } from "./tidy-change.js";
 import { restoreMemory, tidyMemory, tidyStamp, type Layer } from "./memory-tidy.js";
 import { describeProposals, pendingProposals } from "./proposals.js";
 import { fromPr } from "./proposals-from-pr.js";
@@ -817,9 +819,31 @@ program
   .option("--layer <layer>", "project (default) or global; global memory is shared by every project, so it is never tidied unless you ask")
   .option("--dry-run", "only show the memory sizes and what changed in the project; wake nobody, change nothing")
   .option("--undo <stamp>", "undo the tidy with this timestamp: move its archived files back")
-  .action(async (opts: { project?: string; agent?: string; layer?: string; dryRun?: boolean; undo?: string }) => {
+  .option("--reuse <source>", "preview a reviewed decisions/id, lessons/id or all (project only)")
+  .option("--skill <name>", "select a project Skill for a reviewed procedure")
+  .option("--replace <source>", "replace a specific managed entry during reuse")
+  .option("--approve <digest>", "apply one exact --reuse preview")
+  .option("--undo-reuse <id>", "restore the previous versions from a reuse report")
+  .action(async (opts: { project?: string; agent?: string; layer?: string; dryRun?: boolean; undo?: string;
+    reuse?: string; skill?: string; replace?: string; approve?: string; undoReuse?: string }) => {
     try {
       const layer = layerOpt(opts.layer);
+      if ([opts.reuse, opts.skill, opts.replace, opts.approve, opts.undoReuse].some((x) => x !== undefined)) {
+        if (layer !== "project" || opts.undo !== undefined || (opts.dryRun && opts.approve !== undefined) ||
+            (opts.undoReuse !== undefined ? [opts.reuse, opts.skill, opts.agent, opts.approve, opts.replace, opts.dryRun].some((x) => x !== undefined) : !opts.reuse)) {
+          fail("Use --reuse with --dry-run or --approve, or --undo-reuse alone (project only).");
+        }
+        const project = loadProject(opts.project);
+        assertDecisionWriteChain(project);
+        const lease = opts.approve || opts.undoReuse ? takeLock(project, "reuse-" + tidyStamp(), { exclusive: true }) : undefined;
+        try {
+          const result = opts.undoReuse !== undefined ? undoReuse(project, opts.undoReuse) : reviewedTidy(project, { ...opts, reuse: opts.reuse! });
+          console.log(JSON.stringify(result, null, 2));
+        } finally {
+          lease?.release();
+        }
+        return;
+      }
       if (opts.undo !== undefined) {
         if (opts.dryRun) fail("--undo cannot be combined with --dry-run.");
         if (!opts.agent) fail("--undo needs --agent <name>: an archive belongs to one agent's memory.");

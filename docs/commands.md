@@ -294,6 +294,20 @@ agent-lyceum checks the result: every file that existed before must still be in 
 - `--dry-run` cannot be combined with `--undo`.
 - A file whose name exists now is not overwritten; it is reported and stays in the archive.
 
+**Reusing reviewed project knowledge.** Use `--reuse` to preview JSON without waking an agent. Choose one source ID and the relevant agent or Skill. Inspect the evidence, review, scope and diff before passing the returned `approval` digest for that same selection. Each approval covers one change. Preview again after any source or target change.
+
+```sh
+agent-lyceum tidy -p demo --reuse all --agent lead --dry-run
+agent-lyceum tidy -p demo --reuse decisions/run-example --agent lead --approve <digest>
+agent-lyceum tidy -p demo --reuse lessons/abc12345-cache --skill cache --dry-run
+agent-lyceum tidy -p demo --reuse lessons/abc12345-cache --skill cache --approve <digest>
+agent-lyceum tidy -p demo --undo-reuse <report-id>
+```
+
+Eligible sources are decisions passing the existing promotion rules and active records matching an independent proposal review by SHA-256. Older reviews without a record digest remain pending. A new decision is retained in records and must fit the active records budget. Memory goes to the selected agent’s project `reviewed.md` with a link in `MEMORY.md`. For a procedure, use separate `## Trigger`, `## Steps` and `## Verification` sections in the reviewed record, optionally `## Skill` with the project Skill name. Within a run decision use lines like `**Trigger:** cache miss`, `**Steps:** rebuild cache` and `**Verification:** second read hits`. Tidy prefers the named project Skill. If no name is recorded, choose an existing one with `--skill` or propose a new name.
+
+Previews show add, merge, replace, skip or pending. To replace a managed block, include `--replace <old-source-id>` in both commands. The exclusive apply checks file contents after writing. It runs no steps or verification commands. Protect `projects/<name>/tidy-history/` as private data. It contains the review, full file versions and a separate verification result. Undo checks for intervening edits and keeps source records. Use the report filename stem to recover an interrupted write. New Skills still need to be selected by a task or persona.
+
 ## proposals
 
 **Usage:** `proposals list [-p name]` · `proposals review [-p name] [--reviewer name]` · `proposals from-pr <PR#> [-p name] [--dry-run]`
