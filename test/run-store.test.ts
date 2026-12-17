@@ -74,6 +74,12 @@ describe("loadRunState", () => {
     expect("review_reason" in loadRunState(e)).toBe(false);
   });
 
+  it("rejects a review_reason that is not a string, like the other typed fields", () => {
+    const d = tmp();
+    fs.writeFileSync(path.join(d, "state.json"), JSON.stringify({ run_id: "r", review_reason: 123 }));
+    expect(() => loadRunState(d)).toThrow(/review_reason/);
+  });
+
   it("explains broken JSON, an unknown schema version and wrongly typed fields", () => {
     const d = tmp();
     fs.writeFileSync(path.join(d, "state.json"), "{not json");
