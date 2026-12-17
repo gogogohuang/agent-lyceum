@@ -1,9 +1,10 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { evaluateReviewGate, type GateFacts, type GateReason, type GateResult } from "../src/delivery-gate.js";
-import type { LedgerEntry } from "../src/review-ledger.js";
+import { type LedgerEntry, readLedger } from "../src/review-ledger.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -157,6 +158,29 @@ describe("evaluateReviewGate", () => {
     it("no-run wins over everything else being wrong too", () => {
       const f: GateFacts = { run: undefined, inputDigest: undefined, verifyRequired: true, crossRuntimeRequired: true, ledger: { entries: [entry(), entry()], corrupt: true } };
       expect(reasonOf(evaluateReviewGate(f))).toBe("no-run");
+    });
+  });
+
+  describe("a v2 ledger line gives the same answer as a v1 line (spec 36 D-12)", () => {
+    const v2 = (over: Partial<LedgerEntry> = {}) => entry({ v: 2, findings: { blocking: 0, nit: 1, in_scope: 1, out_of_scope: 0 }, reply_sha256: DIGEST, ...over } as Partial<LedgerEntry>);
+    it("passes and fails like v1 for the same fields", () => {
+      for (const verdict of ["pass", "changes_requested", "fail"] as const) {
+        const a = reasonOf(evaluateReviewGate(facts((x) => { x.ledger = { ...x.ledger, entries: [entry({ verdict })] }; })));
+        const b = reasonOf(evaluateReviewGate(facts((x) => { x.ledger = { ...x.ledger, entries: [v2({ verdict })] }; })));
+        expect(b).toBe(a);
+      }
+    });
+    it("a file that mixes v1 and v2 lines is not corrupt and gates like v1 only", () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gate-v2-"));
+      try {
+        const file = path.join(dir, "review-ledger.jsonl");
+        fs.writeFileSync(file, `${JSON.stringify(entry({ verdict: "changes_requested", review_id: "rev-0", head: OTHER }))}\n${JSON.stringify(v2({ review_id: "rev-2", attempt_no: 2 }))}\n`);
+        const ledger = readLedger(file);
+        expect(ledger.corrupt).toBe(false);
+        expect(evaluateReviewGate(facts((x) => { x.ledger = ledger; })).ok).toBe(true);
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
     });
   });
 

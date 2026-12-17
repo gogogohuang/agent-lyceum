@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -130,6 +131,92 @@ describe("submitReview", () => {
     expect(prompt).toContain("src/web/a.txt");
     expect(prompt).not.toContain("merged-in.txt");
     expect(prompt).toContain(`base ${mainTip}`);
+  });
+
+  describe("a manual review is unchanged (spec 36: structured is off by default)", () => {
+    const NOFIND = "Needs work.\nREVIEW_VERDICT: changes_requested";
+
+    it("records changes_requested without a FINDING line as a v1 entry, with no reply file and no FINDING text in the prompt", async () => {
+      setup();
+      const { seen, invoker } = recorder(() => reply(NOFIND));
+      const r = await submit(invoker);
+      expect(r).toMatchObject({ ok: true, entry: { v: 1, verdict: "changes_requested" } });
+      const e = ledgerLines()[0]!;
+      expect(e).toMatchObject({ v: 1, verdict: "changes_requested" });
+      for (const k of ["findings", "verdict_adjusted", "raw_verdict", "reply_sha256"]) expect(e).not.toHaveProperty(k);
+      expect(fs.existsSync(path.join(fx.runDir, "reviews"))).toBe(false);
+      expect(seen[0]!.userPrompt).not.toContain("FINDING");
+    });
+
+    it("the same reply with structured: true is voided as no-findings", async () => {
+      setup();
+      expect(await submit(recorder(() => reply(NOFIND)).invoker, { structured: true })).toMatchObject({ ok: false, reason: "no-findings" });
+      expect(ledgerLines()).toEqual([]);
+    });
+  });
+
+  describe("findings and verdict consistency (spec 36 D-08, D-09)", () => {
+    const B = "FINDING: blocking in-scope | Missing a test for the empty case.";
+    const N = "FINDING: nit in-scope | Rename the helper.";
+    const O = "FINDING: blocking out-of-scope | The old module is also slow.";
+    const replyFile = (id: string) => path.join(fx.runDir, "reviews", `${id}.md`);
+    const ask = (text: string) => submit(recorder(() => reply(text)).invoker, { structured: true });
+
+    it("only nits: changes_requested is recorded as pass, with the raw verdict, counts and the reply file", async () => {
+      setup();
+      const text = `Fine overall.\n${N}\n${O}\nREVIEW_VERDICT: changes_requested`;
+      const r = await ask(text);
+      expect(r).toMatchObject({ ok: true, entry: { v: 2, verdict: "pass", verdict_adjusted: true, raw_verdict: "changes_requested", findings: { blocking: 1, nit: 1, in_scope: 1, out_of_scope: 1 } } });
+      const e = ledgerLines()[0]!;
+      expect(e).toMatchObject({ verdict: "pass", verdict_adjusted: true });
+      const stored = fs.readFileSync(replyFile(e.review_id));
+      expect(stored.toString("utf8")).toBe(r.ok ? r.text : "");
+      expect((e as { reply_sha256?: string }).reply_sha256).toBe(createHash("sha256").update(stored).digest("hex"));
+      expect(JSON.stringify(e)).not.toContain(fx.runDir);
+      expect(JSON.stringify(e)).not.toContain("reviews/");
+    });
+
+    it("a blocking in-scope finding keeps changes_requested, not adjusted", async () => {
+      setup();
+      const r = await ask(`${B}\n${N}\nREVIEW_VERDICT: changes_requested`);
+      expect(r).toMatchObject({ ok: true, entry: { v: 2, verdict: "changes_requested", verdict_adjusted: false, raw_verdict: "changes_requested", findings: { blocking: 1, nit: 1, in_scope: 2, out_of_scope: 0 } } });
+      expect(fs.existsSync(replyFile(ledgerLines()[0]!.review_id))).toBe(true);
+    });
+
+    it("changes_requested with no parseable finding voids the review: nothing in the ledger, no reply file", async () => {
+      setup();
+      const r = await ask("Needs work, but I will not say what.\nREVIEW_VERDICT: changes_requested");
+      expect(r).toMatchObject({ ok: false, reason: "no-findings" });
+      expect(ledgerLines()).toEqual([]);
+      expect(fs.existsSync(path.join(fx.runDir, "reviews"))).toBe(false);
+      onlyMainWorktree();
+    });
+
+    it("pass with a blocking in-scope finding voids the review: inconsistent-verdict", async () => {
+      setup();
+      const r = await ask(`${B}\nREVIEW_VERDICT: pass`);
+      expect(r).toMatchObject({ ok: false, reason: "inconsistent-verdict" });
+      expect(ledgerLines()).toEqual([]);
+      expect(fs.existsSync(path.join(fx.runDir, "reviews"))).toBe(false);
+    });
+
+    it("refuses a structured review when <run>/reviews is a symlink, writing nothing through it", async () => {
+      setup();
+      const elsewhere = path.join(fx.env.root, "elsewhere");
+      fs.mkdirSync(elsewhere);
+      fs.symlinkSync(elsewhere, path.join(fx.runDir, "reviews"));
+      const r = await ask(`${B}\nREVIEW_VERDICT: changes_requested`);
+      expect(r).toMatchObject({ ok: false, reason: "voided" });
+      expect(!r.ok && r.detail).toContain("reviews");
+      expect(fs.readdirSync(elsewhere)).toEqual([]);
+      expect(ledgerLines()).toEqual([]);
+    });
+
+    it("fail is unchanged: recorded as fail with no findings required", async () => {
+      setup();
+      const r = await ask("This cannot work.\nREVIEW_VERDICT: fail");
+      expect(r).toMatchObject({ ok: true, entry: { verdict: "fail", verdict_adjusted: false, raw_verdict: "fail", findings: { blocking: 0, nit: 0, in_scope: 0, out_of_scope: 0 } } });
+    });
   });
 
   it("2. changes_requested, a fix commit, then pass: two entries, attempt 1 and 2, different heads and ids", async () => {

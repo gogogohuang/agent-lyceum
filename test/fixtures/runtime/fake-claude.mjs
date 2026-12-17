@@ -117,6 +117,13 @@ else if (process.env.FAKE_SCRIPT) {
     fs.mkdirSync(path.dirname(sub(abs)), { recursive: true });
     fs.writeFileSync(sub(abs), sub(content));
   }
+  if (step.waitForRelease) {
+    const deadline = Date.now() + 30_000;
+    while (!fs.existsSync(`${file}.release`)) {
+      if (Date.now() > deadline) throw new Error("Timed out waiting for test release");
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  }
   if (step.sleep) sleepForever();
   else {
     for (const m of step.mail ?? []) sendMail(m);

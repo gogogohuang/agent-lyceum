@@ -34,14 +34,18 @@ const first = async (invoker: Invoker) => {
 };
 
 describe("reopening a done run", () => {
-  it("clears how the earlier review ended: the follow-up's work is not reviewed yet", async () => {
+  it.each([
+    { review: "pass", needs_human_review: false },
+    { review: "skipped", needs_human_review: true, review_reason: "no-findings" },
+  ] as const)("clears the earlier $review review when reopening", async (previous) => {
     env = makeEnv();
     const { project, runDir } = await first(leadDone("first result"));
     const st = loadRunState(runDir);
-    saveRunState(runDir, { ...st, review: "pass", needs_human_review: false });
+    saveRunState(runDir, { ...st, ...previous });
     await runTeam({ project, resume: loadRunState(runDir), runDir, log: () => {}, followup: { text: "Also add rate limiting" }, invoker: leadDone("second result") });
     const after = loadRunState(runDir);
     expect(after.review).toBeUndefined();
+    expect(after.review_reason).toBeUndefined();
     expect(after.needs_human_review).toBeUndefined();
   });
 

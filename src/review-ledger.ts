@@ -9,9 +9,7 @@ import { withMutexFile } from "./project-lock.js";
 const commitId = z.string().refine(isCommitId, "must be a full lowercase commit id");
 
 /** One review of one committed head (spec 35.4). Only SHAs, digests, ids and runtime names: no local paths. */
-export const LedgerEntrySchema = z
-  .object({
-    v: z.literal(1),
+const LedgerFields = {
     impl_run_id: z.string().min(1),
     review_id: z.string().min(1),
     base: commitId,
@@ -25,8 +23,22 @@ export const LedgerEntrySchema = z
     attempt_no: z.number().int().min(1),
     at: z.string(),
     usage: z.record(z.string(), z.unknown()).optional(),
-  })
-  .strict();
+};
+
+/** v2 (spec 36 D-12) adds optional review-quality fields. Readers take both versions; nothing writes v2 yet. */
+export const LedgerEntrySchema = z.discriminatedUnion("v", [
+  z.object({ v: z.literal(1), ...LedgerFields }).strict(),
+  z
+    .object({
+      v: z.literal(2),
+      ...LedgerFields,
+      findings: z.object({ blocking: z.number().int().min(0), nit: z.number().int().min(0), in_scope: z.number().int().min(0), out_of_scope: z.number().int().min(0) }).strict().optional(),
+      verdict_adjusted: z.boolean().optional(),
+      raw_verdict: z.enum(["pass", "changes_requested", "fail"]).optional(),
+      reply_sha256: z.string().min(1).optional(),
+    })
+    .strict(),
+]);
 
 export type LedgerEntry = z.infer<typeof LedgerEntrySchema>;
 

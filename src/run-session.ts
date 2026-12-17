@@ -27,6 +27,8 @@ import { environmentFactItems, resolveConfiguredProviders } from "./context-reso
 import { taskReferences } from "./task-references.js";
 import { contextItemBytes, type ContextItem } from "../packages/lyceum-ctx-tool/src/core/context-select.js";
 import { memoryRetrievalIds, memoryRetrievalItems, memoryRetrievalQuery } from "./memory-retrieval-context.js";
+import { classify } from "./classify.js";
+import type { Plan } from "./plan.js";
 import { assembleWake, PIPELINE_MEMORY_DEFAULTS } from "./assemble-wake.js";
 import { sealManifest, writeManifest, type BuiltManifest } from "./context-manifest.js";
 import { stageLogger } from "./stage-log.js";
@@ -56,7 +58,7 @@ import { assertResumeRoster, defaultSoloAgent, soloProject } from "./solo.js";
 import { taskDirectives, TASK_FILE_MAX, TASK_INLINE_MAX, TASK_POINTER_PREFIX, taskMessageBody, type PreparedTask } from "./task.js";
 import { must } from "./assert.js";
 import { buildEvalSnapshot, writeEvalSnapshot } from "./eval-snapshot.js";
-import { modelForTier, wakeTier } from "./tiers.js";
+import { availableTiers, modelForTier, wakeTier } from "./tiers.js";
 import { manualPrCommands, openPullRequest, prBody, prTitle, realRunner, type CommandRunner, type PrOutcome } from "./open-pr.js";
 
 export { newRunId };
@@ -215,6 +217,7 @@ export interface RunOptions {
   startCheckout?: boolean;
   /** Reopen a done run: this text becomes a new task for the lead. Only with `resume` of a run that ended `done`. */
   followup?: { text: string };
+  reviewFix?: boolean;
   runDir: string;
   invoker?: Invoker;
   /** Runs git and gh for the pull request. Tests pass a fake; the default is the real thing. */
@@ -284,6 +287,8 @@ const WAIT_TEXT: Record<string, string> = {
 
 export class RunSession {
   private readonly opts: RunOptions;
+  private soloPlan?: Plan;
+  private classificationChecked = false;
   private readonly resume: RunState | undefined;
   /** The handoff index as this segment started; the lead is noted when it is the same at `done`. */
   private readonly sharedAtStart: string | undefined;
@@ -432,8 +437,14 @@ export class RunSession {
         });
       }
       if (state.usage_baselines) state.usage_wakes = state.wakes.length; // only a run holding a baseline carries it
+      // A follow-up or a resumed fix can produce a new head. The earlier review cannot cover it.
+      if (opts.followup || (resume.review === "skipped" && resume.review_reason === "fix-failed")) {
+        state.review = undefined;
+        delete state.review_reason;
+        state.needs_human_review = undefined;
+      }
       if (opts.followup) {
-        state.reopened = [...(resume.reopened ?? []), { at: new Date().toISOString() }];
+        state.reopened = [...(resume.reopened ?? []), { at: new Date().toISOString(), ...(opts.reviewFix ? { review_fix: true } : {}) }];
         const references = taskReferences(opts.followup.text);
         state.followup_references = references.length ? references : undefined;
         state.round_floor = resume.rounds;
@@ -442,9 +453,6 @@ export class RunSession {
         state.done_rejections = 0;
         state.verify_rejections = undefined;
         state.verify_rejected = undefined;
-        // The earlier review judged the earlier head; the follow-up's work has not been reviewed.
-        state.review = undefined;
-        state.needs_human_review = undefined;
         // The progress so far stays shown: the follow-up's own steps are added after it.
         state.step_base = resume.steps;
         if (followupReviewTarget) state.review_target = followupReviewTarget;
@@ -1078,16 +1086,29 @@ export class RunSession {
           } catch {
             // No follow-ups, or a folder that cannot be listed: the original task's lines still apply.
           }
-          const directives = taskDirectives(readDirective(path.join(runDir, "task.md")) || (userTask?.text ?? ""), followupFiles.map((f) => readDirective(path.join(runDir, "followups", f))));
+          const original = readDirective(path.join(runDir, "task.md")) || (userTask?.text ?? "");
+          const directives = taskDirectives(original, followupFiles.map((f) => readDirective(path.join(runDir, "followups", f))));
           const taskPersona = directives.persona;
-          stageLogger(log).start("assemble", { agent: agent.name, round: state.rounds + 1 });
-          const a = assembleWake({
+          const input = {
             project, agent, runDir, query, settings: memorySettings, repoDir,
             round: state.rounds + 1,
             taskText: userTask?.text ?? query,
             ...(taskPersona ? { override: taskPersona } : {}),
             taskSkills: directives.skills,
-          });
+          };
+          if (!this.soloPlan && !this.classificationChecked) {
+            this.classificationChecked = true;
+            // Old runs without a plan keep their original assembly behaviour on resume.
+            if (!this.resume || fs.existsSync(path.join(runDir, "plan.json"))) {
+              try {
+                this.soloPlan = await classify({ ...input, taskText: original || input.taskText }, log, invoke, opts.signal);
+              } catch (error) {
+                stageLogger(log).end("classify", { error: String(error) });
+              }
+            }
+          }
+          stageLogger(log).start("assemble", { agent: agent.name, round: state.rounds + 1 });
+          const a = assembleWake({ ...input, plan: this.soloPlan });
           retrieved = a.retrieved;
           if (a.persona) assembledPersona = { name: a.persona.name, source: a.persona.agentMd, text: a.persona.text };
           assembledSkills = a.skills;
@@ -1208,8 +1229,11 @@ export class RunSession {
       if (opening.prior.length > 0) retainSessionsForMail(state, agent.name, tag);
       else dropAgentSessions(state, agent.name);
     }
-    const tier = agent.tiers && agent.tiers.length >= 2 ? wakeTier(unread.map((m) => m.meta.tier)) : undefined;
-    const all = candidatesFor(agent, tier && agent.tiers ? modelForTier(agent.tiers, tier) : undefined);
+    const mailTier = agent.tiers && agent.tiers.length >= 2 ? wakeTier(unread.map((m) => m.meta.tier)) : undefined;
+    const ladder = pipelineAssemble ? availableTiers(agent.tiers, agent.model) : undefined;
+    const planTier = ladder ? this.soloPlan?.choice.tier : undefined;
+    const tier = mailTier ?? planTier ?? undefined;
+    const all = candidatesFor(agent, tier && agent.tiers ? modelForTier(ladder ?? agent.tiers, tier) : undefined);
     const chain = all.length > 1;
     const candidates = chain ? planAttempts(all, cooldowns, Date.now()) : all;
     // Models cooling down at the start are not dropped for good: when the warm ones fail they are tried last, once recovered.

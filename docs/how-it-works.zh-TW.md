@@ -127,7 +127,11 @@ lead 可以讓一位成員同時處理幾個互不相依的 task：該成員會�
 
 ## Solo pipeline
 
-開啟 `solo.pipeline` 後，solo run 結束不代表工作結束。在 wake 迴圈之外：每次 wake 前由 **assemble** 為任務選 persona 與記憶；agent **implement**，`done` 被接受前先跑 `verify`；接著由 driver 用設定的 reviewer **review** 這次交付，收到 `changes_requested` 就帶著審查意見重開同一個 run（**fix**），最多審兩次。結果記在 run 的 `review` 與 `needs_human_review`；沒通過的 run 仍以 `completed` 結束，所以光看 `completed` 不知道有沒有審查過。紀錄（`stages/assemble-r<N>/context-manifest.json`、`log.jsonl` 的階段事件、review ledger）可用 `export <run>` 印出。指令說明見 [Solo pipeline](commands.zh-TW.md#solo-pipeline)。
+第一次可寫 wake 先算出確定性的基準選擇。若已設定分類器且四份準則齊全，系統在獨立的暫存目錄執行一次唯讀分類。輸入含任務、固定指令、準則、persona 與技能摘要、記憶命中摘要和可用 tier。任務的 `playbook:` 只供事後比對。無效輸出、逾時或呼叫失敗會退回基準選擇並記錄原因。分類不改變寫入權限。
+
+`plan.json` 固定一次選擇。每次可寫 wake 按目前未讀信件重新檢索記憶，最多保留四分之一的關鍵字給提示。每項 manifest 記錄 `plan_id` 和來源 `origin`。指令優先，未指定時才使用計畫。tier 受模型上限約束，沿用原有的降級機制。唯讀和 tidy wake 跳過組裝。
+
+實作者送出 `done` 並通過驗證後，獨立審查最多兩輪。審查和自動修正共用 run lock。詳見 [Solo pipeline](commands.zh-TW.md#solo-pipeline)。
 
 ## Independent review gate
 

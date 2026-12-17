@@ -1,9 +1,12 @@
-import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { listRunLocks } from "../src/project-lock.js";
+import { appendEntry, ledgerPath, LedgerEntrySchema } from "../src/review-ledger.js";
 import { loadRunState, newRunState, saveRunState } from "../src/run-store.js";
 import { initGitRepo, makeEnv, write, type TestEnv } from "./helpers.js";
 
@@ -30,7 +33,7 @@ function setup(script: object, o: { noCodex?: boolean } = {}) {
     const r = spawnSync(tsx, [cli, "--home", env.home, ...args], { encoding: "utf8", env: vars, cwd, stdio: ["ignore", "pipe", "pipe"] });
     return { code: r.status, out: r.stdout, err: r.stderr };
   };
-  return { sync };
+  return { sync, start: (args: string[]) => promisify(execFile)(tsx, [cli, "--home", env.home, ...args], { env: vars }) };
 }
 
 /** Add `name` to the global library only (not to the demo project). */
@@ -196,7 +199,7 @@ describe("solo pipeline", { timeout: 120_000 }, () => {
   it("reopens the run with the findings on changes_requested, then reviews the fix", () => {
     const t = setup({ calls: [
       { agent: "fe-member", writes: { "src/web/new.txt": "x\n" }, mail: [{ type: "done", subject: "r", outcome: "completed" }] },
-      { agent: "qa-member", result: "Missing a test.\nREVIEW_VERDICT: changes_requested" },
+      { agent: "qa-member", result: "Missing a test.\nFINDING: blocking in-scope | add a test\nREVIEW_VERDICT: changes_requested" },
       { agent: "fe-member", writes: { "src/web/fix.txt": "y\n" }, mail: [{ type: "done", subject: "fixed", outcome: "completed" }] },
       { agent: "qa-member", result: "Fixed.\nREVIEW_VERDICT: pass" },
     ] });
@@ -207,5 +210,111 @@ describe("solo pipeline", { timeout: 120_000 }, () => {
     const state = lastRun();
     expect(state).toMatchObject({ review: "pass", needs_human_review: false });
     expect(state.reopened).toHaveLength(1);
+  });
+
+  describe("resume re-enters a pending pipeline review", () => {
+    const reply = "Missing a test.\nFINDING: blocking in-scope | add a test\nFINDING: nit out-of-scope | rename x\nREVIEW_VERDICT: changes_requested";
+    const done = { agent: "fe-member", writes: { "src/web/new.txt": "x\n" }, mail: [{ type: "done", subject: "r", outcome: "completed" }] };
+    /** A finished solo run (no pipeline yet) whose ledger already holds a v2 changes_requested review and its stored reply: the process stopped before the fix started. */
+    const interrupted = (t: ReturnType<typeof setup>) => {
+      initGitRepo(env.repo);
+      t.sync(["run", "add a file", "--agent", "fe-member", "-p", "demo"]);
+      const runs = env.project().paths.runs;
+      const [id] = fs.readdirSync(runs);
+      const dir = path.join(runs, id!);
+      const branch = execFileSync("git", ["-C", env.repo, "branch", "--list", "agent-lyceum/*", "--format=%(refname)"], { encoding: "utf8" }).trim();
+      const head = execFileSync("git", ["-C", env.repo, "rev-parse", branch], { encoding: "utf8" }).trim();
+      const bytes = Buffer.from(reply, "utf8");
+      fs.mkdirSync(path.join(dir, "reviews"));
+      fs.writeFileSync(path.join(dir, "reviews", "rv1.md"), bytes);
+      const base = execFileSync("git", ["-C", env.repo, "rev-parse", "main"], { encoding: "utf8" }).trim();
+      appendEntry(ledgerPath(env.home, "demo"), LedgerEntrySchema.parse({
+        v: 2, impl_run_id: id, review_id: "rv1", base, head, input_digest: "d", verify_head: null, impl_runtime: "claude-code", reviewer_runtime: "claude-code",
+        reviewer_model: null, verdict: "changes_requested", attempt_no: 1, at: "2026-12-17T00:00:00.000Z",
+        findings: { blocking: 1, nit: 1, in_scope: 1, out_of_scope: 1 }, verdict_adjusted: false, raw_verdict: "changes_requested", reply_sha256: createHash("sha256").update(bytes).digest("hex"),
+      }));
+      return { id: id!, dir };
+    };
+    const enablePipeline = () => env.editProjectYaml((y) => `${y.trimEnd()}\nsolo:\n  pipeline:\n    enabled: true\n    reviewer: qa-member\n`);
+    const rewrite = (calls: object[]) => fs.writeFileSync(path.join(env.root, "script.json"), JSON.stringify({ calls }));
+    const count = () => Number(fs.readFileSync(path.join(env.root, "script.json.count"), "utf8"));
+
+    it("rejects an overlapping resume while the original run is reviewing the same head", async () => {
+      const t = setup({ calls: [done, { agent: "qa-member", waitForRelease: true, result: "REVIEW_VERDICT: pass" }] });
+      initGitRepo(env.repo);
+      enablePipeline();
+      const first = t.start(["run", "add a file", "--agent", "fe-member", "-p", "demo"]);
+      try {
+        await vi.waitFor(() => expect(count()).toBe(2), { timeout: 20_000 });
+        const other = t.sync(["resume", lastRun().run_id, "-p", "demo"]);
+        expect(other.err).toContain("is still running");
+        expect(other.code).toBe(1);
+        expect(count()).toBe(2);
+      } finally {
+        fs.writeFileSync(path.join(env.root, "script.json.release"), "");
+        await first;
+      }
+      expect(lastRun().review).toBe("pass");
+    });
+
+    it("reviews the new head after resuming an interrupted fix without follow-up text", () => {
+      const t = setup({ calls: [done, { agent: "qa-member", result: reply }] });
+      initGitRepo(env.repo);
+      enablePipeline();
+      // No scripted implementer call yet, so the fix stops before reporting done.
+      t.sync(["run", "add a file", "--agent", "fe-member", "-p", "demo"]);
+      const stopped = lastRun();
+      expect(stopped.end_reason).not.toBe("done");
+      expect(stopped).toMatchObject({ review: "skipped", review_reason: "fix-failed" });
+      rewrite([...Array(count()).fill(null),
+        { agent: "fe-member", writes: { "src/web/fix.txt": "y\n" }, mail: [{ type: "done", subject: "fixed", outcome: "completed" }] },
+        { agent: "qa-member", result: "REVIEW_VERDICT: pass" },
+      ]);
+      const r = t.sync(["resume", stopped.run_id, "-p", "demo"]);
+      expect(r.code).toBe(0);
+      expect(r.out).toContain("review: pass");
+      expect(lastRun()).toMatchObject({ review: "pass", needs_human_review: false });
+      expect(lastRun().review_reason).toBeUndefined();
+    });
+
+    it("starts the fix round with the stored blocking finding when state.review is unset", () => {
+      const t = setup({ calls: [done] });
+      const { id, dir } = interrupted(t);
+      enablePipeline();
+      rewrite([done, { agent: "fe-member", writes: { "src/web/fix.txt": "y\n" }, mail: [{ type: "done", subject: "fixed", outcome: "completed" }] }, { agent: "qa-member", result: "Fixed.\nREVIEW_VERDICT: pass" }]);
+      const r = t.sync(["resume", id, "-p", "demo"]);
+      expect(r.out).not.toContain("already finished");
+      expect(r.out).toContain("review: pass");
+      expect(r.code).toBe(0);
+      expect(loadRunState(dir)).toMatchObject({ review: "pass", needs_human_review: false });
+      const followup = fs.readFileSync(path.join(dir, "followups", "1.md"), "utf8");
+      expect(followup).toContain("- add a test");
+      expect(followup).not.toContain("rename x");
+    });
+
+    it("keeps the already-finished answer when state.review is set, without calling the reviewer", () => {
+      const t = setup({ calls: [done] });
+      const { id, dir } = interrupted(t);
+      enablePipeline();
+      const s = loadRunState(dir);
+      s.review = "pass";
+      saveRunState(dir, s);
+      const before = count();
+      const r = t.sync(["resume", id, "-p", "demo"]);
+      expect(r.out).toContain("already finished (done); nothing to resume");
+      expect(r.code).toBe(0);
+      expect(count()).toBe(before);
+    });
+
+    it("keeps the already-finished answer in a project without the pipeline", () => {
+      const t = setup({ calls: [done] });
+      const { id, dir } = interrupted(t);
+      const before = count();
+      const r = t.sync(["resume", id, "-p", "demo"]);
+      expect(r.out).toContain("already finished (done); nothing to resume");
+      expect(r.code).toBe(0);
+      expect(count()).toBe(before);
+      expect("review" in loadRunState(dir)).toBe(false);
+    });
   });
 });

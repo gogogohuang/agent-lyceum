@@ -85,7 +85,7 @@ repo 已經有 `.claude/skills` 目錄時，先把內容搬到 `.agents/skills`�
 
 ## Solo pipeline
 
-`project.yaml` 的 `solo.pipeline` 讓 solo run 變成 assemble、implement、review、fix，並由獨立的 reviewer 審查。預設關閉。
+`project.yaml` 的 `solo.pipeline` 讓 solo run 變成 classify、assemble、implement、review、fix，並由獨立的 reviewer 審查。預設關閉。
 
 ```yaml
 solo:
@@ -93,7 +93,17 @@ solo:
     enabled: true
     max_review_rounds: 2   # 1 或 2（預設 2）
     reviewer: frontend-reviewer   # 開啟時必填：唯讀的 reviewer agent
+    common_agent:             # optional
+      runtime: codex
+      model: gpt-5
+      effort: low
 ```
+
+先升級所有會讀取或寫入此專案的 CLI，再啟用 pipeline 或加入 `common_agent`。舊版把含 v2 的 review ledger 視為損壞。舊版可忽略 `state.json` 新增的 `review_reason`。
+
+`common_agent` 的三個欄位都可省略。省略 runtime 時先從 model 推斷，再沿用實作者的 runtime。省略 model 或 effort 時使用該 runtime 的預設值。分類支援 Codex 與 Claude Code。Cursor 無法提供同等的工具限制，因此會走確定性路徑。未設定整個區塊時不呼叫模型。
+
+為 `investigate`、`fix`、`feature`、`refactor` 各寫一份 `PLAYBOOK.md`。優先讀取 `projects/<project>/playbooks/<name>/PLAYBOOK.md`，其次是 `<home>/playbooks/<name>/PLAYBOOK.md`。用自然語言說明選擇依據，例如「修復回歸時，優先選熟悉該模組的 persona，搜尋失敗案例和測試技能。小範圍修改優先用 low。」缺少任何一份就不呼叫模型，記為 `unclassified`。
 
 - 開啟後，只有一個 Agent 且 `verify.cross_runtime: true` 的專案不再因等待審查而以 `partial` 結束：run 以 `completed` 結束，再由 pipeline 審查，所以請看 `review`（`pass`、`exhausted`、`fail`、`skipped`）與 `needs_human_review`，不要只信 `completed`。細節見 [Solo pipeline](commands.zh-TW.md#solo-pipeline)。
 - **升級順序。** 不認得 `solo.pipeline` 的 agent-lyceum 版本會拒絕這個檔案（`Unrecognized key`）。先把每個執行 CLI 的地方升級，再改 `project.yaml`。key 存在時 `doctor` 會印出提醒。

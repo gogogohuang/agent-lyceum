@@ -1,0 +1,96 @@
+import fs from "node:fs";
+import path from "node:path";
+import { afterEach, expect, it, vi } from "vitest";
+import { classify } from "../src/classify.js";
+import { PLAYBOOKS } from "../src/playbook.js";
+import { PIPELINE_MEMORY_DEFAULTS } from "../src/assemble-wake.js";
+import { makeEnv, write, type TestEnv } from "./helpers.js";
+import type { WakeInput } from "../src/adapters/types.js";
+let env: TestEnv;
+afterEach(() => env.cleanup());
+const answer = {
+  playbook: "fix",
+  persona: null,
+  skills: [],
+  memory: { hint: "retry", scopes: ["project"] },
+  tier: null,
+  reasons: { playbook: "bug", persona: "none", skills: "none", memory: "retry", tier: "default" },
+  confidence: 0.8,
+};
+function setup(): import("../src/assemble-wake.js").AssembleWakeInput {
+  env = makeEnv();
+  const project = env.project();
+  project.pipeline = { enabled: true, maxReviewRounds: 2, commonAgent: { runtime: "codex", model: "gpt-5", effort: "low" } };
+  for (const name of PLAYBOOKS) write(path.join(env.home, "playbooks", name, "PLAYBOOK.md"), name);
+  const runDir = path.join(project.paths.runs, "r");
+  fs.mkdirSync(runDir, { recursive: true });
+  return {
+    project,
+    runDir,
+    round: 1,
+    agent: project.agents["fe-member"]!,
+    repoDir: env.repo,
+    query: "retry",
+    taskText: "---\nplaybook: feature\n---\nretry",
+    settings: PIPELINE_MEMORY_DEFAULTS,
+  };
+}
+const reply =
+  (text: string, ok = true, timedOut = false) =>
+  async (_: WakeInput) => ({ ok, text, timedOut, exitCode: ok ? 0 : 1, inputTokens: 12 });
+it.each([{ persona: "outside" }, { skills: ["outside"] }, { tier: "high" }, { memory: { ids: ["bad"] } }, { confidence: 2 }])(
+  "rejects untrusted choices %j",
+  async (bad) => {
+    const plan = await classify(setup(), vi.fn(), reply(JSON.stringify({ ...answer, ...bad })));
+    expect(plan).toMatchObject({
+      source: "deterministic",
+      playbook: "unclassified",
+      fallback_reason: expect.any(String),
+      common_agent: { usage: { inputTokens: 12 } },
+    });
+  },
+);
+it.each([
+  [true, false],
+  [false, false],
+  [false, true],
+])("keeps usage on malformed JSON, failure and timeout %s %s", async (ok, timeout) => {
+  const plan = await classify(setup(), vi.fn(), reply("bad", ok, timeout));
+  expect(plan).toMatchObject({ playbook: "unclassified", common_agent: { usage: { inputTokens: 12 } } });
+});
+it("records declared playbook without showing it and reuses the plan with fixed directives", async () => {
+  const input = setup();
+  input.taskText = input.taskText.replace("playbook:", "persona: none\nskills: [lint]\nplaybook:");
+  input.override = "none";
+  input.taskSkills = ["lint"];
+  write(path.join(input.project.paths.skillsDir, "lint", "SKILL.md"), "lint");
+  write(path.join(input.project.paths.agentsDir, "other", "AGENT.md"), "other");
+  const invoke = vi.fn(reply(JSON.stringify({ ...answer, persona: "other" })));
+  const log = vi.fn();
+  const plan = await classify(input, log, invoke);
+  expect(plan).toMatchObject({ declared_playbook: "feature", playbook: "fix", choice: { persona: null, skills: ["lint"] } });
+  const wake = invoke.mock.calls[0]![0];
+  expect(wake.userPrompt).not.toContain("playbook: feature");
+  expect(wake.userPrompt).toContain('"persona":"none"');
+  expect(wake.agent).toMatchObject({ runtime: "codex", effort: "low", model: "gpt-5" });
+  expect(wake.policy).toBeDefined();
+  expect(wake.project.dir).not.toBe(input.repoDir);
+  const file = path.join(input.runDir, "plan.json");
+  const before = fs.readFileSync(file);
+  expect(await classify(input, log, invoke)).toEqual(plan);
+  expect(fs.readFileSync(file)).toEqual(before);
+  expect(invoke).toHaveBeenCalledTimes(1);
+  expect(log).toHaveBeenCalledWith("stage-end", expect.objectContaining({ stage: "classify", reused: true }));
+});
+it("skips the model without common_agent or complete guidelines", async () => {
+  const i = setup(),
+    invoke = vi.fn(reply(""));
+  delete i.project.pipeline.commonAgent;
+  expect((await classify(i, vi.fn(), invoke)).playbook).toBe("unclassified");
+  const other = { ...i, runDir: path.join(i.runDir, "next") };
+  fs.mkdirSync(other.runDir);
+  i.project.pipeline.commonAgent = { runtime: "codex" };
+  fs.unlinkSync(path.join(env.home, "playbooks/fix/PLAYBOOK.md"));
+  expect((await classify(other, vi.fn(), invoke)).playbook_guideline.fix).toBe("missing");
+  expect(invoke).not.toHaveBeenCalled();
+});

@@ -65,6 +65,21 @@ describe("loadRunState", () => {
     expect(loadRunState(d)).toMatchObject({ review: "exhausted", needs_human_review: true });
   });
 
+  it("reads review_reason when present and leaves it absent when not (spec 36 D-11)", () => {
+    const d = tmp();
+    saveRunState(d, newRunState({ run_id: "r1", project: "demo", review: "skipped", needs_human_review: true, review_reason: "no-findings" }));
+    expect(loadRunState(d)).toMatchObject({ review: "skipped", review_reason: "no-findings" });
+    const e = tmp();
+    saveRunState(e, newRunState({ run_id: "r2", project: "demo", review: "pass" }));
+    expect("review_reason" in loadRunState(e)).toBe(false);
+  });
+
+  it("rejects a review_reason that is not a string, like the other typed fields", () => {
+    const d = tmp();
+    fs.writeFileSync(path.join(d, "state.json"), JSON.stringify({ run_id: "r", review_reason: 123 }));
+    expect(() => loadRunState(d)).toThrow(/review_reason/);
+  });
+
   it("explains broken JSON, an unknown schema version and wrongly typed fields", () => {
     const d = tmp();
     fs.writeFileSync(path.join(d, "state.json"), "{not json");

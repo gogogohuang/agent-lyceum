@@ -95,7 +95,7 @@ export interface ResolvedProject {
   /** Spec 27: dispatcher-run verification commands from project.yaml; absent = off. Read once when the project is loaded. */
   verify?: VerifySettings;
   /** Solo pipeline switch (`solo.pipeline` in project.yaml). */
-  pipeline: { enabled: boolean; maxReviewRounds: number; reviewer?: string };
+  pipeline: { enabled: boolean; maxReviewRounds: number; reviewer?: string; commonAgent?: { runtime?: Runtime; model?: string; effort?: Effort } };
   /** Runtime/model/effort for maintenance wakes (project.yaml over team.yaml, per field); absent = each agent's runtime default. */
   tidy?: TidySettings;
   /** Which file each ladder in `modelTiers` came from. */
@@ -367,6 +367,7 @@ export function resolveProjectFrom(home: string, name: string, g: ReturnType<typ
     pipeline: {
       enabled: p.solo?.pipeline?.enabled ?? false,
       maxReviewRounds: p.solo?.pipeline?.max_review_rounds ?? 2,
+      ...(p.solo?.pipeline?.common_agent ? { commonAgent: p.solo.pipeline.common_agent } : {}),
       ...(p.solo?.pipeline?.reviewer ? { reviewer: p.solo.pipeline.reviewer } : {}),
     },
     paths,

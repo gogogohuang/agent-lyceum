@@ -1,3 +1,4 @@
+import type { Plan } from "./plan.js";
 import fs from "node:fs";
 import path from "node:path";
 import { buildManifest, sha256Of, type BuiltManifest, type ManifestItemInput } from "./context-manifest.js";
@@ -13,6 +14,7 @@ export interface PersonaCandidate {
 }
 export interface AssembleInput {
   taskText: string;
+  plan?: Plan;
   /** `persona:` from the task file; `none` turns the automatic choice off. */
   override?: string;
   round: number;
@@ -28,7 +30,7 @@ export interface AssembleInput {
 export interface Assembled {
   manifest: BuiltManifest;
   /** Task skills first, then the chosen persona's; each name once. */
-  skills: (ResolvedSkill & { reason: "task" | "persona" })[];
+  skills: (ResolvedSkill & { reason: "task" | "persona" | "plan" })[];
   persona?: { name: string; agentMd: string; text: string; memoryDir: string };
 }
 
@@ -70,7 +72,7 @@ function readMeta(c: PersonaCandidate, warnings: string[]): PersonaMeta | undefi
 export function assemble(i: AssembleInput): Assembled {
   const warnings: string[] = [];
   const scores = scorePersonas(i.taskText, personaInputs(i.candidates, warnings));
-  const wanted = i.override === "none" ? undefined : (i.override ?? selectPersona(scores));
+  const wanted = i.override === "none" ? undefined : (i.override ?? (i.plan ? i.plan.choice.persona : selectPersona(scores)));
   const chosen = wanted ? i.candidates.find((c) => c.name === wanted) : undefined;
   const agentMd = chosen ? path.join(chosen.dir, "AGENT.md") : undefined;
   const text = agentMd ? readIf(agentMd) : undefined;
@@ -83,7 +85,7 @@ export function assemble(i: AssembleInput): Assembled {
   if (chosen && agentMd && text !== undefined) {
     // The prompt places the trimmed text, so that is what is hashed and kept.
     const shownText = text.trim();
-    items.push({ id: `persona:${chosen.name}`, kind: "persona", source: agentMd, sha256: sha256Of(shownText), reason: i.override ? "override" : "scope+keywords+memory", text: shownText });
+    items.push({ id: `persona:${chosen.name}`, kind: "persona", source: agentMd, sha256: sha256Of(shownText), reason: i.override ? "override" : i.plan?.source === "common-agent" ? "plan" : "scope+keywords+memory", text: shownText });
   }
   for (const m of i.memories ?? []) {
     items.push({ id: m.id, kind: "memory", source: m.source, sha256: sha256Of(m.text), reason: "retrieval", scope: m.scope, score: m.score, text: m.text });
@@ -91,13 +93,22 @@ export function assemble(i: AssembleInput): Assembled {
   // A persona's own skills only come with a persona that is actually loaded.
   const personaSkills = chosen && text !== undefined ? (readMeta(chosen, warnings)?.skills ?? []) : [];
   const taskSet = new Set(i.taskSkills ?? []);
-  const skillNames = [...new Set([...(i.taskSkills ?? []), ...personaSkills])];
+  // Deterministic skills already come from directives and the current persona.
+  const planned = i.plan?.source === "common-agent" ? i.plan.choice.skills : [];
+  const skillNames = [...new Set([...(i.taskSkills ?? []), ...planned, ...personaSkills])];
   const resolved = resolveSkills(skillNames, i.skillRoots ?? []);
-  const skills = resolved.found.map((s) => ({ ...s, reason: taskSet.has(s.name) ? ("task" as const) : ("persona" as const) }));
+  const skills = resolved.found.map((s) => ({ ...s, reason: taskSet.has(s.name) ? ("task" as const) : planned.includes(s.name) ? ("plan" as const) : ("persona" as const) }));
   for (const s of skills) {
     // The prompt adds this notice to a cut skill, so it belongs to the text that is hashed and kept.
     const shownText = `${s.text.trim()}${s.truncated ? "\n[skill truncated: read the file for the rest]" : ""}`;
     items.push({ id: `skill:${s.name}`, kind: "skill", source: s.file, sha256: sha256Of(shownText), reason: s.reason, scope: s.scope, text: shownText });
+  }
+  if (i.plan) {
+    for (const item of items) {
+      item.plan_id = i.plan.plan_id;
+      const fromPersona = item.kind === "persona" || (item.kind === "skill" && item.reason === "persona");
+      item.origin = (fromPersona && i.override) || item.reason === "task" ? "directive" : "plan";
+    }
   }
   const manifest = buildManifest({
     round: i.round,

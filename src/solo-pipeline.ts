@@ -1,9 +1,13 @@
+import { parseFindings } from "./review-findings.js";
 import { stageLogger } from "./stage-log.js";
 export type Verdict = "pass" | "changes_requested" | "fail";
 export interface LedgerView {
   impl_run_id: string;
   head: string;
   verdict: Verdict;
+  /** The review's id and the digest of its stored reply; absent on a ledger line that predates reply files. */
+  review_id?: string;
+  reply_sha256?: string;
 }
 export type ReviewOutcome = "pass" | "exhausted" | "fail";
 export type NextStep = { step: "review" } | { step: "fix"; round: number } | { step: "finish"; review: ReviewOutcome };
@@ -29,9 +33,15 @@ export interface LoopDeps {
   readHead(): string | undefined;
   readLedger(): LedgerView[];
   submit(): Promise<{ ok: true; text: string } | { ok: false; detail: string }>;
-  /** Reopen the run with the reviewer's findings; returns after the run ended again (verify included). */
+  /** The stored full reply of a recorded review (`reviews/<review_id>.md`); undefined when it is missing or does not match its digest. */
+  readReply(entry: LedgerView): string | undefined;
+  /** Reopen the run with the blocking, in-scope findings of the latest review; returns after the run ended again (verify included). */
   fix(findings: string, round: number): Promise<{ ok: true } | { ok: false; detail: string }>;
   record(event: string, data: Record<string, unknown>): void;
+}
+/** The short code of a `LoopResult.reason`: the part before the first `: `, which is a code in every case. */
+export function reasonCode(reason: string): string {
+  return /^[a-z0-9-]+(?=: |$)/.exec(reason)?.[0] ?? "unknown";
 }
 export interface LoopResult {
   review: ReviewOutcome | "skipped";
@@ -43,13 +53,13 @@ export interface LoopResult {
 /** Review, and when changes are requested fix and review again, at most `maxRounds` reviews. Never throws for a refused review. */
 export async function driveReviewLoop(d: LoopDeps): Promise<LoopResult> {
   const stage = stageLogger(d.record);
-  let findings = "";
   let rounds = 0;
   const skipped = (reason: string): LoopResult => ({ review: "skipped", needsHumanReview: true, rounds, reason });
   for (let guard = 0; guard < d.maxRounds * 2 + 2; guard++) {
     const head = d.readHead();
     if (!head) return skipped("not-committed");
-    const next = nextReviewStep(d.readLedger(), { implRunId: d.implRunId, head, maxRounds: d.maxRounds });
+    const ledger = d.readLedger(); // one snapshot: the next step and the reply entry below must come from the same entries
+    const next = nextReviewStep(ledger, { implRunId: d.implRunId, head, maxRounds: d.maxRounds });
     if (next.step === "finish") return { review: next.review, needsHumanReview: next.review !== "pass", rounds };
     if (next.step === "review") {
       stage.start("review", { head, round: rounds + 1 });
@@ -59,15 +69,20 @@ export async function driveReviewLoop(d: LoopDeps): Promise<LoopResult> {
         return skipped(r.detail);
       }
       rounds++;
-      findings = r.text;
       stage.end("review", { head, ok: true, round: rounds });
       continue;
     }
+    // From the stored reply of the latest review of this head, so a restart between review and fix loses nothing (spec 36 D-10).
+    const latest = ledger.filter((x) => x.impl_run_id === d.implRunId && x.head === head).at(-1);
+    const reply = latest ? d.readReply(latest) : undefined;
+    if (reply === undefined) return skipped("reply-missing");
+    const blocking = parseFindings(reply).filter((x) => x.severity === "blocking" && x.scope === "in-scope");
+    if (blocking.length === 0) return skipped("no-findings");
     stage.start("fix", { head, round: next.round });
-    const f = await d.fix(findings, next.round);
+    const f = await d.fix(blocking.map((x) => `- ${x.text}`).join("\n"), next.round);
     if (!f.ok) {
       stage.end("fix", { ok: false, detail: f.detail });
-      return skipped(f.detail);
+      return skipped(`fix-failed: ${f.detail}`);
     }
     const after = d.readHead();
     stage.end("fix", { ok: true, head: after });

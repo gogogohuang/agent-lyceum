@@ -4,6 +4,8 @@ import type { WritePolicy } from "../policy.js";
 import type { AgentWorkspace } from "../worktree.js";
 
 export interface WakeInput {
+  /** Isolated, prompt-only solo classification. */
+  classifyOnly?: boolean;
   project: ResolvedProject;
   agent: ResolvedAgent;
   /** Scratch dir for generated per-agent files (inside the run dir, never in the repo). */

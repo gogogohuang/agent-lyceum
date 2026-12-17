@@ -1,7 +1,10 @@
+import type { Plan } from "./plan.js";
 import path from "node:path";
 import { assemble, personaDirs, personaInputs, type Assembled } from "./assemble.js";
 import type { ResolvedAgent, ResolvedProject } from "./config.js";
 import {
+  extractKeywords,
+  MAX_KEYWORDS,
   MEMORY_RETRIEVAL_DEFAULTS,
   retrieveMemory,
   retrieveMemoryFromRoots,
@@ -24,6 +27,7 @@ export interface AssembleWakeInput {
   /** What the retrieval query is built from this wake. */
   query: string;
   override?: string;
+  plan?: Plan;
   /** `skills:` from the task file. */
   taskSkills?: string[];
   settings: MemoryRetrievalSettings;
@@ -68,14 +72,19 @@ export function assembleWake(i: AssembleWakeInput): WakeAssembly {
   const candidates = dirs.map((d) => ({ ...d, memory: Math.min(1, (raw.get(d.name) ?? 0) / top) }));
 
   // Retrieval needs the chosen persona's memory root, and the choice needs retrieval scores: score first, then retrieve once more with the root.
-  const preview = assemble({ taskText: i.taskText, ...(i.override ? { override: i.override } : {}), round: i.round, candidates, instructionFiles: [] });
+  const preview = assemble({ plan: i.plan, taskText: i.taskText, ...(i.override ? { override: i.override } : {}), round: i.round, candidates, instructionFiles: [] });
   const extra = preview.persona ? [{ scope: "project" as const, dir: preview.persona.memoryDir }] : [];
-  const retrieved = retrieveMemory(i.query, i.agent, i.settings, i.deps, extra);
+  const memory = i.plan?.choice.memory;
+  // Reserve at most a quarter of the keyword budget for hints, even on long mail.
+  const hint = memory?.hint ? extractKeywords(memory.hint).slice(0, MAX_KEYWORDS / 4) : [];
+  const query = hint.length ? [...extractKeywords(i.query).slice(0, MAX_KEYWORDS - hint.length), ...hint].join(" ") : i.query;
+  const retrieved = retrieveMemory(query, i.agent, i.settings, i.deps, extra, memory?.scopes);
 
   // What the agent is shown for a memory is the whole block, not the bare excerpt: keep that, so a snapshot matches the prompt.
   const ids = memoryRetrievalIds(retrieved);
   const blocks = memoryRetrievalItems(retrieved);
   const assembled = assemble({
+    plan: i.plan,
     taskText: i.taskText,
     ...(i.override ? { override: i.override } : {}),
     round: i.round,

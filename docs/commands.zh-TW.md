@@ -137,10 +137,14 @@ agent 設有 `fallback` 備援鏈（見[備援模型](configuration.zh-TW.md#備
 
 在 `project.yaml` 設 `solo.pipeline.enabled: true`（見[設定](configuration.zh-TW.md#solo-pipeline)）後，solo run 結束時會再經過一次獨立審查，才算「已審查」。沒開就完全不受影響。
 
-1. **assemble。** 每次 wake 之前，由確定性程式（不呼叫模型）依任務文字替 `agents/` 底下的 persona 打分，分數達門檻才載入最高的一個，並以檢索載入記憶，不再固定載入每個 `MEMORY.md` 索引。見下方「Persona 與記憶」。
+1. **classify 與 assemble。** 第一次可寫 wake 將選擇與基準存入 `runs/<id>/plan.json`，模型原文存入 `plan.raw.txt`。每次 wake 都重新讀取 persona、技能與記憶。任務或後續指令的 `persona:`、`skills:` 優先。分類結果不會因 `resume` 改變，沿用時在 classify 事件記錄 `reused: true`。
 2. **implement。** agent 工作並送出 `done`；`verify` 指令照一般 run 在接受報告前先跑。
 3. **review。** 由設定的 `solo.pipeline.reviewer`（唯讀、全新的 instance；跨 runtime 政策開啟時用另一個 runtime）審查確切的 head。最多 `max_review_rounds` 次（1 或 2，預設 2）。
-4. **fix。** 收到 `changes_requested` 時，用審查意見重開同一個 run，再審一次。
+4. **fix。** 只把驗收範圍內的阻擋問題交給實作者。審查次數用完就交由人處理。
+
+每條意見一行，例如 `FINDING: blocking in-scope | 缺少失敗案例`。可用 `blocking` 或 `nit`，搭配 `in-scope` 或 `out-of-scope`。只有 nit 或範圍外問題時，`changes_requested` 會調整為 `pass`。要求修改卻沒有可解析意見，或通過但列出範圍內阻擋問題時，記為 `skipped` 並在 `state.json` 保存 `review_reason`。pipeline 的完整審查回覆在 `reviews/<review_id>.md`，ledger v2 僅保存摘要和雜湊。手動 `review submit` 仍使用 v1。
+
+已完成但沒有 `review` 的 solo run 會依目前設定在 `resume <run>` 時開始或接續審查，包含啟用 pipeline 前完成的 run。審查和修正期間，第二個 `resume` 無法取得 run lock。
 
 結果記在 run 上：`review`（`status --json` 的 `run.review`）與 `needs_human_review`。`pass`；`exhausted`（兩次 `changes_requested`）；`fail`；`skipped`（審查跑不起來：沒有 commit、fix 沒有任何變更，或 reviewer 被 runtime 政策拒絕）。不是 `pass` 的 run 仍以 `completed` 結束並帶 `needs_human_review: true`，`status` 會把它列在 `Needs review:`。**`completed` 不代表已審查，請看 `review`。** pipeline 的 run 不會自動開 PR，審查通過後再開。
 
@@ -148,7 +152,7 @@ agent 設有 `fallback` 備援鏈（見[備援模型](configuration.zh-TW.md#備
 
 **Skill。** Skill 放在 config，不放在 repo：`projects/<name>/skills/<skill>/SKILL.md`（該專案）與 `<home>/skills/<skill>/SKILL.md`（所有專案；同名時專案的優先）。任務檔開頭的 front matter 寫 `skills: [a, b]` 指定，persona 也可在 `persona.yaml` 列自己的（`skills: ["a"]`，該 persona 被載入時才載）。每個 SKILL.md（超過 16 KB 會截斷）整份放進 `<skill name=… dir=…>` 區塊，`dir` 是該 skill 的資料夾，旁邊的腳本找得到。skill 只從它的 skills 資料夾內讀取（skill 資料夾或 SKILL.md 的連結若指到外面會被忽略）；沒有這個名字或讀不到檔案，都記為 missing，run 照常進行。`skills: ["a", b] # 註解` 可寫引號與行尾註解。lyceum 負責載入並記錄 skill，不會知道 agent 有沒有照做；runtime 自己載入的 skill（例如 repo 的 `.claude/skills`）不在記錄內。
 
-**紀錄。** `runs/<id>/stages/assemble-r<wake>/context-manifest.json` 記錄 instruction 檔、選中的 persona、skill、每個候選的各項分數、找到的記憶（含 hash）與 context 的 hash。每個項目的 `shown` 表示 agent 有沒有看到：`true` 是在 prompt 裡；`false` 是被 context selector 丟掉（因 `dispatcher.max_optional_bytes`）；`null` 是 repo 的 `AGENTS.md`、`CLAUDE.md`，由 runtime 自己載入，lyceum 無法確認。`dropped` 列出 selector 丟掉的所有 id（項目與 provider 區塊都算），`context_sha256` 涵蓋沒被丟掉的項目加上這份清單。manifest 每次 wake 在 selector 跑完後只寫一次（先寫暫存檔再 rename），所以不會宣稱沒送出的內容；寫不進去時 `assemble` 的 end 事件會帶 `manifest_error`，run 照常進行。同一次 wake 內的重試與 fallback 沿用該次 wake 的 manifest，resume 則依當時的 config 重新 assemble。若某次 wake 在開始前就被中斷，下一次同一輪的 assemble 會覆寫該 manifest：以 `context_sha256` 與檔案相符的那筆 `assemble` end 事件為準。旁邊的 `content/<sha256>.txt` 保存每個項目放進 prompt 的文字（記憶是整個跳脫後的區塊；persona 與 skill 是 trim 過的），兩個 instruction 檔例外，存的是 assemble 當下讀到的檔案內容。`log.jsonl` 有 `stage-start`／`stage-end` 事件（`schema_version: 1`；`assemble` 的 end 事件另有 `skills`、`missing_skills`、`dropped`（selector 丟掉的全部，含 provider 區塊）與 `context_sha256`，`stage` 為 `assemble`、`review`、`fix` 或 `pipeline`）。用 [`export`](#export) 印出。
+**紀錄。** `runs/<id>/stages/assemble-r<wake>/context-manifest.json` 記錄 instruction 檔、選中的 persona、skill、每個候選的各項分數、找到的記憶（含 hash）與 context 的 hash。每個項目的 `shown` 表示 agent 有沒有看到：`true` 是在 prompt 裡；`false` 是被 context selector 丟掉（因 `dispatcher.max_optional_bytes`）；`null` 是 repo 的 `AGENTS.md`、`CLAUDE.md`，由 runtime 自己載入，lyceum 無法確認。`dropped` 列出 selector 丟掉的所有 id（項目與 provider 區塊都算），`context_sha256` 涵蓋沒被丟掉的項目加上這份清單。manifest 每次 wake 在 selector 跑完後只寫一次（先寫暫存檔再 rename），所以不會宣稱沒送出的內容；寫不進去時 `assemble` 的 end 事件會帶 `manifest_error`，run 照常進行。同一次 wake 內的重試與 fallback 沿用該次 wake 的 manifest，resume 則依當時的 config 重新 assemble。若某次 wake 在開始前就被中斷，下一次同一輪的 assemble 會覆寫該 manifest：以 `context_sha256` 與檔案相符的那筆 `assemble` end 事件為準。旁邊的 `content/<sha256>.txt` 保存每個項目放進 prompt 的文字（記憶是整個跳脫後的區塊；persona 與 skill 是 trim 過的），兩個 instruction 檔例外，存的是 assemble 當下讀到的檔案內容。`log.jsonl` 有 `stage-start`／`stage-end` 事件（`schema_version: 1`；`assemble` 的 end 事件另有 `skills`、`missing_skills`、`dropped`（selector 丟掉的全部，含 provider 區塊）與 `context_sha256`，`stage` 為 `classify`、`assemble`、`review`、`fix` 或 `pipeline`）。用 [`export`](#export) 印出。
 
 **Patch base。** 任務分支把 base 分支 merge 進來後，`lead.patch`、檔案數和審查者看到的 diff 從與 base ref 的 merge base 開始算，隨 merge 進來的提交不會算成 agent 的工作。`result_branch.base` 不變；兩者不同時另有 `result_branch.patch_base`。
 
@@ -353,14 +357,20 @@ agent-lyceum 會驗證結果：整理前存在的每個檔案，都必須還在�
 - `eval wakes`：彙總每個已結束 run 的 `wake-metrics.jsonl`，並對照 `state.wakes` 報告覆蓋率。詳見下方。
 - `eval context`：稽核設定的 prompt 檔案中重複的內容。詳見下方。
 - `eval tasks`：每個任務的成本、可靠性與驗證／審查狀態。詳見下方。
-- `--playbook type`：只看該 playbook 的 run。playbook 取自 lead 在該 run 寄出的第一個任務（沒有則為 `unknown`）。篩完沒有 run 時輸出 `無資料`，退出碼為 `0`；`context` 例外：仍會輸出靜態視圖，注入次數顯示 `n/a`。
+- `--playbook type`：只看該 playbook 的 run。Solo 讀取計畫，Team 取 lead 信件中第一個非空 playbook，沒有則為 `unknown`。篩完沒有 run 時輸出 `無資料`，退出碼為 `0`；`context` 例外：仍會輸出靜態視圖，注入次數顯示 `n/a`。
 - `--window n`：必須是正整數，否則退出碼為 `1`。對 `trend`/`changes` 是視窗大小（預設 10）；對 `wakes` 與 `context` 表示只取最近 *n* 個已選 run（預設：全部已選 run）。
-- `--run id`（僅 `wakes` 與 `context`）：只看該已結束的 run。未知或仍在進行中的 id 會以退出碼 `1` 並給出清楚訊息。
+- `--run id`（`wakes`、`context`、`solo`、`tasks`）：只看該已結束的 run。未知或仍在進行中的 id 會以退出碼 `1` 並給出清楚訊息。
 - `--json`：輸出 `{ "windows": [...], "skipped": n }` 或 `{ "changes": [...], "skipped": n }`，或 wakes／context 報告物件（`eval context --json` 輸出 context 稽核報告）。
 
 **指標（trend/changes）。** *乾淨完成* 指 `outcome: completed` 且 `end_reason: done`。rounds 與 output tokens 取自 `state.json`。少於 5 個 run 的視窗顯示 `樣本不足`，不給比率或中位數；`eval changes` 也不比較少於 5 個 run 的一側。`state.json` 讀不了的 run 會被略過，並在輸出中列出略過的數量。沒有有效 `eval-snapshot.json` 的 run 也會計數（`N 個 run 沒有快照（snapshot missing）`）；快照少於 2 個時，`eval changes` 顯示 `快照不足，無法判斷設定變動`，而不是回報沒有變動。`--json` 輸出含 `skipped` 與 `snapshotMissing`。
 
 **限制（trend/changes）。** 這些數字是相關，非因果：任務難度各異，playbook 只是粗略的控制。只有此功能之後開始的 run 才有 `eval-snapshot.json`；較舊的 run 仍會出現在 `eval trend`，但無法對應到設定變動。
+
+### eval solo
+
+`eval solo [-p name] [--playbook type] [--window n] [--run id] [--json]`
+
+只讀取既有紀錄，篩選後取最近 n 個 solo run。依 playbook 分組，比較宣告一致率、信心分布、與基準不同的選擇、完成率、輪數、退回次數和 token。只用計畫來源的選擇做比較。另列審查品質、各階段用量和時間、每種 context 的項目數、位元組數與被捨棄數。審查成本只涵蓋有紀錄的呼叫，標為 `partial`。缺資料顯示 `n/a`。未分類的 `unclassified` 獨立計算，少於五筆標「樣本不足」。結果只代表相關性。
 
 ### eval tasks
 
