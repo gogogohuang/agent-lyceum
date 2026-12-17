@@ -9,6 +9,8 @@ import { resolveMemoryRetrievalSettings, type ResolvedAgent, type ResolvedProjec
 import { agentForCandidate, candidatesFor, Cooldowns, defaultSleep, deferredAttempts, planAttempts, runWithFallback, type Candidate, type Tried } from "./fallback.js";
 import type { DispatcherSettings, VerifySettings } from "./schema.js";
 import { compareWithLastRejection, repeatAction, repeatStopNote, stoppedInSegment, withRepeatLabel } from "./repeat-detect.js";
+import { collectRequirements, inputDigest } from "./review-input.js";
+import { digestOf as evidenceDigest } from "./review-evidence.js";
 import { commandPassed, describeFailure, rejectionMessage, runVerify, verificationSection } from "./verify.js";
 import { briefOf, digestOf, doneContract, mergeSteps, parseSteps, type DoneContract } from "./format.js";
 import { otherCallPrefixes, proposalForeignPrefixes, ProtectedGuard, runsStartedAfter, type GuardOptions } from "./guard.js";
@@ -1371,7 +1373,7 @@ export class RunSession {
           try {
             if (!state.recovery) return await invoke(input);
             return await observe(runDir, "impl", loc, {
-              cwd, instructions, messageIds, verify: project.verify, pipeline: project.pipeline, strict: project.dispatcher.strict,
+              cwd, instructions, messageIds, verify: project.verify?.commands.map((cmd) => ({ name: cmd.name, digest: evidenceDigest(cmd) })), pipeline: project.pipeline, strict: project.dispatcher.strict,
               manifest: recoveryManifest, providers: resolutionProviders,
               included: contextSelection.included.map(({ id, source, content }) => ({ id, source, digest: sha256Of(content) })),
               excluded: contextSelection.excluded.map(({ id, source, content }) => ({ id, source, bytes: Buffer.byteLength(content), digest: sha256Of(content) })),
@@ -1442,6 +1444,7 @@ export class RunSession {
           cache_write_tokens: cacheWriteTokens,
           handling,
           error: result.error,
+          ...(state.solo_agent ? { runtime: c.runtime } : {}),
           ...which,
           ...(tier ? { tier } : {}),
           ...(readOnly ? { read_only: true as const } : {}),
@@ -1963,6 +1966,14 @@ export class RunSession {
     const source = sourceIdOf(done.from, done.file);
     // The tree is hashed before any command runs; with the lead's worktree this uses the pinned git, never a bare one.
     const diffHash = await workingTreeHash(project, this.leadSpace, { signal: this.opts.signal });
+    let input_digest: string | undefined;
+    if (state.solo_agent && diffHash) {
+      try {
+        input_digest = inputDigest(collectRequirements(runDir, project.dir, diffHash).parts);
+      } catch (error) {
+        say(`  cannot bind verification to requirements: ${String(error)}`);
+      }
+    }
     say(`  verifying ${project.lead}'s done: ${verify.commands.map((c) => c.name).join(", ")}`);
     const out = await runVerify(verify, runDir, state.verify, { cwd, signal: this.opts.signal, ...this.opts.verifyTiming }, {
       start: (name) => log("verify-start", { name }),
@@ -1973,7 +1984,12 @@ export class RunSession {
       log("verify-cancelled", { source });
       return { kind: "cancelled" };
     }
-    const record: VerifyRecord = { at: new Date().toISOString(), passed: out.passed, source, ...(diffHash ? { diff_hash: diffHash } : {}), commands: out.commands };
+    const record: VerifyRecord = {
+      at: new Date().toISOString(), passed: out.passed, source,
+      ...(diffHash ? { diff_hash: diffHash } : {}),
+      commands: state.solo_agent ? out.commands.map((result, i) => ({ ...result, command_digest: evidenceDigest(verify.commands[i]) })) : out.commands,
+      ...(input_digest ? { input_digest, commands_digest: evidenceDigest(verify.commands) } : {}),
+    };
     if (state.recovery) saveVerification(runDir, state, record, currentHead(project, this.leadSpace));
     state.verify = [...(state.verify ?? []), record];
     if (out.passed) return { kind: "passed", record, cwd };
@@ -2120,6 +2136,8 @@ export class RunSession {
         return undefined;
       }
       state.result_branch = rb;
+      const verified = state.verify?.at(-1);
+      if (state.solo_agent && this.dispatcherVerification?.passed && verified?.passed && verified.input_digest) verified.head = rb.head;
       log("lead-branch", { ...rb });
       say(rb.files ? `  work is on branch ${rb.branch} (${rb.files} file(s)); bring it into your repo with: git merge ${rb.branch}` : `  ${rb.branch}: no file changes`);
       return rb;

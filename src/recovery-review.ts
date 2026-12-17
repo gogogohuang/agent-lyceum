@@ -9,7 +9,7 @@ import type { RunState } from "./run-store.js";
 export function saveReview(dir: string, entry: LedgerEntry, reply: string) {
   const loc = { head: entry.head, round: entry.attempt_no, attempt: entry.review_id };
   const id = record(dir, "review", entry.review_id, loc, {
-    verdict: entry.verdict, digest: sha256Of(JSON.stringify(entry)), runtime: entry.reviewer_runtime,
+    verdict: entry.verdict, evidence: entry.v === 2 ? entry.evidence : undefined, digest: sha256Of(JSON.stringify(entry)), runtime: entry.reviewer_runtime,
     next: entry.verdict === "changes_requested" ? "fix-or-escalate" : "gate",
   });
   for (const [i, finding] of parseFindings(reply).entries()) {

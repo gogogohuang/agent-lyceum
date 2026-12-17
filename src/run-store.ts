@@ -96,6 +96,8 @@ export interface RunFailure {
 
 /** What one verify command did (spec 27.7). `log` is relative to the run dir. */
 export interface VerifyCommandRecord {
+  /** Solo command identity, including the configured timeout. */
+  command_digest?: string;
   name: string;
   exit: number | null;
   ms: number;
@@ -114,6 +116,10 @@ export interface VerifyRecord {
   /** The `done` mail's source id. */
   source: string;
   diff_hash?: string;
+  /** Solo verification snapshot. Command definitions are hashed to avoid copying secrets. */
+  input_digest?: string;
+  commands_digest?: string;
+  head?: string;
   /** spec 28: this done was stopped as a repeat, in this segment (state.reopened length). */
   repeat_stop_segment?: number;
   commands: VerifyCommandRecord[];

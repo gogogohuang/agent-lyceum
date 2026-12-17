@@ -12,7 +12,7 @@ if (args[0] === "--version") {
   console.log("codex-cli 0.162.1 (fake)");
   process.exit(0);
 }
-fs.readFileSync(0, "utf8");
+const prompt = fs.readFileSync(0, "utf8");
 
 // kind -> message of the final `turn.failed` event. auth is real captured output; the others follow the documented text. For network, the `error` event is the observed retry message; the final `turn.failed` text is composed, not captured.
 const FAILURES = {
@@ -78,5 +78,18 @@ else if (process.env.FAKE_SCRIPT) {
     process.exit(1);
   }
   if (step.fail) fail(step.fail);
-  else succeed(step.result);
+  else {
+    if (step.waitForRelease) {
+      const until = Date.now()+30000;
+      while (!fs.existsSync(file+".release") && Date.now()<until) await new Promise(resolve => setTimeout(resolve,25));
+    }
+    const target = /^Review target JSON: (.+)$/m.exec(prompt);
+    if (target && step.result?.includes("REVIEW_VERDICT:")) {
+      const data = JSON.parse(target[1]);
+      data.checks = data.required.map(id => ({id,result:"pass",ref:"verify:1"}));
+      data.findings = Array.from(step.result.matchAll(/^FINDING:/gm), () => "src/web/new.txt:1");
+      step.result = step.result.replace("REVIEW_VERDICT:", `REVIEW_EVIDENCE: ${JSON.stringify(data)}\nREVIEW_VERDICT:`);
+    }
+    succeed(step.result);
+  }
 } else succeed();

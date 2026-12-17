@@ -1,3 +1,4 @@
+import { submitReview, type SubmitOptions } from "../src/review-submit.js";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -5,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { appendEntry, type LedgerEntry } from "../src/review-ledger.js";
 import { loadRunState } from "../src/run-store.js";
 import { readStoredReply, runPipelineReview } from "../src/solo-pipeline-run.js";
-import { makeReviewFixture, type ReviewFixture } from "./review-fixture.js";
+import { evidenceReply, makeReviewFixture, type ReviewFixture } from "./review-fixture.js";
 
 let fx: ReviewFixture;
 afterEach(() => fx?.env.cleanup());
@@ -26,17 +27,8 @@ const entryFor = (f: ReviewFixture, verdict: LedgerEntry["verdict"], head: strin
   at: new Date().toISOString(),
 });
 
-/** A fake `submitReview`: records the next verdict for the run's current head, the way the real one does. */
-const reviewing = (f: ReviewFixture, verdicts: LedgerEntry["verdict"][]) => async () => {
-  const head = loadRunState(f.runDir).result_branch!.head;
-  const entry = entryFor(f, verdicts.shift()!, head);
-  appendEntry(f.ledger, entry);
-  const text = `FINDING: blocking in-scope | finding for ${head.slice(0, 7)}\nFINDING: nit in-scope | only a nit\nREVIEW_VERDICT: ${entry.verdict}`;
-  // What the real `submitReview` does: the full reply lives next to the run.
-  fs.mkdirSync(path.join(f.runDir, "reviews"), { recursive: true });
-  fs.writeFileSync(path.join(f.runDir, "reviews", `${entry.review_id}.md`), text);
-  return { ok: true as const, entry, text };
-};
+const reviewing = (f: ReviewFixture, verdicts: LedgerEntry["verdict"][]) => async (opts: SubmitOptions) =>
+  submitReview({ ...opts, say: () => {}, invoker: async i => evidenceReply(i.userPrompt, verdicts.shift(), f.head) });
 
 const common = (f: ReviewFixture) => ({
   home: f.env.home,
@@ -126,8 +118,11 @@ describe("runPipelineReview: review_reason on the run state (spec 36 D-11)", () 
   it("(b) a re-entered pipeline after a recorded changes_requested fixes from the stored reply file", async () => {
     fx = makeReviewFixture();
     const f = fx;
-    const first = await run(f, { submit: reviewing(f, ["changes_requested"]), followup: async () => ({ ok: true }) });
-    expect(first.reason).toBe("fix-no-change");
+    await expect(run(f, {
+      submit: reviewing(f, ["changes_requested"]),
+      followup: async () => { throw new Error("interrupted before fix"); },
+    })).rejects.toThrow("interrupted before fix");
+    expect(loadRunState(f.runDir).review).toBeUndefined();
     // The process is gone; the ledger and reviews/<id>.md remain. A new pipeline must not call the reviewer for this head.
     const texts: string[] = [];
     const again = await run(f, {

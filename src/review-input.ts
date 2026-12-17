@@ -44,7 +44,7 @@ function git(repoDir: string, args: string[], maxBuffer = 1024 * 1024): Buffer {
 
 /** The file's bytes at head; undefined only when the path is not in head's tree. Any other failure (bad head, bad repo) throws. */
 function gitShow(repoDir: string, head: string, file: string, budget: number, used: number): Buffer | undefined {
-  git(repoDir, ["rev-parse", "--verify", "--quiet", `${head}^{commit}`]);
+  git(repoDir, ["rev-parse", "--verify", "--quiet", `${head}^{tree}`]);
   if (git(repoDir, ["ls-tree", "-z", head, "--", file]).length === 0) return undefined;
   const size = Number(git(repoDir, ["cat-file", "-s", `${head}:${file}`]).toString().trim());
   if (used + size > budget) throw new RequirementsTooLarge(used + size);
@@ -94,7 +94,7 @@ export interface ReviewPromptInput {
   diffStat: string;
   diff: string | undefined;
   digest: string;
-  /** Spec 36 D-08: ask for `FINDING:` lines. Only the solo pipeline's review sets it; a manual review keeps the original prompt. */
+  /** Spec 36 D-08: ask for `FINDING:` lines. Required for Solo submissions. */
   structured?: boolean;
 }
 
