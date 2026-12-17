@@ -198,3 +198,20 @@ it.each(["unchanged", "changed requirements", "removed report"])("retries interr
   if (scenario === "removed report") expect(cleared.stdout).toContain("kept          the previous clear's decision promotion evidence");
   expect(listPromotable(project)).toHaveLength(scenario === "changed requirements" ? 0 : 3);
 });
+
+it("promotes a completed pipeline run's decisions only when its review passed", () => {
+  env = makeEnv();
+  const project = env.project();
+  const seed = (runId: string, review?: string) => {
+    const dir = path.join(project.paths.runs, runId);
+    write(path.join(dir, "result.md"), "# Title\n\n**Outcome:** completed\n\n## Decisions\n### Pick A\n**Decision:** Use A.\n");
+    write(path.join(dir, "state.json"), JSON.stringify({ run_id: runId, outcome: "completed", end_reason: "done", ...(review ? { review } : {}) }));
+  };
+  seed("run-exhausted", "exhausted");
+  seed("run-pass", "pass");
+  seed("run-plain");
+  const ids = listPromotable(project).map((entry) => entry.id);
+  expect(ids).toContain(decisionLogId("run-pass"));
+  expect(ids).toContain(decisionLogId("run-plain"));
+  expect(ids).not.toContain(decisionLogId("run-exhausted"));
+});

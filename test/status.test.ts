@@ -394,3 +394,12 @@ describe("status: wake usage that is not known (#264)", () => {
     expect(JSON.stringify(report)).not.toContain("t-1");
   });
 });
+
+describe("status: solo pipeline review", () => {
+  it("marks a completed run that needs a person to review it", () => {
+    env = makeEnv();
+    writeRun(env, { end_reason: "done", outcome: "completed", outcome_verified: true, needs_human_review: true, review: "exhausted" });
+    expect(formatStatus(env.project(), NOW)).toContain("已結束：完成（待人工審查）");
+  });
+});
+

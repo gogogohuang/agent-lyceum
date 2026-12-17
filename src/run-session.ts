@@ -2008,6 +2008,7 @@ export class RunSession {
       this.note(`A pull request was asked for but not opened: ${reason}`);
       return { status: "skipped", reason };
     };
+    if (project.solo && project.pipeline.enabled) return skip("the solo pipeline reviews the delivery first; open the pull request after the review passes.");
     if (endReason !== "done" || outcome !== "completed") return skip(`the run did not end completed (${endReason}, outcome ${outcome}).`);
     const checkout = state.workspace_mode === "checkout";
     const branchName = this.leadSpace?.branch ?? state.task_branch;

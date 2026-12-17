@@ -184,3 +184,18 @@ describe("automatic Solo runs", () => {
     expect(fs.existsSync(rec)).toBe(false);
   });
 });
+
+describe("runTeam with soloAgent and the pipeline", () => {
+  it("does not open a pull request: the delivery is reviewed first", async () => {
+    const { project, runDir, task } = setup();
+    project.solo = "run";
+    project.pipeline = { enabled: true, maxReviewRounds: 2 };
+    const invoker: Invoker = async (i) => {
+      write(path.join(outboxDir(i.project, "fe-member"), "done.md"), `---\nto: fe-member\ntype: done\nsubject: bye\noutcome: completed\nopen_pr: true\n---\n\n${FULL_DONE}\n`);
+      return OK;
+    };
+    const s = await runTeam({ project, task, runDir, soloAgent: "fe-member", invoker, log: () => {} });
+    expect(s.pr).toMatchObject({ status: "skipped", reason: expect.stringMatching(/solo pipeline reviews the delivery first/) });
+  });
+});
+

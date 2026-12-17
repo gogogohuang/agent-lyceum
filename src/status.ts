@@ -96,13 +96,13 @@ function alive(pid: number | undefined): boolean {
 
 const OUTCOME_ZH = { completed: "完成", partial: "部分完成", blocked: "受阻", failed: "失敗", waiting: "等待回答", cancelled: "已取消" } as const;
 
-export function runStateLabel(s: Pick<RunState, "outcome" | "end_reason"> & { pid?: number }, live = alive(s.pid)): string {
+export function runStateLabel(s: Pick<RunState, "outcome" | "end_reason" | "needs_human_review"> & { pid?: number }, live = alive(s.pid)): string {
   if (s.end_reason === "waiting") return "等待回答";
   if (s.end_reason) {
     const o = outcomeOf(s)!;
     // Runs from before outcomes existed: keep what they recorded, but never present it as a checked success.
     if (!o.verified) return s.end_reason === "done" ? "已結束：完成（未驗證）" : `已結束：${s.end_reason}`;
-    return o.outcome === "completed" ? "已結束：完成" : `已結束：${OUTCOME_ZH[o.outcome]}${s.end_reason === "done" ? "" : `（${s.end_reason}）`}`;
+    return o.outcome === "completed" ? (s.needs_human_review ? "已結束：完成（待人工審查）" : "已結束：完成") : `已結束：${OUTCOME_ZH[o.outcome]}${s.end_reason === "done" ? "" : `（${s.end_reason}）`}`;
   }
   return live ? "執行中" : "已中斷";
 }
@@ -203,6 +203,8 @@ export interface RunReport {
   /** False for runs that ended before outcomes were recorded: `outcome` is then only a cautious reading. */
   outcome_verified: boolean;
   outcome_note?: string;
+  /** Solo pipeline: a person has to review this delivery before it is merged. */
+  needs_human_review?: boolean;
   verification?: string;
   started_at: string;
   ended_at?: string;
@@ -357,6 +359,7 @@ export function buildRunReport(run: { dir: string; state: RunState }, project?: 
     outcome: o?.outcome,
     outcome_verified: o?.verified ?? false,
     outcome_note: s.outcome_note,
+    ...(s.needs_human_review ? { needs_human_review: true } : {}),
     verification: s.verification,
     started_at: s.started_at,
     ended_at: s.ended_at,
@@ -511,7 +514,7 @@ function flowLine(r: RunReport, c: Paint): string {
 }
 
 /** The state label of a report: an outcome that was only inferred (old runs) is not shown as a checked result. */
-const reportLabel = (r: RunReport) => runStateLabel({ end_reason: r.end_reason, outcome: r.outcome_verified ? r.outcome : undefined }, r.live);
+const reportLabel = (r: RunReport) => runStateLabel({ end_reason: r.end_reason, outcome: r.outcome_verified ? r.outcome : undefined, needs_human_review: r.needs_human_review }, r.live);
 const mailText = (m: QueueItem, slots?: Record<string, string[]>) => `來自 ${shownName(m.from, slots)} 的 ${m.type}：「${clip(m.subject, 60)}」${m.held ? "（保留中，等待空閒實例）" : ""}`;
 const taskText = (s: RunReport) => s.task_summary ?? (s.task_source === "file" ? `檔案 ${s.task_path}` : "文字");
 

@@ -59,6 +59,12 @@ describe("loadRunState", () => {
     expect(back.run_id).toBe("r2");
   });
 
+  it("round-trips review and needs_human_review", () => {
+    const d = tmp();
+    saveRunState(d, newRunState({ run_id: "r1", project: "demo", review: "exhausted", needs_human_review: true }));
+    expect(loadRunState(d)).toMatchObject({ review: "exhausted", needs_human_review: true });
+  });
+
   it("explains broken JSON, an unknown schema version and wrongly typed fields", () => {
     const d = tmp();
     fs.writeFileSync(path.join(d, "state.json"), "{not json");
