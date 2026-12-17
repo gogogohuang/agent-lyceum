@@ -27,7 +27,16 @@ it.each(["configuration.md", "configuration.zh-TW.md"])("loads the provider name
 
 it("runs both standalone package checks in CI after dependency installation", () => {
   const workflow = parse(fs.readFileSync(path.join(root, ".github/workflows/ci.yml"), "utf8"));
-  const commands = workflow.jobs.test.steps.flatMap((step: { run?: string }) => step.run ? [step.run] : []);
+  const action = "./.github/actions/check-node";
+  expect(workflow.jobs.test.strategy.matrix.node).toEqual([22, 24]);
+  expect(workflow.jobs.test.steps).toContainEqual(expect.objectContaining({ uses: action, with: { node: expect.stringContaining("matrix.node") } }));
+  const mac = workflow.jobs.macos;
+  expect(mac["runs-on"]).toBe("macos-latest");
+  expect(mac.steps.filter((s: { uses?: string }) => s.uses === action).map((s: { with: { node: number } }) => s.with.node)).toEqual([22, 24]);
+  expect(mac.steps).toContainEqual(expect.objectContaining({ id: "node22", "continue-on-error": true }));
+  expect(mac.steps.at(-1)).toMatchObject({ if: "steps.node22.outcome == 'failure'", run: "exit 1" });
+  const checks = parse(fs.readFileSync(path.join(root, action, "action.yml"), "utf8"));
+  const commands = checks.runs.steps.flatMap((step: { run?: string }) => step.run ? [step.run] : []);
   const install = commands.findIndex((command: string) => command.startsWith("pnpm install --frozen-lockfile"));
   expect(install).toBeGreaterThanOrEqual(0);
   expect(commands.slice(install + 1)).toEqual(expect.arrayContaining([
