@@ -3,6 +3,7 @@
  * Read-only and deterministic. One run is one task (a follow-up reopens the same run). Nothing is inferred
  * from names: a value the run did not record is `unknown` or n/a, never 0 or a success.
  */
+import { checkRecovery } from "./recovery.js";
 import path from "node:path";
 import type { Verdict } from "./attribution.js";
 import { pickEvalRunById } from "./eval-wakes.js";
@@ -37,7 +38,18 @@ export type ReviewStatus = Verdict | "pending" | "unknown";
 /** What `review gate` would answer now; `n/a` when the ledger has no review of the run. */
 export type GateStatus = "passed" | "rejected" | "unknown" | "n/a";
 
+function recoveryStatus(dir: string, state: RunState): "present" | "missing" | "invalid" {
+  try {
+    if (!state.recovery) return "missing";
+    checkRecovery(dir, state);
+    return "present";
+  } catch {
+    return "invalid";
+  }
+}
+
 export interface TaskRow {
+  recovery?: "present" | "missing" | "invalid";
   id: string;
   name?: string;
   mode: "solo" | "team";
@@ -355,6 +367,7 @@ function toRow(run: EvalRun, s: RunState, diagnostics: MetricsDiagnostics, ledge
   const elapsed = Date.parse(s.ended_at ?? "") - Date.parse(s.started_at);
   return {
     id: run.id,
+    ...(s.solo_agent && run.runDir ? { recovery: recoveryStatus(run.runDir, s) } : {}),
     ...(s.name ? { name: s.name } : {}),
     mode: s.solo_agent ? "solo" : "team",
     runtimes: [...new Set(wakes.flatMap((w) => (runtimeOf(w) ? [w.model ? `${runtimeOf(w)}/${w.model}` : runtimeOf(w)!] : [])))].sort(),
@@ -520,7 +533,7 @@ function rowLines(t: TaskRow): string[] {
     `${t.id}${t.name ? `  ${t.name}` : ""}`,
     `  ${t.mode}  ${t.runtimes.join(", ") || "runtime n/a"}  outcome=${t.outcome}  end=${t.endReason}  elapsed=${duration(t.elapsedMs)}${t.elapsedIncludesIdle ? "（含 follow-up 間閒置）" : ""}`,
     `  attempts=${t.attempts}  failed=${t.failedAttempts}  retries=${t.retries.count === null ? "n/a" : `${t.retries.count} (${t.retries.rows}/${t.attempts})`}  fallbacks=${t.fallbacks}  interrupted=${t.interrupted}  reopens=${t.reopens}`,
-    `  verification=${t.verification}  review=${t.review}  gate=${t.gate}${t.gateReason ? `(${t.gateReason})` : ""}  verifyFailures=${t.verifyFailures}  changesRequested=${t.changesRequested}  sentBack=${t.sentBack ?? "n/a"}  doneRejections=${t.doneRejections}`,
+    `  ${t.recovery ? "recovery=" + t.recovery + "  " : ""}verification=${t.verification}  review=${t.review}  gate=${t.gate}${t.gateReason ? `(${t.gateReason})` : ""}  verifyFailures=${t.verifyFailures}  changesRequested=${t.changesRequested}  sentBack=${t.sentBack ?? "n/a"}  doneRejections=${t.doneRejections}`,
     ...tokenLines("  ", t.tokens),
     ...tokenLines("  review tokens (partial) ", t.reviewTokens),
   ];

@@ -137,6 +137,8 @@ agent 設有 `fallback` 備援鏈（見[備援模型](configuration.zh-TW.md#備
 
 在 `project.yaml` 設 `solo.pipeline.enabled: true`（見[設定](configuration.zh-TW.md#solo-pipeline)）後，solo run 結束時會再經過一次獨立審查，才算「已審查」。沒開就完全不受影響。
 
+新建的 Solo pipeline run 會在 run 目錄保存經遮罩的實作與審查輸入快照。金鑰也在目錄內，請保護整個目錄。resume 會核對需求、權限、審查紀錄與進度證據。新增指令請用 follow-up。`eval tasks` 顯示紀錄狀態。clear 會移除快照，留下標示過期的索引，tidy 不會整理該索引。詳見[復原與留存](specs/38-solo-recovery.md)。
+
 1. **classify 與 assemble。** 第一次可寫 wake 將選擇與基準存入 `runs/<id>/plan.json`，模型原文存入 `plan.raw.txt`。每次 wake 都重新讀取 persona、技能與記憶。任務或後續指令的 `persona:`、`skills:` 優先。分類結果不會因 `resume` 改變，沿用時在 classify 事件記錄 `reused: true`。
 2. **implement。** agent 工作並送出 `done`；`verify` 指令照一般 run 在接受報告前先跑。
 3. **review。** 由設定的 `solo.pipeline.reviewer`（唯讀、全新的 instance；跨 runtime 政策開啟時用另一個 runtime）審查確切的 head。最多 `max_review_rounds` 次（1 或 2，預設 2）。
@@ -305,6 +307,7 @@ agent-lyceum 會驗證結果：整理前存在的每個檔案，都必須還在�
 - `proposals list`：顯示有幾筆待審、最舊日期、證據與每一筆不完整的決議。不改任何東西。`status` 與 `doctor` 也會提示待審數量。
 - `proposals review`：給沒有一般 run 的專案（只有 `run --agent` 或 `call -p`）用，喚醒 lead 一次，由它決議待審提案並寫 records。它需要獨占專案（有 run 或 `call -p` 在執行時會被拒絕）；lead 只能寫 records 與 proposals；決議不完整、有 record 或提案被刪、已決議的提案被改、某類 records 超過 12 KB，或缺少報告 `proposals/.reviews/<時間戳>.md`，整個 review 都會還原。未指定 reviewer 時沿用 Lead 與 tidy 設定。
 - `proposals review -p demo --reviewer cli-reviewer` 可選用獨立審查。依序解析專案的 `reviewers`、`agents`、全域 agent。可在單人成員專案指定全域角色。指定的 Claude Code 或 Codex reviewer 只收到審查資料，工具停用，不使用 tidy 覆寫或 fallback。需要可用的 sandbox 和已明示信任的 runtime 環境，仍無 OS 讀取隔離。
+- 新建 Solo pipeline run 的提案要通過獨立審查，須在內文另起一行寫 `Recovery-ID: <事件 ID>`，引用已確認的決策，或已確認且有根因及修正後證據的修正紀錄。仍需 Git 證據，請在 clear 前完成審查。
   - Solo 自行修正、驗證失敗、審查退回、未交付都可以提出 lesson。分開寫觀察、推測及複驗過的修法。提供完整 run ID、實作者名稱、專案內的 commit 或 `path: src/a.ts:42 @ <sha>`。僅有 mail 或 output 無法核准。已符合自動提升的決策不必再提案。
   - 每批核對 Solo state 和 wake log，包含失敗嘗試。來源身分和 runtime 都須與 reviewer 不同。混合 runtime、紀錄不足、`call -p` 或 reviewer 無法使用時，整批保留待審。可用的 verify、review 與 ledger 資料只供核對。交付成功或不同模型都不能保證結論正確。
   - reviewer 比對證據摘錄、適用範圍、重複與衝突。誤報和一次性環境問題應拒絕，根因未明可留待查。程式驗證回覆後，持獨占鎖寫入決議與新 record，失敗時還原。待查保留 `proposed`。在 `proposals/.reviews/` 查閱來源、證據、理由、核准位置、CLI runtime、指定模型或 CLI 預設值，以及可用的用量。這個選項不改變一般 Lead、tidy 或 from-pr 的寫入流程。

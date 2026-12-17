@@ -1,3 +1,5 @@
+import { startRecovery, record } from "../src/recovery.js";
+import { loadRunState } from "../src/run-store.js";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -184,4 +186,23 @@ it.skipIf(!osSandboxAvailable())("runs the reverse pair through the CLI and Clau
   expect(result.status, result.stderr).toBe(0);
   expect(result.stdout).toContain("1 accepted");
   expect(listProposals(project())[0]?.acceptedAs).toBe(id);
+});
+
+it.each(["confirmed", "environment", "unresolved", "false-positive", "superseded"])("requires eligible #234 evidence and existing Git proof for #284 (%s)", async (status) => {
+  const state = loadRunState(dir());
+  write(path.join(dir(), "task.md"), "fix cache");
+  state.recovery = startRecovery(dir(), "policy");
+  record(dir(), "input", "1", { round: 0 }, { agent: "lead", runtime: "claude-code" });
+  const ref = record(dir(), "correction", "1", { round: 0 }, { status, cause: "cache invalidation", after: ["test passed"] });
+  saveRunState(dir(), state);
+  fs.appendFileSync(path.join(proposalsDir(project()), id + ".md"), "Recovery-ID: " + ref + "\n");
+  const invoker = vi.fn(async (input: WakeInput) => {
+    expect(input.userPrompt).toContain(ref);
+    expect(input.userPrompt).not.toContain("fix cache");
+    return reply([accept]);
+  });
+  const r = await reviewProposals({ project: project(), reviewer: "fe-member", invoker });
+  expect(invoker, r.problems.join(", ")).toHaveBeenCalledTimes(1);
+  expect(r.accepted).toBe(status === "confirmed" ? 1 : 0);
+  expect(listProposals(project())[0]?.status).toBe(status === "confirmed" ? "accepted" : "proposed");
 });

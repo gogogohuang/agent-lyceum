@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { projectCommonDir, projectCommonDirAllowed, repoDirFor, scratchCwd, writePolicy } from "../policy.js";
@@ -116,6 +117,7 @@ const CODEX_WEB_SEARCH = { none: "disabled", search: "cached", fetch: "live" } a
 
 export function buildCodexInvocation(raw: WakeInput): Invocation {
   const { input } = applyShipToWake(raw);
+  input.observePrompt?.(input.systemPrompt, input.userPrompt);
   const { project, agent, workDir } = input;
   const repo = input.policy ? scratchCwd(workDir) : repoDirFor(project, agent.name);
   fs.mkdirSync(workDir, { recursive: true });
@@ -177,6 +179,15 @@ export function buildCodexInvocation(raw: WakeInput): Invocation {
           const n = tokensOf(l);
           if (n !== null) tokens = n;
           inputs.line(l);
+          if (input.observeTool) {
+            try {
+              const { type, item } = JSON.parse(l);
+              if (["item.started", "item.completed"].includes(type) && ["command_execution", "mcp_tool_call", "file_change", "web_search"].includes(item?.type)) {
+                input.observeTool({ type, tool: item.type, exit: item.exit_code, status: item.status,
+                  digest: createHash("sha256").update(l).digest("hex"), content: "omitted" });
+              }
+            } catch { /* Not a tool event. */ }
+          }
         },
         usage: () => ({ ...inputs.usage(), outputTokens: tokens, sessionId, ...cumulative }),
         finish: ({ code, stdoutTail, stderrTail }) => ({ ...finishCodex(lastFile, sessionId, tokens, stdoutTail, stderrTail, code), ...inputs.usage(), ...cumulative }),

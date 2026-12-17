@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { checkRecovery } from "./recovery.js";
+import { policyDigest } from "./recovery-wake.js";
 import { diagnosticJson, maskCredentials } from "./redaction.js";
 import { requireRuntimeAccess } from "./runtime-access.js";
 import fs from "node:fs";
@@ -502,6 +504,7 @@ program
         if (!found) fail("No unfinished run to resume. Start one with: agent-lyceum run \"<task>\"");
       }
       const { dir, state } = found!;
+      if (state.recovery) checkRecovery(dir, state, policyDigest(pr, state.solo_agent!));
       if (text !== undefined || state.end_reason !== "done") assertResumeRoster(pr, state);
       // A solo run needs only its own agent's runtime, as when it started.
       await preflight(state.solo_agent ? onlyAgent(soloProject(pr, state.solo_agent), state.solo_agent) : pr);

@@ -173,6 +173,7 @@ export interface RunState {
   task_sent?: true;
   /** Set when the run was started with `run --agent <name>`: that member works alone (a resumed run keeps it). */
   solo_agent?: string;
+  recovery?: string;
   /** Agents whose finished work could not be brought into the repo yet; their work is kept on their branch. */
   blocked_integrations?: { agent: string; branch: string; reason: string; report: string }[];
   /** Snapshots of the repo taken so far (`refs/agent-lyceum/<run>/base-<n>`). */
@@ -319,6 +320,7 @@ const WireState = z
     active: z.record(z.string(), z.any()).optional(),
     wakes: z.array(z.any()).optional(),
     solo_agent: z.string().optional(),
+    recovery: z.string().regex(/^[a-f0-9]{64}$/).optional(),
     reviews: z.array(z.any()).optional(),
     implementers: z.array(z.any()).optional(),
     steps: z.array(z.object({ text: z.string(), done: z.boolean() })).optional(),
@@ -398,6 +400,9 @@ export function loadRunState(runDir: string): RunState {
     throw new Error(`Run state is invalid (${file}): ${msg}`);
   }
   assertSupportedVersion(parsed.data.schema_version, STATE_SCHEMA_VERSION, file);
+  if (!parsed.data.recovery && fs.existsSync(path.join(runDir, "recovery", "index.json"))) {
+    throw new Error("Missing recovery marker in run state");
+  }
   return normalize(parsed.data);
 }
 
