@@ -196,7 +196,7 @@ describe("solo pipeline", { timeout: 120_000 }, () => {
   it("reopens the run with the findings on changes_requested, then reviews the fix", () => {
     const t = setup({ calls: [
       { agent: "fe-member", writes: { "src/web/new.txt": "x\n" }, mail: [{ type: "done", subject: "r", outcome: "completed" }] },
-      { agent: "qa-member", result: "Missing a test.\nREVIEW_VERDICT: changes_requested" },
+      { agent: "qa-member", result: "Missing a test.\nFINDING: blocking in-scope | add a test\nREVIEW_VERDICT: changes_requested" },
       { agent: "fe-member", writes: { "src/web/fix.txt": "y\n" }, mail: [{ type: "done", subject: "fixed", outcome: "completed" }] },
       { agent: "qa-member", result: "Fixed.\nREVIEW_VERDICT: pass" },
     ] });
