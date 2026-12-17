@@ -74,7 +74,7 @@ describe("review submit / review gate", { timeout: 90_000 }, () => {
   });
 
   it("submit exits 0 on changes_requested, and the gate then refuses it", () => {
-    const t = setup("Needs work.\nREVIEW_VERDICT: changes_requested");
+    const t = setup("Needs work.\nFINDING: blocking in-scope | Needs work.\nREVIEW_VERDICT: changes_requested");
     expect(t.sync(submitArgs())).toMatchObject({ code: 0, out: expect.stringContaining("verdict: changes_requested") });
     const g = t.sync(gateArgs());
     expect(g.code).toBe(1);

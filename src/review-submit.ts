@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -7,6 +7,8 @@ import type { Invoker } from "./adapters/index.js";
 import { callAgent, resolveCallAgent } from "./call.js";
 import type { GateReason } from "./delivery-gate.js";
 import { collectFacts, type FactsProblem } from "./review-facts.js";
+import { atomicWrite } from "./fs-util.js";
+import { checkVerdict, countFindings, parseFindings } from "./review-findings.js";
 import { buildReviewPrompt, REQUIREMENTS_LIMIT } from "./review-input.js";
 import { appendEntry, attemptsFor, LedgerCorruptError, type LedgerEntry, ledgerPath, LedgerEntrySchema, readLedger } from "./review-ledger.js";
 
@@ -19,7 +21,7 @@ export type SubmitRefusal =
 
 export type SubmitResult =
   | { ok: true; entry: LedgerEntry; text: string }
-  | { ok: false; reason: SubmitRefusal | "call-failed" | "no-verdict" | "voided" | "cancelled"; detail: string };
+  | { ok: false; reason: SubmitRefusal | "call-failed" | "no-verdict" | "no-findings" | "inconsistent-verdict" | "voided" | "cancelled"; detail: string };
 
 export interface SubmitOptions {
   home: string;
@@ -86,7 +88,7 @@ const firstLine = (e: unknown): string => String((e as Error)?.message ?? e).spl
  */
 export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
   const say = o.say ?? ((s: string) => console.error(s));
-  const no = (reason: SubmitRefusal | "call-failed" | "no-verdict" | "voided" | "cancelled", detail: string): SubmitResult => ({ ok: false, reason, detail });
+  const no = (reason: Extract<SubmitResult, { ok: false }>["reason"], detail: string): SubmitResult => ({ ok: false, reason, detail });
 
   let reviewerRuntime: string;
   try {
@@ -176,6 +178,16 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
     if (!r.ok) return no("call-failed", `The review call failed: ${r.error ?? "unknown error"}. Nothing was recorded; submit again.`);
     const verdict = parseVerdict(r.text);
     if (!verdict) return no("no-verdict", "The reviewer's reply has no valid `REVIEW_VERDICT: pass|changes_requested|fail` line. Nothing was recorded; submit again.");
+    const findings = parseFindings(r.text);
+    const checked = checkVerdict(verdict, findings);
+    if (!checked.ok) {
+      return no(
+        checked.reason,
+        checked.reason === "no-findings"
+          ? "The reviewer asked for changes but its reply has no `FINDING: <blocking|nit> <in-scope|out-of-scope> | <text>` line, so nothing says what to fix. Nothing was recorded; submit again."
+          : "The reviewer said pass but also listed a blocking, in-scope finding. Nothing was recorded; submit again.",
+      );
+    }
     if (!r.used) return no("call-failed", "The call did not say which runtime answered. Nothing was recorded.");
     if (c.policy.crossRuntimeRequired && c.implRuntimes.includes(r.used.runtime)) {
       return no("runtime-policy", `The review was answered on ${r.used.runtime} after a fallback, one of the runtimes run ${run.id} ran on (${c.implRuntime}); a cross-runtime review is required, so nothing was recorded. Submit again when another runtime can answer, or pick a reviewer whose fallbacks avoid them.`);
@@ -183,8 +195,12 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
 
     // Count again just before writing: another submission may have landed meanwhile.
     const attemptNo = attemptsFor(readLedger(ledgerPath(o.home, o.project)).entries, run.id).total + 1;
+    // The full reply is kept next to the run so a later fix round can read it back; the ledger holds only its digest.
+    const replyBytes = Buffer.from(r.text, "utf8");
+    fs.mkdirSync(path.join(c.runDir, "reviews"), { recursive: true });
+    atomicWrite(path.join(c.runDir, "reviews", `${reviewId}.md`), replyBytes);
     const entry: LedgerEntry = LedgerEntrySchema.parse({
-      v: 1,
+      v: 2,
       impl_run_id: run.id,
       review_id: reviewId,
       base,
@@ -194,13 +210,17 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
       impl_runtime: c.implRuntime ?? "",
       reviewer_runtime: r.used.runtime,
       reviewer_model: r.used.model ?? null,
-      verdict,
+      verdict: checked.verdict,
       attempt_no: attemptNo,
       at: new Date().toISOString(),
+      findings: countFindings(findings),
+      verdict_adjusted: checked.adjusted !== undefined,
+      raw_verdict: verdict,
+      reply_sha256: createHash("sha256").update(replyBytes).digest("hex"),
       ...(r.usage ? { usage: { ...r.usage } } : {}),
     });
     appendEntry(ledgerPath(o.home, o.project), entry);
-    say(`Review ${reviewId}: ${verdict}`);
+    say(`Review ${reviewId}: ${checked.verdict}`);
     return { ok: true, entry, text: r.text };
   } catch (e) {
     if (e instanceof LedgerCorruptError) return no("ledger-corrupt", e.message);

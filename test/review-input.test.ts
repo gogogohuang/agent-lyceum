@@ -119,6 +119,14 @@ describe("buildReviewPrompt", () => {
     expect(system).not.toContain("fake");
   });
 
+  it("asks for FINDING lines and says nits and out-of-scope findings never justify changes_requested (spec 36 D-08)", () => {
+    const { system } = mk("t");
+    expect(system).toContain("FINDING: <blocking|nit> <in-scope|out-of-scope> | <text>");
+    expect(system).toMatch(/nit/);
+    expect(system).toMatch(/out-of-scope/);
+    expect(system).toMatch(/not (a |an )?(reason|grounds?)[^.\n]*changes_requested|never[^.\n]*changes_requested/i);
+  });
+
   it("carries base, head, digest, stat, diff and the verdict line", () => {
     const { user, system } = mk("t");
     for (const s of [base, head, "d".repeat(64), " a.txt | 1 +", "diff --git a b"]) expect(user).toContain(s);

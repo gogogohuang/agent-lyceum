@@ -970,6 +970,8 @@ const REVIEW_NEXT: Record<string, string> = {
   "reviewer-is-implementer": "Pick a reviewer that did not work on the run.",
   "call-failed": "Nothing was recorded. Submit again.",
   "no-verdict": "Nothing was recorded. Submit again.",
+  "no-findings": "Nothing was recorded. Submit again.",
+  "inconsistent-verdict": "Nothing was recorded. Submit again.",
   voided: "Nothing was recorded. Submit again.",
 };
 

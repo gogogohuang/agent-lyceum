@@ -28,7 +28,7 @@ async function dryRunSkips(): Promise<string> {
 }
 const submit = (runId: string, verdict = "pass") => submitReview({
   home: env.home, project: "demo", implRunId: runId, reviewer: "fe-member",
-  invoker: async () => reply(`REVIEW_VERDICT: ${verdict}`), say: () => {},
+  invoker: async () => reply(`${verdict === "changes_requested" ? "FINDING: blocking in-scope | needs work\n" : ""}REVIEW_VERDICT: ${verdict}`), say: () => {},
 });
 
 it("tidies a reviewed partial Solo delivery before and after clear, with deduplication and undo", async () => {
