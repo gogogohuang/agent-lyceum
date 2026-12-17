@@ -159,7 +159,8 @@ function group(playbook: string, runs: EvalRun[], ledger: Ledger) {
       personas.push(m.persona_selected ?? "none");
       missingSkills.push(...m.missing_skills);
       for (const item of m.items) {
-        const row = (loaded[item.kind] ??= { items: 0, bytes: 0, dropped: 0 });
+        const row = loaded[item.kind] ?? { items: 0, bytes: 0, dropped: 0 };
+        loaded[item.kind] = row;
         row.items++;
         row.bytes += item.bytes;
         if (item.shown === false) row.dropped++;

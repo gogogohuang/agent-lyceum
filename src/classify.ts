@@ -86,13 +86,14 @@ async function request(i: AssembleWakeInput, prompt: string, plan: Plan, invoke:
       signal,
       say: () => {},
       invoker: async (input) => {
-        const record = (plan.common_agent = {
+        const record = {
           runtime,
           model: config.model ?? null,
           usage: {} as Record<string, number>,
           output_sha256: sha256Of(""),
           duration_ms: 0,
-        });
+        };
+        plan.common_agent = record;
         const start = Date.now();
         try {
           const result: WakeResult = await invoke({ ...input, classifyOnly: true, timeoutSec: i.project.dispatcher.wake_timeout_sec });

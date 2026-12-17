@@ -3,6 +3,8 @@ import path from "node:path";
 import { assemble, personaDirs, personaInputs, type Assembled } from "./assemble.js";
 import type { ResolvedAgent, ResolvedProject } from "./config.js";
 import {
+  extractKeywords,
+  MAX_KEYWORDS,
   MEMORY_RETRIEVAL_DEFAULTS,
   retrieveMemory,
   retrieveMemoryFromRoots,
@@ -73,7 +75,9 @@ export function assembleWake(i: AssembleWakeInput): WakeAssembly {
   const preview = assemble({ plan: i.plan, taskText: i.taskText, ...(i.override ? { override: i.override } : {}), round: i.round, candidates, instructionFiles: [] });
   const extra = preview.persona ? [{ scope: "project" as const, dir: preview.persona.memoryDir }] : [];
   const memory = i.plan?.choice.memory;
-  const query = memory?.hint ? i.query + "\n" + memory.hint : i.query;
+  // Reserve at most a quarter of the keyword budget for hints, even on long mail.
+  const hint = memory?.hint ? extractKeywords(memory.hint).slice(0, MAX_KEYWORDS / 4) : [];
+  const query = hint.length ? [...extractKeywords(i.query).slice(0, MAX_KEYWORDS - hint.length), ...hint].join(" ") : i.query;
   const retrieved = retrieveMemory(query, i.agent, i.settings, i.deps, extra, memory?.scopes);
 
   // What the agent is shown for a memory is the whole block, not the bare excerpt: keep that, so a snapshot matches the prompt.
