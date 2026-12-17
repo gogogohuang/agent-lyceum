@@ -256,10 +256,10 @@ function occupancy(file: string, runId: string, n: number, total: number): Occup
 }
 
 /** lstat the config home itself and every component down to `dir`. A missing tail is fine. A symlink throws. */
-function assertRealChain(home: string, dir: string): void {
+export function assertRealChain(home: string, dir: string, label = "decision entry"): void {
   const rel = path.relative(home, dir);
   if (rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
-    throw new Error(`decision entry cannot be saved at ${dir}: the path is outside the config home`);
+    throw new Error(`${label} cannot be saved at ${dir}: the path is outside the config home`);
   }
   const parts = rel.split(path.sep).filter((p) => p.length > 0);
   let cur = home;
@@ -270,13 +270,13 @@ function assertRealChain(home: string, dir: string): void {
       st = fs.lstatSync(cur);
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === "ENOENT") {
-        if (i === 0) throw new Error(`decision entry cannot be saved at ${dir}: ${cur} is not a directory`);
+        if (i === 0) throw new Error(`${label} cannot be saved at ${dir}: ${cur} is not a directory`);
         return;
       }
-      throw new Error(`decision entry cannot be saved at ${dir}: ${(err as Error).message}`);
+      throw new Error(`${label} cannot be saved at ${dir}: ${(err as Error).message}`);
     }
-    if (st.isSymbolicLink()) throw new Error(`decision entry cannot be saved at ${dir}: ${cur} is a symlink`);
-    if (!st.isDirectory()) throw new Error(`decision entry cannot be saved at ${dir}: ${cur} is not a directory`);
+    if (st.isSymbolicLink()) throw new Error(`${label} cannot be saved at ${dir}: ${cur} is a symlink`);
+    if (!st.isDirectory()) throw new Error(`${label} cannot be saved at ${dir}: ${cur} is not a directory`);
   }
 }
 

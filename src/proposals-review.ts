@@ -6,10 +6,12 @@ import { fingerprint, listMemoryFiles, tidyStamp, tidyWorkDir, wakeWithRollback 
 import { memoryDirs, proposalsDir, recordsDir } from "./policy.js";
 import { buildReviewPrompts } from "./prompt.js";
 import { checkDecisions, listProposals, pendingProposals, proposalStatusOf } from "./proposals.js";
+import { prepareIndependentReview } from "./proposal-reviewer.js";
 import { recordsOverBudget } from "./records.js";
 
 export interface ReviewOptions {
   project: ResolvedProject;
+  reviewer?: string;
   invoker?: Invoker;
   signal?: AbortSignal;
   say?: (line: string) => void;
@@ -29,8 +31,7 @@ export interface ReviewResult {
 export const reviewReportFile = (project: ResolvedProject, stamp: string): string => path.join(proposalsDir(project), ".reviews", `${stamp}.md`);
 
 /**
- * Wake the project's lead once to decide the pending proposals (spec 30, D-14). This function writes nothing itself and
- * decides nothing: the lead does, inside the same all-or-nothing wake a memory tidy uses, and a decision that is incomplete,
+ * The lead decides directly, or the host saves a read-only reviewer’s findings. In both paths an incomplete decision,
  * a record or proposal that disappeared, or a records kind over its budget puts everything back. The caller holds the
  * project's exclusive lock. It never goes through the guard.
  */
@@ -45,10 +46,16 @@ export async function reviewProposals(o: ReviewOptions): Promise<ReviewResult> {
   if (!lead) return { status: "failed", accepted: 0, rejected: 0, problems: [`the lead "${project.lead}" is not an agent of the project`] };
   const pDir = proposalsDir(project);
   const rDir = recordsDir(project);
-  fs.mkdirSync(path.join(pDir, ".reviews"), { recursive: true }); // D-18: runtimes only get directories that exist
-  fs.mkdirSync(rDir, { recursive: true });
 
-  const report = reviewReportFile(project, stamp);
+  let independent: ReturnType<typeof prepareIndependentReview> | undefined;
+  try {
+    if (o.reviewer !== undefined) independent = prepareIndependentReview(project, pending, o.reviewer);
+  } catch (e) {
+    return { status: "failed", accepted: 0, rejected: 0, problems: [(e as Error).message] };
+  }
+  fs.mkdirSync(path.join(pDir, ".reviews"), { recursive: true });
+  fs.mkdirSync(rDir, { recursive: true });
+  const report = reviewReportFile(project, independent ? stamp + "-" + independent.id : stamp);
   const statusBefore = new Map(pending.map((p) => [p.file, p.status ?? "proposed"]));
   const hashBefore = fingerprint(pDir);
   const decidedBefore = new Set(
@@ -58,19 +65,24 @@ export async function reviewProposals(o: ReviewOptions): Promise<ReviewResult> {
   );
   const recordsBefore = listMemoryFiles(rDir).map((f) => f.rel);
 
-  say(`reviewing ${pending.length} proposal(s) with ${project.lead} …`);
+  say(`reviewing ${pending.length} proposal(s) with ${independent?.agent.name ?? project.lead} …`);
   const woke = await wakeWithRollback({
     project,
     agentName: project.lead,
     dirs: [rDir, pDir],
-    allowDirs: [rDir, pDir],
+    allowDirs: independent ? [] : [rDir, pDir],
+    promptOnlyReviewer: independent?.agent,
     others: memoryDirs(lead).filter((d) => fs.existsSync(d)),
     othersLabel: "not the records or the proposals",
-    workDir: tidyWorkDir(project, stamp, `review-${project.lead}`),
-    prompts: buildReviewPrompts(project, lead, report),
+    workDir: tidyWorkDir(project, stamp, `review-${independent?.id ?? project.lead}`),
+    prompts: independent?.prompts ?? buildReviewPrompts(project, lead, report),
     invoker: o.invoker,
     signal: o.signal,
-    check: () => {
+    check: (result) => {
+      if (independent) {
+        o.signal?.throwIfAborted();
+        independent.save(result, report, stamp);
+      }
       const problems: string[] = [];
       // Layer 1 of D-09, the same function a lead's `done` uses.
       for (const d of checkDecisions(listProposals(project), project)) problems.push(`${d.file}: ${d.problem}`);

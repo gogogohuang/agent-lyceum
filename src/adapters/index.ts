@@ -45,6 +45,10 @@ export const realInvoker: Invoker = async (input) => {
   if (!result.ok && result.error && !result.timedOut && !result.cancelled) {
     result.error = `${inv.cmd} failed (${result.kind ?? "unknown"}, exit ${result.exitCode ?? "unavailable"})`;
   }
+  if (input.classifyOnly && result.ok) {
+    result.invokedRuntime = inv.cmd === "claude" ? "claude-code" : inv.cmd;
+    result.invokedModel = input.agent.model;
+  }
   return result;
 };
 
