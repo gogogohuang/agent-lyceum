@@ -11,7 +11,7 @@ import { readableError, resultRows, splitNote } from "./prose";
 import { ProgressSummary } from "./ProgressSummary";
 import { isRunControlLocked, tidyBadge } from "./run-state";
 import { TidyBadge } from "./TidyBadge";
-import { cacheText, focusReport, openReports, progress, runElapsed, runLabel, tokenText, workingAgents } from "./view";
+import { awaitsReview, cacheText, focusReport, openReports, progress, runElapsed, runLabel, tokenText, workingAgents } from "./view";
 
 export function ProjectView({
   name,
@@ -285,5 +285,6 @@ function when(iso: string): string {
 function stateClass(run: Run): string {
   if (run.state === "running") return "text-signal";
   if (run.outcome === "failed") return "text-failed";
+  if (awaitsReview(run)) return "text-warn";
   return "text-ink";
 }

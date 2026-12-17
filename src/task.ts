@@ -122,8 +122,10 @@ export function prepareTask(opts: { text?: string; file?: string; cwd: string; r
 export const TASK_POINTER_PREFIX = "The task is large (";
 
 export function taskMessageBody(task: PreparedTask): { subject: string; body: string } {
-  const first = task.content.split("\n").find((l) => l.trim()) ?? "Task";
-  const subject = first.replace(/^#+\s*/, "").slice(0, 80);
+  // A leading `---` block (persona:/skills:) is directives, not a title.
+  const text = task.content.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, "");
+  const first = text.split("\n").find((l) => l.trim()) ?? "Task";
+  const subject = first.replace(/^#+\s*/, "").replace(/\r$/, "").slice(0, 80);
   if (task.inline) return { subject, body: task.content };
   return {
     subject,

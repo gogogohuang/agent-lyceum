@@ -388,10 +388,11 @@ describe("status: wake usage that is not known (#264)", () => {
 
   it("keeps usage_baselines out of the status report", () => {
     env = makeEnv();
-    writeRun(env, { end_reason: "done", usage_baselines: { lead: { thread_id: "t-1", output_tokens: 5 } } });
+    writeRun(env, { end_reason: "done", usage_baselines: { lead: { thread_id: "baseline-thread-marker", output_tokens: 5 } } });
     const report = buildStatusReport(env.project(), undefined, NOW);
     expect(JSON.stringify(report)).not.toContain("usage_baselines");
-    expect(JSON.stringify(report)).not.toContain("t-1");
+    // A marker no temp-dir name can contain: the old "t-1" matched `agent-lyceum-test-` followed by a random name starting with 1 (about 1 run in 60).
+    expect(JSON.stringify(report)).not.toContain("baseline-thread-marker");
   });
 });
 
