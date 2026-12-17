@@ -437,6 +437,9 @@ export class RunSession {
         state.done_rejections = 0;
         state.verify_rejections = undefined;
         state.verify_rejected = undefined;
+        // The earlier review judged the earlier head; the follow-up's work has not been reviewed.
+        state.review = undefined;
+        state.needs_human_review = undefined;
         // The progress so far stays shown: the follow-up's own steps are added after it.
         state.step_base = resume.steps;
         if (followupReviewTarget) state.review_target = followupReviewTarget;

@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { listRunLocks } from "../src/project-lock.js";
 import { loadRunState, newRunState, saveRunState } from "../src/run-store.js";
-import { makeEnv, write, type TestEnv } from "./helpers.js";
+import { initGitRepo, makeEnv, write, type TestEnv } from "./helpers.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const cli = path.join(here, "..", "src", "cli.ts");
@@ -156,5 +156,43 @@ describe("call", { timeout: 60_000 }, () => {
     expect(unknown.err).toMatch(/Global agents: .*pm/);
     expect(t.sync(["call", "pm"]).code).toBe(1);
     expect(t.sync(["call", "pm", "x", "--task-file", "y.md"]).err).toMatch(/either/);
+  });
+});
+
+describe("solo pipeline", { timeout: 120_000 }, () => {
+  const enablePipeline = () => env.editProjectYaml((y) => `${y.trimEnd()}\nsolo:\n  pipeline:\n    enabled: true\n    reviewer: qa-member\n`);
+  const lastRun = () => {
+    const runs = env.project().paths.runs;
+    const [id] = fs.readdirSync(runs);
+    return loadRunState(path.join(runs, id!));
+  };
+
+  it("reviews a finished solo run with the configured reviewer and records the pass", () => {
+    const t = setup({ calls: [
+      { agent: "fe-member", writes: { "src/web/new.txt": "x\n" }, mail: [{ type: "done", subject: "r", outcome: "completed" }] },
+      { agent: "qa-member", result: "Looks right.\nREVIEW_VERDICT: pass" },
+    ] });
+    initGitRepo(env.repo);
+    enablePipeline();
+    const r = t.sync(["run", "add a file", "--agent", "fe-member", "-p", "demo"]);
+    expect(r.out).toContain("review: pass");
+    expect(r.code).toBe(0);
+    expect(lastRun()).toMatchObject({ outcome: "completed", review: "pass", needs_human_review: false });
+  });
+
+  it("reopens the run with the findings on changes_requested, then reviews the fix", () => {
+    const t = setup({ calls: [
+      { agent: "fe-member", writes: { "src/web/new.txt": "x\n" }, mail: [{ type: "done", subject: "r", outcome: "completed" }] },
+      { agent: "qa-member", result: "Missing a test.\nREVIEW_VERDICT: changes_requested" },
+      { agent: "fe-member", writes: { "src/web/fix.txt": "y\n" }, mail: [{ type: "done", subject: "fixed", outcome: "completed" }] },
+      { agent: "qa-member", result: "Fixed.\nREVIEW_VERDICT: pass" },
+    ] });
+    initGitRepo(env.repo);
+    enablePipeline();
+    const r = t.sync(["run", "add a file", "--agent", "fe-member", "-p", "demo"]);
+    expect(r.out).toContain("review: pass (2 rounds)");
+    const state = lastRun();
+    expect(state).toMatchObject({ review: "pass", needs_human_review: false });
+    expect(state.reopened).toHaveLength(1);
   });
 });

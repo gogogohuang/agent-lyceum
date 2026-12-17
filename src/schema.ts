@@ -288,6 +288,8 @@ export const ProjectConfig = z
           .object({
             enabled: z.boolean().default(false),
             max_review_rounds: z.number().int().min(1).max(2).default(2),
+            /** The agent that reviews a finished solo run: a name `review submit --reviewer` accepts (a project `reviewers` entry, a project agent or a global-library agent). Required when `enabled`. */
+            reviewer: z.string().min(1).optional(),
           })
           .strict()
           .optional(),
