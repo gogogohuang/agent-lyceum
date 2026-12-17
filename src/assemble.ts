@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { buildManifest, sha256Of, type BuiltManifest, type ManifestItemInput } from "./context-manifest.js";
-import { parsePersonaMeta, scorePersonas, selectPersona, type PersonaInput } from "./persona.js";
+import { parsePersonaMeta, scorePersonas, selectPersona, type PersonaInput, type PersonaMeta } from "./persona.js";
 import { resolveSkills, type ResolvedSkill, type SkillRoot } from "./skills.js";
 
 export interface PersonaCandidate {
@@ -41,13 +41,26 @@ const readIf = (file: string): string | undefined => {
 };
 
 /** The candidates that may be chosen by score (never a `*-reviewer`), with the metadata from their persona.yaml. */
-export function personaInputs(candidates: readonly PersonaCandidate[]): PersonaInput[] {
+export function personaInputs(candidates: readonly PersonaCandidate[], warnings: string[] = []): PersonaInput[] {
   return candidates
     .filter((c) => !c.name.endsWith("-reviewer"))
     .map((c) => {
-      const yaml = readIf(path.join(c.dir, "persona.yaml"));
-      return { name: c.name, memory: c.memory, ...(yaml !== undefined ? { meta: parsePersonaMeta(yaml) } : {}) };
+      const meta = readMeta(c, warnings);
+      return { name: c.name, memory: c.memory, ...(meta ? { meta } : {}) };
     });
+}
+
+/** A persona.yaml that does not parse is skipped with a warning: one bad file must not switch off assembly for every task. */
+function readMeta(c: PersonaCandidate, warnings: string[]): PersonaMeta | undefined {
+  const yaml = readIf(path.join(c.dir, "persona.yaml"));
+  if (yaml === undefined) return undefined;
+  try {
+    return parsePersonaMeta(yaml);
+  } catch (e) {
+    const w = `persona.yaml of ${c.name} ignored: ${(e as Error).message.split("\n")[0]}`;
+    if (!warnings.includes(w)) warnings.push(w);
+    return undefined;
+  }
 }
 
 /**
@@ -55,7 +68,8 @@ export function personaInputs(candidates: readonly PersonaCandidate[]): PersonaI
  * A `*-reviewer` is never chosen by score (the reviewer comes from config); an explicit `persona:` may name any candidate.
  */
 export function assemble(i: AssembleInput): Assembled {
-  const scores = scorePersonas(i.taskText, personaInputs(i.candidates));
+  const warnings: string[] = [];
+  const scores = scorePersonas(i.taskText, personaInputs(i.candidates, warnings));
   const wanted = i.override === "none" ? undefined : (i.override ?? selectPersona(scores));
   const chosen = wanted ? i.candidates.find((c) => c.name === wanted) : undefined;
   const agentMd = chosen ? path.join(chosen.dir, "AGENT.md") : undefined;
@@ -75,8 +89,7 @@ export function assemble(i: AssembleInput): Assembled {
     items.push({ id: m.id, kind: "memory", source: m.source, sha256: sha256Of(m.text), reason: "retrieval", scope: m.scope, score: m.score, text: m.text });
   }
   // A persona's own skills only come with a persona that is actually loaded.
-  const personaYaml = chosen && text !== undefined ? readIf(path.join(chosen.dir, "persona.yaml")) : undefined;
-  const personaSkills = personaYaml !== undefined ? parsePersonaMeta(personaYaml).skills : [];
+  const personaSkills = chosen && text !== undefined ? (readMeta(chosen, warnings)?.skills ?? []) : [];
   const taskSet = new Set(i.taskSkills ?? []);
   const skillNames = [...new Set([...(i.taskSkills ?? []), ...personaSkills])];
   const resolved = resolveSkills(skillNames, i.skillRoots ?? []);
@@ -92,6 +105,7 @@ export function assemble(i: AssembleInput): Assembled {
     ...(chosen && text !== undefined ? { selected: chosen.name } : {}),
     ...(i.override ? { override: i.override } : {}),
     missingSkills: resolved.missing,
+    warnings,
   });
   return { manifest, skills, ...(chosen && agentMd && text !== undefined ? { persona: { name: chosen.name, agentMd, text, memoryDir: path.join(chosen.dir, "memory") } } : {}) };
 }

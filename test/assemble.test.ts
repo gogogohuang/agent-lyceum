@@ -143,4 +143,23 @@ describe("personaDirs", () => {
     expect(a.manifest.snapshots.get(a.manifest.items.find((i) => i.kind === "skill")!.sha256)).toBe("indented first line");
     expect(a.persona?.text.trim()).toBe("# frontend");
   });
+
+  it("a persona.yaml that does not parse is ignored with a warning; it does not stop the other candidates or the skills", () => {
+    const root = tmp();
+    const bad = persona(root, "broken", "skills: lint\n");
+    const fe = persona(root, "frontend", 'keywords: ["rsuite"]\nskills: ["verify"]\n');
+    const sk = tmp();
+    write(path.join(sk, "verify", "SKILL.md"), "v\n");
+    const a = assemble({
+      taskText: "rsuite", override: "frontend", round: 1, instructionFiles: [],
+      candidates: [{ name: "broken", dir: bad, memory: 0 }, { name: "frontend", dir: fe, memory: 0 }],
+      skillRoots: [{ scope: "project", dir: sk }],
+    });
+    expect(a.persona?.name).toBe("frontend");
+    expect(a.skills.map((s) => s.name)).toEqual(["verify"]);
+    expect(a.manifest.warnings).toEqual([expect.stringContaining("broken")]);
+    const brokenChosen = assemble({ taskText: "x", override: "broken", round: 1, instructionFiles: [], candidates: [{ name: "broken", dir: bad, memory: 0 }] });
+    expect(brokenChosen.persona?.name).toBe("broken");
+    expect(brokenChosen.skills).toEqual([]);
+  });
 });

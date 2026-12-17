@@ -31,6 +31,8 @@ export interface ContextManifest {
   persona_override: string | null;
   /** Skills a task or the chosen persona asked for that no skill folder had. */
   missing_skills: string[];
+  /** Things that were skipped rather than failing the wake, e.g. a persona.yaml that does not parse. */
+  warnings: string[];
   /** Over every item except the ones the selector dropped (runtime-loaded items count: their content shapes the run). */
   context_sha256: string;
 }
@@ -52,6 +54,7 @@ export function buildManifest(i: {
   selected?: string;
   override?: string;
   missingSkills?: string[];
+  warnings?: string[];
 }): BuiltManifest {
   const sorted = [...i.items].sort((a, b) => a.source.localeCompare(b.source));
   const snapshots = new Map(sorted.map((x) => [x.sha256, x.text] as const));
@@ -65,9 +68,22 @@ export function buildManifest(i: {
     persona_selected: i.selected ?? null,
     persona_override: i.override ?? null,
     missing_skills: i.missingSkills ?? [],
+    warnings: i.warnings ?? [],
     context_sha256: contextHash(items),
     snapshots,
   };
+}
+
+/** Write through a temporary name and rename, so an interrupted write never leaves a half-written record under the real name. */
+function writeAtomic(file: string, text: string): void {
+  const tmp = `${file}.${process.pid}.tmp`;
+  try {
+    fs.writeFileSync(tmp, text);
+    fs.renameSync(tmp, file);
+  } catch (e) {
+    fs.rmSync(tmp, { force: true });
+    throw e;
+  }
 }
 
 /** Writes `context-manifest.json` and, next to it, one `content/<sha256>.txt` per item: the manifest says what was shown, the snapshot says what it said. */
@@ -77,10 +93,10 @@ export function writeManifest(stageDir: string, m: BuiltManifest | ContextManife
   if (snapshots?.size) {
     const dir = path.join(stageDir, "content");
     fs.mkdirSync(dir, { recursive: true });
-    for (const [sha, text] of snapshots) fs.writeFileSync(path.join(dir, `${sha}.txt`), text);
+    for (const [sha, text] of snapshots) writeAtomic(path.join(dir, `${sha}.txt`), text);
   }
   const file = path.join(stageDir, "context-manifest.json");
-  fs.writeFileSync(file, `${JSON.stringify(plain, null, 2)}\n`);
+  writeAtomic(file, `${JSON.stringify(plain, null, 2)}\n`);
   return file;
 }
 

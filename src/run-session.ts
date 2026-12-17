@@ -26,7 +26,7 @@ import { coordinatePolicy, ensureReviewerProposalDir, inboxDir, osSandboxAvailab
 import { environmentFactItems, resolveConfiguredProviders } from "./context-resolve.js";
 import { taskReferences } from "./task-references.js";
 import { contextItemBytes, type ContextItem } from "../packages/lyceum-ctx-tool/src/core/context-select.js";
-import { memoryRetrievalItems, memoryRetrievalQuery } from "./memory-retrieval-context.js";
+import { memoryRetrievalIds, memoryRetrievalItems, memoryRetrievalQuery } from "./memory-retrieval-context.js";
 import { assembleWake, PIPELINE_MEMORY_DEFAULTS } from "./assemble-wake.js";
 import { sealManifest, writeManifest, type BuiltManifest } from "./context-manifest.js";
 import { stageLogger } from "./stage-log.js";
@@ -71,11 +71,13 @@ export function followupAcceptance(taskFile: string): string {
 
 /** Metrics shape for a successful #212 retrieval (ids only — never excerpt/path). */
 function memoryRetrievalMetricFromResult(result: MemoryRetrievalResult): WakeMemoryRetrievalMetric {
+  // The same ids the context selector uses, so a repeated `scope:file` stays two entries in the included/excluded accounting.
+  const ids = memoryRetrievalIds(result);
   const metric: Exclude<WakeMemoryRetrievalMetric, { error: "exception" }> = {
     durationMs: Math.round(result.durationMs),
     candidates: result.candidates,
-    retrieved: result.entries.map((e) => ({
-      id: `memret:${e.id}`,
+    retrieved: result.entries.map((e, n) => ({
+      id: ids[n]!,
       score: e.score,
       reasons: [...e.reasons],
     })),
@@ -1067,9 +1069,13 @@ export class RunSession {
         let retrieved: MemoryRetrievalResult;
         if (pipelineAssemble) {
           // Read from the run's own copy of the task, so a wake after review feedback or a resume keeps the same override.
-          // The original task's lines, plus the latest follow-up's (`resume --task-file`): a follow-up may ask for other skills or persona.
-          const followupText = readFileCapped(path.join(runDir, "followups", `${state.reopened?.length ?? 1}.md`), 64 * 1024)?.text;
-          const directives = taskDirectives(userTask?.text ?? "", followupText);
+          // The original task's lines plus every follow-up's (`resume --task-file`; an automatic fix follow-up has none and changes nothing).
+          // Read with the task-file cap, not the 64 KB prompt cap: a long task must not push its closing `---` out of view.
+          const readDirective = (f: string) => readFileCapped(f, TASK_FILE_MAX)?.text ?? "";
+          const followupFiles = fs.existsSync(path.join(runDir, "followups"))
+            ? fs.readdirSync(path.join(runDir, "followups")).filter((f) => /^\d+\.md$/.test(f)).sort((a, b) => parseInt(a, 10) - parseInt(b, 10))
+            : [];
+          const directives = taskDirectives(readDirective(path.join(runDir, "task.md")) || (userTask?.text ?? ""), followupFiles.map((f) => readDirective(path.join(runDir, "followups", f))));
           const taskPersona = directives.persona;
           stageLogger(log).start("assemble", { agent: agent.name, round: state.rounds + 1 });
           const a = assembleWake({
@@ -1130,6 +1136,7 @@ export class RunSession {
         persona: assembledPersona?.name ?? null,
         skills: sealed.items.filter((x) => x.kind === "skill" && x.shown).map((x) => x.id.slice("skill:".length)),
         missing_skills: sealed.missing_skills,
+        warnings: sealed.warnings,
         // Everything the selector dropped, manifest item or not (a provider block, a queued mail title).
         dropped: [...dropped],
         context_sha256: sealed.context_sha256,

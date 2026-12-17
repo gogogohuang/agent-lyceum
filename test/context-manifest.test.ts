@@ -48,6 +48,15 @@ describe("context manifest", () => {
     expect(sealManifest(m, new Set(["instructions:AGENTS.md"])).items[0]!.shown).toBeNull();
     expect(m.context_sha256).not.toBe(buildManifest({ round: 1, items: [], candidates: [] }).context_sha256);
   });
+  it("writes through a temporary file, so a rewrite never leaves a half-written record or a stray .tmp", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cm-"));
+    const m = buildManifest({ round: 1, items: [item("a.md", "x")], candidates: [] });
+    writeManifest(dir, m);
+    writeManifest(dir, sealManifest(m, new Set(["memret:a.md"])));
+    expect(fs.readdirSync(dir).sort()).toEqual(["content", "context-manifest.json"]);
+    expect(fs.readdirSync(path.join(dir, "content"))).toEqual([`${sha256Of("x")}.txt`]);
+    expect(JSON.parse(fs.readFileSync(path.join(dir, "context-manifest.json"), "utf8")).items[0].shown).toBe(false);
+  });
   it("records skills that were asked for but not found", () => {
     expect(buildManifest({ round: 1, items: [], candidates: [], missingSkills: ["nope"] }).missing_skills).toEqual(["nope"]);
   });

@@ -57,13 +57,14 @@ export function parseTaskSkills(content: string): string[] {
 }
 
 /**
- * What a task asks for besides its text: the original task's `persona:` and `skills:`, with the latest follow-up added.
- * A follow-up's persona line wins; its skills are added to the original's (each name once).
+ * What a task asks for besides its text: the original task's `persona:` and `skills:`, with every follow-up added in order.
+ * The latest `persona:` line wins; skills accumulate (each name once). A follow-up with no front matter changes nothing.
  */
-export function taskDirectives(original: string, followup?: string): { persona: string | undefined; skills: string[] } {
+export function taskDirectives(original: string, followups: readonly string[] = []): { persona: string | undefined; skills: string[] } {
+  const all = [original, ...followups];
   return {
-    persona: (followup !== undefined ? parseTaskPersona(followup) : undefined) ?? parseTaskPersona(original),
-    skills: [...new Set([...parseTaskSkills(original), ...(followup !== undefined ? parseTaskSkills(followup) : [])])],
+    persona: all.map(parseTaskPersona).reduce<string | undefined>((acc, p) => p ?? acc, undefined),
+    skills: [...new Set(all.flatMap(parseTaskSkills))],
   };
 }
 

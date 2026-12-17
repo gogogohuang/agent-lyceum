@@ -41,12 +41,18 @@ describe("parseTaskSkills", () => {
 });
 
 describe("taskDirectives", () => {
-  it("a follow-up adds its skills to the original task's and its persona line wins", () => {
+  it("follow-ups add their skills to the original task's and the latest persona line wins; one without directives changes nothing", () => {
     const first = "---\npersona: frontend\nskills: [lint]\n---\nbody";
     expect(taskDirectives(first)).toEqual({ persona: "frontend", skills: ["lint"] });
-    expect(taskDirectives(first, "---\nskills: [deploy, lint]\n---\nmore")).toEqual({ persona: "frontend", skills: ["lint", "deploy"] });
-    expect(taskDirectives(first, "---\npersona: none\n---\nmore")).toEqual({ persona: "none", skills: ["lint"] });
-    expect(taskDirectives("plain", undefined)).toEqual({ persona: undefined, skills: [] });
+    expect(taskDirectives(first, ["---\nskills: [deploy, lint]\n---\nmore"])).toEqual({ persona: "frontend", skills: ["lint", "deploy"] });
+    expect(taskDirectives(first, ["---\npersona: none\n---\nmore"])).toEqual({ persona: "none", skills: ["lint"] });
+    expect(taskDirectives("plain", [])).toEqual({ persona: undefined, skills: [] });
+  });
+  it("a later follow-up that only carries review findings does not drop what an earlier one asked for", () => {
+    const first = "---\nskills: [lint]\n---\nbody";
+    const user = "---\npersona: none\nskills: [verify]\n---\nfollow up";
+    const autoFix = "Review findings to fix:\n- something";
+    expect(taskDirectives(first, [user, autoFix])).toEqual({ persona: "none", skills: ["lint", "verify"] });
   });
 });
 

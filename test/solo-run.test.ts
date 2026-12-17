@@ -320,6 +320,17 @@ describe("solo pipeline: assemble per task", () => {
     }
     expect(manifest.items.some((i: { kind: string; shown: boolean }) => i.kind === "memory" && i.shown)).toBe(true);
   });
+  it("wake metrics give the agent's lint.md and the persona's lint.md separate ids too", async () => {
+    const { runDir } = await firstWake("change src/Button.tsx to use the rsuite Button", true, (s) => {
+      const own = path.join(s.project.paths.agentsDir, "fe-member", "memory");
+      s.project.agents["fe-member"]!.memory.project = own;
+      write(path.join(own, "lint.md"), "rsuite lint from the agent\n");
+    });
+    const row = JSON.parse(fs.readFileSync(path.join(runDir, "wake-metrics.jsonl"), "utf8").split("\n").filter(Boolean)[0]!);
+    const ids: string[] = row.memoryRetrieval.retrieved.map((r: { id: string }) => r.id);
+    expect(ids.length).toBeGreaterThan(1);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
   it("a manifest that cannot be written is reported on the event and does not stop the run", async () => {
     const { runDir } = await firstWake("change src/Button.tsx to use the rsuite Button", true, (s) => {
       write(path.join(s.runDir, "stages", "assemble-r1"), "in the way: a file where the folder should be\n");
