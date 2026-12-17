@@ -180,6 +180,19 @@ describe("solo pipeline", { timeout: 120_000 }, () => {
     expect(lastRun()).toMatchObject({ outcome: "completed", review: "pass", needs_human_review: false });
   });
 
+  it("does not finish partial pending review under verify.cross_runtime; a refused review is left to a human", () => {
+    // One agent plus `cross_runtime: true` is the project shape that makes a Solo delivery wait for review (require_solo_review).
+    const t = setup({ calls: [{ agent: "lead", writes: { "src/web/new.txt": "x\n" }, mail: [{ type: "done", subject: "r", outcome: "completed" }] }] });
+    initGitRepo(env.repo);
+    env.editProjectYaml((y) => `${y.replace(/ {2}fe-member:[\s\S]*$/, "").trimEnd()}\nverify:\n  cross_runtime: true\nsolo:\n  pipeline:\n    enabled: true\n    reviewer: qa-member\n`);
+    const r = t.sync(["run", "add a file", "-p", "demo"]);
+    // qa-member runs on the implementer's runtime, so the cross-runtime policy refuses the review: that is skipped, never a deadlock.
+    expect(r.out).toContain("review: skipped");
+    expect(r.out).toContain("needs a human review");
+    expect(lastRun()).toMatchObject({ outcome: "completed", review: "skipped", needs_human_review: true });
+    expect(lastRun().outcome_note ?? "").not.toContain("pending review");
+  });
+
   it("reopens the run with the findings on changes_requested, then reviews the fix", () => {
     const t = setup({ calls: [
       { agent: "fe-member", writes: { "src/web/new.txt": "x\n" }, mail: [{ type: "done", subject: "r", outcome: "completed" }] },

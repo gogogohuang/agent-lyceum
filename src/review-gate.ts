@@ -90,7 +90,11 @@ export function teamRunFindings(project: ResolvedProject): { level: "info" | "wa
   if (soloAgent) {
     return [
       { level: "info", message: `Runs default to Solo with ${soloAgent}.` },
-      ...(project.verify?.require_solo_review ? [{ level: "warn" as const, message: SOLO_REVIEW_PENDING }] : []),
+      ...(project.pipeline.enabled
+        ? [{ level: "info" as const, message: `The solo pipeline reviews each delivery with ${project.pipeline.reviewer ?? "(no reviewer set)"} after the run, up to ${project.pipeline.maxReviewRounds} review round(s); the run itself does not wait for it.` }]
+        : project.verify?.require_solo_review
+          ? [{ level: "warn" as const, message: SOLO_REVIEW_PENDING }]
+          : []),
     ];
   }
   const lead = project.agents[project.lead];

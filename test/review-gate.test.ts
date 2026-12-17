@@ -194,3 +194,21 @@ describe("crossRuntimeBlock with the solo pipeline", () => {
     expect(crossRuntimeBlock(p, authored, "worktree")).toContain("external review");
   });
 });
+
+describe("teamRunFindings for a one-agent project", () => {
+  const solo = (pipeline: boolean) => {
+    const p = project({ lead: "claude-code" });
+    p.pipeline = { enabled: pipeline, maxReviewRounds: 2, ...(pipeline ? { reviewer: "frontend-reviewer" } : {}) };
+    p.verify = { max_rejections: 2, bind_task: false, cross_runtime: true, require_solo_review: true, commands: [] };
+    return p;
+  };
+  it("warns that a delivery waits for review when the pipeline is off", () => {
+    expect(teamRunFindings(solo(false)).map((f) => f.level)).toEqual(["info", "warn"]);
+  });
+  it("says the pipeline reviews each delivery, and does not warn, when it is on", () => {
+    const found = teamRunFindings(solo(true));
+    expect(found.map((f) => f.level)).toEqual(["info", "info"]);
+    expect(found[1]!.message).toContain("frontend-reviewer");
+    expect(found[1]!.message).toContain("2");
+  });
+});

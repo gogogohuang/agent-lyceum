@@ -901,6 +901,8 @@ export class RunSession {
     const { project, state } = this;
     const mode = this.opts.plan.mode === "worktree" ? "worktree" : "shared";
     if (!project.solo) return crossRuntimeBlock(project, state, mode);
+    // The solo pipeline reviews the delivery itself once the run has ended, so the run does not wait for a review.
+    if (project.pipeline.enabled) return undefined;
     if (state.review_target) return undefined;
     const ws = this.leadSpace;
     const base = ws?.base ?? state.base_sha;
