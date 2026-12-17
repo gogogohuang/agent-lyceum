@@ -81,6 +81,22 @@ git add .agents/skills .claude/skills
 
 If the repository already has a `.claude/skills` folder, move its contents into `.agents/skills` first: `ln -s` would otherwise put the link inside it. Git symlinks need extra setup on Windows, which has not been tested.
 
+## Solo pipeline
+
+`solo.pipeline` in `project.yaml` turns a solo run into assemble, implement, review, fix, with the review done by an independent reviewer. It is off by default.
+
+```yaml
+solo:
+  pipeline:
+    enabled: true
+    max_review_rounds: 2   # 1 or 2 (default 2)
+    reviewer: frontend-reviewer   # required when enabled: the read-only reviewer agent
+```
+
+- With it on, a one-agent project with `verify.cross_runtime: true` no longer ends `partial` waiting for review: the run ends `completed` and the pipeline reviews it, so read `review` (`pass`, `exhausted`, `fail`, `skipped`) and `needs_human_review` instead of trusting `completed`. Details: [Solo pipeline](commands.md#solo-pipeline).
+- **Upgrade order.** An agent-lyceum build that does not know `solo.pipeline` rejects the file (`Unrecognized key`). Upgrade the CLI everywhere it runs first, then edit `project.yaml`. `doctor` prints a note while the key is present.
+- Persona selection uses an optional `agents/<name>/persona.yaml` (`scope`, `keywords`); keep keyword lists short, because the score is the fraction of listed keywords found in the task.
+
 ## Parallel instances
 
 A lead can run one member as several instances at once; see [Parallel instances of one member](how-it-works.md#parallel-instances-of-one-member). The only setting is optional:
