@@ -11,6 +11,7 @@ import { restoreMemory, tidyMemory, tidyStamp, type Layer } from "./memory-tidy.
 import { describeProposals, pendingProposals } from "./proposals.js";
 import { fromPr } from "./proposals-from-pr.js";
 import { collectFacts, gateWithFacts } from "./review-facts.js";
+import { exportRun } from "./export-run.js";
 import { submitReview } from "./review-submit.js";
 import { createRunLog } from "./run-log.js";
 import { runPipelineReview } from "./solo-pipeline-run.js";
@@ -629,6 +630,20 @@ function clearMerged(pr: ResolvedProject, opts: { dryRun: boolean; olderThan?: s
   for (const s of skipped) console.log(`  skipped       ${s.runId}: ${s.reason}`);
   console.log(`${opts.dryRun ? "Dry run: would clear" : "Cleared"} ${deleted} run(s); ${skipped.length} skipped (they still hold work that is not in the repo, or are in use).`);
 }
+
+program
+  .command("export <run>")
+  .description("Print a run's stage records (stage, review, fix, verify and done events, context manifests, review ledger entries) as JSONL")
+  .option("-p, --project <name>")
+  .action((runQuery: string, opts: { project?: string }) => {
+    try {
+      const pr = loadProject(opts.project);
+      const run = findRun(pr, runQuery);
+      for (const line of exportRun(run.dir, { runId: run.state.run_id, ledgerFile: ledgerPath(pr.home, pr.name) })) console.log(line);
+    } catch (e) {
+      fail((e as Error).message);
+    }
+  });
 
 program
   .command("clear [run-id]")
@@ -1427,7 +1442,7 @@ evalCmd
 const HELP_LAYERS: Record<string, string[]> = {
   "Project:": ["init", "project"],
   "Diagnose:": ["doctor", "status", "eval"],
-  "Run:": ["run", "resume", "clear", "call", "tidy", "proposals", "review"],
+  "Run:": ["run", "resume", "clear", "export", "call", "tidy", "proposals", "review"],
   "Try it:": ["demo"],
 };
 for (const [heading, names] of Object.entries(HELP_LAYERS)) for (const c of program.commands) if (names.includes(c.name())) c.helpGroup(heading);
