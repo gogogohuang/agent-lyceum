@@ -59,6 +59,9 @@ it("tidies reviewer-only persona memories independently and restores one archive
   const project = env.project();
   const targets = targetsFor(project, { layer: "project", agent: "common-reviewer" });
   expect(targets.map(t => t.persona)).toEqual(names);
+  expect(targetsFor(project, { layer: "project" }).filter(t => t.persona)).toEqual(targets);
+  expect(() => targetsFor(project, { layer: "project", agent: "common-reviewer", persona: "" })).toThrow(/--persona/);
+  expect(() => targetsFor(project, { layer: "project", persona: "ci" })).toThrow(/--agent/);
   expect(Object.keys(project.agents)).toEqual(["lead"]);
   expect(targetsFor(project, { layer: "project" }).filter(t => t.persona)).toEqual(targets);
   const preview = await tidyMemory({ project, layer: "project", agent: "common-reviewer", persona: "ci", dryRun: true, say: () => {} });
