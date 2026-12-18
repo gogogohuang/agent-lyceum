@@ -243,7 +243,7 @@ export interface RunState {
   tidy?: boolean;
   /** One entry per time a finished run was reopened with a follow-up. */
   reopened?: { at: string; review_fix?: boolean }[];
-  /** `rounds` at the last reopen; the round limit counts from here. */
+  /** `rounds` at the last human follow-up; the round limit counts from here. */
   round_floor?: number;
   /** Same-role instances opened in this run (spec 23.6); present only from the first parallel task on, together with `schema_version` 3. */
   instances?: InstanceTable;

@@ -137,6 +137,39 @@ describe("reopening a done run", () => {
     expect(st.max_rounds).toBe(4);
   });
 
+  it("keeps automatic review fixes within the original 20 rounds, including after resume", async () => {
+    env = makeEnv();
+    env.editProjectYaml((t) => t.replace("max_rounds: 0 ", "max_rounds: 20 "));
+    const { project, runDir } = await first(leadDone("initial delivery"));
+    const invoker = vi.fn(leadDone("corrected delivery"));
+    const options = { project, runDir, log: () => {}, invoker };
+    const fix = { ...options, followup: { text: "Address findings" }, reviewFix: true };
+    const firstFix = await runTeam({ ...fix, resume: loadRunState(runDir) });
+    expect(firstFix).toMatchObject({ rounds: 2, endReason: "done" });
+    expect(loadRunState(runDir).max_rounds).toBe(20);
+
+    // Fast-forward to the last available wake. No subsequent fix or resume may send round 21.
+    const last = await runTeam({ ...fix, resume: { ...loadRunState(runDir), rounds: 19 } });
+    expect(last).toMatchObject({ rounds: 20, endReason: "done" });
+    expect(loadRunState(runDir).max_rounds).toBe(20);
+
+    const blocked = await runTeam({ ...fix, resume: loadRunState(runDir) });
+    expect(blocked).toMatchObject({ rounds: 20, endReason: "max_rounds" });
+    const resumed = await runTeam({ ...options, resume: loadRunState(runDir) });
+    expect(resumed).toMatchObject({ rounds: 20, endReason: "max_rounds" });
+    expect(invoker).toHaveBeenCalledTimes(2);
+  });
+
+  it("charges a review fix to the most recent human follow-up segment", async () => {
+    env = makeEnv();
+    env.editProjectYaml((t) => t.replace("max_rounds: 0 ", "max_rounds: 2 "));
+    const { project, runDir } = await first(leadDone("initial delivery"));
+    const options = { project, runDir, log: () => {}, invoker: leadDone("updated delivery") };
+    await runTeam({ ...options, resume: loadRunState(runDir), followup: { text: "New request" } });
+    await runTeam({ ...options, resume: loadRunState(runDir), followup: { text: "Address findings" }, reviewFix: true });
+    expect(loadRunState(runDir)).toMatchObject({ round_floor: 1, rounds: 3, max_rounds: 3 });
+  });
+
   it("refuses a follow-up on a run that is not done", async () => {
     env = makeEnv();
     const { project, runDir } = await first(leadDone("x"));

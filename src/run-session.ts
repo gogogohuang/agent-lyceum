@@ -459,8 +459,11 @@ export class RunSession {
         state.reopened = [...(resume.reopened ?? []), { at: new Date().toISOString(), ...(opts.reviewFix ? { review_fix: true } : {}) }];
         const references = taskReferences(opts.followup.text);
         state.followup_references = references.length ? references : undefined;
-        state.round_floor = resume.rounds;
-        state.max_rounds = roundLimit(state, cfg.max_rounds);
+        // Automatic fixes still belong to the current request and share its budget.
+        if (!opts.reviewFix) {
+          state.round_floor = resume.rounds;
+          state.max_rounds = roundLimit(state, cfg.max_rounds);
+        }
         state.result_branch = undefined;
         state.done_rejections = 0;
         state.verify_rejections = undefined;
@@ -1450,8 +1453,9 @@ export class RunSession {
         state.cache_read_tokens += cacheReadTokens ?? 0;
         state.cache_write_tokens += cacheWriteTokens ?? 0;
         delete state.active[agent.name];
-        // With a chain only: which model ran, what it replaced, why it failed.
-        const which = chain ? { runtime: c.runtime, model: c.model, fallback_from: c.primary || c.tiered ? undefined : modelLabel(replaced ?? ceiling), kind: result.kind } : {};
+        // Matched comparisons need the attempted model even when there is no fallback chain.
+        const identity = chain || c.model ? { runtime: c.runtime, model: c.model } : {};
+        const fallback = chain ? { fallback_from: c.primary || c.tiered ? undefined : modelLabel(replaced ?? ceiling), kind: result.kind } : {};
         state.wakes.push({
           round,
           agent: agent.name,
@@ -1464,12 +1468,13 @@ export class RunSession {
           handling,
           error: result.error,
           ...(state.solo_agent ? { runtime: c.runtime } : {}),
-          ...which,
+          ...identity,
+          ...fallback,
           ...(tier ? { tier } : {}),
           ...(readOnly ? { read_only: true as const } : {}),
         });
         if (state.usage_baselines) state.usage_wakes = state.wakes.length; // only a run holding a baseline carries it
-        state.last_wake[agent.name] = { at: new Date().toISOString(), ok: result.ok, error: result.error, ...(chain ? { runtime: c.runtime, model: c.model } : {}), ...(tier ? { tier } : {}) };
+        state.last_wake[agent.name] = { at: new Date().toISOString(), ok: result.ok, error: result.error, ...identity, ...(tier ? { tier } : {}) };
         log("wake", {
           agent: agent.name,
           runtime: c.runtime,
@@ -1481,7 +1486,8 @@ export class RunSession {
           messages: unread.map((m) => m.meta.id),
           error: result.error,
           ...(redo.prior.length ? { redo_of: redo.prior.map((a) => a.id) } : {}),
-          ...(chain ? { model: c.model, fallback_from: which.fallback_from, kind: result.kind } : {}),
+          model: c.model,
+          ...fallback,
           ...(tier ? { tier } : {}),
         });
         this.saveState();
