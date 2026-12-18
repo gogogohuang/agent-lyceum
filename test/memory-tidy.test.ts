@@ -44,6 +44,82 @@ describe("targetsFor", () => {
   });
 });
 
+it("tidies reviewer-only persona memories independently and restores one archive", async () => {
+  env = makeEnv();
+  env.editProjectYaml(() => `dir: ${env.repo}\nteam: { lead: lead }\nagents: { lead: {} }\nreviewers:\n  common-reviewer:\n    runtime: codex\nsolo:\n  pipeline: { enabled: true, reviewer: common-reviewer }\n`);
+  const owner = path.join(env.project().paths.agentsDir, "common-reviewer");
+  write(path.join(owner, "AGENT.md"), "reviewer");
+  const names = ["ci", "frontend", "testing"];
+  for (const name of names) {
+    const dir = path.join(owner, "personas", name);
+    write(path.join(dir, "persona.yaml"), `keywords: [${name}]`);
+    write(path.join(dir, "AGENT.md"), name);
+    write(path.join(dir, "memory", "old.md"), name);
+  }
+  const project = env.project();
+  const targets = targetsFor(project, { layer: "project", agent: "common-reviewer" });
+  expect(targets.map(t => t.persona)).toEqual(names);
+  expect(Object.keys(project.agents)).toEqual(["lead"]);
+  expect(targetsFor(project, { layer: "project" }).filter(t => t.persona)).toEqual(targets);
+  const preview = await tidyMemory({ project, layer: "project", agent: "common-reviewer", persona: "ci", dryRun: true, say: () => {} });
+  expect(preview).toMatchObject([{ persona: "ci", status: "dry-run" }]);
+  const now = () => new Date("2026-10-08T00:00:00Z");
+  const stamp = tidyStamp(now());
+  const grants: string[][] = [];
+  const results = await tidyMemory({ project, layer: "project", agent: "common-reviewer", now, invoker: async input => {
+    const dirs = input.policy!.allowDirs;
+    grants.push(dirs);
+    const dir = dirs[0]!;
+    const archive = path.join(dir, ".archive", stamp);
+    fs.mkdirSync(archive, { recursive: true });
+    fs.renameSync(path.join(dir, "old.md"), path.join(archive, "old.md"));
+    write(path.join(archive, "tidy-report.md"), "report");
+    return { ok: !dir.includes("testing"), text: "", exitCode: 0, timedOut: false };
+  } });
+  expect(grants).toEqual(targets.map(t => [t.dir]));
+  expect(results.map(r => r.status)).toEqual(["tidied", "tidied", "failed"]);
+  expect(fs.existsSync(path.join(targets[2]!.dir, "old.md"))).toBe(true);
+  restoreMemory({ project, agent: "common-reviewer", persona: "ci", layer: "project", stamp });
+  expect(fs.existsSync(path.join(targets[0]!.dir, "old.md"))).toBe(true);
+  expect(fs.existsSync(path.join(targets[1]!.dir, "old.md"))).toBe(false);
+});
+
+it("skips empty persona memory and rejects linked entries without waking", async () => {
+  env = makeEnv();
+  env.editProjectYaml(t => t + "\nreviewers:\n  common-reviewer:\n    runtime: codex\n");
+  const project = env.project();
+  const owner = path.join(project.paths.agentsDir, "common-reviewer", "personas");
+  for (const name of ["ci", "frontend", "testing"]) {
+    const dir = path.join(owner, name);
+    write(path.join(dir, "persona.yaml"), "{}");
+    write(path.join(dir, "AGENT.md"), name);
+    fs.mkdirSync(path.join(dir, "memory"));
+  }
+  const outside = path.join(env.root, "outside.md");
+  write(outside, "protected");
+  fs.symlinkSync(outside, path.join(owner, "ci/memory/escape.md"));
+  fs.linkSync(outside, path.join(owner, "frontend/memory/hardlink.md"));
+  const global = path.join(env.home, "agents/common-reviewer/personas/testing");
+  write(path.join(global, "persona.yaml"), "{}");
+  write(path.join(global, "AGENT.md"), "global persona");
+  write(path.join(global, "memory/old.md"), "global memory");
+  let calls = 0;
+  const options = { project, layer: "project" as const, agent: "common-reviewer", say: () => {}, invoker: async () => {
+    calls++;
+    return { ok: false, text: "", exitCode: 1, timedOut: false };
+  } };
+  const dry = await tidyMemory({ ...options, dryRun: true });
+  const real = await tidyMemory(options);
+  expect(real).toEqual(dry);
+  expect(real.map(r => r.status)).toEqual(["skipped", "skipped", "skipped"]);
+  expect(real[0]?.problems.join()).toContain("Unsafe memory entry");
+  expect(real[1]?.problems.join()).toContain("Unsafe memory entry");
+  expect(real[2]?.problems.join()).toContain("no memory files");
+  expect(calls).toBe(0);
+  expect(fs.readFileSync(outside, "utf8")).toBe("protected");
+  expect(targetsFor(project, { layer: "global", agent: "common-reviewer", persona: "testing" })[0]?.dir).toBe(path.join(global, "memory"));
+});
+
 describe("listMemoryFiles and memoryStats", () => {
   it("lists files recursively with / paths, includes .archive, ignores the state file", () => {
     env = makeMemoryEnv();

@@ -855,6 +855,7 @@ program
   )
   .option("-p, --project <name>")
   .option("--agent <name>", "tidy only this agent (default: every agent); required with --undo")
+  .option("--persona <name>", "tidy one reviewer persona (requires --agent)")
   .option("--layer <layer>", "project (default) or global; global memory is shared by every project, so it is never tidied unless you ask")
   .option("--dry-run", "only show the memory sizes and what changed in the project; wake nobody, change nothing")
   .option("--undo <stamp>", "undo the tidy with this timestamp: move its archived files back")
@@ -863,12 +864,12 @@ program
   .option("--replace <source>", "replace a specific managed entry during reuse")
   .option("--approve <digest>", "apply one exact --reuse preview")
   .option("--undo-reuse <id>", "restore the previous versions from a reuse report")
-  .action(async (opts: { project?: string; agent?: string; layer?: string; dryRun?: boolean; undo?: string;
+  .action(async (opts: { project?: string; agent?: string; persona?: string; layer?: string; dryRun?: boolean; undo?: string;
     reuse?: string; skill?: string; replace?: string; approve?: string; undoReuse?: string }) => {
     try {
       const layer = layerOpt(opts.layer);
       if ([opts.reuse, opts.skill, opts.replace, opts.approve, opts.undoReuse].some((x) => x !== undefined)) {
-        if (layer !== "project" || opts.undo !== undefined || (opts.dryRun && opts.approve !== undefined) ||
+        if (opts.persona !== undefined || layer !== "project" || opts.undo !== undefined || (opts.dryRun && opts.approve !== undefined) ||
             (opts.undoReuse !== undefined ? [opts.reuse, opts.skill, opts.agent, opts.approve, opts.replace, opts.dryRun].some((x) => x !== undefined) : !opts.reuse)) {
           fail("Use --reuse with --dry-run or --approve, or --undo-reuse alone (project only).");
         }
@@ -890,7 +891,7 @@ program
         assertDecisionWriteChain(target);
         const undoLease = takeLock(target, `restore-${tidyStamp()}`, { exclusive: true });
         try {
-          const r = restoreMemory({ project: target, agent: opts.agent, layer, stamp: opts.undo });
+          const r = restoreMemory({ project: target, agent: opts.agent, persona: opts.persona, layer, stamp: opts.undo });
           for (const f of r.restored) console.log(`  restored  ${f}`);
           for (const s of r.skipped) console.log(`  skipped   ${s.rel}: ${s.reason}`);
           for (const f of r.records?.restored ?? []) console.log(`  restored  records/${f}`);
@@ -907,7 +908,7 @@ program
       }
       const pr = loadProject(opts.project);
       if (opts.dryRun) {
-        const dry = await tidyMemory({ project: pr, layer, agent: opts.agent, dryRun: true });
+        const dry = await tidyMemory({ project: pr, layer, agent: opts.agent, persona: opts.persona, dryRun: true });
         if (dry.length === 0) console.log(`No agent has ${layer} memory configured. ${layer === "project" ? "The template gives agents global memory only: set `memory.project` for an agent in project.yaml (or use --layer global)." : "Set `memory.global` for an agent."}`);
         return;
       }
@@ -919,17 +920,17 @@ program
       const cancel = cancelOnSignals();
       let results: Awaited<ReturnType<typeof tidyMemory>>;
       try {
-        results = await tidyMemory({ project: pr, layer, agent: opts.agent, signal: cancel.signal });
+        results = await tidyMemory({ project: pr, layer, agent: opts.agent, persona: opts.persona, signal: cancel.signal });
       } finally {
         cancel.dispose();
         lease.release();
       }
       if (results.length === 0) console.log(`No agent has ${layer} memory configured. ${layer === "project" ? "The template gives agents global memory only: set `memory.project` for an agent in project.yaml (or tidy global memory with --layer global)." : "Set `memory.global` for an agent."}`);
       for (const r of results) {
-        if (r.status === "tidied") console.log(`  ${r.agent} (${r.layer}): tidied. Archive: ${path.join(r.dir, ".archive", r.archive ?? "")}${r.recordsDir && r.recordsDir !== r.dir ? `, records: ${path.join(r.recordsDir, ".archive", r.archive ?? "")}` : ""}${r.proposalsDir ? `, proposals: ${path.join(r.proposalsDir, ".archive", r.archive ?? "")}` : ""} — undo with: agent-lyceum tidy --undo ${r.archive} -p ${pr.name} --agent ${r.agent}${r.layer === "global" ? " --layer global" : ""}`);
-        else if (r.status === "skipped") console.log(`  ${r.agent} (${r.layer}): skipped — ${r.problems.join("; ")}`);
+        if (r.status === "tidied") console.log(`  ${r.agent}${r.persona ? `/${r.persona}` : ""} (${r.layer}): tidied. Archive: ${path.join(r.dir, ".archive", r.archive ?? "")}${r.recordsDir && r.recordsDir !== r.dir ? `, records: ${path.join(r.recordsDir, ".archive", r.archive ?? "")}` : ""}${r.proposalsDir ? `, proposals: ${path.join(r.proposalsDir, ".archive", r.archive ?? "")}` : ""} — undo with: agent-lyceum tidy --undo ${r.archive} -p ${pr.name} --agent ${r.agent}${r.persona ? ` --persona ${r.persona}` : ""}${r.layer === "global" ? " --layer global" : ""}`);
+        else if (r.status === "skipped") console.log(`  ${r.agent}${r.persona ? `/${r.persona}` : ""} (${r.layer}): skipped — ${r.problems.join("; ")}`);
         else if (r.status === "failed") {
-          console.error(`  ${r.agent} (${r.layer}): FAILED, ${r.recordsDir === r.dir ? "project records" : r.recordsDir ? "memory and project records" : r.proposalsDir ? "memory and proposals" : "memory"} restored to how it was`);
+          console.error(`  ${r.agent}${r.persona ? `/${r.persona}` : ""} (${r.layer}): FAILED, ${r.recordsDir === r.dir ? "project records" : r.recordsDir ? "memory and project records" : r.proposalsDir ? "memory and proposals" : "memory"} restored to how it was`);
           for (const p of r.problems) console.error(`    - ${p}`);
         }
       }

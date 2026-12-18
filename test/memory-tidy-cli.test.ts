@@ -9,7 +9,7 @@ import { initGitRepo, makeConcurrent, makeEnv, makeMemoryEnv, write, type TestEn
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const cli = path.join(here, "..", "src", "cli.ts");
-const tsx = path.join(here, "..", "node_modules", ".bin", "tsx");
+const tsx = path.join(here, "..", "node_modules", "tsx", "dist", "loader.mjs");
 const fake = path.join(here, "fixtures", "runtime", "fake-claude.mjs");
 
 let env: TestEnv;
@@ -29,7 +29,7 @@ function setup(script: (memDir: string) => object, makeBase: () => TestEnv = mak
   fs.writeFileSync(scriptFile, JSON.stringify(script(memDir)));
   const vars = { ...process.env, PATH: `${bin}:${process.env.PATH}`, FAKE_SCRIPT: scriptFile };
   const sync = (args: string[]) => {
-    const r = spawnSync(tsx, [cli, "--home", env.home, ...args], { encoding: "utf8", env: vars, stdio: ["ignore", "pipe", "pipe"] });
+    const r = spawnSync(process.execPath, ["--import", tsx, cli, "--home", env.home, ...args], { encoding: "utf8", env: vars, stdio: ["ignore", "pipe", "pipe"] });
     return { code: r.status, out: r.stdout, err: r.stderr };
   };
   return { sync, memDir, counter: `${scriptFile}.count` };
@@ -195,4 +195,28 @@ it("previews, applies and undoes reviewed project memory without a runtime", { t
   expect(undo.code, undo.err).toBe(0);
   expect(fingerprint(t.memDir)).toEqual(before);
   expect(fs.existsSync(t.counter)).toBe(false);
+});
+
+
+it("selects a reviewer-only persona through CLI preview and undo", () => {
+  const t = setup(() => ({}));
+  env.editProjectYaml(text => text + "\nreviewers:\n  common-reviewer:\n    runtime: codex\n");
+  const root = path.join(env.project().paths.agentsDir, "common-reviewer/personas");
+  const stamp = "20261008T031500Z";
+  for (const name of ["ci", "frontend"]) {
+    const persona = path.join(root, name);
+    write(path.join(persona, "persona.yaml"), "{}");
+    write(path.join(persona, "AGENT.md"), name);
+    write(path.join(persona, "memory/live.md"), name);
+    write(path.join(persona, "memory/.archive", stamp, "old.md"), name);
+  }
+  const args = ["tidy", "-p", "demo", "--agent", "common-reviewer", "--persona", "ci"];
+  const dry = t.sync([...args, "--dry-run"]);
+  expect(dry.code, dry.err).toBe(0);
+  expect(dry.out).toContain("common-reviewer/ci (project)");
+  expect(dry.out).not.toContain("frontend");
+  const undo = t.sync([...args, "--undo", stamp]);
+  expect(undo.code, undo.err).toBe(0);
+  expect(fs.readFileSync(path.join(root, "ci/memory/old.md"), "utf8")).toBe("ci");
+  expect(fs.existsSync(path.join(root, "frontend/memory/.archive", stamp, "old.md"))).toBe(true);
 });

@@ -3,6 +3,7 @@ import path from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { collectFacts, gateWithFacts } from "../src/review-facts.js";
 import { submitReview } from "../src/review-submit.js";
+import { tidyMemory, tidyStamp } from "../src/memory-tidy.js";
 import { write } from "./helpers.js";
 import { evidenceReply, makeReviewFixture, type ReviewFixture } from "./review-fixture.js";
 
@@ -129,4 +130,26 @@ it("does not let implementation routing break a tie between review perspectives"
   expect(prompt).toContain("persona: special");
   expect(prompt).not.toContain("Optional review context");
   expect(manifest("tie").reason).toBe("no-match");
+});
+
+
+it("excludes archived persona memory in a fresh delivery review", async () => {
+  fx = makeReviewFixture({ task: "Deliver the feature" });
+  configure();
+  fx.env.editProjectYaml(t => t + "\nreviewers:\n  fe-member: {}\n");
+  const now = () => new Date("2026-12-18T00:00:00Z");
+  const results = await tidyMemory({ project: fx.env.project(), layer: "project", agent: "fe-member", persona: "ui", now, invoker: async input => {
+    const dir = input.policy!.allowDirs[0]!;
+    const archive = path.join(dir, ".archive", tidyStamp(now()));
+    fs.mkdirSync(archive, { recursive: true });
+    fs.renameSync(path.join(dir, "feature.md"), path.join(archive, "feature.md"));
+    write(path.join(archive, "tidy-report.md"), "Archived old feature lesson");
+    write(path.join(dir, "current.md"), "feature current-ui-lesson");
+    return { ok: true, text: "", exitCode: 0, timedOut: false };
+  } });
+  expect(results).toMatchObject([{ persona: "ui", status: "tidied" }]);
+  const prompt = await review("after-tidy");
+  expect(prompt).toContain("current-ui-lesson");
+  expect(prompt).not.toContain("lesson-ui");
+  expect(prompt).not.toContain("lesson-ci");
 });
