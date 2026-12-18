@@ -187,6 +187,26 @@ describe("diagnoseProject", () => {
       expect(await recChecks()).toEqual([]);
     });
 
+    it("recognizes archived supersedes targets without accepting malformed entries, wrong kinds or links", async () => {
+      env = makeEnv();
+      const rd = recordsDir(env.project());
+      const archive = path.join(rd, ".archive", "20261218T100102Z");
+      const dir = path.join(archive, "decisions");
+      write(path.join(rd, "decisions", "current.md"), rec("supersedes: [old, wrong, bad, link, alias, gone]\n"));
+      write(path.join(dir, "old.md"), rec().replace("status: active", "status: superseded"));
+      write(path.join(archive, "lessons", "wrong.md"), rec());
+      write(path.join(dir, "bad.md"), "not a record");
+      fs.symlinkSync(path.join(dir, "old.md"), path.join(dir, "link.md"));
+      const other = path.join(env.root, "other");
+      write(path.join(other, "decisions", "alias.md"), rec());
+      fs.symlinkSync(other, path.join(rd, ".archive", "20261218T100103Z"), "dir");
+      const checks = await recChecks();
+      expect(checks.filter(c => c.level === "info").map(c => c.message)).toEqual([expect.stringContaining('"old"')]);
+      expect(checks.filter(c => c.level === "warn").map(c => c.message)).toEqual(
+        ["wrong", "bad", "link", "alias", "gone"].map(id => expect.stringContaining('"' + id + '"')),
+      );
+    });
+
     it("warns about invalid frontmatter and about a supersedes id that does not exist in the same kind", async () => {
       env = makeEnv();
       const rd = recordsDir(env.project());
