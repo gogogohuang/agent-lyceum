@@ -36,7 +36,7 @@ import { contextItemBytes, type ContextItem } from "../packages/lyceum-ctx-tool/
 import { memoryRetrievalIds, memoryRetrievalItems, memoryRetrievalQuery } from "./memory-retrieval-context.js";
 import { classify } from "./classify.js";
 import type { Plan } from "./plan.js";
-import { roleSkills } from "./assemble.js";
+import { roleSkills, skillManifestItem } from "./assemble.js";
 import { resolveSkills } from "./skills.js";
 import { assembleWake, implementationRoleFilter, PIPELINE_MEMORY_DEFAULTS, skillRoots } from "./assemble-wake.js";
 import { knowledgeFor, recordKnowledge } from "./knowledge.js";
@@ -1129,8 +1129,9 @@ export class RunSession {
       return { original, directives: taskDirectives(original, followupFiles.map((f) => readDirective(path.join(runDir, "followups", f)))) };
     };
     const memorySettings = opts.tidy || state.tidy ? null : (resolveMemoryRetrievalSettings(project) ?? (pipelineAssemble ? PIPELINE_MEMORY_DEFAULTS : null));
+    const roots = useKnowledge && !coordinate ? skillRoots(project, implementation ? undefined : role) : [];
+    let extraManifest: BuiltManifest | undefined;
     if (member) {
-      const roots = skillRoots(project);
       const explicit = readTaskContext().directives.skills;
       const assigned = { name: role, dir: path.dirname(agent.agentMd), text: readPersona(agent) };
       const warnings: string[] = [];
@@ -1138,6 +1139,12 @@ export class RunSession {
       const skills = roleSkills(assigned, taskQuery, roots, explicit.length > 0, warnings);
       const resolved = resolveSkills([...explicit, ...skills], roots);
       assembledSkills = resolved.found;
+      if (assembledSkills.length || resolved.missing.length || warnings.length) {
+        extraManifest = buildManifest({
+          round: state.rounds + 1, candidates: [], missingSkills: resolved.missing, warnings,
+          items: resolved.found.map(s => skillManifestItem({ ...s, reason: explicit.includes(s.name) ? "task" : "persona" })),
+        });
+      }
       if (warnings.length || resolved.missing.length) log("skill-warning", { role, warnings, missing: resolved.missing });
     }
     let assembled: { manifest: BuiltManifest; stageDir: string } | undefined;
@@ -1149,7 +1156,7 @@ export class RunSession {
           const { original, directives } = readTaskContext();
           const taskPersona = directives.persona;
           const input = {
-            project, agent, runDir, query, settings: memorySettings, repoDir,
+            project, agent, runDir, query, roots, settings: memorySettings, repoDir,
             round: state.rounds + 1,
             taskText: userTask?.text ?? query,
             ...(taskPersona ? { override: taskPersona } : {}),
@@ -1184,13 +1191,12 @@ export class RunSession {
         memoryRetrievalMetric = { error: "exception" };
       }
     }
-    let extraManifest: BuiltManifest | undefined;
     if (useKnowledge) {
       const query = readOriginal() + "\n" + memoryRetrievalQuery(unread);
-      const knowledge = knowledgeFor(project, query, assembledSkills.map(s => s.name), implementation ? undefined : role, coordinate);
+      const knowledge = knowledgeFor(project, query, assembledSkills.map(s => s.name), implementation ? undefined : role, coordinate, roots);
       if (knowledge.items.length || knowledge.warnings.length) {
         retrievedMemories.push(...knowledge.items);
-        const manifest = assembled?.manifest ?? buildManifest({ round: state.rounds + 1, items: [], candidates: [] });
+        const manifest = assembled?.manifest ?? extraManifest ?? buildManifest({ round: state.rounds + 1, items: [], candidates: [] });
         if (!assembled) extraManifest = manifest;
         recordKnowledge(manifest, knowledge);
       }

@@ -127,11 +127,11 @@ describe("resolveSkills", () => {
     const s = resolveSkills(["bin"], roots).found[0]!;
     expect(Buffer.byteLength(s.text)).toBeLessThanOrEqual(MAX_SKILL_BYTES);
   });
-  it("still follows a link that stays inside its root", () => {
+  it("refuses a local link that could alias another skill", () => {
     const { roots, project } = lib();
     write(path.join(project, "real", "SKILL.md"), "real\n");
     fs.symlinkSync(path.join(project, "real"), path.join(project, "alias"));
-    expect(resolveSkills(["alias"], roots).found.map((s) => s.text.trim())).toEqual(["real"]);
+    expect(resolveSkills(["alias"], roots).missing).toEqual(["alias"]);
   });
   it("reads only up to the cap: a 3 GiB sparse SKILL.md (too big for a whole-file read) is still cut and loaded", () => {
     const { roots, project } = lib();

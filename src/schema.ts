@@ -1,3 +1,4 @@
+import { NAME_RE } from "./paths.js";
 import { z } from "zod";
 import { CONTEXT_PROVIDERS, type ContextProviderName } from "./context-resolve.js";
 
@@ -273,9 +274,16 @@ export interface VerifySettings {
 }
 export const VERIFY_DEFAULTS = { max_rejections: 2, timeout_sec: 600 } as const;
 
+const domainName = z.string().regex(NAME_RE);
+const domains = z.array(z.object({
+  name: domainName,
+  reviewers: z.array(domainName).default([]),
+}).strict()).max(32).refine(rows => new Set(rows.map(r => r.name)).size === rows.length, "Duplicate domain");
+
 export const ProjectConfig = z
   .object({
     dir: z.string(),
+    domains: domains.optional(),
     team: z.object({ lead: z.string() }).strict(),
     model_tiers: ModelTiersPartial.optional(),
     tidy: TidyPartial.optional(),

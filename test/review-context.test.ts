@@ -20,7 +20,7 @@ function configure() {
     write(path.join(dir, "persona.yaml"), `scope: ["${scope}"]\nskills: [${name}, missing]\n`);
     write(path.join(dir, "AGENT.md"), `perspective-${name}`);
     write(path.join(dir, "memory/feature.md"), `feature lesson-${name}`);
-    write(path.join(project(), "skills", name, "SKILL.md"), `checklist-${name}`);
+    write(path.join(project(), "skills", name, "SKILL.md"), `---\nlyceum: {reviewers: [fe-member]}\n---\nchecklist-${name}`);
   }
   write(path.join(project(), "agents/lead/memory/feature.md"), "feature private-implementation");
   write(path.join(fx.runDir, "plan.json"), "private-implementation");
@@ -113,7 +113,7 @@ it("uses task acceptance keywords and skips oversized skills without losing the 
   const dir = path.join(fx.env.home, "agents/fe-member/personas/accessibility");
   write(path.join(dir, "persona.yaml"), "keywords: [keyboard]\nskills: [large]");
   write(path.join(dir, "AGENT.md"), "Check focus order");
-  write(path.join(project(), "skills/large/SKILL.md"), "overflow".repeat(3000));
+  write(path.join(project(), "skills/large/SKILL.md"), "---\nlyceum: {reviewers: [fe-member]}\n---\n" + "overflow".repeat(3000));
   const prompt = await review("keywords");
   expect(prompt).toContain("Check focus order");
   expect(prompt).not.toContain("overflow");
@@ -152,4 +152,13 @@ it("excludes archived persona memory in a fresh delivery review", async () => {
   expect(prompt).toContain("current-ui-lesson");
   expect(prompt).not.toContain("lesson-ui");
   expect(prompt).not.toContain("lesson-ci");
+});
+
+it("requires a reviewer grant even for a Skill named by the review Persona", async () => {
+  fx = makeReviewFixture({ task: "Deliver the feature" });
+  configure();
+  write(path.join(project(), "skills/ui/SKILL.md"), "private-checklist");
+  const prompt = await review("denied");
+  expect(prompt).toContain("perspective-ui");
+  expect(prompt).not.toContain("private-checklist");
 });

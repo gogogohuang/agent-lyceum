@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { buildManifest, sha256Of, type BuiltManifest, type ManifestItemInput } from "./context-manifest.js";
 import { PERSONA_SELECTION, parsePersonaMeta, scorePersonas, selectPersona, type PersonaInput, type PersonaMeta, type PersonaScore } from "./persona.js";
-import { resolveSkills, type ResolvedSkill, type SkillRoot } from "./skills.js";
+import { discoverSkills, resolveSkills, type ResolvedSkill, type SkillRoot } from "./skills.js";
 
 export interface PersonaCandidate {
   name: string;
@@ -148,31 +148,13 @@ function inferPersona(task: string, candidates: PersonaCandidate[], inputs: Pers
   return descriptionScores(query, descriptions, domain(new Set(query)), "persona");
 }
 
+export function skillManifestItem(s: ResolvedSkill & { reason: string }): ManifestItemInput {
+  const text = s.text.trim() + (s.truncated ? "\n[skill truncated: read the file for the rest]" : "");
+  return { id: "skill:" + s.name, kind: "skill", source: s.file, sha256: sha256Of(text), reason: s.reason, scope: s.scope, text };
+}
+
 export function skillSummaries(roots: SkillRoot[], explicit: string[] = []) {
-  const limit = 128;
-  const names = new Set<string>();
-  for (const root of roots) {
-    // Never rank an arbitrary prefix of an oversized directory. Keep earlier roots.
-    const batch: string[] = [];
-    try {
-      const dir = fs.opendirSync(root.dir);
-      try {
-        for (let entry = dir.readSync(); entry; entry = dir.readSync()) {
-          batch.push(entry.name);
-          if (names.size + batch.length > limit) break;
-        }
-      } finally {
-        dir.closeSync();
-      }
-    } catch {
-      continue;
-    }
-    if (names.size + batch.length > limit) break;
-    for (const name of batch) if (!root.discover || root.discover(name)) names.add(name);
-  }
-  return resolveSkills([...names, ...explicit], roots).found.map(({ name, text }) => ({
-    name, summary: text.trim().split(/\n\s*\n/, 1)[0]!.slice(0, 512),
-  }));
+  return discoverSkills(roots, explicit).map(({ name, summary }) => ({ name, summary }));
 }
 
 export function roleSkills(role: { name: string; dir: string; text: string }, task: string, roots: SkillRoot[], explicit: boolean, warnings: string[] = []): string[] {
@@ -249,11 +231,7 @@ export function assemble(i: AssembleInput): Assembled {
   const skillNames = [...new Set([...(i.taskSkills ?? []), ...planned, ...personaSkills])];
   const resolved = resolveSkills(skillNames, i.skillRoots ?? []);
   const skills = resolved.found.map((s) => ({ ...s, reason: taskSet.has(s.name) ? ("task" as const) : planned.includes(s.name) ? ("plan" as const) : ("persona" as const) }));
-  for (const s of skills) {
-    // The prompt adds this notice to a cut skill, so it belongs to the text that is hashed and kept.
-    const shownText = `${s.text.trim()}${s.truncated ? "\n[skill truncated: read the file for the rest]" : ""}`;
-    items.push({ id: `skill:${s.name}`, kind: "skill", source: s.file, sha256: sha256Of(shownText), reason: s.reason, scope: s.scope, text: shownText });
-  }
+  items.push(...skills.map(skillManifestItem));
   if (i.plan) {
     for (const item of items) {
       item.plan_id = i.plan.plan_id;

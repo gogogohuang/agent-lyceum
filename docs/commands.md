@@ -173,17 +173,55 @@ keywords: [keyboard, focus]
 skills: [accessibility-review]
 ```
 
-The scope score uses actual changed paths. Keywords match paths, the original task and follow-ups. The highest score (0.5 × path coverage + 0.3 × keyword coverage) must reach 0.3 and lead by 0.1. With no clear match the reviewer keeps its usual prompt. The selected perspective can add project or global skills and, with `dispatcher.memory_retrieval.enabled`, relevant excerpts from its own `memory/`. The selector ignores implementation plans and never uses task directives to force a selection.
+In the front matter of `skills/accessibility-review/SKILL.md`, grant `lyceum: {reviewers: [common-reviewer]}`. The scope score uses actual changed paths. Keywords match paths, the original task and follow-ups. The highest score (0.5 × path coverage + 0.3 × keyword coverage) must reach 0.3 and lead by 0.1. With no clear match the reviewer keeps its usual prompt. The selected perspective can add explicitly authorized project or global skills and, with `dispatcher.memory_retrieval.enabled`, relevant excerpts from its own `memory/`. The selector ignores implementation plans and never uses task directives to force a selection.
 
 Optional data is fenced separately from requirements and capped by `dispatcher.max_optional_bytes` (16 KiB by default). Missing or oversized items are skipped. The reviewer retains the same permissions, evidence and verdict contract. Inspect `runs/<run>/review-context-<review_id>.json` for the head, scores, sources and skip reasons. The manifest omits the text itself.
 
 **Persona and memory.** Candidates are the directories with an `AGENT.md` under the project's `agents/` and then the global agent library (reviewers are excluded and the running role needs a positive score). An optional `agents/<name>/persona.yaml` next to `AGENT.md` declares `scope` (globs matched against the paths named in the task) and `keywords`. The score is `0.5 × scope + 0.3 × keywords + 0.2 × memory`, where memory is the persona's best retrieval hit relative to the best one scanned (never divided by less than 8). A persona is loaded only when its score is at least 0.35 and at least 0.1 ahead of the runner-up; at most one, otherwise none. Memory adds at most 0.2, so only personas that could reach 0.35 with a perfect memory hit are scanned. A task file can force the choice with a leading front-matter line `persona: <name>`, or turn it off with `persona: none`. Every follow-up task file (`resume <run> --task-file`) may carry its own `persona:` line (the latest wins) and its own `skills:` (added to the original task's); the follow-ups lyceum writes itself for review fixes carry none, so they change nothing. A `persona.yaml` that does not parse is ignored and listed under `warnings` in the manifest. An inferred role supplies role memory while preserving the executor's task memory. Explicit and metadata choices add persona memory to the executor's roots.
 
-**Skills.** Skills live in the config, not in the repo: `projects/<name>/skills/<skill>/SKILL.md` (this project) and `<home>/skills/<skill>/SKILL.md` (every project; the project's one wins on a repeated name). A task file asks for them with a leading front-matter line `skills: [a, b]`, and a persona can list its own in `persona.yaml` (`skills: ["a"]`; loaded only when that persona is). Each SKILL.md (cut at 16 KB) is shown whole in a `<skill name=… dir=…>` block, `dir` being the skill's folder so the scripts beside it can be found. A skill is read only from inside its skills folder (a skill folder or SKILL.md whose link leads out is ignored), and a name nobody has, or a file that cannot be read, is recorded as missing and the run goes on. `skills: ["a", b] # note` accepts quotes and a trailing comment. lyceum loads and records skills; it does not see whether the agent followed one, and skills the runtime loads itself (for example a repo's `.claude/skills`) are not recorded.
+**Skills and shared notes.** Keep defaults in `team.yaml`, role instructions and private notes under each role, and project conventions in `COMMON.md`. Domain subscriptions never search role folders. Selection controls prompt inclusion. It does not provide filesystem read isolation.
 
-**Optional shared knowledge.** For ordinary Solo (including runs without the pipeline) and Team wakes, add a JSON array at `<home>/domains/catalog.json`. Example entry — `{"kind":"domain","namespace":"billing","name":"refund","projects":["shop"],"keywords":["refund"],"reviewers":["finance-reviewer"]}`. This reads `domains/billing/refund.md`. For a checklist use `kind: "skill"` and omit the namespace. The loader checks the project skill before the global one. Matching uses case-insensitive literal substrings in the task and current mail. The project list filters automatic role and classifier candidates for cataloged Skills. Explicit task and persona names still resolve normally. Each selected Skill appears once. Team coordinators only receive domain notes from the catalog. An unreadable or malformed catalog disables automatic summary discovery and reports a warning. Independent review ranks paths and requirements separately and only includes entries listing that reviewer. Omit reviewers to exclude independent review. Calls, tidy and review-target wakes bypass this catalog.
+```text
+<home>/
+  team.yaml
+  agents/<role>/{AGENT.md,memory/}
+  skills/<name>/SKILL.md
+  domains/<domain>/<note>.md
+  projects/<id>/
+    project.yaml
+    agents/<role>/{AGENT.md,memory/}
+    skills/<name>/SKILL.md
+    shared/common/COMMON.md
+```
 
-Keep the catalog within 64 KiB and 128 entries. Use simple project-style names and 1–64 keywords of 2–100 characters per entry. Optional catalog entries skip files over 4096 bytes and symbolic links. Native Skills retain their own size limit. Entries compete for optional space in catalog order after environment facts. Check `shown` in the assembly manifest or `stages/knowledge-r<round>/<agent>/context-manifest.json`, and included/skipped sources for independent review. After building, run `node scripts/check-knowledge.mjs /path/to/config` to check the first keyword of each entry against every project, inspect discovery scope, and sample a Team member where available.
+Add `skills/reconcile/SKILL.md` for shared use or put it under one project for local use. The folder names the Skill. A local folder shadows the global one even if denied or malformed. Remove the entire local folder to restore global lookup.
+
+```markdown
+---
+description: Check refund invoices against payment records
+lyceum:
+  projects: [shop, support]
+  keywords: [refund, credit memo]
+  reviewers: [finance-reviewer]
+---
+Compare each invoice with its original payment.
+```
+
+All header fields are optional. The CLI ignores previous external rules. Before use, restrict shared Skills in their own headers or move them into project folders. Unknown keys in the header or in `lyceum` invalidate the Skill. Role inference and the classifier use `description` or the first paragraph. Omit `projects` for all projects within the folder’s scope. Optional `keywords` match literal substrings in the task or current mail, ignoring case (1–64 strings of 2–100 characters). Ordinary Solo, pipeline Solo and Team members load a match once, including when task front matter or `persona.yaml` also requests `skills: [reconcile]`. Explicit names cannot override project restrictions. Independent review uses requirements and changed paths and always requires the Skill’s `reviewers` grant, including for a review Persona. Omission grants no reviewer access. Team coordinators only get domain notes. Calls, tidy and pinned review-target wakes skip automatic shared knowledge.
+
+Discovery stops before a directory would exceed 128 entries. Explicit names still resolve. Use plain names starting with a letter or digit followed by letters, digits, underscores or hyphens. Symlinks and invalid headers are skipped. Native requests use a 16 KiB cap with a truncation notice and a directory reference for nearby scripts. Optional keyword matches skip oversized files.
+
+**Subscribe once per project.** Add this top-level block to each subscribing `project.yaml`. Omit it for no domains. List at most 32 distinct names. Invalid subscriptions fail config loading. Each subscription independently grants review access only to the listed reviewers.
+
+```yaml
+domains:
+  - name: billing
+    reviewers: [finance-reviewer]
+```
+
+Add `domains/billing/refunds.md` containing “Refund invoices require a payment reference.” A task about refund invoices can now retrieve the excerpt. Subscriptions use a separate retrieval pass with the enabled `dispatcher.memory_retrieval` weights and top K, otherwise the retrieval defaults (five results). They do not enable role memory. Edit, rename or remove Markdown files before the next task. Update explicit references when renaming a Skill. No index maintenance or rebuild is needed.
+
+Keyword matches and retrieved notes compete for `dispatcher.max_optional_bytes`. Check `shown`, `dropped` and warnings in the assembly manifest or `stages/knowledge-r<round>/<agent>/context-manifest.json`, and `included` and `skipped` for reviews. Inclusion records prompt delivery only. Run `npm run build` once, then `node scripts/check-knowledge.mjs` for a disposable three-project exercise with simulated model responses.
 
 **Records.** `runs/<id>/stages/assemble-r<wake>/context-manifest.json` holds the instruction files, the chosen persona, the skills, every candidate's scores, the memory found (with hashes) and a hash of the context. Each item says whether the agent was shown it (`shown`): `true` when it is in the prompt; `false` when the context selector dropped it (for `dispatcher.max_optional_bytes`); `null` for the repo's `AGENTS.md` and `CLAUDE.md`, which the runtime loads itself and lyceum cannot confirm. `dropped` lists every id the selector dropped (items and provider blocks alike), and `context_sha256` covers the items not dropped plus that list. The manifest is written once per wake, after the selector has run, through a temporary file and a rename, so it never claims content that was not sent; if it cannot be written the `assemble` end event carries `manifest_error` and the run goes on. Retries and fallbacks inside a wake reuse that wake's manifest, and a resumed run assembles again from the current config. A wake that was interrupted before it started leaves a manifest that the next assemble of the same round overwrites: the `assemble` end event whose `context_sha256` matches the file is the live one. Only hashes and sizes are retained for item content. `log.jsonl` gets `stage-start` and `stage-end` events (`schema_version: 1`; the `assemble` end event also lists `skills`, `missing_skills`, `dropped` (everything the selector dropped, including provider blocks) and `context_sha256`, `stage` = `classify`, `assemble`, `review`, `fix` or `pipeline`). [`export`](#export) prints them.
 

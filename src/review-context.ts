@@ -1,4 +1,4 @@
-import { knowledgeFor } from "./knowledge.js";
+import { knowledgeFor, skillRoots } from "./knowledge.js";
 import fs from "node:fs";
 import path from "node:path";
 import { resolveMemoryRetrievalSettings, type ResolvedProject } from "./config.js";
@@ -61,7 +61,6 @@ function reviewerCatalog(project: ResolvedProject, reviewer: string, skipped: Sk
 
 /** Only the reviewer's own catalog can opt in. Never resolve an implementation plan or task directives. */
 export function reviewContext(project: ResolvedProject, reviewer: string, parts: RequirementPart[], paths: string[]) {
-  const home = homePaths(project.home);
   const skipped: Skip[] = [];
   const candidates = reviewerCatalog(project, reviewer, skipped);
   const included: { source: string; reason: string; bytes: number }[] = [];
@@ -93,8 +92,8 @@ export function reviewContext(project: ResolvedProject, reviewer: string, parts:
   const result = (reason: string, persona: string | null = null) => {
     const loaded = included.filter(i => i.source.includes(":skill:")).map(i => i.source.split(":skill:")[1]!);
     const knowledge = knowledgeFor(project, query, loaded, reviewer);
-    for (const warning of knowledge.warnings) skipped.push({ source: "catalog", reason: warning });
-    for (const item of knowledge.items) add(item.id, "reviewer-catalog", item.content);
+    for (const warning of knowledge.warnings) skipped.push({ source: "knowledge", reason: warning });
+    for (const item of knowledge.items) add(item.id, "reviewer-match", item.content);
     return {
       text,
       manifest: { reviewer, persona, reason, scores, budget, included, skipped },
@@ -108,10 +107,7 @@ export function reviewContext(project: ResolvedProject, reviewer: string, parts:
   }
   if (!add(choice.source, "scope-or-keywords", file.buf.toString("utf8"))) return result("persona-unavailable");
 
-  const skills = resolveSkills(choice.meta.skills, ([
-    { scope: "project", dir: project.paths.skillsDir },
-    { scope: "global", dir: home.globalSkillsDir },
-  ] as const).filter(root => isRealDir(root.dir)));
+  const skills = resolveSkills(choice.meta.skills, skillRoots(project, reviewer));
   for (const name of skills.missing) skipped.push({ source: `skill:${name}`, reason: "missing" });
   for (const skill of skills.found) {
     const source = `${skill.scope}:skill:${skill.name}`;

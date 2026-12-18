@@ -1,3 +1,7 @@
+import { parse } from "yaml";
+import { z } from "zod";
+import { NAME_RE } from "./paths.js";
+import { isRealDir, readRegularFileCappedNoFollow } from "./fs-util.js";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -5,12 +9,16 @@ import path from "node:path";
 export const MAX_SKILL_BYTES = 16 * 1024;
 
 export interface SkillRoot {
-  /** Discovery only. Explicit task and persona names still resolve normally. */
-  discover?: (name: string) => boolean;
+  project?: string;
+  reviewer?: string;
+  unsafe?: boolean;
+  warnings?: string[];
   scope: "project" | "global";
   dir: string;
 }
 export interface ResolvedSkill {
+  summary: string;
+  keywords: string[];
   name: string;
   scope: SkillRoot["scope"];
   /** `<root>/<name>`: the skill's own folder, so SKILL.md can point at the scripts and references next to it. */
@@ -25,16 +33,31 @@ export interface ResolvedSkills {
   missing: string[];
 }
 
-const SKILL_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
+const names = z.array(z.string().regex(NAME_RE)).max(128);
+const header = z.object({
+  name: z.string().optional(),
+  description: z.string().trim().min(1).optional(),
+  license: z.string().optional(),
+  compatibility: z.string().optional(),
+  metadata: z.record(z.string(), z.string()).optional(),
+  "allowed-tools": z.string().optional(),
+  lyceum: z.object({
+    projects: names.min(1).optional(),
+    reviewers: names.optional(),
+    keywords: z.array(z.string().trim().min(2).max(100)).min(1).max(64).optional(),
+  }).strict().optional(),
+}).strict();
 
-/** True when `target` really lives under `root`: symlinks are resolved first, so a link cannot lead out of the skill folder. */
-function insideRoot(root: string, target: string): boolean {
-  try {
-    const rel = path.relative(fs.realpathSync(root), fs.realpathSync(target));
-    return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
-  } catch {
-    return false;
-  }
+function metadata(text: string, root: SkillRoot) {
+  const trimmed = text.trim();
+  const block = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(trimmed);
+  if (!block && /^---(?:\s|$)/.test(trimmed)) throw Error();
+  const meta = header.parse(block ? parse(block[1]!, { maxAliasCount: 0 }) : {});
+  const policy = meta.lyceum;
+  if (policy?.projects && (!root.project || !policy.projects.includes(root.project))) return;
+  if (root.reviewer !== undefined && !policy?.reviewers?.includes(root.reviewer)) return;
+  const body = trimmed.slice(block?.[0].length ?? 0).trim();
+  return { summary: (meta.description ?? body.split(/\n\s*\n/, 1)[0]!).slice(0, 512), keywords: policy?.keywords ?? [] };
 }
 
 /** Cuts `text` so its UTF-8 form fits `max` bytes (bad bytes decode to a 3-byte replacement character, so the bytes read are not the bytes kept). */
@@ -45,34 +68,19 @@ function fitBytes(text: string, max: number): { text: string; cut: boolean } {
   return { text: out, cut: true };
 }
 
-/** Reads at most the cap (plus one byte, to know it was cut), never the whole file. Any failure is "not there". */
-function readCapped(root: string, file: string): { text: string; truncated: boolean } | undefined {
-  try {
-    // Both the folder and the file: a folder that links out must not be rescued by a SKILL.md that links back in.
-    if (!insideRoot(root, path.dirname(file)) || !insideRoot(root, file) || !fs.statSync(file).isFile()) return undefined;
-    const fd = fs.openSync(file, "r");
-    try {
-      const buf = Buffer.alloc(MAX_SKILL_BYTES + 1);
-      let n = 0;
-      // A read may return less than asked: keep going until the buffer is full or the file ends.
-      for (let got = 1; got > 0 && n < buf.length; n += got) got = fs.readSync(fd, buf, n, buf.length - n, n);
-      const over = n > MAX_SKILL_BYTES;
-      // Cut at a character boundary so the text stays valid UTF-8.
-      let end = Math.min(n, MAX_SKILL_BYTES);
-      if (over) while (end > 0 && (buf[end]! & 0xc0) === 0x80) end--;
-      const fit = fitBytes(buf.subarray(0, end).toString("utf8"), MAX_SKILL_BYTES);
-      return { text: fit.text, truncated: over || fit.cut };
-    } finally {
-      fs.closeSync(fd);
-    }
-  } catch {
-    return undefined;
-  }
+function readCapped(file: string) {
+  const read = readRegularFileCappedNoFollow(file, MAX_SKILL_BYTES + 1);
+  if (!read.ok) return;
+  const over = read.buf.length > MAX_SKILL_BYTES;
+  let end = Math.min(read.buf.length, MAX_SKILL_BYTES);
+  if (over) while (end > 0 && (read.buf[end]! & 0xc0) === 0x80) end--;
+  const fit = fitBytes(read.buf.subarray(0, end).toString("utf8"), MAX_SKILL_BYTES);
+  return { text: fit.text, truncated: over || fit.cut };
 }
 
 /**
  * Find skills by name under `roots`, first root first (the project's own wins over the global one; a later root is only read when
- * the earlier ones had no usable copy). A name that is not a plain folder name, or has no readable SKILL.md inside its root, is
+ * the earlier ones had no entry for the name). A name that is not a plain folder name, or has no readable SKILL.md inside its root, is
  * reported as missing rather than throwing: a run must not die because a skill moved or became unreadable.
  */
 export function resolveSkills(names: readonly string[], roots: readonly SkillRoot[]): ResolvedSkills {
@@ -83,18 +91,66 @@ export function resolveSkills(names: readonly string[], roots: readonly SkillRoo
     if (seen.has(name)) continue;
     seen.add(name);
     let hit: ResolvedSkill | undefined;
-    if (SKILL_NAME.test(name)) {
+    if (NAME_RE.test(name)) {
       for (const r of roots) {
-        const file = path.join(r.dir, name, "SKILL.md");
-        const read = readCapped(r.dir, file);
-        if (read) {
-          hit = { name, scope: r.scope, dir: path.join(r.dir, name), file, ...read };
-          break;
+        if (r.unsafe) break;
+        const dir = path.join(r.dir, name);
+        const file = path.join(dir, "SKILL.md");
+        try {
+          // Presence shadows lower layers even if the local copy is invalid or denied.
+          if (!fs.lstatSync(dir, { throwIfNoEntry: false })) continue;
+          if (!isRealDir(r.dir) || !isRealDir(dir)) throw Error();
+          const read = readCapped(file);
+          if (!read) throw Error();
+          const meta = metadata(read.text, r);
+          if (meta) hit = { name, scope: r.scope, dir, file, ...read, ...meta };
+        } catch {
+          r.warnings?.push("Invalid or unreadable " + r.scope + " SKILL.md");
         }
+        break;
       }
     }
     if (hit) found.push(hit);
     else missing.push(name);
   }
   return { found, missing };
+}
+
+// Scoped to a wake: role inference, classifier and keyword matches share one bounded listing.
+const listings = new WeakMap<SkillRoot[], ResolvedSkill[]>();
+
+function listSkills(roots: SkillRoot[]) {
+  const limit = 128;
+  const names = new Set<string>();
+  for (const root of roots) {
+    if (root.unsafe) break;
+    // Never rank an arbitrary prefix of an oversized directory. Keep earlier roots.
+    const batch: string[] = [];
+    try {
+      const dir = fs.opendirSync(root.dir);
+      try {
+        for (let entry = dir.readSync(); entry; entry = dir.readSync()) {
+          batch.push(entry.name);
+          if (names.size + batch.length > limit) break;
+        }
+      } finally {
+        dir.closeSync();
+      }
+    } catch {
+      continue;
+    }
+    if (names.size + batch.length > limit) {
+      root.warnings?.push("Skill discovery exceeded 128 entries");
+      break;
+    }
+    for (const name of batch.sort()) names.add(name);
+  }
+  return resolveSkills([...names], roots).found;
+}
+
+export function discoverSkills(roots: SkillRoot[], explicit: string[] = []) {
+  const skills = listings.get(roots) ?? listSkills(roots);
+  listings.set(roots, skills);
+  const seen = new Set(skills.map(s => s.name));
+  return skills.concat(resolveSkills(explicit.filter(n => !seen.has(n)), roots).found);
 }
