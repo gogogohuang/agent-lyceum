@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -23,6 +24,7 @@ def events(path):
 
 def collect(sample, run):
     state = json.loads((run / "state.json").read_text())
+    assert re.fullmatch(r"[0-9]{8}T[0-9]{9}Z-[0-9a-f]{32}", run.name)
     assert state["run_id"] == run.name and state["solo_agent"] == "engineer"
     assert state["task_summary"].startswith(f"Acceptance sample {sample}.")
     wake, = [e for e in events(run / "log.jsonl") if e["event"] == "wake"]
@@ -44,19 +46,30 @@ def collect(sample, run):
     assert marker == version
     stdout = json.loads(line)
     artifact, = (tree / ".evidence").glob("verify-*.json")
+    assert re.fullmatch(r"verify-[0-9]+\.json", artifact.name)
     assert stdout.pop("evidence") == ".evidence/" + artifact.name
     result = json.loads(artifact.read_text())
-    assert stdout == {k: result[k] for k in ("status", "exitCode", "durationMs", "command")}
-    assert result["command"] == "npm test" and result["logTail"].strip().endswith("probe")
+    public_result = {k: result[k] for k in ("status", "exitCode", "durationMs", "command")}
+    assert stdout == public_result
+    assert result["command"] == "npm test"
+    assert type(result["durationMs"]) is int and result["durationMs"] >= 0
+    if result["logTail"] != "\n> test\n> node check.cjs\n\nprobe\n":
+        sys.exit("Unexpected Skill log; refusing evidence export")
     timeout = sample == "timeout"
     code = None if timeout else 7 if sample == "fail" else 0
     assert result["exitCode"] == code and call["exit_code"] == (2 if timeout else code)
     assert result["status"] == ("unverified" if timeout else "failed" if code else "passed")
     assert result.get("error") == ("timed out after 3000 ms" if timeout else None)
 
+    if timeout:
+        public_result["error"] = result["error"]
+    public_result["logTail"] = result["logTail"]
+
     gate, = state["verify"]
     check, = gate["commands"]
     head = state["result_branch"]["head"]
+    assert re.fullmatch(r"[0-9a-f]{40}", head)
+    assert state["end_reason"] == "done"
     assert state["result_branch"]["base"] == head == (root / f"{sample}.head").read_text().strip()
     assert gate["passed"] is (code == 0)
     assert state["outcome"] == ("completed" if code == 0 else "partial")
@@ -69,12 +82,19 @@ def collect(sample, run):
     spec = dict(name="independent", run=f'node -e "{script}"', timeout_sec=3)
     encoded = json.dumps(spec, separators=(",", ":")).encode()
     assert hashlib.sha256(encoded).hexdigest() == check["command_digest"]
+    assert check["log"] == "verify/1-independent.log"
+    assert type(check["ms"]) is int and check["ms"] >= 0
+    public_check = {k: check[k] for k in ("name", "exit", "ms", "timed_out", "log")}
+    if "fingerprint" in check:
+        assert re.fullmatch(r"[0-9a-f]{16}", check["fingerprint"])
+        public_check["fingerprint"] = check["fingerprint"]
+    public_check["command_digest"] = check["command_digest"]
     log = (run / check["log"]).read_text().strip()
     assert log == "probe"
     return dict(sample=sample, run=run.name, head=head, skillSha256=sha,
                 agent=dict(command=command, marker=marker, exit=call["exit_code"],
-                           artifact=artifact.name, result=result),
-                dispatcher=dict(passed=gate["passed"], output=log, command=spec["run"], **check),
+                           artifact=artifact.name, result=public_result),
+                dispatcher=dict(passed=gate["passed"], output=log, command=spec["run"], **public_check),
                 outcome=state["outcome"], reason=state["end_reason"],
                 cliExit=int((root / f"{sample}.rc").read_text()))
 
