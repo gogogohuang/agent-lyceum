@@ -167,17 +167,55 @@ keywords: [keyboard, focus]
 skills: [accessibility-review]
 ```
 
-scope 比對實際變更的路徑，keywords 比對路徑、原始任務與後續需求。總分為 0.5 × 路徑命中比例 + 0.3 × 關鍵字命中比例。最高分須達 0.3 並領先至少 0.1，否則沿用原本的審查提示。選中的 Persona 可載入專案或全域 Skill，開啟 `dispatcher.memory_retrieval.enabled` 後也會從該 Persona 的 `memory/` 選取相關片段。流程不讀取實作者的 plan，任務內的指令也不能強制指定審查角色。
+在 `skills/accessibility-review/SKILL.md` 檔頭授權 `lyceum: {reviewers: [common-reviewer]}`。scope 比對實際變更的路徑，keywords 比對路徑、原始任務與後續需求。總分為 0.5 × 路徑命中比例 + 0.3 × 關鍵字命中比例。最高分須達 0.3 並領先至少 0.1，否則沿用原本的審查提示。選中的 Persona 可載入明確授權的專案或全域 Skill，開啟 `dispatcher.memory_retrieval.enabled` 後也會從該 Persona 的 `memory/` 選取相關片段。流程不讀取實作者的 plan，任務內的指令也不能強制指定審查角色。
 
 選用資料與必要需求分開標示，受 `dispatcher.max_optional_bytes` 限制（預設 16 KiB）。缺檔或超出預算就略過，保留既有權限、證據和判定規則。每輪的 head、評分、來源與略過原因記在 `runs/<run>/review-context-<review_id>.json`，不保存選入的原文。
 
 **Persona 與記憶。** 候選是專案 `agents/` 與全域 agent 庫底下有 `AGENT.md` 的目錄（排除審查角色，執行中的角色須有正分）。`AGENT.md` 旁可放選用的 `agents/<name>/persona.yaml`，宣告 `scope`（對上任務提到路徑的 glob）與 `keywords`。分數是 `0.5 × scope + 0.3 × keywords + 0.2 × memory`，memory 是該 persona 記憶的最佳命中相對被掃描到的最高命中（除數不小於 8）。分數至少 0.35 且領先第二名至少 0.1 才載入；最多一個，否則都不載。memory 最多只加 0.2，所以只掃描「記憶滿分也有機會達 0.35」的 persona。任務檔開頭的 front matter 寫 `persona: <name>` 可強制指定，寫 `persona: none` 可關閉。每個後續任務檔（`resume <run> --task-file`）也可帶自己的 `persona:`（最新的優先）與 `skills:`（加到原任務的之後）；lyceum 為 review 修正自動產生的後續任務沒有這些行，所以不會改變任何東西。`persona.yaml` 解析失敗時會被忽略，並記在 manifest 的 `warnings`。依描述推論時，採用所選角色的記憶並保留執行者的任務記憶。手動指定或依 metadata 選擇時，則在執行者的記憶之外加入 persona 記憶。
 
-**Skill。** Skill 放在 config，不放在 repo：`projects/<name>/skills/<skill>/SKILL.md`（該專案）與 `<home>/skills/<skill>/SKILL.md`（所有專案；同名時專案的優先）。任務檔開頭的 front matter 寫 `skills: [a, b]` 指定，persona 也可在 `persona.yaml` 列自己的（`skills: ["a"]`，該 persona 被載入時才載）。每個 SKILL.md（超過 16 KB 會截斷）整份放進 `<skill name=… dir=…>` 區塊，`dir` 是該 skill 的資料夾，旁邊的腳本找得到。skill 只從它的 skills 資料夾內讀取（skill 資料夾或 SKILL.md 的連結若指到外面會被忽略）；沒有這個名字或讀不到檔案，都記為 missing，run 照常進行。`skills: ["a", b] # 註解` 可寫引號與行尾註解。lyceum 負責載入並記錄 skill，不會知道 agent 有沒有照做；runtime 自己載入的 skill（例如 repo 的 `.claude/skills`）不在記錄內。
+**Skill 與共用筆記。** 全域預設放在 `team.yaml`，角色指示與個別記憶放在各角色目錄，專案規範放在 `COMMON.md`。訂閱領域不會搜尋角色目錄。選取規則控制提示內容，不提供檔案系統讀取隔離。
 
-**選用共用知識。** 一般 Solo（含未啟用 pipeline）及 Team 可在 `<home>/domains/catalog.json` 放 JSON 陣列。例如 `{"kind":"domain","namespace":"billing","name":"refund","projects":["shop"],"keywords":["refund"],"reviewers":["finance-reviewer"]}` 會讀取 `domains/billing/refund.md`。流程清單使用 `kind: "skill"` 並省略 namespace，先查專案再查全域。任務與當輪郵件以不分大小寫的子字串比對。目錄內 Skill 的角色推斷與分類器候選會先依專案名單篩選，任務和 Persona 明列的名稱仍依原生規則解析。已載入的 Skill 不會重複注入。Team 協調者只從目錄取得領域摘要。目錄檔無法讀取或格式有誤時會記錄警告並停用自動摘要候選。獨立審查另以需求與檔案路徑比對，僅載入 reviewers 明列該角色的項目。call、tidy 和 review-target 跳過這份目錄。
+```text
+<home>/
+  team.yaml
+  agents/<role>/{AGENT.md,memory/}
+  skills/<name>/SKILL.md
+  domains/<domain>/<note>.md
+  projects/<id>/
+    project.yaml
+    agents/<role>/{AGENT.md,memory/}
+    skills/<name>/SKILL.md
+    shared/common/COMMON.md
+```
 
-目錄上限 64 KiB、128 項，名稱沿用專案命名限制，每項 1–64 個關鍵字，每個 2–100 字元。選用目錄會跳過超過 4096 bytes 的單檔和符號連結，原生 Skill 仍沿用原本的大小限制。環境資訊優先，其餘按目錄順序競爭選用預算。請查組裝紀錄或 `stages/knowledge-r<round>/<agent>/context-manifest.json` 的 `shown`，獨立審查看 included 和 skipped。建置後可用 `node scripts/check-knowledge.mjs /path/to/config` 逐專案檢查每項的首個關鍵字、自動候選範圍，並抽查可用的 Team 成員。
+共用流程新增 `skills/reconcile/SKILL.md`，限單一專案使用就放在該專案底下。資料夾名稱就是 Skill 名稱。專案同名資料夾優先，即使未授權或格式錯誤也會遮蔽全域版本。移除整個專案資料夾下的同名 Skill 目錄，才會恢復全域查找。
+
+```markdown
+---
+description: Check refund invoices against payment records
+lyceum:
+  projects: [shop, support]
+  keywords: [refund, credit memo]
+  reviewers: [finance-reviewer]
+---
+Compare each invoice with its original payment.
+```
+
+檔頭欄位皆可省略。CLI 忽略舊版外部規則。使用前請在共用 Skill 檔頭限制專案，或將檔案移入專案目錄。檔頭或 `lyceum` 內出現未知欄位時會略過該 Skill。角色推斷和分類器使用 `description` 或第一段。省略 `projects` 表示開放給該目錄範圍內的所有專案。選填的 `keywords` 在任務或當輪郵件中比對不分大小寫的子字串（1–64 個，每個 2–100 字元）。一般 Solo、pipeline Solo 與 Team 成員命中時只載入一次，即使任務檔頭或 `persona.yaml` 也指定 `skills: [reconcile]`。明列名稱無法繞過專案限制。獨立審查依需求與變更路徑比對，必須在 Skill 的 `reviewers` 明列審查角色，審查 Persona 指定的 Skill 也一樣。省略即不開放審查。Team 協調者只取得領域筆記。call、tidy 與指定 review-target 的 wake 跳過自動共用知識。
+
+若加入某目錄會超過 128 項，探索會在該目錄前停止，明列名稱仍可解析。名稱以英數開頭，後續可用英數、底線和連字號。名稱大小寫須與資料夾完全一致。略過符號連結、有多個硬連結的 SKILL.md 及錯誤檔頭。原生載入上限 16 KiB，截斷時會提示，並附目錄供查找腳本。關鍵字選用項目會略過超大檔案。
+
+**每個專案訂閱一次。** 在要訂閱的各份 `project.yaml` 最上層加入以下設定。省略即不訂閱。最多 32 個不同名稱，設定錯誤會停止載入。各訂閱只授權明列的審查角色。
+
+```yaml
+domains:
+  - name: billing
+    reviewers: [finance-reviewer]
+```
+
+新增 `domains/billing/refunds.md`，寫入「退款發票須附付款編號」。後續退款發票任務即可檢索摘要。領域獨立檢索，沿用已啟用的 `dispatcher.memory_retrieval` 權重與 top K，否則使用檢索預設值（五筆）。訂閱不會啟用角色記憶。下個任務前直接編輯、改名或移除 Markdown，Skill 改名時更新明列引用即可，無須維護索引或重新建置。
+
+關鍵字命中和檢索筆記共用 `dispatcher.max_optional_bytes`。查看組裝紀錄或 `stages/knowledge-r<round>/<agent>/context-manifest.json` 的 `shown`、`dropped` 和 warnings，獨立審查看 `included` 和 `skipped`。送入提示不代表模型採用。執行一次 `npm run build`，再跑 `node scripts/check-knowledge.mjs`，即可用三個暫存專案和模擬模型回應重現。
 
 **紀錄。** `runs/<id>/stages/assemble-r<wake>/context-manifest.json` 記錄 instruction 檔、選中的 persona、skill、每個候選的各項分數、找到的記憶（含 hash）與 context 的 hash。每個項目的 `shown` 表示 agent 有沒有看到：`true` 是在 prompt 裡；`false` 是被 context selector 丟掉（因 `dispatcher.max_optional_bytes`）；`null` 是 repo 的 `AGENTS.md`、`CLAUDE.md`，由 runtime 自己載入，lyceum 無法確認。`dropped` 列出 selector 丟掉的所有 id（項目與 provider 區塊都算），`context_sha256` 涵蓋沒被丟掉的項目加上這份清單。manifest 每次 wake 在 selector 跑完後只寫一次（先寫暫存檔再 rename），所以不會宣稱沒送出的內容；寫不進去時 `assemble` 的 end 事件會帶 `manifest_error`，run 照常進行。同一次 wake 內的重試與 fallback 沿用該次 wake 的 manifest，resume 則依當時的 config 重新 assemble。若某次 wake 在開始前就被中斷，下一次同一輪的 assemble 會覆寫該 manifest：以 `context_sha256` 與檔案相符的那筆 `assemble` end 事件為準。只保留內容的雜湊及大小，不另存原文。`log.jsonl` 有 `stage-start`／`stage-end` 事件（`schema_version: 1`；`assemble` 的 end 事件另有 `skills`、`missing_skills`、`dropped`（selector 丟掉的全部，含 provider 區塊）與 `context_sha256`，`stage` 為 `classify`、`assemble`、`review`、`fix` 或 `pipeline`）。用 [`export`](#export) 印出。
 

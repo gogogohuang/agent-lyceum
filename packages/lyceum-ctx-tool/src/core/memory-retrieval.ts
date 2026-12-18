@@ -15,7 +15,14 @@ import { snapshotMemoryRoots } from "./memory-retrieval-fs.js";
 export type MemoryScope = "global" | "project" | "task" | "shared-global" | "shared-project";
 
 /** Root directory admitted for retrieval (dispatcher-internal). */
-export type MemoryRoot = { scope: MemoryScope; dir: string };
+export type MemoryRoot = { scope: MemoryScope; dir: string; domain?: string };
+
+type MemorySource = Pick<MemoryRoot, "scope" | "domain">;
+
+// Domain notes share scan and ranking limits, but resolve references locally.
+function resolutionKey(source: MemorySource): string {
+  return source.domain === undefined ? source.scope : `${source.scope}:${source.domain}`;
+}
 
 export interface MemoryRetrievalWeights {
   title: number;
@@ -47,8 +54,8 @@ export type MemoryRead =
   | { ok: false; reason: MemoryReadSkip };
 
 export interface MemorySnapshot {
-  indexes: { scope: MemoryScope; buf: Buffer }[];
-  files: { scope: MemoryScope; rel: string; path: string; read: Extract<MemoryRead, { ok: true }> }[];
+  indexes: (MemorySource & { buf: Buffer })[];
+  files: (MemorySource & { rel: string; path: string; read: Extract<MemoryRead, { ok: true }> })[];
   scanTruncated: boolean;
   skips: MemorySkips;
 }
@@ -369,10 +376,12 @@ function entryAliases(rel: string, data: Record<string, unknown>): Set<string> {
   return out;
 }
 
-function indexTitlesByRel(indexes: MemorySnapshot["indexes"], scope: MemoryScope): Map<string, string> {
-  const out = new Map<string, string>();
+function indexTitlesBySource(indexes: MemorySnapshot["indexes"]) {
+  const titles = new Map<string, Map<string, string>>();
   for (const idx of indexes) {
-    if (idx.scope !== scope) continue;
+    const key = resolutionKey(idx);
+    const out = titles.get(key) ?? new Map<string, string>();
+    titles.set(key, out);
     let text: string;
     try {
       text = idx.buf.toString("utf8");
@@ -388,17 +397,7 @@ function indexTitlesByRel(indexes: MemorySnapshot["indexes"], scope: MemoryScope
       out.set(rel, title);
     }
   }
-  return out;
-}
-
-function indexTitlesByScope(
-  indexes: MemorySnapshot["indexes"],
-): Map<MemoryScope, Map<string, string>> {
-  const out = new Map<MemoryScope, Map<string, string>>();
-  const scopes = new Set<MemoryScope>();
-  for (const idx of indexes) scopes.add(idx.scope);
-  for (const scope of scopes) out.set(scope, indexTitlesByRel(indexes, scope));
-  return out;
+  return titles;
 }
 
 type RankCandidate = {
@@ -410,6 +409,7 @@ type RankCandidate = {
   body: string;
   data: Record<string, unknown>;
   aliases: Set<string>;
+  indexTitle?: string;
   id: string;
   readTruncated: boolean;
 };
@@ -590,7 +590,8 @@ export function rankMemorySnapshot(
     return { entries: [], candidates: 0, scanTruncated, skips };
   }
 
-  const byScope = new Map<MemoryScope, RankCandidate[]>();
+  const bySource = new Map<string, RankCandidate[]>();
+  const titlesBySource = indexTitlesBySource(snapshot.indexes);
 
   for (const file of snapshot.files) {
     const parsed = parseMemoryFrontmatter(file.read.buf, file.read.truncated);
@@ -602,6 +603,7 @@ export function rankMemorySnapshot(
     const body = parsed.body;
     if (parsed.kind === "valid" && isInvalidatedOrSuperseded(data)) continue;
 
+    const key = resolutionKey(file);
     const id = `${file.scope}:${file.rel}`;
     const cand: RankCandidate = {
       scope: file.scope,
@@ -612,25 +614,24 @@ export function rankMemorySnapshot(
       body,
       data,
       aliases: entryAliases(file.rel, data),
+      indexTitle: titlesBySource.get(key)?.get(file.rel),
       id,
       readTruncated: file.read.truncated,
     };
-    const list = byScope.get(file.scope) ?? [];
+    const list = bySource.get(key) ?? [];
     list.push(cand);
-    byScope.set(file.scope, list);
+    bySource.set(key, list);
   }
 
   const active: RankCandidate[] = [];
-  for (const [, list] of byScope) {
+  for (const list of bySource.values()) {
     active.push(...filterSuperseded(list));
   }
 
-  const titlesByScope = indexTitlesByScope(snapshot.indexes);
   const scored: { entry: RetrievedMemory; ns: bigint }[] = [];
   for (const cand of active) {
-    const titles = titlesByScope.get(cand.scope) ?? new Map();
     const fields: Record<FieldName, Set<string>> = {
-      title: fieldTokenSet(titleText(titles.get(cand.rel), cand.data)),
+      title: fieldTokenSet(titleText(cand.indexTitle, cand.data)),
       tag: fieldTokenSet(tagText(cand.data)),
       path: fieldTokenSet(cand.rel),
       content: fieldTokenSet(cand.body),

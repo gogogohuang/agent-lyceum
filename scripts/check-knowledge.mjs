@@ -1,104 +1,91 @@
-// Run after npm run build. Only reads the supplied config and local instructions.
+// Run after npm run build. Only writes to a private fixture, never invokes a model.
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
-import { validateProject } from "../dist/src/validate.js";
-import { roleSkills, skillSummaries } from "../dist/src/assemble.js";
-import { resolveSkills } from "../dist/src/skills.js";
-import { loadProjectRaw, resolveProject } from "../dist/src/config.js";
-import { defaultSoloAgent, soloProject } from "../dist/src/solo.js";
-import { assembleWake, implementationRoleFilter, skillRoots, PIPELINE_MEMORY_DEFAULTS } from "../dist/src/assemble-wake.js";
-import { memoryRetrievalItems } from "../dist/src/memory-retrieval-context.js";
-import { readPersona, buildUserPromptWithSelection } from "../dist/src/prompt.js";
-import { knowledgeFor } from "../dist/src/knowledge.js";
-import { commonFile, writePolicy } from "../dist/src/policy.js";
-import { reviewContext } from "../dist/src/review-context.js";
+import { resolveProject } from "../dist/src/config.js";
+import { runTeam } from "../dist/src/dispatcher.js";
+import { outboxDir } from "../dist/src/policy.js";
+import { addProject, initHome } from "../dist/src/scaffold.js";
+import { prepareTask } from "../dist/src/task.js";
 
-const home = path.resolve(process.argv[2]);
-const rules = JSON.parse(fs.readFileSync(path.join(home, "domains/catalog.json"), "utf8"));
-const projects = fs.readdirSync(path.join(home, "projects")).filter(n => fs.existsSync(path.join(home,"projects",n,"project.yaml")));
-const counts = { projects: projects.length, roles: 0, defaultSolo: 0, pipeline: 0, soloMatches: 0, exclusions: 0, reviewerMatches: 0, skillCandidates: 0, excludedSkills: 0, teamSamples: 0, nativeSoloSkills: 0 };
-for (const rule of rules) for (const name of rule.projects) assert(projects.includes(name), name);
-function render(project, agent, text, items, assembly, skills = assembly?.skills) {
-  const persona = assembly?.persona;
-  const result = buildUserPromptWithSelection(project, agent, [], 0, false, { text }, {
-    maxOptionalBytes: project.dispatcher.max_optional_bytes,
-    retrievedMemories: [...(assembly ? memoryRetrievalItems(assembly.retrieved) : []), ...items],
-    skipMemoryIndex: !!assembly, skills,
-    persona: persona && { name: persona.name, source: persona.agentMd, text: persona.text },
-  });
-  return result.parts.map(p => p.text).join("");
+const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "knowledge-"));
+const home = path.join(root, "home");
+function write(file, text) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, text);
 }
-for (const name of projects) {
+
+let round = 0;
+async function wake(name, mode, explicit = false) {
   const project = resolveProject(home, name);
-  const reviewers = loadProjectRaw(home, name).reviewers ?? {};
-  const validation = validateProject(project);
-  assert.deepEqual(validation.issues.filter(i => i.level === "error"), [], name);
-  const roots = skillRoots(project);
-  const candidates = skillSummaries(roots).map(s => s.name);
-  const eligible = implementationRoleFilter(project);
-  const member = Object.values(project.agents).find(a => a.name !== project.lead && eligible(a.name));
-  function inferred(a, query) {
-    const names = roleSkills({ name: a.name, dir: path.dirname(a.agentMd), text: readPersona(a) }, query, roots, false);
-    return resolveSkills(names, roots).found;
-  }
-  const common = fs.readFileSync(commonFile(project), "utf8").trim();
-  assert(common && Buffer.byteLength(common) <= 8192, name);
-  for (const agent of Object.values(project.agents)) {
-    assert(writePolicy(project, agent).deny.includes(path.join(home, "domains")));
-    assert(render(project, agent, "probe", []).includes(common), name);
-    counts.roles++;
-  }
-  const role = defaultSoloAgent(project);
-  if (role) counts.defaultSolo++;
-  const solo = soloProject(project, role ?? project.lead);
-  const agent = solo.agents[solo.lead];
-  if (solo.pipeline.enabled) counts.pipeline++;
-  for (const rule of rules) {
-    const id = rule.kind === "skill" ? "skill:" + rule.name : "domain:" + rule.namespace + ":" + rule.name;
-    const query = rule.keywords[0];
-    const allowed = rule.projects.includes(name);
-    if (rule.kind === "skill") {
-      assert.equal(candidates.includes(rule.name), allowed, name + " classifier " + id);
-      if (allowed) counts.skillCandidates++;
-      else counts.excludedSkills++;
-    }
-    const match = knowledgeFor(solo, query);
-    assert.deepEqual(match.warnings, [], name + " " + id);
-    const item = match.items.find(i => i.id === id);
-    if (!rule.projects.includes(name)) {
-      assert(!item, name + " " + id);
-      counts.exclusions++;
-      continue;
-    }
-    assert(item, name + " " + id);
-    const assembly = solo.pipeline.enabled ? assembleWake({ project: solo, agent, runDir: home, repoDir: solo.dir,
-      taskText: query, query, round: 1, settings: PIPELINE_MEMORY_DEFAULTS }) : undefined;
-    const skills = assembly?.skills ?? inferred(agent, query);
-    const extra = knowledgeFor(solo, query, skills.map(s => s.name));
-    const prompt = render(solo, agent, query, extra.items, assembly, skills);
-    assert(prompt.includes(common), name);
-    if (rule.kind === "skill") {
-      const tag = '<skill name="' + rule.name + '"';
-      if (skills.some(s => s.name === rule.name)) counts.nativeSoloSkills++;
-      assert.equal(prompt.split(tag).length - 1, 1, name + " Solo " + id);
-      if (member) {
-        const teamSkills = inferred(member, query);
-        const notes = knowledgeFor(project, query, teamSkills.map(s => s.name));
-        const team = render(project, member, query, notes.items, undefined, teamSkills);
-        assert.equal(team.split(tag).length - 1, 1, name + " Team " + id);
-        counts.teamSamples++;
+  project.dispatcher.max_rounds = 3;
+  const runDir = path.join(project.paths.runs, "probe-" + ++round);
+  const text = (explicit ? "---\nskills: [audit]\n---\n" : "") + "Inspect invoices";
+  const task = prepareTask({ text, cwd: root, runDir });
+  const signal = new AbortController();
+  let prompt;
+  await runTeam({
+    project, runDir, task, signal: signal.signal, log: () => {},
+    ...(mode === "team" ? {} : { soloAgent: "fe-member" }),
+    invoker: async input => {
+      if (input.agent.name === "lead") {
+        write(path.join(outboxDir(input.project, "lead"), "probe.md"),
+          "---\nto: fe-member\ntype: task\nsubject: Inspect invoices\n---\n## Goal\nInspect invoices\n## Acceptance criteria\n- `npm test`\n## Scope\nfixture\n## Upstream\nNone\n");
+        return { ok: true, text: "", exitCode: 0, timedOut: false };
       }
-    } else assert(prompt.includes(item.content), name + " " + id);
-    counts.soloMatches++;
-    for (const reviewer of rule.reviewers ?? []) {
-      if (!Object.hasOwn(project.agents, reviewer) && !Object.hasOwn(reviewers, reviewer) && reviewer !== project.pipeline.reviewer) continue;
-      const result = reviewContext(project, reviewer, [{ label: "task", bytes: Buffer.from(query) }], []);
-      // A reviewer persona may have already supplied the same skill before catalog matching.
-      const sources = rule.kind === "skill" ? [id, "project:" + id, "global:" + id] : [id];
-      assert(result.manifest.included.some(i => sources.includes(i.source)), [name, reviewer, id].join(" "));
-      counts.reviewerMatches++;
+      prompt = input.userPrompt;
+      signal.abort();
+      return { ok: false, text: "", exitCode: null, timedOut: false, cancelled: true };
+    },
+  });
+  assert.ok(prompt, name + "/" + mode);
+  const stage = mode === "pipeline" ? "assemble-r1" : "knowledge-r" + (mode === "team" ? 2 : 1) + "/fe-member";
+  const file = path.join(runDir, "stages", stage, "context-manifest.json");
+  const items = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")).items : [];
+  return { prompt, ids: items.map(i => i.id) };
+}
+
+try {
+  initHome(home);
+  const team = path.join(home, "team.yaml");
+  write(team, "runtime_access: i-trust-this-host-and-providers-without-read-isolation\n" + fs.readFileSync(team, "utf8"));
+  for (const name of ["one", "two", "three"]) {
+    const { config } = addProject(home, name, root);
+    if (name !== "three") fs.appendFileSync(config, "\ndomains: [{name: accounts}]\n");
+    if (name === "two") fs.appendFileSync(config, "solo: {pipeline: {enabled: true}}\n");
+  }
+  const skill = path.join(home, "skills/audit/SKILL.md");
+  const note = path.join(home, "domains/accounts/terms.md");
+  const renamed = path.join(home, "domains/accounts/window.md");
+  assert.deepEqual((await wake("one", "solo")).ids, []);
+  write(skill, "---\ndescription: Audit\nlyceum: {keywords: [invoices], projects: [one, two]}\n---\nSKILL_V1");
+  write(note, "invoices NOTE_V1");
+  for (const [name, mode] of [["one", "solo"], ["two", "pipeline"], ["one", "team"]]) {
+    for (const explicit of [false, true]) {
+      const { prompt, ids } = await wake(name, mode, explicit);
+      assert.equal(prompt.split("SKILL_V1").length, 2);
+      assert.ok(prompt.includes("NOTE_V1") && ids.includes("domain:accounts:terms"));
+      assert.equal(ids.filter(id => id === "skill:audit").length, 1);
     }
   }
+  const denied = await wake("three", "solo", true);
+  assert.doesNotMatch(denied.prompt, /NOTE_V1|SKILL_V1/);
+  assert.deepEqual(denied.ids, []);
+  fs.renameSync(note, renamed);
+  write(renamed, "invoices NOTE_V2");
+  write(skill, fs.readFileSync(skill, "utf8").replace("V1", "V2"));
+  fs.renameSync(path.dirname(skill), path.join(home, "skills/reconcile"));
+  const edited = await wake("one", "solo");
+  assert.ok(edited.prompt.includes("NOTE_V2") && edited.prompt.includes("SKILL_V2"));
+  assert.doesNotMatch(edited.prompt, /NOTE_V1|SKILL_V1/);
+  assert.deepEqual(edited.ids.sort(), ["domain:accounts:window", "skill:reconcile"]);
+  fs.unlinkSync(renamed);
+  fs.rmSync(path.join(home, "skills/reconcile"), { recursive: true });
+  const removed = await wake("one", "solo");
+  assert.doesNotMatch(removed.prompt, /NOTE_V2|SKILL_V2/);
+  assert.deepEqual(removed.ids, []);
+  console.log(round + " fixed-build prompt and manifest probes passed");
+} finally {
+  fs.rmSync(root, { recursive: true, force: true });
 }
-console.log(counts);

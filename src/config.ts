@@ -95,6 +95,7 @@ export interface ResolvedProject {
   /** Spec 27: dispatcher-run verification commands from project.yaml; absent = off. Read once when the project is loaded. */
   verify?: VerifySettings;
   defaultSoloAgent?: string;
+  domains?: ReturnType<typeof loadProjectRaw>["domains"];
   /** Solo pipeline switch (`solo.pipeline` in project.yaml). */
   pipeline: { enabled: boolean; maxReviewRounds: number; reviewer?: string; commonAgent?: { runtime?: Runtime; model?: string; effort?: Effort } };
   /** Runtime/model/effort for maintenance wakes (project.yaml over team.yaml, per field); absent = each agent's runtime default. */
@@ -365,6 +366,7 @@ export function resolveProjectFrom(home: string, name: string, g: ReturnType<typ
     modelTiersFrom,
     ...(g.tidy || p.tidy ? { tidy: { ...stripUndef(g.tidy ?? {}), ...stripUndef(p.tidy ?? {}) } } : {}),
     ...(verify ? { verify } : {}),
+    ...(p.domains ? { domains: p.domains } : {}),
     defaultSoloAgent: p.solo?.default_agent,
     pipeline: {
       enabled: p.solo?.pipeline?.enabled ?? false,

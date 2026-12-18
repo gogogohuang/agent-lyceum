@@ -34,6 +34,7 @@ export interface AssembleWakeInput {
   plan?: Plan;
   /** `skills:` from the task file. */
   taskSkills?: string[];
+  roots?: ReturnType<typeof skillRoots>;
   settings: MemoryRetrievalSettings;
   /** The repo the agent works in; its AGENTS.md and CLAUDE.md are recorded as the fixed instructions. */
   repoDir: string;
@@ -41,6 +42,7 @@ export interface AssembleWakeInput {
   deps?: MemoryRetrievalDeps;
 }
 export interface WakeAssembly extends Assembled {
+  roots: ReturnType<typeof skillRoots>;
   personaOptions: ReturnType<typeof personaInputs>;
   retrieved: MemoryRetrievalResult;
   /** Where the sealed manifest goes: the caller writes it once the context selector has run (see `sealManifest`). */
@@ -62,9 +64,8 @@ export function implementationRoleFilter(project: ResolvedProject) {
   return (name: string) => !Object.hasOwn(reviewers, name) && name !== project.pipeline.reviewer && !/(^|-)reviewer$/.test(name);
 }
 
-function wakePersonas(i: AssembleWakeInput) {
+function wakePersonas(i: AssembleWakeInput, eligible: (name: string) => boolean) {
   const { project } = i;
-  const eligible = implementationRoleFilter(project);
   const library = new Map(personaDirs([project.paths.agentsDir, homePaths(project.home).globalAgentsDir]).map(({ name, dir }) => [name, dir]));
   for (const agent of Object.values(project.agents)) {
     if (!agent.instance) library.set(agent.name, path.dirname(agent.agentMd));
@@ -79,7 +80,10 @@ function wakePersonas(i: AssembleWakeInput) {
 
 /** Pick a role, retrieve authorized memory and record the wake's context. */
 export function assembleWake(i: AssembleWakeInput): WakeAssembly {
-  const dirs = wakePersonas(i);
+  const eligible = implementationRoleFilter(i.project);
+  const reviewer = eligible(i.agent.name) ? undefined : i.agent.name;
+  const roots = i.roots ?? skillRoots(i.project, reviewer);
+  const dirs = reviewer ? [] : wakePersonas(i, eligible);
   // Memory adds at most PERSONA_WEIGHTS.memory to a score. A persona that cannot reach the threshold even with a perfect memory hit
   // is never scanned (each scan costs ~70 ms, and a library holds dozens of personas): its memory signal stays 0 and is not evaluated.
   const personaOptions = personaInputs(dirs.map((d) => ({ ...d, memory: 0 })));
@@ -126,7 +130,7 @@ export function assembleWake(i: AssembleWakeInput): WakeAssembly {
     // The id is the one the context selector reports for this entry (`memret:` + the entry id), so a dropped one can be marked afterwards.
     memories: retrieved.entries.map((e, n) => ({ id: ids[n]!, source: e.path, scope: e.scope, score: e.score, text: blocks[n]!.content })),
     ...(i.taskSkills?.length ? { taskSkills: i.taskSkills } : {}),
-    skillRoots: skillRoots(i.project),
+    skillRoots: roots,
   });
-  return { ...assembled, personaOptions, retrieved, stageDir: path.join(i.runDir, "stages", `assemble-r${i.round}`) };
+  return { ...assembled, roots, personaOptions, retrieved, stageDir: path.join(i.runDir, "stages", `assemble-r${i.round}`) };
 }

@@ -13,7 +13,6 @@ import {
   type MemoryRead,
   type MemoryReadSkip,
   type MemoryRoot,
-  type MemoryScope,
   type MemorySkips,
   type MemorySnapshot,
 } from "./memory-retrieval.js";
@@ -655,7 +654,7 @@ function scanMiss(state: ScanState): void {
   state.stop = true;
 }
 
-function scanDir(root: PinnedMemoryRoot, scope: MemoryScope, components: string[], depth: number, state: ScanState): void {
+function scanDir(root: PinnedMemoryRoot, source: Pick<MemoryRoot, "scope" | "domain">, components: string[], depth: number, state: ScanState): void {
   // Depth only skips deeper directories. The file cap only means "keep looking for one more
   // candidate"; the dirent cap only limits listing more directories (Spec 34 §2.1).
   if (state.stop || state.noList || darwinCwdBroken) return;
@@ -697,7 +696,7 @@ function scanDir(root: PinnedMemoryRoot, scope: MemoryScope, components: string[
         state.truncated = true;
         continue;
       }
-      scanDir(root, scope, child, depth + 1, state);
+      scanDir(root, source, child, depth + 1, state);
       continue;
     }
     const regular = ent.kind === "file";
@@ -721,7 +720,7 @@ function scanDir(root: PinnedMemoryRoot, scope: MemoryScope, components: string[
       bump(state.skips, read.reason);
       continue;
     }
-    state.files.push({ scope, rel: child.join("/"), path: abs, read });
+    state.files.push({ ...source, rel: child.join("/"), path: abs, read });
   }
 }
 
@@ -746,6 +745,7 @@ export function snapshotMemoryRoots(roots: readonly MemoryRoot[]): MemorySnapsho
     }
 
     darwinCwdBroken = false;
+    const source = root.domain === undefined ? { scope: root.scope } : { scope: root.scope, domain: root.domain };
     const pinned = pinMemoryRoot(root.dir);
     if ("reason" in pinned) {
       // ENOENT on the root itself: memory dir was never created — not a skip (lead call).
@@ -764,7 +764,7 @@ export function snapshotMemoryRoots(roots: readonly MemoryRoot[]): MemorySnapsho
     try {
       const indexRead = readPinnedMemoryFile(pinned, ["MEMORY.md"], MEMORY_INDEX_READ_LIMIT);
       if (indexRead.ok) {
-        state.indexes.push({ scope: root.scope, buf: indexRead.buf });
+        state.indexes.push({ ...source, buf: indexRead.buf });
       }
       // Missing index is fine; do not count as skip noise for normal absence.
       else if (indexRead.reason !== "identity_changed" && indexRead.reason !== "io") {
@@ -774,7 +774,7 @@ export function snapshotMemoryRoots(roots: readonly MemoryRoot[]): MemorySnapsho
         }
       }
 
-      if (!darwinCwdBroken) scanDir(pinned, root.scope, [], 0, state);
+      if (!darwinCwdBroken) scanDir(pinned, source, [], 0, state);
     } finally {
       closeQuiet(pinned.fd);
     }

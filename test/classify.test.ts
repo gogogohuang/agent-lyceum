@@ -67,6 +67,7 @@ it.each([
   const input = setup();
   input.taskText = task;
   input.taskSkills = required;
+  write(path.join(input.project.paths.skillsDir, "hidden/SKILL.md"), "---\ndescription: PRIVATE_SUMMARY\nlyceum: {projects: [other]}\n---\nsecret");
   for (const name of ["wire", "seal"]) write(path.join(input.project.paths.skillsDir, name, "SKILL.md"), name);
   const invoke = vi.fn(reply(JSON.stringify({ ...answer, skills: selected })));
   const plan = await classify(input, vi.fn(), invoke);
@@ -129,6 +130,24 @@ async function classifyWith(input: ReturnType<typeof setup>, persona: string | n
   const { candidates } = JSON.parse(prompt.split("\n").find((line) => line.startsWith('{"task":'))!);
   return { plan, candidates, prompt };
 }
+
+it("filters denied task names from required skills and the pinned selection", async () => {
+  const input = setup();
+  input.taskSkills = ["restricted"];
+  write(path.join(path.dirname(input.agent.agentMd), "persona.yaml"), "skills: [restricted]");
+  write(path.join(input.project.paths.skillsDir, "restricted/SKILL.md"), "---\nlyceum: {projects: [other]}\n---\nSENSITIVE");
+  const { prompt, plan } = await classifyWith(input, null);
+  expect(prompt).not.toMatch(/restricted|SENSITIVE/);
+  expect(plan.choice.skills).toEqual([]);
+});
+
+it("scopes classifier skills to the configured reviewer when it executes a wake", async () => {
+  const input = setup();
+  input.project.pipeline.reviewer = input.agent.name;
+  write(path.join(input.project.paths.skillsDir, "restricted/SKILL.md"), "SENSITIVE");
+  const { prompt } = await classifyWith(input, null);
+  expect(prompt).not.toMatch(/restricted|SENSITIVE/);
+});
 
 it.each(["audit", "inspector", "api-reviewer"])("rejects excluded %s before pinning the plan", async (name) => {
   const input = setup();
