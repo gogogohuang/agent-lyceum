@@ -858,6 +858,7 @@ program
   .option("--agent <name>", "tidy only this agent (default: every agent); required with --undo")
   .option("--persona <name>", "tidy one reviewer persona (requires --agent)")
   .option("--layer <layer>", "project (default) or global; global memory is shared by every project, so it is never tidied unless you ask")
+  .option("--full", "wake even targets with an unchanged tidy checkpoint")
   .option("--dry-run", "only show the memory sizes and what changed in the project; wake nobody, change nothing")
   .option("--undo <stamp>", "undo the tidy with this timestamp: move its archived files back")
   .option("--reuse <source>", "preview a reviewed decisions/id, lessons/id or all (project only)")
@@ -865,7 +866,7 @@ program
   .option("--replace <source>", "replace a specific managed entry during reuse")
   .option("--approve <digest>", "apply one exact --reuse preview")
   .option("--undo-reuse <id>", "restore the previous versions from a reuse report")
-  .action(async (opts: { project?: string; agent?: string; persona?: string; layer?: string; dryRun?: boolean; undo?: string;
+  .action(async (opts: { project?: string; agent?: string; persona?: string; layer?: string; dryRun?: boolean; full?: boolean; undo?: string;
     reuse?: string; skill?: string; replace?: string; approve?: string; undoReuse?: string }) => {
     try {
       const layer = layerOpt(opts.layer);
@@ -909,7 +910,7 @@ program
       }
       const pr = loadProject(opts.project);
       if (opts.dryRun) {
-        const dry = await tidyMemory({ project: pr, layer, agent: opts.agent, persona: opts.persona, dryRun: true });
+        const dry = await tidyMemory({ project: pr, full: opts.full, layer, agent: opts.agent, persona: opts.persona, dryRun: true });
         if (dry.length === 0) console.log(`No agent has ${layer} memory configured. ${layer === "project" ? "The template gives agents global memory only: set `memory.project` for an agent in project.yaml (or use --layer global)." : "Set `memory.global` for an agent."}`);
         return;
       }
@@ -921,7 +922,7 @@ program
       const cancel = cancelOnSignals();
       let results: Awaited<ReturnType<typeof tidyMemory>>;
       try {
-        results = await tidyMemory({ project: pr, layer, agent: opts.agent, persona: opts.persona, signal: cancel.signal });
+        results = await tidyMemory({ project: pr, full: opts.full, layer, agent: opts.agent, persona: opts.persona, signal: cancel.signal });
       } finally {
         cancel.dispose();
         lease.release();

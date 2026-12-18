@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { findMissingPaths, fingerprint, listMemoryFiles, memoryStats, projectChanges, readTidyState, restoreDirs, snapshotDirs, STAMP_RE, targetsFor, tidyStamp, verifyConservation, tidyAdvice, tidyMemory, restoreMemory, writeTidyState } from "../src/memory-tidy.js";
-import { recordsDir, writePolicy } from "../src/policy.js";
+import { proposalsDir, recordsDir, writePolicy } from "../src/policy.js";
 import type { Invoker, WakeResult } from "../src/adapters/index.js";
 import { buildTidyPrompts, type TidyContext } from "../src/prompt.js";
 import { git, initGitRepo, makeEnv, makeMemoryEnv, write, type TestEnv } from "./helpers.js";
@@ -68,8 +68,22 @@ it("tidies reviewer-only persona memories independently and restores one archive
   expect(preview).toMatchObject([{ persona: "ci", status: "dry-run" }]);
   const now = () => new Date("2026-10-08T00:00:00Z");
   const stamp = tidyStamp(now());
+  const previewWakes: string[] = [];
+  let tick = 1;
+  const replay = () => tidyMemory({ project, layer: "project", agent: "common-reviewer",
+    now: () => new Date(now().getTime() + tick++ * 1000), invoker: async input => {
+      previewWakes.push(input.policy!.allowDirs[0]!);
+      report(archiveOf(input.userPrompt));
+      return OK;
+    } });
+  await replay();
+  await replay();
+  expect(previewWakes.splice(0)).toEqual(targets.map(t => t.dir));
+  write(path.join(targets[1]!.dir, "new.md"), "frontend only");
+  await replay();
+  expect(previewWakes.splice(0)).toEqual([targets[1]!.dir]);
   const grants: string[][] = [];
-  const results = await tidyMemory({ project, layer: "project", agent: "common-reviewer", now, invoker: async input => {
+  const results = await tidyMemory({ project, layer: "project", agent: "common-reviewer", now, full: true, invoker: async input => {
     const dirs = input.policy!.allowDirs;
     grants.push(dirs);
     const dir = dirs[0]!;
@@ -85,6 +99,8 @@ it("tidies reviewer-only persona memories independently and restores one archive
   restoreMemory({ project, agent: "common-reviewer", persona: "ci", layer: "project", stamp });
   expect(fs.existsSync(path.join(targets[0]!.dir, "old.md"))).toBe(true);
   expect(fs.existsSync(path.join(targets[1]!.dir, "old.md"))).toBe(false);
+  await replay();
+  expect(previewWakes).toEqual([targets[0]!.dir]);
 });
 
 it("skips empty persona memory and rejects linked entries without waking", async () => {
@@ -350,6 +366,98 @@ function seed(e: TestEnv) {
 const only = (e: TestEnv, name = "lead") => ({ project: e.project(), layer: "project" as const, agent: name, say: () => {} });
 
 describe("tidyMemory", () => {
+  it.each([true, false])("rolls back when a referenced path changes during wake (initially present: %s)", async (present) => {
+    env = makeMemoryEnv();
+    initGitRepo(env.repo);
+    const d = seed(env);
+    const file = path.join(env.repo, "src/web/a.txt");
+    if (!present) fs.renameSync(file, file + ".old");
+    let tick = 0;
+    const prompts: string[] = [];
+    const run = () => tidyMemory({ ...only(env), now: () => new Date(1700000000000 + tick++ * 1000),
+      invoker: async input => {
+        prompts.push(input.userPrompt);
+        if (prompts.length === 2) {
+          fs.renameSync(present ? file : file + ".old", present ? file + ".old" : file);
+          write(path.join(d, "b.md"), "partial");
+        }
+        report(archiveOf(input.userPrompt));
+        return OK;
+      } });
+    await run();
+    const baseline = readTidyState(d);
+    write(path.join(d, "b.md"), "new");
+    expect((await run())[0]?.status).toBe("failed");
+    expect(readTidyState(d)).toEqual(baseline);
+    expect(fs.readFileSync(path.join(d, "b.md"), "utf8")).toBe("new");
+    expect((await run())[0]?.status).toBe("tidied");
+    expect(prompts[2]?.includes("mentioned in a.md")).toBe(present);
+    expect((await run())[0]?.status).toBe("skipped");
+  });
+
+  it.each(["Records", "Proposals"])("rechecks the lead's %s report alongside memory", async kind => {
+    env = makeMemoryEnv();
+    seed(env);
+    const project = env.project();
+    const dir = kind === "Records" ? recordsDir(project) : proposalsDir(project);
+    write(path.join(dir, "note.md"), "note");
+    let tick = 0;
+    let secondary = "";
+    const run = () => tidyMemory({ ...only(env), now: () => new Date(1700000000000 + tick++ * 1000),
+      invoker: async input => {
+        report(archiveOf(input.userPrompt));
+        secondary = /^(?:Records|Proposals) archive directory: (.+)$/m.exec(input.userPrompt)![1]!;
+        report(secondary);
+        return OK;
+      } });
+    expect((await run())[0]?.status).toBe("tidied");
+    expect((await run())[0]?.status).toBe("skipped");
+    const file = path.join(secondary, "tidy-report.md");
+    if (kind === "Records") write(file, "  ");
+    else fs.unlinkSync(file);
+    expect((await run())[0]?.status).toBe("tidied");
+    expect((await run())[0]?.status).toBe("skipped");
+  });
+
+  it("skips verified targets, previews changes, retries once after rollback and supports full replay", async () => {
+    env = makeMemoryEnv();
+    const d = seed(env);
+    write(path.join(mem(env, "fe-member"), "a.md"), "independent");
+    let tick = 0;
+    let fail = false;
+    const { calls, invoker } = agent((archive, dir) => {
+      if (fs.existsSync(path.join(dir, "lesson.md"))) fs.appendFileSync(path.join(dir, "lesson.md"), " processed");
+      if (!fail) report(archive);
+    });
+    const options = { ...only(env), agent: undefined, invoker, now: () => new Date(1700000000000 + tick * 1000) };
+    await tidyMemory(options);
+    expect(calls.splice(0)).toEqual(["lead", "fe-member"]);
+    const before = readTidyState(d);
+    await tidyMemory(options);
+    expect(calls).toEqual([]);
+    tick++;
+    write(path.join(d, "lesson.md"), "new");
+    const lines: string[] = [];
+    await tidyMemory({ ...options, dryRun: true, say: line => lines.push(line) });
+    expect(lines.join("\n")).toMatch(/lead: candidate.*fe-member: skipped — unchanged/s);
+    expect(calls).toEqual([]);
+    fail = true;
+    expect((await tidyMemory(options))[0]?.status).toBe("failed");
+    expect(readTidyState(d)).toEqual(before);
+    fail = false;
+    await tidyMemory(options);
+    await tidyMemory(options);
+    expect(calls.splice(0)).toEqual(["lead", "lead"]);
+    expect(fs.readFileSync(path.join(d, "lesson.md"), "utf8")).toBe("new processed");
+    tick++;
+    write(path.join(env.repo, "src/web/a.txt"), "path now exists");
+    await tidyMemory(options);
+    expect(calls.splice(0)).toEqual(["lead"]);
+    tick++;
+    await tidyMemory({ ...options, full: true });
+    expect(calls).toEqual(["lead", "fe-member"]);
+  });
+
   it("archives a file, writes the report and the baseline, and checks conservation", async () => {
     env = makeMemoryEnv();
     initGitRepo(env.repo);
@@ -714,6 +822,25 @@ describe("tidy of the project records (the lead's wake-up)", () => {
     write(path.join(rd, ".archive", stamp, "tidy-report.md"), "## Merged\nx\n\n## Archived\nx\n\n## Unsure\nNone\n");
   };
   const recStamp = (prompt: string) => /^Records archive directory: .*\/\.archive\/(.+)$/m.exec(prompt)![1]!;
+
+  it("checkpoints records without memory and reopens only the lead for a new lesson", async () => {
+    env = makeEnv();
+    const rd = seedRecords(env);
+    const calls: string[] = [];
+    let tick = 0;
+    const run = () => tidyMemory({ project: env.project(), layer: "project", now: () => new Date(1700000000000 + tick++ * 1000),
+      invoker: async input => {
+        calls.push(input.agent.name);
+        report(path.join(rd, ".archive", recStamp(input.userPrompt)));
+        return OK;
+      } });
+    await run();
+    await run();
+    expect(calls).toEqual(["lead"]);
+    write(path.join(rd, "lessons/l-two.md"), rec("l-two"));
+    await run();
+    expect(calls).toEqual(["lead", "lead"]);
+  });
 
   it("puts a records section in the lead's prompt only; memory prompt is unchanged for the lead's memory", async () => {
     env = makeMemoryEnv();

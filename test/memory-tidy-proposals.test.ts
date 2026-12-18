@@ -32,6 +32,22 @@ const archiveFile = (dir: string, rel: string) => {
 const tidy = (p: ReturnType<TestEnv["project"]>, invoker: Invoker) => tidyMemory({ project: p, layer: "project", agent: "lead", invoker, say: () => {}, now });
 
 describe("tidy of the proposals (spec 30, D-12)", () => {
+  it("invalidates a proposals-only checkpoint at the decision retention boundary", async () => {
+    const { p } = seed();
+    let calls = 0;
+    const run = (date: string) => tidyMemory({ project: p, layer: "project", agent: "lead", now: () => new Date(date),
+      invoker: async input => {
+        calls++;
+        write(path.join(archiveDirOf(input.userPrompt), "tidy-report.md"), "report");
+        return OK;
+      } });
+    await run("2026-11-23");
+    await run("2026-12-20");
+    expect(calls).toBe(1);
+    await run("2026-12-21");
+    expect(calls).toBe(2);
+  });
+
   it("tidies a project that has only proposals, marks what may be archived by the decision date, and archives it", async () => {
     const { p, at } = seed();
     let prompt = "";

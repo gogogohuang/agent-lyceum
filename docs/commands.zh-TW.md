@@ -277,7 +277,7 @@ agents.fe-member.model_tiers = ["haiku","sonnet","opus"]                        
 
 僅列在 reviewers 的角色，其一般記憶必須位於該層自己的角色目錄內，並與團隊記憶及 Persona 目錄分開。共用設定根目錄的專案會用同一把排他鎖執行全域整理與還原。
 
-**用法:** `tidy [-p name] [--agent a] [--persona name] [--layer project|global] [--dry-run]` · `tidy --undo <時間戳> -p name --agent a [--persona name] [--layer project|global]`
+**用法:** `tidy [-p name] [--agent a] [--persona name] [--layer project|global] [--full] [--dry-run]` · `tidy --undo <時間戳> -p name --agent a [--persona name] [--layer project|global]`
 
 讓 agent 整理自己的長期記憶：合併重複的條目、改寫過時的內容、淘汰不再需要的。**只有你自己執行它才會整理**：run 結束、記憶變大、repo 有變化都不會觸發；`status` 與 `doctor` 最多只會建議。從網頁在某個任務上按「整理記憶」並確定後，那個任務會標上 tidy。只有徽章是「已 tidy」時操作按鈕會停用，刪除這次任務仍然可以按。預覽與還原不會標記。
 
@@ -292,7 +292,11 @@ agents.fe-member.model_tiers = ["haiku","sonnet","opus"]                        
 
 task 記憶不整理（`clear` 會直接刪除）。注意：專案範本只替 agent 設定 global 記憶，要使用 project 記憶需在 `project.yaml` 為 agent 設定 `memory.project`；沒有任何 agent 設定、範圍內也沒有專案紀錄時，指令會說明並以 `0` 結束。
 
-每個 agent 會被喚醒一次來做這件事，不屬於任何 run（不消耗輪數），而且只能改動自己的記憶目錄，lead 的這次喚醒還可改動專案紀錄；tidy 期間 runtime 只能寫入這些目錄（不能寫 repo、信件或共用檔案）。淘汰＝封存，不是刪除：檔案會以相同的相對路徑搬到 `memory/.archive/<時間戳>/`，並附上 `tidy-report.md`（合併了什麼、封存了什麼與理由、仍存疑的項目）。agent 會看到每個記憶檔的大小與修改時間、`MEMORY.md` 索引、自上次整理以來 repo 的變化（`git log` 與 `git diff --stat`），以及記憶中提到但已不存在的路徑。`memory/.tidy-state.json` 記錄上次整理時 repo 的 `HEAD`；第一次整理沒有基準，只做路徑檢查。
+預設跳過未變動的目標。每個記憶層、agent 與 reviewer persona 各自記錄進度。有變動的目標仍會收到完整整理提示。`.tidy-state.json` 記錄現行內容、Persona 指示、整理設定、專案 HEAD 和失效路徑的雜湊。Lead 也會比對紀錄、提案及是否到達封存期限。若沒有現行記憶，lead 會把進度存在紀錄或提案目錄。只有通過驗證才更新進度。還原檔案會改變輸入。進度缺失或格式過舊時，會完整整理該目標。
+
+用 `--dry-run` 預覽候選和跳過原因。用 `--full` 強制整理所選範圍內所有非空目標。
+
+每個需要整理的目標會喚醒所屬 agent 一次，不屬於任何 run（不消耗輪數），而且只能改動自己的記憶目錄，lead 的這次喚醒還可改動專案紀錄；tidy 期間 runtime 只能寫入這些目錄（不能寫 repo、信件或共用檔案）。淘汰＝封存，不是刪除：檔案會以相同的相對路徑搬到 `memory/.archive/<時間戳>/`，並附上 `tidy-report.md`（合併了什麼、封存了什麼與理由、仍存疑的項目）。agent 會看到每個記憶檔的大小與修改時間、`MEMORY.md` 索引、自上次整理以來 repo 的變化（`git log` 與 `git diff --stat`），以及記憶中提到但已不存在的路徑。`memory/.tidy-state.json` 記錄上次整理時 repo 的 `HEAD`；第一次整理沒有基準，只做路徑檢查。
 
 agent-lyceum 會驗證結果：整理前存在的每個檔案，都必須還在原處或在這次的封存資料夾裡；`tidy-report.md` 必須存在；agent 的其他記憶資料夾不得有變動。喚醒失敗或逾時，或任何一項驗證不過，記憶資料夾會完整還原成整理前的樣子，不更新基準，結束碼為 `1`。這個指令需要獨占專案：有任何 run 在執行時，`tidy`（與 `tidy --undo`）會拒絕，執行期間也不能啟動任何 run。
 
