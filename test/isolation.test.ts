@@ -1,3 +1,6 @@
+import { record, startRecovery } from "../src/recovery.js";
+import { importNotes, transfer } from "../src/recovery-wake.js";
+import { newRunState } from "../src/run-store.js";
 import { invokeWithSandboxChecks } from "../src/sandbox-invocation.js";
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -172,6 +175,43 @@ mac("audits the outer relay profile separately from requested CLI allowances", a
       requested: expect.objectContaining({ network: ["example.org"], local_binding: true }),
       applied: expect.objectContaining({ network: "loopback-relay", relay_port: tool.port, local_binding: "off", unix_sockets: "off", writable: ["scratch", "workspace"] }),
     }));
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+it.skipIf(process.platform !== "darwin").each(["failed", "interrupted"])("imports %s attempt notes on retry without exposing earlier notes or Memory", (mode) => {
+  const run = path.join(fs.realpathSync(env.root), "run");
+  fs.mkdirSync(run);
+  fs.writeFileSync(path.join(run, "task.md"), "fixture");
+  const state = newRunState({ run_id: "run", project: "demo", started_at: new Date().toISOString(), isolated: true });
+  state.recovery = startRecovery(run, "a".repeat(64));
+  const memory = path.join(fs.realpathSync(env.root), "task-memory", "run", "lead");
+  const first = { attempt: "first", round: 1 };
+  record(run, "input", first.attempt, first, { cwd: repo });
+  const initial = transfer(run, memory, repo, first, undefined, state, {});
+  const scratch = isolationScratch();
+  try {
+    const note = JSON.stringify({ kind: "progress", completed: ["checked"], next: "retry step", cleanup: [], evidence: [] });
+    const launch = isolatedProcess({ scratch, repo, recoveryFile: initial.recoveryFile }, "/bin/sh",
+      ["-c", 'echo "$1" >> "$2" && exit 42', "test", note, initial.recoveryFile!]);
+    expect(spawnSync(launch.cmd, launch.args, { cwd: repo, env: launch.env }).status).toBe(42);
+    if (mode === "failed") {
+      const notes = importNotes(run, memory, repo, first);
+      expect(notes).toBe("recorded");
+      record(run, "workspace", first.attempt, first, { ok: false, notes });
+    }
+    const retry = transfer(run, memory, repo, { attempt: "second", round: 1 }, first.attempt, state, {});
+    expect(retry.status).toBe("provided");
+    const sibling = path.join(memory, "MEMORY.md");
+    fs.writeFileSync(sibling, "private");
+    expect(retry.prompt).toContain("retry step");
+    expect(retry.recoveryFile).not.toBe(initial.recoveryFile);
+    const second = isolatedProcess({ scratch, repo, recoveryFile: retry.recoveryFile }, "/bin/sh",
+      ["-c", '! cat "$1" && ! echo bad >> "$1" && ! cat "$2" && ! echo bad >> "$2" && echo ok >> "$3"', "test", initial.recoveryFile!, sibling, retry.recoveryFile!]);
+    expect(spawnSync(second.cmd, second.args, { cwd: repo, env: second.env }).status).toBe(0);
+    expect(fs.readFileSync(sibling, "utf8")).toBe("private");
+    expect(fs.readFileSync(initial.recoveryFile!, "utf8")).toBe(note + "\n");
   } finally {
     fs.rmSync(scratch, { recursive: true, force: true });
   }

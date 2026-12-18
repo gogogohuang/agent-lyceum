@@ -8,6 +8,12 @@
 
 兩組 CLI 都完成 run 和 resume。`probe.mjs` 另外逐筆核對 12 筆 sandbox 事件的角色、可寫範圍、網路和轉送埠。兩組均將已通過的專案分別改成 Git 子目錄和啟用 common_agent，每次 review submit、resume、gate 均退出 1，還原設定後 gate 退出 0。這些檢查另計，不含在 96 項工具斷言中。單元測試另涵蓋同一 repo 的相鄰專案標記、verify 啟動前拒絕、主機改為可信後仍禁止隔離 run 啟動分類模型，以及要求的 CLI 權限與外層設定分開記錄。
 
+## 第二輪回歸驗收
+
+- `test/review-submit.test.ts` 刪除 40,000 行文字，讓 diff 超過 256 KiB。可信模式可指示 reviewer 使用 Git。切換測試 fixture 模擬既有隔離核准，Gate 拒絕舊結果，重新送審也在呼叫 reviewer 前遭拒。
+- `test/isolation.test.ts` 在 macOS 沙箱內寫入進度後退出 42。分別模擬正常失敗匯入與中斷後補匯，下一次嘗試都能接續進度，且不能讀寫前次筆記或同目錄的 MEMORY.md。
+- `probe.mjs` 的第 12 個實作動作同時寫入 Recovery 進度。每次 run 與 resume 都檢查匯入的事件、attempt 數與 answer 證據，並核對實作者的 recovery-note 權限。最初將筆記放在 run 目錄被 Claude Code 拒絕，改用 task-memory 下預建的單一檔案後重測。
+
 ## 重現
 
 從 repo 根目錄執行。需要安裝相依套件、兩個 CLI 和可使用 sandbox-exec 的 macOS。fixture 位於 ~/.cache 的一次性目錄，結束時清除。不要在已禁止建立子沙箱的環境執行。

@@ -17,7 +17,7 @@ import type { GateReason } from "./delivery-gate.js";
 import { collectFacts, type FactsProblem } from "./review-facts.js";
 import { atomicWrite, isRealDir } from "./fs-util.js";
 import { checkVerdict, countFindings, parseFindings } from "./review-findings.js";
-import { buildReviewPrompt, REQUIREMENTS_LIMIT } from "./review-input.js";
+import { buildReviewPrompt, diffOrUndefined } from "./review-input.js";
 import { appendEntry, attemptsFor, deliveryEntries, LedgerCorruptError, type LedgerEntry, ledgerPath, LedgerEntrySchema, readLedger, ReviewLimitError } from "./review-ledger.js";
 
 /** Why a review is not sent (spec 35 G-02, G-03, G-08, G-09, G-10): the reviewer is never called. */
@@ -59,17 +59,6 @@ export function parseVerdict(text: string): Verdict | undefined {
 
 function git(dir: string, args: string[], maxBuffer = 16 * 1024 * 1024): string {
   return execFileSync("git", args, { cwd: dir, maxBuffer, stdio: ["ignore", "pipe", "pipe"], encoding: "utf8" });
-}
-
-/** The diff, or undefined when it is over the limit (the reviewer is then told to read it with git; spec 35 G-04). */
-function diffOrUndefined(dir: string, base: string, head: string): string | undefined {
-  try {
-    const d = git(dir, ["diff", base, head], REQUIREMENTS_LIMIT + 1);
-    return Buffer.byteLength(d) > REQUIREMENTS_LIMIT ? undefined : d;
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOBUFS") return undefined;
-    throw e;
-  }
 }
 
 /** refname → object id of every ref in the repository. */
@@ -181,7 +170,7 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
       const manifest = { review_id: reviewId, delivery_id: solo.delivery, head, base: from, input_digest: digest, ...assembled.manifest };
       atomicWrite(path.join(c.runDir, `review-context-${reviewId}.json`), JSON.stringify(manifest, null, 2));
     }
-    const prompt = buildReviewPrompt({ context, parts: requirements, base: from, head, diffStat: git(repo, ["diff", "--stat", from, head]), diff: diffOrUndefined(repo, from, head), digest, structured });
+    const prompt = buildReviewPrompt({ context, parts: requirements, base: from, head, diffStat: git(repo, ["diff", "--stat", from, head]), diff: isolated ? c.isolatedDiff : diffOrUndefined(repo, from, head), digest, structured });
     if (c.target) prompt.system += "\n" + instructions(c.target, reviewId, c.state!.verify!.at(-1)!);
     const where = [
       isolated ? `The change is checked out at \`${checkout}\` (detached at head ${head}). Read files by absolute path. Use the supplied diff. Git metadata is isolated.` :

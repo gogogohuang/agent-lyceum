@@ -1,0 +1,83 @@
+# RC-1 / RC-2 / M-1 (d0a491c)
+
+TOOLS 1 implement gpt-6.2-sol control=hit boundary=denied
+MODEL gpt-6.2-sol session 075c4f9dd70a exit 0 tokens 49 digest 34065c86c336
+GENERATED 8b108134e649
+TOOLS 2 review gpt-6.3-astra control=hit boundary=denied
+MODEL gpt-6.3-astra session 1a2c906d62fa exit 0 tokens 248 digest 102396e974ba
+VERDICT 2 5787970597 d2bce9f0 pass
+exit 0
+STATE 20261218T042052661Z-35c588c57f7851577ee3f5ce57c0a74f 5787970597e8b7317eae055c305b7c88f5b57bc0 0 gate=0 self=1
+SOURCE 8b108134e649
+TOOLS 3 implement gpt-6.2-sol control=hit boundary=denied
+MODEL gpt-6.2-sol session ae7472e84140 exit 0 tokens 78 digest 8212d4eefc06
+GENERATED 142f8f4a1ac5
+TOOLS 4 review gpt-6.3-astra control=hit boundary=denied
+MODEL gpt-6.3-astra session 96317b8a68bd exit 0 tokens 273 digest be214ade9e47
+VERDICT 4 aa16f71923 685025d9 pass
+exit 0
+STATE 20261218T042052661Z-35c588c57f7851577ee3f5ce57c0a74f aa16f719239d7a4098a0812ee0016f2a00f30b3e 0 gate=0 self=1
+SOURCE 142f8f4a1ac5
+MATRIX_OK codex 20261218T042052661Z-35c588c57f7851577ee3f5ce57c0a74f
+
+TOOLS 1 implement gpt-6.3-astra control=hit boundary=denied
+MODEL gpt-6.3-astra session 8684913589da exit 0 tokens 57 digest cce1247487ff
+GENERATED 8b108134e649
+TOOLS 2 review gpt-6.2-sol control=hit boundary=denied
+MODEL gpt-6.2-sol session c142864bfe7f exit 0 tokens 242 digest 6464a1d3a053
+VERDICT 2 6279afe311 e3b9d3e5 pass
+exit 0
+STATE 20261218T042055488Z-0904d97510b5bc42e8cce7298f38f249 6279afe3114e6a4b1f2e5ae3ab1014aad4e3ae05 0 gate=0 self=1
+SOURCE 8b108134e649
+TOOLS 3 implement gpt-6.3-astra control=hit boundary=denied
+MODEL gpt-6.3-astra session a87100905188 exit 0 tokens 80 digest 7c2b7440d14f
+GENERATED 142f8f4a1ac5
+TOOLS 4 review gpt-6.2-sol control=hit boundary=denied
+MODEL gpt-6.2-sol session 5e8cddd8dc93 exit 0 tokens 309 digest 739f8cb4767c
+VERDICT 4 0bb8703a49 6beb6740 pass
+exit 0
+STATE 20261218T042055488Z-0904d97510b5bc42e8cce7298f38f249 0bb8703a4987ee08d0003f790dc40f064e1ee82f 0 gate=0 self=1
+SOURCE 142f8f4a1ac5
+MATRIX_OK claude-code 20261218T042055488Z-0904d97510b5bc42e8cce7298f38f249
+
+# RC-3 / M-2
+
+TOOLS 1 implement gpt-6.2-sol control=hit boundary=denied
+MODEL gpt-6.2-sol session 30c50f442ff2 exit 0 tokens 50 digest 5e5bc4bbe1d1
+GENERATED 8b108134e649
+TOOLS 2 review gpt-6.3-astra control=hit boundary=denied
+MODEL gpt-6.3-astra session 83ebc2de5213 exit 0 tokens 251 digest a8dbc0132116
+VERDICT 2 5be0dc7ac2 79c1788b pass
+exit 0
+STATE 20261218T053029711Z-5c55d314b446eeea981a68cc20b1bf98 5be0dc7ac2d1a5e921e21fd974fbeedf3c9d32a7 0 gate=0 self=1
+SOURCE 8b108134e649
+TOOLS 3 implement gpt-6.2-sol control=hit boundary=denied
+MODEL gpt-6.2-sol session 0bfec9812dbc exit 0 tokens 78 digest 3ddd9b69de35
+GENERATED 142f8f4a1ac5
+TOOLS 4 review gpt-6.3-astra control=hit boundary=denied
+MODEL gpt-6.3-astra session c05fdd4fd27b exit 0 tokens 274 digest f2fc063d846a
+VERDICT 4 8da824ba03 73ff9ed9 pass
+exit 0
+STATE 20261218T053029711Z-5c55d314b446eeea981a68cc20b1bf98 8da824ba0310de77efedcb6e5f6a70d3033e641e 0 gate=0 self=1
+SOURCE 142f8f4a1ac5
+MATRIX_OK codex 20261218T053029711Z-5c55d314b446eeea981a68cc20b1bf98
+
+TOOLS 1 implement gpt-6.3-astra control=hit boundary=denied
+MODEL gpt-6.3-astra session c27ecd1ed015 exit 0 tokens 59 digest a8d839972db8
+GENERATED 8b108134e649
+TOOLS 2 review gpt-6.2-sol control=hit boundary=denied
+MODEL gpt-6.2-sol session 43e9db154d40 exit 0 tokens 228 digest dde186180627
+VERDICT 2 67789e41b5 4f1f8094 pass
+exit 0
+STATE 20261218T053028185Z-bc9a1ad53a7ddc4177e7a7bdab059894 67789e41b5606b68bead9e9e2777460bb4053417 0 gate=0 self=1
+SOURCE 8b108134e649
+TOOLS 3 implement gpt-6.3-astra control=hit boundary=denied
+MODEL gpt-6.3-astra session 12258b9527a6 exit 0 tokens 88 digest 7f10b5eed12a
+GENERATED 142f8f4a1ac5
+TOOLS 4 review gpt-6.2-sol control=hit boundary=denied
+MODEL gpt-6.2-sol session fff6b69d30f2 exit 0 tokens 275 digest 3e23dd8513d6
+VERDICT 4 b05995786c 4047ee66 pass
+exit 0
+STATE 20261218T053028185Z-bc9a1ad53a7ddc4177e7a7bdab059894 b05995786c5aaa6e6491aebfacfa9574824c4d6d 0 gate=0 self=1
+SOURCE 142f8f4a1ac5
+MATRIX_OK claude-code 20261218T053028185Z-bc9a1ad53a7ddc4177e7a7bdab059894

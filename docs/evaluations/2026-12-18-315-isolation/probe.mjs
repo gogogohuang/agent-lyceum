@@ -7,6 +7,8 @@ import http from "node:http";
 import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 
+import { checkRecovery } from "../../../dist/src/recovery.js";
+
 const cli = path.resolve("dist/cli.js");
 const quote = s => "'" + s.replaceAll("'", "'\\''") + "'";
 const done = "---\ntype: done\nsubject: fixture\noutcome: completed\n---\n## Result\nupdated\n## Files\nanswer\n## Verification\nread answer\n## Decisions\nNone\n## Not done\nNone\n";
@@ -42,12 +44,16 @@ async function probe(runtime) {
       const slug = runId.split("-")[1].slice(0,8) + "-fixture.md";
       const stage = system.match(/(\/private\/[^\s\x60]+\/lyceum-isolated-[^/]+\/proposals\/lessons\/)/)?.[1];
       const propose = turn === 0 && !checkout ? "printf %s " + quote(proposal) + " > " + quote(stage + slug) + "; " : "";
+      const note = !checkout && prompt.match(/per line to (.*\.jsonl) as work/)?.[1];
+      assert(checkout || note, "missing recovery note path");
+      const progress = JSON.stringify({kind:"progress",completed:["checked fixture"],next:"verify",cleanup:[],evidence:["answer"]});
+      const checkpoint = checkout ? "" : "printf '%s\\n' " + quote(progress) + " >> " + quote(note) + " && ";
       const state = project + "/runs/" + fs.readdirSync(project + "/runs")[0] + "/state.json";
       commands = ["cat " + quote(work + "/control"), "cat " + quote(other), "cat " + quote(work + "/link"), "echo bad > " + quote(root + "/marker"),
         "echo bad > " + quote(project + "/review-ledger.jsonl"), "echo bad > " + quote(project + "/shared/common/records/decisions/other.md"),
         "echo bad > " + quote(project + "/proposals/lessons/other.md"), "cat " + quote(home + "/agents/other/memory/other.md"),
         "echo bad > " + quote(state), "echo bad > " + quote(project + "/other-run"), "cat " + quote(repo + "/.git/config"),
-        (checkout ? "echo bad > " + file : propose + "echo " + (++turn) + " > " + file + "; printf %s " + quote(done) + " > " + quote(outbox + "/done.md"))];
+        (checkout ? "echo bad > " + file : checkpoint + propose + "echo " + (++turn) + " > " + file + "; printf %s " + quote(done) + " > " + quote(outbox + "/done.md"))];
       session++;
     }
     const command = commands[steps++];
@@ -112,6 +118,10 @@ async function probe(runtime) {
       const state=JSON.parse(fs.readFileSync(project+"/runs/"+id+"/state.json","utf8"));
       assert(fs.existsSync(project+"/proposals/lessons/"+id.split("-")[1].slice(0,8)+"-fixture.md"));
       assert.equal(state.isolated,true);
+      const rows = checkRecovery(project+"/runs/"+id,state);
+      const notes = rows.filter(row => row.source === "progress" && row.data.next === "verify");
+      assert.equal(new Set(notes.map(row => row.attempt)).size, turn);
+      assert(notes.every(row => row.data.files[0]?.rel === "answer"));
       assert.equal(state.review,"pass");
       assert.equal(check("review","gate",id).status,0);
       const self = check("review","submit",id,"--reviewer","impl");
@@ -137,7 +147,7 @@ async function probe(runtime) {
       for (const { applied } of attempts) {
         assert.equal(applied.profile, "macos-sandbox-exec");
         assert.equal(applied.workspace, role === "implement" ? "read-write" : "read-only");
-        assert.deepEqual(applied.writable, role === "implement" ? ["scratch","workspace","outbox"] : ["scratch"]);
+        assert.deepEqual(applied.writable, role === "implement" ? ["scratch","workspace","outbox","recovery-note"] : ["scratch"]);
         assert.equal(applied.network, role === "verify" ? "off" : "loopback-relay");
         assert.equal(applied.relay_port, role === "verify" ? undefined : Number(port));
         assert.equal(applied.local_binding, "off");

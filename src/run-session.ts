@@ -1419,6 +1419,7 @@ export class RunSession {
             agent: runAs,
             signal: opts.signal,
             logDir: attemptLogDir(runDir, att.id),
+            recoveryFile: handover?.recoveryFile,
             userPrompt,
             sessionId,
           },

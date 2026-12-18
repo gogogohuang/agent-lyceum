@@ -48,11 +48,13 @@ verify:
 
 |程序|允許讀取|允許寫入|
 |---|---|---|
-|實作者|自己的 worktree、該角色的 inbox、任務、歷次完成報告與 follow-up、已選進提示的上下文|自己的 worktree（保護 Git 指標與專案指示檔）、該角色 outbox、獨立 scratch|
+|實作者|自己的 worktree、該角色的 inbox、任務、歷次完成報告與 follow-up、已選進提示的上下文|自己的 worktree（保護 Git 指標與專案指示檔）、該角色 outbox、獨立 scratch、當次 Recovery 筆記|
 |審查者|受審 head 的 detached worktree、協調程序提供的需求、diff 和審查上下文|獨立 scratch。協調程序驗證回覆並保存審查紀錄|
 |verify 和後代程序|實作者 worktree|本次 verify 共用的臨時目錄，透過 `LYCEUM_BUILD_DIR`、`LYCEUM_TEST_DIR` 和其下的 `TMPDIR` 取得|
 
-- 角色不直接開放 Memory、Skill、Records、其他信箱或整個設定目錄。規範、Skill、Records 和記憶依既有選材流程注入。僅允許本次 worktree 內的工具與腳本、系統工具、Node 和指定 CLI。外部相依套件連結無法讀取。需要額外工具、寫回原始碼或借用主 checkout 的 verify 指令應先調整。
+- 隔離 reviewer 只能讀 head 和協調程序提供的 diff。若無法取得完整 diff 或 diff 超過 256 KiB，送審與 Delivery Gate 都會拒絕。請拆分變更後重新驗證。
+- 協調程序在 task-memory 預建每次嘗試專用的 Recovery 筆記。實作者只能讀寫該檔內容，不得刪除、替換或讀寫相鄰筆記。協調程序在成功或失敗後依 Spec 38 驗證並匯入，中斷時可在重試時補匯。稽核事件以 `recovery-note` 標示這項權限。
+- 除上述單一檔案外，角色不直接開放 Memory、Skill、Records、其他信箱或整個設定目錄。規範、Skill、Records 和記憶依既有選材流程注入。僅允許本次 worktree 內的工具與腳本、系統工具、Node 和指定 CLI。外部相依套件連結無法讀取。需要額外工具、寫回原始碼或借用主 checkout 的 verify 指令應先調整。
 - 實作者在 scratch 寫提案。成功後協調程序檢查檔名、run、作者及 proposed 狀態，再以不可覆蓋方式複製。禁止直接寫入共用提案、Records、審查 ledger、verify 日誌及狀態。
 - `sandbox-exec` 以預設拒絕的 profile 包住 CLI 或 verify shell。macOS 拒絕巢狀 sandbox_apply，因此僅在外層沙箱內停用 CLI 的第二層檔案沙箱。即使內層 Codex 參數顯示 `danger-full-access`，實際啟動的仍是 `/usr/bin/sandbox-exec`。外層套用失敗時沒有直接執行 CLI 的替代路徑。啟動探測檢查讀寫正反例、主選與所有 fallback 的 CLI 選項，不檢查轉送端是否在線。
 - 使用 Apple 的 `system.sb` 與系統函式庫，仍信任本機 OS、CLI、dispatcher、轉送端點、Git 設定與操作者授權的輸入。檢查根目錄、跨裝置掛載、硬連結和特殊檔案，既有 symlink 依實際目標執行權限檢查。禁止新增 symlink。未涵蓋惡意主機、同裝置掛載替換、完整敵對程式碼隔離、網路出口控管或供應商留存。見[角色矩陣與重現指令](../evaluations/2026-12-18-315-isolation/README.md)。

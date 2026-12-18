@@ -8,7 +8,7 @@ import { loadGlobal, loadProjectRaw, type ResolvedProject, resolveProject } from
 import { evaluateReviewGate, type GateFacts, type GateReason } from "./delivery-gate.js";
 import type { LedgerEntry } from "./review-ledger.js";
 import { NAME_RE } from "./paths.js";
-import { collectRequirements, inputDigest, type RequirementPart, RequirementsNotText, RequirementsTooLarge } from "./review-input.js";
+import { collectRequirements, diffOrUndefined, inputDigest, type RequirementPart, RequirementsNotText, RequirementsTooLarge } from "./review-input.js";
 import { ledgerPath, readLedger } from "./review-ledger.js";
 import { loadRunState, type RunState } from "./run-store.js";
 import { readWakeMetricsForRun, roundFromWakeId } from "./wake-metrics-read.js";
@@ -22,6 +22,8 @@ export type GateOutcomeReason = GateReason | FactsProblemCode;
 export type GateOutcome = { ok: true; entry: LedgerEntry } | { ok: false; reason: GateOutcomeReason; detail: string };
 
 export interface CollectedFacts {
+  /** The exact diff checked by the gate. Isolated reviewers cannot access Git. */
+  isolatedDiff?: string;
   target?: Target;
   checks?: import("./review-evidence.js").CheckCounts;
   verifyError?: string;
@@ -147,6 +149,18 @@ export function collectFacts(input: { home: string; project: string; implRunId: 
       } else if (last.head !== rb.head || last.diff_hash !== headTree || last.input_digest !== out.facts.inputDigest) {
         out.verifyError = "Verify is not bound to this head, tree and requirements digest";
       } else {
+        if (state.isolated) {
+          try {
+            out.isolatedDiff = diffOrUndefined(projectDir, out.patchBase ?? rb.base, rb.head);
+            if (out.isolatedDiff === undefined) out.verifyError = "Isolated review requires a complete diff (maximum 256 KiB). Split the change before review.";
+          } catch {
+            out.verifyError = "Cannot read the complete diff for isolated review";
+          }
+          if (out.verifyError) {
+            solo.error = out.verifyError;
+            return out;
+          }
+        }
         out.target = { head: rb.head, tree: headTree, input_digest: out.facts.inputDigest, required,
           verify_index: state.verify!.length, verify_digest: digestOf(last) };
         const entry = ledger.entries.filter(e => e.impl_run_id === run.id).at(-1);

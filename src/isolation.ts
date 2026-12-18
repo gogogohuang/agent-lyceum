@@ -46,11 +46,12 @@ export function isolatedProcess(opts: {
   writable?: boolean;
   read?: string[];
   write?: string[];
+  recoveryFile?: string;
   protectedFiles?: string[];
   tool?: ReturnType<typeof isolatedTool>;
 }, cmd: string, args: string[]) {
   if (process.platform !== "darwin") throw new Error("OS isolation requires macOS sandbox-exec");
-  const { scratch, repo, tool } = opts;
+  const { scratch, repo, tool, recoveryFile } = opts;
   const node = fs.realpathSync(process.execPath);
   const read = ["/bin", "/usr/bin", ...(repo ? [repo] : []), ...opts.read ?? []];
   const write = [scratch, ...(repo && opts.writable ? [repo] : []), ...opts.write ?? []];
@@ -59,9 +60,10 @@ export function isolatedProcess(opts: {
     '(version 1)(deny default)(import "system.sb")',
     "(allow process-exec process-fork sysctl-read)",
     '(allow file-read-metadata (literal "/private/var/select/sh"))',
-    ...[...read, ...write, node, ...(tool ? [tool.bin] : [])].map(file => "(allow file-read-metadata (path-ancestors " + quote(file) + "))"),
+    ...[...read, ...write, node, ...(recoveryFile ? [recoveryFile] : []), ...(tool ? [tool.bin] : [])].map(file => "(allow file-read-metadata (path-ancestors " + quote(file) + "))"),
     "(allow file-read* file-map-executable " + trees(read) + " (literal " + quote(node) + "))",
     "(allow file-read* file-write* file-map-executable " + trees(write) + ")",
+    ...(recoveryFile ? ["(allow file-read* file-write-data (literal " + quote(recoveryFile) + "))"] : []),
     '(deny file-read* (literal "/private/etc/master.passwd"))',
     '(deny file-write* (subpath "/cores"))',
     ...(repo ? ["(deny file-read* file-write* (subpath " + quote(path.join(repo, ".git")) + "))"] : []),
@@ -82,7 +84,7 @@ export function isolatedProcess(opts: {
   const applied = {
     profile: "macos-sandbox-exec", write: "os",
     workspace: repo ? opts.writable ? "read-write" : "read-only" : "none",
-    writable: ["scratch", ...(repo && opts.writable ? ["workspace"] : []), ...(opts.write?.length ? ["outbox"] : [])],
+    writable: ["scratch", ...(repo && opts.writable ? ["workspace"] : []), ...(opts.write?.length ? ["outbox"] : []), ...(recoveryFile ? ["recovery-note"] : [])],
     network: tool ? "loopback-relay" : "off", ...(tool ? { relay_port: tool.port } : {}),
     local_binding: "off", unix_sockets: "off",
   };

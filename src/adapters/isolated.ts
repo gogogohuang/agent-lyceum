@@ -85,7 +85,7 @@ export async function isolatedWake(input: WakeInput, build: (input: WakeInput) =
       inv.args.push("--strict-mcp-config", "--setting-sources", "");
     }
     const protectedFiles = workspace ? ["AGENTS.md", "CLAUDE.md"].map(name => path.join(workspace.dir, name)) : [];
-    const wrapped = isolatedProcess({ scratch, repo, writable: !review && !input.policy, read, write, tool, protectedFiles }, tool.bin, inv.args);
+    const wrapped = isolatedProcess({ scratch, repo, writable: !review && !input.policy, read, write, tool, protectedFiles, recoveryFile: review ? undefined : input.recoveryFile }, tool.bin, inv.args);
     input.observeSandbox?.(wrapped.applied);
     const result = await runInvocation({ ...inv, ...wrapped, env: { ...wrapped.env, ...env } },
       { timeoutSec: input.timeoutSec, signal: input.signal, logDir: input.logDir ?? path.join(input.workDir, "logs") });

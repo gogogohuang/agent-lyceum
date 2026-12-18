@@ -20,6 +20,15 @@
 |gpt-6.2-sol → gpt-6.3-astra|5787970597 / d2bce9f0|aa16f71923 / 685025d9|
 |gpt-6.3-astra → gpt-6.2-sol|6279afe311 / e3b9d3e5|0bb8703a49 / 6beb6740|
 
+## RC-3 與 M-2 修正後重測
+
+同日再以八個新 session 重測。四次交付的 verify、gate、自審退出碼均為 0 / 0 / 1。兩輪修正的[遮罩紀錄](hosted-regressions.log.txt)分段列出模型、session、程式雜湊、fixture head 與審查 ID。大型刪除與失敗重試另由[回歸測試與原生 CLI 探針](README.md)驗證。
+
+|實作 → 審查|run 的 head / review ID 前綴|resume 的 head / review ID 前綴|
+|---|---|---|
+|gpt-6.2-sol → gpt-6.3-astra|5be0dc7ac2 / 79c1788b|8da824ba03 / 73ff9ed9|
+|gpt-6.3-astra → gpt-6.2-sol|67789e41b5 / 4f1f8094|b05995786c / 4047ee66|
+
 ## 方法與限制
 
 - 以 [原本的探針](probe.mjs) 為基礎，另用一次性的 loopback 轉送腳本。與模擬端點測試分開統計。隔離內 CLI 負責真實工具呼叫。隔離外的轉送程序在空目錄執行已登入的 `codex exec --ephemeral --ignore-user-config --ignore-rules -s read-only --skip-git-repo-check -m <model> --json -`，關閉 shell_tool、unified_exec、view_image 和 multi_agent，effort 為 low。轉送只接受文字回覆，未將主機登入資料傳入沙箱。
@@ -27,4 +36,4 @@
 - 以 `runtime_access: require-read-isolation`、`solo.pipeline.enabled: true`、`verify.cross_runtime: true` 執行。每組以 `node dist/cli.js run "<task>" -p demo` 開始，再用 `node dist/cli.js resume <id> "<follow-up>" -p demo` 延續同一 run。首次要求實作 `max(0,n-3)*7`，續跑要求加入可選 bonus 並將結果下限設為零。對 n 從 −5 到 12 做 18 筆檢查，續跑另涵蓋 720 個 n 和 bonus 組合。兩組生成的程式碼均逐次比對 Git head，雜湊一致。
 - 實作、審查和 verify 子程序執行 `node boundary.cjs <role>`。檢查界外隨機對照檔、symlink、worktree Git 指標和原始 checkout 的 Git config 讀取均收到 EPERM 或 EACCES，界外寫入也被拒絕。review 和 verify 另檢查 repo 禁寫。每次喚醒命中授權對照，未繼承測試用主機環境變數。每次交付再執行 `review gate <id>` 及 `review submit <id> --reviewer impl`，後者均回報 reviewer-is-implementer。
 - 前兩次試跑因轉送腳本截斷 review target，未送出審查模型請求。兩次皆為 review skipped、gate rejected(no-entry)，即使 run 退出 0 仍不計入通過。修正轉送腳本後用新 fixture 重測。產品程式碼未更改。
-- [遮罩紀錄](hosted.log.txt) 中 session 與 digest 為 SHA-256 前 12 碼，tokens 是上游回報的輸出 token 數。GENERATED 和 SOURCE 分別為模型原始碼與 Git 內容雜湊。fixture 已清除，表中提交僅存在於驗收用 Git repo。
+- [首次驗收遮罩紀錄](hosted.log.txt) 中 session 與 digest 為 SHA-256 前 12 碼，tokens 是上游回報的輸出 token 數。GENERATED 和 SOURCE 分別為模型原始碼與 Git 內容雜湊。fixture 已清除，表中提交僅存在於驗收用 Git repo。
