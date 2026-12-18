@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { reviewPreflight } from "../src/solo-delivery.js";
+import { loadRunState } from "../src/run-store.js";
 import { collectFacts } from "../src/review-facts.js";
 import { collectRequirements, inputDigest } from "../src/review-input.js";
 import { appendEntry, type LedgerEntry } from "../src/review-ledger.js";
@@ -84,6 +86,11 @@ describe("collectFacts", () => {
     expect(c.facts.run!.implRuntime).toBe("claude-code,codex,cursor");
   });
 
+  it.each([true, false])("counts unchanged writable wakes but excludes true read-only wakes (read_only=%s)", read_only => {
+    fx = makeReviewFixture({ wakes: [wake("lead", { runtime: "claude-code" }), wake("lead", { runtime: "codex", read_only })] });
+    expect(collectFacts(input()).implRuntimes).toEqual(read_only ? ["claude-code"] : ["claude-code", "codex"]);
+  });
+
   it("prefers what a wake really ran on over the runtime its agent is configured with now", () => {
     fx = makeReviewFixture({ teamRun: true });
     const row = buildWakeMetricRow({ runId: fx.runId, round: 1, agentId: "lead", reason: "init", attempt: 0, ok: true, runtime: "codex" });
@@ -102,6 +109,19 @@ describe("collectFacts", () => {
   it("lists the run's agents: its lead and every agent that woke, by role", () => {
     fx = makeReviewFixture({ teamRun: true, wakes: [wake("lead"), wake("fe-member--2"), wake("qa-member", { read_only: true, ok: false })] });
     expect(collectFacts(input()).implAgents).toEqual(["fe-member", "lead", "qa-member"]);
+  });
+
+  it("reports legacy budget and reviewer conflicts together before waking", () => {
+    fx = makeReviewFixture({ wakes: [wake("lead", { runtime: "claude-code" }), wake("lead", { round: 2, runtime: "codex" })] });
+    const project = fx.env.project();
+    project.pipeline = { enabled: true, reviewer: "fe-member", maxReviewRounds: 2 };
+    for (const n of [1, 2]) appendEntry(fx.ledger, {
+      v: 1, impl_run_id: fx.runId, review_id: "r" + n, base: fx.base, head: fx.head, input_digest: "d",
+      verify_head: fx.head, impl_runtime: "claude-code", reviewer_runtime: "codex", reviewer_model: null,
+      verdict: "changes_requested", attempt_no: n, at: "t",
+    });
+    expect(() => reviewPreflight(project, fx.runDir, loadRunState(fx.runDir), "new request", () => {}))
+      .toThrow(/Legacy run.*remaining=0.*budget exhausted.*no independent reviewer runtime.*human review/);
   });
 
   it("reads the ledger, corrupt lines included", () => {

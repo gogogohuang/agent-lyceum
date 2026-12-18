@@ -219,6 +219,50 @@ describe("solo pipeline", { timeout: 120_000 }, () => {
     expect(state.reopened).toHaveLength(1);
   });
 
+  it.each([false, true])("renews an exhausted delivery and pins its runtime (changed tree=%s)", changed => {
+    const done = (writes: Record<string, string>) => ({ agent: "fe-member", writes, mail: [{ type: "done", subject: "result", outcome: "completed" }] });
+    const reject = { agent: "qa-member", result: "FINDING: blocking in-scope | add tests\nREVIEW_VERDICT: changes_requested" };
+    const t = setup({ calls: [
+      done({ "src/web/new.txt": "x" }), reject, done({ "src/web/fix.txt": "y" }), reject,
+      done(changed ? { "src/web/new.txt": "z" } : {}), { agent: "qa-member", result: "REVIEW_VERDICT: pass" },
+    ] });
+    initGitRepo(env.repo);
+    enablePipeline();
+    env.editProjectYaml(y => y
+      .replace("  fe-member:\n", "  fe-member:\n    fallback: [{runtime: codex, model: gpt-5}]\n")
+      .replace("cross_runtime: false", "cross_runtime: true")
+      .replace("commands: [", "commands: [{name: type-check, run: 'true'}, {name: lint, run: 'true'}, "));
+
+    const first = t.sync(["run", "add a file", "--agent", "fe-member", "-p", "demo"]);
+    expect(first.out, first.err).toContain("Skipping fallback codex");
+    expect(first.out, first.err).toContain("review: exhausted (2 rounds)");
+    const previous = lastRun();
+    const manual = t.sync(["review", "submit", previous.run_id, "--reviewer", "qa-member", "-p", "demo"]);
+    expect(manual.code).not.toBe(0);
+    expect(manual.err + manual.out).toContain("review budget");
+    expect(first.out).toContain("gate=rejected(retry-limit)");
+    env.editProjectYaml(y => y.replace("  fe-member:\n", "  fe-member:\n    runtime: codex\n"));
+    const args = ["resume", previous.run_id, "-p", "demo"];
+    const replay = t.sync([...args, "add a file"]);
+    expect(replay.err).toContain("budget exhausted");
+    expect(lastRun().wakes).toHaveLength(previous.wakes.length);
+    const file = path.join(env.root, "followup.md");
+    write(file, "update the response");
+    const next = t.sync([...args, "--task-file", file]);
+    expect(next.out, next.err).toContain("review: pass (1 round)");
+    expect(lastRun().result_branch?.head).not.toBe(previous.result_branch?.head);
+    const verification = lastRun().verify!.at(-1)!;
+    expect(verification.commands.map(c => c.exit)).toEqual([0, 0, 0]);
+    expect(verification.diff_hash === previous.verify!.at(-1)!.diff_hash).toBe(!changed);
+    expect(next.out).toContain("gate=passed");
+    expect(lastRun().wakes.at(-1)?.runtime).toBe("claude-code");
+    const report = t.sync(["eval", "tasks", "--run", previous.run_id, "-p", "demo", "--json"]);
+    expect(JSON.parse(report.out).tasks[0]).toMatchObject({
+      changesRequested: 2, verification: "pass", review: "pass",
+      pipeline: { rounds: 1, changesRequested: 0, historicalVerdicts: ["changes_requested", "changes_requested", "pass"] },
+    });
+  });
+
   describe("resume re-enters a pending pipeline review", () => {
     const reply = "Missing a test.\nFINDING: blocking in-scope | add a test\nFINDING: nit out-of-scope | rename x\nREVIEW_VERDICT: changes_requested";
     const done = { agent: "fe-member", writes: { "src/web/new.txt": "x\n" }, mail: [{ type: "done", subject: "r", outcome: "completed" }] };
@@ -277,6 +321,8 @@ describe("solo pipeline", { timeout: 120_000 }, () => {
       expect(r.out).toContain("review: pass");
       expect(lastRun()).toMatchObject({ review: "pass", needs_human_review: false });
       expect(lastRun().review_reason).toBeUndefined();
+      expect(lastRun().deliveries).toEqual(stopped.deliveries);
+      expect(r.out).toContain("remaining=1");
       const rows = readRecovery(runDir);
       expect(rows.filter((e) => e.source === "review-input")).toHaveLength(2);
       expect(rows.filter((e) => e.source === "review").map((e) => e.data.verdict)).toEqual(["changes_requested", "pass"]);

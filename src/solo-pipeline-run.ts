@@ -4,7 +4,7 @@ import { collectFacts, gateWithFacts } from "./review-facts.js";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { isRealDir, readRegularFileNoFollow } from "./fs-util.js";
-import { ledgerPath, readLedger } from "./review-ledger.js";
+import { deliveryEntries, ledgerPath, readLedger } from "./review-ledger.js";
 import { submitReview, type SubmitOptions } from "./review-submit.js";
 import { loadRunState, saveRunState } from "./run-store.js";
 import { driveReviewLoop, type LedgerView, type LoopResult, reasonCode } from "./solo-pipeline.js";
@@ -43,9 +43,13 @@ export async function runPipelineReview(d: PipelineRunDeps): Promise<LoopResult>
   const submit = d.submit ?? submitReview;
   let result = await driveReviewLoop({
     implRunId: d.implRunId,
-    maxRounds: d.maxRounds,
+    maxRounds: Math.min(2, d.maxRounds),
     readHead: () => loadRunState(d.runDir).result_branch?.head,
-    readLedger: () => checkedLedger(d.runDir, loadRunState(d.runDir), readLedger(ledgerPath(d.home, d.project))),
+    readLedger: () => {
+      const state = loadRunState(d.runDir);
+      const all = checkedLedger(d.runDir, state, readLedger(ledgerPath(d.home, d.project)));
+      return deliveryEntries(all, d.implRunId, state.deliveries?.at(-1));
+    },
     submit: async () => {
       const r = await submit({ home: d.home, project: d.project, implRunId: d.implRunId, reviewer: d.reviewer, signal: d.signal, structured: true });
       return r.ok ? { ok: true, text: r.text } : { ok: false, detail: `${r.reason}: ${r.detail}` };
@@ -63,6 +67,7 @@ export async function runPipelineReview(d: PipelineRunDeps): Promise<LoopResult>
     const gate = gateWithFacts(collectFacts(d));
     if (!gate.ok) result = { ...result, review: "skipped", needsHumanReview: true, reason: `${gate.reason}: ${gate.detail}` };
   }
+  state.review_rounds = result.rounds;
   state.review = result.review;
   state.needs_human_review = result.needsHumanReview;
   if (result.review === "skipped" && result.reason) state.review_reason = reasonCode(result.reason);

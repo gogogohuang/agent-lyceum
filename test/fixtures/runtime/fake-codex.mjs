@@ -12,6 +12,11 @@ if (args[0] === "--version") {
   console.log("codex-cli 0.162.1 (fake)");
   process.exit(0);
 }
+// Capability probes must not consume scripted wakes.
+if (args.includes("--help")) {
+  console.log("codex exec [resume] --json --sandbox --config");
+  process.exit(0);
+}
 const prompt = fs.readFileSync(0, "utf8");
 
 // kind -> message of the final `turn.failed` event. auth is real captured output; the others follow the documented text. For network, the `error` event is the observed retry message; the final `turn.failed` text is composed, not captured.
