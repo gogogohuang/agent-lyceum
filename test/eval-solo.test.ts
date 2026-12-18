@@ -221,7 +221,7 @@ it("reconciles the four legacy wakes without moving the later ordinary follow-up
       round: i + 1, at: at(ms!), ok: true, runtime: i === 3 ? "codex" : "claude-code", duration_ms, output_tokens,
     })),
   });
-  function read(n: number, reopenMs = 300003) {
+  function read(n: unknown, reopenMs = 300003) {
     const events = [
       { event: "stage-start", stage: "fix", ts: at(300000), round: 1 },
       { event: "resume", rounds: 2, ts: at(300002) },
@@ -244,7 +244,12 @@ it("reconciles the four legacy wakes without moving the later ordinary follow-up
     cost: { fix: { durationMs: 56403, outputTokens: 6271 }, implement: { durationMs: 286698, outputTokens: 21785 } },
   });
   // The ordinal must agree with state, and a wake cannot precede its logged reopen.
-  for (const result of [read(2), read(1, 365000)]) {
-    expect(result).toMatchObject({ rework: 0, cost: { fix: { outputTokens: null }, implement: { outputTokens: 28056 } } });
+  const noFix = {
+    rework: 0, stages: ["implement", "implement", "implement", "implement"],
+    cost: { fix: { durationMs: null, outputTokens: null }, implement: { durationMs: 343101, outputTokens: 28056 } },
+  };
+  for (const n of [2, 3, 0, -1, 1.5, "1", null]) {
+    expect(read(n), `reopen.n=${JSON.stringify(n)}`).toMatchObject(noFix);
   }
+  expect(read(1, 365000)).toMatchObject(noFix);
 });
