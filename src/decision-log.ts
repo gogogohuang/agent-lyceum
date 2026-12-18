@@ -91,6 +91,11 @@ function isEmpty(body: string): boolean {
   return body === "" || /^(none|n\/a|無|没有|沒有)[.。]?$/i.test(body.replace(/^[-*]\s*/, "").trim());
 }
 
+// Only a standalone, single-line disclaimer. Later lines can contain real legacy decisions.
+function hasNoDecisions(body: string): boolean {
+  return isEmpty(body) || /^(?:[-*][ \t]*)?none(?:\.[ \t]+.+|[ \t]+[-–—][ \t]+.+|[ \t]+\(.+\))$/i.test(body);
+}
+
 const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
 
 /** Where the first entry for a run goes when that name is free. Later decisions of the same report use `<id>-2`, `<id>-3`, … */
@@ -396,7 +401,7 @@ function decisionSlots(project: ResolvedProject, runId: string, entries: { title
 function buildBodies(project: ResolvedProject, runId: string, result: string): Built | { reason: string } {
   const runDir = path.join(project.paths.runs, runId);
   const decisions = section(result, "Decisions");
-  if (isEmpty(decisions)) return { reason: "the report lists no decisions" };
+  if (hasNoDecisions(decisions)) return { reason: "the report lists no decisions" };
   let summary = "";
   let started = "";
   let stateOutcome: string | undefined;
