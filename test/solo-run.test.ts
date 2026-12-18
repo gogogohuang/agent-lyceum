@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Invoker, WakeResult } from "../src/adapters/index.js";
 import { assemble } from "../src/assemble.js";
 import { runTeam } from "../src/dispatcher.js";
-import { outboxDir, proposalsDir, recordsDir } from "../src/policy.js";
+import { outboxDir, proposalsDir, readOnlyPolicy, recordsDir } from "../src/policy.js";
 import { loadRunState, newRunState, saveRunState } from "../src/run-store.js";
 import { prepareTask } from "../src/task.js";
 import { retrieveMemoryDefault, setRetrieveMemoryForTest } from "../src/memory-retrieval.js";
@@ -18,10 +18,10 @@ afterEach(() => {
 
 const OK: WakeResult = { ok: true, text: "", exitCode: 0, timedOut: false };
 const CANCELLED: WakeResult = { ok: false, text: "", exitCode: null, timedOut: false, cancelled: true };
-const mail = (project: Parameters<typeof outboxDir>[0], from: string, to: string, type: string, subject: string) =>
+const mail = (project: Parameters<typeof outboxDir>[0], from: string, to: string, type: string, subject: string, flags = "") =>
   write(
     path.join(outboxDir(project, from), `${subject.replace(/\W+/g, "-")}.md`),
-    `---\nto: ${to}\ntype: ${type}\nsubject: ${subject}\n${type === "done" ? "outcome: completed\n" : ""}---\n\n${type === "done" ? FULL_DONE : "## Goal\nx\n\n## Acceptance criteria\n- \`npm test\`\n\n## Scope\nx\n\n## Upstream\nNone\n"}\n`,
+    `---\nto: ${to}\ntype: ${type}\nsubject: ${subject}\n${flags}${type === "done" ? "outcome: completed\n" : ""}---\n\n${type === "done" ? FULL_DONE : "## Goal\nx\n\n## Acceptance criteria\n- \`npm test\`\n\n## Scope\nx\n\n## Upstream\nNone\n"}\n`,
   );
 
 function setup() {
@@ -241,6 +241,40 @@ it.each([
   expect(assemble({ taskText, round: 1, candidates, instructionFiles: [] }).persona?.name).toBe(expected);
 });
 
+it.each(["read_only", "investigate", "configured", "roster", "tidy", "review"])("limits Team skill delivery and retains read-only policy (%s)", async (mode) => {
+  env = makeMemoryEnv();
+  if (mode === "roster") env.editProjectYaml((text) => text + "\nreviewers:\n  qa-member: {}\n");
+  const project = env.project();
+  if (mode === "configured") project.pipeline.reviewer = "qa-member";
+  write(path.join(path.dirname(project.agents["qa-member"]!.agentMd), "persona.yaml"), "skills: [contract]");
+  for (const name of ["contract", "extra"]) write(path.join(project.paths.skillsDir, name, "SKILL.md"), `action-${name}`);
+  const runDir = path.join(project.paths.runs, "team");
+  const target = mode === "review" ? `review_base: ${"a".repeat(40)}\nreview_head: ${"b".repeat(40)}\n` : "";
+  const task = prepareTask({ text: `---\nskills: [extra]\n${target}---\nInspect API`, cwd: env.root, runDir });
+  const ac = new AbortController();
+  const prompts: string[] = [];
+  let policy: unknown, expected: unknown;
+  const invoker: Invoker = async (i) => {
+    prompts.push(i.systemPrompt + "\n" + i.userPrompt);
+    if (i.agent.name === "lead") {
+      mail(i.project, "lead", "qa-member", "task", "Inspect API", mode === "investigate" ? "playbook: investigate\n" : "read_only: true\n");
+      return OK;
+    }
+    policy = i.policy;
+    expected = readOnlyPolicy(i.project, i.agent);
+    ac.abort();
+    return CANCELLED;
+  };
+  await runTeam({ project, task, runDir, tidy: mode === "tidy", signal: ac.signal, invoker, log: () => {} });
+  expect(prompts).toHaveLength(2);
+  expect(policy).toBeDefined();
+  expect(policy).toEqual(expected);
+  for (const action of ["action-contract", "action-extra"]) {
+    expect(prompts[0]).not.toContain(action);
+    expect(prompts[1]!.includes(action)).toBe(mode === "read_only" || mode === "investigate");
+  }
+});
+
 it.each(["sparse", "conflict", "project", "global", "custom", "audit", "self", "switch", "common", "weak", "long", "global-skill", "unset", "off"])("shares role instructions, relevant memory and a skill step across Solo and assigned Team wakes (%s)", async (source) => {
   env = makeMemoryEnv();
   if (source !== "global") {
@@ -281,15 +315,15 @@ it.each(["sparse", "conflict", "project", "global", "custom", "audit", "self", "
   const globalSkill = path.join(env.home, "skills", "contract", "SKILL.md");
   const contract = source === "global-skill" ? globalSkill : path.join(skillsDir, "contract", "SKILL.md");
   if (!conflict) write(globalSkill, "後端 API 測試\nRecord checkpoint: shadowed");
-  if (!conflict) write(contract, "---\ndescription: 後端 API 回歸測試\n---\nRecord checkpoint: verify-schema");
+  if (!conflict) write(contract, "---\ndescription: 後端 API 回歸測試\n---\nLoad schema samples\nRecord checkpoint: verify-schema");
   write(path.join(skillsDir, "ui", "SKILL.md"), "前端 API 測試\nRecord checkpoint: render");
   const skill = source === "custom" ? path.join(skillsDir, "integration", "SKILL.md") : contract;
-  if (skill !== contract) write(skill, "Record checkpoint: verify-schema");
+  if (skill !== contract) write(skill, "Load schema samples\nRecord checkpoint: verify-schema");
   project.pipeline.enabled = true;
   write(path.join(project.paths.shared, "common", "COMMON.md"), "Always reset fixtures.");
   setRetrieveMemoryForTest((q, a, st, _d, extra) => retrieveMemoryDefault(q, a, st, { snapshot: plainMemorySnapshot }, extra));
   const prompts: string[] = [];
-  const checkpoints: string[] = [];
+  const checkpoints: string[][] = [];
   for (const solo of [true, false]) {
     const runDir = path.join(project.paths.runs, solo ? "solo" : "team");
     const task = prepareTask({ text: taskText, cwd: env.root, runDir });
@@ -305,7 +339,14 @@ it.each(["sparse", "conflict", "project", "global", "custom", "audit", "self", "
         return OK;
       }
       prompts.push(i.systemPrompt + "\n" + i.userPrompt);
-      for (const step of i.userPrompt.matchAll(/Record checkpoint: ([\w-]+)/g)) checkpoints.push(step[1]!);
+      // Interpret only the fixture's two literal instructions. Never execute prompt code.
+      let rows: { id: unknown }[] = [];
+      for (const line of i.userPrompt.split("\n")) {
+        if (line === "Load schema samples") rows = [{ id: 7 }, { id: "bad" }];
+        if (line === "Record checkpoint: verify-schema") {
+          checkpoints.push(rows.map(({ id }) => Number.isInteger(id) ? "valid" : "invalid"));
+        }
+      }
       ac.abort();
       return CANCELLED;
     };
@@ -335,7 +376,7 @@ it.each(["sparse", "conflict", "project", "global", "custom", "audit", "self", "
   expect(manifest.persona_candidates[0]).toMatchObject({ name: "qa-member", total: source === "sparse" ? 0.35 : source === "long" ? 3 / 8 : 0.75 });
   expect(manifest.items).toContainEqual(expect.objectContaining({ kind: "persona", reason: source === "common" ? "plan" : "AGENT.md description" }));
   expect(manifest.persona_candidates).not.toContainEqual(expect.objectContaining({ name: "audit" }));
-  expect(checkpoints).toEqual(conflict ? [] : ["verify-schema", "verify-schema"]);
+  expect(checkpoints).toEqual(conflict ? [] : [["valid", "invalid"], ["valid", "invalid"]]);
 });
 
 describe("solo pipeline: assemble per task", () => {

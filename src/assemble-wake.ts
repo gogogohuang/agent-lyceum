@@ -61,15 +61,20 @@ export const PIPELINE_MEMORY_DEFAULTS: MemoryRetrievalSettings = MEMORY_RETRIEVA
  */
 export const MEMORY_SIGNAL_FLOOR = 8;
 
+export function implementationRoleFilter(project: ResolvedProject) {
+  const reviewers = loadProjectRaw(project.home, project.name).reviewers ?? {};
+  return (name: string) => !Object.hasOwn(reviewers, name) && name !== project.pipeline.reviewer && !/(^|-)reviewer$/.test(name);
+}
+
 function wakePersonas(i: AssembleWakeInput) {
   const { project } = i;
-  const reviewers = new Set(Object.keys(loadProjectRaw(project.home, project.name).reviewers ?? {}));
+  const eligible = implementationRoleFilter(project);
   const library = new Map(personaDirs([project.paths.agentsDir, homePaths(project.home).globalAgentsDir]).map(({ name, dir }) => [name, dir]));
   for (const agent of Object.values(project.agents)) {
     if (!agent.instance) library.set(agent.name, path.dirname(agent.agentMd));
   }
   return [...library].flatMap(([name, dir]) => {
-    if (reviewers.has(name) || name === project.pipeline.reviewer || /(^|-)reviewer$/.test(name)) return [];
+    if (!eligible(name)) return [];
     const configured = project.agents[name]?.agentMd;
     const descriptionFile = configured ?? (path.dirname(dir) === project.paths.agentsDir ? path.join(dir, "AGENT.md") : undefined);
     return [{ name, dir, descriptionFile, executor: name === i.agent.name }];

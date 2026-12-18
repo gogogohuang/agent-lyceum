@@ -38,7 +38,7 @@ import { classify } from "./classify.js";
 import type { Plan } from "./plan.js";
 import { roleSkills } from "./assemble.js";
 import { resolveSkills } from "./skills.js";
-import { assembleWake, PIPELINE_MEMORY_DEFAULTS, skillRoots } from "./assemble-wake.js";
+import { assembleWake, implementationRoleFilter, PIPELINE_MEMORY_DEFAULTS, skillRoots } from "./assemble-wake.js";
 import { sha256Of, type ContextManifest, sealManifest, writeManifest, type BuiltManifest } from "./context-manifest.js";
 import { stageLogger } from "./stage-log.js";
 import { retrieveMemory, type MemoryRetrievalResult } from "./memory-retrieval.js";
@@ -1099,7 +1099,9 @@ export class RunSession {
     let assembledPersona: { name: string; source: string; text: string } | undefined;
     let assembledSkills: { name: string; dir: string; file: string; text: string; truncated: boolean }[] = [];
     const role = roleOfName(project.agents, agent.name);
-    const member = !project.solo && !readOnly && !opts.tidy && !state.tidy && role !== project.pipeline.reviewer && !/(^|-)reviewer$/.test(role);
+    // A read-only assignment still needs its instructions. Keep write policy independent.
+    const member = !project.solo && !coordinate && !opts.tidy && !state.tidy && !state.review_target &&
+      implementationRoleFilter(project)(role);
     const memorySettings = opts.tidy || state.tidy ? null : (resolveMemoryRetrievalSettings(project) ?? (pipelineAssemble ? PIPELINE_MEMORY_DEFAULTS : null));
     if (member) {
       const roots = skillRoots(project);

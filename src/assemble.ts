@@ -50,29 +50,52 @@ const readIf = (file: string): string | undefined => {
 
 /** The candidates that may be chosen by score (never a `*-reviewer`), with the metadata from their persona.yaml. */
 export function personaInputs(candidates: readonly PersonaCandidate[], warnings: string[] = []): PersonaInput[] {
+  return collectInputs(candidates, warnings, new Set());
+}
+
+function collectInputs(candidates: readonly PersonaCandidate[], warnings: string[], rejected: Set<string>): PersonaInput[] {
   return candidates
     .filter((c) => !c.name.endsWith("-reviewer"))
     .map((c) => {
       const meta = readMeta(c, warnings);
+      if (meta === null) rejected.add(c.name);
       return { name: c.name, memory: c.memory, ...(meta ? { meta } : {}) };
     });
 }
 
-/** A persona.yaml that does not parse is skipped with a warning: one bad file must not switch off assembly for every task. */
-function readMeta(c: Pick<PersonaCandidate, "name" | "dir">, warnings: string[]): PersonaMeta | undefined {
-  const read = readRegularFileCappedNoFollow(path.join(c.dir, "persona.yaml"), 64 * 1024);
-  if (!read.ok) return undefined;
-  if (read.truncated) {
-    warnings.push(`persona.yaml of ${c.name} exceeds 64 KiB`);
-    return undefined;
-  }
-  const yaml = read.buf.toString("utf8");
+// Only an absent entry (undefined) allows prose fallback. A rejected entry returns null.
+function readMeta(c: Pick<PersonaCandidate, "name" | "dir">, warnings: string[]): PersonaMeta | null | undefined {
+  const reject = (reason: string) => {
+    const warning = `persona.yaml of ${c.name.slice(0, 64)} ignored: ${reason}`;
+    if (!warnings.includes(warning)) warnings.push(warning);
+    return null;
+  };
+  let file = path.join(c.dir, "persona.yaml");
+  let entry: fs.Stats;
   try {
-    return parsePersonaMeta(yaml);
+    entry = fs.lstatSync(file);
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? undefined : reject("cannot inspect file permissions");
+  }
+  if (entry.isSymbolicLink()) {
+    try {
+      const root = fs.realpathSync.native(c.dir);
+      file = fs.realpathSync.native(file);
+      const relative = path.relative(root, file);
+      if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+        return reject("link target outside role directory");
+      }
+    } catch {
+      return reject("broken or inaccessible link");
+    }
+  }
+  const read = readRegularFileCappedNoFollow(file, 64 * 1024);
+  if (!read.ok) return reject("expected a readable regular file");
+  if (read.truncated) return reject("exceeds 64 KiB");
+  try {
+    return parsePersonaMeta(new TextDecoder("utf-8", { fatal: true }).decode(read.buf));
   } catch {
-    const w = `persona.yaml of ${c.name} ignored: invalid YAML or persona fields`;
-    if (!warnings.includes(w)) warnings.push(w);
-    return undefined;
+    return reject("invalid YAML or persona fields");
   }
 }
 
@@ -112,12 +135,12 @@ function descriptionScores(query: string[], descriptions: { name: string; text: 
   });
 }
 
-function inferPersona(task: string, candidates: PersonaCandidate[], inputs: PersonaInput[]) {
+function inferPersona(task: string, candidates: PersonaCandidate[], inputs: PersonaInput[], rejected: Set<string>) {
   const byName = new Map(candidates.map((c) => [c.name, c]));
   const descriptions = inputs.map(({ name, meta }) => {
     const c = byName.get(name)!;
     // Skills alone do not define a matching rule. Invalid metadata still disables inference.
-    const eligible = meta ? !meta.scope.length && !meta.keywords.length : !fs.existsSync(path.join(c.dir, "persona.yaml"));
+    const eligible = meta ? !meta.scope.length && !meta.keywords.length : !rejected.has(name);
     const read = eligible && c.descriptionFile && readRegularFileCappedNoFollow(c.descriptionFile, 4096);
     return { name, text: read && read.ok ? read.buf.toString("utf8") : "" };
   });
@@ -154,7 +177,7 @@ export function skillSummaries(roots: SkillRoot[], explicit: string[] = []) {
 
 export function roleSkills(role: { name: string; dir: string; text: string }, task: string, roots: SkillRoot[], explicit: boolean, warnings: string[] = []): string[] {
   const meta = readMeta(role, warnings);
-  if (meta || explicit || fs.existsSync(path.join(role.dir, "persona.yaml"))) return meta?.skills ?? [];
+  if (meta !== undefined || explicit) return meta?.skills ?? [];
   if (!roots.length) return [];
   const words = new Set(terms(role.text.slice(0, 4096)));
   const taskWords = terms(task);
@@ -177,7 +200,8 @@ export function roleSkills(role: { name: string; dir: string; text: string }, ta
  */
 export function assemble(i: AssembleInput): Assembled {
   const warnings: string[] = [];
-  const inputs = personaInputs(i.candidates, warnings);
+  const rejected = new Set<string>();
+  const inputs = collectInputs(i.candidates, warnings, rejected);
   // A later wake may carry different mail. Keep the original scores for a pinned choice,
   // but never reintroduce a candidate excluded by the current reviewer policy.
   const names = new Set(inputs.map((input) => input.name));
@@ -186,7 +210,7 @@ export function assemble(i: AssembleInput): Assembled {
   const metadata = pinned ?? scorePersonas(i.taskText, inputs);
   // Keep qualifying metadata (including ambiguous ties) authoritative.
   const fallback = !pinned && !i.override && (metadata[0]?.total ?? 0) < PERSONA_SELECTION.threshold;
-  const descriptions = fallback ? new Map(inferPersona(i.taskText, i.candidates, inputs).map((s) => [s.name, s])) : undefined;
+  const descriptions = fallback ? new Map(inferPersona(i.taskText, i.candidates, inputs, rejected).map((s) => [s.name, s])) : undefined;
   const executor = i.candidates.find((c) => c.executor);
   const scores = pinned ?? metadata.map((s) => {
     const description = descriptions?.get(s.name);
