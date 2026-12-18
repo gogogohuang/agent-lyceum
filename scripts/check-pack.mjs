@@ -4,10 +4,10 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
 
-const repo = fs.realpathSync(fileURLToPath(new URL('../', import.meta.url)))
-const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lyceum-pack-')))
+const repo = fs.realpathSync(process.cwd())
+const installedSmoke = process.argv.includes('--installed')
+const scratch = installedSmoke ? fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lyceum-pack-'))) : undefined
 const env = { ...process.env }
 delete env.NODE_PATH
 delete env.NODE_OPTIONS
@@ -20,8 +20,9 @@ env.GIT_CONFIG_GLOBAL = '/dev/null'
 env.GIT_CONFIG_SYSTEM = '/dev/null'
 const execute = (file, args, options = {}) => execFileSync(file, args, { env, timeout: 120_000, ...options })
 try {
-  assert(!scratch.startsWith(repo + path.sep), 'Pack scratch must be outside the checkout')
-  const out = execute('npm', ['pack', '--json', '--ignore-scripts', '--pack-destination', scratch], { cwd: repo, encoding: 'utf8' })
+  if (scratch) assert(!scratch.startsWith(repo + path.sep), 'Pack scratch must be outside the checkout')
+  const mode = scratch ? ['--pack-destination', scratch] : ['--dry-run']
+  const out = execute('npm', ['pack', '--json', '--ignore-scripts', ...mode], { cwd: repo, encoding: 'utf8' })
   // npm <=11 prints an array of packs; npm 12 prints an object keyed by package name.
   const parsed = JSON.parse(out)
   const pack = Array.isArray(parsed) ? parsed[0] : Object.values(parsed)[0]
@@ -47,6 +48,18 @@ try {
   for (const required of ['dist/src/cli.js', 'dist/packages/lyceum-ctx-tool/src/core/memory-retrieval-darwin.js']) {
     if (!files.includes(required)) throw new Error(`pack is missing ${required}`)
   }
+  if (installedSmoke) {
+    checkInstalled(pack)
+  } else {
+    const help = execute(process.execPath, ['dist/cli.js', '--help'], { cwd: repo, encoding: 'utf8' })
+    if (!help.startsWith('Usage: agent-lyceum')) throw new Error('The packaged agent-lyceum entry point did not start')
+  }
+  console.log(`pack ok: ${files.length} files`)
+} finally {
+  if (scratch) fs.rmSync(scratch, { recursive: true, force: true })
+}
+
+function checkInstalled(pack) {
   const install = ['install', '--ignore-scripts', '--no-audit', '--no-fund']
   if (process.env.LYCEUM_CTX_PACK_OFFLINE === '1') install.push('--offline')
   fs.writeFileSync(path.join(scratch, 'package.json'), JSON.stringify({ private: true, type: 'module' }))
@@ -196,7 +209,4 @@ for (const content of [prompt, JSON.stringify(wake.result), JSON.stringify(log)]
 console.log('Installed wake completed once: project/a.md, global/b.md; candidates=2; invalid_frontmatter=1; unsafe_path=1')
 `)
   execute(process.execPath, ['wake.mjs'], { cwd: scratch, stdio: 'inherit' })
-  console.log(`pack ok: ${files.length} files`)
-} finally {
-  fs.rmSync(scratch, { recursive: true, force: true })
 }
