@@ -21,6 +21,8 @@ export const CALL_PROJECT = "(call)";
 export const callsDir = (home: string): string => path.join(home, "calls");
 
 export interface CallOptions {
+  /** Keep Solo review attempts off every runtime used for implementation. */
+  allowRuntime?: (runtime: string) => boolean;
   home: string;
   agent: string;
   task: string;
@@ -253,7 +255,12 @@ export async function callAgent(o: CallOptions): Promise<CallResult> {
 
     say(`Calling ${agent.name} in ${dir} (call ${callId})`);
     const invoke = o.invoker ?? realInvoker;
-    const all = candidatesFor(agent);
+    const all = candidatesFor(agent).filter(candidate => {
+      if (!o.allowRuntime || o.allowRuntime(candidate.runtime)) return true;
+      if (candidate.primary) throw new Error("Reviewer runtime changed to an implementation runtime");
+      say(`Skipping reviewer fallback ${candidate.runtime} to preserve independent review.`);
+      return false;
+    });
     const chain = all.length > 1;
     // The primary logs to log/ as always; each backup to a directory of its own, so its run does not overwrite the primary's logs.
     const logDirFor = (c: Candidate) => (c.primary ? path.join(callDir, "log") : path.join(callDir, "log", `fallback-${all.indexOf(c)}`));

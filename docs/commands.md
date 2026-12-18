@@ -146,7 +146,7 @@ New Solo pipeline runs keep private, masked recovery snapshots of implementation
 
 Each distinct user follow-up on a new Solo run gets its own review budget. The CLI compares the request text after trimming and normalizing CRLF. Resending the current request, automatic fixes, new commits and interrupted resumes keep the same budget. Replaying an earlier request is refused. Older runs without delivery identifiers share one run-wide budget.
 
-Solo pipeline resumes keep the original implementation runtime and skip cross-runtime implementation fallbacks. Every successful writable wake still counts toward reviewer independence, even when the tree is unchanged. If preflight blocks the wake, restore the original configuration or arrange human review. A completed implementation with passing checks still needs a passing delivery gate.
+Solo pipeline resumes keep the original implementation runtime and skip cross-runtime implementation fallbacks. Solo reviews also skip reviewer fallbacks on any implementation runtime. Resume reports an earlier request replay together with its remaining budget and known runtime conflicts. Every successful writable wake still counts toward reviewer independence, even when the tree is unchanged. If preflight blocks the wake, restore the original configuration or arrange human review. A completed implementation with passing checks still needs a passing delivery gate.
 
 In `eval tasks --json`, `pipeline` separates the latest round count and stop reason from all historical verdicts, current head coverage, budget usage and human review status. Older runs use the latest pipeline log event when available.
 

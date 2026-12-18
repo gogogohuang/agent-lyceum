@@ -173,9 +173,15 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
       ? (input) => observe(c.runDir, "review", { round: changesRequested + 1, head, attempt: reviewId + "/" + ++attempt },
           { reviewId, digest, base: from, fallbackOrRetry: attempt > 1 }, o.invoker ?? realInvoker)(input)
       : o.invoker;
+    const excluded = new Set<string>();
     const r = await callAgent({
       home: o.home,
       agent: o.reviewer,
+      allowRuntime: runtime => {
+        if (!solo || !c.implRuntimes.includes(runtime)) return true;
+        excluded.add(runtime);
+        return false;
+      },
       agentProject: o.project,
       task: `${prompt.system}\n\n${where}\n\n${prompt.user}`,
       dir: checkout,
@@ -200,6 +206,9 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
     }
     if (problems.length) return no("voided", `This review does not count, because the checkout or the repository was not left as it was: ${problems.join("; ")}.`);
 
+    if (!r.ok && excluded.size) {
+      return no("runtime-policy", `Review call failed (${r.error ?? "unknown error"}). Skipped reviewer fallback on implementation runtime ${[...excluded].join(", ")}. Retry with an independent reviewer.`);
+    }
     if (!r.ok) return no("call-failed", `The review call failed: ${r.error ?? "unknown error"}. Nothing was recorded; submit again.`);
     const verdict = parseVerdict(r.text);
     if (!verdict) return no("no-verdict", "The reviewer's reply has no valid `REVIEW_VERDICT: pass|changes_requested|fail` line. Nothing was recorded; submit again.");

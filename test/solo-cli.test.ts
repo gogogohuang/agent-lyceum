@@ -219,6 +219,21 @@ describe("solo pipeline", { timeout: 120_000 }, () => {
     expect(state.reopened).toHaveLength(1);
   });
 
+  it("never wakes a Solo reviewer fallback on the implementation runtime", () => {
+    const t = setup({ calls: [
+      { agent: "fe-member", writes: { "src/web/new.txt": "x" }, mail: [{ type: "done", outcome: "completed" }] },
+      { agent: "qa-member", fail: "rate_limit" },
+      { agent: "qa-member", result: "REVIEW_VERDICT: pass" },
+    ] });
+    initGitRepo(env.repo);
+    enablePipeline();
+    env.editProjectYaml(y => y.replace("    runtime: codex", "    runtime: codex\n    fallback: [{runtime: claude-code}]"));
+    const r = t.sync(["run", "add a file", "--agent", "fe-member", "-p", "demo"]);
+    expect(r.out, r.err).toContain("review: skipped (0 rounds)");
+    expect(lastRun()).toMatchObject({ review: "skipped", needs_human_review: true });
+    expect(fs.readFileSync(path.join(env.root, "script.json.count"), "utf8").trim()).toBe("2");
+  });
+
   it.each([false, true])("renews an exhausted delivery and pins its runtime (changed tree=%s)", changed => {
     const done = (writes: Record<string, string>) => ({ agent: "fe-member", writes, mail: [{ type: "done", subject: "result", outcome: "completed" }] });
     const reject = { agent: "qa-member", result: "FINDING: blocking in-scope | add tests\nREVIEW_VERDICT: changes_requested" };
@@ -261,6 +276,14 @@ describe("solo pipeline", { timeout: 120_000 }, () => {
       changesRequested: 2, verification: "pass", review: "pass",
       pipeline: { rounds: 1, changesRequested: 0, historicalVerdicts: ["changes_requested", "changes_requested", "pass"] },
     });
+
+    env.editProjectYaml(y => y.replace("    runtime: codex\n    can_message", "    runtime: claude-code\n    can_message"));
+    const beforeReplay = lastRun().wakes.length;
+    const earlier = t.sync([...args, "add a file"]);
+    expect(earlier.err).toContain("Earlier delivery replayed");
+    expect(earlier.err).toContain("review budget exhausted");
+    expect(earlier.err).toContain("no independent reviewer runtime");
+    expect(lastRun().wakes).toHaveLength(beforeReplay);
   });
 
   describe("resume re-enters a pending pipeline review", () => {

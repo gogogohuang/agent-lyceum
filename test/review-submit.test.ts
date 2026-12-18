@@ -604,11 +604,13 @@ describe("submitReview", () => {
       expect(gate(implRunId)).toMatchObject({ ok: true });
     });
 
-    it("records nothing when a reviewers: fallback answers on the implementer's runtime", async () => {
+    it("skips an ineligible Solo reviewer fallback and records nothing when the primary fails", async () => {
       setup({ crossRuntime: true });
       addReviewers("  fe-member: { runtime: codex, fallback: [{ runtime: claude-code }] }");
       const { implRunId } = await defaultRun();
-      const r = await submit(recorder((i) => (i.agent.runtime === "codex" ? FAIL("quota out") : reply(PASS))).invoker, { implRunId });
+      const { seen, invoker } = recorder(() => FAIL("quota out"));
+      const r = await submit(invoker, { implRunId });
+      expect(seen.map(i => i.agent.runtime)).toEqual(["codex"]);
       expect(r).toMatchObject({ ok: false, reason: "runtime-policy" });
       expect(fs.existsSync(fx.ledger)).toBe(false);
       expect(gate(implRunId)).toMatchObject({ ok: false, reason: "no-entry" });

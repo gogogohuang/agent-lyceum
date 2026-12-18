@@ -158,11 +158,17 @@ project
   });
 
 /** Ask the runtime CLIs what they support: refuse to start when something the team needs is explicitly missing, warn when unknown. */
-async function preflight(pr: ResolvedProject): Promise<void> {
-  requireRuntimeAccess(pr.home);
+async function preflight(pr: ResolvedProject, known: readonly string[] = []): Promise<void> {
+  const blockers = [...known];
+  try {
+    requireRuntimeAccess(pr.home);
+  } catch (error) {
+    fail([...blockers, (error as Error).message].join("\n"));
+  }
   const r = await preflightRuntimes(pr);
   for (const w of r.warnings) console.error(`warn   ${w}`);
-  if (r.errors.length) fail(`${r.errors.map((e) => `ERROR  ${e}`).join("\n")}\nFix the above (see \`agent-lyceum doctor\`).`);
+  if (r.errors.length) blockers.push(...r.errors.map(e => `ERROR  ${e}`), "Fix the above (see `agent-lyceum doctor`).");
+  if (blockers.length) fail([...new Set(blockers)].join("\n"));
 }
 
 /** The run a user typed: full id, name or unique prefix. Exits with the candidates when it is unknown or ambiguous. */
@@ -538,10 +544,10 @@ program
           blockers.push((error as Error).message);
         }
       }
-      if (blockers.length) fail([...new Set(blockers)].join("\n"));
+      if (blockers.length && state.solo_agent && !effective.agents[state.solo_agent]) fail(blockers.join("\n"));
       if (text !== undefined || state.end_reason !== "done") assertResumeRoster(pr, state);
       // A solo run needs only its own agent's runtime, as when it started.
-      await preflight(state.solo_agent ? onlyAgent(soloProject(effective, state.solo_agent), state.solo_agent) : pr);
+      await preflight(state.solo_agent ? onlyAgent(soloProject(effective, state.solo_agent), state.solo_agent) : pr, blockers);
       if (!state.end_reason && runIsAlive(state, pr)) fail(`Run ${runLabel(state)} is still running (pid ${state.pid}).`);
       const reopen = text !== undefined;
       if (reopen && state.end_reason !== "done")
