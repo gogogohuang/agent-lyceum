@@ -1122,7 +1122,7 @@ export class RunSession {
             // Old runs without a plan keep their original assembly behaviour on resume.
             if (!this.resume || fs.existsSync(path.join(runDir, "plan.json"))) {
               try {
-                this.soloPlan = await classify({ ...input, taskText: original || input.taskText }, log, invoke, opts.signal);
+                this.soloPlan = await classify({ ...input, isolated: state.isolated, taskText: original || input.taskText }, log, invoke, opts.signal);
               } catch (error) {
                 stageLogger(log).end("classify", { error: String(error) });
               }
@@ -1998,6 +1998,7 @@ export class RunSession {
     }
     say(`  verifying ${project.lead}'s done: ${verify.commands.map((c) => c.name).join(", ")}`);
     const out = await runVerify(verify, runDir, state.verify, { cwd, access: { home: project.home, isolated: !!state.isolated, root: this.leadSpace?.root }, signal: this.opts.signal, ...this.opts.verifyTiming }, {
+      sandbox: (name, applied) => log("sandbox", { role: "verify", command: name, applied }),
       start: (name) => log("verify-start", { name }),
       end: (c) => log("verify-end", { name: c.name, exit: c.exit, ms: c.ms, timed_out: c.timed_out, ...(c.error ? { error: c.error } : {}) }),
     });

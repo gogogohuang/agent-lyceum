@@ -42,6 +42,10 @@ verify:
 
 先以 `doctor -p <project>` 檢查預設 Solo。接著使用一般 `run`、`run --agent` 和 `resume`。每次喚醒使用乾淨 CLI home，續跑依賴 dispatcher 保存的任務與交付資料。獨立審查可用 `review submit`。不得在既有 run 切換信任模式。Team、一般 call、tidy、ship、Cursor、非 macOS、缺少 verify 或沒有跨 runtime 獨立審查時拒絕啟動。隔離模式不代開 PR。多角色專案需指定 Solo owner 或設定預設值。
 
+隔離模式要求 `project.dir` 指向 Git 根目錄。子目錄專案的 worktree 與審查 diff 都可能包含同一儲存庫中的其他專案，因此拒絕啟動。也不支援 `solo.pipeline.common_agent`，請移除該設定以使用內建分類。若既有 run 改成這兩種設定，resume、review submit 和 Delivery Gate 都會拒絕。
+
+`log.jsonl` 的 `sandbox` 事件按 implement、review、verify 記錄。若有額外 CLI 權限要求，會列在 `requested`。`applied` 記錄啟動時外層 sandbox-exec 的設定，包括 worktree 權限、可寫範圍及網路。只有模型 CLI 可連本機轉送埠。verify 不開放網路。三種角色皆不額外開放本機監聽或 Unix socket。程序是否執行成功另查各次結果。
+
 |程序|允許讀取|允許寫入|
 |---|---|---|
 |實作者|自己的 worktree、該角色的 inbox、任務、歷次完成報告與 follow-up、已選進提示的上下文|自己的 worktree（保護 Git 指標與專案指示檔）、該角色 outbox、獨立 scratch|

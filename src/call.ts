@@ -1,7 +1,7 @@
 import { requireRuntimeAccess } from "./runtime-access.js";
 import fs from "node:fs";
 import path from "node:path";
-import { invokeWithSandboxChecks } from "./sandbox-invocation.js";
+import { invokeWithSandboxChecks, type SandboxSink } from "./sandbox-invocation.js";
 import { realInvoker, type Invoker, type WakeResult } from "./adapters/index.js";
 import { must } from "./assert.js";
 import { ConfigError, loadGlobal, loadProjectRaw, resolveProjectFrom, type ResolvedAgent, type ResolvedProject } from "./config.js";
@@ -22,6 +22,7 @@ export const callsDir = (home: string): string => path.join(home, "calls");
 
 export interface CallOptions {
   isolatedReview?: boolean;
+  sandboxSink?: SandboxSink;
   /** Keep Solo review attempts off every runtime used for implementation. */
   allowRuntime?: (runtime: string) => boolean;
   home: string;
@@ -298,7 +299,7 @@ export async function callAgent(o: CallOptions): Promise<CallResult> {
             ...(policy ? { policy } : {}),
           },
           agent,
-          { event: (name, fields) => say(JSON.stringify({ event: name, ...fields })) },
+          o.sandboxSink ?? { event: (name, fields) => say(JSON.stringify({ event: name, ...fields })) },
           ctx.attempt,
         ).catch((e: Error) => ({ ok: false, text: "", exitCode: null, timedOut: false, error: e.message }));
       },

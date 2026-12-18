@@ -2,7 +2,14 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { ResolvedAgent } from "./config.js";
+import type { ResolvedAgent, ResolvedProject } from "./config.js";
+import { toplevel } from "./worktree.js";
+
+// The detached review checkout and its diff cover the whole Git tree.
+export function isolationScopeProblem(project: ResolvedProject): string | undefined {
+  if (project.pipeline.commonAgent) return "Isolation does not support solo.pipeline.common_agent";
+  if (fs.realpathSync(project.dir) !== fs.realpathSync(toplevel(project.dir))) return "Isolation requires project.dir to be the Git root";
+}
 
 const launcher = "/usr/bin/sandbox-exec";
 
@@ -72,7 +79,14 @@ export function isolatedProcess(opts: {
     PATH: "/usr/bin:/bin:" + path.dirname(node), HOME: scratch, TMPDIR: tmp, TMP: tmp, TEMP: tmp,
     LANG: "en_US.UTF-8", SHELL: "/bin/sh", LYCEUM_BUILD_DIR: scratch, LYCEUM_TEST_DIR: scratch,
   };
-  return { cmd: launcher, args: ["-p", profile, cmd, ...args], env };
+  const applied = {
+    profile: "macos-sandbox-exec", write: "os",
+    workspace: repo ? opts.writable ? "read-write" : "read-only" : "none",
+    writable: ["scratch", ...(repo && opts.writable ? ["workspace"] : []), ...(opts.write?.length ? ["outbox"] : [])],
+    network: tool ? "loopback-relay" : "off", ...(tool ? { relay_port: tool.port } : {}),
+    local_binding: "off", unix_sockets: "off",
+  };
+  return { cmd: launcher, args: ["-p", profile, cmd, ...args], env, applied };
 }
 
 export function checkIsolation(agent: ResolvedAgent) {

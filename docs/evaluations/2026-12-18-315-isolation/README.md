@@ -4,6 +4,10 @@
 
 另見[真實 GPT 模型互換驗收](hosted.md)。以下矩陣只統計模擬端點。
 
+## PR #323 回歸驗收
+
+兩組 CLI 都完成 run 和 resume。`probe.mjs` 另外逐筆核對 12 筆 sandbox 事件的角色、可寫範圍、網路和轉送埠。兩組均將已通過的專案分別改成 Git 子目錄和啟用 common_agent，每次 review submit、resume、gate 均退出 1，還原設定後 gate 退出 0。這些檢查另計，不含在 96 項工具斷言中。單元測試另涵蓋同一 repo 的相鄰專案標記、verify 啟動前拒絕、主機改為可信後仍禁止隔離 run 啟動分類模型，以及要求的 CLI 權限與外層設定分開記錄。
+
 ## 重現
 
 從 repo 根目錄執行。需要安裝相依套件、兩個 CLI 和可使用 sandbox-exec 的 macOS。fixture 位於 ~/.cache 的一次性目錄，結束時清除。不要在已禁止建立子沙箱的環境執行。

@@ -1,6 +1,6 @@
 import { resolveCallAgent } from "./call.js";
 import { loadGlobal, type ResolvedProject } from "./config.js";
-import { checkIsolation } from "./isolation.js";
+import { checkIsolation, isolationScopeProblem } from "./isolation.js";
 import { requireRuntimeAccess } from "./runtime-access.js";
 import type { RunState } from "./run-store.js";
 
@@ -16,6 +16,8 @@ export function checkRunAccess(project: ResolvedProject, owner?: string, resume?
   if (!agent || !project.pipeline.enabled || !reviewer || reviewer === owner || !project.verify?.commands.length) {
     throw new Error("Launch refused: isolation requires Solo, verify commands and an independent solo.pipeline.reviewer");
   }
+  const problem = isolationScopeProblem(project);
+  if (problem) throw new Error("Launch refused: " + problem);
   const review = resolveCallAgent(project.home, reviewer, project.name);
   if (review.runtime === agent.runtime) throw new Error("Isolation requires a different reviewer runtime");
   checkIsolation(agent);

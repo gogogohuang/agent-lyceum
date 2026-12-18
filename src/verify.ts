@@ -145,6 +145,7 @@ export function nextLogNumber(runDir: string, records: VerifyRecord[] | undefine
 export type VerifyOutcome = { cancelled: true } | { cancelled: false; passed: boolean; commands: VerifyCommandRecord[]; tails: Record<string, string>; failed?: VerifyCommandRecord };
 
 export interface VerifyHooks {
+  sandbox?: (name: string, applied: ReturnType<typeof isolatedProcess>["applied"]) => void;
   start?: (name: string) => void;
   end?: (c: VerifyCommandRecord) => void;
 }
@@ -168,7 +169,9 @@ export async function runVerify(verify: VerifySettings, runDir: string, records:
       let r: CommandResult;
       try {
         if (opts.access) requireRuntimeAccess(opts.access.home, opts.access.isolated);
-        const launch = scratch ? isolatedProcess({ scratch, repo: checkedTree(opts.access!.root!) }, "/bin/sh", ["-c", c.run]) : undefined;
+        if (scratch && opts.cwd !== opts.access?.root) throw new Error("Launch refused: isolated verify requires the worktree root");
+        const launch = scratch ? isolatedProcess({ scratch, repo: checkedTree(opts.cwd) }, "/bin/sh", ["-c", c.run]) : undefined;
+        if (launch) hooks.sandbox?.(c.name, launch.applied);
         r = await runCommand(c.run, { launch, cwd: opts.cwd, timeoutSec: c.timeout_sec, signal: opts.signal, killGraceMs: opts.killGraceMs, settleWaitMs: opts.settleWaitMs });
       } catch (error) {
         r = { cancelled: false, exit: null, ms: 0, timedOut: false, error: (error as Error).message, output: Buffer.alloc(0) };

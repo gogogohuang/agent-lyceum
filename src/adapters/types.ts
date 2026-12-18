@@ -5,6 +5,7 @@ import type { AgentWorkspace } from "../worktree.js";
 
 export interface WakeInput {
   isolated?: "implement" | "review";
+  observeSandbox?: (applied: ReturnType<typeof import("../isolation.js").isolatedProcess>["applied"]) => void;
   observePrompt?: (system: string, user: string) => void;
   observeTool?: (event: unknown) => void;
   /** Isolated, prompt-only classification or independent proposal review. */

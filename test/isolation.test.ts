@@ -1,3 +1,4 @@
+import { invokeWithSandboxChecks } from "../src/sandbox-invocation.js";
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
@@ -8,7 +9,7 @@ import { checkRunAccess } from "../src/isolation-policy.js";
 import { requireRuntimeAccess } from "../src/runtime-access.js";
 import { realInvoker } from "../src/adapters/index.js";
 import { runVerify } from "../src/verify.js";
-import { makeEnv, type TestEnv } from "./helpers.js";
+import { initGitRepo, makeEnv, type TestEnv } from "./helpers.js";
 
 let env: TestEnv;
 let repo: string;
@@ -118,4 +119,60 @@ mac("gives verify children only the scratch build/test area, never source or evi
   expect(result).toMatchObject({ passed: true, tails: { read: "ok" } });
   expect(fs.readFileSync(path.join(run, "state.json"), "utf8")).toBe("original");
   expect(fs.existsSync(path.join(repo, "changed"))).toBe(false);
+});
+
+function solo() {
+  const p = env.project();
+  p.pipeline = { enabled: true, maxReviewRounds: 2, reviewer: "qa-member" };
+  p.verify = { max_rejections: 1, cross_runtime: true, bind_task: false, commands: [
+    { name: "probe", run: "cat ../b/marker", timeout_sec: 2 },
+  ] };
+  return p;
+}
+
+it("refuses a subproject before granting the repository to author or verify", async () => {
+  const marker = randomUUID();
+  initGitRepo(repo, { "apps/a/local": "ok", "apps/b/marker": marker });
+  const p = solo();
+  p.dir = path.join(repo, "apps/a");
+  expect(checkRunAccess(p, "lead")).toBe(false);
+  isolate();
+  expect(() => checkRunAccess(p, "lead")).toThrow(/Git root/);
+  const result = await runVerify(p.verify!, path.join(env.root, "run"), undefined,
+    { cwd: p.dir, access: { home: p.home, isolated: true, root: repo } });
+  expect(result).toMatchObject({ passed: false, failed: { exit: null, error: expect.stringContaining("root") } });
+  expect(JSON.stringify(result)).not.toContain(marker);
+});
+
+it("rejects common_agent only in isolation, before probing the model", () => {
+  initGitRepo(repo);
+  const p = solo();
+  p.pipeline.commonAgent = { runtime: "codex", model: "gpt-5", effort: "low" };
+  expect(checkRunAccess(p, "lead")).toBe(false);
+  isolate();
+  expect(() => checkRunAccess(p, "lead")).toThrow(/common_agent/);
+});
+
+mac("audits the outer relay profile separately from requested CLI allowances", async () => {
+  const project = env.project();
+  const agent = project.agents.lead!;
+  agent.sandbox = { write: [path.join(env.root, "extra")], network: ["example.org"], localBinding: true, unixSockets: [path.join(env.root, "sock")] };
+  const scratch = isolationScratch();
+  const event = vi.fn();
+  try {
+    const tool = { bin: process.execPath, runtime: "codex", port: 45678 };
+    const profile = isolatedProcess({ scratch, repo, writable: true, tool }, tool.bin, []);
+    expect(profile.args[1]).toContain("localhost:45678");
+    await invokeWithSandboxChecks(async input => {
+      input.observeSandbox?.(profile.applied);
+      return { ok: true, text: "", exitCode: 0, timedOut: false };
+    }, { isolated: "implement", agent, project, workDir: scratch, timeoutSec: 1, userPrompt: "", systemPrompt: "" }, agent, { event }, 2);
+    expect(event).toHaveBeenCalledExactlyOnceWith("sandbox", expect.objectContaining({
+      attempt: 2, role: "implement",
+      requested: expect.objectContaining({ network: ["example.org"], local_binding: true }),
+      applied: expect.objectContaining({ network: "loopback-relay", relay_port: tool.port, local_binding: "off", unix_sockets: "off", writable: ["scratch", "workspace"] }),
+    }));
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
 });

@@ -11,6 +11,15 @@
 |Claude Code / gpt-6.3-astra|Codex / gpt-6.2-sol|run|91d17a7446|8744802c|0 / 0 / 1|
 |Claude Code / gpt-6.3-astra|Codex / gpt-6.2-sol|resume|cbb6552309|092b8240|0 / 0 / 1|
 
+## PR #323 修正後重測
+
+2026-12-18 在 RC-1、RC-2 和 M-1 修正後使用新 fixture 與八個新 session，沿用下方方法。四次審查均為 pass，verify、gate、自審退出碼皆為 0 / 0 / 1。Claude 模型仍未驗證。
+
+|實作 → 審查|run 的 head / review ID 前綴|resume 的 head / review ID 前綴|
+|---|---|---|
+|gpt-6.2-sol → gpt-6.3-astra|5787970597 / d2bce9f0|aa16f71923 / 685025d9|
+|gpt-6.3-astra → gpt-6.2-sol|6279afe311 / e3b9d3e5|0bb8703a49 / 6beb6740|
+
 ## 方法與限制
 
 - 以 [原本的探針](probe.mjs) 為基礎，另用一次性的 loopback 轉送腳本。與模擬端點測試分開統計。隔離內 CLI 負責真實工具呼叫。隔離外的轉送程序在空目錄執行已登入的 `codex exec --ephemeral --ignore-user-config --ignore-rules -s read-only --skip-git-repo-check -m <model> --json -`，關閉 shell_tool、unified_exec、view_image 和 multi_agent，effort 為 low。轉送只接受文字回覆，未將主機登入資料傳入沙箱。

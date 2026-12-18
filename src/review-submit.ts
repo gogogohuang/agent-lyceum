@@ -2,6 +2,7 @@ import { resolveProject } from "./config.js";
 import { reviewContext } from "./review-context.js";
 import { evidenceError, instructions } from "./review-evidence.js";
 import { requireRuntimeAccess } from "./runtime-access.js";
+import { createRunLog } from "./run-log.js";
 import { checkIsolation } from "./isolation.js";
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
@@ -206,6 +207,7 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
       task: `${prompt.system}\n\n${where}\n\n${prompt.user}`,
       dir: checkout,
       isolatedReview: isolated,
+      sandboxSink: isolated ? { event: createRunLog(path.join(c.runDir, "log.jsonl"), resolveProject(o.home, o.project).dispatcher.log_max_bytes) } : undefined,
       readOnly: true,
       invoker,
       signal: o.signal,

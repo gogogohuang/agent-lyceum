@@ -1,4 +1,5 @@
 import { criteria, digestOf, storedError, type Target } from "./review-evidence.js";
+import { isolationScopeProblem } from "./isolation.js";
 import { commandPassed } from "./verify.js";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -136,7 +137,9 @@ export function collectFacts(input: { home: string; project: string; implRunId: 
     if (solo) {
       const commands = project.verify?.commands ?? [];
       const required = criteria(parts);
+      const scopeProblem = state.isolated && isolationScopeProblem(project);
       if (!!state.isolated !== (loadGlobal(input.home).runtime_access === "require-read-isolation")) out.verifyError = "Isolation mode changed";
+      else if (scopeProblem) out.verifyError = scopeProblem;
       else if (!required.length) out.verifyError = "Empty task or follow-up";
       else if (!commands.length || !last?.passed || last.commands_digest !== digestOf(commands) ||
           last.commands.length !== commands.length || last.commands.some((r, i) => !commandPassed(r) || r.name !== commands[i]?.name || r.command_digest !== digestOf(commands[i]))) {

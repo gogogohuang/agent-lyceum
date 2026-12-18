@@ -129,6 +129,39 @@ async function probe(runtime) {
     await run("resume",id,"Update answer again");
     assert.equal(session,4);
     assert.equal(evidence.length,48);
+    const events = fs.readFileSync(project+"/runs/"+id+"/log.jsonl","utf8").trim().split("\n")
+      .map(line => JSON.parse(line)).filter(e => e.event === "sandbox");
+    for (const role of ["implement", "verify", "review"]) {
+      const attempts = events.filter(e => e.role === role);
+      assert.equal(attempts.length, 2, JSON.stringify(events));
+      for (const { applied } of attempts) {
+        assert.equal(applied.profile, "macos-sandbox-exec");
+        assert.equal(applied.workspace, role === "implement" ? "read-write" : "read-only");
+        assert.deepEqual(applied.writable, role === "implement" ? ["scratch","workspace","outbox"] : ["scratch"]);
+        assert.equal(applied.network, role === "verify" ? "off" : "loopback-relay");
+        assert.equal(applied.relay_port, role === "verify" ? undefined : Number(port));
+        assert.equal(applied.local_binding, "off");
+        assert.equal(applied.unix_sockets, "off");
+      }
+    }
+    const config = project+"/project.yaml";
+    const original = fs.readFileSync(config,"utf8");
+    fs.mkdirSync(repo+"/nested");
+    for (const [subproject, pattern] of [[true, /Git root/], [false, /common_agent/]]) {
+      const changed = JSON.parse(original);
+      if (subproject) changed.dir = repo+"/nested";
+      else changed.solo.pipeline.common_agent = {runtime:"codex", model:"gpt-5", effort:"low"};
+      fs.writeFileSync(config,JSON.stringify(changed));
+      assert.equal(check("review","gate",id).status,1);
+      for (const args of [["review","submit",id,"--reviewer","check"],["resume",id,"Should be refused"]]) {
+        const refused = check(...args);
+        assert.equal(refused.status,1);
+        assert.match(refused.stderr,pattern);
+      }
+      fs.writeFileSync(config,original);
+      assert.equal(check("review","gate",id).status,0);
+    }
+    console.log(runtime,"sandbox audit and scope drift PASS");
     const file = home+"/team.yaml";
     fs.writeFileSync(file,fs.readFileSync(file,"utf8").replace("require-read-isolation","i-trust-this-host-and-providers-without-read-isolation"));
     assert.equal(check("review","gate",id).status,1);

@@ -32,7 +32,7 @@ export async function isolatedWake(input: WakeInput, build: (input: WakeInput) =
   const review = isolated === "review";
   const run = project.run;
   if (agent.ship || input.classifyOnly || (review ? !input.policy || project.solo !== "call" :
-    project.solo !== "run" || !run || run.layout !== "run" || !workspace || workspace.root !== workspaceRoot(project, run.id, agent.name))) {
+    project.solo !== "run" || !run || run.layout !== "run" || !workspace || workspace.dir !== workspace.root || workspace.root !== workspaceRoot(project, run.id, agent.name))) {
     throw new Error("Launch refused: unsupported isolated wake");
   }
   const repo = checkedTree(review ? project.dir : workspace!.root);
@@ -86,6 +86,7 @@ export async function isolatedWake(input: WakeInput, build: (input: WakeInput) =
     }
     const protectedFiles = workspace ? ["AGENTS.md", "CLAUDE.md"].map(name => path.join(workspace.dir, name)) : [];
     const wrapped = isolatedProcess({ scratch, repo, writable: !review && !input.policy, read, write, tool, protectedFiles }, tool.bin, inv.args);
+    input.observeSandbox?.(wrapped.applied);
     const result = await runInvocation({ ...inv, ...wrapped, env: { ...wrapped.env, ...env } },
       { timeoutSec: input.timeoutSec, signal: input.signal, logDir: input.logDir ?? path.join(input.workDir, "logs") });
     if (result.ok && !review) publish(input, staging);
