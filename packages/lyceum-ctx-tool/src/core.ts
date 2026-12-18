@@ -14,10 +14,25 @@ export {
   retrieveMemoryFromRoots,
   MEMORY_RETRIEVAL_DEFAULTS,
   type MemoryRetrievalSettings,
+  type MemoryRetrievalWeights,
+  type MemorySkips,
+  type RetrievedMemory,
   type MemoryRoot,
   type MemoryScope,
   type MemorySnapshot,
 } from "./core/memory-retrieval.js";
+export {
+  contextCandidates,
+  type Grant,
+  type Authority,
+  type RequestS0,
+  type Origin,
+  type Candidate,
+  type Hit,
+  type Ref,
+  type Lookup,
+  type Batch,
+} from "./core/context-candidates.js";
 
 import type { ContextItem, ContextSelection } from "./core/context-select.js";
 
