@@ -24,6 +24,7 @@ describe("collectFacts", () => {
     expect(c.runDir).toBe(fx.runDir);
     expect(fs.realpathSync(c.projectDir)).toBe(fs.realpathSync(fx.env.repo));
     expect(c.facts.run).toEqual({
+      outcome: "partial",
       id: fx.runId,
       base: fx.base,
       head: fx.head,

@@ -382,6 +382,7 @@ Reviewer 需在最後一行 `REVIEW_VERDICT:` 前提供一行 `REVIEW_EVIDENCE:`
 | `not-git` | 專案不是有 commit 的 git repo |
 | `not-committed` | run 沒有已提交的 result branch |
 | `head-moved` | result branch 的尖端不再是 run 記錄的 head |
+| `run-failed` / `run-blocked` | run 失敗或受阻。保留先前通過的審查紀錄，Gate 拒絕交付並以 1 退出，tidy 以同一原因略過該 run 的決策 |
 | `no-entry` | 該 run 沒有審查 |
 | `invalid-evidence` | Solo 審查證據缺漏、無效、過期或已被取代 |
 | `ledger-corrupt` | review ledger 有一行無法解析（不會略過） |

@@ -31,6 +31,9 @@ const submit = (runId: string, verdict = "pass") => submitReview({
   invoker: async i => evidenceReply(i.userPrompt, verdict), say: () => {},
 });
 
+const gateCli = (runId: string, ...args: string[]) =>
+  spawnSync(process.execPath, ["--import", "tsx", cli, "--home", env.home, "review", "gate", runId, "-p", "demo", ...args], { encoding: "utf8" });
+
 it("tidies a reviewed partial Solo delivery before and after clear, with deduplication and undo", async () => {
   env = makeEnv();
   initGitRepo(env.repo);
@@ -55,6 +58,9 @@ it("tidies a reviewed partial Solo delivery before and after clear, with dedupli
   expect(listPromotable(project)).toEqual([]);
   expect(await submit(runId)).toMatchObject({ ok: true, entry: { verdict: "pass", reviewer_runtime: "codex" } });
   expect(gateWithFacts(collectFacts({ home: env.home, project: "demo", implRunId: runId })).ok).toBe(true);
+
+  expect(gateCli(runId).status).toBe(0);
+  expect(await dryRunSkips()).toContain("decisions to promote");
 
   const base = decisionLogId(runId);
   const files = [base, `${base}-2`, `${base}-3`].map((id) => `${id}.md`);
@@ -155,14 +161,29 @@ it.each(["unreviewed", "rejected", "new head", "moved branch", "changed task", "
   if (reason === "failed verify") fx.setState((s) => { s.verify!.at(-1)!.passed = false; });
   if (reason === "stale verify") fx.setState((s) => { s.verify!.at(-1)!.diff_hash = fx.treeOf(fx.base); });
   if (reason === "failed" || reason === "blocked") {
+    const ledger = fs.readFileSync(fx.ledger);
+    expect(listPromotable(project)).toHaveLength(3);
     fx.setState((s) => { s.outcome = reason; });
     write(path.join(fx.runDir, "result.md"), `# Delivery\n\n**Outcome:** completed\n\n## Decisions\n${decisions}\n`);
+    const plain = gateCli(fx.runId);
+    expect(plain.status).toBe(1);
+    expect(plain.stdout).toContain(`reject run-${reason}:`);
+    const json = gateCli(fx.runId, "--json");
+    expect(json.status).toBe(1);
+    expect(JSON.parse(json.stdout)).toMatchObject({ ok: false, reason: `run-${reason}` });
+    expect(await dryRunSkips()).toContain(`delivery gate run-${reason}:`);
+    expect(promoteDecisions(project, tidyStamp(new Date()))).toEqual([]);
+    expect(fs.readFileSync(fx.ledger)).toEqual(ledger);
   }
   expect(listPromotable(project)).toEqual([]);
   const kept = saveRunDecisions(project, fx.runId);
   expect(kept.status).toBe("saved");
   fs.rmSync(fx.runDir, { recursive: true });
   expect(listPromotable(project)).toEqual([]);
+  if (reason === "failed" || reason === "blocked") {
+    expect(kept.promotionWarning).toContain(`delivery gate run-${reason}:`);
+    expect(await dryRunSkips()).toContain(`delivery gate run-${reason}:`);
+  }
   const file = kept.file!;
   fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace(`outcome: ${reason === "failed" || reason === "blocked" ? reason : "partial"}`, "outcome: completed"));
   expect(listPromotable(project)).toEqual([]);

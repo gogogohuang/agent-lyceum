@@ -5,6 +5,7 @@ import { parse as parseYaml } from "yaml";
 import type { ResolvedProject } from "./config.js";
 import { readRegularFileNoFollow } from "./fs-util.js";
 import { decisionLogDir, recordsDir, recordsKindDir } from "./policy.js";
+import { outcomeRejection } from "./delivery-gate.js";
 import { collectFacts, gateWithFacts } from "./review-facts.js";
 
 /** Test seam: runs after a decision file is written to its temp path and before it is linked into place. */
@@ -475,7 +476,7 @@ type DeliveryReview = {
 type DeliveryCheck = { ok: true; review: DeliveryReview } | { ok: false; reason: string; detail: string };
 
 function reviewedDelivery(project: ResolvedProject, runId: string, built: Built, clearedBranch?: string): DeliveryCheck | undefined {
-  if (built.outcome !== "partial" || !built.solo) return undefined;
+  if (built.outcome !== "partial" || !built.solo) return outcomeRejection(runId, built.outcome);
   try {
     const collected = collectFacts({ home: project.home, project: project.name, implRunId: runId });
     const { facts, state } = collected;
