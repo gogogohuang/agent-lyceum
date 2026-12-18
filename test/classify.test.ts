@@ -3,7 +3,7 @@ import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { classify } from "../src/classify.js";
 import { PLAYBOOKS } from "../src/playbook.js";
-import { PIPELINE_MEMORY_DEFAULTS } from "../src/assemble-wake.js";
+import { assembleWake, PIPELINE_MEMORY_DEFAULTS } from "../src/assemble-wake.js";
 import { makeEnv, write, type TestEnv } from "./helpers.js";
 import type { WakeInput } from "../src/adapters/types.js";
 let env: TestEnv;
@@ -57,6 +57,27 @@ it.each([
 ])("keeps usage on malformed JSON, failure and timeout %s %s", async (ok, timeout) => {
   const plan = await classify(setup(), vi.fn(), reply("bad", ok, timeout));
   expect(plan).toMatchObject({ playbook: "unclassified", common_agent: { usage: { inputTokens: 12 } } });
+});
+it.each([
+  { task: "Encode a parcel", required: [], selected: ["wire"], expected: ["wire"] },
+  { task: "Seal and encode a parcel", required: ["seal"], selected: ["wire"], expected: ["seal", "wire"] },
+  { task: "Encode and seal once", required: ["seal"], selected: ["wire", "seal", "wire"], expected: ["seal", "wire"] },
+  { task: "Fix a typo", required: [], selected: [], expected: [] },
+])("keeps skill discovery open for $task", async ({ task, required, selected, expected }) => {
+  const input = setup();
+  input.taskText = task;
+  input.taskSkills = required;
+  for (const name of ["wire", "seal"]) write(path.join(input.project.paths.skillsDir, name, "SKILL.md"), name);
+  const invoke = vi.fn(reply(JSON.stringify({ ...answer, skills: selected })));
+  const plan = await classify(input, vi.fn(), invoke);
+  const payload = JSON.parse(invoke.mock.calls[0]![0].userPrompt.split("\n").find((line) => line.startsWith('{"task":'))!);
+  expect(payload.fixed).not.toHaveProperty("skills");
+  expect(payload.requiredSkills).toEqual(required.length ? required : undefined);
+  expect(payload.candidates.skills.map((s: { name: string }) => s.name).sort()).toEqual(["seal", "wire"]);
+  expect(plan.source).toBe("common-agent");
+  expect(plan.choice.skills).toEqual(expected);
+  const wake = assembleWake({ ...input, plan });
+  expect(wake.skills.map(({ name, reason }) => [name, reason])).toEqual(expected.map((name) => [name, required.includes(name) ? "task" : "plan"]));
 });
 it("records declared playbook without showing it and reuses the plan with fixed directives", async () => {
   const input = setup();
