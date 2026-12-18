@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Invoker, WakeResult } from "../src/adapters/index.js";
+import { assemble } from "../src/assemble.js";
 import { runTeam } from "../src/dispatcher.js";
 import { outboxDir, proposalsDir, recordsDir } from "../src/policy.js";
 import { loadRunState, newRunState, saveRunState } from "../src/run-store.js";
@@ -222,7 +223,25 @@ describe("runTeam with soloAgent and the pipeline", () => {
 });
 
 
-it.each(["project", "global", "custom", "audit", "self", "switch", "common", "weak", "long", "global-skill", "unset", "off"])("shares role instructions, relevant memory and a skill step across Solo and assigned Team wakes (%s)", async (source) => {
+it.each([
+  ["修復前端 API 測試", "前端元件", "後端 API 測試", "one"],
+  ["Fix backend API tests", "Backend services", "Frontend API tests", "one"],
+  ["Fix frontend API tests", "Frontend components", "Backend API tests", "one"],
+  ["Fix backend API tests", "Translation tools", "Frontend API tests", undefined],
+  ["Fix backend API tests", "Backend services", "Backend storage", undefined],
+])("matches a clear domain conservatively: %s / %s / %s", (taskText, first, second, expected) => {
+  env = makeMemoryEnv();
+  const candidates = [first, second].map((text, index) => {
+    const name = index ? "two" : "one";
+    const dir = path.join(env.root, name);
+    const descriptionFile = path.join(dir, "AGENT.md");
+    write(descriptionFile, text);
+    return { name, dir, descriptionFile, memory: 0 };
+  });
+  expect(assemble({ taskText, round: 1, candidates, instructionFiles: [] }).persona?.name).toBe(expected);
+});
+
+it.each(["sparse", "conflict", "project", "global", "custom", "audit", "self", "switch", "common", "weak", "long", "global-skill", "unset", "off"])("shares role instructions, relevant memory and a skill step across Solo and assigned Team wakes (%s)", async (source) => {
   env = makeMemoryEnv();
   if (source !== "global") {
     const dir = source === "custom" ? "roles" : "agents";
@@ -233,7 +252,8 @@ it.each(["project", "global", "custom", "audit", "self", "switch", "common", "we
   if (source !== "unset") project.dispatcher.memory_retrieval = { enabled: source !== "off" };
   const executor = source === "self" ? "qa-member" : ["switch", "common", "weak", "long"].includes(source) ? "fe-member" : "lead";
   const { agentsDir, skillsDir } = project.paths;
-  const role = "# Service engineer\n維護後端 API、資料庫和整合測試。";
+  const conflict = source === "conflict";
+  const role = source === "sparse" ? "負責後端服務與資料庫。" : "# Service engineer\n維護後端 API、資料庫和整合測試。";
   const taskText = "修復後端 API 測試" + (source === "long" ? "，確保登入失敗時應回傳 HTTP 401" : "");
   if (source === "common") {
     project.pipeline.commonAgent = { runtime: "codex" };
@@ -260,9 +280,9 @@ it.each(["project", "global", "custom", "audit", "self", "switch", "common", "we
   write(path.join(agentsDir, "fe-member", "memory", "api.md"), "前端 API 測試使用瀏覽器替身");
   const globalSkill = path.join(env.home, "skills", "contract", "SKILL.md");
   const contract = source === "global-skill" ? globalSkill : path.join(skillsDir, "contract", "SKILL.md");
-  write(globalSkill, "後端 API 測試\nRecord checkpoint: shadowed");
-  write(contract, "---\ndescription: 後端 API 回歸測試\n---\nRecord checkpoint: verify-schema");
-  write(path.join(skillsDir, "ui", "SKILL.md"), "前端元件測試\nRecord checkpoint: render");
+  if (!conflict) write(globalSkill, "後端 API 測試\nRecord checkpoint: shadowed");
+  if (!conflict) write(contract, "---\ndescription: 後端 API 回歸測試\n---\nRecord checkpoint: verify-schema");
+  write(path.join(skillsDir, "ui", "SKILL.md"), "前端 API 測試\nRecord checkpoint: render");
   const skill = source === "custom" ? path.join(skillsDir, "integration", "SKILL.md") : contract;
   if (skill !== contract) write(skill, "Record checkpoint: verify-schema");
   project.pipeline.enabled = true;
@@ -298,7 +318,9 @@ it.each(["project", "global", "custom", "audit", "self", "switch", "common", "we
   expect(prompts[0]).toContain(project.agents["qa-member"]!.agentMd);
   expect(prompts[1]).not.toContain("<selected_persona ");
   for (const prompt of prompts) {
-    for (const text of [role, "Always reset fixtures.", skill]) expect(prompt.includes(text), text).toBe(true);
+    for (const text of [role, "Always reset fixtures."]) expect(prompt.includes(text), text).toBe(true);
+    expect(prompt.includes(skill)).toBe(!conflict);
+    expect(prompt).not.toContain("Record checkpoint: render");
     expect(prompt.split(role)).toHaveLength(2);
     expect(prompt).not.toMatch(/瀏覽器替身|UI engineer|review notes/);
     expect(prompt.includes("使用隔離資料庫")).toBe(prompt === prompts[0] || !["off", "unset"].includes(source));
@@ -306,14 +328,14 @@ it.each(["project", "global", "custom", "audit", "self", "switch", "common", "we
   const dir = path.join(project.paths.runs, "solo");
   const plan = JSON.parse(fs.readFileSync(path.join(dir, "plan.json"), "utf8"));
   const manifest = JSON.parse(fs.readFileSync(path.join(dir, "stages/assemble-r1/context-manifest.json"), "utf8"));
-  expect(plan.choice).toMatchObject({ persona: "qa-member", skills: [path.basename(path.dirname(skill))] });
+  expect(plan.choice).toMatchObject({ persona: "qa-member", skills: conflict ? [] : [path.basename(path.dirname(skill))] });
   expect(manifest.persona_selected).toBe(plan.choice.persona);
   expect(manifest.persona_candidates).toEqual(plan.baseline.persona_candidates);
   // 復後, 後端, api, 測試 are the four query tokens after dropping 修復.
-  expect(manifest.persona_candidates[0]).toMatchObject({ name: "qa-member", total: source === "long" ? 3 / 8 : 0.75 });
+  expect(manifest.persona_candidates[0]).toMatchObject({ name: "qa-member", total: source === "sparse" ? 0.35 : source === "long" ? 3 / 8 : 0.75 });
   expect(manifest.items).toContainEqual(expect.objectContaining({ kind: "persona", reason: source === "common" ? "plan" : "AGENT.md description" }));
   expect(manifest.persona_candidates).not.toContainEqual(expect.objectContaining({ name: "audit" }));
-  expect(checkpoints).toEqual(["verify-schema", "verify-schema"]);
+  expect(checkpoints).toEqual(conflict ? [] : ["verify-schema", "verify-schema"]);
 });
 
 describe("solo pipeline: assemble per task", () => {

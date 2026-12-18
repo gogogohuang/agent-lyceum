@@ -81,7 +81,13 @@ export function descriptionScore(score: PersonaScore | undefined) {
   return score?.total && !score.scope && !score.keywords && !score.memory ? score.total : undefined;
 }
 
-// Require corroborating terms. Generic maintenance words alone are weak evidence.
+// Normalize explicit domain labels only. API and testing occur on both sides.
+function domain(words: Set<string>) {
+  const back = words.has("後端") || words.has("backend");
+  const front = words.has("前端") || words.has("frontend");
+  return back === front ? undefined : back ? "backend" : "frontend";
+}
+
 function terms(text: string): string[] {
   return extractKeywords(text).filter((word) => !/^(fix|update|run|修復|修正|執行|修改)$/.test(word));
 }
@@ -90,12 +96,19 @@ function byScore(a: PersonaScore, b: PersonaScore) {
   return b.total - a.total || a.name.localeCompare(b.name);
 }
 
-function descriptionScores(query: string[], descriptions: { name: string; text: string }[], denominator = query.length) {
+function descriptionScores(query: string[], descriptions: { name: string; text: string }[], expected: ReturnType<typeof domain>, kind: "persona" | "skill" | "domain-skill") {
+  const denominator = kind === "persona" ? Math.min(query.length, 8) : query.length;
   return descriptions.map(({ name, text }) => {
     const words = new Set(terms(text));
     const hits = query.filter((word) => words.has(word));
     const strong = hits.length >= 2 && hits.some((word) => !/^(tests?|testing|測試|code|程式)$/.test(word));
-    return { name, total: strong ? hits.length / Math.max(denominator, hits.length) : 0, scope: 0, keywords: 0, memory: 0 };
+    const actual = domain(words);
+    const overlap = strong ? hits.length / Math.max(denominator, hits.length) : 0;
+    const conflict = expected && actual && expected !== actual;
+    const missing = kind === "domain-skill" && !actual;
+    const floor = kind === "persona" && expected && expected === actual ? PERSONA_SELECTION.threshold : 0;
+    const total = conflict || missing ? 0 : Math.max(overlap, floor);
+    return { name, total, scope: 0, keywords: 0, memory: 0 };
   });
 }
 
@@ -108,9 +121,8 @@ function inferPersona(task: string, candidates: PersonaCandidate[], inputs: Pers
     const read = eligible && c.descriptionFile && readRegularFileCappedNoFollow(c.descriptionFile, 4096);
     return { name, text: read && read.ok ? read.buf.toString("utf8") : "" };
   });
-  // Three matching terms can clear 0.35 on a detailed task. Two alone cannot.
   const query = terms(task);
-  return descriptionScores(query, descriptions, Math.min(query.length, 8));
+  return descriptionScores(query, descriptions, domain(new Set(query)), "persona");
 }
 
 export function skillSummaries(roots: SkillRoot[], explicit: string[] = []) {
@@ -145,10 +157,17 @@ export function roleSkills(role: { name: string; dir: string; text: string }, ta
   if (meta || explicit || fs.existsSync(path.join(role.dir, "persona.yaml"))) return meta?.skills ?? [];
   if (!roots.length) return [];
   const words = new Set(terms(role.text.slice(0, 4096)));
-  const query = terms(task).filter((word) => words.has(word));
-  if (query.length < 2) return [];
+  const taskWords = terms(task);
+  const roleDomain = domain(words);
+  const taskDomain = domain(new Set(taskWords));
+  if (roleDomain && taskDomain && roleDomain !== taskDomain) return [];
+  const shared = taskWords.filter((word) => words.has(word));
+  // A terse role may share only the domain. Require a second task hit in that skill.
+  const sparse = shared.length < 2;
+  if (sparse && (!roleDomain || roleDomain !== taskDomain)) return [];
   const summaries = skillSummaries(roots).map(({ name, summary }) => ({ name, text: summary }));
-  const match = selectPersona(descriptionScores(query, summaries).sort(byScore));
+  const scores = descriptionScores(sparse ? taskWords : shared, summaries, roleDomain ?? taskDomain, sparse ? "domain-skill" : "skill");
+  const match = selectPersona(scores.sort(byScore));
   return match ? [match] : [];
 }
 
