@@ -1,14 +1,18 @@
 import fs from "node:fs";
 import path from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { resolveProject } from "../src/config.js";
 import { skillSummaries } from "../src/assemble.js";
 import { knowledgeFor, skillRoots } from "../src/knowledge.js";
+import { discoverSkills, resolveSkills } from "../src/skills.js";
 import { reviewContext } from "../src/review-context.js";
 import { makeEnv, write, type TestEnv } from "./helpers.js";
 
 let env: TestEnv;
-afterEach(() => env?.cleanup());
+afterEach(() => {
+  vi.restoreAllMocks();
+  env?.cleanup();
+});
 
 function fixture() {
   env = makeEnv();
@@ -19,6 +23,39 @@ function fixture() {
   write(path.join(env.home, "skills/trace/SKILL.md"), "---\ndescription: invoice\nlyceum:\n  projects: [demo]\n  keywords: [invoice]\n  reviewers: [fe-member, external-reviewer]\n---\nglobal trace");
   return { project, dir };
 }
+
+it("refuses hard-linked role memory before disclosure, including explicit and automatic reads", () => {
+  const { project } = fixture();
+  const note = path.join(env.home, "agents/qa-member/memory/private.md");
+  const file = path.join(env.home, "skills/trace/SKILL.md");
+  fs.unlinkSync(file);
+  write(note, "PRIVATE invoice");
+  fs.linkSync(note, file);
+  expect(skillSummaries(skillRoots(project), ["trace"])).toEqual([]);
+  expect(resolveSkills(["trace"], skillRoots(project)).missing).toEqual(["trace"]);
+  write(note, "---\nlyceum: {keywords: [invoice], reviewers: [fe-member]}\n---\nPRIVATE");
+  expect(knowledgeFor(project, "invoice").items.map(i => i.id)).toEqual(["domain:billing:refund"]);
+  expect(discoverSkills(skillRoots(project, "fe-member"))).toEqual([]);
+});
+
+it("requires the listed spelling for explicit, classifier and reviewer Skills", () => {
+  const { project } = fixture();
+  // Emulate alias lookup on case-sensitive hosts while reading the real directory.
+  const join = path.join;
+  const global = join(project.home, "skills");
+  if (!fs.existsSync(join(global, "Trace"))) {
+    vi.spyOn(path, "join").mockImplementation((...parts) =>
+      parts[0] === global && parts[1] === "Trace" ? join(global, "trace") : join(...parts));
+  }
+  for (const reviewer of [undefined, "fe-member"]) {
+    const roots = skillRoots(project, reviewer);
+    expect(resolveSkills(["Trace", "trace"], roots).missing).toEqual(["Trace"]);
+    expect(skillSummaries(roots, ["Trace"])).toEqual([{ name: "trace", summary: "invoice" }]);
+  }
+  write(path.join(project.paths.skillsDir, "trace/SKILL.md"), "local");
+  expect(skillSummaries(skillRoots(project), ["Trace"])).toEqual([{ name: "trace", summary: "local" }]);
+  expect(skillSummaries(skillRoots(project, "fe-member"), ["Trace"])).toEqual([]);
+});
 
 it("limits explicit and inferred candidates and respects local shadowing", () => {
   const { project } = fixture();
@@ -93,7 +130,7 @@ it("keeps reviewer opt-in independent of routing directives and accounts for bud
   expect(review("fe-member", "invoice").manifest.skipped).toContainEqual({ source: "domain:billing:refund", reason: "budget" });
 });
 
-it.each(["team", "solo", "large", "pipeline", "budget", "explicit", "inferred"])("places matched notes and skills in the %s wake and seals actual visibility", async mode => {
+it.each(["team", "solo", "large", "pipeline", "budget", "explicit", "alias", "inferred"])("places matched notes and skills in the %s wake and seals actual visibility", async mode => {
   const { project } = fixture();
   const { runTeam } = await import("../src/dispatcher.js");
   const { prepareTask } = await import("../src/task.js");
@@ -107,7 +144,8 @@ it.each(["team", "solo", "large", "pipeline", "budget", "explicit", "inferred"])
     write(project.agents.lead!.agentMd, "Backend invoice validation");
     write(path.join(env.home, "skills/trace/SKILL.md"), "Backend invoice validation global trace");
   }
-  const text = mode === "explicit" ? "---\nskills: [trace]\n---\ninvoice" : mode === "inferred" ? "backend invoice validation" : "invoice";
+  const name = mode === "alias" ? "Trace" : "trace";
+  const text = mode === "alias" || mode === "explicit" ? `---\nskills: [${name}]\n---\ninvoice` : mode === "inferred" ? "backend invoice validation" : "invoice";
   const task = prepareTask({ text: mode === "large" ? "line\n".repeat(14000) + text : text, cwd: env.root, runDir });
   let prompt = "";
   await runTeam({
@@ -124,6 +162,7 @@ it.each(["team", "solo", "large", "pipeline", "budget", "explicit", "inferred"])
   const stage = mode === "pipeline" ? "assemble-r1" : "knowledge-r1/lead";
   const json = fs.readFileSync(path.join(runDir, "stages", stage, "context-manifest.json"), "utf8");
   expect(json).not.toContain("global trace");
+  if (mode === "alias") expect(JSON.parse(json).items.filter((i: { id: string }) => /^skill:trace$/i.test(i.id))).toHaveLength(1);
   if (mode === "team") expect(json).not.toContain("skill:trace");
   expect(JSON.parse(json).items).toEqual(expect.arrayContaining([
     expect.objectContaining({ id: "domain:billing:refund", shown }),

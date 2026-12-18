@@ -69,7 +69,7 @@ function fitBytes(text: string, max: number): { text: string; cut: boolean } {
 }
 
 function readCapped(file: string) {
-  const read = readRegularFileCappedNoFollow(file, MAX_SKILL_BYTES + 1);
+  const read = readRegularFileCappedNoFollow(file, MAX_SKILL_BYTES + 1, { singleLink: true });
   if (!read.ok) return;
   const over = read.buf.length > MAX_SKILL_BYTES;
   let end = Math.min(read.buf.length, MAX_SKILL_BYTES);
@@ -100,6 +100,8 @@ export function resolveSkills(names: readonly string[], roots: readonly SkillRoo
           // Presence shadows lower layers even if the local copy is invalid or denied.
           if (!fs.lstatSync(dir, { throwIfNoEntry: false })) continue;
           if (!isRealDir(r.dir) || !isRealDir(dir)) throw Error();
+          // Reject case aliases before reading. A present local alias still shadows lower roots.
+          if (path.basename(fs.realpathSync.native(dir)) !== name) break;
           const read = readCapped(file);
           if (!read) throw Error();
           const meta = metadata(read.text, r);

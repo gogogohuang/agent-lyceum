@@ -116,14 +116,15 @@ export type CappedRead = { ok: true; buf: Buffer; size: number; truncated: boole
 
 /**
  * Up to `limit` bytes of a regular file, opened without following a symlink and without blocking; reads at most `limit + 1` bytes.
- * `size` is the file's size from fstat. Never throws: a refusal says why, from the one open (`symlink`, `not_regular`, `open_error:<code>`).
+ * `size` is the file's size from fstat. Never throws: a refusal says why, from the one open (`symlink`, `not_regular`, `link_count` when singleLink is required, `open_error:<code>`).
  */
-export function readRegularFileCappedNoFollow(file: string, limit: number): CappedRead {
+export function readRegularFileCappedNoFollow(file: string, limit: number, options?: { singleLink: boolean }): CappedRead {
   let fd: number | undefined;
   try {
     fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0));
     const st = fs.fstatSync(fd);
     if (!st.isFile()) return { ok: false, reason: "not_regular" };
+    if (options?.singleLink && st.nlink !== 1) return { ok: false, reason: "link_count" };
     const buf = Buffer.alloc(limit + 1);
     let n = 0;
     while (n < buf.length) {
