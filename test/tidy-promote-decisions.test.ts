@@ -32,10 +32,33 @@ describe("listPromotable / promoteDecisions", () => {
     expect(listPromotable(env.project()).map((e) => e.id)).toEqual(["run-20261108t064809631z-aaaa"]);
   });
 
-  it("skips runs without a decision", () => {
+  it.each([
+    "None",
+    "None. All formatting and conversion rules were supplied by the active Records.",
+    "- None — followed the existing rules.",
+    "* NONE (already specified)",
+  ])("neither saves nor promotes an empty decision: %s", (body) => {
     env = makeMemoryEnv();
-    seedRun(RUN_A, "completed", "None");
-    expect(listPromotable(env.project())).toEqual([]);
+    seedRun(RUN_A, "completed", body);
+    const project = env.project();
+    expect(listPromotable(project)).toEqual([]);
+    expect(promoteDecisions(project, STAMP)).toEqual([]);
+    expect(saveRunDecisions(project, RUN_A).status).toBe("none");
+  });
+
+  it.each([
+    "None of the alternatives preserve zero, so use ?? instead.",
+    "None.js remains the default adapter.",
+    "- None is the sentinel for an absent value.",
+    "None. Existing formatting applies.\n- Use UTC for timestamps.",
+  ])("preserves a legacy decision starting with None: %s", (body) => {
+    env = makeMemoryEnv();
+    seedRun(RUN_A, "completed", body);
+    const project = env.project();
+    const ids = promoteDecisions(project, STAMP);
+    expect(ids).toHaveLength(1);
+    const file = path.join(recordsDir(project), "decisions", `${ids[0]}.md`);
+    expect(fs.readFileSync(file, "utf8")).toContain(`## Decision\n${body}`);
   });
 
   it("writes records/decisions once, keeps the run, and never brings back an entry a tidy archived", () => {
