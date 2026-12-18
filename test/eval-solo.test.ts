@@ -221,7 +221,7 @@ it("reconciles the four legacy wakes without moving the later ordinary follow-up
       round: i + 1, at: at(ms!), ok: true, runtime: i === 3 ? "codex" : "claude-code", duration_ms, output_tokens,
     })),
   });
-  function read(n: unknown, reopenMs = 300003) {
+  function read(n: unknown, reopenMs = 300003, followUpOrdinal = 2) {
     const events = [
       { event: "stage-start", stage: "fix", ts: at(300000), round: 1 },
       { event: "resume", rounds: 2, ts: at(300002) },
@@ -230,7 +230,7 @@ it("reconciles the four legacy wakes without moving the later ordinary follow-up
       { event: "wake", ok: true, ts: at(360000) },
       { event: "stage-end", stage: "fix", ok: true, ts: at(370000) },
       { event: "resume", rounds: 3, ts: at(400001) },
-      { event: "reopen", n: 2, ts: at(400002) },
+      { event: "reopen", n: followUpOrdinal, ts: at(400002) },
     ];
     write(path.join(dir, "log.jsonl"), events.map(e => JSON.stringify(e)).join("\n"));
     const input = { ...loadEvalRuns(runs, "lead"), ledger: { entries: [], corrupt: false } };
@@ -251,5 +251,7 @@ it("reconciles the four legacy wakes without moving the later ordinary follow-up
   for (const n of [2, 3, 0, -1, 1.5, "1", null]) {
     expect(read(n), `reopen.n=${JSON.stringify(n)}`).toMatchObject(noFix);
   }
+  // A later ordinary reopen can also contradict the earlier fix.
+  expect(read(1, 300003, 1)).toMatchObject(noFix);
   expect(read(1, 365000)).toMatchObject(noFix);
 });

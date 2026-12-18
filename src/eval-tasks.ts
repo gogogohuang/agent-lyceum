@@ -380,6 +380,7 @@ function markLegacyFix(state: RunState, reopened: Reopens, fix: FixWindow, end: 
 export function evalLog(runDir: string, state: RunState, resumes?: number[]) {
   const reopened = [...(state.reopened ?? [])];
   const unavailable = { count: null, pipelineRounds: null, reopened: state.reopened };
+  const ordinalCounts = new Map<number, number>();
   let fix: FixWindow | undefined;
   let pipelineRounds: number | null = null;
   let count: number | null = null;
@@ -396,6 +397,9 @@ export function evalLog(runDir: string, state: RunState, resumes?: number[]) {
         if (typeof row?.event !== "string" || !row.event.trim()) return unavailable;
         if (row.event === "resume" && (!Number.isSafeInteger(row.rounds) || row.rounds < 0)) return unavailable;
         if (state.solo_agent && !state.recovery && reopened.length) {
+          if (row.event === "reopen" && Number.isSafeInteger(row.n) && row.n > 0 && row.n <= reopened.length) {
+            ordinalCounts.set(row.n, (ordinalCounts.get(row.n) ?? 0) + 1);
+          }
           if (row.stage === "fix" && row.event === "stage-start") {
             fix = { start: Date.parse(row.ts), ambiguous: !!fix };
           } else if (fix && row.event === "reopen") {
@@ -420,6 +424,11 @@ export function evalLog(runDir: string, state: RunState, resumes?: number[]) {
   }
   if (pendingResume !== undefined) boundaries.push(pendingResume);
   // Publish only after both log segments have parsed successfully.
+  // A later follow-up may reuse a fix ordinal. Discard only that inference,
+  // preserving explicit state flags and any unrelated fixes.
+  for (const [n, count] of ordinalCounts) {
+    if (count > 1) reopened[n - 1] = state.reopened![n - 1]!;
+  }
   if (resumes) for (const round of boundaries) resumes.push(round);
   return { count, pipelineRounds, reopened };
 }
