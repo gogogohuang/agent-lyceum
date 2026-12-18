@@ -1,3 +1,4 @@
+import { knowledgeFor } from "./knowledge.js";
 import fs from "node:fs";
 import path from "node:path";
 import { resolveMemoryRetrievalSettings, type ResolvedProject } from "./config.js";
@@ -89,10 +90,16 @@ export function reviewContext(project: ResolvedProject, reviewer: string, parts:
   for (const candidate of candidates.values()) {
     if (candidate !== choice) skipped.push({ source: candidate.source, reason: choice ? "lower-score" : "no-clear-match" });
   }
-  const result = (reason: string, persona: string | null = null) => ({
-    text,
-    manifest: { reviewer, persona, reason, scores, budget, included, skipped },
-  });
+  const result = (reason: string, persona: string | null = null) => {
+    const loaded = included.filter(i => i.source.includes(":skill:")).map(i => i.source.split(":skill:")[1]!);
+    const knowledge = knowledgeFor(project, query, loaded, reviewer);
+    for (const warning of knowledge.warnings) skipped.push({ source: "catalog", reason: warning });
+    for (const item of knowledge.items) add(item.id, "reviewer-catalog", item.content);
+    return {
+      text,
+      manifest: { reviewer, persona, reason, scores, budget, included, skipped },
+    };
+  };
   if (!choice) return result("no-match");
   const file = readRegularFileCappedNoFollow(path.join(choice.dir, "AGENT.md"), Math.min(budget, MAX_SKILL_BYTES));
   if (!file.ok || file.truncated) {
