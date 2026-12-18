@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { findMissingPaths, fingerprint, listMemoryFiles, memoryStats, projectChanges, readTidyState, restoreDirs, snapshotDirs, STAMP_RE, targetsFor, tidyStamp, verifyConservation, tidyAdvice, tidyMemory, restoreMemory, writeTidyState } from "../src/memory-tidy.js";
-import { recordsDir, writePolicy } from "../src/policy.js";
+import { proposalsDir, recordsDir, writePolicy } from "../src/policy.js";
 import type { Invoker, WakeResult } from "../src/adapters/index.js";
 import { buildTidyPrompts, type TidyContext } from "../src/prompt.js";
 import { git, initGitRepo, makeEnv, makeMemoryEnv, write, type TestEnv } from "./helpers.js";
@@ -42,6 +42,101 @@ describe("targetsFor", () => {
     expect(() => targetsFor(env.project(), { layer: "project", agent: "lead" })).toThrow(/project memory/);
     expect(targetsFor(env.project(), { layer: "global" }).map((x) => x.agent)).toEqual(["lead", "fe-member", "qa-member"]);
   });
+});
+
+it("tidies reviewer-only persona memories independently and restores one archive", async () => {
+  env = makeEnv();
+  env.editProjectYaml(() => `dir: ${env.repo}\nteam: { lead: lead }\nagents: { lead: {} }\nreviewers:\n  common-reviewer:\n    runtime: codex\nsolo:\n  pipeline: { enabled: true, reviewer: common-reviewer }\n`);
+  const owner = path.join(env.project().paths.agentsDir, "common-reviewer");
+  write(path.join(owner, "AGENT.md"), "reviewer");
+  const names = ["ci", "frontend", "testing"];
+  for (const name of names) {
+    const dir = path.join(owner, "personas", name);
+    write(path.join(dir, "persona.yaml"), `keywords: [${name}]`);
+    write(path.join(dir, "AGENT.md"), name);
+    write(path.join(dir, "memory", "old.md"), name);
+  }
+  const project = env.project();
+  const targets = targetsFor(project, { layer: "project", agent: "common-reviewer" });
+  expect(targets.map(t => t.persona)).toEqual(names);
+  expect(targetsFor(project, { layer: "project" }).filter(t => t.persona)).toEqual(targets);
+  expect(() => targetsFor(project, { layer: "project", agent: "common-reviewer", persona: "" })).toThrow(/--persona/);
+  expect(() => targetsFor(project, { layer: "project", persona: "ci" })).toThrow(/--agent/);
+  expect(Object.keys(project.agents)).toEqual(["lead"]);
+  expect(targetsFor(project, { layer: "project" }).filter(t => t.persona)).toEqual(targets);
+  const preview = await tidyMemory({ project, layer: "project", agent: "common-reviewer", persona: "ci", dryRun: true, say: () => {} });
+  expect(preview).toMatchObject([{ persona: "ci", status: "dry-run" }]);
+  const now = () => new Date("2026-10-08T00:00:00Z");
+  const stamp = tidyStamp(now());
+  const previewWakes: string[] = [];
+  let tick = 1;
+  const replay = () => tidyMemory({ project, layer: "project", agent: "common-reviewer",
+    now: () => new Date(now().getTime() + tick++ * 1000), invoker: async input => {
+      previewWakes.push(input.policy!.allowDirs[0]!);
+      report(archiveOf(input.userPrompt));
+      return OK;
+    } });
+  await replay();
+  await replay();
+  expect(previewWakes.splice(0)).toEqual(targets.map(t => t.dir));
+  write(path.join(targets[1]!.dir, "new.md"), "frontend only");
+  await replay();
+  expect(previewWakes.splice(0)).toEqual([targets[1]!.dir]);
+  const grants: string[][] = [];
+  const results = await tidyMemory({ project, layer: "project", agent: "common-reviewer", now, full: true, invoker: async input => {
+    const dirs = input.policy!.allowDirs;
+    grants.push(dirs);
+    const dir = dirs[0]!;
+    const archive = path.join(dir, ".archive", stamp);
+    fs.mkdirSync(archive, { recursive: true });
+    fs.renameSync(path.join(dir, "old.md"), path.join(archive, "old.md"));
+    write(path.join(archive, "tidy-report.md"), "report");
+    return { ok: !dir.includes("testing"), text: "", exitCode: 0, timedOut: false };
+  } });
+  expect(grants).toEqual(targets.map(t => [t.dir]));
+  expect(results.map(r => r.status)).toEqual(["tidied", "tidied", "failed"]);
+  expect(fs.existsSync(path.join(targets[2]!.dir, "old.md"))).toBe(true);
+  restoreMemory({ project, agent: "common-reviewer", persona: "ci", layer: "project", stamp });
+  expect(fs.existsSync(path.join(targets[0]!.dir, "old.md"))).toBe(true);
+  expect(fs.existsSync(path.join(targets[1]!.dir, "old.md"))).toBe(false);
+  await replay();
+  expect(previewWakes).toEqual([targets[0]!.dir]);
+});
+
+it("skips empty persona memory and rejects linked entries without waking", async () => {
+  env = makeEnv();
+  env.editProjectYaml(t => t + "\nreviewers:\n  common-reviewer:\n    runtime: codex\n");
+  const project = env.project();
+  const owner = path.join(project.paths.agentsDir, "common-reviewer", "personas");
+  for (const name of ["ci", "frontend", "testing"]) {
+    const dir = path.join(owner, name);
+    write(path.join(dir, "persona.yaml"), "{}");
+    write(path.join(dir, "AGENT.md"), name);
+    fs.mkdirSync(path.join(dir, "memory"));
+  }
+  const outside = path.join(env.root, "outside.md");
+  write(outside, "protected");
+  fs.symlinkSync(outside, path.join(owner, "ci/memory/escape.md"));
+  fs.linkSync(outside, path.join(owner, "frontend/memory/hardlink.md"));
+  const global = path.join(env.home, "agents/common-reviewer/personas/testing");
+  write(path.join(global, "persona.yaml"), "{}");
+  write(path.join(global, "AGENT.md"), "global persona");
+  write(path.join(global, "memory/old.md"), "global memory");
+  let calls = 0;
+  const options = { project, layer: "project" as const, agent: "common-reviewer", say: () => {}, invoker: async () => {
+    calls++;
+    return { ok: false, text: "", exitCode: 1, timedOut: false };
+  } };
+  const dry = await tidyMemory({ ...options, dryRun: true });
+  const real = await tidyMemory(options);
+  expect(real).toEqual(dry);
+  expect(real.map(r => r.status)).toEqual(["skipped", "skipped", "skipped"]);
+  expect(real[0]?.problems.join()).toContain("Unsafe memory entry");
+  expect(real[1]?.problems.join()).toContain("Unsafe memory entry");
+  expect(real[2]?.problems.join()).toContain("no memory files");
+  expect(calls).toBe(0);
+  expect(fs.readFileSync(outside, "utf8")).toBe("protected");
+  expect(targetsFor(project, { layer: "global", agent: "common-reviewer", persona: "testing" })[0]?.dir).toBe(path.join(global, "memory"));
 });
 
 describe("listMemoryFiles and memoryStats", () => {
@@ -271,6 +366,98 @@ function seed(e: TestEnv) {
 const only = (e: TestEnv, name = "lead") => ({ project: e.project(), layer: "project" as const, agent: name, say: () => {} });
 
 describe("tidyMemory", () => {
+  it.each([true, false])("rolls back when a referenced path changes during wake (initially present: %s)", async (present) => {
+    env = makeMemoryEnv();
+    initGitRepo(env.repo);
+    const d = seed(env);
+    const file = path.join(env.repo, "src/web/a.txt");
+    if (!present) fs.renameSync(file, file + ".old");
+    let tick = 0;
+    const prompts: string[] = [];
+    const run = () => tidyMemory({ ...only(env), now: () => new Date(1700000000000 + tick++ * 1000),
+      invoker: async input => {
+        prompts.push(input.userPrompt);
+        if (prompts.length === 2) {
+          fs.renameSync(present ? file : file + ".old", present ? file + ".old" : file);
+          write(path.join(d, "b.md"), "partial");
+        }
+        report(archiveOf(input.userPrompt));
+        return OK;
+      } });
+    await run();
+    const baseline = readTidyState(d);
+    write(path.join(d, "b.md"), "new");
+    expect((await run())[0]?.status).toBe("failed");
+    expect(readTidyState(d)).toEqual(baseline);
+    expect(fs.readFileSync(path.join(d, "b.md"), "utf8")).toBe("new");
+    expect((await run())[0]?.status).toBe("tidied");
+    expect(prompts[2]?.includes("mentioned in a.md")).toBe(present);
+    expect((await run())[0]?.status).toBe("skipped");
+  });
+
+  it.each(["Records", "Proposals"])("rechecks the lead's %s report alongside memory", async kind => {
+    env = makeMemoryEnv();
+    seed(env);
+    const project = env.project();
+    const dir = kind === "Records" ? recordsDir(project) : proposalsDir(project);
+    write(path.join(dir, "note.md"), "note");
+    let tick = 0;
+    let secondary = "";
+    const run = () => tidyMemory({ ...only(env), now: () => new Date(1700000000000 + tick++ * 1000),
+      invoker: async input => {
+        report(archiveOf(input.userPrompt));
+        secondary = /^(?:Records|Proposals) archive directory: (.+)$/m.exec(input.userPrompt)![1]!;
+        report(secondary);
+        return OK;
+      } });
+    expect((await run())[0]?.status).toBe("tidied");
+    expect((await run())[0]?.status).toBe("skipped");
+    const file = path.join(secondary, "tidy-report.md");
+    if (kind === "Records") write(file, "  ");
+    else fs.unlinkSync(file);
+    expect((await run())[0]?.status).toBe("tidied");
+    expect((await run())[0]?.status).toBe("skipped");
+  });
+
+  it("skips verified targets, previews changes, retries once after rollback and supports full replay", async () => {
+    env = makeMemoryEnv();
+    const d = seed(env);
+    write(path.join(mem(env, "fe-member"), "a.md"), "independent");
+    let tick = 0;
+    let fail = false;
+    const { calls, invoker } = agent((archive, dir) => {
+      if (fs.existsSync(path.join(dir, "lesson.md"))) fs.appendFileSync(path.join(dir, "lesson.md"), " processed");
+      if (!fail) report(archive);
+    });
+    const options = { ...only(env), agent: undefined, invoker, now: () => new Date(1700000000000 + tick * 1000) };
+    await tidyMemory(options);
+    expect(calls.splice(0)).toEqual(["lead", "fe-member"]);
+    const before = readTidyState(d);
+    await tidyMemory(options);
+    expect(calls).toEqual([]);
+    tick++;
+    write(path.join(d, "lesson.md"), "new");
+    const lines: string[] = [];
+    await tidyMemory({ ...options, dryRun: true, say: line => lines.push(line) });
+    expect(lines.join("\n")).toMatch(/lead: candidate.*fe-member: skipped — unchanged/s);
+    expect(calls).toEqual([]);
+    fail = true;
+    expect((await tidyMemory(options))[0]?.status).toBe("failed");
+    expect(readTidyState(d)).toEqual(before);
+    fail = false;
+    await tidyMemory(options);
+    await tidyMemory(options);
+    expect(calls.splice(0)).toEqual(["lead", "lead"]);
+    expect(fs.readFileSync(path.join(d, "lesson.md"), "utf8")).toBe("new processed");
+    tick++;
+    write(path.join(env.repo, "src/web/a.txt"), "path now exists");
+    await tidyMemory(options);
+    expect(calls.splice(0)).toEqual(["lead"]);
+    tick++;
+    await tidyMemory({ ...options, full: true });
+    expect(calls).toEqual(["lead", "fe-member"]);
+  });
+
   it("archives a file, writes the report and the baseline, and checks conservation", async () => {
     env = makeMemoryEnv();
     initGitRepo(env.repo);
@@ -636,6 +823,25 @@ describe("tidy of the project records (the lead's wake-up)", () => {
   };
   const recStamp = (prompt: string) => /^Records archive directory: .*\/\.archive\/(.+)$/m.exec(prompt)![1]!;
 
+  it("checkpoints records without memory and reopens only the lead for a new lesson", async () => {
+    env = makeEnv();
+    const rd = seedRecords(env);
+    const calls: string[] = [];
+    let tick = 0;
+    const run = () => tidyMemory({ project: env.project(), layer: "project", now: () => new Date(1700000000000 + tick++ * 1000),
+      invoker: async input => {
+        calls.push(input.agent.name);
+        report(path.join(rd, ".archive", recStamp(input.userPrompt)));
+        return OK;
+      } });
+    await run();
+    await run();
+    expect(calls).toEqual(["lead"]);
+    write(path.join(rd, "lessons/l-two.md"), rec("l-two"));
+    await run();
+    expect(calls).toEqual(["lead", "lead"]);
+  });
+
   it("puts a records section in the lead's prompt only; memory prompt is unchanged for the lead's memory", async () => {
     env = makeMemoryEnv();
     seed(env);
@@ -928,4 +1134,42 @@ describe("tidy hardening (review of T3a)", () => {
     expect(p.systemPrompt.slice(p.systemPrompt.indexOf("# Memory tidy"))).toBe(fx.system);
     expect(p.userPrompt).toBe(fx.user);
   });
+});
+
+it("refuses reviewer-only paths into implementation or global memory, even with --agent", () => {
+  env = makeMemoryEnv();
+  const agent = "common-reviewer";
+  const global = path.join(env.home, "agents", agent, "memory");
+  const lead = mem(env);
+  for (const dir of [lead, global]) {
+    write(path.join(dir, "protected.md"), "keep");
+    env.editProjectYaml(t => t.split("\nreviewers:")[0] + `\nreviewers:\n  ${agent}: { runtime: codex, memory: { project: "${dir}" } }\n`);
+    const options = { project: env.project(), agent, layer: "project" as const };
+    expect(targetsFor(options.project, options)[0]?.skip).toMatch(/own layer|overlaps/);
+    expect(() => restoreMemory({ ...options, stamp: "20261008T031500Z" })).toThrow(/own layer|overlaps/);
+  }
+});
+
+it("serializes global tidy and undo across projects sharing a home, releasing on failure", async () => {
+  env = makeEnv();
+  const agent = "common-reviewer";
+  env.editProjectYaml(t => t + "\nreviewers:\n  common-reviewer: { runtime: codex }\n");
+  const dir = path.join(env.home, "agents", agent, "personas/ci");
+  write(path.join(dir, "AGENT.md"), "ci");
+  write(path.join(dir, "persona.yaml"), "{}");
+  write(path.join(dir, "memory/live.md"), "original");
+  const opts = { project: env.project(), agent, persona: "ci", layer: "global" as const };
+  const other = { ...opts, project: { ...opts.project, name: "other" } };
+  let blocked = false;
+  const result = await tidyMemory({ ...opts, invoker: async () => {
+    await expect(tidyMemory(other)).rejects.toThrow(/needs the project to itself/);
+    expect(() => restoreMemory({ ...other, stamp: "20261008T031500Z" })).toThrow(/needs the project to itself/);
+    blocked = true;
+    write(path.join(dir, "memory/live.md"), "changed");
+    return { ok: false, text: "", exitCode: 1, timedOut: false };
+  } });
+  expect(result[0]?.status).toBe("failed");
+  expect(blocked, result[0]?.problems.join()).toBe(true);
+  expect(fs.readFileSync(path.join(dir, "memory/live.md"), "utf8")).toBe("original");
+  expect(() => restoreMemory({ ...opts, stamp: "20261008T031500Z" })).toThrow(/archive/i);
 });

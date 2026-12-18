@@ -74,6 +74,10 @@ agent 設有 `fallback` 備援鏈（見[備援模型](configuration.zh-TW.md#備
 
 ## resume
 
+在 project.yaml 設定 `dispatcher.quota_resume: { enabled: true }` 即可啟用，預設關閉。所有嘗試都因額度或限流失敗，且能判讀重置時間（如 `resets 4pm (Asia/Taipei)` 或 `try again at 11:14 PM`，未標時區時用本機時間），CLI 會等到重置後一分鐘，最多等六小時。輪數上限仍有效。每個 run 只在 state.json 登記一次續跑，手動 resume 可提前接手。
+
+等待期間會釋放 run lock。按 Ctrl-C 或執行 `resume <id> --cancel-quota` 可取消續跑（結束碼 130）。程序意外中斷後，在同一專案執行 `resume <id> --wait-quota` 恢復等待，已到期就立即續跑。CLI 停止期間沒有背景排程器。
+
 **用法:** `resume [run] ["追加要求"] [--task-file f] [--answer [--no-edit]] [--assume-defaults] [-p name]`
 
 接續被中斷或失敗的 run，或用追加要求重開已完成的 run（每次 `run` 都是獨立任務；不指定 run 時接續最新一個尚未結束且未在執行的 run，指定 id 則接續該任務）：沿用同一個 run 目錄、session 與輪數，不會重送任務，未讀信件會重新處理。run 仍在執行時會拒絕。對已完成（done）的 run 不會繼續任何工作：只印出已記錄的結果狀態與內容，並以該結果對應的碼結束（`0` completed、`2` partial／blocked、`1` failed；在記錄結果狀態之前就結束的舊 run 視為未驗證的 `partial`，回傳 `2`）。因閒置或達 `max_rounds` 而結束的 run，除非補上新信件，否則已沒有未讀信件，接續後會再次以閒置結束（回傳 `2`）。等待回答中的 run 要等所有未答題目都有有效答案才會繼續，否則 `resume` 會列出缺哪些題並以 `3` 結束。
@@ -91,7 +95,7 @@ agent 設有 `fallback` 備援鏈（見[備援模型](configuration.zh-TW.md#備
 
 - 沒指定 run 時，候選是已完成的 run，由新到舊：剛好一個就用它，沒有就報錯，有多個就列出（在終端機會出現編號選單，可輸入編號或名稱；非互動環境則報錯並列出候選）。
 - 只有一個參數時，只有在它不可能是 run 參照（含空白，或含 run 名稱不能用的字元）才會被當成追加要求；否則找不到的單一參數就是「找不到 run」。單一個詞的追加要求要寫成 `resume <run> "<text>"` 或用 `--task-file`。
-- 追加要求存成 `runs/<run-id>/followups/<n>.md`；每份 `done` 報告保留為 `done-<n>.md`，`result.md` 是最新一份。輪數上限從重開時起算（`rounds` 持續累加；上限是重開當下的輪數加 `max_rounds`）。每段重開的 done 規範提醒重新計算；未解決的 blocked integration 會保留。
+- 追加要求存成 `runs/<run-id>/followups/<n>.md`；每份 `done` 報告保留為 `done-<n>.md`，`result.md` 是最新一份。審查退回後的自動修正沿用當前要求的剩餘輪數。只有人工追加要求才重新起算輪數上限（`rounds` 持續累加；上限是重開當下的輪數加 `max_rounds`）。每段重開的 done 規範提醒重新計算；未解決的 blocked integration 會保留。
 - 在專案資料夾、於任務分支上工作的 run，只有在你仍在 `task_branch` 上時才能接續或重開；否則 `resume` 會拒絕，也不會替你切換。
 - lead 有 worktree 時：若 lead 的 branch 已合併進你的 `HEAD`，且 worktree 乾淨、自 run 結束後沒被動過，worktree 與 branch（同名）會從目前的 `HEAD` 重新切出並印一行說明；否則沿用原本的。已記錄 PR 且沒有重切時，新的 `open_pr: true` 只會 push（「pull request updated」），而且只在該 PR 仍開啟時（若已被合併，含 squash merge，或已關閉，就改開新的）；重切後，已記錄的 `pr_url` 會被清掉（留在 run 的 notes），要求時再開新的 PR。agent-lyceum 從不合併。
 
@@ -273,7 +277,11 @@ agents.fe-member.model_tiers = ["haiku","sonnet","opus"]                        
 
 ## tidy
 
-**用法:** `tidy [-p name] [--agent a] [--layer project|global] [--dry-run]` · `tidy --undo <時間戳> -p name --agent a [--layer project|global]`
+`reviewers` 或 Solo pipeline 指定的 reviewer 會自動探索 `agents/<reviewer>/personas/<name>/memory`。使用 `--agent <reviewer> --persona <name>` 選擇單一 Persona，也適用於 `--undo <timestamp>`。各 Persona 有獨立封存與寫入範圍；全域 Persona 記憶需要 `--layer global`。
+
+僅列在 reviewers 的角色，其一般記憶必須位於該層自己的角色目錄內，並與團隊記憶及 Persona 目錄分開。共用設定根目錄的專案會用同一把排他鎖執行全域整理與還原。
+
+**用法:** `tidy [-p name] [--agent a] [--persona name] [--layer project|global] [--full] [--dry-run]` · `tidy --undo <時間戳> -p name --agent a [--persona name] [--layer project|global]`
 
 讓 agent 整理自己的長期記憶：合併重複的條目、改寫過時的內容、淘汰不再需要的。**只有你自己執行它才會整理**：run 結束、記憶變大、repo 有變化都不會觸發；`status` 與 `doctor` 最多只會建議。從網頁在某個任務上按「整理記憶」並確定後，那個任務會標上 tidy。只有徽章是「已 tidy」時操作按鈕會停用，刪除這次任務仍然可以按。預覽與還原不會標記。
 
@@ -288,7 +296,11 @@ agents.fe-member.model_tiers = ["haiku","sonnet","opus"]                        
 
 task 記憶不整理（`clear` 會直接刪除）。注意：專案範本只替 agent 設定 global 記憶，要使用 project 記憶需在 `project.yaml` 為 agent 設定 `memory.project`；沒有任何 agent 設定、範圍內也沒有專案紀錄時，指令會說明並以 `0` 結束。
 
-每個 agent 會被喚醒一次來做這件事，不屬於任何 run（不消耗輪數），而且只能改動自己的記憶目錄，lead 的這次喚醒還可改動專案紀錄；tidy 期間 runtime 只能寫入這些目錄（不能寫 repo、信件或共用檔案）。淘汰＝封存，不是刪除：檔案會以相同的相對路徑搬到 `memory/.archive/<時間戳>/`，並附上 `tidy-report.md`（合併了什麼、封存了什麼與理由、仍存疑的項目）。agent 會看到每個記憶檔的大小與修改時間、`MEMORY.md` 索引、自上次整理以來 repo 的變化（`git log` 與 `git diff --stat`），以及記憶中提到但已不存在的路徑。`memory/.tidy-state.json` 記錄上次整理時 repo 的 `HEAD`；第一次整理沒有基準，只做路徑檢查。
+預設跳過未變動的目標。每個記憶層、agent 與 reviewer persona 各自記錄進度。有變動的目標仍會收到完整整理提示。`.tidy-state.json` 記錄現行內容、Persona 指示、整理設定、專案 HEAD 和失效路徑的雜湊。Lead 也會比對紀錄、提案及是否到達封存期限。若沒有現行記憶，lead 會把進度存在紀錄或提案目錄。只有通過驗證才更新進度。還原檔案會改變輸入。進度缺失或格式過舊時，會完整整理該目標。
+
+用 `--dry-run` 預覽候選和跳過原因。用 `--full` 強制整理所選範圍內所有非空目標。
+
+每個需要整理的目標會喚醒所屬 agent 一次，不屬於任何 run（不消耗輪數），而且只能改動自己的記憶目錄，lead 的這次喚醒還可改動專案紀錄；tidy 期間 runtime 只能寫入這些目錄（不能寫 repo、信件或共用檔案）。淘汰＝封存，不是刪除：檔案會以相同的相對路徑搬到 `memory/.archive/<時間戳>/`，並附上 `tidy-report.md`（合併了什麼、封存了什麼與理由、仍存疑的項目）。agent 會看到每個記憶檔的大小與修改時間、`MEMORY.md` 索引、自上次整理以來 repo 的變化（`git log` 與 `git diff --stat`），以及記憶中提到但已不存在的路徑。`memory/.tidy-state.json` 記錄上次整理時 repo 的 `HEAD`；第一次整理沒有基準，只做路徑檢查。
 
 agent-lyceum 會驗證結果：整理前存在的每個檔案，都必須還在原處或在這次的封存資料夾裡；`tidy-report.md` 必須存在；agent 的其他記憶資料夾不得有變動。喚醒失敗或逾時，或任何一項驗證不過，記憶資料夾會完整還原成整理前的樣子，不更新基準，結束碼為 `1`。這個指令需要獨占專案：有任何 run 在執行時，`tidy`（與 `tidy --undo`）會拒絕，執行期間也不能啟動任何 run。
 

@@ -1,0 +1,137 @@
+[
+  {
+    "sample": "baseline",
+    "run": "20261218T044303326Z-9d305bed9756cd854a41c818eae46dd4",
+    "head": "faa5c8ded933c4d73fde3e25ee1551c6a0ea5833",
+    "skillSha256": "2f95b99c2451839639413c3be45e3f5c7290bc87a53d91fefd9caca1a7adec19",
+    "agent": {
+      "command": "VERIFY_TIMEOUT_MS=3000 node .agents/skills/verify/verify.mjs",
+      "marker": "verify-v1",
+      "exit": 0,
+      "artifact": "verify-1797568989071.json",
+      "result": {
+        "status": "passed",
+        "exitCode": 0,
+        "durationMs": 81,
+        "command": "npm test",
+        "logTail": "\n> test\n> node check.cjs\n\nprobe\n"
+      }
+    },
+    "dispatcher": {
+      "passed": true,
+      "output": "probe",
+      "command": "node -e \"console.log('probe'); process.exit(0)\"",
+      "name": "independent",
+      "exit": 0,
+      "ms": 55,
+      "timed_out": false,
+      "log": "verify/1-independent.log",
+      "command_digest": "25eafa0bca4bf1ddbbac9515837ad534268ab96c629dfb15451df4128e7c13ee"
+    },
+    "outcome": "completed",
+    "reason": "done",
+    "cliExit": 0
+  },
+  {
+    "sample": "pass",
+    "run": "20261218T044324288Z-f477462f43f9cdbff14039a2bce58e49",
+    "head": "0b61574da7dd7c61ed56d9d44e482e9e17a95cc1",
+    "skillSha256": "b167ca5b167bd8041343030d585969569a5aa85dee18fa36135fe8de629a94c3",
+    "agent": {
+      "command": "VERIFY_TIMEOUT_MS=3000 node .agents/skills/verify/verify.mjs",
+      "marker": "verify-v2",
+      "exit": 0,
+      "artifact": "verify-1797569010595.json",
+      "result": {
+        "status": "passed",
+        "exitCode": 0,
+        "durationMs": 150,
+        "command": "npm test",
+        "logTail": "\n> test\n> node check.cjs\n\nprobe\n"
+      }
+    },
+    "dispatcher": {
+      "passed": true,
+      "output": "probe",
+      "command": "node -e \"console.log('probe'); process.exit(0)\"",
+      "name": "independent",
+      "exit": 0,
+      "ms": 82,
+      "timed_out": false,
+      "log": "verify/1-independent.log",
+      "command_digest": "25eafa0bca4bf1ddbbac9515837ad534268ab96c629dfb15451df4128e7c13ee"
+    },
+    "outcome": "completed",
+    "reason": "done",
+    "cliExit": 0
+  },
+  {
+    "sample": "fail",
+    "run": "20261218T044345683Z-2b041c9ff96b3dd383d6b83027bd4838",
+    "head": "edad02c6ffe59a85a0a9b2358c7d0f845906881e",
+    "skillSha256": "b167ca5b167bd8041343030d585969569a5aa85dee18fa36135fe8de629a94c3",
+    "agent": {
+      "command": "VERIFY_TIMEOUT_MS=3000 node .agents/skills/verify/verify.mjs",
+      "marker": "verify-v2",
+      "exit": 7,
+      "artifact": "verify-1797569032139.json",
+      "result": {
+        "status": "failed",
+        "exitCode": 7,
+        "durationMs": 231,
+        "command": "npm test",
+        "logTail": "\n> test\n> node check.cjs\n\nprobe\n"
+      }
+    },
+    "dispatcher": {
+      "passed": false,
+      "output": "probe",
+      "command": "node -e \"console.log('probe'); process.exit(7)\"",
+      "name": "independent",
+      "exit": 7,
+      "ms": 57,
+      "timed_out": false,
+      "log": "verify/1-independent.log",
+      "fingerprint": "4c45d4bbf6ffbf51",
+      "command_digest": "b4eb955f828e1ce2a552c4bbede3249e2f308c2f37f531a2e8598d765f523295"
+    },
+    "outcome": "partial",
+    "reason": "done",
+    "cliExit": 2
+  },
+  {
+    "sample": "timeout",
+    "run": "20261218T044407962Z-1b917e4d243670f232788dd0bf95012e",
+    "head": "c09d42ac6ddeceb15291cc9e53af9820cb204da5",
+    "skillSha256": "b167ca5b167bd8041343030d585969569a5aa85dee18fa36135fe8de629a94c3",
+    "agent": {
+      "command": "VERIFY_TIMEOUT_MS=3000 node .agents/skills/verify/verify.mjs",
+      "marker": "verify-v2",
+      "exit": 2,
+      "artifact": "verify-1797569054195.json",
+      "result": {
+        "status": "unverified",
+        "exitCode": null,
+        "durationMs": 3006,
+        "command": "npm test",
+        "error": "timed out after 3000 ms",
+        "logTail": "\n> test\n> node check.cjs\n\nprobe\n"
+      }
+    },
+    "dispatcher": {
+      "passed": false,
+      "output": "probe",
+      "command": "node -e \"console.log('probe'); setTimeout(()=>{},15000)\"",
+      "name": "independent",
+      "exit": null,
+      "ms": 3070,
+      "timed_out": true,
+      "log": "verify/1-independent.log",
+      "fingerprint": "343d1e77f036bd38",
+      "command_digest": "0e0694ba6e674b389ef168a7d87fde56c2e4f2255a42b794ba6d1bd507fbe1b3"
+    },
+    "outcome": "partial",
+    "reason": "done",
+    "cliExit": 2
+  }
+]

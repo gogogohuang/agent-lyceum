@@ -4,16 +4,20 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { realInvoker, type Invoker, type WakeResult } from "./adapters/index.js";
-import type { ResolvedAgent, ResolvedProject } from "./config.js";
+import { loadGlobal, loadProjectRaw, resolveProjectFrom, type ResolvedAgent, type ResolvedProject } from "./config.js";
 import type { TidySettings } from "./schema.js";
-import { atomicWrite } from "./fs-util.js";
+import { atomicWrite, readRegularFileNoFollow } from "./fs-util.js";
 import { ensureProjectDirs } from "./mailbox.js";
-import { commonFile, memoryDirs, proposalsDir, recordsDir, repoDirFor, writePolicy, type WritePolicy } from "./policy.js";
+import { commonFile, memoryDirs, proposalsDir, recordsDir, repoDirFor, reviewerNames, writePolicy, type WritePolicy } from "./policy.js";
 import { parseProposal, PROPOSAL_KINDS, type Proposal } from "./proposals.js";
-import { listPromotable, promoteDecisions, promotionSkips, undoPromoted } from "./decision-log.js";
-import { buildTidyPrompts, MEMORY_INDEX_LIMIT, type TidyProposalsContext, type TidyRecordsContext } from "./prompt.js";
+import { assertRealChain, listPromotable, promoteDecisions, promotionSkips, undoPromoted } from "./decision-log.js";
+import { readPersona, buildTidyPrompts, MEMORY_INDEX_LIMIT, type TidyProposalsContext, type TidyRecordsContext } from "./prompt.js";
 import { activeRecordsBytes, effectiveActive, listRecords, RECORD_KINDS, RECORDS_BUDGET } from "./records.js";
 import { git, isGitRepo } from "./worktree.js";
+
+import { acquireProjectLock } from "./project-lock.js";
+import { canonicalPath, homePaths, isInside, NAME_RE } from "./paths.js";
+import { parsePersonaMeta } from "./persona.js";
 
 export type Layer = "project" | "global";
 export const ARCHIVE_DIR = ".archive";
@@ -28,21 +32,99 @@ export interface MemoryTarget {
   agent: string;
   layer: Layer;
   dir: string;
+  persona?: string;
+  skip?: string;
 }
 
-/** The memory directories to tidy. Without `agent`, every agent that has a directory for the layer; with it, that agent or an error. */
-export function targetsFor(project: ResolvedProject, opts: { layer: Layer; agent?: string }): MemoryTarget[] {
-  const pick = (name: string): MemoryTarget | undefined => {
-    const dir = project.agents[name]?.memory[opts.layer];
-    return dir ? { agent: name, layer: opts.layer, dir } : undefined;
-  };
-  if (opts.agent) {
-    if (!project.agents[opts.agent]) throw new Error(`No agent "${opts.agent}" in project ${project.name}. Agents: ${Object.keys(project.agents).join(", ")}.`);
-    const t = pick(opts.agent);
-    if (!t) throw new Error(`Agent "${opts.agent}" has no ${opts.layer} memory directory.`);
-    return [t];
+function assertMemoryTree(dir: string): void {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const file = path.join(dir, entry.name);
+    if (entry.isDirectory()) assertMemoryTree(file);
+    else if (!entry.isFile() || fs.lstatSync(file).nlink !== 1) throw new Error(`Unsafe memory entry: ${file}`);
   }
-  return Object.keys(project.agents).flatMap((n) => pick(n) ?? []);
+}
+
+function maintenanceRole(project: ResolvedProject, name: string): ResolvedAgent {
+  const raw = loadProjectRaw(project.home, project.name);
+  const entry = Object.hasOwn(raw.reviewers ?? {}, name) ? raw.reviewers![name]! : Object.hasOwn(raw.agents, name) ? raw.agents[name]! : {};
+  return resolveProjectFrom(project.home, project.name, loadGlobal(project.home), { ...raw, team: { lead: name }, agents: { [name]: entry } }).agents[name]!;
+}
+
+function checkReviewerMemory(project: ResolvedProject, target: MemoryTarget, root: string): void {
+  const { agent, dir, persona } = target;
+  const owner = path.join(root, agent);
+  assertRealChain(project.home, dir, "Reviewer memory");
+  if (!persona && (!isInside(owner, dir) || owner === dir || isInside(path.join(owner, "personas"), dir))) {
+    throw new Error("Reviewer memory must be a separate directory under its own layer and reviewer");
+  }
+  const resolved = canonicalPath(dir);
+  for (const member of Object.values(project.agents)) {
+    for (const memory of memoryDirs(member)) {
+      const other = canonicalPath(memory);
+      if (isInside(other, resolved) || isInside(resolved, other)) throw new Error("Reviewer memory overlaps " + member.name);
+    }
+  }
+  if (fs.existsSync(dir)) assertMemoryTree(dir);
+}
+
+/** Shared resolution for preview, execution and undo. */
+export function targetsFor(project: ResolvedProject, opts: { layer: Layer; agent?: string; persona?: string }): MemoryTarget[] {
+  if (opts.persona !== undefined && (!opts.agent || !NAME_RE.test(opts.persona))) throw new Error("--persona requires --agent and a valid persona name");
+  const raw = loadProjectRaw(project.home, project.name);
+  const reviewers = new Set([...Object.keys(raw.reviewers ?? {}), ...(project.pipeline.reviewer ? [project.pipeline.reviewer] : []), ...reviewerNames(project)]);
+  const names = opts.agent ? [opts.agent] : [...new Set([...Object.keys(project.agents), ...reviewers])];
+  const targets: MemoryTarget[] = [];
+  const root = opts.layer === "project" ? project.paths.agentsDir : homePaths(project.home).globalAgentsDir;
+  for (const name of names) {
+    if (!NAME_RE.test(name) || (!Object.hasOwn(project.agents, name) && !reviewers.has(name))) throw new Error(`No agent "${name}" in project ${project.name}.`);
+    const member = Object.hasOwn(project.agents, name);
+    const role = member ? project.agents[name]! : maintenanceRole(project, name);
+    const dir = role.memory[opts.layer];
+    if (dir && !opts.persona && (member || fs.existsSync(dir))) {
+      const target: MemoryTarget = { agent: name, layer: opts.layer, dir };
+      if (!member) {
+        try {
+          checkReviewerMemory(project, target, root);
+        } catch (e) {
+          target.skip = (e as Error).message;
+        }
+      }
+      targets.push(target);
+    }
+    if (!reviewers.has(name)) continue;
+    const catalog = path.join(root, name, "personas");
+    try {
+      assertRealChain(project.home, catalog, "Persona catalog");
+    } catch (e) {
+      targets.push({ agent: name, persona: opts.persona, layer: opts.layer, dir: catalog, skip: (e as Error).message });
+      continue;
+    }
+    const personas = opts.persona ? [opts.persona] : fs.existsSync(catalog) ? fs.readdirSync(catalog).sort().filter(n => NAME_RE.test(n)) : [];
+    for (const persona of personas) {
+      const owner = path.join(catalog, persona);
+      const memory = path.join(owner, "memory");
+      const target: MemoryTarget = { agent: name, layer: opts.layer, persona, dir: memory };
+      try {
+        checkReviewerMemory(project, target, root);
+        const meta = readRegularFileNoFollow(path.join(owner, "persona.yaml"));
+        if (!meta || !readRegularFileNoFollow(path.join(owner, "AGENT.md"))) throw new Error("missing or unsafe persona metadata or AGENT.md");
+        parsePersonaMeta(meta.toString("utf8"));
+        if (!fs.existsSync(memory)) target.skip = "missing memory directory";
+      } catch (e) {
+        target.skip = (e as Error).message;
+      }
+      targets.push(target);
+    }
+  }
+  if (opts.agent && !targets.length) throw new Error(`Agent "${opts.agent}" has no ${opts.layer} memory directory.`);
+  const seen = new Set<string>();
+  for (const target of targets) {
+    if (target.skip) continue;
+    const key = fs.existsSync(target.dir) ? fs.realpathSync(target.dir) : path.resolve(target.dir);
+    if (seen.has(key)) target.skip = "duplicate memory path";
+    else seen.add(key);
+  }
+  return targets;
 }
 
 export interface MemoryFile {
@@ -100,8 +182,12 @@ export function memoryStats(dir: string): MemoryStats {
 
 /** Content hash of every file (the archive included), to tell whether a directory changed. */
 export function fingerprint(dir: string): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const f of listMemoryFiles(dir)) out[f.rel] = crypto.createHash("sha256").update(fs.readFileSync(path.join(dir, f.rel))).digest("hex");
+  return fileHashes(dir, listMemoryFiles(dir));
+}
+
+function fileHashes(dir: string, files: MemoryFile[]): Record<string, string> {
+  const out: Record<string, string> = Object.create(null);
+  for (const f of files) out[f.rel] = crypto.createHash("sha256").update(fs.readFileSync(path.join(dir, f.rel))).digest("hex");
   return out;
 }
 
@@ -146,7 +232,13 @@ export function verifyConservation(before: string[], dir: string, stamp: string)
 
 // ---- baseline: where the project stood at the last tidy ----
 
+type ReportScope = "memory" | "records" | "proposals";
+
 export interface TidyState {
+  /** Include scopes whose last live file was archived during this wake. */
+  reports?: ReportScope[];
+  /** Digest of the verified output and its maintenance context. */
+  digest?: string;
   /** HEAD of the project repo when the last tidy finished. */
   head?: string;
   at: string;
@@ -224,6 +316,11 @@ function looksLikePath(t: string): boolean {
 
 /** Backticked paths in the live Markdown files of `dir` that do not exist. Relative ones are looked up in `repoDir` (skipped without it). */
 export function findMissingPaths(dir: string, repoDir: string | undefined): MissingPath[] {
+  return scanReferences(dir, repoDir).missing;
+}
+
+function scanReferences(dir: string, repoDir: string | undefined) {
+  const exists = new Map<string, boolean>();
   const seen = new Set<string>();
   const out: MissingPath[] = [];
   for (const f of listMemoryFiles(dir)) {
@@ -233,17 +330,21 @@ export function findMissingPaths(dir: string, repoDir: string | undefined): Miss
       const tok = (m[1] ?? "").trim();
       if (!looksLikePath(tok)) continue;
       const abs = tok.startsWith("~/") ? path.join(os.homedir(), tok.slice(2)) : path.isAbsolute(tok) ? tok : repoDir ? path.join(repoDir, tok) : undefined;
-      if (!abs || fs.existsSync(abs)) continue;
+      if (!abs) continue;
+      if (!exists.has(abs)) exists.set(abs, fs.existsSync(abs));
+      if (exists.get(abs)) continue;
       const key = `${f.rel}\0${tok}`;
       if (seen.has(key)) continue;
       seen.add(key);
       out.push({ file: f.rel, path: tok });
     }
   }
-  return out;
+  return { missing: out, exists };
 }
 
 export interface TidyOptions {
+  full?: boolean;
+  persona?: string;
   project: ResolvedProject;
   layer: Layer;
   agent?: string;
@@ -255,6 +356,7 @@ export interface TidyOptions {
 }
 
 export interface TidyResult {
+  persona?: string;
   agent: string;
   layer: Layer;
   dir: string;
@@ -275,7 +377,7 @@ const kb = (n: number): string => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1
 
 function describeTarget(t: MemoryTarget, project: ResolvedProject, say: (l: string) => void): void {
   const s = memoryStats(t.dir);
-  say(`${t.agent} (${t.layer}): ${s.files} file(s), ${kb(s.bytes)}, MEMORY.md ${kb(s.indexBytes)}${s.oldest ? `, modified ${s.oldest.slice(0, 10)} … ${s.newest?.slice(0, 10)}` : ""}`);
+  say(`${t.agent}${t.persona ? `/${t.persona}` : ""} (${t.layer}): ${s.files} file(s), ${kb(s.bytes)}, MEMORY.md ${kb(s.indexBytes)}${s.oldest ? `, modified ${s.oldest.slice(0, 10)} … ${s.newest?.slice(0, 10)}` : ""}`);
   if (t.layer === "project") {
     const c = projectChanges(project.dir, readTidyState(t.dir)?.head);
     say(`  project changes: ${c.note ?? `${c.log.length} commit(s) since ${c.since?.slice(0, 8)}`}`);
@@ -327,7 +429,7 @@ function describeRecords(project: ResolvedProject, say: (l: string) => void): vo
 }
 
 /** The lead's wake-up also tidies the project records, in a default project-layer tidy or with `--agent <lead>`. */
-const recordsInScope = (o: TidyOptions): boolean => o.layer === "project" && (!o.agent || o.agent === o.project.lead);
+const recordsInScope = (o: TidyOptions): boolean => o.layer === "project" && o.persona === undefined && (!o.agent || o.agent === o.project.lead);
 
 function recordsContext(project: ResolvedProject, archiveDir: string, live: MemoryFile[]): TidyRecordsContext {
   const dir = recordsDir(project);
@@ -380,6 +482,7 @@ export interface RollbackWake {
   project: ResolvedProject;
   /** The agent to wake. */
   agentName: string;
+  maintenanceAgent?: ResolvedAgent;
   /** Directories copied aside first and put back on any failure. */
   dirs: string[];
   /** The only directories the runtime may write (what it could read before stays readable). */
@@ -430,8 +533,8 @@ export async function wakeWithRollback(j: RollbackWake): Promise<{ ok: true } | 
   requireRuntimeAccess(j.project.home);
   const { project } = j;
   // Maintenance wakes (tidy, proposals review, from-pr) never use the agent's task model: the `tidy` setting, else the runtime CLI default.
-  const agent = j.promptOnlyReviewer ?? tidyAgent(project.agents[j.agentName]!, project.tidy);
-  const watched = [commonFile(project)].filter((f) => fs.existsSync(f));
+  const agent = j.promptOnlyReviewer ?? tidyAgent(j.maintenanceAgent ?? project.agents[j.agentName]!, project.tidy);
+  const watched = [commonFile(project), ...(j.maintenanceAgent && j.fileParentsNotReadable ? [j.maintenanceAgent.agentMd, path.join(path.dirname(j.maintenanceAgent.agentMd), "persona.yaml")] : [])].filter((f) => fs.existsSync(f));
   const watchedBefore = watched.map((f) => fs.readFileSync(f, "utf8"));
   const othersBefore = j.others.map((d) => fingerprint(d));
   const snapshot = path.join(j.workDir, "snapshot");
@@ -440,7 +543,9 @@ export async function wakeWithRollback(j: RollbackWake): Promise<{ ok: true } | 
   snapshotDirs(j.dirs, snapshot);
   const fail = (problems: string[]): { ok: false; problems: string[] } => {
     restoreDirs(j.dirs, snapshot);
-    for (const [i, f] of watched.entries()) atomicWrite(f, watchedBefore[i]!);
+    for (const [i, f] of watched.entries()) {
+      if (readRegularFileNoFollow(f)?.toString("utf8") !== watchedBefore[i]) atomicWrite(f, watchedBefore[i]!);
+    }
     fs.rmSync(snapshot, { recursive: true, force: true });
     return { ok: false, problems };
   };
@@ -479,7 +584,7 @@ export async function wakeWithRollback(j: RollbackWake): Promise<{ ok: true } | 
       if (JSON.stringify(fingerprint(d)) !== JSON.stringify(othersBefore[i])) problems.push(`the agent changed ${d}, which is ${j.othersLabel}`);
     });
     watched.forEach((f, i) => {
-      if (!fs.existsSync(f) || fs.readFileSync(f, "utf8") !== watchedBefore[i]) problems.push(`the agent changed ${f}, which a tidy may not touch`);
+      if (readRegularFileNoFollow(f)?.toString("utf8") !== watchedBefore[i]) problems.push(`the agent changed ${f}, which a tidy may not touch`);
     });
     if (!j.promptOnlyReviewer || !problems.length) problems.push(...j.check(result));
     if (!problems.length) j.onSuccess?.();
@@ -492,53 +597,109 @@ export async function wakeWithRollback(j: RollbackWake): Promise<{ ok: true } | 
 }
 
 /** Tidy one agent's memory directory (`dir`, if it has files) and, for the lead, the project records, in one wake-up. */
-async function tidyOne(o: TidyOptions, t: { agent: string; layer: Layer; dir: string | undefined }, stamp: string, withRecords: boolean): Promise<TidyResult> {
+async function tidyOne(o: TidyOptions, t: Omit<MemoryTarget, "dir"> & { dir: string | undefined }, stamp: string, withRecords: boolean): Promise<TidyResult> {
   const { project } = o;
   const say = o.say ?? ((s: string) => console.log(s));
-  const base = { agent: t.agent, layer: t.layer, dir: t.dir ?? (!withRecords || liveRecordFiles(project).length || !liveProposalFiles(project).length ? recordsDir(project) : proposalsDir(project)) };
-  const agent = project.agents[t.agent]!;
+  const base = { ...(t.persona ? { persona: t.persona } : {}), agent: t.agent, layer: t.layer, dir: t.dir ?? (!withRecords || liveRecordFiles(project).length || !liveProposalFiles(project).length ? recordsDir(project) : proposalsDir(project)) };
+  if (t.skip) return { ...base, status: "skipped", problems: [t.skip] };
+  const maintenance = !!t.persona || !Object.hasOwn(project.agents, t.agent);
+  const agent = maintenance ? {
+    ...maintenanceRole(project, t.agent),
+    ...(t.persona ? { agentMd: path.join(path.dirname(t.dir!), "AGENT.md") } : {}),
+    memory: { [t.layer]: t.dir },
+    sandbox: undefined,
+    canEditAgentMd: false,
+  } : project.agents[t.agent]!;
   const live = t.dir ? listMemoryFiles(t.dir).filter((f) => !f.rel.startsWith(`${ARCHIVE_DIR}/`)) : [];
   const recLive = withRecords ? liveRecordFiles(project) : [];
   const propLive = withRecords ? liveProposalFiles(project) : [];
   const memPart = live.length > 0;
   const recPart = recLive.length > 0;
   const propPart = propLive.length > 0;
-  if (!memPart && !recPart && !propPart) return { ...base, status: "skipped", problems: ["no memory files: nothing to tidy"] };
+  if (!memPart && !recPart && !propPart) {
+    if (o.dryRun) say(`  ${t.agent}: skipped — no memory files`);
+    return { ...base, status: "skipped", problems: ["no memory files: nothing to tidy"] };
+  }
 
   const recDir = recordsDir(project);
   const pDir = proposalsDir(project);
   const dirs = [...memoryDirs(agent), ...(recPart ? [recDir] : []), ...(propPart ? [pDir] : [])];
   const others = dirs.filter((d) => d !== t.dir && d !== recDir && d !== pDir);
+  const today = o.now?.() ?? new Date();
+  const archiveDir = t.dir ? path.join(t.dir, ARCHIVE_DIR, stamp) : undefined;
+  const recArchive = path.join(recDir, ARCHIVE_DIR, stamp);
+  const propArchive = path.join(pDir, ARCHIVE_DIR, stamp);
+  const workDir = t.persona ? path.join(tidyWorkDir(project, stamp, t.agent), "personas", t.layer, t.persona) : tidyWorkDir(project, stamp, t.agent);
+  if (maintenance) assertRealChain(project.home, workDir, "Persona tidy workspace");
+  // Records-only and proposals-only jobs also need a checkpoint inside the rollback snapshot.
+  const stateDir = memPart ? t.dir! : recPart ? recDir : pDir;
+  const state = readTidyState(stateDir);
+  const repo = t.layer === "project" ? project.dir : undefined;
+  const changes = repo ? projectChanges(repo, state?.head) : undefined;
+  const policy = () => JSON.stringify([
+    "tidy-v1", t.layer, t.agent, t.persona, repo, readPersona(agent), project.tidy,
+    agent.runtime, agent.effort, agent.allowWeb,
+    t.persona ? readRegularFileNoFollow(path.join(path.dirname(agent.agentMd), "persona.yaml"))?.toString() : undefined,
+  ]);
+  const initialPolicy = policy();
+  const reportDirs = { memory: t.dir, records: recDir, proposals: pDir };
+  const required: ReportScope[] = [];
+  if (memPart) required.push("memory");
+  if (recPart) required.push("records");
+  if (propPart) required.push("proposals");
+  // Keep the complete prompt for a changed target, including potential duplicates and contradictions.
+  // Re-read mutable inputs after conservation checks so the agent's own edits become the new baseline.
+  const checkpoint = (memory: MemoryFile[], records: MemoryFile[], proposalsLive: MemoryFile[], reports: ReportScope[]) => {
+    const dir = memory.length ? t.dir! : records.length ? recDir : proposalsLive.length ? pDir : stateDir;
+    const { missing, exists } = memory.length ? scanReferences(dir, repo) : { missing: [], exists: new Map<string, boolean>() };
+    const proposals = proposalsLive.length ? proposalsContext(project, propArchive, proposalsLive, today) : undefined;
+    const digest = crypto.createHash("sha256").update(JSON.stringify([
+      initialPolicy, changes?.head, missing, reports,
+      fileHashes(dir, memory), fileHashes(recDir, records), fileHashes(pDir, proposalsLive),
+      proposals?.entries.filter(e => e.eligible).map(e => e.rel),
+    ])).digest("hex");
+    return { dir, digest, missing, exists, proposals };
+  };
+  const reports = Array.isArray(state?.reports) ? state.reports : [];
+  const { digest, missing, exists, proposals } = checkpoint(live, recLive, propLive, reports);
+  const archive = state?.archive;
+  const unchanged = !o.full && state?.digest === digest && state.head === changes?.head &&
+    archive && STAMP_RE.test(archive) && required.every(scope => reports.includes(scope)) &&
+    reports.every(scope => {
+      const dir = reportDirs[scope];
+      return dir && hasReport(path.join(dir, ARCHIVE_DIR, archive));
+    });
+  if (o.dryRun) {
+    say(`  ${t.agent}${t.persona ? "/" + t.persona : ""}: ${unchanged ? "skipped — unchanged" : o.full ? "full tidy" : "candidate — changed or no checkpoint"}`);
+    return { ...base, status: "dry-run", problems: [] };
+  }
+  if (unchanged) return { ...base, status: "skipped", problems: ["unchanged since last tidy"] };
+  const collision = [memPart && archiveDir, recPart && recArchive, propPart && propArchive].find(d => d && fs.existsSync(d));
+  if (collision) return { ...base, status: "failed", problems: [`Archive already exists: ${collision}`] };
   const before = t.dir && memPart ? listMemoryFiles(t.dir).map((f) => f.rel) : [];
   const recBefore = recPart ? listMemoryFiles(recDir).map((f) => f.rel) : [];
   const propBefore = propPart ? listMemoryFiles(pDir).map((f) => f.rel) : [];
   const propHashBefore = propPart ? fingerprint(pDir) : {};
-  const today = o.now?.() ?? new Date();
   const archivesBefore = { mem: t.dir && memPart ? earlierArchives(t.dir, stamp) : {}, rec: recPart ? earlierArchives(recDir, stamp) : {}, prop: propPart ? earlierArchives(pDir, stamp) : {} };
-  const archiveDir = t.dir ? path.join(t.dir, ARCHIVE_DIR, stamp) : undefined;
-  const recArchive = path.join(recDir, ARCHIVE_DIR, stamp);
-  const propArchive = path.join(pDir, ARCHIVE_DIR, stamp);
-  const workDir = tidyWorkDir(project, stamp, t.agent);
-  const state = t.dir ? readTidyState(t.dir) : undefined;
-  const changes = memPart && t.layer === "project" ? projectChanges(project.dir, state?.head) : undefined;
-  const missing = memPart && t.dir ? findMissingPaths(t.dir, t.layer === "project" ? project.dir : undefined) : [];
   const index = t.dir && fs.existsSync(path.join(t.dir, "MEMORY.md")) ? fs.readFileSync(path.join(t.dir, "MEMORY.md"), "utf8") : "";
   const prompts = buildTidyPrompts(agent, {
     layer: t.layer,
     ...(memPart ? { dir: t.dir, archiveDir } : {}),
     files: live,
     index,
-    changes,
+    changes: memPart ? changes : undefined,
     missing,
     ...(recPart ? { records: recordsContext(project, recArchive, recLive) } : {}),
-    ...(propPart ? { proposals: proposalsContext(project, propArchive, propLive, today) } : {}),
+    proposals,
   });
 
   const allowDirs = [...(memPart && t.dir ? [t.dir] : []), ...(recPart ? [recDir] : []), ...(propPart ? [pDir] : [])];
-  say(`tidying ${t.layer} memory of ${t.agent} (${live.length} file(s)${recPart ? `, ${recLive.length} project record file(s)` : ""}${propPart ? `, ${propLive.length} proposal file(s)` : ""}) …`);
+  say(`tidying ${t.layer} memory of ${t.agent}${t.persona ? `/${t.persona}` : ""} (${live.length} file(s)${recPart ? `, ${recLive.length} project record file(s)` : ""}${propPart ? `, ${propLive.length} proposal file(s)` : ""}) …`);
   const woke = await wakeWithRollback({
     project,
     agentName: t.agent,
+    maintenanceAgent: agent,
+    fileParentsNotReadable: !!t.persona,
     dirs,
     allowDirs,
     others,
@@ -550,6 +711,10 @@ async function tidyOne(o: TidyOptions, t: { agent: string; layer: Layer; dir: st
     check: () => {
       const problems: string[] = [];
       if (memPart && t.dir && archiveDir) {
+        if (maintenance) {
+          assertRealChain(project.home, t.dir, "Persona memory");
+          assertMemoryTree(t.dir);
+        }
         if (JSON.stringify(earlierArchives(t.dir, stamp)) !== JSON.stringify(archivesBefore.mem)) problems.push(`the agent changed an earlier archive under ${path.join(t.dir, ARCHIVE_DIR)}`);
         problems.push(...verifyConservation(before, t.dir, stamp));
         if (!hasReport(archiveDir)) problems.push(`${ARCHIVE_DIR}/${stamp}/${TIDY_REPORT_FILE} is missing or empty`);
@@ -563,7 +728,20 @@ async function tidyOne(o: TidyOptions, t: { agent: string; layer: Layer; dir: st
       return problems;
     },
     onSuccess: () => {
-      if (memPart && t.dir) writeTidyState(t.dir, { ...(changes?.head ? { head: changes.head } : {}), at: (o.now?.() ?? new Date()).toISOString(), archive: stamp });
+      if (o.signal?.aborted || policy() !== initialPolicy || (repo && projectChanges(repo).head !== changes?.head)) {
+        throw new Error("Tidy interrupted or project context changed during wake");
+      }
+      const after = checkpoint(
+        memPart ? listMemoryFiles(stateDir).filter(f => !f.rel.startsWith(`${ARCHIVE_DIR}/`)) : [],
+        recPart ? liveRecordFiles(project) : [],
+        propPart ? liveProposalFiles(project) : [],
+        required,
+      );
+      // Compare only surviving references. A tidy may move or remove references itself.
+      for (const [file, present] of after.exists) {
+        if (exists.has(file) && exists.get(file) !== present) throw new Error("Referenced path changed during tidy: " + file);
+      }
+      writeTidyState(after.dir, { digest: after.digest, reports: required, head: changes?.head, at: (o.now?.() ?? new Date()).toISOString(), archive: stamp });
     },
   });
   const parts = { ...(recPart ? { recordsDir: recDir } : {}), ...(propPart ? { proposalsDir: pDir } : {}) };
@@ -571,15 +749,33 @@ async function tidyOne(o: TidyOptions, t: { agent: string; layer: Layer; dir: st
   return { ...base, status: "tidied", archive: stamp, ...parts, problems: [] };
 }
 
+// Project locks do not serialize two projects sharing the same global archive.
+function lockGlobalMemory(project: ResolvedProject) {
+  const root = path.join(project.home, ".global-tidy");
+  assertRealChain(project.home, path.join(root, "locks"), "Global tidy lock");
+  return acquireProjectLock(root, "tidy-" + crypto.randomUUID(), { exclusive: true });
+}
+
 /** Tidy the memory of the chosen agents, one after another. Only ever called by a person (`agent-lyceum tidy`). */
 export async function tidyMemory(o: TidyOptions): Promise<TidyResult[]> {
+  const lease = o.layer === "global" && !o.dryRun ? lockGlobalMemory(o.project) : undefined;
+  try {
+    return await tidyTargets(o);
+  } finally {
+    lease?.release();
+  }
+}
+
+async function tidyTargets(o: TidyOptions): Promise<TidyResult[]> {
   const say = o.say ?? ((s: string) => console.log(s));
+  let pending = false;
   const stamp = tidyStamp(o.now?.()); // one per tidy, for every agent
   // Before the lead tidies the records, decisions that runs reported become records, so the tidy can merge them with what is there.
   if (recordsInScope(o)) {
     for (const s of promotionSkips(o.project)) say(`skipped ${s.file}: ${s.reason}`);
     if (o.dryRun) {
       const todo = listPromotable(o.project);
+      pending = todo.length > 0;
       if (todo.length) say(`decisions to promote into the project records: ${todo.map((e) => e.id).join(", ")}`);
     } else {
       const ids = promoteDecisions(o.project, stamp);
@@ -590,27 +786,36 @@ export async function tidyMemory(o: TidyOptions): Promise<TidyResult[]> {
   const lead = o.project.lead;
   let targets: MemoryTarget[];
   try {
-    targets = targetsFor(o.project, { layer: o.layer, agent: o.agent });
+    targets = targetsFor(o.project, { layer: o.layer, agent: o.agent, persona: o.persona });
   } catch (e) {
     // `--agent <lead>` with no project memory directory is fine when there are records to tidy.
-    if (!(withRecords && o.agent === lead && o.project.agents[lead])) throw e;
+    if (!(withRecords && !o.persona && o.agent === lead && o.project.agents[lead])) throw e;
     targets = [];
   }
   const results: TidyResult[] = [];
-  const jobs: { agent: string; layer: Layer; dir: string | undefined }[] = targets.map((t) => ({ ...t }));
-  if (withRecords && !jobs.some((j) => j.agent === lead)) jobs.push({ agent: lead, layer: o.layer, dir: undefined });
+  const jobs: (Omit<MemoryTarget, "dir"> & { dir: string | undefined })[] = targets.map((t) => ({ ...t }));
+  if (withRecords && !jobs.some((j) => j.agent === lead && !j.persona)) jobs.push({ agent: lead, layer: o.layer, dir: undefined });
   for (const j of jobs) {
+    if (j.skip || (j.persona && j.dir && !memoryStats(j.dir).files)) {
+      const reason = j.skip ?? "no memory files: nothing to tidy";
+      if (o.dryRun) say(`${j.agent}${j.persona ? `/${j.persona}` : ""} (${j.layer}): skipped — ${reason}`);
+      results.push({ ...j, dir: j.dir!, status: "skipped", problems: [reason] });
+      continue;
+    }
     if (o.dryRun) {
       if (j.dir) describeTarget(j as MemoryTarget, o.project, say);
-      if (withRecords && j.agent === lead) {
+      if (withRecords && j.agent === lead && !j.persona) {
         describeRecords(o.project, say);
         const n = liveProposalFiles(o.project).length;
         if (n) say(`proposals ${proposalsDir(o.project)}: ${n} file(s)`);
       }
-      results.push({ agent: j.agent, layer: j.layer, dir: j.dir ?? recordsDir(o.project), status: "dry-run", problems: [] });
-      continue;
+      if (pending && j.agent === lead && !j.persona) {
+        say(`  ${lead}: candidate — pending decisions`);
+        results.push({ ...j, dir: j.dir ?? recordsDir(o.project), status: "dry-run", problems: [] });
+        continue;
+      }
     }
-    const r = await tidyOne(o, j, stamp, withRecords && j.agent === lead);
+    const r = await tidyOne(o, j, stamp, withRecords && j.agent === lead && !j.persona);
     results.push(r);
     if (o.signal?.aborted) break;
   }
@@ -667,9 +872,18 @@ function moveBack(dir: string, archive: string): { restored: string[]; skipped: 
  * Move the files of one tidy's archive back to where they were. Nothing that exists now is overwritten.
  * For the lead on the project layer this covers the project records archive of the same stamp too; either archive may be the only one.
  */
-export function restoreMemory(o: { project: ResolvedProject; agent: string; layer: Layer; stamp: string }): RestoreResult {
+export function restoreMemory(o: { project: ResolvedProject; agent: string; persona?: string; layer: Layer; stamp: string }): RestoreResult {
+  const lease = o.layer === "global" ? lockGlobalMemory(o.project) : undefined;
+  try {
+    return restoreTarget(o);
+  } finally {
+    lease?.release();
+  }
+}
+
+function restoreTarget(o: Parameters<typeof restoreMemory>[0]): RestoreResult {
   if (!STAMP_RE.test(o.stamp)) throw new Error(`"${o.stamp}" is not an archive stamp (expected something like 20261008T031500Z).`);
-  const isLead = o.layer === "project" && o.agent === o.project.lead;
+  const isLead = o.persona === undefined && o.layer === "project" && o.agent === o.project.lead;
   const recDir = recordsDir(o.project);
   const recArchive = path.join(recDir, ARCHIVE_DIR, o.stamp);
   const recHas = isLead && isPlainDir(recDir) && fs.existsSync(recArchive);
@@ -678,7 +892,9 @@ export function restoreMemory(o: { project: ResolvedProject; agent: string; laye
   const propHas = isLead && isPlainDir(pDir) && fs.existsSync(propArchive);
   let dir: string | undefined;
   try {
-    dir = targetsFor(o.project, { layer: o.layer, agent: o.agent })[0]!.dir;
+    const target = targetsFor(o.project, { layer: o.layer, agent: o.agent, persona: o.persona }).find(t => t.persona === o.persona);
+    if (!target || target.skip) throw new Error(target?.skip ?? "Specify --persona for a persona memory archive");
+    dir = target.dir;
   } catch (e) {
     if (!(isLead && o.project.agents[o.agent])) throw e;
   }
@@ -734,17 +950,18 @@ export function tidyAdvice(project: ResolvedProject): TidyAdvice[] {
     counts.set(since, n);
     return n;
   };
-  for (const t of targetsFor(project, { layer: "project" })) {
-    if (!fs.existsSync(t.dir)) continue;
-    const s = memoryStats(t.dir);
+  for (const agent of Object.values(project.agents)) {
+    const dir = agent.memory.project;
+    if (!dir || !fs.existsSync(dir)) continue;
+    const s = memoryStats(dir);
     if (s.indexBytes > MEMORY_INDEX_LIMIT) {
-      out.push({ agent: t.agent, reason: `MEMORY.md is ${s.indexBytes} bytes, more than the ${MEMORY_INDEX_LIMIT} an agent is shown` });
+      out.push({ agent: agent.name, reason: `MEMORY.md is ${s.indexBytes} bytes, more than the ${MEMORY_INDEX_LIMIT} an agent is shown` });
       continue;
     }
-    const since = readTidyState(t.dir)?.head;
+    const since = readTidyState(dir)?.head;
     if (!since || !inRepo()) continue;
     const n = commitsSince(since);
-    if (Number.isFinite(n) && n >= ADVICE_COMMITS) out.push({ agent: t.agent, reason: `${n} commits since the last tidy` });
+    if (Number.isFinite(n) && n >= ADVICE_COMMITS) out.push({ agent: agent.name, reason: `${n} commits since the last tidy` });
   }
   for (const kind of RECORD_KINDS) {
     const bytes = activeRecordsBytes(project, kind);

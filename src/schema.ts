@@ -159,6 +159,7 @@ export const DispatcherPartial = z
     workspace_mode: z.unknown().optional(),
     log_max_bytes: z.number().int().min(0).optional(),
     fallback: z.array(FallbackEntryPartial).optional(),
+    quota_resume: z.object({ enabled: z.boolean() }).strict().optional(),
     fallback_cooldown_sec: z.number().int().min(0).optional(),
     /** Most instances of one role at a time (spec 23); 1 turns parallel tasks off. Unset = `DEFAULT_MAX_INSTANCES`. */
     max_instances: z.number().int().min(1).max(8).optional(),
@@ -314,6 +315,7 @@ export interface DispatcherSettings {
   strict: boolean;
   /** log.jsonl is rotated to log.1.jsonl past this size; 0 = never. */
   log_max_bytes: number;
+  quota_resume?: { enabled: boolean };
   /** How long a primary that hit rate_limit/quota is skipped within a run, unless the CLI says when to come back. */
   fallback_cooldown_sec: number;
   /** Most instances of one role at a time. Not in `DISPATCHER_DEFAULTS`, so `doctor --resolved` lists it only when written; the default lives in `instances.ts`. */

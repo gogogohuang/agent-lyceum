@@ -33,6 +33,7 @@ export interface WakeInput {
 }
 
 export interface WakeResult {
+  quotaResetMs?: number;
   /** CLI selected by the adapter, independent of any claim in the reply. */
   invokedRuntime?: string;
   invokedModel?: string;

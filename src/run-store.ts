@@ -231,6 +231,7 @@ export interface RunState {
   active: Record<string, ActiveWake>;
   /** Finished wakes, oldest first. */
   wakes: WakeRecord[];
+  quota_resume?: { runId: string; dueAt: string; limit: 1; status: "pending" | "consumed" | "cancelled" };
   /** Set when the run stopped because an agent kept failing: who, the last error, how many times it was called. */
   failure?: RunFailure;
   /** Models cooling down after `rate_limit`/`quota` (`<runtime>/<model>` → until when); absent until one is. */
@@ -245,7 +246,7 @@ export interface RunState {
   tidy?: boolean;
   /** One entry per time a finished run was reopened with a follow-up. */
   reopened?: { at: string; review_fix?: boolean }[];
-  /** `rounds` at the last reopen; the round limit counts from here. */
+  /** `rounds` at the last human follow-up; the round limit counts from here. */
   round_floor?: number;
   /** Same-role instances opened in this run (spec 23.6); present only from the first parallel task on, together with `schema_version` 3. */
   instances?: InstanceTable;
@@ -339,6 +340,10 @@ const WireState = z
     reviews: z.array(z.any()).optional(),
     implementers: z.array(z.any()).optional(),
     steps: z.array(z.object({ text: z.string(), done: z.boolean() })).optional(),
+    quota_resume: z.object({
+      runId: z.string(), dueAt: z.string().datetime(), limit: z.literal(1),
+      status: z.enum(["pending", "consumed", "cancelled"]),
+    }).optional(),
     failure: z
       .object({
         agent: z.string(),

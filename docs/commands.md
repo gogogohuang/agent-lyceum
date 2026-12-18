@@ -74,6 +74,10 @@ If the agent has a `fallback` chain ([Fallback models](configuration.md#fallback
 
 ## resume
 
+Set `dispatcher.quota_resume: { enabled: true }` in project.yaml to opt in. If every attempt failed with quota or rate limiting and a reset time is known (`resets 4pm (Asia/Taipei)` or `try again at 11:14 PM`, local time without a zone), the CLI waits until one minute after reset, up to six hours. The round limit still applies. Each run gets one pending retry in state.json. A manual resume takes it immediately.
+
+The waiting CLI releases the run lock. Ctrl-C or `resume <id> --cancel-quota` cancels the retry (exit 130). After a crash, restart the waiter with `resume <id> --wait-quota` in the same project. An overdue retry runs immediately. No background scheduler runs while the CLI is down.
+
 **Usage:** `resume [run] ["follow-up"] [--task-file f] [--answer [--no-edit]] [--assume-defaults] [-p name]`
 
 Continue an interrupted or failed run, or reopen a finished one with a follow-up (each `run` is its own task; without a run, the newest run that is neither done nor running): same run dir, sessions and round count; the task is not re-sent and unread mail is picked up again. Refuses if the run is still alive. For a run that is already done it continues nothing: it prints the recorded outcome and result and exits with the code for that outcome (`0` completed, `2` partial/blocked, `1` failed; a run from before outcomes were recorded counts as an unverified `partial`, exit `2`). A run that ended idle or at `max_rounds` has no unread mail left unless you add some, so resuming it ends idle again (exit `2`). A run that is waiting for answers only continues once every open question has a valid answer; otherwise `resume` lists the missing ones and exits `3`.
@@ -91,7 +95,7 @@ Options:
 
 - Without a run, the candidates are the finished runs, newest first: exactly one is used, none is an error, and several are listed (in a terminal a numbered picker takes a number or a name; without a terminal the command fails and lists them).
 - A lone argument is follow-up text only when it cannot be a run reference (it contains whitespace or a character a run name cannot contain); otherwise an unknown lone argument is "run not found". A one-word follow-up needs `resume <run> "<text>"` or `--task-file`.
-- The follow-up is saved as `runs/<run-id>/followups/<n>.md`; each `done` report is kept as `done-<n>.md` and `result.md` is the latest. The round limit counts from the reopen (`rounds` keeps accumulating; the limit is the rounds at reopen plus `max_rounds`). Each reopened segment gets fresh done-contract reminders; unresolved blocked integrations are kept.
+- The follow-up is saved as `runs/<run-id>/followups/<n>.md`; each `done` report is kept as `done-<n>.md` and `result.md` is the latest. Automatic review fixes share the remaining rounds of the current request. The round limit resets only for a human follow-up (`rounds` keeps accumulating; the limit is the rounds at reopen plus `max_rounds`). Each reopened segment gets fresh done-contract reminders; unresolved blocked integrations are kept.
 - A run that works in the project folder on its task branch can only be resumed or reopened while you are still on `task_branch`; otherwise `resume` refuses, and it does not switch for you.
 - With a lead worktree: if the lead branch was already merged into your `HEAD` and the worktree is clean and untouched since the run ended, the worktree and branch (same name) are re-cut from the current `HEAD` and a line says so; otherwise the same ones continue. With a recorded pull request and no re-cut, a new `open_pr: true` only pushes ("pull request updated") while that pull request is still open (if it was merged, a squash merge included, or closed, a new one is opened); after a re-cut the recorded `pr_url` is cleared (kept in the run's notes) and a new pull request is opened when asked. agent-lyceum never merges.
 
@@ -279,7 +283,11 @@ When it ends it prints how to look around (`status`, `git log --stat` in the san
 
 ## tidy
 
-**Usage:** `tidy [-p name] [--agent a] [--layer project|global] [--dry-run]` · `tidy --undo <timestamp> -p name --agent a [--layer project|global]`
+Reviewer personas configured under `reviewers` or the Solo pipeline reviewer are discovered in `agents/<reviewer>/personas/<name>/memory`. Use `--agent <reviewer> --persona <name>` to select one, including with `--undo <timestamp>`. Each persona has its own archive and write scope. Global persona memory requires `--layer global`.
+
+Reviewer-only memory must stay under the reviewer’s directory for the chosen layer, separate from team memory and the Persona catalog. Global tidy and undo share an exclusive lock across projects using the same configuration home.
+
+**Usage:** `tidy [-p name] [--agent a] [--persona name] [--layer project|global] [--full] [--dry-run]` · `tidy --undo <timestamp> -p name --agent a [--persona name] [--layer project|global]`
 
 Have agents tidy their own long-term memory: merge entries that say the same thing, rewrite stale ones, and retire what is obsolete. **It only ever runs when you run it**: a run ending, a large memory or changes in the repo never start a tidy; `status` and `doctor` at most suggest one. Confirming 「整理記憶」 on a task in the web console marks that task tidy. Only a task badged 「已 tidy」 has its controls disabled, and 「刪除這次任務」 stays available. A preview or an undo does not mark it.
 
@@ -294,7 +302,11 @@ Options:
 
 Task memory is never tidied (`clear` deletes it). Note that the project template gives agents global memory only: to use project memory, set `memory.project` for an agent in `project.yaml`. With no such agent and no project records in scope, the command says so and exits `0`.
 
-Each agent is woken once for this, outside any run (no round is used), and may change only its own memory dir, and the lead's wake also the project records; during a tidy the runtime can only write those directories (no repo, mail or shared files). Retiring is archiving, never deleting: files go to `memory/.archive/<timestamp>/` under the same relative path, together with a `tidy-report.md` (what was merged, what was archived and why, what is still doubtful). The agent is shown the size and age of every memory file, the `MEMORY.md` index, what changed in the project repo (`git log` and `git diff --stat`) since the last tidy, and the paths its memory mentions that no longer exist. `memory/.tidy-state.json` remembers the repo `HEAD` of the last tidy; the first tidy has no baseline and only does the path check.
+By default, tidy skips unchanged targets. Each layer, agent and reviewer persona has its own checkpoint. A changed target still gets the complete tidy prompt. The checkpoint in `.tidy-state.json` covers live content, persona instructions, maintenance settings, project HEAD and missing paths. For the lead it also covers records, proposals and archive eligibility. Without live memory, the lead stores the checkpoint alongside records or proposals. Only a verified tidy updates it. Restoring files changes the inputs. Missing or legacy checkpoints trigger a full pass for that target.
+
+Use `--dry-run` to preview candidates and skips. Use `--full` to process all nonempty targets in the selected scope even when unchanged.
+
+Each selected agent with work is woken once per target, outside any run (no round is used), and may change only its own memory dir, and the lead's wake also the project records; during a tidy the runtime can only write those directories (no repo, mail or shared files). Retiring is archiving, never deleting: files go to `memory/.archive/<timestamp>/` under the same relative path, together with a `tidy-report.md` (what was merged, what was archived and why, what is still doubtful). The agent is shown the size and age of every memory file, the `MEMORY.md` index, what changed in the project repo (`git log` and `git diff --stat`) since the last tidy, and the paths its memory mentions that no longer exist. `memory/.tidy-state.json` remembers the repo `HEAD` of the last tidy; the first tidy has no baseline and only does the path check.
 
 agent-lyceum checks the result: every file that existed before must still be in place or under this tidy's archive folder, `tidy-report.md` must exist, and the agent's other memory directories must be unchanged. If the wake-up fails or times out, or any check fails, the memory directory is put back exactly as it was, the baseline is not updated and the exit code is `1`. The command needs the project to itself: `tidy` (and `tidy --undo`) is refused while any run is active, and no run can start while it runs.
 
