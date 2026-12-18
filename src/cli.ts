@@ -4,6 +4,7 @@ import { readObservations } from "./eval-observations.js";
 import { checkRecovery } from "./recovery.js";
 import { policyDigest } from "./recovery-wake.js";
 import { diagnosticJson, maskCredentials } from "./redaction.js";
+import { checkRunAccess } from "./isolation-policy.js";
 import { requireRuntimeAccess } from "./runtime-access.js";
 import fs from "node:fs";
 import path from "node:path";
@@ -28,7 +29,7 @@ import { RESULT_FILE, runTeam, type RunSummary } from "./dispatcher.js";
 import { executeRunCleanup, parseAge, planMergedCleanup, planRunCleanup } from "./run-cleanup.js";
 import { diagnoseProject, formatDoctor, preflightRuntimes, runtimesUsed } from "./doctor.js";
 import { acquireProjectLock, forceUnlock, inspectRunLock, listRunLocks, listUnreadableRunLocks, LOCK_FILE, lockForPlan, lockHolderAlive, type ProjectLease } from "./project-lock.js";
-import { assertCheckoutResumable, borrowsCheckout, checkoutBlockedNow, currentCheckoutRef, planWorkspace, type WorkspacePlan } from "./worktree.js";
+import { assertCheckoutResumable, borrowsCheckout, checkoutBlockedNow, currentCheckoutRef, planWorkspace, toLeadWorktree, type WorkspacePlan } from "./worktree.js";
 import { loadRunState, newRunId, outcomeOf, pickRunName, resolveRun, roundLimit, roundsLabel, runLabel, slugify, uniqueName, type RunRef, type RunState } from "./run-store.js";
 import { printRun } from "./run-print.js";
 import { exitCodeForOutcome, RUNTIMES, type Runtime } from "./schema.js";
@@ -400,7 +401,8 @@ program
         const hints = opts.agent ? { globalAgents: Object.keys(loadGlobal(home()).agents) } : undefined;
         checked = onlyAgent(soloProject(pr, soloAgent, hints), soloAgent);
       }
-      await preflight(checked);
+      const isolated = checkRunAccess(pr, soloAgent);
+      if (!isolated) await preflight(checked);
 
       const runs = listRuns(pr, Infinity);
       const taken = runs.flatMap((r) => (r.state.name ? [r.state.name] : []));
@@ -430,7 +432,8 @@ program
 
       const runId = newRunId();
       const runDir = path.join(pr.paths.runs, runId);
-      const locked = takeNewRunLock(pr, runId, planWorkspace(pr));
+      const intended = planWorkspace(pr);
+      const locked = takeNewRunLock(pr, runId, isolated ? toLeadWorktree(intended) : intended);
       const { lease } = locked;
       let { plan } = locked;
       // The lock is held and the checkout is still the lead's to borrow: it works on its own branch there. `--agent`: that member is the lead of its run.
@@ -444,7 +447,7 @@ program
         console.log(`Task: ${prepared.source === "file" ? `file ${prepared.sourcePath}` : "text"} (${prepared.bytes} bytes${prepared.inline ? "" : ", passed by reference"})`);
         if (prepared.source === "file") for (const w of lintTaskContent(prepared.content)) console.error(`warning: task file ${w}`);
         const name = chosenName ?? uniqueName(slugify(taskMessageBody(prepared).subject), taken);
-        summary = await runTeam({ project: pr, name, plan, task: prepared, runDir, soloAgent, team: opts.team, tidy: opts.tidy, startCheckout, signal: cancel.signal });
+        summary = await runTeam({ project: pr, isolated, name, plan, task: prepared, runDir, soloAgent, team: opts.team, tidy: opts.tidy, startCheckout, signal: cancel.signal });
       } finally {
         cancel.dispose();
         lease.release();
@@ -522,6 +525,7 @@ program
       const { dir, state } = found!;
       const effective = pinnedProject(pr, state);
       if (effective !== pr) console.log(`Keeping original Solo runtime ${state.solo_pin!.runtime} instead of ${pr.agents[state.solo_agent!]!.runtime}`);
+      const isolated = checkRunAccess(effective, state.solo_agent, state);
       const waking = text !== undefined || state.end_reason !== "done";
       const blockers: string[] = [];
       if (state.recovery) {
@@ -540,7 +544,7 @@ program
         }
         try {
           const reviewer = resolveCallAgent(pr.home, effective.pipeline.reviewer, pr.name);
-          const probe = await preflightRuntimes(callProject(pr.home, reviewer, pr.dir, path.join(callsDir(pr.home), "preflight")));
+          const probe = isolated ? { errors: [] } : await preflightRuntimes(callProject(pr.home, reviewer, pr.dir, path.join(callsDir(pr.home), "preflight")));
           blockers.push(...probe.errors);
         } catch (error) {
           blockers.push((error as Error).message);
@@ -549,7 +553,8 @@ program
       if (blockers.length && state.solo_agent && !effective.agents[state.solo_agent]) fail(blockers.join("\n"));
       if (text !== undefined || state.end_reason !== "done") assertResumeRoster(pr, state);
       // A solo run needs only its own agent's runtime, as when it started.
-      await preflight(state.solo_agent ? onlyAgent(soloProject(effective, state.solo_agent), state.solo_agent) : pr, blockers);
+      if (isolated && blockers.length) fail(blockers.join("\n"));
+      if (!isolated) await preflight(state.solo_agent ? onlyAgent(soloProject(effective, state.solo_agent), state.solo_agent) : pr, blockers);
       if (!state.end_reason && runIsAlive(state, pr)) fail(`Run ${runLabel(state)} is still running (pid ${state.pid}).`);
       const reopen = text !== undefined;
       if (reopen && state.end_reason !== "done")

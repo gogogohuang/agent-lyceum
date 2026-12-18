@@ -203,6 +203,7 @@ export interface RunSummary {
 }
 
 export interface RunOptions {
+  isolated?: boolean;
   project: ResolvedProject;
   /** Name for a new run: already decided and not used by another run of the project. */
   name?: string;
@@ -491,6 +492,7 @@ export class RunSession {
         ...(reviewTarget ? { review_target: reviewTarget } : {}),
         mail_layout: layout,
         workspace_mode: stateMode,
+        ...(opts.isolated ? { isolated: true } : {}),
         solo_agent: soloName,
         lead_workspace: concurrent ? true : undefined,
         ...(plan.taskBranch !== undefined
@@ -1202,6 +1204,7 @@ export class RunSession {
       project: aproject,
       agent,
       workDir,
+      ...(state.isolated ? { isolated: "implement" as const } : {}),
       workspace: spaces[agent.name],
       systemPrompt,
       // Always overridden per attempt with redo/retry assembly; keep the field for WakeInput typing.
@@ -1551,7 +1554,7 @@ export class RunSession {
         });
         if (result.ok) {
           attempts.set(agent.name, finishAttempt(runDir, att.id, "output_ready"));
-          if (agent.resume && !result.sessionId && !state.sessions[sessionKey] && !noSessionNoted.has(agent.name)) {
+          if (!state.isolated && agent.resume && !result.sessionId && !state.sessions[sessionKey] && !noSessionNoted.has(agent.name)) {
             noSessionNoted.add(agent.name);
             this.note(`${agent.name} has resume: true but its ${c.runtime} CLI reported no session id, so every wake-up starts a fresh session.`);
           }
@@ -1934,7 +1937,7 @@ export class RunSession {
         }
       }
       this.doneMessage = { subject: route.done.subject, body: route.done.body };
-      this.openPrRequested = route.done.meta.open_pr === true;
+      this.openPrRequested = !this.opts.isolated && route.done.meta.open_pr === true;
       const resolved = resolveDoneOutcome(must(contract, "completion contract of the done report"), state.done_rejections ?? 0, state.blocked_integrations ?? [], verified?.failure, gateFailure);
       this.doneOutcome = resolved.outcome;
       this.doneNote = resolved.note;
@@ -1994,7 +1997,7 @@ export class RunSession {
       }
     }
     say(`  verifying ${project.lead}'s done: ${verify.commands.map((c) => c.name).join(", ")}`);
-    const out = await runVerify(verify, runDir, state.verify, { cwd, signal: this.opts.signal, ...this.opts.verifyTiming }, {
+    const out = await runVerify(verify, runDir, state.verify, { cwd, access: { home: project.home, isolated: !!state.isolated, root: this.leadSpace?.root }, signal: this.opts.signal, ...this.opts.verifyTiming }, {
       start: (name) => log("verify-start", { name }),
       end: (c) => log("verify-end", { name: c.name, exit: c.exit, ms: c.ms, timed_out: c.timed_out, ...(c.error ? { error: c.error } : {}) }),
     });

@@ -1,3 +1,4 @@
+import { isolatedWake } from "./isolated.js";
 import { requireRuntimeAccess } from "../runtime-access.js";
 import fs from "node:fs";
 import path from "node:path";
@@ -23,7 +24,12 @@ export function buildInvocation(input: WakeInput): Invocation {
 export const realInvoker: Invoker = async (input) => {
   let inv: Invocation;
   try {
-    requireRuntimeAccess(input.project.home);
+    requireRuntimeAccess(input.project.home, !!input.isolated);
+    if (input.isolated) {
+      const result = await isolatedWake(input, buildInvocation);
+      if (!result.ok && result.error) result.error = "Isolated CLI failed (" + (result.kind ?? "unknown") + ", exit " + result.exitCode + ")";
+      return result;
+    }
   } catch (e) {
     return { ok: false, text: "", exitCode: null, timedOut: false, error: (e as Error).message, kind: "config" };
   }

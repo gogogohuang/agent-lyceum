@@ -3,7 +3,7 @@ import { commandPassed } from "./verify.js";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { loadProjectRaw, type ResolvedProject, resolveProject } from "./config.js";
+import { loadGlobal, loadProjectRaw, type ResolvedProject, resolveProject } from "./config.js";
 import { evaluateReviewGate, type GateFacts, type GateReason } from "./delivery-gate.js";
 import type { LedgerEntry } from "./review-ledger.js";
 import { NAME_RE } from "./paths.js";
@@ -136,7 +136,8 @@ export function collectFacts(input: { home: string; project: string; implRunId: 
     if (solo) {
       const commands = project.verify?.commands ?? [];
       const required = criteria(parts);
-      if (!required.length) out.verifyError = "Empty task or follow-up";
+      if (!!state.isolated !== (loadGlobal(input.home).runtime_access === "require-read-isolation")) out.verifyError = "Isolation mode changed";
+      else if (!required.length) out.verifyError = "Empty task or follow-up";
       else if (!commands.length || !last?.passed || last.commands_digest !== digestOf(commands) ||
           last.commands.length !== commands.length || last.commands.some((r, i) => !commandPassed(r) || r.name !== commands[i]?.name || r.command_digest !== digestOf(commands[i]))) {
         out.verifyError = "Missing, failed or changed verify commands";

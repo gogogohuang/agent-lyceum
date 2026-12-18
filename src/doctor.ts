@@ -1,3 +1,6 @@
+import { checkRunAccess } from "./isolation-policy.js";
+import { defaultSoloAgent } from "./solo.js";
+import { loadGlobal } from "./config.js";
 import { runtimeAccess } from "./runtime-access.js";
 import fs from "node:fs";
 import os from "node:os";
@@ -210,7 +213,17 @@ function hasPipelineKey(project: ResolvedProject): boolean {
 export async function diagnoseProject(project: ResolvedProject, opts: ProbeOptions = {}): Promise<DoctorReport> {
   const checks: DoctorCheck[] = [];
   const access = runtimeAccess(project.home);
-  checks.push({ level: access.allowed ? "warn" : "error", subject: "runtime_access", message: access.message });
+  const isolated = loadGlobal(project.home).runtime_access === "require-read-isolation";
+  if (isolated) {
+    try {
+      checkRunAccess(project, defaultSoloAgent(project));
+      checks.push({ level: "ok", subject: "runtime_access", message: "macOS isolated Solo and reviewer CLI probes passed. Relay connectivity is not tested." });
+    } catch (error) {
+      checks.push({ level: "error", subject: "runtime_access", message: "Default launch unsupported: " + (error as Error).message });
+    }
+  } else {
+    checks.push({ level: access.allowed ? "warn" : "error", subject: "runtime_access", message: access.message });
+  }
   const v = validateProject(project);
   for (const i of v.issues) checks.push({ level: i.level === "error" ? "error" : "warn", subject: "config", message: i.message });
   if (!v.issues.length) checks.push({ level: "ok", subject: "config", message: "Configuration is valid." });
@@ -316,7 +329,7 @@ export async function diagnoseProject(project: ResolvedProject, opts: ProbeOptio
 
   for (const f of teamRunFindings(project)) checks.push({ level: f.level, subject: "team", message: f.message });
 
-  const runtimes = await probeProjectRuntimes(project, opts, true);
+  const runtimes = isolated ? [] : await probeProjectRuntimes(project, opts, true);
   checks.push(...judgeRuntimes(project, runtimes));
   checks.push({ level: "info", subject: "login", message: "Login status is unknown: agent-lyceum does not read credentials, and the CLIs offer no read-only login check it can rely on." });
   if (runtimesUsed(project, true).includes("cursor")) {

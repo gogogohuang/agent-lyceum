@@ -20,7 +20,7 @@ Give a task to a **team of agents** (Claude Code, Codex and/or Cursor) instead o
 
 Requires Node 22+, plus the runtime CLIs you use on your `PATH` and logged in: `claude` (Claude Code), `codex` (Codex), and/or `agent` (Cursor). macOS and Linux (Linux needs `bwrap` for OS sandboxing); Windows only gets warnings.
 
-**Before running agents**, consider that agents and reviewers can read other projects and credentials and send data to providers. Only if you accept this risk, set `runtime_access: i-trust-this-host-and-providers-without-read-isolation` at the top of your home’s `team.yaml`. Missing consent or `require-read-isolation` blocks launch. Context roots and sharedMemory only select inputs.
+**Before running agents**, consider that agents and reviewers can read other projects and credentials and send data to providers. Only if you accept this risk, set `runtime_access: i-trust-this-host-and-providers-without-read-isolation` at the top of your home’s `team.yaml`. Missing consent blocks launch. [Isolated Solo on macOS](docs/specs/37-trusted-environment.md) supports `require-read-isolation` with a separate reviewer and local model relays. Context roots and sharedMemory only select inputs.
 
 ```bash
 # on your own repo:

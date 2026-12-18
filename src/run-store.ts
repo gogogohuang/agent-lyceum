@@ -183,6 +183,8 @@ export interface RunState {
   task_sent?: true;
   /** Set when the run was started with `run --agent <name>`: that member works alone (a resumed run keeps it). */
   solo_agent?: string;
+  /** Pin OS isolation across retries, resume, review and delivery checks. */
+  isolated?: true;
   recovery?: string;
   /** Agents whose finished work could not be brought into the repo yet; their work is kept on their branch. */
   blocked_integrations?: { agent: string; branch: string; reason: string; report: string }[];

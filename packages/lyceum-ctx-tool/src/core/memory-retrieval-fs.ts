@@ -108,12 +108,13 @@ export function darwinNoFollowAvailable(): boolean {
     const rootFd = fs.openSync("/", O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_NONBLOCK);
     fs.closeSync(rootFd);
 
-    process.chdir("/private");
+    // Use a fixed system tool directory accessible inside the Solo sandbox.
+    process.chdir("/bin");
     const beneath = O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_RESOLVE_BENEATH | O_NONBLOCK;
     const dot = fs.openSync(".", beneath);
     fs.closeSync(dot);
     try {
-      const escaped = fs.openSync("../private", beneath);
+      const escaped = fs.openSync("../bin", beneath);
       fs.closeSync(escaped);
       darwinCapability = false;
       return false;
