@@ -405,6 +405,8 @@ Reviewer 需在最後一行 `REVIEW_VERDICT:` 前提供一行 `REVIEW_EVIDENCE:`
 
 只讀取既有紀錄，篩選後取最近 n 個 solo run。依 playbook 分組，比較宣告一致率、信心分布、與基準不同的選擇、完成率、輪數、退回次數和 token。只用計畫來源的選擇做比較。另列審查品質、各階段用量和時間、每種 context 的項目數、位元組數與被捨棄數。審查成本只涵蓋有紀錄的呼叫，標為 `partial`。缺資料顯示 `n/a`。未分類的 `unclassified` 獨立計算，少於五筆標「樣本不足」。結果只代表相關性。
 
+只計實作任務，取最近 n 筆前先排除 tidy 與純審查。同一任務的 v2 review ID 只計一次。`nextPassRate` 只看首輪退回後的第二次判定，未核對交付資格。`manifestCoverage` 以不重複的已記錄 wake 輪次為分母，計算可讀且輪次相符的 context manifest 覆蓋率。缺漏列出 run、輪次與原因。舊 run 可能沒有 manifest。缺少首輪時排除該任務的計畫比較。
+
 ### eval tasks
 
 `eval tasks [-p name] [--window n] [--run id] [--json]` 從已結束 run 既有的紀錄，列出每個任務的成本與交付品質。不呼叫模型，也不寫入任何東西。

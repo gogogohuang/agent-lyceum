@@ -7,7 +7,7 @@ import { buildSoloReport, formatSolo } from "../src/eval-solo.js";
 import type { LedgerEntry } from "../src/review-ledger.js";
 let env: TestEnv;
 afterEach(() => env.cleanup());
-function seed(id: string, playbook: Plan["playbook"]) {
+function seed(id: string, playbook: Plan["playbook"], extra = {}) {
   const dir = path.join(env.project().paths.runs, id);
   const at = "2026-12-17T00:00:00Z";
   write(
@@ -27,6 +27,7 @@ function seed(id: string, playbook: Plan["playbook"]) {
         { round: 1, at, duration_ms: 30, output_tokens: 7 },
         { round: 2, at: "2026-12-17T00:00:02Z", duration_ms: 50, output_tokens: 4 },
       ],
+      ...extra,
     }),
   );
   const plan: Plan = {
@@ -60,20 +61,21 @@ function seed(id: string, playbook: Plan["playbook"]) {
     }),
   );
 }
-it("groups unclassified separately, compares only plan choices and reports review and wake coverage", () => {
+it("deduplicates ledger reviews, separates unclassified runs and compares only plan choices", () => {
   env = makeEnv();
   seed("one", "fix");
   seed("two", "unclassified");
   const entry = {
     v: 2,
     impl_run_id: "one",
+    review_id: "first",
     verdict: "changes_requested",
     findings: { blocking: 1, nit: 1, in_scope: 1, out_of_scope: 1 },
     usage: { outputTokens: 3 },
     verdict_adjusted: false,
   } as LedgerEntry;
   const loaded = loadEvalRuns(env.project().paths.runs, "lead");
-  const input = { ...loaded, ledger: { entries: [entry, { ...entry, verdict: "pass" as const, verdict_adjusted: true }], corrupt: false } };
+  const input = { ...loaded, ledger: { entries: [entry, entry, { ...entry, review_id: "second", verdict: "pass" as const, verdict_adjusted: true }], corrupt: false } };
   const report = buildSoloReport(input);
   expect(report.groups.map((g) => g.playbook).sort()).toEqual(["fix", "unclassified"]);
   expect(formatSolo(report)).toContain("樣本不足");
@@ -83,6 +85,7 @@ it("groups unclassified separately, compares only plan choices and reports revie
     n: 1,
     declaredAgreement: 1,
     changedRate: 1,
+    manifestCoverage: { expected: 2, rate: 0.5, gaps: [{ run: "one", round: 2, reason: "missing" }] },
     review: { nitRate: 0.5, outOfScopeRate: 0.5, adjustedRate: 0.5, nextPassRate: 1, reasons: { "no-findings": 1 } },
     loaded: { skill: { items: 1, bytes: 10, dropped: 1 } },
     cost: {
@@ -92,4 +95,32 @@ it("groups unclassified separately, compares only plan choices and reports revie
       review: { coverage: "partial", outputTokens: 6 },
     },
   });
+});
+
+it("excludes tidy and pure review before windowing but keeps reopened implementations", () => {
+  env = makeEnv();
+  const target = { base: "a".repeat(40), head: "b".repeat(40) };
+  seed("impl", "fix", { review_target: target });
+  seed("tidy", "fix", { tidy: true });
+  seed("review", "fix", { review_target: target, wakes: [{ round: 1, error: "interrupted" }, { round: 2, read_only: true }] });
+  const loaded = loadEvalRuns(env.project().paths.runs, "lead");
+  const input = { ...loaded, runs: loaded.runs.sort((a, b) => a.id.localeCompare(b.id)), ledger: { entries: [], corrupt: false } };
+  expect(buildSoloReport(input).runs).toEqual(["impl"]);
+  expect(buildSoloReport({ ...input, window: 1 }).runs).toEqual(["impl"]);
+  expect(() => buildSoloReport({ ...input, run: "review" })).toThrow(/Unknown/);
+});
+
+it("counts only matching manifests and never substitutes a later round for the first", () => {
+  env = makeEnv();
+  seed("one", "fix");
+  const root = path.join(env.project().paths.runs, "one", "stages");
+  const row = JSON.stringify({ round: 2, persona_selected: null, items: [], missing_skills: [] });
+  for (const round of [1, 2, 3]) write(path.join(root, "assemble-r" + round, "context-manifest.json"), row);
+  const loaded = loadEvalRuns(env.project().paths.runs, "lead");
+  const report = buildSoloReport({ ...loaded, ledger: { entries: [], corrupt: false } });
+  expect(report.groups[0]).toMatchObject({
+    manifestCount: 1, changedRate: null,
+    manifestCoverage: { expected: 2, rate: 0.5, gaps: [{ run: "one", round: 1, reason: "invalid" }] },
+  });
+  expect(formatSolo(report)).toContain("manifests=1/2");
 });

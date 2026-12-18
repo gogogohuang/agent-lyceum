@@ -1,8 +1,7 @@
-import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import type { EvalRun } from "./eval-metrics.js";
-import { attemptTokens, loggedSendBacks, type Ledger } from "./eval-tasks.js";
+import { attemptTokens, ledgerEntriesFor, loggedSendBacks, taskKind, type Ledger } from "./eval-tasks.js";
 import { pickEvalRunById } from "./eval-wakes.js";
 import { isRealDir, readRegularFileCappedNoFollow } from "./fs-util.js";
 import { loadRunState } from "./run-store.js";
@@ -25,22 +24,35 @@ const manifest = z.object({
     }),
   ),
 });
-function manifests(dir: string) {
-  const root = path.join(dir, "stages");
-  if (!isRealDir(root)) return [];
-  return fs
-    .readdirSync(root, { withFileTypes: true })
-    .flatMap((e) => {
-      if (!e.isDirectory() || !/^assemble-r\d+$/.test(e.name)) return [];
-      const read = readRegularFileCappedNoFollow(path.join(root, e.name, "context-manifest.json"), 8 * 1024 * 1024);
-      if (!read.ok || read.truncated) return [];
-      try {
-        return [manifest.parse(JSON.parse(read.buf.toString("utf8")))];
-      } catch {
-        return [];
-      }
-    })
-    .sort((a, b) => a.round - b.round);
+type SoloRun = EvalRun & { state: ReturnType<typeof loadRunState> };
+type ManifestGap = { run: string; round: number; reason: "missing" | "invalid" | "unreadable" };
+
+function manifests(run: SoloRun, gaps: ManifestGap[]) {
+  const root = path.join(run.runDir!, "stages");
+  const rounds = new Set((run.state.wakes ?? []).map((w) => w.round));
+  const rows: z.infer<typeof manifest>[] = [];
+  const hasRoot = isRealDir(root);
+  for (const round of rounds) {
+    const dir = path.join(root, "assemble-r" + round);
+    const gap = (reason: ManifestGap["reason"]) => gaps.push({ run: run.id, round, reason });
+    if (!hasRoot || !isRealDir(dir)) {
+      gap("missing");
+      continue;
+    }
+    const read = readRegularFileCappedNoFollow(path.join(dir, "context-manifest.json"), 8 * 1024 * 1024);
+    if (!read.ok) {
+      gap(read.reason === "open_error:ENOENT" ? "missing" : "unreadable");
+      continue;
+    }
+    try {
+      const row = read.truncated ? null : manifest.parse(JSON.parse(read.buf.toString("utf8")));
+      if (row?.round === round) rows.push(row);
+      else gap("invalid");
+    } catch {
+      gap("invalid");
+    }
+  }
+  return rows;
 }
 
 function reviewMs(dir: string) {
@@ -116,7 +128,8 @@ function histogram(values: string[]) {
   for (const value of values) counts.set(value, (counts.get(value) ?? 0) + 1);
   return Object.fromEntries(counts);
 }
-function group(playbook: string, runs: EvalRun[], ledger: Ledger) {
+function group(playbook: string, runs: SoloRun[], ledger: Ledger) {
+  const gaps: ManifestGap[] = [];
   const loaded: Record<string, { items: number; bytes: number; dropped: number }> = {};
   const personas: string[] = [],
     missingSkills: string[] = [],
@@ -134,14 +147,13 @@ function group(playbook: string, runs: EvalRun[], ledger: Ledger) {
     manifestCount = 0;
   for (const run of runs) {
     const dir = run.runDir!;
-    const state = loadRunState(dir);
+    const state = run.state;
     const plan = run.plan;
-    const reviews = ledger.entries.filter((e) => e.impl_run_id === run.id && e.v === 2);
+    const reviews = ledgerEntriesFor(ledger.entries, run.id).filter((e) => e.v === 2);
     if (state.review) exhausted.push(state.review === "exhausted");
     if (state.review === "skipped") reasons.push(state.review_reason ?? "unknown");
     if (reviews[0]?.verdict === "changes_requested" && reviews[1]) nextPass.push(reviews[1].verdict === "pass");
     for (const e of reviews) {
-      if (e.v !== 2) continue;
       if (e.findings) {
         findings += e.findings.nit + e.findings.blocking;
         nit += e.findings.nit;
@@ -153,7 +165,7 @@ function group(playbook: string, runs: EvalRun[], ledger: Ledger) {
     add(cost.review, undefined, reviewMs(dir));
     add(cost.classify, plan?.common_agent?.usage, plan?.common_agent?.duration_ms);
     costs(dir, state, cost);
-    const wakes = manifests(dir);
+    const wakes = manifests(run, gaps);
     for (const m of wakes) {
       manifestCount++;
       personas.push(m.persona_selected ?? "none");
@@ -170,7 +182,7 @@ function group(playbook: string, runs: EvalRun[], ledger: Ledger) {
     if (plan.declared_playbook) declared.push(plan.declared_playbook === playbook);
     if (plan.confidence !== null) confidence.push(plan.confidence);
     // The first assembly describes the initial decision. Later directives must not change that comparison.
-    const first = wakes[0];
+    const first = wakes.find((m) => m.round === 1);
     if (plan.source !== "common-agent" || !first) continue;
     const items = first.items.filter((x) => x.plan_id === plan.plan_id);
     if (items.length !== first.items.length) continue;
@@ -226,6 +238,7 @@ function group(playbook: string, runs: EvalRun[], ledger: Ledger) {
     },
     cost,
     manifestCount,
+    manifestCoverage: { expected: manifestCount + gaps.length, rate: ratio(manifestCount, manifestCount + gaps.length), gaps },
     loaded,
     personas: histogram(personas),
     missingSkills: histogram(missingSkills),
@@ -241,8 +254,18 @@ export function buildSoloReport(input: {
   window?: number;
   run?: string;
 }) {
-  let runs = input.runs.filter((r) => r.solo && r.runDir);
-  if (input.run) runs = [pickEvalRunById({ runs }, input.run)];
+  let skipped = input.skipped;
+  let runs: SoloRun[] = [];
+  for (const run of input.runs) {
+    if (!run.solo || !run.runDir || (input.run && input.run !== run.id)) continue;
+    try {
+      const state = loadRunState(run.runDir);
+      if (taskKind(state) === "task") runs.push({ ...run, state });
+    } catch {
+      skipped++;
+    }
+  }
+  if (input.run) pickEvalRunById({ runs }, input.run);
   if (input.playbook) runs = runs.filter((r) => r.playbook === input.playbook);
   if (input.window) runs = runs.slice(-input.window);
   const groups = [...new Set(runs.map((r) => r.playbook))].sort().map((p) =>
@@ -255,7 +278,7 @@ export function buildSoloReport(input: {
   return {
     runs: runs.map((r) => r.id),
     groups,
-    skipped: input.skipped,
+    skipped,
     inFlight: input.inFlight,
     ledger: input.ledger.error || input.ledger.corrupt ? "partial" : "ok",
     reviewCost: "partial",
@@ -280,7 +303,7 @@ export function formatSolo(report: ReturnType<typeof buildSoloReport>) {
     for (const [stage, c] of Object.entries(g.cost))
       lines.push(`  ${stage} ms=${c.durationMs ?? "n/a"} ${TOKEN_FIELDS.map((k) => k + "=" + (c[k] ?? "n/a")).join(" ")}`);
     lines.push(
-      `  manifests=${g.manifestCount} loaded=${JSON.stringify(g.loaded)} personas=${JSON.stringify(g.personas)} missing=${JSON.stringify(g.missingSkills)}`,
+      `  manifests=${g.manifestCount}/${g.manifestCoverage.expected} loaded=${JSON.stringify(g.loaded)} personas=${JSON.stringify(g.personas)} missing=${JSON.stringify(g.missingSkills)}`,
     );
   }
   return lines.join("\n");

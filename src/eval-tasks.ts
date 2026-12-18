@@ -229,7 +229,7 @@ function statuses(s: RunState, runtimeOf: (w: RunState["wakes"][number]) => stri
 }
 
 /** This run's entries in the review ledger (spec 35.4), once per `review_id`, in the order they were written. */
-function ledgerEntriesFor(entries: readonly LedgerEntry[], runId: string): LedgerEntry[] {
+export function ledgerEntriesFor(entries: readonly LedgerEntry[], runId: string): LedgerEntry[] {
   return [...new Map(entries.filter((e) => e.impl_run_id === runId).map((e) => [e.review_id, e])).values()];
 }
 
@@ -413,6 +413,10 @@ function isReviewRun(s: RunState): boolean {
   return s.review_target !== undefined && (s.wakes ?? []).every((w) => w.read_only === true || w.error === "interrupted");
 }
 
+export function taskKind(state: RunState) {
+  return state.tidy ? "tidy" : isReviewRun(state) ? "review" : "task";
+}
+
 function countBy<K extends string>(keys: readonly K[], values: K[]): Record<K, number> {
   const out = Object.fromEntries(keys.map((k) => [k, 0])) as Record<K, number>;
   for (const v of values) out[v] = (out[v] ?? 0) + 1;
@@ -481,7 +485,7 @@ export function buildTaskReport(input: { runs: EvalRun[]; skipped: number; inFli
     if (!run.runDir) continue;
     try {
       const state = loadRunState(run.runDir);
-      loaded.push({ run, state, kind: state.tidy ? "tidy" : isReviewRun(state) ? "review" : "task" });
+      loaded.push({ run, state, kind: taskKind(state) });
     } catch {
       skipped++;
     }
