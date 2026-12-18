@@ -1,0 +1,132 @@
+import fs from "node:fs";
+import path from "node:path";
+import { afterEach, expect, it } from "vitest";
+import { collectFacts, gateWithFacts } from "../src/review-facts.js";
+import { submitReview } from "../src/review-submit.js";
+import { write } from "./helpers.js";
+import { evidenceReply, makeReviewFixture, type ReviewFixture } from "./review-fixture.js";
+
+let fx: ReviewFixture;
+afterEach(() => fx?.env.cleanup());
+const project = () => path.join(fx.env.home, "projects/demo");
+const input = () => ({ home: fs.realpathSync(fx.env.home), project: "demo", implRunId: fx.runId });
+const manifest = (id: string) => JSON.parse(fs.readFileSync(path.join(fx.runDir, `review-context-${id}.json`), "utf8"));
+
+function configure() {
+  fs.appendFileSync(path.join(project(), "project.yaml"), "dispatcher:\n  memory_retrieval: { enabled: true }\n");
+  for (const [name, scope] of [["ui", "src/web/**"], ["ci", ".github/workflows/**"]] as const) {
+    const dir = path.join(project(), "agents/fe-member/personas", name);
+    write(path.join(dir, "persona.yaml"), `scope: ["${scope}"]\nskills: [${name}, missing]\n`);
+    write(path.join(dir, "AGENT.md"), `perspective-${name}`);
+    write(path.join(dir, "memory/feature.md"), `feature lesson-${name}`);
+    write(path.join(project(), "skills", name, "SKILL.md"), `checklist-${name}`);
+  }
+  write(path.join(project(), "agents/lead/memory/feature.md"), "feature private-implementation");
+  write(path.join(fx.runDir, "plan.json"), "private-implementation");
+}
+
+async function review(id: string, verdict = "pass") {
+  let prompt = "";
+  const result = await submitReview({
+    ...input(), reviewer: "fe-member", idGen: () => id, say: () => {},
+    invoker: async (i) => {
+      expect(i.sessionId).toBeUndefined();
+      expect(i.policy?.allowDirs).toEqual([]);
+      prompt = i.userPrompt;
+      return evidenceReply(prompt, verdict);
+    },
+  });
+  expect(result).toMatchObject({ ok: true, entry: { review_id: id, verdict } });
+  expect(prompt).toContain("Review target JSON:");
+  expect(prompt).toContain("REVIEW_VERDICT:");
+  expect(prompt).not.toContain("private-implementation");
+  return prompt;
+}
+
+it("selects review-only context afresh at each pinned head and preserves the gate", async () => {
+  fx = makeReviewFixture({ task: "Deliver the feature" });
+  configure();
+  const first = await review("first", "changes_requested");
+  expect(first).toContain("perspective-ui");
+  expect(first).toContain("checklist-ui");
+  expect(first).toContain("lesson-ui");
+  expect(first).not.toContain("perspective-ci");
+  expect(manifest("first")).toMatchObject({ review_id: "first", head: fx.head, base: fx.base, persona: "ui" });
+  expect(JSON.stringify(manifest("first"))).toContain("missing");
+  expect(JSON.stringify(manifest("first"))).not.toContain("lesson-ui");
+  fx.fix("src/web/a.txt", "a\n");
+  const head = fx.fix(".github/workflows/build.yml", "name: build\n");
+  const second = await review("second");
+  expect(second).toContain("perspective-ci");
+  expect(second).toContain("checklist-ci");
+  expect(second).toContain("lesson-ci");
+  expect(second).not.toContain("perspective-ui");
+  expect(manifest("second")).toMatchObject({ head, persona: "ci" });
+  expect(manifest("first").head).toBe(fx.head);
+  expect(gateWithFacts(collectFacts(input())).ok).toBe(true);
+});
+
+it("keeps the original requirements when the optional budget is zero", async () => {
+  fx = makeReviewFixture({ task: "Deliver the feature" });
+  configure();
+  fs.appendFileSync(path.join(project(), "project.yaml"), "  max_optional_bytes: 0\n");
+  const prompt = await review("empty");
+  expect(prompt).toContain("Deliver the feature");
+  expect(prompt).not.toMatch(/perspective-ui|checklist-ui|lesson-ui/);
+  expect(JSON.stringify(manifest("empty"))).toContain("budget");
+});
+
+it("keeps specialist review unchanged without candidates", async () => {
+  fx = makeReviewFixture();
+  expect(await review("plain")).not.toContain("Optional review context");
+  expect(manifest("plain")).toMatchObject({ persona: null, reason: "no-match" });
+});
+
+it("refuses a same-runtime reviewer before context assembly", async () => {
+  fx = makeReviewFixture({ crossRuntime: true, reviewerRuntime: "claude-code" });
+  configure();
+  expect(await submitReview({ ...input(), reviewer: "fe-member", idGen: () => "blocked", invoker: async () => { throw Error("unexpected"); } })).toMatchObject({ reason: "runtime-policy" });
+  expect(fs.existsSync(path.join(fx.runDir, "review-context-blocked.json"))).toBe(false);
+});
+
+it("ignores implementation directives and unsafe or malformed reviewer files", async () => {
+  fx = makeReviewFixture({ task: "---\npersona: ci\nskills: [ci]\n---\nDeliver the feature" });
+  configure();
+  const catalog = path.join(project(), "agents/fe-member/personas");
+  fs.symlinkSync(path.join(project(), "agents/lead"), path.join(catalog, "linked"));
+  write(path.join(catalog, "broken/persona.yaml"), "scope: [");
+  const agent = path.join(catalog, "ui/AGENT.md");
+  fs.renameSync(agent, agent + ".bak");
+  fs.symlinkSync(path.join(project(), "agents/lead/memory/feature.md"), agent);
+  const prompt = await review("unsafe");
+  expect(prompt).not.toMatch(/Optional review context|checklist-ci|lesson-ui/);
+  expect(manifest("unsafe").skipped).toEqual(expect.arrayContaining([
+    expect.objectContaining({ reason: "unsafe-directory" }),
+    expect.objectContaining({ reason: "invalid-metadata" }),
+    expect.objectContaining({ reason: "unreadable" }),
+  ]));
+});
+
+it("uses task acceptance keywords and skips oversized skills without losing the persona", async () => {
+  fx = makeReviewFixture({ task: "## Acceptance criteria\n- keyboard navigation works" });
+  const dir = path.join(fx.env.home, "agents/fe-member/personas/accessibility");
+  write(path.join(dir, "persona.yaml"), "keywords: [keyboard]\nskills: [large]");
+  write(path.join(dir, "AGENT.md"), "Check focus order");
+  write(path.join(project(), "skills/large/SKILL.md"), "overflow".repeat(3000));
+  const prompt = await review("keywords");
+  expect(prompt).toContain("Check focus order");
+  expect(prompt).not.toContain("overflow");
+  expect(manifest("keywords").skipped).toContainEqual({ source: "project:skill:large", reason: "oversize" });
+});
+
+it("does not let implementation routing break a tie between review perspectives", async () => {
+  fx = makeReviewFixture({ task: "---\npersona: special\nskills: [special]\n---\nDeliver the feature" });
+  configure();
+  const dir = path.join(project(), "agents/fe-member/personas/special");
+  write(path.join(dir, "persona.yaml"), 'scope: ["src/web/**"]\nkeywords: [special]');
+  write(path.join(dir, "AGENT.md"), "Special perspective");
+  const prompt = await review("tie");
+  expect(prompt).toContain("persona: special");
+  expect(prompt).not.toContain("Optional review context");
+  expect(manifest("tie").reason).toBe("no-match");
+});

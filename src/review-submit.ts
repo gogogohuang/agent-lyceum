@@ -1,3 +1,5 @@
+import { resolveProject } from "./config.js";
+import { reviewContext } from "./review-context.js";
 import { evidenceError, instructions } from "./review-evidence.js";
 import { runtimeAccess } from "./runtime-access.js";
 import { execFileSync } from "node:child_process";
@@ -161,7 +163,15 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
     // The same parts the digest was computed from (collectFacts), so the reviewer sees exactly what input_digest names.
     // From where the run's own work starts: commits that came in with a merge of the base branch are not what is under review.
     const from = c.patchBase ?? base;
-    const prompt = buildReviewPrompt({ parts: requirements, base: from, head, diffStat: git(repo, ["diff", "--stat", from, head]), diff: diffOrUndefined(repo, from, head), digest, structured });
+    let context: string | undefined;
+    if (solo) {
+      const paths = git(repo, ["diff", "--name-only", "-z", from, head]).split("\0").filter(Boolean);
+      const assembled = reviewContext(resolveProject(o.home, o.project), o.reviewer, requirements, paths);
+      context = assembled.text;
+      const manifest = { review_id: reviewId, head, base: from, input_digest: digest, ...assembled.manifest };
+      atomicWrite(path.join(c.runDir, `review-context-${reviewId}.json`), JSON.stringify(manifest, null, 2));
+    }
+    const prompt = buildReviewPrompt({ context, parts: requirements, base: from, head, diffStat: git(repo, ["diff", "--stat", from, head]), diff: diffOrUndefined(repo, from, head), digest, structured });
     if (c.target) prompt.system += "\n" + instructions(c.target, reviewId, c.state!.verify!.at(-1)!);
     const where = [
       `The change is checked out at \`${checkout}\` (detached at head ${head}). You start in an empty folder: read the files there by path, and run git as \`git -C ${checkout} …\`.`,

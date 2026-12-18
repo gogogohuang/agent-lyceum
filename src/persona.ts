@@ -48,8 +48,7 @@ export interface PersonaScore {
 }
 export const PERSONA_WEIGHTS = { scope: 0.5, keywords: 0.3, memory: 0.2 } as const;
 
-export function scorePersonas(taskText: string, candidates: PersonaInput[]): PersonaScore[] {
-  const paths = extractPaths(taskText);
+export function scorePersonas(taskText: string, candidates: PersonaInput[], paths = extractPaths(taskText)): PersonaScore[] {
   const text = taskText.toLowerCase();
   const scores = candidates.map((c): PersonaScore => {
     const globs = (c.meta?.scope ?? []).map(globToRegExp);

@@ -150,6 +150,18 @@ agent 設有 `fallback` 備援鏈（見[備援模型](configuration.zh-TW.md#備
 
 結果記在 run 上：`review`（`status --json` 的 `run.review`）與 `needs_human_review`。`pass`；`exhausted`（兩次 `changes_requested`）；`fail`；`skipped`（審查跑不起來：沒有 commit、fix 沒有任何變更，或 reviewer 被 runtime 政策拒絕）。不是 `pass` 的 run 仍以 `completed` 結束並帶 `needs_human_review: true`，`status` 會把它列在 `Needs review:`。**`completed` 不代表已審查，請看 `review`。** pipeline 的 run 不會自動開 PR，審查通過後再開。
 
+**Solo 審查 context（#310）。** 自動審查和手動 `review submit` 都依當輪固定的 patch base 與 head 重新組合 context。若要讓 `common-reviewer` 在審查 UI 時載入專業知識，請在 `projects/<project>/agents/common-reviewer/personas/ui/` 放入 `AGENT.md` 與以下 `persona.yaml`。全域 agent 庫也支援相同的目錄結構，專案設定優先。
+
+```yaml
+scope: ["src/web/**"]
+keywords: [keyboard, focus]
+skills: [accessibility-review]
+```
+
+scope 比對實際變更的路徑，keywords 比對路徑、原始任務與後續需求。總分為 0.5 × 路徑命中比例 + 0.3 × 關鍵字命中比例。最高分須達 0.3 並領先至少 0.1，否則沿用原本的審查提示。選中的 Persona 可載入專案或全域 Skill，開啟 `dispatcher.memory_retrieval.enabled` 後也會從該 Persona 的 `memory/` 選取相關片段。流程不讀取實作者的 plan，任務內的指令也不能強制指定審查角色。
+
+選用資料與必要需求分開標示，受 `dispatcher.max_optional_bytes` 限制（預設 16 KiB）。缺檔或超出預算就略過，保留既有權限、證據和判定規則。每輪的 head、評分、來源與略過原因記在 `runs/<run>/review-context-<review_id>.json`，不保存選入的原文。
+
 **Persona 與記憶。** 候選是專案 `agents/` 與全域 agent 庫底下有 `AGENT.md` 的目錄（正在執行的 agent 和所有 `*-reviewer` 除外）。`AGENT.md` 旁可放選用的 `agents/<name>/persona.yaml`，宣告 `scope`（對上任務提到路徑的 glob）與 `keywords`。分數是 `0.5 × scope + 0.3 × keywords + 0.2 × memory`，memory 是該 persona 記憶的最佳命中相對被掃描到的最高命中（除數不小於 8）。分數至少 0.35 且領先第二名至少 0.1 才載入；最多一個，否則都不載。memory 最多只加 0.2，所以只掃描「記憶滿分也有機會達 0.35」的 persona。任務檔開頭的 front matter 寫 `persona: <name>` 可強制指定，寫 `persona: none` 可關閉。每個後續任務檔（`resume <run> --task-file`）也可帶自己的 `persona:`（最新的優先）與 `skills:`（加到原任務的之後）；lyceum 為 review 修正自動產生的後續任務沒有這些行，所以不會改變任何東西。`persona.yaml` 解析失敗時會被忽略，並記在 manifest 的 `warnings`。記憶檢索的範圍是 agent 自己的記憶根目錄加上被選中 persona 的 `memory/`；沒設 `dispatcher.memory_retrieval` 時使用預設檢索設定。
 
 **Skill。** Skill 放在 config，不放在 repo：`projects/<name>/skills/<skill>/SKILL.md`（該專案）與 `<home>/skills/<skill>/SKILL.md`（所有專案；同名時專案的優先）。任務檔開頭的 front matter 寫 `skills: [a, b]` 指定，persona 也可在 `persona.yaml` 列自己的（`skills: ["a"]`，該 persona 被載入時才載）。每個 SKILL.md（超過 16 KB 會截斷）整份放進 `<skill name=… dir=…>` 區塊，`dir` 是該 skill 的資料夾，旁邊的腳本找得到。skill 只從它的 skills 資料夾內讀取（skill 資料夾或 SKILL.md 的連結若指到外面會被忽略）；沒有這個名字或讀不到檔案，都記為 missing，run 照常進行。`skills: ["a", b] # 註解` 可寫引號與行尾註解。lyceum 負責載入並記錄 skill，不會知道 agent 有沒有照做；runtime 自己載入的 skill（例如 repo 的 `.claude/skills`）不在記錄內。

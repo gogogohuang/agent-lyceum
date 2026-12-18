@@ -184,10 +184,17 @@ describe("solo pipeline", { timeout: 120_000 }, () => {
     ] });
     initGitRepo(env.repo);
     enablePipeline();
+    const persona = path.join(env.project().paths.agentsDir, "qa-member/personas/web");
+    write(path.join(persona, "AGENT.md"), "Check web behavior.");
+    write(path.join(persona, "persona.yaml"), 'scope: ["src/web/**"]');
     const r = t.sync(["run", "add a file", "--agent", "fe-member", "-p", "demo"]);
     expect(r.out).toContain("review: pass");
     expect(r.code).toBe(0);
     expect(lastRun()).toMatchObject({ outcome: "completed", review: "pass", needs_human_review: false });
+    const run = path.join(env.project().paths.runs, lastRun().run_id);
+    const manifests = fs.readdirSync(run).filter(name => name.startsWith("review-context-"));
+    expect(manifests).toHaveLength(1);
+    expect(JSON.parse(fs.readFileSync(path.join(run, manifests[0]!), "utf8"))).toMatchObject({ persona: "web", head: lastRun().result_branch?.head });
   });
 
   it("does not finish partial pending review under verify.cross_runtime; a refused review is left to a human", () => {
