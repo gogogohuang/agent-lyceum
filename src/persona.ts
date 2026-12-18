@@ -69,6 +69,6 @@ export function selectPersona(scores: PersonaScore[], o: { threshold?: number; m
   const margin = o.margin ?? PERSONA_SELECTION.margin;
   const [top, second] = scores;
   if (!top || top.total < threshold) return undefined;
-  if (second && top.total - second.total < margin) return undefined;
+  if (second && top.total - second.total + Number.EPSILON < margin) return undefined;
   return top.name;
 }

@@ -41,6 +41,16 @@ describe("persona scoring", () => {
     const b = { name: "b", meta: { scope: ["x/**"], keywords: [] }, memory: 0 };
     expect(selectPersona(scorePersonas("edit x/y.ts", [a, b]))).toBeUndefined();
   });
+  it("accepts an exact 0.1 lead despite rounding, but not a smaller lead", () => {
+    const paths = ["src/api/a.ts", "src/api/a.test.ts"];
+    const scores = scorePersonas(paths.join(" "), [
+      { name: "frontend", meta: { scope: ["src/**"], keywords: [], skills: [] }, memory: 0 },
+      { name: "testing", meta: { scope: ["src/**/*.test.*"], keywords: ["test", ".spec."], skills: [] }, memory: 0 },
+    ], paths);
+    expect(scores.map(s => s.total)).toEqual([0.5, 0.4]);
+    expect(selectPersona(scores)).toBe("frontend");
+    expect(selectPersona(scores, { margin: 0.100001 })).toBeUndefined();
+  });
   it("lets memory hits carry a persona without metadata", () => {
     const s = scorePersonas("whatever", [{ name: "m", memory: 1 }, { name: "n", memory: 0 }]);
     expect(s.find((x) => x.name === "m")?.total).toBeCloseTo(0.2);
