@@ -1,3 +1,5 @@
+import { loadRunState } from "../src/run-store.js";
+import { buildTaskReport } from "../src/eval-tasks.js";
 import path from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { makeEnv, write, type TestEnv } from "./helpers.js";
@@ -161,4 +163,98 @@ it("excludes a second pass by the writer even when the ledger claims a different
   const loaded = loadEvalRuns(env.project().paths.runs, "lead");
   const report = buildSoloReport({ ...loaded, ledger: { entries, corrupt: false } });
   expect(report.groups[0]!.review).toMatchObject({ nextRoundCount: 0, nextPassRate: null });
+});
+
+it("attributes a legacy fix once across rotated logs without charging a later follow-up", () => {
+  env = makeEnv();
+  const dir = path.join(env.project().paths.runs, "legacy");
+  const at = (n: number) => new Date(Date.UTC(2026, 11, 17, 0, 0, n)).toISOString();
+  const reopened = [{ at: at(2) }, { at: at(8) }];
+  seed("legacy", "fix", {
+    reopened,
+    rounds: 4,
+    ended_at: at(10),
+    wakes: [0, 4, 5, 9].map((n, i) => ({
+      round: i + 1, at: at(n), ok: true, runtime: "codex", duration_ms: 10, output_tokens: n,
+    })),
+  });
+  const start = { event: "stage-start", stage: "fix", ts: at(1) };
+  const end = { event: "stage-end", stage: "fix", ts: at(6), ok: true };
+  const reopen = { event: "reopen", ts: at(3) };
+  write(path.join(dir, "log.1.jsonl"), JSON.stringify(start));
+  function report(events: object[], tail = "") {
+    write(path.join(dir, "log.jsonl"), events.map(e => JSON.stringify(e)).join("\n") + tail);
+    const input = { ...loadEvalRuns(env.project().paths.runs, "lead"), ledger: { entries: [], corrupt: false } };
+    const tasks = buildTaskReport(input);
+    const solo = buildSoloReport(input).groups[0]!.cost;
+    return {
+      rounds: tasks.summary.delivery.reworkRounds,
+      stages: tasks.tasks[0]!.stages.filter(s => s.round > 0).map(s => s.stage),
+      fix: solo.fix.outputTokens,
+      implement: solo.implement.outputTokens,
+      ms: solo.fix.durationMs,
+    };
+  }
+  expect(report([reopen, end, { event: "reopen", ts: at(8) }])).toEqual({
+    rounds: 1, stages: ["implement", "fix", "fix", "implement"], fix: 9, implement: 9, ms: 20,
+  });
+  for (const result of [
+    report([reopen]), report([reopen, end], "\n{"), report([reopen, reopen, end]),
+    report([reopen, { ...end, ok: false }]), report([end]),
+    report([reopen, { ...end, ts: at(4) }]), report([reopen, { ...end, ts: at(9) }]),
+  ]) {
+    expect(result).toMatchObject({ rounds: 0, fix: null, implement: 18 });
+  }
+});
+
+it("reconciles the four legacy wakes without moving the later ordinary follow-up into fix", () => {
+  env = makeEnv();
+  const runs = env.project().paths.runs;
+  const dir = path.join(runs, "legacy-four");
+  const at = (ms: number) => new Date(Date.UTC(2026, 11, 17) + ms).toISOString();
+  const reopened = [{ at: at(300001) }, { at: at(400000) }];
+  seed("legacy-four", "fix", {
+    reopened, rounds: 4, ended_at: at(700000),
+    wakes: [
+      [100000, 69005, 7839], [150000, 23631, 1453], [360000, 56403, 6271], [600000, 194062, 12493],
+    ].map(([ms, duration_ms, output_tokens], i) => ({
+      round: i + 1, at: at(ms!), ok: true, runtime: i === 3 ? "codex" : "claude-code", duration_ms, output_tokens,
+    })),
+  });
+  function read(n: unknown, reopenMs = 300003, followUpOrdinal = 2) {
+    const events = [
+      { event: "stage-start", stage: "fix", ts: at(300000), round: 1 },
+      { event: "resume", rounds: 2, ts: at(300002) },
+      { event: "reopen", n, ts: at(reopenMs) },
+      { event: "stage-start", stage: "assemble", round: 3, ts: at(301000) },
+      { event: "wake", ok: true, ts: at(360000) },
+      { event: "stage-end", stage: "fix", ok: true, ts: at(370000) },
+      { event: "resume", rounds: 3, ts: at(400001) },
+      { event: "reopen", n: followUpOrdinal, ts: at(400002) },
+    ];
+    write(path.join(dir, "log.jsonl"), events.map(e => JSON.stringify(e)).join("\n"));
+    const input = { ...loadEvalRuns(runs, "lead"), ledger: { entries: [], corrupt: false } };
+    const task = buildTaskReport(input).tasks[0]!;
+    const cost = buildSoloReport(input).groups[0]!.cost;
+    expect(loadRunState(dir).reopened).toEqual(reopened);
+    return { rework: task.delivery.rework, stages: task.stages.filter(s => s.round > 0).map(s => s.stage), cost };
+  }
+  const oneFix = {
+    rework: 1, stages: ["implement", "implement", "fix", "implement"],
+    cost: { fix: { durationMs: 56403, outputTokens: 6271 }, implement: { durationMs: 286698, outputTokens: 21785 } },
+  };
+  expect(read(1)).toMatchObject(oneFix);
+  expect(read(undefined)).toMatchObject(oneFix);
+  // The ordinal must agree with state, and a wake cannot precede its logged reopen.
+  const noFix = {
+    rework: 0, stages: ["implement", "implement", "implement", "implement"],
+    cost: { fix: { durationMs: null, outputTokens: null }, implement: { durationMs: 343101, outputTokens: 28056 } },
+  };
+  for (const n of [2, 3, 0, -1, 1.5, "1", null]) {
+    expect(read(n), `reopen.n=${JSON.stringify(n)}`).toMatchObject(noFix);
+  }
+  // A later ordinary reopen can also contradict the earlier fix.
+  expect(read(1, 300003, 1)).toMatchObject(noFix);
+  expect(read(undefined, 300003, 1)).toMatchObject(noFix);
+  expect(read(1, 365000)).toMatchObject(noFix);
 });
