@@ -229,6 +229,7 @@ export interface RunState {
   active: Record<string, ActiveWake>;
   /** Finished wakes, oldest first. */
   wakes: WakeRecord[];
+  quota_resume?: { runId: string; dueAt: string; limit: 1; status: "pending" | "consumed" | "cancelled" };
   /** Set when the run stopped because an agent kept failing: who, the last error, how many times it was called. */
   failure?: RunFailure;
   /** Models cooling down after `rate_limit`/`quota` (`<runtime>/<model>` → until when); absent until one is. */
@@ -337,6 +338,10 @@ const WireState = z
     reviews: z.array(z.any()).optional(),
     implementers: z.array(z.any()).optional(),
     steps: z.array(z.object({ text: z.string(), done: z.boolean() })).optional(),
+    quota_resume: z.object({
+      runId: z.string(), dueAt: z.string().datetime(), limit: z.literal(1),
+      status: z.enum(["pending", "consumed", "cancelled"]),
+    }).optional(),
     failure: z
       .object({
         agent: z.string(),

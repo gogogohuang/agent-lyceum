@@ -74,6 +74,10 @@ If the agent has a `fallback` chain ([Fallback models](configuration.md#fallback
 
 ## resume
 
+Set `dispatcher.quota_resume: { enabled: true }` in project.yaml to opt in. If every attempt failed with quota or rate limiting and a reset time is known (`resets 4pm (Asia/Taipei)` or `try again at 11:14 PM`, local time without a zone), the CLI waits until one minute after reset, up to six hours. The round limit still applies. Each run gets one pending retry in state.json. A manual resume takes it immediately.
+
+The waiting CLI releases the run lock. Ctrl-C or `resume <id> --cancel-quota` cancels the retry (exit 130). After a crash, restart the waiter with `resume <id> --wait-quota` in the same project. An overdue retry runs immediately. No background scheduler runs while the CLI is down.
+
 **Usage:** `resume [run] ["follow-up"] [--task-file f] [--answer [--no-edit]] [--assume-defaults] [-p name]`
 
 Continue an interrupted or failed run, or reopen a finished one with a follow-up (each `run` is its own task; without a run, the newest run that is neither done nor running): same run dir, sessions and round count; the task is not re-sent and unread mail is picked up again. Refuses if the run is still alive. For a run that is already done it continues nothing: it prints the recorded outcome and result and exits with the code for that outcome (`0` completed, `2` partial/blocked, `1` failed; a run from before outcomes were recorded counts as an unverified `partial`, exit `2`). A run that ended idle or at `max_rounds` has no unread mail left unless you add some, so resuming it ends idle again (exit `2`). A run that is waiting for answers only continues once every open question has a valid answer; otherwise `resume` lists the missing ones and exits `3`.

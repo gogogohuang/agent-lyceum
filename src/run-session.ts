@@ -1,3 +1,4 @@
+import { pendingQuota, quotaDue } from "./quota-resume.js";
 import { requestId } from "./review-ledger.js";
 import { nextDeliveries, pinnedProject, reviewPreflight } from "./solo-delivery.js";
 import { saveVerification, checkRecovery, followupEvidence, record, requiredText, startRecovery } from "./recovery.js";
@@ -174,7 +175,7 @@ function lastPerModel(tried: Tried[]): TriedModel[] {
 }
 
 /** How one agent's wake-up ended. */
-type WakeOutcome = { ok: boolean; cancelled?: boolean; error?: string; attempts?: number; tried?: TriedModel[] };
+type WakeOutcome = { quotaDueAt?: number; ok: boolean; cancelled?: boolean; error?: string; attempts?: number; tried?: TriedModel[] };
 
 export interface RunSummary {
   runId: string;
@@ -333,6 +334,7 @@ export class RunSession {
   private pendingDoneFile: string | undefined;
   private doneOutcome: RunOutcome | undefined;
   private doneNote: string | undefined;
+  private quotaDueAt?: number;
   private failure: RunFailure | undefined;
   /** Models cooling down after a rate limit or quota error; one table for the run, shared by parallel wake-ups. */
   private readonly cooldowns: Cooldowns;
@@ -433,7 +435,9 @@ export class RunSession {
 
     let state: RunState;
     if (resume) {
-      state = { ...resume, max_rounds: roundLimit(resume, cfg.max_rounds), pid: process.pid, ended_at: undefined, end_reason: undefined, failure: undefined, workspace_mode: stateMode, outcome: undefined, outcome_note: undefined, verification: undefined, active: {}, wakes: [...resume.wakes], usage_baselines: staleBaselines(resume.usage_baselines, resume.usage_wakes, resume.wakes.length, Object.keys(resume.active ?? {})) };
+      const ticket = pendingQuota(resume);
+      state = { ...resume, ...(ticket ? { quota_resume: { ...ticket, status: "consumed" } } : {}), max_rounds: roundLimit(resume, cfg.max_rounds), pid: process.pid, ended_at: undefined, end_reason: undefined, failure: undefined, workspace_mode: stateMode, outcome: undefined, outcome_note: undefined, verification: undefined, active: {}, wakes: [...resume.wakes], usage_baselines: staleBaselines(resume.usage_baselines, resume.usage_wakes, resume.wakes.length, Object.keys(resume.active ?? {})) };
+      if (ticket) log("quota_wait_end", { reason: "resume" });
       // A wake that was running when the process died never finished; keep it in the history as interrupted.
       for (const [agent, a] of Object.entries(resume.active ?? {})) {
         state.wakes.push({
@@ -1603,7 +1607,7 @@ export class RunSession {
       return { ok: false, cancelled: true };
     }
     // The agent failed every time it was called: the run stops here (see settle) and its message stays unread for the resume.
-    return { ok: false, error: result?.error, attempts: calls, ...(chain ? { tried: lastPerModel(outcome.tried) } : {}) };
+    return { ok: false, quotaDueAt: cfg.quota_resume?.enabled ? quotaDue(outcome.tried, Date.now()) : undefined, error: result?.error, attempts: calls, ...(chain ? { tried: lastPerModel(outcome.tried) } : {}) };
   }
 
   /**
@@ -1974,6 +1978,10 @@ export class RunSession {
       const r = results[failedIdx];
       this.failure = { agent: failed.name, error: r?.error, attempts: r?.attempts ?? this.cfg.retry + 1, ...(r?.tried ? { tried: r.tried } : {}) };
       state.failure = this.failure;
+      const failures = results.filter(result => !result.ok && !result.cancelled);
+      if (failures.every(result => result.quotaDueAt !== undefined)) {
+        this.quotaDueAt = Math.max(...failures.map(result => result.quotaDueAt!));
+      }
       this.endReason = failed.name === project.lead ? "lead_failed" : "agent_failed";
       return;
     }
@@ -2412,6 +2420,11 @@ export class RunSession {
     state.outcome_note = outcomeNote;
     state.verification = this.doneVerification;
     state.ended_at = new Date().toISOString();
+    if (this.quotaDueAt && !state.quota_resume && !opts.signal?.aborted &&
+        (!state.max_rounds || state.rounds < state.max_rounds)) {
+      state.quota_resume = { runId, dueAt: new Date(this.quotaDueAt).toISOString(), limit: 1, status: "pending" };
+      log("quota_wait_start", state.quota_resume);
+    }
     const resultBranch = this.finishLead(endReason);
     if (state.recovery) record(runDir, "end", String(state.rounds) + ":" + state.ended_at, { round: state.rounds, head: state.result_branch?.head }, {
       endReason, outcome, steps: state.steps, result: state.result_branch, next: endReason !== "done" ? "resume" : outcome === "completed" && project.pipeline.reviewer ? "review" : "stop",

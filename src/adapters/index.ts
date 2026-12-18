@@ -1,3 +1,4 @@
+import { resetTime } from "../quota-resume.js";
 import { requireRuntimeAccess } from "../runtime-access.js";
 import fs from "node:fs";
 import path from "node:path";
@@ -43,6 +44,9 @@ export const realInvoker: Invoker = async (input) => {
   });
   // Failed CLI output may contain arbitrary prompt or tool bytes. Keep classification for retry/fallback.
   if (!result.ok && result.error && !result.timedOut && !result.cancelled) {
+    if (input.project.dispatcher.quota_resume?.enabled && (result.kind === "quota" || result.kind === "rate_limit")) {
+      result.quotaResetMs = resetTime(result.error, Date.now());
+    }
     result.error = `${inv.cmd} failed (${result.kind ?? "unknown"}, exit ${result.exitCode ?? "unavailable"})`;
   }
   if (input.classifyOnly && result.ok) {

@@ -205,6 +205,74 @@ describe("solo pipeline", { timeout: 120_000 }, () => {
     return loadRunState(path.join(runs, id!));
   };
 
+  it.each(["restart", "race", "cancel", "bounded", "fix", "signal"])("quota resume: %s", async mode => {
+    const t = setup({ calls: [
+      ...(mode === "fix" ? [
+        { agent: "fe-member", writes: { "src/web/new.txt": "first\n" }, mail: [{ type: "done", outcome: "completed" }] },
+        { agent: "qa-member", result: "FINDING: blocking in-scope | add a test\nREVIEW_VERDICT: changes_requested" },
+      ] : []),
+      { agent: "fe-member", fail: "quotaSoon" },
+      mode === "bounded" ? { agent: "fe-member", fail: "quotaSoon" } :
+        { agent: "fe-member", writes: { "src/web/new.txt": "x\n" }, mail: [{ type: "done", outcome: "completed" }] },
+      { agent: "qa-member", result: "Looks right.\nREVIEW_VERDICT: pass" },
+    ] });
+    initGitRepo(env.repo);
+    enablePipeline();
+    env.editProjectYaml(y => y.replace("  retry: 2", "  quota_resume: { enabled: true }\n  retry: 0"));
+    const original = t.start(["run", "quota", "--agent", "fe-member", "-p", "demo"]).catch(e => e);
+    await Promise.race([
+      vi.waitFor(() => expect(lastRun().quota_resume?.status).toBe("pending"), { timeout: 30000 }),
+      original.then(result => { throw new Error(result.stdout + result.stderr); }),
+    ]);
+    const state = lastRun();
+    expect(Date.parse(state.quota_resume!.dueAt)).toBeGreaterThan(Date.now());
+    const dir = path.join(env.project().paths.runs, state.run_id);
+    const args = ["resume", state.run_id, "-p", "demo"];
+    const count = () => Number(fs.readFileSync(path.join(env.root, "script.json.count"), "utf8"));
+    await vi.waitFor(() => expect(listRunLocks(env.project().paths.root)).toHaveLength(0));
+    if (mode === "signal") {
+      process.kill(state.pid!, "SIGTERM");
+      await original;
+      expect(lastRun().quota_resume?.status).toBe("cancelled");
+      return;
+    }
+    // Simulate a dead dispatcher and a reset during downtime.
+    process.kill(state.pid!, "SIGKILL");
+    await original;
+    expect(listRunLocks(env.project().paths.root)).toHaveLength(0);
+    state.quota_resume!.dueAt = new Date(Date.now() + (mode === "restart" ? 3000 : -1000)).toISOString();
+    saveRunState(dir, state);
+    const restore = [...args, "--wait-quota"];
+    if (mode === "cancel") {
+      expect(t.sync([...args, "--cancel-quota"]).code).toBe(130);
+      expect(t.sync(restore).code).toBe(1);
+      expect(lastRun().end_reason).toBe("cancelled");
+      expect(count()).toBe(1);
+      return;
+    }
+    if (mode === "race") {
+      const results = await Promise.allSettled([t.start(restore), t.start(args)]);
+      expect(results.some(r => r.status === "fulfilled"), JSON.stringify(results)).toBe(true);
+    } else {
+      const r = t.sync(restore);
+      if (mode !== "bounded") expect(r.code, r.err + r.out).toBe(0);
+    }
+    expect(lastRun().quota_resume?.status).toBe("consumed");
+    expect(t.sync(restore).code).toBe(1);
+    if (mode === "bounded") {
+      expect(lastRun().end_reason).toBe("lead_failed");
+      expect(count()).toBe(2);
+    } else {
+      expect(lastRun()).toMatchObject({ outcome: "completed", review: "pass" });
+      expect(count()).toBe(mode === "fix" ? 5 : 3);
+      if (mode === "fix") {
+        const events = readRecovery(dir);
+        expect(events.filter(e => e.source === "review").map(e => e.data.verdict)).toEqual(["changes_requested", "pass"]);
+        expect(events.filter(e => e.source === "followup")).toHaveLength(1);
+      }
+    }
+  });
+
   it.each([false, true])("reviews a finished solo run with the configured reviewer (default=%s)", useDefault => {
     const t = setup({ calls: [
       { agent: "fe-member", writes: { "src/web/new.txt": "x\n" }, mail: [{ type: "done", subject: "r", outcome: "completed" }] },
