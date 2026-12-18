@@ -2,7 +2,7 @@ import path from "node:path";
 import type { z } from "zod";
 import { manifest } from "./eval-manifest.js";
 import type { EvalRun } from "./eval-metrics.js";
-import { allWakes, attemptTokens, independentReviews, ledgerEntriesFor, loggedSendBacks, taskKind, type Ledger } from "./eval-tasks.js";
+import { allWakes, attemptTokens, independentReviews, ledgerEntriesFor, evalLog, taskKind, type Ledger } from "./eval-tasks.js";
 import { pickEvalRunById } from "./eval-wakes.js";
 import { isRealDir, readRegularFileCappedNoFollow } from "./fs-util.js";
 import { loadRunState } from "./run-store.js";
@@ -139,7 +139,8 @@ function group(playbook: string, runs: SoloRun[], ledger: Ledger) {
     const reviews = entries.filter((e) => e.v === 2);
     if (state.review) exhausted.push(state.review === "exhausted");
     if (state.review === "skipped") reasons.push(state.review_reason ?? "unknown");
-    const metrics = costs(dir, state, cost);
+    const log = evalLog(dir, state);
+    const metrics = costs(dir, { ...state, reopened: log.reopened }, cost);
     if (
       !conflicts.length && !ledger.corrupt && !ledger.error &&
       reviews[0]?.verdict === "changes_requested" && reviews[0].attempt_no === 1 && reviews[1]?.attempt_no === 2 &&
@@ -188,7 +189,7 @@ function group(playbook: string, runs: SoloRun[], ledger: Ledger) {
       !items.some((x) => x.kind === "persona" && x.origin === "directive") &&
       first.persona_selected !== plan.baseline.persona;
     const changed = personaChanged || JSON.stringify(skills) !== JSON.stringify(baseline);
-    const sent = loggedSendBacks(dir);
+    const sent = log.count;
     comparisons.push({
       changed,
       clean: run.clean,

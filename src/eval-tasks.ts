@@ -351,12 +351,31 @@ export function allWakes(s: RunState): RunState["wakes"] {
   return [...byRound.values()].sort((a, b) => a.round - b.round);
 }
 
-/** How often the run log says a `done` was sent back; null when there is no readable log to say. */
-export function loggedSendBacks(runDir: string): number | null {
-  return logSummary(runDir).count;
+type FixWindow = { start: number; reopen?: number; ambiguous: boolean };
+type Reopens = NonNullable<RunState["reopened"]>;
+
+// Older Solo pipelines logged the fix stage but did not persist review_fix.
+// Require one unambiguous reopen and all its wakes inside a successful stage.
+function markLegacyFix(state: RunState, reopened: Reopens, fix: FixWindow, end: number) {
+  const { start, reopen, ambiguous } = fix;
+  if (ambiguous || reopen === undefined || !(start <= reopen && reopen <= end)) return;
+  const index = reopened.findIndex(r => Date.parse(r.at) >= start);
+  const segment = reopened[index];
+  const next = reopened[index + 1];
+  if (!segment || segment.review_fix !== undefined || Date.parse(segment.at) > reopen) return;
+  if (next && !(Date.parse(next.at) > end)) return;
+
+  const wakes = allWakes(state).filter(w => w.at >= segment.at && (!next || w.at < next.at));
+  if (wakes.length && wakes.every(w => Date.parse(w.at) <= end)) {
+    reopened[index] = { ...segment, review_fix: true };
+  }
 }
 
-function logSummary(runDir: string, resumes?: number[]) {
+// Keep the inference local until both log segments have parsed successfully.
+export function evalLog(runDir: string, state: RunState, resumes?: number[]) {
+  const reopened = [...(state.reopened ?? [])];
+  const unavailable = { count: null, pipelineRounds: null, reopened: state.reopened };
+  let fix: FixWindow | undefined;
   let pipelineRounds: number | null = null;
   let count: number | null = null;
   let pendingResume: number | undefined;
@@ -364,13 +383,24 @@ function logSummary(runDir: string, resumes?: number[]) {
   for (const name of ["log.1.jsonl", "log.jsonl"]) {
     const read = readRegularFileCappedNoFollow(path.join(runDir, name), LOG_LIMIT);
     if (!read.ok && read.reason === "open_error:ENOENT") continue;
-    if (!read.ok || read.truncated) return { count: null, pipelineRounds: null };
+    if (!read.ok || read.truncated) return unavailable;
     for (const line of read.buf.toString("utf8").split("\n")) {
       if (!line.trim()) continue;
       try {
         const row = JSON.parse(line);
-        if (typeof row?.event !== "string" || !row.event.trim()) return { count: null, pipelineRounds: null };
-        if (row.event === "resume" && (!Number.isSafeInteger(row.rounds) || row.rounds < 0)) return { count: null, pipelineRounds: null };
+        if (typeof row?.event !== "string" || !row.event.trim()) return unavailable;
+        if (row.event === "resume" && (!Number.isSafeInteger(row.rounds) || row.rounds < 0)) return unavailable;
+        if (state.solo_agent && !state.recovery && reopened.length) {
+          if (row.stage === "fix" && row.event === "stage-start") {
+            fix = { start: Date.parse(row.ts), ambiguous: !!fix };
+          } else if (fix && row.event === "reopen") {
+            if (fix.reopen !== undefined) fix.ambiguous = true;
+            fix.reopen = Date.parse(row.ts);
+          } else if (fix && row.stage === "fix" && row.event === "stage-end") {
+            if (row.ok === true) markLegacyFix(state, reopened, fix, Date.parse(row.ts));
+            fix = undefined;
+          }
+        }
         count ??= 0;
         if (SENT_BACK_EVENTS.has(row.event)) count++;
         if (pendingResume !== undefined && row.event !== "reopen") boundaries.push(pendingResume);
@@ -378,14 +408,14 @@ function logSummary(runDir: string, resumes?: number[]) {
         if (row.event === "resume" || row.event === "reopen" || row.event === "end") pipelineRounds = null;
         if (row.event === "stage-end" && row.stage === "pipeline" && Number.isSafeInteger(row.rounds) && row.rounds >= 0) pipelineRounds = row.rounds;
       } catch {
-        return { count: null, pipelineRounds: null };
+        return unavailable;
       }
     }
   }
   if (pendingResume !== undefined) boundaries.push(pendingResume);
   // Publish only after both log segments have parsed successfully.
   if (resumes) for (const round of boundaries) resumes.push(round);
-  return { count, pipelineRounds };
+  return { count, pipelineRounds, reopened };
 }
 
 /**
@@ -439,7 +469,7 @@ function toRow(run: EvalRun, s: RunState, diagnostics: MetricsDiagnostics, ledge
   // What could not be read may hold a newer verdict, so no review result can be trusted then (the gate refuses too).
   const review = !trustworthy ? "unknown" : (ledgerVerdict(s, current, runtimeOf, digest) ?? recorded.review);
   const resumes: number[] = [];
-  const log = run.runDir ? logSummary(run.runDir, resumes) : undefined;
+  const log = run.runDir ? evalLog(run.runDir, s, resumes) : undefined;
   const sentBack = log?.count ?? null;
   const pipeline: TaskRow["pipeline"] = s.solo_agent && s.review ? {
     rounds: s.review_rounds ?? log?.pipelineRounds ?? null,
@@ -454,7 +484,8 @@ function toRow(run: EvalRun, s: RunState, diagnostics: MetricsDiagnostics, ledge
   const recovery = s.solo_agent && run.runDir ? recoveryStatus(run.runDir, s) : undefined;
   const history = recovery?.history ?? trace([]);
   const { approvedReview, checks, ...status } = gateStatus(gate, ledger, run.id, reviewed);
-  const progress = delivery(s, reviews, trustworthy && independent, status.gate, status.gateReason,
+  const reopened = log?.reopened ?? s.reopened;
+  const progress = delivery({ ...s, reopened }, reviews, trustworthy && independent, status.gate, status.gateReason,
     approvedReview, trustworthy && independent ? checks : undefined, history, resumes, sentBack !== null);
   // One successful call may be accounted for by a ledger entry. Preserve failed
   // retries and unsubmitted calls separately, with no inferred token values.
@@ -476,7 +507,7 @@ function toRow(run: EvalRun, s: RunState, diagnostics: MetricsDiagnostics, ledge
     }
     classifyTokens[classifier.runtime] = row;
   }
-  const segments = [...(s.reopened ?? [])].reverse();
+  const segments = [...(reopened ?? [])].reverse();
   const elapsed = Date.parse(s.ended_at ?? "") - Date.parse(s.started_at);
   return {
     id: run.id,
