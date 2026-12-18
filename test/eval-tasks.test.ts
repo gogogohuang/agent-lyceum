@@ -501,6 +501,7 @@ describe("eval tasks: with #189's own delivery gate", () => {
     const loaded = loadEvalRuns(path.dirname(fx.runDir), "lead");
     const r = buildTaskReport({ ...loaded, repoDir: fx.env.repo, ledger: loadTaskLedger(fx.ledger), gate: () => gateWithFacts(facts()) });
     expect(r.tasks[0]).toMatchObject({ outcome: "partial", review: "pass", gate: "passed" });
+    expect(facts().checks).toMatchObject({ failed: 0, passed: expect.any(Number) });
     fs.writeFileSync(path.join(fx.runDir, "review-attempt"), "new-attempt");
     const stale = buildTaskReport({ ...loaded, repoDir: fx.env.repo, ledger: loadTaskLedger(fx.ledger), gate: () => gateWithFacts(facts()) });
     expect(stale.tasks[0]).toMatchObject({ outcome: "partial", review: "pass", gate: "rejected", gateReason: "invalid-evidence" });

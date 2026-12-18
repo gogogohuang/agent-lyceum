@@ -9,7 +9,7 @@ import { proposalsDir, recordsKindDir } from "./policy.js";
 import { renderedBytes, RECORDS_BUDGET, effectiveActive, listRecords, parseEntry } from "./records.js";
 import { maskCredentials } from "./redaction.js";
 
-const audit = z.object({
+export const proposalAudit = z.object({
   reviewer: z.string().min(1), runtime: z.string().min(1),
   decisions: z.array(z.object({
     id: z.string(), status: z.string(), accepted_as: z.string().optional(),
@@ -29,7 +29,7 @@ function reviews(project: ResolvedProject) {
     const raw = readRegularFileNoFollow(path.join(dir, name))?.toString();
     if (!raw?.startsWith("# Independent proposal review\n\n")) continue;
     try {
-      const { reviewer, runtime, decisions } = audit.parse(JSON.parse(raw.slice(raw.indexOf("\n"))));
+      const { reviewer, runtime, decisions } = proposalAudit.parse(JSON.parse(raw.slice(raw.indexOf("\n"))));
       for (const d of decisions) {
         if (d.status !== "accepted" || !d.verified || !d.evidence.length || d.accepted_as !== d.id ||
             d.origin.agent === reviewer || d.origin.runtime === runtime || d.origin.recovery?.eligible === false) continue;

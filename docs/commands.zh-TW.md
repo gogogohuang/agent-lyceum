@@ -467,6 +467,28 @@ metrics diagnostics  orphanRows=0  duplicateRows=0  badLines=0  truncatedReads=0
 Tokens are what each runtime reported, listed per runtime and never converted to money. (n/m) means only n of m attempts reported the value. Review tokens cover only the reviews recorded in the ledger. Review pass is not correctness, and differences between tasks are not causes.
 ```
 
+#### 交付、獨立判定與學習成效
+
+`eval tasks -p demo --observations cases.json --json` 可選擇讀入離線標註。省略檔案時只報既有觀測值。報表不啟動模型。請用不含敏感資料的識別碼。下方為虛構範例。
+
+- `stages` 將分類、各次 wake 與 ledger 審查連到 attempt、head、耗時和各 runtime 用量。審查時間只加總有紀錄的呼叫，成本仍為 partial。`delivery` 列出過期訊號、pipeline 結果、人工審查需求、復原關聯與決策／錯誤 ID。需要人工審查不代表已介入。
+- `summary.delivery` 以有連續獨立 v2 紀錄的已完成首審為分母。首輪退回均納入修正分母，另列未再審原因。成功須在不同的交付 head 再審通過且目前 gate 放行同一筆審查。重工計 review-fix 重開數。交付率以可判定 gate 為分母。必要 AC 只採當前核驗過的證據，包含任務整體檢查，另列漏查項目和缺證任務。無 session 恢復以明確 resume 後第一個實作輸入未沿用 session 的任務為分母，排除一般 follow-up，成功須 gate 放行。日誌或輸入缺漏時無法確認。
+- 每任務最多一筆獨立標註。相同案例、起始 commit、runtime/model 與預算，且基線和候選各一筆才配對。案例及預算依標註，起點和單一模型須與紀錄相符。差異為候選減基線，缺漏 token 欄位留 null。依獨立判定對照 gate 的誤放行與誤退回，缺判定列未知。少於五對標示樣本不足。
+- `learning` 串接提案審查、已驗證的 tidy 版本及更新後到撤銷前的 manifest。只有完整提示雜湊相符才確認已提供，截斷或版本無法確認列未知。另以人工標註的行為證據 ID 計採用。每次更新（已驗證的 tidy history SHA-256）、同一觸發條件、同一任務只標註一次。再犯無法判定填 null。分母包含所有同觸發且可判定的任務，另列未載入。前後配對要求基線在更新前結束。沒有標註就不推定再犯率。
+
+```json
+{
+  "v": 1,
+  "cases": [
+    { "run": "before", "case": "retry", "start": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "model": "codex/model", "budget": "2-rounds", "arm": "baseline", "truth": "fail", "source": "test", "evidence": "test-1" },
+    { "run": "after", "case": "retry", "start": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "model": "codex/model", "budget": "2-rounds", "arm": "candidate", "truth": "pass", "source": "human", "evidence": "audit-2" }
+  ],
+  "learning": [
+    { "run": "after", "update": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "trigger": "timeout", "repeated": false, "evidence": "test-2", "behaviorEvidence": "trace-1" }
+  ]
+}
+```
+
 ### eval context
 
 稽核組成 agent prompt 的內容裡，同一段文字被寫了多次的地方。唯讀且決定性：只做精確文字比對，不用 LLM 或語意比對。輸出（文字與 `--json`）從不含檔案內容或絕對路徑，只有大小、標籤與計數。開檔一律不跟隨 symlink。persona、`COMMON.md` 與每個 `MEMORY.md` 依 prompt 對它們的位元組上限讀取；存在但無法當一般檔案讀取的檔（例如 symlink），以及是 symlink 或不是目錄的 memory 目錄，會計入 `skipped files`。檔案或 memory 目錄不存在是正常情況，不計入。records 用與 prompt 相同的載入器讀取：讀不了的 record 會被略過，且不計入 `skipped files`。

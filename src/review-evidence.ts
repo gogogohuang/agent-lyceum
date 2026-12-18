@@ -95,6 +95,8 @@ function resolveRef(repo: string, target: Target, commandCount: number, value: s
   return line <= cache.get(file)!;
 }
 
+export interface CheckCounts { passed: number; failed: number; required: number }
+
 export function evidenceError(
   text: string,
   verdict: Verdict,
@@ -102,6 +104,7 @@ export function evidenceError(
   review_id: string,
   repo: string,
   commandCount: number,
+  report?: (counts: CheckCounts) => void,
 ): string | undefined {
   const lines = text.split(/\r?\n/);
   const records = lines.filter((l) => /^\s*REVIEW_EVIDENCE\s*:/.test(l));
@@ -138,9 +141,10 @@ export function evidenceError(
   }
   if (verdict === "pass" && pending.size) return `missing required AC: ${[...pending].join(", ")}`;
   if (verdict === "fail" && !findings.length && !e.checks.some((c) => c.result === "fail")) return "fail requires a finding or failed AC";
+  report?.({ required: target.required.length, passed: e.checks.filter(c => c.result === "pass").length, failed: e.checks.filter(c => c.result === "fail").length });
 }
 
-export function storedError(dir: string, entry: LedgerEntry, target: Target, repo: string, commandCount: number): string | undefined {
+export function storedError(dir: string, entry: LedgerEntry, target: Target, repo: string, commandCount: number, report?: (counts: CheckCounts) => void): string | undefined {
   if (
     entry.v !== 2 ||
     !entry.evidence ||
@@ -166,5 +170,5 @@ export function storedError(dir: string, entry: LedgerEntry, target: Target, rep
     digestOf(countFindings(parseFindings(text))) !== digestOf(entry.findings ?? null)
   )
     return "review metadata mismatch";
-  return evidenceError(text, entry.verdict, target, id, repo, commandCount);
+  return evidenceError(text, entry.verdict, target, id, repo, commandCount, report);
 }

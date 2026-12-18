@@ -467,6 +467,28 @@ metrics diagnostics  orphanRows=0  duplicateRows=0  badLines=0  truncatedReads=0
 Tokens are what each runtime reported, listed per runtime and never converted to money. (n/m) means only n of m attempts reported the value. Review tokens cover only the reviews recorded in the ledger. Review pass is not correctness, and differences between tasks are not causes.
 ```
 
+#### Delivery, independent checks and learning
+
+`eval tasks -p demo --observations cases.json --json` optionally joins offline annotations. It never invokes a model. Without the file, only recorded observations are available. Use non-sensitive identifiers. The example is fictional.
+
+- `stages` links classification, each wake and each ledger review to its attempt, head, duration and per-runtime usage when recorded. The review duration sums recorded invocations only. Review cost remains partial. `delivery` includes stale gate signals, pipeline outcome, human review requirement, recovery links and decision/error IDs. A need for human review does not establish that a human intervened.
+- `summary.delivery` counts completed first reviews with an ordered independent v2 history. Every initial return stays in the correction denominator, even with no second review. Success requires a later pass on a different delivered head and a current matching gate pass. Rework counts review-fix reopens. Deliverability uses decided gates. Required AC counts only validated current evidence, including the whole-task check. Unchecked criteria and tasks lacking evidence are listed separately. Fresh recovery counts tasks with an explicit resume (excluding follow-up reopen) and a first new implementation input without a native session. Success requires a current gate pass. Missing logs or recovery inputs cannot establish a fresh session.
+- Supply at most one label per run. Match exactly one baseline and candidate with the same case, start commit, runtime/model and budget. Case and budget are attested by the annotator. The recorded base and single observed runtime/model must agree. Deltas are candidate minus baseline, with incomplete token fields left null. Compare gate decisions against independent pass/fail truth. Missing truth is unknown. Fewer than five pairs is insufficient.
+- `learning` links reviewed proposals, verified tidy revisions and post-update manifest matches until undo. Only exact prompt matches prove exposure. Truncated or ambiguous versions stay unknown. A behavior evidence ID is a separate manual attribution. Annotate each task with the same trigger once per update (verified tidy history SHA-256). Use null for an indeterminate recurrence. The denominator includes all judged matching tasks, including those without exposure. Before/after pairs require the baseline to end before that update. No annotation implies no measured recurrence.
+
+```json
+{
+  "v": 1,
+  "cases": [
+    { "run": "before", "case": "retry", "start": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "model": "codex/model", "budget": "2-rounds", "arm": "baseline", "truth": "fail", "source": "test", "evidence": "test-1" },
+    { "run": "after", "case": "retry", "start": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "model": "codex/model", "budget": "2-rounds", "arm": "candidate", "truth": "pass", "source": "human", "evidence": "audit-2" }
+  ],
+  "learning": [
+    { "run": "after", "update": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "trigger": "timeout", "repeated": false, "evidence": "test-2", "behaviorEvidence": "trace-1" }
+  ]
+}
+```
+
 ### eval context
 
 Audits where the same text is written more than once in what makes up an agent's prompt. It is read-only and deterministic: exact text matching only, no LLM or semantic matching. Output (text and `--json`) never contains file contents or absolute paths, only sizes, labels and counts. Files are opened without following a symlink. The persona, `COMMON.md` and each `MEMORY.md` are read up to the byte limit the prompt uses for them; one that exists but cannot be read as a regular file (for example a symlink), and a memory directory that is a symlink or not a directory, are counted under `skipped files`. A missing file or memory directory is normal and not counted. Records are read with the same loader the prompt uses: a record that cannot be read is left out and is not counted under `skipped files`.
