@@ -294,9 +294,10 @@ function gateStatus(gate: Gate | undefined, ledger: Ledger, runId: string, revie
 }
 
 /** The recorded wakes, plus those still marked active: a killed run keeps them there until a resume records them. */
-function allWakes(s: RunState): RunState["wakes"] {
+export function allWakes(s: RunState): RunState["wakes"] {
   const unrecorded = Object.entries(s.active ?? {}).map(([agent, a]) => ({ round: a.round, agent, at: a.since, duration_ms: 0, ok: false, handling: a.handling, error: "interrupted" }));
-  return [...(s.wakes ?? []), ...unrecorded].sort((a, b) => a.round - b.round);
+  const byRound = new Map([...unrecorded, ...(s.wakes ?? [])].map(w => [w.round, w]));
+  return [...byRound.values()].sort((a, b) => a.round - b.round);
 }
 
 /** How often the run log says a `done` was sent back; null when there is no readable log to say. */

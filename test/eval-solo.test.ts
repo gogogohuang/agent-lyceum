@@ -124,3 +124,26 @@ it("counts only matching manifests and never substitutes a later round for the f
   });
   expect(formatSolo(report)).toContain("manifests=1/2");
 });
+
+it("counts interrupted active rounds once before and after resume, with or without a manifest", () => {
+  env = makeEnv();
+  const at = "2026-12-17T00:00:00Z";
+  const active = { lead: { round: 2, since: at, handling: [] } };
+  const wakes = [{ agent:"lead", round:1, at, ok:true }];
+  const interrupted = { ...wakes[0], round:2, ok:false, error:"interrupted" };
+  seed("mixed", "fix");
+  const read = (extra: object) => {
+    write(path.join(env.project().paths.runs, "mixed", "state.json"),
+      JSON.stringify({ run_id: "mixed", solo_agent: "lead", started_at: at, rounds: 2, pid: 0, ...extra }));
+    const loaded = loadEvalRuns(env.project().paths.runs, "lead");
+    return buildSoloReport({ ...loaded, ledger: { entries: [], corrupt: false } }).groups[0]!.manifestCoverage;
+  };
+  const before = read({ wakes, active });
+  expect(before).toEqual({ expected:2, rate:0.5, gaps:[{run:"mixed",round:2,reason:"missing"}] });
+  expect(read({ wakes:[...wakes, interrupted] })).toEqual(before);
+  expect(read({ wakes:[...wakes, interrupted], active })).toEqual(before);
+  write(path.join(env.project().paths.runs,"mixed/stages/assemble-r2/context-manifest.json"),
+    JSON.stringify({round:2,persona_selected:null,missing_skills:[],items:[]}));
+  expect(read({ wakes, active })).toEqual({ expected:2, rate:1, gaps:[] });
+  expect(read({ wakes:[...wakes, interrupted] })).toEqual({ expected:2, rate:1, gaps:[] });
+});

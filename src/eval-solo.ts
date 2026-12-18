@@ -1,7 +1,7 @@
 import path from "node:path";
 import { z } from "zod";
 import type { EvalRun } from "./eval-metrics.js";
-import { attemptTokens, ledgerEntriesFor, loggedSendBacks, taskKind, type Ledger } from "./eval-tasks.js";
+import { allWakes, attemptTokens, ledgerEntriesFor, loggedSendBacks, taskKind, type Ledger } from "./eval-tasks.js";
 import { pickEvalRunById } from "./eval-wakes.js";
 import { isRealDir, readRegularFileCappedNoFollow } from "./fs-util.js";
 import { loadRunState } from "./run-store.js";
@@ -29,7 +29,7 @@ type ManifestGap = { run: string; round: number; reason: "missing" | "invalid" |
 
 function manifests(run: SoloRun, gaps: ManifestGap[]) {
   const root = path.join(run.runDir!, "stages");
-  const rounds = new Set((run.state.wakes ?? []).map((w) => w.round));
+  const rounds = new Set(allWakes(run.state).map((w) => w.round));
   const rows: z.infer<typeof manifest>[] = [];
   const hasRoot = isRealDir(root);
   for (const round of rounds) {
