@@ -1,4 +1,4 @@
-import { attemptsFor, type LedgerEntry } from "./review-ledger.js";
+import { attemptsFor, deliveryEntries, type LedgerEntry } from "./review-ledger.js";
 
 /** `impl_runtime` holds a set of runtime names, sorted and joined by ","; an empty or absent value is the empty set. */
 export function runtimeSet(joined: string | undefined): string[] {
@@ -43,7 +43,7 @@ export interface GateFacts {
   };
   /** Recomputed now. */
   inputDigest?: string;
-  solo?: { error?: string; reviewId?: string; retryLimit: number };
+  solo?: { delivery?: string; error?: string; reviewId?: string; retryLimit: number };
   verifyRequired: boolean;
   crossRuntimeRequired: boolean;
   ledger: { entries: readonly LedgerEntry[]; corrupt: boolean };
@@ -72,16 +72,17 @@ export function evaluateReviewGate(facts: GateFacts): GateResult {
     seen.add(e.review_id);
   }
 
-  const forHead = mine.filter((e) => e.head === head);
+  const current = deliveryEntries(mine, run.id, facts.solo?.delivery);
+  const forHead = current.filter((e) => e.head === head);
   const entry = forHead[forHead.length - 1];
   if (!entry) {
-    if (mine.length > 0) return no("wrong-version", `run ${run.id} was reviewed only at other heads, not ${head}`);
+    if (mine.length > 0) return no("wrong-version", `run ${run.id} was reviewed only for other deliveries or heads, not ${head}`);
     return no("no-entry", `run ${run.id} has no review`);
   }
 
   if (entry.verdict !== "pass") {
-    const { changesRequested } = attemptsFor(facts.ledger.entries, run.id);
-    if (changesRequested >= 2) return no("retry-limit", `run ${run.id} has ${changesRequested} changes_requested reviews and no later pass`);
+    const { changesRequested } = attemptsFor(current, run.id);
+    if (facts.solo ? current.length >= facts.solo.retryLimit : changesRequested >= 2) return no("retry-limit", `run ${run.id} has ${changesRequested} changes_requested reviews and no later pass`);
     return no(`verdict-${entry.verdict}`, `review ${entry.review_id} of ${head} is ${entry.verdict}`);
   }
 
@@ -105,7 +106,7 @@ export function evaluateReviewGate(facts: GateFacts): GateResult {
     }
   }
   if (facts.solo) {
-    if (attemptsFor(mine, run.id).changesRequested >= facts.solo.retryLimit) return no("retry-limit", "Solo review budget exhausted");
+    if (current.length > facts.solo.retryLimit || attemptsFor(current, run.id).changesRequested >= facts.solo.retryLimit) return no("retry-limit", "Solo review budget exhausted");
     if (mine.at(-1) !== entry || facts.solo.reviewId !== entry.review_id || facts.solo.error) return no("invalid-evidence", facts.solo.error ?? "no current evidence for this review");
   }
   return { ok: true, entry };

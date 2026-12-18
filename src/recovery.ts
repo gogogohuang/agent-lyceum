@@ -5,6 +5,7 @@ import { z } from "zod";
 import { sha256Of } from "./context-manifest.js";
 import { isRealDir, readRegularFileCappedNoFollow } from "./fs-util.js";
 import { withMutexFile } from "./project-lock.js";
+import { requestId } from "./review-ledger.js";
 import { diagnosticJson } from "./redaction.js";
 import type { RunState } from "./run-store.js";
 
@@ -136,10 +137,15 @@ export function checkRecovery(dir: string, state: RunState, policy?: string) {
   if (count && !isRealDir(path.join(dir, "followups"))) throw new Error("Missing recovery followups");
   const docs = rows.filter((r) => r.source === "task" || r.source === "followup");
   if (docs.length !== count + 1) throw new Error("Incomplete recovery followups");
+  const deliveries: string[] = [];
   for (const [i, row] of docs.entries()) {
     const name = i ? `followups/${i}.md` : "task.md";
-    if (row.data.digest !== documentAt(dir, name).digest) throw new Error(`Recovery requirements changed: ${name}. Use a follow-up.`);
+    const doc = documentAt(dir, name);
+    const id = requestId(doc.text);
+    if (!row.data.fix && deliveries.at(-1) !== id) deliveries.push(id);
+    if (row.data.digest !== doc.digest) throw new Error(`Recovery requirements changed: ${name}. Use a follow-up.`);
   }
+  if (state.deliveries && JSON.stringify(deliveries) !== JSON.stringify(state.deliveries)) throw new Error("Recovery delivery history changed");
   const plan = rows.find((r) => r.source === "plan");
   if (plan && documentAt(dir, "plan.json").digest !== plan.data.digest) throw new Error("Recovery plan changed");
   for (const wake of state.wakes) {

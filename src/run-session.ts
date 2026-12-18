@@ -1,3 +1,5 @@
+import { requestId } from "./review-ledger.js";
+import { nextDeliveries, pinnedProject, reviewPreflight } from "./solo-delivery.js";
 import { saveVerification, checkRecovery, followupEvidence, record, requiredText, startRecovery } from "./recovery.js";
 import { currentHead, importNotes, observe, policyDigest, transfer } from "./recovery-wake.js";
 import { tidyAgent } from "./memory-tidy.js";
@@ -368,7 +370,8 @@ export class RunSession {
     const invoke = opts.invoker ?? realInvoker;
     const say = opts.log ?? ((s: string) => console.log(s));
     const soloName = resume ? resume.solo_agent : (opts.soloAgent ?? defaultSoloAgent(opts.project));
-    const base = soloName ? soloProject(opts.project, soloName) : opts.project;
+    const base = soloName ? soloProject(resume ? pinnedProject(opts.project, resume) : opts.project, soloName) : opts.project;
+    if (resume) reviewPreflight(base, runDir, resume, opts.reviewFix ? undefined : opts.followup?.text, say);
     if (resume?.recovery) checkRecovery(runDir, resume, policyDigest(base, base.lead));
     const cfg = base.dispatcher;
     const runId = path.basename(runDir);
@@ -446,9 +449,11 @@ export class RunSession {
       if (opts.followup || (resume.review === "skipped" && resume.review_reason === "fix-failed")) {
         state.review = undefined;
         delete state.review_reason;
+        delete state.review_rounds;
         state.needs_human_review = undefined;
       }
       if (opts.followup) {
+        if (!opts.reviewFix && resume.deliveries) state.deliveries = nextDeliveries(resume, opts.followup.text);
         state.reopened = [...(resume.reopened ?? []), { at: new Date().toISOString(), ...(opts.reviewFix ? { review_fix: true } : {}) }];
         const references = taskReferences(opts.followup.text);
         state.followup_references = references.length ? references : undefined;
@@ -494,6 +499,11 @@ export class RunSession {
       });
       // Only a checkout run is written as v4 (it must not be started by a binary that does not know its branch); the others stay as they were.
       if (plan.taskBranch !== undefined) state.schema_version = CHECKOUT_SCHEMA_VERSION;
+      if (soloName) {
+        state.deliveries = [requestId(task!.content)];
+        const { runtime, model, effort } = base.agents[soloName]!;
+        if (runtime && project.pipeline.enabled && project.pipeline.reviewer) state.solo_pin = { runtime, model, effort };
+      }
       if (soloName && project.pipeline.enabled) state.recovery = startRecovery(runDir, policyDigest(base, soloName));
       const seed = parseSteps(task!.content, false);
       if (seed.length) state.steps = seed;
@@ -1247,7 +1257,14 @@ export class RunSession {
     const ladder = pipelineAssemble ? availableTiers(agent.tiers, agent.model) : undefined;
     const planTier = ladder ? this.soloPlan?.choice.tier : undefined;
     const tier = mailTier ?? planTier ?? undefined;
-    const all = candidatesFor(agent, tier && agent.tiers ? modelForTier(ladder ?? agent.tiers, tier) : undefined);
+    let all = candidatesFor(agent, tier && agent.tiers ? modelForTier(ladder ?? agent.tiers, tier) : undefined);
+    if (state.solo_agent && project.pipeline.enabled && project.pipeline.reviewer && !readOnly) {
+      all = all.filter(candidate => {
+        if (candidate.runtime === agent.runtime) return true;
+        say(`Skipping fallback ${candidate.runtime} to preserve independent review. Retry on ${agent.runtime} or seek human review.`);
+        return false;
+      });
+    }
     const chain = all.length > 1;
     const candidates = chain ? planAttempts(all, cooldowns, Date.now()) : all;
     // Models cooling down at the start are not dropped for good: when the warm ones fail they are tried last, once recovered.

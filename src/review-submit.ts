@@ -14,7 +14,7 @@ import { collectFacts, type FactsProblem } from "./review-facts.js";
 import { atomicWrite, isRealDir } from "./fs-util.js";
 import { checkVerdict, countFindings, parseFindings } from "./review-findings.js";
 import { buildReviewPrompt, REQUIREMENTS_LIMIT } from "./review-input.js";
-import { appendEntry, attemptsFor, LedgerCorruptError, type LedgerEntry, ledgerPath, LedgerEntrySchema, readLedger } from "./review-ledger.js";
+import { appendEntry, attemptsFor, deliveryEntries, LedgerCorruptError, type LedgerEntry, ledgerPath, LedgerEntrySchema, readLedger, ReviewLimitError } from "./review-ledger.js";
 
 /** Why a review is not sent (spec 35 G-02, G-03, G-08, G-09, G-10): the reviewer is never called. */
 export type SubmitRefusal =
@@ -127,9 +127,10 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
   const solo = c.facts.solo;
   const structured = Boolean(solo || o.structured);
   if (solo && !c.target) return no("verify-stale", c.verifyError ?? "No verified Solo target");
-  const { changesRequested } = attemptsFor(c.facts.ledger.entries, run.id);
-  if (changesRequested >= (solo?.retryLimit ?? 2)) return no("retry-limit", `Run ${run.id} already had ${changesRequested} reviews asking for changes. Do not submit it again: rework the task in a new run.`);
-  if (solo && c.facts.ledger.entries.some(e => e.impl_run_id === run.id && e.head === head && e.verdict !== "pass")) {
+  const current = deliveryEntries(c.facts.ledger.entries, run.id, solo?.delivery);
+  const { total, changesRequested } = attemptsFor(current, run.id);
+  if ((solo ? total : changesRequested) >= (solo?.retryLimit ?? 2)) return no("retry-limit", `Run ${run.id} exhausted the review budget (${total} reviews, ${changesRequested} asking for changes). Seek human review. ${solo && !solo.delivery ? "Legacy run without delivery boundaries shares one budget." : ""}`);
+  if (solo && current.some(e => e.head === head && e.verdict !== "pass")) {
     return no("verify-stale", "This head was rejected. Fix the change and verify a new head before review.");
   }
   if (c.policy.crossRuntimeRequired) {
@@ -222,7 +223,7 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
       if (error) return no("invalid-evidence", error);
       const fresh = collectFacts(o);
       if (JSON.stringify(fresh.target) !== JSON.stringify(c.target) || fresh.implRuntime !== c.implRuntime ||
-          fresh.base !== base || fresh.facts.run?.branchTip !== head || fs.readFileSync(path.join(c.runDir, "review-attempt"), "utf8") !== reviewId) {
+          fresh.facts.solo?.delivery !== solo?.delivery || fresh.base !== base || fresh.facts.run?.branchTip !== head || fs.readFileSync(path.join(c.runDir, "review-attempt"), "utf8") !== reviewId) {
         return no("voided", "Review superseded or verified target changed during review");
       }
     }
@@ -242,6 +243,7 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
     }
     const entry: LedgerEntry = LedgerEntrySchema.parse({
       v: structured ? 2 : 1,
+      ...(solo?.delivery ? { delivery_id: solo.delivery } : {}),
       impl_run_id: run.id,
       review_id: reviewId,
       base,
@@ -260,11 +262,12 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
         : {}),
       ...(r.usage ? { usage: { ...r.usage } } : {}),
     });
-    appendEntry(ledgerPath(o.home, o.project), entry);
+    appendEntry(ledgerPath(o.home, o.project), entry, solo?.retryLimit);
     if (c.state?.recovery && structured) saveReview(c.runDir, entry, r.text);
     say(`Review ${reviewId}: ${checked.verdict}`);
     return { ok: true, entry, text: r.text };
   } catch (e) {
+    if (e instanceof ReviewLimitError) return no("retry-limit", e.message);
     if (e instanceof LedgerCorruptError) return no("ledger-corrupt", e.message);
     // Anything that throws once the checkout is being made (git, the call, the ledger write) is a result, never a rejection.
     if (o.signal?.aborted) return no("cancelled", `The review was cancelled (${firstLine(e)}); nothing was recorded.`);
