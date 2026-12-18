@@ -373,6 +373,7 @@ function markLegacyFix(state: RunState, reopened: Reopens, fix: FixWindow, end: 
     return reopen <= at && at <= end;
   })) {
     reopened[index] = { ...segment, review_fix: true };
+    return index + 1;
   }
 }
 
@@ -381,6 +382,9 @@ export function evalLog(runDir: string, state: RunState, resumes?: number[]) {
   const reopened = [...(state.reopened ?? [])];
   const unavailable = { count: null, pipelineRounds: null, reopened: state.reopened };
   const ordinalCounts = new Map<number, number>();
+  function countOrdinal(n: number) {
+    ordinalCounts.set(n, (ordinalCounts.get(n) ?? 0) + 1);
+  }
   let fix: FixWindow | undefined;
   let pipelineRounds: number | null = null;
   let count: number | null = null;
@@ -398,7 +402,7 @@ export function evalLog(runDir: string, state: RunState, resumes?: number[]) {
         if (row.event === "resume" && (!Number.isSafeInteger(row.rounds) || row.rounds < 0)) return unavailable;
         if (state.solo_agent && !state.recovery && reopened.length) {
           if (row.event === "reopen" && Number.isSafeInteger(row.n) && row.n > 0 && row.n <= reopened.length) {
-            ordinalCounts.set(row.n, (ordinalCounts.get(row.n) ?? 0) + 1);
+            countOrdinal(row.n);
           }
           if (row.stage === "fix" && row.event === "stage-start") {
             fix = { start: Date.parse(row.ts), ambiguous: !!fix };
@@ -407,7 +411,11 @@ export function evalLog(runDir: string, state: RunState, resumes?: number[]) {
             fix.reopen = Date.parse(row.ts);
             fix.ordinal = row.n;
           } else if (fix && row.stage === "fix" && row.event === "stage-end") {
-            if (row.ok === true) markLegacyFix(state, reopened, fix, Date.parse(row.ts));
+            if (row.ok === true) {
+              const ordinal = markLegacyFix(state, reopened, fix, Date.parse(row.ts));
+              // A timestamp-only match claims its state position just like an explicit n.
+              if (ordinal !== undefined && fix.ordinal === undefined) countOrdinal(ordinal);
+            }
             fix = undefined;
           }
         }

@@ -239,10 +239,12 @@ it("reconciles the four legacy wakes without moving the later ordinary follow-up
     expect(loadRunState(dir).reopened).toEqual(reopened);
     return { rework: task.delivery.rework, stages: task.stages.filter(s => s.round > 0).map(s => s.stage), cost };
   }
-  expect(read(1)).toMatchObject({
+  const oneFix = {
     rework: 1, stages: ["implement", "implement", "fix", "implement"],
     cost: { fix: { durationMs: 56403, outputTokens: 6271 }, implement: { durationMs: 286698, outputTokens: 21785 } },
-  });
+  };
+  expect(read(1)).toMatchObject(oneFix);
+  expect(read(undefined)).toMatchObject(oneFix);
   // The ordinal must agree with state, and a wake cannot precede its logged reopen.
   const noFix = {
     rework: 0, stages: ["implement", "implement", "implement", "implement"],
@@ -253,5 +255,6 @@ it("reconciles the four legacy wakes without moving the later ordinary follow-up
   }
   // A later ordinary reopen can also contradict the earlier fix.
   expect(read(1, 300003, 1)).toMatchObject(noFix);
+  expect(read(undefined, 300003, 1)).toMatchObject(noFix);
   expect(read(1, 365000)).toMatchObject(noFix);
 });
