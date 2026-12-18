@@ -273,7 +273,11 @@ agents.fe-member.model_tiers = ["haiku","sonnet","opus"]                        
 
 ## tidy
 
-**用法:** `tidy [-p name] [--agent a] [--layer project|global] [--dry-run]` · `tidy --undo <時間戳> -p name --agent a [--layer project|global]`
+`reviewers` 或 Solo pipeline 指定的 reviewer 會自動探索 `agents/<reviewer>/personas/<name>/memory`。使用 `--agent <reviewer> --persona <name>` 選擇單一 Persona，也適用於 `--undo <timestamp>`。各 Persona 有獨立封存與寫入範圍；全域 Persona 記憶需要 `--layer global`。
+
+僅列在 reviewers 的角色，其一般記憶必須位於該層自己的角色目錄內，並與團隊記憶及 Persona 目錄分開。共用設定根目錄的專案會用同一把排他鎖執行全域整理與還原。
+
+**用法:** `tidy [-p name] [--agent a] [--persona name] [--layer project|global] [--dry-run]` · `tidy --undo <時間戳> -p name --agent a [--persona name] [--layer project|global]`
 
 讓 agent 整理自己的長期記憶：合併重複的條目、改寫過時的內容、淘汰不再需要的。**只有你自己執行它才會整理**：run 結束、記憶變大、repo 有變化都不會觸發；`status` 與 `doctor` 最多只會建議。從網頁在某個任務上按「整理記憶」並確定後，那個任務會標上 tidy。只有徽章是「已 tidy」時操作按鈕會停用，刪除這次任務仍然可以按。預覽與還原不會標記。
 

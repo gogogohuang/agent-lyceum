@@ -279,7 +279,11 @@ When it ends it prints how to look around (`status`, `git log --stat` in the san
 
 ## tidy
 
-**Usage:** `tidy [-p name] [--agent a] [--layer project|global] [--dry-run]` · `tidy --undo <timestamp> -p name --agent a [--layer project|global]`
+Reviewer personas configured under `reviewers` or the Solo pipeline reviewer are discovered in `agents/<reviewer>/personas/<name>/memory`. Use `--agent <reviewer> --persona <name>` to select one, including with `--undo <timestamp>`. Each persona has its own archive and write scope. Global persona memory requires `--layer global`.
+
+Reviewer-only memory must stay under the reviewer’s directory for the chosen layer, separate from team memory and the Persona catalog. Global tidy and undo share an exclusive lock across projects using the same configuration home.
+
+**Usage:** `tidy [-p name] [--agent a] [--persona name] [--layer project|global] [--dry-run]` · `tidy --undo <timestamp> -p name --agent a [--persona name] [--layer project|global]`
 
 Have agents tidy their own long-term memory: merge entries that say the same thing, rewrite stale ones, and retire what is obsolete. **It only ever runs when you run it**: a run ending, a large memory or changes in the repo never start a tidy; `status` and `doctor` at most suggest one. Confirming 「整理記憶」 on a task in the web console marks that task tidy. Only a task badged 「已 tidy」 has its controls disabled, and 「刪除這次任務」 stays available. A preview or an undo does not mark it.
 
