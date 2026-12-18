@@ -1,30 +1,190 @@
 // Fails when the npm tarball holds anything but the built CLI, the web monitor (incl. its favicon), package.json, the READMEs and the LICENSE.
 import { execFileSync } from 'node:child_process'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 
-const out = execFileSync('npm', ['pack', '--dry-run', '--json', '--ignore-scripts'], { encoding: 'utf8' })
-// npm <=11 prints an array of packs; npm 12 prints an object keyed by package name.
-const parsed = JSON.parse(out)
-const files = (Array.isArray(parsed) ? parsed[0] : Object.values(parsed)[0]).files.map((f) => f.path)
-const allowed = /^(dist\/.+\.(js|d\.ts)|web\/dist\/.+\.(js|css|html|svg)|package\.json|README(\.zh-TW)?\.md|LICENSE)$/
+const repo = fs.realpathSync(fileURLToPath(new URL('../', import.meta.url)))
+const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lyceum-pack-')))
+const env = { ...process.env }
+delete env.NODE_PATH
+delete env.NODE_OPTIONS
+const execute = (file, args, options = {}) => execFileSync(file, args, { env, timeout: 120_000, ...options })
+try {
+  assert(!scratch.startsWith(repo + path.sep), 'Pack scratch must be outside the checkout')
+  const out = execute('npm', ['pack', '--json', '--ignore-scripts', '--pack-destination', scratch], { cwd: repo, encoding: 'utf8' })
+  // npm <=11 prints an array of packs; npm 12 prints an object keyed by package name.
+  const parsed = JSON.parse(out)
+  const pack = Array.isArray(parsed) ? parsed[0] : Object.values(parsed)[0]
+  const files = pack.files.map((f) => f.path)
+  console.log(`Packed ${pack.filename}: ${files.length} files`)
+  const allowed = /^(dist\/.+\.(js|d\.ts)|web\/dist\/.+\.(js|css|html|svg)|package\.json|README(\.zh-TW)?\.md|LICENSE)$/
 
-const extra = files.filter((p) => !allowed.test(p))
-if (extra.length) {
-  console.error(`pack has files that should not be published:\n${extra.map((p) => `  ${p}`).join('\n')}`)
-  process.exit(1)
-}
-if (!files.includes('dist/cli.js')) {
-  console.error('pack is missing dist/cli.js (run `npm run build` first)')
-  process.exit(1)
-}
-for (const required of ['web/dist/start.js', 'web/dist/public/index.html']) {
-  if (!files.includes(required)) {
-    console.error(`pack is missing ${required} (run \`pnpm --dir web build\` first)`)
-    process.exit(1)
+  const extra = files.filter((p) => !allowed.test(p))
+  if (extra.length) {
+    console.error(`pack has files that should not be published:\n${extra.map((p) => `  ${p}`).join('\n')}`)
+    throw new Error('Unexpected packed files')
   }
+  if (!files.includes('dist/cli.js')) {
+    console.error('pack is missing dist/cli.js (run `npm run build` first)')
+    throw new Error('Missing CLI entry point')
+  }
+  for (const required of ['web/dist/start.js', 'web/dist/public/index.html']) {
+    if (!files.includes(required)) {
+      console.error(`pack is missing ${required} (run \`pnpm --dir web build\` first)`)
+      throw new Error(`Missing web file ${required}`)
+    }
+  }
+  for (const required of ['dist/src/cli.js', 'dist/packages/lyceum-ctx-tool/src/core/memory-retrieval-darwin.js']) {
+    if (!files.includes(required)) throw new Error(`pack is missing ${required}`)
+  }
+  const install = ['install', '--ignore-scripts', '--no-audit', '--no-fund']
+  if (process.env.LYCEUM_CTX_PACK_OFFLINE === '1') install.push('--offline')
+  fs.writeFileSync(path.join(scratch, 'package.json'), JSON.stringify({ private: true, type: 'module' }))
+  execute('npm', [...install, path.join(scratch, pack.filename)], { cwd: scratch, stdio: 'inherit' })
+  const modules = path.join(scratch, 'node_modules')
+  const installed = fs.realpathSync(path.join(modules, 'agent-lyceum'))
+  assert(installed.startsWith(scratch + path.sep))
+  const packages = JSON.parse(fs.readFileSync(path.join(scratch, 'package-lock.json'), 'utf8')).packages
+  assert(!Object.entries(packages).some(([file, pkg]) => file.endsWith('/lyceum-ctx-tool') || pkg.name === 'lyceum-ctx-tool'))
+  for (const entry of fs.readdirSync(modules, { recursive: true })) {
+    assert(entry !== 'lyceum-ctx-tool' && !/(^|\/)node_modules\/lyceum-ctx-tool(?:\/|$)/.test(entry))
+  }
+  const bin = path.join(modules, '.bin', 'agent-lyceum')
+  assert.equal(fs.realpathSync(bin), path.join(installed, 'dist/cli.js'))
+  console.log('Isolated npm install succeeded')
+  const help = execute(bin, ['--help'], { cwd: scratch, encoding: 'utf8' })
+  if (!help.startsWith('Usage: agent-lyceum')) throw new Error('The packaged agent-lyceum entry point did not start')
+  console.log('Installed CLI help succeeded')
+  fs.writeFileSync(path.join(scratch, 'wake.mjs'), String.raw`
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { execFileSync } from 'node:child_process'
+import { createRequire } from 'node:module'
+import { pathToFileURL } from 'node:url'
+
+const scratch = fs.realpathSync(process.cwd())
+const installed = fs.realpathSync(path.join(scratch, 'node_modules/agent-lyceum'))
+const require = createRequire(import.meta.url)
+assert.throws(() => require.resolve('lyceum-ctx-tool'), { code: 'MODULE_NOT_FOUND' })
+assert.throws(() => import.meta.resolve('lyceum-ctx-tool'), { code: 'ERR_MODULE_NOT_FOUND' })
+const load = async (name) => {
+  const file = fs.realpathSync(path.join(installed, 'dist/src', name + '.js'))
+  assert(file.startsWith(installed + path.sep) && file.startsWith(scratch + path.sep))
+  return import(pathToFileURL(file).href)
 }
-for (const required of ['dist/src/cli.js', 'dist/packages/lyceum-ctx-tool/src/core/memory-retrieval-darwin.js']) {
-  if (!files.includes(required)) throw new Error(`pack is missing ${required}`)
+const { initHome, addProject } = await load('scaffold')
+const { resolveProject } = await load('config')
+const { runTeam } = await load('dispatcher')
+const { prepareTask } = await load('task')
+const { outboxDir } = await load('policy')
+const { memoryRetrievalRoots, retrieveMemoryDefault, setRetrieveMemoryForTest } = await load('memory-retrieval')
+
+const home = path.join(scratch, 'home')
+const repo = path.join(scratch, 'repo')
+process.env.AGENT_LYCEUM_HOME = home
+const write = (file, content) => {
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.writeFileSync(file, content)
 }
-const help = execFileSync(process.execPath, ['dist/cli.js', '--help'], { encoding: 'utf8' })
-if (!help.startsWith('Usage: agent-lyceum')) throw new Error('The packaged agent-lyceum entry point did not start')
-console.log(`pack ok: ${files.length} files`)
+const git = (...args) => execFileSync('git', ['-C', repo, ...args], {
+  timeout: 15_000, env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' },
+})
+fs.mkdirSync(repo)
+git('init', '-q', '-b', 'main')
+git('config', 'user.email', 'pack@example.invalid')
+git('config', 'user.name', 'Pack test')
+write(path.join(repo, 'fixture.txt'), 'fixture\n')
+git('add', '-A')
+git('commit', '-q', '-m', 'init')
+initHome(home)
+const team = path.join(home, 'team.yaml')
+write(team, 'runtime_access: i-trust-this-host-and-providers-without-read-isolation\n' + fs.readFileSync(team, 'utf8'))
+const { config } = addProject(home, 'demo', repo)
+write(config, fs.readFileSync(config, 'utf8')
+  .replace('  lead:\n    resume: true', '  lead:\n    memory: { project: agents/lead/memory }\n    resume: true')
+  .replace('wake_timeout_sec: 600', 'wake_timeout_sec: 600\n  memory_retrieval:\n    enabled: true'))
+const project = resolveProject(home, 'demo')
+const globalDir = project.agents.lead.memory.global
+const projectDir = project.agents.lead.memory.project
+const note = (dir, file, content, seconds) => {
+  const location = path.join(dir, file)
+  write(location, content)
+  fs.utimesSync(location, seconds, seconds)
+}
+note(projectDir, 'a.md', '---\nsupersedes: [old]\n---\nquartzsync retry PROJECT_MARKER\n', 1700000002)
+note(globalDir, 'b.md', 'quartzsync retry GLOBAL_MARKER\n', 1700000001)
+note(projectDir, 'old.md', 'quartzsync retry STALE_SENTINEL\n', 1700000003)
+note(projectDir, 'broken.md', '---\ntitle: [\n---\nquartzsync retry MALFORMED_SENTINEL\n', 1700000004)
+const outside = path.join(scratch, 'unadmitted')
+note(outside, 'secret.md', 'quartzsync retry DENIED_SENTINEL\n', 1700000005)
+fs.symlinkSync(path.join(outside, 'secret.md'), path.join(projectDir, 'linked.md'))
+
+const calls = []
+const prompts = []
+const log = []
+const runDir = path.join(project.paths.runs, 'pack-wake')
+setRetrieveMemoryForTest((query, agent, settings, deps, extra, scopes) => {
+  const roots = memoryRetrievalRoots(agent, extra).filter((root) => !scopes?.length || scopes.includes(root.scope))
+  const result = retrieveMemoryDefault(query, agent, settings, deps, extra, scopes)
+  calls.push({ query, roots, settings, result, injected: deps !== undefined, scopes })
+  return result
+})
+try {
+  const summary = await runTeam({
+    project,
+    task: prepareTask({ text: 'quartzsync\nretry', cwd: scratch, runDir }),
+    runDir,
+    log: (message) => log.push(message),
+    invoker: async (input) => {
+      prompts.push(input.userPrompt)
+      write(path.join(outboxDir(input.project, 'lead'), 'done.md'),
+        '---\nto: lead\ntype: done\nsubject: "Pack complete"\noutcome: completed\n---\n\n' +
+        '## Result\nRetrieved context.\n\n## Files\nNone\n\n## Verification\nFixture wake\n\n## Decisions\nNone\n\n## Not done\nNone\n')
+      return { ok: true, text: '', exitCode: 0, timedOut: false }
+    },
+  })
+  assert.equal(summary.outcome, 'completed')
+} finally {
+  setRetrieveMemoryForTest(undefined)
+}
+assert.equal(calls.length, 1)
+assert.equal(prompts.length, 1)
+const wake = calls[0]
+assert.equal(wake.query, 'quartzsync\nquartzsync\nretry')
+assert.deepEqual(wake.settings, { topK: 5, weights: { title: 3, tag: 3, path: 3, content: 1 } })
+assert.equal(wake.injected, false)
+assert.equal(wake.scopes, undefined)
+assert.deepEqual(wake.roots, [
+  { scope: 'global', dir: globalDir },
+  { scope: 'project', dir: projectDir },
+  { scope: 'task', dir: path.join(project.paths.taskMemory, 'pack-wake', 'lead') },
+])
+for (const root of wake.roots) assert.equal(root.dir, fs.realpathSync(root.dir))
+assert.deepEqual(wake.result.skips, { invalid_frontmatter: 1, unsafe_path: 1 })
+assert.equal(wake.result.scanTruncated, false)
+assert.equal(wake.result.candidates, 2)
+assert.deepEqual(wake.result.entries.map(({ scope, path, rel, score, reasons }) => ({ scope, path, rel, score, reasons })), [
+  { scope: 'project', path: path.join(projectDir, 'a.md'), rel: 'a.md', score: 2, reasons: ['content:quartzsync', 'content:retry'] },
+  { scope: 'global', path: path.join(globalDir, 'b.md'), rel: 'b.md', score: 2, reasons: ['content:quartzsync', 'content:retry'] },
+])
+assert(wake.result.entries[0].excerpt.includes('PROJECT_MARKER'))
+assert(wake.result.entries[1].excerpt.includes('GLOBAL_MARKER'))
+const prompt = prompts[0]
+assert(prompt.includes('scope="project" file="a.md"'))
+assert(prompt.includes('scope="global" file="b.md"'))
+assert(prompt.includes('PROJECT_MARKER') && prompt.includes('GLOBAL_MARKER'))
+assert(prompt.indexOf('PROJECT_MARKER') < prompt.indexOf('GLOBAL_MARKER'))
+for (const content of [prompt, JSON.stringify(wake.result), JSON.stringify(log)]) {
+  for (const marker of ['DENIED_SENTINEL', 'STALE_SENTINEL', 'MALFORMED_SENTINEL']) assert(!content.includes(marker))
+}
+console.log('Installed wake completed once: project/a.md, global/b.md; candidates=2; invalid_frontmatter=1; unsafe_path=1')
+`)
+  execute(process.execPath, ['wake.mjs'], { cwd: scratch, stdio: 'inherit' })
+  console.log(`pack ok: ${files.length} files`)
+} finally {
+  fs.rmSync(scratch, { recursive: true, force: true })
+}
