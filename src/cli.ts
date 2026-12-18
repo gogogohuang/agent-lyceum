@@ -45,7 +45,7 @@ import { packageRootFrom } from "./package-layout.js";
 import { probeHealth, runAttachedWeb } from "./web-attach.js";
 import { createStatusWatcher } from "./status-watch.js";
 import { LAUNCH_PPID, startedByWrapper, watchParent } from "./parent-watch.js";
-import { assertResumeRoster, defaultSoloAgent, onlyAgent, soloProject } from "./solo.js";
+import { assertResumeRoster, selectSoloAgent, onlyAgent, soloProject } from "./solo.js";
 import { DEMO_PROJECT, DEMO_TASK, defaultDemoDir, detectRuntime, prepareDemo } from "./demo.js";
 import { claudeQuota, codexQuota, cursorQuota, type QuotaReport } from "./quota.js";
 import { summarizeProgress } from "./summarize.js";
@@ -377,21 +377,22 @@ async function reviewSoloRun(pr: ResolvedProject, runDir: string, first: RunSumm
 
 program
   .command("run [task]")
-  .summary("Start the dispatcher with a task for the lead")
-  .description('Start the dispatcher: give the task to the lead.\n\nGive the task either way:\n  - "<task>": as text\n  - --task-file <path>: from a file\n\nWho gets it:\n  - by default, the lead (Solo in a one-agent project)\n  - --agent <name>: that one member alone')
+  .summary("Start a Solo or Team run")
+  .description('Start a Solo or Team run.\n\nGive the task either way:\n  - "<task>": as text\n  - --task-file <path>: from a file\n\nWho gets it:\n  - solo.default_agent if set, otherwise the sole member or the team\n  - --team: the full team\n  - --agent <name>: that one member alone')
   .option("-p, --project <name>")
   .option("--task-file <path>", "read the task from a file")
+  .option("--team", "use the full team even with a Solo default (requires at least two members, excludes --agent)")
   .option("--agent <name>", "run only this member of the project, alone: it cannot mail teammates or ask you, and its own `done` ends the run")
   .option("--name <name>", "name for this run (default: made from the task)")
   .option("--tidy", "mark this run as a commit tidy (the web badge follows the run result and the console disables its controls; with --name, a name held by an unfinished tidy run gets the next free suffix, e.g. X-2)")
   .option("--assume-defaults", "when the run stops to ask, use the suggested answer for every question that has one")
-  .action(async (task: string | undefined, opts: { project?: string; taskFile?: string; agent?: string; name?: string; tidy?: boolean; assumeDefaults?: boolean }) => {
+  .action(async (task: string | undefined, opts: { project?: string; taskFile?: string; agent?: string; team?: boolean; name?: string; tidy?: boolean; assumeDefaults?: boolean }) => {
     try {
       const pr = loadProject(opts.project);
       const res = validateProject(pr);
       for (const i of res.issues) console.error(`${i.level === "error" ? "ERROR" : "warn "}  ${i.message}`);
       if (!res.ok) fail("Configuration is invalid; fix the errors above (see `agent-lyceum doctor`).");
-      const soloAgent = opts.agent ?? defaultSoloAgent(pr);
+      const soloAgent = selectSoloAgent(pr, opts.agent, opts.team);
       let checked = pr;
       if (soloAgent !== undefined) {
         assertName("agent", soloAgent);
@@ -443,7 +444,7 @@ program
         console.log(`Task: ${prepared.source === "file" ? `file ${prepared.sourcePath}` : "text"} (${prepared.bytes} bytes${prepared.inline ? "" : ", passed by reference"})`);
         if (prepared.source === "file") for (const w of lintTaskContent(prepared.content)) console.error(`warning: task file ${w}`);
         const name = chosenName ?? uniqueName(slugify(taskMessageBody(prepared).subject), taken);
-        summary = await runTeam({ project: pr, name, plan, task: prepared, runDir, soloAgent, tidy: opts.tidy, startCheckout, signal: cancel.signal });
+        summary = await runTeam({ project: pr, name, plan, task: prepared, runDir, soloAgent, team: opts.team, tidy: opts.tidy, startCheckout, signal: cancel.signal });
       } finally {
         cancel.dispose();
         lease.release();

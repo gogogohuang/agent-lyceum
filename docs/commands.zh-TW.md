@@ -23,9 +23,9 @@
 
 ## run
 
-**用法:** `run ["task"] [--task-file f] [--name n] [--tidy] [--agent a] [--assume-defaults] [-p name]`
+**用法:** `run ["task"] [--task-file f] [--name n] [--tidy] [--agent a | --team] [--assume-defaults] [-p name]`
 
-把任務交給 lead，並執行 dispatcher 直到完成。agent 向你提問時 run 會暫停，見 [回答問題](#回答問題)。
+依專案設定啟動 Solo 或 Team。agent 向你提問時 run 會暫停，見 [回答問題](#回答問題)。
 
 選項：
 
@@ -37,6 +37,7 @@
   - Job：執行中為「tidy 進行中」；以 exit 0 結束為「已 tidy」；以 exit 2、3 或 130 結束、被 signal 終止（沒有 exit code），或 job 遺失，為「tidy 未完成」；其餘結束，包括 exit 1、啟動錯誤與未知 exit code，為「tidy 失敗」（啟動錯誤可以在沒有 run 時顯示）。以 `--tidy` 啟動、`--name` 參數含 `tidy`，或指令是 `tidy` 且不是 `--dry-run` 或 `--undo`，該 job 即為 tidy。
 - `-p name`：專案（預設由目前目錄推斷）。
 - `--assume-defaults`：題目有建議值時直接採用，不暫停。沒有建議值的題目仍然暫停。
+- `--team`：使用完整團隊，由 `team.lead` 協調。至少需要兩位成員，與 `--agent` 互斥。兩者都省略時，優先使用 `solo.default_agent`，未設定則單人跑 Solo、多人跑 Team。
 - `--agent a`：任務只交給專案裡的這一個成員，其他人都不會被喚醒。見下方。小任務用它可以省下大量喚醒；是否適用請看 [什麼時候不需要整個團隊](configuration.zh-TW.md#什麼時候不需要整個團隊) 的四個問題，其中提到本專案通常需要跨 runtime review，所以預設仍是整個團隊。
 
 加上 `--agent` 時：

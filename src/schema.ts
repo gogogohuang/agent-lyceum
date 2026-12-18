@@ -266,7 +266,7 @@ export interface VerifySettings {
   bind_task: boolean;
   /** A completed done needs a cross-runtime pass when this is true. Default true. */
   cross_runtime: boolean;
-  /** An explicit cross_runtime: true on a one-agent project requires independent review. */
+  /** An explicit cross_runtime: true on a project that defaults to Solo requires independent review. */
   require_solo_review?: true;
   commands: { name: string; run: string; timeout_sec: number }[];
 }
@@ -286,6 +286,7 @@ export const ProjectConfig = z
     /** Solo pipeline (docs/superpowers/specs/2026-12-17-solo-pipeline-design.md). Off unless `enabled: true`. */
     solo: z
       .object({
+        default_agent: z.string().trim().min(1).optional(),
         pipeline: z
           .object({
             enabled: z.boolean().default(false),

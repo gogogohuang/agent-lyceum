@@ -48,6 +48,17 @@ agents:
 
 Concurrency needs no configuration: in a git repo with a commit a run by default branches from the remote's default branch as `agent-lyceum/<run-id>/<lead>` and you stay in the project folder, with each member in its own worktree. The lead uses a worktree instead when the tree is dirty, `HEAD` is not that branch's commit, `HEAD` is already on `agent-lyceum/*`, or another checkout run holds the folder; the base is still that commit, and with no remote base the worktree starts from your local `HEAD`. After the run, `HEAD` stays on the task branch, and a `resume` needs you to still be on `task_branch`. Two projects that share one repo do not share a lock. Otherwise the run works directly in the folder, one agent at a time. See [How a run works](how-it-works.md#several-runs-at-once).
 
+## Default to Solo with multiple members
+
+Keep `team.lead` and the full `agents` roster. Add the following setting under `solo` in `project.yaml`. This example assumes that `agents` includes `fe-member`.
+
+```yaml
+solo:
+  default_agent: fe-member
+```
+
+`run` starts fe-member alone. Use `run --agent NAME` for another member or `run --team` for the full team under the original lead. Omit this setting to keep Team as the multi-member default. `resume` preserves the original mode and owner. Both Solo entry points share `solo.pipeline`. With explicit `verify.cross_runtime: true` and no pipeline, Solo deliveries with changes await independent review.
+
 ## Single-agent projects
 
 To use one agent, list only that agent in `project.yaml` and set `team.lead` to its name. This example inherits the runtime and persona of `fe-member` from the global library created by `agent-lyceum init`.
@@ -60,7 +71,7 @@ agents:
   fe-member: {}
 ```
 
-`agent-lyceum run -p <project> "<task>"` automatically starts a Solo run. The agent owns the task and works in the usual run workspace with access to its configured context and memory. It can edit the workspace and submit proposals. Its own `done` goes through the completion contract and configured verification commands. The dispatcher records the Solo owner for `resume` and `status --json`. Projects with multiple agents still default to a team run and can select one member with `run --agent <name>`. If a project shrinks to one agent, restore its team configuration to resume a team run.
+`agent-lyceum run -p <project> "<task>"` automatically starts a Solo run. The agent owns the task and works in the usual run workspace with access to its configured context and memory. It can edit the workspace and submit proposals. Its own `done` goes through the completion contract and configured verification commands. The dispatcher records the Solo owner for `resume` and `status --json`. Projects with multiple agents and no Solo default fall back to a team run and can select one member with `run --agent <name>`. If a project shrinks to one agent, restore its team configuration to resume a team run.
 
 For a one-agent project that requires independent review, set `verify.cross_runtime: true` explicitly. A completed delivery with repository changes finishes as `partial` pending a separate read-only review of the delivered revision, even if the verification commands pass. A failed repository check is treated as a change. A delivery with no repository changes can complete. Review it with [`review submit`](commands.md) and a reviewer on another runtime, then check with `review gate`. To give the reviewer project settings, or to define one only for this project, add it under `reviewers:`, not `agents:` (a second `agents:` entry ends the one-agent setup):
 

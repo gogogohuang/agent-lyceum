@@ -48,6 +48,17 @@ agents:
 
 並行不需要設定：在有 commit 的 git repo 裡，run 預設從 remote 的預設分支開出 `agent-lyceum/<run-id>/<lead>`，你留在專案資料夾，每個成員在自己的 worktree。目錄不乾淨、`HEAD` 不是那個分支的 commit、`HEAD` 已在 `agent-lyceum/*`，或已有 checkout run 佔著資料夾時，lead 改走 worktree，基準仍是那顆 commit；沒有 remote 基準則從你本地的 `HEAD` 開 worktree。run 結束後 `HEAD` 留在任務分支，`resume` 時你必須還在 `task_branch` 上。兩個專案共用一個 repo 沒有跨專案鎖。否則 run 直接在該資料夾工作、一次一個 agent。見[一次執行如何運作](how-it-works.zh-TW.md#同時執行多個-task)。
 
+## 多成員專案預設使用 Solo
+
+保留原有的 `team.lead` 和 `agents`，將以下設定加入 `project.yaml` 的 `solo` 區段。範例假設 `fe-member` 已列在 `agents`。
+
+```yaml
+solo:
+  default_agent: fe-member
+```
+
+`run` 由 fe-member 單獨執行，`run --agent NAME` 改由指定成員執行，`run --team` 則由原 lead 協調完整團隊。省略此設定可恢復多人預設 Team。`resume` 沿用原模式與執行者。兩種 Solo 入口共用 `solo.pipeline`。若明確設定 `verify.cross_runtime: true` 且未啟用 pipeline，有變更的 Solo 交付會等待獨立審查。
+
 ## 單一 Agent 專案
 
 在 `project.yaml` 的 `agents` 只列一個 Agent，並讓 `team.lead` 指向同一個名稱。以下範例沿用 `agent-lyceum init` 在全域 Agent Library 建立的 `fe-member` Runtime 與 Persona。
@@ -60,7 +71,7 @@ agents:
   fe-member: {}
 ```
 
-`agent-lyceum run -p <project> "<task>"` 會自動啟動 Solo Run。該 Agent 負責任務，沿用既有的 Run 工作區、Context 與 Memory，可在工作區修改檔案並提出 proposals。它送出的 `done` 仍須通過完成契約及設定的驗證指令。Dispatcher 會保存 Solo 執行者供 `resume` 和 `status --json` 使用。多成員專案預設走 Team Run，也可以用 `run --agent <name>` 指定單一成員。若專案縮減為單一成員，須先恢復團隊設定，才能繼續原本的 Team Run。
+`agent-lyceum run -p <project> "<task>"` 會自動啟動 Solo Run。該 Agent 負責任務，沿用既有的 Run 工作區、Context 與 Memory，可在工作區修改檔案並提出 proposals。它送出的 `done` 仍須通過完成契約及設定的驗證指令。Dispatcher 會保存 Solo 執行者供 `resume` 和 `status --json` 使用。多成員專案若未指定預設執行者，會走 Team Run，也可以用 `run --agent <name>` 指定單一成員。若專案縮減為單一成員，須先恢復團隊設定，才能繼續原本的 Team Run。
 
 單成員專案若要求獨立審查，請明確設定 `verify.cross_runtime: true`。若交付包含 repo 變更，即使驗證指令全數通過，仍會回報 `partial`，等待對交付版本進行獨立唯讀審查。若無法檢查 repo，會視同有變更。沒有 repo 變更的交付可以完成。不需要獨立審查的 Solo 任務可以省略此欄位。
 
