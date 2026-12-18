@@ -1008,3 +1008,41 @@ describe("tidy hardening (review of T3a)", () => {
     expect(p.userPrompt).toBe(fx.user);
   });
 });
+
+it("refuses reviewer-only paths into implementation or global memory, even with --agent", () => {
+  env = makeMemoryEnv();
+  const agent = "common-reviewer";
+  const global = path.join(env.home, "agents", agent, "memory");
+  const lead = mem(env);
+  for (const dir of [lead, global]) {
+    write(path.join(dir, "protected.md"), "keep");
+    env.editProjectYaml(t => t.split("\nreviewers:")[0] + `\nreviewers:\n  ${agent}: { runtime: codex, memory: { project: "${dir}" } }\n`);
+    const options = { project: env.project(), agent, layer: "project" as const };
+    expect(targetsFor(options.project, options)[0]?.skip).toMatch(/own layer|overlaps/);
+    expect(() => restoreMemory({ ...options, stamp: "20261008T031500Z" })).toThrow(/own layer|overlaps/);
+  }
+});
+
+it("serializes global tidy and undo across projects sharing a home, releasing on failure", async () => {
+  env = makeEnv();
+  const agent = "common-reviewer";
+  env.editProjectYaml(t => t + "\nreviewers:\n  common-reviewer: { runtime: codex }\n");
+  const dir = path.join(env.home, "agents", agent, "personas/ci");
+  write(path.join(dir, "AGENT.md"), "ci");
+  write(path.join(dir, "persona.yaml"), "{}");
+  write(path.join(dir, "memory/live.md"), "original");
+  const opts = { project: env.project(), agent, persona: "ci", layer: "global" as const };
+  const other = { ...opts, project: { ...opts.project, name: "other" } };
+  let blocked = false;
+  const result = await tidyMemory({ ...opts, invoker: async () => {
+    await expect(tidyMemory(other)).rejects.toThrow(/needs the project to itself/);
+    expect(() => restoreMemory({ ...other, stamp: "20261008T031500Z" })).toThrow(/needs the project to itself/);
+    blocked = true;
+    write(path.join(dir, "memory/live.md"), "changed");
+    return { ok: false, text: "", exitCode: 1, timedOut: false };
+  } });
+  expect(result[0]?.status).toBe("failed");
+  expect(blocked, result[0]?.problems.join()).toBe(true);
+  expect(fs.readFileSync(path.join(dir, "memory/live.md"), "utf8")).toBe("original");
+  expect(() => restoreMemory({ ...opts, stamp: "20261008T031500Z" })).toThrow(/archive/i);
+});

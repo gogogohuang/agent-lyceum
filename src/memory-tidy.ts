@@ -15,7 +15,8 @@ import { buildTidyPrompts, MEMORY_INDEX_LIMIT, type TidyProposalsContext, type T
 import { activeRecordsBytes, effectiveActive, listRecords, RECORD_KINDS, RECORDS_BUDGET } from "./records.js";
 import { git, isGitRepo } from "./worktree.js";
 
-import { homePaths, NAME_RE } from "./paths.js";
+import { acquireProjectLock } from "./project-lock.js";
+import { canonicalPath, homePaths, isInside, NAME_RE } from "./paths.js";
 import { parsePersonaMeta } from "./persona.js";
 
 export type Layer = "project" | "global";
@@ -49,6 +50,23 @@ function maintenanceRole(project: ResolvedProject, name: string): ResolvedAgent 
   return resolveProjectFrom(project.home, project.name, loadGlobal(project.home), { ...raw, team: { lead: name }, agents: { [name]: entry } }).agents[name]!;
 }
 
+function checkReviewerMemory(project: ResolvedProject, target: MemoryTarget, root: string): void {
+  const { agent, dir, persona } = target;
+  const owner = path.join(root, agent);
+  assertRealChain(project.home, dir, "Reviewer memory");
+  if (!persona && (!isInside(owner, dir) || owner === dir || isInside(path.join(owner, "personas"), dir))) {
+    throw new Error("Reviewer memory must be a separate directory under its own layer and reviewer");
+  }
+  const resolved = canonicalPath(dir);
+  for (const member of Object.values(project.agents)) {
+    for (const memory of memoryDirs(member)) {
+      const other = canonicalPath(memory);
+      if (isInside(other, resolved) || isInside(resolved, other)) throw new Error("Reviewer memory overlaps " + member.name);
+    }
+  }
+  if (fs.existsSync(dir)) assertMemoryTree(dir);
+}
+
 /** Shared resolution for preview, execution and undo. */
 export function targetsFor(project: ResolvedProject, opts: { layer: Layer; agent?: string; persona?: string }): MemoryTarget[] {
   if (opts.persona !== undefined && (!opts.agent || !NAME_RE.test(opts.persona))) throw new Error("--persona requires --agent and a valid persona name");
@@ -56,6 +74,7 @@ export function targetsFor(project: ResolvedProject, opts: { layer: Layer; agent
   const reviewers = new Set([...Object.keys(raw.reviewers ?? {}), ...(project.pipeline.reviewer ? [project.pipeline.reviewer] : []), ...reviewerNames(project)]);
   const names = opts.agent ? [opts.agent] : [...new Set([...Object.keys(project.agents), ...reviewers])];
   const targets: MemoryTarget[] = [];
+  const root = opts.layer === "project" ? project.paths.agentsDir : homePaths(project.home).globalAgentsDir;
   for (const name of names) {
     if (!NAME_RE.test(name) || (!Object.hasOwn(project.agents, name) && !reviewers.has(name))) throw new Error(`No agent "${name}" in project ${project.name}.`);
     const member = Object.hasOwn(project.agents, name);
@@ -65,8 +84,7 @@ export function targetsFor(project: ResolvedProject, opts: { layer: Layer; agent
       const target: MemoryTarget = { agent: name, layer: opts.layer, dir };
       if (!member) {
         try {
-          assertRealChain(project.home, dir, "Reviewer memory");
-          assertMemoryTree(dir);
+          checkReviewerMemory(project, target, root);
         } catch (e) {
           target.skip = (e as Error).message;
         }
@@ -74,7 +92,6 @@ export function targetsFor(project: ResolvedProject, opts: { layer: Layer; agent
       targets.push(target);
     }
     if (!reviewers.has(name)) continue;
-    const root = opts.layer === "project" ? project.paths.agentsDir : homePaths(project.home).globalAgentsDir;
     const catalog = path.join(root, name, "personas");
     try {
       assertRealChain(project.home, catalog, "Persona catalog");
@@ -88,12 +105,11 @@ export function targetsFor(project: ResolvedProject, opts: { layer: Layer; agent
       const memory = path.join(owner, "memory");
       const target: MemoryTarget = { agent: name, layer: opts.layer, persona, dir: memory };
       try {
-        assertRealChain(project.home, memory, "Persona memory");
+        checkReviewerMemory(project, target, root);
         const meta = readRegularFileNoFollow(path.join(owner, "persona.yaml"));
         if (!meta || !readRegularFileNoFollow(path.join(owner, "AGENT.md"))) throw new Error("missing or unsafe persona metadata or AGENT.md");
         parsePersonaMeta(meta.toString("utf8"));
-        if (fs.existsSync(memory)) assertMemoryTree(memory);
-        else target.skip = "missing memory directory";
+        if (!fs.existsSync(memory)) target.skip = "missing memory directory";
       } catch (e) {
         target.skip = (e as Error).message;
       }
@@ -658,8 +674,24 @@ async function tidyOne(o: TidyOptions, t: Omit<MemoryTarget, "dir"> & { dir: str
   return { ...base, status: "tidied", archive: stamp, ...parts, problems: [] };
 }
 
+// Project locks do not serialize two projects sharing the same global archive.
+function lockGlobalMemory(project: ResolvedProject) {
+  const root = path.join(project.home, ".global-tidy");
+  assertRealChain(project.home, path.join(root, "locks"), "Global tidy lock");
+  return acquireProjectLock(root, "tidy-" + crypto.randomUUID(), { exclusive: true });
+}
+
 /** Tidy the memory of the chosen agents, one after another. Only ever called by a person (`agent-lyceum tidy`). */
 export async function tidyMemory(o: TidyOptions): Promise<TidyResult[]> {
+  const lease = o.layer === "global" && !o.dryRun ? lockGlobalMemory(o.project) : undefined;
+  try {
+    return await tidyTargets(o);
+  } finally {
+    lease?.release();
+  }
+}
+
+async function tidyTargets(o: TidyOptions): Promise<TidyResult[]> {
   const say = o.say ?? ((s: string) => console.log(s));
   const stamp = tidyStamp(o.now?.()); // one per tidy, for every agent
   // Before the lead tidies the records, decisions that runs reported become records, so the tidy can merge them with what is there.
@@ -761,6 +793,15 @@ function moveBack(dir: string, archive: string): { restored: string[]; skipped: 
  * For the lead on the project layer this covers the project records archive of the same stamp too; either archive may be the only one.
  */
 export function restoreMemory(o: { project: ResolvedProject; agent: string; persona?: string; layer: Layer; stamp: string }): RestoreResult {
+  const lease = o.layer === "global" ? lockGlobalMemory(o.project) : undefined;
+  try {
+    return restoreTarget(o);
+  } finally {
+    lease?.release();
+  }
+}
+
+function restoreTarget(o: Parameters<typeof restoreMemory>[0]): RestoreResult {
   if (!STAMP_RE.test(o.stamp)) throw new Error(`"${o.stamp}" is not an archive stamp (expected something like 20261008T031500Z).`);
   const isLead = o.persona === undefined && o.layer === "project" && o.agent === o.project.lead;
   const recDir = recordsDir(o.project);
