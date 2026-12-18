@@ -22,6 +22,7 @@ export type GateOutcome = { ok: true; entry: LedgerEntry } | { ok: false; reason
 
 export interface CollectedFacts {
   target?: Target;
+  checks?: import("./review-evidence.js").CheckCounts;
   verifyError?: string;
   facts: GateFacts;
   state?: RunState;
@@ -151,7 +152,7 @@ export function collectFacts(input: { home: string; project: string; implRunId: 
           } else if (!implRuntime || entry.impl_runtime !== implRuntime || implRuntimes.includes(entry.reviewer_runtime)) {
             solo.error = "Missing, changed or overlapping writing runtimes";
           } else {
-            solo.error = storedError(runDir, entry, out.target, projectDir, commands.length);
+            solo.error = storedError(runDir, entry, out.target, projectDir, commands.length, counts => { out.checks = counts; });
           }
           if (!solo.error) solo.reviewId = entry.review_id;
         }

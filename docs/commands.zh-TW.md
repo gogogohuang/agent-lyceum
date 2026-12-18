@@ -417,6 +417,8 @@ Reviewer 需在最後一行 `REVIEW_VERDICT:` 前提供一行 `REVIEW_EVIDENCE:`
 
 只讀取既有紀錄，篩選後取最近 n 個 solo run。依 playbook 分組，比較宣告一致率、信心分布、與基準不同的選擇、完成率、輪數、退回次數和 token。只用計畫來源的選擇做比較。另列審查品質、各階段用量和時間、每種 context 的項目數、位元組數與被捨棄數。審查成本只涵蓋有紀錄的呼叫，標為 `partial`。缺資料顯示 `n/a`。未分類的 `unclassified` 獨立計算，少於五筆標「樣本不足」。結果只代表相關性。
 
+只計實作任務，取最近 n 筆前先排除 tidy 與純審查。同一任務的 v2 review ID 只計一次。`nextPassRate` 只看首輪退回後的第二次判定，未核對交付資格。`manifestCoverage` 以不重複的 wake 輪次為分母，包含已中斷 run 遺留的 active 輪次。同一輪以已記錄的 wake 為準，執行中的 run 仍排除。依此計算可讀且輪次相符的 context manifest 覆蓋率。缺漏列出 run、輪次與原因。舊 run 可能沒有 manifest。缺少首輪時排除該任務的計畫比較。
+
 ### eval tasks
 
 `eval tasks [-p name] [--window n] [--run id] [--json]` 從已結束 run 既有的紀錄，列出每個任務的成本與交付品質。不呼叫模型，也不寫入任何東西。
@@ -475,6 +477,30 @@ review runs tokens[codex]  input=n/a  output=900  cacheRead=n/a  cacheWrite=n/a 
 待查  失敗／中斷: 無
 metrics diagnostics  orphanRows=0  duplicateRows=0  badLines=0  truncatedReads=0  unreadableFiles=0  ledgerCorrupt=0
 Tokens are what each runtime reported, listed per runtime and never converted to money. (n/m) means only n of m attempts reported the value. Review tokens cover only the reviews recorded in the ledger. Review pass is not correctness, and differences between tasks are not causes.
+```
+
+#### 交付、獨立判定與學習成效
+
+同一審查 ID 有矛盾紀錄，或審查者與實際寫入者的 runtime 衝突時，首審及修正率排除該筆證據。失敗且沒有 ledger 的審查呼叫仍保留可觀測耗時和狀態，缺漏用量維持未知。配對要求每個 wake 都有 runtime 與模型。日誌損壞時，恢復狀態為未知。待審提案另列，不計入採納。格式錯誤的 manifest 無法證明未提供 Memory 或 Skill。
+
+`eval tasks -p demo --observations cases.json --json` 可選擇讀入離線標註。省略檔案時只報既有觀測值。報表不啟動模型。請用不含敏感資料的識別碼。下方為虛構範例。
+
+- `stages` 將分類、各次 wake 與 ledger 審查連到 attempt、head、耗時和各 runtime 用量。審查時間只加總有紀錄的呼叫，成本仍為 partial。`delivery` 列出過期訊號、pipeline 結果、人工審查需求、復原關聯與決策／錯誤 ID。需要人工審查不代表已介入。
+- `summary.delivery` 以有連續獨立 v2 紀錄的已完成首審為分母。首輪退回均納入修正分母，另列未再審原因。成功須在不同的交付 head 再審通過且目前 gate 放行同一筆審查。重工計 review-fix 重開數。交付率以可判定 gate 為分母。必要 AC 只採當前核驗過的證據，包含任務整體檢查，另列漏查項目和缺證任務。無 session 恢復以明確 resume 後第一個實作輸入未沿用 session 的任務為分母，排除一般 follow-up，成功須 gate 放行。日誌或輸入缺漏時無法確認。
+- 每任務最多一筆獨立標註。相同案例、起始 commit、runtime/model 與預算，且基線和候選各一筆才配對。案例及預算依標註，起點和單一模型須與紀錄相符。差異為候選減基線，缺漏 token 欄位留 null。依獨立判定對照 gate 的誤放行與誤退回，缺判定列未知。少於五對標示樣本不足。
+- `learning` 串接提案審查、已驗證的 tidy 版本及更新後到撤銷前的 manifest。只有完整提示雜湊相符才確認已提供，截斷或版本無法確認列未知。另以人工標註的行為證據 ID 計採用。每次更新（已驗證的 tidy history SHA-256）、同一觸發條件、同一任務只標註一次。再犯無法判定填 null。分母包含所有同觸發且可判定的任務，另列未載入。前後配對要求基線在更新前結束。沒有標註就不推定再犯率。
+
+```json
+{
+  "v": 1,
+  "cases": [
+    { "run": "before", "case": "retry", "start": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "model": "codex/model", "budget": "2-rounds", "arm": "baseline", "truth": "fail", "source": "test", "evidence": "test-1" },
+    { "run": "after", "case": "retry", "start": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "model": "codex/model", "budget": "2-rounds", "arm": "candidate", "truth": "pass", "source": "human", "evidence": "audit-2" }
+  ],
+  "learning": [
+    { "run": "after", "update": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "trigger": "timeout", "repeated": false, "evidence": "test-2", "behaviorEvidence": "trace-1" }
+  ]
+}
 ```
 
 ### eval context

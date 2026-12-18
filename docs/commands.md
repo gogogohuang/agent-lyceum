@@ -423,6 +423,8 @@ Reads the runs of a project and compares them. Every eval subcommand only reads:
 
 Reads existing records and selects the latest n matching solo runs. Each playbook group shows declared agreement, confidence, differences from baseline, completion rates, rounds, send-backs and tokens. Configuration comparisons use plan-origin choices only. The report includes review quality, stage usage and time, plus context counts, bytes and drops by kind. Review costs cover recorded calls only and are marked `partial`. Missing values show as `n/a`. The report separates `unclassified` and marks groups smaller than five with `樣本不足`. Comparisons show correlation only.
 
+Solo counts implementation tasks only. It excludes tidy and review-only runs before applying the window and counts each v2 review ID once per task. `nextPassRate` describes second verdicts after an initial return, without checking delivery eligibility. `manifestCoverage` compares readable, matching context manifests with distinct wake rounds, including pending active rounds left by a stopped run. A recorded wake takes precedence over an active entry for the same round. Live runs remain excluded. Gaps list the run, round and reason. Legacy runs may have no manifests. A missing first round excludes the run from the plan comparison.
+
 ### eval tasks
 
 `eval tasks [-p name] [--window n] [--run id] [--json]` shows cost and delivery quality per task from what finished runs already recorded. It makes no model call and writes nothing.
@@ -481,6 +483,30 @@ review runs tokens[codex]  input=n/a  output=900  cacheRead=n/a  cacheWrite=n/a 
 待查  失敗／中斷: 無
 metrics diagnostics  orphanRows=0  duplicateRows=0  badLines=0  truncatedReads=0  unreadableFiles=0  ledgerCorrupt=0
 Tokens are what each runtime reported, listed per runtime and never converted to money. (n/m) means only n of m attempts reported the value. Review tokens cover only the reviews recorded in the ledger. Review pass is not correctness, and differences between tasks are not causes.
+```
+
+#### Delivery, independent checks and learning
+
+Conflicting rows for one review ID and reviewer identities that contradict recorded writer runtimes invalidate first-pass and correction evidence. Failed review calls without a ledger row retain their observed duration and status. Missing usage stays unknown. Pairing requires runtime and model on every wake. Damaged logs leave recovery unknown. Pending proposals are listed separately from accepted evidence. A malformed context manifest cannot establish absence of Memory or Skill.
+
+`eval tasks -p demo --observations cases.json --json` optionally joins offline annotations. It never invokes a model. Without the file, only recorded observations are available. Use non-sensitive identifiers. The example is fictional.
+
+- `stages` links classification, each wake and each ledger review to its attempt, head, duration and per-runtime usage when recorded. The review duration sums recorded invocations only. Review cost remains partial. `delivery` includes stale gate signals, pipeline outcome, human review requirement, recovery links and decision/error IDs. A need for human review does not establish that a human intervened.
+- `summary.delivery` counts completed first reviews with an ordered independent v2 history. Every initial return stays in the correction denominator, even with no second review. Success requires a later pass on a different delivered head and a current matching gate pass. Rework counts review-fix reopens. Deliverability uses decided gates. Required AC counts only validated current evidence, including the whole-task check. Unchecked criteria and tasks lacking evidence are listed separately. Fresh recovery counts tasks with an explicit resume (excluding follow-up reopen) and a first new implementation input without a native session. Success requires a current gate pass. Missing logs or recovery inputs cannot establish a fresh session.
+- Supply at most one label per run. Match exactly one baseline and candidate with the same case, start commit, runtime/model and budget. Case and budget are attested by the annotator. The recorded base and single observed runtime/model must agree. Deltas are candidate minus baseline, with incomplete token fields left null. Compare gate decisions against independent pass/fail truth. Missing truth is unknown. Fewer than five pairs is insufficient.
+- `learning` links reviewed proposals, verified tidy revisions and post-update manifest matches until undo. Only exact prompt matches prove exposure. Truncated or ambiguous versions stay unknown. A behavior evidence ID is a separate manual attribution. Annotate each task with the same trigger once per update (verified tidy history SHA-256). Use null for an indeterminate recurrence. The denominator includes all judged matching tasks, including those without exposure. Before/after pairs require the baseline to end before that update. No annotation implies no measured recurrence.
+
+```json
+{
+  "v": 1,
+  "cases": [
+    { "run": "before", "case": "retry", "start": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "model": "codex/model", "budget": "2-rounds", "arm": "baseline", "truth": "fail", "source": "test", "evidence": "test-1" },
+    { "run": "after", "case": "retry", "start": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "model": "codex/model", "budget": "2-rounds", "arm": "candidate", "truth": "pass", "source": "human", "evidence": "audit-2" }
+  ],
+  "learning": [
+    { "run": "after", "update": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "trigger": "timeout", "repeated": false, "evidence": "test-2", "behaviorEvidence": "trace-1" }
+  ]
+}
 ```
 
 ### eval context

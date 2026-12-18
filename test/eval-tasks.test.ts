@@ -450,6 +450,25 @@ describe("eval tasks: review ledger", () => {
     expect(reviewOf(withLedger(entries))).toEqual({ oldhead: "unknown", pinned: "unknown", reopened: "unknown", followup: "unknown", notask: "unknown" });
   });
 
+  it("quarantines contradictory review IDs in either order without bypassing the gate", () => {
+    mkDelivered("a");
+    const first = entry("a", { v: 2, verdict: "changes_requested" });
+    const conflicting = { ...first, verdict: "pass" as const };
+    for (const entries of [[first, conflicting], [conflicting, first]]) {
+      const r = buildTaskReport({ ...loadEvalRuns(dir, "lead"), ledger: { entries, corrupt: false },
+        gate: () => ({ok:false, reason:"replayed", detail:"duplicate", checks:{passed:1,failed:0,required:1}}) });
+      expect(r.tasks[0]).toMatchObject({ gate:"rejected", gateReason:"replayed", review:"unknown", delivery:{first:"unknown",checks:null} });
+      expect(r.summary.delivery).toMatchObject({firstPass:{total:0},correction:{total:0}});
+    }
+    expect(withLedger([first,first]).summary.delivery.correction.total).toBe(1);
+  });
+
+  it("excludes a reviewer who actually wrote code even when the ledger claims independence", () => {
+    mkDelivered("a");
+    const r = withLedger([entry("a", {v:2, reviewer_runtime:"claude-code",impl_runtime:"codex"})]);
+    expect(r.summary.delivery.firstPass.total).toBe(0);
+  });
+
   it("takes the runtimes the run really ran on over the ledger's record of them", () => {
     mkDelivered("switched");
     fs.writeFileSync(path.join(dir, "switched", WAKE_METRICS_FILE), row("switched", 1, { runtime: "codex" }));
@@ -518,6 +537,7 @@ describe("eval tasks: with #189's own delivery gate", () => {
     const loaded = loadEvalRuns(path.dirname(fx.runDir), "lead");
     const r = buildTaskReport({ ...loaded, repoDir: fx.env.repo, ledger: loadTaskLedger(fx.ledger), gate: () => gateWithFacts(facts()) });
     expect(r.tasks[0]).toMatchObject({ outcome: "partial", review: "pass", gate: "passed" });
+    expect(facts().checks).toMatchObject({ failed: 0, passed: expect.any(Number) });
     fs.writeFileSync(path.join(fx.runDir, "review-attempt"), "new-attempt");
     const stale = buildTaskReport({ ...loaded, repoDir: fx.env.repo, ledger: loadTaskLedger(fx.ledger), gate: () => gateWithFacts(facts()) });
     expect(stale.tasks[0]).toMatchObject({ outcome: "partial", review: "pass", gate: "rejected", gateReason: "invalid-evidence" });

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { pinnedProject, reviewPreflight } from "./solo-delivery.js";
+import { readObservations } from "./eval-observations.js";
 import { checkRecovery } from "./recovery.js";
 import { policyDigest } from "./recovery-wake.js";
 import { diagnosticJson, maskCredentials } from "./redaction.js";
@@ -1539,16 +1540,22 @@ evalCmd
   .option("-p, --project <name>")
   .option("--window <n>", "only the n most recent tasks (default: all)")
   .option("--run <id>", "exactly this finished run id")
+  .option("--observations <file>", "read independent case and learning annotations from JSON")
   .option("--json", "print JSON")
-  .action((opts: { project?: string; window?: string; run?: string; json?: boolean }) => {
+  .action((opts: { project?: string; window?: string; run?: string; observations?: string; json?: boolean }) => {
     try {
       if (opts.window !== undefined && !/^[1-9][0-9]*$/.test(opts.window)) fail("--window must be a positive integer.");
       const pr = loadProject(opts.project);
       const report = buildTaskReport({
+        project: pr,
+        observations: opts.observations ? readObservations(opts.observations) : undefined,
         ...loadEvalRuns(pr.paths.runs, pr.lead, pr),
         ledger: loadTaskLedger(ledgerPath(home(), pr.name)),
         repoDir: pr.dir,
-        gate: (implRunId) => gateWithFacts(collectFacts({ home: home(), project: pr.name, implRunId })),
+        gate: (implRunId) => {
+          const facts = collectFacts({ home: home(), project: pr.name, implRunId });
+          return { ...gateWithFacts(facts), checks: facts.checks };
+        },
         ...(opts.window !== undefined ? { window: Number(opts.window) } : {}),
         ...(opts.run !== undefined ? { run: opts.run } : {}),
       });
