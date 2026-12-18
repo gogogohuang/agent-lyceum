@@ -11,7 +11,7 @@ import { ensureProjectDirs } from "./mailbox.js";
 import { commonFile, memoryDirs, proposalsDir, recordsDir, repoDirFor, reviewerNames, writePolicy, type WritePolicy } from "./policy.js";
 import { parseProposal, PROPOSAL_KINDS, type Proposal } from "./proposals.js";
 import { assertRealChain, listPromotable, promoteDecisions, promotionSkips, undoPromoted } from "./decision-log.js";
-import { buildTidyPrompts, MEMORY_INDEX_LIMIT, type TidyProposalsContext, type TidyRecordsContext } from "./prompt.js";
+import { readPersona, buildTidyPrompts, MEMORY_INDEX_LIMIT, type TidyProposalsContext, type TidyRecordsContext } from "./prompt.js";
 import { activeRecordsBytes, effectiveActive, listRecords, RECORD_KINDS, RECORDS_BUDGET } from "./records.js";
 import { git, isGitRepo } from "./worktree.js";
 
@@ -182,8 +182,12 @@ export function memoryStats(dir: string): MemoryStats {
 
 /** Content hash of every file (the archive included), to tell whether a directory changed. */
 export function fingerprint(dir: string): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const f of listMemoryFiles(dir)) out[f.rel] = crypto.createHash("sha256").update(fs.readFileSync(path.join(dir, f.rel))).digest("hex");
+  return fileHashes(dir, listMemoryFiles(dir));
+}
+
+function fileHashes(dir: string, files: MemoryFile[]): Record<string, string> {
+  const out: Record<string, string> = Object.create(null);
+  for (const f of files) out[f.rel] = crypto.createHash("sha256").update(fs.readFileSync(path.join(dir, f.rel))).digest("hex");
   return out;
 }
 
@@ -229,6 +233,8 @@ export function verifyConservation(before: string[], dir: string, stamp: string)
 // ---- baseline: where the project stood at the last tidy ----
 
 export interface TidyState {
+  /** Digest of the verified output and its maintenance context. */
+  digest?: string;
   /** HEAD of the project repo when the last tidy finished. */
   head?: string;
   at: string;
@@ -326,6 +332,7 @@ export function findMissingPaths(dir: string, repoDir: string | undefined): Miss
 }
 
 export interface TidyOptions {
+  full?: boolean;
   persona?: string;
   project: ResolvedProject;
   layer: Layer;
@@ -598,37 +605,70 @@ async function tidyOne(o: TidyOptions, t: Omit<MemoryTarget, "dir"> & { dir: str
   const memPart = live.length > 0;
   const recPart = recLive.length > 0;
   const propPart = propLive.length > 0;
-  if (!memPart && !recPart && !propPart) return { ...base, status: "skipped", problems: ["no memory files: nothing to tidy"] };
+  if (!memPart && !recPart && !propPart) {
+    if (o.dryRun) say(`  ${t.agent}: skipped — no memory files`);
+    return { ...base, status: "skipped", problems: ["no memory files: nothing to tidy"] };
+  }
 
   const recDir = recordsDir(project);
   const pDir = proposalsDir(project);
   const dirs = [...memoryDirs(agent), ...(recPart ? [recDir] : []), ...(propPart ? [pDir] : [])];
   const others = dirs.filter((d) => d !== t.dir && d !== recDir && d !== pDir);
-  const before = t.dir && memPart ? listMemoryFiles(t.dir).map((f) => f.rel) : [];
-  const recBefore = recPart ? listMemoryFiles(recDir).map((f) => f.rel) : [];
-  const propBefore = propPart ? listMemoryFiles(pDir).map((f) => f.rel) : [];
-  const propHashBefore = propPart ? fingerprint(pDir) : {};
   const today = o.now?.() ?? new Date();
-  const archivesBefore = { mem: t.dir && memPart ? earlierArchives(t.dir, stamp) : {}, rec: recPart ? earlierArchives(recDir, stamp) : {}, prop: propPart ? earlierArchives(pDir, stamp) : {} };
   const archiveDir = t.dir ? path.join(t.dir, ARCHIVE_DIR, stamp) : undefined;
   const recArchive = path.join(recDir, ARCHIVE_DIR, stamp);
   const propArchive = path.join(pDir, ARCHIVE_DIR, stamp);
   const workDir = t.persona ? path.join(tidyWorkDir(project, stamp, t.agent), "personas", t.layer, t.persona) : tidyWorkDir(project, stamp, t.agent);
   if (maintenance) assertRealChain(project.home, workDir, "Persona tidy workspace");
-  if (maintenance && archiveDir && fs.existsSync(archiveDir)) return { ...base, status: "failed", problems: [`Archive already exists: ${archiveDir}`] };
-  const state = t.dir ? readTidyState(t.dir) : undefined;
-  const changes = memPart && t.layer === "project" ? projectChanges(project.dir, state?.head) : undefined;
-  const missing = memPart && t.dir ? findMissingPaths(t.dir, t.layer === "project" ? project.dir : undefined) : [];
+  // Records-only and proposals-only jobs also need a checkpoint inside the rollback snapshot.
+  const stateDir = memPart ? t.dir! : recPart ? recDir : pDir;
+  const state = readTidyState(stateDir);
+  const repo = t.layer === "project" ? project.dir : undefined;
+  const changes = repo ? projectChanges(repo, state?.head) : undefined;
+  const policy = () => JSON.stringify([
+    "tidy-v1", t.layer, t.agent, t.persona, repo, readPersona(agent), project.tidy,
+    agent.runtime, agent.effort, agent.allowWeb,
+    t.persona ? readRegularFileNoFollow(path.join(path.dirname(agent.agentMd), "persona.yaml"))?.toString() : undefined,
+  ]);
+  const initialPolicy = policy();
+  // Keep the complete prompt for a changed target, including potential duplicates and contradictions.
+  // Re-read mutable inputs after conservation checks so the agent's own edits become the new baseline.
+  const checkpoint = (memory: MemoryFile[], records: MemoryFile[], proposalsLive: MemoryFile[]) => {
+    const dir = memory.length ? t.dir! : records.length ? recDir : proposalsLive.length ? pDir : stateDir;
+    const missing = memory.length ? findMissingPaths(dir, repo) : [];
+    const proposals = proposalsLive.length ? proposalsContext(project, propArchive, proposalsLive, today) : undefined;
+    const digest = crypto.createHash("sha256").update(JSON.stringify([
+      initialPolicy, changes?.head, missing,
+      fileHashes(dir, memory), fileHashes(recDir, records), fileHashes(pDir, proposalsLive),
+      proposals?.entries.filter(e => e.eligible).map(e => e.rel),
+    ])).digest("hex");
+    return { dir, digest, missing, proposals };
+  };
+  const { digest, missing, proposals } = checkpoint(live, recLive, propLive);
+  const unchanged = !o.full && state?.digest === digest && state.head === changes?.head &&
+    state.archive && STAMP_RE.test(state.archive) && hasReport(path.join(stateDir, ARCHIVE_DIR, state.archive));
+  if (o.dryRun) {
+    say(`  ${t.agent}${t.persona ? "/" + t.persona : ""}: ${unchanged ? "skipped — unchanged" : o.full ? "full tidy" : "candidate — changed or no checkpoint"}`);
+    return { ...base, status: "dry-run", problems: [] };
+  }
+  if (unchanged) return { ...base, status: "skipped", problems: ["unchanged since last tidy"] };
+  const collision = [memPart && archiveDir, recPart && recArchive, propPart && propArchive].find(d => d && fs.existsSync(d));
+  if (collision) return { ...base, status: "failed", problems: [`Archive already exists: ${collision}`] };
+  const before = t.dir && memPart ? listMemoryFiles(t.dir).map((f) => f.rel) : [];
+  const recBefore = recPart ? listMemoryFiles(recDir).map((f) => f.rel) : [];
+  const propBefore = propPart ? listMemoryFiles(pDir).map((f) => f.rel) : [];
+  const propHashBefore = propPart ? fingerprint(pDir) : {};
+  const archivesBefore = { mem: t.dir && memPart ? earlierArchives(t.dir, stamp) : {}, rec: recPart ? earlierArchives(recDir, stamp) : {}, prop: propPart ? earlierArchives(pDir, stamp) : {} };
   const index = t.dir && fs.existsSync(path.join(t.dir, "MEMORY.md")) ? fs.readFileSync(path.join(t.dir, "MEMORY.md"), "utf8") : "";
   const prompts = buildTidyPrompts(agent, {
     layer: t.layer,
     ...(memPart ? { dir: t.dir, archiveDir } : {}),
     files: live,
     index,
-    changes,
+    changes: memPart ? changes : undefined,
     missing,
     ...(recPart ? { records: recordsContext(project, recArchive, recLive) } : {}),
-    ...(propPart ? { proposals: proposalsContext(project, propArchive, propLive, today) } : {}),
+    proposals,
   });
 
   const allowDirs = [...(memPart && t.dir ? [t.dir] : []), ...(recPart ? [recDir] : []), ...(propPart ? [pDir] : [])];
@@ -666,7 +706,15 @@ async function tidyOne(o: TidyOptions, t: Omit<MemoryTarget, "dir"> & { dir: str
       return problems;
     },
     onSuccess: () => {
-      if (memPart && t.dir) writeTidyState(t.dir, { ...(changes?.head ? { head: changes.head } : {}), at: (o.now?.() ?? new Date()).toISOString(), archive: stamp });
+      if (o.signal?.aborted || policy() !== initialPolicy || (repo && projectChanges(repo).head !== changes?.head)) {
+        throw new Error("Tidy interrupted or project context changed during wake");
+      }
+      const after = checkpoint(
+        memPart ? listMemoryFiles(stateDir).filter(f => !f.rel.startsWith(`${ARCHIVE_DIR}/`)) : [],
+        recPart ? liveRecordFiles(project) : [],
+        propPart ? liveProposalFiles(project) : [],
+      );
+      writeTidyState(after.dir, { digest: after.digest, head: changes?.head, at: (o.now?.() ?? new Date()).toISOString(), archive: stamp });
     },
   });
   const parts = { ...(recPart ? { recordsDir: recDir } : {}), ...(propPart ? { proposalsDir: pDir } : {}) };
@@ -693,12 +741,14 @@ export async function tidyMemory(o: TidyOptions): Promise<TidyResult[]> {
 
 async function tidyTargets(o: TidyOptions): Promise<TidyResult[]> {
   const say = o.say ?? ((s: string) => console.log(s));
+  let pending = false;
   const stamp = tidyStamp(o.now?.()); // one per tidy, for every agent
   // Before the lead tidies the records, decisions that runs reported become records, so the tidy can merge them with what is there.
   if (recordsInScope(o)) {
     for (const s of promotionSkips(o.project)) say(`skipped ${s.file}: ${s.reason}`);
     if (o.dryRun) {
       const todo = listPromotable(o.project);
+      pending = todo.length > 0;
       if (todo.length) say(`decisions to promote into the project records: ${todo.map((e) => e.id).join(", ")}`);
     } else {
       const ids = promoteDecisions(o.project, stamp);
@@ -732,8 +782,11 @@ async function tidyTargets(o: TidyOptions): Promise<TidyResult[]> {
         const n = liveProposalFiles(o.project).length;
         if (n) say(`proposals ${proposalsDir(o.project)}: ${n} file(s)`);
       }
-      results.push({ ...(j.persona ? { persona: j.persona } : {}), agent: j.agent, layer: j.layer, dir: j.dir ?? recordsDir(o.project), status: "dry-run", problems: [] });
-      continue;
+      if (pending && j.agent === lead && !j.persona) {
+        say(`  ${lead}: candidate — pending decisions`);
+        results.push({ ...j, dir: j.dir ?? recordsDir(o.project), status: "dry-run", problems: [] });
+        continue;
+      }
     }
     const r = await tidyOne(o, j, stamp, withRecords && j.agent === lead && !j.persona);
     results.push(r);
