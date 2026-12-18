@@ -1,3 +1,5 @@
+import type { Mode } from "./modes";
+import { SoloView, SoloActivity } from "./SoloView";
 import { Button } from "@base-ui/react/button";
 import { Collapsible } from "@base-ui/react/collapsible";
 import type { Run, StatusReport, WatchFrame } from "../types";
@@ -14,12 +16,14 @@ import { TidyBadge } from "./TidyBadge";
 import { awaitsReview, cacheText, focusReport, openReports, progress, runElapsed, runLabel, tokenText, workingAgents } from "./view";
 
 export function ProjectView({
+  mode,
   name,
   frame,
   runId,
   now,
   onRun,
 }: {
+  mode: Mode;
   name: string;
   frame: WatchFrame;
   runId?: string;
@@ -39,22 +43,24 @@ export function ProjectView({
   const current = reports.find((report) => report.run?.run_id === runId) ?? focusReport(frame);
   const run = current?.run;
   const agents = current?.agents ?? frame.report?.agents ?? [];
+  const roster = [...new Set((frame.report?.agents ?? agents).map((agent) => agent.role ?? agent.name))];
+  const solo = mode === "solo";
   const working = workingAgents(agents, run);
   return (
-    <div className="enter animate-in fade-in grid w-full gap-4 p-3 duration-200 sm:gap-6 sm:p-4 lg:grid-cols-[minmax(0,1fr)_18rem] lg:p-6 2xl:grid-cols-[minmax(0,1fr)_22rem]">
+    <div className="enter animate-in fade-in grid w-full grid-cols-1 gap-4 [overflow-wrap:anywhere] p-3 duration-200 sm:gap-6 sm:p-4 lg:grid-cols-[minmax(0,1fr)_18rem] lg:p-6 2xl:grid-cols-[minmax(0,1fr)_22rem]">
       <div className="flex min-w-0 flex-col gap-4 sm:gap-6">
-        <header>
-          <p className="eyebrow">{name}</p>
+        <header className={cn(!solo && "panel p-4 sm:p-5")}>
+          <p className="eyebrow text-signal">{solo ? "Solo · 單人任務" : "Team · 團隊協作"}　/　{name}</p>
           {run ? (
             <RunHeader name={name} run={run} now={now} />
           ) : (
             <>
-              <h1 className="text-balance mt-2 text-2xl font-semibold tracking-tight">還沒有任務</h1>
-              <p className="text-pretty mt-3 text-sm">註冊的 agent 列在下面。</p>
+              <h1 className="text-balance mt-2 text-2xl font-semibold tracking-tight">還沒有 {solo ? "Solo" : "Team"} 任務</h1>
+              <p className="text-pretty mt-3 text-sm">{solo ? "選擇一位 agent 開始任務，並在這裡追蹤執行與審查結果。" : "團隊成員列在下面。"}</p>
             </>
           )}
           <div className="mt-4">
-            <RunActions project={name} run={run} />
+            <RunActions mode={mode} roster={roster} project={name} run={run} />
           </div>
         </header>
         {run?.ask && run.ask.unanswered > 0 && (
@@ -70,13 +76,23 @@ export function ProjectView({
             {run.failure.error && <p className="text-pretty mt-1 text-sm leading-relaxed text-failed">{readableError(run.failure.error)}</p>}
           </div>
         )}
-        {working.length > 0 && <AgentTree agents={agents} run={run} now={now} />}
-        <Timeline run={run} agents={agents} now={now} />
-        {working.length === 0 && <AgentTree agents={agents} run={run} now={now} />}
-        <div className="flex flex-col gap-4 sm:gap-6">
-          <TokenChart run={run} />
-          {run && <Facts report={current} />}
-        </div>
+        {solo ? run && (
+          <>
+            <Facts report={current} />
+            <SoloActivity run={run} />
+            <TokenChart run={run} />
+          </>
+        ) : (
+          <>
+            {working.length > 0 && <AgentTree agents={agents} run={run} now={now} />}
+            <Timeline run={run} agents={agents} now={now} />
+            {working.length === 0 && <AgentTree agents={agents} run={run} now={now} />}
+            <div className="flex flex-col gap-4 sm:gap-6">
+              <TokenChart run={run} />
+              {run && <Facts report={current} />}
+            </div>
+          </>
+        )}
       </div>
       <History reports={reports} currentId={run?.run_id} onRun={onRun} />
     </div>
@@ -91,39 +107,45 @@ function RunHeader({ name, run, now }: { name: string; run: Run; now: number }) 
   return (
     <>
       <h1 className="mt-1 text-balance text-2xl font-semibold leading-snug tracking-tight wrap-break-word md:text-3xl">{task}{badge && <TidyBadge info={badge} className="ml-2 align-middle" />}</h1>
-      <div className="mt-4 flex flex-wrap items-stretch gap-3">
-        <dl className="grid min-w-0 flex-1 grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
-          <div className="panel px-3 py-2">
+      {run.solo_agent ? (
+        <SoloView run={run} now={now} />
+      ) : (
+        <dl className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3 2xl:grid-cols-5">
+          <div className="col-span-2 rounded-lg bg-breeze px-3 py-2 sm:col-span-1">
             <dt className="eyebrow">狀態</dt>
-            <dd className={cn("mt-1 flex items-center gap-2 font-mono text-lg tabular-nums", stateClass(run))}>{run.state === "running" && <span aria-hidden className="pulse-dot size-2 rounded-full bg-signal" />}{runLabel(run)}</dd>
-            {gone && <p className="text-pretty mt-1 text-sm text-failed">程序已不存在</p>}
+            <dd className={cn("mt-1 flex items-center gap-2 text-base font-semibold", stateClass(run))}>
+              {run.state === "running" && <span aria-hidden className="pulse-dot size-2 rounded-full bg-signal" />}{runLabel(run)}
+            </dd>
+            {gone && <p className="mt-1 text-sm text-failed">程序已不存在</p>}
           </div>
           <Cell label="輪次" value={`第 ${run.rounds} 輪`} />
-          <Cell label="token" value={tokenText(run.output_tokens)} />
+          <Cell label="輸出 token" value={tokenText(run.output_tokens)} />
           <Cell label="已經過" value={runElapsed(run, now)} />
           <Cell label="進度" value={progress(run)} />
         </dl>
+      )}
+      <div className="mt-3 flex flex-wrap items-center gap-x-4">
         <ProgressSummary key={`${name}/${run.run_id}`} project={name} runId={run.run_id} locked={isRunControlLocked(run)} />
+        {cache && <p className="font-mono text-sm tabular-nums text-ink/70">{cache}</p>}
       </div>
-      {cache && <p className="mt-3 font-mono text-sm tabular-nums text-ink/70">{cache}</p>}
-      {run.current_step && <p className="text-pretty mt-3 text-sm text-ink/80"><span className="eyebrow mr-2">目前</span>{run.current_step}</p>}
+      {!run.solo_agent && run.current_step && <p className="text-pretty mt-3 text-sm text-ink/80"><span className="eyebrow mr-2">目前</span>{run.current_step}</p>}
     </>
   );
 }
 
 function Cell({ label, value }: { label: string; value: string }) {
   return (
-    <div className="panel px-3 py-2">
+    <div className="rounded-lg bg-wall px-3 py-2">
       <dt className="eyebrow">{label}</dt>
-      <dd className="mt-1 font-mono text-lg tabular-nums">{value}</dd>
+      <dd className="mt-1 font-mono text-base tabular-nums">{value}</dd>
     </div>
   );
 }
 
 function History({ reports, currentId, onRun }: { reports: StatusReport[]; currentId?: string; onRun: (id: string) => void }) {
   return (
-    <aside className="panel p-3 lg:sticky lg:top-14 lg:max-h-[calc(100dvh-4.5rem)] lg:self-start lg:overflow-y-auto">
-      <h2 className="eyebrow">較早班次</h2>
+    <aside className="panel p-3 lg:sticky lg:top-4 lg:max-h-[calc(100dvh-6.5rem)] lg:self-start lg:overflow-y-auto">
+      <h2 className="eyebrow">任務紀錄 · {reports.length}</h2>
       {reports.length === 0 ? (
         <p className="text-pretty mt-3 text-sm">這個專案還沒有任務。</p>
       ) : (
@@ -140,7 +162,7 @@ function History({ reports, currentId, onRun }: { reports: StatusReport[]; curre
                 aria-current={selected ? "true" : undefined}
                 className={cn(
                   "block min-h-11 w-full rounded-lg border px-3 py-2.5 text-left",
-                  selected ? "border-line bg-wall" : "border-transparent hover:bg-wall/70",
+                  selected ? "border-signal/30 bg-signal-soft" : "border-transparent hover:bg-wall/70",
                 )}
                 onClick={() => onRun(run.run_id)}
               >
@@ -148,6 +170,7 @@ function History({ reports, currentId, onRun }: { reports: StatusReport[]; curre
                   <span className="text-ink/70">{when(run.started_at)}</span>
                   <span className={stateClass(run)}>{runLabel(run)}</span>
                 </span>
+                {run.solo_agent && <span className="mt-2 block font-mono text-xs text-signal">{run.solo_agent}</span>}
                 <span className={cn("text-pretty mt-1 block text-sm", selected && "font-medium")}>{run.task_summary || run.name || run.run_id}{badge && <TidyBadge info={badge} className="ml-2" />}</span>
               </Button>
             );
