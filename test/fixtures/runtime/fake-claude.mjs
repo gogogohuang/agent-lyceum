@@ -50,6 +50,7 @@ const FAILURES = {
   auth: [1, "Invalid API key · Fix external API key", 401, ""],
   network: [1, "API Error: Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED)", null, ""],
   rate_limit: [1, "API Error: Request rejected (429) · rate_limit_error", 429, ""],
+  quotaSoon: [1, "5-hour limit reached ∙ resets " + new Date(Date.now() + 120000).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }), null, ""],
   quota: [1, "5-hour limit reached ∙ resets 3pm", null, ""],
   unknown: [1, "", null, "fake claude: something unexpected happened"],
 };

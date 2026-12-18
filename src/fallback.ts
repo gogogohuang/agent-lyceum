@@ -155,6 +155,7 @@ export function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
 /** What the driver needs to know about a call's result. */
 export interface AttemptResult {
   ok: boolean;
+  quotaResetMs?: number;
   kind?: ErrorKind;
   cancelled?: boolean;
   error?: string;
@@ -175,6 +176,7 @@ export interface AttemptCtx<R> {
 export interface Tried {
   runtime: Runtime;
   model?: string;
+  quotaResetMs?: number;
   kind?: ErrorKind;
   error?: string;
 }
@@ -234,7 +236,7 @@ export async function runWithFallback<R extends AttemptResult>(o: RunWithFallbac
     result = await o.invoke(used, ctx);
     await o.afterAttempt?.(used, result, ctx);
     if (result.ok || result.cancelled) return { result, tried, used };
-    tried.push({ runtime: used.runtime, model: used.model, kind: result.kind, error: result.error });
+    tried.push({ runtime: used.runtime, model: used.model, kind: result.kind, error: result.error, ...(result.quotaResetMs ? { quotaResetMs: result.quotaResetMs } : {}) });
     if (!o.legacy && (result.kind === "rate_limit" || result.kind === "quota")) o.cooldowns.mark(used.key, result.kind, now(), o.cooldownSec);
     const next = list[index + 1];
     const step = nextStep(result.kind, ctx.candidateAttempt + 1, o.retry, !!next, o.legacy);

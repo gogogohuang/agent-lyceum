@@ -74,6 +74,10 @@ agent 設有 `fallback` 備援鏈（見[備援模型](configuration.zh-TW.md#備
 
 ## resume
 
+在 project.yaml 設定 `dispatcher.quota_resume: { enabled: true }` 即可啟用，預設關閉。所有嘗試都因額度或限流失敗，且能判讀重置時間（如 `resets 4pm (Asia/Taipei)` 或 `try again at 11:14 PM`，未標時區時用本機時間），CLI 會等到重置後一分鐘，最多等六小時。輪數上限仍有效。每個 run 只在 state.json 登記一次續跑，手動 resume 可提前接手。
+
+等待期間會釋放 run lock。按 Ctrl-C 或執行 `resume <id> --cancel-quota` 可取消續跑（結束碼 130）。程序意外中斷後，在同一專案執行 `resume <id> --wait-quota` 恢復等待，已到期就立即續跑。CLI 停止期間沒有背景排程器。
+
 **用法:** `resume [run] ["追加要求"] [--task-file f] [--answer [--no-edit]] [--assume-defaults] [-p name]`
 
 接續被中斷或失敗的 run，或用追加要求重開已完成的 run（每次 `run` 都是獨立任務；不指定 run 時接續最新一個尚未結束且未在執行的 run，指定 id 則接續該任務）：沿用同一個 run 目錄、session 與輪數，不會重送任務，未讀信件會重新處理。run 仍在執行時會拒絕。對已完成（done）的 run 不會繼續任何工作：只印出已記錄的結果狀態與內容，並以該結果對應的碼結束（`0` completed、`2` partial／blocked、`1` failed；在記錄結果狀態之前就結束的舊 run 視為未驗證的 `partial`，回傳 `2`）。因閒置或達 `max_rounds` 而結束的 run，除非補上新信件，否則已沒有未讀信件，接續後會再次以閒置結束（回傳 `2`）。等待回答中的 run 要等所有未答題目都有有效答案才會繼續，否則 `resume` 會列出缺哪些題並以 `3` 結束。

@@ -29,7 +29,9 @@ import { executeRunCleanup, parseAge, planMergedCleanup, planRunCleanup } from "
 import { diagnoseProject, formatDoctor, preflightRuntimes, runtimesUsed } from "./doctor.js";
 import { acquireProjectLock, forceUnlock, inspectRunLock, listRunLocks, listUnreadableRunLocks, LOCK_FILE, lockForPlan, lockHolderAlive, type ProjectLease } from "./project-lock.js";
 import { assertCheckoutResumable, borrowsCheckout, checkoutBlockedNow, currentCheckoutRef, planWorkspace, type WorkspacePlan } from "./worktree.js";
-import { loadRunState, newRunId, outcomeOf, pickRunName, resolveRun, roundLimit, roundsLabel, runLabel, slugify, uniqueName, type RunRef, type RunState } from "./run-store.js";
+import { defaultSleep } from "./fallback.js";
+import { pendingQuota } from "./quota-resume.js";
+import { saveRunState, loadRunState, newRunId, outcomeOf, pickRunName, resolveRun, roundLimit, roundsLabel, runLabel, slugify, uniqueName, type RunRef, type RunState } from "./run-store.js";
 import { printRun } from "./run-print.js";
 import { exitCodeForOutcome, RUNTIMES, type Runtime } from "./schema.js";
 import { absPath, assertName, NAME_RE, projectPaths, resolveHome } from "./paths.js";
@@ -257,7 +259,7 @@ function reportRun(summary: RunSummary, runDir: string): never {
 const firstLine = (t: string): string => t.trim().split("\n")[0]!.trim();
 
 /** Take the lock and continue a run; the lock is released when it stops (also when it stops because it waits for answers). */
-async function continueRun(pr: ResolvedProject, dir: string, runId: string, followup?: { text: string }, reviewLease?: ProjectLease): Promise<RunSummary> {
+async function continueRun(pr: ResolvedProject, dir: string, runId: string, followup?: { text: string }, reviewLease?: ProjectLease, expected?: RunState): Promise<RunSummary> {
   const planned = loadRunState(dir);
   // Where the run works is decided (from its state) before the lock is taken, and handed to the session as is.
   const plan = planWorkspace(pr, planned);
@@ -266,6 +268,11 @@ async function continueRun(pr: ResolvedProject, dir: string, runId: string, foll
   try {
     // Read the state again under the lock: another process may have changed it while we were checking.
     const state = loadRunState(dir);
+    if (expected && (state.run_id !== expected.run_id || state.ended_at !== expected.ended_at ||
+        state.rounds !== expected.rounds || state.end_reason !== expected.end_reason ||
+        pendingQuota(state)?.dueAt !== pendingQuota(expected)?.dueAt)) {
+      throw new Error("Run changed while preparing resume; refusing a duplicate wake.");
+    }
     if (state.lead_workspace !== planned.lead_workspace || state.workspace_mode !== planned.workspace_mode) {
       throw new Error(`Run ${runId} changed while it was starting (where it works was ${planned.lead_workspace ? "its own worktree" : planned.workspace_mode ?? "unset"}, now ${state.lead_workspace ? "its own worktree" : state.workspace_mode ?? "unset"}); try again.`);
     }
@@ -317,6 +324,10 @@ async function driveRun(pr: ResolvedProject, runDir: string, first: RunSummary, 
     summary = await continueRun(pr, runDir, summary.runId);
   }
   summary = await reviewSoloRun(pr, runDir, summary);
+  if (summary.endReason === "lead_failed" || summary.endReason === "agent_failed") {
+    const ticket = pendingQuota(loadRunState(runDir));
+    if (ticket) return await waitQuota(pr, runDir, ticket, assumeDefaults);
+  }
   return reportRun(summary, runDir);
 }
 
@@ -476,18 +487,46 @@ async function pickReopenRun(pr: ResolvedProject): Promise<RunRef> {
   return fail(`"${answer}" is not one of the listed runs.`);
 }
 
-program
-  .command("resume [run] [text]")
-  .summary("Continue an interrupted run, or reopen a finished one with a follow-up")
-  .description(
-    'Continue an interrupted (or failed) run: same run dir, sessions and round count; the task is not re-sent.\nOr reopen a finished run with a follow-up request: the lead gets the text as a new task and the run goes on with its memory and worktree.\n\nUsage:\n  - resume                    the newest run that is not done or running\n  - resume <run>              that run (full id, name or unique prefix); a finished run only prints its result\n  - resume <run> "<text>"     reopen that finished run with the follow-up\n  - resume "<text>"           if the one argument is not a run, it is the follow-up; the run is chosen among the runs that are not running\n                              (the only one, or you pick one in a terminal; without a terminal the candidates are listed and it fails)\n                              a one-word follow-up looks like a run name: use resume <run> "<text>" or --task-file\n  - --task-file <path>        read the follow-up from a file instead of an argument',
-  )
-  .option("-p, --project <name>")
-  .option("--task-file <path>", "read the follow-up text from a file (reopens a finished run)")
-  .option("--answer", "the run is waiting for answers: open ask-reply.md in $EDITOR, check the answers, then continue")
-  .option("--no-edit", "with --answer: do not open the editor; check the file as it is")
-  .option("--assume-defaults", "if the run waits for answers, use the suggested answer for every unanswered question that has one")
-  .action(async (runArg: string | undefined, textArg: string | undefined, opts: { project?: string; taskFile?: string; answer?: boolean; edit: boolean; assumeDefaults?: boolean }) => {
+type QuotaTicket = NonNullable<RunState["quota_resume"]>;
+
+function cancelQuota(pr: ResolvedProject, dir: string, ticket: QuotaTicket): never {
+  const lease = takeLock(pr, ticket.runId);
+  try {
+    const state = loadRunState(dir);
+    if (pendingQuota(state)?.dueAt !== ticket.dueAt || state.run_id !== ticket.runId) throw new Error("Quota resume already taken.");
+    state.quota_resume = { ...ticket, status: "cancelled" };
+    state.end_reason = "cancelled";
+    state.outcome = "cancelled";
+    state.outcome_note = "Quota resume cancelled";
+    state.ended_at = new Date().toISOString();
+    saveRunState(dir, state);
+    createRunLog(path.join(dir, "log.jsonl"), pr.dispatcher.log_max_bytes)("quota_wait_end", { reason: "cancelled" });
+  } finally {
+    lease.release();
+  }
+  process.exit(130);
+}
+
+// Sleep without a lease. A manual resume is allowed to take over at any time.
+async function waitQuota(pr: ResolvedProject, dir: string, ticket: QuotaTicket, assumeDefaults: boolean): Promise<never> {
+  console.log(`Quota reset: waiting until ${ticket.dueAt}. Restart with: agent-lyceum resume ${ticket.runId} -p ${pr.name} --wait-quota`);
+  const cancel = cancelOnSignals();
+  try {
+    for (;;) {
+      if (cancel.signal.aborted) return cancelQuota(pr, dir, ticket);
+      const current = pendingQuota(loadRunState(dir));
+      if (current?.runId !== ticket.runId || current.dueAt !== ticket.dueAt) fail("Quota wait superseded.", 130);
+      const remaining = Date.parse(ticket.dueAt) - Date.now();
+      if (remaining <= 0) break;
+      await defaultSleep(Math.min(remaining, 30000), cancel.signal);
+    }
+  } finally {
+    cancel.dispose();
+  }
+  return resumeCommand(ticket.runId, undefined, { project: pr.name, due: ticket.dueAt, assumeDefaults });
+}
+
+const resumeCommand = async (runArg: string | undefined, textArg: string | undefined, opts: { project?: string; taskFile?: string; answer?: boolean; edit?: boolean; assumeDefaults?: boolean; waitQuota?: boolean; cancelQuota?: boolean; due?: string }): Promise<never> => {
     try {
       const pr = loadProject(opts.project);
       const res = validateProject(pr);
@@ -520,6 +559,15 @@ program
         if (!found) fail("No unfinished run to resume. Start one with: agent-lyceum run \"<task>\"");
       }
       const { dir, state } = found!;
+      if (opts.waitQuota || opts.cancelQuota || opts.due) {
+        if (!query || text !== undefined || opts.answer || (opts.waitQuota && opts.cancelQuota)) fail("Specify one quota action and a run ID without follow-up text.");
+        const ticket = pendingQuota(state);
+        if (!ticket) fail("No pending quota resume.");
+        if (opts.cancelQuota) return cancelQuota(pr, dir, ticket);
+        if (!pr.dispatcher.quota_resume?.enabled) fail("Quota resume disabled.");
+        if (opts.waitQuota) return await waitQuota(pr, dir, ticket, !!opts.assumeDefaults);
+        if (state.run_id !== query || ticket.dueAt !== opts.due || Date.parse(ticket.dueAt) > Date.now()) fail("Quota resume changed or not yet due.");
+      }
       const effective = pinnedProject(pr, state);
       if (effective !== pr) console.log(`Keeping original Solo runtime ${state.solo_pin!.runtime} instead of ${pr.agents[state.solo_agent!]!.runtime}`);
       const waking = text !== undefined || state.end_reason !== "done";
@@ -558,7 +606,7 @@ program
         // The pipeline saves `done` before it reviews: a stop inside the review loop is picked up here, from the ledger and the stored replies.
         const o = outcomeOf(state)!;
         const pending: RunSummary = { runId: state.run_id, runDir: dir, rounds: state.rounds, endReason: "done", outcome: o.outcome, project: pr.name };
-        return reportRun(await reviewSoloRun(pr, dir, pending), dir);
+        return await driveRun(pr, dir, pending, !!opts.assumeDefaults);
       }
       if (!reopen && state.end_reason === "done") {
         const result = path.join(dir, RESULT_FILE);
@@ -580,12 +628,27 @@ program
           process.exit(3);
         }
       }
-      const summary = await continueRun(pr, dir, state.run_id, reopen ? { text: text! } : undefined);
-      await driveRun(pr, dir, summary, !!opts.assumeDefaults);
+      const summary = await continueRun(pr, dir, state.run_id, reopen ? { text: text! } : undefined, undefined, state);
+      return await driveRun(pr, dir, summary, !!opts.assumeDefaults);
     } catch (e) {
       fail(e instanceof ConfigError ? e.message : (e as Error).message);
     }
-  });
+  };
+
+program
+  .command("resume [run] [text]")
+  .summary("Continue an interrupted run, or reopen a finished one with a follow-up")
+  .description(
+    'Continue an interrupted (or failed) run: same run dir, sessions and round count; the task is not re-sent.\nOr reopen a finished run with a follow-up request: the lead gets the text as a new task and the run goes on with its memory and worktree.\n\nUsage:\n  - resume                    the newest run that is not done or running\n  - resume <run>              that run (full id, name or unique prefix); a finished run only prints its result\n  - resume <run> "<text>"     reopen that finished run with the follow-up\n  - resume "<text>"           if the one argument is not a run, it is the follow-up; the run is chosen among the runs that are not running\n                              (the only one, or you pick one in a terminal; without a terminal the candidates are listed and it fails)\n                              a one-word follow-up looks like a run name: use resume <run> "<text>" or --task-file\n  - --task-file <path>        read the follow-up from a file instead of an argument',
+  )
+  .option("-p, --project <name>")
+  .option("--task-file <path>", "read the follow-up text from a file (reopens a finished run)")
+  .option("--answer", "the run is waiting for answers: open ask-reply.md in $EDITOR, check the answers, then continue")
+  .option("--no-edit", "with --answer: do not open the editor; check the file as it is")
+  .option("--assume-defaults", "if the run waits for answers, use the suggested answer for every unanswered question that has one")
+  .option("--wait-quota", "restore a pending one-shot quota wait after restart")
+  .option("--cancel-quota", "cancel a pending quota resume")
+  .action(resumeCommand);
 
 /** Color when writing to a terminal, unless NO_COLOR is set; FORCE_COLOR overrides. */
 /** `clear --lock [run-id]`: show who holds a run lock; remove it only with --force. With several locks, name the run. */

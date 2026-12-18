@@ -203,6 +203,7 @@ export interface RunReport {
   /** False for runs that ended before outcomes were recorded: `outcome` is then only a cautious reading. */
   outcome_verified: boolean;
   outcome_note?: string;
+  quota_due_at?: string;
   /** Solo pipeline: a person has to review this delivery before it is merged. */
   needs_human_review?: boolean;
   /** Solo pipeline: how the independent review ended; absent when the pipeline did not run. */
@@ -361,6 +362,7 @@ export function buildRunReport(run: { dir: string; state: RunState }, project?: 
     outcome: o?.outcome,
     outcome_verified: o?.verified ?? false,
     outcome_note: s.outcome_note,
+    ...(s.quota_resume?.status === "pending" ? { quota_due_at: s.quota_resume.dueAt } : {}),
     ...(s.needs_human_review ? { needs_human_review: true } : {}),
     ...(s.review ? { review: s.review } : {}),
     verification: s.verification,
@@ -546,7 +548,7 @@ function flowLine(r: RunReport, c: Paint): string {
 }
 
 /** The state label of a report: an outcome that was only inferred (old runs) is not shown as a checked result. */
-const reportLabel = (r: RunReport) => runStateLabel({ end_reason: r.end_reason, outcome: r.outcome_verified ? r.outcome : undefined, needs_human_review: r.needs_human_review }, r.live);
+const reportLabel = (r: RunReport) => r.quota_due_at ? `額度續跑待處理 ${r.quota_due_at}` : runStateLabel({ end_reason: r.end_reason, outcome: r.outcome_verified ? r.outcome : undefined, needs_human_review: r.needs_human_review }, r.live);
 const mailText = (m: QueueItem, slots?: Record<string, string[]>) => `來自 ${shownName(m.from, slots)} 的 ${m.type}：「${clip(m.subject, 60)}」${m.held ? "（保留中，等待空閒實例）" : ""}`;
 const taskText = (s: RunReport) => s.task_summary ?? (s.task_source === "file" ? `檔案 ${s.task_path}` : "文字");
 
