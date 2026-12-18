@@ -1,15 +1,24 @@
 import { ConfigError, type ResolvedProject } from "./config.js";
 import type { RunState } from "./run-store.js";
 
-/** The default run owner when the configured lead is the entire project roster. */
+/** Resolve the project default for new runs only. */
 export function defaultSoloAgent(project: ResolvedProject): string | undefined {
+  if (project.defaultSoloAgent !== undefined) return project.defaultSoloAgent;
   const names = Object.keys(project.agents);
   return names.length === 1 && names[0] === project.lead ? project.lead : undefined;
 }
 
+/** A Team override must survive both CLI preflight and session creation. */
+export function selectSoloAgent(project: ResolvedProject, agent?: string, team = false): string | undefined {
+  if (!team) return agent ?? defaultSoloAgent(project);
+  if (agent !== undefined) throw new ConfigError("--team and --agent cannot be used together.");
+  if (Object.keys(project.agents).length < 2) throw new ConfigError("--team requires at least two project agents.");
+  return undefined;
+}
+
 /** Preserve the protocol recorded when a run started. */
 export function assertResumeRoster(project: ResolvedProject, state: Pick<RunState, "run_id" | "solo_agent">): void {
-  if (state.solo_agent !== undefined || !defaultSoloAgent(project)) return;
+  if (state.solo_agent !== undefined || Object.keys(project.agents).length > 1) return;
   throw new ConfigError(
     `Run ${state.run_id} started as a team run, but project "${project.name}" now has only one agent. Restore the team configuration to resume this run, or start a new solo run.`,
   );

@@ -134,6 +134,24 @@ describe("runTeam with soloAgent", () => {
     expect(fs.existsSync(path.join(runDir, "result.md"))).toBe(true);
   });
 
+  it.each([true, false])("keeps the original mode and owner after changing the default (team=%s)", async team => {
+    const { project, runDir, task } = setup();
+    project.defaultSoloAgent = "fe-member";
+    const owner = team ? "lead" : "fe-member";
+    const invoker: Invoker = async i => {
+      mail(i.project, owner, owner, "done", "finished");
+      return OK;
+    };
+    const options = { project, runDir, invoker, log: () => {} };
+    await runTeam({ ...options, task, team });
+    const resume = loadRunState(runDir);
+    expect(resume.solo_agent).toBe(team ? undefined : owner);
+    expect(resume.end_reason).toBe("done");
+    project.defaultSoloAgent = "qa-member";
+    await runTeam({ ...options, resume, followup: { text: "check again" } });
+    expect(loadRunState(runDir).wakes.map(w => w.agent)).toEqual([owner, owner]);
+  });
+
   it("refuses to resume a team run after the project shrinks to one agent", async () => {
     const { project, runDir } = setup();
     const old = newRunState({ run_id: path.basename(runDir), project: project.name });

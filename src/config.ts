@@ -94,6 +94,7 @@ export interface ResolvedProject {
   modelTiers: Partial<Record<Runtime, string[]>>;
   /** Spec 27: dispatcher-run verification commands from project.yaml; absent = off. Read once when the project is loaded. */
   verify?: VerifySettings;
+  defaultSoloAgent?: string;
   /** Solo pipeline switch (`solo.pipeline` in project.yaml). */
   pipeline: { enabled: boolean; maxReviewRounds: number; reviewer?: string; commonAgent?: { runtime?: Runtime; model?: string; effort?: Effort } };
   /** Runtime/model/effort for maintenance wakes (project.yaml over team.yaml, per field); absent = each agent's runtime default. */
@@ -200,7 +201,7 @@ export function resolveProjectFrom(home: string, name: string, g: ReturnType<typ
     }
   }
 
-  const requireSoloReview = p.verify?.cross_runtime === true && Object.keys(p.agents).length === 1;
+  const requireSoloReview = p.verify?.cross_runtime === true && (Object.keys(p.agents).length === 1 || p.solo?.default_agent !== undefined);
   const verify: VerifySettings | undefined =
     p.verify && (p.verify.commands.length > 0 || p.verify.bind_task === true || p.verify.cross_runtime === false || requireSoloReview)
       ? {
@@ -364,6 +365,7 @@ export function resolveProjectFrom(home: string, name: string, g: ReturnType<typ
     modelTiersFrom,
     ...(g.tidy || p.tidy ? { tidy: { ...stripUndef(g.tidy ?? {}), ...stripUndef(p.tidy ?? {}) } } : {}),
     ...(verify ? { verify } : {}),
+    defaultSoloAgent: p.solo?.default_agent,
     pipeline: {
       enabled: p.solo?.pipeline?.enabled ?? false,
       maxReviewRounds: p.solo?.pipeline?.max_review_rounds ?? 2,

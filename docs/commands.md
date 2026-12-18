@@ -23,9 +23,9 @@ Register a project: creates `projects/<name>/project.yaml`, shared folders and `
 
 ## run
 
-**Usage:** `run ["task"] [--task-file f] [--name n] [--tidy] [--agent a] [--assume-defaults] [-p name]`
+**Usage:** `run ["task"] [--task-file f] [--name n] [--tidy] [--agent a | --team] [--assume-defaults] [-p name]`
 
-Give the task to the lead and run the dispatcher until done. If an agent asks you something the run pauses; see [Answering questions](#answering-questions).
+Start a Solo or Team run using the project default. If an agent asks you something the run pauses; see [Answering questions](#answering-questions).
 
 Options:
 
@@ -37,6 +37,7 @@ Options:
   - Jobs: running → 「tidy 進行中」; ended with exit 0 → 「已 tidy」; ended with exit 2, 3 or 130, ended by a signal (no exit code), or lost → 「tidy 未完成」; any other end, including exit 1, a launch error and an unknown exit code → 「tidy 失敗」 (a launch error can show this with no run). A job counts as tidy when it was started with `--tidy`, when its `--name` argument contains `tidy`, or when the command is `tidy` and it is not `--dry-run` or `--undo`.
 - `-p name`: the project (default: inferred from the current directory).
 - `--assume-defaults`: when a question has a suggested value, use it instead of pausing. Questions without a suggestion still pause.
+- `--team` runs the full team under `team.lead`. It requires at least two members and excludes `--agent`. With neither flag, `solo.default_agent` takes precedence. Without that setting, one member runs Solo and multiple members run as a team.
 - `--agent a`: give the task to that one member of the project, and wake nobody else. See below. For small tasks this can cost far fewer wake-ups than the whole team; [When you do not need the whole team](configuration.md#when-you-do-not-need-the-whole-team) has four questions to decide, and notes that this project usually needs the cross-runtime review, so the team stays the default here.
 
 With `--agent`:

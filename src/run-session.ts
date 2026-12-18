@@ -60,7 +60,7 @@ import { isCommitId, isVerdict, trailers, withTrailers, type WorkerRef } from ".
 import { agentGit, assertWorktreeRunnable, beginCheckoutRun, checkoutHeadProblem, collectAgentChanges, commitWorkspace, dirtyPaths, existingAgentWorkspace, finishCheckoutBranch, finishLeadBranch, git, integrateAgentChanges, prepareAgentWorkspace, recutLeadWorkspace, refusedIntegration, remoteBaseNote, borrowedEdits, restoreWorkspaceEdits, rollbackCheckoutStart, snapshotBase, snapshotCheckout, snapshotCommit, snapshotHead, toplevel, workspaceDirty, workspaceStatusPaths, workingTreeHash, PINNED_CONFIG, type AgentWorkspace, type ChangeSet, type IntegrationResult, type ResultBranch, type WorkspacePlan, type WorkspaceMode } from "./worktree.js";
 import { bindRunProject, CHECKOUT_SCHEMA_VERSION, newRunId, newRunState, roundLimit, roundsLabel, saveRunState, type EndReason, type InstanceTable, type RunFailure, type RunState, type SentTopic, type VerifyRecord, type TriedModel } from "./run-store.js";
 import { normalizeUsage, staleBaselines } from "./usage-normalize.js";
-import { assertResumeRoster, defaultSoloAgent, soloProject } from "./solo.js";
+import { assertResumeRoster, selectSoloAgent, soloProject } from "./solo.js";
 import { taskDirectives, TASK_FILE_MAX, TASK_INLINE_MAX, TASK_POINTER_PREFIX, taskMessageBody, type PreparedTask } from "./task.js";
 import { must } from "./assert.js";
 import { buildEvalSnapshot, writeEvalSnapshot } from "./eval-snapshot.js";
@@ -208,6 +208,8 @@ export interface RunOptions {
   name?: string;
   /** Run only this member of the project, alone (`run --agent`). A resumed run uses the one recorded in its state. */
   soloAgent?: string;
+  /** Override a new run’s Solo default with the full team. */
+  team?: boolean;
   /** Mark a new run as a commit tidy (`run --tidy`). */
   tidy?: boolean;
   /** The task for a new run; omit when resuming. */
@@ -369,7 +371,7 @@ export class RunSession {
     if (!task && !resume) throw new Error("runTeam needs a task or a run to resume");
     const invoke = opts.invoker ?? realInvoker;
     const say = opts.log ?? ((s: string) => console.log(s));
-    const soloName = resume ? resume.solo_agent : (opts.soloAgent ?? defaultSoloAgent(opts.project));
+    const soloName = resume ? resume.solo_agent : selectSoloAgent(opts.project, opts.soloAgent, opts.team);
     const base = soloName ? soloProject(resume ? pinnedProject(opts.project, resume) : opts.project, soloName) : opts.project;
     if (resume) reviewPreflight(base, runDir, resume, opts.reviewFix ? undefined : opts.followup?.text, say);
     if (resume?.recovery) checkRecovery(runDir, resume, policyDigest(base, base.lead));

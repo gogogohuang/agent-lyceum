@@ -42,6 +42,33 @@ function addGlobalAgent(name: string) {
   fs.appendFileSync(path.join(env.home, "team.yaml"), `  ${name}:\n    runtime: claude-code\n    agent_md: agents/${name}/AGENT.md\n    memory: { global: agents/${name}/memory }\n`);
 }
 
+describe("solo.default_agent", { timeout: 60_000 }, () => {
+  it.each([
+    [[], "fe-member"],
+    [["--agent", "lead"], "lead"],
+    [["--team"], undefined],
+  ] as const)("selects the right owner with %j", (flags, owner) => {
+    const t = setup({ calls: [{ agent: owner ?? "lead", mail: [{ type: "done", outcome: "completed" }] }] });
+    env.editProjectYaml(y => y + "\nsolo: { default_agent: fe-member }\n");
+    const result = t.sync(["run", "x", "-p", "demo", ...flags]);
+    expect(result.code, result.err).toBe(0);
+    const runs = env.project().paths.runs;
+    const state = loadRunState(path.join(runs, fs.readdirSync(runs)[0]!));
+    expect(state.solo_agent).toBe(owner);
+    expect(state.wakes.map(w => w.agent)).toEqual([owner ?? "lead"]);
+  });
+
+  it("rejects conflicting flags, a single-member team and an unknown default", () => {
+    const t = setup({ calls: [] });
+    const run = (...args: string[]) => t.sync(["run", "x", "-p", "demo", ...args]).err;
+    expect(run("--team", "--agent", "lead")).toMatch(/--team.*--agent/);
+    env.editProjectYaml(y => y.replace(/ {2}fe-member:[\s\S]*$/, ""));
+    expect(run("--team")).toMatch(/--team.*at least two/);
+    env.editProjectYaml(y => y + "\nsolo: { default_agent: missing }\n");
+    expect(run()).toMatch(/solo.default_agent.*missing/);
+  });
+});
+
 describe("one-agent projects", { timeout: 60_000 }, () => {
   it("starts Solo without --agent, keeps the owner through fallback, and reports it in status", () => {
     const t = setup({ calls: [
@@ -106,10 +133,11 @@ it("diagnoses a team run whose project now has one agent", () => {
 });
 
 describe("resume of a solo run", { timeout: 60_000 }, () => {
-  it("checks only the solo agent's runtime, not a teammate's that is not installed", () => {
+  it.each([false, true])("checks only the solo runtime (default=%s)", useDefault => {
     const t = setup({ calls: [] }, { noCodex: true }); // the fake claude fails: the solo run ends without done and can be resumed
     env.editProjectYaml((y) => y.replace("  qa-member:\n    can_message", "  qa-member:\n    runtime: codex\n    can_message"));
-    const first = t.sync(["run", "x", "--agent", "fe-member", "-p", "demo"]);
+    if (useDefault) env.editProjectYaml(y => y + "\nsolo: { default_agent: fe-member }\n");
+    const first = t.sync(["run", "x", ...(useDefault ? [] : ["--agent", "fe-member"]), "-p", "demo"]);
     expect(first.err).not.toMatch(/codex not found/);
     const runs = env.project().paths.runs;
     const [id] = fs.readdirSync(runs);
@@ -119,7 +147,7 @@ describe("resume of a solo run", { timeout: 60_000 }, () => {
     expect(r.err).not.toMatch(/^ERROR/m);
     expect(fs.readdirSync(runs)).toEqual([id]); // the same run, continued
     // A team run still needs every runtime.
-    expect(t.sync(["run", "x", "-p", "demo"]).err).toMatch(/codex not found/);
+    expect(t.sync(["run", "x", ...(useDefault ? ["--team"] : []), "-p", "demo"]).err).toMatch(/codex not found/);
   });
 });
 
@@ -177,17 +205,18 @@ describe("solo pipeline", { timeout: 120_000 }, () => {
     return loadRunState(path.join(runs, id!));
   };
 
-  it("reviews a finished solo run with the configured reviewer and records the pass", () => {
+  it.each([false, true])("reviews a finished solo run with the configured reviewer (default=%s)", useDefault => {
     const t = setup({ calls: [
       { agent: "fe-member", writes: { "src/web/new.txt": "x\n" }, mail: [{ type: "done", subject: "r", outcome: "completed" }] },
       { agent: "qa-member", result: "Looks right.\nREVIEW_VERDICT: pass" },
     ] });
     initGitRepo(env.repo);
     enablePipeline();
+    if (useDefault) env.editProjectYaml(y => y.replace("solo:\n", "solo:\n  default_agent: fe-member\n").replace("cross_runtime: false", "cross_runtime: true"));
     const persona = path.join(env.project().paths.agentsDir, "qa-member/personas/web");
     write(path.join(persona, "AGENT.md"), "Check web behavior.");
     write(path.join(persona, "persona.yaml"), 'scope: ["src/web/**"]');
-    const r = t.sync(["run", "add a file", "--agent", "fe-member", "-p", "demo"]);
+    const r = t.sync(["run", "add a file", ...(useDefault ? [] : ["--agent", "fe-member"]), "-p", "demo"]);
     expect(r.out).toContain("review: pass");
     expect(r.code).toBe(0);
     expect(lastRun()).toMatchObject({ outcome: "completed", review: "pass", needs_human_review: false });
@@ -201,8 +230,16 @@ describe("solo pipeline", { timeout: 120_000 }, () => {
     });
   });
 
+  it("requires independent review for a multi-member Solo default without a pipeline", () => {
+    const t = setup({ calls: [{ agent: "fe-member", writes: { "src/web/new.txt": "x\n" }, mail: [{ type: "done", outcome: "completed" }] }] });
+    initGitRepo(env.repo);
+    env.editProjectYaml(y => y + "\nsolo: { default_agent: fe-member }\nverify: { cross_runtime: true }\n");
+    t.sync(["run", "add a file", "-p", "demo"]);
+    expect(lastRun()).toMatchObject({ solo_agent: "fe-member", outcome: "partial", outcome_note: expect.stringContaining("pending review") });
+  });
+
   it("does not finish partial pending review under verify.cross_runtime; a refused review is left to a human", () => {
-    // One agent plus `cross_runtime: true` is the project shape that makes a Solo delivery wait for review (require_solo_review).
+    // The pipeline takes over independent review after delivery.
     const t = setup({ calls: [{ agent: "lead", writes: { "src/web/new.txt": "x\n" }, mail: [{ type: "done", subject: "r", outcome: "completed" }] }] });
     initGitRepo(env.repo);
     env.editProjectYaml((y) => `${y.replace(/ {2}fe-member:[\s\S]*$/, "").trimEnd()}\nverify:\n  cross_runtime: true\nsolo:\n  pipeline:\n    enabled: true\n    reviewer: qa-member\n`);
