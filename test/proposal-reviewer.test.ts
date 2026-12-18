@@ -227,3 +227,21 @@ it("binds Skill creation to the independently accepted record, even after the pr
   fs.appendFileSync(path.join(recordsDir(p), id + ".md"), "changed");
   expect(reviewedTidy(p, opts)).toMatchObject([{ action: "pending" }]);
 });
+
+it.each(["Context", "Decision", "Alternatives", "Consequences", "all", "none"])("checks Decision section bodies (empty: %s)", async (empty) => {
+  const p = project();
+  const key = "decisions/ab12cd34-choice";
+  put(key);
+  const before = [fingerprint(proposalsDir(p)), fingerprint(recordsDir(p))];
+  const body = ["Context", "Decision", "Alternatives", "Consequences"]
+    .map((name) => `## ${name}\n${empty === "all" || empty === name ? "  " : "Details"}`).join("\n");
+  const r = await reviewProposals({ project: p, reviewer: "fe-member", invoker: async () =>
+    reply([accept, { ...accept, id: key, record: body }]) });
+  if (empty === "none") {
+    expect(r).toMatchObject({ status: "reviewed", accepted: 2 });
+  } else {
+    expect(r.status).toBe("failed");
+    expect(r.problems.join(" ")).toContain("incomplete record");
+    expect([fingerprint(proposalsDir(p)), fingerprint(recordsDir(p))]).toEqual(before);
+  }
+});

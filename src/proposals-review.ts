@@ -1,13 +1,15 @@
 import fs from "node:fs";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import type { Invoker } from "./adapters/index.js";
 import type { ResolvedProject } from "./config.js";
+import { hasDecisionContent } from "./decision-log.js";
 import { fingerprint, listMemoryFiles, tidyStamp, tidyWorkDir, wakeWithRollback } from "./memory-tidy.js";
 import { memoryDirs, proposalsDir, recordsDir } from "./policy.js";
 import { buildReviewPrompts } from "./prompt.js";
-import { checkDecisions, listProposals, pendingProposals, proposalStatusOf } from "./proposals.js";
+import { checkDecisions, checkEvidence, type Proposal, listProposals, pendingProposals, proposalStatusOf } from "./proposals.js";
 import { prepareIndependentReview } from "./proposal-reviewer.js";
-import { recordsOverBudget } from "./records.js";
+import { parseEntry, recordsOverBudget } from "./records.js";
 
 export interface ReviewOptions {
   project: ResolvedProject;
@@ -29,6 +31,40 @@ export interface ReviewResult {
 
 /** Where the lead's report of one review goes: inside the proposals folder, which is the only place besides the records it may write. */
 export const reviewReportFile = (project: ResolvedProject, stamp: string): string => path.join(proposalsDir(project), ".reviews", `${stamp}.md`);
+
+/** Bind the Lead's new records to this batch, without rechecking historical Git references. */
+function checkLeadWrites(project: ResolvedProject, pending: Proposal[], after: Proposal[], created: Set<string>): string[] {
+  const problems: string[] = [];
+  const originals = new Map(pending.map((p) => [p.file, p]));
+  for (const p of after) {
+    if (p.status !== "accepted") continue;
+    const original = originals.get(p.file);
+    if (!original) continue; // Already decided proposals are checked against their previous hashes.
+    if (original.status !== "proposed" || original.problems.length || original.run !== p.run ||
+        original.repo !== p.repo || !isDeepStrictEqual(original.evidence, p.evidence)) {
+      problems.push(`${p.id}: invalid original proposal or changed evidence`);
+      continue;
+    }
+    // Mail and output remain manually reviewed. A cited Git object must actually exist.
+    if (p.evidence.some((e) => e.type === "commit" || e.type === "path")) {
+      const proof = checkEvidence(p, project.dir);
+      if (proof.notes.length || proof.strength === "none") {
+        problems.push(`${p.id}: unverified evidence: ${proof.notes.join("; ")}`);
+      }
+    }
+    if (!p.acceptedAs) continue; // checkDecisions reports missing references.
+    const rel = `${p.acceptedAs}.md`;
+    if (!p.acceptedAs.startsWith(p.kind + "/") || !created.delete(rel)) {
+      problems.push(`${p.id}: accepted_as must identify a new ${p.kind} record in this review`);
+      continue;
+    }
+    if (p.kind === "decisions" && !hasDecisionContent(parseEntry(p.kind, path.join(recordsDir(project), rel)).body)) {
+      problems.push(`${p.id}: incomplete record`);
+    }
+  }
+  for (const rel of created) problems.push(`records/${rel} has no matching acceptance in this review`);
+  return problems;
+}
 
 /**
  * The lead decides directly, or the host saves a read-only reviewer’s findings. In both paths an incomplete decision,
@@ -85,7 +121,8 @@ export async function reviewProposals(o: ReviewOptions): Promise<ReviewResult> {
       }
       const problems: string[] = [];
       // Layer 1 of D-09, the same function a lead's `done` uses.
-      for (const d of checkDecisions(listProposals(project), project)) problems.push(`${d.file}: ${d.problem}`);
+      const after = listProposals(project);
+      for (const d of checkDecisions(after, project)) problems.push(`${d.file}: ${d.problem}`);
       for (const x of recordsOverBudget(project)) problems.push(`records/${x.kind} hold ${x.bytes} bytes of active entries, over the budget`);
       // Nothing may disappear, and a proposal that was already decided stays as it was (only the lead's decision on a pending one is new).
       const hashAfter = fingerprint(pDir);
@@ -94,7 +131,8 @@ export async function reviewProposals(o: ReviewOptions): Promise<ReviewResult> {
         else if (hashAfter[rel] !== hashBefore[rel] && (rel.startsWith(".archive/") || rel.startsWith(".reviews/") || decidedBefore.has(rel))) problems.push(`proposals/${rel} was already decided or archived and may not change`);
       }
       const recordsAfter = new Set(listMemoryFiles(rDir).map((f) => f.rel));
-      for (const rel of recordsBefore) if (!recordsAfter.has(rel)) problems.push(`records/${rel} was deleted (mark it superseded instead)`);
+      for (const rel of recordsBefore) if (!recordsAfter.delete(rel)) problems.push(`records/${rel} was deleted (mark it superseded instead)`);
+      if (!independent) problems.push(...checkLeadWrites(project, pending, after, recordsAfter));
       let ok = false;
       try {
         ok = fs.statSync(report).isFile() && fs.readFileSync(report, "utf8").trim() !== "";

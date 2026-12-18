@@ -7,7 +7,7 @@ import { commonFile, proposalsDir, recordsKindDir } from "../src/policy.js";
 import { describeProposals, listProposals } from "../src/proposals.js";
 import { reviewProposals, reviewReportFile } from "../src/proposals-review.js";
 import { fingerprint } from "../src/memory-tidy.js";
-import { makeEnv, write, type TestEnv } from "./helpers.js";
+import { git, initGitRepo, makeEnv, write, type TestEnv } from "./helpers.js";
 
 let env: TestEnv;
 afterEach(() => env?.cleanup());
@@ -167,4 +167,57 @@ describe("proposals list", () => {
     expect(lines.join("\n")).toMatch(/problem .*ab12cd34-b.md: accepted without accepted_as/);
     expect(fingerprint(env.root)).toEqual(before);
   });
+});
+
+describe("Lead record provenance", () => {
+  it.each(["bad commit", "swapped commit", "mixed proof", "malformed", "rejected", "pending", "extra", "valid"])("checks the entire batch: %s", async (scenario) => {
+    env = makeEnv();
+    initGitRepo(env.repo);
+    const p = env.project();
+    const sha = git(env.repo, "rev-parse", "HEAD");
+    const proof = scenario.includes("commit") ? "commit: deadbeef" :
+      scenario === "mixed proof" ? `commit: ${sha}\n  - commit: deadbeef` : `commit: ${sha}`;
+    const proposal = (status: string) => prop(status).replace("mail: m1", proof);
+    put(p, "ab12cd34-a", scenario === "malformed" ? "---\nstatus: [\n---\nbad" : proposal("status: proposed"));
+    if (scenario === "extra") put(p, "ab12cd34-b", proposal("status: proposed"));
+    rec(p, "keep");
+    const snapshot = () => [fingerprint(proposalsDir(p)), fingerprint(recordsKindDir(p, "lessons"))];
+    const before = snapshot();
+    const result = await reviewProposals({ project: p, now, say: () => {}, invoker: lead(() => {
+      rec(p, "new");
+      if (scenario === "rejected") put(p, "ab12cd34-a", proposal("status: rejected\nreject_reason: invalid\ndecided: 2026-11-23"));
+      else if (scenario !== "malformed" && scenario !== "pending") {
+        const accepted = proposal("status: accepted\naccepted_as: lessons/new\ndecided: 2026-11-23");
+        put(p, "ab12cd34-a", scenario === "swapped commit" ? accepted.replace("deadbeef", sha) : accepted);
+      }
+      if (scenario === "extra") {
+        put(p, "ab12cd34-b", proposal("status: rejected\nreject_reason: invalid\ndecided: 2026-11-23"));
+        rec(p, "unrelated");
+      }
+      write(reviewReportFile(p, "20261123T100000Z"), REPORT);
+    }) });
+    if (scenario === "valid") {
+      expect(result).toMatchObject({ status: "reviewed", accepted: 1 });
+    } else {
+      expect(result.status).toBe("failed");
+      expect(result.problems.join(" ")).toMatch(scenario.includes("commit") || scenario === "mixed proof" ? /evidence/ : /no matching acceptance/);
+      expect(snapshot()).toEqual(before);
+    }
+  });
+});
+
+it("rolls back empty Decision content written directly by the Lead", async () => {
+  env = makeEnv();
+  const p = env.project();
+  put(p, "ab12cd34-a", prop("status: proposed"), "decisions");
+  const result = await reviewProposals({ project: p, now, say: () => {}, invoker: lead(() => {
+    put(p, "ab12cd34-a", prop("status: accepted\naccepted_as: decisions/new\ndecided: 2026-11-23"), "decisions");
+    write(path.join(recordsKindDir(p, "decisions"), "new.md"),
+      "---\nstatus: active\ndate: 2026-11-23\ntitle: Choice\n---\n## Context\nA\n## Decision\n  \n## Alternatives\nB\n## Consequences\nC\n");
+    write(reviewReportFile(p, "20261123T100000Z"), REPORT);
+  }) });
+  expect(result.status).toBe("failed");
+  expect(result.problems.join(" ")).toContain("incomplete record");
+  expect(fingerprint(recordsKindDir(p, "decisions"))).toEqual({});
+  expect(listProposals(p)[0]?.status).toBe("proposed");
 });
