@@ -5,7 +5,7 @@ import path from "node:path";
 import { validateProject } from "../dist/src/validate.js";
 import { roleSkills, skillSummaries } from "../dist/src/assemble.js";
 import { resolveSkills } from "../dist/src/skills.js";
-import { resolveProject } from "../dist/src/config.js";
+import { loadProjectRaw, resolveProject } from "../dist/src/config.js";
 import { defaultSoloAgent, soloProject } from "../dist/src/solo.js";
 import { assembleWake, implementationRoleFilter, skillRoots, PIPELINE_MEMORY_DEFAULTS } from "../dist/src/assemble-wake.js";
 import { memoryRetrievalItems } from "../dist/src/memory-retrieval-context.js";
@@ -31,6 +31,7 @@ function render(project, agent, text, items, assembly, skills = assembly?.skills
 }
 for (const name of projects) {
   const project = resolveProject(home, name);
+  const reviewers = loadProjectRaw(home, name).reviewers ?? {};
   const validation = validateProject(project);
   assert.deepEqual(validation.issues.filter(i => i.level === "error"), [], name);
   const roots = skillRoots(project);
@@ -91,9 +92,11 @@ for (const name of projects) {
     } else assert(prompt.includes(item.content), name + " " + id);
     counts.soloMatches++;
     for (const reviewer of rule.reviewers ?? []) {
-      if (!Object.hasOwn(project.agents, reviewer) && reviewer !== project.pipeline.reviewer) continue;
+      if (!Object.hasOwn(project.agents, reviewer) && !Object.hasOwn(reviewers, reviewer) && reviewer !== project.pipeline.reviewer) continue;
       const result = reviewContext(project, reviewer, [{ label: "task", bytes: Buffer.from(query) }], []);
-      assert(result.manifest.included.some(i => i.source === id), [name, reviewer, id].join(" "));
+      // A reviewer persona may have already supplied the same skill before catalog matching.
+      const sources = rule.kind === "skill" ? [id, "project:" + id, "global:" + id] : [id];
+      assert(result.manifest.included.some(i => sources.includes(i.source)), [name, reviewer, id].join(" "));
       counts.reviewerMatches++;
     }
   }

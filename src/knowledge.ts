@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import type { ResolvedProject } from "./config.js";
@@ -29,9 +30,12 @@ function read(dir: string, leaf: string) {
 
 function catalogRules(project: ResolvedProject, warnings: string[]) {
   const root = path.join(project.home, "domains");
-  if (!isRealDir(root)) return [];
-  const file = readRegularFileCappedNoFollow(path.join(root, "catalog.json"), 65536);
   try {
+    // Only a missing root opts out. An unsafe root must not reopen discovery.
+    const stat = fs.lstatSync(root, { throwIfNoEntry: false });
+    if (!stat) return [];
+    if (!stat.isDirectory()) throw Error();
+    const file = readRegularFileCappedNoFollow(path.join(root, "catalog.json"), 65536);
     if (!file.ok || file.truncated) throw Error();
     return Catalog.parse(JSON.parse(file.buf.toString("utf8")));
   } catch {

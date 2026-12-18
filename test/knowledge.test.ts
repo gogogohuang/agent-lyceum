@@ -39,6 +39,17 @@ it("limits matches to configured projects and avoids repeated skills", () => {
   expect(knowledgeFor(project, "invoice").items[1].content).toContain("local trace");
 });
 
+it("distinguishes an absent catalog root from an unsafe one", () => {
+  const { project, dir } = fixture();
+  const other = { ...project, name: "other" };
+  fs.renameSync(dir, dir + "-actual");
+  expect(skillSummaries(skillRoots(other)).map(s => s.name)).toContain("trace");
+  fs.symlinkSync(dir + "-actual", dir);
+  expect(skillSummaries(skillRoots(other))).toEqual([]);
+  expect(knowledgeFor(other, "invoice").warnings).toContain("knowledge catalog unavailable");
+  expect(skillSummaries(skillRoots(other), ["trace"]).map(s => s.name)).toContain("trace");
+});
+
 it("rejects traversal, symlinked notes and oversized files", () => {
   const { project, dir } = fixture();
   const note = path.join(dir, "linego/billing.md");
@@ -70,7 +81,7 @@ it("keeps reviewer opt-in independent of routing directives and accounts for bud
   expect(review("fe-member", "invoice").manifest.skipped).toContainEqual({ source: "domain:linego:billing", reason: "budget" });
 });
 
-it.each(["team", "solo", "pipeline", "budget", "explicit", "inferred"])("places matched notes and skills in the %s wake and seals actual visibility", async mode => {
+it.each(["team", "solo", "large", "pipeline", "budget", "explicit", "inferred"])("places matched notes and skills in the %s wake and seals actual visibility", async mode => {
   const { project } = fixture();
   const { runTeam } = await import("../src/dispatcher.js");
   const { prepareTask } = await import("../src/task.js");
@@ -86,7 +97,7 @@ it.each(["team", "solo", "pipeline", "budget", "explicit", "inferred"])("places 
     write(path.join(env.home, "skills/trace/SKILL.md"), "Backend invoice validation global trace");
   }
   const text = mode === "explicit" ? "---\nskills: [trace]\n---\ninvoice" : mode === "inferred" ? "backend invoice validation" : "invoice";
-  const task = prepareTask({ text, cwd: env.root, runDir });
+  const task = prepareTask({ text: mode === "large" ? "line\n".repeat(14000) + text : text, cwd: env.root, runDir });
   let prompt = "";
   await runTeam({
     project, task, runDir, ...(mode !== "team" ? { soloAgent: "lead" } : {}), log: () => {},

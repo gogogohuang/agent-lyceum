@@ -1105,6 +1105,15 @@ export class RunSession {
     const useKnowledge = !opts.tidy && !state.tidy && project.solo !== "call" && !state.review_target;
     const implementation = useKnowledge && implementationRoleFilter(project)(role);
     const member = (plainSolo || !project.solo) && !coordinate && implementation;
+    // Match the full run-local task even on member wakes with no initial pointer in the inbox.
+    let originalTask: string | undefined;
+    const readOriginal = () => {
+      if (originalTask === undefined) {
+        const task = readRegularFileCappedNoFollow(path.join(runDir, "task.md"), TASK_FILE_MAX);
+        originalTask = task.ok ? task.buf.toString("utf8") : (userTask?.text ?? "");
+      }
+      return originalTask;
+    };
     const readTaskContext = () => {
       // Read from the run's own copy of the task, so a wake after review feedback or a resume keeps the same override.
       // The original task's lines plus every follow-up's (`resume --task-file`; an automatic fix follow-up has none and changes nothing).
@@ -1116,7 +1125,7 @@ export class RunSession {
       } catch {
         // No follow-ups, or a folder that cannot be listed: the original task's lines still apply.
       }
-      const original = readDirective(path.join(runDir, "task.md")) || (userTask?.text ?? "");
+      const original = readOriginal();
       return { original, directives: taskDirectives(original, followupFiles.map((f) => readDirective(path.join(runDir, "followups", f)))) };
     };
     const memorySettings = opts.tidy || state.tidy ? null : (resolveMemoryRetrievalSettings(project) ?? (pipelineAssemble ? PIPELINE_MEMORY_DEFAULTS : null));
@@ -1177,8 +1186,7 @@ export class RunSession {
     }
     let extraManifest: BuiltManifest | undefined;
     if (useKnowledge) {
-      const task = userTask?.text ?? "";
-      const query = task + "\n" + memoryRetrievalQuery(unread);
+      const query = readOriginal() + "\n" + memoryRetrievalQuery(unread);
       const knowledge = knowledgeFor(project, query, assembledSkills.map(s => s.name), implementation ? undefined : role, coordinate);
       if (knowledge.items.length || knowledge.warnings.length) {
         retrievedMemories.push(...knowledge.items);
