@@ -7,7 +7,7 @@ import { outboxDir, proposalsDir, recordsDir } from "../src/policy.js";
 import { loadRunState, newRunState, saveRunState } from "../src/run-store.js";
 import { prepareTask } from "../src/task.js";
 import { retrieveMemoryDefault, setRetrieveMemoryForTest } from "../src/memory-retrieval.js";
-import { FULL_DONE, makeEnv, plainMemorySnapshot, write, type TestEnv } from "./helpers.js";
+import { FULL_DONE, makeEnv, makeMemoryEnv, plainMemorySnapshot, write, type TestEnv } from "./helpers.js";
 
 let env: TestEnv;
 afterEach(() => {
@@ -222,6 +222,61 @@ describe("runTeam with soloAgent and the pipeline", () => {
 });
 
 
+it.each(["project", "global", "custom"])("shares role instructions, relevant memory and a skill step across Solo and assigned Team wakes (%s)", async (source) => {
+  env = makeMemoryEnv();
+  if (source !== "global") {
+    const dir = source === "project" ? "agents" : "roles";
+    env.editProjectYaml((text) => text.replace(/ {2}(fe-member|qa-member):\n/g, `  $1:\n    agent_md: ${dir}/$1/AGENT.md\n`));
+  }
+  const project = env.project();
+  const { agentsDir, skillsDir } = project.paths;
+  const role = "# Service engineer\n維護後端 API、資料庫和整合測試。";
+  const taskText = "修復後端 API 測試";
+  write(project.agents["qa-member"]!.agentMd, role);
+  if (source === "custom") {
+    // No conventional folder for this configured role.
+    const template = path.join(env.home, "agents", "qa-member", "AGENT.md");
+    fs.renameSync(template, template + ".unused");
+  }
+  write(path.join(agentsDir, "api-reviewer", "AGENT.md"), role);
+  write(path.join(env.home, "agents", "unregistered", "AGENT.md"), role);
+  write(project.agents["fe-member"]!.agentMd, "# UI engineer\n負責前端頁面和元件測試。");
+  write(path.join(agentsDir, "qa-member", "memory", "api.md"), "後端 API 測試使用隔離資料庫");
+  write(path.join(agentsDir, "fe-member", "memory", "api.md"), "前端 API 測試使用瀏覽器替身");
+  const skill = path.join(skillsDir, "contract", "SKILL.md");
+  write(skill, "---\ndescription: 後端 API 回歸測試\n---\nRecord checkpoint: verify-schema");
+  write(path.join(skillsDir, "ui", "SKILL.md"), "前端元件測試\nRecord checkpoint: render");
+  project.pipeline.enabled = true;
+  write(path.join(project.paths.shared, "common", "COMMON.md"), "Always reset fixtures.");
+  setRetrieveMemoryForTest((q, a, st, _d, extra) => retrieveMemoryDefault(q, a, st, { snapshot: plainMemorySnapshot }, extra));
+  const prompts: string[] = [];
+  const checkpoints: string[] = [];
+  for (const solo of [true, false]) {
+    const runDir = path.join(project.paths.runs, solo ? "solo" : "team");
+    const task = prepareTask({ text: taskText, cwd: env.root, runDir });
+    const ac = new AbortController();
+    const invoker: Invoker = async (i) => {
+      if (!solo && i.agent.name === "lead") {
+        mail(i.project, "lead", "qa-member", "task", taskText);
+        return OK;
+      }
+      prompts.push(i.systemPrompt + "\n" + i.userPrompt);
+      for (const step of i.userPrompt.matchAll(/Record checkpoint: ([\w-]+)/g)) checkpoints.push(step[1]!);
+      ac.abort();
+      return CANCELLED;
+    };
+    await runTeam({ project, task, runDir, signal: ac.signal, ...(solo ? { soloAgent: "lead" } : {}), invoker, log: () => {} });
+  }
+  expect(prompts).toHaveLength(2);
+  expect(prompts[0]).toContain(project.agents["qa-member"]!.agentMd);
+  expect(prompts[1]).not.toContain("<selected_persona ");
+  for (const prompt of prompts) {
+    for (const text of [role, "Always reset fixtures.", "使用隔離資料庫", skill]) expect(prompt.includes(text), text).toBe(true);
+    expect(prompt).not.toMatch(/瀏覽器替身|UI engineer/);
+  }
+  expect(checkpoints).toEqual(["verify-schema", "verify-schema"]);
+});
+
 describe("solo pipeline: assemble per task", () => {
   interface SoloSetup {
     project: ReturnType<TestEnv["project"]>;
@@ -253,6 +308,13 @@ describe("solo pipeline: assemble per task", () => {
     await runTeam({ project, task, runDir: s.runDir, soloAgent: "fe-member", invoker, log: () => {} });
     return { prompt, runDir: s.runDir };
   }
+
+  it.each(["Repair backend API tests", "Update documentation", "Fix tests"])("does not guess from tied or weak descriptions: %s", async (task) => {
+    const { prompt } = await firstWake(task, true, ({ project }) => {
+      for (const name of ["qa-member", "lead"]) write(project.agents[name]!.agentMd, "Maintain backend API tests");
+    });
+    expect(prompt).not.toContain("<selected_persona ");
+  });
 
   it("loads the selected persona and its memory, and not the agent's own MEMORY.md index", async () => {
     const { prompt, runDir } = await firstWake("change src/Button.tsx to use the rsuite Button", true);

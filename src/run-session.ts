@@ -36,11 +36,13 @@ import { contextItemBytes, type ContextItem } from "../packages/lyceum-ctx-tool/
 import { memoryRetrievalIds, memoryRetrievalItems, memoryRetrievalQuery } from "./memory-retrieval-context.js";
 import { classify } from "./classify.js";
 import type { Plan } from "./plan.js";
-import { assembleWake, PIPELINE_MEMORY_DEFAULTS } from "./assemble-wake.js";
+import { roleSkills } from "./assemble.js";
+import { resolveSkills } from "./skills.js";
+import { assembleWake, PIPELINE_MEMORY_DEFAULTS, skillRoots } from "./assemble-wake.js";
 import { sha256Of, type ContextManifest, sealManifest, writeManifest, type BuiltManifest } from "./context-manifest.js";
 import { stageLogger } from "./stage-log.js";
 import { retrieveMemory, type MemoryRetrievalResult } from "./memory-retrieval.js";
-import { buildSystemPromptParts, buildUserPromptWithSelection, pickMessages } from "./prompt.js";
+import { buildSystemPromptParts, buildUserPromptWithSelection, pickMessages, readPersona } from "./prompt.js";
 import { collectDrafts, priorFailedAttempts, redoUserPromptParts, type DraftsResult, type PriorAttempt } from "./redo.js";
 import { atomicWrite, readFileCapped, readRegularFileCappedNoFollow } from "./fs-util.js";
 import {
@@ -1094,10 +1096,19 @@ export class RunSession {
     let memoryRetrievalMetric: WakeMemoryRetrievalMetric | undefined;
     // The solo pipeline picks a persona and loads memory per task instead of every MEMORY.md index.
     const pipelineAssemble = project.solo === "run" && project.pipeline.enabled && !readOnly && opts.tidy !== true && state.tidy !== true;
-    const memorySettings =
-      opts.tidy === true || state.tidy === true ? null : (resolveMemoryRetrievalSettings(project) ?? (pipelineAssemble ? PIPELINE_MEMORY_DEFAULTS : null));
     let assembledPersona: { name: string; source: string; text: string } | undefined;
     let assembledSkills: { name: string; dir: string; file: string; text: string; truncated: boolean }[] = [];
+    const role = roleOfName(project.agents, agent.name);
+    const member = !project.solo && !readOnly && !opts.tidy && !state.tidy && role !== project.pipeline.reviewer && !/(^|-)reviewer$/.test(role);
+    const defaults = pipelineAssemble || (member && project.dispatcher.memory_retrieval?.enabled !== false);
+    const memorySettings = opts.tidy || state.tidy ? null : (resolveMemoryRetrievalSettings(project) ?? (defaults ? PIPELINE_MEMORY_DEFAULTS : null));
+    if (member) {
+      const roots = skillRoots(project);
+      const explicit = taskDirectives(userTask?.text ?? "").skills;
+      const assigned = { name: role, dir: path.dirname(agent.agentMd), text: readPersona(agent) };
+      const skills = roleSkills(assigned, memoryRetrievalQuery(unread), roots, explicit.length > 0);
+      assembledSkills = resolveSkills([...explicit, ...skills], roots).found;
+    }
     let assembled: { manifest: BuiltManifest; stageDir: string } | undefined;
     if (memorySettings) {
       try {

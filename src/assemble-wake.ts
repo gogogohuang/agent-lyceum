@@ -1,4 +1,5 @@
 import type { Plan } from "./plan.js";
+import fs from "node:fs";
 import path from "node:path";
 import { assemble, personaDirs, personaInputs, type Assembled } from "./assemble.js";
 import type { ResolvedAgent, ResolvedProject } from "./config.js";
@@ -6,6 +7,7 @@ import {
   extractKeywords,
   MAX_KEYWORDS,
   MEMORY_RETRIEVAL_DEFAULTS,
+  memoryRetrievalRoots,
   retrieveMemory,
   retrieveMemoryFromRoots,
   type MemoryRetrievalDeps,
@@ -15,6 +17,13 @@ import {
 import { memoryRetrievalIds, memoryRetrievalItems } from "./memory-retrieval-context.js";
 import { homePaths } from "./paths.js";
 import { PERSONA_SELECTION, PERSONA_WEIGHTS, scorePersonas } from "./persona.js";
+
+export function skillRoots(project: ResolvedProject) {
+  return [
+    { scope: "project" as const, dir: project.paths.skillsDir },
+    { scope: "global" as const, dir: homePaths(project.home).globalSkillsDir },
+  ];
+}
 
 export interface AssembleWakeInput {
   project: ResolvedProject;
@@ -52,12 +61,30 @@ export const PIPELINE_MEMORY_DEFAULTS: MemoryRetrievalSettings = MEMORY_RETRIEVA
  */
 export const MEMORY_SIGNAL_FLOOR = 8;
 
+function wakePersonas(i: AssembleWakeInput) {
+  const library = personaDirs([i.project.paths.agentsDir, homePaths(i.project.home).globalAgentsDir]);
+  const known = new Set(library.map((d) => d.name));
+  for (const agent of Object.values(i.project.agents)) {
+    if (!known.has(agent.name) && !agent.instance) library.push({ name: agent.name, dir: path.dirname(agent.agentMd) });
+  }
+  return library
+    .filter(({ name }) => name !== i.agent.name && (name === i.override || (name !== i.project.pipeline.reviewer && !/(^|-)reviewer$/.test(name))))
+    .map((d) => {
+      const configured = i.project.agents[d.name]?.agentMd;
+      if (!known.has(d.name)) return { ...d, descriptionFile: configured };
+      // Keep metadata and explicit overrides on their existing library paths.
+      if (i.override || fs.existsSync(path.join(d.dir, "persona.yaml"))) return d;
+      const local = path.dirname(d.dir) === i.project.paths.agentsDir;
+      return { ...d, descriptionFile: configured ?? (local ? path.join(d.dir, "AGENT.md") : undefined) };
+    });
+}
+
 /**
  * Pick the persona for this task, retrieve memory from the agent's own roots plus the chosen persona's, and write the manifest.
  * The agent itself is not a candidate: its own memory is searched anyway. Memory scores are relative to the best persona that was scanned (see `MEMORY_SIGNAL_FLOOR`).
  */
 export function assembleWake(i: AssembleWakeInput): WakeAssembly {
-  const dirs = personaDirs([i.project.paths.agentsDir, homePaths(i.project.home).globalAgentsDir]).filter((d) => d.name !== i.agent.name);
+  const dirs = wakePersonas(i);
   // Memory adds at most PERSONA_WEIGHTS.memory to a score. A persona that cannot reach the threshold even with a perfect memory hit
   // is never scanned (each scan costs ~70 ms, and a library holds dozens of personas): its memory signal stays 0 and is not evaluated.
   const cheap = scorePersonas(i.taskText, personaInputs(dirs.map((d) => ({ ...d, memory: 0 }))));
@@ -73,7 +100,13 @@ export function assembleWake(i: AssembleWakeInput): WakeAssembly {
 
   // Retrieval needs the chosen persona's memory root, and the choice needs retrieval scores: score first, then retrieve once more with the root.
   const preview = assemble({ plan: i.plan, taskText: i.taskText, ...(i.override ? { override: i.override } : {}), round: i.round, candidates, instructionFiles: [] });
-  const extra = preview.persona ? [{ scope: "project" as const, dir: preview.persona.memoryDir }] : [];
+  // A configured role can inherit a global AGENT.md while keeping its notes in the project.
+  // Never bring another member's task directory into the execution context.
+  const selected = preview.persona;
+  const member = selected && i.project.agents[selected.name];
+  const extra = member && member.agentMd === selected?.agentMd
+    ? memoryRetrievalRoots(member).filter((root) => root.scope === "global" || root.scope === "project")
+    : selected ? [{ scope: "project" as const, dir: selected.memoryDir }] : [];
   const memory = i.plan?.choice.memory;
   // Reserve at most a quarter of the keyword budget for hints, even on long mail.
   const hint = memory?.hint ? extractKeywords(memory.hint).slice(0, MAX_KEYWORDS / 4) : [];
@@ -93,10 +126,7 @@ export function assembleWake(i: AssembleWakeInput): WakeAssembly {
     // The id is the one the context selector reports for this entry (`memret:` + the entry id), so a dropped one can be marked afterwards.
     memories: retrieved.entries.map((e, n) => ({ id: ids[n]!, source: e.path, scope: e.scope, score: e.score, text: blocks[n]!.content })),
     ...(i.taskSkills?.length ? { taskSkills: i.taskSkills } : {}),
-    skillRoots: [
-      { scope: "project", dir: i.project.paths.skillsDir },
-      { scope: "global", dir: homePaths(i.project.home).globalSkillsDir },
-    ],
+    skillRoots: skillRoots(i.project),
   });
   return { ...assembled, retrieved, stageDir: path.join(i.runDir, "stages", `assemble-r${i.round}`) };
 }

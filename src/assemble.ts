@@ -1,4 +1,7 @@
 import type { Plan } from "./plan.js";
+import { readPersona } from "./prompt.js";
+import { readRegularFileCappedNoFollow } from "./fs-util.js";
+import { extractKeywords } from "./memory-retrieval.js";
 import fs from "node:fs";
 import path from "node:path";
 import { buildManifest, sha256Of, type BuiltManifest, type ManifestItemInput } from "./context-manifest.js";
@@ -9,6 +12,8 @@ export interface PersonaCandidate {
   name: string;
   /** `agents/<name>`: holds AGENT.md, an optional persona.yaml and memory/. */
   dir: string;
+  /** Only project roles may be inferred from prose. */
+  descriptionFile?: string;
   /** Best retrieval hit in this persona's memory, already normalized to 0..1. */
   memory: number;
 }
@@ -53,9 +58,14 @@ export function personaInputs(candidates: readonly PersonaCandidate[], warnings:
 }
 
 /** A persona.yaml that does not parse is skipped with a warning: one bad file must not switch off assembly for every task. */
-function readMeta(c: PersonaCandidate, warnings: string[]): PersonaMeta | undefined {
-  const yaml = readIf(path.join(c.dir, "persona.yaml"));
-  if (yaml === undefined) return undefined;
+function readMeta(c: Pick<PersonaCandidate, "name" | "dir">, warnings: string[]): PersonaMeta | undefined {
+  const read = readRegularFileCappedNoFollow(path.join(c.dir, "persona.yaml"), 64 * 1024);
+  if (!read.ok) return undefined;
+  if (read.truncated) {
+    warnings.push(`persona.yaml of ${c.name} exceeds 64 KiB`);
+    return undefined;
+  }
+  const yaml = read.buf.toString("utf8");
   try {
     return parsePersonaMeta(yaml);
   } catch (e) {
@@ -65,6 +75,53 @@ function readMeta(c: PersonaCandidate, warnings: string[]): PersonaMeta | undefi
   }
 }
 
+// Require corroborating terms. Generic maintenance words alone are weak evidence.
+function terms(text: string): string[] {
+  return extractKeywords(text).filter((word) => !/^(fix|update|run|修復|修正|執行|修改)$/.test(word));
+}
+
+function matchDescription(query: string[], descriptions: { name: string; text: string }[]): string | undefined {
+  const scores = descriptions.map(({ name, text }) => {
+    const words = new Set(terms(text));
+    const hits = query.filter((word) => words.has(word));
+    const strong = hits.length >= 2 && hits.some((word) => !/^(tests?|testing|測試|code|程式)$/.test(word));
+    return { name, total: strong ? hits.length / query.length : 0, scope: 0, keywords: 0, memory: 0 };
+  });
+  return selectPersona(scores.sort((a, b) => b.total - a.total));
+}
+
+function inferPersona(task: string, candidates: PersonaCandidate[]): string | undefined {
+  const descriptions = [];
+  for (const c of candidates) {
+    if (!c.descriptionFile || fs.existsSync(path.join(c.dir, "persona.yaml"))) continue;
+    const read = readRegularFileCappedNoFollow(c.descriptionFile, 4096);
+    if (read.ok) descriptions.push({ name: c.name, text: read.buf.toString("utf8") });
+  }
+  return matchDescription(terms(task), descriptions);
+}
+
+export function roleSkills(role: { name: string; dir: string; text: string }, task: string, roots: SkillRoot[], explicit: boolean, warnings: string[] = []): string[] {
+  const meta = readMeta(role, warnings);
+  if (meta || explicit || fs.existsSync(path.join(role.dir, "persona.yaml"))) return meta?.skills ?? [];
+  const project = roots.find((root) => root.scope === "project");
+  if (!project) return [];
+  const words = new Set(terms(role.text.slice(0, 4096)));
+  const query = terms(task).filter((word) => words.has(word));
+  if (query.length < 2) return [];
+  let names: string[];
+  try {
+    names = fs.readdirSync(project.dir);
+  } catch {
+    return [];
+  }
+  if (names.length > 128) return [];
+  const summaries = resolveSkills(names, [project]).found.map(({ name, text }) => ({
+    name, text: text.trim().split(/\n\s*\n/, 1)[0]!.slice(0, 512),
+  }));
+  const match = matchDescription(query, summaries);
+  return match ? [match] : [];
+}
+
 /**
  * Decide what a solo instance is told besides the task. Deterministic: no model call, and the same inputs give the same manifest.
  * A `*-reviewer` is never chosen by score (the reviewer comes from config); an explicit `persona:` may name any candidate.
@@ -72,10 +129,12 @@ function readMeta(c: PersonaCandidate, warnings: string[]): PersonaMeta | undefi
 export function assemble(i: AssembleInput): Assembled {
   const warnings: string[] = [];
   const scores = scorePersonas(i.taskText, personaInputs(i.candidates, warnings));
-  const wanted = i.override === "none" ? undefined : (i.override ?? (i.plan ? i.plan.choice.persona : selectPersona(scores)));
+  const automatic = scores.some((s) => s.total > 0) ? selectPersona(scores)
+    : !i.override && !i.plan ? inferPersona(i.taskText, i.candidates) : undefined;
+  const wanted = i.override === "none" ? undefined : (i.override ?? (i.plan ? i.plan.choice.persona : automatic));
   const chosen = wanted ? i.candidates.find((c) => c.name === wanted) : undefined;
-  const agentMd = chosen ? path.join(chosen.dir, "AGENT.md") : undefined;
-  const text = agentMd ? readIf(agentMd) : undefined;
+  const agentMd = chosen ? (chosen.descriptionFile ?? path.join(chosen.dir, "AGENT.md")) : undefined;
+  const text = agentMd ? readPersona({ agentMd }) || undefined : undefined;
 
   const items: ManifestItemInput[] = [];
   for (const f of i.instructionFiles) {
@@ -85,13 +144,13 @@ export function assemble(i: AssembleInput): Assembled {
   if (chosen && agentMd && text !== undefined) {
     // The prompt places the trimmed text, so that is what is hashed and kept.
     const shownText = text.trim();
-    items.push({ id: `persona:${chosen.name}`, kind: "persona", source: agentMd, sha256: sha256Of(shownText), reason: i.override ? "override" : i.plan?.source === "common-agent" ? "plan" : "scope+keywords+memory", text: shownText });
+    items.push({ id: `persona:${chosen.name}`, kind: "persona", source: agentMd, sha256: sha256Of(shownText), reason: i.override ? "override" : i.plan?.source === "common-agent" ? "plan" : chosen.descriptionFile ? "AGENT.md description" : "scope+keywords+memory", text: shownText });
   }
   for (const m of i.memories ?? []) {
     items.push({ id: m.id, kind: "memory", source: m.source, sha256: sha256Of(m.text), reason: "retrieval", scope: m.scope, score: m.score, text: m.text });
   }
   // A persona's own skills only come with a persona that is actually loaded.
-  const personaSkills = chosen && text !== undefined ? (readMeta(chosen, warnings)?.skills ?? []) : [];
+  const personaSkills = chosen && text !== undefined ? roleSkills({ ...chosen, text }, i.taskText, i.skillRoots ?? [], Boolean(i.taskSkills?.length || i.plan?.source === "common-agent"), warnings) : [];
   const taskSet = new Set(i.taskSkills ?? []);
   // Deterministic skills already come from directives and the current persona.
   const planned = i.plan?.source === "common-agent" ? i.plan.choice.skills : [];

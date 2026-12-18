@@ -204,7 +204,7 @@ export function promptSourceBytes(parts: readonly PromptSegment[]): { total: num
 /** A project persona is injected into every wake-up. Cap it, and refuse a FIFO or other non-file, so one write cannot stall the dispatcher. */
 export const PERSONA_LIMIT = 64 * 1024;
 
-export function readPersona(agent: ResolvedAgent): string {
+export function readPersona(agent: Pick<ResolvedAgent, "agentMd">): string {
   const read = readFileCapped(agent.agentMd, PERSONA_LIMIT);
   if (!read) return "";
   const text = read.text.trim();
