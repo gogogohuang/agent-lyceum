@@ -53,7 +53,7 @@ export function memoryRetrievalIds(result: MemoryRetrievalResult): string[] {
 }
 
 /** Convert a retrieval result into optional ContextItems (Top-K order). Empty → []. */
-export function memoryRetrievalItems(result: MemoryRetrievalResult): ContextItem[] {
+export function memoryRetrievalItems(result: MemoryRetrievalResult, mode?: "wake"): ContextItem[] {
   const ids = memoryRetrievalIds(result);
   return result.entries.map((entry, rank) => ({
     id: ids[rank]!,
@@ -61,6 +61,8 @@ export function memoryRetrievalItems(result: MemoryRetrievalResult): ContextItem
     content: entryBlock(entry),
     required: false,
     priority: memoryRetrievalPriority(rank),
+    // The wake joins this block to the preceding prompt line with one LF.
+    ...(mode === "wake" ? { framingBytes: 1 } : {}),
   }));
 }
 

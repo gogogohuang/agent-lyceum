@@ -1184,7 +1184,7 @@ export class RunSession {
         } else {
           retrieved = retrieveMemory(query, agent, memorySettings);
         }
-        retrievedMemories = memoryRetrievalItems(retrieved);
+        retrievedMemories = memoryRetrievalItems(retrieved, "wake");
         memoryRetrievalMetric = memoryRetrievalMetricFromResult(retrieved);
       } catch {
         retrievedMemories = [];
