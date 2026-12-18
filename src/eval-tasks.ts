@@ -351,7 +351,7 @@ export function allWakes(s: RunState): RunState["wakes"] {
   return [...byRound.values()].sort((a, b) => a.round - b.round);
 }
 
-type FixWindow = { start: number; reopen?: number; ambiguous: boolean };
+type FixWindow = { start: number; reopen?: number; ordinal?: number; ambiguous: boolean };
 type Reopens = NonNullable<RunState["reopened"]>;
 
 // Older Solo pipelines logged the fix stage but did not persist review_fix.
@@ -360,13 +360,18 @@ function markLegacyFix(state: RunState, reopened: Reopens, fix: FixWindow, end: 
   const { start, reopen, ambiguous } = fix;
   if (ambiguous || reopen === undefined || !(start <= reopen && reopen <= end)) return;
   const index = reopened.findIndex(r => Date.parse(r.at) >= start);
+  // The log stores the one-based position in state.reopened when available.
+  if (fix.ordinal !== undefined && fix.ordinal !== index + 1) return;
   const segment = reopened[index];
   const next = reopened[index + 1];
   if (!segment || segment.review_fix !== undefined || Date.parse(segment.at) > reopen) return;
   if (next && !(Date.parse(next.at) > end)) return;
 
   const wakes = allWakes(state).filter(w => w.at >= segment.at && (!next || w.at < next.at));
-  if (wakes.length && wakes.every(w => Date.parse(w.at) <= end)) {
+  if (wakes.length && wakes.every(w => {
+    const at = Date.parse(w.at);
+    return reopen <= at && at <= end;
+  })) {
     reopened[index] = { ...segment, review_fix: true };
   }
 }
@@ -396,6 +401,7 @@ export function evalLog(runDir: string, state: RunState, resumes?: number[]) {
           } else if (fix && row.event === "reopen") {
             if (fix.reopen !== undefined) fix.ambiguous = true;
             fix.reopen = Date.parse(row.ts);
+            fix.ordinal = row.n;
           } else if (fix && row.stage === "fix" && row.event === "stage-end") {
             if (row.ok === true) markLegacyFix(state, reopened, fix, Date.parse(row.ts));
             fix = undefined;
