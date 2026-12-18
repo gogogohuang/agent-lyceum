@@ -69,11 +69,16 @@ function readMeta(c: Pick<PersonaCandidate, "name" | "dir">, warnings: string[])
   const yaml = read.buf.toString("utf8");
   try {
     return parsePersonaMeta(yaml);
-  } catch (e) {
-    const w = `persona.yaml of ${c.name} ignored: ${(e as Error).message.split("\n")[0]}`;
+  } catch {
+    const w = `persona.yaml of ${c.name} ignored: invalid YAML or persona fields`;
     if (!warnings.includes(w)) warnings.push(w);
     return undefined;
   }
+}
+
+// Description matches use the existing plan format with no metadata or memory contribution.
+export function descriptionScore(score: PersonaScore | undefined) {
+  return score?.total && !score.scope && !score.keywords && !score.memory ? score.total : undefined;
 }
 
 // Require corroborating terms. Generic maintenance words alone are weak evidence.
@@ -108,7 +113,7 @@ function inferPersona(task: string, candidates: PersonaCandidate[], inputs: Pers
   return descriptionScores(query, descriptions, Math.min(query.length, 8));
 }
 
-function skillNamesWithinBudget(roots: SkillRoot[]) {
+export function skillSummaries(roots: SkillRoot[], explicit: string[] = []) {
   const limit = 128;
   const names = new Set<string>();
   for (const root of roots) {
@@ -130,7 +135,9 @@ function skillNamesWithinBudget(roots: SkillRoot[]) {
     if (names.size + batch.length > limit) break;
     for (const name of batch) names.add(name);
   }
-  return names;
+  return resolveSkills([...names, ...explicit], roots).found.map(({ name, text }) => ({
+    name, summary: text.trim().split(/\n\s*\n/, 1)[0]!.slice(0, 512),
+  }));
 }
 
 export function roleSkills(role: { name: string; dir: string; text: string }, task: string, roots: SkillRoot[], explicit: boolean, warnings: string[] = []): string[] {
@@ -140,10 +147,7 @@ export function roleSkills(role: { name: string; dir: string; text: string }, ta
   const words = new Set(terms(role.text.slice(0, 4096)));
   const query = terms(task).filter((word) => words.has(word));
   if (query.length < 2) return [];
-  const names = skillNamesWithinBudget(roots);
-  const summaries = resolveSkills([...names], roots).found.map(({ name, text }) => ({
-    name, text: text.trim().split(/\n\s*\n/, 1)[0]!.slice(0, 512),
-  }));
+  const summaries = skillSummaries(roots).map(({ name, summary }) => ({ name, text: summary }));
   const match = selectPersona(descriptionScores(query, summaries).sort(byScore));
   return match ? [match] : [];
 }
@@ -177,7 +181,7 @@ export function assemble(i: AssembleInput): Assembled {
   // A plan can select a project role independently of its baseline score.
   const score = scores.find((s) => s.name === wanted);
   const inferred = !i.override && !!chosen?.descriptionFile && (i.plan?.source === "common-agent" ||
-    (!!score?.total && !score.scope && !score.keywords && !score.memory));
+    descriptionScore(score) !== undefined);
   const agentMd = chosen ? (chosen.descriptionFile ?? path.join(chosen.dir, "AGENT.md")) : undefined;
   const text = agentMd ? readPersona({ agentMd }) || undefined : undefined;
 

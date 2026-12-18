@@ -45,6 +45,7 @@ export interface AssembleWakeInput {
   deps?: MemoryRetrievalDeps;
 }
 export interface WakeAssembly extends Assembled {
+  personaOptions: ReturnType<typeof personaInputs>;
   retrieved: MemoryRetrievalResult;
   /** Where the sealed manifest goes: the caller writes it once the context selector has run (see `sealManifest`). */
   stageDir: string;
@@ -80,7 +81,8 @@ export function assembleWake(i: AssembleWakeInput): WakeAssembly {
   const dirs = wakePersonas(i);
   // Memory adds at most PERSONA_WEIGHTS.memory to a score. A persona that cannot reach the threshold even with a perfect memory hit
   // is never scanned (each scan costs ~70 ms, and a library holds dozens of personas): its memory signal stays 0 and is not evaluated.
-  const cheap = scorePersonas(i.taskText, personaInputs(dirs.map((d) => ({ ...d, memory: 0 }))));
+  const personaOptions = personaInputs(dirs.map((d) => ({ ...d, memory: 0 })));
+  const cheap = scorePersonas(i.taskText, personaOptions);
   const contenders = new Set(cheap.filter((s) => s.total >= PERSONA_SELECTION.threshold - PERSONA_WEIGHTS.memory).map((s) => s.name));
   const raw = new Map<string, number>();
   for (const d of dirs) {
@@ -125,5 +127,5 @@ export function assembleWake(i: AssembleWakeInput): WakeAssembly {
     ...(i.taskSkills?.length ? { taskSkills: i.taskSkills } : {}),
     skillRoots: skillRoots(i.project),
   });
-  return { ...assembled, retrieved, stageDir: path.join(i.runDir, "stages", `assemble-r${i.round}`) };
+  return { ...assembled, personaOptions, retrieved, stageDir: path.join(i.runDir, "stages", `assemble-r${i.round}`) };
 }
