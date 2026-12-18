@@ -5,6 +5,8 @@ import { resolveProject } from "../src/config.js";
 import { skillSummaries } from "../src/assemble.js";
 import { knowledgeFor, skillRoots } from "../src/knowledge.js";
 import { discoverSkills, resolveSkills } from "../src/skills.js";
+import * as retrieval from "../src/memory-retrieval.js";
+import { setMemoryRetrievalFsForTest, snapshotMemoryRoots } from "../src/memory-retrieval-fs.js";
 import { reviewContext } from "../src/review-context.js";
 import { makeEnv, write, type TestEnv } from "./helpers.js";
 
@@ -76,6 +78,66 @@ it("limits explicit and inferred candidates and respects local shadowing", () =>
   fs.unlinkSync(file);
   fs.symlinkSync(path.join(env.home, "skills/trace/SKILL.md"), file);
   expect(candidates()).toEqual([]);
+});
+
+function twoDomains() {
+  const { project, dir } = fixture();
+  project.domains = [...(project.domains ?? []), { name: "support", reviewers: ["fe-member"] }];
+  const support = path.join(env.home, "domains/support");
+  const ids = (query: string) => knowledgeFor(project, query, ["trace"]).items.map(i => i.id);
+  return { project, dir, support, ids };
+}
+
+it("resolves same-name aliases and index titles within each domain", () => {
+  const { dir, support, ids } = twoDomains();
+  write(path.join(dir, "policy.md"), "invoices old");
+  write(path.join(dir, "current.md"), "---\nsupersedes: [policy]\n---\ninvoices new");
+  write(path.join(support, "policy.md"), "password resets");
+  expect(ids("invoices")).toEqual(["domain:billing:current"]);
+  expect(ids("password")).toEqual(["domain:support:policy"]);
+  write(path.join(dir, "MEMORY.md"), "[settlement](current.md)");
+  write(path.join(support, "current.md"), "helpdesk");
+  expect(ids("settlement")).toEqual(["domain:billing:current"]);
+});
+
+it("cannot supersede a unique alias in another domain", () => {
+  const { dir, support, ids } = twoDomains();
+  write(path.join(dir, "current.md"), "---\nsupersedes: [legacy]\n---\ninvoices");
+  write(path.join(support, "legacy.md"), "password resets");
+  expect(ids("password")).toEqual(["domain:support:legacy"]);
+});
+
+it("shares one bounded scan across domains", () => {
+  const { project, support } = twoDomains();
+  write(path.join(support, "help.md"), "invoice");
+  const retrieve = retrieval.retrieveMemoryFromRoots;
+  const scan = vi.fn(snapshotMemoryRoots);
+  vi.spyOn(retrieval, "retrieveMemoryFromRoots").mockImplementation((query, roots, settings) =>
+    retrieve(query, roots, settings, { snapshot: scan }));
+  setMemoryRetrievalFsForTest({ useTestNofollowBackend: true, caps: { files: 1 } });
+  try {
+    const result = knowledgeFor(project, "invoice", ["trace"]);
+    expect(scan).toHaveBeenCalledTimes(1);
+    expect(result.warnings).toContain("Domain scan truncated");
+    expect(result.items.map(i => i.id)).toEqual(["domain:billing:refund"]);
+  } finally {
+    setMemoryRetrievalFsForTest(undefined);
+  }
+});
+
+it("ranks domains together before applying one top K and optional budget", () => {
+  const { project, dir, support, ids } = twoDomains();
+  write(path.join(dir, "weak.md"), "settlement");
+  write(path.join(support, "settlement.md"), "settlement");
+  expect(ids("settlement")).toEqual(["domain:support:settlement", "domain:billing:weak"]);
+  project.dispatcher.max_optional_bytes = 0;
+  const review = reviewContext(project, "fe-member", [{ label: "task", bytes: Buffer.from("settlement") }], []);
+  expect(review.manifest.skipped).toEqual(expect.arrayContaining([
+    { source: "domain:support:settlement", reason: "budget" },
+    { source: "domain:billing:weak", reason: "budget" },
+  ]));
+  project.dispatcher.memory_retrieval = { enabled: true, top_k: 1 };
+  expect(ids("settlement")).toEqual(["domain:support:settlement"]);
 });
 
 it("rechecks subscriptions, edits and unsafe roots", () => {

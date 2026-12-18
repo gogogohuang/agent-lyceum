@@ -34,7 +34,7 @@ function domainItems(project: ResolvedProject, query: string, warnings: string[]
     if (reviewer !== undefined && !reviewers.includes(reviewer)) continue;
     const dir = path.join(base, name);
     if (!NAME_RE.test(name) || !safe(project, dir)) warnings.push("Unsafe domain directory");
-    else roots.push({ scope: "shared-global", dir });
+    else roots.push({ scope: "shared-global", dir, domain: name });
   }
   if (!roots.length) return [];
   try {
