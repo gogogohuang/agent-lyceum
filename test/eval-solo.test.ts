@@ -24,8 +24,8 @@ function seed(id: string, playbook: Plan["playbook"], extra = {}) {
       review_reason: "no-findings",
       reopened: [{ at: "2026-12-17T00:00:01Z", review_fix: true }],
       wakes: [
-        { round: 1, at, duration_ms: 30, output_tokens: 7 },
-        { round: 2, at: "2026-12-17T00:00:02Z", duration_ms: 50, output_tokens: 4 },
+        { round: 1, at, ok: true, runtime: "codex", duration_ms: 30, output_tokens: 7 },
+        { round: 2, at: "2026-12-17T00:00:02Z", ok: true, runtime: "codex", duration_ms: 50, output_tokens: 4 },
       ],
       ...extra,
     }),
@@ -68,6 +68,7 @@ it("deduplicates ledger reviews, separates unclassified runs and compares only p
   const entry = {
     v: 2,
     impl_run_id: "one",
+    impl_runtime: "codex", reviewer_runtime: "claude-code", attempt_no: 1,
     review_id: "first",
     verdict: "changes_requested",
     findings: { blocking: 1, nit: 1, in_scope: 1, out_of_scope: 1 },
@@ -75,7 +76,7 @@ it("deduplicates ledger reviews, separates unclassified runs and compares only p
     verdict_adjusted: false,
   } as LedgerEntry;
   const loaded = loadEvalRuns(env.project().paths.runs, "lead");
-  const input = { ...loaded, ledger: { entries: [entry, entry, { ...entry, review_id: "second", verdict: "pass" as const, verdict_adjusted: true }], corrupt: false } };
+  const input = { ...loaded, ledger: { entries: [entry, entry, { ...entry, review_id: "second", attempt_no: 2, verdict: "pass" as const, verdict_adjusted: true }], corrupt: false } };
   const report = buildSoloReport(input);
   expect(report.groups.map((g) => g.playbook).sort()).toEqual(["fix", "unclassified"]);
   expect(formatSolo(report)).toContain("樣本不足");
@@ -146,4 +147,18 @@ it("counts interrupted active rounds once before and after resume, with or witho
     JSON.stringify({round:2,persona_selected:null,missing_skills:[],items:[]}));
   expect(read({ wakes, active })).toEqual({ expected:2, rate:1, gaps:[] });
   expect(read({ wakes:[...wakes, interrupted] })).toEqual({ expected:2, rate:1, gaps:[] });
+});
+
+it("excludes a second pass by the writer even when the ledger claims a different writer", () => {
+  env = makeEnv();
+  seed("writer", "fix");
+  const entries = [1, 2].map(attempt_no => ({
+    v: 2, impl_run_id: "writer", review_id: String(attempt_no), attempt_no,
+    verdict: attempt_no === 1 ? "changes_requested" : "pass",
+    reviewer_runtime: attempt_no === 1 ? "claude-code" : "codex",
+    impl_runtime: attempt_no === 1 ? "codex" : "claude-code",
+  } as LedgerEntry));
+  const loaded = loadEvalRuns(env.project().paths.runs, "lead");
+  const report = buildSoloReport({ ...loaded, ledger: { entries, corrupt: false } });
+  expect(report.groups[0]!.review).toMatchObject({ nextRoundCount: 0, nextPassRate: null });
 });

@@ -2,7 +2,7 @@ import path from "node:path";
 import type { z } from "zod";
 import { manifest } from "./eval-manifest.js";
 import type { EvalRun } from "./eval-metrics.js";
-import { allWakes, attemptTokens, ledgerEntriesFor, loggedSendBacks, taskKind, type Ledger } from "./eval-tasks.js";
+import { allWakes, attemptTokens, independentReviews, ledgerEntriesFor, loggedSendBacks, taskKind, type Ledger } from "./eval-tasks.js";
 import { pickEvalRunById } from "./eval-wakes.js";
 import { isRealDir, readRegularFileCappedNoFollow } from "./fs-util.js";
 import { loadRunState } from "./run-store.js";
@@ -99,6 +99,7 @@ function costs(
       }
     add(stage, usage, w.duration_ms);
   }
+  return byRound;
 }
 
 const ratio = (n: number, d: number) => (d ? n / d : null);
@@ -138,7 +139,12 @@ function group(playbook: string, runs: SoloRun[], ledger: Ledger) {
     const reviews = entries.filter((e) => e.v === 2);
     if (state.review) exhausted.push(state.review === "exhausted");
     if (state.review === "skipped") reasons.push(state.review_reason ?? "unknown");
-    if (!conflicts.length && !ledger.corrupt && !ledger.error && reviews[0]?.verdict === "changes_requested" && reviews[1]) nextPass.push(reviews[1].verdict === "pass");
+    const metrics = costs(dir, state, cost);
+    if (
+      !conflicts.length && !ledger.corrupt && !ledger.error &&
+      reviews[0]?.verdict === "changes_requested" && reviews[0].attempt_no === 1 && reviews[1]?.attempt_no === 2 &&
+      independentReviews(reviews.slice(0, 2), allWakes(state), w => metrics.get(w.round)?.runtime ?? w.runtime)
+    ) nextPass.push(reviews[1].verdict === "pass");
     for (const e of reviews) {
       if (e.findings) {
         findings += e.findings.nit + e.findings.blocking;
@@ -150,7 +156,6 @@ function group(playbook: string, runs: SoloRun[], ledger: Ledger) {
     }
     add(cost.review, undefined, reviewMs(dir));
     add(cost.classify, plan?.common_agent?.usage, plan?.common_agent?.duration_ms);
-    costs(dir, state, cost);
     const wakes = manifests(run, gaps);
     for (const m of wakes) {
       manifestCount++;

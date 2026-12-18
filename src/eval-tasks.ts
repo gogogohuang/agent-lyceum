@@ -240,6 +240,25 @@ function statuses(s: RunState, runtimeOf: (w: RunState["wakes"][number]) => stri
   };
 }
 
+export function independentReviews(
+  reviews: readonly LedgerEntry[],
+  wakes: RunState["wakes"],
+  runtimeOf: (w: RunState["wakes"][number]) => string | undefined,
+): boolean {
+  const writers = wakes.filter(w => w.ok && !w.read_only);
+  return reviews.every(entry => {
+    if (entry.v !== 2) return true;
+    const reviewer = entry.reviewer_runtime.trim();
+    const declared = entry.impl_runtime.split(",").map(r => r.trim());
+    if (!reviewer || declared.includes(reviewer)) return false;
+    const prior = writers.filter(w => !w.at || !entry.at || !(Date.parse(w.at) > Date.parse(entry.at)));
+    return prior.length > 0 && prior.every(w => {
+      const rt = runtimeOf(w);
+      return rt && (!w.runtime || w.runtime === rt) && rt !== reviewer && declared.includes(rt);
+    });
+  });
+}
+
 /** Count exact repeats once. No row wins when a review ID has conflicting evidence. */
 export function ledgerEntriesFor(entries: readonly LedgerEntry[], runId: string) {
   const unique = new Map<string, LedgerEntry>();
@@ -394,16 +413,7 @@ function toRow(run: EvalRun, s: RunState, diagnostics: MetricsDiagnostics, ledge
   const { entries: reviews, conflicts } = ledgerEntriesFor(ledger.entries, run.id);
   const reviewed = reviews.length > 0 || conflicts.length > 0;
   const trustworthy = !ledger.corrupt && !ledger.error && !conflicts.length;
-  const writers = wakes.filter(w => w.ok && !w.read_only);
-  const independent = reviews.every(entry => {
-    if (entry.v !== 2) return true;
-    const prior = writers.filter(w => !w.at || !entry.at || !(Date.parse(w.at) > Date.parse(entry.at)));
-    return prior.length > 0 && prior.every(w => {
-      const rt = runtimeOf(w);
-      return rt && (!w.runtime || w.runtime === rt) && rt !== entry.reviewer_runtime.trim() &&
-        entry.impl_runtime.split(",").some(r => r.trim() === rt);
-    });
-  });
+  const independent = independentReviews(reviews, wakes, runtimeOf);
   const changesRequested = [...(s.reviews ?? []), ...reviews].filter((r) => r.verdict === "changes_requested").length;
   const recorded = statuses(s, runtimeOf);
   const digest = (head: string): string | undefined => (repoDir && run.runDir ? currentDigest(run.runDir, repoDir, head) : undefined);
@@ -415,7 +425,7 @@ function toRow(run: EvalRun, s: RunState, diagnostics: MetricsDiagnostics, ledge
   const history = recovery?.history ?? trace([]);
   const { approvedReview, checks, ...status } = gateStatus(gate, ledger, run.id, reviewed);
   const progress = delivery(s, reviews, trustworthy && independent, status.gate, status.gateReason,
-    approvedReview, checks, history, resumes, sentBack !== null);
+    approvedReview, trustworthy && independent ? checks : undefined, history, resumes, sentBack !== null);
   // One successful call may be accounted for by a ledger entry. Preserve failed
   // retries and unsubmitted calls separately, with no inferred token values.
   const unlinked = new Set(history.reviewCalls);

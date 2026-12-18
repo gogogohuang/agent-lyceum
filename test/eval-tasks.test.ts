@@ -439,8 +439,8 @@ describe("eval tasks: review ledger", () => {
     const conflicting = { ...first, verdict: "pass" as const };
     for (const entries of [[first, conflicting], [conflicting, first]]) {
       const r = buildTaskReport({ ...loadEvalRuns(dir, "lead"), ledger: { entries, corrupt: false },
-        gate: () => ({ok:false, reason:"replayed", detail:"duplicate"}) });
-      expect(r.tasks[0]).toMatchObject({ gate:"rejected", gateReason:"replayed", review:"unknown", delivery:{first:"unknown"} });
+        gate: () => ({ok:false, reason:"replayed", detail:"duplicate", checks:{passed:1,failed:0,required:1}}) });
+      expect(r.tasks[0]).toMatchObject({ gate:"rejected", gateReason:"replayed", review:"unknown", delivery:{first:"unknown",checks:null} });
       expect(r.summary.delivery).toMatchObject({firstPass:{total:0},correction:{total:0}});
     }
     expect(withLedger([first,first]).summary.delivery.correction.total).toBe(1);
