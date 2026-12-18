@@ -8,6 +8,7 @@ export {
   selectContext,
   selectContext as select,
 } from "./core/context-select.js";
+export { selectDelivery } from "./core/context-delivery.js";
 export {
   extractKeywords,
   rankMemorySnapshot,
