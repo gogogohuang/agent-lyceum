@@ -95,7 +95,7 @@ export function App() {
           {(["team", "solo"] as const).map((value) => (
             <a key={value} href={modeLink(value, selected)} aria-current={!hash.view && mode === value ? "page" : undefined}
               className={cn("flex min-h-11 items-center justify-center gap-2 rounded-lg px-4 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-signal sm:px-6",
-                !hash.view && mode === value ? "bg-signal text-paper" : "text-ink/70 hover:text-ink")}>
+                !hash.view && mode === value ? "bg-sky-fill text-sky-ink" : "text-ink/70 hover:text-ink")}>
               <svg aria-hidden width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
                 <circle cx="10" cy="7" r="4" /><path d="M3 21v-2a7 5 0 0 1 14 0v2" />
                 {value === "team" && <path d="M17 4a4 4 0 0 1 0 7m2 4q3 1 3 5" />}

@@ -1,29 +1,35 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 
-/* Aizome indigo and pale water blue. Light by default, dark follows the OS. */
+/* Pale sky blue, mint and hydrangea. Light by default, dark follows the OS. */
 :root {
   color-scheme: light dark;
-  --c-ink: #152f48;
-  --c-wall: #eff5f8;
+  --c-ink: #294559;
+  --c-wall: #f5fafc;
   --c-paper: #ffffff;
-  --c-line: #cddde7;
-  --c-signal: #165985;
-  --c-signal-soft: #dceef9;
+  --c-line: #dce9ef;
+  --c-signal: #27688c;
+  --c-signal-soft: #e5f5fc;
+  --c-sky: #bce6fa;
+  --c-sky-ink: #194f70;
+  --c-breeze: linear-gradient(115deg, #ddf6f4, #e0f3ff 52%, #eef0ff);
   --c-failed: #b91c1c;
   --c-failed-soft: #fee2e2;
-  --c-warn: #92600a;
-  --c-warn-soft: #fef3c7;
+  --c-warn: #865319;
+  --c-warn-soft: #fff4df;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --c-ink: #e2f1fa;
-    --c-wall: #0b1c2c;
-    --c-paper: #11293d;
-    --c-line: #2d4b62;
-    --c-signal: #86ccf2;
-    --c-signal-soft: #193f5b;
+    --c-ink: #e0eff6;
+    --c-wall: #152731;
+    --c-paper: #1d333f;
+    --c-line: #36515e;
+    --c-signal: #99d8f5;
+    --c-signal-soft: #27495c;
+    --c-sky: #91cde8;
+    --c-sky-ink: #153d54;
+    --c-breeze: linear-gradient(115deg, #21464c, #234459 52%, #343e5a);
     --c-failed: #f87171;
     --c-failed-soft: #3f1a1f;
     --c-warn: #fbbf24;
@@ -32,10 +38,9 @@
 }
 
 @theme inline {
-  --color-aizome: #164a70;
-  --color-ai-deep: #103858;
-  --color-mizu: #a7def7;
-  --color-mist: #d2e6f2;
+  --color-sky-fill: var(--c-sky);
+  --color-sky-ink: var(--c-sky-ink);
+  --background-image-breeze: var(--c-breeze);
   --color-ink: var(--c-ink);
   --color-wall: var(--c-wall);
   --color-paper: var(--c-paper);

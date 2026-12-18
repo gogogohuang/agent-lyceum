@@ -27,7 +27,7 @@ export function RunActions({ project, run, mode, roster }: { project: string; ru
         {!solo && roster.length === 1 ? (
           <p className="basis-full text-sm text-ink/70">這個專案只有一位成員，請切到 Solo 新增任務。</p>
         ) : (
-          <button type="button" className="min-h-11 rounded-lg bg-signal px-4 text-sm font-semibold text-paper hover:opacity-85 disabled:opacity-50"
+          <button type="button" className="min-h-11 rounded-lg bg-sky-fill px-4 text-sm font-semibold text-sky-ink hover:brightness-95 disabled:opacity-50"
             disabled={locked || roster.length === 0} onClick={() => setOpen({ id: "run", title, initial: solo ? { agent: owner } : undefined })}>
             {title}
           </button>

@@ -11,28 +11,28 @@ export function SoloView({ run, now }: { run: Run; now: number }) {
   const gone = run.live === false && run.state === "running";
   return (
     <>
-      <div className="mt-4 overflow-hidden rounded-xl bg-aizome text-white">
-        <div className="flex flex-wrap items-start justify-between gap-4 p-4 sm:p-5">
+      <div className="mt-4 overflow-hidden rounded-2xl border border-line bg-paper text-ink">
+        <div className="flex flex-wrap items-start justify-between gap-4 bg-breeze p-4 sm:p-5">
           <div>
-            <p className="text-xs text-mizu">執行者</p>
+            <p className="text-xs text-signal">執行者</p>
             <p className="mt-1 font-mono text-xl font-semibold">{run.solo_agent}</p>
-            {runtime && <p className="mt-1 text-sm text-mist">最近使用 {runtime}</p>}
+            {runtime && <p className="mt-1 text-sm text-ink/80">最近使用 {runtime}</p>}
           </div>
           <div className="text-sm">
-            <p className="text-xs text-mist">獨立審查</p>
-            <p className={cn("mt-1 font-semibold", pending ? "text-amber-300" : run.review === "pass" && "text-mizu")}>
+            <p className="text-xs text-ink/80">獨立審查</p>
+            <p className={cn("mt-1 font-semibold", pending ? "text-warn" : run.review === "pass" && "text-signal")}>
               {run.review ? reviewLabels[run.review] : "尚無紀錄"}
             </p>
           </div>
         </div>
-        <dl className="grid grid-cols-2 gap-4 border-t border-mizu/20 bg-ai-deep p-4 sm:p-5 xl:grid-cols-4">
+        <dl className="grid grid-cols-2 gap-4 border-t border-line p-4 sm:p-5 xl:grid-cols-4">
           {[
             ["狀態", gone ? "程序已不存在" : runLabel(run)],
             ["進度", progress(run)],
             ["已經過", runElapsed(run, now)],
             ["輸出 token", tokenText(run.output_tokens)],
           ].map(([label, value]) => (
-            <div key={label}><dt className="text-xs text-mist">{label}</dt><dd className="mt-1 text-sm font-semibold tabular-nums">{value}</dd></div>
+            <div key={label}><dt className="text-xs text-ink/80">{label}</dt><dd className="mt-1 text-sm font-semibold tabular-nums">{value}</dd></div>
           ))}
         </dl>
       </div>
