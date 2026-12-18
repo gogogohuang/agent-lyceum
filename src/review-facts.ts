@@ -111,6 +111,7 @@ export function collectFacts(input: { home: string; project: string; implRunId: 
   const last = state.verify?.[state.verify.length - 1];
   const run: NonNullable<GateFacts["run"]> = {
     id: input.implRunId,
+    outcome: state.outcome,
     ...(rb ? { base: rb.base, head: rb.head } : {}),
     ...(last ? { verify: { passed: last.passed, ...(last.diff_hash ? { diffHash: last.diff_hash } : {}) } } : {}),
     ...(implRuntime ? { implRuntime } : {}),

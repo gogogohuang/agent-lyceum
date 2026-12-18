@@ -388,6 +388,7 @@ References resolve to a 1-based line of a text blob up to 16 MiB in the reviewed
 | `not-git` | the project is not a git repository with a commit |
 | `not-committed` | the run has no committed result branch |
 | `head-moved` | the result branch tip is no longer the run's recorded head |
+| `run-failed` / `run-blocked` | the run failed or is blocked. A previous passing review remains recorded but does not authorize delivery. The gate exits 1 and tidy skips the run’s decisions with the same reason |
 | `no-entry` | the run has no review |
 | `invalid-evidence` | missing, invalid, stale or superseded Solo evidence |
 | `ledger-corrupt` | a line of the review ledger does not parse (it is never skipped) |

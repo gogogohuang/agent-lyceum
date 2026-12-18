@@ -8,6 +8,8 @@ export function runtimeSet(joined: string | undefined): string[] {
 /** Why `review gate` refuses a delivery (spec 35.5). */
 export type GateReason =
   | "no-run"
+  | "run-failed"
+  | "run-blocked"
   | "not-committed"
   | "head-moved"
   | "invalid-evidence"
@@ -29,6 +31,7 @@ export interface GateFacts {
   /** Undefined when the implementation Run is not found. */
   run?: {
     id: string;
+    outcome?: string;
     base?: string;
     /** result_branch.head; undefined when the Run has no commit. */
     head?: string;
@@ -51,7 +54,12 @@ export interface GateFacts {
 
 export type GateResult = { ok: true; entry: LedgerEntry } | { ok: false; reason: GateReason; detail: string };
 
-const no = (reason: GateReason, detail: string): GateResult => ({ ok: false, reason, detail });
+const no = (reason: GateReason, detail: string): Extract<GateResult, { ok: false }> => ({ ok: false, reason, detail });
+
+/** A valid review stays in the ledger even when the run can no longer deliver. */
+export function outcomeRejection(runId: string, outcome: string | undefined) {
+  if (outcome === "failed" || outcome === "blocked") return no(`run-${outcome}`, `run ${runId} has outcome ${outcome}`);
+}
 
 /**
  * The delivery gate (spec 35 G-11). Pure: it reads only `facts`, never the file system, git, the clock or the agents' own words.
@@ -109,5 +117,5 @@ export function evaluateReviewGate(facts: GateFacts): GateResult {
     if (current.length > facts.solo.retryLimit || attemptsFor(current, run.id).changesRequested >= facts.solo.retryLimit) return no("retry-limit", "Solo review budget exhausted");
     if (mine.at(-1) !== entry || facts.solo.reviewId !== entry.review_id || facts.solo.error) return no("invalid-evidence", facts.solo.error ?? "no current evidence for this review");
   }
-  return { ok: true, entry };
+  return outcomeRejection(run.id, run.outcome) ?? { ok: true, entry };
 }
