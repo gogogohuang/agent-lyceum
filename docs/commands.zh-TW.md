@@ -140,7 +140,11 @@ agent 設有 `fallback` 備援鏈（見[備援模型](configuration.zh-TW.md#備
 
 ### Solo pipeline
 
-在 `project.yaml` 設 `solo.pipeline.enabled: true`（見[設定](configuration.zh-TW.md#solo-pipeline)）後，solo run 結束時會再經過一次獨立審查，才算「已審查」。沒開就完全不受影響。
+在 `project.yaml` 設 `solo.pipeline.enabled: true`（見[設定](configuration.zh-TW.md#solo-pipeline)）後，solo run 結束時會再經過一次獨立審查，才算「已審查」。此設定只控制 Solo pipeline。
+
+**Solo 與 Team 共用角色。** 在專案設定把成員的 `agent_md` 指向 `agents/<role>/AGENT.md`，把 `memory.project` 指向 `agents/<role>/memory`。共用規範放在 `shared/common/COMMON.md`。在角色描述和 `skills/<name>/SKILL.md` 首段寫明相同的工作內容。開啟 `solo.pipeline.enabled` 並指定 `solo.pipeline.reviewer`。沒有匹配規則時，Solo 可依描述選出明確符合的專案角色，平手時可能不選。Team 沿用指派的角色。若兩種模式都要檢索記憶條目，請設 `dispatcher.memory_retrieval.enabled: true`。關閉或未設定時，Team 跳過檢索，Solo 實作流程仍使用預設檢索設定。
+
+一般 Team 任務即使指定 `read_only: true` 或 `playbook: investigate`，也能載入任務和角色的 Skill，寫入權限仍維持唯讀。協調者、審查角色（含設定指定者）、固定版本的審查和 tidy 都不載入這些實作 Skill。選用的 `persona.yaml` 可連結到角色目錄內的普通檔案（上限 64 KiB）。斷鏈、越界或無效檔案會產生警告，該角色不再以描述推論。
 
 新建的 Solo pipeline run 會在 run 目錄保存經遮罩的實作與審查輸入快照。金鑰也在目錄內，請保護整個目錄。resume 會核對需求、權限、審查紀錄與進度證據。新增指令請用 follow-up。`eval tasks` 顯示紀錄狀態。clear 會移除快照，留下標示過期的索引，tidy 不會整理該索引。詳見[復原與留存](specs/38-solo-recovery.md)。
 
@@ -167,7 +171,7 @@ scope 比對實際變更的路徑，keywords 比對路徑、原始任務與後�
 
 選用資料與必要需求分開標示，受 `dispatcher.max_optional_bytes` 限制（預設 16 KiB）。缺檔或超出預算就略過，保留既有權限、證據和判定規則。每輪的 head、評分、來源與略過原因記在 `runs/<run>/review-context-<review_id>.json`，不保存選入的原文。
 
-**Persona 與記憶。** 候選是專案 `agents/` 與全域 agent 庫底下有 `AGENT.md` 的目錄（正在執行的 agent 和所有 `*-reviewer` 除外）。`AGENT.md` 旁可放選用的 `agents/<name>/persona.yaml`，宣告 `scope`（對上任務提到路徑的 glob）與 `keywords`。分數是 `0.5 × scope + 0.3 × keywords + 0.2 × memory`，memory 是該 persona 記憶的最佳命中相對被掃描到的最高命中（除數不小於 8）。分數至少 0.35 且領先第二名至少 0.1 才載入；最多一個，否則都不載。memory 最多只加 0.2，所以只掃描「記憶滿分也有機會達 0.35」的 persona。任務檔開頭的 front matter 寫 `persona: <name>` 可強制指定，寫 `persona: none` 可關閉。每個後續任務檔（`resume <run> --task-file`）也可帶自己的 `persona:`（最新的優先）與 `skills:`（加到原任務的之後）；lyceum 為 review 修正自動產生的後續任務沒有這些行，所以不會改變任何東西。`persona.yaml` 解析失敗時會被忽略，並記在 manifest 的 `warnings`。記憶檢索的範圍是 agent 自己的記憶根目錄加上被選中 persona 的 `memory/`；沒設 `dispatcher.memory_retrieval` 時使用預設檢索設定。
+**Persona 與記憶。** 候選是專案 `agents/` 與全域 agent 庫底下有 `AGENT.md` 的目錄（排除審查角色，執行中的角色須有正分）。`AGENT.md` 旁可放選用的 `agents/<name>/persona.yaml`，宣告 `scope`（對上任務提到路徑的 glob）與 `keywords`。分數是 `0.5 × scope + 0.3 × keywords + 0.2 × memory`，memory 是該 persona 記憶的最佳命中相對被掃描到的最高命中（除數不小於 8）。分數至少 0.35 且領先第二名至少 0.1 才載入；最多一個，否則都不載。memory 最多只加 0.2，所以只掃描「記憶滿分也有機會達 0.35」的 persona。任務檔開頭的 front matter 寫 `persona: <name>` 可強制指定，寫 `persona: none` 可關閉。每個後續任務檔（`resume <run> --task-file`）也可帶自己的 `persona:`（最新的優先）與 `skills:`（加到原任務的之後）；lyceum 為 review 修正自動產生的後續任務沒有這些行，所以不會改變任何東西。`persona.yaml` 解析失敗時會被忽略，並記在 manifest 的 `warnings`。依描述推論時，採用所選角色的記憶並保留執行者的任務記憶。手動指定或依 metadata 選擇時，則在執行者的記憶之外加入 persona 記憶。
 
 **Skill。** Skill 放在 config，不放在 repo：`projects/<name>/skills/<skill>/SKILL.md`（該專案）與 `<home>/skills/<skill>/SKILL.md`（所有專案；同名時專案的優先）。任務檔開頭的 front matter 寫 `skills: [a, b]` 指定，persona 也可在 `persona.yaml` 列自己的（`skills: ["a"]`，該 persona 被載入時才載）。每個 SKILL.md（超過 16 KB 會截斷）整份放進 `<skill name=… dir=…>` 區塊，`dir` 是該 skill 的資料夾，旁邊的腳本找得到。skill 只從它的 skills 資料夾內讀取（skill 資料夾或 SKILL.md 的連結若指到外面會被忽略）；沒有這個名字或讀不到檔案，都記為 missing，run 照常進行。`skills: ["a", b] # 註解` 可寫引號與行尾註解。lyceum 負責載入並記錄 skill，不會知道 agent 有沒有照做；runtime 自己載入的 skill（例如 repo 的 `.claude/skills`）不在記錄內。
 
