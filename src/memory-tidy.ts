@@ -232,7 +232,11 @@ export function verifyConservation(before: string[], dir: string, stamp: string)
 
 // ---- baseline: where the project stood at the last tidy ----
 
+type ReportScope = "memory" | "records" | "proposals";
+
 export interface TidyState {
+  /** Include scopes whose last live file was archived during this wake. */
+  reports?: ReportScope[];
   /** Digest of the verified output and its maintenance context. */
   digest?: string;
   /** HEAD of the project repo when the last tidy finished. */
@@ -312,6 +316,11 @@ function looksLikePath(t: string): boolean {
 
 /** Backticked paths in the live Markdown files of `dir` that do not exist. Relative ones are looked up in `repoDir` (skipped without it). */
 export function findMissingPaths(dir: string, repoDir: string | undefined): MissingPath[] {
+  return scanReferences(dir, repoDir).missing;
+}
+
+function scanReferences(dir: string, repoDir: string | undefined) {
+  const exists = new Map<string, boolean>();
   const seen = new Set<string>();
   const out: MissingPath[] = [];
   for (const f of listMemoryFiles(dir)) {
@@ -321,14 +330,16 @@ export function findMissingPaths(dir: string, repoDir: string | undefined): Miss
       const tok = (m[1] ?? "").trim();
       if (!looksLikePath(tok)) continue;
       const abs = tok.startsWith("~/") ? path.join(os.homedir(), tok.slice(2)) : path.isAbsolute(tok) ? tok : repoDir ? path.join(repoDir, tok) : undefined;
-      if (!abs || fs.existsSync(abs)) continue;
+      if (!abs) continue;
+      if (!exists.has(abs)) exists.set(abs, fs.existsSync(abs));
+      if (exists.get(abs)) continue;
       const key = `${f.rel}\0${tok}`;
       if (seen.has(key)) continue;
       seen.add(key);
       out.push({ file: f.rel, path: tok });
     }
   }
-  return out;
+  return { missing: out, exists };
 }
 
 export interface TidyOptions {
@@ -631,22 +642,33 @@ async function tidyOne(o: TidyOptions, t: Omit<MemoryTarget, "dir"> & { dir: str
     t.persona ? readRegularFileNoFollow(path.join(path.dirname(agent.agentMd), "persona.yaml"))?.toString() : undefined,
   ]);
   const initialPolicy = policy();
+  const reportDirs = { memory: t.dir, records: recDir, proposals: pDir };
+  const required: ReportScope[] = [];
+  if (memPart) required.push("memory");
+  if (recPart) required.push("records");
+  if (propPart) required.push("proposals");
   // Keep the complete prompt for a changed target, including potential duplicates and contradictions.
   // Re-read mutable inputs after conservation checks so the agent's own edits become the new baseline.
-  const checkpoint = (memory: MemoryFile[], records: MemoryFile[], proposalsLive: MemoryFile[]) => {
+  const checkpoint = (memory: MemoryFile[], records: MemoryFile[], proposalsLive: MemoryFile[], reports: ReportScope[]) => {
     const dir = memory.length ? t.dir! : records.length ? recDir : proposalsLive.length ? pDir : stateDir;
-    const missing = memory.length ? findMissingPaths(dir, repo) : [];
+    const { missing, exists } = memory.length ? scanReferences(dir, repo) : { missing: [], exists: new Map<string, boolean>() };
     const proposals = proposalsLive.length ? proposalsContext(project, propArchive, proposalsLive, today) : undefined;
     const digest = crypto.createHash("sha256").update(JSON.stringify([
-      initialPolicy, changes?.head, missing,
+      initialPolicy, changes?.head, missing, reports,
       fileHashes(dir, memory), fileHashes(recDir, records), fileHashes(pDir, proposalsLive),
       proposals?.entries.filter(e => e.eligible).map(e => e.rel),
     ])).digest("hex");
-    return { dir, digest, missing, proposals };
+    return { dir, digest, missing, exists, proposals };
   };
-  const { digest, missing, proposals } = checkpoint(live, recLive, propLive);
+  const reports = Array.isArray(state?.reports) ? state.reports : [];
+  const { digest, missing, exists, proposals } = checkpoint(live, recLive, propLive, reports);
+  const archive = state?.archive;
   const unchanged = !o.full && state?.digest === digest && state.head === changes?.head &&
-    state.archive && STAMP_RE.test(state.archive) && hasReport(path.join(stateDir, ARCHIVE_DIR, state.archive));
+    archive && STAMP_RE.test(archive) && required.every(scope => reports.includes(scope)) &&
+    reports.every(scope => {
+      const dir = reportDirs[scope];
+      return dir && hasReport(path.join(dir, ARCHIVE_DIR, archive));
+    });
   if (o.dryRun) {
     say(`  ${t.agent}${t.persona ? "/" + t.persona : ""}: ${unchanged ? "skipped — unchanged" : o.full ? "full tidy" : "candidate — changed or no checkpoint"}`);
     return { ...base, status: "dry-run", problems: [] };
@@ -713,8 +735,13 @@ async function tidyOne(o: TidyOptions, t: Omit<MemoryTarget, "dir"> & { dir: str
         memPart ? listMemoryFiles(stateDir).filter(f => !f.rel.startsWith(`${ARCHIVE_DIR}/`)) : [],
         recPart ? liveRecordFiles(project) : [],
         propPart ? liveProposalFiles(project) : [],
+        required,
       );
-      writeTidyState(after.dir, { digest: after.digest, head: changes?.head, at: (o.now?.() ?? new Date()).toISOString(), archive: stamp });
+      // Compare only surviving references. A tidy may move or remove references itself.
+      for (const [file, present] of after.exists) {
+        if (exists.has(file) && exists.get(file) !== present) throw new Error("Referenced path changed during tidy: " + file);
+      }
+      writeTidyState(after.dir, { digest: after.digest, reports: required, head: changes?.head, at: (o.now?.() ?? new Date()).toISOString(), archive: stamp });
     },
   });
   const parts = { ...(recPart ? { recordsDir: recDir } : {}), ...(propPart ? { proposalsDir: pDir } : {}) };
