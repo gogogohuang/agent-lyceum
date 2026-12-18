@@ -36,11 +36,13 @@ import { contextItemBytes, type ContextItem } from "../packages/lyceum-ctx-tool/
 import { memoryRetrievalIds, memoryRetrievalItems, memoryRetrievalQuery } from "./memory-retrieval-context.js";
 import { classify } from "./classify.js";
 import type { Plan } from "./plan.js";
-import { assembleWake, PIPELINE_MEMORY_DEFAULTS } from "./assemble-wake.js";
+import { roleSkills } from "./assemble.js";
+import { resolveSkills } from "./skills.js";
+import { assembleWake, implementationRoleFilter, PIPELINE_MEMORY_DEFAULTS, skillRoots } from "./assemble-wake.js";
 import { sha256Of, type ContextManifest, sealManifest, writeManifest, type BuiltManifest } from "./context-manifest.js";
 import { stageLogger } from "./stage-log.js";
 import { retrieveMemory, type MemoryRetrievalResult } from "./memory-retrieval.js";
-import { buildSystemPromptParts, buildUserPromptWithSelection, pickMessages } from "./prompt.js";
+import { buildSystemPromptParts, buildUserPromptWithSelection, pickMessages, readPersona } from "./prompt.js";
 import { collectDrafts, priorFailedAttempts, redoUserPromptParts, type DraftsResult, type PriorAttempt } from "./redo.js";
 import { atomicWrite, readFileCapped, readRegularFileCappedNoFollow } from "./fs-util.js";
 import {
@@ -1039,7 +1041,7 @@ export class RunSession {
     // Wake-local collector: base-build failures are reported on the first actual attempt only (not shared across wakes).
     const baseFailures = createWakeMetricsFailureCollector();
     const baseBuildStart = wakeMetricsNow(baseFailures);
-    const systemParts = buildSystemPromptParts(aproject, agent);
+    let systemParts = buildSystemPromptParts(aproject, agent);
     // #213: re-resolve per wake in this agent's repo dir (no cache; resume does not reuse stale facts).
     // S3: time each configured provider inside resolveConfiguredProviders (single dispatch); field omitted when unset/[].
     const configuredProviders = project.dispatcher.context_providers;
@@ -1094,10 +1096,23 @@ export class RunSession {
     let memoryRetrievalMetric: WakeMemoryRetrievalMetric | undefined;
     // The solo pipeline picks a persona and loads memory per task instead of every MEMORY.md index.
     const pipelineAssemble = project.solo === "run" && project.pipeline.enabled && !readOnly && opts.tidy !== true && state.tidy !== true;
-    const memorySettings =
-      opts.tidy === true || state.tidy === true ? null : (resolveMemoryRetrievalSettings(project) ?? (pipelineAssemble ? PIPELINE_MEMORY_DEFAULTS : null));
     let assembledPersona: { name: string; source: string; text: string } | undefined;
     let assembledSkills: { name: string; dir: string; file: string; text: string; truncated: boolean }[] = [];
+    const role = roleOfName(project.agents, agent.name);
+    // A read-only assignment still needs its instructions. Keep write policy independent.
+    const member = !project.solo && !coordinate && !opts.tidy && !state.tidy && !state.review_target &&
+      implementationRoleFilter(project)(role);
+    const memorySettings = opts.tidy || state.tidy ? null : (resolveMemoryRetrievalSettings(project) ?? (pipelineAssemble ? PIPELINE_MEMORY_DEFAULTS : null));
+    if (member) {
+      const roots = skillRoots(project);
+      const explicit = taskDirectives(userTask?.text ?? "").skills;
+      const assigned = { name: role, dir: path.dirname(agent.agentMd), text: readPersona(agent) };
+      const warnings: string[] = [];
+      const skills = roleSkills(assigned, memoryRetrievalQuery(unread), roots, explicit.length > 0, warnings);
+      const resolved = resolveSkills([...explicit, ...skills], roots);
+      assembledSkills = resolved.found;
+      if (warnings.length || resolved.missing.length) log("skill-warning", { role, warnings, missing: resolved.missing });
+    }
     let assembled: { manifest: BuiltManifest; stageDir: string } | undefined;
     if (memorySettings) {
       try {
@@ -1139,6 +1154,8 @@ export class RunSession {
           const a = assembleWake({ ...input, plan: this.soloPlan });
           retrieved = a.retrieved;
           if (a.persona) assembledPersona = { name: a.persona.name, source: a.persona.agentMd, text: a.persona.text };
+          // The selected block supplies the guidance once. Keep the executor's protocol and permissions.
+          if (a.persona?.inferred || a.persona?.name === agent.name) systemParts = systemParts.filter((part) => part.source !== "persona");
           assembledSkills = a.skills;
           assembled = { manifest: a.manifest, stageDir: a.stageDir };
         } else {

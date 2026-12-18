@@ -121,3 +121,80 @@ it("never starts a common agent for a pinned isolated run even on a now trusted 
   await expect(classify({ ...setup(), isolated: true }, vi.fn(), invoke)).rejects.toThrow(/common_agent/);
   expect(invoke).not.toHaveBeenCalled();
 });
+
+async function classifyWith(input: ReturnType<typeof setup>, persona: string | null, skills: string[] = []) {
+  const invoke = vi.fn(reply(JSON.stringify({ ...answer, persona, skills })));
+  const plan = await classify(input, vi.fn(), invoke);
+  const prompt = invoke.mock.calls[0]![0].userPrompt;
+  const { candidates } = JSON.parse(prompt.split("\n").find((line) => line.startsWith('{"task":'))!);
+  return { plan, candidates, prompt };
+}
+
+it.each(["audit", "inspector", "api-reviewer"])("rejects excluded %s before pinning the plan", async (name) => {
+  const input = setup();
+  env.editProjectYaml((text) => text + "\nreviewers:\n  audit: {}\n");
+  input.project.pipeline.reviewer = "inspector";
+  write(path.join(input.project.paths.agentsDir, name, "AGENT.md"), "Review API changes");
+  const { plan, candidates } = await classifyWith(input, name);
+  expect(plan).toMatchObject({ source: "deterministic", fallback_reason: "invalid-output" });
+  expect(candidates.personas).not.toContainEqual(expect.objectContaining({ name }));
+  expect(plan.choice.persona).toBe(assembleWake({ ...input, plan }).persona?.name ?? null);
+});
+
+it.each(["self", "custom", "shadow"])("offers the effective %s source with only a numeric description signal", async (mode) => {
+  const input = setup();
+  input.taskText = "修復後端 API 測試";
+  const name = mode === "self" ? input.agent.name : "services";
+  const agentMd = path.join(env.home, "special", "role.md");
+  input.project.agents[name] = { ...input.agent, name, agentMd };
+  if (mode === "self") input.agent = input.project.agents[name]!;
+  write(agentMd, "負責後端 API 測試與部署。PRIVATE_BODY");
+  if (mode === "shadow") {
+    write(path.join(input.project.paths.agentsDir, name, "AGENT.md"), "Old");
+    write(path.join(input.project.paths.agentsDir, name, "persona.yaml"), "keywords: [PRIVATE_OLD]");
+  }
+  const { candidates, plan, prompt } = await classifyWith(input, name);
+  expect(prompt).not.toMatch(/PRIVATE_BODY|PRIVATE_OLD/);
+  expect(candidates.personas).toContainEqual({ name, descriptionScore: 0.75 });
+  expect(plan.source).toBe("common-agent");
+  expect(assembleWake({ ...input, plan }).persona?.agentMd).toBe(agentMd);
+});
+
+it.each([128, 129])("bounds discovery at %i entries while resolving explicit skills", async (count) => {
+  const input = setup();
+  input.taskSkills = ["required"];
+  const root = input.project.paths.skillsDir;
+  write(path.join(root, "required", "SKILL.md"), "Project\n\nPRIVATE_STEP");
+  write(path.join(env.home, "skills", "required", "SKILL.md"), "Global");
+  for (let n = 1; n < count; n++) write(path.join(root, "s" + n, "SKILL.md"), "Optional");
+  const { candidates, plan, prompt } = await classifyWith(input, null, ["required"]);
+  expect(candidates.skills).toHaveLength(count === 128 ? 128 : 1);
+  expect(candidates.skills).toContainEqual({ name: "required", summary: "Project" });
+  expect(prompt).not.toContain("PRIVATE_STEP");
+  expect(plan.source).toBe("common-agent");
+  expect(assembleWake({ ...input, plan }).skills.map((s) => s.name)).toEqual(["required"]);
+});
+
+it("keeps project discovery and explicit global skills when the global batch overflows", async () => {
+  const input = setup();
+  input.taskSkills = ["manual"];
+  const global = path.join(env.home, "skills");
+  write(path.join(input.project.paths.skillsDir, "local", "SKILL.md"), "Project");
+  write(path.join(global, "local", "SKILL.md"), "Shadowed");
+  write(path.join(global, "manual", "SKILL.md"), "Named");
+  for (let n = 0; n < 126; n++) write(path.join(global, "extra" + n, "SKILL.md"), "Overflow");
+  const { candidates, plan } = await classifyWith(input, null, ["manual"]);
+  expect(candidates.skills).toEqual([{ name: "local", summary: "Project" }, { name: "manual", summary: "Named" }]);
+  expect(plan.source).toBe("common-agent");
+  expect(assembleWake({ ...input, plan }).skills.map((s) => s.name)).toEqual(["manual"]);
+});
+
+it("reports malformed metadata without echoing its contents", () => {
+  const input = setup();
+  const dir = path.join(input.project.paths.agentsDir, "broken");
+  write(path.join(dir, "AGENT.md"), "retry");
+  write(path.join(dir, "persona.yaml"), "PRIVATE_KEY: true");
+  const warnings = assembleWake(input).manifest.warnings;
+  expect(warnings).toEqual([expect.stringContaining("broken")]);
+  expect(JSON.stringify(warnings)).not.toContain("PRIVATE_KEY");
+});

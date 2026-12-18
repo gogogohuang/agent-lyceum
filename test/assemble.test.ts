@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { assemble, personaDirs } from "../src/assemble.js";
+import { assemble, personaDirs, roleSkills } from "../src/assemble.js";
 import { MAX_SKILL_BYTES } from "../src/skills.js";
 import { parseTaskPersona } from "../src/task.js";
 import { write } from "./helpers.js";
@@ -36,6 +36,39 @@ describe("parseTaskPersona", () => {
 });
 
 describe("assemble", () => {
+  it.each(["inside", "escape", "broken", "directory", "oversize", "invalid"])("handles persona.yaml link (%s)", (kind) => {
+    const root = tmp();
+    const dir = persona(root, "service");
+    const descriptionFile = path.join(dir, "AGENT.md");
+    write(descriptionFile, "Backend API tests");
+    const target = path.join(kind === "escape" ? root : dir, "rules", "private-token");
+    if (kind === "directory") fs.mkdirSync(target, { recursive: true });
+    else if (kind !== "broken") write(target, kind === "invalid" ? "skills: [private-token" :
+      'scope: ["server/**"]\nskills: [contract]\n' + (kind === "oversize" ? " ".repeat(65536) : ""));
+    fs.symlinkSync(path.relative(dir, target), path.join(dir, "persona.yaml"));
+    write(path.join(root, "skills/contract/SKILL.md"), kind === "inside" ? "Validate schema" : "Backend API tests");
+    const result = assemble({
+      taskText: "Fix backend API tests server/route.ts", round: 1, instructionFiles: [],
+      candidates: [{ name: "service", dir, descriptionFile, memory: 0 }],
+      skillRoots: [{ scope: "project", dir: path.join(root, "skills") }],
+    });
+    const valid = kind === "inside";
+    expect(result.persona?.name).toBe(valid ? "service" : undefined);
+    if (valid) expect(result.persona?.inferred).toBe(false);
+    expect(result.skills.map((skill) => skill.name)).toEqual(valid ? ["contract"] : []);
+    expect(result.manifest.warnings).toHaveLength(valid ? 0 : 1);
+    const warnings: string[] = [];
+    const skills = roleSkills({ name: "service", dir, text: "Backend API tests" }, "Fix backend API tests",
+      [{ scope: "project", dir: path.join(root, "skills") }], false, warnings);
+    expect(skills).toEqual(valid ? ["contract"] : []);
+    expect(warnings).toEqual(result.manifest.warnings);
+    for (const warning of result.manifest.warnings) {
+      expect(warning).toMatch(/persona\.yaml of service/);
+      expect(warning).not.toContain("private-token");
+      expect(warning.length).toBeLessThan(180);
+    }
+  });
+
   it("records every candidate's scores and the instruction files that exist", () => {
     const root = tmp();
     const fe = persona(root, "frontend", 'scope: ["src/**"]\nkeywords: ["rsuite"]\n');

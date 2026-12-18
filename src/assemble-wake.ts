@@ -1,11 +1,12 @@
 import type { Plan } from "./plan.js";
 import path from "node:path";
 import { assemble, personaDirs, personaInputs, type Assembled } from "./assemble.js";
-import type { ResolvedAgent, ResolvedProject } from "./config.js";
+import { loadProjectRaw, type ResolvedAgent, type ResolvedProject } from "./config.js";
 import {
   extractKeywords,
   MAX_KEYWORDS,
   MEMORY_RETRIEVAL_DEFAULTS,
+  memoryRetrievalRoots,
   retrieveMemory,
   retrieveMemoryFromRoots,
   type MemoryRetrievalDeps,
@@ -15,6 +16,13 @@ import {
 import { memoryRetrievalIds, memoryRetrievalItems } from "./memory-retrieval-context.js";
 import { homePaths } from "./paths.js";
 import { PERSONA_SELECTION, PERSONA_WEIGHTS, scorePersonas } from "./persona.js";
+
+export function skillRoots(project: ResolvedProject) {
+  return [
+    { scope: "project" as const, dir: project.paths.skillsDir },
+    { scope: "global" as const, dir: homePaths(project.home).globalSkillsDir },
+  ];
+}
 
 export interface AssembleWakeInput {
   project: ResolvedProject;
@@ -37,6 +45,7 @@ export interface AssembleWakeInput {
   deps?: MemoryRetrievalDeps;
 }
 export interface WakeAssembly extends Assembled {
+  personaOptions: ReturnType<typeof personaInputs>;
   retrieved: MemoryRetrievalResult;
   /** Where the sealed manifest goes: the caller writes it once the context selector has run (see `sealManifest`). */
   stageDir: string;
@@ -52,15 +61,33 @@ export const PIPELINE_MEMORY_DEFAULTS: MemoryRetrievalSettings = MEMORY_RETRIEVA
  */
 export const MEMORY_SIGNAL_FLOOR = 8;
 
-/**
- * Pick the persona for this task, retrieve memory from the agent's own roots plus the chosen persona's, and write the manifest.
- * The agent itself is not a candidate: its own memory is searched anyway. Memory scores are relative to the best persona that was scanned (see `MEMORY_SIGNAL_FLOOR`).
- */
+export function implementationRoleFilter(project: ResolvedProject) {
+  const reviewers = loadProjectRaw(project.home, project.name).reviewers ?? {};
+  return (name: string) => !Object.hasOwn(reviewers, name) && name !== project.pipeline.reviewer && !/(^|-)reviewer$/.test(name);
+}
+
+function wakePersonas(i: AssembleWakeInput) {
+  const { project } = i;
+  const eligible = implementationRoleFilter(project);
+  const library = new Map(personaDirs([project.paths.agentsDir, homePaths(project.home).globalAgentsDir]).map(({ name, dir }) => [name, dir]));
+  for (const agent of Object.values(project.agents)) {
+    if (!agent.instance) library.set(agent.name, path.dirname(agent.agentMd));
+  }
+  return [...library].flatMap(([name, dir]) => {
+    if (!eligible(name)) return [];
+    const configured = project.agents[name]?.agentMd;
+    const descriptionFile = configured ?? (path.dirname(dir) === project.paths.agentsDir ? path.join(dir, "AGENT.md") : undefined);
+    return [{ name, dir, descriptionFile, executor: name === i.agent.name }];
+  });
+}
+
+/** Pick a role, retrieve authorized memory and record the wake's context. */
 export function assembleWake(i: AssembleWakeInput): WakeAssembly {
-  const dirs = personaDirs([i.project.paths.agentsDir, homePaths(i.project.home).globalAgentsDir]).filter((d) => d.name !== i.agent.name);
+  const dirs = wakePersonas(i);
   // Memory adds at most PERSONA_WEIGHTS.memory to a score. A persona that cannot reach the threshold even with a perfect memory hit
   // is never scanned (each scan costs ~70 ms, and a library holds dozens of personas): its memory signal stays 0 and is not evaluated.
-  const cheap = scorePersonas(i.taskText, personaInputs(dirs.map((d) => ({ ...d, memory: 0 }))));
+  const personaOptions = personaInputs(dirs.map((d) => ({ ...d, memory: 0 })));
+  const cheap = scorePersonas(i.taskText, personaOptions);
   const contenders = new Set(cheap.filter((s) => s.total >= PERSONA_SELECTION.threshold - PERSONA_WEIGHTS.memory).map((s) => s.name));
   const raw = new Map<string, number>();
   for (const d of dirs) {
@@ -73,12 +100,22 @@ export function assembleWake(i: AssembleWakeInput): WakeAssembly {
 
   // Retrieval needs the chosen persona's memory root, and the choice needs retrieval scores: score first, then retrieve once more with the root.
   const preview = assemble({ plan: i.plan, taskText: i.taskText, ...(i.override ? { override: i.override } : {}), round: i.round, candidates, instructionFiles: [] });
-  const extra = preview.persona ? [{ scope: "project" as const, dir: preview.persona.memoryDir }] : [];
+  // A configured role can inherit a global AGENT.md while keeping its notes in the project.
+  // Never bring another member's task directory into the execution context.
+  const selected = preview.persona;
+  const member = selected && i.project.agents[selected.name];
+  const extra = member && member.agentMd === selected?.agentMd
+    ? memoryRetrievalRoots(member).filter((root) => root.scope === "global" || root.scope === "project")
+    : selected ? [{ scope: "project" as const, dir: selected.memoryDir }] : [];
   const memory = i.plan?.choice.memory;
   // Reserve at most a quarter of the keyword budget for hints, even on long mail.
   const hint = memory?.hint ? extractKeywords(memory.hint).slice(0, MAX_KEYWORDS / 4) : [];
   const query = hint.length ? [...extractKeywords(i.query).slice(0, MAX_KEYWORDS - hint.length), ...hint].join(" ") : i.query;
-  const retrieved = retrieveMemory(query, i.agent, i.settings, i.deps, extra, memory?.scopes);
+  // An automatically selected project role replaces role context, while explicit and metadata personas remain additive.
+  const owner = selected?.inferred && selected.name !== i.agent.name
+    ? { ...i.agent, memory: { task: i.agent.memory.task } }
+    : i.agent;
+  const retrieved = retrieveMemory(query, owner, i.settings, i.deps, extra, memory?.scopes);
 
   // What the agent is shown for a memory is the whole block, not the bare excerpt: keep that, so a snapshot matches the prompt.
   const ids = memoryRetrievalIds(retrieved);
@@ -93,10 +130,7 @@ export function assembleWake(i: AssembleWakeInput): WakeAssembly {
     // The id is the one the context selector reports for this entry (`memret:` + the entry id), so a dropped one can be marked afterwards.
     memories: retrieved.entries.map((e, n) => ({ id: ids[n]!, source: e.path, scope: e.scope, score: e.score, text: blocks[n]!.content })),
     ...(i.taskSkills?.length ? { taskSkills: i.taskSkills } : {}),
-    skillRoots: [
-      { scope: "project", dir: i.project.paths.skillsDir },
-      { scope: "global", dir: homePaths(i.project.home).globalSkillsDir },
-    ],
+    skillRoots: skillRoots(i.project),
   });
-  return { ...assembled, retrieved, stageDir: path.join(i.runDir, "stages", `assemble-r${i.round}`) };
+  return { ...assembled, personaOptions, retrieved, stageDir: path.join(i.runDir, "stages", `assemble-r${i.round}`) };
 }
