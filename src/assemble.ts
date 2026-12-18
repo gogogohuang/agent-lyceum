@@ -14,6 +14,7 @@ export interface PersonaCandidate {
   dir: string;
   /** Only project roles may be inferred from prose. */
   descriptionFile?: string;
+  executor?: boolean;
   /** Best retrieval hit in this persona's memory, already normalized to 0..1. */
   memory: number;
 }
@@ -36,7 +37,7 @@ export interface Assembled {
   manifest: BuiltManifest;
   /** Task skills first, then the chosen persona's; each name once. */
   skills: (ResolvedSkill & { reason: "task" | "persona" | "plan" })[];
-  persona?: { name: string; agentMd: string; text: string; memoryDir: string };
+  persona?: { inferred: boolean; name: string; agentMd: string; text: string; memoryDir: string };
 }
 
 const readIf = (file: string): string | undefined => {
@@ -80,24 +81,26 @@ function terms(text: string): string[] {
   return extractKeywords(text).filter((word) => !/^(fix|update|run|修復|修正|執行|修改)$/.test(word));
 }
 
-function matchDescription(query: string[], descriptions: { name: string; text: string }[]): string | undefined {
+function descriptionScores(query: string[], descriptions: { name: string; text: string }[]) {
   const scores = descriptions.map(({ name, text }) => {
     const words = new Set(terms(text));
     const hits = query.filter((word) => words.has(word));
     const strong = hits.length >= 2 && hits.some((word) => !/^(tests?|testing|測試|code|程式)$/.test(word));
     return { name, total: strong ? hits.length / query.length : 0, scope: 0, keywords: 0, memory: 0 };
   });
-  return selectPersona(scores.sort((a, b) => b.total - a.total));
+  return scores.sort((a, b) => b.total - a.total || a.name.localeCompare(b.name));
 }
 
-function inferPersona(task: string, candidates: PersonaCandidate[]): string | undefined {
-  const descriptions = [];
-  for (const c of candidates) {
-    if (!c.descriptionFile || fs.existsSync(path.join(c.dir, "persona.yaml"))) continue;
-    const read = readRegularFileCappedNoFollow(c.descriptionFile, 4096);
-    if (read.ok) descriptions.push({ name: c.name, text: read.buf.toString("utf8") });
-  }
-  return matchDescription(terms(task), descriptions);
+function inferPersona(task: string, candidates: PersonaCandidate[], inputs: PersonaInput[]) {
+  const byName = new Map(candidates.map((c) => [c.name, c]));
+  const descriptions = inputs.map(({ name, meta }) => {
+    const c = byName.get(name)!;
+    // Skills alone do not define a matching rule. Invalid metadata still disables inference.
+    const eligible = meta ? !meta.scope.length && !meta.keywords.length : !fs.existsSync(path.join(c.dir, "persona.yaml"));
+    const read = eligible && c.descriptionFile && readRegularFileCappedNoFollow(c.descriptionFile, 4096);
+    return { name, text: read && read.ok ? read.buf.toString("utf8") : "" };
+  });
+  return descriptionScores(terms(task), descriptions);
 }
 
 export function roleSkills(role: { name: string; dir: string; text: string }, task: string, roots: SkillRoot[], explicit: boolean, warnings: string[] = []): string[] {
@@ -118,7 +121,7 @@ export function roleSkills(role: { name: string; dir: string; text: string }, ta
   const summaries = resolveSkills(names, [project]).found.map(({ name, text }) => ({
     name, text: text.trim().split(/\n\s*\n/, 1)[0]!.slice(0, 512),
   }));
-  const match = matchDescription(query, summaries);
+  const match = selectPersona(descriptionScores(query, summaries));
   return match ? [match] : [];
 }
 
@@ -128,9 +131,18 @@ export function roleSkills(role: { name: string; dir: string; text: string }, ta
  */
 export function assemble(i: AssembleInput): Assembled {
   const warnings: string[] = [];
-  const scores = scorePersonas(i.taskText, personaInputs(i.candidates, warnings));
-  const automatic = scores.some((s) => s.total > 0) ? selectPersona(scores)
-    : !i.override && !i.plan ? inferPersona(i.taskText, i.candidates) : undefined;
+  const inputs = personaInputs(i.candidates, warnings);
+  // A later wake may carry different mail. Keep the original scores for a pinned choice,
+  // but never reintroduce a candidate excluded by the current reviewer policy.
+  const names = new Set(inputs.map((input) => input.name));
+  const pinned = !i.override && i.plan?.source === "deterministic"
+    ? i.plan.baseline.persona_candidates.filter((s) => names.has(s.name)) : undefined;
+  const metadata = pinned ?? scorePersonas(i.taskText, inputs);
+  const inferred = !i.override && i.plan?.source !== "common-agent" && !metadata.some((s) => s.scope || s.keywords || s.memory);
+  const executor = i.candidates.find((c) => c.executor);
+  const scores = pinned ?? (inferred ? inferPersona(i.taskText, i.candidates, inputs) : metadata)
+    .filter((s) => s.name !== executor?.name || s.total > 0);
+  const automatic = selectPersona(scores);
   const wanted = i.override === "none" ? undefined : (i.override ?? (i.plan ? i.plan.choice.persona : automatic));
   const chosen = wanted ? i.candidates.find((c) => c.name === wanted) : undefined;
   const agentMd = chosen ? (chosen.descriptionFile ?? path.join(chosen.dir, "AGENT.md")) : undefined;
@@ -144,7 +156,7 @@ export function assemble(i: AssembleInput): Assembled {
   if (chosen && agentMd && text !== undefined) {
     // The prompt places the trimmed text, so that is what is hashed and kept.
     const shownText = text.trim();
-    items.push({ id: `persona:${chosen.name}`, kind: "persona", source: agentMd, sha256: sha256Of(shownText), reason: i.override ? "override" : i.plan?.source === "common-agent" ? "plan" : chosen.descriptionFile ? "AGENT.md description" : "scope+keywords+memory", text: shownText });
+    items.push({ id: `persona:${chosen.name}`, kind: "persona", source: agentMd, sha256: sha256Of(shownText), reason: i.override ? "override" : i.plan?.source === "common-agent" ? "plan" : inferred ? "AGENT.md description" : "scope+keywords+memory", text: shownText });
   }
   for (const m of i.memories ?? []) {
     items.push({ id: m.id, kind: "memory", source: m.source, sha256: sha256Of(m.text), reason: "retrieval", scope: m.scope, score: m.score, text: m.text });
@@ -178,7 +190,7 @@ export function assemble(i: AssembleInput): Assembled {
     missingSkills: resolved.missing,
     warnings,
   });
-  return { manifest, skills, ...(chosen && agentMd && text !== undefined ? { persona: { name: chosen.name, agentMd, text, memoryDir: path.join(chosen.dir, "memory") } } : {}) };
+  return { manifest, skills, ...(chosen && agentMd && text !== undefined ? { persona: { inferred, name: chosen.name, agentMd, text, memoryDir: path.join(chosen.dir, "memory") } } : {}) };
 }
 
 /** Persona directories under `roots` (first root wins on a repeated name): every `<root>/<name>/AGENT.md`. */

@@ -1041,7 +1041,7 @@ export class RunSession {
     // Wake-local collector: base-build failures are reported on the first actual attempt only (not shared across wakes).
     const baseFailures = createWakeMetricsFailureCollector();
     const baseBuildStart = wakeMetricsNow(baseFailures);
-    const systemParts = buildSystemPromptParts(aproject, agent);
+    let systemParts = buildSystemPromptParts(aproject, agent);
     // #213: re-resolve per wake in this agent's repo dir (no cache; resume does not reuse stale facts).
     // S3: time each configured provider inside resolveConfiguredProviders (single dispatch); field omitted when unset/[].
     const configuredProviders = project.dispatcher.context_providers;
@@ -1100,8 +1100,7 @@ export class RunSession {
     let assembledSkills: { name: string; dir: string; file: string; text: string; truncated: boolean }[] = [];
     const role = roleOfName(project.agents, agent.name);
     const member = !project.solo && !readOnly && !opts.tidy && !state.tidy && role !== project.pipeline.reviewer && !/(^|-)reviewer$/.test(role);
-    const defaults = pipelineAssemble || (member && project.dispatcher.memory_retrieval?.enabled !== false);
-    const memorySettings = opts.tidy || state.tidy ? null : (resolveMemoryRetrievalSettings(project) ?? (defaults ? PIPELINE_MEMORY_DEFAULTS : null));
+    const memorySettings = opts.tidy || state.tidy ? null : (resolveMemoryRetrievalSettings(project) ?? (pipelineAssemble ? PIPELINE_MEMORY_DEFAULTS : null));
     if (member) {
       const roots = skillRoots(project);
       const explicit = taskDirectives(userTask?.text ?? "").skills;
@@ -1150,6 +1149,8 @@ export class RunSession {
           const a = assembleWake({ ...input, plan: this.soloPlan });
           retrieved = a.retrieved;
           if (a.persona) assembledPersona = { name: a.persona.name, source: a.persona.agentMd, text: a.persona.text };
+          // The selected block supplies the guidance once. Keep the executor's protocol and permissions.
+          if (a.persona?.inferred || a.persona?.name === agent.name) systemParts = systemParts.filter((part) => part.source !== "persona");
           assembledSkills = a.skills;
           assembled = { manifest: a.manifest, stageDir: a.stageDir };
         } else {

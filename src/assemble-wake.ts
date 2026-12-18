@@ -1,8 +1,7 @@
 import type { Plan } from "./plan.js";
-import fs from "node:fs";
 import path from "node:path";
 import { assemble, personaDirs, personaInputs, type Assembled } from "./assemble.js";
-import type { ResolvedAgent, ResolvedProject } from "./config.js";
+import { loadProjectRaw, type ResolvedAgent, type ResolvedProject } from "./config.js";
 import {
   extractKeywords,
   MAX_KEYWORDS,
@@ -62,27 +61,21 @@ export const PIPELINE_MEMORY_DEFAULTS: MemoryRetrievalSettings = MEMORY_RETRIEVA
 export const MEMORY_SIGNAL_FLOOR = 8;
 
 function wakePersonas(i: AssembleWakeInput) {
-  const library = personaDirs([i.project.paths.agentsDir, homePaths(i.project.home).globalAgentsDir]);
-  const known = new Set(library.map((d) => d.name));
-  for (const agent of Object.values(i.project.agents)) {
-    if (!known.has(agent.name) && !agent.instance) library.push({ name: agent.name, dir: path.dirname(agent.agentMd) });
+  const { project } = i;
+  const reviewers = new Set(Object.keys(loadProjectRaw(project.home, project.name).reviewers ?? {}));
+  const library = new Map(personaDirs([project.paths.agentsDir, homePaths(project.home).globalAgentsDir]).map(({ name, dir }) => [name, dir]));
+  for (const agent of Object.values(project.agents)) {
+    if (!agent.instance) library.set(agent.name, path.dirname(agent.agentMd));
   }
-  return library
-    .filter(({ name }) => name !== i.agent.name && (name === i.override || (name !== i.project.pipeline.reviewer && !/(^|-)reviewer$/.test(name))))
-    .map((d) => {
-      const configured = i.project.agents[d.name]?.agentMd;
-      if (!known.has(d.name)) return { ...d, descriptionFile: configured };
-      // Keep metadata and explicit overrides on their existing library paths.
-      if (i.override || fs.existsSync(path.join(d.dir, "persona.yaml"))) return d;
-      const local = path.dirname(d.dir) === i.project.paths.agentsDir;
-      return { ...d, descriptionFile: configured ?? (local ? path.join(d.dir, "AGENT.md") : undefined) };
-    });
+  return [...library].flatMap(([name, dir]) => {
+    if (reviewers.has(name) || name === project.pipeline.reviewer || /(^|-)reviewer$/.test(name)) return [];
+    const configured = project.agents[name]?.agentMd;
+    const descriptionFile = configured ?? (path.dirname(dir) === project.paths.agentsDir ? path.join(dir, "AGENT.md") : undefined);
+    return [{ name, dir, descriptionFile, executor: name === i.agent.name }];
+  });
 }
 
-/**
- * Pick the persona for this task, retrieve memory from the agent's own roots plus the chosen persona's, and write the manifest.
- * The agent itself is not a candidate: its own memory is searched anyway. Memory scores are relative to the best persona that was scanned (see `MEMORY_SIGNAL_FLOOR`).
- */
+/** Pick a role, retrieve authorized memory and record the wake's context. */
 export function assembleWake(i: AssembleWakeInput): WakeAssembly {
   const dirs = wakePersonas(i);
   // Memory adds at most PERSONA_WEIGHTS.memory to a score. A persona that cannot reach the threshold even with a perfect memory hit
@@ -111,7 +104,11 @@ export function assembleWake(i: AssembleWakeInput): WakeAssembly {
   // Reserve at most a quarter of the keyword budget for hints, even on long mail.
   const hint = memory?.hint ? extractKeywords(memory.hint).slice(0, MAX_KEYWORDS / 4) : [];
   const query = hint.length ? [...extractKeywords(i.query).slice(0, MAX_KEYWORDS - hint.length), ...hint].join(" ") : i.query;
-  const retrieved = retrieveMemory(query, i.agent, i.settings, i.deps, extra, memory?.scopes);
+  // A description match replaces role context, while explicit and metadata personas remain additive.
+  const owner = selected?.inferred && selected.name !== i.agent.name
+    ? { ...i.agent, memory: { task: i.agent.memory.task } }
+    : i.agent;
+  const retrieved = retrieveMemory(query, owner, i.settings, i.deps, extra, memory?.scopes);
 
   // What the agent is shown for a memory is the whole block, not the bare excerpt: keep that, so a snapshot matches the prompt.
   const ids = memoryRetrievalIds(retrieved);
