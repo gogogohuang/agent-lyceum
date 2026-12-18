@@ -10,7 +10,7 @@ import { z } from "zod";
 import type { WakeResult } from "./adapters/index.js";
 import { resolveCallAgent } from "./call.js";
 import type { ResolvedProject } from "./config.js";
-import { assertRealChain, decisionLogId, listPromotable } from "./decision-log.js";
+import { assertRealChain, decisionLogId, hasDecisionContent, listPromotable } from "./decision-log.js";
 import { readRegularFileNoFollow } from "./fs-util.js";
 import { fingerprint } from "./memory-tidy.js";
 import { commonFile, osSandboxAvailable, proposalsDir, recordsDir, recordsKindDir } from "./policy.js";
@@ -105,7 +105,7 @@ Check cited excerpts against each claim, applicability, duplicates and conflicts
 Delivery and code review do not prove a lesson. Reject false positives, duplicates and one-off environment failures. Leave uncertain evidence or causes pending.
 Accept only verified evidence supporting a reusable claim. Separate observations from hypotheses. Include only verified fixes in record, a concise Markdown body without frontmatter.
 For verified repeatable procedures, use ## Trigger, ## Steps and ## Verification with a concrete test case. Include ## Skill only for a known project Skill name.
-Decisions require ## Context, ## Decision, ## Alternatives and ## Consequences headings. Never write files.`;
+Decisions require ## Context, ## Decision, ## Alternatives and ## Consequences headings, each with non-empty content. Never write files.`;
 
 function decide(p: Proposal, item: z.infer<typeof finding>, date: string, project: ResolvedProject) {
   if (item.status === "pending") return;
@@ -115,7 +115,7 @@ function decide(p: Proposal, item: z.infer<typeof finding>, date: string, projec
   fm.decided = date;
   if (item.status === "rejected") fm.reject_reason = maskCredentials(item.reason);
   else {
-    if (!item.record || (p.kind === "decisions" && ["Context", "Decision", "Alternatives", "Consequences"].some((h) => !item.record!.split("\n").includes("## " + h)))) {
+    if (!item.record || (p.kind === "decisions" && !hasDecisionContent(item.record))) {
       throw new Error(`${p.id}: incomplete record`);
     }
     const dir = recordsKindDir(project, p.kind);

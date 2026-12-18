@@ -81,6 +81,11 @@ function section(text: string, name: string): string {
   return lines.join("\n").trim();
 }
 
+/** Proposal review requires a body under each real Markdown heading. */
+export function hasDecisionContent(body: string): boolean {
+  return ["Context", "Decision", "Alternatives", "Consequences"].every((name) => section(body, name).length > 0);
+}
+
 /** "None", "無" and the like are not a decision. */
 function isEmpty(body: string): boolean {
   return body === "" || /^(none|n\/a|無|没有|沒有)[.。]?$/i.test(body.replace(/^[-*]\s*/, "").trim());
