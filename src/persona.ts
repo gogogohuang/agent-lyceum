@@ -48,8 +48,7 @@ export interface PersonaScore {
 }
 export const PERSONA_WEIGHTS = { scope: 0.5, keywords: 0.3, memory: 0.2 } as const;
 
-export function scorePersonas(taskText: string, candidates: PersonaInput[]): PersonaScore[] {
-  const paths = extractPaths(taskText);
+export function scorePersonas(taskText: string, candidates: PersonaInput[], paths = extractPaths(taskText)): PersonaScore[] {
   const text = taskText.toLowerCase();
   const scores = candidates.map((c): PersonaScore => {
     const globs = (c.meta?.scope ?? []).map(globToRegExp);
@@ -70,6 +69,6 @@ export function selectPersona(scores: PersonaScore[], o: { threshold?: number; m
   const margin = o.margin ?? PERSONA_SELECTION.margin;
   const [top, second] = scores;
   if (!top || top.total < threshold) return undefined;
-  if (second && top.total - second.total < margin) return undefined;
+  if (second && top.total - second.total + Number.EPSILON < margin) return undefined;
   return top.name;
 }
