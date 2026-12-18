@@ -157,7 +157,7 @@ pnpm --dir web build
 npm run check:pack
 ```
 
-An independent macOS standalone install and SDK execution passed with a populated offline cache. Root builds and packing succeeded in the author's check; missing cached dependency data blocked the installed wake check. External agent runtime execution remains unverified.
+An independent macOS standalone install and SDK execution passed with a populated offline cache. Root builds and packing succeeded in the author's check, but missing cached dependency data blocked installation. An independent reviewer subsequently passed the actual root tarball installation, installed CLI help and packaged wake fixture at `6f79c3a` on macOS using a populated private offline cache. The wake used a simulated runtime invoker. This root result covers that revision only. External agent runtime execution, online registry installation and Linux remain unverified.
 
 ## Safety
 

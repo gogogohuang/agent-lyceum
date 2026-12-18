@@ -214,7 +214,7 @@ pnpm --dir web build
 npm run check:pack
 ```
 
-Both pack checks support `LYCEUM_CTX_PACK_OFFLINE=1`. At S0 verification on macOS, the independent standalone tarball check installed and executed both SDK consumers successfully using a populated offline cache. The root builds and tarball listing succeeded in the author's check, but dependency installation was blocked by missing cached registry data; the installed wake assertion remained unverified at that point. External runtimes and Linux were unverified.
+Both pack checks support `LYCEUM_CTX_PACK_OFFLINE=1`. At S0 verification on macOS, the independent standalone tarball check installed and executed both SDK consumers successfully using a populated offline cache. The root builds and tarball listing succeeded in the author's check, but dependency installation was blocked by missing cached registry data. An independent reviewer subsequently passed the actual root tarball installation, installed CLI help and packaged wake fixture at `6f79c3a` using a populated private offline cache. The wake used a simulated runtime invoker. This root result covers that revision only. External agent runtime execution, online registry installation and Linux remain unverified.
 
 The repository includes a standalone TS/React project, a Codex skill, an SDK example and a repeatable baseline comparison under `examples/native-context`.
 

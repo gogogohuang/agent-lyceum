@@ -11,6 +11,13 @@ const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'lyceum-pa
 const env = { ...process.env }
 delete env.NODE_PATH
 delete env.NODE_OPTIONS
+// The packed wake and every Git subprocess must use only the disposable repo.
+// Git wrappers/hooks can export repository paths, config overrides and templates.
+for (const key of Object.keys(env)) {
+  if (key.startsWith('GIT_')) delete env[key]
+}
+env.GIT_CONFIG_GLOBAL = '/dev/null'
+env.GIT_CONFIG_SYSTEM = '/dev/null'
 const execute = (file, args, options = {}) => execFileSync(file, args, { env, timeout: 120_000, ...options })
 try {
   assert(!scratch.startsWith(repo + path.sep), 'Pack scratch must be outside the checkout')
@@ -91,10 +98,15 @@ const write = (file, content) => {
   fs.writeFileSync(file, content)
 }
 const git = (...args) => execFileSync('git', ['-C', repo, ...args], {
-  timeout: 15_000, env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' },
+  timeout: 15_000, encoding: 'utf8',
 })
 fs.mkdirSync(repo)
-git('init', '-q', '-b', 'main')
+git('init', '-q', '-b', 'main', '--template=')
+const worktree = fs.realpathSync(git('rev-parse', '--show-toplevel').trim())
+const gitDir = fs.realpathSync(git('rev-parse', '--absolute-git-dir').trim())
+assert.equal(worktree, repo)
+assert.equal(gitDir, path.join(repo, '.git'))
+assert(worktree.startsWith(scratch + path.sep) && gitDir.startsWith(scratch + path.sep))
 git('config', 'user.email', 'pack@example.invalid')
 git('config', 'user.name', 'Pack test')
 write(path.join(repo, 'fixture.txt'), 'fixture\n')

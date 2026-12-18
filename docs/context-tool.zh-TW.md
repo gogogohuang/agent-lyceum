@@ -157,7 +157,7 @@ pnpm --dir web build
 npm run check:pack
 ```
 
-在 macOS 上，獨立審查使用具備所需資料的離線快取，成功安裝獨立套件並執行 SDK。作者已完成根目錄的建置與打包，但缺少相依套件的快取資料，阻礙安裝後的 wake 檢查。外部 agent runtime 的執行仍未驗證。
+在 macOS 上，獨立審查使用具備所需資料的離線快取，成功安裝獨立套件並執行 SDK。作者已完成根目錄的建置與打包，但缺少相依套件的快取資料，導致安裝受阻。後續獨立審查在 macOS 上使用具備所需資料的私有離線快取，於 `6f79c3a` 通過根目錄 tarball 的實際安裝、已安裝 CLI 的 help 檢查及套件內的 wake fixture。該 wake 使用模擬的 runtime invoker。這項根目錄套件的結果僅適用於該版本。外部 agent runtime 的執行、透過線上 registry 安裝及 Linux 仍未驗證。
 
 ## 安全
 
