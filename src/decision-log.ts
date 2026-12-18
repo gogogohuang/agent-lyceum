@@ -100,7 +100,8 @@ function entryId(runId: string, index: number): string {
 }
 
 type DecisionEntry = { id: string; text: string; outcome?: string };
-type Built = { entries: string[]; legacy: boolean; outcome?: string; solo: boolean; /** Solo pipeline: completed, but the independent review did not pass, so it is not promoted as a completed run. */ unreviewed?: boolean };
+type RenderedEntry = { n: number; total: number; text: string };
+type Built = { entries: RenderedEntry[]; legacy: boolean; outcome?: string; solo: boolean; /** Solo pipeline: completed, but the independent review did not pass, so it is not promoted as a completed run. */ unreviewed?: boolean };
 type Label = "context" | "decision" | "alternatives" | "consequences";
 export type PromotionSkip = { file: string; reason: string };
 const LABELS: readonly Label[] = ["context", "decision", "alternatives", "consequences"];
@@ -177,7 +178,7 @@ function shieldFooter(text: string): string {
   return text.split("\n").map((line) => (/^\s*<!--\s*adr-end\b/.test(line) ? `\\${line}` : line)).join("\n");
 }
 
-function renderEntry(o: { title: string; date: string; runId: string; outcome?: string; sections: [string, string][]; n: number; total: number }): string {
+function renderEntry(o: { title: string; date: string; runId: string; outcome?: string; sections: [string, string][]; n: number; total: number }): RenderedEntry {
   const body = [
     "---",
     "status: active",
@@ -188,7 +189,7 @@ function renderEntry(o: { title: string; date: string; runId: string; outcome?: 
     "---",
     ...o.sections.flatMap(([heading, text]) => [heading, shieldFooter(text), ""]),
   ].join("\n").replace(/\n+$/, "");
-  return `${body}\n${endLine(o.runId, o.n, o.total)}\n`;
+  return { n: o.n, total: o.total, text: `${body}\n${endLine(o.runId, o.n, o.total)}\n` };
 }
 
 function frontmatter(text: string): Record<string, unknown> | undefined {
@@ -312,21 +313,19 @@ function recordHolds(project: ResolvedProject, id: string): boolean {
   return idPaths(project, id).slice(1).some((file) => existsPath(file));
 }
 
-type Placed = { id: string; file: string; text: string; n: number; kind: "free" | "saved" | "blocked" };
+type Placed = RenderedEntry & { id: string; file: string; kind: "free" | "saved" | "blocked" };
 type PathWarning = { file: string; reason: string };
 
 /** Only the decision-log path matters. A file already under `records/decisions/` does not skip this write. */
-function placeEntries(project: ResolvedProject, runId: string, entries: readonly string[]): { placed: Placed[]; warnings: PathWarning[] } {
-  const total = entries.length;
+function placeEntries(project: ResolvedProject, runId: string, entries: readonly RenderedEntry[]): { placed: Placed[]; warnings: PathWarning[] } {
   const placed: Placed[] = [];
   const warnings: PathWarning[] = [];
-  for (let index = 0; index < entries.length; index++) {
-    const id = entryId(runId, index);
-    const n = index + 1;
+  for (const { n, total, text } of entries) {
+    const id = entryId(runId, n - 1);
     const file = path.join(decisionLogDir(project), `${id}.md`);
     const slot = occupancy(file, runId, n, total);
     if (slot === "bad") warnings.push({ file, reason: NOT_COMPLETE });
-    placed.push({ id, file, text: entries[index]!, n, kind: slot === "saved" ? "saved" : slot === "missing" ? "free" : "blocked" });
+    placed.push({ id, file, text, n, total, kind: slot === "saved" ? "saved" : slot === "missing" ? "free" : "blocked" });
   }
   return { placed, warnings };
 }
@@ -351,7 +350,44 @@ function publishNew(dir: string, id: string, text: string, runId: string, n: num
   }
 }
 
-/** The decision-log bodies of one run, without ids. The same report yields the same bodies. */
+/** Follow-ups can reorder or omit blocks. Reuse the original slot of each decision,
+ * including archived ones. Report metadata and the first block's Follow-ups are not identity. */
+function decisionSlots(project: ResolvedProject, runId: string, entries: { title: string; sections: [string, string][] }[]): number[] {
+  const base = decisionLogId(runId);
+  const slots = new Map<string, number[]>();
+  const used = new Set<number>();
+  const key = (title: string, decision: string) => JSON.stringify([title, decision]);
+  assertRealChain(project.home, path.join(recordsDir(project), ".archive"));
+  for (const dir of [recordsKindDir(project, "decisions"), ...archiveDecisionDirs(project)]) {
+    assertRealChain(project.home, dir);
+    if (!existsPath(dir)) continue;
+    for (const name of fs.readdirSync(dir).sort()) {
+      if (!name.startsWith(base) || !ID_FILE_RE.test(name)) continue;
+      const text = readText(path.join(dir, name));
+      if (!text) continue;
+      const marker = markerOf(text);
+      if (!marker || marker.run !== runId || !Number.isSafeInteger(marker.n) || marker.n < 1 ||
+          marker.n > marker.total || name !== `${entryId(runId, marker.n - 1)}.md` || used.has(marker.n)) continue;
+      const fm = frontmatter(text);
+      if (fm?.run !== runId || typeof fm.title !== "string" || misplacedFooter(text)) continue;
+      used.add(marker.n);
+      const body = text.trimEnd().split(/\r?\n/).slice(0, -1).join("\n");
+      const identity = key(fm.title, section(body, "Decision"));
+      const matches = slots.get(identity) ?? [];
+      matches.push(marker.n);
+      slots.set(identity, matches);
+    }
+  }
+  let next = 1;
+  return entries.map(({ title, sections }) => {
+    const decision = sections.find(([heading]) => heading === "## Decision")?.[1] ?? "";
+    const prior = slots.get(key(title, shieldFooter(decision).trim()))?.shift();
+    if (prior !== undefined) return prior;
+    while (used.has(next)) next++;
+    return next++;
+  });
+}
+
 function buildBodies(project: ResolvedProject, runId: string, result: string): Built | { reason: string } {
   const runDir = path.join(project.paths.runs, runId);
   const decisions = section(result, "Decisions");
@@ -385,7 +421,7 @@ function buildBodies(project: ResolvedProject, runId: string, result: string): B
     if (follow) sections.push(["## Follow-ups", follow]);
     return { legacy: true, outcome, solo, ...(unreviewed ? { unreviewed } : {}), entries: [renderEntry({ title, date, runId, outcome, sections, n: 1, total: 1 })] };
   }
-  const entries = blocks.map((block, index) => {
+  const bodies = blocks.map((block, index) => {
     const { labels, leading } = parseLabels(block.body);
     const sections: [string, string][] = [[`## ${LABEL_HEADING.context}`, labels.context ?? (summary.trim() || block.title)]];
     const decision = [leading, labels.decision].filter((part) => part && part.length > 0).join("\n\n");
@@ -393,8 +429,12 @@ function buildBodies(project: ResolvedProject, runId: string, result: string): B
     if (labels.alternatives) sections.push([`## ${LABEL_HEADING.alternatives}`, labels.alternatives]);
     if (labels.consequences) sections.push([`## ${LABEL_HEADING.consequences}`, labels.consequences]);
     if (index === 0 && follow) sections.push(["## Follow-ups", follow]);
-    return renderEntry({ title: block.title, date, runId, outcome, sections, n: index + 1, total: blocks.length });
+    return { title: block.title, sections };
   });
+  const slots = decisionSlots(project, runId, bodies);
+  // A shortened report can still refer to a high slot (e.g. C keeps 3 in a B,C report).
+  const total = slots.reduce((max, n) => Math.max(max, n), blocks.length);
+  const entries = bodies.map((body, i) => renderEntry({ ...body, date, runId, outcome, n: slots[i]!, total }));
   return { legacy: false, outcome, solo, ...(unreviewed ? { unreviewed } : {}), entries };
 }
 
@@ -573,7 +613,7 @@ export function saveRunDecisions(project: ResolvedProject, runId: string, opts: 
       continue;
     }
     if (entry.kind === "blocked") continue;
-    const published = publishNew(dir, entry.id, entry.text, runId, entry.n, placed.length);
+    const published = publishNew(dir, entry.id, entry.text, runId, entry.n, entry.total);
     if (published === "wrote") written.push(entry.file);
     else if (published === "ours") existing.push(entry.file);
     else warnings.push({ file: entry.file, reason: NOT_COMPLETE });
@@ -702,9 +742,8 @@ function planPromotion(project: ResolvedProject, includeHeld = false): { entries
     }
     const outcome = built.outcome === "completed" && !built.unreviewed ? "completed" : check?.ok ? "partial" : undefined;
     if (!outcome) continue;
-    for (let i = 0; i < built.entries.length; i++) {
-      const entry = built.entries[i]!;
-      const id = entryId(runId, i);
+    for (const { n, text: entry } of built.entries) {
+      const id = entryId(runId, n - 1);
       if (claimed.has(id)) continue;
       const logFile = path.join(logDir, `${id}.md`);
       if (existsPath(logFile)) {

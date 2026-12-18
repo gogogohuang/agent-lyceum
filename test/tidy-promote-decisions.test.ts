@@ -116,6 +116,44 @@ describe("multi-entry promotion", () => {
   });
 });
 
+describe("follow-up decision identity", () => {
+  it.each([
+    { next: "DABC", archive: false, added: "D" },
+    { next: "CAB", archive: false, added: "" },
+    { next: "CDBA", archive: true, added: "D" },
+    { next: "CB", archive: true, added: "" },
+    { next: "DB", archive: false, added: "D" },
+  ])("keeps decisions across $next (archived B: $archive)", ({ next, archive, added }) => {
+    env = makeMemoryEnv();
+    const project = env.project();
+    const report = (order: string) => seedRun(RUN_A, "completed", [...order].map((key) =>
+      `### Choose ${key}\n**Decision:** Use ${key}.`).join("\n\n"));
+    report("ABC");
+    const ids = promoteDecisions(project, STAMP);
+    const dir = path.join(recordsDir(project), "decisions");
+    const file = (id: string) => path.join(dir, `${id}.md`);
+    const originals = ids.map((id) => fs.readFileSync(file(id), "utf8"));
+    const archived = path.join(recordsDir(project), ".archive", STAMP, "decisions", `${ids[1]}.md`);
+    if (archive) {
+      fs.mkdirSync(path.dirname(archived), { recursive: true });
+      fs.renameSync(file(ids[1]!), archived);
+    }
+
+    report(next);
+    const candidates = listPromotable(project);
+    expect(candidates.map((e) => e.text.match(/Use (.)\./)?.[1])).toEqual([...added]);
+    expect(promoteDecisions(project, "20261125T000001Z")).toEqual(added ? [`${ids[0]}-4`] : []);
+    expect(promoteDecisions(project, "20261125T000002Z")).toEqual([]);
+    expect(ids.map((id, i) => fs.readFileSync(archive && i === 1 ? archived : file(id), "utf8"))).toEqual(originals);
+    const active = fs.readdirSync(dir).map((name) => fs.readFileSync(path.join(dir, name), "utf8").match(/Use (.)\./)?.[1]);
+    expect(active.sort()).toEqual([...(archive ? "AC" : "ABC"), ...added]);
+    const kept = saveRunDecisions(project, RUN_A);
+    expect(kept.ids).toEqual([...next].map((key) => ids["ABC".indexOf(key)] ?? `${ids[0]}-4`));
+    fs.rmSync(path.join(project.paths.runs, RUN_A), { recursive: true });
+    expect(listPromotable(project)).toEqual([]);
+  });
+});
+
 describe("promotion collisions and partial writes", () => {
   it("keeps one plain id when two runs share a prefix, and keeps the first run's text", () => {
     env = makeMemoryEnv();

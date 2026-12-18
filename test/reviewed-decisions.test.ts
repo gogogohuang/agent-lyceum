@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, expect, it } from "vitest";
-import { decisionLogId, listPromotable, saveRunDecisions } from "../src/decision-log.js";
+import { decisionLogId, listPromotable, promoteDecisions, saveRunDecisions } from "../src/decision-log.js";
 import { runTeam } from "../src/dispatcher.js";
 import { restoreMemory, tidyMemory, tidyStamp } from "../src/memory-tidy.js";
 import { decisionLogDir, outboxDir, recordsDir, recordsKindDir } from "../src/policy.js";
@@ -214,4 +214,35 @@ it("promotes a completed pipeline run's decisions only when its review passed", 
   expect(ids).toContain(decisionLogId("run-pass"));
   expect(ids).toContain(decisionLogId("run-plain"));
   expect(ids).not.toContain(decisionLogId("run-exhausted"));
+});
+
+it("requires fresh review before promoting an insertion among reordered and archived decisions", async () => {
+  const fx = makeReviewFixture({ crossRuntime: true });
+  env = fx.env;
+  const project = env.project();
+  const report = (order: string) => write(path.join(fx.runDir, "result.md"),
+    `# Delivery\n\n**Outcome:** partial\n\n## Decisions\n${[...order].map((v) => `### Choice\n**Decision:** Use ${v}.`).join("\n\n")}\n`);
+  report("ABC");
+  expect(await submit(fx.runId)).toMatchObject({ ok: true });
+  const ids = promoteDecisions(project, "20261218T010000Z");
+  expect(ids).toHaveLength(3);
+  const live = recordsKindDir(project, "decisions");
+  const archived = path.join(recordsDir(project), ".archive", "20261218T010001Z", "decisions");
+  fs.mkdirSync(archived, { recursive: true });
+  const second = `${ids[1]}.md`;
+  fs.renameSync(path.join(live, second), path.join(archived, second));
+
+  fx.fix("later.txt", "follow-up\n");
+  report("BDCA");
+  expect(gateWithFacts(collectFacts({ home: env.home, project: "demo", implRunId: fx.runId }))).toMatchObject({ ok: false, reason: "wrong-version" });
+  expect(listPromotable(project)).toEqual([]);
+  expect(await submit(fx.runId)).toMatchObject({ ok: true });
+  const fourth = `${ids[0]}-4`;
+  expect(listPromotable(project)).toEqual([expect.objectContaining({ id: fourth, text: expect.stringContaining("Use D.") })]);
+  expect(saveRunDecisions(project, fx.runId).ids).toEqual([ids[1], fourth, ids[2], ids[0]]);
+  fs.rmSync(fx.runDir, { recursive: true });
+  expect(promoteDecisions(project, "20261218T010002Z")).toEqual([fourth]);
+  expect(fs.readFileSync(path.join(live, `${fourth}.md`), "utf8")).toContain("Use D.");
+  expect(fs.existsSync(path.join(live, second))).toBe(false);
+  expect(listPromotable(project)).toEqual([]);
 });

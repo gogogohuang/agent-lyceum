@@ -329,12 +329,14 @@ describe("wake-metrics redo / follow_up / dispatcher_failure / tier", () => {
     env = makeEnv();
     const project = env.project();
     const runDir = path.join(project.paths.runs, "run-a");
+    let dispatched = false;
     await runTeam({
       project,
       task: prepareTask({ text: "go", cwd: env.root, runDir }),
       runDir,
       invoker: async (i) => {
-        if (i.agent.name === "lead" && !i.userPrompt.includes("fe")) {
+        if (i.agent.name === "lead" && !dispatched) {
+          dispatched = true;
           send(i.project, "lead", "fe-member", "job", "task");
           return OK;
         }
