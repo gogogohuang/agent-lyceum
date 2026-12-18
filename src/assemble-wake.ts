@@ -104,7 +104,7 @@ export function assembleWake(i: AssembleWakeInput): WakeAssembly {
   // Reserve at most a quarter of the keyword budget for hints, even on long mail.
   const hint = memory?.hint ? extractKeywords(memory.hint).slice(0, MAX_KEYWORDS / 4) : [];
   const query = hint.length ? [...extractKeywords(i.query).slice(0, MAX_KEYWORDS - hint.length), ...hint].join(" ") : i.query;
-  // A description match replaces role context, while explicit and metadata personas remain additive.
+  // An automatically selected project role replaces role context, while explicit and metadata personas remain additive.
   const owner = selected?.inferred && selected.name !== i.agent.name
     ? { ...i.agent, memory: { task: i.agent.memory.task } }
     : i.agent;

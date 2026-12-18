@@ -5,7 +5,7 @@ import { extractKeywords } from "./memory-retrieval.js";
 import fs from "node:fs";
 import path from "node:path";
 import { buildManifest, sha256Of, type BuiltManifest, type ManifestItemInput } from "./context-manifest.js";
-import { parsePersonaMeta, scorePersonas, selectPersona, type PersonaInput, type PersonaMeta } from "./persona.js";
+import { PERSONA_SELECTION, parsePersonaMeta, scorePersonas, selectPersona, type PersonaInput, type PersonaMeta, type PersonaScore } from "./persona.js";
 import { resolveSkills, type ResolvedSkill, type SkillRoot } from "./skills.js";
 
 export interface PersonaCandidate {
@@ -81,14 +81,17 @@ function terms(text: string): string[] {
   return extractKeywords(text).filter((word) => !/^(fix|update|run|修復|修正|執行|修改)$/.test(word));
 }
 
-function descriptionScores(query: string[], descriptions: { name: string; text: string }[]) {
-  const scores = descriptions.map(({ name, text }) => {
+function byScore(a: PersonaScore, b: PersonaScore) {
+  return b.total - a.total || a.name.localeCompare(b.name);
+}
+
+function descriptionScores(query: string[], descriptions: { name: string; text: string }[], denominator = query.length) {
+  return descriptions.map(({ name, text }) => {
     const words = new Set(terms(text));
     const hits = query.filter((word) => words.has(word));
     const strong = hits.length >= 2 && hits.some((word) => !/^(tests?|testing|測試|code|程式)$/.test(word));
-    return { name, total: strong ? hits.length / query.length : 0, scope: 0, keywords: 0, memory: 0 };
+    return { name, total: strong ? hits.length / Math.max(denominator, hits.length) : 0, scope: 0, keywords: 0, memory: 0 };
   });
-  return scores.sort((a, b) => b.total - a.total || a.name.localeCompare(b.name));
 }
 
 function inferPersona(task: string, candidates: PersonaCandidate[], inputs: PersonaInput[]) {
@@ -100,28 +103,48 @@ function inferPersona(task: string, candidates: PersonaCandidate[], inputs: Pers
     const read = eligible && c.descriptionFile && readRegularFileCappedNoFollow(c.descriptionFile, 4096);
     return { name, text: read && read.ok ? read.buf.toString("utf8") : "" };
   });
-  return descriptionScores(terms(task), descriptions);
+  // Three matching terms can clear 0.35 on a detailed task. Two alone cannot.
+  const query = terms(task);
+  return descriptionScores(query, descriptions, Math.min(query.length, 8));
+}
+
+function skillNamesWithinBudget(roots: SkillRoot[]) {
+  const limit = 128;
+  const names = new Set<string>();
+  for (const root of roots) {
+    // Never rank an arbitrary prefix of an oversized directory. Keep earlier roots.
+    const batch: string[] = [];
+    try {
+      const dir = fs.opendirSync(root.dir);
+      try {
+        for (let entry = dir.readSync(); entry; entry = dir.readSync()) {
+          batch.push(entry.name);
+          if (names.size + batch.length > limit) break;
+        }
+      } finally {
+        dir.closeSync();
+      }
+    } catch {
+      continue;
+    }
+    if (names.size + batch.length > limit) break;
+    for (const name of batch) names.add(name);
+  }
+  return names;
 }
 
 export function roleSkills(role: { name: string; dir: string; text: string }, task: string, roots: SkillRoot[], explicit: boolean, warnings: string[] = []): string[] {
   const meta = readMeta(role, warnings);
   if (meta || explicit || fs.existsSync(path.join(role.dir, "persona.yaml"))) return meta?.skills ?? [];
-  const project = roots.find((root) => root.scope === "project");
-  if (!project) return [];
+  if (!roots.length) return [];
   const words = new Set(terms(role.text.slice(0, 4096)));
   const query = terms(task).filter((word) => words.has(word));
   if (query.length < 2) return [];
-  let names: string[];
-  try {
-    names = fs.readdirSync(project.dir);
-  } catch {
-    return [];
-  }
-  if (names.length > 128) return [];
-  const summaries = resolveSkills(names, [project]).found.map(({ name, text }) => ({
+  const names = skillNamesWithinBudget(roots);
+  const summaries = resolveSkills([...names], roots).found.map(({ name, text }) => ({
     name, text: text.trim().split(/\n\s*\n/, 1)[0]!.slice(0, 512),
   }));
-  const match = selectPersona(descriptionScores(query, summaries));
+  const match = selectPersona(descriptionScores(query, summaries).sort(byScore));
   return match ? [match] : [];
 }
 
@@ -138,13 +161,23 @@ export function assemble(i: AssembleInput): Assembled {
   const pinned = !i.override && i.plan?.source === "deterministic"
     ? i.plan.baseline.persona_candidates.filter((s) => names.has(s.name)) : undefined;
   const metadata = pinned ?? scorePersonas(i.taskText, inputs);
-  const inferred = !i.override && i.plan?.source !== "common-agent" && !metadata.some((s) => s.scope || s.keywords || s.memory);
+  // Keep qualifying metadata (including ambiguous ties) authoritative.
+  const fallback = !pinned && !i.override && (metadata[0]?.total ?? 0) < PERSONA_SELECTION.threshold;
+  const descriptions = fallback ? new Map(inferPersona(i.taskText, i.candidates, inputs).map((s) => [s.name, s])) : undefined;
   const executor = i.candidates.find((c) => c.executor);
-  const scores = pinned ?? (inferred ? inferPersona(i.taskText, i.candidates, inputs) : metadata)
-    .filter((s) => s.name !== executor?.name || s.total > 0);
+  const scores = pinned ?? metadata.map((s) => {
+    const description = descriptions?.get(s.name);
+    return description?.total ? description : s;
+  })
+    .filter((s) => s.name !== executor?.name || s.total > 0)
+    .sort(byScore);
   const automatic = selectPersona(scores);
   const wanted = i.override === "none" ? undefined : (i.override ?? (i.plan ? i.plan.choice.persona : automatic));
   const chosen = wanted ? i.candidates.find((c) => c.name === wanted) : undefined;
+  // A plan can select a project role independently of its baseline score.
+  const score = scores.find((s) => s.name === wanted);
+  const inferred = !i.override && !!chosen?.descriptionFile && (i.plan?.source === "common-agent" ||
+    (!!score?.total && !score.scope && !score.keywords && !score.memory));
   const agentMd = chosen ? (chosen.descriptionFile ?? path.join(chosen.dir, "AGENT.md")) : undefined;
   const text = agentMd ? readPersona({ agentMd }) || undefined : undefined;
 

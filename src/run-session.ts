@@ -1105,8 +1105,11 @@ export class RunSession {
       const roots = skillRoots(project);
       const explicit = taskDirectives(userTask?.text ?? "").skills;
       const assigned = { name: role, dir: path.dirname(agent.agentMd), text: readPersona(agent) };
-      const skills = roleSkills(assigned, memoryRetrievalQuery(unread), roots, explicit.length > 0);
-      assembledSkills = resolveSkills([...explicit, ...skills], roots).found;
+      const warnings: string[] = [];
+      const skills = roleSkills(assigned, memoryRetrievalQuery(unread), roots, explicit.length > 0, warnings);
+      const resolved = resolveSkills([...explicit, ...skills], roots);
+      assembledSkills = resolved.found;
+      if (warnings.length || resolved.missing.length) log("skill-warning", { role, warnings, missing: resolved.missing });
     }
     let assembled: { manifest: BuiltManifest; stageDir: string } | undefined;
     if (memorySettings) {

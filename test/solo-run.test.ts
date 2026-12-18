@@ -222,7 +222,7 @@ describe("runTeam with soloAgent and the pipeline", () => {
 });
 
 
-it.each(["project", "global", "custom", "audit", "self", "switch", "unset", "off"])("shares role instructions, relevant memory and a skill step across Solo and assigned Team wakes (%s)", async (source) => {
+it.each(["project", "global", "custom", "audit", "self", "switch", "common", "weak", "long", "global-skill", "unset", "off"])("shares role instructions, relevant memory and a skill step across Solo and assigned Team wakes (%s)", async (source) => {
   env = makeMemoryEnv();
   if (source !== "global") {
     const dir = source === "custom" ? "roles" : "agents";
@@ -231,13 +231,22 @@ it.each(["project", "global", "custom", "audit", "self", "switch", "unset", "off
   if (source === "audit") env.editProjectYaml((t) => t + "\nreviewers:\n  audit: {}\n");
   const project = env.project();
   if (source !== "unset") project.dispatcher.memory_retrieval = { enabled: source !== "off" };
-  const executor = source === "self" ? "qa-member" : source === "switch" ? "fe-member" : "lead";
+  const executor = source === "self" ? "qa-member" : ["switch", "common", "weak", "long"].includes(source) ? "fe-member" : "lead";
   const { agentsDir, skillsDir } = project.paths;
   const role = "# Service engineer\n維護後端 API、資料庫和整合測試。";
-  const taskText = "修復後端 API 測試";
+  const taskText = "修復後端 API 測試" + (source === "long" ? "，確保登入失敗時應回傳 HTTP 401" : "");
+  if (source === "common") {
+    project.pipeline.commonAgent = { runtime: "codex" };
+    for (const name of ["fix", "investigate", "feature", "refactor"]) write(path.join(env.home, "playbooks", name, "PLAYBOOK.md"), name);
+  }
+  if (source === "weak") {
+    const mobile = path.join(env.home, "agents", "mobile");
+    write(path.join(mobile, "AGENT.md"), "Mobile applications");
+    write(path.join(mobile, "persona.yaml"), "keywords: [api, ios, android, mobile]");
+  }
   write(project.agents["qa-member"]!.agentMd, role);
   if (source === "custom") {
-    write(path.join(path.dirname(project.agents["qa-member"]!.agentMd), "persona.yaml"), "skills: [integration]");
+    write(path.join(path.dirname(project.agents["qa-member"]!.agentMd), "persona.yaml"), "skills: [integration, missing-step]");
   }
   if (source === "audit") {
     project.pipeline.reviewer = "code-reviewer";
@@ -249,7 +258,9 @@ it.each(["project", "global", "custom", "audit", "self", "switch", "unset", "off
   write(project.agents["fe-member"]!.agentMd, "# UI engineer\n負責前端 API 模擬和元件測試。");
   write(path.join(agentsDir, "qa-member", "memory", "api.md"), "後端 API 測試使用隔離資料庫");
   write(path.join(agentsDir, "fe-member", "memory", "api.md"), "前端 API 測試使用瀏覽器替身");
-  const contract = path.join(skillsDir, "contract", "SKILL.md");
+  const globalSkill = path.join(env.home, "skills", "contract", "SKILL.md");
+  const contract = source === "global-skill" ? globalSkill : path.join(skillsDir, "contract", "SKILL.md");
+  write(globalSkill, "後端 API 測試\nRecord checkpoint: shadowed");
   write(contract, "---\ndescription: 後端 API 回歸測試\n---\nRecord checkpoint: verify-schema");
   write(path.join(skillsDir, "ui", "SKILL.md"), "前端元件測試\nRecord checkpoint: render");
   const skill = source === "custom" ? path.join(skillsDir, "integration", "SKILL.md") : contract;
@@ -265,6 +276,10 @@ it.each(["project", "global", "custom", "audit", "self", "switch", "unset", "off
     if (solo) write(path.join(project.paths.taskMemory, "solo", executor, "progress.md"), "後端 API 測試 task-marker");
     const ac = new AbortController();
     const invoker: Invoker = async (i) => {
+      if (i.classifyOnly) return { ...OK, text: JSON.stringify({
+        playbook: "fix", persona: "qa-member", skills: ["contract"], memory: { hint: "", scopes: [] }, tier: null,
+        confidence: 0.9, reasons: { playbook: "repair", persona: "service", skills: "schema", memory: "all", tier: "default" },
+      }) };
       if (!solo && i.agent.name === "lead") {
         mail(i.project, "lead", "qa-member", "task", taskText);
         return OK;
@@ -276,6 +291,7 @@ it.each(["project", "global", "custom", "audit", "self", "switch", "unset", "off
     };
     await runTeam({ project, task, runDir, signal: ac.signal, ...(solo ? { soloAgent: executor } : {}), invoker, log: () => {} });
   }
+  if (source === "custom") expect(fs.readFileSync(path.join(project.paths.runs, "team", "log.jsonl"), "utf8")).toContain("missing-step");
   expect(prompts).toHaveLength(2);
   expect(prompts[0]).toContain("task-marker");
   expect(prompts[0]).toContain(`You are **${executor}**`);
@@ -294,8 +310,8 @@ it.each(["project", "global", "custom", "audit", "self", "switch", "unset", "off
   expect(manifest.persona_selected).toBe(plan.choice.persona);
   expect(manifest.persona_candidates).toEqual(plan.baseline.persona_candidates);
   // 復後, 後端, api, 測試 are the four query tokens after dropping 修復.
-  expect(manifest.persona_candidates[0]).toMatchObject({ name: "qa-member", total: 0.75 });
-  expect(manifest.items).toContainEqual(expect.objectContaining({ kind: "persona", reason: "AGENT.md description" }));
+  expect(manifest.persona_candidates[0]).toMatchObject({ name: "qa-member", total: source === "long" ? 3 / 8 : 0.75 });
+  expect(manifest.items).toContainEqual(expect.objectContaining({ kind: "persona", reason: source === "common" ? "plan" : "AGENT.md description" }));
   expect(manifest.persona_candidates).not.toContainEqual(expect.objectContaining({ name: "audit" }));
   expect(checkpoints).toEqual(["verify-schema", "verify-schema"]);
 });
