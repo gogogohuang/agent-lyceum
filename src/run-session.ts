@@ -39,7 +39,8 @@ import type { Plan } from "./plan.js";
 import { roleSkills } from "./assemble.js";
 import { resolveSkills } from "./skills.js";
 import { assembleWake, implementationRoleFilter, PIPELINE_MEMORY_DEFAULTS, skillRoots } from "./assemble-wake.js";
-import { sha256Of, type ContextManifest, sealManifest, writeManifest, type BuiltManifest } from "./context-manifest.js";
+import { knowledgeFor, recordKnowledge } from "./knowledge.js";
+import { buildManifest, sha256Of, type ContextManifest, sealManifest, writeManifest, type BuiltManifest } from "./context-manifest.js";
 import { stageLogger } from "./stage-log.js";
 import { retrieveMemory, type MemoryRetrievalResult } from "./memory-retrieval.js";
 import { buildSystemPromptParts, buildUserPromptWithSelection, pickMessages, readPersona } from "./prompt.js";
@@ -1100,15 +1101,41 @@ export class RunSession {
     let assembledSkills: { name: string; dir: string; file: string; text: string; truncated: boolean }[] = [];
     const role = roleOfName(project.agents, agent.name);
     // A read-only assignment still needs its instructions. Keep write policy independent.
-    const member = !project.solo && !coordinate && !opts.tidy && !state.tidy && !state.review_target &&
-      implementationRoleFilter(project)(role);
+    const plainSolo = project.solo === "run" && !project.pipeline.enabled;
+    const useKnowledge = !opts.tidy && !state.tidy && project.solo !== "call" && !state.review_target;
+    const implementation = useKnowledge && implementationRoleFilter(project)(role);
+    const member = (plainSolo || !project.solo) && !coordinate && implementation;
+    // Match the full run-local task even on member wakes with no initial pointer in the inbox.
+    let originalTask: string | undefined;
+    const readOriginal = () => {
+      if (originalTask === undefined) {
+        const task = readRegularFileCappedNoFollow(path.join(runDir, "task.md"), TASK_FILE_MAX);
+        originalTask = task.ok ? task.buf.toString("utf8") : (userTask?.text ?? "");
+      }
+      return originalTask;
+    };
+    const readTaskContext = () => {
+      // Read from the run's own copy of the task, so a wake after review feedback or a resume keeps the same override.
+      // The original task's lines plus every follow-up's (`resume --task-file`; an automatic fix follow-up has none and changes nothing).
+      // Read with the task-file cap, not the 64 KB prompt cap: a long task must not push its closing `---` out of view.
+      const readDirective = (f: string) => readFileCapped(f, TASK_FILE_MAX)?.text ?? "";
+      let followupFiles: string[] = [];
+      try {
+        followupFiles = fs.readdirSync(path.join(runDir, "followups")).filter((f) => /^\d+\.md$/.test(f)).sort((a, b) => parseInt(a, 10) - parseInt(b, 10));
+      } catch {
+        // No follow-ups, or a folder that cannot be listed: the original task's lines still apply.
+      }
+      const original = readOriginal();
+      return { original, directives: taskDirectives(original, followupFiles.map((f) => readDirective(path.join(runDir, "followups", f)))) };
+    };
     const memorySettings = opts.tidy || state.tidy ? null : (resolveMemoryRetrievalSettings(project) ?? (pipelineAssemble ? PIPELINE_MEMORY_DEFAULTS : null));
     if (member) {
       const roots = skillRoots(project);
-      const explicit = taskDirectives(userTask?.text ?? "").skills;
+      const explicit = readTaskContext().directives.skills;
       const assigned = { name: role, dir: path.dirname(agent.agentMd), text: readPersona(agent) };
       const warnings: string[] = [];
-      const skills = roleSkills(assigned, memoryRetrievalQuery(unread), roots, explicit.length > 0, warnings);
+      const taskQuery = memoryRetrievalQuery(unread, this.initialPointerTaskText(unread));
+      const skills = roleSkills(assigned, taskQuery, roots, explicit.length > 0, warnings);
       const resolved = resolveSkills([...explicit, ...skills], roots);
       assembledSkills = resolved.found;
       if (warnings.length || resolved.missing.length) log("skill-warning", { role, warnings, missing: resolved.missing });
@@ -1119,18 +1146,7 @@ export class RunSession {
         const query = memoryRetrievalQuery(unread, this.initialPointerTaskText(unread));
         let retrieved: MemoryRetrievalResult;
         if (pipelineAssemble) {
-          // Read from the run's own copy of the task, so a wake after review feedback or a resume keeps the same override.
-          // The original task's lines plus every follow-up's (`resume --task-file`; an automatic fix follow-up has none and changes nothing).
-          // Read with the task-file cap, not the 64 KB prompt cap: a long task must not push its closing `---` out of view.
-          const readDirective = (f: string) => readFileCapped(f, TASK_FILE_MAX)?.text ?? "";
-          let followupFiles: string[] = [];
-          try {
-            followupFiles = fs.readdirSync(path.join(runDir, "followups")).filter((f) => /^\d+\.md$/.test(f)).sort((a, b) => parseInt(a, 10) - parseInt(b, 10));
-          } catch {
-            // No follow-ups, or a folder that cannot be listed: the original task's lines still apply.
-          }
-          const original = readDirective(path.join(runDir, "task.md")) || (userTask?.text ?? "");
-          const directives = taskDirectives(original, followupFiles.map((f) => readDirective(path.join(runDir, "followups", f))));
+          const { original, directives } = readTaskContext();
           const taskPersona = directives.persona;
           const input = {
             project, agent, runDir, query, settings: memorySettings, repoDir,
@@ -1168,6 +1184,17 @@ export class RunSession {
         memoryRetrievalMetric = { error: "exception" };
       }
     }
+    let extraManifest: BuiltManifest | undefined;
+    if (useKnowledge) {
+      const query = readOriginal() + "\n" + memoryRetrievalQuery(unread);
+      const knowledge = knowledgeFor(project, query, assembledSkills.map(s => s.name), implementation ? undefined : role, coordinate);
+      if (knowledge.items.length || knowledge.warnings.length) {
+        retrievedMemories.push(...knowledge.items);
+        const manifest = assembled?.manifest ?? buildManifest({ round: state.rounds + 1, items: [], candidates: [] });
+        if (!assembled) extraManifest = manifest;
+        recordKnowledge(manifest, knowledge);
+      }
+    }
     const userBuilt = buildUserPromptWithSelection(
       project,
       agent,
@@ -1188,6 +1215,15 @@ export class RunSession {
           : coordinate && state.implementers?.length ? this.completionBlock() : undefined,
       },
     );
+    if (extraManifest) {
+      const dropped = new Set(userBuilt.selection.excluded.map(x => x.id));
+      const dir = path.join(runDir, "stages", "knowledge-r" + (state.rounds + 1), agent.name);
+      try {
+        writeManifest(dir, sealManifest(extraManifest, dropped));
+      } catch {
+        log("warning", { message: "Could not persist optional knowledge manifest" });
+      }
+    }
     let recoveryManifest: ContextManifest | undefined;
     if (assembled) {
       // The selector runs after assembly. Seal the manifest with what it dropped and write it once: the record on disk never claims

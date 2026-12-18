@@ -5,6 +5,8 @@ import path from "node:path";
 export const MAX_SKILL_BYTES = 16 * 1024;
 
 export interface SkillRoot {
+  /** Discovery only. Explicit task and persona names still resolve normally. */
+  discover?: (name: string) => boolean;
   scope: "project" | "global";
   dir: string;
 }

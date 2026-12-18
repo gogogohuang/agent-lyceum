@@ -259,6 +259,8 @@ export function writePolicy(project: ResolvedProject, agent: ResolvedAgent): Wri
   if (shared && !mayWriteShared) deny.push(shared);
   if (!isLead) deny.push(recordsDir(project));
   deny.push(...runDenyPaths(project), project.paths.config, path.join(project.home, "team.yaml"));
+  const domains = path.join(project.home, "domains");
+  if (fs.existsSync(domains)) deny.push(domains);
   // In a worktree: other agents' checkouts are off limits, and so are this checkout's own copies of the protected files.
   for (const [name, other] of Object.entries(project.workspaces ?? {})) if (name !== agent.name) deny.push(other.root);
   if (ws) for (const f of ["CLAUDE.md", "AGENTS.md"]) addDeny(path.join(ws.dir, f));
