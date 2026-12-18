@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { knowledgeFor } from "../src/knowledge.js";
+import { skillSummaries } from "../src/assemble.js";
+import { knowledgeFor, skillRoots } from "../src/knowledge.js";
 import { reviewContext } from "../src/review-context.js";
 import { makeEnv, write, type TestEnv } from "./helpers.js";
 
@@ -29,8 +30,10 @@ it("limits matches to configured projects and avoids repeated skills", () => {
   expect(knowledgeFor(project, "invoice", ["trace"]).items).toHaveLength(1);
   expect(knowledgeFor({ ...project, name: "other" }, "invoice").items).toHaveLength(0);
   expect(knowledgeFor(project, "other").items).toHaveLength(0);
-  expect(knowledgeFor(project, "other", [], undefined, ["trace"]).items).toHaveLength(1);
-  expect(knowledgeFor(project, "other", [], "fe-member", ["trace"]).items).toHaveLength(0);
+  const other = skillRoots({ ...project, name: "other" });
+  expect(skillSummaries(other).map(s => s.name)).not.toContain("trace");
+  expect(skillSummaries(other, ["trace"]).map(s => s.name)).toContain("trace");
+  expect(skillSummaries(skillRoots(project)).map(s => s.name)).toContain("trace");
   expect(knowledgeFor(project, "invoice").items[0].content).not.toContain("</memory_entry>");
   write(path.join(project.paths.skillsDir, "trace/SKILL.md"), "local trace");
   expect(knowledgeFor(project, "invoice").items[1].content).toContain("local trace");
@@ -43,6 +46,7 @@ it("rejects traversal, symlinked notes and oversized files", () => {
   const original = fs.readFileSync(catalog, "utf8");
   write(catalog, original.replace("linego", ".."));
   expect(knowledgeFor(project, "invoice").warnings).toContain("knowledge catalog unavailable");
+  expect(skillSummaries(skillRoots(project))).toEqual([]);
   write(catalog, original);
   fs.unlinkSync(note);
   fs.symlinkSync(path.join(env.home, "team.yaml"), note);
@@ -66,7 +70,7 @@ it("keeps reviewer opt-in independent of routing directives and accounts for bud
   expect(review("fe-member", "invoice").manifest.skipped).toContainEqual({ source: "domain:linego:billing", reason: "budget" });
 });
 
-it.each(["team", "solo", "pipeline", "budget"])("places matched notes and skills in the %s wake and seals actual visibility", async mode => {
+it.each(["team", "solo", "pipeline", "budget", "explicit", "inferred"])("places matched notes and skills in the %s wake and seals actual visibility", async mode => {
   const { project } = fixture();
   const { runTeam } = await import("../src/dispatcher.js");
   const { prepareTask } = await import("../src/task.js");
@@ -76,7 +80,13 @@ it.each(["team", "solo", "pipeline", "budget"])("places matched notes and skills
   const shown = mode !== "budget";
   if (!shown) project.dispatcher.max_optional_bytes = 0;
   const runDir = path.join(project.paths.runs, "knowledge");
-  const task = prepareTask({ text: "invoice", cwd: env.root, runDir });
+  const native = mode === "explicit" || mode === "inferred";
+  if (mode === "inferred") {
+    write(project.agents.lead!.agentMd, "Backend invoice validation");
+    write(path.join(env.home, "skills/trace/SKILL.md"), "Backend invoice validation global trace");
+  }
+  const text = mode === "explicit" ? "---\nskills: [trace]\n---\ninvoice" : mode === "inferred" ? "backend invoice validation" : "invoice";
+  const task = prepareTask({ text, cwd: env.root, runDir });
   let prompt = "";
   await runTeam({
     project, task, runDir, ...(mode !== "team" ? { soloAgent: "lead" } : {}), log: () => {},
@@ -86,13 +96,15 @@ it.each(["team", "solo", "pipeline", "budget"])("places matched notes and skills
       return { ok: true, text: "", exitCode: 0, timedOut: false };
     },
   });
-  expect(prompt.includes("global trace")).toBe(shown);
+  const showSkill = shown && mode !== "team";
+  expect(prompt.split("global trace").length - 1).toBe(showSkill ? 1 : 0);
   expect(prompt.includes("&lt;/memory_entry&gt;")).toBe(shown);
   const stage = mode === "pipeline" ? "assemble-r1" : "knowledge-r1/lead";
   const json = fs.readFileSync(path.join(runDir, "stages", stage, "context-manifest.json"), "utf8");
   expect(json).not.toContain("global trace");
+  if (native || mode === "team") expect(json).not.toContain("skill:trace");
   expect(JSON.parse(json).items).toEqual(expect.arrayContaining([
     expect.objectContaining({ id: "domain:linego:billing", shown }),
-    expect.objectContaining({ id: "skill:trace", shown }),
+    ...(native || mode === "team" ? [] : [expect.objectContaining({ id: "skill:trace", shown })]),
   ]));
 });

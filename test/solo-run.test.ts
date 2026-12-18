@@ -247,7 +247,10 @@ it.each(["read_only", "investigate", "configured", "roster", "tidy", "review"])(
   const project = env.project();
   if (mode === "configured") project.pipeline.reviewer = "qa-member";
   write(path.join(path.dirname(project.agents["qa-member"]!.agentMd), "persona.yaml"), "skills: [contract]");
-  for (const name of ["contract", "extra"]) write(path.join(project.paths.skillsDir, name, "SKILL.md"), `action-${name}`);
+  write(path.join(env.home, "domains/catalog.json"), JSON.stringify([
+    { kind: "skill", name: "checklist", keywords: ["Inspect API"], projects: [project.name] },
+  ]));
+  for (const name of ["contract", "extra", "checklist"]) write(path.join(project.paths.skillsDir, name, "SKILL.md"), `action-${name}`);
   const runDir = path.join(project.paths.runs, "team");
   const target = mode === "review" ? `review_base: ${"a".repeat(40)}\nreview_head: ${"b".repeat(40)}\n` : "";
   const task = prepareTask({ text: `---\nskills: [extra]\n${target}---\nInspect API`, cwd: env.root, runDir });
@@ -269,7 +272,7 @@ it.each(["read_only", "investigate", "configured", "roster", "tidy", "review"])(
   expect(prompts).toHaveLength(2);
   expect(policy).toBeDefined();
   expect(policy).toEqual(expected);
-  for (const action of ["action-contract", "action-extra"]) {
+  for (const action of ["action-contract", "action-extra", "action-checklist"]) {
     expect(prompts[0]).not.toContain(action);
     expect(prompts[1]!.includes(action)).toBe(mode === "read_only" || mode === "investigate");
   }
