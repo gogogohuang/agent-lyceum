@@ -87,7 +87,7 @@ export function CommandDialog({
           {shown.map((f, i) => (
             <FieldRow
               key={f.name}
-              field={f}
+              field={id === "run" && f.name === "agent" && fieldOptions?.agent ? { ...f, label: "執行 agent", required: true } : f}
               value={values[f.name]}
               error={state.phase === "form" ? state.errors[f.name] : undefined}
               options={fieldOptions?.[f.name]}
@@ -237,7 +237,7 @@ function FieldRow({
           {field.kind === "textarea" ? (
             <textarea className={cn(input, "min-h-32")} value={typeof value === "string" ? value : ""} onChange={(e) => onChange(e.target.value)} {...common} />
           ) : choices ? (
-            <select className={input} value={typeof value === "string" ? value : ""} onChange={(e) => onChange(e.target.value)} {...common}>
+            <select required={field.required} className={input} value={typeof value === "string" ? value : ""} onChange={(e) => onChange(e.target.value)} {...common}>
               <option value="">{field.required ? "請選擇" : "（預設）"}</option>
               {choices.map((o) => (
                 <option key={o} value={o}>

@@ -17,7 +17,7 @@ import { readRegularFileCappedNoFollow } from "./fs-util.js";
 import { REVIEW_PENDING_MARKERS } from "./review-gate.js";
 import type { GateOutcome, GateOutcomeReason } from "./review-facts.js";
 import { collectRequirements, inputDigest } from "./review-input.js";
-import { type LedgerEntry, readLedger } from "./review-ledger.js";
+import { deliveryEntries, type LedgerEntry, readLedger } from "./review-ledger.js";
 import { loadRunState, outcomeOf, type RunState } from "./run-store.js";
 import { readWakeMetricsForRun, roundFromWakeId, type WakeMetricsReadDiagnostics } from "./wake-metrics-read.js";
 import { TOKEN_FIELDS, type TokenField, type WakeMetricRow } from "./wake-metrics.js";
@@ -53,6 +53,16 @@ function recoveryStatus(dir: string, state: RunState) {
 }
 
 export interface TaskRow {
+  pipeline?: {
+    rounds: number | null;
+    stopReason: string;
+    needsHumanReview: boolean | null;
+    currentHead: "reviewed" | "unreviewed" | "unknown";
+    reviewsUsed: number | null;
+    budgetScope: "delivery" | "legacy-run";
+    changesRequested: number | null;
+    historicalVerdicts: Verdict[];
+  };
   delivery: ReturnType<typeof delivery>;
   classification: { playbook: string; fallback: string | null; model: string | null } | null;
   stages: { stage: string; ok?: boolean | null; runtime?: string | null; round: number; attempt: string | null; head: string | null; durationMs: number | null; tokens: TokensByRuntime }[];
@@ -342,33 +352,40 @@ export function allWakes(s: RunState): RunState["wakes"] {
 }
 
 /** How often the run log says a `done` was sent back; null when there is no readable log to say. */
-export function loggedSendBacks(runDir: string, resumes?: number[]): number | null {
+export function loggedSendBacks(runDir: string): number | null {
+  return logSummary(runDir).count;
+}
+
+function logSummary(runDir: string, resumes?: number[]) {
+  let pipelineRounds: number | null = null;
   let count: number | null = null;
   let pendingResume: number | undefined;
   const boundaries: number[] = [];
   for (const name of ["log.1.jsonl", "log.jsonl"]) {
     const read = readRegularFileCappedNoFollow(path.join(runDir, name), LOG_LIMIT);
     if (!read.ok && read.reason === "open_error:ENOENT") continue;
-    if (!read.ok || read.truncated) return null;
+    if (!read.ok || read.truncated) return { count: null, pipelineRounds: null };
     for (const line of read.buf.toString("utf8").split("\n")) {
       if (!line.trim()) continue;
       try {
         const row = JSON.parse(line);
-        if (typeof row?.event !== "string" || !row.event.trim()) return null;
-        if (row.event === "resume" && (!Number.isSafeInteger(row.rounds) || row.rounds < 0)) return null;
+        if (typeof row?.event !== "string" || !row.event.trim()) return { count: null, pipelineRounds: null };
+        if (row.event === "resume" && (!Number.isSafeInteger(row.rounds) || row.rounds < 0)) return { count: null, pipelineRounds: null };
         count ??= 0;
         if (SENT_BACK_EVENTS.has(row.event)) count++;
         if (pendingResume !== undefined && row.event !== "reopen") boundaries.push(pendingResume);
         pendingResume = row.event === "resume" ? row.rounds : undefined;
+        if (row.event === "resume" || row.event === "reopen" || row.event === "end") pipelineRounds = null;
+        if (row.event === "stage-end" && row.stage === "pipeline" && Number.isSafeInteger(row.rounds) && row.rounds >= 0) pipelineRounds = row.rounds;
       } catch {
-        return null;
+        return { count: null, pipelineRounds: null };
       }
     }
   }
   if (pendingResume !== undefined) boundaries.push(pendingResume);
   // Publish only after both log segments have parsed successfully.
   if (resumes) for (const round of boundaries) resumes.push(round);
-  return count;
+  return { count, pipelineRounds };
 }
 
 /**
@@ -414,13 +431,26 @@ function toRow(run: EvalRun, s: RunState, diagnostics: MetricsDiagnostics, ledge
   const reviewed = reviews.length > 0 || conflicts.length > 0;
   const trustworthy = !ledger.corrupt && !ledger.error && !conflicts.length;
   const independent = independentReviews(reviews, wakes, runtimeOf);
+  const deliveryId = s.deliveries?.at(-1);
+  const current = deliveryEntries(reviews, run.id, deliveryId);
   const changesRequested = [...(s.reviews ?? []), ...reviews].filter((r) => r.verdict === "changes_requested").length;
   const recorded = statuses(s, runtimeOf);
   const digest = (head: string): string | undefined => (repoDir && run.runDir ? currentDigest(run.runDir, repoDir, head) : undefined);
   // What could not be read may hold a newer verdict, so no review result can be trusted then (the gate refuses too).
-  const review = !trustworthy ? "unknown" : (ledgerVerdict(s, reviews, runtimeOf, digest) ?? recorded.review);
+  const review = !trustworthy ? "unknown" : (ledgerVerdict(s, current, runtimeOf, digest) ?? recorded.review);
   const resumes: number[] = [];
-  const sentBack = run.runDir ? loggedSendBacks(run.runDir, resumes) : null;
+  const log = run.runDir ? logSummary(run.runDir, resumes) : undefined;
+  const sentBack = log?.count ?? null;
+  const pipeline: TaskRow["pipeline"] = s.solo_agent && s.review ? {
+    rounds: s.review_rounds ?? log?.pipelineRounds ?? null,
+    stopReason: s.review_reason ?? s.review,
+    needsHumanReview: s.needs_human_review ?? null,
+    currentHead: !trustworthy || !s.result_branch ? "unknown" : current.some(e => e.head === s.result_branch?.head) ? "reviewed" : "unreviewed",
+    reviewsUsed: trustworthy ? current.length : null,
+    budgetScope: deliveryId ? "delivery" : "legacy-run",
+    changesRequested: trustworthy ? current.filter(e => e.verdict === "changes_requested").length : null,
+    historicalVerdicts: reviews.map(e => e.verdict),
+  } : undefined;
   const recovery = s.solo_agent && run.runDir ? recoveryStatus(run.runDir, s) : undefined;
   const history = recovery?.history ?? trace([]);
   const { approvedReview, checks, ...status } = gateStatus(gate, ledger, run.id, reviewed);
@@ -450,6 +480,7 @@ function toRow(run: EvalRun, s: RunState, diagnostics: MetricsDiagnostics, ledge
   const elapsed = Date.parse(s.ended_at ?? "") - Date.parse(s.started_at);
   return {
     id: run.id,
+    ...(pipeline ? { pipeline } : {}),
     ...(recovery ? { recovery: recovery.status } : {}),
     delivery: progress,
     conflictingReviewIds: conflicts,
@@ -645,6 +676,7 @@ function rowLines(t: TaskRow): string[] {
     `  ${t.mode}  ${t.runtimes.join(", ") || "runtime n/a"}  outcome=${t.outcome}  end=${t.endReason}  elapsed=${duration(t.elapsedMs)}${t.elapsedIncludesIdle ? "（含 follow-up 間閒置）" : ""}`,
     `  attempts=${t.attempts}  failed=${t.failedAttempts}  retries=${t.retries.count === null ? "n/a" : `${t.retries.count} (${t.retries.rows}/${t.attempts})`}  fallbacks=${t.fallbacks}  interrupted=${t.interrupted}  reopens=${t.reopens}`,
     `  ${t.recovery ? "recovery=" + t.recovery + "  " : ""}verification=${t.verification}  review=${t.review}  gate=${t.gate}${t.gateReason ? `(${t.gateReason})` : ""}  verifyFailures=${t.verifyFailures}  changesRequested=${t.changesRequested}  sentBack=${t.sentBack ?? "n/a"}  doneRejections=${t.doneRejections}`,
+    ...(t.pipeline ? [`  pipeline rounds=${t.pipeline.rounds ?? "unknown"} stop=${t.pipeline.stopReason} human=${t.pipeline.needsHumanReview ?? "unknown"} head=${t.pipeline.currentHead} budget=${t.pipeline.budgetScope} used=${t.pipeline.reviewsUsed ?? "unknown"} changesRequested=${t.pipeline.changesRequested ?? "unknown"} history=${t.pipeline.historicalVerdicts.join(",") || "none"}`] : []),
     `  first=${t.delivery.first} pipeline=${t.delivery.pipeline} humanRequired=${t.delivery.needsHuman ?? "unknown"} stale=${t.delivery.stale} classifyFallback=${t.classification?.fallback ?? "n/a"}`,
     ...tokenLines("  ", t.tokens),
     ...tokenLines("  review tokens (partial) ", t.reviewTokens),

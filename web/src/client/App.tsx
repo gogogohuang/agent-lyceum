@@ -1,5 +1,5 @@
 import { Button } from "@base-ui/react/button";
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useMemo, useState, useTransition } from "react";
 import type { QuotaReport, WatchFrame, WebEvent } from "../types";
 import { Allowance } from "./Allowance";
 import { cn } from "./cn";
@@ -10,6 +10,8 @@ import { ProjectView } from "./ProjectView";
 import { headline, railText } from "./rail";
 import { ToolsPage } from "./ToolsPage";
 import { focusReport, latestRunMs } from "./view";
+
+import { modeFor, modeFrame, modeLink, parseRoute } from "./modes";
 
 type Live = "up" | "down";
 
@@ -52,10 +54,26 @@ export function App() {
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
 
-  const names = [...projects.keys()].sort((a, b) => cmpRecent(latestRunMs(projects.get(a)), latestRunMs(projects.get(b))) || a.localeCompare(b));
+  const mode = useMemo(() => {
+    if (hash.mode) return hash.mode;
+    if (hash.project) return modeFor(projects.get(hash.project), hash.run);
+    const latest = [...projects.entries()].filter(([name]) => !hidden.has(name)).sort((a, b) => cmpRecent(latestRunMs(a[1]), latestRunMs(b[1])));
+    return modeFor(latest[0]?.[1]);
+  }, [hash, projects, hidden]);
+  const frames = useMemo(() => new Map([...projects].map(([name, frame]) => [name, modeFrame(frame, mode)])), [projects, mode]);
+  const names = [...frames.keys()].sort((a, b) => cmpRecent(latestRunMs(frames.get(a)), latestRunMs(frames.get(b))) || a.localeCompare(b));
   const shown = showHidden ? names : names.filter((name) => !hidden.has(name));
   const hiddenCount = names.filter((name) => hidden.has(name)).length;
   const selected = hash.project && projects.has(hash.project) ? hash.project : (shown[0] ?? names[0]);
+  // Pin the initial mode so a new event in the other mode cannot dismiss a form.
+  useEffect(() => {
+    if (hash.mode || hash.view || !selected || (hash.project && !projects.has(hash.project))) return;
+    const link = modeLink(mode, selected, hash.run);
+    history.replaceState(history.state, "", link);
+    setHash(parseRoute(link));
+  }, [hash, selected, mode, projects]);
+
+  const select = (name: string, id?: string) => { location.hash = modeLink(mode, name, id); };
   const toggleHidden = (name: string) =>
     setHidden((prev) => {
       const next = new Set(prev);
@@ -63,12 +81,32 @@ export function App() {
       saveHidden(next);
       return next;
     });
-  const frame = selected ? projects.get(selected) : undefined;
+  const frame = selected ? frames.get(selected) : undefined;
   const connecting = live === "down" && names.length === 0 && !hash.view;
 
   return (
-    <div className="grid h-dvh grid-cols-1 grid-rows-[auto_minmax(0,1fr)] bg-wall md:grid-cols-[14rem_minmax(0,1fr)] md:grid-rows-1 xl:grid-cols-[16rem_minmax(0,1fr)]">
-      <nav aria-label="已註冊專案" className="inset-safe z-20 flex items-center gap-2 overflow-x-auto border-b border-line bg-paper p-3 md:sticky md:top-0 md:h-dvh md:flex-col md:items-stretch md:overflow-y-auto md:border-r md:border-b-0">
+    <div className="flex h-dvh flex-col">
+      <header className="flex items-center justify-between gap-2 border-b border-line bg-paper px-3 py-2 md:justify-start md:gap-10 md:px-5">
+        <div className="flex items-center gap-2 font-semibold tracking-tight">
+          <img src="/favicon.svg" alt="" className="size-7" />
+          <span><span className="hidden sm:inline">Agent </span>Lyceum</span>
+        </div>
+        <nav aria-label="執行模式" className="flex rounded-xl bg-wall p-1">
+          {(["team", "solo"] as const).map((value) => (
+            <a key={value} href={modeLink(value, selected)} aria-current={!hash.view && mode === value ? "page" : undefined}
+              className={cn("flex min-h-11 items-center justify-center gap-2 rounded-lg px-4 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-signal sm:px-6",
+                !hash.view && mode === value ? "bg-sky-fill text-sky-ink" : "text-ink/70 hover:text-ink")}>
+              <svg aria-hidden width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+                <circle cx="10" cy="7" r="4" /><path d="M3 21v-2a7 5 0 0 1 14 0v2" />
+                {value === "team" && <path d="M17 4a4 4 0 0 1 0 7m2 4q3 1 3 5" />}
+              </svg>
+              {value === "team" ? "Team" : "Solo"}
+            </a>
+          ))}
+        </nav>
+      </header>
+    <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[auto_minmax(0,1fr)] bg-wall md:grid-cols-[14rem_minmax(0,1fr)] md:grid-rows-1 xl:grid-cols-[16rem_minmax(0,1fr)]">
+      <nav aria-label="已註冊專案" className="inset-safe z-20 flex items-center gap-2 overflow-x-auto border-b border-line bg-paper p-3 md:sticky md:top-0 md:h-full md:flex-col md:items-stretch md:overflow-y-auto md:border-r md:border-b-0">
         <p className="eyebrow hidden px-2 pt-2 pb-1 md:block">專案</p>
         {shown.length === 0 ? (
           names.length > 0 ? (
@@ -83,7 +121,7 @@ export function App() {
           )
         ) : (
           shown.map((name) => {
-            const item = projects.get(name);
+            const item = frames.get(name);
             const on = !hash.view && name === selected;
             const running = item ? focusReport(item)?.run?.state === "running" : false;
             const isHidden = hidden.has(name);
@@ -93,7 +131,7 @@ export function App() {
                 type="button"
                 className={cn(
                   "min-h-11 w-full min-w-36 rounded-lg border px-3 py-2 pr-9 text-left md:min-w-0",
-                  on ? "border-line bg-wall" : "border-transparent hover:bg-wall/70",
+                  on ? "border-signal/30 bg-signal-soft" : "border-transparent hover:bg-wall/70",
                 )}
                 onClick={() => select(name)}
               >
@@ -163,8 +201,8 @@ export function App() {
         ) : hash.view === "jobs" ? (
           <JobsPage />
         ) : frame && selected ? (
-          <div key={`${selected}/${hash.project === selected ? hash.run ?? "" : ""}`} className={cn(showSwitchBusy && "opacity-70 motion-safe:transition-opacity motion-safe:duration-150")}>
-            <ProjectView name={selected} frame={frame} runId={hash.project === selected ? hash.run : undefined} now={now} onRun={(id) => select(selected, id)} />
+          <div key={`${mode}/${selected}/${hash.project === selected ? hash.run ?? "" : ""}`} className={cn(showSwitchBusy && "opacity-70 motion-safe:transition-opacity motion-safe:duration-150")}>
+            <ProjectView mode={mode} name={selected} frame={frame} runId={hash.project === selected ? hash.run : undefined} now={now} onRun={(id) => select(selected, id)} />
           </div>
         ) : (
           <article className="enter animate-in fade-in p-4 duration-200 sm:p-6">
@@ -179,25 +217,12 @@ export function App() {
         )}
       </main>
     </div>
+    </div>
   );
 }
 
-function select(project: string, run?: string): void {
-  const next = run ? `${encodeURIComponent(project)}/${encodeURIComponent(run)}` : encodeURIComponent(project);
-  location.hash = next;
-}
-
-function readHash(): { project?: string; run?: string; view?: "tools" | "jobs" | "decisions" } {
-  try {
-    const raw = decodeURIComponent(location.hash.replace(/^#/, ""));
-    if (!raw) return {};
-    if (raw === "!tools" || raw === "!jobs" || raw === "!decisions") return { view: raw.slice(1) as "tools" | "jobs" | "decisions" };
-    const slash = raw.indexOf("/");
-    if (slash === -1) return { project: raw };
-    return { project: raw.slice(0, slash), run: raw.slice(slash + 1) };
-  } catch {
-    return {};
-  }
+function readHash() {
+  return parseRoute(location.hash);
 }
 
 function apply(prev: Map<string, WatchFrame>, event: WebEvent): Map<string, WatchFrame> {

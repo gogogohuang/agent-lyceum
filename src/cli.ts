@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { pinnedProject, reviewPreflight } from "./solo-delivery.js";
 import { readObservations } from "./eval-observations.js";
 import { checkRecovery } from "./recovery.js";
 import { policyDigest } from "./recovery-wake.js";
@@ -355,7 +356,12 @@ async function reviewSoloRun(pr: ResolvedProject, runDir: string, first: RunSumm
       },
     });
     console.log(`review: ${result.review} (${result.rounds} round${result.rounds === 1 ? "" : "s"})${result.reason ? ` - ${result.reason}` : ""}`);
-    if (result.needsHumanReview) console.log("This delivery needs a human review before it is merged.");
+    const facts = collectFacts({ home: home(), project: pr.name, implRunId: first.runId });
+    const gate = gateWithFacts(facts);
+    const history = facts.facts.ledger.entries.filter(e => e.impl_run_id === first.runId).map(e => e.verdict);
+    const verification = facts.facts.run?.verify;
+    console.log(`implementation=${summary.outcome} verification=${verification ? verification.passed ? "pass" : "fail" : "unknown"} history=${history.join(",") || "none"} gate=${gate.ok ? "passed" : "rejected(" + gate.reason + ")"} human=${result.needsHumanReview || !gate.ok}`);
+    if (result.needsHumanReview || !gate.ok) console.log("This delivery needs a human review before it is merged.");
   } finally {
     cancel.dispose();
     lease.release();
@@ -507,10 +513,36 @@ program
         if (!found) fail("No unfinished run to resume. Start one with: agent-lyceum run \"<task>\"");
       }
       const { dir, state } = found!;
-      if (state.recovery) checkRecovery(dir, state, policyDigest(pr, state.solo_agent!));
+      const effective = pinnedProject(pr, state);
+      if (effective !== pr) console.log(`Keeping original Solo runtime ${state.solo_pin!.runtime} instead of ${pr.agents[state.solo_agent!]!.runtime}`);
+      const waking = text !== undefined || state.end_reason !== "done";
+      const blockers: string[] = [];
+      if (state.recovery) {
+        try {
+          checkRecovery(dir, state, policyDigest(effective, state.solo_agent!));
+        } catch (error) {
+          blockers.push((error as Error).message);
+        }
+      }
+      if (waking && state.solo_agent && effective.pipeline.enabled && effective.pipeline.reviewer) {
+        // RunSession repeats the decision under the run lock, including for automatic fixes.
+        try {
+          reviewPreflight(effective, dir, state, text, () => {});
+        } catch (error) {
+          blockers.push((error as Error).message);
+        }
+        try {
+          const reviewer = resolveCallAgent(pr.home, effective.pipeline.reviewer, pr.name);
+          const probe = await preflightRuntimes(callProject(pr.home, reviewer, pr.dir, path.join(callsDir(pr.home), "preflight")));
+          blockers.push(...probe.errors);
+        } catch (error) {
+          blockers.push((error as Error).message);
+        }
+      }
+      if (blockers.length) fail([...new Set(blockers)].join("\n"));
       if (text !== undefined || state.end_reason !== "done") assertResumeRoster(pr, state);
       // A solo run needs only its own agent's runtime, as when it started.
-      await preflight(state.solo_agent ? onlyAgent(soloProject(pr, state.solo_agent), state.solo_agent) : pr);
+      await preflight(state.solo_agent ? onlyAgent(soloProject(effective, state.solo_agent), state.solo_agent) : pr);
       if (!state.end_reason && runIsAlive(state, pr)) fail(`Run ${runLabel(state)} is still running (pid ${state.pid}).`);
       const reopen = text !== undefined;
       if (reopen && state.end_reason !== "done")
@@ -1015,7 +1047,7 @@ const REVIEW_NEXT: Record<string, string> = {
   "verify-stale": "Files changed during or after verify. Resume the run with a follow-up that ends `completed` (verify runs only then), then submit a new review.",
   "runtime-missing": "Read the detail: the reviewer's or the implementer's runtime was not recorded. Submit a new review.",
   "runtime-policy": "A cross-runtime review is required (verify.cross_runtime or verify.require_solo_review). Submit with a reviewer whose runtime, and whose fallbacks, are none of the runtimes the run ran on.",
-  "retry-limit": "Two reviews already asked for changes. Rework the task in a new run.",
+  "retry-limit": "Review budget exhausted. Seek human review.",
   "verdict-changes_requested": "Fix what the review asked for in a follow-up run, then submit a new review.",
   "verdict-fail": "The review failed the change. Rework the task in a new run.",
   "requirements-too-large": "Shorten the task, follow-ups and acceptance criteria so they fit the review limit.",

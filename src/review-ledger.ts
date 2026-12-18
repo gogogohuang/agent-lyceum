@@ -1,3 +1,4 @@
+import { sha256Of } from "./context-manifest.js";
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
@@ -10,6 +11,7 @@ const commitId = z.string().refine(isCommitId, "must be a full lowercase commit 
 
 /** One review of one committed head (spec 35.4). Only SHAs, digests, ids and runtime names: no local paths. */
 const LedgerFields = {
+    delivery_id: z.string().regex(/^[a-f0-9]{64}$/).optional(),
     impl_run_id: z.string().min(1),
     review_id: z.string().min(1),
     base: commitId,
@@ -57,13 +59,18 @@ export class LedgerCorruptError extends Error {
   }
 }
 
+export class ReviewLimitError extends Error {}
+
 /** Append one entry under an exclusive lock, in one write. A corrupt ledger throws `LedgerCorruptError`; a `review_id` already in the file is a replay and throws `replayed`. */
-export function appendEntry(file: string, entry: LedgerEntry): void {
+export function appendEntry(file: string, entry: LedgerEntry, soloLimit?: number): void {
   const parsed = LedgerEntrySchema.parse(entry);
   withMutexFile(`${file}.lock`, () => {
     const cur = readLedger(file);
     if (cur.corrupt) throw new LedgerCorruptError(file);
     if (cur.entries.some((e) => e.review_id === parsed.review_id)) throw new Error(`replayed: review_id ${parsed.review_id} is already in the ledger`);
+    if (soloLimit !== undefined && deliveryEntries(cur.entries, parsed.impl_run_id, parsed.delivery_id).length >= soloLimit) {
+      throw new ReviewLimitError("Solo review budget exhausted during submission");
+    }
     appendJsonLine(file, parsed, { fsync: true });
   }, "the review ledger lock");
 }
@@ -95,4 +102,11 @@ export function readLedger(file: string): { entries: LedgerEntry[]; corrupt: boo
 export function attemptsFor(entries: readonly LedgerEntry[], implRunId: string): { total: number; changesRequested: number } {
   const mine = entries.filter((e) => e.impl_run_id === implRunId);
   return { total: mine.length, changesRequested: mine.filter((e) => e.verdict === "changes_requested").length };
+}
+
+export const requestId = (text: string) => sha256Of(text.trim().replaceAll("\r\n", "\n"));
+
+/** Untagged legacy runs share one budget. Never infer a reset from timestamps or heads. */
+export function deliveryEntries(entries: readonly LedgerEntry[], runId: string, delivery?: string) {
+  return entries.filter(e => e.impl_run_id === runId && (!delivery || e.delivery_id === delivery));
 }

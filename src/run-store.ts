@@ -6,7 +6,7 @@ import type { ResolvedProject } from "./config.js";
 import { synthesizeSlots } from "./instances.js";
 import type { DigestSection, Step } from "./format.js";
 import { atomicWrite } from "./fs-util.js";
-import { ERROR_KINDS, RUNTIMES, type ErrorKind, type Runtime, type RunOutcome, type Tier } from "./schema.js";
+import { EFFORTS, type Effort, ERROR_KINDS, RUNTIMES, type ErrorKind, type Runtime, type RunOutcome, type Tier } from "./schema.js";
 import type { ResultBranch } from "./worktree.js";
 import type { ReviewRecord, WorkerRef } from "./attribution.js";
 import type { UsageBaseline } from "./usage-normalize.js";
@@ -155,6 +155,10 @@ export interface RunState {
   needs_human_review?: boolean;
   /** Why `review` is `skipped` (spec 36 D-11). Absent otherwise and on older runs. */
   review_reason?: string;
+  review_rounds?: number;
+  solo_pin?: { runtime: Runtime; model?: string; effort?: Effort };
+  /** Original task followed by distinct explicit requests. Absent on legacy runs. */
+  deliveries?: string[];
   /** Spec 27: one record per verification the dispatcher ran, oldest first (kept across reopens). */
   verify?: VerifyRecord[];
   /** Spec 27: `done` reports sent back because a verify command failed, in the current segment (reset at reopen). */
@@ -310,6 +314,9 @@ const WireState = z
     review: z.enum(["pass", "exhausted", "fail", "skipped"]).optional(),
     needs_human_review: z.boolean().optional(),
     review_reason: z.string().optional(),
+    review_rounds: z.number().int().nonnegative().optional(),
+    solo_pin: z.object({ runtime: z.enum(RUNTIMES), model: z.string().optional(), effort: z.enum(EFFORTS).optional() }).optional(),
+    deliveries: z.array(z.string().regex(/^[a-f0-9]{64}$/)).min(1).optional(),
     verify: z.array(z.any()).optional(),
     verify_rejections: nonNeg.optional(),
     verify_rejected: z.array(z.string()).optional(),

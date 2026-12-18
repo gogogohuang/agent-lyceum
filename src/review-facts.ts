@@ -64,7 +64,7 @@ const roleOf = (agent: string): string => agent.split("--")[0] ?? agent;
  * not read-only, of any agent (lead and members), sorted. The wake's metrics row says what it ran on, else the wake record
  * (which has it only with a fallback chain); only Team runs may fall back to current configuration when neither is recorded.
  */
-function implRuntimesOf(state: RunState, project: ResolvedProject, runDir: string): string[] {
+export function implRuntimesOf(state: RunState, project: ResolvedProject, runDir: string): string[] {
   const wakes = state.wakes ?? [];
   const { rows } = readWakeMetricsForRun(runDir, { knownRounds: new Set(wakes.map((w) => w.round)), runId: state.run_id });
   const ran = new Map(rows.map((r) => [roundFromWakeId(r.wakeId, state.run_id), r.runtime]));
@@ -101,7 +101,7 @@ export function collectFacts(input: { home: string; project: string; implRunId: 
     const required = { crossRuntimeRequired: true, verifyRequired: true };
     Object.assign(policy, required);
     Object.assign(none.facts, required);
-    none.facts.solo = { retryLimit: project.pipeline.enabled ? Math.min(2, project.pipeline.maxReviewRounds) : 2 };
+    none.facts.solo = { delivery: state.deliveries?.at(-1), retryLimit: project.pipeline.enabled ? Math.min(2, project.pipeline.maxReviewRounds) : 2 };
   }
   const lead = state.solo_agent ?? project.lead;
   const implRuntimes = implRuntimesOf(state, project, runDir);

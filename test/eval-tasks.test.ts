@@ -411,6 +411,23 @@ describe("eval tasks: review ledger", () => {
     expect(formatTasks(r)).toContain("gate=rejected(head-moved)");
   });
 
+  it("distinguishes legacy zero-round exhaustion from verification and the current gate", () => {
+    mkDelivered("a", { solo_agent: "dev", review: "exhausted", needs_human_review: true, verify: [{ at: at(2), passed: true }] });
+    const events = [{ event: "stage-end", stage: "pipeline", rounds: 2 }, { event: "reopen" },
+      { event: "stage-end", stage: "pipeline", review: "exhausted", rounds: 0 }];
+    fs.writeFileSync(path.join(dir, "a", "log.jsonl"), events.map(e => JSON.stringify(e)).join("\n"));
+    const entries = ["c", "d"].map(c => entry("a", { head: c.repeat(40), verdict: "changes_requested" }));
+    const report = buildTaskReport({
+      runs: loadEvalRuns(dir, "lead").runs, skipped: 0, inFlight: 0, repoDir: repo, ledger: { entries, corrupt: false },
+      gate: () => ({ ok: false, reason: "wrong-version", detail: "other heads" }),
+    });
+    expect(report.tasks[0]).toMatchObject({
+      outcome: "completed", verification: "pass", review: "unknown", gate: "rejected", gateReason: "wrong-version",
+      pipeline: { rounds: 0, stopReason: "exhausted", currentHead: "unreviewed", changesRequested: 2, needsHumanReview: true, budgetScope: "legacy-run" },
+    });
+    expect(formatTasks(report)).toContain("rounds=0 stop=exhausted human=true head=unreviewed");
+  });
+
   it("lets the latest entry decide and counts every changes_requested as sent back", () => {
     mkDelivered("a");
     logs("a", "wake");
