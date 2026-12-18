@@ -4,12 +4,20 @@ import { implRuntimesOf } from "./review-facts.js";
 import { deliveryEntries, ledgerPath, readLedger, requestId } from "./review-ledger.js";
 import type { RunState } from "./run-store.js";
 
+function deliveryRequest(state: RunState, text?: string) {
+  const ids = state.deliveries;
+  const id = ids && text ? requestId(text) : ids?.at(-1);
+  const error = id && ids?.includes(id) && id !== ids.at(-1)
+    ? "Earlier delivery replayed. Resume the current request or seek human review."
+    : undefined;
+  return { id, error };
+}
+
 export function nextDeliveries(state: RunState, text?: string) {
   const ids = state.deliveries;
-  if (!ids || !text) return ids;
-  const id = requestId(text);
-  if (ids.at(-1) === id) return ids;
-  if (ids.includes(id)) throw new Error("Earlier delivery replayed. Resume the current request or seek human review.");
+  const { id, error } = deliveryRequest(state, text);
+  if (error) throw new Error(error);
+  if (!ids || !id || ids.at(-1) === id) return ids;
   return [...ids, id];
 }
 
@@ -28,7 +36,9 @@ export function reviewPreflight(p: ResolvedProject, dir: string, state: RunState
   const problems: string[] = [];
   const ledger = readLedger(ledgerPath(p.home, p.name));
   if (ledger.corrupt) problems.push("corrupt review ledger");
-  const delivery = nextDeliveries(state, text)?.at(-1);
+  // A replay is blocked, but still report the requested delivery's budget and runtime conflicts.
+  const { id: delivery, error } = deliveryRequest(state, text);
+  if (error) problems.push(error);
   const legacy = delivery ? "" : "Legacy run without reliable delivery boundaries. Sharing the run-wide review budget. ";
   const entries = deliveryEntries(ledger.entries, state.run_id, delivery);
   const remaining = Math.max(0, Math.min(2, p.pipeline.maxReviewRounds) - entries.length);
