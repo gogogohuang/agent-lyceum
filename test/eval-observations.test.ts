@@ -10,7 +10,7 @@ import type { RunState } from "../src/run-store.js";
 import type { RecoveryEvent } from "../src/recovery.js";
 import { commitChanges, undoReuse } from "../src/tidy-change.js";
 import { entryBlock } from "../src/memory-retrieval-context.js";
-import { sha256Of } from "../src/context-manifest.js";
+import { buildManifest, writeManifest, sha256Of } from "../src/context-manifest.js";
 
 let env: TestEnv;
 beforeEach(() => {
@@ -40,6 +40,7 @@ function row(id: string, gate: "passed" | "rejected" = "passed", entries = [firs
     startedAt: "2099-01-01",
     stages: [{ stage: "implement", round: 1 }],
     runtimes: ["codex/model"],
+    modelCoverageComplete: true,
     tokens: {},
     reviewTokens: {},
     elapsedMs: 5,
@@ -102,10 +103,15 @@ it("links verified tidy content and separates exposure, behavior, recurrence and
   const dirs = new Map(tasks.map((t) => [t.id, path.join(p.paths.runs, t.id)]));
   for (const [run, dir] of dirs) {
     if (run === "missing") continue;
-    write(
-      path.join(dir, "stages/assemble-r1/context-manifest.json"),
-      JSON.stringify({ round: 1, items: [{ kind: "memory", source: file, score: 1, sha256: sha256Of(block), shown: run === "seen" }] }),
-    );
+    const manifest = buildManifest({
+      round: 1,
+      items: [
+        { id: "memret:project:reviewed.md", kind: "memory", source: file, score: 1, text: block, reason: "test", sha256: sha256Of(block) },
+      ],
+      candidates: [],
+    });
+    manifest.items[0]!.shown = run === "seen";
+    writeManifest(path.join(dir, "stages/assemble-r1"), manifest);
   }
   const observations = tasks.map((t) => ({
     run: t.id,
@@ -125,6 +131,11 @@ it("links verified tidy content and separates exposure, behavior, recurrence and
   expect(JSON.stringify(result)).not.toContain(after);
   const withBehavior = learning(p, tasks, dirs, [{ ...observations[0]!, behaviorEvidence: "command-1" }]);
   expect(withBehavior.recurrence[0]).toMatchObject({ behaviorEvidence: 1, repeated: { total: 1, passed: 0 } });
+  const stages = path.join(dirs.get("seen")!, "stages/assemble-r1");
+  write(path.join(stages, "context-manifest.json"), JSON.stringify({ round: 1, items: [] }));
+  expect(learning(p, tasks, dirs, observations).loads[0]?.provided).toBeNull();
+  writeManifest(stages, buildManifest({ round: 1, items: [], candidates: [] }));
+  expect(learning(p, tasks, dirs, observations).loads[0]?.provided).toBe(false);
   undoReuse(p, update);
   expect(learning(p, tasks, dirs, observations).unmatched).toBe(3);
   fs.writeFileSync(path.join(p.paths.root, "tidy-history", update + ".json"), "{}");
@@ -151,6 +162,10 @@ it("joins validated recovery inputs only to explicit resumes, excluding follow-u
   }));
   for (const w of wakes)
     record(dir, "input", "a" + w.round, { round: w.round, attempt: "a" + w.round, head }, { resumed: false, userPrompt: "private prompt" });
+  record(dir, "review-input", "bad/1", { round: 1, head, attempt: "bad/1" }, { runtime: "codex" });
+  record(dir, "review-output", "bad/1", { round: 1, head, attempt: "bad/1" }, { ok: false });
+  record(dir, "review-input", "two/1", { round: 2, head, attempt: "two/1" }, { runtime: "claude-code" });
+  record(dir, "review-output", "two/1", { round: 2, head, attempt: "two/1" }, { ok: true });
   record(dir, "end", "3", { round: 3, head }, {});
   write(
     path.join(dir, "state.json"),
@@ -193,6 +208,10 @@ it("joins validated recovery inputs only to explicit resumes, excluding follow-u
     requiredAC: { passed: 2, total: 2 },
   });
   expect(JSON.stringify(report)).not.toContain("private");
+  const reviews = report.tasks[0]!.stages.filter((s) => s.stage === "review");
+  expect(reviews).toHaveLength(3);
+  expect(reviews).toContainEqual(expect.objectContaining({ attempt: "bad/1", ok: false, durationMs: expect.any(Number), tokens: {} }));
+  expect(reviews.filter((s) => s.attempt === "two/1")).toHaveLength(0);
 });
 
 it("associates a verified skill with a reviewed proposal and limits comparisons to an earlier baseline", () => {
@@ -225,9 +244,13 @@ it("associates a verified skill with a reviewed proposal and limits comparisons 
   const a = { ...row("before"), startedAt: "2000-01-01", endedAt: "2000-01-02" },
     b = row("after");
   const dir = path.join(p.paths.runs, "after");
-  write(
-    path.join(dir, "stages/assemble-r1/context-manifest.json"),
-    JSON.stringify({ round: 1, items: [{ kind: "skill", source, sha256: sha256Of(after.trim()), shown: true }] }),
+  writeManifest(
+    path.join(dir, "stages/assemble-r1"),
+    buildManifest({
+      round: 1,
+      items: [{ id: "skill:retry", kind: "skill", source, text: after.trim(), reason: "test", sha256: sha256Of(after.trim()) }],
+      candidates: [],
+    }),
   );
   const label = { case: "X", model: "codex/model", start, budget: "10", source: "test" as const, evidence: "test" };
   const { pairs } = comparisons(
@@ -249,4 +272,79 @@ it("associates a verified skill with a reviewed proposal and limits comparisons 
   expect(result.loads).toEqual([{ run: b.id, update, provided: true }]);
   expect(result.recurrence[0]?.beforeAfter).toHaveLength(1);
   expect(JSON.stringify(result)).not.toContain("private");
+});
+
+it("refuses a pair if one wake has missing model or runtime evidence", async () => {
+  const { buildTaskReport } = await import("../src/eval-tasks.js");
+  const { loadEvalRuns } = await import("../src/eval-metrics.js");
+  const p = env.project();
+  const at = "2026-12-18T00:00:00Z";
+  const wake = { round: 1, agent: "lead", at, ok: true, runtime: "codex", model: "model" };
+  const seed = (run: string, extra: object) =>
+    write(
+      path.join(p.paths.runs, run, "state.json"),
+      JSON.stringify({
+        run_id: run,
+        base_sha: start,
+        solo_agent: "lead",
+        started_at: at,
+        ended_at: at,
+        wakes: [wake, { ...wake, round: 2, ...extra }],
+      }),
+    );
+  seed("before", {});
+  const label = { case: "same", model: "codex/model", start, budget: "one", source: "test" as const, evidence: "test" };
+  const cases = [
+    { ...label, arm: "baseline" as const, run: "before" },
+    { ...label, arm: "candidate" as const, run: "after" },
+  ];
+  const count = () => buildTaskReport({ ...loadEvalRuns(p.paths.runs, "lead"), observations: { v: 1, cases, learning: [] } }).comparison.n;
+  seed("after", {});
+  expect(count()).toBe(1);
+  for (const extra of [{ runtime: undefined, model: undefined }, { runtime: undefined }, { model: undefined }]) {
+    seed("after", extra);
+    expect(count()).toBe(0);
+  }
+});
+
+it("lists pending proposals for selected origins without exposing their body", () => {
+  const p = env.project(),
+    event = "f".repeat(64);
+  for (const run of ["after", "other"])
+    write(
+      path.join(p.paths.root, "proposals/lessons", run + ".md"),
+      `---
+status: proposed
+date: 2026-12-01
+title: Pending
+proposed_by: lead
+run: ${run}
+evidence:
+  - mail: m1
+---
+private facts
+Recovery-ID: ${event}
+`,
+    );
+  const r = learning(p, [row("after")], new Map(), []);
+  expect(r.proposals).toMatchObject([{ origin: "after", record: "lessons/after", status: "proposed", accepted: false, events: [event] }]);
+  expect(JSON.stringify(r)).not.toContain("private facts");
+});
+
+it("marks corrupt resume evidence unknown, leaving optional missing rotations alone", async () => {
+  const { buildTaskReport } = await import("../src/eval-tasks.js");
+  const { loadEvalRuns } = await import("../src/eval-metrics.js");
+  const p = env.project(),
+    dir = path.join(p.paths.runs, "bad");
+  write(
+    path.join(dir, "state.json"),
+    JSON.stringify({ run_id: "bad", solo_agent: "lead", started_at: "2026-12-10", ended_at: "2026-12-11", wakes: [] }),
+  );
+  const read = () => buildTaskReport(loadEvalRuns(p.paths.runs, "lead")).summary.delivery.unknownSession;
+  write(path.join(dir, "log.jsonl"), '{"event":"start"}\n');
+  expect(read()).toBe(0);
+  for (const line of ["{broken", '{"event":"resume"}', "null"]) {
+    write(path.join(dir, "log.1.jsonl"), line);
+    expect(read()).toBe(1);
+  }
 });

@@ -24,9 +24,16 @@ export function trace(events: RecoveryEvent[]) {
   const reviewCalls = events
     .filter((e) => e.source === "review-input")
     .map((e) => {
-      const end = events.find((x) => x.source === "review-output" && x.attempt === e.attempt);
+      const end = e.attempt ? events.find((x) => x.source === "review-output" && x.attempt === e.attempt) : undefined;
       const ms = end ? Date.parse(end.at) - Date.parse(e.at) : NaN;
-      return { attempt: e.attempt, head: e.head, durationMs: ms >= 0 ? ms : null };
+      return {
+        round: e.round,
+        attempt: e.attempt,
+        head: e.head,
+        durationMs: ms >= 0 ? ms : null,
+        ok: typeof end?.data.ok === "boolean" ? end.data.ok : null,
+        runtime: typeof e.data.runtime === "string" ? e.data.runtime : null,
+      };
     });
   return { inputs, knowledge, reviewCalls };
 }

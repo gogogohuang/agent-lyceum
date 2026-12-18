@@ -3,6 +3,7 @@
  * Read-only and deterministic. One run is one task (a follow-up reopens the same run). Nothing is inferred
  * from names: a value the run did not record is `unknown` or n/a, never 0 or a success.
  */
+import { isDeepStrictEqual } from "node:util";
 import { comparisons, learning, type Observations } from "./eval-observations.js";
 import type { ResolvedProject } from "./config.js";
 import type { CheckCounts as Checks } from "./review-evidence.js";
@@ -54,12 +55,14 @@ function recoveryStatus(dir: string, state: RunState) {
 export interface TaskRow {
   delivery: ReturnType<typeof delivery>;
   classification: { playbook: string; fallback: string | null; model: string | null } | null;
-  stages: { stage: string; round: number; attempt: string | null; head: string | null; durationMs: number | null; tokens: TokensByRuntime }[];
+  stages: { stage: string; ok?: boolean | null; runtime?: string | null; round: number; attempt: string | null; head: string | null; durationMs: number | null; tokens: TokensByRuntime }[];
   recovery?: "present" | "missing" | "invalid";
   id: string;
   name?: string;
   mode: "solo" | "team";
   runtimes: string[];
+  modelCoverageComplete: boolean;
+  conflictingReviewIds: string[];
   startedAt?: string;
   endedAt?: string;
   elapsedMs: number | null;
@@ -237,9 +240,18 @@ function statuses(s: RunState, runtimeOf: (w: RunState["wakes"][number]) => stri
   };
 }
 
-/** This run's entries in the review ledger (spec 35.4), once per `review_id`, in the order they were written. */
-export function ledgerEntriesFor(entries: readonly LedgerEntry[], runId: string): LedgerEntry[] {
-  return [...new Map(entries.filter((e) => e.impl_run_id === runId).map((e) => [e.review_id, e])).values()];
+/** Count exact repeats once. No row wins when a review ID has conflicting evidence. */
+export function ledgerEntriesFor(entries: readonly LedgerEntry[], runId: string) {
+  const unique = new Map<string, LedgerEntry>();
+  const conflicts = new Set<string>();
+  for (const entry of entries) {
+    if (entry.impl_run_id !== runId) continue;
+    const prior = unique.get(entry.review_id);
+    if (!prior) unique.set(entry.review_id, entry);
+    else if (!isDeepStrictEqual(prior, entry)) conflicts.add(entry.review_id);
+  }
+  for (const id of conflicts) unique.delete(id);
+  return { entries: [...unique.values()], conflicts: [...conflicts].sort() };
 }
 
 /** The digest a review submitted now would see (spec 35 G-04); undefined when it cannot be computed. */
@@ -314,23 +326,29 @@ export function allWakes(s: RunState): RunState["wakes"] {
 export function loggedSendBacks(runDir: string, resumes?: number[]): number | null {
   let count: number | null = null;
   let pendingResume: number | undefined;
+  const boundaries: number[] = [];
   for (const name of ["log.1.jsonl", "log.jsonl"]) {
     const read = readRegularFileCappedNoFollow(path.join(runDir, name), LOG_LIMIT);
-    if (!read.ok) continue;
-    if (read.truncated) return null;
-    count ??= 0;
+    if (!read.ok && read.reason === "open_error:ENOENT") continue;
+    if (!read.ok || read.truncated) return null;
     for (const line of read.buf.toString("utf8").split("\n")) {
+      if (!line.trim()) continue;
       try {
         const row = JSON.parse(line);
+        if (typeof row?.event !== "string" || !row.event.trim()) return null;
+        if (row.event === "resume" && (!Number.isSafeInteger(row.rounds) || row.rounds < 0)) return null;
+        count ??= 0;
         if (SENT_BACK_EVENTS.has(row.event)) count++;
-        if (pendingResume !== undefined && row.event !== "reopen") resumes?.push(pendingResume);
-        pendingResume = row.event === "resume" && Number.isInteger(row.rounds) ? row.rounds : undefined;
+        if (pendingResume !== undefined && row.event !== "reopen") boundaries.push(pendingResume);
+        pendingResume = row.event === "resume" ? row.rounds : undefined;
       } catch {
-        // a torn or empty line says nothing
+        return null;
       }
     }
   }
-  if (pendingResume !== undefined) resumes?.push(pendingResume);
+  if (pendingResume !== undefined) boundaries.push(pendingResume);
+  // Publish only after both log segments have parsed successfully.
+  if (resumes) for (const round of boundaries) resumes.push(round);
   return count;
 }
 
@@ -373,19 +391,40 @@ function toRow(run: EvalRun, s: RunState, diagnostics: MetricsDiagnostics, ledge
   const rowBy = new Map((read?.rows ?? []).map((r) => [roundFromWakeId(r.wakeId, run.id)!, r]));
   const runtimeOf = (w: RunState["wakes"][number]): string | undefined => rowBy.get(w.round)?.runtime ?? w.runtime;
   const { retries, fallbacks } = retriesAndFallbacks(wakes, rowBy);
-  const reviews = ledgerEntriesFor(ledger.entries, run.id);
+  const { entries: reviews, conflicts } = ledgerEntriesFor(ledger.entries, run.id);
+  const reviewed = reviews.length > 0 || conflicts.length > 0;
+  const trustworthy = !ledger.corrupt && !ledger.error && !conflicts.length;
+  const writers = wakes.filter(w => w.ok && !w.read_only);
+  const independent = reviews.every(entry => {
+    if (entry.v !== 2) return true;
+    const prior = writers.filter(w => !w.at || !entry.at || !(Date.parse(w.at) > Date.parse(entry.at)));
+    return prior.length > 0 && prior.every(w => {
+      const rt = runtimeOf(w);
+      return rt && (!w.runtime || w.runtime === rt) && rt !== entry.reviewer_runtime.trim() &&
+        entry.impl_runtime.split(",").some(r => r.trim() === rt);
+    });
+  });
   const changesRequested = [...(s.reviews ?? []), ...reviews].filter((r) => r.verdict === "changes_requested").length;
   const recorded = statuses(s, runtimeOf);
   const digest = (head: string): string | undefined => (repoDir && run.runDir ? currentDigest(run.runDir, repoDir, head) : undefined);
   // What could not be read may hold a newer verdict, so no review result can be trusted then (the gate refuses too).
-  const review = ledger.corrupt || ledger.error ? "unknown" : (ledgerVerdict(s, reviews, runtimeOf, digest) ?? recorded.review);
+  const review = !trustworthy ? "unknown" : (ledgerVerdict(s, reviews, runtimeOf, digest) ?? recorded.review);
   const resumes: number[] = [];
   const sentBack = run.runDir ? loggedSendBacks(run.runDir, resumes) : null;
   const recovery = s.solo_agent && run.runDir ? recoveryStatus(run.runDir, s) : undefined;
   const history = recovery?.history ?? trace([]);
-  const { approvedReview, checks, ...status } = gateStatus(gate, ledger, run.id, reviews.length > 0);
-  const progress = delivery(s, reviews, !ledger.corrupt && !ledger.error, status.gate, status.gateReason,
+  const { approvedReview, checks, ...status } = gateStatus(gate, ledger, run.id, reviewed);
+  const progress = delivery(s, reviews, trustworthy && independent, status.gate, status.gateReason,
     approvedReview, checks, history, resumes, sentBack !== null);
+  // One successful call may be accounted for by a ledger entry. Preserve failed
+  // retries and unsubmitted calls separately, with no inferred token values.
+  const unlinked = new Set(history.reviewCalls);
+  const reviewStages = reviews.map(e => {
+    const call = [...history.reviewCalls].reverse().find(c => c.ok !== false && c.attempt?.startsWith(e.review_id + "/"));
+    if (call) unlinked.delete(call);
+    return { stage: "review", round: e.attempt_no, attempt: e.review_id, head: e.head, tokens: ledgerTokens([e]),
+      durationMs: call?.durationMs ?? null, ok: call?.ok ?? null, runtime: e.reviewer_runtime };
+  });
   const classifier = run.plan?.common_agent;
   const classifyTokens: TokensByRuntime = Object.create(null);
   if (classifier) {
@@ -403,6 +442,11 @@ function toRow(run: EvalRun, s: RunState, diagnostics: MetricsDiagnostics, ledge
     id: run.id,
     ...(recovery ? { recovery: recovery.status } : {}),
     delivery: progress,
+    conflictingReviewIds: conflicts,
+    modelCoverageComplete: wakes.length > 0 && wakes.every(w => {
+      const rt = runtimeOf(w);
+      return !!rt && !!w.model?.trim() && (!w.runtime || w.runtime === rt);
+    }),
     classification: run.plan ? { playbook: run.plan.playbook, fallback: run.plan.fallback_reason, model: classifier?.model ?? null } : null,
     stages: [
       ...(run.plan ? [{ stage: "classify", round: 0, attempt: null, head: null,
@@ -413,11 +457,9 @@ function toRow(run: EvalRun, s: RunState, diagnostics: MetricsDiagnostics, ledge
         return { stage: fix ? "fix" : "implement", round: w.round, attempt: input?.attempt ?? null, head: input?.head ?? null,
           durationMs: w.error === "interrupted" && !w.duration_ms ? null : w.duration_ms ?? null, tokens: attemptTokens([w], rowBy) };
       }),
-      ...reviews.map(e => {
-        const calls = history.reviewCalls.filter(c => c.attempt?.startsWith(e.review_id + "/"));
-        return { stage: "review", round: e.attempt_no, attempt: e.review_id, head: e.head, tokens: ledgerTokens([e]),
-          durationMs: calls.length && calls.every(c => c.durationMs !== null) ? calls.reduce((n,c) => n+c.durationMs!,0) : null };
-      }),
+      ...reviewStages,
+      ...[...unlinked].map(c => ({stage: "review", round: c.round, attempt: c.attempt ?? null, head: c.head ?? null,
+        durationMs: c.durationMs, ok: c.ok, runtime: c.runtime, tokens: {}})),
     ],
     ...(s.name ? { name: s.name } : {}),
     mode: s.solo_agent ? "solo" : "team",
@@ -444,7 +486,7 @@ function toRow(run: EvalRun, s: RunState, diagnostics: MetricsDiagnostics, ledge
     ...status,
     tokens: attemptTokens(wakes, rowBy),
     reviewTokens: ledgerTokens(reviews),
-    ...(reviews.length ? { reviewCost: "partial" as const } : {}),
+    ...(reviewed || unlinked.size ? { reviewCost: "partial" as const } : {}),
   };
 }
 

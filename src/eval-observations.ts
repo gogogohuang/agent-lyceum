@@ -9,6 +9,8 @@ import { parseMemoryFrontmatter, RETRIEVED_ENTRY_LIMIT } from "./memory-retrieva
 import { fraction } from "./eval-delivery.js";
 import type { TaskRow } from "./eval-tasks.js";
 import { isRealDir, readRegularFileCappedNoFollow } from "./fs-util.js";
+import { manifest } from "./eval-manifest.js";
+import { pendingProposals } from "./proposals.js";
 import { proposalsDir } from "./policy.js";
 import { proposalAudit } from "./tidy-sources.js";
 import { TOKEN_FIELDS } from "./wake-metrics.js";
@@ -113,7 +115,13 @@ export function comparisons(tasks: TaskRow[], cases: Observations["cases"]) {
     }
     const decision = t.gate === "passed" ? "pass" : t.gate === "rejected" ? "fail" : null;
     labels.push({ ...c, decision });
-    if (!c.model.includes("/") || t.delivery.base !== c.start || t.runtimes.length !== 1 || t.runtimes[0] !== c.model) {
+    if (
+      !t.modelCoverageComplete ||
+      !c.model.includes("/") ||
+      t.delivery.base !== c.start ||
+      t.runtimes.length !== 1 ||
+      t.runtimes[0] !== c.model
+    ) {
       unmatched.push(c.run);
       continue;
     }
@@ -165,11 +173,9 @@ const snapshot = z.object({
 const item = z.object({
   source: z.string(),
   score: z.number().optional(),
-  kind: z.string(),
   sha256: digest,
-  shown: z.boolean().nullable(),
 });
-const context = z.object({ round: z.number(), items: z.array(item) });
+const context = manifest.extend({ items: z.array(manifest.shape.items.element.extend(item.shape)) });
 type Update = {
   update: string;
   at: string;
@@ -297,7 +303,14 @@ export function learning(
   const { proposals, updates, unreadable, sources } = history(p);
   const selected = new Set(tasks.map((t) => t.id));
   const observedEvents = new Set(tasks.flatMap((t) => t.delivery.knowledge.map((e) => e.id)));
-  const proposalEvents = new Set(proposals.flatMap((r) => r.events));
+  // Pending Recovery-IDs are claims, never evidence of acceptance.
+  for (const pending of pendingProposals(p)) {
+    if (!selected.has(pending.run)) continue;
+    const record = pending.kind + "/" + pending.id;
+    const events = [...pending.body.matchAll(/^Recovery-ID: ([a-f0-9]{64})\s*$/gm)].map((match) => match[1]!);
+    proposals.push({ record, origin: pending.run, status: pending.problems.length ? "invalid" : "proposed", accepted: false, events });
+  }
+  const proposalEvents = new Set(proposals.filter((r) => r.accepted).flatMap((r) => r.events));
   for (const u of updates) u.events = u.events.filter((e) => observedEvents.has(e) || proposalEvents.has(e));
   const loads: { run: string; update: string; provided: boolean | null }[] = [];
   for (const task of tasks) {

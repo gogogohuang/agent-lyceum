@@ -1,5 +1,6 @@
 import path from "node:path";
-import { z } from "zod";
+import type { z } from "zod";
+import { manifest } from "./eval-manifest.js";
 import type { EvalRun } from "./eval-metrics.js";
 import { allWakes, attemptTokens, ledgerEntriesFor, loggedSendBacks, taskKind, type Ledger } from "./eval-tasks.js";
 import { pickEvalRunById } from "./eval-wakes.js";
@@ -8,22 +9,6 @@ import { loadRunState } from "./run-store.js";
 import { TOKEN_FIELDS, type WakeTokens, isTokenCount } from "./wake-metrics.js";
 import { readWakeMetricsForRun, roundFromWakeId } from "./wake-metrics-read.js";
 
-const manifest = z.object({
-  round: z.number(),
-  persona_selected: z.string().nullable(),
-  persona_override: z.string().nullable().optional(),
-  missing_skills: z.array(z.string()),
-  items: z.array(
-    z.object({
-      kind: z.enum(["persona", "memory", "skill", "instructions"]),
-      id: z.string(),
-      bytes: z.number().nonnegative(),
-      shown: z.boolean().nullable(),
-      origin: z.enum(["directive", "plan"]).optional(),
-      plan_id: z.string().optional(),
-    }),
-  ),
-});
 type SoloRun = EvalRun & { state: ReturnType<typeof loadRunState> };
 type ManifestGap = { run: string; round: number; reason: "missing" | "invalid" | "unreadable" };
 
@@ -149,10 +134,11 @@ function group(playbook: string, runs: SoloRun[], ledger: Ledger) {
     const dir = run.runDir!;
     const state = run.state;
     const plan = run.plan;
-    const reviews = ledgerEntriesFor(ledger.entries, run.id).filter((e) => e.v === 2);
+    const { entries, conflicts } = ledgerEntriesFor(ledger.entries, run.id);
+    const reviews = entries.filter((e) => e.v === 2);
     if (state.review) exhausted.push(state.review === "exhausted");
     if (state.review === "skipped") reasons.push(state.review_reason ?? "unknown");
-    if (reviews[0]?.verdict === "changes_requested" && reviews[1]) nextPass.push(reviews[1].verdict === "pass");
+    if (!conflicts.length && !ledger.corrupt && !ledger.error && reviews[0]?.verdict === "changes_requested" && reviews[1]) nextPass.push(reviews[1].verdict === "pass");
     for (const e of reviews) {
       if (e.findings) {
         findings += e.findings.nit + e.findings.blocking;

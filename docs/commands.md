@@ -469,6 +469,8 @@ Tokens are what each runtime reported, listed per runtime and never converted to
 
 #### Delivery, independent checks and learning
 
+Conflicting rows for one review ID and reviewer identities that contradict recorded writer runtimes invalidate first-pass and correction evidence. Failed review calls without a ledger row retain their observed duration and status. Missing usage stays unknown. Pairing requires runtime and model on every wake. Damaged logs leave recovery unknown. Pending proposals are listed separately from accepted evidence. A malformed context manifest cannot establish absence of Memory or Skill.
+
 `eval tasks -p demo --observations cases.json --json` optionally joins offline annotations. It never invokes a model. Without the file, only recorded observations are available. Use non-sensitive identifiers. The example is fictional.
 
 - `stages` links classification, each wake and each ledger review to its attempt, head, duration and per-runtime usage when recorded. The review duration sums recorded invocations only. Review cost remains partial. `delivery` includes stale gate signals, pipeline outcome, human review requirement, recovery links and decision/error IDs. A need for human review does not establish that a human intervened.

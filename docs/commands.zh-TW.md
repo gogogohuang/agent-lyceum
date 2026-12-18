@@ -469,6 +469,8 @@ Tokens are what each runtime reported, listed per runtime and never converted to
 
 #### 交付、獨立判定與學習成效
 
+同一審查 ID 有矛盾紀錄，或審查者與實際寫入者的 runtime 衝突時，首審及修正率排除該筆證據。失敗且沒有 ledger 的審查呼叫仍保留可觀測耗時和狀態，缺漏用量維持未知。配對要求每個 wake 都有 runtime 與模型。日誌損壞時，恢復狀態為未知。待審提案另列，不計入採納。格式錯誤的 manifest 無法證明未提供 Memory 或 Skill。
+
 `eval tasks -p demo --observations cases.json --json` 可選擇讀入離線標註。省略檔案時只報既有觀測值。報表不啟動模型。請用不含敏感資料的識別碼。下方為虛構範例。
 
 - `stages` 將分類、各次 wake 與 ledger 審查連到 attempt、head、耗時和各 runtime 用量。審查時間只加總有紀錄的呼叫，成本仍為 partial。`delivery` 列出過期訊號、pipeline 結果、人工審查需求、復原關聯與決策／錯誤 ID。需要人工審查不代表已介入。
