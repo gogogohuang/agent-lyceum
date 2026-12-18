@@ -166,30 +166,32 @@ function applied(agent: ResolvedAgent): Record<string, string> {
 /**
  * The one entry every adapter invocation goes through (spec 25.4.3, 25.19.1): refuses (returning a `config` failure, never
  * throwing, never spawning) when an allowance reaches a protected path or a backup would widen them; otherwise records
- * the `sandbox` event and calls `invoke`. An agent without `sandbox`, and a policy-override wake, go straight through.
+ * the `sandbox` event and calls `invoke`. Isolated wakes report the outer profile when the wrapper is built.
  */
 export async function invokeWithSandboxChecks(invoke: Invoker, input: WakeInput, base: ResolvedAgent, sink: SandboxSink, attempt: number): Promise<WakeResult> {
   const agent = input.agent;
-  if (!agent.sandbox || input.policy) return invoke(input);
+  if (!input.isolated && (!agent.sandbox || input.policy)) return invoke(input);
   const refuse = (reason: string): WakeResult => ({ ok: false, text: "", exitCode: null, timedOut: false, error: `sandbox refused: ${reason}`, kind: "config" });
   try {
-    const bad = sandboxRefusal(input, base);
+    const bad = input.policy ? undefined : sandboxRefusal(input, base);
     if (bad) {
       sink.event("sandbox-refused", { agent: agent.name, runtime: agent.runtime, reason: bad.reason, ...(bad.path ? { path: bad.path } : {}) });
       return refuse(bad.reason);
     }
     const s = agent.sandbox;
-    sink.event("sandbox", {
-      agent: agent.name,
-      runtime: agent.runtime,
-      model: agent.model,
-      attempt,
+    const fields = { agent: agent.name, runtime: agent.runtime, model: agent.model, attempt };
+    const requested = s && {
       write: s.write.map(canonicalPath),
       network: s.network,
       local_binding: s.localBinding,
       unix_sockets: s.unixSockets.map(canonicalPath),
-      applied: applied(agent),
-    });
+    };
+    if (input.isolated) {
+      return invoke({ ...input, observeSandbox: (profile) => {
+        sink.event("sandbox", { ...fields, role: input.isolated, requested, applied: profile });
+      } });
+    }
+    sink.event("sandbox", { ...fields, ...requested, applied: applied(agent) });
   } catch (e) {
     const reason = `${agent.name}: sandbox check failed: ${(e as Error).message}`;
     sink.event("sandbox-refused", { agent: agent.name, runtime: agent.runtime, reason });

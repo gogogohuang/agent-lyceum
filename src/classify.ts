@@ -119,11 +119,12 @@ async function request(i: AssembleWakeInput, prompt: string, plan: Plan, invoke:
 }
 
 export async function classify(
-  i: AssembleWakeInput,
+  i: AssembleWakeInput & { isolated?: boolean },
   log: Parameters<typeof stageLogger>[0],
   invoke: Invoker = realInvoker,
   signal?: AbortSignal,
 ): Promise<Plan> {
+  if (i.isolated && i.project.pipeline.commonAgent) throw new Error("Launch refused: isolation does not support solo.pipeline.common_agent");
   const stage = stageLogger(log);
   const existing = readPlan(i.runDir);
   const reused = !!existing;

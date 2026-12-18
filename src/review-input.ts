@@ -5,6 +5,17 @@ import path from "node:path";
 
 /** Spec 35: the reviewer sees the original requirements, not a summary the implementer wrote. */
 export const REQUIREMENTS_LIMIT = 256 * 1024;
+/** The diff, or undefined when it is over the limit (only trusted reviewers can fall back to Git). */
+export function diffOrUndefined(dir: string, base: string, head: string): string | undefined {
+  try {
+    const d = execFileSync("git", ["diff", base, head], { cwd: dir, maxBuffer: REQUIREMENTS_LIMIT + 1, stdio: ["ignore", "pipe", "pipe"], encoding: "utf8" });
+    return Buffer.byteLength(d) > REQUIREMENTS_LIMIT ? undefined : d;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOBUFS") return undefined;
+    throw e;
+  }
+}
+
 const REPO_FILES = ["AGENTS.md", "CLAUDE.md"] as const;
 
 export interface RequirementPart {

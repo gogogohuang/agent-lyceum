@@ -1,6 +1,6 @@
 # 目錄結構
 
-**執行前請確認信任範圍。** Agent 和 reviewer 可能讀取其他專案與憑證，並將資料傳給模型供應商。只有接受此風險時，才在 home 的 `team.yaml` 頂層加入 `runtime_access: i-trust-this-host-and-providers-without-read-isolation`。未設定或填入 `require-read-isolation` 時會拒絕啟動。context roots 與 sharedMemory 僅用於選取輸入。 [#286](specs/37-trusted-environment.md)
+**執行前請確認信任範圍。** Agent 和 reviewer 可能讀取其他專案與憑證，並將資料傳給模型供應商。只有接受此風險時，才在 home 的 `team.yaml` 頂層加入 `runtime_access: i-trust-this-host-and-providers-without-read-isolation`。未設定時拒絕啟動。使用獨立審查及本機模型轉送服務的 [macOS Solo](specs/37-trusted-environment.md) 可選 `require-read-isolation`。context roots 與 sharedMemory 僅用於選取輸入。 [#286](specs/37-trusted-environment.md)
 
 ```
 ~/agent-lyceum-config/

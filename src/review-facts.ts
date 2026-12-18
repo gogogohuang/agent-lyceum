@@ -1,13 +1,14 @@
 import { criteria, digestOf, storedError, type Target } from "./review-evidence.js";
+import { isolationScopeProblem } from "./isolation.js";
 import { commandPassed } from "./verify.js";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { loadProjectRaw, type ResolvedProject, resolveProject } from "./config.js";
+import { loadGlobal, loadProjectRaw, type ResolvedProject, resolveProject } from "./config.js";
 import { evaluateReviewGate, type GateFacts, type GateReason } from "./delivery-gate.js";
 import type { LedgerEntry } from "./review-ledger.js";
 import { NAME_RE } from "./paths.js";
-import { collectRequirements, inputDigest, type RequirementPart, RequirementsNotText, RequirementsTooLarge } from "./review-input.js";
+import { collectRequirements, diffOrUndefined, inputDigest, type RequirementPart, RequirementsNotText, RequirementsTooLarge } from "./review-input.js";
 import { ledgerPath, readLedger } from "./review-ledger.js";
 import { loadRunState, type RunState } from "./run-store.js";
 import { readWakeMetricsForRun, roundFromWakeId } from "./wake-metrics-read.js";
@@ -21,6 +22,8 @@ export type GateOutcomeReason = GateReason | FactsProblemCode;
 export type GateOutcome = { ok: true; entry: LedgerEntry } | { ok: false; reason: GateOutcomeReason; detail: string };
 
 export interface CollectedFacts {
+  /** The exact diff checked by the gate. Isolated reviewers cannot access Git. */
+  isolatedDiff?: string;
   target?: Target;
   checks?: import("./review-evidence.js").CheckCounts;
   verifyError?: string;
@@ -136,13 +139,28 @@ export function collectFacts(input: { home: string; project: string; implRunId: 
     if (solo) {
       const commands = project.verify?.commands ?? [];
       const required = criteria(parts);
-      if (!required.length) out.verifyError = "Empty task or follow-up";
+      const scopeProblem = state.isolated && isolationScopeProblem(project);
+      if (!!state.isolated !== (loadGlobal(input.home).runtime_access === "require-read-isolation")) out.verifyError = "Isolation mode changed";
+      else if (scopeProblem) out.verifyError = scopeProblem;
+      else if (!required.length) out.verifyError = "Empty task or follow-up";
       else if (!commands.length || !last?.passed || last.commands_digest !== digestOf(commands) ||
           last.commands.length !== commands.length || last.commands.some((r, i) => !commandPassed(r) || r.name !== commands[i]?.name || r.command_digest !== digestOf(commands[i]))) {
         out.verifyError = "Missing, failed or changed verify commands";
       } else if (last.head !== rb.head || last.diff_hash !== headTree || last.input_digest !== out.facts.inputDigest) {
         out.verifyError = "Verify is not bound to this head, tree and requirements digest";
       } else {
+        if (state.isolated) {
+          try {
+            out.isolatedDiff = diffOrUndefined(projectDir, out.patchBase ?? rb.base, rb.head);
+            if (out.isolatedDiff === undefined) out.verifyError = "Isolated review requires a complete diff (maximum 256 KiB). Split the change before review.";
+          } catch {
+            out.verifyError = "Cannot read the complete diff for isolated review";
+          }
+          if (out.verifyError) {
+            solo.error = out.verifyError;
+            return out;
+          }
+        }
         out.target = { head: rb.head, tree: headTree, input_digest: out.facts.inputDigest, required,
           verify_index: state.verify!.length, verify_digest: digestOf(last) };
         const entry = ledger.entries.filter(e => e.impl_run_id === run.id).at(-1);

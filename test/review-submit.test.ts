@@ -692,3 +692,27 @@ describe("submitReview", () => {
     onlyMainWorktree();
   });
 });
+
+it("refuses a large deletion before isolated review and invalidates a previous pass", async () => {
+  setup({ teamRun: false });
+  const base = fx.fix("large.txt", "removed\n".repeat(40000));
+  git(fx.env.repo, "checkout", "-q", loadRunState(fx.runDir).result_branch!.branch);
+  git(fx.env.repo, "rm", "large.txt");
+  fx.fix("src/web/a.txt", "after deletion\n");
+  fx.setState(s => { s.result_branch!.base = base; });
+  const input = { home: fx.env.home, project: "demo", implRunId: fx.runId };
+  expect((await submit(async i => {
+    expect(i.userPrompt).toContain("The diff is large");
+    return evidenceReply(i.userPrompt);
+  })).ok).toBe(true);
+  expect(gateWithFacts(collectFacts(input)).ok).toBe(true);
+  const config = path.join(fx.env.home, "team.yaml");
+  fs.writeFileSync(config, fs.readFileSync(config, "utf8").replace(/^runtime_access: .*/m, "runtime_access: require-read-isolation"));
+  fx.setState(s => { s.isolated = true; });
+  const facts = collectFacts(input);
+  expect(gateWithFacts(facts).ok).toBe(false);
+  expect(facts.target).toBeUndefined();
+  expect(await submit(async () => { throw new Error("unexpected review"); })).toMatchObject({
+    ok: false, detail: expect.stringContaining("256 KiB"),
+  });
+});

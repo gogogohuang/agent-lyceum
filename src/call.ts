@@ -1,7 +1,7 @@
 import { requireRuntimeAccess } from "./runtime-access.js";
 import fs from "node:fs";
 import path from "node:path";
-import { invokeWithSandboxChecks } from "./sandbox-invocation.js";
+import { invokeWithSandboxChecks, type SandboxSink } from "./sandbox-invocation.js";
 import { realInvoker, type Invoker, type WakeResult } from "./adapters/index.js";
 import { must } from "./assert.js";
 import { ConfigError, loadGlobal, loadProjectRaw, resolveProjectFrom, type ResolvedAgent, type ResolvedProject } from "./config.js";
@@ -21,6 +21,8 @@ export const CALL_PROJECT = "(call)";
 export const callsDir = (home: string): string => path.join(home, "calls");
 
 export interface CallOptions {
+  isolatedReview?: boolean;
+  sandboxSink?: SandboxSink;
   /** Keep Solo review attempts off every runtime used for implementation. */
   allowRuntime?: (runtime: string) => boolean;
   home: string;
@@ -226,7 +228,7 @@ export async function callAgent(o: CallOptions): Promise<CallResult> {
   if (!o.task.trim()) throw new Error("No task given: pass it as text or with --task-file.");
   const ref = o.project ? resolveProjectRef(o.home, o.project) : undefined;
 
-  requireRuntimeAccess(o.home);
+  requireRuntimeAccess(o.home, o.isolatedReview && o.readOnly);
   const callId = newRunId();
   const callDir = path.join(callsDir(o.home), callId);
   // Two projects may each define their own agent of one name; "." cannot occur in a name, so the keys never collide.
@@ -287,6 +289,7 @@ export async function callAgent(o: CallOptions): Promise<CallResult> {
           {
             project,
             agent: agentForCandidate(agent, c),
+            ...(o.isolatedReview ? { isolated: "review" as const } : {}),
             workDir: callDir,
             systemPrompt: buildSoloSystemPrompt(project, agent, { readOnly: o.readOnly }),
             userPrompt,
@@ -296,7 +299,7 @@ export async function callAgent(o: CallOptions): Promise<CallResult> {
             ...(policy ? { policy } : {}),
           },
           agent,
-          { event: (name, fields) => say(JSON.stringify({ event: name, ...fields })) },
+          o.sandboxSink ?? { event: (name, fields) => say(JSON.stringify({ event: name, ...fields })) },
           ctx.attempt,
         ).catch((e: Error) => ({ ok: false, text: "", exitCode: null, timedOut: false, error: e.message }));
       },

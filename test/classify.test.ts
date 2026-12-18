@@ -115,3 +115,9 @@ it("skips the model without common_agent or complete guidelines", async () => {
   expect((await classify(other, vi.fn(), invoke)).playbook_guideline.fix).toBe("missing");
   expect(invoke).not.toHaveBeenCalled();
 });
+
+it("never starts a common agent for a pinned isolated run even on a now trusted host", async () => {
+  const invoke = vi.fn();
+  await expect(classify({ ...setup(), isolated: true }, vi.fn(), invoke)).rejects.toThrow(/common_agent/);
+  expect(invoke).not.toHaveBeenCalled();
+});

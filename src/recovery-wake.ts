@@ -80,6 +80,7 @@ export function importNotes(dir: string, memory: string, cwd: string, loc: Attem
   if (!fs.existsSync(file)) return "absent";
   if (!isRealDir(memory)) throw new Error("Unsafe recovery memory");
   const body = requiredText(file, 32 * 1024);
+  if (!body.trim()) return "absent";
   const known = new Set(readRecovery(dir).map((r) => r.id));
   let ordinal = 0;
   for (const [n, line] of body.split("\n").entries()) {
@@ -155,7 +156,14 @@ At each decision or mistake include kind, scope, related (array of earlier event
 decision: context, options:string[], decision, reason, tradeoffs.
 error or correction: expected, actual, trigger, impact, cause (null if unknown), before:string[], after:string[], prevention. Other fields are strings.
 For knowledge proposals cite a confirmed decision or correction in the body as Recovery-ID: <event ID>. For a new entry compute its ID as lowercase SHA-256 of compact UTF-8 JSON [${JSON.stringify(state.run_id)},kind,"${loc.attempt}/N"] where N is the zero-based non-blank line number.\n`;
-  return { status, prompt };
+  // Persist across failed attempts and dispatcher restarts. Grant only this
+  // pre-created file to the child, never its siblings or the recovery ledger.
+  if (!state.isolated) return { status, prompt };
+  fs.mkdirSync(memory, { recursive: true, mode: 0o700 });
+  if (fs.realpathSync(memory) !== memory) throw new Error("Unsafe isolated recovery staging directory");
+  const recoveryFile = notesFile(memory, loc.attempt);
+  fs.writeFileSync(recoveryFile, "", { flag: "wx", mode: 0o600 });
+  return { status, prompt, recoveryFile };
 }
 
 export function observe(dir: string, role: "impl" | "review", loc: Attempt, extra: Record<string, unknown>, invoke: Invoker, onFailure?: (error: unknown) => void): Invoker {

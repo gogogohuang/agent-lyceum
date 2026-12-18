@@ -1,7 +1,9 @@
 import { resolveProject } from "./config.js";
 import { reviewContext } from "./review-context.js";
 import { evidenceError, instructions } from "./review-evidence.js";
-import { runtimeAccess } from "./runtime-access.js";
+import { requireRuntimeAccess } from "./runtime-access.js";
+import { createRunLog } from "./run-log.js";
+import { checkIsolation } from "./isolation.js";
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
@@ -15,7 +17,7 @@ import type { GateReason } from "./delivery-gate.js";
 import { collectFacts, type FactsProblem } from "./review-facts.js";
 import { atomicWrite, isRealDir } from "./fs-util.js";
 import { checkVerdict, countFindings, parseFindings } from "./review-findings.js";
-import { buildReviewPrompt, REQUIREMENTS_LIMIT } from "./review-input.js";
+import { buildReviewPrompt, diffOrUndefined } from "./review-input.js";
 import { appendEntry, attemptsFor, deliveryEntries, LedgerCorruptError, type LedgerEntry, ledgerPath, LedgerEntrySchema, readLedger, ReviewLimitError } from "./review-ledger.js";
 
 /** Why a review is not sent (spec 35 G-02, G-03, G-08, G-09, G-10): the reviewer is never called. */
@@ -57,17 +59,6 @@ export function parseVerdict(text: string): Verdict | undefined {
 
 function git(dir: string, args: string[], maxBuffer = 16 * 1024 * 1024): string {
   return execFileSync("git", args, { cwd: dir, maxBuffer, stdio: ["ignore", "pipe", "pipe"], encoding: "utf8" });
-}
-
-/** The diff, or undefined when it is over the limit (the reviewer is then told to read it with git; spec 35 G-04). */
-function diffOrUndefined(dir: string, base: string, head: string): string | undefined {
-  try {
-    const d = git(dir, ["diff", base, head], REQUIREMENTS_LIMIT + 1);
-    return Buffer.byteLength(d) > REQUIREMENTS_LIMIT ? undefined : d;
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOBUFS") return undefined;
-    throw e;
-  }
 }
 
 /** refname → object id of every ref in the repository. */
@@ -146,13 +137,21 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
   const digest = c.facts.inputDigest;
   if (!requirements || !digest) return no("requirements-unreadable", `The requirements of run ${run.id} could not be read.`);
 
-  const access = runtimeAccess(o.home);
-  if (!access.allowed) return no("runtime-policy", access.message);
+  const isolated = c.state?.isolated;
+  try {
+    requireRuntimeAccess(o.home, isolated);
+    if (isolated) {
+      if (!solo) return no("runtime-policy", "Isolation requires Solo review");
+      checkIsolation(resolveCallAgent(o.home, o.reviewer, o.project));
+    }
+  } catch (error) {
+    return no("runtime-policy", (error as Error).message);
+  }
   const reviewId = (o.idGen ?? randomUUID)();
   const repo = c.projectDir;
   // Outside the agent-lyceum home on purpose: a call refuses a directory inside the home (it could reach other agents' files).
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "agent-lyceum-review-"));
-  const checkout = path.join(scratch, "checkout");
+  const checkout = path.join(isolated ? fs.realpathSync(scratch) : scratch, "checkout");
   try {
     if (solo) {
       if (!/^[\w-][\w.-]*$/.test(reviewId) || c.facts.ledger.entries.some(e => e.review_id === reviewId)) return no("voided", "invalid or reused review ID");
@@ -171,9 +170,10 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
       const manifest = { review_id: reviewId, delivery_id: solo.delivery, head, base: from, input_digest: digest, ...assembled.manifest };
       atomicWrite(path.join(c.runDir, `review-context-${reviewId}.json`), JSON.stringify(manifest, null, 2));
     }
-    const prompt = buildReviewPrompt({ context, parts: requirements, base: from, head, diffStat: git(repo, ["diff", "--stat", from, head]), diff: diffOrUndefined(repo, from, head), digest, structured });
+    const prompt = buildReviewPrompt({ context, parts: requirements, base: from, head, diffStat: git(repo, ["diff", "--stat", from, head]), diff: isolated ? c.isolatedDiff : diffOrUndefined(repo, from, head), digest, structured });
     if (c.target) prompt.system += "\n" + instructions(c.target, reviewId, c.state!.verify!.at(-1)!);
     const where = [
+      isolated ? `The change is checked out at \`${checkout}\` (detached at head ${head}). Read files by absolute path. Use the supplied diff. Git metadata is isolated.` :
       `The change is checked out at \`${checkout}\` (detached at head ${head}). You start in an empty folder: read the files there by path, and run git as \`git -C ${checkout} …\`.`,
       "Leave that checkout exactly as it is: no edits, no new files, no commits, no branches. Any change voids this review.",
     ].join("\n");
@@ -195,6 +195,8 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
       agentProject: o.project,
       task: `${prompt.system}\n\n${where}\n\n${prompt.user}`,
       dir: checkout,
+      isolatedReview: isolated,
+      sandboxSink: isolated ? { event: createRunLog(path.join(c.runDir, "log.jsonl"), resolveProject(o.home, o.project).dispatcher.log_max_bytes) } : undefined,
       readOnly: true,
       invoker,
       signal: o.signal,

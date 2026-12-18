@@ -1,3 +1,5 @@
+import { checkedTree, isolatedProcess, isolationScratch } from "./isolation.js";
+import { requireRuntimeAccess } from "./runtime-access.js";
 import { maskCredentials } from "./redaction.js";
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
@@ -23,6 +25,7 @@ export function tailText(buf: Buffer, max: number): string {
 }
 
 export interface RunCommandOptions {
+  launch?: ReturnType<typeof isolatedProcess>;
   cwd: string;
   timeoutSec: number;
   signal?: AbortSignal;
@@ -49,7 +52,7 @@ export function runCommand(run: string, opts: RunCommandOptions): Promise<Comman
     const started = Date.now();
     let child: ChildProcess;
     try {
-      child = spawn("sh", ["-c", run], { cwd: opts.cwd, stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32" });
+      child = spawn(opts.launch?.cmd ?? "sh", opts.launch?.args ?? ["-c", run], { env: opts.launch?.env, cwd: opts.cwd, stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32" });
     } catch (e) {
       return resolve({ cancelled: false, exit: null, ms: 0, timedOut: false, error: (e as Error).message, output: Buffer.alloc(0) });
     }
@@ -142,33 +145,52 @@ export function nextLogNumber(runDir: string, records: VerifyRecord[] | undefine
 export type VerifyOutcome = { cancelled: true } | { cancelled: false; passed: boolean; commands: VerifyCommandRecord[]; tails: Record<string, string>; failed?: VerifyCommandRecord };
 
 export interface VerifyHooks {
+  sandbox?: (name: string, applied: ReturnType<typeof isolatedProcess>["applied"]) => void;
   start?: (name: string) => void;
   end?: (c: VerifyCommandRecord) => void;
 }
 
 /** Run the commands in order, stopping at the first failure (fail-fast). Cancelling gives no verdict. */
-export async function runVerify(verify: VerifySettings, runDir: string, records: VerifyRecord[] | undefined, opts: { cwd: string; signal?: AbortSignal; killGraceMs?: number; settleWaitMs?: number }, hooks: VerifyHooks = {}): Promise<VerifyOutcome> {
-  const commands: VerifyCommandRecord[] = [];
-  const tails: Record<string, string> = {};
-  let n = nextLogNumber(runDir, records);
-  for (const c of verify.commands) {
-    const rel = `${VERIFY_DIR}/${n++}-${c.name}.log`;
-    hooks.start?.(c.name);
-    const r = await runCommand(c.run, { cwd: opts.cwd, timeoutSec: c.timeout_sec, signal: opts.signal, killGraceMs: opts.killGraceMs, settleWaitMs: opts.settleWaitMs });
-    if (r.cancelled) return { cancelled: true };
-    const safeOutput = Buffer.from(maskCredentials(r.output.toString("utf8")));
-    const body = logBody(safeOutput);
-    fs.mkdirSync(path.join(runDir, VERIFY_DIR), { recursive: true });
-    atomicWrite(path.join(runDir, rel), body);
-    const rec: VerifyCommandRecord = { name: c.name, exit: r.exit, ms: r.ms, timed_out: r.timedOut, log: rel, ...(r.error ? { error: r.error } : {}) };
-    if (!commandPassed(rec)) rec.fingerprint = failureFingerprint(rec, tailText(r.output, FINGERPRINT_WINDOW_BYTES), fingerprintPaths(opts.cwd, runDir));
-    commands.push(rec);
-    tails[c.name] = tailText(safeOutput, VERIFY_TAIL_BYTES).replace(/\r\n/g, "\n");
-    hooks.end?.(rec);
-    if (!commandPassed(rec)) return { cancelled: false, passed: false, commands, tails, failed: rec };
+export async function runVerify(verify: VerifySettings, runDir: string, records: VerifyRecord[] | undefined, opts: { cwd: string; access?: { home: string; isolated: boolean; root?: string }; signal?: AbortSignal; killGraceMs?: number; settleWaitMs?: number }, hooks: VerifyHooks = {}): Promise<VerifyOutcome> {
+  const scratch = opts.access?.isolated ? isolationScratch() : undefined;
+  try {
+    return await execute();
+  } finally {
+    if (scratch) fs.rmSync(scratch, { recursive: true, force: true });
   }
-  if (opts.signal?.aborted) return { cancelled: true };
-  return { cancelled: false, passed: true, commands, tails };
+
+  async function execute(): Promise<VerifyOutcome> {
+    const commands: VerifyCommandRecord[] = [];
+    const tails: Record<string, string> = {};
+    let n = nextLogNumber(runDir, records);
+    for (const c of verify.commands) {
+      const rel = `${VERIFY_DIR}/${n++}-${c.name}.log`;
+      hooks.start?.(c.name);
+      let r: CommandResult;
+      try {
+        if (opts.access) requireRuntimeAccess(opts.access.home, opts.access.isolated);
+        if (scratch && opts.cwd !== opts.access?.root) throw new Error("Launch refused: isolated verify requires the worktree root");
+        const launch = scratch ? isolatedProcess({ scratch, repo: checkedTree(opts.cwd) }, "/bin/sh", ["-c", c.run]) : undefined;
+        if (launch) hooks.sandbox?.(c.name, launch.applied);
+        r = await runCommand(c.run, { launch, cwd: opts.cwd, timeoutSec: c.timeout_sec, signal: opts.signal, killGraceMs: opts.killGraceMs, settleWaitMs: opts.settleWaitMs });
+      } catch (error) {
+        r = { cancelled: false, exit: null, ms: 0, timedOut: false, error: (error as Error).message, output: Buffer.alloc(0) };
+      }
+      if (r.cancelled) return { cancelled: true };
+      const safeOutput = Buffer.from(maskCredentials(r.output.toString("utf8")));
+      const body = logBody(safeOutput);
+      fs.mkdirSync(path.join(runDir, VERIFY_DIR), { recursive: true });
+      atomicWrite(path.join(runDir, rel), body);
+      const rec: VerifyCommandRecord = { name: c.name, exit: r.exit, ms: r.ms, timed_out: r.timedOut, log: rel, ...(r.error ? { error: r.error } : {}) };
+      if (!commandPassed(rec)) rec.fingerprint = failureFingerprint(rec, tailText(r.output, FINGERPRINT_WINDOW_BYTES), fingerprintPaths(opts.cwd, runDir));
+      commands.push(rec);
+      tails[c.name] = tailText(safeOutput, VERIFY_TAIL_BYTES).replace(/\r\n/g, "\n");
+      hooks.end?.(rec);
+      if (!commandPassed(rec)) return { cancelled: false, passed: false, commands, tails, failed: rec };
+    }
+    if (opts.signal?.aborted) return { cancelled: true };
+    return { cancelled: false, passed: true, commands, tails };
+  }
 }
 
 export const commandPassed = (c: VerifyCommandRecord): boolean => c.exit === 0 && !c.timed_out && !c.error;
