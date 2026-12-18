@@ -2,7 +2,7 @@
 
 [![npm version](https://img.shields.io/npm/v/agent-lyceum)](https://www.npmjs.com/package/agent-lyceum)
 
-**English** | [繁體中文](README.zh-TW.md)
+**English** | [繁體中文](README.zh-TW.md) | [Technical overview (Traditional Chinese)](https://gogogohuang.github.io/agent-lyceum/)
 
 Give a task to a **team of agents** (Claude Code, Codex and/or Cursor) instead of one overloaded session. A lead splits the work, specialists such as a frontend dev, a reviewer or a PM do their part in your repo, and the run ends when the lead says it is done.
 

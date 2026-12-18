@@ -2,7 +2,7 @@
 
 [![npm version](https://img.shields.io/npm/v/agent-lyceum)](https://www.npmjs.com/package/agent-lyceum)
 
-[English](README.md) | **繁體中文**
+[English](README.md) | **繁體中文** | [技術概覽](https://gogogohuang.github.io/agent-lyceum/)
 
 把任務交給一個 **agent 團隊**（Claude Code、Codex 和／或 Cursor），而不是塞給單一個負荷過重的 session。lead 拆分工作，前端、reviewer、PM 等專長角色在你的 repo 裡各做各的，lead 回報 done 即結束。
 
