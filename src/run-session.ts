@@ -37,7 +37,8 @@ import { memoryRetrievalIds, memoryRetrievalItems, memoryRetrievalQuery } from "
 import { classify } from "./classify.js";
 import type { Plan } from "./plan.js";
 import { assembleWake, PIPELINE_MEMORY_DEFAULTS } from "./assemble-wake.js";
-import { sha256Of, type ContextManifest, sealManifest, writeManifest, type BuiltManifest } from "./context-manifest.js";
+import { knowledgeFor, recordKnowledge } from "./knowledge.js";
+import { buildManifest, sha256Of, type ContextManifest, sealManifest, writeManifest, type BuiltManifest } from "./context-manifest.js";
 import { stageLogger } from "./stage-log.js";
 import { retrieveMemory, type MemoryRetrievalResult } from "./memory-retrieval.js";
 import { buildSystemPromptParts, buildUserPromptWithSelection, pickMessages } from "./prompt.js";
@@ -1151,6 +1152,19 @@ export class RunSession {
         memoryRetrievalMetric = { error: "exception" };
       }
     }
+    let extraManifest: BuiltManifest | undefined;
+    if (!opts.tidy && !state.tidy && project.solo !== "call" && !state.review_target) {
+      const task = userTask?.text ?? "";
+      const query = task + "\n" + memoryRetrievalQuery(unread);
+      const role = roleOfName(project.agents, agent.name);
+      const knowledge = knowledgeFor(project, query, assembledSkills.map(s => s.name), role.endsWith("-reviewer") ? role : undefined, taskDirectives(task).skills);
+      if (knowledge.items.length || knowledge.warnings.length) {
+        retrievedMemories.push(...knowledge.items);
+        const manifest = assembled?.manifest ?? buildManifest({ round: state.rounds + 1, items: [], candidates: [] });
+        if (!assembled) extraManifest = manifest;
+        recordKnowledge(manifest, knowledge);
+      }
+    }
     const userBuilt = buildUserPromptWithSelection(
       project,
       agent,
@@ -1171,6 +1185,15 @@ export class RunSession {
           : coordinate && state.implementers?.length ? this.completionBlock() : undefined,
       },
     );
+    if (extraManifest) {
+      const dropped = new Set(userBuilt.selection.excluded.map(x => x.id));
+      const dir = path.join(runDir, "stages", "knowledge-r" + (state.rounds + 1), agent.name);
+      try {
+        writeManifest(dir, sealManifest(extraManifest, dropped));
+      } catch {
+        log("warning", { message: "Could not persist optional knowledge manifest" });
+      }
+    }
     let recoveryManifest: ContextManifest | undefined;
     if (assembled) {
       // The selector runs after assembly. Seal the manifest with what it dropped and write it once: the record on disk never claims
