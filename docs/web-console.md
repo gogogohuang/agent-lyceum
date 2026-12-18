@@ -6,7 +6,8 @@ Run every agent-lyceum command from the `status --web` page. Local use only; see
 
 | CLI | In the page |
 | --- | --- |
-| `run` | A project page, **新任務** |
+| `run` | **Team** → **新增 Team 任務**. Single-member projects use Solo. |
+| `run --agent <name>` | **Solo** → **新增 Solo 任務**. Choose a project member. The page shows the owner, wake history and independent review result. |
 | `resume` (follow-up, continue) | A project page, **續跑／追問** on a run that is not running |
 | `resume --answer` | A project page, **回答問題** on a run that is waiting |
 | `clear` | A project page, **刪除這次任務** |

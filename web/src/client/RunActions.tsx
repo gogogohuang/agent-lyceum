@@ -1,3 +1,4 @@
+import type { Mode } from "./modes";
 import { useState } from "react";
 import type { CommandId } from "../commands";
 import type { Run } from "../types";
@@ -11,18 +12,26 @@ type Open = { id: CommandId; initial?: Record<string, unknown>; title?: string }
 
 const btn = "min-h-11 rounded-lg border border-line bg-paper px-3 text-sm hover:bg-wall focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-signal disabled:cursor-not-allowed disabled:opacity-50";
 
-export function RunActions({ project, run }: { project: string; run?: Run }) {
+export function RunActions({ project, run, mode, roster }: { project: string; run?: Run; mode: Mode; roster: string[] }) {
   const [open, setOpen] = useState<Open>();
   const close = () => setOpen(undefined);
+  const solo = mode === "solo";
+  const title = solo ? "新增 Solo 任務" : "新增 Team 任務";
+  const owner = run?.solo_agent && roster.includes(run.solo_agent) ? run.solo_agent : roster.length === 1 ? roster[0] : undefined;
   const idle = isIdleRun(run);
   const waiting = !!run?.ask && run.ask.unanswered > 0;
   const locked = isRunControlLocked(run);
   return (
     <>
       <div role="toolbar" aria-label="操作" className="flex flex-wrap gap-2">
-        <button type="button" className={btn} disabled={locked} onClick={() => setOpen({ id: "run" })}>
-          新任務
-        </button>
+        {!solo && roster.length === 1 ? (
+          <p className="basis-full text-sm text-ink/70">這個專案只有一位成員，請切到 Solo 新增任務。</p>
+        ) : (
+          <button type="button" className="min-h-11 rounded-lg bg-signal px-4 text-sm font-semibold text-paper hover:opacity-85 disabled:opacity-50"
+            disabled={locked || roster.length === 0} onClick={() => setOpen({ id: "run", title, initial: solo ? { agent: owner } : undefined })}>
+            {title}
+          </button>
+        )}
         {waiting && run && (
           <button type="button" className={`${btn} border-warn/60 bg-warn-soft text-warn`} disabled={locked} onClick={() => setOpen("answer")}>
             回答問題（{run.ask?.unanswered}）
@@ -51,7 +60,9 @@ export function RunActions({ project, run }: { project: string; run?: Run }) {
         </button>
         {locked && <p className="text-pretty basis-full text-sm text-ink/70">這個任務已 tidy，除了刪除以外不能再操作。</p>}
       </div>
-      {open && open !== "answer" && open !== "reports" && <CommandDialog id={open.id} open fixed={{ project }} initial={open.initial} onShortResult={forgetDeletedSummaries} onClose={close} />}
+      {open && open !== "answer" && open !== "reports" && <CommandDialog id={open.id} open title={open.title}
+        fixed={open.id === "run" && !solo ? { project, agent: "" } : { project }}
+        fieldOptions={open.id === "run" && solo ? { agent: roster } : undefined} initial={open.initial} onShortResult={forgetDeletedSummaries} onClose={close} />}
       {run && <ReportsDialog project={project} runId={run.run_id} open={open === "reports"} onClose={close} />}
       {run && <AnswerDialog project={project} runId={run.run_id} open={open === "answer"} onClose={close} />}
     </>

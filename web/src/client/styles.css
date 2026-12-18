@@ -1,15 +1,15 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 
-/* Ops-console palette. Light by default, dark follows the OS. */
+/* Aizome indigo and pale water blue. Light by default, dark follows the OS. */
 :root {
   color-scheme: light dark;
-  --c-ink: #0f172a;
-  --c-wall: #eef1f5;
+  --c-ink: #152f48;
+  --c-wall: #eff5f8;
   --c-paper: #ffffff;
-  --c-line: #d6dce5;
-  --c-signal: #047857;
-  --c-signal-soft: #d1fae5;
+  --c-line: #cddde7;
+  --c-signal: #165985;
+  --c-signal-soft: #dceef9;
   --c-failed: #b91c1c;
   --c-failed-soft: #fee2e2;
   --c-warn: #92600a;
@@ -18,12 +18,12 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --c-ink: #e6ebf2;
-    --c-wall: #0b1220;
-    --c-paper: #111a2b;
-    --c-line: #25324a;
-    --c-signal: #34d399;
-    --c-signal-soft: #0d3b2e;
+    --c-ink: #e2f1fa;
+    --c-wall: #0b1c2c;
+    --c-paper: #11293d;
+    --c-line: #2d4b62;
+    --c-signal: #86ccf2;
+    --c-signal-soft: #193f5b;
     --c-failed: #f87171;
     --c-failed-soft: #3f1a1f;
     --c-warn: #fbbf24;
@@ -32,6 +32,10 @@
 }
 
 @theme inline {
+  --color-aizome: #164a70;
+  --color-ai-deep: #103858;
+  --color-mizu: #a7def7;
+  --color-mist: #d2e6f2;
   --color-ink: var(--c-ink);
   --color-wall: var(--c-wall);
   --color-paper: var(--c-paper);
