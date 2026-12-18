@@ -194,7 +194,11 @@ describe("solo pipeline", { timeout: 120_000 }, () => {
     const run = path.join(env.project().paths.runs, lastRun().run_id);
     const manifests = fs.readdirSync(run).filter(name => name.startsWith("review-context-"));
     expect(manifests).toHaveLength(1);
-    expect(JSON.parse(fs.readFileSync(path.join(run, manifests[0]!), "utf8"))).toMatchObject({ persona: "web", head: lastRun().result_branch?.head });
+    const state = lastRun();
+    expect(state.deliveries?.at(-1)).toBeTruthy();
+    expect(JSON.parse(fs.readFileSync(path.join(run, manifests[0]!), "utf8"))).toMatchObject({
+      persona: "web", head: state.result_branch?.head, delivery_id: state.deliveries?.at(-1),
+    });
   });
 
   it("does not finish partial pending review under verify.cross_runtime; a refused review is left to a human", () => {

@@ -168,7 +168,7 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
       const paths = git(repo, ["diff", "--name-only", "-z", from, head]).split("\0").filter(Boolean);
       const assembled = reviewContext(resolveProject(o.home, o.project), o.reviewer, requirements, paths);
       context = assembled.text;
-      const manifest = { review_id: reviewId, head, base: from, input_digest: digest, ...assembled.manifest };
+      const manifest = { review_id: reviewId, delivery_id: solo.delivery, head, base: from, input_digest: digest, ...assembled.manifest };
       atomicWrite(path.join(c.runDir, `review-context-${reviewId}.json`), JSON.stringify(manifest, null, 2));
     }
     const prompt = buildReviewPrompt({ context, parts: requirements, base: from, head, diffStat: git(repo, ["diff", "--stat", from, head]), diff: diffOrUndefined(repo, from, head), digest, structured });
