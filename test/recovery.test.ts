@@ -7,7 +7,7 @@ import { runTeam } from "../src/dispatcher.js";
 import { archiveRecovery, checkRecovery, readRecovery, record, saveVerification, startRecovery } from "../src/recovery.js";
 import { checkedLedger, saveReview } from "../src/recovery-review.js";
 import { sha256Of } from "../src/context-manifest.js";
-import { policyDigest } from "../src/recovery-wake.js";
+import { importNotes, policyDigest } from "../src/recovery-wake.js";
 import { loadRunState, newRunState } from "../src/run-store.js";
 import { outboxDir } from "../src/policy.js";
 import { prepareTask } from "../src/task.js";
@@ -59,6 +59,31 @@ function snapshot() {
   const state = newRunState({ run_id: "solo", recovery: startRecovery(dir, policy) });
   return { project, policy, state };
 }
+
+it("replays a progress note with the computed id without storing it twice", () => {
+  snapshot();
+  const loc = { attempt: "retry", round: 2 };
+  const file = path.join(env.root, `recovery-${sha256Of(loc.attempt)}.jsonl`);
+  const id = sha256Of(JSON.stringify(["solo", "progress", "retry/0"]));
+  const note = { kind: "progress", completed: ["checked"], next: "report", cleanup: [], evidence: ["proof"] };
+  write(path.join(env.repo, "proof"), "passed");
+  const replay = () => importNotes(dir, env.root, env.repo, loc);
+  write(file, JSON.stringify({ id, ...note }));
+  expect(replay()).toBe("recorded");
+  write(file, JSON.stringify(note));
+  expect(replay()).toBe("recorded");
+  const rows = readRecovery(dir).filter((row) => row.source === "progress");
+  expect(rows).toHaveLength(1);
+  expect(rows[0]?.id).toBe(id);
+  expect(rows[0]?.data).not.toHaveProperty("id");
+
+  write(file, JSON.stringify({ ...note, id: "0".repeat(64) }));
+  expect(replay).toThrow(/Invalid recovery entry at line 1: id/);
+  write(file, "\n" + JSON.stringify({ ...note, id, extra: "secret" }));
+  expect(replay).toThrow(/^Invalid recovery entry at line 2: unexpected field$/);
+  write(file, JSON.stringify({ ...note, id, evidence: ["missing"] }));
+  expect(replay).toThrow(/Missing or oversized progress evidence/);
+});
 
 it("pins policy and immutable inputs, rejects corruption, and archives metadata alone", () => {
   const { project, state } = snapshot();

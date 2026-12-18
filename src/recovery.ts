@@ -80,6 +80,10 @@ export function followupEvidence(dir: string, n: number, round: number, fix: boo
   record(dir, "followup", String(n), { round }, { ...documentAt(dir, `followups/${n}.md`), fix });
 }
 
+export function recoveryEventId(run: string, source: string, identity: string) {
+  return sha256Of(JSON.stringify([run, source, identity]));
+}
+
 export function record(dir: string, source: string, identity: string, loc: Location, data: Record<string, unknown>) {
   return append(dir, source, identity, loc, data, false);
 }
@@ -87,7 +91,7 @@ export function record(dir: string, source: string, identity: string, loc: Locat
 function append(dir: string, source: string, identity: string, loc: Location, data: Record<string, unknown>, first: boolean) {
   const key = keyFor(dir);
   const run = path.basename(dir);
-  const id = sha256Of(JSON.stringify([run, source, identity]));
+  const id = recoveryEventId(run, source, identity);
   return withMutexFile(path.join(root(dir), "lock"), () => {
     const rows = first ? [] : index(dir);
     const existing = rows.find((r) => r.id === id);
