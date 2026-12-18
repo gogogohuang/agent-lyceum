@@ -14,15 +14,11 @@ import {
   type MemoryRetrievalSettings,
 } from "./memory-retrieval.js";
 import { memoryRetrievalIds, memoryRetrievalItems } from "./memory-retrieval-context.js";
+import { skillRoots } from "./knowledge.js";
 import { homePaths } from "./paths.js";
 import { PERSONA_SELECTION, PERSONA_WEIGHTS, scorePersonas } from "./persona.js";
 
-export function skillRoots(project: ResolvedProject) {
-  return [
-    { scope: "project" as const, dir: project.paths.skillsDir },
-    { scope: "global" as const, dir: homePaths(project.home).globalSkillsDir },
-  ];
-}
+export { skillRoots };
 
 export interface AssembleWakeInput {
   project: ResolvedProject;

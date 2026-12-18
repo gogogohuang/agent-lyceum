@@ -168,7 +168,7 @@ export function skillSummaries(roots: SkillRoot[], explicit: string[] = []) {
       continue;
     }
     if (names.size + batch.length > limit) break;
-    for (const name of batch) names.add(name);
+    for (const name of batch) if (!root.discover || root.discover(name)) names.add(name);
   }
   return resolveSkills([...names, ...explicit], roots).found.map(({ name, text }) => ({
     name, summary: text.trim().split(/\n\s*\n/, 1)[0]!.slice(0, 512),
