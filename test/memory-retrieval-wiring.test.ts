@@ -7,6 +7,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WakeResult } from "../src/adapters/index.js";
 import { callAgent } from "../src/call.js";
 import { runTeam } from "../src/dispatcher.js";
+import { knowledgeFor } from "../src/knowledge.js";
+import * as retrieval from "../src/memory-retrieval.js";
 import {
   memoryRetrievalIds,
   memoryRetrievalItems,
@@ -45,6 +47,7 @@ let env: TestEnv;
 
 afterEach(() => {
   setRetrieveMemoryForTest(undefined);
+  vi.restoreAllMocks();
   env?.cleanup();
 });
 
@@ -188,6 +191,64 @@ describe("memoryRetrievalItems / query helpers", () => {
 
   it("returns no items for an empty retrieval result", () => {
     expect(memoryRetrievalItems(hitResult([]))).toEqual([]);
+  });
+
+  it("accounts for each wake entry's final rendered UTF-8 increment", () => {
+    env = makeMemoryEnv();
+    seedLeadEntry("required.md", "required index\n");
+    const project = env.project();
+    const result = hitResult([
+      hitEntry({ excerpt: "FIRST_WAKE 中文😀" }),
+      hitEntry({ id: "project:second.md", rel: "second.md", excerpt: "SECOND_WAKE 雙語🚀" }),
+    ]);
+    const legacy = memoryRetrievalItems(result);
+    const wake = memoryRetrievalItems(result, "wake");
+    const build = (retrievedMemories: typeof wake, maxOptionalBytes: number | null = null) =>
+      buildUserPromptWithSelection(project, project.agents.lead!, [], 0, false, undefined, { retrievedMemories, maxOptionalBytes });
+    const rendered = (built: ReturnType<typeof build>) => built.parts.map((part) => part.text).join("");
+    const empty = build([]);
+    const one = build(wake.slice(0, 1));
+    const two = build(wake);
+    const firstCost = Buffer.byteLength(rendered(one)) - Buffer.byteLength(rendered(empty));
+    const bothCost = Buffer.byteLength(rendered(two)) - Buffer.byteLength(rendered(empty));
+    expect(wake).toEqual(legacy.map((item) => ({ ...item, framingBytes: 1 })));
+    expect(rendered(two)).toBe(rendered(build(legacy)));
+    expect(rendered(empty)).toContain("required.md");
+    expect(firstCost).toBe(Buffer.byteLength(legacy[0]!.content) + 1);
+    expect(bothCost - firstCost).toBe(Buffer.byteLength(legacy[1]!.content) + 1);
+    for (const [budget, expected, count, cost] of [
+      [bothCost, two, 2, bothCost],
+      [bothCost - 1, one, 1, firstCost],
+      [firstCost, one, 1, firstCost],
+      [0, empty, 0, 0],
+    ] as const) {
+      const actual = build(wake, budget);
+      expect(rendered(actual)).toBe(rendered(expected));
+      expect(actual.selection.included.filter((item) => !item.required)).toEqual(wake.slice(0, count));
+      expect(actual.selection.excluded).toEqual(wake.slice(count));
+      expect(actual.selection.optionalBytes).toBe(cost);
+      expect(actual.selection.requiredBytes).toBe(empty.selection.requiredBytes);
+      expect(actual.selection.totalBytes).toBe(empty.selection.requiredBytes + cost);
+      expect(rendered(actual).includes("FIRST_WAKE")).toBe(count >= 1);
+      expect(rendered(actual).includes("SECOND_WAKE")).toBe(count === 2);
+    }
+
+    write(path.join(env.home, "skills/framing/SKILL.md"), "---\nlyceum: {keywords: [framing]}\n---\nSKILL_WAKE 指引");
+    write(path.join(env.home, "domains/framing/note.md"), "framing DOMAIN_WAKE 指引");
+    const retrieveFromRoots = retrieval.retrieveMemoryFromRoots;
+    vi.spyOn(retrieval, "retrieveMemoryFromRoots").mockImplementation((query, roots, settings) =>
+      retrieveFromRoots(query, roots, settings, { snapshot: snapshotAuthorizedRoots }));
+    const knowledge = knowledgeFor({ ...project, domains: [{ name: "framing", reviewers: [] }] }, "framing").items;
+    expect(knowledge.map((item) => item.id)).toEqual(["domain:framing:note", "skill:framing"]);
+    const knowledgeCost = knowledge.reduce((sum, item) => sum + Buffer.byteLength(item.content), 0);
+    expect(build(knowledge).selection.optionalBytes).toBe(knowledgeCost);
+    const mixed = build([...wake, ...knowledge]);
+    expect(mixed.selection.optionalBytes).toBe(bothCost + knowledgeCost);
+    expect(rendered(mixed)).toContain("SKILL_WAKE 指引");
+    expect(rendered(mixed)).toContain("DOMAIN_WAKE 指引");
+    const mixedExact = build([...wake, ...knowledge], bothCost + knowledgeCost);
+    expect(rendered(mixedExact)).toBe(rendered(mixed));
+    expect(mixedExact.selection.excluded).toEqual([]);
   });
 
   it("joins handled subject+body; initial lead pointer prefers full task text", () => {
@@ -341,6 +402,43 @@ describe("attachMemoryRetrievalMetric / reader", () => {
 });
 
 describe("fake-invoker memory retrieval wiring", () => {
+  it("charges the actual wake framing at one byte short", async () => {
+    env = makeMemoryEnv();
+    initGitRepo(env.repo);
+    seedLeadEntry("keep-index.md", "required index\n");
+    enableRetrieval();
+    const result = hitResult([hitEntry({ excerpt: "UNIQUE_WAKE_MARKER 中文😀" })]);
+    const items = memoryRetrievalItems(result);
+    const project = env.project();
+    const render = (retrievedMemories: typeof items) => buildUserPromptWithSelection(
+      project, project.agents.lead!, [], 0, false, undefined, { retrievedMemories },
+    ).parts.map((part) => part.text).join("");
+    const cost = Buffer.byteLength(render(items)) - Buffer.byteLength(render([]));
+    expect(cost).toBe(Buffer.byteLength(items[0]!.content) + 1);
+    setRetrieveMemoryForTest(() => result);
+    env.editProjectYaml((t) => t.replace("wake_timeout_sec: 600", `wake_timeout_sec: 600\n  max_optional_bytes: ${cost - 1}`));
+    const runDir = path.join(project.paths.runs, "mr-framing");
+    let prompt = "";
+    await runTeam({
+      project: env.project(),
+      task: prepareTask({ text: "quartzsync", cwd: env.root, runDir }),
+      runDir,
+      log: () => {},
+      invoker: async (i) => {
+        if (!prompt) prompt = i.userPrompt;
+        send(i.project, "lead", "lead", "done", "framing");
+        return OK;
+      },
+    });
+    expect(prompt).toContain("keep-index.md");
+    expect(prompt).not.toContain("UNIQUE_WAKE_MARKER");
+    const row = parsedWakeRows(runDir)[0]!;
+    expect(row.memoryRetrieval).toMatchObject({ retrieved: [{ id: items[0]!.id }] });
+    expect(row.includedContext?.map((i) => i.id)).not.toContain(items[0]!.id);
+    expect(row.excludedContext?.map((i) => i.id)).toContain(items[0]!.id);
+    expect(row.contextBytesBeforeSelection! - row.contextBytes!).toBe(cost);
+  });
+
   it("off (absent and enabled:false): prompt+metrics byte-identical; retrieveMemory never called", async () => {
     env = makeMemoryEnv();
     initGitRepo(env.repo);

@@ -143,6 +143,22 @@ search --root notes=./memory --memory decisions=notes:project 'retry jitter'
 | 3 | 必要的內容沒能完整讀取，仍有部分結果可用。 |
 | 4 | handle 無法解析或讀取 |
 
+## 應用程式 SDK（尚未發行的 S0）
+
+直接整合時，[Context Core SDK 契約](../packages/lyceum-ctx-tool/README.md#context-core-sdk-for-application-hosts-unreleased-s0) 說明兩個套件匯出入口皆提供的 `contextCandidates` 和 `selectDelivery`，涵蓋明確授權的記憶目錄、scope、reference／excerpt 交付方式、必要項目及最終一次選擇的 UTF-8 選用內容預算。宿主應用程式負責提供當下授權及限制 reference 查詢次數。既有 CLI 指令與自動探測維持原本行為。Lyceum 繼續使用既有 wake retrieval 流程，有限的 wake 預算如今會為每個取回的記憶區塊多計入一個 LF。
+
+獨立套件的 pack 檢查會在未安裝 Lyceum 的全新 tarball 安裝環境中編譯並執行 SDK 程式與 CLI 指令。另一項根目錄的 pack 檢查會在未安裝獨立套件的環境中安裝 Lyceum，以模擬的 runtime invoker 驗證套件內實際的 wake retrieval。兩項檢查皆納入既有 CI。從 repo 根目錄執行：
+
+```sh
+npm --prefix packages/lyceum-ctx-tool run build
+npm --prefix packages/lyceum-ctx-tool run check:pack
+npm run build
+pnpm --dir web build
+npm run check:pack
+```
+
+在 macOS 上，獨立審查使用具備所需資料的離線快取，成功安裝獨立套件並執行 SDK。作者已完成根目錄的建置與打包，但缺少相依套件的快取資料，導致安裝受阻。後續獨立審查在 macOS 上使用具備所需資料的私有離線快取，於 `6f79c3a` 通過根目錄 tarball 的實際安裝、已安裝 CLI 的 help 檢查及套件內的 wake fixture。該 wake 使用模擬的 runtime invoker。這項根目錄套件的結果僅適用於該版本。外部 agent runtime 的執行、透過線上 registry 安裝及 Linux 仍未驗證。
+
 ## 安全
 
 - 預設設定檔只能授權工作目錄內的存取。要讀目錄外的東西，必須明確傳 `--config`，並先檢查那個檔案裡的 root。
