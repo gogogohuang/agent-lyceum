@@ -89,7 +89,7 @@ const effective = inspect({ cwd: request.cwd });
 
 A `ContextProvider` supplies items for a request. Use `collect` and `select` directly, or pass custom providers and a `ContextSelector` to `resolve`. Selectors can return items from the candidates they receive. The resolver preserves the required items and validates the resulting optional byte total. The SDK exports Zod config validation, TypeScript declarations and a `ContextResolver` callable type.
 
-## Context Core SDK for application hosts (unreleased S0)
+## Context Core SDK for application hosts
 
 The additive `contextCandidates(request: RequestS0): Batch` and `selectDelivery(items, optionalBytes)` APIs are exported from both `lyceum-ctx-tool` and `lyceum-ctx-tool/core`. The host owns authorization, required task and policy collection, rendering and delivery. These APIs need no Lyceum installation, config file or discovery. Existing CLI commands, `resolve`, `search`, `get`, `inspect`, providers and selector exports retain their existing contracts.
 
