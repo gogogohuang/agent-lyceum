@@ -143,9 +143,9 @@ Use the same flags with `get`.
 | 3 | Required context could not be read completely. A partial result is available. |
 | 4 | A handle could not be resolved or read |
 
-## Application host SDK (unreleased S0)
+## Application host SDK
 
-For direct integration, the [Context Core SDK contract](../packages/lyceum-ctx-tool/README.md#context-core-sdk-for-application-hosts-unreleased-s0) describes `contextCandidates` and `selectDelivery` from both package exports, explicit memory grants, scopes, reference/excerpt delivery, required items and a single final UTF-8 optional budget. The host supplies current authorization and bounds reference lookups. Existing CLI commands and discovery retain their behavior. Lyceum continues its existing wake retrieval; finite wake budgets now include one additional LF per retrieved-memory block.
+For direct integration, the [Context Core SDK contract](../packages/lyceum-ctx-tool/README.md#context-core-sdk-for-application-hosts) describes `contextCandidates` and `selectDelivery` from both package exports, explicit memory grants, scopes, reference/excerpt delivery, required items and a single final UTF-8 optional budget. The host supplies current authorization and bounds reference lookups. Existing CLI commands and discovery retain their behavior. Lyceum continues its existing wake retrieval; finite wake budgets now include one additional LF per retrieved-memory block.
 
 The standalone pack check compiles and executes SDK consumers and CLI commands inside a fresh tarball installation without Lyceum. The separate root pack check installs Lyceum without the standalone package and exercises real packaged wake retrieval with a simulated runtime invoker. Both checks run in existing CI. From the repository root:
 
