@@ -9,15 +9,15 @@ import YAML from "yaml";
 import { cursorConfigDir, hasCursorAuth } from "./adapters/cursor.js";
 import type { Invocation } from "./adapters/types.js";
 import type { ResolvedProject } from "./config.js";
-import { findOnPath } from "./fs-util.js";
+import { findOnPath, isRealDir, readRegularFileCappedNoFollow } from "./fs-util.js";
 import { packageRootFrom } from "./package-layout.js";
-import { tidyAdvice } from "./memory-tidy.js";
+import { ARCHIVE_DIR, listArchives, tidyAdvice } from "./memory-tidy.js";
 import { cleanupAdviceLines } from "./status.js";
 import { teamRunFindings } from "./review-gate.js";
-import { lessonGuardFindings, listRecords, RECORD_KINDS } from "./records.js";
+import { lessonGuardFindings, listRecords, parseEntry, RECORD_KINDS, type RecordKind } from "./records.js";
 import { listRunLocks, listUnreadableRunLocks, lockHolderAlive } from "./project-lock.js";
 import { checkDecisions, checkFindingMail, isRunId, listProposals, oldestPending, pendingProposals, proposalOwner } from "./proposals.js";
-import { reviewerNames } from "./policy.js";
+import { recordsDir, reviewerNames } from "./policy.js";
 import { runInvocation } from "./process-runner.js";
 import type { Runtime } from "./schema.js";
 import { validateProject } from "./validate.js";
@@ -209,6 +209,24 @@ function hasPipelineKey(project: ResolvedProject): boolean {
   }
 }
 
+// Only doctor consults tidy history here. Archived entries must stay out of live records and prompts.
+function archivedRecordLookup(project: ResolvedProject) {
+  const root = recordsDir(project);
+  const archive = path.join(root, ARCHIVE_DIR);
+  let stamps: string[] | undefined;
+  return (kind: RecordKind, id: string) => {
+    if (!/^[a-z0-9-]+$/.test(id) || !isRealDir(root) || !isRealDir(archive)) return false;
+    stamps ??= listArchives(root).reverse();
+    return stamps.some(stamp => {
+      const dir = path.join(archive, stamp);
+      if (!isRealDir(dir) || !isRealDir(path.join(dir, kind))) return false;
+      const file = path.join(dir, kind, id + ".md");
+      const read = readRegularFileCappedNoFollow(file, 256 * 1024, { singleLink: true });
+      return read.ok && !read.truncated && !parseEntry(kind, file, read.buf).invalid;
+    });
+  };
+}
+
 /** Everything `agent-lyceum doctor` reports. Reads configuration and asks the CLIs for `--version`/`--help`; never runs an agent. */
 export async function diagnoseProject(project: ResolvedProject, opts: ProbeOptions = {}): Promise<DoctorReport> {
   const checks: DoctorCheck[] = [];
@@ -297,12 +315,17 @@ export async function diagnoseProject(project: ResolvedProject, opts: ProbeOptio
 
   for (const line of cleanupAdviceLines(project)) checks.push({ level: "info", subject: "cleanup", message: `${line}. Consider: agent-lyceum clear --merged --dry-run -p ${project.name} (doctor only suggests; it never deletes).` });
 
+  const isArchived = archivedRecordLookup(project);
   for (const kind of RECORD_KINDS) {
     const recs = listRecords(project, kind);
     const ids = new Set(recs.map((r) => r.id));
     for (const r of recs) {
       if (r.invalid) checks.push({ level: "warn", subject: "records", message: `${r.file}: ${r.invalid}` });
-      for (const s of r.supersedes) if (!ids.has(s)) checks.push({ level: "warn", subject: "records", message: `${r.file}: supersedes "${s}", but no ${kind} entry has that id.` });
+      for (const s of r.supersedes) {
+        if (ids.has(s)) continue;
+        if (isArchived(kind, s)) checks.push({ level: "info", subject: "records", message: `${r.file}: supersedes archived ${kind} entry "${s}".` });
+        else checks.push({ level: "warn", subject: "records", message: `${r.file}: supersedes "${s}", but no ${kind} entry has that id.` });
+      }
     }
   }
   for (const f of lessonGuardFindings(listRecords(project, "lessons"), project.verify?.commands.length ?? 0)) {
