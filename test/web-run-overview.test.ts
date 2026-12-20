@@ -1,6 +1,7 @@
+import { teamFlow } from "../web/src/client/team-flow";
 import { describe, expect, it } from "vitest";
 import type { Run } from "../web/src/types";
-import { runOverview } from "../web/src/client/run-overview";
+import { currentAgents, runOverview } from "../web/src/client/run-overview";
 
 const at = "2026-12-20T04:00:00.000Z";
 const base: Run = {
@@ -49,5 +50,49 @@ describe("event snapshots", () => {
     expect(cells.map((cell) => cell.text)).toEqual(expected);
     expect(cells.every((cell) => cell.evidence.length > 0)).toBe(true);
     expect(JSON.stringify(cells)).not.toContain("PRIVATE_");
+  });
+});
+
+describe("current agents", () => {
+  it("tracks handoffs and parallel workers without counting mail recipients or finished wakes", () => {
+    expect(currentAgents(team, "up")).toEqual(["frontend"]);
+    const active = { backend: { since: at }, qa: { since: at } };
+    expect(currentAgents({ ...team, active }, "up")).toEqual(["backend", "qa"]);
+    expect(currentAgents({ ...team, active: {} }, "up")).toEqual([]);
+  });
+
+  it("hides stale names when the stream or run no longer confirms activity", () => {
+    expect(currentAgents(team, "down")).toEqual([]);
+    for (const patch of [
+      { live: false }, { live: undefined }, { state: "waiting" }, { state: "ended" },
+      { state: "interrupted" }, { outcome: "completed" }, { end_reason: "done" },
+      { ask: { path: "ask", total: 1, unanswered: 1 } },
+    ] satisfies Partial<Run>[]) {
+      expect(currentAgents({ ...team, ...patch }, "up")).toEqual([]);
+    }
+  });
+});
+
+describe("team handoffs", () => {
+  const run = {
+    ...team,
+    active: { frontend: { since: at, handling: [{ from: "lead", type: "task", subject: "PRIVATE" }] } },
+    wakes: [{ ...base.wakes[0]!, agent: "lead", sent: [
+      { to: "frontend", type: "task", subject: "PRIVATE" },
+      { to: "(done)", type: "done", subject: "PRIVATE" },
+    ] }],
+  };
+
+  it("separates current work and queued peer messages without duplicating the original send", () => {
+    expect(teamFlow(run, "up")).toEqual([
+      { from: "lead", to: "frontend", type: "task", state: "處理中" },
+      { from: "frontend", to: "reviewer", type: "task", state: "排隊中" },
+    ]);
+  });
+
+  it("only shows historical sends when disconnected or stopped", () => {
+    const history = [{ from: "lead", to: "frontend", type: "task", state: "已送出" }];
+    expect(teamFlow(run, "down")).toEqual(history);
+    expect(teamFlow({ ...run, live: false }, "up")).toEqual(history);
   });
 });

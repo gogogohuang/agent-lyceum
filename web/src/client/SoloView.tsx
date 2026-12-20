@@ -12,7 +12,7 @@ export function SoloView({ run, now }: { run: Run; now: number }) {
   return (
     <>
       <div className="mt-4 overflow-hidden rounded-2xl border border-line bg-paper text-ink">
-        <div className="flex flex-wrap items-start justify-between gap-4 bg-breeze p-4 sm:p-5">
+        <div className="flex flex-wrap items-start justify-between gap-4 bg-wall p-4 sm:p-5">
           <div>
             <p className="text-xs text-signal">執行者</p>
             <p className="mt-1 font-mono text-xl font-semibold">{run.solo_agent}</p>

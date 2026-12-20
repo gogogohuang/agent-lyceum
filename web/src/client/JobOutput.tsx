@@ -109,10 +109,10 @@ export function JobOutput({ job, stale, raw, onRaw }: { job: JobDetail; stale: b
       </details>
       {stale && <p className="mt-2 text-sm text-warn">更新失敗，稍後重試</p>}
       <div role="group" aria-label="輸出格式" className="mt-3 flex flex-wrap gap-2">
-        <button type="button" aria-pressed={!raw} className={cn("min-h-11 rounded-full border px-3 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-signal", !raw ? "border-ink/40 bg-paper" : "border-line")} onClick={() => onRaw(false)}>
+        <button type="button" aria-pressed={!raw} className="action min-h-11 px-3 text-sm" onClick={() => onRaw(false)}>
           整理後的輸出
         </button>
-        <button type="button" aria-pressed={raw} className={cn("min-h-11 rounded-full border px-3 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-signal", raw ? "border-ink/40 bg-paper" : "border-line")} onClick={() => onRaw(true)}>
+        <button type="button" aria-pressed={raw} className="action min-h-11 px-3 text-sm" onClick={() => onRaw(true)}>
           原始輸出
         </button>
       </div>

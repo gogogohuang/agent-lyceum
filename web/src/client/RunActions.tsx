@@ -10,7 +10,7 @@ import { forgetDeletedSummaries } from "./summary-cleanup";
 
 type Open = { id: CommandId; initial?: Record<string, unknown>; title?: string } | "answer" | "reports" | undefined;
 
-const btn = "min-h-11 rounded-lg border border-line bg-paper px-3 text-sm hover:bg-wall focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-signal disabled:cursor-not-allowed disabled:opacity-50";
+const btn = "action min-h-11 px-3 text-sm";
 
 export function RunActions({ project, run, mode, roster }: { project: string; run?: Run; mode: Mode; roster: string[] }) {
   const [open, setOpen] = useState<Open>();
@@ -27,13 +27,13 @@ export function RunActions({ project, run, mode, roster }: { project: string; ru
         {!solo && roster.length === 1 ? (
           <p className="basis-full text-sm text-ink/70">這個專案只有一位成員，請切到 Solo 新增任務。</p>
         ) : (
-          <button type="button" className="min-h-11 rounded-lg bg-sky-fill px-4 text-sm font-semibold text-sky-ink hover:brightness-95 disabled:opacity-50"
+          <button type="button" className="action action-primary min-h-11 px-4 text-sm"
             disabled={locked || roster.length === 0} onClick={() => setOpen({ id: "run", title, initial: solo ? { agent: owner } : undefined })}>
             {title}
           </button>
         )}
         {waiting && run && (
-          <button type="button" className={`${btn} border-warn/60 bg-warn-soft text-warn`} disabled={locked} onClick={() => setOpen("answer")}>
+          <button type="button" className={`${btn} action-warning`} disabled={locked} onClick={() => setOpen("answer")}>
             回答問題（{run.ask?.unanswered}）
           </button>
         )}
@@ -42,7 +42,7 @@ export function RunActions({ project, run, mode, roster }: { project: string; ru
             <button type="button" className={btn} disabled={locked} onClick={() => setOpen({ id: "resume", initial: { run: run.run_id } })}>
               續跑／追問
             </button>
-            <button type="button" className={btn} disabled={isRunControlLocked(run, "clear")} onClick={() => setOpen({ id: "clear", initial: { run: run.run_id } })}>
+            <button type="button" className={`${btn} action-danger`} disabled={isRunControlLocked(run, "clear")} onClick={() => setOpen({ id: "clear", initial: { run: run.run_id } })}>
               刪除這次任務
             </button>
           </>

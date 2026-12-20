@@ -114,10 +114,10 @@ export function App() {
       <div className="workspace grid min-h-0 flex-1 grid-cols-1 grid-rows-[auto_minmax(0,1fr)] md:grid-cols-[13rem_minmax(0,1fr)] md:grid-rows-1">
         <nav
           aria-label="主選單"
-          className="flex items-center gap-1 overflow-auto border-b border-line bg-wall p-2 md:flex-col md:items-stretch md:border-r md:border-b-0 md:p-3"
+          className="flex items-center gap-1 overflow-auto border-b border-line bg-paper p-2 md:flex-col md:items-stretch md:border-r md:border-b-0 md:p-3"
         >
           <a href="#!overview" aria-label="Lyceum 首頁" className="flex shrink-0 items-center gap-2 px-2 py-2 font-semibold tracking-tight md:mb-4">
-            <img src="/favicon.svg" alt="" className="size-6" />
+            <img src="/favicon.svg" alt="" className="size-8" />
             <span className="hidden md:inline">Lyceum</span>
           </a>
           {(
@@ -181,7 +181,7 @@ export function App() {
                       type="button"
                       className={cn(
                         "min-h-11 w-full min-w-36 rounded-lg border px-3 py-2 pr-9 text-left md:min-w-0",
-                        on ? "border-signal/30 bg-signal-soft" : "border-transparent hover:bg-wall/70",
+                        on ? "border-signal bg-signal-soft" : "border-transparent hover:bg-wall/70",
                       )}
                       onClick={() => select(name)}
                     >
@@ -193,7 +193,7 @@ export function App() {
                         <span className="truncate">{name}</span>
                       </span>
                       <span className={cn("mt-0.5 block truncate pl-4 font-mono text-xs tabular-nums", running ? "text-signal" : "text-ink/60")}>
-                        {item ? railText(item) : ""}
+                        {item ? railText(item, live) : ""}
                       </span>
                     </Button>
                     <Button
@@ -242,13 +242,13 @@ export function App() {
           {live === "down" && (
             <Button
               type="button"
-              className="min-h-11 shrink-0 rounded-lg border border-line px-3 text-sm underline md:hidden"
+              className="action min-h-11 shrink-0 px-3 text-sm md:hidden"
               onClick={() => setAttempt((n) => n + 1)}
             >
               重新連線
             </Button>
           )}
-          <button className="shrink-0 px-3 py-2 text-left text-sm text-ink/65 md:mt-auto" onClick={() => setDark(!dark)}>
+          <button className="action min-h-10 shrink-0 px-3 text-sm md:mt-auto" onClick={() => setDark(!dark)}>
             {dark ? "淺色模式" : "深色模式"}
           </button>
           <div className="hidden px-2 pb-2 md:block">
@@ -258,7 +258,7 @@ export function App() {
                 即時更新
               </p>
             ) : (
-              <Button type="button" className="text-sm underline" onClick={() => setAttempt((n) => n + 1)}>
+              <Button type="button" className="action min-h-9 px-3 text-sm" onClick={() => setAttempt((n) => n + 1)}>
                 重新連線
               </Button>
             )}
@@ -266,7 +266,7 @@ export function App() {
         </nav>
         <main
           key={hash.view ?? hash.run ?? hash.project}
-          className="min-h-0 overflow-y-auto bg-paper"
+          className="min-h-0 overflow-y-auto bg-wall"
           aria-busy={isPending || connecting || undefined}
         >
           {showSwitchBusy && <LoadingBar label="正在切換畫面…" />}
@@ -293,7 +293,7 @@ export function App() {
           ) : hash.view === "jobs" ? (
             <JobsPage />
           ) : hash.view ? (
-            <Dashboard key={hash.view} page={hash.view} names={shown} rows={rows} now={now} quota={quota ?? []} allowance={allowance} />
+            <Dashboard live={live} key={hash.view} page={hash.view} names={shown} rows={rows} now={now} quota={quota ?? []} allowance={allowance} />
           ) : frame && selected ? (
             <div
               key={`${mode}/${selected}/${hash.project === selected ? (hash.run ?? "") : ""}`}
@@ -316,7 +316,7 @@ export function App() {
               {live === "down" && (
                 <Button
                   type="button"
-                  className="mt-4 min-h-11 rounded-md border border-line bg-paper px-4 py-1.5 text-sm hover:bg-wall"
+                  className="action action-primary mt-4 min-h-11 px-4 text-sm"
                   onClick={() => setAttempt((n) => n + 1)}
                 >
                   重新連線

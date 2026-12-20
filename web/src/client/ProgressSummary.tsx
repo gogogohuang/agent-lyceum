@@ -29,7 +29,7 @@ export function ProgressSummary({ project, runId, locked = false }: { project: s
       <Button
         type="button"
         disabled={pending || locked}
-        className="panel min-h-11 shrink-0 self-stretch px-4 text-sm font-medium hover:bg-wall disabled:cursor-not-allowed disabled:opacity-60"
+        className="action min-h-11 shrink-0 self-stretch px-4 text-sm"
         onClick={() => {
           if (locked) return;
           summarize();

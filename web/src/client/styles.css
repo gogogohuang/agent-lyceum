@@ -10,9 +10,6 @@
   --c-line: #e6e8ed;
   --c-signal: #275fcb;
   --c-signal-soft: #edf3ff;
-  --c-sky: #eaf0fc;
-  --c-sky-ink: #244f9f;
-  --c-breeze: linear-gradient(var(--c-wall),var(--c-wall));
   --c-failed: #b91c1c;
   --c-failed-soft: #fee2e2;
   --c-warn: #995400;
@@ -27,9 +24,6 @@
     --c-line: #36515e;
     --c-signal: #99d8f5;
     --c-signal-soft: #27495c;
-    --c-sky: #91cde8;
-    --c-sky-ink: #153d54;
-    --c-breeze: linear-gradient(var(--c-wall),var(--c-wall));
     --c-failed: #f87171;
     --c-failed-soft: #3f1a1f;
     --c-warn: #fbbf24;
@@ -37,9 +31,7 @@
 }
 
 @theme inline {
-  --color-sky-fill: var(--c-sky);
-  --color-sky-ink: var(--c-sky-ink);
-  --background-image-breeze: var(--c-breeze);
+  --color-field: light-dark(#78869a, #859fad);
   --color-ink: var(--c-ink);
   --color-wall: var(--c-wall);
   --color-paper: var(--c-paper);
@@ -154,76 +146,42 @@ button:disabled {
 .report-prose th, .report-prose td { border: 1px solid var(--c-line); padding: 0.25rem 0.5rem; text-align: left; }
 .report-prose hr { border-color: var(--c-line); }
 
-/* A single light source for the shell, pressed controls and raised actions. */
-:root {
-  --surface: #eef1f6;
-  --bright: #fff;
-  --shade: #bac5d580;
-  --raised: -4px -4px 9px var(--bright), 4px 5px 10px var(--shade);
-  --pressed: inset 2px 3px 6px var(--shade), inset -3px -3px 6px var(--bright);
+@layer components {
+  .action {
+    --fill: light-dark(#475d78, #aec4d4);
+    background-color: var(--fill);
+    color: light-dark(#fff, #102532);
+    border-radius: .375rem;
+    font-weight: 600;
+  }
+  .action-primary, .action[aria-pressed="true"] { --fill: var(--c-signal); }
+  .action-danger { --fill: var(--c-failed); }
+  .action-warning { --fill: var(--c-warn); }
+  .action:disabled { opacity: .5; cursor: not-allowed; }
+  @media (hover: hover) {
+    .action:hover:not(:disabled) {
+      background-color: color-mix(in srgb, var(--fill) 86%, var(--c-ink));
+    }
+  }
+  .action:active:not(:disabled) {
+    background-color: color-mix(in srgb, var(--fill) 75%, var(--c-ink));
+  }
 }
-:root[data-theme="dark"] {
-  --surface: #1b303e;
-  --bright: #284251;
-  --shade: #0d1d27;
-}
-.workspace, .workspace > nav, .dashboard { background: var(--surface); }
-.workspace > nav { padding: 1rem; gap: .45rem; }
+
 .workspace > nav a[aria-current="page"] {
-  background: var(--surface);
-  color: var(--c-signal);
-  box-shadow: var(--pressed);
-  border-radius: .8rem;
+  background: var(--c-signal);
+  color: var(--c-paper);
 }
-.workspace > nav img {
-  background: var(--surface);
-  border-radius: .65rem;
-  box-shadow: var(--raised);
-  width: 2rem;
-  height: 2rem;
-  padding: 3px;
+
+button.panel:is([aria-current="true"], [aria-pressed="true"]) {
+  background: var(--c-signal-soft);
+  border-color: var(--c-signal);
 }
-.workspace > nav > a:first-child { font-size: 1.15rem; gap: .75rem; }
-.workspace > main { background: var(--surface); }
-.dashboard > section {
-  padding: 1.25rem 1.6rem .6rem;
-  border-radius: 1.4rem;
-  box-shadow: -7px -7px 16px var(--bright), 7px 8px 18px var(--shade);
-}
-.dashboard > section > div:last-child { border-bottom: 0; }
-.dashboard > section > div:hover { background: color-mix(in srgb,var(--c-signal) 4%,transparent); }
-.dashboard :is(button,select,input) {
-  background-color: var(--surface);
-  border: none;
-  box-shadow: var(--raised);
-  border-radius: .8rem;
-  min-height: 2.5rem;
-}
-.dashboard :is(input,button:active,select:active) { box-shadow: var(--pressed); }
-.dashboard > section button { min-height: 2rem; font-size: .8rem; }
-.workspace :focus-visible { outline: 2px solid var(--c-signal); outline-offset: 3px; }
-@media (max-width: 767px) {
-  .workspace > nav { padding: .5rem; max-height: 40dvh; align-items: flex-start; }
-  .workspace > nav > a:first-child { padding-block: .25rem; }
-  .dashboard > section { padding: 1rem .85rem .25rem; }
-}
+
 .meter {
   display: inline-flex;
   width: 3.5rem;
   height: .4rem;
-  border-radius: 1rem;
-  box-shadow: var(--pressed);
+  background: var(--c-line);
   overflow: hidden;
-}
-.meter > span { border-radius: inherit; }
-.workspace > main .panel,
-.dashboard > div > section[aria-label="剩餘額度"] {
-  background: var(--surface);
-  border: 1px solid color-mix(in srgb, var(--bright) 50%, transparent);
-  border-radius: 1rem;
-  box-shadow: var(--raised);
-}
-.workspace > main button.panel[aria-current="true"] {
-  box-shadow: var(--pressed);
-  border-color: var(--c-signal);
 }

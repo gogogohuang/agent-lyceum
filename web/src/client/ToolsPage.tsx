@@ -25,7 +25,7 @@ export function ToolsPage({ projects }: { projects: string[] }) {
             <p className="text-pretty text-sm text-ink/70">{t.blurb}</p>
             <button
               type="button"
-              className="mt-auto min-h-11 self-start rounded-lg border border-line bg-paper px-4 text-sm hover:bg-wall focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-signal"
+              className="action action-primary mt-auto min-h-11 self-start px-4 text-sm"
               onClick={() => setOpen(t.id)}
             >
               {COMMANDS[t.id].label}…

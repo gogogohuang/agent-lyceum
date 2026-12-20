@@ -27,12 +27,12 @@ export function Allowance({ reports, onReports }: { reports: QuotaReport[]; onRe
   const ordered = orderReports(reports);
 
   return (
-    <section aria-label="剩餘額度" className="border-b border-line bg-paper">
+    <section aria-label="剩餘額度" className="panel">
       <div className="flex items-center justify-between gap-3 px-3 pt-2 sm:px-4">
         <h2 className="eyebrow">剩餘額度</h2>
         <div className="flex items-center gap-3">
           {error && <span role="alert" className="text-pretty text-sm text-failed">{error}</span>}
-          <Button type="button" disabled={pending} className="min-h-11 rounded-md border border-line px-3 py-1 text-xs hover:bg-wall disabled:opacity-60 sm:min-h-8" onClick={refresh}>
+          <Button type="button" disabled={pending} className="action min-h-11 px-3 py-1 text-xs sm:min-h-8" onClick={refresh}>
             {pending ? "正在取得" : "重新取得"}
           </Button>
         </div>

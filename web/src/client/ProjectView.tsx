@@ -4,6 +4,7 @@ import { SoloView, SoloActivity } from "./SoloView";
 import { Button } from "@base-ui/react/button";
 import { Collapsible } from "@base-ui/react/collapsible";
 import type { Run, StatusReport, WatchFrame } from "../types";
+import { TeamFlow } from "./TeamFlow";
 import { AgentTree } from "./AgentTree";
 import { cn } from "./cn";
 import { RunActions } from "./RunActions";
@@ -82,6 +83,7 @@ export function ProjectView({
             {run.failure.error && <p className="text-pretty mt-1 text-sm leading-relaxed text-failed">{readableError(run.failure.error)}</p>}
           </div>
         )}
+        {!solo && <TeamFlow agents={agents} run={run} live={live} />}
         {run && <Facts report={current} />}
         <details className="panel p-4" open={!run}>
           <summary className="cursor-pointer text-sm font-medium">技術細節</summary>
@@ -112,7 +114,7 @@ function RunHeader({ name, run, now }: { name: string; run: Run; now: number }) 
         <SoloView run={run} now={now} />
       ) : (
         <dl className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3 2xl:grid-cols-5">
-          <div className="col-span-2 rounded-lg bg-breeze px-3 py-2 sm:col-span-1">
+          <div className="col-span-2 rounded-lg bg-wall px-3 py-2 sm:col-span-1">
             <dt className="eyebrow">狀態</dt>
             <dd className={cn("mt-1 flex items-center gap-2 text-base font-semibold", stateClass(run))}>
               {run.state === "running" && <span aria-hidden className="pulse-dot size-2 rounded-full bg-signal" />}{runLabel(run)}

@@ -21,6 +21,15 @@ function previous(run: Run): Cell {
   );
 }
 
+/** Only the live dispatcher can identify current workers. Queued mail and past wakes cannot. */
+export function confirmedRunning(run: Run, live: "up" | "down"): boolean {
+  return live === "up" && run.state === "running" && run.live === true && !run.end_reason && !run.outcome && !run.ask?.unanswered;
+}
+
+export function currentAgents(run: Run, live: "up" | "down"): string[] {
+  return confirmedRunning(run, live) ? Object.keys(run.active ?? {}) : [];
+}
+
 function currentAndNext(run: OverviewRun, live: "up" | "down"): [Cell, Cell] {
   const unknown = cell("未知", "沒有足夠的已確認下一步證據");
   if (live === "down") return [cell("資料過期 · 目前未知", "SSE 已斷線，顯示最後收到的紀錄"), unknown];
@@ -40,7 +49,7 @@ function currentAndNext(run: OverviewRun, live: "up" | "down"): [Cell, Cell] {
 
   if (run.state === "running") {
     if (run.live !== true) return [cell("執行狀態未確認 · 負責者未知", "state=running，缺少 live 證據"), unknown];
-    return [cell(`執行中 · ${active.join("、") || "負責者未知"}`, "state=running、live=true；負責者來自 active"), unknown];
+    return [cell(`執行中 · ${currentAgents(run, live).join("、") || "負責者未知"}`, "state=running、live=true；負責者來自 active"), unknown];
   }
   if (run.state === "interrupted") return [cell("已中斷 · 負責者未知", "state=interrupted"), unknown];
   if (run.state === "waiting") {
