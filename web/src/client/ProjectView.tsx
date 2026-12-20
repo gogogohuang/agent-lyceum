@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+import { RunOverview } from "./RunOverview";
 import type { Mode } from "./modes";
 import { SoloView, SoloActivity } from "./SoloView";
 import { Button } from "@base-ui/react/button";
@@ -22,6 +24,8 @@ export function ProjectView({
   runId,
   now,
   onRun,
+  live,
+  allowance,
 }: {
   mode: Mode;
   name: string;
@@ -29,6 +33,8 @@ export function ProjectView({
   runId?: string;
   now: number;
   onRun: (id: string) => void;
+  live: "up" | "down";
+  allowance: ReactNode;
 }) {
   if (frame.error) {
     return (
@@ -36,6 +42,7 @@ export function ProjectView({
         <h1 className="text-balance text-2xl font-semibold tracking-tight">{name}</h1>
         <p className="text-pretty mt-3 text-sm text-failed">{frame.error}</p>
         <p className="text-pretty mt-2 text-sm">在終端執行 agent-lyceum status -p {name} 看這個專案。</p>
+        {allowance}
       </article>
     );
   }
@@ -50,6 +57,7 @@ export function ProjectView({
     <div className="enter animate-in fade-in grid w-full grid-cols-1 gap-4 [overflow-wrap:anywhere] p-3 duration-200 sm:gap-6 sm:p-4 lg:grid-cols-[minmax(0,1fr)_18rem] lg:p-6 2xl:grid-cols-[minmax(0,1fr)_22rem]">
       <div className="flex min-w-0 flex-col gap-4 sm:gap-6">
         <header className={cn(!solo && "panel p-4 sm:p-5")}>
+          {run && <RunOverview run={run} live={live} />}
           <p className="eyebrow text-signal">{solo ? "Solo · 單人任務" : "Team · 團隊協作"}　/　{name}</p>
           {run ? (
             <RunHeader name={name} run={run} now={now} />
@@ -63,6 +71,7 @@ export function ProjectView({
             <RunActions mode={mode} roster={roster} project={name} run={run} />
           </div>
         </header>
+        {allowance}
         {run?.ask && run.ask.unanswered > 0 && (
           <p className="text-pretty mt-4 rounded-lg border border-warn/40 bg-warn-soft px-3 py-2 text-sm text-warn">
             等待回答 {run.ask.unanswered}/{run.ask.total}。檔案在 {run.ask.path}
