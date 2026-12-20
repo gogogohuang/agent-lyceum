@@ -40,9 +40,11 @@ jobs:
           npm --prefix packages/lyceum-ctx-tool pkg set version="$version"
       - run: npm install -g npm@latest # Trusted Publishing 需要 npm 11.5.1 以上
       - run: pnpm install --frozen-lockfile
+      - run: pnpm --dir web install --frozen-lockfile
+      - run: pnpm --dir web build
+      - run: pnpm run check:context-compat
       - run: npm --prefix packages/lyceum-ctx-tool run typecheck
       - run: pnpm test test/lyceum-ctx-tool.test.ts
-      - run: npm --prefix packages/lyceum-ctx-tool run check:pack
       # prepack 會 build
       - run: npm publish --provenance --access public --tag ${{ github.event.release.prerelease && 'next' || 'latest' }}
         working-directory: packages/lyceum-ctx-tool
