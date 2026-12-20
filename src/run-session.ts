@@ -1264,6 +1264,9 @@ export class RunSession {
     const userParts = userBuilt.parts;
     const userPartsBeforeSelection = userBuilt.partsBeforeSelection;
     const contextSelection = userBuilt.selection;
+    if (contextSelection.excluded.length) {
+      log("note", { text: `Context excluded: budget (${contextSelection.excluded.length} items, ${agent.name})` });
+    }
     const systemPrompt = joinParts(systemParts);
     const baseBuildMs = wakeMetricsDurationMs(baseBuildStart, undefined, baseFailures);
     const base = {
@@ -1317,7 +1320,12 @@ export class RunSession {
     // Without a fallback chain (one candidate) the loop, its output and its records are exactly those of plain retries (spec 20.2 decision 11).
     // A lead's `tier` (spec 24.5.3): only for an agent with a ladder, and only a valid value counts.
     const messageIds = unread.map((m) => m.meta.id);
-    const tag = mailTag(messageIds);
+    // Never resume a transcript carrying a previous grant or a now-withdrawn excerpt.
+    const contextKey = memorySettings || project.domains?.length
+      ? sha256Of(JSON.stringify([agent.memory, agent.sharedMemory, project.domains, memorySettings,
+          contextSelection.included.map(item => [item.id, item.content])]))
+      : undefined;
+    const tag = mailTag(messageIds) + (contextKey ? "\ncontext:" + contextKey : "");
     // A new mail drops every stored transcript. A redo keeps only a session saved for this same mail.
     if (agent.resume) {
       const opening = priorFailedAttempts(runDir, agent.name, messageIds, "wake");

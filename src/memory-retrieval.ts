@@ -1,6 +1,9 @@
+import fs from "node:fs";
 import path from "node:path";
+import { collectCandidates, type Grant } from "../packages/lyceum-ctx-tool/src/core/context-candidates.js";
 import type { ResolvedAgent } from "./config.js";
 import {
+  extractKeywords,
   retrieveMemoryFromRoots,
   type MemoryRetrievalDeps,
   type MemoryRetrievalResult,
@@ -36,6 +39,34 @@ export function memoryRetrievalRoots(agent: ResolvedAgent, extra: readonly Memor
   return out;
 }
 
+/** Build fresh, explicit SDK grants. Never infer a root from the repository or cwd. */
+export function authorizedMemory(query: string, roots: MemoryRoot[], settings: MemoryRetrievalSettings): MemoryRetrievalResult {
+  if (!extractKeywords(query).length) return retrieveMemoryFromRoots(query, [], settings);
+  const sources: Grant[] = [];
+  let unsafe = 0;
+  for (const [index, { scope, dir }] of roots.entries()) {
+    try {
+      if (!fs.lstatSync(dir).isDirectory()) {
+        unsafe++;
+        continue;
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") unsafe++;
+      continue;
+    }
+    sources.push({ scope, dir, id: scope + "-" + index, root: "root-" + index });
+  }
+  try {
+    const { batch, entries } = collectCandidates({ query, sources, settings, delivery: "excerpt" });
+    const { candidates, scanTruncated, skips, durationMs } = batch;
+    if (unsafe) skips.unsafe_path = (skips.unsafe_path ?? 0) + unsafe;
+    return { entries, candidates, scanTruncated, skips, durationMs };
+  } catch {
+    // A replaced or overlapping grant invalidates this optional batch. Never retry with broader authority.
+    return { entries: [], candidates: 0, scanTruncated: false, skips: { io: 1 }, durationMs: 0 };
+  }
+}
+
 export function retrieveMemoryDefault(
   query: string,
   agent: ResolvedAgent,
@@ -44,7 +75,8 @@ export function retrieveMemoryDefault(
   extra?: readonly MemoryRoot[],
   scopes?: readonly MemoryRoot["scope"][],
 ) {
-  return retrieveMemoryFromRoots(query, () => memoryRetrievalRoots(agent, extra).filter(r => !scopes?.length || scopes.includes(r.scope)), settings, deps);
+  const roots = memoryRetrievalRoots(agent, extra).filter(r => !scopes?.length || scopes.includes(r.scope));
+  return deps ? retrieveMemoryFromRoots(query, roots, settings, deps) : authorizedMemory(query, roots, settings);
 }
 
 type RetrieveMemoryFn = typeof retrieveMemoryDefault;
