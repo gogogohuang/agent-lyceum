@@ -98,7 +98,9 @@ Persona, Memory and Skills can have global or project-specific definitions. Proj
 
 Solo agents can propose decisions and lessons, and Team roles ending in `-reviewer` can propose lessons for blocker or major findings. `proposals review` supports independent cross-runtime proposal review. `tidy` consolidates and archives memory and project records; `tidy --reuse` previews the reuse of eligible reviewed knowledge in agent Memory or project Skills, with an explicit approval digest and undo support. See [Proposals](docs/commands.md#proposals) and [Tidy](docs/commands.md#tidy).
 
-The companion package [`lyceum-ctx-tool`](docs/context-tool.md) also offers a read-only CLI and TypeScript SDK for discovering project rules and verification facts, assembling context, searching Markdown memory and retrieving notes by handle. Try `npx lyceum-ctx-tool@latest inspect` from a project root.
+The companion package [`lyceum-ctx-tool`](docs/context-tool.md) also offers read-only queries and a TypeScript SDK for discovering project rules and verification facts, assembling context, searching Markdown memory and retrieving notes by handle. Try `npx lyceum-ctx-tool@latest inspect` from a project root.
+
+To pass the rules from each directory along a file’s path to Codex, see the [run example](docs/context-tool.md#run). Codex uses your local permissions and may edit files.
 
 ## Commands
 

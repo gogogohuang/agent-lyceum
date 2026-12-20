@@ -98,7 +98,9 @@ Persona、Memory 與 Skill 可設於全域或個別專案。專案透過 `projec
 
 Solo agent 可提出 decision 與 lesson，Team 中以 `-reviewer` 結尾的角色也可針對 blocker 或 major finding 提出 lesson。`proposals review` 支援跨 runtime 的獨立提案審查。`tidy` 可整併和封存 Memory 與專案 records；`tidy --reuse` 可預覽將符合條件的審查後知識整理進 agent Memory 或專案 Skill，並支援透過 approval digest 明確核准與復原操作。見[提案](docs/commands.zh-TW.md#proposals)及 [Tidy](docs/commands.zh-TW.md#tidy)。
 
-獨立套件 [`lyceum-ctx-tool`](docs/context-tool.zh-TW.md) 也提供唯讀 CLI 與 TypeScript SDK，可探索專案規則及驗證環境資訊、組裝背景、搜尋 Markdown Memory，並依 handle 取回筆記。可在專案根目錄執行 `npx lyceum-ctx-tool@latest inspect`。
+獨立套件 [`lyceum-ctx-tool`](docs/context-tool.zh-TW.md) 也提供唯讀查詢指令與 TypeScript SDK，可探索專案規則及驗證環境資訊、組裝背景、搜尋 Markdown Memory，並依 handle 取回筆記。可在專案根目錄執行 `npx lyceum-ctx-tool@latest inspect`。
+
+要讓 Codex 一併讀取目標檔案沿途的 `AGENTS.md`，請看 [run 使用範例](docs/context-tool.zh-TW.md#run)。Codex 沿用本機權限，可能修改檔案。
 
 ## 指令
 
