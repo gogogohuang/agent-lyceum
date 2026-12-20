@@ -1,6 +1,6 @@
 # Context tool (`lyceum-ctx-tool`)
 
-`lyceum-ctx-tool` is a read-only command-line tool and TypeScript SDK that assembles project context before you or an agent start work. It loads your rules, reports local verification facts, and searches your Markdown memory. It never writes to your project. The full reference is in the [package README](../packages/lyceum-ctx-tool/README.md); this page is the tutorial.
+Use the read-only queries or TypeScript SDK in `lyceum-ctx-tool` to load rules, check your environment and search Markdown memory. The separate `run` command launches Codex, which may edit files. See the [package README](../packages/lyceum-ctx-tool/README.md) for details.
 
 ## Install and run
 
@@ -11,6 +11,16 @@ npx lyceum-ctx-tool@latest inspect
 ```
 
 With `npx`, name the package, not the command. `npx lyceum-ctx` does not work because no package has that name. `@latest` avoids a stale cached version. To install it in a project, run `npm install -D lyceum-ctx-tool`, after which `npx lyceum-ctx <command>` works.
+
+## run
+
+Start at the root of a trusted, ordinary Git clone (linked worktrees are unsupported). Sign in to Codex CLI 0.179.0 with access to `gpt-6.3-astra`. Codex uses your local permissions.
+
+```sh
+npx lyceum-ctx-tool@0.5.0 run "Review the retry limit in api/retry.js"
+```
+
+Include one existing repo-relative file path as a separate word. This example passes `AGENTS.md`, `api/AGENTS.md` and the task to Codex. If either rule file is missing or the full prompt exceeds 32 KiB, the command exits with code 3 before launch. `run` skips ctx configuration and memory search. The discovery behavior below applies to queries.
 
 ## Zero-config
 

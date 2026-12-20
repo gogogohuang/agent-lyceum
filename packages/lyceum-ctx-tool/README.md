@@ -19,10 +19,10 @@ With `npx`, name the package (`lyceum-ctx-tool`), not the command (`lyceum-ctx`)
 
 ### Start Codex with required rules
 
-With this build installed and Codex CLI 0.179.0 signed in, run from a trusted, ordinary Git root:
+Sign in to Codex CLI 0.179.0 and start at the root of a trusted Git clone. Linked worktrees are unsupported. This example requires `AGENTS.md`, `api/AGENTS.md` and `api/retry.js`:
 
 ```sh
-lyceum-ctx run "Review the retry limit in api/retry.js"
+npx lyceum-ctx-tool@0.5.0 run "Review the retry limit in api/retry.js"
 ```
 
 This starts a fresh native `codex exec` with gpt-6.3-astra. Native permissions, tools and configuration still apply, including possible writes by Codex. No Lyceum installation, indexing or configuration is needed. Unlike the queries below, run accepts only the task and never scans for memory or reads ctx configuration.

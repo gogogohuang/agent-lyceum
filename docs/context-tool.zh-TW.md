@@ -1,6 +1,6 @@
 # Context tool（`lyceum-ctx-tool`）
 
-`lyceum-ctx-tool` 是唯讀的命令列工具，也是 TypeScript SDK，用來在你或 agent 開始做事前整理好專案的背景。它會載入你的規則、回報本機驗證環境的事實，並在你的 Markdown 記憶裡搜尋。它絕不會寫入你的專案。完整參考見[套件 README](../packages/lyceum-ctx-tool/README.md)，這一頁是教學。
+以 `lyceum-ctx-tool` 的唯讀查詢指令或 TypeScript SDK 載入規則、檢查驗證環境及搜尋 Markdown 記憶。`run` 會另啟 Codex，可能寫入專案。詳見[套件 README](../packages/lyceum-ctx-tool/README.md)。
 
 ## 安裝與執行
 
@@ -11,6 +11,16 @@ npx lyceum-ctx-tool@latest inspect
 ```
 
 用 `npx` 時要寫套件名，不是指令名。`npx lyceum-ctx` 不能用，因為沒有叫這個名字的套件。`@latest` 可避開舊的快取版本。要裝進專案就執行 `npm install -D lyceum-ctx-tool`，之後就能用 `npx lyceum-ctx <指令>`。
+
+## run
+
+請在信任的一般 Git clone 根目錄執行（不支援 linked worktree）。先登入 Codex CLI 0.179.0，確認可使用 `gpt-6.3-astra`。Codex 沿用本機權限。
+
+```sh
+npx lyceum-ctx-tool@0.5.0 run "請檢查 api/retry.js 的重試上限"
+```
+
+任務中只放一個現存檔案的相對路徑，前後留空白。這個例子會將 `AGENTS.md`、`api/AGENTS.md` 和任務交給 Codex。缺少任一層規則或完整提示超過 32 KiB 時，指令會在啟動前退出（代碼 3）。`run` 不讀取 ctx 設定，也不搜尋記憶。以下自動探索說明適用於查詢指令。
 
 ## 零設定
 
