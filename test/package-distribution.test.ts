@@ -87,10 +87,11 @@ it("ships standalone JavaScript, declarations, documentation and license without
     const entries = [manifest.exports["."], manifest.exports["./core"]];
     expect(files).toEqual(expect.arrayContaining([
       manifest.bin["lyceum-ctx"].slice(2),
+      "dist/run.js", "dist/run.d.ts",
       ...entries.flatMap((entry) => [entry.types.slice(2), entry.import.slice(2)]),
       "README.md", "LICENSE",
     ]));
-    expect(files.every((file: string) => /^(?:dist\/(?:cli|index|config|core(?:\/.+)?)\.(?:js|d\.ts)|package\.json|README\.md|LICENSE)$/.test(file))).toBe(true);
+    expect(files.every((file: string) => /^(?:dist\/(?:cli|run|index|config|core(?:\/.+)?)\.(?:js|d\.ts)|package\.json|README\.md|LICENSE)$/.test(file))).toBe(true);
     expect(manifest.dependencies).not.toHaveProperty("agent-lyceum");
     expect(fs.readFileSync(path.join(pkg, "LICENSE"), "utf8")).toMatch(/^MIT License\b/);
 
