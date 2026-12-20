@@ -148,6 +148,11 @@ function safeRelative(file: string): boolean {
 }
 
 export function contextCandidates(request: RequestS0): Batch {
+  return collectCandidates(request).batch;
+}
+
+/** Internal host adapter. Keep path and mtime for Lyceum's manifest without exposing them in the public Batch. */
+export function collectCandidates(request: RequestS0) {
   const raw = record(request, ["sources", "scopes", "query", "settings", "delivery"], "request");
   const authorized = authority(raw);
   const query = raw.query;
@@ -174,17 +179,19 @@ export function contextCandidates(request: RequestS0): Batch {
       throw new Error("retrieval_unavailable");
     }
     verifyRoots();
+    const entries: typeof result.entries = [];
     const items = result.entries.flatMap((entry, index): Hit[] => {
       if (!safeRelative(entry.rel)) return [];
       const matches = admitted.filter((grant) => grant.scope === entry.scope && path.join(grant.dir, entry.rel) === entry.path);
       if (matches.length !== 1) return [];
+      entries.push(entry);
       const grant = matches[0]!;
       const origin = { id: grant.id, root: grant.root, scope: grant.scope, file: entry.rel };
       return [{ id: JSON.stringify([origin.id, origin.root, origin.scope, origin.file]), origin, source: "memory", required: false, priority: grant.priority - index / Math.max(1, result.entries.length), score: entry.score, reasons: [...entry.reasons], excerptTruncated: entry.excerptTruncated, delivery: "excerpt", content: entry.excerpt, bytes: Buffer.byteLength(entry.excerpt) }];
     });
-    return { items, skips: result.skips, candidates: result.candidates, scanTruncated: result.scanTruncated, durationMs: result.durationMs };
+    return { entries, items, skips: result.skips, candidates: result.candidates, scanTruncated: result.scanTruncated, durationMs: result.durationMs };
   }
-  const result = scan();
+  const { entries, ...result } = scan();
   const excluded: Batch["excluded"] = authorized.sources.flatMap((grant): Batch["excluded"] => {
     if (!authorized.scopes.includes(grant.scope)) return [{ id: grant.id, reason: "scope" }];
     if (noQuery) return [{ id: grant.id, reason: "no_query" }];
@@ -214,5 +221,6 @@ export function contextCandidates(request: RequestS0): Batch {
       return { found: false, code: "unavailable" };
     }
   }
-  return { ...result, items, excluded, resolveReference };
+  const batch: Batch = { ...result, items, excluded, resolveReference };
+  return { batch, entries };
 }

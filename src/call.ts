@@ -1,10 +1,13 @@
+import { selectDelivery } from "../packages/lyceum-ctx-tool/src/core/context-delivery.js";
+import { memoryRetrievalItems } from "./memory-retrieval-context.js";
+import { retrieveMemory } from "./memory-retrieval.js";
 import { requireRuntimeAccess } from "./runtime-access.js";
 import fs from "node:fs";
 import path from "node:path";
 import { invokeWithSandboxChecks, type SandboxSink } from "./sandbox-invocation.js";
 import { realInvoker, type Invoker, type WakeResult } from "./adapters/index.js";
 import { must } from "./assert.js";
-import { ConfigError, loadGlobal, loadProjectRaw, resolveProjectFrom, type ResolvedAgent, type ResolvedProject } from "./config.js";
+import { ConfigError, resolveMemoryRetrievalSettings, loadGlobal, loadProjectRaw, resolveProjectFrom, type ResolvedAgent, type ResolvedProject } from "./config.js";
 import { agentForCandidate, type Candidate, candidatesFor, Cooldowns, runWithFallback, type Tried } from "./fallback.js";
 import { atomicWrite } from "./fs-util.js";
 import { otherCallPrefixes, ProtectedGuard, runsStartedAfter } from "./guard.js";
@@ -128,11 +131,11 @@ export function resolveCallAgent(home: string, name: string, projectName?: strin
 }
 
 /** The registered project a `call -p` proposes to: where its trees are and its repository. Reads only `project.yaml`; no members, no permissions, never a guess from the current directory. */
-export function resolveProjectRef(home: string, name: string): { paths: ProjectPaths; dir: string } {
+export function resolveProjectRef(home: string, name: string) {
   assertName("project", name);
   const paths = projectPaths(home, name);
   const raw = loadProjectRaw(home, name); // throws a ConfigError when there is no such project
-  return { paths, dir: configPath(raw.dir, paths.root) };
+  return { paths, dir: configPath(raw.dir, paths.root), dispatcher: raw.dispatcher };
 }
 
 /** The made-up project a call runs in: the working directory is its repo, and every other path is inside the call's own folder. */
@@ -268,7 +271,20 @@ export async function callAgent(o: CallOptions): Promise<CallResult> {
     const logDirFor = (c: Candidate) => (c.primary ? path.join(callDir, "log") : path.join(callDir, "log", `fallback-${all.indexOf(c)}`));
     // A call is a single shot: no retries on one model, and cooldowns that live only as long as it does.
     const policy = o.readOnly ? callReadOnlyPolicy(project, agent) : undefined;
-    const userPrompt = buildCallUserPrompt(agent, o.task, project, { readOnly: o.readOnly }) + (o.readOnly ? readOnlyNotice(dir) : "");
+    // A project supplies preferences only. A review already selected its own pinned context.
+    const dispatcher = { ...project.dispatcher, ...ref?.dispatcher };
+    const settings = ref && !o.agentProject ? resolveMemoryRetrievalSettings({ ...project, dispatcher }) : null;
+    const required = buildCallUserPrompt(agent, o.task, project, { readOnly: o.readOnly }) + (o.readOnly ? readOnlyNotice(dir) : "");
+    const optional = settings ? memoryRetrievalItems(retrieveMemory(o.task, agent, settings), "call") : [];
+    let userPrompt = required;
+    if (!o.agentProject) {
+      const delivery = selectDelivery([
+        { id: "call:" + agent.name, source: "protocol", required: true, priority: 0, content: required },
+        ...optional,
+      ], dispatcher.max_optional_bytes ?? null);
+      userPrompt = delivery.included.map(item => item.content).join("\n");
+      if (delivery.excluded.length) say(`Context excluded: budget (${delivery.excluded.length} items)`);
+    }
     let lastTried: Candidate | undefined;
     const outcome = await runWithFallback<WakeResult>({
       candidates: all,

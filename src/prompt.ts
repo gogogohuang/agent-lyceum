@@ -1,4 +1,4 @@
-import { cutUtf8, readFileCapped } from "./fs-util.js";
+import { cutUtf8, readFileCapped, readRegularFileCappedNoFollow, isRealDir } from "./fs-util.js";
 import path from "node:path";
 import { REQUIRED_SECTIONS } from "./format.js";
 import type { ResolvedAgent, ResolvedProject } from "./config.js";
@@ -8,7 +8,8 @@ import type { Layer, MemoryFile, MissingPath, ProjectChanges } from "./memory-ti
 import { modelForTier } from "./tiers.js";
 import { checkEvidence, oldestPending, pendingProposals, PENDING_SHOWN, proposalOwner, reviewerNames, shortIdOf, type Proposal } from "./proposals.js";
 import type { PrCandidate } from "./pr-comments.js";
-import { selectContext, type ContextItem, type ContextSelection, type ContextSource } from "../packages/lyceum-ctx-tool/src/core/context-select.js";
+import { selectDelivery } from "../packages/lyceum-ctx-tool/src/core/context-delivery.js";
+import type { ContextItem, ContextSelection, ContextSource } from "../packages/lyceum-ctx-tool/src/core/context-select.js";
 import { activeRecordsBytes, buildRecordsView, effectiveActive, listRecords, RECORD_KINDS, RECORDS_BUDGET } from "./records.js";
 import { commonFile, isReviewer, mayPropose, memoryDirs, outboxDir, ownAgentDirAllowed, projectAgentDir, proposalsDir, recordsKindDir, repoDirFor, sharedDir, sharedIndex } from "./policy.js";
 
@@ -27,12 +28,12 @@ function attr(v: string): string {
 
 /** One memory directory as a `<memory>` block: its MEMORY.md index, or a hint to create one. */
 function memoryBlock(agent: ResolvedAgent, dir: string, readOnly = false): string[] {
-  const idx = readCapped(path.join(dir, "MEMORY.md"), MEMORY_INDEX_LIMIT);
+  const idx = isRealDir(dir) ? readRegularFileCappedNoFollow(path.join(dir, "MEMORY.md"), MEMORY_INDEX_LIMIT, { singleLink: true }) : undefined;
   const scope = memoryLabel(agent, dir).split(" ")[0];
   const out = [`<memory scope="${attr(scope ?? "")}" dir="${attr(dir)}" index="MEMORY.md">`];
-  if (!idx) out.push(readOnly ? "(no MEMORY.md)" : "(no MEMORY.md yet — create one when you have something worth keeping)");
+  if (!idx?.ok) out.push(readOnly ? "(no MEMORY.md)" : "(no MEMORY.md yet — create one when you have something worth keeping)");
   else {
-    out.push(idx.text.trim());
+    out.push(idx.buf.toString("utf8").trim());
     if (idx.truncated) out.push(`\n[index truncated at ${MEMORY_INDEX_LIMIT} bytes — trim it]`);
   }
   out.push("</memory>");
@@ -959,9 +960,11 @@ export function buildUserPromptWithSelection(
   }
 
   const items = steps.filter((s): s is Extract<UserPromptStep, { kind: "item" }> => s.kind === "item").map((s) => s.item);
-  const selectionAll = selectContext(items, null);
-  const selection = selectContext(items, budget);
-  const partsBeforeSelection = emitUserPromptSteps(steps, new Set(selectionAll.included.map((i) => i.id)));
+  const delivery = selectDelivery(items, budget);
+  // Keep original objects for existing attribution and recovery consumers. The SDK emits metadata only for drops.
+  const dropped = new Set(delivery.excluded.map(x => x.id));
+  const selection = { ...delivery, excluded: items.filter(item => dropped.has(item.id)) };
+  const partsBeforeSelection = emitUserPromptSteps(steps, new Set(items.map(i => i.id)));
   const parts = emitUserPromptSteps(steps, new Set(selection.included.map((i) => i.id)));
   return { parts, partsBeforeSelection, selection };
 }
@@ -1145,5 +1148,10 @@ export function buildTidyPrompts(agent: ResolvedAgent, ctx: TidyContext): { syst
       ...(proposals.entries.length ? proposals.entries.map((e) => `${e.rel}  ${e.status}  ${e.date || "no date"}  ${e.decided || "-"}  ${e.bytes} B  ${e.title}${e.eligible ? "  [ELIGIBLE]" : ""}`) : ["(none)"]),
     );
   }
-  return { systemPrompt, userPrompt: parts.join("\n") };
+  // All files, index, changes and reports are evidence. No retrieval or top-K may thin a tidy target.
+  const delivery = selectDelivery(parts.map((content, index) => ({
+    id: `tidy:${agent.name}:${ctx.layer}:${index}`, source: "memory", content, required: true, priority: 0,
+    framingBytes: index ? 1 : 0,
+  })), 0);
+  return { systemPrompt, userPrompt: delivery.included.map(item => item.content).join("\n") };
 }

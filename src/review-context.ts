@@ -3,7 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { resolveMemoryRetrievalSettings, type ResolvedProject } from "./config.js";
 import { isRealDir, readRegularFileCappedNoFollow } from "./fs-util.js";
-import { retrieveMemoryFromRoots } from "./memory-retrieval.js";
+import { selectDelivery } from "../packages/lyceum-ctx-tool/src/core/context-delivery.js";
+import { authorizedMemory } from "./memory-retrieval.js";
 import { homePaths, NAME_RE } from "./paths.js";
 import { PERSONA_WEIGHTS, parsePersonaMeta, type PersonaMeta, scorePersonas, selectPersona } from "./persona.js";
 import type { RequirementPart } from "./review-input.js";
@@ -60,20 +61,17 @@ function reviewerCatalog(project: ResolvedProject, reviewer: string, skipped: Sk
 }
 
 /** Only the reviewer's own catalog can opt in. Never resolve an implementation plan or task directives. */
-export function reviewContext(project: ResolvedProject, reviewer: string, parts: RequirementPart[], paths: string[]) {
+export function reviewContext(project: ResolvedProject, reviewer: string, parts: RequirementPart[], paths: string[], framingBytes = (_text: string) => 0) {
   const skipped: Skip[] = [];
   const candidates = reviewerCatalog(project, reviewer, skipped);
-  const included: { source: string; reason: string; bytes: number }[] = [];
+  const blocks: { source: string; reason: string; content: string }[] = [];
   const budget = project.dispatcher.max_optional_bytes ?? MAX_SKILL_BYTES;
-  let text = "";
   const add = (source: string, reason: string, body: string) => {
-    const block = JSON.stringify({ source, text: body }) + "\n";
-    if (!body.trim() || Buffer.byteLength(text) + Buffer.byteLength(block) > budget) {
-      skipped.push({ source, reason: body.trim() ? "budget" : "empty" });
+    if (!body.trim()) {
+      skipped.push({ source, reason: "empty" });
       return false;
     }
-    included.push({ source, reason, bytes: Buffer.byteLength(block) });
-    text += block;
+    blocks.push({ source, reason, content: JSON.stringify({ source, text: body }) + "\n" });
     return true;
   };
   // Keep the original prompt verbatim, but exclude implementation routing hints from ranking.
@@ -90,13 +88,31 @@ export function reviewContext(project: ResolvedProject, reviewer: string, parts:
     if (candidate !== choice) skipped.push({ source: candidate.source, reason: choice ? "lower-score" : "no-clear-match" });
   }
   const result = (reason: string, persona: string | null = null) => {
-    const loaded = included.filter(i => i.source.includes(":skill:")).map(i => i.source.split(":skill:")[1]!);
+    const loaded = blocks.filter(i => i.source.includes(":skill:")).map(i => i.source.split(":skill:")[1]!);
+    const dependentCount = blocks.length;
     const knowledge = knowledgeFor(project, query, loaded, reviewer);
     for (const warning of knowledge.warnings) skipped.push({ source: "knowledge", reason: warning });
     for (const item of knowledge.items) add(item.id, "reviewer-match", item.content);
+    // Reserve the shared instruction and fences once. Persona-dependent blocks cannot stand alone.
+    const frame = blocks.length ? framingBytes(blocks.map(b => b.content).join("")) : 0;
+    const remaining = Math.max(0, budget - frame);
+    if (persona && Buffer.byteLength(blocks[0]!.content) > remaining) {
+      const dependent = blocks.splice(0, dependentCount);
+      for (const block of dependent) skipped.push({ source: block.source, reason: "budget" });
+      persona = null;
+      reason = "persona-unavailable";
+    }
+    const delivery = selectDelivery(blocks.map(({ content }, index) => ({
+      id: String(index), source: "memory", content, priority: -index, required: false,
+    })), remaining);
+    for (const item of delivery.excluded) skipped.push({ source: blocks[Number(item.id)]!.source, reason: item.reason });
+    const included = delivery.included.map(({ id, content }) => {
+      const { source, reason } = blocks[Number(id)]!;
+      return { source, reason, bytes: Buffer.byteLength(content) };
+    });
     return {
-      text,
-      manifest: { reviewer, persona, reason, scores, budget, included, skipped },
+      text: delivery.included.map(item => item.content).join(""),
+      manifest: { reviewer, persona, reason, scores, budget, framingBytes: included.length ? frame : 0, included, skipped },
     };
   };
   if (!choice) return result("no-match");
@@ -119,7 +135,7 @@ export function reviewContext(project: ResolvedProject, reviewer: string, parts:
   const source = choice.source + ":memory";
   if (!settings || !isRealDir(dir)) skipped.push({ source, reason: settings ? "missing" : "disabled" });
   else {
-    const retrieved = retrieveMemoryFromRoots(query, [{ scope: choice.scope, dir }], settings);
+    const retrieved = authorizedMemory(query, [{ scope: choice.scope, dir }], settings);
     for (const entry of retrieved.entries) add(source + ":" + entry.rel, `score=${entry.score}`, entry.excerpt);
     for (const reason of Object.keys(retrieved.skips)) skipped.push({ source, reason });
     if (!retrieved.entries.length) skipped.push({ source, reason: "no-match" });

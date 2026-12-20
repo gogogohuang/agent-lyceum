@@ -55,6 +55,7 @@
     "prepublishOnly": "npm run typecheck && npm test && npm run build && pnpm --dir web install --frozen-lockfile && pnpm --dir web typecheck && pnpm --dir web build",
     "release": "bash scripts/release.sh",
     "typecheck:plugin": "tsc -p plugins/status-monitor/tsconfig.ci.json",
+    "check:context-compat": "vitest run test/context-compat.test.ts test/context-sdk.test.ts test/context-budget.test.ts test/context-parity.test.ts test/review-context.test.ts && npm run check:pack && node scripts/check-context-pack.mjs",
     "check:pack": "node scripts/check-pack.mjs --installed",
     "lint": "biome lint",
     "check:docs": "node scripts/check-docs.mjs"

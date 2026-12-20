@@ -162,3 +162,17 @@ it("requires a reviewer grant even for a Skill named by the review Persona", asy
   expect(prompt).toContain("perspective-ui");
   expect(prompt).not.toContain("private-checklist");
 });
+
+it.each([0, 1])("charges review framing once with a %i-byte shortfall", async shortfall => {
+  fx = makeReviewFixture({ task: "Deliver the feature" });
+  configure();
+  await review("initial");
+  const first = manifest("initial");
+  expect(first.framingBytes).toBeGreaterThan(0);
+  const limit = first.included.reduce((n: number, item: { bytes: number }) => n + item.bytes, first.framingBytes);
+  fs.appendFileSync(path.join(project(), "project.yaml"), `  max_optional_bytes: ${limit - shortfall}\n`);
+  const prompt = await review("bounded");
+  expect(prompt).toContain("checklist-ui");
+  expect(prompt.includes("lesson-ui")).toBe(!shortfall);
+  if (shortfall) expect(manifest("bounded").skipped).toContainEqual({ source: "project:persona:ui:memory:feature.md", reason: "budget" });
+});

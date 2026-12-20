@@ -145,7 +145,7 @@ search --root notes=./memory --memory decisions=notes:project 'retry jitter'
 
 ## 應用程式 SDK
 
-直接整合時，[Context Core SDK 契約](../packages/lyceum-ctx-tool/README.md#context-core-sdk-for-application-hosts) 說明兩個套件匯出入口皆提供的 `contextCandidates` 和 `selectDelivery`，涵蓋明確授權的記憶目錄、scope、reference／excerpt 交付方式、必要項目及最終一次選擇的 UTF-8 選用內容預算。宿主應用程式負責提供當下授權及限制 reference 查詢次數。既有 CLI 指令與自動探測維持原本行為。Lyceum 繼續使用既有 wake retrieval 流程，有限的 wake 預算如今會為每個取回的記憶區塊多計入一個 LF。
+直接整合時，[Context Core SDK 契約](../packages/lyceum-ctx-tool/README.md#context-core-sdk-for-application-hosts) 說明兩個套件匯出入口皆提供的 `contextCandidates` 和 `selectDelivery`，涵蓋明確授權的記憶目錄、scope、reference／excerpt 交付方式、必要項目及最終一次選擇的 UTF-8 選用內容預算。宿主應用程式負責提供當下授權及限制 reference 查詢次數。既有 CLI 指令與自動探測維持原本行為。Lyceum 每次喚醒及恢復時依當下角色重新提供授權來源，忽略 repo 自動探索與 `.ctx/config.json`。選取時計入跳脫後的記憶區塊和連接用 LF。已啟用檢索的專案 call 只查該角色的全域記憶。Review 保留固定版本的證據並計入包裝成本，tidy 將完整清單列為必讀。
 
 獨立套件的 pack 檢查會在未安裝 Lyceum 的全新 tarball 安裝環境中編譯並執行 SDK 程式與 CLI 指令。另一項根目錄的 pack 檢查會在未安裝獨立套件的環境中安裝 Lyceum，以模擬的 runtime invoker 驗證套件內實際的 wake retrieval。兩項檢查皆納入既有 CI。從 repo 根目錄執行：
 

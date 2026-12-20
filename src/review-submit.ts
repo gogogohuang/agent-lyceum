@@ -162,15 +162,22 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
     // The same parts the digest was computed from (collectFacts), so the reviewer sees exactly what input_digest names.
     // From where the run's own work starts: commits that came in with a merge of the base branch are not what is under review.
     const from = c.patchBase ?? base;
+    const required = { parts: requirements, base: from, head, diffStat: git(repo, ["diff", "--stat", from, head]),
+      diff: isolated ? c.isolatedDiff : diffOrUndefined(repo, from, head), digest, structured };
+    const promptBytes = (context: string) => {
+      const { system, user } = buildReviewPrompt({ ...required, context });
+      return Buffer.byteLength(system) + Buffer.byteLength(user);
+    };
     let context: string | undefined;
     if (solo) {
       const paths = git(repo, ["diff", "--name-only", "-z", from, head]).split("\0").filter(Boolean);
-      const assembled = reviewContext(resolveProject(o.home, o.project), o.reviewer, requirements, paths);
+      const assembled = reviewContext(resolveProject(o.home, o.project), o.reviewer, requirements, paths,
+        text => promptBytes(text) - promptBytes("") - Buffer.byteLength(text));
       context = assembled.text;
       const manifest = { review_id: reviewId, delivery_id: solo.delivery, head, base: from, input_digest: digest, ...assembled.manifest };
       atomicWrite(path.join(c.runDir, `review-context-${reviewId}.json`), JSON.stringify(manifest, null, 2));
     }
-    const prompt = buildReviewPrompt({ context, parts: requirements, base: from, head, diffStat: git(repo, ["diff", "--stat", from, head]), diff: isolated ? c.isolatedDiff : diffOrUndefined(repo, from, head), digest, structured });
+    const prompt = buildReviewPrompt({ ...required, context });
     if (c.target) prompt.system += "\n" + instructions(c.target, reviewId, c.state!.verify!.at(-1)!);
     const where = [
       isolated ? `The change is checked out at \`${checkout}\` (detached at head ${head}). Read files by absolute path. Use the supplied diff. Git metadata is isolated.` :
