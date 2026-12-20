@@ -1,4 +1,4 @@
-import { criteria, digestOf, storedError, type Target } from "./review-evidence.js";
+import { type AcceptanceChecks, criteria, digestOf, storedError, type Target } from "./review-evidence.js";
 import { isolationScopeProblem } from "./isolation.js";
 import { commandPassed } from "./verify.js";
 import { execFileSync } from "node:child_process";
@@ -25,6 +25,7 @@ export interface CollectedFacts {
   /** The exact diff checked by the gate. Isolated reviewers cannot access Git. */
   isolatedDiff?: string;
   target?: Target;
+  acceptance?: AcceptanceChecks;
   checks?: import("./review-evidence.js").CheckCounts;
   verifyError?: string;
   facts: GateFacts;
@@ -171,7 +172,10 @@ export function collectFacts(input: { home: string; project: string; implRunId: 
           } else if (!implRuntime || entry.impl_runtime !== implRuntime || implRuntimes.includes(entry.reviewer_runtime)) {
             solo.error = "Missing, changed or overlapping writing runtimes";
           } else {
-            solo.error = storedError(runDir, entry, out.target, projectDir, commands.length, counts => { out.checks = counts; });
+            solo.error = storedError(runDir, entry, out.target, projectDir, commands.length, (counts, checks) => {
+              out.checks = counts;
+              out.acceptance = checks;
+            });
           }
           if (!solo.error) solo.reviewId = entry.review_id;
         }

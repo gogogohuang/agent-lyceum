@@ -5,7 +5,8 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { git } from "./helpers.js";
 import baseline from "./fixtures/help-baseline-0464a71.json" with { type: "json" };
-import { makeReviewFixture, type ReviewFixture } from "./review-fixture.js";
+import { submitReview } from "../src/review-submit.js";
+import { evidenceReply, reply, makeReviewFixture, type ReviewFixture } from "./review-fixture.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const cli = path.join(here, "..", "src", "cli.ts");
@@ -16,8 +17,8 @@ let fx: ReviewFixture;
 afterEach(() => fx?.env.cleanup());
 
 /** The real CLI, with a scripted stand-in for `claude` (the reviewer runs on claude-code). */
-function setup(verdictText = "Looks right.\nREVIEW_VERDICT: pass") {
-  fx = makeReviewFixture({ teamRun: true, reviewerRuntime: "claude-code" });
+function setup(verdictText = "Looks right.\nREVIEW_VERDICT: pass", soloTask?: string) {
+  fx = makeReviewFixture(soloTask ? { task: soloTask } : { teamRun: true, reviewerRuntime: "claude-code" });
   const root = fx.env.root;
   const bin = path.join(root, "bin");
   fs.mkdirSync(bin);
@@ -57,6 +58,37 @@ function snapshot(dir: string): Record<string, string> {
 const scratch = (tmp: string) => Object.fromEntries(Object.entries(snapshot(tmp)).filter(([p]) => !path.relative(tmp, p).startsWith("tsx-")));
 
 describe("review submit / review gate", { timeout: 90_000 }, () => {
+  it("shows validated Solo acceptance references only while the reviewed delivery passes", async () => {
+    const t = setup(undefined, "## Acceptance criteria\n- Add feature\n- Preserve first line");
+    const review = await submitReview({
+      home: fx.env.home, project: "demo", implRunId: fx.runId, reviewer: "fe-member", say: () => {},
+      invoker: async (i) => reply(evidenceReply(i.userPrompt).text.replace("verify:1", "src/web/a.txt:2")),
+    });
+    expect(review.ok).toBe(true);
+    const result = t.sync(gateArgs("--json"));
+    expect(result.code, result.err + result.out).toBe(0);
+    const body = JSON.parse(result.out);
+    expect(body.entry).toMatchObject({ head: fx.head, verify_head: fx.head, evidence: { tree: fx.treeOf(fx.head) } });
+    expect(body.acceptance).toEqual([
+      { id: "task", result: "pass", ref: "src/web/a.txt:2" },
+      { id: "task:L2", result: "pass", ref: "verify:1" },
+      { id: "task:L3", result: "pass", ref: "verify:1" },
+    ]);
+    // A valid reply can still be present when the run itself blocks delivery.
+    fx.setState((s) => { s.outcome = "blocked"; });
+    const blocked = t.sync(gateArgs("--json"));
+    expect(blocked.code).toBe(1);
+    expect(JSON.parse(blocked.out)).toMatchObject({ ok: false, reason: "run-blocked" });
+    expect(JSON.parse(blocked.out)).not.toHaveProperty("acceptance");
+
+    fx.setState((s) => { s.outcome = "partial"; });
+    fs.appendFileSync(path.join(fx.runDir, "task.md"), "\n- More work");
+    const stale = t.sync(gateArgs("--json"));
+    expect(stale.code).toBe(1);
+    expect(JSON.parse(stale.out)).toMatchObject({ ok: false, reason: "stale-input" });
+    expect(JSON.parse(stale.out)).not.toHaveProperty("acceptance");
+  });
+
   it("submit prints verdict, review_id and runtime and exits 0; gate then exits 0", () => {
     const t = setup();
     const s = t.sync(submitArgs());
@@ -71,6 +103,7 @@ describe("review submit / review gate", { timeout: 90_000 }, () => {
     const body = JSON.parse(j.out);
     expect(body).toMatchObject({ ok: true, entry: { verdict: "pass", head: fx.head, impl_run_id: fx.runId } });
     expect(body.reason).toBeUndefined();
+    expect(body).not.toHaveProperty("acceptance");
   });
 
   it("submit exits 0 on changes_requested, and the gate then refuses it", () => {

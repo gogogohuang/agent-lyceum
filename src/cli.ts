@@ -1191,14 +1191,14 @@ review
   .command("gate <run>")
   .description("Check that the run's current head has a passing independent review that still holds. Reads only: no lock, nothing is written.\n\n  - exit 0: the gate passes\n  - exit 1: rejected; stdout has one line `reject <reason>: <detail>`")
   .option("-p, --project <name>")
-  .option("--json", "print { ok, reason?, detail?, entry? } as JSON")
+  .option("--json", "print { ok, reason?, detail?, entry?, acceptance? } as JSON")
   .action((runQuery: string, opts: { project?: string; json?: boolean }) => {
     try {
       const pr = loadProject(opts.project);
       const implRunId = runIdFor(pr, runQuery);
       const c = collectFacts({ home: home(), project: pr.name, implRunId });
       const res = gateWithFacts(c);
-      if (opts.json) console.log(JSON.stringify(res.ok ? { ok: true, entry: res.entry } : { ok: false, reason: res.reason, detail: res.detail }));
+      if (opts.json) console.log(JSON.stringify(res.ok ? { ...res, acceptance: c.acceptance } : res));
       else if (res.ok) console.log(`ok: run ${implRunId} head ${res.entry.head} passed review ${res.entry.review_id} (reviewer runtime ${res.entry.reviewer_runtime})`);
       else {
         console.log(`reject ${res.reason}: ${res.detail}`);

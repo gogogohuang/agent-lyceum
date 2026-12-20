@@ -23,9 +23,10 @@ afterEach(() => {
 const FE_OWNS = ["src/web/**"];
 const QA_OWNS = ["tests/**"];
 
-function setup() {
+function setup(ignore?: string) {
   env = makeEnv();
   initGitRepo(env.repo, { "src/web/a.txt": "a\n", "src/web/b.txt": "b\n", "tests/t.txt": "t\n", "CLAUDE.md": "rules\n" });
+  if (ignore) write(path.join(env.repo, ".gitignore"), ignore);
   makeParallel(env);
   const project = env.project();
   const ref = snapshotBase(project, "run-1", 1);
@@ -104,6 +105,36 @@ describe("collectAgentChanges", () => {
 });
 
 describe("integrateAgentChanges", () => {
+  it("integrates an internal link and edits while ignoring the dependency link under the project ignore rules", () => {
+    const { project, ws } = setup(fs.readFileSync(new URL("../.gitignore", import.meta.url), "utf8"));
+    const fe = ws("fe-member");
+    const deps = path.join(env.repo, "node_modules");
+    fs.mkdirSync(deps);
+    fs.symlinkSync(deps, path.join(fe.dir, "node_modules"));
+    fs.symlinkSync("a.txt", path.join(fe.dir, "src/web/link"));
+    write(path.join(fe.dir, "src/web/a.txt"), "edited\n");
+    const changes = collect(fe, FE_OWNS);
+    expect(changes.files.map((f) => f.path).sort()).toEqual(["src/web/a.txt", "src/web/link"]);
+    expect(integrateAgentChanges(project, changes).status).toBe("integrated");
+    const link = path.join(env.repo, "src/web/link");
+    expect(fs.readlinkSync(link)).toBe("a.txt");
+    expect(fs.readFileSync(link, "utf8")).toBe("edited\n");
+  });
+
+  it.each(["/outside", "../../../outside"])("reports the offending link to %s and preserves the whole batch", (target) => {
+    const { project, ws } = setup();
+    const fe = ws("fe-member");
+    write(path.join(fe.dir, "src/web/a.txt"), "edited\n");
+    fs.symlinkSync("a.txt", path.join(fe.dir, "src/web/good"));
+    fs.symlinkSync(target, path.join(fe.dir, "src/web/bad"));
+    const result = integrateAgentChanges(project, collect(fe, FE_OWNS));
+    expect(result.status).toBe("blocked");
+    if (result.status !== "blocked") return;
+    expect(fs.readFileSync(result.report, "utf8")).toContain("src/web/bad: symlink");
+    expect(git(env.repo, "status", "--porcelain")).toBe("");
+    expect(git(env.repo, "show", result.branch + ":src/web/a.txt")).toBe("edited");
+  });
+
   it("applies two members' disjoint changes to the main working tree and touches nothing else", () => {
     const { project, ws } = setup();
     const head = git(env.repo, "rev-parse", "HEAD");
