@@ -10,6 +10,7 @@ import {
   search,
 } from "./index.js";
 import { contextScopeSchema } from "./config.js";
+import { run } from "./run.js";
 
 interface Options {
   config?: string;
@@ -134,6 +135,15 @@ const program = new Command().name("lyceum-ctx")
   .option("--scope <scope>", "admit a configured scope (repeatable)", append, [])
   .addOption(new Option("--format <format>", "result format").choices(["json", "markdown"]).default("json"))
   .exitOverride();
+
+program.command("run <task>")
+  .description("Start Codex with required AGENTS.md rules for one repo-relative file")
+  .action((task: string, _local: Options, cmd: Command) => {
+    if (Object.keys(cmd.optsWithGlobals()).some(key => program.getOptionValueSource(key) === "cli")) {
+      throw new ContextInputError("run accepts only a task from the current Git root");
+    }
+    process.exitCode = run(task);
+  });
 
 program.command("brief")
   .description("Resolve rules, environment facts and lightweight memory references")

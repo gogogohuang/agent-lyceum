@@ -22,7 +22,7 @@ try {
   const files = pack.files.map(({ path }) => path);
   console.log(`Packed ${pack.filename}: ${files.length} files`);
   assert(files.every((file) => /^(?:dist\/.+\.(?:js|d\.ts)|package\.json|README\.md|LICENSE)$/.test(file)));
-  for (const file of ["dist/cli.js", "dist/index.js", "dist/index.d.ts", "dist/core.js", "dist/core.d.ts", "dist/core/memory-retrieval-darwin.js", "LICENSE"]) {
+  for (const file of ["dist/cli.js", "dist/run.js", "dist/index.js", "dist/index.d.ts", "dist/core.js", "dist/core.d.ts", "dist/core/memory-retrieval-darwin.js", "LICENSE"]) {
     assert(files.includes(file), `Missing package file ${file}`);
   }
   const install = ["install", "--no-audit", "--no-fund", "--ignore-scripts"];

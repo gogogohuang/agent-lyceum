@@ -1,6 +1,6 @@
 # lyceum-ctx-tool
 
-A read-only CLI and TypeScript ESM SDK for assembling project context. Load required rules and local verification facts, search memory for a task, and retrieve an authorized source when you need its contents. The caller decides when to invoke the tool and how to use the result.
+A CLI and TypeScript ESM SDK for assembling project context. Load required rules and local verification facts, search memory for a task, and retrieve an authorized source when you need its contents. The caller decides when to invoke the tool and how to use the result.
 
 Requires Node.js 22 or later. Source reads use the pinned filesystem backend on Linux with procfs and on macOS with the required no-follow flags. An unavailable backend fails closed.
 
@@ -16,6 +16,20 @@ npx lyceum-ctx-tool@latest inspect      # show what was auto-discovered
 ```
 
 With `npx`, name the package (`lyceum-ctx-tool`), not the command (`lyceum-ctx`). To install it in a project, run `npm install -D lyceum-ctx-tool`; then `npx lyceum-ctx <command>` works.
+
+### Start Codex with required rules
+
+With this build installed and Codex CLI 0.179.0 signed in, run from a trusted, ordinary Git root:
+
+```sh
+lyceum-ctx run "Review the retry limit in api/retry.js"
+```
+
+This starts a fresh native `codex exec` with gpt-6.3-astra. Native permissions, tools and configuration still apply, including possible writes by Codex. No Lyceum installation, indexing or configuration is needed. Unlike the queries below, run accepts only the task and never scans for memory or reads ctx configuration.
+
+Use one whitespace-delimited repo-relative path to an existing file with an extension (ASCII letters, digits, underscores, dots and hyphens). Every directory from the root through the file's parent must supply a complete, nonempty UTF-8 `AGENTS.md`. No nested repos, symlinks on this path, overrides or implicit routing. Missing or ambiguous paths, unsafe reads and prompts over 32 KiB fail before model launch. Use a stable checkout. Other instruction formats and inferred semantic dependencies are outside this contract.
+
+The command sends the full ancestor chain and task over stdin. It forwards native JSON events on stdout and appends a JSON summary on stderr with the run ID, time, cwd, target, source and prompt SHA-256 hashes, excluded scope and unknowns. A successful handoff (`sent`) measures the CLI boundary. Run does not enable tracing or inspect private sessions. Native loading and actual request contents remain unknown in everyday use. Native discovery may repeat the root rule. See the repository's `docs/evaluations/377-codex` for first-request verification with synthetic files. Exit 3 indicates refusal, 2 invalid arguments and 1 a runtime failure.
 
 ### Zero-config discovery
 
