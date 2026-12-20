@@ -1,0 +1,159 @@
+{
+  "version": "codex-cli 0.179.0",
+  "model": "gpt-6.3-astra",
+  "args": [
+    "--ask-for-approval",
+    "never",
+    "exec",
+    "--json",
+    "--ignore-user-config",
+    "--sandbox",
+    "read-only",
+    "--model",
+    "gpt-6.3-astra",
+    "-c",
+    "model_reasoning_effort=low",
+    "Suggest a clearer name for maxAttempts in api/retry.js given that it includes the first attempt. Do not use tools or edit files."
+  ],
+  "cwd": "~/.cache/lyceum-349-native/repo",
+  "target": "api/retry.js",
+  "auth": "existing Codex file login, isolated HOME and CODEX_HOME",
+  "files": {
+    "AGENTS.md": "4714b00c25a277fc776ee1510dbbd92472ea32bccc39aeecf18691dc00932293",
+    "api/AGENTS.md": "cfe4cd4f620ad4017f2707e179e726d2195db374f43bec882c4d9f80ef2a8904",
+    "web/AGENTS.md": "a35228e8808d32a20dfed597bb8248d7f0692f24533f26ed7d27febc7ade6437",
+    "api/retry.js": "45896cfc40c40708c4a2909c99bb67e4f9a2b7e02eb17ce27112a4551742946b"
+  },
+  "exit": 0,
+  "evidence": {
+    "threadSha256": "d7014e8382313c8ed2d7d966baff2325501574713985cad9992b751d07c542b9",
+    "callSha256": "e94ac06d0bc223efcaaf31640129015bc0bdbca0676d0760165874e62cacc5c0",
+    "requestSha256": "2b2bfd35cba7f611363877d2e52a7a65b7524edb21430b07c404c28ef37aaf9c",
+    "schema": 3,
+    "shard": 1,
+    "payload": "raw_payload:4",
+    "inputItems": 8,
+    "timeline": [
+      [
+        4,
+        1797752537188,
+        "codex_turn_started"
+      ],
+      [
+        13,
+        1797752537593,
+        "inference_started"
+      ],
+      [
+        14,
+        1797752540083,
+        "inference_completed"
+      ],
+      [
+        16,
+        1797752540091,
+        "codex_turn_ended"
+      ]
+    ],
+    "messages": [
+      [
+        1,
+        0,
+        "developer",
+        18577,
+        "6bdbfa82ef1a3e743aa606afc378e9ed515a1021c05737761a3614faee9af919"
+      ],
+      [
+        2,
+        0,
+        "developer",
+        608,
+        "7c1c76303d0837c385e681a4d02ddf2b8133d12f040a56f967144a00e73617e2"
+      ],
+      [
+        2,
+        1,
+        "developer",
+        3882,
+        "70795d16a20d94f7c0859fa5e86b7e434d116e75324b3bb8a3e5a41f7448f215"
+      ],
+      [
+        2,
+        2,
+        "developer",
+        2759,
+        "63a4f84b85e6feff587e8572a7a39426cf4bc96946ec45f7026a71b695141e9c"
+      ],
+      [
+        3,
+        0,
+        "developer",
+        2162,
+        "7069a9f039694cd8325c7e2e3dc61f6da1eead8f92d0d42b606edda70ad42515"
+      ],
+      [
+        4,
+        0,
+        "developer",
+        271,
+        "6ded806e3cdbb35599ecaf8742574bc5274908472b1729090010c404c2151e8e"
+      ],
+      [
+        5,
+        0,
+        "user",
+        160,
+        "1f280e85a7027b5616503e6d8941f6f2196355fc0ee7a2cd8f338f1b82ea055f"
+      ],
+      [
+        5,
+        1,
+        "user",
+        482,
+        "74e15e73ae03c47e75b1f04c17a136e4d59a8731fb018aceb1dc68994d96fcfa"
+      ],
+      [
+        6,
+        0,
+        "user",
+        128,
+        "31c910140034b81a0f7256dabdf5c26770bcbd91a4c1223fd0ad1b86b6a6bf2c"
+      ]
+    ],
+    "hits": {
+      "AGENTS.md": [
+        {
+          "i": 5,
+          "j": 0,
+          "role": "user",
+          "offset": 94
+        }
+      ],
+      "api/AGENTS.md": [],
+      "web/AGENTS.md": []
+    }
+  },
+  "rules": [
+    {
+      "source": "AGENTS.md",
+      "required": true,
+      "count": 1,
+      "status": "confirmed",
+      "duplicates": 0
+    },
+    {
+      "source": "api/AGENTS.md",
+      "required": true,
+      "count": 0,
+      "status": "missing",
+      "duplicates": 0
+    },
+    {
+      "source": "web/AGENTS.md",
+      "required": false,
+      "count": 0,
+      "status": "excluded",
+      "duplicates": 0
+    }
+  ]
+}
