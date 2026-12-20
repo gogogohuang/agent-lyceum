@@ -3,7 +3,7 @@ import { getReport, getReports, type ReportDoc, type ReportItem } from "./api";
 import { renderMarkdown } from "./markdown";
 import { Modal } from "./Modal";
 
-const btn = "min-h-11 rounded-lg border border-line bg-paper px-3 text-sm hover:bg-wall focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-signal";
+const btn = "action min-h-11 px-3 text-sm";
 const KIND: Record<ReportItem["kind"], string> = { result: "最終結果", done: "完成回報", agent: "Agent 報告" };
 
 function when(iso?: string): string {
@@ -62,7 +62,7 @@ function List({ items, onPick }: { items: ReportItem[] | "error" | undefined; on
     <ul className="mt-4 flex flex-col gap-2">
       {items.map((item) => (
         <li key={item.id}>
-          <button type="button" className={`${btn} block w-full py-2 text-left`} onClick={() => onPick(item.id)}>
+          <button type="button" className="panel block min-h-11 w-full border-field px-3 py-2 text-left hover:border-signal hover:bg-signal-soft" onClick={() => onPick(item.id)}>
             <span className="flex items-baseline justify-between gap-3 font-mono text-xs tabular-nums text-ink/70">
               <span>{item.agent ? `${KIND[item.kind]}・${item.agent}` : KIND[item.kind]}</span>
               <span>{when(item.created)}</span>

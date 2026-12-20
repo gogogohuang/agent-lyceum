@@ -5,8 +5,8 @@ import { exitInfo } from "./exit-info";
 import { LoadingStatus } from "./Loading";
 import { Modal } from "./Modal";
 
-const input = "min-h-11 w-full rounded-lg border border-line bg-wall px-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-signal";
-const btn = "min-h-11 rounded-lg border border-line px-4 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-signal disabled:opacity-50";
+const input = "min-h-11 w-full rounded-md border border-field bg-wall px-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-signal";
+const btn = "action min-h-11 px-4 text-sm";
 
 export function AnswerDialog({ project, runId, open, onClose }: { project: string; runId: string; open: boolean; onClose: () => void }) {
   const [ask, setAsk] = useState<AskView | undefined | "missing">();
@@ -87,7 +87,7 @@ export function AnswerDialog({ project, runId, open, onClose }: { project: strin
           )}
           <div className="flex justify-end">
             {/* biome-ignore lint/a11y/noAutofocus: focus moves into the dialog on purpose */}
-            <button type="button" autoFocus className={cn(btn, "bg-ink text-paper")} onClick={onClose}>
+            <button type="button" autoFocus className={cn(btn, "action-primary")} onClick={onClose}>
               關閉
             </button>
           </div>
@@ -119,7 +119,7 @@ export function AnswerDialog({ project, runId, open, onClose }: { project: strin
               <button type="button" disabled={busy} className={btn} onClick={onClose}>
                 取消
               </button>
-              <button type="submit" disabled={busy} className={cn(btn, "bg-ink text-paper")}>
+              <button type="submit" disabled={busy} className={cn(btn, "action-primary")}>
                 {busy ? "送出中…" : "送出並繼續任務"}
               </button>
             </div>

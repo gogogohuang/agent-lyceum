@@ -7,7 +7,7 @@ import { runElapsed, tokenText } from "./view";
 import { CommandDialog } from "./CommandDialog";
 import { runtimeName, wholePercent } from "./allowance-view";
 
-const control = "rounded-md border border-line bg-paper px-3 min-h-9 text-sm hover:bg-wall max-w-full";
+const control = "rounded-md border border-field bg-paper px-3 min-h-10 text-sm max-w-full";
 const titles = { overview: "進行中", history: "歷史紀錄", usage: "用量監控", tidy: "記憶整理" };
 const date = new Intl.DateTimeFormat("zh-TW", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false });
 
@@ -49,14 +49,14 @@ export function Dashboard({
   const tidy = page === "tidy";
   function list(title: string, items: Task[], limit?: number) {
     return (
-      <section className="mt-8" key={title}>
+      <section className="panel mt-8 px-4 pt-4 sm:px-6" key={title}>
         <h2 className="flex items-center gap-2 border-b border-ink/10 pb-3 text-sm font-semibold">
           {title}
           <span className="font-normal text-ink/60 tabular-nums">{items.length}</span>
           {limit && items.length > limit && (
             <button
               type="button"
-              className="ml-auto px-3 text-xs font-medium text-signal"
+              className="action ml-auto min-h-8 px-3 text-xs"
               onClick={() => setExpanded(expanded === title ? "" : title)}
             >
               {expanded === title ? "收合" : "顯示全部"}
@@ -85,7 +85,7 @@ export function Dashboard({
                     ? "text-success"
                     : "text-ink/60";
           return (
-            <div key={modeLink(r.solo_agent ? "solo" : "team", p, r.run_id)} className="flex items-center gap-2 border-b border-ink/10 hover:bg-wall">
+            <div key={modeLink(r.solo_agent ? "solo" : "team", p, r.run_id)} className="flex items-center gap-2 border-b border-ink/10 last:border-b-0 hover:bg-wall">
               <a
                 href={modeLink(r.solo_agent ? "solo" : "team", p, r.run_id)}
                 className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 py-3 sm:grid-cols-[minmax(0,1fr)_auto_7rem]"
@@ -107,7 +107,7 @@ export function Dashboard({
                 </time>
               </a>
               {(tidy || page === "history") && r.state === "ended" && !isTidyRun(r) && (
-                <button type="button" className={control} onClick={() => setTarget(task)}>
+                <button type="button" className="action action-primary min-h-9 px-3 text-sm" onClick={() => setTarget(task)}>
                   Tidy
                 </button>
               )}

@@ -10,8 +10,8 @@ import { Modal } from "./Modal";
 const TONE = { ok: "text-signal", warn: "text-warn", fail: "text-failed" } as const;
 const MARK = { ok: "✓", warn: "!", fail: "✕" } as const;
 
-const input = "min-h-11 w-full rounded-lg border border-line bg-wall px-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-signal";
-const btn = "min-h-11 rounded-lg border border-line px-4 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-signal disabled:opacity-50";
+const input = "min-h-11 w-full rounded-md border border-field bg-wall px-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-signal";
+const btn = "action min-h-11 px-4 text-sm";
 
 function canPreview(def: CommandDef, body: Body): boolean {
   return def.fields.some((f) => f.name === "dryRun") && body.dryRun !== true && !body.undo;
@@ -104,7 +104,7 @@ export function CommandDialog({
             <button type="button" disabled={running} className={btn} onClick={onClose}>
               取消
             </button>
-            <button type="submit" disabled={running} className={cn(btn, "bg-ink text-paper")}>
+            <button type="submit" disabled={running} className={cn(btn, "action-primary")}>
               {running ? "執行中…" : def.label}
             </button>
           </div>
@@ -147,7 +147,7 @@ export function CommandDialog({
             <button
               type="button"
               disabled={!confirmReady(state)}
-              className={cn(btn, "border-failed bg-failed text-paper")}
+              className={cn(btn, "action-danger")}
               onClick={() => void send({ confirm: true, ...(state.need === "typed" ? { confirmText: state.typed } : {}) })}
             >
               確定{def.label}
@@ -173,7 +173,7 @@ function Done({ result, onClose }: { result: Extract<ReturnType<typeof reduce>, 
             看任務輸出
           </a>
           {/* biome-ignore lint/a11y/noAutofocus: focus moves into the dialog on purpose */}
-          <button type="button" autoFocus className={cn(btn, "bg-ink text-paper")} onClick={onClose}>
+          <button type="button" autoFocus className={cn(btn, "action-primary")} onClick={onClose}>
             關閉
           </button>
         </div>
@@ -194,7 +194,7 @@ function Done({ result, onClose }: { result: Extract<ReturnType<typeof reduce>, 
       {result.result.truncated && <p className="text-xs text-ink/60">輸出太長，已截斷。</p>}
       <div className="flex justify-end">
         {/* biome-ignore lint/a11y/noAutofocus: focus moves into the dialog on purpose */}
-        <button type="button" autoFocus className={cn(btn, "bg-ink text-paper")} onClick={onClose}>
+        <button type="button" autoFocus className={cn(btn, "action-primary")} onClick={onClose}>
           關閉
         </button>
       </div>

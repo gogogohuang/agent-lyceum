@@ -4,7 +4,7 @@ import { cn } from "./cn";
 import { renderMarkdown } from "./markdown";
 
 const STATUS: Record<DecisionItem["status"], string> = { active: "有效", superseded: "已被取代" };
-const chip = "inline-flex min-h-11 shrink-0 items-center gap-2 rounded-lg border px-3 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-signal";
+const chip = "action inline-flex min-h-11 shrink-0 items-center gap-2 px-3 text-sm";
 
 type Pick = { project: string; id: string };
 
@@ -50,14 +50,14 @@ export function DecisionsPage({initialProject,runId}:{initialProject?:string;run
                   <button
                     type="button"
                     aria-pressed={on}
-                    className={cn(chip, on ? "border-line bg-paper font-medium" : "border-transparent hover:bg-paper/70")}
+                    className={chip}
                     onClick={() => {
                       setProject(g.project);
                       setPick(undefined);
                     }}
                   >
                     <span className="truncate">{g.project}</span>
-                    <span className="font-mono text-xs tabular-nums text-ink/60">{g.decisions.filter((d) => d.status === "active").length}</span>
+                    <span className="font-mono text-xs tabular-nums">{g.decisions.filter((d) => d.status === "active").length}</span>
                   </button>
                 </li>
               );
