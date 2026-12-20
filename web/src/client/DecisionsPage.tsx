@@ -9,9 +9,11 @@ const chip = "inline-flex min-h-11 shrink-0 items-center gap-2 rounded-lg border
 type Pick = { project: string; id: string };
 
 /** Decisions of every registered project, shown as ADRs. They are read from the project records, so they stay after `clear`. */
-export function DecisionsPage() {
+export function DecisionsPage({initialProject,runId}:{initialProject?:string;runId?:string}) {
+  const [query,setQuery]=useState(runId??"");
+  const [day,setDay]=useState("");
   const [groups, setGroups] = useState<DecisionGroup[] | "error">();
-  const [project, setProject] = useState<string>();
+  const [project, setProject] = useState(initialProject);
   const [showOld, setShowOld] = useState(false);
   const [pick, setPick] = useState<Pick>();
 
@@ -25,12 +27,12 @@ export function DecisionsPage() {
 
   const list = Array.isArray(groups) ? groups : [];
   const current = list.find((g) => g.project === project) ?? list.find((g) => g.decisions.length > 0) ?? list[0];
-  const shown = (current?.decisions ?? []).filter((d) => showOld || d.status === "active");
-  const hidden = (current?.decisions.length ?? 0) - shown.length;
+  const shown = (current?.decisions ?? []).filter(d => (showOld || d.status==="active") && (!day || d.date.startsWith(day)) && [d.title,d.id,d.run].join(" ").toLowerCase().includes(query.trim().toLowerCase()));
+  const hidden = current?.decisions.filter(d=>d.status!=="active").length ?? 0;
 
   return (
     <article className="enter animate-in fade-in p-4 duration-200 sm:p-6">
-      <h1 className="text-balance text-2xl font-semibold tracking-tight">決策</h1>
+      <h1 className="text-balance text-2xl font-semibold tracking-tight">決策紀錄 ADR</h1>
       <p className="text-pretty mt-2 text-sm text-ink/70">依專案分類，以 ADR 格式呈現。資料來自專案紀錄，清除任務後仍會保留。</p>
       {groups === undefined ? (
         <p role="status" className="mt-6 text-sm">讀取中…</p>
@@ -64,12 +66,16 @@ export function DecisionsPage() {
           {current?.error && <p role="alert" className="mt-4 text-sm text-failed">{current.error}</p>}
           <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
             <section aria-label="決策列表">
+              <div className="flex flex-wrap gap-2">
+                <input className="min-w-0 flex-1 rounded-md border border-line px-2 py-2 text-sm" type="search" aria-label="搜尋決策" placeholder="標題、ADR 或任務 ID" value={query} onChange={e=>{setQuery(e.target.value);setPick(undefined)}}/>
+                <input className="rounded-md border border-line px-2 text-sm" type="date" aria-label="決策日期" value={day} onChange={e=>{setDay(e.target.value);setPick(undefined)}}/>
+              </div>
               <label className="flex min-h-11 items-center gap-2 text-sm">
                 <input type="checkbox" className="size-4 accent-[var(--c-signal)]" checked={showOld} onChange={(e) => setShowOld(e.target.checked)} />
                 顯示已被取代的決策{hidden > 0 && !showOld ? `（${hidden}）` : ""}
               </label>
               {shown.length === 0 ? (
-                <p className="panel mt-2 p-4 text-sm text-ink/70">{current && current.decisions.length === 0 ? "這個專案還沒有決策紀錄。" : "沒有有效的決策。"}</p>
+                <p className="panel mt-2 p-4 text-sm text-ink/70">{current && current.decisions.length === 0 ? "這個專案還沒有決策紀錄。" : "沒有符合的決策。"}</p>
               ) : (
                 <ul className="mt-2 grid gap-2">
                   {shown.map((d) => {
@@ -136,7 +142,7 @@ function Adr({ pick, onJump }: { pick: Pick; onJump: (id: string) => void }) {
         <dd><StatusBadge item={doc} /></dd>
         <dt className="text-ink/60">日期</dt>
         <dd className="font-mono tabular-nums">{doc.date || "不明"}</dd>
-        {doc.run && (<><dt className="text-ink/60">來源任務</dt><dd className="truncate font-mono text-xs">{doc.run}</dd></>)}
+        {doc.run && (<><dt className="text-ink/60">來源任務</dt><dd className="truncate font-mono text-xs"><a className="text-signal underline" href={"#"+encodeURIComponent(pick.project)+"/"+encodeURIComponent(doc.run)}>{doc.run}</a></dd></>)}
         {doc.supersedes.length > 0 && (<><dt className="text-ink/60">取代</dt><dd>{link(doc.supersedes)}</dd></>)}
         {doc.supersededBy.length > 0 && (<><dt className="text-ink/60">被取代於</dt><dd>{link(doc.supersededBy)}</dd></>)}
       </dl>

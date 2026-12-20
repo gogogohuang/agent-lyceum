@@ -1,4 +1,3 @@
-import type { ReactNode } from "react";
 import { RunOverview } from "./RunOverview";
 import type { Mode } from "./modes";
 import { SoloView, SoloActivity } from "./SoloView";
@@ -25,7 +24,6 @@ export function ProjectView({
   now,
   onRun,
   live,
-  allowance,
 }: {
   mode: Mode;
   name: string;
@@ -34,7 +32,6 @@ export function ProjectView({
   now: number;
   onRun: (id: string) => void;
   live: "up" | "down";
-  allowance: ReactNode;
 }) {
   if (frame.error) {
     return (
@@ -42,12 +39,12 @@ export function ProjectView({
         <h1 className="text-balance text-2xl font-semibold tracking-tight">{name}</h1>
         <p className="text-pretty mt-3 text-sm text-failed">{frame.error}</p>
         <p className="text-pretty mt-2 text-sm">在終端執行 agent-lyceum status -p {name} 看這個專案。</p>
-        {allowance}
       </article>
     );
   }
   const reports = openReports(frame);
-  const current = reports.find((report) => report.run?.run_id === runId) ?? focusReport(frame);
+  const current = runId ? reports.find((report) => report.run?.run_id === runId) : focusReport(frame);
+  if(runId && !current) return <p className="p-6">找不到這次任務。<a href="#!history" className="text-signal">返回歷史紀錄</a></p>;
   const run = current?.run;
   const agents = current?.agents ?? frame.report?.agents ?? [];
   const roster = [...new Set((frame.report?.agents ?? agents).map((agent) => agent.role ?? agent.name))];
@@ -57,7 +54,7 @@ export function ProjectView({
     <div className="enter animate-in fade-in grid w-full grid-cols-1 gap-4 [overflow-wrap:anywhere] p-3 duration-200 sm:gap-6 sm:p-4 lg:grid-cols-[minmax(0,1fr)_18rem] lg:p-6 2xl:grid-cols-[minmax(0,1fr)_22rem]">
       <div className="flex min-w-0 flex-col gap-4 sm:gap-6">
         <header className={cn(!solo && "panel p-4 sm:p-5")}>
-          {run && <RunOverview run={run} live={live} />}
+
           <p className="eyebrow text-signal">{solo ? "Solo · 單人任務" : "Team · 團隊協作"}　/　{name}</p>
           {run ? (
             <RunHeader name={name} run={run} now={now} />
@@ -67,11 +64,11 @@ export function ProjectView({
               <p className="text-pretty mt-3 text-sm">{solo ? "選擇一位 agent 開始任務，並在這裡追蹤執行與審查結果。" : "團隊成員列在下面。"}</p>
             </>
           )}
+          {run && <div className="mt-4"><RunOverview run={run} live={live} /><a className="text-sm text-signal" href={"#!decisions/"+encodeURIComponent(name)+"/"+encodeURIComponent(run.run_id)}>查看相關 ADR</a></div>}
           <div className="mt-4">
             <RunActions mode={mode} roster={roster} project={name} run={run} />
           </div>
         </header>
-        {allowance}
         {run?.ask && run.ask.unanswered > 0 && (
           <p className="text-pretty mt-4 rounded-lg border border-warn/40 bg-warn-soft px-3 py-2 text-sm text-warn">
             等待回答 {run.ask.unanswered}/{run.ask.total}。檔案在 {run.ask.path}
@@ -85,23 +82,18 @@ export function ProjectView({
             {run.failure.error && <p className="text-pretty mt-1 text-sm leading-relaxed text-failed">{readableError(run.failure.error)}</p>}
           </div>
         )}
-        {solo ? run && (
-          <>
-            <Facts report={current} />
-            <SoloActivity run={run} />
-            <TokenChart run={run} />
-          </>
-        ) : (
-          <>
+        {run && <Facts report={current} />}
+        <details className="panel p-4" open={!run}>
+          <summary className="cursor-pointer text-sm font-medium">技術細節</summary>
+          <div className="mt-4 grid gap-4">
+          {solo ? run && <SoloActivity run={run}/> : <>
             {working.length > 0 && <AgentTree agents={agents} run={run} now={now} />}
             <Timeline run={run} agents={agents} now={now} />
             {working.length === 0 && <AgentTree agents={agents} run={run} now={now} />}
-            <div className="flex flex-col gap-4 sm:gap-6">
-              <TokenChart run={run} />
-              {run && <Facts report={current} />}
-            </div>
-          </>
-        )}
+          </>}
+          <TokenChart run={run} />
+          </div>
+        </details>
       </div>
       <History reports={reports} currentId={run?.run_id} onRun={onRun} />
     </div>
@@ -194,6 +186,7 @@ function Facts({ report }: { report: StatusReport | undefined }) {
   const run = report?.run;
   if (!run) return null;
   const steps = run.steps ?? [];
+  if (!steps.length && !run.queue?.length && !run.blocked_integrations?.length && !run.notes?.length && !report?.memory_advice?.length && !run.result_head?.length) return null;
   return (
     <section className="panel p-3 sm:p-4">
       <h2 className="text-balance text-base font-semibold">這次任務</h2>
@@ -209,13 +202,13 @@ function Facts({ report }: { report: StatusReport | undefined }) {
       )}
       {(run.queue ?? []).length > 0 && (
         <div className="mt-6">
-          <h3 className="eyebrow text-balance">佇列</h3>
+          <details><summary className="cursor-pointer text-sm">佇列（{run.queue.length}）</summary>
           {(run.queue ?? []).map((mail, index) => (
             <div key={`${index}-${mail.agent}-${mail.subject}`}>
               <p className="mt-4 text-sm text-ink/60">{mail.agent}</p>
               <MailBody mail={mail} />
             </div>
-          ))}
+          ))}</details>
         </div>
       )}
       {(run.blocked_integrations ?? []).length > 0 && (

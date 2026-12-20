@@ -22,14 +22,18 @@ export function modeFrame(frame: WatchFrame, mode: Mode): WatchFrame {
 }
 
 export function modeLink(mode: Mode, project?: string, run?: string) {
-  return ["#!"+mode, ...[project, run].filter((s): s is string => !!s).map(encodeURIComponent)].join("/");
+  return ["#!" + mode, ...[project, run].filter((s): s is string => !!s).map(encodeURIComponent)].join("/");
 }
 
-export function parseRoute(hash: string): { mode?: Mode; project?: string; run?: string; view?: "tools" | "jobs" | "decisions" } {
+export const pages = ["overview", "history", "usage", "tidy", "tools", "jobs", "decisions"] as const;
+export type Page = (typeof pages)[number];
+
+export function parseRoute(hash: string): { mode?: Mode; project?: string; run?: string; view?: Page } {
   try {
     const parts = hash.replace(/^#/, "").split("/").map(decodeURIComponent);
     const first = parts[0];
-    if (first === "!tools" || first === "!jobs" || first === "!decisions") return { view: first.slice(1) as "tools" | "jobs" | "decisions" };
+    const view = pages.find((page) => first === "!" + page);
+    if (view) return parts[1] ? { view, project: parts[1], run: parts[2] } : { view };
     const mode = first === "!solo" ? "solo" : first === "!team" ? "team" : undefined;
     if (mode) parts.shift();
     return { mode, project: parts[0], run: parts.slice(1).join("/") || undefined };
