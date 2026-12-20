@@ -29,7 +29,6 @@ export function App() {
 
   useEffect(() => {
     const source = new EventSource("/events");
-    source.onopen = () => setLive("up");
     source.onerror = () => setLive("down");
     source.onmessage = (message) => {
       const event = JSON.parse(message.data) as WebEvent;
@@ -37,7 +36,10 @@ export function App() {
         setQuota(event.reports);
         return;
       }
-      if (event.type === "snapshot" && event.quota) setQuota(event.quota);
+      if (event.type === "snapshot") {
+        if (event.quota) setQuota(event.quota);
+        setLive("up");
+      }
       setProjects((prev) => apply(prev, event));
     };
     return () => source.close();
@@ -83,6 +85,7 @@ export function App() {
     });
   const frame = selected ? frames.get(selected) : undefined;
   const connecting = live === "down" && names.length === 0 && !hash.view;
+  const allowance = (live === "up" || (quota && quota.length > 0)) && <Allowance reports={quota ?? []} onReports={setQuota} />;
 
   return (
     <div className="flex h-dvh flex-col">
@@ -191,7 +194,7 @@ export function App() {
       </nav>
       <main className="min-h-0 overflow-y-auto bg-wall" aria-busy={isPending || connecting || undefined}>
         {showSwitchBusy && <LoadingBar label="正在切換畫面…" />}
-        {(live === "up" || (quota && quota.length > 0)) && <Allowance reports={quota ?? []} onReports={setQuota} />}
+        {(!frame || !selected || hash.view) && allowance}
         {connecting ? (
           <LoadingBlock label="正在讀取專案狀態…" />
         ) : hash.view === "decisions" ? (
@@ -202,7 +205,7 @@ export function App() {
           <JobsPage />
         ) : frame && selected ? (
           <div key={`${mode}/${selected}/${hash.project === selected ? hash.run ?? "" : ""}`} className={cn(showSwitchBusy && "opacity-70 motion-safe:transition-opacity motion-safe:duration-150")}>
-            <ProjectView mode={mode} name={selected} frame={frame} runId={hash.project === selected ? hash.run : undefined} now={now} onRun={(id) => select(selected, id)} />
+            <ProjectView live={live} allowance={allowance} mode={mode} name={selected} frame={frame} runId={hash.project === selected ? hash.run : undefined} now={now} onRun={(id) => select(selected, id)} />
           </div>
         ) : (
           <article className="enter animate-in fade-in p-4 duration-200 sm:p-6">
