@@ -1,26 +1,26 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 
-/* Pale sky blue, mint and hydrangea. Light by default, dark follows the OS. */
+/* Light workspace with an optional dark palette. */
 :root {
-  color-scheme: light dark;
-  --c-ink: #294559;
-  --c-wall: #f5fafc;
+  color-scheme: light;
+  --c-ink: #20232b;
+  --c-wall: #f7f8fa;
   --c-paper: #ffffff;
-  --c-line: #dce9ef;
-  --c-signal: #27688c;
-  --c-signal-soft: #e5f5fc;
-  --c-sky: #bce6fa;
-  --c-sky-ink: #194f70;
-  --c-breeze: linear-gradient(115deg, #ddf6f4, #e0f3ff 52%, #eef0ff);
+  --c-line: #e6e8ed;
+  --c-signal: #275fcb;
+  --c-signal-soft: #edf3ff;
+  --c-sky: #eaf0fc;
+  --c-sky-ink: #244f9f;
+  --c-breeze: linear-gradient(var(--c-wall),var(--c-wall));
   --c-failed: #b91c1c;
   --c-failed-soft: #fee2e2;
-  --c-warn: #865319;
+  --c-warn: #995400;
   --c-warn-soft: #fff4df;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
+:root[data-theme="dark"] {
+    color-scheme: dark;
     --c-ink: #e0eff6;
     --c-wall: #152731;
     --c-paper: #1d333f;
@@ -29,12 +29,11 @@
     --c-signal-soft: #27495c;
     --c-sky: #91cde8;
     --c-sky-ink: #153d54;
-    --c-breeze: linear-gradient(115deg, #21464c, #234459 52%, #343e5a);
+    --c-breeze: linear-gradient(var(--c-wall),var(--c-wall));
     --c-failed: #f87171;
     --c-failed-soft: #3f1a1f;
     --c-warn: #fbbf24;
     --c-warn-soft: #3a2f0f;
-  }
 }
 
 @theme inline {
@@ -45,6 +44,7 @@
   --color-wall: var(--c-wall);
   --color-paper: var(--c-paper);
   --color-line: var(--c-line);
+  --color-success: light-dark(#147655, #78dfb2);
   --color-signal: var(--c-signal);
   --color-working: var(--c-signal);
   --color-signal-soft: var(--c-signal-soft);
@@ -70,7 +70,7 @@
 @utility panel {
   border: 1px solid var(--c-line);
   background: var(--c-paper);
-  border-radius: 0.75rem;
+  border-radius: 0.5rem;
 }
 
 @utility eyebrow {
@@ -153,3 +153,77 @@ button:disabled {
 .report-prose table { display: block; overflow-x: auto; border-collapse: collapse; }
 .report-prose th, .report-prose td { border: 1px solid var(--c-line); padding: 0.25rem 0.5rem; text-align: left; }
 .report-prose hr { border-color: var(--c-line); }
+
+/* A single light source for the shell, pressed controls and raised actions. */
+:root {
+  --surface: #eef1f6;
+  --bright: #fff;
+  --shade: #bac5d580;
+  --raised: -4px -4px 9px var(--bright), 4px 5px 10px var(--shade);
+  --pressed: inset 2px 3px 6px var(--shade), inset -3px -3px 6px var(--bright);
+}
+:root[data-theme="dark"] {
+  --surface: #1b303e;
+  --bright: #284251;
+  --shade: #0d1d27;
+}
+.workspace, .workspace > nav, .dashboard { background: var(--surface); }
+.workspace > nav { padding: 1rem; gap: .45rem; }
+.workspace > nav a[aria-current="page"] {
+  background: var(--surface);
+  color: var(--c-signal);
+  box-shadow: var(--pressed);
+  border-radius: .8rem;
+}
+.workspace > nav img {
+  background: var(--surface);
+  border-radius: .65rem;
+  box-shadow: var(--raised);
+  width: 2rem;
+  height: 2rem;
+  padding: 3px;
+}
+.workspace > nav > a:first-child { font-size: 1.15rem; gap: .75rem; }
+.workspace > main { background: var(--surface); }
+.dashboard > section {
+  padding: 1.25rem 1.6rem .6rem;
+  border-radius: 1.4rem;
+  box-shadow: -7px -7px 16px var(--bright), 7px 8px 18px var(--shade);
+}
+.dashboard > section > div:last-child { border-bottom: 0; }
+.dashboard > section > div:hover { background: color-mix(in srgb,var(--c-signal) 4%,transparent); }
+.dashboard :is(button,select,input) {
+  background-color: var(--surface);
+  border: none;
+  box-shadow: var(--raised);
+  border-radius: .8rem;
+  min-height: 2.5rem;
+}
+.dashboard :is(input,button:active,select:active) { box-shadow: var(--pressed); }
+.dashboard > section button { min-height: 2rem; font-size: .8rem; }
+.workspace :focus-visible { outline: 2px solid var(--c-signal); outline-offset: 3px; }
+@media (max-width: 767px) {
+  .workspace > nav { padding: .5rem; max-height: 40dvh; align-items: flex-start; }
+  .workspace > nav > a:first-child { padding-block: .25rem; }
+  .dashboard > section { padding: 1rem .85rem .25rem; }
+}
+.meter {
+  display: inline-flex;
+  width: 3.5rem;
+  height: .4rem;
+  border-radius: 1rem;
+  box-shadow: var(--pressed);
+  overflow: hidden;
+}
+.meter > span { border-radius: inherit; }
+.workspace > main .panel,
+.dashboard > div > section[aria-label="剩餘額度"] {
+  background: var(--surface);
+  border: 1px solid color-mix(in srgb, var(--bright) 50%, transparent);
+  border-radius: 1rem;
+  box-shadow: var(--raised);
+}
+.workspace > main button.panel[aria-current="true"] {
+  box-shadow: var(--pressed);
+  border-color: var(--c-signal);
+}

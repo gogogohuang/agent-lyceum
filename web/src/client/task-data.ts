@@ -1,0 +1,35 @@
+import type { Run, WatchFrame } from "../types";
+import { awaitsReview, openReports, runLabel } from "./view";
+
+export type Task = { project: string; run: Run };
+
+export function tasks(projects: Map<string, WatchFrame>, hidden: Set<string>): Task[] {
+  return [...projects]
+    .flatMap(([project, frame]) => (hidden.has(project) ? [] : openReports(frame).flatMap(({ run }) => (run ? [{ project, run }] : []))))
+    .sort((a, b) => Date.parse(b.run.ended_at || b.run.started_at) - Date.parse(a.run.ended_at || a.run.started_at));
+}
+
+export function status(run: Run) {
+  if (run.ask?.unanswered || run.state === "waiting" || run.outcome === "waiting" || run.end_reason === "waiting") return "等待回答";
+  if (run.state === "running" && run.live === false) return "程序已停止";
+  if (awaitsReview(run) && run.outcome !== "completed") return runLabel(run) + " · 待人工審查";
+  return runLabel(run);
+}
+
+export function group(run: Run) {
+  if (run.ask?.unanswered || run.state === "waiting" || run.state === "interrupted" || awaitsReview(run)) return "attention";
+  if (run.state === "running") return run.live === false ? "attention" : "running";
+  if (run.outcome === "cancelled") return "history";
+  return run.outcome === "completed" && run.outcome_verified ? "done" : "attention";
+}
+
+export function usage(rows: Task[], by: "agent" | "model") {
+  const totals = new Map<string, number>();
+  for (const { run } of rows)
+    for (const wake of run.wakes ?? []) {
+      if (wake.output_tokens == null) continue;
+      const key = by === "agent" ? wake.agent : [wake.runtime, wake.model || "未知模型"].filter(Boolean).join(" / ");
+      totals.set(key, (totals.get(key) ?? 0) + wake.output_tokens);
+    }
+  return [...totals].sort((a, b) => b[1] - a[1]);
+}
