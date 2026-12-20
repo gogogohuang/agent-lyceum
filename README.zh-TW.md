@@ -4,99 +4,172 @@
 
 [English](README.md) | **繁體中文** | [技術概覽](https://gogogohuang.github.io/agent-lyceum/)
 
-把任務交給一個 **agent 團隊**（Claude Code、Codex 和／或 Cursor），而不是塞給單一個負荷過重的 session。lead 拆分工作，前端、reviewer、PM 等專長角色在你的 repo 裡各做各的，lead 回報 done 即結束。
+讓 Claude Code、Codex 與 Cursor agent 共用可重複使用的專案背景、權限管理、驗證及可追溯的交付流程。使用 **Solo** 讓一位專家獨立作業，啟用 **Solo pipeline** 加入獨立審查及自動修正，或在需要多角色協作時使用 **Team**。
 
 ## 為什麼用它
 
-- **角色不會跑掉。** 每個 agent 有自己的人設（`AGENT.md`）與長期記憶，reviewer 會一直做 review，不會漸漸變成在寫程式。
-- **agent 改不了規則。** agent 可以寫自己的記憶、寄件匣（outbox），以及自己的專案 agent 目錄（`agents/<name>/`，含它在那裡建立的專案人設）。它不能改其他 agent 的 context、`COMMON.md`、專案紀錄，或全域人設。能做到的地方由 OS 沙箱強制，而不只靠 prompt。見 [Write scope](docs/write-scope.zh-TW.md)。
-- **混用 runtime。** Claude Code、Codex 與 Cursor agent 可在同一個團隊。
-- **備用模型。** 模型被限流、額度用完或連不上時，run 可以改用備用的模型或 runtime 繼續，而不是直接停下。見[設定](docs/configuration.zh-TW.md#備援模型)。
-- **沒有黑箱。** agent 透過純檔案信箱溝通，每則訊息、決策與記憶都是你能讀、能 grep、能 diff 的檔案；dispatcher 不會替你 merge。
+- **選擇適合任務的執行方式。** Solo 與 Team 共用專案設定、角色及知識。單一任務可交給一位 agent，需要協作時則由 lead 分派給多位成員。
+- **讓 agent 取得相關背景。** Persona（`AGENT.md`）定義角色，Skill 描述可重複使用的操作流程，Memory 保留經驗，專案 records 保存決策與教訓。Lyceum 在容量預算內選取相關的選用背景，並記錄實際載入的項目。
+- **驗證交付成果。** 執行預先設定的驗證指令，由不同 runtime 的獨立 agent 審查已提交的版本，再透過 Delivery Gate 檢查 review 及證據是否仍然有效。
+- **跨任務累積知識。** Agent 保留有範圍限制的記憶，也能提出 lesson 與 decision。經審查的知識可透過明確的 review 與 tidy 流程整理進專案 records、agent Memory 或專案 Skill。
+- **管理權限與 runtime 存取。** Agent 有各自的寫入範圍、通信限制及網路存取設定。Team lead 維護共用規則與 records，獨立 reviewer 對審查目標只有讀取權限。支援的限制由 OS 沙箱強制執行。見[寫入範圍](docs/write-scope.zh-TW.md)。
+- **追蹤與恢復執行。** 檔案信箱、run 狀態、context manifest、驗證 log 與審查 ledger 都可查閱。可繼續中斷的任務、在符合條件時使用備援模型，並透過 CLI 或瀏覽器檢視成本及品質。
 
-**不適合**小而單次的修改：單一 Claude Code、Codex 或 Cursor session 更快更省。任務大到值得拆分、review 或平行執行時，再用團隊。
+小而單次的修改仍適合直接使用 runtime session。需要可重複使用的角色、專案知識、任務恢復、驗證或獨立審查時，就可以使用 Lyceum。
 
 ## 快速開始
 
-需求：Node 22+，以及你要用的 runtime CLI 在 `PATH` 上且已登入：`claude`（Claude Code）、`codex`（Codex）和／或 `agent`（Cursor）。支援 macOS 與 Linux（Linux 需要 `bwrap` 才有 OS 沙箱）；Windows 只會顯示警告。
-
-**執行前請確認信任範圍。** Agent 和 reviewer 可能讀取其他專案與憑證，並將資料傳給模型供應商。只有接受此風險時，才在 home 的 `team.yaml` 頂層加入 `runtime_access: i-trust-this-host-and-providers-without-read-isolation`。未設定時拒絕啟動。使用獨立審查及本機模型轉送服務的 [macOS Solo](docs/specs/37-trusted-environment.md) 可選 `require-read-isolation`。context roots 與 sharedMemory 僅用於選取輸入。
+需求為 Node 22+，以及你要使用的 runtime CLI 已在 `PATH` 上且完成登入，包括 `claude`（Claude Code）、`codex`（Codex）及／或 `agent`（Cursor，需支援 Grok 的帳號）。支援 macOS 與 Linux（Linux 需要 `bwrap` 才有 OS 沙箱）。Windows 只會顯示警告。
 
 ```bash
-# 用在你自己的 repo：
-npx agent-lyceum init                       # 建立 home 與全域 agent 庫
-# 閱讀 team.yaml 的說明並決定是否同意
-npx agent-lyceum demo                       # 3 個 agent 在拋棄式沙箱裡修好一個失敗的測試（真實呼叫）
-npx agent-lyceum project add web --dir ~/code/web-app
-npx agent-lyceum doctor --project web       # 檢查設定並顯示各項防護等級
-npx agent-lyceum run --task-file spec.md    # 在 repo 內執行時會自動偵測專案
-npx agent-lyceum status
+npx agent-lyceum@latest init                       # 建立設定 home 與全域 agent 庫
 ```
 
-要跑尚未發佈的最新程式碼：`npx github:gogogohuang/agent-lyceum <command>`。
+**執行前請確認信任範圍。** Agent 和 reviewer 可能讀取其他專案與憑證，並將資料傳給模型供應商。只有接受此風險時，才在 home 的 `team.yaml` 頂層加入 `runtime_access: i-trust-this-host-and-providers-without-read-isolation`。未設定時拒絕啟動。[macOS 隔離 Solo](docs/specs/37-trusted-environment.md) 支援 `require-read-isolation`，使用彼此獨立的實作、驗證及審查環境，以及本機模型轉送服務。Context roots 與共用 Memory 控制背景選取。驗證指令及主機權限的說明見[驗證](docs/configuration.zh-TW.md#驗證verify)。
+
+```bash
+cd ~/code/web-app                                 # 你自己的 repo
+npx agent-lyceum@latest project add web --dir .
+npx agent-lyceum@latest doctor --project web       # 檢查設定及各項防護等級
+# 準備 spec.md，寫明範圍、驗收條件及驗證指令。
+npx agent-lyceum@latest run --agent fe-member --name first-task --task-file spec.md
+npx agent-lyceum@latest status
+npx agent-lyceum@latest status --web               # 開啟本機網頁操作台
+```
+
+若要執行 Team，使用 `run --team --task-file spec.md`。也可執行 `npx agent-lyceum@latest demo`，讓三位 agent 在拋棄式範例 repo 中修好失敗的測試（會實際呼叫模型）。見[任務檔範本](docs/task-template.zh-TW.md)及下方設定範例。
+
+要執行尚未發佈的程式碼，可用 `npx github:gogogohuang/agent-lyceum <command>`。
+
+## Solo 與 Team
+
+| 模式 | 適用情境 | 啟動方式 |
+|---|---|---|
+| Solo | 由單一 agent 處理明確的任務，擁有自己的 task memory 與成果。 | `run --agent <name>` |
+| Solo pipeline | 單一 agent 實作，搭配背景選取、驗證與獨立審查。 | 啟用 `solo.pipeline` 後執行 Solo。 |
+| Team | 需要多種角色、協作或平行執行的任務。 | `run --team` |
+
+只有一位成員的專案預設使用 Solo。多成員專案預設使用 Team，也可設定 `solo.default_agent` 變更預設模式。明確指定 `--agent` 或 `--team` 時，以指定的模式為準。Resume 會沿用原本的模式及任務負責人。見[多成員專案預設使用 Solo](docs/configuration.zh-TW.md#多成員專案預設使用-solo)。
+
+啟用 Solo pipeline 後，dispatcher 依序執行以下階段：
+
+1. **Classify 與 Assemble（分類與組裝）** — 依專案背景規則選取 playbook、Persona、相關 Skill 與 Memory。
+2. **Implement 與 Verify（實作與驗證）** — agent 完成任務後，由 dispatcher 執行已設定的驗證指令。
+3. **Review（獨立審查）** — 由不同 runtime 的全新唯讀 reviewer，依任務要求、驗證及 repo 規範審查已提交的版本。
+4. **Fix 與重新審查** — 將驗收範圍內的阻擋問題交回實作者修正，每次交付最多一或兩輪審查（預設兩輪）。
+
+即使實作標示為 `completed`，仍應確認 review 結果與 `needs_human_review`。對於需要獨立審查的交付，唯讀的 Delivery Gate 會重新核對結果 branch 的 head、需求、通過驗證的 tree、審查證據及 runtime 獨立性。失敗或阻塞的 run 無法通過。見 [Solo pipeline](docs/commands.zh-TW.md#solo-pipeline) 與 [Independent review gate](docs/how-it-works.zh-TW.md#independent-review-gate)。
+
+```bash
+# 已設定驗證及 reviewer 時，可依需要手動審查 Solo run：
+npx agent-lyceum@latest review submit first-task --reviewer qa-member
+# 檢查是否可以交付（也適用於 pipeline run）：
+npx agent-lyceum@latest review gate first-task
+# 在同一任務中追加需求或審查回饋：
+npx agent-lyceum@latest resume first-task --task-file followup.md
+```
+
+請使用 `status` 查到的 run 名稱或 ID。手動與 pipeline 審查共用適用的審查次數上限。Pipeline 的 PR 應在 gate 通過後開啟。
 
 ## 運作方式
 
-1. 你的任務會成為寄給 **lead** 的第一封信。
-2. dispatcher 喚醒有未讀信的 agent（無頭模式的 `claude -p` / `codex exec`／Cursor 的 `agent`）。
-3. agent 把回信寫進自己的 `outbox/`，dispatcher 檢查 `can_message` 後投遞。
-4. lead 寄出 `done` 時，run 結束。
+1. 任務成為寄給 Solo 負責人或 Team lead 的信件。Team 模式下由 lead 分派工作給成員。
+2. Dispatcher 在每次 wake 組裝背景，並以無頭模式呼叫 runtime（`claude -p`、`codex exec` 或 Cursor 的 `agent`）。
+3. Agent 把回信寫入自己的 `outbox/`，dispatcher 檢查通信權限後投遞。Team 成員可平行工作。
+4. `done` 報告包含執行結果、檔案、驗證、決策與未完成項目。Dispatcher 套用已設定的完成條件，以及啟用時的 Solo pipeline 審查。
 
-工具自己的資料（設定、信箱、log、記憶、worktree）放在 `~/agent-lyceum-config/`，不放進你的 repo。並行不需要任何設定。在有 commit 的 git repo 裡，每個 run 都在自己的 git worktree 工作，並結束在自己的 branch（`agent-lyceum/<run>/…`）；有待處理信件的成員會平行喚醒，同時也可有任意多個 run；結果不會寫進你的工作目錄，請用 `git merge <branch>` 或 `open_pr`，且 run 從 `HEAD` 起跑，看不到你未提交的修改。在非 git 資料夾、沒有 commit 的 repo 或使用 reftable 的 repo，run 直接在該資料夾工作、一次只跑一個 agent（會有一行說明原因），且同時只能有一個這樣的 run。lead 可以把互不相依的 task 標成 `parallel: true`，讓一位成員同時處理多件，各在自己的 worktree（僅 worktree 模式、由 lead 決定、每位成員最多 `dispatcher.max_instances` 個，預設 4）；見[一次執行如何運作](docs/how-it-works.zh-TW.md#同一成員的平行實例)。agent-lyceum 不會幫你合併。從有 `owns`、`max_parallel`、`max_concurrent_runs` 或 `workspace_mode` 的版本升級：見[升級](docs/upgrading-run-v2.md)。詳見[一次執行如何運作](docs/how-it-works.zh-TW.md)、[設定](docs/configuration.zh-TW.md)。
+Lyceum 預設將設定、信箱、log、Memory 及額外的 worktree 放在 `~/agent-lyceum-config/`。在有 commit 的 Git repo 中，run 通常從遠端預設 branch 建立任務 branch，符合條件時直接使用專案 checkout。如果 checkout 有未提交修改、HEAD 不在基準版本，HEAD 已在 `agent-lyceum/*` branch，或 checkout 已被其他 run 使用，則建立獨立 worktree。沒有遠端基準時，從本機 HEAD 建立 worktree。Worktree run 不包含未提交的修改。Team 成員使用各自的 worktree，可同時執行多個 run，並產生結果 branch（`agent-lyceum/<run-id>/<lead>`）。Lyceum 不會自動合併。
+
+在非 Git 資料夾、沒有 commit 或使用 reftable 的 repo 中，run 直接在資料夾內工作，一次只執行一位 agent，且同時只能有一個這類 run。Team lead 也能讓同一角色的多個 instance 平行處理互不相依的任務。新的 Solo pipeline run 會保留私有的恢復快照，讓中斷的工作可依記錄的輸入及審查證據繼續。設定 `dispatcher.quota_resume.enabled` 後，因額度耗盡且已知重置時間的 run 可等待並繼續執行。詳見[一次執行如何運作](docs/how-it-works.zh-TW.md)，包含並行、失敗恢復、模型分級及開 PR。
+
+## 背景知識與學習
+
+可重複使用的知識存放於 Lyceum home 與各專案目錄。Solo 與 Team 可以使用相同的角色與實作 Skill。
+
+| 背景 | 存放位置 | 用途 |
+|---|---|---|
+| Persona | `agents/<role>/AGENT.md`，可選 `persona.yaml` | 角色指引及任務匹配。 |
+| Memory | `agents/<role>/memory/`、專案與任務記憶 | 按 agent、專案或 run 的範圍保留經驗。 |
+| Skill | `skills/<name>/SKILL.md` | 可透過名稱、角色或任務關鍵字選取的操作流程。 |
+| Domain | `<home>/domains/<domain>/*.md` | 供訂閱該領域的專案檢索共用知識。 |
+| 專案規則與 records | 專案的 `shared/common/COMMON.md` 與 `shared/common/records/` | 共用指引、決策與教訓。 |
+
+Persona、Memory 與 Skill 可設於全域或個別專案。專案透過 `project.yaml` 的 `domains` 訂閱領域。Skill 可以限制適用專案，獨立 reviewer 則需明確授權。選用背景共用 `dispatcher.max_optional_bytes` 容量預算；一般 Team 與 Solo 的 Memory 檢索可透過設定開啟，pipeline Solo 則有預設檢索機制。Reviewer 依需求及實際變更獨立組裝背景。可透過 context manifest 檢視選取與略過的項目。見 [Solo pipeline 與共用知識](docs/commands.zh-TW.md#solo-pipeline)。
+
+Solo agent 可提出 decision 與 lesson，Team 中以 `-reviewer` 結尾的角色也可針對 blocker 或 major finding 提出 lesson。`proposals review` 支援跨 runtime 的獨立提案審查。`tidy` 可整併和封存 Memory 與專案 records；`tidy --reuse` 可預覽將符合條件的審查後知識整理進 agent Memory 或專案 Skill，並支援透過 approval digest 明確核准與復原操作。見[提案](docs/commands.zh-TW.md#proposals)及 [Tidy](docs/commands.zh-TW.md#tidy)。
+
+獨立套件 [`lyceum-ctx-tool`](docs/context-tool.zh-TW.md) 也提供唯讀 CLI 與 TypeScript SDK，可探索專案規則及驗證環境資訊、組裝背景、搜尋 Markdown Memory，並依 handle 取回筆記。可在專案根目錄執行 `npx lyceum-ctx-tool@latest inspect`。
 
 ## 指令
 
 | 指令 | 功能 |
 |---|---|
-| `init` | 建立 home 與全域 agent 庫。 [詳細](docs/commands.zh-TW.md#init) |
-| `project add` / `project` / `project remove` | 註冊、列出或移除專案。 [詳細](docs/commands.zh-TW.md#project-add) |
-| `doctor` | 不執行 agent，檢查設定、git、鎖與 runtime CLI。 [詳細](docs/commands.zh-TW.md#doctor) |
-| `status` | 顯示 agent、信件、目前的喚醒與過去的 run。`status --web` 在瀏覽器看全部已註冊專案（**breaking：** 現在會拒絕未知的 `Host` 名稱，請用 `--allow-host`）。 [詳細](docs/commands.zh-TW.md#status) |
-| `eval` | 比較各視窗的 run（`eval trend`）與設定變動前後（`eval changes`）的乾淨完成率、rounds 與 tokens；彙總每次 wake 的指標（`eval wakes`），並列出每個任務的成本與品質（`eval tasks`）。只讀取；trend/changes 是相關，不是因果。 [詳細](docs/commands.zh-TW.md#eval) |
-| `run` | 把任務交給 lead，執行到完成。加上 `--agent <name>` 時只跑該成員一人（它自己的 `done` 就結束 run）。 [詳細](docs/commands.zh-TW.md#run) |
-| `resume` | 繼續中斷的 run，或用追加需求重開已完成的 run。 [詳細](docs/commands.zh-TW.md#resume) |
-| `clear` | 刪除 run，或移除殘留的鎖。 [詳細](docs/commands.zh-TW.md#clear) |
-| `call <agent>` | 在任何專案之外單獨呼叫一個全域 agent。 [詳細](docs/commands.zh-TW.md#call) |
-| `demo` | 在拋棄式範例 repo 上試跑 3 個 agent 的團隊。 [詳細](docs/commands.zh-TW.md#demo) |
-| `tidy` | 讓 agent 整理自己的記憶（只封存，不刪除）。 [詳細](docs/commands.zh-TW.md#tidy) |
-| `proposals` | 列出提案（`list`）、讓 lead 決議（`review`），或讓 lead 把之後的 commit 有改到的 pull request 審查留言轉成紀錄（`from-pr`）。單獨執行的 agent 可提案 lesson 或 decision；一般 run 裡，角色名以 `-reviewer` 結尾的成員可把 blocker 或 major finding 寫成 lesson 提案。 [詳細](docs/commands.zh-TW.md#proposals) |
+| `init` | 建立 home 與全域 agent 庫。[詳細](docs/commands.zh-TW.md#init) |
+| `project add` / `project` / `project remove` | 註冊、列出或移除專案。[詳細](docs/commands.zh-TW.md#project-add) |
+| `doctor` | 不喚醒 agent，檢查設定、Git、鎖與 runtime CLI。[詳細](docs/commands.zh-TW.md#doctor) |
+| `run` | 依專案預設模式或 `--agent`／`--team` 啟動 Solo 或 Team run。[詳細](docs/commands.zh-TW.md#run) |
+| `resume` | 繼續中斷的 run，或用追加需求重開已結束的 run。[詳細](docs/commands.zh-TW.md#resume) |
+| `status` | 檢視 run、信件與 agent；`status --web` 開啟已註冊專案的本機操作台。其他受信任的本機主機名稱可用 `--allow-host` 設定。[詳細](docs/commands.zh-TW.md#status) |
+| `review submit` / `review gate` | 記錄獨立審查，或檢查交付是否仍通過 gate。[詳細](docs/commands.zh-TW.md#review) |
+| `export` | 將 run 的階段事件、context manifest 及審查資料匯出成 JSON Lines。[詳細](docs/commands.zh-TW.md#export) |
+| `eval` | 比較各 run 與設定變更（`trend`、`changes`）、稽核背景（`context`）、檢視成本、可靠度與品質（`wakes`、`solo`、`tasks`）。唯讀。[詳細](docs/commands.zh-TW.md#eval) |
+| `proposals` | 列出或審查 lesson、decision 提案，或將後續 commit 已處理的 PR 審查留言整理成 records。[詳細](docs/commands.zh-TW.md#proposals) |
+| `tidy` | 整併 Memory 與 records、預覽及復用審查後知識，或復原整理操作。[詳細](docs/commands.zh-TW.md#tidy) |
+| `clear` | 刪除 run 或移除殘留的鎖。[詳細](docs/commands.zh-TW.md#clear) |
+| `call <agent>` | 在專案 run 之外呼叫全域 agent；可指定 `-p` 將提案與專案關聯。[詳細](docs/commands.zh-TW.md#call) |
+| `demo` | 在拋棄式範例 repo 上試跑三位 agent 的團隊。[詳細](docs/commands.zh-TW.md#demo) |
+| `ship` | 在已啟用此功能的 agent wake 中套用修改、執行驗證並於失敗時還原。[詳細](docs/configuration.zh-TW.md#ship測試過才留下的編輯) |
 
-`agent-lyceum <指令> --help` 會印出完整選項。Ctrl-C 可乾淨取消；腳本可依[結束碼](docs/commands.zh-TW.md#退出碼)判斷 run 的結果。
+`npx agent-lyceum@latest <指令> --help` 會顯示完整選項。Ctrl-C 可乾淨取消；腳本可依[結束碼](docs/commands.zh-TW.md#退出碼)判斷 run 的結果。
 
 ## 設定
 
-`team.yaml` 定義可重複使用的 agent；`project.yaml` 選定團隊並覆寫欄位：
+`team.yaml` 定義可重複使用的 agent 及 runtime 存取策略，專案的 `project.yaml` 選定成員並覆寫設定。以下使用初始全域 agent 庫中的角色，預設由 Codex 執行 Solo，並設定 Team 成員名單之外的 Claude Code reviewer。請依 repo 調整驗證指令。
 
 ```yaml
-# project.yaml
+# projects/web/project.yaml
 dir: ~/code/web-app
 team: { lead: lead }
 agents:
-  lead:      { can_message: all, can_edit_agent_md: true }
+  lead: { can_message: all, can_edit_agent_md: true }
   fe-member: { runtime: codex, can_message: [lead] }
-  pm:        { can_message: [lead], allow_web: fetch }
+reviewers:
+  qa-member: { runtime: claude-code, model: sonnet }
+solo:
+  default_agent: fe-member
+  pipeline:
+    enabled: true
+    reviewer: qa-member
+    max_review_rounds: 2
+verify:
+  commands:
+    - { name: test, run: "npm test" }
+dispatcher:
+  memory_retrieval: { enabled: true }
 ```
 
-資料夾結構、所有 agent 欄位與 `doctor` 檢查的規則：[設定](docs/configuration.zh-TW.md)。
+Pipeline 需自行啟用。你也可以透過 `--team` 執行 Team、設定依序使用的備援模型或模型分級、訂閱 Domain，以及選擇 context provider。見[設定](docs/configuration.zh-TW.md)、[Solo pipeline](docs/configuration.zh-TW.md#solo-pipeline)與[驗證](docs/configuration.zh-TW.md#驗證verify)。
 
 ## 降級（改用舊版）
 
-舊版程式會拒絕載入含 `model_tiers` 的 `team.yaml` 或 `project.yaml`（載入錯誤，「Unrecognized key」）。改用舊版前，請先從每個 `project.yaml` 與 `team.yaml` 拿掉 `model_tiers`。其他信件與 run 狀態不受影響：舊版會忽略信件中的 `tier` 行。見[模型分級](docs/configuration.zh-TW.md#模型分級)。（spec 24.3.2、24.13）
+啟用 `solo.pipeline`、`reviewers`、`domains` 或 `runtime_access` 等較新的欄位前，請先升級所有會讀寫該專案的 CLI。含新版證據格式的審查 ledger 可能與舊版 CLI 不相容。見 [Solo pipeline](docs/configuration.zh-TW.md#solo-pipeline) 與[升級到 run v2](docs/upgrading-run-v2.md)。
 
-同樣地，舊版程式會拒絕載入含 `verify` 的 `project.yaml`（「Unrecognized key」）。改用舊版前，請先拿掉 `verify` 區塊。run 狀態不受影響。見[驗證](docs/configuration.zh-TW.md#驗證verify)。（spec 27.4）
-
-舊版也會拒絕載入含 `dispatcher.max_awake`、`dispatcher.max_optional_bytes`、`dispatcher.context_providers`、`dispatcher.memory_retrieval`、`verify.bind_task` 或 `verify.cross_runtime` 的 `project.yaml`（「Unrecognized key」）。改用舊版前拿掉這些鍵即可。沒寫 `verify.cross_runtime` 時閘門仍開，既有檔案不必加這個鍵。不論寫在 `project.yaml` 或 `team.yaml`，頂層的 `tidy` 區塊，以及舊版不認識的 agent 欄位 `ship`、`sandbox`，同樣會載入失敗。現在的信件解析會忽略未知的 frontmatter 鍵，所以信上的 `playbook` 與 `read_only` 本身不會讓舊版失敗。若你要退回的那個舊版會因未知鍵拒絕信件，降版前不要留下帶這兩個鍵的未讀信。也不要留下還有未完成唯讀喚醒的 run：舊版 `recover()` 看到 `output_ready` 會照樣整合，那次喚醒裡的改動會進 repo。
+舊版程式會拒絕載入它不認識的設定鍵，包括 `model_tiers`、`verify`、較新的 `dispatcher` 欄位、`tidy`、`ship` 與 `sandbox`。降級前請備份設定與 run 資料，並從適用的設定檔移除不支援的欄位。先結束所有尚未完成的唯讀 wake，因為舊版 recovery 可能將其改動整合進 repo。也請確認未讀信件是否含有舊版不支援的 `playbook` 或 `read_only` 等 frontmatter。舊版也缺少較新的 runtime 存取防護。
 
 ## 主題
 
 | 主題 | 閱讀 |
 |---|---|
-| run 的生命週期、平行 agent、同時多個 run、追加需求、開 PR | [一次執行如何運作](docs/how-it-works.zh-TW.md) |
-| agent 能寫什麼、沙箱等級、已知缺口 | [寫入範圍](docs/write-scope.zh-TW.md) |
+| Run 生命週期、並行、追加需求及 PR | [一次執行如何運作](docs/how-it-works.zh-TW.md) |
+| 設定、模型路由及備援 | [設定](docs/configuration.zh-TW.md) |
+| Solo 階段與背景選取 | [Solo pipeline](docs/commands.zh-TW.md#solo-pipeline) |
+| 有證據的獨立審查與交付 | [Independent review gate](docs/how-it-works.zh-TW.md#independent-review-gate) |
+| 恢復快照與保存機制 | [Solo recovery](docs/specs/38-solo-recovery.md) |
+| 權限、沙箱等級及已知缺口 | [寫入範圍](docs/write-scope.zh-TW.md) |
 | 讓 agent 搜尋或讀取網頁 | [網路存取](docs/web-access.zh-TW.md) |
 | 在瀏覽器執行指令 | [網頁操作台](docs/web-console.zh-TW.md) |
-| 在 Claude Code 內看即時 run 狀態（每個 agent 一個依狀態上色的外框，樹狀排列；面板或整寬橫幅） | [監控 mod](docs/monitor.zh-TW.md) |
+| 在 Claude Code 內看即時 run 狀態 | [監控 mod](docs/monitor.zh-TW.md) |
 | 所有指令的完整說明 | [指令](docs/commands.zh-TW.md) |
-| 任務檔範本（範圍、驗收條件、驗證指令） | [任務檔範本](docs/task-template.zh-TW.md) |
-| 用 `npx lyceum-ctx-tool` 整理唯讀的專案背景（規則、搜尋記憶、handle） | [Context tool](docs/context-tool.zh-TW.md) |
+| 範圍、驗收條件與驗證 | [任務檔範本](docs/task-template.zh-TW.md) |
+| 獨立的背景 CLI 與 SDK | [Context tool](docs/context-tool.zh-TW.md) |
 | 從舊版升級 | [升級到 run v2](docs/upgrading-run-v2.md) |

@@ -4,99 +4,172 @@
 
 **English** | [繁體中文](README.zh-TW.md) | [Technical overview (Traditional Chinese)](https://gogogohuang.github.io/agent-lyceum/)
 
-Give a task to a **team of agents** (Claude Code, Codex and/or Cursor) instead of one overloaded session. A lead splits the work, specialists such as a frontend dev, a reviewer or a PM do their part in your repo, and the run ends when the lead says it is done.
+Run Claude Code, Codex and Cursor agents with reusable project context, controlled permissions, verification and a recorded delivery process. Use **Solo** for one specialist, enable the **Solo pipeline** for independent review and automatic fixes, or use **Team** when a task needs coordination among several roles.
 
 ## Why
 
-- **Roles that stay in role.** Each agent has its own persona (`AGENT.md`) and long-term memory, so a reviewer keeps reviewing instead of drifting into writing code.
-- **Agents can't rewrite the rules.** An agent can write its own memory, its outbox, and its project agent directory (`agents/<name>/`, including a project persona it creates there). It can't touch other agents' context, `COMMON.md`, the project records, or a global persona. This is enforced by the OS sandbox where possible, not just by a prompt. See [Write scope](docs/write-scope.md).
-- **Mix runtimes.** Claude Code, Codex and Cursor agents work in the same team.
-- **Backup models.** If a model is rate-limited, out of quota or unreachable, a run can switch to a backup model or runtime instead of stopping. See [Configuration](docs/configuration.md#fallback-models).
-- **Nothing hidden.** Agents talk through plain-file mailboxes, so every message, decision and memory is a file you can read, grep and diff. The dispatcher never merges for you.
+- **Choose how to work.** Solo and Team share the same project configuration, roles and knowledge. Start with one agent for a focused task, or let a lead delegate work to multiple agents.
+- **Give agents relevant context.** Persona (`AGENT.md`) defines a role. Skills describe reusable procedures, Memory retains prior experience, and project records hold decisions and lessons. Lyceum selects relevant optional context within a byte budget and records what it included.
+- **Verify deliveries.** Run configured checks, review the committed revision with an independent agent on another runtime, and use the Delivery Gate to check whether the review and its evidence still apply.
+- **Learn across runs.** Agents retain scoped memory and can propose lessons and decisions. Reviewed knowledge can be promoted to project records, agent Memory or project Skills through the explicit review and tidy workflow.
+- **Control permissions and runtime access.** Agents have scoped write permissions, restricted messaging and configurable web access. The Team lead maintains shared rules and records, and independent reviewers have read-only access to the review target. OS sandboxing enforces supported restrictions. See [Write scope](docs/write-scope.md).
+- **Inspect and recover.** File-based mailboxes, run state, context manifests, verification logs and review ledgers make runs inspectable. Resume interrupted work, use configured fallback models when eligible, and inspect costs and quality in the CLI or browser.
 
-**Not a fit** for small, one-shot edits: a single Claude Code, Codex or Cursor session is faster and cheaper. Use a team when the task is big enough to split, review or run in parallel.
+A direct runtime session is still useful for a small, one-shot edit. Lyceum is useful when you want reusable roles, project knowledge, recovery, verification or independent review.
 
 ## Quick start
 
-Requires Node 22+, plus the runtime CLIs you use on your `PATH` and logged in: `claude` (Claude Code), `codex` (Codex), and/or `agent` (Cursor). macOS and Linux (Linux needs `bwrap` for OS sandboxing); Windows only gets warnings.
-
-**Before running agents**, consider that agents and reviewers can read other projects and credentials and send data to providers. Only if you accept this risk, set `runtime_access: i-trust-this-host-and-providers-without-read-isolation` at the top of your home’s `team.yaml`. Missing consent blocks launch. [Isolated Solo on macOS](docs/specs/37-trusted-environment.md) supports `require-read-isolation` with a separate reviewer and local model relays. Context roots and sharedMemory only select inputs.
+Requires Node 22+ and the runtime CLIs you use on your `PATH` and logged in: `claude` (Claude Code), `codex` (Codex), and/or `agent` (Cursor, with a Grok-capable account). Supported platforms are macOS and Linux (Linux needs `bwrap` for OS sandboxing). Windows only gets warnings.
 
 ```bash
-# on your own repo:
-npx agent-lyceum init                       # create the home + global agent library
-# Review team.yaml and decide whether to opt in
-npx agent-lyceum demo                       # 3 agents fix a failing test in a throwaway sandbox (real calls)
-npx agent-lyceum project add web --dir ~/code/web-app
-npx agent-lyceum doctor --project web       # check config, show enforcement levels
-npx agent-lyceum run --task-file spec.md    # inside the repo the project is auto-detected
-npx agent-lyceum status
+npx agent-lyceum@latest init                       # create the config home and global agent library
 ```
 
-Latest unreleased code: `npx github:gogogohuang/agent-lyceum <command>`.
+**Before running agents**, consider that agents and reviewers can read other projects and credentials and send data to providers. Only if you accept this risk, set `runtime_access: i-trust-this-host-and-providers-without-read-isolation` at the top of your home’s `team.yaml`. Missing consent blocks launch. [Isolated Solo on macOS](docs/specs/37-trusted-environment.md) supports `require-read-isolation` with separate implementation, verification and review environments and local model relays. Context roots and shared Memory control input selection. For verification commands and host permissions, see [Verify](docs/configuration.md#verify).
+
+```bash
+cd ~/code/web-app                                 # your own repository
+npx agent-lyceum@latest project add web --dir .
+npx agent-lyceum@latest doctor --project web       # check config and enforcement levels
+# Prepare spec.md with scope, acceptance criteria and verification commands.
+npx agent-lyceum@latest run --agent fe-member --name first-task --task-file spec.md
+npx agent-lyceum@latest status
+npx agent-lyceum@latest status --web               # open the local console
+```
+
+For a Team run, use `run --team --task-file spec.md`. To try a three-agent team fixing a failing test on a throwaway sample repo, run `npx agent-lyceum@latest demo` (real model calls). See the [task template](docs/task-template.md) and the configuration example below.
+
+To run unreleased code, use `npx github:gogogohuang/agent-lyceum <command>`.
+
+## Solo and Team
+
+| Mode | When to use it | How to start |
+|---|---|---|
+| Solo | Focused work by one agent, with its own task memory and result. | `run --agent <name>` |
+| Solo pipeline | Work by one agent with context selection, verification and independent review. | Enable `solo.pipeline` and start a Solo run. |
+| Team | Work that needs several roles, coordination or parallel execution. | `run --team` |
+
+A one-member project defaults to Solo. A multi-member project defaults to Team unless you set `solo.default_agent`. An explicit `--agent` or `--team` overrides that default. Resume keeps the original mode and owner. See [Configuration](docs/configuration.md#default-to-solo-with-multiple-members).
+
+With the Solo pipeline enabled, the dispatcher follows these stages:
+
+1. **Classify and assemble** — select a playbook, Persona, relevant Skills and Memory under the project's context rules.
+2. **Implement and verify** — the agent works on the task, then the dispatcher runs configured verification commands.
+3. **Review** — a fresh, read-only reviewer on a different runtime examines the committed revision against the task, verification and repository guidance.
+4. **Fix and re-review** — return in-scope blocking findings to the implementer, with a limit of one or two review rounds per delivery (default two).
+
+Inspect the review result and `needs_human_review` even when the implementation is `completed`. For an independently reviewed delivery, the read-only Delivery Gate rechecks the recorded branch head, requirements, verified tree, review evidence and runtime independence. A failed or blocked run cannot pass. See [Solo pipeline](docs/commands.md#solo-pipeline) and [Independent review gate](docs/how-it-works.md#independent-review-gate).
+
+```bash
+# With verification and a reviewer configured, review a Solo run manually if needed:
+npx agent-lyceum@latest review submit first-task --reviewer qa-member
+# Check delivery eligibility (also for pipeline runs):
+npx agent-lyceum@latest review gate first-task
+# Continue the same task with new requirements or review feedback:
+npx agent-lyceum@latest resume first-task --task-file followup.md
+```
+
+Use the name or ID of your run from `status`. Manual submissions and pipeline reviews share the applicable review budget. Open the pipeline's PR after the gate passes.
 
 ## How it works
 
-1. Your task becomes the first mail to the **lead**.
-2. The dispatcher wakes whichever agent has unread mail (`claude -p` / `codex exec` / Cursor's `agent`, headless).
-3. Agents reply by writing mail to their own `outbox/`; the dispatcher checks `can_message` and delivers it.
-4. The run ends when the lead sends `done`.
+1. A task becomes mail for the Solo owner or Team lead. In Team mode the lead delegates to members.
+2. The dispatcher assembles each wake's context and invokes the runtime headlessly (`claude -p`, `codex exec` or Cursor's `agent`).
+3. Agents write replies to their own `outbox/`; the dispatcher checks messaging permissions and delivers mail. Team members can work in parallel.
+4. A `done` report specifies the outcome, files, verification, decisions and open items. The dispatcher applies the configured completion checks and, when enabled, the Solo pipeline review.
 
-Its own data (config, mailboxes, logs, memory, worktrees) lives in `~/agent-lyceum-config/`, not in your repo. Concurrency needs no configuration. In a git repo with a commit, every run works in its own git worktree and ends on its own branch (`agent-lyceum/<run>/…`), members with pending mail wake in parallel, and any number of runs can be active at once; the result is not written into your working tree, so use `git merge <branch>` or `open_pr`, and note that a run starts from `HEAD` and does not see your uncommitted edits. In a non-git folder, a repo with no commit, or a repo using reftable, the run works directly in the folder, one agent at a time (an info line says why), and only one such run can be active. A lead can mark independent tasks `parallel: true` so one member works on several at once, each in its own worktree (worktree mode only, the lead decides, at most `dispatcher.max_instances` per member, default 4); see [How a run works](docs/how-it-works.md#parallel-instances-of-one-member). agent-lyceum never merges. Upgrading from a version with `owns`, `max_parallel`, `max_concurrent_runs` or `workspace_mode`: see [Upgrading](docs/upgrading-run-v2.md). More: [How a run works](docs/how-it-works.md), [Configuration](docs/configuration.md).
+Lyceum stores config, mailboxes, logs, Memory and auxiliary worktrees under `~/agent-lyceum-config/` by default. In a Git repository with a commit, a run normally branches from the remote's default branch, using the project checkout when eligible. If the checkout is dirty, its HEAD differs from the base, HEAD is already on an `agent-lyceum/*` branch, or another run is using the checkout, Lyceum creates a separate worktree. Without a remote base, it uses local HEAD in a worktree. Uncommitted edits are excluded from worktree runs. Team members use their own worktrees, multiple runs may coexist, and a run returns a result branch (`agent-lyceum/<run-id>/<lead>`). Lyceum never merges automatically.
+
+In a non-Git folder, a repo without a commit, or a repo using reftable, the run works directly in the folder with one agent at a time and allows one such run at once. A Team lead can also assign independent tasks to parallel instances of one role. New Solo pipeline runs retain private recovery snapshots so interrupted work can resume with recorded inputs and review evidence. If `dispatcher.quota_resume.enabled` is set, an exhausted run with a known quota reset time can wait and resume. See [How a run works](docs/how-it-works.md), including concurrency, failure recovery, model tiers and pull requests.
+
+## Context and learning
+
+Keep reusable knowledge in the Lyceum home and project directories. The same roles and implementation Skills can serve both Solo and Team.
+
+| Context | Where it lives | Purpose |
+|---|---|---|
+| Persona | `agents/<role>/AGENT.md`, optional `persona.yaml` | Role instructions and task matching. |
+| Memory | `agents/<role>/memory/`, project and task memory | Prior experience, scoped to the agent, project or run. |
+| Skill | `skills/<name>/SKILL.md` | Reusable procedures selected by name, role or task keywords. |
+| Domain | `<home>/domains/<domain>/*.md` | Shared subject knowledge retrieved by subscribing projects. |
+| Project rules and records | Project `shared/common/COMMON.md` and `shared/common/records/` | Shared instructions, decisions and lessons. |
+
+Persona, Memory and Skills can have global or project-specific definitions. Projects subscribe to domains through `domains` in `project.yaml`. Skills can restrict eligible projects and require an explicit grant for independent reviewers. Optional context competes for `dispatcher.max_optional_bytes`; memory retrieval for regular Team and Solo runs is configurable. Pipeline Solo includes retrieval defaults. Reviewer context is assembled independently from the requirements and changes. Inspect context manifests for selected and skipped items. See [Solo pipeline and shared knowledge](docs/commands.md#solo-pipeline).
+
+Solo agents can propose decisions and lessons, and Team roles ending in `-reviewer` can propose lessons for blocker or major findings. `proposals review` supports independent cross-runtime proposal review. `tidy` consolidates and archives memory and project records; `tidy --reuse` previews the reuse of eligible reviewed knowledge in agent Memory or project Skills, with an explicit approval digest and undo support. See [Proposals](docs/commands.md#proposals) and [Tidy](docs/commands.md#tidy).
+
+The companion package [`lyceum-ctx-tool`](docs/context-tool.md) also offers a read-only CLI and TypeScript SDK for discovering project rules and verification facts, assembling context, searching Markdown memory and retrieving notes by handle. Try `npx lyceum-ctx-tool@latest inspect` from a project root.
 
 ## Commands
 
 | Command | What it does |
 |---|---|
-| `init` | Create the home and the global agent library. [details](docs/commands.md#init) |
-| `project add` / `project` / `project remove` | Register, list or remove projects. [details](docs/commands.md#project-add) |
-| `doctor` | Check config, git, lock and runtime CLIs without running agents. [details](docs/commands.md#doctor) |
-| `status` | Show agents, mail, the current wake-up and past runs. `status --web` opens every registered project in a browser (**breaking:** it now rejects unknown `Host` names; use `--allow-host`). [details](docs/commands.md#status) |
-| `eval` | Compare clean-completion rate, rounds and tokens across windows of runs (`eval trend`) and around config changes (`eval changes`); aggregate per-wake metrics (`eval wakes`); show cost and quality per task (`eval tasks`). Reads only; trend/changes are a correlation, not a cause. [details](docs/commands.md#eval) |
-| `run` | Give the task to the lead and run until done. With `--agent <name>`, that one member runs alone (its own `done` ends the run). [details](docs/commands.md#run) |
-| `resume` | Continue an interrupted run, or reopen a finished one with a follow-up. [details](docs/commands.md#resume) |
-| `clear` | Delete a run, or remove a stale lock. [details](docs/commands.md#clear) |
-| `call <agent>` | Ask one global agent on its own, outside any project. [details](docs/commands.md#call) |
-| `demo` | Try a 3-agent team on a throwaway sample repo. [details](docs/commands.md#demo) |
-| `tidy` | Have agents tidy their own memory (archives, never deletes). [details](docs/commands.md#tidy) |
-| `proposals` | List proposals (`list`), have the lead decide them (`review`), or have the lead turn pull-request review comments that a later commit changed into records (`from-pr`). An agent that ran alone proposes a lesson or a decision; in a normal run, a role whose name ends with `-reviewer` can propose a lesson from a blocker or major finding. [details](docs/commands.md#proposals) |
+| `init` | Create the home and global agent library. [Details](docs/commands.md#init) |
+| `project add` / `project` / `project remove` | Register, list or remove projects. [Details](docs/commands.md#project-add) |
+| `doctor` | Check configuration, Git, locks and runtime CLIs without waking agents. [Details](docs/commands.md#doctor) |
+| `run` | Start a Solo or Team run, using the project default or `--agent` / `--team`. [Details](docs/commands.md#run) |
+| `resume` | Continue an interrupted run or reopen a finished run with a follow-up. [Details](docs/commands.md#resume) |
+| `status` | Inspect runs, mail and agents; `status --web` opens the local console for registered projects. Use `--allow-host` for additional trusted local hostnames. [Details](docs/commands.md#status) |
+| `review submit` / `review gate` | Record an independent review or check whether the delivery still passes. [Details](docs/commands.md#review) |
+| `export` | Export a run's stage events, context manifests and review data as JSON Lines. [Details](docs/commands.md#export) |
+| `eval` | Compare runs and configuration changes (`trend`, `changes`), audit context (`context`), or inspect costs, reliability and quality (`wakes`, `solo`, `tasks`). Read-only. [Details](docs/commands.md#eval) |
+| `proposals` | List or review lesson and decision proposals, or derive records from PR review comments addressed by later commits. [Details](docs/commands.md#proposals) |
+| `tidy` | Consolidate memory and records, preview and reuse reviewed knowledge, or undo maintenance. [Details](docs/commands.md#tidy) |
+| `clear` | Delete a run or remove a stale lock. [Details](docs/commands.md#clear) |
+| `call <agent>` | Call a global agent outside a project run. `-p` optionally associates proposals with a project. [Details](docs/commands.md#call) |
+| `demo` | Try a three-agent team on a throwaway sample repo. [Details](docs/commands.md#demo) |
+| `ship` | Apply edits with verification and rollback in an enabled agent wake. [Details](docs/configuration.md#ship-edits-that-stay-only-if-tests-pass) |
 
-`agent-lyceum <command> --help` prints the full options. Ctrl-C cancels cleanly; [exit codes](docs/commands.md#exit-codes) tell scripts how a run ended.
+`npx agent-lyceum@latest <command> --help` prints the full options. Ctrl-C cancels cleanly; [exit codes](docs/commands.md#exit-codes) tell scripts how a run ended.
 
 ## Configuration
 
-`team.yaml` defines reusable agents; `project.yaml` picks the team and overrides fields:
+`team.yaml` defines reusable agents and runtime access. A project's `project.yaml` picks agents and overrides their settings. This example uses agents from the initial global library, a Codex Solo default, and a Claude Code reviewer outside the Team roster. Adapt the verification command to the repository.
 
 ```yaml
-# project.yaml
+# projects/web/project.yaml
 dir: ~/code/web-app
 team: { lead: lead }
 agents:
-  lead:      { can_message: all, can_edit_agent_md: true }
+  lead: { can_message: all, can_edit_agent_md: true }
   fe-member: { runtime: codex, can_message: [lead] }
-  pm:        { can_message: [lead], allow_web: fetch }
+reviewers:
+  qa-member: { runtime: claude-code, model: sonnet }
+solo:
+  default_agent: fe-member
+  pipeline:
+    enabled: true
+    reviewer: qa-member
+    max_review_rounds: 2
+verify:
+  commands:
+    - { name: test, run: "npm test" }
+dispatcher:
+  memory_retrieval: { enabled: true }
 ```
 
-Folder layout, every agent field and the rules `doctor` checks: [Configuration](docs/configuration.md).
+The pipeline is opt-in. You can also start a Team run with `--team`, configure ordered fallback models or model tiers, subscribe to domains and choose context providers. See [Configuration](docs/configuration.md), [Solo pipeline](docs/configuration.md#solo-pipeline) and [Verify](docs/configuration.md#verify).
 
 ## Downgrading
 
-Older versions refuse a `team.yaml` or `project.yaml` that contains `model_tiers` (a load error, "Unrecognized key"). Before using an older binary, remove `model_tiers` from every `project.yaml` and from `team.yaml`. Other mail and run state are unaffected: older versions ignore a `tier` line in mail. See [Model tiers](docs/configuration.md#model-tiers). (Spec 24.3.2, 24.13)
+Upgrade every CLI that reads or writes a project before enabling newer fields such as `solo.pipeline`, `reviewers`, `domains` or `runtime_access`. Review ledgers with newer evidence formats can be incompatible with older clients. Check [Solo pipeline](docs/configuration.md#solo-pipeline) and [Upgrading to run v2](docs/upgrading-run-v2.md).
 
-Likewise, older versions refuse a `project.yaml` that contains `verify` ("Unrecognized key"). Remove the `verify` block before using an older binary. Run state is unaffected. See [Verify](docs/configuration.md#verify). (Spec 27.4)
-
-Older versions also refuse a `project.yaml` that contains `dispatcher.max_awake`, `dispatcher.max_optional_bytes`, `dispatcher.context_providers`, `dispatcher.memory_retrieval`, `verify.bind_task` or `verify.cross_runtime` ("Unrecognized key"). Remove those keys before using an older binary. Omitting `verify.cross_runtime` leaves the gate on, so an existing file does not need the key. The same load error applies, in both `project.yaml` and `team.yaml`, to a top-level `tidy` block and to agent fields `ship` and `sandbox` that older binaries do not know. Current mail parsing ignores unknown frontmatter keys, so `playbook` and `read_only` on a letter do not by themselves make an older binary fail. Do not leave unread mail that carries those keys if the older parser you are going back to rejects unknown keys. Do not leave a run that still has an unfinished read-only wake: an older `recover()` integrates a claim that reached `output_ready`, and edits from that wake would enter the repo.
+Older binaries reject configuration keys they do not recognize, including `model_tiers`, `verify`, newer `dispatcher` settings, `tidy`, `ship` and `sandbox`. Back up the configuration and run data before downgrading, and remove unsupported keys from the applicable configuration files. Finish any read-only wake first: older recovery code may integrate its changes. Check unread mail for unsupported frontmatter such as `playbook` and `read_only`. Older binaries also lack newer runtime-access protections.
 
 ## Topics
 
 | Topic | Read |
 |---|---|
-| Run lifecycle, parallel agents, several runs at once, follow-ups, opening a PR | [How a run works](docs/how-it-works.md) |
-| What agents may write, sandbox levels, known gaps | [Write scope](docs/write-scope.md) |
+| Run lifecycle, concurrency, follow-ups and PRs | [How a run works](docs/how-it-works.md) |
+| Configuration, model routing and fallback | [Configuration](docs/configuration.md) |
+| Solo stages and context selection | [Solo pipeline](docs/commands.md#solo-pipeline) |
+| Evidence-based independent review and delivery | [Independent review gate](docs/how-it-works.md#independent-review-gate) |
+| Recovery snapshots and retention | [Solo recovery](docs/specs/38-solo-recovery.md) |
+| Permissions, sandbox levels and known gaps | [Write scope](docs/write-scope.md) |
 | Letting an agent search or fetch the web | [Web access](docs/web-access.md) |
 | Running commands from the browser | [Web console](docs/web-console.md) |
-| Live run status inside Claude Code (a framed, state-coloured tree of agents; pane or full-width band) | [Monitor mod](docs/monitor.md) |
-| All commands in full | [Commands](docs/commands.md) |
-| A task file template (scope, acceptance criteria, verification) | [Task template](docs/task-template.md) |
-| Assembling read-only project context with `npx lyceum-ctx-tool` (rules, memory search, handles) | [Context tool](docs/context-tool.md) |
+| Live run status inside Claude Code | [Monitor mod](docs/monitor.md) |
+| Complete CLI reference | [Commands](docs/commands.md) |
+| Scope, acceptance criteria and verification | [Task template](docs/task-template.md) |
+| Standalone context CLI and SDK | [Context tool](docs/context-tool.md) |
 | Coming from an older version | [Upgrading to run v2](docs/upgrading-run-v2.md) |
