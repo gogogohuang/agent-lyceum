@@ -4,6 +4,7 @@ import { SoloView, SoloActivity } from "./SoloView";
 import { Button } from "@base-ui/react/button";
 import { Collapsible } from "@base-ui/react/collapsible";
 import type { Run, StatusReport, WatchFrame } from "../types";
+import { TeamFlow } from "./TeamFlow";
 import { AgentTree } from "./AgentTree";
 import { cn } from "./cn";
 import { RunActions } from "./RunActions";
@@ -82,6 +83,7 @@ export function ProjectView({
             {run.failure.error && <p className="text-pretty mt-1 text-sm leading-relaxed text-failed">{readableError(run.failure.error)}</p>}
           </div>
         )}
+        {!solo && <TeamFlow agents={agents} run={run} live={live} />}
         {run && <Facts report={current} />}
         <details className="panel p-4" open={!run}>
           <summary className="cursor-pointer text-sm font-medium">技術細節</summary>

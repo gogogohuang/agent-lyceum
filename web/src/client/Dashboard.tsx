@@ -1,5 +1,6 @@
 import { useMemo, useState, type ReactNode } from "react";
 import type { QuotaReport } from "../types";
+import { confirmedRunning, currentAgents } from "./run-overview";
 import { modeLink } from "./modes";
 import { group, status, usage, type Task } from "./task-data";
 import { isRunControlLocked, isTidyRun, tidyBadge } from "./run-state";
@@ -13,12 +14,14 @@ const date = new Intl.DateTimeFormat("zh-TW", { month: "2-digit", day: "2-digit"
 
 export function Dashboard({
   page,
+  live,
   rows,
   now,
   allowance,
   quota,
   names,
 }: {
+  live: "up" | "down";
   page: keyof typeof titles;
   rows: Task[];
   now: number;
@@ -38,12 +41,12 @@ export function Dashboard({
         ({ project: p, run: r }) =>
           (!project || p === project) &&
           (!filter || (filter === "tidied" ? isRunControlLocked(r) : filter === "pending" ? !isTidyRun(r) : group(r) === filter)) &&
-          [p, r.name, r.run_id, r.task_summary, r.solo_agent, r.current_step, status(r)]
+          [p, r.name, r.run_id, r.task_summary, r.solo_agent, ...currentAgents(r, live), r.current_step, status(r)]
             .join(" ")
             .toLowerCase()
             .includes(search.trim().toLowerCase()),
       ),
-    [rows, project, filter, search],
+    [rows, project, filter, search, live],
   );
   const overview = page === "overview";
   const tidy = page === "tidy";
@@ -70,7 +73,8 @@ export function Dashboard({
           const { run: r, project: p } = task;
           const kind = group(r);
           const active = kind === "running";
-          const info = [p, Object.keys(r.active ?? {}).join(", ") || r.solo_agent, active && r.current_step].filter(Boolean).join(" · ");
+          const agents = currentAgents(r, live);
+          const info = [p, r.solo_agent && (agents.join(", ") || r.solo_agent), active && r.current_step].filter(Boolean).join(" · ");
           const time = r.ended_at || r.started_at;
           const badge = tidyBadge(r);
           const label = tidy && badge ? badge.text : status(r);
@@ -97,6 +101,14 @@ export function Dashboard({
                   <div className="mt-1 truncate text-xs text-ink/65" title={info}>
                     {info}
                   </div>
+                  {!r.solo_agent && active && (
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs">
+                      <span className="text-ink/70">目前執行</span>
+                      {agents.length ? agents.map((agent) => (
+                        <span key={agent} className="rounded bg-signal-soft px-2 py-1 font-semibold text-signal [overflow-wrap:anywhere]">{agent}</span>
+                      )) : <span className="text-ink/70">{live === "down" ? "連線中斷" : confirmedRunning(r, live) ? "暫無執行中的 agent" : "尚未確認"}</span>}
+                    </div>
+                  )}
                 </div>
                 <span className={"flex items-center gap-1.5 text-xs font-medium " + color}>
                   <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-current" />

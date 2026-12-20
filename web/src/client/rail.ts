@@ -1,11 +1,12 @@
+import { currentAgents } from "./run-overview";
 import type { WatchFrame } from "../types";
 import { focusReport, runLabel } from "./view";
 
-export function railText(frame: WatchFrame): string {
+export function railText(frame: WatchFrame, live: "up" | "down"): string {
   if (frame.error) return "讀不到";
   const run = focusReport(frame)?.run;
   if (!run) return "閒置";
-  const active = Object.keys(run.active);
+  const active = currentAgents(run, live);
   const who = run.state === "running" && active.length > 0 ? ` ${active.join(" ")}` : "";
   return `${runLabel(run)}${who}`;
 }

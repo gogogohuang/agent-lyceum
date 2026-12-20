@@ -193,7 +193,7 @@ export function App() {
                         <span className="truncate">{name}</span>
                       </span>
                       <span className={cn("mt-0.5 block truncate pl-4 font-mono text-xs tabular-nums", running ? "text-signal" : "text-ink/60")}>
-                        {item ? railText(item) : ""}
+                        {item ? railText(item, live) : ""}
                       </span>
                     </Button>
                     <Button
@@ -293,7 +293,7 @@ export function App() {
           ) : hash.view === "jobs" ? (
             <JobsPage />
           ) : hash.view ? (
-            <Dashboard key={hash.view} page={hash.view} names={shown} rows={rows} now={now} quota={quota ?? []} allowance={allowance} />
+            <Dashboard live={live} key={hash.view} page={hash.view} names={shown} rows={rows} now={now} quota={quota ?? []} allowance={allowance} />
           ) : frame && selected ? (
             <div
               key={`${mode}/${selected}/${hash.project === selected ? (hash.run ?? "") : ""}`}
