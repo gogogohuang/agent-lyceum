@@ -4,8 +4,13 @@ import { validateSnapshot } from "./solo-evidence-finalize.js";
 import { EvidenceMarker } from "./solo-evidence-stage.js";
 
 import { isDeepStrictEqual as equal } from "node:util";
-import { digestOf } from "./review-evidence.js";
-import type { VerifyRecord } from "./run-store.js";
+import { createHash } from "node:crypto";
+import { RUNTIMES } from "./schema.js";
+import { LedgerEntrySchema, LEDGER_FILE } from "./review-ledger.js";
+import { countFindings, parseFindings } from "./review-findings.js";
+import { bindEvidence, type EvidenceInputs } from "./solo-evidence.js";
+import { criteria as reviewCriteria, digestOf, evidenceError } from "./review-evidence.js";
+import type { RunState, VerifyRecord } from "./run-store.js";
 import { parseEvidencePolicy } from "./solo-evidence-admission.js";
 import { criteriaFor } from "./solo-evidence-criteria.js";
 import { readJournal } from "./solo-evidence-journal.js";
@@ -35,6 +40,58 @@ function archive(root: string) {
       fs.closeSync(fd);
     }
   };
+}
+
+function checkReview(root: string, read: (name: string) => string, state: RunState,
+  data: EvidenceInputs, record: VerifyRecord | undefined, required: boolean) {
+  const invalid = () => { throw new ArchiveError("Invalid archived review"); };
+  if (state.reviews !== undefined && (!Array.isArray(state.reviews) || state.reviews.length)) invalid();
+  const dir = path.join(root, "reviews");
+  const stat = fs.lstatSync(dir, { throwIfNoEntry: false });
+  const id = required ? read("review-attempt") : "";
+  if (stat) {
+    if (!stat.isDirectory()) invalid();
+    const handle = fs.opendirSync(dir);
+    try {
+      const name = handle.readSync()?.name;
+      if (name !== (required ? id + ".md" : undefined) || handle.readSync()) invalid();
+    } finally {
+      handle.closeSync();
+    }
+  }
+  if (!required) {
+    if ((state.review !== undefined && state.review !== "skipped") || state.review_rounds ||
+        [LEDGER_FILE, "review-attempt"].some(file => fs.lstatSync(path.join(root, file), { throwIfNoEntry: false }))) invalid();
+    return;
+  }
+  if (!record?.input_digest || data.verifyIndex === null || !/^[\w-][\w.-]*$/.test(id) ||
+      state.review !== "pass" || state.review_rounds !== 1 || state.needs_human_review !== false ||
+      state.review_reason !== undefined || (state.result_branch &&
+        (state.result_branch.head !== data.sourceSha || state.result_branch.base !== data.baseSha))) return invalid();
+  // A run-local export only. Never consult the live project's ledger or Git objects.
+  const entry = LedgerEntrySchema.parse(JSON.parse(read(LEDGER_FILE)));
+  const text = read("reviews/" + id + ".md");
+  const head = data.sourceSha;
+  const target = { head, tree: data.tree, input_digest: record.input_digest,
+    verify_index: data.verifyIndex + 1, verify_digest: digestOf(record),
+    required: reviewCriteria([data.task, ...data.followups].map(t => ({ label: "task", bytes: Buffer.from(t) }))) };
+  const writers = new Set(state.wakes.filter(w => w.ok && !w.read_only).map(w => w.runtime));
+  if (!writers.size || writers.has(undefined) || [...writers].sort().join(",") !== entry.impl_runtime ||
+      !RUNTIMES.some(rt => rt === entry.reviewer_runtime && !writers.has(rt))) invalid();
+  if (entry.v !== 2 || entry.delivery_id !== state.deliveries?.at(-1) || entry.impl_run_id !== data.run || entry.review_id !== id ||
+      entry.base !== data.baseSha || entry.head !== head || entry.verify_head !== head ||
+      entry.input_digest !== target.input_digest || entry.verdict !== "pass" || entry.raw_verdict !== "pass" ||
+      entry.verdict_adjusted !== false || entry.attempt_no !== 1 ||
+      entry.evidence?.tree !== data.tree || entry.evidence.verify_index !== target.verify_index ||
+      entry.evidence.verify_digest !== target.verify_digest ||
+      entry.reply_sha256 !== createHash("sha256").update(text).digest("hex") ||
+      !equal(entry.findings, countFindings(parseFindings(text)))) invalid();
+  // Only command references can be resolved from this archive. Guard before evidenceError can call Git.
+  const line = text.split(/\r?\n/).find(l => /^\s*REVIEW_EVIDENCE\s*:/.test(l))!;
+  const raw = JSON.parse(line.slice(line.indexOf(":") + 1));
+  if (![...raw.findings, ...raw.checks.map((c: { ref: string }) => c.ref)].every(
+    ref => typeof ref === "string" && /^verify:[1-9]\d*$/.test(ref)) ||
+    evidenceError(text, "pass", target, id, root, record.commands.length)) invalid();
 }
 
 export function replay(directory: string) {
@@ -84,20 +141,7 @@ export function replay(directory: string) {
     }
     const done = `done-${count + 1}.md`;
     if (read(done) !== report) blockers.push(done + " mismatch");
-    if (matrix.review.required || (state.review !== undefined && state.review !== "skipped") ||
-      (state.reviews !== undefined && (!Array.isArray(state.reviews) || state.reviews.length)))
-      blockers.push("review approval cannot be proven from archived snapshot");
-    const reviews = path.join(root, "reviews");
-    const reviewStat = fs.lstatSync(reviews, { throwIfNoEntry: false });
-    if (reviewStat) {
-      if (!reviewStat.isDirectory()) throw new ArchiveError("Unsafe reviews directory");
-      const handle = fs.opendirSync(reviews);
-      try {
-        if (handle.readSync()) blockers.push("Unverified archived review");
-      } finally {
-        handle.closeSync();
-      }
-    }
+
 
     const workflow = WorkflowState.parse(state.workflow);
     const prior = { ...workflow, accepted: workflow.accepted.slice(0, -1) };
@@ -128,23 +172,34 @@ export function replay(directory: string) {
     const manifest = receipts?.[5];
     const end = receipts?.[6];
     if (intent?.phase !== "intent" || intent.report !== report || intent.tree !== tree ||
-        intent.inputsDigest !== binding.bindingId || intent.git?.parent !== initial ||
-        final?.phase !== "finalized" || final.sha !== data.sourceSha ||
+        !intent.git || intent.inputsDigest !== bindEvidence(policy, { ...data, sourceSha: intent.git.parent }).bindingId ||
+        receipts?.[3]?.phase !== "finalizing" || receipts[3].parent !== intent.git.parent ||
+        receipts[3].tree !== tree || final?.phase !== "finalized" || final.tree !== tree ||
+        final.sha !== data.sourceSha ||
         manifest?.phase !== "manifest" || manifest.manifestDigest !== pointer.snapshotId ||
         end?.phase !== "pointer" || end.snapshotId !== pointer.snapshotId)
       throw new ArchiveError("Invalid journal receipts");
 
     const record = verifyIndex === null ? undefined : history[verifyIndex];
     if (verifyIndex === null) {
-      if (commands.length || verification !== undefined || history.length !== verifyBase || intent.verify !== null)
+      if (commands.length || pointer.configDigest !== undefined || verification !== undefined || history.length !== verifyBase || intent.verify !== null)
         throw new ArchiveError("Unexpected verification");
-    } else if (!commands.length || !verification || /^0+$/.test(verification) || verifyIndex !== history.length - 1 ||
+    } else if (!commands.length || !pointer.configDigest ||
+        verification !== digestOf([{ epoch, nonce, mailDigest: key.mailDigest, stageDigest }, tree, intent.git,
+          data.baseSha, pointer.configDigest, verifyIndex, verify]) || verifyIndex !== history.length - 1 ||
         verifyIndex < verifyBase || history.slice(verifyBase, verifyIndex).some(v => v.passed !== false) ||
         !record || record.passed !== true || record.source !== last.source || record.diff_hash !== tree ||
         JSON.stringify(record) !== verify || intent.verify?.index !== verifyIndex || intent.verify.record !== verify ||
         record.commands.length !== commands.length || record.commands.some((c, i) =>
           c.name !== names[i] || c.command_digest !== commands[i]?.digest || !commandPassed(c)))
       throw new ArchiveError("Invalid indexed verification");
+
+    try {
+      checkReview(root, read, state, data, record, matrix.review.required);
+      if (matrix.review.required) matrix.review = { required: true, completed: true, approved: true, verdict: "pass" };
+    } catch {
+      blockers.push("Missing, stale or conflicting archived review evidence");
+    }
 
     const sections = report.split(/^## Verify done\r?$/m);
     if (sections.length !== 2 || !equal(submitted, JSON.parse(sections[1]!.split(/^## /m)[0]!.trim())))

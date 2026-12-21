@@ -376,7 +376,10 @@ export class RunSession {
         !(resume.schema_version === 6 && resume.verify_done && opts.evidenceLease)) throw new Error("Cannot resume with verify_done");
     if (resume && !opts.evidenceLease) {
       const file = path.join(runDir, "task.md");
-      if (fs.lstatSync(file, { throwIfNoEntry: false })) {
+      const entry = fs.lstatSync(file, { throwIfNoEntry: false });
+      // Legacy mail can use its preview. Evidence runs always have a workflow.
+      const previewOnly = entry?.isSymbolicLink() && !resume.workflow && !opts.followup;
+      if (entry && !previewOnly) {
         const original = readRegularFileCappedNoFollow(file, TASK_FILE_MAX);
         if (!original.ok || original.truncated) throw Error("Cannot check verify_done in " + file);
         refuseEvidence(original.buf.toString("utf8"));
@@ -1028,8 +1031,9 @@ export class RunSession {
   /** The original task copied into the run folder. */
   private userTask(): { text: string; file: string } | undefined {
     const file = path.join(this.runDir, "task.md");
-    const got = readFileCapped(file, 64 * 1024);
-    return got?.text.trim() ? { text: got.text, file } : undefined;
+    const got = readRegularFileCappedNoFollow(file, 64 * 1024);
+    const text = got.ok ? got.buf.toString("utf8") : undefined;
+    return text?.trim() ? { text, file } : undefined;
   }
 
   /**

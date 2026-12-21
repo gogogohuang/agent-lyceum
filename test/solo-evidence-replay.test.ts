@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import { criteria, digestOf } from "../src/review-evidence.js";
+import { countFindings } from "../src/review-findings.js";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -40,6 +43,8 @@ for (const configured of [true, false]) it("blocks conflicting history " + confi
     empty: { workflow: { ...workflow, accepted: [] } },
     reversed: { workflow: { ...workflow, accepted: [...workflow.accepted].reverse() } },
     marker: { verify_done: { ...marker, digest: zero } },
+    nonzero: { verify_done: { ...marker, verification: "a".repeat(64) } },
+    config: { verify_done: { ...marker, configDigest: "a".repeat(64) } },
     checkpoint: { verify_done: { ...marker, verification: zero } },
     failed: { verify: [{ ...state.verify?.[0], passed: false }] },
     ...(configured ? { missing: { verify: undefined }, absent: { verify_done: { ...marker, verification: undefined } } } : {}),
@@ -56,14 +61,61 @@ for (const configured of [true, false]) it("blocks conflicting history " + confi
   expect.soft(replay(dir).status, "review").toBe("BLOCKED");
 });
 
-it("replays intact historical investigations offline", async ({ onTestFinished }) => {
-  const { dir, cleanup, task } = await historicalInvestigation();
-  onTestFinished(cleanup);
+function offline(dir: string) {
   const home = join(dir, "unused");
   const cli = (...args: string[]) =>
     spawnSync(process.execPath, ["--import", import.meta.resolve("tsx"), resolve("src/cli.ts"), "eval", "replay", ...args, "--json"], {
       cwd: dir, encoding: "utf8", env: { HOME: home, AGENT_LYCEUM_HOME: home, PATH: "", TSX_DISABLE_CACHE: "1" },
     });
+  return { cli, home };
+}
+
+it("checks archived independent approval offline", async ({ onTestFinished }) => {
+  const { dir, cleanup, task } = await historicalInvestigation(true, true);
+  onTestFinished(cleanup);
+  const { cli } = offline(dir);
+  const file = join(dir, "state.json");
+  const state = JSON.parse(readFileSync(file, "utf8"));
+  const record = state.verify.at(-1);
+  const { sourceSha: head, baseSha } = snapshots.readSnapshot(dir, state.verify_done).binding.data;
+  const required = criteria([{ label: "task", bytes: Buffer.from(task) }]);
+  const evidence = { tree: record.diff_hash, verify_digest: digestOf(record), verify_index: state.verify.length };
+  const target = { ...evidence, required, head, input_digest: record.input_digest, review_id: "r1",
+    checks: required.map(id => ({ id, result: "pass", ref: "verify:1" })), findings: [] };
+  const reply = "REVIEW_EVIDENCE: " + JSON.stringify(target) + "\nREVIEW_VERDICT: pass";
+  const entry = { v: 2, delivery_id: state.deliveries?.at(-1), impl_run_id: state.run_id, review_id: "r1", head, base: baseSha,
+    input_digest: record.input_digest, verify_head: head, impl_runtime: "codex", reviewer_runtime: "claude-code",
+    reviewer_model: null, verdict: "pass", attempt_no: 1, at: new Date().toISOString(), findings: countFindings([]),
+    raw_verdict: "pass", verdict_adjusted: false, evidence: { ...evidence, read_only: true },
+    reply_sha256: createHash("sha256").update(reply).digest("hex") };
+  writeFileSync(file, JSON.stringify({ ...state, review: "pass", review_rounds: 1, needs_human_review: false }));
+  mkdirSync(join(dir, "reviews"), { recursive: true });
+  writeFileSync(join(dir, "review-attempt"), "r1");
+  const ledger = join(dir, "review-ledger.jsonl");
+  writeFileSync(ledger, JSON.stringify(entry));
+  expect(replay(dir).status).toBe("BLOCKED");
+  const review = join(dir, "reviews/r1.md");
+  writeFileSync(review, reply);
+  const result = cli(dir);
+  expect(JSON.parse(result.stdout), result.stdout).toMatchObject({ status: "PASS", matrix: { review: { approved: true } } });
+  for (const patch of [{ head: baseSha }, { delivery_id: "a".repeat(64) },
+    { impl_runtime: "codex,claude-code" }, { reviewer_runtime: "codex" }]) {
+    writeFileSync(ledger, JSON.stringify({ ...entry, ...patch }));
+    expect.soft(replay(dir).status, JSON.stringify(patch)).toBe("BLOCKED");
+  }
+  const conflict = reply + "\nREVIEW_VERDICT: fail";
+  writeFileSync(review, conflict);
+  writeFileSync(ledger, JSON.stringify({ ...entry, reply_sha256: createHash("sha256").update(conflict).digest("hex") }));
+  expect(replay(dir).status).toBe("BLOCKED");
+  writeFileSync(ledger, JSON.stringify(entry));
+  writeFileSync(review, reply + " ");
+  expect(JSON.parse(cli(dir).stdout).status).toBe("BLOCKED");
+});
+
+it("replays intact historical investigations offline", async ({ onTestFinished }) => {
+  const { dir, cleanup, task } = await historicalInvestigation();
+  onTestFinished(cleanup);
+  const { cli, home } = offline(dir);
   const before = readdirSync(dir);
   const success = cli(dir);
   expect(success.status, success.stderr + success.stdout).toBe(0);

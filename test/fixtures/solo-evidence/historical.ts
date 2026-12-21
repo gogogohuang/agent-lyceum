@@ -5,22 +5,26 @@ import { outboxDir } from "../../../src/policy.js";
 import { acquireProjectLock } from "../../../src/project-lock.js";
 import { loadRunState } from "../../../src/run-store.js";
 import { workflowStage } from "../../../src/solo-workflow.js";
-import { FULL_DONE, git, initGitRepo, makeEnv, write } from "../../helpers.js";
+import { FULL_DONE, git, initGitRepo, makeEnv, registerReviewer, write } from "../../helpers.js";
 
 /** Real disposable archive with a scripted author. Caller must register cleanup. */
-export async function historicalInvestigation(configured = false) {
+export async function historicalInvestigation(configured = false, reviewed = false) {
   const env = makeEnv();
   try {
     initGitRepo(env.repo, { "src/a": "one\n" });
     const sha = git(env.repo, "rev-parse", "HEAD").trim();
-    const project = { ...env.project(), verify: configured ? {
+    if (reviewed) registerReviewer(env, "other");
+    const base = env.project();
+    const project = { ...base,
+      agents: { ...base.agents, lead: { ...base.agents.lead!, runtime: "codex" as const } },
+      verify: configured ? {
       max_rejections: 1, bind_task: false, cross_runtime: false,
       commands: [{ name: "unit", run: "exit 0", timeout_sec: 5 }],
-    } : undefined, pipeline: { enabled: true, maxReviewRounds: 2 } };
+    } : undefined, pipeline: { enabled: true, maxReviewRounds: 2, reviewer: reviewed ? "other" : undefined } };
     const runDir = join(project.paths.runs, "historical");
     const task = `---
-workflow: investigate
-verify_done: {version: 1, kind: investigation, scope: [src], checks: [], risks: [], fixtures: []}
+workflow: ${reviewed ? "feature" : "investigate"}
+verify_done: {version: 1, kind: ${reviewed ? "implementation" : "investigation"}, scope: [src], checks: [], risks: [], fixtures: []}
 ---
 Inspect source
 ## Acceptance criteria
@@ -36,6 +40,7 @@ Inspect source
         invoker: async (input) => {
           const state = loadRunState(runDir);
           const stage = workflowStage(state.workflow!);
+          if (stage === "implementation") write(join(input.workspace?.root ?? input.project.dir, "src/b"), "two");
           const row = {
             nonce: state.verify_done?.nonce, id: "AC-01", method: "observation",
             expected: "one", actual: "one", ref: "obs.AC-01", status: "PASS",

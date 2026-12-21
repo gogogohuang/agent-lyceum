@@ -26,6 +26,7 @@ export const EvidenceMarker = z.strictObject({
   digest: z.string().regex(/^[a-f0-9]{64}$/),
   phase: z.enum(["pending", "accepted"]),
   verifyBase: z.number().int().nonnegative(),
+  configDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   verification: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   snapshotId: z
     .string()
@@ -214,7 +215,9 @@ export function evidenceSetup(
             v.commands_digest !== digestOf(project.verify?.commands) ||
             v.input_digest !== inputDigest(collectRequirements(dir, project.dir, v.diff_hash).parts))
           throw Error("Changed evidence verification inputs");
-        return digestOf([key, tree, git, start, project.verify, state.verify?.indexOf(v), JSON.stringify(v)]);
+        const config = digestOf(project.verify);
+        if (marker.configDigest !== config) throw Error("Changed evidence verification configuration");
+        return digestOf([key, tree, git, start, config, state.verify?.indexOf(v), JSON.stringify(v)]);
       }
       if (marker.verification && (!record || verificationDigest(record) !== marker.verification))
         throw Error("Changed evidence verification checkpoint");
@@ -239,6 +242,7 @@ export function evidenceSetup(
         tree,
         sha,
         checkpoint(v: VerifyRecord) {
+          marker.configDigest = digestOf(project.verify);
           marker.verification = verificationDigest(v);
         },
         freeze(report: string, v?: VerifyRecord) {
