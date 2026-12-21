@@ -35,11 +35,30 @@ export function reportProof(body: string, kind: "effort" | "size", ids: string[]
   }
 }
 
-export function historyDelivery(
+export function assertHistoryTree(
   data: { repo: string; sourceSha: string; baseSha: string },
   policy: { targetRef: string; originalTip: string; testOnly?: string[] },
 ) {
   const { repo, sourceSha, baseSha } = data;
+  const git = (...args: string[]) => evidenceGit(repo, undefined, args);
+  git("merge-base", "--is-ancestor", baseSha, sourceSha);
+  git("merge-base", "--is-ancestor", baseSha, policy.originalTip);
+  const diff = git("diff", "--no-renames", "--name-only", "-z", policy.originalTip, sourceSha);
+  for (const name of diff.split("\0").filter(Boolean)) {
+    if (!policy.testOnly?.includes(name) || name.includes("\uFFFD") || !/^test\/.+\.test\.[jt]sx?$/.test(name))
+      throw Error("Unapproved history difference");
+    for (const tip of [policy.originalTip, sourceSha]) {
+      const entry = git("--literal-pathspecs", "ls-tree", "-z", tip, "--", name);
+      if (entry && !/^100(644|755) blob /.test(entry)) throw Error("Unsafe history difference");
+    }
+  }
+}
+
+export function historyDelivery(
+  data: { repo: string; sourceSha: string; baseSha: string },
+  policy: { targetRef: string; originalTip: string; testOnly?: string[] },
+) {
+  const { repo, sourceSha } = data;
   const ref = policy.targetRef;
   const git = (...args: string[]) => evidenceGit(repo, undefined, args);
   let sha: string | null = null;
@@ -47,17 +66,7 @@ export function historyDelivery(
     if (git("rev-parse", "--show-toplevel").trimEnd() !== repo) throw Error("Wrong repository");
     sha = git("show-ref", "--verify", "--hash", ref).trim();
     if (sha !== sourceSha) throw Error("Wrong target tip");
-    git("merge-base", "--is-ancestor", baseSha, sourceSha);
-    git("merge-base", "--is-ancestor", baseSha, policy.originalTip);
-    const diff = git("diff", "--no-renames", "--name-only", "-z", policy.originalTip, sourceSha);
-    for (const name of diff.split("\0").filter(Boolean)) {
-      if (!policy.testOnly?.includes(name) || name.includes("\uFFFD") || !/^test\/.+\.test\.[jt]sx?$/.test(name))
-        throw Error("Unapproved history difference");
-      for (const tip of [policy.originalTip, sourceSha]) {
-        const entry = git("--literal-pathspecs", "ls-tree", "-z", tip, "--", name);
-        if (entry && !/^100(644|755) blob /.test(entry)) throw Error("Unsafe history difference");
-      }
-    }
+    assertHistoryTree(data, policy);
     return { repo, ref, sha, observed: true };
   } catch (error) {
     return { repo, ref, sha, observed: false, reason: String(error).slice(0, 200) };

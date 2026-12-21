@@ -40,6 +40,8 @@ export function parseEvidencePolicy(text: string, configured: readonly string[])
 export function enabledEvidencePolicy(text: string, configured: readonly string[]) {
   const policy = parseEvidencePolicy(text, configured);
   if (!policy) return;
+  if (policy.kind === "history" && !policy.risks.length && configured.length &&
+      policy.fixtures.length === 1 && /^probes:[a-f0-9]{64}$/.test(policy.fixtures[0]!)) return policy;
   if ((policy.kind !== "investigation" && policy.kind !== "report") || policy.fixtures.length || policy.risks.length)
     throw Error("Unsupported verify_done workflow, fixtures or risks");
   return policy;

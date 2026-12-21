@@ -51,6 +51,9 @@ it("publishes an investigation through CLI run under its own lease", async () =>
     expect(fresh.epoch).toBe(2);
     expect(fresh.nonce).not.toBe(nonce);
     readSnapshot(fs.realpathSync(dir), { ...fresh, snapshotId: fresh.snapshotId! });
+    const external = text.replace("## Acceptance", 'INVESTIGATION {"externalSources":["PR 42"],"machineCases":[]}\n## Acceptance');
+    await cli.parseAsync(["--home", env.home, "run", "-p", "demo", "--agent", "lead", "--", external], { from: "user" });
+    expect(loadRunState(dir).verify_done?.snapshotId).toBeUndefined();
   } finally {
     vi.restoreAllMocks();
     env.cleanup();

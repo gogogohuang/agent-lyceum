@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { readRegularFileCappedNoFollow } from "./fs-util.js";
+import { replayProbes } from "./solo-evidence-probes.js";
 import { fault } from "./message-store.js";
 import {
   bindEvidence,
@@ -96,10 +97,25 @@ function read(file: string) {
   if (!r.ok || r.truncated || r.buf.length !== stat.size) throw Error("Invalid evidence file " + file);
   return new TextDecoder("utf8", { fatal: true, ignoreBOM: true }).decode(r.buf);
 }
+export function checkProbeFile(file: string, policy: EvidencePolicy, binding: EvidenceBinding, pin?: string) {
+  if (!pin || !replayProbes(policy, binding, read(file), pin))
+    throw Error("Missing or changed history proof " + file);
+  return pin;
+}
+
 export function readSnapshot(root: string, pointer: Pointer) {
   const dir = folder(root, pointer);
   const get = (name: string) => read(path.join(dir, name));
-  return validateSnapshot(pointer, get("report.md"), get("inputs.json"), get("matrix.json"), get("manifest.json"));
+  const snapshot = validateSnapshot(pointer, get("report.md"), get("inputs.json"), get("matrix.json"), get("manifest.json"));
+  if (snapshot.policy.kind === "history") {
+    const { epoch, nonce } = pointer;
+    const key = JSON.parse(read(path.join(root, "evidence-journal-" + epoch + ".json"))).key;
+    const intent = readJournal(root, epoch, key)?.receipts[0];
+    if (key.nonce !== nonce || intent?.phase !== "intent" || intent.inputsDigest !== snapshot.binding.bindingId)
+      throw Error("Missing history intent");
+    checkProbeFile(path.join(root, "evidence-probes-" + epoch + ".json"), snapshot.policy, snapshot.binding, intent.probePin);
+  }
+  return snapshot;
 }
 export function publishFile(file: string, text: string) {
   if (Buffer.byteLength(text) > limit) throw Error("Oversized evidence file " + file);

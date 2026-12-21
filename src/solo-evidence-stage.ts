@@ -15,7 +15,11 @@ import { enabledEvidencePolicy } from "./solo-evidence-admission.js";
 import { criteriaFor, resolveRows } from "./solo-evidence-criteria.js";
 import { readJournal, advanceJournal } from "./solo-evidence-journal.js";
 
-import { checkEvidenceIndex, finalizeEvidence, publishFile } from "./solo-evidence-finalize.js";
+import { assertInvestigation } from "./solo-evidence-investigation.js";
+import { assertHistoryTree } from "./solo-evidence-proof.js";
+import { probeInput } from "./solo-evidence-probe-input.js";
+import { macProbe, runProbes, serializeProbes } from "./solo-evidence-probes.js";
+import { checkProbeFile, checkEvidenceIndex, finalizeEvidence, publishFile } from "./solo-evidence-finalize.js";
 import { evidenceGit, type AgentWorkspace } from "./worktree.js";
 import { fault } from "./message-store.js";
 
@@ -288,9 +292,26 @@ export function evidenceSetup(
           });
           if (result.mandatory !== "PASS")
             throw Error("Invalid evidence rows: " + result.blockers.join(", ").slice(0, 300));
+          if (policy.kind === "investigation") assertInvestigation(docs, report, policy.scope);
+          let probePin: string | undefined;
+          if (policy.kind === "history") {
+            assertHistoryTree(binding.data, policy);
+            const file = path.join(root, "evidence-probes-" + epoch + ".json");
+            if (intent) {
+              probePin = checkProbeFile(file, policy, binding, intent.probePin);
+            } else {
+              const { input, overlay, oracle } = probeInput(policy, binding, project.verify!.commands);
+              const out = runProbes(input, macProbe(data.repo, overlay, oracle));
+              if (out.status !== "PASS") throw Error(out.reason);
+              const proof = serializeProbes(input, out);
+              publishFile(file, proof.bytes);
+              probePin = proof.pin;
+            }
+          } else if (intent?.probePin) throw Error("Unexpected history proof");
           check();
           advanceJournal(root, epoch, key, {
             phase: "intent",
+            ...(probePin && { probePin }),
             report,
             verify,
             tree,

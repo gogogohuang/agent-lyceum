@@ -1,3 +1,5 @@
+import { assertInvestigation } from "./solo-evidence-investigation.js";
+import { replayProbes } from "./solo-evidence-probes.js";
 import fs from "node:fs";
 import path from "node:path";
 import { reportReview } from "./solo-evidence-proof.js";
@@ -20,8 +22,8 @@ import { commandPassed } from "./verify.js";
 
 class ArchiveError extends Error {}
 
-function archive(root: string) {
-  let remaining = 4 * 1024 * 1024;
+function archive(root: string, limit = 262144) {
+  let remaining = Math.max(limit, 4 * 1024 * 1024);
   return (name: string) => {
     const file = path.join(root, name);
     let dir = path.parse(file).root;
@@ -32,7 +34,7 @@ function archive(root: string) {
     const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
     try {
       const stat = fs.fstatSync(fd);
-      if (!stat.isFile() || stat.nlink !== 1 || stat.size > Math.min(262144, remaining)) throw new ArchiveError(name + ": regular file size limit");
+      if (!stat.isFile() || stat.nlink !== 1 || stat.size > Math.min(limit, remaining)) throw new ArchiveError(name + ": regular file size limit");
       remaining -= stat.size;
       const buf = Buffer.alloc(stat.size);
       if (fs.readSync(fd, buf) !== stat.size || fs.fstatSync(fd).size !== stat.size) throw new ArchiveError(name + ": incomplete read");
@@ -225,6 +227,24 @@ export function replay(directory: string) {
         manifest?.phase !== "manifest" || manifest.manifestDigest !== pointer.snapshotId ||
         end?.phase !== "pointer" || end.snapshotId !== pointer.snapshotId)
       throw new ArchiveError("Invalid journal receipts");
+
+    if (policy.kind === "investigation") {
+      try {
+        assertInvestigation([task, ...data.followups], report, policy.scope);
+      } catch {
+        blockers.push("Invalid or unavailable investigation sources");
+      }
+    } else if (policy.kind !== "report") {
+      const file = `evidence-probes-${epoch}.json`;
+      try {
+        const pin = "probePin" in intent && intent.probePin;
+        if (typeof pin !== "string" || !replayProbes(policy, binding, archive(root, 8388608)(file), pin))
+          blockers.push(file + ": invalid or incomplete probe evidence");
+        if (policy.kind === "code-review") blockers.push("Unbound code-review findings");
+      } catch {
+        blockers.push(file + ": missing or unsafe probe evidence");
+      }
+    }
 
     const record = verifyIndex === null ? undefined : history[verifyIndex];
     if (verifyIndex === null) {
