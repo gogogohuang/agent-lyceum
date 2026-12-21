@@ -129,12 +129,13 @@ export async function getAsk(project: string, run: string): Promise<AskView | un
   }
 }
 
-export async function postAnswers(project: string, run: string, answers: Record<string, string>, assumeDefaults: boolean): Promise<{ complete: boolean; problems: string[] } | undefined> {
-  const generic = { complete: false, problems: ["送出答案失敗，請稍後再試。"] };
+export async function postAnswers(project: string, run: string, answers: Record<string, string>, assumeDefaults: boolean): Promise<{ complete: boolean; problems: string[]; failure?: "stale" | "error" } | undefined> {
+  const generic = { failure: "error" as const, complete: false, problems: ["送出答案失敗，請稍後再試。"] };
   try {
     const res = await fetch("/api/ask/answers", { method: "POST", headers: headers(), body: JSON.stringify({ project, run, answers, assumeDefaults }) });
     const data = await json(res);
-    if (res.ok) {
+    if (res.status === 403) return { failure: "stale", complete: false, problems: ["請重新整理頁面後再試。"] };
+    if (res.status === 200) {
       return typeof data.complete === "boolean" && Array.isArray(data.problems) ? { complete: data.complete, problems: data.problems.map(String) } : generic;
     }
     if (Array.isArray(data.problems) && data.problems.length > 0 && data.problems.every((p) => typeof p === "string")) return { complete: false, problems: data.problems as string[] };

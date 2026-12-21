@@ -24,10 +24,11 @@ import { evidenceView } from "./evidence-view";
 
 function useEvidence(project: string, run: string | undefined, report: StatusReport | undefined, live: "up" | "down") {
   const [state, publish] = useState<EvidenceState | null>(null);
+  const [denied, deny] = useState(false);
   const [controller] = useState(() => createEvidenceController(publish));
   const previous = useRef<StatusReport | undefined>(undefined);
   useLayoutEffect(() => {
-    if (!run) return;
+    if (!run || denied) return;
     const visible = () => !document.hidden;
     const change = () => controller.setVisible(visible());
     controller.start(project, run, visible());
@@ -37,14 +38,25 @@ function useEvidence(project: string, run: string | undefined, report: StatusRep
       controller.dispose();
       previous.current = undefined;
     };
-  }, [controller, project, run]);
+  }, [controller, project, run, denied]);
   // modeFrame recreates the wrapper on unrelated events but retains each run report.
   useLayoutEffect(() => {
     if (!run) return;
     if (previous.current && live === "up") controller.invalidate(project);
     previous.current = report;
   }, [controller, project, run, report, live]);
-  return { state: state?.project === project && state.run === run ? state : null, refresh: controller.refresh };
+  const reconcile = (stop: boolean) => {
+    if (stop) {
+      controller.dispose();
+      deny(true);
+    } else controller.refresh();
+  };
+  const selected = state?.project === project && state.run === run ? state : null;
+  return {
+    reconcile,
+    state: denied ? { project, run: run ?? "", error: 403, current: null, history: null, loading: false } : selected,
+    refresh: controller.refresh,
+  };
 }
 
 export function ProjectView({
@@ -67,7 +79,7 @@ export function ProjectView({
   const reports = openReports(frame);
   const current = runId ? reports.find((report) => report.run?.run_id === runId) : focusReport(frame);
   const target = frame.error ? undefined : current?.run?.solo_agent ? current.run.run_id : undefined;
-  const { state, refresh } = useEvidence(name, target, current, live);
+  const { state, refresh, reconcile } = useEvidence(name, target, current, live);
   if (frame.error) {
     return (
       <article className="enter animate-in fade-in p-6 duration-200">
@@ -101,7 +113,7 @@ export function ProjectView({
           )}
           {summary && <div className="mt-4"><RunOverview run={summary} live={live} /><a className="text-sm text-signal" href={"#!decisions/"+encodeURIComponent(name)+"/"+encodeURIComponent(summary.run_id)}>查看相關 ADR</a></div>}
           <div className="mt-4">
-            <RunActions key={JSON.stringify([name, run?.run_id])} evidence={evidence} mode={mode} roster={roster} project={name} run={run} />
+            <RunActions key={JSON.stringify([name, run?.run_id])} reconcile={reconcile} snapshot={state?.current} evidence={evidence} mode={mode} roster={roster} project={name} run={run} />
           </div>
           {target && state && <EvidencePanel key={JSON.stringify([name, target])} state={live === "up" ? state : { ...state, current: null }} refresh={refresh} />}
         </header>

@@ -1,5 +1,6 @@
 import { useEffect, useId, useReducer, useRef, useState } from "react";
 import { COMMANDS, type Body, type CommandDef, type CommandId, type Field } from "../commands";
+import { permitted, type ActionGate, type Permission } from "./evidence-actions";
 import { postCommand } from "./api";
 import { cn } from "./cn";
 import type { ShortResultHandler } from "./summary-cleanup";
@@ -18,6 +19,7 @@ function canPreview(def: CommandDef, body: Body): boolean {
 }
 
 export function CommandDialog({
+  guarded,
   id,
   open,
   title,
@@ -27,6 +29,7 @@ export function CommandDialog({
   onShortResult,
   onClose,
 }: {
+  guarded?: { gate: ActionGate; permission: Permission };
   id: CommandId;
   open: boolean;
   title?: string;
@@ -56,11 +59,13 @@ export function CommandDialog({
 
   const send = async (extra: Body = {}) => {
     const body = { ...values, ...fixed, ...extra };
+    if (guarded && !guarded.gate.begin(body)) return;
     const mine = guard.current.next();
     setPreview(undefined);
     setSentBody(body);
     dispatch({ type: "submit" });
     const result = await postCommand(id, body);
+    guarded?.gate.finish(result.kind);
     if (result.kind === "short") onShortResult?.(id, body, result.result);
     if (!guard.current.isCurrent(mine)) return;
     if (result.kind === "need" && canPreview(def, body)) {
@@ -71,6 +76,7 @@ export function CommandDialog({
     dispatch({ type: "result", result });
   };
 
+  const disabled = guarded && !permitted(guarded.permission, { project: String(fixed?.project), run: String(fixed?.run) }, { ...values, ...fixed });
   const shown = def.fields.filter((f) => !(fixed && f.name in fixed));
   const running = state.phase === "running";
 
@@ -84,6 +90,7 @@ export function CommandDialog({
             if (!running) void send();
           }}
         >
+          {guarded?.permission === "followup" && <p role="status">已完成的任務請輸入追問內容。</p>}
           {shown.map((f, i) => (
             <FieldRow
               key={f.name}
@@ -104,7 +111,7 @@ export function CommandDialog({
             <button type="button" disabled={running} className={btn} onClick={onClose}>
               取消
             </button>
-            <button type="submit" disabled={running} className={cn(btn, "action-primary")}>
+            <button type="submit" disabled={running || disabled} className={cn(btn, "action-primary")}>
               {running ? "執行中…" : def.label}
             </button>
           </div>
