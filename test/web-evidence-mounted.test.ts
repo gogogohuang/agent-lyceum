@@ -1,3 +1,21 @@
+import { realpathSync } from "node:fs";
+import { join } from "node:path";
+import { runTeam } from "../src/dispatcher.js";
+import { outboxDir } from "../src/policy.js";
+import { acquireProjectLock } from "../src/project-lock.js";
+import { loadRunState } from "../src/run-store.js";
+import { workflowStage } from "../src/solo-workflow.js";
+import { FULL_DONE, git, initGitRepo, makeEnv, registerReviewer, write } from "./helpers.js";
+
+import { appendEntry, LedgerEntrySchema } from "../src/review-ledger.js";
+import { createHash } from "node:crypto";
+import { criteria, digestOf } from "../src/review-evidence.js";
+import { countFindings } from "../src/review-findings.js";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import * as snapshots from "../src/solo-evidence-finalize.js";
+import { handleApi, type ConsoleDeps } from "../web/src/server/api.js";
+import type http from "node:http";
+import { parseEvidence } from "../web/src/client/evidence.js";
 import { createRequire } from "node:module";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, createElement } from "../web/node_modules/react/index.js";
@@ -71,6 +89,122 @@ describe.skipIf(!hasDom())("mounted Solo actions (requires jsdom)", () => {
     closeWindow();
     vi.unstubAllGlobals();
   });
+
+  it("refreshes real history GET through the mounted panel", async ({ onTestFinished }) => {
+    vi.useRealTimers();
+    const { EvidencePanel } = await import("../web/src/client/EvidencePanel.js");
+    const env = makeEnv();
+    onTestFinished(() => env.cleanup());
+    initGitRepo(env.repo, { "src/a": "one\n" });
+    const sha = git(env.repo, "rev-parse", "HEAD").trim();
+    // Only fixture creation bypasses investigation-only CLI admission. Restore before any GET.
+    const admission = await import("../src/solo-evidence-admission.js");
+    const gate = vi.spyOn(admission, "enabledEvidencePolicy").mockImplementation(admission.parseEvidencePolicy);
+    registerReviewer(env, "other");
+    const base = env.project();
+    const project = { ...base,
+      agents: { ...base.agents, lead: { ...base.agents.lead!, runtime: "codex" as const } },
+      verify: {
+        max_rejections: 2, bind_task: false, cross_runtime: true,
+        commands: [{ name: "unit", run: "exit 0", timeout_sec: 5 }],
+      }, pipeline: { enabled: true, maxReviewRounds: 2, reviewer: "other" } };
+    const runDir = join(project.paths.runs, "historical");
+    const task = `---
+workflow: refactor
+verify_done: {version: 1, kind: history, originalTip: ${sha}, targetRef: refs/heads/result, scope: [src], checks: [], risks: [], fixtures: []}
+---
+Inspect source
+## Acceptance criteria
+- AC-01 Read | {"path":"src/a","start":1,"end":1,"expected":"one"}
+`;
+    const copyPath = join(runDir, "task.md");
+    write(copyPath, task);
+    const evidenceLease = acquireProjectLock(project.paths.root, "historical");
+    try {
+      await runTeam({
+        project, runDir, evidenceLease, soloAgent: "lead", log: () => {},
+        task: { source: "file", content: task, copyPath, bytes: Buffer.byteLength(task), inline: true },
+        invoker: async (input) => {
+          const state = loadRunState(runDir);
+          const stage = workflowStage(state.workflow!);
+          if (stage === "refactor") git(input.workspace!.root, "commit", "--allow-empty", "-m", "tip");
+          const row = {
+            nonce: state.verify_done?.nonce, id: "AC-01", method: "observation",
+            expected: "one", actual: "one", ref: "obs.AC-01", status: "PASS",
+          };
+          write(join(outboxDir(input.project, input.agent.name), stage + ".md"),
+            `---
+type: done
+subject: Stage
+outcome: completed
+---
+${FULL_DONE}
+## Workflow evidence
+Stage: ${stage}
+Status: pass
+Observed src/a:1 at ${sha} in ${env.repo} within src: one
+## Verify done
+${JSON.stringify([row, { nonce: row.nonce, id: "unit", method: "command", checkId: "unit", expected: "exit 0", actual: "exit 0", status: "PASS", ref: "check.1" }])}
+`);
+          return { ok: true, text: "", exitCode: 0, timedOut: false };
+        },
+      });
+    } finally {
+      gate.mockRestore();
+      evidenceLease.release();
+    }
+
+    const dir = realpathSync(runDir);
+    env.editProjectYaml(text => text + "\nverify:\n  commands: [{name: unit, run: exit 0, timeout_sec: 5}]\n");
+    const file = join(dir, "state.json");
+    const state = JSON.parse(readFileSync(file, "utf8"));
+    const record = state.verify.at(-1);
+    const { sourceSha: head, baseSha } = snapshots.readSnapshot(dir, state.verify_done).binding.data;
+    const required = criteria([{ label: "task", bytes: Buffer.from(task) }]);
+    const evidence = { tree: record.diff_hash, verify_digest: digestOf(record), verify_index: state.verify.length };
+    const target = { ...evidence, required, head, input_digest: record.input_digest, review_id: "r1",
+      checks: required.map(id => ({ id, result: "pass", ref: "verify:1" })), findings: [] };
+    const reply = "REVIEW_EVIDENCE: " + JSON.stringify(target) + "\nREVIEW_VERDICT: pass";
+    const entry = { v: 2, delivery_id: state.deliveries?.at(-1), impl_run_id: state.run_id, review_id: "r1", head, base: baseSha,
+      input_digest: record.input_digest, verify_head: head, impl_runtime: "codex", reviewer_runtime: "claude-code",
+      reviewer_model: null, verdict: "pass", attempt_no: 1, at: new Date().toISOString(), findings: countFindings([]),
+      raw_verdict: "pass", verdict_adjusted: false, evidence: { ...evidence, read_only: true },
+      reply_sha256: createHash("sha256").update(reply).digest("hex") };
+    writeFileSync(file, JSON.stringify({ ...state, review: "pass", review_rounds: 1, needs_human_review: false }));
+    mkdirSync(join(dir, "reviews"), { recursive: true });
+    writeFileSync(join(dir, "review-attempt"), "r1");
+
+    const projectLedger = join(dir, "../../review-ledger.jsonl");
+    appendEntry(projectLedger, LedgerEntrySchema.parse(entry), 2, dir);
+
+    const review = join(dir, "reviews/r1.md");
+    writeFileSync(review, reply);
+
+    const name = state.project;
+    async function refresh() {
+      let body = "";
+      await handleApi({ method: "GET" } as http.IncomingMessage, {
+        writeHead() {}, end(text: string) { body = text; },
+      } as unknown as http.ServerResponse, new URL("http://localhost/api/evidence?project=" + name + "&run=historical"),
+      { home: env.home, projectDir: () => env.repo } as unknown as ConsoleDeps);
+      const current = parseEvidence(JSON.parse(body), name, "historical");
+      await act(async () => root.render(createElement(EvidencePanel, { state: {
+        project: name, run: "historical", current, history: null, loading: false, error: null,
+      }, refresh: vi.fn() })));
+      return current;
+    }
+    git(env.repo, "branch", "result", head);
+    expect(await refresh()).toMatchObject({ freshness: "current", review: { approved: true }, delivery: { eligible: true }, canResume: false });
+    expect(document.body.textContent).toContain("已核准");
+    git(env.repo, "branch", "-f", "result", sha);
+    expect(await refresh()).toMatchObject({ delivery: { observed: false, eligible: false, sha } });
+    expect(document.body.textContent).toContain("未確認");
+    git(env.repo, "branch", "-f", "result", head);
+    expect(await refresh()).toMatchObject({ delivery: { eligible: true } });
+    write(join(dir, "result.md"), "changed");
+    expect(await refresh()).toMatchObject({ freshness: "stale", review: { approved: false }, delivery: { observed: true, eligible: false } });
+    expect(document.body.textContent).not.toContain("已核准");
+  }, 15000);
 
   async function show(a: ReturnType<typeof report>, runId = "a", live: "up" | "down" = "up") {
     const { ProjectView } = await import("../web/src/client/ProjectView.js");

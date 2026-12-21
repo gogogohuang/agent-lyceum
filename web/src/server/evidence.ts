@@ -38,7 +38,7 @@ function evaluate(bytes: Buffer, project: string, run: string) {
   }
   if (state.schema_version === 6) {
     if (!state.verify_done?.snapshotId || state.verify_done.phase !== "accepted") throw Error("Missing evidence");
-    return { pointer: state.verify_done, stages: state.workflow.accepted.map((entry: { stage: string }) => entry.stage) };
+    return { worktree: state.lead_workspace === true, branch: state.task_branch, pointer: state.verify_done, stages: state.workflow.accepted.map((entry: { stage: string }) => entry.stage) };
   }
   const version = state.schema_version === undefined ? 1 : state.schema_version;
   if (![1, 2, 3, 4, 5].includes(version) || "verify_done" in state) throw Error("Invalid version");
@@ -65,36 +65,47 @@ function evaluate(bytes: Buffer, project: string, run: string) {
 }
 
 // Web and CLI compile into separate roots. Load the matching sibling at runtime.
-async function live(home: string, project: string, run: string, { pointer, stages }: { pointer: { snapshotId: string }; stages: string[] }, repo?: string) {
-  const root = path.join(home, "projects", project, "runs", run);
+async function live(home: string, project: string, run: string, input: NonNullable<ReturnType<typeof evaluate>>, repo?: string) {
+  const { pointer, stages, worktree, branch } = input;
+  const root = path.join(fs.realpathSync(home), "projects", project, "runs", run);
   const prefix = import.meta.url.includes("/web/dist/") ? "../../../dist/src/" : "../../../src/";
   const core = (name: string) => import(prefix + name + ".js");
-  const [{ readSnapshot }, { replay }, { resolveProject }, { digestOf }, { evidenceGit }] =
-    await Promise.all(["solo-evidence-finalize", "solo-evidence-replay", "config", "review-evidence", "worktree"].map(core));
+  const [{ readSnapshot }, { replay }, { resolveProject }, { digestOf }, { evidenceGit, existingAgentWorkspace }, { historyDelivery }] =
+    await Promise.all(["solo-evidence-finalize", "solo-evidence-replay", "config", "review-evidence", "worktree", "solo-evidence-proof"].map(core));
   const { binding, matrix, policy } = readSnapshot(root, pointer);
   const { data, bindingId, requirementsDigest } = binding;
   const { sourceSha, dependenciesDigest, environmentDigest, fixturesDigest, epoch } = data;
   const archived = replay(root);
   const config = resolveProject(home, project);
   const commands = (config.verify?.commands ?? []).map((c: { name: string }) => ({ id: c.name, digest: digestOf(c) }));
-  const git = (...args: string[]) => evidenceGit(config.dir, undefined, args).trim();
+  if (data.repo !== fs.realpathSync(config.dir) || (repo && data.repo !== fs.realpathSync(repo))) throw Error("Wrong repository");
+  // The registered repository owns the delivery ref. Only the run checkout owns the tested HEAD.
+  const ws = worktree ? existingAgentWorkspace(config, run, config.lead) : undefined;
+  if (worktree && !ws) throw Error("Missing workspace");
+  const git = (...args: string[]) => evidenceGit(config.dir, ws, args).trim();
+  const target = policy.kind === "history" ? historyDelivery(data, policy) : matrix.delivery;
   const current = archived.status === "PASS" && archived.sourceSha === sourceSha &&
-    data.repo === fs.realpathSync(config.dir) && (!repo || data.repo === fs.realpathSync(repo)) &&
+    git("symbolic-ref", "HEAD") === "refs/heads/" + (ws?.branch ?? branch) &&
     digestOf(commands) === digestOf(data.commands) &&
     environmentDigest === digestOf([process.versions, process.platform, process.arch]) &&
     git("rev-parse", "HEAD") === sourceSha && git("rev-parse", "HEAD^{tree}") === data.tree &&
     !git("--no-optional-locks", "status", "--porcelain", "--untracked-files=normal");
   const blockers = current ? [] : ["執行紀錄、環境或工作區已變更，請重新確認。"];
   const review = current ? archived.matrix.review : matrix.review;
+  const { ref, sha, observed } = target;
+  const eligible = current && observed && sha === sourceSha && review.approved &&
+    matrix.mandatory === "PASS" && matrix.taskOutcome === "completed";
+  const delivery = { repo: target.repo, ref, sha, observed, eligible };
+  if (policy.kind === "history" && !observed) blockers.push("尚未確認目標分支指向已驗證版本。");
   // Only the final accepted stage carries the submitted matrix.
-  const timeline = stages.map((stage, i) => ({
+  const timeline = stages.map((stage: string, i: number) => ({
     seq: i + 1, stage, status: "PASS",
     rowIds: i === stages.length - 1 ? matrix.rows.map((row: { id: string }) => row.id) : [],
   }));
   return {
     ...matrix, kind: "matrix", snapshotId: pointer.snapshotId,
     epoch, bindingId, sourceSha, scope: policy.scope, requirementsDigest, dependenciesDigest,
-    environmentDigest, fixturesDigest, timeline, review, blockers, canReverify: true, canResume: current,
+    environmentDigest, fixturesDigest, timeline, review: { ...review, approved: current && review.approved }, delivery, blockers, canReverify: true, canResume: current && !eligible,
     mandatory: current ? matrix.mandatory : "BLOCKED", freshness: current ? "current" : "stale",
   };
 }
