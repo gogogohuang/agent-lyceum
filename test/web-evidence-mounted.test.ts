@@ -1,3 +1,4 @@
+import { workspaceRoot } from "../src/worktree.js";
 import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import { submitReview } from "../src/review-submit.js";
@@ -99,6 +100,7 @@ describe.skipIf(!hasDom())("mounted Solo actions (requires jsdom)", () => {
     const waitForGet = () => new Promise<void>(resolve => { complete = resolve; });
     const initial = waitForGet();
     let denied = false;
+    let response = "";
     vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
       requests.push(init?.method ?? "GET");
       if (denied) return new Response(null, { status: 403 });
@@ -108,6 +110,7 @@ describe.skipIf(!hasDom())("mounted Solo actions (requires jsdom)", () => {
         writeHead(code: number) { status = code; }, end(text: string) { body = text; },
       } as unknown as http.ServerResponse, new URL(url, "http://localhost"),
       { home: join(dir, "../../../.."), projectDir: () => repo } as unknown as ConsoleDeps);
+      response = body;
       complete();
       return new Response(body, { status });
     });
@@ -116,7 +119,7 @@ describe.skipIf(!hasDom())("mounted Solo actions (requires jsdom)", () => {
       mode: "solo", name: state.project, frame, runId: state.run_id, live: "up", now: 0, onRun: vi.fn(),
     })));
     await act(async () => { await initial; });
-    return { requests, deny: () => { denied = true; }, refresh: async () => {
+    return { requests, response: () => response, deny: () => { denied = true; }, refresh: async () => {
       const pending = waitForGet();
       await click("重新驗證證據");
       await act(async () => { await pending; });
@@ -238,7 +241,7 @@ ${JSON.stringify([row, { nonce: row.nonce, id: "unit", method: "command", checkI
     const dir = realpathSync(runDir);
     const { sourceSha: head } = snapshots.readSnapshot(dir, loadRunState(dir).verify_done!).binding.data;
     expect(head).not.toBe(sha);
-    const { requests, refresh } = await mountEvidence(dir);
+    const { requests, refresh, response } = await mountEvidence(dir);
     const rendered = () => document.body.textContent;
     if (codeReview) {
       expect(rendered()).toContain("待審查");
@@ -303,12 +306,37 @@ ${JSON.stringify([row, { nonce: row.nonce, id: "unit", method: "command", checkI
       expect(rendered().includes("符合交付條件")).toBe(!implementation && tip === head);
       expect(button("續跑／追問").disabled).toBe(implementation || tip === head);
     }
+    if (!implementation) {
+      const cwd = workspaceRoot(project, "historical", "lead");
+      const secret = "PRIVATE_FIXTURE_MARKER";
+      const check = async (label: string, current: boolean) => {
+        expect(git(cwd, "rev-parse", "HEAD")).toBe(head);
+        await refresh();
+        expect.soft(JSON.parse(response()), label).toMatchObject({
+          review: { approved: current }, delivery: { eligible: current }, canResume: false,
+        });
+        expect.soft(rendered().includes("已核准"), label).toBe(current);
+        expect.soft(rendered().includes("符合交付條件"), label).toBe(current);
+        expect.soft(button("續跑／追問").disabled, label).toBe(true);
+        expect.soft(response() + rendered(), label).not.toContain(secret);
+      };
+      env.editProjectYaml(s => s.replace("verify:\n", "verify:\n  bind_task: true\n"));
+      expect(env.project().verify?.bind_task).toBe(true);
+      await check("bind_task", false);
+      env.editProjectYaml(s => s.replace("  bind_task: true\n", ""));
+      await check("settings restored", true);
+      const file = join(cwd, "solo-probes.json");
+      write(file, fixture + secret);
+      await check("tracked fixture", false);
+      write(file, fixture);
+      await check("fixture restored", true);
+    }
     write(join(dir, "evidence-probes-1.json"), "{}");
     await refresh();
     expect(rendered()).not.toContain("符合交付條件");
     expect(rendered()).toContain("驗證受阻");
     expect(button("續跑／追問").disabled).toBe(true);
-    expect(requests).toEqual(Array(implementation ? 4 : 5).fill("GET"));
+    expect(requests).toEqual(Array(implementation ? 4 : 9).fill("GET"));
   }, 15000);
 
   async function show(a: ReturnType<typeof report>, runId = "a", live: "up" | "down" = "up") {

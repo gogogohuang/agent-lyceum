@@ -108,6 +108,7 @@ async function live(home: string, project: string, run: string, input: NonNullab
   const current = (archived.status === "PASS" || rejected) && archived.sourceSha === sourceSha &&
     onBranch && (policy.kind === "history" || target.observed) &&
     digestOf(commands) === digestOf(data.commands) &&
+    pointer.configDigest === (commands.length ? digestOf(config.verify) : undefined) &&
     environmentDigest === digestOf([process.versions, process.platform, process.arch]) &&
     git("rev-parse", "HEAD") === sourceSha && git("rev-parse", "HEAD^{tree}") === data.tree &&
     !git("--no-optional-locks", "status", "--porcelain", "--untracked-files=normal");

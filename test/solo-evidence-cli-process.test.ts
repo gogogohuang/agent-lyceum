@@ -24,8 +24,10 @@ verify_done: {version: 1, kind: investigation, scope: [src], checks: [], fixture
 ---
 ${criteria}`;
   const executable = join(env.root, "claude");
+  const calls = join(env.root, "provider.log");
   write(executable, `#!${process.execPath}
 const fs = require("node:fs");
+fs.appendFileSync(${JSON.stringify(calls)}, "x");
 if (process.argv.includes("--version")) console.log("2.1.0");
 else if (process.argv.includes("--help")) console.log("--output-format --resume --settings --effort");
 else {
@@ -52,14 +54,14 @@ else {
       encoding: "utf8", timeout: 15000,
     });
     expect(result.status, result.stderr + result.stdout).toBe(exit);
-    return result.stderr;
+    return result;
   }
-  const errors = cli(stale ? 1 : 0, "run", "-p", "demo", "--agent", "lead", "--", task);
+  const run = cli(stale ? 1 : 0, "run", "-p", "demo", "--agent", "lead", "--", task);
   const [id] = fs.readdirSync(runs);
   const dir = fs.realpathSync(join(runs, id!));
   const first = loadRunState(dir).verify_done!;
   if (stale) {
-    expect(errors).toMatch(/evidence/i);
+    expect(run.stderr).toMatch(/evidence/i);
     expect(first.snapshotId).toBeUndefined();
     return;
   }
@@ -68,6 +70,19 @@ else {
     binding: { data: { sourceSha: sha } },
     matrix: { mandatory: "PASS", rows: [{ id: "AC-01", actual: "abc" }] },
   });
+  function replay(...ids: string[]) {
+    const before = fs.readFileSync(calls, "utf8");
+    const { stdout } = cli(ids.length ? 0 : 1, "eval", "replay", dir, "--json");
+    expect(fs.readFileSync(calls, "utf8")).toBe(before);
+    const result = JSON.parse(stdout);
+    expect(result).toMatchObject({ historical: true, status: ids.length ? "PASS" : "BLOCKED" });
+    if (ids.length) {
+      expect(result.sourceSha).toBe(sha);
+      expect(result.matrix.rows).toMatchObject(ids.map(id => ({ id, status: "PASS" })));
+    } else expect(result.blockers.length).toBeGreaterThan(0);
+    return result.blockers;
+  }
+  replay("AC-01");
   cli(0, "resume", "-p", "demo", id!, criteria.replace("AC-01", "AC-02"));
   const next = loadRunState(dir).verify_done!;
   expect(next.epoch).toBe(2);
@@ -77,4 +92,16 @@ else {
     binding: { data: { sourceSha: sha } },
     matrix: { mandatory: "PASS", rows: [{ id: "AC-01", actual: "abc" }, { id: "AC-02", actual: "abc" }] },
   });
+  replay("AC-01", "AC-02");
+  const matrix = join(dir, "evidence", String(next.epoch), next.snapshotId!, "matrix.json");
+  fs.renameSync(matrix, matrix + ".bak");
+  replay();
+  fs.renameSync(matrix + ".bak", matrix);
+  replay("AC-01", "AC-02");
+  const original = join(dir, "task.md");
+  fs.renameSync(original, original + ".bak");
+  fs.writeFileSync(original, task + "changed");
+  expect(replay()).toContain("task.md mismatch");
+  fs.renameSync(original + ".bak", original);
+  replay("AC-01", "AC-02");
 });

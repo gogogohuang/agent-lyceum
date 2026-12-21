@@ -15,7 +15,7 @@ import { codeReview } from "./solo-evidence-review-context.js";
 import { bindEvidence, type EvidenceBinding, type EvidencePolicy } from "./solo-evidence.js";
 import { criteria as reviewCriteria, digestOf, evidenceError } from "./review-evidence.js";
 import type { RunState, VerifyRecord } from "./run-store.js";
-import { parseEvidencePolicy } from "./solo-evidence-admission.js";
+import { enabledEvidencePolicy, parseEvidencePolicy } from "./solo-evidence-admission.js";
 import { criteriaFor } from "./solo-evidence-criteria.js";
 import { readJournal } from "./solo-evidence-journal.js";
 import { stageEvidence, WorkflowState, workflowStage } from "./solo-workflow.js";
@@ -209,7 +209,8 @@ export function replay(directory: string) {
     const { commands, repo, run, node, platform, arch, environmentDigest, tree, nonce, epoch, verifyIndex } = data;
     const names = commands.map(c => c.id);
     const criteria = criteriaFor([task, ...data.followups], names);
-    if (!equal(parseEvidencePolicy(task, names), policy) ||
+    const parse = policy.kind === "investigation" ? enabledEvidencePolicy : parseEvidencePolicy;
+    if (!equal(parse(task, names), policy) ||
         !equal(criteria.map(({ id, label }) => ({ id, label })), data.criteria) ||
         data.dependenciesDigest !== digestOf([tree, commands]) || data.fixturesDigest !== digestOf([tree, policy.fixtures]))
       throw new ArchiveError("Archived requirements mismatch");
@@ -241,20 +242,27 @@ export function replay(directory: string) {
         end?.phase !== "pointer" || end.snapshotId !== pointer.snapshotId)
       throw new ArchiveError("Invalid journal receipts");
 
-    if (policy.kind === "investigation") {
-      try {
-        assertInvestigation([task, ...data.followups], report, policy.scope);
-      } catch {
-        blockers.push("Invalid or unavailable investigation sources");
-      }
-    } else if (policy.kind !== "report" && (policy.kind !== "code-review" || state.reopened?.at(-1)?.review_fix)) {
+    const machine = policy.kind === "investigation" && policy.fixtures.length > 0;
+    let cases: string[] | undefined;
+    if (machine || policy.kind === "history" || policy.kind === "implementation" || linkedFix) {
       const file = `evidence-probes-${epoch}.json`;
       try {
-        const pin = "probePin" in intent && intent.probePin;
-        if (typeof pin !== "string" || !replayProbes(policy, binding, archive(root, 8388608)(file), pin))
+        const bytes = archive(root, 8388608)(file);
+        if (!intent.probePin || !replayProbes(policy, binding, bytes, intent.probePin))
           blockers.push(file + ": invalid or incomplete probe evidence");
+        else if (machine) cases = JSON.parse(bytes).plan.cases;
       } catch {
         blockers.push(file + ": missing or unsafe probe evidence");
+      }
+    }
+
+    if (policy.kind === "investigation") {
+      if (intent.git.parent !== initial || intent.inputsDigest !== binding.bindingId || (!machine && intent.probePin))
+        throw new ArchiveError("Invalid investigation intent");
+      try {
+        assertInvestigation([task, ...data.followups], report, policy.scope, cases);
+      } catch {
+        blockers.push("Invalid or unavailable investigation sources");
       }
     }
 
