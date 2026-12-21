@@ -22,6 +22,7 @@ describe("solo workflows", () => {
       expect(stageEvidence(state, `## Workflow evidence\nStage: wrong\nStatus: pass\nObserved output`)).toBeUndefined();
       expect(stageEvidence(state, `## Workflow evidence\nStage: ${stage}\nStatus: fail\nObserved output`)).toBeUndefined();
       expect(stageEvidence(state, `## Workflow evidence\nStage: ${stage}\nStatus: pass`)).toBeUndefined();
+      expect(stageEvidence(state, `## Workflow evidence\nStage: ${stage}\nStatus: pass\n<concrete observations, paths, results and reasoning>`)).toBeUndefined();
       const evidence = stageEvidence(state, `## Workflow evidence\nStage: ${stage}\nStatus: pass\nObserved output`)!;
       expect(evidence).toBe("Observed output");
       state.accepted.push({ stage, source: stage, evidence });
@@ -76,6 +77,47 @@ describe("dispatcher workflow admission and transitions", () => {
       expect(result.outcome).toBe("completed");
       expect(stages).toEqual(["evidence", "cause-report"]);
       expect(loadRunState(runDir).workflow?.accepted.map(e => e.stage)).toEqual(stages);
+    } finally {
+      setFaultHook(undefined);
+      env.cleanup();
+    }
+  });
+
+  it("reopens repair after interrupted final acceptance fails reverification", async () => {
+    const env = makeEnv();
+    try {
+      registerReviewer(env, "test-reviewer");
+      const base = env.project();
+      const project = {
+        ...base,
+        agents: { ...base.agents, lead: { ...base.agents.lead!, runtime: "codex" as const } },
+        pipeline: { enabled: true, maxReviewRounds: 2, reviewer: "test-reviewer" },
+        verify: { max_rejections: 2, bind_task: false, cross_runtime: true, commands: [{ name: "check", run: "test -f fixed", timeout_sec: 5 }] },
+      };
+      const runDir = path.join(project.paths.runs, "workflow");
+      const task = prepareTask({ text: `---\nworkflow: fix\n---\nTask`, cwd: env.root, runDir });
+      const stages: string[] = [];
+      const invoker: NonNullable<Parameters<typeof runTeam>[0]["invoker"]> = async input => {
+        const stage = workflowStage(loadRunState(runDir).workflow!);
+        if (!stage) throw new Error("No stage available for retry");
+        stages.push(stage);
+        if (stage === "repair") write(path.join(env.repo, "fixed"), "fixed");
+        write(path.join(outboxDir(input.project, input.agent.name), `done-${stages.length}.md`), `---\ntype: done\nsubject: Stage\noutcome: completed\n---\n${FULL_DONE}\n## Workflow evidence\nStage: ${stage}\nStatus: pass\nEvidence for ${stage}\n`);
+        return { ok: true, text: "", exitCode: 0, timedOut: false };
+      };
+      const options = { project, runDir, invoker, log: () => {} };
+      setFaultHook(step => { if (step === "workflow:final-accepted") throw new Error("interrupted final"); });
+      await expect(runTeam({ ...options, task, soloAgent: "lead" })).rejects.toThrow("interrupted final");
+      setFaultHook(undefined);
+      const resume = loadRunState(runDir);
+      expect(resume.workflow?.accepted.map(e => e.stage)).toEqual(["reproduction", "repair", "regression"]);
+      fs.unlinkSync(path.join(env.repo, "fixed"));
+      const result = await runTeam({ ...options, resume });
+      expect(result.outcome).toBe("completed");
+      expect(stages).toEqual(["reproduction", "repair", "regression", "repair", "regression"]);
+      const state = loadRunState(runDir);
+      expect(state.verify?.slice(-3).map(v => v.passed)).toEqual([true, false, true]);
+      expect(state.workflow?.accepted.map(e => e.stage)).toEqual(["reproduction", "repair", "regression"]);
     } finally {
       setFaultHook(undefined);
       env.cleanup();

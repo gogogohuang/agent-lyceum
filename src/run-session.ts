@@ -2060,6 +2060,7 @@ export class RunSession {
         const evidence = must(stageEvidence(state.workflow, route.done.body), "final workflow evidence");
         state.workflow.accepted.push({ stage, source: sourceIdOf(route.done.from, route.done.file), evidence });
         this.saveState();
+        fault("workflow:final-accepted");
         log("workflow-transition", { stage, next: state.workflow.name === "investigate" ? "done" : "review" });
       }
       if (verified) {
@@ -2219,8 +2220,13 @@ export class RunSession {
       state.verify_rejected = [...(state.verify_rejected ?? []), source];
     }
     // A failed final workflow check needs another writing stage before the read-only check can be repeated.
-    if (state.workflow && state.workflow.name !== "investigate" && workflowFinal(state.workflow)) {
-      const previous = state.workflow.accepted.pop();
+    const workflow = state.workflow;
+    // Resume may reverify a report already persisted as the last accepted stage.
+    if (workflow && !workflowStage(workflow) && workflow.accepted.at(-1)?.source === source) {
+      workflow.accepted.pop();
+    }
+    if (workflow && workflow.name !== "investigate" && workflowFinal(workflow)) {
+      const previous = workflow.accepted.pop();
       log("workflow-retry", { failed: failed.name, next: previous?.stage });
     }
     this.saveState();

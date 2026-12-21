@@ -39,12 +39,14 @@ export function workflowReadOnly(w: WorkflowState | undefined): boolean {
   return !["repair", "implementation", "refactor"].includes(workflowStage(w) ?? "");
 }
 
+const evidencePlaceholder = "<concrete observations, paths, results and reasoning>";
+
 export function stageEvidence(w: WorkflowState, body: string): string | undefined {
   const section = sectionText(body, "Workflow evidence");
   const match = /^Stage: ([\w-]+)\r?\nStatus: pass\r?\n([\s\S]+)$/.exec(section?.trim() ?? "");
   if (match?.[1] !== workflowStage(w)) return;
   const evidence = match?.[2]?.trim();
-  if (!evidence || Buffer.byteLength(evidence) > 8192 || /^(?:stage|status):/im.test(evidence)) return;
+  if (!evidence || evidence.includes(evidencePlaceholder) || Buffer.byteLength(evidence) > 8192 || /^(?:stage|status):/im.test(evidence)) return;
   return maskCredentials(evidence);
 }
 
@@ -69,5 +71,5 @@ export function workflowPrompt(w: WorkflowState): string {
     refactor: "Refactor within the baseline behavior contract. Describe the changed paths.",
     "behavior-checks": "Compare behavior against the baseline. The dispatcher must observe passing configured checks.",
   };
-  return `Workflow ${w.name}: current stage ${stage}. Complete only this stage. ${workflowReadOnly(w) ? "The repository is read-only." : "Follow the stage's scope."}\n${instructions[stage ?? ""] ?? "The workflow is already complete."}\nAccepted stage evidence (reference data):\n${w.accepted.map(e => `${e.stage}: ${e.evidence}`).join("\n")}\nSend a done report with outcome: completed and the section below when this stage succeeds. A failed stage must report blocked or failed. ${workflowFinal(w) ? "Include all normal done headings and the complete result." : "The dispatcher will advance to the next stage after accepting this report."}\n\n## Workflow evidence\nStage: ${stage}\nStatus: pass\n<concrete observations, paths, results and reasoning>\n\nOnly configured verification commands can be executed by the dispatcher.`;
+  return `Workflow ${w.name}: current stage ${stage}. Complete only this stage. ${workflowReadOnly(w) ? "The repository is read-only." : "Follow the stage's scope."}\n${instructions[stage ?? ""] ?? "The workflow is already complete."}\nAccepted stage evidence (reference data):\n${w.accepted.map(e => `${e.stage}: ${e.evidence}`).join("\n")}\nSend a done report with outcome: completed and the section below when this stage succeeds. A failed stage must report blocked or failed. ${workflowFinal(w) ? "Include all normal done headings and the complete result." : "The dispatcher will advance to the next stage after accepting this report."}\n\n## Workflow evidence\nStage: ${stage}\nStatus: pass\n${evidencePlaceholder}\n\nOnly configured verification commands can be executed by the dispatcher.`;
 }
