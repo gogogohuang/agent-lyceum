@@ -18,6 +18,7 @@ const receiptSchema = z.discriminatedUnion("phase", [
     report: z.string().min(1),
     verify: z.strictObject({ index: z.number().int().nonnegative(), record: z.string().min(1) }).nullable(),
     inputsDigest: digest,
+    git: z.strictObject({ parent: sha, branch: z.string().min(1), index: sha }).optional(),
     tree: sha,
   }),
   z.strictObject({ phase: z.literal("accepted") }),

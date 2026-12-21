@@ -15,6 +15,7 @@ import { runVerify } from "../src/verify.js";
 import { FULL_DONE, git, initGitRepo, makeEnv, write } from "./helpers.js";
 
 it.each([
+  "remote",
   "downgrade",
   "rename",
   "tamper",
@@ -32,7 +33,7 @@ it.each([
 ])("gates final investigation evidence: %s", async (mode) => {
   const env = makeEnv();
   const base = env.project();
-  const replay = ["intent", "replay", "command", "rename", "tamper", "capital"].includes(mode);
+  const replay = ["remote", "intent", "replay", "command", "rename", "tamper", "capital"].includes(mode);
   const configured = ["intent", "command", "changed", "rename"].includes(mode);
   const project = {
     ...base,
@@ -50,6 +51,12 @@ it.each([
   const evidenceLease = acquireProjectLock(project.paths.root, "gate");
   try {
     initGitRepo(env.repo, { "src/a": "one\nabc\n" });
+    const baseSha = git(env.repo, "rev-parse", "HEAD");
+    if (mode === "remote") {
+      write(path.join(env.repo, "local"), "checkout only");
+      git(env.repo, "add", "local");
+      git(env.repo, "commit", "-m", "local");
+    }
     const content =
       "---\nworkflow: investigate\nverify_done: {version: 1, kind: investigation, scope: [src], checks: [], risks: [], fixtures: []}\n---\nFind cause\n" +
       (configured ? task + "\n" + follow.split("\n")[1] : follow) +
@@ -109,7 +116,8 @@ it.each([
         });
       return { ok: true, text: "", exitCode: 0, timedOut: false };
     };
-    const opts = { project, runDir, evidenceLease, invoker, log: () => {}, signal: controller.signal };
+    const plan = mode === "remote" ? { mode: "worktree" as const, leadWorktree: true, baseSha } : undefined;
+    const opts = { project, runDir, evidenceLease, invoker, log: () => {}, signal: controller.signal, plan };
     const rename = fs.renameSync;
     if (mode === "rename")
       vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {

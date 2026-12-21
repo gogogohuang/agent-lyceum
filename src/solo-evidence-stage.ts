@@ -16,7 +16,7 @@ import { criteriaFor, resolveRows } from "./solo-evidence-criteria.js";
 import { readJournal, advanceJournal } from "./solo-evidence-journal.js";
 
 import { finalizeEvidence, publishFile } from "./solo-evidence-finalize.js";
-import type { AgentWorkspace } from "./worktree.js";
+import { evidenceGit, type AgentWorkspace } from "./worktree.js";
 import { fault } from "./message-store.js";
 
 export const EvidenceMarker = z.strictObject({
@@ -78,6 +78,7 @@ export function evidenceSetup(
   follow?: string,
   original?: string,
   checkout = false,
+  baseSha?: string,
 ) {
   function locked() {
     if (
@@ -93,10 +94,17 @@ export function evidenceSetup(
   if (original !== undefined && docs[0] !== original) throw Error("Changed evidence task");
   if (
     prior &&
-    prior.digest !== digestOf([prior.nonce, prior.initial, prior.epoch, requirements(project, dir, docs).digest])
+    prior.digest !== digestOf([prior.nonce, prior.initial, baseSha, prior.epoch, requirements(project, dir, docs).digest])
   )
     throw Error("Changed evidence inputs");
-  if (prior && follow === undefined && (!checkout || prior.phase !== "accepted") && prior.initial !== head)
+  // A checkout can advance before stage acceptance. Only defer HEAD validation
+  // when forced replay will authenticate the saved verification or intent.
+  function requiresReplay(m: Marker) {
+    return !!m.verification || m.phase === "accepted" ||
+      !!fs.lstatSync(path.join(dir, "evidence-journal-" + m.epoch + ".json"), { throwIfNoEntry: false });
+  }
+  const canReplayCheckout = checkout && prior && requiresReplay(prior);
+  if (prior && follow === undefined && !canReplayCheckout && prior.initial !== head)
     throw Error("Changed evidence source");
   if (follow !== undefined) docs.push(follow);
   const req = requirements(project, dir, docs);
@@ -107,7 +115,7 @@ export function evidenceSetup(
       : {
           epoch: docs.length,
           nonce,
-          digest: digestOf([nonce, head, docs.length, req.digest]),
+          digest: digestOf([nonce, head, baseSha, docs.length, req.digest]),
           initial: head,
           phase: "pending",
         };
@@ -119,13 +127,7 @@ export function evidenceSetup(
   return {
     marker,
     prompt,
-    requiresReplay() {
-      return (
-        !!marker.verification ||
-        marker.phase === "accepted" ||
-        !!fs.lstatSync(path.join(dir, "evidence-journal-" + marker.epoch + ".json"), { throwIfNoEntry: false })
-      );
-    },
+    requiresReplay: () => requiresReplay(marker),
     begin(
       state: RunState,
       done: Done,
@@ -133,6 +135,7 @@ export function evidenceSetup(
       tree: string | undefined,
       sha: string | undefined,
       repo: string,
+      workspace?: AgentWorkspace,
     ) {
       const { epoch, nonce } = marker;
       function check() {
@@ -140,7 +143,7 @@ export function evidenceSetup(
         assertDoneMail(done);
         if (
           marker.digest !==
-          digestOf([nonce, marker.initial, epoch, requirements(project, dir, documents(dir, epoch - 1)).digest])
+          digestOf([nonce, marker.initial, baseSha, epoch, requirements(project, dir, documents(dir, epoch - 1)).digest])
         )
           throw Error("Changed evidence requirements");
       }
@@ -175,6 +178,19 @@ export function evidenceSetup(
       const intent = journal?.receipts[0];
       if ((replay && !intent) || (intent && (intent.phase !== "intent" || intent.tree !== tree)))
         throw Error("Stale evidence intent");
+      if (prior && checkout && prior.initial !== sha && !intent && !marker.verification)
+        throw Error("Missing evidence checkout intent");
+      const branch = workspace?.branch ?? state.task_branch;
+      const run = (...args: string[]) => evidenceGit(repo, workspace, args);
+      if (!branch || run("symbolic-ref", "HEAD") !== "refs/heads/" + branch)
+        throw Error("Changed evidence branch");
+      const closing = journal?.receipts[3];
+      if (intent && (!intent.git || intent.git.branch !== branch ||
+          (closing?.phase !== "finalizing" && intent.git.parent !== sha)))
+        throw Error("Changed evidence intent tip");
+      const git = intent?.git ?? { parent: sha, branch, index: run("write-tree") };
+      const start = baseSha ?? marker.initial;
+      if (workspace && epoch === 1 && workspace.base !== start) throw Error("Changed evidence workspace base");
       const saved = intent?.verify;
       // The checkpoint and verify array share one atomic state rename, before journal intent.
       const index = (state.verify?.length ?? 0) - 1;
@@ -185,7 +201,7 @@ export function evidenceSetup(
             v.commands_digest !== digestOf(project.verify?.commands) ||
             v.input_digest !== inputDigest(collectRequirements(dir, project.dir, v.diff_hash).parts))
           throw Error("Changed evidence verification inputs");
-        return digestOf([key, tree, project.verify, state.verify?.indexOf(v), JSON.stringify(v)]);
+        return digestOf([key, tree, git, start, project.verify, state.verify?.indexOf(v), JSON.stringify(v)]);
       }
       if (marker.verification && (!record || verificationDigest(record) !== marker.verification))
         throw Error("Changed evidence verification checkpoint");
@@ -231,7 +247,7 @@ export function evidenceSetup(
             nonce,
             epoch,
             delivery: String(epoch),
-            baseSha: marker.initial,
+            baseSha: start,
             sourceSha: journal?.receipts[3]?.phase === "finalizing" ? journal.receipts[3].parent : sha,
             tree,
             criteria: criteria.map(({ id, label }) => ({ id, label })),
@@ -257,6 +273,7 @@ export function evidenceSetup(
             verify,
             tree,
             inputsDigest: binding.bindingId,
+            git,
           });
           return {
             check,

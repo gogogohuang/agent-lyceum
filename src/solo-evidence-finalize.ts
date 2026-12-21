@@ -158,9 +158,27 @@ export function finalizeEvidence(
   const head = () => run("rev-parse", "HEAD");
   if (close && head() === parent) {
     if (existing && readJournal(root, epoch, key)?.receipts[4]) throw Error("Moved finalized evidence tip");
-    run("add", "-A");
-    if (run("write-tree") !== tree) throw Error("Changed evidence index");
-    check();
+    const intent = readJournal(root, epoch, key)?.receipts[0];
+    if (intent?.phase !== "intent" || !intent.git) throw Error("Missing evidence index");
+    const index = path.join(run("rev-parse", "--absolute-git-dir"), "index");
+    const lock = index + ".lock";
+    // Git owns index.lock.lock while editing our private copy. Keep index.lock
+    // continuously present until the tested index is installed.
+    fs.copyFileSync(index, lock, fs.constants.COPYFILE_EXCL);
+    try {
+      const staged = (...args: string[]) => evidenceGit(repo, ws, args, undefined, lock);
+      const currentIndex = staged("write-tree");
+      if (currentIndex !== intent.git.index && !(existing && currentIndex === tree))
+        throw Error("Changed evidence index");
+      staged("read-tree", tree);
+      check();
+      if (run("symbolic-ref", "HEAD") !== "refs/heads/" + branch || head() !== parent)
+        throw Error("Changed evidence branch");
+      fs.renameSync(lock, index);
+    } catch (error) {
+      fs.rmSync(lock, { force: true });
+      throw error;
+    }
     run("update-ref", "refs/heads/" + branch, sha, parent);
     fault("evidence:commit");
   }

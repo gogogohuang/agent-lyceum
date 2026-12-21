@@ -18,6 +18,12 @@ it.each([
   "child",
   "history",
   "history-checkout",
+  "history-ahead-checkout",
+  "history-accepted-checkout",
+  "history-moved-checkout",
+  "index",
+  "lock",
+  "remote",
   "checkout",
   "files",
   "finalized",
@@ -42,6 +48,7 @@ it.each([
     initGitRepo(env.repo, { "src/a": "one\n" });
     const history = mode.startsWith("history");
     const head = git(env.repo, "rev-parse", "HEAD").trim();
+    if (mode === "remote") git(env.repo, "commit", "--allow-empty", "-m", "local");
     const kind = history ? "history, originalTip: " + head + ", targetRef: refs/heads/result" : "implementation";
     const content =
       "---\nworkflow: refactor\nverify_done: {version: 1, kind: " +
@@ -58,6 +65,7 @@ it.each([
       if (stage === "refactor") {
         repo = input.workspace?.root ?? input.project.dir;
         if (!history) write(path.join(repo, "src/b"), "two");
+        if (history && mode !== "history" && mode !== "history-checkout") git(repo, "commit", "--allow-empty", "-m", "ahead");
       }
       const row = {
         nonce: state.verify_done?.nonce,
@@ -91,10 +99,12 @@ it.each([
       );
       if (stage === "behavior-checks")
         setFaultHook((step) => {
+          if (mode === "history-accepted-checkout" && step === "workflow:final-accepted") throw Error("interrupted");
           if (
             step ===
             "evidence:" +
-              (["pointer", "files", "finalized"].includes(mode)
+              (["index", "lock", "history-ahead-checkout", "history-moved-checkout"].includes(mode) ? "intent" :
+              ["pointer", "files", "finalized"].includes(mode)
                 ? mode
                 : mode === "manifest" || history
                   ? "manifest"
@@ -106,7 +116,7 @@ it.each([
     };
     const plan = mode.endsWith("checkout")
       ? { mode: "worktree" as const, leadWorktree: false, taskBranch: "main", baseSha: head }
-      : undefined;
+      : mode === "remote" ? { mode: "worktree" as const, leadWorktree: true, baseSha: head } : undefined;
     const opts = { project, runDir, evidenceLease, invoker, log: () => {}, plan };
     await expect(
       runTeam({
@@ -117,7 +127,29 @@ it.each([
     ).rejects.toThrow("interrupted");
     setFaultHook(undefined);
     const sha = git(repo, "rev-parse", "HEAD").trim();
-    if (history) expect(sha).toBe(head);
+    if (mode === "index" || mode === "lock") {
+      const lock = git(repo, "rev-parse", "--absolute-git-dir") + "/index.lock";
+      if (mode === "lock") write(lock, "busy");
+      else {
+        write(path.join(repo, "src/b"), "precious");
+        git(repo, "add", "src/b");
+        write(path.join(repo, "src/b"), "two");
+      }
+      const staged = git(repo, "ls-files", "--stage");
+      await expect(runTeam({ ...opts, resume: loadRunState(runDir) })).rejects.toThrow();
+      expect(git(repo, "ls-files", "--stage")).toBe(staged);
+      if (mode === "lock") expect(fs.readFileSync(lock, "utf8")).toBe("busy");
+      else expect(git(repo, "show", ":src/b")).toBe("precious");
+      expect(git(repo, "rev-parse", "HEAD").trim()).toBe(sha);
+      return;
+    }
+    if (mode === "history-moved-checkout") {
+      git(repo, "commit", "--allow-empty", "-m", "other");
+      await expect(runTeam({ ...opts, resume: loadRunState(runDir) })).rejects.toThrow(/intent tip/);
+      return;
+    }
+    if (["history-ahead-checkout", "history-accepted-checkout"].includes(mode)) expect(sha).not.toBe(head);
+    else if (history) expect(sha).toBe(head);
     else expect(git(repo, "show", "-s", "--format=%s", sha)).toMatch(/^Solo evidence /);
     if (mode === "report") write(path.join(runDir, "result.md"), "changed");
     if (mode === "tree") write(path.join(repo, "src/b"), "changed");
@@ -133,6 +165,7 @@ it.each([
       const { readSnapshot } = await import("../src/solo-evidence-finalize.js");
       const snapshot = readSnapshot(fs.realpathSync(runDir), state.verify_done!);
       expect(snapshot.binding.data.sourceSha).toBe(sha);
+      expect(snapshot.binding.data.baseSha).toBe(head);
       expect(snapshot.matrix.delivery.eligible).toBe(false);
       expect(snapshot.matrix.review.approved).toBe(false);
       const dir = path.join(runDir, "evidence", "1", state.verify_done!.snapshotId!);

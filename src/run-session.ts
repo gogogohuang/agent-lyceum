@@ -408,7 +408,7 @@ export class RunSession {
     if (opts.evidenceLease) {
       if (!workflow || (resume && (workflow.name !== resume.workflow?.name || resume.verify_done?.epoch !== (resume.reopened?.length ?? 0) + 1)))
         throw Error("Invalid verify_done workflow or epoch");
-      this.evidence = evidenceSetup(base, runDir, opts.evidenceLease, currentHead(base), resume?.verify_done, opts.followup?.text, task?.content, resume?.workspace_mode === "checkout");
+      this.evidence = evidenceSetup(base, runDir, opts.evidenceLease, currentHead(base), resume?.verify_done, opts.followup?.text, task?.content, resume?.workspace_mode === "checkout", resume?.base_sha ?? opts.plan.baseSha);
     }
     if (resume) reviewPreflight(base, runDir, { ...resume, workflow }, opts.reviewFix ? undefined : opts.followup?.text, say);
     if (resume?.recovery) checkRecovery(runDir, resume, policyDigest(base, base.lead));
@@ -2020,7 +2020,7 @@ export class RunSession {
       fault("evidence:routed");
       if (this.opts.signal?.aborted) { this.endReason = "cancelled"; return; }
       gate = this.evidence.begin(state, route.done, sourceIdOf(route.done.from, route.done.file),
-        await workingTreeHash(project, this.leadSpace), currentHead(project, this.leadSpace), this.leadSpace?.root ?? project.dir);
+        await workingTreeHash(project, this.leadSpace), currentHead(project, this.leadSpace), this.leadSpace?.root ?? project.dir, this.leadSpace);
     }
     if (gate?.record) verified = { record: gate.record, cwd: this.leadSpace?.dir ?? project.dir };
     else if (route.done && completed && project.verify && project.verify.commands.length > 0) {

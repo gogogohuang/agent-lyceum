@@ -200,8 +200,8 @@ function pinnedArgs(args: string[]): string[] {
   return [...PINNED_CONFIG, ...withDiffPins];
 }
 
-export function evidenceGit(dir: string, ws: AgentWorkspace | undefined, args: string[], date?: string) {
-  const env = { GIT_NO_REPLACE_OBJECTS: "1", ...(date ? { ...IDENTITY, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date } : {}) };
+export function evidenceGit(dir: string, ws: AgentWorkspace | undefined, args: string[], date?: string, index?: string) {
+  const env = { ...(index ? { GIT_INDEX_FILE: index } : {}), GIT_NO_REPLACE_OBJECTS: "1", ...(date ? { ...IDENTITY, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date } : {}) };
   return ws ? agentGit(ws, args, env) : runGit(toplevel(dir), pinnedArgs(args), env);
 }
 
