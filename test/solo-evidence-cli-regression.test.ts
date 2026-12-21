@@ -74,7 +74,7 @@ function fixture(cleanup: (cb: () => void) => void, mode = "normal") {
 ## Workflow evidence
 Stage: ${stage}
 Status: pass
-Observed src/a:1-2 at ${sha} in ${env.repo} within src: one, two
+Observed src/a:1-2 at ${mode === "revision" ? "b".repeat(40) : sha} in ${mode === "repo" ? realpathSync(env.repo) + "-wrong" : realpathSync(env.repo)} within src: one, two
 ## Verify done
 ${JSON.stringify(rows)}
 `);
@@ -151,14 +151,15 @@ it("resumes frozen intent without repeating configured verification or author wa
   expect(readFileSync(f.counter, "utf8")).toBe("x");
 }, 40000);
 
-for (const mode of ["stale", "missing", "write"]) it("refuses claimed PASS for " + mode + " source", async ({ onTestFinished }) => {
+for (const mode of ["stale", "missing", "write", "repo", "revision"]) it("refuses claimed PASS for " + mode + " source", async ({ onTestFinished }) => {
   const f = fixture(onTestFinished, mode);
   const text = mode === "missing" ? task.replace("src/a", "src/missing") : mode === "stale" ? task.replace('"one"', '"old"') : task;
   const exits = await f.start(text);
   if (mode === "write") expect(f.state().workflow?.readOnlyViolation).toBeTruthy();
   else {
     expect(exits).toEqual([[1]]);
-    expect(f.errors.mock.calls.flat().join()).toMatch(/evidence|Missing regular blob/i);
+    expect(f.errors.mock.calls.flat().join()).toMatch(
+      mode === "repo" || mode === "revision" ? /Invalid investigation citation/ : /evidence|Missing regular blob/i);
   }
   expect(f.state().verify_done?.snapshotId).toBeUndefined();
   f.replay("BLOCKED");

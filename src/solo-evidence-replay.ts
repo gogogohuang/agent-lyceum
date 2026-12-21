@@ -260,7 +260,7 @@ export function replay(directory: string) {
       if (intent.git.parent !== initial || intent.inputsDigest !== binding.bindingId || (!machine && intent.probePin))
         throw new ArchiveError("Invalid investigation intent");
       try {
-        assertInvestigation([task, ...data.followups], report, policy.scope, cases);
+        assertInvestigation([task, ...data.followups], report, policy.scope, data, cases);
       } catch {
         blockers.push("Invalid or unavailable investigation sources");
       }

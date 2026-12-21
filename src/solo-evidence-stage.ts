@@ -306,7 +306,7 @@ export function evidenceSetup(
           if (policy.kind === "investigation") {
             if (sha !== start || run("rev-parse", start + "^{tree}") !== tree)
               throw Error("Changed evidence investigation tree");
-            assertInvestigation(docs, report, policy.scope, machine?.input.cases);
+            assertInvestigation(docs, report, policy.scope, binding.data, machine?.input.cases);
           }
           let priorReview: ReturnType<typeof resolvePrior> | undefined;
           if (policy.kind === "code-review") {

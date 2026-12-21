@@ -52,9 +52,11 @@ it("checks synthetic implementation receipts offline independently of missing re
 it("blocks an archived investigation when source validation fails", async ({ onTestFinished }) => {
   const { dir, cleanup } = await historicalInvestigation();
   onTestFinished(cleanup);
+  const pointer = JSON.parse(readFileSync(join(dir, "state.json"), "utf8")).verify_done;
+  const { binding } = readSnapshot(dir, pointer);
   const spy = vi.spyOn(investigation, "assertInvestigation").mockImplementation(() => { throw Error("unavailable"); });
   onTestFinished(() => { spy.mockRestore(); });
   expect(replay(dir).status).toBe("BLOCKED");
   expect(spy).toHaveBeenCalledWith([readFileSync(join(dir, "task.md"), "utf8")],
-    readFileSync(join(dir, "result.md"), "utf8"), ["src"], undefined);
+    readFileSync(join(dir, "result.md"), "utf8"), ["src"], binding.data, undefined);
 });

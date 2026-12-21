@@ -33,7 +33,8 @@ function evidence(report: string) {
 
 // Stage and replay must independently verify the bound repo/SHA, configured commands
 // and actual observation bytes. This function checks coverage, never executes a probe.
-export function assertInvestigation(documents: string[], report: string, scope: string[], pinnedCases: readonly string[] = []): void {
+export function assertInvestigation(documents: string[], report: string, scope: string[],
+  bound: { repo: string; sourceSha: string }, pinnedCases: readonly string[] = []): void {
   const cases: string[] = [];
   const checks = new Set<string>();
   const declared = new Set<string>();
@@ -76,10 +77,10 @@ export function assertInvestigation(documents: string[], report: string, scope: 
   const body = evidence(report);
   if (!explicit && body === "Observed facts") return;
   if (!explicit && body.startsWith("Observed ")) {
-    const match = /^Observed (.+?):(\d+)(?:-(\d+))? at (?:[a-f0-9]{40}|[a-f0-9]{64}) in (\/.+) within (.+?): (.+)$/.exec(body);
-    if (!match || !scope.includes(match[5]!)) throw Error("Invalid investigation citation");
-    const citedScope = match[5]!;
-    const values = match[6]!.split(", ");
+    const match = /^Observed (.+?):(\d+)(?:-(\d+))? at ([a-f0-9]{40}|[a-f0-9]{64}) in (\/.+) within (.+?): (.+)$/.exec(body);
+    if (!match || match[4] !== bound.sourceSha || match[5] !== bound.repo || !scope.includes(match[6]!)) throw Error("Invalid investigation citation");
+    const citedScope = match[6]!;
+    const values = match[7]!.split(", ");
     if (Number(match[2]) < 1 || Number(match[3] ?? match[2]) !== Number(match[2]) + values.length - 1)
       throw Error("Invalid citation range");
     for (const source of sources.values()) {
