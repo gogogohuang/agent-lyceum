@@ -17,6 +17,36 @@ import { isRunControlLocked, tidyBadge } from "./run-state";
 import { TidyBadge } from "./TidyBadge";
 import { awaitsReview, cacheText, focusReport, openReports, progress, runElapsed, runLabel, tokenText, workingAgents } from "./view";
 
+import { useLayoutEffect, useRef, useState } from "react";
+import { EvidencePanel } from "./EvidencePanel";
+import { createEvidenceController, type EvidenceState } from "./evidence-controller";
+import { evidenceView } from "./evidence-view";
+
+function useEvidence(project: string, run: string | undefined, report: StatusReport | undefined, live: "up" | "down") {
+  const [state, publish] = useState<EvidenceState | null>(null);
+  const [controller] = useState(() => createEvidenceController(publish));
+  const previous = useRef<StatusReport | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (!run) return;
+    const visible = () => !document.hidden;
+    const change = () => controller.setVisible(visible());
+    controller.start(project, run, visible());
+    document.addEventListener("visibilitychange", change);
+    return () => {
+      document.removeEventListener("visibilitychange", change);
+      controller.dispose();
+      previous.current = undefined;
+    };
+  }, [controller, project, run]);
+  // modeFrame recreates the wrapper on unrelated events but retains each run report.
+  useLayoutEffect(() => {
+    if (!run) return;
+    if (previous.current && live === "up") controller.invalidate(project);
+    previous.current = report;
+  }, [controller, project, run, report, live]);
+  return { state: state?.project === project && state.run === run ? state : null, refresh: controller.refresh };
+}
+
 export function ProjectView({
   mode,
   name,
@@ -34,6 +64,10 @@ export function ProjectView({
   onRun: (id: string) => void;
   live: "up" | "down";
 }) {
+  const reports = openReports(frame);
+  const current = runId ? reports.find((report) => report.run?.run_id === runId) : focusReport(frame);
+  const target = frame.error ? undefined : current?.run?.solo_agent ? current.run.run_id : undefined;
+  const { state, refresh } = useEvidence(name, target, current, live);
   if (frame.error) {
     return (
       <article className="enter animate-in fade-in p-6 duration-200">
@@ -43,10 +77,10 @@ export function ProjectView({
       </article>
     );
   }
-  const reports = openReports(frame);
-  const current = runId ? reports.find((report) => report.run?.run_id === runId) : focusReport(frame);
   if(runId && !current) return <p className="p-6">找不到這次任務。<a href="#!history" className="text-signal">返回歷史紀錄</a></p>;
   const run = current?.run;
+  const evidence = run && target ? evidenceView(run, name, live === "up" ? state : null) : undefined;
+  const summary = evidence?.summary ?? run;
   const agents = current?.agents ?? frame.report?.agents ?? [];
   const roster = [...new Set((frame.report?.agents ?? agents).map((agent) => agent.role ?? agent.name))];
   const solo = mode === "solo";
@@ -58,17 +92,18 @@ export function ProjectView({
 
           <p className="eyebrow text-signal">{solo ? "Solo · 單人任務" : "Team · 團隊協作"}　/　{name}</p>
           {run ? (
-            <RunHeader name={name} run={run} now={now} />
+            <RunHeader name={name} historical={evidence?.historical} run={summary ?? run} now={now} />
           ) : (
             <>
               <h1 className="text-balance mt-2 text-2xl font-semibold tracking-tight">還沒有 {solo ? "Solo" : "Team"} 任務</h1>
               <p className="text-pretty mt-3 text-sm">{solo ? "選擇一位 agent 開始任務，並在這裡追蹤執行與審查結果。" : "團隊成員列在下面。"}</p>
             </>
           )}
-          {run && <div className="mt-4"><RunOverview run={run} live={live} /><a className="text-sm text-signal" href={"#!decisions/"+encodeURIComponent(name)+"/"+encodeURIComponent(run.run_id)}>查看相關 ADR</a></div>}
+          {summary && <div className="mt-4"><RunOverview run={summary} live={live} /><a className="text-sm text-signal" href={"#!decisions/"+encodeURIComponent(name)+"/"+encodeURIComponent(summary.run_id)}>查看相關 ADR</a></div>}
           <div className="mt-4">
-            <RunActions mode={mode} roster={roster} project={name} run={run} />
+            <RunActions key={JSON.stringify([name, run?.run_id])} evidence={evidence} mode={mode} roster={roster} project={name} run={run} />
           </div>
+          {target && state && <EvidencePanel key={JSON.stringify([name, target])} state={live === "up" ? state : { ...state, current: null }} refresh={refresh} />}
         </header>
         {run?.ask && run.ask.unanswered > 0 && (
           <p className="text-pretty mt-4 rounded-lg border border-warn/40 bg-warn-soft px-3 py-2 text-sm text-warn">
@@ -97,12 +132,12 @@ export function ProjectView({
           </div>
         </details>
       </div>
-      <History reports={reports} currentId={run?.run_id} onRun={onRun} />
+      <History reports={reports} currentId={run?.run_id} summary={summary} onRun={onRun} />
     </div>
   );
 }
 
-function RunHeader({ name, run, now }: { name: string; run: Run; now: number }) {
+function RunHeader({ name, run, now, historical }: { historical?: boolean; name: string; run: Run; now: number }) {
   const task = run.task_summary || run.name || run.run_id;
   const badge = tidyBadge(run);
   const cache = cacheText(run.cache_read_tokens, run.cache_write_tokens);
@@ -111,7 +146,7 @@ function RunHeader({ name, run, now }: { name: string; run: Run; now: number }) 
     <>
       <h1 className="mt-1 text-balance text-2xl font-semibold leading-snug tracking-tight wrap-break-word md:text-3xl">{task}{badge && <TidyBadge info={badge} className="ml-2 align-middle" />}</h1>
       {run.solo_agent ? (
-        <SoloView run={run} now={now} />
+        <SoloView historical={historical} run={run} now={now} />
       ) : (
         <dl className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3 2xl:grid-cols-5">
           <div className="col-span-2 rounded-lg bg-wall px-3 py-2 sm:col-span-1">
@@ -145,7 +180,7 @@ function Cell({ label, value }: { label: string; value: string }) {
   );
 }
 
-function History({ reports, currentId, onRun }: { reports: StatusReport[]; currentId?: string; onRun: (id: string) => void }) {
+function History({ reports, currentId, summary, onRun }: { summary?: Run; reports: StatusReport[]; currentId?: string; onRun: (id: string) => void }) {
   return (
     <aside className="panel p-3 lg:sticky lg:top-4 lg:max-h-[calc(100dvh-6.5rem)] lg:self-start lg:overflow-y-auto">
       <h2 className="eyebrow">任務紀錄 · {reports.length}</h2>
@@ -171,7 +206,7 @@ function History({ reports, currentId, onRun }: { reports: StatusReport[]; curre
               >
                 <span className="flex items-baseline justify-between gap-3 font-mono text-xs tabular-nums">
                   <span className="text-ink/70">{when(run.started_at)}</span>
-                  <span className={stateClass(run)}>{runLabel(run)}</span>
+                  <span className={stateClass(run)}>{runLabel(selected && summary ? summary : run)}</span>
                 </span>
                 {run.solo_agent && <span className="mt-2 block font-mono text-xs text-signal">{run.solo_agent}</span>}
                 <span className={cn("text-pretty mt-1 block text-sm", selected && "font-medium")}>{run.task_summary || run.name || run.run_id}{badge && <TidyBadge info={badge} className="ml-2" />}</span>

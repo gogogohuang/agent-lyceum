@@ -13,9 +13,23 @@ function evidenceHeader(text: string) {
   }
   const header = block[1]!;
   const doc = parseDocument(header);
-  if (!doc.has("verify_done") && !header.includes("verify_done")) return;
-  if (doc.has("<<") || doc.errors.length || doc.warnings.length) throw new Error("Invalid or ambiguous verify_done frontmatter");
-  if (doc.has("verify_done")) return doc;
+  const invalid = () => new Error("Invalid or ambiguous verify_done frontmatter");
+  const direct = doc.has("verify_done");
+  if ((direct || header.includes("verify_done")) && (doc.errors.length || doc.warnings.length)) throw invalid();
+  if (direct) {
+    if (doc.has("<<")) throw invalid();
+    return doc;
+  }
+
+  // Document.has does not resolve alias keys or inherited merge entries.
+  let decoded: unknown;
+  try {
+    const resolved = doc.has("<<") ? parseDocument(header, { merge: true }) : doc;
+    decoded = resolved.toJS({ maxAliasCount: 100 });
+  } catch {
+    throw invalid();
+  }
+  if (decoded && typeof decoded === "object" && Object.hasOwn(decoded, "verify_done")) throw invalid();
 }
 
 export function parseEvidencePolicy(text: string, configured: readonly string[]): EvidencePolicy | undefined {

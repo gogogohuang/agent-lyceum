@@ -9,6 +9,30 @@ import { makeEnv, write } from "./helpers.js";
 const policy = "{version: 1, kind: implementation, scope: [src], checks: [build], fixtures: [], risks: []}";
 const taskText = (value = policy) => `---\nworkflow: feature\nverify_done: ${value}\n---\nBuild`;
 
+const aliasTask = "---\nworkflow: feature\nkey: &k verify_done\n*k : null\n---\nBuild";
+
+it.each([
+  ["alias", aliasTask],
+  ["escaped alias", aliasTask.replace("verify_done", '"verify\\u005fdone"')],
+  ["duplicate", aliasTask.replace("*k :", "verify_done: null\n*k :")],
+  ["malformed", aliasTask.replace("null", "[")],
+  ["bounded", aliasTask.replace("null", `[${Array(101).fill("*k").join(",")}]`)],
+])("rejects %s before mkdir", (_name, text) => {
+  const env = makeEnv();
+  try {
+    const runDir = path.join(env.root, "new");
+    expect(() => prepareTask({ text, cwd: env.root, runDir })).toThrow(/verify_done/);
+    expect(fs.existsSync(runDir)).toBe(false);
+  } finally {
+    env.cleanup();
+  }
+});
+
+it("allows legacy merge with a title mentioning verify_done", async () => {
+  const { parseEvidencePolicy } = await import("../src/solo-evidence-admission.js");
+  expect(parseEvidencePolicy("---\n<<: {owner: me}\ntitle: document verify_done\n---\nBuild", [])).toBeUndefined();
+});
+
 it("rejects file and inline opt-ins before creating the directory", () => {
   const env = makeEnv();
   try {
@@ -35,6 +59,7 @@ it("guards direct creation, resume and followup before writes", async () => {
     const resume = newRunState({ run_id: "new", end_reason: "done" });
     for (const input of [
       { task: { ...task, content: taskText() } },
+      { task: { ...task, content: aliasTask } },
       { resume, followup: { text: taskText() } },
       { resume: { ...resume, verify_done: null } },
     ]) {

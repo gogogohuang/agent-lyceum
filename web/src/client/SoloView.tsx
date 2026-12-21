@@ -4,7 +4,7 @@ import { cn } from "./cn";
 
 const reviewLabels = { pass: "通過", fail: "未通過", exhausted: "已用完審查輪次", skipped: "已略過" };
 
-export function SoloView({ run, now }: { run: Run; now: number }) {
+export function SoloView({ run, now, historical }: { historical?: boolean; run: Run; now: number }) {
   const recent = run.wakes.filter((wake) => wake.agent === run.solo_agent).at(-1);
   const runtime = [recent?.runtime, recent?.model].filter(Boolean).join(" / ");
   const pending = awaitsReview(run);
@@ -21,7 +21,7 @@ export function SoloView({ run, now }: { run: Run; now: number }) {
           <div className="text-sm">
             <p className="text-xs text-ink/80">獨立審查</p>
             <p className={cn("mt-1 font-semibold", pending ? "text-warn" : run.review === "pass" && "text-signal")}>
-              {run.review ? reviewLabels[run.review] : "尚無紀錄"}
+              {historical ? "通過（歷史紀錄）" : run.review ? reviewLabels[run.review] : "尚無紀錄"}
             </p>
           </div>
         </div>

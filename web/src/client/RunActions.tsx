@@ -8,11 +8,13 @@ import { CommandDialog } from "./CommandDialog";
 import { isIdleRun, isRunControlLocked } from "./run-state";
 import { forgetDeletedSummaries } from "./summary-cleanup";
 
+import type { evidenceView } from "./evidence-view";
+
 type Open = { id: CommandId; initial?: Record<string, unknown>; title?: string } | "answer" | "reports" | undefined;
 
 const btn = "action min-h-11 px-3 text-sm";
 
-export function RunActions({ project, run, mode, roster }: { project: string; run?: Run; mode: Mode; roster: string[] }) {
+export function RunActions({ project, run, mode, roster, evidence }: { evidence?: ReturnType<typeof evidenceView>; project: string; run?: Run; mode: Mode; roster: string[] }) {
   const [open, setOpen] = useState<Open>();
   const close = () => setOpen(undefined);
   const solo = mode === "solo";
@@ -21,6 +23,8 @@ export function RunActions({ project, run, mode, roster }: { project: string; ru
   const idle = isIdleRun(run);
   const waiting = !!run?.ask && run.ask.unanswered > 0;
   const locked = isRunControlLocked(run);
+  const answer = !locked && (!evidence || evidence.allowAnswer);
+  const resume = !locked && (!evidence || (!waiting && evidence.allowResume));
   return (
     <>
       <div role="toolbar" aria-label="操作" className="flex flex-wrap gap-2">
@@ -33,13 +37,13 @@ export function RunActions({ project, run, mode, roster }: { project: string; ru
           </button>
         )}
         {waiting && run && (
-          <button type="button" className={`${btn} action-warning`} disabled={locked} onClick={() => setOpen("answer")}>
+          <button type="button" className={`${btn} action-warning`} disabled={!answer} onClick={() => setOpen("answer")}>
             回答問題（{run.ask?.unanswered}）
           </button>
         )}
         {idle && run && (
           <>
-            <button type="button" className={btn} disabled={locked} onClick={() => setOpen({ id: "resume", initial: { run: run.run_id } })}>
+            <button type="button" className={btn} disabled={!resume} onClick={() => setOpen({ id: "resume", initial: { run: run.run_id } })}>
               續跑／追問
             </button>
             <button type="button" className={`${btn} action-danger`} disabled={isRunControlLocked(run, "clear")} onClick={() => setOpen({ id: "clear", initial: { run: run.run_id } })}>
@@ -60,11 +64,16 @@ export function RunActions({ project, run, mode, roster }: { project: string; ru
         </button>
         {locked && <p className="text-pretty basis-full text-sm text-ink/70">這個任務已 tidy，除了刪除以外不能再操作。</p>}
       </div>
+      {/* Keep draft fields mounted during a poll, but disable all submission paths. */}
+      <fieldset className="contents" disabled={typeof open === "object" && open.id === "resume" && !resume}>
       {open && open !== "answer" && open !== "reports" && <CommandDialog id={open.id} open title={open.title}
         fixed={open.id === "run" && !solo ? { project, agent: "" } : { project }}
         fieldOptions={open.id === "run" && solo ? { agent: roster } : undefined} initial={open.initial} onShortResult={forgetDeletedSummaries} onClose={close} />}
+      </fieldset>
       {run && <ReportsDialog project={project} runId={run.run_id} open={open === "reports"} onClose={close} />}
-      {run && <AnswerDialog project={project} runId={run.run_id} open={open === "answer"} onClose={close} />}
+      {run && <fieldset className="contents" disabled={!answer || !waiting}>
+        <AnswerDialog project={project} runId={run.run_id} open={open === "answer"} onClose={close} />
+      </fieldset>}
     </>
   );
 }
