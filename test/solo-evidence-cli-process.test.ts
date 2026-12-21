@@ -31,7 +31,7 @@ fs.appendFileSync(${JSON.stringify(calls)}, "x");
 if (process.argv.includes("--version")) console.log("2.1.0");
 else if (process.argv.includes("--help")) console.log("--output-format --resume --settings --effort");
 else {
-  fs.readFileSync(0);
+  const prompt = fs.readFileSync(0, "utf8");
   const runs = ${JSON.stringify(runs)};
   const dir = runs + "/" + fs.readdirSync(runs)[0];
   const state = JSON.parse(fs.readFileSync(dir + "/state.json"));
@@ -41,9 +41,10 @@ else {
   const rows = ["AC-01", "AC-02"].slice(0, epoch).map(id => ({
     nonce, id, method: "observation", expected: value, actual: value, status: "PASS", ref: "obs." + id
   }));
+  if (stage === "cause-report") fs.writeFileSync(${JSON.stringify(join(env.root, "prompt"))}, prompt);
   fs.writeFileSync(dir + "/mail/outbox/lead/" + stage + ".md",
     "---\\ntype: done\\nsubject: Stage\\noutcome: completed\\n---\\n" + ${JSON.stringify(FULL_DONE)} +
-    "\\n## Workflow evidence\\nStage: " + stage + "\\nStatus: pass\\nObserved facts\\n## Verify done\\n" + JSON.stringify(rows) + "\\n");
+    "\\n## Workflow evidence\\nStage: " + stage + "\\nStatus: pass\\nFINDINGS " + JSON.stringify({ facts: rows.map(row => row.ref), hypotheses: [] }) + "\\n## Verify done\\n" + JSON.stringify(rows) + "\\n");
   console.log(JSON.stringify({ type: "result", result: "done", is_error: false }));
 }
 `);
@@ -65,6 +66,10 @@ else {
     expect(first.snapshotId).toBeUndefined();
     return;
   }
+  const prompt = fs.readFileSync(join(env.root, "prompt"), "utf8");
+  expect(prompt).toContain(first.nonce);
+  expect(prompt).toContain('uppercase "PASS"');
+  expect(prompt).toContain('FINDINGS {"facts":["obs.AC-01"],"hypotheses":[]}');
   expect(first.epoch).toBe(1);
   expect(readSnapshot(dir, { ...first, snapshotId: first.snapshotId! })).toMatchObject({
     binding: { data: { sourceSha: sha } },

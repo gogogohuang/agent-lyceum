@@ -24,11 +24,22 @@ function evidence(report: string) {
   const sections = report.replace(/\r\n/g, "\n").split(/^## Workflow evidence$/m);
   if (sections.length === 1) return report.trim();
   if (sections.length !== 2) throw Error("Ambiguous workflow evidence");
+  // Optional delivery metadata says nothing about access to the required sources.
+  const narrative = sections[0]!.replace(
+    /^\s*(?:[-*]\s+)?(?:optional )?shared handoff (?:is )?(?:unavailable|blocked|inaccessible)\b/gim, "",
+  );
   // Contradictions in the narrative veto an otherwise valid evidence envelope.
-  if (/\b(?:unavailable|inaccessible|unchecked|blocked|not (?:checked|run|verified)|access denied|403)\b|無法存取|未驗證/i.test(sections[0]!))
+  if (/\b(?:unavailable|inaccessible|unchecked|blocked|not (?:checked|run|verified)|access denied|403)\b|無法存取|未驗證/i.test(narrative))
     throw Error("Unavailable investigation evidence");
   const [body] = sections[1]!.split(/^## Verify done$/m);
   return body!.trim().replace(/^Stage: cause-report\nStatus: pass\n/, "");
+}
+
+// Legacy prose can describe local mappings, but cannot establish external access
+// or replace a declared machine probe.
+function assertLocalDescription(description: string) {
+  if (/\b(?:external|remote|PRs?|pull requests?|fetch|download|machine[- ]output|probes?)\b|https?:\/\//i.test(description))
+    throw Error("Unsupported investigation requirements");
 }
 
 // Stage and replay must independently verify the bound repo/SHA, configured commands
@@ -43,7 +54,8 @@ export function assertInvestigation(documents: string[], report: string, scope: 
     const parts = document.replace(/^\uFEFF?---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*\r?\n/, "")
       .split(/^## Acceptance criteria\r?$/m);
     const intro = parts[0]!.trim();
-    const structured = intro !== "" && !/^(Find cause|Inspect source)$/.test(intro);
+    const structured = /^INVESTIGATION\b/m.test(intro);
+    if (!structured) assertLocalDescription(intro);
     if (structured) {
       const plan = requirements.parse(record(intro, "INVESTIGATION "));
       // Neither local rows nor self-reported success prove access or probe execution.
@@ -65,8 +77,9 @@ export function assertInvestigation(documents: string[], report: string, scope: 
     throw Error("Missing or mismatched machine cases");
   const sources = new Map<string, { path: string; start: number; end: number; expected: string }>();
   for (const { id, label, proof } of criteriaFor(documents, [...checks])) {
-    if (!/^(Confirm|Read|Second|Unit)$/.test(label) &&
-        !(declared.has(id) && "path" in proof && label === "Read local " + proof.path))
+    if (!label.startsWith("Read local ")) assertLocalDescription(label);
+    if (label.startsWith("Read local ") &&
+        (!declared.has(id) || !("path" in proof) || label !== "Read local " + proof.path))
       throw Error("Unsupported investigation requirement " + id);
     if ("check" in proof) continue;
     if (!scope.some(s => s === "." || s === proof.path || proof.path.startsWith(s + "/")))
@@ -75,7 +88,6 @@ export function assertInvestigation(documents: string[], report: string, scope: 
   }
   if (!sources.size) throw Error("Missing investigation source");
   const body = evidence(report);
-  if (!explicit && body === "Observed facts") return;
   if (!explicit && body.startsWith("Observed ")) {
     const match = /^Observed (.+?):(\d+)(?:-(\d+))? at ([a-f0-9]{40}|[a-f0-9]{64}) in (\/.+) within (.+?): (.+)$/.exec(body);
     if (!match || match[4] !== bound.sourceSha || match[5] !== bound.repo || !scope.includes(match[6]!)) throw Error("Invalid investigation citation");

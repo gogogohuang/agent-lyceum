@@ -30,7 +30,7 @@ it("publishes an investigation through CLI run under its own lease", async () =>
         if (state.verify_done!.epoch === 2) rows.push({ ...rows[0]!, id: "AC-02", ref: "obs.AC-02" });
         write(path.join(outboxDir(input.project, input.agent.name), stage + ".md"),
           "---\ntype: done\nsubject: Stage\noutcome: completed\n---\n" + FULL_DONE +
-          "\n## Workflow evidence\nStage: " + stage + "\nStatus: pass\nObserved facts\n## Verify done\n" + JSON.stringify(rows) + "\n");
+          "\n## Workflow evidence\nStage: " + stage + "\nStatus: pass\nFINDINGS " + JSON.stringify({ facts: rows.map(row => row.ref), hypotheses: [] }) + "\n## Verify done\n" + JSON.stringify(rows) + "\n");
         return { ok: true, text: "", exitCode: 0, timedOut: false };
       } });
     });

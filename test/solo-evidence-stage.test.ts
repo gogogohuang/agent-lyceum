@@ -96,7 +96,7 @@ it.each([
           FULL_DONE +
           "\n## Workflow evidence\nStage: " +
           stage +
-          "\nStatus: pass\nObserved facts\n## Verify done\n" +
+          "\nStatus: pass\nFINDINGS {\"facts\":[\"obs.AC-02\"],\"hypotheses\":[]}\n## Verify done\n" +
           (mode === "malformed"
             ? "["
             : JSON.stringify(

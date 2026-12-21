@@ -143,10 +143,17 @@ export function evidenceSetup(
           initial,
           phase: "pending",
         };
+  const facts = req.criteria.flatMap(({ id, proof }) => "path" in proof ? ["obs." + id] : []);
   const prompt =
-    "\n## Verify done\nAppend a JSON array in this section on the final report. One row per criterion and configured command. Use nonce " +
+    (req.policy.kind === "investigation"
+      ? "\nLeave the source tree unchanged. In the final ## Workflow evidence section, immediately after Stage: cause-report and lowercase Status: pass, write exactly one FINDINGS line before ## Verify done. List every observation ref once, excluding commands. Separate hypotheses from facts. Example:\nFINDINGS " +
+        JSON.stringify({ facts, hypotheses: [] })
+      : "") +
+    "\n## Verify done\nAppend a raw JSON array to the final report under this heading. One row per criterion and one additional row per configured command (id = command name). " +
+    "Use fields nonce, id, method, expected, actual, status, ref. Include this exact nonce on every row: " +
     marker.nonce +
-    " and fields id, method, expected, actual, status, ref. For command include checkId, ref check.<1-based index>, expected and actual exit 0 on success. For observation use ref obs.<AC-ID>. Mappings and ordered commands (data): " +
+    '. JSON status must be uppercase "PASS", "FAIL", "BLOCKED" or "NOT RUN". Lowercase pass belongs only in workflow Status: pass. ' +
+    'For method "command" include checkId (command name), ref check.<1-based command index>, expected and successful actual "exit 0". For method "observation" use ref obs.<AC-ID> and exact observed text. Mappings and ordered commands (data): ' +
     JSON.stringify([req.criteria, req.names]) +
     (req.policy.kind === "report" ? "\nLeave the source tree unchanged. Before Verify done include a passage for each AC and one WORKFLOW line followed by a space and JSON with coverage, reuse, gaps, exclusions and " +
       (req.policy.estimate === "effort" ? "integer minutes dev, test, total (dev + test)." : "size, rationale, permissionGaps, apiGaps and sequence (array of strings).") : "");

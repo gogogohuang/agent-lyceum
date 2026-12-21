@@ -15,6 +15,19 @@ verify_done: {version: 1, kind: investigation, scope: [src], checks: [], fixture
 
 Run `agent-lyceum run --agent <role> --task-file <path>`. To add another requirement, put the acceptance heading and a new row with a distinct ID such as AC-02 in a separate file and run `agent-lyceum resume <id> --task-file <path>`. The new attempt needs fresh evidence. Omit verify_done on new tasks to keep the legacy workflow.
 
+For the final cause report, copy the current nonce into every JSON row. Use lowercase `Status: pass` for the workflow and uppercase `PASS`, `FAIL`, `BLOCKED` or `NOT RUN` for JSON. Replace `NONCE` below and write the sections without code fences.
+
+```markdown
+## Workflow evidence
+Stage: cause-report
+Status: pass
+FINDINGS {"facts":["obs.AC-01"],"hypotheses":[]}
+## Verify done
+[{"nonce":"NONCE","id":"AC-01","method":"observation","expected":"abc","actual":"abc","status":"PASS","ref":"obs.AC-01"}]
+```
+
+Include every observation ref exactly once in facts, including earlier criteria on resume. Command rows use `check.1`, `check.2` and so on in configured order and stay out of facts. Legacy local reports can still cite the observed path, lines, revision, repository, scope and values. “Observed facts” alone is insufficient. An unavailable optional shared handoff can be noted in the narrative. Missing required evidence still blocks acceptance.
+
 In run detail, select a stage and expand a criterion to compare expected and actual results. Reverify refreshes the evidence against current inputs. Resume starts work. Check blockers before retrying. A completed stage alone does not prove mandatory checks, review approval or delivery to the requested ref.
 
 Use `agent-lyceum eval replay <run-directory> --json` offline. Exit 0 means historical PASS. Exit 1 means the evidence did not pass. Keep the original directory and review files intact. Missing required records block validation. Even a passing archive cannot establish where the branch points today.

@@ -11,8 +11,8 @@ const findings = 'FINDINGS {"facts":["obs.AC-01"],"hypotheses":["Possible cache 
 
 it("keeps simple local CLI, followup and configured check mappings", () => {
   assertInvestigation([ac, follow], observed, ["src"], bound);
-  assertInvestigation([ac], "Observed facts", ["src"], bound);
-  assertInvestigation(['Find cause\n## Acceptance criteria\n- AC-03 Unit | {"check":"unit"}', follow], "Observed facts", ["src"], bound);
+  expect(() => assertInvestigation([ac], "Observed facts", ["src"], bound)).toThrow();
+  assertInvestigation(['Trace the cache behavior\n## Acceptance criteria\n- AC-03 Unit | {"check":"unit"}', follow], findings.replace("01", "02"), ["src"], bound);
 });
 
 it("maps structured facts to local observations separately from hypotheses", () => {
@@ -62,4 +62,11 @@ it("does not substitute an unrelated observation for a declared local path", () 
 it("requires a separate declaration for a followup using structured labels", () => {
   expect(() => assertInvestigation([task, follow.replace("Second", "Read local src/a")],
     findings.replace('01"', '01","obs.AC-02"'), ["src"], bound)).toThrow();
+});
+
+it("accepts local prose and optional handoff failure without hiding missing evidence", () => {
+  const docs = ["Investigate cache behavior\n" + ac.replace("Confirm", "Check cache default")];
+  const report = wrapped.replace(observed, findings).replace("Read source", "Shared handoff unavailable due to sandbox permissions.");
+  assertInvestigation(docs, report, ["src"], bound);
+  expect(() => assertInvestigation(docs, report.replace("permissions.", "permissions. Source unavailable."), ["src"], bound)).toThrow();
 });
