@@ -1,8 +1,60 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, readdirSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { historicalInvestigation } from "./fixtures/solo-evidence/historical.js";
+
+import * as snapshots from "../src/solo-evidence-finalize.js";
+import { replay } from "../src/solo-evidence-replay.js";
+
+for (const configured of [true, false]) it("blocks conflicting history " + configured, async ({ onTestFinished }) => {
+  const { dir, cleanup } = await historicalInvestigation(configured);
+  onTestFinished(cleanup);
+  const file = join(dir, "state.json");
+  const state = JSON.parse(readFileSync(file, "utf8"));
+  const intact = replay(dir);
+  expect(intact.status, JSON.stringify(intact.blockers)).toBe("PASS");
+  // Model contradictions that survived the snapshot's internal consistency check.
+  const validate = snapshots.validateSnapshot;
+  const spy = vi.spyOn(snapshots, "validateSnapshot");
+  onTestFinished(() => { spy.mockRestore(); });
+  for (const mutation of ["criteria", "policy", "expected", "actual", "ref"]) {
+    spy.mockImplementationOnce((...args) => {
+      const snapshot = validate(...args);
+      if (mutation === "criteria") snapshot.binding.data.criteria.pop();
+      else if (mutation === "policy") snapshot.policy.scope.push("extra");
+      else if (mutation === "actual" || mutation === "expected" || mutation === "ref")
+        snapshot.rows[0]![mutation] = "wrong";
+      return snapshot;
+    });
+    expect(replay(dir).blockers.join()).toContain(
+      mutation === "criteria" || mutation === "policy" ? "requirements mismatch" : "rows mismatch",
+    );
+  }
+  spy.mockRestore();
+  const marker = state.verify_done;
+  const workflow = state.workflow;
+  const zero = "0".repeat(64);
+  const mutations = {
+    violation: { workflow: { ...workflow, readOnlyViolation: "changed" } },
+    empty: { workflow: { ...workflow, accepted: [] } },
+    reversed: { workflow: { ...workflow, accepted: [...workflow.accepted].reverse() } },
+    marker: { verify_done: { ...marker, digest: zero } },
+    checkpoint: { verify_done: { ...marker, verification: zero } },
+    failed: { verify: [{ ...state.verify?.[0], passed: false }] },
+    ...(configured ? { missing: { verify: undefined }, absent: { verify_done: { ...marker, verification: undefined } } } : {}),
+  };
+  for (const [name, patch] of Object.entries(mutations)) {
+    writeFileSync(file, JSON.stringify({ ...state, ...patch }));
+    expect.soft(replay(dir).status, name).toBe("BLOCKED");
+  }
+  writeFileSync(file, "SECRET_ARCHIVE_TEXT");
+  expect.soft(replay(dir).blockers.join()).not.toContain("SECRET");
+  writeFileSync(file, JSON.stringify(state));
+  mkdirSync(join(dir, "reviews"), { recursive: true });
+  writeFileSync(join(dir, "reviews/r1.md"), "verdict: fail");
+  expect.soft(replay(dir).status, "review").toBe("BLOCKED");
+});
 
 it("replays intact historical investigations offline", async ({ onTestFinished }) => {
   const { dir, cleanup, task } = await historicalInvestigation();
@@ -19,7 +71,7 @@ it("replays intact historical investigations offline", async ({ onTestFinished }
   expect(readdirSync(dir)).toEqual(before);
   expect(existsSync(home)).toBe(false);
   expect(cli().status).toBe(2);
-  const { replay } = await import("../src/solo-evidence-replay.js");
+
   const file = join(dir, "task.md");
   unlinkSync(file);
   const missing = cli(dir);

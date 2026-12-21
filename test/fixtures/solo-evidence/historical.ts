@@ -8,12 +8,15 @@ import { workflowStage } from "../../../src/solo-workflow.js";
 import { FULL_DONE, git, initGitRepo, makeEnv, write } from "../../helpers.js";
 
 /** Real disposable archive with a scripted author. Caller must register cleanup. */
-export async function historicalInvestigation() {
+export async function historicalInvestigation(configured = false) {
   const env = makeEnv();
   try {
     initGitRepo(env.repo, { "src/a": "one\n" });
     const sha = git(env.repo, "rev-parse", "HEAD").trim();
-    const project = { ...env.project(), pipeline: { enabled: true, maxReviewRounds: 2 } };
+    const project = { ...env.project(), verify: configured ? {
+      max_rejections: 1, bind_task: false, cross_runtime: false,
+      commands: [{ name: "unit", run: "exit 0", timeout_sec: 5 }],
+    } : undefined, pipeline: { enabled: true, maxReviewRounds: 2 } };
     const runDir = join(project.paths.runs, "historical");
     const task = `---
 workflow: investigate
@@ -49,7 +52,7 @@ Stage: ${stage}
 Status: pass
 Observed src/a:1 at ${sha} in ${env.repo} within src: one
 ## Verify done
-${JSON.stringify([row])}
+${JSON.stringify(configured ? [row, { nonce: row.nonce, id: "unit", method: "command", checkId: "unit", expected: "exit 0", actual: "exit 0", status: "PASS", ref: "check.1" }] : [row])}
 `);
           return { ok: true, text: "", exitCode: 0, timedOut: false };
         },
