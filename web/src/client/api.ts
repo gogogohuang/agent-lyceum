@@ -1,4 +1,25 @@
 import type { Body, CommandId } from "../commands";
+import { type EvidenceView, parseEvidence } from "./evidence";
+
+export type EvidenceResult = { view: EvidenceView } | { error: number | "invalid" | "offline" };
+
+export async function getEvidence(project: string, run: string, signal: AbortSignal): Promise<EvidenceResult> {
+  let response: Response;
+  try {
+    response = await fetch(`/api/evidence?${new URLSearchParams({ project, run })}`, {
+      method: "GET", headers: headers(), cache: "no-store", signal, redirect: "error",
+    });
+  } catch {
+    return { error: "offline" };
+  }
+  if (response.status !== 200) return { error: response.status };
+  try {
+    return { view: parseEvidence(await response.json(), project, run) };
+  } catch {
+    return { error: "invalid" };
+  }
+}
+
 import type { Utf8Gap } from "./job-log";
 
 export type ShortOutcome = { mode: "short"; exit: number | null; signal: string | null; stdout: string; stderr: string; timedOut: boolean; truncated: boolean };
