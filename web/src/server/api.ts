@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import { ArgError, COMMANDS, type Body, type CommandId } from "../commands.js";
+import { readEvidence } from "./evidence.js";
 import type { EvalReport } from "../types.js";
 import { listJobs, readJob, runShort, startJob, type CliLauncher } from "./runner.js";
 
@@ -96,6 +97,9 @@ async function body(req: IncomingMessage, res: ServerResponse): Promise<Body | u
   }
 }
 
+// startJob is synchronous. Keep the reservation until the wrapper confirms exit.
+const resumes = new Map<string, string>();
+
 async function runCommand(req: IncomingMessage, res: ServerResponse, deps: ConsoleDeps, id: string): Promise<void> {
   if (!Object.hasOwn(COMMANDS, id)) return send(res, 404, { error: "沒有這個指令。" });
   const def = COMMANDS[id as CommandId];
@@ -132,7 +136,16 @@ async function runCommand(req: IncomingMessage, res: ServerResponse, deps: Conso
     }
     return send(res, 200, { mode: "short", ...result, ...(tidyJobId ? { tidyJobId } : {}) });
   }
-  const job = startJob(deps.cli, deps.home, path.join(deps.home, "web-jobs"), id, argv, cwd);
+  const jobs = path.join(deps.home, "web-jobs");
+  const key = id === "resume" ? JSON.stringify([deps.home, argv[2], argv[argv.indexOf("--", 3) + 1]]) : undefined;
+  if (key) {
+    const prior = resumes.get(key);
+    if (prior && readJob(jobs, prior)?.state !== "ended") {
+      return send(res, 409, { error: "尚未確認上次續跑已結束，請先檢查工作狀態。" });
+    }
+  }
+  const job = startJob(deps.cli, deps.home, jobs, id, argv, cwd);
+  if (key) resumes.set(key, job.id);
   if (id === "tidy" && typeof b.run === "string" && b.run.trim()) deps.markRunTidy?.(String(b.project), b.run.trim());
   send(res, 202, { mode: "detached", jobId: job.id, pid: job.pid });
 }
@@ -156,6 +169,17 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, url: 
   try {
     if (req.method === "POST" && p.startsWith("/api/cmd/")) {
       await runCommand(req, res, deps, p.slice("/api/cmd/".length));
+    } else if (req.method === "GET" && p === "/api/evidence") {
+      const project = url.searchParams.get("project");
+      const run = url.searchParams.get("run");
+      if (url.searchParams.size !== 2 || !project || !run || !NAME_RE.test(project) || !NAME_RE.test(run)) {
+        send(res, 400, { error: "請指定唯一的 project 和 run。" });
+      } else if (!deps.projectDir(project)) {
+        send(res, 404, { error: "找不到專案。" });
+      } else {
+        const result = await readEvidence(deps.home, project, run, deps.projectDir(project));
+        send(res, result.status, result.body);
+      }
     } else if (req.method === "GET" && p === "/api/jobs") {
       send(res, 200, { jobs: listJobs(jobsDir) });
     } else if (req.method === "GET" && p.startsWith("/api/jobs/")) {

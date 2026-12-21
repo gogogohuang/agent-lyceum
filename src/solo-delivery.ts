@@ -32,7 +32,7 @@ export function pinnedProject(p: ResolvedProject, state: RunState) {
 
 export function reviewPreflight(p: ResolvedProject, dir: string, state: RunState, text: string | undefined, say: (s: string) => void) {
   const name = state.solo_agent;
-  if (!name || !p.pipeline.enabled || !p.pipeline.reviewer) return;
+  if (!name || state.workflow?.name === "investigate" || !p.pipeline.enabled || !p.pipeline.reviewer) return;
   const problems: string[] = [];
   const ledger = readLedger(ledgerPath(p.home, p.name));
   if (ledger.corrupt) problems.push("corrupt review ledger");

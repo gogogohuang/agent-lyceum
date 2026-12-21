@@ -140,6 +140,8 @@ Also:
 
 ### Solo pipeline
 
+See [Solo verification evidence](solo-evidence.md) to enable `verify_done`, inspect results in the Web UI and replay a run offline.
+
 With `solo.pipeline.enabled: true` in `project.yaml` (see [Configuration](configuration.md#solo-pipeline)), a solo run is followed by an independent review before it counts as reviewed. This setting controls the Solo pipeline only.
 
 **Sharing a role across Solo and Team.** In the project config, point the member's `agent_md` at `agents/<role>/AGENT.md` and `memory.project` at `agents/<role>/memory`. Put shared rules in `shared/common/COMMON.md`. Describe the same work in the role and the opening paragraph of `skills/<name>/SKILL.md`. Enable `solo.pipeline.enabled` and set `solo.pipeline.reviewer`. With no matching rule, Solo can select a clear project role from its description. A tie can leave it unset. Team keeps the assigned role. Set `dispatcher.memory_retrieval.enabled: true` for both modes to retrieve entries. Team skips retrieval when disabled or unset. The Solo implementation pipeline falls back to its retrieval defaults in either case.
@@ -152,6 +154,26 @@ New Solo pipeline runs keep private, masked recovery snapshots of implementation
 2. **implement.** The agent works and sends `done`. The `verify` commands run before the report is accepted, as for any run.
 3. **review.** The configured `solo.pipeline.reviewer` (read-only, a fresh instance; on a runtime outside the set of writing runtimes) reviews the exact head. At most `max_review_rounds` reviews (1 or 2, default 2).
 4. **fix.** Only blocking findings within the acceptance criteria go to the implementer. After the review budget is spent, a human takes over.
+
+**Deterministic workflows.** Opt in with `workflow:` in the leading frontmatter of a task file, then run `agent-lyceum run --agent <member> --task-file task.md`. For example:
+
+```markdown
+---
+workflow: fix
+---
+Repair the login regression and cover the failing case.
+```
+
+| Workflow | Ordered stages |
+| --- | --- |
+| `investigate` | Evidence → cause report (read-only repository access throughout) |
+| `fix` | Reproduction → repair → regression verification → independent review |
+| `feature` | Requirements → design → implementation → acceptance → independent review |
+| `refactor` | Baseline tests → refactor → behavior checks → independent review |
+
+Only the repair, implementation and refactor stages grant repository write access to the agent. Code workflows require an independent reviewer and configured `verify.commands`. Configure a check that fails on the original defect for `fix`, and passing baseline checks for `refactor`. The dispatcher runs those configured commands at reproduction or baseline and runs the normal verification before accepting the final report. Task text and stage reports cannot supply executable dispatcher commands. Investigation still runs any configured final verification. Configure only checks appropriate for a read-only investigation.
+
+Each stage requires a `done` report with `outcome: completed` and `## Workflow evidence` containing `Stage: <current-stage>`, `Status: pass` and concrete evidence (up to 8 KiB). An absent, failed or out-of-order report cannot advance the workflow. A failed stage may report `blocked` or `failed`. Accepted evidence is stored in `state.json` (schema 5), and transitions and rejections appear in `log.jsonl`. Resume continues from the current stage. An explicit follow-up restarts the workflow, optionally choosing another workflow. Automatic review fixes repeat the writing stage and final checks within the existing two-review limit. Upgrade older readers before using these runs. Tasks without a workflow directive on a new run retain the ordinary Solo pipeline.
 
 Each distinct user follow-up on a new Solo run gets its own review budget. The CLI compares the request text after trimming and normalizing CRLF. Resending the current request, automatic fixes, new commits and interrupted resumes keep the same budget. Replaying an earlier request is refused. Older runs without delivery identifiers share one run-wide budget.
 

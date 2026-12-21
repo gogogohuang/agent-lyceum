@@ -1,4 +1,5 @@
 import { useEffect, useId, useState } from "react";
+import type { ActionGate } from "./evidence-actions";
 import { getAsk, postAnswers, postCommand, type AskView, type CommandResult } from "./api";
 import { cn } from "./cn";
 import { exitInfo } from "./exit-info";
@@ -8,7 +9,7 @@ import { Modal } from "./Modal";
 const input = "min-h-11 w-full rounded-md border border-field bg-wall px-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-signal";
 const btn = "action min-h-11 px-4 text-sm";
 
-export function AnswerDialog({ project, runId, open, onClose }: { project: string; runId: string; open: boolean; onClose: () => void }) {
+export function AnswerDialog({ gate, allowed, project, runId, open, onClose }: { gate: ActionGate; allowed: boolean; project: string; runId: string; open: boolean; onClose: () => void }) {
   const [ask, setAsk] = useState<AskView | undefined | "missing">();
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [useDefaults, setUseDefaults] = useState(false);
@@ -36,16 +37,24 @@ export function AnswerDialog({ project, runId, open, onClose }: { project: strin
   }, [open, project, runId]);
 
   const submit = async () => {
-    if (busy) return;
+    const body = { project, run: runId, answer: true };
+    if (busy || !allowed || !gate.begin(body)) return;
     setBusy(true);
     setProblems([]);
     const saved = await postAnswers(project, runId, answers, useDefaults);
     if (!saved) {
+      gate.finish();
       setProblems(["沒能存下答案，請重新整理頁面再試。"]);
     } else if (!saved.complete) {
+      gate.finish(saved.failure);
       setProblems(saved.problems);
+    } else if (!gate.allowed(body)) {
+      gate.finish();
+      setProblems(["答案已儲存，任務狀態已變更，請重新確認。"]);
     } else {
-      setResult(await postCommand("resume", { project, run: runId, answer: true }));
+      const response = await postCommand("resume", body);
+      gate.finish(response.kind, response.kind === "job" ? response.job.jobId : undefined);
+      setResult(response);
     }
     setBusy(false);
   };
@@ -119,7 +128,7 @@ export function AnswerDialog({ project, runId, open, onClose }: { project: strin
               <button type="button" disabled={busy} className={btn} onClick={onClose}>
                 取消
               </button>
-              <button type="submit" disabled={busy} className={cn(btn, "action-primary")}>
+              <button type="submit" disabled={busy || !allowed} className={cn(btn, "action-primary")}>
                 {busy ? "送出中…" : "送出並繼續任務"}
               </button>
             </div>

@@ -1,8 +1,10 @@
+import { workflowReview } from "./solo-evidence-proof.js";
+import type { RunState } from "./run-store.js";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { z } from "zod";
-import { isRealDir, readRegularFileNoFollow } from "./fs-util.js";
+import { isRealDir, readRegularFileCappedNoFollow, readRegularFileNoFollow } from "./fs-util.js";
 import { checkVerdict, countFindings, parseFindings, type Verdict } from "./review-findings.js";
 import type { RequirementPart } from "./review-input.js";
 import type { LedgerEntry } from "./review-ledger.js";
@@ -71,13 +73,15 @@ const schema = z
   })
   .strict();
 
-function resolveRef(repo: string, target: Target, commandCount: number, value: string, cache: Map<string, number>): boolean {
+function resolveRef(repo: string, target: Target, commandCount: number, value: string, cache: Map<string, number>, offline?: "finding" | "check"): boolean {
   const match = /^([^\p{Cc}:]+):([1-9]\d*)$/u.exec(value);
   if (!match) return false;
   const file = match[1]!;
   const line = Number(match[2]);
   if (file === "verify") return line <= commandCount;
   if (file.split("/").some((p) => !p || p === "." || p === "..")) return false;
+  // Archive consistency only. The caller authenticates ordered structured locations.
+  if (offline) return offline === "finding" && !file.includes("\\") && Number.isSafeInteger(line);
   if (!cache.has(file)) {
     try {
       const bytes = execFileSync("git", ["--no-replace-objects", "cat-file", "blob", `${target.tree}:${file}`], {
@@ -107,6 +111,7 @@ export function evidenceError(
   repo: string,
   commandCount: number,
   report?: ReportChecks,
+  mode?: "offline" | "commands",
 ): string | undefined {
   const lines = text.split(/\r?\n/);
   const records = lines.filter((l) => /^\s*REVIEW_EVIDENCE\s*:/.test(l));
@@ -133,8 +138,8 @@ export function evidenceError(
   if (!checked.ok || checked.adjusted) return "verdict contradicts findings";
   if (e.findings.length !== findings.length) return `expected ${findings.length} finding references, got ${e.findings.length}`;
   const cache = new Map<string, number>();
-  const valid = (s: string) => resolveRef(repo, target, commandCount, s, cache);
-  for (const [i, value] of e.findings.entries()) if (!valid(value)) return `invalid reference for finding ${i + 1}: ${value}`;
+  const valid = (s: string, finding = false) => resolveRef(repo, target, commandCount, s, cache, mode ? (finding && mode === "offline" ? "finding" : "check") : undefined);
+  for (const [i, value] of e.findings.entries()) if (!valid(value, true)) return `invalid reference for finding ${i + 1}: ${value}`;
   const pending = new Set(target.required);
   for (const check of e.checks) {
     if (!pending.delete(check.id)) return `unexpected or duplicate AC ${check.id}`;
@@ -146,7 +151,7 @@ export function evidenceError(
   report?.({ required: target.required.length, passed: e.checks.filter(c => c.result === "pass").length, failed: e.checks.filter(c => c.result === "fail").length }, e.checks);
 }
 
-export function storedError(dir: string, entry: LedgerEntry, target: Target, repo: string, commandCount: number, report?: ReportChecks): string | undefined {
+export function storedError(dir: string, entry: LedgerEntry, target: Target, repo: string, commandCount: number, report?: ReportChecks, state?: RunState, prior?: LedgerEntry[]): string | undefined {
   if (
     entry.v !== 2 ||
     !entry.evidence ||
@@ -162,7 +167,9 @@ export function storedError(dir: string, entry: LedgerEntry, target: Target, rep
     readRegularFileNoFollow(path.join(dir, "review-attempt"))?.toString() !== id
   )
     return "missing or superseded review attempt";
-  const bytes = readRegularFileNoFollow(path.join(dir, "reviews", id + ".md"));
+  const file = path.join(dir, "reviews", id + ".md");
+  const capped = entry.evidence.code ? readRegularFileCappedNoFollow(file,262144,{singleLink:true}) : undefined;
+  const bytes = capped ? (capped.ok && !capped.truncated ? capped.buf : undefined) : readRegularFileNoFollow(file);
   if (!bytes || createHash("sha256").update(bytes).digest("hex") !== entry.reply_sha256) return "missing or changed review reply";
   const text = bytes.toString();
   if (
@@ -172,5 +179,16 @@ export function storedError(dir: string, entry: LedgerEntry, target: Target, rep
     digestOf(countFindings(parseFindings(text))) !== digestOf(entry.findings ?? null)
   )
     return "review metadata mismatch";
-  return evidenceError(text, entry.verdict, target, id, repo, commandCount, report);
+  try {
+    const workflow = workflowReview(dir, state, target.head, repo, prior);
+    if (workflow && "code" in workflow) {
+      if (entry.evidence.report || JSON.stringify(workflow.code)!==JSON.stringify(entry.evidence.code) ||
+          entry.delivery_id!==state?.deliveries?.at(-1) || entry.impl_run_id!==state?.run_id ||
+          entry.base!==state?.result_branch?.base || entry.head!==target.head || entry.verify_head!==target.head ||
+          entry.input_digest!==target.input_digest) return "Missing or stale code review receipt";
+    } else if (entry.evidence.code || JSON.stringify(workflow?.receipt) !== JSON.stringify(entry.evidence.report)) return "Missing report prompt receipt";
+    return workflow?.check(text,entry.verdict) ?? evidenceError(text, entry.verdict, target, id, repo, commandCount, report);
+  } catch (error) {
+    return "Workflow proof unavailable: " + String(error).slice(0, 200);
+  }
 }

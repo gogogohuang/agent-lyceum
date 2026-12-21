@@ -1,3 +1,6 @@
+import { realpathSync } from "node:fs";
+import { readSnapshot } from "./solo-evidence-finalize.js";
+import { reportReview } from "./solo-evidence-proof.js";
 import { checkedLedger } from "./recovery-review.js";
 import { record } from "./recovery.js";
 import { collectFacts, gateWithFacts } from "./review-facts.js";
@@ -41,14 +44,26 @@ export function readStoredReply(runDir: string, entry: LedgerView): string | und
 /** Review the finished solo run, fix on `changes_requested`, and write how it ended on the run state. */
 export async function runPipelineReview(d: PipelineRunDeps): Promise<LoopResult> {
   const submit = d.submit ?? submitReview;
+  function currentSnapshot() {
+    const marker = loadRunState(d.runDir).verify_done;
+    if (!marker?.snapshotId) return;
+    const snapshot = readSnapshot(realpathSync(d.runDir), marker);
+    return { snapshot, id: marker.snapshotId };
+  }
   let result = await driveReviewLoop({
     implRunId: d.implRunId,
     maxRounds: Math.min(2, d.maxRounds),
     readHead: () => loadRunState(d.runDir).result_branch?.head,
+    reportContent: () => {
+      const current = currentSnapshot();
+      if (current?.snapshot.policy.kind === "report") return reportReview(current.snapshot, current.id).receipt.content;
+    },
     readLedger: () => {
       const state = loadRunState(d.runDir);
       const all = checkedLedger(d.runDir, state, readLedger(ledgerPath(d.home, d.project)));
-      return deliveryEntries(all, d.implRunId, state.deliveries?.at(-1));
+      return deliveryEntries(all, d.implRunId, state.deliveries?.at(-1)).map(row => ({
+        ...row, content: row.v === 2 ? row.evidence?.report?.content : undefined,
+      }));
     },
     submit: async () => {
       const r = await submit({ home: d.home, project: d.project, implRunId: d.implRunId, reviewer: d.reviewer, signal: d.signal, structured: true });
@@ -59,13 +74,32 @@ export async function runPipelineReview(d: PipelineRunDeps): Promise<LoopResult>
       if (facts.ledger.corrupt || facts.run?.branchTip !== entry.head || facts.solo?.error || facts.solo?.reviewId !== entry.review_id) return undefined;
       return readStoredReply(d.runDir, entry);
     },
-    fix: (findings, round) => d.followup(`The independent review (round ${round}) asked for changes. Address every blocking finding below, then report done again.\n\n${findings}`),
+    fix: async (findings, round) => {
+      let text = `The independent review (round ${round}) asked for changes. Address every blocking finding below, then report done again.\n\n${findings}`;
+      const snapshot = currentSnapshot()?.snapshot;
+      const kind = snapshot?.policy.kind;
+      if (snapshot && (kind === "report" || kind === "code-review")) {
+        const { data } = snapshot.binding;
+        const check = data.commands[0]?.id;
+        if (!check || data.sourceSha !== loadRunState(d.runDir).result_branch?.head)
+          return { ok: false, detail: "Missing check or stale verify_done snapshot" };
+        const used = new Set([...data.criteria, ...data.commands].map(c => c.id));
+        let id = data.criteria.length + 1;
+        while (used.has("AC-" + id)) id++;
+        const action = kind === "report" ? "report correction" : "code fix";
+        text += `\n\n## Acceptance criteria\n- AC-${id} Recheck after ${action} | ${JSON.stringify({ check })}`;
+      }
+      return d.followup(text);
+    },
     record: d.record,
   });
   const state = loadRunState(d.runDir);
   if (state.solo_agent && result.review === "pass") {
     const gate = gateWithFacts(collectFacts(d));
     if (!gate.ok) result = { ...result, review: "skipped", needsHumanReview: true, reason: `${gate.reason}: ${gate.detail}` };
+  }
+  if (state.verify_done && state.result_branch) {
+    result.rounds = deliveryEntries(readLedger(ledgerPath(d.home, d.project)).entries, d.implRunId, state.deliveries?.at(-1)).length;
   }
   state.review_rounds = result.rounds;
   state.review = result.review;

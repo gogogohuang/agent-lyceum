@@ -69,11 +69,19 @@ function safeEqual(a: string, b: string): boolean {
 /** The HTTP status to reject with (400 or 403), or undefined when the request may proceed. */
 export function checkRequest(req: GuardRequest, opts: GuardOptions): 400 | 403 | undefined {
   const apiWrite = req.method === "POST" && req.pathname.startsWith("/api/");
-  if (!isLoopbackHost(opts.bindHost)) return apiWrite ? 403 : undefined;
+  // Match start.ts dispatch even for encoded dot segments.
+  const evidence = req.method === "GET" && req.pathname.startsWith("/api/") &&
+    new URL("http://127.0.0.1" + req.pathname).pathname === "/api/evidence";
+  if (!isLoopbackHost(opts.bindHost)) return apiWrite || evidence ? 403 : undefined;
   const names = allowed(opts);
   const host = normalizeHost(req.host);
   if (!host) return 400;
   if (!names.has(host)) return 403;
+  if (evidence) {
+    const authority = (host.includes(":") ? "[" + host + "]" : host) + (opts.port === 80 ? "" : ":" + opts.port);
+    if (req.host?.toLowerCase() !== authority || (req.origin !== undefined && req.origin !== "http://" + authority)) return 403;
+    if (!opts.token || !req.token || !safeEqual(req.token, opts.token)) return 403;
+  }
   if (apiWrite) {
     if (req.origin === undefined || !sameOrigin(req.origin, names, opts.port)) return 403;
     if (!opts.token || !req.token || !safeEqual(req.token, opts.token)) return 403;

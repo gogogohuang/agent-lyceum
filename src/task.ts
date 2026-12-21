@@ -1,11 +1,14 @@
 import fs from "node:fs";
 import path from "node:path";
+import { criteriaFor } from "./solo-evidence-criteria.js";
+import { enabledEvidencePolicy, refuseEvidence } from "./solo-evidence-admission.js";
 import { absPath } from "./paths.js";
 
 export const TASK_FILE_MAX = 1024 * 1024;
 export const TASK_INLINE_MAX = 16 * 1024;
 
 export interface PreparedTask {
+  evidence?: boolean;
   source: "text" | "file";
   /** Original file path when source is "file". */
   sourcePath?: string;
@@ -91,7 +94,7 @@ export function readTaskFile(file: string): string {
 }
 
 /** Resolve CLI input into a task; never modifies the source file. */
-export function prepareTask(opts: { text?: string; file?: string; cwd: string; runDir: string }): PreparedTask {
+export function prepareTask(opts: { text?: string; file?: string; cwd: string; runDir: string; evidenceChecks?: string[] }): PreparedTask {
   const hasText = opts.text !== undefined && opts.text.trim() !== "";
   if (hasText && opts.file) throw new Error('Give either a task text or --task-file, not both.');
   if (!hasText && !opts.file) throw new Error('No task given. Use `run "<task>"` or `run --task-file <path>`.');
@@ -104,12 +107,21 @@ export function prepareTask(opts: { text?: string; file?: string; cwd: string; r
   } else {
     content = opts.text!.trim();
   }
+  const policy = opts.evidenceChecks && enabledEvidencePolicy(content, opts.evidenceChecks);
+  if (policy && opts.evidenceChecks) {
+    if (!opts.file) {
+      content = opts.text!;
+      if (!enabledEvidencePolicy(content, opts.evidenceChecks)) throw Error("Invalid verify_done header");
+    }
+    criteriaFor([content], opts.evidenceChecks);
+  } else refuseEvidence(content);
   const bytes = Buffer.byteLength(content);
   const copyPath = path.join(opts.runDir, "task.md");
   fs.mkdirSync(opts.runDir, { recursive: true });
-  fs.writeFileSync(copyPath, content.endsWith("\n") ? content : content + "\n", { mode: 0o444 });
+  fs.writeFileSync(copyPath, (policy || content.endsWith("\n")) ? content : content + "\n", { mode: 0o444 });
   return {
     source: opts.file ? "file" : "text",
+    ...(policy && { evidence: true }),
     sourcePath,
     copyPath,
     content,

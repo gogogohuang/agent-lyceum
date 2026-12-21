@@ -1,3 +1,4 @@
+import { workflowReview } from "./solo-evidence-proof.js";
 import { resolveProject } from "./config.js";
 import { reviewContext } from "./review-context.js";
 import { evidenceError, instructions } from "./review-evidence.js";
@@ -123,7 +124,13 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
   const current = deliveryEntries(c.facts.ledger.entries, run.id, solo?.delivery);
   const { total, changesRequested } = attemptsFor(current, run.id);
   if ((solo ? total : changesRequested) >= (solo?.retryLimit ?? 2)) return no("retry-limit", `Run ${run.id} exhausted the review budget (${total} reviews, ${changesRequested} asking for changes). Seek human review. ${solo && !solo.delivery ? "Legacy run without delivery boundaries shares one budget." : ""}`);
-  if (solo && current.some(e => e.head === head && e.verdict !== "pass")) {
+  let workflow: ReturnType<typeof workflowReview>;
+  try {
+    workflow = workflowReview(c.runDir, c.state, head, c.projectDir, current);
+  } catch (error) {
+    return no("verify-stale", firstLine(error));
+  }
+  if (solo && !workflow && current.some(e => e.head === head && e.verdict !== "pass")) {
     return no("verify-stale", "This head was rejected. Fix the change and verify a new head before review.");
   }
   if (c.policy.crossRuntimeRequired) {
@@ -179,6 +186,8 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
     }
     const prompt = buildReviewPrompt({ ...required, context });
     if (c.target) prompt.system += "\n" + instructions(c.target, reviewId, c.state!.verify!.at(-1)!);
+    let seen = false;
+    if (workflow) prompt.user += workflow.prompt;
     const where = [
       isolated ? `The change is checked out at \`${checkout}\` (detached at head ${head}). Read files by absolute path. Use the supplied diff. Git metadata is isolated.` :
       `The change is checked out at \`${checkout}\` (detached at head ${head}). You start in an empty folder: read the files there by path, and run git as \`git -C ${checkout} …\`.`,
@@ -186,10 +195,18 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
     ].join("\n");
     say(`Reviewing ${head} of run ${run.id} with ${o.reviewer} (review ${reviewId})`);
     let attempt = 0;
-    const invoker: Invoker | undefined = c.state?.recovery && structured
+    // Wrap the adapter inside recovery, which installs its own prompt observer.
+    const adapter: Invoker = workflow ? input => {
+      seen = false;
+      return (o.invoker ?? realInvoker)({ ...input, observePrompt(system, user) {
+        seen = user.includes(workflow.prompt);
+        input.observePrompt?.(system, user);
+      } });
+    } : o.invoker ?? realInvoker;
+    const invoker: Invoker = c.state?.recovery && structured
       ? (input) => observe(c.runDir, "review", { round: changesRequested + 1, head, attempt: reviewId + "/" + ++attempt },
-          { reviewId, digest, base: from, fallbackOrRetry: attempt > 1 }, o.invoker ?? realInvoker)(input)
-      : o.invoker;
+          { reviewId, digest, base: from, fallbackOrRetry: attempt > 1 }, adapter)(input)
+      : adapter;
     const excluded = new Set<string>();
     const r = await callAgent({
       home: o.home,
@@ -250,6 +267,14 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
       const error = evidenceError(r.text, verdict, c.target, reviewId, repo, c.state!.verify!.at(-1)!.commands.length);
       if (error) return no("invalid-evidence", error);
       const fresh = collectFacts(o);
+      const currentWorkflow = workflowReview(c.runDir, fresh.state, head, repo, deliveryEntries(fresh.facts.ledger.entries,run.id,solo?.delivery));
+      if (workflow && "code" in workflow && (!seen || fresh.facts.ledger.corrupt)) return no("invalid-evidence", "Missing code review prompt or corrupt ledger");
+      if (workflow && !seen) return no("invalid-evidence", "Reviewer did not receive the frozen report");
+      if (workflow && "code" in workflow && (!currentWorkflow || !("code" in currentWorkflow) ||
+          JSON.stringify(currentWorkflow.code) !== JSON.stringify(workflow.code))) return no("voided", "Code review snapshot changed");
+      if (currentWorkflow?.prompt !== workflow?.prompt) return no("voided", "Workflow snapshot changed");
+      const issue = currentWorkflow?.check(r.text, verdict);
+      if (issue) return no("invalid-evidence", issue);
       if (JSON.stringify(fresh.target) !== JSON.stringify(c.target) || fresh.implRuntime !== c.implRuntime ||
           fresh.facts.solo?.delivery !== solo?.delivery || fresh.base !== base || fresh.facts.run?.branchTip !== head || fs.readFileSync(path.join(c.runDir, "review-attempt"), "utf8") !== reviewId) {
         return no("voided", "Review superseded or verified target changed during review");
@@ -278,7 +303,7 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
       head,
       input_digest: digest,
       verify_head: c.verifyHead,
-      ...(c.target ? { evidence: { tree: c.target.tree, verify_digest: c.target.verify_digest, verify_index: c.target.verify_index, read_only: true } } : {}),
+      ...(c.target ? { evidence: { tree: c.target.tree, verify_digest: c.target.verify_digest, verify_index: c.target.verify_index, read_only: true, ...(workflow ? ("code" in workflow ? { code: workflow.code } : { report: workflow.receipt }) : {}) } } : {}),
       impl_runtime: c.implRuntime ?? "",
       reviewer_runtime: r.used.runtime,
       reviewer_model: r.used.model ?? null,
@@ -290,7 +315,7 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
         : {}),
       ...(r.usage ? { usage: { ...r.usage } } : {}),
     });
-    appendEntry(ledgerPath(o.home, o.project), entry, solo?.retryLimit);
+    appendEntry(ledgerPath(o.home, o.project), entry, solo?.retryLimit, solo && c.state?.verify_done ? c.runDir : undefined);
     if (c.state?.recovery && structured) saveReview(c.runDir, entry, r.text);
     say(`Review ${reviewId}: ${checked.verdict}`);
     return { ok: true, entry, text: r.text };

@@ -282,7 +282,7 @@ async function continueRun(pr: ResolvedProject, dir: string, runId: string, foll
     console.log(`Project ${pr.name} — repo ${pr.dir}`);
     if (followup) console.log(`Reopening run ${runLabel(state)} (follow-up ${(state.reopened?.length ?? 0) + 1}): ${firstLine(followup.text)}`);
     else console.log(`Resuming run ${runLabel(state)} (${state.end_reason ?? "interrupted"}) at round ${roundsLabel(state.rounds, roundLimit(state, pr.dispatcher.max_rounds))}: ${state.task_summary}`);
-    return await runTeam({ project: pr, resume: state, plan, runDir: dir, signal: cancel.signal, followup, reviewFix: !!reviewLease });
+    return await runTeam({ project: pr, resume: state, evidenceLease: state.schema_version === 6 ? lease : undefined, plan, runDir: dir, signal: cancel.signal, followup, reviewFix: !!reviewLease });
   } finally {
     cancel.dispose();
     if (!reviewLease) lease.release();
@@ -334,7 +334,7 @@ async function driveRun(pr: ResolvedProject, runDir: string, first: RunSummary, 
 
 /** A finished solo run whose pipeline review has not recorded how it ended (`state.review` unset), in a project that has the pipeline on. */
 function pipelineReviewPending(pr: ResolvedProject, state: RunState): boolean {
-  return pr.pipeline.enabled && !!pr.pipeline.reviewer && state.solo_agent !== undefined && state.review === undefined && outcomeOf(state)?.outcome === "completed";
+  return state.workflow?.name !== "investigate" && pr.pipeline.enabled && !!pr.pipeline.reviewer && state.solo_agent !== undefined && state.review === undefined && outcomeOf(state)?.outcome === "completed";
 }
 
 /**
@@ -453,12 +453,14 @@ program
       let summary: RunSummary;
       const cancel = cancelOnSignals();
       try {
-        const prepared = prepareTask({ text: task, file: opts.taskFile, cwd: process.cwd(), runDir });
+        const prepared = prepareTask({ text: task, file: opts.taskFile, cwd: process.cwd(), runDir,
+          evidenceChecks: soloAgent && checked.pipeline.enabled && !opts.tidy
+            ? (checked.verify?.commands ?? []).map(c => c.name) : undefined });
         console.log(`Project ${pr.name} — repo ${pr.dir}${soloAgent ? ` — solo: ${soloAgent}` : ""}`);
         console.log(`Task: ${prepared.source === "file" ? `file ${prepared.sourcePath}` : "text"} (${prepared.bytes} bytes${prepared.inline ? "" : ", passed by reference"})`);
         if (prepared.source === "file") for (const w of lintTaskContent(prepared.content)) console.error(`warning: task file ${w}`);
         const name = chosenName ?? uniqueName(slugify(taskMessageBody(prepared).subject), taken);
-        summary = await runTeam({ project: pr, isolated, name, plan, task: prepared, runDir, soloAgent, team: opts.team, tidy: opts.tidy, startCheckout, signal: cancel.signal });
+        summary = await runTeam({ project: pr, isolated, name, plan, task: prepared, evidenceLease: prepared.evidence ? lease : undefined, runDir, soloAgent, team: opts.team, tidy: opts.tidy, startCheckout, signal: cancel.signal });
       } finally {
         cancel.dispose();
         lease.release();
@@ -583,7 +585,7 @@ const resumeCommand = async (runArg: string | undefined, textArg: string | undef
           blockers.push((error as Error).message);
         }
       }
-      if (waking && state.solo_agent && effective.pipeline.enabled && effective.pipeline.reviewer) {
+      if (waking && state.workflow?.name !== "investigate" && state.solo_agent && effective.pipeline.enabled && effective.pipeline.reviewer) {
         // RunSession repeats the decision under the run lock, including for automatic fixes.
         try {
           reviewPreflight(effective, dir, state, text, () => {});
@@ -1491,6 +1493,18 @@ const evalCmd = program
       "Subcommands:\n  - trend: one line per window of runs, oldest first\n  - changes: before/after windows around each config change recorded in the run snapshots\n  - wakes: aggregates from wake-metrics.jsonl with coverage against state.wakes\n  - context: duplicate-context audit of the configured files (same-prompt and cross-file)\n  - solo: solo pipeline classification, review and cost by playbook\n  - tasks: cost and delivery quality per task, with the runs worth a look\n\n" +
       "The trend/changes numbers are correlations, not causes. Only runs started after snapshots were added can be tied to a config change. Eval never writes to runs/.",
   );
+
+evalCmd
+  .command("replay <dir>")
+  .description("Check historical evidence offline without asserting current delivery")
+  .exitOverride((error) => process.exit(error.exitCode === 0 ? 0 : 2))
+  .option("--json", "Print JSON")
+  .action(async (dir: string, opts: { json?: boolean }) => {
+    const { replay } = await import("./solo-evidence-replay.js");
+    const result = replay(dir);
+    console.log(opts.json ? JSON.stringify(result) : ["Historical " + result.status, ...result.blockers].join("\n"));
+    process.exitCode = result.status === "PASS" ? 0 : 1;
+  });
 
 for (const sub of ["trend", "changes"] as const) {
   evalCmd

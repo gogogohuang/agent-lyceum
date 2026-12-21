@@ -856,8 +856,6 @@ describe("query source (spec 34 §2.3)", () => {
       });
       return queries[0];
     };
-    // Skip the check when the failed segment consumed the initial mail (nothing pending to resume).
-    const taskFile = path.join(runDir, "task.md");
     const first = await resumeOnce();
     expect(first).toContain(BIG_TAIL);
 
@@ -873,11 +871,22 @@ describe("query source (spec 34 §2.3)", () => {
     const real = path.join(env.root, "elsewhere.md");
     fs.copyFileSync(path.join(runDir2, "task.md"), real);
     fs.rmSync(path.join(runDir2, "task.md"), { force: true });
-    fs.symlinkSync(real, path.join(runDir2, "task.md"));
+    const link = path.join(runDir2, "task.md");
+    fs.symlinkSync(real, link);
+    const opens = vi.spyOn(fs, "openSync");
+    const resume = loadRunState(runDir2);
+    // Stripping the evidence marker and lowering the schema must not unlock a workflow.
+    await expect(runTeam({
+      project: env.project(),
+      resume: { ...resume, schema_version: 5, workflow: { name: "feature", accepted: [] } },
+      runDir: runDir2,
+      log: () => {},
+      invoker: async () => OK,
+    })).rejects.toThrow(/Cannot check verify_done/);
     queries.length = 0;
     await runTeam({
       project: env.project(),
-      resume: loadRunState(runDir2),
+      resume,
       runDir: runDir2,
       log: () => {},
       invoker: async (i) => {
@@ -885,7 +894,9 @@ describe("query source (spec 34 §2.3)", () => {
         return OK;
       },
     });
-    expect(taskFile).toBeTruthy();
+    // A safe retrieval query alone does not protect the separate prompt read.
+    const flags = opens.mock.calls.filter(([file]) => file === link).map(([, mode]) => mode);
+    expect(flags.filter((mode) => typeof mode !== "number" || !(mode & fs.constants.O_NOFOLLOW))).toEqual([]);
     expect(queries[0]).toBeDefined();
     expect(queries[0]).not.toContain(BIG_TAIL);
   });

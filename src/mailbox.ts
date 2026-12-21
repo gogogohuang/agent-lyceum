@@ -278,7 +278,7 @@ export interface RouteResult {
   /** Mail that was delivered but lacks required sections (see format.ts). */
   warnings: { from: string; id: string; subject: string; missing: string[]; /** `acceptanceIssues` sentences; kept apart from the heading names in `missing`. */ acceptance?: string[] }[];
   /** The lead's `done`. Its file stays in the outbox until the caller has stored the result and calls `finishDone`. */
-  done?: { from: string; subject: string; body: string; file: string; meta: Record<string, unknown> };
+  done?: { mailDigest: string; from: string; subject: string; body: string; file: string; meta: Record<string, unknown> };
   /** Questions for the user. Like `done`, the file stays in the outbox until the caller has stored the questions. */
   asks: { from: string; subject: string; body: string; file: string; source: string }[];
   /** Latest `## Steps` checklist the lead sent, if any. */
@@ -394,6 +394,12 @@ export interface InstanceRouting {
   ignored(reason: string, meta: { from: string; id: string; to: string; subject: string }): void;
 }
 
+export function assertDoneMail(done: NonNullable<RouteResult["done"]>, expected = done.mailDigest): void {
+  const bytes = readRegularFileNoFollow(done.file);
+  if (!bytes || expected !== done.mailDigest || crypto.createHash("sha256").update(bytes).digest("hex") !== expected)
+    throw Error("Changed or missing done mail: " + done.file);
+}
+
 /**
  * Validate each agent's outbox and move accepted mail into recipients' inboxes. Safe to run again after a crash.
  * `verdictRevisions` (default false) enables the first-segment verdict-only correction; callers decide from run state
@@ -430,8 +436,10 @@ export function routeOutboxes(project: ResolvedProject, routing?: InstanceRoutin
       };
 
       let parsed: { data: Record<string, unknown>; body: string };
+      let raw: Buffer;
       try {
-        parsed = parseRaw(fs.readFileSync(file, "utf8"));
+        raw = fs.readFileSync(file);
+        parsed = parseRaw(raw.toString("utf8"));
       } catch (e) {
         reject(`invalid message format (${(e as Error).message}). Expected frontmatter with "to", "type", "subject".`);
         continue;
@@ -495,7 +503,7 @@ export function routeOutboxes(project: ResolvedProject, routing?: InstanceRoutin
           );
           continue;
         }
-        res.done = { from: sender.name, subject, body: parsed.body, file, meta: d };
+        res.done = { mailDigest: crypto.createHash("sha256").update(raw).digest("hex"), from: sender.name, subject, body: parsed.body, file, meta: d };
         const ds = parseSteps(parsed.body);
         if (ds.length) res.steps = ds;
         continue;
