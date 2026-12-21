@@ -1,7 +1,7 @@
 import type { Mode } from "./modes";
-import { createGate, type Permission } from "./evidence-actions";
+import { createGate, pendingFor, subscribePending, type Permission } from "./evidence-actions";
 import type { EvidenceState } from "./evidence-controller";
-import { useLayoutEffect, useState } from "react";
+import { useLayoutEffect, useState, useSyncExternalStore } from "react";
 import type { CommandId } from "../commands";
 import type { Run } from "../types";
 import { AnswerDialog } from "./AnswerDialog";
@@ -27,8 +27,11 @@ export function RunActions({ project, run, mode, roster, evidence, snapshot, rec
   const locked = isRunControlLocked(run);
   // ProjectView keys this component by the exact project and run.
   const [gate] = useState(() => createGate({ project, run: run?.run_id ?? "" }, reconcile, solo));
-  const answer = !locked && waiting && (!solo || !!evidence?.allowAnswer);
-  const resume = idle && !locked && (!solo || (!waiting && !!evidence?.allowResume));
+  const phase = useSyncExternalStore(subscribePending,
+    () => solo && run ? pendingFor(project, run.run_id)?.phase : undefined, () => undefined);
+  const pending = phase === "job" || phase === "refresh";
+  const answer = !pending && !locked && waiting && (!solo || !!evidence?.allowAnswer);
+  const resume = !pending && idle && !locked && (!solo || (!waiting && !!evidence?.allowResume));
   const completed = run?.outcome === "completed" && snapshot?.kind === "matrix" && snapshot.taskOutcome === "completed";
   const permission: Permission = !resume ? "blocked" : !solo || snapshot?.kind === "legacy" ? "legacy"
     : snapshot?.kind !== "matrix" ? "blocked" : snapshot.canResume ? completed ? "both" : "resume"
@@ -75,6 +78,7 @@ export function RunActions({ project, run, mode, roster, evidence, snapshot, rec
         <button type="button" className={btn} disabled={locked} onClick={() => setOpen({ id: "doctor" })}>
           檢查設定
         </button>
+        {pending && <p role="status" className="basis-full text-sm text-ink/70">等待續跑工作結束並更新驗證證據。</p>}
         {locked && <p className="text-pretty basis-full text-sm text-ink/70">這個任務已 tidy，除了刪除以外不能再操作。</p>}
       </div>
       {open && open !== "answer" && open !== "reports" && <CommandDialog id={open.id} open title={open.title}

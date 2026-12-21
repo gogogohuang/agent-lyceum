@@ -65,7 +65,7 @@ export function CommandDialog({
     setSentBody(body);
     dispatch({ type: "submit" });
     const result = await postCommand(id, body);
-    guarded?.gate.finish(result.kind);
+    guarded?.gate.finish(result.kind, result.kind === "job" ? result.job.jobId : undefined);
     if (result.kind === "short") onShortResult?.(id, body, result.result);
     if (!guard.current.isCurrent(mine)) return;
     if (result.kind === "need" && canPreview(def, body)) {

@@ -29,6 +29,7 @@ describe.skipIf(!hasDom())("mounted Solo actions (requires jsdom)", () => {
   let closeWindow: () => void;
   const reads: { run: string; signal: AbortSignal; reply: (status?: number) => void }[] = [];
   const posts: string[] = [];
+  let job: Response | undefined;
 
   beforeEach(async () => {
     const { window } = new (load("jsdom").JSDOM)("<main></main>", { pretendToBeVisual: true });
@@ -42,6 +43,7 @@ describe.skipIf(!hasDom())("mounted Solo actions (requires jsdom)", () => {
       showModal() { this.setAttribute("open", ""); },
       close() { this.removeAttribute("open"); },
     });
+    job = undefined;
     reads.length = posts.length = 0;
     vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
       if (path.startsWith("/api/evidence?")) {
@@ -51,6 +53,7 @@ describe.skipIf(!hasDom())("mounted Solo actions (requires jsdom)", () => {
           reply: (status = 200) => resolve(Response.json({ version: 1, project: "p", run, kind: "legacy" }, { status })),
         }));
       }
+      if (path === "/api/jobs/job") return job?.clone() ?? new Response(null, { status: 503 });
       if (init?.method === "POST") posts.push(path);
       if (path.startsWith("/api/ask?")) return Response.json({ questions: [{ id: "q", text: "Choose", asker: "dev", delivered: false }] });
       if (path === "/api/ask/answers") return Response.json({ complete: true, problems: [] });
@@ -85,6 +88,46 @@ describe.skipIf(!hasDom())("mounted Solo actions (requires jsdom)", () => {
     await act(async () => button(label).click());
   }
 
+  it("holds a detached resume until matching failed exit and successful new evidence", async () => {
+    const a = report("a");
+    const reply = (status = 200) => act(async () => reads.at(-1)!.reply(status));
+    const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    const submit = () => act(async () => document.querySelector<HTMLButtonElement>("dialog[open] button[type=submit]")!.click());
+    await show(a, "b");
+    await reply();
+    await click("續跑／追問");
+    await submit();
+    await click("關閉");
+    await reply();
+    await click("續跑／追問");
+    if (document.querySelector("dialog[open]")) await submit();
+    expect(posts).toEqual(["/api/cmd/resume"]);
+    await show(a);
+    await reply();
+    expect(button("續跑／追問").disabled).toBe(false);
+    await show(a, "b");
+    await reply();
+    await tick();
+    job = Response.json({ id: "other", state: "ended" });
+    await tick();
+    await reply();
+    expect(button("續跑／追問").disabled).toBe(true);
+    await show(a, "b");
+    const delayed = reads.at(-1)!;
+    job = Response.json({ id: "job", state: "ended", exit: 1 });
+    await tick();
+    await act(async () => delayed.reply());
+    expect(reads.at(-1)).not.toBe(delayed);
+    await tick();
+    expect(button("續跑／追問").disabled).toBe(true);
+    await reply(503);
+    expect(button("續跑／追問").disabled).toBe(true);
+    await click("重試");
+    await reply();
+    expect(button("續跑／追問").disabled).toBe(false);
+    expect(posts).toEqual(["/api/cmd/resume"]);
+  });
+
   it("closes the job receipt after the final answer disappears", async () => {
     await show(report("a", 1));
     await act(async () => reads[0].reply());
@@ -100,6 +143,14 @@ describe.skipIf(!hasDom())("mounted Solo actions (requires jsdom)", () => {
     expect(document.querySelector("dialog[open]")?.textContent).toContain("答案已送出");
     await click("關閉");
     expect(document.querySelector("dialog[open]")).toBeNull();
+    await act(async () => reads.at(-1)!.reply());
+    await act(async () => reads.at(-1)!.reply());
+    expect(button("續跑／追問").disabled).toBe(true);
+    job = Response.json({ id: "job", state: "ended", exit: 0 });
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    await act(async () => reads.at(-1)!.reply());
+    expect(button("續跑／追問").disabled).toBe(false);
+    expect(posts).toEqual(["/api/ask/answers", "/api/cmd/resume"]);
   });
 
   it.each([true, false])("retains draft, disables submit and allows cancellation after failed poll (answer=%s)", async answer => {

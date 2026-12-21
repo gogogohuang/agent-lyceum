@@ -53,7 +53,7 @@ export function AnswerDialog({ gate, allowed, project, runId, open, onClose }: {
       setProblems(["答案已儲存，任務狀態已變更，請重新確認。"]);
     } else {
       const response = await postCommand("resume", body);
-      gate.finish(response.kind);
+      gate.finish(response.kind, response.kind === "job" ? response.job.jobId : undefined);
       setResult(response);
     }
     setBusy(false);

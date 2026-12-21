@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import { ArgError, COMMANDS, type Body, type CommandId } from "../commands.js";
+import { readEvidence } from "./evidence.js";
 import type { EvalReport } from "../types.js";
 import { listJobs, readJob, runShort, startJob, type CliLauncher } from "./runner.js";
 
@@ -156,6 +157,17 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, url: 
   try {
     if (req.method === "POST" && p.startsWith("/api/cmd/")) {
       await runCommand(req, res, deps, p.slice("/api/cmd/".length));
+    } else if (req.method === "GET" && p === "/api/evidence") {
+      const project = url.searchParams.get("project");
+      const run = url.searchParams.get("run");
+      if (url.searchParams.size !== 2 || !project || !run || !NAME_RE.test(project) || !NAME_RE.test(run)) {
+        send(res, 400, { error: "請指定唯一的 project 和 run。" });
+      } else if (!deps.projectDir(project)) {
+        send(res, 404, { error: "找不到專案。" });
+      } else {
+        const result = readEvidence(deps.home, project, run);
+        send(res, result.status, result.body);
+      }
     } else if (req.method === "GET" && p === "/api/jobs") {
       send(res, 200, { jobs: listJobs(jobsDir) });
     } else if (req.method === "GET" && p.startsWith("/api/jobs/")) {

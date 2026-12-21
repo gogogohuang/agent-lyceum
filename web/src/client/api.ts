@@ -111,9 +111,9 @@ export function holdSelected<T extends { id: string }>(jobs: T[], picked: string
   return [...jobs, held];
 }
 
-export async function getJob(id: string): Promise<JobDetail | undefined> {
+export async function getJob(id: string, signal?: AbortSignal): Promise<JobDetail | undefined> {
   try {
-    const res = await fetch(`/api/jobs/${encodeURIComponent(id)}`);
+    const res = await fetch(`/api/jobs/${encodeURIComponent(id)}`, { signal });
     return res.ok ? ((await res.json()) as JobDetail) : undefined;
   } catch {
     return undefined;

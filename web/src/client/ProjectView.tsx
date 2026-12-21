@@ -17,7 +17,10 @@ import { isRunControlLocked, tidyBadge } from "./run-state";
 import { TidyBadge } from "./TidyBadge";
 import { awaitsReview, cacheText, focusReport, openReports, progress, runElapsed, runLabel, tokenText, workingAgents } from "./view";
 
-import { useLayoutEffect, useRef, useState } from "react";
+import { getJob } from "./api";
+import { pendingFor, refreshed, subscribePending, terminal } from "./evidence-actions";
+import { startPoll } from "./poll";
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { EvidencePanel } from "./EvidencePanel";
 import { createEvidenceController, type EvidenceState } from "./evidence-controller";
 import { evidenceView } from "./evidence-view";
@@ -25,7 +28,20 @@ import { evidenceView } from "./evidence-view";
 function useEvidence(project: string, run: string | undefined, report: StatusReport | undefined, live: "up" | "down") {
   const [state, publish] = useState<EvidenceState | null>(null);
   const [denied, deny] = useState(false);
-  const [controller] = useState(() => createEvidenceController(publish));
+  const [controller] = useState(() => createEvidenceController(next => {
+    publish(next);
+    if (next.current) refreshed(next.project, next.run);
+  }));
+  const pending = useSyncExternalStore(subscribePending,
+    () => run ? pendingFor(project, run) : undefined, () => undefined);
+  useLayoutEffect(() => {
+    if (!run || denied || pending?.phase !== "job") return;
+    return startPoll(() => getJob(pending.id, AbortSignal.timeout(10000)), job => {
+      if (job?.id !== pending.id || job.state !== "ended") return;
+      // Invalidation discards a pre-terminal flight via the controller's trailing read.
+      if (terminal(project, run, job.id)) controller.invalidate(project);
+    }, 2000);
+  }, [controller, project, run, denied, pending]);
   const previous = useRef<StatusReport | undefined>(undefined);
   useLayoutEffect(() => {
     if (!run || denied) return;
