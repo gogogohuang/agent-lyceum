@@ -1,3 +1,4 @@
+import { refuseEvidence } from "./solo-evidence-admission.js";
 import { pendingQuota, quotaDue } from "./quota-resume.js";
 import { requestId } from "./review-ledger.js";
 import { nextDeliveries, pinnedProject, reviewPreflight } from "./solo-delivery.js";
@@ -364,6 +365,9 @@ export class RunSession {
   constructor(opts: RunOptions) {
 
     const { task, resume, runDir } = opts;
+    if (task) refuseEvidence(task.content);
+    if (opts.followup) refuseEvidence(opts.followup.text);
+    if (resume && Object.hasOwn(resume, "verify_done")) throw new Error("Cannot resume with verify_done");
     if (resume) assertResumeRoster(opts.project, resume);
     const reviewTarget = task ? parseReviewTarget(task.content) : undefined;
     const followupReviewTarget = opts.followup ? parseReviewTarget(opts.followup.text) : undefined;

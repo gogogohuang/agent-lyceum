@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { refuseEvidence } from "./solo-evidence-admission.js";
 import { absPath } from "./paths.js";
 
 export const TASK_FILE_MAX = 1024 * 1024;
@@ -105,6 +106,7 @@ export function prepareTask(opts: { text?: string; file?: string; cwd: string; r
     content = opts.text!.trim();
   }
   const bytes = Buffer.byteLength(content);
+  refuseEvidence(content);
   const copyPath = path.join(opts.runDir, "task.md");
   fs.mkdirSync(opts.runDir, { recursive: true });
   fs.writeFileSync(copyPath, content.endsWith("\n") ? content : content + "\n", { mode: 0o444 });

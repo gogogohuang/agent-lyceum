@@ -417,6 +417,8 @@ export function loadRunState(runDir: string): RunState {
   } catch (e) {
     throw new Error(`Run state is not valid JSON (${file}): ${(e as Error).message}`);
   }
+  if (raw && typeof raw === "object" && Object.hasOwn(raw, "verify_done"))
+    throw new Error(`Unsupported verify_done marker in ${file}`);
   const parsed = WireState.safeParse(raw);
   if (!parsed.success) {
     const msg = parsed.error.issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`).join("; ");
