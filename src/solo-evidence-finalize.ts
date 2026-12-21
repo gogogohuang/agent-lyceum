@@ -107,7 +107,8 @@ export function readSnapshot(root: string, pointer: Pointer) {
   const dir = folder(root, pointer);
   const get = (name: string) => read(path.join(dir, name));
   const snapshot = validateSnapshot(pointer, get("report.md"), get("inputs.json"), get("matrix.json"), get("manifest.json"));
-  if (snapshot.policy.kind === "history" || snapshot.policy.kind === "implementation") {
+  if (snapshot.policy.kind === "history" || snapshot.policy.kind === "implementation" ||
+      (snapshot.policy.kind === "investigation" && snapshot.policy.fixtures.length)) {
     const { epoch, nonce } = pointer;
     const key = JSON.parse(read(path.join(root, "evidence-journal-" + epoch + ".json"))).key;
     const intent = readJournal(root, epoch, key)?.receipts[0];

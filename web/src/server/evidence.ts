@@ -103,7 +103,9 @@ async function live(home: string, project: string, run: string, input: NonNullab
     return { repo: data.repo, ref: registered, sha, observed: sha === sourceSha };
   }
   const target = policy.kind === "history" ? historyDelivery(data, policy) : branchDelivery();
-  const current = archived.status === "PASS" && archived.sourceSha === sourceSha &&
+  const rejected = archived.status === "FAIL" && archived.matrix?.mandatory === "PASS" &&
+    archived.matrix.review.completed && !archived.matrix.review.approved;
+  const current = (archived.status === "PASS" || rejected) && archived.sourceSha === sourceSha &&
     onBranch && (policy.kind === "history" || target.observed) &&
     digestOf(commands) === digestOf(data.commands) &&
     environmentDigest === digestOf([process.versions, process.platform, process.arch]) &&

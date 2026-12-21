@@ -40,7 +40,7 @@ export function parseEvidencePolicy(text: string, configured: readonly string[])
 export function enabledEvidencePolicy(text: string, configured: readonly string[]) {
   const policy = parseEvidencePolicy(text, configured);
   if (!policy) return;
-  if (((policy.kind === "history" && !policy.risks.length) ||
+  if ((((policy.kind === "history" || policy.kind === "investigation") && !policy.risks.length) ||
        ((policy.kind === "implementation" || policy.kind === "code-review") && policy.risks.length)) && configured.length &&
       policy.fixtures.length === 1 && /^probes:[a-f0-9]{64}$/.test(policy.fixtures[0]!)) return policy;
   if ((policy.kind !== "investigation" && policy.kind !== "report") || policy.fixtures.length || policy.risks.length)

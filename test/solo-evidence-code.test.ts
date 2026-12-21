@@ -12,6 +12,7 @@ import { outboxDir } from "../src/policy.js";
 import { acquireProjectLock } from "../src/project-lock.js";
 import { digestOf } from "../src/review-evidence.js";
 import { loadRunState } from "../src/run-store.js";
+import { replay } from "../src/solo-evidence-replay.js";
 import { readSnapshot } from "../src/solo-evidence-finalize.js";
 import * as probes from "../src/solo-evidence-probes.js";
 import { workflowStage } from "../src/solo-workflow.js";
@@ -90,11 +91,16 @@ verify_done: {version: 1, kind: code-review, scope: [src], checks: [unit], fixtu
         "\nREVIEW_VERDICT: "+(reject?"changes_requested":"pass");
       return {ok:true,text,exitCode:0,timedOut:false};
     } });
+  const archive = fs.realpathSync(runDir);
+  const ledger = () => fs.readFileSync(join(archive, "review-ledger.jsonl"), "utf8")
+    .trim().split("\n").map(line => JSON.parse(line));
   const fixes: string[] = [];
   const pipeline = () => runPipelineReview({
     home: env.home, project: "demo", implRunId: "implementation", runDir, maxRounds: 2,
     reviewer: "other-reviewer", record() {}, submit: () => submit(tip === old),
     followup: async text => {
+      expect(ledger()).toMatchObject([{ head: old, verdict: "changes_requested" }]);
+      expect(replay(archive)).toMatchObject({ status: "BLOCKED", sourceSha: old });
       fixes.push(text);
       const result = await runTeam({project,runDir,evidenceLease,soloAgent:"lead",resume:loadRunState(runDir),
         followup:{text},reviewFix:true,invoker:author});
@@ -121,4 +127,49 @@ verify_done: {version: 1, kind: code-review, scope: [src], checks: [unit], fixtu
   expect(fixes).toHaveLength(1);
   expect(fixes[0]?.split(/^## Acceptance criteria$/m)).toHaveLength(2);
   expect(fixes[0]).toMatch(/- AC-2 .* \| {"check":"unit"}$/);
+
+  const entries = ledger();
+  expect(entries).toMatchObject([{ head: old, verdict: "changes_requested" }, { head: tip, verdict: "pass" }]);
+  const prior = join(archive, "reviews", entries[0].review_id + ".md");
+  const final = join(archive, "reviews", entries[1].review_id + ".md");
+  const intact = () => expect(replay(archive)).toMatchObject({
+    status: "PASS", sourceSha: tip, blockers: [], matrix: { review: { completed: true, approved: true } },
+  });
+  const state = loadRunState(runDir);
+  expect(state.verify_done?.initial).toBe(old);
+  expect(state.result_branch).toMatchObject({ base, head: tip });
+  expect(readSnapshot(archive, state.verify_done!).binding.data.baseSha).toBe(base);
+  intact();
+
+  function blocked(path: string, label: string, edit?: (original: string) => string) {
+    const original = fs.readFileSync(path, "utf8");
+    try {
+      if (edit) {
+        const changed = edit(original);
+        expect(changed, label).not.toBe(original);
+        fs.writeFileSync(path, changed);
+      } else fs.unlinkSync(path);
+      expect(replay(archive).status, label).toBe("BLOCKED");
+    } finally {
+      fs.writeFileSync(path, original);
+    }
+    intact();
+  }
+  blocked(prior, "missing rejected review");
+  blocked(prior, "altered finding", text => text.replace('"actual":"wrong"', '"actual":"right"'));
+  blocked(final, "missing retest statement", text => text.replace(/^RETESTS: .+$/m, ""));
+  blocked(file, "missing probe archive");
+  for (const phase of ["mutation", "retest"]) {
+    for (const action of ["missing", "wrong head"]) {
+      blocked(file, action + " " + phase, text => {
+        const proof: { receipts: { request: probes.ProbeRequest }[] } = JSON.parse(text);
+        const matches = proof.receipts.filter(r => r.request.phase === phase);
+        expect(matches).toHaveLength(1);
+        expect(matches[0]!.request.sha).toBe(phase === "mutation" ? old : tip);
+        if (action === "missing") proof.receipts = proof.receipts.filter(r => r.request.phase !== phase);
+        else matches[0]!.request.sha = base;
+        return JSON.stringify(proof);
+      });
+    }
+  }
 });

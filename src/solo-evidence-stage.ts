@@ -301,7 +301,13 @@ export function evidenceSetup(
           });
           if (result.mandatory !== "PASS")
             throw Error("Invalid evidence rows: " + result.blockers.join(", ").slice(0, 300));
-          if (policy.kind === "investigation") assertInvestigation(docs, report, policy.scope);
+          const machine = policy.kind === "investigation" && policy.fixtures.length
+            ? probeInput(policy, binding, project.verify!.commands) : undefined;
+          if (policy.kind === "investigation") {
+            if (sha !== start || run("rev-parse", start + "^{tree}") !== tree)
+              throw Error("Changed evidence investigation tree");
+            assertInvestigation(docs, report, policy.scope, machine?.input.cases);
+          }
           let priorReview: ReturnType<typeof resolvePrior> | undefined;
           if (policy.kind === "code-review") {
             if (!v || v.head !== sha || sha === start || run("rev-parse", sha + "^{tree}") !== tree)
@@ -315,13 +321,13 @@ export function evidenceSetup(
             }
           }
           let probePin: string | undefined;
-          if (policy.kind === "history" || policy.kind === "implementation" || priorReview) {
+          if (policy.kind === "history" || policy.kind === "implementation" || machine || priorReview) {
             if (policy.kind === "history") assertHistoryTree(binding.data, policy);
             const file = path.join(root, "evidence-probes-" + epoch + ".json");
             if (intent) {
               probePin = checkProbeFile(file, policy, binding, intent.probePin);
             } else {
-              const { input, overlay, oracle } = probeInput(policy, binding, project.verify!.commands,
+              const { input, overlay, oracle } = machine ?? probeInput(policy, binding, project.verify!.commands,
                 priorReview && findingTargets(priorReview));
               const out = runProbes(input, macProbe(data.repo, overlay, oracle));
               if (out.status !== "PASS") throw Error(out.reason);

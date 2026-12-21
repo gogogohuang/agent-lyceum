@@ -117,6 +117,22 @@ it("checks archived independent approval offline", async ({ onTestFinished }) =>
   writeFileSync(review, reply + " ");
   expect(JSON.parse(cli(dir).stdout).blockers.join()).toContain("review evidence");
 
+  const failed = "REVIEW_EVIDENCE: " + JSON.stringify({ ...target,
+    checks: required.map(id => ({ id, result: "fail", ref: "verify:1" })) }) + "\nREVIEW_VERDICT: fail";
+  const rejection = { ...entry, verdict: "fail", raw_verdict: "fail",
+    reply_sha256: createHash("sha256").update(failed).digest("hex") };
+  writeFileSync(review, failed);
+  writeFileSync(ledger, JSON.stringify(rejection));
+  expect(replay(dir).status).toBe("BLOCKED"); // conflicting pass summary
+  writeFileSync(file, JSON.stringify({ ...state, review: "fail", needs_human_review: true }));
+  expect(replay(dir)).toMatchObject({ status: "FAIL", matrix: { mandatory: "PASS",
+    review: { completed: true, approved: false, verdict: "fail" }, delivery: { eligible: false } } });
+  writeFileSync(ledger, JSON.stringify({ ...rejection, head: baseSha, verify_head: baseSha }));
+  expect(replay(dir).status).toBe("BLOCKED");
+  writeFileSync(ledger, JSON.stringify(rejection));
+  writeFileSync(review, failed + " ");
+  expect(replay(dir).status).toBe("BLOCKED");
+
   const first = { ...target, head: baseSha, review_id: "prior", checks: required.map(id => ({ id, result: "fail", ref: "verify:1" })) };
   const rejected = "REVIEW_EVIDENCE: " + JSON.stringify(first) + "\nREVIEW_VERDICT: fail";
   const previous = { ...entry, review_id: "prior", head: baseSha, verify_head: baseSha, verdict: "fail", raw_verdict: "fail",

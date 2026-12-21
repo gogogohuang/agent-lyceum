@@ -76,20 +76,25 @@ function checkReview(root: string, read: (name: string) => string, state: RunSta
     return;
   }
   if (!record?.input_digest || data.verifyIndex === null || !/^[\w-][\w.-]*$/.test(id) ||
-      state.review !== "pass" || state.review_rounds !== entries.filter(row => row.delivery_id === state.deliveries?.at(-1)).length || state.needs_human_review !== false ||
       state.review_reason !== undefined || (state.result_branch &&
         (state.result_branch.head !== data.sourceSha || state.result_branch.base !== data.baseSha))) return invalid();
   // A run-local export only. Never consult the live project's ledger or Git objects.
   const entry = entries.at(-1);
   const writers = new Set(state.wakes.filter(w => w.ok && !w.read_only).map(w => w.runtime));
   if (!entry || entry.v !== 2 || entry.delivery_id !== state.deliveries?.at(-1) || entry.review_id !== id ||
-      entry.base !== data.baseSha || entry.head !== data.sourceSha || entry.verdict !== "pass" ||
+      entry.base !== data.baseSha || entry.head !== data.sourceSha ||
       entry.input_digest !== record.input_digest || entry.evidence?.tree !== data.tree ||
       entry.evidence.verify_index !== data.verifyIndex + 1 || entry.evidence.verify_digest !== digestOf(record) ||
       !writers.size || writers.has(undefined) || [...writers].sort().join(",") !== entry.impl_runtime ||
       !RUNTIMES.some(rt => rt === entry.reviewer_runtime && !writers.has(rt))) return invalid();
 
   const delivery = entries.filter(row => row.delivery_id === entry.delivery_id);
+  // Manual submissions have no pipeline summary. Never relax the approval gate.
+  const manual = entry.verdict !== "pass" && state.review === undefined &&
+    state.review_rounds === undefined && state.needs_human_review === undefined;
+  const summary = entry.verdict === "changes_requested" ? "exhausted" : entry.verdict;
+  if (!manual && (state.review !== summary || state.review_rounds !== delivery.length ||
+      state.needs_human_review !== (entry.verdict !== "pass"))) invalid();
   if (delivery.length > 2 || (reportKind && state.reopened?.at(-1)?.review_fix && delivery.length !== 2)) invalid();
   let workflow: ReturnType<typeof codeReview> | undefined;
   if (code) {
@@ -143,9 +148,8 @@ function checkReview(root: string, read: (name: string) => string, state: RunSta
       verify_index: row.evidence.verify_index, verify_digest: row.evidence.verify_digest, required: checks },
       row.review_id, root, record.commands.length, undefined, code ? "offline" : "commands")) invalid();
   }
+  return entry.verdict;
 }
-
-
 
 export function replay(directory: string) {
   const root = path.resolve(directory);
@@ -266,8 +270,8 @@ export function replay(directory: string) {
       throw new ArchiveError("Invalid indexed verification");
 
     try {
-      checkReview(root, read, state, binding, record, matrix.review.required, policy);
-      if (matrix.review.required) matrix.review = { required: true, completed: true, approved: true, verdict: "pass" };
+      const verdict = checkReview(root, read, state, binding, record, matrix.review.required, policy);
+      if (verdict && !blockers.length) matrix.review = { required: true, completed: true, approved: verdict === "pass", verdict };
     } catch {
       blockers.push("Missing, stale or conflicting archived review evidence");
     }
@@ -288,7 +292,8 @@ export function replay(directory: string) {
     });
     if (!equal(rows, [...expected, ...names.map(name => command(name, name))]))
       throw new ArchiveError("Evidence rows mismatch");
-    return { ...base, status: blockers.length ? "BLOCKED" : matrix.mandatory, matrix, sourceSha: data.sourceSha };
+    const rejected = matrix.review.completed && !matrix.review.approved;
+    return { ...base, status: blockers.length ? "BLOCKED" : rejected ? "FAIL" : matrix.mandatory, matrix, sourceSha: data.sourceSha };
   } catch (error) {
     blockers.push(error instanceof ArchiveError ? error.message : "Invalid archive or missing state.json, task.md, result.md or evidence");
     return { ...base, status: "BLOCKED" };

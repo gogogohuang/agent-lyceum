@@ -4,7 +4,7 @@ import { criteriaFor } from "./solo-evidence-criteria.js";
 const text = z.string().trim().min(1);
 const requirements = z.strictObject({
   externalSources: z.array(text),
-  machineCases: z.array(text),
+  machineCases: z.array(z.string().regex(/^[\w.:-]{1,100}$/, "Unsafe machine case")).max(64),
 });
 const findings = z.strictObject({
   facts: z.array(text),
@@ -33,7 +33,8 @@ function evidence(report: string) {
 
 // Stage and replay must independently verify the bound repo/SHA, configured commands
 // and actual observation bytes. This function checks coverage, never executes a probe.
-export function assertInvestigation(documents: string[], report: string, scope: string[]): void {
+export function assertInvestigation(documents: string[], report: string, scope: string[], pinnedCases: readonly string[] = []): void {
+  const cases: string[] = [];
   const checks = new Set<string>();
   const declared = new Set<string>();
   let explicit = false;
@@ -45,7 +46,8 @@ export function assertInvestigation(documents: string[], report: string, scope: 
     if (structured) {
       const plan = requirements.parse(record(intro, "INVESTIGATION "));
       // Neither local rows nor self-reported success prove access or probe execution.
-      if (plan.externalSources.length || plan.machineCases.length)
+      cases.push(...plan.machineCases);
+      if (plan.externalSources.length)
         throw Error("Missing trusted external source or machine case evidence");
       explicit = true;
     }
@@ -57,6 +59,9 @@ export function assertInvestigation(documents: string[], report: string, scope: 
       if (typeof proof?.check === "string") checks.add(proof.check);
     }
   }
+  if (new Set(cases).size !== cases.length || cases.length !== pinnedCases.length ||
+      cases.some((id, i) => id !== pinnedCases[i]))
+    throw Error("Missing or mismatched machine cases");
   const sources = new Map<string, { path: string; start: number; end: number; expected: string }>();
   for (const { id, label, proof } of criteriaFor(documents, [...checks])) {
     if (!/^(Confirm|Read|Second|Unit)$/.test(label) &&
