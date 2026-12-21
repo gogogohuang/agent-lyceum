@@ -133,7 +133,7 @@ function checkReview(root: string, read: (name: string) => string, state: RunSta
     const checks = reviewCriteria(documents.map(t => ({ label: "task", bytes: Buffer.from(t) })));
     if (row.delivery_id === entry.delivery_id) {
       if (row !== entry) {
-        if (row.verdict === "pass" || row.base !== entry.base) invalid();
+        if (row.verdict === "pass" || row.base !== entry.base || (code && row.head !== state.verify_done?.initial)) invalid();
         if (reportKind) {
           if (row.verdict !== "changes_requested" || receipt?.content === entry.evidence.report?.content ||
               row.head !== entry.head) invalid();
@@ -217,7 +217,10 @@ export function replay(directory: string) {
     const { initial, verifyBase, verification, digest } = pointer;
     const requirements = { task, followups: data.followups, commands, repo, run, node, platform, arch, environmentDigest };
     const req = digestOf([requirements, policy, root]);
-    if (!Array.isArray(history) || verifyBase > history.length || data.baseSha !== (state.base_sha ?? initial) ||
+    // A linked fix starts at the rejected head. resolvePrior checks that head and the original base.
+    const linkedFix = policy.kind === "code-review" && state.reopened?.at(-1)?.review_fix;
+    const expectedBase = state.base_sha ?? (linkedFix ? state.result_branch?.base : initial);
+    if (!Array.isArray(history) || verifyBase > history.length || data.baseSha !== expectedBase ||
         digest !== digestOf([nonce, initial, state.base_sha, epoch, verifyBase, history.slice(0, verifyBase), req]))
       throw new ArchiveError("Invalid evidence marker or relocated archive");
 

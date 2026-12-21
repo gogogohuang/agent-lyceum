@@ -100,7 +100,7 @@ verify_done: {version: 1, kind: code-review, scope: [src], checks: [unit], fixtu
     reviewer: "other-reviewer", record() {}, submit: () => submit(tip === old),
     followup: async text => {
       expect(ledger()).toMatchObject([{ head: old, verdict: "changes_requested" }]);
-      expect(replay(archive)).toMatchObject({ status: "BLOCKED", sourceSha: old });
+      expect(replay(archive)).toMatchObject({ status: "FAIL", sourceSha: old, blockers: [] });
       fixes.push(text);
       const result = await runTeam({project,runDir,evidenceLease,soloAgent:"lead",resume:loadRunState(runDir),
         followup:{text},reviewFix:true,invoker:author});
@@ -154,6 +154,21 @@ verify_done: {version: 1, kind: code-review, scope: [src], checks: [unit], fixtu
       fs.writeFileSync(path, original);
     }
     intact();
+  }
+  for (const field of ["base", "head"] as const) {
+    blocked(join(archive, "state.json"), "wrong branch " + field, text => {
+      const saved = JSON.parse(text);
+      saved.result_branch[field] = old;
+      return JSON.stringify(saved);
+    });
+    blocked(join(archive, "review-ledger.jsonl"), "wrong predecessor " + field, text => {
+      const rows = text.trimEnd().split("\n");
+      const first = JSON.parse(rows[0]!);
+      if (field === "base") first.base = old;
+      else Object.assign(first, { head: base, verify_head: base });
+      rows[0] = JSON.stringify(first);
+      return rows.join("\n") + "\n";
+    });
   }
   blocked(prior, "missing rejected review");
   blocked(prior, "altered finding", text => text.replace('"actual":"wrong"', '"actual":"right"'));
