@@ -1,3 +1,4 @@
+import { workflowReview } from "./solo-evidence-proof.js";
 import { resolveProject } from "./config.js";
 import { reviewContext } from "./review-context.js";
 import { evidenceError, instructions } from "./review-evidence.js";
@@ -179,6 +180,8 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
     }
     const prompt = buildReviewPrompt({ ...required, context });
     if (c.target) prompt.system += "\n" + instructions(c.target, reviewId, c.state!.verify!.at(-1)!);
+    const workflow = workflowReview(c.runDir, c.state, head, repo);
+    if (workflow) prompt.user += workflow.prompt;
     const where = [
       isolated ? `The change is checked out at \`${checkout}\` (detached at head ${head}). Read files by absolute path. Use the supplied diff. Git metadata is isolated.` :
       `The change is checked out at \`${checkout}\` (detached at head ${head}). You start in an empty folder: read the files there by path, and run git as \`git -C ${checkout} …\`.`,
@@ -250,6 +253,10 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
       const error = evidenceError(r.text, verdict, c.target, reviewId, repo, c.state!.verify!.at(-1)!.commands.length);
       if (error) return no("invalid-evidence", error);
       const fresh = collectFacts(o);
+      const currentWorkflow = workflowReview(c.runDir, fresh.state, head, repo);
+      if (currentWorkflow?.prompt !== workflow?.prompt) return no("voided", "Workflow snapshot changed");
+      const issue = currentWorkflow?.check(r.text);
+      if (issue) return no("invalid-evidence", issue);
       if (JSON.stringify(fresh.target) !== JSON.stringify(c.target) || fresh.implRuntime !== c.implRuntime ||
           fresh.facts.solo?.delivery !== solo?.delivery || fresh.base !== base || fresh.facts.run?.branchTip !== head || fs.readFileSync(path.join(c.runDir, "review-attempt"), "utf8") !== reviewId) {
         return no("voided", "Review superseded or verified target changed during review");

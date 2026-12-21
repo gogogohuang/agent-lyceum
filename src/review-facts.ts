@@ -175,7 +175,7 @@ export function collectFacts(input: { home: string; project: string; implRunId: 
             solo.error = storedError(runDir, entry, out.target, projectDir, commands.length, (counts, checks) => {
               out.checks = counts;
               out.acceptance = checks;
-            });
+            }, state);
           }
           if (!solo.error) solo.reviewId = entry.review_id;
         }

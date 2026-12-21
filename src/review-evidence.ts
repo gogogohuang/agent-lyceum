@@ -1,3 +1,5 @@
+import { workflowReview } from "./solo-evidence-proof.js";
+import type { RunState } from "./run-store.js";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import path from "node:path";
@@ -146,7 +148,7 @@ export function evidenceError(
   report?.({ required: target.required.length, passed: e.checks.filter(c => c.result === "pass").length, failed: e.checks.filter(c => c.result === "fail").length }, e.checks);
 }
 
-export function storedError(dir: string, entry: LedgerEntry, target: Target, repo: string, commandCount: number, report?: ReportChecks): string | undefined {
+export function storedError(dir: string, entry: LedgerEntry, target: Target, repo: string, commandCount: number, report?: ReportChecks, state?: RunState): string | undefined {
   if (
     entry.v !== 2 ||
     !entry.evidence ||
@@ -172,5 +174,9 @@ export function storedError(dir: string, entry: LedgerEntry, target: Target, rep
     digestOf(countFindings(parseFindings(text))) !== digestOf(entry.findings ?? null)
   )
     return "review metadata mismatch";
-  return evidenceError(text, entry.verdict, target, id, repo, commandCount, report);
+  try {
+    return workflowReview(dir, state, target.head, repo)?.check(text) ?? evidenceError(text, entry.verdict, target, id, repo, commandCount, report);
+  } catch (error) {
+    return "Workflow proof unavailable: " + String(error).slice(0, 200);
+  }
 }
