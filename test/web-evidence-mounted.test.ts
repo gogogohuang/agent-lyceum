@@ -147,16 +147,18 @@ describe.skipIf(!hasDom())("mounted Solo actions (requires jsdom)", () => {
     expect(requests).toEqual(["GET", "GET", "GET"]);
   }, 15000);
 
-  it.for(["history", "implementation"])("refreshes admitted %s and checks the live target using GET only", async (kind, { onTestFinished }) => {
+  it.for(["history", "implementation", "code-review"])("refreshes admitted %s and checks the live target using GET only", async (kind, { onTestFinished }) => {
     vi.useRealTimers();
     const env = makeEnv();
     onTestFinished(() => env.cleanup());
-    const implementation = kind === "implementation";
+    const codeReview = kind === "code-review";
+    const implementation = kind !== "history";
     const expected = implementation ? "fixed" : "abc";
-    const command = implementation ? "[ ! -f test/check ] && exit 0; read x < src/a && [ \"$x\" = fixed ] && printf ok! || { printf bad; exit 1; }" : "printf ok";
+    const command = implementation ? (codeReview ? "" : "[ ! -f test/check ] && exit 0; ") + "read x < src/a && [ \"$x\" = fixed ] && printf ok! || { printf bad; exit 1; }" : "printf ok";
     const fixture = JSON.stringify(implementation ? {
       version: 1, overlay: [{ path: "test/check", content: "abc" }],
       oracle: {
+        ...(codeReview ? { "finding.a": { pass: "ok", fail: "bad" } } : {}),
         unit: { pass: "ok!", fail: "bad" },
         "risk.api": { pass: "o", fail: "bad" },
         "risk.race": { pass: "k", fail: "bad" },
@@ -179,10 +181,10 @@ describe.skipIf(!hasDom())("mounted Solo actions (requires jsdom)", () => {
       onTestFinished(() => { observer.mockRestore(); });
     }
     const runDir = join(project.paths.runs, "historical");
-    const policy = implementation ? "kind: implementation, risks: [api,race,ui]" :
+    const policy = implementation ? `kind: ${kind}, risks: [api,race,ui]` :
       `kind: history, originalTip: ${sha}, targetRef: refs/heads/result, risks: []`;
     const task = `---
-workflow: refactor
+workflow: ${codeReview ? "fix" : "refactor"}
 verify_done: {version: 1, ${policy}, scope: [src], checks: [unit], fixtures: [probes:${pin}]}
 ---
 Inspect source
@@ -198,9 +200,13 @@ Inspect source
         invoker: async (input) => {
           const state = loadRunState(runDir);
           const stage = workflowStage(state.workflow!);
-          if (stage === "refactor") {
+          if (stage === (codeReview ? "repair" : "refactor")) {
             const cwd = input.workspace!.dir;
             if (implementation) write(join(cwd, "src/a"), "fixed\n");
+            if (codeReview) {
+              write(join(cwd, "src/b"), "wrong");
+              git(cwd, "add", "src/b");
+            }
             git(cwd, "commit", "-a", "--allow-empty", "-m", "tip");
           }
           const row = {
@@ -234,6 +240,32 @@ ${JSON.stringify([row, { nonce: row.nonce, id: "unit", method: "command", checkI
     expect(head).not.toBe(sha);
     const { requests, refresh } = await mountEvidence(dir);
     const rendered = () => document.body.textContent;
+    if (codeReview) {
+      expect(rendered()).toContain("待審查");
+      const review = await submitReview({
+        home: env.home, project: project.name, implRunId: "historical", reviewer: "other-reviewer",
+        invoker: async ({ userPrompt, observePrompt }) => {
+          observePrompt?.("", userPrompt);
+          const target = JSON.parse(/^Review target JSON: (.+)$/m.exec(userPrompt)![1]!);
+          const checks = target.required.map((id: string) => ({ id, result: "fail", ref: "verify:1" }));
+          const finding = { id: "a", location: "src/b:1", trigger: "read", expected: "correct", actual: "wrong", method: "cat", disputed: true };
+          const text = [
+            "FINDING: blocking in-scope | " + JSON.stringify(finding),
+            "REVIEW_EVIDENCE: " + JSON.stringify({ ...target, checks, findings: [finding.location] }),
+            "REVIEW_VERDICT: changes_requested",
+          ].join("\n");
+          return { ok: true, text, exitCode: 0, timedOut: false };
+        },
+      });
+      expect(review).toMatchObject({ ok: true, entry: { verdict: "changes_requested" } });
+      await refresh();
+      expect(rendered()).toContain("審查完成 · 要求修改");
+      expect(rendered()).not.toContain("已核准");
+      expect(rendered()).toContain("未達交付條件");
+      expect(rendered()).toContain("尚未取得有效的審查通過紀錄。");
+      expect(requests).toEqual(["GET", "GET"]);
+      return;
+    }
     const ref = implementation ? "refs/heads/agent-lyceum/historical/lead" : "refs/heads/result";
     if (implementation) {
       document.querySelector<HTMLElement>("tbody summary")!.click();

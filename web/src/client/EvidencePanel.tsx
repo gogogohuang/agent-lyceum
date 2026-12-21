@@ -60,7 +60,7 @@ function MatrixBody({ view, current }: { view: Matrix; current: boolean }) {
       <dt>任務結果</dt><dd>{view.taskOutcome ? outcome[view.taskOutcome] : "未知"}</dd>
       <dt>必要檢查</dt><dd>{view.mandatory}</dd>
       <dt>審查</dt><dd>{review.completed ? "審查完成" : review.required ? "待審查" : "免審"}
-        {review.verdict && ` · ${review.verdict}`}{current && review.approved && " · 已核准"}</dd>
+        {review.verdict && ` · ${review.verdict === "changes_requested" ? "要求修改" : review.verdict}`}{current && review.approved && " · 已核准"}</dd>
       <dt>交付位置</dt><dd>{delivery.observed ? "已觀察" : "未確認"} · {delivery.repo} {delivery.ref} {delivery.sha}
         {current && (delivery.eligible ? " · 符合交付條件" : " · 未達交付條件")}</dd>
     </dl>

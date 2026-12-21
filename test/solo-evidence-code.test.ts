@@ -6,6 +6,7 @@ import { expect, it, vi } from "vitest";
 import type { Invoker } from "../src/adapters/index.js";
 import { setFaultHook } from "../src/message-store.js";
 import { submitReview } from "../src/review-submit.js";
+import { runPipelineReview } from "../src/solo-pipeline-run.js";
 import { runTeam } from "../src/dispatcher.js";
 import { outboxDir } from "../src/policy.js";
 import { acquireProjectLock } from "../src/project-lock.js";
@@ -79,22 +80,31 @@ verify_done: {version: 1, kind: code-review, scope: [src], checks: [unit], fixtu
   expect(saved.verify?.at(-1)?.head).toBe(tip);
 
   const submit = (reject: boolean) => submitReview({ home: env.home, project: "demo", implRunId: "implementation",
-    reviewer: "other-reviewer", invoker: async ({userPrompt, observePrompt}) => {
+    reviewer: "other-reviewer", structured: true, invoker: async ({userPrompt, observePrompt}) => {
       observePrompt?.("",userPrompt);
       const target = JSON.parse(/^Review target JSON: (.+)$/m.exec(userPrompt)![1]!);
       const checks = target.required.map((id:string)=>({id,result:reject?"fail":"pass",ref:"verify:1"}));
-      const detail = {id:"a",location:"src/b:1",trigger:"read",expected:"correct",actual:"wrong",method:"cat",disputed:true};
+      const detail = {id:"a",location:"src/b:1",trigger:"read ## Acceptance criteria",expected:"correct",actual:"wrong",method:"cat",disputed:true};
       const text = (reject ? "FINDING: blocking in-scope | "+JSON.stringify(detail) : /^RETESTS: .+$/m.exec(userPrompt)?.[0])+
         "\nREVIEW_EVIDENCE: "+JSON.stringify({...target,checks,findings:reject?[detail.location]:[]})+
         "\nREVIEW_VERDICT: "+(reject?"changes_requested":"pass");
       return {ok:true,text,exitCode:0,timedOut:false};
     } });
-  expect(await submit(true)).toMatchObject({ok:true,entry:{verdict:"changes_requested"}});
+  const fixes: string[] = [];
+  const pipeline = () => runPipelineReview({
+    home: env.home, project: "demo", implRunId: "implementation", runDir, maxRounds: 2,
+    reviewer: "other-reviewer", record() {}, submit: () => submit(tip === old),
+    followup: async text => {
+      fixes.push(text);
+      const result = await runTeam({project,runDir,evidenceLease,soloAgent:"lead",resume:loadRunState(runDir),
+        followup:{text},reviewFix:true,invoker:author});
+      return result.outcome === "completed" ? {ok:true} : {ok:false,detail:String(result.outcome)};
+    },
+  });
   const old = tip;
   onTestFinished(()=>setFaultHook(undefined));
   setFaultHook(step=>{if(step==="evidence:intent") throw Error("interrupted");});
-  await expect(runTeam({project,runDir,evidenceLease,soloAgent:"lead",resume:loadRunState(runDir),
-    followup:{text:'Repair src/b\n\n## Acceptance criteria\n- AC-2 Recheck | {"check":"unit"}'},reviewFix:true,invoker:author})).rejects.toThrow("interrupted");
+  await expect(pipeline()).rejects.toThrow("interrupted");
   setFaultHook(undefined);
   expect((await runTeam({project,runDir,evidenceLease,resume:loadRunState(runDir),
     invoker:async()=>{throw Error("Unexpected wake");}})).outcome).toBe("completed");
@@ -107,5 +117,8 @@ verify_done: {version: 1, kind: code-review, scope: [src], checks: [unit], fixtu
   fs.writeFileSync(file,Buffer.concat([bytes,Buffer.from(" ")]));
   expect(await submit(false)).toMatchObject({ok:false});
   fs.writeFileSync(file,bytes);
-  expect(await submit(false)).toMatchObject({ok:true,entry:{verdict:"pass"}});
+  expect(await pipeline()).toMatchObject({review:"pass",rounds:2});
+  expect(fixes).toHaveLength(1);
+  expect(fixes[0]?.split(/^## Acceptance criteria$/m)).toHaveLength(2);
+  expect(fixes[0]).toMatch(/- AC-2 .* \| {"check":"unit"}$/);
 });

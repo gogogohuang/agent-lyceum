@@ -8,7 +8,7 @@ import { collectFacts, gateWithFacts } from "../src/review-facts.js";
 import { outboxDir } from "../src/policy.js";
 import { acquireProjectLock } from "../src/project-lock.js";
 import { digestOf } from "../src/review-evidence.js";
-import { loadRunState } from "../src/run-store.js";
+import { loadRunState, saveRunState } from "../src/run-store.js";
 import { readSnapshot } from "../src/solo-evidence-finalize.js";
 import { runPipelineReview } from "../src/solo-pipeline-run.js";
 import { submitReview } from "../src/review-submit.js";
@@ -18,7 +18,7 @@ import { workflowStage } from "../src/solo-workflow.js";
 import { prepareTask } from "../src/task.js";
 import { FULL_DONE, initGitRepo, makeEnv, registerReviewer, write } from "./helpers.js";
 
-it("retries the same history delivery after the requested ref is restored", async ({ onTestFinished }) => {
+it.for(["pass", "fail"])("retries restored history delivery with verdict %s", async (verdict, { onTestFinished }) => {
   const env = makeEnv();
   onTestFinished(env.cleanup);
   const fixture = JSON.stringify({ version: 1, overlay: [], oracle: { unit: { pass: "ok", fail: "bad" } }, cases: [], findings: [] });
@@ -69,8 +69,8 @@ verify_done: {version: 1, kind: history, originalTip: ${base}, targetRef: refs/h
     submit: opts => submitReview({ ...opts, invoker: async ({ userPrompt }) => {
       calls++;
       const target = JSON.parse(/Review target JSON: (.+)/.exec(userPrompt)![1]!);
-      const checks = target.required.map((id: string) => ({ id, result: "pass", ref: "verify:1" }));
-      const text = "REVIEW_EVIDENCE: " + JSON.stringify({ ...target, checks, findings: [] }) + "\nREVIEW_VERDICT: pass";
+      const checks = target.required.map((id: string) => ({ id, result: verdict, ref: "verify:1" }));
+      const text = "REVIEW_EVIDENCE: " + JSON.stringify({ ...target, checks, findings: [] }) + "\nREVIEW_VERDICT: " + verdict;
       return { ok: true, text, exitCode: 0, timedOut: false };
     } }),
   });
@@ -87,14 +87,38 @@ verify_done: {version: 1, kind: history, originalTip: ${base}, targetRef: refs/h
 
   git(env.repo, "update-ref", policy.targetRef, tip);
   expect(delivery()).toMatchObject({ observed: true, ref: policy.targetRef, sha: tip });
+  const skippedState = loadRunState(runDir);
+  expect(skippedState.review_reason).toBe("verify-stale");
   const reviewed = await review();
   expect(calls).toBe(1);
+  if (verdict === "fail") {
+    expect(reviewed, reviewed.reason).toMatchObject({ review: "fail", rounds: 1, needsHumanReview: true });
+    expect(gateWithFacts(collectFacts({ home: env.home, project: "demo", implRunId: "history" })).ok).toBe(false);
+    expect((await review()).review).toBe("fail");
+    expect(calls).toBe(1);
+    return;
+  }
   expect(reviewed, reviewed.reason).toMatchObject({ review: "pass", rounds: 1, needsHumanReview: false });
   const saved = loadRunState(runDir);
   expect(saved).toMatchObject({ review: "pass", review_rounds: 1, needs_human_review: false,
     result_branch: { branch: "agent-lyceum/history/lead", base, head: tip } });
   expect(saved.review_reason).toBeUndefined();
   expect(saved.verify?.at(-1)?.head).toBe(tip);
-  expect(gateWithFacts(collectFacts({ home: env.home, project: "demo", implRunId: "history" }))).toMatchObject({ ok: true });
+  const gate = () => gateWithFacts(collectFacts({ home: env.home, project: "demo", implRunId: "history" }));
+  expect(gate().ok).toBe(true);
+  expect((await review()).review).toBe("pass");
+  expect(calls).toBe(1);
+
+  for (const change of [{ review_rounds: 1 }, { review: "exhausted" }, { review_reason: "reply-missing" }] as const) {
+    saveRunState(runDir, { ...skippedState, ...change });
+    expect(gate().ok).toBe(false);
+  }
+  saveRunState(runDir, skippedState);
+  expect(gate().ok).toBe(true);
+  git(env.repo, "update-ref", policy.targetRef, base);
+  expect(gate().ok).toBe(false);
+  git(env.repo, "update-ref", policy.targetRef, tip);
+  write(join(runDir, "review-attempt"), "superseded");
+  expect(gate().ok).toBe(false);
   expect(delivery()).toMatchObject({ observed: true, ref: policy.targetRef, sha: tip });
 });

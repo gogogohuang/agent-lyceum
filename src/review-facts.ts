@@ -1,5 +1,6 @@
 import { type AcceptanceChecks, criteria, digestOf, storedError, type Target } from "./review-evidence.js";
 import { isolationScopeProblem } from "./isolation.js";
+import { readSnapshot } from "./solo-evidence-finalize.js";
 import { commandPassed } from "./verify.js";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -181,7 +182,15 @@ export function collectFacts(input: { home: string; project: string; implRunId: 
         }
       }
       if (out.verifyError) solo.error = out.verifyError;
-      if (state.review === "skipped" || state.review === "exhausted") solo.error = `Solo review was ${state.review}`;
+      // The pipeline persists its new verdict only after this gate. Validate the
+      // ledger and live delivery first, leaving the previous skip intact on disk.
+      if (state.review === "skipped" || state.review === "exhausted") {
+        const retry = state.review === "skipped" && state.review_rounds === 0 && state.review_reason === "verify-stale" &&
+          state.verify_done && solo.delivery && evaluateReviewGate(out.facts).ok;
+        solo.error = `Solo review was ${state.review}`;
+        if (retry && state.verify_done && readSnapshot(fs.realpathSync(runDir), state.verify_done).policy.kind === "history")
+          delete solo.error;
+      }
     }
   } catch (e) {
     const reason: FactsProblem = e instanceof RequirementsTooLarge ? "requirements-too-large" : e instanceof RequirementsNotText ? "requirements-not-text" : "requirements-unreadable";

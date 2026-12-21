@@ -44,20 +44,20 @@ export function readStoredReply(runDir: string, entry: LedgerView): string | und
 /** Review the finished solo run, fix on `changes_requested`, and write how it ended on the run state. */
 export async function runPipelineReview(d: PipelineRunDeps): Promise<LoopResult> {
   const submit = d.submit ?? submitReview;
-  function currentReport() {
+  function currentSnapshot() {
     const marker = loadRunState(d.runDir).verify_done;
     if (!marker?.snapshotId) return;
     const snapshot = readSnapshot(realpathSync(d.runDir), marker);
-    if (snapshot.policy.kind === "report") return {
-      data: snapshot.binding.data,
-      content: reportReview(snapshot, marker.snapshotId).receipt.content,
-    };
+    return { snapshot, id: marker.snapshotId };
   }
   let result = await driveReviewLoop({
     implRunId: d.implRunId,
     maxRounds: Math.min(2, d.maxRounds),
     readHead: () => loadRunState(d.runDir).result_branch?.head,
-    reportContent: () => currentReport()?.content,
+    reportContent: () => {
+      const current = currentSnapshot();
+      if (current?.snapshot.policy.kind === "report") return reportReview(current.snapshot, current.id).receipt.content;
+    },
     readLedger: () => {
       const state = loadRunState(d.runDir);
       const all = checkedLedger(d.runDir, state, readLedger(ledgerPath(d.home, d.project)));
@@ -74,14 +74,20 @@ export async function runPipelineReview(d: PipelineRunDeps): Promise<LoopResult>
       if (facts.ledger.corrupt || facts.run?.branchTip !== entry.head || facts.solo?.error || facts.solo?.reviewId !== entry.review_id) return undefined;
       return readStoredReply(d.runDir, entry);
     },
-    fix: (findings, round) => {
+    fix: async (findings, round) => {
       let text = `The independent review (round ${round}) asked for changes. Address every blocking finding below, then report done again.\n\n${findings}`;
-      const report = currentReport();
-      if (report) {
-        const { data } = report;
+      const snapshot = currentSnapshot()?.snapshot;
+      const kind = snapshot?.policy.kind;
+      if (snapshot && (kind === "report" || kind === "code-review")) {
+        const { data } = snapshot.binding;
+        const check = data.commands[0]?.id;
+        if (!check || data.sourceSha !== loadRunState(d.runDir).result_branch?.head)
+          return { ok: false, detail: "Missing check or stale verify_done snapshot" };
+        const used = new Set([...data.criteria, ...data.commands].map(c => c.id));
         let id = data.criteria.length + 1;
-        while (data.criteria.some(c => c.id === "AC-" + id)) id++;
-        text += "\n\n## Acceptance criteria\n- AC-" + id + " Recheck after report correction | " + JSON.stringify({ check: data.commands[0]!.id });
+        while (used.has("AC-" + id)) id++;
+        const action = kind === "report" ? "report correction" : "code fix";
+        text += `\n\n## Acceptance criteria\n- AC-${id} Recheck after ${action} | ${JSON.stringify({ check })}`;
       }
       return d.followup(text);
     },
