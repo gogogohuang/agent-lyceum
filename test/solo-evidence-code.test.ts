@@ -19,7 +19,7 @@ import { workflowStage } from "../src/solo-workflow.js";
 import { prepareTask } from "../src/task.js";
 import { FULL_DONE, initGitRepo, makeEnv, registerReviewer, write } from "./helpers.js";
 
-it("reviews, fixes and resumes disputed findings", 60000, async ({ onTestFinished }) => {
+it("reviews, fixes and resumes disputed findings", { timeout: 60000 }, async ({ onTestFinished }) => {
   const env = makeEnv();
   onTestFinished(env.cleanup);
   const fixture = JSON.stringify({ version: 1, overlay: [{path:"test/check",content:"abc"}], oracle: { "finding.a": { pass:"ok",fail:"bad" }, unit: { pass: "ok!", fail: "bad" }, "risk.api": {pass:"o",fail:"bad"}, "risk.race": {pass:"k",fail:"bad"}, "risk.ui": {pass:"!",fail:"bad"} }, cases: [], findings: [] });
