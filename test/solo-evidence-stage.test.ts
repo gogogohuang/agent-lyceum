@@ -2,10 +2,186 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { expect, it } from "vitest";
+import { runTeam } from "../src/dispatcher.js";
+import { setFaultHook } from "../src/message-store.js";
+import { acquireProjectLock } from "../src/project-lock.js";
+import { loadRunState } from "../src/run-store.js";
+import { workflowStage } from "../src/solo-workflow.js";
 import { assertDoneMail, ensureProjectDirs, parseRaw, routeOutboxes } from "../src/mailbox.js";
 import { outboxDir } from "../src/policy.js";
 import { advanceJournal, readJournal } from "../src/solo-evidence-journal.js";
-import { makeEnv, write } from "./helpers.js";
+import { criteriaFor, resolveRows } from "../src/solo-evidence-criteria.js";
+import { runVerify } from "../src/verify.js";
+import { FULL_DONE, git, initGitRepo, makeEnv, write } from "./helpers.js";
+
+it.each([
+  "intent",
+  "command",
+  "stale",
+  "badnonce",
+  "malformed",
+  "replay",
+  "missing",
+  "forged",
+  "changed",
+  "cancelled",
+])("gates final investigation evidence: %s", async (mode) => {
+  const env = makeEnv();
+  const base = env.project();
+  const replay = mode === "intent" || mode === "replay" || mode === "command";
+  const configured = mode === "intent" || mode === "command" || mode === "changed";
+  const project = {
+    ...base,
+    verify: configured
+      ? {
+          max_rejections: 1,
+          bind_task: false,
+          cross_runtime: false,
+          commands: [{ name: "unit", run: "exit 0", timeout_sec: 5 }],
+        }
+      : undefined,
+    pipeline: { enabled: true, maxReviewRounds: 2 },
+  };
+  const runDir = path.join(project.paths.runs, "gate");
+  const evidenceLease = acquireProjectLock(project.paths.root, "gate");
+  try {
+    initGitRepo(env.repo, { "src/a": "one\nabc\n" });
+    const content =
+      "---\nworkflow: investigate\nverify_done: {version: 1, kind: investigation, scope: [src], checks: [], risks: [], fixtures: []}\n---\nFind cause\n" +
+      (configured ? task + "\n" + follow.split("\n")[1] : follow) +
+      "\n";
+    const copyPath = path.join(runDir, "task.md");
+    write(copyPath, content);
+    const controller = new AbortController();
+    const invoker: NonNullable<Parameters<typeof runTeam>[0]["invoker"]> = async (input) => {
+      const state = loadRunState(runDir);
+      const stage = workflowStage(state.workflow!);
+      const row = {
+        nonce: mode === "badnonce" ? "wrong" : state.verify_done?.nonce,
+        id: "AC-02",
+        method: "observation",
+        expected: "abc",
+        actual: mode === "forged" ? "bad" : "abc",
+        ref: "obs.AC-02",
+        status: "PASS",
+      };
+      const check = {
+        nonce: row.nonce,
+        method: "command",
+        expected: "exit 0",
+        actual: "exit 0",
+        status: "PASS",
+        ref: "check.1",
+        checkId: "unit",
+      };
+      const file = path.join(outboxDir(input.project, input.agent.name), stage + ".md");
+      write(
+        file,
+        "---\ntype: done\nsubject: Stage\noutcome: completed\n---\n" +
+          FULL_DONE +
+          "\n## Workflow evidence\nStage: " +
+          stage +
+          "\nStatus: pass\nObserved facts\n## Verify done\n" +
+          (mode === "malformed"
+            ? "["
+            : JSON.stringify(
+                mode === "missing"
+                  ? []
+                  : configured
+                    ? [row, { ...check, id: "AC-01" }, { ...check, id: "unit" }]
+                    : [row],
+              )) +
+          "\n",
+      );
+      if (stage === "cause-report")
+        setFaultHook((step) => {
+          if (step === "evidence:routed" && mode === "changed")
+            write(file, fs.readFileSync(file, "utf8").replace("type:", "# changed\ntype:"));
+          if (step === "evidence:routed" && mode === "stale") fs.appendFileSync(copyPath, "\n\n");
+          if (step === "evidence:routed" && mode === "cancelled") controller.abort();
+          if (step === (mode === "intent" ? "evidence:intent" : "workflow:final-accepted") && replay)
+            throw Error("interrupted");
+        });
+      return { ok: true, text: "", exitCode: 0, timedOut: false };
+    };
+    const opts = { project, runDir, evidenceLease, invoker, log: () => {}, signal: controller.signal };
+    const first = runTeam({
+      ...opts,
+      task: { source: "file", content, copyPath, bytes: Buffer.byteLength(content), inline: true },
+      soloAgent: "lead",
+    });
+    if (mode === "cancelled") await first;
+    else await expect(first).rejects.toThrow(replay ? /interrupted/ : /evidence|Changed/);
+    const resume = loadRunState(runDir);
+    if (replay) {
+      setFaultHook(undefined);
+      expect((await runTeam({ ...opts, resume })).resultBranch).toBeUndefined();
+      expect(loadRunState(runDir).verify ?? []).toHaveLength(configured ? 1 : 0);
+      const ended = loadRunState(runDir);
+      expect(ended.workflow?.accepted).toHaveLength(2);
+      const stateFile = path.join(runDir, "state.json");
+      const before = fs.readFileSync(stateFile);
+      await expect(runTeam({ ...opts, resume: ended, followup: { text: "missing" } })).rejects.toThrow(
+        /Acceptance criteria/,
+      );
+      expect(fs.readFileSync(stateFile)).toEqual(before);
+      expect(fs.readFileSync(path.join(runDir, "done-1.md"), "utf8")).toContain("obs.AC-02");
+    } else {
+      expect(resume.verify ?? []).toHaveLength(0);
+      expect(resume.workflow?.accepted).toHaveLength(1);
+      expect(fs.existsSync(path.join(runDir, "evidence-journal-1.json"))).toBe(false);
+    }
+  } finally {
+    setFaultHook(undefined);
+    evidenceLease.release();
+    env.cleanup();
+  }
+});
+
+
+const task = '## Acceptance criteria\n- AC-01 Unit | {"check":"unit"}';
+const follow = '## Acceptance criteria\n- AC-02 Read | {"path":"src/a","start":2,"end":2,"expected":"abc"}';
+it("resolves real mapped commands and pinned blobs independently of claims", async () => {
+  const env = makeEnv();
+  try {
+    initGitRepo(env.repo, { "src/a": "one\nabc\n" });
+    const tree = git(env.repo, "rev-parse", "HEAD^{tree}").trim();
+    write(path.join(env.repo, "src/a"), "changed");
+    const commands = [{ name: "unit", run: "exit 0", timeout_sec: 5 }];
+    const result = await runVerify(
+      { commands, max_rejections: 1, bind_task: false, cross_runtime: false },
+      env.root,
+      undefined,
+      { cwd: env.repo },
+    );
+    const criteria = criteriaFor([task, follow], ["unit"]);
+    const args = { criteria, names: ["unit"], nonce: "n", repo: env.repo, tree, scope: ["src"] };
+    expect(resolveRows(args, result.commands)).toMatchObject([
+      { id: "AC-01", checkId: "unit", ref: "check.1", status: "PASS" },
+      { id: "AC-02", actual: "abc", ref: "obs.AC-02", status: "PASS" },
+      { id: "unit", checkId: "unit", ref: "check.1", status: "PASS" },
+    ]);
+    expect(resolveRows(args, [])[0]?.status).toBe("NOT RUN");
+    expect(() => resolveRows({ ...args, scope: ["other"] }, [])).toThrow();
+  } finally {
+    env.cleanup();
+  }
+});
+
+it("rejects missing, ambiguous or untrusted followup requirements", () => {
+  for (const bad of [
+    "",
+    task,
+    follow + "\nextra",
+    follow + "\n" + follow,
+    follow.replace("src/a", "../a"),
+    follow.replace('"start"', '"start":1,"start"'),
+    task.replace("01", "03").replace("unit", "unknown"),
+  ]) {
+    expect(() => criteriaFor([task, bad], ["unit"])).toThrow();
+  }
+  expect(() => criteriaFor([task], ["unit", "AC-01"])).toThrow();
+});
 
 it("binds done to the original bytes even after equivalent YAML replacement", () => {
   const env = makeEnv();

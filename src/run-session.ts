@@ -1,3 +1,5 @@
+import { assertDoneMail } from "./mailbox.js";
+import { evidenceSetup } from "./solo-evidence-stage.js";
 import { refuseEvidence } from "./solo-evidence-admission.js";
 import { pendingQuota, quotaDue } from "./quota-resume.js";
 import { requestId } from "./review-ledger.js";
@@ -209,6 +211,8 @@ export interface RunSummary {
 }
 
 export interface RunOptions {
+  /** Internal v6 gate. Public callers must not opt in before delivery enforcement. */
+  evidenceLease?: import("./project-lock.js").ProjectLease;
   isolated?: boolean;
   project: ResolvedProject;
   /** Name for a new run: already decided and not used by another run of the project. */
@@ -302,6 +306,7 @@ const WAIT_TEXT: Record<string, string> = {
 
 export class RunSession {
   private readonly opts: RunOptions;
+  private readonly evidence?: ReturnType<typeof evidenceSetup>;
   private soloPlan?: Plan;
   private classificationChecked = false;
   private readonly resume: RunState | undefined;
@@ -365,9 +370,10 @@ export class RunSession {
   constructor(opts: RunOptions) {
 
     const { task, resume, runDir } = opts;
-    if (task) refuseEvidence(task.content);
+    if (task && !opts.evidenceLease) refuseEvidence(task.content);
     if (opts.followup) refuseEvidence(opts.followup.text);
-    if (resume && Object.hasOwn(resume, "verify_done")) throw new Error("Cannot resume with verify_done");
+    if (resume && (Object.hasOwn(resume, "verify_done") || resume.schema_version === 6 || opts.evidenceLease) &&
+        !(resume.schema_version === 6 && resume.verify_done && opts.evidenceLease)) throw new Error("Cannot resume with verify_done");
     if (resume) assertResumeRoster(opts.project, resume);
     const reviewTarget = task ? parseReviewTarget(task.content) : undefined;
     const followupReviewTarget = opts.followup ? parseReviewTarget(opts.followup.text) : undefined;
@@ -390,6 +396,11 @@ export class RunSession {
       if (!soloName || !base.pipeline.enabled || reviewTarget || opts.tidy || resume?.tidy) throw new Error("workflow requires an enabled solo pipeline run");
       if (workflow.name !== "investigate" && (!base.pipeline.reviewer || !base.verify?.commands.length)) throw new Error("workflow requires an independent reviewer and configured verify.commands");
       if (!opts.invoker && (!osSandboxAvailable() || base.agents[soloName]?.runtime === "cursor")) throw new Error("workflow requires an OS-enforced read-only runtime");
+    }
+    if (opts.evidenceLease) {
+      if (!workflow || (resume && (workflow.name !== resume.workflow?.name || resume.verify_done?.epoch !== (resume.reopened?.length ?? 0) + 1)))
+        throw Error("Invalid verify_done workflow or epoch");
+      this.evidence = evidenceSetup(base, runDir, opts.evidenceLease, currentHead(base), resume?.verify_done, opts.followup?.text, task?.content);
     }
     if (resume) reviewPreflight(base, runDir, { ...resume, workflow }, opts.reviewFix ? undefined : opts.followup?.text, say);
     if (resume?.recovery) checkRecovery(runDir, resume, policyDigest(base, base.lead));
@@ -550,6 +561,10 @@ export class RunSession {
         state.notes = [...(state.notes ?? []), `Could not write the eval snapshot: ${e instanceof Error ? e.message : String(e)}`];
       }
     }
+    if (this.evidence) {
+      state.schema_version = 6;
+      state.verify_done = this.evidence.marker;
+    }
     const saveState = () => saveRunState(runDir, state);
 
     // Concurrent runs: the repo's instruction files the run can touch are the lead worktree's copies; your own tree is never watched (or restored).
@@ -565,7 +580,7 @@ export class RunSession {
       if (opts.followup) {
         const n = state.reopened?.length ?? 1;
         fs.mkdirSync(path.join(runDir, "followups"), { recursive: true });
-        fs.writeFileSync(path.join(runDir, "followups", `${n}.md`), `${opts.followup.text.trimEnd()}\n`);
+        fs.writeFileSync(path.join(runDir, "followups", `${n}.md`), this.evidence ? opts.followup.text : `${opts.followup.text.trimEnd()}\n`);
         // A run finished before done-<n>.md existed has only result.md: keep that report before the next done overwrites it.
         const prev = path.join(runDir, `done-${n}.md`);
         const legacy = path.join(runDir, RESULT_FILE);
@@ -1250,7 +1265,7 @@ export class RunSession {
         ...(assembledSkills.length ? { skills: assembledSkills } : {}),
         includeOriginalTask: Boolean(project.solo) || (readOnly && !coordinate),
         reviewTarget: state.review_target,
-        completionGate: state.workflow ? workflowPrompt(state.workflow) : project.solo ? (readOnly ? undefined : soloGatePrompt(this.completionBlock(true)))
+        completionGate: state.workflow ? workflowPrompt(state.workflow) + (this.evidence?.prompt ?? "") : project.solo ? (readOnly ? undefined : soloGatePrompt(this.completionBlock(true)))
           : coordinate && state.implementers?.length ? this.completionBlock() : undefined,
       },
     );
@@ -1889,6 +1904,8 @@ export class RunSession {
     // Verdict-only correction is only for a never-reopened isolated run layout (stale-review-credit).
     const verdictRevisions = (state.reopened?.length ?? 0) === 0 && project.run?.layout === "run";
     const route = routeOutboxes(project, this.routing(), verdictRevisions);
+    if (this.evidence?.requiresReplay() && (!route.done || route.done.meta.outcome !== "completed"))
+      throw Error("Missing final evidence mail for replay");
     for (const d of route.duplicates) {
       emitWakeSkipBestEffort({
         runDir,
@@ -1986,7 +2003,16 @@ export class RunSession {
     }
     // Spec 27: a completed done that met the contract is judged by the project's verify commands (the contract came first).
     let verified: { record: VerifyRecord; cwd: string; failure?: { note: string } } | undefined;
-    if (route.done && contract && contract.missing.length === 0 && contract.outcome === "completed" && project.verify && project.verify.commands.length > 0) {
+    const completed = route.done && contract && contract.missing.length === 0 && contract.outcome === "completed";
+    let gate: ReturnType<NonNullable<typeof this.evidence>["begin"]> | undefined;
+    if (this.evidence && completed && route.done) {
+      fault("evidence:routed");
+      if (this.opts.signal?.aborted) { this.endReason = "cancelled"; return; }
+      gate = this.evidence.begin(state, route.done, sourceIdOf(route.done.from, route.done.file),
+        await workingTreeHash(project, this.leadSpace), currentHead(project, this.leadSpace), this.leadSpace?.root ?? project.dir);
+    }
+    if (gate?.record) verified = { record: gate.record, cwd: this.leadSpace?.dir ?? project.dir };
+    else if (route.done && completed && project.verify && project.verify.commands.length > 0) {
       const v = await this.verifyDone(route.done, project.verify);
       if (v.kind === "cancelled") {
         // No verdict: the done stays in the outbox (routed again on resume); the rest of this settle still runs.
@@ -2054,19 +2080,11 @@ export class RunSession {
         }
       }
       this.doneMessage = { subject: route.done.subject, body: route.done.body };
-      this.openPrRequested = !this.opts.isolated && route.done.meta.open_pr === true;
+      this.openPrRequested = !this.evidence && !this.opts.isolated && route.done.meta.open_pr === true;
       const resolved = resolveDoneOutcome(must(contract, "completion contract of the done report"), state.done_rejections ?? 0, state.blocked_integrations ?? [], verified?.failure, gateFailure);
       this.doneOutcome = resolved.outcome;
       this.doneNote = resolved.note;
       this.doneVerification = resolved.verification;
-      if (state.workflow && resolved.outcome === "completed" && workflowFinal(state.workflow)) {
-        const stage = must(workflowStage(state.workflow), "final workflow stage");
-        const evidence = must(stageEvidence(state.workflow, route.done.body), "final workflow evidence");
-        state.workflow.accepted.push({ stage, source: sourceIdOf(route.done.from, route.done.file), evidence });
-        this.saveState();
-        fault("workflow:final-accepted");
-        log("workflow-transition", { stage, next: state.workflow.name === "investigate" ? "done" : "review" });
-      }
       if (verified) {
         const bad = verified.record.commands.find((c) => !commandPassed(c));
         const spec = bad ? project.verify?.commands.find((c) => c.name === bad.name) : undefined;
@@ -2078,8 +2096,30 @@ export class RunSession {
         log("done-advisory", { missing: contract?.warnings });
       }
       const report = `# ${route.done.subject}\n\n**Outcome:** ${this.doneOutcome}${this.doneNote ? ` (${this.doneNote})` : ""}\n\n${advisory}${route.done.body.trimEnd()}\n${verified ? `\n${verificationSection(verified.record, must(project.verify, "verify settings"), verified.cwd)}` : ""}`;
+      if (this.evidence && resolved.outcome === "completed" && !gate) throw Error("Missing evidence gate");
+      if (gate && (gate.tree !== await workingTreeHash(project, this.leadSpace) || gate.sha !== currentHead(project, this.leadSpace)))
+        throw Error("Changed evidence tree");
+      if (gate && this.opts.signal?.aborted) { this.endReason = "cancelled"; return; }
+      if (gate && verified) this.saveState();
+      const frozen = resolved.outcome === "completed" ? gate?.freeze(report, verified?.record) : undefined;
+      if (frozen) {
+        fault("evidence:intent");
+        if (this.opts.signal?.aborted) { this.endReason = "cancelled"; return; }
+        frozen.check();
+      }
+      if (state.workflow && resolved.outcome === "completed" && workflowFinal(state.workflow)) {
+        const stage = must(workflowStage(state.workflow), "final workflow stage");
+        const evidence = must(stageEvidence(state.workflow, route.done.body), "final workflow evidence");
+        state.workflow.accepted.push({ stage, source: sourceIdOf(route.done.from, route.done.file), evidence });
+        if (state.verify_done) state.verify_done.phase = "accepted";
+        this.saveState();
+        fault("workflow:final-accepted");
+        log("workflow-transition", { stage, next: state.workflow.name === "investigate" ? "done" : "review" });
+      }
+      frozen?.accepted();
       atomicWrite(path.join(runDir, RESULT_FILE), report);
       atomicWrite(path.join(runDir, `done-${(state.reopened?.length ?? 0) + 1}.md`), report);
+      frozen?.results(RESULT_FILE);
       this.pendingDoneFile = route.done.file;
       log("done", { subject: route.done.subject });
       this.endReason = "done";
@@ -2175,6 +2215,7 @@ export class RunSession {
       }
     }
     say(`  verifying ${project.lead}'s done: ${verify.commands.map((c) => c.name).join(", ")}`);
+    if (this.evidence) assertDoneMail(done);
     const out = await runVerify(verify, runDir, state.verify, { cwd, access: { home: project.home, isolated: !!state.isolated, root: this.leadSpace?.root }, signal: this.opts.signal, ...this.opts.verifyTiming }, {
       sandbox: (name, applied) => log("sandbox", { role: "verify", command: name, applied }),
       start: (name) => log("verify-start", { name }),
@@ -2604,7 +2645,8 @@ export class RunSession {
       state.quota_resume = { runId, dueAt: new Date(this.quotaDueAt).toISOString(), limit: 1, status: "pending" };
       log("quota_wait_start", state.quota_resume);
     }
-    const resultBranch = this.finishLead(endReason);
+    // Internal evidence runs stop before branch finalization.
+    const resultBranch = this.evidence ? undefined : this.finishLead(endReason);
     if (state.recovery) record(runDir, "end", String(state.rounds) + ":" + state.ended_at, { round: state.rounds, head: state.result_branch?.head }, {
       endReason, outcome, steps: state.steps, result: state.result_branch, next: endReason !== "done" ? "resume" : outcome === "completed" && project.pipeline.reviewer ? "review" : "stop",
     });

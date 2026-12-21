@@ -10,6 +10,7 @@ import { EFFORTS, type Effort, ERROR_KINDS, RUNTIMES, type ErrorKind, type Runti
 import type { ResultBranch } from "./worktree.js";
 import type { ReviewRecord, WorkerRef } from "./attribution.js";
 import type { UsageBaseline } from "./usage-normalize.js";
+import { EvidenceMarker } from "./solo-evidence-stage.js";
 import { WorkflowState } from "./solo-workflow.js";
 
 export const STATE_FILE = "state.json";
@@ -158,6 +159,7 @@ export interface RunState {
   review_reason?: string;
   review_rounds?: number;
   workflow?: WorkflowState;
+  verify_done?: z.infer<typeof EvidenceMarker>;
   solo_pin?: { runtime: Runtime; model?: string; effort?: Effort };
   /** Original task followed by distinct explicit requests. Absent on legacy runs. */
   deliveries?: string[];
@@ -321,6 +323,7 @@ const WireState = z
     review_reason: z.string().optional(),
     review_rounds: z.number().int().nonnegative().optional(),
     workflow: WorkflowState.optional(),
+    verify_done: EvidenceMarker.optional(),
     solo_pin: z.object({ runtime: z.enum(RUNTIMES), model: z.string().optional(), effort: z.enum(EFFORTS).optional() }).optional(),
     deliveries: z.array(z.string().regex(/^[a-f0-9]{64}$/)).min(1).optional(),
     verify: z.array(z.any()).optional(),
@@ -417,15 +420,16 @@ export function loadRunState(runDir: string): RunState {
   } catch (e) {
     throw new Error(`Run state is not valid JSON (${file}): ${(e as Error).message}`);
   }
-  if (raw && typeof raw === "object" && Object.hasOwn(raw, "verify_done"))
+  if (raw && typeof raw === "object" && Object.hasOwn(raw, "verify_done") && (!("schema_version" in raw) || raw.schema_version !== 6))
     throw new Error(`Unsupported verify_done marker in ${file}`);
   const parsed = WireState.safeParse(raw);
   if (!parsed.success) {
     const msg = parsed.error.issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`).join("; ");
     throw new Error(`Run state is invalid (${file}): ${msg}`);
   }
-  assertSupportedVersion(parsed.data.schema_version, STATE_SCHEMA_VERSION, file);
-  if ((parsed.data.schema_version === 5) !== Boolean(parsed.data.workflow)) throw new Error(`Invalid workflow marker in ${file}`);
+  const internal = parsed.data.schema_version === 6 && parsed.data.verify_done && parsed.data.solo_agent;
+  if (!internal) assertSupportedVersion(parsed.data.schema_version, STATE_SCHEMA_VERSION, file);
+  if ((parsed.data.schema_version === 5 || !!internal) !== Boolean(parsed.data.workflow)) throw new Error(`Invalid workflow marker in ${file}`);
   if (!parsed.data.recovery && fs.existsSync(path.join(runDir, "recovery", "index.json"))) {
     throw new Error("Missing recovery marker in run state");
   }
