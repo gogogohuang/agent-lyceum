@@ -35,12 +35,19 @@ it("reads accepted Solo evidence and detects drift", async ({ onTestFinished }) 
   const { historicalInvestigation } = await import("./fixtures/solo-evidence/historical.js");
   const { readEvidence } = await import("../web/src/server/evidence.js");
   const { readSnapshot } = await import("../src/solo-evidence-finalize.js");
-  const { dir, cleanup } = await historicalInvestigation();
+  const { prepareTask } = await import("../src/task.js");
+  const { dir, cleanup, task } = await historicalInvestigation();
   onTestFinished(cleanup);
+  const input = { cwd: dir, file: "task.md", runDir: path.join(dir, "../../admission") };
+  expect(() => prepareTask(input)).toThrow();
+  expect(prepareTask({ ...input, evidenceChecks: [] })).toMatchObject({ evidence: true, content: task });
   const state = JSON.parse(fs.readFileSync(path.join(dir, "state.json"), "utf8"));
   const { repo } = readSnapshot(dir, state.verify_done).binding.data;
   const read = async () => parseEvidence((await readEvidence(path.resolve(dir, "../../../.."), state.project, state.run_id, repo)).body, state.project, state.run_id);
-  expect(await read()).toMatchObject({ kind: "matrix", freshness: "current", mandatory: "PASS" });
+  expect(await read()).toMatchObject({
+    kind: "matrix", freshness: "current", mandatory: "PASS", canResume: true,
+    review: { required: false, approved: false, verdict: null }, delivery: { observed: false, eligible: false },
+  });
   const wrong = await readEvidence(path.resolve(dir, "../../../.."), state.project, state.run_id, dir);
   expect(wrong.body).toMatchObject({ kind: "blocked" });
   fs.appendFileSync(path.join(dir, "../../worktrees", state.run_id, state.solo_agent, "src/a"), "changed");

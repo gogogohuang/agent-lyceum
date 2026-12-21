@@ -8,6 +8,7 @@ import { join, resolve } from "node:path";
 import { expect, it, vi } from "vitest";
 import { historicalInvestigation } from "./fixtures/solo-evidence/historical.js";
 
+import * as admission from "../src/solo-evidence-admission.js";
 import * as snapshots from "../src/solo-evidence-finalize.js";
 import { replay } from "../src/solo-evidence-replay.js";
 
@@ -72,7 +73,10 @@ function offline(dir: string) {
 }
 
 it("checks archived independent approval offline", async ({ onTestFinished }) => {
-  const { dir, cleanup, task } = await historicalInvestigation(true, true);
+  // Historical implementation snapshots predate public admission of that workflow.
+  // Only fixture generation uses the parser directly. Replay runs in an unmocked subprocess.
+  const guard = vi.spyOn(admission, "enabledEvidencePolicy").mockImplementation(admission.parseEvidencePolicy);
+  const { dir, cleanup, task } = await historicalInvestigation(true, true).finally(() => guard.mockRestore());
   onTestFinished(cleanup);
   const { cli } = offline(dir);
   const file = join(dir, "state.json");

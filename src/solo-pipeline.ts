@@ -8,6 +8,7 @@ export interface LedgerView {
   /** The review's id and the digest of its stored reply; absent on a ledger line that predates reply files. */
   review_id?: string;
   reply_sha256?: string;
+  content?: string;
 }
 export type ReviewOutcome = "pass" | "exhausted" | "fail";
 export type NextStep = { step: "review" } | { step: "fix"; round: number } | { step: "finish"; review: ReviewOutcome };
@@ -16,10 +17,10 @@ export type NextStep = { step: "review" } | { step: "fix"; round: number } | { s
  * What the review loop does next, from the delivery ledger alone. `maxRounds` counts recorded reviews,
  * the same count `submitReview` uses for its retry-limit, so the two never disagree.
  */
-export function nextReviewStep(entries: readonly LedgerView[], o: { implRunId: string; head: string; maxRounds: number }): NextStep {
+export function nextReviewStep(entries: readonly LedgerView[], o: { implRunId: string; head: string; maxRounds: number; content?: string }): NextStep {
   const mine = entries.filter((x) => x.impl_run_id === o.implRunId);
   const used = mine.length;
-  const last = [...mine].reverse().find((x) => x.head === o.head);
+  const last = [...mine].reverse().find((x) => x.head === o.head && x.content === o.content);
   if (last?.verdict === "pass") return { step: "finish", review: "pass" };
   if (last?.verdict === "fail") return { step: "finish", review: "fail" };
   if (last?.verdict === "changes_requested") return used >= o.maxRounds ? { step: "finish", review: "exhausted" } : { step: "fix", round: used };
@@ -32,6 +33,7 @@ export interface LoopDeps {
   /** The run's result branch head now; undefined when nothing is committed. */
   readHead(): string | undefined;
   readLedger(): LedgerView[];
+  reportContent?(): string | undefined;
   submit(): Promise<{ ok: true; text: string } | { ok: false; detail: string }>;
   /** The stored full reply of a recorded review (`reviews/<review_id>.md`); undefined when it is missing or does not match its digest. */
   readReply(entry: LedgerView): string | undefined;
@@ -59,7 +61,8 @@ export async function driveReviewLoop(d: LoopDeps): Promise<LoopResult> {
     const head = d.readHead();
     if (!head) return skipped("not-committed");
     const ledger = d.readLedger(); // one snapshot: the next step and the reply entry below must come from the same entries
-    const next = nextReviewStep(ledger, { implRunId: d.implRunId, head, maxRounds: d.maxRounds });
+    const content = d.reportContent?.();
+    const next = nextReviewStep(ledger, { implRunId: d.implRunId, head, content, maxRounds: d.maxRounds });
     if (next.step === "finish") return { review: next.review, needsHumanReview: next.review !== "pass", rounds };
     if (next.step === "review") {
       stage.start("review", { head, round: rounds + 1 });
@@ -73,7 +76,7 @@ export async function driveReviewLoop(d: LoopDeps): Promise<LoopResult> {
       continue;
     }
     // From the stored reply of the latest review of this head, so a restart between review and fix loses nothing (spec 36 D-10).
-    const latest = ledger.filter((x) => x.impl_run_id === d.implRunId && x.head === head).at(-1);
+    const latest = ledger.filter((x) => x.impl_run_id === d.implRunId && x.head === head && x.content === content).at(-1);
     const reply = latest ? d.readReply(latest) : undefined;
     if (reply === undefined) return skipped("reply-missing");
     const blocking = parseFindings(reply).filter((x) => x.severity === "blocking" && x.scope === "in-scope");
@@ -86,7 +89,7 @@ export async function driveReviewLoop(d: LoopDeps): Promise<LoopResult> {
     }
     const after = d.readHead();
     stage.end("fix", { ok: true, head: after });
-    if (after === head) return skipped("fix-no-change");
+    if (after === head && content === d.reportContent?.()) return skipped("fix-no-change");
   }
   return skipped("loop-guard");
 }

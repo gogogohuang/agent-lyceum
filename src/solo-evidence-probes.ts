@@ -11,7 +11,7 @@ import { evidenceGit } from "./worktree.js";
 const id = z.string().regex(/^[\w.:-]{1,100}$/);
 const sha = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
-const plan = z.strictObject({
+export const probePlan = z.strictObject({
   overlayDigest: digest,
   commands: z.array(z.strictObject({
     name: id, run: z.string().min(1), timeout_sec: z.number().int().min(1).max(7200),
@@ -21,7 +21,7 @@ const plan = z.strictObject({
   })).max(64),
   cases: z.array(id).max(64),
 });
-type Input = z.infer<typeof plan> & { policy: EvidencePolicy; binding: EvidenceBinding };
+type Input = z.infer<typeof probePlan> & { policy: EvidencePolicy; binding: EvidenceBinding };
 type Phase = "commit"|"tip"|"red"|"green"|"risk"|"retest"|"mutation"|"restore"|"machine";
 export type ProbeRequest = {
   bindingId: string; phase: Phase; sha: string; tree: string; fixturesDigest: string;
@@ -44,17 +44,37 @@ function requireValid(ok: boolean, reason: string) {
   if (!ok) throw Error(reason);
 }
 
-function requests(input: Input) {
+const targets = probePlan.omit({commands:true});
+type Targets = z.infer<typeof targets>;
+type Lookup = (...args:string[])=>string;
+
+export function probeRequests(input: Input) {
+  return livePlan(input,{});
+}
+
+function livePlan(input:Input, facts:Record<string,string>) {
   const {policy,binding,...raw} = input;
-  const {commands,overlayDigest,cases,findings} = plan.parse(raw);
+  const {commands,overlayDigest,cases,findings} = probePlan.parse(raw);
   const {data,bindingId} = binding;
-  const {sourceSha,baseSha,fixturesDigest} = data;
+  const {fixturesDigest} = data;
   requireValid(bindEvidence(policy,data).bindingId === bindingId &&
     fixturesDigest === digestOf([data.tree,policy.fixtures]) &&
     isDeepStrictEqual(data.commands,commands.map(c=>({id:c.name,digest:digestOf(c)}))), "Stale probe inputs");
+  return buildRequests(policy,binding,{overlayDigest,cases,findings},(...args)=>{
+    const key = digestOf(args);
+    const value = evidenceGit(data.repo,undefined,args).trim();
+    // Record only presence of intent, never commit message text.
+    facts[key] = args[0]==="show" ? (value ? "present" : "") : value;
+    return facts[key]!;
+  });
+}
+
+function buildRequests(policy:EvidencePolicy,binding:EvidenceBinding,plan:Targets,git:Lookup) {
+  const {data,bindingId} = binding;
+  const {sourceSha,baseSha,fixturesDigest} = data;
+  const {overlayDigest,cases,findings} = plan;
   requireValid(new Set(cases).size === cases.length && new Set(findings.map(f=>f.id)).size === findings.length &&
     (!cases.length || policy.kind==="investigation") && (!findings.length || policy.kind==="code-review"),"Invalid probe targets");
-  const git = (...args:string[]) => evidenceGit(data.repo,undefined,args).trim();
   function treeOf(commit:string) {
     requireValid(git("rev-parse","--verify",commit+"^{commit}")===commit,"Invalid probe commit");
     return sha.parse(git("rev-parse",commit+"^{tree}"));
@@ -124,9 +144,8 @@ function checked(request: ProbeRequest, raw: unknown) {
 
 export function validateProbes(input: Input, raw: unknown) {
   try {
-    const expected = requests(input);
-    return Array.isArray(raw) && raw.length===expected.length &&
-      expected.every((request,i)=>isDeepStrictEqual(raw[i],checked(request,raw[i]?.result)));
+    const expected = probeRequests(input);
+    return matches(expected,raw);
   } catch { return false; }
 }
 
@@ -136,7 +155,7 @@ export function runProbes(input: Input, isolated?: IsolatedProbe) {
   try {
     if (!isolated) throw Error("OS isolation unavailable");
     const commands = structuredClone(input.commands);
-    for (const request of requests(input)) {
+    for (const request of probeRequests(input)) {
       at = request.phase+" "+request.check+" #"+request.seq;
       const command = commands.find(c=>c.name===request.check)!;
       receipts.push(checked(request,isolated(structuredClone(request),{...command})));
@@ -145,6 +164,43 @@ export function runProbes(input: Input, isolated?: IsolatedProbe) {
   } catch {
     return {status:"BLOCKED" as const,reason:isolated ? "Invalid or unavailable probe at "+at : "OS isolation unavailable",receipts};
   }
+}
+
+function matches(expected:ProbeRequest[], raw:unknown) {
+  return expected.length>0 && Array.isArray(raw) && raw.length===expected.length &&
+    expected.every((request,i)=>isDeepStrictEqual(raw[i],checked(request,raw[i]?.result)));
+}
+
+const receiptLimit = 8388608;
+
+// Only the dispatcher freezes this pin in the trusted stage journal, separately
+// from the sidecar. Never accept a pin supplied by the sidecar itself.
+export function serializeProbes(input:Input,out:ReturnType<typeof runProbes>) {
+  const facts:Record<string,string> = {};
+  requireValid(out.status==="PASS" && matches(livePlan(input,facts),out.receipts),"Incomplete probe evidence");
+  const {overlayDigest,cases,findings} = input;
+  const bytes = JSON.stringify({version:1,plan:{overlayDigest,cases,findings},facts,receipts:out.receipts});
+  requireValid(Buffer.byteLength(bytes)<=receiptLimit,"Probe receipt limit");
+  return {bytes,pin:digestOf(bytes)};
+}
+
+export function replayProbes(policy:EvidencePolicy,binding:EvidenceBinding,bytes:string,pin:string):boolean {
+  try {
+    if(typeof bytes!=="string" || Buffer.byteLength(bytes)>receiptLimit || digestOf(bytes)!==pin ||
+      bindEvidence(policy,binding.data).bindingId!==binding.bindingId) return false;
+    const proof = z.strictObject({
+      version:z.literal(1),plan:targets,facts:z.record(digest,z.string().max(9000)),
+      receipts:z.array(z.unknown()).min(1).max(256),
+    }).parse(JSON.parse(bytes));
+    if(!binding.data.commands.length || binding.data.commands.length>32 ||
+      binding.data.fixturesDigest!==digestOf([binding.data.tree,policy.fixtures])) return false;
+    const expected = buildRequests(policy,binding,proof.plan,(...args)=>{
+      const value = proof.facts[digestOf(args)];
+      if(value===undefined) throw Error("Missing probe fact");
+      return value;
+    });
+    return matches(expected,proof.receipts);
+  } catch { return false; }
 }
 
 type Overlay = { path: string; content: string }[];
@@ -168,7 +224,8 @@ function snapshot(repo:string, root:string, tree:string, overlay:Overlay) {
     const m = /^(100644|100755) blob ([a-f0-9]+) +([0-9]+)\t(.+)$/.exec(line);
     if(!m || Number(m[3])>1048576) throw Error("Unsupported tree entry");
     if(overlay.some(o=>o.path===m[4])) continue;
-    const content = git("cat-file","blob",m[2]!);
+    let content = git("cat-file","blob",m[2]!);
+    if(Buffer.byteLength(content)+1===Number(m[3])) content+="\n";
     requireValid(Buffer.byteLength(content)===Number(m[3]),"Changed blob");
     write(m[4]!,content,m[1]==="100755"?0o755:0o644);
   }

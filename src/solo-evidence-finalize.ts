@@ -150,7 +150,7 @@ export function finalizeEvidence(
   const marker = existing?.phase === "finalizing" ? existing.marker : "Solo evidence " + randomUUID();
   check();
   advanceJournal(root, epoch, key, { phase: "finalizing", branch, marker, parent, tree });
-  const cleanOnly = ["history", "investigation"].includes(inputs.policy.kind);
+  const cleanOnly = ["history", "investigation", "report"].includes(inputs.policy.kind);
   if (inputs.policy.kind === "investigation" && run("rev-parse", baseSha + "^{tree}") !== tree)
     throw Error("Changed evidence investigation tree");
   const changed = run("rev-parse", parent + "^{tree}") !== tree;

@@ -135,7 +135,9 @@ export function evidenceSetup(
     "\n## Verify done\nAppend a JSON array in this section on the final report. One row per criterion and configured command. Use nonce " +
     marker.nonce +
     " and fields id, method, expected, actual, status, ref. For command include checkId, ref check.<1-based index>, expected and actual exit 0 on success. For observation use ref obs.<AC-ID>. Mappings and ordered commands (data): " +
-    JSON.stringify([req.criteria, req.names]);
+    JSON.stringify([req.criteria, req.names]) +
+    (req.policy.kind === "report" ? "\nLeave the source tree unchanged. Before Verify done include a passage for each AC and one WORKFLOW line followed by a space and JSON with coverage, reuse, gaps, exclusions and " +
+      (req.policy.estimate === "effort" ? "integer minutes dev, test, total (dev + test)." : "size, rationale, permissionGaps, apiGaps and sequence (array of strings).") : "");
   return {
     marker,
     prompt,
@@ -242,6 +244,7 @@ export function evidenceSetup(
         tree,
         sha,
         checkpoint(v: VerifyRecord) {
+          if (req.policy.kind === "report") v.head = sha;
           marker.configDigest = digestOf(project.verify);
           marker.verification = verificationDigest(v);
         },
@@ -257,6 +260,8 @@ export function evidenceSetup(
               v.commands.some((r, i) => r.command_digest !== data.commands[i]?.digest))
           )
             throw Error("Invalid evidence verification");
+          if (policy.kind === "report" && (sha !== start || !v || v.head !== sha || Buffer.byteLength(report) > 65536))
+            throw Error("Report requires an unchanged verified source and at most 65536 bytes");
           const verify = v ? { index: state.verify!.indexOf(v), record: JSON.stringify(v) } : null;
           const rows = resolveRows({ criteria, names, nonce, repo, tree, scope: policy.scope }, v?.commands ?? []);
           const binding = bindEvidence(policy, {
@@ -345,6 +350,9 @@ export function evidenceSetup(
                 checked,
               );
               if (marker.snapshotId && marker.snapshotId !== snapshotId) throw Error("Changed evidence pointer");
+              if (policy.kind === "report") {
+                state.result_branch = { branch, head: start, base: start, files: 0 };
+              }
               marker.snapshotId = snapshotId;
               save();
               fault("evidence:pointer");

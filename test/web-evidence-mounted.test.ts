@@ -90,7 +90,57 @@ describe.skipIf(!hasDom())("mounted Solo actions (requires jsdom)", () => {
     vi.unstubAllGlobals();
   });
 
-  it("refreshes real history GET through the mounted panel", async ({ onTestFinished }) => {
+  it("refreshes an admitted investigation using only GET and fails closed", async ({ onTestFinished }) => {
+    vi.useRealTimers();
+    const { historicalInvestigation } = await import("./fixtures/solo-evidence/historical.js");
+    const { dir, cleanup } = await historicalInvestigation();
+    onTestFinished(cleanup);
+    const state = loadRunState(dir);
+    const { repo } = snapshots.readSnapshot(dir, state.verify_done!).binding.data;
+    const { ProjectView } = await import("../web/src/client/ProjectView.js");
+    const requests: string[] = [];
+    let complete!: () => void;
+    const waitForGet = () => new Promise<void>(resolve => { complete = resolve; });
+    const initial = waitForGet();
+    let denied = false;
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      requests.push(init?.method ?? "GET");
+      if (denied) return new Response(null, { status: 403 });
+      let body = "";
+      let status = 500;
+      await handleApi({ method: init?.method ?? "GET" } as http.IncomingMessage, {
+        writeHead(code: number) { status = code; }, end(text: string) { body = text; },
+      } as unknown as http.ServerResponse, new URL(url, "http://localhost"),
+      { home: join(dir, "../../../.."), projectDir: () => repo } as unknown as ConsoleDeps);
+      complete();
+      return new Response(body, { status });
+    });
+    const frame = modeFrame({ runs: { historical: report("historical") } } as unknown as WatchFrame, "solo");
+    await act(async () => root.render(createElement(ProjectView, {
+      mode: "solo", name: state.project, frame, runId: state.run_id, live: "up", now: 0, onRun: vi.fn(),
+    })));
+    await act(async () => { await initial; });
+    expect(document.body.textContent).toContain("免審");
+    expect(document.body.textContent).toContain("未達交付條件");
+    expect(button("續跑／追問").disabled).toBe(false);
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="驗證時間軸"] button:last-child')!.click());
+    document.querySelector<HTMLElement>("tbody summary")!.click();
+    expect(document.querySelector("details[open]")?.textContent).toContain("obs.AC-01");
+    write(join(dir, "result.md"), "changed");
+    const refresh = waitForGet();
+    await click("重新驗證證據");
+    await act(async () => { await refresh; });
+    expect(document.body.textContent).toContain("執行紀錄、環境或工作區已變更");
+    expect(document.body.textContent).not.toContain("符合交付條件");
+    expect(button("續跑／追問").disabled).toBe(true);
+    denied = true;
+    await click("重新驗證證據");
+    expect(document.body.textContent).toContain("授權失效");
+    expect(button("續跑／追問").disabled).toBe(true);
+    expect(requests).toEqual(["GET", "GET", "GET"]);
+  }, 15000);
+
+  it("refreshes history GET (fixture bypasses admission only during creation)", async ({ onTestFinished }) => {
     vi.useRealTimers();
     const { EvidencePanel } = await import("../web/src/client/EvidencePanel.js");
     const env = makeEnv();

@@ -5,7 +5,7 @@ import path from "node:path";
 import { afterAll, expect, it } from "vitest";
 import { digestOf } from "../src/review-evidence.js";
 import { bindEvidence, type EvidencePolicy } from "../src/solo-evidence.js";
-import { macProbe, runProbes, validateProbes, type ProbeRequest } from "../src/solo-evidence-probes.js";
+import { replayProbes, serializeProbes, macProbe, runProbes, validateProbes, type ProbeRequest } from "../src/solo-evidence-probes.js";
 
 const repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "probes-")));
 afterAll(() => fs.rmSync(repo, { recursive: true }));
@@ -46,6 +46,12 @@ it("orders every history check and repeats tip",()=>{
   if(out.status!=="PASS") throw Error(out.reason);
   expect(out.receipts.map(r=>r.request.sha)).toEqual([middle,sourceSha,sourceSha]);
   expect(validateProbes(i,JSON.parse(JSON.stringify(out.receipts)))).toBe(true);
+  const {bytes,pin} = serializeProbes(i,out);
+  expect(replayProbes(i.policy,i.binding,bytes,pin)).toBe(true);
+  const proof = JSON.parse(bytes);
+  proof.receipts.pop();
+  const partial = JSON.stringify(proof);
+  expect(replayProbes(i.policy,i.binding,partial,digestOf(partial))).toBe(false);
   expect(validateProbes(i,out.receipts.reverse())).toBe(false);
 });
 it("requires red, green and named risks with unchanged commands",()=>{

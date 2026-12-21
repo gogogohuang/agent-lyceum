@@ -148,7 +148,7 @@ export function evidenceError(
   report?.({ required: target.required.length, passed: e.checks.filter(c => c.result === "pass").length, failed: e.checks.filter(c => c.result === "fail").length }, e.checks);
 }
 
-export function storedError(dir: string, entry: LedgerEntry, target: Target, repo: string, commandCount: number, report?: ReportChecks, state?: RunState): string | undefined {
+export function storedError(dir: string, entry: LedgerEntry, target: Target, repo: string, commandCount: number, report?: ReportChecks, state?: RunState, prior?: LedgerEntry[]): string | undefined {
   if (
     entry.v !== 2 ||
     !entry.evidence ||
@@ -175,7 +175,9 @@ export function storedError(dir: string, entry: LedgerEntry, target: Target, rep
   )
     return "review metadata mismatch";
   try {
-    return workflowReview(dir, state, target.head, repo)?.check(text) ?? evidenceError(text, entry.verdict, target, id, repo, commandCount, report);
+    const workflow = workflowReview(dir, state, target.head, repo, prior);
+    if (JSON.stringify(workflow?.receipt) !== JSON.stringify(entry.evidence.report)) return "Missing report prompt receipt";
+    return workflow?.check(text) ?? evidenceError(text, entry.verdict, target, id, repo, commandCount, report);
   } catch (error) {
     return "Workflow proof unavailable: " + String(error).slice(0, 200);
   }

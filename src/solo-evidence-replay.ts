@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { reportReview } from "./solo-evidence-proof.js";
 import { validateSnapshot } from "./solo-evidence-finalize.js";
 import { EvidenceMarker } from "./solo-evidence-stage.js";
 
@@ -43,7 +44,7 @@ function archive(root: string) {
 }
 
 function checkReview(root: string, read: (name: string) => string, state: RunState,
-  data: EvidenceInputs, record: VerifyRecord | undefined, required: boolean) {
+  data: EvidenceInputs, record: VerifyRecord | undefined, required: boolean, reportKind: boolean) {
   const invalid = () => { throw new ArchiveError("Invalid archived review"); };
   if (state.reviews !== undefined && (!Array.isArray(state.reviews) || state.reviews.length)) invalid();
   const dir = path.join(root, "reviews");
@@ -81,15 +82,46 @@ function checkReview(root: string, read: (name: string) => string, state: RunSta
       !writers.size || writers.has(undefined) || [...writers].sort().join(",") !== entry.impl_runtime ||
       !RUNTIMES.some(rt => rt === entry.reviewer_runtime && !writers.has(rt))) return invalid();
 
-  const checks = reviewCriteria([data.task, ...data.followups].map(t => ({ label: "task", bytes: Buffer.from(t) })));
+  const delivery = entries.filter(row => row.delivery_id === entry.delivery_id);
+  if (delivery.length > 2 || (reportKind && state.reopened?.at(-1)?.review_fix && delivery.length !== 2)) invalid();
+  let previousEpoch = 0;
   for (const [i, row] of entries.entries()) {
     if (row.impl_run_id !== data.run || row.attempt_no !== i + 1 || row.v !== 2 || !row.evidence ||
         !/^[\w-][\w.-]*$/.test(row.review_id) || row.head !== row.verify_head ||
         row.raw_verdict !== row.verdict || row.verdict_adjusted !== false) return invalid();
-    if (row.delivery_id === entry.delivery_id) {
-      if (row !== entry && (row.head === entry.head || row.verdict === "pass" || row.base !== entry.base)) invalid();
-    } else if (!row.delivery_id || !state.deliveries?.includes(row.delivery_id)) invalid();
     const text = read("reviews/" + row.review_id + ".md");
+    let documents = [data.task, ...data.followups];
+    const receipt = row.evidence.report;
+    if (reportKind) {
+      if (!receipt || receipt.epoch <= previousEpoch || receipt.epoch > data.epoch ||
+          (row === entry && receipt.epoch !== data.epoch)) return invalid();
+      previousEpoch = receipt.epoch;
+      const get = (name: string) => read(`evidence/${receipt.epoch}/${receipt.snapshotId}/${name}`);
+      const frozen = validateSnapshot(receipt, get("report.md"), get("inputs.json"), get("matrix.json"), get("manifest.json"));
+      const target = frozen.binding.data;
+      const review = reportReview(frozen, receipt.snapshotId);
+      documents = documents.slice(0, receipt.epoch);
+      const verified = state.verify?.[row.evidence.verify_index - 1];
+      if (!equal(review.receipt, receipt) || review.check(text) || target.run !== data.run ||
+          target.repo !== data.repo || target.baseSha !== row.base || target.sourceSha !== row.head ||
+          target.tree !== row.evidence.tree || !equal(documents, [target.task, ...target.followups]) ||
+          !verified?.passed || verified.input_digest !== row.input_digest || digestOf(verified) !== row.evidence.verify_digest ||
+          target.verifyIndex !== row.evidence.verify_index - 1 || frozen.verify !== JSON.stringify(verified) ||
+          read("done-" + receipt.epoch + ".md") !== frozen.report || !equal(target.criteria,
+            criteriaFor(documents, target.commands.map(c => c.id)).map(({ id, label }) => ({ id, label }))) ||
+          !equal(frozen.policy, parseEvidencePolicy(data.task, target.commands.map(c => c.id))) ||
+          (row === entry && !equal(target, data))) invalid();
+    } else if (receipt) invalid();
+    const checks = reviewCriteria(documents.map(t => ({ label: "task", bytes: Buffer.from(t) })));
+    if (row.delivery_id === entry.delivery_id) {
+      if (row !== entry) {
+        if (row.verdict === "pass" || row.base !== entry.base) invalid();
+        if (reportKind) {
+          if (row.verdict !== "changes_requested" || receipt?.content === entry.evidence.report?.content ||
+              row.head !== entry.head) invalid();
+        } else if (row.head === entry.head) invalid();
+      }
+    } else if (!row.delivery_id || !state.deliveries?.includes(row.delivery_id)) invalid();
     if (row.reply_sha256 !== createHash("sha256").update(text).digest("hex") ||
         !equal(row.findings, countFindings(parseFindings(text)))) invalid();
     checkReply(text, row.verdict, { head: row.head, tree: row.evidence.tree, input_digest: row.input_digest,
@@ -128,7 +160,8 @@ export function replay(directory: string) {
     const { binding, matrix, report, policy, rows, submitted, verify } = validateSnapshot(pointer, get("report.md"), get("inputs.json"), get("matrix.json"), get("manifest.json"));
     const data = binding.data;
     if (typeof state.solo_agent !== "string" || !state.solo_agent ||
-      (!matrix.review.required && (pointer.initial !== data.sourceSha || state.workflow?.name !== "investigate")) || data.run !== state.run_id || data.delivery !== String(pointer.epoch) ||
+      (policy.kind === "investigation" && (pointer.initial !== data.sourceSha || state.workflow?.name !== "investigate")) ||
+      (policy.kind === "report" && (!state.result_branch || data.baseSha !== data.sourceSha || state.workflow?.name !== "feature")) || data.run !== state.run_id || data.delivery !== String(pointer.epoch) ||
       state.outcome !== "completed" || state.end_reason !== "done") blockers.push("state.json mismatch");
     if (task !== data.task) blockers.push("task.md mismatch");
     if (result !== report) blockers.push("result.md mismatch");
@@ -208,7 +241,7 @@ export function replay(directory: string) {
       throw new ArchiveError("Invalid indexed verification");
 
     try {
-      checkReview(root, read, state, data, record, matrix.review.required);
+      checkReview(root, read, state, data, record, matrix.review.required, policy.kind === "report");
       if (matrix.review.required) matrix.review = { required: true, completed: true, approved: true, verdict: "pass" };
     } catch {
       blockers.push("Missing, stale or conflicting archived review evidence");
