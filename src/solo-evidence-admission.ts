@@ -37,6 +37,14 @@ export function parseEvidencePolicy(text: string, configured: readonly string[])
   if (doc) return parsePolicy(doc.toJS({ maxAliasCount: 0 }).verify_done, beginWorkflow(text)?.name, configured);
 }
 
+export function enabledEvidencePolicy(text: string, configured: readonly string[]) {
+  const policy = parseEvidencePolicy(text, configured);
+  if (!policy) return;
+  if (policy.kind !== "investigation" || policy.fixtures.length || policy.risks.length)
+    throw Error("Unsupported verify_done workflow, fixtures or risks");
+  return policy;
+}
+
 export function refuseEvidence(text: string): void {
   if (evidenceHeader(text)) throw new Error("verify_done is not enabled");
 }

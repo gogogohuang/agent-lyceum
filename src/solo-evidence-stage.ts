@@ -11,7 +11,7 @@ import type { RunState, VerifyRecord } from "./run-store.js";
 import { collectRequirements, inputDigest } from "./review-input.js";
 import { stageEvidence, workflowFinal, workflowStage } from "./solo-workflow.js";
 import { bindEvidence, evaluate } from "./solo-evidence.js";
-import { parseEvidencePolicy } from "./solo-evidence-admission.js";
+import { enabledEvidencePolicy } from "./solo-evidence-admission.js";
 import { criteriaFor, resolveRows } from "./solo-evidence-criteria.js";
 import { readJournal, advanceJournal } from "./solo-evidence-journal.js";
 
@@ -54,7 +54,7 @@ function documents(dir: string, count: number) {
 function requirements(project: ResolvedProject, dir: string, docs: string[]) {
   const commands = (project.verify?.commands ?? []).map((c) => ({ id: c.name, digest: digestOf(c) }));
   const names = commands.map((c) => c.id);
-  const policy = parseEvidencePolicy(docs[0]!, names);
+  const policy = enabledEvidencePolicy(docs[0]!, names);
   if (!policy) throw Error("Missing verify_done policy");
   const criteria = criteriaFor(docs, names);
   const repo = fs.realpathSync(project.dir);

@@ -64,17 +64,45 @@ describe.skipIf(!hasDom())("selected Solo matrix (requires jsdom)", () => {
     const { createRoot } = await import("../web/node_modules/react-dom/client.js");
     root = createRoot(document.querySelector("main")!);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    await show("p", "r");
+    await reply(matrix);
+  });
+
+  async function show(name: string, runId: string) {
     const { ProjectView } = await import("../web/src/client/ProjectView.js");
     const r = { agents: [], run: {
-      run_id: "r", solo_agent: "dev", state: "ended", rounds: 1, wakes: [], active: {},
+      run_id: runId, solo_agent: "dev", state: "ended", rounds: 1, wakes: [], active: {},
       output_tokens: 0, started_at: "2026-01-01T00:00:00Z", outcome: "completed",
       end_reason: "done", outcome_verified: true, review: "pass",
     } };
-    const frame = modeFrame({ runs: { r } } as unknown as WatchFrame, "solo");
+    const frame = modeFrame({ runs: { [runId]: r } } as unknown as WatchFrame, "solo");
     await act(async () => root.render(createElement(ProjectView, {
-      mode: "solo", name: "p", frame, runId: "r", live: "up", now: 0, onRun: vi.fn(),
+      mode: "solo", name, frame, runId, live: "up", now: 0, onRun: vi.fn(),
     })));
-    await reply(matrix);
+  }
+
+  it("mounts real accepted output and rechecks a changed task", async ({ onTestFinished }) => {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const { historicalInvestigation } = await import("./fixtures/solo-evidence/historical.js");
+    const { readEvidence } = await import("../web/src/server/evidence.js");
+    const { dir, cleanup } = await historicalInvestigation();
+    onTestFinished(cleanup);
+    const read = async () => (await readEvidence(path.resolve(dir, "../../../.."), "demo", "historical")).body;
+    await show("demo", "historical");
+    await reply(await read());
+    expect(rows()[0]).toContain("AC-01");
+    await click("1 · evidence");
+    expect(rows()).toEqual([]);
+    await click("2 · cause-report");
+    await act(async () => panel().querySelector<HTMLElement>("tbody summary")!.click());
+    expect(panel().querySelector("details[open]")?.textContent).toContain("obs.AC-01");
+    expect(button("續跑／追問").matches(":disabled")).toBe(false);
+    fs.appendFileSync(path.join(dir, "task.md"), "changed");
+    await refresh();
+    await reply(await read());
+    expect(panel().textContent).toContain("BLOCKED");
+    expect(button("續跑／追問").matches(":disabled")).toBe(true);
   });
 
   afterEach(async () => {

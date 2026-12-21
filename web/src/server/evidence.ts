@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { parseEvidence } from "../client/evidence.js";
 import path from "node:path";
 
 const LIMIT = 4 * 1024 * 1024;
@@ -35,8 +36,10 @@ function evaluate(bytes: Buffer, project: string, run: string) {
   if (state?.project !== project || state.run_id !== run || typeof state.solo_agent !== "string" || !state.solo_agent.trim()) {
     throw Error("Invalid Solo target");
   }
-  // Replace with the read-only manifest evaluator when available.
-  if (state.schema_version === 6) return "尚未接上驗證清單，無法確認交付。";
+  if (state.schema_version === 6) {
+    if (!state.verify_done?.snapshotId || state.verify_done.phase !== "accepted") throw Error("Missing evidence");
+    return { pointer: state.verify_done, stages: state.workflow.accepted.map((entry: { stage: string }) => entry.stage) };
+  }
   const version = state.schema_version === undefined ? 1 : state.schema_version;
   if (![1, 2, 3, 4, 5].includes(version) || "verify_done" in state) throw Error("Invalid version");
   if (version === 5) {
@@ -61,7 +64,42 @@ function evaluate(bytes: Buffer, project: string, run: string) {
   return undefined;
 }
 
-export function readEvidence(home: string, project: string, run: string) {
+// Web and CLI compile into separate roots. Load the matching sibling at runtime.
+async function live(home: string, project: string, run: string, { pointer, stages }: { pointer: { snapshotId: string }; stages: string[] }, repo?: string) {
+  const root = path.join(home, "projects", project, "runs", run);
+  const prefix = import.meta.url.includes("/web/dist/") ? "../../../dist/src/" : "../../../src/";
+  const core = (name: string) => import(prefix + name + ".js");
+  const [{ readSnapshot }, { replay }, { resolveProject }, { digestOf }, { evidenceGit }] =
+    await Promise.all(["solo-evidence-finalize", "solo-evidence-replay", "config", "review-evidence", "worktree"].map(core));
+  const { binding, matrix, policy } = readSnapshot(root, pointer);
+  const { data, bindingId, requirementsDigest } = binding;
+  const { sourceSha, dependenciesDigest, environmentDigest, fixturesDigest, epoch } = data;
+  const archived = replay(root);
+  const config = resolveProject(home, project);
+  const commands = (config.verify?.commands ?? []).map((c: { name: string }) => ({ id: c.name, digest: digestOf(c) }));
+  const git = (...args: string[]) => evidenceGit(config.dir, undefined, args).trim();
+  const current = archived.status === "PASS" && archived.sourceSha === sourceSha &&
+    data.repo === fs.realpathSync(config.dir) && (!repo || data.repo === fs.realpathSync(repo)) &&
+    digestOf(commands) === digestOf(data.commands) &&
+    environmentDigest === digestOf([process.versions, process.platform, process.arch]) &&
+    git("rev-parse", "HEAD") === sourceSha && git("rev-parse", "HEAD^{tree}") === data.tree &&
+    !git("--no-optional-locks", "status", "--porcelain", "--untracked-files=normal");
+  const blockers = current ? [] : ["執行紀錄、環境或工作區已變更，請重新確認。"];
+  const review = current ? archived.matrix.review : matrix.review;
+  // Only the final accepted stage carries the submitted matrix.
+  const timeline = stages.map((stage, i) => ({
+    seq: i + 1, stage, status: "PASS",
+    rowIds: i === stages.length - 1 ? matrix.rows.map((row: { id: string }) => row.id) : [],
+  }));
+  return {
+    ...matrix, kind: "matrix", snapshotId: pointer.snapshotId,
+    epoch, bindingId, sourceSha, scope: policy.scope, requirementsDigest, dependenciesDigest,
+    environmentDigest, fixturesDigest, timeline, review, blockers, canReverify: true, canResume: current,
+    mandatory: current ? matrix.mandatory : "BLOCKED", freshness: current ? "current" : "stale",
+  };
+}
+
+export async function readEvidence(home: string, project: string, run: string, repo?: string) {
   const target = { version: 1, project, run };
   const blocked = (reason: string) => ({
     status: 200, body: { ...target, kind: "blocked", blockers: [reason], canResume: false, canReverify: true },
@@ -70,13 +108,14 @@ export function readEvidence(home: string, project: string, run: string) {
   try {
     const first = snapshot(home, project, run);
     if (!first) return { status: 404, body: { error: "找不到執行紀錄。" } };
-    const reason = evaluate(first, project, run);
+    const pointer = evaluate(first, project, run);
+    const view = pointer ? await live(home, project, run, pointer, repo) : { kind: "legacy" };
     try {
       if (!snapshot(home, project, run)?.equals(first)) return changed;
     } catch {
       return changed;
     }
-    return reason ? blocked(reason) : { status: 200, body: { ...target, kind: "legacy" } };
+    return { status: 200, body: parseEvidence({ ...target, ...view }, project, run) };
   } catch {
     return blocked("無法確認 Solo 狀態，請檢查 state.json。");
   }

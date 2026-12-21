@@ -282,7 +282,7 @@ async function continueRun(pr: ResolvedProject, dir: string, runId: string, foll
     console.log(`Project ${pr.name} — repo ${pr.dir}`);
     if (followup) console.log(`Reopening run ${runLabel(state)} (follow-up ${(state.reopened?.length ?? 0) + 1}): ${firstLine(followup.text)}`);
     else console.log(`Resuming run ${runLabel(state)} (${state.end_reason ?? "interrupted"}) at round ${roundsLabel(state.rounds, roundLimit(state, pr.dispatcher.max_rounds))}: ${state.task_summary}`);
-    return await runTeam({ project: pr, resume: state, plan, runDir: dir, signal: cancel.signal, followup, reviewFix: !!reviewLease });
+    return await runTeam({ project: pr, resume: state, evidenceLease: state.schema_version === 6 ? lease : undefined, plan, runDir: dir, signal: cancel.signal, followup, reviewFix: !!reviewLease });
   } finally {
     cancel.dispose();
     if (!reviewLease) lease.release();
@@ -453,12 +453,14 @@ program
       let summary: RunSummary;
       const cancel = cancelOnSignals();
       try {
-        const prepared = prepareTask({ text: task, file: opts.taskFile, cwd: process.cwd(), runDir });
+        const prepared = prepareTask({ text: task, file: opts.taskFile, cwd: process.cwd(), runDir,
+          evidenceChecks: soloAgent && checked.pipeline.enabled && !opts.tidy
+            ? (checked.verify?.commands ?? []).map(c => c.name) : undefined });
         console.log(`Project ${pr.name} — repo ${pr.dir}${soloAgent ? ` — solo: ${soloAgent}` : ""}`);
         console.log(`Task: ${prepared.source === "file" ? `file ${prepared.sourcePath}` : "text"} (${prepared.bytes} bytes${prepared.inline ? "" : ", passed by reference"})`);
         if (prepared.source === "file") for (const w of lintTaskContent(prepared.content)) console.error(`warning: task file ${w}`);
         const name = chosenName ?? uniqueName(slugify(taskMessageBody(prepared).subject), taken);
-        summary = await runTeam({ project: pr, isolated, name, plan, task: prepared, runDir, soloAgent, team: opts.team, tidy: opts.tidy, startCheckout, signal: cancel.signal });
+        summary = await runTeam({ project: pr, isolated, name, plan, task: prepared, evidenceLease: prepared.evidence ? lease : undefined, runDir, soloAgent, team: opts.team, tidy: opts.tidy, startCheckout, signal: cancel.signal });
       } finally {
         cancel.dispose();
         lease.release();

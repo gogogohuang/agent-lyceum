@@ -11,6 +11,21 @@ const taskText = (value = policy) => `---\nworkflow: feature\nverify_done: ${val
 
 const aliasTask = "---\nworkflow: feature\nkey: &k verify_done\n*k : null\n---\nBuild";
 
+it("admits a validated public investigation without rewriting task bytes", () => {
+  const env = makeEnv();
+  try {
+    const runDir = path.join(env.root, "public");
+    const text = "---\nworkflow: investigate\nverify_done: {version: 1, kind: investigation, scope: [src], checks: [], fixtures: [], risks: []}\n---\n## Acceptance criteria\n- AC-01 Confirm | {\"path\":\"src/a\",\"start\":1,\"end\":1,\"expected\":\"abc\"}";
+    const input = { cwd: env.root, runDir, evidenceChecks: [] };
+    expect(() => prepareTask({ ...input, text: text.split("##")[0] })).toThrow();
+    expect(fs.existsSync(runDir)).toBe(false);
+    const task = prepareTask({ ...input, text });
+    expect(fs.readFileSync(task.copyPath, "utf8")).toBe(text);
+  } finally {
+    env.cleanup();
+  }
+});
+
 it.each([
   ["alias", aliasTask],
   ["escaped alias", aliasTask.replace("verify_done", '"verify\\u005fdone"')],

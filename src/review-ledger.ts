@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { isCommitId } from "./attribution.js";
-import { appendJsonLine } from "./fs-util.js";
+import { appendJsonLine, atomicWrite } from "./fs-util.js";
 import { projectPaths } from "./paths.js";
 import { withMutexFile } from "./project-lock.js";
 
@@ -62,7 +62,7 @@ export class LedgerCorruptError extends Error {
 export class ReviewLimitError extends Error {}
 
 /** Append one entry under an exclusive lock, in one write. A corrupt ledger throws `LedgerCorruptError`; a `review_id` already in the file is a replay and throws `replayed`. */
-export function appendEntry(file: string, entry: LedgerEntry, soloLimit?: number): void {
+export function appendEntry(file: string, entry: LedgerEntry, soloLimit?: number, archiveDir?: string): void {
   const parsed = LedgerEntrySchema.parse(entry);
   withMutexFile(`${file}.lock`, () => {
     const cur = readLedger(file);
@@ -72,6 +72,11 @@ export function appendEntry(file: string, entry: LedgerEntry, soloLimit?: number
       throw new ReviewLimitError("Solo review budget exhausted during submission");
     }
     appendJsonLine(file, parsed, { fsync: true });
+    // Publish only after the authoritative append, under the same lock. Missing copies block replay.
+    if (archiveDir) {
+      const rows = deliveryEntries([...cur.entries, parsed], parsed.impl_run_id);
+      atomicWrite(path.join(archiveDir, LEDGER_FILE), rows.map(row => JSON.stringify({ ...row, usage: undefined })).join("\n") + "\n");
+    }
   }, "the review ledger lock");
 }
 

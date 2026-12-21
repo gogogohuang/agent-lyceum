@@ -1,3 +1,4 @@
+import { appendEntry, LedgerEntrySchema } from "../src/review-ledger.js";
 import { createHash } from "node:crypto";
 import { criteria, digestOf } from "../src/review-evidence.js";
 import { countFindings } from "../src/review-findings.js";
@@ -92,11 +93,13 @@ it("checks archived independent approval offline", async ({ onTestFinished }) =>
   mkdirSync(join(dir, "reviews"), { recursive: true });
   writeFileSync(join(dir, "review-attempt"), "r1");
   const ledger = join(dir, "review-ledger.jsonl");
-  writeFileSync(ledger, JSON.stringify(entry));
+  const projectLedger = join(dir, "../../review-ledger.jsonl");
+  appendEntry(projectLedger, LedgerEntrySchema.parse({ ...entry, usage: { private: "secret" } }), 2, dir);
   expect(replay(dir).status).toBe("BLOCKED");
   const review = join(dir, "reviews/r1.md");
   writeFileSync(review, reply);
   const result = cli(dir);
+  expect(readFileSync(ledger, "utf8")).not.toContain("secret");
   expect(JSON.parse(result.stdout), result.stdout).toMatchObject({ status: "PASS", matrix: { review: { approved: true } } });
   for (const patch of [{ head: baseSha }, { delivery_id: "a".repeat(64) },
     { impl_runtime: "codex,claude-code" }, { reviewer_runtime: "codex" }]) {
@@ -110,6 +113,23 @@ it("checks archived independent approval offline", async ({ onTestFinished }) =>
   writeFileSync(ledger, JSON.stringify(entry));
   writeFileSync(review, reply + " ");
   expect(JSON.parse(cli(dir).stdout).status).toBe("BLOCKED");
+
+  const first = { ...target, head: baseSha, review_id: "prior", checks: required.map(id => ({ id, result: "fail", ref: "verify:1" })) };
+  const rejected = "REVIEW_EVIDENCE: " + JSON.stringify(first) + "\nREVIEW_VERDICT: fail";
+  const previous = { ...entry, review_id: "prior", head: baseSha, verify_head: baseSha, verdict: "fail", raw_verdict: "fail",
+    reply_sha256: createHash("sha256").update(rejected).digest("hex") };
+  writeFileSync(projectLedger, JSON.stringify(previous) + "\n");
+  writeFileSync(review, reply);
+  writeFileSync(join(dir, "reviews/prior.md"), rejected);
+  writeFileSync(file, JSON.stringify({ ...state, review: "pass", review_rounds: 2, needs_human_review: false }));
+  appendEntry(projectLedger, LedgerEntrySchema.parse({ ...entry, attempt_no: 2 }), 2, dir);
+  expect(JSON.parse(cli(dir).stdout).status).toBe("PASS");
+  const archive = readFileSync(ledger, "utf8");
+  writeFileSync(ledger, archive.split("\n")[1]!);
+  expect(replay(dir).status).toBe("BLOCKED");
+  writeFileSync(ledger, archive);
+  writeFileSync(join(dir, "reviews/prior.md"), rejected + " ");
+  expect(replay(dir).status).toBe("BLOCKED");
 });
 
 it("replays intact historical investigations offline", async ({ onTestFinished }) => {

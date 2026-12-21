@@ -97,6 +97,9 @@ async function body(req: IncomingMessage, res: ServerResponse): Promise<Body | u
   }
 }
 
+// startJob is synchronous. Keep the reservation until the wrapper confirms exit.
+const resumes = new Map<string, string>();
+
 async function runCommand(req: IncomingMessage, res: ServerResponse, deps: ConsoleDeps, id: string): Promise<void> {
   if (!Object.hasOwn(COMMANDS, id)) return send(res, 404, { error: "沒有這個指令。" });
   const def = COMMANDS[id as CommandId];
@@ -133,7 +136,16 @@ async function runCommand(req: IncomingMessage, res: ServerResponse, deps: Conso
     }
     return send(res, 200, { mode: "short", ...result, ...(tidyJobId ? { tidyJobId } : {}) });
   }
-  const job = startJob(deps.cli, deps.home, path.join(deps.home, "web-jobs"), id, argv, cwd);
+  const jobs = path.join(deps.home, "web-jobs");
+  const key = id === "resume" ? JSON.stringify([deps.home, argv[2], argv[argv.indexOf("--", 3) + 1]]) : undefined;
+  if (key) {
+    const prior = resumes.get(key);
+    if (prior && readJob(jobs, prior)?.state !== "ended") {
+      return send(res, 409, { error: "尚未確認上次續跑已結束，請先檢查工作狀態。" });
+    }
+  }
+  const job = startJob(deps.cli, deps.home, jobs, id, argv, cwd);
+  if (key) resumes.set(key, job.id);
   if (id === "tidy" && typeof b.run === "string" && b.run.trim()) deps.markRunTidy?.(String(b.project), b.run.trim());
   send(res, 202, { mode: "detached", jobId: job.id, pid: job.pid });
 }
@@ -165,7 +177,7 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, url: 
       } else if (!deps.projectDir(project)) {
         send(res, 404, { error: "找不到專案。" });
       } else {
-        const result = readEvidence(deps.home, project, run);
+        const result = await readEvidence(deps.home, project, run, deps.projectDir(project));
         send(res, result.status, result.body);
       }
     } else if (req.method === "GET" && p === "/api/jobs") {

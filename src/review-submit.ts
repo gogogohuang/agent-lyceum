@@ -290,7 +290,7 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
         : {}),
       ...(r.usage ? { usage: { ...r.usage } } : {}),
     });
-    appendEntry(ledgerPath(o.home, o.project), entry, solo?.retryLimit);
+    appendEntry(ledgerPath(o.home, o.project), entry, solo?.retryLimit, solo && c.state?.verify_done ? c.runDir : undefined);
     if (c.state?.recovery && structured) saveReview(c.runDir, entry, r.text);
     say(`Review ${reviewId}: ${checked.verdict}`);
     return { ok: true, entry, text: r.text };

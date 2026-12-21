@@ -1,7 +1,7 @@
 import { diagnosticJson } from "./redaction.js";
 import fs from "node:fs";
 import path from "node:path";
-import { LEDGER_FILE, readLedger } from "./review-ledger.js";
+import { deliveryEntries, LEDGER_FILE, readLedger } from "./review-ledger.js";
 
 /** `log.jsonl` events worth exporting, by name prefix; everything else (wake-start, note, ...) is run-internal noise. */
 const EXPORT_PREFIXES = ["stage-", "review", "fix-", "pipeline-", "verify-", "done"];
@@ -58,7 +58,7 @@ export function exportRun(runDir: string, opts: ExportOptions = {}): string[] {
 
   const ledger = opts.ledgerFile ?? path.join(path.dirname(path.dirname(runDir)), LEDGER_FILE);
   try {
-    for (const e of readLedger(ledger).entries) if (e.impl_run_id === runId) lines.push(diagnosticJson({ event: "review-ledger", ...e }));
+    for (const e of deliveryEntries(readLedger(ledger).entries, runId)) lines.push(diagnosticJson({ event: "review-ledger", ...e }));
   } catch {
     // an unreadable ledger leaves the ledger part out
   }

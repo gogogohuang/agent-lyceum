@@ -49,12 +49,15 @@ function checkReview(root: string, read: (name: string) => string, state: RunSta
   const dir = path.join(root, "reviews");
   const stat = fs.lstatSync(dir, { throwIfNoEntry: false });
   const id = required ? read("review-attempt") : "";
+  const entries = required ? read(LEDGER_FILE).trimEnd().split("\n").map(line => LedgerEntrySchema.parse(JSON.parse(line))) : [];
+  const names = new Set(entries.map(row => row.review_id + ".md"));
+  if (names.size !== entries.length) invalid();
   if (stat) {
     if (!stat.isDirectory()) invalid();
     const handle = fs.opendirSync(dir);
     try {
-      const name = handle.readSync()?.name;
-      if (name !== (required ? id + ".md" : undefined) || handle.readSync()) invalid();
+      for (let item = handle.readSync(); item; item = handle.readSync()) if (!names.delete(item.name)) invalid();
+      if (names.size) invalid();
     } finally {
       handle.closeSync();
     }
@@ -65,33 +68,43 @@ function checkReview(root: string, read: (name: string) => string, state: RunSta
     return;
   }
   if (!record?.input_digest || data.verifyIndex === null || !/^[\w-][\w.-]*$/.test(id) ||
-      state.review !== "pass" || state.review_rounds !== 1 || state.needs_human_review !== false ||
+      state.review !== "pass" || state.review_rounds !== entries.filter(row => row.delivery_id === state.deliveries?.at(-1)).length || state.needs_human_review !== false ||
       state.review_reason !== undefined || (state.result_branch &&
         (state.result_branch.head !== data.sourceSha || state.result_branch.base !== data.baseSha))) return invalid();
   // A run-local export only. Never consult the live project's ledger or Git objects.
-  const entry = LedgerEntrySchema.parse(JSON.parse(read(LEDGER_FILE)));
-  const text = read("reviews/" + id + ".md");
-  const head = data.sourceSha;
-  const target = { head, tree: data.tree, input_digest: record.input_digest,
-    verify_index: data.verifyIndex + 1, verify_digest: digestOf(record),
-    required: reviewCriteria([data.task, ...data.followups].map(t => ({ label: "task", bytes: Buffer.from(t) }))) };
+  const entry = entries.at(-1);
   const writers = new Set(state.wakes.filter(w => w.ok && !w.read_only).map(w => w.runtime));
-  if (!writers.size || writers.has(undefined) || [...writers].sort().join(",") !== entry.impl_runtime ||
-      !RUNTIMES.some(rt => rt === entry.reviewer_runtime && !writers.has(rt))) invalid();
-  if (entry.v !== 2 || entry.delivery_id !== state.deliveries?.at(-1) || entry.impl_run_id !== data.run || entry.review_id !== id ||
-      entry.base !== data.baseSha || entry.head !== head || entry.verify_head !== head ||
-      entry.input_digest !== target.input_digest || entry.verdict !== "pass" || entry.raw_verdict !== "pass" ||
-      entry.verdict_adjusted !== false || entry.attempt_no !== 1 ||
-      entry.evidence?.tree !== data.tree || entry.evidence.verify_index !== target.verify_index ||
-      entry.evidence.verify_digest !== target.verify_digest ||
-      entry.reply_sha256 !== createHash("sha256").update(text).digest("hex") ||
-      !equal(entry.findings, countFindings(parseFindings(text)))) invalid();
+  if (!entry || entry.v !== 2 || entry.delivery_id !== state.deliveries?.at(-1) || entry.review_id !== id ||
+      entry.base !== data.baseSha || entry.head !== data.sourceSha || entry.verdict !== "pass" ||
+      entry.input_digest !== record.input_digest || entry.evidence?.tree !== data.tree ||
+      entry.evidence.verify_index !== data.verifyIndex + 1 || entry.evidence.verify_digest !== digestOf(record) ||
+      !writers.size || writers.has(undefined) || [...writers].sort().join(",") !== entry.impl_runtime ||
+      !RUNTIMES.some(rt => rt === entry.reviewer_runtime && !writers.has(rt))) return invalid();
+
+  const checks = reviewCriteria([data.task, ...data.followups].map(t => ({ label: "task", bytes: Buffer.from(t) })));
+  for (const [i, row] of entries.entries()) {
+    if (row.impl_run_id !== data.run || row.attempt_no !== i + 1 || row.v !== 2 || !row.evidence ||
+        !/^[\w-][\w.-]*$/.test(row.review_id) || row.head !== row.verify_head ||
+        row.raw_verdict !== row.verdict || row.verdict_adjusted !== false) return invalid();
+    if (row.delivery_id === entry.delivery_id) {
+      if (row !== entry && (row.head === entry.head || row.verdict === "pass" || row.base !== entry.base)) invalid();
+    } else if (!row.delivery_id || !state.deliveries?.includes(row.delivery_id)) invalid();
+    const text = read("reviews/" + row.review_id + ".md");
+    if (row.reply_sha256 !== createHash("sha256").update(text).digest("hex") ||
+        !equal(row.findings, countFindings(parseFindings(text)))) invalid();
+    checkReply(text, row.verdict, { head: row.head, tree: row.evidence.tree, input_digest: row.input_digest,
+      verify_index: row.evidence.verify_index, verify_digest: row.evidence.verify_digest, required: checks },
+      row.review_id, root, record.commands.length);
+  }
+}
+
+function checkReply(...[text, verdict, target, id, root, count]: Parameters<typeof evidenceError>) {
   // Only command references can be resolved from this archive. Guard before evidenceError can call Git.
   const line = text.split(/\r?\n/).find(l => /^\s*REVIEW_EVIDENCE\s*:/.test(l))!;
   const raw = JSON.parse(line.slice(line.indexOf(":") + 1));
   if (![...raw.findings, ...raw.checks.map((c: { ref: string }) => c.ref)].every(
     ref => typeof ref === "string" && /^verify:[1-9]\d*$/.test(ref)) ||
-    evidenceError(text, "pass", target, id, root, record.commands.length)) invalid();
+    evidenceError(text, verdict, target, id, root, count)) throw new ArchiveError("Invalid review reply");
 }
 
 export function replay(directory: string) {
