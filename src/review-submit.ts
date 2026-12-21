@@ -267,10 +267,13 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
       const error = evidenceError(r.text, verdict, c.target, reviewId, repo, c.state!.verify!.at(-1)!.commands.length);
       if (error) return no("invalid-evidence", error);
       const fresh = collectFacts(o);
-      const currentWorkflow = workflowReview(c.runDir, fresh.state, head, repo, current);
+      const currentWorkflow = workflowReview(c.runDir, fresh.state, head, repo, deliveryEntries(fresh.facts.ledger.entries,run.id,solo?.delivery));
+      if (workflow && "code" in workflow && (!seen || fresh.facts.ledger.corrupt)) return no("invalid-evidence", "Missing code review prompt or corrupt ledger");
       if (workflow && !seen) return no("invalid-evidence", "Reviewer did not receive the frozen report");
+      if (workflow && "code" in workflow && (!currentWorkflow || !("code" in currentWorkflow) ||
+          JSON.stringify(currentWorkflow.code) !== JSON.stringify(workflow.code))) return no("voided", "Code review snapshot changed");
       if (currentWorkflow?.prompt !== workflow?.prompt) return no("voided", "Workflow snapshot changed");
-      const issue = currentWorkflow?.check(r.text);
+      const issue = currentWorkflow?.check(r.text, verdict);
       if (issue) return no("invalid-evidence", issue);
       if (JSON.stringify(fresh.target) !== JSON.stringify(c.target) || fresh.implRuntime !== c.implRuntime ||
           fresh.facts.solo?.delivery !== solo?.delivery || fresh.base !== base || fresh.facts.run?.branchTip !== head || fs.readFileSync(path.join(c.runDir, "review-attempt"), "utf8") !== reviewId) {
@@ -300,7 +303,7 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
       head,
       input_digest: digest,
       verify_head: c.verifyHead,
-      ...(c.target ? { evidence: { tree: c.target.tree, verify_digest: c.target.verify_digest, verify_index: c.target.verify_index, read_only: true, ...(workflow ? { report: workflow.receipt } : {}) } } : {}),
+      ...(c.target ? { evidence: { tree: c.target.tree, verify_digest: c.target.verify_digest, verify_index: c.target.verify_index, read_only: true, ...(workflow ? ("code" in workflow ? { code: workflow.code } : { report: workflow.receipt }) : {}) } } : {}),
       impl_runtime: c.implRuntime ?? "",
       reviewer_runtime: r.used.runtime,
       reviewer_model: r.used.model ?? null,

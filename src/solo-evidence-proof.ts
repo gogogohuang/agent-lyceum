@@ -1,3 +1,4 @@
+import { codeReview } from "./solo-evidence-review-context.js";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { evidenceGit } from "./worktree.js";
@@ -84,6 +85,11 @@ export function workflowReview(dir: string, state: RunState | undefined, head: s
   if (policy.kind === "history") {
     const delivery = historyDelivery(data, policy);
     if (!delivery.observed) throw Error("History delivery unavailable: " + delivery.reason);
+  }
+  if (policy.kind === "code-review") {
+    if (data.run !== state.run_id || data.verifyIndex !== (state.verify?.length ?? 0) - 1 ||
+        verify !== JSON.stringify(state.verify?.at(-1))) throw Error("Stale code verification");
+    return codeReview(root,state,policy,binding,prior);
   }
   if (policy.kind !== "report") return;
   const result = readRegularFileCappedNoFollow(path.join(dir, "result.md"), 65536, { singleLink: true });

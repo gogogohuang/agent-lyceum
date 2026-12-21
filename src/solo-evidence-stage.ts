@@ -294,8 +294,8 @@ export function evidenceSetup(
             throw Error("Invalid evidence rows: " + result.blockers.join(", ").slice(0, 300));
           if (policy.kind === "investigation") assertInvestigation(docs, report, policy.scope);
           let probePin: string | undefined;
-          if (policy.kind === "history") {
-            assertHistoryTree(binding.data, policy);
+          if (policy.kind === "history" || policy.kind === "implementation") {
+            if (policy.kind === "history") assertHistoryTree(binding.data, policy);
             const file = path.join(root, "evidence-probes-" + epoch + ".json");
             if (intent) {
               probePin = checkProbeFile(file, policy, binding, intent.probePin);
@@ -307,7 +307,7 @@ export function evidenceSetup(
               publishFile(file, proof.bytes);
               probePin = proof.pin;
             }
-          } else if (intent?.probePin) throw Error("Unexpected history proof");
+          } else if (intent?.probePin) throw Error("Unexpected probe proof");
           check();
           advanceJournal(root, epoch, key, {
             phase: "intent",

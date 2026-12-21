@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { z } from "zod";
-import { isRealDir, readRegularFileNoFollow } from "./fs-util.js";
+import { isRealDir, readRegularFileCappedNoFollow, readRegularFileNoFollow } from "./fs-util.js";
 import { checkVerdict, countFindings, parseFindings, type Verdict } from "./review-findings.js";
 import type { RequirementPart } from "./review-input.js";
 import type { LedgerEntry } from "./review-ledger.js";
@@ -164,7 +164,9 @@ export function storedError(dir: string, entry: LedgerEntry, target: Target, rep
     readRegularFileNoFollow(path.join(dir, "review-attempt"))?.toString() !== id
   )
     return "missing or superseded review attempt";
-  const bytes = readRegularFileNoFollow(path.join(dir, "reviews", id + ".md"));
+  const file = path.join(dir, "reviews", id + ".md");
+  const capped = entry.evidence.code ? readRegularFileCappedNoFollow(file,262144,{singleLink:true}) : undefined;
+  const bytes = capped ? (capped.ok && !capped.truncated ? capped.buf : undefined) : readRegularFileNoFollow(file);
   if (!bytes || createHash("sha256").update(bytes).digest("hex") !== entry.reply_sha256) return "missing or changed review reply";
   const text = bytes.toString();
   if (
@@ -176,8 +178,13 @@ export function storedError(dir: string, entry: LedgerEntry, target: Target, rep
     return "review metadata mismatch";
   try {
     const workflow = workflowReview(dir, state, target.head, repo, prior);
-    if (JSON.stringify(workflow?.receipt) !== JSON.stringify(entry.evidence.report)) return "Missing report prompt receipt";
-    return workflow?.check(text) ?? evidenceError(text, entry.verdict, target, id, repo, commandCount, report);
+    if (workflow && "code" in workflow) {
+      if (entry.evidence.report || JSON.stringify(workflow.code)!==JSON.stringify(entry.evidence.code) ||
+          entry.delivery_id!==state?.deliveries?.at(-1) || entry.impl_run_id!==state?.run_id ||
+          entry.base!==state?.result_branch?.base || entry.head!==target.head || entry.verify_head!==target.head ||
+          entry.input_digest!==target.input_digest) return "Missing or stale code review receipt";
+    } else if (entry.evidence.code || JSON.stringify(workflow?.receipt) !== JSON.stringify(entry.evidence.report)) return "Missing report prompt receipt";
+    return workflow?.check(text,entry.verdict) ?? evidenceError(text, entry.verdict, target, id, repo, commandCount, report);
   } catch (error) {
     return "Workflow proof unavailable: " + String(error).slice(0, 200);
   }

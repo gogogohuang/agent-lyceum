@@ -83,9 +83,28 @@ async function live(home: string, project: string, run: string, input: NonNullab
   const ws = worktree ? existingAgentWorkspace(config, run, config.lead) : undefined;
   if (worktree && !ws) throw Error("Missing workspace");
   const git = (...args: string[]) => evidenceGit(config.dir, ws, args).trim();
-  const target = policy.kind === "history" ? historyDelivery(data, policy) : matrix.delivery;
+  const name = worktree ? ws.branch : branch;
+  if (typeof name !== "string" || !name || name.startsWith("-")) throw Error("Invalid branch");
+  const registered = "refs/heads/" + name;
+  const repoGit = (...args: string[]) => evidenceGit(config.dir, undefined, args).trimEnd();
+  if (repoGit("rev-parse", "--show-toplevel") !== data.repo) throw Error("Wrong Git root");
+  repoGit("check-ref-format", registered);
+  const onBranch = git("symbolic-ref", "--no-recurse", "HEAD") === registered &&
+    git("symbolic-ref", "HEAD") === registered;
+  function branchDelivery() {
+    let sha: string | null = null;
+    if (onBranch) {
+      try {
+        sha = repoGit("show-ref", "--verify", "--hash", registered);
+      } catch {
+        // Deleted or unreadable refs cannot confirm delivery.
+      }
+    }
+    return { repo: data.repo, ref: registered, sha, observed: sha === sourceSha };
+  }
+  const target = policy.kind === "history" ? historyDelivery(data, policy) : branchDelivery();
   const current = archived.status === "PASS" && archived.sourceSha === sourceSha &&
-    git("symbolic-ref", "HEAD") === "refs/heads/" + (ws?.branch ?? branch) &&
+    onBranch && (policy.kind === "history" || target.observed) &&
     digestOf(commands) === digestOf(data.commands) &&
     environmentDigest === digestOf([process.versions, process.platform, process.arch]) &&
     git("rev-parse", "HEAD") === sourceSha && git("rev-parse", "HEAD^{tree}") === data.tree &&
@@ -93,10 +112,12 @@ async function live(home: string, project: string, run: string, input: NonNullab
   const blockers = current ? [] : ["執行紀錄、環境或工作區已變更，請重新確認。"];
   const review = current ? archived.matrix.review : matrix.review;
   const { ref, sha, observed } = target;
-  const eligible = current && observed && sha === sourceSha && review.approved &&
+  const reviewed = review.approved || (!review.required && review.verdict === null);
+  const eligible = current && observed && sha === sourceSha && reviewed &&
     matrix.mandatory === "PASS" && matrix.taskOutcome === "completed";
   const delivery = { repo: target.repo, ref, sha, observed, eligible };
-  if (policy.kind === "history" && !observed) blockers.push("尚未確認目標分支指向已驗證版本。");
+  if (!observed) blockers.push("尚未確認目標分支指向已驗證版本。");
+  if (!reviewed) blockers.push("尚未取得有效的審查通過紀錄。");
   // Only the final accepted stage carries the submitted matrix.
   const timeline = stages.map((stage: string, i: number) => ({
     seq: i + 1, stage, status: "PASS",

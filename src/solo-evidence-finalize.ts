@@ -99,7 +99,7 @@ function read(file: string) {
 }
 export function checkProbeFile(file: string, policy: EvidencePolicy, binding: EvidenceBinding, pin?: string) {
   if (!pin || !replayProbes(policy, binding, read(file), pin))
-    throw Error("Missing or changed history proof " + file);
+    throw Error("Missing or changed probe proof " + file);
   return pin;
 }
 
@@ -107,12 +107,12 @@ export function readSnapshot(root: string, pointer: Pointer) {
   const dir = folder(root, pointer);
   const get = (name: string) => read(path.join(dir, name));
   const snapshot = validateSnapshot(pointer, get("report.md"), get("inputs.json"), get("matrix.json"), get("manifest.json"));
-  if (snapshot.policy.kind === "history") {
+  if (snapshot.policy.kind === "history" || snapshot.policy.kind === "implementation") {
     const { epoch, nonce } = pointer;
     const key = JSON.parse(read(path.join(root, "evidence-journal-" + epoch + ".json"))).key;
     const intent = readJournal(root, epoch, key)?.receipts[0];
     if (key.nonce !== nonce || intent?.phase !== "intent" || intent.inputsDigest !== snapshot.binding.bindingId)
-      throw Error("Missing history intent");
+      throw Error("Missing probe intent");
     checkProbeFile(path.join(root, "evidence-probes-" + epoch + ".json"), snapshot.policy, snapshot.binding, intent.probePin);
   }
   return snapshot;
@@ -166,7 +166,7 @@ export function finalizeEvidence(
   const marker = existing?.phase === "finalizing" ? existing.marker : "Solo evidence " + randomUUID();
   check();
   advanceJournal(root, epoch, key, { phase: "finalizing", branch, marker, parent, tree });
-  const cleanOnly = ["history", "investigation", "report"].includes(inputs.policy.kind);
+  const cleanOnly = ["implementation", "history", "investigation", "report"].includes(inputs.policy.kind);
   if (inputs.policy.kind === "investigation" && run("rev-parse", baseSha + "^{tree}") !== tree)
     throw Error("Changed evidence investigation tree");
   const changed = run("rev-parse", parent + "^{tree}") !== tree;

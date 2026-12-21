@@ -35,6 +35,7 @@ export function probeInput(policy:EvidencePolicy,binding:EvidenceBinding,command
   if(pins.length!==1 || bindEvidence(policy,binding.data).bindingId!==binding.bindingId)
     throw Error("Missing or stale probe binding");
   const {overlay,oracle,cases,findings} = readFixture(binding.data.repo,binding.data.baseSha,pins[0]!);
+  if(policy.kind==="implementation" && !overlay.length) throw Error("Missing implementation overlay");
   if(new Set(overlay.map(o=>o.path.toLowerCase())).size!==overlay.length)
     throw Error("Duplicate overlay path");
   const input = {policy,binding,commands,overlayDigest:digestOf([overlay,oracle]),cases,findings};

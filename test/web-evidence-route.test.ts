@@ -43,11 +43,45 @@ it("reads accepted Solo evidence and detects drift", async ({ onTestFinished }) 
   expect(prepareTask({ ...input, evidenceChecks: [] })).toMatchObject({ evidence: true, content: task });
   const state = JSON.parse(fs.readFileSync(path.join(dir, "state.json"), "utf8"));
   const { repo } = readSnapshot(dir, state.verify_done).binding.data;
-  const read = async () => parseEvidence((await readEvidence(path.resolve(dir, "../../../.."), state.project, state.run_id, repo)).body, state.project, state.run_id);
-  expect(await read()).toMatchObject({
-    kind: "matrix", freshness: "current", mandatory: "PASS", canResume: true,
-    review: { required: false, approved: false, verdict: null }, delivery: { observed: false, eligible: false },
+  const { handleApi } = await import("../web/src/server/api.js");
+  const { git } = await import("./helpers.js");
+  const read = async () => {
+    let body = "";
+    await handleApi({ method: "GET" } as http.IncomingMessage, {
+      writeHead() {}, end(value: string) { body = value; },
+    } as unknown as http.ServerResponse,
+    new URL("http://localhost/api/evidence?project=" + state.project + "&run=" + state.run_id),
+    { home: path.resolve(dir, "../../../.."), projectDir: () => repo } as unknown as ConsoleDeps);
+    return parseEvidence(JSON.parse(body), state.project, state.run_id);
+  };
+  const ref = "refs/heads/agent-lyceum/" + state.run_id + "/" + state.solo_agent;
+  const sha = git(repo, "show-ref", "--verify", "--hash", ref).trim();
+  const ready = {
+    kind: "matrix", freshness: "current", mandatory: "PASS", canResume: false,
+    review: { required: false, approved: false, verdict: null }, delivery: { repo, ref, sha, observed: true, eligible: true },
+  };
+  expect(await read()).toMatchObject(ready);
+  const archive = await import("../src/solo-evidence-replay.js");
+  const result = archive.replay(dir);
+  if (!result.matrix) throw Error("Missing fixture matrix");
+  const rejected = { required: true, completed: true, approved: false, verdict: "changes_requested" as const };
+  const stub = vi.spyOn(archive, "replay").mockReturnValueOnce({
+    ...result, matrix: { ...result.matrix, review: rejected },
   });
+  try {
+    expect(await read()).toMatchObject({ review: rejected, blockers: [expect.stringContaining("審查")],
+      delivery: { observed: true, eligible: false } });
+  } finally {
+    stub.mockRestore();
+  }
+  const moved = git(repo, "commit-tree", "HEAD^{tree}", "-m", "moved").trim();
+  for (const tip of [moved, null]) {
+    git(repo, "update-ref", ...(tip ? [ref, tip] : ["-d", ref]));
+    expect(await read()).toMatchObject({ freshness: "stale", blockers: expect.arrayContaining([expect.stringContaining("目標分支")]),
+      delivery: { ref, sha: tip, observed: false, eligible: false } });
+  }
+  git(repo, "update-ref", ref, sha);
+  expect(await read()).toMatchObject(ready);
   const wrong = await readEvidence(path.resolve(dir, "../../../.."), state.project, state.run_id, dir);
   expect(wrong.body).toMatchObject({ kind: "blocked" });
   fs.appendFileSync(path.join(dir, "../../worktrees", state.run_id, state.solo_agent, "src/a"), "changed");

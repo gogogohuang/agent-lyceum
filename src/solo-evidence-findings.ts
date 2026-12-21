@@ -69,22 +69,26 @@ export function findingTargets({policy, binding, deliveryId, reviewedHead, prior
   }));
 }
 
+export function retestRecord(context: FindingContext, proof: {bytes:string;pin:string}) {
+  const targets = findingTargets(context);
+  const {policy,binding,prior} = context;
+  requireProof(prior.entry.v === 2 && replayProbes(policy,binding,proof.bytes,proof.pin));
+  requireProof(isDeepStrictEqual(JSON.parse(proof.bytes).plan.findings,targets));
+  return {
+    bindingId:binding.bindingId, priorDigest:prior.entry.reply_sha256,
+    ids:targets.map(t=>t.id), risks:policy.risks, pin:proof.pin,
+  };
+}
+
 // pin must be read independently from the trusted stage journal. Live callers
 // serializeProbes first. Replay performs the same checks without Git or a shell.
 export function validateRetest(context: FindingContext, reply: string, verdict: Verdict,
   proof: {bytes:string;pin:string}) {
   try {
-    const targets = findingTargets(context);
-    const {policy,binding,prior} = context;
     const result = originalFindings(reply, verdict);
     const lines = reply.split(/\r?\n/).filter(l => /^\s*RETESTS\b/i.test(l));
     requireProof(lines.length === 1 && lines[0]!.startsWith("RETESTS: ") &&
-      replayProbes(policy,binding,proof.bytes,proof.pin));
-    requireProof(isDeepStrictEqual(JSON.parse(proof.bytes).plan.findings,targets));
-    requireProof(prior.entry.v === 2 && isDeepStrictEqual(JSON.parse(lines[0]!.slice(9)), {
-      bindingId:binding.bindingId, priorDigest:prior.entry.reply_sha256,
-      ids:targets.map(t=>t.id), risks:policy.risks, pin:proof.pin,
-    }));
+      isDeepStrictEqual(JSON.parse(lines[0]!.slice(9)),retestRecord(context,proof)));
     return {completed:true,approved:result.approved};
   } catch {
     return {completed:false,approved:false};

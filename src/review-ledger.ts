@@ -37,7 +37,10 @@ export const LedgerEntrySchema = z.discriminatedUnion("v", [
       findings: z.object({ blocking: z.number().int().min(0), nit: z.number().int().min(0), in_scope: z.number().int().min(0), out_of_scope: z.number().int().min(0) }).strict().optional(),
       verdict_adjusted: z.boolean().optional(),
       raw_verdict: z.enum(["pass", "changes_requested", "fail"]).optional(),
-      evidence: z.object({ tree: commitId, verify_digest: z.string().length(64), verify_index: z.number().int().positive(), read_only: z.literal(true), report: z.object({
+      evidence: z.object({ tree: commitId, verify_digest: z.string().length(64), verify_index: z.number().int().positive(), read_only: z.literal(true), code: z.object({
+        epoch: z.number().int().positive(), nonce: z.string().uuid(), snapshotId: z.string().regex(/^[a-f0-9]{64}$/),
+        prompt: z.string().regex(/^[a-f0-9]{64}$/),
+      }).strict().optional(), report: z.object({
         epoch: z.number().int().positive(), nonce: z.string().uuid(), snapshotId: z.string().regex(/^[a-f0-9]{64}$/),
         content: z.string().regex(/^[a-f0-9]{64}$/), prompt: z.string().regex(/^[a-f0-9]{64}$/),
       }).strict().optional() }).strict().optional(),
