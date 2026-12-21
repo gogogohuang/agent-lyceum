@@ -98,7 +98,14 @@ describe.skipIf(!hasDom())("selected Solo matrix (requires jsdom)", () => {
     await act(async () => panel().querySelector<HTMLElement>("tbody summary")!.click());
     expect(panel().querySelector("details[open]")?.textContent).toContain("obs.AC-01");
     expect(button("續跑／追問").matches(":disabled")).toBe(false);
-    fs.appendFileSync(path.join(dir, "task.md"), "changed");
+    const task = path.join(dir, "task.md");
+    const mode = fs.statSync(task).mode & 0o7777;
+    fs.chmodSync(task, mode | 0o200);
+    try {
+      fs.appendFileSync(task, "changed");
+    } finally {
+      fs.chmodSync(task, mode);
+    }
     await refresh();
     await reply(await read());
     expect(panel().textContent).toContain("BLOCKED");

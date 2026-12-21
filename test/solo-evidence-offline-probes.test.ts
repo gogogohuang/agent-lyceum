@@ -56,5 +56,5 @@ it("blocks an archived investigation when source validation fails", async ({ onT
   onTestFinished(() => { spy.mockRestore(); });
   expect(replay(dir).status).toBe("BLOCKED");
   expect(spy).toHaveBeenCalledWith([readFileSync(join(dir, "task.md"), "utf8")],
-    readFileSync(join(dir, "result.md"), "utf8"), ["src"]);
+    readFileSync(join(dir, "result.md"), "utf8"), ["src"], undefined);
 });
