@@ -408,7 +408,7 @@ export class RunSession {
     if (opts.evidenceLease) {
       if (!workflow || (resume && (workflow.name !== resume.workflow?.name || resume.verify_done?.epoch !== (resume.reopened?.length ?? 0) + 1)))
         throw Error("Invalid verify_done workflow or epoch");
-      this.evidence = evidenceSetup(base, runDir, opts.evidenceLease, currentHead(base), resume?.verify_done, opts.followup?.text, task?.content, resume?.workspace_mode === "checkout", resume?.base_sha ?? opts.plan.baseSha);
+      this.evidence = evidenceSetup(base, runDir, opts.evidenceLease, currentHead(base), resume?.verify_done, opts.followup?.text, task?.content, resume?.workspace_mode === "checkout", resume?.base_sha ?? opts.plan.baseSha, resume?.verify);
     }
     if (resume) reviewPreflight(base, runDir, { ...resume, workflow }, opts.reviewFix ? undefined : opts.followup?.text, say);
     if (resume?.recovery) checkRecovery(runDir, resume, policyDigest(base, base.lead));

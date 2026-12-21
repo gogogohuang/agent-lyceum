@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { expect, it, vi } from "vitest";
+import { evidenceSetup } from "../src/solo-evidence-stage.js";
 import { runTeam } from "../src/dispatcher.js";
 import { setFaultHook } from "../src/message-store.js";
 import { acquireProjectLock } from "../src/project-lock.js";
@@ -18,6 +19,8 @@ it.each([
   "remote",
   "downgrade",
   "rename",
+  "missingCheckpoint",
+  "rollback",
   "tamper",
   "capital",
   "intent",
@@ -33,8 +36,9 @@ it.each([
 ])("gates final investigation evidence: %s", async (mode) => {
   const env = makeEnv();
   const base = env.project();
-  const replay = ["remote", "intent", "replay", "command", "rename", "tamper", "capital"].includes(mode);
-  const configured = ["intent", "command", "changed", "rename"].includes(mode);
+  const interrupted = ["missingCheckpoint", "rollback", "rename"].includes(mode);
+  const replay = interrupted || ["remote", "intent", "replay", "command", "tamper", "capital"].includes(mode);
+  const configured = interrupted || ["intent", "command", "changed"].includes(mode);
   const project = {
     ...base,
     verify: configured
@@ -110,7 +114,7 @@ it.each([
             write(file, fs.readFileSync(file, "utf8").replace("type:", "# changed\ntype:"));
           if (step === "evidence:routed" && mode === "stale") fs.appendFileSync(copyPath, "\n\n");
           if (step === "evidence:routed" && ["cancelled", "downgrade"].includes(mode)) controller.abort();
-          if (mode === "rename") return;
+          if (interrupted) return;
           if (step === (mode === "intent" ? "evidence:intent" : "workflow:final-accepted") && replay)
             throw Error("interrupted");
         });
@@ -119,7 +123,7 @@ it.each([
     const plan = mode === "remote" ? { mode: "worktree" as const, leadWorktree: true, baseSha } : undefined;
     const opts = { project, runDir, evidenceLease, invoker, log: () => {}, signal: controller.signal, plan };
     const rename = fs.renameSync;
-    if (mode === "rename")
+    if (interrupted)
       vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
         rename(from, to);
         if (to === path.join(runDir, "state.json") && loadRunState(runDir).verify?.length) {
@@ -141,6 +145,15 @@ it.each([
       resume.schema_version = 5;
       write(path.join(runDir, "state.json"), JSON.stringify(resume));
       await expect(runTeam({ ...opts, signal: undefined, evidenceLease: undefined, resume })).rejects.toThrow(/verify_done/);
+    } else if (mode === "missingCheckpoint" || mode === "rollback") {
+      setFaultHook(undefined);
+      if (mode === "missingCheckpoint") delete resume.verify_done!.verification;
+      else resume.verify = [];
+      write(path.join(runDir, "state.json"), JSON.stringify(resume));
+      await expect(runTeam({ ...opts, resume: loadRunState(runDir) })).rejects.toThrow(/verification checkpoint/);
+      const events = fs.readFileSync(path.join(runDir, "log.jsonl"), "utf8").trim().split("\n");
+      expect(events.filter((line) => JSON.parse(line).event === "verify-start")).toHaveLength(1);
+      expect(fs.existsSync(path.join(runDir, "evidence-journal-1.json"))).toBe(false);
     } else if (mode === "tamper") {
       setFaultHook(undefined);
       resume.workflow!.accepted.at(-1)!.evidence = "changed";
@@ -159,6 +172,19 @@ it.each([
         /Acceptance criteria/,
       );
       expect(fs.readFileSync(stateFile)).toEqual(before);
+      if (mode === "rename") {
+        const next = follow.replace("AC-02", "AC-03");
+        const setup = evidenceSetup(project, runDir, evidenceLease, baseSha, ended.verify_done, next,
+          undefined, false, ended.base_sha, ended.verify);
+        write(path.join(runDir, "followups/1.md"), next);
+        const passed = ended.verify![0]!;
+        const retry = (history: typeof ended.verify) =>
+          evidenceSetup(project, runDir, evidenceLease, baseSha, setup.marker, undefined,
+            undefined, false, ended.base_sha, history);
+        expect(retry([passed, { ...passed, passed: false }]).marker.verifyBase).toBe(1);
+        expect(() => retry([])).toThrow(/verification checkpoint/);
+        expect(() => retry([passed, passed])).toThrow(/verification checkpoint/);
+      }
       expect(fs.readFileSync(path.join(runDir, "done-1.md"), "utf8")).toContain("obs.AC-02");
     } else {
       expect(resume.verify ?? []).toHaveLength(0);

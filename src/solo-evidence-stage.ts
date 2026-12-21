@@ -25,6 +25,7 @@ export const EvidenceMarker = z.strictObject({
   initial: z.string().regex(/^[a-f0-9]{40,64}$/),
   digest: z.string().regex(/^[a-f0-9]{64}$/),
   phase: z.enum(["pending", "accepted"]),
+  verifyBase: z.number().int().nonnegative(),
   verification: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   snapshotId: z
     .string()
@@ -79,6 +80,7 @@ export function evidenceSetup(
   original?: string,
   checkout = false,
   baseSha?: string,
+  history: VerifyRecord[] = [],
 ) {
   function locked() {
     if (
@@ -92,9 +94,17 @@ export function evidenceSetup(
   if (!head) throw Error("Missing evidence source");
   const docs = documents(dir, (prior?.epoch ?? 1) - 1);
   if (original !== undefined && docs[0] !== original) throw Error("Changed evidence task");
+  // Only failed attempts may precede the single checkpointed pass in this epoch.
+  function checkHistory(m: Marker, records: VerifyRecord[]) {
+    const end = records.length - (m.verification ? 1 : 0);
+    if (end < m.verifyBase || records.slice(m.verifyBase, end).some((v) => v?.passed !== false) ||
+        (m.verification && records[end]?.passed !== true))
+      throw Error("Changed evidence verification checkpoint");
+  }
+  if (prior) checkHistory(prior, history);
   if (
     prior &&
-    prior.digest !== digestOf([prior.nonce, prior.initial, baseSha, prior.epoch, requirements(project, dir, docs).digest])
+    prior.digest !== digestOf([prior.nonce, prior.initial, baseSha, prior.epoch, prior.verifyBase, history.slice(0, prior.verifyBase), requirements(project, dir, docs).digest])
   )
     throw Error("Changed evidence inputs");
   // A checkout can advance before stage acceptance. Only defer HEAD validation
@@ -115,7 +125,8 @@ export function evidenceSetup(
       : {
           epoch: docs.length,
           nonce,
-          digest: digestOf([nonce, head, baseSha, docs.length, req.digest]),
+          verifyBase: history.length,
+          digest: digestOf([nonce, head, baseSha, docs.length, history.length, history, req.digest]),
           initial: head,
           phase: "pending",
         };
@@ -138,12 +149,13 @@ export function evidenceSetup(
       workspace?: AgentWorkspace,
     ) {
       const { epoch, nonce } = marker;
+      checkHistory(marker, state.verify ?? []);
       function check() {
         locked();
         assertDoneMail(done);
         if (
           marker.digest !==
-          digestOf([nonce, marker.initial, baseSha, epoch, requirements(project, dir, documents(dir, epoch - 1)).digest])
+          digestOf([nonce, marker.initial, baseSha, epoch, marker.verifyBase, (state.verify ?? []).slice(0, marker.verifyBase), requirements(project, dir, documents(dir, epoch - 1)).digest])
         )
           throw Error("Changed evidence requirements");
       }
