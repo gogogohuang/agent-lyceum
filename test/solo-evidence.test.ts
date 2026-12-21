@@ -55,6 +55,38 @@ const proofs = {
   delivery: { repo: "repo", ref: "main", sha: inputs.sourceSha, observed: true },
 };
 const run = (data: unknown = rows, p = proofs) => evaluate(policy, binding, data, p);
+it("keeps pending mandatory review ineligible", () => {
+  expect(evaluate(policy, binding, rows, { ...proofs, verdict: null })).toMatchObject({
+    review: { required: true, completed: false, approved: false },
+    delivery: { eligible: false },
+  });
+});
+
+it("exempts only current investigations without a verdict from approval", () => {
+  const investigation = parsePolicy({ ...raw, kind: "investigation" }, "investigate", ["unit", "lint"]);
+  const bound = bindEvidence(investigation, inputs);
+  const pending = { ...proofs, bindingId: bound.bindingId, verdict: null };
+  expect(evaluate(investigation, bound, rows, pending)).toMatchObject({
+    review: { required: false, completed: false, approved: false, verdict: null },
+    delivery: { eligible: true },
+  });
+  for (const invalid of [
+    { ...pending, verdict: "fail" as const },
+    { ...pending, verdict: "changes_requested" as const },
+    { ...pending, bindingId: binding.bindingId },
+    { ...pending, delivery: { ...proofs.delivery, observed: false } },
+  ]) {
+    expect(evaluate(investigation, bound, rows, invalid).delivery.eligible).toBe(false);
+  }
+});
+
+it("projects complete BLOCKED evidence without a reason", () => {
+  const data = [{ ...rows[0], status: "BLOCKED" as const }, ...rows.slice(1)];
+  const result = evaluate(policy, binding, data, { ...proofs, rows: data });
+  expect(result.rows[0]).toMatchObject({ status: "BLOCKED", actual: "ok", ref: "AC1" });
+  expect(result.blockers).toEqual(["AC1: BLOCKED"]);
+});
+
 it("checks workflow, names and strict policy", () => {
   for (const patch of [
     { extra: true },

@@ -21,6 +21,7 @@ function list<T>(guard: Guard<T>): Guard<T[]> {
 }
 
 const text = (x: unknown): x is string => typeof x === "string" && x.trim() !== "";
+const logical = (x: unknown): x is string => text(x) && /^[A-Za-z0-9][A-Za-z0-9_.:-]*$/.test(x);
 const nullable = (x: unknown): x is string | null => x === null || text(x);
 const bool = (x: unknown): x is boolean => typeof x === "boolean";
 const positive = (x: unknown): x is number => typeof x === "number" && Number.isSafeInteger(x) && x > 0;
@@ -34,16 +35,17 @@ const legacy = object({ ...target, kind: oneOf("legacy") });
 const blocked = object({ ...target, ...actions, kind: oneOf("blocked") });
 const event = object({ seq: positive, stage: text, status, rowIds: list(text) }, { reason: text });
 const row = object({
-  id: text, label: text, required: bool, kind: oneOf("ac", "check"), bindingId: digest,
-  method: oneOf("command", "observation"), expected: nullable, actual: nullable, status, ref: nullable,
-}, { reason: text, checkId: text });
+  id: logical, label: text, required: bool, kind: oneOf("ac", "check"), bindingId: digest,
+  method: oneOf("command", "observation"), expected: nullable, actual: nullable, status,
+  ref: (x: unknown): x is string | null => x === null || logical(x),
+}, { reason: text, checkId: logical });
 
 const matrix = object({
   ...target, ...actions, kind: oneOf("matrix"), freshness: oneOf("current", "stale"),
   snapshotId: text, epoch: positive, bindingId: digest, sourceSha: sha, scope: list(text),
   requirementsDigest: digest, dependenciesDigest: digest, environmentDigest: digest, fixturesDigest: digest,
   taskOutcome: oneOf(null, "completed", "partial", "blocked", "failed"), mandatory: status,
-  review: object({ completed: bool, verdict: oneOf(null, "pass", "fail", "changes_requested"), approved: bool }),
+  review: object({ required: bool, completed: bool, verdict: oneOf(null, "pass", "fail", "changes_requested"), approved: bool }),
   delivery: object({ repo: nullable, ref: nullable, sha: (x: unknown): x is string | null => x === null || sha(x),
     observed: bool, eligible: bool }),
   timeline: list(event), rows: list(row),
@@ -53,6 +55,14 @@ type Parsed<G> = G extends Guard<infer T> ? T : never;
 type Matrix = Parsed<typeof matrix>;
 export type EvidenceView = Parsed<typeof legacy | typeof blocked> | Matrix;
 
+function validCheckLink(r: Matrix["rows"][number], checks: Set<string>) {
+  if (r.method === "observation") return r.kind === "ac" && r.checkId === undefined;
+  if (r.checkId !== undefined) return r.kind === "check" ? r.checkId === r.id : checks.has(r.checkId);
+  // The evaluator omits checkId when emitting a missing check placeholder.
+  return r.kind === "check" && r.status === "BLOCKED" &&
+    r.expected === null && r.actual === null && r.ref === null;
+}
+
 function validRows(view: Matrix) {
   const ids = new Set(view.rows.map(r => r.id));
   if (!ids.size || ids.size !== view.rows.length) return false;
@@ -61,10 +71,11 @@ function validRows(view: Matrix) {
     if (item.seq <= previous || !unique(item.rowIds) || !item.rowIds.every(id => ids.has(id))) return false;
     previous = item.seq;
   }
+  const checks = new Set(view.rows.filter(r => r.kind === "check").map(r => r.id));
   return view.rows.every(r => {
     if (r.bindingId !== view.bindingId) return false;
     if (r.required && view.mandatory === "PASS" && r.status !== "PASS") return false;
-    if (r.status === "BLOCKED" && !r.reason) return false;
+    if (!validCheckLink(r, checks)) return false;
     if ([r.expected, r.actual, r.ref].includes(null)) {
       return !!r.reason && (r.status === "BLOCKED" || r.status === "NOT RUN");
     }
@@ -82,7 +93,7 @@ function consistent(view: Matrix) {
   if (!delivery.eligible) return true;
   return delivery.observed && delivery.repo !== null && delivery.ref !== null && delivery.sha === view.sourceSha &&
     view.taskOutcome === "completed" && mandatory === "PASS" && blockers.length === 0 &&
-    (!review.completed || review.approved) && !view.canResume;
+    (review.approved || (!review.required && review.verdict === null)) && !view.canResume;
 }
 
 export function parseEvidence(input: unknown, project: string, run: string): EvidenceView {

@@ -16,10 +16,10 @@ const matrix = {
   epoch: 1, bindingId: digest, sourceSha, scope: ["src"], requirementsDigest: digest,
   dependenciesDigest: digest, environmentDigest: digest, fixturesDigest: digest,
   taskOutcome: "completed", mandatory: "PASS",
-  review: { completed: true, verdict: "pass", approved: true },
+  review: { required: true, completed: true, verdict: "pass", approved: true },
   delivery: { repo: "p", ref: "refs/heads/main", sha: sourceSha, observed: true, eligible: true },
   timeline: [event, { ...event, seq: 2, rowIds: [] }],
-  rows: [row, { ...row, id: "B", kind: "check", method: "command", checkId: "test" }],
+  rows: [row, { ...row, id: "B", kind: "check", method: "command", checkId: "B" }],
 };
 const stale = {
   ...matrix, freshness: "stale", mandatory: "BLOCKED", blockers: ["changed"],

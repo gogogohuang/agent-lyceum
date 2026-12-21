@@ -17,10 +17,10 @@ const matrix = {
   epoch: 1, bindingId: digest, sourceSha, scope: ["src"], requirementsDigest: digest,
   dependenciesDigest: digest, environmentDigest: digest, fixturesDigest: digest,
   taskOutcome: "completed", mandatory: "PASS",
-  review: { completed: true, verdict: "pass", approved: true },
+  review: { required: true, completed: true, verdict: "pass", approved: true },
   delivery: { repo: "p", ref: "refs/heads/main", sha: sourceSha, observed: true, eligible: true },
   timeline: [event, { ...event, seq: 2, rowIds: [] }],
-  rows: [row, { ...row, id: "B", kind: "check", method: "command", checkId: "test" }],
+  rows: [row, { ...row, id: "B", kind: "check", method: "command", checkId: "B" }],
 };
 const stale = {
   ...matrix, freshness: "stale", mandatory: "BLOCKED", blockers: ["changed"],
@@ -29,6 +29,49 @@ const stale = {
 const parse = (input: unknown) => parseEvidence(input, "p", "r");
 
 describe("Solo evidence", () => {
+  it("requires approval unless exempt with no verdict", () => {
+    const review = { required: true, completed: false, approved: false, verdict: null };
+    const pending = { ...matrix, review, delivery: stale.delivery };
+    expect(parse(pending)).toEqual(pending);
+    expect(() => parse({ ...pending, delivery: matrix.delivery })).toThrow();
+    const exempt = { ...matrix, review: { ...review, required: false } };
+    expect(parse(exempt)).toEqual(exempt);
+    for (const verdict of ["fail", "changes_requested"]) {
+      expect(() => parse({ ...exempt, review: { ...exempt.review, completed: true, verdict } })).toThrow();
+    }
+  });
+
+  it("requires a boolean review policy", () => {
+    const review = { completed: true, verdict: "pass", approved: true };
+    expect(() => parse({ ...matrix, review })).toThrow();
+    expect(() => parse({ ...matrix, review: { ...review, required: "true" } })).toThrow();
+  });
+
+  it("keeps complete blocked evidence and missing check placeholders", () => {
+    const detail = { ...row, status: "BLOCKED" };
+    const missing = { ...detail, id: "B", kind: "check", method: "command",
+      expected: null, actual: null, ref: null, reason: "Missing or mismatched evidence" };
+    const input = { ...matrix, mandatory: "BLOCKED", delivery: stale.delivery,
+      blockers: ["A: BLOCKED", "B: missing"], rows: [detail, missing] };
+    expect(parse(input)).toEqual(input);
+    expect(() => parse({ ...input, rows: [{ ...detail, actual: null }, missing] })).toThrow();
+    expect(() => parse({ ...input, rows: [detail, { ...missing, checkId: "C" }] })).toThrow();
+  });
+
+  it("resolves command links to checks and validates logical identifiers", () => {
+    const check = { ...row, kind: "check", id: "B", method: "command", checkId: "B" };
+    const command = { ...row, method: "command", checkId: "B" };
+    const linked = { ...matrix, rows: [command, check] };
+    expect(parse(linked)).toEqual(linked);
+    for (const rows of [
+      [row, { ...row, id: "../bad" }], [{ ...row, ref: "/tmp/log" }],
+      [{ ...row, checkId: "B" }, check], [{ ...command, checkId: "A" }, check],
+      [command], [row, { ...check, method: "observation" }],
+      [row, { ...check, checkId: "C" }, { ...check, id: "C", checkId: "C" }],
+      [row, { ...row, id: "B", kind: "check", method: "command" }],
+    ]) expect(() => parse({ ...matrix, rows }), JSON.stringify(rows)).toThrow();
+  });
+
   it("accepts confirmed variants and preserves historical verdict separately", () => {
     for (const value of [legacy, blocked, matrix, stale]) expect(parse(value)).toEqual(value);
   });

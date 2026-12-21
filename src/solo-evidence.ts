@@ -183,6 +183,7 @@ export function evaluate(
         : ("PASS" as const);
   const { taskOutcome, verdict, delivery } = proofs;
   const review = {
+    required: policy.kind !== "investigation",
     completed: current && verdict !== null,
     verdict: current ? verdict : null,
     approved: current && verdict === "pass",
@@ -190,7 +191,7 @@ export function evaluate(
   const eligible =
     mandatory === "PASS" &&
     taskOutcome === "completed" &&
-    review.approved &&
+    (review.approved || (current && !review.required && verdict === null)) &&
     delivery.observed === true &&
     delivery.repo === data.repo &&
     !!delivery.ref &&
