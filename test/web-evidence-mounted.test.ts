@@ -88,6 +88,41 @@ describe.skipIf(!hasDom())("mounted Solo actions (requires jsdom)", () => {
     await act(async () => button(label).click());
   }
 
+  it.each(["running", "lost"])("keeps matching %s jobs locked across idle refresh and reopen", async state => {
+    const reply = () => act(async () => reads.at(-1)!.reply());
+    const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    const submit = () => act(async () => document.querySelector<HTMLButtonElement>("dialog[open] button[type=submit]")!.click());
+    await show(report("a"));
+    await reply();
+    await click("續跑／追問");
+    await submit();
+    await click("關閉");
+    await reply();
+
+    job = Response.json({ id: "job", state });
+    await tick();
+    const before = reads.length;
+    await show(report("a"));
+    await reply();
+    expect(reads.length).toBeGreaterThan(before);
+    await reply(); // Drain a trailing refresh if the guard incorrectly accepted this job.
+    expect.soft(button("續跑／追問").disabled).toBe(true);
+    await click("續跑／追問");
+    const reopened = document.querySelector("dialog[open]");
+    if (reopened) await submit();
+    expect.soft(reopened).toBeNull();
+    expect(posts).toEqual(["/api/cmd/resume"]);
+
+    const idle = reads.at(-1);
+    job = Response.json({ id: "job", state: "ended", exit: 0 });
+    await tick();
+    expect(reads.at(-1)).not.toBe(idle);
+    expect(button("續跑／追問").disabled).toBe(true);
+    await reply();
+    expect(button("續跑／追問").disabled).toBe(false);
+    expect(posts).toEqual(["/api/cmd/resume"]);
+  });
+
   it("holds a detached resume until matching failed exit and successful new evidence", async () => {
     const a = report("a");
     const reply = (status = 200) => act(async () => reads.at(-1)!.reply(status));

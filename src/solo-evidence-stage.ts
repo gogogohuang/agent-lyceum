@@ -14,18 +14,26 @@ import { parseEvidencePolicy } from "./solo-evidence-admission.js";
 import { criteriaFor, resolveRows } from "./solo-evidence-criteria.js";
 import { readJournal, advanceJournal } from "./solo-evidence-journal.js";
 
+import { finalizeEvidence, publishFile } from "./solo-evidence-finalize.js";
+import type { AgentWorkspace } from "./worktree.js";
+import { fault } from "./message-store.js";
+
 export const EvidenceMarker = z.strictObject({
   epoch: z.number().int().positive(),
   nonce: z.string().uuid(),
   initial: z.string().regex(/^[a-f0-9]{40,64}$/),
   digest: z.string().regex(/^[a-f0-9]{64}$/),
   phase: z.enum(["pending", "accepted"]),
+  snapshotId: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
 });
 type Marker = z.infer<typeof EvidenceMarker>;
 type Done = NonNullable<RouteResult["done"]>;
 const hash = (s: string) => createHash("sha256").update(s).digest("hex");
-function read(file: string) {
-  const r = readRegularFileCappedNoFollow(file, 1024 * 1024, { singleLink: true });
+function read(file: string, limit = 1024 * 1024) {
+  const r = readRegularFileCappedNoFollow(file, Math.min(fs.lstatSync(file).size, limit), { singleLink: true });
   if (!r.ok || r.truncated) throw Error("Invalid evidence input " + file);
   return new TextDecoder("utf8", { fatal: true, ignoreBOM: true }).decode(r.buf);
 }
@@ -67,6 +75,7 @@ export function evidenceSetup(
   prior?: Marker,
   follow?: string,
   original?: string,
+  checkout = false,
 ) {
   function locked() {
     if (
@@ -80,16 +89,26 @@ export function evidenceSetup(
   if (!head) throw Error("Missing evidence source");
   const docs = documents(dir, (prior?.epoch ?? 1) - 1);
   if (original !== undefined && docs[0] !== original) throw Error("Changed evidence task");
-  if (prior && prior.digest !== digestOf([prior.nonce, prior.initial, prior.epoch, requirements(project, dir, docs).digest]))
+  if (
+    prior &&
+    prior.digest !== digestOf([prior.nonce, prior.initial, prior.epoch, requirements(project, dir, docs).digest])
+  )
     throw Error("Changed evidence inputs");
-  if (prior && follow === undefined && prior.initial !== head) throw Error("Changed evidence source");
+  if (prior && follow === undefined && (!checkout || prior.phase !== "accepted") && prior.initial !== head)
+    throw Error("Changed evidence source");
   if (follow !== undefined) docs.push(follow);
   const req = requirements(project, dir, docs);
   const nonce = randomUUID();
   const marker: Marker =
     prior && follow === undefined
       ? prior
-      : { epoch: docs.length, nonce, digest: digestOf([nonce, head, docs.length, req.digest]), initial: head, phase: "pending" };
+      : {
+          epoch: docs.length,
+          nonce,
+          digest: digestOf([nonce, head, docs.length, req.digest]),
+          initial: head,
+          phase: "pending",
+        };
   const prompt =
     "\n## Verify done\nAppend a JSON array in this section on the final report. One row per criterion and configured command. Use nonce " +
     marker.nonce +
@@ -99,7 +118,10 @@ export function evidenceSetup(
     marker,
     prompt,
     requiresReplay() {
-      return marker.phase === "accepted" || !!fs.lstatSync(path.join(dir, "evidence-journal-" + marker.epoch + ".json"), { throwIfNoEntry: false });
+      return (
+        marker.phase === "accepted" ||
+        !!fs.lstatSync(path.join(dir, "evidence-journal-" + marker.epoch + ".json"), { throwIfNoEntry: false })
+      );
     },
     begin(
       state: RunState,
@@ -113,7 +135,10 @@ export function evidenceSetup(
       function check() {
         locked();
         assertDoneMail(done);
-        if (marker.digest !== digestOf([nonce, marker.initial, epoch, requirements(project, dir, documents(dir, epoch - 1)).digest]))
+        if (
+          marker.digest !==
+          digestOf([nonce, marker.initial, epoch, requirements(project, dir, documents(dir, epoch - 1)).digest])
+        )
           throw Error("Changed evidence requirements");
       }
       check();
@@ -149,8 +174,10 @@ export function evidenceSetup(
           JSON.stringify(state.verify?.[saved.index]) !== saved.record)
       )
         throw Error("Changed evidence verification");
-      if (journal && ((!replay && journal.receipts.length !== 1) || journal.receipts.length > 3))
-        throw Error("Unexpected evidence journal phase");
+      const manifest = journal?.receipts[5];
+      if (marker.snapshotId && (manifest?.phase !== "manifest" || marker.snapshotId !== manifest.snapshotId))
+        throw Error("Unmatched evidence pointer");
+      if (journal && !replay && journal.receipts.length !== 1) throw Error("Unexpected evidence journal phase");
       const sections = done.body.split(/^## Verify done\r?$/m);
       if (sections.length !== 2) throw Error("Missing or duplicate evidence rows");
       let submitted: unknown;
@@ -177,17 +204,14 @@ export function evidenceSetup(
             throw Error("Invalid evidence verification");
           const verify = v ? { index: state.verify!.indexOf(v), record: JSON.stringify(v) } : null;
           if (saved && verify) verify.index = saved.index;
-          const rows = resolveRows(
-            { criteria, names, nonce, repo, tree, scope: policy.scope },
-            v?.commands ?? [],
-          );
+          const rows = resolveRows({ criteria, names, nonce, repo, tree, scope: policy.scope }, v?.commands ?? []);
           const binding = bindEvidence(policy, {
             ...data,
             nonce,
             epoch,
             delivery: String(epoch),
             baseSha: marker.initial,
-            sourceSha: sha,
+            sourceSha: journal?.receipts[3]?.phase === "finalizing" ? journal.receipts[3].parent : sha,
             tree,
             criteria: criteria.map(({ id, label }) => ({ id, label })),
             dependenciesDigest: digestOf([tree, data.commands]),
@@ -215,19 +239,70 @@ export function evidenceSetup(
           });
           return {
             check,
+            ids: rows.map((row) => row.id),
+            phase() {
+              try {
+                return readJournal(root, epoch, key)?.receipts.at(-1)?.phase ?? "unknown";
+              } catch {
+                return "unreadable";
+              }
+            },
             accepted() {
               check();
               advanceJournal(root, epoch, key, { phase: "accepted" });
             },
-            results(resultFile: string) {
+            results(resultFile: string, ws: AgentWorkspace | undefined, save: () => void) {
               check();
-              const bytes = Buffer.from(report);
-              for (const name of [resultFile, "done-" + epoch + ".md"]) {
-                const actual = readRegularFileCappedNoFollow(path.join(root, name), bytes.length, { singleLink: true });
-                if (!actual.ok || actual.truncated || !actual.buf.equals(bytes))
-                  throw Error("Changed evidence result " + name);
+              const result = path.join(root, resultFile);
+              if (
+                epoch > 1 &&
+                !journal?.receipts[2] &&
+                fs.existsSync(result) &&
+                read(result) === read(path.join(root, "done-" + (epoch - 1) + ".md"))
+              ) {
+                const tmp = result + "." + randomUUID();
+                publishFile(tmp, report);
+                fs.renameSync(tmp, result);
               }
+              publishFile(result, report);
+              publishFile(path.join(root, "done-" + epoch + ".md"), report);
+              function checked() {
+                check();
+                const bytes = Buffer.from(report);
+                for (const name of [resultFile, "done-" + epoch + ".md"]) {
+                  const actual = readRegularFileCappedNoFollow(path.join(root, name), bytes.length, {
+                    singleLink: true,
+                  });
+                  if (!actual.ok || actual.truncated || !actual.buf.equals(bytes))
+                    throw Error("Changed evidence result " + name);
+                }
+              }
+              checked();
               advanceJournal(root, epoch, key, { phase: "results", reportDigest: hash(report) });
+              const snapshotId = finalizeEvidence(
+                root,
+                key,
+                { policy, binding, submitted, rows, verify: verify?.record ?? null },
+                report,
+                repo,
+                ws,
+                ws?.branch ?? state.task_branch,
+                checked,
+              );
+              if (marker.snapshotId && marker.snapshotId !== snapshotId) throw Error("Changed evidence pointer");
+              marker.snapshotId = snapshotId;
+              save();
+              fault("evidence:pointer");
+              checked();
+              const savedState = JSON.parse(read(path.join(root, "state.json"), 16 * 1024 * 1024));
+              if (
+                savedState.verify_done?.snapshotId !== snapshotId ||
+                savedState.verify_done.nonce !== nonce ||
+                savedState.verify_done.epoch !== epoch ||
+                savedState.verify_done.phase !== "accepted"
+              )
+                throw Error("Evidence pointer readback failed");
+              advanceJournal(root, epoch, key, { phase: "pointer", snapshotId });
             },
           };
         },

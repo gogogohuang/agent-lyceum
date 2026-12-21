@@ -127,4 +127,3 @@ export function resolveRows(target: Target, records: VerifyCommandRecord[]): Evi
   });
   return [...rows, ...names.map((name) => command(name, name))];
 }
-

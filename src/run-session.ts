@@ -400,7 +400,7 @@ export class RunSession {
     if (opts.evidenceLease) {
       if (!workflow || (resume && (workflow.name !== resume.workflow?.name || resume.verify_done?.epoch !== (resume.reopened?.length ?? 0) + 1)))
         throw Error("Invalid verify_done workflow or epoch");
-      this.evidence = evidenceSetup(base, runDir, opts.evidenceLease, currentHead(base), resume?.verify_done, opts.followup?.text, task?.content);
+      this.evidence = evidenceSetup(base, runDir, opts.evidenceLease, currentHead(base), resume?.verify_done, opts.followup?.text, task?.content, resume?.workspace_mode === "checkout");
     }
     if (resume) reviewPreflight(base, runDir, { ...resume, workflow }, opts.reviewFix ? undefined : opts.followup?.text, say);
     if (resume?.recovery) checkRecovery(runDir, resume, policyDigest(base, base.lead));
@@ -2117,9 +2117,18 @@ export class RunSession {
         log("workflow-transition", { stage, next: state.workflow.name === "investigate" ? "done" : "review" });
       }
       frozen?.accepted();
-      atomicWrite(path.join(runDir, RESULT_FILE), report);
-      atomicWrite(path.join(runDir, `done-${(state.reopened?.length ?? 0) + 1}.md`), report);
-      frozen?.results(RESULT_FILE);
+      if (frozen) {
+        try {
+          frozen.results(RESULT_FILE, this.leadSpace, () => this.saveState());
+        } catch (error) {
+          log("evidence-finalization-failed", { epoch: state.verify_done?.epoch, platform: process.platform,
+            phase: frozen.phase(), ids: frozen.ids.slice(0, 32), reason: String(error).split("\n")[0]?.slice(0, 300) });
+          throw error;
+        }
+      } else {
+        atomicWrite(path.join(runDir, RESULT_FILE), report);
+        atomicWrite(path.join(runDir, `done-${(state.reopened?.length ?? 0) + 1}.md`), report);
+      }
       this.pendingDoneFile = route.done.file;
       log("done", { subject: route.done.subject });
       this.endReason = "done";
@@ -2645,7 +2654,7 @@ export class RunSession {
       state.quota_resume = { runId, dueAt: new Date(this.quotaDueAt).toISOString(), limit: 1, status: "pending" };
       log("quota_wait_start", state.quota_resume);
     }
-    // Internal evidence runs stop before branch finalization.
+    // Evidence runs already finalized their tested tree under the lease.
     const resultBranch = this.evidence ? undefined : this.finishLead(endReason);
     if (state.recovery) record(runDir, "end", String(state.rounds) + ":" + state.ended_at, { round: state.rounds, head: state.result_branch?.head }, {
       endReason, outcome, steps: state.steps, result: state.result_branch, next: endReason !== "done" ? "resume" : outcome === "completed" && project.pipeline.reviewer ? "review" : "stop",

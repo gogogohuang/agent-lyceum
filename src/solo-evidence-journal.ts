@@ -67,7 +67,7 @@ function encode({ key, receipts }: Journal) {
   return bytes;
 }
 
-function syncDirectory(dir: string) {
+export function syncDirectory(dir: string) {
   const fd = fs.openSync(dir, "r");
   try {
     fs.fsyncSync(fd);
