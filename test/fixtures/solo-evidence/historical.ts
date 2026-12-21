@@ -91,7 +91,7 @@ ${FULL_DONE}
 ## Workflow evidence
 Stage: ${stage}
 Status: pass
-${reviewed ? "Implement API change" : `Observed src/a:1 at ${sha} in ${env.repo} within src: one`}
+${reviewed ? "Implement API change" : `Observed src/a:1 at ${sha} in ${realpathSync(env.repo)} within src: one`}
 ## Verify done
 ${JSON.stringify(configured ? [row, { nonce: row.nonce, id: "unit", method: "command", checkId: "unit", expected: "exit 0", actual: "exit 0", status: "PASS", ref: "check.1" }] : [row])}
 `);
