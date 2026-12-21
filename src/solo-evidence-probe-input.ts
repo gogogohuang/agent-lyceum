@@ -30,7 +30,7 @@ function readFixture(repo:string,base:string,pin:string) {
   return fixture.parse(JSON.parse(bytes));
 }
 
-export function probeInput(policy:EvidencePolicy,binding:EvidenceBinding,commands:z.infer<typeof probePlan>["commands"]) {
+export function probeInput(policy:EvidencePolicy,binding:EvidenceBinding,commands:z.infer<typeof probePlan>["commands"], targets?: z.infer<typeof probePlan>["findings"]) {
   const pins = policy.fixtures.filter(f=>f.startsWith("probes:"));
   if(pins.length!==1 || bindEvidence(policy,binding.data).bindingId!==binding.bindingId)
     throw Error("Missing or stale probe binding");
@@ -38,7 +38,7 @@ export function probeInput(policy:EvidencePolicy,binding:EvidenceBinding,command
   if(policy.kind==="implementation" && !overlay.length) throw Error("Missing implementation overlay");
   if(new Set(overlay.map(o=>o.path.toLowerCase())).size!==overlay.length)
     throw Error("Duplicate overlay path");
-  const input = {policy,binding,commands,overlayDigest:digestOf([overlay,oracle]),cases,findings};
+  const input = {policy,binding,commands,overlayDigest:digestOf([overlay,oracle]),cases,findings:targets ?? findings};
   for(const r of probeRequests(input)) {
     if(r.names.some(name=>!Object.hasOwn(oracle,name))) throw Error("Missing probe oracle");
   }

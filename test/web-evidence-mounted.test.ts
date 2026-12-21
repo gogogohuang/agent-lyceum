@@ -1,5 +1,7 @@
 import { realpathSync } from "node:fs";
 import { join } from "node:path";
+import { submitReview } from "../src/review-submit.js";
+import { runPipelineReview } from "../src/solo-pipeline-run.js";
 import { runTeam } from "../src/dispatcher.js";
 import { outboxDir } from "../src/policy.js";
 import { acquireProjectLock } from "../src/project-lock.js";
@@ -244,6 +246,19 @@ ${JSON.stringify([row, { nonce: row.nonce, id: "unit", method: "command", checkI
     for (const [index, tip] of [head, sha, head].entries()) {
       if (!implementation || index !== 0) {
         git(env.repo, "update-ref", ref, tip);
+        if (index === 0) {
+          const reviewed = await runPipelineReview({
+            home: env.home, project: project.name, implRunId: "historical", runDir, maxRounds: 2, reviewer: "other-reviewer",
+            record() {}, followup: async () => { throw Error("Unexpected fix"); },
+            submit: opts => submitReview({ ...opts, invoker: async ({ userPrompt }) => {
+              const target = JSON.parse(/Review target JSON: (.+)/.exec(userPrompt)![1]!);
+              const checks = target.required.map((id: string) => ({ id, result: "pass", ref: "verify:1" }));
+              const text = "REVIEW_EVIDENCE: " + JSON.stringify({ ...target, checks, findings: [] }) + "\nREVIEW_VERDICT: pass";
+              return { ok: true, text, exitCode: 0, timedOut: false };
+            } }),
+          });
+          expect(reviewed, reviewed.reason).toMatchObject({ review: "pass", rounds: 1 });
+        }
         await refresh();
       }
       const delivery = Array.from(document.querySelectorAll("dt"))
@@ -251,9 +266,10 @@ ${JSON.stringify([row, { nonce: row.nonce, id: "unit", method: "command", checkI
       expect(delivery).toContain(tip === head ? "已觀察" : "未確認");
       expect(delivery).toContain(ref + " " + tip);
       expect(rendered().includes("尚未確認目標分支")).toBe(tip !== head);
-      expect(rendered()).toContain("待審查");
-      expect(rendered()).not.toContain("符合交付條件");
-      expect(button("續跑／追問").disabled).toBe(true);
+      if (implementation) expect(rendered()).toContain("待審查");
+      else expect(rendered()).toContain("已核准");
+      expect(rendered().includes("符合交付條件")).toBe(!implementation && tip === head);
+      expect(button("續跑／追問").disabled).toBe(implementation || tip === head);
     }
     write(join(dir, "evidence-probes-1.json"), "{}");
     await refresh();

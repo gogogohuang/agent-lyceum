@@ -11,7 +11,8 @@ import { createHash } from "node:crypto";
 import { RUNTIMES } from "./schema.js";
 import { LedgerEntrySchema, LEDGER_FILE } from "./review-ledger.js";
 import { countFindings, parseFindings } from "./review-findings.js";
-import { bindEvidence, type EvidenceInputs } from "./solo-evidence.js";
+import { codeReview } from "./solo-evidence-review-context.js";
+import { bindEvidence, type EvidenceBinding, type EvidencePolicy } from "./solo-evidence.js";
 import { criteria as reviewCriteria, digestOf, evidenceError } from "./review-evidence.js";
 import type { RunState, VerifyRecord } from "./run-store.js";
 import { parseEvidencePolicy } from "./solo-evidence-admission.js";
@@ -46,7 +47,10 @@ function archive(root: string, limit = 262144) {
 }
 
 function checkReview(root: string, read: (name: string) => string, state: RunState,
-  data: EvidenceInputs, record: VerifyRecord | undefined, required: boolean, reportKind: boolean) {
+  binding: EvidenceBinding, record: VerifyRecord | undefined, required: boolean, policy: EvidencePolicy) {
+  const { data } = binding;
+  const reportKind = policy.kind === "report";
+  const code = policy.kind === "code-review";
   const invalid = () => { throw new ArchiveError("Invalid archived review"); };
   if (state.reviews !== undefined && (!Array.isArray(state.reviews) || state.reviews.length)) invalid();
   const dir = path.join(root, "reviews");
@@ -65,6 +69,7 @@ function checkReview(root: string, read: (name: string) => string, state: RunSta
       handle.closeSync();
     }
   }
+  if (code && !required) invalid();
   if (!required) {
     if ((state.review !== undefined && state.review !== "skipped") || state.review_rounds ||
         [LEDGER_FILE, "review-attempt"].some(file => fs.lstatSync(path.join(root, file), { throwIfNoEntry: false }))) invalid();
@@ -86,6 +91,12 @@ function checkReview(root: string, read: (name: string) => string, state: RunSta
 
   const delivery = entries.filter(row => row.delivery_id === entry.delivery_id);
   if (delivery.length > 2 || (reportKind && state.reopened?.at(-1)?.review_fix && delivery.length !== 2)) invalid();
+  let workflow: ReturnType<typeof codeReview> | undefined;
+  if (code) {
+    if (record.head !== data.sourceSha || entries.length !== delivery.length || delivery.length !== (state.reopened?.at(-1)?.review_fix ? 2 : 1)) return invalid();
+    workflow = codeReview(root, state, policy, binding, delivery.slice(0, -1), "offline");
+    if (!equal(workflow.code, entry.evidence.code)) invalid();
+  }
   let previousEpoch = 0;
   for (const [i, row] of entries.entries()) {
     if (row.impl_run_id !== data.run || row.attempt_no !== i + 1 || row.v !== 2 || !row.evidence ||
@@ -126,20 +137,15 @@ function checkReview(root: string, read: (name: string) => string, state: RunSta
     } else if (!row.delivery_id || !state.deliveries?.includes(row.delivery_id)) invalid();
     if (row.reply_sha256 !== createHash("sha256").update(text).digest("hex") ||
         !equal(row.findings, countFindings(parseFindings(text)))) invalid();
-    checkReply(text, row.verdict, { head: row.head, tree: row.evidence.tree, input_digest: row.input_digest,
+    if (code && row !== entry) continue; // resolvePrior checked the frozen task and command count.
+    if (workflow?.check(text, row.verdict)) invalid();
+    if (evidenceError(text, row.verdict, { head: row.head, tree: row.evidence.tree, input_digest: row.input_digest,
       verify_index: row.evidence.verify_index, verify_digest: row.evidence.verify_digest, required: checks },
-      row.review_id, root, record.commands.length);
+      row.review_id, root, record.commands.length, undefined, code ? "offline" : "commands")) invalid();
   }
 }
 
-function checkReply(...[text, verdict, target, id, root, count]: Parameters<typeof evidenceError>) {
-  // Only command references can be resolved from this archive. Guard before evidenceError can call Git.
-  const line = text.split(/\r?\n/).find(l => /^\s*REVIEW_EVIDENCE\s*:/.test(l))!;
-  const raw = JSON.parse(line.slice(line.indexOf(":") + 1));
-  if (![...raw.findings, ...raw.checks.map((c: { ref: string }) => c.ref)].every(
-    ref => typeof ref === "string" && /^verify:[1-9]\d*$/.test(ref)) ||
-    evidenceError(text, verdict, target, id, root, count)) throw new ArchiveError("Invalid review reply");
-}
+
 
 export function replay(directory: string) {
   const root = path.resolve(directory);
@@ -234,13 +240,12 @@ export function replay(directory: string) {
       } catch {
         blockers.push("Invalid or unavailable investigation sources");
       }
-    } else if (policy.kind !== "report") {
+    } else if (policy.kind !== "report" && (policy.kind !== "code-review" || state.reopened?.at(-1)?.review_fix)) {
       const file = `evidence-probes-${epoch}.json`;
       try {
         const pin = "probePin" in intent && intent.probePin;
         if (typeof pin !== "string" || !replayProbes(policy, binding, archive(root, 8388608)(file), pin))
           blockers.push(file + ": invalid or incomplete probe evidence");
-        if (policy.kind === "code-review") blockers.push("Unbound code-review findings");
       } catch {
         blockers.push(file + ": missing or unsafe probe evidence");
       }
@@ -261,7 +266,7 @@ export function replay(directory: string) {
       throw new ArchiveError("Invalid indexed verification");
 
     try {
-      checkReview(root, read, state, data, record, matrix.review.required, policy.kind === "report");
+      checkReview(root, read, state, binding, record, matrix.review.required, policy);
       if (matrix.review.required) matrix.review = { required: true, completed: true, approved: true, verdict: "pass" };
     } catch {
       blockers.push("Missing, stale or conflicting archived review evidence");

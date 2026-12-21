@@ -1,7 +1,13 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
-import { expect, it } from "vitest";
+import { execFileSync } from "node:child_process";
+vi.mock("node:child_process",async importOriginal=>{
+  const actual=await importOriginal<typeof import("node:child_process")>();
+  return {...actual,execFileSync:vi.fn(actual.execFileSync)};
+});
+import { codeReview } from "../src/solo-evidence-review-context.js";
+import { expect, it, vi } from "vitest";
 import { makeReviewFixture, reply } from "./review-fixture.js";
 import { digestOf } from "../src/review-evidence.js";
 import { collectFacts } from "../src/review-facts.js";
@@ -66,14 +72,19 @@ for (const fix of [false,true]) it("authenticates code review at submit and read
       (retest&&mode!=="missing"?"RETESTS: "+(mode==="swap"?JSON.stringify({...JSON.parse(retest),ids:["b"]}):retest)+"\n":"")+
       "REVIEW_EVIDENCE: "+JSON.stringify({...target,checks,findings:reject?[detail.location]:[]})+"\nREVIEW_VERDICT: "+(reject?"changes_requested":"pass"));
   }});
-  stage(1);
+  const original=stage(1);
   expect(await submit("bad")).toMatchObject({ok:false,reason:"invalid-evidence"});
   expect(await submit("unseen")).toMatchObject({ok:false,reason:"invalid-evidence"});
   const initial=await submit(fix?"reject":"pass");
   expect(initial).toMatchObject({ok:true,entry:{verdict:fix?"changes_requested":"pass",evidence:{code:{epoch:1}}}});
   expect(prompt).toContain("disputed");
   expect(collectFacts(opts).facts.solo?.error).toBeUndefined();
-  if(!fix||!initial.ok) return;
+  if(!initial.ok) return;
+  const review=codeReview(root,loadRunState(root),policy,original,[],"offline");
+  const text=fs.readFileSync(path.join(root,"reviews",initial.entry.review_id+".md"),"utf8");
+  expect(review.check(text,initial.entry.verdict)).toBeUndefined();
+  if(!fix) return;
+  expect(review.check(text.replace(detail.location,"other.ts:1"),initial.entry.verdict)).toBeTruthy();
   fs.mkdirSync(path.join(root,"followups"));
   fs.writeFileSync(path.join(root,"followups/1.md"),"fix");
   f.fix(file,"fixed\n");
@@ -93,6 +104,24 @@ for (const fix of [false,true]) it("authenticates code review at submit and read
   expect(collectFacts(opts).facts.solo?.error).toBeUndefined();
   expect(await submit("pass")).toMatchObject({ok:false,reason:"retry-limit"});
   const ledger=fs.readFileSync(f.ledger,"utf8");
+  const entries=ledger.trim().split("\n").map(line=>JSON.parse(line));
+  const state=loadRunState(root);
+  const offline=()=>codeReview(root,state,policy,binding,entries.slice(0,1),"offline");
+  const git=vi.mocked(execFileSync).mockClear();
+  const read=vi.spyOn(fs,"readFileSync");
+  try {
+    expect(offline().code).toEqual(entries[1].evidence.code);
+    const priorFile=path.join(root,"reviews",initial.entry.review_id+".md");
+    for(const changed of [text.replaceAll(detail.location,"../outside:1"),text.replace("verify:1","verify:999"),text.replace("verify:1",detail.location)]) {
+      fs.writeFileSync(priorFile,changed);
+      entries[0].reply_sha256=sha(changed);
+      expect(offline).toThrow();
+    }
+    fs.writeFileSync(priorFile,text);
+    entries[0].reply_sha256=sha(text);
+    expect(git).not.toHaveBeenCalled();
+    expect(read.mock.calls.some(([name])=>String(name).startsWith(binding.data.repo+"/"))).toBe(false);
+  } finally {git.mockClear();read.mockRestore();}
   const [first,last]=ledger.trim().split("\n");
   for (const patch of [{delivery_id:digestOf("different")},{head:f.base},{base:f.head}]) {
     fs.writeFileSync(f.ledger,JSON.stringify({...JSON.parse(first!),...patch})+"\n"+last+"\n");
@@ -110,5 +139,6 @@ for (const fix of [false,true]) it("authenticates code review at submit and read
   fs.renameSync(prior+".old",prior);
   expect(collectFacts(opts).facts.solo?.error).toBeUndefined();
   fs.appendFileSync(sidecar," ");
+  expect(offline).toThrow();
   expect(collectFacts(opts).facts.solo?.error).toBeTruthy();
 },30000);

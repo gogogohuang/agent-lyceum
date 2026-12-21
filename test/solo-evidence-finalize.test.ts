@@ -1,9 +1,8 @@
 import { createHash } from "node:crypto";
 import { digestOf } from "../src/review-evidence.js";
 import * as probes from "../src/solo-evidence-probes.js";
-import { bindEvidence, type EvidencePolicy } from "../src/solo-evidence.js";
 import { advanceJournal } from "../src/solo-evidence-journal.js";
-import { finalizeEvidence, readSnapshot } from "../src/solo-evidence-finalize.js";
+import { finalizeTransaction, readSnapshot } from "../src/solo-evidence-finalize.js";
 import fs from "node:fs";
 import path from "node:path";
 import { expect, it, vi } from "vitest";
@@ -218,7 +217,7 @@ it.each([
 });
 
 // Synthetic children are not admitted by the implementation/history pipeline.
-// Exercise the underlying Git transaction directly with a code-review binding.
+// Exercise the underlying Git transaction directly.
 it.each(["commit", "legacy-checkout", "race-checkout", "index", "lock"])("finalize transaction: %s", mode => {
   const env = makeEnv();
   try {
@@ -245,20 +244,11 @@ it.each(["commit", "legacy-checkout", "race-checkout", "index", "lock"])("finali
     const report = "tested";
     const reportDigest = createHash("sha256").update(report).digest("hex");
     const key = { epoch: 1, nonce: "nonce", stageDigest: digestOf("stage"), mailDigest: digestOf("mail") };
-    const policy: EvidencePolicy = { version: 1, kind: "code-review", scope: ["src"], checks: [], fixtures: [], risks: [] };
-    const binding = bindEvidence(policy, {
-      run: "final", epoch: 1, nonce: key.nonce, delivery: "one", repo, baseSha: parent, sourceSha: parent, tree,
-      task: "test", followups: [], criteria: [{ id: "AC1", label: "read" }], dependenciesDigest: digestOf([]),
-      node: process.version, platform: process.platform, arch: process.arch, environmentDigest: digestOf({}),
-      fixturesDigest: digestOf([]), commands: [], verifyIndex: null, verifyDigest: null, reportDigest,
-    });
-    const rows = [{ nonce: key.nonce, id: "AC1", method: "observation", expected: "two", actual: "two", ref: "obs.AC1", status: "PASS" }] as const;
-    advanceJournal(root, 1, key, { phase: "intent", tree, report, verify: null, inputsDigest: binding.bindingId,
+    advanceJournal(root, 1, key, { phase: "intent", tree, report, verify: null, inputsDigest: digestOf(tree),
       git: { branch: "main", parent, index: run("write-tree") } });
     advanceJournal(root, 1, key, { phase: "accepted" });
     advanceJournal(root, 1, key, { phase: "results", reportDigest });
-    const finalize = () => finalizeEvidence(root, key, { policy, binding, rows: [...rows], submitted: rows, verify: null },
-      report, repo, undefined, "main", () => {});
+    const finalize = () => finalizeTransaction(root, key, repo, undefined, "main", () => {}, parent, tree, true);
     if (mode === "commit") {
       setFaultHook(step => { if (step === "evidence:commit") throw Error("interrupted"); });
       expect(finalize).toThrow("interrupted");
@@ -266,8 +256,7 @@ it.each(["commit", "legacy-checkout", "race-checkout", "index", "lock"])("finali
       const sha = run("rev-parse", "HEAD");
       expect(run("rev-parse", "HEAD^")).toBe(parent);
       expect(run("show", "-s", "--format=%s")).toMatch(/^Solo evidence /);
-      const snapshotId = finalize();
-      expect(readSnapshot(root, { ...key, snapshotId }).binding.data.sourceSha).toBe(sha);
+      expect(finalize().sha).toBe(sha);
       expect(run("rev-parse", "HEAD")).toBe(sha);
       expect(run("rev-parse", "HEAD^{tree}")).toBe(tree);
       return;

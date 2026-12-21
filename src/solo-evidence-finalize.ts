@@ -161,18 +161,35 @@ export function finalizeEvidence(
   const { epoch } = key;
   const { tree, sourceSha: parent, baseSha } = inputs.binding.data;
   const run = (...args: string[]) => evidenceGit(repo, ws, args);
+  if (inputs.policy.kind === "investigation" && run("rev-parse", baseSha + "^{tree}") !== tree)
+    throw Error("Changed evidence investigation tree");
+  if (run("rev-parse", parent + "^{tree}") !== tree) throw Error("Dirty evidence tip");
+  const { sha, current } = finalizeTransaction(root, key, repo, ws, branch, check, parent, tree, false);
+  const binding = bindEvidence(inputs.policy, { ...inputs.binding.data, sourceSha: sha });
+  const { files, manifest, snapshotId } = contents({ ...inputs, binding }, report);
+  const pointer = { epoch, nonce: key.nonce, snapshotId };
+  const dir = folder(root, pointer, true);
+  for (const [name, value] of Object.entries(files)) publishFile(path.join(dir, name), value);
+  fault("evidence:files");
+  publishFile(path.join(dir, "manifest.json"), manifest);
+  readSnapshot(root, pointer);
+  current();
+  advanceJournal(root, epoch, key, { phase: "manifest", snapshotId, manifestDigest: hash(manifest) });
+  fault("evidence:manifest");
+  return snapshotId;
+}
+
+export function finalizeTransaction(
+  root: string, key: JournalKey, repo: string, ws: AgentWorkspace | undefined,
+  branch: string | undefined, check: () => void, parent: string, tree: string, close: boolean,
+) {
+  const { epoch } = key;
+  const run = (...args: string[]) => evidenceGit(repo, ws, args);
   if (!branch || run("symbolic-ref", "HEAD") !== "refs/heads/" + branch) throw Error("Changed evidence branch");
   const existing = readJournal(root, epoch, key)?.receipts[3];
   const marker = existing?.phase === "finalizing" ? existing.marker : "Solo evidence " + randomUUID();
   check();
   advanceJournal(root, epoch, key, { phase: "finalizing", branch, marker, parent, tree });
-  const cleanOnly = ["implementation", "history", "investigation", "report"].includes(inputs.policy.kind);
-  if (inputs.policy.kind === "investigation" && run("rev-parse", baseSha + "^{tree}") !== tree)
-    throw Error("Changed evidence investigation tree");
-  const changed = run("rev-parse", parent + "^{tree}") !== tree;
-  if (cleanOnly && changed) throw Error("Dirty evidence tip");
-  // Fixed metadata makes the expected child unique even across a crash after updating the ref.
-  const close = !cleanOnly && (changed || parent !== baseSha);
   const sha = close
     ? evidenceGit(
         repo,
@@ -227,16 +244,5 @@ export function finalizeEvidence(
   current();
   advanceJournal(root, epoch, key, { phase: "finalized", sha, tree });
   fault("evidence:finalized");
-  const binding = bindEvidence(inputs.policy, { ...inputs.binding.data, sourceSha: sha });
-  const { files, manifest, snapshotId } = contents({ ...inputs, binding }, report);
-  const pointer = { epoch, nonce: key.nonce, snapshotId };
-  const dir = folder(root, pointer, true);
-  for (const [name, value] of Object.entries(files)) publishFile(path.join(dir, name), value);
-  fault("evidence:files");
-  publishFile(path.join(dir, "manifest.json"), manifest);
-  readSnapshot(root, pointer);
-  current();
-  advanceJournal(root, epoch, key, { phase: "manifest", snapshotId, manifestDigest: hash(manifest) });
-  fault("evidence:manifest");
-  return snapshotId;
+  return { sha, current };
 }

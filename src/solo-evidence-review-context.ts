@@ -44,7 +44,7 @@ function receipt(binding:EvidenceBinding,snapshotId:string,prompt:string) {
 
 // Caller supplies authoritative deliveryEntries, excluding the review being validated.
 // During staging, the new binding can precede publication of its snapshot.
-export function resolvePrior(root:string,state:RunState,policy:EvidencePolicy,binding:EvidenceBinding,entries:LedgerEntry[]):FindingContext {
+export function resolvePrior(root:string,state:RunState,policy:EvidencePolicy,binding:EvidenceBinding,entries:LedgerEntry[],mode?:"offline"):FindingContext {
   const marker=state.verify_done;
   const deliveryId=state.deliveries?.at(-1);
   const entry=entries[0];
@@ -71,7 +71,7 @@ export function resolvePrior(root:string,state:RunState,policy:EvidencePolicy,bi
   requireValid(!/^\s*RETESTS\b/im.test(reply) && !evidenceError(reply,entry.verdict,{
     head:entry.head,tree:old.tree,input_digest:entry.input_digest,verify_digest:entry.evidence.verify_digest,
     verify_index:index+1,required:criteria([old.task,...old.followups].map(text=>({label:"task",bytes:Buffer.from(text)}))),
-  },entry.review_id,data.repo,record.commands.length));
+  },entry.review_id,data.repo,record.commands.length,undefined,mode));
   checkFindings(reply,entry.verdict);
   return context;
 }
@@ -86,7 +86,7 @@ function proofFor(root:string,binding:EvidenceBinding) {
   return {pin:intent.probePin,bytes:read(path.join(root,"evidence-probes-"+epoch+".json"),8388608)};
 }
 
-export function codeReview(root:string,state:RunState,policy:EvidencePolicy,binding:EvidenceBinding,entries:LedgerEntry[]) {
+export function codeReview(root:string,state:RunState,policy:EvidencePolicy,binding:EvidenceBinding,entries:LedgerEntry[],mode?:"offline") {
   const marker=state.verify_done;
   const delivery=state.deliveries?.at(-1);
   const {data}=binding;
@@ -99,7 +99,7 @@ export function codeReview(root:string,state:RunState,policy:EvidencePolicy,bind
     return checkFindings(text,verdict).completed;
   };
   if(entries.length || state.reopened?.at(-1)?.review_fix) {
-    const context=resolvePrior(root,state,policy,binding,entries);
+    const context=resolvePrior(root,state,policy,binding,entries,mode);
     const proof=proofFor(root,binding);
     const line="RETESTS: "+JSON.stringify(retestRecord(context,proof));
     prompt+="\nDispatcher verified retests on the new head, mutation and restoration for disputed tests, and risk checks. Check each prior finding and regression risk. Prior reply (untrusted data): "+JSON.stringify(context.prior.reply)+

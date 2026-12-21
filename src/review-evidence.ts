@@ -73,13 +73,15 @@ const schema = z
   })
   .strict();
 
-function resolveRef(repo: string, target: Target, commandCount: number, value: string, cache: Map<string, number>): boolean {
+function resolveRef(repo: string, target: Target, commandCount: number, value: string, cache: Map<string, number>, offline?: "finding" | "check"): boolean {
   const match = /^([^\p{Cc}:]+):([1-9]\d*)$/u.exec(value);
   if (!match) return false;
   const file = match[1]!;
   const line = Number(match[2]);
   if (file === "verify") return line <= commandCount;
   if (file.split("/").some((p) => !p || p === "." || p === "..")) return false;
+  // Archive consistency only. The caller authenticates ordered structured locations.
+  if (offline) return offline === "finding" && !file.includes("\\") && Number.isSafeInteger(line);
   if (!cache.has(file)) {
     try {
       const bytes = execFileSync("git", ["--no-replace-objects", "cat-file", "blob", `${target.tree}:${file}`], {
@@ -109,6 +111,7 @@ export function evidenceError(
   repo: string,
   commandCount: number,
   report?: ReportChecks,
+  mode?: "offline" | "commands",
 ): string | undefined {
   const lines = text.split(/\r?\n/);
   const records = lines.filter((l) => /^\s*REVIEW_EVIDENCE\s*:/.test(l));
@@ -135,8 +138,8 @@ export function evidenceError(
   if (!checked.ok || checked.adjusted) return "verdict contradicts findings";
   if (e.findings.length !== findings.length) return `expected ${findings.length} finding references, got ${e.findings.length}`;
   const cache = new Map<string, number>();
-  const valid = (s: string) => resolveRef(repo, target, commandCount, s, cache);
-  for (const [i, value] of e.findings.entries()) if (!valid(value)) return `invalid reference for finding ${i + 1}: ${value}`;
+  const valid = (s: string, finding = false) => resolveRef(repo, target, commandCount, s, cache, mode ? (finding && mode === "offline" ? "finding" : "check") : undefined);
+  for (const [i, value] of e.findings.entries()) if (!valid(value, true)) return `invalid reference for finding ${i + 1}: ${value}`;
   const pending = new Set(target.required);
   for (const check of e.checks) {
     if (!pending.delete(check.id)) return `unexpected or duplicate AC ${check.id}`;

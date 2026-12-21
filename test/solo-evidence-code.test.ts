@@ -1,0 +1,111 @@
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import { join } from "node:path";
+import { expect, it, vi } from "vitest";
+import type { Invoker } from "../src/adapters/index.js";
+import { setFaultHook } from "../src/message-store.js";
+import { submitReview } from "../src/review-submit.js";
+import { runTeam } from "../src/dispatcher.js";
+import { outboxDir } from "../src/policy.js";
+import { acquireProjectLock } from "../src/project-lock.js";
+import { digestOf } from "../src/review-evidence.js";
+import { loadRunState } from "../src/run-store.js";
+import { readSnapshot } from "../src/solo-evidence-finalize.js";
+import * as probes from "../src/solo-evidence-probes.js";
+import { workflowStage } from "../src/solo-workflow.js";
+import { prepareTask } from "../src/task.js";
+import { FULL_DONE, initGitRepo, makeEnv, registerReviewer, write } from "./helpers.js";
+
+it("reviews, fixes and resumes disputed findings", 60000, async ({ onTestFinished }) => {
+  const env = makeEnv();
+  onTestFinished(env.cleanup);
+  const fixture = JSON.stringify({ version: 1, overlay: [{path:"test/check",content:"abc"}], oracle: { "finding.a": { pass:"ok",fail:"bad" }, unit: { pass: "ok!", fail: "bad" }, "risk.api": {pass:"o",fail:"bad"}, "risk.race": {pass:"k",fail:"bad"}, "risk.ui": {pass:"!",fail:"bad"} }, cases: [], findings: [] });
+  initGitRepo(env.repo, { "src/a": "abc\n", "solo-probes.json": fixture });
+  registerReviewer(env, "other-reviewer");
+  env.editProjectYaml(s => s.replace("  lead:\n", "  lead:\n    runtime: codex\n") + "\nsolo: {pipeline: {enabled: true, reviewer: other-reviewer}}\nverify:\n  commands: [{name: unit, run: 'read x < src/a && [ \"$x\" = fixed ] && printf ok! || { printf bad; exit 1; }', timeout_sec: 5}]\n");
+  const project = env.project();
+  const runDir = join(project.paths.runs, "implementation");
+  const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+  const base = git(env.repo, "rev-parse", "HEAD");
+  const pin = createHash("sha256").update(fixture).digest("hex");
+  const text = `---
+workflow: fix
+verify_done: {version: 1, kind: code-review, scope: [src], checks: [unit], fixtures: [probes:${pin}], risks: [api,race,ui]}
+---
+## Acceptance criteria
+- AC-01 Read | {"path":"src/a","start":1,"end":1,"expected":"fixed"}`;
+  const task = prepareTask({ text, cwd: env.repo, runDir, evidenceChecks: ["unit"] });
+  const evidenceLease = acquireProjectLock(project.paths.root, "implementation");
+  onTestFinished(() => evidenceLease.release());
+  onTestFinished(() => { vi.restoreAllMocks(); });
+  const phases: string[] = [];
+  let tip = "";
+  vi.spyOn(probes, "macProbe").mockReturnValue(request => {
+    phases.push(request.phase + "@" + request.sha + ":" + request.names.join(","));
+    const passed = git(env.repo, "show", request.sha + ":src/b") === "correct";
+    return { requestDigest: digestOf(request), exit: passed ? 0 : 1, assertions: request.names.map(name => ({name,passed})) };
+  });
+  expect(() => prepareTask({ text: text.replace("[api,race,ui]", "[]"), cwd: env.repo, runDir, evidenceChecks: ["unit"] })).toThrow();
+  const author: Invoker = async input => {
+    const state = loadRunState(runDir);
+    const stage = workflowStage(state.workflow!);
+    if (stage === "repair") {
+      const cwd = input.workspace?.dir ?? env.repo;
+      write(join(cwd,"src/a"),"fixed\n");
+      write(join(cwd,"src/b"),tip ? "correct" : "wrong");
+      git(cwd,"add","src/b");
+      git(cwd,"commit","-am","fix");
+      tip = git(cwd,"rev-parse","HEAD");
+    }
+    const nonce = state.verify_done!.nonce;
+    const rows = [{ nonce, id: "AC-01", method: "observation", expected: "fixed", actual: "fixed", ref: "obs.AC-01", status: "PASS" },
+      { nonce, id: "unit", method: "command", checkId: "unit", expected: "exit 0", actual: "exit 0", status: "PASS", ref: "check.1" }];
+    if (state.verify_done!.epoch > 1) rows.splice(1,0,{...rows[1]!,id:"AC-2"});
+    write(join(outboxDir(input.project, input.agent.name), stage + ".md"),
+      "---\ntype: done\nsubject: Stage\noutcome: completed\n---\n" + FULL_DONE +
+      "\n## Workflow evidence\nStage: " + stage + "\nStatus: pass\nPreserve behavior\n## Verify done\n" + JSON.stringify(rows) + "\n");
+    return { ok: true, text: "", exitCode: 0, timedOut: false };
+  };
+  const running = runTeam({ project, runDir, task, evidenceLease, soloAgent: "lead", invoker: author });
+  expect((await running).outcome).toBe("completed");
+  const marker = loadRunState(runDir).verify_done!;
+  const snapshot = () => readSnapshot(fs.realpathSync(runDir), marker);
+  expect(snapshot().binding.data.sourceSha).toBe(tip);
+  expect(git(env.repo,"rev-parse","refs/heads/agent-lyceum/implementation/lead")).toBe(tip);
+  expect(phases).toEqual([]);
+  const saved = loadRunState(runDir);
+  expect(saved.result_branch).toMatchObject({ branch: "agent-lyceum/implementation/lead", base, head: tip });
+  expect(saved.verify?.at(-1)?.head).toBe(tip);
+
+  const submit = (reject: boolean) => submitReview({ home: env.home, project: "demo", implRunId: "implementation",
+    reviewer: "other-reviewer", invoker: async ({userPrompt, observePrompt}) => {
+      observePrompt?.("",userPrompt);
+      const target = JSON.parse(/^Review target JSON: (.+)$/m.exec(userPrompt)![1]!);
+      const checks = target.required.map((id:string)=>({id,result:reject?"fail":"pass",ref:"verify:1"}));
+      const detail = {id:"a",location:"src/b:1",trigger:"read",expected:"correct",actual:"wrong",method:"cat",disputed:true};
+      const text = (reject ? "FINDING: blocking in-scope | "+JSON.stringify(detail) : /^RETESTS: .+$/m.exec(userPrompt)?.[0])+
+        "\nREVIEW_EVIDENCE: "+JSON.stringify({...target,checks,findings:reject?[detail.location]:[]})+
+        "\nREVIEW_VERDICT: "+(reject?"changes_requested":"pass");
+      return {ok:true,text,exitCode:0,timedOut:false};
+    } });
+  expect(await submit(true)).toMatchObject({ok:true,entry:{verdict:"changes_requested"}});
+  const old = tip;
+  onTestFinished(()=>setFaultHook(undefined));
+  setFaultHook(step=>{if(step==="evidence:intent") throw Error("interrupted");});
+  await expect(runTeam({project,runDir,evidenceLease,soloAgent:"lead",resume:loadRunState(runDir),
+    followup:{text:'Repair src/b\n\n## Acceptance criteria\n- AC-2 Recheck | {"check":"unit"}'},reviewFix:true,invoker:author})).rejects.toThrow("interrupted");
+  setFaultHook(undefined);
+  expect((await runTeam({project,runDir,evidenceLease,resume:loadRunState(runDir),
+    invoker:async()=>{throw Error("Unexpected wake");}})).outcome).toBe("completed");
+  expect(tip).not.toBe(old);
+  expect(phases).toEqual(["retest@"+tip+":finding.a","mutation@"+old+":finding.a","restore@"+tip+":finding.a","risk@"+tip+":risk.api,risk.race,risk.ui"]);
+  const file = join(runDir,"evidence-probes-2.json");
+  const bytes = fs.readFileSync(file);
+  fs.unlinkSync(file);
+  expect(await submit(false)).toMatchObject({ok:false});
+  fs.writeFileSync(file,Buffer.concat([bytes,Buffer.from(" ")]));
+  expect(await submit(false)).toMatchObject({ok:false});
+  fs.writeFileSync(file,bytes);
+  expect(await submit(false)).toMatchObject({ok:true,entry:{verdict:"pass"}});
+});

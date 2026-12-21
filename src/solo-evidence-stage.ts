@@ -6,6 +6,9 @@ import type { ResolvedProject } from "./config.js";
 import { readRegularFileCappedNoFollow } from "./fs-util.js";
 import { assertDoneMail, type RouteResult } from "./mailbox.js";
 import { inspectRunLock, type ProjectLease } from "./project-lock.js";
+import { deliveryEntries, ledgerPath, readLedger } from "./review-ledger.js";
+import { resolvePrior } from "./solo-evidence-review-context.js";
+import { findingTargets, retestRecord } from "./solo-evidence-findings.js";
 import { digestOf } from "./review-evidence.js";
 import type { RunState, VerifyRecord } from "./run-store.js";
 import { collectRequirements, inputDigest } from "./review-input.js";
@@ -119,11 +122,16 @@ export function evidenceSetup(
       !!fs.lstatSync(path.join(dir, "evidence-journal-" + m.epoch + ".json"), { throwIfNoEntry: false });
   }
   const canReplayCheckout = checkout && prior && requiresReplay(prior);
-  if (prior && follow === undefined && !canReplayCheckout && prior.initial !== head)
-    throw Error("Changed evidence source");
   if (follow !== undefined) docs.push(follow);
   const req = requirements(project, dir, docs);
+  // The project checkout stays at base while the reviewed worktree advances.
+  const linkedCode = !checkout && prior && req.policy.kind === "code-review";
+  const expectedHead = linkedCode && prior.epoch > 1 ? baseSha : prior?.initial;
+  if (follow === undefined && !canReplayCheckout && expectedHead && expectedHead !== head)
+    throw Error("Changed evidence source");
   const nonce = randomUUID();
+  const initial = linkedCode && follow !== undefined ? history.at(-1)?.head : head;
+  if (!initial) throw Error("Missing prior verified source");
   const marker: Marker =
     prior && follow === undefined
       ? prior
@@ -131,8 +139,8 @@ export function evidenceSetup(
           epoch: docs.length,
           nonce,
           verifyBase: history.length,
-          digest: digestOf([nonce, head, baseSha, docs.length, history.length, history, req.digest]),
-          initial: head,
+          digest: digestOf([nonce, initial, baseSha, docs.length, history.length, history, req.digest]),
+          initial,
           phase: "pending",
         };
   const prompt =
@@ -209,7 +217,8 @@ export function evidenceSetup(
         throw Error("Changed evidence intent tip");
       const git = intent?.git ?? { parent: sha, branch, index: run("write-tree") };
       checkEvidenceIndex(run, git.parent, git.index, tree);
-      const start = baseSha ?? marker.initial;
+      const start = baseSha ?? (linkedCode ? workspace?.base : undefined) ?? marker.initial;
+      if (linkedCode && !baseSha && start !== head) throw Error("Changed evidence workspace base");
       if (workspace && epoch === 1 && workspace.base !== start) throw Error("Changed evidence workspace base");
       const saved = intent?.verify;
       // The checkpoint and verify array share one atomic state rename, before journal intent.
@@ -248,7 +257,7 @@ export function evidenceSetup(
         tree,
         sha,
         checkpoint(v: VerifyRecord) {
-          if (["report", "history", "implementation"].includes(req.policy.kind)) v.head = sha;
+          if (["report", "history", "implementation", "code-review"].includes(req.policy.kind)) v.head = sha;
           marker.configDigest = digestOf(project.verify);
           marker.verification = verificationDigest(v);
         },
@@ -293,20 +302,34 @@ export function evidenceSetup(
           if (result.mandatory !== "PASS")
             throw Error("Invalid evidence rows: " + result.blockers.join(", ").slice(0, 300));
           if (policy.kind === "investigation") assertInvestigation(docs, report, policy.scope);
+          let priorReview: ReturnType<typeof resolvePrior> | undefined;
+          if (policy.kind === "code-review") {
+            if (!v || v.head !== sha || sha === start || run("rev-parse", sha + "^{tree}") !== tree)
+              throw Error("Expected a clean verified code review commit");
+            run("merge-base", "--is-ancestor", start, sha);
+            if (state.reopened?.at(-1)?.review_fix) {
+              const ledger = readLedger(ledgerPath(project.home, project.name));
+              if (ledger.corrupt) throw Error("Corrupt review ledger");
+              const entries = deliveryEntries(ledger.entries, state.run_id, state.deliveries?.at(-1));
+              priorReview = resolvePrior(root, state, policy, binding, entries);
+            }
+          }
           let probePin: string | undefined;
-          if (policy.kind === "history" || policy.kind === "implementation") {
+          if (policy.kind === "history" || policy.kind === "implementation" || priorReview) {
             if (policy.kind === "history") assertHistoryTree(binding.data, policy);
             const file = path.join(root, "evidence-probes-" + epoch + ".json");
             if (intent) {
               probePin = checkProbeFile(file, policy, binding, intent.probePin);
             } else {
-              const { input, overlay, oracle } = probeInput(policy, binding, project.verify!.commands);
+              const { input, overlay, oracle } = probeInput(policy, binding, project.verify!.commands,
+                priorReview && findingTargets(priorReview));
               const out = runProbes(input, macProbe(data.repo, overlay, oracle));
               if (out.status !== "PASS") throw Error(out.reason);
               const proof = serializeProbes(input, out);
               publishFile(file, proof.bytes);
               probePin = proof.pin;
             }
+            if (priorReview) retestRecord(priorReview, { bytes: read(file, 8388608), pin: probePin });
           } else if (intent?.probePin) throw Error("Unexpected probe proof");
           check();
           advanceJournal(root, epoch, key, {
@@ -373,7 +396,7 @@ export function evidenceSetup(
               if (marker.snapshotId && marker.snapshotId !== snapshotId) throw Error("Changed evidence pointer");
               if (policy.kind === "report") {
                 state.result_branch = { branch, head: start, base: start, files: 0 };
-              } else if (policy.kind === "history" || policy.kind === "implementation") {
+              } else if (policy.kind === "history" || policy.kind === "implementation" || policy.kind === "code-review") {
                 if (!v || v.head !== sha) throw Error("Missing verified evidence tip");
                 const files = run("diff", "--name-only", "-z", start, sha, "--").split("\0").filter(Boolean).length;
                 state.result_branch = { branch, head: sha, base: start, files };
