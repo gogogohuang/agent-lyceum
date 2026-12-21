@@ -248,7 +248,7 @@ export function evidenceSetup(
         tree,
         sha,
         checkpoint(v: VerifyRecord) {
-          if (req.policy.kind === "report") v.head = sha;
+          if (["report", "history", "implementation"].includes(req.policy.kind)) v.head = sha;
           marker.configDigest = digestOf(project.verify);
           marker.verification = verificationDigest(v);
         },
@@ -373,6 +373,10 @@ export function evidenceSetup(
               if (marker.snapshotId && marker.snapshotId !== snapshotId) throw Error("Changed evidence pointer");
               if (policy.kind === "report") {
                 state.result_branch = { branch, head: start, base: start, files: 0 };
+              } else if (policy.kind === "history" || policy.kind === "implementation") {
+                if (!v || v.head !== sha) throw Error("Missing verified evidence tip");
+                const files = run("diff", "--name-only", "-z", start, sha, "--").split("\0").filter(Boolean).length;
+                state.result_branch = { branch, head: sha, base: start, files };
               }
               marker.snapshotId = snapshotId;
               save();

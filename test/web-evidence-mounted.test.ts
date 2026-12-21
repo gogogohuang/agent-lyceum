@@ -128,8 +128,8 @@ describe.skipIf(!hasDom())("mounted Solo actions (requires jsdom)", () => {
     onTestFinished(cleanup);
     const { requests, deny, refresh } = await mountEvidence(dir);
     expect(document.body.textContent).toContain("免審");
-    expect(document.body.textContent).toContain("未達交付條件");
-    expect(button("續跑／追問").disabled).toBe(false);
+    expect(document.body.textContent).toContain("符合交付條件");
+    expect(button("續跑／追問").disabled).toBe(true);
     await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="驗證時間軸"] button:last-child')!.click());
     document.querySelector<HTMLElement>("tbody summary")!.click();
     expect(document.querySelector("details[open]")?.textContent).toContain("obs.AC-01");
@@ -145,32 +145,47 @@ describe.skipIf(!hasDom())("mounted Solo actions (requires jsdom)", () => {
     expect(requests).toEqual(["GET", "GET", "GET"]);
   }, 15000);
 
-  it("refreshes admitted history and checks the live target using GET only", async ({ onTestFinished }) => {
+  it.for(["history", "implementation"])("refreshes admitted %s and checks the live target using GET only", async (kind, { onTestFinished }) => {
     vi.useRealTimers();
     const env = makeEnv();
     onTestFinished(() => env.cleanup());
-    const fixture = JSON.stringify({ version: 1, overlay: [], oracle: { unit: { pass: "ok", fail: "bad" } }, cases: [], findings: [] });
+    const implementation = kind === "implementation";
+    const expected = implementation ? "fixed" : "abc";
+    const command = implementation ? "[ ! -f test/check ] && exit 0; read x < src/a && [ \"$x\" = fixed ] && printf ok! || { printf bad; exit 1; }" : "printf ok";
+    const fixture = JSON.stringify(implementation ? {
+      version: 1, overlay: [{ path: "test/check", content: "abc" }],
+      oracle: {
+        unit: { pass: "ok!", fail: "bad" },
+        "risk.api": { pass: "o", fail: "bad" },
+        "risk.race": { pass: "k", fail: "bad" },
+        "risk.ui": { pass: "!", fail: "bad" },
+      },
+      cases: [], findings: [],
+    } : { version: 1, overlay: [], oracle: { unit: { pass: "ok", fail: "bad" } }, cases: [], findings: [] });
     initGitRepo(env.repo, { "src/a": "abc\n", "solo-probes.json": fixture });
     registerReviewer(env, "other-reviewer");
-    env.editProjectYaml(s => s.replace("  lead:\n", "  lead:\n    runtime: codex\n") + "\nsolo: {pipeline: {enabled: true, reviewer: other-reviewer}}\nverify:\n  commands: [{name: unit, run: 'printf ok', timeout_sec: 5}]\n");
+    env.editProjectYaml(s => s.replace("  lead:\n", "  lead:\n    runtime: codex\n") + `\nsolo: {pipeline: {enabled: true, reviewer: other-reviewer}}\nverify:\n  commands: [{name: unit, run: '${command}', timeout_sec: 5}]\n`);
     const project = env.project();
     const sha = git(env.repo, "rev-parse", "HEAD");
     const pin = createHash("sha256").update(fixture).digest("hex");
     if (!probes.macProbe(env.repo, [], {})) {
-      console.log("History probe: controlled (OS isolation unavailable)");
-      const observer = vi.spyOn(probes, "macProbe").mockReturnValue(request => ({
-        requestDigest: digestOf(request), exit: 0, assertions: [{ name: "unit", passed: true }],
-      }));
+      console.log("Evidence probe: controlled (OS isolation unavailable)");
+      const observer = vi.spyOn(probes, "macProbe").mockReturnValue(request => {
+        const passed = git(env.repo, "show", request.sha + ":src/a") === expected;
+        return { requestDigest: digestOf(request), exit: passed ? 0 : 1, assertions: request.names.map(name => ({ name, passed })) };
+      });
       onTestFinished(() => { observer.mockRestore(); });
     }
     const runDir = join(project.paths.runs, "historical");
+    const policy = implementation ? "kind: implementation, risks: [api,race,ui]" :
+      `kind: history, originalTip: ${sha}, targetRef: refs/heads/result, risks: []`;
     const task = `---
 workflow: refactor
-verify_done: {version: 1, kind: history, originalTip: ${sha}, targetRef: refs/heads/result, scope: [src], checks: [unit], risks: [], fixtures: [probes:${pin}]}
+verify_done: {version: 1, ${policy}, scope: [src], checks: [unit], fixtures: [probes:${pin}]}
 ---
 Inspect source
 ## Acceptance criteria
-- AC-01 Read | {"path":"src/a","start":1,"end":1,"expected":"abc"}
+- AC-01 Read | {"path":"src/a","start":1,"end":1,"expected":"${expected}"}
 `;
     const prepared = prepareTask({ text: task, cwd: env.repo, runDir, evidenceChecks: ["unit"] });
     const evidenceLease = acquireProjectLock(project.paths.root, "historical");
@@ -181,10 +196,14 @@ Inspect source
         invoker: async (input) => {
           const state = loadRunState(runDir);
           const stage = workflowStage(state.workflow!);
-          if (stage === "refactor") git(input.workspace!.dir, "commit", "--allow-empty", "-m", "tip");
+          if (stage === "refactor") {
+            const cwd = input.workspace!.dir;
+            if (implementation) write(join(cwd, "src/a"), "fixed\n");
+            git(cwd, "commit", "-a", "--allow-empty", "-m", "tip");
+          }
           const row = {
             nonce: state.verify_done?.nonce, id: "AC-01", method: "observation",
-            expected: "abc", actual: "abc", ref: "obs.AC-01", status: "PASS",
+            expected, actual: expected, ref: "obs.AC-01", status: "PASS",
           };
           write(join(outboxDir(input.project, input.agent.name), stage + ".md"),
             `---
@@ -213,16 +232,24 @@ ${JSON.stringify([row, { nonce: row.nonce, id: "unit", method: "command", checkI
     expect(head).not.toBe(sha);
     const { requests, refresh } = await mountEvidence(dir);
     const rendered = () => document.body.textContent;
-    expect(rendered()).toContain("未確認");
-    expect(rendered()).toContain("refs/heads/result");
-    expect(rendered()).toContain("尚未確認目標分支");
-    for (const tip of [head, sha, head]) {
-      git(env.repo, "branch", "-f", "result", tip);
-      await refresh();
+    const ref = implementation ? "refs/heads/agent-lyceum/historical/lead" : "refs/heads/result";
+    if (implementation) {
+      document.querySelector<HTMLElement>("tbody summary")!.click();
+      expect(document.querySelector("details[open]")?.textContent).toContain("obs.AC-01");
+    } else {
+      expect(rendered()).toContain("未確認");
+      expect(rendered()).toContain(ref);
+      expect(rendered()).toContain("尚未確認目標分支");
+    }
+    for (const [index, tip] of [head, sha, head].entries()) {
+      if (!implementation || index !== 0) {
+        git(env.repo, "update-ref", ref, tip);
+        await refresh();
+      }
       const delivery = Array.from(document.querySelectorAll("dt"))
         .find(term => term.textContent === "交付位置")?.nextElementSibling?.textContent;
       expect(delivery).toContain(tip === head ? "已觀察" : "未確認");
-      expect(delivery).toContain("refs/heads/result " + tip);
+      expect(delivery).toContain(ref + " " + tip);
       expect(rendered().includes("尚未確認目標分支")).toBe(tip !== head);
       expect(rendered()).toContain("待審查");
       expect(rendered()).not.toContain("符合交付條件");
@@ -233,7 +260,7 @@ ${JSON.stringify([row, { nonce: row.nonce, id: "unit", method: "command", checkI
     expect(rendered()).not.toContain("符合交付條件");
     expect(rendered()).toContain("驗證受阻");
     expect(button("續跑／追問").disabled).toBe(true);
-    expect(requests).toEqual(Array(5).fill("GET"));
+    expect(requests).toEqual(Array(implementation ? 4 : 5).fill("GET"));
   }, 15000);
 
   async function show(a: ReturnType<typeof report>, runId = "a", live: "up" | "down" = "up") {

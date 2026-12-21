@@ -10,13 +10,15 @@ import { acquireProjectLock } from "../src/project-lock.js";
 import { digestOf } from "../src/review-evidence.js";
 import { loadRunState } from "../src/run-store.js";
 import { readSnapshot } from "../src/solo-evidence-finalize.js";
+import { runPipelineReview } from "../src/solo-pipeline-run.js";
+import { submitReview } from "../src/review-submit.js";
 import { historyDelivery } from "../src/solo-evidence-proof.js";
 import * as probes from "../src/solo-evidence-probes.js";
 import { workflowStage } from "../src/solo-workflow.js";
 import { prepareTask } from "../src/task.js";
 import { FULL_DONE, initGitRepo, makeEnv, registerReviewer, write } from "./helpers.js";
 
-for (const mode of ["controlled", "host", "unsupported"]) it("checks history commits and tip " + mode, async ({ onTestFinished }) => {
+for (const mode of ["pointer", "controlled", "host", "unsupported"]) it("checks history commits and tip " + mode, async ({ onTestFinished }) => {
   const env = makeEnv();
   onTestFinished(env.cleanup);
   const fixture = JSON.stringify({ version: 1, overlay: [], oracle: { unit: { pass: "ok", fail: "bad" } }, cases: [], findings: [] });
@@ -39,15 +41,16 @@ verify_done: {version: 1, kind: history, originalTip: ${base}, targetRef: refs/h
   onTestFinished(() => evidenceLease.release());
   onTestFinished(() => { vi.restoreAllMocks(); });
   const phases: string[] = [];
-  const available = mode === "controlled" || (mode === "host" && !!probes.macProbe(env.repo, [], {}));
+  const simulated = mode === "controlled" || mode === "pointer";
+  const available = simulated || (mode === "host" && !!probes.macProbe(env.repo, [], {}));
   if (mode === "unsupported") vi.spyOn(probes, "macProbe").mockReturnValue(undefined);
-  if (mode === "controlled") vi.spyOn(probes, "macProbe").mockReturnValue(request => {
+  if (simulated) vi.spyOn(probes, "macProbe").mockReturnValue(request => {
     phases.push(request.phase);
     return { requestDigest: digestOf(request), exit: 0, assertions: [{ name: "unit", passed: true }] };
   });
-  if (mode === "controlled") {
+  if (simulated) {
     onTestFinished(() => setFaultHook(undefined));
-    setFaultHook(step => { if (step === "evidence:intent") throw Error("interrupted"); });
+    setFaultHook(step => { if (step === (mode === "pointer" ? "evidence:pointer" : "evidence:intent")) throw Error("interrupted"); });
   }
   let running = runTeam({ project, runDir, task, evidenceLease, soloAgent: "lead", invoker: async input => {
     const state = loadRunState(runDir);
@@ -68,7 +71,7 @@ verify_done: {version: 1, kind: history, originalTip: ${base}, targetRef: refs/h
     if (mode === "host") console.log("Host isolation unavailable");
     return;
   }
-  if (mode === "controlled") {
+  if (simulated) {
     await expect(running).rejects.toThrow("interrupted");
     setFaultHook(undefined);
     running = runTeam({ project, runDir, evidenceLease, resume: loadRunState(runDir),
@@ -81,10 +84,37 @@ verify_done: {version: 1, kind: history, originalTip: ${base}, targetRef: refs/h
   if (policy.kind !== "history") throw Error("Expected history");
   expect(historyDelivery(binding.data, policy).observed).toBe(false);
   expect(historyDelivery(binding.data, { ...policy, targetRef: "refs/heads/agent-lyceum/history/lead" }).observed).toBe(true);
+  const saved = loadRunState(runDir);
+  const tip = binding.data.sourceSha;
+  let calls = 0;
+  const review = () => runPipelineReview({
+    home: env.home, project: "demo", implRunId: "history", runDir, maxRounds: 2, reviewer: "other-reviewer",
+    record() {}, followup: async () => { throw Error("Unexpected fix"); },
+    submit: opts => submitReview({ ...opts, invoker: async ({ userPrompt }) => {
+      calls++;
+      const target = JSON.parse(/Review target JSON: (.+)/.exec(userPrompt)![1]!);
+      const checks = target.required.map((id: string) => ({ id, result: "pass", ref: "verify:1" }));
+      const text = "REVIEW_EVIDENCE: " + JSON.stringify({ ...target, checks, findings: [] }) + "\nREVIEW_VERDICT: pass";
+      return { ok: true, text, exitCode: 0, timedOut: false };
+    } }),
+  });
+  if (mode === "controlled") {
+    expect((await review()).reason).toContain("History delivery unavailable");
+    git(env.repo, "update-ref", policy.targetRef, base);
+    expect((await review()).reason).toContain("History delivery unavailable");
+    expect(calls).toBe(0);
+  } else {
+    git(env.repo, "update-ref", policy.targetRef, tip);
+    const reviewed = await review();
+    expect(reviewed, reviewed.reason).toMatchObject({ review: "pass", rounds: 1 });
+    expect(calls).toBe(1);
+  }
+  expect(saved.result_branch).toMatchObject({ branch: "agent-lyceum/history/lead", base, head: tip });
+  expect(saved.verify?.at(-1)?.head).toBe(tip);
   const file = join(runDir, "evidence-probes-1.json");
   fs.appendFileSync(file, " ");
   expect(snapshot).toThrow();
   fs.unlinkSync(file);
   expect(snapshot).toThrow();
-  if (mode === "controlled") expect(phases).toEqual(["commit", "commit", "tip"]);
+  if (simulated) expect(phases).toEqual(["commit", "commit", "tip"]);
 });

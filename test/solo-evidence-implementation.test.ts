@@ -15,7 +15,7 @@ import { workflowStage } from "../src/solo-workflow.js";
 import { prepareTask } from "../src/task.js";
 import { FULL_DONE, initGitRepo, makeEnv, registerReviewer, write } from "./helpers.js";
 
-for (const mode of ["controlled", "false red", "unsupported"]) it("checks implementation base, final tip and replay " + mode, async ({ onTestFinished }) => {
+for (const mode of ["pointer", "controlled", "false red", "unsupported"]) it("checks implementation base, final tip and replay " + mode, async ({ onTestFinished }) => {
   const env = makeEnv();
   onTestFinished(env.cleanup);
   const fixture = JSON.stringify({ version: 1, overlay: [{path:"test/check",content:"abc"}], oracle: { unit: { pass: "ok!", fail: "bad" }, "risk.api": {pass:"o",fail:"bad"}, "risk.race": {pass:"k",fail:"bad"}, "risk.ui": {pass:"!",fail:"bad"} }, cases: [], findings: [] });
@@ -45,9 +45,9 @@ verify_done: {version: 1, kind: implementation, scope: [src], checks: [unit], fi
     return { requestDigest: digestOf(request), exit: passed ? 0 : 1, assertions: request.names.map(name => ({name,passed})) };
   });
   expect(() => prepareTask({ text: text.replace("[api,race,ui]", "[]"), cwd: env.repo, runDir, evidenceChecks: ["unit"] })).toThrow();
-  if (mode === "controlled") {
+  if (mode === "controlled" || mode === "pointer") {
     onTestFinished(() => setFaultHook(undefined));
-    setFaultHook(step => { if (step === "evidence:intent") throw Error("interrupted"); });
+    setFaultHook(step => { if (step === (mode === "pointer" ? "evidence:pointer" : "evidence:intent")) throw Error("interrupted"); });
   }
   let running = runTeam({ project, runDir, task, evidenceLease, soloAgent: "lead", invoker: async input => {
     const state = loadRunState(runDir);
@@ -66,7 +66,7 @@ verify_done: {version: 1, kind: implementation, scope: [src], checks: [unit], fi
       "\n## Workflow evidence\nStage: " + stage + "\nStatus: pass\nPreserve behavior\n## Verify done\n" + JSON.stringify(rows) + "\n");
     return { ok: true, text: "", exitCode: 0, timedOut: false };
   } });
-  if (mode !== "controlled") {
+  if (mode !== "controlled" && mode !== "pointer") {
     await expect(running).rejects.toThrow(mode === "unsupported" ? "OS isolation unavailable" : "red unit");
     expect(loadRunState(runDir).verify_done!.snapshotId).toBeUndefined();
     return;
@@ -83,6 +83,9 @@ verify_done: {version: 1, kind: implementation, scope: [src], checks: [unit], fi
   expect(snapshot().binding.data.sourceSha).toBe(tip);
   expect(git(env.repo,"rev-parse","refs/heads/agent-lyceum/implementation/lead")).toBe(tip);
   expect(phases).toEqual(["red@"+base+":unit","green@"+tip+":unit","risk@"+tip+":risk.api,risk.race,risk.ui"]);
+  const saved = loadRunState(runDir);
+  expect(saved.result_branch).toMatchObject({ branch: "agent-lyceum/implementation/lead", base, head: tip });
+  expect(saved.verify?.at(-1)?.head).toBe(tip);
   const file = join(runDir, "evidence-probes-1.json");
   fs.appendFileSync(file, " ");
   expect(snapshot).toThrow();
