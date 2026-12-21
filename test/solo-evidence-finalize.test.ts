@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { runTeam } from "../src/dispatcher.js";
 import { setFaultHook } from "../src/message-store.js";
 import { acquireProjectLock } from "../src/project-lock.js";
@@ -21,6 +21,9 @@ it.each([
   "history-ahead-checkout",
   "history-accepted-checkout",
   "history-moved-checkout",
+  "legacy-checkout",
+  "precious-checkout",
+  "race-checkout",
   "index",
   "lock",
   "remote",
@@ -64,6 +67,10 @@ it.each([
       const stage = workflowStage(state.workflow!);
       if (stage === "refactor") {
         repo = input.workspace?.root ?? input.project.dir;
+        if (mode === "precious-checkout" || mode === "legacy-checkout") {
+          write(path.join(repo, "src/b"), "precious");
+          git(repo, "add", "src/b");
+        }
         if (!history) write(path.join(repo, "src/b"), "two");
         if (history && mode !== "history" && mode !== "history-checkout") git(repo, "commit", "--allow-empty", "-m", "ahead");
       }
@@ -103,7 +110,7 @@ it.each([
           if (
             step ===
             "evidence:" +
-              (["index", "lock", "history-ahead-checkout", "history-moved-checkout"].includes(mode) ? "intent" :
+              (["legacy-checkout", "race-checkout", "index", "lock", "history-ahead-checkout", "history-moved-checkout"].includes(mode) ? "intent" :
               ["pointer", "files", "finalized"].includes(mode)
                 ? mode
                 : mode === "manifest" || history
@@ -118,15 +125,64 @@ it.each([
       ? { mode: "worktree" as const, leadWorktree: false, taskBranch: "main", baseSha: head }
       : mode === "remote" ? { mode: "worktree" as const, leadWorktree: true, baseSha: head } : undefined;
     const opts = { project, runDir, evidenceLease, invoker, log: () => {}, plan };
-    await expect(
-      runTeam({
-        ...opts,
-        task: { source: "file", content, copyPath, bytes: Buffer.byteLength(content), inline: true },
-        soloAgent: "lead",
-      }),
-    ).rejects.toThrow("interrupted");
+    // Simulate an older writer that admitted a conflicting index into intent.
+    const legacy = mode === "legacy-checkout"
+      ? vi.spyOn(await import("../src/solo-evidence-finalize.js"), "checkEvidenceIndex").mockImplementationOnce(() => {})
+      : undefined;
+    function assertPreserved() {
+      expect(git(repo, "show", ":src/b")).toBe("precious");
+      expect(git(repo, "rev-parse", "HEAD")).toBe(head);
+      expect(loadRunState(runDir).verify_done?.snapshotId).toBeUndefined();
+    }
+    const initial = runTeam({
+      ...opts,
+      task: { source: "file", content, copyPath, bytes: Buffer.byteLength(content), inline: true },
+      soloAgent: "lead",
+    });
+    if (mode === "precious-checkout") {
+      await expect(initial).rejects.toThrow(/index/);
+      assertPreserved();
+      return;
+    }
+    await expect(initial).rejects.toThrow("interrupted");
     setFaultHook(undefined);
     const sha = git(repo, "rev-parse", "HEAD").trim();
+    if (legacy) {
+      legacy.mockRestore();
+      await expect(runTeam({ ...opts, resume: loadRunState(runDir) })).rejects.toThrow(/index/);
+      assertPreserved();
+      return;
+    }
+    if (mode === "race-checkout") {
+      const index = git(repo, "rev-parse", "--absolute-git-dir") + "/index";
+      const open = fs.openSync;
+      const copy = fs.copyFileSync;
+      let raced = false;
+      function stage() {
+        raced = true;
+        write(path.join(repo, "src/b"), "precious");
+        git(repo, "add", "src/b");
+        write(path.join(repo, "src/b"), "two");
+      }
+      vi.spyOn(fs, "openSync").mockImplementation((file, flags, perm) => {
+        if (file === index + ".lock" && flags === "wx" && !raced) stage();
+        return open(file, flags, perm);
+      });
+      vi.spyOn(fs, "copyFileSync").mockImplementation((src, dest, flags) => {
+        if (src !== index) return copy(src, dest, flags);
+        const bytes = fs.readFileSync(src);
+        stage();
+        fs.writeFileSync(dest, bytes, { flag: "wx" });
+      });
+      try {
+        await expect(runTeam({ ...opts, resume: loadRunState(runDir) })).rejects.toThrow(/index/);
+      } finally {
+        vi.restoreAllMocks();
+      }
+      expect(raced).toBe(true);
+      assertPreserved();
+      return;
+    }
     if (mode === "index" || mode === "lock") {
       const lock = git(repo, "rev-parse", "--absolute-git-dir") + "/index.lock";
       if (mode === "lock") write(lock, "busy");

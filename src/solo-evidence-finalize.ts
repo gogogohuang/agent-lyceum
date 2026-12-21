@@ -122,6 +122,16 @@ export function publishFile(file: string, text: string) {
   if (read(file) !== text) throw Error("Changed evidence file " + file);
 }
 
+// Each staged entry must agree with either the parent or the tested tree.
+export function checkEvidenceIndex(run: (...args: string[]) => string, parent: string, index: string, tree: string) {
+  if (index === tree) return;
+  const differences = (other: string) =>
+    run("diff-tree", "-r", "--no-renames", "--name-only", "-z", index, other, "--").split("\0").filter(Boolean);
+  const staged = new Set(differences(parent));
+  if (staged.size && differences(tree).some((file) => staged.has(file)))
+    throw Error("Conflicting staged evidence index entries");
+}
+
 export function finalizeEvidence(
   root: string,
   key: JournalKey,
@@ -164,12 +174,18 @@ export function finalizeEvidence(
     const lock = index + ".lock";
     // Git owns index.lock.lock while editing our private copy. Keep index.lock
     // continuously present until the tested index is installed.
-    fs.copyFileSync(index, lock, fs.constants.COPYFILE_EXCL);
+    const fd = fs.openSync(lock, "wx");
     try {
+      try {
+        fs.writeFileSync(fd, fs.readFileSync(index));
+      } finally {
+        fs.closeSync(fd);
+      }
       const staged = (...args: string[]) => evidenceGit(repo, ws, args, undefined, lock);
       const currentIndex = staged("write-tree");
       if (currentIndex !== intent.git.index && !(existing && currentIndex === tree))
         throw Error("Changed evidence index");
+      checkEvidenceIndex(run, parent, currentIndex, tree);
       staged("read-tree", tree);
       check();
       if (run("symbolic-ref", "HEAD") !== "refs/heads/" + branch || head() !== parent)

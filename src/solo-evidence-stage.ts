@@ -15,7 +15,7 @@ import { parseEvidencePolicy } from "./solo-evidence-admission.js";
 import { criteriaFor, resolveRows } from "./solo-evidence-criteria.js";
 import { readJournal, advanceJournal } from "./solo-evidence-journal.js";
 
-import { finalizeEvidence, publishFile } from "./solo-evidence-finalize.js";
+import { checkEvidenceIndex, finalizeEvidence, publishFile } from "./solo-evidence-finalize.js";
 import { evidenceGit, type AgentWorkspace } from "./worktree.js";
 import { fault } from "./message-store.js";
 
@@ -201,6 +201,7 @@ export function evidenceSetup(
           (closing?.phase !== "finalizing" && intent.git.parent !== sha)))
         throw Error("Changed evidence intent tip");
       const git = intent?.git ?? { parent: sha, branch, index: run("write-tree") };
+      checkEvidenceIndex(run, git.parent, git.index, tree);
       const start = baseSha ?? marker.initial;
       if (workspace && epoch === 1 && workspace.base !== start) throw Error("Changed evidence workspace base");
       const saved = intent?.verify;
