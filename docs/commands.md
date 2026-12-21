@@ -140,6 +140,8 @@ Also:
 
 ### Solo pipeline
 
+See [Solo verification evidence](solo-evidence.md) to enable `verify_done`, inspect results in the Web UI and replay a run offline.
+
 With `solo.pipeline.enabled: true` in `project.yaml` (see [Configuration](configuration.md#solo-pipeline)), a solo run is followed by an independent review before it counts as reviewed. This setting controls the Solo pipeline only.
 
 **Sharing a role across Solo and Team.** In the project config, point the member's `agent_md` at `agents/<role>/AGENT.md` and `memory.project` at `agents/<role>/memory`. Put shared rules in `shared/common/COMMON.md`. Describe the same work in the role and the opening paragraph of `skills/<name>/SKILL.md`. Enable `solo.pipeline.enabled` and set `solo.pipeline.reviewer`. With no matching rule, Solo can select a clear project role from its description. A tie can leave it unset. Team keeps the assigned role. Set `dispatcher.memory_retrieval.enabled: true` for both modes to retrieve entries. Team skips retrieval when disabled or unset. The Solo implementation pipeline falls back to its retrieval defaults in either case.

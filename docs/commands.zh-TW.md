@@ -140,6 +140,8 @@ agent 設有 `fallback` 備援鏈（見[備援模型](configuration.zh-TW.md#備
 
 ### Solo pipeline
 
+請參閱 [Solo 驗收證據指南](solo-evidence.md)，了解如何啟用 `verify_done`、在 Web 介面查看結果及離線重播。
+
 在 `project.yaml` 設 `solo.pipeline.enabled: true`（見[設定](configuration.zh-TW.md#solo-pipeline)）後，solo run 結束時會再經過一次獨立審查，才算「已審查」。此設定只控制 Solo pipeline。
 
 **Solo 與 Team 共用角色。** 在專案設定把成員的 `agent_md` 指向 `agents/<role>/AGENT.md`，把 `memory.project` 指向 `agents/<role>/memory`。共用規範放在 `shared/common/COMMON.md`。在角色描述和 `skills/<name>/SKILL.md` 首段寫明相同的工作內容。開啟 `solo.pipeline.enabled` 並指定 `solo.pipeline.reviewer`。沒有匹配規則時，Solo 可依描述選出明確符合的專案角色，平手時可能不選。Team 沿用指派的角色。若兩種模式都要檢索記憶條目，請設 `dispatcher.memory_retrieval.enabled: true`。關閉或未設定時，Team 跳過檢索，Solo 實作流程仍使用預設檢索設定。
