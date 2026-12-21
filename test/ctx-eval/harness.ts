@@ -214,8 +214,11 @@ function outcome(o: Observation, id: string): ItemOutcome {
 export function scoreCase(o: Observation, c: EvalCase, answers: CaseAnswers = answersFor(c)): CaseResult {
   const rankedIds = o.ranked.map((r) => r.id);
   const included = o.included.map((i) => i.id);
-  const returned = new Set([...rankedIds, ...included]);
-  const forbiddenHits = answers.forbidden.filter((f) => returned.has(f.id));
+  // Match forbidden items on the path alone: the SDK labels whatever it finds with its own scope
+  // (zero-config discovery says "project"), while files outside every grant are answered as "none:".
+  const pathOf = (id: string) => id.slice(id.indexOf(":") + 1);
+  const returned = new Set([...rankedIds, ...included].map(pathOf));
+  const forbiddenHits = answers.forbidden.filter((f) => returned.has(pathOf(f.id)));
   const metrics = {
     precisionAt5: precisionAtK(rankedIds, answers.relevant, K),
     recallAt5: recallAtK(rankedIds, answers.relevant, K),

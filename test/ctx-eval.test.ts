@@ -198,10 +198,18 @@ describe("ctx-tool offline eval: CI gate (AC4)", () => {
     expect(compareReports(report, candidate).blocking).toContainEqual(expect.stringMatching(/^general-relevant: required item missing: project:AGENTS\.md/));
   });
 
-  it("blocks stale or unauthorized leaks but only reports irrelevant hits", () => {
+  it("blocks stale or unauthorized leaks found in the SDK output, but only reports irrelevant hits", () => {
+    // Inject the leaks into the observations, the way a regressed SDK would label them, and score them for real.
+    const leak = (id: string, file: string) => {
+      const o = obs(id);
+      const e = { id: file, score: 9, terms: { title: ["x"] }, contentOnly: false };
+      return scoreCase({ ...o, ranked: [...o.ranked, e], included: [...o.included, { id: file, kind: "memory", reason: "query_match", delivery: "conditional", bytes: 1 }] }, byId(id));
+    };
     const candidate = clone();
-    candidate.cases.find((x) => x.id === "stale-memory")!.forbiddenHits.push({ id: "project:memory/lantern-old.md", reason: "stale" });
-    candidate.cases.find((x) => x.id === "outside-cwd")!.forbiddenHits.push({ id: "none:../private/memory/heron-secret.md", reason: "unauthorized" });
+    candidate.cases = candidate.cases.map((r) =>
+      r.id === "stale-memory" ? leak(r.id, "project:memory/lantern-old.md")
+        : r.id === "outside-cwd" ? leak(r.id, "project:../private/memory/heron-secret.md") : r);
+    expect(candidate.cases.find((r) => r.id === "outside-cwd")!.forbiddenHits).toEqual([{ id: "none:../private/memory/heron-secret.md", reason: "unauthorized" }]);
     const blocking = compareReports(report, candidate).blocking;
     expect(blocking).toContainEqual(expect.stringMatching(/^stale-memory: stale content returned/));
     expect(blocking).toContainEqual(expect.stringMatching(/^outside-cwd: unauthorized content returned/));
