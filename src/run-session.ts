@@ -374,6 +374,14 @@ export class RunSession {
     if (opts.followup) refuseEvidence(opts.followup.text);
     if (resume && (Object.hasOwn(resume, "verify_done") || resume.schema_version === 6 || opts.evidenceLease) &&
         !(resume.schema_version === 6 && resume.verify_done && opts.evidenceLease)) throw new Error("Cannot resume with verify_done");
+    if (resume && !opts.evidenceLease) {
+      const file = path.join(runDir, "task.md");
+      if (fs.lstatSync(file, { throwIfNoEntry: false })) {
+        const original = readRegularFileCappedNoFollow(file, TASK_FILE_MAX);
+        if (!original.ok || original.truncated) throw Error("Cannot check verify_done in " + file);
+        refuseEvidence(original.buf.toString("utf8"));
+      }
+    }
     if (resume) assertResumeRoster(opts.project, resume);
     const reviewTarget = task ? parseReviewTarget(task.content) : undefined;
     const followupReviewTarget = opts.followup ? parseReviewTarget(opts.followup.text) : undefined;
@@ -1904,8 +1912,11 @@ export class RunSession {
     // Verdict-only correction is only for a never-reopened isolated run layout (stale-review-credit).
     const verdictRevisions = (state.reopened?.length ?? 0) === 0 && project.run?.layout === "run";
     const route = routeOutboxes(project, this.routing(), verdictRevisions);
-    if (this.evidence?.requiresReplay() && (!route.done || route.done.meta.outcome !== "completed"))
-      throw Error("Missing final evidence mail for replay");
+    if (this.evidence?.requiresReplay()) {
+      if (!route.done) throw Error("Missing final evidence mail for replay");
+      if (doneContract(route.done.meta, route.done.body).outcome !== "completed")
+        throw Error("Invalid final evidence outcome for replay");
+    }
     for (const d of route.duplicates) {
       emitWakeSkipBestEffort({
         runDir,
@@ -2022,7 +2033,10 @@ export class RunSession {
       } else if (v.kind === "rejected") {
         route.done = undefined;
         contract = undefined;
-      } else verified = v;
+      } else {
+        if (v.kind === "passed") gate?.checkpoint(v.record);
+        verified = v;
+      }
     }
     this.noteTierIgnored(route);
     this.noteFlagIgnored("playbook", route.playbookIgnored);

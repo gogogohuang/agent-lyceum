@@ -8,7 +8,8 @@ import { assertDoneMail, type RouteResult } from "./mailbox.js";
 import { inspectRunLock, type ProjectLease } from "./project-lock.js";
 import { digestOf } from "./review-evidence.js";
 import type { RunState, VerifyRecord } from "./run-store.js";
-import { workflowStage } from "./solo-workflow.js";
+import { collectRequirements, inputDigest } from "./review-input.js";
+import { stageEvidence, workflowFinal, workflowStage } from "./solo-workflow.js";
 import { bindEvidence, evaluate } from "./solo-evidence.js";
 import { parseEvidencePolicy } from "./solo-evidence-admission.js";
 import { criteriaFor, resolveRows } from "./solo-evidence-criteria.js";
@@ -24,6 +25,7 @@ export const EvidenceMarker = z.strictObject({
   initial: z.string().regex(/^[a-f0-9]{40,64}$/),
   digest: z.string().regex(/^[a-f0-9]{64}$/),
   phase: z.enum(["pending", "accepted"]),
+  verification: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   snapshotId: z
     .string()
     .regex(/^[a-f0-9]{64}$/)
@@ -119,6 +121,7 @@ export function evidenceSetup(
     prompt,
     requiresReplay() {
       return (
+        !!marker.verification ||
         marker.phase === "accepted" ||
         !!fs.lstatSync(path.join(dir, "evidence-journal-" + marker.epoch + ".json"), { throwIfNoEntry: false })
       );
@@ -147,7 +150,14 @@ export function evidenceSetup(
       const accepted = workflow.accepted;
       const replay = marker.phase === "accepted";
       if (replay !== !workflowStage(workflow)) throw Error("Invalid evidence stage receipt");
-      if (replay && accepted.at(-1)?.source !== source) throw Error("Changed evidence source");
+      if (replay) {
+        const prior = { ...workflow, accepted: accepted.slice(0, -1) };
+        const last = accepted.at(-1);
+        const expected = stageEvidence(prior, done.body);
+        if (!workflowFinal(prior) || !last || last.source !== source || last.stage !== workflowStage(prior) ||
+            !expected || last.evidence !== expected)
+          throw Error("Invalid final evidence receipt");
+      }
       const key = {
         epoch,
         nonce,
@@ -166,13 +176,22 @@ export function evidenceSetup(
       if ((replay && !intent) || (intent && (intent.phase !== "intent" || intent.tree !== tree)))
         throw Error("Stale evidence intent");
       const saved = intent?.verify;
-      const record: VerifyRecord | undefined = saved ? JSON.parse(saved.record) : undefined;
-      if (
-        saved &&
-        (record?.source !== source ||
-          record?.diff_hash !== tree ||
-          JSON.stringify(state.verify?.[saved.index]) !== saved.record)
-      )
+      // The checkpoint and verify array share one atomic state rename, before journal intent.
+      const index = (state.verify?.length ?? 0) - 1;
+      const record = marker.verification ? state.verify?.[index] : undefined;
+      function verificationDigest(v: VerifyRecord) {
+        check();
+        if (!v.diff_hash || !v.passed || v.source !== source || v.diff_hash !== tree ||
+            v.commands_digest !== digestOf(project.verify?.commands) ||
+            v.input_digest !== inputDigest(collectRequirements(dir, project.dir, v.diff_hash).parts))
+          throw Error("Changed evidence verification inputs");
+        return digestOf([key, tree, project.verify, state.verify?.indexOf(v), JSON.stringify(v)]);
+      }
+      if (marker.verification && (!record || verificationDigest(record) !== marker.verification))
+        throw Error("Changed evidence verification checkpoint");
+      if (intent && (!!saved !== !!record || (saved && saved.index !== index)))
+        throw Error("Unmatched evidence verification intent");
+      if (saved && JSON.stringify(record) !== saved.record)
         throw Error("Changed evidence verification");
       const manifest = journal?.receipts[5];
       if (marker.snapshotId && (manifest?.phase !== "manifest" || marker.snapshotId !== manifest.snapshotId))
@@ -190,6 +209,9 @@ export function evidenceSetup(
         record,
         tree,
         sha,
+        checkpoint(v: VerifyRecord) {
+          marker.verification = verificationDigest(v);
+        },
         freeze(report: string, v?: VerifyRecord) {
           check();
           const { policy, criteria, names, data } = req;
@@ -203,7 +225,6 @@ export function evidenceSetup(
           )
             throw Error("Invalid evidence verification");
           const verify = v ? { index: state.verify!.indexOf(v), record: JSON.stringify(v) } : null;
-          if (saved && verify) verify.index = saved.index;
           const rows = resolveRows({ criteria, names, nonce, repo, tree, scope: policy.scope }, v?.commands ?? []);
           const binding = bindEvidence(policy, {
             ...data,

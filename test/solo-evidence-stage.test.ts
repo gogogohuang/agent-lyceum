@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { runTeam } from "../src/dispatcher.js";
 import { setFaultHook } from "../src/message-store.js";
 import { acquireProjectLock } from "../src/project-lock.js";
@@ -15,6 +15,10 @@ import { runVerify } from "../src/verify.js";
 import { FULL_DONE, git, initGitRepo, makeEnv, write } from "./helpers.js";
 
 it.each([
+  "downgrade",
+  "rename",
+  "tamper",
+  "capital",
   "intent",
   "command",
   "stale",
@@ -28,8 +32,8 @@ it.each([
 ])("gates final investigation evidence: %s", async (mode) => {
   const env = makeEnv();
   const base = env.project();
-  const replay = mode === "intent" || mode === "replay" || mode === "command";
-  const configured = mode === "intent" || mode === "command" || mode === "changed";
+  const replay = ["intent", "replay", "command", "rename", "tamper", "capital"].includes(mode);
+  const configured = ["intent", "command", "changed", "rename"].includes(mode);
   const project = {
     ...base,
     verify: configured
@@ -77,7 +81,7 @@ it.each([
       const file = path.join(outboxDir(input.project, input.agent.name), stage + ".md");
       write(
         file,
-        "---\ntype: done\nsubject: Stage\noutcome: completed\n---\n" +
+        `---\ntype: done\nsubject: Stage\noutcome: ${mode === "capital" ? "Completed" : "completed"}\n---\n` +
           FULL_DONE +
           "\n## Workflow evidence\nStage: " +
           stage +
@@ -98,27 +102,49 @@ it.each([
           if (step === "evidence:routed" && mode === "changed")
             write(file, fs.readFileSync(file, "utf8").replace("type:", "# changed\ntype:"));
           if (step === "evidence:routed" && mode === "stale") fs.appendFileSync(copyPath, "\n\n");
-          if (step === "evidence:routed" && mode === "cancelled") controller.abort();
+          if (step === "evidence:routed" && ["cancelled", "downgrade"].includes(mode)) controller.abort();
+          if (mode === "rename") return;
           if (step === (mode === "intent" ? "evidence:intent" : "workflow:final-accepted") && replay)
             throw Error("interrupted");
         });
       return { ok: true, text: "", exitCode: 0, timedOut: false };
     };
     const opts = { project, runDir, evidenceLease, invoker, log: () => {}, signal: controller.signal };
+    const rename = fs.renameSync;
+    if (mode === "rename")
+      vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+        rename(from, to);
+        if (to === path.join(runDir, "state.json") && loadRunState(runDir).verify?.length) {
+          vi.restoreAllMocks();
+          throw Error("interrupted");
+        }
+      });
     const first = runTeam({
       ...opts,
       task: { source: "file", content, copyPath, bytes: Buffer.byteLength(content), inline: true },
       soloAgent: "lead",
     });
-    if (mode === "cancelled") await first;
+    if (mode === "cancelled" || mode === "downgrade") await first;
     else await expect(first).rejects.toThrow(replay ? /interrupted/ : /evidence|Changed/);
     const resume = loadRunState(runDir);
-    if (replay) {
+    if (mode === "downgrade") {
+      setFaultHook(undefined);
+      delete resume.verify_done;
+      resume.schema_version = 5;
+      write(path.join(runDir, "state.json"), JSON.stringify(resume));
+      await expect(runTeam({ ...opts, signal: undefined, evidenceLease: undefined, resume })).rejects.toThrow(/verify_done/);
+    } else if (mode === "tamper") {
+      setFaultHook(undefined);
+      resume.workflow!.accepted.at(-1)!.evidence = "changed";
+      await expect(runTeam({ ...opts, resume })).rejects.toThrow(/receipt/);
+    } else if (replay) {
       setFaultHook(undefined);
       expect((await runTeam({ ...opts, resume })).resultBranch).toBeUndefined();
       expect(loadRunState(runDir).verify ?? []).toHaveLength(configured ? 1 : 0);
       const ended = loadRunState(runDir);
       expect(ended.workflow?.accepted).toHaveLength(2);
+      const events = fs.readFileSync(path.join(runDir, "log.jsonl"), "utf8").trim().split("\n");
+      expect(events.filter((line) => JSON.parse(line).event === "verify-start")).toHaveLength(configured ? 1 : 0);
       const stateFile = path.join(runDir, "state.json");
       const before = fs.readFileSync(stateFile);
       await expect(runTeam({ ...opts, resume: ended, followup: { text: "missing" } })).rejects.toThrow(
@@ -133,6 +159,7 @@ it.each([
     }
   } finally {
     setFaultHook(undefined);
+    vi.restoreAllMocks();
     evidenceLease.release();
     env.cleanup();
   }
