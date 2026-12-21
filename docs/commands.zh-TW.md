@@ -153,6 +153,26 @@ agent 設有 `fallback` 備援鏈（見[備援模型](configuration.zh-TW.md#備
 3. **review。** 由設定的 `solo.pipeline.reviewer`（唯讀、全新的 instance；使用實作者未用於寫入的 runtime）審查確切的 head。最多 `max_review_rounds` 次（1 或 2，預設 2）。
 4. **fix。** 只把驗收範圍內的阻擋問題交給實作者。審查次數用完就交由人處理。
 
+**確定性工作流程。** 在任務檔開頭的 frontmatter 指定 `workflow:`，再執行 `agent-lyceum run --agent <member> --task-file task.md`。例如：
+
+```markdown
+---
+workflow: fix
+---
+修正登入回歸問題並補上失敗案例的測試。
+```
+
+| Workflow | 階段順序 |
+| --- | --- |
+| `investigate` | 蒐集證據 → 原因報告（全程唯讀存取 repository） |
+| `fix` | 重現問題 → 修正 → 回歸驗證 → 獨立審查 |
+| `feature` | 需求 → 設計 → 實作 → 驗收 → 獨立審查 |
+| `refactor` | 基準測試 → 重構 → 行為驗證 → 獨立審查 |
+
+只有修正、實作及重構階段授予 agent repository 寫入權限。程式碼流程需指定獨立 reviewer 及 `verify.commands`。`fix` 應配置在原缺陷上會失敗的檢查，`refactor` 應配置通過的基準測試。Dispatcher 在重現或基準階段執行已配置的指令，接受最終報告前仍執行原有驗證。任務內容與階段報告無法指定 dispatcher 執行的指令。調查仍執行已配置的最終驗證，請僅配置適合唯讀調查的檢查。
+
+每一階段需送出 `outcome: completed` 的 `done` 報告，並以 `## Workflow evidence` 區段提供 `Stage: <目前階段>`、`Status: pass` 及具體證據（最多 8 KiB）。缺少、失敗或順序錯誤的報告無法推進流程。階段失敗可回報 `blocked` 或 `failed`。接受的證據保存在 `state.json`（schema 5），轉移與拒絕紀錄在 `log.jsonl`。Resume 從當前階段繼續。明確的 follow-up 重新開始流程，可另選 workflow。自動審查修正會重走寫入及最終驗證階段，沿用最多兩次審查的限制。使用前請升級舊版讀取工具。新 run 未指定 workflow 時沿用一般 Solo pipeline。
+
 每條意見一行，例如 `FINDING: blocking in-scope | 缺少失敗案例`。可用 `blocking` 或 `nit`，搭配 `in-scope` 或 `out-of-scope`。只有範圍內的阻擋問題才能要求修改。結論矛盾、證據不足或引用無效時，pipeline 記為 `skipped`。手動與自動 Solo 審查都須符合[證據規則](#solo-審查證據)。
 
 已完成但沒有 `review` 的 solo run 會依目前設定在 `resume <run>` 時開始或接續審查，包含啟用 pipeline 前完成的 run。審查和修正期間，第二個 `resume` 無法取得 run lock。

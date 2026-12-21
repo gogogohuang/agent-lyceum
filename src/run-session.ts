@@ -66,6 +66,7 @@ import { bindRunProject, CHECKOUT_SCHEMA_VERSION, newRunId, newRunState, roundLi
 import { normalizeUsage, staleBaselines } from "./usage-normalize.js";
 import { assertResumeRoster, selectSoloAgent, soloProject } from "./solo.js";
 import { taskDirectives, TASK_FILE_MAX, TASK_INLINE_MAX, TASK_POINTER_PREFIX, taskMessageBody, type PreparedTask } from "./task.js";
+import { beginWorkflow, checkStageVerification, stageEvidence, workflowFinal, workflowPrompt, workflowReadOnly, workflowStage } from "./solo-workflow.js";
 import { must } from "./assert.js";
 import { buildEvalSnapshot, writeEvalSnapshot } from "./eval-snapshot.js";
 import { availableTiers, modelForTier, wakeTier } from "./tiers.js";
@@ -379,7 +380,14 @@ export class RunSession {
     const say = opts.log ?? ((s: string) => console.log(s));
     const soloName = resume ? resume.solo_agent : selectSoloAgent(opts.project, opts.soloAgent, opts.team);
     const base = soloName ? soloProject(resume ? pinnedProject(opts.project, resume) : opts.project, soloName) : opts.project;
-    if (resume) reviewPreflight(base, runDir, resume, opts.reviewFix ? undefined : opts.followup?.text, say);
+    const requestedWorkflow = task ? beginWorkflow(task.content) : opts.followup && !opts.reviewFix ? beginWorkflow(opts.followup.text) : undefined;
+    const workflow = requestedWorkflow ?? resume?.workflow;
+    if (workflow) {
+      if (!soloName || !base.pipeline.enabled || reviewTarget || opts.tidy || resume?.tidy) throw new Error("workflow requires an enabled solo pipeline run");
+      if (workflow.name !== "investigate" && (!base.pipeline.reviewer || !base.verify?.commands.length)) throw new Error("workflow requires an independent reviewer and configured verify.commands");
+      if (!opts.invoker && (!osSandboxAvailable() || base.agents[soloName]?.runtime === "cursor")) throw new Error("workflow requires an OS-enforced read-only runtime");
+    }
+    if (resume) reviewPreflight(base, runDir, { ...resume, workflow }, opts.reviewFix ? undefined : opts.followup?.text, say);
     if (resume?.recovery) checkRecovery(runDir, resume, policyDigest(base, base.lead));
     const cfg = base.dispatcher;
     const runId = path.basename(runDir);
@@ -463,6 +471,11 @@ export class RunSession {
         state.needs_human_review = undefined;
       }
       if (opts.followup) {
+        if (workflow) {
+          state.schema_version = 5;
+          const accepted = opts.reviewFix ? workflow.accepted.filter(e => ["reproduction", "requirements", "design", "baseline"].includes(e.stage)) : [];
+          state.workflow = { name: workflow.name, accepted };
+        }
         if (!opts.reviewFix && resume.deliveries) state.deliveries = nextDeliveries(resume, opts.followup.text);
         state.reopened = [...(resume.reopened ?? []), { at: new Date().toISOString(), ...(opts.reviewFix ? { review_fix: true } : {}) }];
         const references = taskReferences(opts.followup.text);
@@ -513,11 +526,16 @@ export class RunSession {
       });
       // Only a checkout run is written as v4 (it must not be started by a binary that does not know its branch); the others stay as they were.
       if (plan.taskBranch !== undefined) state.schema_version = CHECKOUT_SCHEMA_VERSION;
+      if (workflow) {
+        state.workflow = workflow;
+        state.schema_version = 5;
+      }
       if (soloName) {
         state.deliveries = [requestId(task!.content)];
         const { runtime, model, effort } = base.agents[soloName]!;
         if (runtime && project.pipeline.enabled && project.pipeline.reviewer) state.solo_pin = { runtime, model, effort };
       }
+      if (workflow && workflow.name !== "investigate") reviewPreflight(base, runDir, state, undefined, say);
       if (soloName && project.pipeline.enabled) state.recovery = startRecovery(runDir, policyDigest(base, soloName));
       const seed = parseSteps(task!.content, false);
       if (seed.length) state.steps = seed;
@@ -692,6 +710,12 @@ export class RunSession {
    */
   private revertReadOnly(agent: ResolvedAgent, ws: AgentWorkspace | undefined, claim: ClaimRecord): void {
     const { project, log } = this;
+    const markWorkflowViolation = (reason: string) => {
+      if (!this.state.workflow) return;
+      this.state.workflow.readOnlyViolation = reason;
+      this.saveState();
+      log("workflow-read-only-violation", { reason });
+    };
     const sandboxOff = agent.runtime === "cursor" || ((agent.runtime === "claude-code" || agent.runtime === "codex") && !osSandboxAvailable());
     if (sandboxOff) log("read-only-unenforced", { agent: agent.name, runtime: agent.runtime });
     const snap = this.roSnaps.get(agent.name) ?? (claim.head ? { head: claim.head, dirty: claim.dirty ?? [] } : undefined);
@@ -703,10 +727,12 @@ export class RunSession {
         drift = borrowedEdits(project.dir, snap);
       } catch (e) {
         const message = (e as Error).message.split("\n")[0] ?? (e as Error).message;
+        markWorkflowViolation("Could not compare read-only checkout");
         this.note(`Could not compare ${agent.name}'s checkout with the start of the wake: ${message}. The project folder was left as it is.`);
         return;
       }
       if (!drift.headMoved && !drift.paths.length) return;
+      markWorkflowViolation("Read-only wake changed a borrowed checkout");
       log("read-only-left", { agent: agent.name, files: drift.paths, headMoved: drift.headMoved });
       const moved = drift.headMoved ? " HEAD moved." : "";
       const listed = drift.paths.length ? ` Paths: ${drift.paths.join(", ")}.` : "";
@@ -715,14 +741,17 @@ export class RunSession {
     }
     let restored: string[] = [];
     try {
+      if (this.state.workflow && agentGit(ws, ["rev-parse", "HEAD"]) !== snap.head) markWorkflowViolation("Read-only wake moved HEAD");
       restored = restoreWorkspaceEdits(ws, snap);
     } catch (e) {
       const message = (e as Error).message.split("\n")[0] ?? (e as Error).message;
       if (agent.name === project.lead) this.note(`Could not put ${agent.name}'s checkout back: ${message}`);
       else this.refuseMember(agent, message);
+      markWorkflowViolation("Could not restore read-only checkout");
       return;
     }
     if (!restored.length) return;
+    markWorkflowViolation("Read-only wake changed repository files");
     log("read-only-restored", { agent: agent.name, files: restored, sandbox: sandboxOff ? "off" : "on" });
     const leadWake = agent.name === project.lead && !project.solo;
     deliver(project, {
@@ -749,7 +778,7 @@ export class RunSession {
       held: (role) => !!state.instances?.roles[role],
       enable: (role) => {
         // Durable before any file of the mail that opens the role's instances exists; a crash after this replays into `pending/`.
-        if (state.schema_version !== CHECKOUT_SCHEMA_VERSION) state.schema_version = 3;
+        if (state.schema_version < CHECKOUT_SCHEMA_VERSION) state.schema_version = 3;
         state.instances = { roles: { ...(state.instances?.roles ?? {}), [role]: [role] } };
         this.saveState();
         fault("instances:enabled");
@@ -1036,7 +1065,7 @@ export class RunSession {
     const spaces = this.leadSpace ? { ...this.batchSpaces, [project.lead]: this.leadSpace } : this.batchSpaces;
     const aproject = Object.keys(spaces).length ? { ...project, workspaces: spaces } : project;
     const coordinate = agent.name === project.lead && !project.solo;
-    const readOnly = coordinate || Boolean(project.solo && state.review_target) || (agent.name !== project.lead && wakeIsReadOnly(unread.map((m) => ({ type: m.meta.type, playbook: m.meta.playbook, read_only: m.meta.read_only }))));
+    const readOnly = workflowReadOnly(state.workflow) || coordinate || Boolean(project.solo && state.review_target) || (agent.name !== project.lead && wakeIsReadOnly(unread.map((m) => ({ type: m.meta.type, playbook: m.meta.playbook, read_only: m.meta.read_only }))));
     const joinParts = (parts: ReadonlyArray<{ text: string }>) => parts.map((p) => p.text).join("");
     // Base assembly boundary (system + user Parts, plus the system join the invoker needs). Metrics-only clocks.
     // Wake-local collector: base-build failures are reported on the first actual attempt only (not shared across wakes).
@@ -1217,7 +1246,7 @@ export class RunSession {
         ...(assembledSkills.length ? { skills: assembledSkills } : {}),
         includeOriginalTask: Boolean(project.solo) || (readOnly && !coordinate),
         reviewTarget: state.review_target,
-        completionGate: project.solo ? (readOnly ? undefined : soloGatePrompt(this.completionBlock(true)))
+        completionGate: state.workflow ? workflowPrompt(state.workflow) : project.solo ? (readOnly ? undefined : soloGatePrompt(this.completionBlock(true)))
           : coordinate && state.implementers?.length ? this.completionBlock() : undefined,
       },
     );
@@ -1337,7 +1366,7 @@ export class RunSession {
     const planTier = ladder ? this.soloPlan?.choice.tier : undefined;
     const tier = mailTier ?? planTier ?? undefined;
     let all = candidatesFor(agent, tier && agent.tiers ? modelForTier(ladder ?? agent.tiers, tier) : undefined);
-    if (state.solo_agent && project.pipeline.enabled && project.pipeline.reviewer && !readOnly) {
+    if (state.workflow || (state.solo_agent && project.pipeline.enabled && project.pipeline.reviewer && !readOnly)) {
       all = all.filter(candidate => {
         if (candidate.runtime === agent.runtime) return true;
         say(`Skipping fallback ${candidate.runtime} to preserve independent review. Retry on ${agent.runtime} or seek human review.`);
@@ -1898,6 +1927,12 @@ export class RunSession {
       if (!m.verdict || !a) continue;
       state.reviews = [...(state.reviews ?? []), { reviewer: a.name, ...(this.workerRef(a).model ? { model: this.workerRef(a).model } : {}), verdict: m.verdict, subject: m.subject, ...(m.reviewHead ? { head: m.reviewHead } : {}), at: new Date().toISOString() }];
     }
+    if (route.done && state.workflow && String(route.done.meta.outcome).trim().toLowerCase() === "completed") {
+      const disposition = await this.settleWorkflowStage(route.done);
+      if (disposition !== "final") route.done = undefined;
+    } else if (route.done && state.workflow) {
+      log("workflow-blocked", { stage: workflowStage(state.workflow), outcome: route.done.meta.outcome });
+    }
     // A done that breaks the completion contract goes back to the lead (a limited number of times).
     let contract: DoneContract | undefined;
     if (route.done) {
@@ -2020,6 +2055,13 @@ export class RunSession {
       this.doneOutcome = resolved.outcome;
       this.doneNote = resolved.note;
       this.doneVerification = resolved.verification;
+      if (state.workflow && resolved.outcome === "completed" && workflowFinal(state.workflow)) {
+        const stage = must(workflowStage(state.workflow), "final workflow stage");
+        const evidence = must(stageEvidence(state.workflow, route.done.body), "final workflow evidence");
+        state.workflow.accepted.push({ stage, source: sourceIdOf(route.done.from, route.done.file), evidence });
+        this.saveState();
+        log("workflow-transition", { stage, next: state.workflow.name === "investigate" ? "done" : "review" });
+      }
       if (verified) {
         const bad = verified.record.commands.find((c) => !commandPassed(c));
         const spec = bad ? project.verify?.commands.find((c) => c.name === bad.name) : undefined;
@@ -2056,6 +2098,55 @@ export class RunSession {
       this.endReason = failed.name === project.lead ? "lead_failed" : "agent_failed";
       return;
     }
+  }
+
+  /** Persist the accepted stage before acknowledging its report; a replay delivers the same next-stage mail. */
+  private async settleWorkflowStage(done: NonNullable<RouteResult["done"]>): Promise<"final" | "continue"> {
+    const { state, project, runDir, log } = this;
+    const w = must(state.workflow, "workflow");
+    const source = sourceIdOf(done.from, done.file);
+    const prior = w.accepted.find(e => e.source === source);
+    const stage = workflowStage(w);
+    const evidence = stageEvidence(w, done.body);
+    const verifyReplay = state.verify_rejected?.includes(source) && !workflowFinal(w);
+    if (prior && !stage && prior === w.accepted.at(-1)) return "final";
+    let reason: string | undefined;
+    if (!prior) {
+      if (verifyReplay) reason = "Final verification rejected this report. Repeat the writing stage and final checks.";
+      else if (w.readOnlyViolation) reason = `${w.readOnlyViolation}. Report blocked and inspect the checkout before a follow-up.`;
+      else if (!stage || !evidence) reason = `Expected nonempty passing evidence for stage ${stage ?? "(finished)"}.`;
+      else if (workflowFinal(w)) return "final";
+      else if (stage === "reproduction" || stage === "baseline") {
+        const verify = must(project.verify, "workflow verification settings");
+        const out = await runVerify(verify, runDir, state.verify, {
+          cwd: this.leadSpace?.dir ?? project.dir,
+          access: { home: project.home, isolated: !!state.isolated, root: this.leadSpace?.root },
+          signal: this.opts.signal, ...this.opts.verifyTiming,
+        });
+        if (out.cancelled) {
+          this.endReason = "cancelled";
+          return "continue";
+        }
+        const checks = out.commands.map(c => `${c.name}: exit=${c.exit}, log=${c.log}`).join("\n");
+        log("workflow-verification", { stage, commands: out.commands });
+        if (!checkStageVerification(stage, out.commands)) reason = `Configured verification did not establish ${stage}.\n${checks}`;
+        else w.accepted.push({ stage, source, evidence: `${evidence}\nDispatcher verification:\n${checks}` });
+      } else w.accepted.push({ stage, source, evidence });
+      if (!reason) {
+        this.saveState();
+        log("workflow-transition", { stage, next: workflowStage(w), source });
+        fault("workflow:accepted");
+      }
+    }
+    if (reason) log("workflow-blocked", { stage, reason, source });
+    deliverOnce(project, this.journal(), `${verifyReplay ? "verify-reject" : "workflow"}:${source}`, {
+      from: "dispatcher", to: project.lead, type: reason ? "failure" : "task",
+      subject: reason ? "Workflow evidence rejected" : "Workflow stage accepted",
+      body: `${reason ?? "Stage accepted."}\n\n${workflowPrompt(w)}`,
+    });
+    if (reason) rejectDone(done.file);
+    else finishDone(done.file);
+    return "continue";
   }
 
 
@@ -2126,6 +2217,11 @@ export class RunSession {
     if (!counted) {
       state.verify_rejections = used + 1;
       state.verify_rejected = [...(state.verify_rejected ?? []), source];
+    }
+    // A failed final workflow check needs another writing stage before the read-only check can be repeated.
+    if (state.workflow && state.workflow.name !== "investigate" && workflowFinal(state.workflow)) {
+      const previous = state.workflow.accepted.pop();
+      log("workflow-retry", { failed: failed.name, next: previous?.stage });
     }
     this.saveState();
     fault("verify:counted");
@@ -2222,6 +2318,7 @@ export class RunSession {
    */
   private finishLead(endReason: EndReason): ResultBranch | undefined {
     const { say, log, state, runDir, runId, project } = this;
+    if (state.workflow?.readOnlyViolation) return undefined;
     const checkoutBranch = this.checkoutBranch();
     if ((!this.leadSpace && checkoutBranch === undefined) || endReason === "waiting") return undefined;
     // Where the lead's work is and what it is called, for the notes: the recorded task branch for a checkout run.

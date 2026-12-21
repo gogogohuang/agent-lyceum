@@ -334,7 +334,7 @@ async function driveRun(pr: ResolvedProject, runDir: string, first: RunSummary, 
 
 /** A finished solo run whose pipeline review has not recorded how it ended (`state.review` unset), in a project that has the pipeline on. */
 function pipelineReviewPending(pr: ResolvedProject, state: RunState): boolean {
-  return pr.pipeline.enabled && !!pr.pipeline.reviewer && state.solo_agent !== undefined && state.review === undefined && outcomeOf(state)?.outcome === "completed";
+  return state.workflow?.name !== "investigate" && pr.pipeline.enabled && !!pr.pipeline.reviewer && state.solo_agent !== undefined && state.review === undefined && outcomeOf(state)?.outcome === "completed";
 }
 
 /**
@@ -583,7 +583,7 @@ const resumeCommand = async (runArg: string | undefined, textArg: string | undef
           blockers.push((error as Error).message);
         }
       }
-      if (waking && state.solo_agent && effective.pipeline.enabled && effective.pipeline.reviewer) {
+      if (waking && state.workflow?.name !== "investigate" && state.solo_agent && effective.pipeline.enabled && effective.pipeline.reviewer) {
         // RunSession repeats the decision under the run lock, including for automatic fixes.
         try {
           reviewPreflight(effective, dir, state, text, () => {});

@@ -10,14 +10,15 @@ import { EFFORTS, type Effort, ERROR_KINDS, RUNTIMES, type ErrorKind, type Runti
 import type { ResultBranch } from "./worktree.js";
 import type { ReviewRecord, WorkerRef } from "./attribution.js";
 import type { UsageBaseline } from "./usage-normalize.js";
+import { WorkflowState } from "./solo-workflow.js";
 
 export const STATE_FILE = "state.json";
 /** The newest state format this version reads. */
-export const STATE_SCHEMA_VERSION = 4;
+export const STATE_SCHEMA_VERSION = 5;
 /** What a new run is written as: v3 only appears when the first parallel task opens instances (spec 23.6); v4 only on a run that works in the project checkout on its own branch. */
 export const NEW_RUN_SCHEMA_VERSION = 2;
 /** What a run that works in the project checkout on its own branch is written as; opening instances never lowers it. */
-export const CHECKOUT_SCHEMA_VERSION = STATE_SCHEMA_VERSION;
+export const CHECKOUT_SCHEMA_VERSION = 4;
 
 /** Refuse a state newer than `supported`, before anything is written (the failure an older binary gives a v3 run). */
 export function assertSupportedVersion(version: number | undefined, supported: number, file: string): void {
@@ -156,6 +157,7 @@ export interface RunState {
   /** Why `review` is `skipped` (spec 36 D-11). Absent otherwise and on older runs. */
   review_reason?: string;
   review_rounds?: number;
+  workflow?: WorkflowState;
   solo_pin?: { runtime: Runtime; model?: string; effort?: Effort };
   /** Original task followed by distinct explicit requests. Absent on legacy runs. */
   deliveries?: string[];
@@ -318,6 +320,7 @@ const WireState = z
     needs_human_review: z.boolean().optional(),
     review_reason: z.string().optional(),
     review_rounds: z.number().int().nonnegative().optional(),
+    workflow: WorkflowState.optional(),
     solo_pin: z.object({ runtime: z.enum(RUNTIMES), model: z.string().optional(), effort: z.enum(EFFORTS).optional() }).optional(),
     deliveries: z.array(z.string().regex(/^[a-f0-9]{64}$/)).min(1).optional(),
     verify: z.array(z.any()).optional(),
@@ -420,6 +423,7 @@ export function loadRunState(runDir: string): RunState {
     throw new Error(`Run state is invalid (${file}): ${msg}`);
   }
   assertSupportedVersion(parsed.data.schema_version, STATE_SCHEMA_VERSION, file);
+  if ((parsed.data.schema_version === 5) !== Boolean(parsed.data.workflow)) throw new Error(`Invalid workflow marker in ${file}`);
   if (!parsed.data.recovery && fs.existsSync(path.join(runDir, "recovery", "index.json"))) {
     throw new Error("Missing recovery marker in run state");
   }
