@@ -59,6 +59,11 @@ function encode({ key, receipts }: Journal) {
   const payload = { version: 1, key, receipts };
   const bytes = Buffer.from(JSON.stringify({ ...payload, checksum: hash(JSON.stringify(payload)) }));
   if (bytes.length > limit) throw Error("Evidence journal exceeds 16 MiB");
+  // Reserve 4 KiB for fixed receipts and another 4 KiB for variable strings.
+  if (receipts.length === 1 && bytes.length > limit - 8192) throw Error("Cannot reserve evidence receipt space");
+  const finalizing = receipts[3];
+  if (finalizing?.phase === "finalizing" && Buffer.byteLength(JSON.stringify([finalizing.branch, finalizing.marker])) > 4096)
+    throw Error("Evidence branch and marker exceed reserved space");
   return bytes;
 }
 
