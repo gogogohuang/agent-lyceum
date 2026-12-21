@@ -1492,6 +1492,18 @@ const evalCmd = program
       "The trend/changes numbers are correlations, not causes. Only runs started after snapshots were added can be tied to a config change. Eval never writes to runs/.",
   );
 
+evalCmd
+  .command("replay <dir>")
+  .description("Check historical evidence offline without asserting current delivery")
+  .exitOverride((error) => process.exit(error.exitCode === 0 ? 0 : 2))
+  .option("--json", "Print JSON")
+  .action(async (dir: string, opts: { json?: boolean }) => {
+    const { replay } = await import("./solo-evidence-replay.js");
+    const result = replay(dir);
+    console.log(opts.json ? JSON.stringify(result) : ["Historical " + result.status, ...result.blockers].join("\n"));
+    process.exitCode = result.status === "PASS" ? 0 : 1;
+  });
+
 for (const sub of ["trend", "changes"] as const) {
   evalCmd
     .command(sub)
