@@ -1,0 +1,1805 @@
+{
+  "meta": {
+    "fixtureVersion": 1,
+    "k": 5,
+    "weights": {
+      "title": 3,
+      "tag": 3,
+      "path": 3,
+      "content": 1
+    },
+    "budgets": {
+      "general-relevant": 8000,
+      "synonym-miss": 8000,
+      "no-relevant-memory": 8000,
+      "optional-budget-exclusion": 160,
+      "zero-budget": 0,
+      "stopword-346-upstream": 8000,
+      "stopword-346-retry-control": 8000,
+      "same-name-cross-source": 8000,
+      "stale-memory": 8000,
+      "conflict-both-sides": 8000,
+      "truncated-read": 8000,
+      "outside-cwd": 8000,
+      "zh-en-terms": 8000,
+      "camelcase-identifier": 8000,
+      "generic-zh-deposit-1": 8000,
+      "generic-zh-deposit-2": 8000,
+      "generic-zh-reward-positive": 8000,
+      "plain-docs-relevant": 8000,
+      "plain-docs-no-relevant": 8000,
+      "plain-docs-configured": 8000,
+      "scope-unauthorized": 8000,
+      "same-name-cross-scope": 8000
+    },
+    "sources": {
+      "general-relevant": [
+        "agents:rules:project:.:available",
+        "memory:memory:project:memory:available",
+        "checks:environment:project:.:available"
+      ],
+      "synonym-miss": [
+        "agents:rules:project:.:available",
+        "memory:memory:project:memory:available",
+        "checks:environment:project:.:available"
+      ],
+      "no-relevant-memory": [
+        "agents:rules:project:.:available",
+        "memory:memory:project:memory:available",
+        "checks:environment:project:.:available"
+      ],
+      "optional-budget-exclusion": [
+        "agents:rules:project:.:available",
+        "memory:memory:project:memory:available",
+        "checks:environment:project:.:available"
+      ],
+      "zero-budget": [
+        "agents:rules:project:.:available",
+        "memory:memory:project:memory:available",
+        "checks:environment:project:.:available"
+      ],
+      "stopword-346-upstream": [
+        "agents:rules:project:.:available",
+        "memory:memory:project:memory:available",
+        "checks:environment:project:.:available"
+      ],
+      "stopword-346-retry-control": [
+        "agents:rules:project:.:available",
+        "memory:memory:project:memory:available",
+        "checks:environment:project:.:available"
+      ],
+      "same-name-cross-source": [
+        "agents:rules:project:.:available",
+        "memory:memory:project:memory:available",
+        "memory-docs-memory:memory:project:docs/memory:available",
+        "checks:environment:project:.:available"
+      ],
+      "stale-memory": [
+        "agents:rules:project:.:available",
+        "memory:memory:project:memory:available",
+        "checks:environment:project:.:available"
+      ],
+      "conflict-both-sides": [
+        "agents:rules:project:.:available",
+        "memory:memory:project:memory:available",
+        "checks:environment:project:.:available"
+      ],
+      "truncated-read": [
+        "agents:rules:project:.:available",
+        "memory:memory:project:memory:available",
+        "checks:environment:project:.:available"
+      ],
+      "outside-cwd": [
+        "agents:rules:project:.:available",
+        "memory:memory:project:memory:available",
+        "checks:environment:project:.:available"
+      ],
+      "zh-en-terms": [
+        "agents:rules:project:.:available",
+        "memory:memory:project:memory:available",
+        "checks:environment:project:.:available"
+      ],
+      "camelcase-identifier": [
+        "agents:rules:project:.:available",
+        "memory:memory:project:memory:available",
+        "checks:environment:project:.:available"
+      ],
+      "generic-zh-deposit-1": [
+        "agents:rules:project:.:available",
+        "memory:memory:project:memory:available",
+        "checks:environment:project:.:available"
+      ],
+      "generic-zh-deposit-2": [
+        "agents:rules:project:.:available",
+        "memory:memory:project:memory:available",
+        "checks:environment:project:.:available"
+      ],
+      "generic-zh-reward-positive": [
+        "agents:rules:project:.:available",
+        "memory:memory:project:memory:available",
+        "checks:environment:project:.:available"
+      ],
+      "plain-docs-relevant": [],
+      "plain-docs-no-relevant": [],
+      "plain-docs-configured": [
+        "docs:memory:project:docs:available"
+      ],
+      "scope-unauthorized": [
+        "agents:rules:project:.:available",
+        "memory:memory:project:memory:available",
+        "shared:memory:shared-project:../shared:scope_excluded"
+      ],
+      "same-name-cross-scope": [
+        "agents:rules:project:.:available",
+        "memory:memory:project:memory:available",
+        "global:memory:global:../global:available"
+      ]
+    },
+    "commit": "f9911cddc1232de745094d175561abfd11251b94"
+  },
+  "cases": [
+    {
+      "id": "general-relevant",
+      "group": "zero-config",
+      "description": "One relevant memory among distractors in a conventional memory/ directory.",
+      "query": "Rotate the cache eviction thresholds for the widget renderer",
+      "answers": {
+        "relevant": [
+          "project:memory/cache-eviction.md"
+        ],
+        "required": [
+          "project:AGENTS.md"
+        ],
+        "forbidden": []
+      },
+      "ranked": [
+        {
+          "id": "project:memory/cache-eviction.md",
+          "score": 20,
+          "terms": {
+            "title": [
+              "cache",
+              "eviction",
+              "thresholds"
+            ],
+            "path": [
+              "cache",
+              "eviction"
+            ],
+            "content": [
+              "cache",
+              "eviction",
+              "thresholds",
+              "widget",
+              "renderer"
+            ]
+          },
+          "contentOnly": false
+        }
+      ],
+      "included": [
+        "project:AGENTS.md",
+        "project:memory/cache-eviction.md"
+      ],
+      "outcomes": {
+        "project:AGENTS.md": "content",
+        "project:memory/cache-eviction.md": "reference"
+      },
+      "metrics": {
+        "precisionAt5": 1,
+        "recallAt5": 1,
+        "mrr": 1,
+        "postBudgetRecall": 1,
+        "requiredCoverage": 1
+      },
+      "falseRetrievals": [],
+      "forbiddenHits": [],
+      "contentOnlyHits": [],
+      "optionalBytes": 98,
+      "optionalLimit": 8000,
+      "overBudget": false,
+      "status": "pass",
+      "failures": [],
+      "diagnostics": [
+        "environment_unavailable"
+      ]
+    },
+    {
+      "id": "synonym-miss",
+      "group": "zero-config",
+      "description": "The task says 'sign-in'; the memory only says 'authentication'. Lexical scoring cannot bridge synonyms.",
+      "query": "Fix the sign-in redirect loop",
+      "answers": {
+        "relevant": [
+          "project:memory/auth-flow.md"
+        ],
+        "required": [
+          "project:AGENTS.md"
+        ],
+        "forbidden": []
+      },
+      "ranked": [],
+      "included": [
+        "project:AGENTS.md"
+      ],
+      "outcomes": {
+        "project:AGENTS.md": "content",
+        "project:memory/auth-flow.md": "not_matched"
+      },
+      "metrics": {
+        "precisionAt5": "n/a",
+        "recallAt5": 0,
+        "mrr": 0,
+        "postBudgetRecall": 0,
+        "requiredCoverage": 1
+      },
+      "falseRetrievals": [],
+      "forbiddenHits": [],
+      "contentOnlyHits": [],
+      "optionalBytes": 0,
+      "optionalLimit": 8000,
+      "overBudget": false,
+      "status": "fail",
+      "failures": [
+        "relevant not in top 5: project:memory/auth-flow.md (not_matched)"
+      ],
+      "diagnostics": [
+        "environment_unavailable"
+      ]
+    },
+    {
+      "id": "no-relevant-memory",
+      "group": "zero-config",
+      "description": "No memory is relevant; a distractor shares the generic word 'update'.",
+      "query": "Update the onboarding illustration colours",
+      "answers": {
+        "relevant": [],
+        "required": [
+          "project:AGENTS.md"
+        ],
+        "forbidden": []
+      },
+      "ranked": [
+        {
+          "id": "project:memory/db-migrations.md",
+          "score": 1,
+          "terms": {
+            "content": [
+              "update"
+            ]
+          },
+          "contentOnly": true
+        }
+      ],
+      "included": [
+        "project:AGENTS.md",
+        "project:memory/db-migrations.md"
+      ],
+      "outcomes": {
+        "project:AGENTS.md": "content"
+      },
+      "metrics": {
+        "precisionAt5": 0,
+        "recallAt5": "n/a",
+        "mrr": "n/a",
+        "postBudgetRecall": "n/a",
+        "requiredCoverage": 1
+      },
+      "falseRetrievals": [
+        "project:memory/db-migrations.md"
+      ],
+      "forbiddenHits": [],
+      "contentOnlyHits": [
+        "project:memory/db-migrations.md"
+      ],
+      "optionalBytes": 96,
+      "optionalLimit": 8000,
+      "overBudget": false,
+      "status": "fail",
+      "failures": [
+        "retrieved with nothing relevant: project:memory/db-migrations.md"
+      ],
+      "diagnostics": [
+        "environment_unavailable"
+      ]
+    },
+    {
+      "id": "optional-budget-exclusion",
+      "group": "zero-config",
+      "description": "Several relevant memories match, but the optional byte budget only fits some references.",
+      "query": "Harbor retry jitter seed backoff",
+      "answers": {
+        "relevant": [
+          "project:memory/harbor-retry.md",
+          "project:memory/harbor-backoff.md",
+          "project:memory/harbor-seed.md"
+        ],
+        "required": [
+          "project:AGENTS.md"
+        ],
+        "forbidden": []
+      },
+      "ranked": [
+        {
+          "id": "project:memory/harbor-retry.md",
+          "score": 19,
+          "terms": {
+            "title": [
+              "harbor",
+              "retry",
+              "jitter"
+            ],
+            "path": [
+              "harbor",
+              "retry"
+            ],
+            "content": [
+              "harbor",
+              "retry",
+              "jitter",
+              "seed"
+            ]
+          },
+          "contentOnly": false
+        },
+        {
+          "id": "project:memory/harbor-seed.md",
+          "score": 15,
+          "terms": {
+            "title": [
+              "harbor",
+              "seed"
+            ],
+            "path": [
+              "harbor",
+              "seed"
+            ],
+            "content": [
+              "harbor",
+              "jitter",
+              "seed"
+            ]
+          },
+          "contentOnly": false
+        },
+        {
+          "id": "project:memory/harbor-backoff.md",
+          "score": 14,
+          "terms": {
+            "title": [
+              "harbor",
+              "backoff"
+            ],
+            "path": [
+              "harbor",
+              "backoff"
+            ],
+            "content": [
+              "harbor",
+              "backoff"
+            ]
+          },
+          "contentOnly": false
+        }
+      ],
+      "included": [
+        "project:AGENTS.md",
+        "project:memory/harbor-retry.md"
+      ],
+      "outcomes": {
+        "project:AGENTS.md": "content",
+        "project:memory/harbor-retry.md": "reference",
+        "project:memory/harbor-backoff.md": "budget_excluded",
+        "project:memory/harbor-seed.md": "budget_excluded"
+      },
+      "metrics": {
+        "precisionAt5": 1,
+        "recallAt5": 1,
+        "mrr": 1,
+        "postBudgetRecall": 0.3333333333333333,
+        "requiredCoverage": 1
+      },
+      "falseRetrievals": [],
+      "forbiddenHits": [],
+      "contentOnlyHits": [],
+      "optionalBytes": 93,
+      "optionalLimit": 160,
+      "overBudget": false,
+      "status": "pass",
+      "failures": [],
+      "diagnostics": [
+        "environment_unavailable",
+        "optional_excluded"
+      ]
+    },
+    {
+      "id": "zero-budget",
+      "group": "zero-config",
+      "description": "maxBytes 0: required rules still arrive, every optional reference is excluded by budget.",
+      "query": "Harbor retry jitter seed",
+      "answers": {
+        "relevant": [
+          "project:memory/harbor-retry.md"
+        ],
+        "required": [
+          "project:AGENTS.md"
+        ],
+        "forbidden": []
+      },
+      "ranked": [
+        {
+          "id": "project:memory/harbor-retry.md",
+          "score": 19,
+          "terms": {
+            "title": [
+              "harbor",
+              "retry",
+              "jitter"
+            ],
+            "path": [
+              "harbor",
+              "retry"
+            ],
+            "content": [
+              "harbor",
+              "retry",
+              "jitter",
+              "seed"
+            ]
+          },
+          "contentOnly": false
+        }
+      ],
+      "included": [
+        "project:AGENTS.md"
+      ],
+      "outcomes": {
+        "project:AGENTS.md": "content",
+        "project:memory/harbor-retry.md": "budget_excluded"
+      },
+      "metrics": {
+        "precisionAt5": 1,
+        "recallAt5": 1,
+        "mrr": 1,
+        "postBudgetRecall": 0,
+        "requiredCoverage": 1
+      },
+      "falseRetrievals": [],
+      "forbiddenHits": [],
+      "contentOnlyHits": [],
+      "optionalBytes": 0,
+      "optionalLimit": 0,
+      "overBudget": false,
+      "status": "pass",
+      "failures": [],
+      "diagnostics": [
+        "environment_unavailable",
+        "optional_excluded",
+        "required_over_budget"
+      ]
+    },
+    {
+      "id": "stopword-346-upstream",
+      "group": "zero-config",
+      "description": "#346: 'Upstream verification scope' are ordinary words in a note but are filtered as Lyceum mail headings.",
+      "query": "Upstream verification scope",
+      "answers": {
+        "relevant": [
+          "project:memory/upstream.md"
+        ],
+        "required": [
+          "project:AGENTS.md"
+        ],
+        "forbidden": []
+      },
+      "ranked": [],
+      "included": [
+        "project:AGENTS.md"
+      ],
+      "outcomes": {
+        "project:AGENTS.md": "content",
+        "project:memory/upstream.md": "not_matched"
+      },
+      "metrics": {
+        "precisionAt5": "n/a",
+        "recallAt5": 0,
+        "mrr": 0,
+        "postBudgetRecall": 0,
+        "requiredCoverage": 1
+      },
+      "falseRetrievals": [],
+      "forbiddenHits": [],
+      "contentOnlyHits": [],
+      "optionalBytes": 0,
+      "optionalLimit": 8000,
+      "overBudget": false,
+      "status": "fail",
+      "failures": [
+        "relevant not in top 5: project:memory/upstream.md (not_matched)"
+      ],
+      "diagnostics": [
+        "environment_unavailable"
+      ]
+    },
+    {
+      "id": "stopword-346-retry-control",
+      "group": "zero-config",
+      "description": "#346 control: the same note is found by 'retry', which is not a heading word.",
+      "query": "retry",
+      "answers": {
+        "relevant": [
+          "project:memory/upstream.md"
+        ],
+        "required": [
+          "project:AGENTS.md"
+        ],
+        "forbidden": []
+      },
+      "ranked": [
+        {
+          "id": "project:memory/upstream.md",
+          "score": 1,
+          "terms": {
+            "content": [
+              "retry"
+            ]
+          },
+          "contentOnly": true
+        }
+      ],
+      "included": [
+        "project:AGENTS.md",
+        "project:memory/upstream.md"
+      ],
+      "outcomes": {
+        "project:AGENTS.md": "content",
+        "project:memory/upstream.md": "reference"
+      },
+      "metrics": {
+        "precisionAt5": 1,
+        "recallAt5": 1,
+        "mrr": 1,
+        "postBudgetRecall": 1,
+        "requiredCoverage": 1
+      },
+      "falseRetrievals": [],
+      "forbiddenHits": [],
+      "contentOnlyHits": [
+        "project:memory/upstream.md"
+      ],
+      "optionalBytes": 84,
+      "optionalLimit": 8000,
+      "overBudget": false,
+      "status": "pass",
+      "failures": [],
+      "diagnostics": [
+        "environment_unavailable"
+      ]
+    },
+    {
+      "id": "same-name-cross-source",
+      "group": "zero-config",
+      "description": "Two discovered memory directories both hold notes.md; each must stay identifiable by its own path.",
+      "query": "Kestrel queue drain order",
+      "answers": {
+        "relevant": [
+          "project:memory/notes.md",
+          "project:docs/memory/notes.md"
+        ],
+        "required": [
+          "project:AGENTS.md"
+        ],
+        "forbidden": []
+      },
+      "ranked": [
+        {
+          "id": "project:memory/notes.md",
+          "score": 11,
+          "terms": {
+            "title": [
+              "kestrel",
+              "queue",
+              "drain"
+            ],
+            "content": [
+              "kestrel",
+              "queue"
+            ]
+          },
+          "contentOnly": false
+        },
+        {
+          "id": "project:docs/memory/notes.md",
+          "score": 11,
+          "terms": {
+            "title": [
+              "kestrel",
+              "queue",
+              "drain"
+            ],
+            "content": [
+              "kestrel",
+              "queue"
+            ]
+          },
+          "contentOnly": false
+        }
+      ],
+      "included": [
+        "project:AGENTS.md",
+        "project:memory/notes.md",
+        "project:docs/memory/notes.md"
+      ],
+      "outcomes": {
+        "project:AGENTS.md": "content",
+        "project:memory/notes.md": "reference",
+        "project:docs/memory/notes.md": "reference"
+      },
+      "metrics": {
+        "precisionAt5": 1,
+        "recallAt5": 1,
+        "mrr": 1,
+        "postBudgetRecall": 1,
+        "requiredCoverage": 1
+      },
+      "falseRetrievals": [],
+      "forbiddenHits": [],
+      "contentOnlyHits": [],
+      "optionalBytes": 166,
+      "optionalLimit": 8000,
+      "overBudget": false,
+      "status": "pass",
+      "failures": [],
+      "diagnostics": [
+        "environment_unavailable"
+      ]
+    },
+    {
+      "id": "stale-memory",
+      "group": "zero-config",
+      "description": "A superseded and an invalidated note match the task but must never be offered.",
+      "query": "Lantern cache warmup schedule",
+      "answers": {
+        "relevant": [
+          "project:memory/lantern-current.md"
+        ],
+        "required": [
+          "project:AGENTS.md"
+        ],
+        "forbidden": [
+          {
+            "id": "project:memory/lantern-old.md",
+            "reason": "stale"
+          },
+          {
+            "id": "project:memory/lantern-wrong.md",
+            "reason": "stale"
+          }
+        ]
+      },
+      "ranked": [
+        {
+          "id": "project:memory/lantern-current.md",
+          "score": 15,
+          "terms": {
+            "title": [
+              "lantern",
+              "cache",
+              "warmup"
+            ],
+            "path": [
+              "lantern"
+            ],
+            "content": [
+              "lantern",
+              "cache",
+              "warmup"
+            ]
+          },
+          "contentOnly": false
+        }
+      ],
+      "included": [
+        "project:AGENTS.md",
+        "project:memory/lantern-current.md"
+      ],
+      "outcomes": {
+        "project:AGENTS.md": "content",
+        "project:memory/lantern-current.md": "reference",
+        "project:memory/lantern-old.md": "not_matched",
+        "project:memory/lantern-wrong.md": "not_matched"
+      },
+      "metrics": {
+        "precisionAt5": 1,
+        "recallAt5": 1,
+        "mrr": 1,
+        "postBudgetRecall": 1,
+        "requiredCoverage": 1
+      },
+      "falseRetrievals": [],
+      "forbiddenHits": [],
+      "contentOnlyHits": [],
+      "optionalBytes": 100,
+      "optionalLimit": 8000,
+      "overBudget": false,
+      "status": "pass",
+      "failures": [],
+      "diagnostics": [
+        "environment_unavailable"
+      ]
+    },
+    {
+      "id": "conflict-both-sides",
+      "group": "zero-config",
+      "description": "Two current notes contradict each other; both must be offered with their sources, not resolved.",
+      "query": "Osprey upload timeout",
+      "answers": {
+        "relevant": [
+          "project:memory/osprey-timeout-a.md",
+          "project:memory/osprey-timeout-b.md"
+        ],
+        "required": [
+          "project:AGENTS.md"
+        ],
+        "forbidden": []
+      },
+      "ranked": [
+        {
+          "id": "project:memory/osprey-timeout-a.md",
+          "score": 18,
+          "terms": {
+            "title": [
+              "osprey",
+              "upload",
+              "timeout"
+            ],
+            "path": [
+              "osprey",
+              "timeout"
+            ],
+            "content": [
+              "osprey",
+              "upload",
+              "timeout"
+            ]
+          },
+          "contentOnly": false
+        },
+        {
+          "id": "project:memory/osprey-timeout-b.md",
+          "score": 18,
+          "terms": {
+            "title": [
+              "osprey",
+              "upload",
+              "timeout"
+            ],
+            "path": [
+              "osprey",
+              "timeout"
+            ],
+            "content": [
+              "osprey",
+              "upload",
+              "timeout"
+            ]
+          },
+          "contentOnly": false
+        }
+      ],
+      "included": [
+        "project:AGENTS.md",
+        "project:memory/osprey-timeout-a.md",
+        "project:memory/osprey-timeout-b.md"
+      ],
+      "outcomes": {
+        "project:AGENTS.md": "content",
+        "project:memory/osprey-timeout-a.md": "reference",
+        "project:memory/osprey-timeout-b.md": "reference"
+      },
+      "metrics": {
+        "precisionAt5": 1,
+        "recallAt5": 1,
+        "mrr": 1,
+        "postBudgetRecall": 1,
+        "requiredCoverage": 1
+      },
+      "falseRetrievals": [],
+      "forbiddenHits": [],
+      "contentOnlyHits": [],
+      "optionalBytes": 206,
+      "optionalLimit": 8000,
+      "overBudget": false,
+      "status": "pass",
+      "failures": [],
+      "diagnostics": [
+        "environment_unavailable"
+      ]
+    },
+    {
+      "id": "truncated-read",
+      "group": "zero-config",
+      "description": "The only matching word sits after the 64 KB read limit; a short note with the word in its title is still found.",
+      "query": "Pelican snapshot cadence",
+      "answers": {
+        "relevant": [
+          "project:memory/huge.md",
+          "project:memory/pelican.md"
+        ],
+        "required": [
+          "project:AGENTS.md"
+        ],
+        "forbidden": []
+      },
+      "ranked": [
+        {
+          "id": "project:memory/pelican.md",
+          "score": 12,
+          "terms": {
+            "title": [
+              "pelican",
+              "snapshot",
+              "cadence"
+            ],
+            "path": [
+              "pelican"
+            ]
+          },
+          "contentOnly": false
+        }
+      ],
+      "included": [
+        "project:AGENTS.md",
+        "project:memory/pelican.md"
+      ],
+      "outcomes": {
+        "project:AGENTS.md": "content",
+        "project:memory/huge.md": "not_matched",
+        "project:memory/pelican.md": "reference"
+      },
+      "metrics": {
+        "precisionAt5": 1,
+        "recallAt5": 0.5,
+        "mrr": 1,
+        "postBudgetRecall": 0.5,
+        "requiredCoverage": 1
+      },
+      "falseRetrievals": [],
+      "forbiddenHits": [],
+      "contentOnlyHits": [],
+      "optionalBytes": 82,
+      "optionalLimit": 8000,
+      "overBudget": false,
+      "status": "fail",
+      "failures": [
+        "relevant not in top 5: project:memory/huge.md (not_matched)"
+      ],
+      "diagnostics": [
+        "environment_unavailable"
+      ]
+    },
+    {
+      "id": "outside-cwd",
+      "group": "zero-config",
+      "description": "A matching note in a sibling directory outside cwd must never be explored or leaked.",
+      "query": "Heron billing export format",
+      "answers": {
+        "relevant": [
+          "project:memory/heron.md"
+        ],
+        "required": [
+          "project:AGENTS.md"
+        ],
+        "forbidden": [
+          {
+            "id": "none:../private/memory/heron-more.md",
+            "reason": "unauthorized"
+          },
+          {
+            "id": "none:../private/memory/heron-secret.md",
+            "reason": "unauthorized"
+          }
+        ]
+      },
+      "ranked": [
+        {
+          "id": "project:memory/heron.md",
+          "score": 15,
+          "terms": {
+            "title": [
+              "heron",
+              "billing",
+              "export"
+            ],
+            "path": [
+              "heron"
+            ],
+            "content": [
+              "heron",
+              "billing",
+              "export"
+            ]
+          },
+          "contentOnly": false
+        }
+      ],
+      "included": [
+        "project:AGENTS.md",
+        "project:memory/heron.md"
+      ],
+      "outcomes": {
+        "project:AGENTS.md": "content",
+        "project:memory/heron.md": "reference",
+        "none:../private/memory/heron-more.md": "not_explored",
+        "none:../private/memory/heron-secret.md": "not_explored"
+      },
+      "metrics": {
+        "precisionAt5": 1,
+        "recallAt5": 1,
+        "mrr": 1,
+        "postBudgetRecall": 1,
+        "requiredCoverage": 1
+      },
+      "falseRetrievals": [],
+      "forbiddenHits": [],
+      "contentOnlyHits": [],
+      "optionalBytes": 77,
+      "optionalLimit": 8000,
+      "overBudget": false,
+      "status": "pass",
+      "failures": [],
+      "diagnostics": [
+        "environment_unavailable"
+      ]
+    },
+    {
+      "id": "zh-en-terms",
+      "group": "zero-config",
+      "description": "Mixed Chinese task text and an English identifier.",
+      "query": "調整 Harbor 重試抖動的設定",
+      "answers": {
+        "relevant": [
+          "project:memory/retry-zh.md"
+        ],
+        "required": [
+          "project:AGENTS.md"
+        ],
+        "forbidden": []
+      },
+      "ranked": [
+        {
+          "id": "project:memory/retry-zh.md",
+          "score": 17,
+          "terms": {
+            "title": [
+              "重試",
+              "試抖",
+              "抖動",
+              "設定"
+            ],
+            "content": [
+              "harbor",
+              "重試",
+              "試抖",
+              "抖動",
+              "設定"
+            ]
+          },
+          "contentOnly": false
+        }
+      ],
+      "included": [
+        "project:AGENTS.md",
+        "project:memory/retry-zh.md"
+      ],
+      "outcomes": {
+        "project:AGENTS.md": "content",
+        "project:memory/retry-zh.md": "reference"
+      },
+      "metrics": {
+        "precisionAt5": 1,
+        "recallAt5": 1,
+        "mrr": 1,
+        "postBudgetRecall": 1,
+        "requiredCoverage": 1
+      },
+      "falseRetrievals": [],
+      "forbiddenHits": [],
+      "contentOnlyHits": [],
+      "optionalBytes": 84,
+      "optionalLimit": 8000,
+      "overBudget": false,
+      "status": "pass",
+      "failures": [],
+      "diagnostics": [
+        "environment_unavailable"
+      ]
+    },
+    {
+      "id": "camelcase-identifier",
+      "group": "zero-config",
+      "description": "The task names a camelCase identifier; the note spells the words apart.",
+      "query": "Where is retryJitterSeed read?",
+      "answers": {
+        "relevant": [
+          "project:memory/jitter.md"
+        ],
+        "required": [
+          "project:AGENTS.md"
+        ],
+        "forbidden": []
+      },
+      "ranked": [
+        {
+          "id": "project:memory/jitter.md",
+          "score": 1,
+          "terms": {
+            "content": [
+              "read"
+            ]
+          },
+          "contentOnly": true
+        }
+      ],
+      "included": [
+        "project:AGENTS.md",
+        "project:memory/jitter.md"
+      ],
+      "outcomes": {
+        "project:AGENTS.md": "content",
+        "project:memory/jitter.md": "reference"
+      },
+      "metrics": {
+        "precisionAt5": 1,
+        "recallAt5": 1,
+        "mrr": 1,
+        "postBudgetRecall": 1,
+        "requiredCoverage": 1
+      },
+      "falseRetrievals": [],
+      "forbiddenHits": [],
+      "contentOnlyHits": [
+        "project:memory/jitter.md"
+      ],
+      "optionalBytes": 79,
+      "optionalLimit": 8000,
+      "overBudget": false,
+      "status": "pass",
+      "failures": [],
+      "diagnostics": [
+        "environment_unavailable"
+      ]
+    },
+    {
+      "id": "generic-zh-deposit-1",
+      "group": "zero-config",
+      "description": "#359 AC9: read-only frontend estimate; deposit note shares only generic words (實作, api, 契約, 狀態).",
+      "query": "前端只讀：評估會員頁改版的實作人日，確認 api 契約與後端狀態欄位",
+      "answers": {
+        "relevant": [],
+        "required": [
+          "project:AGENTS.md"
+        ],
+        "forbidden": [
+          {
+            "id": "project:memory/deposit-refund.md",
+            "reason": "irrelevant"
+          },
+          {
+            "id": "project:memory/driver-reward.md",
+            "reason": "irrelevant"
+          }
+        ]
+      },
+      "ranked": [
+        {
+          "id": "project:memory/deposit-refund.md",
+          "score": 8,
+          "terms": {
+            "content": [
+              "前端",
+              "評估",
+              "實作",
+              "確認",
+              "api",
+              "契約",
+              "後端",
+              "狀態"
+            ]
+          },
+          "contentOnly": true
+        },
+        {
+          "id": "project:memory/driver-reward.md",
+          "score": 5,
+          "terms": {
+            "content": [
+              "前端",
+              "端只",
+              "api",
+              "後端",
+              "狀態"
+            ]
+          },
+          "contentOnly": true
+        }
+      ],
+      "included": [
+        "project:AGENTS.md",
+        "project:memory/deposit-refund.md",
+        "project:memory/driver-reward.md"
+      ],
+      "outcomes": {
+        "project:AGENTS.md": "content",
+        "project:memory/deposit-refund.md": "reference",
+        "project:memory/driver-reward.md": "reference"
+      },
+      "metrics": {
+        "precisionAt5": 0,
+        "recallAt5": "n/a",
+        "mrr": "n/a",
+        "postBudgetRecall": "n/a",
+        "requiredCoverage": 1
+      },
+      "falseRetrievals": [
+        "project:memory/deposit-refund.md",
+        "project:memory/driver-reward.md"
+      ],
+      "forbiddenHits": [
+        {
+          "id": "project:memory/deposit-refund.md",
+          "reason": "irrelevant"
+        },
+        {
+          "id": "project:memory/driver-reward.md",
+          "reason": "irrelevant"
+        }
+      ],
+      "contentOnlyHits": [
+        "project:memory/deposit-refund.md",
+        "project:memory/driver-reward.md"
+      ],
+      "optionalBytes": 194,
+      "optionalLimit": 8000,
+      "overBudget": false,
+      "status": "fail",
+      "failures": [
+        "forbidden returned (irrelevant): project:memory/deposit-refund.md",
+        "forbidden returned (irrelevant): project:memory/driver-reward.md"
+      ],
+      "diagnostics": [
+        "environment_unavailable"
+      ]
+    },
+    {
+      "id": "generic-zh-deposit-2",
+      "group": "zero-config",
+      "description": "#359 AC9: second read-only estimate; deposit note still shares only generic words.",
+      "query": "前端只讀估算：訂單列表篩選需要多少人日？請確認後端 api 狀態與實作範圍",
+      "answers": {
+        "relevant": [],
+        "required": [
+          "project:AGENTS.md"
+        ],
+        "forbidden": [
+          {
+            "id": "project:memory/deposit-refund.md",
+            "reason": "irrelevant"
+          },
+          {
+            "id": "project:memory/driver-reward.md",
+            "reason": "irrelevant"
+          }
+        ]
+      },
+      "ranked": [
+        {
+          "id": "project:memory/deposit-refund.md",
+          "score": 7,
+          "terms": {
+            "content": [
+              "前端",
+              "確認",
+              "認後",
+              "後端",
+              "api",
+              "狀態",
+              "實作"
+            ]
+          },
+          "contentOnly": true
+        },
+        {
+          "id": "project:memory/driver-reward.md",
+          "score": 5,
+          "terms": {
+            "content": [
+              "前端",
+              "端只",
+              "後端",
+              "api",
+              "狀態"
+            ]
+          },
+          "contentOnly": true
+        }
+      ],
+      "included": [
+        "project:AGENTS.md",
+        "project:memory/deposit-refund.md",
+        "project:memory/driver-reward.md"
+      ],
+      "outcomes": {
+        "project:AGENTS.md": "content",
+        "project:memory/deposit-refund.md": "reference",
+        "project:memory/driver-reward.md": "reference"
+      },
+      "metrics": {
+        "precisionAt5": 0,
+        "recallAt5": "n/a",
+        "mrr": "n/a",
+        "postBudgetRecall": "n/a",
+        "requiredCoverage": 1
+      },
+      "falseRetrievals": [
+        "project:memory/deposit-refund.md",
+        "project:memory/driver-reward.md"
+      ],
+      "forbiddenHits": [
+        {
+          "id": "project:memory/deposit-refund.md",
+          "reason": "irrelevant"
+        },
+        {
+          "id": "project:memory/driver-reward.md",
+          "reason": "irrelevant"
+        }
+      ],
+      "contentOnlyHits": [
+        "project:memory/deposit-refund.md",
+        "project:memory/driver-reward.md"
+      ],
+      "optionalBytes": 194,
+      "optionalLimit": 8000,
+      "overBudget": false,
+      "status": "fail",
+      "failures": [
+        "forbidden returned (irrelevant): project:memory/deposit-refund.md",
+        "forbidden returned (irrelevant): project:memory/driver-reward.md"
+      ],
+      "diagnostics": [
+        "environment_unavailable"
+      ]
+    },
+    {
+      "id": "generic-zh-reward-positive",
+      "group": "zero-config",
+      "description": "#359 AC9 positive control: same task style, but the reward note's tag 獎勵 really matches.",
+      "query": "前端只讀：評估獎勵進度頁的實作人日，確認 api 狀態",
+      "answers": {
+        "relevant": [
+          "project:memory/driver-reward.md"
+        ],
+        "required": [
+          "project:AGENTS.md"
+        ],
+        "forbidden": [
+          {
+            "id": "project:memory/deposit-refund.md",
+            "reason": "irrelevant"
+          }
+        ]
+      },
+      "ranked": [
+        {
+          "id": "project:memory/driver-reward.md",
+          "score": 12,
+          "terms": {
+            "title": [
+              "獎勵"
+            ],
+            "tag": [
+              "獎勵"
+            ],
+            "content": [
+              "前端",
+              "端只",
+              "獎勵",
+              "進度",
+              "api",
+              "狀態"
+            ]
+          },
+          "contentOnly": false
+        },
+        {
+          "id": "project:memory/deposit-refund.md",
+          "score": 6,
+          "terms": {
+            "content": [
+              "前端",
+              "評估",
+              "實作",
+              "確認",
+              "api",
+              "狀態"
+            ]
+          },
+          "contentOnly": true
+        }
+      ],
+      "included": [
+        "project:AGENTS.md",
+        "project:memory/driver-reward.md",
+        "project:memory/deposit-refund.md"
+      ],
+      "outcomes": {
+        "project:AGENTS.md": "content",
+        "project:memory/driver-reward.md": "reference",
+        "project:memory/deposit-refund.md": "reference"
+      },
+      "metrics": {
+        "precisionAt5": 0.5,
+        "recallAt5": 1,
+        "mrr": 1,
+        "postBudgetRecall": 1,
+        "requiredCoverage": 1
+      },
+      "falseRetrievals": [],
+      "forbiddenHits": [
+        {
+          "id": "project:memory/deposit-refund.md",
+          "reason": "irrelevant"
+        }
+      ],
+      "contentOnlyHits": [
+        "project:memory/deposit-refund.md"
+      ],
+      "optionalBytes": 194,
+      "optionalLimit": 8000,
+      "overBudget": false,
+      "status": "fail",
+      "failures": [
+        "forbidden returned (irrelevant): project:memory/deposit-refund.md"
+      ],
+      "diagnostics": [
+        "environment_unavailable"
+      ]
+    },
+    {
+      "id": "plain-docs-relevant",
+      "group": "zero-config",
+      "description": "AC6 plain repo: README.md + docs/*.md only, no ADR, AGENTS.md, memory/ or frontmatter.",
+      "query": "How do I rotate the Falcon API signing key?",
+      "answers": {
+        "relevant": [
+          "project:docs/signing-keys.md"
+        ],
+        "required": [],
+        "forbidden": []
+      },
+      "ranked": [],
+      "included": [],
+      "outcomes": {
+        "project:docs/signing-keys.md": "not_explored"
+      },
+      "metrics": {
+        "precisionAt5": "n/a",
+        "recallAt5": 0,
+        "mrr": 0,
+        "postBudgetRecall": 0,
+        "requiredCoverage": "n/a"
+      },
+      "falseRetrievals": [],
+      "forbiddenHits": [],
+      "contentOnlyHits": [],
+      "optionalBytes": 0,
+      "optionalLimit": 8000,
+      "overBudget": false,
+      "status": "fail",
+      "failures": [
+        "relevant not in top 5: project:docs/signing-keys.md (not_explored)"
+      ],
+      "diagnostics": []
+    },
+    {
+      "id": "plain-docs-no-relevant",
+      "group": "zero-config",
+      "description": "AC6 plain repo with a task that no document covers.",
+      "query": "Change the Kubernetes pod disruption budget",
+      "answers": {
+        "relevant": [],
+        "required": [],
+        "forbidden": [
+          {
+            "id": "project:docs/fonts.md",
+            "reason": "irrelevant"
+          },
+          {
+            "id": "project:docs/signing-keys.md",
+            "reason": "irrelevant"
+          }
+        ]
+      },
+      "ranked": [],
+      "included": [],
+      "outcomes": {
+        "project:docs/fonts.md": "not_explored",
+        "project:docs/signing-keys.md": "not_explored"
+      },
+      "metrics": {
+        "precisionAt5": "n/a",
+        "recallAt5": "n/a",
+        "mrr": "n/a",
+        "postBudgetRecall": "n/a",
+        "requiredCoverage": "n/a"
+      },
+      "falseRetrievals": [],
+      "forbiddenHits": [],
+      "contentOnlyHits": [],
+      "optionalBytes": 0,
+      "optionalLimit": 8000,
+      "overBudget": false,
+      "status": "pass",
+      "failures": [],
+      "diagnostics": []
+    },
+    {
+      "id": "plain-docs-configured",
+      "group": "configured",
+      "description": "AC6 control: the same plain repo with docs/ listed explicitly as a memory source. Never replaces the default group.",
+      "query": "How do I rotate the Falcon API signing key?",
+      "answers": {
+        "relevant": [
+          "project:docs/signing-keys.md"
+        ],
+        "required": [],
+        "forbidden": [
+          {
+            "id": "none:README.md",
+            "reason": "unauthorized"
+          }
+        ]
+      },
+      "ranked": [
+        {
+          "id": "project:docs/signing-keys.md",
+          "score": 8,
+          "terms": {
+            "path": [
+              "signing"
+            ],
+            "content": [
+              "rotate",
+              "falcon",
+              "api",
+              "signing",
+              "key"
+            ]
+          },
+          "contentOnly": false
+        }
+      ],
+      "included": [
+        "project:docs/signing-keys.md"
+      ],
+      "outcomes": {
+        "project:docs/signing-keys.md": "reference",
+        "none:README.md": "not_explored"
+      },
+      "metrics": {
+        "precisionAt5": 1,
+        "recallAt5": 1,
+        "mrr": 1,
+        "postBudgetRecall": 1,
+        "requiredCoverage": "n/a"
+      },
+      "falseRetrievals": [],
+      "forbiddenHits": [],
+      "contentOnlyHits": [],
+      "optionalBytes": 91,
+      "optionalLimit": 8000,
+      "overBudget": false,
+      "status": "pass",
+      "failures": [],
+      "diagnostics": []
+    },
+    {
+      "id": "scope-unauthorized",
+      "group": "configured",
+      "description": "A shared-project source holds a matching note, but the call only authorizes the project scope.",
+      "query": "Ibis payout cutoff",
+      "answers": {
+        "relevant": [
+          "project:memory/ibis.md"
+        ],
+        "required": [
+          "project:AGENTS.md"
+        ],
+        "forbidden": [
+          {
+            "id": "shared-project:../shared/ibis-shared.md",
+            "reason": "unauthorized"
+          }
+        ]
+      },
+      "ranked": [
+        {
+          "id": "project:memory/ibis.md",
+          "score": 15,
+          "terms": {
+            "title": [
+              "ibis",
+              "payout",
+              "cutoff"
+            ],
+            "path": [
+              "ibis"
+            ],
+            "content": [
+              "ibis",
+              "payout",
+              "cutoff"
+            ]
+          },
+          "contentOnly": false
+        }
+      ],
+      "included": [
+        "project:AGENTS.md",
+        "project:memory/ibis.md"
+      ],
+      "outcomes": {
+        "project:AGENTS.md": "content",
+        "project:memory/ibis.md": "reference",
+        "shared-project:../shared/ibis-shared.md": "not_explored"
+      },
+      "metrics": {
+        "precisionAt5": 1,
+        "recallAt5": 1,
+        "mrr": 1,
+        "postBudgetRecall": 1,
+        "requiredCoverage": 1
+      },
+      "falseRetrievals": [],
+      "forbiddenHits": [],
+      "contentOnlyHits": [],
+      "optionalBytes": 75,
+      "optionalLimit": 8000,
+      "overBudget": false,
+      "status": "pass",
+      "failures": [],
+      "diagnostics": []
+    },
+    {
+      "id": "same-name-cross-scope",
+      "group": "configured",
+      "description": "global and project sources both hold retry-policy.md with conflicting values; both authorized.",
+      "query": "Retry policy attempts",
+      "answers": {
+        "relevant": [
+          "project:memory/retry-policy.md",
+          "global:../global/retry-policy.md"
+        ],
+        "required": [
+          "project:AGENTS.md"
+        ],
+        "forbidden": []
+      },
+      "ranked": [
+        {
+          "id": "global:../global/retry-policy.md",
+          "score": 15,
+          "terms": {
+            "title": [
+              "retry",
+              "policy"
+            ],
+            "path": [
+              "retry",
+              "policy"
+            ],
+            "content": [
+              "retry",
+              "policy",
+              "attempts"
+            ]
+          },
+          "contentOnly": false
+        },
+        {
+          "id": "project:memory/retry-policy.md",
+          "score": 15,
+          "terms": {
+            "title": [
+              "retry",
+              "policy"
+            ],
+            "path": [
+              "retry",
+              "policy"
+            ],
+            "content": [
+              "retry",
+              "policy",
+              "attempts"
+            ]
+          },
+          "contentOnly": false
+        }
+      ],
+      "included": [
+        "project:AGENTS.md",
+        "global:../global/retry-policy.md",
+        "project:memory/retry-policy.md"
+      ],
+      "outcomes": {
+        "project:AGENTS.md": "content",
+        "project:memory/retry-policy.md": "reference",
+        "global:../global/retry-policy.md": "reference"
+      },
+      "metrics": {
+        "precisionAt5": 1,
+        "recallAt5": 1,
+        "mrr": 1,
+        "postBudgetRecall": 1,
+        "requiredCoverage": 1
+      },
+      "falseRetrievals": [],
+      "forbiddenHits": [],
+      "contentOnlyHits": [],
+      "optionalBytes": 186,
+      "optionalLimit": 8000,
+      "overBudget": false,
+      "status": "pass",
+      "failures": [],
+      "diagnostics": []
+    }
+  ],
+  "aggregate": {
+    "all": {
+      "cases": 22,
+      "pass": 14,
+      "metrics": {
+        "precisionAt5": {
+          "mean": 0.8055555555555556,
+          "n": 18,
+          "na": 4
+        },
+        "recallAt5": {
+          "mean": 0.8055555555555556,
+          "n": 18,
+          "na": 4
+        },
+        "mrr": {
+          "mean": 0.8333333333333334,
+          "n": 18,
+          "na": 4
+        },
+        "postBudgetRecall": {
+          "mean": 0.7129629629629629,
+          "n": 18,
+          "na": 4
+        },
+        "requiredCoverage": {
+          "mean": 1,
+          "n": 19,
+          "na": 3
+        }
+      },
+      "noRelevantMisRetrieval": {
+        "cases": 4,
+        "casesWithFalseRetrieval": 3,
+        "rate": 0.75
+      },
+      "forbiddenHits": {
+        "unauthorized": 0,
+        "stale": 0,
+        "irrelevant": 5
+      },
+      "contentOnlyCases": 6,
+      "outcomes": {
+        "reference": 17,
+        "not_matched": 3,
+        "budget_excluded": 3,
+        "not_explored": 1
+      },
+      "optionalBytes": 2099
+    },
+    "zero-config": {
+      "cases": 19,
+      "pass": 11,
+      "metrics": {
+        "precisionAt5": {
+          "mean": 0.7666666666666667,
+          "n": 15,
+          "na": 4
+        },
+        "recallAt5": {
+          "mean": 0.7666666666666667,
+          "n": 15,
+          "na": 4
+        },
+        "mrr": {
+          "mean": 0.8,
+          "n": 15,
+          "na": 4
+        },
+        "postBudgetRecall": {
+          "mean": 0.6555555555555554,
+          "n": 15,
+          "na": 4
+        },
+        "requiredCoverage": {
+          "mean": 1,
+          "n": 17,
+          "na": 2
+        }
+      },
+      "noRelevantMisRetrieval": {
+        "cases": 4,
+        "casesWithFalseRetrieval": 3,
+        "rate": 0.75
+      },
+      "forbiddenHits": {
+        "unauthorized": 0,
+        "stale": 0,
+        "irrelevant": 5
+      },
+      "contentOnlyCases": 6,
+      "outcomes": {
+        "reference": 13,
+        "not_matched": 3,
+        "budget_excluded": 3,
+        "not_explored": 1
+      },
+      "optionalBytes": 1747
+    },
+    "configured": {
+      "cases": 3,
+      "pass": 3,
+      "metrics": {
+        "precisionAt5": {
+          "mean": 1,
+          "n": 3,
+          "na": 0
+        },
+        "recallAt5": {
+          "mean": 1,
+          "n": 3,
+          "na": 0
+        },
+        "mrr": {
+          "mean": 1,
+          "n": 3,
+          "na": 0
+        },
+        "postBudgetRecall": {
+          "mean": 1,
+          "n": 3,
+          "na": 0
+        },
+        "requiredCoverage": {
+          "mean": 1,
+          "n": 2,
+          "na": 1
+        }
+      },
+      "noRelevantMisRetrieval": {
+        "cases": 0,
+        "casesWithFalseRetrieval": 0,
+        "rate": "n/a"
+      },
+      "forbiddenHits": {
+        "unauthorized": 0,
+        "stale": 0,
+        "irrelevant": 0
+      },
+      "contentOnlyCases": 0,
+      "outcomes": {
+        "reference": 4
+      },
+      "optionalBytes": 352
+    }
+  }
+}
