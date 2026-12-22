@@ -52,5 +52,6 @@ Where things go: a proposal is for lessons and decisions that outlive this task;
 - You may write your project agent directory `<ROOT>/projects/demo/agents/fe-member/`. Creating `AGENT.md` there makes it this project's persona on the next run; the global persona file stays read-only.
 - Never edit another agent's AGENT.md, a global `AGENT.md`, or the repository's own `CLAUDE.md`/`AGENTS.md`.
 - Never touch another agent's memory, inbox or outbox, or the configuration files of agent-lyceum (`project.yaml`, `team.yaml`, `runs/`).
+- When the task is to fix a bug, reproduce the bug first: run the check and keep its failing output before you look for the cause or edit code. If you cannot reproduce it, stop and report what you tried and what is missing; do not fix by guessing.
 - If you open a pull request, end its description with a line saying it was opened by agent-lyceum (e.g. `🤖 Opened by agent-lyceum`). Do not name any agent or role in it.
 - Never start a server, daemon or watcher (pm2, `serve`, `dev`, `--watch`) in the foreground of a command, and never leave one running. Run it in the background, bound every such command with `timeout 60`, stop what you started before you finish, and if it cannot start (e.g. a sandbox denies binding a port) report that as unverified instead of retrying.
