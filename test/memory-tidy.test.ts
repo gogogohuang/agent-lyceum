@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { findMissingPaths, fingerprint, listMemoryFiles, memoryStats, projectChanges, readTidyState, restoreDirs, snapshotDirs, STAMP_RE, targetsFor, tidyStamp, verifyConservation, tidyAdvice, tidyMemory, restoreMemory, writeTidyState } from "../src/memory-tidy.js";
 import { proposalsDir, recordsDir, writePolicy } from "../src/policy.js";
 import type { Invoker, WakeResult } from "../src/adapters/index.js";
-import { buildTidyPrompts, type TidyContext } from "../src/prompt.js";
+import { buildTidyPrompts, MEMORY_INDEX_LIMIT, type TidyContext } from "../src/prompt.js";
 import { git, initGitRepo, makeEnv, makeMemoryEnv, write, type TestEnv } from "./helpers.js";
 
 let env: TestEnv;
@@ -337,6 +337,26 @@ describe("buildTidyPrompts", () => {
     const global = buildTidyPrompts(lead, ctx({ layer: "global", changes: undefined, missing: [] })).userPrompt;
     expect(global).toMatch(/global/i);
     expect(global).not.toContain("Changes in the project");
+  });
+
+  it("states the MEMORY.md size and limit, and asks for a smaller index only when it is over the limit", () => {
+    env = makeMemoryEnv();
+    const lead = env.project().agents.lead!;
+    const build = (index: string) => buildTidyPrompts(lead, ctx({ index }));
+    const line = "- [a](a.md)\n";
+
+    const small = build(line);
+    expect(small.systemPrompt).toContain(`the first ${MEMORY_INDEX_LIMIT} bytes of \`MEMORY.md\``);
+    expect(small.userPrompt).toContain(`MEMORY.md size: ${line.length} of ${MEMORY_INDEX_LIMIT} bytes`);
+    expect(small.userPrompt).not.toContain("OVER THE LIMIT");
+
+    // The limit is in bytes, not characters, and exactly at the limit still fits.
+    const atLimit = "記".repeat(1365) + "a";
+    expect(Buffer.byteLength(atLimit)).toBe(MEMORY_INDEX_LIMIT);
+    expect(build(atLimit).userPrompt).not.toContain("OVER THE LIMIT");
+    const over = build(`${atLimit}b`);
+    expect(over.userPrompt).toContain(`MEMORY.md size: ${MEMORY_INDEX_LIMIT + 1} of ${MEMORY_INDEX_LIMIT} bytes — OVER THE LIMIT by 1 bytes`);
+    expect(over.systemPrompt).toBe(small.systemPrompt);
   });
 });
 

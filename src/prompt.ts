@@ -1057,6 +1057,7 @@ export interface TidyContext {
 /** The prompts of a memory-tidy wake-up: a maintenance job, not a task, so it has none of the mail protocol. */
 export function buildTidyPrompts(agent: ResolvedAgent, ctx: TidyContext): { systemPrompt: string; userPrompt: string } {
   const { dir, archiveDir, records, proposals } = ctx;
+  const indexBytes = Buffer.byteLength(ctx.index);
   const touch = [dir ? `your ${ctx.layer} memory (\`${dir}\`)` : "", records ? `the project records (\`${records.dir}\`)` : "", proposals ? `the proposals (\`${proposals.dir}\`)` : ""].filter(Boolean).join(" and ");
   const systemPrompt = [
     readPersona(agent),
@@ -1076,7 +1077,8 @@ export function buildTidyPrompts(agent: ResolvedAgent, ctx: TidyContext): { syst
           "- Merge entries that say the same thing; keep one file with the combined, current content.",
           "- Rewrite entries that are stale (see the project changes and the missing paths below); correct them if you can tell what is true now, otherwise keep them and say so in the report.",
           "- Keep `MEMORY.md` as the index: one line per entry, each pointing at an existing file, and nothing for files that were archived.",
-          "- **When unsure, keep it.** Prefer leaving an entry alone over losing information.",
+          `- Keep the index small: an agent is shown only the first ${MEMORY_INDEX_LIMIT} bytes of \`MEMORY.md\` (bytes, not characters), so every line after that is invisible. When it is over the limit, bring it under: first shorten each line to a few words that say when the entry matters; if that is not enough, merge entries on the same topic into one topic file that keeps every distinct lesson, and archive the originals. Put the most important lines first. Check the size with \`wc -c\`. If you cannot get under the limit without losing information, say so under \`## Unsure\` with the final size.`,
+          "- **When unsure, keep it.** Never drop a lesson to save space: shortening an index line or merging files must keep the content in the entry files.",
           "",
           "## Never delete",
           `To retire a file, move it into the archive folder, keeping its relative path (\`${dir}/x/y.md\` goes to \`${archiveDir}/x/y.md\`). Never delete a file. \`MEMORY.md\` itself is never archived. A file whose content you merged into another one is archived too.`,
@@ -1123,6 +1125,8 @@ export function buildTidyPrompts(agent: ResolvedAgent, ctx: TidyContext): { syst
       ...(ctx.files.length ? ctx.files.map((f) => `${f.rel}  ${f.bytes} B  modified ${f.mtime.slice(0, 10)}`) : ["(none)"]),
       "",
       `# MEMORY.md (${dir}/MEMORY.md)`,
+      `MEMORY.md size: ${indexBytes} of ${MEMORY_INDEX_LIMIT} bytes${indexBytes > MEMORY_INDEX_LIMIT ? ` — OVER THE LIMIT by ${indexBytes - MEMORY_INDEX_LIMIT} bytes; bring it under in this tidy` : ""}`,
+      "",
       ctx.index.trim() ? ctx.index.trim() : "(no MEMORY.md)",
     );
   }
