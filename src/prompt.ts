@@ -4,6 +4,7 @@ import { REQUIRED_SECTIONS } from "./format.js";
 import type { ResolvedAgent, ResolvedProject } from "./config.js";
 import { senderLabel, slotName } from "./instances.js";
 import type { Message } from "./mailbox.js";
+import { upstreamMail } from "./upstream-mail.js";
 import type { Layer, MemoryFile, MissingPath, ProjectChanges } from "./memory-tidy.js";
 import { modelForTier } from "./tiers.js";
 import { checkEvidence, oldestPending, pendingProposals, PENDING_SHOWN, proposalOwner, reviewerNames, shortIdOf, type Proposal } from "./proposals.js";
@@ -56,6 +57,9 @@ export const PLAYBOOK_SECTION = [
 export const WAKE_ECONOMY_SECTION = [
   "## Keeping wake-ups few",
   "Every wake-up re-reads your whole context (prompt, memory, mail), so the number of wake-ups, yours and your teammates', is the main cost of a run.",
+  "- Track the user's review and test budgets across wake-ups. Include remaining limits in each assignment. Count re-reviews and repeat checks. Reserve final-only checks for the final revision. If a required gate conflicts with a limit, flag it before spending more and leave the gate pending until resolved.",
+  "- For follow-ups, cite relevant mail IDs under `## Upstream` and include any necessary facts the recipient cannot access. Request only outstanding work and checks invalidated by changes.",
+  "- Before reporting BLOCKED or sending `done`, reconcile evidence per criterion across wake-ups by revision, environment and stage. Keep conflicting results visible. A successful prerequisite (e.g. binding a port) does not prove a browser check ran. Continue from the last working setup within budget, or distinguish the actual blocker from steps never attempted.",
   "- Send all work that is independent of each other in the same wake-up (for example the implementation and the matching docs), each task naming its reviewer, instead of one task per wake-up.",
   "- When a reply arrives while other work you sent is still out and the reply needs nothing from you yet, send no mail: note it in your task memory and end the wake-up. Decide the next step once, when the rest is back; replies waiting together are handed to you in one wake-up.",
   "- When a teammate uses a different runtime from the people who wrote the change, a `completed` done is sent back until one of those teammates has replied with `verdict: pass` in this segment. Your own pass does not count. A review task is `read_only: true`. A small fix still needs that reply when such a teammate exists. When every teammate shares your runtime, no such reply is required. When nobody else can give that pass, the done is accepted without it. `verify.cross_runtime: false` turns the gate off.",
@@ -632,7 +636,12 @@ export function buildSystemPromptParts(project: ResolvedProject, agent: Resolved
             "(e.g. build, app start, commit) unticked and say so in the mail instead of reporting them as finished.",
           ]
         : []),
-      ...(isLead ? ["", ...WAKE_ECONOMY_SECTION] : []),
+      ...(isLead
+        ? ["", ...WAKE_ECONOMY_SECTION]
+        : ["", "For UI changes, check each affected interaction before handoff, including shared wrappers and boundary states. For overlays, check both edges, scrolling while open, clipping and the trigger leaving view. Stay within the assigned test budget and distinguish observed behavior from code inspection."]),
+      ...(isLead && project.verify?.commands.length
+        ? [`- The dispatcher runs these checks on a valid completed \`done\`: ${project.verify.commands.map(c => c.name).join(", ")}. Reserve overlapping final-only checks for the dispatcher. Report them as pending until results arrive. A resubmission can run them again, so account for that before resubmitting.`]
+        : []),
       ...(isLead && sharedDir(project) ? handoffRule(sharedDir(project) as string) : []),
     ]),
     ...attrLines("memory", ["", "## Memory"]),
@@ -649,6 +658,9 @@ export function buildSystemPromptParts(project: ResolvedProject, agent: Resolved
       ...attrLines("memory", [
         `Keep a \`MEMORY.md\` index in each memory directory (one line per entry, pointing at a file). Its contents are shown in your prompt on every wake-up.${extraWriteClause(extra)}`,
         "Put anything specific to the current task (decisions, progress, findings, branch names) in the **task** memory: it is private to this task and starts empty for every new task.",
+        ...(agent.memory.task
+          ? ["Read your task index and upstream evidence before repeating work. When a check may need follow-up, save the revision, environment, commands, results, setup or fixture paths and next check in task memory. Update its `MEMORY.md` with the key finding and a pointer. Omit secrets and session data."]
+          : []),
         "Also record approaches you considered but rejected, with the reason, so they can be revisited or reversed later.",
         ...(sharedMems.length
           ? ["You cannot write the shared memory: put lessons worth keeping in your reply to the lead."]
@@ -939,6 +951,7 @@ export function buildUserPromptWithSelection(
     pushFixed(...msgLines);
   });
   pushFixed({ source: "mailbox", line: "</messages>" });
+  pushFixed(...attrLines("mailbox", upstreamMail(project, agent.name, current)));
   if (queued.length) {
     pushFixed(...attrLines("mailbox", ["", '<queued_messages note="not handled in this wake-up; each gets its own wake-up later, titles only">']));
     queued.forEach((m, qi) => {
