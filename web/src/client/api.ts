@@ -85,9 +85,9 @@ export async function postCommand(id: CommandId, body: Body): Promise<CommandRes
   return { kind: "error", message: String(data.error ?? `伺服器回了 ${res.status}。`) };
 }
 
-export async function getJobs(): Promise<JobSummary[] | null> {
+export async function getJobs(scope?: "tidy"): Promise<JobSummary[] | null> {
   try {
-    const res = await fetch("/api/jobs");
+    const res = await fetch(scope === "tidy" ? "/api/jobs?scope=tidy" : "/api/jobs");
     if (!res.ok) return null;
     const data = (await res.json()) as { jobs?: unknown };
     return Array.isArray(data.jobs) ? (data.jobs as JobSummary[]) : [];

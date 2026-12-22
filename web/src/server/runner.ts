@@ -253,3 +253,16 @@ function utf8Lead(byte: number): { point: number; needed: number; lower: number;
   if (byte === 0xf4) return { point: byte & 0x07, needed: 4, lower: 0x80, upper: 0x8f };
   return undefined;
 }
+
+/** Select before pagination so unrelated jobs cannot evict a project's latest tidy. */
+export function projectTidyJobs(jobsDir: string): JobView[] {
+  const latest = new Map<string, JobView>();
+  for (const job of listJobs(jobsDir, Infinity)) {
+    const args = job.argv;
+    if (job.command !== "tidy" || !Array.isArray(args) || args[0] !== "tidy" || args[1] !== "-p" || !args[2]) continue;
+    if (args.includes("--dry-run") || args.includes("--undo") || (args.includes("--layer") && args[args.indexOf("--layer") + 1] === "global")) continue;
+    const prior = latest.get(args[2]);
+    if (!prior || (prior.state !== "running" && job.state === "running")) latest.set(args[2], job);
+  }
+  return [...latest.values()];
+}

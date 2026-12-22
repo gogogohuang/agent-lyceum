@@ -3,9 +3,9 @@ import type { QuotaReport } from "../types";
 import { confirmedRunning, currentAgents } from "./run-overview";
 import { modeLink } from "./modes";
 import { group, status, usage, type Task } from "./task-data";
-import { isRunControlLocked, isTidyRun, tidyBadge } from "./run-state";
+import { isRunControlLocked } from "./run-state";
 import { runElapsed, tokenText } from "./view";
-import { CommandDialog } from "./CommandDialog";
+import { ProjectTidy } from "./ProjectTidy";
 import { runtimeName, wholePercent } from "./allowance-view";
 
 const control = "rounded-md border border-field bg-paper px-3 min-h-10 text-sm max-w-full";
@@ -33,14 +33,13 @@ export function Dashboard({
   const [search, setSearch] = useState("");
   const [selection, setProject] = useState("");
   const project = names.includes(selection) ? selection : "";
-  const [target, setTarget] = useState<Task>();
   const [filter, setFilter] = useState("");
   const data = useMemo(
     () =>
       rows.filter(
         ({ project: p, run: r }) =>
           (!project || p === project) &&
-          (!filter || (filter === "tidied" ? isRunControlLocked(r) : filter === "pending" ? !isTidyRun(r) : group(r) === filter)) &&
+          (!filter || group(r) === filter) &&
           [p, r.name, r.run_id, r.task_summary, r.solo_agent, ...currentAgents(r, live), r.current_step, status(r)]
             .join(" ")
             .toLowerCase()
@@ -76,8 +75,6 @@ export function Dashboard({
           const agents = currentAgents(r, live);
           const info = [p, r.solo_agent && (agents.join(", ") || r.solo_agent), active && r.current_step].filter(Boolean).join(" · ");
           const time = r.ended_at || r.started_at;
-          const badge = tidyBadge(r);
-          const label = tidy && badge ? badge.text : status(r);
           const color =
             r.outcome === "failed" || (r.live === false && r.state === "running")
               ? "text-failed"
@@ -112,18 +109,13 @@ export function Dashboard({
                 </div>
                 <span className={"flex items-center gap-1.5 text-xs font-medium " + color}>
                   <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-current" />
-                  {label}
+                  {status(r)}
                 </span>
                 <time dateTime={time} title={time} className="text-xs text-ink/60 tabular-nums sm:text-right">
                   {active ? runElapsed(r, now) : Number.isFinite(Date.parse(time)) ? date.format(Date.parse(time)) : "—"}
                 </time>
               </a>
-              {(tidy || page === "history") && r.state === "ended" && !isTidyRun(r) && (
-                <button type="button" className="action action-primary min-h-9 px-3 text-sm" onClick={() => setTarget(task)}>
-                  Tidy
-                </button>
-              )}
-              {!tidy && isRunControlLocked(r) && <span className="text-xs text-ink/60">已整理</span>}
+              {isRunControlLocked(r) && <span className="text-xs text-ink/60">已整理</span>}
             </div>
           );
         })}
@@ -141,8 +133,8 @@ export function Dashboard({
             <input
               className={control + " w-44"}
               type="search"
-              aria-label="搜尋任務"
-              placeholder="搜尋任務或專案"
+              aria-label={tidy ? "搜尋專案" : "搜尋任務"}
+              placeholder={tidy ? "搜尋專案" : "搜尋任務或專案"}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
@@ -153,21 +145,12 @@ export function Dashboard({
               <option key={n}>{n}</option>
             ))}
           </select>
-          {(page === "history" || tidy) && (
+          {page === "history" && (
             <select className={control} aria-label="篩選狀態" value={filter} onChange={(e) => setFilter(e.target.value)}>
               <option value="">全部狀態</option>
-              {tidy ? (
-                <>
-                  <option value="pending">尚未整理</option>
-                  <option value="tidied">已整理</option>
-                </>
-              ) : (
-                <>
-                  <option value="attention">需處理</option>
-                  <option value="done">完成</option>
-                  <option value="history">已取消</option>
-                </>
-              )}
+              <option value="attention">需處理</option>
+              <option value="done">完成</option>
+              <option value="history">已取消</option>
             </select>
           )}
         </div>
@@ -214,33 +197,12 @@ export function Dashboard({
           </div>
         </>
       ) : tidy ? (
-        <>
-          <p className="mt-4 text-sm text-ink/70">
-            Tidy 會整理專案記憶，並標記所選任務。可先預覽再確認。
-            <a className="text-signal" href="#!jobs">
-              查看任務輸出
-            </a>
-          </p>
-          {list(
-            "已結束任務",
-            data.filter((t) => t.run.state === "ended"),
-          )}
-        </>
+        <ProjectTidy names={names.filter((n) => (!project || n === project) && n.toLowerCase().includes(search.trim().toLowerCase()))} />
       ) : (
         list(
           "任務紀錄",
           data.filter((t) => group(t.run) !== "running"),
         )
-      )}
-      {target && (
-        <CommandDialog
-          id="tidy"
-          open
-          fixed={{ project: target.project, run: target.run.run_id }}
-          initial={{ dryRun: true }}
-          title={"整理記憶 · " + target.project + " / " + (target.run.name || target.run.run_id)}
-          onClose={() => setTarget(undefined)}
-        />
       )}
     </article>
   );
