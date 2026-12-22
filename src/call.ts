@@ -124,6 +124,7 @@ export function resolveCallAgent(home: string, name: string, projectName?: strin
     ...a,
     memory: global ? { global: (listed ? alone() : a).memory.global ?? path.join(homePaths(home).globalAgentsDir, name, "memory") } : a.memory,
     resume: false,
+    resumeAcrossMail: false,
     canMessage: [],
     canAskUser: false,
     canEditAgentMd: false,

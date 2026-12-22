@@ -119,7 +119,7 @@ export function buildClaudeInvocation(raw: WakeInput): Invocation {
     cwd: repo,
     env: { ...process.env, AGENT_LYCEUM_AGENT: agent.name },
     parse({ stdout, stderr, code }) {
-      return interpretClaude(extractClaudeResult(stdout), stdout, stderr, code);
+      return interpretClaude(extractClaudeResult(stdout), claudeEvents(stdout), stdout, stderr, code);
     },
     stream: () => claudeStream(),
   };
@@ -183,7 +183,32 @@ function claudeUsage(j: ClaudeResult): ParsedUsage {
   };
 }
 
-function interpretClaude(j: ClaudeResult | undefined, stdout: string, stderr: string, code: number | null): Parsed {
+/** A model id without its variant suffix: `modelUsage` may say `claude-x[1m]` where the message says `claude-x`. */
+const bareModel = (m: string): string => m.replace(/\[[^\]]*\]$/, "");
+
+/**
+ * Context after the last main-thread call. The result's last `iterations` entry has that call's final counts; an assistant event
+ * (sub-agent events carry a parent) names its model. A window that cannot be tied to one model stays absent.
+ */
+function claudeContext(j: ClaudeResult, events: unknown[]): Pick<Parsed, "contextTokens" | "contextWindow"> {
+  const main = events.filter((e): e is ClaudeAssistant => {
+    const a = e as ClaudeAssistant | null;
+    return a?.type === "assistant" && !a.parent_tool_use_id && !!a.message?.usage;
+  }).at(-1)?.message;
+  const call = j.usage?.iterations?.filter((i) => i.type === "message").at(-1) ?? main?.usage;
+  const counts = call && [call.input_tokens, call.cache_read_input_tokens, call.cache_creation_input_tokens, call.output_tokens];
+  const contextTokens = counts?.every((n) => typeof n === "number") ? (counts as number[]).reduce((a, b) => a + b, 0) : undefined;
+  const models = Object.entries(j.modelUsage ?? {});
+  const matched = main?.model ? models.filter(([m]) => bareModel(m) === bareModel(main.model!)) : models;
+  const windows = new Set(matched.map(([, u]) => u.contextWindow));
+  const [window] = windows;
+  return {
+    ...(contextTokens ? { contextTokens } : {}),
+    ...(windows.size === 1 && typeof window === "number" && window > 0 ? { contextWindow: window } : {}),
+  };
+}
+
+function interpretClaude(j: ClaudeResult | undefined, events: unknown[], stdout: string, stderr: string, code: number | null): Parsed {
   if (!j) return { ok: false, text: stdout, error: (stderr || stdout || `exit code ${code}`).slice(0, 500), kind: classifyClaudeError({ code, stdout, stderr }) };
   const ok = code === 0 && !j.is_error;
   return {
@@ -191,6 +216,7 @@ function interpretClaude(j: ClaudeResult | undefined, stdout: string, stderr: st
     text: String(j.result ?? ""),
     sessionId: j.session_id,
     ...claudeUsage(j),
+    ...claudeContext(j, events),
     error: ok ? undefined : String(j.result ?? stderr).slice(0, 500),
     kind: ok ? undefined : classifyClaudeError({ code, stdout, stderr, result: j.is_error && j.result !== undefined ? String(j.result) : undefined }),
   };
@@ -220,14 +246,28 @@ function claudeStream(): StreamParser {
       const j = lastResult();
       return j ? claudeUsage(j) : {};
     },
-    finish: ({ code, stdoutTail, stderrTail }) => interpretClaude(lastResult(), stdoutTail, stderrTail, code),
+    finish: ({ code, stdoutTail, stderrTail }) => interpretClaude(lastResult(), candidates.flat(), stdoutTail, stderrTail, code),
   };
+}
+
+interface ClaudeTokens {
+  input_tokens?: number;
+  output_tokens?: number;
+  cache_read_input_tokens?: number;
+  cache_creation_input_tokens?: number;
+}
+
+interface ClaudeAssistant {
+  type?: string;
+  parent_tool_use_id?: string | null;
+  message?: { model?: string; usage?: ClaudeTokens };
 }
 
 interface ClaudeResult {
   result?: string;
   session_id?: string;
-  usage?: { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number };
+  usage?: ClaudeTokens & { iterations?: (ClaudeTokens & { type?: string })[] };
+  modelUsage?: Record<string, { contextWindow?: number }>;
   is_error?: boolean;
 }
 
@@ -238,6 +278,21 @@ function pickClaudeResult(parsed: unknown): ClaudeResult | undefined {
   }
   if (parsed && typeof parsed === "object") return parsed as ClaudeResult;
   return undefined;
+}
+
+/** Every event in stdout: one JSON array, or JSON lines. */
+function claudeEvents(stdout: string): unknown[] {
+  try {
+    return [JSON.parse(stdout.trim())].flat();
+  } catch {
+    return stdout.split("\n").flatMap((l) => {
+      try {
+        return [JSON.parse(l)].flat();
+      } catch {
+        return [];
+      }
+    });
+  }
 }
 
 export function extractClaudeResult(stdout: string): ClaudeResult | undefined {

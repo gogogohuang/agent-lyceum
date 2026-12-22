@@ -42,6 +42,7 @@ import { lintTaskContent, prepareTask, readTaskFile, taskMessageBody } from "./t
 import { callAgent, callProject, callsDir, resolveCallAgent } from "./call.js";
 import { formatEnforcement, validateProject } from "./validate.js";
 import { must } from "./assert.js";
+import { parseAllowWakes } from "./session-continuity.js";
 import { runMonitor } from "./monitor-lifecycle.js";
 import { watchCliCode, WATCH_RESTART_EXIT, WATCH_RESTART_MESSAGE } from "./code-change.js";
 import { packageRootFrom } from "./package-layout.js";
@@ -260,7 +261,7 @@ function reportRun(summary: RunSummary, runDir: string): never {
 const firstLine = (t: string): string => t.trim().split("\n")[0]!.trim();
 
 /** Take the lock and continue a run; the lock is released when it stops (also when it stops because it waits for answers). */
-async function continueRun(pr: ResolvedProject, dir: string, runId: string, followup?: { text: string }, reviewLease?: ProjectLease, expected?: RunState): Promise<RunSummary> {
+async function continueRun(pr: ResolvedProject, dir: string, runId: string, followup?: { text: string }, reviewLease?: ProjectLease, expected?: RunState, allowWakes?: { agent: string; extra: number; reason: string }): Promise<RunSummary> {
   const planned = loadRunState(dir);
   // Where the run works is decided (from its state) before the lock is taken, and handed to the session as is.
   const plan = planWorkspace(pr, planned);
@@ -282,7 +283,7 @@ async function continueRun(pr: ResolvedProject, dir: string, runId: string, foll
     console.log(`Project ${pr.name} — repo ${pr.dir}`);
     if (followup) console.log(`Reopening run ${runLabel(state)} (follow-up ${(state.reopened?.length ?? 0) + 1}): ${firstLine(followup.text)}`);
     else console.log(`Resuming run ${runLabel(state)} (${state.end_reason ?? "interrupted"}) at round ${roundsLabel(state.rounds, roundLimit(state, pr.dispatcher.max_rounds))}: ${state.task_summary}`);
-    return await runTeam({ project: pr, resume: state, evidenceLease: state.schema_version === 6 ? lease : undefined, plan, runDir: dir, signal: cancel.signal, followup, reviewFix: !!reviewLease });
+    return await runTeam({ project: pr, resume: state, evidenceLease: state.schema_version === 6 ? lease : undefined, plan, runDir: dir, signal: cancel.signal, followup, reviewFix: !!reviewLease, allowWakes });
   } finally {
     cancel.dispose();
     if (!reviewLease) lease.release();
@@ -531,7 +532,7 @@ async function waitQuota(pr: ResolvedProject, dir: string, ticket: QuotaTicket, 
   return resumeCommand(ticket.runId, undefined, { project: pr.name, due: ticket.dueAt, assumeDefaults });
 }
 
-const resumeCommand = async (runArg: string | undefined, textArg: string | undefined, opts: { project?: string; taskFile?: string; answer?: boolean; edit?: boolean; assumeDefaults?: boolean; waitQuota?: boolean; cancelQuota?: boolean; due?: string }): Promise<never> => {
+const resumeCommand = async (runArg: string | undefined, textArg: string | undefined, opts: { project?: string; taskFile?: string; answer?: boolean; edit?: boolean; assumeDefaults?: boolean; waitQuota?: boolean; cancelQuota?: boolean; due?: string; allowWakes?: string; reason?: string }): Promise<never> => {
     try {
       const pr = loadProject(opts.project);
       const res = validateProject(pr);
@@ -572,6 +573,11 @@ const resumeCommand = async (runArg: string | undefined, textArg: string | undef
         if (!pr.dispatcher.quota_resume?.enabled) fail("Quota resume disabled.");
         if (opts.waitQuota) return await waitQuota(pr, dir, ticket, !!opts.assumeDefaults);
         if (state.run_id !== query || ticket.dueAt !== opts.due || Date.parse(ticket.dueAt) > Date.now()) fail("Quota resume changed or not yet due.");
+      }
+      const allowWakes = parseAllowWakes(opts.allowWakes, opts.reason);
+      if (allowWakes) {
+        if (state.end_reason !== "wake_limit") fail(`Run ${runLabel(state)} did not stop at a wake limit (${state.end_reason ?? "interrupted"}).`);
+        if (!pr.agents[allowWakes.agent] && !Object.values(state.instances?.roles ?? {}).flat().includes(allowWakes.agent)) fail(`No agent "${allowWakes.agent}" in this run.`);
       }
       const effective = pinnedProject(pr, state);
       if (effective !== pr) console.log(`Keeping original Solo runtime ${state.solo_pin!.runtime} instead of ${pr.agents[state.solo_agent!]!.runtime}`);
@@ -635,7 +641,7 @@ const resumeCommand = async (runArg: string | undefined, textArg: string | undef
           process.exit(3);
         }
       }
-      const summary = await continueRun(pr, dir, state.run_id, reopen ? { text: text! } : undefined, undefined, state);
+      const summary = await continueRun(pr, dir, state.run_id, reopen ? { text: text! } : undefined, undefined, state, allowWakes);
       return await driveRun(pr, dir, summary, !!opts.assumeDefaults);
     } catch (e) {
       fail(e instanceof ConfigError ? e.message : (e as Error).message);
@@ -655,6 +661,8 @@ program
   .option("--assume-defaults", "if the run waits for answers, use the suggested answer for every unanswered question that has one")
   .option("--wait-quota", "restore a pending one-shot quota wait after restart")
   .option("--cancel-quota", "cancel a pending quota resume")
+  .option("--allow-wakes <agent=n>", "approve n more dispatches for an agent that reached its wake limit (needs --reason)")
+  .option("--reason <text>", "why the extra wake-ups are needed; kept in the run")
   .action(resumeCommand);
 
 /** Color when writing to a terminal, unless NO_COLOR is set; FORCE_COLOR overrides. */

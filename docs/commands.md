@@ -90,6 +90,7 @@ Options:
 - `--answer`: first answer the questions the run is waiting on; see [Answering questions](#answering-questions).
 - `--no-edit`: with `--answer`, do not open the editor.
 - `--assume-defaults`: use the suggested answer for every open question that has one.
+- `--allow-wakes agent=n --reason "why"`: for a run that stopped at an agent's [wake limit](configuration.md#sessions-across-mail-and-the-wake-limit), approve `n` more dispatches. A plain `resume` stops there again.
 
 **Reopening a finished run.** With follow-up text, only a finished (`done`) run is reopened: a run that is still running is refused, and a run that is not finished is refused too (resume it without text first). Without text a finished run only prints its result, as before.
 

@@ -62,6 +62,10 @@ export interface WakeResult {
    * fields above, which stay empty for a killed attempt; `normalizeUsage` prefers it, so state and wake metrics agree.
    */
   killedUsage?: ParsedUsage;
+  /** Tokens in the session's context after the last model call (its input, cache and output), not the invocation total. Absent = unknown. */
+  contextTokens?: number;
+  /** The context window of the model that made that call. Absent = unknown. */
+  contextWindow?: number;
   exitCode: number | null;
   timedOut: boolean;
   error?: string;
@@ -81,6 +85,8 @@ export type Parsed = {
   cacheWriteTokens?: number;
   sessionCumulative?: true;
   usageUnreported?: true;
+  contextTokens?: number;
+  contextWindow?: number;
   error?: string;
   /** Set on failure only; `unknown` when no rule recognizes the output. */
   kind?: ErrorKind;

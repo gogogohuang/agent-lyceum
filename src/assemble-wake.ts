@@ -45,6 +45,8 @@ export interface WakeAssembly extends Assembled {
   roots: ReturnType<typeof skillRoots>;
   personaOptions: ReturnType<typeof personaInputs>;
   retrieved: MemoryRetrievalResult;
+  /** Memory folders searched because of the selected persona. */
+  personaRoots: string[];
   /** Where the sealed manifest goes: the caller writes it once the context selector has run (see `sealManifest`). */
   stageDir: string;
 }
@@ -132,5 +134,5 @@ export function assembleWake(i: AssembleWakeInput): WakeAssembly {
     ...(i.taskSkills?.length ? { taskSkills: i.taskSkills } : {}),
     skillRoots: roots,
   });
-  return { ...assembled, roots, personaOptions, retrieved, stageDir: path.join(i.runDir, "stages", `assemble-r${i.round}`) };
+  return { ...assembled, roots, personaOptions, retrieved, personaRoots: extra.map((r) => r.dir), stageDir: path.join(i.runDir, "stages", `assemble-r${i.round}`) };
 }

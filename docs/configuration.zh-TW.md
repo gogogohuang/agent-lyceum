@@ -30,7 +30,7 @@ agents:
   pm:        { can_message: [lead], allow_web: fetch }   # pm 可以搜尋並讀網頁；其他人沒有網路工具
 ```
 
-Agent 欄位：`runtime`（`claude-code`|`codex`|`cursor`；若 `model` 可辨識則可省略：`opus`/`sonnet`/`haiku`/`claude-*` → Claude Code，`gpt-*`/`o3`/`*codex*` → Codex，`grok-*` → Cursor；優先順序：專案 runtime > 專案 model > 全域 runtime > 全域 model）、`model`、`effort`（Claude Code：`low`|`medium`|`high`|`xhigh`|`max`，經 `--effort`；Codex：`minimal`|`low`|`medium`|`high`|`xhigh`，經 `model_reasoning_effort`；Cursor：**不支援** — 不要設 `effort`；Claude Code 與 Codex 未設則用 CLI 預設）、`agent_md`、`memory.global` / `memory.project`、`resume`、`can_message`（`all` 或清單；預設 `[lead]`，lead 預設 `all`）、`can_edit_agent_md`（預設只有 lead；成員仍可寫自己的 `agents/<name>/AGENT.md`，這不會開放改別人的人設或 repo 指令檔）、`can_ask_user`（可用 `type: ask` 信件向你提問並暫停 run 等待回答；預設只有 lead）、`allow_web`（`none`|`search`|`fetch`：agent 可以使用多少網路，不設就是不開；見下方「網路存取」）、`allow_mcp`（完整 MCP 工具名稱清單，如 `mcp__<server>__<tool>`，僅 Claude Code；agent 以 `dontAsk` 模式執行，已連線 server 的工具未列入就會被拒；不支援萬用字元，寫入類工具請不要放），`sandbox`（`write`、`network`、`local_binding`、`unix_sockets`：以 agent 為單位的 sandbox 放寬，不設就全關；見 [Sandbox 放寬](#sandbox-放寬)）、`ship`（`true` 或 `{ verify?, timeout_sec? }`：Claude Code、Codex **與** Cursor 喚醒時寫入 ship session，並在 prompt 給出 `agent-lyceum ship` CLI；預設關閉；見 [Ship](#ship測試過才留下的編輯)）。
+Agent 欄位：`runtime`（`claude-code`|`codex`|`cursor`；若 `model` 可辨識則可省略：`opus`/`sonnet`/`haiku`/`claude-*` → Claude Code，`gpt-*`/`o3`/`*codex*` → Codex，`grok-*` → Cursor；優先順序：專案 runtime > 專案 model > 全域 runtime > 全域 model）、`model`、`effort`（Claude Code：`low`|`medium`|`high`|`xhigh`|`max`，經 `--effort`；Codex：`minimal`|`low`|`medium`|`high`|`xhigh`，經 `model_reasoning_effort`；Cursor：**不支援** — 不要設 `effort`；Claude Code 與 Codex 未設則用 CLI 預設）、`agent_md`、`memory.global` / `memory.project`、`resume`（同一封信的 retry／redo 可載回 session；預設只有 lead）、`resume_across_mail`（新信接回該 agent 的 session；預設 `true`，見[跨信件接回與喚醒上限](#跨信件接回與喚醒上限)）、`can_message`（`all` 或清單；預設 `[lead]`，lead 預設 `all`）、`can_edit_agent_md`（預設只有 lead；成員仍可寫自己的 `agents/<name>/AGENT.md`，這不會開放改別人的人設或 repo 指令檔）、`can_ask_user`（可用 `type: ask` 信件向你提問並暫停 run 等待回答；預設只有 lead）、`allow_web`（`none`|`search`|`fetch`：agent 可以使用多少網路，不設就是不開；見下方「網路存取」）、`allow_mcp`（完整 MCP 工具名稱清單，如 `mcp__<server>__<tool>`，僅 Claude Code；agent 以 `dontAsk` 模式執行，已連線 server 的工具未列入就會被拒；不支援萬用字元，寫入類工具請不要放），`sandbox`（`write`、`network`、`local_binding`、`unix_sockets`：以 agent 為單位的 sandbox 放寬，不設就全關；見 [Sandbox 放寬](#sandbox-放寬)）、`ship`（`true` 或 `{ verify?, timeout_sec? }`：Claude Code、Codex **與** Cursor 喚醒時寫入 ship session，並在 prompt 給出 `agent-lyceum ship` CLI；預設關閉；見 [Ship](#ship測試過才留下的編輯)）。
 
 `doctor` 檢查的規則：至少 2 個 agent（lead 加一位成員；範本預設是三位）、lead 在 agent 清單內、每個 agent 都有 runtime（明設或由 `model` 推斷）且 `AGENT.md` 存在、`effort` 對該 runtime 合法（若 `runtime` 與可辨識的 `model` 矛盾則警告）、`can_message` 的目標存在，以及記憶資料夾互不重疊。零設定並行變更中移除的設定（見[升級](upgrading-run-v2.md)）仍可載入，只會產生警告。
 
@@ -410,6 +410,18 @@ Codex：reviewer 放在另一個 runtime（`codex`），搜尋與實作用 Claud
 四題都是「否」時，用 `run --agent <name>` 把任務交給單一成員（見 [run](commands.zh-TW.md#run) 的 `--agent` 選項）；不在任何專案內時用 [call](commands.zh-TW.md#call)。
 
 這是為本專案改寫的經驗法則，不是照抄「Graph Engineering」文章的規則（「任何一題答否就維持單一迴圈」）：問題不同，規則也不同（這裡是四題都答「否」才用單人）。它對成本與品質的影響沒有量測，所以不保證任何結果，也沒有節省比例。在本專案中第一題通常是「是」，因為跨 runtime review 是刻意的設計。
+
+### 跨信件接回與喚醒上限
+
+`agents.<name>.resume_across_mail`（預設 `true`，寫在 `team.yaml` 或 `project.yaml`，專案優先）讓下一封信接回該 agent 的 session，不另開新的。每次喚醒仍是新的 process。
+
+- **適用對象：** lead（含 solo run 的 agent），以及派工可修改 repo 的成員，runtime 限 Claude Code 與 Codex。審查或其他 `read_only` 派工、reviewer 角色、隔離 run 與 Cursor 一律開新 session。
+- **與 `resume` 分開：** `resume` 只決定同一封信的 retry／redo 能否載入 session。`resume: false` 不會關掉 `resume_across_mail`。
+- **60% 交接：** 最後一次模型呼叫後，session 達模型 context window 的 60% 以上時，當輪照常做完，下一封信改開新 session。新 session 的 prompt 會帶任務與追加要求、使用者對提問的回答、進度清單、已處理與待處理信件、改過的檔案，以及該 agent 自己的回報；solo pipeline run 另附 checkpoint 的最後一筆進度。模型（含因 tier 而換模型）或工作目錄改變，或 runtime 無法接回時，也會交接。
+- **直接開新 session：** 無法取得 context 用量或 window、memory 授權改變、看過的 persona 記憶已不再選用，或先前顯示的知識已從檔案移除時。原因記在 `log.jsonl`（`session_fresh`、`session_handoff`、`handoff_failed`）。
+- **喚醒上限：** 設了 `resume_across_mail: false` 的 agent，以及無法接回 session 的成員（Cursor、隔離 run）的實作派工，每個 agent 在一個 run 內最多處理 2 次派工（人工追加要求後重新起算）。同一派工的重試、備援、redo 與續跑只算一次。遇到第三次時，run 以 `wake_limit` 停止，結果為 `blocked`，信件保持未讀。要放行，用 `resume <run> --allow-wakes <agent>=<n> --reason "<原因>"`，例外會記在 run 裡。其餘沒有這個上限，由 `max_rounds` 控制：接回 session 的工作、審查與其他唯讀派工，以及任何 runtime 的 lead。
+
+接回不一定比較省：每次模型呼叫都要重讀整段 session。若各封信彼此無關，設 `resume_across_mail: false` 可能更便宜，但會套用喚醒上限。
 
 ### max_rounds 能限制什麼
 

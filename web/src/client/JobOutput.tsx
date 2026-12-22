@@ -22,6 +22,7 @@ const END_REASON: Record<string, string> = {
   cancelled: "已取消",
   idle: "沒有後續",
   max_rounds: "達到輪數上限",
+  wake_limit: "達到喚醒上限，等人決定",
 };
 
 const STATE = { running: "執行中", lost: "已結束（結束碼不明）" } as const;
