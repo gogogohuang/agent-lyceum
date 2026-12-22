@@ -6,6 +6,7 @@ import path from "node:path";
 import { runInvocation } from "../process-runner.js";
 import { buildClaudeInvocation } from "./claude.js";
 import { buildCodexInvocation } from "./codex.js";
+import { codexContext } from "./codex-context.js";
 import { buildCursorInvocation, CursorPromptTooLongError } from "./cursor.js";
 import type { Invocation, Invoker, WakeInput, WakeResult } from "./types.js";
 
@@ -58,6 +59,11 @@ export const realInvoker: Invoker = async (input) => {
   }).finally(() => {
     if (inv.transientFile) fs.rmSync(inv.transientFile, { force: true });
   });
+  // `codex exec --json` prints thread totals only. A failed or killed attempt has still grown the thread, so it is read then too.
+  if (inv.cmd === "codex" && !input.classifyOnly) {
+    const thread = result.sessionId ?? result.killedUsage?.sessionId ?? input.sessionId;
+    if (thread) Object.assign(result, codexContext(thread, inv.env?.CODEX_HOME));
+  }
   sanitizeFailure(input, result, inv.cmd);
   if (input.classifyOnly && result.ok) {
     result.invokedRuntime = inv.cmd === "claude" ? "claude-code" : inv.cmd;

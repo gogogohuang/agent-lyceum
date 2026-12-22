@@ -4,7 +4,7 @@ import { refuseEvidence } from "./solo-evidence-admission.js";
 import { pendingQuota, quotaDue } from "./quota-resume.js";
 import { requestId } from "./review-ledger.js";
 import { nextDeliveries, pinnedProject, reviewPreflight } from "./solo-delivery.js";
-import { saveVerification, checkRecovery, followupEvidence, record, requiredText, startRecovery } from "./recovery.js";
+import { saveVerification, checkRecovery, followupEvidence, readRecovery, record, requiredText, startRecovery } from "./recovery.js";
 import { currentHead, importNotes, observe, policyDigest, transfer } from "./recovery-wake.js";
 import { tidyAgent } from "./memory-tidy.js";
 import fs from "node:fs";
@@ -32,7 +32,7 @@ import { crossRuntimeBlock, SOLO_REVIEW_PENDING, soloGatePrompt } from "./review
 import { unboundCommands } from "./task-bind.js";
 import { capBatch, DEFAULT_MAX_AWAKE } from "./wake-cap.js";
 import { wakeIsReadOnly } from "./playbook.js";
-import { coordinatePolicy, ensureReviewerProposalDir, inboxDir, osSandboxAvailable, outboxDir, proposalsDir, readOnlyPolicy, repoDirFor, sandboxCaps, sharedIndex } from "./policy.js";
+import { coordinatePolicy, ensureReviewerProposalDir, inboxDir, osSandboxAvailable, outboxDir, proposalsDir, readOnlyPolicy, repoDirFor, sandboxCaps, scratchCwd, sharedIndex } from "./policy.js";
 import { environmentFactItems, resolveConfiguredProviders } from "./context-resolve.js";
 import { taskReferences } from "./task-references.js";
 import { contextItemBytes, type ContextItem } from "../packages/lyceum-ctx-tool/src/core/context-select.js";
@@ -45,7 +45,8 @@ import { assembleWake, implementationRoleFilter, PIPELINE_MEMORY_DEFAULTS, skill
 import { knowledgeFor, recordKnowledge } from "./knowledge.js";
 import { buildManifest, sha256Of, type ContextManifest, sealManifest, writeManifest, type BuiltManifest } from "./context-manifest.js";
 import { stageLogger } from "./stage-log.js";
-import { retrieveMemory, type MemoryRetrievalResult } from "./memory-retrieval.js";
+import { memoryRetrievalRoots, retrieveMemory, type MemoryRetrievalResult } from "./memory-retrieval.js";
+import { isInside } from "./paths.js";
 import { buildSystemPromptParts, buildUserPromptWithSelection, pickMessages, readPersona } from "./prompt.js";
 import { collectDrafts, priorFailedAttempts, redoUserPromptParts, type DraftsResult, type PriorAttempt } from "./redo.js";
 import { atomicWrite, readFileCapped, readRegularFileCappedNoFollow } from "./fs-util.js";
@@ -64,8 +65,9 @@ import {
 import { buildWakeSkipRow, earlierState, emitWakeSkipBestEffort, reasonFromEarlier } from "./wake-skip.js";
 import type { RunOutcome } from "./schema.js";
 import { isCommitId, isVerdict, trailers, withTrailers, type WorkerRef } from "./attribution.js";
-import { agentGit, assertWorktreeRunnable, beginCheckoutRun, checkoutHeadProblem, collectAgentChanges, commitWorkspace, dirtyPaths, existingAgentWorkspace, finishCheckoutBranch, finishLeadBranch, git, integrateAgentChanges, prepareAgentWorkspace, recutLeadWorkspace, refusedIntegration, remoteBaseNote, borrowedEdits, restoreWorkspaceEdits, rollbackCheckoutStart, snapshotBase, snapshotCheckout, snapshotCommit, snapshotHead, toplevel, workspaceDirty, workspaceStatusPaths, workingTreeHash, PINNED_CONFIG, type AgentWorkspace, type ChangeSet, type IntegrationResult, type ResultBranch, type WorkspacePlan, type WorkspaceMode } from "./worktree.js";
+import { agentGit, assertWorktreeRunnable, isGitRepo, beginCheckoutRun, checkoutHeadProblem, collectAgentChanges, commitWorkspace, dirtyPaths, existingAgentWorkspace, finishCheckoutBranch, finishLeadBranch, git, integrateAgentChanges, prepareAgentWorkspace, recutLeadWorkspace, refusedIntegration, remoteBaseNote, borrowedEdits, restoreWorkspaceEdits, rollbackCheckoutStart, snapshotBase, snapshotCheckout, snapshotCommit, snapshotHead, toplevel, workspaceDirty, workspaceStatusPaths, workingTreeHash, PINNED_CONFIG, type AgentWorkspace, type ChangeSet, type IntegrationResult, type ResultBranch, type WorkspacePlan, type WorkspaceMode } from "./worktree.js";
 import { bindRunProject, CHECKOUT_SCHEMA_VERSION, newRunId, newRunState, roundLimit, roundsLabel, saveRunState, type EndReason, type InstanceTable, type RunFailure, type RunState, type SentTopic, type VerifyRecord, type TriedModel } from "./run-store.js";
+import { CONTINUED_NOTICE, contextFull, continuesSessions, freshWakeLimit, handoffPrompt, mayBeSessionFault, mergeShown, planSession, shownExcerpt, shownFile, wokenDispatches, type SessionPlan, type ShownSource, type WakeException } from "./session-continuity.js";
 import { normalizeUsage, staleBaselines } from "./usage-normalize.js";
 import { assertResumeRoster, selectSoloAgent, soloProject } from "./solo.js";
 import { taskDirectives, TASK_FILE_MAX, TASK_INLINE_MAX, TASK_POINTER_PREFIX, taskMessageBody, type PreparedTask } from "./task.js";
@@ -237,6 +239,8 @@ export interface RunOptions {
   /** Reopen a done run: this text becomes a new task for the lead. Only with `resume` of a run that ended `done`. */
   followup?: { text: string };
   reviewFix?: boolean;
+  /** With `resume`: a person approved this many dispatches past `agent`'s wake limit. */
+  allowWakes?: Omit<WakeException, "at">;
   runDir: string;
   invoker?: Invoker;
   /** Runs git and gh for the pull request. Tests pass a fake; the default is the real thing. */
@@ -327,6 +331,8 @@ export class RunSession {
   private readonly base: ResolvedProject;
   private readonly layout: "run" | "legacy";
   /** Roles that get no new instance in this process: a check after an instance was created found a conflict. */
+  private overLimit?: string;
+  private implements?: (role: string) => boolean;
   private readonly noMoreInstances = new Set<string>();
   private readonly heldLogged = new Set<string>();
   private readonly ignoredNoted = new Set<string>();
@@ -476,6 +482,12 @@ export class RunSession {
       const ticket = pendingQuota(resume);
       state = { ...resume, ...(ticket ? { quota_resume: { ...ticket, status: "consumed" } } : {}), max_rounds: roundLimit(resume, cfg.max_rounds), pid: process.pid, ended_at: undefined, end_reason: undefined, failure: undefined, workspace_mode: stateMode, outcome: undefined, outcome_note: undefined, verification: undefined, active: {}, wakes: [...resume.wakes], usage_baselines: staleBaselines(resume.usage_baselines, resume.usage_wakes, resume.wakes.length, Object.keys(resume.active ?? {})) };
       if (ticket) log("quota_wait_end", { reason: "resume" });
+      if (opts.allowWakes) {
+        const exception = { ...opts.allowWakes, at: new Date().toISOString() };
+        state.wake_exceptions = [...(resume.wake_exceptions ?? []), exception];
+        state.notes = [...(resume.notes ?? []), `Approved ${exception.extra} wake-up(s) past ${exception.agent}'s limit: ${exception.reason}`];
+        log("wake_exception", { ...exception });
+      }
       // A wake that was running when the process died never finished; keep it in the history as interrupted.
       for (const [agent, a] of Object.entries(resume.active ?? {})) {
         state.wakes.push({
@@ -1154,6 +1166,8 @@ export class RunSession {
     // #212: one retrieval per wake (reuse across retry/fallback); call/tidy never reach here with settings on.
     // `call` uses buildCallUserPrompt; tidy runs skip via state.tidy / opts.tidy.
     let retrievedMemories: ContextItem[] = [];
+    let personaRoots: string[] = [];
+    const shownSources = new Map<string, () => ShownSource>();
     let memoryRetrievalMetric: WakeMemoryRetrievalMetric | undefined;
     // The solo pipeline picks a persona and loads memory per task instead of every MEMORY.md index.
     const pipelineAssemble = project.solo === "run" && project.pipeline.enabled && !readOnly && opts.tidy !== true && state.tidy !== true;
@@ -1236,6 +1250,7 @@ export class RunSession {
           stageLogger(log).start("assemble", { agent: agent.name, round: state.rounds + 1 });
           const a = assembleWake({ ...input, plan: this.soloPlan });
           retrieved = a.retrieved;
+          personaRoots = a.personaRoots;
           if (a.persona) assembledPersona = { name: a.persona.name, source: a.persona.agentMd, text: a.persona.text };
           // The selected block supplies the guidance once. Keep the executor's protocol and permissions.
           if (a.persona?.inferred || a.persona?.name === agent.name) systemParts = systemParts.filter((part) => part.source !== "persona");
@@ -1245,6 +1260,10 @@ export class RunSession {
           retrieved = retrieveMemory(query, agent, memorySettings);
         }
         retrievedMemories = memoryRetrievalItems(retrieved, "wake");
+        for (const [n, e] of retrieved.entries.entries()) {
+          const root = memoryRetrievalRoots(agent).some((r) => isInside(r.dir, e.path)) ? undefined : personaRoots.find((dir) => isInside(dir, e.path));
+          shownSources.set(retrievedMemories[n]!.id, () => ({ ...shownExcerpt(e.path, e.excerpt, e.excerptTruncated), ...(root ? { root } : {}) }));
+        }
         memoryRetrievalMetric = memoryRetrievalMetricFromResult(retrieved);
       } catch {
         retrievedMemories = [];
@@ -1256,6 +1275,7 @@ export class RunSession {
       const knowledge = knowledgeFor(project, query, assembledSkills.map(s => s.name), implementation ? undefined : role, coordinate, roots);
       if (knowledge.items.length || knowledge.warnings.length) {
         retrievedMemories.push(...knowledge.items);
+        for (const item of knowledge.items) shownSources.set(item.id, () => shownFile(item.file));
         const manifest = assembled?.manifest ?? extraManifest ?? buildManifest({ round: state.rounds + 1, items: [], candidates: [] });
         if (!assembled) extraManifest = manifest;
         recordKnowledge(manifest, knowledge);
@@ -1343,6 +1363,7 @@ export class RunSession {
     };
     // First actual attempt of this wake owns the one-time base prompt construction time.
     let baseAttributed = false;
+    let handedOver = false;
     const ws = spaces[agent.name];
     if (readOnly) {
       try {
@@ -1392,6 +1413,10 @@ export class RunSession {
       if (opening.prior.length > 0) retainSessionsForMail(state, agent.name, tag);
       else dropAgentSessions(state, agent.name);
     }
+    const continues = this.mayContinue(agent, readOnly);
+    const grants = sha256Of(JSON.stringify([agent.memory, agent.sharedMemory, project.domains, memorySettings]));
+    const shownNow = contextSelection.included.flatMap((item) => shownSources.get(item.id)?.() ?? []);
+    const sessionCwd = base.policy ? scratchCwd(workDir) : repoDir;
     const mailTier = agent.tiers && agent.tiers.length >= 2 ? wakeTier(unread.map((m) => m.meta.tier)) : undefined;
     const ladder = pipelineAssemble ? availableTiers(agent.tiers, agent.model) : undefined;
     const planTier = ladder ? this.soloPlan?.choice.tier : undefined;
@@ -1486,7 +1511,33 @@ export class RunSession {
         const retryN = chain ? ctx.candidateAttempt : attempt;
         say(`[round ${roundsLabel(state.rounds, state.max_rounds)}] waking ${agent.name} (${chain ? modelLabel(c) : agent.runtime}${c.tiered ? `, tier ${tier}` : ""})${retryN ? ` — retry ${retryN}` : ""}`);
         // Retry and redo load the session stored before this attempt. A new mail stored nothing (it was dropped above).
-        const sessionId = agent.resume && (attempt > 0 || redo.prior.length > 0) ? state.sessions[sessionKey] : undefined;
+        const repeat = attempt > 0 || redo.prior.length > 0;
+        const ownMail = agent.resume && repeat ? state.sessions[sessionKey] : undefined;
+        const saved = state.mail_sessions?.[agent.name];
+        let session: SessionPlan = ownMail || !continues
+          ? { kind: "fresh" }
+          : planSession({ saved, repeat, resumeRepeats: agent.resume, runtime: must(c.runtime, "runtime"), model: c.model, cwd: sessionCwd, grants, roots: personaRoots });
+        let handoff = "";
+        if (session.kind === "handoff") {
+          try {
+            handoff = this.handoff(agent.name, session.reason, queue.slice(unread.length), ws);
+          } catch (e) {
+            session = { kind: "fresh", reason: "handoff-failed" };
+            log("handoff_failed", { agent: agent.name, round, error: (e as Error).message.split("\n")[0] });
+          }
+        }
+        const context = { context_tokens: saved?.context_tokens, context_window: saved?.context_window };
+        if (session.kind === "handoff") {
+          // Once per wake: a retry hands the same session over again.
+          if (!handedOver) state.session_handoffs = [...(state.session_handoffs ?? []), { agent: agent.name, round, at: new Date().toISOString(), reason: session.reason, ...context }];
+          handedOver = true;
+          log("session_handoff", { agent: agent.name, round, reason: session.reason, ...context, bytes: Buffer.byteLength(handoff) });
+          say(`  ${agent.name} starts a new session with a handoff (${session.reason})`);
+        } else if (session.kind === "fresh" && session.reason) {
+          log("session_fresh", { agent: agent.name, round, reason: session.reason });
+        }
+        const sessionId = ownMail ?? (session.kind === "resume" ? session.sessionId : undefined);
+        const continued = session.kind === "resume";
         const attemptBuildStart = wakeMetricsNow(attemptFailures);
         const loc = { round, attempt: att.id, head: state.recovery ? currentHead(project, ws) : undefined };
         const cwd = ws?.dir ?? project.dir;
@@ -1497,7 +1548,12 @@ export class RunSession {
         const beforeTree = state.recovery ? await workingTreeHash(project, ws) : undefined;
         const handover = state.recovery ? transfer(runDir, agent.memory.task!, cwd, loc, redo.prior[0]?.id, state, instructions, beforeTree) : undefined;
         if (handover) log("checkpoint", { attempt: att.id, status: handover.status });
-        const augmented = handover ? [...userParts, { source: "redo" as const, text: handover.prompt }] : userParts;
+        const sessionParts = [
+          ...(handover ? [{ source: "redo" as const, text: handover.prompt }] : []),
+          ...(continued || handoff ? [{ source: "redo" as const, text: continued ? CONTINUED_NOTICE : handoff }] : []),
+        ];
+        if (state.recovery && handoff) record(runDir, "handoff", att.id, loc, { agent: agent.name, ...context, text: handoff, digest: sha256Of(handoff) });
+        const augmented = [...userParts, ...sessionParts];
         const finalUserParts = redoUserPromptParts(augmented, {
           attempt,
           error: ctx.previous?.error,
@@ -1521,6 +1577,12 @@ export class RunSession {
         // a kill or a throwing invoker then leaves it stale, so the next resume reports n/a rather than a wrong delta.
         const usageBaseline = c.runtime === "codex" ? state.usage_baselines?.[sessionKey] : undefined;
         if (usageBaseline && !usageBaseline.stale) state.usage_baselines![sessionKey] = { ...usageBaseline, stale: true };
+        // Codex continues in the same thread, so its context is unknown until this turn reports, also after a crash or a cancel.
+        const sameThread = continues && c.runtime === "codex" && saved !== undefined && sessionId === saved.session_id;
+        if (sameThread) {
+          const { context_tokens: _t, context_window: _w, ...rest } = saved;
+          state.mail_sessions = { ...state.mail_sessions, [agent.name]: { ...rest, shown: mergeShown(saved.shown, shownNow) } };
+        }
         this.saveState();
         let runtimeMs: number | undefined;
         let evidenceFailure: unknown;
@@ -1576,6 +1638,24 @@ export class RunSession {
           state.sessions[sessionKey] = result.sessionId;
           state.session_mail = { ...state.session_mail, [sessionKey]: tag };
         }
+        if (continues) {
+          const known = { context_tokens: result.contextTokens, context_window: result.contextWindow };
+          const kept = { ...state.mail_sessions };
+          if (result.ok) {
+            // No id means nothing to continue: an older session would miss this wake.
+            if (result.sessionId) {
+              kept[agent.name] = { session_id: result.sessionId, runtime: must(c.runtime, "runtime"), ...(c.model ? { model: c.model } : {}), cwd: sessionCwd, grants, round,
+                shown: continued || (ownMail && saved?.session_id === ownMail) ? mergeShown(saved?.shown, shownNow) : shownNow, ...known };
+              if (result.contextTokens && result.contextWindow && contextFull(result.contextTokens, result.contextWindow)) {
+                say(`  ${agent.name} used ${Math.floor((result.contextTokens * 100) / result.contextWindow)}% of its context: its next mail starts a new session`);
+              }
+            } else delete kept[agent.name];
+          } else if (saved) {
+            if (sameThread) kept[agent.name] = { ...kept[agent.name]!, ...known }; // Codex has no fork: a failed turn stays in the thread
+            if (continued && !result.cancelled && mayBeSessionFault(result.kind)) kept[agent.name] = { ...kept[agent.name]!, broken: true };
+          }
+          if (Object.keys(kept).length || state.mail_sessions) state.mail_sessions = kept;
+        }
         // One per-attempt usage feeds state.json, `status` and wake metrics; a failed normalization is absent usage, not a failed wake.
         const normalized = normalizeUsage({ result, resumed: sessionId !== undefined, baseline: usageBaseline });
         const usage = normalized.usage;
@@ -1607,6 +1687,9 @@ export class RunSession {
           ...fallback,
           ...(tier ? { tier } : {}),
           ...(readOnly ? { read_only: true as const } : {}),
+          ...(continued ? { session: "resumed" as const } : {}),
+          ...(result.contextTokens ? { context_tokens: result.contextTokens } : {}),
+          ...(result.contextWindow ? { context_window: result.contextWindow } : {}),
         });
         if (state.usage_baselines) state.usage_wakes = state.wakes.length; // only a run holding a baseline carries it
         state.last_wake[agent.name] = { at: new Date().toISOString(), ok: result.ok, error: result.error, ...identity, ...(tier ? { tier } : {}) };
@@ -1635,7 +1718,7 @@ export class RunSession {
           build: () => {
             // Attribution stays inside the best-effort build so a throw cannot abort or retry the wake.
             const context = safePromptSourceBytes([...systemParts, ...finalUserParts], attemptFailures);
-            const beforeParts = redoUserPromptParts(handover ? [...userPartsBeforeSelection, { source: "redo" as const, text: handover.prompt }] : userPartsBeforeSelection, {
+            const beforeParts = redoUserPromptParts([...userPartsBeforeSelection, ...sessionParts], {
               attempt,
               error: ctx.previous?.error,
               prior: redo.prior,
@@ -1739,6 +1822,64 @@ export class RunSession {
     }
     // The agent failed every time it was called: the run stops here (see settle) and its message stays unread for the resume.
     return { ok: false, quotaDueAt: cfg.quota_resume?.enabled ? quotaDue(outcome.tried, Date.now()) : undefined, error: result?.error, attempts: calls, ...(chain ? { tried: lastPerModel(outcome.tried) } : {}) };
+  }
+
+  /**
+   * May this wake continue the agent's session from earlier mail? The lead may always (a solo agent is its run's lead), a member when the
+   * dispatch lets it edit the repo. A review always starts fresh, also when the same agent did the work before it.
+   */
+  private mayContinue(agent: ResolvedAgent, readOnly: boolean): boolean {
+    const { project, state } = this;
+    if (!agent.resumeAcrossMail || !continuesSessions(agent.runtime) || state.isolated || state.review_target) return false;
+    if (agent.name === project.lead) return true;
+    this.implements ??= implementationRoleFilter(project);
+    return !readOnly && this.implements(roleOfName(project.agents, agent.name));
+  }
+
+  /** When `agent`'s next mail is past its wake limit: how many dispatches it was woken for and the limit. */
+  private overWakeLimit(agent: ResolvedAgent): { used: number; limit: number; subject: string } | undefined {
+    const { project, state, runDir } = this;
+    const next = pickMessages(project, agent, listUnread(project, agent.name));
+    const first = next[0];
+    if (!first) return undefined;
+    const readOnly = wakeIsReadOnly(next.map((m) => ({ type: m.meta.type, playbook: m.meta.playbook, read_only: m.meta.read_only })));
+    if (this.mayContinue(agent, readOnly)) return undefined;
+    // Reviews always start fresh and a lead may be unable to continue: `max_rounds` bounds them, unless the setting was turned off.
+    this.implements ??= implementationRoleFilter(project);
+    if (agent.resumeAcrossMail && (readOnly || agent.name === project.lead || !this.implements(roleOfName(project.agents, agent.name)))) return undefined;
+    // A person's follow-up is a new request, as it is for `max_rounds`; an automatic fix is not.
+    const since = state.reopened?.filter((r) => !r.review_fix).at(-1)?.at;
+    const woken = wokenDispatches(runDir, agent.name, { since, writableOnly: agent.resumeAcrossMail });
+    const limit = freshWakeLimit(state.wake_exceptions, agent.name, since);
+    return woken.has(first.meta.id) || woken.size < limit ? undefined : { used: woken.size, limit, subject: first.meta.subject };
+  }
+
+  /** The handoff text for `agent`'s new session. Throws when the run's records cannot be read. */
+  private handoff(agent: string, reason: Extract<SessionPlan, { kind: "handoff" }>["reason"], waiting: Message[], ws: AgentWorkspace | undefined): string {
+    const { project, state, runDir } = this;
+    const base = this.leadSpace?.base ?? state.base_sha;
+    let changedFiles: string[] = [];
+    try {
+      // An agent can rewrite its worktree's git files, so git only runs there pinned.
+      if (ws || isGitRepo(project.dir)) {
+        const diff = base ? (ws ? agentGit(ws, ["diff", "--name-only", base, "--"]) : git(project.dir, ["diff", "--name-only", base, "--"])) : "";
+        changedFiles = [...new Set([...diff.split("\n").filter(Boolean), ...(ws ? workspaceStatusPaths(ws) : dirtyPaths(project.dir))])].sort();
+      }
+    } catch {
+      // unreadable history: the reports still name the files
+    }
+    const journal = this.layout === "legacy" ? this.journal() : undefined;
+    return handoffPrompt({
+      runDir, agent, reason, changedFiles,
+      // By file name too: a message id has no run in it, so the same question in two runs gets the same id.
+      ...(journal ? { ownMail: (m: Message) => journal.byFile(path.basename(m.file))?.msg_id === m.meta.id } : {}),
+      inboxRoot: project.paths.inboxRoot,
+      steps: state.steps,
+      handled: state.wakes.filter((w) => w.agent === agent && w.ok).map((w) => ({ round: w.round, subjects: w.handling.map((h) => h.subject) })),
+      waiting: waiting.map((m) => ({ id: m.meta.id, type: m.meta.type, from: m.meta.from, subject: m.meta.subject })),
+      taskMemory: project.agents[agent]?.memory.task,
+      progress: state.recovery ? readRecovery(runDir).filter((r) => r.source === "progress").at(-1)?.data : undefined,
+    });
   }
 
   /**
@@ -2615,6 +2756,22 @@ export class RunSession {
         break;
       }
       const batch = this.pickBatch(pending);
+      const over = batch.flatMap((a) => {
+        const o = this.overWakeLimit(a);
+        return o ? [{ agent: a.name, ...o }] : [];
+      });
+      if (over.length) {
+        for (const o of over) {
+          this.note(
+            `${o.agent} was already woken for ${o.used} dispatch(es); its limit is ${o.limit} because this work starts a new session for each mail. "${o.subject}" is still unread and nothing was skipped. ` +
+              `To allow one more: agent-lyceum resume ${runId} -p ${project.name} --allow-wakes ${o.agent}=1 --reason "<why>"`,
+          );
+        }
+        log("wake_limit", { agents: over });
+        this.overLimit = over.map((o) => `${o.agent} (${o.used} of ${o.limit})`).join(", ");
+        this.endReason = "wake_limit";
+        break;
+      }
       this.batchSpaces = {};
       const members = batch.filter((a) => a.name !== project.lead);
       if (wsMode === "worktree" && members.length) {
@@ -2661,7 +2818,7 @@ export class RunSession {
     }
 
     const endReason = must(this.endReason, "end reason");
-    const { outcome, note: outcomeNote } = endOutcome(endReason, endReason === "done" ? { outcome: this.doneOutcome ?? "partial", note: this.doneNote } : undefined, this.failure);
+    const { outcome, note: outcomeNote } = endOutcome(endReason, endReason === "done" ? { outcome: this.doneOutcome ?? "partial", note: this.doneNote } : undefined, this.failure, this.overLimit);
     state.end_reason = endReason;
     state.outcome = outcome;
     state.outcome_note = outcomeNote;

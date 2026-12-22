@@ -9,6 +9,7 @@ import { atomicWrite } from "./fs-util.js";
 import { EFFORTS, type Effort, ERROR_KINDS, RUNTIMES, type ErrorKind, type Runtime, type RunOutcome, type Tier } from "./schema.js";
 import type { ResultBranch } from "./worktree.js";
 import type { ReviewRecord, WorkerRef } from "./attribution.js";
+import type { MailSession, SessionHandoff, WakeException } from "./session-continuity.js";
 import type { UsageBaseline } from "./usage-normalize.js";
 import { EvidenceMarker } from "./solo-evidence-stage.js";
 import { WorkflowState } from "./solo-workflow.js";
@@ -28,7 +29,7 @@ export function assertSupportedVersion(version: number | undefined, supported: n
   }
 }
 
-export type EndReason = "done" | "idle" | "max_rounds" | "lead_failed" | "agent_failed" | "cancelled" | "waiting";
+export type EndReason = "done" | "idle" | "max_rounds" | "lead_failed" | "agent_failed" | "cancelled" | "waiting" | "wake_limit";
 export type MailLayout = "run" | "legacy";
 
 export interface WakeTopic {
@@ -78,6 +79,11 @@ export interface WakeRecord {
   tier?: Tier;
   /** The wake was not allowed to edit the repo. */
   read_only?: true;
+  /** The wake continued the agent's session from earlier mail (#376). */
+  session?: "resumed";
+  /** The session's context after the last model call, and that model's window, when the runtime reports them. */
+  context_tokens?: number;
+  context_window?: number;
 }
 
 /** A model given up on during a wake with a fallback chain, for `failure.tried`. */
@@ -211,6 +217,12 @@ export interface RunState {
    * Absent on runs saved before a session was tied to its mail. A redo resumes an entry only when this matches.
    */
   session_mail?: Record<string, string>;
+  /** Per agent, the session its next mail continues (`resume_across_mail`). Independent of `sessions`. */
+  mail_sessions?: Record<string, MailSession>;
+  /** Sessions replaced by a new one that got a handoff. Not wake-ups of their own. */
+  session_handoffs?: SessionHandoff[];
+  /** Wake-ups past the per-agent limit that a person approved, with the reason. */
+  wake_exceptions?: WakeException[];
   output_tokens: number;
   /** Run totals of the wakes' prompt-cache input tokens (0 for runs before this was recorded, and for codex). */
   cache_read_tokens: number;
@@ -313,7 +325,7 @@ const WireState = z
     ended_at: z.string().optional(),
     rounds: nonNeg.optional(),
     max_rounds: nonNeg.optional(),
-    end_reason: z.enum(["done", "idle", "max_rounds", "lead_failed", "agent_failed", "cancelled", "waiting"]).optional(),
+    end_reason: z.enum(["done", "idle", "max_rounds", "lead_failed", "agent_failed", "cancelled", "waiting", "wake_limit"]).optional(),
     outcome: z.enum(["completed", "partial", "blocked", "failed", "waiting", "cancelled"]).optional(),
     outcome_note: z.string().optional(),
     verification: z.string().optional(),
@@ -333,6 +345,9 @@ const WireState = z
     ask_rejections: z.record(z.string(), nonNeg).optional(),
     sessions: z.record(z.string(), z.string()).optional(),
     session_mail: z.record(z.string(), z.string()).optional(),
+    mail_sessions: z.record(z.string(), z.any()).optional(),
+    session_handoffs: z.array(z.any()).optional(),
+    wake_exceptions: z.array(z.object({ agent: z.string(), extra: z.number().int().positive(), reason: z.string(), at: z.string() })).optional(),
     output_tokens: nonNeg.optional(),
     cache_read_tokens: nonNeg.optional(),
     cache_write_tokens: nonNeg.optional(),
@@ -464,7 +479,7 @@ export function bindRunProject(project: ResolvedProject, runDir: string, layout:
 export function outcomeOf(s: Pick<RunState, "outcome" | "end_reason">): { outcome: RunOutcome; verified: boolean } | undefined {
   if (s.outcome) return { outcome: s.outcome, verified: true };
   if (!s.end_reason) return undefined;
-  return { outcome: s.end_reason === "lead_failed" || s.end_reason === "agent_failed" ? "failed" : s.end_reason === "cancelled" ? "cancelled" : s.end_reason === "waiting" ? "waiting" : "partial", verified: false };
+  return { outcome: s.end_reason === "lead_failed" || s.end_reason === "agent_failed" ? "failed" : s.end_reason === "cancelled" ? "cancelled" : s.end_reason === "waiting" ? "waiting" : s.end_reason === "wake_limit" ? "blocked" : "partial", verified: false };
 }
 
 const NAME_MAX = 30;

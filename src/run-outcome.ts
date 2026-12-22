@@ -39,7 +39,7 @@ export function resolveDoneOutcome(
 }
 
 /** How a run turned out, from why it stopped (`done` carries the lead's own verdict). */
-export function endOutcome(endReason: EndReason, done?: { outcome: RunOutcome; note?: string }, failure?: RunFailure): { outcome: RunOutcome; note?: string } {
+export function endOutcome(endReason: EndReason, done?: { outcome: RunOutcome; note?: string }, failure?: RunFailure, overLimit?: string): { outcome: RunOutcome; note?: string } {
   switch (endReason) {
     case "done":
       return { outcome: done?.outcome ?? "partial", note: done?.note };
@@ -57,6 +57,8 @@ export function endOutcome(endReason: EndReason, done?: { outcome: RunOutcome; n
       return { outcome: "cancelled", note: "Cancelled before the lead finished. Unread mail was kept; continue with `agent-lyceum resume`." };
     case "idle":
       return { outcome: "partial", note: "All mailboxes were empty but the lead never sent a done message." };
+    case "wake_limit":
+      return { outcome: "blocked", note: `Stopped at the wake limit of ${overLimit ?? "an agent"}. The mail is still unread; a person decides whether to allow more with \`agent-lyceum resume <run> --allow-wakes <agent>=<n> --reason "<why>"\`.` };
     case "max_rounds":
       return { outcome: "partial", note: "Stopped at the round limit before the lead sent done." };
   }

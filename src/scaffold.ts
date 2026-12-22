@@ -125,7 +125,8 @@ dispatcher:
 agents:
   # Fields not set here are inherited from the global team.yaml.
   lead:
-    resume: true        # retry and redo of the same mail may resume its session; a new mail starts fresh
+    resume: true        # a retry or redo of the same mail may reload its session
+    # resume_across_mail: false   # default true: new mail continues the session of the lead and of members doing implementation work
     can_message: all
     can_edit_agent_md: true
   fe-member:

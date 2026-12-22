@@ -102,6 +102,8 @@ export const AgentPartial = z
     agent_md: z.string().optional(),
     memory: Memory.optional(),
     resume: z.boolean().optional(),
+    /** Continue the agent's session when new mail arrives. `resume` covers retries and redos of one mail only. */
+    resume_across_mail: z.boolean().optional(),
     can_message: z.union([z.literal("all"), z.array(z.string())]).optional(),
     can_edit_agent_md: z.boolean().optional(),
     can_ask_user: z.boolean().optional(),

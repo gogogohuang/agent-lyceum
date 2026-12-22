@@ -443,6 +443,23 @@ describe("solo pipeline: assemble per task", () => {
     const off = await firstWake("---\npersona: none\n---\nchange src/Button.tsx to use the rsuite Button", true);
     expect(off.prompt).not.toContain("frontend persona text");
   });
+  it.each([["frontend", "S1"], ["none", undefined]])("a follow-up with persona: %s continues session %s: a persona's private memory does not outlive its selection (#376)", async (persona, want) => {
+    const { runDir } = await firstWake("unused", true);
+    fs.rmSync(runDir, { recursive: true });
+    const project = { ...env.project(), pipeline: { enabled: true, maxReviewRounds: 2 } };
+    const seen: { sessionId?: string; prompt: string }[] = [];
+    const invoker: Invoker = async (i) => {
+      seen.push({ sessionId: i.sessionId, prompt: i.systemPrompt + i.userPrompt });
+      mail(i.project, "fe-member", "fe-member", "done", `done ${seen.length}`);
+      return { ...OK, sessionId: `S${seen.length}`, contextTokens: 10, contextWindow: 100 };
+    };
+    const opts = { project, runDir, soloAgent: "fe-member", invoker, log: () => {} };
+    const text = (p: string) => `---\npersona: ${p}\n---\nchange src/Button.tsx to use the rsuite Button`;
+    await runTeam({ ...opts, task: prepareTask({ text: text("frontend"), cwd: env.root, runDir }) });
+    await runTeam({ ...opts, resume: loadRunState(runDir), followup: { text: text(persona) } });
+    expect(seen[0]!.prompt).toContain("rsuite lint rule");
+    expect(seen.map((s) => s.sessionId)).toEqual([undefined, want]);
+  });
   it("never offers a reviewer as a persona", async () => {
     const { runDir } = await firstWake("change src/Button.tsx to use the rsuite Button", true, (s) => writePersona(s.project, "frontend-reviewer", { scope: ["src/**"], keywords: ["rsuite"] }));
     const manifest = JSON.parse(fs.readFileSync(path.join(runDir, "stages", "assemble-r1", "context-manifest.json"), "utf8"));

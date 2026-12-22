@@ -90,6 +90,7 @@ agent 設有 `fallback` 備援鏈（見[備援模型](configuration.zh-TW.md#備
 - `--answer`：先回答 run 正在等待的問題，見 [回答問題](#回答問題)。
 - `--no-edit`：搭配 `--answer`，不開編輯器。
 - `--assume-defaults`：每個有建議值的未答題目都採用建議值。
+- `--allow-wakes agent=n --reason "原因"`：run 因某 agent 達到[喚醒上限](configuration.zh-TW.md#跨信件接回與喚醒上限)而停止時，核准多處理 `n` 次派工。只下 `resume` 會停在同一處。
 
 **重開已完成的 run。** 帶追加要求時，只有已完成（`done`）的 run 會被重開：仍在執行的 run 會拒絕，尚未完成的 run 也會拒絕（先不帶文字 resume 它）。不帶文字時，已完成的 run 和以前一樣只印出結果。
 

@@ -53,7 +53,10 @@ export interface ResolvedAgent {
   effort?: Effort;
   agentMd: string;
   memory: { global?: string; project?: string; task?: string };
+  /** A retry or redo of the same mail may reload that mail's session. */
   resume: boolean;
+  /** New mail continues the agent's session (#376). Lead and implementation work on Claude Code or Codex only. */
+  resumeAcrossMail: boolean;
   canMessage: "all" | string[];
   canEditAgentMd: boolean;
   /** May send `type: ask` mail to the user (the run then waits for the answer). */
@@ -302,6 +305,7 @@ export function resolveProjectFrom(home: string, name: string, g: ReturnType<typ
 
     const isLead = agentName === lead;
     const resume = pick("resume");
+    const resumeAcrossMail = pick("resume_across_mail");
     const canMessage = pick("can_message");
     const canEdit = pick("can_edit_agent_md");
     const canAsk = pick("can_ask_user");
@@ -340,6 +344,7 @@ export function resolveProjectFrom(home: string, name: string, g: ReturnType<typ
       agentMd,
       memory,
       resume: resume ?? isLead,
+      resumeAcrossMail: resumeAcrossMail ?? true,
       canMessage: canMessage ?? (isLead ? "all" : [lead]),
       canEditAgentMd: canEdit ?? isLead,
       canAskUser: canAsk ?? isLead,
@@ -453,7 +458,7 @@ export type SourceInfo =
   | { inferred_from: { file: string; key: string } }
   | { default: true };
 
-const AGENT_FIELDS = ["runtime", "model", "effort", "agent_md", "memory.global", "memory.project", "resume", "can_message", "can_edit_agent_md", "can_ask_user", "allow_web", "allow_mcp", "fallback", "sandbox", "ship"] as const;
+const AGENT_FIELDS = ["runtime", "model", "effort", "agent_md", "memory.global", "memory.project", "resume", "resume_across_mail", "can_message", "can_edit_agent_md", "can_ask_user", "allow_web", "allow_mcp", "fallback", "sandbox", "ship"] as const;
 
 /** Claude pattern metacharacters and control characters: refused in sandbox paths instead of escaped (spec 25.4.1). */
 const PATH_CHARS = /[*?[\]{}()!\\]/;
@@ -559,6 +564,7 @@ export function flattenResolved(project: ResolvedProject): Record<string, unknow
     v[`${p}.memory.global`] = a.memory.global;
     v[`${p}.memory.project`] = a.memory.project;
     v[`${p}.resume`] = a.resume;
+    if (a.sources.resume_across_mail) v[`${p}.resume_across_mail`] = a.resumeAcrossMail; // shown once written, like the other later keys
     v[`${p}.can_message`] = a.canMessage;
     v[`${p}.can_edit_agent_md`] = a.canEditAgentMd;
     v[`${p}.can_ask_user`] = a.canAskUser;

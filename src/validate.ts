@@ -7,6 +7,7 @@ import { shipCommands, shipEnabled } from "./ship-wire.js";
 import { inferRuntime, isCursorModel, RUNTIME_EFFORTS, RUNTIMES, type Runtime } from "./schema.js";
 import { ladderIndex } from "./tiers.js";
 import { must } from "./assert.js";
+import { continuesSessions } from "./session-continuity.js";
 
 export interface Issue {
   level: "error" | "warn";
@@ -69,6 +70,9 @@ export function validateProject(project: ResolvedProject): ValidationResult {
     }
     if (a.effort && a.runtime && !RUNTIME_EFFORTS[a.runtime].includes(a.effort)) {
       err(`Agent "${a.name}": effort "${a.effort}" is not supported by ${a.runtime}${effortHint(a.runtime)}.`);
+    }
+    if (a.resumeAcrossMail && a.sources.resume_across_mail && a.runtime && !continuesSessions(a.runtime)) {
+      warn(`Agent "${a.name}": resume_across_mail has no effect on ${a.runtime}; only claude-code and codex continue a session across mail.`);
     }
     validateFallback(project, a, err);
     for (const c of sandboxConflictsOf(project, a, false)) err(describeConflict(a.name, c, "load"));

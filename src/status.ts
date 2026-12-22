@@ -1,3 +1,4 @@
+import { wokenDispatches, type SessionHandoff, type WakeException } from "./session-continuity.js";
 import fs from "node:fs";
 import path from "node:path";
 import { askReplyPath, readAskReply } from "./ask-reply.js";
@@ -214,6 +215,9 @@ export interface RunReport {
   rounds: number;
   /** 0 = no limit. */
   max_rounds: number;
+  /** Sessions replaced by a new one with a handoff, and approved wake-ups past the per-agent limit (#376); absent when there are none. */
+  session_handoffs?: SessionHandoff[];
+  wake_exceptions?: WakeException[];
   /** Set when an agent kept failing and the run stopped: `resume` after fixing the cause. */
   failure?: RunFailure;
   output_tokens: number;
@@ -392,6 +396,8 @@ export function buildRunReport(run: { dir: string; state: RunState }, project?: 
     last_wake: s.last_wake,
     ...(s.instances ? { instances: s.instances.roles } : {}),
     ...(ask ? { ask } : {}),
+    ...(s.session_handoffs?.length ? { session_handoffs: s.session_handoffs } : {}),
+    ...(s.wake_exceptions?.length ? { wake_exceptions: s.wake_exceptions } : {}),
   };
   const lastVerify = s.verify?.at(-1);
   if (lastVerify) lastVerifyOf.set(report, lastVerify); // human output only: `status --json` stays as it was
@@ -600,6 +606,22 @@ function summaryBlock(run: RunReport | undefined, now: number, c: Paint): string
   return lines;
 }
 
+/**
+ * Logical wake-ups (one per dispatch, however often it was tried) next to the real attempts, so neither hides the other. Shown once an
+ * agent continued a session, handed one over or was allowed past its limit.
+ */
+function wakeCountLines(s: RunReport): string[] {
+  if (!s.wakes.some((w) => w.session) && !s.session_handoffs && !s.wake_exceptions && s.end_reason !== "wake_limit") return [];
+  const out = [...new Set(s.wakes.map((w) => w.agent))].map((agent) => {
+    const attempts = s.wakes.filter((w) => w.agent === agent);
+    const handoffs = (s.session_handoffs ?? []).filter((h) => h.agent === agent);
+    const detail = [`嘗試 ${attempts.length}`, `接回 ${attempts.filter((w) => w.session).length}`, `交接 ${handoffs.length}`];
+    const why = handoffs.map((h) => `${h.reason}${h.context_tokens && h.context_window ? ` ${tokens(h.context_tokens)}/${tokens(h.context_window)}` : ""}`);
+    return `  喚醒：${shownName(agent, s.instances)} ${wokenDispatches(s.dir, agent).size} 次（${detail.join("、")}${why.length ? `：${why.join("、")}` : ""}）`;
+  });
+  return [...out, ...(s.wake_exceptions ?? []).map((e) => `  超過上限（人工核准）：${shownName(e.agent, s.instances)} +${e.extra}，${clip(e.reason, 200)}`)];
+}
+
 /** What a run is doing / did, one line per wake. */
 function describeRun(s: RunReport, now: number, c: Paint, limit = Infinity): string[] {
   const lines = [
@@ -611,6 +633,7 @@ function describeRun(s: RunReport, now: number, c: Paint, limit = Infinity): str
   if (s.outcome_note) lines.push(`  結果說明：${clip(s.outcome_note, 200)}`);
   if (s.verification) lines.push(`  驗證：${clip(s.verification, 200)}`);
   for (const n of s.notes ?? []) lines.push(`  ${c.yellow("⚠ " + clip(n, 200))}`);
+  lines.push(...wakeCountLines(s));
   const wakes = s.wakes ?? [];
   if (wakes.length > limit) lines.push(c.dim(`  … 省略較早的 ${wakes.length - limit} 筆（不帶 --monitor 可看完整紀錄）`));
   for (const w of limit < wakes.length ? wakes.slice(-limit) : wakes) {
