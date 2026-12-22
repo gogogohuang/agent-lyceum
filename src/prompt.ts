@@ -40,12 +40,16 @@ function memoryBlock(agent: ResolvedAgent, dir: string, readOnly = false): strin
   return out;
 }
 
+/** Shared by the `fix` playbook (team) and the rules of an agent working alone. */
+const REPRODUCE_FIRST =
+  "reproduce the bug first: run the check and keep its failing output before you look for the cause or edit code. If you cannot reproduce it, stop and report what you tried and what is missing; do not fix by guessing.";
+
 /** How the lead labels a task, and how a member reads that label. Placed before the message-format rules, and therefore before the lead's wake-economy rules. */
 export const PLAYBOOK_SECTION = [
   "## Playbooks",
   "On a new task you send, set `playbook` to one of: investigate, fix, feature, refactor. Leave it out only when none of these fits.",
   "- `investigate`: read only. Do not change product code. The dispatcher runs that wake without a writable repo. The reply puts the answer under Open items and `None` under Changes.",
-  "- `fix`: the acceptance criteria names the check that fails before the fix and passes after.",
+  `- \`fix\`: ${REPRODUCE_FIRST} The acceptance criteria names the check that fails before the fix and passes after.`,
   "- `feature`: add a `## Shape` heading that names the data type or module boundary before any edit.",
   "- `refactor`: behavior stays the same. The acceptance criteria names the check that already passes and must still pass.",
   "`playbook: investigate` is read-only even without `read_only: true`. You may also set `read_only: true` on a task that must not edit the repo. A teammate cannot set either field.",
@@ -326,7 +330,7 @@ function buildSoloSystemPromptParts(project: ResolvedProject, agent: ResolvedAge
   }
   lines.push(...attrLines("protocol", proposalRules(project, isCall)));
   lines.push(
-    ...attrLines("protocol", ["", "## Rules", ...writeScopeRules(project, agent), PR_ATTRIBUTION_RULE, NO_DAEMONS_RULE]),
+    ...attrLines("protocol", ["", "## Rules", ...writeScopeRules(project, agent), ...(isCall ? [] : [`- When the task is to fix a bug, ${REPRODUCE_FIRST}`]), PR_ATTRIBUTION_RULE, NO_DAEMONS_RULE]),
   );
   return joinAttributed(lines);
 }

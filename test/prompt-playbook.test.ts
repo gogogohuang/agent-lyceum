@@ -13,6 +13,24 @@ describe("playbook prompt", () => {
   it("names the four playbooks", () => {
     expect(PLAYBOOK_SECTION.join("\n")).toContain("investigate, fix, feature, refactor");
   });
+  it("tells the team and an agent working alone to reproduce a bug before fixing it", () => {
+    env = makeEnv();
+    const project = env.project();
+    const reproduce = "reproduce the bug first: run the check and keep its failing output before you look for the cause or edit code.";
+    const stop = "If you cannot reproduce it, stop and report what you tried and what is missing; do not fix by guessing.";
+    const solo = soloProject(project, "fe-member");
+    const prompts = [
+      buildSystemPrompt(project, project.agents.lead!),
+      buildSystemPrompt(project, project.agents["fe-member"]!),
+      buildSoloSystemPrompt(solo, solo.agents["fe-member"]!),
+    ];
+    for (const prompt of prompts) {
+      expect(prompt).toContain(reproduce);
+      expect(prompt).toContain(stop);
+    }
+    const call = { ...solo, solo: "call" as const };
+    expect(buildSoloSystemPrompt(call, call.agents["fe-member"]!)).not.toContain(reproduce);
+  });
   it("the follow-up acceptance line that deliver() uses is checkable", () => {
     const line = followupAcceptance("/tmp/run/task.md");
     expect(acceptanceIssues(`## Acceptance criteria\n${line}`)).toEqual([]);

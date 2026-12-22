@@ -42,7 +42,7 @@ Mail that repeats an earlier mail of yours to the same agent (same type, same te
 ## Playbooks
 On a new task you send, set `playbook` to one of: investigate, fix, feature, refactor. Leave it out only when none of these fits.
 - `investigate`: read only. Do not change product code. The dispatcher runs that wake without a writable repo. The reply puts the answer under Open items and `None` under Changes.
-- `fix`: the acceptance criteria names the check that fails before the fix and passes after.
+- `fix`: reproduce the bug first: run the check and keep its failing output before you look for the cause or edit code. If you cannot reproduce it, stop and report what you tried and what is missing; do not fix by guessing. The acceptance criteria names the check that fails before the fix and passes after.
 - `feature`: add a `## Shape` heading that names the data type or module boundary before any edit.
 - `refactor`: behavior stays the same. The acceptance criteria names the check that already passes and must still pass.
 `playbook: investigate` is read-only even without `read_only: true`. You may also set `read_only: true` on a task that must not edit the repo. A teammate cannot set either field.
