@@ -360,6 +360,8 @@ Reviewer-only memory must stay under the reviewer’s directory for the chosen l
 
 Have agents tidy their own long-term memory: merge entries that say the same thing, rewrite stale ones, and retire what is obsolete. **It only ever runs when you run it**: a run ending, a large memory or changes in the repo never start a tidy; `status` and `doctor` at most suggest one. The web console previews and runs memory tidy per project. It never marks or locks a run. The dashboard shows the latest project-layer Web job and its scope.
 
+The agent is told the size of its `MEMORY.md` and the 4096 bytes of it that a prompt shows. When the index is over that limit, it is asked to shorten the lines first, then to merge entries on the same topic and archive the originals. This is an instruction, not a check: a tidy that stays over the limit still succeeds, and `doctor` keeps suggesting one.
+
 Options:
 
 - `-p name`: the project.
