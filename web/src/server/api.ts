@@ -4,7 +4,7 @@ import path from "node:path";
 import { ArgError, COMMANDS, type Body, type CommandId } from "../commands.js";
 import { readEvidence } from "./evidence.js";
 import type { EvalReport } from "../types.js";
-import { listJobs, readJob, runShort, startJob, type CliLauncher } from "./runner.js";
+import { projectTidyJobs, listJobs, readJob, runShort, startJob, type CliLauncher } from "./runner.js";
 
 export type AskQuestionView = { id: string; text: string; asker: string; options?: string[]; suggested?: { value: string; reason?: string }; answer?: string; delivered: boolean };
 export type AskView = { status: "pending" | "answered"; questions: AskQuestionView[] };
@@ -27,8 +27,6 @@ export type ConsoleDeps = {
   /** Read-only eval report of a registered project; undefined when the project is unknown. */
   readEval: (project: string, opts: { window: number; playbook?: string }) => EvalReport | undefined;
   saveAnswers: (project: string, runId: string, answers: Record<string, string>, assumeDefaults: boolean) => { complete: boolean; problems: string[] };
-  /** Set after a real memory tidy is accepted, so the selected run shows 「已 tidy」. */
-  markRunTidy?: (project: string, runId: string) => boolean;
   shortTimeoutMs?: number;
 };
 
@@ -146,7 +144,6 @@ async function runCommand(req: IncomingMessage, res: ServerResponse, deps: Conso
   }
   const job = startJob(deps.cli, deps.home, jobs, id, argv, cwd);
   if (key) resumes.set(key, job.id);
-  if (id === "tidy" && typeof b.run === "string" && b.run.trim()) deps.markRunTidy?.(String(b.project), b.run.trim());
   send(res, 202, { mode: "detached", jobId: job.id, pid: job.pid });
 }
 
@@ -181,7 +178,7 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, url: 
         send(res, result.status, result.body);
       }
     } else if (req.method === "GET" && p === "/api/jobs") {
-      send(res, 200, { jobs: listJobs(jobsDir) });
+      send(res, 200, { jobs: url.searchParams.get("scope") === "tidy" ? projectTidyJobs(jobsDir) : listJobs(jobsDir) });
     } else if (req.method === "GET" && p.startsWith("/api/jobs/")) {
       const job = readJob(jobsDir, p.slice("/api/jobs/".length));
       if (job) send(res, 200, job);

@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { listJobs, readJob, runShort, startJob, type CliLauncher } from "../web/src/server/runner.js";
+import { projectTidyJobs, listJobs, readJob, runShort, startJob, type CliLauncher } from "../web/src/server/runner.js";
 
 let dir: string;
 let cli: CliLauncher;
@@ -298,3 +298,23 @@ function bytesFromSeed(seed: number, len: number): Buffer {
   }
   return buf;
 }
+
+it("keeps the latest project tidy across pages, excluding global tidy and commit runs", () => {
+  let index = 0;
+  function record(argv: string[], exit: number | null = 0) {
+    const id = String(++index);
+    const started_at = new Date(index * 1000).toISOString();
+    const folder = path.join(dir, id);
+    fs.mkdirSync(folder);
+    fs.writeFileSync(path.join(folder, "job.json"), JSON.stringify({ id, command: argv[0], argv, started_at, pid: process.pid }));
+    if (exit !== null) fs.writeFileSync(path.join(folder, "exit.json"), JSON.stringify({ exit, ended_at: started_at }));
+    return id;
+  }
+  record(["tidy", "-p", "one"]);
+  const failed = record(["tidy", "-p", "one", "--agent", "lead"], 1);
+  const running = record(["tidy", "-p", "two"], null);
+  record(["tidy", "-p", "two"], 1);
+  record(["tidy", "-p", "one", "--layer", "global"]);
+  for (let i = 0; i < 51; i++) record(["run", "-p", "one", "--tidy"]);
+  expect(projectTidyJobs(dir)).toMatchObject([{ id: running, state: "running" }, { id: failed, exit: 1 }]);
+});

@@ -72,9 +72,6 @@ export function RunActions({ project, run, mode, roster, evidence, snapshot, rec
             查看報告
           </button>
         )}
-        <button type="button" className={btn} disabled={locked} onClick={() => setOpen({ id: "tidy", initial: run ? { run: run.run_id } : undefined })}>
-          整理記憶
-        </button>
         <button type="button" className={btn} disabled={locked} onClick={() => setOpen({ id: "doctor" })}>
           檢查設定
         </button>

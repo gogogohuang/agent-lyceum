@@ -9,7 +9,6 @@ import { NAME_RE, projectPaths } from "./paths.js";
 import { listDecisionLog, listRecords, type ProjectRecord } from "./records.js";
 import { loadEvalRuns } from "./eval-metrics.js";
 import { buildEvalReport, type EvalReport } from "./eval-view.js";
-import { loadRunState, saveRunState } from "./run-store.js";
 
 export type ReportItem = { id: string; kind: "result" | "done" | "agent"; title: string; agent?: string; outcome?: string; created?: string };
 
@@ -164,18 +163,6 @@ export function createConsoleDeps(home: string, cliFile: string) {
       const loaded = loadEvalRuns(pr.paths.runs, pr.lead, pr);
       const report = buildEvalReport({ project, runs: loaded.runs, skipped: loaded.skipped, inFlight: loaded.inFlight, size: opts.window, ...(opts.playbook !== undefined ? { playbook: opts.playbook } : {}) });
       return diagnosticData(report) as EvalReport;
-    },
-    markRunTidy(project: string, runId: string): boolean {
-      const dir = runDirOf(project, runId);
-      const file = dir ? path.join(dir, "state.json") : "";
-      if (!dir || !fs.existsSync(file)) return false;
-      try {
-        const state = loadRunState(dir);
-        if (!state.tidy) saveRunState(dir, { ...state, tidy: true });
-        return true;
-      } catch {
-        return false;
-      }
     },
     saveAnswers(project: string, runId: string, answers: Record<string, string>, assumeDefaults: boolean): { complete: boolean; problems: string[] } {
       const dir = runDirOf(project, runId);

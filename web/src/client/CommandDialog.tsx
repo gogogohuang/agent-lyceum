@@ -112,7 +112,7 @@ export function CommandDialog({
               取消
             </button>
             <button type="submit" disabled={running || disabled} className={cn(btn, "action-primary")}>
-              {running ? "執行中…" : def.label}
+              {running ? "執行中…" : fixed?.dryRun === true ? "預覽變更" : def.label}
             </button>
           </div>
         </form>
