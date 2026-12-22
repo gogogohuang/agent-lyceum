@@ -579,6 +579,7 @@ describe.skipIf(GOLDEN_BASELINE)("prompt parts invariants (after refactor)", () 
         `- task (this task only, isolated): \`${agent.memory.task}\``,
         `Keep a \`MEMORY.md\` index in each memory directory (one line per entry, pointing at a file). Its contents are shown in your prompt on every wake-up. You may also write \`${ownDir}/\`.`,
         "Put anything specific to the current task (decisions, progress, findings, branch names) in the **task** memory: it is private to this task and starts empty for every new task.",
+        "Read your task index and upstream evidence before repeating work. When a check may need follow-up, save the revision, environment, commands, results, setup or fixture paths and next check in task memory. Update its `MEMORY.md` with the key finding and a pointer. Omit secrets and session data.",
         "Also record approaches you considered but rejected, with the reason, so they can be revisited or reversed later.",
         "Use the global/project memory only for durable lessons that stay true across tasks; never record task-specific details there.",
       ];
