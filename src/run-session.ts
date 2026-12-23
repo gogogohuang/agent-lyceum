@@ -1273,7 +1273,7 @@ export class RunSession {
       }
     }
     if (useKnowledge) {
-      const query = readOriginal() + "\n" + memoryRetrievalQuery(unread);
+      const query = readOriginal() + "\n" + memoryRetrievalQuery(unread, this.initialPointerTaskText(unread));
       const knowledge = knowledgeFor(project, query, assembledSkills.map(s => s.name), implementation ? undefined : role, coordinate, roots);
       if (knowledge.items.length || knowledge.warnings.length) {
         retrievedMemories.push(...knowledge.items);

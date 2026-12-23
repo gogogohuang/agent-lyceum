@@ -133,11 +133,16 @@ export function prepareTask(opts: { text?: string; file?: string; cwd: string; r
 /** First words of the dispatcher's pointer-only task body (cheap gate before an exact rebuild). */
 export const TASK_POINTER_PREFIX = "The task is large (";
 
-export function taskMessageBody(task: PreparedTask): { subject: string; body: string } {
+/** The mail subject of a user's task: its first non-empty line without Markdown heading marks. */
+export function taskSubject(content: string): string {
   // A leading `---` block (persona:/skills:) is directives, not a title.
-  const text = task.content.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, "");
+  const text = content.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, "");
   const first = text.split("\n").find((l) => l.trim()) ?? "Task";
-  const subject = first.replace(/^#+\s*/, "").replace(/\r$/, "").slice(0, 80);
+  return first.replace(/^#+\s*/, "").replace(/\r$/, "").slice(0, 80);
+}
+
+export function taskMessageBody(task: PreparedTask): { subject: string; body: string } {
+  const subject = taskSubject(task.content);
   if (task.inline) return { subject, body: task.content };
   return {
     subject,

@@ -11,6 +11,7 @@ import type { Message } from "../src/mailbox.js";
 import { extractKeywords, MAX_KEYWORDS, MEMORY_RETRIEVAL_DEFAULTS } from "../src/memory-retrieval.js";
 import { memoryRetrievalQuery } from "../src/memory-retrieval-context.js";
 import type { Plan } from "../src/plan.js";
+import { taskMessageBody } from "../src/task.js";
 import { CTX_EVAL_CASES } from "./ctx-eval/fixtures.js";
 import { makeEnv, plainMemorySnapshot, write } from "./helpers.js";
 
@@ -81,6 +82,36 @@ describe("mail structure (AC2, AC4)", () => {
     const body = "## Changes\nscope fix\n\n## Verification\npassed";
     expect(extractKeywords(memoryRetrievalQuery([mail("reply", body)]))).toEqual(["retry", "scope", "fix", "passed"]);
     expect(extractKeywords(memoryRetrievalQuery([mail("ask", body)]))).toContain("verification");
+  });
+
+  // A user's task as run-session delivers it: inline, or a pointer mail plus the verified original text.
+  const deliver = (content: string, inline: boolean) => {
+    const { subject, body } = taskMessageBody({ source: "text", copyPath: "/run/task.md", content, inline, bytes: Buffer.byteLength(content) });
+    const handled = [{ meta: { from: "user", type: "task", subject }, body: body.trim() } as unknown as Message];
+    return extractKeywords(memoryRetrievalQuery(handled, inline ? undefined : content));
+  };
+
+  describe.each([["inline", true], ["pointer-only", false]] as const)("%s user task", (_name, inline) => {
+    it("keeps the headings of ordinary Markdown", () => {
+      expect(deliver("# Release\n## Scope\nquartz\n", inline)).toEqual(["release", "scope", "quartz"]);
+      expect(deliver("## Scope\nquartz\n", inline)).toEqual(["scope", "quartz"]);
+    });
+
+    it.each([["plain", ""], ["with directives", "---\npersona: alpha\n---\n"]])("drops a subject taken from a structural heading: %s", (_case, head) => {
+      const keywords = deliver(head + TASK_MAIL, inline);
+      expect(keywords).toContain("quartz");
+      for (const word of ["goal", "acceptance", "criteria", "scope", "upstream"]) expect(keywords).not.toContain(word);
+    });
+
+    it("keeps a real title that uses a heading word", () => {
+      expect(deliver(`# Scope cleanup\n\n${TASK_MAIL}`, inline)).toEqual(["scope", "cleanup", "quartz", "none"]);
+    });
+  });
+
+  it("drops a follow-up subject that is a heading line, but keeps a subject written by an agent", () => {
+    const mail = (from: string, subject: string) => ({ meta: { from, type: "task", subject }, body: TASK_MAIL }) as unknown as Message;
+    expect(extractKeywords(memoryRetrievalQuery([mail("user", "## Goal")]))).toEqual(["quartz", "none"]);
+    expect(extractKeywords(memoryRetrievalQuery([mail("lead", "Goal")]))).toEqual(["goal", "quartz", "none"]);
   });
 });
 
