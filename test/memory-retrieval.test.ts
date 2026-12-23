@@ -80,8 +80,8 @@ describe("extractKeywords", () => {
     expect(extractKeywords("memoryDirs")).toEqual(["memorydirs"]);
   });
 
-  it("drops stopwords and required-section skeleton words", () => {
-    expect(extractKeywords("the Goal and Scope for quartzsync verification")).toEqual(["quartzsync"]);
+  it("drops stopwords but keeps mail heading words used in prose", () => {
+    expect(extractKeywords("the Goal and Scope for quartzsync verification")).toEqual(["goal", "scope", "quartzsync", "verification"]);
   });
 
   it("dedupes in first-seen order and caps at MAX_KEYWORDS", () => {

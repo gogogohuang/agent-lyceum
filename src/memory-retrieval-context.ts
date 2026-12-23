@@ -3,6 +3,7 @@
  * Retrieval I/O stays in `retrieveMemory`; prompt assembly only places the returned items.
  */
 import type { ContextItem } from "../packages/lyceum-ctx-tool/src/core/context-select.js";
+import { stripMailHeadings } from "../packages/lyceum-ctx-tool/src/core/message-sections.js";
 import type { Message } from "./mailbox.js";
 import type { MemoryRetrievalResult, RetrievedMemory } from "./memory-retrieval.js";
 
@@ -70,11 +71,11 @@ export function memoryRetrievalItems(result: MemoryRetrievalResult, mode?: "wake
 }
 
 /**
- * Query text for one wake: subject + body of each handled mail, joined with LF.
+ * Query text for one wake: subject + body of each handled mail, joined with LF, without the section headings its type requires.
  * `taskText` is passed only when the caller verified the single handled mail is the initial pointer-only task;
  * it then replaces that mail's body (subject kept). Everything else (follow-ups, replies, member tasks) uses the mail itself.
  */
 export function memoryRetrievalQuery(handled: readonly Message[], taskText?: string): string {
-  if (taskText !== undefined && handled.length === 1) return `${handled[0]!.meta.subject}\n${taskText}`;
-  return handled.map((m) => `${m.meta.subject}\n${m.body}`).join("\n");
+  if (taskText !== undefined && handled.length === 1) return `${handled[0]!.meta.subject}\n${stripMailHeadings(taskText, handled[0]!.meta.type)}`;
+  return handled.map((m) => `${m.meta.subject}\n${stripMailHeadings(m.body, m.meta.type)}`).join("\n");
 }

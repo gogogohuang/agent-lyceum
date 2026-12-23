@@ -7,7 +7,7 @@
 import { Buffer } from "node:buffer";
 import YAML from "yaml";
 import { compareContextItemIds } from "./context-select.js";
-import { REQUIRED_SECTIONS } from "./message-sections.js";
+import { stripMailHeadings } from "./message-sections.js";
 import { cutUtf8 } from "./utf8.js";
 import { runDarwinMemoryRetrieval } from "./memory-retrieval-darwin.js";
 import { snapshotMemoryRoots } from "./memory-retrieval-fs.js";
@@ -146,27 +146,19 @@ const STOPWORDS = new Set([
   "your",
 ]);
 
-const SECTION_STOPWORDS = new Set(
-  Object.values(REQUIRED_SECTIONS)
-    .flat()
-    .flatMap((heading) =>
-      heading
-        .normalize("NFKC")
-        .toLowerCase()
-        .split(/[^\p{L}\p{N}]+/u)
-        .filter((t) => [...t].length >= 3),
-    ),
-);
+/**
+ * Words that turn up in almost any Chinese task, so they say nothing about its topic. Built in and kept to the words
+ * the offline eval (#359) shows causing misretrieval; not user-configurable. `api` counts only alongside a Chinese one.
+ */
+const GENERIC_CJK = new Set(["前端", "後端", "實作", "確認", "契約", "狀態", "評估"]);
+const GENERIC_LATIN = new Set(["api"]);
+const CJK_PARTICLES = "的與和及或在是了只也都再先請將把被由";
 
 const CJK_CHAR = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 const WORD_CHAR = /[\p{L}\p{N}]/u;
 
 type FieldName = keyof MemoryRetrievalWeights;
 const FIELD_ORDER: FieldName[] = ["title", "tag", "path", "content"];
-
-function isDroppedToken(tok: string): boolean {
-  return STOPWORDS.has(tok) || SECTION_STOPWORDS.has(tok);
-}
 
 /** Emit normalized tokens in first-seen scan order (no dedupe / cap). */
 function emitTokens(text: string): string[] {
@@ -191,7 +183,7 @@ function emitTokens(text: string): string[] {
       i++;
       while (i < chars.length && WORD_CHAR.test(chars[i]!) && !CJK_CHAR.test(chars[i]!)) i++;
       const tok = chars.slice(start, i).join("");
-      if ([...tok].length >= 3 && !isDroppedToken(tok)) out.push(tok);
+      if ([...tok].length >= 3 && !STOPWORDS.has(tok)) out.push(tok);
       continue;
     }
     i++;
@@ -199,10 +191,11 @@ function emitTokens(text: string): string[] {
   return out;
 }
 
+/** Query keywords. The section headings of a complete Lyceum mail are structure, not keywords. */
 export function extractKeywords(text: string): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
-  for (const tok of emitTokens(text)) {
+  for (const tok of emitTokens(stripMailHeadings(text))) {
     if (seen.has(tok)) continue;
     seen.add(tok);
     out.push(tok);
@@ -213,6 +206,23 @@ export function extractKeywords(text: string): string[] {
 
 function fieldTokenSet(text: string): Set<string> {
   return new Set(emitTokens(text));
+}
+
+/**
+ * The keywords that can make an entry match on their own. Generic words cannot, nor can bigrams that only straddle
+ * generic words and particles (確認後端 → 認後, 前端只 → 端只). A query of nothing but generic words is about them, so all count.
+ */
+function specificKeywords(keywords: readonly string[]): Set<string> {
+  const generic = keywords.filter((k) => GENERIC_CJK.has(k));
+  if (!generic.length) return new Set(keywords);
+  const ends = new Set([...CJK_PARTICLES, ...generic.map((k) => k[1]!)]);
+  const starts = new Set([...CJK_PARTICLES, ...generic.map((k) => k[0]!)]);
+  const specific = keywords.filter((k) => {
+    if (GENERIC_CJK.has(k) || GENERIC_LATIN.has(k)) return false;
+    const [first, second, ...rest] = [...k];
+    return rest.length > 0 || !ends.has(first!) || !starts.has(second!);
+  });
+  return new Set(specific.length ? specific : keywords);
 }
 
 function copySkips(skips: MemorySkips): MemorySkips {
@@ -628,16 +638,17 @@ export function rankMemorySnapshot(
     active.push(...filterSuperseded(list));
   }
 
+  const specific = specificKeywords(uniqueKeywords);
   const scored: { entry: RetrievedMemory; ns: bigint }[] = [];
   for (const cand of active) {
     const fields: Record<FieldName, Set<string>> = {
       title: fieldTokenSet(titleText(cand.indexTitle, cand.data)),
       tag: fieldTokenSet(tagText(cand.data)),
       path: fieldTokenSet(cand.rel),
-      content: fieldTokenSet(cand.body),
+      content: fieldTokenSet(stripMailHeadings(cand.body)),
     };
     const { score, reasons } = scoreEntry(uniqueKeywords, fields, settings.weights);
-    if (score <= 0) continue;
+    if (!reasons.some((r) => specific.has(r.slice(r.indexOf(":") + 1)))) continue; // also drops score 0
     const { excerpt, excerptTruncated } = excerptOf(cand.body, cand.readTruncated);
     scored.push({ ns: cand.mtimeNs, entry: {
       id: cand.id,
