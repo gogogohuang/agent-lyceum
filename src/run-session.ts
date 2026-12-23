@@ -71,7 +71,7 @@ import { bindRunProject, CHECKOUT_SCHEMA_VERSION, newRunId, newRunState, roundLi
 import { CONTINUED_NOTICE, contextFull, continuesSessions, freshWakeLimit, handoffPrompt, mayBeSessionFault, mergeShown, planSession, shownExcerpt, shownFile, wokenDispatches, type SessionPlan, type ShownSource, type WakeException } from "./session-continuity.js";
 import { normalizeUsage, staleBaselines } from "./usage-normalize.js";
 import { assertResumeRoster, selectSoloAgent, soloProject } from "./solo.js";
-import { taskDirectives, TASK_FILE_MAX, TASK_INLINE_MAX, TASK_POINTER_PREFIX, taskMessageBody, type PreparedTask } from "./task.js";
+import { followupMessageBody, taskDirectives, TASK_FILE_MAX, TASK_INLINE_MAX, TASK_POINTER_PREFIX, taskMessageBody, type PreparedTask } from "./task.js";
 import { beginWorkflow, checkStageVerification, stageEvidence, workflowFinal, workflowPrompt, workflowReadOnly, workflowStage } from "./solo-workflow.js";
 import { must } from "./assert.js";
 import { buildEvalSnapshot, writeEvalSnapshot } from "./eval-snapshot.js";
@@ -617,7 +617,14 @@ export class RunSession {
           to: project.lead,
           type: "task",
           subject: opts.followup.text.split("\n").find((l) => l.trim())?.slice(0, 80) ?? "Follow-up",
-          body: `## Goal\n${opts.followup.text.trimEnd()}\n\n## Acceptance criteria\n${followupAcceptance(path.join(runDir, "task.md"))}\n\n## Scope\nThis run's earlier work and files.\n\n## Upstream\nThe previous final report is in \`${path.join(runDir, `done-${n}.md`)}\`; the original task is in \`${path.join(runDir, "task.md")}\`.${handoffLine}\n${state.step_base?.length ? "\n## Progress\nThe earlier checklist stays in the progress; your `## Steps` lists only this follow-up's steps, which are shown after it.\n" : ""}`,
+          body: followupMessageBody({
+            text: opts.followup.text,
+            acceptance: followupAcceptance(path.join(runDir, "task.md")),
+            taskFile: path.join(runDir, "task.md"),
+            reportFile: path.join(runDir, `done-${n}.md`),
+            handoffLine,
+            hasSteps: Boolean(state.step_base?.length),
+          }),
         });
         if (state.recovery) followupEvidence(runDir, n, state.rounds, !!opts.reviewFix);
         log("reopen", { n });
@@ -1273,7 +1280,7 @@ export class RunSession {
       }
     }
     if (useKnowledge) {
-      const query = readOriginal() + "\n" + memoryRetrievalQuery(unread);
+      const query = readOriginal() + "\n" + memoryRetrievalQuery(unread, this.initialPointerTaskText(unread));
       const knowledge = knowledgeFor(project, query, assembledSkills.map(s => s.name), implementation ? undefined : role, coordinate, roots);
       if (knowledge.items.length || knowledge.warnings.length) {
         retrievedMemories.push(...knowledge.items);

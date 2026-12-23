@@ -127,7 +127,7 @@ export function retrieveMemory(query: string, agent: ResolvedAgent, settings: Me
 **關鍵字抽取 `extractKeywords`**：
 1. 先做 `normalize("NFKC")`，再 `toLowerCase()`（不依 locale）。
 2. 切段：連續的 CJK（`\p{Script=Han}`、`Hiragana`、`Katakana`、`Hangul`）視為一段，取**相鄰兩字的 bigram**；長度只有 1 的段丟掉。其餘文字依 `[^\p{L}\p{N}]+` 切開，所以 `-`、`_`、`.`、`/` 都是分隔符；長度少於 3 個 code point 的 token 丟掉。
-3. 丟掉固定停用詞：`STOPWORDS` 內的 `about, after, all, also, and, any, are, been, before, being, but, can, could, for, from, had, has, have, into, its, may, more, must, only, other, should, than, that, the, their, them, then, there, these, they, this, those, use, was, were, what, when, where, which, who, will, with, would, you, your`，加上 `REQUIRED_SECTIONS`（`format.ts:6`）各標題切出的字（goal、acceptance、criteria、scope、upstream、changes、verification、open、items、risks；`format.ts:7-8`），避免信件骨架主導評分。
+3. 丟掉固定停用詞：`STOPWORDS` 內的 `about, after, all, also, and, any, are, been, before, being, but, can, could, for, from, had, has, have, into, its, may, more, must, only, other, should, than, that, the, their, them, then, there, these, they, this, those, use, was, were, what, when, where, which, who, will, with, would, you, your`。郵件標題不列入停用詞（#346）：`stripMailHeadings` 只移除郵件的 `REQUIRED_SECTIONS` 標題行，查詢與條目本文都適用。已知郵件類型時依類型移除；否則須在圍欄程式碼之外找到該類型的全部必要標題，才視為郵件。同樣的字詞在郵件正文與一般 Markdown 仍可命中。
 4. 依第一次出現的順序去重，最多取 `MAX_KEYWORDS` 個。
 
 camelCase 不拆（`memoryDirs` 會變成 `memorydirs`）。這是已知限制，見 §7。
@@ -138,7 +138,7 @@ camelCase 不拆（`memoryDirs` 會變成 `memorydirs`）。這是已知限制�
 - `path`：`rel`。
 - `content`：去掉 frontmatter 的本文（以 `ENTRY_READ_LIMIT` 為上限）。
 
-**評分**：每個唯一關鍵字 k、每個欄位 f，只要 k 在 f 的 token 集合裡，就加 `weights[f]` 一次，並記一條 reason `f:k`。權重為 0 的欄位不記 reason。score 為 0 的條目剔除。排序：`score` 由大到小 → `mtimeMs` 由大到小 → `id` 由小到大（code unit，與 `compareContextItemIds` 相同，`context-select.ts:43`）。最後取前 `topK` 個。`durationMs = now() 結束 − now() 開始`。query 抽不出任何關鍵字時，直接回傳空結果，不讀任何檔。
+**評分**：每個唯一關鍵字 k、每個欄位 f，只要 k 在 f 的 token 集合裡，就加 `weights[f]` 一次，並記一條 reason `f:k`。權重為 0 的欄位不記 reason。score 為 0 的條目剔除。只命中內建中文通用詞（前端、後端、實作、確認、契約、狀態、評估，以及與它們同時出現的 `api`）或其跨詞 bigram 的條目也剔除；整個查詢都是通用詞時不套用（#346）。分數本身不變。排序：`score` 由大到小 → `mtimeMs` 由大到小 → `id` 由小到大（code unit，與 `compareContextItemIds` 相同，`context-select.ts:43`）。最後取前 `topK` 個。`durationMs = now() 結束 − now() 開始`。query 抽不出任何關鍵字時，直接回傳空結果，不讀任何檔。
 
 **錯誤**：預期的檔案拒絕、平台與 helper 故障以 skip 回報；個別檔出錯就跳過。整次（含 helper）由 caller 計時；時鐘出錯或差值非有限非負數時 `durationMs` 為 0。未預期例外交給 §2.3 的 builder 邊界；#217 的 adapter 日後要設同類邊界。
 

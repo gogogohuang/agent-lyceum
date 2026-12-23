@@ -1,4 +1,5 @@
 import type { Plan } from "./plan.js";
+import { REQUIRED_SECTIONS } from "./format.js";
 import { readPersona } from "./prompt.js";
 import { readRegularFileCappedNoFollow } from "./fs-util.js";
 import { extractKeywords } from "./memory-retrieval.js";
@@ -111,8 +112,11 @@ function domain(words: Set<string>) {
   return back === front ? undefined : back ? "backend" : "frontend";
 }
 
+// Role descriptions are short prose, where words like "scope" or "changes" would shift scores. Search still accepts them.
+const HEADING_WORDS = new Set(extractKeywords(Object.values(REQUIRED_SECTIONS).flat().join(" ")));
+
 function terms(text: string): string[] {
-  return extractKeywords(text).filter((word) => !/^(fix|update|run|修復|修正|執行|修改)$/.test(word));
+  return extractKeywords(text).filter((word) => !HEADING_WORDS.has(word) && !/^(fix|update|run|修復|修正|執行|修改)$/.test(word));
 }
 
 function byScore(a: PersonaScore, b: PersonaScore) {

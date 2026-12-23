@@ -133,11 +133,16 @@ export function prepareTask(opts: { text?: string; file?: string; cwd: string; r
 /** First words of the dispatcher's pointer-only task body (cheap gate before an exact rebuild). */
 export const TASK_POINTER_PREFIX = "The task is large (";
 
-export function taskMessageBody(task: PreparedTask): { subject: string; body: string } {
+/** The mail subject of a user's task: its first non-empty line without Markdown heading marks. */
+export function taskSubject(content: string): string {
   // A leading `---` block (persona:/skills:) is directives, not a title.
-  const text = task.content.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, "");
+  const text = content.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, "");
   const first = text.split("\n").find((l) => l.trim()) ?? "Task";
-  const subject = first.replace(/^#+\s*/, "").replace(/\r$/, "").slice(0, 80);
+  return first.replace(/^#+\s*/, "").replace(/\r$/, "").slice(0, 80);
+}
+
+export function taskMessageBody(task: PreparedTask): { subject: string; body: string } {
+  const subject = taskSubject(task.content);
   if (task.inline) return { subject, body: task.content };
   return {
     subject,
@@ -145,6 +150,26 @@ export function taskMessageBody(task: PreparedTask): { subject: string; body: st
       `${TASK_POINTER_PREFIX}${task.bytes} bytes), so it is not inlined here. Read it from \`${task.copyPath}\` before doing anything else.\n\n` +
       `First lines:\n\n${task.content.split("\n").slice(0, 10).join("\n")}\n`,
   };
+}
+
+const FOLLOWUP_HEAD = "## Goal\n";
+const FOLLOWUP_ACCEPTANCE = "\n\n## Acceptance criteria\n";
+const FOLLOWUP_UPSTREAM = "\n\n## Scope\nThis run's earlier work and files.\n\n## Upstream\nThe previous final report is in `";
+
+/** The mail body that wraps a user's follow-up in the required task sections. */
+export function followupMessageBody(f: { text: string; acceptance: string; taskFile: string; reportFile: string; handoffLine: string; hasSteps: boolean }): string {
+  const progress = f.hasSteps
+    ? "\n## Progress\nThe earlier checklist stays in the progress; your `## Steps` lists only this follow-up's steps, which are shown after it.\n"
+    : "";
+  return `${FOLLOWUP_HEAD}${f.text.trimEnd()}${FOLLOWUP_ACCEPTANCE}${f.acceptance}${FOLLOWUP_UPSTREAM}${f.reportFile}\`; the original task is in \`${f.taskFile}\`.${f.handoffLine}\n${progress}`;
+}
+
+/** The user's own text inside a `followupMessageBody`, or undefined when `body` is not one. */
+export function followupText(body: string): string | undefined {
+  // Last occurrences: the text itself may quote an earlier follow-up.
+  const upstream = body.lastIndexOf(FOLLOWUP_UPSTREAM);
+  const acceptance = upstream < 0 ? -1 : body.lastIndexOf(FOLLOWUP_ACCEPTANCE, upstream);
+  return body.startsWith(FOLLOWUP_HEAD) && acceptance >= 0 ? body.slice(FOLLOWUP_HEAD.length, acceptance) : undefined;
 }
 
 /** Warn-only lint for task FILES: does it say how the work is checked? Headings only; fenced code does not count. */
