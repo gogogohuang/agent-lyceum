@@ -6,7 +6,16 @@ import { defaultSoloAgent } from "./solo.js";
 export const SOLO_REVIEW_PENDING =
   "Independent cross-runtime review is required for repository changes. A delivery with changes will finish partial pending review of the delivered revision in a separate read-only review run.";
 
+/** The wording older runs recorded, kept so that they still read as waiting for review. */
+const SOLO_REVIEW_PENDING_LEGACY =
+  "Independent cross-runtime review is required. This run will finish partial pending review of the delivered revision in a separate read-only review run.";
+
 const SOLO_EXTERNAL_PENDING = "Tracked changes require external review by another runtime.";
+
+/** True when `note` is the solo review gate's own and nothing else: a verify failure or a broken contract puts its text in front. */
+export function isSoloReviewPending(note: string | undefined): boolean {
+  return note !== undefined && (note === SOLO_REVIEW_PENDING || note === SOLO_REVIEW_PENDING_LEGACY || note.startsWith(SOLO_EXTERNAL_PENDING));
+}
 
 /**
  * What a solo agent is told in its wake prompt. The run notes above are for the run's result, not the agent: an agent that
@@ -18,7 +27,7 @@ export const SOLO_REVIEW_PROMPT =
 
 /** The wake-prompt wording for a solo gate note; any other note is shown as is. */
 export function soloGatePrompt(note: string | undefined): string | undefined {
-  return note !== undefined && (note === SOLO_REVIEW_PENDING || note.startsWith(SOLO_EXTERNAL_PENDING)) ? SOLO_REVIEW_PROMPT : note;
+  return isSoloReviewPending(note) ? SOLO_REVIEW_PROMPT : note;
 }
 const TEAM_PASS_PENDING = "A completed report needs `verdict: pass`";
 /** How a run's `outcome_note` reads when this gate left it waiting for a review. */

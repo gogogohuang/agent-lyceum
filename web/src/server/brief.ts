@@ -64,6 +64,7 @@ function stateText(run: Run): string {
   if (run.state === "interrupted") return "已中斷";
   if (run.state === "waiting") return "等待回答";
   if (!run.outcome_verified) return run.end_reason === "done" ? "完成（未驗證）" : `結束：${run.end_reason ?? "?"}`;
+  if (run.review_status) return run.review_status === "passed" ? "已完成" : "待審查";
   const outcome: Record<string, string> = { completed: "完成", partial: "部分完成", blocked: "受阻", failed: "失敗", cancelled: "已取消" };
   return outcome[run.outcome ?? ""] ?? run.outcome ?? "結束";
 }

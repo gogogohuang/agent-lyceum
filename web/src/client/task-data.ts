@@ -20,7 +20,7 @@ export function group(run: Run) {
   if (run.ask?.unanswered || run.state === "waiting" || run.state === "interrupted" || awaitsReview(run)) return "attention";
   if (run.state === "running") return run.live === false ? "attention" : "running";
   if (run.outcome === "cancelled") return "history";
-  return run.outcome === "completed" && run.outcome_verified ? "done" : "attention";
+  return (run.outcome === "completed" || run.review_status === "passed") && run.outcome_verified ? "done" : "attention";
 }
 
 export function usage(rows: Task[], by: "agent" | "model") {

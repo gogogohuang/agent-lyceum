@@ -49,6 +49,8 @@ export type Run = {
   review?: "pass" | "exhausted" | "fail" | "skipped";
   /** Solo pipeline: a person has to review this delivery before it is merged. */
   needs_human_review?: boolean;
+  /** A Solo run that is `partial` only because of its cross-runtime review: still waiting, or the delivery gate passes now. */
+  review_status?: "pending" | "passed";
   started_at: string;
   ended_at?: string;
   rounds: number;

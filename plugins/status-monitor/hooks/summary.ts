@@ -6,11 +6,13 @@ export function runLabel(r: Run): string {
   if (r.state === 'running') return '執行中'
   if (r.state === 'interrupted') return '已中斷'
   if (!r.outcome_verified) return r.end_reason === 'done' ? '完成（未驗證）' : `結束：${r.end_reason ?? '?'}`
+  if (r.review_status) return r.review_status === 'passed' ? '已完成' : '待審查'
   return OUTCOME[r.outcome ?? ''] ?? r.outcome ?? '結束'
 }
 
-/** A task stays on the pane until it finished: running, interrupted, waiting, or ended blocked, failed or cancelled. Ended completed or partial leaves the pane. */
+/** A task stays on the pane until it finished: running, interrupted, waiting, or ended blocked, failed or cancelled. Keep pending external reviews visible. */
 export function isOpen(r: Run): boolean {
+  if (r.review_status === 'pending') return true
   return !(r.state === 'ended' && (r.outcome === 'completed' || r.outcome === 'partial'))
 }
 
@@ -84,6 +86,7 @@ export function transition(prev: Report | null, next: Report | null): string | u
   if (a && a.run_id === b.run_id) {
     if (a.state === 'running' && b.state === 'interrupted') return `agent-lyceum 執行 ${b.run_id} 已中斷`
     if (a.state === 'running' && b.state === 'ended') return `agent-lyceum 執行 ${b.run_id}：${runLabel(b)}`
+    if (a.review_status === 'pending' && b.state === 'ended' && b.review_status !== 'pending') return `agent-lyceum 執行 ${b.run_id}：${runLabel(b)}`
     const seen = a.wakes.length
     const bad = b.wakes.slice(seen).find(w => !w.ok)
     if (bad) return `${bad.agent} 第 ${bad.round} 輪失敗${bad.error ? `：${bad.error.slice(0, 80)}` : ''}`

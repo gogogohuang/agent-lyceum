@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { ResolvedProject } from "./config.js";
+import type { SoloReviewCache } from "./solo-review-status.js";
 import { buildStatusReport, buildTaskListReport, currentRun, isFinishedRun, memoryAdviceLines, type StatusReport } from "./status.js";
 
 /** What `status --json --watch` prints, one JSON object per line: the project's report plus one per task that is not finished (completed or partial). */
@@ -8,9 +9,11 @@ export type WatchFrame = { schema_version: 1; report?: StatusReport; runs?: Reco
 
 /**
  * The frame for now. Every task that is not finished (running, interrupted, waiting for answers, or ended blocked,
- * failed or cancelled) gets its own report, so it stays listed until it is resumed or cleared.
- * A task that was running in the previous frame and has finished (completed or partial) since is included once more, so the reader sees
- * it finish (and can toast) before it is dropped. `tracked` is that previous set; it is replaced by the ids running now.
+ * failed or cancelled) gets its own report, so it stays listed until it is resumed or cleared. So does a partial Solo run that
+ * waits for its cross-runtime review, whether or not it is the project's current run.
+ * A task that was running or waiting for that review in the previous frame and has finished (completed or partial) since is included
+ * once more, so the reader sees it finish (and can toast) before it is dropped. `tracked` is that previous set; it is replaced by the
+ * ids running or waiting for review now.
  */
 /**
  * Reports of finished runs, kept so a sweep does not rebuild them (about 300 ms each). An entry is reused while the
@@ -42,21 +45,24 @@ function stampOf(project: ResolvedProject, id: string): string {
   }
 }
 
-export function buildWatchFrame(project: ResolvedProject, tracked: Set<string>, opts?: { allTasks?: boolean; cache?: FinishedCache; advice?: string[] }): WatchFrame {
-  const all = buildTaskListReport(project).runs;
+export function buildWatchFrame(project: ResolvedProject, tracked: Set<string>, opts?: { allTasks?: boolean; cache?: FinishedCache; reviews?: SoloReviewCache; advice?: string[] }): WatchFrame {
+  const all = buildTaskListReport(project, opts?.reviews).runs;
   const running = all.filter((r) => r.state === "running").map((r) => r.run_id);
   const open = all.filter((r) => !isFinishedRun(r)).map((r) => r.run_id);
   const runs: Record<string, StatusReport> = {};
   // The web page keeps every task. The terminal watch drops one after it has finished, once the finish has been seen.
-  const ids = opts?.allTasks ? all.map((r) => r.run_id) : [...open, ...tracked];
+  const pending = all.filter((r) => r.review_status === "pending").map((r) => r.run_id);
+  const ids = opts?.allTasks ? all.map((r) => r.run_id) : [...open, ...pending, ...tracked];
   const finished = new Set(all.filter(isFinishedRun).map((r) => r.run_id));
   const cache = opts?.cache;
+  // The review ledger and the branch live outside state.json, so a cached report must still agree with the review status just read.
+  const reviewStatus = new Map(all.map((r) => [r.run_id, r.review_status]));
   const now = Date.now();
   const advice = opts?.advice ?? memoryAdviceLines(project);
   for (const id of new Set(ids)) {
     const stamp = cache && finished.has(id) ? stampOf(project, id) : "";
     const hit = stamp ? cache?.get(id) : undefined;
-    if (hit && hit.stamp === stamp && now - hit.at < FINISHED_TTL_MS) {
+    if (hit && hit.stamp === stamp && now - hit.at < FINISHED_TTL_MS && hit.report.run?.review_status === reviewStatus.get(id)) {
       const report = withAdvice(hit.report, advice);
       if (report !== hit.report) cache?.set(id, { stamp: hit.stamp, at: hit.at, report });
       runs[id] = report;
@@ -70,7 +76,7 @@ export function buildWatchFrame(project: ResolvedProject, tracked: Set<string>, 
   const currentId = currentRun(project)?.state.run_id;
   const report = currentId && runs[currentId] ? runs[currentId] : buildStatusReport(project, undefined, now, advice);
   tracked.clear();
-  for (const id of running) tracked.add(id);
+  for (const id of [...running, ...pending]) tracked.add(id);
   return { schema_version: 1, report, runs };
 }
 
@@ -98,6 +104,7 @@ function fsWatch(dir: string, onChange: () => void): { close: () => void } {
 export function createStatusWatcher(d: WatchDeps): { beat: () => void; close: () => void } {
   const tracked = new Set<string>();
   const cache: FinishedCache = new Map();
+  const reviews: SoloReviewCache = new Map();
   const watch = d.watch ?? fsWatch;
   let lastLine = "";
   let watching = "";
@@ -115,7 +122,7 @@ export function createStatusWatcher(d: WatchDeps): { beat: () => void; close: ()
       if (!adviceCache || adviceCache.key !== key || now - adviceCache.at >= ADVICE_TTL_MS) {
         adviceCache = { key, at: now, lines: memoryAdviceLines(project) };
       }
-      frame = buildWatchFrame(project, tracked, { allTasks: d.allTasks, cache, advice: adviceCache.lines });
+      frame = buildWatchFrame(project, tracked, { allTasks: d.allTasks, cache, reviews, advice: adviceCache.lines });
     } catch (e) {
       frame = { schema_version: 1, error: (e as Error).message };
     }

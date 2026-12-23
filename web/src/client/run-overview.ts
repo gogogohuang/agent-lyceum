@@ -64,6 +64,8 @@ function currentAndNext(run: OverviewRun, live: "up" | "down"): [Cell, Cell] {
   if (run.outcome === "completed" && run.end_reason === "done") {
     return [cell("完成", "state=ended、outcome=completed、end_reason=done、outcome_verified=true"), cell("無後續", "已確認完成且無人工審查要求")];
   }
+  if (run.review_status === "passed") return [cell("已完成", "outcome=partial、review_status=passed"), cell("無後續", "目前 head 已通過審查關卡")];
+  if (run.review_status === "pending") return [cell("待審查", "outcome=partial、review_status=pending"), cell("跨 runtime 獨立審查", "目前 head 尚無審查紀錄")];
   const scheduled = (run.end_reason === "lead_failed" || run.end_reason === "agent_failed") &&
     typeof run.quota_due_at === "string" && Number.isFinite(Date.parse(run.quota_due_at))
     ? cell("額度續跑待處理", `quota_due_at=${new Date(run.quota_due_at).toISOString()}`)

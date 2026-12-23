@@ -375,6 +375,6 @@ function when(iso: string): string {
 function stateClass(run: Run): string {
   if (run.state === "running") return "text-signal";
   if (run.outcome === "failed") return "text-failed";
-  if (awaitsReview(run)) return "text-warn";
+  if (awaitsReview(run) || run.review_status === "pending") return "text-warn";
   return "text-ink";
 }
