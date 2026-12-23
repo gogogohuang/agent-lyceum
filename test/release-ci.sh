@@ -19,7 +19,7 @@ gh() {
           else . end' ;;
     view)
       jq -nc --arg s "$scenario" '
-        {attempt:1,conclusion:"success",jobs:(["macos","test (22)","test (24)"] | map({name:.,conclusion:"success"}))}
+        {attempt:1,conclusion:"success",jobs:(["test (22)","test (24)"] | map({name:.,conclusion:"success"}))}
         | if $s=="skipped" then .jobs[0].conclusion="skipped"
           elif $s=="partial" then del(.jobs[1])
           else . end' ;;
@@ -52,7 +52,7 @@ gh() {
   case "$1 $2" in
     "auth status") return 0 ;;
     "run list") printf '[{"databaseId":1,"headSha":"%s","attempt":1,"status":"completed","conclusion":"success"}]' "$sha" ;;
-    "run view") echo '{"attempt":1,"conclusion":"success","jobs":[{"name":"macos","conclusion":"success"},{"name":"test (22)","conclusion":"success"},{"name":"test (24)","conclusion":"success"}]}' ;;
+    "run view") echo '{"attempt":1,"conclusion":"success","jobs":[{"name":"test (22)","conclusion":"success"},{"name":"test (24)","conclusion":"success"}]}' ;;
     *) return 1 ;;
   esac
 }

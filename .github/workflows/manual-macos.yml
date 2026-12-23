@@ -1,0 +1,28 @@
+name: macOS platform tests
+
+on:
+  workflow_dispatch:
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - name: Check Node 22
+        id: node22
+        continue-on-error: true
+        uses: ./.github/actions/check-node
+        with:
+          node: 22
+          platform-only: true
+      # Clean the first install and build outputs without requesting another runner.
+      - uses: actions/checkout@v7
+      - name: Check Node 24
+        uses: ./.github/actions/check-node
+        with:
+          node: 24
+          platform-only: true
+      - name: Propagate Node 22 failure
+        if: steps.node22.outcome == 'failure'
+        run: exit 1
