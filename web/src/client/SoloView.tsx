@@ -20,8 +20,8 @@ export function SoloView({ run, now, historical }: { historical?: boolean; run: 
           </div>
           <div className="text-sm">
             <p className="text-xs text-ink/80">獨立審查</p>
-            <p className={cn("mt-1 font-semibold", pending ? "text-warn" : run.review === "pass" && "text-signal")}>
-              {historical ? "通過（歷史紀錄）" : run.review ? reviewLabels[run.review] : "尚無紀錄"}
+            <p className={cn("mt-1 font-semibold", pending || run.review_status === "pending" ? "text-warn" : (run.review === "pass" || run.review_status === "passed") && "text-signal")}>
+              {historical ? "通過（歷史紀錄）" : run.review ? reviewLabels[run.review] : run.review_status ? (run.review_status === "passed" ? "通過" : "待審查") : "尚無紀錄"}
             </p>
           </div>
         </div>

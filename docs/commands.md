@@ -254,7 +254,7 @@ Keyword matches and retrieved notes compete for `dispatcher.max_optional_bytes`.
 
 **Usage:** `status [-p name] [--monitor]`
 
-Shows the agents, unread mail, what is running right now (agent, elapsed time, message being handled) and the last run (task source, rounds, end reason, output tokens). A `Needs review:` block lists the project's runs that ended `completed` but still need a human review (`review` is `exhausted`, `fail` or `skipped`, or `needs_human_review` is set) with the run id, the review result and the reason.
+Shows the agents, unread mail, what is running right now (agent, elapsed time, message being handled) and the last run (task source, rounds, end reason, output tokens). A `Needs review:` block lists the project's runs that ended `completed` but still need a human review (`review` is `exhausted`, `fail` or `skipped`, or `needs_human_review` is set) with the run id, the review result and the reason. A Solo run that is `partial` only because its cross-runtime review is missing shows as `待審查`, and as `已完成` while `review gate` passes for its current head. A rejected or stale review, or any other `partial`, still shows as `部分完成`. The recorded `outcome` stays `partial`; `--json` adds `review_status` (`pending` or `passed`).
 
 Options:
 

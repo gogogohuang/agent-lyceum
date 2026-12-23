@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { cacheLabel, isOpen, agentStats, newestFirst, overviewLine, parseProjects, runtimeTokens, elapsed, statusLine, tagToast, tokens, transition } from './summary'
+import { runLabel, cacheLabel, isOpen, agentStats, newestFirst, overviewLine, parseProjects, runtimeTokens, elapsed, statusLine, tagToast, tokens, transition } from './summary'
 import type { Report, Run } from '../types'
 
 const run = (o: Partial<Run> = {}): Run => ({
@@ -88,4 +88,13 @@ test('cacheLabel: reads, writes and the hit share; empty when nothing was record
   expect(cacheLabel(288_000, 21_000)).toBe('快取 讀 288.0k 寫 21.0k 命中 93%')
   expect(cacheLabel()).toBe('')
   expect(cacheLabel(0, 0)).toBe('')
+})
+
+test('solo review status updates the label and pane without changing partial', () => {
+  const pending = run({ state: 'ended', end_reason: 'done', outcome: 'partial', outcome_verified: true, review_status: 'pending' })
+  expect(runLabel(pending)).toBe('待審查')
+  expect(isOpen(pending)).toBe(true)
+  const passed = run({ ...pending, review_status: 'passed' })
+  expect(runLabel(passed)).toBe('已完成')
+  expect(isOpen(passed)).toBe(false)
 })

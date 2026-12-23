@@ -15,6 +15,7 @@ import { tidyAdvice } from "./memory-tidy.js";
 import { listWorkspaceAgents } from "./worktree.js";
 import { inspectRunLock, lockHolderAlive } from "./project-lock.js";
 import { oldestPending, pendingProposals } from "./proposals.js";
+import { reviewStampOf, type SoloReviewCache, type SoloReviewStatus, soloReviewStatus } from "./solo-review-status.js";
 
 /** The run to show: the newest one still running (a resumed run keeps its old id, so newer runs may sit above it), else the newest run. */
 export function currentRun(project: ResolvedProject): { dir: string; state: RunState } | undefined {
@@ -97,8 +98,9 @@ function alive(pid: number | undefined): boolean {
 
 const OUTCOME_ZH = { completed: "完成", partial: "部分完成", blocked: "受阻", failed: "失敗", waiting: "等待回答", cancelled: "已取消" } as const;
 
-export function runStateLabel(s: Pick<RunState, "outcome" | "end_reason" | "needs_human_review"> & { pid?: number }, live = alive(s.pid)): string {
+export function runStateLabel(s: Pick<RunState, "outcome" | "end_reason" | "needs_human_review"> & { pid?: number; review_status?: SoloReviewStatus }, live = alive(s.pid)): string {
   if (s.end_reason === "waiting") return "等待回答";
+  if (s.review_status) return s.review_status === "passed" ? "已完成" : "待審查";
   if (s.end_reason) {
     const o = outcomeOf(s)!;
     // Runs from before outcomes existed: keep what they recorded, but never present it as a checked success.
@@ -125,8 +127,8 @@ export function paint(on: boolean): Paint {
 
 /** Color a run-state label: running green, interrupted yellow, ended done green / otherwise red. */
 function stateColor(c: Paint, label: string): string {
-  if (label === "執行中" || label === "已結束：完成") return c.green(label);
-  if (label === "已中斷" || label.startsWith("已結束：完成（未驗證") || label.startsWith("已結束：部分完成") || label.startsWith("已結束：受阻")) return c.yellow(label);
+  if (label === "執行中" || label === "已結束：完成" || label === "已完成") return c.green(label);
+  if (label === "已中斷" || label === "待審查" || label.startsWith("已結束：完成（未驗證") || label.startsWith("已結束：部分完成") || label.startsWith("已結束：受阻")) return c.yellow(label);
   return c.red(label);
 }
 
@@ -209,6 +211,8 @@ export interface RunReport {
   needs_human_review?: boolean;
   /** Solo pipeline: how the independent review ended; absent when the pipeline did not run. */
   review?: "pass" | "exhausted" | "fail" | "skipped";
+  /** For display: a Solo run that is `partial` only because of its cross-runtime review. `outcome` keeps what was recorded. */
+  review_status?: SoloReviewStatus;
   verification?: string;
   started_at: string;
   ended_at?: string;
@@ -333,7 +337,7 @@ const shownName = (name: string, slots?: Record<string, string[]>): string => {
 };
 
 /** One run as `status` sees it. Without `project`, liveness falls back to the recorded pid and there is no queue. */
-export function buildRunReport(run: { dir: string; state: RunState }, project?: ResolvedProject, opts: { detail?: boolean } = {}): RunReport {
+export function buildRunReport(run: { dir: string; state: RunState }, project?: ResolvedProject, opts: { detail?: boolean; reviews?: { cache: SoloReviewCache; stamp: string } } = {}): RunReport {
   const s = run.state;
   const detail = opts.detail ?? true;
   const live = runIsAlive(s, project) && !s.end_reason;
@@ -342,6 +346,7 @@ export function buildRunReport(run: { dir: string; state: RunState }, project?: 
   const result = path.join(run.dir, RESULT_FILE);
   const hasResult = detail && s.end_reason === "done" && fs.existsSync(result);
   const cur = s.steps?.find((x) => !x.done);
+  const reviewStatus = project && soloReviewStatus(project, s, opts.reviews);
   let ask: RunReport["ask"];
   if (s.end_reason === "waiting") {
     try {
@@ -369,6 +374,7 @@ export function buildRunReport(run: { dir: string; state: RunState }, project?: 
     ...(s.quota_resume?.status === "pending" ? { quota_due_at: s.quota_resume.dueAt } : {}),
     ...(s.needs_human_review ? { needs_human_review: true } : {}),
     ...(s.review ? { review: s.review } : {}),
+    ...(reviewStatus ? { review_status: reviewStatus } : {}),
     verification: s.verification,
     started_at: s.started_at,
     ended_at: s.ended_at,
@@ -535,9 +541,11 @@ export function buildStatusReport(base: ResolvedProject, runId?: string, now = D
   return out;
 }
 
-/** Every run of the project, newest first. */
-export function buildTaskListReport(project: ResolvedProject): TaskListReport {
-  return { schema_version: 1, project: projectInfo(project), runs: listRuns(project, Infinity).map((r) => buildRunReport(r, project, { detail: false })) };
+/** Every run of the project, newest first. `cache` lets a watcher skip gate checks whose inputs did not change. */
+export function buildTaskListReport(project: ResolvedProject, cache?: SoloReviewCache): TaskListReport {
+  const stamp = cache && reviewStampOf(project);
+  const reviews = cache && stamp !== undefined ? { cache, stamp } : undefined;
+  return { schema_version: 1, project: projectInfo(project), runs: listRuns(project, Infinity).map((r) => buildRunReport(r, project, { detail: false, reviews })) };
 }
 
 // ---- text pages ----
@@ -554,7 +562,7 @@ function flowLine(r: RunReport, c: Paint): string {
 }
 
 /** The state label of a report: an outcome that was only inferred (old runs) is not shown as a checked result. */
-const reportLabel = (r: RunReport) => r.quota_due_at ? `額度續跑待處理 ${r.quota_due_at}` : runStateLabel({ end_reason: r.end_reason, outcome: r.outcome_verified ? r.outcome : undefined, needs_human_review: r.needs_human_review }, r.live);
+const reportLabel = (r: RunReport) => r.quota_due_at ? `額度續跑待處理 ${r.quota_due_at}` : runStateLabel({ end_reason: r.end_reason, outcome: r.outcome_verified ? r.outcome : undefined, needs_human_review: r.needs_human_review, review_status: r.review_status }, r.live);
 const mailText = (m: QueueItem, slots?: Record<string, string[]>) => `來自 ${shownName(m.from, slots)} 的 ${m.type}：「${clip(m.subject, 60)}」${m.held ? "（保留中，等待空閒實例）" : ""}`;
 const taskText = (s: RunReport) => s.task_summary ?? (s.task_source === "file" ? `檔案 ${s.task_path}` : "文字");
 

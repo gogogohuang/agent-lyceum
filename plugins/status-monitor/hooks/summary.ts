@@ -6,11 +6,13 @@ export function runLabel(r: Run): string {
   if (r.state === 'running') return '執行中'
   if (r.state === 'interrupted') return '已中斷'
   if (!r.outcome_verified) return r.end_reason === 'done' ? '完成（未驗證）' : `結束：${r.end_reason ?? '?'}`
+  if (r.review_status) return r.review_status === 'passed' ? '已完成' : '待審查'
   return OUTCOME[r.outcome ?? ''] ?? r.outcome ?? '結束'
 }
 
-/** A task stays on the pane until it finished: running, interrupted, waiting, or ended blocked, failed or cancelled. Ended completed or partial leaves the pane. */
+/** A task stays on the pane until it finished: running, interrupted, waiting, or ended blocked, failed or cancelled. Keep pending external reviews visible. */
 export function isOpen(r: Run): boolean {
+  if (r.review_status === 'pending') return true
   return !(r.state === 'ended' && (r.outcome === 'completed' || r.outcome === 'partial'))
 }
 

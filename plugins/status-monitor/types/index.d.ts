@@ -22,6 +22,7 @@ export type Run = {
   state: 'running' | 'interrupted' | 'ended' | 'waiting'
   end_reason?: string
   outcome?: string
+  review_status?: 'pending' | 'passed'
   outcome_verified: boolean
   rounds: number
   max_rounds: number
