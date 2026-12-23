@@ -72,6 +72,11 @@ next_tag="v$next"
 git rev-parse -q --verify "refs/tags/$next_tag" > /dev/null && die "tag $next_tag 已存在於本地"
 [[ -z "$(git ls-remote --tags origin "refs/tags/$next_tag")" ]] || die "tag $next_tag 已存在於遠端"
 
+verified_head=$(git rev-parse HEAD)
+failed="$(git rev-parse --git-common-dir)/release-failed-$verified_head"
+[[ ! -e "$failed" ]] || die "此 commit 曾驗證失敗，請修正並提交後再發版"
+bash scripts/check-release-ci.sh
+
 # 7. 本機驗證（CI 發布時也會跑，先擋下可省一輪失敗的 Release）
 echo "▶ $latest_tag → ${next_tag}，先跑驗證"
 # 驗證輸出先存進暫存檔，通過就不顯示，失敗才印出來
@@ -82,6 +87,7 @@ for step in typecheck test build; do
   if "${cmd[@]}" > "$verify_log" 2>&1; then
     echo "  ✓ $step"
   else
+    touch "$failed"
     cat "$verify_log" >&2
     die "$step 失敗，未建立 Release"
   fi
@@ -99,15 +105,29 @@ read -r -p "確定要發布 $next_tag 嗎？(y/N) " answer
 [[ "$answer" == [yY] ]] || die "已取消"
 
 # 9. 更新 package.json 的 version 並 commit、push（版本已相同時，例如首發，不需要 commit）
+[[ "$(git rev-parse HEAD)" == "$verified_head" && -z "$(git status --porcelain)" ]] || die "驗證後工作區有變動"
 npm pkg set version="$next"
 if ! git diff --quiet package.json; then
   git add package.json
   git commit -m "$next"
+  verified_head=$(git rev-parse HEAD)
   git push origin main
+  # Allow GitHub time to register the push before watching the new CI run.
+  for i in {1..12}; do
+    run_id=$(gh run list --workflow ci.yml --branch main --event push --commit "$verified_head" \
+      --json databaseId --jq '.[0].databaseId // empty')
+    [[ -n "$run_id" ]] && break
+    sleep 5
+  done
+  [[ -n "$run_id" ]] || die "找不到版本 commit 的 CI，停止發版"
+  gh run watch "$run_id" --interval 30 --exit-status
 fi
 
+[[ "$(git rev-parse HEAD)" == "$verified_head" ]] || die "HEAD 已變動"
+bash scripts/check-release-ci.sh
+
 # 10. 建立 Release，npm-publish.yml 會接手發布
-gh release create "$next_tag" --target main --generate-notes --title "$next_tag"
+gh release create "$next_tag" --target "$verified_head" --generate-notes --title "$next_tag"
 
 echo
 echo "✅ 已建立 Release $next_tag"
