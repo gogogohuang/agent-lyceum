@@ -135,7 +135,7 @@
         "global:memory:global:../global:available"
       ]
     },
-    "commit": "f9911cddc1232de745094d175561abfd11251b94"
+    "commit": "d48aeb069f6939488699b9ba6b81b5fcbf9e902a"
   },
   "cases": [
     {
@@ -492,31 +492,49 @@
         ],
         "forbidden": []
       },
-      "ranked": [],
+      "ranked": [
+        {
+          "id": "project:memory/upstream.md",
+          "score": 9,
+          "terms": {
+            "title": [
+              "upstream"
+            ],
+            "path": [
+              "upstream"
+            ],
+            "content": [
+              "upstream",
+              "verification",
+              "scope"
+            ]
+          },
+          "contentOnly": false
+        }
+      ],
       "included": [
-        "project:AGENTS.md"
+        "project:AGENTS.md",
+        "project:memory/upstream.md"
       ],
       "outcomes": {
         "project:AGENTS.md": "content",
-        "project:memory/upstream.md": "not_matched"
+        "project:memory/upstream.md": "reference"
       },
       "metrics": {
-        "precisionAt5": "n/a",
-        "recallAt5": 0,
-        "mrr": 0,
-        "postBudgetRecall": 0,
+        "precisionAt5": 1,
+        "recallAt5": 1,
+        "mrr": 1,
+        "postBudgetRecall": 1,
         "requiredCoverage": 1
       },
       "falseRetrievals": [],
       "forbiddenHits": [],
       "contentOnlyHits": [],
-      "optionalBytes": 0,
+      "optionalBytes": 84,
       "optionalLimit": 8000,
       "overBudget": false,
-      "status": "fail",
-      "failures": [
-        "relevant not in top 5: project:memory/upstream.md (not_matched)"
-      ],
+      "status": "pass",
+      "failures": [],
       "diagnostics": [
         "environment_unavailable"
       ]
@@ -1091,82 +1109,30 @@
           }
         ]
       },
-      "ranked": [
-        {
-          "id": "project:memory/deposit-refund.md",
-          "score": 8,
-          "terms": {
-            "content": [
-              "前端",
-              "評估",
-              "實作",
-              "確認",
-              "api",
-              "契約",
-              "後端",
-              "狀態"
-            ]
-          },
-          "contentOnly": true
-        },
-        {
-          "id": "project:memory/driver-reward.md",
-          "score": 5,
-          "terms": {
-            "content": [
-              "前端",
-              "端只",
-              "api",
-              "後端",
-              "狀態"
-            ]
-          },
-          "contentOnly": true
-        }
-      ],
+      "ranked": [],
       "included": [
-        "project:AGENTS.md",
-        "project:memory/deposit-refund.md",
-        "project:memory/driver-reward.md"
+        "project:AGENTS.md"
       ],
       "outcomes": {
         "project:AGENTS.md": "content",
-        "project:memory/deposit-refund.md": "reference",
-        "project:memory/driver-reward.md": "reference"
+        "project:memory/deposit-refund.md": "not_matched",
+        "project:memory/driver-reward.md": "not_matched"
       },
       "metrics": {
-        "precisionAt5": 0,
+        "precisionAt5": "n/a",
         "recallAt5": "n/a",
         "mrr": "n/a",
         "postBudgetRecall": "n/a",
         "requiredCoverage": 1
       },
-      "falseRetrievals": [
-        "project:memory/deposit-refund.md",
-        "project:memory/driver-reward.md"
-      ],
-      "forbiddenHits": [
-        {
-          "id": "project:memory/deposit-refund.md",
-          "reason": "irrelevant"
-        },
-        {
-          "id": "project:memory/driver-reward.md",
-          "reason": "irrelevant"
-        }
-      ],
-      "contentOnlyHits": [
-        "project:memory/deposit-refund.md",
-        "project:memory/driver-reward.md"
-      ],
-      "optionalBytes": 194,
+      "falseRetrievals": [],
+      "forbiddenHits": [],
+      "contentOnlyHits": [],
+      "optionalBytes": 0,
       "optionalLimit": 8000,
       "overBudget": false,
-      "status": "fail",
-      "failures": [
-        "forbidden returned (irrelevant): project:memory/deposit-refund.md",
-        "forbidden returned (irrelevant): project:memory/driver-reward.md"
-      ],
+      "status": "pass",
+      "failures": [],
       "diagnostics": [
         "environment_unavailable"
       ]
@@ -1192,81 +1158,30 @@
           }
         ]
       },
-      "ranked": [
-        {
-          "id": "project:memory/deposit-refund.md",
-          "score": 7,
-          "terms": {
-            "content": [
-              "前端",
-              "確認",
-              "認後",
-              "後端",
-              "api",
-              "狀態",
-              "實作"
-            ]
-          },
-          "contentOnly": true
-        },
-        {
-          "id": "project:memory/driver-reward.md",
-          "score": 5,
-          "terms": {
-            "content": [
-              "前端",
-              "端只",
-              "後端",
-              "api",
-              "狀態"
-            ]
-          },
-          "contentOnly": true
-        }
-      ],
+      "ranked": [],
       "included": [
-        "project:AGENTS.md",
-        "project:memory/deposit-refund.md",
-        "project:memory/driver-reward.md"
+        "project:AGENTS.md"
       ],
       "outcomes": {
         "project:AGENTS.md": "content",
-        "project:memory/deposit-refund.md": "reference",
-        "project:memory/driver-reward.md": "reference"
+        "project:memory/deposit-refund.md": "not_matched",
+        "project:memory/driver-reward.md": "not_matched"
       },
       "metrics": {
-        "precisionAt5": 0,
+        "precisionAt5": "n/a",
         "recallAt5": "n/a",
         "mrr": "n/a",
         "postBudgetRecall": "n/a",
         "requiredCoverage": 1
       },
-      "falseRetrievals": [
-        "project:memory/deposit-refund.md",
-        "project:memory/driver-reward.md"
-      ],
-      "forbiddenHits": [
-        {
-          "id": "project:memory/deposit-refund.md",
-          "reason": "irrelevant"
-        },
-        {
-          "id": "project:memory/driver-reward.md",
-          "reason": "irrelevant"
-        }
-      ],
-      "contentOnlyHits": [
-        "project:memory/deposit-refund.md",
-        "project:memory/driver-reward.md"
-      ],
-      "optionalBytes": 194,
+      "falseRetrievals": [],
+      "forbiddenHits": [],
+      "contentOnlyHits": [],
+      "optionalBytes": 0,
       "optionalLimit": 8000,
       "overBudget": false,
-      "status": "fail",
-      "failures": [
-        "forbidden returned (irrelevant): project:memory/deposit-refund.md",
-        "forbidden returned (irrelevant): project:memory/driver-reward.md"
-      ],
+      "status": "pass",
+      "failures": [],
       "diagnostics": [
         "environment_unavailable"
       ]
@@ -1311,57 +1226,32 @@
             ]
           },
           "contentOnly": false
-        },
-        {
-          "id": "project:memory/deposit-refund.md",
-          "score": 6,
-          "terms": {
-            "content": [
-              "前端",
-              "評估",
-              "實作",
-              "確認",
-              "api",
-              "狀態"
-            ]
-          },
-          "contentOnly": true
         }
       ],
       "included": [
         "project:AGENTS.md",
-        "project:memory/driver-reward.md",
-        "project:memory/deposit-refund.md"
+        "project:memory/driver-reward.md"
       ],
       "outcomes": {
         "project:AGENTS.md": "content",
         "project:memory/driver-reward.md": "reference",
-        "project:memory/deposit-refund.md": "reference"
+        "project:memory/deposit-refund.md": "not_matched"
       },
       "metrics": {
-        "precisionAt5": 0.5,
+        "precisionAt5": 1,
         "recallAt5": 1,
         "mrr": 1,
         "postBudgetRecall": 1,
         "requiredCoverage": 1
       },
       "falseRetrievals": [],
-      "forbiddenHits": [
-        {
-          "id": "project:memory/deposit-refund.md",
-          "reason": "irrelevant"
-        }
-      ],
-      "contentOnlyHits": [
-        "project:memory/deposit-refund.md"
-      ],
-      "optionalBytes": 194,
+      "forbiddenHits": [],
+      "contentOnlyHits": [],
+      "optionalBytes": 96,
       "optionalLimit": 8000,
       "overBudget": false,
-      "status": "fail",
-      "failures": [
-        "forbidden returned (irrelevant): project:memory/deposit-refund.md"
-      ],
+      "status": "pass",
+      "failures": [],
       "diagnostics": [
         "environment_unavailable"
       ]
@@ -1659,25 +1549,25 @@
   "aggregate": {
     "all": {
       "cases": 22,
-      "pass": 14,
+      "pass": 18,
       "metrics": {
         "precisionAt5": {
-          "mean": 0.8055555555555556,
-          "n": 18,
-          "na": 4
+          "mean": 0.9411764705882353,
+          "n": 17,
+          "na": 5
         },
         "recallAt5": {
-          "mean": 0.8055555555555556,
+          "mean": 0.8611111111111112,
           "n": 18,
           "na": 4
         },
         "mrr": {
-          "mean": 0.8333333333333334,
+          "mean": 0.8888888888888888,
           "n": 18,
           "na": 4
         },
         "postBudgetRecall": {
-          "mean": 0.7129629629629629,
+          "mean": 0.7685185185185185,
           "n": 18,
           "na": 4
         },
@@ -1689,44 +1579,44 @@
       },
       "noRelevantMisRetrieval": {
         "cases": 4,
-        "casesWithFalseRetrieval": 3,
-        "rate": 0.75
+        "casesWithFalseRetrieval": 1,
+        "rate": 0.25
       },
       "forbiddenHits": {
         "unauthorized": 0,
         "stale": 0,
-        "irrelevant": 5
+        "irrelevant": 0
       },
-      "contentOnlyCases": 6,
+      "contentOnlyCases": 3,
       "outcomes": {
-        "reference": 17,
-        "not_matched": 3,
+        "reference": 18,
+        "not_matched": 2,
         "budget_excluded": 3,
         "not_explored": 1
       },
-      "optionalBytes": 2099
+      "optionalBytes": 1697
     },
     "zero-config": {
       "cases": 19,
-      "pass": 11,
+      "pass": 15,
       "metrics": {
         "precisionAt5": {
-          "mean": 0.7666666666666667,
-          "n": 15,
-          "na": 4
+          "mean": 0.9285714285714286,
+          "n": 14,
+          "na": 5
         },
         "recallAt5": {
-          "mean": 0.7666666666666667,
+          "mean": 0.8333333333333334,
           "n": 15,
           "na": 4
         },
         "mrr": {
-          "mean": 0.8,
+          "mean": 0.8666666666666667,
           "n": 15,
           "na": 4
         },
         "postBudgetRecall": {
-          "mean": 0.6555555555555554,
+          "mean": 0.7222222222222221,
           "n": 15,
           "na": 4
         },
@@ -1738,22 +1628,22 @@
       },
       "noRelevantMisRetrieval": {
         "cases": 4,
-        "casesWithFalseRetrieval": 3,
-        "rate": 0.75
+        "casesWithFalseRetrieval": 1,
+        "rate": 0.25
       },
       "forbiddenHits": {
         "unauthorized": 0,
         "stale": 0,
-        "irrelevant": 5
+        "irrelevant": 0
       },
-      "contentOnlyCases": 6,
+      "contentOnlyCases": 3,
       "outcomes": {
-        "reference": 13,
-        "not_matched": 3,
+        "reference": 14,
+        "not_matched": 2,
         "budget_excluded": 3,
         "not_explored": 1
       },
-      "optionalBytes": 1747
+      "optionalBytes": 1345
     },
     "configured": {
       "cases": 3,
