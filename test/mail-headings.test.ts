@@ -11,7 +11,8 @@ import type { Message } from "../src/mailbox.js";
 import { extractKeywords, MAX_KEYWORDS, MEMORY_RETRIEVAL_DEFAULTS } from "../src/memory-retrieval.js";
 import { memoryRetrievalQuery } from "../src/memory-retrieval-context.js";
 import type { Plan } from "../src/plan.js";
-import { taskMessageBody } from "../src/task.js";
+import { followupAcceptance } from "../src/run-session.js";
+import { followupMessageBody, taskMessageBody } from "../src/task.js";
 import { CTX_EVAL_CASES } from "./ctx-eval/fixtures.js";
 import { makeEnv, plainMemorySnapshot, write } from "./helpers.js";
 
@@ -105,6 +106,31 @@ describe("mail structure (AC2, AC4)", () => {
 
     it("keeps a real title that uses a heading word", () => {
       expect(deliver(`# Scope cleanup\n\n${TASK_MAIL}`, inline)).toEqual(["scope", "cleanup", "quartz", "none"]);
+    });
+  });
+
+  describe.each([["without", false], ["with", true]] as const)("user follow-up as delivered, %s earlier steps", (_name, hasSteps) => {
+    const followupQuery = (text: string) => {
+      const body = followupMessageBody({
+        text, hasSteps, acceptance: followupAcceptance("/run/task.md"),
+        taskFile: "/run/task.md", reportFile: "/run/done-1.md", handoffLine: " The handoff notes written for follow-ups are in `/shared/index.md`.",
+      });
+      const subject = text.split("\n").find((l) => l.trim())!.slice(0, 80);
+      return memoryRetrievalQuery([{ meta: { from: "user", type: "task", subject }, body: body.trim() } as unknown as Message]);
+    };
+
+    it("keeps the user's ordinary Markdown headings and drops the wrapper", () => {
+      expect(extractKeywords(followupQuery("# Release\n## Scope\nquartz"))).toEqual(["release", "scope", "quartz"]);
+      expect(extractKeywords(followupQuery("## Scope\nquartz"))).toEqual(["scope", "quartz"]);
+      expect(extractKeywords(followupQuery("quartz"))).toEqual(["quartz"]);
+    });
+
+    it("keeps those headings when the query also carries a fully structured original task", () => {
+      expect(extractKeywords(`${TASK_MAIL}\n${followupQuery("# Release\n## Scope\nbasalt")}`)).toEqual(["quartz", "none", "release", "scope", "basalt"]);
+    });
+
+    it("drops the headings of a follow-up that is itself fully structured", () => {
+      expect(extractKeywords(followupQuery(TASK_MAIL))).toEqual(["quartz", "none"]);
     });
   });
 

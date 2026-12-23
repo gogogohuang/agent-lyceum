@@ -152,6 +152,26 @@ export function taskMessageBody(task: PreparedTask): { subject: string; body: st
   };
 }
 
+const FOLLOWUP_HEAD = "## Goal\n";
+const FOLLOWUP_ACCEPTANCE = "\n\n## Acceptance criteria\n";
+const FOLLOWUP_UPSTREAM = "\n\n## Scope\nThis run's earlier work and files.\n\n## Upstream\nThe previous final report is in `";
+
+/** The mail body that wraps a user's follow-up in the required task sections. */
+export function followupMessageBody(f: { text: string; acceptance: string; taskFile: string; reportFile: string; handoffLine: string; hasSteps: boolean }): string {
+  const progress = f.hasSteps
+    ? "\n## Progress\nThe earlier checklist stays in the progress; your `## Steps` lists only this follow-up's steps, which are shown after it.\n"
+    : "";
+  return `${FOLLOWUP_HEAD}${f.text.trimEnd()}${FOLLOWUP_ACCEPTANCE}${f.acceptance}${FOLLOWUP_UPSTREAM}${f.reportFile}\`; the original task is in \`${f.taskFile}\`.${f.handoffLine}\n${progress}`;
+}
+
+/** The user's own text inside a `followupMessageBody`, or undefined when `body` is not one. */
+export function followupText(body: string): string | undefined {
+  // Last occurrences: the text itself may quote an earlier follow-up.
+  const upstream = body.lastIndexOf(FOLLOWUP_UPSTREAM);
+  const acceptance = upstream < 0 ? -1 : body.lastIndexOf(FOLLOWUP_ACCEPTANCE, upstream);
+  return body.startsWith(FOLLOWUP_HEAD) && acceptance >= 0 ? body.slice(FOLLOWUP_HEAD.length, acceptance) : undefined;
+}
+
 /** Warn-only lint for task FILES: does it say how the work is checked? Headings only; fenced code does not count. */
 export function lintTaskContent(content: string): string[] {
   const headings: string[] = [];

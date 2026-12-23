@@ -6,7 +6,7 @@ import type { ContextItem } from "../packages/lyceum-ctx-tool/src/core/context-s
 import { stripMailHeadings } from "../packages/lyceum-ctx-tool/src/core/message-sections.js";
 import type { Message } from "./mailbox.js";
 import type { MemoryRetrievalResult, RetrievedMemory } from "./memory-retrieval.js";
-import { taskSubject } from "./task.js";
+import { followupText, taskSubject } from "./task.js";
 
 /** Prefix for retrieved optional items (distinct from required `memory:<dir>` index ids). */
 export const MEMRET_ID_PREFIX = "memret:";
@@ -74,13 +74,16 @@ export function memoryRetrievalItems(result: MemoryRetrievalResult, mode?: "wake
 /**
  * Subject + body of one mail without its structural headings. A user's text is free Markdown sent as a `task`, so it must
  * show the complete structure; its subject is taken from its first line, so that goes too when the line was such a heading.
+ * A follow-up is judged by the user's own text, without the sections the dispatcher wraps around it.
  */
-function mailQuery({ meta }: Message, text: string): string {
+function mailQuery({ meta }: Message, raw: string): string {
   const user = meta.from === "user";
+  const text = (user ? followupText(raw) : undefined) ?? raw;
   const body = stripMailHeadings(text, user ? undefined : meta.type);
   const first = taskSubject(text);
-  if (user && first === taskSubject(meta.subject) && first !== taskSubject(body)) return body;
-  return `${meta.subject}\n${body}`;
+  const derived = user && first === taskSubject(meta.subject) && first !== taskSubject(body);
+  // The headings left are content. Unmark them, so text joined to this query later cannot complete a mail structure with them.
+  return (derived ? body : `${meta.subject}\n${body}`).replace(/^#{1,6}[ \t]+/gm, "");
 }
 
 /**
