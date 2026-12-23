@@ -127,6 +127,14 @@ else if (process.env.FAKE_SCRIPT) {
   }
   if (step.sleep) sleepForever();
   else {
+    // `evidence: true`: answer a structured review with the evidence line its prompt asks for.
+    const target = step.evidence ? /^Review target JSON: (.+)$/m.exec(prompt) : null;
+    if (target) {
+      const data = JSON.parse(target[1]);
+      data.checks = data.required.map((id) => ({ id, result: "pass", ref: "verify:1" }));
+      data.findings = Array.from(step.result.matchAll(/^FINDING:/gm), () => "src/web/new.txt:1");
+      step.result = step.result.replace("REVIEW_VERDICT:", `REVIEW_EVIDENCE: ${JSON.stringify(data)}\nREVIEW_VERDICT:`);
+    }
     for (const m of step.mail ?? []) sendMail(m);
     finish(step.result);
   }

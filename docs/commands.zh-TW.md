@@ -152,7 +152,7 @@ agent 設有 `fallback` 備援鏈（見[備援模型](configuration.zh-TW.md#備
 新建的 Solo pipeline run 會在 run 目錄保存經遮罩的實作與審查輸入快照。金鑰也在目錄內，請保護整個目錄。resume 會核對需求、權限、審查紀錄與進度證據。新增指令請用 follow-up。`eval tasks` 顯示紀錄狀態。clear 會移除快照，留下標示過期的索引，tidy 不會整理該索引。詳見[復原與留存](specs/38-solo-recovery.md)。
 
 1. **classify 與 assemble。** 第一次可寫 wake 將選擇與基準存入 `runs/<id>/plan.json`，模型原文存入 `plan.raw.txt`。每次 wake 都重新讀取 persona、技能與記憶。任務或後續指令的 `persona:`、`skills:` 優先。分類結果不會因 `resume` 改變，沿用時在 classify 事件記錄 `reused: true`。
-2. **implement。** agent 工作並送出 `done`；`verify` 指令照一般 run 在接受報告前先跑。
+2. **implement。** agent 工作並送出 `done`；`verify` 指令照一般 run 在接受報告前先跑。agent 不自行 commit（Codex sandbox 會拒絕寫入共用的 `.git`）：run 結束時由 dispatcher 提交檔案，審查讀的就是該 commit。solo 報告若不是 `completed` 且提到 Git 寫入被拒，會退回一次，讓 agent 說明是否還有其他未完成的工作。下一份報告即為準：`completed` 仍須通過 `verify` 與審查，`partial` 則維持 `partial`，不啟動審查。
 3. **review。** 由設定的 `solo.pipeline.reviewer`（唯讀、全新的 instance；使用實作者未用於寫入的 runtime）審查確切的 head。最多 `max_review_rounds` 次（1 或 2，預設 2）。
 4. **fix。** 只把驗收範圍內的阻擋問題交給實作者。審查次數用完就交由人處理。
 
