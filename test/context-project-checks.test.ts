@@ -30,7 +30,10 @@ it("runs both standalone package checks in CI after dependency installation", ()
   const action = "./.github/actions/check-node";
   expect(workflow.jobs.test.strategy.matrix.node).toEqual([22, 24]);
   expect(workflow.jobs.test.steps).toContainEqual(expect.objectContaining({ uses: action, with: { node: expect.stringContaining("matrix.node") } }));
-  const mac = workflow.jobs.macos;
+  expect(workflow.jobs.macos).toBeUndefined();
+  const manual = parse(fs.readFileSync(path.join(root, ".github/workflows/manual-macos.yml"), "utf8"));
+  expect(Object.keys(manual.on)).toEqual(["workflow_dispatch"]);
+  const mac = manual.jobs.macos;
   expect(mac["runs-on"]).toBe("macos-latest");
   expect(mac.steps.filter((s: { uses?: string }) => s.uses === action).map((s: { with: { node: number } }) => s.with.node)).toEqual([22, 24]);
   expect(mac.steps).toContainEqual(expect.objectContaining({ id: "node22", "continue-on-error": true }));
