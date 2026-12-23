@@ -16,8 +16,14 @@ permissions:
   id-token: write # npm Trusted Publishing 與 provenance
 
 jobs:
-  publish:
+  macos:
     if: ${{ startsWith(github.event.release.tag_name, 'ctx-v') }}
+    uses: ./.github/workflows/release-macos.yml
+    permissions:
+      contents: read
+
+  publish:
+    needs: macos
     runs-on: ubuntu-latest
     environment: npm
     steps:

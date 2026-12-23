@@ -1,9 +1,12 @@
 name: Check Node
-description: Install dependencies and run the complete project and standalone package checks
+description: Install dependencies and run full or platform-specific checks
 inputs:
   node:
     description: Node.js major version
     required: true
+  platform-only:
+    description: Run only the macOS platform suites and installed package checks
+    default: 'false'
 runs:
   using: composite
   steps:
@@ -15,21 +18,30 @@ runs:
       run: pnpm install --frozen-lockfile # prepare 會一併 build
     - shell: bash
       run: pnpm --dir web install --frozen-lockfile
-    - shell: bash
+    - if: inputs.platform-only != 'true'
+      shell: bash
       run: pnpm --dir web typecheck
     - shell: bash
       run: pnpm --dir web build
-    - shell: bash
+    - if: inputs.platform-only != 'true'
+      shell: bash
       run: pnpm run check:docs
-    - shell: bash
+    - if: inputs.platform-only != 'true'
+      shell: bash
       run: pnpm run lint
-    - shell: bash
+    - if: inputs.platform-only != 'true'
+      shell: bash
       run: pnpm run typecheck # includes the mod's pure logic
-    - shell: bash
+    - if: inputs.platform-only != 'true'
+      shell: bash
       run: pnpm test # includes the mod's pure-logic tests
+    - if: inputs.platform-only == 'true'
+      shell: bash
+      run: bash scripts/test-macos.sh
     - shell: bash
       run: pnpm run check:pack # `pnpm install` already ran `prepare`, which builds
-    - shell: bash
+    - if: inputs.platform-only != 'true'
+      shell: bash
       run: npm --prefix packages/lyceum-ctx-tool run typecheck
     - shell: bash
       run: npm --prefix packages/lyceum-ctx-tool run check:pack
