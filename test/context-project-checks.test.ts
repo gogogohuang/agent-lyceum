@@ -35,6 +35,7 @@ it("runs both standalone package checks in CI after dependency installation", ()
   expect(mac.steps.filter((s: { uses?: string }) => s.uses === action).map((s: { with: { node: number } }) => s.with.node)).toEqual([22, 24]);
   expect(mac.steps).toContainEqual(expect.objectContaining({ id: "node22", "continue-on-error": true }));
   expect(mac.steps.at(-1)).toMatchObject({ if: "steps.node22.outcome == 'failure'", run: "exit 1" });
+  expect(mac.steps.filter((s: { uses?: string }) => s.uses === action).map((s: { with: Record<string, boolean> }) => s.with["platform-only"])).toEqual([true, true]);
   const checks = parse(fs.readFileSync(path.join(root, action, "action.yml"), "utf8"));
   const commands = checks.runs.steps.flatMap((step: { run?: string }) => step.run ? [step.run] : []);
   const install = commands.findIndex((command: string) => command.startsWith("pnpm install --frozen-lockfile"));
@@ -43,6 +44,31 @@ it("runs both standalone package checks in CI after dependency installation", ()
     "npm --prefix packages/lyceum-ctx-tool run typecheck",
     "npm --prefix packages/lyceum-ctx-tool run check:pack",
   ]));
+});
+
+it("requires both full macOS checks before either npm publish", () => {
+  const workflow = (name: string) => parse(fs.readFileSync(path.join(root, ".github/workflows", name), "utf8"));
+  for (const name of ["npm-publish.yml", "npm-publish-ctx.yml"]) {
+    const { jobs } = workflow(name);
+    expect(jobs.publish.needs).toBe("macos");
+    expect(jobs.macos.uses).toBe("./.github/workflows/release-macos.yml");
+  }
+  const { steps } = workflow("release-macos.yml").jobs.macos;
+  expect(steps.filter((s: { uses?: string }) => s.uses === "./.github/actions/check-node")
+    .map((s: { with: unknown }) => s.with)).toEqual([{ node: 22 }, { node: 24 }]);
+  expect(steps.at(-1)).toMatchObject({ if: "steps.node22.outcome == 'failure'", run: "exit 1" });
+});
+
+it("keeps host platform branches in the macOS suites", () => {
+  const script = fs.readFileSync(path.join(root, "scripts/test-macos.sh"), "utf8");
+  const suites = script.split("suites=(")[1].split(")")[0].replace(/#.*/g, "").split(/\s+/);
+  for (const file of fs.readdirSync(path.join(root, "test"))) {
+    if (!file.endsWith(".test.ts")) continue;
+    const source = fs.readFileSync(path.join(root, "test", file), "utf8");
+    if (/process\.platform/.test(source)) {
+      expect(suites, file).toContain(file.replace(".test.ts", ""));
+    }
+  }
 });
 
 it("applies Biome lint to the published entry point and the standalone source", () => {
