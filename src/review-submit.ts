@@ -19,6 +19,7 @@ import { collectFacts, type FactsProblem } from "./review-facts.js";
 import { atomicWrite, isRealDir } from "./fs-util.js";
 import { checkVerdict, countFindings, parseFindings } from "./review-findings.js";
 import { buildReviewPrompt, diffOrUndefined } from "./review-input.js";
+import { reviewPreflight } from "./review-preflight.js";
 import { appendEntry, attemptsFor, deliveryEntries, LedgerCorruptError, type LedgerEntry, ledgerPath, LedgerEntrySchema, readLedger, ReviewLimitError } from "./review-ledger.js";
 
 /** Why a review is not sent (spec 35 G-02, G-03, G-08, G-09, G-10): the reviewer is never called. */
@@ -103,41 +104,13 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
   if (c.implAgents.includes(o.reviewer)) {
     return no("reviewer-is-implementer", `${o.reviewer} worked on run ${run.id} (its agents: ${c.implAgents.join(", ")}), so its review would not be independent. Pick a reviewer that did not work on the run.`);
   }
-  if (c.problem?.reason === "not-git") return no("not-git", `${c.problem.detail}. Reviews need a git repository with commits.`);
-  const { head, base } = c;
-  if (!head || !base) return no("not-committed", `Run ${run.id} has no committed result branch, so there is nothing fixed to review. Finish the run so it commits its work, then submit again.`);
-  if (run.branchTip !== head) {
-    return no("head-moved", `The result branch is at ${run.branchTip ?? "(missing)"}, not at the run's head ${head}. Review only what the run committed: put the branch back, or record the new commit with a follow-up run.`);
-  }
-  if (c.facts.ledger.corrupt) return no("ledger-corrupt", `The review ledger (${ledgerPath(o.home, o.project)}) has a line that does not parse. Fix or remove that line first.`);
-  if (c.policy.verifyRequired) {
-    const v = run.verify;
-    if (!v?.passed || !v.diffHash) return no("verify-missing", `Run ${run.id} has no passing verify bound to a tree. Let the run's verify pass on the committed work, then submit again. Verify runs only when the run reports \`completed\` (a run that reported \`partial\` skips it): there is no command that only re-runs verify, so resume the run with a follow-up that ends \`completed\`, then submit again.`);
-    if (run.headTree !== v.diffHash) {
-      return no("verify-stale", `Verify ran on tree ${v.diffHash}, but head ${head} has tree ${run.headTree ?? "(unknown)"}: files changed during or after verify. There is no command that only re-runs verify: resume the run with a follow-up that ends \`completed\`, then submit again.`);
-    }
-  }
-  if (c.problem) return no(c.problem.reason, `${c.problem.detail}`);
+  const ready = reviewPreflight(c, run, ledgerPath(o.home, o.project));
+  if (!ready.ok) return no(ready.reason, ready.detail);
+  const { head, base, changesRequested, workflow } = ready;
   const solo = c.facts.solo;
   const structured = Boolean(solo || o.structured);
-  if (solo && !c.target) return no("verify-stale", c.verifyError ?? "No verified Solo target");
-  const current = deliveryEntries(c.facts.ledger.entries, run.id, solo?.delivery);
-  const { total, changesRequested } = attemptsFor(current, run.id);
-  if ((solo ? total : changesRequested) >= (solo?.retryLimit ?? 2)) return no("retry-limit", `Run ${run.id} exhausted the review budget (${total} reviews, ${changesRequested} asking for changes). Seek human review. ${solo && !solo.delivery ? "Legacy run without delivery boundaries shares one budget." : ""}`);
-  let workflow: ReturnType<typeof workflowReview>;
-  try {
-    workflow = workflowReview(c.runDir, c.state, head, c.projectDir, current);
-  } catch (error) {
-    return no("verify-stale", firstLine(error));
-  }
-  if (solo && !workflow && current.some(e => e.head === head && e.verdict !== "pass")) {
-    return no("verify-stale", "This head was rejected. Fix the change and verify a new head before review.");
-  }
-  if (c.policy.crossRuntimeRequired) {
-    if (!c.implRuntime) return no("runtime-policy", `A reviewer on another runtime is required, but run ${run.id} recorded no successful writing wake, so its runtimes are unknown.`);
-    if (c.implRuntimes.includes(reviewerRuntime)) {
-      return no("runtime-policy", `A cross-runtime review is required (verify.cross_runtime or verify.require_solo_review); run ${run.id} ran on ${c.implRuntime} and ${o.reviewer} is configured on ${reviewerRuntime}. Pick a reviewer on another runtime.`);
-    }
+  if (c.policy.crossRuntimeRequired && c.implRuntimes.includes(reviewerRuntime)) {
+    return no("runtime-policy", `A cross-runtime review is required (verify.cross_runtime or verify.require_solo_review); run ${run.id} ran on ${c.implRuntime} and ${o.reviewer} is configured on ${reviewerRuntime}. Pick a reviewer on another runtime.`);
   }
 
   const requirements = c.requirements;

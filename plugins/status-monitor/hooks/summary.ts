@@ -86,6 +86,7 @@ export function transition(prev: Report | null, next: Report | null): string | u
   if (a && a.run_id === b.run_id) {
     if (a.state === 'running' && b.state === 'interrupted') return `agent-lyceum 執行 ${b.run_id} 已中斷`
     if (a.state === 'running' && b.state === 'ended') return `agent-lyceum 執行 ${b.run_id}：${runLabel(b)}`
+    if (a.review_status === 'pending' && b.state === 'ended' && b.review_status !== 'pending') return `agent-lyceum 執行 ${b.run_id}：${runLabel(b)}`
     const seen = a.wakes.length
     const bad = b.wakes.slice(seen).find(w => !w.ok)
     if (bad) return `${bad.agent} 第 ${bad.round} 輪失敗${bad.error ? `：${bad.error.slice(0, 80)}` : ''}`

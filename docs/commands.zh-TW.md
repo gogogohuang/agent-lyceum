@@ -248,7 +248,7 @@ domains:
 
 **用法:** `status [-p name] [--monitor]`
 
-顯示 agent、未讀信件、目前正在執行的 agent（耗時、處理中的信件）、上次執行（任務來源、輪數、結束原因、output token 數）。`Needs review:` 區塊列出專案中以 `completed` 結束、但仍需人工審查的 run（`review` 為 `exhausted`、`fail`、`skipped`，或設有 `needs_human_review`），含 run id、審查結果與原因。只因缺少跨 runtime 審查而 `partial` 的 Solo run 顯示「待審查」；目前 head 通過 `review gate` 時顯示「已完成」。審查被拒或失效，以及其他原因的 `partial`，仍顯示「部分完成」。紀錄的 `outcome` 維持 `partial`；`--json` 另有 `review_status`（`pending` 或 `passed`）。
+顯示 agent、未讀信件、目前正在執行的 agent（耗時、處理中的信件）、上次執行（任務來源、輪數、結束原因、output token 數）。`Needs review:` 區塊列出專案中以 `completed` 結束、但仍需人工審查的 run（`review` 為 `exhausted`、`fail`、`skipped`，或設有 `needs_human_review`），含 run id、審查結果與原因。只因缺少跨 runtime 審查而 `partial`、且目前 head 可以送審（verify 仍相符、分支未移動、審查次數未用完）的 Solo run 顯示「待審查」；目前 head 通過 `review gate` 時顯示「已完成」。審查被拒或失效，以及其他原因的 `partial`，仍顯示「部分完成」。紀錄的 `outcome` 維持 `partial`；`--json` 另有 `review_status`（`pending` 或 `passed`）。
 
 選項：
 

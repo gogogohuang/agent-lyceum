@@ -97,4 +97,7 @@ test('solo review status updates the label and pane without changing partial', (
   const passed = run({ ...pending, review_status: 'passed' })
   expect(runLabel(passed)).toBe('已完成')
   expect(isOpen(passed)).toBe(false)
+  expect(transition(rep(pending), rep(pending))).toBe(undefined)
+  expect(transition(rep(pending), rep(passed))).toContain('已完成')
+  expect(transition(rep(pending), rep(run({ ...pending, review_status: undefined })))).toContain('部分完成')
 })

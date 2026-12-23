@@ -1,0 +1,49 @@
+import type { CollectedFacts } from "./review-facts.js";
+import { attemptsFor, deliveryEntries } from "./review-ledger.js";
+import type { SubmitRefusal } from "./review-submit.js";
+import { workflowReview } from "./solo-evidence-proof.js";
+
+export type ReviewPreflight =
+  | { ok: true; head: string; base: string; changesRequested: number; workflow: ReturnType<typeof workflowReview> }
+  | { ok: false; reason: SubmitRefusal; detail: string };
+
+/**
+ * Everything about a run, apart from who reviews it, that must hold before a review can be sent. `review submit` refuses with this
+ * reason; the status display calls a run "waiting for review" only when this passes. Read-only.
+ */
+export function reviewPreflight(c: CollectedFacts, run: NonNullable<CollectedFacts["facts"]["run"]>, ledgerFile: string): ReviewPreflight {
+  const no = (reason: SubmitRefusal, detail: string): ReviewPreflight => ({ ok: false, reason, detail });
+  if (c.problem?.reason === "not-git") return no("not-git", `${c.problem.detail}. Reviews need a git repository with commits.`);
+  const { head, base } = c;
+  if (!head || !base) return no("not-committed", `Run ${run.id} has no committed result branch, so there is nothing fixed to review. Finish the run so it commits its work, then submit again.`);
+  if (run.branchTip !== head) {
+    return no("head-moved", `The result branch is at ${run.branchTip ?? "(missing)"}, not at the run's head ${head}. Review only what the run committed: put the branch back, or record the new commit with a follow-up run.`);
+  }
+  if (c.facts.ledger.corrupt) return no("ledger-corrupt", `The review ledger (${ledgerFile}) has a line that does not parse. Fix or remove that line first.`);
+  if (c.policy.verifyRequired) {
+    const v = run.verify;
+    if (!v?.passed || !v.diffHash) return no("verify-missing", `Run ${run.id} has no passing verify bound to a tree. Let the run's verify pass on the committed work, then submit again. Verify runs only when the run reports \`completed\` (a run that reported \`partial\` skips it): there is no command that only re-runs verify, so resume the run with a follow-up that ends \`completed\`, then submit again.`);
+    if (run.headTree !== v.diffHash) {
+      return no("verify-stale", `Verify ran on tree ${v.diffHash}, but head ${head} has tree ${run.headTree ?? "(unknown)"}: files changed during or after verify. There is no command that only re-runs verify: resume the run with a follow-up that ends \`completed\`, then submit again.`);
+    }
+  }
+  if (c.problem) return no(c.problem.reason, `${c.problem.detail}`);
+  const solo = c.facts.solo;
+  if (solo && !c.target) return no("verify-stale", c.verifyError ?? "No verified Solo target");
+  const current = deliveryEntries(c.facts.ledger.entries, run.id, solo?.delivery);
+  const { total, changesRequested } = attemptsFor(current, run.id);
+  if ((solo ? total : changesRequested) >= (solo?.retryLimit ?? 2)) return no("retry-limit", `Run ${run.id} exhausted the review budget (${total} reviews, ${changesRequested} asking for changes). Seek human review. ${solo && !solo.delivery ? "Legacy run without delivery boundaries shares one budget." : ""}`);
+  let workflow: ReturnType<typeof workflowReview>;
+  try {
+    workflow = workflowReview(c.runDir, c.state, head, c.projectDir, current);
+  } catch (error) {
+    return no("verify-stale", String((error as Error)?.message ?? error).split("\n")[0] ?? "");
+  }
+  if (solo && !workflow && current.some(e => e.head === head && e.verdict !== "pass")) {
+    return no("verify-stale", "This head was rejected. Fix the change and verify a new head before review.");
+  }
+  if (c.policy.crossRuntimeRequired && !c.implRuntime) {
+    return no("runtime-policy", `A reviewer on another runtime is required, but run ${run.id} recorded no successful writing wake, so its runtimes are unknown.`);
+  }
+  return { ok: true, head, base, changesRequested, workflow };
+}

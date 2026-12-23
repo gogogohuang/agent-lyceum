@@ -56,8 +56,8 @@ async function apply($: EngineInterface, t: Target, report: Report, seen: Record
     const key = `${t.key}|${id}`
     const note = tagToast(transition(last.get(key) ?? null, r), r.project.name, several)
     if (note) $.ui.toast(note)
-    // Only a running task can change state under us; the toast needs its previous report.
-    if (r.run?.state === 'running') last.set(key, r)
+    // Only a running task, or one waiting for its review, can change state under us; the toast needs its previous report.
+    if (r.run?.state === 'running' || r.run?.review_status === 'pending') last.set(key, r)
     else last.delete(key)
     if (r.run && isOpen(r.run)) runs[id] = r // finished: toast once, then drop
   }
