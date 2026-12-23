@@ -18,6 +18,7 @@ jobs:
         node: [22, 24]
     steps:
       - uses: actions/checkout@v7
+      - run: bash test/release-ci.sh
       - uses: pnpm/action-setup@v6
       - uses: ./.github/actions/check-node
         with:

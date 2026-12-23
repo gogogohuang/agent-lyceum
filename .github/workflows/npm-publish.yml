@@ -11,6 +11,7 @@ on:
     types: [published]
 
 permissions:
+  actions: read
   contents: read
   id-token: write # npm Trusted Publishing 與 provenance
 
@@ -28,6 +29,10 @@ jobs:
     environment: npm
     steps:
       - uses: actions/checkout@v7
+      - name: Require first-pass main CI for the release commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/check-release-ci.sh
       - uses: pnpm/action-setup@v6 # 版本取自 package.json 的 packageManager
       - uses: actions/setup-node@v7
         with:
