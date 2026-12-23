@@ -33,12 +33,13 @@ it("runs both standalone package checks in CI after dependency installation", ()
   expect(workflow.jobs.macos).toBeUndefined();
   const manual = parse(fs.readFileSync(path.join(root, ".github/workflows/manual-macos.yml"), "utf8"));
   expect(Object.keys(manual.on)).toEqual(["workflow_dispatch"]);
+  expect(manual.on.workflow_dispatch.inputs.full).toMatchObject({ type: "boolean", default: false });
   const mac = manual.jobs.macos;
   expect(mac["runs-on"]).toBe("macos-latest");
   expect(mac.steps.filter((s: { uses?: string }) => s.uses === action).map((s: { with: { node: number } }) => s.with.node)).toEqual([22, 24]);
   expect(mac.steps).toContainEqual(expect.objectContaining({ id: "node22", "continue-on-error": true }));
   expect(mac.steps.at(-1)).toMatchObject({ if: "steps.node22.outcome == 'failure'", run: "exit 1" });
-  expect(mac.steps.filter((s: { uses?: string }) => s.uses === action).map((s: { with: Record<string, boolean> }) => s.with["platform-only"])).toEqual([true, true]);
+  expect(mac.steps.filter((s: { uses?: string }) => s.uses === action).map((s: { with: Record<string, unknown> }) => s.with["platform-only"])).toEqual([expect.stringContaining("!inputs.full"), expect.stringContaining("!inputs.full")]);
   const checks = parse(fs.readFileSync(path.join(root, action, "action.yml"), "utf8"));
   const commands = checks.runs.steps.flatMap((step: { run?: string }) => step.run ? [step.run] : []);
   const install = commands.findIndex((command: string) => command.startsWith("pnpm install --frozen-lockfile"));

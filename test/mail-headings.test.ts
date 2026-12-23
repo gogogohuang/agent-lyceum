@@ -61,7 +61,7 @@ describe("mail structure (AC2, AC4)", () => {
     for (const word of HEADING_WORDS) expect(found(word), word).toEqual(["body.md"]);
     expect(found("quartz")).toEqual(["a.md"]);
     expect(found("basalt")).toEqual(["b.md"]);
-  });
+  }, 90_000); // macOS spawns a helper per search; 12 searches take about 20 s on CI
 
   it("keeps the same headings searchable in ordinary Markdown", () => {
     memory({
