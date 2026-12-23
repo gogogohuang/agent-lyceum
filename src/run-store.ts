@@ -157,6 +157,8 @@ export interface RunState {
   verification?: string;
   /** How many `done` mails were sent back because they broke the completion contract. */
   done_rejections?: number;
+  /** Solo: source id of the `done` sent back because it mentioned a refused Git write (once per segment, reset at reopen). */
+  commit_block?: string;
   /** Solo pipeline: how the independent review ended. Absent when the pipeline did not run. `completed` alone does not mean reviewed. */
   review?: "pass" | "exhausted" | "fail" | "skipped";
   /** Solo pipeline: a person has to look at this delivery before it is merged. */
@@ -330,6 +332,7 @@ const WireState = z
     outcome_note: z.string().optional(),
     verification: z.string().optional(),
     done_rejections: nonNeg.optional(),
+    commit_block: z.string().optional(),
     review: z.enum(["pass", "exhausted", "fail", "skipped"]).optional(),
     needs_human_review: z.boolean().optional(),
     review_reason: z.string().optional(),

@@ -27,6 +27,7 @@ import { type InstanceContainment, instanceContainment } from "./instance-contai
 import { DEFAULT_MAX_INSTANCES, assertInstancesResumable, heldStallKey, instanceCap, ownersOf, parseSlotName, planAssignments, roleOfName, type HeldMsg } from "./instances.js";
 import { abandonClaim, attemptLogDir, sourceIdOf, beginAttempt, claimMessages, commitClaim, fault, finishAttempt, loadClaim, markOutputReady, openClaimStatusOf, parkOutbox, previousClaim, recoverRunMail, setClaimReadOnly, RouteJournal, type AttemptRecord, type ClaimRecord } from "./message-store.js";
 import { createRunLog } from "./run-log.js";
+import { COMMIT_BLOCK_REPLY, mentionsCommitBlock } from "./commit-block.js";
 import { endOutcome, resolveDoneOutcome } from "./run-outcome.js";
 import { crossRuntimeBlock, SOLO_REVIEW_PENDING, soloGatePrompt } from "./review-gate.js";
 import { unboundCommands } from "./task-bind.js";
@@ -525,6 +526,7 @@ export class RunSession {
         }
         state.result_branch = undefined;
         state.done_rejections = 0;
+        state.commit_block = undefined;
         state.verify_rejections = undefined;
         state.verify_rejected = undefined;
         // The progress so far stays shown: the follow-up's own steps are added after it.
@@ -2133,6 +2135,26 @@ export class RunSession {
         contract = undefined;
       }
     }
+    // A solo agent that could not write `.git` may call finished work partial. Only the agent knows whether anything else is left, so it is
+    // asked once and its next report stands: nothing here turns a report into `completed`.
+    if (route.done && contract && contract.missing.length === 0 && contract.outcome !== "completed" && this.asksCommitBlock(route.done)) {
+      const source = sourceIdOf(route.done.from, route.done.file);
+      // Saved before the mail goes out, so a replay of the same file after a crash sends it back again instead of accepting it.
+      state.commit_block = source;
+      this.saveState();
+      deliverOnce(project, this.journal(), `commit-block:${source}`, {
+        from: "dispatcher",
+        to: project.lead,
+        type: "failure",
+        subject: "The dispatcher commits your work",
+        body: COMMIT_BLOCK_REPLY,
+      });
+      rejectDone(route.done.file);
+      say(`  done report sent back to ${project.lead}: it could not commit, which the dispatcher does; asking whether anything else is left`);
+      log("done-rejected", { gate: "commit-block", outcome: contract.outcome });
+      route.done = undefined;
+      contract = undefined;
+    }
     let gateFailure: { note: string } | undefined;
     if (route.done && contract && contract.missing.length === 0 && contract.outcome === "completed") {
       const head = project.solo ? state.review_target?.head : undefined;
@@ -2311,6 +2333,15 @@ export class RunSession {
       this.endReason = failed.name === project.lead ? "lead_failed" : "agent_failed";
       return;
     }
+  }
+
+  /** Whether this solo report goes back once over a refused Git write. Only where the dispatcher commits the work itself (`finishLead`). */
+  private asksCommitBlock(done: NonNullable<RouteResult["done"]>): boolean {
+    const { state, project } = this;
+    if (!project.solo || state.review_target || state.workflow?.readOnlyViolation) return false;
+    if (!this.leadSpace && this.checkoutBranch() === undefined) return false;
+    if (state.commit_block !== undefined && state.commit_block !== sourceIdOf(done.from, done.file)) return false;
+    return mentionsCommitBlock(done.body);
   }
 
   /** Persist the accepted stage before acknowledging its report; a replay delivers the same next-stage mail. */

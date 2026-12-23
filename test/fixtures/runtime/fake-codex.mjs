@@ -3,9 +3,12 @@
 //
 // FAKE_FAIL=<kind>[:<times>]   fail like the real CLI does for that error kind (rate_limit | quota | network | auth | unknown | crash | timeout):
 //                              the first <times> calls fail (counted in FAKE_FAIL_COUNT=<file>, required with <times>), then calls succeed; no <times> = always fail.
-// FAKE_SCRIPT=<file.json>      { "calls": [ { fail?, result? } ... ] }: call N (counted in <file>.count) does what entry N says.
-import { spawn } from "node:child_process";
+// FAKE_SCRIPT=<file.json>      { "calls": [ { fail?, result?, writes?, gitDenied?, mail? } ... ] }: call N (counted in <file>.count) does what entry N says.
+//                              gitDenied: run a real `git add -A` while the shared .git/objects is read-only, as in the Codex sandbox;
+//                              "{GIT_ERROR}" in a mail body becomes what git printed.
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
+import path from "node:path";
 
 const args = process.argv.slice(2);
 if (args[0] === "--version") {
@@ -59,6 +62,27 @@ const succeed = (text = "ok") => {
   ev({ type: "turn.completed", usage: { output_tokens: 1 } });
 };
 
+const deniedGitAdd = () => {
+  const common = spawnSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { encoding: "utf8" }).stdout.trim();
+  const objects = path.join(common, "objects");
+  const dirs = [objects, ...fs.readdirSync(objects).map((d) => path.join(objects, d))].map((dir) => ({ dir, mode: fs.statSync(dir).mode }));
+  for (const { dir } of dirs) fs.chmodSync(dir, 0o555);
+  try {
+    const r = spawnSync("git", ["add", "-A"], { encoding: "utf8" });
+    if (r.status === 0) throw new Error("fake codex: git add was expected to be denied");
+    return r.stderr.trim();
+  } finally {
+    for (const { dir, mode } of dirs) fs.chmodSync(dir, mode);
+  }
+};
+const sendMail = (m, gitError) => {
+  const key = "sandbox_workspace_write.writable_roots=";
+  const roots = JSON.parse(args.find((a) => a.startsWith(key)).slice(key.length));
+  const outbox = roots.find((d) => d.endsWith(path.join("outbox", process.env.AGENT_LYCEUM_AGENT)));
+  const body = m.body.replaceAll("{GIT_ERROR}", gitError);
+  fs.writeFileSync(path.join(outbox, `m${Date.now()}.md`), `---\ntype: ${m.type}\nsubject: r\noutcome: ${m.outcome}\n---\n\n${body}\n`);
+};
+
 const [failKind, failTimes] = (process.env.FAKE_FAIL ?? "").split(":");
 let failing = Boolean(failKind);
 if (failing && failTimes && !process.env.FAKE_FAIL_COUNT) {
@@ -95,6 +119,12 @@ else if (process.env.FAKE_SCRIPT) {
       data.findings = Array.from(step.result.matchAll(/^FINDING:/gm), () => "src/web/new.txt:1");
       step.result = step.result.replace("REVIEW_VERDICT:", `REVIEW_EVIDENCE: ${JSON.stringify(data)}\nREVIEW_VERDICT:`);
     }
+    for (const [rel, content] of Object.entries(step.writes ?? {})) {
+      fs.mkdirSync(path.dirname(path.resolve(rel)), { recursive: true });
+      fs.writeFileSync(rel, content);
+    }
+    const gitError = step.gitDenied ? deniedGitAdd() : "";
+    for (const m of step.mail ?? []) sendMail(m, gitError);
     succeed(step.result);
   }
 } else succeed();

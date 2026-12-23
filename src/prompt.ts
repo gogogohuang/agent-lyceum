@@ -1,5 +1,6 @@
 import { cutUtf8, readFileCapped, readRegularFileCappedNoFollow, isRealDir } from "./fs-util.js";
 import path from "node:path";
+import { SOLO_COMMIT_RULE } from "./commit-block.js";
 import { REQUIRED_SECTIONS } from "./format.js";
 import type { ResolvedAgent, ResolvedProject } from "./config.js";
 import { senderLabel, slotName } from "./instances.js";
@@ -334,7 +335,7 @@ function buildSoloSystemPromptParts(project: ResolvedProject, agent: ResolvedAge
   }
   lines.push(...attrLines("protocol", proposalRules(project, isCall)));
   lines.push(
-    ...attrLines("protocol", ["", "## Rules", ...writeScopeRules(project, agent), ...(isCall ? [] : [`- When the task is to fix a bug, ${REPRODUCE_FIRST}`]), PR_ATTRIBUTION_RULE, NO_DAEMONS_RULE]),
+    ...attrLines("protocol", ["", "## Rules", ...writeScopeRules(project, agent), ...(isCall ? [] : [SOLO_COMMIT_RULE, `- When the task is to fix a bug, ${REPRODUCE_FIRST}`]), PR_ATTRIBUTION_RULE, NO_DAEMONS_RULE]),
   );
   return joinAttributed(lines);
 }
