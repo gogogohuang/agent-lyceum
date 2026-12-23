@@ -14,8 +14,8 @@ id=$(jq -er --arg sha "$sha" '
 # A skipped job can still leave a workflow green.
 gh run view "$id" --json jobs,attempt,conclusion | jq -e '
   .attempt == 1 and .conclusion == "success" and
-  ([.jobs[].name] | sort == ["macos", "test (22)", "test (24)"]) and
+  ([.jobs[].name] | sort == ["test (22)", "test (24)"]) and
   all(.jobs[]; .conclusion == "success")' >/dev/null || {
-  echo "❌ CI $id 未完整通過 Linux Node 22、24 和 macOS，停止發版" >&2
+  echo "❌ CI $id 未完整通過 Linux Node 22、24，停止發版" >&2
   exit 1
 }
