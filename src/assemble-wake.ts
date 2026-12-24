@@ -112,8 +112,14 @@ export function assembleWake(i: AssembleWakeInput): WakeAssembly {
   const memory = i.plan?.choice.memory;
   // Reserve at most a quarter of the keyword budget for hints, even on long mail.
   // Joined words lose their hyphens, so take the alias phrases ("sign-in") along here.
-  const hint = memory?.hint ? retrievalKeywords(memory.hint).slice(0, MAX_KEYWORDS / 4) : [];
-  const query = hint.length ? [...retrievalKeywords(i.query).slice(0, MAX_KEYWORDS - hint.length), ...hint].join(" ") : i.query;
+  const hint = memory?.hint ? retrievalKeywords(memory.hint) : [];
+  const reserved = hint.slice(0, MAX_KEYWORDS / 4);
+  const own = reserved.length ? retrievalKeywords(i.query) : [];
+  // Keywords are lowercase, which would hide proper names, so keep the original text when nothing has to be cut.
+  const fits = hint.length === reserved.length && own.length + hint.length <= MAX_KEYWORDS;
+  const query = !reserved.length ? i.query
+    : fits ? `${i.query}\n${memory!.hint}`
+    : [...own.slice(0, MAX_KEYWORDS - reserved.length), ...reserved].join(" ");
   // An automatically selected project role replaces role context, while explicit and metadata personas remain additive.
   const owner = selected?.inferred && selected.name !== i.agent.name
     ? { ...i.agent, memory: { task: i.agent.memory.task } }

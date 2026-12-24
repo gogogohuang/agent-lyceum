@@ -12,7 +12,7 @@ import {
   search,
   selectContext,
 } from "../packages/lyceum-ctx-tool/src/index.js";
-import type { MemoryRetrievalRules } from "../packages/lyceum-ctx-tool/src/core/memory-retrieval.js";
+import { MEMORY_RETRIEVAL_RULES, type MemoryRetrievalRules } from "../packages/lyceum-ctx-tool/src/core/memory-retrieval.js";
 import { answersFor } from "./ctx-eval/answers.js";
 import { CTX_EVAL_CASES, CTX_EVAL_FIXTURE_VERSION, type EvalCase } from "./ctx-eval/fixtures.js";
 import {
@@ -30,12 +30,16 @@ import { RELEVANCE_CASES, type RelevanceCase } from "./ctx-eval/relevance-cases.
 
 const BASELINE = JSON.parse(fs.readFileSync(fileURLToPath(new URL("./ctx-eval/__baseline__/report.json", import.meta.url)), "utf8")) as EvalReport;
 
-/** `original` is the scorer before #352. Each middle variant changes exactly one variable. `combined` is what ships. */
+/**
+ * `original` is the scorer before #352. The next three change exactly one variable each. `withoutNames` is what #406
+ * shipped; `combined` is what ships now and adds only the proper-name exception.
+ */
 const VARIANTS = {
-  original: { aliases: false, minRelevance: false, excerptBytes: 2048 },
-  aliases: { aliases: true, minRelevance: false, excerptBytes: 2048 },
-  minRelevance: { aliases: false, minRelevance: true, excerptBytes: 2048 },
-  excerpt1024: { aliases: false, minRelevance: false, excerptBytes: 1024 },
+  original: { aliases: false, minRelevance: false, distinctNames: false, excerptBytes: 2048 },
+  aliases: { aliases: true, minRelevance: false, distinctNames: false, excerptBytes: 2048 },
+  minRelevance: { aliases: false, minRelevance: true, distinctNames: false, excerptBytes: 2048 },
+  excerpt1024: { aliases: false, minRelevance: false, distinctNames: false, excerptBytes: 1024 },
+  withoutNames: { aliases: true, minRelevance: true, distinctNames: false, excerptBytes: 2048 },
   combined: undefined,
 } satisfies Record<string, Partial<MemoryRetrievalRules> | undefined>;
 type Variant = keyof typeof VARIANTS;
@@ -135,31 +139,37 @@ describe("#352 on the fixed #359 cases", () => {
       const changed = Object.entries(VARIANTS[name]).filter(([k, v]) => VARIANTS.original[k as keyof typeof VARIANTS.original] !== v);
       expect(changed, name).toHaveLength(1);
     }
+    const added = Object.entries(MEMORY_RETRIEVAL_RULES).filter(([k, v]) => VARIANTS.withoutNames[k as keyof typeof VARIANTS.withoutNames] !== v);
+    expect(added).toEqual([["distinctNames", true]]);
+  });
+
+  it("changes nothing on the fixed cases by adding the proper-name exception", () => {
+    for (const c of CTX_EVAL_CASES) expect(view("combined", c.id), c.id).toEqual(view("withoutNames", c.id));
   });
 
   it("finds the synonym in the top five, through the alias alone", () => {
     const target = "project:memory/auth-flow.md";
-    expect(NAMES.filter((v) => row(v, "synonym-miss").ranked.some((e) => e.id === target))).toEqual(["aliases", "combined"]);
+    expect(NAMES.filter((v) => row(v, "synonym-miss").ranked.some((e) => e.id === target))).toEqual(["aliases", "withoutNames", "combined"]);
     expect(row("original", "synonym-miss").outcomes[target]).toBe("not_matched");
   });
 
   it("returns nothing for no-relevant-memory, through the minimum alone", () => {
-    expect(NAMES.filter((v) => row(v, "no-relevant-memory").ranked.length === 0)).toEqual(["minRelevance", "combined"]);
+    expect(NAMES.filter((v) => row(v, "no-relevant-memory").ranked.length === 0)).toEqual(["minRelevance", "withoutNames", "combined"]);
   });
 
   it("labels a miss and a budget exclusion differently", () => {
     expect(Object.values(row("combined", "optional-budget-exclusion").outcomes)).toContain("budget_excluded");
-    expect(row("combined", "body-only-one-word").outcomes["project:memory/misc.md"]).toBe("low_confidence");
+    expect(row("combined", "body-only-one-word-lowercase").outcomes["project:memory/misc.md"]).toBe("low_confidence");
     expect(row("combined", "semantic-gap").outcomes["project:memory/latency.md"]).toBe("not_matched");
     // Dropped by #352's own rules: low_confidence. Dropped by the #346 rule in every variant: not_matched.
     const deposit = "project:memory/deposit-refund.md";
-    expect(NAMES.filter((v) => row(v, "generic-zh-en-deposit").outcomes[deposit] === "low_confidence")).toEqual(["minRelevance", "combined"]);
+    expect(NAMES.filter((v) => row(v, "generic-zh-en-deposit").outcomes[deposit] === "low_confidence")).toEqual(["minRelevance", "withoutNames", "combined"]);
     for (const v of NAMES) expect(row(v, "generic-zh-deposit-1").outcomes[deposit], v).toBe("not_matched");
     // The label never appears where the minimum is off, nor on anything that was ranked.
     for (const v of NAMES) {
       for (const r of [...reports[v].fixed.cases, ...reports[v].extra.cases]) {
         const low = Object.entries(r.outcomes).filter(([, o]) => o === "low_confidence").map(([id]) => id);
-        if (v !== "minRelevance" && v !== "combined") expect(low, `${v} ${r.id}`).toEqual([]);
+        if (VARIANTS[v]?.minRelevance === false) expect(low, `${v} ${r.id}`).toEqual([]);
         expect(low.filter((id) => r.ranked.some((e) => e.id === id)), `${v} ${r.id}`).toEqual([]);
       }
     }
@@ -204,8 +214,19 @@ describe("#352 on the fixed #359 cases", () => {
 describe("#352 on the extra cases", () => {
   it("improves the alias and generic-word cases, and loses exactly one case", () => {
     const [before, after] = [passing("original", "extra"), passing("combined", "extra")];
-    expect(after.filter((id) => !before.includes(id))).toEqual(["alias-zh-login", "generic-zh-en-deposit"]);
-    expect(before.filter((id) => !after.includes(id))).toEqual(["body-only-one-word"]);
+    expect(after.filter((id) => !before.includes(id))).toEqual([
+      "alias-zh-login", "rare-name-large-corpus", "common-name-large-corpus", "sentence-start-word", "generic-zh-en-deposit",
+    ]);
+    expect(before.filter((id) => !after.includes(id))).toEqual(["body-only-one-word-lowercase"]);
+  });
+
+  it("finds a rare proper name on the first query and brings in nothing else", () => {
+    const [before, after] = [passing("withoutNames", "extra"), passing("combined", "extra")];
+    expect(after.filter((id) => !before.includes(id))).toEqual(["body-only-one-word", "rare-name-large-corpus"]);
+    expect(before.filter((id) => !after.includes(id))).toEqual([]);
+    for (const id of ["body-only-one-word", "rare-name-large-corpus"]) {
+      expect(view("combined", id).ranked, id).toEqual(["project:memory/misc.md=1 content:falcon"]);
+    }
   });
 
   it("shows why the excerpt stays at 2 KiB: 1 KiB fits both sides of a conflict but cuts off later evidence", () => {
@@ -219,7 +240,7 @@ describe("#352 on the extra cases", () => {
 
   it("tells the agent where and why nothing was found, and a second query finds the note (AC5)", () => {
     const rows = followUps();
-    expect(rows.map((r) => r.case)).toEqual(["body-only-one-word", "semantic-gap"]);
+    expect(rows.map((r) => r.case)).toEqual(["body-only-one-word-lowercase", "semantic-gap"]);
     for (const r of rows) {
       expect(r.firstQuery, r.case).toEqual({ found: 0, source: "project:memory", reason: "no_match" });
       expect(r.followUpFound, r.case).toHaveLength(1);
