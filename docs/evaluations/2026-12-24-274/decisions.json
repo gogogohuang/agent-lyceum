@@ -1,0 +1,623 @@
+{
+  "integrity": {
+    "files": 4850,
+    "before": "3f1a28f77ab7ba35820296e8a57e7a3a44747672eab9841912e43dd3674adc9b",
+    "after": "3f1a28f77ab7ba35820296e8a57e7a3a44747672eab9841912e43dd3674adc9b",
+    "changed": 0
+  },
+  "totals": {
+    "reviewed": 29,
+    "activeRecords": 133,
+    "eligibleSources": 0,
+    "excluded": {
+      "missing review digest or record differs from approved source": 100,
+      "invalid or sensitive record": 33
+    },
+    "skippedDecisions": {
+      "delivery gate no-entry": 16,
+      "no saved passing delivery gate": 80,
+      "delivery gate run-failed": 4,
+      "delivery gate not-committed": 1,
+      "delivery gate head-moved": 5
+    }
+  },
+  "decisions": [
+    {
+      "id": "D01",
+      "project": "P08",
+      "cause": "version-changed",
+      "legacyFormat": [
+        "reviewed text has no end marker"
+      ],
+      "evidenceGaps": [
+        "run state",
+        "report backup",
+        "independent review"
+      ],
+      "recoverability": "both versions recoverable",
+      "excludedBecause": "missing review digest or record differs from approved source",
+      "approved": {
+        "sha": "c23ac150da30",
+        "basis": "completed-run outcome in the decision log",
+        "independentReview": false,
+        "endMarker": false,
+        "runPresent": false,
+        "promotionHash": false,
+        "report": false,
+        "reportHasDecision": null,
+        "logCommitted": true,
+        "logVersions": 1,
+        "recoverable": true
+      },
+      "kept": {
+        "sha": "1bb76d011a11",
+        "committed": true
+      },
+      "history": {
+        "versions": [
+          {
+            "date": "2026-12-07",
+            "sha": "c23ac150da30",
+            "matchesApproved": true,
+            "matchesKept": false,
+            "endMarker": false,
+            "edit": {
+              "origin": "none",
+              "changes": null,
+              "evidence": null
+            }
+          },
+          {
+            "date": "2026-12-18",
+            "sha": "1bb76d011a11",
+            "matchesApproved": false,
+            "matchesKept": true,
+            "endMarker": false,
+            "edit": {
+              "origin": "inferred",
+              "changes": {
+                "identical": false,
+                "frontmatter": false,
+                "markerDropped": false,
+                "renamed": [],
+                "added": [
+                  "Alternatives"
+                ],
+                "removed": [],
+                "amended": [],
+                "rewritten": []
+              },
+              "evidence": {
+                "batches": 1,
+                "reportNamesRecord": false,
+                "manifest": "none"
+              }
+            }
+          }
+        ],
+        "everMatched": true,
+        "firstDifference": "2026-12-18",
+        "markerless": false
+      },
+      "changes": {
+        "identical": false,
+        "frontmatter": false,
+        "markerDropped": false,
+        "renamed": [],
+        "added": [
+          "Alternatives"
+        ],
+        "removed": [],
+        "amended": [],
+        "rewritten": []
+      },
+      "probe": {
+        "eligibleAsKept": false,
+        "eligibleAsReviewed": true
+      }
+    },
+    {
+      "id": "D02",
+      "project": "P15",
+      "cause": "version-changed",
+      "legacyFormat": [],
+      "evidenceGaps": [
+        "run state",
+        "independent review"
+      ],
+      "recoverability": "both versions recoverable",
+      "excludedBecause": "missing review digest or record differs from approved source",
+      "approved": {
+        "sha": "3de2882c7161",
+        "basis": "completed-run outcome in the decision log",
+        "independentReview": false,
+        "endMarker": true,
+        "runPresent": false,
+        "promotionHash": true,
+        "report": true,
+        "reportHasDecision": true,
+        "logCommitted": true,
+        "logVersions": 1,
+        "recoverable": true
+      },
+      "kept": {
+        "sha": "af5d90b9a579",
+        "committed": true
+      },
+      "history": {
+        "versions": [
+          {
+            "date": "2026-12-18",
+            "sha": "af5d90b9a579",
+            "matchesApproved": false,
+            "matchesKept": true,
+            "endMarker": true,
+            "edit": {
+              "origin": "inferred",
+              "changes": {
+                "identical": false,
+                "frontmatter": false,
+                "markerDropped": false,
+                "renamed": [
+                  "Follow-ups -> Consequences"
+                ],
+                "added": [
+                  "Alternatives"
+                ],
+                "removed": [],
+                "amended": [],
+                "rewritten": []
+              },
+              "evidence": {
+                "batches": 1,
+                "reportNamesRecord": false,
+                "manifest": "logged text"
+              }
+            }
+          }
+        ],
+        "everMatched": false,
+        "firstDifference": "2026-12-18",
+        "markerless": false
+      },
+      "changes": {
+        "identical": false,
+        "frontmatter": false,
+        "markerDropped": false,
+        "renamed": [
+          "Follow-ups -> Consequences"
+        ],
+        "added": [
+          "Alternatives"
+        ],
+        "removed": [],
+        "amended": [],
+        "rewritten": []
+      },
+      "probe": {
+        "eligibleAsKept": false,
+        "eligibleAsReviewed": true
+      }
+    },
+    {
+      "id": "D03",
+      "project": "P15",
+      "cause": "version-changed",
+      "legacyFormat": [
+        "reviewed text has no end marker"
+      ],
+      "evidenceGaps": [
+        "run state",
+        "report backup",
+        "independent review"
+      ],
+      "recoverability": "both versions recoverable",
+      "excludedBecause": "missing review digest or record differs from approved source",
+      "approved": {
+        "sha": "4c75915750a1",
+        "basis": "completed-run outcome in the decision log",
+        "independentReview": false,
+        "endMarker": false,
+        "runPresent": false,
+        "promotionHash": true,
+        "report": false,
+        "reportHasDecision": null,
+        "logCommitted": true,
+        "logVersions": 1,
+        "recoverable": true
+      },
+      "kept": {
+        "sha": "92fc6d8b8597",
+        "committed": true
+      },
+      "history": {
+        "versions": [
+          {
+            "date": "2026-12-18",
+            "sha": "92fc6d8b8597",
+            "matchesApproved": false,
+            "matchesKept": true,
+            "endMarker": false,
+            "edit": {
+              "origin": "inferred",
+              "changes": {
+                "identical": false,
+                "frontmatter": false,
+                "markerDropped": false,
+                "renamed": [],
+                "added": [
+                  "Alternatives"
+                ],
+                "removed": [],
+                "amended": [],
+                "rewritten": []
+              },
+              "evidence": {
+                "batches": 1,
+                "reportNamesRecord": false,
+                "manifest": "logged text"
+              }
+            }
+          }
+        ],
+        "everMatched": false,
+        "firstDifference": "2026-12-18",
+        "markerless": false
+      },
+      "changes": {
+        "identical": false,
+        "frontmatter": false,
+        "markerDropped": false,
+        "renamed": [],
+        "added": [
+          "Alternatives"
+        ],
+        "removed": [],
+        "amended": [],
+        "rewritten": []
+      },
+      "probe": {
+        "eligibleAsKept": false,
+        "eligibleAsReviewed": true
+      }
+    },
+    {
+      "id": "D04",
+      "project": "P16",
+      "cause": "version-changed",
+      "legacyFormat": [
+        "first kept copy had no end marker"
+      ],
+      "evidenceGaps": [
+        "run state",
+        "independent review"
+      ],
+      "recoverability": "both versions recoverable",
+      "excludedBecause": "missing review digest or record differs from approved source",
+      "approved": {
+        "sha": "d67668f19eaf",
+        "basis": "completed-run outcome in the decision log",
+        "independentReview": false,
+        "endMarker": true,
+        "runPresent": false,
+        "promotionHash": false,
+        "report": true,
+        "reportHasDecision": true,
+        "logCommitted": true,
+        "logVersions": 1,
+        "recoverable": true
+      },
+      "kept": {
+        "sha": "ff9bbcbddb1c",
+        "committed": true
+      },
+      "history": {
+        "versions": [
+          {
+            "date": "2026-12-15",
+            "sha": "68f2347a2cc4",
+            "matchesApproved": false,
+            "matchesKept": false,
+            "endMarker": false,
+            "edit": {
+              "origin": "unknown",
+              "changes": {
+                "identical": false,
+                "frontmatter": false,
+                "markerDropped": true,
+                "renamed": [
+                  "Follow-ups -> Consequences"
+                ],
+                "added": [],
+                "removed": [],
+                "amended": [
+                  "Decision"
+                ],
+                "rewritten": []
+              },
+              "evidence": {
+                "batches": 0,
+                "reportNamesRecord": false,
+                "manifest": "none"
+              }
+            }
+          },
+          {
+            "date": "2026-12-18",
+            "sha": "ff9bbcbddb1c",
+            "matchesApproved": false,
+            "matchesKept": true,
+            "endMarker": false,
+            "edit": {
+              "origin": "inferred",
+              "changes": {
+                "identical": false,
+                "frontmatter": false,
+                "markerDropped": false,
+                "renamed": [],
+                "added": [
+                  "Alternatives"
+                ],
+                "removed": [],
+                "amended": [],
+                "rewritten": []
+              },
+              "evidence": {
+                "batches": 1,
+                "reportNamesRecord": true,
+                "manifest": "none"
+              }
+            }
+          }
+        ],
+        "everMatched": false,
+        "firstDifference": "2026-12-15",
+        "markerless": true
+      },
+      "changes": {
+        "identical": false,
+        "frontmatter": false,
+        "markerDropped": true,
+        "renamed": [
+          "Follow-ups -> Consequences"
+        ],
+        "added": [
+          "Alternatives"
+        ],
+        "removed": [],
+        "amended": [
+          "Decision"
+        ],
+        "rewritten": []
+      },
+      "probe": {
+        "eligibleAsKept": false,
+        "eligibleAsReviewed": true
+      }
+    },
+    {
+      "id": "D05",
+      "project": "P16",
+      "cause": "version-changed",
+      "legacyFormat": [
+        "first kept copy had no end marker"
+      ],
+      "evidenceGaps": [
+        "run state",
+        "independent review"
+      ],
+      "recoverability": "both versions recoverable",
+      "excludedBecause": "missing review digest or record differs from approved source",
+      "approved": {
+        "sha": "c6bbfdbe3c7b",
+        "basis": "completed-run outcome in the decision log",
+        "independentReview": false,
+        "endMarker": true,
+        "runPresent": false,
+        "promotionHash": false,
+        "report": true,
+        "reportHasDecision": true,
+        "logCommitted": true,
+        "logVersions": 1,
+        "recoverable": true
+      },
+      "kept": {
+        "sha": "2795f5fbe3e7",
+        "committed": true
+      },
+      "history": {
+        "versions": [
+          {
+            "date": "2026-12-15",
+            "sha": "725bdd573bbf",
+            "matchesApproved": false,
+            "matchesKept": false,
+            "endMarker": false,
+            "edit": {
+              "origin": "unknown",
+              "changes": {
+                "identical": false,
+                "frontmatter": false,
+                "markerDropped": true,
+                "renamed": [
+                  "Follow-ups -> Consequences"
+                ],
+                "added": [],
+                "removed": [],
+                "amended": [],
+                "rewritten": []
+              },
+              "evidence": {
+                "batches": 0,
+                "reportNamesRecord": false,
+                "manifest": "none"
+              }
+            }
+          },
+          {
+            "date": "2026-12-18",
+            "sha": "2795f5fbe3e7",
+            "matchesApproved": false,
+            "matchesKept": true,
+            "endMarker": false,
+            "edit": {
+              "origin": "inferred",
+              "changes": {
+                "identical": false,
+                "frontmatter": false,
+                "markerDropped": false,
+                "renamed": [],
+                "added": [
+                  "Alternatives"
+                ],
+                "removed": [],
+                "amended": [],
+                "rewritten": []
+              },
+              "evidence": {
+                "batches": 1,
+                "reportNamesRecord": true,
+                "manifest": "none"
+              }
+            }
+          }
+        ],
+        "everMatched": false,
+        "firstDifference": "2026-12-15",
+        "markerless": true
+      },
+      "changes": {
+        "identical": false,
+        "frontmatter": false,
+        "markerDropped": true,
+        "renamed": [
+          "Follow-ups -> Consequences"
+        ],
+        "added": [
+          "Alternatives"
+        ],
+        "removed": [],
+        "amended": [],
+        "rewritten": []
+      },
+      "probe": {
+        "eligibleAsKept": false,
+        "eligibleAsReviewed": true
+      }
+    },
+    {
+      "id": "D06",
+      "project": "P16",
+      "cause": "version-changed",
+      "legacyFormat": [
+        "first kept copy had no end marker"
+      ],
+      "evidenceGaps": [
+        "run state",
+        "independent review"
+      ],
+      "recoverability": "both versions recoverable",
+      "excludedBecause": "missing review digest or record differs from approved source",
+      "approved": {
+        "sha": "7d0aa0849e06",
+        "basis": "completed-run outcome in the decision log",
+        "independentReview": false,
+        "endMarker": true,
+        "runPresent": false,
+        "promotionHash": false,
+        "report": true,
+        "reportHasDecision": true,
+        "logCommitted": true,
+        "logVersions": 1,
+        "recoverable": true
+      },
+      "kept": {
+        "sha": "795099fd4b61",
+        "committed": true
+      },
+      "history": {
+        "versions": [
+          {
+            "date": "2026-12-15",
+            "sha": "c80c6d5df528",
+            "matchesApproved": false,
+            "matchesKept": false,
+            "endMarker": false,
+            "edit": {
+              "origin": "unknown",
+              "changes": {
+                "identical": false,
+                "frontmatter": false,
+                "markerDropped": true,
+                "renamed": [
+                  "Follow-ups -> Consequences"
+                ],
+                "added": [],
+                "removed": [],
+                "amended": [],
+                "rewritten": []
+              },
+              "evidence": {
+                "batches": 0,
+                "reportNamesRecord": false,
+                "manifest": "none"
+              }
+            }
+          },
+          {
+            "date": "2026-12-18",
+            "sha": "795099fd4b61",
+            "matchesApproved": false,
+            "matchesKept": true,
+            "endMarker": false,
+            "edit": {
+              "origin": "inferred",
+              "changes": {
+                "identical": false,
+                "frontmatter": false,
+                "markerDropped": false,
+                "renamed": [],
+                "added": [
+                  "Alternatives"
+                ],
+                "removed": [],
+                "amended": [],
+                "rewritten": [
+                  "Context"
+                ]
+              },
+              "evidence": {
+                "batches": 1,
+                "reportNamesRecord": true,
+                "manifest": "none"
+              }
+            }
+          }
+        ],
+        "everMatched": false,
+        "firstDifference": "2026-12-15",
+        "markerless": true
+      },
+      "changes": {
+        "identical": false,
+        "frontmatter": false,
+        "markerDropped": true,
+        "renamed": [
+          "Follow-ups -> Consequences"
+        ],
+        "added": [
+          "Alternatives"
+        ],
+        "removed": [],
+        "amended": [],
+        "rewritten": [
+          "Context"
+        ]
+      },
+      "probe": {
+        "eligibleAsKept": false,
+        "eligibleAsReviewed": true
+      }
+    }
+  ]
+}
