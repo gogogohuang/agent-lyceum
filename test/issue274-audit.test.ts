@@ -451,6 +451,40 @@ describe("Skill evidence chain", () => {
 describe("five-case harness", () => {
   const python = (code: string, ...args: string[]) => spawnSync("python3", ["-B", "-c", "import sys; sys.path.insert(0, " + JSON.stringify(dir) + ")\n" + code, ...args], { encoding: "utf8" });
 
+  it("only tolerates a denied group signal once the leader and all children are gone", () => {
+    const r = python(`
+import signal
+from unittest.mock import Mock, patch, call
+from cases import stop_group
+job = Mock(pid=123)
+job.poll.return_value = 0
+child = {124: (1, 123, "start")}
+with patch("cases.os.killpg") as send, patch("cases.processes") as table:
+    table.return_value = {}
+    stop_group(job)
+    send.assert_called_once_with(123, signal.SIGTERM)
+
+    send.reset_mock()
+    send.side_effect = [None, PermissionError()]
+    table.side_effect = [child, {}]
+    stop_group(job)
+    assert send.call_args_list == [call(123, signal.SIGTERM), call(123, signal.SIGKILL)]
+
+    send.side_effect = PermissionError()
+    table.side_effect = None
+    for status, members in [(0, child), (None, {})]:
+        job.poll.return_value = status
+        table.return_value = members
+        try:
+            stop_group(job)
+        except PermissionError:
+            continue
+        raise AssertionError("ignored a live process")
+`);
+    expect(r.stderr).toBe("");
+    expect(r.status).toBe(0);
+  });
+
   it("stops the whole process group at one wall-clock limit", () => {
     const root = temp();
     const r = python(`
