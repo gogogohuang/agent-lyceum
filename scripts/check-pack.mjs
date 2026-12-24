@@ -142,7 +142,10 @@ const note = (dir, file, content, seconds) => {
 }
 note(projectDir, 'a.md', '---\nsupersedes: [old]\n---\nquartzsync retry PROJECT_MARKER\n', 1700000002)
 note(globalDir, 'b.md', 'quartzsync retry GLOBAL_MARKER\n', 1700000001)
-note(projectDir, 'old.md', 'quartzsync retry STALE_SENTINEL\n', 1700000003)
+// Older notes with the same score: with a.md and b.md, two more than the wake may deliver.
+const more = [1, 2, 3, 4, 5].map((n) => 'more-' + n + '.md')
+for (const [n, file] of more.entries()) note(globalDir, file, 'quartzsync retry MORE_MARKER_' + (n + 1) + '\n', 1700000000 - n)
+note(projectDir, 'old.md','quartzsync retry STALE_SENTINEL\n', 1700000003)
 note(projectDir, 'broken.md', '---\ntitle: [\n---\nquartzsync retry MALFORMED_SENTINEL\n', 1700000004)
 const outside = path.join(scratch, 'unadmitted')
 note(outside, 'secret.md', 'quartzsync retry DENIED_SENTINEL\n', 1700000005)
@@ -180,7 +183,9 @@ assert.equal(calls.length, 1)
 assert.equal(prompts.length, 1)
 const wake = calls[0]
 assert.equal(wake.query, 'quartzsync\nquartzsync\nretry')
-assert.deepEqual(wake.settings, { topK: 5, weights: { title: 3, tag: 3, path: 3, content: 1 } })
+// The search looks 10 further down the ranking, only to record what was not selected (#290). Delivery stays capped at the default 5, below.
+const delivered = 5
+assert.deepEqual(wake.settings, { topK: delivered + 10, weights: { title: 3, tag: 3, path: 3, content: 1 } })
 assert.equal(wake.injected, false)
 assert.equal(wake.scopes, undefined)
 assert.deepEqual(wake.roots, [
@@ -191,14 +196,17 @@ assert.deepEqual(wake.roots, [
 for (const root of wake.roots) assert.equal(root.dir, fs.realpathSync(root.dir))
 assert.deepEqual(wake.result.skips, { invalid_frontmatter: 1, unsafe_path: 1 })
 assert.equal(wake.result.scanTruncated, false)
-assert.equal(wake.result.candidates, 2)
+assert.equal(wake.result.candidates, 7)
 assert.deepEqual(wake.result.entries.map(({ scope, path, rel, score, reasons }) => ({ scope, path, rel, score, reasons })), [
   { scope: 'project', path: path.join(projectDir, 'a.md'), rel: 'a.md', score: 2, reasons: ['content:quartzsync', 'content:retry'] },
   { scope: 'global', path: path.join(globalDir, 'b.md'), rel: 'b.md', score: 2, reasons: ['content:quartzsync', 'content:retry'] },
+  ...more.map((file) => ({ scope: 'global', path: path.join(globalDir, file), rel: file, score: 2, reasons: ['content:quartzsync', 'content:retry'] })),
 ])
 assert(wake.result.entries[0].excerpt.includes('PROJECT_MARKER'))
 assert(wake.result.entries[1].excerpt.includes('GLOBAL_MARKER'))
 const prompt = prompts[0]
+assert.deepEqual([...prompt.matchAll(/<memory_entry scope="[^"]*" file="([^"]*)"/g)].map((match) => match[1]), ['a.md', 'b.md', ...more].slice(0, delivered))
+assert(!prompt.includes('MORE_MARKER_4') && !prompt.includes('MORE_MARKER_5'))
 assert(prompt.includes('scope="project" file="a.md"'))
 assert(prompt.includes('scope="global" file="b.md"'))
 assert(prompt.includes('PROJECT_MARKER') && prompt.includes('GLOBAL_MARKER'))
@@ -206,7 +214,7 @@ assert(prompt.indexOf('PROJECT_MARKER') < prompt.indexOf('GLOBAL_MARKER'))
 for (const content of [prompt, JSON.stringify(wake.result), JSON.stringify(log)]) {
   for (const marker of ['DENIED_SENTINEL', 'STALE_SENTINEL', 'MALFORMED_SENTINEL']) assert(!content.includes(marker))
 }
-console.log('Installed wake completed once: project/a.md, global/b.md; candidates=2; invalid_frontmatter=1; unsafe_path=1')
+console.log('Installed wake completed once: project/a.md, global/b.md; candidates=7; delivered=5; invalid_frontmatter=1; unsafe_path=1')
 `)
   execute(process.execPath, ['wake.mjs'], { cwd: scratch, stdio: 'inherit' })
 }

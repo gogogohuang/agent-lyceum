@@ -153,7 +153,7 @@ agent 設有 `fallback` 備援鏈（見[備援模型](configuration.zh-TW.md#備
 
 新建的 Solo pipeline run 會在 run 目錄保存經遮罩的實作與審查輸入快照。金鑰也在目錄內，請保護整個目錄。resume 會核對需求、權限、審查紀錄與進度證據。新增指令請用 follow-up。`eval tasks` 顯示紀錄狀態。clear 會移除快照，留下標示過期的索引，tidy 不會整理該索引。詳見[復原與留存](specs/38-solo-recovery.md)。
 
-1. **classify 與 assemble。** 第一次可寫 wake 將選擇與基準存入 `runs/<id>/plan.json`，模型原文存入 `plan.raw.txt`。每次 wake 都重新讀取 persona、技能與記憶。任務或後續指令的 `persona:`、`skills:` 優先。分類結果不會因 `resume` 改變，沿用時在 classify 事件記錄 `reused: true`。
+1. **classify 與 assemble。** 第一次可寫 wake 將選擇與基準存入 `runs/<id>/plan.json`，模型原文存入 `plan.raw.txt`。每次 wake 都重新讀取 persona、技能與記憶。任務或後續指令的 `persona:`、`skills:` 優先。分類結果不會因 `resume` 改變，沿用時在 classify 事件記錄 `reused: true`。計畫也能排除它判定無關的記憶、領域筆記或 skill，`choice.exclude` 記錄 `id`、`source` 與 `reason`。被排除的項目不載入，manifest 仍會列出，並標示 `shown: false` 與 `exclusion: { stage: "plan", reason }`，之後的 wake 沒有再檢索到它時也一樣。任務明列的 skill 一律載入。後續指令帶來其他工作時排除失效，審查修正則沿用。
 2. **implement。** agent 工作並送出 `done`；`verify` 指令照一般 run 在接受報告前先跑。agent 不自行 commit（Codex sandbox 會拒絕寫入共用的 `.git`）：run 結束時由 dispatcher 提交檔案，審查讀的就是該 commit。solo 報告若不是 `completed` 且提到 Git 寫入被拒，會退回一次，讓 agent 說明是否還有其他未完成的工作。下一份報告即為準：`completed` 仍須通過 `verify` 與審查，`partial` 則維持 `partial`，不啟動審查。
 3. **review。** 由設定的 `solo.pipeline.reviewer`（唯讀、全新的 instance；使用實作者未用於寫入的 runtime）審查確切的 head。最多 `max_review_rounds` 次（1 或 2，預設 2）。
 4. **fix。** 只把驗收範圍內的阻擋問題交給實作者。審查次數用完就交由人處理。
@@ -226,7 +226,7 @@ lyceum:
 Compare each invoice with its original payment.
 ```
 
-檔頭欄位皆可省略。CLI 忽略舊版外部規則。使用前請在共用 Skill 檔頭限制專案，或將檔案移入專案目錄。檔頭或 `lyceum` 內出現未知欄位時會略過該 Skill。角色推斷和分類器使用 `description` 或第一段。省略 `projects` 表示開放給該目錄範圍內的所有專案。選填的 `keywords` 在任務或當輪郵件中比對不分大小寫的子字串（1–64 個，每個 2–100 字元）。一般 Solo、pipeline Solo 與 Team 成員命中時只載入一次，即使任務檔頭或 `persona.yaml` 也指定 `skills: [reconcile]`。明列名稱無法繞過專案限制。獨立審查依需求與變更路徑比對，必須在 Skill 的 `reviewers` 明列審查角色，審查 Persona 指定的 Skill 也一樣。省略即不開放審查。Team 協調者只取得領域筆記。call、tidy 與指定 review-target 的 wake 跳過自動共用知識。
+檔頭欄位皆可省略。CLI 忽略舊版外部規則。使用前請在共用 Skill 檔頭限制專案，或將檔案移入專案目錄。檔頭或 `lyceum` 內出現未知欄位時會略過該 Skill。角色推斷和分類器使用 `description` 或第一段。省略 `projects` 表示開放給該目錄範圍內的所有專案。選填的 `keywords` 在任務或當輪郵件中比對不分大小寫的子字串（1–64 個，每個 2–100 字元）。一般 Solo、pipeline Solo 與 Team 成員命中時只載入一次，即使任務檔頭或 `persona.yaml` 也指定 `skills: [reconcile]`。明列名稱無法繞過專案限制。獨立審查依需求與變更路徑比對，必須在 Skill 的 `reviewers` 明列審查角色，審查 Persona 指定的 Skill 也一樣。省略即不開放審查。需要變更內容才能審查的 Skill，可在 `lyceum` 下加上 `needs: [diff]`：唯讀的 Solo 任務若沒有提到任何變更，或寫明沒有（如「無 diff」、`no diff`），就不載入，manifest 會寫明原因。只是看起來像變更審查的 Skill，或任務自己明列的 Skill，仍會載入，並註明沒有 diff。Team 協調者只取得領域筆記。call、tidy 與指定 review-target 的 wake 跳過自動共用知識。
 
 若加入某目錄會超過 128 項，探索會在該目錄前停止，明列名稱仍可解析。名稱以英數開頭，後續可用英數、底線和連字號。名稱大小寫須與資料夾完全一致。略過符號連結、有多個硬連結的 SKILL.md 及錯誤檔頭。原生載入上限 16 KiB，截斷時會提示，並附目錄供查找腳本。關鍵字選用項目會略過超大檔案。
 
@@ -243,6 +243,8 @@ domains:
 關鍵字命中和檢索筆記共用 `dispatcher.max_optional_bytes`。查看組裝紀錄或 `stages/knowledge-r<round>/<agent>/context-manifest.json` 的 `shown`、`dropped` 和 warnings，獨立審查看 `included` 和 `skipped`。送入提示不代表模型採用。執行一次 `npm run build`，再跑 `node scripts/check-knowledge.mjs`，即可用三個暫存專案和模擬模型回應重現。
 
 **紀錄。** `runs/<id>/stages/assemble-r<wake>/context-manifest.json` 記錄 instruction 檔、選中的 persona、skill、每個候選的各項分數、找到的記憶（含 hash）與 context 的 hash。每個項目的 `shown` 表示 agent 有沒有看到：`true` 是在 prompt 裡；`false` 是被 context selector 丟掉（因 `dispatcher.max_optional_bytes`）；`null` 是 repo 的 `AGENTS.md`、`CLAUDE.md`，由 runtime 自己載入，lyceum 無法確認。`dropped` 列出 selector 丟掉的所有 id（項目與 provider 區塊都算），`context_sha256` 涵蓋沒被丟掉的項目加上這份清單。manifest 每次 wake 在 selector 跑完後只寫一次（先寫暫存檔再 rename），所以不會宣稱沒送出的內容；寫不進去時 `assemble` 的 end 事件會帶 `manifest_error`，run 照常進行。同一次 wake 內的重試與 fallback 沿用該次 wake 的 manifest，resume 則依當時的 config 重新 assemble。若某次 wake 在開始前就被中斷，下一次同一輪的 assemble 會覆寫該 manifest：以 `context_sha256` 與檔案相符的那筆 `assemble` end 事件為準。只保留內容的雜湊及大小，不另存原文。`log.jsonl` 有 `stage-start`／`stage-end` 事件（`schema_version: 1`；`assemble` 的 end 事件另有 `skills`、`missing_skills`、`dropped`（selector 丟掉的全部，含 provider 區塊）與 `context_sha256`，`stage` 為 `classify`、`assemble`、`review`、`fix` 或 `pipeline`）。用 [`export`](#export) 印出。
+
+**逐次呼叫紀錄。** run 的每次 wake 嘗試都會在 `runs/<id>/context-calls.jsonl` 加一行，不論是否啟用 recovery 或 pipeline。每個來源都有 `id`、`version`（整份來源的 sha256）、是否選取（`selected`），以及最終請求是否帶到（`sent`：`full`、`partial`、`none` 或 `unknown`）。沒選取、被移除或被截斷的來源另有 `stage` 與 `reason`。`phase` 在 agent 第一次 wake 為 `start`，之後為 `during`。必要來源被截斷或遺失，或 agent 讀了未獲授權的來源時，`verdict` 是 `fail`；無法確認送達是 `unknown`。`fail` 時 `log.jsonl` 另有 `context-required-lost` 或 `context-unauthorized-lookup`，但不會停止 run。來源無法完整收集時，紀錄以 `incomplete` 寫明原因，且不會是 `pass`。檔案不含來源原文。模型實際收到的內容一律是 `unknown`，repo 的 `AGENTS.md`、`CLAUDE.md` 是否送達也是。`runtime_lookups` 列出 agent 自己讀取的 context 檔案，含版本、scope 與是否獲授權（`authorized`）。只有 Codex 會回報。其中 `unresolved` 是可能還讀了其他內容的工具呼叫數：除了以絕對路徑 `cat` 且完整輸出的呼叫，其餘都算，`npm test` 也是。Claude 與 Cursor 的 `coverage` 是 `opaque`，表示完全不知道它們查了什麼。分類器、獨立審查與 `call` 不在這個檔案內。由 [`eval selection`](#eval-selection) 讀取。
 
 **Patch base。** 任務分支把 base 分支 merge 進來後，`lead.patch`、檔案數和審查者看到的 diff 從與 base ref 的 merge base 開始算，隨 merge 進來的提交不會算成 agent 的工作。`result_branch.base` 不變；兩者不同時另有 `result_branch.patch_base`。
 
@@ -480,7 +482,7 @@ Reviewer 需在最後一行 `REVIEW_VERDICT:` 前提供一行 `REVIEW_EVIDENCE:`
 
 ## eval
 
-**用法：** `eval trend [-p name] [--playbook type] [--window n] [--json]` · `eval changes [-p name] [--playbook type] [--window n] [--json]` · `eval wakes [-p name] [--playbook type] [--window n] [--run id] [--json]` · `eval context [-p name] [--playbook type] [--window n] [--run id] [--json]` · `eval tasks [-p name] [--window n] [--run id] [--json]`
+**用法：** `eval trend [-p name] [--playbook type] [--window n] [--json]` · `eval changes [-p name] [--playbook type] [--window n] [--json]` · `eval wakes [-p name] [--playbook type] [--window n] [--run id] [--json]` · `eval context [-p name] [--playbook type] [--window n] [--run id] [--json]` · `eval tasks [-p name] [--window n] [--run id] [--json]` · `eval selection --cases file [-p name] [--json]`
 
 讀取專案的 run 並做比較。每個 eval 子指令都只讀取，絕不寫入 `runs/`。
 
@@ -505,6 +507,42 @@ Reviewer 需在最後一行 `REVIEW_VERDICT:` 前提供一行 `REVIEW_EVIDENCE:`
 只讀取既有紀錄，篩選後取最近 n 個 solo run。依 playbook 分組，比較宣告一致率、信心分布、與基準不同的選擇、完成率、輪數、退回次數和 token。只用計畫來源的選擇做比較。另列審查品質、各階段用量和時間、每種 context 的項目數、位元組數與被捨棄數。審查成本只涵蓋有紀錄的呼叫，標為 `partial`。缺資料顯示 `n/a`。未分類的 `unclassified` 獨立計算，少於五筆標「樣本不足」。結果只代表相關性。
 
 只計實作任務，取最近 n 筆前先排除 tidy 與純審查。同一任務的 v2 review ID 只計一次。`nextPassRate` 只看首輪退回後的第二次判定，未核對交付資格。`manifestCoverage` 以不重複的 wake 輪次為分母，包含已中斷 run 遺留的 active 輪次。同一輪以已記錄的 wake 為準，執行中的 run 仍排除。依此計算可讀且輪次相符的 context manifest 覆蓋率。缺漏列出 run、輪次與原因。舊 run 可能沒有 manifest。缺少首輪時排除該任務的計畫比較。
+
+### eval selection
+
+`eval selection --cases file [-p name] [--json]`
+
+用已標註的案例核對[逐次呼叫紀錄](#solo-pipeline)：每次呼叫是否取得應載的來源，且沒有載入不該載的。不呼叫模型。每個案例指向一次有紀錄的呼叫，並標註來源：
+
+```json
+{
+  "schema_version": 1,
+  "cases": [{
+    "id": "shop-refund-1", "set": "holdout", "workdir": "shop", "task_type": "bugfix", "phase": "start",
+    "evidence": "查看 run 之前人工標註",
+    "run": "20261225T010203004Z", "call": "<context-calls.jsonl 的 call>",
+    "expect": [{ "id": "common:COMMON.md", "version": "<sha256>", "must": true }],
+    "forbid": [{ "id": "domain:billing:refunds", "why": "irrelevant" }]
+  }]
+}
+```
+
+- `expect` 另可填記憶或 skill 應來自的 `scope`，以及 `"via": "lookup"`，表示 agent 必須在呼叫期間自行讀取。
+- `why` 為 `irrelevant`、`scope` 或 `unauthorized`。手邊沒有紀錄時，以 `observed` 取代 `run` 與 `call`；`holdout` 案例必須指向有紀錄的呼叫。
+- 漏載、誤載、版本不符或 scope 不符都算錯誤案例。被截斷的來源算漏載。不該載的來源只要被選取就是錯誤，之後因預算被移除也一樣。
+- 案例沒有列出 `must` 來源、紀錄缺少或不完整、送達、版本或 scope 無法確認，或被選取、被查閱的記憶、skill、persona 沒有標註時，為 `unknown`，不算正確。
+- 看不到的查閱也會讓案例成為 `unknown`：所有 Claude 與 Cursor 呼叫，以及含有 `unresolved` 工具呼叫的 Codex 呼叫。repo 有 `AGENTS.md` 或 `CLAUDE.md` 時也是。因此目前能判定為正確的真實呼叫很少。
+- 每種錯誤各自列出分母，錯誤另依階段（`selection`、`delivery`、`lookup`）統計，案例另依 set、工作目錄、任務類型與階段分組。`with_unknown` 計入所有含未確認項目的案例，包含已有錯誤的案例。
+
+| 狀態 | 意義 |
+|---|---|
+| `blocked` | 任一案例有未授權載入，或必讀來源沒有以正確版本完整送達 |
+| `insufficient` | `holdout` 案例少於 100 |
+| `above-target` | 超過 1% 的 `holdout` 案例有錯誤 |
+| `undecided` | 錯誤加上 `unknown` 案例超過 1% |
+| `within-target` | 錯誤加上 `unknown` 案例不超過 1% |
+
+只有 `within-target` 的退出碼是 `0`。報告另列錯誤率的單側 95% 上限；100 例零錯誤時，上限仍有 3%。
 
 ### eval tasks
 

@@ -1,3 +1,6 @@
+import { belowTopK, noteVersion, wholeVersion, type CallSource } from "./context-calls.js";
+import { readFileCapped } from "./fs-util.js";
+import type { ContextItem } from "./context-select.js";
 import type { Plan } from "./plan.js";
 import path from "node:path";
 import { assemble, personaDirs, personaInputs, type Assembled } from "./assemble.js";
@@ -9,9 +12,12 @@ import {
   retrievalKeywords,
   retrieveMemory,
   retrieveMemoryFromRoots,
+  splitTopK,
+  withNearMisses,
   type MemoryRetrievalDeps,
   type MemoryRetrievalResult,
   type MemoryRetrievalSettings,
+  type MemoryRoot,
 } from "./memory-retrieval.js";
 import { memoryRetrievalIds, memoryRetrievalItems } from "./memory-retrieval-context.js";
 import { skillRoots } from "./knowledge.js";
@@ -34,6 +40,8 @@ export interface AssembleWakeInput {
   plan?: Plan;
   /** `skills:` from the task file. */
   taskSkills?: string[];
+  /** The task is read-only and names no change to look at. */
+  noDiff?: boolean;
   roots?: ReturnType<typeof skillRoots>;
   settings: MemoryRetrievalSettings;
   /** The repo the agent works in; its AGENTS.md and CLAUDE.md are recorded as the fixed instructions. */
@@ -44,7 +52,15 @@ export interface AssembleWakeInput {
 export interface WakeAssembly extends Assembled {
   roots: ReturnType<typeof skillRoots>;
   personaOptions: ReturnType<typeof personaInputs>;
+  /** What is loaded. Entries the plan excluded are only in the manifest. */
   retrieved: MemoryRetrievalResult;
+  /** `retrieved` as prompt items, with the ids the manifest uses. */
+  memoryItems: ContextItem[];
+  /** For the call record: each listed note's own digest and scope, and the notes that matched below the top K. */
+  noteFacts: Map<string, { version: string | null; scope: string }>;
+  /** `personaRoots` with their scopes. */
+  personaMemory: MemoryRoot[];
+  below: CallSource[];
   /** Memory folders searched because of the selected persona. */
   personaRoots: string[];
   /** Where the sealed manifest goes: the caller writes it once the context selector has run (see `sealManifest`). */
@@ -77,6 +93,20 @@ function wakePersonas(i: AssembleWakeInput, eligible: (name: string) => boolean)
     const configured = project.agents[name]?.agentMd;
     const descriptionFile = configured ?? (path.dirname(dir) === project.paths.agentsDir ? path.join(dir, "AGENT.md") : undefined);
     return [{ name, dir, descriptionFile, executor: name === i.agent.name }];
+  });
+}
+
+/** Memories the plan excluded that this wake's search did not find again: the decision still stands, so the manifest still says so. */
+function unmatchedExclusions(plan: Plan | undefined, listed: ReadonlySet<string>, ids: Set<string>) {
+  return (plan?.choice.exclude ?? []).flatMap(({ id: planned, source, reason }) => {
+    const scope = /^memret:([^:]+):/.exec(planned)?.[1];
+    if (!scope || listed.has(source)) return [];
+    // Another folder's note may have the id by now.
+    let id = planned;
+    for (let n = 2; ids.has(id); n++) id = `${planned}#${n}`;
+    ids.add(id);
+    const text = readFileCapped(source, 64 * 1024)?.text.trim() ?? "";
+    return [{ id, source, scope, text, exclusion: { stage: "plan" as const, reason } }];
   });
 }
 
@@ -124,11 +154,19 @@ export function assembleWake(i: AssembleWakeInput): WakeAssembly {
   const owner = selected?.inferred && selected.name !== i.agent.name
     ? { ...i.agent, memory: { task: i.agent.memory.task } }
     : i.agent;
-  const retrieved = retrieveMemory(query, owner, i.settings, i.deps, extra, memory?.scopes);
+  const { selected: found, below: ranked } = splitTopK(retrieveMemory(query, owner, withNearMisses(i.settings), i.deps, extra, memory?.scopes), i.settings.topK);
+  const exclusionOf = (file: string) => i.plan?.choice.exclude?.find((x) => x.source === file);
+  // Loaded entries come first, so their ids are the same with or without the ones behind them.
+  const retrieved = { ...found, entries: found.entries.filter((e) => !exclusionOf(e.path)) };
+  // An excluded note is listed as such wherever it ranks now, never as merely "below the top K".
+  const listed = [...retrieved.entries, ...[...found.entries, ...ranked].filter((e) => exclusionOf(e.path))];
+  const below = ranked.filter((e) => !exclusionOf(e.path));
+  const all = { ...found, entries: [...listed, ...below] };
 
   // What the agent is shown for a memory is the whole block, not the bare excerpt: keep that, so a snapshot matches the prompt.
-  const ids = memoryRetrievalIds(retrieved);
-  const blocks = memoryRetrievalItems(retrieved);
+  const ids = memoryRetrievalIds(all);
+  const blocks = memoryRetrievalItems(all);
+  const unmatched = unmatchedExclusions(i.plan, new Set(listed.map((e) => e.path)), new Set(ids));
   const assembled = assemble({
     plan: i.plan,
     taskText: i.taskText,
@@ -137,9 +175,19 @@ export function assembleWake(i: AssembleWakeInput): WakeAssembly {
     candidates,
     instructionFiles: [path.join(i.repoDir, "AGENTS.md"), path.join(i.repoDir, "CLAUDE.md")],
     // The id is the one the context selector reports for this entry (`memret:` + the entry id), so a dropped one can be marked afterwards.
-    memories: retrieved.entries.map((e, n) => ({ id: ids[n]!, source: e.path, scope: e.scope, score: e.score, text: blocks[n]!.content })),
+    memories: [...listed.map((e, n) => {
+      const reason = exclusionOf(e.path)?.reason;
+      return { id: ids[n]!, source: e.path, scope: e.scope, score: e.score, text: blocks[n]!.content, ...(reason ? { exclusion: { stage: "plan" as const, reason } } : {}) };
+    }), ...unmatched],
+    noDiff: i.noDiff,
     ...(i.taskSkills?.length ? { taskSkills: i.taskSkills } : {}),
     skillRoots: roots,
   });
-  return { ...assembled, roots, personaOptions, retrieved, personaRoots: extra.map((r) => r.dir), stageDir: path.join(i.runDir, "stages", `assemble-r${i.round}`) };
+  return { ...assembled, roots, personaOptions, retrieved, memoryItems: memoryRetrievalItems(retrieved, "wake"),
+    noteFacts: new Map([
+      ...listed.map((e, n) => [ids[n]!, { version: noteVersion(e), scope: e.scope }] as const),
+      ...unmatched.map((m) => [m.id, { version: wholeVersion(m.source), scope: m.scope }] as const),
+    ]),
+    personaMemory: extra,
+    below:below.map((e, n) => belowTopK(ids[listed.length + n]!, e.scope, noteVersion(e), i.settings.topK)), personaRoots: extra.map((r) => r.dir), stageDir: path.join(i.runDir, "stages", `assemble-r${i.round}`) };
 }

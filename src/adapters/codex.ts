@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { projectCommonDir, projectCommonDirAllowed, repoDirFor, scratchCwd, writePolicy } from "../policy.js";
+import type { LookupEvent } from "../context-lookups.js";
 import type { ErrorKind } from "../schema.js";
 import { applyShipToWake } from "../ship-wire.js";
 import type { Invocation, Parsed, StreamParser, WakeInput } from "./types.js";
@@ -112,6 +113,30 @@ function inputUsageAdder(): { line(text: string): void; usage(): CodexInputUsage
   };
 }
 
+/** Items that read no local file. A kind this list does not know counts as a possible read. */
+const NO_LOOKUP = new Set(["agent_message", "user_message", "reasoning", "file_change", "web_search", "todo_list", "error"]);
+
+function lookupEvent(line: string): LookupEvent | undefined {
+  if (!line.trim().startsWith("{")) return undefined;
+  let type: unknown;
+  let item: Record<string, unknown> | undefined;
+  try {
+    ({ type, item } = JSON.parse(line));
+  } catch {
+    return undefined;
+  }
+  if (!item || typeof item.type !== "string" || NO_LOOKUP.has(item.type)) return undefined;
+  const id = typeof item.id === "string" ? { id: item.id } : {};
+  if (type === "item.started") return { type: "started", ...id };
+  if (type !== "item.completed") return undefined;
+  return {
+    type: "completed", ...id,
+    ...(item.type === "command_execution" && typeof item.command === "string" ? { command: item.command } : {}),
+    ...(typeof item.aggregated_output === "string" ? { output: item.aggregated_output } : {}),
+    ...(typeof item.exit_code === "number" ? { exit: item.exit_code } : {}),
+  };
+}
+
 /** Codex has one `web_search` setting: `cached` answers from an index, `live` browses. */
 const CODEX_WEB_SEARCH = { none: "disabled", search: "cached", fetch: "live" } as const;
 
@@ -173,12 +198,17 @@ export function buildCodexInvocation(raw: WakeInput): Invocation {
       let sessionId: string | undefined;
       let tokens: number | undefined;
       const inputs = inputUsageAdder();
+      input.observeLookup?.({ type: "ready" });
       return {
         line(l) {
           sessionId ??= sessionIdOf(l);
           const n = tokensOf(l);
           if (n !== null) tokens = n;
           inputs.line(l);
+          if (input.observeLookup) {
+            const event = lookupEvent(l);
+            if (event) input.observeLookup(event);
+          }
           if (input.observeTool) {
             try {
               const { type, item } = JSON.parse(l);

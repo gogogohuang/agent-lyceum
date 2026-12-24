@@ -56,6 +56,7 @@ import { claudeQuota, codexQuota, cursorQuota, type QuotaReport } from "./quota.
 import { summarizeProgress } from "./summarize.js";
 import { assertDecisionWriteChain, assertLiveReportMatches, assertReportBackup, reportHasDecisions, saveRunDecisions } from "./decision-log.js";
 import { createConsoleDeps } from "./web-console.js";
+import { evaluateSelection, formatSelection, parseCases } from "./context-accuracy.js";
 import { buildSoloReport, formatSolo } from "./eval-solo.js";
 import { changePoints, loadEvalRuns, windows } from "./eval-metrics.js";
 import { formatChanges, formatTrend } from "./eval-report.js";
@@ -1512,7 +1513,7 @@ const evalCmd = program
   .summary("Compare run results across windows and across config changes (reads only)")
   .description(
     "Read-only. Compares runs by clean completion (outcome completed and end_reason done), median rounds and median output tokens; also aggregates per-wake metrics.\n\n" +
-      "Subcommands:\n  - trend: one line per window of runs, oldest first\n  - changes: before/after windows around each config change recorded in the run snapshots\n  - wakes: aggregates from wake-metrics.jsonl with coverage against state.wakes\n  - context: duplicate-context audit of the configured files (same-prompt and cross-file)\n  - solo: solo pipeline classification, review and cost by playbook\n  - tasks: cost and delivery quality per task, with the runs worth a look\n\n" +
+      "Subcommands:\n  - trend: one line per window of runs, oldest first\n  - changes: before/after windows around each config change recorded in the run snapshots\n  - wakes: aggregates from wake-metrics.jsonl with coverage against state.wakes\n  - context: duplicate-context audit of the configured files (same-prompt and cross-file)\n  - solo: solo pipeline classification, review and cost by playbook\n  - tasks: cost and delivery quality per task, with the runs worth a look\n  - selection: loading accuracy over labelled cases, from the per-call context records\n\n" +
       "The trend/changes numbers are correlations, not causes. Only runs started after snapshots were added can be tied to a config change. Eval never writes to runs/.",
   );
 
@@ -1669,6 +1670,24 @@ evalCmd
       console.log(opts.json ? diagnosticJson(report, 2) : maskCredentials(formatTasks(report)));
     } catch (e) {
       fail(e instanceof ConfigError ? e.message : (e as Error).message);
+    }
+  });
+
+evalCmd
+  .command("selection")
+  .description("Loading accuracy over labelled cases: missed, wrong and unauthorized context per model call. Read-only. Exits 0 only within the target.")
+  .requiredOption("--cases <file>", "the labelled cases (JSON)")
+  .option("-p, --project <name>", "the project whose runs the cases name; not needed when every case carries its own observation")
+  .option("--json", "print JSON")
+  .action((opts: { cases: string; project?: string; json?: boolean }) => {
+    try {
+      const cases = parseCases(JSON.parse(fs.readFileSync(opts.cases, "utf8")));
+      const runs = opts.project !== undefined || cases.some((c) => c.run) ? loadProject(opts.project).paths.runs : undefined;
+      const report = evaluateSelection(cases, runs);
+      console.log(opts.json ? diagnosticJson(report, 2) : maskCredentials(formatSelection(report)));
+      if (report.status !== "within-target") process.exitCode = 1;
+    } catch (e) {
+      fail((e as Error).message);
     }
   });
 

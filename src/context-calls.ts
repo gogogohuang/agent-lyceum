@@ -1,0 +1,260 @@
+/**
+ * One record per model call: which context sources were selected, and which of them the final request carried (#290 P1).
+ *
+ * Written for every wake attempt, whether or not the run has recovery evidence. Holds ids, digests and reasons, never the text. What the
+ * runtime then hands the model cannot be seen from here, so `model_received` is always "unknown".
+ */
+import path from "node:path";
+import { z } from "zod";
+import type { ContextItem, ContextSelection } from "./context-select.js";
+import { type ContextManifest, sha256Of } from "./context-manifest.js";
+import { appendJsonLine, readFileCapped, readRegularFileCappedNoFollow } from "./fs-util.js";
+import { diagnosticData } from "./redaction.js";
+
+export const CONTEXT_CALLS_FILE = "context-calls.jsonl";
+const MAX_BYTES = 64 * 1024 * 1024;
+
+const STAGES = [
+  "selection", // a candidate nothing asked for
+  "retrieval", // matched the task, ranked below the top K
+  "plan", // excluded by the plan
+  "task", // ruled out by the task itself
+  "resolve", // asked for, not found
+  "limit", // cut at a length limit
+  "budget", // dropped for dispatcher.max_optional_bytes
+  "request", // not in, or not confirmed in, the final request
+  "runtime", // loaded by the runtime itself
+  "lookup", // read by the agent during the call
+] as const;
+export interface Loss {
+  stage: (typeof STAGES)[number];
+  reason: string;
+}
+
+/** A source as the prompt builder knows it, before the call. */
+export interface CallSource {
+  id: string;
+  kind: string;
+  /** A rule or instruction the agent must have in full. */
+  required: boolean;
+  /** Digest of the whole source, also when only a part is delivered. null: not known. */
+  version: string | null;
+  scope?: string;
+  selected: boolean;
+  /** What is placed in the prompt. Absent: nothing is. */
+  text?: string;
+  loss?: Loss;
+}
+
+const loss = { stage: z.enum(STAGES), reason: z.string() };
+const digest = z.string().regex(/^[a-f0-9]{64}$/).nullable();
+const sourceRow = z.object({
+  id: z.string(),
+  kind: z.string(),
+  scope: z.string().optional(),
+  required: z.boolean(),
+  version: digest,
+  selected: z.boolean(),
+  sent: z.enum(["full", "partial", "none", "unknown"]),
+  sent_sha256: digest,
+  stage: loss.stage.optional(),
+  reason: loss.reason.optional(),
+});
+/** What the agent read by itself during the call, as far as the runtime reports it. */
+export const lookupsSchema = z.strictObject({
+  /** `opaque`: the runtime does not report it, so an empty list says nothing. */
+  coverage: z.enum(["reported", "opaque"]),
+  calls: z.number().int().nonnegative(),
+  /** Calls that may have read something this list does not have. */
+  unresolved: z.number().int().nonnegative(),
+  sources: z.array(z.strictObject({
+    id: z.string(),
+    kind: z.string(),
+    scope: z.string().optional(),
+    /** Known only when the whole source came out. */
+    version: digest,
+    delivery: z.enum(["full", "unknown"]),
+    /** false: outside what this agent is granted. */
+    authorized: z.boolean(),
+  })),
+});
+export type Lookups = z.infer<typeof lookupsSchema>;
+const callRow = z.object({
+  schema_version: z.literal(1),
+  call: z.string(),
+  at: z.string(),
+  round: z.number().int(),
+  attempt: z.number().int(),
+  agent: z.string(),
+  runtime: z.string().nullable(),
+  model: z.string().nullable(),
+  /** `start`: the agent's first wake of the run. `during`: any later one, with context selected again. */
+  phase: z.enum(["start", "during"]),
+  /** Digest of the final system and user prompt; null when the adapter never reported it. */
+  request_sha256: digest,
+  model_received: z.literal("unknown"),
+  runtime_lookups: lookupsSchema,
+  /** Why `sources` may lack some. Such a record never passes. */
+  incomplete: z.string().optional(),
+  sources: z.array(sourceRow),
+  /** `pass`: each required source is whole in the final request. `fail`: one is not, or the agent read a source it has no grant for. */
+  verdict: z.enum(["pass", "fail", "unknown"]),
+  failed: z.array(z.object({ id: z.string(), ...loss })),
+  unknown: z.array(z.string()),
+});
+export type ContextCall = z.infer<typeof callRow>;
+type SourceRow = z.infer<typeof sourceRow>;
+
+const UNSEEN: Loss = { stage: "request", reason: "the final request was not confirmed" };
+const BY_RUNTIME: Loss = { stage: "runtime", reason: "loaded by the runtime itself, which does not report it" };
+
+function settle(s: CallSource, request: string | undefined): SourceRow {
+  const { id, kind, scope, required, version, selected } = s;
+  const row = (sent: SourceRow["sent"], why?: Loss): SourceRow => ({
+    id, kind, ...(scope ? { scope } : {}), required, version, selected, sent,
+    sent_sha256: s.text !== undefined && (sent === "full" || sent === "partial") ? sha256Of(s.text) : null, ...why,
+  });
+  if (s.loss?.stage === "runtime") return row("unknown", s.loss);
+  if (!selected || s.text === undefined) return row("none", s.loss ?? { stage: "request", reason: "nothing was placed in the prompt" });
+  // A cut made before the call stays the reason to report, whatever happened to the rest.
+  if (request === undefined) return row("unknown", s.loss ?? UNSEEN);
+  if (!request.includes(s.text)) return row("none", { stage: "request", reason: "absent from the final request" });
+  return s.loss ? row("partial", s.loss) : row("full");
+}
+
+export function contextCall(i: Pick<ContextCall, "call" | "round" | "attempt" | "agent" | "runtime" | "model" | "phase"> & {
+  sources: readonly CallSource[];
+  /** The final prompts as the adapter reported them. */
+  request: { system: string; user: string } | undefined;
+  /** Whether the runtime process is known to have run. */
+  started: boolean;
+  lookups: Lookups;
+  incomplete?: string;
+}): ContextCall {
+  const { sources: given, request, started, lookups, incomplete, ...meta } = i;
+  const sources = given.map((s) => settle(s, request && started ? `${request.system}\0${request.user}` : undefined));
+  const required = sources.filter((s) => s.required);
+  const failed: ContextCall["failed"] = [
+    ...required.filter((s) => s.sent === "none" || s.stage === "limit").map((s) => ({ id: s.id, stage: s.stage!, reason: s.reason! })),
+    ...lookups.sources.filter((s) => !s.authorized && s.delivery === "full").map((s) => ({ id: s.id, stage: "lookup" as const, reason: "read without a grant" })),
+  ];
+  const unknown = required.filter((s) => s.sent === "unknown" && s.stage !== "limit").map((s) => s.id);
+  return {
+    schema_version: 1,
+    ...meta,
+    at: new Date().toISOString(),
+    request_sha256: request ? sha256Of(JSON.stringify([request.system, request.user])) : null,
+    model_received: "unknown",
+    runtime_lookups: lookups,
+    ...(incomplete ? { incomplete } : {}),
+    sources,
+    // Every call has at least the protocol: a list without a required source is itself missing evidence.
+    verdict: failed.length ? "fail" : unknown.length || !required.length || incomplete ? "unknown" : "pass",
+    failed,
+    unknown,
+  };
+}
+
+/** Digest of a whole file, trimmed the way prompts place it. Used when a length limit cut what was read. */
+export function wholeVersion(file: string): string | null {
+  const read = readFileCapped(file, 8 * 1024 * 1024);
+  return read && !read.truncated ? sha256Of(read.text.trim()) : null;
+}
+
+/** A note's own digest. The prompt block around it carries the query's score, so hashing that would change the version on every query. */
+export function noteVersion(e: { path: string; excerpt: string; excerptTruncated: boolean }): string | null {
+  return e.excerptTruncated ? wholeVersion(e.path) : sha256Of(e.excerpt);
+}
+
+export function skillVersion(s: { file: string; text: string; truncated: boolean }): string | null {
+  return s.truncated ? wholeVersion(s.file) : sha256Of(s.text.trim());
+}
+
+const ITEM_KINDS: Record<ContextItem["source"], string> = { protocol: "protocol", persona: "persona", project: "fact", memory: "memory", mailbox: "mail", redo: "redo" };
+
+/** The repo's own AGENTS.md / CLAUDE.md: the runtime may load them, and nothing here can tell. */
+export function repoInstructionSources(repoDir: string): CallSource[] {
+  return ["AGENTS.md", "CLAUDE.md"].flatMap((name) => {
+    const file = path.join(repoDir, name);
+    const version = wholeVersion(file);
+    return version === null ? [] : [{ id: `instructions:${file}`, kind: "instructions", required: true, version, selected: true, loss: BY_RUNTIME }];
+  });
+}
+
+/** A note that matched and was not selected. */
+export function belowTopK(id: string, scope: string, version: string | null, topK: number): CallSource {
+  return { id, kind: "memory", scope, required: false, version, selected: false, loss: { stage: "retrieval", reason: `ranked below the top ${topK}` } };
+}
+
+/** Every source of one wake: what the builder placed, what the selector kept or dropped, and what was considered and left out. */
+export function wakeSources(i: {
+  built: { sources: readonly CallSource[]; selection: ContextSelection };
+  manifest?: ContextManifest;
+  /** Digest and scope of the notes and skills themselves, by id. */
+  facts: ReadonlyMap<string, { version: string | null; scope?: string }>;
+  /** `skills:` named by the task: these must arrive. */
+  taskSkills: readonly string[];
+  /** Considered, and not chosen. */
+  candidates: readonly CallSource[];
+}): CallSource[] {
+  const out = new Map<string, CallSource>();
+  const add = (s: CallSource) => {
+    if (!out.has(s.id)) out.set(s.id, s);
+  };
+  const items = new Map((i.manifest?.items ?? []).map((x) => [x.id, x]));
+  const versionOf = (id: string, other: string) => {
+    const fact = i.facts.get(id);
+    return fact ? fact.version : other;
+  };
+  const scopeOf = (id: string, own?: string) => {
+    const scope = own ?? items.get(id)?.scope ?? i.facts.get(id)?.scope;
+    return scope ? { scope } : {};
+  };
+  const mustHave = (id: string) => i.taskSkills.some((name) => id === `skill:${name}`);
+  for (const s of i.built.sources) add({ ...s, ...scopeOf(s.id, s.scope), required: s.required || mustHave(s.id) });
+  const item = (x: ContextItem): CallSource => {
+    const known = items.get(x.id);
+    return { id: x.id, kind: known?.kind ?? ITEM_KINDS[x.source], ...scopeOf(x.id), required: x.required || mustHave(x.id), version: versionOf(x.id, sha256Of(x.content)), selected: true };
+  };
+  for (const x of i.built.selection.included) {
+    const cut = x.content.endsWith("\n[memory excerpt truncated]\n</memory_entry>");
+    add({ ...item(x), text: x.content, ...(cut ? { loss: { stage: "limit", reason: "only an excerpt of the note is shown" } } : {}) });
+  }
+  for (const x of i.built.selection.excluded) add({ ...item(x), loss: { stage: "budget", reason: "over dispatcher.max_optional_bytes" } });
+  for (const x of i.manifest?.items ?? []) {
+    const base = { id: x.id, kind: x.kind, ...(x.scope ? { scope: x.scope } : {}), version: versionOf(x.id, x.sha256) };
+    if (x.exclusion) add({ ...base, required: false, selected: false, loss: x.exclusion });
+    else if (x.shown === null) add({ ...base, required: true, selected: true, loss: BY_RUNTIME });
+  }
+  for (const name of i.manifest?.missing_skills ?? []) {
+    const id = `skill:${name}`;
+    add({ id, kind: "skill", required: mustHave(id), version: null, selected: false, loss: { stage: "resolve", reason: "no readable skill of this name for this project" } });
+  }
+  for (const p of i.manifest?.persona_candidates ?? []) {
+    add({ id: `persona:${p.name}`, kind: "persona", required: false, version: null, selected: false, loss: { stage: "selection", reason: `not chosen (score ${p.total})` } });
+  }
+  for (const s of i.candidates) add(s);
+  return [...out.values()];
+}
+
+/** Append one record. The caller decides what a failure means. */
+export function appendContextCall(runDir: string, row: ContextCall): void {
+  appendJsonLine(path.join(runDir, CONTEXT_CALLS_FILE), diagnosticData(row));
+}
+
+/** The records of a run, oldest first. `unreadable` counts lines that are not a record; a missing file is an empty list. */
+export function readContextCalls(runDir: string): { rows: ContextCall[]; unreadable: number } {
+  const read = readRegularFileCappedNoFollow(path.join(runDir, CONTEXT_CALLS_FILE), MAX_BYTES);
+  if (!read.ok) return { rows: [], unreadable: read.reason === "open_error:ENOENT" ? 0 : 1 };
+  const rows: ContextCall[] = [];
+  let unreadable = read.truncated ? 1 : 0;
+  for (const line of read.buf.toString("utf8").split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      rows.push(callRow.parse(JSON.parse(line)));
+    } catch {
+      unreadable++;
+    }
+  }
+  return { rows, unreadable };
+}

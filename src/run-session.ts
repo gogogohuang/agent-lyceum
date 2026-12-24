@@ -41,14 +41,16 @@ import { memoryRetrievalIds, memoryRetrievalItems, memoryRetrievalQuery } from "
 import { classify } from "./classify.js";
 import type { Plan } from "./plan.js";
 import { roleSkills, skillManifestItem } from "./assemble.js";
-import { resolveSkills } from "./skills.js";
+import { discoverSkills, gateSkills, resolveSkills } from "./skills.js";
+import { appendContextCall, belowTopK, contextCall, noteVersion, repoInstructionSources, skillVersion, wakeSources, type CallSource } from "./context-calls.js";
+import { lookupClassifier, lookupObserver } from "./context-lookups.js";
 import { assembleWake, implementationRoleFilter, PIPELINE_MEMORY_DEFAULTS, skillRoots } from "./assemble-wake.js";
 import { knowledgeFor, recordKnowledge } from "./knowledge.js";
 import { buildManifest, sha256Of, type ContextManifest, sealManifest, writeManifest, type BuiltManifest } from "./context-manifest.js";
 import { stageLogger } from "./stage-log.js";
-import { memoryRetrievalRoots, retrieveMemory, type MemoryRetrievalResult } from "./memory-retrieval.js";
+import { memoryRetrievalRoots, retrieveMemory, splitTopK, withNearMisses, type MemoryRetrievalResult, type MemoryRoot } from "./memory-retrieval.js";
 import { isInside } from "./paths.js";
-import { buildSystemPromptParts, buildUserPromptWithSelection, pickMessages, readPersona } from "./prompt.js";
+import { buildSystemPromptParts, buildUserPromptWithSelection, personaSource, pickMessages, readPersona } from "./prompt.js";
 import { collectDrafts, priorFailedAttempts, redoUserPromptParts, type DraftsResult, type PriorAttempt } from "./redo.js";
 import { atomicWrite, readFileCapped, readRegularFileCappedNoFollow } from "./fs-util.js";
 import {
@@ -72,7 +74,7 @@ import { newRoundOverride, roundLimit, type MaxRoundsRequest } from "./round-lim
 import { CONTINUED_NOTICE, contextFull, continuesSessions, freshWakeLimit, handoffPrompt, mayBeSessionFault, mergeShown, planSession, shownExcerpt, shownFile, wokenDispatches, type SessionPlan, type ShownSource, type WakeException } from "./session-continuity.js";
 import { normalizeUsage, staleBaselines } from "./usage-normalize.js";
 import { assertResumeRoster, selectSoloAgent, soloProject } from "./solo.js";
-import { followupMessageBody, taskDirectives, TASK_FILE_MAX, TASK_INLINE_MAX, TASK_POINTER_PREFIX, taskMessageBody, type PreparedTask } from "./task.js";
+import { followupMessageBody, hasNoDiff, taskDirectives, TASK_FILE_MAX, TASK_INLINE_MAX, TASK_POINTER_PREFIX, taskMessageBody, type PreparedTask } from "./task.js";
 import { beginWorkflow, checkStageVerification, stageEvidence, workflowFinal, workflowPrompt, workflowReadOnly, workflowStage } from "./solo-workflow.js";
 import { must } from "./assert.js";
 import { buildEvalSnapshot, recordOverridesInSnapshot, writeEvalSnapshot } from "./eval-snapshot.js";
@@ -1190,13 +1192,21 @@ export class RunSession {
     // #212: one retrieval per wake (reuse across retry/fallback); call/tidy never reach here with settings on.
     // `call` uses buildCallUserPrompt; tidy runs skip via state.tidy / opts.tidy.
     let retrievedMemories: ContextItem[] = [];
+    // For the call record (#290): digest and scope of the notes themselves, what matched but was not selected, and why the list may lack some.
+    const sourceFacts = new Map<string, { version: string | null; scope?: string }>();
+    const notSelected: CallSource[] = [];
+    const sourceGaps: string[] = [];
     let personaRoots: string[] = [];
+    let personaMemory: MemoryRoot[] = [];
+    // By file: the ids this wake gave its notes, so a later read of one is recorded under the same id.
+    const sourceIds = new Map<string, string>();
     const shownSources = new Map<string, () => ShownSource>();
     let memoryRetrievalMetric: WakeMemoryRetrievalMetric | undefined;
     // The solo pipeline picks a persona and loads memory per task instead of every MEMORY.md index.
     const pipelineAssemble = project.solo === "run" && project.pipeline.enabled && !readOnly && opts.tidy !== true && state.tidy !== true;
     let assembledPersona: { name: string; source: string; text: string } | undefined;
-    let assembledSkills: { name: string; dir: string; file: string; text: string; truncated: boolean }[] = [];
+    let assembledSkills: { name: string; dir: string; file: string; text: string; truncated: boolean; noDiff?: true }[] = [];
+    let excludedSkills: string[] = [];
     const role = roleOfName(project.agents, agent.name);
     // A read-only assignment still needs its instructions. Keep write policy independent.
     const plainSolo = project.solo === "run" && !project.pipeline.enabled;
@@ -1226,6 +1236,14 @@ export class RunSession {
       const original = readOriginal();
       return { original, directives: taskDirectives(original, followupFiles.map((f) => readDirective(path.join(runDir, "followups", f)))) };
     };
+    // The plan judged the original task, so its exclusions end when the user follows up with other work. A review fix is still the same task.
+    const planForWake = (): Plan | undefined => {
+      const plan = this.soloPlan;
+      if (!plan || !state.reopened?.some((r) => !r.review_fix)) return plan;
+      return { ...plan, choice: { ...plan.choice, exclude: undefined } };
+    };
+    // After any follow-up, a review fix included, there may be a change to look at.
+    const noDiff = project.solo === "run" && !state.reopened?.length && hasNoDiff(readOriginal());
     const memorySettings = opts.tidy || state.tidy ? null : (resolveMemoryRetrievalSettings(project) ?? (pipelineAssemble ? PIPELINE_MEMORY_DEFAULTS : null));
     const roots = useKnowledge && !coordinate ? skillRoots(project, implementation ? undefined : role) : [];
     let extraManifest: BuiltManifest | undefined;
@@ -1236,11 +1254,16 @@ export class RunSession {
       const taskQuery = memoryRetrievalQuery(unread, this.initialPointerTaskText(unread));
       const skills = roleSkills(assigned, taskQuery, roots, explicit.length > 0, warnings);
       const resolved = resolveSkills([...explicit, ...skills], roots);
-      assembledSkills = resolved.found;
-      if (assembledSkills.length || resolved.missing.length || warnings.length) {
+      const gated = gateSkills(resolved.found, explicit, { noDiff });
+      assembledSkills = gated.loaded;
+      excludedSkills = gated.excluded.map((e) => e.skill.name);
+      if (resolved.found.length || resolved.missing.length || warnings.length) {
         extraManifest = buildManifest({
           round: state.rounds + 1, candidates: [], missingSkills: resolved.missing, warnings,
-          items: resolved.found.map(s => skillManifestItem({ ...s, reason: explicit.includes(s.name) ? "task" : "persona" })),
+          items: [
+            ...gated.loaded.map(s => skillManifestItem({ ...s, reason: explicit.includes(s.name) ? "task" : "persona" })),
+            ...gated.excluded.map(({ skill, exclusion }) => ({ ...skillManifestItem({ ...skill, reason: "persona" }), exclusion })),
+          ],
         });
       }
       if (warnings.length || resolved.missing.length) log("skill-warning", { role, warnings, missing: resolved.missing });
@@ -1259,6 +1282,7 @@ export class RunSession {
             taskText: userTask?.text ?? query,
             ...(taskPersona ? { override: taskPersona } : {}),
             taskSkills: directives.skills,
+            noDiff,
           };
           if (!this.soloPlan && !this.classificationChecked) {
             this.classificationChecked = true;
@@ -1272,32 +1296,53 @@ export class RunSession {
             }
           }
           stageLogger(log).start("assemble", { agent: agent.name, round: state.rounds + 1 });
-          const a = assembleWake({ ...input, plan: this.soloPlan });
+          const a = assembleWake({ ...input, plan: planForWake() });
           retrieved = a.retrieved;
+          retrievedMemories = a.memoryItems;
+          excludedSkills = a.excludedSkills;
+          for (const [id, fact] of a.noteFacts) sourceFacts.set(id, fact);
+          for (const m of a.manifest.items) if (m.kind === "memory") sourceIds.set(m.source, m.id);
+          notSelected.push(...a.below);
           personaRoots = a.personaRoots;
+          personaMemory = a.personaMemory;
           if (a.persona) assembledPersona = { name: a.persona.name, source: a.persona.agentMd, text: a.persona.text };
           // The selected block supplies the guidance once. Keep the executor's protocol and permissions.
           if (a.persona?.inferred || a.persona?.name === agent.name) systemParts = systemParts.filter((part) => part.source !== "persona");
           assembledSkills = a.skills;
           assembled = { manifest: a.manifest, stageDir: a.stageDir };
         } else {
-          retrieved = retrieveMemory(query, agent, memorySettings);
+          const { selected, below } = splitTopK(retrieveMemory(query, agent, withNearMisses(memorySettings)), memorySettings.topK);
+          retrieved = selected;
+          retrievedMemories = memoryRetrievalItems(retrieved, "wake");
+          const entries = [...selected.entries, ...below];
+          const ids = memoryRetrievalIds({ ...selected, entries });
+          for (const [n, e] of entries.entries()) {
+            sourceIds.set(e.path, ids[n]!);
+            if (n < selected.entries.length) sourceFacts.set(ids[n]!, { version: noteVersion(e), scope: e.scope });
+            else notSelected.push(belowTopK(ids[n]!, e.scope, noteVersion(e), memorySettings.topK));
+          }
         }
-        retrievedMemories = memoryRetrievalItems(retrieved, "wake");
         for (const [n, e] of retrieved.entries.entries()) {
           const root = memoryRetrievalRoots(agent).some((r) => isInside(r.dir, e.path)) ? undefined : personaRoots.find((dir) => isInside(dir, e.path));
           shownSources.set(retrievedMemories[n]!.id, () => ({ ...shownExcerpt(e.path, e.excerpt, e.excerptTruncated), ...(root ? { root } : {}) }));
         }
         memoryRetrievalMetric = memoryRetrievalMetricFromResult(retrieved);
+        const { io, identity_changed, unsupported } = retrieved.skips;
+        if (retrieved.scanTruncated || io || identity_changed || unsupported) sourceGaps.push("memory retrieval was not complete");
       } catch {
+        sourceGaps.push("memory retrieval failed");
         retrievedMemories = [];
         memoryRetrievalMetric = { error: "exception" };
       }
     }
     if (useKnowledge) {
       const query = readOriginal() + "\n" + memoryRetrievalQuery(unread, this.initialPointerTaskText(unread));
-      const knowledge = knowledgeFor(project, query, assembledSkills.map(s => s.name), implementation ? undefined : role, coordinate, roots);
-      if (knowledge.items.length || knowledge.warnings.length) {
+      const knowledge = knowledgeFor(project, query, [...assembledSkills.map(s => s.name), ...excludedSkills], implementation ? undefined : role, coordinate, roots,
+        { exclude: pipelineAssemble ? planForWake()?.choice.exclude : undefined, noDiff });
+      for (const item of [...knowledge.items, ...knowledge.excluded]) sourceFacts.set(item.id, { version: item.version, scope: item.scope });
+      sourceGaps.push(...knowledge.gaps);
+      notSelected.push(...knowledge.below);
+      if (knowledge.items.length || knowledge.excluded.length || knowledge.warnings.length) {
         retrievedMemories.push(...knowledge.items);
         for (const item of knowledge.items) shownSources.set(item.id, () => shownFile(item.file));
         const manifest = assembled?.manifest ?? extraManifest ?? buildManifest({ round: state.rounds + 1, items: [], candidates: [] });
@@ -1372,6 +1417,38 @@ export class RunSession {
       log("note", { text: `Context excluded: budget (${contextSelection.excluded.length} items, ${agent.name})` });
     }
     const systemPrompt = joinParts(systemParts);
+    // Before the first call of this wake is recorded in state: retries belong to the same phase.
+    const callPhase = state.wakes.some((w) => w.agent === agent.name) ? "during" as const : "start" as const;
+    // Stays empty when it cannot be built. The record is still written, and says that it is incomplete.
+    let callSources: CallSource[] = [];
+    try {
+      const protocol = joinParts(systemParts.filter((p) => p.source !== "persona")).trim();
+      const available = discoverSkills(roots);
+      callSources = wakeSources({
+        built: {
+          selection: contextSelection,
+          sources: [
+            // The persona comes first in the system prompt, so the rest is one block.
+            { id: "protocol:system", kind: "protocol", required: true, version: sha256Of(protocol), selected: true, text: protocol },
+            ...(systemParts.some((p) => p.source === "persona") ? personaSource(agent.name, agent.agentMd, readPersona(agent)) : []),
+            ...userBuilt.sources,
+          ],
+        },
+        manifest: recoveryManifest ?? extraManifest,
+        facts: new Map([...sourceFacts, ...available.map((s) => [`skill:${s.name}`, { version: skillVersion(s), scope: s.scope }] as const)]),
+        taskSkills: pipelineAssemble || member ? readTaskContext().directives.skills : [],
+        candidates: [
+          ...repoInstructionSources(repoDir),
+          ...notSelected,
+          ...available.map((s): CallSource => ({ id: `skill:${s.name}`, kind: "skill", scope: s.scope, required: false, version: skillVersion(s), selected: false,
+            loss: { stage: "selection", reason: "not named by the task, the plan, the role or a keyword" } })),
+        ],
+      });
+    } catch (e) {
+      const error = (e as Error).message.split("\n")[0];
+      sourceGaps.push(`the sources could not be collected: ${error}`);
+      log("context-sources-incomplete", { agent: agent.name, error });
+    }
     const baseBuildMs = wakeMetricsDurationMs(baseBuildStart, undefined, baseFailures);
     const base = {
       project: aproject,
@@ -1567,7 +1644,7 @@ export class RunSession {
         const cwd = ws?.dir ?? project.dir;
         const instructions = state.recovery ? Object.fromEntries([
           ["system", sha256Of(systemPrompt)],
-          ...(recoveryManifest?.items ?? []).filter((i) => i.kind !== "memory").map((i) => [i.id, i.sha256]),
+          ...(recoveryManifest?.items ?? []).filter((i) => i.kind !== "memory" && !i.exclusion).map((i) => [i.id, i.sha256]),
         ]) : {};
         const beforeTree = state.recovery ? await workingTreeHash(project, ws) : undefined;
         const handover = state.recovery ? transfer(runDir, agent.memory.task!, cwd, loc, redo.prior[0]?.id, state, instructions, beforeTree) : undefined;
@@ -1610,10 +1687,49 @@ export class RunSession {
         this.saveState();
         let runtimeMs: number | undefined;
         let evidenceFailure: unknown;
+        // Innermost wrapper: it sees the prompt the adapter really builds, with or without recovery evidence, once per process start.
+        let processes = 0;
+        const recordedInvoke: Invoker = async (input) => {
+          const call = `${att.id}/${++processes}`;
+          let request: { system: string; user: string } | undefined;
+          let ran = false;
+          let classifyLookup: ReturnType<typeof lookupClassifier> | undefined;
+          const lookups = lookupObserver((file) => {
+            classifyLookup ??= lookupClassifier({ project, agent, extra: personaMemory, skillRoots: roots, ids: sourceIds, ...(implementation || !useKnowledge ? {} : { reviewer: role }) });
+            return classifyLookup(file);
+          });
+          try {
+            const r = await invoke({
+              ...input,
+              observePrompt: (system, user) => {
+                request = { system, user };
+                input.observePrompt?.(system, user);
+              },
+              observeLookup: lookups.observe,
+            });
+            ran = r.exitCode !== null || r.timedOut || r.cancelled === true;
+            return r;
+          } finally {
+            try {
+              const row = contextCall({
+                call, round, attempt: attempt + 1, agent: agent.name, runtime: c.runtime ?? null, model: c.model ?? null, phase: callPhase,
+                sources: callSources, request, started: ran, lookups: lookups.result(),
+                ...(sourceGaps.length ? { incomplete: sourceGaps.join("; ") } : {}),
+              });
+              const lost = row.failed.filter((f) => f.stage !== "lookup");
+              const ungranted = row.failed.filter((f) => f.stage === "lookup").map((f) => f.id);
+              if (lost.length) log("context-required-lost", { agent: agent.name, call, failed: lost });
+              if (ungranted.length) log("context-unauthorized-lookup", { agent: agent.name, call, sources: ungranted });
+              appendContextCall(runDir, row);
+            } catch (e) {
+              log("context-call-unrecorded", { agent: agent.name, call, error: (e as Error).message.split("\n")[0] });
+            }
+          }
+        };
         const timedInvoke: Invoker = async (input) => {
           const t0 = wakeMetricsNow(attemptFailures);
           try {
-            if (!state.recovery) return await invoke(input);
+            if (!state.recovery) return await recordedInvoke(input);
             return await observe(runDir, "impl", loc, {
               cwd, instructions, messageIds, verify: project.verify?.commands.map((cmd) => ({ name: cmd.name, digest: evidenceDigest(cmd) })), pipeline: project.pipeline, strict: project.dispatcher.strict,
               manifest: recoveryManifest, providers: resolutionProviders,
@@ -1622,7 +1738,7 @@ export class RunSession {
               parts: [...systemParts, ...finalUserParts].map(({ source, text }) => ({ source, bytes: Buffer.byteLength(text), digest: sha256Of(text) })),
               fix: state.reopened?.at(-1)?.review_fix, fallback: !c.primary && !c.tiered, prior: redo.prior.map((a) => a.id),
               tree: beforeTree,
-            }, invoke, (error) => { evidenceFailure = error; })(input);
+            }, recordedInvoke, (error) => { evidenceFailure = error; })(input);
           } finally {
             // Must not replace the invoker's return or exception: bookkeeping itself cannot throw.
             try {

@@ -168,7 +168,20 @@ it("keeps role notes and symlink targets outside the subscribed corpus and honor
   project.dispatcher.memory_retrieval = { enabled: true, top_k: 1 };
   expect(notes().items.map(i => i.id)).toEqual(["domain:billing:invoice"]);
   const none = knowledgeFor({ ...project, domains: undefined }, "invoice", ["trace"]);
-  expect(none).toEqual({ items: [], warnings: [] });
+  expect(none).toEqual({ items: [], excluded: [], below: [], warnings: [], gaps: [] });
+});
+
+it("reports a domain note it could not read as a gap, not as no match", () => {
+  const { project, dir } = fixture();
+  const locked = path.join(dir, "locked.md");
+  write(locked, "invoice locked");
+  expect(knowledgeFor(project, "invoice").gaps).toEqual([]);
+  fs.chmodSync(locked, 0);
+  try {
+    expect(knowledgeFor(project, "invoice").gaps).toEqual(["Domain skip: io"]);
+  } finally {
+    fs.chmodSync(locked, 0o600);
+  }
 });
 
 it("denies linked Skill roots without reopening the global fallback", () => {

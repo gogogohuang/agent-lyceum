@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "note": "Six real runs of 2026-12-21, transcribed from the text of issue #290. The run folders were not available, so each record is incomplete. Sample numbers are ours; the issue does not say which run is which. `domain:deposit` stands for the deposit domain note, whose file name the issue does not give.",
+  "cases": [
+    {
+      "id": "2026-12-21-1", "set": "tune", "workdir": "frontend-project", "task_type": "read-only-estimate", "phase": "start",
+      "evidence": "issue #290, supplement of 2026-12-21, item 1", "related": ["#352 generic-zh-deposit-1", "#352 generic-zh-deposit-2"],
+      "observed": { "complete": false, "sources": [{ "id": "domain:deposit", "kind": "memory", "scope": "domain", "version": null, "selected": true, "sent": "full" }] },
+      "expect": [], "forbid": [{ "id": "domain:deposit", "why": "irrelevant" }]
+    },
+    {
+      "id": "2026-12-21-2", "set": "tune", "workdir": "frontend-project", "task_type": "read-only-estimate", "phase": "start",
+      "evidence": "issue #290, supplement of 2026-12-21, item 1", "related": ["#352 generic-zh-deposit-1", "#352 generic-zh-deposit-2"],
+      "observed": { "complete": false, "sources": [{ "id": "domain:deposit", "kind": "memory", "scope": "domain", "version": null, "selected": true, "sent": "full" }] },
+      "expect": [], "forbid": [{ "id": "domain:deposit", "why": "irrelevant" }]
+    },
+    {
+      "id": "2026-12-21-3", "set": "tune", "workdir": "frontend-project", "task_type": "read-only-estimate", "phase": "start",
+      "evidence": "issue #290, supplement of 2026-12-21, item 1", "related": ["#352 generic-zh-deposit-1", "#352 generic-zh-deposit-2"],
+      "observed": { "complete": false, "sources": [{ "id": "domain:deposit", "kind": "memory", "scope": "domain", "version": null, "selected": true, "sent": "full" }] },
+      "expect": [], "forbid": [{ "id": "domain:deposit", "why": "irrelevant" }]
+    },
+    {
+      "id": "2026-12-21-4", "set": "tune", "workdir": "frontend-project", "task_type": "read-only-estimate", "phase": "start",
+      "evidence": "issue #290, supplement of 2026-12-21, item 1", "related": ["#352 generic-zh-deposit-1", "#352 generic-zh-deposit-2"],
+      "observed": { "complete": false, "sources": [{ "id": "domain:deposit", "kind": "memory", "scope": "domain", "version": null, "selected": true, "sent": "full" }] },
+      "expect": [], "forbid": [{ "id": "domain:deposit", "why": "irrelevant" }]
+    },
+    {
+      "id": "2026-12-21-5", "set": "tune", "workdir": "frontend-project", "task_type": "read-only-estimate", "phase": "start",
+      "evidence": "issue #290, supplement of 2026-12-21, item 1", "related": ["#352 generic-zh-deposit-1", "#352 generic-zh-deposit-2"],
+      "observed": { "complete": false, "sources": [{ "id": "domain:deposit", "kind": "memory", "scope": "domain", "version": null, "selected": true, "sent": "full" }] },
+      "expect": [], "forbid": [{ "id": "domain:deposit", "why": "irrelevant" }]
+    },
+    {
+      "id": "2026-12-21-6", "set": "tune", "workdir": "frontend-project", "task_type": "read-only-estimate", "phase": "start",
+      "evidence": "issue #290, supplement of 2026-12-21, item 1", "related": ["#352 generic-zh-deposit-1", "#352 generic-zh-deposit-2"],
+      "observed": { "complete": false, "sources": [{ "id": "domain:deposit", "kind": "memory", "scope": "domain", "version": null, "selected": true, "sent": "full" }] },
+      "expect": [], "forbid": [{ "id": "domain:deposit", "why": "irrelevant" }]
+    }
+  ]
+}

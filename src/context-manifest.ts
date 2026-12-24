@@ -21,6 +21,12 @@ export interface ManifestItem {
    */
   shown: boolean | null;
   bytes: number;
+  /** Found, but left out before the prompt was built: by the plan, or because the task itself rules it out. Always `shown: false`. */
+  exclusion?: Exclusion;
+}
+export interface Exclusion {
+  stage: "plan" | "task";
+  reason: string;
 }
 /** What a caller hands over: `text` is the exact content shown, kept as a snapshot next to the manifest and not inside it. */
 export type ManifestItemInput = Omit<ManifestItem, "shown" | "bytes"> & { text: string; viaRuntime?: boolean };
@@ -63,7 +69,7 @@ export function buildManifest(i: {
 }): BuiltManifest {
   const sorted = [...i.items].sort((a, b) => a.source.localeCompare(b.source));
   const snapshots = new Map(sorted.map((x) => [x.sha256, x.text] as const));
-  const items: ManifestItem[] = sorted.map(({ text, viaRuntime, ...rest }) => ({ ...rest, shown: viaRuntime ? null : true, bytes: Buffer.byteLength(text, "utf8") }));
+  const items: ManifestItem[] = sorted.map(({ text, viaRuntime, ...rest }) => ({ ...rest, shown: rest.exclusion ? false : viaRuntime ? null : true, bytes: Buffer.byteLength(text, "utf8") }));
   return {
     schema_version: 2,
     stage: "assemble",

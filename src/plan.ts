@@ -9,9 +9,15 @@ import { TIERS } from "./schema.js";
 
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const selection = { persona: z.string().nullable(), skills: z.array(z.string()) };
+/** A listed candidate the plan judged irrelevant. `source` (its file) decides what is left out: an id can move to another file between wakes. */
+const exclusion = z.object({ id: z.string().min(1), source: z.string().min(1), reason: z.string().trim().min(1).max(512) }).strict();
+export type PlanExclusion = z.infer<typeof exclusion>;
+export const MAX_EXCLUSIONS = 64;
 export const ChoiceSchema = z
   .object({
     ...selection,
+    /** Left out when empty, so a plan without exclusions keeps its digest and stays readable by older versions. */
+    exclude: z.array(exclusion).min(1).max(MAX_EXCLUSIONS).optional(),
     tier: z.enum(TIERS).nullable(),
     memory: z
       .object({ hint: z.string().max(2048), scopes: z.array(z.enum(["global", "project", "shared-global", "shared-project", "task"])) })

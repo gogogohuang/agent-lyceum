@@ -14,6 +14,7 @@ export const manifest = z.object({
       shown: z.boolean().nullable(),
       origin: z.enum(["directive", "plan"]).optional(),
       plan_id: z.string().optional(),
+      exclusion: z.object({ stage: z.string(), reason: z.string() }).optional(),
     }),
   ),
 });

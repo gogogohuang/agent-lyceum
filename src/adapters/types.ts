@@ -9,6 +9,8 @@ export interface WakeInput {
   observeSandbox?: (applied: ReturnType<typeof import("../isolation.js").isolatedProcess>["applied"]) => void;
   observePrompt?: (system: string, user: string) => void;
   observeTool?: (event: unknown) => void;
+  /** What the agent runs during the call, output included. Only an adapter whose runtime reports it calls this, starting with `ready`. */
+  observeLookup?: (event: import("../context-lookups.js").LookupEvent) => void;
   /** Isolated, prompt-only classification or independent proposal review. */
   classifyOnly?: boolean;
   project: ResolvedProject;
