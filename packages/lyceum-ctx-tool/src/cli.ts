@@ -24,9 +24,11 @@ interface Options {
   explain?: boolean;
   query?: string;
   maxBytes?: string;
+  compact?: boolean;
+  loaded?: string[];
 }
 
-function append(value: string, values: string[]): string[] {
+function append(value: string, values: string[] = []): string[] {
   return [...values, value];
 }
 
@@ -77,6 +79,14 @@ function maxBytes(opts: Options): number | undefined {
   return Number(opts.maxBytes);
 }
 
+/** `file=sha256`. A missing hash is passed on as empty: it cannot match, so the full rules are delivered with a warning. */
+function loaded(values: readonly string[] | undefined) {
+  return values?.map((raw) => {
+    const at = raw.lastIndexOf("=");
+    return at < 0 ? { file: raw, sha256: "" } : { file: raw.slice(0, at), sha256: raw.slice(at + 1) };
+  });
+}
+
 /** Indented code blocks keep retrieved text literal in the Markdown format. */
 function literal(value: string): string {
   return value.split("\n").map((line) => `    ${line}`).join("\n");
@@ -94,6 +104,9 @@ function markdown(result: Result): string {
       const heading = item.classification === "data" ? "Memory reference (data)" : "Context";
       return `### ${heading} — ${item.id}\n\n${literal(item.content)}`;
     });
+    for (const { id, origin, bytes, sha256, reason } of result.omitted ?? []) {
+      sections.push(`### Already loaded — ${id}\n\n${literal(JSON.stringify({ origin, bytes, sha256, reason }))}`);
+    }
     if (result.included) sections.push(`### Selection\n\n${literal(JSON.stringify({
       included: result.included, excluded: result.excluded, providersMs: result.providersMs,
       memorySearchMs: result.memorySearchMs, budget: result.budget,
@@ -115,11 +128,16 @@ function markdown(result: Result): string {
   }, null, 2))}`;
 }
 
-function emit(result: Result, format: Options["format"]) {
+/** What an agent needs to pick a match and read it with get. No excerpt, reasons or source details, no indentation. */
+function compact({ matches, diagnostics }: Search): string {
+  return JSON.stringify({ matches: matches.map(({ file, score, handle }) => ({ file, score, handle })), diagnostics });
+}
+
+function emit(result: Result, format: Options["format"], text?: string) {
   for (const diagnostic of result.diagnostics) {
     process.stderr.write(`[${diagnostic.severity}] ${diagnostic.code} — ${diagnostic.message}\n`);
   }
-  process.stdout.write(`${format === "json" ? JSON.stringify(result, null, 2) : markdown(result)}\n`);
+  process.stdout.write(`${text ?? (format === "json" ? JSON.stringify(result, null, 2) : markdown(result))}\n`);
   if ("found" in result && !result.found) process.exitCode = 4;
   else if (result.diagnostics.some((diagnostic) => diagnostic.severity === "error")) process.exitCode = 3;
 }
@@ -150,16 +168,20 @@ program.command("brief")
   .option("--query <query>", "find relevant memory references")
   .option("--max-bytes <bytes>", "optional-context byte budget")
   .option("--explain", "report selection decisions and provider timings")
+  .option("--loaded <file=sha256>", "omit a rules body you already hold if its content still matches (repeatable)", append)
   .action((local: Options, cmd: Command) => {
     const opts = { ...cmd.optsWithGlobals<Options>(), ...local };
-    emit(resolve({ ...request(opts), query: opts.query, maxBytes: maxBytes(opts), explain: opts.explain }), opts.format);
+    emit(resolve({ ...request(opts), query: opts.query, maxBytes: maxBytes(opts), explain: opts.explain, loaded: loaded(opts.loaded) }), opts.format);
   });
 
 program.command("search <query>")
   .description("Find relevant memory with stable handles")
+  .option("--compact", "print only path, score and handle per match, as one-line JSON")
   .action((query: string, _local: Options, cmd: Command) => {
     const opts = cmd.optsWithGlobals<Options>();
-    emit(search({ ...request(opts), query }), opts.format);
+    if (opts.compact && opts.format !== "json") throw new ContextInputError("--compact is JSON only; drop --format markdown");
+    const result = search({ ...request(opts), query });
+    emit(result, opts.format, opts.compact ? compact(result) : undefined);
   });
 
 program.command("get <handle>")

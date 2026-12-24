@@ -45,6 +45,19 @@ Discovery trusts the repository the same way `AGENTS.md` does: a repository you 
 
 An empty directory discovers nothing. A config file, source flags, or `config: false` in the SDK turn discovery off.
 
+### Shorter output for agents
+
+If you know the path, read the file directly. If you know only the topic, run `search --compact`, then `get` the match you need. Use `brief` when the rules or background are missing.
+
+```sh
+lyceum-ctx search --compact 'retry jitter seed'      # one-line JSON: file, score and handle per match, plus diagnostics
+lyceum-ctx brief --loaded "AGENTS.md=$SHA256"        # omit rules whose current content you already hold
+```
+
+`--compact` changes only what is printed: matches, order, scores, handles, diagnostics and exit codes stay the same. It prints no excerpts and is JSON only.
+
+`--loaded <file=sha256>` (SDK: `resolve({ loaded: [{ file, sha256 }] })`) is the caller's confirmation that it already holds a rules file. The path (absolute or relative to the working directory) must be an admitted rules source and the SHA-256 must match its current content. The item then moves from `items` to `omitted` with its origin, size, hash and the reason `already_loaded`. Otherwise the full rules are delivered with a `loaded_mismatch` or `loaded_unmatched` warning. An SDK record without a string `file` and `sha256` is ignored with a `loaded_invalid` warning. Read errors are reported as usual. Compute the hash from the bytes you loaded; the tool cannot check that you still have them. `omitted` is present only when `loaded` is given.
+
 Use `--format markdown` for Markdown. JSON is the default. Results go to stdout. Diagnostics are available in the result and are also printed to stderr. Exit codes are stable.
 
 | Code | Meaning |
@@ -238,6 +251,7 @@ The repository includes a standalone TS/React project, a Codex skill, an SDK exa
 | Runtime baseline facts, follow-up references and verification reporting | `context-resolve.test.ts` and `context-resolution-metrics.test.ts` exercise dispatcher wakes and provider output. `run-store.test.ts`, `task-references.test.ts` and `verification-environment.test.ts` cover persistence, reference boundaries and verification detail. |
 | Shared ranking, scoped filesystem reads and Darwin helper | `memory-retrieval.test.ts`, `memory-retrieval-fs.test.ts`, `memory-retrieval-darwin.test.ts`, `context-quality-memory.test.ts` |
 | SDK providers, selection, config, all CLI commands, budgets and authorized handles | `lyceum-ctx-tool.test.ts` |
+| Compact search output on the fixed #359 cases | `ctx-eval-389.test.ts` |
 | S0 contract, UTF-8 final delivery, pre-wrap retrieval parity and quality | `context-delivery.test.ts`, `context-parity.test.ts`, `context-quality-s0.test.ts` (ranked recall, unrelated hits, post-budget recall, scan/rank time and final rendered bytes) |
 | Packaged runtime entry point, source and build layouts, and core change detection | `code-change.test.ts`, `eval-snapshot.test.ts`, root `check:pack` |
 | Standalone install, declarations and CLI/SDK equivalence | Standalone `check:pack`, including the React fixture's Node test |
