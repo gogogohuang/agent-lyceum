@@ -105,6 +105,32 @@ class Tracker:
         return dict(tracked=len(self.seen), outsideGroup=len(self.outside), leftAfterExit=len(left), stoppedByHarness=len(set(left) - set(alive)), alive=len(alive))
 
 
+def stop_group(job):
+    def live_members():
+        return any(group == job.pid for _, group, _ in processes().values())
+
+    for sig, grace in ((signal.SIGTERM, 8), (signal.SIGKILL, 2)):
+        try:
+            os.killpg(job.pid, sig)
+        except ProcessLookupError:
+            pass
+        except PermissionError:
+            # macOS can report EPERM while a group is disappearing. Never
+            # ignore a denial for a running leader or a surviving child.
+            if job.poll() is None or live_members():
+                raise
+            return
+        try:
+            job.wait(timeout=grace)
+        except sp.TimeoutExpired:
+            if sig == signal.SIGKILL:
+                raise
+            continue
+        # The leader may exit before children that ignored SIGTERM.
+        if sig == signal.SIGTERM and not live_members():
+            return
+
+
 def timed(argv, cwd, env, log, seconds):
     """Run one job under one wall-clock limit. Returns (exit or None on timeout, seconds used, what cleanup found)."""
     start = time.monotonic()
@@ -112,18 +138,14 @@ def timed(argv, cwd, env, log, seconds):
         job = sp.Popen([str(a) for a in argv], cwd=cwd, env=env, stdin=sp.DEVNULL, stdout=output, stderr=sp.STDOUT, start_new_session=True)
         tracker = Tracker(job.pid)
         try:
-            code = job.wait(timeout=seconds)
-        except sp.TimeoutExpired:
-            code = None
-            for sig, grace in ((signal.SIGTERM, 8), (signal.SIGKILL, 2)):
-                try:
-                    os.killpg(job.pid, sig)
-                    job.wait(timeout=grace)
-                except (ProcessLookupError, sp.TimeoutExpired):
-                    pass
-            job.wait()
-        used = round(time.monotonic() - start, 2)
-        cleanup = tracker.finish()
+            try:
+                code = job.wait(timeout=seconds)
+            except sp.TimeoutExpired:
+                code = None
+                stop_group(job)
+            used = round(time.monotonic() - start, 2)
+        finally:
+            cleanup = tracker.finish()
     require(not cleanup["alive"], "a process survived cleanup")
     return code, used, cleanup
 
