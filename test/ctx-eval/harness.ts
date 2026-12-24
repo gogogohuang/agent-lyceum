@@ -16,6 +16,11 @@ import {
   search,
   type ContextRequest,
 } from "../../packages/lyceum-ctx-tool/src/index.js";
+import {
+  type MemoryRetrievalRules,
+  memoryRetrievalRulesForEval,
+  setMemoryRetrievalRulesForEval,
+} from "../../packages/lyceum-ctx-tool/src/core/memory-retrieval.js";
 import { falseRetrievals, meanDefined, precisionAtK, recallAtK, reciprocalRank, setRecall, type Ratio } from "../context-quality/metrics.js";
 import { answersFor, type CaseAnswers, type ForbiddenReason } from "./answers.js";
 import { CTX_EVAL_FIXTURE_VERSION, type EvalCase, type EvalGroup } from "./fixtures.js";
@@ -46,6 +51,10 @@ export interface Observation {
   ranked: RankedEntry[];
   /** Harness-only diagnostic ranking without the K cut (same scorer); never counted as a first-query hit. */
   fullRanking: RankedEntry[];
+  /** Harness-only diagnostic: what the minimum relevance (#352) dropped. Never counted as a hit. */
+  lowConfidence: RankedEntry[];
+  /** search() excerpts by item id, for the excerpt-length comparison. resolve() delivers handles, not excerpts. */
+  excerpts: Record<string, string>;
   included: { id: string; kind: string; reason: string; delivery: string; bytes: number }[];
   excluded: { id: string; reason: string; bytes: number }[];
   budget: { optionalLimit: number; requiredBytes: number; optionalBytes: number; totalBytes: number };
@@ -91,12 +100,13 @@ export function observeCase(c: EvalCase): Observation {
 const CHILD = fileURLToPath(new URL("./observe-child.ts", import.meta.url));
 const TSX = fileURLToPath(new URL("../../node_modules/tsx/dist/loader.mjs", import.meta.url));
 
-/** Observes every case in parallel child processes; returns observations in case order. */
-export async function observeAll(cases: readonly EvalCase[], parallel = Math.max(2, Math.min(4, Math.floor(os.availableParallelism() / 4)))): Promise<Observation[]> {
+/** Observes every case in parallel child processes; returns observations in case order. `rules` varies the built-in rules (#352). */
+export async function observeAll(cases: readonly EvalCase[], rules?: Partial<MemoryRetrievalRules>,
+  parallel = Math.max(2, Math.min(4, Math.floor(os.availableParallelism() / 4)))): Promise<Observation[]> {
   const chunks: string[][] = Array.from({ length: Math.min(parallel, cases.length) }, () => []);
   for (const [i, c] of cases.entries()) chunks[i % chunks.length]!.push(c.id);
   const results = await Promise.all(chunks.map((ids) => new Promise<Observation[]>((done, fail) => {
-    const child = spawn(process.execPath, ["--import", TSX, CHILD, JSON.stringify(ids)], { stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(process.execPath, ["--import", TSX, CHILD, JSON.stringify(ids), ...(rules ? [JSON.stringify(rules)] : [])], { stdio: ["ignore", "pipe", "pipe"] });
     let out = "";
     let err = "";
     child.stdout.on("data", (chunk) => { out += chunk; });
@@ -122,11 +132,21 @@ function observeIn(c: EvalCase, cwd: string): Observation {
   const byHandle = new Map(searched.matches.map((m, i) => [m.handle, ranked[i]!.id]));
 
   const memory = state.sources.filter((s) => s.kind === "memory" && s.status === "available");
-  const full = retrieveMemoryFromRoots(c.query, memory.map((s) => ({ dir: rootOf(s.root), scope: s.scope })),
-    { ...MEMORY_RETRIEVAL_DEFAULTS, topK: Number.MAX_SAFE_INTEGER });
-  const fullRanking = full.entries
+  const rankAll = () =>retrieveMemoryFromRoots(c.query,
+    memory.map((s) => ({ dir: rootOf(s.root), scope: s.scope })), { ...MEMORY_RETRIEVAL_DEFAULTS, topK: Number.MAX_SAFE_INTEGER }).entries
     .filter((e) => !e.rel.split("/").some((part) => part.startsWith(".")) && !e.rel.split("/").includes("MEMORY.md"))
     .map((e) => entry(`${e.scope}:${posix(path.relative(cwd, e.path))}`, e.score, e.reasons));
+  const fullRanking = rankAll();
+  const rules = memoryRetrievalRulesForEval();
+  let lowConfidence: RankedEntry[] = [];
+  if (rules?.minRelevance !== false) {
+    setMemoryRetrievalRulesForEval({ ...rules, minRelevance: false });
+    try {
+      lowConfidence = rankAll().filter((e) => !fullRanking.some((r) => r.id === e.id));
+    } finally {
+      setMemoryRetrievalRulesForEval(rules);
+    }
+  }
 
   const resolved = resolve({ ...request, query: c.query, ...(c.maxBytes !== undefined ? { maxBytes: c.maxBytes } : {}), explain: true });
   const itemId = (item: { id: string; origin?: { scope: string; root: string; kind: string; file?: string } }) => {
@@ -147,6 +167,8 @@ function observeIn(c: EvalCase, cwd: string): Observation {
     sources,
     ranked,
     fullRanking,
+    lowConfidence,
+    excerpts: Object.fromEntries(searched.matches.map((m, i) => [ranked[i]!.id, m.excerpt])),
     included: (resolved.included ?? []).map((item) => ({
       id: itemId(item), kind: kindOf.get(item.id) ?? "provider", reason: item.reason,
       delivery: deliveryOf.get(item.id) ?? "always", bytes: item.bytes,
@@ -163,7 +185,8 @@ export type ItemOutcome =
   | "reference" // offered as a handle; the caller reads it on demand
   | "budget_excluded" // ranked in the top K, dropped by the optional byte budget
   | "outside_k" // explored and scored, but ranked below K
-  | "not_matched" // explored, no query term matched
+  | "low_confidence" // matched on too few body words or on #352's generic words, dropped by the minimum relevance
+  | "not_matched" // explored, no query term matched, or generic Chinese words only (#346)
   | "not_explored" // no authorized source covers the file
   | "unknown"; // the evidence does not say
 
@@ -203,6 +226,7 @@ function outcome(o: Observation, id: string): ItemOutcome {
   if (o.excluded.some((e) => e.id === id && e.reason === "budget")) return "budget_excluded";
   if (o.ranked.some((r) => r.id === id)) return "unknown"; // ranked but neither included nor budget-excluded
   if (o.fullRanking.some((r) => r.id === id)) return "outside_k";
+  if (o.lowConfidence.some((r) => r.id === id)) return "low_confidence";
   const [scope, rel] = [id.slice(0, id.indexOf(":")), id.slice(id.indexOf(":") + 1)];
   const covered = o.sources.some((s) => s.kind === "memory" && s.status === "available" && s.scope === scope &&
     (s.root === "." || rel === s.root || rel.startsWith(`${s.root}/`)));

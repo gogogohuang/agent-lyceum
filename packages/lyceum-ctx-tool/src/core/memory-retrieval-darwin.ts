@@ -17,7 +17,11 @@ import {
   type MemoryScope,
   type MemorySkips,
   type RetrievedMemory,
+  type MemoryRetrievalRules,
+  matchableTerms,
+  memoryRetrievalRulesForEval,
   rankMemorySnapshot,
+  setMemoryRetrievalRulesForEval,
 } from "./memory-retrieval.js";
 import {
   type AuthorizedRequest,
@@ -108,6 +112,7 @@ function parseWire(raw: string, roots: readonly MemoryRoot[], keywords: readonly
     skips[k as keyof MemorySkips] = v;
   }
 
+  const terms = matchableTerms(keywords);
   const entries: RetrievedMemory[] = [];
   for (const item of o.entries) {
     if (!item || typeof item !== "object" || Array.isArray(item)) return undefined;
@@ -128,8 +133,8 @@ function parseWire(raw: string, roots: readonly MemoryRoot[], keywords: readonly
       if (!r || typeof r !== "object" || Array.isArray(r)) return undefined;
       const wr = r as Record<string, unknown>;
       if (typeof wr.field !== "string" || !FIELDS.has(wr.field)) return undefined;
-      if (!isSafeInt(wr.keywordIndex) || wr.keywordIndex < 0 || wr.keywordIndex >= keywords.length) return undefined;
-      reasons.push(`${wr.field}:${keywords[wr.keywordIndex]}`);
+      if (!isSafeInt(wr.keywordIndex) || wr.keywordIndex < 0 || wr.keywordIndex >= terms.length) return undefined;
+      reasons.push(`${wr.field}:${terms[wr.keywordIndex]}`);
     }
 
     const abs = path.join(root.dir, e.rel);
@@ -201,7 +206,7 @@ export function runDarwinMemoryRetrieval(
   keywords: readonly string[],
   settings: MemoryRetrievalSettings,
 ): MemoryRetrievalRankResult {
-  const raw = callHelper({ roots, keywords, settings });
+  const raw = callHelper({ roots, keywords, settings, evalRules: memoryRetrievalRulesForEval() });
   return (raw && parseWire(raw, roots, keywords, settings)) || ioFailure();
 }
 
@@ -218,7 +223,7 @@ export function runDarwinAuthorizedOperation(request: AuthorizedRequest): Author
 }
 
 function toWire(ranked: MemoryRetrievalRankResult, keywords: readonly string[], roots: readonly MemoryRoot[]): WireResult {
-  const indexOf = new Map(keywords.map((k, i) => [k, i]));
+  const indexOf = new Map(matchableTerms(keywords).map((k, i) => [k, i]));
   return {
     entries: ranked.entries.map((e) => ({
       scope: e.scope,
@@ -258,7 +263,7 @@ function helperMain(): void {
   } catch {
     process.exit(2);
   }
-  let input: { operation?: AuthorizedRequest; roots?: MemoryRoot[]; keywords?: string[]; settings?: MemoryRetrievalSettings };
+  let input: { operation?: AuthorizedRequest; roots?: MemoryRoot[]; keywords?: string[]; settings?: MemoryRetrievalSettings; evalRules?: Partial<MemoryRetrievalRules> };
   try {
     input = JSON.parse(raw) as typeof input;
   } catch {
@@ -271,6 +276,7 @@ function helperMain(): void {
   if (!Array.isArray(input.roots) || !Array.isArray(input.keywords) || !input.settings) {
     process.exit(2);
   }
+  setMemoryRetrievalRulesForEval(input.evalRules);
   const snap = snapshotMemoryRootsDarwin(input.roots);
   const ranked = rankMemorySnapshot(input.keywords, snap, input.settings);
   const wire = toWire(ranked, input.keywords, input.roots);

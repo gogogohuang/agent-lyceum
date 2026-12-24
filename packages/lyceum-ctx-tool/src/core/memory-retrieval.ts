@@ -36,6 +36,16 @@ export interface MemoryRetrievalSettings {
   weights: MemoryRetrievalWeights;
 }
 
+/** Built-in rules. Not part of {@link MemoryRetrievalSettings}: callers cannot change them. */
+export interface MemoryRetrievalRules {
+  /** Match the built-in synonyms in ALIAS_GROUPS. */
+  aliases: boolean;
+  /** Drop entries whose only evidence is a few body words. */
+  minRelevance: boolean;
+  /** UTF-8 byte limit of each excerpt, 1 through RETRIEVED_ENTRY_LIMIT. */
+  excerptBytes: number;
+}
+
 export const MEMORY_RETRIEVAL_DEFAULTS: MemoryRetrievalSettings = {
   topK: 5,
   weights: { title: 3, tag: 3, path: 3, content: 1 },
@@ -44,6 +54,36 @@ export const MEMORY_RETRIEVAL_DEFAULTS: MemoryRetrievalSettings = {
 export const MAX_KEYWORDS = 128;
 export const ENTRY_READ_LIMIT = 64 * 1024;
 export const RETRIEVED_ENTRY_LIMIT = 2048;
+
+/** What every caller gets. The per-case evidence is in docs/evaluations/ctx-tool-352-relevance.md. */
+export const MEMORY_RETRIEVAL_RULES: MemoryRetrievalRules = {
+  aliases: true,
+  minRelevance: true,
+  excerptBytes: RETRIEVED_ENTRY_LIMIT,
+};
+
+let evalRules: Partial<MemoryRetrievalRules> | undefined;
+
+/**
+ * Offline-eval and test seam (#352): varies the built-in rules for this process. Pass `undefined` to restore them.
+ * The package entry points do not export it.
+ */
+export function setMemoryRetrievalRulesForEval(next: Partial<MemoryRetrievalRules> | undefined): void {
+  const bytes = next?.excerptBytes;
+  if (bytes !== undefined && (!Number.isSafeInteger(bytes) || bytes < 1 || bytes > RETRIEVED_ENTRY_LIMIT)) {
+    throw new RangeError(`excerptBytes must be an integer from 1 through ${RETRIEVED_ENTRY_LIMIT}`);
+  }
+  evalRules = next && { ...next };
+}
+
+/** What {@link setMemoryRetrievalRulesForEval} set, if anything. The macOS helper needs it passed along. */
+export function memoryRetrievalRulesForEval(): Partial<MemoryRetrievalRules> | undefined {
+  return evalRules;
+}
+
+function activeRules(): MemoryRetrievalRules {
+  return { ...MEMORY_RETRIEVAL_RULES, ...evalRules };
+}
 
 export type MemoryReadSkip = "unsupported" | "unsafe_path" | "identity_changed" | "not_regular" | "io";
 export type MemorySkip = MemoryReadSkip | "invalid_frontmatter";
@@ -148,11 +188,34 @@ const STOPWORDS = new Set([
 
 /**
  * Words that turn up in almost any Chinese task, so they say nothing about its topic. Built in and kept to the words
- * the offline eval (#359) shows causing misretrieval; not user-configurable. `api` counts only alongside a Chinese one.
+ * the offline eval (#359) shows causing misretrieval; not user-configurable. `api` counts only alongside another generic word.
  */
 const GENERIC_CJK = new Set(["前端", "後端", "實作", "確認", "契約", "狀態", "評估"]);
 const GENERIC_LATIN = new Set(["api"]);
+/** Generic for the minimum relevance (#352), in any language: the English twins seen in the same real runs. */
+const GENERIC_LATIN_RELEVANCE = new Set(["backend", "status"]);
 const CJK_PARTICLES = "的與和及或在是了只也都再先請將把被由";
+
+/**
+ * Words for the same thing. Built in, not user-configurable, and limited to what the offline eval covers. Ambiguous
+ * words stay out: "auth" is also authorization, "sign" is also signatures, 認證 is also certification.
+ */
+const ALIAS_GROUPS: readonly (readonly string[])[] = [["login", "signin", "authentication", "authenticate", "登入"]];
+/** Hyphenated spellings that tokenizing would cut to "sign" or "log". Unhyphenated "log in" is too often "the log in …". */
+const ALIAS_PHRASE = /(?<![\p{L}\p{N}])(sign|log)[-\u2010]ins?(?![\p{L}\p{N}])/gu;
+
+/**
+ * Distinct words a body-only match needs. A task of one or two specific words needs just one. Higher values drop notes
+ * that existing tests expect. Set from the offline cases, not calibrated on real runs.
+ */
+const MIN_BODY_TERMS = 2;
+/**
+ * A short note is about the few words it has, so fewer matches do if they cover this share of its non-generic body words
+ * ("rsuite lint rule" for a task on rsuite).
+ */
+const SHORT_NOTE_COVERAGE = 1 / 3;
+/** Words for doing a task, not its topic; they earn no short-note credit. Persona description scoring drops the same ones. */
+const TASK_VERBS = new Set(["fix", "update", "run", "修復", "修正", "執行", "修改"]);
 
 const CJK_CHAR = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 const WORD_CHAR = /[\p{L}\p{N}]/u;
@@ -193,9 +256,13 @@ function emitTokens(text: string): string[] {
 
 /** Query keywords. The section headings of a complete Lyceum mail are structure, not keywords. */
 export function extractKeywords(text: string): string[] {
+  return cappedKeywords(stripMailHeadings(text));
+}
+
+function cappedKeywords(text: string): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
-  for (const tok of emitTokens(stripMailHeadings(text))) {
+  for (const tok of emitTokens(text)) {
     if (seen.has(tok)) continue;
     seen.add(tok);
     out.push(tok);
@@ -204,25 +271,66 @@ export function extractKeywords(text: string): string[] {
   return out;
 }
 
-function fieldTokenSet(text: string): Set<string> {
-  return new Set(emitTokens(text));
+/** "sign-in" → "signin", "log-in" → "login". Runs before tokenizing, so a phrase never also counts as "sign" or "log". */
+function joinAliasPhrases(text: string): { text: string; phrases: string[] } {
+  const phrases = new Set<string>();
+  const joined = text.normalize("NFKC").toLowerCase().replace(ALIAS_PHRASE, (_, verb: string) => {
+    phrases.add(`${verb}in`);
+    return `${verb}in`;
+  });
+  return { text: joined, phrases: [...phrases] };
+}
+
+/** extractKeywords with alias phrases joined. Phrases come first, so a query that fills the keyword limit keeps them. */
+export function retrievalKeywords(text: string): string[] {
+  if (!activeRules().aliases) return extractKeywords(text);
+  const joined = joinAliasPhrases(stripMailHeadings(text));
+  return dedupeKeywords([...joined.phrases, ...cappedKeywords(joined.text)]).slice(0, MAX_KEYWORDS);
+}
+
+/** Every term a match reason can name: the keywords, then their aliases. The macOS helper refers to terms by position. */
+export function matchableTerms(keywords: readonly string[]): string[] {
+  const known = new Set(keywords);
+  return [...keywords, ...ALIAS_GROUPS.filter((g) => g.some((t) => known.has(t))).flatMap((g) => g.filter((t) => !known.has(t)))];
+}
+
+function fieldTokenSet(text: string, aliases: boolean): Set<string> {
+  return new Set(emitTokens(aliases ? joinAliasPhrases(text).text : text));
 }
 
 /**
  * The keywords that can make an entry match on their own. Generic words cannot, nor can bigrams that only straddle
  * generic words and particles (確認後端 → 認後, 前端只 → 端只). A query of nothing but generic words is about them, so all count.
+ * "api" is generic only alongside another generic word, so "api pagination" can still match on it. Without
+ * `minRelevance` this is the #346 rule, where only the Chinese words are generic by themselves.
  */
-function specificKeywords(keywords: readonly string[]): Set<string> {
+function specificKeywords(keywords: readonly string[], minRelevance: boolean): Set<string> {
   const generic = keywords.filter((k) => GENERIC_CJK.has(k));
-  if (!generic.length) return new Set(keywords);
+  const genericLatin = minRelevance ? keywords.filter((k) => GENERIC_LATIN_RELEVANCE.has(k)) : [];
+  if (!generic.length && !genericLatin.length) return new Set(keywords);
   const ends = new Set([...CJK_PARTICLES, ...generic.map((k) => k[1]!)]);
   const starts = new Set([...CJK_PARTICLES, ...generic.map((k) => k[0]!)]);
   const specific = keywords.filter((k) => {
-    if (GENERIC_CJK.has(k) || GENERIC_LATIN.has(k)) return false;
+    if (GENERIC_CJK.has(k) || GENERIC_LATIN.has(k) || genericLatin.includes(k)) return false;
+    if (!generic.length) return true;
     const [first, second, ...rest] = [...k];
     return rest.length > 0 || !ends.has(first!) || !starts.has(second!);
   });
   return new Set(specific.length ? specific : keywords);
+}
+
+/** Whether the matched topic words make up enough of a note's body for the note to be about them. */
+function coversShortNote(evidence: readonly string[], body: ReadonlySet<string>): boolean {
+  const topical = evidence.filter((t) => !TASK_VERBS.has(t)).length;
+  const words = [...body].filter((t) => !GENERIC_CJK.has(t) && !GENERIC_LATIN.has(t) && !GENERIC_LATIN_RELEVANCE.has(t)).length;
+  return topical > 0 && topical >= words * SHORT_NOTE_COVERAGE;
+}
+
+/** Whether two bigrams overlap by one character somewhere in `text`: 狀態 and 態機 do in 狀態機, not in 狀態。態機. */
+function overlapIn(text: string, a: string, b: string): boolean {
+  const [x, y] = [[...a], [...b]];
+  if (x.length !== 2 || y.length !== 2) return false;
+  return (x[1] === y[0] && text.includes(a + y[1]!)) || (y[1] === x[0] && text.includes(b + x[1]!));
 }
 
 function copySkips(skips: MemorySkips): MemorySkips {
@@ -554,6 +662,7 @@ function scoreEntry(
   keywords: readonly string[],
   fields: Record<FieldName, Set<string>>,
   weights: MemoryRetrievalWeights,
+  aliasGroups: readonly (readonly string[])[],
 ): { score: number; reasons: string[] } {
   let score = 0;
   const reasons: string[] = [];
@@ -567,6 +676,14 @@ function scoreEntry(
         reasons.push(`${field}:${k}`);
       }
     }
+    // An alias stands in for the task's own word: it counts once per field, and only where that word is missing.
+    for (const group of aliasGroups) {
+      if (w <= 0 || group.some((t) => tokens.has(t) && keywords.includes(t))) continue;
+      const alias = group.find((t) => tokens.has(t));
+      if (alias === undefined) continue;
+      score += w;
+      reasons.push(`${field}:${alias}`);
+    }
   }
   return { score, reasons };
 }
@@ -574,12 +691,13 @@ function scoreEntry(
 function excerptOf(
   body: string,
   readTruncated: boolean,
+  limit: number,
 ): { excerpt: string; excerptTruncated: boolean } {
   const buf = Buffer.from(body, "utf8");
-  if (buf.length <= RETRIEVED_ENTRY_LIMIT) {
+  if (buf.length <= limit) {
     return { excerpt: body, excerptTruncated: readTruncated };
   }
-  const cut = cutUtf8(buf, RETRIEVED_ENTRY_LIMIT);
+  const cut = cutUtf8(buf, limit);
   return { excerpt: cut.toString("utf8"), excerptTruncated: true };
 }
 
@@ -638,18 +756,31 @@ export function rankMemorySnapshot(
     active.push(...filterSuperseded(list));
   }
 
-  const specific = specificKeywords(uniqueKeywords);
+  const rules = activeRules();
+  const aliasGroups = rules.aliases ? ALIAS_GROUPS.filter((g) => g.some((t) => uniqueKeywords.includes(t))) : [];
+  const aliasTerms = new Set(aliasGroups.flat());
+  const specific = specificKeywords(uniqueKeywords, rules.minRelevance);
+  const minBodyTerms = rules.minRelevance ? Math.min(MIN_BODY_TERMS, Math.ceil(specific.size / 2)) : 1;
   const scored: { entry: RetrievedMemory; ns: bigint }[] = [];
   for (const cand of active) {
+    const content = stripMailHeadings(cand.body);
     const fields: Record<FieldName, Set<string>> = {
-      title: fieldTokenSet(titleText(cand.indexTitle, cand.data)),
-      tag: fieldTokenSet(tagText(cand.data)),
-      path: fieldTokenSet(cand.rel),
-      content: fieldTokenSet(stripMailHeadings(cand.body)),
+      title: fieldTokenSet(titleText(cand.indexTitle, cand.data), rules.aliases),
+      tag: fieldTokenSet(tagText(cand.data), rules.aliases),
+      path: fieldTokenSet(cand.rel, rules.aliases),
+      content: fieldTokenSet(content, rules.aliases),
     };
-    const { score, reasons } = scoreEntry(uniqueKeywords, fields, settings.weights);
-    if (!reasons.some((r) => specific.has(r.slice(r.indexOf(":") + 1)))) continue; // also drops score 0
-    const { excerpt, excerptTruncated } = excerptOf(cand.body, cand.readTruncated);
+    const { score, reasons } = scoreEntry(uniqueKeywords, fields, settings.weights, aliasGroups);
+    const matched = [...new Set(reasons.map((r) => r.slice(r.indexOf(":") + 1)))];
+    const evidence = matched.filter((t) => specific.has(t) || aliasTerms.has(t));
+    if (!evidence.length) continue; // also drops score 0
+    if (reasons.every((r) => r.startsWith("content:"))) {
+      // A generic word joined to a specific one in the body is part of a longer match: 狀態 + 態機 is 狀態機.
+      const text = content.normalize("NFKC").toLowerCase();
+      const joined = matched.filter((t) => GENERIC_CJK.has(t) && evidence.some((e) => overlapIn(text, t, e)));
+      if (evidence.length + joined.length < minBodyTerms && !coversShortNote(evidence, fields.content)) continue;
+    }
+    const { excerpt, excerptTruncated } = excerptOf(cand.body, cand.readTruncated, rules.excerptBytes);
     scored.push({ ns: cand.mtimeNs, entry: {
       id: cand.id,
       scope: cand.scope,
@@ -699,7 +830,7 @@ export function retrieveMemoryFromRoots(
 ): MemoryRetrievalResult {
   const now = deps?.now ?? (() => performance.now());
   const start = now();
-  const keywords = extractKeywords(query);
+  const keywords = retrievalKeywords(query);
   if (keywords.length === 0) {
     return {
       entries: [],

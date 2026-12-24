@@ -113,7 +113,7 @@ describe("ctx-tool offline eval: metrics (AC2)", () => {
   });
 
   it("scores a complete miss as 0 recall and 0 reciprocal rank, and empty denominators as n/a", () => {
-    const miss = row("synonym-miss");
+    const miss = row("plain-docs-relevant");
     expect(miss.metrics.recallAt5).toBe(0);
     expect(miss.metrics.mrr).toBe(0);
     const none = row("no-relevant-memory");
@@ -129,7 +129,7 @@ describe("ctx-tool offline eval: metrics (AC2)", () => {
 
 describe("ctx-tool offline eval: observed baseline cases (AC3, AC9)", () => {
   it("separates a ranking miss from a budget exclusion and from an unexplored file", () => {
-    expect(row("synonym-miss").outcomes["project:memory/auth-flow.md"]).toBe("not_matched");
+    expect(row("truncated-read").outcomes["project:memory/huge.md"]).toBe("not_matched");
     expect(Object.values(row("optional-budget-exclusion").outcomes)).toContain("budget_excluded");
     expect(row("plain-docs-relevant").outcomes["project:docs/signing-keys.md"]).toBe("not_explored");
   });

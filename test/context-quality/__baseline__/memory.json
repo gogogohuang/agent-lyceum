@@ -1,5 +1,5 @@
 {
-  "fixtureVersion": 1,
+  "fixtureVersion": 2,
   "config": {
     "k": 5,
     "topK": 5,
@@ -75,17 +75,15 @@
       "forbidden": [],
       "conflicts": [],
       "ranked": [
-        "global:mirror-bathroom.md",
-        "project:calibration-lab.md"
+        "global:mirror-bathroom.md"
       ],
       "included": [
         "task:main",
-        "global:mirror-bathroom.md",
-        "project:calibration-lab.md"
+        "global:mirror-bathroom.md"
       ],
       "excluded": [],
       "perId": {
-        "project:calibration-lab.md": "included",
+        "project:calibration-lab.md": "not_ranked",
         "global:mirror-bathroom.md": "included",
         "project:payroll.md": "not_ranked"
       },
@@ -98,19 +96,17 @@
       },
       "violations": [],
       "falseRetrievals": [
-        "global:mirror-bathroom.md",
-        "project:calibration-lab.md"
+        "global:mirror-bathroom.md"
       ],
-      "optionalBytes": 585,
+      "optionalBytes": 292,
       "requiredBytes": 33
     },
     {
       "id": "synonym-miss",
-      "description": "Query says login; memory says authentication. Keyword retrieval cannot bridge synonyms.",
+      "description": "Query says login; memory says authentication. Found through the built-in alias (#352); missed before it.",
       "query": "Fix the login redirect",
       "agent": "lead",
       "budgetBytes": null,
-      "limitation": "synonym login/authentication is not matched by exact-token retrieval; recorded, not fixed",
       "relevant": [
         "project:auth-flow.md"
       ],
@@ -119,25 +115,28 @@
       ],
       "forbidden": [],
       "conflicts": [],
-      "ranked": [],
+      "ranked": [
+        "project:auth-flow.md"
+      ],
       "included": [
-        "task:main"
+        "task:main",
+        "project:auth-flow.md"
       ],
       "excluded": [],
       "perId": {
-        "project:auth-flow.md": "not_ranked",
+        "project:auth-flow.md": "included",
         "project:release.md": "not_ranked"
       },
       "metrics": {
-        "precisionAtK": "n/a",
-        "recallAtK": 0,
-        "mrr": 0,
+        "precisionAtK": 1,
+        "recallAtK": 1,
+        "mrr": 1,
         "requiredRecall": 1,
-        "relevantOptionalRecall": 0
+        "relevantOptionalRecall": 1
       },
       "violations": [],
       "falseRetrievals": [],
-      "optionalBytes": 0,
+      "optionalBytes": 293,
       "requiredBytes": 33
     },
     {
@@ -316,17 +315,17 @@
     "cases": 7,
     "metrics": {
       "precisionAtK": {
-        "mean": 0.8333333333333334,
-        "n": 6,
-        "na": 1
+        "mean": 0.8571428571428571,
+        "n": 7,
+        "na": 0
       },
       "recallAtK": {
-        "mean": 0.8333333333333334,
+        "mean": 1,
         "n": 6,
         "na": 1
       },
       "mrr": {
-        "mean": 0.8333333333333334,
+        "mean": 1,
         "n": 6,
         "na": 1
       },
@@ -336,7 +335,7 @@
         "na": 0
       },
       "relevantOptionalRecall": {
-        "mean": 0.75,
+        "mean": 0.9166666666666666,
         "n": 6,
         "na": 1
       }
@@ -347,8 +346,7 @@
       "cases": 1,
       "casesWithFalseRetrieval": 1,
       "falseRetrievalIds": [
-        "global:mirror-bathroom.md",
-        "project:calibration-lab.md"
+        "global:mirror-bathroom.md"
       ],
       "rate": 1
     }

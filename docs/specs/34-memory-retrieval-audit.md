@@ -138,7 +138,11 @@ camelCase 不拆（`memoryDirs` 會變成 `memorydirs`）。這是已知限制�
 - `path`：`rel`。
 - `content`：去掉 frontmatter 的本文（以 `ENTRY_READ_LIMIT` 為上限）。
 
-**評分**：每個唯一關鍵字 k、每個欄位 f，只要 k 在 f 的 token 集合裡，就加 `weights[f]` 一次，並記一條 reason `f:k`。權重為 0 的欄位不記 reason。score 為 0 的條目剔除。只命中內建中文通用詞（前端、後端、實作、確認、契約、狀態、評估，以及與它們同時出現的 `api`）或其跨詞 bigram 的條目也剔除；整個查詢都是通用詞時不套用（#346）。分數本身不變。排序：`score` 由大到小 → `mtimeMs` 由大到小 → `id` 由小到大（code unit，與 `compareContextItemIds` 相同，`context-select.ts:43`）。最後取前 `topK` 個。`durationMs = now() 結束 − now() 開始`。query 抽不出任何關鍵字時，直接回傳空結果，不讀任何檔。
+**評分**：每個唯一關鍵字 k、每個欄位 f，只要 k 在 f 的 token 集合裡，就加 `weights[f]` 一次，並記一條 reason `f:k`。權重為 0 的欄位不記 reason。score 為 0 的條目剔除。只命中內建中文通用詞（前端、後端、實作、確認、契約、狀態、評估，以及與它們同時出現的 `api`）或其跨詞 bigram 的條目也剔除；整個查詢都是通用詞時不套用（#346）。分數本身不變。
+
+**別名與最低相關門檻（#352）**：查詢含內建登入同義詞（`login`、`signin`、`authentication`、`authenticate`、`登入`，以及有連字號的 `sign-in`／`log-in`）時，欄位若沒有任務原詞但有其他同義詞，加該欄位權重一次，reason 記筆記裡實際出現的詞。只靠 `content` 命中的條目需有 2 個不同的非通用詞；查詢只有 1 至 2 個非通用詞，或命中的詞（不含 `fix`、`update`、`修復` 等動作詞）至少占本文非通用詞的三分之一時，需 1 個。命中 `title`、`tag` 或 `path` 的條目不受此限。通用詞除 #346 的清單外，加上 `backend` 與 `status`，不需中文通用詞同時出現；`api` 在查詢含任一其他通用詞時也算通用詞。通用詞與專有 bigram 在本文中實際相連（狀態機）時才一併計數。`extractKeywords` 不變；`retrievalKeywords` 與欄位切詞會先把 `sign-in`／`log-in` 合併成一個詞。規則不可由使用者設定，`MemoryRetrievalSettings` 沒有對應欄位，依據與已知代價見[評估](../evaluations/ctx-tool-352-relevance.md)。
+
+排序：`score` 由大到小 → `mtimeMs` 由大到小 → `id` 由小到大（code unit，與 `compareContextItemIds` 相同，`context-select.ts:43`）。最後取前 `topK` 個。`durationMs = now() 結束 − now() 開始`。query 抽不出任何關鍵字時，直接回傳空結果，不讀任何檔。
 
 **錯誤**：預期的檔案拒絕、平台與 helper 故障以 skip 回報；個別檔出錯就跳過。整次（含 helper）由 caller 計時；時鐘出錯或差值非有限非負數時 `durationMs` 為 0。未預期例外交給 §2.3 的 builder 邊界；#217 的 adapter 日後要設同類邊界。
 

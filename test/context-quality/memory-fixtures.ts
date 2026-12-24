@@ -3,7 +3,7 @@
 import type { ContextItem } from "../../src/context-select.js";
 import type { MemoryScope } from "../../src/memory-retrieval.js";
 
-export const MEMORY_FIXTURE_VERSION = 1;
+export const MEMORY_FIXTURE_VERSION = 2;
 
 export interface FixtureMemory {
   scope: MemoryScope;
@@ -77,7 +77,7 @@ export const MEMORY_CASES: MemoryCase[] = [
   },
   {
     id: "synonym-miss",
-    description: "Query says login; memory says authentication. Keyword retrieval cannot bridge synonyms.",
+    description: "Query says login; memory says authentication. Found through the built-in alias (#352); missed before it.",
     query: "Fix the login redirect",
     agent: "lead",
     memories: [
@@ -89,7 +89,6 @@ export const MEMORY_CASES: MemoryCase[] = [
     forbidden: [],
     budget: null,
     requiredItems: [TASK],
-    limitation: "synonym login/authentication is not matched by exact-token retrieval; recorded, not fixed",
   },
   {
     id: "superseded-memory",
