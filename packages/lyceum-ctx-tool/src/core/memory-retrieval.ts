@@ -651,7 +651,7 @@ function filterSuperseded(entries: RankCandidate[]): RankCandidate[] {
     const raw = stringList(entries[i]!.data.supersedes);
     for (const name of raw) {
       const hits = aliasIndex.get(name);
-      if (!hits || hits.length !== 1) continue;
+      if (hits?.length !== 1) continue;
       const j = hits[0]!;
       if (j === i) continue;
       if (edgeSeen[i]!.has(j)) continue;

@@ -446,8 +446,8 @@ describe("tidy promotes decisions before it tidies", () => {
   it("the lead's wake-up sees the promoted decision as a record, and `tidy --undo` takes it back out", async () => {
     env = makeMemoryEnv();
     seedRun(RUN_A, "completed");
-    write(path.join(env.project().agents["lead"]!.memory.project!, "MEMORY.md"), "- [a](a.md)\n");
-    write(path.join(env.project().agents["lead"]!.memory.project!, "a.md"), "a");
+    write(path.join(env.project().agents.lead!.memory.project!, "MEMORY.md"), "- [a](a.md)\n");
+    write(path.join(env.project().agents.lead!.memory.project!, "a.md"), "a");
     let leadPrompt = "";
     const invoker: Invoker = async (input) => {
       if (input.agent.name === "lead") leadPrompt = input.userPrompt;

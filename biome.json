@@ -4,7 +4,7 @@
   "linter": {
     "enabled": true,
     "rules": {
-      "recommended": true,
+      "preset": "recommended",
       "style": { "noNonNullAssertion": "off", "useTemplate": "off", "useImportType": "off" },
       "correctness": { "noUnusedImports": "error" }
     }

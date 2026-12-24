@@ -81,7 +81,7 @@ function checkReview(root: string, read: (name: string) => string, state: RunSta
   // A run-local export only. Never consult the live project's ledger or Git objects.
   const entry = entries.at(-1);
   const writers = new Set(state.wakes.filter(w => w.ok && !w.read_only).map(w => w.runtime));
-  if (!entry || entry.v !== 2 || entry.delivery_id !== state.deliveries?.at(-1) || entry.review_id !== id ||
+  if (entry?.v !== 2 || entry.delivery_id !== state.deliveries?.at(-1) || entry.review_id !== id ||
       entry.base !== data.baseSha || entry.head !== data.sourceSha ||
       entry.input_digest !== record.input_digest || entry.evidence?.tree !== data.tree ||
       entry.evidence.verify_index !== data.verifyIndex + 1 || entry.evidence.verify_digest !== digestOf(record) ||

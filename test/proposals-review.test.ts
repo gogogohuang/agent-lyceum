@@ -21,7 +21,7 @@ const now = () => new Date("2026-11-23T10:00:00Z");
 const REPORT = "decided: ab12cd34-a accepted, ab12cd34-b rejected\n";
 
 /** The lead of the review, played by a script: gets the real WakeInput (prompt and write policy) and may write files. */
-const lead = (act: (i: WakeInput) => void): Invoker => async (i) => (act(i), ok);
+const lead = (act: (i: WakeInput) => void): Invoker => async (i) => { act(i); return ok; };
 
 describe("proposals review (spec 30, D-14)", () => {
   it("does nothing, and wakes nobody, when no proposal is pending", async () => {
@@ -107,10 +107,21 @@ describe("proposals review (spec 30, D-14)", () => {
     const report = () => write(reviewReportFile(p, "20261123T100000Z"), REPORT);
     const cases: [string, () => void, RegExp][] = [
       ["no report", decide, /report .* is missing or empty/],
-      ["deleted proposal", () => (fs.rmSync(path.join(proposalsDir(p), "lessons", "ab12cd34-a.md")), report()), /was deleted/],
-      ["deleted record", () => (decide(), fs.rmSync(path.join(recordsKindDir(p, "lessons"), "keep-me.md")), report()), /records\/.*keep-me.md was deleted/],
-      ["COMMON.md", () => (decide(), report(), write(commonFile(p), "changed\n")), /COMMON\.md|which a tidy may not touch/],
-      ["over budget", () => (decide(), report(), write(path.join(recordsKindDir(p, "lessons"), "huge.md"), `---\nstatus: active\ndate: 2026-11-22\ntitle: H\n---\n${"x".repeat(13000)}\n`)), /over the budget/],
+      ["deleted proposal", () => {
+        fs.rmSync(path.join(proposalsDir(p), "lessons", "ab12cd34-a.md"));
+        report();
+      }, /was deleted/],
+      ["deleted record", () => {
+        decide();
+        fs.rmSync(path.join(recordsKindDir(p, "lessons"), "keep-me.md"));
+        report();
+      }, /records\/.*keep-me.md was deleted/],
+      ["COMMON.md", () => { decide(); report(); write(commonFile(p), "changed\n"); }, /COMMON\.md|which a tidy may not touch/],
+      ["over budget", () => {
+        decide();
+        report();
+        write(path.join(recordsKindDir(p, "lessons"), "huge.md"), `---\nstatus: active\ndate: 2026-11-22\ntitle: H\n---\n${"x".repeat(13000)}\n`);
+      }, /over the budget/],
     ];
     for (const [name, act, re] of cases) {
       const before = fingerprint(p.paths.root + "/proposals");

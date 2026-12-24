@@ -18,7 +18,7 @@ describe("selectDelivery", () => {
     const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "delivery-")));
     try {
       for (const name of ["a", "b"]) {
-        fs.writeFileSync(path.join(dir, `${name}.md`), `---\ntitle: widget\n---\nwidget 中文🙂 \"<&\n${"long text ".repeat(1000)}`);
+        fs.writeFileSync(path.join(dir, `${name}.md`), `---\ntitle: widget\n---\nwidget 中文🙂 "<&\n${"long text ".repeat(1000)}`);
       }
       const sources = [{ id: "a", root: "a", dir, scope: "project" as const }];
       const batch = core.contextCandidates({ sources, query: "widget", delivery });

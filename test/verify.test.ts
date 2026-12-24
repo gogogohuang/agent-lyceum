@@ -493,7 +493,7 @@ describe("a completed done is verified by the dispatcher", () => {
     ["true", true, true, "completed"],
   ] as const)("verifies one-agent runs (%s, required review: %s)", async (run, review, passed, outcome) => {
     env = makeEnv();
-    env.editProjectYaml((t) => t.replace(/  fe-member:[\s\S]*$/, ""));
+    env.editProjectYaml((t) => t.replace(/ {2}fe-member:[\s\S]*$/, ""));
     withVerify([{ name: "test", run }], 0);
     if (review) env.editProjectYaml((t) => t.replace("\nverify:\n", "\nverify:\n  cross_runtime: true\n"));
     const { project, runDir, task } = start();

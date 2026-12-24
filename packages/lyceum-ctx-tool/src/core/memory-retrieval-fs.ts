@@ -199,7 +199,7 @@ function readFdLink(fd: number): string | undefined {
 }
 
 function fdLinkOk(link: string | undefined, expectedAbs: string): boolean {
-  if (!link || !link.startsWith("/") || link.includes(" (deleted)")) return false;
+  if (!link?.startsWith("/") || link.includes(" (deleted)")) return false;
   return path.resolve(link) === path.resolve(expectedAbs);
 }
 

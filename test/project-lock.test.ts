@@ -607,7 +607,7 @@ describe("lockForPlan", () => {
   it("keeps the checkout lease and the plan when it is free and still borrowable", () => {
     const l = lease();
     const calls: boolean[] = [];
-    const r = lockForPlan(borrow, (c) => (calls.push(c), l), () => true);
+    const r = lockForPlan(borrow, (c) => { calls.push(c); return l; }, () => true);
     expect(r.lease).toBe(l);
     expect(r.plan).toBe(borrow);
     expect(calls).toEqual([true]);
@@ -633,7 +633,7 @@ describe("lockForPlan", () => {
     const order: string[] = [];
     const r = lockForPlan(borrow, (c) => {
       order.push(`acquire:${c}`);
-      return c ? { ...first, release: () => (order.push("release"), first.release()) } : second;
+      return c ? { ...first, release: () => { order.push("release"); return first.release(); } } : second;
     }, () => false);
     expect(order).toEqual(["acquire:true", "release", "acquire:false"]);
     expect(first.released).toBe(1);
@@ -643,7 +643,10 @@ describe("lockForPlan", () => {
 
   it("puts the reason of a fallback on the plan, asked only when it falls back, and never when the checkout is kept", () => {
     let asked = 0;
-    const why = () => (asked++, "the project checkout has uncommitted changes");
+    const why = () => {
+      asked++;
+      return "the project checkout has uncommitted changes";
+    };
     const busy = lockForPlan(borrow, (c) => {
       if (c) throw new CheckoutBusyError(holderInfo, "/repo", "x");
       return lease();
