@@ -194,6 +194,8 @@ diffs: 31
 3. Bump `CTX_EVAL_FIXTURE_VERSION`.
 4. Run with `CTX_EVAL_UPDATE=1`, read the new case in the baseline diff, and record it as observed, failures included.
 
+The [compact output comparison (#389, Traditional Chinese)](ctx-tool-389-compact.md) runs these same cases through the CLI. A changed case also needs its token counts retaken.
+
 ## 11. What this does not show
 
 - Offline bytes are not the model's real input, token savings or task success. Native input evidence is #349; real tasks are #274.

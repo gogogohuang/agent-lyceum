@@ -62,6 +62,14 @@ There are three kinds of source:
 | `environment` | Local verification facts for a directory, such as package layout and lockfile state. |
 | `memory` | Markdown notes that `search` can rank and `get` can read. |
 
+## Pick the cheapest way in
+
+| What you know | What to do |
+|---|---|
+| The file's path | Read the file directly. The tool only adds text here. |
+| The topic, not the location | `search --compact`, then `get` the match you need. |
+| Neither the rules nor the background | `brief`. Add `--loaded` for rules you already hold. |
+
 ## The four commands
 
 Each example below starts with `npx lyceum-ctx-tool@latest`, which is left out.
@@ -94,6 +102,14 @@ Produces the context to hand to an agent. The rules are included in full, follow
 
 Add `--explain` to see why each item was selected.
 
+If you already hold a rules file, say so and its body is left out:
+
+```sh
+brief --loaded "AGENTS.md=$SHA256_OF_WHAT_YOU_LOADED"
+```
+
+The path is relative to the working directory, and the option can be repeated. The body is omitted only if the path is an admitted rules source and the SHA-256 matches the file's current content. `omitted` then lists the source, its size, the hash and the reason `already_loaded`. A missing, different or contradicting hash delivers the full rules with a `loaded_mismatch` warning, and an unknown path gives `loaded_unmatched`. Hash the content you actually loaded: hashing the file again just before the call only proves what is on disk now.
+
 ### search
 
 ```sh
@@ -103,6 +119,14 @@ search 'retry jitter'
 Returns up to five matches. Each has a `handle`, a `score`, the `reasons` it matched and an `excerpt`. No match is a valid result and exits 0.
 
 For a query of three or more words, a note that matches only one word, in its body, is not listed unless the note is just a few words long or the word is a rare proper name. A proper name counts when the query capitalizes it mid-sentence, as in "why Falcon reports arrive late", and the few notes that mention it spell it the same way. If an expected note is missing, search again with fewer, more specific words.
+
+Agents can add `--compact` to get one line of JSON with only `file`, `score` and `handle` per match, plus any diagnostics:
+
+```
+{"matches":[{"file":"retry-jitter.md","score":7,"handle":"ctx1:decisions:..."}],"diagnostics":[]}
+```
+
+Matches, order, scores, handles and exit codes are the same as without the flag. `file` is relative to its source's root, so two sources can both return `notes.md`; the handle tells them apart. `--compact` cannot be combined with `--format markdown`. On the [fixed test cases](evaluations/ctx-tool-389-compact.md) it prints 76% fewer tokens. The effect on a whole task is unknown.
 
 ### get
 
@@ -142,6 +166,8 @@ Use the same flags with `get`.
 | `--config <file>` | Config file. Defaults to `.ctx/config.json`. |
 | `--format markdown` | Markdown output. JSON is the default. |
 | `--max-bytes <n>` | Limit the optional content, not the required rules. |
+| `--compact` | `search` only: path, score and handle per match. |
+| `--loaded <file=sha256>` | `brief` only: omit rules you already hold. Repeatable. |
 | `--scope <scope>` | Admit only some scopes. Repeatable: `global`, `project`, `task`, `shared-global`, `shared-project`. |
 | `--root`, `--rules`, `--memory`, `--environment` | Declare sources on the command line. |
 

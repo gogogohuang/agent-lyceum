@@ -43,12 +43,21 @@ type SourceInfo = ReturnType<typeof sourceInfo>;
 
 interface SearchRequest extends ContextRequest { query: string }
 export type { SearchRequest };
+/** The caller's statement that it already holds this file's full text. The path alone proves nothing. */
+export interface LoadedRules {
+  /** Rules file, absolute or relative to cwd. */
+  file: string;
+  /** SHA-256 (hex) of the bytes the caller actually loaded. */
+  sha256: string;
+}
 export interface ResolveRequest extends ContextRequest {
   query?: string;
   maxBytes?: number;
   explain?: boolean;
   providers?: readonly ContextProvider[];
   selector?: ContextSelector;
+  /** Omit the bodies of these rules when both the file and its current content match. */
+  loaded?: readonly LoadedRules[];
 }
 export interface GetRequest extends ContextRequest {
   handle: string;
@@ -252,6 +261,44 @@ function selectItems(items: readonly ContextItem[], budget: number, selector?: C
   return { ...verified, excluded: items.filter((item) => !included.has(item)) };
 }
 
+/**
+ * Finds rules whose current content the caller has confirmed. Anything short of a match keeps the full body and warns,
+ * except a source that could not be read completely: its own diagnostic already says so.
+ */
+function confirmedRules(request: ResolveRequest, admitted: readonly Source[], items: readonly ContextItem[],
+  diagnostics: ContextDiagnostic[]): Map<string, string> {
+  const claims = new Map<string, Set<string>>();
+  // JavaScript callers can pass anything. A record that is not a complete claim is skipped, so it never omits a body.
+  const loaded: unknown = request.loaded ?? [];
+  for (const record of (Array.isArray(loaded) ? loaded : [undefined]) as (Partial<Record<keyof LoadedRules, unknown>> | null | undefined)[]) {
+    const { file, sha256 } = record ?? {};
+    if (typeof file !== "string" || typeof sha256 !== "string") {
+      diagnostics.push({
+        code: "loaded_invalid", severity: "warning", message: "A loaded record needs a file and a sha256 string; it was ignored",
+      });
+      continue;
+    }
+    const target = path.resolve(request.cwd ?? process.cwd(), file);
+    claims.set(target, (claims.get(target) ?? new Set()).add(sha256.toLowerCase()));
+  }
+  const incomplete = new Set(diagnostics.map((diagnostic) => diagnostic.source));
+  const confirmed = new Map<string, string>();
+  for (const [target, hashes] of claims) {
+    const matching = admitted.filter((source) => source.kind === "rules" && path.join(source.directory, source.file) === target);
+    if (!matching.length) diagnostics.push({
+      code: "loaded_unmatched", severity: "warning", message: "A file passed as loaded is not an admitted rules source",
+    });
+    for (const source of matching) {
+      const item = items.find((item) => item.id === source.id);
+      if (!item || incomplete.has(source.id)) continue;
+      const hash = createHash("sha256").update(item.content).digest("hex");
+      if (hashes.size === 1 && hashes.has(hash)) confirmed.set(source.id, hash);
+      else diagnostics.push(issue(source, "loaded_mismatch", false));
+    }
+  }
+  return confirmed;
+}
+
 export function resolve(request: ResolveRequest = {}) {
   const start = performance.now();
   const state = loadContextConfig(request);
@@ -290,7 +337,8 @@ export function resolve(request: ResolveRequest = {}) {
     }
     seen.add(item.id);
   }
-  const selection = selectItems(collected.items, budget, request.selector);
+  const confirmed = confirmedRules(request, admitted, collected.items, diagnostics);
+  const selection = selectItems(collected.items.filter((item) => !confirmed.has(item.id)), budget, request.selector);
   if (selection.requiredBytes > budget) diagnostics.push({
     code: "required_over_budget", severity: "warning",
     message: `Required context uses ${selection.requiredBytes} bytes (optional budget reference: ${budget})`,
@@ -311,6 +359,12 @@ export function resolve(request: ResolveRequest = {}) {
       delivery: references.has(item.id) ? "conditional" as const : "always" as const,
       reference: references.get(item.id),
     })),
+    ...(request.loaded ? {
+      omitted: collected.items.filter((item) => confirmed.has(item.id)).map((item) => ({
+        id: item.id, origin: sourceByItem.get(item.id), bytes: contextItemBytes(item),
+        sha256: confirmed.get(item.id)!, reason: "already_loaded" as const,
+      })),
+    } : {}),
     budget: { optionalLimit: budget, requiredBytes: selection.requiredBytes, optionalBytes: selection.optionalBytes, totalBytes: selection.totalBytes },
     diagnostics,
     ...(request.explain ? {

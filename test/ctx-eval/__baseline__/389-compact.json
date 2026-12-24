@@ -1,0 +1,291 @@
+{
+  "tokenizer": {
+    "package": "tiktoken",
+    "version": "1.0.22",
+    "encoding": "o200k_base"
+  },
+  "corpus": {
+    "cases": "CTX_EVAL_CASES (#359)",
+    "fixtureVersion": 1
+  },
+  "counted": "stdout with durationMs and the handle's directory key replaced by fixed text of the same shape",
+  "nonEmpty": {
+    "cases": 17,
+    "total": {
+      "full": 4914,
+      "compact": 1176
+    },
+    "reductionPercent": 76.07,
+    "rows": [
+      {
+        "case": "general-relevant",
+        "exit": 0,
+        "hits": 1,
+        "fullTokens": 258,
+        "compactTokens": 61,
+        "fullStdout": "3baddaeebcbe51bb",
+        "compactStdout": "e4b62f7d4a6318da",
+        "reductionPercent": 76.36
+      },
+      {
+        "case": "synonym-miss",
+        "exit": 0,
+        "hits": 1,
+        "fullTokens": 203,
+        "compactTokens": 54,
+        "fullStdout": "f5130f41b223c229",
+        "compactStdout": "dee65c612a4f6afa",
+        "reductionPercent": 73.4
+      },
+      {
+        "case": "optional-budget-exclusion",
+        "exit": 0,
+        "hits": 3,
+        "fullTokens": 649,
+        "compactTokens": 158,
+        "fullStdout": "edcd55ce001c4b43",
+        "compactStdout": "a6c997b5d39db81f",
+        "reductionPercent": 75.65
+      },
+      {
+        "case": "zero-budget",
+        "exit": 0,
+        "hits": 1,
+        "fullTokens": 248,
+        "compactTokens": 58,
+        "fullStdout": "90436e8e09d5b1b6",
+        "compactStdout": "c22f41eec515ec0a",
+        "reductionPercent": 76.61
+      },
+      {
+        "case": "stopword-346-upstream",
+        "exit": 0,
+        "hits": 1,
+        "fullTokens": 213,
+        "compactTokens": 52,
+        "fullStdout": "d007c48a2c70d692",
+        "compactStdout": "77c06103ee43a118",
+        "reductionPercent": 75.59
+      },
+      {
+        "case": "stopword-346-retry-control",
+        "exit": 0,
+        "hits": 1,
+        "fullTokens": 186,
+        "compactTokens": 52,
+        "fullStdout": "9a3376d08ba3acef",
+        "compactStdout": "4bde87a1f20c6479",
+        "reductionPercent": 72.04
+      },
+      {
+        "case": "same-name-cross-source",
+        "exit": 0,
+        "hits": 2,
+        "fullTokens": 402,
+        "compactTokens": 92,
+        "fullStdout": "3cfb2f92ef3b3621",
+        "compactStdout": "a8de31763906c761",
+        "reductionPercent": 77.11
+      },
+      {
+        "case": "stale-memory",
+        "exit": 0,
+        "hits": 1,
+        "fullTokens": 240,
+        "compactTokens": 58,
+        "fullStdout": "a7073841eb2e279b",
+        "compactStdout": "44cc8a672931a2bc",
+        "reductionPercent": 75.83
+      },
+      {
+        "case": "conflict-both-sides",
+        "exit": 0,
+        "hits": 2,
+        "fullTokens": 468,
+        "compactTokens": 119,
+        "fullStdout": "411cfcee07eeebea",
+        "compactStdout": "ef2662dc161a934e",
+        "reductionPercent": 74.57
+      },
+      {
+        "case": "truncated-read",
+        "exit": 0,
+        "hits": 1,
+        "fullTokens": 205,
+        "compactTokens": 51,
+        "fullStdout": "411c106a3dc3676d",
+        "compactStdout": "9eb5418eb225baa0",
+        "reductionPercent": 75.12
+      },
+      {
+        "case": "outside-cwd",
+        "exit": 0,
+        "hits": 1,
+        "fullTokens": 224,
+        "compactTokens": 49,
+        "fullStdout": "5c97b43e415e5c0f",
+        "compactStdout": "b53e91f6cd918453",
+        "reductionPercent": 78.13
+      },
+      {
+        "case": "zh-en-terms",
+        "exit": 0,
+        "hits": 1,
+        "fullTokens": 259,
+        "compactTokens": 54,
+        "fullStdout": "32736721a0479162",
+        "compactStdout": "9b3a61ad85dead08",
+        "reductionPercent": 79.15
+      },
+      {
+        "case": "camelcase-identifier",
+        "exit": 0,
+        "hits": 1,
+        "fullTokens": 191,
+        "compactTokens": 51,
+        "fullStdout": "9201d2eba4c9117d",
+        "compactStdout": "5a2daef5a866b7f5",
+        "reductionPercent": 73.3
+      },
+      {
+        "case": "generic-zh-reward-positive",
+        "exit": 0,
+        "hits": 1,
+        "fullTokens": 277,
+        "compactTokens": 59,
+        "fullStdout": "c5418dd02aa22b61",
+        "compactStdout": "e6e71f15f81650a9",
+        "reductionPercent": 78.7
+      },
+      {
+        "case": "plain-docs-configured",
+        "exit": 0,
+        "hits": 1,
+        "fullTokens": 239,
+        "compactTokens": 57,
+        "fullStdout": "914e27a186963fd1",
+        "compactStdout": "3b167a28074bfa41",
+        "reductionPercent": 76.15
+      },
+      {
+        "case": "scope-unauthorized",
+        "exit": 0,
+        "hits": 1,
+        "fullTokens": 230,
+        "compactTokens": 50,
+        "fullStdout": "8cda6ef7779418c5",
+        "compactStdout": "826e90bcc798060a",
+        "reductionPercent": 78.26
+      },
+      {
+        "case": "same-name-cross-scope",
+        "exit": 0,
+        "hits": 2,
+        "fullTokens": 422,
+        "compactTokens": 101,
+        "fullStdout": "7129ab6380b68514",
+        "compactStdout": "25e1f7db60d73605",
+        "reductionPercent": 76.07
+      }
+    ]
+  },
+  "zeroHits": [
+    {
+      "case": "no-relevant-memory",
+      "exit": 0,
+      "hits": 0,
+      "fullTokens": 32,
+      "compactTokens": 8,
+      "fullStdout": "9865724cfac3123e",
+      "compactStdout": "245f1fbaa28b23a2"
+    },
+    {
+      "case": "generic-zh-deposit-1",
+      "exit": 0,
+      "hits": 0,
+      "fullTokens": 32,
+      "compactTokens": 8,
+      "fullStdout": "9865724cfac3123e",
+      "compactStdout": "245f1fbaa28b23a2"
+    },
+    {
+      "case": "generic-zh-deposit-2",
+      "exit": 0,
+      "hits": 0,
+      "fullTokens": 32,
+      "compactTokens": 8,
+      "fullStdout": "9865724cfac3123e",
+      "compactStdout": "245f1fbaa28b23a2"
+    },
+    {
+      "case": "plain-docs-relevant",
+      "exit": 0,
+      "hits": 0,
+      "fullTokens": 32,
+      "compactTokens": 8,
+      "fullStdout": "6d56d2fd97cc3c80",
+      "compactStdout": "245f1fbaa28b23a2"
+    },
+    {
+      "case": "plain-docs-no-relevant",
+      "exit": 0,
+      "hits": 0,
+      "fullTokens": 32,
+      "compactTokens": 8,
+      "fullStdout": "6d56d2fd97cc3c80",
+      "compactStdout": "245f1fbaa28b23a2"
+    }
+  ],
+  "errors": [
+    {
+      "case": "error-missing-root",
+      "exit": 0,
+      "hits": 0,
+      "fullTokens": 68,
+      "compactTokens": 27,
+      "fullStdout": "825258173d39ef22",
+      "compactStdout": "ca18385833be4051"
+    },
+    {
+      "case": "error-invalid-config",
+      "exit": 2,
+      "hits": null,
+      "fullTokens": 0,
+      "compactTokens": 0,
+      "fullStdout": "e3b0c44298fc1c14",
+      "compactStdout": "e3b0c44298fc1c14"
+    }
+  ],
+  "endToEnd": {
+    "case": "general-relevant",
+    "stdout": {
+      "direct": "de955a13c65a2edc",
+      "brief": "5c3455d0b2b534d0",
+      "briefLoaded": "e2ef993c7febf1b9",
+      "search": "3baddaeebcbe51bb",
+      "compact": "e4b62f7d4a6318da",
+      "get": "223b49be8ac5d0b6"
+    },
+    "tokens": {
+      "direct": 17,
+      "brief": 572,
+      "briefLoaded": 576,
+      "search": 258,
+      "compact": 61,
+      "get": 183
+    },
+    "paths": {
+      "known path: read the file": 17,
+      "on demand: search --compact + get": 244,
+      "full search: search + get": 441,
+      "full chain: brief + search + get": 1013,
+      "rules already loaded: brief --loaded + search --compact + get": 820
+    },
+    "unknown": [
+      "model input, output and cache tokens",
+      "elapsed task time",
+      "rework",
+      "task success"
+    ]
+  }
+}

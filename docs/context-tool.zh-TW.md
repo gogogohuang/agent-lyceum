@@ -62,6 +62,14 @@ your-project/
 | `environment` | 某個目錄的本機驗證事實，例如套件結構與 lockfile 狀態。 |
 | `memory` | Markdown 筆記，`search` 會排序、`get` 可讀取。 |
 
+## 選最省的查法
+
+| 已知什麼 | 怎麼做 |
+|---|---|
+| 檔案路徑 | 直接讀檔。這時用工具只會多出文字。 |
+| 知道主題，不知道位置 | 先 `search --compact`，再用 `get` 讀需要的那一筆。 |
+| 規則和背景都沒有 | 用 `brief`。已經載入的規則加上 `--loaded`。 |
+
 ## 四個指令
 
 下面每個範例前面都要加 `npx lyceum-ctx-tool@latest`，為了簡潔省略不寫。
@@ -94,6 +102,14 @@ brief --query 'retry jitter' --format markdown --max-bytes 4000
 
 加上 `--explain` 可看每一項為什麼被選進來。
 
+如果已經載入某份規則，可以明確告知，輸出就會省略它的正文：
+
+```sh
+brief --loaded "AGENTS.md=$SHA256_OF_WHAT_YOU_LOADED"
+```
+
+路徑相對於工作目錄，選項可重複。只有路徑屬於已納入的規則來源，而且 SHA-256 與檔案目前的內容相符時，才會省略正文。`omitted` 會列出來源、大小、雜湊與原因 `already_loaded`。沒給雜湊、雜湊不符或前後矛盾時，仍提供完整規則並附上 `loaded_mismatch` 警告；路徑不屬於任何規則來源時則是 `loaded_unmatched`。請用實際載入的內容計算雜湊。呼叫前才對檔案重算，只能證明磁碟上現在的內容。
+
 ### search
 
 ```sh
@@ -103,6 +119,14 @@ search 'retry jitter'
 最多回傳五筆。每筆有 `handle`、`score`、命中的原因 `reasons` 與 `excerpt` 片段。沒有結果也是有效的結果，exit code 為 0。
 
 查詢有三個以上的詞時，只在內文命中一個詞的筆記不會列出，除非筆記本身只有幾個詞，或該詞是罕見專名。查詢在句中以大寫寫出該詞（例如「調查 Falcon 為什麼延遲」），而且只有少數筆記提到、寫法也相同時，才算罕見專名。找不到預期的筆記時，請改用更短、更具體的詞再查一次。
+
+Agent 可加上 `--compact`，輸出會是一行 JSON，每筆只有 `file`、`score` 與 `handle`，另附診斷：
+
+```
+{"matches":[{"file":"retry-jitter.md","score":7,"handle":"ctx1:decisions:..."}],"diagnostics":[]}
+```
+
+命中項目、順序、分數、handle 與結束碼都和不加旗標時相同。`file` 相對於所屬來源的 root，所以兩個來源可能都回傳 `notes.md`，請用 handle 區分。`--compact` 不能和 `--format markdown` 併用。在[固定測試案例](evaluations/ctx-tool-389-compact.md)上，輸出的 token 少了 76%。對整個任務的影響未知。
 
 ### get
 
@@ -142,6 +166,8 @@ search --root notes=./memory --memory decisions=notes:project 'retry jitter'
 | `--config <file>` | 設定檔，預設是 `.ctx/config.json`。 |
 | `--format markdown` | 輸出 Markdown，預設是 JSON。 |
 | `--max-bytes <n>` | 限制選用內容的大小，不限制必要的規則。 |
+| `--compact` | 僅限 `search`：每筆只輸出路徑、分數與 handle。 |
+| `--loaded <file=sha256>` | 僅限 `brief`：省略已載入的規則，可重複。 |
 | `--scope <scope>` | 只納入部分範圍，可重複：`global`、`project`、`task`、`shared-global`、`shared-project`。 |
 | `--root`、`--rules`、`--memory`、`--environment` | 在命令列宣告來源。 |
 
