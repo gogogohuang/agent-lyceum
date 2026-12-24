@@ -23,7 +23,7 @@
 
 ## run
 
-**用法:** `run ["task"] [--task-file f] [--name n] [--tidy] [--agent a | --team] [--assume-defaults] [-p name]`
+**用法:** `run ["task"] [--task-file f] [--name n] [--tidy] [--agent a | --team] [--max-rounds n [--reason "原因"]] [--assume-defaults] [-p name]`
 
 依專案設定啟動 Solo 或 Team。agent 向你提問時 run 會暫停，見 [回答問題](#回答問題)。
 
@@ -37,6 +37,7 @@
   - Job：執行中為「tidy 進行中」；以 exit 0 結束為「已 tidy」；以 exit 2、3 或 130 結束、被 signal 終止（沒有 exit code），或 job 遺失，為「tidy 未完成」；其餘結束，包括 exit 1、啟動錯誤與未知 exit code，為「tidy 失敗」（啟動錯誤可以在沒有 run 時顯示）。以 `--tidy` 啟動、`--name` 參數含 `tidy`，或指令是 `tidy` 且不是 `--dry-run` 或 `--undo`，該 job 即為 tidy。
 - `-p name`：專案（預設由目前目錄推斷）。
 - `--assume-defaults`：題目有建議值時直接採用，不暫停。沒有建議值的題目仍然暫停。
+- `--max-rounds n`：只設定這次 run 的輪數上限，取代專案的 `dispatcher.max_rounds`，不改 `project.yaml`。`n` 是正整數，`0` 表示不限。預期會跑很久的任務可用它。`--reason "原因"`（選填）會一併記在 run 裡。見 [max_rounds 能限制什麼](configuration.zh-TW.md#max_rounds-能限制什麼)。
 - `--team`：使用完整團隊，由 `team.lead` 協調。至少需要兩位成員，與 `--agent` 互斥。兩者都省略時，優先使用 `solo.default_agent`，未設定則單人跑 Solo、多人跑 Team。
 - `--agent a`：任務只交給專案裡的這一個成員，其他人都不會被喚醒。見下方。小任務用它可以省下大量喚醒；是否適用請看 [什麼時候不需要整個團隊](configuration.zh-TW.md#什麼時候不需要整個團隊) 的四個問題，其中提到本專案通常需要跨 runtime review，所以預設仍是整個團隊。
 
@@ -78,9 +79,9 @@ agent 設有 `fallback` 備援鏈（見[備援模型](configuration.zh-TW.md#備
 
 等待期間會釋放 run lock。按 Ctrl-C 或執行 `resume <id> --cancel-quota` 可取消續跑（結束碼 130）。程序意外中斷後，在同一專案執行 `resume <id> --wait-quota` 恢復等待，已到期就立即續跑。CLI 停止期間沒有背景排程器。
 
-**用法:** `resume [run] ["追加要求"] [--task-file f] [--answer [--no-edit]] [--assume-defaults] [-p name]`
+**用法:** `resume [run] ["追加要求"] [--task-file f] [--answer [--no-edit]] [--max-rounds n [--reason "原因"]] [--assume-defaults] [-p name]`
 
-接續被中斷或失敗的 run，或用追加要求重開已完成的 run（每次 `run` 都是獨立任務；不指定 run 時接續最新一個尚未結束且未在執行的 run，指定 id 則接續該任務）：沿用同一個 run 目錄、session 與輪數，不會重送任務，未讀信件會重新處理。run 仍在執行時會拒絕。對已完成（done）的 run 不會繼續任何工作：只印出已記錄的結果狀態與內容，並以該結果對應的碼結束（`0` completed、`2` partial／blocked、`1` failed；在記錄結果狀態之前就結束的舊 run 視為未驗證的 `partial`，回傳 `2`）。因閒置或達 `max_rounds` 而結束的 run，除非補上新信件，否則已沒有未讀信件，接續後會再次以閒置結束（回傳 `2`）。等待回答中的 run 要等所有未答題目都有有效答案才會繼續，否則 `resume` 會列出缺哪些題並以 `3` 結束。
+接續被中斷或失敗的 run，或用追加要求重開已完成的 run（每次 `run` 都是獨立任務；不指定 run 時接續最新一個尚未結束且未在執行的 run，指定 id 則接續該任務）：沿用同一個 run 目錄、session 與輪數，不會重送任務，未讀信件會重新處理。run 仍在執行時會拒絕。對已完成（done）的 run 不會繼續任何工作：只印出已記錄的結果狀態與內容，並以該結果對應的碼結束（`0` completed、`2` partial／blocked、`1` failed；在記錄結果狀態之前就結束的舊 run 視為未驗證的 `partial`，回傳 `2`）。因閒置而結束的 run，除非補上新信件，否則已沒有未讀信件，接續後會再次以閒置結束（回傳 `2`）。因達到輪數上限而停止的 run 會保留未讀信件，要用 `--max-rounds` 給更高的上限才能接續。等待回答中的 run 要等所有未答題目都有有效答案才會繼續，否則 `resume` 會列出缺哪些題並以 `3` 結束。
 
 選項：
 
@@ -91,12 +92,13 @@ agent 設有 `fallback` 備援鏈（見[備援模型](configuration.zh-TW.md#備
 - `--no-edit`：搭配 `--answer`，不開編輯器。
 - `--assume-defaults`：每個有建議值的未答題目都採用建議值。
 - `--allow-wakes agent=n --reason "原因"`：run 因某 agent 達到[喚醒上限](configuration.zh-TW.md#跨信件接回與喚醒上限)而停止時，核准多處理 `n` 次派工。只下 `resume` 會停在同一處。
+- `--max-rounds n [--reason "原因"]`：只改這個 run 的輪數上限，不改 `project.yaml`。接續 run 時 `n` 是**總輪數**（停在 `3/3` 時給 `--max-rounds 5`，會跑到第 5 輪），所以必須大於已用的輪數。帶追加要求時，`n` 從重開時起算（上限 = 重開當下的輪數 + `n`）。`0` 表示不限。已完成的 run 沒帶追加要求，或同時用 `--wait-quota`、`--cancel-quota` 時會拒絕。與 `--allow-wakes` 併用時，兩者共用同一個 `--reason`。
 
 **重開已完成的 run。** 帶追加要求時，只有已完成（`done`）的 run 會被重開：仍在執行的 run 會拒絕，尚未完成的 run 也會拒絕（先不帶文字 resume 它）。不帶文字時，已完成的 run 和以前一樣只印出結果。
 
 - 沒指定 run 時，候選是已完成的 run，由新到舊：剛好一個就用它，沒有就報錯，有多個就列出（在終端機會出現編號選單，可輸入編號或名稱；非互動環境則報錯並列出候選）。
 - 只有一個參數時，只有在它不可能是 run 參照（含空白，或含 run 名稱不能用的字元）才會被當成追加要求；否則找不到的單一參數就是「找不到 run」。單一個詞的追加要求要寫成 `resume <run> "<text>"` 或用 `--task-file`。
-- 追加要求存成 `runs/<run-id>/followups/<n>.md`；每份 `done` 報告保留為 `done-<n>.md`，`result.md` 是最新一份。審查退回後的自動修正沿用當前要求的剩餘輪數。只有人工追加要求才重新起算輪數上限（`rounds` 持續累加；上限是重開當下的輪數加 `max_rounds`）。每段重開的 done 規範提醒重新計算；未解決的 blocked integration 會保留。
+- 追加要求存成 `runs/<run-id>/followups/<n>.md`；每份 `done` 報告保留為 `done-<n>.md`，`result.md` 是最新一份。審查退回後的自動修正沿用當前要求的剩餘輪數。只有人工追加要求才重新起算輪數上限（`rounds` 持續累加；上限是重開當下的輪數加 `max_rounds`，帶 `--max-rounds n` 時改加 `n`；先前的 `--max-rounds` 不會沿用）。每段重開的 done 規範提醒重新計算；未解決的 blocked integration 會保留。
 - 在專案資料夾、於任務分支上工作的 run，只有在你仍在 `task_branch` 上時才能接續或重開；否則 `resume` 會拒絕，也不會替你切換。
 - lead 有 worktree 時：若 lead 的 branch 已合併進你的 `HEAD`，且 worktree 乾淨、自 run 結束後沒被動過，worktree 與 branch（同名）會從目前的 `HEAD` 重新切出並印一行說明；否則沿用原本的。已記錄 PR 且沒有重切時，新的 `open_pr: true` 只會 push（「pull request updated」），而且只在該 PR 仍開啟時（若已被合併，含 squash merge，或已關閉，就改開新的）；重切後，已記錄的 `pr_url` 會被清掉（留在 run 的 notes），要求時再開新的 PR。agent-lyceum 從不合併。
 
@@ -482,7 +484,7 @@ Reviewer 需在最後一行 `REVIEW_VERDICT:` 前提供一行 `REVIEW_EVIDENCE:`
 
 讀取專案的 run 並做比較。每個 eval 子指令都只讀取，絕不寫入 `runs/`。
 
-- `eval trend`：把 run 依開始時間排序，每 `--window` 個 run（預設 10）切成一個視窗。每個視窗顯示第一個與最後一個 run、run 數、乾淨完成率、rounds 中位數與 output tokens 中位數。
+- `eval trend`：把 run 依開始時間排序，每 `--window` 個 run（預設 10）切成一個視窗。每個視窗顯示第一個與最後一個 run、run 數、乾淨完成率、rounds 中位數與 output tokens 中位數，以及有幾個 run 用 `--max-rounds` 覆寫了輪數上限（`--json` 為 `maxRoundsOverridden`，沒有時省略）。
 - `eval changes`：找出每一個 run 的設定快照與前一個 run 不同的分界點（`AGENT.md` 改變、`COMMON.md` 改變、生效中的 records 新增或移除、agent-lyceum 版本改變），並顯示分界前後的同樣數字。每一側取最靠近分界、同 playbook 的至多 `--window` 個 run，並以相鄰分界為界；任一側都不會越過沒有快照的 run 往前取。
 - `eval wakes`：彙總每個已結束 run 的 `wake-metrics.jsonl`，並對照 `state.wakes` 報告覆蓋率。詳見下方。
 - `eval context`：稽核設定的 prompt 檔案中重複的內容。詳見下方。
@@ -516,7 +518,7 @@ agent-lyceum eval tasks --run <id> --json  # 單一 run，JSON 輸出
 一個 run 算一個任務（follow-up 會重開同一個 run）。`--window n` 取最近 *n* 個任務，以及從其中最早一個之後開始的 review run 與 tidy run。
 
 - **不計入任務。** review run（任務帶有 `review_base`／`review_head`，且每次 wake 都是唯讀；被中斷的 wake 不列入判斷）另列並標 `unlinked`：沒有紀錄可知道它審的是哪個實作 run，所以它的成本不併入任何任務。`tidy` run 只計數量。以 `review submit` 送出的審查不是 run，見下方。
-- **每個任務。** run id 與名稱、`solo`（`run --agent` 或 Solo 預設）或 `team`、紀錄到的 runtime／model、outcome、結束原因（從未結束的 run 為 `interrupted`）、起訖耗時（重開過的包含 follow-up 之間的等待）、attempt 數（含被強制終止而未寫入紀錄的 wake）、失敗 attempt、retry（同一次 wake 內重叫同一模型）、fallback（切換到備援）、被中斷的 wake、reopen、驗證失敗、`changes_requested` 次數、退回次數（`log.jsonl` 中被退回的 `done` 加上 `changes_requested`；沒有 log 為 `n/a`），以及目前段落的 `done_rejections`。
+- **每個任務。** run id 與名稱、`solo`（`run --agent` 或 Solo 預設）或 `team`、紀錄到的 runtime／model、outcome、結束原因（從未結束的 run 為 `interrupted`）、起訖耗時（重開過的包含 follow-up 之間的等待）、attempt 數（含被強制終止而未寫入紀錄的 wake）、失敗 attempt、retry（同一次 wake 內重叫同一模型）、fallback（切換到備援）、被中斷的 wake、reopen、驗證失敗、`changes_requested` 次數、退回次數（`log.jsonl` 中被退回的 `done` 加上 `changes_requested`；沒有 log 為 `n/a`），以及目前段落的 `done_rejections`。用過 `--max-rounds` 的 run 另列輪數與上限、專案的值，以及每次覆寫和理由；`--json` 的每個任務都有 `roundLimit`（`source` 為 `project` 或 `run`）。
 - **Token。** input、output、cache read、cache write，按 runtime 分列，不跨 runtime 相加。input 只存在於 `wake-metrics.jsonl`，codex 的 cache 計數也是。`(n/m)` 表示 *m* 次 attempt 中只有 *n* 次回報該值，`n/a` 表示都沒有回報。不估算金額。
 - **驗證與審查。** `verification` 是最後一次重開之後的最後一次 verify 結果。`review` 是那之後每位 reviewer 的最新 verdict（取最差者）。只有紀錄能證明 reviewer 的 runtime 與所有實作者都不同時才採計；run 有固定 `review_head` 時只採計該 commit；`pass` 另需 run 已完成。其餘為 `unknown`。若審查關卡讓 run 停在 partial 則為 `pending`，即使另有 `pass` 紀錄。run 沒有記錄的一律是 `unknown`；`eval tasks` 不會回報 `not_required`。
 - **獨立審查（`review submit`）。** `review-ledger.jsonl` 的紀錄以 run id 併回實作任務，同一個 `review_id` 只算一次。最後一次重開之後、針對目前交付 head 的最新一筆決定 `review`，優先於 run 自己的紀錄；前提是它的 `input_digest` 與目前的需求（task、follow-up、repo 指引檔）相同，且依 ledger 與 wake 紀錄，reviewer 的 runtime 都不是寫程式用過的（寫入型 wake 沒有紀錄 runtime 時視為無法確認）。與 run 的 outcome 無關，也不改寫 run：停在 `partial` 等這次審查的 run 顯示 `outcome=partial review=pass`。有固定 `review_head` 時必須相符。`gate` 是另外的第三個值：`review gate`（同一套程式）現在的答案，`passed`、`rejected` 附原因代碼、`unknown`，ledger 沒有該 run 的審查時為 `n/a`。因為是當下重算，result branch 之後被刪除或移動的交付會是 `rejected(head-moved)`。每一筆 `changes_requested` 都計入 `changesRequested` 與 `sentBack`。審查 usage 以 `review tokens (partial)` 按 reviewer runtime 另列，不併入任務 token；output 最高的排行兩者相加。被拒絕、失敗與 fallback 的嘗試不在 ledger。ledger 有無法解析的行或讀不到時，所有 `review` 都是 `unknown`（`ledgerCorrupt=1`，或 `ledgerError` 附錯誤代碼）。

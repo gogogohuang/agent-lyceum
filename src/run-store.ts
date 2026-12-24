@@ -10,6 +10,7 @@ import { EFFORTS, type Effort, ERROR_KINDS, RUNTIMES, type ErrorKind, type Runti
 import type { ResultBranch } from "./worktree.js";
 import type { ReviewRecord, WorkerRef } from "./attribution.js";
 import type { MailSession, SessionHandoff, WakeException } from "./session-continuity.js";
+import type { RoundOverride } from "./round-limit.js";
 import type { UsageBaseline } from "./usage-normalize.js";
 import { EvidenceMarker } from "./solo-evidence-stage.js";
 import { WorkflowState } from "./solo-workflow.js";
@@ -266,6 +267,8 @@ export interface RunState {
   reopened?: { at: string; review_fix?: boolean }[];
   /** `rounds` at the last human follow-up; the round limit counts from here. */
   round_floor?: number;
+  /** Every `--max-rounds` given for this run, oldest first; see `activeRoundOverride` for the one in force. Absent without one. */
+  max_rounds_overrides?: RoundOverride[];
   /** Same-role instances opened in this run (spec 23.6); present only from the first parallel task on, together with `schema_version` 3. */
   instances?: InstanceTable;
 }
@@ -314,6 +317,15 @@ function lenientBaselines(raw: unknown): RunState["usage_baselines"] {
   }
   return out;
 }
+const wholeNumber = z.number().int().nonnegative();
+export const RoundOverrideEntry = z.object({
+  value: wholeNumber,
+  limit: wholeNumber,
+  project_max_rounds: wholeNumber,
+  segment: wholeNumber,
+  reason: z.string().optional(),
+  at: z.string(),
+});
 const WireState = z
   .object({
     schema_version: z.number().int().optional(),
@@ -384,6 +396,7 @@ const WireState = z
     tidy: z.boolean().optional(),
     reopened: z.array(z.object({ at: z.string(), review_fix: z.boolean().optional() })).optional(),
     round_floor: nonNeg.optional(),
+    max_rounds_overrides: z.array(RoundOverrideEntry).optional(),
     task_branch: z.string().optional(),
     base_ref: z.string().optional(),
     base_sha: z.string().optional(),
@@ -561,9 +574,6 @@ export function resolveRun(runs: RunRef[], query: string): Resolved {
   if (pool.length === 1) return { ok: true, run: pool[0] as RunRef };
   return { ok: false, reason: pool.length ? "ambiguous" : "none", candidates: pool };
 }
-
-/** The round the run stops at; 0 (`dispatcher.max_rounds: 0`) means there is no limit. */
-export const roundLimit = (state: Pick<RunState, "round_floor">, maxRounds: number): number => (maxRounds > 0 ? (state.round_floor ?? 0) + maxRounds : 0);
 
 /** `rounds`, or `rounds/limit` when the run has a limit. */
 export const roundsLabel = (rounds: number, limit: number): string => (limit > 0 ? `${rounds}/${limit}` : String(rounds));

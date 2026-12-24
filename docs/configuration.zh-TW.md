@@ -429,7 +429,16 @@ Codex：reviewer 放在另一個 runtime（`codex`），搜尋與實作用 Claud
 
 它不是 token 或金額預算，也不保證花費上限：每次喚醒的成本隨模型、重試、輸出長度與 cache 命中而不同。上面約 300k token 的數字是單一使用者的量測，不是 benchmark。
 
-- 到達上限時 run 以 `partial` 結束（「Stopped at the round limit before the lead sent done.」，`src/run-outcome.ts`），[`resume`](commands.zh-TW.md#resume) 在調高上限前會拒絕執行（`src/cli.ts`）。重開之後，上限從重開時起算；見同一頁的 `resume`。
+- 到達上限時 run 以 `partial` 結束（「Stopped at the round limit before the lead sent done.」，`src/run-outcome.ts`），[`resume`](commands.zh-TW.md#resume) 會拒絕接續，直到你用 `--max-rounds` 給這個 run 更高的總輪數（`src/cli.ts`）。重開之後，上限從重開時起算；見同一頁的 `resume`。
+- **長任務：** `max_rounds` 維持一般 run 需要的值，個別 run 的上限在指令列指定，不必改全專案共用的 `project.yaml`：
+
+  ```sh
+  agent-lyceum run --task-file big.md --max-rounds 120 --reason "前端改版"
+  agent-lyceum resume <run> --max-rounds 168 --reason "rate limit 用掉 23 輪"   # 停在 120/120：接續到總共 168 輪
+  agent-lyceum resume <run> "追加要求" --max-rounds 40                           # 重開：從這裡起算 40 輪
+  ```
+
+  覆寫對目前這個要求有效，包含審查退回後的自動修正與之後的 resume。下一次追加要求若沒帶這個選項，就改回用專案的 `max_rounds`。覆寫值、理由與當時的專案值會記在 `state.json`（`max_rounds_overrides`）、`log.jsonl`（`max_rounds_override`）和 `eval-snapshot.json`（run 有這個檔案時）。`status` 顯示 `95/168（run 覆寫）`。用沒有這個選項的舊版 agent-lyceum 接續時，會忽略覆寫並套用 `project.yaml`。
 - 預設是 `0`，代表不限（`src/schema.ts`；驗證為不小於 0 的整數）。
 
 ### 未做

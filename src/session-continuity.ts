@@ -286,7 +286,7 @@ export function wokenDispatches(runDir: string, agent: string, o: { since?: stri
 /** `--allow-wakes <agent>=<n>` with its `--reason`. Throws on a malformed or unexplained request. */
 export function parseAllowWakes(value: string | undefined, reason: string | undefined): Omit<WakeException, "at"> | undefined {
   if (value === undefined) {
-    if (reason !== undefined) throw new Error("--reason only goes with --allow-wakes.");
+    if (reason !== undefined) throw new Error("--reason only goes with --allow-wakes or --max-rounds.");
     return undefined;
   }
   const m = /^([^=\s]+)=([1-9]\d?)$/.exec(value);

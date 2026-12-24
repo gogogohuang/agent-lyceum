@@ -4,9 +4,10 @@ export const CAVEAT = "注意：以上為相關，非因果；視窗內的難度
 
 function describeWindow(w: WindowStat): string {
   if (w.n === 0) return "無資料";
-  if (w.insufficient) return `${w.from}..${w.to}  n=${w.n}  樣本不足`;
+  const overridden = w.maxRoundsOverridden ? `  ${w.maxRoundsOverridden} 個 run 覆寫輪數上限` : "";
+  if (w.insufficient) return `${w.from}..${w.to}  n=${w.n}  樣本不足${overridden}`;
   const rate = `${Math.round((w.cleanRate ?? 0) * 100)}%`;
-  return `${w.from}..${w.to}  n=${w.n}  乾淨完成 ${rate}  中位 rounds ${w.medianRounds}  中位 output_tokens ${w.medianTokens}`;
+  return `${w.from}..${w.to}  n=${w.n}  乾淨完成 ${rate}  中位 rounds ${w.medianRounds}  中位 output_tokens ${w.medianTokens}${overridden}`;
 }
 
 function skippedLine(skipped: number): string[] {

@@ -4,6 +4,7 @@ import path from "node:path";
 import { readMessageNoFollow } from "./mailbox.js";
 import { loadRunState } from "./run-store.js";
 import type { ResolvedProject } from "./config.js";
+import { activeRoundOverride } from "./round-limit.js";
 import { runIsAlive } from "./status.js";
 import { readEvalSnapshot, type EvalSnapshot } from "./eval-snapshot.js";
 
@@ -31,6 +32,8 @@ export interface EvalRun {
   wallMs?: number;
   playbook: string;
   snapshot?: EvalSnapshot;
+  /** The run's current round limit came from `--max-rounds`, not from the project. */
+  maxRoundsOverridden?: true;
   /**
    * Absolute path of the run directory. Additive for `eval wakes`; unused by trend/changes formatters
    * and not serialised into their JSON.
@@ -48,6 +51,8 @@ export interface WindowStat {
   cleanRate?: number;
   medianRounds?: number;
   medianTokens?: number;
+  /** Runs whose round limit was a `--max-rounds` override; absent when there are none. */
+  maxRoundsOverridden?: number;
   insufficient: boolean;
 }
 
@@ -144,6 +149,7 @@ export function loadEvalRuns(runsDir: string, lead: string, project?: ResolvedPr
       ...(s.solo_agent ? { solo: true, plan } : {}),
       playbook: s.solo_agent ? (plan?.playbook ?? "unknown") : leadPlaybook(dir, lead),
       ...(snapshot ? { snapshot } : {}),
+      ...(activeRoundOverride(s) ? { maxRoundsOverridden: true as const } : {}),
       runDir: dir,
       wakeRounds,
     });
@@ -170,7 +176,8 @@ function median(xs: number[]): number {
 function stat(slice: EvalRun[], minSample: number): WindowStat {
   const n = slice.length;
   if (n === 0) return { from: "", to: "", n: 0, insufficient: true };
-  const base = { from: slice[0]!.id, to: slice[n - 1]!.id, n };
+  const overridden = slice.filter((r) => r.maxRoundsOverridden).length;
+  const base = { from: slice[0]!.id, to: slice[n - 1]!.id, n, ...(overridden ? { maxRoundsOverridden: overridden } : {}) };
   if (n < minSample) return { ...base, insufficient: true };
   return {
     ...base,

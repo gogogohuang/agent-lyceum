@@ -1,6 +1,7 @@
 // test/run-names.test.ts
 import { describe, expect, it } from "vitest";
-import { newRunState, pickRunName, resolveRun, roundLimit, slugify, uniqueName, type RunRef } from "../src/run-store.js";
+import { newRunState, pickRunName, resolveRun, slugify, uniqueName, type RunRef } from "../src/run-store.js";
+import { roundLimit } from "../src/round-limit.js";
 
 const ref = (run_id: string, name?: string): RunRef => ({ dir: `/r/${run_id}`, state: newRunState({ run_id, name }) });
 

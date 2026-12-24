@@ -18,7 +18,8 @@ import { REVIEW_PENDING_MARKERS } from "./review-gate.js";
 import type { GateOutcome, GateOutcomeReason } from "./review-facts.js";
 import { collectRequirements, inputDigest } from "./review-input.js";
 import { deliveryEntries, type LedgerEntry, readLedger } from "./review-ledger.js";
-import { loadRunState, outcomeOf, type RunState } from "./run-store.js";
+import { activeRoundOverride, type RoundOverride } from "./round-limit.js";
+import { loadRunState, outcomeOf, roundsLabel, type RunState } from "./run-store.js";
 import { readWakeMetricsForRun, roundFromWakeId, type WakeMetricsReadDiagnostics } from "./wake-metrics-read.js";
 import { TOKEN_FIELDS, type TokenField, type WakeMetricRow } from "./wake-metrics.js";
 
@@ -80,6 +81,8 @@ export interface TaskRow {
   elapsedIncludesIdle: boolean;
   outcome: string;
   endReason: string;
+  /** `limit` is the round the run stops at (0 = none); `source` says whether the project or a `--max-rounds` set it. `overrides`: every one given. */
+  roundLimit: { rounds: number; limit: number; source: "project" | "run"; overrides: RoundOverride[] };
   attempts: number;
   failedAttempts: number;
   fallbacks: number;
@@ -566,6 +569,7 @@ function toRow(run: EvalRun, s: RunState, diagnostics: MetricsDiagnostics, ledge
     outcome: outcomeOf(s)?.outcome ?? "unknown",
     // In-flight runs never get here, so no `ended_at` means the run was killed or crashed.
     endReason: s.end_reason ?? "interrupted",
+    roundLimit: { rounds: s.rounds, limit: s.max_rounds, source: activeRoundOverride(s) ? "run" : "project", overrides: s.max_rounds_overrides ?? [] },
     attempts: wakes.length,
     failedAttempts: wakes.filter((w) => w.ok === false).length,
     fallbacks,
@@ -724,11 +728,22 @@ const ids = (xs: string[]): string => (xs.length ? xs.join(", ") : "無");
 const rate = (p: PassCount): string =>
   `${p.determined ? `${p.passed}/${p.determined} (${Math.round((p.passed / p.determined) * 100)}%)` : "n/a"}，可判定 ${p.determined}/${p.total}`;
 
+/** Shown only for a run that was given a `--max-rounds`; the project's limit is the normal case. */
+function roundLimitLines({ rounds, limit, source, overrides }: TaskRow["roundLimit"]): string[] {
+  const last = overrides.at(-1);
+  if (!last) return [];
+  return [
+    `  rounds=${roundsLabel(rounds, limit)}  maxRounds=${limit} (${source === "run" ? `run override; project ${last.project_max_rounds}` : "project; an earlier request was overridden"})`,
+    ...overrides.map((o) => `    --max-rounds ${o.value} (limit ${o.limit}, project ${o.project_max_rounds}) at ${o.at}: ${o.reason ?? "no reason given"}`),
+  ];
+}
+
 function rowLines(t: TaskRow): string[] {
   return [
     `${t.id}${t.name ? `  ${t.name}` : ""}`,
     `  ${t.mode}  ${t.runtimes.join(", ") || "runtime n/a"}  outcome=${t.outcome}  end=${t.endReason}  elapsed=${duration(t.elapsedMs)}${t.elapsedIncludesIdle ? "（含 follow-up 間閒置）" : ""}`,
     `  attempts=${t.attempts}  failed=${t.failedAttempts}  retries=${t.retries.count === null ? "n/a" : `${t.retries.count} (${t.retries.rows}/${t.attempts})`}  fallbacks=${t.fallbacks}  interrupted=${t.interrupted}  reopens=${t.reopens}`,
+    ...roundLimitLines(t.roundLimit),
     `  ${t.recovery ? "recovery=" + t.recovery + "  " : ""}verification=${t.verification}  review=${t.review}  gate=${t.gate}${t.gateReason ? `(${t.gateReason})` : ""}  verifyFailures=${t.verifyFailures}  changesRequested=${t.changesRequested}  sentBack=${t.sentBack ?? "n/a"}  doneRejections=${t.doneRejections}`,
     ...(t.pipeline ? [`  pipeline rounds=${t.pipeline.rounds ?? "unknown"} stop=${t.pipeline.stopReason} human=${t.pipeline.needsHumanReview ?? "unknown"} head=${t.pipeline.currentHead} budget=${t.pipeline.budgetScope} used=${t.pipeline.reviewsUsed ?? "unknown"} changesRequested=${t.pipeline.changesRequested ?? "unknown"} history=${t.pipeline.historicalVerdicts.join(",") || "none"}`] : []),
     `  first=${t.delivery.first} pipeline=${t.delivery.pipeline} humanRequired=${t.delivery.needsHuman ?? "unknown"} stale=${t.delivery.stale} classifyFallback=${t.classification?.fallback ?? "n/a"}`,
