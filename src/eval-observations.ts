@@ -7,6 +7,7 @@ import { assertRealChain } from "./decision-log.js";
 import { entryBlock } from "./memory-retrieval-context.js";
 import { parseMemoryFrontmatter, RETRIEVED_ENTRY_LIMIT } from "./memory-retrieval.js";
 import { fraction } from "./eval-delivery.js";
+import { armSummary, pairPerformance, performanceSummary } from "./eval-performance.js";
 import type { TaskRow } from "./eval-tasks.js";
 import { isRealDir, readRegularFileCappedNoFollow } from "./fs-util.js";
 import { manifest } from "./eval-manifest.js";
@@ -28,6 +29,8 @@ const annotation = z
     truth: z.enum(["pass", "fail"]).optional(),
     source: z.enum(["human", "test"]),
     evidence: id,
+    /** How the run started, as the annotator attests: "cold" without any earlier session or prompt cache of this case. */
+    conditions: z.enum(["cold", "warm"]).optional(),
   })
   .strict();
 const observation = z
@@ -105,7 +108,8 @@ function differences(before: TaskRow, after: TaskRow) {
 export function comparisons(tasks: TaskRow[], cases: Observations["cases"]) {
   const selected = new Map(tasks.map((t) => [t.id, t]));
   const groups = new Map<string, typeof cases>();
-  const labels = [];
+  const labels: (Observations["cases"][number] & { decision: "pass" | "fail" | null })[] = [];
+  const matched: Observations["cases"] = [];
   const unmatched: string[] = [];
   for (const c of cases) {
     const t = selected.get(c.run);
@@ -125,7 +129,8 @@ export function comparisons(tasks: TaskRow[], cases: Observations["cases"]) {
       unmatched.push(c.run);
       continue;
     }
-    const key = JSON.stringify([c.case, c.start, c.model, c.budget]);
+    matched.push(c);
+    const key = JSON.stringify([c.case, c.start, c.model, c.budget, c.conditions]);
     groups.set(key, [...(groups.get(key) ?? []), c]);
   }
   const pairs = [];
@@ -142,14 +147,19 @@ export function comparisons(tasks: TaskRow[], cases: Observations["cases"]) {
       case: a.case,
       acceptance: [a.truth ?? null, b.truth ?? null],
       delta: differences(selected.get(a.run)!, selected.get(b.run)!),
+      performance: pairPerformance(selected.get(a.run)!, selected.get(b.run)!, a, b),
     });
   }
+  const arm = (name: "baseline" | "candidate") =>
+    armSummary(matched.filter((c) => c.arm === name).map((label) => ({ task: selected.get(label.run)!, label })));
   const judged = labels.filter((c) => c.truth && c.decision);
   const negatives = judged.filter((c) => c.truth === "fail"),
     positives = judged.filter((c) => c.truth === "pass");
   return {
     labels,
     pairs,
+    performance: performanceSummary(pairs),
+    arms: { baseline: arm("baseline"), candidate: arm("candidate") },
     n: pairs.length,
     insufficient: pairs.length < 5,
     unmatched,

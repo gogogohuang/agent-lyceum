@@ -575,14 +575,17 @@ Tokens are what each runtime reported, listed per runtime and never converted to
 - `stages` 將分類、各次 wake 與 ledger 審查連到 attempt、head、耗時和各 runtime 用量。審查時間只加總有紀錄的呼叫，成本仍為 partial。`delivery` 列出過期訊號、pipeline 結果、人工審查需求、復原關聯與決策／錯誤 ID。需要人工審查不代表已介入。
 - `summary.delivery` 以有連續獨立 v2 紀錄的已完成首審為分母。首輪退回均納入修正分母，另列未再審原因。成功須在不同的交付 head 再審通過且目前 gate 放行同一筆審查。重工計 review-fix 重開數。舊版 Solo 缺少 recovery 資料與修正旗標時，僅在成功的 fix 階段能唯一對應一次重開、日誌序號（若有）與狀態一致，且該段所有 wake 都落在日誌重開與階段結束之間時，才補計一輪。多個 wake 仍只算一輪。交付率以可判定 gate 為分母。必要 AC 只採當前核驗過的證據，包含任務整體檢查，另列漏查項目和缺證任務。無 session 恢復以明確 resume 後第一個實作輸入未沿用 session 的任務為分母，排除一般 follow-up，成功須 gate 放行。日誌或輸入缺漏時無法確認。
 - 每任務最多一筆獨立標註。相同案例、起始 commit、runtime/model 與預算，且基線和候選各一筆才配對。案例及預算依標註，起點和單一模型須與紀錄相符。差異為候選減基線，缺漏 token 欄位留 null。依獨立判定對照 gate 的誤放行與誤退回，缺判定列未知。少於五對標示樣本不足。
+- 每個任務的 `totals` 為全程成本。`tokens` 加總分類、實作、修正與審查所有呼叫的四個欄位。任一欄位未知即為 `null`，並由 `missing` 列出階段。沒有 recovery 紀錄可確認是否漏記審查呼叫時也列為未知。只有 plan 記載為本機判定（`no-common-agent`、`missing-guideline`、`unsupported-runtime`）時，分類才算零成本。plan 遺失或損壞，且日誌有分類紀錄或日誌不完整時，列為未知。這個總數跨 runtime 相加，各家計法可能不同（codex 的 input 是否已含 cache write 尚未確認），只適合比較 runtime 組合相同的 run，並應與各 runtime 分列數字一起看。`wallMs` 從首次啟動算到獨立審查結束，`elapsedMs` 不含這段審查。`stoppedMs` 是停止後等待接續的時間，不分由人或額度重置接續，其餘為 `activeMs`。程序被強制中止、審查中斷或手動送審時，日誌看不出何時停工，兩者都為 `null`。最後一個階段沒有結束紀錄時，`wallMs` 也為 `null`。`logicalWakes` 計派工數，郵件紀錄遺失、損壞，或嘗試紀錄與已記錄的喚醒數不符時為 `null`，`attempts` 計實際呼叫數。`version` 是 run 啟動時的 agent-lyceum 版本。
+- 每組配對的 `performance` 列出雙方版本、token、全程、工作與停止時間、邏輯喚醒和實際呼叫，以及三個比值（候選除以基線，越低越好）。`timeRatio` 比較含等待的 `wallMs`，`activeRatio` 比較 `activeMs`。`tokenRatio` 另要求雙方使用的 runtime 組合相同（`sameRuntimes`）。配對可比較（`comparable`）且數值已知時才有比值。可比較指雙方的獨立判定都是 `pass`、gate 都放行（`equalQuality`），標註的 `conditions` 相同，且都有版本紀錄。`excluded` 列出缺少的條件（`quality`、`conditions`、`version`）。
+- `comparison.performance` 提供同品質配對各比值的中位數和 p90，各比值依自己的已知筆數判斷，少於五筆標示樣本不足。`comparison.arms` 列出起點與模型符合標註的所有 run 的 token、全程與工作時間，包含失敗和未配對者，因此還沒有候選時也能先凍結產品基準。標註 `conditions`（`cold` 或 `warm`）由標註者認定，可省略，但省略就沒有比值，雙方不同則不配對。
 - `learning` 串接提案審查、已驗證的 tidy 版本及更新後到撤銷前的 manifest。只有完整提示雜湊相符才確認已提供，截斷或版本無法確認列未知。另以人工標註的行為證據 ID 計採用。每次更新（已驗證的 tidy history SHA-256）、同一觸發條件、同一任務只標註一次。再犯無法判定填 null。分母包含所有同觸發且可判定的任務，另列未載入。前後配對要求基線在更新前結束。沒有標註就不推定再犯率。
 
 ```json
 {
   "v": 1,
   "cases": [
-    { "run": "before", "case": "retry", "start": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "model": "codex/model", "budget": "2-rounds", "arm": "baseline", "truth": "fail", "source": "test", "evidence": "test-1" },
-    { "run": "after", "case": "retry", "start": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "model": "codex/model", "budget": "2-rounds", "arm": "candidate", "truth": "pass", "source": "human", "evidence": "audit-2" }
+    { "run": "before", "case": "retry", "start": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "model": "codex/model", "budget": "2-rounds", "conditions": "cold", "arm": "baseline", "truth": "fail", "source": "test", "evidence": "test-1" },
+    { "run": "after", "case": "retry", "start": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "model": "codex/model", "budget": "2-rounds", "conditions": "cold", "arm": "candidate", "truth": "pass", "source": "human", "evidence": "audit-2" }
   ],
   "learning": [
     { "run": "after", "update": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "trigger": "timeout", "repeated": false, "evidence": "test-2", "behaviorEvidence": "trace-1" }
