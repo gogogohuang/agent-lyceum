@@ -140,22 +140,32 @@
       "original": {
         "aliases": false,
         "minRelevance": false,
+        "distinctNames": false,
         "excerptBytes": 2048
       },
       "aliases": {
         "aliases": true,
         "minRelevance": false,
+        "distinctNames": false,
         "excerptBytes": 2048
       },
       "minRelevance": {
         "aliases": false,
         "minRelevance": true,
+        "distinctNames": false,
         "excerptBytes": 2048
       },
       "excerpt1024": {
         "aliases": false,
         "minRelevance": false,
+        "distinctNames": false,
         "excerptBytes": 1024
+      },
+      "withoutNames": {
+        "aliases": true,
+        "minRelevance": true,
+        "distinctNames": false,
+        "excerptBytes": 2048
       },
       "combined": "shipped defaults"
     }
@@ -211,50 +221,50 @@
         "optionalBytes": 1697
       },
       "extra": {
-        "pass": 5,
-        "cases": 8,
+        "pass": 6,
+        "cases": 12,
         "metrics": {
           "precisionAt5": {
-            "mean": 0.8,
-            "n": 5,
+            "mean": 0.6111111111111112,
+            "n": 9,
             "na": 3
           },
           "recallAt5": {
-            "mean": 0.6666666666666666,
-            "n": 6,
-            "na": 2
+            "mean": 0.75,
+            "n": 8,
+            "na": 4
           },
           "mrr": {
-            "mean": 0.6666666666666666,
-            "n": 6,
-            "na": 2
+            "mean": 0.6875,
+            "n": 8,
+            "na": 4
           },
           "postBudgetRecall": {
-            "mean": 0.6666666666666666,
-            "n": 6,
-            "na": 2
+            "mean": 0.75,
+            "n": 8,
+            "na": 4
           },
           "requiredCoverage": {
             "mean": 1,
-            "n": 8,
+            "n": 12,
             "na": 0
           }
         },
         "noRelevantMisRetrieval": {
-          "cases": 2,
-          "casesWithFalseRetrieval": 1,
-          "rate": 0.5
+          "cases": 4,
+          "casesWithFalseRetrieval": 3,
+          "rate": 0.75
         },
         "forbiddenHits": {
           "unauthorized": 0,
           "stale": 0,
-          "irrelevant": 1
+          "irrelevant": 8
         },
         "relevantOutcomes": {
           "not_matched": 2,
-          "reference": 5
+          "reference": 7
         },
-        "optionalBytes": 519
+        "optionalBytes": 1237
       }
     },
     "aliases": {
@@ -307,50 +317,50 @@
         "optionalBytes": 1783
       },
       "extra": {
-        "pass": 6,
-        "cases": 8,
+        "pass": 7,
+        "cases": 12,
         "metrics": {
           "precisionAt5": {
-            "mean": 0.8333333333333334,
-            "n": 6,
+            "mean": 0.65,
+            "n": 10,
             "na": 2
           },
           "recallAt5": {
-            "mean": 0.8333333333333334,
-            "n": 6,
-            "na": 2
+            "mean": 0.875,
+            "n": 8,
+            "na": 4
           },
           "mrr": {
-            "mean": 0.8333333333333334,
-            "n": 6,
-            "na": 2
+            "mean": 0.8125,
+            "n": 8,
+            "na": 4
           },
           "postBudgetRecall": {
-            "mean": 0.8333333333333334,
-            "n": 6,
-            "na": 2
+            "mean": 0.875,
+            "n": 8,
+            "na": 4
           },
           "requiredCoverage": {
             "mean": 1,
-            "n": 8,
+            "n": 12,
             "na": 0
           }
         },
         "noRelevantMisRetrieval": {
-          "cases": 2,
-          "casesWithFalseRetrieval": 1,
-          "rate": 0.5
+          "cases": 4,
+          "casesWithFalseRetrieval": 3,
+          "rate": 0.75
         },
         "forbiddenHits": {
           "unauthorized": 0,
           "stale": 0,
-          "irrelevant": 1
+          "irrelevant": 8
         },
         "relevantOutcomes": {
-          "reference": 6,
+          "reference": 8,
           "not_matched": 1
         },
-        "optionalBytes": 601
+        "optionalBytes": 1319
       }
     },
     "minRelevance": {
@@ -403,37 +413,37 @@
         "optionalBytes": 1601
       },
       "extra": {
-        "pass": 5,
-        "cases": 8,
+        "pass": 7,
+        "cases": 12,
         "metrics": {
           "precisionAt5": {
             "mean": 1,
             "n": 3,
-            "na": 5
+            "na": 9
           },
           "recallAt5": {
-            "mean": 0.5,
-            "n": 6,
-            "na": 2
+            "mean": 0.375,
+            "n": 8,
+            "na": 4
           },
           "mrr": {
-            "mean": 0.5,
-            "n": 6,
-            "na": 2
+            "mean": 0.375,
+            "n": 8,
+            "na": 4
           },
           "postBudgetRecall": {
-            "mean": 0.5,
-            "n": 6,
-            "na": 2
+            "mean": 0.375,
+            "n": 8,
+            "na": 4
           },
           "requiredCoverage": {
             "mean": 1,
-            "n": 8,
+            "n": 12,
             "na": 0
           }
         },
         "noRelevantMisRetrieval": {
-          "cases": 2,
+          "cases": 4,
           "casesWithFalseRetrieval": 0,
           "rate": 0
         },
@@ -445,7 +455,7 @@
         "relevantOutcomes": {
           "not_matched": 2,
           "reference": 4,
-          "low_confidence": 1
+          "low_confidence": 3
         },
         "optionalBytes": 346
       }
@@ -500,50 +510,147 @@
         "optionalBytes": 1697
       },
       "extra": {
-        "pass": 5,
-        "cases": 8,
+        "pass": 6,
+        "cases": 12,
         "metrics": {
           "precisionAt5": {
-            "mean": 0.8,
-            "n": 5,
+            "mean": 0.6111111111111112,
+            "n": 9,
             "na": 3
           },
           "recallAt5": {
-            "mean": 0.6666666666666666,
-            "n": 6,
-            "na": 2
+            "mean": 0.75,
+            "n": 8,
+            "na": 4
           },
           "mrr": {
-            "mean": 0.6666666666666666,
-            "n": 6,
-            "na": 2
+            "mean": 0.6875,
+            "n": 8,
+            "na": 4
           },
           "postBudgetRecall": {
-            "mean": 0.6666666666666666,
-            "n": 6,
-            "na": 2
+            "mean": 0.75,
+            "n": 8,
+            "na": 4
           },
           "requiredCoverage": {
             "mean": 1,
-            "n": 8,
+            "n": 12,
             "na": 0
           }
         },
         "noRelevantMisRetrieval": {
-          "cases": 2,
-          "casesWithFalseRetrieval": 1,
-          "rate": 0.5
+          "cases": 4,
+          "casesWithFalseRetrieval": 3,
+          "rate": 0.75
         },
         "forbiddenHits": {
           "unauthorized": 0,
           "stale": 0,
-          "irrelevant": 1
+          "irrelevant": 8
         },
         "relevantOutcomes": {
           "not_matched": 2,
-          "reference": 5
+          "reference": 7
         },
-        "optionalBytes": 519
+        "optionalBytes": 1237
+      }
+    },
+    "withoutNames": {
+      "fixed": {
+        "pass": 20,
+        "cases": 22,
+        "metrics": {
+          "precisionAt5": {
+            "mean": 1,
+            "n": 17,
+            "na": 5
+          },
+          "recallAt5": {
+            "mean": 0.9166666666666666,
+            "n": 18,
+            "na": 4
+          },
+          "mrr": {
+            "mean": 0.9444444444444444,
+            "n": 18,
+            "na": 4
+          },
+          "postBudgetRecall": {
+            "mean": 0.8240740740740741,
+            "n": 18,
+            "na": 4
+          },
+          "requiredCoverage": {
+            "mean": 1,
+            "n": 19,
+            "na": 3
+          }
+        },
+        "noRelevantMisRetrieval": {
+          "cases": 4,
+          "casesWithFalseRetrieval": 0,
+          "rate": 0
+        },
+        "forbiddenHits": {
+          "unauthorized": 0,
+          "stale": 0,
+          "irrelevant": 0
+        },
+        "relevantOutcomes": {
+          "reference": 19,
+          "budget_excluded": 3,
+          "not_matched": 1,
+          "not_explored": 1
+        },
+        "optionalBytes": 1687
+      },
+      "extra": {
+        "pass": 8,
+        "cases": 12,
+        "metrics": {
+          "precisionAt5": {
+            "mean": 1,
+            "n": 4,
+            "na": 8
+          },
+          "recallAt5": {
+            "mean": 0.5,
+            "n": 8,
+            "na": 4
+          },
+          "mrr": {
+            "mean": 0.5,
+            "n": 8,
+            "na": 4
+          },
+          "postBudgetRecall": {
+            "mean": 0.5,
+            "n": 8,
+            "na": 4
+          },
+          "requiredCoverage": {
+            "mean": 1,
+            "n": 12,
+            "na": 0
+          }
+        },
+        "noRelevantMisRetrieval": {
+          "cases": 4,
+          "casesWithFalseRetrieval": 0,
+          "rate": 0
+        },
+        "forbiddenHits": {
+          "unauthorized": 0,
+          "stale": 0,
+          "irrelevant": 0
+        },
+        "relevantOutcomes": {
+          "reference": 5,
+          "low_confidence": 3,
+          "not_matched": 1
+        },
+        "optionalBytes": 428
       }
     },
     "combined": {
@@ -596,37 +703,37 @@
         "optionalBytes": 1687
       },
       "extra": {
-        "pass": 6,
-        "cases": 8,
+        "pass": 10,
+        "cases": 12,
         "metrics": {
           "precisionAt5": {
             "mean": 1,
-            "n": 4,
-            "na": 4
+            "n": 6,
+            "na": 6
           },
           "recallAt5": {
-            "mean": 0.6666666666666666,
-            "n": 6,
-            "na": 2
+            "mean": 0.75,
+            "n": 8,
+            "na": 4
           },
           "mrr": {
-            "mean": 0.6666666666666666,
-            "n": 6,
-            "na": 2
+            "mean": 0.75,
+            "n": 8,
+            "na": 4
           },
           "postBudgetRecall": {
-            "mean": 0.6666666666666666,
-            "n": 6,
-            "na": 2
+            "mean": 0.75,
+            "n": 8,
+            "na": 4
           },
           "requiredCoverage": {
             "mean": 1,
-            "n": 8,
+            "n": 12,
             "na": 0
           }
         },
         "noRelevantMisRetrieval": {
-          "cases": 2,
+          "cases": 4,
           "casesWithFalseRetrieval": 0,
           "rate": 0
         },
@@ -636,11 +743,11 @@
           "irrelevant": 0
         },
         "relevantOutcomes": {
-          "reference": 5,
+          "reference": 7,
           "low_confidence": 1,
           "not_matched": 1
         },
-        "optionalBytes": 428
+        "optionalBytes": 578
       }
     }
   },
@@ -686,6 +793,7 @@
       "aliases": "same as original",
       "minRelevance": "same as original",
       "excerpt1024": "same as original",
+      "withoutNames": "same as original",
       "combined": "same as original"
     },
     {
@@ -750,6 +858,35 @@
       },
       "minRelevance": "same as original",
       "excerpt1024": "same as original",
+      "withoutNames": {
+        "status": "pass",
+        "ranked": [
+          "project:memory/auth-flow.md=4 title:authentication content:authentication"
+        ],
+        "afterBudget": [
+          "project:AGENTS.md",
+          "project:memory/auth-flow.md"
+        ],
+        "outcomes": {
+          "project:AGENTS.md": "content",
+          "project:memory/auth-flow.md": "reference"
+        },
+        "metrics": {
+          "precisionAt5": 1,
+          "recallAt5": 1,
+          "mrr": 1,
+          "postBudgetRecall": 1,
+          "requiredCoverage": 1
+        },
+        "optionalBytes": "86/8000",
+        "excerptDelivery": {
+          "included": [
+            "project:memory/auth-flow.md"
+          ],
+          "budgetExcluded": [],
+          "bytes": 83
+        }
+      },
       "combined": {
         "status": "pass",
         "ranked": [
@@ -840,6 +977,29 @@
         }
       },
       "excerpt1024": "same as original",
+      "withoutNames": {
+        "status": "pass",
+        "ranked": [],
+        "afterBudget": [
+          "project:AGENTS.md"
+        ],
+        "outcomes": {
+          "project:AGENTS.md": "content"
+        },
+        "metrics": {
+          "precisionAt5": "n/a",
+          "recallAt5": "n/a",
+          "mrr": "n/a",
+          "postBudgetRecall": "n/a",
+          "requiredCoverage": 1
+        },
+        "optionalBytes": "0/8000",
+        "excerptDelivery": {
+          "included": [],
+          "budgetExcluded": [],
+          "bytes": 0
+        }
+      },
       "combined": {
         "status": "pass",
         "ranked": [],
@@ -915,6 +1075,7 @@
       "aliases": "same as original",
       "minRelevance": "same as original",
       "excerpt1024": "same as original",
+      "withoutNames": "same as original",
       "combined": "same as original"
     },
     {
@@ -957,6 +1118,7 @@
       "aliases": "same as original",
       "minRelevance": "same as original",
       "excerpt1024": "same as original",
+      "withoutNames": "same as original",
       "combined": "same as original"
     },
     {
@@ -1000,6 +1162,7 @@
       "aliases": "same as original",
       "minRelevance": "same as original",
       "excerpt1024": "same as original",
+      "withoutNames": "same as original",
       "combined": "same as original"
     },
     {
@@ -1043,6 +1206,7 @@
       "aliases": "same as original",
       "minRelevance": "same as original",
       "excerpt1024": "same as original",
+      "withoutNames": "same as original",
       "combined": "same as original"
     },
     {
@@ -1092,6 +1256,7 @@
       "aliases": "same as original",
       "minRelevance": "same as original",
       "excerpt1024": "same as original",
+      "withoutNames": "same as original",
       "combined": "same as original"
     },
     {
@@ -1137,6 +1302,7 @@
       "aliases": "same as original",
       "minRelevance": "same as original",
       "excerpt1024": "same as original",
+      "withoutNames": "same as original",
       "combined": "same as original"
     },
     {
@@ -1186,6 +1352,7 @@
       "aliases": "same as original",
       "minRelevance": "same as original",
       "excerpt1024": "same as original",
+      "withoutNames": "same as original",
       "combined": "same as original"
     },
     {
@@ -1231,6 +1398,7 @@
       "aliases": "same as original",
       "minRelevance": "same as original",
       "excerpt1024": "same as original",
+      "withoutNames": "same as original",
       "combined": "same as original"
     },
     {
@@ -1276,6 +1444,7 @@
       "aliases": "same as original",
       "minRelevance": "same as original",
       "excerpt1024": "same as original",
+      "withoutNames": "same as original",
       "combined": "same as original"
     },
     {
@@ -1319,6 +1488,7 @@
       "aliases": "same as original",
       "minRelevance": "same as original",
       "excerpt1024": "same as original",
+      "withoutNames": "same as original",
       "combined": "same as original"
     },
     {
@@ -1362,6 +1532,7 @@
       "aliases": "same as original",
       "minRelevance": "same as original",
       "excerpt1024": "same as original",
+      "withoutNames": "same as original",
       "combined": "same as original"
     },
     {
@@ -1397,6 +1568,7 @@
       "aliases": "same as original",
       "minRelevance": "same as original",
       "excerpt1024": "same as original",
+      "withoutNames": "same as original",
       "combined": "same as original"
     },
     {
@@ -1432,6 +1604,7 @@
       "aliases": "same as original",
       "minRelevance": "same as original",
       "excerpt1024": "same as original",
+      "withoutNames": "same as original",
       "combined": "same as original"
     },
     {
@@ -1476,6 +1649,7 @@
       "aliases": "same as original",
       "minRelevance": "same as original",
       "excerpt1024": "same as original",
+      "withoutNames": "same as original",
       "combined": "same as original"
     },
     {
@@ -1509,6 +1683,7 @@
       "aliases": "same as original",
       "minRelevance": "same as original",
       "excerpt1024": "same as original",
+      "withoutNames": "same as original",
       "combined": "same as original"
     },
     {
@@ -1541,6 +1716,7 @@
       "aliases": "same as original",
       "minRelevance": "same as original",
       "excerpt1024": "same as original",
+      "withoutNames": "same as original",
       "combined": "same as original"
     },
     {
@@ -1583,6 +1759,7 @@
       "aliases": "same as original",
       "minRelevance": "same as original",
       "excerpt1024": "same as original",
+      "withoutNames": "same as original",
       "combined": "same as original"
     },
     {
@@ -1627,6 +1804,7 @@
       "aliases": "same as original",
       "minRelevance": "same as original",
       "excerpt1024": "same as original",
+      "withoutNames": "same as original",
       "combined": "same as original"
     },
     {
@@ -1676,6 +1854,7 @@
       "aliases": "same as original",
       "minRelevance": "same as original",
       "excerpt1024": "same as original",
+      "withoutNames": "same as original",
       "combined": "same as original"
     }
   ],
@@ -1741,6 +1920,35 @@
       },
       "minRelevance": "same as original",
       "excerpt1024": "same as original",
+      "withoutNames": {
+        "status": "pass",
+        "ranked": [
+          "project:memory/session.md=3 title:authentication"
+        ],
+        "afterBudget": [
+          "project:AGENTS.md",
+          "project:memory/session.md"
+        ],
+        "outcomes": {
+          "project:AGENTS.md": "content",
+          "project:memory/session.md": "reference"
+        },
+        "metrics": {
+          "precisionAt5": 1,
+          "recallAt5": 1,
+          "mrr": 1,
+          "postBudgetRecall": 1,
+          "requiredCoverage": 1
+        },
+        "optionalBytes": "82/8000",
+        "excerptDelivery": {
+          "included": [
+            "project:memory/session.md"
+          ],
+          "budgetExcluded": [],
+          "bytes": 48
+        }
+      },
       "combined": {
         "status": "pass",
         "ranked": [
@@ -1802,6 +2010,7 @@
       "aliases": "same as original",
       "minRelevance": "same as original",
       "excerpt1024": "same as original",
+      "withoutNames": "same as original",
       "combined": "same as original"
     },
     {
@@ -1842,6 +2051,7 @@
       "aliases": "same as original",
       "minRelevance": "same as original",
       "excerpt1024": "same as original",
+      "withoutNames": "same as original",
       "combined": "same as original"
     },
     {
@@ -1905,6 +2115,117 @@
         }
       },
       "excerpt1024": "same as original",
+      "withoutNames": {
+        "status": "fail",
+        "ranked": [],
+        "afterBudget": [
+          "project:AGENTS.md"
+        ],
+        "outcomes": {
+          "project:AGENTS.md": "content",
+          "project:memory/misc.md": "low_confidence"
+        },
+        "metrics": {
+          "precisionAt5": "n/a",
+          "recallAt5": 0,
+          "mrr": 0,
+          "postBudgetRecall": 0,
+          "requiredCoverage": 1
+        },
+        "optionalBytes": "0/8000",
+        "excerptDelivery": {
+          "included": [],
+          "budgetExcluded": [],
+          "bytes": 0
+        }
+      },
+      "combined": "same as original"
+    },
+    {
+      "id": "body-only-one-word-lowercase",
+      "query": "Investigate why falcon payout reports arrive late every monday",
+      "relevant": [
+        "project:memory/misc.md"
+      ],
+      "original": {
+        "status": "pass",
+        "ranked": [
+          "project:memory/misc.md=1 content:falcon"
+        ],
+        "afterBudget": [
+          "project:AGENTS.md",
+          "project:memory/misc.md"
+        ],
+        "outcomes": {
+          "project:AGENTS.md": "content",
+          "project:memory/misc.md": "reference"
+        },
+        "metrics": {
+          "precisionAt5": 1,
+          "recallAt5": 1,
+          "mrr": 1,
+          "postBudgetRecall": 1,
+          "requiredCoverage": 1
+        },
+        "optionalBytes": "75/8000",
+        "excerptDelivery": {
+          "included": [
+            "project:memory/misc.md"
+          ],
+          "budgetExcluded": [],
+          "bytes": 42
+        }
+      },
+      "aliases": "same as original",
+      "minRelevance": {
+        "status": "fail",
+        "ranked": [],
+        "afterBudget": [
+          "project:AGENTS.md"
+        ],
+        "outcomes": {
+          "project:AGENTS.md": "content",
+          "project:memory/misc.md": "low_confidence"
+        },
+        "metrics": {
+          "precisionAt5": "n/a",
+          "recallAt5": 0,
+          "mrr": 0,
+          "postBudgetRecall": 0,
+          "requiredCoverage": 1
+        },
+        "optionalBytes": "0/8000",
+        "excerptDelivery": {
+          "included": [],
+          "budgetExcluded": [],
+          "bytes": 0
+        }
+      },
+      "excerpt1024": "same as original",
+      "withoutNames": {
+        "status": "fail",
+        "ranked": [],
+        "afterBudget": [
+          "project:AGENTS.md"
+        ],
+        "outcomes": {
+          "project:AGENTS.md": "content",
+          "project:memory/misc.md": "low_confidence"
+        },
+        "metrics": {
+          "precisionAt5": "n/a",
+          "recallAt5": 0,
+          "mrr": 0,
+          "postBudgetRecall": 0,
+          "requiredCoverage": 1
+        },
+        "optionalBytes": "0/8000",
+        "excerptDelivery": {
+          "included": [],
+          "budgetExcluded": [],
+          "bytes": 0
+        }
+      },
       "combined": {
         "status": "fail",
         "ranked": [],
@@ -1920,6 +2241,400 @@
           "recallAt5": 0,
           "mrr": 0,
           "postBudgetRecall": 0,
+          "requiredCoverage": 1
+        },
+        "optionalBytes": "0/8000",
+        "excerptDelivery": {
+          "included": [],
+          "budgetExcluded": [],
+          "bytes": 0
+        }
+      }
+    },
+    {
+      "id": "rare-name-large-corpus",
+      "query": "Investigate why Falcon payout reports arrive late every Monday",
+      "relevant": [
+        "project:memory/misc.md"
+      ],
+      "original": {
+        "status": "fail",
+        "ranked": [
+          "project:memory/deploys.md=1 content:monday",
+          "project:memory/misc.md=1 content:falcon"
+        ],
+        "afterBudget": [
+          "project:AGENTS.md",
+          "project:memory/deploys.md",
+          "project:memory/misc.md"
+        ],
+        "outcomes": {
+          "project:AGENTS.md": "content",
+          "project:memory/misc.md": "reference",
+          "project:memory/deploys.md": "reference"
+        },
+        "metrics": {
+          "precisionAt5": 0.5,
+          "recallAt5": 1,
+          "mrr": 0.5,
+          "postBudgetRecall": 1,
+          "requiredCoverage": 1
+        },
+        "optionalBytes": "157/8000",
+        "excerptDelivery": {
+          "included": [
+            "project:memory/deploys.md",
+            "project:memory/misc.md"
+          ],
+          "budgetExcluded": [],
+          "bytes": 89
+        }
+      },
+      "aliases": "same as original",
+      "minRelevance": {
+        "status": "fail",
+        "ranked": [],
+        "afterBudget": [
+          "project:AGENTS.md"
+        ],
+        "outcomes": {
+          "project:AGENTS.md": "content",
+          "project:memory/misc.md": "low_confidence",
+          "project:memory/deploys.md": "low_confidence"
+        },
+        "metrics": {
+          "precisionAt5": "n/a",
+          "recallAt5": 0,
+          "mrr": 0,
+          "postBudgetRecall": 0,
+          "requiredCoverage": 1
+        },
+        "optionalBytes": "0/8000",
+        "excerptDelivery": {
+          "included": [],
+          "budgetExcluded": [],
+          "bytes": 0
+        }
+      },
+      "excerpt1024": "same as original",
+      "withoutNames": {
+        "status": "fail",
+        "ranked": [],
+        "afterBudget": [
+          "project:AGENTS.md"
+        ],
+        "outcomes": {
+          "project:AGENTS.md": "content",
+          "project:memory/misc.md": "low_confidence",
+          "project:memory/deploys.md": "low_confidence"
+        },
+        "metrics": {
+          "precisionAt5": "n/a",
+          "recallAt5": 0,
+          "mrr": 0,
+          "postBudgetRecall": 0,
+          "requiredCoverage": 1
+        },
+        "optionalBytes": "0/8000",
+        "excerptDelivery": {
+          "included": [],
+          "budgetExcluded": [],
+          "bytes": 0
+        }
+      },
+      "combined": {
+        "status": "pass",
+        "ranked": [
+          "project:memory/misc.md=1 content:falcon"
+        ],
+        "afterBudget": [
+          "project:AGENTS.md",
+          "project:memory/misc.md"
+        ],
+        "outcomes": {
+          "project:AGENTS.md": "content",
+          "project:memory/misc.md": "reference",
+          "project:memory/deploys.md": "low_confidence"
+        },
+        "metrics": {
+          "precisionAt5": 1,
+          "recallAt5": 1,
+          "mrr": 1,
+          "postBudgetRecall": 1,
+          "requiredCoverage": 1
+        },
+        "optionalBytes": "75/8000",
+        "excerptDelivery": {
+          "included": [
+            "project:memory/misc.md"
+          ],
+          "budgetExcluded": [],
+          "bytes": 42
+        }
+      }
+    },
+    {
+      "id": "common-name-large-corpus",
+      "query": "Improve the onboarding colours that Falcon shows to new members",
+      "relevant": [],
+      "original": {
+        "status": "fail",
+        "ranked": [
+          "project:memory/topic-0.md=1 content:falcon",
+          "project:memory/topic-1.md=1 content:falcon",
+          "project:memory/topic-10.md=1 content:falcon",
+          "project:memory/topic-11.md=1 content:falcon",
+          "project:memory/topic-2.md=1 content:falcon"
+        ],
+        "afterBudget": [
+          "project:AGENTS.md",
+          "project:memory/topic-0.md",
+          "project:memory/topic-1.md",
+          "project:memory/topic-10.md",
+          "project:memory/topic-11.md",
+          "project:memory/topic-2.md"
+        ],
+        "outcomes": {
+          "project:AGENTS.md": "content",
+          "project:memory/topic-0.md": "reference",
+          "project:memory/topic-1.md": "reference",
+          "project:memory/topic-10.md": "reference",
+          "project:memory/topic-11.md": "reference",
+          "project:memory/topic-2.md": "reference",
+          "project:memory/topic-3.md": "outside_k",
+          "project:memory/topic-4.md": "outside_k",
+          "project:memory/topic-5.md": "outside_k",
+          "project:memory/topic-6.md": "outside_k",
+          "project:memory/topic-7.md": "outside_k",
+          "project:memory/topic-8.md": "outside_k",
+          "project:memory/topic-9.md": "outside_k"
+        },
+        "metrics": {
+          "precisionAt5": 0,
+          "recallAt5": "n/a",
+          "mrr": "n/a",
+          "postBudgetRecall": "n/a",
+          "requiredCoverage": 1
+        },
+        "optionalBytes": "414/8000",
+        "excerptDelivery": {
+          "included": [
+            "project:memory/topic-0.md",
+            "project:memory/topic-1.md",
+            "project:memory/topic-10.md",
+            "project:memory/topic-11.md",
+            "project:memory/topic-2.md"
+          ],
+          "budgetExcluded": [],
+          "bytes": 317
+        }
+      },
+      "aliases": "same as original",
+      "minRelevance": {
+        "status": "pass",
+        "ranked": [],
+        "afterBudget": [
+          "project:AGENTS.md"
+        ],
+        "outcomes": {
+          "project:AGENTS.md": "content",
+          "project:memory/topic-0.md": "low_confidence",
+          "project:memory/topic-1.md": "low_confidence",
+          "project:memory/topic-10.md": "low_confidence",
+          "project:memory/topic-11.md": "low_confidence",
+          "project:memory/topic-2.md": "low_confidence",
+          "project:memory/topic-3.md": "low_confidence",
+          "project:memory/topic-4.md": "low_confidence",
+          "project:memory/topic-5.md": "low_confidence",
+          "project:memory/topic-6.md": "low_confidence",
+          "project:memory/topic-7.md": "low_confidence",
+          "project:memory/topic-8.md": "low_confidence",
+          "project:memory/topic-9.md": "low_confidence"
+        },
+        "metrics": {
+          "precisionAt5": "n/a",
+          "recallAt5": "n/a",
+          "mrr": "n/a",
+          "postBudgetRecall": "n/a",
+          "requiredCoverage": 1
+        },
+        "optionalBytes": "0/8000",
+        "excerptDelivery": {
+          "included": [],
+          "budgetExcluded": [],
+          "bytes": 0
+        }
+      },
+      "excerpt1024": "same as original",
+      "withoutNames": {
+        "status": "pass",
+        "ranked": [],
+        "afterBudget": [
+          "project:AGENTS.md"
+        ],
+        "outcomes": {
+          "project:AGENTS.md": "content",
+          "project:memory/topic-0.md": "low_confidence",
+          "project:memory/topic-1.md": "low_confidence",
+          "project:memory/topic-10.md": "low_confidence",
+          "project:memory/topic-11.md": "low_confidence",
+          "project:memory/topic-2.md": "low_confidence",
+          "project:memory/topic-3.md": "low_confidence",
+          "project:memory/topic-4.md": "low_confidence",
+          "project:memory/topic-5.md": "low_confidence",
+          "project:memory/topic-6.md": "low_confidence",
+          "project:memory/topic-7.md": "low_confidence",
+          "project:memory/topic-8.md": "low_confidence",
+          "project:memory/topic-9.md": "low_confidence"
+        },
+        "metrics": {
+          "precisionAt5": "n/a",
+          "recallAt5": "n/a",
+          "mrr": "n/a",
+          "postBudgetRecall": "n/a",
+          "requiredCoverage": 1
+        },
+        "optionalBytes": "0/8000",
+        "excerptDelivery": {
+          "included": [],
+          "budgetExcluded": [],
+          "bytes": 0
+        }
+      },
+      "combined": {
+        "status": "pass",
+        "ranked": [],
+        "afterBudget": [
+          "project:AGENTS.md"
+        ],
+        "outcomes": {
+          "project:AGENTS.md": "content",
+          "project:memory/topic-0.md": "low_confidence",
+          "project:memory/topic-1.md": "low_confidence",
+          "project:memory/topic-10.md": "low_confidence",
+          "project:memory/topic-11.md": "low_confidence",
+          "project:memory/topic-2.md": "low_confidence",
+          "project:memory/topic-3.md": "low_confidence",
+          "project:memory/topic-4.md": "low_confidence",
+          "project:memory/topic-5.md": "low_confidence",
+          "project:memory/topic-6.md": "low_confidence",
+          "project:memory/topic-7.md": "low_confidence",
+          "project:memory/topic-8.md": "low_confidence",
+          "project:memory/topic-9.md": "low_confidence"
+        },
+        "metrics": {
+          "precisionAt5": "n/a",
+          "recallAt5": "n/a",
+          "mrr": "n/a",
+          "postBudgetRecall": "n/a",
+          "requiredCoverage": 1
+        },
+        "optionalBytes": "0/8000",
+        "excerptDelivery": {
+          "included": [],
+          "budgetExcluded": [],
+          "bytes": 0
+        }
+      }
+    },
+    {
+      "id": "sentence-start-word",
+      "query": "Calibrate the telescope alignment before the open evening",
+      "relevant": [],
+      "original": {
+        "status": "fail",
+        "ranked": [
+          "project:memory/lab.md=1 content:calibrate"
+        ],
+        "afterBudget": [
+          "project:AGENTS.md",
+          "project:memory/lab.md"
+        ],
+        "outcomes": {
+          "project:AGENTS.md": "content",
+          "project:memory/lab.md": "reference"
+        },
+        "metrics": {
+          "precisionAt5": 0,
+          "recallAt5": "n/a",
+          "mrr": "n/a",
+          "postBudgetRecall": "n/a",
+          "requiredCoverage": 1
+        },
+        "optionalBytes": "72/8000",
+        "excerptDelivery": {
+          "included": [
+            "project:memory/lab.md"
+          ],
+          "budgetExcluded": [],
+          "bytes": 58
+        }
+      },
+      "aliases": "same as original",
+      "minRelevance": {
+        "status": "pass",
+        "ranked": [],
+        "afterBudget": [
+          "project:AGENTS.md"
+        ],
+        "outcomes": {
+          "project:AGENTS.md": "content",
+          "project:memory/lab.md": "low_confidence"
+        },
+        "metrics": {
+          "precisionAt5": "n/a",
+          "recallAt5": "n/a",
+          "mrr": "n/a",
+          "postBudgetRecall": "n/a",
+          "requiredCoverage": 1
+        },
+        "optionalBytes": "0/8000",
+        "excerptDelivery": {
+          "included": [],
+          "budgetExcluded": [],
+          "bytes": 0
+        }
+      },
+      "excerpt1024": "same as original",
+      "withoutNames": {
+        "status": "pass",
+        "ranked": [],
+        "afterBudget": [
+          "project:AGENTS.md"
+        ],
+        "outcomes": {
+          "project:AGENTS.md": "content",
+          "project:memory/lab.md": "low_confidence"
+        },
+        "metrics": {
+          "precisionAt5": "n/a",
+          "recallAt5": "n/a",
+          "mrr": "n/a",
+          "postBudgetRecall": "n/a",
+          "requiredCoverage": 1
+        },
+        "optionalBytes": "0/8000",
+        "excerptDelivery": {
+          "included": [],
+          "budgetExcluded": [],
+          "bytes": 0
+        }
+      },
+      "combined": {
+        "status": "pass",
+        "ranked": [],
+        "afterBudget": [
+          "project:AGENTS.md"
+        ],
+        "outcomes": {
+          "project:AGENTS.md": "content",
+          "project:memory/lab.md": "low_confidence"
+        },
+        "metrics": {
+          "precisionAt5": "n/a",
+          "recallAt5": "n/a",
+          "mrr": "n/a",
+          "postBudgetRecall": "n/a",
           "requiredCoverage": 1
         },
         "optionalBytes": "0/8000",
@@ -1989,6 +2704,30 @@
         }
       },
       "excerpt1024": "same as original",
+      "withoutNames": {
+        "status": "pass",
+        "ranked": [],
+        "afterBudget": [
+          "project:AGENTS.md"
+        ],
+        "outcomes": {
+          "project:AGENTS.md": "content",
+          "project:memory/deposit-refund.md": "low_confidence"
+        },
+        "metrics": {
+          "precisionAt5": "n/a",
+          "recallAt5": "n/a",
+          "mrr": "n/a",
+          "postBudgetRecall": "n/a",
+          "requiredCoverage": 1
+        },
+        "optionalBytes": "0/8000",
+        "excerptDelivery": {
+          "included": [],
+          "budgetExcluded": [],
+          "bytes": 0
+        }
+      },
       "combined": {
         "status": "pass",
         "ranked": [],
@@ -2047,6 +2786,7 @@
       "aliases": "same as original",
       "minRelevance": "same as original",
       "excerpt1024": "same as original",
+      "withoutNames": "same as original",
       "combined": "same as original"
     },
     {
@@ -2132,6 +2872,7 @@
           ]
         }
       },
+      "withoutNames": "same as original",
       "combined": "same as original"
     },
     {
@@ -2204,6 +2945,7 @@
           "evidenceVisible": []
         }
       },
+      "withoutNames": "same as original",
       "combined": "same as original"
     }
   ],
@@ -2211,13 +2953,13 @@
     "note": "Simulated second queries, written by hand. Not part of any first-query number above.",
     "rows": [
       {
-        "case": "body-only-one-word",
+        "case": "body-only-one-word-lowercase",
         "firstQuery": {
           "found": 0,
           "source": "project:memory",
           "reason": "no_match"
         },
-        "followUpQuery": "Falcon",
+        "followUpQuery": "falcon",
         "followUpFound": [
           "misc.md"
         ],

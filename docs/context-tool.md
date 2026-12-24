@@ -102,7 +102,7 @@ search 'retry jitter'
 
 Returns up to five matches. Each has a `handle`, a `score`, the `reasons` it matched and an `excerpt`. No match is a valid result and exits 0.
 
-For a query of three or more words, a note that matches only one word, in its body, is not listed unless the note is just a few words long. If an expected note is missing, search again with fewer, more specific words.
+For a query of three or more words, a note that matches only one word, in its body, is not listed unless the note is just a few words long or the word is a rare proper name. A proper name counts when the query capitalizes it mid-sentence, as in "why Falcon reports arrive late", and the few notes that mention it spell it the same way. If an expected note is missing, search again with fewer, more specific words.
 
 ### get
 

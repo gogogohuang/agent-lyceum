@@ -42,6 +42,8 @@ export interface MemoryRetrievalRules {
   aliases: boolean;
   /** Drop entries whose only evidence is a few body words. */
   minRelevance: boolean;
+  /** Let one rare proper name in the body meet `minRelevance`. No effect without it. */
+  distinctNames: boolean;
   /** UTF-8 byte limit of each excerpt, 1 through RETRIEVED_ENTRY_LIMIT. */
   excerptBytes: number;
 }
@@ -59,6 +61,7 @@ export const RETRIEVED_ENTRY_LIMIT = 2048;
 export const MEMORY_RETRIEVAL_RULES: MemoryRetrievalRules = {
   aliases: true,
   minRelevance: true,
+  distinctNames: true,
   excerptBytes: RETRIEVED_ENTRY_LIMIT,
 };
 
@@ -217,8 +220,25 @@ const SHORT_NOTE_COVERAGE = 1 / 3;
 /** Words for doing a task, not its topic; they earn no short-note credit. Persona description scoring drops the same ones. */
 const TASK_VERBS = new Set(["fix", "update", "run", "修復", "修正", "執行", "修改"]);
 
+/** Capitalized in English wherever they appear, so the capital says nothing about the topic. */
+const CALENDAR_WORDS = new Set([
+  "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+  "january", "february", "march", "april", "june", "july", "august", "september", "october", "november", "december",
+]);
+/** A task that names more products than this is not about any one of them. */
+const MAX_DISTINCT_NAMES = 3;
+/** A name is rare when at most one note in this many mentions it (always allowing one note) … */
+const NAME_NOTES_PER_MENTION = 20;
+/** … and never more notes than this, however large the source is. */
+const NAME_MAX_NOTES = 3;
+
 const CJK_CHAR = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 const WORD_CHAR = /[\p{L}\p{N}]/u;
+/** The non-CJK words emitTokens finds, with their case. */
+const CASED_WORD = /(?:(?![\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}])[\p{L}\p{N}])+/gu;
+const CJK_RUN = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]{2,}/gu;
+/** Text before a word that continues a sentence: a word and a space, a comma, or CJK text, then optional Markdown marks. */
+const MID_SENTENCE = /(?:[\p{L},][ \t]+|[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul},、][ \t]*)[`*_]*$/u;
 
 type FieldName = keyof MemoryRetrievalWeights;
 const FIELD_ORDER: FieldName[] = ["title", "tag", "path", "content"];
@@ -324,6 +344,47 @@ function coversShortNote(evidence: readonly string[], body: ReadonlySet<string>)
   const topical = evidence.filter((t) => !TASK_VERBS.has(t)).length;
   const words = [...body].filter((t) => !GENERIC_CJK.has(t) && !GENERIC_LATIN.has(t) && !GENERIC_LATIN_RELEVANCE.has(t)).length;
   return topical > 0 && topical >= words * SHORT_NOTE_COVERAGE;
+}
+
+/** "Falcon" and "GitHub", not "API" or "falcon". */
+function isMixedCase(word: string): boolean {
+  return /\p{Lu}/u.test(word) && /\p{Ll}/u.test(word);
+}
+
+/** Every spelling in `text` of a lowercase token. */
+function spellingsOf(text: string, token: string): Set<string> {
+  return new Set((text.normalize("NFKC").match(CASED_WORD) ?? []).filter((w) => w.toLowerCase() === token));
+}
+
+/**
+ * Proper names in a task, spelled as written. The capital must be deliberate: at the start of a sentence, list item or
+ * title-case line any word has one. A word the task also spells another way is not a name, nor are the built-in generic
+ * words, task verbs, aliases and calendar words. Returns nothing when the task lists many names.
+ */
+export function distinctNames(text: string): string[] {
+  const found = new Map<string, string>();
+  // Every word's one spelling, or null once the task spells it a second way. Lines that cannot hold a name count too.
+  const spellings = new Map<string, string | null>();
+  for (const line of stripMailHeadings(text).normalize("NFKC").split(/\r?\n/)) {
+    const words = [...line.matchAll(CASED_WORD)].map((m) => ({ word: m[0]!, index: m.index! }));
+    for (const { word } of words) {
+      const token = word.toLowerCase();
+      const known = spellings.get(token);
+      if (known === undefined) spellings.set(token, word);
+      else if (known !== word) spellings.set(token, null);
+    }
+    const capitalized = words.filter(({ word }) => isMixedCase(word)).length;
+    if (!capitalized) continue;
+    const plain = words.filter(({ word }) => word.length >= 4 && word === word.toLowerCase()).length + (line.match(CJK_RUN) ?? []).length;
+    if (capitalized > plain) continue; // a title-case line
+    for (const { word, index } of words) {
+      if (isMixedCase(word) && MID_SENTENCE.test(line.slice(Math.max(0, index - 16), index))) found.set(word.toLowerCase(), word);
+    }
+  }
+  const names = [...found].filter(([token]) =>
+    !TASK_VERBS.has(token) && !CALENDAR_WORDS.has(token) && !GENERIC_LATIN.has(token) && !GENERIC_LATIN_RELEVANCE.has(token) &&
+    !ALIAS_GROUPS.some((g) => g.includes(token)) && spellings.get(token) !== null);
+  return names.length > MAX_DISTINCT_NAMES ? [] : names.map(([, word]) => word);
 }
 
 /** Whether two bigrams overlap by one character somewhere in `text`: 狀態 and 態機 do in 狀態機, not in 狀態。態機. */
@@ -704,11 +765,14 @@ function excerptOf(
 /**
  * Rank an admitted memory snapshot. Does not open files or mutate `snapshot`.
  * Empty `keywords` yields no entries and copies scan/skip metadata.
+ * `names` are the query's proper names from {@link distinctNames}; keywords have lost their case. They only decide which
+ * entries qualify, never a score.
  */
 export function rankMemorySnapshot(
   keywords: readonly string[],
   snapshot: MemorySnapshot,
   settings: MemoryRetrievalSettings,
+  names: readonly string[] = [],
 ): MemoryRetrievalRankResult {
   const skips = copySkips(snapshot.skips);
   const scanTruncated = snapshot.scanTruncated;
@@ -751,59 +815,81 @@ export function rankMemorySnapshot(
     bySource.set(key, list);
   }
 
-  const active: RankCandidate[] = [];
-  for (const list of bySource.values()) {
-    active.push(...filterSuperseded(list));
-  }
-
   const rules = activeRules();
   const aliasGroups = rules.aliases ? ALIAS_GROUPS.filter((g) => g.some((t) => uniqueKeywords.includes(t))) : [];
   const aliasTerms = new Set(aliasGroups.flat());
   const specific = specificKeywords(uniqueKeywords, rules.minRelevance);
   const minBodyTerms = rules.minRelevance ? Math.min(MIN_BODY_TERMS, Math.ceil(specific.size / 2)) : 1;
-  const scored: { entry: RetrievedMemory; ns: bigint }[] = [];
-  for (const cand of active) {
-    const content = stripMailHeadings(cand.body);
-    const fields: Record<FieldName, Set<string>> = {
-      title: fieldTokenSet(titleText(cand.indexTitle, cand.data), rules.aliases),
-      tag: fieldTokenSet(tagText(cand.data), rules.aliases),
-      path: fieldTokenSet(cand.rel, rules.aliases),
-      content: fieldTokenSet(content, rules.aliases),
-    };
-    const { score, reasons } = scoreEntry(uniqueKeywords, fields, settings.weights, aliasGroups);
-    const matched = [...new Set(reasons.map((r) => r.slice(r.indexOf(":") + 1)))];
-    const evidence = matched.filter((t) => specific.has(t) || aliasTerms.has(t));
-    if (!evidence.length) continue; // also drops score 0
-    if (reasons.every((r) => r.startsWith("content:"))) {
-      // A generic word joined to a specific one in the body is part of a longer match: 狀態 + 態機 is 狀態機.
-      const text = content.normalize("NFKC").toLowerCase();
-      const joined = matched.filter((t) => GENERIC_CJK.has(t) && evidence.some((e) => overlapIn(text, t, e)));
-      if (evidence.length + joined.length < minBodyTerms && !coversShortNote(evidence, fields.content)) continue;
+  type Hit = { entry: RetrievedMemory; ns: bigint; order: number };
+  const scored: Hit[] = [];
+  let candidates = 0;
+
+  // Notes are tokenized and scored one at a time: the token sets of a full scan would take hundreds of MiB.
+  for (const list of bySource.values()) {
+    const notes = filterSuperseded(list);
+    // The names this source uses rarely, and only ever in the task's spelling. Counted per source, so that what one scope
+    // holds never shows in another scope's results. A cut-short scan cannot tell what is rare. A hit that needs a name
+    // waits in `pending`, at most one per mention, until the whole source is counted.
+    const limit = Math.min(NAME_MAX_NOTES, Math.max(1, Math.floor(notes.length / NAME_NOTES_PER_MENTION)));
+    const tracked = !rules.distinctNames || scanTruncated ? []
+      : names.map((name) => ({ name, token: name.toLowerCase(), mentions: 0, rare: true, pending: [] as Hit[] }));
+
+    for (const cand of notes) {
+      const order = candidates++;
+      const content = stripMailHeadings(cand.body);
+      const fields: Record<FieldName, Set<string>> = {
+        title: fieldTokenSet(titleText(cand.indexTitle, cand.data), rules.aliases),
+        tag: fieldTokenSet(tagText(cand.data), rules.aliases),
+        path: fieldTokenSet(cand.rel, rules.aliases),
+        content: fieldTokenSet(content, rules.aliases),
+      };
+      for (const t of tracked) {
+        if (!t.rare || !FIELD_ORDER.some((f) => fields[f].has(t.token))) continue;
+        t.rare = ++t.mentions <= limit && [...spellingsOf(content, t.token)].every((s) => s === t.name);
+        if (!t.rare) t.pending = [];
+      }
+      const { score, reasons } = scoreEntry(uniqueKeywords, fields, settings.weights, aliasGroups);
+      const matched = [...new Set(reasons.map((r) => r.slice(r.indexOf(":") + 1)))];
+      const evidence = matched.filter((t) => specific.has(t) || aliasTerms.has(t));
+      if (!evidence.length) continue; // also drops score 0
+      let queues = [scored];
+      if (reasons.every((r) => r.startsWith("content:"))) {
+        // A generic word joined to a specific one in the body is part of a longer match: 狀態 + 態機 is 狀態機.
+        const text = content.normalize("NFKC").toLowerCase();
+        const joined = matched.filter((t) => GENERIC_CJK.has(t) && evidence.some((e) => overlapIn(text, t, e)));
+        if (evidence.length + joined.length < minBodyTerms && !coversShortNote(evidence, fields.content)) {
+          queues = tracked.filter((t) => t.rare && evidence.includes(t.token)).map((t) => t.pending);
+          if (!queues.length) continue;
+        }
+      }
+      const { excerpt, excerptTruncated } = excerptOf(cand.body, cand.readTruncated, rules.excerptBytes);
+      const hit: Hit = { ns: cand.mtimeNs, order, entry: {
+        id: cand.id,
+        scope: cand.scope,
+        rel: cand.rel,
+        path: cand.path,
+        score,
+        reasons,
+        mtimeMs: cand.mtimeMs,
+        excerpt,
+        excerptTruncated,
+      } };
+      for (const queue of queues) queue.push(hit);
     }
-    const { excerpt, excerptTruncated } = excerptOf(cand.body, cand.readTruncated, rules.excerptBytes);
-    scored.push({ ns: cand.mtimeNs, entry: {
-      id: cand.id,
-      scope: cand.scope,
-      rel: cand.rel,
-      path: cand.path,
-      score,
-      reasons,
-      mtimeMs: cand.mtimeMs,
-      excerpt,
-      excerptTruncated,
-    } });
+    scored.push(...new Set(tracked.flatMap((t) => t.pending)));
   }
 
   scored.sort((a, b) => {
     if (b.entry.score !== a.entry.score) return b.entry.score - a.entry.score;
     if (b.ns !== a.ns) return b.ns > a.ns ? 1 : -1;
-    return compareContextItemIds(a.entry.id, b.entry.id);
+    // Two roots of one scope can hold the same id; those keep scan order.
+    return compareContextItemIds(a.entry.id, b.entry.id) || a.order - b.order;
   });
 
   return {
     entries: scored.slice(0, settings.topK).map((x) => x.entry),
     // Admitted + not invalidated/superseded; includes zero-score rows that never enter `entries`.
-    candidates: active.length,
+    candidates,
     scanTruncated,
     skips,
   };
@@ -841,15 +927,16 @@ export function retrieveMemoryFromRoots(
     };
   }
 
+  const names = distinctNames(query);
   const roots = typeof sourceRoots === "function" ? sourceRoots() : sourceRoots;
   let ranked: MemoryRetrievalRankResult;
   if (deps?.snapshot) {
-    ranked = rankMemorySnapshot(keywords, deps.snapshot(roots), settings);
+    ranked = rankMemorySnapshot(keywords, deps.snapshot(roots), settings, names);
   } else if (process.platform === "darwin") {
     // Out-of-process helper: never chdir in the dispatcher (Spec 34 §2.1 step 3).
-    ranked = runDarwinMemoryRetrieval(roots, keywords, settings);
+    ranked = runDarwinMemoryRetrieval(roots, keywords, settings, names);
   } else {
-    ranked = rankMemorySnapshot(keywords, defaultSnapshot(roots), settings);
+    ranked = rankMemorySnapshot(keywords, defaultSnapshot(roots), settings, names);
   }
   return {
     ...ranked,

@@ -78,6 +78,21 @@ describe("assembleWake", () => {
   });
 });
 
+it.each([[0, ["misc.md"]], [128, []]])("keeps a proper name's spelling next to a plan hint while both fit the keyword limit (%i extra words)", (extra, expected) => {
+  env = makeEnv();
+  const project = env.project();
+  const agent = project.agents["fe-member"]!;
+  write(path.join(agent.memory.global!, "misc.md"), "---\nname: assorted facts\n---\nFalcon pauses its queue over the weekend.\n");
+  const query = ["Investigate why Falcon payout reports arrive late", ...Array.from({ length: extra }, (_, i) => "topic" + i)].join(" ");
+  const plan: import("../src/plan.js").Plan = {
+    v:1, run:"r1", at:"2026-12-17T00:00:00Z", source:"common-agent", playbook:"fix", declared_playbook:null, plan_id:"a".repeat(64),
+    choice:{persona:null,skills:[],tier:null,memory:{hint:"quartz",scopes:["global"]}}, baseline:{persona:null,skills:[],persona_candidates:[]},
+    playbook_guideline:{}, confidence:1, reasons:{}, fallback_reason:null,
+  };
+  const a = assembleWake({ project,agent,plan,runDir:env.root,round:1,taskText:"fix",query,settings:MEMORY_RETRIEVAL_DEFAULTS,repoDir:env.repo,deps:{snapshot:plainMemorySnapshot} });
+  expect(a.retrieved.entries.map(e => path.basename(e.path))).toEqual(expected);
+});
+
 it.each([["quartz", "quartz"], ["sign-in", "authentication"]])("keeps hint-only and mail-only hits when the unread query fills the keyword limit (hint %s)", (hint, title) => {
   env = makeEnv();
   const project = env.project();

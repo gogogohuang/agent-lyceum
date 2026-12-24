@@ -53,7 +53,7 @@
 
 ### 2.1 檢索模組與授權讀取
 
-`src/memory-retrieval.ts` 負責授權對象、解析、評分與排序。Node 檔案快照放在 `src/memory-retrieval-fs.ts`。純函式 `rankMemorySnapshot(keywords: readonly string[], snapshot: MemorySnapshot, settings: MemoryRetrievalSettings): Omit<MemoryRetrievalResult, "durationMs">` 由 dispatcher（Linux 或測試注入）與 macOS helper 共用。測試注入快照與單調時鐘。
+`src/memory-retrieval.ts` 負責授權對象、解析、評分與排序。Node 檔案快照放在 `src/memory-retrieval-fs.ts`。純函式 `rankMemorySnapshot(keywords: readonly string[], snapshot: MemorySnapshot, settings: MemoryRetrievalSettings, names?: readonly string[]): Omit<MemoryRetrievalResult, "durationMs">` 由 dispatcher（Linux 或測試注入）與 macOS helper 共用。測試注入快照與單調時鐘。
 
 ```ts
 export type MemoryScope = "global" | "project" | "task" | "shared-global" | "shared-project";
@@ -140,7 +140,7 @@ camelCase 不拆（`memoryDirs` 會變成 `memorydirs`）。這是已知限制�
 
 **評分**：每個唯一關鍵字 k、每個欄位 f，只要 k 在 f 的 token 集合裡，就加 `weights[f]` 一次，並記一條 reason `f:k`。權重為 0 的欄位不記 reason。score 為 0 的條目剔除。只命中內建中文通用詞（前端、後端、實作、確認、契約、狀態、評估，以及與它們同時出現的 `api`）或其跨詞 bigram 的條目也剔除；整個查詢都是通用詞時不套用（#346）。分數本身不變。
 
-**別名與最低相關門檻（#352）**：查詢含內建登入同義詞（`login`、`signin`、`authentication`、`authenticate`、`登入`，以及有連字號的 `sign-in`／`log-in`）時，欄位若沒有任務原詞但有其他同義詞，加該欄位權重一次，reason 記筆記裡實際出現的詞。只靠 `content` 命中的條目需有 2 個不同的非通用詞；查詢只有 1 至 2 個非通用詞，或命中的詞（不含 `fix`、`update`、`修復` 等動作詞）至少占本文非通用詞的三分之一時，需 1 個。命中 `title`、`tag` 或 `path` 的條目不受此限。通用詞除 #346 的清單外，加上 `backend` 與 `status`，不需中文通用詞同時出現；`api` 在查詢含任一其他通用詞時也算通用詞。通用詞與專有 bigram 在本文中實際相連（狀態機）時才一併計數。`extractKeywords` 不變；`retrievalKeywords` 與欄位切詞會先把 `sign-in`／`log-in` 合併成一個詞。規則不可由使用者設定，`MemoryRetrievalSettings` 沒有對應欄位，依據與已知代價見[評估](../evaluations/ctx-tool-352-relevance.md)。
+**別名與最低相關門檻（#352）**：查詢含內建登入同義詞（`login`、`signin`、`authentication`、`authenticate`、`登入`，以及有連字號的 `sign-in`／`log-in`）時，欄位若沒有任務原詞但有其他同義詞，加該欄位權重一次，reason 記筆記裡實際出現的詞。只靠 `content` 命中的條目需有 2 個不同的非通用詞；查詢只有 1 至 2 個非通用詞，或命中的詞（不含 `fix`、`update`、`修復` 等動作詞）至少占本文非通用詞的三分之一時，需 1 個。命中的詞是罕見專名時也只需 1 個：`distinctNames` 從查詢原文取出句中大小寫混合的詞（排除通用詞、動作詞、別名、星期與月份，超過 3 個則全部不用），並以 `rankMemorySnapshot` 的選填參數 `names` 傳入，macOS helper 的輸入也帶同一欄位；每個來源分開計算，每 20 份有效筆記最多 1 份提到（至少允許 1 份，最多 3 份），且這些筆記的本文寫法都與查詢相同；`scanTruncated` 時不適用。命中 `title`、`tag` 或 `path` 的條目不受此限。通用詞除 #346 的清單外，加上 `backend` 與 `status`，不需中文通用詞同時出現；`api` 在查詢含任一其他通用詞時也算通用詞。通用詞與專有 bigram 在本文中實際相連（狀態機）時才一併計數。`extractKeywords` 不變；`retrievalKeywords` 與欄位切詞會先把 `sign-in`／`log-in` 合併成一個詞。規則不可由使用者設定，`MemoryRetrievalSettings` 沒有對應欄位，依據與已知代價見[評估](../evaluations/ctx-tool-352-relevance.md)。
 
 排序：`score` 由大到小 → `mtimeMs` 由大到小 → `id` 由小到大（code unit，與 `compareContextItemIds` 相同，`context-select.ts:43`）。最後取前 `topK` 個。`durationMs = now() 結束 − now() 開始`。query 抽不出任何關鍵字時，直接回傳空結果，不讀任何檔。
 

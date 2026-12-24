@@ -205,8 +205,9 @@ export function runDarwinMemoryRetrieval(
   roots: readonly MemoryRoot[],
   keywords: readonly string[],
   settings: MemoryRetrievalSettings,
+  names: readonly string[] = [],
 ): MemoryRetrievalRankResult {
-  const raw = callHelper({ roots, keywords, settings, evalRules: memoryRetrievalRulesForEval() });
+  const raw = callHelper({ roots, keywords, names, settings, evalRules: memoryRetrievalRulesForEval() });
   return (raw && parseWire(raw, roots, keywords, settings)) || ioFailure();
 }
 
@@ -263,7 +264,7 @@ function helperMain(): void {
   } catch {
     process.exit(2);
   }
-  let input: { operation?: AuthorizedRequest; roots?: MemoryRoot[]; keywords?: string[]; settings?: MemoryRetrievalSettings; evalRules?: Partial<MemoryRetrievalRules> };
+  let input: { operation?: AuthorizedRequest; roots?: MemoryRoot[]; keywords?: string[]; names?: string[]; settings?: MemoryRetrievalSettings; evalRules?: Partial<MemoryRetrievalRules> };
   try {
     input = JSON.parse(raw) as typeof input;
   } catch {
@@ -278,7 +279,7 @@ function helperMain(): void {
   }
   setMemoryRetrievalRulesForEval(input.evalRules);
   const snap = snapshotMemoryRootsDarwin(input.roots);
-  const ranked = rankMemorySnapshot(input.keywords, snap, input.settings);
+  const ranked = rankMemorySnapshot(input.keywords, snap, input.settings, input.names);
   const wire = toWire(ranked, input.keywords, input.roots);
   if (wire.entries.some((e) => e.reasons.some((r) => r.keywordIndex < 0))) {
     process.exit(2);

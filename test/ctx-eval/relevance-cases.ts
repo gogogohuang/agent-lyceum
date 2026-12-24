@@ -18,6 +18,8 @@ const files = (memory: Record<string, string>): Record<string, string> => ({
   ...Object.fromEntries(Object.entries(memory).map(([f, text]) => [`project/memory/${f}`, text])),
 });
 const filler = (bytes: number) => "Background detail kept for the record. ".repeat(Math.ceil(bytes / 39)).slice(0, bytes);
+const unrelated = (count: number) => Object.fromEntries(Array.from({ length: count }, (_, i) =>
+  [`other-${i}.md`, note(`other ${i}`, `The quartz worker ${i} drains its backlog before the nightly archive.`)]));
 
 export const RELEVANCE_CASES: RelevanceCase[] = [
   {
@@ -50,11 +52,48 @@ export const RELEVANCE_CASES: RelevanceCase[] = [
   {
     id: "body-only-one-word",
     group: "zero-config",
-    description: "Known cost of the minimum: a relevant note that shares only one body word with a longer task.",
+    description: "A relevant note shares only one body word with a longer task: a proper name both sides spell the same way.",
     query: "Investigate why Falcon payout reports arrive late every Monday",
     files: files({ "misc.md": note("assorted facts", "Falcon pauses its queue over the weekend.") }),
     semantic: { relevant: ["project:memory/misc.md"] },
-    followUp: "Falcon",
+  },
+  {
+    id: "body-only-one-word-lowercase",
+    group: "zero-config",
+    description: "Known cost of the minimum: the same note, but the task writes the name in lowercase, so nothing marks it as a name.",
+    query: "Investigate why falcon payout reports arrive late every monday",
+    files: files({ "misc.md": note("assorted facts", "Falcon pauses its queue over the weekend.") }),
+    semantic: { relevant: ["project:memory/misc.md"] },
+    followUp: "falcon",
+  },
+  {
+    id: "rare-name-large-corpus",
+    group: "zero-config",
+    description: "The same task among 40 other notes, one of which shares only the weekday.",
+    query: "Investigate why Falcon payout reports arrive late every Monday",
+    files: files({
+      "misc.md": note("assorted facts", "Falcon pauses its queue over the weekend."),
+      "deploys.md": note("deploys", "Monday deploys need a second reviewer present."),
+      ...unrelated(39),
+    }),
+    semantic: { relevant: ["project:memory/misc.md"], irrelevant: ["project:memory/deploys.md"] },
+  },
+  {
+    id: "common-name-large-corpus",
+    group: "zero-config",
+    description: "Every note mentions the product, so its name does not tell which note the task needs.",
+    query: "Improve the onboarding colours that Falcon shows to new members",
+    files: files(Object.fromEntries(Array.from({ length: 12 }, (_, i) =>
+      [`topic-${i}.md`, note(`topic ${i}`, `Falcon worker ${i} drains its backlog before the nightly archive.`)]))),
+    semantic: { relevant: [], irrelevant: Array.from({ length: 12 }, (_, i) => `project:memory/topic-${i}.md`) },
+  },
+  {
+    id: "sentence-start-word",
+    group: "zero-config",
+    description: "An ordinary word is capitalized on both sides only because it starts the sentence.",
+    query: "Calibrate the telescope alignment before the open evening",
+    files: files({ "lab.md": note("lab notes", "Calibrate every kitchen scale after the monthly cleaning.") }),
+    semantic: { relevant: [], irrelevant: ["project:memory/lab.md"] },
   },
   {
     id: "generic-zh-en-deposit",
