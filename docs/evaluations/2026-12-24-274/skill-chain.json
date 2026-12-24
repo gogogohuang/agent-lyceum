@@ -1,0 +1,166 @@
+{
+  "samples": [
+    {
+      "sample": "baseline",
+      "version": "verify-v1",
+      "skillExit": 0,
+      "testStatus": "passed",
+      "gate": {
+        "passed": true,
+        "exit": 0,
+        "timedOut": false
+      },
+      "outcome": "completed",
+      "exposure": {
+        "provided": "yes",
+        "executed": "yes",
+        "inPrompt": "no",
+        "harnessExit": 0
+      },
+      "links": {
+        "agentExit": "confirmed",
+        "artifactFile": "recorded",
+        "artifactName": "confirmed",
+        "cliExit": "recorded",
+        "command": "confirmed",
+        "contextManifest": "unknown",
+        "gateCommand": "confirmed",
+        "gateExitAndLog": "recorded",
+        "gateOutcome": "confirmed",
+        "head": "confirmed",
+        "headContent": "confirmed",
+        "instructionsRead": "confirmed",
+        "model": "confirmed",
+        "output": "confirmed",
+        "run": "confirmed",
+        "skillVersion": "confirmed"
+      }
+    },
+    {
+      "sample": "pass",
+      "version": "verify-v2",
+      "skillExit": 0,
+      "testStatus": "passed",
+      "gate": {
+        "passed": true,
+        "exit": 0,
+        "timedOut": false
+      },
+      "outcome": "completed",
+      "exposure": {
+        "provided": "yes",
+        "executed": "yes",
+        "inPrompt": "no",
+        "harnessExit": 0
+      },
+      "links": {
+        "agentExit": "confirmed",
+        "artifactFile": "recorded",
+        "artifactName": "confirmed",
+        "cliExit": "recorded",
+        "command": "confirmed",
+        "contextManifest": "unknown",
+        "gateCommand": "confirmed",
+        "gateExitAndLog": "recorded",
+        "gateOutcome": "confirmed",
+        "head": "confirmed",
+        "headContent": "confirmed",
+        "instructionsRead": "confirmed",
+        "model": "confirmed",
+        "output": "confirmed",
+        "run": "confirmed",
+        "skillVersion": "confirmed"
+      }
+    },
+    {
+      "sample": "fail",
+      "version": "verify-v2",
+      "skillExit": 7,
+      "testStatus": "failed",
+      "gate": {
+        "passed": false,
+        "exit": 7,
+        "timedOut": false
+      },
+      "outcome": "partial",
+      "exposure": {
+        "provided": "yes",
+        "executed": "yes",
+        "inPrompt": "no",
+        "harnessExit": 7
+      },
+      "links": {
+        "agentExit": "confirmed",
+        "artifactFile": "recorded",
+        "artifactName": "confirmed",
+        "cliExit": "recorded",
+        "command": "confirmed",
+        "contextManifest": "unknown",
+        "gateCommand": "confirmed",
+        "gateExitAndLog": "recorded",
+        "gateOutcome": "confirmed",
+        "head": "confirmed",
+        "headContent": "confirmed",
+        "instructionsRead": "confirmed",
+        "model": "confirmed",
+        "output": "confirmed",
+        "run": "confirmed",
+        "skillVersion": "confirmed"
+      }
+    },
+    {
+      "sample": "timeout",
+      "version": "verify-v2",
+      "skillExit": 2,
+      "testStatus": "unverified",
+      "gate": {
+        "passed": false,
+        "exit": null,
+        "timedOut": true
+      },
+      "outcome": "partial",
+      "exposure": {
+        "provided": "yes",
+        "executed": "yes",
+        "inPrompt": "no",
+        "harnessExit": 2
+      },
+      "links": {
+        "agentExit": "confirmed",
+        "artifactFile": "recorded",
+        "artifactName": "confirmed",
+        "cliExit": "recorded",
+        "command": "confirmed",
+        "contextManifest": "unknown",
+        "gateCommand": "confirmed",
+        "gateExitAndLog": "recorded",
+        "gateOutcome": "confirmed",
+        "head": "confirmed",
+        "headContent": "confirmed",
+        "instructionsRead": "confirmed",
+        "model": "confirmed",
+        "output": "confirmed",
+        "run": "confirmed",
+        "skillVersion": "confirmed"
+      }
+    }
+  ],
+  "links": {
+    "confirmed": 48,
+    "recorded": 12,
+    "unknown": 4
+  },
+  "exposure": {
+    "provided": {
+      "yes": 4
+    },
+    "executed": {
+      "yes": 4
+    },
+    "inPrompt": {
+      "no": 4
+    }
+  },
+  "notLoaded": 0,
+  "learningEffect": "not measurable: no approved proposal, no tidy receipt, one observation per input"
+}
