@@ -6,6 +6,9 @@ import { packageRootFrom } from "./package-layout.js";
 import type { ResolvedProject } from "./config.js";
 import { commonFile } from "./policy.js";
 import { effectiveActive, listRecords } from "./records.js";
+import { atomicWrite } from "./fs-util.js";
+import type { RoundOverride } from "./round-limit.js";
+import { RoundOverrideEntry } from "./run-store.js";
 
 /** What the team ran with, frozen at the start of a run. For eval only: never put it in an agent prompt. */
 export interface EvalSnapshot {
@@ -15,6 +18,8 @@ export interface EvalSnapshot {
   agents: Record<string, string | null>;
   common_md_sha256: string | null;
   records: { decisions: string[]; lessons: string[] };
+  /** `--max-rounds` given for this run, at its start or on a later resume. Absent: the project's `max_rounds` applied. Not a config change. */
+  max_rounds_overrides?: RoundOverride[];
 }
 
 const FILE = "eval-snapshot.json";
@@ -59,6 +64,12 @@ export function writeEvalSnapshot(runDir: string, snap: EvalSnapshot): void {
   }
 }
 
+/** The one part of a snapshot that a resume may change. A run without a valid snapshot stays without one: what it started with is unknown. */
+export function recordOverridesInSnapshot(runDir: string, overrides: RoundOverride[]): void {
+  const snap = readEvalSnapshot(runDir);
+  if (snap) atomicWrite(path.join(runDir, FILE), `${diagnosticJson({ ...snap, max_rounds_overrides: overrides }, 2)}\n`);
+}
+
 const isStr = (x: unknown): x is string => typeof x === "string";
 const isStrOrNull = (x: unknown): x is string | null => x === null || typeof x === "string";
 const isObj = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null && !Array.isArray(x);
@@ -67,6 +78,7 @@ function validSnapshot(v: unknown): v is EvalSnapshot {
   if (!isObj(v) || v.version !== 1) return false;
   if (!isStr(v.lyceum_version) || !isStrOrNull(v.common_md_sha256)) return false;
   if (!isObj(v.agents) || !Object.values(v.agents).every(isStrOrNull)) return false;
+  if (v.max_rounds_overrides !== undefined && !RoundOverrideEntry.array().safeParse(v.max_rounds_overrides).success) return false;
   const r = v.records;
   return isObj(r) && Array.isArray(r.decisions) && r.decisions.every(isStr) && Array.isArray(r.lessons) && r.lessons.every(isStr);
 }

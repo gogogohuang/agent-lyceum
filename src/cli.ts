@@ -32,7 +32,7 @@ import { acquireProjectLock, forceUnlock, inspectRunLock, listRunLocks, listUnre
 import { assertCheckoutResumable, borrowsCheckout, checkoutBlockedNow, currentCheckoutRef, planWorkspace, toLeadWorktree, type WorkspacePlan } from "./worktree.js";
 import { defaultSleep } from "./fallback.js";
 import { pendingQuota } from "./quota-resume.js";
-import { saveRunState, loadRunState, newRunId, outcomeOf, pickRunName, resolveRun, roundLimit, roundsLabel, runLabel, slugify, uniqueName, type RunRef, type RunState } from "./run-store.js";
+import { saveRunState, loadRunState, newRunId, outcomeOf, pickRunName, resolveRun, roundsLabel, runLabel, slugify, uniqueName, type RunRef, type RunState } from "./run-store.js";
 import { printRun } from "./run-print.js";
 import { exitCodeForOutcome, RUNTIMES, type Runtime } from "./schema.js";
 import { absPath, assertName, NAME_RE, projectPaths, resolveHome } from "./paths.js";
@@ -42,6 +42,7 @@ import { lintTaskContent, prepareTask, readTaskFile, taskMessageBody } from "./t
 import { callAgent, callProject, callsDir, resolveCallAgent } from "./call.js";
 import { formatEnforcement, validateProject } from "./validate.js";
 import { must } from "./assert.js";
+import { newRoundOverride, parseMaxRounds, roundLimit, type MaxRoundsRequest } from "./round-limit.js";
 import { parseAllowWakes } from "./session-continuity.js";
 import { runMonitor } from "./monitor-lifecycle.js";
 import { watchCliCode, WATCH_RESTART_EXIT, WATCH_RESTART_MESSAGE } from "./code-change.js";
@@ -261,7 +262,7 @@ function reportRun(summary: RunSummary, runDir: string): never {
 const firstLine = (t: string): string => t.trim().split("\n")[0]!.trim();
 
 /** Take the lock and continue a run; the lock is released when it stops (also when it stops because it waits for answers). */
-async function continueRun(pr: ResolvedProject, dir: string, runId: string, followup?: { text: string }, reviewLease?: ProjectLease, expected?: RunState, allowWakes?: { agent: string; extra: number; reason: string }): Promise<RunSummary> {
+async function continueRun(pr: ResolvedProject, dir: string, runId: string, followup?: { text: string }, reviewLease?: ProjectLease, expected?: RunState, allowWakes?: { agent: string; extra: number; reason: string }, maxRounds?: MaxRoundsRequest): Promise<RunSummary> {
   const planned = loadRunState(dir);
   // Where the run works is decided (from its state) before the lock is taken, and handed to the session as is.
   const plan = planWorkspace(pr, planned);
@@ -282,8 +283,8 @@ async function continueRun(pr: ResolvedProject, dir: string, runId: string, foll
     if (state.workspace_mode === "checkout") assertCheckoutResumable(pr.dir, dir, state);
     console.log(`Project ${pr.name} — repo ${pr.dir}`);
     if (followup) console.log(`Reopening run ${runLabel(state)} (follow-up ${(state.reopened?.length ?? 0) + 1}): ${firstLine(followup.text)}`);
-    else console.log(`Resuming run ${runLabel(state)} (${state.end_reason ?? "interrupted"}) at round ${roundsLabel(state.rounds, roundLimit(state, pr.dispatcher.max_rounds))}: ${state.task_summary}`);
-    return await runTeam({ project: pr, resume: state, evidenceLease: state.schema_version === 6 ? lease : undefined, plan, runDir: dir, signal: cancel.signal, followup, reviewFix: !!reviewLease, allowWakes });
+    else console.log(`Resuming run ${runLabel(state)} (${state.end_reason ?? "interrupted"}) at round ${roundsLabel(state.rounds, maxRounds?.value ?? roundLimit(state, pr.dispatcher.max_rounds))}: ${state.task_summary}`);
+    return await runTeam({ project: pr, resume: state, evidenceLease: state.schema_version === 6 ? lease : undefined, plan, runDir: dir, signal: cancel.signal, followup, reviewFix: !!reviewLease, allowWakes, maxRounds });
   } finally {
     cancel.dispose();
     if (!reviewLease) lease.release();
@@ -399,8 +400,12 @@ program
   .option("--name <name>", "name for this run (default: made from the task)")
   .option("--tidy", "mark this run as a commit tidy (the web badge follows the run result and the console disables its controls; with --name, a name held by an unfinished tidy run gets the next free suffix, e.g. X-2)")
   .option("--assume-defaults", "when the run stops to ask, use the suggested answer for every question that has one")
-  .action(async (task: string | undefined, opts: { project?: string; taskFile?: string; agent?: string; team?: boolean; name?: string; tidy?: boolean; assumeDefaults?: boolean }) => {
+  .option("--max-rounds <n>", "stop this run after n rounds instead of the project's dispatcher.max_rounds (0 = no limit); project.yaml is not changed")
+  .option("--reason <text>", "with --max-rounds: why; kept in the run")
+  .action(async (task: string | undefined, opts: { project?: string; taskFile?: string; agent?: string; team?: boolean; name?: string; tidy?: boolean; assumeDefaults?: boolean; maxRounds?: string; reason?: string }) => {
     try {
+      const maxRounds = parseMaxRounds(opts.maxRounds, opts.reason);
+      if (!maxRounds && opts.reason !== undefined) fail("--reason only goes with --max-rounds.");
       const pr = loadProject(opts.project);
       const res = validateProject(pr);
       for (const i of res.issues) console.error(`${i.level === "error" ? "ERROR" : "warn "}  ${i.message}`);
@@ -461,7 +466,7 @@ program
         console.log(`Task: ${prepared.source === "file" ? `file ${prepared.sourcePath}` : "text"} (${prepared.bytes} bytes${prepared.inline ? "" : ", passed by reference"})`);
         if (prepared.source === "file") for (const w of lintTaskContent(prepared.content)) console.error(`warning: task file ${w}`);
         const name = chosenName ?? uniqueName(slugify(taskMessageBody(prepared).subject), taken);
-        summary = await runTeam({ project: pr, isolated, name, plan, task: prepared, evidenceLease: prepared.evidence ? lease : undefined, runDir, soloAgent, team: opts.team, tidy: opts.tidy, startCheckout, signal: cancel.signal });
+        summary = await runTeam({ project: pr, isolated, name, plan, task: prepared, evidenceLease: prepared.evidence ? lease : undefined, runDir, soloAgent, team: opts.team, tidy: opts.tidy, startCheckout, maxRounds, signal: cancel.signal });
       } finally {
         cancel.dispose();
         lease.release();
@@ -532,8 +537,10 @@ async function waitQuota(pr: ResolvedProject, dir: string, ticket: QuotaTicket, 
   return resumeCommand(ticket.runId, undefined, { project: pr.name, due: ticket.dueAt, assumeDefaults });
 }
 
-const resumeCommand = async (runArg: string | undefined, textArg: string | undefined, opts: { project?: string; taskFile?: string; answer?: boolean; edit?: boolean; assumeDefaults?: boolean; waitQuota?: boolean; cancelQuota?: boolean; due?: string; allowWakes?: string; reason?: string }): Promise<never> => {
+const resumeCommand = async (runArg: string | undefined, textArg: string | undefined, opts: { project?: string; taskFile?: string; answer?: boolean; edit?: boolean; assumeDefaults?: boolean; waitQuota?: boolean; cancelQuota?: boolean; due?: string; allowWakes?: string; maxRounds?: string; reason?: string }): Promise<never> => {
     try {
+      const maxRounds = parseMaxRounds(opts.maxRounds, opts.reason);
+      if (maxRounds && (opts.waitQuota || opts.cancelQuota)) fail("--max-rounds does not go with --wait-quota or --cancel-quota; resume the run with it instead.");
       const pr = loadProject(opts.project);
       const res = validateProject(pr);
       for (const i of res.issues) console.error(`${i.level === "error" ? "ERROR" : "warn "}  ${i.message}`);
@@ -574,10 +581,14 @@ const resumeCommand = async (runArg: string | undefined, textArg: string | undef
         if (opts.waitQuota) return await waitQuota(pr, dir, ticket, !!opts.assumeDefaults);
         if (state.run_id !== query || ticket.dueAt !== opts.due || Date.parse(ticket.dueAt) > Date.now()) fail("Quota resume changed or not yet due.");
       }
-      const allowWakes = parseAllowWakes(opts.allowWakes, opts.reason);
+      const allowWakes = parseAllowWakes(opts.allowWakes, maxRounds && !opts.allowWakes ? undefined : opts.reason);
       if (allowWakes) {
         if (state.end_reason !== "wake_limit") fail(`Run ${runLabel(state)} did not stop at a wake limit (${state.end_reason ?? "interrupted"}).`);
         if (!pr.agents[allowWakes.agent] && !Object.values(state.instances?.roles ?? {}).flat().includes(allowWakes.agent)) fail(`No agent "${allowWakes.agent}" in this run.`);
+      }
+      if (maxRounds) {
+        if (text === undefined && state.end_reason === "done") fail(`Run ${runLabel(state)} already finished (done); --max-rounds needs a follow-up there: agent-lyceum resume ${state.run_id} "<text>" --max-rounds ${maxRounds.value}`);
+        newRoundOverride(maxRounds, state, { projectMax: pr.dispatcher.max_rounds, followup: text !== undefined }); // refuse a used-up number early; the session records it
       }
       const effective = pinnedProject(pr, state);
       if (effective !== pr) console.log(`Keeping original Solo runtime ${state.solo_pin!.runtime} instead of ${pr.agents[state.solo_agent!]!.runtime}`);
@@ -629,8 +640,9 @@ const resumeCommand = async (runArg: string | undefined, textArg: string | undef
         process.exit(exitCodeForOutcome(o.outcome));
       }
       // A reopen recalculates the round limit from where the run stands.
-      if (!reopen && roundLimit(state, pr.dispatcher.max_rounds) > 0 && state.rounds >= roundLimit(state, pr.dispatcher.max_rounds))
-        fail(`Run ${runLabel(state)} used ${state.rounds}/${roundLimit(state, pr.dispatcher.max_rounds)} rounds; raise dispatcher.max_rounds in project.yaml (or set it to 0 for no limit) first.`);
+      const limit = roundLimit(state, pr.dispatcher.max_rounds);
+      if (!reopen && !maxRounds && limit > 0 && state.rounds >= limit)
+        fail(`Run ${runLabel(state)} used ${state.rounds}/${limit} rounds. Continue it with a higher total for this run only: agent-lyceum resume ${state.run_id} -p ${pr.name} --max-rounds <n> (more than ${state.rounds}, or 0 for no limit)`);
 
       if (opts.answer && state.end_reason !== "waiting") fail(`Run ${runLabel(state)} is not waiting for answers (${state.end_reason ?? "not finished"}).`);
       if (state.end_reason === "waiting") {
@@ -638,10 +650,11 @@ const resumeCommand = async (runArg: string | undefined, textArg: string | undef
         const prep = prepareAnswers(dir, { assumeDefaults: !!opts.assumeDefaults });
         if (!prep.complete) {
           printWaiting(pr, state.run_id, prep.path, prep.problems);
+          if (maxRounds) console.log("--max-rounds was not applied; give it again when you continue.");
           process.exit(3);
         }
       }
-      const summary = await continueRun(pr, dir, state.run_id, reopen ? { text: text! } : undefined, undefined, state, allowWakes);
+      const summary = await continueRun(pr, dir, state.run_id, reopen ? { text: text! } : undefined, undefined, state, allowWakes, maxRounds);
       return await driveRun(pr, dir, summary, !!opts.assumeDefaults);
     } catch (e) {
       fail(e instanceof ConfigError ? e.message : (e as Error).message);
@@ -662,7 +675,8 @@ program
   .option("--wait-quota", "restore a pending one-shot quota wait after restart")
   .option("--cancel-quota", "cancel a pending quota resume")
   .option("--allow-wakes <agent=n>", "approve n more dispatches for an agent that reached its wake limit (needs --reason)")
-  .option("--reason <text>", "why the extra wake-ups are needed; kept in the run")
+  .option("--max-rounds <n>", "round limit for this run only, project.yaml is not changed: the total for a run that is continued, or n more rounds with a follow-up (0 = no limit)")
+  .option("--reason <text>", "why: required with --allow-wakes, optional with --max-rounds; kept in the run")
   .action(resumeCommand);
 
 /** Color when writing to a terminal, unless NO_COLOR is set; FORCE_COLOR overrides. */

@@ -425,7 +425,16 @@ Continuing is not always cheaper: every model call reads the whole session again
 
 It is not a token or money budget and guarantees no spending cap: the cost of a wake-up varies with the model, retries, output length and cache hits. The ~300k-token figure above is one user's measurement, not a benchmark.
 
-- At the limit the run ends `partial` ("Stopped at the round limit before the lead sent done.", `src/run-outcome.ts`), and [`resume`](commands.md#resume) refuses until you raise the limit (`src/cli.ts`). After a reopen the limit counts from the reopen; see `resume` in the same page.
+- At the limit the run ends `partial` ("Stopped at the round limit before the lead sent done.", `src/run-outcome.ts`), and [`resume`](commands.md#resume) refuses until you give this run a higher total with `--max-rounds` (`src/cli.ts`). After a reopen the limit counts from the reopen; see `resume` in the same page.
+- **Long jobs:** keep `max_rounds` at what your usual runs need, and set the limit of one run on the command line instead of editing `project.yaml`, which every run of the project shares:
+
+  ```sh
+  agent-lyceum run --task-file big.md --max-rounds 120 --reason "front-end rewrite"
+  agent-lyceum resume <run> --max-rounds 168 --reason "rate limits used 23 rounds"   # stopped at 120/120: go on to round 168 in total
+  agent-lyceum resume <run> "follow-up" --max-rounds 40                               # reopened: 40 rounds from here
+  ```
+
+  The override holds for the current request, automatic review fixes and later resumes included. The next follow-up starts from the project's `max_rounds` again unless you pass the option. Value, reason and the project's value at that time are kept in `state.json` (`max_rounds_overrides`), `log.jsonl` (`max_rounds_override`) and `eval-snapshot.json` (when the run has one). `status` shows `95/168（run 覆寫）`. An agent-lyceum version without this option ignores the override and applies `project.yaml` when it resumes the run.
 - The default is `0`, which means no limit (`src/schema.ts`; validated as an integer of at least 0).
 
 ### Not done

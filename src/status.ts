@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { askReplyPath, readAskReply } from "./ask-reply.js";
 import { RESULT_FILE } from "./dispatcher.js";
+import { activeRoundOverride, type RoundOverride } from "./round-limit.js";
 import { bindRunProject, loadRunState, outcomeOf, roundsLabel, runLabel, type ActiveWake, type EndReason, type InstanceTable, type RunFailure, type RunState, type VerifyRecord, type WakeRecord, type WakeTopic } from "./run-store.js";
 import type { RunOutcome } from "./schema.js";
 import type { ResolvedProject } from "./config.js";
@@ -407,8 +408,14 @@ export function buildRunReport(run: { dir: string; state: RunState }, project?: 
   };
   const lastVerify = s.verify?.at(-1);
   if (lastVerify) lastVerifyOf.set(report, lastVerify); // human output only: `status --json` stays as it was
+  const override = activeRoundOverride(s);
+  if (override) roundOverrideOf.set(report, override);
   return report;
 }
+
+/** The `--max-rounds` in force, kept off the report like the verification below. */
+const roundOverrideOf = new WeakMap<RunReport, RoundOverride>();
+const roundsText = (r: RunReport): string => `${roundsLabel(r.rounds, r.max_rounds)}${roundOverrideOf.has(r) ? "（run 覆寫）" : ""}`;
 
 /** The latest dispatcher verification (spec 27), kept off the report so `status --json` is unchanged. */
 const lastVerifyOf = new WeakMap<RunReport, VerifyRecord>();
@@ -573,12 +580,12 @@ function summaryBlock(run: RunReport | undefined, now: number, c: Paint): string
   const s = run;
   const live = s.live;
   const lines = [
-    `${c.bold("執行 " + runLabel(s))}  [${stateColor(c, reportLabel(s))}]  第 ${roundsLabel(s.rounds, s.max_rounds)} 輪`,
+    `${c.bold("執行 " + runLabel(s))}  [${stateColor(c, reportLabel(s))}]  第 ${roundsText(s)} 輪`,
     `${L("任務：")}${taskText(s)}`,
   ];
 
   const steps = stepsLine(s.steps, c, s.end_reason === "done");
-  lines.push(`${L("進度：")}${steps ?? `無清單；已用 ${roundsLabel(s.rounds, s.max_rounds)} 輪（lead 可在信中加入 "## Steps" 清單）`}`);
+  lines.push(`${L("進度：")}${steps ?? `無清單；已用 ${roundsText(s)} 輪（lead 可在信中加入 "## Steps" 清單）`}`);
 
   const active = Object.entries(s.active ?? {});
   if (active.length) {
@@ -633,7 +640,7 @@ function wakeCountLines(s: RunReport): string[] {
 /** What a run is doing / did, one line per wake. */
 function describeRun(s: RunReport, now: number, c: Paint, limit = Infinity): string[] {
   const lines = [
-    `${c.bold("執行 " + runLabel(s))}  [${stateColor(c, reportLabel(s))}]  輪次 ${roundsLabel(s.rounds, s.max_rounds)}  輸出 tokens ${tokens(s.output_tokens)}${cacheText(s.cache_read_tokens, s.cache_write_tokens) ? `  ${cacheText(s.cache_read_tokens, s.cache_write_tokens)}` : ""}`,
+    `${c.bold("執行 " + runLabel(s))}  [${stateColor(c, reportLabel(s))}]  輪次 ${roundsText(s)}  輸出 tokens ${tokens(s.output_tokens)}${cacheText(s.cache_read_tokens, s.cache_write_tokens) ? `  ${cacheText(s.cache_read_tokens, s.cache_write_tokens)}` : ""}`,
     `  任務：${taskText(s)}`,
   ];
   const steps = stepsLine(s.steps, c);
@@ -642,6 +649,8 @@ function describeRun(s: RunReport, now: number, c: Paint, limit = Infinity): str
   if (s.verification) lines.push(`  驗證：${clip(s.verification, 200)}`);
   for (const n of s.notes ?? []) lines.push(`  ${c.yellow("⚠ " + clip(n, 200))}`);
   lines.push(...wakeCountLines(s));
+  const override = roundOverrideOf.get(s);
+  if (override) lines.push(`  輪數上限（run 覆寫）：${override.limit || "不限"}（專案 ${override.project_max_rounds || "不限"}）${override.reason ? `，${clip(override.reason, 200)}` : ""}`);
   const wakes = s.wakes ?? [];
   if (wakes.length > limit) lines.push(c.dim(`  … 省略較早的 ${wakes.length - limit} 筆（不帶 --monitor 可看完整紀錄）`));
   for (const w of limit < wakes.length ? wakes.slice(-limit) : wakes) {
@@ -708,7 +717,7 @@ export function formatTaskListReport(report: TaskListReport, color = false): str
       ...(named ? [s.name ?? ""] : []),
       s.run_id,
       reportLabel(s),
-      roundsLabel(s.rounds, s.max_rounds),
+      roundsText(s),
       s.steps?.length ? (s.current_step ? clip(s.current_step, 30) : "全部完成") : "-",
       clip(taskText(s), 60),
     ]);

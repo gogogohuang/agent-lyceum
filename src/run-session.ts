@@ -67,14 +67,15 @@ import { buildWakeSkipRow, earlierState, emitWakeSkipBestEffort, reasonFromEarli
 import type { RunOutcome } from "./schema.js";
 import { isCommitId, isVerdict, trailers, withTrailers, type WorkerRef } from "./attribution.js";
 import { agentGit, assertWorktreeRunnable, isGitRepo, beginCheckoutRun, checkoutHeadProblem, collectAgentChanges, commitWorkspace, dirtyPaths, existingAgentWorkspace, finishCheckoutBranch, finishLeadBranch, git, integrateAgentChanges, prepareAgentWorkspace, recutLeadWorkspace, refusedIntegration, remoteBaseNote, borrowedEdits, restoreWorkspaceEdits, rollbackCheckoutStart, snapshotBase, snapshotCheckout, snapshotCommit, snapshotHead, toplevel, workspaceDirty, workspaceStatusPaths, workingTreeHash, PINNED_CONFIG, type AgentWorkspace, type ChangeSet, type IntegrationResult, type ResultBranch, type WorkspacePlan, type WorkspaceMode } from "./worktree.js";
-import { bindRunProject, CHECKOUT_SCHEMA_VERSION, newRunId, newRunState, roundLimit, roundsLabel, saveRunState, type EndReason, type InstanceTable, type RunFailure, type RunState, type SentTopic, type VerifyRecord, type TriedModel } from "./run-store.js";
+import { bindRunProject, CHECKOUT_SCHEMA_VERSION, newRunId, newRunState, roundsLabel, saveRunState, type EndReason, type InstanceTable, type RunFailure, type RunState, type SentTopic, type VerifyRecord, type TriedModel } from "./run-store.js";
+import { newRoundOverride, roundLimit, type MaxRoundsRequest } from "./round-limit.js";
 import { CONTINUED_NOTICE, contextFull, continuesSessions, freshWakeLimit, handoffPrompt, mayBeSessionFault, mergeShown, planSession, shownExcerpt, shownFile, wokenDispatches, type SessionPlan, type ShownSource, type WakeException } from "./session-continuity.js";
 import { normalizeUsage, staleBaselines } from "./usage-normalize.js";
 import { assertResumeRoster, selectSoloAgent, soloProject } from "./solo.js";
 import { followupMessageBody, taskDirectives, TASK_FILE_MAX, TASK_INLINE_MAX, TASK_POINTER_PREFIX, taskMessageBody, type PreparedTask } from "./task.js";
 import { beginWorkflow, checkStageVerification, stageEvidence, workflowFinal, workflowPrompt, workflowReadOnly, workflowStage } from "./solo-workflow.js";
 import { must } from "./assert.js";
-import { buildEvalSnapshot, writeEvalSnapshot } from "./eval-snapshot.js";
+import { buildEvalSnapshot, recordOverridesInSnapshot, writeEvalSnapshot } from "./eval-snapshot.js";
 import { availableTiers, modelForTier, wakeTier } from "./tiers.js";
 import { manualPrCommands, openPullRequest, prBody, prTitle, realRunner, type CommandRunner, type PrOutcome } from "./open-pr.js";
 
@@ -242,6 +243,8 @@ export interface RunOptions {
   reviewFix?: boolean;
   /** With `resume`: a person approved this many dispatches past `agent`'s wake limit. */
   allowWakes?: Omit<WakeException, "at">;
+  /** `--max-rounds`: the round limit for this run only, in place of `dispatcher.max_rounds`. */
+  maxRounds?: MaxRoundsRequest;
   runDir: string;
   invoker?: Invoker;
   /** Runs git and gh for the pull request. Tests pass a fake; the default is the real thing. */
@@ -423,6 +426,8 @@ export class RunSession {
     if (resume) reviewPreflight(base, runDir, { ...resume, workflow }, opts.reviewFix ? undefined : opts.followup?.text, say);
     if (resume?.recovery) checkRecovery(runDir, resume, policyDigest(base, base.lead));
     const cfg = base.dispatcher;
+    // Checked before anything is written.
+    const roundOverride = opts.maxRounds && newRoundOverride(opts.maxRounds, resume ?? { rounds: 0 }, { projectMax: cfg.max_rounds, followup: !!opts.followup });
     const runId = path.basename(runDir);
     const layout = resume ? resume.mail_layout : "run";
     // Each run gets its own memory directory per agent and (new runs) its own mailboxes.
@@ -481,7 +486,7 @@ export class RunSession {
     let state: RunState;
     if (resume) {
       const ticket = pendingQuota(resume);
-      state = { ...resume, ...(ticket ? { quota_resume: { ...ticket, status: "consumed" } } : {}), max_rounds: roundLimit(resume, cfg.max_rounds), pid: process.pid, ended_at: undefined, end_reason: undefined, failure: undefined, workspace_mode: stateMode, outcome: undefined, outcome_note: undefined, verification: undefined, active: {}, wakes: [...resume.wakes], usage_baselines: staleBaselines(resume.usage_baselines, resume.usage_wakes, resume.wakes.length, Object.keys(resume.active ?? {})) };
+      state = { ...resume, ...(ticket ? { quota_resume: { ...ticket, status: "consumed" } } : {}), pid: process.pid, ended_at: undefined, end_reason: undefined, failure: undefined, workspace_mode: stateMode, outcome: undefined, outcome_note: undefined, verification: undefined, active: {}, wakes: [...resume.wakes], usage_baselines: staleBaselines(resume.usage_baselines, resume.usage_wakes, resume.wakes.length, Object.keys(resume.active ?? {})) };
       if (ticket) log("quota_wait_end", { reason: "resume" });
       if (opts.allowWakes) {
         const exception = { ...opts.allowWakes, at: new Date().toISOString() };
@@ -520,10 +525,7 @@ export class RunSession {
         const references = taskReferences(opts.followup.text);
         state.followup_references = references.length ? references : undefined;
         // Automatic fixes still belong to the current request and share its budget.
-        if (!opts.reviewFix) {
-          state.round_floor = resume.rounds;
-          state.max_rounds = roundLimit(state, cfg.max_rounds);
-        }
+        if (!opts.reviewFix) state.round_floor = resume.rounds;
         state.result_branch = undefined;
         state.done_rejections = 0;
         state.commit_block = undefined;
@@ -549,7 +551,7 @@ export class RunSession {
         task_path: task!.sourcePath,
         started_at: new Date().toISOString(),
         rounds: 0,
-        max_rounds: cfg.max_rounds,
+        max_rounds: cfg.max_rounds, // the limit in force is set below
         pid: process.pid,
         task_summary: t.subject,
         ...(reviewTarget ? { review_target: reviewTarget } : {}),
@@ -581,11 +583,16 @@ export class RunSession {
       if (seed.length) state.steps = seed;
       // What the team ran with, kept for eval only (never given to an agent). A failure here must not stop the run.
       try {
-        writeEvalSnapshot(runDir, buildEvalSnapshot(project));
+        writeEvalSnapshot(runDir, { ...buildEvalSnapshot(project), ...(roundOverride ? { max_rounds_overrides: [roundOverride] } : {}) });
       } catch (e) {
         state.notes = [...(state.notes ?? []), `Could not write the eval snapshot: ${e instanceof Error ? e.message : String(e)}`];
       }
     }
+    if (roundOverride) {
+      state.max_rounds_overrides = [...(resume?.max_rounds_overrides ?? []), roundOverride];
+      log("max_rounds_override", { ...roundOverride });
+    }
+    state.max_rounds = roundLimit(state, cfg.max_rounds);
     if (this.evidence) {
       state.schema_version = 6;
       state.verify_done = this.evidence.marker;
@@ -661,6 +668,14 @@ export class RunSession {
       }
     }
     saveState();
+    if (resume && roundOverride) {
+      try {
+        recordOverridesInSnapshot(runDir, state.max_rounds_overrides ?? []);
+      } catch (e) {
+        state.notes = [...(state.notes ?? []), `Could not add the round limit override to the eval snapshot: ${e instanceof Error ? e.message : String(e)}`];
+        saveState();
+      }
+    }
     // The state exists now: the reason a run meant for the project checkout works in a worktree instead goes in its log.
     if (!resume && plan.lockFallback !== undefined) log("workspace-fallback", { reason: plan.lockFallback });
     this.leadSpace = leadSpace;
