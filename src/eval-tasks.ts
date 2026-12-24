@@ -8,6 +8,8 @@ import { comparisons, learning, type Observations } from "./eval-observations.js
 import type { ResolvedProject } from "./config.js";
 import type { CheckCounts as Checks } from "./review-evidence.js";
 import { delivery, deliverySummary, trace } from "./eval-delivery.js";
+import { type Spread, type TaskTotals, taskTotals } from "./eval-performance.js";
+import { readEvalSnapshot } from "./eval-snapshot.js";
 import { checkRecovery } from "./recovery.js";
 import path from "node:path";
 import type { Verdict } from "./attribution.js";
@@ -65,6 +67,8 @@ export interface TaskRow {
     historicalVerdicts: Verdict[];
   };
   delivery: ReturnType<typeof delivery>;
+  /** Cost from launch to the last review, for the product baseline (#274). */
+  totals: TaskTotals;
   classification: { playbook: string; fallback: string | null; model: string | null } | null;
   stages: { stage: string; ok?: boolean | null; runtime?: string | null; round: number; attempt: string | null; head: string | null; durationMs: number | null; tokens: TokensByRuntime }[];
   recovery?: "present" | "missing" | "invalid";
@@ -535,6 +539,19 @@ function toRow(run: EvalRun, s: RunState, diagnostics: MetricsDiagnostics, ledge
   }
   const segments = [...(reopened ?? [])].reverse();
   const elapsed = Date.parse(s.ended_at ?? "") - Date.parse(s.started_at);
+  const stages: TaskRow["stages"] = [
+    ...(run.plan ? [{ stage: "classify", round: 0, attempt: null, head: null,
+      durationMs: classifier?.duration_ms ?? null, tokens: classifyTokens }] : []),
+    ...wakes.map(w => {
+      const input = history.inputs.find(i => i.round === w.round);
+      const fix = input?.fix ?? segments.find(r => r.at <= w.at)?.review_fix;
+      return { stage: fix ? "fix" : "implement", round: w.round, attempt: input?.attempt ?? null, head: input?.head ?? null,
+        durationMs: w.error === "interrupted" && !w.duration_ms ? null : w.duration_ms ?? null, tokens: attemptTokens([w], rowBy) };
+    }),
+    ...reviewStages,
+    ...[...unlinked].map(c => ({stage: "review", round: c.round, attempt: c.attempt ?? null, head: c.head ?? null,
+      durationMs: c.durationMs, ok: c.ok, runtime: c.runtime, tokens: {}})),
+  ];
   return {
     id: run.id,
     ...(pipeline ? { pipeline } : {}),
@@ -546,19 +563,18 @@ function toRow(run: EvalRun, s: RunState, diagnostics: MetricsDiagnostics, ledge
       return !!rt && !!w.model?.trim() && (!w.runtime || w.runtime === rt);
     }),
     classification: run.plan ? { playbook: run.plan.playbook, fallback: run.plan.fallback_reason, model: classifier?.model ?? null } : null,
-    stages: [
-      ...(run.plan ? [{ stage: "classify", round: 0, attempt: null, head: null,
-        durationMs: classifier?.duration_ms ?? null, tokens: classifyTokens }] : []),
-      ...wakes.map(w => {
-        const input = history.inputs.find(i => i.round === w.round);
-        const fix = input?.fix ?? segments.find(r => r.at <= w.at)?.review_fix;
-        return { stage: fix ? "fix" : "implement", round: w.round, attempt: input?.attempt ?? null, head: input?.head ?? null,
-          durationMs: w.error === "interrupted" && !w.duration_ms ? null : w.duration_ms ?? null, tokens: attemptTokens([w], rowBy) };
-      }),
-      ...reviewStages,
-      ...[...unlinked].map(c => ({stage: "review", round: c.round, attempt: c.attempt ?? null, head: c.head ?? null,
-        durationMs: c.durationMs, ok: c.ok, runtime: c.runtime, tokens: {}})),
-    ],
+    stages,
+    totals: taskTotals({
+      runDir: run.runDir,
+      solo: !!s.solo_agent,
+      plan: run.plan,
+      version: run.runDir ? readEvalSnapshot(run.runDir)?.lyceum_version : undefined,
+      startedAt: s.started_at,
+      stages,
+      reviews,
+      reviewed: reviewed || s.review !== undefined || history.reviewCalls.length > 0,
+      reviewsKnown: trustworthy && recovery?.status === "present",
+    }),
     ...(s.name ? { name: s.name } : {}),
     mode: s.solo_agent ? "solo" : "team",
     runtimes: [...new Set(wakes.flatMap((w) => (runtimeOf(w) ? [w.model ? `${runtimeOf(w)}/${w.model}` : runtimeOf(w)!] : [])))].sort(),
@@ -720,6 +736,9 @@ function tokenLines(prefix: string, tokens: TokensByRuntime): string[] {
 }
 
 const duration = (ms: number | null): string => (ms === null ? "n/a" : `${Math.round(ms / 1000)}s`);
+const spreadText = (s: Spread, text: (v: number) => string): string =>
+  `${s.median === null || s.p90 === null ? `n/a (0/${s.unknown})` : `${text(s.median)} p90=${text(s.p90)} (${s.n}/${s.n + s.unknown})`}${s.insufficient ? " 樣本不足" : ""}`;
+const ratioText = (v: number): string => String(Number(v.toPrecision(3)));
 const counts = (c: Record<string, number>): string =>
   Object.entries(c)
     .map(([k, v]) => `${k}=${v}`)
@@ -747,6 +766,7 @@ function rowLines(t: TaskRow): string[] {
     `  ${t.recovery ? "recovery=" + t.recovery + "  " : ""}verification=${t.verification}  review=${t.review}  gate=${t.gate}${t.gateReason ? `(${t.gateReason})` : ""}  verifyFailures=${t.verifyFailures}  changesRequested=${t.changesRequested}  sentBack=${t.sentBack ?? "n/a"}  doneRejections=${t.doneRejections}`,
     ...(t.pipeline ? [`  pipeline rounds=${t.pipeline.rounds ?? "unknown"} stop=${t.pipeline.stopReason} human=${t.pipeline.needsHumanReview ?? "unknown"} head=${t.pipeline.currentHead} budget=${t.pipeline.budgetScope} used=${t.pipeline.reviewsUsed ?? "unknown"} changesRequested=${t.pipeline.changesRequested ?? "unknown"} history=${t.pipeline.historicalVerdicts.join(",") || "none"}`] : []),
     `  first=${t.delivery.first} pipeline=${t.delivery.pipeline} humanRequired=${t.delivery.needsHuman ?? "unknown"} stale=${t.delivery.stale} classifyFallback=${t.classification?.fallback ?? "n/a"}`,
+    `  total tokens=${t.totals.tokens ?? `n/a (${t.totals.missing.join(", ")})`}  wall=${duration(t.totals.wallMs)}  active=${duration(t.totals.activeMs)}  stopped=${duration(t.totals.stoppedMs)}  logicalWakes=${t.totals.logicalWakes ?? "n/a"}  version=${t.totals.version ?? "unknown"}`,
     ...tokenLines("  ", t.tokens),
     ...tokenLines("  review tokens (partial) ", t.reviewTokens),
   ];
@@ -777,6 +797,17 @@ export function formatTasks(r: TaskReport): string {
     lines.push(`  unknown first=${s.delivery.unknownFirst} delivery=${s.delivery.unknownDelivery} AC tasks=${s.delivery.requiredAC.unknownTasks} session=${s.delivery.unknownSession} rework=${s.delivery.reworkRounds}`);
     for (const row of s.delivery.noRetry) lines.push(`  未再審 ${row.run} ${row.reason}`);
     lines.push(`  pairs=${r.comparison.n}${r.comparison.insufficient ? " 樣本不足" : ""} unmatched=${r.comparison.unmatched.length} falseAccept=${r.comparison.falseAccept.passed}/${r.comparison.falseAccept.total} falseReject=${r.comparison.falseReject.passed}/${r.comparison.falseReject.total}`);
+    const { arms, performance: perf } = r.comparison;
+    if (arms.baseline.runs || arms.candidate.runs) {
+      for (const [arm, a] of Object.entries(arms))
+        lines.push(`  ${arm} accepted=${a.accepted}/${a.runs} tokens=${spreadText(a.tokens, String)} wall=${spreadText(a.wallMs, duration)} active=${spreadText(a.activeMs, duration)} version=${a.versions.join(",") || "n/a"} conditions=${a.conditions.join(",") || "n/a"}`);
+      for (const { case: name, baseline, candidate, performance: p } of r.comparison.pairs) {
+        const both = <T>(values: T[], text: (v: T) => string): string => values.map(text).join("/");
+        const ratio = (v: number | null): string => (v === null ? "n/a" : ratioText(v));
+        lines.push(`  pair ${name} ${baseline}/${candidate} wall=${both(p.wallMs, duration)} active=${both(p.activeMs, duration)} tokens=${both(p.tokens, (v) => String(v ?? "n/a"))} version=${both(p.versions, (v) => v ?? "unknown")} conditions=${both(p.conditions, (v) => v ?? "unknown")} tokenRatio=${ratio(p.tokenRatio)} timeRatio=${ratio(p.timeRatio)} activeRatio=${ratio(p.activeRatio)}${p.excluded.length ? ` excluded=${p.excluded.join(",")}` : ""}${p.sameRuntimes ? "" : " runtimes differ"}`);
+      }
+      lines.push(`  equalQuality=${perf.equalQuality}/${r.comparison.n} comparable=${perf.comparable}/${r.comparison.n} tokenRatio=${spreadText(perf.tokenRatio, ratioText)} timeRatio=${spreadText(perf.timeRatio, ratioText)} activeRatio=${spreadText(perf.activeRatio, ratioText)}`);
+    }
     if (r.learning) {
       lines.push(`  proposals=${r.learning.proposals.length} updates=${r.learning.updates.length} provided=${r.learning.loads.filter(l => l.provided).length} unreadable=${r.learning.unreadable}`);
       for (const g of r.learning.recurrence)
