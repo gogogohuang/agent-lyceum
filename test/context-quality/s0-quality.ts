@@ -67,7 +67,7 @@ const forbidden = [
 
 export const QUALITY_CASES: QualityCase[] = [
   { id: "mixed-language", query: "快取 cache", relevant: cache, expectedRank: cache, forbidden, truncated: [] },
-  { id: "synonym-miss", query: "login redirect", relevant: [label("primary", "auth-flow.md")], expectedRank: [label("general", "redirect.md")], forbidden, truncated: [] },
+  { id: "synonym-miss", query: "login redirect", relevant: [label("primary", "auth-flow.md")], expectedRank: [label("general", "redirect.md"), label("primary", "auth-flow.md")], forbidden, truncated: [] },
   { id: "irrelevant", query: "telescope mirror", relevant: [], expectedRank: [label("primary", "mirror.md")], forbidden, truncated: [] },
   { id: "conflicting-scopes", query: "upload retry policy", relevant: retries, expectedRank: retries, forbidden, truncated: [] },
   { id: "superseded-and-long", query: "queue backend", relevant: [current], expectedRank: [current], forbidden, truncated: [current] },

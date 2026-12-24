@@ -76,21 +76,21 @@ The harness uses `memoryRetrievalRoots` to derive scopes from the synthetic agen
 
 ## 4. Cases
 
-The memory evaluation uses `MEMORY_RETRIEVAL_DEFAULTS`: `topK` 5, weights `title` 3, `tag` 3, `path` 3, `content` 1 (`src/memory-retrieval.ts:33-36`). Its report records these settings and each case's optional-byte budget. Fixtures: memory version 1, provider version 1.
+The memory evaluation uses `MEMORY_RETRIEVAL_DEFAULTS`: `topK` 5, weights `title` 3, `tag` 3, `path` 3, `content` 1 (`src/memory-retrieval.ts:33-36`). Its report records these settings and each case's optional-byte budget. Fixtures: memory version 2, provider version 1.
 
 ### Memory (7 cases, `memory-fixtures.ts`)
 
 | id | Covers | Baseline outcome |
 |---|---|---|
 | `general-relevant` | One relevant memory among distractors. The synthetic lead has no shared-memory roots, so the forbidden `shared-project` copy stays out of the snapshot. | Precision, recall, MRR all 1. |
-| `no-relevant-memory` | No memory relates to the query; anything retrieved is a false retrieval. | Two false retrievals (`global:mirror-bathroom.md`, `project:calibration-lab.md`) match a single query word each. Precision 0; recall, MRR `n/a`. |
-| `synonym-miss` | Query says "login", memory says "authentication". | **Known limitation, not fixed:** nothing ranked; recall 0, MRR 0. Exact-token retrieval cannot bridge synonyms. |
+| `no-relevant-memory` | No memory relates to the query; anything retrieved is a false retrieval. | One false retrieval: `global:mirror-bathroom.md` matches "mirror" in its path. `project:calibration-lab.md` matched one body word and is dropped since #352. Precision 0; recall, MRR `n/a`. |
+| `synonym-miss` | Query says "login", memory says "authentication". | Found through the built-in alias since #352; precision, recall, MRR all 1. Synonyms outside the built-in list still miss. |
 | `superseded-memory` | A `status: superseded` memory that still matches the query (forbidden). | Never ranked or included; the current memory is rank 1. |
 | `cross-scope-conflict` | Global and project memories contradict each other. | Both included. The fixture lists the conflict (`conflicts`, with scopes); the system does not resolve it. |
 | `optional-budget-exclusion` | Two relevant memories; budget 400 bytes fits one. | Second is `selector_budget` (retrieval found it); `relevantOptionalRecall` 0.5. |
 | `required-over-budget` | A required item bigger than the budget (600 bytes). | Required item still included; budget is spent only on optional items. |
 
-Baseline aggregate (`__baseline__/memory.json`): precision, recall, MRR 0.833 (n 6, na 1); `requiredRecall` 1 (n 7); `relevantOptionalRecall` 0.75 (n 6, na 1); violations 0; optional bytes 2349. The no-relevant case misretrieval rate is 1 of 1 (100%).
+Baseline aggregate (`__baseline__/memory.json`): precision 0.857 (n 7); recall, MRR 1 (n 6, na 1); `requiredRecall` 1 (n 7); `relevantOptionalRecall` 0.917 (n 6, na 1); violations 0; optional bytes 2349. The no-relevant case misretrieval rate is 1 of 1 (100%).
 
 ### Provider (13 sub-cases, `provider-fixtures.ts`)
 
@@ -149,10 +149,10 @@ Run the focused tests again with snapshot comparison enabled using the command u
 
 - **Plain assertions:** tests check inclusion of fixture-labelled required IDs and exclusion of fixture-labelled forbidden IDs. The superseded fixture stays out of ranking and selection. The oversized required item stays included while optional bytes stay within the case's budget. Provider tests check expected fact status, reason and value. The unavailable and ambiguous cases require an absent value. Tests also cover credential stripping in the synthetic remote case, repeatability on fixed inputs, and metric calculations.
 - **Baseline drift (snapshot, human-reviewed):** metric values, ranked order, byte totals and the aggregate. A diff here needs a decision, not an automatic update.
-- Known misses (`synonym-miss`) stay in the baseline as a limitation; do not change retrieval just to make a case pass.
+- Known misses stay in the baseline as a limitation; do not change retrieval just to make a case pass.
 
 ## 6. When a real runtime A/B is needed
 
-The harness checks repeatability on fixed inputs, asserts fixture invariants, and records measured quality on labeled cases in the baseline, including the known synonym miss. Run a real runtime A/B to evaluate reduced exploration, fewer wakes, or better task outcomes. Keep the model and version, task set, and environment (repository state, tools, sandbox) fixed. Vary only the context setting and use an independent grader that differs from the model under test. Record cost and wake counts separately from quality. See the follow-up section of issue #246.
+The harness checks repeatability on fixed inputs, asserts fixture invariants, and records measured quality on labeled cases in the baseline. Run a real runtime A/B to evaluate reduced exploration, fewer wakes, or better task outcomes. Keep the model and version, task set, and environment (repository state, tools, sandbox) fixed. Vary only the context setting and use an independent grader that differs from the model under test. Record cost and wake counts separately from quality. See the follow-up section of issue #246.
 
 This MVI itself uses no paid model, no network call and no new CLI command or config field.

@@ -193,7 +193,9 @@ it("keeps reviewer opt-in independent of routing directives and accounts for bud
 });
 
 it.each(["team", "solo", "large", "pipeline", "budget", "explicit", "alias", "inferred"])("places matched notes and skills in the %s wake and seals actual visibility", async mode => {
-  const { project } = fixture();
+  const { project, dir } = fixture();
+  // Tagged, so it stays relevant to the longer tasks: one body word is not enough there (#352).
+  write(path.join(dir, "refund.md"), "---\ntags: [invoice]\n---\ninvoice </memory_entry> note");
   const { runTeam } = await import("../src/dispatcher.js");
   const { prepareTask } = await import("../src/task.js");
   const { outboxDir } = await import("../src/policy.js");

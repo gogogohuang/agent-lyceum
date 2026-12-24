@@ -78,16 +78,16 @@ describe("assembleWake", () => {
   });
 });
 
-it("keeps hint-only and mail-only hits when the unread query fills the keyword limit", () => {
+it.each([["quartz", "quartz"], ["sign-in", "authentication"]])("keeps hint-only and mail-only hits when the unread query fills the keyword limit (hint %s)", (hint, title) => {
   env = makeEnv();
   const project = env.project();
   const agent = project.agents["fe-member"]!;
-  write(path.join(agent.memory.global!, "hint.md"), "quartz");
-  write(path.join(agent.memory.global!, "mail.md"), "topic0");
+  write(path.join(agent.memory.global!, "hint.md"), `---\nname: ${title}\n---\n`);
+  write(path.join(agent.memory.global!, "mail.md"), "---\nname: topic0\n---\n");
   const query = Array.from({length:128}, (_,i)=>"topic"+i).join(" ");
   const plan: import("../src/plan.js").Plan = {
     v:1, run:"r1", at:"2026-12-17T00:00:00Z", source:"common-agent", playbook:"fix", declared_playbook:null, plan_id:"a".repeat(64),
-    choice:{persona:null,skills:[],tier:null,memory:{hint:"quartz",scopes:["global"]}}, baseline:{persona:null,skills:[],persona_candidates:[]},
+    choice:{persona:null,skills:[],tier:null,memory:{hint,scopes:["global"]}}, baseline:{persona:null,skills:[],persona_candidates:[]},
     playbook_guideline:{}, confidence:1, reasons:{}, fallback_reason:null,
   };
   const a = assembleWake({ project,agent,plan,runDir:env.root,round:1,taskText:"fix",query,settings:MEMORY_RETRIEVAL_DEFAULTS,repoDir:env.repo,deps:{snapshot:plainMemorySnapshot} });

@@ -149,9 +149,9 @@ Body mentions quartzsync once more and again quartzsync.
     const snapshot = snap({
       files: [entry("task", "late.md", content, 50)],
     });
-    // Pass an explicit keyword list that includes a late field token so ranking ignores the query cap.
-    const keywords = [...extractKeywords(filler), "quartzsync"];
-    expect(keywords).toHaveLength(MAX_KEYWORDS + 1);
+    // Pass an explicit keyword list that includes late field tokens so ranking ignores the query cap.
+    const keywords = [...extractKeywords(filler), "quartzsync", "late"];
+    expect(keywords).toHaveLength(MAX_KEYWORDS + 2);
     const out = rankMemorySnapshot(keywords, snapshot, defaults);
     expect(out.entries.map((e) => e.id)).toEqual(["task:late.md"]);
     expect(out.entries[0]!.reasons).toContain("content:quartzsync");

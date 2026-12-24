@@ -88,7 +88,8 @@ Each expected item gets one outcome:
 | `reference` | offered as a handle; the caller reads it on demand with `get()` |
 | `budget_excluded` | in the top K, dropped by the optional byte budget |
 | `outside_k` | explored and scored, ranked below K |
-| `not_matched` | explored, no query term matched (stale files also land here, because they are dropped before scoring) |
+| `low_confidence` | explored and matched, but on too few body words; dropped by the minimum relevance (#352) |
+| `not_matched` | explored, no query term matched, or generic Chinese words only (stale files also land here, because they are dropped before scoring) |
 | `not_explored` | no authorized source covers the file |
 | `unknown` | the evidence does not say |
 
@@ -134,6 +135,8 @@ Everything else (metric changes, ranking changes, `irrelevant` hits, newly fixed
 ## 8. Baseline (generated on `f9911cd`, #346 not merged)
 
 Observed values, not expected ones. 14 of 22 cases pass.
+
+This section describes the first baseline. The committed `report.json` was regenerated after #346 and passes 18 of 22. #352 leaves that file unchanged and passes 20 of 22; its [per-case comparison (Traditional Chinese)](ctx-tool-352-relevance.md) uses it as the fixed starting point.
 
 | Group | Pass | P@5 | R@5 | MRR | Post-budget recall | Required coverage | Misretrieval rate |
 |---|---|---|---|---|---|---|---|
