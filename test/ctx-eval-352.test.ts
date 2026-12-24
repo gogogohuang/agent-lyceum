@@ -72,16 +72,18 @@ const delivery = (variant: Variant, id: string) => {
 };
 const passing = (variant: Variant, set: "fixed" | "extra") => reports[variant][set].cases.filter((r) => r.status === "pass").map((r) => r.id);
 
-beforeAll(async () => {
-  const n = CTX_EVAL_CASES.length;
-  for (const name of NAMES) {
+// macOS spawns helpers for filesystem operations. Give each independent evaluation
+// its own timeout so adding a variant cannot exhaust the budget for the others.
+for (const name of NAMES) {
+  beforeAll(async () => {
+    const n = CTX_EVAL_CASES.length;
     seen[name] = await observeAll(ALL, VARIANTS[name]);
     reports[name] = {
       fixed: normalize(buildReport(CTX_EVAL_CASES, seen[name].slice(0, n), null)),
       extra: normalize(buildReport(RELEVANCE_CASES, seen[name].slice(n), null, answers)),
     };
-  }
-}, 600_000);
+  }, 300_000);
+}
 
 const summary = (r: EvalReport) => {
   const { pass, cases, metrics, noRelevantMisRetrieval, forbiddenHits, outcomes, optionalBytes } = r.aggregate.all;
