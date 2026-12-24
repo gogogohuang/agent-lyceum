@@ -95,10 +95,16 @@ describe("tidy of the proposals (spec 30, D-12)", () => {
   };
 
   it("rolls everything back when a still-pending proposal is archived", () =>
-    rolledBack("pending", (arc, at) => (archiveFile(arc, "decisions/x"), fs.renameSync(at("decisions", "ab12cd34-wait"), path.join(arc, "decisions", "ab12cd34-wait.md"))), /not decided more than 30 days ago/));
+    rolledBack("pending", (arc, at) => {
+      archiveFile(arc, "decisions/x");
+      fs.renameSync(at("decisions", "ab12cd34-wait"), path.join(arc, "decisions", "ab12cd34-wait.md"));
+    }, /not decided more than 30 days ago/));
 
   it("rolls everything back when a proposal decided only days ago is archived", () =>
-    rolledBack("recent", (arc, at) => (archiveFile(arc, "lessons/x"), fs.renameSync(at("lessons", "ab12cd34-recent"), path.join(arc, "lessons", "ab12cd34-recent.md"))), /not decided more than 30 days ago/));
+    rolledBack("recent", (arc, at) => {
+      archiveFile(arc, "lessons/x");
+      fs.renameSync(at("lessons", "ab12cd34-recent"), path.join(arc, "lessons", "ab12cd34-recent.md"));
+    }, /not decided more than 30 days ago/));
 
   it("rolls everything back when a proposal is edited, even a legitimate archive in the same wake", () =>
     rolledBack(

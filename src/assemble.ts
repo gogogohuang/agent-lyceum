@@ -145,8 +145,8 @@ function inferPersona(task: string, candidates: PersonaCandidate[], inputs: Pers
     const c = byName.get(name)!;
     // Skills alone do not define a matching rule. Invalid metadata still disables inference.
     const eligible = meta ? !meta.scope.length && !meta.keywords.length : !rejected.has(name);
-    const read = eligible && c.descriptionFile && readRegularFileCappedNoFollow(c.descriptionFile, 4096);
-    return { name, text: read && read.ok ? read.buf.toString("utf8") : "" };
+    const read = eligible && c.descriptionFile ? readRegularFileCappedNoFollow(c.descriptionFile, 4096) : undefined;
+    return { name, text: read?.ok ? read.buf.toString("utf8") : "" };
   });
   const query = terms(task);
   return descriptionScores(query, descriptions, domain(new Set(query)), "persona");

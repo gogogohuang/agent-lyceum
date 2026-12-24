@@ -174,7 +174,7 @@ export function resolveProject(home: string, name: string): ResolvedProject {
  */
 export function resolveMemoryRetrievalSettings(project: ResolvedProject): MemoryRetrievalSettings | null {
   const raw = project.dispatcher.memory_retrieval;
-  if (!raw || raw.enabled !== true) return null;
+  if (raw?.enabled !== true) return null;
   return {
     topK: raw.top_k ?? MEMORY_RETRIEVAL_DEFAULTS.topK,
     weights: {

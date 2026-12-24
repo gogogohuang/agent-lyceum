@@ -9,13 +9,13 @@ afterEach(() => env?.cleanup());
 function setMemoryRetrieval(block: string): void {
   env.editProjectYaml((t) =>
     t.includes("memory_retrieval:")
-      ? t.replace(/\n  memory_retrieval:[\s\S]*?(?=\n  [a-z_]+:|\nagents:)/, `\n  memory_retrieval:\n${block}`)
+      ? t.replace(/\n {2}memory_retrieval:[\s\S]*?(?=\n {2}[a-z_]+:|\nagents:)/, `\n  memory_retrieval:\n${block}`)
       : t.replace("wake_timeout_sec: 600", `wake_timeout_sec: 600\n  memory_retrieval:\n${block}`),
   );
 }
 
 function clearMemoryRetrieval(): void {
-  env.editProjectYaml((t) => t.replace(/\n  memory_retrieval:[\s\S]*?(?=\n  [a-z_]+:|\nagents:)/, "\n"));
+  env.editProjectYaml((t) => t.replace(/\n {2}memory_retrieval:[\s\S]*?(?=\n {2}[a-z_]+:|\nagents:)/, "\n"));
 }
 
 describe("dispatcher.memory_retrieval config", () => {

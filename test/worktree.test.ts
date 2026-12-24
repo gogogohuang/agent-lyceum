@@ -182,7 +182,7 @@ describe("planWorkspace", () => {
       env = makeEnv();
       initGitRepo(env.repo);
       let called = 0;
-      expect(planWorkspace(env.project(), undefined, { fetch: () => (called++, { ok: false }) })).toEqual({ mode: "worktree", leadWorktree: true });
+      expect(planWorkspace(env.project(), undefined, { fetch: () => { called++; return { ok: false }; } })).toEqual({ mode: "worktree", leadWorktree: true });
       expect(called).toBe(0);
     });
 
@@ -254,7 +254,7 @@ describe("planWorkspace", () => {
     it("stays shared, without fetching, when the repo cannot be isolated", () => {
       env = makeEnv();
       let called = 0;
-      const runner: GitRunner = () => (called++, { ok: false });
+      const runner: GitRunner = () => { called++; return { ok: false }; };
       expect(planWorkspace(env.project(), undefined, { fetch: runner }).mode).toBe("shared");
       env.cleanup();
       env = makeEnv();

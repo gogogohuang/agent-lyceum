@@ -267,7 +267,7 @@ export function macProbe(repo:string,overlay:Overlay,oracle:Oracle): IsolatedPro
       const passed = child.status===0;
       const expected = r.names.map(name=>{
         const pair = oracle[name];
-        if(!pair || !pair.pass.trim() || !pair.fail.trim() || pair.pass===pair.fail) throw Error("Missing oracle");
+        if(!pair?.pass.trim() || !pair.fail.trim() || pair.pass===pair.fail) throw Error("Missing oracle");
         return passed?pair.pass:pair.fail;
       }).join("");
       requireValid(child.stdout.equals(Buffer.from(expected)),"Unexpected probe output");

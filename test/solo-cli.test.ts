@@ -75,7 +75,7 @@ describe("one-agent projects", { timeout: 60_000 }, () => {
       { agent: "lead", fail: "rate_limit" },
       { agent: "lead", mail: [{ type: "done", outcome: "completed" }] },
     ] }, { noCodex: true });
-    env.editProjectYaml((y) => y.replace(/  fe-member:[\s\S]*$/, "    fallback: [{ model: haiku }]\n"));
+    env.editProjectYaml((y) => y.replace(/ {2}fe-member:[\s\S]*$/, "    fallback: [{ model: haiku }]\n"));
     const r = t.sync(["run", "x", "-p", "demo"]);
     expect(r).toMatchObject({ code: 0, out: expect.stringContaining("solo: lead") });
     const runs = env.project().paths.runs;

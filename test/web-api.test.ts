@@ -60,7 +60,7 @@ function call(method: string, url: string, body?: unknown, raw?: Buffer) {
       out.body += chunk ?? "";
     },
   } as unknown as ServerResponse;
-  return handleApi(req, res, new URL(url, "http://127.0.0.1:8787"), deps).then((handled) => ({ handled, status: out.status, headers: out.headers, json: out.body ? (JSON.parse(out.body) as Record<string, any>) : {} }));
+  return handleApi(req, res, new URL(url, "http://127.0.0.1:8787"), deps).then((handled) => ({ handled, status: out.status, headers: out.headers, json: out.body ? (JSON.parse(out.body) as Record<string, unknown>) : {} }));
 }
 
 describe("POST /api/cmd/:id", () => {
@@ -274,7 +274,7 @@ describe("decisions routes", () => {
   it("lists decisions per project and reads one; unknown ids answer 404", async () => {
     const list = await call("GET", "/api/decisions");
     expect(list.status).toBe(200);
-    expect(list.json.projects[0]).toMatchObject({ project: "web", decisions: [{ id: "d1" }] });
+    expect((list.json.projects as unknown[])[0]).toMatchObject({ project: "web", decisions: [{ id: "d1" }] });
     const one = await call("GET", "/api/decision?project=web&id=d1");
     expect(one.status).toBe(200);
     expect(one.json.markdown).toBe("why");

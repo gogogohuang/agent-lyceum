@@ -71,12 +71,10 @@ verify_done: {version: 1, kind: implementation, scope: [src], checks: [unit], fi
     expect(loadRunState(runDir).verify_done!.snapshotId).toBeUndefined();
     return;
   }
-  {
-    await expect(running).rejects.toThrow("interrupted");
-    setFaultHook(undefined);
-    running = runTeam({ project, runDir, evidenceLease, resume: loadRunState(runDir),
-      invoker: async () => { throw Error("Unexpected wake"); } });
-  }
+  await expect(running).rejects.toThrow("interrupted");
+  setFaultHook(undefined);
+  running = runTeam({ project, runDir, evidenceLease, resume: loadRunState(runDir),
+    invoker: async () => { throw Error("Unexpected wake"); } });
   expect((await running).outcome).toBe("completed");
   const marker = loadRunState(runDir).verify_done!;
   const snapshot = () => readSnapshot(fs.realpathSync(runDir), marker);
