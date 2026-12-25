@@ -262,8 +262,12 @@ describe("D-16: waiting mail never ends the run silently and never loops", () =>
   const rateLimitPrimary = (inner: Script): Script => async (w, world) => (w.agent === "fe-member" && w.n === 1 && !w.i.agent.model ? rateLimited : inner(w, world));
 
   it("T-D16-3: held only because the model cools down: it waits, then opens a new instance; no stall failure", async () => {
-    world = newWorld(withBackup(2));
-    const s = await run(world, rateLimitPrimary(coolingScript()));
+    world = newWorld(withBackup(60));
+    // The wait moves the clock instead of real time, so a slow machine cannot outlive the cooldown before the wait starts.
+    const realNow = Date.now.bind(Date);
+    let skipped = 0;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => realNow() + skipped);
+    const s = await run(world, rateLimitPrimary(coolingScript()), { sleep: async (ms) => { skipped += ms; } }).finally(() => clock.mockRestore());
     expect(s.endReason).toBe("done");
     expect(roles()).toEqual(["fe-member", "fe-member--2"]);
     expect(logEvents(world, "held_wait")).toHaveLength(1);
