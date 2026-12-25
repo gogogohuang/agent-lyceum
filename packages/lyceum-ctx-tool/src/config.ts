@@ -1,8 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
+import type { ContextDiagnostic } from "./core.js";
 import { z } from "zod";
 import { runDarwinAuthorizedOperation } from "./core/memory-retrieval-darwin.js";
 import { type AuthorizedRequest, runPinnedOperation } from "./core/memory-retrieval-fs.js";
+import { trimPartialUtf8 } from "./core/utf8.js";
 
 export const DEFAULT_OPTIONAL_BYTES = 8000;
 export const MAX_FILE_BYTES = 1024 * 1024;
@@ -248,4 +250,48 @@ export function loadContextConfig(request: ContextRequest) {
     throw new ContextInputError("Unknown context scope");
   }
   return { config, configFile, discovered, discoveryDiagnostics };
+}
+
+export type Source = ContextSourceConfig & { directory: string };
+
+export function sources(state: ReturnType<typeof loadContextConfig>): Source[] {
+  return state.config.sources.map((source) => ({ ...source, directory: state.config.roots[source.root]! }));
+}
+
+export function allowed(request: ContextRequest, source: Source): boolean {
+  return !request.scopes || request.scopes.includes(source.scope);
+}
+
+export function issue(source: Source, reason: string, error = source.required): ContextDiagnostic {
+  return {
+    code: reason,
+    source: source.id,
+    severity: error ? "error" : "warning",
+    message: `${source.id}: ${reason}`,
+  };
+}
+
+export function readText(source: Source, components: string[], limit: number) {
+  const read = authorizedOperation({ root: source.directory, kind: "read", components, limit });
+  if (!read.ok) {
+    return { diagnostics: [issue(source, read.reason === "identity_changed" ? "missing_or_changed" : read.reason)] };
+  }
+  if (read.kind !== "read") throw new Error("Unexpected file reader response");
+  const buf = Buffer.from(read.base64, "base64");
+  try {
+    const content = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
+      .decode(read.truncated ? trimPartialUtf8(buf) : buf);
+    return {
+      content, truncated: read.truncated,
+      diagnostics: read.truncated ? [issue(source, "file_truncated")] : [],
+    };
+  } catch {
+    return { diagnostics: [issue(source, "invalid_utf8")] };
+  }
+}
+
+export function validMemoryFile(file: string): boolean {
+  const components = relativeComponents(file);
+  return !!components && components.every((part) => !part.startsWith(".")) &&
+    file.endsWith(".md") && !components.includes("MEMORY.md");
 }

@@ -94,7 +94,7 @@ export type MemorySkips = Partial<Record<MemorySkip, number>>;
 
 export type MemoryRead =
   | { ok: true; buf: Buffer; mtimeMs: number; /** Full stat precision; sort key only, never serialized. Absent in fake reads: derived from mtimeMs. */ mtimeNs?: bigint; truncated: boolean }
-  | { ok: false; reason: MemoryReadSkip };
+  | { ok: false; reason: MemoryReadSkip; /** Opening the file showed that it does not exist. */ missing?: true };
 
 export interface MemorySnapshot {
   indexes: (MemorySource & { buf: Buffer })[];
@@ -478,7 +478,8 @@ export function parseMemoryFrontmatter(buf: Buffer, truncated: boolean): Frontma
 
   let doc: ReturnType<typeof YAML.parseDocument>;
   try {
-    doc = YAML.parseDocument(header, { uniqueKeys: true });
+    // The parser prints warnings with the text they are about, also for notes the caller may not read.
+    doc = YAML.parseDocument(header, { uniqueKeys: true, logLevel: "error" });
   } catch {
     return { kind: "invalid" };
   }
@@ -762,26 +763,8 @@ function excerptOf(
   return { excerpt: cut.toString("utf8"), excerptTruncated: true };
 }
 
-/**
- * Rank an admitted memory snapshot. Does not open files or mutate `snapshot`.
- * Empty `keywords` yields no entries and copies scan/skip metadata.
- * `names` are the query's proper names from {@link distinctNames}; keywords have lost their case. They only decide which
- * entries qualify, never a score.
- */
-export function rankMemorySnapshot(
-  keywords: readonly string[],
-  snapshot: MemorySnapshot,
-  settings: MemoryRetrievalSettings,
-  names: readonly string[] = [],
-): MemoryRetrievalRankResult {
-  const skips = copySkips(snapshot.skips);
-  const scanTruncated = snapshot.scanTruncated;
-  const uniqueKeywords = dedupeKeywords(keywords);
-
-  if (uniqueKeywords.length === 0) {
-    return { entries: [], candidates: 0, scanTruncated, skips };
-  }
-
+/** Readable notes that are neither invalidated nor invalid, grouped the way supersession resolves them. */
+function candidatesBySource(snapshot: MemorySnapshot, skips: MemorySkips): Map<string, RankCandidate[]> {
   const bySource = new Map<string, RankCandidate[]>();
   const titlesBySource = indexTitlesBySource(snapshot.indexes);
 
@@ -814,6 +797,44 @@ export function rankMemorySnapshot(
     list.push(cand);
     bySource.set(key, list);
   }
+  return bySource;
+}
+
+/** The body of an admitted note: its text without frontmatter. */
+export function noteBody(buf: Buffer, truncated: boolean): string {
+  const parsed = parseMemoryFrontmatter(buf, truncated);
+  return parsed.kind === "invalid" ? "" : parsed.body;
+}
+
+/** Every note that ranking may return, whatever the query: valid, current and not superseded. */
+export function admittedNotes(snapshot: MemorySnapshot) {
+  const skips = copySkips(snapshot.skips);
+  const notes = [...candidatesBySource(snapshot, skips).values()].flatMap(filterSuperseded)
+    .map(({ scope, rel, path, body, readTruncated }) => ({ scope, rel, path, body, truncated: readTruncated }));
+  return { notes, skips };
+}
+
+/**
+ * Rank an admitted memory snapshot. Does not open files or mutate `snapshot`.
+ * Empty `keywords` yields no entries and copies scan/skip metadata.
+ * `names` are the query's proper names from {@link distinctNames}; keywords have lost their case. They only decide which
+ * entries qualify, never a score.
+ */
+export function rankMemorySnapshot(
+  keywords: readonly string[],
+  snapshot: MemorySnapshot,
+  settings: MemoryRetrievalSettings,
+  names: readonly string[] = [],
+): MemoryRetrievalRankResult {
+  const skips = copySkips(snapshot.skips);
+  const scanTruncated = snapshot.scanTruncated;
+  const uniqueKeywords = dedupeKeywords(keywords);
+
+  if (uniqueKeywords.length === 0) {
+    return { entries: [], candidates: 0, scanTruncated, skips };
+  }
+
+  const bySource = candidatesBySource(snapshot, skips);
 
   const rules = activeRules();
   const aliasGroups = rules.aliases ? ALIAS_GROUPS.filter((g) => g.some((t) => uniqueKeywords.includes(t))) : [];

@@ -5,7 +5,7 @@ set -euo pipefail
 suites=(
   # Darwin filesystem helper, symlinks, permissions and case folding
   memory-retrieval-darwin memory-retrieval-fs memory-retrieval memory-retrieval-wiring
-  context-candidates context-parity lyceum-ctx-tool package-distribution ctx-eval
+  context-candidates context-parity lyceum-ctx-tool lyceum-ctx-tool-audit package-distribution ctx-eval
   fs-util path-containment instances-containment doctor-instances shared-memory skills wake-metrics-read
   # Seatbelt, local binding and evidence capture
   isolation sandbox-misc sandbox-run sandbox-allowances policy-readonly

@@ -69,6 +69,18 @@ try {
   assert.deepEqual(sdk, { brief: brief.items, matches: search.matches, content: retrieved.content });
   console.log(`Executed SDK example; CLI brief/search/get parity (${search.matches.length} matches, first ${hit.file})`);
 
+  fs.writeFileSync(path.join(scratch, "audit.mts"), `
+import { audit, type AuditReport } from "lyceum-ctx-tool";
+const report: AuditReport = audit({ tasks: [${JSON.stringify(query)}] });
+process.stdout.write(JSON.stringify(report));
+`);
+  compile("audit.mts");
+  const withoutTimings = ({ durationMs: _, ...report }) => report;
+  const audited = JSON.parse(execute(process.execPath, [path.join(scratch, "audit.mjs")], { cwd: workspace, encoding: "utf8" }));
+  assert.deepEqual(withoutTimings(run("audit", "--task", query)), withoutTimings(audited));
+  assert(audited.tasks[0].onDemand.some((reference) => reference.handle === hit.handle));
+  console.log(`CLI/SDK audit parity (${audited.findings.length} findings)`);
+
   fs.writeFileSync(path.join(scratch, "contract.mts"), `
 import assert from "node:assert/strict";
 import fs from "node:fs";

@@ -18,6 +18,8 @@ import {
   type MemorySkips,
   type RetrievedMemory,
   type MemoryRetrievalRules,
+  type MemorySnapshot,
+  admittedNotes,
   matchableTerms,
   memoryRetrievalRulesForEval,
   rankMemorySnapshot,
@@ -26,7 +28,10 @@ import {
 import {
   type AuthorizedRequest,
   type AuthorizedResult,
+  type Exclusion,
+  exclusionMatcher,
   runPinnedOperation,
+  snapshotMemoryRoots,
   snapshotMemoryRootsDarwin,
 } from "./memory-retrieval-fs.js";
 
@@ -223,6 +228,72 @@ export function runDarwinAuthorizedOperation(request: AuthorizedRequest): Author
   return { ok: false, reason: "io" };
 }
 
+/** Note bytes one snapshot keeps; base64 of this stays inside the helper's output buffer. */
+export const MAX_SNAPSHOT_BYTES = 2 * 1024 * 1024;
+
+type WireNote = { rootIndex: number; rel: string; base64: string; truncated: boolean };
+
+/**
+ * Excluded files go first, so they neither supersede a note nor use up the size limit.
+ * Admission comes before that limit: a note cut by it must still supersede the ones that stay.
+ */
+function snapshotToWire(scanned: MemorySnapshot, roots: readonly MemoryRoot[], exclusion: Exclusion) {
+  const excluded = exclusionMatcher(exclusion);
+  const snapshot = { ...scanned, files: scanned.files.filter((file) => !excluded(file.path)) };
+  const { notes, skips } = admittedNotes(snapshot);
+  const admitted = new Set(notes.map((note) => note.path));
+  let bytes = 0;
+  let scanTruncated = snapshot.scanTruncated;
+  const files: WireNote[] = [];
+  for (const file of snapshot.files) {
+    if (!admitted.has(file.path)) continue;
+    bytes += file.read.buf.length;
+    if (bytes > MAX_SNAPSHOT_BYTES) {
+      scanTruncated = true;
+      break;
+    }
+    const rootIndex = roots.findIndex((root) => root.scope === file.scope && path.join(root.dir, file.rel) === file.path);
+    files.push({ rootIndex, rel: file.rel, base64: file.read.buf.toString("base64"), truncated: file.read.truncated });
+  }
+  return { files, scanTruncated, skips };
+}
+
+/** The admitted notes of the bounded memory scanner, without indexes, through the helper on macOS. */
+export function snapshotAuthorizedNotes(roots: readonly MemoryRoot[], exclusion: Exclusion): MemorySnapshot {
+  let wire: ReturnType<typeof snapshotToWire> | undefined;
+  if (process.platform === "darwin") {
+    const raw = callHelper({ snapshot: roots, exclusion });
+    try {
+      wire = raw ? JSON.parse(raw) as typeof wire : undefined;
+    } catch {
+      // A partial response is an I/O error.
+    }
+  } else {
+    wire = snapshotToWire(snapshotMemoryRoots(roots), roots, exclusion);
+  }
+  if (!wire) return { indexes: [], files: [], scanTruncated: true, skips: { io: 1 } };
+  const files = wire.files.flatMap(({ rootIndex, rel, base64, truncated }) => {
+    const root = roots[rootIndex];
+    if (!root || !validRel(rel)) return [];
+    const read = { ok: true as const, buf: Buffer.from(base64, "base64"), mtimeMs: 0, truncated };
+    return [{ scope: root.scope, rel, path: path.join(root.dir, rel), read }];
+  });
+  return { indexes: [], files, scanTruncated: wire.scanTruncated, skips: wire.skips };
+}
+
+/** Several authorized operations in one helper process. */
+export function runAuthorizedOperations(requests: readonly AuthorizedRequest[]): AuthorizedResult[] {
+  if (process.platform !== "darwin") return requests.map((request) => runPinnedOperation(request));
+  const raw = requests.length ? callHelper({ operations: requests }) : undefined;
+  try {
+    const parsed = raw ? JSON.parse(raw) as AuthorizedResult[] : [];
+    if (parsed.length === requests.length) return parsed;
+  } catch {
+    // A partial response is an I/O error.
+  }
+  return requests.map(() => ({ ok: false, reason: "io" }));
+}
+
 function toWire(ranked: MemoryRetrievalRankResult, keywords: readonly string[], roots: readonly MemoryRoot[]): WireResult {
   const indexOf = new Map(matchableTerms(keywords).map((k, i) => [k, i]));
   return {
@@ -264,11 +335,21 @@ function helperMain(): void {
   } catch {
     process.exit(2);
   }
-  let input: { operation?: AuthorizedRequest; roots?: MemoryRoot[]; keywords?: string[]; names?: string[]; settings?: MemoryRetrievalSettings; evalRules?: Partial<MemoryRetrievalRules> };
+  let input: { snapshot?: MemoryRoot[]; exclusion?: Exclusion; operations?: AuthorizedRequest[]; operation?: AuthorizedRequest; roots?: MemoryRoot[]; keywords?: string[]; names?: string[]; settings?: MemoryRetrievalSettings; evalRules?: Partial<MemoryRetrievalRules> };
   try {
     input = JSON.parse(raw) as typeof input;
   } catch {
     process.exit(2);
+  }
+  if (input.snapshot) {
+    if (!input.exclusion) process.exit(2);
+    const snapshot = snapshotMemoryRootsDarwin(input.snapshot);
+    process.stdout.write(JSON.stringify(snapshotToWire(snapshot, input.snapshot, input.exclusion)));
+    return;
+  }
+  if (input.operations) {
+    process.stdout.write(JSON.stringify(input.operations.map((operation) => runPinnedOperation(operation, true))));
+    return;
   }
   if (input.operation) {
     process.stdout.write(JSON.stringify(runPinnedOperation(input.operation, true)));

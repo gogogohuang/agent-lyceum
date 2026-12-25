@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { Command, CommanderError, Option } from "commander";
 import {
+  audit,
   ContextInputError,
   type ContextConfig,
   type ContextRequest,
@@ -26,6 +27,7 @@ interface Options {
   maxBytes?: string;
   compact?: boolean;
   loaded?: string[];
+  task?: string[];
 }
 
 function append(value: string, values: string[] = []): string[] {
@@ -89,16 +91,34 @@ function loaded(values: readonly string[] | undefined) {
 
 /** Indented code blocks keep retrieved text literal in the Markdown format. */
 function literal(value: string): string {
-  return value.split("\n").map((line) => `    ${line}`).join("\n");
+  // A lone CR ends a line in Markdown too.
+  return `    ${value.replace(/\r\n|\r|\n/g, "$&    ")}`;
 }
 
 type Brief = ReturnType<typeof resolve>;
 type Search = ReturnType<typeof search>;
 type Get = ReturnType<typeof get>;
 type Inspect = ReturnType<typeof inspect>;
-type Result = Brief | Search | Get | Inspect;
+type Audit = ReturnType<typeof audit>;
+type Result = Brief | Search | Get | Inspect | Audit;
+
+function auditMarkdown(report: Audit): string {
+  const block = (value: unknown) => literal(JSON.stringify(value, null, 2));
+  return [
+    `### Audit — schema ${report.schemaVersion}, selected by ${report.selectedBy}`,
+    ...report.tasks.map((task, index) => `## Task ${index + 1}\n\n${block(task)}`),
+    "## Findings",
+    ...(report.findings.length ? report.findings.map((finding) => [
+      `### ${finding.code} (${finding.certainty})`,
+      block({ ...finding, evidence: finding.evidence.map(({ snippet: _, ...location }) => location) }),
+      ...finding.evidence.flatMap((item) => item.snippet === undefined ? [] : [literal(item.snippet)]),
+    ].join("\n\n")) : ["No findings."]),
+    `## Diagnostics\n\n${block(report.diagnostics)}`,
+  ].join("\n\n");
+}
 
 function markdown(result: Result): string {
+  if ("schemaVersion" in result) return auditMarkdown(result);
   if ("items" in result) {
     const sections = result.items.map((item) => {
       const heading = item.classification === "data" ? "Memory reference (data)" : "Context";
@@ -190,6 +210,15 @@ program.command("get <handle>")
   .action((handle: string, local: Options, cmd: Command) => {
     const opts = { ...cmd.optsWithGlobals<Options>(), ...local };
     emit(get({ ...request(opts), handle, maxBytes: maxBytes(opts) }), opts.format);
+  });
+
+program.command("audit")
+  .description("Report selected context and problems in the authorized sources, without writing")
+  .option("--task <text>", "representative task (repeatable, at least one)", append)
+  .option("--max-bytes <bytes>", "optional-context byte budget")
+  .action((local: Options, cmd: Command) => {
+    const opts = { ...cmd.optsWithGlobals<Options>(), ...local };
+    emit(audit({ ...request(opts), tasks: opts.task ?? [], maxBytes: maxBytes(opts) }), opts.format);
   });
 
 program.command("inspect")

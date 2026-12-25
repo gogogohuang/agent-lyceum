@@ -70,7 +70,7 @@ There are three kinds of source:
 | The topic, not the location | `search --compact`, then `get` the match you need. |
 | Neither the rules nor the background | `brief`. Add `--loaded` for rules you already hold. |
 
-## The four commands
+## The query commands
 
 Each example below starts with `npx lyceum-ctx-tool@latest`, which is left out.
 
@@ -136,6 +136,47 @@ get 'ctx1:decisions:5A3liIx9t35LCsHcWgA4kT:cmV0cnktaml0dGVyLm1k' --max-bytes 409
 
 Reads the current file behind a handle and returns `content`, `bytes` and `truncated`. Take handles from `search` or `brief`. Do not build them by hand.
 
+### audit
+
+```sh
+audit --task 'fix the retry limit' --task 'write the release notes'
+```
+
+Reports what `lyceum-ctx-tool` would select for one or more representative tasks, and which problems the authorized sources have. It needs no Lyceum installation, calls no model and writes nothing. Repeat `--task`; `--max-bytes` sets the optional budget as in `brief`. The SDK form is `audit({ tasks, maxBytes, cwd, config, scopes })`. The JSON is the SDK result (schema version 1), apart from `durationMs`. `--format markdown` renders the same report.
+
+| Field | Content |
+|---|---|
+| `schemaVersion` | `1` |
+| `selectedBy` | `lyceum-ctx-tool`. The report says what this tool selects, never what a native agent loaded. |
+| `tasks[]` | `task`; `direct` (`source`, `kind`, `location`, `bytes`); `onDemand` (`source`, `file`, `handle`, `bytes`); `excluded` (`source`, `reason`, `bytes`, and `file` or `handle` where known); `budget` (`optionalLimit`, `requiredBytes`, `optionalBytes`, `totalBytes`) |
+| `findings[]` | `code`, `certainty` (`confirmed` or `needs_review`), `sources`, `evidence` (`source`, `file`, `startLine`, `endLine`, `snippet`), `reason`, and where they apply `taskIndex` (position in `tasks`), `path`, `bytes` |
+| `diagnostics[]` | The same diagnostics as `brief`, plus `audit_truncated` when a limit cut the analysis, and `scope_overlap` when an admitted rules file also belongs to a source the scope filter excludes. Such a file is counted in `budget`, as in `brief`, but not analysed or named. If the budget leaves it out, it appears in `excluded` by id with the reason `scope_overlap`. |
+| `durationMs` | Timing |
+
+`location`, `file` and `path` are relative: to the source's root, except that `path` of a `stale_path` or `path_unknown` finding is the reference as written. A source that the scope filter leaves out, or whose file is not safe to read (such as a symlink), is named by id and reason only.
+
+| Code | Certainty | Meaning |
+|---|---|---|
+| `required_rule_missing` | confirmed | A source configured as required is missing, not completely readable or excluded by scope |
+| `required_rules_unknown` | needs_review | No required rules source is configured or discovered, so none is known to be missing |
+| `required_over_budget` | confirmed | Required content exceeds the budget (`bytes.limit`, `bytes.required`). It is still delivered in full. |
+| `optional_over_budget` | confirmed | The budget leaves optional items out (`bytes.limit`, `bytes.excluded`) |
+| `duplicate_block` | confirmed | The same paragraph or list block, after whitespace and bullet normalization, appears more than once across admitted rules and memory. Blocks under 40 characters are ignored. |
+| `stale_path` | confirmed for a link, otherwise needs_review | A referenced file does not exist. A broken link whose path exists under another root is needs_review. A path in inline code can also be an example, a generated file or relative to another directory such as `src/`, so it needs a look. |
+| `path_unknown` | needs_review | A referenced path cannot be checked: it leaves the authorized roots, crosses a symlink, goes back through a directory (`a/../b`), changes while it is read, or a memory note names it and no rules or environment root stands for the repository |
+| `suspected_conflict` | needs_review | Two files have the same heading, or the same `label: value` label, with different content. Neither side is assumed right. |
+
+Findings are ordered by the code order above, then task, path and location. A path reference is a Markdown link target or an inline code path that contains a `/`, ends in a file extension and is not a URL, anchor, glob, placeholder, command or absolute path. A link is judged next to the file that contains it. An inline code path is also looked up under the roots of admitted rules and environment sources. Symlinks are not followed.
+
+Audit does not detect:
+
+- Conflicts that are only semantic, with no shared heading or label. They are left to the native agent. The two signals can also flag texts that do not conflict, such as repeated generic headings.
+- Problems in sources that `inspect` does not list: nested rule files, user-level settings, Skills and the `MEMORY.md` index. Superseded, invalidated and hidden notes are not analysed.
+- Paths outside links and inline code, bare file names in inline code, and anything inside code blocks or under `node_modules` and `dist`.
+- What a native agent actually loads.
+
+Limits: 100 findings, 20 locations per finding, 200 bytes per snippet, 1000 path checks, 2 MiB of memory notes and 64 KiB of each note, on top of the existing scan limits. Exit codes are the ones below: findings alone exit 0, a missing or empty task exits 2, and a required source that cannot be read completely exits 3.
+
 ## A typical session
 
 ```sh
@@ -166,6 +207,7 @@ Use the same flags with `get`.
 | `--config <file>` | Config file. Defaults to `.ctx/config.json`. |
 | `--format markdown` | Markdown output. JSON is the default. |
 | `--max-bytes <n>` | Limit the optional content, not the required rules. |
+| `--task <text>` | `audit` only: a representative task. Repeatable, at least one. |
 | `--compact` | `search` only: path, score and handle per match. |
 | `--loaded <file=sha256>` | `brief` only: omit rules you already hold. Repeatable. |
 | `--scope <scope>` | Admit only some scopes. Repeatable: `global`, `project`, `task`, `shared-global`, `shared-project`. |
