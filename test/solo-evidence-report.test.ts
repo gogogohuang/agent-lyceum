@@ -1,3 +1,4 @@
+import "./native-git.js";
 import { readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { Command } from "commander";

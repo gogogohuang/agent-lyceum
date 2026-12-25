@@ -1,3 +1,4 @@
+import "../../native-git.js";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
