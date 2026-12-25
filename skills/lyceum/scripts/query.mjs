@@ -28,9 +28,10 @@ function file(name, value, cwd) {
   if (!(name === "dir" ? s?.isDirectory() : s?.isFile())) refuse("missing_input", "Check --" + name);
   return absolute;
 }
-function command(key, fallback) {
-  const args = process.env[key] ? JSON.parse(process.env[key]) : ["npx", "--yes", fallback + "@latest"];
-  if (!Array.isArray(args) || !args.length || !args.every((a) => typeof a === "string" && a.length))
+function command(key) {
+  if (!process.env[key]) refuse("tool_unavailable", "Configure LYCEUM_CTX_CLI_JSON with the trusted absolute lyceum-ctx executable.");
+  const args = JSON.parse(process.env[key]);
+  if (!Array.isArray(args) || !args.length || !args.every((a) => typeof a === "string" && a.length && !a.includes("\0")) || !path.isAbsolute(args[0]))
     refuse("usage", "Check " + key);
   return args;
 }
@@ -98,7 +99,7 @@ async function readQuery(op, out, v) {
     return { layer, agent: v.agent ?? null, report: ly([...argv, "--project", name], { json: false }) };
   }
   if (op === "search" || op === "get") {
-    const ctx = command("LYCEUM_CTX_CLI_JSON", "lyceum-ctx-tool");
+    const ctx = command("LYCEUM_CTX_CLI_JSON");
     const key = op === "search" ? "query" : "handle";
     const input = required(key, v[key]);
     if (op === "get") {

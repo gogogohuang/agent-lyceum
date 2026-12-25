@@ -11,7 +11,7 @@ import path from "node:path";
 import readline from "node:readline/promises";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { Command } from "commander";
+import { Command, Option } from "commander";
 import { ConfigError, findProjectForCwd, flattenResolved, listProjects, loadGlobal, resolveProject, resolveProjectWithSources, type ResolvedProject, type SourceInfo } from "./config.js";
 import { openInEditor, prepareAnswers } from "./ask-answer.js";
 import { reviewedTidy } from "./reviewed-tidy.js";
@@ -36,6 +36,7 @@ import { saveRunState, loadRunState, newRunId, outcomeOf, pickRunName, resolveRu
 import { printRun } from "./run-print.js";
 import { exitCodeForOutcome, RUNTIMES, type Runtime } from "./schema.js";
 import { absPath, assertName, NAME_RE, projectPaths, resolveHome } from "./paths.js";
+import { applySimplePreset, detectEnvironment, planSimplePreset, type SimpleOptions } from "./simple-preset.js";
 import { addProject, initHome, removeProject } from "./scaffold.js";
 import { buildRunReport, buildStatusReport, buildTaskListReport, formatMonitor, formatRunDetail, formatStatusWithLog, formatTaskList, latestUnfinishedRun, listRuns, reopenCandidates, runIsAlive } from "./status.js";
 import { lintTaskContent, prepareTask, readTaskFile, taskMessageBody } from "./task.js";
@@ -120,11 +121,47 @@ function loadProject(projectOpt: string | undefined): ResolvedProject {
   return resolveProject(h, name);
 }
 
-program
-  .command("init")
+type PresetFlags = SimpleOptions & { preset?: string; dir?: string; dryRun?: boolean; json?: boolean };
+
+function presetOptions(command: Command): Command {
+  // Commander may reject a value before parsing a trailing --json.
+  if (process.argv.slice(2).includes("--json")) {
+    command.configureOutput({ outputError: message => console.log(JSON.stringify({ error: { code: "usage", message: message.trim() } })) });
+  }
+  return command
+    .addOption(new Option("--preset <preset>", "set up a Solo project").choices(["simple"]))
+    .addOption(new Option("--developer <runtime>", "runtime for the developer").choices(["codex", "claude-code"]))
+    .addOption(new Option("--reviewer <runtime>", "independent reviewer or none").choices(["codex", "claude-code", "none"]))
+    .option("--accept-runtime-access", "accept provider access without read isolation")
+    .option("--dry-run", "show the simple preset plan without writing")
+    .option("--json", "print the simple preset result as JSON");
+}
+
+async function simpleSetup(opts: PresetFlags, name?: string): Promise<void> {
+  const print = (data: object) => console.log(JSON.stringify(data, null, opts.json ? undefined : 2));
+  try {
+    const detected = await detectEnvironment(home(), opts.dir ?? process.cwd());
+    const plan = planSimplePreset(detected, { name: name ?? opts.name, developer: opts.developer, reviewer: opts.reviewer, acceptRuntimeAccess: opts.acceptRuntimeAccess });
+    if (opts.dryRun) return print(plan);
+    if (plan.error) {
+      process.exitCode = 1;
+      return print(plan);
+    }
+    print({ ...plan, ...applySimplePreset(plan) });
+  } catch (e) {
+    process.exitCode = 1;
+    print({ error: { code: "setup_failed", message: (e as Error).message } });
+  }
+}
+
+presetOptions(program.command("init"))
+  .option("--dir <repo>", "repository for the simple preset (default: current directory)")
+  .option("--name <project>", "project name for the simple preset (default: repository name)")
   .description("Create the agent-lyceum home with a global agent library")
   .option("-y, --yes", "do not ask for confirmation of the home path")
-  .action(async (opts: { yes?: boolean }) => {
+  .action(async (opts: PresetFlags & { yes?: boolean }, command: Command) => {
+    if (opts.preset) return simpleSetup(opts);
+    if (Object.keys(opts).some(key => key !== "yes")) command.error("These options require --preset simple.");
     const h = home();
     const explicit = program.opts().home || process.env.AGENT_LYCEUM_HOME;
     if (!opts.yes && !explicit && !fs.existsSync(h) && process.stdin.isTTY) {
@@ -149,11 +186,12 @@ const project = program
     if (!list.length) console.log("No projects registered.");
     for (const p of list) console.log(`${p.name}  ->  ${p.dir}`);
   });
-project
-  .command("add <name>")
+presetOptions(project.command("add <name>"))
   .description("Register a project (config and context live in the home, not in the repo)")
   .requiredOption("--dir <repo>", "the repo agents will work in")
-  .action((name: string, opts: { dir: string }) => {
+  .action(async (name: string, opts: PresetFlags & { dir: string }, command: Command) => {
+    if (opts.preset) return simpleSetup(opts, name);
+    if (Object.keys(opts).some(key => key !== "dir")) command.error("These options require --preset simple.");
     try {
       const r = addProject(home(), name, opts.dir);
       console.log(`Project "${name}" created: ${r.config}\nEdit it, then run: agent-lyceum doctor --project ${name}`);
@@ -198,23 +236,27 @@ interface DetachFlags {
 }
 
 /** `run|resume --detach --json`: start the command in the background and exit with its receipt. Returns when this process has to do the work itself. */
-async function detachIfAsked(command: "run" | "resume", opts: DetachFlags): Promise<void> {
+async function detachIfAsked(command: "run" | "resume", opts: DetachFlags, query?: string): Promise<void> {
   if (detachChild || (!opts.detach && !opts.json)) return;
   if (!opts.json) fail("--detach needs --json.");
   jsonFailure = { home: home(), project: opts.project ?? null };
   const usage = (msg: string) => fail(msg, 1, { code: "usage" });
   if (!opts.detach) usage("--json needs --detach.");
+  if (command === "resume" && (!query || !NAME_RE.test(query))) usage("Detached resume requires a run id or name.");
   if (opts.answer && opts.edit !== false) usage("--answer opens an editor, which a detached process has no terminal for: edit ask-reply.md, then resume without --answer.");
   if (opts.waitQuota || opts.cancelQuota) usage("--wait-quota and --cancel-quota do not go with --detach: they hold no run lock, so nothing can be confirmed.");
   const pr = loadProject(opts.project);
   jsonFailure.project = pr.name;
+  const target = command === "resume" && query ? findRun(pr, query).state : undefined;
   const { receipt, exitCode } = await launchDetached({
     command,
     home: home(),
     project: pr.name,
     root: pr.paths.root,
-    name: opts.name,
+    name: opts.name ?? target?.name,
+    resumeId: target?.run_id,
     cliFile: fileURLToPath(import.meta.url),
+    stateMissing: (runId) => fs.lstatSync(path.join(pr.paths.runs, runId, "state.json"), { throwIfNoEntry: false }) === undefined,
     readRun: (runId) => {
       try {
         const dir = path.join(pr.paths.runs, runId);
@@ -507,7 +549,7 @@ program
         checked = onlyAgent(soloProject(pr, soloAgent, hints), soloAgent);
       }
       const isolated = checkRunAccess(pr, soloAgent);
-      if (!isolated) await preflight(checked);
+      if (!isolated && opts.name === undefined) await preflight(checked);
 
       const runs = listRuns(pr, Infinity);
       const taken = runs.flatMap((r) => (r.state.name ? [r.state.name] : []));
@@ -520,7 +562,7 @@ program
         const nameTaken = taken.includes(requested);
         const picked = pickRunName({
           name: requested,
-          tidy: opts.tidy === true,
+          tidy: !detachChild && opts.tidy === true,
           project: pr.name,
           taken,
           holders: nameTaken
@@ -537,15 +579,14 @@ program
           const holder = runs.find((r) => r.state.name === requested);
           return detachChild && holder ? refuseName(holder.state.run_id) : fail(picked.error);
         }
-        if (picked.note) console.error(picked.note);
         const { name } = picked;
         chosenName = name;
-        if (detachChild) {
-          // The caller may have lost an earlier receipt: the name is kept until this run's state has it.
-          const kept = reserveRunName(path.join(pr.paths.root, DETACHED_DIR), name, runId, () => listRuns(pr, Infinity).find((r) => r.state.name === name)?.state.run_id);
-          if (!kept.ok) return refuseName(kept.runId);
-          releaseName = kept.release;
-        }
+        // Both modes must hold the name through preflight until the saved run takes its place.
+        const kept = reserveRunName(path.join(pr.paths.root, DETACHED_DIR), name, runId, () => listRuns(pr, Infinity).find((r) => r.state.name === name)?.state.run_id);
+        if (!kept.ok) return detachChild ? refuseName(kept.runId) : fail(`A run named "${name}" already exists in project ${pr.name}.`);
+        releaseName = kept.release;
+        if (!isolated) await preflight(checked);
+        if (picked.note) console.error(picked.note);
       }
 
       const runDir = path.join(pr.paths.runs, runId);
@@ -643,7 +684,7 @@ async function waitQuota(pr: ResolvedProject, dir: string, ticket: QuotaTicket, 
 
 const resumeCommand = async (runArg: string | undefined, textArg: string | undefined, opts: { project?: string; taskFile?: string; answer?: boolean; edit?: boolean; assumeDefaults?: boolean; waitQuota?: boolean; cancelQuota?: boolean; due?: string; allowWakes?: string; maxRounds?: string; reason?: string; detach?: boolean; json?: boolean }): Promise<never> => {
     try {
-      await detachIfAsked("resume", opts);
+      await detachIfAsked("resume", opts, runArg);
       const maxRounds = parseMaxRounds(opts.maxRounds, opts.reason);
       if (maxRounds && (opts.waitQuota || opts.cancelQuota)) fail("--max-rounds does not go with --wait-quota or --cancel-quota; resume the run with it instead.");
       const pr = loadProject(opts.project);
@@ -675,6 +716,7 @@ const resumeCommand = async (runArg: string | undefined, textArg: string | undef
         if (!found) fail("No unfinished run to resume. Start one with: agent-lyceum run \"<task>\"", 1, { code: "run_not_found" });
       }
       const { dir, state } = found!;
+      if (detachChild && detachChild.runId !== state.run_id) fail("The resume target changed during launch. Check status before retrying.");
       detachChild?.resolved(state.run_id);
       if (opts.waitQuota || opts.cancelQuota || opts.due) {
         if (!query || text !== undefined || opts.answer || (opts.waitQuota && opts.cancelQuota)) fail("Specify one quota action and a run ID without follow-up text.");

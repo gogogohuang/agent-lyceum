@@ -1,5 +1,7 @@
 import { wokenDispatches, type SessionHandoff, type WakeException } from "./session-continuity.js";
 import fs from "node:fs";
+import { isDeepStrictEqual } from "node:util";
+import { type Delivery, deliveryCollector } from "./delivery-status.js";
 import path from "node:path";
 import { askReplyPath, readAskReply } from "./ask-reply.js";
 import { RESULT_FILE } from "./dispatcher.js";
@@ -192,6 +194,7 @@ export interface QueueItem {
 }
 
 export interface RunReport {
+  delivery?: Delivery;
   solo_agent?: string;
   run_id: string;
   /** Absent on runs from older versions. */
@@ -338,7 +341,7 @@ const shownName = (name: string, slots?: Record<string, string[]>): string => {
 };
 
 /** One run as `status` sees it. Without `project`, liveness falls back to the recorded pid and there is no queue. */
-export function buildRunReport(run: { dir: string; state: RunState }, project?: ResolvedProject, opts: { detail?: boolean; reviews?: { cache: SoloReviewCache; stamp: string } } = {}): RunReport {
+export function buildRunReport(run: { dir: string; state: RunState }, project?: ResolvedProject, opts: { summary?: RunReport; collect?: ReturnType<typeof deliveryCollector>; detail?: boolean; reviews?: { cache: SoloReviewCache; stamp: string } } = {}): RunReport {
   const s = run.state;
   const detail = opts.detail ?? true;
   const live = runIsAlive(s, project) && !s.end_reason;
@@ -347,7 +350,7 @@ export function buildRunReport(run: { dir: string; state: RunState }, project?: 
   const result = path.join(run.dir, RESULT_FILE);
   const hasResult = detail && s.end_reason === "done" && fs.existsSync(result);
   const cur = s.steps?.find((x) => !x.done);
-  const reviewStatus = project && soloReviewStatus(project, s, opts.reviews);
+  const reviewStatus = opts.summary ? opts.summary.review_status : project && soloReviewStatus(project, s, opts.reviews);
   let ask: RunReport["ask"];
   if (s.end_reason === "waiting") {
     try {
@@ -410,6 +413,7 @@ export function buildRunReport(run: { dir: string; state: RunState }, project?: 
   if (lastVerify) lastVerifyOf.set(report, lastVerify); // human output only: `status --json` stays as it was
   const override = activeRoundOverride(s);
   if (override) roundOverrideOf.set(report, override);
+  if (project) report.delivery = opts.summary?.delivery ?? (opts.collect ?? deliveryCollector(project))(report, s);
   return report;
 }
 
@@ -503,7 +507,10 @@ export function memoryAdviceLines(project: ResolvedProject): string[] {
 }
 
 /** The status of a project: its agents and one run (the newest running one, else the newest, or the one named by `runId`). */
-export function buildStatusReport(base: ResolvedProject, runId?: string, now = Date.now(), memoryAdvice?: string[]): StatusReport {
+/** Private to one watch frame. Only reuse the gate decisions for exactly the state we listed. */
+export type WatchSnapshot = { state: RunState; summary: RunReport };
+
+export function buildStatusReport(base: ResolvedProject, runId?: string, now = Date.now(), memoryAdvice?: string[], snapshot?: WatchSnapshot): StatusReport {
   let run: { dir: string; state: RunState } | undefined;
   if (runId) {
     const dir = path.join(base.paths.runs, runId);
@@ -512,7 +519,8 @@ export function buildStatusReport(base: ResolvedProject, runId?: string, now = D
   } else run = currentRun(base);
   // Mail is per run: count the unread mail of the run being shown.
   const project = run ? bindRunProject(base, run.dir, run.state.mail_layout, run.state.instances) : base;
-  const report = run ? buildRunReport(run, base) : undefined;
+  const summary = snapshot && run?.state.end_reason && isDeepStrictEqual(run.state, snapshot.state) ? snapshot.summary : undefined;
+  const report = run ? buildRunReport(run, base, { summary }) : undefined;
   const advice = memoryAdvice ?? memoryAdviceLines(base);
   const cleanup = cleanupAdviceLines(base, 7, now);
   const wakes = run?.state.wakes ?? [];
@@ -549,10 +557,16 @@ export function buildStatusReport(base: ResolvedProject, runId?: string, now = D
 }
 
 /** Every run of the project, newest first. `cache` lets a watcher skip gate checks whose inputs did not change. */
-export function buildTaskListReport(project: ResolvedProject, cache?: SoloReviewCache): TaskListReport {
+export function buildTaskListReport(project: ResolvedProject, cache?: SoloReviewCache, snapshots?: Map<string, WatchSnapshot>): TaskListReport {
   const stamp = cache && reviewStampOf(project);
   const reviews = cache && stamp !== undefined ? { cache, stamp } : undefined;
-  return { schema_version: 1, project: projectInfo(project), runs: listRuns(project, Infinity).map((r) => buildRunReport(r, project, { detail: false, reviews })) };
+  const collect = deliveryCollector(project, stamp);
+  const runs = listRuns(project, Infinity).map(run => {
+    const summary = buildRunReport(run, project, { detail: false, reviews, collect });
+    snapshots?.set(summary.run_id, { state: run.state, summary });
+    return summary;
+  });
+  return { schema_version: 1, project: projectInfo(project), runs };
 }
 
 // ---- text pages ----

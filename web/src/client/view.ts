@@ -23,8 +23,11 @@ export function awaitsReview(run: Pick<Run, "state" | "review" | "needs_human_re
   return run.state === "ended" && (run.needs_human_review === true || run.review === "exhausted" || run.review === "fail" || run.review === "skipped");
 }
 
-/** Same branches as the terminal monitor's `runLabel`. */
+/** New frames carry the core decision. Older frames use the terminal labels below. */
+const deliveryLabels = { running: "執行中", waiting: "等待中", blocked: "受阻", in_review: "待審查", deliverable: "可交付", stopped: "已停止" };
+
 export function runLabel(run: Run): string {
+  if (run.delivery) return deliveryLabels[run.delivery.state];
   if (run.state === "running") return "執行中";
   if (run.state === "interrupted") return "已中斷";
   if (!run.outcome_verified) return run.end_reason === "done" ? "完成（未驗證）" : `結束：${run.end_reason === "waiting" ? "等待回答" : (run.end_reason ?? "?")}`;

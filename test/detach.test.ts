@@ -22,6 +22,8 @@ describe("toReceipt", () => {
     expect(seen({})).toBeUndefined();
     expect(seen({ report: { phase: "resolved", run_id: "r1" } })).toBeUndefined();
     expect(seen({ report: { phase: "started", run_id: "r1" } })).toBeUndefined(); // status cannot show it yet
+    expect(seen({ report: { phase: "started", run_id: "r1" }, run: { ...run, run_id: "other" } })).toBeUndefined();
+    expect(seen({ report: { phase: "started", run_id: "other" }, run: { ...run, run_id: "other" }, expired: true })).toMatchObject({ status: "unknown", run_id: "r1" });
   });
 
   it("accepts a started and visible run, whatever it became meanwhile, without calling it completed", () => {
@@ -36,10 +38,12 @@ describe("toReceipt", () => {
     expect(seen({ report: { phase: "failed", code: "config_invalid", message: "bad" } })).toMatchObject({ ok: false, status: "failed", run_id: null, error: { code: "config_invalid", message: "bad" } });
     expect(seen({ report: { phase: "failed", code: "lock_conflict", message: "busy" } })).toMatchObject({ status: "lock_conflict" });
     expect(seen({ report: { phase: "failed", code: "run_active", message: "busy" } })).toMatchObject({ status: "lock_conflict" });
-    expect(seen({ exit: { code: 1, signal: null }, logTail: "boom" })).toMatchObject({ status: "failed", error: { code: "start_failed", message: expect.stringContaining("boom") } });
-    expect(seen({ exit: { code: null, signal: "SIGKILL" } })).toMatchObject({ status: "failed" });
-    expect(seen({ exit: { code: null, signal: "SIGTERM" } })).toMatchObject({ status: "cancelled" });
-    expect(seen({ exit: { code: 130, signal: null } })).toMatchObject({ status: "cancelled" });
+    expect(seen({ exit: { code: 1, signal: null } })).toMatchObject({ status: "unknown", run_id: "r1" });
+    expect(toReceipt({ ...launch, command: "resume" }, { report: { phase: "resolved", run_id: "r1" }, run, exit: { code: 0, signal: null }, expired: false, interrupted: false })).toMatchObject({ status: "unknown", run_id: "r1" });
+    expect(seen({ stateMissing: true, exit: { code: 1, signal: null }, logTail: "boom" })).toMatchObject({ status: "failed", error: { code: "start_failed", message: expect.stringContaining("boom") } });
+    expect(seen({ stateMissing: true, exit: { code: null, signal: "SIGKILL" } })).toMatchObject({ status: "failed" });
+    expect(seen({ stateMissing: true, exit: { code: null, signal: "SIGTERM" } })).toMatchObject({ status: "cancelled" });
+    expect(seen({ stateMissing: true, exit: { code: 130, signal: null } })).toMatchObject({ status: "cancelled" });
     expect(seen({ spawnError: "ENOENT" })).toMatchObject({ status: "failed", error: { code: "spawn_failed" } });
     const unknown = seen({ expired: true });
     expect(unknown).toMatchObject({ ok: false, status: "unknown", run_id: "r1", pid: 7 });
@@ -124,9 +128,10 @@ describe("run/resume --detach --json", { timeout: 60_000 }, () => {
       let err = "";
       child.stdout.on("data", (d) => (out += d));
       child.stderr.on("data", (d) => (err += d));
-      const result = new Promise<{ code: number | null; out: string; err: string; json: any }>((resolve) =>
+      type Output = { pid: number; run_id: string; log: string; status: string; error: { message: string }; run: unknown };
+      const result = new Promise<{ code: number | null; out: string; err: string; json: Output }>((resolve) =>
         child.on("close", (code) => {
-          let json: any;
+          let json = {} as Output;
           try {
             json = JSON.parse(out);
             if (json.pid) pids.add(json.pid);
@@ -167,6 +172,10 @@ describe("run/resume --detach --json", { timeout: 60_000 }, () => {
     await stop(r.json.pid);
     expect(loadRunState(t.runDir(r.json.run_id)).end_reason).toBe("cancelled");
 
+    const slow = await t.detach(["resume", "login"], { ...t.hold, AGENT_LYCEUM_DETACH_TIMEOUT_MS: "1" });
+    expect(slow.json).toMatchObject({ status: "unknown", run_id: r.json.run_id, name: "login" });
+    await stop(slow.json.pid);
+    fs.writeFileSync(t.hold.HOLD, "");
     const resumed = await t.detach(["resume", "login"], { FAKE_MODE: "completed" });
     expect(resumed.code).toBe(0);
     expect(resumed.json).toMatchObject({ status: "accepted", run_id: r.json.run_id, name: "login" });
@@ -204,6 +213,58 @@ describe("run/resume --detach --json", { timeout: 60_000 }, () => {
     expect(t.runIds()).toEqual([lost.json.run_id]); // the id in the receipt is the run that started
   });
 
+  it("keeps reconciliation evidence if the started rename fails and the run exits successfully", async () => {
+    const t = setup();
+    const hook = path.join(env.root, "lost.cjs");
+    write(hook, `const fs = require("node:fs");
+const context = JSON.parse(process.env.AGENT_LYCEUM_DETACH_CHILD || "null");
+const rename = fs.renameSync;
+fs.renameSync = (src, dst) => {
+  if (context && dst === context.report && JSON.parse(fs.readFileSync(src, "utf8")).phase === "started") throw Error("lost started rename");
+  return rename(src, dst);
+};`);
+    const extra = { NODE_OPTIONS: `--require="${hook}"`, FAKE_MODE: "completed" };
+    const first = await t.detach(["run", "first", "--name", "lost"], extra);
+    const [id] = t.runIds();
+    expect(loadRunState(t.runDir(id!)).outcome).toBe("completed");
+    expect(fs.readFileSync(first.json.log, "utf8")).toContain("lost started rename");
+    expect(first).toMatchObject({ code: 1, json: { status: "unknown", run_id: id, name: "lost" } });
+    expect(first.json.error.message).toContain("exit code 0");
+    expect(first.out).toContain("--task-id");
+    const again = await t.detach(["resume", "lost", "second"], extra);
+    expect(again).toMatchObject({ code: 1, json: { status: "unknown", run_id: id } });
+    expect(fs.readFileSync(again.json.log, "utf8")).toContain("lost started rename");
+    expect(t.runIds()).toEqual([id]);
+  });
+
+  it.each([true, false])("reserves across CLI modes during preflight (detached first: %s)", async (background) => {
+    const t = setup();
+    const args = ["run", "work", "--name", "mixed", "-p", "demo"];
+    const detached = [...args, "--detach", "--json"];
+    const finish = { FAKE_MODE: "completed" };
+    const first = t.start(background ? detached : args, { ...finish, ...t.hold });
+    const waiting = await until(() => fs.existsSync(t.hold.HOLD + ".waiting"));
+    const second = await t.run(background ? args : detached, finish);
+    fs.writeFileSync(t.hold.HOLD, "");
+    const winner = await first.result;
+    expect(waiting).toBe(true);
+    expect(second.code).toBe(1);
+    if (background) expect(second.err).toBe('A run named "mixed" already exists in project demo.\n');
+    else expect(second.json).toMatchObject({ error: { code: "name_taken" } });
+    expect(winner.code).toBe(0);
+    expect(t.runIds()).toHaveLength(1);
+  });
+
+  it("still suffixes an unfinished foreground tidy name", async () => {
+    const t = setup();
+    const id = "20260101-000000";
+    write(path.join(t.runDir(id), "state.json"), JSON.stringify({ run_id: id, name: "cleanup", tidy: true, rounds: 1, max_rounds: 10, last_wake: {}, wakes: [], end_reason: "cancelled", outcome: "cancelled" }));
+    const r = await t.run(["run", "work", "--tidy", "--name", "cleanup", "-p", "demo"], { FAKE_MODE: "completed" });
+    expect(r.code).toBe(0);
+    expect(r.err).toContain('this run is named "cleanup-2"');
+    expect(t.runIds().map(i => loadRunState(t.runDir(i)).name).sort()).toEqual(["cleanup", "cleanup-2"]);
+  });
+
   it("a signal before acceptance cancels the start: exit 130, no run left behind", async () => {
     const t = setup();
     const s = t.start(["run", "x", "-p", "demo", "--detach", "--json"], t.hold);
@@ -225,7 +286,7 @@ describe("run/resume --detach --json", { timeout: 60_000 }, () => {
     expect(nope).toMatchObject({ code: 1, json: { status: "failed", error: { code: "run_not_found" } } });
     expect(ask).toMatchObject({ code: 1, json: { status: "failed", run_id: "20260101-000000", error: { code: "waiting_answer" } } });
 
-    env.editProjectYaml((y) => y.replace(/^lead:.*$/m, "lead: nobody"));
+    env.editProjectYaml((y) => y.replace("  lead: lead", "  lead: nobody"));
     const bad = await t.detach(["run", "x"]);
     expect(bad.code).toBe(1);
     expect(bad.json).toMatchObject({ ok: false, status: "failed", project: "demo" });
@@ -239,6 +300,7 @@ describe("run/resume --detach --json", { timeout: 60_000 }, () => {
     const cases = [
       ["run", "x", "-p", "demo", "--json"],
       ["resume", "-p", "demo", "--json"],
+      ["resume", "-p", "demo", "--detach", "--json"],
       ["resume", "-p", "demo", "--detach", "--json", "--answer"],
       ["resume", "x", "-p", "demo", "--detach", "--json", "--wait-quota"],
       ["resume", "x", "-p", "demo", "--detach", "--json", "--cancel-quota"],

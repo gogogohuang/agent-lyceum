@@ -1,9 +1,12 @@
+import { digestOf } from "../src/review-evidence.js";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { collectFacts } from "../src/review-facts.js";
+import { reviewPreflight } from "../src/review-preflight.js";
 import { cleanEnv, doctor, parseOne, RUN_ID, scenario, type Scenario, script, states, wake } from "./fixtures/lyceum-skill/status/scenarios.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -92,6 +95,77 @@ describe("review submit (C-L2)", () => {
     expect(submits(t)).toEqual([]);
   });
 
+  it("refuses workers before even probing the CLI", () => {
+    const t = make();
+    for (const env of [{ LYCEUM_BUILD_DIR: "build" }, { AGENT_LYCEUM_AGENT: "lead" }]) {
+      expect(submit(t, ["--authorized"], "fe-member", env).out.error?.code).toBe("inside_worker");
+    }
+    for (const sub of ["projects/demo/runs", "projects/demo/worktrees", "calls"]) {
+      const cwd = path.join(t.fx.env.root, sub, "20261225T123456789Z-abc123", "role");
+      fs.mkdirSync(cwd, { recursive: true });
+      const link = path.join(t.fx.env.root, path.basename(sub) + "-alias");
+      fs.symlinkSync(cwd, link);
+      expect(t.run("review.mjs", ["submit", "--authorized", "--run", RUN_ID, "--reviewer", "fe-member"], {}, link).out.error?.code).toBe("inside_worker");
+    }
+    expect(t.calls()).toEqual([]);
+    expect(t.run("review.mjs", ["candidates", "--run", RUN_ID]).out.data.submittable).toBe(true);
+  });
+
+  it("detects an interrupted explicit Solo pipeline even when doctor is silent", () => {
+    const t = make(states.completed);
+    t.fx.env.editProjectYaml(y => y + "solo:\n  pipeline:\n    enabled: true\n    reviewer: fe-member\n");
+    t.override({ submit: submitted });
+    expect(submit(t).out.error?.reason).toBe("pipeline_unfinished");
+    const d = t.run("status.mjs", ["show", "--run", RUN_ID]).out.data;
+    expect(d.delivery.reason).toBe("pipeline_review_unfinished");
+    expect(d.next[0].command).toEqual(expect.arrayContaining(["resume", RUN_ID]));
+    expect(submits(t)).toEqual([]);
+  });
+
+  it("cannot infer a missing Solo runtime from the current role", () => {
+    const t = make(undefined, { wakes: [wake("lead")] });
+    t.override({ submit: submitted });
+    expect(t.run("review.mjs", ["candidates", "--run", RUN_ID]).out.data.submittable).toBe(false);
+    expect(submit(t).out.ok).toBe(false);
+    expect(submits(t)).toEqual([]);
+  });
+
+  it.each([true, false])("Team same runtime with cross_runtime %s", (crossRuntime) => {
+    const t = make(states.completed, { teamRun: true, crossRuntime, reviewerRuntime: "claude-code", wakes: [wake("lead", {runtime:"claude-code"})] });
+    t.override({ submit: submitted });
+    expect(t.run("review.mjs", ["candidates", "--run", RUN_ID]).out.data.submittable).toBe(!crossRuntime);
+    expect(submit(t).out.ok).toBe(!crossRuntime);
+    expect(submits(t)).toHaveLength(crossRuntime ? 0 : 1);
+  });
+
+  it("refuses when the policy cannot be read even with otherwise valid reports", () => {
+    const t = make();
+    t.override({ submit: submitted });
+    fs.renameSync(path.join(t.fx.env.home, "projects/demo/project.yaml"), path.join(t.fx.env.root, "saved.yaml"));
+    expect(submit(t).out.error?.code).toBe("source_unreadable");
+    expect(submits(t)).toEqual([]);
+  });
+
+  it("new head after two rejected reviews still needs preflight", async () => {
+    const t = make();
+    for (const n of [2, 3]) {
+      await t.review("changes_requested");
+      t.fx.fix("src/web/a.txt", "a\nfeature\n" + n);
+      t.refresh();
+      const facts = collectFacts({ home: t.fx.env.home, project: "demo", implRunId: RUN_ID });
+      const check = reviewPreflight(facts, facts.facts.run!, t.fx.ledger);
+      expect(check).toMatchObject(n === 2 ? { ok: true } : { ok: false, reason: "retry-limit" });
+      if (n === 2) expect(t.run("review.mjs", ["candidates", "--run", RUN_ID]).out.data.submittable).toBe(true);
+    }
+    t.override({ submit: submitted });
+    const d = t.run("review.mjs", ["candidates", "--run", RUN_ID]).out.data;
+    expect(d.gate.reason).toBe("wrong-version");
+    expect(t.run("status.mjs", ["show", "--run", RUN_ID]).out.data.delivery.reason).toBe("preflight_unknown");
+    expect(d.submittable).toBe(false);
+    expect(submit(t).out.ok).toBe(false);
+    expect(submits(t)).toEqual([]);
+  });
+
   it("the real gate refuses a third solo review", async () => {
     const t = make();
     await t.review("changes_requested");
@@ -170,6 +244,16 @@ describe("review submit (C-L2)", () => {
 describe("with the real CLI and a scripted stand-in for the reviewer's runtime", { timeout: 120_000 }, () => {
   it("not reviewed, submitted, deliverable; a second submit is refused", () => {
     const t = make((st) => states.completed(st), { teamRun: true, reviewerRuntime: "claude-code" });
+    // The shared Team fixture models legacy verification with no command evidence.
+    // This case requires a current verification bound to the configured commands.
+    const commands = t.fx.env.project().verify!.commands;
+    t.fx.setState((state) => {
+      const verified = state.verify!.at(-1)!;
+      verified.commands_digest = digestOf(commands);
+      verified.commands = commands.map((c) => ({
+        name: c.name, command_digest: digestOf(c), exit: 0, timed_out: false, ms: 1, log: "verify/1-test.log",
+      }));
+    });
     const { root, home, repo } = t.fx.env;
     const bin = path.join(root, "bin");
     fs.mkdirSync(bin);
@@ -186,7 +270,8 @@ describe("with the real CLI and a scripted stand-in for the reviewer's runtime",
     expect(go("status.mjs", "gate", ...args).out.data).toMatchObject({ passed: false, reason: "no-entry" });
     const first = go("review.mjs", "submit", ...args, "--reviewer", "fe-member", "--authorized");
     expect(first.out, JSON.stringify(first.out)).toMatchObject({ ok: true, data: { review: { verdict: "pass" }, gate: { passed: true, head: t.fx.head } } });
-    expect(go("status.mjs", "show", ...args).out.data.delivery).toMatchObject({ state: "deliverable", evidence: { head: t.fx.head } });
+    const delivery = go("status.mjs", "show", ...args).out.data.delivery;
+    expect(delivery, JSON.stringify(delivery)).toMatchObject({ state: "deliverable", evidence: { head: t.fx.head } });
     expect(go("review.mjs", "submit", ...args, "--reviewer", "fe-member", "--authorized").out.error).toMatchObject({ code: "review_unavailable", reason: "already_passed" });
   });
 });

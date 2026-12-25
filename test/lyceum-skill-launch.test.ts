@@ -332,3 +332,49 @@ describe("launch.mjs match (B-AC3, AB-L5)", () => {
     expect(box.starts()).toEqual([]);
   });
 });
+
+describe("dispatch evidence", () => {
+  it("ignores examples in comments and refuses ambiguous defaults", () => {
+    box.configure({ values: TEAM });
+    const dir = path.join(box.home, "projects", "demo");
+    fs.mkdirSync(dir, { recursive: true });
+    for (const yaml of ["solo: {} # example, default_agent: dev, optional", "solo: {default_agent: dev, default_agent: qa}"]) {
+      fs.writeFileSync(path.join(dir, "project.yaml"), yaml);
+      expect(run(["--task-file", task()]).json.error?.code).toBe("team_consent_required");
+    }
+    expect(box.starts()).toHaveLength(0);
+  });
+
+  it("never acknowledges another Preview writer", async () => {
+    box.configure({ resume: { vanish: 800 } });
+    box.addRun({ run_id: RUN_A, name: "a", state: "ended", end_reason: "done" });
+    const pending = box.shAsync("launch", ["resume", ...FAST, "--run", RUN_A, "--task-file", task("hello")]);
+    await until(() => box.starts().length > 0);
+    box.addRun({ run_id: RUN_A, name: "a", state: "running", followup: "OTHER" });
+    expect((await pending).json).toMatchObject({ ok: false, run_id: RUN_A, error: { code: "launch_unknown" } });
+  });
+
+  it("rejects mismatched Core resume receipts despite movement", () => {
+    box.configure({ ...DETACH, resume: { receipt: { schema_version: 1, ok: true, status: "accepted", home: box.home, project: "demo", name: "a", run_id: RUN_B, pid: 4242 } } });
+    box.addRun({ run_id: RUN_A, name: "a", state: "ended", end_reason: "done" });
+    expect(resume(["--run", RUN_A, "--task-file", task("hello")]).json).toMatchObject({ ok: false, run_id: RUN_A, error: { code: "launch_unknown" } });
+  });
+
+  it("retains id, log and claim after death following startup", () => {
+    const log = path.join(box.db, "child.log");
+    box.configure({ ...DETACH, run: { receipt: { schema_version: 1, ok: false, status: "failed", home: box.home, project: "demo", run_id: RUN_A, log, error: { code: "died_after_start", message: "child stopped" } } } });
+    const args = ["--task-file", task()];
+    const first = run(args).json;
+    const started = box.starts()[0]!;
+    const name = started[started.indexOf("--name") + 1]!;
+    box.addRun({ run_id: RUN_A, name, state: "interrupted" });
+    box.configure({ run: {} });
+    const found = box.sh("launch", ["reconcile", "--name", name]).json;
+    const retry = run(args).json;
+    expect(box.starts()).toHaveLength(1);
+    expect(first).toMatchObject({ ok: false, run_id: RUN_A, name });
+    expect(JSON.stringify(first.error)).toContain(log);
+    expect(found).toMatchObject({ run_id: RUN_A, data: { log } });
+    expect(retry).toMatchObject({ ok: false, run_id: RUN_A });
+  });
+});

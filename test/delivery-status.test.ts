@@ -5,6 +5,8 @@ import { syncBuiltinESMExports } from "node:module";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type Delivery, type DeliveryFacts, deriveDelivery } from "../src/delivery-status.js";
 import { SOLO_REVIEW_PENDING } from "../src/review-gate.js";
+import { digestOf } from "../src/review-evidence.js";
+import * as archive from "../src/solo-evidence-replay.js";
 import { submitReview } from "../src/review-submit.js";
 import { buildStatusReport, buildTaskListReport } from "../src/status.js";
 import { buildWatchFrame } from "../src/status-watch.js";
@@ -71,7 +73,27 @@ afterEach(() => {
 const EXTERNAL_RUN = { teamRun: true, crossRuntime: true, members: ["lead", "fe-member"] } satisfies FixtureOptions;
 function completed(o: FixtureOptions = {}) {
   f = makeReviewFixture(o);
-  f.setState((s) => { s.outcome = "completed"; });
+  const commands = f.env.project().verify!.commands;
+  f.setState((s) => {
+    s.outcome = "completed";
+    if (!o.teamRun) return;
+    const v = s.verify!.at(-1)!;
+    v.commands_digest = digestOf(commands);
+    v.commands = commands.map(c => ({
+      name: c.name, command_digest: digestOf(c), exit: 0, timed_out: false, ms: 1, log: "verify/1-test.log",
+    }));
+  });
+}
+function completedWithMarker() {
+  completed();
+  f.setState((s) => {
+    s.schema_version = 6;
+    s.workflow = { name: "feature", accepted: [] };
+    s.verify_done = {
+      epoch: 1, nonce: "00000000-0000-4000-8000-000000000001", initial: f.base,
+      digest: "a".repeat(64), phase: "accepted", verifyBase: 0, snapshotId: "b".repeat(64),
+    };
+  });
 }
 /** The delivery every surface of the core reports, after checking that they agree. */
 function shown(): Delivery {
@@ -82,12 +104,51 @@ function shown(): Delivery {
   expect(JSON.parse(JSON.stringify(detail))).toEqual(detail);
   return detail;
 }
+function watchDelivery() {
+  const opts = { allTasks: true, cache: new Map(), reviews: new Map(), advice: [] };
+  return () => buildWatchFrame(f.env.project(), new Set(), opts).runs![f.runId]!.run!.delivery;
+}
 const review = (verdict: string) => submitReview({
   home: f.env.home, project: "demo", implRunId: f.runId, reviewer: "fe-member",
   invoker: async (i) => (/^Review target JSON/m.test(i.userPrompt) ? evidenceReply(i.userPrompt, verdict) : reply(`REVIEW_VERDICT: ${verdict}`)), say: () => {},
 });
 
 describe("the collector on a real repo", () => {
+  it("blocks an accepted marker without its archived proof", () => {
+    completedWithMarker();
+    expect(shown()).toMatchObject({ state: "blocked", reason: "evidence_unreadable" });
+  });
+
+  it.each<[string, "PASS" | "FAIL", boolean, string]>([
+    ["FAIL", "PASS", true, "blocked"],
+    ["BLOCKED", "PASS", true, "blocked"],
+    ["PASS", "FAIL", true, "blocked"],
+    ["PASS", "PASS", false, "blocked"],
+    ["PASS", "PASS", true, "deliverable"],
+  ])("checks replay %s, mandatory %s and matching head %s", (status, mandatory, matches, expected) => {
+    completedWithMarker();
+    const proof = {
+      historical: true, facts: {}, blockers: [], status, sourceSha: matches ? f.head : f.base,
+      matrix: {
+        mandatory, rows: [], blockers: [], taskOutcome: "completed",
+        review: { required: false, completed: false, approved: false, verdict: null },
+        delivery: { observed: false, eligible: false, repo: null, ref: null, sha: null },
+      },
+    } satisfies ReturnType<typeof archive.replay>;
+    const replay = vi.spyOn(archive, "replay").mockReturnValue(proof);
+    expect(shown().state).toBe(expected);
+    expect(replay).toHaveBeenCalled();
+    if (expected === "deliverable") {
+      const ledger = path.join(f.runDir, "review-ledger.jsonl");
+      replay.mockReturnValue({ historical: true, facts: {}, blockers: ["unexpected ledger"], status: "BLOCKED" });
+      write(ledger, "{torn\n");
+      expect(shown().state).toBe("blocked");
+      replay.mockReturnValue(proof);
+      fs.rmSync(ledger);
+      expect(shown().state).toBe("deliverable");
+    }
+  });
+
   it("a Solo run waits for its review, then is deliverable, then not when the branch moves", async () => {
     f = makeReviewFixture({ crossRuntime: true });
     f.setState((s) => { s.outcome_note = SOLO_REVIEW_PENDING; });
@@ -119,11 +180,75 @@ describe("the collector on a real repo", () => {
     expect(shown()).toMatchObject({ state: "blocked", reason: "verification_missing" });
   });
 
-  it("a verify of commands that changed since is stale", () => {
+  it("does not accept a Solo verification missing its command binding", () => {
     completed();
+    f.setState(s => { delete s.verify!.at(-1)!.commands_digest; });
+    expect(shown().state).toBe("blocked");
+  });
+
+  it("invalidates a Solo verification when the task changes without review", () => {
+    completed();
+    expect(shown().state).toBe("deliverable");
+    write(path.join(f.runDir, "task.md"), "New requirements");
+    expect(shown()).toMatchObject({ state: "blocked", reason: "verification_stale" });
+  });
+
+  it.each(["Solo", "Team", "reviewed Team"])("invalidates changed commands for %s", async mode => {
+    completed(mode === "reviewed Team" ? EXTERNAL_RUN : { teamRun: mode === "Team" });
+    if (mode === "reviewed Team") expect(await review("pass")).toMatchObject({ ok: true });
+    expect(shown().state).toBe("deliverable");
+    const frame = watchDelivery();
+    expect(frame()?.state).toBe("deliverable");
     const file = path.join(f.env.home, "projects/demo/project.yaml");
     fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace('run: "true"', 'run: "false"'));
+    expect(frame()?.reason).toBe("verification_stale");
+    expect(shown()).toEqual(frame());
     expect(shown()).toMatchObject({ state: "blocked", reason: "verification_stale" });
+  });
+
+  it("binds Solo followups on warm watch frames", () => {
+    completed();
+    const frame = watchDelivery();
+    expect(frame()?.state).toBe("deliverable");
+    write(path.join(f.runDir, "followups", "2.md"), "New scope");
+    expect(frame()?.reason).toBe("verification_stale");
+    expect(frame()).toEqual(shown());
+  });
+
+  it.each([false, true])("requires bound, successful Team results with ledger=%s", async external => {
+    completed(external ? EXTERNAL_RUN : { teamRun: true });
+    if (external) expect(await review("pass")).toMatchObject({ ok: true });
+    expect(shown().state).toBe("deliverable");
+    f.setState(s => { delete s.verify![0]!.commands_digest; });
+    expect(shown().reason).toBe("verification_unknown");
+    const commands = f.env.project().verify!.commands;
+    f.setState(s => {
+      const v = s.verify![0]!;
+      v.commands_digest = digestOf(commands);
+      delete v.commands[0]!.command_digest;
+    });
+    expect(shown().reason).toBe("verification_unknown");
+    const result = { name: "test", command_digest: digestOf(commands[0]), exit: 0, timed_out: false, ms: 1, log: "verify/1-test.log" };
+    for (const rows of [[], [result, result], [{ ...result, name: "other" }], [{ ...result, exit: 1 }], [{ ...result, command_digest: digestOf("old") }]]) {
+      f.setState(s => { s.verify![0]!.commands = rows; });
+      expect(shown().reason).toBe("verification_stale");
+    }
+  });
+
+  it("rejects reordered Team results even with the current command set digest", () => {
+    completed({ teamRun: true });
+    const file = path.join(f.env.home, "projects/demo/project.yaml");
+    write(file, fs.readFileSync(file, "utf8").replace("  commands:", '  commands:\n    - { name: build, run: "true" }'));
+    const commands = f.env.project().verify!.commands;
+    expect(commands.map(c => c.name)).toEqual(["build", "test"]);
+    f.setState(s => {
+      const v = s.verify![0]!;
+      v.commands_digest = digestOf(commands);
+      v.commands.unshift({ ...v.commands[0]!, name: "build", command_digest: digestOf(commands[0]) });
+    });
+    expect(shown().state).toBe("deliverable");
+    f.setState(s => { s.verify![0]!.commands.reverse(); });
+    expect(shown().reason).toBe("verification_stale");
   });
 
   it("a team run counts a pass its own reviewer gave on the reviewed head, not one that is missing", () => {
@@ -200,11 +325,67 @@ describe("cost", () => {
     }
   };
 
-  it("lists many finished runs with one git call in all, and starts no runtime", () => {
+  it.each(["branch", "ledger", "requirements"])("refreshes cached history and current on %s changes without mutating earlier frames", async change => {
+    completed(EXTERNAL_RUN);
+    expect(await review("pass")).toMatchObject({ ok: true });
+    const p = f.env.project();
+    const opts = { allTasks: true, cache: new Map(), reviews: new Map(), advice: [] };
+    const frame = () => buildWatchFrame(p, new Set(), opts);
+    const first = frame();
+    const original = JSON.stringify(first);
+    const previous = first.runs![f.runId]!.run!;
+    expect(previous.delivery?.state).toBe("deliverable");
+    const state = path.join(f.runDir, "state.json");
+    const bytes = fs.readFileSync(state);
+    if (change === "branch") f.commitOnBranch("later.txt", "later\n");
+    if (change === "ledger") write(f.ledger, "{torn\n");
+    if (change === "requirements") write(path.join(f.runDir, "task.md"), "Changed requirements\n");
+    const second = frame();
+    const fresh = buildStatusReport(p, f.runId).run!;
+    expect(fs.readFileSync(state)).toEqual(bytes);
+    expect(fresh.review_status).toBe(previous.review_status);
+    expect(fresh.delivery?.state).toBe("blocked");
+    expect(second.runs![f.runId]!.run).toEqual({ ...previous, delivery: fresh.delivery });
+    expect(second.report?.run?.delivery).toEqual(fresh.delivery);
+    expect(JSON.stringify(first)).toBe(original);
+  });
+
+  it("rechecks a changed verification between listing and building detail", () => {
+    completed();
+    const p = f.env.project();
+    const snapshots: NonNullable<Parameters<typeof buildTaskListReport>[2]> = new Map();
+    buildTaskListReport(p, undefined, snapshots);
+    const listed = snapshots.get(f.runId)!;
+    expect(listed.summary.delivery?.state).toBe("deliverable");
+    f.setState(s => { s.verify!.at(-1)!.passed = false; });
+    const detail = buildStatusReport(p, f.runId, Date.now(), [], listed);
+    expect(detail.run?.delivery?.reason).toBe("verification_failed");
+    expect(listed.summary.delivery?.state).toBe("deliverable");
+  });
+
+  it("shares the list delivery scan on cold and warm watch frames", () => {
     completed();
     copies(20);
-    const seen = spawned(() => expect(buildTaskListReport(f.env.project()).runs).toHaveLength(21));
-    expect(seen).toEqual(["git for-each-ref"]);
+    const p = f.env.project();
+    const opts = { allTasks: true, cache: new Map(), reviews: new Map(), advice: [] };
+    const scan = () => spawned(() => {
+      const frame = buildWatchFrame(p, new Set(), opts);
+      expect(Object.keys(frame.runs!)).toHaveLength(21);
+      expect(frame.report?.run?.delivery?.state).toBe("deliverable");
+    });
+    // Only the original has task.md. Check its committed instructions once, never per detail.
+    const refs = ["git for-each-ref", "git for-each-ref"];
+    expect(scan()).toEqual([...refs, "git rev-parse", "git ls-tree", "git rev-parse", "git ls-tree"]);
+    expect(scan()).toEqual(refs);
+  });
+
+  it.each([true, false])("batches branch reads and starts no runtime (Team=%s)", teamRun => {
+    completed({ teamRun });
+    copies(20);
+    const scan = () => spawned(() => expect(buildTaskListReport(f.env.project()).runs).toHaveLength(21));
+    const instructions = teamRun ? [] : ["git rev-parse", "git ls-tree", "git rev-parse", "git ls-tree"];
+    expect(scan()).toEqual(["git for-each-ref", ...instructions]);
+    expect(scan()).toEqual(["git for-each-ref"]);
   });
 
   it("asks git nothing for runs that are not finished", () => {
@@ -222,8 +403,11 @@ describe("cost", () => {
     const list = () => buildTaskListReport(f.env.project()).runs[0]!.delivery!.state;
     const first = spawned(() => expect(list()).toBe("deliverable"));
     const second = spawned(() => expect(list()).toBe("deliverable"));
-    expect(first.length).toBeGreaterThan(2);
-    expect(second).toEqual(["git for-each-ref", "git for-each-ref"]);
+    // Ref stamp + HEAD, branch and tree + two checks each for AGENTS.md and CLAUDE.md.
+    expect(first).toHaveLength(8);
+    expect(first.every(command => command.startsWith("git "))).toBe(true);
+    // The project stamp already includes the branch tips, so a hit needs no second scan.
+    expect(second).toEqual(["git for-each-ref"]);
     fs.writeFileSync(path.join(f.runDir, "task.md"), "Something else.\n");
     expect(list()).toBe("blocked");
   });

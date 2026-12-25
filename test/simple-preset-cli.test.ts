@@ -1,0 +1,96 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, expect, it } from "vitest";
+import { resolveProject } from "../src/config.js";
+import { addProject, initHome } from "../src/scaffold.js";
+import { validateProject } from "../src/validate.js";
+
+const cli = [process.execPath, "--import", path.resolve("node_modules/tsx/dist/loader.mjs"), path.resolve("src/cli.ts")];
+const setup = path.resolve("skills/lyceum/scripts/setup.mjs");
+let root: string, home: string, repo: string, env: NodeJS.ProcessEnv;
+beforeEach(() => {
+  root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "simple-cli-")));
+  home = path.join(root, "home");
+  repo = path.join(root, "demo");
+  env = { HOME: root, PATH: root + path.delimiter + process.env.PATH, LYCEUM_CLI_JSON: JSON.stringify(cli), GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" };
+  execFileSync("git", ["init", "-q", repo], { env });
+  fs.writeFileSync(path.join(repo, "package.json"), JSON.stringify({ scripts: { test: "echo ok" } }));
+  execFileSync("git", ["-C", repo, "add", "package.json"], { env });
+  execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-q", "-m", "base"], { env });
+  for (const bin of ["claude", "codex"]) fs.writeFileSync(path.join(root, bin), `#!/bin/sh
+case "$*" in
+  --version) echo v1 ;;
+  *--help) echo '--sandbox --json --settings --resume --output-format' ;;
+  'login status') echo 'Logged in' ;;
+  'auth status --json') echo '{"loggedIn":true}' ;;
+  *) exit 3 ;;
+esac
+`, { mode: 0o700 });
+});
+afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
+
+function invoke(args: string[], code = 0, skill = false) {
+  const argv = skill ? [setup, ...args, "--home", home] : [...cli.slice(1), "--home", home, ...args];
+  const r = spawnSync(process.execPath, argv, { cwd: repo, env, encoding: "utf8", timeout: 15000 });
+  expect(r.status, r.stderr + r.stdout).toBe(code);
+  return r.stdout;
+}
+const snapshot = (dir: string) => fs.readdirSync(dir, { recursive: true, encoding: "utf8" }).sort().flatMap(f =>
+  fs.statSync(path.join(dir, f)).isFile() ? [[f, fs.readFileSync(path.join(dir, f), "utf8")]] : []);
+
+it("previews from cwd, refuses without consent, applies project add once and keeps the files", () => {
+  const flags = ["--preset", "simple", "--json", "--developer", "claude-code", "--reviewer", "codex"];
+  const add = ["project", "add", "demo", "--dir", repo, ...flags];
+  const plan = JSON.parse(invoke(["init", ...flags, "--dry-run"]));
+  expect(plan).toMatchObject({ name: "demo", repo, developer: "claude-code", reviewer: "codex", error: { code: "consent_required" } });
+  expect(plan.commit).toBe(execFileSync("git", ["-C", repo, "rev-parse", "HEAD"], { env, encoding: "utf8" }).trim());
+  expect(plan.manifestMismatch).toBe(false);
+  expect(plan.commands[0].lifecycle).toEqual({ test: "echo ok" });
+  expect(JSON.parse(invoke(add, 1)).error.code).toBe("consent_required");
+  expect(fs.existsSync(home)).toBe(false);
+  const apply = [...add, "--accept-runtime-access"];
+  expect(JSON.parse(invoke(apply))).toMatchObject({ config: path.join(home, "projects/demo/project.yaml"), accepted: true });
+  const p = resolveProject(home, "demo");
+  expect(validateProject(p).ok).toBe(true);
+  expect(p.defaultSoloAgent).toBe("developer");
+  expect(p.pipeline.enabled).toBe(true);
+  const before = snapshot(home);
+  expect(JSON.parse(invoke(apply, 1)).error.code).toBe("ambiguous_project");
+  expect(snapshot(home)).toEqual(before);
+}, 30000);
+
+it("reports the committed scripts and blocks a changed manifest even with consent", () => {
+  fs.writeFileSync(path.join(repo, "package.json"), JSON.stringify({ scripts: { test: "echo changed" } }));
+  const result = JSON.parse(invoke(["init", "--preset", "simple", "--accept-runtime-access", "--json"], 1));
+  expect(result).toMatchObject({ manifestMismatch: true, error: { code: "consent_required" } });
+  expect(result.committedCommands[0].lifecycle).toEqual({ test: "echo ok" });
+  expect(fs.existsSync(home)).toBe(false);
+});
+
+it("runs setup through the actual CLI and honors reviewer none", () => {
+  const args = ["--name", "solo", "--developer", "codex", "--reviewer", "none"];
+  expect(JSON.parse(invoke(["detect", ...args], 0, true))).toMatchObject({ ok: true, data: { reviewer: null, developer: "codex" } });
+  expect(fs.existsSync(home)).toBe(false);
+  expect(JSON.parse(invoke(["apply", ...args, "--accept-runtime-access"], 0, true))).toMatchObject({ ok: true, project: "solo", data: { accepted: true } });
+  const p = resolveProject(home, "solo");
+  expect(validateProject(p).ok).toBe(true);
+  expect(p.pipeline.enabled).toBe(false);
+}, 30000);
+
+it("rejects bad options as one JSON error before writing", () => {
+  for (const args of [["--preset", "bad"], ["--preset", "simple", "--developer", "other"], ["--preset", "simple", "--reviewer", "other"], ["--dry-run"], ["--preset", "simple", "--developer"]]) {
+    expect(JSON.parse(invoke(["init", "--json", ...args], 1)).error.code).toBe("usage");
+  }
+  expect(fs.existsSync(home)).toBe(false);
+}, 20000);
+
+it("keeps plain CLI scaffolding identical to the original functions", () => {
+  const expected = path.join(root, "expected");
+  initHome(expected);
+  addProject(expected, "demo", repo);
+  invoke(["init"]);
+  invoke(["project", "add", "demo", "--dir", repo]);
+  expect(snapshot(home)).toEqual(snapshot(expected));
+}, 15000);

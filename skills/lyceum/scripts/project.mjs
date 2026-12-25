@@ -227,21 +227,31 @@ function soloDefault(home, project) {
   } catch {
     return undefined;
   }
-  const value = String.raw`default_agent:\s+["']?([A-Za-z0-9][\w-]*)["']?`;
-  const at = lines.findIndex((l) => /^solo:/.test(l));
-  if (at < 0) return undefined;
-  const inline = lines[at].slice("solo:".length).trim();
-  if (inline.startsWith("{")) return new RegExp(String.raw`[{,]\s*${value}\s*[,}]`).exec(inline.replace(/(?<=.)\{[^{}]*\}/g, "0"))?.[1];
-  let indent;
-  for (const line of lines.slice(at + 1)) {
-    if (/^\s*(#|$)/.test(line)) continue;
-    const depth = line.search(/\S/);
-    if (depth === 0) break;
-    indent ??= depth;
-    const hit = depth === indent && new RegExp(String.raw`^\s+${value}\s*(#.*)?$`).exec(line);
-    if (hit) return hit[1];
+  const roots = lines.filter(line => /^solo:/.test(line));
+  if (roots.length !== 1) return undefined;
+  const root = roots[0];
+  const inline = root.slice(5).replace(/\s+#.*$/, "").trim();
+  let fields;
+  if (inline) {
+    // Only recognize an unambiguous single-line flow map. Never search inside scalar values.
+    if (!/^\{.*\}$/.test(inline)) return undefined;
+    fields = inline.slice(1, -1).split(",").map(field => field.trim());
+    if (fields.some(field => !/^(?:default_agent:|pipeline:\s*\{\s*enabled:\s*(?:true|false)\s*\}$)/.test(field))) return undefined;
+  } else {
+    fields = [];
+    let indent;
+    for (const line of lines.slice(lines.indexOf(root) + 1)) {
+      if (/^\s*(#|$)/.test(line)) continue;
+      const depth = line.search(/\S/);
+      if (!depth) break;
+      indent ??= depth;
+      if (depth < indent) return undefined;
+      if (depth === indent) fields.push(line.trim().replace(/\s+#.*$/, ""));
+    }
   }
-  return undefined;
+  const defaults = fields.filter(field => field.startsWith("default_agent:"));
+  if (defaults.length !== 1) return undefined;
+  return /^default_agent:\s+(["']?)([A-Za-z0-9][\w-]*)\1$/.exec(defaults[0])?.[2];
 }
 
 /** The members of the project and how `run` would start: Solo with one member, or the Team. */

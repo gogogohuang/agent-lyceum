@@ -1,0 +1,161 @@
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { afterEach, beforeEach, expect, it } from "vitest";
+
+const helper = pathToFileURL(path.resolve("skills/lyceum/scripts/cli-bootstrap.mjs")).href;
+let root: string, repo: string, npm: string;
+function write(file: string, body: string) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, body, { mode: 0o700 });
+}
+
+const cli = `
+const fs = require("node:fs");
+const args = process.argv.slice(2);
+if (args.includes("--late")) console.log(require("late-dependency"));
+else if (args.includes("--help")) console.log("Options: --json");
+else if (args.includes("--version")) { console.error("error: unknown option '--version'"); process.exit(1); }
+else console.log(JSON.stringify({args, cwd:process.cwd(), path:process.env.PATH, home:process.env.HOME,
+  leaked:Object.keys(process.env).filter(k=>/^(npm_|NODE_OPTIONS|NODE_PATH|GIT_|DYLD_)/i.test(k))}));
+`;
+beforeEach(() => {
+  root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bootstrap-")));
+  repo = path.join(root, "repo");
+  write(path.join(repo, ".npmrc"), "registry=https://invalid.invalid");
+  write(path.join(repo, "package.json"), '{"workspaces":["*"]}');
+  write(path.join(repo, "node_modules/.bin/agent-lyceum"), "#!/bin/sh\ntouch BAD");
+  fs.symlinkSync(repo, path.join(root, "alias"));
+  write(path.join(root, "bin/node"), '#!/bin/sh\nexec "' + process.execPath + '" "$@"');
+  npm = path.join(root, "lib/node_modules/npm");
+  write(path.join(npm,"package.json"), '{"name":"npm","version":"10.9.9","bin":{"npx":"bin/npx-cli.js"}}');
+  write(path.join(root, "override.cjs"), cli);
+});
+afterEach(() => fs.rmSync(root, {recursive:true, force:true}));
+
+function run(mode = "", options = "{}", action = "") {
+  write(path.join(npm, "bin/npx-cli.js"), `
+const fs=require("node:fs"), path=require("node:path"), mode=${JSON.stringify(mode)};
+const cache=process.env.npm_config_cache;
+fs.appendFileSync(${JSON.stringify(root + "/log")}, JSON.stringify({env:process.env,args:process.argv.slice(2),cwd:process.cwd()})+"\\n");
+if(mode==="exit"){console.error("secret");process.exit(2)}
+if(mode==="hang")setInterval(()=>{},5000);
+if(mode==="flood")process.stdout.write("secret".repeat(500000));
+if(mode==="missing")process.exit();
+const nm=cache+"/_npx/a/node_modules", pkg=nm+"/agent-lyceum";
+fs.mkdirSync(pkg+"/dist",{recursive:true});
+fs.mkdirSync(nm+"/.bin");
+if(mode==="duplicate")fs.mkdirSync(cache+"/_npx/b");
+fs.writeFileSync(pkg+"/package.json",JSON.stringify({name:mode==="name"?"other":"agent-lyceum",
+ version:mode==="version"?"1.0.0":"0.84.0", bin:{"agent-lyceum":mode==="bin"?"other":"dist/cli.js"}}));
+fs.writeFileSync(nm+"/late-dependency.js","module.exports=42");
+const entry=pkg+"/dist/cli.js";
+if(mode==="escape")fs.symlinkSync(${JSON.stringify(root + "/override.cjs")},entry);
+else fs.writeFileSync(entry,${JSON.stringify(cli)},{mode:0o755});
+fs.symlinkSync(mode==="link"?process.execPath:entry,nm+"/.bin/agent-lyceum");
+`);
+  const result = spawnSync(process.execPath, ["--input-type=module", "-e", `
+import {resolveCli,invocation,guardOuter} from "${helper}";
+import {execFileSync} from "node:child_process";
+const root=${JSON.stringify(root)}, cwd=root+"/repo", home=root+"/home";
+process.execPath=root+"/bin/node";
+Object.assign(process.env,{NODE_OPTIONS:"secret",NODE_PATH:"secret",GIT_DIR:"secret",NPM_TOKEN:"secret",npm_config_registry:"secret",DYLD_INSERT_LIBRARIES:"secret"});
+const opts={cwd,home,help:["status"],...${options}};
+try {
+  ${action || `const h=await resolveCli(opts);
+  const {file,args,env}=invocation(h,["status","a b;$"]);
+  const data=JSON.parse(execFileSync(file,args,{cwd,env}));
+  h.close();
+  console.log(JSON.stringify({data,cli:h.cli,help:h.help}));`}
+} catch(e) {console.log(JSON.stringify({code:e.code,message:e.message}))}
+`], {cwd:repo,env:{HOME:root,PATH:":.:relative:"+repo+":"+root+"/alias:/usr/bin:/bin"},encoding:"utf8",timeout:10000});
+  expect(result.status, result.stderr).toBe(0);
+  return JSON.parse(result.stdout);
+}
+const logs = () => fs.readFileSync(root+"/log","utf8").trim().split("\n").map(s=>JSON.parse(s));
+const exact = '["npx","--yes","agent-lyceum@0.84.0"]';
+
+it.each(["latest","0.84.0"])("isolates npm and restores target context for %s", version=>{
+  const r=run("",version==="latest"?"{}":"{command:"+exact+"}");
+  expect(r).toMatchObject({cli:{version:"0.84.0"},data:{cwd:repo,home:root,args:["--home",root+"/home","status","a b;$"],leaked:[]}});
+  expect(r.help).toContain("--json");
+  expect(r.data.path.split(":")).toEqual(["/usr/bin","/bin"]);
+  expect(logs()).toHaveLength(1);
+  const [log]=logs();
+  expect(log.args).toEqual(["--yes","--ignore-scripts","--package=agent-lyceum@"+version,"--call=true"]);
+  expect(log.env.npm_config_registry).toBe("https://registry.npmjs.org/");
+  expect(JSON.stringify(log)).not.toContain("secret");
+  expect(log.cwd.startsWith(repo)).toBe(false);
+  expect(fs.existsSync(log.env.HOME)).toBe(false);
+  expect(fs.existsSync(repo+"/BAD")).toBe(false);
+  expect(fs.existsSync(repo+"/.npmrc")).toBe(true);
+});
+
+it("cancels an active install and cleans up",()=>{
+  const r=run("hang","{signal:AbortSignal.timeout(500)}");
+  expect(r.code).toBe("cancelled");
+  expect(logs()).toHaveLength(1);
+  expect(fs.existsSync(logs()[0].cwd)).toBe(false);
+});
+
+it("leaves replacements at the scratch path alone",()=>{
+  const r=run("","{}",`
+    const fs=await import("node:fs");
+    const h=await resolveCli(opts);
+    const scratch=invocation(h,[]).args[0].split("/cache/")[0];
+    fs.renameSync(scratch,scratch+"-old");
+    fs.mkdirSync(scratch);
+    fs.writeFileSync(scratch+"/user","keep");
+    try { h.close(); } catch {}
+    console.log(JSON.stringify({scratch,kept:fs.existsSync(scratch+"/user")}));`);
+  expect(path.basename(r.scratch)).toMatch(/^lyceum-cli-/);
+  fs.rmSync(r.scratch+"-old",{recursive:true});
+  if(r.kept) { fs.unlinkSync(r.scratch+"/user"); fs.rmdirSync(r.scratch); }
+  expect(r.kept, "close must not delete a replacement directory").toBe(true);
+});
+
+it("keeps literal override arguments without npm",()=>{
+  const r=run("",'{command:[process.execPath,root+"/override.cjs","x; $(false)"]}');
+  expect(r.data.args[0]).toBe("x; $(false)");
+  expect(fs.existsSync(root+"/log")).toBe(false);
+});
+
+it.each(["name","bin","version","duplicate","missing","link","escape","exit","flood","hang"])("rejects %s without retry",mode=>{
+  const r=run(mode,'{command:'+exact+',timeoutMs:'+(mode==="hang"?500:4000)+'}');
+  expect(r.code).toBe("cli_failed");
+  expect(r.message).not.toContain("secret");
+  expect(logs()).toHaveLength(1);
+  expect(fs.existsSync(logs()[0].cwd)).toBe(false);
+});
+
+it("refuses worker markers, target aliases, cancellation and untrusted sources before npm",()=>{
+  const worker=root+"/projects/x/worktrees/id";
+  fs.mkdirSync(worker,{recursive:true});
+  fs.symlinkSync(worker,root+"/worker");
+  for(const key of ["AGENT_LYCEUM_AGENT","LYCEUM_BUILD_DIR"]) {
+    expect(run("","{}",'process.env.'+key+'="x"; await resolveCli(opts)').code).toBe("inside_worker");
+  }
+  for(const target of [worker,root+"/worker",root+"/projects/x/runs/id",root+"/calls/id"]) {
+    expect(run("","{cwd:"+JSON.stringify(target)+"}").code).toBe("inside_worker");
+  }
+  expect(run("","{signal:AbortSignal.abort()}").code).toBe("cancelled");
+  expect(run("","{command:['relative']}").code).toBe("usage");
+  expect(run("","{apply:true}").code).toBe("consent_required");
+  expect(fs.existsSync(root+"/log")).toBe(false);
+});
+
+it("keeps retained dependencies after resolver exit and separates concurrent queries",()=>{
+  const r=run("","{}",`
+    const [a,b]=await Promise.all([resolveCli(opts),resolveCli(opts)]);
+    const first=invocation(a,[]), second=invocation(b,[]);
+    a.retain(); a.close(); b.close();
+    console.log(JSON.stringify({one:first.args[0],two:second.args[0]}));`);
+  expect(fs.existsSync(r.two)).toBe(false);
+  const late = spawnSync(process.execPath,[r.one,"--late"], {cwd:repo,env:{HOME:root},encoding:"utf8",timeout:3000});
+  expect(late.stdout.trim(),late.stderr).toBe("42");
+  const scratch=path.dirname(logs().find(l=>r.one.startsWith(l.env.npm_config_cache)).env.npm_config_cache);
+  expect(path.basename(scratch)).toMatch(/^lyceum-cli-/);
+  fs.rmSync(scratch,{recursive:true});
+});

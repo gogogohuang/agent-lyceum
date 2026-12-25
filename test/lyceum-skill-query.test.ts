@@ -35,7 +35,7 @@ function query(args: string[], mode = "") {
       ...process.env,
       MODE: mode,
       LYCEUM_CLI_JSON: cli,
-      LYCEUM_CTX_CLI_JSON: mode === "missing" ? '["/missing/ctx"]' : cli,
+      LYCEUM_CTX_CLI_JSON: mode === "unset" ? "" : mode === "relative" ? '["./ctx"]' : mode === "missing" ? '["/missing/ctx"]' : cli,
     },
   });
   const log = join(cwd, "calls");
@@ -103,6 +103,8 @@ describe("read-only skill queries", () => {
     expect(r.body.data.result).toBe("no_match");
     expect(query(["search", "--query=x"], "partial").body.data.result).toBe("unknown");
     expect(query(["search", "--query=x"], "none").body.error.code).toBe("not_covered");
+    expect(query(["search", "--query=x"], "unset").body.error.code).toBe("tool_unavailable");
+    expect(query(["search", "--query=x"], "relative").body.error.code).toBe("usage");
     expect(query(["search", "--query=x"], "missing").body.error.code).toBe("tool_unavailable");
     expect(query(["get", "--handle=ctx1:m:test:test"]).body.error.code).toBe("access_denied");
   });

@@ -5,7 +5,9 @@
 // Common: [--home dir] [--cli-json '["agent-lyceum"]']. Prints one JSON object; see references/review.md.
 // `submit` with `--authorized` is the only path here that calls a model.
 import { spawn } from "node:child_process";
+import fs from "node:fs";
 import os from "node:os";
+import { reviewPolicy } from "./status.mjs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 
@@ -113,12 +115,15 @@ async function readReviewers(ctx, run, lead) {
   const checks = doctor.checks;
   const message = (subject, re) => checks.map((c) => (c?.subject === subject ? re.exec(String(c.message)) : null)).find(Boolean);
   const installed = new Set(doctor.runtimes.filter((r) => r?.binary === "found").map((r) => r.runtime));
-  const runtimeOf = (agent) => resolved.values[`agents.${agent}.runtime`];
+  if (resolved.project !== ctx.project || doctor.project !== ctx.project) throw unreadable("The reviewer project");
+  const policy = reviewPolicy(ctx, Boolean(run.solo_agent));
+  const requiresCross = Boolean(run.solo_agent) || policy === true;
 
   const wakes = Array.isArray(run.wakes) ? run.wakes : [];
   const workers = new Set([run.solo_agent ?? lead, ...wakes.map((w) => roleOf(w.agent))].filter(Boolean));
-  const wrote = wakes.filter((w) => w.ok && !w.read_only).map((w) => w.runtime ?? runtimeOf(w.agent) ?? runtimeOf(roleOf(w.agent)));
-  const runtimes = [...new Set(wrote.filter(Boolean))].sort();
+  const wrote = wakes.filter((w) => w.ok && !w.read_only).map((w) => w.runtime);
+  const known = wrote.length > 0 && wrote.every(rt => ["claude-code", "codex", "cursor"].includes(rt));
+  const runtimes = known ? [...new Set(wrote)].sort() : [];
   const pipelineReviewer = message("team", /^The solo pipeline reviews each delivery with (\S+) after the run/)?.[1] ?? null;
 
   const available = [];
@@ -128,21 +133,20 @@ async function readReviewers(ctx, run, lead) {
     if (!agent) continue;
     const runtime = resolved.values[key] ?? null;
     const cross = runtime !== null && runtimes.length > 0 && !runtimes.includes(runtime);
-    // A Solo run always needs another runtime. A Team project may; the CLI decides that when the review is submitted.
-    const why = workers.has(agent) ? "worked_on_run" : !runtime ? "no_runtime" : !installed.has(runtime) ? "runtime_missing" : run.solo_agent && !cross ? "same_runtime" : undefined;
+    const why = workers.has(agent) ? "worked_on_run" : !runtime ? "no_runtime" : !installed.has(runtime) ? "runtime_missing" : policy === undefined ? "policy_unknown" : requiresCross && !known ? "runtime_unknown" : requiresCross && !cross ? "same_runtime" : undefined;
     if (why) excluded.push({ agent, runtime, why });
     else available.push({ agent, runtime, cross_runtime: cross });
   }
   const rank = (a) => (a.agent === pipelineReviewer ? 0 : 1) + (a.cross_runtime ? 0 : 4) + (/review/i.test(a.agent) ? 0 : 2);
   available.sort((a, b) => rank(a) - rank(b) || a.agent.localeCompare(b.agent));
   const active = Boolean(message("lock", new RegExp(`^A run is active: ${run.run_id} \\(`)));
-  return { available, excluded, runtimes, active, pipelineReviewer };
+  return { available, excluded, runtimes, active, pipelineReviewer, policy };
 }
 
 // ---- may this run be reviewed now ----
 
 /** Gate reasons that one review of the current commit can settle. */
-const REVIEWABLE = ["no-entry", "wrong-version", "stale-input", "invalid-evidence", "runtime-missing", "runtime-policy"];
+const REVIEWABLE = ["no-entry", "wrong-version"];
 
 /** Why the run cannot be reviewed whatever the reviewer, from its report alone. */
 function runProblem(run) {
@@ -165,7 +169,7 @@ function gateProblem(gate) {
 
 function pipelineProblem(run, who) {
   if (who.active) return new Refusal("run_active", "A process still works on this run (its pipeline may be reviewing it now).", ["Ask again later: status.mjs show --run " + run.run_id]);
-  if (run.solo_agent && run.outcome === "completed" && who.pipelineReviewer) return unavailable("pipeline_unfinished", `The project's pipeline reviews this delivery with ${who.pipelineReviewer} and has not recorded a result.`, ["With the user's consent, resume the run without a follow-up: the pipeline then finishes its own review."]);
+  if (run.solo_agent && (who.pipelineReviewer || who.policy === true)) return unavailable("pipeline_unfinished", `The project's pipeline reviews this delivery with ${who.pipelineReviewer ?? "its configured reviewer"} and has not recorded a result.`, ["With the user's consent, resume the run without a follow-up: the pipeline then finishes its own review."]);
 }
 
 async function inspect(ctx, id) {
@@ -176,7 +180,16 @@ async function inspect(ctx, id) {
   const blocked = gateProblem(gate);
   if (blocked) return { run, lead, gate, problem: blocked };
   const who = await readReviewers(ctx, run, lead);
-  return { run, lead, gate, who, problem: pipelineProblem(run, who) };
+  let problem = pipelineProblem(run, who);
+  if (!problem && who.policy === undefined) problem = unreadable("The review policy in project.yaml");
+  // Solo pending includes reviewPreflight, unlike the gate's wrong-version.
+  // A first Team review has no ledger entries. For a changed Team head,
+  // require the newer Core's positive preflight before suggesting a retry.
+  const pending = run.delivery ? run.delivery.reason === "review_pending" : run.solo_agent && run.review_status === "pending";
+  if (!problem && (run.delivery?.reason === "review_unavailable" || ((run.solo_agent || gate.reason !== "no-entry") && !pending))) {
+    problem = unavailable("preflight_unknown", "The review budget or eligibility cannot be confirmed for this revision.", [PERSON]);
+  }
+  return { run, lead, gate, who, problem };
 }
 
 async function candidates(ctx, id) {
@@ -201,12 +214,13 @@ async function candidates(ctx, id) {
 
 const EXCLUDED = {
   worked_on_run: "worked on this run, so its review would not be independent",
-  same_runtime: "runs on the same runtime as the implementer; a Solo run needs another one",
+  same_runtime: "runs on an implementation runtime and this review requires a different one",
+  runtime_unknown: "cannot be confirmed independent without the recorded writing runtimes",
+  policy_unknown: "cannot be checked against the project review policy",
   no_runtime: "has no runtime configured",
 };
 
 async function submit(ctx, id, reviewer, authorized) {
-  if (ctx.env.AGENT_LYCEUM_AGENT) throw new Refusal("inside_worker", `This is running inside the Lyceum agent ${ctx.env.AGENT_LYCEUM_AGENT}; an agent does not start reviews.`, ["Report to the lead that a review is needed."]);
   const { run, who, problem } = await inspect(ctx, id);
   if (problem) throw problem;
   const no = who.excluded.find((a) => a.agent === reviewer);
@@ -270,6 +284,10 @@ async function main(argv, env) {
     op = o.op;
     ctx.command = command;
     ctx.project = values.project ?? null;
+    const worker = /\/(?:projects\/[^/]+\/(?:runs|worktrees)|calls)\/\d{8}T\d+Z-[0-9a-f]+(?:\/|$)/;
+    if (env.AGENT_LYCEUM_AGENT || env.LYCEUM_BUILD_DIR || worker.test(fs.realpathSync(process.cwd()))) {
+      throw new Refusal("inside_worker", "A worker cannot start or steer reviews.", ["Run this from the project checkout outside the worker."]);
+    }
     await connect(ctx);
     const data = op === "candidates" ? await candidates(ctx, values.run) : await submit(ctx, values.run, values.reviewer, values.authorized === true);
     return { code: 0, out: envelope({ data }) };

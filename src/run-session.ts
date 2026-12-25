@@ -2550,8 +2550,9 @@ export class RunSession {
     const record: VerifyRecord = {
       at: new Date().toISOString(), passed: out.passed, source,
       ...(diffHash ? { diff_hash: diffHash } : {}),
-      commands: state.solo_agent ? out.commands.map((result, i) => ({ ...result, command_digest: evidenceDigest(verify.commands[i]) })) : out.commands,
-      ...(input_digest ? { input_digest, commands_digest: evidenceDigest(verify.commands) } : {}),
+      commands: out.commands.map((result, i) => ({ ...result, command_digest: evidenceDigest(verify.commands[i]) })),
+      ...(!state.solo_agent || input_digest ? { commands_digest: evidenceDigest(verify.commands) } : {}),
+      ...(input_digest ? { input_digest } : {}),
     };
     if (state.recovery) saveVerification(runDir, state, record, currentHead(project, this.leadSpace));
     state.verify = [...(state.verify ?? []), record];

@@ -17,6 +17,7 @@ export function status(run: Run) {
 }
 
 export function group(run: Run) {
+  if (run.delivery?.state === "blocked" || run.delivery?.state === "in_review" || run.delivery?.state === "waiting") return "attention";
   if (run.ask?.unanswered || run.state === "waiting" || run.state === "interrupted" || awaitsReview(run)) return "attention";
   if (run.state === "running") return run.live === false ? "attention" : "running";
   if (run.outcome === "cancelled") return "history";
