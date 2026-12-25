@@ -13,6 +13,7 @@ beforeEach(() => {
     `
 const args=process.argv.slice(2);
 const fs=require('node:fs');
+if(args.includes("--help") && args[2]==="status"){console.log("status");process.exit(0)}
 if(args.includes("--version")){console.log("0.84.0");process.exit(0)}
 fs.appendFileSync("calls",JSON.stringify(args)+"\\n");
 const mode=process.env.MODE;

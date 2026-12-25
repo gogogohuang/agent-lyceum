@@ -31,6 +31,7 @@ describe("Issue routing", () => {
     for (const f of ["src/a.ts", "SRC", "*", "src/*.ts"]) {
       const p = plan([a, task("b", f)], roles, { team: true, approved: true });
       expect(p.waves).toHaveLength(2);
+      expect(p.waves[1][0].writes).toEqual([f]);
       expect(p.waves.flat().some((t: { parallel: boolean }) => t.parallel)).toBe(false);
     }
   });

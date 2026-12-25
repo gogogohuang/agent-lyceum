@@ -1,3 +1,4 @@
+import { invocation } from "./cli-bootstrap.mjs";
 // Explicit read-only allowlist. Never pass free-form commands from a prompt to a shell.
 import { spawnSync } from "node:child_process";
 import { statSync } from "node:fs";
@@ -35,9 +36,10 @@ function command(key) {
     refuse("usage", "Check " + key);
   return args;
 }
-function invoke(cmd, args, cwd, { json = true, report = false } = {}) {
+function invoke(cmd, args, cwd, { env, json = true, report = false } = {}) {
   const r = spawnSync(cmd[0], [...cmd.slice(1), ...args], {
     cwd,
+    env,
     encoding: "utf8",
     shell: false,
     timeout: 60_000,
@@ -83,7 +85,8 @@ async function readQuery(op, out, v) {
   if (v.layer !== undefined && !["project", "global"].includes(v.layer)) refuse("usage", "Expected project or global.");
   const { dir: root } = await resolveProject(out, v.project);
   const name = out.project;
-  const ly = (argv, opts) => invoke(out.cli.command, ["--home", out.home, ...argv], out.cwd, opts);
+  const call = invocation(out.handle, []);
+  const ly = (argv, opts) => invoke([call.file, ...call.args], argv, call.cwd, { ...opts, env: call.env });
   if (op === "inventory" || op === "proposals") {
     const layer = v.layer ?? "project";
     const argv =
@@ -104,15 +107,15 @@ async function readQuery(op, out, v) {
     const input = required(key, v[key]);
     if (op === "get") {
       if (!/^ctx1:[\w-]+:[\w-]+:[\w-]+$/.test(input)) refuse("usage", "Use a handle returned by search.");
-      return invoke(ctx, ["get", "--max-bytes", "4096", "--", input], root);
+      return invoke(ctx, ["get", "--max-bytes", "4096", "--", input], root, { env: call.env });
     }
-    const info = invoke(ctx, ["inspect"], root);
+    const info = invoke(ctx, ["inspect"], root, { env: call.env });
     const sources = info.sources
       .filter((s) => s.kind === "memory")
       .map(({ id, scope, status }) => ({ id, scope, status }));
     if (!sources.some((s) => s.status === "available"))
       refuse("not_covered", "No available memory sources in this repository.");
-    const result = invoke(ctx, ["search", "--compact", "--", input], root);
+    const result = invoke(ctx, ["search", "--compact", "--", input], root, { env: call.env });
     const diagnostics = [...info.diagnostics, ...result.diagnostics];
     const partial = diagnostics.length > 0 || sources.some((s) => s.status !== "available");
     return {

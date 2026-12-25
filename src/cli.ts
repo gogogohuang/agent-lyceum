@@ -558,7 +558,12 @@ program
       let releaseName: (() => void) | undefined;
       if (opts.name !== undefined) {
         const requested = opts.name;
-        if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(requested) || requested.length > 30) fail(`Invalid run name "${requested}": use lowercase letters, digits and "-", at most 30 characters.`);
+        // Foreground preflight errors historically take priority even when no name can be reserved.
+        const rejectName = async (message: string) => {
+          if (!detachChild && !isolated) await preflight(checked);
+          fail(message);
+        };
+        if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(requested) || requested.length > 30) return rejectName(`Invalid run name "${requested}": use lowercase letters, digits and "-", at most 30 characters.`);
         const nameTaken = taken.includes(requested);
         const picked = pickRunName({
           name: requested,
@@ -577,13 +582,13 @@ program
         const refuseName = (id: string) => fail(`A run named "${requested}" already exists or is being started in project ${pr.name}: ${id}.`, 1, { code: "name_taken", existingRun: id });
         if (!picked.ok) {
           const holder = runs.find((r) => r.state.name === requested);
-          return detachChild && holder ? refuseName(holder.state.run_id) : fail(picked.error);
+          return detachChild && holder ? refuseName(holder.state.run_id) : rejectName(picked.error);
         }
         const { name } = picked;
         chosenName = name;
         // Both modes must hold the name through preflight until the saved run takes its place.
         const kept = reserveRunName(path.join(pr.paths.root, DETACHED_DIR), name, runId, () => listRuns(pr, Infinity).find((r) => r.state.name === name)?.state.run_id);
-        if (!kept.ok) return detachChild ? refuseName(kept.runId) : fail(`A run named "${name}" already exists in project ${pr.name}.`);
+        if (!kept.ok) return detachChild ? refuseName(kept.runId) : rejectName(`A run named "${name}" already exists in project ${pr.name}.`);
         releaseName = kept.release;
         if (!isolated) await preflight(checked);
         if (picked.note) console.error(picked.note);

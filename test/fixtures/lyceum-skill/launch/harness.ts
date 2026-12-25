@@ -55,7 +55,7 @@ export function sandbox(config: Record<string, unknown> = {}) {
     return { code, json: JSON.parse(stdout) as Envelope, stdout, stderr };
   };
   type Opts = { cwd?: string; env?: Record<string, string>; script?: string };
-  const start = (script: string, args: string[], opts: Opts) => [[path.join(opts.script ?? skill, "scripts", `${script}.mjs`), ...args], { cwd: opts.cwd ?? repo, env: { ...env, ...opts.env } }] as const;
+  const start = (script: string, args: string[], opts: Opts) => [[path.join(opts.script ?? skill, "scripts", `${script}.mjs`), ...args], { cwd: opts.cwd ?? repo, env: { ...env, HOME: dir, PWD: opts.cwd ?? repo, ...opts.env } }] as const;
   return {
     dir, home, repo, db, state, env, configure,
     sh(script: string, args: string[], opts: Opts = {}): Result {

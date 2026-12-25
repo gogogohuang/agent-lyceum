@@ -114,6 +114,15 @@ In each host install the same candidate in a fresh project. Create a synthetic p
 | Codex, preflight with CLI 0.84.0 | Empty sample, cost and quality unknown | No configured project memory for agents | One match, timeout.md content verified | Empty list before and after, seven files unchanged |
 | Claude Code | Pending | Pending | Pending | Pending |
 
+## Automatic issue routing for #435
+
+Repeat on Codex and Claude Code with the same installed Skill. With a Solo default, give only “用 Lyceum 完成 #123” or a GitHub issue URL. Use one self-contained ticket and one Epic with two independent same-role edits and a third requiring both. Compare the selected members and acceptance criteria with the ticket tree. Without Team approval confirm no run begins. With existing approval verify the real mode and the separate task messages. Capture sanitized issue IDs, dependency edges, instance IDs, distinct worktrees and start/end times. Require both independent intervals to overlap and the dependent to start after both integrations. Repeat with conflicting write paths and with more work than the instance cap. Check explicit user choices override inference. Do not count a simulated lead as live host evidence.
+
+| Evidence | Codex | Claude Code |
+| --- | --- | --- |
+| Solo and mixed Epic from issue alone | Pending | Pending |
+| Actual concurrent same-role instances and dependent timing | Pending | Pending |
+
 ## Notes
 
 1. `npx vitest run test/lyceum-skill-install.test.ts` passed on 2026-12-25 (macOS, Node 22.23.4), with 39 tests on `8d964f9` plus the D/H changes. One test copies the integrated skill into a temporary Codex destination and compares `SKILL.md`. It uses temporary directories for both hosts and a stand-in for upgrade tests. It shows that install, update, going back, removal, changed files, foreign folders, symlinks and interrupted updates behave as described; that a Lyceum home stays byte-identical; and that the CLI in this repository can query a finished run and `resume` it without a follow-up (which prints the stored result) after removal. It does not show that a host finds or triggers the skill, or that new work can be added to a run after removal.

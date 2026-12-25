@@ -57,8 +57,8 @@ function paths(list) {
   });
 }
 function overlap(a, b) {
-  return a.writes.some((x) =>
-    b.writes.some((y) => x === "*" || y === "*" || x === y || x.startsWith(y + "/") || y.startsWith(x + "/")),
+  return paths(a.writes).some((x) =>
+    paths(b.writes).some((y) => x === "*" || y === "*" || x === y || x.startsWith(y + "/") || y.startsWith(x + "/")),
   );
 }
 export function plan(tasks, members, { agent, team = false, approved = false } = {}) {
@@ -82,7 +82,8 @@ export function plan(tasks, members, { agent, team = false, approved = false } =
       usage("Check IDs, prerequisites and acceptance criteria.");
     ids.add(t.id);
     check(t.role);
-    return { id: t.id, role: t.role, after: t.after, writes: paths(t.writes), acceptance: t.acceptance };
+    paths(t.writes);
+    return { id: t.id, role: t.role, after: t.after, writes: t.writes, acceptance: t.acceptance };
   });
   const roles = new Set(pending.map((t) => t.role));
   const waves = [],

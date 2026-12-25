@@ -334,6 +334,44 @@ describe("launch.mjs match (B-AC3, AB-L5)", () => {
 });
 
 describe("dispatch evidence", () => {
+  it("uses one private handle, closes refusals and retains detached children", async () => {
+    const dest = path.join(box.dir, "scripts");
+    fs.mkdirSync(dest);
+    for (const file of ["launch.mjs","project.mjs","cli-bootstrap.mjs"]) fs.copyFileSync(path.join(skill,"scripts",file), path.join(dest,file));
+    fs.renameSync(path.join(dest,"cli-bootstrap.mjs"),path.join(dest,"original.mjs"));
+    const events = box.file("events", "");
+    fs.writeFileSync(path.join(dest,"cli-bootstrap.mjs"), `
+      import fs from "node:fs";
+      import {resolveCli as resolve} from "./original.mjs";
+      export {guardOuter, invocation} from "./original.mjs";
+      const mark = c => fs.appendFileSync(${JSON.stringify(events)}, c);
+      export async function resolveCli(o) {
+        const h = await resolve(o);
+        mark("O");
+        h.cli.command = ["metadata-only"];
+        for (const key of ["retain","close"]) {
+          const fn = h[key];
+          h[key] = () => { mark(key[0]); fn(); };
+        }
+        return h;
+      }`);
+    const opts = {script:box.dir, env:{ npm_execpath:"untrusted", GIT_DIR:"wrong" }};
+    box.configure({values:TEAM, checkContext:box.repo});
+    expect(run(["--task-file",task()], opts).json.error?.code).toBe("team_consent_required");
+    expect(fs.readFileSync(events,"utf8")).toBe("Oc");
+    box.configure({run:{hold:900}});
+    const r = run(["--agent","dev","--task-file",task()], opts);
+    expect(r.json.cli?.command).toEqual(["metadata-only"]);
+    expect(r.json.ok).toBe(true);
+    expect(box.runs()[0]?.state).toBe("running");
+    await until(()=>box.runs()[0]?.state==="ended");
+    box.configure(DETACH);
+    expect(resume(["--run",r.json.run_id!,"--task-file",task("more")],opts).json.data.followup_delivered).toBe(true);
+    expect(fs.readFileSync(events,"utf8")).toBe("OcOrcOrc");
+    expect(box.calls().filter(c=>c.includes("--version"))).toHaveLength(3);
+    for(const c of box.calls()) expect(c.slice(0,2)).toEqual(["--home",box.home]);
+  });
+
   it("ignores examples in comments and refuses ambiguous defaults", () => {
     box.configure({ values: TEAM });
     const dir = path.join(box.home, "projects", "demo");
