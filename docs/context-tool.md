@@ -150,7 +150,7 @@ Reports what `lyceum-ctx-tool` would select for one or more representative tasks
 | `selectedBy` | `lyceum-ctx-tool`. The report says what this tool selects, never what a native agent loaded. |
 | `tasks[]` | `task`; `direct` (`source`, `kind`, `location`, `bytes`); `onDemand` (`source`, `file`, `handle`, `bytes`); `excluded` (`source`, `reason`, `bytes`, and `file` or `handle` where known); `budget` (`optionalLimit`, `requiredBytes`, `optionalBytes`, `totalBytes`) |
 | `findings[]` | `code`, `certainty` (`confirmed` or `needs_review`), `sources`, `evidence` (`source`, `file`, `startLine`, `endLine`, `snippet`), `reason`, and where they apply `taskIndex` (position in `tasks`), `path`, `bytes` |
-| `diagnostics[]` | The same diagnostics as `brief`, plus `audit_truncated` when a limit cut the analysis, and `scope_overlap` when an admitted rules file also belongs to a source the scope filter excludes. Such a file is counted in `budget`, as in `brief`, but not listed or analysed. |
+| `diagnostics[]` | The same diagnostics as `brief`, plus `audit_truncated` when a limit cut the analysis, and `scope_overlap` when an admitted rules file also belongs to a source the scope filter excludes. Such a file is counted in `budget`, as in `brief`, but not analysed or named. If the budget leaves it out, it appears in `excluded` by id with the reason `scope_overlap`. |
 | `durationMs` | Timing |
 
 `location`, `file` and `path` are relative: to the source's root, except that `path` of a `stale_path` or `path_unknown` finding is the reference as written. A source that the scope filter leaves out, or whose file is not safe to read (such as a symlink), is named by id and reason only.

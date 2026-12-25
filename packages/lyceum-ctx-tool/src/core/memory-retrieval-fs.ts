@@ -829,37 +829,39 @@ function foldedPath(file: string): string {
   return process.platform === "darwin" ? file.normalize("NFC").toLowerCase() : file;
 }
 
-function identity(file: string, stat: typeof fs.lstatSync = fs.lstatSync): string | undefined {
+function identity(file: string, follow: boolean): string | undefined {
   try {
-    const { dev, ino } = stat(file, { bigint: true });
+    const { dev, ino } = follow ? fs.statSync(file, { bigint: true }) : fs.lstatSync(file, { bigint: true });
     return `${dev}:${ino}`;
   } catch {
     return undefined;
   }
 }
 
-/** One key per file, whatever path leads to it. */
-export function fileKey(file: string): string {
-  return identity(file) ?? foldedPath(file);
+/**
+ * One key per file, whatever path leads to it: device and inode, which also covers macOS firmlinks and bind mounts.
+ * A missing file is its nearest existing directory plus the rest of the path.
+ */
+export function fileKey(file: string, follow = false): string {
+  const parent = path.dirname(file);
+  return identity(file, follow) ?? (parent === file ? file : `${fileKey(parent, true)}/${foldedPath(path.basename(file))}`);
 }
 
-/** Matches by path and by file identity: one directory can have several paths, such as macOS firmlinks and bind mounts. */
 export function exclusionMatcher({ files, trees }: Exclusion): (file: string) => boolean {
   if (!files.length && !trees.length) return () => false;
-  const keys = new Set(files.flatMap((file) => [foldedPath(file), fileKey(file)]));
-  const roots = new Set(trees.flatMap((dir) => [foldedPath(dir), identity(dir, fs.statSync as typeof fs.lstatSync) ?? foldedPath(dir)]));
+  const keys = new Set(files.map((file) => fileKey(file)));
+  const roots = new Set(trees.map((dir) => fileKey(dir, true)));
   const known = new Map<string, boolean>();
   const inTree = (dir: string): boolean => {
     let found = known.get(dir);
     if (found === undefined) {
       const parent = path.dirname(dir);
-      const id = identity(dir);
-      found = roots.has(foldedPath(dir)) || (id !== undefined && roots.has(id)) || (parent !== dir && inTree(parent));
+      found = roots.has(fileKey(dir, true)) || (parent !== dir && inTree(parent));
       known.set(dir, found);
     }
     return found;
   };
-  return (file) => keys.has(foldedPath(file)) || keys.has(fileKey(file)) || inTree(path.dirname(file));
+  return (file) => keys.has(fileKey(file)) || inTree(path.dirname(file));
 }
 
 export type AuthorizedRequest =

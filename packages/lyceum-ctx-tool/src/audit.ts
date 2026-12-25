@@ -101,23 +101,29 @@ interface Block {
 
 const LIST_ITEM = /^\s*(?:[-*+]|\d{1,9}[.)])\s+/;
 
+/** Quote markers, also behind list markers. */
+const QUOTE = /^(?:\s*(?:(?:[-*+]|\d{1,9}[.)])\s+)*>)*/;
+/** The info string of a backtick fence has no backticks; otherwise it is inline code. */
+const FENCE = /^\s*(?:(?:[-*+]|\d{1,9}[.)])\s+)*(`{3,}(?=[^`]*$)|~{3,})/;
+
 /** Paragraphs, list blocks and headings with 1-based file lines. Code blocks are left out. */
 function blocks({ lines, offset }: Document): Block[] {
   const found: Block[] = [];
   let current: Block | undefined;
-  let fence: string | undefined;
+  let fence: { marker: string; depth: number } | undefined;
   for (const [index, line] of lines.entries()) {
-    const marker = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
-    if (fence) {
-      if (marker?.startsWith(fence) && line.trim() === marker) fence = undefined;
+    const quote = QUOTE.exec(line)![0];
+    const text = line.slice(quote.length);
+    const depth = quote.split(">").length - 1;
+    // A fence ends with its quote, even when it was never closed.
+    if (fence && depth >= fence.depth) {
+      const marker = text.trim();
+      if (marker.startsWith(fence.marker) && /^(?:`+|~+)$/.test(marker)) fence = undefined;
       continue;
     }
-    if (marker) {
-      fence = marker;
-      current = undefined;
-      continue;
-    }
-    if (!line.trim()) {
+    const marker = FENCE.exec(text)?.[1];
+    fence = marker ? { marker, depth } : undefined;
+    if (marker || !text.trim()) {
       current = undefined;
       continue;
     }
@@ -127,7 +133,7 @@ function blocks({ lines, offset }: Document): Block[] {
       current = undefined;
     } else if (current && (current.kind === "list" || !LIST_ITEM.test(line))) {
       current.lines.push(line);
-    } else if (LIST_ITEM.test(line) || !/^(?: {4}|\t)/.test(line)) { // An indented block is code.
+    } else if (LIST_ITEM.test(line) || !/^(?: {4}|\t)/.test(quote ? text.replace(/^ /, "") : line)) { // An indented block is code.
       current = { kind: LIST_ITEM.test(line) ? "list" : "paragraph", start, lines: [line] };
       found.push(current);
     }
@@ -458,20 +464,24 @@ function selection(request: AuditRequest, task: string, all: readonly Source[], 
     } else {
       const config = byId.get(source)!;
       // A source that is not admitted is named by id and reason only, as `brief --explain` does.
-      const overlap = config.kind === "rules" && hidden(source, config.file);
-      const named = config.kind === "rules" && !overlap && (item.reason === "budget" || NAMED_FAILURES.has(item.reason));
-      report.excluded.push({ ...entry, ...(overlap ? { bytes: 0 } : {}), ...(named ? { file: config.file } : {}) });
+      if (item.reason !== "scope" && config.kind === "rules" && hidden(source, config.file)) {
+        report.excluded.push({ source, reason: "scope_overlap", bytes: 0 });
+        continue;
+      }
+      const named = config.kind === "rules" && (item.reason === "budget" || NAMED_FAILURES.has(item.reason));
+      report.excluded.push({ ...entry, ...(named ? { file: config.file } : {}) });
     }
   }
-  return { report, diagnostics: result.diagnostics };
+  const required = result.items.flatMap((item) => !item.reference && byId.get(item.origin!.id)!.required ? [item.origin!.id] : []);
+  return { report, required, diagnostics: result.diagnostics };
 }
 
-function budgetFindings(task: AuditTask, taskIndex: number, required: ReadonlySet<string>): AuditFinding[] {
+function budgetFindings(task: AuditTask, taskIndex: number, required: string[]): AuditFinding[] {
   const found: AuditFinding[] = [];
   const { optionalLimit: limit, requiredBytes } = task.budget;
   if (requiredBytes > limit) found.push({
     code: "required_over_budget", certainty: "confirmed", evidence: [], taskIndex,
-    sources: task.direct.map((item) => item.source).filter((source) => required.has(source)),
+    sources: required,
     bytes: { limit, required: requiredBytes },
     reason: "Required content is larger than the byte budget; it is still delivered in full",
   });
@@ -526,8 +536,7 @@ export function audit(request: AuditRequest): AuditReport {
     code: "required_rules_unknown", certainty: "needs_review", sources: [], evidence: [],
     reason: "No required rules source is configured or discovered, so whether a rule is missing is unknown",
   });
-  const required = new Set(all.filter((source) => source.required).map((source) => source.id));
-  for (const [index, task] of selected.entries()) findings.push(...budgetFindings(task.report, index, required));
+  for (const [index, task] of selected.entries()) findings.push(...budgetFindings(task.report, index, task.required));
   const repoRoots = [...new Set(all.filter((source) => source.kind !== "memory" && allowed(request, source))
     .map((source) => source.directory))];
   // Joined, not spread into push(): the number of findings is only bounded below.

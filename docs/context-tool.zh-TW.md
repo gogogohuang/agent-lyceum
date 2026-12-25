@@ -150,7 +150,7 @@ audit --task '修正重試上限' --task '撰寫版本說明'
 | `selectedBy` | `lyceum-ctx-tool`。報告只說明本工具的選擇，不代表原生 agent 已載入。 |
 | `tasks[]` | `task`；`direct`（`source`、`kind`、`location`、`bytes`）；`onDemand`（`source`、`file`、`handle`、`bytes`）；`excluded`（`source`、`reason`、`bytes`，可得時附 `file` 或 `handle`）；`budget`（`optionalLimit`、`requiredBytes`、`optionalBytes`、`totalBytes`） |
 | `findings[]` | `code`、`certainty`（`confirmed` 或 `needs_review`）、`sources`、`evidence`（`source`、`file`、`startLine`、`endLine`、`snippet`）、`reason`，適用時附 `taskIndex`（在 `tasks` 中的位置）、`path`、`bytes` |
-| `diagnostics[]` | 與 `brief` 相同的診斷，另有分析被上限截斷時的 `audit_truncated`，以及已納入的 rules 檔同時屬於被 scope 排除的來源時的 `scope_overlap`。這種檔案與 `brief` 一樣計入 `budget`，但不列出也不分析。 |
+| `diagnostics[]` | 與 `brief` 相同的診斷，另有分析被上限截斷時的 `audit_truncated`，以及已納入的 rules 檔同時屬於被 scope 排除的來源時的 `scope_overlap`。這種檔案與 `brief` 一樣計入 `budget`，但不分析也不列出檔名。若被預算排除，`excluded` 只列出 id，原因為 `scope_overlap`。 |
 | `durationMs` | 耗時 |
 
 `location`、`file` 與 `path` 都是相對路徑：以來源的 root 為基準，但 `stale_path` 與 `path_unknown` 的 `path` 是原文寫法。被 scope 排除的來源，或檔案無法安全讀取（例如 symlink）的來源，只列出 id 與原因。

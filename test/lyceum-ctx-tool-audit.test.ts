@@ -458,4 +458,55 @@ describe("context audit", { timeout: 60_000 }, () => {
     expect(find(report, "required_rule_missing")).toMatchObject([{ certainty: "confirmed", sources: ["team"] }]);
     expect(JSON.stringify(report)).not.toContain(marker);
   });
+
+  it.runIf(process.platform === "darwin")("AC3: recognizes missing files and directories of an excluded source under another path", () => {
+    const marker = "GONE_MARKER_2207";
+    const alias = `/System/Volumes/Data${cwd}`;
+    write("docs/note.md", "note\n");
+    const rule = (id: string, root: string, file: string, scope: "project" | "task") =>
+      ({ id, kind: "rules" as const, root, file, scope, required: scope === "project" });
+    const config: ContextConfig = {
+      version: 1, roots: { repo: ".", alias, gone: `${alias}/nowhere` },
+      sources: [
+        rule("file", "repo", `docs/${marker}.md`, "project"), rule("same", "alias", `docs/${marker}.md`, "task"),
+        rule("deep", "repo", `nowhere/${marker}.md`, "project"), { id: "hidden", kind: "memory", root: "gone", scope: "task" },
+      ],
+    };
+    const report = one({ config, scopes: ["project"] });
+    expect(JSON.stringify(report)).not.toContain(marker);
+    expect(find(report, "required_rule_missing").flatMap((finding) => finding.sources).sort()).toEqual(["deep", "file"]);
+  });
+
+  it("keeps budget findings right when a source overlaps an excluded one", () => {
+    write("docs/rule.md", "rule text\n");
+    const config = (required: boolean): ContextConfig => ({
+      version: 1, roots: { repo: ".", docs: "docs" },
+      sources: [
+        { id: "overlap", kind: "rules", root: "repo", file: "docs/rule.md", required },
+        { id: "hidden", kind: "memory", root: "docs", scope: "task" },
+      ],
+    });
+    const optional = one({ config: config(false), scopes: ["project"], maxBytes: 0 });
+    expect(find(optional, "optional_over_budget")).toEqual([]);
+    expect(optional.tasks[0]!.excluded).toContainEqual({ source: "overlap", reason: "scope_overlap", bytes: 0 });
+    const over = one({ config: config(true), scopes: ["project"], maxBytes: 0 });
+    expect(find(over, "required_over_budget")).toMatchObject([{ sources: ["overlap"], bytes: { limit: 0, required: 10 } }]);
+  });
+
+  it("leaves out code blocks inside quotes and lists", () => {
+    write("AGENTS.md", [
+      "> Example:", ">", "> ```md", "> [guide](quoted/example.md)", "> ```", "> See [real](quoted/real.md).", "",
+      "> ~~~", "> [open](quoted/open.md)", "", "After the quote: [after](after/real.md).", "",
+      "- ```md", "  [item](list/example.md)", "  ```", "", "1. > ```", "   > [nested](nested/example.md)", "   > ```", "",
+      ">     [indented](quoted/indented.md)", "", "```inline``` then [text](text/real.md).", "",
+    ].join("\n"));
+    expect(find(one(), "stale_path").map((finding) => finding.path)).toEqual(["after/real.md", "quoted/real.md", "text/real.md"]);
+  });
+
+  it("reads long runs of markers in linear time", () => {
+    write("AGENTS.md", ["-  ", "1.  ", ">  ", "`` ` ", "](", "# ", "a: "].map((part) => part.repeat(20_000)).join("\n\n"));
+    const start = performance.now();
+    one();
+    expect(performance.now() - start).toBeLessThan(15_000);
+  });
 });
