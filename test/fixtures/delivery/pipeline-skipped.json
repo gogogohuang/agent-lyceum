@@ -1,0 +1,54 @@
+{
+  "name": "pipeline-skipped",
+  "facts": {
+    "project": "demo",
+    "run": {
+      "run_id": "run-1",
+      "state": "ended",
+      "end_reason": "done",
+      "outcome": "completed",
+      "outcome_verified": true,
+      "review": "skipped",
+      "needs_human_review": true
+    },
+    "branch": "agent-lyceum/run-1/lead",
+    "files": 2,
+    "policy": {
+      "verify_configured": true,
+      "review_required": true,
+      "in_run_review": false
+    },
+    "gate": {
+      "run": {
+        "id": "run-1",
+        "outcome": "completed",
+        "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "branchTip": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "headTree": "cccccccccccccccccccccccccccccccccccccccc",
+        "verify": {
+          "passed": true,
+          "diffHash": "cccccccccccccccccccccccccccccccccccccccc"
+        },
+        "implRuntime": "claude-code"
+      },
+      "inputDigest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "verifyRequired": true,
+      "crossRuntimeRequired": true,
+      "ledger": {
+        "entries": [],
+        "corrupt": false
+      }
+    }
+  },
+  "expected": {
+    "state": "blocked",
+    "reason": "needs_human_review",
+    "evidence": {
+      "verification": "passed",
+      "review": "missing",
+      "gate": "rejected",
+      "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  }
+}

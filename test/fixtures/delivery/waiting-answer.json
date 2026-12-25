@@ -1,0 +1,27 @@
+{
+  "name": "waiting-answer",
+  "facts": {
+    "project": "demo",
+    "run": {
+      "run_id": "run-1",
+      "state": "waiting",
+      "outcome_verified": true,
+      "end_reason": "waiting",
+      "outcome": "waiting"
+    },
+    "policy": {
+      "verify_configured": true,
+      "review_required": true,
+      "in_run_review": false
+    }
+  },
+  "expected": {
+    "state": "waiting",
+    "reason": "waiting_answer",
+    "evidence": {
+      "verification": "unknown",
+      "review": "unknown",
+      "gate": "unknown"
+    }
+  }
+}

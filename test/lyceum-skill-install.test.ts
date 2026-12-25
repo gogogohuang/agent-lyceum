@@ -1,0 +1,322 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { newRunState, saveRunState } from "../src/run-store.js";
+import { makeEnv, type TestEnv } from "./helpers.js";
+
+const repoRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+const installer = path.join(repoRoot, "skills", "lyceum", "scripts", "install.mjs");
+const MANIFEST = ".lyceum-skill.json";
+const WORK = ".lyceum-skill-work";
+const HOSTS = [["claude", ".claude/skills"], ["codex", ".agents/skills"]] as const;
+
+/** No inherited Git location, Lyceum home or Claude config directory may reach the installer. */
+function cleanEnv(home: string, extra: Record<string, string> = {}): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const [k, v] of Object.entries(process.env)) if (!k.startsWith("GIT_") && k !== "AGENT_LYCEUM_HOME" && k !== "CLAUDE_CONFIG_DIR") env[k] = v;
+  return { ...env, HOME: home, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", ...extra };
+}
+
+/** Every path below `dir` with its type, mode and content hash. */
+function snapshot(dir: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  const walk = (at: string) => {
+    for (const name of fs.readdirSync(at).sort()) {
+      const p = path.join(at, name);
+      const st = fs.lstatSync(p);
+      const rel = path.relative(dir, p);
+      if (st.isSymbolicLink()) out[rel] = `link ${fs.readlinkSync(p)}`;
+      else if (st.isDirectory()) {
+        out[rel] = `dir ${st.mode}`;
+        walk(p);
+      } else out[rel] = `file ${st.mode} ${createHash("sha256").update(fs.readFileSync(p)).digest("hex")}`;
+    }
+  };
+  if (fs.existsSync(dir)) walk(dir);
+  return out;
+}
+
+let root: string;
+let home: string;
+let source: string;
+let lyceum: TestEnv | undefined;
+
+function write(file: string, text: string) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, text);
+}
+
+beforeEach(() => {
+  root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "lyceum-skill-install-")));
+  home = path.join(root, "user");
+  fs.mkdirSync(home);
+  // A stand-in for a downloaded copy of the skill; the installer copies the folder it lives in.
+  source = path.join(root, "download", "skills", "lyceum");
+  write(path.join(source, "SKILL.md"), "---\nname: lyceum\ndescription: fixture\n---\nv1\n");
+  write(path.join(source, "VERSION"), "1.0.0-rc.1\n");
+  write(path.join(source, "references", "run.md"), "run\n");
+  write(path.join(source, "references", "old.md"), "dropped in v2\n");
+  fs.mkdirSync(path.join(source, "scripts"));
+  fs.copyFileSync(installer, path.join(source, "scripts", "install.mjs"));
+});
+afterEach(() => {
+  lyceum?.cleanup();
+  lyceum = undefined;
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+function call(args: string[], opts: { from?: string; env?: Record<string, string> } = {}) {
+  const r = spawnSync(process.execPath, [path.join(opts.from ?? source, "scripts", "install.mjs"), ...args], { encoding: "utf8", cwd: root, env: cleanEnv(home, opts.env) });
+  expect(r.stdout.trim().split("\n"), r.stderr).toHaveLength(1);
+  const json = JSON.parse(r.stdout);
+  expect(json).toMatchObject({ schema: "lyceum-skill/1", home: null, project: null, run_id: null, name: null, cli: null });
+  return { code: r.status, json, err: r.stderr };
+}
+
+function release2() {
+  write(path.join(source, "SKILL.md"), "---\nname: lyceum\ndescription: fixture\n---\nv2\n");
+  write(path.join(source, "VERSION"), "1.0.0\n");
+  write(path.join(source, "references", "new.md"), "new\n");
+  fs.rmSync(path.join(source, "references", "old.md"));
+}
+
+describe.each(HOSTS)("skill installer on %s", (host, rel) => {
+  const target = () => path.join(home, rel, "lyceum");
+  const run = (op: string, ...rest: string[]) => call([op, "--host", host, ...rest]);
+
+  it("installs an exact copy with a manifest, and a second install changes nothing", () => {
+    const r = run("install");
+    expect(r).toMatchObject({ code: 0, json: { ok: true, op: "install.install", data: { host, target: target(), version: "1.0.0-rc.1", source_commit: null, changed: true } } });
+    const manifest = JSON.parse(fs.readFileSync(path.join(target(), MANIFEST), "utf8"));
+    expect(manifest).toMatchObject({ schema: "lyceum-skill-install/1", name: "lyceum", version: "1.0.0-rc.1", source_commit: null, host });
+    expect(Object.keys(manifest.files).sort()).toEqual(["SKILL.md", "VERSION", "references/old.md", "references/run.md", "scripts/install.mjs"]);
+    const { [MANIFEST]: _m, ...copied } = snapshot(target());
+    expect(copied).toEqual(snapshot(source));
+    expect(fs.readdirSync(path.join(home, rel))).toEqual(["lyceum"]);
+
+    const before = snapshot(home);
+    expect(run("install")).toMatchObject({ code: 0, json: { data: { changed: false } } });
+    expect(snapshot(home)).toEqual(before);
+    expect(run("status").json.data).toMatchObject({ installed: true, owned: true, version: "1.0.0-rc.1", available_version: "1.0.0-rc.1", up_to_date: true, modified: [], extra: [], missing: [] });
+  });
+
+  it("updates, drops files the new version no longer has, and can go back", () => {
+    run("install");
+    const v1 = snapshot(target());
+    const old = path.join(root, "download-old", "skills", "lyceum");
+    fs.cpSync(source, old, { recursive: true });
+    release2();
+    expect(run("install")).toMatchObject({ code: 1, json: { error: { code: "already_installed" } } });
+    expect(run("update")).toMatchObject({ code: 0, json: { data: { from_version: "1.0.0-rc.1", version: "1.0.0", changed: true, changes: { added: ["references/new.md"], removed: ["references/old.md"], changed: ["SKILL.md", "VERSION"] } } } });
+    const { [MANIFEST]: _m, ...now } = snapshot(target());
+    expect(now).toEqual(snapshot(source));
+    expect(call(["update", "--host", host], { from: old })).toMatchObject({ code: 0, json: { data: { version: "1.0.0-rc.1" } } });
+    expect(snapshot(target())).toEqual(v1);
+  });
+
+  it.each(["edited", "added", "deleted"])("refuses to update or remove a copy with an %s file unless forced", (kind) => {
+    run("install");
+    if (kind === "edited") fs.appendFileSync(path.join(target(), "SKILL.md"), "mine\n");
+    if (kind === "added") write(path.join(target(), "notes", "mine.md"), "mine\n");
+    if (kind === "deleted") fs.rmSync(path.join(target(), "references", "run.md"));
+    release2();
+    const before = snapshot(home);
+    for (const op of ["update", "remove"]) {
+      const r = run(op);
+      expect(r).toMatchObject({ code: 1, json: { ok: false, error: { code: "modified_files" } } });
+      expect(r.json.error.candidates).toEqual([{ edited: "SKILL.md", added: "notes/mine.md", deleted: "references/run.md" }[kind]]);
+      expect(snapshot(home)).toEqual(before);
+    }
+    expect(run("update", "--force").code).toBe(0);
+    const { [MANIFEST]: _m, ...now } = snapshot(target());
+    expect(now).toEqual(snapshot(source));
+  });
+
+  it.each(["none", "broken", "other"])("never touches a folder it did not install (manifest: %s)", (kind) => {
+    write(path.join(target(), "SKILL.md"), "someone else's\n");
+    if (kind === "broken") write(path.join(target(), MANIFEST), "{");
+    if (kind === "other") write(path.join(target(), MANIFEST), JSON.stringify({ schema: "x", name: "lyceum", files: {} }));
+    const before = snapshot(home);
+    for (const op of ["install", "update", "remove"]) {
+      expect(run(op)).toMatchObject({ code: 1, json: { error: { code: "foreign_folder" } } });
+      expect(snapshot(home)).toEqual(before);
+    }
+    expect(run("status").json.data).toMatchObject({ installed: true, owned: false });
+  });
+
+  it("removes only its own folder and leaves other skills and host settings", () => {
+    write(path.join(home, rel, "other", "SKILL.md"), "other\n");
+    write(path.join(home, rel.split("/")[0]!, "settings.json"), "{}\n");
+    const before = snapshot(home);
+    run("install");
+    expect(run("remove")).toMatchObject({ code: 0, json: { data: { changed: true } } });
+    expect(snapshot(home)).toEqual(before);
+    expect(run("remove")).toMatchObject({ code: 1, json: { error: { code: "not_installed" } } });
+    expect(run("update")).toMatchObject({ code: 1, json: { error: { code: "not_installed" } } });
+  });
+
+  it("the installed copy can report and remove itself but not update from itself", () => {
+    run("install");
+    expect(call(["status", "--host", host], { from: target() })).toMatchObject({ code: 0, json: { data: { installed: true } } });
+    expect(call(["update", "--host", host], { from: target() })).toMatchObject({ code: 1, json: { error: { code: "same_source" } } });
+    expect(call(["remove", "--host", host], { from: target() }).code).toBe(0);
+    expect(fs.existsSync(target())).toBe(false);
+  });
+
+  it("dry runs write nothing", () => {
+    expect(run("install", "--dry-run")).toMatchObject({ code: 0, json: { data: { dry_run: true, changed: true } } });
+    expect(snapshot(home)).toEqual({});
+    run("install");
+    release2();
+    const before = snapshot(home);
+    expect(run("update", "--dry-run")).toMatchObject({ code: 0, json: { data: { version: "1.0.0" } } });
+    expect(run("remove", "--dry-run").code).toBe(0);
+    expect(snapshot(home)).toEqual(before);
+  });
+
+  it("refuses a symlinked skill folder or skills directory, even with --force", () => {
+    const real = path.join(root, "real");
+    write(path.join(real, "SKILL.md"), "real\n");
+    fs.mkdirSync(path.join(home, rel), { recursive: true });
+    fs.symlinkSync(real, target());
+    const before = [snapshot(home), snapshot(real)];
+    for (const op of ["install", "update", "remove"]) expect(run(op, "--force")).toMatchObject({ code: 1, json: { error: { code: "unsafe_target" } } });
+    expect([snapshot(home), snapshot(real)]).toEqual(before);
+
+    fs.rmSync(path.join(home, rel), { recursive: true });
+    fs.symlinkSync(real, path.join(home, rel));
+    expect(run("install", "--force")).toMatchObject({ code: 1, json: { error: { code: "unsafe_target" } } });
+    expect(snapshot(real)).toEqual(before[1]);
+  });
+});
+
+describe("skill installer safety", () => {
+  const dest = () => path.join(root, "dest");
+  const target = () => path.join(dest(), "lyceum");
+  const run = (op: string, ...rest: string[]) => call([op, "--host", "claude", "--dest", dest(), ...rest]);
+  const deadPid = () => spawnSync(process.execPath, ["-e", ""]).pid;
+
+  it("reports usage errors with exit 2", () => {
+    for (const args of [[], ["install"], ["install", "--host", "cursor"], ["upgrade", "--host", "claude"], ["install", "--host", "claude", "--nope"], ["install", "--host", "claude", "--dest"]]) {
+      expect(call(args)).toMatchObject({ code: 2, json: { ok: false, error: { code: "usage" } } });
+    }
+    expect(snapshot(home)).toEqual({});
+  });
+
+  it("force removes a symlink inside the folder without following it", () => {
+    run("install");
+    const outside = path.join(root, "outside");
+    write(path.join(outside, "keep.md"), "keep\n");
+    fs.symlinkSync(outside, path.join(target(), "link"));
+    expect(run("remove")).toMatchObject({ code: 1, json: { error: { code: "modified_files", candidates: ["link"] } } });
+    expect(run("remove", "--force").code).toBe(0);
+    expect(fs.readFileSync(path.join(outside, "keep.md"), "utf8")).toBe("keep\n");
+  });
+
+  it("puts the old version back when an update was killed between its two renames", () => {
+    run("install");
+    const v1 = snapshot(target());
+    write(path.join(dest(), WORK, "pid"), String(deadPid()));
+    fs.renameSync(target(), path.join(dest(), WORK, "old"));
+    write(path.join(dest(), WORK, "new", "SKILL.md"), "half\n");
+    expect(run("status").json.data).toMatchObject({ installed: false, interrupted: true });
+    release2();
+    expect(run("update")).toMatchObject({ code: 0, json: { data: { from_version: "1.0.0-rc.1", version: "1.0.0" } } });
+    expect(snapshot(target())["SKILL.md"]).not.toBe(v1["SKILL.md"]);
+    expect(fs.readdirSync(dest())).toEqual(["lyceum"]);
+  });
+
+  it("refuses while another installer is working in the same directory", () => {
+    run("install");
+    write(path.join(dest(), WORK, "pid"), String(process.pid));
+    const before = snapshot(dest());
+    expect(run("remove")).toMatchObject({ code: 1, json: { error: { code: "install_busy" } } });
+    expect(snapshot(dest())).toEqual(before);
+  });
+
+  it("keeps the old version when the new one cannot be written", () => {
+    run("install");
+    release2();
+    const before = snapshot(target());
+    fs.chmodSync(dest(), 0o500);
+    try {
+      expect(run("update")).toMatchObject({ code: 1, json: { error: { code: "io_error" } } });
+    } finally {
+      fs.chmodSync(dest(), 0o755);
+    }
+    expect(snapshot(target())).toEqual(before);
+  });
+
+  it("refuses an incomplete download and one with a symlink", () => {
+    fs.symlinkSync("run.md", path.join(source, "references", "link.md"));
+    expect(run("install")).toMatchObject({ code: 1, json: { error: { code: "invalid_source" } } });
+    fs.rmSync(path.join(source, "references", "link.md"));
+    fs.rmSync(path.join(source, "SKILL.md"));
+    expect(run("install")).toMatchObject({ code: 1, json: { error: { code: "invalid_source" } } });
+    expect(fs.existsSync(dest())).toBe(false);
+  });
+
+  it("records the commit only when the skill folder is committed and clean", () => {
+    const repo = path.join(root, "download");
+    const git = (...args: string[]) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { encoding: "utf8", env: cleanEnv(home) }).trim();
+    git("init", "-q");
+    git("add", ".");
+    git("commit", "-qm", "x");
+    const head = git("rev-parse", "HEAD");
+    expect(run("install").json.data.source_commit).toBe(head);
+    fs.appendFileSync(path.join(source, "SKILL.md"), "local\n");
+    expect(run("update").json.data.source_commit).toBeNull();
+    git("checkout", "-q", ".");
+    run("update");
+    // An installed copy passes its recorded commit on to another host.
+    expect(call(["install", "--host", "codex"], { from: target() }).json.data.source_commit).toBe(head);
+  });
+
+  it("refuses to install into the Lyceum home, whose skills belong to workers", () => {
+    const lyceumHome = path.join(root, "lyceum-home");
+    write(path.join(lyceumHome, "team.yaml"), "agents: {}\n");
+    const before = snapshot(lyceumHome);
+    const r = call(["install", "--host", "claude", "--dest", path.join(lyceumHome, "skills")], { env: { AGENT_LYCEUM_HOME: lyceumHome } });
+    expect(r).toMatchObject({ code: 1, json: { error: { code: "unsafe_target" } } });
+    expect(snapshot(lyceumHome)).toEqual(before);
+  });
+
+  it("warns that CLAUDE_CONFIG_DIR is not followed", () => {
+    const r = call(["install", "--host", "claude"], { env: { CLAUDE_CONFIG_DIR: path.join(root, "cfg") } });
+    expect(r.json.data.warnings.join()).toMatch(/CLAUDE_CONFIG_DIR/);
+    expect(fs.existsSync(path.join(root, "cfg"))).toBe(false);
+  });
+
+  it("leaves an existing Lyceum home byte-identical and its run readable by the plain CLI", () => {
+    lyceum = makeEnv();
+    const env = lyceum;
+    const id = "20261225T000000000Z-00000000000000000000000000000001";
+    const runDir = path.join(env.home, "projects", "demo", "runs", id);
+    fs.mkdirSync(runDir, { recursive: true });
+    fs.writeFileSync(path.join(runDir, "task.md"), "Fix login\n");
+    fs.writeFileSync(path.join(runDir, "result.md"), "Fixed.\n");
+    saveRunState(runDir, { ...newRunState({ run_id: id }), end_reason: "done", outcome: "completed", ended_at: "2026-12-25T00:01:00Z" });
+    const cli = (...args: string[]) => {
+      const r = spawnSync(process.execPath, ["--import", "tsx", path.join(repoRoot, "src", "cli.ts"), "--home", env.home, ...args], { encoding: "utf8", cwd: repoRoot, env: cleanEnv(home) });
+      return { code: r.status, out: r.stdout };
+    };
+    const look = () => [cli("status", "-p", "demo", "--task-id", id, "--json"), cli("resume", id, "-p", "demo")];
+    const [status, resumed] = look();
+    expect(status!.code).toBe(0);
+    expect(status!.out).toContain(id);
+    expect(resumed!.code).toBe(0);
+    const before = snapshot(env.home);
+
+    const withHome = { env: { AGENT_LYCEUM_HOME: env.home } };
+    for (const [host] of HOSTS) {
+      for (const op of ["install", "status", "update", "remove"]) expect(call([op, "--host", host], withHome).code).toBe(0);
+    }
+    expect(snapshot(env.home)).toEqual(before);
+    expect(look().map((r) => r.code)).toEqual([0, 0]);
+    expect(JSON.parse(look()[0]!.out).run?.run_id ?? look()[0]!.out).toContain(id);
+  }, 60_000);
+});

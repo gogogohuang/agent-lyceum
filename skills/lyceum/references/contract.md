@@ -1,0 +1,20 @@
+# Interface for hosts
+
+Run Node 22+ in the project checkout. Common options are --cwd, --project, --home and --cli-json (a trusted, credential-free argument array encoded as JSON). The default CLI is ["npx","--yes","agent-lyceum@latest"]. LYCEUM_CLI_JSON overrides that default. Home defaults to AGENT_LYCEUM_HOME or ~/agent-lyceum-config. Command-line values win. CLI version may be null on older installations.
+
+Read one JSON object from stdout. Exit 0 carries data. Exit 1 carries error with code, message, next and candidates. Exit 2 means usage. Every object includes schema lyceum-skill/1, ok, op, home, project, run_id, name and cli (command and version). Unknown values are null. Keep home, project and run_id together. See assets/contract for examples.
+
+- project.resolve returns dir, git_root, members, lead, solo_default, launch and warnings.
+- launch.source reads issue metadata without dispatch. launch.match returns candidates and exact, likely or none. launch.reconcile reads status by name.
+- launch.run and launch.resume return accepted, mode, agent, state, log, pid, commands and receipt (lookup or core). Resume includes followup_delivered. Use status for current evidence. No acceptance receipt implies deliverability.
+- When help advertises both --detach and --json, Core returns schema_version 1, ok, status, home, project, run_id and name. Accepted adds mode, agent, state, pid and log. Failure statuses include failed, lock_conflict, cancelled and unknown. Preview uses a detached process and checks the unique name in status. Polling defaults to 1000 ms for 90000 ms plus CLI latency (--poll-ms and --wait-ms).
+- Local files under LYCEUM_SKILL_STATE_DIR or XDG_STATE_HOME/lyceum-skill (default ~/.local/state/lyceum-skill) locate launches and guard against duplicate content. Protect these files like the source task. Core owns all run state.
+
+## Errors
+
+Stop and follow error.next. Never retry a launch on uncertain evidence.
+
+- Input and access: `usage`, `inside_worker`, `source_unreadable`, `task_incomplete`, `secret_in_task`, `consent_required`, `team_consent_required`.
+- Environment: `cli_missing`, `cli_failed`, `unsupported_cli`, `not_registered`, `ambiguous_project`, `runtime_missing`, `config_invalid`, `agent_not_found`, `internal`.
+- Task: `run_not_found`, `ambiguous_run`, `run_active`, `needs_resume_confirmation`, `waiting_answer`, `already_launched`, `review_unavailable`.
+- Dispatch: `launch_failed`, `launch_unknown`, `lock_conflict`, `cancelled`.

@@ -1,0 +1,50 @@
+{
+  "name": "failed",
+  "facts": {
+    "project": "demo",
+    "run": {
+      "run_id": "run-1",
+      "state": "ended",
+      "end_reason": "lead_failed",
+      "outcome": "failed",
+      "outcome_verified": true
+    },
+    "branch": "agent-lyceum/run-1/lead",
+    "files": 2,
+    "policy": {
+      "verify_configured": true,
+      "review_required": true,
+      "in_run_review": false
+    },
+    "gate": {
+      "run": {
+        "id": "run-1",
+        "outcome": "failed",
+        "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "verify": {
+          "passed": true,
+          "diffHash": "cccccccccccccccccccccccccccccccccccccccc"
+        },
+        "implRuntime": "claude-code"
+      },
+      "inputDigest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "verifyRequired": true,
+      "crossRuntimeRequired": true,
+      "ledger": {
+        "entries": [],
+        "corrupt": false
+      }
+    }
+  },
+  "expected": {
+    "state": "stopped",
+    "reason": "run_failed",
+    "evidence": {
+      "verification": "unknown",
+      "review": "unknown",
+      "gate": "unknown",
+      "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  }
+}

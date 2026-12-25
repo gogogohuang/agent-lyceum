@@ -41,6 +41,10 @@ For a Team run, use `run --team --task-file spec.md`. To try a three-agent team 
 
 To run unreleased code, use `npx github:gogogohuang/agent-lyceum <command>`.
 
+## Lyceum Skill (unreleased)
+
+One skill for Claude Code and Codex that hands a task to Lyceum, continues the same run, reports progress and checks delivery. It is a development version, pending release. See [Lyceum Skill](docs/lyceum-skill.md) for installation, consent, compatibility and removal, and the [acceptance matrix](docs/lyceum-skill-acceptance.md) for what has been checked.
+
 ## Solo and Team
 
 | Mode | When to use it | How to start |

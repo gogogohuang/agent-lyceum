@@ -13,8 +13,9 @@ const PAIRS = [
   ['docs/task-template.md', 'docs/task-template.zh-TW.md'],
   ['docs/write-scope.md', 'docs/write-scope.zh-TW.md'],
   ['docs/context-tool.md', 'docs/context-tool.zh-TW.md'],
+  ['docs/lyceum-skill.md', 'docs/lyceum-skill.zh-TW.md'],
 ]
-const LINKED = [...PAIRS.flat(), 'docs/upgrading-run-v2.md']
+const LINKED = [...PAIRS.flat(), 'docs/upgrading-run-v2.md', 'docs/lyceum-skill-acceptance.md', 'skills/lyceum/references/install.md']
 const errors = []
 
 const slug = (h) => h.trim().toLowerCase().replace(/[^\p{L}\p{N} _-]/gu, '').replace(/ /g, '-')

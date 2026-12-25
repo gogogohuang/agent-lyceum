@@ -1,0 +1,334 @@
+import fs from "node:fs";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { RUN_A, RUN_B, sandbox, skill, TEAM, until, type Sandbox } from "./fixtures/lyceum-skill/launch/harness.js";
+
+let box: Sandbox;
+beforeEach(() => {
+  box = sandbox();
+});
+afterEach(() => box.cleanup());
+
+const FAST = ["--wait-ms", "8000", "--poll-ms", "50"];
+const SHORT = ["--wait-ms", "700", "--poll-ms", "50"];
+const DETACH = { extraHelp: { run: ["--detach", "--json"], resume: ["--detach", "--json"] } };
+const NASTY = `# Fix "login" & \`logout\`\n\n## Goal\n多行 需求 with  spaces, 'single' "double" $HOME $(touch /tmp/pwned) \`id\` ; rm -rf / | cat > x \\ end\n\n## Scope\nsrc/a b.ts\n\n## Acceptance criteria\n- \`npm test\`\n\n## Constraints\nDo not push.\n\n## Verification\n\`\`\`\nnpm test -- "a b"\n\`\`\`\n`;
+const run = (args: string[], opts = {}) => box.sh("launch", ["run", ...FAST, ...args], opts);
+const resume = (args: string[], opts = {}) => box.sh("launch", ["resume", ...FAST, ...args], opts);
+const task = (text = "# Fix login\n") => box.file("task.md", text);
+
+describe("launch.mjs run on the 0.84.0 option surface", () => {
+  it("passes the task byte for byte as a file and binds the run by its unique name (B-AC1, AB-L2)", () => {
+    const r = run(["--task-file", task(NASTY)]);
+    expect(r.json.ok, r.stdout).toBe(true);
+    const started = box.runs()[0]!;
+    expect(started.received).toBe(NASTY);
+    expect(r.json).toMatchObject({ op: "launch.run", home: box.home, project: "demo", run_id: started.run_id, name: started.name });
+    expect(r.json.name).toMatch(/^[a-z0-9]+(-[a-z0-9]+)*$/);
+    expect(r.json.name!.length).toBeLessThanOrEqual(30);
+    expect(r.json.data).toMatchObject({ accepted: true, receipt: "lookup", mode: "solo", agent: "dev" });
+    expect(r.json.data.commands.status).toContain(started.run_id);
+    const [call] = box.starts();
+    expect(call).not.toContain("--detach");
+    expect(call).not.toContain("--json");
+    expect(call!.slice(call!.indexOf("--agent"), call!.indexOf("--agent") + 2)).toEqual(["--agent", "dev"]);
+  });
+
+  it("keeps launch files private and tells where the log is and how to cancel (B-AC4)", () => {
+    const { data, name } = run(["--task-file", task()]).json;
+    const dir = path.join(box.state, "launches", name!);
+    expect(data.log).toBe(path.join(dir, "output.log"));
+    expect(data.commands.cancel).toEqual(["kill", "-TERM", String(data.pid)]);
+    const mode = (p: string) => (fs.statSync(p).mode & 0o777).toString(8);
+    expect(mode(dir)).toBe("700");
+    for (const f of fs.readdirSync(dir)) expect([f, mode(path.join(dir, f))]).toEqual([f, "600"]);
+  });
+
+  it("names a task without Latin letters, and a long one, within the CLI's rule", () => {
+    for (const title of ["# 修復登入問題", `# ${"very-long-title ".repeat(9)}`]) expect(run(["--task-file", task(`${title}\n`)]).json.name).toMatch(/^(?=.{1,30}$)[a-z0-9]+(-[a-z0-9]+)*$/);
+  });
+
+  it("binds two simultaneous tasks to their own runs (B-AC2)", async () => {
+    box.configure({ run: { hold: 1500 } });
+    const files = ["one", "two"].map((n) => box.file(`${n}.md`, `# Task ${n}\n`));
+    const both = await Promise.all(files.map((f) => box.shAsync("launch", ["run", ...FAST, "--task-file", f])));
+    const byId = new Map(box.runs().map((r) => [r.run_id, r.received]));
+    expect(byId.size).toBe(2);
+    expect(both.map((r) => byId.get(r.json.run_id))).toEqual(["# Task one\n", "# Task two\n"]);
+  });
+
+  it("the run goes on after the launcher has exited (B-AC2)", async () => {
+    box.configure({ run: { hold: 1500 } });
+    const r = run(["--task-file", task()]);
+    expect(r.json.data.state).toBe("running");
+    await until(() => box.runs()[0]!.state === "ended");
+    expect(box.runs()[0]!.outcome).toBe("completed");
+  });
+
+  it("uses the core receipt when run --help lists --detach (AB-L2)", () => {
+    box.configure(DETACH);
+    const r = run(["--task-file", task()]);
+    expect(r.json.data).toMatchObject({ receipt: "core", mode: "solo", agent: "dev", state: "running", pid: 4242, log: path.join(box.db, "core.log") });
+    expect(box.starts()[0]).toEqual(expect.arrayContaining(["--detach", "--json"]));
+  });
+
+  it("maps failed core receipts, and does not trust an accepted one that status cannot find", () => {
+    const receipt = (o: object) => box.configure({ ...DETACH, run: { receipt: { schema_version: 1, home: box.home, project: "demo", run_id: null, name: null, ...o } } });
+    receipt({ ok: false, status: "lock_conflict", error: { code: "x", message: "busy" }, next: ["wait"] });
+    expect(run(["--task-file", task("# a\n")]).json.error).toMatchObject({ code: "lock_conflict", message: "busy" });
+    receipt({ ok: false, status: "failed", error: { code: "something_new", message: "bad" } });
+    expect(run(["--task-file", task("# b\n")]).json.error).toMatchObject({ code: "launch_failed", message: "bad" });
+    receipt({ ok: false, status: "cancelled", error: { code: "x", message: "stopped" } });
+    expect(run(["--task-file", task("# c\n")]).json.error!.code).toBe("cancelled");
+    receipt({ ok: true, status: "accepted", project: "other", run_id: RUN_B, name: "other" });
+    const r = run(["--task-file", task("# d\n")]);
+    // The fake did register the run under our name, so the lookup binds the right one.
+    expect(r.json.run_id).toBe(box.runs().at(-1)!.run_id);
+    expect(r.json.data.receipt).toBe("lookup");
+  });
+
+  it("stops with unsupported_cli instead of passing an option the CLI does not list", () => {
+    box.configure({ values: TEAM, extraHelp: {} });
+    const old = box.file("old.mjs", `import fs from "node:fs";\nconst a = process.argv.slice(2);\nif (a.includes("run") && a.includes("--help")) console.log("Options:\\n  --task-file <path>  x");\nelse await import(${JSON.stringify(JSON.parse(box.env.LYCEUM_CLI_JSON!)[1])});\n`);
+    const r = run(["--task-file", task(), "--agent", "dev"], { env: { LYCEUM_CLI_JSON: JSON.stringify([process.execPath, old]) } });
+    expect(r.json.error!.code).toBe("unsupported_cli");
+    expect(box.starts()).toEqual([]);
+  });
+});
+
+describe("no receipt, no duplicate (B-AC4, AB-L3)", () => {
+  it("returns launch_unknown with name and log; the same task is not sent again; reconcile only looks", async () => {
+    box.configure({ run: { vanish: 3000 } });
+    const file = task();
+    const first = box.sh("launch", ["run", ...SHORT, "--task-file", file]);
+    expect(first.code).toBe(1);
+    expect(first.json.error!.code).toBe("launch_unknown");
+    const name = first.json.name!;
+    expect(first.json.error!.message).toContain(path.join(box.state, "launches", name, "output.log"));
+    expect(first.json.error!.next.join("\n")).toContain(`reconcile --name ${name}`);
+
+    const second = box.sh("launch", ["run", ...SHORT, "--task-file", file]);
+    expect([second.json.error!.code, second.json.name]).toEqual(["launch_unknown", name]);
+    expect(box.starts()).toHaveLength(1);
+
+    expect(box.sh("launch", ["reconcile", "--name", name]).json.error!.code).toBe("launch_unknown");
+    box.addRun({ run_id: RUN_A, name, state: "running" });
+    const found = box.sh("launch", ["reconcile", "--name", name], { cwd: box.dir }); // the launch record knows the project
+    expect(found.json).toMatchObject({ ok: true, op: "launch.reconcile", project: "demo", run_id: RUN_A, name, data: { state: "running" } });
+    const third = run(["--task-file", file]);
+    expect([third.json.error!.code, third.json.run_id]).toEqual(["run_active", RUN_A]);
+    expect(box.starts()).toHaveLength(1);
+  });
+
+  it("a finished launch of the same text is reported, and only --new-run starts another", () => {
+    const file = task();
+    const first = run(["--task-file", file]);
+    const again = () => run(["--task-file", file]).json;
+    box.addRun({ ...box.runs()[0], state: "ended", end_reason: "done" });
+    expect(again()).toMatchObject({ ok: false, run_id: first.json.run_id, error: { code: "already_launched" } });
+    expect(run(["--task-file", file, "--new-run"]).json.ok).toBe(true);
+    expect(box.starts()).toHaveLength(2);
+  });
+
+  it("two simultaneous launches of the same text start one run", async () => {
+    box.configure({ run: { hold: 1500 } });
+    const file = task();
+    const both = await Promise.all([0, 1].map(() => box.shAsync("launch", ["run", ...FAST, "--task-file", file])));
+    expect(both.filter((r) => r.json.ok)).toHaveLength(1);
+    expect(box.runs()).toHaveLength(1);
+  });
+
+  it("a CLI that refuses is launch_failed with its message, and the task may be sent again once fixed", () => {
+    box.configure({ run: { fail: "Configuration is invalid; fix the errors above" } });
+    const file = task();
+    const r = run(["--task-file", file]);
+    expect(r.json.error).toMatchObject({ code: "launch_failed" });
+    expect(r.json.error!.message).toContain("Configuration is invalid");
+    box.configure({ run: { fail: "Run x (pid 1) is working directly in /r, and this run would too (y), so only one can be active." } });
+    expect(run(["--task-file", file]).json.error!.code).toBe("lock_conflict");
+    box.configure({ run: {} });
+    expect(run(["--task-file", file]).json.ok).toBe(true);
+  });
+
+  it("does not call a launch failed when status itself cannot be read", () => {
+    box.configure({ run: { fail: "boom" }, statusFails: true });
+    expect(box.sh("launch", ["run", ...SHORT, "--task-file", task()]).json.error!.code).toBe("launch_unknown");
+  });
+});
+
+describe("Team consent (A-AC3, AB-L4)", () => {
+  beforeEach(() => box.configure({ values: TEAM }));
+  it("does not start a Team without consent; --agent picks one member; --allow-team starts the Team", () => {
+    const r = run(["--task-file", task()]);
+    expect(r.json.error).toMatchObject({ code: "team_consent_required" });
+    expect(r.json.error!.candidates.map((c) => c.agent)).toEqual(["lead", "dev", "qa"]);
+    expect(run(["--task-file", task(), "--agent", "nobody"]).json.error!.code).toBe("agent_not_found");
+    expect(box.starts()).toEqual([]);
+    expect(run(["--task-file", task("# x\n"), "--agent", "dev"]).json.data).toMatchObject({ mode: "solo", agent: "dev" });
+    expect(run(["--task-file", task("# y\n"), "--allow-team"]).json.data).toMatchObject({ mode: "team", agent: "lead" });
+    expect(box.starts()[0]).toEqual(expect.arrayContaining(["--agent", "dev"]));
+    expect(box.starts()[1]).toContain("--team");
+  });
+
+  it("a runtime only other members need does not stop a Solo run, but stops the Team", () => {
+    box.configure({ doctor: { ok: false, runtimes: [{ runtime: "claude-code" }, { runtime: "codex" }], checks: [{ level: "error", subject: "codex", message: "codex not found on PATH (needed by dev)." }] } });
+    expect(run(["--task-file", task(), "--allow-team"]).json.error!.code).toBe("runtime_missing");
+    expect(run(["--task-file", task(), "--agent", "dev"]).json.error!.code).toBe("runtime_missing");
+    expect(run(["--task-file", task(), "--agent", "qa"]).json.ok).toBe(true);
+  });
+
+  it("--team with a Solo default still needs consent", () => {
+    box.configure({ values: { ...TEAM, "solo.default_agent": "dev" } });
+    expect(run(["--task-file", task(), "--team"]).json.error!.code).toBe("team_consent_required");
+    expect(run(["--task-file", task()]).json.data).toMatchObject({ mode: "solo", agent: "dev" });
+  });
+});
+
+describe("task files and sources (B-AC1, B-AC5)", () => {
+  it("refuses a template that was not filled in, a secret and an unreadable file", () => {
+    const template = fs.readFileSync(path.join(skill, "assets", "task-template.md"), "utf8");
+    for (const h of ["Goal", "Scope", "Acceptance criteria", "Constraints", "Verification", "Sources"]) expect(template).toContain(`## ${h}`);
+    expect(run(["--task-file", task(template)]).json.error!.code).toBe("task_incomplete");
+    const secret = `ghp_${"a1B2".repeat(9)}`;
+    const r = run(["--task-file", task(`# x\ntoken ${secret}\n`)]);
+    expect(r.json.error!.code).toBe("secret_in_task");
+    expect(r.stdout + r.stderr).not.toContain(secret);
+    expect(run(["--task-file", path.join(box.dir, "none.md")]).json.error!.code).toBe("source_unreadable");
+    expect(run(["--task-file", task("  \n")]).json.error!.code).toBe("source_unreadable");
+    expect(run([]).code).toBe(2);
+    expect(box.starts()).toEqual([]);
+  });
+
+  it("refuses private paths before dispatch and warns about missing sections", () => {
+    expect(run(["--task-file", task("# x\nsee /Users/someone/secret.txt\n")]).json.error?.code).toBe("task_incomplete");
+    expect(box.starts()).toEqual([]);
+    const w = run(["--task-file", task()]).json.data.warnings.join("\n");
+    expect(w).toMatch(/Acceptance criteria/);
+    expect(w).toMatch(/Verification/);
+  });
+
+  const gh = (script: string) => {
+    const bin = path.join(box.dir, "bin");
+    fs.mkdirSync(bin, { recursive: true });
+    fs.writeFileSync(path.join(bin, "gh"), `#!/bin/sh\necho "$@" > "${box.dir}/gh.args"\n${script}\n`, { mode: 0o755 });
+    return { env: { PATH: `${bin}:${process.env.PATH}` } };
+  };
+  const URL = "https://github.com/acme/app/issues/12";
+
+  it("reads a GitHub issue through gh and says when it states no acceptance criteria", () => {
+    const issue = { number: 12, title: "Login fails", body: "It fails.", url: URL, state: "OPEN", comments: [{ body: "me too", author: { login: "x" } }] };
+    const r = box.sh("launch", ["source", "--issue", URL], gh(`cat <<'J'\n${JSON.stringify(issue)}\nJ`));
+    expect(r.json.data).toMatchObject({ url: URL, title: "Login fails", body: "It fails.", comments: ["me too"], states_acceptance: false });
+    expect(fs.readFileSync(path.join(box.dir, "gh.args"), "utf8")).toContain(`issue view ${URL} --json`);
+    expect(box.calls()).toEqual([]);
+  });
+
+  it("without access it is source_unreadable with gh's reason; anything but an issue link is a usage error", () => {
+    const r = box.sh("launch", ["source", "--issue", URL], gh('echo "GraphQL: Could not resolve to a Repository" >&2; exit 1'));
+    expect(r.json.error).toMatchObject({ code: "source_unreadable" });
+    expect(r.json.error!.message).toContain("Could not resolve");
+    expect(box.sh("launch", ["source", "--issue", URL], { env: { PATH: "/nonexistent" } }).json.error!.code).toBe("source_unreadable");
+    for (const bad of ["--web", "https://github.com/acme/app/pull/12", "file:///etc/passwd"]) expect(box.sh("launch", ["source", `--issue=${bad}`]).code).toBe(2);
+  });
+});
+
+describe("launch.mjs resume (B-AC3, AB-L5)", () => {
+  const follow = (text = "# Also handle logout\n") => box.file("follow.md", text);
+
+  it("reopens a finished run under the same id with the follow-up, with and without the core receipt", () => {
+    for (const config of [{}, DETACH]) {
+      box.configure({ extraHelp: {}, resume: { hold: 500 }, ...config });
+      box.addRun({ run_id: RUN_A, name: "login-1", state: "ended", end_reason: "done", outcome: "completed", ended_at: "2026-12-01T01:00:00Z" });
+      const r = resume(["--run", "login-1", "--task-file", follow(NASTY + JSON.stringify(config))]);
+      expect(r.json, r.stdout).toMatchObject({ ok: true, op: "launch.resume", run_id: RUN_A, name: "login-1", data: { followup_delivered: true } });
+      expect(box.runs()).toHaveLength(1);
+      expect(box.runs()[0]!.followup).toBe(NASTY + JSON.stringify(config));
+      expect(box.starts().at(-1)!.slice(2, 4)).toEqual(["resume", RUN_A]);
+    }
+  });
+
+  it("does not reopen with the same follow-up twice", () => {
+    box.addRun({ run_id: RUN_A, name: "login-1", state: "ended", end_reason: "done", ended_at: "2026-12-01T01:00:00Z" });
+    const args = ["--run", RUN_A, "--task-file", follow()];
+    expect(resume(args).json.ok).toBe(true);
+    box.addRun({ ...box.runs()[0], state: "ended", end_reason: "done", ended_at: "2026-12-01T02:00:00Z" });
+    expect(resume(args).json.error!.code).toBe("already_launched");
+    expect(box.starts()).toHaveLength(1);
+  });
+
+  it("requires Team permission on a Team follow-up", () => {
+    box.configure({ values: TEAM });
+    box.addRun({ run_id: RUN_A, name: "a", solo_agent: undefined, state: "ended", end_reason: "done" });
+    const args = ["--run", RUN_A, "--task-file", follow()];
+    expect(resume(args).json.error?.code).toBe("team_consent_required");
+    expect(box.starts()).toEqual([]);
+    expect(resume([...args, "--allow-team"]).json.ok).toBe(true);
+  });
+
+  it("a running or waiting run is only reported", () => {
+    box.addRun({ run_id: RUN_A, name: "a", state: "running" });
+    box.addRun({ run_id: RUN_B, name: "b", state: "waiting", end_reason: "waiting", ask: { path: "/x/ask-reply.md", total: 2, unanswered: 1 } });
+    expect(resume(["--run", "a", "--task-file", follow()]).json).toMatchObject({ run_id: RUN_A, error: { code: "run_active" } });
+    const w = resume(["--run", "b", "--task-file", follow()]).json;
+    expect(w.error!.code).toBe("waiting_answer");
+    expect(w.error!.message).toContain("/x/ask-reply.md");
+    expect(box.starts()).toEqual([]);
+  });
+
+  it("an unfinished run needs confirmation; then it is continued without the follow-up, which is reported as pending", () => {
+    for (const run of [{ state: "interrupted" }, { state: "ended", end_reason: "agent_failed", ended_at: "2026-12-01T01:00:00Z" }]) {
+      box.configure({ resume: { hold: 500 } });
+      box.addRun({ run_id: RUN_A, name: "a", ...run });
+      const before = box.starts().length;
+      const args = ["--run", RUN_A, "--task-file", follow()];
+      expect(resume(args).json.error!.code).toBe("needs_resume_confirmation");
+      expect(box.starts()).toHaveLength(before);
+      const r = resume([...args, "--confirm-recover"]).json;
+      expect(r).toMatchObject({ ok: true, run_id: RUN_A, data: { followup_delivered: false } });
+      expect(r.data.next.join(" ")).toMatch(/follow-up/);
+      expect(box.starts().at(-1)).not.toContain("--task-file");
+    }
+  });
+
+  it("a refused resume leaves the run as it was and is launch_failed", () => {
+    box.configure({ resume: { fail: "Run a used 5/5 rounds." } });
+    box.addRun({ run_id: RUN_A, name: "a", state: "ended", end_reason: "done", ended_at: "2026-12-01T01:00:00Z" });
+    const r = resume(["--run", "a", "--task-file", follow()]);
+    expect(r.json).toMatchObject({ run_id: RUN_A, error: { code: "launch_failed" } });
+    expect(r.json.error!.message).toContain("5/5 rounds");
+  });
+
+  it("never binds a blank run selector even with only one candidate", () => {
+    box.addRun({ run_id: RUN_A, name: "a", state: "ended", end_reason: "done" });
+    expect(box.sh("launch", ["match", "--run", ""]).json.error?.code).toBe("usage");
+    expect(box.starts()).toEqual([]);
+  });
+
+  it("an unknown run is run_not_found, a prefix of several is ambiguous_run", () => {
+    box.addRun({ run_id: RUN_A, name: "login-1", state: "ended", end_reason: "done" });
+    box.addRun({ run_id: RUN_B, name: "login-2", state: "ended", end_reason: "done" });
+    expect(resume(["--run", "zzz", "--task-file", follow()]).json.error!.code).toBe("run_not_found");
+    const r = resume(["--run", "login", "--task-file", follow()]).json;
+    expect(r.error!.code).toBe("ambiguous_run");
+    expect(r.error!.candidates.map((c) => c.run_id).sort()).toEqual([RUN_A, RUN_B]);
+    expect(box.starts()).toEqual([]);
+  });
+});
+
+describe("launch.mjs match (B-AC3, AB-L5)", () => {
+  const match = (...args: string[]) => box.sh("launch", ["match", ...args]);
+  beforeEach(() => {
+    box.addRun({ run_id: RUN_A, name: "login-1", state: "ended", end_reason: "done", task_summary: "修復登入問題 login redirect" });
+    box.addRun({ run_id: RUN_B, name: "export-1", state: "running", task_summary: "Add CSV export" });
+  });
+  it("finds nothing, one or several, and never picks among several", () => {
+    expect(match("--query", "升級資料庫 postgres").json).toMatchObject({ ok: true, run_id: null, data: { match: "none", candidates: [] } });
+    expect(match("--query", "登入問題還有一個 redirect").json).toMatchObject({ ok: true, run_id: RUN_A, data: { match: "likely", candidates: [{ run_id: RUN_A }] } });
+    expect(match("--run", RUN_B).json).toMatchObject({ run_id: RUN_B, data: { match: "exact" } });
+    box.addRun({ run_id: RUN_A.replace("1201", "1203"), name: "login-2", state: "interrupted", task_summary: "修復登入問題 on mobile" });
+    const r = match("--query", "登入問題");
+    expect([r.code, r.json.run_id, r.json.error!.code]).toEqual([1, null, "ambiguous_run"]);
+    expect(r.json.error!.candidates).toHaveLength(2);
+    expect(box.starts()).toEqual([]);
+  });
+});

@@ -1,0 +1,167 @@
+# Lyceum Skill
+
+**English** | [繁體中文](lyceum-skill.zh-TW.md)
+
+Use one skill in Codex or Claude Code to hand work to agent-lyceum, find the same task again, follow it and check whether it can be delivered. Example: "Use Lyceum to fix the login problem."
+
+> **Unreleased.** Skill `1.0.0-rc.1` is a development version. The v0.1 Preview and v1.0 are both pending release: there is no version tag to install from. This page describes the intended behavior of that version. The [acceptance matrix](lyceum-skill-acceptance.md) shows what has been checked; anything `unknown` or `NOT RUN` there has not been shown to work.
+
+## Requirements
+
+- Node 22+ and Git, on macOS or Linux.
+- Claude Code or Codex as the host you talk to.
+- At least one runtime CLI on your `PATH` and logged in, for the agents that do the work. An independent review needs a second, different runtime.
+
+The skill version is separate from the npm version of `agent-lyceum`.
+
+## Install
+
+Until a version is released, get the skill from a checkout that contains `skills/lyceum`:
+
+```bash
+git clone https://github.com/gogogohuang/agent-lyceum.git
+cd agent-lyceum
+node skills/lyceum/scripts/install.mjs install --host claude --dry-run   # show what would be written
+node skills/lyceum/scripts/install.mjs install --host claude
+```
+
+For Codex, use `--host codex`.
+
+| Host | Default directory | How to call it | Source |
+|---|---|---|---|
+| Claude Code | `~/.claude/skills/lyceum` | Ask in plain words, or type `/lyceum` | [Claude Code: Skills](https://code.claude.com/docs/en/skills). New and changed skills are picked up in the current session; `/reload-skills` reloads them. |
+| Codex | `~/.agents/skills/lyceum` | Ask in plain words, or name the skill | **Unverified.** Check it against [Codex: Skills](https://developers.openai.com/codex/skills) before you rely on it, and use `--dest` if your version reads another directory. |
+
+`--dest <dir>` names another skills directory; the skill is written to `<dir>/lyceum`. `CLAUDE_CONFIG_DIR` is not followed; pass `--dest "$CLAUDE_CONFIG_DIR/skills"` if you use it (unverified).
+
+The installer copies files only. It uses no network, and does not change the Lyceum home, your projects or host settings. It writes `.lyceum-skill.json` with the version, the file hashes and, when the source folder is committed without local changes, its commit.
+
+## Quick start: existing project
+
+For a project that is already registered, with working runtimes. This is the Preview path; it needs only CLI 0.84.0 and no change to your configuration.
+
+1. Check the project with the plain CLI:
+
+   ```bash
+   npx agent-lyceum@latest project
+   npx agent-lyceum@latest doctor --project web
+   ```
+
+2. Open Claude Code or Codex in the repository and ask: "Use Lyceum to fix the login problem. Done when `npm test` passes."
+3. The skill shows the project, the agent and the task it prepared, starts the run and gives you its name and run ID.
+4. Ask "How is the login task going?" at any time. To look yourself:
+
+   ```bash
+   npx agent-lyceum@latest status -p web --task-id <run-id>
+   npx agent-lyceum@latest status --web
+   ```
+
+5. Ask for changes to the same task: "Also cover the expired-token case." A finished run is reopened under the same run ID. A run that is still working is only reported, not started twice.
+6. Ask "Can it be delivered?" The answer lists implementation, verification, independent review and delivery gate separately. You can check the gate yourself:
+
+   ```bash
+   npx agent-lyceum@latest review gate <run-id> -p web
+   ```
+
+The skill does not merge. It pushes or opens a pull request only when you asked for that.
+
+## Quick start: new user
+
+This path needs a CLI with the `simple` preset. CLI 0.84.0 does not have it; there, follow the [README quick start](../README.md#quick-start) once and then use the path above.
+
+1. Open the host in your Git repository and ask: "Set up Lyceum for this repository."
+2. The skill checks Node, Git, the repository, the installed runtimes and the test commands it can find, and shows what it would set up: a developer, an optional reviewer, Solo by default.
+3. Read [What is read and sent](#what-is-read-and-sent) and decide. Without your consent, no access setting is written and nothing starts.
+4. After you agree, give it the first task as above.
+
+The same setup from a terminal, with a CLI that has the preset:
+
+```bash
+agent-lyceum init --preset simple --dir . --name web --dry-run
+agent-lyceum init --preset simple --dir . --name web --developer claude-code --reviewer codex --accept-runtime-access
+```
+
+If Lyceum is already set up and only this repository is new, use `project add web --dir . --preset simple` with the same options. With one runtime, use `--reviewer none`: the work then has no independent cross-runtime review, and is reported that way. Existing settings are not overwritten.
+
+## What is read and sent
+
+| Who | Reads | Sends to |
+|---|---|---|
+| Installer | The skill folder and its target folder | Nobody |
+| Host (your Claude Code or Codex session) | Your request, the specifications you give it, CLI output | The host's model provider |
+| Agents of the run | The task file, their persona and memory, project context, the repository | The provider of each agent's runtime |
+| Independent reviewer | The requirements, the change, verification results | The provider of the reviewer's runtime |
+
+Without read isolation, agents and reviewers **can also read other projects and credentials on this computer** and send them to those providers. That is what `runtime_access: i-trust-this-host-and-providers-without-read-isolation` accepts, for every project in that Lyceum home. If you do not accept it, do not start a run. `require-read-isolation` is available for [isolated Solo on macOS](specs/37-trusted-environment.md); the skill must not weaken it.
+
+Keep credentials, private paths and unrelated conversation out of the request. The task file is stored in the run's folder under the Lyceum home.
+
+## Solo, Team and consent
+
+| Case | What happens |
+|---|---|
+| The project has one member, or `solo.default_agent` | Solo: one agent does the work. |
+| You name an agent | Solo with that agent. |
+| Several members and no Solo default | This would start the whole Team, with more model calls. The skill asks first and does not start without a yes. |
+
+Consent to Team, to runtime access, and to pushing or opening a pull request are separate. One does not imply another. `agent-lyceum call` is a single analysis: it is not a run and does not appear among the runs on the web page.
+
+## Version compatibility
+
+| Skill | CLI | Release status |
+|---|---|---|
+| v0.1 Preview | 0.84.0 or later | Pending release |
+| v1.0 (now `1.0.0-rc.1`) | The first CLI version with the three features below; its number is not assigned yet | Pending release |
+
+The skill looks at the help of the installed CLI and does not pass options it lacks:
+
+| CLI feature | Without it |
+|---|---|
+| `run` / `resume --detach --json` | The skill starts the run in the background with a unique name and finds its run ID through `status`. If the result is unclear, it checks again before anything is sent a second time. |
+| `delivery` in `status --json` | The skill derives the same states from the existing fields. Missing or unknown evidence never becomes "deliverable". |
+| `--preset simple` | The skill points to the normal setup steps. |
+
+## Update
+
+Get the newer version, then run its installer:
+
+```bash
+git -C agent-lyceum pull
+node agent-lyceum/skills/lyceum/scripts/install.mjs status --host claude
+node agent-lyceum/skills/lyceum/scripts/install.mjs update --host claude
+```
+
+The new folder is prepared next to the old one and then swapped in, so a failed update leaves the old version. If you changed, added or deleted files in the installed folder, the update stops and lists them; `--force` discards those changes. To go back, run `update` from the older version.
+
+Updating the skill does not change the Lyceum home, personas, run IDs, review policy or history.
+
+## Go back to the plain CLI
+
+Runs started by the skill are normal runs. You can use the CLI at any time, with or without the skill, in the same Lyceum home:
+
+```bash
+npx agent-lyceum@latest status -p web --task-list
+npx agent-lyceum@latest resume <run-id> -p web --task-file followup.md
+```
+
+To use an older CLI, read [Downgrading](../README.md#downgrading) first.
+
+## Remove
+
+```bash
+node agent-lyceum/skills/lyceum/scripts/install.mjs remove --host claude
+```
+
+Only the `lyceum` folder that this installer wrote is deleted. A folder with your changes, or one it did not install, is kept unless you use `--force`. Runs, projects and settings stay.
+
+## Known limits
+
+- The default Codex directory is not confirmed against the official documentation.
+- Real use in either host, with real models, has not been accepted yet; see the matrix.
+- The web page shows runs of one Lyceum home. Preparation before a run starts, the conversation with the host and the host's own subagents are not shown.
+- A symlinked skill folder or skills directory is refused, also with `--force`. Pass the real directory with `--dest`.
+- The installer does not install into the Lyceum home: skills there are given to workers.
+- The npm package does not contain the skill.
+- Windows is not tested.
+
+If a run is missing, check that the command, the web page and the skill use the same Lyceum home (`--home` or `AGENT_LYCEUM_HOME`), the same project, and the right Solo or Team view.

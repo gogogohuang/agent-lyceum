@@ -41,6 +41,10 @@ npx agent-lyceum@latest status --web               # 開啟本機網頁操作台
 
 要執行尚未發佈的程式碼，可用 `npx github:gogogohuang/agent-lyceum <command>`。
 
+## Lyceum Skill（尚未發布）
+
+供 Claude Code 與 Codex 共用的 Skill，可將任務交給 Lyceum、在同一個 run 續作、回報進度並檢查能否交付。目前是開發版本，待發布。安裝、同意事項、相容性與移除方式見 [Lyceum Skill](docs/lyceum-skill.zh-TW.md)，已檢查的項目見[驗收矩陣](docs/lyceum-skill-acceptance.md)。
+
 ## Solo 與 Team
 
 | 模式 | 適用情境 | 啟動方式 |

@@ -252,6 +252,8 @@ export interface RunOptions {
   invoker?: Invoker;
   /** Runs git and gh for the pull request. Tests pass a fake; the default is the real thing. */
   pr?: CommandRunner;
+  /** Called once the run's state is saved and its task delivered, before the first wake-up. Must not throw. */
+  onStarted?: () => void;
   /** Stop the run when this fires: running agents are killed, unread mail is kept, the run ends `cancelled` and can be resumed. */
   signal?: AbortSignal;
   log?: (line: string) => void;
@@ -703,6 +705,7 @@ export class RunSession {
     this.cooldowns = Cooldowns.from(state.cooldowns);
     // Only a segment that starts here has a baseline: a fresh run or a follow-up reopen. A plain resume continues one begun by an earlier process.
     this.sharedAtStart = !resume || opts.followup ? readIndex(sharedIndex(project)) : undefined;
+    opts.onStarted?.();
   }
 
 

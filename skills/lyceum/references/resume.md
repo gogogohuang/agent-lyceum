@@ -1,0 +1,8 @@
+# Continue the same task
+
+Use the original home and project. Apply the same permissions and pre/post acceptance checks as for launch. For a Team run obtain Team consent and include `--allow-team` on resume. Never change modes or agents on a follow-up.
+
+- Look up an explicit ID or name with `node scripts/launch.mjs match --run <id>`. Otherwise use `node scripts/launch.mjs match --query-file <file>` on a private file describing the original work. Compare the returned summary with the request. A likely match requires confirmation. If missing or ambiguous, show candidates and ask. Do not create another run.
+- Running means report progress only. Waiting means follow references/recovery.md to answer the existing questions.
+- For interrupted or unsuccessful work, explain why it stopped and obtain consent. Use `node scripts/launch.mjs resume --run <id> --confirm-recover`. This continues pending work only. Keep any follow-up until completion.
+- After end_reason done, prepare the scoped, sanitized follow-up using assets/task-template.md and run `node scripts/launch.mjs resume --run <id> --task-file <file>`. Check the original ID and data.followup_delivered. Report the log and cancellation instructions. If uncertain, inspect status and the log. Seeing the old ID alone cannot prove delivery. Never resend blindly.
