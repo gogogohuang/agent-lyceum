@@ -193,10 +193,17 @@ All four keys are optional; `[]` and `false` mean the same as leaving them out. 
 
 | Key | Claude Code | Codex | Cursor |
 |---|---|---|---|
-| `write` | added to the `Edit` rules, sandbox `allowWrite` and `--add-dir` | added to `sandbox_workspace_write.writable_roots` | added as `Write(...)` rules in the per-wake `cli-config.json` (`CURSOR_CONFIG_DIR`) with `--sandbox enabled`; paths outside `--workspace` also get `--add-dir` |
-| `network` | `sandbox.network.allowedDomains` (per domain) | any domain turns on `network_access=true`: **all hosts**, not only the ones listed; `doctor` warns | **not applied** (no network setting is emitted yet; `doctor` says "not applied by cursor") |
-| `local_binding` | `sandbox.network.allowLocalBinding: true` | not applied; `doctor` warns | not applied; `doctor` warns |
+| `write` | added to the `Edit` rules, sandbox `allowWrite` and `--add-dir` | added to `sandbox_workspace_write.writable_roots`, and to the permission profile when there is one | added as `Write(...)` rules in the per-wake `cli-config.json` (`CURSOR_CONFIG_DIR`) with `--sandbox enabled`; paths outside `--workspace` also get `--add-dir` |
+| `network` | `sandbox.network.allowedDomains` (per domain) | macOS: permission profile, per domain. Elsewhere any domain turns on `network_access=true`: **all hosts**, not only the ones listed; `doctor` warns | **not applied** (no network setting is emitted yet; `doctor` says "not applied by cursor") |
+| `local_binding` | `sandbox.network.allowLocalBinding: true` | macOS: permission profile. Elsewhere not applied; `doctor` warns | not applied; `doctor` warns |
 | `unix_sockets` | `sandbox.network.allowUnixSockets` | not applied; `doctor` warns | not applied; `doctor` warns |
+
+**Codex permission profile (macOS).** With `network` or `local_binding` set, Codex gets a profile named `agent-lyceum` through `-c` flags for that invocation only; your `config.toml` is not changed. It extends `:workspace`, so `.git`, `.codex` and `.agents` stay read-only. Verified on codex-cli 0.179.0, new and resumed sessions:
+
+- It replaces a `sandbox_mode` in your `config.toml`, `danger-full-access` included.
+- Domains are enforced by Codex's `network_proxy` feature, which Codex marks experimental. With `local_binding` alone no outside host is reachable.
+- **A command that reaches a host outside the list through the proxy is stopped as a whole**, a dev server included; the request does not just fail. List the hosts the command needs.
+- `sandbox_mode="workspace-write"` is passed as well, meant as the floor for a Codex without profiles: it would open nothing extra (not tested on an older version).
 
 A wake-up that runs with a policy override (such as the memory tidy) gets none of the allowances. With no OS sandbox (Windows, Linux without `bwrap`): Claude's `write` only widens the `Edit` tool rules and Bash can bypass them, the other keys have no effect; Codex is prompt-only, so no allowance is enforced. `doctor` says so per agent. What each key really allows is in [Write scope](write-scope.md#sandbox-allowances).
 
@@ -256,7 +263,7 @@ Config fails to load (`doctor` and `run` report an error) when:
 - an entry's `effort` is not valid for its runtime;
 - an entry is the same runtime and model as the agent's own, for the agent's own list. A shared `dispatcher.fallback` that contains an agent's own model is not an error: that entry is skipped for that agent;
 - the backup would protect less than the primary: for memory, `AGENT.md`, other agents' context, the handoff notes or the repo's `CLAUDE.md`/`AGENTS.md`, the backup's enforcement is `prompt-only` where the primary's is stronger. For example, without an OS sandbox `claude-code` falls back to tool rules, but a `codex` backup would be prompt-only, so that switch is refused. See [Write scope](write-scope.md).
-- the backup would be allowed more than the primary through `sandbox`: only what the runtime and platform actually apply counts, compared as `network` (none < domains < all), `local_binding` (off < on) and `unix_sockets` (off < on). For example a `claude-code` primary with `network: [registry.npmjs.org]` and a `codex` backup is refused, because Codex would reach all hosts; a Codex primary with `local_binding: true` (not applied) and a Claude Code backup on macOS is refused too. The chain is re-checked before every invocation. See [Sandbox allowances](#sandbox-allowances).
+- the backup would be allowed more than the primary through `sandbox`: only what the runtime and platform actually apply counts, compared as `network` (none < domains < all), `local_binding` (off < on) and `unix_sockets` (off < on). For example a `claude-code` primary with `network: [registry.npmjs.org]` and a `codex` backup is accepted on macOS, where both apply it per domain, and refused elsewhere, because Codex would reach all hosts. The chain is re-checked before every invocation. See [Sandbox allowances](#sandbox-allowances).
 
 `doctor --resolved` shows the effective chain and where it came from once any agent has one.
 

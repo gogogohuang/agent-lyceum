@@ -25,6 +25,16 @@ function withSandbox(lines: string[], extra = ""): void {
   const body = lines.map((l) => `      ${l}`).join("\n");
   fs.writeFileSync(f, fs.readFileSync(f, "utf8").replace("  fe-member:", `  fe-member:\n    sandbox:\n${body}${extra}`));
 }
+/** Codex allowances depend on the platform: a permission profile on macOS, the legacy switch elsewhere. */
+function onPlatform<T>(value: string, fn: () => T): T {
+  const old = Object.getOwnPropertyDescriptor(process, "platform") as PropertyDescriptor;
+  Object.defineProperty(process, "platform", { value });
+  try {
+    return fn();
+  } finally {
+    Object.defineProperty(process, "platform", old);
+  }
+}
 const err = (): string => {
   try {
     env.project();
@@ -108,13 +118,19 @@ describe("sandbox validate", () => {
     expect(issues.some((m) => m.includes("sandbox.write[3]"))).toBe(false);
   });
 
-  it("refuses a codex backup that is wider than a claude primary, allows the reverse", () => {
+  it("refuses a codex backup that is wider than a claude primary, allows the reverse", () => onPlatform("linux", () => {
     env = makeEnv();
     withSandbox([`network: [a.com]`], "\n    fallback:\n      - runtime: codex");
     expect(validateProject(env.project()).issues.some((i) => i.level === "error" && i.message.includes("fallback codex") && i.message.includes("network"))).toBe(true);
     setOsSandboxForTest(false);
     expect(validateProject(env.project()).issues.some((i) => i.message.includes("more sandbox allowance"))).toBe(false);
-  });
+  }));
+
+  it("accepts a codex backup on macOS, where both runtimes apply the same allowances", () => onPlatform("darwin", () => {
+    env = makeEnv();
+    withSandbox(["network: [a.com]", "local_binding: true"], "\n    fallback:\n      - runtime: codex");
+    expect(validateProject(env.project()).issues.filter((i) => i.message.includes("more sandbox allowance"))).toEqual([]);
+  }));
 });
 
 describe("sandbox adapters", () => {
@@ -134,7 +150,40 @@ describe("sandbox adapters", () => {
     expect(buildClaudeSettings(p, p.agents["fe-member"]!, { policy: writePolicy(p, p.agents["fe-member"]!), cwd: env.root })).not.toHaveProperty("sandbox.network");
   });
 
-  it("turns Codex network_access on for exec and resume, not for local_binding alone, not under an override", () => {
+  it("gives Codex a permission profile on macOS, for exec and resume, never with -s and never under an override", () => onPlatform("darwin", () => {
+    env = makeEnv();
+    withSandbox([`write: ['${env.root}/cache']`, "network: [a.com, '*.b.com']", "local_binding: true"]);
+    const base = { ...wakeInput(env), agent: { ...env.project().agents["fe-member"]!, runtime: "codex" as const } };
+    const fresh = buildCodexInvocation({ ...base, workDir: path.join(env.root, "w1") }).args;
+    const resumed = buildCodexInvocation({ ...base, workDir: path.join(env.root, "w2"), sessionId: "sid" }).args;
+    for (const a of [fresh, resumed]) {
+      expect(a).toContain('default_permissions="agent-lyceum"');
+      expect(a).toContain('permissions.agent-lyceum.extends=":workspace"');
+      expect(a).toContain('permissions.agent-lyceum.network={enabled=true,allow_local_binding=true,domains={"a.com"="allow","*.b.com"="allow"}}');
+      expect(a.find((x) => x.startsWith("permissions.agent-lyceum.filesystem="))).toContain(`"${fs.realpathSync(env.root)}/cache"="write"`);
+      expect(a).toContain("features.network_proxy=true");
+      expect(a).toContain('sandbox_mode="workspace-write"');
+      expect(a).not.toContain("-s");
+      expect(a.join(" ")).not.toContain("network_access");
+    }
+    const over = buildCodexInvocation({ ...base, workDir: path.join(env.root, "w3"), policy: writePolicy(base.project, base.agent) }).args;
+    expect(over).toContain("-s");
+    expect(over.join(" ")).not.toMatch(/default_permissions|network_proxy|network_access/);
+  }));
+
+  it("allows no host when only local_binding is set, and keeps -s for write alone", () => onPlatform("darwin", () => {
+    env = makeEnv();
+    withSandbox(["local_binding: true"]);
+    const args = (w: string) => buildCodexInvocation({ ...wakeInput(env), agent: { ...env.project().agents["fe-member"]!, runtime: "codex" as const }, workDir: path.join(env.root, w) }).args;
+    expect(args("w1")).toContain("permissions.agent-lyceum.network={enabled=true,allow_local_binding=true,domains={}}");
+    env.cleanup();
+    env = makeEnv();
+    withSandbox([`write: ['${env.root}/cache']`]);
+    expect(args("w2")).toContain("-s");
+    expect(args("w2").join(" ")).not.toContain("default_permissions");
+  }));
+
+  it("off macOS turns Codex network_access on for exec and resume, not for local_binding alone, not under an override", () => onPlatform("linux", () => {
     env = makeEnv();
     withSandbox(["network: [a.com]"]);
     const base = { ...wakeInput(env), agent: { ...env.project().agents["fe-member"]!, runtime: "codex" as const } };
@@ -148,7 +197,7 @@ describe("sandbox adapters", () => {
     withSandbox(["local_binding: true"]);
     const b = { ...wakeInput(env), agent: { ...env.project().agents["fe-member"]!, runtime: "codex" as const } };
     expect(buildCodexInvocation({ ...b, workDir: path.join(env.root, "w4") }).args.join(" ")).not.toContain("network_access");
-  });
+  }));
 
   it("explains in doctor notes, per runtime", () => {
     env = makeEnv();
@@ -156,9 +205,11 @@ describe("sandbox adapters", () => {
     const a = env.project().agents["fe-member"]!;
     const claude = enforcementFor(env.project(), a).notes.join("\n");
     expect(claude).toContain("claude-code: per-domain");
-    const codex = enforcementFor(env.project(), { ...a, runtime: "codex" }).notes.join("\n");
-    expect(codex).toContain("all-or-nothing");
-    expect(codex).toContain("no Codex setting");
+    const codexOn = (platform: string) => onPlatform(platform, () => enforcementFor(env.project(), { ...a, runtime: "codex" }).notes.join("\n"));
+    expect(codexOn("darwin")).toContain("codex: per-domain");
+    expect(codexOn("darwin")).not.toContain("warn:");
+    expect(codexOn("linux")).toContain("all-or-nothing");
+    expect(codexOn("linux")).toContain("only applied to Codex on macOS");
     setOsSandboxForTest(false);
     expect(enforcementFor(env.project(), a).notes.join("\n")).toContain("Edit tool rules only");
     expect(enforcementFor(env.project(), { ...a, runtime: "codex" }).notes.join("\n")).toContain("prompt-only");

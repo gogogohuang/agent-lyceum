@@ -274,3 +274,14 @@ doctor 列 requested/generated allowances，**不是完整 merged effective poli
 2. **m1**：`src/memory-tidy.ts:378` 傳入明確的 `policy` override，allowances 不會套用，所以不需要前置檢查；在 25.4.3／25.5 註明「override 呼叫點不需前置檢查」。
 3. **m2**：動態實例 `<role>--<k>` 的 `ResolvedAgent` 如何繼承 role 的 `sandbox`：node-engineer 確認並加測試（未驗證）。
 4. **m3**：agent 自己的 `ws.root`／`ws.gitDir` 在受保護集合裡，但本來就可寫；錯誤訊息要說「已在 agent 自身寫入範圍內，不需列入」，不要說成「受保護、agent 不可寫」。
+
+## 25.20 修訂：Codex 權限 profile（2026-12-25）
+
+取代 D-06、D-07 與 25.5、25.9、25.18 第 3 點中 Codex 在 **macOS** 的部分；其他平台維持原決議。
+
+- **決議**：`network` 非空或 `local_binding: true` 時，以 `-c` 傳入 `permissions.agent-lyceum`（`extends=":workspace"`）與 `default_permissions`，並開 `features.network_proxy`。只有 `write` 或有 policy override 時，參數不變。
+- **不傳 `-s`**：實測 `-s workspace-write` 會讓 profile 失效；改傳 `-c sandbox_mode="workspace-write"`，實測 profile 仍優先。
+- **能力 tuple**：macOS 上 Codex 的 network 為 `domains`，`local_binding` 為 on，因此可與 Claude 互為備援。
+- **證據（codex-cli 0.179.0，macOS）**：新 session 與 `exec resume` 都能 bind 並連 localhost；清單外網域被擋；`.git`、`.codex`、`.agents` 不可寫；使用者設定的 `sandbox_mode = "danger-full-access"` 不會蓋過 profile。
+- **已知行為**：指令經 proxy 連到清單外主機時，Codex 中止整個指令。
+- **未驗證**：Linux、不支援 profile 的舊版 Codex；`unix_sockets` 仍不套用。

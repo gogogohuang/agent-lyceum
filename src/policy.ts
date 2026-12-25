@@ -421,10 +421,10 @@ const SANDBOX_NOTE_TEXT: Record<"claude" | "codex" | "cursor", { noOs: string; n
   },
   codex: {
     noOs: "no OS sandbox; enforcement is prompt-only; sandbox allowances provide no OS enforcement.",
-    network: (list) => [`network: ${list} (codex: all hosts)`, `warn: sandbox.network is all-or-nothing on Codex: this agent may reach any host, not only ${list}.`],
-    localBinding: () => [
-      "local_binding: requested, not supported by codex",
-      "warn: sandbox.local_binding has no Codex setting; whether a workspace-write sandbox lets it bind ports is unverified. sandbox.network turns on all network access, not only binding.",
+    network: (list) => process.platform === "darwin" ? [`network: ${list} (codex: per-domain, permission profile)`] : [`network: ${list} (codex: all hosts)`, `warn: sandbox.network is all-or-nothing on Codex: this agent may reach any host, not only ${list}.`],
+    localBinding: () => process.platform === "darwin" ? ["local_binding: on (permission profile; needs a Codex with permission profiles, verified on 0.179.0)"] : [
+      "local_binding: requested, not applied by codex on this platform",
+      "warn: sandbox.local_binding is only applied to Codex on macOS; no setting emitted.",
     ],
     unixSockets: (list) => [`unix_sockets: ${list} (not applied by codex)`, "warn: sandbox.unix_sockets has no per-socket Codex control; no setting emitted."],
   },
@@ -478,6 +478,11 @@ export interface SandboxCaps {
 
 export const NETWORK_RANK = { none: 0, domains: 1, all: 2 } as const;
 
+/** Codex applies `local_binding` and per-domain `network` through a permission profile; only verified on macOS. */
+export function codexProfileApplies(s: ResolvedAgent["sandbox"]): boolean {
+  return process.platform === "darwin" && !!s && (s.localBinding || s.network.length > 0);
+}
+
 /** Without an OS sandbox nothing is applied, so every runtime is equal there. */
 export function sandboxCaps(agent: ResolvedAgent, runtime: string | undefined = agent.runtime): SandboxCaps {
   const s = agent.sandbox;
@@ -492,6 +497,7 @@ export function sandboxCaps(agent: ResolvedAgent, runtime: string | undefined = 
   }
   // Cursor emits no network setting yet, so nothing is applied whatever was requested.
   if (runtime === "cursor") return none;
+  if (codexProfileApplies(s)) return { ...none, network: s.network.length ? "domains" : "none", localBinding: s.localBinding };
   return { ...none, network: s.network.length ? "all" : "none" };
 }
 

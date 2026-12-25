@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { projectCommonDir, projectCommonDirAllowed, repoDirFor, scratchCwd, writePolicy } from "../policy.js";
+import { codexProfileApplies, projectCommonDir, projectCommonDirAllowed, repoDirFor, scratchCwd, writePolicy } from "../policy.js";
 import type { LookupEvent } from "../context-lookups.js";
 import type { ErrorKind } from "../schema.js";
 import { applyShipToWake } from "../ship-wire.js";
@@ -113,6 +113,26 @@ function inputUsageAdder(): { line(text: string): void; usage(): CodexInputUsage
   };
 }
 
+const CODEX_PROFILE = "agent-lyceum";
+
+/**
+ * A named permission profile opens only what the agent's `sandbox` asks for: the legacy keys know all network or none.
+ * It wins over `sandbox_mode` from any config layer (probed on codex-cli 0.179.0, macOS) but not over `-s`, so the caller
+ * must not pass `-s`. The proxy feature is what enforces the domain list; without it every host is reachable.
+ */
+function codexProfileArgs(sandbox: NonNullable<WakeInput["agent"]["sandbox"]>, roots: string[]): string[] {
+  const table = (keys: string[], value: string) => `{${keys.map((k) => `${JSON.stringify(k)}=${JSON.stringify(value)}`).join(",")}}`;
+  const p = `permissions.${CODEX_PROFILE}`;
+  const settings = [
+    `default_permissions="${CODEX_PROFILE}"`,
+    `${p}.extends=":workspace"`,
+    ...(roots.length ? [`${p}.filesystem=${table(roots, "write")}`] : []),
+    `${p}.network={enabled=true,allow_local_binding=${sandbox.localBinding},domains=${table(sandbox.network, "allow")}}`,
+    "features.network_proxy=true",
+  ];
+  return settings.flatMap((s) => ["-c", s]);
+}
+
 /** Items that are no tool call. */
 const NO_TOOL = new Set(["agent_message", "user_message", "reasoning", "error"]);
 /** Tools that read no local source. A kind neither list knows counts as a possible read. */
@@ -162,13 +182,14 @@ export function buildCodexInvocation(raw: WakeInput): Invocation {
   const lastFile = path.join(workDir, "codex-last-message.txt");
   // Do not add workDir to writable_roots: the ship session must not become agent-writable.
   const roots = codexWritableRoots(input);
+  const profile = !input.policy && !input.isolated && !input.classifyOnly && codexProfileApplies(agent.sandbox) ? agent.sandbox : undefined;
   const common = [
     "-c",
     'approval_policy="never"',
     "-c",
     `sandbox_workspace_write.writable_roots=${JSON.stringify(roots)}`,
-    // Codex has one switch for all network access; spec 25 never uses it under a policy override.
-    ...(!input.policy && agent.sandbox?.network.length ? ["-c", "sandbox_workspace_write.network_access=true"] : []),
+    // Spec 25 allowances never apply under a policy override. Without a profile Codex has one switch for all network access.
+    ...(profile ? codexProfileArgs(profile, roots) : !input.policy && agent.sandbox?.network.length ? ["-c", "sandbox_workspace_write.network_access=true"] : []),
     "--json",
     "-o",
     lastFile,
@@ -187,7 +208,8 @@ export function buildCodexInvocation(raw: WakeInput): Invocation {
   const sandbox = input.classifyOnly || (input.policy && !input.policy.allowDirs.length && !input.policy.allowFiles.length) ? "read-only" : "workspace-write";
   const args = input.sessionId
     ? ["exec", "resume", input.sessionId, "-c", `sandbox_mode="${sandbox}"`, ...common, "-"]
-    : ["exec", "-C", repo, "-s", sandbox, "--skip-git-repo-check", ...common, "-"];
+    // With a profile, `sandbox_mode` is only the floor for a Codex that does not know profiles: it then opens nothing extra.
+    : ["exec", "-C", repo, ...(profile ? ["-c", `sandbox_mode="${sandbox}"`] : ["-s", sandbox]), "--skip-git-repo-check", ...common, "-"];
 
   // `turn.completed` counts are cumulative for the thread, fresh or resumed (codex-cli 0.177.4): always flag it.
   const cumulative = { sessionCumulative: true } as const;

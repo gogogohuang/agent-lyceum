@@ -30,14 +30,13 @@ function member(opts: { runtime?: string; sandbox?: string[]; fallback?: string 
 const errors = (): string[] => validateProject(env.project()).issues.filter((i) => i.level === "error").map((i) => i.message);
 
 describe("fallback capability parity (spec 25.9)", () => {
-  it("refuses a claude backup for a codex primary with local_binding, allows the opposite direction", () => {
-    // Claude only applies local_binding on macOS, so on other hosts the backup reaches no more than the primary.
+  it("accepts claude and codex as each other's backup with local_binding on macOS", () => {
     const platform = Object.getOwnPropertyDescriptor(process, "platform") as PropertyDescriptor;
     Object.defineProperty(process, "platform", { value: "darwin" });
     try {
       env = makeEnv();
       member({ runtime: "codex", sandbox: ["local_binding: true"], fallback: "claude-code" });
-      expect(errors().some((m) => m.includes("fallback claude-code") && m.includes("local_binding"))).toBe(true);
+      expect(errors().filter((m) => m.includes("more sandbox allowance"))).toEqual([]);
       env.cleanup();
       env = makeEnv();
       member({ runtime: "claude-code", sandbox: ["local_binding: true"], fallback: "codex" });
@@ -67,9 +66,9 @@ describe("doctor: sandbox allowances per agent", () => {
     env = makeEnv();
     member({ runtime: "codex", sandbox: ["network: [a.com]", "local_binding: true", `unix_sockets: ['${path.join(os_tmp(), "s.sock")}']`] });
     const out = report();
-    expect(out).toContain("[fe-member] network: a.com (codex: all hosts)");
-    expect(out).toContain("sandbox.network is all-or-nothing on Codex");
-    expect(out).toContain("local_binding: requested, not supported by codex");
+    const mac = process.platform === "darwin";
+    expect(out).toContain(`[fe-member] network: a.com (codex: ${mac ? "per-domain, permission profile" : "all hosts"})`);
+    expect(out).toContain(mac ? "local_binding: on" : "local_binding: requested, not applied by codex");
     expect(out).toContain("not applied by codex");
     const other = out.split("\n").filter((l) => l.startsWith("  [qa-member]") && l.includes("sandbox"));
     expect(other).toEqual([]); // an agent without sandbox lists nothing
