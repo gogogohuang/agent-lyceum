@@ -195,7 +195,7 @@ export function reviewContext(project: ResolvedProject, reviewer: string, parts:
     } else add(source, choice.source, skill.text, known);
   }
   const settings = resolveMemoryRetrievalSettings(project);
-  const dir = path.join(choice.dir, "memory");
+  const dir = path.join(choice.scope === "project" ? project.paths.root : project.home, "memory", ".personas", reviewer, choice.name, "memory");
   const source = choice.source + ":memory";
   if (!settings || !isRealDir(dir)) skipped.push({ source, reason: settings ? "missing" : "disabled" });
   else {

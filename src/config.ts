@@ -165,19 +165,21 @@ export function loadGlobal(home: string) {
 
 export function loadProjectRaw(home: string, name: string) {
   const file = projectPaths(home, name).config;
+  const registration = path.join(projectPaths(home, name).root, "registration.json");
+  if (!fs.existsSync(registration)) throw new ConfigError(`Project "${name}" config not found: missing v1 registration`);
   const engine = z.enum(["codex", "claude-code"]);
   const record = z.object({
     version: z.literal(1), dir: z.string().min(1), developer: engine, reviewer: engine.nullable(),
     commands: z.array(z.object({ name: z.string(), run: z.string() })),
-  }).strict().parse(JSON.parse(fs.readFileSync(path.join(projectPaths(home, name).root, "registration.json"), "utf8")));
+  }).strict().parse(JSON.parse(fs.readFileSync(registration, "utf8")));
   const role = (runtime: string, id: string) => {
     const packaged = path.join(packageRootFrom(import.meta.url), "defaults", id, "AGENT.md");
     const persona = [path.join(path.dirname(file), "agents", id, "AGENT.md"), path.join(configRoot(), "agents", id, "AGENT.md")].find(f => fs.existsSync(f));
     return { runtime, agent_md: persona ?? packaged, can_edit_agent_md: false };
   };
   const reviewer = record.reviewer;
-  const overrides = fs.existsSync(file) ? z.record(z.string(), z.unknown()).parse(YAML.parse(fs.readFileSync(file, "utf8"))) : {};
-  return ProjectConfig.parse({
+  const overrides = fs.existsSync(file) ? readYaml(file, z.record(z.string(), z.unknown()), "Project settings") : {};
+  const parsed = ProjectConfig.safeParse({
     team: { lead: "coordinator" }, dispatcher: { max_instances: 4 },
     agents: {
       developer: { ...role(record.developer, "developer"), resume: true, can_message: ["coordinator"] },
@@ -190,6 +192,11 @@ export function loadProjectRaw(home: string, name: string) {
     ...(overrides.agents ? { solo: {}, reviewers: {} } : {}),
     ...overrides, dir: record.dir,
   });
+  if (!parsed.success) {
+    const issues = parsed.error.issues.map(i => i.path.join(".") + ": " + i.message);
+    throw new ConfigError("Invalid project " + file + "\n" + issues.join("\n"));
+  }
+  return parsed.data;
 }
 
 function resolveLayer(p: AgentPartialT | undefined, base: string): AgentPartialT {
@@ -469,7 +476,7 @@ export function listProjects(home: string): { name: string; dir: string }[] {
 export function findProjectForCwd(home: string, cwd: string): string | undefined {
   let best: { name: string; len: number } | undefined;
   for (const pr of listProjects(home)) {
-    const rel = path.relative(pr.dir, cwd);
+    const rel = path.relative(canonicalPath(pr.dir), canonicalPath(cwd));
     if (!escapesParent(rel)) {
       if (!best || pr.dir.length > best.len) best = { name: pr.name, len: pr.dir.length };
     }

@@ -218,7 +218,7 @@ describe("the watcher cache follows everything the gate reads", () => {
     ["the stored reply is removed", () => fs.rmSync(path.join(f.runDir, "reviews"), { recursive: true })],
     ["a follow-up is added", () => write(path.join(f.runDir, "followups", "1.md"), "One more thing.\n")],
     ["the verify commands change", () => {
-      const file = path.join(f.env.home, "projects", "demo", "project.yaml");
+      const file = path.join(f.env.config, "projects", "demo", "project.yaml");
       fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace('run: "true"', 'run: "false"'));
     }],
   ])("withdraws a pass when %s", async (_name, change) => {

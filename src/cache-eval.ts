@@ -1,0 +1,81 @@
+import { createHash } from "node:crypto";
+import type { NormalizedUsage } from "./usage-normalize.js";
+
+export function prefixEvidence(system: string, boundary: string) {
+  const end = system.indexOf(boundary);
+  if (end < 0) return null;
+  const stable = system.slice(0, end + boundary.length);
+  return { version: 1, bytes: Buffer.byteLength(stable), sha256: createHash("sha256").update(stable).digest("hex") };
+}
+type Sample = { runtime: string; model: string; phase: string; usage: NormalizedUsage; calls: number | null };
+const valid = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+export function cacheEval(samples: Sample[]) {
+  const groups = new Map<
+    string,
+    {
+      runtime: string;
+      model: string;
+      phase: string;
+      attempts: number;
+      known: number;
+      input: number;
+      read: number;
+      unknown: Record<string, number>;
+    }
+  >();
+  for (const sample of samples) {
+    const { runtime, model, phase, usage, calls } = sample;
+    const id = JSON.stringify([runtime, model, phase]);
+    const g: ReturnType<typeof groups.get> = groups.get(id) ?? {
+      runtime,
+      model,
+      phase,
+      attempts: 0,
+      known: 0,
+      input: 0,
+      read: 0,
+      unknown: {},
+    };
+    groups.set(id, g);
+    g.attempts++;
+    const gap = (reason: string) => {
+      g.unknown[reason] = (g.unknown[reason] ?? 0) + 1;
+    };
+    if (calls !== 1 || phase === "unknown") {
+      gap("ambiguous call boundary");
+      continue;
+    }
+    if (!["codex", "claude-code"].includes(runtime) || model === "unknown") {
+      gap("unknown runtime or model");
+      continue;
+    }
+    const { inputTokens: input, cacheReadTokens: read, cacheWriteTokens: write } = usage;
+    if (!valid(input) || !valid(read)) {
+      gap("missing input or cache read");
+      continue;
+    }
+    // Adapters emit input net of cache hits. Codex input originally included hits.
+    let total = input + read;
+    if (runtime === "claude-code") {
+      if (!valid(write)) {
+        gap("missing Claude cache write");
+        continue;
+      }
+      total += write;
+    }
+    if (!Number.isSafeInteger(total) || !total) {
+      gap("invalid or zero denominator");
+      continue;
+    }
+    g.known++;
+    g.input += total;
+    g.read += read;
+  }
+  return [...groups.values()].map((g) => ({
+    ...g,
+    rate: g.input ? g.read / g.input : null,
+    coverage: g.known / g.attempts,
+    savings: null,
+  }));
+}

@@ -285,7 +285,7 @@ describe("dispatcher", () => {
     }
   });
 
-  it("allows the lead to edit COMMON.md and AGENT.md, and accepts that as the new baseline", async () => {
+  it("allows shared notes but restores a changed Config Persona even for the lead", async () => {
     env = makeEnv();
     const p = env.project();
     const common = path.join(p.paths.shared, "common", "COMMON.md");
@@ -298,8 +298,8 @@ describe("dispatcher", () => {
       return OK;
     });
     expect(fs.readFileSync(common, "utf8")).toBe("# updated by lead\n");
-    expect(fs.readFileSync(p.agents["qa-member"].agentMd, "utf8")).toContain("new rule");
-    expect(events(s.runDir).some((e) => e.event === "violation")).toBe(false);
+    expect(fs.readFileSync(p.agents["qa-member"].agentMd, "utf8")).not.toContain("new rule");
+    expect(events(s.runDir).some((e) => e.event === "violation")).toBe(true);
   });
 
   it("a new mail does not resume the previous one; an agent without resume never gets a session", async () => {
@@ -361,7 +361,7 @@ describe("dispatcher", () => {
       (t) =>
         t
           .replace("  fe-member:\n", '  fe-member:\n    owns: ["src/**"]\n')
-          .replace("  qa-member:\n    can_message: [lead]\n", `  qa-member:\n    owns: ["src/**"]\n    can_message: [lead]\n  ops-member:\n    runtime: claude-code\n    agent_md: ${path.join(env.home, "agents/qa-member/AGENT.md")}\n    owns: ["src/**"]\n    can_message: [lead]\n`),
+          .replace("  qa-member:\n    can_message: [lead]\n", `  qa-member:\n    owns: ["src/**"]\n    can_message: [lead]\n  ops-member:\n    runtime: claude-code\n    agent_md: ${path.join(env.config, "agents/qa-member/AGENT.md")}\n    owns: ["src/**"]\n    can_message: [lead]\n`),
     );
     const spans: { name: string; start: number; end: number }[] = [];
     let leadCalls = 0;

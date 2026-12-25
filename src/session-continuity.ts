@@ -32,6 +32,7 @@ export interface ShownSource {
 /** The session an agent's next mail continues. */
 export interface MailSession {
   session_id: string;
+  checkpoint?: {key:string; hash:string};
   runtime: Runtime;
   model?: string;
   /** Claude finds a session only from the directory it was started in. */

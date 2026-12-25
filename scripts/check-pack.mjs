@@ -39,7 +39,7 @@ try {
   }
   const files = pack.files.map((f) => f.path)
   console.log(`Packed ${pack.filename}: ${files.length} files`)
-  const allowed = /^(defaults\/(developer|reviewer|coordinator|inspector|classifier)\/AGENT\.md|skills\/lyceum\/(VERSION|SKILL\.md|(?:assets(?:\/contract)?|references|scripts)\/[a-z0-9.-]+\.(?:mjs|md|json))|dist\/.+\.(js|d\.ts)|web\/dist\/.+\.(js|css|html|svg)|package\.json|README(\.zh-TW)?\.md|LICENSE)$/
+  const allowed = /^(defaults\/skills\/(implementation|regression-test|change-review)\/SKILL\.md|defaults\/(developer|reviewer|coordinator|inspector|classifier)\/AGENT\.md|skills\/lyceum\/(VERSION|SKILL\.md|(?:assets(?:\/contract)?|references|scripts)\/[a-z0-9.-]+\.(?:mjs|md|json))|dist\/.+\.(js|d\.ts)|web\/dist\/.+\.(js|css|html|svg)|package\.json|README(\.zh-TW)?\.md|LICENSE)$/
 
   const retired = /(?:^|[\/._-])(?:adopt[-_]?data|(?:home[-_])?migrat(?:e|ion)s?|offline[-_]adoption|storage\.md)(?=[\/._-]|$)/i
   for (const file of files) assert(!retired.test(file), 'Retired migration artifact: ' + file)
@@ -58,7 +58,7 @@ try {
       throw new Error(`Missing web file ${required}`)
     }
   }
-  for (const required of ['defaults/classifier/AGENT.md', 'defaults/developer/AGENT.md', 'defaults/coordinator/AGENT.md', 'defaults/reviewer/AGENT.md', 'defaults/inspector/AGENT.md', 'skills/lyceum/VERSION', 'skills/lyceum/SKILL.md', 'skills/lyceum/scripts/install.mjs', 'skills/lyceum/scripts/launch.mjs', 'skills/lyceum/scripts/auto-update.mjs', 'dist/src/cli.js', 'dist/packages/lyceum-ctx-tool/src/core/memory-retrieval-darwin.js']) {
+  for (const required of ['defaults/skills/implementation/SKILL.md', 'defaults/skills/regression-test/SKILL.md', 'defaults/skills/change-review/SKILL.md', 'defaults/classifier/AGENT.md', 'defaults/developer/AGENT.md', 'defaults/coordinator/AGENT.md', 'defaults/reviewer/AGENT.md', 'defaults/inspector/AGENT.md', 'skills/lyceum/VERSION', 'skills/lyceum/SKILL.md', 'skills/lyceum/scripts/install.mjs', 'skills/lyceum/scripts/launch.mjs', 'skills/lyceum/scripts/auto-update.mjs', 'dist/src/cli.js', 'dist/packages/lyceum-ctx-tool/src/core/memory-retrieval-darwin.js']) {
     if (!files.includes(required)) throw new Error(`pack is missing ${required}`)
   }
   if (installedSmoke) {

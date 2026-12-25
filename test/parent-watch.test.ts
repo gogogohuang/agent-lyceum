@@ -156,8 +156,8 @@ const t=setInterval(()=>{try{if(fs.statSync(${JSON.stringify(marker)}).size>0){c
   it("call: stops the agent and releases the call lock when the launcher exits", async () => {
     const l = await launch((e) => ["call", "pm", "go", "--dir", e.repo], true, (e) => {
       // `call` wakes a global-only agent
-      write(path.join(e.home, "agents", "pm", "AGENT.md"), "# pm\n\nYou clarify requirements.\n");
-      fs.appendFileSync(path.join(e.home, "team.yaml"), "  pm:\n    runtime: claude-code\n    agent_md: agents/pm/AGENT.md\n    memory: { global: agents/pm/memory }\n");
+      write(path.join(e.config, "agents", "pm", "AGENT.md"), "# pm\n\nYou clarify requirements.\n");
+      fs.appendFileSync(path.join(e.config, "preferences.yaml"), "  pm:\n    runtime: claude-code\n    agent_md: agents/pm/AGENT.md\n    memory: { global: agents/pm/memory }\n");
     });
     l.mid.kill("SIGHUP");
     await until(() => !alive(l.pid) && !alive(l.runtime.pid));

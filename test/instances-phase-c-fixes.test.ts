@@ -47,7 +47,7 @@ describe("1: `..notes` is a name, not upward traversal", () => {
     base.agents["fe-member"]!.memory.project = path.join(taskRoot, "..notes");
     const c = instanceContainment(base, world.runDir, "run");
     expect(c.check("fe-member", 2)).toContain("..notes");
-    expect(c.checkWorkspace("fe-member", 2, { root: path.join(base.paths.root, "worktrees", "run-1", "fe-member--2"), gitDir: "/nonexistent/git" })).toContain("..notes");
+    expect(c.checkWorkspace("fe-member", 2, { root: path.join(base.home, "worktrees", base.name, "run-1", "fe-member--2"), gitDir: "/nonexistent/git" })).toContain("..notes");
   });
 
   it("activation ignores parallel for it", async () => {
@@ -75,7 +75,7 @@ describe("2: resume judges an existing instance on its recorded git dir, read-on
   it("memory.project under instance 2's git dir is refused and nothing is written", async () => {
     world = newWorld();
     await run(world, twoFlagged);
-    const root = path.join(world.project.paths.root, "worktrees", "run-1", "fe-member--2");
+    const root = path.join(world.project.home, "worktrees", world.project.name, "run-1", "fe-member--2");
     const meta = JSON.parse(fs.readFileSync(`${root}.json`, "utf8")) as { gitDir: string };
     const project = structuredClone(world.project);
     project.agents["fe-member"]!.memory.project = path.join(meta.gitDir, "notes");

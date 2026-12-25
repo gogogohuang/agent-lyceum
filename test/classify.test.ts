@@ -184,7 +184,7 @@ it.each([128, 129])("bounds discovery at %i entries while resolving explicit ski
   input.taskSkills = ["required"];
   const root = input.project.paths.skillsDir;
   write(path.join(root, "required", "SKILL.md"), "Project\n\nPRIVATE_STEP");
-  write(path.join(env.home, "skills", "required", "SKILL.md"), "Global");
+  write(path.join(env.config, "skills", "required", "SKILL.md"), "Global");
   for (let n = 1; n < count; n++) write(path.join(root, "s" + n, "SKILL.md"), "Optional");
   const { candidates, plan, prompt } = await classifyWith(input, null, ["required"]);
   expect(candidates.skills).toHaveLength(count === 128 ? 128 : 1);
@@ -197,7 +197,7 @@ it.each([128, 129])("bounds discovery at %i entries while resolving explicit ski
 it("keeps project discovery and explicit global skills when the global batch overflows", async () => {
   const input = setup();
   input.taskSkills = ["manual"];
-  const global = path.join(env.home, "skills");
+  const global = path.join(env.config, "skills");
   write(path.join(input.project.paths.skillsDir, "local", "SKILL.md"), "Project");
   write(path.join(global, "local", "SKILL.md"), "Shadowed");
   write(path.join(global, "manual", "SKILL.md"), "Named");

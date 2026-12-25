@@ -202,6 +202,105 @@
         "at": "<ISO>",
         "ok": true
       }
+    },
+    "session_history": {
+      "timeline": [
+        {
+          "agent": "lead",
+          "attempt": "<CLAIM1>-a1",
+          "round": 1,
+          "runtime": "claude-code",
+          "usage": {},
+          "phase": "fresh",
+          "model": "unknown",
+          "accounting": "attempt",
+          "prefixes": [],
+          "decision": "fresh",
+          "reason": "unknown",
+          "previous": null,
+          "session": null,
+          "before": null,
+          "after": null,
+          "window": null,
+          "projected": null,
+          "checkpointBytes": null,
+          "recovery": "unknown",
+          "completed": true,
+          "calls": 1
+        },
+        {
+          "agent": "fe--x",
+          "attempt": "<CLAIM2>-a1",
+          "round": 2,
+          "runtime": "claude-code",
+          "usage": {},
+          "phase": "fresh",
+          "model": "unknown",
+          "accounting": "attempt",
+          "prefixes": [],
+          "decision": "fresh",
+          "reason": "unknown",
+          "previous": null,
+          "session": null,
+          "before": null,
+          "after": null,
+          "window": null,
+          "projected": null,
+          "checkpointBytes": null,
+          "recovery": "unknown",
+          "completed": true,
+          "calls": 1
+        },
+        {
+          "agent": "lead",
+          "attempt": "<CLAIM3>-a1",
+          "round": 3,
+          "runtime": "claude-code",
+          "usage": {},
+          "phase": "fresh",
+          "model": "unknown",
+          "accounting": "attempt",
+          "prefixes": [],
+          "decision": "fresh",
+          "reason": "unknown",
+          "previous": null,
+          "session": null,
+          "before": null,
+          "after": null,
+          "window": null,
+          "projected": null,
+          "checkpointBytes": null,
+          "recovery": "unknown",
+          "completed": true,
+          "calls": 1
+        }
+      ],
+      "cache": [
+        {
+          "runtime": "claude-code",
+          "model": "unknown",
+          "phase": "fresh",
+          "attempts": 3,
+          "known": 0,
+          "input": 0,
+          "read": 0,
+          "unknown": {
+            "unknown runtime or model": 3
+          },
+          "rate": null,
+          "coverage": 0,
+          "savings": null
+        }
+      ],
+      "incomplete": false,
+      "measured": 0,
+      "attempts": 3,
+      "coverage": 0,
+      "peak": null,
+      "observedRotations": 0,
+      "costSavings": null,
+      "quality": null,
+      "limitation": "No paired baseline or independent acceptance evidence. Window occupancy is not cumulative billing."
     }
   }
 }

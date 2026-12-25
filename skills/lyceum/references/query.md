@@ -7,6 +7,9 @@ The project is matched against registered directories in the same Lyceum home. R
 | User intent | Arguments | Scope |
 |---|---|---|
 | 分析最近十次任務的成本與交付品質 | tasks --window 10 | eval tasks; optional --observations FILE |
+| 最近十次 Run 的 Cache 命中率如何？輪替後有省 Token 嗎？ | context --window 10 | Use cache by runtime, model and session phase. Report read / inclusive input, coverage and unknown reasons. Prefix equality does not establish hits. No paired baseline means savings unknown. |
+| 最近十次任務有哪些 Skill 誤載或漏載？ | context --window 10 | Read automaticSkills. Report numerator, denominator, rate, coverage, unknown and case evidence. Keep separate from labelled selection and #290. Never require user labels for routine reports. |
+| 這次 Run 為什麼換 Session？省了多少 Context？有沒有漏掉工作？ | context --run ID | Read sessions and report measured occupancy and checkpoint checks. Without paired usage and independent delivery evidence, savings and completeness are unknown. |
 | 這個 Run 哪些 Context 重複 | context --run ID | Duplicate context |
 | Which wakes were most expensive? | wakes --run ID | Per-wake metrics and coverage |
 | Solo review quality | solo --window 10 | Pipeline results |

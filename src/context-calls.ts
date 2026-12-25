@@ -1,3 +1,4 @@
+import {expectation} from "./skill-assessment.js";
 /**
  * One record per model call: which context sources were selected, and which of them the final request carried (#290 P1).
  *
@@ -97,6 +98,11 @@ export const lookupsSchema = z.strictObject({
 });
 export type Lookups = z.infer<typeof lookupsSchema>;
 const callRow = z.object({
+  skill_expectation:expectation.optional(),
+  skill_assessment:z.array(z.object({
+    mode:z.string(),basis:z.string(),ids:z.array(z.string()),actual:z.string(),result:z.enum(["unknown","missed","wrong_load","allowed","satisfied"]),
+    evidence:z.array(z.object({id:z.string(),scope:z.string().optional(),version:digest}))
+  })).optional(),
   schema_version: z.literal(1),
   /** What the model was called for. Records from before this field are all wakes. */
   purpose: z.enum(["wake", "classify", "review", "call"]).default("wake"),
@@ -188,7 +194,8 @@ export function noteVersion(e: { path: string; excerpt: string; excerptTruncated
   return e.excerptTruncated ? wholeVersion(e.path) : sha256Of(e.excerpt);
 }
 
-export function skillVersion(s: { file: string; text: string; truncated: boolean }): string | null {
+export function skillVersion(s: { file: string; text: string; truncated: boolean; metadataOnly?: boolean }): string | null {
+  if (s.metadataOnly) return null;
   return s.truncated ? wholeVersion(s.file) : sha256Of(s.text.trim());
 }
 

@@ -38,8 +38,8 @@ function setup(script: object, o: { noCodex?: boolean } = {}) {
 
 /** Add `name` to the global library only (not to the demo project). */
 function addGlobalAgent(name: string) {
-  write(path.join(env.home, "agents", name, "AGENT.md"), `# ${name}\n\nYou clarify requirements.\n`);
-  fs.appendFileSync(path.join(env.home, "team.yaml"), `  ${name}:\n    runtime: claude-code\n    agent_md: agents/${name}/AGENT.md\n    memory: { global: agents/${name}/memory }\n`);
+  write(path.join(env.config, "agents", name, "AGENT.md"), `# ${name}\n\nYou clarify requirements.\n`);
+  fs.appendFileSync(path.join(env.config, "preferences.yaml"), `  ${name}:\n    runtime: claude-code\n    agent_md: agents/${name}/AGENT.md\n    memory: { global: agents/${name}/memory }\n`);
 }
 
 describe("solo.default_agent", { timeout: 60_000 }, () => {

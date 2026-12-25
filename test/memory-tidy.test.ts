@@ -36,10 +36,10 @@ describe("targetsFor", () => {
     expect(() => targetsFor(env.project(), { layer: "project", agent: "nobody" })).toThrow(/nobody/);
   });
 
-  it("the template alone has global memory only: nothing to tidy in the project layer, and a named agent is an error", () => {
+  it("fixed project and global memory targets exist independently of config", () => {
     env = makeEnv();
-    expect(targetsFor(env.project(), { layer: "project" })).toEqual([]);
-    expect(() => targetsFor(env.project(), { layer: "project", agent: "lead" })).toThrow(/project memory/);
+    expect(targetsFor(env.project(), { layer: "project" }).map(t=>t.agent)).toEqual(["lead","fe-member","qa-member"]);
+    expect(targetsFor(env.project(), { layer: "project", agent: "lead" })[0]?.dir).toBe(path.join(env.home,"projects/demo/memory/lead"));
     expect(targetsFor(env.project(), { layer: "global" }).map((x) => x.agent)).toEqual(["lead", "fe-member", "qa-member"]);
   });
 });
@@ -54,7 +54,7 @@ it("tidies reviewer-only persona memories independently and restores one archive
     const dir = path.join(owner, "personas", name);
     write(path.join(dir, "persona.yaml"), `keywords: [${name}]`);
     write(path.join(dir, "AGENT.md"), name);
-    write(path.join(dir, "memory", "old.md"), name);
+    write(path.join(env.home,"projects/demo/memory/.personas/common-reviewer",name,"memory","old.md"), name);
   }
   const project = env.project();
   const targets = targetsFor(project, { layer: "project", agent: "common-reviewer" });
@@ -112,16 +112,16 @@ it("skips empty persona memory and rejects linked entries without waking", async
     const dir = path.join(owner, name);
     write(path.join(dir, "persona.yaml"), "{}");
     write(path.join(dir, "AGENT.md"), name);
-    fs.mkdirSync(path.join(dir, "memory"));
+    fs.mkdirSync(path.join(project.paths.root,"memory/.personas/common-reviewer",name,"memory"),{recursive:true});
   }
   const outside = path.join(env.root, "outside.md");
   write(outside, "protected");
-  fs.symlinkSync(outside, path.join(owner, "ci/memory/escape.md"));
-  fs.linkSync(outside, path.join(owner, "frontend/memory/hardlink.md"));
-  const global = path.join(env.home, "agents/common-reviewer/personas/testing");
+  fs.symlinkSync(outside, path.join(project.paths.root,"memory/.personas/common-reviewer/ci/memory/escape.md"));
+  fs.linkSync(outside, path.join(project.paths.root,"memory/.personas/common-reviewer/frontend/memory/hardlink.md"));
+  const global = path.join(env.config, "agents/common-reviewer/personas/testing");
   write(path.join(global, "persona.yaml"), "{}");
   write(path.join(global, "AGENT.md"), "global persona");
-  write(path.join(global, "memory/old.md"), "global memory");
+  write(path.join(env.home,"memory/.personas/common-reviewer/testing/memory/old.md"), "global memory");
   let calls = 0;
   const options = { project, layer: "project" as const, agent: "common-reviewer", say: () => {}, invoker: async () => {
     calls++;
@@ -136,7 +136,7 @@ it("skips empty persona memory and rejects linked entries without waking", async
   expect(real[2]?.problems.join()).toContain("no memory files");
   expect(calls).toBe(0);
   expect(fs.readFileSync(outside, "utf8")).toBe("protected");
-  expect(targetsFor(project, { layer: "global", agent: "common-reviewer", persona: "testing" })[0]?.dir).toBe(path.join(global, "memory"));
+  expect(targetsFor(project, { layer: "global", agent: "common-reviewer", persona: "testing" })[0]?.dir).toBe(path.join(env.home,"memory/.personas/common-reviewer/testing/memory"));
 });
 
 describe("listMemoryFiles and memoryStats", () => {
@@ -548,7 +548,7 @@ describe("tidyMemory", () => {
   it("fails and rolls back when the agent changes another memory layer", async () => {
     env = makeMemoryEnv();
     const d = seed(env);
-    const globalDir = path.join(env.root, "global-mem");
+    const globalDir = path.join(env.home, "memory/lead");
     env.editProjectYaml((t) => t.replace("memory: { project: agents/lead/memory }", `memory: { project: agents/lead/memory, global: ${globalDir} }`));
     write(path.join(globalDir, "MEMORY.md"), "g");
     const before = { g: fingerprint(globalDir), p: fingerprint(d) };
@@ -558,7 +558,7 @@ describe("tidyMemory", () => {
     });
     const res = await tidyMemory({ ...only(env), invoker });
     expect(res[0]?.status).toBe("failed");
-    expect(res[0]?.problems.join("\n")).toMatch(/global/);
+    expect(res[0]?.problems.join("\n")).toContain(globalDir);
     expect({ g: fingerprint(globalDir), p: fingerprint(d) }).toEqual(before);
   });
 
@@ -606,7 +606,7 @@ describe("tidyMemory", () => {
   it("tidies project memory by default and global only when asked", async () => {
     env = makeMemoryEnv();
     const d = seed(env);
-    const globalDir = path.join(env.root, "global-mem");
+    const globalDir = path.join(env.home, "memory/lead");
     env.editProjectYaml((t) => t.replace("memory: { project: agents/lead/memory }", `memory: { project: agents/lead/memory, global: ${globalDir} }`));
     write(path.join(globalDir, "MEMORY.md"), "g");
     const seen: string[] = [];
@@ -1159,14 +1159,15 @@ describe("tidy hardening (review of T3a)", () => {
 it("refuses reviewer-only paths into implementation or global memory, even with --agent", () => {
   env = makeMemoryEnv();
   const agent = "common-reviewer";
-  const global = path.join(env.home, "agents", agent, "memory");
+  const global = path.join(env.home, "memory", agent);
   const lead = mem(env);
   for (const dir of [lead, global]) {
     write(path.join(dir, "protected.md"), "keep");
     env.editProjectYaml(t => t.split("\nreviewers:")[0] + `\nreviewers:\n  ${agent}: { runtime: codex, memory: { project: "${dir}" } }\n`);
     const options = { project: env.project(), agent, layer: "project" as const };
-    expect(targetsFor(options.project, options)[0]?.skip).toMatch(/own layer|overlaps/);
-    expect(() => restoreMemory({ ...options, stamp: "20261008T031500Z" })).toThrow(/own layer|overlaps/);
+    expect(() => targetsFor(options.project, options)).toThrow(/no project memory/);
+    expect(() => restoreMemory({ ...options, stamp: "20261008T031500Z" })).toThrow(/no project memory/);
+    expect(fs.readFileSync(path.join(dir,"protected.md"),"utf8")).toBe("keep");
   }
 });
 
@@ -1174,10 +1175,10 @@ it("serializes global tidy and undo across projects sharing a home, releasing on
   env = makeEnv();
   const agent = "common-reviewer";
   env.editProjectYaml(t => t + "\nreviewers:\n  common-reviewer: { runtime: codex }\n");
-  const dir = path.join(env.home, "agents", agent, "personas/ci");
+  const dir = path.join(env.config, "agents", agent, "personas/ci");
   write(path.join(dir, "AGENT.md"), "ci");
   write(path.join(dir, "persona.yaml"), "{}");
-  write(path.join(dir, "memory/live.md"), "original");
+  write(path.join(env.home,"memory/.personas/common-reviewer/ci/memory/live.md"), "original");
   const opts = { project: env.project(), agent, persona: "ci", layer: "global" as const };
   const other = { ...opts, project: { ...opts.project, name: "other" } };
   let blocked = false;
@@ -1185,11 +1186,11 @@ it("serializes global tidy and undo across projects sharing a home, releasing on
     await expect(tidyMemory(other)).rejects.toThrow(/needs the project to itself/);
     expect(() => restoreMemory({ ...other, stamp: "20261008T031500Z" })).toThrow(/needs the project to itself/);
     blocked = true;
-    write(path.join(dir, "memory/live.md"), "changed");
+    write(path.join(env.home,"memory/.personas/common-reviewer/ci/memory/live.md"), "changed");
     return { ok: false, text: "", exitCode: 1, timedOut: false };
   } });
   expect(result[0]?.status).toBe("failed");
   expect(blocked, result[0]?.problems.join()).toBe(true);
-  expect(fs.readFileSync(path.join(dir, "memory/live.md"), "utf8")).toBe("original");
+  expect(fs.readFileSync(path.join(env.home,"memory/.personas/common-reviewer/ci/memory/live.md"), "utf8")).toBe("original");
   expect(() => restoreMemory({ ...opts, stamp: "20261008T031500Z" })).toThrow(/archive/i);
 });

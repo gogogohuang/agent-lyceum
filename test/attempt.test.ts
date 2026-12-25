@@ -460,6 +460,7 @@ describe("a session follows one mail", () => {
     env = makeEnv();
     const project = env.project();
     project.agents["fe-member"]!.resume = true;
+    project.agents["fe-member"]!.resumeAcrossMail = false;
     const runDir = path.join(project.paths.runs, "run-a");
     const p = bindRunProject(project, runDir, "run");
     fs.mkdirSync(runDir, { recursive: true });

@@ -64,6 +64,6 @@ describe("scaffold team.yaml", () => {
     const stripped = GLOBAL_TEAM_YAML.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n");
     expect(parse(GLOBAL_TEAM_YAML)).toEqual(parse(stripped));
     expect(Object.keys(parse(GLOBAL_TEAM_YAML).agents)).toEqual(["lead", "fe-member", "qa-member"]);
-    expect(parse(GLOBAL_TEAM_YAML).agents.lead).toEqual({ runtime: "claude-code", agent_md: "agents/lead/AGENT.md", memory: { global: "agents/lead/memory" } });
+    expect(parse(GLOBAL_TEAM_YAML).agents.lead).toEqual({ runtime: "claude-code", agent_md: "agents/lead/AGENT.md" });
   });
 });

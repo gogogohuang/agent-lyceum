@@ -18,7 +18,7 @@ describe("rules a persona does not need to repeat", () => {
       expect(prompt).toContain("Only the role.");
       expect(prompt).toContain("Never touch another agent's memory, inbox or outbox");
       expect(prompt).toMatch(/^- .*shared team context.*`[^`]*COMMON\.md`/m);
-      expect(prompt).toMatch(/^- .*(Never edit another agent's AGENT\.md|You may edit .*`AGENT\.md`)/m);
+      expect(prompt).toMatch(/^- .*(Never edit any persona|You may edit .*`AGENT\.md`)/m);
       expect(prompt).toMatch(/^subject: </m);
     }
   });

@@ -1,0 +1,146 @@
+import { z } from "zod";
+import type { ContextCall } from "./context-calls.js";
+
+export const expectation = z.object({
+  version: z.literal(1),
+  role: z.string(),
+  at: z.string(),
+  groups: z.array(
+    z.object({
+      basis: z.string(),
+      mode: z.enum(["required", "forbidden", "deferred", "optional", "unknown"]),
+      ids: z.array(z.string()),
+    }),
+  ),
+});
+type Expected = z.infer<typeof expectation>;
+type Group = Expected["groups"][number];
+
+// Separate from ranking. No argument containing selected, sent or lookup data.
+export function predictSkills(
+  role: string,
+  evidence: string,
+  candidates: readonly { name: string; summary: string }[],
+  requested: readonly string[] = [],
+): Expected {
+  const groups: Group[] = [];
+  const seen = new Set<string>();
+  function add(mode: Group["mode"], basis: string, names: string[]) {
+    const ids = [...new Set(names)].filter((n) => !seen.has(n)).map((n) => "skill:" + n);
+    if (!ids.length) return;
+    for (const id of ids) seen.add(id.slice(6));
+    groups.push({ mode, basis, ids });
+  }
+  for (const name of requested) add("required", "explicit", [name]);
+  const perf = /效能|延遲|載入太慢|performance|latency|slow loading/i.test(evidence);
+  const sql = /慢查詢|慢速查詢|查詢耗時|slow quer|query plan|database trace|sql latency/i.test(evidence);
+  const defs = candidates.map((s) => ({ ...s, desc: s.name + " " + s.summary }));
+  const match = (re: RegExp) => defs.filter((s) => re.test(s.desc)).map((s) => s.name);
+  if (perf && !/改版|重新設計|更換驗證|redesign|change authentication/i.test(evidence))
+    add("forbidden", "performance-only", match(/redesign|改版|第三方登入|oauth|authentication overhaul/i));
+  const database = match(/sql|database query|資料庫查詢|慢查詢/i);
+  if (sql && database.length) add("required", "query evidence", database);
+  else if (perf) add("deferred", "performance without query evidence", database);
+  if (/回歸測試|補測試|增加測試|regression test|add tests/i.test(evidence))
+    add("required", "test deliverable", match(/回歸|regression|unit test|測試案例/i));
+  if (/修復|修正|fix (?:the |a )?(?:bug|defect)|implement feature/i.test(evidence))
+    add("required", "implementation deliverable", match(/implementation|修復缺陷|fix bugs/i));
+  for (const s of defs)
+    add(s.summary ? "optional" : "unknown", s.summary ? "no proven requirement" : "missing description", [s.name]);
+  return { version: 1, role, at: new Date().toISOString(), groups };
+}
+
+export function assessSkills(call: ContextCall, plan: Expected) {
+  const reads = call.runtime_lookups.events.flatMap((e) => e.sources);
+  return plan.groups.map((g) => {
+    const sent = call.sources.filter((s) => g.ids.includes(s.id));
+    const looked = reads.filter((s) => g.ids.includes(s.id));
+    const full =
+      sent.some((s) => s.sent === "full" && s.version) ||
+      looked.some((s) => s.returned === "full" && s.version && s.authorized);
+    const partial = sent.some((s) => s.sent === "partial");
+    const loaded = full || partial || sent.some((s) => s.sent === "full") || looked.some((s) => s.returned === "full");
+    const actual = full
+      ? "full"
+      : partial
+        ? "partial"
+        : looked.length
+          ? "lookup"
+          : sent.some((s) => s.selected)
+            ? "selected"
+            : "metadata";
+    const uncertain =
+      call.incomplete ||
+      !call.request_sha256 ||
+      call.runtime_lookups.coverage !== "reported" ||
+      sent.some((s) => s.sent === "unknown") ||
+      looked.some((s) => s.returned === "unknown") ||
+      (loaded && !full && !partial);
+    const result: NonNullable<ContextCall["skill_assessment"]>[number]["result"] =
+      g.mode === "unknown"
+        ? "unknown"
+        : (g.mode === "forbidden" || g.mode === "deferred") && loaded
+          ? "wrong_load"
+          : g.mode === "required" && full
+            ? "satisfied"
+            : uncertain
+              ? "unknown"
+              : g.mode === "required"
+                ? "missed"
+                : "allowed";
+    return {
+      ...g,
+      actual,
+      result,
+      evidence: [...sent, ...looked].map((s) => ({ id: s.id, scope: s.scope, version: s.version })),
+    };
+  });
+}
+export function dailySkills(records: { id: string; rows: ContextCall[]; unreadable: number }[]) {
+  const seen = new Set<string>();
+  const cases = records.flatMap(({ id, rows }) =>
+    rows.flatMap((c) => {
+      const key = JSON.stringify([id, c.call]);
+      if (seen.has(key) || c.purpose !== "wake") return [];
+      seen.add(key);
+      return [
+        {
+          run: id,
+          call: c.call,
+          agent: c.agent,
+          runtime: c.runtime,
+          phase: c.phase,
+          round: c.round,
+          rules: c.skill_expectation?.version,
+          at: c.skill_expectation?.at,
+          findings: c.skill_assessment ?? [],
+          gap: !c.skill_expectation
+            ? "missing expectations"
+            : !c.skill_assessment?.length
+              ? "no assessable candidates"
+              : undefined,
+        },
+      ];
+    }),
+  );
+  const findings = cases.flatMap((c) => c.findings);
+  function rate(error: string, modes: string[]) {
+    const known = findings.filter((f) => modes.includes(f.mode) && f.result !== "unknown");
+    const errors = known.filter((f) => f.result === error).length;
+    return { errors, denominator: known.length, rate: known.length ? errors / known.length : null };
+  }
+  const gaps =
+    records.reduce((n, r) => n + r.unreadable + Number(!r.rows.length), 0) + cases.filter((c) => c.gap).length;
+  const known = findings.filter((f) => f.result !== "unknown").length;
+  return {
+    kind: "automatic-estimate",
+    cases,
+    missed: rate("missed", ["required"]),
+    wrong_load: rate("wrong_load", ["forbidden", "deferred"]),
+    unknown: gaps + findings.length - known,
+    coverage: findings.length + gaps ? known / (findings.length + gaps) : null,
+    gaps: records
+      .filter((r) => r.unreadable || !r.rows.length)
+      .map((r) => ({ run: r.id, unreadable: r.unreadable, missing: !r.rows.length })),
+  };
+}

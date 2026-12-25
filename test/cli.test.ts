@@ -245,8 +245,8 @@ describe("doctor --resolved", { timeout: 30_000 }, () => {
     env = makeEnv();
     const r = run(["doctor", "--resolved", "-p", "demo"]);
     expect(r.code).toBe(0);
-    expect(r.out).toMatch(/agents\.lead\.runtime\s*=\s*claude-code\s+team\.yaml/);
-    expect(r.out).toMatch(/dispatcher\.retry\s*=\s*2\s+projects\/demo\/project\.yaml/);
+    expect(r.out).toMatch(/agents\.lead\.runtime\s*=\s*claude-code\s+\.\.\/config\/preferences\.yaml/);
+    expect(r.out).toMatch(/dispatcher\.retry\s*=\s*2\s+\.\.\/config\/projects\/demo\/project\.yaml/);
   });
 
   it("--json is machine readable", () => {
@@ -256,7 +256,7 @@ describe("doctor --resolved", { timeout: 30_000 }, () => {
     expect(r.out).not.toMatch(ANSI);
     expect(j.schema_version).toBe(1);
     expect(j.values["agents.lead.runtime"]).toBe("claude-code");
-    expect(j.sources["agents.lead.runtime"]).toEqual({ file: path.join(env.home, "team.yaml"), key: "agents.lead.runtime" });
+    expect(j.sources["agents.lead.runtime"]).toEqual({ file: path.join(env.config, "preferences.yaml"), key: "agents.lead.runtime" });
   });
 
   it("fails on stderr for an unknown project", () => {

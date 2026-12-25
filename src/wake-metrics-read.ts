@@ -14,7 +14,7 @@ import {
   isTokenCount,
   TOKEN_FIELDS,
   WAKE_METRICS_FILE,
-  WAKE_METRICS_MAX_LINE_BYTES as WRITER_WAKE_METRICS_MAX_LINE_BYTES,
+  WAKE_METRICS_MAX_LINE_BYTES,
   type ContextResolutionMetric,
   type ContextResolutionOutcome,
   type ContextResolutionProviderMetric,
@@ -27,7 +27,7 @@ import { RUNTIMES } from "./schema.js";
 import { parseWakeSkipRow, type WakeSkipRow } from "./wake-skip.js";
 
 /** Soft cap for a single JSONL line body. Re-exported from the writer so both share one constant. */
-export const WAKE_METRICS_MAX_LINE_BYTES = WRITER_WAKE_METRICS_MAX_LINE_BYTES;
+export { WAKE_METRICS_MAX_LINE_BYTES };
 /** Soft cap for bytes read from one run's metrics file. Remaining content is not parsed (`truncatedRead`). */
 export const WAKE_METRICS_MAX_TOTAL_BYTES = 16 * 1024 * 1024;
 

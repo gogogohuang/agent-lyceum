@@ -21,7 +21,7 @@ afterEach(() => {
 
 /** Adds a `sandbox:` block (given as YAML lines under the agent) to fe-member in the global team.yaml. */
 function withSandbox(lines: string[], extra = ""): void {
-  const f = path.join(env.home, "team.yaml");
+  const f = path.join(env.config, "preferences.yaml");
   const body = lines.map((l) => `      ${l}`).join("\n");
   fs.writeFileSync(f, fs.readFileSync(f, "utf8").replace("  fe-member:", `  fe-member:\n    sandbox:\n${body}${extra}`));
 }

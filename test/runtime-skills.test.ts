@@ -1,0 +1,85 @@
+import fs from "node:fs";
+import path from "node:path";
+import os from "node:os";
+import { beforeEach, afterEach, it, expect, vi } from "vitest";
+import { runtimeSkills } from "../src/runtime-skills.js";
+import { discoverSkills } from "../src/skills.js";
+let home: string;
+beforeEach(() => {
+  home = fs.mkdtempSync(path.join(os.tmpdir(), "runtime-skills-"));
+  vi.stubEnv("HOME", home);
+  vi.stubEnv("AGENT_LYCEUM_CONFIG_HOME", path.join(home, "config"));
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  fs.rmSync(home, { recursive: true, force: true });
+});
+function install(host: string, name: string, text: string, portable = false) {
+  const dir = path.join(home, host, "skills", name);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, "SKILL.md"),
+    "---\nname: " +
+      name +
+      "\ndescription: Diagnose database query latency\nlyceum: {portable: " +
+      portable +
+      "}\n---\n" +
+      text,
+  );
+  return dir;
+}
+function choose(runtime: string, task = "Diagnose database query latency") {
+  return runtimeSkills({
+    runtime,
+    task,
+    home: path.join(home, "data"),
+    project: "demo",
+    role: "developer",
+    budget: 8000,
+    roots: [],
+    loaded: new Set(),
+  });
+}
+it("selects again in both directions without probing the other side on a match", () => {
+  install(".agents", "slow-query", "FIRST");
+  install(".claude", "slow-query", "SECOND");
+  for (const [runtime, body] of [
+    ["codex", "FIRST"],
+    ["claude-code", "SECOND"],
+    ["codex", "FIRST"],
+  ] as const) {
+    const result = choose(runtime);
+    expect(result.roots).toHaveLength(1);
+    expect(result.sources).toHaveLength(1);
+    expect(result.sources[0]!.text).toContain(body);
+  }
+});
+it("only shares portable guidance and keeps discovery free of body text", () => {
+  const dir = install(".claude", "slow-query", "PORTABLE_BODY", true);
+  expect(discoverSkills([{ dir: path.dirname(dir), scope: "global" }])[0]?.text).toBe("");
+  expect(choose("codex").sources[0]?.text).toContain("PORTABLE_BODY");
+  install(".claude", "slow-query", "Use scripts/tool", true);
+  expect(choose("codex").sources).toEqual([]);
+  install(".claude", "slow-query", "NOT_PORTABLE");
+  expect(choose("codex").sources).toEqual([]);
+});
+it("defers ambiguous matches, excludes the entry and only adds guidance after evidence", () => {
+  install(".agents", "lyceum", "NEVER");
+  install(".agents", "slow-query", "QUERY");
+  expect(choose("codex", "改善登入頁效能").sources).toEqual([]);
+  expect(choose("codex").sources.map((s) => s.id)).toEqual(["skill:slow-query"]);
+  install(".agents", "another", "TIE");
+  expect(choose("codex").sources).toEqual([]);
+});
+it("can use the packaged skills in a blank home", () => {
+  expect(choose("claude-code", "修復錯誤").sources.map((s) => s.id)).toEqual(["skill:implementation"]);
+  expect(choose("codex", "Check the result with npm test").sources).toEqual([]);
+  expect(choose("codex", "Write regression tests").sources.map((s) => s.id)).toEqual(["skill:regression-test"]);
+});
+it("waits for trace evidence before cross-language database guidance", () => {
+  install(".agents", "slow-query", "QUERY");
+  expect(choose("codex", "登入頁回應太慢").sources).toEqual([]);
+  expect(choose("codex", "改善登入頁效能，沒有慢查詢").sources).toEqual([]);
+  expect(choose("codex", "追蹤資料確認慢查詢").sources.map((s) => s.id)).toEqual(["skill:slow-query"]);
+});

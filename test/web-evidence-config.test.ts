@@ -8,7 +8,7 @@ it("invalidates approval when only verify settings change", async ({ onTestFinis
   const { dir, cleanup, review } = await historicalInvestigation(true, true, true);
   onTestFinished(cleanup);
   expect(await review()).toMatchObject({ review: "pass" });
-  const file = join(dir, "../../project.yaml");
+  const file = join(process.env.AGENT_LYCEUM_CONFIG_HOME!, "projects/demo/project.yaml");
   const original = readFileSync(file, "utf8");
   const read = async () => (await readEvidence(join(dir, "../../../.."), "demo", "historical")).body;
   const approved = { freshness: "current", review: { approved: true }, delivery: { eligible: true } };

@@ -8,24 +8,28 @@
     "Glob",
     "Grep",
     "Edit(/<ROOT>/repo/**)",
-    "Edit(/<ROOT>/home/agents/fe-member/memory/**)",
-    "Edit(/<ROOT>/home/projects/demo/shared/outbox/fe-member/**)",
-    "Edit(/<ROOT>/home/projects/demo/agents/fe-member/**)"
+    "Edit(/<ROOT>/home/memory/fe-member/**)",
+    "Edit(/<ROOT>/home/projects/demo/memory/fe-member/**)",
+    "Edit(/<ROOT>/home/projects/demo/shared/outbox/fe-member/**)"
    ],
    "deny": [
-    "Edit(/<ROOT>/home/agents/lead/AGENT.md)",
-    "Edit(/<ROOT>/home/agents/lead/memory)",
-    "Edit(/<ROOT>/home/agents/lead/memory/**)",
+    "Edit(/<ROOT>/config/agents/lead/AGENT.md)",
+    "Edit(/<ROOT>/home/memory/lead)",
+    "Edit(/<ROOT>/home/memory/lead/**)",
+    "Edit(/<ROOT>/home/projects/demo/memory/lead)",
+    "Edit(/<ROOT>/home/projects/demo/memory/lead/**)",
     "Edit(/<ROOT>/home/projects/demo/shared/outbox/lead)",
     "Edit(/<ROOT>/home/projects/demo/shared/outbox/lead/**)",
     "Edit(/<ROOT>/home/projects/demo/shared/inbox/lead)",
     "Edit(/<ROOT>/home/projects/demo/shared/inbox/lead/**)",
-    "Edit(/<ROOT>/home/agents/fe-member/AGENT.md)",
+    "Edit(/<ROOT>/config/agents/fe-member/AGENT.md)",
     "Edit(/<ROOT>/home/projects/demo/shared/inbox/fe-member)",
     "Edit(/<ROOT>/home/projects/demo/shared/inbox/fe-member/**)",
-    "Edit(/<ROOT>/home/agents/qa-member/AGENT.md)",
-    "Edit(/<ROOT>/home/agents/qa-member/memory)",
-    "Edit(/<ROOT>/home/agents/qa-member/memory/**)",
+    "Edit(/<ROOT>/config/agents/qa-member/AGENT.md)",
+    "Edit(/<ROOT>/home/memory/qa-member)",
+    "Edit(/<ROOT>/home/memory/qa-member/**)",
+    "Edit(/<ROOT>/home/projects/demo/memory/qa-member)",
+    "Edit(/<ROOT>/home/projects/demo/memory/qa-member/**)",
     "Edit(/<ROOT>/home/projects/demo/shared/outbox/qa-member)",
     "Edit(/<ROOT>/home/projects/demo/shared/outbox/qa-member/**)",
     "Edit(/<ROOT>/home/projects/demo/shared/inbox/qa-member)",
@@ -39,8 +43,8 @@
     "Edit(/<ROOT>/home/projects/demo/shared/common/records/**)",
     "Edit(/<ROOT>/home/projects/demo/runs)",
     "Edit(/<ROOT>/home/projects/demo/runs/**)",
-    "Edit(/<ROOT>/home/projects/demo/project.yaml)",
-    "Edit(/<ROOT>/home/team.yaml)"
+    "Edit(/<ROOT>/config/projects/demo/project.yaml)",
+    "Edit(/<ROOT>/config/preferences.yaml)"
    ]
   },
   "sandbox": {
@@ -49,19 +53,21 @@
    "filesystem": {
     "allowWrite": [
      "<ROOT>/repo",
-     "<ROOT>/home/agents/fe-member/memory",
-     "<ROOT>/home/projects/demo/shared/outbox/fe-member",
-     "<ROOT>/home/projects/demo/agents/fe-member"
+     "<ROOT>/home/memory/fe-member",
+     "<ROOT>/home/projects/demo/memory/fe-member",
+     "<ROOT>/home/projects/demo/shared/outbox/fe-member"
     ],
     "denyWrite": [
-     "<ROOT>/home/agents/lead/AGENT.md",
-     "<ROOT>/home/agents/lead/memory",
+     "<ROOT>/config/agents/lead/AGENT.md",
+     "<ROOT>/home/memory/lead",
+     "<ROOT>/home/projects/demo/memory/lead",
      "<ROOT>/home/projects/demo/shared/outbox/lead",
      "<ROOT>/home/projects/demo/shared/inbox/lead",
-     "<ROOT>/home/agents/fe-member/AGENT.md",
+     "<ROOT>/config/agents/fe-member/AGENT.md",
      "<ROOT>/home/projects/demo/shared/inbox/fe-member",
-     "<ROOT>/home/agents/qa-member/AGENT.md",
-     "<ROOT>/home/agents/qa-member/memory",
+     "<ROOT>/config/agents/qa-member/AGENT.md",
+     "<ROOT>/home/memory/qa-member",
+     "<ROOT>/home/projects/demo/memory/qa-member",
      "<ROOT>/home/projects/demo/shared/outbox/qa-member",
      "<ROOT>/home/projects/demo/shared/inbox/qa-member",
      "<ROOT>/home/projects/demo/shared/common/COMMON.md",
@@ -69,8 +75,8 @@
      "<ROOT>/repo/AGENTS.md",
      "<ROOT>/home/projects/demo/shared/common/records",
      "<ROOT>/home/projects/demo/runs",
-     "<ROOT>/home/projects/demo/project.yaml",
-     "<ROOT>/home/team.yaml"
+     "<ROOT>/config/projects/demo/project.yaml",
+     "<ROOT>/config/preferences.yaml"
     ]
    }
   }
@@ -85,7 +91,7 @@
   "-c",
   "approval_policy=\"never\"",
   "-c",
-  "sandbox_workspace_write.writable_roots=[\"<ROOT>/home/agents/fe-member/memory\",\"<ROOT>/home/projects/demo/shared/outbox/fe-member\",\"<ROOT>/home/projects/demo/agents/fe-member\"]",
+  "sandbox_workspace_write.writable_roots=[\"<ROOT>/home/memory/fe-member\",\"<ROOT>/home/projects/demo/memory/fe-member\",\"<ROOT>/home/projects/demo/shared/outbox/fe-member\"]",
   "--json",
   "-o",
   "<ROOT>/work/codex-last-message.txt",
@@ -100,7 +106,7 @@
   "-c",
   "approval_policy=\"never\"",
   "-c",
-  "sandbox_workspace_write.writable_roots=[\"<ROOT>/home/agents/fe-member/memory\",\"<ROOT>/home/projects/demo/shared/outbox/fe-member\",\"<ROOT>/home/projects/demo/agents/fe-member\"]",
+  "sandbox_workspace_write.writable_roots=[\"<ROOT>/home/memory/fe-member\",\"<ROOT>/home/projects/demo/memory/fe-member\",\"<ROOT>/home/projects/demo/shared/outbox/fe-member\"]",
   "--json",
   "-o",
   "<ROOT>/work/codex-last-message.txt",

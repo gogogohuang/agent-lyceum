@@ -5,15 +5,16 @@ import type { ResolvedProject } from "./config.js";
 import { sha256Of } from "./context-manifest.js";
 import { assertRealChain } from "./decision-log.js";
 import { readRegularFileNoFollow } from "./fs-util.js";
-import { canonicalPath, isInside } from "./paths.js";
+import { canonicalPath, configRoot, isInside } from "./paths.js";
 import { recordsKindDir } from "./policy.js";
 
 export interface Target { agent?: string; skill?: string }
 export interface Change { file: string; before: string | null; after: string | null }
 
 function guard(p: ResolvedProject, dir: string) {
-  assertRealChain(p.home, dir, "tidy");
-  if (!isInside(p.paths.root, dir) || isInside(canonicalPath(p.dir), canonicalPath(dir)) ||
+  const skill = path.dirname(dir) === p.paths.skillsDir;
+  assertRealChain(skill ? configRoot() : p.home, dir, "tidy");
+  if ((!skill && !isInside(p.paths.root, dir)) || isInside(canonicalPath(p.dir), canonicalPath(dir)) ||
       Object.values(p.agents).some((a) => a.memory.global && isInside(canonicalPath(a.memory.global), canonicalPath(dir)))) {
     throw new Error("Unsafe tidy directory: " + dir);
   }

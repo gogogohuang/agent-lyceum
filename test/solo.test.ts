@@ -21,8 +21,8 @@ describe("resolveProjectFrom", () => {
     });
     const a = p.agents["fe-member"]!;
     expect(a.runtime).toBe("claude-code");
-    expect(a.agentMd).toBe(path.join(env.home, "agents/fe-member/AGENT.md"));
-    expect(a.memory.global).toBe(path.join(env.home, "agents/fe-member/memory"));
+    expect(a.agentMd).toBe(path.join(env.config, "agents/fe-member/AGENT.md"));
+    expect(a.memory.global).toBe(path.join(env.home, "memory/fe-member"));
     expect(p.dir).toBe(env.repo);
   });
 });

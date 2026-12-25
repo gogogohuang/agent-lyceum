@@ -10,7 +10,7 @@ import type { Lookups } from "./context-calls.js";
 import { sha256Of } from "./context-manifest.js";
 import { readFileCapped } from "./fs-util.js";
 import { memoryRetrievalRoots, type MemoryRoot } from "./memory-retrieval.js";
-import { canonicalPath, homePaths, isInside } from "./paths.js";
+import { canonicalPath, isInside } from "./paths.js";
 import { commonFile } from "./policy.js";
 import { discoverSkills, type SkillRoot } from "./skills.js";
 
@@ -46,13 +46,11 @@ export function lookupClassifier(i: {
   const home = canonicalPath(i.project.home);
   // The deepest folder decides, should one grant lie inside another.
   const memory = memoryRetrievalRoots(i.agent, i.extra).map((r) => ({ ...r, real: canonicalPath(r.dir) })).sort((a, b) => b.real.length - a.real.length);
-  const skills = discoverSkills(i.skillRoots).map((s) => ({ name: s.name, scope: s.scope, real: canonicalPath(s.dir) }));
+  const denied = new Set<string>();
+  const skills = discoverSkills(i.skillRoots.map(r => ({...r, denied}))).map((s) => ({ name: s.name, scope: s.scope, real: canonicalPath(s.dir) }));
   // Without a warning, a skill that is not listed is one this project or role may not use.
   const allListed = i.skillRoots.length > 0 && !i.skillRoots.some((r) => r.unsafe || r.warnings?.length);
-  const folders = [
-    { scope: "project", dir: canonicalPath(i.project.paths.skillsDir) },
-    { scope: "global", dir: canonicalPath(homePaths(i.project.home).globalSkillsDir) },
-  ];
+  const folders = i.skillRoots.filter(r => !r.unsafe).map(r => ({scope: r.scope, dir: canonicalPath(r.dir)}));
   const ids = new Map([...(i.ids ?? [])].map(([file, id]) => [canonicalPath(file), id]));
   const common = canonicalPath(commonFile(i.project));
   const domains = path.join(home, "domains");
@@ -63,9 +61,16 @@ export function lookupClassifier(i: {
   const skillOf = (file: string): Classified | undefined => {
     const known = skills.find((s) => isInside(s.real, file));
     const id = (name: string, rel: string) => `skill:${name}${rel === "SKILL.md" ? "" : `:${rel}`}`;
+    const portable=i.skillRoots.find(root=>root.portableNames && isInside(canonicalPath(root.dir),file));
+    if (portable && (!known || !portable.portableNames!.includes(known.name) || path.relative(known.real,file)!=="SKILL.md")) {
+      return {id:"skill:restricted",kind:"skill",scope:"portable",authorized:false};
+    }
     if (known) return { id: id(known.name, path.relative(known.real, file)), kind: "skill", scope: known.scope, authorized: true };
     const folder = folders.find((f) => isInside(f.dir, file));
-    if (!folder || !allListed) return undefined;
+    if (!folder) return undefined;
+    const blocked = [...denied].find(dir => isInside(dir, file));
+    if (blocked) return { id: id(path.basename(blocked), path.relative(blocked, file)), kind: "skill", scope: folder.scope, authorized: false };
+    if (!allListed) return undefined;
     const [name = "", ...rest] = path.relative(folder.dir, file).split(path.sep);
     // A shared skill the project replaces is not forbidden: it is the right name from the wrong scope.
     return { id: id(name, rest.join("/")), kind: "skill", scope: folder.scope, authorized: skills.some((s) => s.name === name) };
@@ -73,6 +78,9 @@ export function lookupClassifier(i: {
 
   return (given) => {
     const file = canonicalPath(given);
+    const folder = folders.find(f => isInside(f.dir, path.resolve(given)));
+    if (folder && !isInside(folder.dir,file)) return {id:"skill:escape",kind:"skill",scope:folder.scope,authorized:false};
+    if (folders.some(f => isInside(f.dir,file))) return skillOf(file);
     const root = memory.find((r) => isInside(r.real, file));
     if (root) {
       const rel = path.relative(root.real, file);
@@ -92,7 +100,7 @@ export function lookupClassifier(i: {
     }
     // Members of one run may read each other's task notes. Those of another run are never shared.
     if (isInside(taskMemory, file)) return file === taskMemory || !runMemory ? undefined : elsewhere(isInside(runMemory, file));
-    if (/(?:^|\/)agents\/[^/]+\/memory(?:\/|$)/.test(rel.split(path.sep).join("/"))) return elsewhere(false);
+    if (/(?:^|\/)memory(?:\/|$)/.test(rel.split(path.sep).join("/"))) return elsewhere(false);
     if (folders.some((f) => isInside(f.dir, file)) || /^projects\/[^/]+\/skills\//.test(rel)) return skillOf(file);
     return isInside(ownProject, file) ? null : undefined;
   };

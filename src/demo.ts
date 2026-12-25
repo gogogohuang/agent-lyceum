@@ -11,7 +11,7 @@ export const DEMO_TASK = `The sample repo has a failing test: \`npm test\` fails
 
 Implement slugify(text) so that it lowercases the text, turns every run of non-alphanumeric characters into a single "-", and trims leading and trailing "-". Do not edit the tests.
 
-Plan: the lead hands the implementation to fe-member, then asks qa-member to run \`npm test\` and review the change. Finish with \`done\` only after qa-member's verdict is pass.`;
+Plan: the coordinator delegates implementation to developer. Verify with npm test and complete the required reviews before reporting success.`;
 
 const FILES: Record<string, string> = {
   "package.json": `{

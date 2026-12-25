@@ -34,8 +34,8 @@ describe("allow_web in the configuration", () => {
 
   it("is read from project.yaml, and the project value beats the global one", () => {
     env = makeEnv();
-    const team = path.join(env.home, "team.yaml");
-    fs.writeFileSync(team, fs.readFileSync(team, "utf8").replace("    memory: { global: agents/fe-member/memory }", "    memory: { global: agents/fe-member/memory }\n    allow_web: search"));
+    const team = path.join(env.config, "preferences.yaml");
+    fs.writeFileSync(team, fs.readFileSync(team, "utf8").replace("    agent_md: agents/fe-member/AGENT.md", "    agent_md: agents/fe-member/AGENT.md\n    allow_web: search"));
     expect(env.project().agents["fe-member"]!.allowWeb).toBe("search");
     feMember(env, "    allow_web: fetch");
     const { project, sources } = resolveProjectWithSources(env.home, "demo");
@@ -116,8 +116,8 @@ describe("allow_web in the single-agent entries", () => {
 
   it("is read from team.yaml for `call`", () => {
     env = makeEnv();
-    write(path.join(env.home, "agents/pm/AGENT.md"), "# pm\n");
-    fs.appendFileSync(path.join(env.home, "team.yaml"), "  pm:\n    runtime: claude-code\n    allow_web: fetch\n");
+    write(path.join(env.config, "agents/pm/AGENT.md"), "# pm\n");
+    fs.appendFileSync(path.join(env.config, "preferences.yaml"), "  pm:\n    runtime: claude-code\n    allow_web: fetch\n");
     expect(resolveCallAgent(env.home, "pm").allowWeb).toBe("fetch");
   });
 });

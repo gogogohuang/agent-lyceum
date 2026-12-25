@@ -93,7 +93,8 @@ describe("collectAgentChanges", () => {
   it("measures a project that is a subfolder of the repo relative to that folder", () => {
     env = makeEnv();
     initGitRepo(env.repo, { "app/src/web/a.txt": "a\n", "other/o.txt": "o\n" });
-    env.editProjectYaml((t) => t.replace(/^dir: .*$/m, `dir: ${path.join(env.repo, "app")}`));
+    const registration = path.join(env.project().paths.root, "registration.json");
+    fs.writeFileSync(registration, JSON.stringify({...JSON.parse(fs.readFileSync(registration,"utf8")), dir:path.join(env.repo,"app")}));
     const p = env.project();
     const fe = prepareAgentWorkspace(p, "run-1", "fe-member", snapshotBase(p, "run-1", 1));
     write(path.join(fe.dir, "src/web/a.txt"), "changed\n");
@@ -641,7 +642,7 @@ describe("dispatcher integration", () => {
     const first = later === "fe-member" ? "qa-member" : "fe-member";
     expect(fs.readFileSync(path.join(leadDir, "src/web/a.txt"), "utf8")).toBe(`${first} version\n`); // the later change is not applied
     expect(git(env.repo, "show", `agent-lyceum/run-1/${later}:src/web/a.txt`)).toBe(`${later} version`); // its branch keeps it
-    expect(fs.existsSync(path.join(env.project().paths.root, "worktrees", "run-1", later))).toBe(true);
+    expect(fs.existsSync(path.join(env.project().home, "worktrees", env.project().name, "run-1", later))).toBe(true);
     expect(leadPrompt.match(/'s changes could not be brought into the repo/g)).toHaveLength(1); // one failure mail
     expect(leadPrompt).toContain("src/web/a.txt");
     expect(leadPrompt).toContain(`agent-lyceum/run-1/${later}`);

@@ -1578,9 +1578,9 @@ program
 
 program
   .command("demo")
-  .summary("Try a 3-agent team on a tiny sample repo (real agents, a few minutes)")
+  .summary("Try a team on a tiny sample repo (real agents, a few minutes)")
   .description(
-    "Build a throwaway sandbox (a tiny git repo with one failing test, plus its own agent-lyceum home), then run a lead, a frontend member and a QA member on it until `npm test` passes.\n\nIt uses real `claude` / `codex` calls, so it spends a little of your quota. Requires runtime_access consent in team.yaml. The sample has its own working directory but agents can read outside it.",
+    "Build a throwaway sandbox (a tiny git repo with one failing test, plus its own agent-lyceum home), then run the built-in team on it until `npm test` passes.\n\nIt uses real `claude` / `codex` calls, so it spends a little of your quota. Requires runtime access consent. The sample has its own working directory but agents can read outside it.",
   )
   .option("--dir <path>", "the sandbox directory, must be empty or new (default: a new folder in the system temp dir)")
   .option("--runtime <runtime>", `${RUNTIMES.join(" | ")} (default: whichever CLI is on your PATH)`)
@@ -1598,7 +1598,7 @@ program
       }
       if (!opts.setupOnly && !opts.yes && interactive()) {
         const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-        const ans = (await rl.question(`This runs a 3-agent team with real ${runtime} calls on a sample repo (a few minutes, a small amount of quota). Continue? [Y/n] `)).trim().toLowerCase();
+        const ans = (await rl.question(`This runs a team with real ${runtime} calls on a sample repo (a few minutes, a small amount of quota). Continue? [Y/n] `)).trim().toLowerCase();
         rl.close();
         if (ans === "n" || ans === "no") fail("Aborted.");
       }
@@ -1619,7 +1619,7 @@ program
       fs.copyFileSync(path.join(home(), "access.json"), path.join(h, "access.json"), fs.constants.COPYFILE_EXCL);
       console.log(`Task for the lead:\n${DEMO_TASK.split("\n").map((l) => `  | ${l}`).join("\n")}\n`);
       // The real `run`, in a child: the demo shows exactly what a normal run does (progress, Ctrl-C, exit codes).
-      const r = spawnSync(process.execPath, [...process.execArgv, process.argv[1]!, "--home", h, "run", DEMO_TASK, "-p", DEMO_PROJECT, "--name", "demo-slugify"], { stdio: "inherit", cwd: demo.repo });
+      const r = spawnSync(process.execPath, [...process.execArgv, process.argv[1]!, "--home", h, "run", "--team", DEMO_TASK, "-p", DEMO_PROJECT, "--name", "demo-slugify"], { stdio: "inherit", cwd: demo.repo });
       const code = r.status ?? 1;
       console.log(code === 0 ? "\nDone. See what happened:" : `\nThe run ended with exit code ${code} (see docs/commands.md#exit-codes). Look around:`);
       console.log(next.map((l) => `  ${l}`).join("\n"));

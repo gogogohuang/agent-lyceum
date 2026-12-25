@@ -1,3 +1,4 @@
+import {prefixEvidence} from "./cache-eval.js";
 import { assertDoneMail } from "./mailbox.js";
 import { evidenceSetup } from "./solo-evidence-stage.js";
 import { refuseEvidence } from "./solo-evidence-admission.js";
@@ -40,6 +41,9 @@ import { contextItemBytes, type ContextItem } from "../packages/lyceum-ctx-tool/
 import { memoryRetrievalIds, memoryRetrievalItems, memoryRetrievalQuery } from "./memory-retrieval-context.js";
 import { classify } from "./classify.js";
 import type { Plan } from "./plan.js";
+import { checkpoint, checkCheckpoint } from "./session-checkpoint.js";
+import { sessionBudget } from "./session-budget.js";
+import { runtimeSkills } from "./runtime-skills.js";
 import { roleSkills, skillManifestItem } from "./assemble.js";
 import { discoverSkills, gateSkills, resolveSkills } from "./skills.js";
 import { belowTopK, noteVersion, repoInstructionSources, retrievalGaps, skillVersion, wakeSources, type CallSource } from "./context-calls.js";
@@ -51,7 +55,7 @@ import { buildManifest, sha256Of, type ContextManifest, sealManifest, writeManif
 import { stageLogger } from "./stage-log.js";
 import { memoryRetrievalRoots, retrieveMemory, splitTopK, withNearMisses, type MemoryRetrievalResult, type MemoryRoot } from "./memory-retrieval.js";
 import { isInside } from "./paths.js";
-import { buildSystemPromptParts, buildUserPromptWithSelection, personaSource, pickMessages, readPersona } from "./prompt.js";
+import { EXECUTION_BOUNDARY, buildSystemPromptParts, buildUserPromptWithSelection, personaSource, pickMessages, readPersona } from "./prompt.js";
 import { collectDrafts, priorFailedAttempts, redoUserPromptParts, type DraftsResult, type PriorAttempt } from "./redo.js";
 import { atomicWrite, readFileCapped, readRegularFileCappedNoFollow } from "./fs-util.js";
 import {
@@ -1625,11 +1629,36 @@ export class RunSession {
         say(`[round ${roundsLabel(state.rounds, state.max_rounds)}] waking ${agent.name} (${chain ? modelLabel(c) : agent.runtime}${c.tiered ? `, tier ${tier}` : ""})${retryN ? ` — retry ${retryN}` : ""}`);
         // Retry and redo load the session stored before this attempt. A new mail stored nothing (it was dropped above).
         const repeat = attempt > 0 || redo.prior.length > 0;
-        const ownMail = agent.resume && repeat ? state.sessions[sessionKey] : undefined;
+        const previousThread = state.sessions[sessionKey];
         const saved = state.mail_sessions?.[agent.name];
-        let session: SessionPlan = ownMail || !continues
+        const budget = sessionBudget(saved?.context_tokens, saved?.context_window,
+          Buffer.byteLength(systemPrompt) + Buffer.byteLength(joinParts(userParts)) +
+          Math.max(0, (project.dispatcher.max_optional_bytes ?? 16384) - contextSelection.optionalBytes),
+          project.dispatcher.session_budget);
+        const ownMail = agent.resume && repeat && !continues && !state.review_target && !readOnly
+          ? state.sessions[sessionKey] : undefined;
+        let session: SessionPlan = !continues
           ? { kind: "fresh" }
           : planSession({ saved, repeat, resumeRepeats: agent.resume, runtime: must(c.runtime, "runtime"), model: c.model, cwd: sessionCwd, grants, roots: personaRoots });
+        if (session.kind === "resume") {
+          if (budget.action === "rotate") session = { kind: "handoff", reason: "context-limit" };
+          if (budget.action === "unknown") session = { kind: "fresh", reason: "context-unknown" };
+        }
+        const identityKey = {run:state.run_id, agent:agent.name, task:readOriginal(), grants, cwd:ws?.dir ?? project.dir};
+        const evidence = async (phase:"before"|"after", id?:string) => {
+          const head = currentHead(project,ws);
+          const tree = head ? await workingTreeHash(project,ws) : undefined;
+          const ref = checkpoint(runDir,{...identityKey,phase,session:id,round,attempt:att.id,head,tree,
+            messages:messageIds,verification:state.verify?.at(-1)});
+          log("session_checkpoint",{agent:agent.name,round,attempt:att.id,phase,...ref});
+          return {ref,head,tree};
+        };
+        if (continues && saved && (session.kind === "handoff" || budget.action === "prepare")) {
+          const before = await evidence("before",saved.session_id);
+          const validity = saved.checkpoint ? checkCheckpoint(runDir,identityKey,saved.checkpoint,before.head,before.tree) : "unavailable";
+          log("session_checkpoint_check",{agent:agent.name,round,attempt:att.id,validity});
+          if (validity !== "verified" && session.kind === "resume") session = {kind:"fresh",reason:"knowledge-changed"};
+        }
         let handoff = "";
         if (session.kind === "handoff") {
           try {
@@ -1650,6 +1679,9 @@ export class RunSession {
           log("session_fresh", { agent: agent.name, round, reason: session.reason });
         }
         const sessionId = ownMail ?? (session.kind === "resume" ? session.sessionId : undefined);
+        log("session_plan", { agent: agent.name, round, attempt:att.id, runtime: c.runtime, budget,
+          previous: saved && sha256Of(saved.session_id), decision: ownMail ? "retry" : session.kind,
+          reason: session.kind === "resume" ? "continuous" : session.reason });
         const continued = session.kind === "resume";
         const attemptBuildStart = wakeMetricsNow(attemptFailures);
         const loc = { round, attempt: att.id, head: state.recovery ? currentHead(project, ws) : undefined };
@@ -1666,7 +1698,18 @@ export class RunSession {
           ...(continued || handoff ? [{ source: "redo" as const, text: continued ? CONTINUED_NOTICE : handoff }] : []),
         ];
         if (state.recovery && handoff) record(runDir, "handoff", att.id, loc, { agent: agent.name, ...context, text: handoff, digest: sha256Of(handoff) });
-        const augmented = [...userParts, ...sessionParts];
+        const current = memoryRetrievalQuery(unread, this.initialPointerTaskText(unread));
+        const auto = useKnowledge && !coordinate ? runtimeSkills({
+          runtime: c.runtime, project: project.name, home: project.home, role,
+          reviewer: implementation ? undefined : role, task: current || readOriginal(), roots,
+          explicit: implementation ? readTaskContext().directives.skills : [],
+          loaded: new Set([...assembledSkills.map(s => s.name), ...excludedSkills, ...callSources.filter(s => s.selected && s.kind === "skill").map(s => s.id.slice(6))]),
+          budget: Math.max(0, (project.dispatcher.max_optional_bytes ?? 16384) - contextSelection.optionalBytes),
+          gate: { noDiff, exclude: pipelineAssemble ? planForWake()?.choice.exclude : undefined },
+        }) : {sources: [], roots: [], notes: []};
+        if (auto.notes.length) log("skill_selection", { agent: agent.name, runtime: c.runtime, round, reasons: auto.notes, selected: auto.sources.map(s => ({id:s.id, version:s.version})) });
+        const skillParts = auto.sources.map(s => ({source: "persona" as const, text: s.text!}));
+        const augmented = [...userParts, ...skillParts, ...sessionParts];
         const finalUserParts = redoUserPromptParts(augmented, {
           attempt,
           error: ctx.previous?.error,
@@ -1702,12 +1745,15 @@ export class RunSession {
         // Innermost wrapper: it sees the prompt the adapter really builds, with or without recovery evidence, once per process start.
         let processes = 0;
         const recordedInvoke = recordCalls(invoke, {
+          onRequest:(call,system)=>log("prompt_prefix",{agent:agent.name,round,attempt:att.id,call,
+            runtime:c.runtime,model:c.model,prefix:prefixEvidence(system,EXECUTION_BOUNDARY)}),
           dir: runDir,
           call: () => `${att.id}/${++processes}`,
           meta: { purpose: "wake", round, attempt: attempt + 1, agent: agent.name, runtime: c.runtime ?? null, model: c.model ?? null, phase: callPhase },
-          sources: callSources,
+          expected: "expected" in auto ? auto.expected : undefined,
+          sources: [...callSources.filter(s => !auto.sources.some(a => a.id === s.id)), ...auto.sources],
           gaps: sourceGaps,
-          classifier: () => lookupClassifier({ project, agent, extra: personaMemory, skillRoots: roots, ids: sourceIds, ...(implementation || !useKnowledge ? {} : { reviewer: role }) }),
+          classifier: () => lookupClassifier({ project, agent, extra: personaMemory, skillRoots: [...new Set([...roots,...auto.roots])], ids: sourceIds, ...(implementation || !useKnowledge ? {} : { reviewer: role }) }),
           log,
         });
         const timedInvoke: Invoker = async (input) => {
@@ -1768,7 +1814,7 @@ export class RunSession {
           if (result.ok) {
             // No id means nothing to continue: an older session would miss this wake.
             if (result.sessionId) {
-              kept[agent.name] = { session_id: result.sessionId, runtime: must(c.runtime, "runtime"), ...(c.model ? { model: c.model } : {}), cwd: sessionCwd, grants, round,
+              kept[agent.name] = { checkpoint:(await evidence("after",result.sessionId)).ref, session_id: result.sessionId, runtime: must(c.runtime, "runtime"), ...(c.model ? { model: c.model } : {}), cwd: sessionCwd, grants, round,
                 shown: continued || (ownMail && saved?.session_id === ownMail) ? mergeShown(saved?.shown, shownNow) : shownNow, ...known };
               if (result.contextTokens && result.contextWindow && contextFull(result.contextTokens, result.contextWindow)) {
                 say(`  ${agent.name} used ${Math.floor((result.contextTokens * 100) / result.contextWindow)}% of its context: its next mail starts a new session`);
@@ -1781,7 +1827,16 @@ export class RunSession {
           if (Object.keys(kept).length || state.mail_sessions) state.mail_sessions = kept;
         }
         // One per-attempt usage feeds state.json, `status` and wake metrics; a failed normalization is absent usage, not a failed wake.
-        const normalized = normalizeUsage({ result, resumed: sessionId !== undefined, baseline: usageBaseline });
+        // Billing follows the thread actually reported by the adapter. A retry may
+        // report the saved thread even if the dispatcher requested a fresh start.
+        const reportedThread = result.killedUsage?.sessionId ?? result.sessionId;
+        const reportedRepeat = repeat && reportedThread !== undefined && reportedThread === previousThread;
+        const normalized = normalizeUsage({ result, resumed: sessionId !== undefined || reportedRepeat, baseline: usageBaseline });
+        log("session_result", { agent: agent.name, round, attempt:att.id, runtime: c.runtime,
+          session: result.sessionId && sha256Of(result.sessionId), ok: result.ok, calls:processes,model:c.model,usage:normalized.usage,
+          accounting:result.sessionCumulative?"thread-delta":"attempt",
+          cache_phase:processes!==1?"unknown":sessionId?"resume":saved?"rotation":"fresh",
+          context_tokens: result.contextTokens, context_window: result.contextWindow });
         const usage = normalized.usage;
         if (normalized.baseline) state.usage_baselines = { ...state.usage_baselines, [sessionKey]: normalized.baseline };
         if (usage.outputTokens) state.output_tokens += usage.outputTokens;
@@ -1842,7 +1897,7 @@ export class RunSession {
           build: () => {
             // Attribution stays inside the best-effort build so a throw cannot abort or retry the wake.
             const context = safePromptSourceBytes([...systemParts, ...finalUserParts], attemptFailures);
-            const beforeParts = redoUserPromptParts([...userPartsBeforeSelection, ...sessionParts], {
+            const beforeParts = redoUserPromptParts([...userPartsBeforeSelection, ...skillParts, ...sessionParts], {
               attempt,
               error: ctx.previous?.error,
               prior: redo.prior,

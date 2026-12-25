@@ -72,7 +72,7 @@ describe("through a run", () => {
     const project = env.project();
     const agent = project.agents["fe-member"]!;
     project.pipeline = { enabled: o.pipeline ?? true, maxReviewRounds: 2 };
-    agent.memory.project = path.join(project.paths.agentsDir, "fe-member", "memory");
+    agent.memory.project = path.join(project.paths.root, "memory", "fe-member");
     write(commonFile(project), "Always run the checks.\n");
     write(path.join(agent.memory.project, "lint.md"), "quartz lint rule\n");
     o.prep?.(project);
@@ -113,7 +113,7 @@ describe("through a run", () => {
   it("works without recovery and shows what a memory's version was before and after it changed", async () => {
     const r = await run();
     expect(fs.existsSync(path.join(r.runDir, "recovery"))).toBe(loadRunState(r.runDir).recovery !== undefined);
-    const note = path.join(env.home, "projects", "demo", "agents", "fe-member", "memory", "lint.md");
+    const note = path.join(env.home, "projects", "demo", "memory", "fe-member", "lint.md");
     fs.writeFileSync(note, "quartz lint rule, second version\n");
     await r.followup("quartz again");
     const [a, b] = r.rows().map((row) => one(row, "memret:project:lint.md")!);

@@ -93,11 +93,11 @@ type Kind = "a" | "e" | "f";
 async function scenario(kind: Kind, extraProjectYaml = "") {
   env = makeEnv();
   // `init` now writes one more bullet into a new lead AGENT.md (spec 23.12.5); the HEAD fixtures were made without it, and this file tests the dispatcher, not the scaffold.
-  const leadMd = path.join(env.home, "agents", "lead", "AGENT.md");
+  const leadMd = path.join(env.config, "agents", "lead", "AGENT.md");
   fs.writeFileSync(leadMd, fs.readFileSync(leadMd, "utf8").replace(`- ${LEAD_PARALLEL_HINT}\n`, "").replace(LEAD_DONE_HINT, ""));
   initGitRepo(env.repo);
   const member = kind === "e" ? "fe--x" : "fe-member";
-  if (kind === "e") env.editProjectYaml((t) => `${t}  fe--x:\n    runtime: claude-code\n    agent_md: ${path.join(env.home, "agents/fe-member/AGENT.md")}\n    can_message: [lead]\n`);
+  if (kind === "e") env.editProjectYaml((t) => `${t}  fe--x:\n    runtime: claude-code\n    agent_md: ${path.join(env.config, "agents/fe-member/AGENT.md")}\n    can_message: [lead]\n`);
   if (extraProjectYaml) env.editProjectYaml(extraProjectYaml.startsWith("dispatcher:") ? (t) => t.replace("dispatcher:\n", `${extraProjectYaml}\n`) : (t) => t + extraProjectYaml);
   const project = env.project();
   const runDir = path.join(project.paths.runs, "run-1");

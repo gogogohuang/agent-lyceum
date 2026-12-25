@@ -9,7 +9,7 @@ import { evidenceReply, makeReviewFixture, type ReviewFixture } from "./review-f
 
 let fx: ReviewFixture;
 afterEach(() => fx?.env.cleanup());
-const project = () => path.join(fx.env.home, "projects/demo");
+const project = () => path.join(fx.env.config, "projects/demo");
 const input = () => ({ home: fs.realpathSync(fx.env.home), project: "demo", implRunId: fx.runId });
 const manifest = (id: string) => JSON.parse(fs.readFileSync(path.join(fx.runDir, `review-context-${id}.json`), "utf8"));
 
@@ -19,10 +19,10 @@ function configure() {
     const dir = path.join(project(), "agents/fe-member/personas", name);
     write(path.join(dir, "persona.yaml"), `scope: ["${scope}"]\nskills: [${name}, missing]\n`);
     write(path.join(dir, "AGENT.md"), `perspective-${name}`);
-    write(path.join(dir, "memory/feature.md"), `feature lesson-${name}`);
+    write(path.join(fx.env.home, "projects/demo/memory/.personas/fe-member",name,"memory/feature.md"), `feature lesson-${name}`);
     write(path.join(project(), "skills", name, "SKILL.md"), `---\nlyceum: {reviewers: [fe-member]}\n---\nchecklist-${name}`);
   }
-  write(path.join(project(), "agents/lead/memory/feature.md"), "feature private-implementation");
+  write(path.join(fx.env.home, "projects/demo/memory/lead/feature.md"), "feature private-implementation");
   write(path.join(fx.runDir, "plan.json"), "private-implementation");
 }
 
@@ -98,7 +98,7 @@ it("ignores implementation directives and unsafe or malformed reviewer files", a
   write(path.join(catalog, "broken/persona.yaml"), "scope: [");
   const agent = path.join(catalog, "ui/AGENT.md");
   fs.renameSync(agent, agent + ".bak");
-  fs.symlinkSync(path.join(project(), "agents/lead/memory/feature.md"), agent);
+  fs.symlinkSync(path.join(fx.env.home, "projects/demo/memory/lead/feature.md"), agent);
   const prompt = await review("unsafe");
   expect(prompt).not.toMatch(/Optional review context|checklist-ci|lesson-ui/);
   expect(manifest("unsafe").skipped).toEqual(expect.arrayContaining([
@@ -110,7 +110,7 @@ it("ignores implementation directives and unsafe or malformed reviewer files", a
 
 it("uses task acceptance keywords and skips oversized skills without losing the persona", async () => {
   fx = makeReviewFixture({ task: "## Acceptance criteria\n- keyboard navigation works" });
-  const dir = path.join(fx.env.home, "agents/fe-member/personas/accessibility");
+  const dir = path.join(fx.env.config, "agents/fe-member/personas/accessibility");
   write(path.join(dir, "persona.yaml"), "keywords: [keyboard]\nskills: [large]");
   write(path.join(dir, "AGENT.md"), "Check focus order");
   write(path.join(project(), "skills/large/SKILL.md"), "---\nlyceum: {reviewers: [fe-member]}\n---\n" + "overflow".repeat(3000));

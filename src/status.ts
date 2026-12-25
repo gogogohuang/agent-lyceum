@@ -1,3 +1,4 @@
+import { sessionHistory } from "./session-history.js";
 import { wokenDispatches, type SessionHandoff, type WakeException } from "./session-continuity.js";
 import fs from "node:fs";
 import { isDeepStrictEqual } from "node:util";
@@ -224,6 +225,7 @@ export interface RunReport {
   /** 0 = no limit. */
   max_rounds: number;
   /** Sessions replaced by a new one with a handoff, and approved wake-ups past the per-agent limit (#376); absent when there are none. */
+  session_history?: ReturnType<typeof sessionHistory>;
   session_handoffs?: SessionHandoff[];
   wake_exceptions?: WakeException[];
   /** Set when an agent kept failing and the run stopped: `resume` after fixing the cause. */
@@ -406,6 +408,7 @@ export function buildRunReport(run: { dir: string; state: RunState }, project?: 
     last_wake: s.last_wake,
     ...(s.instances ? { instances: s.instances.roles } : {}),
     ...(ask ? { ask } : {}),
+    ...(detail ? {session_history:sessionHistory(run.dir)} : {}),
     ...(s.session_handoffs?.length ? { session_handoffs: s.session_handoffs } : {}),
     ...(s.wake_exceptions?.length ? { wake_exceptions: s.wake_exceptions } : {}),
   };

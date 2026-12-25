@@ -18,7 +18,7 @@ export interface TestEnv {
 }
 
 export function makeEnv(name = "demo"): TestEnv {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "agent-lyceum-test-"));
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "agent-lyceum-test-")));
   const home = path.join(root, "home");
   const repo = path.join(root, "repo");
   fs.mkdirSync(repo, { recursive: true });
@@ -34,7 +34,7 @@ export function makeEnv(name = "demo"): TestEnv {
   }
   addProject(home, name, repo);
   const cfg = path.join(config, "projects", name, "project.yaml");
-  write(cfg, projectSettings(name, repo) + "solo: {}\n");
+  write(cfg, projectSettings(name, repo));
   write(path.join(home,"projects",name,"shared/common/COMMON.md"), "# Shared\n");
   return {
     root,

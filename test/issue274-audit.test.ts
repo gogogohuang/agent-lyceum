@@ -199,6 +199,7 @@ describe("isolated copies", () => {
     write(outside, text);
     write(path.join(root, "home/team.yaml"), "agents: {}\n");
     fs.mkdirSync(path.join(root, "home/projects/demo"), { recursive: true });
+    write(path.join(root, "home/projects/demo/registration.json"), "{}");
     const config = path.join(root, "home/projects/demo/project.yaml");
     // Stands in for an older version that rejects one key.
     write(path.join(root, "old/src/config.ts"), `import fs from "node:fs";

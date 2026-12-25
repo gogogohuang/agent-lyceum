@@ -313,7 +313,7 @@ describe("prepareAgentWorkspace", () => {
     const ref = snapshotBase(p, "run-1", 1);
     const fe = prepareAgentWorkspace(p, "run-1", "fe-member", ref);
     const qa = prepareAgentWorkspace(p, "run-1", "qa-member", ref);
-    expect(fe.dir).toBe(path.join(p.paths.root, "worktrees", "run-1", "fe-member"));
+    expect(fe.dir).toBe(path.join(p.home, "worktrees", p.name, "run-1", "fe-member"));
     expect(fs.readFileSync(path.join(fe.dir, "src/web/a.txt"), "utf8")).toBe("lead edit\n");
     expect(fe.branch).toBe("agent-lyceum/run-1/fe-member");
     expect(fs.existsSync(fe.gitDir)).toBe(true);
@@ -355,7 +355,8 @@ describe("prepareAgentWorkspace", () => {
   it("works when the project dir is a subfolder of the repo", () => {
     env = makeEnv();
     initGitRepo(env.repo, { "app/src/x.txt": "x\n", "other/y.txt": "y\n" });
-    env.editProjectYaml((t) => t.replace(/^dir: .*$/m, `dir: ${path.join(env.repo, "app")}`));
+    const registration = path.join(env.project().paths.root, "registration.json");
+    fs.writeFileSync(registration, JSON.stringify({...JSON.parse(fs.readFileSync(registration,"utf8")), dir:path.join(env.repo,"app")}));
     const p = env.project();
     const ws = prepareAgentWorkspace(p, "run-1", "fe-member", snapshotBase(p, "run-1", 1));
     expect(ws.dir).toBe(path.join(ws.root, "app"));

@@ -67,7 +67,7 @@ describe("validate", () => {
   it("flags unknown can_message targets and missing AGENT.md", () => {
     env = makeEnv();
     env.editProjectYaml((t) => t.replace("can_message: [lead]", "can_message: [nobody]"));
-    fs.rmSync(path.join(env.home, "agents/qa-member/AGENT.md"));
+    fs.rmSync(path.join(env.config, "agents/qa-member/AGENT.md"));
     const e = errors(env).join("\n");
     expect(e).toMatch(/"nobody"/);
     expect(e).toMatch(/AGENT\.md not found/);
@@ -75,14 +75,9 @@ describe("validate", () => {
 
   it("detects overlapping memory directories", () => {
     env = makeEnv();
-    // lead's global memory is <home>/agents/lead/memory; put fe-member's inside it
-    env.editProjectYaml((t) =>
-      t.replace(
-        "    # memory: { project: agents/fe-member/memory }",
-        `    memory: { global: ${path.join(env.home, "agents/lead/memory/sub")} }`,
-      ),
-    );
-    expect(errors(env).join("\n")).toMatch(/Memory dirs overlap/);
+    const project = env.project();
+    project.agents["fe-member"]!.memory.global = path.join(project.agents.lead!.memory.global!, "sub");
+    expect(validateProject(project).issues.map(i => i.message).join("\n")).toMatch(/Memory dirs overlap/);
   });
 
   it("strict fails when protection is not OS-enforced", () => {
@@ -104,7 +99,7 @@ describe("validate", () => {
 
   it("errors when runtime cannot be determined", () => {
     env = makeEnv();
-    const file = path.join(env.home, "team.yaml");
+    const file = path.join(env.config, "preferences.yaml");
     fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace(/\n {4}runtime: claude-code\n {4}agent_md: agents\/fe-member/, "\n    agent_md: agents/fe-member"));
     env.editProjectYaml((t) => t.replace(feAgent, "  fe-member:\n    model: my-custom-model\n    can_message"));
     expect(errors(env).join("\n")).toMatch(/Agent "fe-member" has no runtime/);

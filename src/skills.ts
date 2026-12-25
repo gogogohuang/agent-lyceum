@@ -2,6 +2,7 @@ import { parse } from "yaml";
 import { z } from "zod";
 import type { Exclusion } from "./context-manifest.js";
 import type { PlanExclusion } from "./plan.js";
+import { assertRealChain } from "./fs-util.js";
 import { NAME_RE } from "./paths.js";
 import { isRealDir, readRegularFileCappedNoFollow } from "./fs-util.js";
 import fs from "node:fs";
@@ -14,11 +15,18 @@ export interface SkillRoot {
   project?: string;
   reviewer?: string;
   unsafe?: boolean;
+  portableNames?: string[];
+  denied?: Set<string>;
+  origin?: "project" | "config" | "host" | "builtin";
+  anchor?: string;
   warnings?: string[];
   scope: "project" | "global";
   dir: string;
 }
 export interface ResolvedSkill {
+  portable?: boolean;
+  metadataOnly?: boolean;
+  origin?: SkillRoot["origin"];
   summary: string;
   keywords: string[];
   name: string;
@@ -48,6 +56,7 @@ const header = z.object({
   metadata: z.record(z.string(), z.string()).optional(),
   "allowed-tools": z.string().optional(),
   lyceum: z.object({
+    portable: z.boolean().optional(),
     projects: names.min(1).optional(),
     reviewers: names.optional(),
     keywords: z.array(z.string().trim().min(2).max(100)).min(1).max(64).optional(),
@@ -90,6 +99,7 @@ function metadata(text: string, root: SkillRoot, file: string) {
   const block = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(trimmed);
   if (!block && /^---(?:\s|$)/.test(trimmed)) throw Error();
   const meta = header.parse(block ? parse(block[1]!, { maxAliasCount: 0 }) : {});
+  if (meta.name?.toLowerCase() === "lyceum") return;
   const policy = meta.lyceum;
   if (policy?.projects && (!root.project || !policy.projects.includes(root.project))) return;
   if (root.reviewer !== undefined && !policy?.reviewers?.includes(root.reviewer)) return;
@@ -97,7 +107,7 @@ function metadata(text: string, root: SkillRoot, file: string) {
   const summary = (meta.description ?? body.split(/\n\s*\n/, 1)[0]!).slice(0, 512);
   const title = path.basename(path.dirname(file)).replaceAll("-", " ");
   const needsDiff = policy?.needs?.includes("diff") ? "declared" as const : looksLikeReview(`${title} ${summary}`) ? "inferred" as const : undefined;
-  return { summary, keywords: policy?.keywords ?? [], ...(needsDiff ? { needsDiff } : {}) };
+  return { ...(policy?.portable && !meta["allowed-tools"] && !meta.compatibility ? {portable: true} : {}), summary, keywords: policy?.keywords ?? [], ...(needsDiff ? { needsDiff } : {}) };
 }
 
 /** Cuts `text` so its UTF-8 form fits `max` bytes (bad bytes decode to a 3-byte replacement character, so the bytes read are not the bytes kept). */
@@ -106,6 +116,26 @@ function fitBytes(text: string, max: number): { text: string; cut: boolean } {
   let out = text;
   while (Buffer.byteLength(out, "utf8") > max) out = out.slice(0, Math.floor(out.length * 0.9));
   return { text: out, cut: true };
+}
+
+// Read exactly through the closing front matter line. A headerless document
+// contributes its title only. Never load the rest of an unselected document.
+function readHeader(file: string) {
+  const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+  try {
+    const st = fs.fstatSync(fd);
+    if (!st.isFile() || st.nlink !== 1) throw Error();
+    const buf = Buffer.alloc(4096);
+    let start = 0;
+    for (let i = 0; i < buf.length; i++) {
+      if (!fs.readSync(fd, buf, i, 1, i)) return { text: buf.toString("utf8", 0, i), truncated: false };
+      if (buf[i] !== 10) continue;
+      const delimiter = buf.toString("utf8", start, i).trim() === "---";
+      if ((start === 0) !== delimiter) return { text: buf.toString("utf8", 0, i + 1), truncated: false };
+      start = i + 1;
+    }
+    throw Error("Skill header too large");
+  } finally { fs.closeSync(fd); }
 }
 
 function readCapped(file: string) {
@@ -123,7 +153,7 @@ function readCapped(file: string) {
  * the earlier ones had no entry for the name). A name that is not a plain folder name, or has no readable SKILL.md inside its root, is
  * reported as missing rather than throwing: a run must not die because a skill moved or became unreadable.
  */
-export function resolveSkills(names: readonly string[], roots: readonly SkillRoot[]): ResolvedSkills {
+export function resolveSkills(names: readonly string[], roots: readonly SkillRoot[], metadataOnly = false): ResolvedSkills {
   const found: ResolvedSkill[] = [];
   const missing: string[] = [];
   const seen = new Set<string>();
@@ -131,21 +161,27 @@ export function resolveSkills(names: readonly string[], roots: readonly SkillRoo
     if (seen.has(name)) continue;
     seen.add(name);
     let hit: ResolvedSkill | undefined;
-    if (NAME_RE.test(name)) {
+    if (NAME_RE.test(name) && name.toLowerCase() !== "lyceum") {
       for (const r of roots) {
-        if (r.unsafe) break;
+        if (r.unsafe) continue;
         const dir = path.join(r.dir, name);
         const file = path.join(dir, "SKILL.md");
         try {
+          if (r.anchor) assertRealChain(r.anchor, r.dir, "Skill");
           // Presence shadows lower layers even if the local copy is invalid or denied.
           if (!fs.lstatSync(dir, { throwIfNoEntry: false })) continue;
           if (!isRealDir(r.dir) || !isRealDir(dir)) throw Error();
           // Reject case aliases before reading. A present local alias still shadows lower roots.
           if (path.basename(fs.realpathSync.native(dir)) !== name) break;
-          const read = readCapped(file);
+          const read = metadataOnly ? readHeader(file) : readCapped(file);
           if (!read) throw Error();
           const meta = metadata(read.text, r, file);
-          if (meta) hit = { name, scope: r.scope, dir, file, ...read, ...meta };
+          if (meta) hit = { name, scope: r.scope, dir, file, ...read, ...meta,
+            ...(r.origin ? { origin: r.origin } : {}), ...(metadataOnly ? { metadataOnly: true, text: "" } : {}) };
+          else {
+            r.denied?.add(fs.realpathSync.native(dir));
+            r.warnings?.push("Skill excluded by access policy or entry name");
+          }
         } catch {
           r.warnings?.push("Invalid or unreadable " + r.scope + " SKILL.md");
         }
@@ -165,10 +201,11 @@ function listSkills(roots: SkillRoot[]) {
   const limit = 128;
   const names = new Set<string>();
   for (const root of roots) {
-    if (root.unsafe) break;
+    if (root.unsafe) continue;
     // Never rank an arbitrary prefix of an oversized directory. Keep earlier roots.
     const batch: string[] = [];
     try {
+      if (root.anchor) assertRealChain(root.anchor, root.dir, "Skill");
       const dir = fs.opendirSync(root.dir);
       try {
         for (let entry = dir.readSync(); entry; entry = dir.readSync()) {
@@ -178,21 +215,22 @@ function listSkills(roots: SkillRoot[]) {
       } finally {
         dir.closeSync();
       }
-    } catch {
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") root.warnings?.push("Cannot list " + (root.origin ?? root.scope) + " skills");
       continue;
     }
     if (names.size + batch.length > limit) {
       root.warnings?.push("Skill discovery exceeded 128 entries");
-      break;
+      continue;
     }
     for (const name of batch.sort()) names.add(name);
   }
-  return resolveSkills([...names], roots).found;
+  return resolveSkills([...names], roots, true).found;
 }
 
 export function discoverSkills(roots: SkillRoot[], explicit: string[] = []) {
   const skills = listings.get(roots) ?? listSkills(roots);
   listings.set(roots, skills);
   const seen = new Set(skills.map(s => s.name));
-  return skills.concat(resolveSkills(explicit.filter(n => !seen.has(n)), roots).found);
+  return skills.concat(resolveSkills(explicit.filter(n => !seen.has(n)), roots, true).found);
 }

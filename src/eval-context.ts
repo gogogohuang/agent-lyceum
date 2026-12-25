@@ -1,3 +1,7 @@
+import {cacheEval} from "./cache-eval.js";
+import {dailySkills} from "./skill-assessment.js";
+import {readContextCalls} from "./context-calls.js";
+import { sessionHistory } from "./session-history.js";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -23,6 +27,9 @@ export interface InjectionCount {
 }
 
 export interface ContextAuditReport {
+  cache?:ReturnType<typeof cacheEval>;
+  automaticSkills?:ReturnType<typeof dailySkills>;
+  sessions?: {run:string; history:ReturnType<typeof sessionHistory>}[];
   agents: { name: string; promptFileBytes: number; samePromptDuplicateBytes: number; groups: DupReport["groups"] }[];
   crossFile: { persona: DupReport };
   /** Optional context items (mail, retrieved memory, environment facts) by path-free label. */
@@ -120,6 +127,7 @@ function toCounts(rows: { includedContext: { id: string }[] }[]): InjectionCount
 }
 
 export function buildContextAudit(project: ResolvedProject, runs: EvalRun[]): ContextAuditReport {
+  const sessions=runs.filter(run=>/^[a-zA-Z0-9_-]+$/.test(run.id)).map(run=>({run:run.id,history:sessionHistory(path.join(project.paths.runs,run.id))}));
   const skips: Skips = { n: 0 };
   const shared = projectSources(project, skips);
   const agents: ContextAuditReport["agents"] = [];
@@ -163,6 +171,8 @@ export function buildContextAudit(project: ResolvedProject, runs: EvalRun[]): Co
   const maxDup = agents.reduce((m, a) => Math.max(m, a.samePromptDuplicateBytes), 0);
   const haveRows = optional.length > 0;
   return {
+    automaticSkills:dailySkills(runs.filter(run=>/^[a-zA-Z0-9_-]+$/.test(run.id)).map(run=>({id:run.id,...readContextCalls(path.join(project.paths.runs,run.id))}))),
+    sessions,cache:cacheEval(sessions.flatMap(s=>s.history.timeline)),
     agents,
     crossFile: { persona: findDuplicates(personas) },
     injections: haveRows ? toCounts(optional) : null,
@@ -210,5 +220,9 @@ export function formatContextAudit(r: ContextAuditReport): string {
   pushCounts(lines, r.requiredInjections, Number.POSITIVE_INFINITY);
   lines.push("", `skipped files: ${r.skippedFiles}`, "per-source byte totals and context bytes before/after selection: run lyceum eval wakes", "");
   lines.push(r.significant ? `significant duplication (>= ${DUP_SIGNIFICANT_BYTES} B in at least one agent)` : "no significant duplication");
+  for(const {run,history:h} of r.sessions??[]) {
+    lines.push(run+" measured "+h.measured+"/"+h.attempts+" attempts, observed rotations "+h.observedRotations+", savings and quality unknown");
+    for(const row of h.timeline) lines.push("  "+[row.agent,row.runtime,row.round,row.decision,row.reason,row.before??"?", "→",row.after??"?",row.recovery].join(" "));
+  }
   return `${lines.join("\n")}\n`;
 }

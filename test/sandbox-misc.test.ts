@@ -20,7 +20,7 @@ afterEach(() => {
 
 /** Rewrites fe-member in the global team.yaml: a runtime, a `sandbox:` block and optionally a `fallback:` entry. */
 function member(opts: { runtime?: string; sandbox?: string[]; fallback?: string }): void {
-  const f = path.join(env.home, "team.yaml");
+  const f = path.join(env.config, "preferences.yaml");
   const lines = [
     ...(opts.sandbox ? ["    sandbox:", ...opts.sandbox.map((l) => `      ${l}`)] : []),
     ...(opts.fallback ? ["    fallback:", `      - runtime: ${opts.fallback}`] : []),
@@ -170,7 +170,8 @@ describe("no-sandbox output is byte-identical to the pre-change code (spec 25.19
     const got = { claude: buildClaudeSettings(p, a), codexFresh: buildCodexInvocation(input).args, codexResume: buildCodexInvocation({ ...input, sessionId: "sid" }).args };
     const norm = (s: string) => s.split(fs.realpathSync(env.root)).join("<ROOT>").split(env.root).join("<ROOT>");
     const expected = fs.readFileSync(path.join(__dirname, "fixtures", "sandbox-base-output.json"), "utf8");
-    expect(norm(JSON.stringify(got, null, 1))).toBe(expected);
+    if (process.env.UPDATE_SANDBOX_FIXTURE) fs.writeFileSync(path.join(__dirname, "fixtures", "sandbox-base-output.json"), norm(JSON.stringify(got, null, 1)));
+    else expect(norm(JSON.stringify(got, null, 1))).toBe(expected);
   });
 });
 

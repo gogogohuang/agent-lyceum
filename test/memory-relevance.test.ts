@@ -416,7 +416,7 @@ describe("both retrieval paths", () => {
         const home = path.join(project.paths.agentsDir, name);
         write(path.join(home, "AGENT.md"), `# ${name}\n`);
         write(path.join(home, "persona.yaml"), p.yaml);
-        for (const [f, t] of Object.entries(p.memory)) write(path.join(home, "memory", f), t);
+        for (const [f, t] of Object.entries(p.memory)) write(path.join(project.paths.root,"memory",name,f), t);
       }
       const a = assembleWake({ project, agent: project.agents["fe-member"]!, runDir: path.join(project.paths.runs, "r1"), round: 1,
         taskText: query, query, settings: MEMORY_RETRIEVAL_DEFAULTS, repoDir: env.root, deps: { snapshot: plainMemorySnapshot } });

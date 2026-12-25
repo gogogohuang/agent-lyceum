@@ -34,7 +34,7 @@ describe("createConsoleDeps", () => {
   it("projectDir finds a registered project and nothing else", () => {
     env = makeEnv();
     const deps = createConsoleDeps(env.home, "/x/cli.js");
-    expect(deps.projectDir("demo")).toBe(env.repo);
+    expect(deps.projectDir("demo")).toBe(env.project().dir);
     expect(deps.projectDir("nope")).toBeUndefined();
   });
   it("readAsk returns the questions and undefined without a file", () => {

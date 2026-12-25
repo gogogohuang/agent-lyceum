@@ -134,22 +134,13 @@ describe("diagnoseProject", () => {
     for (const c of calls()) expect(c).toMatch(/^(claude|codex|agent) (--version|--help|exec --help|exec resume --help)$/);
   });
 
-  describe("solo.pipeline version note", () => {
-    const notes = async () => {
-      const { bin } = fakeBin(env.root);
-      const r = await diagnoseProject(env.project(), { env: envWith(bin, "full") });
-      return r.checks.filter((c) => c.level === "info" && /solo\.pipeline needs agent-lyceum/.test(c.message));
-    };
-
-    it("notes the version needed when project.yaml has solo.pipeline, and stays silent without it", async () => {
-      env = makeEnv();
-      expect(await notes()).toEqual([]);
-      env.editProjectYaml((y) => `${y.trimEnd()}\nsolo:\n  pipeline:\n    enabled: false\n`);
-      const n = await notes();
-      expect(n).toHaveLength(1);
-      const version = (JSON.parse(fs.readFileSync(path.join(__dirname, "..", "package.json"), "utf8")) as { version: string }).version;
-      expect(n[0]?.message).toBe(`solo.pipeline needs agent-lyceum >= ${version}; older binaries reject the key`);
-    });
+  it("accepts explicit solo.pipeline without obsolete CLI version guidance", async () => {
+    env = makeEnv();
+    env.editProjectYaml(y => y.trimEnd() + "\nsolo:\n  pipeline:\n    enabled: false\n");
+    const { bin } = fakeBin(env.root);
+    const report = await diagnoseProject(env.project(), { env: envWith(bin, "full") });
+    expect(report.ok).toBe(true);
+    expect(report.checks.some(c => /older binaries/.test(c.message))).toBe(false);
   });
 
   describe("ship without a verify command", () => {
@@ -273,8 +264,8 @@ describe("diagnoseProject", () => {
 
   it("reports unsupported read isolation as a launch error even with healthy CLIs", async () => {
     env = makeEnv();
-    const file = path.join(env.home, "team.yaml");
-    fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace(/^runtime_access: .*/m, "runtime_access: require-read-isolation"));
+    const file = path.join(env.config, "preferences.yaml");
+    fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace(/^(?:# )?runtime_access: .*/m, "runtime_access: require-read-isolation"));
     const { bin } = fakeBin(env.root);
     const r = await diagnoseProject(env.project(), { env: envWith(bin, "full") });
     expect(r.ok).toBe(false);

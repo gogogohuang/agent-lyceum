@@ -59,27 +59,27 @@ describe("write policy", () => {
     const p = env.project();
     const pol = writePolicy(p, p.agents["fe-member"]);
     expect(pol.allowDirs).toEqual([
-      path.join(env.home, "agents/fe-member/memory"),
+      path.join(env.home, "memory/fe-member"),
+      path.join(p.paths.root,"memory","fe-member"),
       path.join(p.paths.outboxRoot, "fe-member"),
-      path.join(p.paths.agentsDir, "fe-member"),
     ]);
     expect(pol.allowFiles).toEqual([]);
     expect(pol.deny).toContain(p.agents["fe-member"].agentMd);
     expect(pol.deny).toContain(commonFile(p));
     for (const f of repoInstructionFiles(p)) expect(pol.deny).toContain(f);
-    expect(pol.deny).toContain(path.join(env.home, "agents/qa-member/memory"));
+    expect(pol.deny).toContain(path.join(env.home, "memory/qa-member"));
     expect(pol.deny).toContain(p.paths.runs);
   });
 
-  it("lets the lead edit COMMON.md, all AGENT.md files and the repo instruction files", () => {
+  it("limits the lead to COMMON.md and protects persona and repo instructions", () => {
     env = makeEnv();
     const p = env.project();
     const pol = writePolicy(p, p.agents.lead);
     expect(pol.allowFiles).toContain(commonFile(p));
-    expect(pol.allowFiles).toContain(p.agents["qa-member"].agentMd);
-    for (const f of repoInstructionFiles(p)) expect(pol.allowFiles).toContain(f);
+    expect(pol.allowFiles).not.toContain(p.agents["qa-member"].agentMd);
+    for (const f of repoInstructionFiles(p)) expect(pol.allowFiles).not.toContain(f);
     expect(pol.deny).not.toContain(commonFile(p));
-    expect(pol.deny).not.toContain(p.agents["qa-member"].agentMd);
+    expect(pol.deny).toContain(p.agents["qa-member"].agentMd);
   });
 });
 
@@ -91,8 +91,8 @@ describe("Claude Code adapter", () => {
     const all = [...s.permissions.allow, ...s.permissions.deny] as string[];
     expect(all.some((r) => r.startsWith("Write("))).toBe(false);
     expect(s.permissions.deny).toContain(`Edit(/${p.agents["fe-member"].agentMd})`);
-    expect(s.permissions.allow).toContain(`Edit(/${env.repo}/**)`);
-    expect(s.permissions.allow).toContain(`Edit(/${path.join(env.home, "agents/fe-member/memory")}/**)`);
+    expect(s.permissions.allow).toContain(`Edit(/${p.dir}/**)`);
+    expect(s.permissions.allow).toContain(`Edit(/${path.join(env.home, "memory/fe-member")}/**)`);
     expect(s.sandbox.enabled).toBe(true);
     expect(s.sandbox.allowUnsandboxedCommands).toBe(false);
     expect(s.sandbox.filesystem.denyWrite).toContain(p.agents["fe-member"].agentMd);
@@ -111,11 +111,11 @@ describe("Claude Code adapter", () => {
     const inv = buildClaudeInvocation(input(env, "fe-member", { sessionId: "sess-1" }));
     expect(inv.cmd).toBe("claude");
     expect(inv.stdin).toBe("USER");
-    expect(inv.cwd).toBe(env.repo);
+    expect(inv.cwd).toBe(env.project().dir);
     expect(inv.args).toContain("--append-system-prompt-file");
     expect(inv.args).toEqual(expect.arrayContaining(["--permission-mode", "dontAsk", "--resume", "sess-1", "--fork-session"]));
     const i = inv.args.indexOf("--add-dir");
-    expect(inv.args[i + 1]).toBe(path.join(env.home, "agents/fe-member/memory"));
+    expect(inv.args[i + 1]).toBe(path.join(env.home, "memory/fe-member"));
     expect(inv.args.every((a) => a !== "USER")).toBe(true);
   });
 
@@ -146,12 +146,12 @@ describe("Codex adapter", () => {
     env.editProjectYaml((t) => t.replace("  fe-member:\n    can_message", "  fe-member:\n    runtime: codex\n    can_message"));
     const inv = buildCodexInvocation(input(env, "fe-member"));
     expect(inv.cmd).toBe("codex");
-    expect(inv.args.slice(0, 5)).toEqual(["exec", "-C", env.repo, "-s", "workspace-write"]);
+    expect(inv.args.slice(0, 5)).toEqual(["exec", "-C", env.project().dir, "-s", "workspace-write"]);
     expect(inv.args).toContain("--skip-git-repo-check");
     const roots = JSON.parse(inv.args[inv.args.findIndex((a) => a.startsWith("sandbox_workspace_write.writable_roots=")) ].split("=").slice(1).join("="));
     expect(roots).toEqual(codexWritableRoots(input(env, "fe-member")));
-    expect(roots).toContain(path.join(env.home, "agents/fe-member/memory"));
-    expect(roots).not.toContain(path.join(env.home, "agents/qa-member/memory"));
+    expect(roots).toContain(path.join(env.home, "memory/fe-member"));
+    expect(roots).not.toContain(path.join(env.home, "memory/qa-member"));
     expect(inv.stdin).toContain("SYS");
     expect(inv.stdin).toContain("USER");
   });
@@ -510,7 +510,7 @@ describe("a write-policy override (memory tidy)", () => {
     expect(s.permissions.allow).toContain("Read");
     // a normal wake is unchanged
     const normal = buildClaudeInvocation(input(env, "lead"));
-    expect(normal.cwd).toBe(env.repo);
+    expect(normal.cwd).toBe(env.project().dir);
   });
 
   it("codex: the writable roots are the given dirs, and the working directory is not the repo", () => {

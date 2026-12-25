@@ -36,10 +36,10 @@ afterEach(() => {
 function setup() {
   const project = env.project();
   const agent = project.agents["fe-member"]!;
-  agent.memory.project = path.join(project.paths.agentsDir, "fe-member", "memory");
+  agent.memory.project = path.join(project.paths.root, "memory", "fe-member");
   const files = {
     own: path.join(agent.memory.project, "lint.md"),
-    other: path.join(project.paths.agentsDir, "qa-member", "memory", "secret.md"),
+    other: path.join(project.paths.root, "memory", "qa-member", "secret.md"),
     domain: path.join(env.home, "domains", "billing", "refunds.md"),
     unsubscribed: path.join(env.home, "domains", "payroll", "pay.md"),
     skill: path.join(project.paths.skillsDir, "audit", "SKILL.md"),
@@ -80,7 +80,7 @@ describe("codex", () => {
     const full = (id: string, kind: string, scope: string, text: string, authorized: boolean) => ({ id, kind, scope, version: sha256Of(text), returned: "full", authorized });
     expect(read(r)).toEqual([
       full("memret:project:lint.md", "memory", "project", "own text", true),
-      expect.objectContaining({ id: expect.stringMatching(/^home:.*qa-member\/memory\/secret\.md$/), authorized: false, returned: "full" }),
+      expect.objectContaining({ id: expect.stringMatching(/^home:.*memory\/qa-member\/secret\.md$/), authorized: false, returned: "full" }),
       full("domain:billing:refunds", "memory", "domain", "domain text", true),
       full("domain:payroll:pay", "memory", "domain", "unsubscribed text", false),
       full("skill:audit", "skill", "project", "skill text", true),

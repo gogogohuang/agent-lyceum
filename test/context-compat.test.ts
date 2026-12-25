@@ -90,7 +90,7 @@ for (const flow of ["solo", "team", "resume"] as const) {
 it("call needs its global role, no project rules or writable paths", async () => {
   env = makeMemoryEnv();
   const inputs: WakeInput[] = [];
-  const file = path.join(env.home, "agents/fe-member/AGENT.md");
+  const file = path.join(env.config, "agents/fe-member/AGENT.md");
   write(file, "ROLE_QUARTZ");
   write(path.join(env.project().paths.shared, "common/COMMON.md"), "DENIED_QUARTZ");
   const options = { home: env.home, dir: env.repo, agent: "fe-member", task, readOnly: true, say: quiet, invoker: capture(inputs) };

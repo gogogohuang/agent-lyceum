@@ -121,7 +121,7 @@ describe("run/resume --detach --json", { timeout: 60_000 }, () => {
     // With HOLD set, `claude --version` (the preflight) hangs until <root>/go exists: a start that is slow to prove itself.
     fs.writeFileSync(path.join(bin, "claude"), `#!/bin/sh\nif [ "$1" = --version ] && [ -n "$HOLD" ]; then touch "$HOLD.waiting"; while [ ! -e "$HOLD" ]; do sleep 0.1; done; fi\nexec "${process.execPath}" "${fake}" "$@"\n`, { mode: 0o755 });
     // npm_execpath: as started by npx, whose exit must not stop a detached run.
-    const base = { ...clean, PATH: `${bin}:${process.env.PATH}`, npm_execpath: "/npx", FAKE_MODE: "sleep" };
+    const base = { ...clean, AGENT_LYCEUM_CONFIG_HOME: env.config, PATH: `${bin}:${process.env.PATH}`, npm_execpath: "/npx", FAKE_MODE: "sleep" };
     const start = (args: string[], extra: Record<string, string> = {}) => {
       const child = spawn(process.execPath, ["--import", loader, cli, "--home", env.home, ...args], { cwd: env.root, env: { ...base, ...extra }, stdio: ["ignore", "pipe", "pipe"] });
       let out = "";

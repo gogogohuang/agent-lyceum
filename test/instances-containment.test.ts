@@ -259,8 +259,8 @@ const journalAssigns = (w: World) => journal(w).filter((l) => l.t === "assign");
 describe("scaffold (23.12.5)", () => {
   it("a new project's lead AGENT.md carries the parallel guidance; the other personas do not", () => {
     world = newWorld();
-    const lead = fs.readFileSync(path.join(world.env.home, "agents", "lead", "AGENT.md"), "utf8");
+    const lead = fs.readFileSync(path.join(world.env.config, "agents", "lead", "AGENT.md"), "utf8");
     expect(lead).toContain(`- ${LEAD_PARALLEL_HINT}`);
-    expect(fs.readFileSync(path.join(world.env.home, "agents", "fe-member", "AGENT.md"), "utf8")).not.toContain("parallel: true");
+    expect(fs.readFileSync(path.join(world.env.config, "agents", "fe-member", "AGENT.md"), "utf8")).not.toContain("parallel: true");
   });
 });

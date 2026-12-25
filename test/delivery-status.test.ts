@@ -199,7 +199,7 @@ describe("the collector on a real repo", () => {
     expect(shown().state).toBe("deliverable");
     const frame = watchDelivery();
     expect(frame()?.state).toBe("deliverable");
-    const file = path.join(f.env.home, "projects/demo/project.yaml");
+    const file = path.join(f.env.config, "projects/demo/project.yaml");
     fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace('run: "true"', 'run: "false"'));
     expect(frame()?.reason).toBe("verification_stale");
     expect(shown()).toEqual(frame());
@@ -237,7 +237,7 @@ describe("the collector on a real repo", () => {
 
   it("rejects reordered Team results even with the current command set digest", () => {
     completed({ teamRun: true });
-    const file = path.join(f.env.home, "projects/demo/project.yaml");
+    const file = path.join(f.env.config, "projects/demo/project.yaml");
     write(file, fs.readFileSync(file, "utf8").replace("  commands:", '  commands:\n    - { name: build, run: "true" }'));
     const commands = f.env.project().verify!.commands;
     expect(commands.map(c => c.name)).toEqual(["build", "test"]);
