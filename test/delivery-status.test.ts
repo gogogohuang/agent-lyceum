@@ -206,6 +206,58 @@ describe("cost", () => {
     }
   };
 
+  it.each(["branch", "ledger", "requirements"])("refreshes cached history and current on %s changes without mutating earlier frames", async change => {
+    completed(EXTERNAL_RUN);
+    expect(await review("pass")).toMatchObject({ ok: true });
+    const p = f.env.project();
+    const opts = { allTasks: true, cache: new Map(), reviews: new Map(), advice: [] };
+    const frame = () => buildWatchFrame(p, new Set(), opts);
+    const first = frame();
+    const original = JSON.stringify(first);
+    const previous = first.runs![f.runId]!.run!;
+    expect(previous.delivery?.state).toBe("deliverable");
+    const state = path.join(f.runDir, "state.json");
+    const bytes = fs.readFileSync(state);
+    if (change === "branch") f.commitOnBranch("later.txt", "later\n");
+    if (change === "ledger") write(f.ledger, "{torn\n");
+    if (change === "requirements") write(path.join(f.runDir, "task.md"), "Changed requirements\n");
+    const second = frame();
+    const fresh = buildStatusReport(p, f.runId).run!;
+    expect(fs.readFileSync(state)).toEqual(bytes);
+    expect(fresh.review_status).toBe(previous.review_status);
+    expect(fresh.delivery?.state).toBe("blocked");
+    expect(second.runs![f.runId]!.run).toEqual({ ...previous, delivery: fresh.delivery });
+    expect(second.report?.run?.delivery).toEqual(fresh.delivery);
+    expect(JSON.stringify(first)).toBe(original);
+  });
+
+  it("rechecks a changed verification between listing and building detail", () => {
+    completed();
+    const p = f.env.project();
+    const snapshots: NonNullable<Parameters<typeof buildTaskListReport>[2]> = new Map();
+    buildTaskListReport(p, undefined, snapshots);
+    const listed = snapshots.get(f.runId)!;
+    expect(listed.summary.delivery?.state).toBe("deliverable");
+    f.setState(s => { s.verify!.at(-1)!.passed = false; });
+    const detail = buildStatusReport(p, f.runId, Date.now(), [], listed);
+    expect(detail.run?.delivery?.reason).toBe("verification_failed");
+    expect(listed.summary.delivery?.state).toBe("deliverable");
+  });
+
+  it("shares the list delivery scan on cold and warm watch frames", () => {
+    completed();
+    copies(20);
+    const p = f.env.project();
+    const opts = { allTasks: true, cache: new Map(), reviews: new Map(), advice: [] };
+    const scan = () => spawned(() => {
+      const frame = buildWatchFrame(p, new Set(), opts);
+      expect(Object.keys(frame.runs!)).toHaveLength(21);
+      expect(frame.report?.run?.delivery?.state).toBe("deliverable");
+    });
+    // One Solo review stamp and one batch of branch trees per frame.
+    expect([scan(), scan()]).toEqual(Array.from({ length: 2 }, () => ["git for-each-ref", "git for-each-ref"]));
+  });
+
   it("lists many finished runs with one git call in all, and starts no runtime", () => {
     completed();
     copies(20);
