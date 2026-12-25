@@ -79,7 +79,8 @@ export const MEMORY_SIGNAL_FLOOR = 8;
 
 export function implementationRoleFilter(project: ResolvedProject) {
   const reviewers = loadProjectRaw(project.home, project.name).reviewers ?? {};
-  return (name: string) => !Object.hasOwn(reviewers, name) && name !== project.pipeline.reviewer && !/(^|-)reviewer$/.test(name);
+  // The built-in Team inspector lives in agents, separate from the Solo reviewer table.
+  return (name: string) => name !== "inspector" && !Object.hasOwn(reviewers, name) && name !== project.pipeline.reviewer && !/(^|-)reviewer$/.test(name);
 }
 
 function wakePersonas(i: AssembleWakeInput, eligible: (name: string) => boolean) {

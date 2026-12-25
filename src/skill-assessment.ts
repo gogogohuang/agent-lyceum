@@ -22,6 +22,7 @@ export function predictSkills(
   evidence: string,
   candidates: readonly { name: string; summary: string }[],
   requested: readonly string[] = [],
+  assignment?: string,
 ): Expected {
   const groups: Group[] = [];
   const seen = new Set<string>();
@@ -41,9 +42,19 @@ export function predictSkills(
   const database = match(/sql|database query|資料庫查詢|慢查詢/i);
   if (sql && database.length) add("required", "query evidence", database);
   else if (perf) add("deferred", "performance without query evidence", database);
-  if (/回歸測試|補測試|增加測試|regression test|add tests/i.test(evidence))
+  const focus = assignment ?? evidence;
+  const testArtifact = assignment && /\.(?:test|spec)\.[a-z]+\b|回歸測試|寫測試|write (?:unit )?tests/i.test(assignment);
+  const moduleArtifact = assignment && /具名匯出|具名函式|exports? (?:a )?named function|implement (?:a |the )?(?:function|method|module)/i.test(assignment);
+  const reviewing = role === "inspector" || role === "reviewer";
+  if (reviewing) {
+    add("required", "independent review", match(/change-review|code[- ]review|review code changes|審查程式碼/i));
+    add("forbidden", "independent review excludes implementation", match(/^implementation /i));
+  }
+  if (role === "developer" && (testArtifact || moduleArtifact) && !/review (?:this|the) (?:code|diff)|審查程式碼/i.test(focus))
+    add("forbidden", "development assignment excludes review", defs.filter(s => /code[-_]review|change[-_]review/i.test(s.name)).map(s => s.name));
+  if (!reviewing && (testArtifact || /回歸測試|補測試|增加測試|regression test|add tests/i.test(focus)))
     add("required", "test deliverable", match(/回歸|regression|unit test|測試案例/i));
-  if (/修復|修正|fix (?:the |a )?(?:bug|defect)|implement feature/i.test(evidence))
+  if (!reviewing && ((moduleArtifact && !testArtifact) || /修復|修正|fix (?:the |a )?(?:bug|defect)|implement feature/i.test(focus)))
     add("required", "implementation deliverable", match(/implementation|修復缺陷|fix bugs/i));
   for (const s of defs)
     add(s.summary ? "optional" : "unknown", s.summary ? "no proven requirement" : "missing description", [s.name]);

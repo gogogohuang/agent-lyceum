@@ -237,6 +237,10 @@ it("prepares Solo and Team on first use with stable identity, no custom roles an
   expect(project.lead).toBe("coordinator");
   expect(Object.keys(project.agents).sort()).toEqual(["coordinator","developer","inspector"]);
   expect(project.pipeline.reviewer).toBe("reviewer");
+  const { implementationRoleFilter } = await import("../src/assemble-wake.js");
+  const implementation = implementationRoleFilter(project);
+  expect(implementation("inspector")).toBe(false);
+  expect(implementation("developer")).toBe(true);
   expect(project.agents.inspector!.runtime).not.toBe(project.agents.developer!.runtime);
   const prior = fs.readFileSync(saved.config);
   const next = planSimplePreset(await detect(), { managed: true, acceptRuntimeAccess: true });

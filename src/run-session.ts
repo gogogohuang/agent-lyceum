@@ -43,7 +43,7 @@ import { classify } from "./classify.js";
 import type { Plan } from "./plan.js";
 import { checkpoint, checkCheckpoint } from "./session-checkpoint.js";
 import { sessionBudget } from "./session-budget.js";
-import { runtimeSkills } from "./runtime-skills.js";
+import { assignmentFocus, runtimeSkills } from "./runtime-skills.js";
 import { roleSkills, skillManifestItem } from "./assemble.js";
 import { discoverSkills, gateSkills, resolveSkills } from "./skills.js";
 import { belowTopK, noteVersion, repoInstructionSources, retrievalGaps, skillVersion, wakeSources, type CallSource } from "./context-calls.js";
@@ -1701,7 +1701,9 @@ export class RunSession {
         const current = memoryRetrievalQuery(unread, this.initialPointerTaskText(unread));
         const auto = useKnowledge && !coordinate ? runtimeSkills({
           runtime: c.runtime, project: project.name, home: project.home, role,
-          reviewer: implementation ? undefined : role, task: current || readOriginal(), roots,
+          reviewer: implementation ? undefined : role, task: current || readOriginal(),
+          assignment: unread.length === 1 && unread[0]!.meta.type === "task" && unread[0]!.meta.from !== "user"
+            ? assignmentFocus(unread[0]!.meta.subject, unread[0]!.body) : undefined, roots,
           explicit: implementation ? readTaskContext().directives.skills : [],
           loaded: new Set([...assembledSkills.map(s => s.name), ...excludedSkills, ...callSources.filter(s => s.selected && s.kind === "skill").map(s => s.id.slice(6))]),
           budget: Math.max(0, (project.dispatcher.max_optional_bytes ?? 16384) - contextSelection.optionalBytes),

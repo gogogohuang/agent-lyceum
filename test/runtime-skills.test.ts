@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { beforeEach, afterEach, it, expect, vi } from "vitest";
-import { runtimeSkills } from "../src/runtime-skills.js";
+import { assignmentFocus, runtimeSkills } from "../src/runtime-skills.js";
 import { discoverSkills } from "../src/skills.js";
 let home: string;
 beforeEach(() => {
@@ -82,4 +82,31 @@ it("waits for trace evidence before cross-language database guidance", () => {
   expect(choose("codex", "登入頁回應太慢").sources).toEqual([]);
   expect(choose("codex", "改善登入頁效能，沒有慢查詢").sources).toEqual([]);
   expect(choose("codex", "追蹤資料確認慢查詢").sources.map((s) => s.id)).toEqual(["skill:slow-query"]);
+});
+
+it.each([
+  ["Implement only the converter. Reviewer checks after integration.", "Module exports named function convert.", "implementation"],
+  ["只實作一般數值轉換。最後由 inspector 獨立審查。", "具名匯出 convert 函式。", "implementation"],
+  ["Add the combined temperature test. Inspector reviews next.", "temperature.test.mjs uses assert.", "regression-test"],
+  ["現在新增驗證，之後由 inspector 獨立審查。", "temperature.test.mjs 為獨立測試。", "regression-test"],
+])("selects the delegated deliverable without importing downstream review: %s", (goal, shape, expected) => {
+  const dir = install(".agents", "pr-code-review", "REVIEW ONLY");
+  fs.writeFileSync(path.join(dir, "SKILL.md"), "---\nname: pr-code-review\ndescription: Review feature implementation and check temperature converter tests\n---\nREVIEW ONLY");
+  const task = "## Goal\n" + goal + "\n## Shape\n" + shape + "\n## Acceptance criteria\nReview the feature and verify all tests after integration.";
+  const selection = runtimeSkills({
+    runtime: "codex", role: "developer", task, assignment: assignmentFocus("Temperature converter", task),
+    home: path.join(home, "data"), project: "demo", roots: [], loaded: new Set(), budget: 8000,
+  });
+  expect(selection.sources.map(s => s.id)).toEqual(["skill:" + expected]);
+  expect(selection.expected.groups).toContainEqual(expect.objectContaining({ mode: "required", ids: ["skill:" + expected] }));
+  expect(selection.expected.groups).toContainEqual(expect.objectContaining({ mode: "forbidden", ids: ["skill:pr-code-review", "skill:change-review"] }));
+});
+
+it("keeps implementation and downstream testing instructions out of the Team inspector", () => {
+  const selection = runtimeSkills({
+    runtime: "claude-code", task: "Review the diff: implement feature, add tests, verify only.", reviewer: "inspector",
+    role: "inspector", project: "demo", home: path.join(home,"data"), budget: 8000, roots: [], loaded: new Set(),
+  });
+  expect(selection.sources.map(s => s.id)).toEqual(["skill:change-review"]);
+  expect(selection.expected.groups.filter(g => g.mode === "required").map(g => g.ids)).toEqual([["skill:change-review"]]);
 });

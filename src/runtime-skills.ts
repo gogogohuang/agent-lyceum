@@ -18,12 +18,23 @@ const tokens = (text: string) => new Set(text.toLowerCase().match(/[a-z][a-z0-9]
 const xml = (s: string) =>
   s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 
+// Scope positive capability signals to the current deliverable. Acceptance sections
+// also describe downstream work. Keep the complete task for restrictions and evidence.
+export function assignmentFocus(subject: string, body: string): string | undefined {
+  const sections = body.split(/^##[ \t]+/m);
+  const goal = sections.find(part => /^Goal\s*\n/i.test(part));
+  if (!goal) return undefined;
+  const shape = sections.find(part => /^Shape\s*\n/i.test(part));
+  return [subject, goal, shape ?? ""].join("\n").trim();
+}
+
 export function runtimeSkills(input: {
   runtime?: string;
   project: string;
   home: string;
   reviewer?: string;
   task: string;
+  assignment?: string;
   role: string;
   roots: SkillRoot[];
   budget: number;
@@ -36,13 +47,17 @@ export function runtimeSkills(input: {
   const sources: CallSource[] = [];
   const roots: SkillRoot[] = [];
   const catalogue = new Map<string, { name: string; summary: string }>();
-  const snapshot = () => predictSkills(role, task, [...catalogue.values()], input.explicit);
+  const snapshot = () => predictSkills(role, task, [...catalogue.values()], input.explicit, input.assignment);
   let expected = snapshot();
   const own = runtime === "codex" ? ".agents" : runtime === "claude-code" ? ".claude" : undefined;
   const other = own === ".agents" ? ".claude" : ".agents";
   // A verification command in a task template does not request a new test suite.
-  const intent = task.replace(/\b(?:npm|yarn|pnpm|bun)\s+(?:run\s+)?test\b/gi, "");
+  const intent = (input.assignment ?? task).replace(/\b(?:npm|yarn|pnpm|bun)\s+(?:run\s+)?test\b/gi, "");
   const words = tokens(intent);
+  const testOnly = input.assignment && /\.test\.|\.spec\.|(?:write|add|create) (?:[\w-]+ ){0,3}tests?\b|新增.{0,8}測試|撰寫測試/i.test(intent)
+    && !/\b(?:implement|fix|repair)\b|修復|修正|實作/i.test(intent);
+  const verifyOnly = input.assignment && !testOnly && areas.implementation.test(intent)
+    && !/\b(?:write|add|create|implement) (?:[\w-]+ ){0,3}tests?\b|\.(?:spec|test)\.|(?:新增|撰寫|補).{0,6}測試/i.test(intent);
   const requested = new Set(input.explicit?.filter((n) => !loaded.has(n)));
   const wants = Object.entries(areas)
     .filter(([key, re]) =>
@@ -50,7 +65,7 @@ export function runtimeSkills(input: {
         ? key === "review"
         : key === "review"
           ? re.test(intent) && !areas.implementation.test(task)
-          : re.test(intent),
+          : re.test(intent) && !(key === "implementation" && testOnly) && !(key === "test" && verifyOnly),
     )
     .map(([key]) => key);
   if (!wants.length && !reviewer && /^(qa|tester)\b/i.test(role)) wants.push("test");
@@ -73,6 +88,10 @@ export function runtimeSkills(input: {
       const ranked = candidates
         .flatMap((s) => {
           if (used.has(s.name) || s.name === "lyceum") return [];
+          if (!named && ability !== "review" && /(?:^|[-_])review(?:er)?(?:$|[-_])/i.test(s.name)) {
+            notes.push("deferred: review is outside the current assignment for " + s.name);
+            return [];
+          }
           const description = s.name.replaceAll("-", " ") + " " + s.summary;
           const intent = intentFit(task, description);
           if (!named && intent === "defer") {
