@@ -62,3 +62,17 @@ it("never treats unseen cases as an error-free population", () => {
   expect(r.missed.rate).toBeNull();
   expect(r.unknown).toBe(1);
 });
+
+it.each(["改善登入頁效能，沒有慢查詢", "Improve login performance, no slow queries"])("does not penalize deferral with negative evidence: %s", evidence => {
+  const plan = predictSkills("developer", evidence, catalogue);
+  expect(plan.groups.find(g => g.ids.includes("skill:sql-a"))?.mode).toBe("deferred");
+  expect(dailySkills([{id:"r",rows:[example("1",plan,"")],unreadable:0}]).missed.denominator).toBe(0);
+});
+
+it("recognizes a database latency diagnosis independent of selection", () => {
+  const plan = predictSkills("developer", "Diagnose database query latency", catalogue);
+  expect(plan.groups.find(g => g.ids.includes("skill:sql-a"))?.mode).toBe("required");
+  const report = dailySkills([{id:"r",rows:[example("1",plan,"sql-a"),example("2",plan,"")],unreadable:0}]);
+  expect(report.missed).toEqual({errors:1,denominator:2,rate:0.5});
+  expect(report.wrong_load.errors).toBe(0);
+});

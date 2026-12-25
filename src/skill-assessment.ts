@@ -34,7 +34,9 @@ export function predictSkills(
   }
   for (const name of requested) add("required", "explicit", [name]);
   const perf = /效能|延遲|載入太慢|performance|latency|slow loading/i.test(evidence);
-  const sql = /慢查詢|慢速查詢|查詢耗時|slow quer|query plan|database trace|sql latency/i.test(evidence);
+  // A negative trace is not a reason to require SQL. Preserve independent positive evidence in later clauses.
+  const observations = evidence.replace(/(?:無|沒有|未發現|未觀察到)\s*慢(?:速)?查詢|\bno\s+slow\s+quer(?:y|ies)\b/gi, "");
+  const sql = /慢查詢|慢速查詢|查詢耗時|slow quer|query plan|database trace|database query latency|sql latency/i.test(observations);
   const defs = candidates.map((s) => ({ ...s, desc: s.name + " " + s.summary }));
   const match = (re: RegExp) => defs.filter((s) => re.test(s.desc)).map((s) => s.name);
   if (perf && !/改版|重新設計|更換驗證|redesign|change authentication/i.test(evidence))
