@@ -235,7 +235,7 @@ describe("task files and sources (B-AC1, B-AC5)", () => {
 describe("launch.mjs resume (B-AC3, AB-L5)", () => {
   const follow = (text = "# Also handle logout\n") => box.file("follow.md", text);
 
-  it("reopens a finished run under the same id with the follow-up, with and without the core receipt", () => {
+  it("reopens a finished run under the same id with the follow-up, with and without the core receipt", async () => {
     for (const config of [{}, DETACH]) {
       box.configure({ extraHelp: {}, resume: { hold: 500 }, ...config });
       box.addRun({ run_id: RUN_A, name: "login-1", state: "ended", end_reason: "done", outcome: "completed", ended_at: "2026-12-01T01:00:00Z" });
@@ -244,6 +244,7 @@ describe("launch.mjs resume (B-AC3, AB-L5)", () => {
       expect(box.runs()).toHaveLength(1);
       expect(box.runs()[0]!.followup).toBe(NASTY + JSON.stringify(config));
       expect(box.starts().at(-1)!.slice(2, 4)).toEqual(["resume", RUN_A]);
+      if (config !== DETACH) await until(() => box.runs()[0]?.state === "ended");
     }
   });
 
@@ -357,6 +358,82 @@ describe("launch.mjs match (B-AC3, AB-L5)", () => {
 });
 
 describe("dispatch evidence", () => {
+  const original = { run_id: RUN_A, name: "a", state: "ended", end_reason: "done" };
+  for (const core of [false, true]) {
+    const generation = core ? "Core" : "Preview";
+    it(`${generation} keeps the original unknown submission after OTHER finishes`, async () => {
+      box.configure({ ...(core ? DETACH : {}), resume: { vanish: 800 } });
+      box.addRun(original);
+      const args = ["--run", RUN_A, "--task-file", task("hello")];
+      const pending = box.shAsync("launch", ["resume", ...SHORT, ...args]);
+      await until(() => box.starts().length > 0);
+      box.addRun({ ...original, state: "running", followup: "OTHER" });
+      const first = (await pending).json;
+      expect(first.error?.code).toBe("launch_unknown");
+      const log = first.error!.message.split("Log: ")[1]!;
+      expect(fs.existsSync(log)).toBe(true);
+      box.addRun({ ...original, rounds: 2, followup: "OTHER" });
+      box.sh("launch", ["reconcile", "--name", "a"]);
+      box.configure({ resume: {} });
+      for (const extra of [[], ["--new-run"]]) {
+        const retry = resume([...args, ...extra]).json;
+        expect.soft(retry.error?.code).toBe("launch_unknown");
+        expect.soft(retry.error?.message).toContain(log);
+        expect.soft(retry.error?.next.join(" ")).toContain("reconcile --name a");
+      }
+      expect(box.starts()).toHaveLength(1);
+      expect(box.runs()[0]?.followup).toBe("OTHER");
+    });
+
+    for (const op of ["run", "resume"]) {
+      it(`${generation} ${op} can retry after invalid timing`, () => {
+        if (core) box.configure(DETACH);
+        if (op === "resume") box.addRun(original);
+        const args = [op, ...(op === "resume" ? ["--run", RUN_A] : []), "--task-file", task("hello")];
+        for (const flag of ["--wait-ms", "--poll-ms"]) {
+          expect.soft(box.sh("launch", [...args, flag, "0"]).json.error?.code).toBe("usage");
+        }
+        expect(box.starts()).toHaveLength(0);
+        expect(box.sh("launch", [...args, ...FAST]).json.ok).toBe(true);
+        expect(box.starts()).toHaveLength(1);
+        expect(box.runs()[0]?.[op === "run" ? "received" : "followup"]).toBe("hello");
+      });
+    }
+  }
+
+  it("releases the reservation when the launch directory cannot be created", () => {
+    const blocked = path.join(box.state, "launches");
+    fs.mkdirSync(box.state, { recursive: true });
+    fs.writeFileSync(blocked, "fixture");
+    const args = ["--task-file", task("hello")];
+    expect(run(args).json.ok).toBe(false);
+    expect(box.starts()).toHaveLength(0);
+    fs.unlinkSync(blocked);
+    expect(run(args).json.ok).toBe(true);
+    expect(box.starts()).toHaveLength(1);
+  });
+
+  it("retries Core spawn_failed with the original ID exactly once", () => {
+    box.addRun(original);
+    box.configure({ ...DETACH, resume: { receipt: {
+      schema_version: 1, ok: false, status: "failed", home: box.home, project: "demo", run_id: RUN_A, name: "a",
+      error: { code: "spawn_failed", message: "no child" }, next: [],
+    } } });
+    const args = ["--run", RUN_A, "--task-file", task("hello")];
+    const first = resume(args).json;
+    expect(box.runs()[0]?.followup).toBeUndefined();
+    box.sh("launch", ["reconcile", "--name", "a"]);
+    expect(box.starts()).toHaveLength(1);
+    box.configure({ resume: {} });
+    const retry = resume(args).json;
+    expect(retry).toMatchObject({ ok: true, run_id: RUN_A, data: { receipt: "core", followup_delivered: true } });
+    expect(first.error?.code).toBe("launch_failed");
+    expect(box.runs()[0]?.followup).toBe("hello");
+    box.addRun({ ...original, rounds: 2, followup: "hello" });
+    expect(resume(args).json.error?.code).toBe("already_launched");
+    expect(box.starts()).toHaveLength(2);
+  });
+
   it("uses one private handle, closes refusals and retains detached children", async () => {
     const dest = path.join(box.dir, "scripts");
     fs.mkdirSync(dest);
@@ -374,7 +451,10 @@ describe("dispatch evidence", () => {
         h.cli.command = ["metadata-only"];
         for (const key of ["retain","close"]) {
           const fn = h[key];
-          h[key] = () => { mark(key[0]); fn(); };
+          h[key] = () => {
+            if (key === "retain" && process.env.FAIL_RETAIN) throw Error("pre-spawn");
+            mark(key[0]); fn();
+          };
         }
         return h;
       }`);
@@ -383,6 +463,9 @@ describe("dispatch evidence", () => {
     expect(run(["--task-file",task()], opts).json.error?.code).toBe("team_consent_required");
     expect(fs.readFileSync(events,"utf8")).toBe("Oc");
     box.configure({run:{hold:900}});
+    const failed = run(["--agent","dev","--task-file",task()], { ...opts, env: { FAIL_RETAIN: "1" } });
+    expect(failed.json.ok).toBe(false);
+    expect(box.starts()).toHaveLength(0);
     const r = run(["--agent","dev","--task-file",task()], opts);
     expect(r.json.cli?.command).toEqual(["metadata-only"]);
     expect(r.json.ok).toBe(true);
@@ -390,8 +473,8 @@ describe("dispatch evidence", () => {
     await until(()=>box.runs()[0]?.state==="ended");
     box.configure(DETACH);
     expect(resume(["--run",r.json.run_id!,"--task-file",task("more")],opts).json.data.followup_delivered).toBe(true);
-    expect(fs.readFileSync(events,"utf8")).toBe("OcOrcOrc");
-    expect(box.calls().filter(c=>c.includes("--version"))).toHaveLength(3);
+    expect(fs.readFileSync(events,"utf8")).toBe("OcOcOrcOrc");
+    expect(box.calls().filter(c=>c.includes("--version"))).toHaveLength(4);
     for(const c of box.calls()) expect(c.slice(0,2)).toEqual(["--home",box.home]);
   });
 
