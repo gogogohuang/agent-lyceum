@@ -59,6 +59,7 @@ next() { bash "$scripts/next-version.sh" "$1" 2> /dev/null; }
 for bad in "" 1.10.0 1.9.5 1.10.0-beta.1 v2.0.0 '1.11.0;x'; do
   if next "$bad" > /dev/null; then fail "next version accepted '$bad'"; fi
 done
+[[ "$(bash "$scripts/next-version.sh" minor ctx-v)" == 9.1.0 ]] || fail "next version: ctx-v counts its own tags"
 
 # 3. Publish: only after everything passed, and safe to rerun
 gh() {
@@ -73,13 +74,14 @@ npm() {
     view) grep -qx "$2" "$box/npm" 2> /dev/null && echo published ;;
     publish)
       [[ "$scenario" != npm-down ]] || return 1
-      echo "agent-lyceum@$VERSION" >> "$box/npm"; echo "$*" >> "$box/log" ;;
+      echo "$PACKAGE@$VERSION" >> "$box/npm"; echo "$*" >> "$box/log" ;;
     *) command npm "$@" ;;
   esac
 }
 export -f gh npm
 verified=$(git rev-parse HEAD)
-publish() { export VERSION=$1; git checkout -q --detach "$verified"; git tag -d "v$1" > /dev/null 2>&1 || true; bash "$scripts/publish-release.sh" "$1" pkg.tgz > "$box/out" 2>&1; }
+export PACKAGE=agent-lyceum
+publish() { export VERSION=$1; git checkout -q --detach "$verified"; git tag -d "v$1" > /dev/null 2>&1 || true; bash "$scripts/publish-release.sh" "$PACKAGE" "$1" pkg.tgz > "$box/out" 2>&1; }
 
 scenario=npm-down
 if publish 1.11.0; then fail "publish: npm failure must fail"; fi
@@ -96,6 +98,25 @@ if publish 1.12.0; then fail "publish: main moved, must stop"; fi
 verified=$(git ls-remote origin refs/heads/main | cut -f1)
 publish 1.12.0-beta.1 || { cat "$box/out"; fail "publish: prerelease"; }
 grep -q -- '--tag next' "$box/log" && grep -q -- '--prerelease' "$box/log" || fail "publish: prerelease must use next"
+grep -q -- '--generate-notes --notes-start-tag v1.10.0$' "$box/log" || fail "publish: notes must start at the previous version"
+
+# lyceum-ctx-tool: a tag on the verified commit, and main stays as it is even when it moved
+PACKAGE=lyceum-ctx-tool
+mkdir -p packages/lyceum-ctx-tool && echo x > packages/lyceum-ctx-tool/a && git add packages && git commit -qm "ctx change" && git push -q origin HEAD:main
+verified=$(git rev-parse HEAD)
+git commit -q --allow-empty -m "later work" && git push -q origin HEAD:main
+main=$(git rev-parse HEAD)
+scenario=npm-down
+if publish 9.1.0; then fail "ctx: npm failure must fail"; fi
+if grep -qx ctx-v9.1.0 "$box/releases"; then fail "ctx: no Release before npm has the version"; fi
+scenario=ok
+publish 9.1.0 || { cat "$box/out"; fail "ctx: rerun must continue"; }
+publish 9.1.0 || fail "ctx: a finished release must be a no-op"
+[[ "$(git rev-parse ctx-v9.1.0)" == "$verified" && "$(git ls-remote origin refs/heads/main | cut -f1)" == "$main" ]] || fail "ctx: tag the verified commit, leave main"
+[[ "$(grep -c '^release create ctx-v9.1.0 .*--latest=false' "$box/log")" == 1 ]] && grep -qx -- '- ctx change' "$box/log" || fail "ctx: Release"
+if grep -q 'later work' "$box/log"; then fail "ctx: notes list only the package"; fi
+verified=$main
+if publish 9.1.0; then fail "ctx: a tag of another commit must stop"; fi
 
 # 4. Flaky list
 gh() {

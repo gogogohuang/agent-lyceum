@@ -51,22 +51,20 @@ it("runs both standalone package checks in CI after dependency installation", ()
 it("requires the macOS checks before either npm publish", () => {
   const workflow = (name: string) => parse(fs.readFileSync(path.join(root, ".github/workflows", name), "utf8"));
   for (const name of ["npm-publish.yml", "npm-publish-ctx.yml"]) {
-    const { jobs } = workflow(name);
-    expect([jobs.publish.needs].flat()).toContain("macos");
+    const { on, jobs } = workflow(name);
     expect(jobs.macos.uses).toBe("./.github/workflows/macos.yml");
-  }
-  // `!cancelled()` drops the implicit "every needed job succeeded", so the condition has to name each one.
-  const { on, jobs } = workflow("npm-publish.yml");
-  expect(Object.keys(on)).toEqual(["workflow_dispatch"]);
-  expect(jobs.publish.needs).toEqual(["plan", "linux", "macos", "package"]);
-  for (const job of ["plan", "package"]) expect(jobs.publish.if).toContain(`needs.${job}.result == 'success'`);
-  for (const os of ["linux", "macos"]) {
-    expect(jobs.publish.if).toContain(`(needs.${os}.result == 'success' || (needs.${os}.result == 'skipped' && needs.plan.outputs.${os} == 'reuse'))`);
+    expect(Object.keys(on)).toEqual(["workflow_dispatch"]);
+    expect(jobs.linux.strategy.matrix.node).toEqual([22, 24, 26]);
+    // `!cancelled()` drops the implicit "every needed job succeeded", so the condition has to name each one.
+    expect(jobs.publish.needs).toEqual(["plan", "linux", "macos", "package"]);
+    for (const job of ["plan", "package"]) expect(jobs.publish.if).toContain(`needs.${job}.result == 'success'`);
+    for (const os of ["linux", "macos"]) {
+      expect(jobs.publish.if).toContain(`(needs.${os}.result == 'success' || (needs.${os}.result == 'skipped' && needs.plan.outputs.${os} == 'reuse'))`);
+    }
   }
   const { steps } = workflow("macos.yml").jobs.macos;
   expect(steps.filter((s: { uses?: string }) => s.uses === "./.github/actions/check-node")
     .map((s: { with: unknown }) => s.with)).toEqual([{ node: 22, "platform-only": true }]);
-  expect(jobs.linux.strategy.matrix.node).toEqual([22, 24, 26]);
 });
 
 it("keeps host platform branches in the macOS suites", () => {

@@ -1,31 +1,87 @@
-# 在 GitHub 發布 tag 為 ctx-vX.Y.Z 的 Release 時，把 lyceum-ctx-tool 發布到 npm。
-# 版本號取自 Release 的 tag（ctx-v0.1.0 → 0.1.0）；標記為 pre-release 的會發布到 npm 的 next 標籤。
+# 發布 lyceum-ctx-tool：在 Actions 頁按「Run workflow」，或執行 `npm run release -- minor --ctx`。
+# 流程與 npm-publish.yml 相同：全部檢查通過後，才會推 tag（ctx-vX.Y.Z）、發布到 npm、建立 GitHub Release。
+# 版本只記在 tag，不改 package.json，也不會在 main 加 commit。
 #
-# 同樣使用 npm Trusted Publishing（OIDC）；需先在 npmjs.com 的 lyceum-ctx-tool 套件設定中
-# 把這個 repo 與 npm-publish-ctx.yml 加為 Trusted Publisher
-# （套件須已存在，所以第一版要先在本機手動發布）。
-# 建立 Release 時請加 --latest=false，避免它搶走 agent-lyceum 的 Latest 標記。
+# 使用 npm Trusted Publishing（OIDC），不需要 NPM_TOKEN。npm 綁定的是這個檔名，不要改名。
 name: npm publish (lyceum-ctx-tool)
 
 on:
-  release:
-    types: [published]
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: 要升的版本
+        type: choice
+        options: [patch, minor, major]
+        default: minor
+      version:
+        description: 指定完整版本（選填，例如 1.2.3 或 1.2.3-beta.1；填了就不看上面）
+        type: string
+        default: ''
+      dry_run:
+        description: 只跑檢查，不發布
+        type: boolean
+        default: false
 
 permissions:
   contents: read
-  id-token: write # npm Trusted Publishing 與 provenance
+
+concurrency:
+  group: npm-publish-ctx
+  cancel-in-progress: false
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      linux: ${{ steps.plan.outputs.linux }}
+      macos: ${{ steps.plan.outputs.macos }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUMP: ${{ inputs.version || inputs.bump }}
+        run: |
+          if [[ "$GITHUB_REF" != refs/heads/main ]]; then
+            echo "::error::只能從 main 發版"
+            exit 1
+          fi
+          version=$(bash scripts/next-version.sh "$BUMP" ctx-v)
+          gate=$(bash scripts/release-gate.sh)
+          { echo "version=$version"; echo "$gate"; } >> "$GITHUB_OUTPUT"
+          echo "ctx-v$version from $GITHUB_SHA, checks: ${gate//$'\n'/, }" >> "$GITHUB_STEP_SUMMARY"
+
+  linux:
+    needs: plan
+    if: needs.plan.outputs.linux != 'reuse'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24, 26]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: ./.github/actions/check-node
+        with:
+          node: ${{ matrix.node }}
+
   macos:
-    if: ${{ startsWith(github.event.release.tag_name, 'ctx-v') }}
+    needs: plan
+    if: needs.plan.outputs.macos != 'reuse'
     uses: ./.github/workflows/macos.yml
     permissions:
       contents: read
 
-  publish:
-    needs: macos
+  package:
+    needs: plan
     runs-on: ubuntu-latest
-    environment: npm
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6 # 版本取自 package.json 的 packageManager
@@ -33,24 +89,59 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
-          registry-url: https://registry.npmjs.org
-      - name: 以 Release tag 設定版本
-        env:
-          TAG: ${{ github.event.release.tag_name }}
-        run: |
-          version="${TAG#ctx-v}"
-          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-            echo "::error::Release tag $TAG 不是有效的版本號，請用 ctx-v1.2.3 或 ctx-v1.2.3-beta.1 的格式"
-            exit 1
-          fi
-          npm --prefix packages/lyceum-ctx-tool pkg set version="$version"
-      - run: npm install -g npm@latest # Trusted Publishing 需要 npm 11.5.1 以上
-      - run: pnpm install --frozen-lockfile
+      - env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: npm --prefix packages/lyceum-ctx-tool pkg set version="$VERSION"
+      - run: pnpm install --frozen-lockfile # prepare 會一併 build
       - run: pnpm --dir web install --frozen-lockfile
       - run: pnpm --dir web build
       - run: pnpm run check:context-compat
-      - run: npm --prefix packages/lyceum-ctx-tool run typecheck
-      - run: pnpm test test/lyceum-ctx-tool.test.ts
-      # prepack 會 build
-      - run: npm publish --provenance --access public --tag ${{ github.event.release.prerelease && 'next' || 'latest' }}
+      - run: npm pack # prepack 會 build
         working-directory: packages/lyceum-ctx-tool
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package
+          path: packages/lyceum-ctx-tool/lyceum-ctx-tool-*.tgz
+          if-no-files-found: error
+          overwrite: true # 「Re-run all jobs」時同名檔案已存在
+
+  publish:
+    needs: [plan, linux, macos, package]
+    if: >-
+      !cancelled() && !inputs.dry_run
+      && needs.plan.result == 'success' && needs.package.result == 'success'
+      && (needs.linux.result == 'success' || (needs.linux.result == 'skipped' && needs.plan.outputs.linux == 'reuse'))
+      && (needs.macos.result == 'success' || (needs.macos.result == 'skipped' && needs.plan.outputs.macos == 'reuse'))
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      contents: write # tag、Release
+      id-token: write # npm Trusted Publishing 與 provenance
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@v8
+        with:
+          name: package
+          path: ${{ runner.temp }}/package
+      - run: npm install -g npm@latest # Trusted Publishing 需要 npm 11.5.1 以上
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          bash scripts/publish-release.sh lyceum-ctx-tool "$VERSION" "$RUNNER_TEMP/package/lyceum-ctx-tool-$VERSION.tgz"
+
+  flaky:
+    needs: [linux, macos]
+    if: '!cancelled()'
+    uses: ./.github/workflows/report-flaky.yml
+    permissions:
+      contents: read
+      issues: write
