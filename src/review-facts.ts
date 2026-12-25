@@ -1,3 +1,4 @@
+import { quotaReviewAction } from "./review-quota.js";
 import { type AcceptanceChecks, criteria, digestOf, storedError, type Target } from "./review-evidence.js";
 import { isolationScopeProblem } from "./isolation.js";
 import { readSnapshot } from "./solo-evidence-finalize.js";
@@ -88,7 +89,7 @@ export function implRuntimesOf(state: RunState, project: ResolvedProject, runDir
  * Everything the review gate decides on, collected fresh (spec 35 G-12). Shared by `submitReview` and `review gate`.
  * Read-only: it takes no lock and writes nothing (not the run, not the ledger, not the repo).
  */
-export function collectFacts(input: { home: string; project: string; implRunId: string }): CollectedFacts {
+export function collectFacts(input: { home: string; project: string; implRunId: string }, finalizingReviewId?: string): CollectedFacts {
   const project = resolveProject(input.home, input.project);
   const raw = loadProjectRaw(input.home, input.project);
   const projectDir = project.dir;
@@ -184,7 +185,11 @@ export function collectFacts(input: { home: string; project: string; implRunId: 
       if (out.verifyError) solo.error = out.verifyError;
       // The pipeline persists its new verdict only after this gate. Validate the
       // ledger and live delivery first, leaving the previous skip intact on disk.
-      if (state.review === "skipped" || state.review === "exhausted") {
+      // A pending pipeline result is not public until the locked writer commits it.
+      // Exclude only the stale summary, never a failure from the live evidence checks.
+      const reconciling = !!finalizingReviewId && !solo.error && solo.reviewId === finalizingReviewId &&
+        quotaReviewAction(state, runDir) === "reconcile";
+      if (!reconciling && (state.review === "skipped" || state.review === "exhausted")) {
         const retry = state.review === "skipped" && state.review_rounds === 0 && state.review_reason === "verify-stale" &&
           state.verify_done && solo.delivery && evaluateReviewGate(out.facts).ok;
         solo.error = `Solo review was ${state.review}`;

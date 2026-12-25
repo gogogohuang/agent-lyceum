@@ -169,6 +169,7 @@ function runProblem(run) {
   if (run.state === "running") return new Refusal("run_active", "The run is still working; there is nothing finished to review.", ["Ask again later: status.mjs show --run " + run.run_id]);
   if (run.state === "waiting") return new Refusal("waiting_answer", "The run waits for the user's answers.", ["See references/recovery.md."]);
   if (run.state !== "ended") return unavailable("not_finished", `The run is ${run.state}, so it has no finished delivery.`, ["See references/recovery.md."]);
+  if (run.review_recovery === "reconcile" && run.review === "skipped") return unavailable("pipeline_unfinished", "Revalidate the existing review without submitting again.", ["With consent use launch.mjs resume --confirm-recover without a follow-up on this run."]);
   if (run.review_retryable === true && run.review === "skipped") return unavailable("pipeline_unfinished", "Quota rejected the review before a verdict.", ["After quota recovery and consent, use launch.mjs resume --confirm-recover without a follow-up on this run."]);
   if (run.review !== undefined) return unavailable("pipeline_reviewed", `The project's pipeline already ended its independent review of this delivery as "${run.review}". It is not submitted again.`, run.review === "pass" ? ["Check whether it still holds: status.mjs gate --run " + run.run_id] : [PERSON, FOLLOW_UP]);
   if (run.needs_human_review) return unavailable("needs_human_review", "The run is flagged for a person's review; another model review does not replace that.", [PERSON]);
