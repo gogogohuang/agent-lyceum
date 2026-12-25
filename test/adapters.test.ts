@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { buildClaudeInvocation, buildClaudeSettings, classifyClaudeError, extractClaudeResult } from "../src/adapters/claude.js";
 import { buildCodexInvocation, classifyCodexError, codexWritableRoots } from "../src/adapters/codex.js";
-import { commonFile, repoInstructionFiles, writePolicy } from "../src/policy.js";
+import { commonFile, coordinatePolicy, repoInstructionFiles, writePolicy } from "../src/policy.js";
 import { buildSoloSystemPrompt, buildSystemPrompt } from "../src/prompt.js";
 import { soloProject } from "../src/solo.js";
 import { makeEnv, type ClaudeSettingsView, type TestEnv } from "./helpers.js";
@@ -156,10 +156,28 @@ describe("Codex adapter", () => {
     expect(inv.stdin).toContain("USER");
   });
 
+  it("keeps the coordinator in its non-Git scratch directory with the same sandbox on resume", () => {
+    env = makeEnv();
+    const p = env.project();
+    const policy = coordinatePolicy(p, p.agents.lead!);
+    const base = input(env, "lead", { policy });
+    const first = buildCodexInvocation(base);
+    const resumed = buildCodexInvocation({ ...base, sessionId: "t-1" });
+    expect(resumed.cwd).toBe(first.cwd);
+    expect(resumed.cwd).not.toBe(p.dir);
+    expect(first.args).toContain("--skip-git-repo-check");
+    expect(resumed.args).toContain("--skip-git-repo-check");
+    expect(resumed.args).toContain('sandbox_mode="workspace-write"');
+    const roots = (args: string[]) => args.find(a => a.startsWith("sandbox_workspace_write.writable_roots="));
+    expect(roots(resumed.args)).toBe(roots(first.args));
+    expect(roots(resumed.args)).not.toContain(p.dir);
+  });
+
   it("builds a resume invocation", () => {
     env = makeEnv();
     const inv = buildCodexInvocation(input(env, "lead", { sessionId: "t-1" }));
     expect(inv.args.slice(0, 3)).toEqual(["exec", "resume", "t-1"]);
+    expect(inv.args).not.toContain("--skip-git-repo-check");
   });
 });
 

@@ -178,7 +178,10 @@ describe("run/resume --detach --json", { timeout: 60_000 }, () => {
     fs.writeFileSync(t.hold.HOLD, "");
     const resumed = await t.detach(["resume", "login"], { FAKE_MODE: "completed" });
     expect(resumed.code).toBe(0);
-    expect(resumed.json).toMatchObject({ status: "accepted", run_id: r.json.run_id, name: "login" });
+    expect(resumed.json).toMatchObject({ schema_version: 1, ok: true, status: "accepted", run_id: r.json.run_id,
+      name: "login", project: "demo", mode: "team", agent: "lead", state: expect.stringMatching(/^(running|ended)$/) });
+    const afterResume = await t.run(["status", "-p", "demo", "--task-id", resumed.json.run_id, "--json"]);
+    expect(afterResume.json.run.run_id).toBe(r.json.run_id);
     expect(await until(() => loadRunState(t.runDir(r.json.run_id)).end_reason === "done")).toBe(true);
     expect(await until(() => !alive(resumed.json.pid))).toBe(true);
 

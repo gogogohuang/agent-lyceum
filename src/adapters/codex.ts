@@ -207,7 +207,9 @@ export function buildCodexInvocation(raw: WakeInput): Invocation {
   // can grant that directory even with an empty writable_roots list.
   const sandbox = input.classifyOnly || (input.policy && !input.policy.allowDirs.length && !input.policy.allowFiles.length) ? "read-only" : "workspace-write";
   const args = input.sessionId
-    ? ["exec", "resume", input.sessionId, "-c", `sandbox_mode="${sandbox}"`, ...common, "-"]
+    // A policy override runs in a non-Git scratch directory on both first use and resume.
+    ? ["exec", "resume", input.sessionId, ...(input.policy ? ["--skip-git-repo-check"] : []),
+       "-c", `sandbox_mode="${sandbox}"`, ...common, "-"]
     // With a profile, `sandbox_mode` is only the floor for a Codex that does not know profiles: it then opens nothing extra.
     : ["exec", "-C", repo, ...(profile ? ["-c", `sandbox_mode="${sandbox}"`] : ["-s", sandbox]), "--skip-git-repo-check", ...common, "-"];
 
