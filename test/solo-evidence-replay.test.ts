@@ -69,7 +69,8 @@ function offline(dir: string) {
   return { cli, home };
 }
 
-it("checks archived independent approval offline", async ({ onTestFinished }) => {
+/** An archived implementation run with one approved independent review, and the review's parts for a test to change. */
+async function approvedArchive(onTestFinished: (fn: () => void) => void) {
   const { dir, cleanup, phases, review: submit } = await historicalInvestigation(true, true, true);
   onTestFinished(cleanup);
   const { cli } = offline(dir);
@@ -87,6 +88,11 @@ it("checks archived independent approval offline", async ({ onTestFinished }) =>
   const reply = readFileSync(review, "utf8");
   const target = JSON.parse(/REVIEW_EVIDENCE: (.+)/.exec(reply)![1]!);
   const required: string[] = target.required;
+  return { dir, cli, file, state, baseSha, ledger, projectLedger, entry, review, reply, target, required };
+}
+
+it("checks archived independent approval offline", async ({ onTestFinished }) => {
+  const { dir, cli, state, baseSha, ledger, entry, review, reply } = await approvedArchive(onTestFinished);
   const result = cli(dir);
   expect(result.status, result.stdout + result.stderr).toBe(0);
   expect(JSON.parse(result.stdout)).toMatchObject({ status: "PASS", matrix: { review: { required: true, completed: true, approved: true } } });
@@ -116,7 +122,10 @@ it("checks archived independent approval offline", async ({ onTestFinished }) =>
   writeFileSync(ledger, JSON.stringify(entry));
   writeFileSync(review, reply + " ");
   expect(JSON.parse(cli(dir).stdout).blockers.join()).toContain("review evidence");
+});
 
+it("checks an archived rejection offline", async ({ onTestFinished }) => {
+  const { dir, file, state, baseSha, ledger, entry, review, target, required } = await approvedArchive(onTestFinished);
   const failed = "REVIEW_EVIDENCE: " + JSON.stringify({ ...target,
     checks: required.map(id => ({ id, result: "fail", ref: "verify:1" })) }) + "\nREVIEW_VERDICT: fail";
   const rejection = { ...entry, verdict: "fail", raw_verdict: "fail",
@@ -132,7 +141,10 @@ it("checks archived independent approval offline", async ({ onTestFinished }) =>
   writeFileSync(ledger, JSON.stringify(rejection));
   writeFileSync(review, failed + " ");
   expect(replay(dir).status).toBe("BLOCKED");
+});
 
+it("checks an archived approval after an earlier rejection offline", async ({ onTestFinished }) => {
+  const { dir, cli, file, state, baseSha, ledger, projectLedger, entry, review, reply, target, required } = await approvedArchive(onTestFinished);
   const first = { ...target, head: baseSha, review_id: "prior", checks: required.map(id => ({ id, result: "fail", ref: "verify:1" })) };
   const rejected = "REVIEW_EVIDENCE: " + JSON.stringify(first) + "\nREVIEW_VERDICT: fail";
   const previous = { ...entry, review_id: "prior", head: baseSha, verify_head: baseSha, verdict: "fail", raw_verdict: "fail",
