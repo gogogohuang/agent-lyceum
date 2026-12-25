@@ -271,14 +271,18 @@ describe("shared behaviour", () => {
     expect(box.sh("project", ["resolve"], { script: link }).json.ok).toBe(true);
   });
 
-  it("changes neither the home nor the repo (A-AC4)", () => {
-    fs.writeFileSync(path.join(box.home, "team.yaml"), "agents: {}\n");
-    const list = () => spawnSync("find", [box.home, box.repo, "-type", "f"], { encoding: "utf8" }).stdout;
+  it("keeps preferences and repository intact and records launches only in Data (A-AC4)", () => {
+    const settings = path.join(box.dir, ".config/agent-lyceum");
+    fs.mkdirSync(settings, { recursive: true });
+    fs.writeFileSync(path.join(settings, "preferences.yaml"), "agents: {}\n");
+    const list = () => spawnSync("find", [settings, box.repo, "-type", "f"], { encoding: "utf8" }).stdout;
     const before = list();
     box.configure({ values: SOLO });
     resolve();
     box.sh("launch", ["run", "--task-file", box.file("t.md", "# T\n"), "--wait-ms", "8000"]);
     expect(list()).toBe(before);
-    expect(fs.readFileSync(path.join(box.home, "team.yaml"), "utf8")).toBe("agents: {}\n");
+    expect(fs.readdirSync(box.home)).toEqual(["logs"]);
+    expect(fs.existsSync(path.join(box.home,"logs/skill/launches"))).toBe(true);
+    expect(fs.readFileSync(path.join(settings, "preferences.yaml"), "utf8")).toBe("agents: {}\n");
   });
 });
