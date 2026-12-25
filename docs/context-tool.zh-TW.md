@@ -70,7 +70,7 @@ your-project/
 | 知道主題，不知道位置 | 先 `search --compact`，再用 `get` 讀需要的那一筆。 |
 | 規則和背景都沒有 | 用 `brief`。已經載入的規則加上 `--loaded`。 |
 
-## 四個指令
+## 查詢指令
 
 下面每個範例前面都要加 `npx lyceum-ctx-tool@latest`，為了簡潔省略不寫。
 
@@ -136,6 +136,47 @@ get 'ctx1:decisions:5A3liIx9t35LCsHcWgA4kT:cmV0cnktaml0dGVyLm1k' --max-bytes 409
 
 讀取 handle 背後目前的檔案，回傳 `content`、`bytes` 與 `truncated`。handle 要從 `search` 或 `brief` 取得，不要自己拼。
 
+### audit
+
+```sh
+audit --task '修正重試上限' --task '撰寫版本說明'
+```
+
+回報 `lyceum-ctx-tool` 針對一個或多個代表性任務會選出哪些內容，以及已授權來源有哪些問題。不需安裝 Lyceum、不呼叫模型、不寫入任何檔案。`--task` 可重複；`--max-bytes` 與 `brief` 相同，限制選用內容。SDK 寫法是 `audit({ tasks, maxBytes, cwd, config, scopes })`。JSON 即 SDK 結果（schema 版本 1），只有 `durationMs` 不同。`--format markdown` 是同一份報告的另一種呈現。
+
+| 欄位 | 內容 |
+|---|---|
+| `schemaVersion` | `1` |
+| `selectedBy` | `lyceum-ctx-tool`。報告只說明本工具的選擇，不代表原生 agent 已載入。 |
+| `tasks[]` | `task`；`direct`（`source`、`kind`、`location`、`bytes`）；`onDemand`（`source`、`file`、`handle`、`bytes`）；`excluded`（`source`、`reason`、`bytes`，可得時附 `file` 或 `handle`）；`budget`（`optionalLimit`、`requiredBytes`、`optionalBytes`、`totalBytes`） |
+| `findings[]` | `code`、`certainty`（`confirmed` 或 `needs_review`）、`sources`、`evidence`（`source`、`file`、`startLine`、`endLine`、`snippet`）、`reason`，適用時附 `taskIndex`（在 `tasks` 中的位置）、`path`、`bytes` |
+| `diagnostics[]` | 與 `brief` 相同的診斷，另有分析被上限截斷時的 `audit_truncated` |
+| `durationMs` | 耗時 |
+
+`location`、`file` 與 `path` 都是相對路徑：以來源的 root 為基準，但 `stale_path` 與 `path_unknown` 的 `path` 是原文寫法。被 scope 排除的來源只列出 id 與原因。
+
+| 代碼 | 確定程度 | 意義 |
+|---|---|---|
+| `required_rule_missing` | confirmed | 設為必要的來源不存在、無法完整讀取或被 scope 排除 |
+| `required_rules_unknown` | needs_review | 沒有設定或探索到任何必要 rules 來源，因此無法得知是否缺少規則 |
+| `required_over_budget` | confirmed | 必要內容超過預算（`bytes.limit`、`bytes.required`），仍完整提供 |
+| `optional_over_budget` | confirmed | 預算排除了選用項目（`bytes.limit`、`bytes.excluded`） |
+| `duplicate_block` | confirmed | 同一段落或清單區塊（忽略空白與項目符號差異）在已納入的 rules 與 memory 中出現多次；少於 40 個字元的區塊忽略 |
+| `stale_path` | confirmed | 參照的檔案不存在 |
+| `path_unknown` | needs_review | 參照的路徑無法檢查：超出授權 root、經過 symlink，或只有 memory 筆記提到且沒有 rules 或 environment root 代表 repository |
+| `suspected_conflict` | needs_review | 兩個檔案有相同標題或相同的 `label: value` 標籤，內容卻不同；不判定哪一方正確 |
+
+發現依上表代碼順序排列，再依任務、路徑與位置。路徑參照是指 Markdown 連結目標，或含 `/` 且以副檔名結尾的行內程式碼，並排除 URL、錨點、glob、預留位置、指令與絕對路徑。查找位置是寫出它的檔案所在目錄，以及已納入的 rules 與 environment 來源 root，不跟隨 symlink。
+
+audit 偵測不到：
+
+- 只在語意上衝突、沒有相同標題或標籤的內容，這部分交給原生 agent。兩種訊號也可能標出其實不衝突的內容，例如重複的通用標題。
+- `inspect` 未列出的來源中的問題：巢狀 rules 檔、使用者層級設定、Skills 與 `MEMORY.md` 索引。已被取代、作廢或隱藏的筆記不分析。
+- 連結與行內程式碼以外的路徑、行內程式碼中的單純檔名，以及程式碼區塊內或 `node_modules`、`dist` 底下的內容。
+- 原生 agent 實際載入的內容。
+
+上限：100 項發現、每項 20 個位置、每段摘錄 200 bytes、1000 次路徑檢查、memory 筆記共 2 MiB 且每篇 64 KiB，另沿用既有掃描上限。結束代碼沿用下方表格：僅有發現時為 0，缺少任務或任務為空時為 2，必要來源無法完整讀取時為 3。
+
 ## 一次典型的使用
 
 ```sh
@@ -166,6 +207,7 @@ search --root notes=./memory --memory decisions=notes:project 'retry jitter'
 | `--config <file>` | 設定檔，預設是 `.ctx/config.json`。 |
 | `--format markdown` | 輸出 Markdown，預設是 JSON。 |
 | `--max-bytes <n>` | 限制選用內容的大小，不限制必要的規則。 |
+| `--task <text>` | 僅 `audit`：代表性任務。可重複，至少一個。 |
 | `--compact` | 僅限 `search`：每筆只輸出路徑、分數與 handle。 |
 | `--loaded <file=sha256>` | 僅限 `brief`：省略已載入的規則，可重複。 |
 | `--scope <scope>` | 只納入部分範圍，可重複：`global`、`project`、`task`、`shared-global`、`shared-project`。 |

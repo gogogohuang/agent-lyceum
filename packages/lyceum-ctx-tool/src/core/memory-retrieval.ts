@@ -762,26 +762,8 @@ function excerptOf(
   return { excerpt: cut.toString("utf8"), excerptTruncated: true };
 }
 
-/**
- * Rank an admitted memory snapshot. Does not open files or mutate `snapshot`.
- * Empty `keywords` yields no entries and copies scan/skip metadata.
- * `names` are the query's proper names from {@link distinctNames}; keywords have lost their case. They only decide which
- * entries qualify, never a score.
- */
-export function rankMemorySnapshot(
-  keywords: readonly string[],
-  snapshot: MemorySnapshot,
-  settings: MemoryRetrievalSettings,
-  names: readonly string[] = [],
-): MemoryRetrievalRankResult {
-  const skips = copySkips(snapshot.skips);
-  const scanTruncated = snapshot.scanTruncated;
-  const uniqueKeywords = dedupeKeywords(keywords);
-
-  if (uniqueKeywords.length === 0) {
-    return { entries: [], candidates: 0, scanTruncated, skips };
-  }
-
+/** Readable notes that are neither invalidated nor invalid, grouped the way supersession resolves them. */
+function candidatesBySource(snapshot: MemorySnapshot, skips: MemorySkips): Map<string, RankCandidate[]> {
   const bySource = new Map<string, RankCandidate[]>();
   const titlesBySource = indexTitlesBySource(snapshot.indexes);
 
@@ -814,6 +796,38 @@ export function rankMemorySnapshot(
     list.push(cand);
     bySource.set(key, list);
   }
+  return bySource;
+}
+
+/** Every note that ranking may return, whatever the query: valid, current and not superseded. */
+export function admittedNotes(snapshot: MemorySnapshot) {
+  const skips = copySkips(snapshot.skips);
+  const notes = [...candidatesBySource(snapshot, skips).values()].flatMap(filterSuperseded)
+    .map(({ scope, rel, path, body, readTruncated }) => ({ scope, rel, path, body, truncated: readTruncated }));
+  return { notes, skips };
+}
+
+/**
+ * Rank an admitted memory snapshot. Does not open files or mutate `snapshot`.
+ * Empty `keywords` yields no entries and copies scan/skip metadata.
+ * `names` are the query's proper names from {@link distinctNames}; keywords have lost their case. They only decide which
+ * entries qualify, never a score.
+ */
+export function rankMemorySnapshot(
+  keywords: readonly string[],
+  snapshot: MemorySnapshot,
+  settings: MemoryRetrievalSettings,
+  names: readonly string[] = [],
+): MemoryRetrievalRankResult {
+  const skips = copySkips(snapshot.skips);
+  const scanTruncated = snapshot.scanTruncated;
+  const uniqueKeywords = dedupeKeywords(keywords);
+
+  if (uniqueKeywords.length === 0) {
+    return { entries: [], candidates: 0, scanTruncated, skips };
+  }
+
+  const bySource = candidatesBySource(snapshot, skips);
 
   const rules = activeRules();
   const aliasGroups = rules.aliases ? ALIAS_GROUPS.filter((g) => g.some((t) => uniqueKeywords.includes(t))) : [];

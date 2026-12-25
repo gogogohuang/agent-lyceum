@@ -1,0 +1,257 @@
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { audit, type AuditReport, type ContextConfig, resolve } from "../packages/lyceum-ctx-tool/src/index.js";
+
+const cli = fileURLToPath(new URL("../packages/lyceum-ctx-tool/src/cli.ts", import.meta.url));
+const tsx = fileURLToPath(new URL("../node_modules/tsx/dist/loader.mjs", import.meta.url));
+
+const paragraph = "Always run the full verification suite before you report that a change is finished.";
+const tasks = ["harbor retry jitter seed", "release checklist"];
+
+describe("context audit", { timeout: 60_000 }, () => {
+  let scratch: string;
+  let cwd: string;
+
+  const write = (file: string, content: string) => {
+    fs.mkdirSync(path.dirname(path.join(cwd, file)), { recursive: true });
+    fs.writeFileSync(path.join(cwd, file), content);
+  };
+  const run = (...args: string[]) => spawnSync(process.execPath, ["--import", tsx, cli, ...args], { cwd, encoding: "utf8" });
+  const withoutTimings = ({ durationMs: _, ...report }: AuditReport) => report;
+  const find = (report: AuditReport, code: string) => report.findings.filter((finding) => finding.code === code);
+  const one = (request: Partial<Parameters<typeof audit>[0]> = {}) => audit({ cwd, tasks: ["harbor retry"], ...request });
+  function snapshot(dir = cwd): string[] {
+    return fs.readdirSync(dir).sort().flatMap((name) => {
+      const file = path.join(dir, name);
+      const stat = fs.lstatSync(file);
+      const body = stat.isSymbolicLink() ? fs.readlinkSync(file)
+        : stat.isFile() ? createHash("sha256").update(fs.readFileSync(file)).digest("hex") : "";
+      const line = `${path.relative(cwd, file)} ${stat.mode} ${body}`;
+      return stat.isDirectory() ? [line, ...snapshot(file)] : [line];
+    });
+  }
+
+  beforeEach(() => {
+    scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "lyceum-ctx-audit-")));
+    cwd = path.join(scratch, "project");
+    write("AGENTS.md", "# Rules\n\n- Keep the change small.\n");
+    write("memory/retry.md", "# Harbor\n\nharbor retry jitter seed comes from the workspace id.\n");
+    write("memory/release.md", "# Release\n\nrelease checklist: tag, then publish.\n");
+  });
+
+  afterEach(() => fs.rmSync(scratch, { recursive: true, force: true }));
+
+  it("AC1: SDK and CLI agree on two tasks and a second run is identical", () => {
+    const report = audit({ cwd, tasks });
+    expect(report.schemaVersion).toBe(1);
+    expect(report.tasks.map((task) => task.task)).toEqual(tasks);
+    expect(report.tasks[0]!.direct).toContainEqual({
+      source: "agents", kind: "rules", location: "AGENTS.md", bytes: fs.statSync(path.join(cwd, "AGENTS.md")).size,
+    });
+    expect(report.tasks[0]!.onDemand.map((ref) => ref.file)).toEqual(["retry.md"]);
+    expect(report.tasks[1]!.onDemand.map((ref) => ref.file)).toEqual(["release.md"]);
+    for (const [index, task] of tasks.entries()) {
+      const brief = resolve({ cwd, query: task, explain: true });
+      expect(report.tasks[index]!.budget).toEqual(brief.budget);
+      expect(report.tasks[index]!.excluded.map((item) => [item.reason, item.bytes]))
+        .toEqual(brief.excluded!.map((item) => [item.reason, item.bytes]));
+    }
+    const output = run("audit", "--task", tasks[0]!, "--task", tasks[1]!);
+    expect(output.status, output.stderr).toBe(0);
+    expect(withoutTimings(JSON.parse(output.stdout))).toEqual(withoutTimings(report));
+    expect(JSON.stringify(withoutTimings(report))).not.toContain(scratch);
+    const markdown = run("--format", "markdown", "audit", "--task", tasks[0]!);
+    expect(markdown.status, markdown.stderr).toBe(0);
+    expect(markdown.stdout).toContain("## Task 1");
+    expect(markdown.stdout).toContain("retry.md");
+  });
+
+  it("AC2: reports a duplicate block with every location", () => {
+    write("AGENTS.md", `# Rules\n\n${paragraph}\n`);
+    write("memory/release.md", `---\nname: release\n---\n# Release\n\n${paragraph.replace(" before ", "\n  before ")}\n`);
+    const [finding, ...rest] = find(one(), "duplicate_block");
+    expect(rest).toEqual([]);
+    expect(finding).toMatchObject({ certainty: "confirmed", sources: ["agents", "memory"] });
+    expect(finding!.evidence).toMatchObject([
+      { source: "agents", file: "AGENTS.md", startLine: 3, endLine: 3 },
+      { source: "memory", file: "release.md", startLine: 6, endLine: 7 },
+    ]);
+    expect(finding!.evidence[0]!.snippet).toContain("full verification suite");
+    write("memory/release.md", "# Release\n\nNothing shared here.\n");
+    expect(find(one(), "duplicate_block")).toEqual([]);
+  });
+
+  it("AC2: reports a suspected conflict with both sides, and not equal content", () => {
+    write("AGENTS.md", "# Rules\n\n- Package manager: pnpm\n\n## Deploy\n\nDeploy from main.\n");
+    write("memory/release.md", "- package manager: npm\n\n## Deploy\n\nDeploy from a tag.\n");
+    const report = one();
+    const conflicts = find(report, "suspected_conflict");
+    expect(conflicts).toHaveLength(2);
+    for (const finding of conflicts) {
+      expect(finding.certainty).toBe("needs_review");
+      expect(finding.sources).toEqual(["agents", "memory"]);
+      expect(finding.evidence.map((item) => item.file)).toEqual(["AGENTS.md", "release.md"]);
+    }
+    expect(JSON.stringify(conflicts)).toContain("pnpm");
+    expect(JSON.stringify(conflicts)).toContain("Deploy from a tag.");
+    write("memory/release.md", "- Package manager: pnpm\n\n## Deploy\n\nDeploy  from main.\n");
+    expect(find(one(), "suspected_conflict")).toEqual([]);
+  });
+
+  it("AC2: reports a missing path and nothing for URLs, anchors, globs, commands or existing paths", () => {
+    write("src/present.ts", "export {};\n");
+    write("AGENTS.md", [
+      "# Rules", "",
+      "See `src/gone.ts:12` and [guide](docs/guide.md#top).",
+      "Fine: `src/present.ts`, `src/present.ts:1`, [present](./src/present.ts), [memory](memory/retry.md).",
+      "Skip: [web](https://example.com/a.md) `https://example.com/b.ts` [anchor](#part) `src/*.ts` `npm run test/x.ts`",
+      "`/etc/passwd.conf` `<dir>/file.ts` `path/to/file.ts` `src/{a,b}.ts` `$HOME/x.json` `e.g.` `Node.js` `~/x.md`",
+      "", "```sh", "cat src/fenced-gone.ts", "`src/fenced-gone.ts`", "```", "",
+    ].join("\n"));
+    expect(find(one(), "stale_path").map((finding) => [finding.certainty, finding.path, finding.evidence[0]!.startLine]))
+      .toEqual([["confirmed", "docs/guide.md", 3], ["confirmed", "src/gone.ts", 3]]);
+    write("src/gone.ts", "export {};\n");
+    write("docs/guide.md", "guide\n");
+    expect(find(one(), "stale_path")).toEqual([]);
+  });
+
+  it("says unknown, not stale, when a path cannot be checked", () => {
+    fs.mkdirSync(path.join(scratch, "outside"));
+    fs.symlinkSync(path.join(scratch, "outside"), path.join(cwd, "linked"));
+    write("AGENTS.md", "See `linked/a.ts` and [up](../elsewhere.md).\n");
+    const report = one();
+    expect(find(report, "stale_path")).toEqual([]);
+    expect(find(report, "path_unknown").map((finding) => [finding.certainty, finding.path]))
+      .toEqual([["needs_review", "../elsewhere.md"], ["needs_review", "linked/a.ts"]]);
+  });
+
+  it("AC2: reports a required rule that is missing or excluded by scope", () => {
+    const config: ContextConfig = {
+      version: 1, roots: { repo: "." },
+      sources: [{ id: "team", kind: "rules", root: "repo", file: "TEAM.md", required: true, scope: "task" }],
+    };
+    const missing = one({ config });
+    expect(find(missing, "required_rule_missing")).toMatchObject([
+      { certainty: "confirmed", sources: ["team"], path: "TEAM.md", evidence: [] },
+    ]);
+    expect(missing.diagnostics).toEqual(expect.arrayContaining([expect.objectContaining({ severity: "error", source: "team" })]));
+    write(".ctx/config.json", JSON.stringify({ ...config, roots: { repo: ".." } }));
+    const failed = run("audit", "--task", "x");
+    expect(failed.status, failed.stderr).toBe(3);
+    write("TEAM.md", "Team rule.\n");
+    expect(find(one({ config }), "required_rule_missing")).toEqual([]);
+    const excluded = one({ config, scopes: ["project"] });
+    expect(find(excluded, "required_rule_missing")).toMatchObject([{ sources: ["team"] }]);
+    expect(JSON.stringify(excluded)).not.toContain("TEAM.md");
+    expect(find(one({ config, scopes: ["task"] }), "required_rule_missing")).toEqual([]);
+  });
+
+  it("reports a truncated required rule as not completely readable", () => {
+    write("AGENTS.md", "x".repeat(1024 * 1024 + 1));
+    expect(find(one(), "required_rule_missing")).toMatchObject([{ sources: ["agents"], reason: expect.stringContaining("file_truncated") }]);
+  });
+
+  it("AC2: reports required content over budget and optional items excluded by it", () => {
+    write("package.json", "{}");
+    const over = one({ maxBytes: 0 });
+    const size = fs.statSync(path.join(cwd, "AGENTS.md")).size;
+    expect(find(over, "required_over_budget")).toMatchObject([
+      { certainty: "confirmed", taskIndex: 0, sources: ["agents"], bytes: { limit: 0, required: size } },
+    ]);
+    const [excluded] = find(over, "optional_over_budget");
+    expect(excluded).toMatchObject({ certainty: "confirmed", taskIndex: 0 });
+    expect(excluded!.sources).toEqual(["checks", "memory"]);
+    expect(excluded!.bytes!.excluded).toBeGreaterThan(0);
+    const fits = one({ maxBytes: 100_000 });
+    expect(find(fits, "required_over_budget")).toEqual([]);
+    expect(find(fits, "optional_over_budget")).toEqual([]);
+  });
+
+  it("AC3: keeps rules at zero budget, never leaks unadmitted markers and never writes", () => {
+    const marker = "UNADMITTED_MARKER_7319";
+    const body = `# ${marker}\n\n${marker}: value\n\n\`${marker}/gone.ts\`\n\n${paragraph} ${marker}\n`;
+    fs.writeFileSync(path.join(scratch, `${marker}.md`), body);
+    write(`private/${marker}.md`, body);
+    write(`memory/.${marker}.md`, body);
+    fs.symlinkSync(path.join(scratch, `${marker}.md`), path.join(cwd, "memory", "linked.md"));
+    fs.symlinkSync(scratch, path.join(cwd, "memory", "outside"));
+    // The excluded rules file also sits inside an admitted memory root.
+    write(`memory/${marker}-rules.md`, body);
+    const config: ContextConfig = {
+      version: 1, roots: { repo: ".", memory: "memory", private: "private" },
+      sources: [
+        { id: "agents", kind: "rules", root: "repo", file: "AGENTS.md", required: true },
+        { id: "notes", kind: "memory", root: "memory", scope: "project" },
+        { id: "hidden", kind: "memory", root: "private", scope: "task" },
+        { id: "secret", kind: "rules", root: "memory", file: `${marker}-rules.md`, scope: "task" },
+      ],
+    };
+    write("config.json", JSON.stringify({ ...config, roots: { repo: ".", memory: "memory", private: "private" } }));
+    const before = snapshot();
+    const report = audit({ cwd, config, scopes: ["project"], tasks: [marker.toLowerCase()], maxBytes: 0 });
+    expect(report.tasks[0]!.direct.map((item) => item.source)).toEqual(["agents"]);
+    expect(report.tasks[0]!.budget.requiredBytes).toBe(fs.statSync(path.join(cwd, "AGENTS.md")).size);
+    // The task text is the caller's own input.
+    const { tasks: [task], ...rest } = report;
+    const { task: _, ...selected } = task!;
+    expect(JSON.stringify([rest, selected])).not.toContain(marker);
+    for (const format of ["json", "markdown"]) {
+      const output = run("--config", "config.json", "--scope", "project", "--format", format,
+        "audit", "--task", "harbor retry", "--max-bytes", "0");
+      expect(output.status, output.stderr).toBe(0);
+      expect(output.stdout + output.stderr).not.toContain(marker);
+    }
+    expect(snapshot()).toEqual(before);
+    expect(run("--config", "config.json", "audit").status).toBe(2);
+    expect(run("audit", "--task", " ").status).toBe(2);
+    expect(() => audit({ cwd, tasks: [] })).toThrow("task");
+    fs.unlinkSync(path.join(cwd, "AGENTS.md"));
+    const broken = snapshot();
+    expect(run("--config", "config.json", "audit", "--task", "harbor").status).toBe(3);
+    expect(snapshot()).toEqual(broken);
+  });
+
+  it("AC4: finds problems in an unlabeled repo without asking for classification", () => {
+    fs.rmSync(path.join(cwd, "AGENTS.md"));
+    write("memory/retry.md", `${paragraph}\n\nOwner: alice\n\nRead \`src/gone.ts\`.\n`);
+    write("memory/release.md", `${paragraph}\n\nOwner: bob\n`);
+    write("src/index.ts", "export {};\n");
+    const report = one({ maxBytes: 0 });
+    expect(report.findings.map((finding) => [finding.code, finding.certainty])).toEqual([
+      ["required_rules_unknown", "needs_review"],
+      ["optional_over_budget", "confirmed"],
+      ["duplicate_block", "confirmed"],
+      ["stale_path", "confirmed"],
+      ["suspected_conflict", "needs_review"],
+    ]);
+    expect(find(report, "required_rules_unknown")[0]!.reason).toMatch(/no required rules/i);
+    expect(find(report, "suspected_conflict")[0]!.evidence.map((item) => item.snippet)).toEqual(["Owner: bob", "Owner: alice"]);
+    // A memory root alone does not stand for the repository, so the same path cannot be checked.
+    const alone = one({ config: { version: 1, roots: { notes: "memory" }, sources: [{ id: "notes", kind: "memory", root: "notes" }] } });
+    expect(find(alone, "stale_path")).toEqual([]);
+    expect(find(alone, "path_unknown")).toMatchObject([{ certainty: "needs_review", path: "src/gone.ts" }]);
+  });
+
+  it("bounds findings and snippets and says so", () => {
+    write("AGENTS.md", Array.from({ length: 150 }, (_, i) => `See \`gone/file${i}.ts\`.`).join("\n\n")
+      + `\n\n${"長".repeat(400)}\n`);
+    write("memory/release.md", `${"長".repeat(400)}\n`);
+    const report = one();
+    expect(report.findings).toHaveLength(100);
+    expect(report.diagnostics).toEqual(expect.arrayContaining([expect.objectContaining({ code: "audit_truncated" })]));
+    const snippet = find(report, "duplicate_block")[0]!.evidence[0]!.snippet!;
+    expect(Buffer.byteLength(snippet)).toBeLessThanOrEqual(200);
+    expect(snippet).not.toContain("\uFFFD");
+  });
+
+  it("ignores superseded notes, like selection does", () => {
+    write("memory/retry.md", `---\nstatus: superseded\n---\n${paragraph}\n`);
+    write("memory/release.md", `${paragraph}\n`);
+    expect(find(one(), "duplicate_block")).toEqual([]);
+  });
+});

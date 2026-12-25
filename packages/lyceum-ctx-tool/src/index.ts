@@ -13,19 +13,24 @@ import {
   selectContext,
 } from "./core.js";
 import {
+  allowed,
   authorizedOperation,
   byteLimitSchema,
   ContextInputError,
   type ContextRequest,
-  type ContextSourceConfig,
   loadContextConfig,
   MAX_FILE_BYTES,
+  issue,
+  readText,
   relativeComponents,
+  type Source,
+  sources,
+  validMemoryFile,
 } from "./config.js";
 import { environmentFactItems } from "./core/context-resolve.js";
-import { trimPartialUtf8 } from "./core/utf8.js";
 
 export * from "./core.js";
+export { audit, type AuditEvidence, type AuditFinding, type AuditReport, type AuditRequest, type AuditTask } from "./audit.js";
 export {
   contextConfigSchema,
   ContextInputError,
@@ -37,8 +42,6 @@ export {
   type EffectiveContextConfig,
 } from "./config.js";
 
-type ConfigState = ReturnType<typeof loadContextConfig>;
-type Source = ContextSourceConfig & { directory: string };
 type SourceInfo = ReturnType<typeof sourceInfo>;
 
 interface SearchRequest extends ContextRequest { query: string }
@@ -76,45 +79,9 @@ function sourceInfo(source: Source) {
   };
 }
 
-function sources(state: ConfigState): Source[] {
-  return state.config.sources.map((source) => ({ ...source, directory: state.config.roots[source.root]! }));
-}
-
-function allowed(request: ContextRequest, source: Source): boolean {
-  return !request.scopes || request.scopes.includes(source.scope);
-}
-
-function issue(source: Source, reason: string, error = source.required): ContextDiagnostic {
-  return {
-    code: reason,
-    source: source.id,
-    severity: error ? "error" : "warning",
-    message: `${source.id}: ${reason}`,
-  };
-}
-
 function bytesLimit(input: number): number {
   if (!byteLimitSchema.safeParse(input).success) throw new ContextInputError(`Byte limit must be an integer from 0 through ${MAX_FILE_BYTES}`);
   return input;
-}
-
-function readText(source: Source, components: string[], limit: number) {
-  const read = authorizedOperation({ root: source.directory, kind: "read", components, limit });
-  if (!read.ok) {
-    return { diagnostics: [issue(source, read.reason === "identity_changed" ? "missing_or_changed" : read.reason)] };
-  }
-  if (read.kind !== "read") throw new Error("Unexpected file reader response");
-  const buf = Buffer.from(read.base64, "base64");
-  try {
-    const content = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
-      .decode(read.truncated ? trimPartialUtf8(buf) : buf);
-    return {
-      content, truncated: read.truncated,
-      diagnostics: read.truncated ? [issue(source, "file_truncated")] : [],
-    };
-  } catch {
-    return { diagnostics: [issue(source, "invalid_utf8")] };
-  }
 }
 
 function sourceKey(source: Source): string {
@@ -165,12 +132,6 @@ export function search(request: SearchRequest) {
   const start = performance.now();
   const result = searchSources(sources(loadContextConfig(request)).filter((source) => allowed(request, source)), request.query);
   return { ...result, durationMs: performance.now() - start };
-}
-
-function validMemoryFile(file: string): boolean {
-  const components = relativeComponents(file);
-  return !!components && components.every((part) => !part.startsWith(".")) &&
-    file.endsWith(".md") && !components.includes("MEMORY.md");
 }
 
 export function get(request: GetRequest) {

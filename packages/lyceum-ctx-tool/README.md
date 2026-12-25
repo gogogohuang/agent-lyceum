@@ -45,6 +45,14 @@ Discovery trusts the repository the same way `AGENTS.md` does: a repository you 
 
 An empty directory discovers nothing. A config file, source flags, or `config: false` in the SDK turn discovery off.
 
+### Audit a repository's context
+
+```sh
+npx lyceum-ctx-tool@latest audit --task 'fix the retry limit' --task 'write the release notes'
+```
+
+`audit` (SDK: `audit({ tasks, maxBytes?, ...request })`, types `AuditReport`, `AuditTask`, `AuditFinding`, `AuditEvidence`) reports what this tool would select for each task and what is wrong in the authorized sources. It calls no model and writes nothing. It accepts `--max-bytes` and the global options. The JSON (`schemaVersion: 1`, `selectedBy`, `tasks`, `findings`, `diagnostics`, `durationMs`) equals the SDK result apart from timings; `--format markdown` renders it. Findings are `required_rule_missing`, `required_rules_unknown`, `required_over_budget`, `optional_over_budget`, `duplicate_block`, `stale_path`, `path_unknown` and `suspected_conflict`. Findings alone exit 0, a missing or empty task exits 2, and a required source that cannot be read completely exits 3. It does not detect purely semantic conflicts, problems in sources `inspect` does not list, or what a native agent loads. Fields, signals and limits are described in [the context tool guide](https://github.com/gogogohuang/agent-lyceum/blob/main/docs/context-tool.md#audit).
+
 ### Shorter output for agents
 
 If you know the path, read the file directly. If you know only the topic, run `search --compact`, then `get` the match you need. Use `brief` when the rules or background are missing.
