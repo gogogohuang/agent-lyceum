@@ -7,7 +7,15 @@ set -euo pipefail
 die() { echo "❌ $*" >&2; exit 1; }
 package=$1 version=$2 tarball=$3
 case "$package" in
-  agent-lyceum) prefix=v ;;
+  agent-lyceum)
+    prefix=v
+    node scripts/skill-release.mjs --version "$version"
+    skill=$(<skills/lyceum/VERSION)
+    [[ "${tarball##*/}" == "agent-lyceum-$version.tgz" ]] || die "Unexpected artifact for $version"
+    [[ -f "$tarball" && ! -L "$tarball" && "${SHA256:-}" =~ ^[0-9a-f]{64}$ ]] || die "Missing artifact or SHA256"
+    digest=$(shasum -a 256 < "$tarball")
+    [[ "${digest%% *}" == "$SHA256" ]] || die "Artifact SHA256 mismatch"
+    ;;
   lyceum-ctx-tool) prefix=ctx-v ;;
   *) die "不認得的套件：$package" ;;
 esac
@@ -17,8 +25,13 @@ pre=0
 [[ "$version" != *-* ]] || pre=1
 previous=$(git tag --list "$prefix*" --sort=-v:refname | grep -E "^${prefix}[0-9]+\.[0-9]+\.[0-9]+$" | grep -vxF "$tag" | head -1 || true)
 
-if [[ -n "$(git ls-remote --tags origin "refs/tags/$tag")" ]]; then
+remote=$(git ls-remote --tags origin "refs/tags/$tag")
+if [[ -n "$remote" ]]; then
   git fetch -q origin "refs/tags/$tag:refs/tags/$tag"
+  # A tag may have appeared since checkout. Validate its release tree too.
+  if [[ "$package" == agent-lyceum ]]; then
+    node scripts/skill-release.mjs --version "$version"
+  fi
   released="$tag^{commit}"
   [[ "$package" != agent-lyceum ]] || released="$tag^{commit}^"
   [[ "$(git rev-parse "$released")" == "$verified" ]] || die "$tag 已存在，但不是從 $verified 發的版"
@@ -48,7 +61,14 @@ else
   args=(--verify-tag --title "$tag")
   [[ $pre == 0 ]] || args+=(--prerelease)
   if [[ "$package" == agent-lyceum ]]; then
-    args+=(--generate-notes)
+    args+=(--generate-notes --notes "## Breaking migration — npm agent-lyceum@$version · Skill $skill
+Verified source commit: $verified
+
+The public CLI retains help, version and Skill management. Use the Lyceum Skill in Codex or Claude Code for former commands including init, project, run, resume, status, review, call, eval and tidy. Update external settings, scripts and automation that invoke those commands.
+
+- Install: npx agent-lyceum@$version skill install
+- Update: npx agent-lyceum@$version skill update
+- Recover: npx agent-lyceum@$version skill remove then npx agent-lyceum@$version skill install. Keep the same Lyceum Home, projects and Run IDs. Do not delete configuration or history.")
     [[ -z "$previous" ]] || args+=(--notes-start-tag "$previous")
   else
     # Generated notes would list every pull request of the repository. "Latest" stays with agent-lyceum.

@@ -18,11 +18,15 @@ jobs:
         node: [22, 24, 26]
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - run: bash test/release-ci.sh
       - uses: pnpm/action-setup@v6
       - uses: ./.github/actions/check-node
         with:
           node: ${{ matrix.node }}
+      - run: node scripts/skill-release.mjs --dry-run
+      - run: bash scripts/pack-release.sh
 
   # Only what behaves differently on macOS. Not on pull requests: a free machine can take 10 minutes or more.
   # GitHub cancels it when none is free; the release then runs it itself.
