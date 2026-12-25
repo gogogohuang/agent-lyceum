@@ -139,9 +139,11 @@ function normalize(lines: readonly string[]): string {
 }
 
 function evidence(document: Document, startLine: number, lines: readonly string[]): AuditEvidence {
+  // Cut first: one long line can hold thousands of references, each with its own snippet.
+  const text = lines.slice(0, MAX_SNIPPET_BYTES).map((line) => line.slice(0, MAX_SNIPPET_BYTES + 1)).join("\n");
   return {
     source: document.source.id, file: document.file, startLine, endLine: startLine + lines.length - 1,
-    snippet: cutUtf8(Buffer.from(lines.join("\n")), MAX_SNIPPET_BYTES).toString("utf8"),
+    snippet: cutUtf8(Buffer.from(text.slice(0, MAX_SNIPPET_BYTES + 1)), MAX_SNIPPET_BYTES).toString("utf8"),
   };
 }
 
@@ -331,11 +333,12 @@ function folded(file: string): string {
 function exclusion(all: readonly Source[], request: ContextRequest): (file: string) => boolean {
   const denied = all.filter((source) => !allowed(request, source)).flatMap((source) => {
     if (source.kind === "rules") return [{ path: folded(path.join(source.directory, source.file)), tree: false }];
-    return source.kind === "memory" ? [{ path: folded(source.directory), tree: true }] : [];
+    // A file system root already ends in a separator.
+    return source.kind === "memory" ? [{ path: folded(path.join(source.directory, path.sep)), tree: true }] : [];
   });
   return (file) => {
     const key = folded(file);
-    return denied.some((entry) => key === entry.path || (entry.tree && key.startsWith(entry.path + path.sep)));
+    return denied.some((entry) => entry.tree ? key.startsWith(entry.path) : key === entry.path);
   };
 }
 
@@ -490,7 +493,8 @@ export function audit(request: AuditRequest): AuditReport {
   const cut = (limit: string) => limits.add(limit);
 
   const selected = request.tasks.map((task) => selection(request, task, all, denied));
-  diagnostics.push(...selected.flatMap((task) => task.diagnostics));
+  // One task at a time: tasks times sources can exceed the arguments of one call.
+  for (const task of selected) diagnostics.push(...task.diagnostics);
   const { documents, findings } = readDocuments(all, request, denied, diagnostics, cut);
 
   for (const source of all) {
@@ -505,7 +509,7 @@ export function audit(request: AuditRequest): AuditReport {
     reason: "No required rules source is configured or discovered, so whether a rule is missing is unknown",
   });
   const required = new Set(all.filter((source) => source.required).map((source) => source.id));
-  findings.push(...selected.flatMap((task, index) => budgetFindings(task.report, index, required)));
+  for (const [index, task] of selected.entries()) findings.push(...budgetFindings(task.report, index, required));
   const repoRoots = [...new Set(all.filter((source) => source.kind !== "memory" && allowed(request, source))
     .map((source) => source.directory))];
   // Joined, not spread into push(): the number of findings is only bounded below.

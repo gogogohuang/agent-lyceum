@@ -355,4 +355,41 @@ describe("context audit", { timeout: 60_000 }, () => {
     write("memory/y.md", "---\nsupersedes: [two]\n---\nY.\n");
     expect(find(one(), "duplicate_block")).toHaveLength(1);
   });
+
+  it("AC3: an excluded file system root covers every admitted rules file", () => {
+    const config: ContextConfig = {
+      version: 1, roots: { repo: ".", all: path.parse(cwd).root },
+      sources: [
+        { id: "agents", kind: "rules", root: "repo", file: "AGENTS.md" },
+        { id: "hidden", kind: "memory", root: "all", scope: "task" },
+      ],
+    };
+    const report = one({ config, scopes: ["project"] });
+    expect(JSON.stringify(report)).not.toContain("AGENTS.md");
+    expect(report.diagnostics).toContainEqual(expect.objectContaining({ code: "scope_overlap", source: "agents" }));
+  });
+
+  it("copies no more than a snippet for each reference on a long line", () => {
+    write("AGENTS.md", `${Array.from({ length: 4000 }, (_, i) => `\`g/${i}.ts\``).join(" ")}\n`);
+    const from = vi.spyOn(Buffer, "from");
+    let copied: number;
+    try {
+      one();
+      copied = from.mock.calls.reduce((sum, [value]) => sum + (typeof value === "string" ? value.length : 0), 0);
+    } finally {
+      from.mockRestore();
+    }
+    expect(copied).toBeLessThan(5_000_000);
+  });
+
+  it("accepts more task diagnostics than fit in one call's arguments", () => {
+    const config: ContextConfig = {
+      version: 1, roots: { repo: "." },
+      sources: Array.from({ length: 64 }, (_, i) => ({
+        id: `r${i}`, kind: "rules" as const, root: "repo", file: "AGENTS.md", required: true, scope: "task" as const,
+      })),
+    };
+    const report = one({ config, scopes: ["project"], tasks: Array.from({ length: 2100 }, (_, i) => `task ${i}`) });
+    expect(report.tasks).toHaveLength(2100);
+  });
 });
