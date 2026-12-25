@@ -25,7 +25,44 @@ pre=0
 [[ "$version" != *-* ]] || pre=1
 previous=$(git tag --list "$prefix*" --sort=-v:refname | grep -E "^${prefix}[0-9]+\.[0-9]+\.[0-9]+$" | grep -vxF "$tag" | head -1 || true)
 
+dist_tag=latest
+[[ $pre == 0 ]] || dist_tag=next
+
+# Only a successful package listing can establish absence. An npm error
+# (including 404) is not permission to create a tag or publish.
+check_registry() {
+  local listing metadata
+  local options=(--json --prefer-online --fetch-retries=0 --fetch-timeout=15000)
+  listing=$(npm view "$package" name versions dist-tags "${options[@]}") || die "Cannot query npm versions for $package"
+  registry=$(jq -ser --arg v "$version" --arg channel "$dist_tag" '
+    select(length == 1) | .[0]
+    | select(.name == "agent-lyceum")
+    | .versions as $versions | .["dist-tags"] as $tags
+    | select(($versions | type) == "array" and ($versions | length) > 0
+      and all($versions[]; type == "string" and test("^[0-9]+[.][0-9]+[.][0-9]+([-+][0-9A-Za-z.+-]+)?$"))
+      and ($tags | type) == "object" and ($tags | has("latest"))
+      and all($tags[]; . as $target | type == "string" and ($versions | index($target)) != null))
+    | if ($versions | index($v)) == null then
+        select(all($tags[]; . != $v)) | "missing"
+      else
+        select($tags[$channel] == $v and ($channel != "next" or $tags.latest != $v)) | "present"
+      end
+  ' <<< "$listing") || die "Invalid npm listing or wrong $dist_tag channel for $package@$version"
+  if [[ "$registry" == present ]]; then
+    metadata=$(npm view "$package@$version" name version dist "${options[@]}") || die "Cannot query npm integrity for $version"
+    jq -se --arg v "$version" --arg sri "$sri" '
+      length == 1 and (.[0] | .name == "agent-lyceum" and .version == $v and .dist.integrity == $sri)
+    ' <<< "$metadata" > /dev/null || die "npm version or SHA512 integrity mismatch for $package@$version"
+  fi
+}
+
 remote=$(git ls-remote --tags origin "refs/tags/$tag")
+registry=missing
+if [[ "$package" == agent-lyceum ]]; then
+  sri="sha512-$(openssl dgst -sha512 -binary < "$tarball" | openssl base64 -A)"
+  check_registry
+  [[ "$registry" == missing || -n "$remote" ]] || die "Existing npm version without remote $tag"
+fi
 if [[ -n "$remote" ]]; then
   git fetch -q origin "refs/tags/$tag:refs/tags/$tag"
   # A tag may have appeared since checkout. Validate its release tree too.
@@ -47,12 +84,17 @@ else
   git push origin "refs/tags/$tag"
 fi
 
-if [[ -n "$(npm view "$package@$version" version 2> /dev/null || true)" ]]; then
+if [[ "$package" == lyceum-ctx-tool && -n "$(npm view "$package@$version" version 2> /dev/null || true)" ]]; then
+  registry=present
+fi
+if [[ "$registry" == present ]]; then
   echo "$package@$version 已在 npm"
 else
-  dist_tag=latest
-  [[ $pre == 0 ]] || dist_tag=next
   npm publish "$tarball" --provenance --access public --tag "$dist_tag"
+  if [[ "$package" == agent-lyceum ]]; then
+    check_registry
+    [[ "$registry" == present ]] || die "Cannot confirm published $package@$version on npm"
+  fi
 fi
 
 if gh release view "$tag" > /dev/null 2>&1; then

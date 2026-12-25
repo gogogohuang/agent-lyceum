@@ -15,19 +15,19 @@ for arg in "$@"; do
 done
 [[ -n "$bump" ]] || die "用法：npm run release -- <patch|minor|major|x.y.z> [--ctx] [--dry-run]"
 cd "$(git rev-parse --show-toplevel)"
-if [[ "$dry_run" == true ]]; then
-  next=$(bash scripts/next-version.sh "$bump" "$prefix")
-  if [[ "$prefix" == v ]]; then
-    node scripts/skill-release.mjs --version "$next" --dry-run
-  fi
+if [[ "$dry_run" == true && "$prefix" == v ]]; then
+  next=$(bash scripts/next-version.sh "$bump" "$prefix" --local)
+  node scripts/skill-release.mjs --version "$next" --dry-run
   echo "Local preflight only: $prefix$next (local tags, no workflow dispatched)"
   exit 0
 fi
 git fetch -q origin main --tags
 next=$(bash scripts/next-version.sh "$bump" "$prefix")
 echo "將以 origin/main 發布 $prefix$next：$(git log -1 --format='%h %s' origin/main)"
-read -r -p "確定要發布嗎？(y/N) " answer
-[[ "$answer" == [yY] ]] || die "已取消"
+if [[ "$dry_run" == false ]]; then
+  read -r -p "確定要發布嗎？(y/N) " answer
+  [[ "$answer" == [yY] ]] || die "已取消"
+fi
 latest() { gh run list --workflow "$workflow" --event workflow_dispatch -L 1 --json databaseId --jq '.[0].databaseId // empty'; }
 before=$(latest)
 gh workflow run "$workflow" --ref main -f version="$next" -f dry_run="$dry_run"
