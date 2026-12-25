@@ -83,6 +83,12 @@ agent-lyceum init --preset simple --dir . --name web --developer claude-code --r
 
 已設定過 Lyceum、只需要加入這個 repo 時，請用 `project add web --dir . --preset simple` 搭配相同選項。只有一個 runtime 時使用 `--reviewer none`，此時沒有跨 runtime 的獨立審查，回報也會如實說明。既有設定不會被覆寫。
 
+## 唯讀查詢
+
+在已登記的專案內，直接問「用 Lyceum 分析最近十次任務的成本與交付品質」、「哪些 Agent 的記憶需要整理」或「找之前處理 API timeout 的經驗」。兩種 Host 共用[查詢說明](../skills/lyceum/references/query.md)，不用另裝 Skill。查詢不派工、不整理記憶，也不審批提案。
+
+盤點預設只看專案層。搜尋需要 lyceum-ctx-tool，範圍限於有權讀取且已涵蓋的來源。查無結果時先看涵蓋範圍。樣本不足時，成本與交付品質可能無法判定。
+
 ## 讀取與傳送的資料
 
 | 對象 | 讀取 | 傳送給 |

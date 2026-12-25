@@ -83,6 +83,12 @@ agent-lyceum init --preset simple --dir . --name web --developer claude-code --r
 
 If Lyceum is already set up and only this repository is new, use `project add web --dir . --preset simple` with the same options. With one runtime, use `--reviewer none`: the work then has no independent cross-runtime review, and is reported that way. Existing settings are not overwritten.
 
+## Read-only queries
+
+In a registered project, ask Lyceum to evaluate cost and delivery quality over the last ten tasks, list agents due for memory cleanup, or find previous API timeout fixes. Both hosts use the same [query guide](../skills/lyceum/references/query.md). These requests start no jobs, perform no cleanup and approve no proposals.
+
+Inventory defaults to the project layer. Search needs lyceum-ctx-tool and covers only authorized, configured sources. Check coverage before interpreting an empty result. Cost and quality can be unknown when samples are missing.
+
 ## What is read and sent
 
 | Who | Reads | Sends to |

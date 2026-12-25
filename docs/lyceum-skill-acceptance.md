@@ -105,6 +105,15 @@ v1.0 also needs every row above, repeated with the v1.0 skill and CLI.
 | H-AC4 | Version matrix, evidence, limits, upgrade and removal are written back to #427; untested items do not count as passed | not applicable | NOT RUN | NOT RUN | None | R8 | Outer acceptance |
 | H-AC5 | After release approval: publish a v1.0 tag traceable to a commit, reinstall in a clean environment, one smoke run, report on #427 | not applicable | NOT RUN | NOT RUN | Pending release | R8 | Outer acceptance |
 
+## Read-only queries for #435
+
+In each host install the same candidate in a fresh project. Create a synthetic project memory file with an API timeout note. Capture the Run IDs and digests of configuration and memory before and after each host session. Ask for cost and quality over the last ten tasks, which agents need memory cleanup, and prior API timeout experience with citations. Compare the answers to the CLI on the same fixture. Record coverage and any missing data. Inspect the tool trace for writes and additional model dispatch. Repeat on the release candidate if the routing or tools change.
+
+| Host | Eval tasks | Project inventory | Search and get | Run IDs and file digests |
+| --- | --- | --- | --- | --- |
+| Codex, preflight with CLI 0.84.0 | Empty sample, cost and quality unknown | No configured project memory for agents | One match, timeout.md content verified | Empty list before and after, seven files unchanged |
+| Claude Code | Pending | Pending | Pending | Pending |
+
 ## Notes
 
 1. `npx vitest run test/lyceum-skill-install.test.ts` passed on 2026-12-25 (macOS, Node 22.23.4), against base commit `c4f7085` plus the uncommitted skill files. It uses temporary directories for both hosts and a stand-in for the skill's content. It shows that install, update, going back, removal, changed files, foreign folders, symlinks and interrupted updates behave as described; that a Lyceum home stays byte-identical; and that the CLI in this repository can query a finished run and `resume` it without a follow-up (which prints the stored result) after removal. It does not show that a host finds or triggers the skill, or that new work can be added to a run after removal.
