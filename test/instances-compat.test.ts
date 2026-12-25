@@ -6,7 +6,7 @@ import { buildClaudeSettings } from "../src/adapters/claude.js";
 import { flattenResolved, resolveProjectWithSources } from "../src/config.js";
 import { runTeam } from "../src/dispatcher.js";
 import { outboxDir, writePolicy } from "../src/policy.js";
-import { LEAD_DONE_HINT, LEAD_PARALLEL_HINT } from "../src/scaffold.js";
+import { LEAD_DONE_HINT, LEAD_PARALLEL_HINT } from "./custom-team.js";
 import { PARALLEL_SECTION, buildSystemPrompt } from "../src/prompt.js";
 import { bindRunProject } from "../src/run-store.js";
 import { buildStatusReport } from "../src/status.js";

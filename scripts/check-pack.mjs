@@ -39,8 +39,10 @@ try {
   }
   const files = pack.files.map((f) => f.path)
   console.log(`Packed ${pack.filename}: ${files.length} files`)
-  const allowed = /^(skills\/lyceum\/(VERSION|SKILL\.md|(?:assets(?:\/contract)?|references|scripts)\/[a-z0-9.-]+\.(?:mjs|md|json))|dist\/.+\.(js|d\.ts)|web\/dist\/.+\.(js|css|html|svg)|package\.json|README(\.zh-TW)?\.md|LICENSE)$/
+  const allowed = /^(defaults\/(developer|reviewer|coordinator|inspector|classifier)\/AGENT\.md|skills\/lyceum\/(VERSION|SKILL\.md|(?:assets(?:\/contract)?|references|scripts)\/[a-z0-9.-]+\.(?:mjs|md|json))|dist\/.+\.(js|d\.ts)|web\/dist\/.+\.(js|css|html|svg)|package\.json|README(\.zh-TW)?\.md|LICENSE)$/
 
+  const retired = /(?:^|[\/._-])(?:adopt[-_]?data|(?:home[-_])?migrat(?:e|ion)s?|offline[-_]adoption|storage\.md)(?=[\/._-]|$)/i
+  for (const file of files) assert(!retired.test(file), 'Retired migration artifact: ' + file)
   const extra = files.filter((p) => !allowed.test(p))
   if (extra.length) {
     console.error(`pack has files that should not be published:\n${extra.map((p) => `  ${p}`).join('\n')}`)
@@ -56,7 +58,7 @@ try {
       throw new Error(`Missing web file ${required}`)
     }
   }
-  for (const required of ['defaults/developer/AGENT.md', 'defaults/coordinator/AGENT.md', 'defaults/reviewer/AGENT.md', 'defaults/inspector/AGENT.md', 'skills/lyceum/VERSION', 'skills/lyceum/SKILL.md', 'skills/lyceum/scripts/install.mjs', 'skills/lyceum/scripts/launch.mjs', 'skills/lyceum/scripts/auto-update.mjs', 'dist/src/cli.js', 'dist/packages/lyceum-ctx-tool/src/core/memory-retrieval-darwin.js']) {
+  for (const required of ['defaults/classifier/AGENT.md', 'defaults/developer/AGENT.md', 'defaults/coordinator/AGENT.md', 'defaults/reviewer/AGENT.md', 'defaults/inspector/AGENT.md', 'skills/lyceum/VERSION', 'skills/lyceum/SKILL.md', 'skills/lyceum/scripts/install.mjs', 'skills/lyceum/scripts/launch.mjs', 'skills/lyceum/scripts/auto-update.mjs', 'dist/src/cli.js', 'dist/packages/lyceum-ctx-tool/src/core/memory-retrieval-darwin.js']) {
     if (!files.includes(required)) throw new Error(`pack is missing ${required}`)
   }
   if (installedSmoke) {
@@ -85,6 +87,13 @@ function checkInstalled(pack) {
   }
   const bin = path.join(modules, '.bin', 'agent-lyceum')
   assert.equal(fs.realpathSync(bin), path.join(installed, 'dist/cli.js'))
+  for (const {path: rel} of pack.files) {
+    const file = path.join(installed, rel)
+    assert(fs.lstatSync(file).isFile(), rel)
+    if (/\.(?:md|js|mjs|ts|json)$/i.test(rel)) {
+      assert(!/\badopt-data\b|\badoptData\b|offline data adoption|references\/storage\.md|\bmigrate-home\b/i.test(fs.readFileSync(file, 'utf8')), 'Retired entry in ' + rel)
+    }
+  }
   console.log('Isolated npm install succeeded')
   const help = execute(bin, ['--help'], { cwd: scratch, encoding: 'utf8' })
   if (!help.startsWith('Usage: agent-lyceum')) throw new Error('The packaged agent-lyceum entry point did not start')
@@ -110,8 +119,25 @@ function checkInstalled(pack) {
   const repoDir = path.join(scratch, 'check-project')
   fs.mkdirSync(repoDir)
   const core = args => execute(process.execPath, [internal, '--home', home, ...args], { cwd: repoDir, env: skillEnv, encoding: 'utf8' })
-  core(['init', '--yes'])
-  core(['project', 'add', 'check', '--dir', repoDir])
+  const stub = path.join(profile, 'bin')
+  fs.mkdirSync(stub)
+  for (const runtime of ['codex', 'claude']) {
+    fs.writeFileSync(path.join(stub, runtime), `#!/bin/sh
+case "$*" in
+ --version) echo v1 ;;
+ *--help) echo '--sandbox --json --settings --resume --output-format' ;;
+ 'login status') echo 'Logged in using ChatGPT' >&2 ;;
+ 'auth status --json') echo '{"loggedIn":true}' ;;
+ *) exit 3 ;;
+esac
+`, { mode: 0o700 })
+  }
+  skillEnv.PATH = stub + path.delimiter + skillEnv.PATH
+  for (const args of [['init', '-q', '-b', 'main'], ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'base']]) {
+    execute('git', args, { cwd: repoDir, env: skillEnv })
+  }
+  core(['init', '--preset', 'managed', '--name', 'check', '--accept-runtime-access', '--json'])
+  assert(!fs.readdirSync(home, {recursive:true}).some(f => /AGENT\.md$|\.yaml$/.test(f)))
   const baseline = JSON.parse(core(['status', '--task-list', '--json', '--project', 'check']))
   assert.deepEqual(baseline.runs, [])
   skillEnv.LYCEUM_CLI_JSON = JSON.stringify([process.execPath, internal])
@@ -194,15 +220,13 @@ write(path.join(repo, 'fixture.txt'), 'fixture\n')
 git('add', '-A')
 git('commit', '-q', '-m', 'init')
 initHome(home)
-const team = path.join(home, 'team.yaml')
-write(team, 'runtime_access: i-trust-this-host-and-providers-without-read-isolation\n' + fs.readFileSync(team, 'utf8'))
-const { config } = addProject(home, 'demo', repo)
-write(config, fs.readFileSync(config, 'utf8')
-  .replace('  lead:\n    resume: true', '  lead:\n    memory: { project: agents/lead/memory }\n    resume: true')
-  .replace('wake_timeout_sec: 600', 'wake_timeout_sec: 600\n  memory_retrieval:\n    enabled: true'))
+process.env.AGENT_LYCEUM_CONFIG_HOME = path.join(scratch, 'preferences')
+write(path.join(home, 'access.json'), JSON.stringify({ version: 1, runtime_access: 'i-trust-this-host-and-providers-without-read-isolation' }))
+addProject(home, 'demo', repo)
+write(path.join(process.env.AGENT_LYCEUM_CONFIG_HOME, 'projects/demo/project.yaml'), JSON.stringify({ dispatcher: {max_rounds: 2, memory_retrieval: { enabled: true }}}))
 const project = resolveProject(home, 'demo')
-const globalDir = project.agents.lead.memory.global
-const projectDir = project.agents.lead.memory.project
+const globalDir = project.agents.coordinator.memory.global
+const projectDir = project.agents.coordinator.memory.project
 const note = (dir, file, content, seconds) => {
   const location = path.join(dir, file)
   write(location, content)
@@ -231,14 +255,15 @@ setRetrieveMemoryForTest((query, agent, settings, deps, extra, scopes) => {
 })
 try {
   const summary = await runTeam({
+    team: true,
     project,
     task: prepareTask({ text: 'quartzsync\nretry', cwd: scratch, runDir }),
     runDir,
     log: (message) => log.push(message),
     invoker: async (input) => {
       prompts.push(input.userPrompt)
-      write(path.join(outboxDir(input.project, 'lead'), 'done.md'),
-        '---\nto: lead\ntype: done\nsubject: "Pack complete"\noutcome: completed\n---\n\n' +
+      write(path.join(outboxDir(input.project, 'coordinator'), 'done.md'),
+        '---\nto: coordinator\ntype: done\nsubject: "Pack complete"\noutcome: completed\n---\n\n' +
         '## Result\nRetrieved context.\n\n## Files\nNone\n\n## Verification\nFixture wake\n\n## Decisions\nNone\n\n## Not done\nNone\n')
       return { ok: true, text: '', exitCode: 0, timedOut: false }
     },
@@ -259,7 +284,7 @@ assert.equal(wake.scopes, undefined)
 assert.deepEqual(wake.roots, [
   { scope: 'global', dir: globalDir },
   { scope: 'project', dir: projectDir },
-  { scope: 'task', dir: path.join(project.paths.taskMemory, 'pack-wake', 'lead') },
+  { scope: 'task', dir: path.join(project.paths.taskMemory, 'pack-wake', 'coordinator') },
 ])
 for (const root of wake.roots) assert.equal(root.dir, fs.realpathSync(root.dir))
 assert.deepEqual(wake.result.skips, { invalid_frontmatter: 1, unsafe_path: 1 })

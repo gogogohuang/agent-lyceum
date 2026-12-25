@@ -137,47 +137,15 @@ async function readGate(ctx, runId) {
   return r.code === 0 && isObject(e) && e.impl_run_id === runId && e.verdict === "pass" && COMMIT.test(e.head) ? g : undefined;
 }
 
-// 0.84 doctor --resolved omits these switches. Consult only simple mappings
-// in the CLI-validated config. Never treat unsupported YAML as a disabled policy.
-export function reviewPolicy(ctx, solo) {
-  if (!ctx.project || !NAME.test(ctx.project)) return undefined;
-  const file = path.join(ctx.home, "projects", ctx.project, "project.yaml");
-  try {
-    const stat = fs.lstatSync(file);
-    if (!stat.isFile() || stat.size > 1024 * 1024) return undefined;
-    const text = fs.readFileSync(file, "utf8");
-    const section = solo ? "solo" : "verify";
-    const key = solo ? "enabled" : "cross_runtime";
-    // Only unquoted top-level keys. No aliases, tags, multiline flow or escaped keys.
-    const lines = text.split(/\r?\n/).filter(l => !/^\s*(?:#|$)/.test(l));
-    if (!lines.length || !/^\w+:/.test(lines[0]) || lines.some(l => !/^(?: +|\w+:)/.test(l))) return undefined;
-    const start = lines.findIndex(l => l.startsWith(section + ":"));
-    if (start < 0) return false;
-    const end = lines.findIndex((l, i) => i > start && !l.startsWith(" "));
-    // A quoted, single-line command is data. Keep YAML keys and unquoted
-    // anchors visible to the conservative policy checks below.
-    const block = lines.slice(start, end < 0 ? undefined : end).map(line =>
-      line.replace(/(^\s*(?:- +)?run: +|[,{] *run: +)(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')(?=\s*(?:[,}]|#|$))/g, "$1_"));
-    if (block.some(l => /[\\&*!]|<<:|["']\s*:/.test(l))) return undefined;
-    const matches = block.filter(l => l.includes(key));
-    if (!matches.length) return false;
-    if (matches.length !== 1) return undefined;
-    const line = matches[0];
-    const hit = new RegExp("(?:^ *|[{,] *)" + key + ": +(true|false) *(?:[,}]|#|$)", "i").exec(line);
-    if (!hit || (solo && !block.some(l => /\bpipeline:/.test(l)))) return undefined;
-    return hit[1].toLowerCase() === "true";
-  } catch {
-    return undefined;
-  }
-}
-
 /** Doctor reports the default Solo pipeline but can omit explicit --agent runs. */
 async function readPipeline(ctx, runId) {
   await needFlags(ctx, ["doctor"], ["--json"]);
   const report = parse((await call(ctx, ["doctor", "--json", ...inProject(ctx)])).stdout);
   const checks = Array.isArray(report?.checks) ? report.checks : [];
   const says = (subject, start) => checks.some((c) => c?.subject === subject && String(c.message).startsWith(start));
-  return { active: says("lock", `A run is active: ${runId} (`), configured: says("team", "The solo pipeline reviews each delivery with ") || reviewPolicy(ctx, true) };
+  const resolved = parse((await call(ctx, ["doctor", "--resolved", "--json", ...inProject(ctx)])).stdout);
+  const enabled = resolved?.values?.["solo.pipeline.enabled"];
+  return { active: says("lock", `A run is active: ${runId} (`), configured: says("team", "The solo pipeline reviews each delivery with ") || (typeof enabled === "boolean" ? enabled : undefined) };
 }
 
 // ---- delivery ----

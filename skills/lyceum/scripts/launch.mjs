@@ -4,7 +4,6 @@ import { beforeRun } from "./auto-update.mjs";
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { invocation } from "./cli-bootstrap.mjs";
@@ -16,8 +15,8 @@ const SECRETS = [/\bgh[pousr]_[A-Za-z0-9]{36}/, /\bgithub_pat_\w{40}/, /\bsk-(?:
 
 // ---- launch files: they locate a launch, they do not hold state ----
 
-const stateDir = () => path.resolve(process.env.LYCEUM_SKILL_STATE_DIR || path.join(process.env.XDG_STATE_HOME || path.join(os.homedir(), ".local", "state"), "lyceum-skill"));
-const launchDir = (name) => path.join(stateDir(), "launches", name);
+const stateDir = ctx => path.join(ctx.home, "logs", "skill");
+const launchDir = (ctx, name) => path.join(stateDir(ctx), "launches", name);
 const readJson = (file) => {
   try {
     return JSON.parse(fs.readFileSync(file, "utf8"));
@@ -282,7 +281,7 @@ async function claim(ctx, spec, again) {
   const digest = hash(spec.input.content);
   const resume = sub === "resume";
   const key = resume ? [sub, ctx.run_id, digest] : [sub, digest];
-  const claims = path.join(stateDir(), "claims");
+  const claims = path.join(stateDir(ctx), "claims");
   fs.mkdirSync(claims, { recursive: true, mode: 0o700 });
   const file = path.join(claims, hash(JSON.stringify([ctx.home, ctx.project, ...key])));
   const owner = JSON.stringify({ name, dir });
@@ -362,7 +361,7 @@ async function run(ctx, opts) {
   }
   const name = newName(task.text);
   if (existing.some((r) => r.name === name)) refuse("ambiguous_run", "Launch name already exists.");
-  const dir = launchDir(name);
+  const dir = launchDir(ctx, name);
   const file = path.join(dir, "task.md");
   const spec = {
     sub: "run", args: ["-p", ctx.project, "--task-file", file, "--name", name, ...who], core: has.has("--detach") && has.has("--json"),
@@ -395,7 +394,7 @@ async function resume(ctx, opts) {
 
   // The CLI takes a follow-up only for a finished run: an unfinished one is continued first, on its own.
   const deliver = finished;
-  const dir = path.join(launchDir(NAME.test(ctx.name ?? "") ? ctx.name : id), `resume-${crypto.randomBytes(4).toString("hex")}`);
+  const dir = path.join(launchDir(ctx, NAME.test(ctx.name ?? "") ? ctx.name : id), `resume-${crypto.randomBytes(4).toString("hex")}`);
   const args = [id, "-p", ctx.project];
   const file = path.join(dir, "followup.md");
   if (deliver) args.push("--task-file", file);
@@ -436,7 +435,7 @@ async function match(ctx, opts) {
 
 async function reconcile(ctx, opts) {
   if (!opts.name || !NAME.test(opts.name)) refuse("usage", "Give the launch name: --name <name>.");
-  const dir = launchDir(opts.name);
+  const dir = launchDir(ctx, opts.name);
   const record = readJson(path.join(dir, "launch.json"));
   if (record && (record.home !== ctx.home || (opts.project && opts.project !== record.project))) refuse("ambiguous_project", "Use the original home and project to reconcile.");
   if (opts.project === undefined && record) ctx.project = record.project;

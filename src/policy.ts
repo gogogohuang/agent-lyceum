@@ -1,3 +1,4 @@
+import { homePaths } from "./paths.js";
 import fs from "node:fs";
 import path from "node:path";
 import type { ResolvedAgent, ResolvedProject } from "./config.js";
@@ -157,7 +158,7 @@ export function repoDirFor(project: ResolvedProject, agent: string): string {
 }
 
 export function projectAgentDir(project: ResolvedProject, agentName: string): string {
-  return path.join(project.paths.agentsDir, agentName);
+  return path.join(project.paths.root, "memory", agentName);
 }
 
 export function projectCommonDir(project: ResolvedProject): string {
@@ -202,10 +203,10 @@ function staysInside(dir: string, parent: string): boolean {
   return real === root || real.startsWith(root + path.sep);
 }
 
-/** True when `agents/<name>/` stays inside the project agents directory and does not overlap another agent's protected paths. */
+/** True when `memory/<name>/` stays inside the project memory directory and does not overlap another agent's protected paths. */
 export function ownAgentDirAllowed(project: ResolvedProject, agent: ResolvedAgent): boolean {
   const dir = projectAgentDir(project, agent.name);
-  return staysInside(dir, project.paths.agentsDir) && !overlapsForeign(project, agent, dir);
+  return staysInside(dir, path.join(project.paths.root, "memory")) && !overlapsForeign(project, agent, dir);
 }
 
 /** True when `shared/common/` does not overlap another agent's persona, memory, inbox or outbox. */
@@ -258,7 +259,7 @@ export function writePolicy(project: ResolvedProject, agent: ResolvedAgent): Wri
   for (const f of repoInstructionFiles(project)) addDeny(f);
   if (shared && !mayWriteShared) deny.push(shared);
   if (!isLead) deny.push(recordsDir(project));
-  deny.push(...runDenyPaths(project), project.paths.config, path.join(project.home, "team.yaml"));
+  deny.push(...runDenyPaths(project), project.paths.config, homePaths(project.home).globalConfig);
   const domains = path.join(project.home, "domains");
   if (fs.existsSync(domains)) deny.push(domains);
   // In a worktree: other agents' checkouts are off limits, and so are this checkout's own copies of the protected files.

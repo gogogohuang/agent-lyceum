@@ -189,44 +189,6 @@ export async function resolveProject(ctx, named) {
   return { dir: found.dir, git_root: git?.top ?? null, warnings };
 }
 
-/**
- * `solo.default_agent` of project.yaml. `doctor --resolved` of 0.84.0 leaves it out, so read that one key; anything unusual counts as
- * "no default", which can only lead to asking for Team consent, never to starting a Team.
- */
-function soloDefault(home, project) {
-  let lines;
-  try {
-    lines = fs.readFileSync(path.join(home, "projects", project, "project.yaml"), "utf8").split(/\r?\n/);
-  } catch {
-    return undefined;
-  }
-  const roots = lines.filter(line => /^solo:/.test(line));
-  if (roots.length !== 1) return undefined;
-  const root = roots[0];
-  const inline = root.slice(5).replace(/\s+#.*$/, "").trim();
-  let fields;
-  if (inline) {
-    // Only recognize an unambiguous single-line flow map. Never search inside scalar values.
-    if (!/^\{.*\}$/.test(inline)) return undefined;
-    fields = inline.slice(1, -1).split(",").map(field => field.trim());
-    if (fields.some(field => !/^(?:default_agent:|pipeline:\s*\{\s*enabled:\s*(?:true|false)\s*\}$)/.test(field))) return undefined;
-  } else {
-    fields = [];
-    let indent;
-    for (const line of lines.slice(lines.indexOf(root) + 1)) {
-      if (/^\s*(#|$)/.test(line)) continue;
-      const depth = line.search(/\S/);
-      if (!depth) break;
-      indent ??= depth;
-      if (depth < indent) return undefined;
-      if (depth === indent) fields.push(line.trim().replace(/\s+#.*$/, ""));
-    }
-  }
-  const defaults = fields.filter(field => field.startsWith("default_agent:"));
-  if (defaults.length !== 1) return undefined;
-  return /^default_agent:\s+(["']?)([A-Za-z0-9][\w-]*)\1$/.exec(defaults[0])?.[2];
-}
-
 /** The members of the project and how `run` would start: Solo with one member, or the Team. */
 export async function readMembers(ctx) {
   await requireOptions(ctx, "doctor", ["--project", "--resolved", "--json"]);
@@ -242,7 +204,7 @@ export async function readMembers(ctx) {
   const members = names.map((name) => ({ name, runtime: values[`agents.${name}.runtime`] ?? null }));
   const lead = values["team.lead"] ?? null;
   if (!names.includes(lead) || members.some((m) => !m.runtime)) refuse("config_invalid", "Check the project lead and member runtimes.");
-  const preferred = values["solo.default_agent"] ?? soloDefault(ctx.home, ctx.project);
+  const preferred = values["solo.default_agent"];
   const solo = names.includes(preferred) ? preferred : names.length === 1 && names[0] === lead ? lead : null;
   return { members, lead, solo_default: solo };
 }

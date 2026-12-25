@@ -2,7 +2,6 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { projectPaths } from "./paths.js";
 import { addProject, initHome } from "./scaffold.js";
 import type { Runtime } from "./schema.js";
 
@@ -86,13 +85,8 @@ export function prepareDemo(dir: string, runtime: Runtime): DemoSetup {
   }
 
   initHome(home);
-  addProject(home, DEMO_PROJECT, repo);
-  const cfg = projectPaths(home, DEMO_PROJECT).config;
-  let yaml = fs.readFileSync(cfg, "utf8");
-  yaml = yaml.replace("max_rounds: 0 ", "max_rounds: 20");
-  // One runtime for the whole team, and the roles scoped to the sample repo.
-  for (const agent of ["lead", "fe-member", "qa-member"]) yaml = yaml.replace(`  ${agent}:\n`, `  ${agent}:\n    runtime: ${runtime}\n`);
-  fs.writeFileSync(cfg, yaml);
+  if (runtime === "cursor") throw new Error("Unsupported runtime");
+  addProject(home, DEMO_PROJECT, repo, runtime);
   return { dir: root, home, repo };
 }
 

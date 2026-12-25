@@ -3,13 +3,12 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import YAML from "yaml";
 import { listProjects, loadGlobal, resolveProject } from "./config.js";
 import { type Cap, type ProbeOptions, probeRuntime } from "./doctor.js";
 import { checkRunAccess } from "./isolation-policy.js";
-import { isManaged, assertName, homePaths, NAME_RE, projectPaths } from "./paths.js";
+import { assertName, homePaths, NAME_RE, projectPaths } from "./paths.js";
 import { runtimeAccess } from "./runtime-access.js";
-import { ProjectConfig, TRUSTED } from "./schema.js";
+import { TRUSTED } from "./schema.js";
 import { validateProject } from "./validate.js";
 
 const choices = ["codex", "claude-code"] as const;
@@ -102,14 +101,12 @@ function discoverCommands(repo: string, scripts: Record<string, unknown>) {
 
 function accessAt(home: string) {
   const hp = homePaths(home);
-  if (isManaged(home)) return { fresh: false, ...runtimeAccess(home) };
-  if (!fs.existsSync(hp.globalConfig)) {
-    const fresh = !fs.existsSync(home) || fs.readdirSync(home).length === 0;
-    return { fresh, allowed: false, message: fresh
-      ? "No OS read isolation. Agents and reviewers may read other projects, memory and credentials accessible to your account and send data to their providers."
-      : "Existing home without team.yaml. Choose an empty home or configure access manually." };
-  }
-  return { fresh: false, ...runtimeAccess(home) };
+  if (fs.existsSync(path.join(home, "access.json"))) return { fresh: false, ...runtimeAccess(home) };
+  const fresh = !fs.existsSync(home) || fs.readdirSync(home).length === 0;
+  if (!fresh) return { fresh: false, allowed: false, message: "Missing v1 access receipt. Check the data directory." };
+  const isolated = fs.existsSync(hp.globalConfig) && loadGlobal(home).runtime_access === "require-read-isolation";
+  return { fresh: !isolated, allowed: false, message: isolated ? "Read isolation required." :
+    "No OS read isolation. Agents and reviewers may read other projects, memory and credentials accessible to your account and send data to their providers." };
 }
 
 export class SimplePathError extends Error {}
@@ -165,7 +162,7 @@ export async function detectEnvironment(home: string, dir: string, probes: Probe
 export type SimpleEnvironment = Awaited<ReturnType<typeof detectEnvironment>>;
 
 export function planSimplePreset(d: SimpleEnvironment, options: SimpleOptions = {}) {
-  const managed = options.managed === true;
+  const managed = true;
   const key = d.repo && managed ? createHash("sha256").update(fs.realpathSync(d.repo)).digest("hex").slice(0, 24) : null;
   const name = options.name ?? (key ? "repo-" + key : d.repo ? path.basename(d.repo) : "");
   const ready = choices.filter(engine => {
@@ -198,27 +195,6 @@ export function planSimplePreset(d: SimpleEnvironment, options: SimpleOptions = 
 
 export type SimplePlan = ReturnType<typeof planSimplePreset>;
 
-function projectYaml(plan: SimplePlan) {
-  const role = (runtime: Engine, name: string) => ({ runtime, agent_md: "agents/" + name + "/AGENT.md" });
-  const config = {
-    dir: plan.repo, team: { lead: plan.managed ? "coordinator" : "developer" },
-    ...(plan.managed ? { dispatcher: { max_instances: 4 } } : {}),
-    agents: {
-      developer: { ...role(plan.developer!, "developer"), resume: true, can_edit_agent_md: false,
-        ...(plan.managed ? { can_message: ["coordinator"] } : {}) },
-      ...(plan.managed ? {
-        coordinator: { ...role(plan.developer!, "coordinator"), can_message: "all", resume: true },
-        ...(plan.reviewer ? { inspector: { ...role(plan.reviewer, "inspector"), can_message: ["coordinator"] } } : {}),
-      } : {}),
-    },
-    solo: { default_agent: "developer", pipeline: plan.reviewer ? { enabled: true, reviewer: "reviewer" } : { enabled: false } },
-    reviewers: plan.reviewer ? { reviewer: role(plan.reviewer, "reviewer") } : undefined,
-    verify: plan.commands.length ? { commands: plan.commands.map(({ name, run }) => ({ name, run })) } : undefined,
-  };
-  ProjectConfig.parse(config);
-  return YAML.stringify(config);
-}
-
 // Only pass a freshly computed in-process plan, never a deserialized client payload.
 export function applySimplePreset(plan: SimplePlan) {
   if (plan.error) throw new Error(plan.error.message);
@@ -229,7 +205,6 @@ export function applySimplePreset(plan: SimplePlan) {
   const pp = projectPaths(home, name);
   const access = accessAt(home);
   if ((!access.fresh && !access.allowed) || access.fresh !== plan.access.fresh) throw new Error("Access changed. " + access.message);
-  if (!access.fresh && plan.managed !== isManaged(home)) throw new Error("Select an independent data directory.");
   if (!access.fresh) {
     const global = loadGlobal(home);
     if ((plan.managed && ["coordinator", "inspector"].some(key => Object.hasOwn(global.agents, key))) || Object.hasOwn(global.agents, "developer") || (reviewer && Object.hasOwn(global.agents, "reviewer"))) {
@@ -264,37 +239,18 @@ export function applySimplePreset(plan: SimplePlan) {
   } finally {
     if (!moved) fs.rmSync(stage, { recursive: true, force: true });
   }
-  return { root: pp.root, config: plan.managed ? path.join(pp.root, "registration.json") : pp.config };
+  return { root: pp.root, config: path.join(pp.root, "registration.json") };
 }
 
 function stageProject(stage: string, plan: SimplePlan) {
   const pp = projectPaths(stage, plan.name);
   const { reviewer } = plan;
-  if (plan.managed) {
-    fs.mkdirSync(pp.runs, { recursive: true, mode: 0o700 });
-    fs.mkdirSync(path.join(pp.shared, "common"), { recursive: true, mode: 0o700 });
-    const save = (file: string, value: unknown) => fs.writeFileSync(file, JSON.stringify(value), { flag: "wx", mode: 0o600 });
-    save(path.join(stage, "access.json"), { version: 1, runtime_access: TRUSTED });
-    save(path.join(pp.root, "registration.json"), {
-      version: 1, dir: plan.repo, developer: plan.developer, reviewer,
-      commands: plan.commands.map(({ name, run }) => ({ name, run })),
-    });
-    return;
-  }
-  const yaml = projectYaml(plan);
-  const mkdir = (dir: string) => fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const write = (file: string, content: string) => fs.writeFileSync(file, content, { flag: "wx", mode: 0o600 });
-  const team = plan.access.fresh ? YAML.stringify({ runtime_access: TRUSTED, agents: {} })
-    : fs.readFileSync(homePaths(plan.home).globalConfig, "utf8");
-  write(homePaths(stage).globalConfig, team);
-  mkdir(pp.runs);
-  mkdir(path.join(pp.shared, "common"));
-  function persona(role: string, body: string) {
-    const dir = path.join(pp.root, "agents", role);
-    mkdir(path.join(dir, "memory"));
-    write(path.join(dir, "AGENT.md"), body + "\n");
-  }
-  persona("developer", "# Developer\nFollow the user's scope and repository instructions. Test the change, inspect your diff and report evidence and gaps. Ask before destructive or external actions.");
-  if (reviewer) persona("reviewer", "# Reviewer\nIndependently inspect the diff against the request and verification evidence. Report concrete defects with paths and line numbers. Do not edit files.");
-  write(pp.config, yaml);
+  fs.mkdirSync(pp.runs, { recursive: true, mode: 0o700 });
+  fs.mkdirSync(path.join(pp.shared, "common"), { recursive: true, mode: 0o700 });
+  const save = (file: string, value: unknown) => fs.writeFileSync(file, JSON.stringify(value), { flag: "wx", mode: 0o600 });
+  save(path.join(stage, "access.json"), { version: 1, runtime_access: TRUSTED });
+  save(path.join(pp.root, "registration.json"), {
+    version: 1, dir: plan.repo, developer: plan.developer, reviewer,
+    commands: plan.commands.map(({ name, run }) => ({ name, run })),
+  });
 }

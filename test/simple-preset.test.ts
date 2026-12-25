@@ -6,7 +6,6 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { resolveProject } from "../src/config.js";
 import { resolveCallAgent } from "../src/call.js";
 import { validateProject } from "../src/validate.js";
-import { GLOBAL_TEAM_YAML, initHome, addProject } from "../src/scaffold.js";
 import { planWorkspace } from "../src/worktree.js";
 import { TRUSTED } from "../src/schema.js";
 import { detectEnvironment, planSimplePreset, applySimplePreset } from "../src/simple-preset.js";
@@ -14,6 +13,7 @@ import { detectEnvironment, planSimplePreset, applySimplePreset } from "../src/s
 let root: string, repo: string, home: string, env: NodeJS.ProcessEnv;
 beforeEach(() => {
   root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "simple-")));
+  vi.stubEnv("AGENT_LYCEUM_CONFIG_HOME", path.join(root, "config"));
   repo = path.join(root, "repo #1");
   home = path.join(root, "home");
   env = { PATH: process.env.PATH, HOME: root, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" };
@@ -32,7 +32,7 @@ esac
 `, {mode:0o700});
   env.PATH = root + path.delimiter + env.PATH;
 });
-afterEach(() => fs.rmSync(root, {recursive:true,force:true}));
+afterEach(() => { vi.unstubAllEnvs(); fs.rmSync(root, {recursive:true,force:true}); });
 function commitManifest() {
   execFileSync("git", ["-C",repo,"add","-A"], {env});
   execFileSync("git", ["-C",repo,"-c","user.name=t","-c","user.email=t@example.org","commit","-qm","manifest"], {env});
@@ -88,9 +88,9 @@ it("discloses committed lifecycle and rejects changes before publication",async(
   expect(fs.existsSync(home)).toBe(false);
 });
 
-it.each([false,true])("recovers from first persona ENOSPC, existing=%s",async existing=>{
-  const team=path.join(home,"team.yaml");
-  const prior="runtime_access: "+TRUSTED+"\n# preserve\n";
+it.each([false,true])("recovers from registration ENOSPC, existing=%s",async existing=>{
+  const team=path.join(home,"access.json");
+  const prior=JSON.stringify({version:1,runtime_access:TRUSTED});
   if(existing){
     fs.mkdirSync(home);
     fs.writeFileSync(team,prior);
@@ -98,7 +98,7 @@ it.each([false,true])("recovers from first persona ENOSPC, existing=%s",async ex
   const plan=planSimplePreset(await detect(),options);
   const write=fs.writeFileSync;
   const spy=vi.spyOn(fs,"writeFileSync").mockImplementation((file,data,opts)=>{
-    if(String(file).endsWith("/AGENT.md")) throw Object.assign(new Error("ENOSPC"),{code:"ENOSPC"});
+    if(String(file).endsWith("/registration.json")) throw Object.assign(new Error("ENOSPC"),{code:"ENOSPC"});
     write(file,data,opts);
   });
   try { expect(()=>applySimplePreset(plan)).toThrow("ENOSPC"); }
@@ -172,7 +172,7 @@ it("plans without writes, refuses without consent, creates a validated Solo and 
   expect(p.pipeline).toMatchObject({enabled:true,reviewer:"reviewer"});
   expect(resolveCallAgent(home,"reviewer","demo").runtime).toBe("claude-code");
   expect(p.verify?.commands.map(c=>c.run)).toEqual(["npm run typecheck","npm test"]);
-  const file=path.join(home,"projects/demo/project.yaml");
+  const file=path.join(home,"projects/demo/registration.json");
   fs.writeFileSync(file,"preserve");
   expect(()=>applySimplePreset(plan)).toThrow();
   expect(fs.readFileSync(file,"utf8")).toBe("preserve");
@@ -196,29 +196,13 @@ it("distinguishes absent, signed out and unknown, never silently substitutes a r
   expect(planSimplePreset(d,options).error?.code).toBe("runtime_missing");
 });
 
-it("leaves plain init and Team add unchanged and refuses to grant trust or weaken isolation in an existing home",async()=>{
-  initHome(home);
-  const file=path.join(home,"team.yaml");
-  expect(fs.readFileSync(file,"utf8")).toBe(GLOBAL_TEAM_YAML);
-  const old = path.join(root,"legacy");
-  fs.mkdirSync(old);
-  addProject(home,"old",old);
-  const p=resolveProject(home,"old");
-  expect(validateProject(p).ok).toBe(true);
-  expect(Object.keys(p.agents)).toHaveLength(3);
-  for(const content of [GLOBAL_TEAM_YAML,"runtime_access: require-read-isolation\n"]){
-    fs.writeFileSync(file,content);
-    const plan=planSimplePreset(await detect(),options);
-    expect(plan.error?.code).toBe("consent_required");
-    expect(()=>applySimplePreset(plan)).toThrow();
-    expect(fs.readFileSync(file,"utf8")).toBe(content);
-  }
-  fs.writeFileSync(file,"runtime_access: "+TRUSTED+"\n");
-  const plan=planSimplePreset(await detect(),{...options,developer:"claude-code",reviewer:"codex"});
-  expect(plan.error).toBeUndefined();
-  applySimplePreset(plan);
-  expect(resolveCallAgent(home,"reviewer","demo").runtime).toBe("codex");
-  expect(fs.readFileSync(file,"utf8")).toBe("runtime_access: "+TRUSTED+"\n");
+it("refuses a missing access receipt without reading settings from Data", async()=>{
+  fs.mkdirSync(home);
+  fs.writeFileSync(path.join(home, "team.yaml"), "runtime_access: "+TRUSTED);
+  const plan=planSimplePreset(await detect(),options);
+  expect(plan.error?.code).toBe("consent_required");
+  expect(()=>applySimplePreset(plan)).toThrow();
+  expect(fs.readdirSync(home)).toEqual(["team.yaml"]);
 });
 
 it("avoids enabling a delivery pipeline without verify and never grants access on preview",async()=>{
@@ -237,8 +221,8 @@ it("avoids enabling a delivery pipeline without verify and never grants access o
 it("refuses a non-repo and refuses stale plans after isolation is requested",async()=>{
   expect(planSimplePreset(await detectEnvironment(home,root,{env}),options).error?.code).toBe("usage");
   const plan=planSimplePreset(await detect(),options);
-  fs.mkdirSync(home);
-  fs.writeFileSync(path.join(home,"team.yaml"),"runtime_access: require-read-isolation\n");
+  fs.mkdirSync(path.join(root,"config"));
+  fs.writeFileSync(path.join(root,"config","preferences.yaml"),"runtime_access: require-read-isolation\n");
   expect(()=>applySimplePreset(plan)).toThrow();
   expect(fs.existsSync(path.join(home,"projects"))).toBe(false);
 });

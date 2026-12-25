@@ -37,7 +37,7 @@ import { printRun } from "./run-print.js";
 import { exitCodeForOutcome, RUNTIMES, type Runtime } from "./schema.js";
 import { absPath, assertName, NAME_RE, projectPaths, resolveHome } from "./paths.js";
 import { applySimplePreset, detectEnvironment, planSimplePreset, SimplePathError, type SimpleOptions } from "./simple-preset.js";
-import { addProject, initHome, removeProject } from "./scaffold.js";
+import { removeProject } from "./scaffold.js";
 import { buildRunReport, buildStatusReport, buildTaskListReport, formatMonitor, formatRunDetail, formatStatusWithLog, formatTaskList, latestUnfinishedRun, listRuns, reopenCandidates, runIsAlive } from "./status.js";
 import { lintTaskContent, prepareTask, readTaskFile, taskMessageBody } from "./task.js";
 import { DETACHED_DIR, launchDetached, refusal, reserveRunName, takeDetachChild, type DetachChild, type FailInfo } from "./detach.js";
@@ -117,7 +117,7 @@ function loadProject(projectOpt: string | undefined): ResolvedProject {
       );
     }
   }
-  if (!fs.existsSync(projectPaths(h, name).config)) fail(`Project "${name}" is not registered in ${h}.`, 1, { code: "not_registered" });
+  if (!fs.existsSync(path.join(projectPaths(h, name).root, "registration.json"))) fail(`Project "${name}" is not registered in ${h}.`, 1, { code: "not_registered" });
   return resolveProject(h, name);
 }
 
@@ -158,27 +158,11 @@ async function simpleSetup(opts: PresetFlags, name?: string): Promise<void> {
 
 const init = program
   .command("init")
-  .description("Create the agent-lyceum home with a global agent library")
+  .description("Register a v1 project with bundled roles")
   .option("-y, --yes", "do not ask for confirmation of the home path")
   .option("--dir <repo>", "repository for the simple preset (default: current directory)")
   .option("--name <project>", "project name for the simple preset (default: repository name)")
-  .action(async (opts: PresetFlags & { yes?: boolean }, command: Command) => {
-    if (opts.preset) return simpleSetup(opts);
-    if (Object.keys(opts).some(key => key !== "yes")) command.error("These options require --preset simple.");
-    const h = home();
-    const explicit = program.opts().home || process.env.AGENT_LYCEUM_DATA_HOME;
-    if (!opts.yes && !explicit && !fs.existsSync(h) && process.stdin.isTTY) {
-      const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-      const ans = (await rl.question(`Create agent-lyceum home at ${h}? [Y/n] `)).trim().toLowerCase();
-      rl.close();
-      if (ans === "n" || ans === "no") fail("Aborted. Set AGENT_LYCEUM_DATA_HOME or pass --home to choose another location.");
-    }
-    const r = initHome(h);
-    console.log(`Home: ${r.home}`);
-    for (const f of r.created) console.log(`  created  ${path.relative(h, f)}`);
-    for (const f of r.skipped) console.log(`  kept     ${path.relative(h, f)}`);
-    console.log(`\nNext: agent-lyceum project add <name> --dir <your-repo>`);
-  });
+  .action(async (opts: PresetFlags) => simpleSetup(opts));
 presetOptions(init);
 
 const project = program
@@ -192,18 +176,9 @@ const project = program
   });
 project
   .command("add <name>")
-  .description("Register a project (config and context live in the home, not in the repo)")
+  .description("Register a v1 project")
   .requiredOption("--dir <repo>", "the repo agents will work in")
-  .action(async (name: string, opts: PresetFlags & { dir: string }, command: Command) => {
-    if (opts.preset) return simpleSetup(opts, name);
-    if (Object.keys(opts).some(key => key !== "dir")) command.error("These options require --preset simple.");
-    try {
-      const r = addProject(home(), name, opts.dir);
-      console.log(`Project "${name}" created: ${r.config}\nEdit it, then run: agent-lyceum doctor --project ${name}`);
-    } catch (e) {
-      fail((e as Error).message);
-    }
-  });
+  .action(async (name: string, opts: PresetFlags) => simpleSetup(opts, name));
 // The web coverage guard needs `project` to start its own statement, so the options are added afterwards.
 presetOptions(project.commands.find(c => c.name() === "add")!);
 project
@@ -1638,10 +1613,10 @@ program
       ];
       if (opts.setupOnly) {
         fs.writeFileSync(path.join(demo.dir, "task.md"), `${DEMO_TASK}\n`);
-        console.log(`Review the read risks in ${h}/team.yaml and opt in there before starting.\nRun the team yourself:\n  agent-lyceum --home ${h} run -p ${DEMO_PROJECT} --task-file ${path.join(demo.dir, "task.md")}\n\nThen:\n${next.map((l) => `  ${l}`).join("\n")}`);
+        console.log(`Confirm runtime access before starting.\nRun the team yourself:\n  agent-lyceum --home ${h} run -p ${DEMO_PROJECT} --task-file ${path.join(demo.dir, "task.md")}\n\nThen:\n${next.map((l) => `  ${l}`).join("\n")}`);
         return;
       }
-      fs.appendFileSync(path.join(h, "team.yaml"), `\nruntime_access: ${loadGlobal(home()).runtime_access}\n`);
+      fs.copyFileSync(path.join(home(), "access.json"), path.join(h, "access.json"), fs.constants.COPYFILE_EXCL);
       console.log(`Task for the lead:\n${DEMO_TASK.split("\n").map((l) => `  | ${l}`).join("\n")}\n`);
       // The real `run`, in a child: the demo shows exactly what a normal run does (progress, Ctrl-C, exit codes).
       const r = spawnSync(process.execPath, [...process.execArgv, process.argv[1]!, "--home", h, "run", DEMO_TASK, "-p", DEMO_PROJECT, "--name", "demo-slugify"], { stdio: "inherit", cwd: demo.repo });

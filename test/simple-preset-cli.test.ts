@@ -4,7 +4,6 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { resolveProject } from "../src/config.js";
-import { addProject, initHome } from "../src/scaffold.js";
 import { validateProject } from "../src/validate.js";
 
 const cli = [process.execPath, "--import", path.resolve("node_modules/tsx/dist/loader.mjs"), path.resolve("src/cli.ts")];
@@ -44,7 +43,7 @@ const snapshot = (dir: string) => fs.readdirSync(dir, { recursive: true, encodin
 it("previews from cwd, refuses without consent, applies project add once and keeps the files", () => {
   const flags = ["--preset", "simple", "--json", "--developer", "claude-code", "--reviewer", "codex"];
   const add = ["project", "add", "demo", "--dir", repo, ...flags];
-  const plan = JSON.parse(invoke(["init", ...flags, "--dry-run"]));
+  const plan = JSON.parse(invoke(["init", "--name", "demo", ...flags, "--dry-run"]));
   expect(plan).toMatchObject({ name: "demo", repo, developer: "claude-code", reviewer: "codex", error: { code: "consent_required" } });
   expect(plan.commit).toBe(execFileSync("git", ["-C", repo, "rev-parse", "HEAD"], { env, encoding: "utf8" }).trim());
   expect(plan.manifestMismatch).toBe(false);
@@ -52,7 +51,7 @@ it("previews from cwd, refuses without consent, applies project add once and kee
   expect(JSON.parse(invoke(add, 1)).error.code).toBe("consent_required");
   expect(fs.existsSync(home)).toBe(false);
   const apply = [...add, "--accept-runtime-access"];
-  expect(JSON.parse(invoke(apply))).toMatchObject({ config: path.join(home, "projects/demo/project.yaml"), accepted: true });
+  expect(JSON.parse(invoke(apply))).toMatchObject({ config: path.join(home, "projects/demo/registration.json"), accepted: true });
   const p = resolveProject(home, "demo");
   expect(validateProject(p).ok).toBe(true);
   expect(p.defaultSoloAgent).toBe("developer");
@@ -101,17 +100,16 @@ for (const command of [["init"], ["project", "add", "demo"]]) {
 }
 
 it("rejects bad options as one JSON error before writing", () => {
-  for (const args of [["--preset", "bad"], ["--preset", "simple", "--developer", "other"], ["--preset", "simple", "--reviewer", "other"], ["--dry-run"], ["--preset", "simple", "--developer"]]) {
+  for (const args of [["--preset", "bad"], ["--preset", "simple", "--developer", "other"], ["--preset", "simple", "--reviewer", "other"], ["--bad-option"], ["--preset", "simple", "--developer"]]) {
     expect(JSON.parse(invoke(["init", "--json", ...args], 1)).error.code).toBe("usage");
   }
   expect(fs.existsSync(home)).toBe(false);
 }, 20000);
 
-it("keeps plain CLI scaffolding identical to the original functions", () => {
-  const expected = path.join(root, "expected");
-  initHome(expected);
-  addProject(expected, "demo", repo);
-  invoke(["init"]);
-  invoke(["project", "add", "demo", "--dir", repo]);
-  expect(snapshot(home)).toEqual(snapshot(expected));
+it("requires runtime consent for default initialization and writes only v1 data", () => {
+  expect(JSON.parse(invoke(["init","--json"], 1)).error.code).toBe("consent_required");
+  expect(fs.existsSync(home)).toBe(false);
+  const result = JSON.parse(invoke(["init","--json","--accept-runtime-access"]));
+  expect(result.name).toMatch(/^repo-[a-f0-9]{24}$/);
+  expect(snapshot(home).map(([file]) => file)).toEqual(["access.json", "projects/" + result.name + "/registration.json"]);
 }, 15000);

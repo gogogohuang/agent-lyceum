@@ -150,7 +150,11 @@ describe("review submit (C-L2)", () => {
   it("refuses when the policy cannot be read even with otherwise valid reports", () => {
     const t = make();
     t.override({ submit: submitted });
-    fs.renameSync(path.join(t.fx.env.home, "projects/demo/project.yaml"), path.join(t.fx.env.root, "saved.yaml"));
+    const file = path.join(t.fx.env.root, "answers.json");
+    const resolved = JSON.parse(fs.readFileSync(file, "utf8")).resolved;
+    delete resolved.stdout.values["solo.pipeline.enabled"];
+    delete resolved.stdout.values["verify.cross_runtime"];
+    t.override({resolved});
     expect(submit(t).out.error?.code).toBe("source_unreadable");
     expect(submits(t)).toEqual([]);
   });
@@ -252,7 +256,7 @@ describe("review submit (C-L2)", () => {
 
 describe("with the real CLI and a scripted stand-in for the reviewer's runtime", { timeout: 120_000 }, () => {
   it("not reviewed, submitted, deliverable; a second submit is refused", () => {
-    const t = make((st) => states.completed(st), { teamRun: true, reviewerRuntime: "claude-code" });
+    const t = make((st) => states.completed(st), { teamRun: true, crossRuntime: false, reviewerRuntime: "claude-code" });
     const { root, home, repo } = t.fx.env;
     const bin = path.join(root, "bin");
     fs.mkdirSync(bin);
@@ -260,7 +264,7 @@ describe("with the real CLI and a scripted stand-in for the reviewer's runtime",
     const calls = path.join(root, "script.json");
     fs.writeFileSync(calls, JSON.stringify({ calls: [{ agent: "fe-member", result: "Fine.\nREVIEW_VERDICT: pass" }] }));
     const tsx = pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href;
-    const env = cleanEnv({ HOME: root, PWD: repo, AGENT_LYCEUM_DATA_HOME: home, FAKE_SCRIPT: calls, PATH: `${bin}:${process.env.PATH}`, LYCEUM_CLI_JSON: JSON.stringify([process.execPath, "--import", tsx, path.join(here, "..", "src", "cli.ts")]) });
+    const env = cleanEnv({ HOME: root, PWD: repo, AGENT_LYCEUM_DATA_HOME: home, AGENT_LYCEUM_CONFIG_HOME: t.fx.env.config, FAKE_SCRIPT: calls, PATH: `${bin}:${process.env.PATH}`, LYCEUM_CLI_JSON: JSON.stringify([process.execPath, "--import", tsx, path.join(here, "..", "src", "cli.ts")]) });
     const go = (name: string, ...args: string[]) => {
       const r = spawnSync(process.execPath, [script(name), ...args], { cwd: repo, encoding: "utf8", env });
       return { code: r.status, out: parseOne(r.stdout, r.stderr) };

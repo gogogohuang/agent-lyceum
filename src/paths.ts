@@ -55,12 +55,8 @@ export function assertName(kind: string, name: string): void {
   }
 }
 
-export function isManaged(home: string): boolean {
-  return fs.existsSync(path.join(home, "access.json"));
-}
-
 export function projectWorktrees(project: {home: string; name: string; paths: {root: string}}): string {
-  return isManaged(project.home) ? path.join(project.home, "worktrees", project.name) : path.join(project.paths.root, "worktrees");
+  return path.join(project.home, "worktrees", project.name);
 }
 
 export interface HomePaths {
@@ -73,11 +69,10 @@ export interface HomePaths {
 }
 
 export function homePaths(home: string): HomePaths {
-  const managed = isManaged(home);
-  const settings = managed ? configRoot() : home;
+  const settings = configRoot();
   return {
     home,
-    globalConfig: path.join(settings, managed ? "preferences.yaml" : "team.yaml"),
+    globalConfig: path.join(settings, "preferences.yaml"),
     globalAgentsDir: path.join(settings, "agents"),
     globalSkillsDir: path.join(settings, "skills"),
     projectsDir: path.join(home, "projects"),
@@ -101,7 +96,7 @@ export interface ProjectPaths {
 export function projectPaths(home: string, project: string): ProjectPaths {
   const root = path.join(home, "projects", project);
   const shared = path.join(root, "shared");
-  const settings = isManaged(home) ? path.join(configRoot(), "projects", project) : root;
+  const settings = path.join(configRoot(), "projects", project);
   return {
     root,
     config: path.join(settings, "project.yaml"),

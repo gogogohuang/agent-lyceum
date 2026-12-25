@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { WAKE_ECONOMY_SECTION, buildSoloSystemPrompt, buildSystemPrompt, buildUserPrompt } from "../src/prompt.js";
 import { bindRunProject } from "../src/run-store.js";
-import { GLOBAL_TEAM_YAML } from "../src/scaffold.js";
+import { GLOBAL_TEAM_YAML } from "./custom-team.js";
 import { makeEnv, write, type TestEnv } from "./helpers.js";
 
 let env: TestEnv;

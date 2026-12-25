@@ -1,11 +1,21 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
+import { addProject } from "../src/scaffold.js";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
-import { makeEnv, write } from "./helpers.js";
+import { write } from "./helpers.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
+function packageEnv() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "package-test-"));
+  const repo = path.join(root, "repo");
+  const home = path.join(root, "data");
+  fs.mkdirSync(repo);
+  addProject(home, "demo", repo);
+  return { root, home, repo, cleanup: () => fs.rmSync(root, { recursive: true, force: true }) };
+}
 const standalone = path.join(root, "packages/lyceum-ctx-tool");
 
 function run(command: string, args: string[], cwd: string, env?: NodeJS.ProcessEnv) {
@@ -18,11 +28,11 @@ function output(result: ReturnType<typeof run>): string {
 }
 
 it("builds the published CLI and loads its web assets and version from the package root", () => {
-  const env = makeEnv();
+  const env = packageEnv();
   try {
     const pkg = path.join(env.root, "package with spaces");
     fs.mkdirSync(pkg);
-    for (const file of ["package.json", "tsconfig.json", "cli.ts", "src", "skills/lyceum"]) {
+    for (const file of ["package.json", "tsconfig.json", "cli.ts", "src", "defaults", "skills/lyceum"]) {
       fs.cpSync(path.join(root, file), path.join(pkg, file), { recursive: true });
     }
     const shared = "packages/lyceum-ctx-tool/src/core";
@@ -72,7 +82,7 @@ console.log(buildEvalSnapshot(resolveProject(process.argv[1], 'demo')).lyceum_ve
 }, 60_000);
 
 it("ships standalone JavaScript, declarations, documentation and license without the runtime app", () => {
-  const env = makeEnv();
+  const env = packageEnv();
   try {
     const pkg = path.join(env.repo, "packages/lyceum-ctx-tool");
     fs.mkdirSync(pkg, { recursive: true });
@@ -109,3 +119,17 @@ it("ships standalone JavaScript, declarations, documentation and license without
     env.cleanup();
   }
 }, 60_000);
+
+it.each(["dist/src/adopt-data.js", "dist/src/adopt-data.d.ts", "skills/lyceum/references/storage.md", "skills/lyceum/scripts/migrate-home.mjs"])("rejects retired artifact %s before npm install", file => {
+  const env = packageEnv();
+  try {
+    write(path.join(env.root, "package", file), "stale");
+    const tgz = path.join(env.root, "injected.tgz");
+    output(run("tar", ["-czf", tgz, "package/" + file], env.root, { COPYFILE_DISABLE: "1" }));
+    const check = run(process.execPath, ["scripts/check-pack.mjs", "--installed", "--tarball", tgz], root);
+    expect(check.status).not.toBe(0);
+    expect(check.stderr).toContain("Retired migration artifact: " + file);
+  } finally {
+    env.cleanup();
+  }
+});

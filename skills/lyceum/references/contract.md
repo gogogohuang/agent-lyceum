@@ -12,7 +12,7 @@ Read one JSON object from stdout. Exit 0 carries data. Exit 1 carries error with
 - launch.source reads issue metadata without dispatch. launch.match returns candidates and exact, likely or none. launch.reconcile reads status by name.
 - launch.run and launch.resume return accepted, mode, agent, state, log, pid, commands and receipt (lookup or core). Resume includes followup_delivered. Use status for current evidence. No acceptance receipt implies deliverability.
 - When help advertises both --detach and --json, Core returns schema_version 1, ok, status, home, project, run_id and name. Accepted adds mode, agent, state, pid and log. Failure statuses include failed, lock_conflict, cancelled and unknown. Preview uses a detached process and checks the unique name in status. Polling defaults to 1000 ms for 90000 ms plus CLI latency (--poll-ms and --wait-ms).
-- Local files under LYCEUM_SKILL_STATE_DIR or XDG_STATE_HOME/lyceum-skill (default ~/.local/state/lyceum-skill) locate launches and guard against duplicate content. Protect these files like the source task. Core owns all run state.
+- Local files under the v1 Data directory (logs/skill) locate launches and guard against duplicate content. Protect these files like the source task. Core owns all run state.
 
 ## Errors
 

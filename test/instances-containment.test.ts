@@ -10,7 +10,7 @@ import { memoryDirs, writePolicy } from "../src/policy.js";
 import { loadRunState } from "../src/run-store.js";
 import { PARALLEL_SECTION, buildSystemPrompt, buildUserPrompt } from "../src/prompt.js";
 import { bindRunProject } from "../src/run-store.js";
-import { LEAD_PARALLEL_HINT } from "../src/scaffold.js";
+import { LEAD_PARALLEL_HINT } from "./custom-team.js";
 import { setFaultHook } from "../src/message-store.js";
 import { journal, snapshotTree, logEvents, newWorld, OK, resume, run, send, pendingOf, type Script, type World } from "./instances-harness.js";
 import type { WakeInput } from "../src/adapters/index.js";

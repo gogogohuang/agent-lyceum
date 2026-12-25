@@ -16,7 +16,7 @@ import { activeRecordsBytes, effectiveActive, listRecords, RECORD_KINDS, RECORDS
 import { git, isGitRepo } from "./worktree.js";
 
 import { acquireProjectLock } from "./project-lock.js";
-import { canonicalPath, homePaths, isInside, NAME_RE } from "./paths.js";
+import { canonicalPath, isInside, NAME_RE } from "./paths.js";
 import { parsePersonaMeta } from "./persona.js";
 
 export type Layer = "project" | "global";
@@ -74,7 +74,7 @@ export function targetsFor(project: ResolvedProject, opts: { layer: Layer; agent
   const reviewers = new Set([...Object.keys(raw.reviewers ?? {}), ...(project.pipeline.reviewer ? [project.pipeline.reviewer] : []), ...reviewerNames(project)]);
   const names = opts.agent ? [opts.agent] : [...new Set([...Object.keys(project.agents), ...reviewers])];
   const targets: MemoryTarget[] = [];
-  const root = opts.layer === "project" ? project.paths.agentsDir : homePaths(project.home).globalAgentsDir;
+  const root = path.join(opts.layer === "project" ? project.paths.root : project.home, "memory");
   for (const name of names) {
     if (!NAME_RE.test(name) || (!Object.hasOwn(project.agents, name) && !reviewers.has(name))) throw new Error(`No agent "${name}" in project ${project.name}.`);
     const member = Object.hasOwn(project.agents, name);

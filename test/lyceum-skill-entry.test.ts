@@ -218,7 +218,7 @@ describe("project.mjs resolve (A-AC2, AB-L1)", () => {
     expect(box.starts()).toEqual([]);
   });
 
-  it("reads the Solo default from project.yaml when the CLI does not report it, and never mistakes another key for it", () => {
+  it("ignores project.yaml in Data when the resolved default is absent", () => {
     box.configure({ values: TEAM });
     const cfg = path.join(box.home, "projects", "demo", "project.yaml");
     fs.mkdirSync(path.dirname(cfg), { recursive: true });
@@ -226,8 +226,8 @@ describe("project.mjs resolve (A-AC2, AB-L1)", () => {
       fs.writeFileSync(cfg, yaml);
       return resolve().json.data.launch;
     };
-    expect(agentWith("solo:\n  pipeline: { enabled: true }\n  default_agent: dev # why\nagents:\n")).toMatchObject({ mode: "solo", agent: "dev" });
-    expect(agentWith('solo: { pipeline: { enabled: true }, default_agent: "qa" }\n')).toMatchObject({ mode: "solo", agent: "qa" });
+    expect(agentWith("solo:\n  pipeline: { enabled: true }\n  default_agent: dev # why\nagents:\n")).toMatchObject({ mode: "team", needs_team_consent: true });
+    expect(agentWith('solo: { pipeline: { enabled: true }, default_agent: "qa" }\n')).toMatchObject({ mode: "team", needs_team_consent: true });
     expect(agentWith("# solo:\n#   default_agent: dev\nother:\n  default_agent: dev\n")).toMatchObject({ mode: "team", needs_team_consent: true });
     expect(agentWith("solo:\n  pipeline:\n    default_agent: dev\n")).toMatchObject({ mode: "team", needs_team_consent: true });
     expect(agentWith("solo:\n  default_agent: stranger\n")).toMatchObject({ mode: "team", needs_team_consent: true });

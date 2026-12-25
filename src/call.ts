@@ -142,7 +142,7 @@ export function resolveCallAgent(home: string, name: string, projectName?: strin
   if (!fs.existsSync(a.agentMd)) throw new ConfigError(`AGENT.md of "${name}" not found: ${a.agentMd}`);
   return {
     ...a,
-    memory: global ? { global: (listed ? alone() : a).memory.global ?? path.join(homePaths(home).globalAgentsDir, name, "memory") } : a.memory,
+    memory: global ? { global: (listed ? alone() : a).memory.global ?? path.join(home, "memory", name) } : a.memory,
     resume: false,
     resumeAcrossMail: false,
     canMessage: [],

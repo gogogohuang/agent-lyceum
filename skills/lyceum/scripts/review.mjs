@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { invocation } from "./cli-bootstrap.mjs";
-import { call, inProject, isObject, lastLines, needFlags, parse, Refusal, reviewPolicy, withCli } from "./status.mjs";
+import { call, inProject, isObject, lastLines, needFlags, parse, Refusal, withCli } from "./status.mjs";
 import { parseArgs } from "node:util";
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
@@ -131,7 +131,7 @@ async function readReviewers(ctx, run, lead) {
   const message = (subject, re) => checks.map((c) => (c?.subject === subject ? re.exec(String(c.message)) : null)).find(Boolean);
   const installed = new Set(doctor.runtimes.filter((r) => r?.binary === "found").map((r) => r.runtime));
   if (resolved.project !== ctx.project || doctor.project !== ctx.project) throw unreadable("The reviewer project");
-  const policy = resolved.values[run.solo_agent ? "solo.pipeline.enabled" : "verify.cross_runtime"] ?? reviewPolicy(ctx, Boolean(run.solo_agent));
+  const policy = resolved.values[run.solo_agent ? "solo.pipeline.enabled" : "verify.cross_runtime"];
   const requiresCross = Boolean(run.solo_agent) || policy === true;
 
   const wakes = Array.isArray(run.wakes) ? run.wakes : [];

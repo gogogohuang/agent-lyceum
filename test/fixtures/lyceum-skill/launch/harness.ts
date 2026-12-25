@@ -42,14 +42,14 @@ export function cleanEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv 
 
 export function sandbox(config: Record<string, unknown> = {}) {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "lyceum-skill-")));
-  const [home, repo, db, state] = ["home", "repo", "db", "state"].map((n) => path.join(dir, n)) as [string, string, string, string];
+  const [home, repo, db, state] = ["home", "repo", "db", "home/logs/skill"].map((n) => path.join(dir, n)) as [string, string, string, string];
   for (const d of [home, repo, path.join(db, "runs")]) fs.mkdirSync(d, { recursive: true });
   const configure = (next: Record<string, unknown>) => {
     config = { projects: [{ name: "demo", dir: repo }], values: SOLO, ...config, ...next };
     fs.writeFileSync(path.join(db, "config.json"), JSON.stringify(config));
   };
   configure({});
-  const env = cleanEnv({ AGENT_LYCEUM_DATA_HOME: home, FAKE_LYCEUM_DIR: db, LYCEUM_CLI_JSON: JSON.stringify([process.execPath, fake]), LYCEUM_SKILL_STATE_DIR: state });
+  const env = cleanEnv({ AGENT_LYCEUM_DATA_HOME: home, FAKE_LYCEUM_DIR: db, LYCEUM_CLI_JSON: JSON.stringify([process.execPath, fake]) });
   const parse = (code: number | null, stdout: string, stderr: string): Result => {
     if (stdout.trim().split("\n").length !== 1) throw new Error(`expected one JSON line, got:\n${stdout}\n${stderr}`);
     return { code, json: JSON.parse(stdout) as Envelope, stdout, stderr };
