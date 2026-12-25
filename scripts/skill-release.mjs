@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { lstatSync, readFileSync, readdirSync } from "node:fs";
+import { lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 
 const root = "skills/lyceum";
@@ -35,6 +35,11 @@ function compare(a, b) {
     if (left.length !== right.length) return left.length - right.length;
   }
   return 0;
+}
+
+export function increases(current, candidate) {
+  const from = parse(current), to = parse(candidate);
+  return !!from && !!to && compare(to, from) > 0;
 }
 
 function skillVersion(text, source) {
@@ -146,7 +151,7 @@ function check() {
 }
 
 try {
-  check();
+  if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) check();
 } catch (error) {
   console.error(error.code?.startsWith("ERR_PARSE_ARGS") ? "Usage error: " + error.message : "Skill release: " + error.message);
   process.exitCode = 1;

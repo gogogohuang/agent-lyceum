@@ -28,32 +28,68 @@ previous=$(git tag --list "$prefix*" --sort=-v:refname | grep -E "^${prefix}[0-9
 dist_tag=latest
 [[ $pre == 0 ]] || dist_tag=next
 
+# Even --prefer-online can fall back to stale data on a timeout.
+npm_view() (
+  cache=$(mktemp -d) || exit 1
+  trap 'rm -rf -- "$cache" || exit 1' EXIT
+  npm view "$@" --cache="$cache" --json --prefer-online --fetch-retries=0 --fetch-timeout=15000
+)
+
 # Only a successful package listing can establish absence. An npm error
 # (including 404) is not permission to create a tag or publish.
 check_registry() {
   local listing metadata
-  local options=(--json --prefer-online --fetch-retries=0 --fetch-timeout=15000)
-  listing=$(npm view "$package" name versions dist-tags "${options[@]}") || die "Cannot query npm versions for $package"
+  listing=$(npm_view "$package" name versions dist-tags) || die "Cannot query npm versions for $package"
   registry=$(jq -ser --arg v "$version" --arg channel "$dist_tag" '
     select(length == 1) | .[0]
     | select(.name == "agent-lyceum")
     | .versions as $versions | .["dist-tags"] as $tags
     | select(($versions | type) == "array" and ($versions | length) > 0
-      and all($versions[]; type == "string" and test("^[0-9]+[.][0-9]+[.][0-9]+([-+][0-9A-Za-z.+-]+)?$"))
+      and all($versions[]; type == "string" and test("^[0-9]+[.][0-9]+[.][0-9]+([-+][0-9A-Za-z.+-]+)?\\z"))
       and ($tags | type) == "object" and ($tags | has("latest"))
       and all($tags[]; . as $target | type == "string" and ($versions | index($target)) != null))
     | if ($versions | index($v)) == null then
-        select(all($tags[]; . != $v)) | "missing"
+        "missing:" + ($tags[$channel] // "")
       else
         select($tags[$channel] == $v and ($channel != "next" or $tags.latest != $v)) | "present"
       end
   ' <<< "$listing") || die "Invalid npm listing or wrong $dist_tag channel for $package@$version"
-  if [[ "$registry" == present ]]; then
-    metadata=$(npm view "$package@$version" name version dist "${options[@]}") || die "Cannot query npm integrity for $version"
+  if [[ "$registry" == missing:* ]]; then
+    target=${registry#missing:}
+    registry=missing
+    if [[ -n "$target" ]]; then
+      CURRENT="$target" CANDIDATE="$version" node --input-type=module -e '
+        import { increases } from "./scripts/skill-release.mjs";
+        if (!increases(process.env.CURRENT, process.env.CANDIDATE)) process.exitCode = 1;
+      ' || die "Cannot advance npm $dist_tag from $target to $version"
+    fi
+  else
+    metadata=$(npm_view "$package@$version" name version dist) || die "Cannot query npm integrity for $version"
     jq -se --arg v "$version" --arg sri "$sri" '
       length == 1 and (.[0] | .name == "agent-lyceum" and .version == $v and .dist.integrity == $sri)
     ' <<< "$metadata" > /dev/null || die "npm version or SHA512 integrity mismatch for $package@$version"
   fi
+}
+
+verify_release() {
+  local record
+  record=$(gh release view "$tag" --json tagName,isDraft,isPrerelease,body) || die "Cannot read Release $tag"
+  jq -se --arg tag "$tag" --argjson pre "$pre" --arg notes "$notes" '
+    length == 1 and (.[0] | .tagName == $tag and .isDraft == false and .isPrerelease == ($pre == 1)
+      and (.body | gsub("\r\n"; "\n") | . == $notes or startswith($notes + "\n")))
+  ' <<< "$record" > /dev/null || die "Conflicting Release metadata or migration notes for $tag"
+}
+
+# A failed view is ambiguous. Only a complete listing can prove absence.
+check_release() {
+  local releases
+  releases=$(gh release list --limit 1000 --json tagName) || die "Cannot list Releases for $tag"
+  release=$(jq -ser --arg tag "$tag" '
+    select(length == 1) | .[0]
+    | select(type == "array" and all(.[]; .tagName | type == "string" and length > 0))
+    | if length < 1000 then map(select(.tagName == $tag)) | select(length <= 1) | length else empty end
+  ' <<< "$releases") || die "Incomplete or ambiguous Release list for $tag"
+  if [[ "$release" == 1 ]]; then verify_release; fi
 }
 
 remote=$(git ls-remote --tags origin "refs/tags/$tag")
@@ -62,6 +98,15 @@ if [[ "$package" == agent-lyceum ]]; then
   sri="sha512-$(openssl dgst -sha512 -binary < "$tarball" | openssl base64 -A)"
   check_registry
   [[ "$registry" == missing || -n "$remote" ]] || die "Existing npm version without remote $tag"
+  notes="## Breaking migration — npm agent-lyceum@$version · Skill $skill
+Verified source commit: $verified
+
+The public CLI retains help, version and Skill management. Use the Lyceum Skill in Codex or Claude Code for former commands including init, project, run, resume, status, review, call, eval and tidy. Update external settings, scripts and automation that invoke those commands.
+
+- Install: npx agent-lyceum@$version skill install
+- Update: npx agent-lyceum@$version skill update
+- Recover: npx agent-lyceum@$version skill remove then npx agent-lyceum@$version skill install. Keep the same Lyceum Home, projects and Run IDs. Do not delete configuration or history."
+  check_release
 fi
 if [[ -n "$remote" ]]; then
   git fetch -q origin "refs/tags/$tag:refs/tags/$tag"
@@ -90,6 +135,11 @@ fi
 if [[ "$registry" == present ]]; then
   echo "$package@$version 已在 npm"
 else
+  if [[ "$package" == agent-lyceum ]]; then
+    initial=$target
+    check_registry
+    [[ "$registry" == missing && "$initial" == "$target" ]] || die "npm $dist_tag changed before publishing $version"
+  fi
   npm publish "$tarball" --provenance --access public --tag "$dist_tag"
   if [[ "$package" == agent-lyceum ]]; then
     check_registry
@@ -97,20 +147,20 @@ else
   fi
 fi
 
-if gh release view "$tag" > /dev/null 2>&1; then
+if [[ "$package" == agent-lyceum ]]; then
+  check_release
+elif gh release view "$tag" > /dev/null 2>&1; then
+  release=1
+else
+  release=0
+fi
+if [[ "$release" == 1 ]]; then
   echo "Release $tag 已存在"
 else
   args=(--verify-tag --title "$tag")
   [[ $pre == 0 ]] || args+=(--prerelease)
   if [[ "$package" == agent-lyceum ]]; then
-    args+=(--generate-notes --notes "## Breaking migration — npm agent-lyceum@$version · Skill $skill
-Verified source commit: $verified
-
-The public CLI retains help, version and Skill management. Use the Lyceum Skill in Codex or Claude Code for former commands including init, project, run, resume, status, review, call, eval and tidy. Update external settings, scripts and automation that invoke those commands.
-
-- Install: npx agent-lyceum@$version skill install
-- Update: npx agent-lyceum@$version skill update
-- Recover: npx agent-lyceum@$version skill remove then npx agent-lyceum@$version skill install. Keep the same Lyceum Home, projects and Run IDs. Do not delete configuration or history.")
+    args+=(--generate-notes --notes "$notes")
     [[ -z "$previous" ]] || args+=(--notes-start-tag "$previous")
   else
     # Generated notes would list every pull request of the repository. "Latest" stays with agent-lyceum.
@@ -119,5 +169,6 @@ The public CLI retains help, version and Skill management. Use the Lyceum Skill 
 $(git log --format='- %s' "${previous:+$previous..}$verified" -- "packages/$package")")
   fi
   gh release create "$tag" "${args[@]}"
+  if [[ "$package" == agent-lyceum ]]; then verify_release; fi
 fi
 echo "✅ 已發布 $tag"
