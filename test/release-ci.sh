@@ -81,9 +81,11 @@ done
 [[ "$(bash "$scripts/next-version.sh" minor ctx-v)" == 9.1.0 ]] || fail "next version: ctx-v counts its own tags"
 
 # 3. Release preflight and exact artifact handoff
+export REAL_NODE="$(command -v node)"
 node() {
   echo "node $*" >> "$box/log"
   case "$1" in
+    --input-type=module) "$REAL_NODE" "$@" ;;
     scripts/skill-release.mjs) [[ -z "${BLOCK:-}" ]] ;;
     scripts/check-pack.mjs)
       [[ "$2 $3" == "--installed --tarball" && -f "$4" ]] || return 90
@@ -102,9 +104,29 @@ npm() {
     pkg) : ;;
     view)
       [[ "$2" != lyceum-ctx-tool@* ]] || return 0
-      local state=${REGISTRY:-missing} channel=latest
+      local state=${REGISTRY:-missing} channel=latest cache="$HOME/.npm" arg target=${TARGET:-}
+      for arg in "$@"; do
+        [[ "$arg" != --cache=* ]] || cache=${arg#*=}
+      done
+      # A warm cache can silently supply stale data on timeout.
+      if [[ -d "$cache" && -z "$(ls -A "$cache")" && $(LC_ALL=C ls -ld "$cache") == drwx------* ]]; then
+        echo "$cache" >> "$box/caches"
+        touch "$cache/warm"
+        case "${OFFLINE:-}:$2" in
+          all:*|metadata:agent-lyceum@*) return 124 ;;
+          post:*) [[ ! -f "$box/published" ]] || return 124 ;;
+        esac
+      fi
+      if [[ -f "$box/listed" ]]; then target=${DRIFT:-$target}; fi
+      touch "$box/listed"
       if [[ -f "$box/published" ]]; then state=${AFTER:-match}; fi
       [[ "$VERSION" != *-* ]] || channel=next
+      if [[ "$state" == missing && -n "$target" ]]; then
+        [[ "$target" != timeout ]] || return 124
+        jq -nc --arg t "$target" --arg c "$channel" \
+          '{name:"agent-lyceum",versions:["1.10.0",$t],"dist-tags":{latest:"1.10.0",($c):$t}}'
+        return
+      fi
       case "$state" in
         timeout) return 124 ;;
         empty) return 0 ;;
@@ -117,6 +139,10 @@ npm() {
       if [[ "$*" == "view agent-lyceum@$VERSION version" ]]; then echo "$VERSION"; return; fi
       if [[ "$2" == agent-lyceum ]]; then
         [[ "$state" != wrong-channel ]] || channel=other
+        if [[ "$state" == also-latest ]]; then
+          jq -nc --arg v "$VERSION" '{name:"agent-lyceum",versions:[$v],"dist-tags":{latest:$v,next:$v}}'
+          return
+        fi
         jq -nc --arg v "$VERSION" --arg tag "$channel" \
           '{name:"agent-lyceum",versions:["1.10.0",$v],"dist-tags":{latest:"1.10.0",($tag):$v}}'
       else
@@ -137,8 +163,30 @@ npm() {
 gh() {
   echo "gh $*" >> "$box/log"
   case "$1 $2" in
-    "release view") [[ -n "${EXISTS:-}" ]] ;;
-    "release create") : ;;
+    "release list")
+      [[ "${EXISTS:-}" != unavailable ]] || return 1
+      if [[ "${EXISTS:-}" == malformed ]]; then echo '{}'; return; fi
+      if [[ -n "${EXISTS:-}" || -f "$box/created" ]]; then
+        jq -nc --arg t "v$VERSION" '[{tagName:$t}]'
+      else echo '[]'; fi ;;
+    "release view")
+      [[ "$3" != ctx-* && ( -n "${EXISTS:-}" || -f "$box/created" ) ]] || return 1
+      local kind=${EXISTS:-${CREATED:-yes}}
+      [[ "$kind" != unreadable ]] || return 1
+      jq -nc --arg tag "$3" --arg k "$kind" --rawfile notes "$box/notes" '
+        {tagName:$tag,isDraft:false,isPrerelease:($tag|contains("-")),body:($notes+"\n\nGenerated additions")}
+        | if $k=="draft" then .isDraft=true
+          elif $k=="wrong-tag" then .tagName="other"
+          elif $k=="flag" then .isPrerelease=(.isPrerelease|not)
+          elif $k=="empty" then .body=""
+          elif $k=="source" then .body |= sub("verified";"wrong")
+          elif $k=="skill" then .body |= sub("Skill 1";"Skill 2")
+          else . end' ;;
+    "release create")
+      [[ "$3" != ctx-* ]] || return 0
+      while [[ $# -gt 0 && "$1" != --notes ]]; do shift; done
+      printf '%s' "$2" > "$box/notes"
+      touch "$box/created" ;;
     *) return 99 ;;
   esac
 }
@@ -155,7 +203,17 @@ done
 grep -q '!inputs.dry_run' "$workflow" || fail "dry-run publishes"
 grep -Fq 'needs.package.outputs.sha256' "$workflow" || fail "missing digest"
 grep -Fq 'path: ${{ steps.pack.outputs.tarball }}' "$workflow" || fail "wildcard upload"
-clear_log() { : > "$box/log"; rm -f "$box/published"; }
+mkdir "$HOME/.npm"
+touch "$HOME/.npm/warm" "$box/notes" "$box/caches"
+clear_log() {
+  while IFS= read -r cache; do
+    [[ ! -e "$cache" ]] || fail "cache leaked: $cache"
+  done < "$box/caches"
+  [[ -z "$(sort "$box/caches" | uniq -d)" ]] || fail "cache reused"
+  : > "$box/caches"
+  : > "$box/log"
+  rm -f "$box/published" "$box/listed" "$box/created"
+}
 has() { grep -Fq -- "$1" "$box/log" || fail "missing $1"; }
 no_writes() {
   if grep -E '^(git (push|commit|tag v|fetch)|gh |npm (publish|pkg))' "$box/log"; then fail "unexpected mutation"; fi
@@ -193,6 +251,34 @@ REMOTE=yes PARENT=foreign reject publish
 if grep -Eq '^(git push|npm publish)' "$box/log"; then fail "foreign tag or moved main"; fi
 clear_log
 export SRI="sha512-$(openssl dgst -sha512 -binary < "$file" | openssl base64 -A)"
+# Collect independent failures before stopping.
+failures=0
+unsafe() {
+  clear_log
+  if publish > "$box/out" 2>&1 || grep -Eq '^(git push|npm publish|gh release create)' "$box/log"; then
+    echo "unsafe $1: $(grep -E '^(git push|npm publish|gh release create)' "$box/log" | cut -d' ' -f1-2 | tr '\n' ' ') $(tail -1 "$box/out")"
+    failures=$((failures+1))
+  fi
+}
+OFFLINE=all unsafe warm
+REMOTE=yes REGISTRY=match OFFLINE=metadata unsafe metadata
+for target in 1.12.0 1.11.0+alias 1.010.0; do TARGET=$target unsafe "latest=$target"; done
+for kind in draft wrong-tag flag empty source skill malformed unavailable unreadable; do EXISTS=$kind unsafe "release=$kind"; done
+[[ $failures == 0 ]] || fail "$failures unsafe retries"
+
+for drift in 1.10.2 1.12.0 timeout; do
+  clear_log
+  TARGET=1.10.1 DRIFT=$drift reject publish
+  has 'git push --atomic'
+  if grep -Eq 'npm publish|gh release create' "$box/log"; then fail "channel drift $drift"; fi
+done
+clear_log
+OFFLINE=post reject publish
+has "npm publish $file"
+if grep -q 'gh release create' "$box/log"; then fail "offline postpublish"; fi
+clear_log
+CREATED=source reject publish
+has 'gh release create'
 for state in different no-sri wrong-version wrong-channel timeout malformed empty unknown; do
   clear_log
   if REMOTE=yes REGISTRY=$state publish > "$box/out" 2>&1; then
@@ -210,7 +296,7 @@ for state in different no-sri wrong-version wrong-channel timeout malformed empt
   clear_log
   AFTER=$state reject publish
   has "npm publish $file"
-  if grep -q '^gh ' "$box/log"; then fail "notes after $state"; fi
+  if grep -q '^gh release create' "$box/log"; then fail "notes after $state"; fi
 done
 clear_log
 REMOTE=yes REGISTRY=match publish
@@ -228,7 +314,12 @@ for op in install update remove; do has "npx agent-lyceum@$VERSION skill $op"; d
 if grep -q 'git push' "$box/log"; then fail "retry pushed"; fi
 clear_log
 REMOTE=yes REGISTRY=match EXISTS=yes publish
+has 'gh release view'
 if grep -Eq 'npm publish|gh release create|git push' "$box/log"; then fail "duplicate"; fi
+for kind in draft wrong-tag flag empty source skill unavailable unreadable; do
+  REMOTE=yes REGISTRY=match EXISTS=$kind unsafe "retry=$kind"
+done
+[[ $failures == 0 ]] || fail "release collision"
 clear_log
 VERSION=1.11.0-beta.1
 reject publish
@@ -240,6 +331,19 @@ SHA256=$(awk -F= '/^sha256=/{print $2}' "$GITHUB_OUTPUT")
 publish
 has '--tag next'
 has '--prerelease'
+VERSION=1.11.0-rc.11
+: > "$GITHUB_OUTPUT"
+bash scripts/pack-release.sh
+file=$(awk -F= '/^tarball=/{print $2}' "$GITHUB_OUTPUT")
+SHA256=$(awk -F= '/^sha256=/{print $2}' "$GITHUB_OUTPUT")
+REMOTE=yes REGISTRY=also-latest unsafe prerelease-latest
+TARGET=1.11.0-rc.12 unsafe next
+[[ $failures == 0 ]] || fail "next regression"
+clear_log
+TARGET=1.11.0-rc.9 publish
+has '--tag next'
+has 'gh release view'
+[[ $(grep -c '^npm view ' "$box/log") -eq 4 && $(wc -l < "$box/caches") -eq 4 ]] || fail "private registry refresh"
 clear_log
 BLOCK=1 bash scripts/publish-release.sh lyceum-ctx-tool 9.1.0 "$file"
 has 'git tag ctx-v9.1.0'
