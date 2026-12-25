@@ -392,4 +392,70 @@ describe("context audit", { timeout: 60_000 }, () => {
     const report = one({ config, scopes: ["project"], tasks: Array.from({ length: 2100 }, (_, i) => `task ${i}`) });
     expect(report.tasks).toHaveLength(2100);
   });
+
+  it.runIf(process.platform === "darwin")("AC3: recognizes an excluded root under another path of the same directory", () => {
+    const marker = "ALIAS_MARKER_6642";
+    write(`docs/${marker}.md`, `${marker} text\n`);
+    const config: ContextConfig = {
+      version: 1, roots: { repo: ".", docs: `/System/Volumes/Data${cwd}/docs` },
+      sources: [
+        { id: "alias", kind: "rules", root: "repo", file: `docs/${marker}.md` },
+        { id: "hidden", kind: "memory", root: "docs", scope: "task" },
+      ],
+    };
+    expect(fs.statSync(config.roots.docs!).ino).toBe(fs.statSync(path.join(cwd, "docs")).ino);
+    const report = one({ config, scopes: ["project"] });
+    expect(JSON.stringify(report)).not.toContain(marker);
+    expect(report.diagnostics).toContainEqual(expect.objectContaining({ code: "scope_overlap", source: "alias" }));
+  });
+
+  it("does not let an excluded rules file supersede an admitted note", () => {
+    write("AGENTS.md", `# Rules\n\n${paragraph}\n`);
+    write("memory/a.md", `${paragraph}\n`);
+    write("memory/b.md", "---\nsupersedes: [a]\n---\nExcluded.\n");
+    const config: ContextConfig = {
+      version: 1, roots: { repo: ".", memory: "memory" },
+      sources: [
+        { id: "agents", kind: "rules", root: "repo", file: "AGENTS.md" },
+        { id: "notes", kind: "memory", root: "memory" },
+        { id: "secret", kind: "rules", root: "memory", file: "b.md", scope: "task" },
+      ],
+    };
+    expect(find(one({ config }), "duplicate_block")).toEqual([]);
+    expect(find(one({ config, scopes: ["project"] }), "duplicate_block")).toHaveLength(1);
+  });
+
+  it("says unknown when a path goes back through a directory that may be a symlink", () => {
+    fs.mkdirSync(path.join(scratch, "outside"));
+    fs.symlinkSync(path.join(scratch, "outside"), path.join(cwd, "linked"));
+    write("AGENTS.md", "See `linked/../gone.ts`, [up](linked/../gone.md) and [fine](./gone2.md).\n");
+    const report = one();
+    expect(find(report, "stale_path").map((finding) => finding.path)).toEqual(["./gone2.md"]);
+    expect(find(report, "path_unknown").map((finding) => finding.path)).toEqual(["linked/../gone.md", "linked/../gone.ts"]);
+  });
+
+  it("keeps both sides of a conflict when the locations are cut", () => {
+    write("AGENTS.md", "Owner: alice\n".repeat(30));
+    write("memory/release.md", "Owner: bob\n");
+    const [finding] = find(one(), "suspected_conflict");
+    expect(finding!.evidence).toHaveLength(20);
+    expect(new Set(finding!.evidence.map((item) => item.snippet))).toEqual(new Set(["Owner: alice", "Owner: bob"]));
+    expect(finding!.evidence.map((item) => item.file)).toContain("release.md");
+    expect(one().diagnostics).toContainEqual(expect.objectContaining({ code: "audit_truncated" }));
+  });
+
+  it("reports a missing required rule inside an excluded source by id only", () => {
+    const marker = "MISSING_MARKER_8812";
+    write("docs/note.md", "note\n");
+    const config: ContextConfig = {
+      version: 1, roots: { repo: ".", docs: "docs" },
+      sources: [
+        { id: "team", kind: "rules", root: "repo", file: `docs/${marker}.md`, required: true },
+        { id: "hidden", kind: "memory", root: "docs", scope: "task" },
+      ],
+    };
+    const report = one({ config, scopes: ["project"] });
+    expect(find(report, "required_rule_missing")).toMatchObject([{ certainty: "confirmed", sources: ["team"] }]);
+    expect(JSON.stringify(report)).not.toContain(marker);
+  });
 });

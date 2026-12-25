@@ -28,6 +28,8 @@ import {
 import {
   type AuthorizedRequest,
   type AuthorizedResult,
+  type Exclusion,
+  exclusionMatcher,
   runPinnedOperation,
   snapshotMemoryRoots,
   snapshotMemoryRootsDarwin,
@@ -231,8 +233,13 @@ export const MAX_SNAPSHOT_BYTES = 2 * 1024 * 1024;
 
 type WireNote = { rootIndex: number; rel: string; base64: string; truncated: boolean };
 
-/** Admits before the size limit: a note cut by it must still supersede the ones that stay. */
-function snapshotToWire(snapshot: MemorySnapshot, roots: readonly MemoryRoot[]) {
+/**
+ * Excluded files go first, so they neither supersede a note nor use up the size limit.
+ * Admission comes before that limit: a note cut by it must still supersede the ones that stay.
+ */
+function snapshotToWire(scanned: MemorySnapshot, roots: readonly MemoryRoot[], exclusion: Exclusion) {
+  const excluded = exclusionMatcher(exclusion);
+  const snapshot = { ...scanned, files: scanned.files.filter((file) => !excluded(file.path)) };
   const { notes, skips } = admittedNotes(snapshot);
   const admitted = new Set(notes.map((note) => note.path));
   let bytes = 0;
@@ -252,17 +259,17 @@ function snapshotToWire(snapshot: MemorySnapshot, roots: readonly MemoryRoot[]) 
 }
 
 /** The admitted notes of the bounded memory scanner, without indexes, through the helper on macOS. */
-export function snapshotAuthorizedNotes(roots: readonly MemoryRoot[]): MemorySnapshot {
+export function snapshotAuthorizedNotes(roots: readonly MemoryRoot[], exclusion: Exclusion): MemorySnapshot {
   let wire: ReturnType<typeof snapshotToWire> | undefined;
   if (process.platform === "darwin") {
-    const raw = callHelper({ snapshot: roots });
+    const raw = callHelper({ snapshot: roots, exclusion });
     try {
       wire = raw ? JSON.parse(raw) as typeof wire : undefined;
     } catch {
       // A partial response is an I/O error.
     }
   } else {
-    wire = snapshotToWire(snapshotMemoryRoots(roots), roots);
+    wire = snapshotToWire(snapshotMemoryRoots(roots), roots, exclusion);
   }
   if (!wire) return { indexes: [], files: [], scanTruncated: true, skips: { io: 1 } };
   const files = wire.files.flatMap(({ rootIndex, rel, base64, truncated }) => {
@@ -328,14 +335,16 @@ function helperMain(): void {
   } catch {
     process.exit(2);
   }
-  let input: { snapshot?: MemoryRoot[]; operations?: AuthorizedRequest[]; operation?: AuthorizedRequest; roots?: MemoryRoot[]; keywords?: string[]; names?: string[]; settings?: MemoryRetrievalSettings; evalRules?: Partial<MemoryRetrievalRules> };
+  let input: { snapshot?: MemoryRoot[]; exclusion?: Exclusion; operations?: AuthorizedRequest[]; operation?: AuthorizedRequest; roots?: MemoryRoot[]; keywords?: string[]; names?: string[]; settings?: MemoryRetrievalSettings; evalRules?: Partial<MemoryRetrievalRules> };
   try {
     input = JSON.parse(raw) as typeof input;
   } catch {
     process.exit(2);
   }
   if (input.snapshot) {
-    process.stdout.write(JSON.stringify(snapshotToWire(snapshotMemoryRootsDarwin(input.snapshot), input.snapshot)));
+    if (!input.exclusion) process.exit(2);
+    const snapshot = snapshotMemoryRootsDarwin(input.snapshot);
+    process.stdout.write(JSON.stringify(snapshotToWire(snapshot, input.snapshot, input.exclusion)));
     return;
   }
   if (input.operations) {

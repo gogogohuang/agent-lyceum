@@ -163,7 +163,7 @@ Reports what `lyceum-ctx-tool` would select for one or more representative tasks
 | `optional_over_budget` | confirmed | The budget leaves optional items out (`bytes.limit`, `bytes.excluded`) |
 | `duplicate_block` | confirmed | The same paragraph or list block, after whitespace and bullet normalization, appears more than once across admitted rules and memory. Blocks under 40 characters are ignored. |
 | `stale_path` | confirmed | A referenced file does not exist |
-| `path_unknown` | needs_review | A referenced path cannot be checked: it leaves the authorized roots, crosses a symlink, changes while it is read, or a memory note names it and no rules or environment root stands for the repository |
+| `path_unknown` | needs_review | A referenced path cannot be checked: it leaves the authorized roots, crosses a symlink, goes back through a directory (`a/../b`), changes while it is read, or a memory note names it and no rules or environment root stands for the repository |
 | `suspected_conflict` | needs_review | Two files have the same heading, or the same `label: value` label, with different content. Neither side is assumed right. |
 
 Findings are ordered by the code order above, then task, path and location. A path reference is a Markdown link target or an inline code path that contains a `/`, ends in a file extension and is not a URL, anchor, glob, placeholder, command or absolute path. It is looked up next to the file that names it and under the roots of admitted rules and environment sources, without following symlinks.

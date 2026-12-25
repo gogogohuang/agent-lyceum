@@ -19,6 +19,7 @@ import {
 import { compareContextItemIds } from "./core/context-select.js";
 import { MAX_SNAPSHOT_BYTES, runAuthorizedOperations, snapshotAuthorizedNotes } from "./core/memory-retrieval-darwin.js";
 import { noteBody } from "./core/memory-retrieval.js";
+import { type Exclusion, exclusionMatcher, fileKey } from "./core/memory-retrieval-fs.js";
 import { cutUtf8 } from "./core/utf8.js";
 import type { ContextDiagnostic } from "./core.js";
 import { resolve } from "./index.js";
@@ -183,7 +184,24 @@ function headingTitle(line: string): string {
 
 const LABEL = /^\s*(?:(?:[-*+]|\d{1,9}[.)])\s+)?(?:\*\*)?([\p{L}\p{N}][\p{L}\p{N} _/-]{0,39}?)(?:\*\*)?\s*(?::|：)(?:\*\*)?\s+(\S.*)$/u;
 
-function conflicts(documents: readonly Document[]): AuditFinding[] {
+/** At most `MAX_EVIDENCE` entries that still show two files with different text, then as many other texts as fit. */
+function conflictEvidence(group: Located[], cut: (limit: string) => void): AuditEvidence[] {
+  if (group.length <= MAX_EVIDENCE) return group.map((entry) => entry.at);
+  cut(`${MAX_EVIDENCE} locations per finding`);
+  const file = ({ at }: Located) => JSON.stringify([at.source, at.file]);
+  const sorted = [...group].sort((a, b) => compareEvidence(a.at, b.at));
+  // Two texts and two files are given, so one of these is a differing pair.
+  const first = sorted[0]!;
+  const otherFile = sorted.find((entry) => file(entry) !== file(first))!;
+  const otherText = sorted.find((entry) => entry.text !== first.text)!;
+  const pair = otherFile.text !== first.text ? [first, otherFile]
+    : file(otherText) !== file(first) ? [first, otherText] : [otherText, otherFile];
+  const texts = new Map<string, Located>();
+  for (const entry of sorted) if (!texts.has(entry.text)) texts.set(entry.text, entry);
+  return [...new Set([...pair, ...texts.values(), ...sorted])].slice(0, MAX_EVIDENCE).map((entry) => entry.at);
+}
+
+function conflicts(documents: readonly Document[], cut: (limit: string) => void): AuditFinding[] {
   const headings: (Located & { key: string })[] = [];
   const labels: (Located & { key: string })[] = [];
   for (const document of documents) {
@@ -214,7 +232,7 @@ function conflicts(documents: readonly Document[]): AuditFinding[] {
   return [["heading", headings] as const, ["label", labels] as const].flatMap(([signal, entries]) =>
     groups(entries, differs).map(([key, group]): AuditFinding => ({
       code: "suspected_conflict", certainty: "needs_review", sources: sourceIds(group.map((entry) => entry.at)),
-      evidence: group.map((entry) => entry.at),
+      evidence: conflictEvidence(group, cut),
       reason: `Same ${signal} "${cutUtf8(Buffer.from(key), 80).toString("utf8")}" with different content; neither side is assumed right`,
     })));
 }
@@ -251,6 +269,12 @@ function splitCode(line: string): { code: string[]; prose: string } {
     i = close;
   }
   return { code, prose: prose + line.slice(from) };
+}
+
+/** `a/../b`: the reader never sees `a`, so a symlink there would go unnoticed. */
+function goesBack(target: string): boolean {
+  const parts = target.split("/");
+  return parts.lastIndexOf("..") > parts.findIndex((part) => part !== "." && part !== "..");
 }
 
 function references(document: Document) {
@@ -298,7 +322,7 @@ function stalePaths(documents: readonly Document[], repoRoots: readonly string[]
     });
     if (unchecked) cut(`${MAX_PATH_CHECKS} path checks`);
     // Only a Markdown link says it is relative to its own file. Other paths need a repository root to be judged.
-    const judged = !unchecked && checks.length > 0 && (reference.link || repoRoots.length > 0);
+    const judged = !unchecked && checks.length > 0 && !goesBack(reference.target) && (reference.link || repoRoots.length > 0);
     return { ...reference, checks, judged };
   });
   const results = runAuthorizedOperations(requests);
@@ -324,21 +348,12 @@ function stalePaths(documents: readonly Document[], repoRoots: readonly string[]
   return [...findings(missing, "stale_path"), ...findings(unknown, "path_unknown")];
 }
 
-/** Compared like the file system compares them on macOS, so an excluded file is not read under another spelling. */
-function folded(file: string): string {
-  return process.platform === "darwin" ? file.normalize("NFC").toLowerCase() : file;
-}
-
 /** Rules files and memory roots outside the admitted scopes. They stay unread even inside an admitted root. */
-function exclusion(all: readonly Source[], request: ContextRequest): (file: string) => boolean {
-  const denied = all.filter((source) => !allowed(request, source)).flatMap((source) => {
-    if (source.kind === "rules") return [{ path: folded(path.join(source.directory, source.file)), tree: false }];
-    // A file system root already ends in a separator.
-    return source.kind === "memory" ? [{ path: folded(path.join(source.directory, path.sep)), tree: true }] : [];
-  });
-  return (file) => {
-    const key = folded(file);
-    return denied.some((entry) => entry.tree ? key.startsWith(entry.path) : key === entry.path);
+function exclusion(all: readonly Source[], request: ContextRequest): Exclusion {
+  const denied = all.filter((source) => !allowed(request, source));
+  return {
+    files: denied.flatMap((source) => source.kind === "rules" ? [path.join(source.directory, source.file)] : []),
+    trees: denied.flatMap((source) => source.kind === "memory" ? [source.directory] : []),
   };
 }
 
@@ -352,13 +367,13 @@ function missingRule(source: Source, reason: string, file?: string): AuditFindin
   };
 }
 
-function readDocuments(all: readonly Source[], request: ContextRequest, denied: (file: string) => boolean,
+function readDocuments(all: readonly Source[], request: ContextRequest, excluded: Exclusion, denied: (file: string) => boolean,
   diagnostics: ContextDiagnostic[], cut: (limit: string) => void) {
   const documents: Document[] = [];
   const findings: AuditFinding[] = [];
   const seen = new Set<string>();
   const add = (source: Source, file: string, text: string, body: string) => {
-    const key = folded(path.join(source.directory, file));
+    const key = fileKey(path.join(source.directory, file));
     if (seen.has(key)) return; // Overlapping roots must not turn one file into its own duplicate.
     seen.add(key);
     const lines = body.split(/\r?\n/);
@@ -370,19 +385,21 @@ function readDocuments(all: readonly Source[], request: ContextRequest, denied: 
       if (source.required) findings.push(missingRule(source, "is excluded by the scope filter"));
       continue;
     }
-    if (denied(path.join(source.directory, source.file))) {
+    const read = readText(source, relativeComponents(source.file)!, MAX_FILE_BYTES);
+    const overlap = denied(path.join(source.directory, source.file));
+    const code = read.diagnostics[0]?.code;
+    if (source.required && code) {
+      const named = !overlap && NAMED_FAILURES.has(code);
+      findings.push(missingRule(source, `cannot be read completely (${code})`, named ? source.file : undefined));
+    }
+    if (overlap) {
       diagnostics.push({
         code: "scope_overlap", source: source.id, severity: "warning",
         message: `${source.id}: also belongs to a source the scope filter excludes, so it is counted in the budget but not audited`,
       });
       continue;
     }
-    const read = readText(source, relativeComponents(source.file)!, MAX_FILE_BYTES);
     diagnostics.push(...read.diagnostics);
-    const code = read.diagnostics[0]?.code;
-    if (source.required && code) {
-      findings.push(missingRule(source, `cannot be read completely (${code})`, NAMED_FAILURES.has(code) ? source.file : undefined));
-    }
     if (read.content !== undefined) {
       // Rules may open with frontmatter too; its keys are metadata, not instructions.
       const header = /^\uFEFF?---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/.exec(read.content)?.[0] ?? "";
@@ -398,14 +415,14 @@ function readDocuments(all: readonly Source[], request: ContextRequest, denied: 
     else diagnostics.push(issue(source, check.reason));
   }
   if (memory.length) {
-    const snapshot = snapshotAuthorizedNotes(memory.map((source) => ({ dir: source.directory, scope: source.scope })));
+    const snapshot = snapshotAuthorizedNotes(memory.map((source) => ({ dir: source.directory, scope: source.scope })), excluded);
     for (const [reason, count] of Object.entries(snapshot.skips)) {
       diagnostics.push({ code: reason, severity: "warning", message: `Memory search skipped ${count} (${reason})` });
     }
     if (snapshot.scanTruncated) cut(`the memory scan limits (${MAX_SNAPSHOT_BYTES} bytes of notes at most)`);
     for (const note of snapshot.files.sort((a, b) => compareContextItemIds(a.path, b.path))) {
       const source = memory.find((source) => source.scope === note.scope && path.join(source.directory, note.rel) === note.path);
-      if (!source || !validMemoryFile(note.rel) || denied(note.path)) continue;
+      if (!source || !validMemoryFile(note.rel) ) continue;
       const { buf, truncated } = note.read;
       if (truncated) cut("the per-note read limit");
       add(source, note.rel, buf.toString("utf8"), noteBody(buf, truncated));
@@ -487,7 +504,8 @@ export function audit(request: AuditRequest): AuditReport {
   }
   const state = loadContextConfig(request);
   const all = sources(state);
-  const denied = exclusion(all, request);
+  const excluded = exclusion(all, request);
+  const denied = exclusionMatcher(excluded);
   const diagnostics: ContextDiagnostic[] = [];
   const limits = new Set<string>();
   const cut = (limit: string) => limits.add(limit);
@@ -495,7 +513,7 @@ export function audit(request: AuditRequest): AuditReport {
   const selected = request.tasks.map((task) => selection(request, task, all, denied));
   // One task at a time: tasks times sources can exceed the arguments of one call.
   for (const task of selected) diagnostics.push(...task.diagnostics);
-  const { documents, findings } = readDocuments(all, request, denied, diagnostics, cut);
+  const { documents, findings } = readDocuments(all, request, excluded, denied, diagnostics, cut);
 
   for (const source of all) {
     if (source.required && source.kind === "environment") {
@@ -513,7 +531,7 @@ export function audit(request: AuditRequest): AuditReport {
   const repoRoots = [...new Set(all.filter((source) => source.kind !== "memory" && allowed(request, source))
     .map((source) => source.directory))];
   // Joined, not spread into push(): the number of findings is only bounded below.
-  const sorted = findings.concat(duplicates(documents), conflicts(documents), stalePaths(documents, repoRoots, cut)).sort(compareFindings);
+  const sorted = findings.concat(duplicates(documents), conflicts(documents, cut), stalePaths(documents, repoRoots, cut)).sort(compareFindings);
   if (sorted.length > MAX_FINDINGS) cut(`${MAX_FINDINGS} findings`);
   const kept = sorted.slice(0, MAX_FINDINGS);
   for (const finding of kept) {

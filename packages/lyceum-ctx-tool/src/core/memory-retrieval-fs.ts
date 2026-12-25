@@ -818,6 +818,50 @@ export function snapshotMemoryRootsDarwin(roots: readonly MemoryRoot[]): MemoryS
   }
 }
 
+/** Absolute paths that must stay out of a result although an admitted root contains them. */
+export interface Exclusion {
+  files: string[];
+  trees: string[];
+}
+
+/** Compared like the file system compares them on macOS, so an excluded file is not read under another spelling. */
+function foldedPath(file: string): string {
+  return process.platform === "darwin" ? file.normalize("NFC").toLowerCase() : file;
+}
+
+function identity(file: string, stat: typeof fs.lstatSync = fs.lstatSync): string | undefined {
+  try {
+    const { dev, ino } = stat(file, { bigint: true });
+    return `${dev}:${ino}`;
+  } catch {
+    return undefined;
+  }
+}
+
+/** One key per file, whatever path leads to it. */
+export function fileKey(file: string): string {
+  return identity(file) ?? foldedPath(file);
+}
+
+/** Matches by path and by file identity: one directory can have several paths, such as macOS firmlinks and bind mounts. */
+export function exclusionMatcher({ files, trees }: Exclusion): (file: string) => boolean {
+  if (!files.length && !trees.length) return () => false;
+  const keys = new Set(files.flatMap((file) => [foldedPath(file), fileKey(file)]));
+  const roots = new Set(trees.flatMap((dir) => [foldedPath(dir), identity(dir, fs.statSync as typeof fs.lstatSync) ?? foldedPath(dir)]));
+  const known = new Map<string, boolean>();
+  const inTree = (dir: string): boolean => {
+    let found = known.get(dir);
+    if (found === undefined) {
+      const parent = path.dirname(dir);
+      const id = identity(dir);
+      found = roots.has(foldedPath(dir)) || (id !== undefined && roots.has(id)) || (parent !== dir && inTree(parent));
+      known.set(dir, found);
+    }
+    return found;
+  };
+  return (file) => keys.has(foldedPath(file)) || keys.has(fileKey(file)) || inTree(path.dirname(file));
+}
+
 export type AuthorizedRequest =
   | { root: string; kind: "probe" | "environment" }
   | { root: string; kind: "read"; components: string[]; limit: number };

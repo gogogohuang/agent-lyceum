@@ -163,7 +163,7 @@ audit --task '修正重試上限' --task '撰寫版本說明'
 | `optional_over_budget` | confirmed | 預算排除了選用項目（`bytes.limit`、`bytes.excluded`） |
 | `duplicate_block` | confirmed | 同一段落或清單區塊（忽略空白與項目符號差異）在已納入的 rules 與 memory 中出現多次；少於 40 個字元的區塊忽略 |
 | `stale_path` | confirmed | 參照的檔案不存在 |
-| `path_unknown` | needs_review | 參照的路徑無法檢查：超出授權 root、經過 symlink、讀取期間發生變動，或只有 memory 筆記提到且沒有 rules 或 environment root 代表 repository |
+| `path_unknown` | needs_review | 參照的路徑無法檢查：超出授權 root、經過 symlink、經由目錄折返（`a/../b`）、讀取期間發生變動，或只有 memory 筆記提到且沒有 rules 或 environment root 代表 repository |
 | `suspected_conflict` | needs_review | 兩個檔案有相同標題或相同的 `label: value` 標籤，內容卻不同；不判定哪一方正確 |
 
 發現依上表代碼順序排列，再依任務、路徑與位置。路徑參照是指 Markdown 連結目標，或含 `/` 且以副檔名結尾的行內程式碼，並排除 URL、錨點、glob、預留位置、指令與絕對路徑。查找位置是寫出它的檔案所在目錄，以及已納入的 rules 與 environment 來源 root，不跟隨 symlink。
