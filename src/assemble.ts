@@ -5,9 +5,9 @@ import { readRegularFileCappedNoFollow } from "./fs-util.js";
 import { extractKeywords } from "./memory-retrieval.js";
 import fs from "node:fs";
 import path from "node:path";
-import { buildManifest, sha256Of, type BuiltManifest, type ManifestItemInput } from "./context-manifest.js";
+import { buildManifest, sha256Of, type BuiltManifest, type Exclusion, type ManifestItemInput } from "./context-manifest.js";
 import { PERSONA_SELECTION, parsePersonaMeta, scorePersonas, selectPersona, type PersonaInput, type PersonaMeta, type PersonaScore } from "./persona.js";
-import { discoverSkills, resolveSkills, type ResolvedSkill, type SkillRoot } from "./skills.js";
+import { discoverSkills, gateSkills, resolveSkills, type ResolvedSkill, type SkillRoot } from "./skills.js";
 
 export interface PersonaCandidate {
   name: string;
@@ -29,13 +29,17 @@ export interface AssembleInput {
   /** AGENTS.md / CLAUDE.md of the repo the agent works in: recorded when they exist. */
   instructionFiles: string[];
   /** The memory blocks that will be shown to the agent, exactly as placed in the prompt: `id` is what the context selector reports if it drops one. */
-  memories?: { id: string; source: string; scope: string; score: number; text: string }[];
+  memories?: { id: string; source: string; scope: string; /** Absent: excluded by the plan, and not found by this wake's search. */ score?: number; text: string; exclusion?: Exclusion }[];
+  /** The task is read-only and names no change to look at. */
+  noDiff?: boolean;
   /** `skills:` from the task file, and where skill folders live (project first). */
   taskSkills?: string[];
   skillRoots?: SkillRoot[];
 }
 export interface Assembled {
   manifest: BuiltManifest;
+  /** Found but left out, so a keyword match must not bring them back. */
+  excludedSkills: string[];
   /** Task skills first, then the chosen persona's; each name once. */
   skills: (ResolvedSkill & { reason: "task" | "persona" | "plan" })[];
   persona?: { inferred: boolean; name: string; agentMd: string; text: string; memoryDir: string };
@@ -225,7 +229,7 @@ export function assemble(i: AssembleInput): Assembled {
     items.push({ id: `persona:${chosen.name}`, kind: "persona", source: agentMd, sha256: sha256Of(shownText), reason: i.override ? "override" : i.plan?.source === "common-agent" ? "plan" : inferred ? "AGENT.md description" : "scope+keywords+memory", text: shownText });
   }
   for (const m of i.memories ?? []) {
-    items.push({ id: m.id, kind: "memory", source: m.source, sha256: sha256Of(m.text), reason: "retrieval", scope: m.scope, score: m.score, text: m.text });
+    items.push({ id: m.id, kind: "memory", source: m.source, sha256: sha256Of(m.text), reason: "retrieval", scope: m.scope, ...(m.score === undefined ? {} : { score: m.score }), text: m.text, ...(m.exclusion ? { exclusion: m.exclusion } : {}) });
   }
   // A persona's own skills only come with a persona that is actually loaded.
   const personaSkills = chosen && text !== undefined ? roleSkills({ ...chosen, text }, i.taskText, i.skillRoots ?? [], Boolean(i.taskSkills?.length || i.plan?.source === "common-agent"), warnings) : [];
@@ -234,8 +238,15 @@ export function assemble(i: AssembleInput): Assembled {
   const planned = i.plan?.source === "common-agent" ? i.plan.choice.skills : [];
   const skillNames = [...new Set([...(i.taskSkills ?? []), ...planned, ...personaSkills])];
   const resolved = resolveSkills(skillNames, i.skillRoots ?? []);
-  const skills = resolved.found.map((s) => ({ ...s, reason: taskSet.has(s.name) ? ("task" as const) : planned.includes(s.name) ? ("plan" as const) : ("persona" as const) }));
-  items.push(...skills.map(skillManifestItem));
+  const wantedSkills = resolved.found.map((s) => ({ ...s, reason: taskSet.has(s.name) ? ("task" as const) : planned.includes(s.name) ? ("plan" as const) : ("persona" as const) }));
+  const { loaded: skills, excluded } = gateSkills(wantedSkills, i.taskSkills ?? [], { exclude: i.plan?.choice.exclude, noDiff: i.noDiff });
+  // A skill the plan excluded stays on record although nothing asks for it this time.
+  const barred = (i.plan?.choice.exclude ?? []).filter((e) => e.id.startsWith("skill:") && !skillNames.includes(e.id.slice("skill:".length)));
+  for (const s of resolveSkills(barred.map((e) => e.id.slice("skill:".length)), i.skillRoots ?? []).found) {
+    const planned = barred.find((e) => e.source === s.file);
+    if (planned) excluded.push({ skill: { ...s, reason: "plan" }, exclusion: { stage: "plan", reason: planned.reason } });
+  }
+  items.push(...skills.map(skillManifestItem), ...excluded.map(({ skill, exclusion }) => ({ ...skillManifestItem(skill), exclusion })));
   if (i.plan) {
     for (const item of items) {
       item.plan_id = i.plan.plan_id;
@@ -252,7 +263,7 @@ export function assemble(i: AssembleInput): Assembled {
     missingSkills: resolved.missing,
     warnings,
   });
-  return { manifest, skills, ...(chosen && agentMd && text !== undefined ? { persona: { inferred, name: chosen.name, agentMd, text, memoryDir: path.join(chosen.dir, "memory") } } : {}) };
+  return { manifest, skills, excludedSkills: excluded.map((e) => e.skill.name), ...(chosen && agentMd && text !== undefined ? { persona: { inferred, name: chosen.name, agentMd, text, memoryDir: path.join(chosen.dir, "memory") } } : {}) };
 }
 
 /** Persona directories under `roots` (first root wins on a repeated name): every `<root>/<name>/AGENT.md`. */

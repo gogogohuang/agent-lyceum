@@ -2,6 +2,9 @@ import { cutUtf8, readFileCapped, readRegularFileCappedNoFollow, isRealDir } fro
 import path from "node:path";
 import { SOLO_COMMIT_RULE } from "./commit-block.js";
 import { REQUIRED_SECTIONS } from "./format.js";
+import { skillVersion, wholeVersion, type CallSource } from "./context-calls.js";
+import { sha256Of } from "./context-manifest.js";
+import { MAX_SKILL_BYTES, NO_DIFF_NOTE } from "./skills.js";
 import type { ResolvedAgent, ResolvedProject } from "./config.js";
 import { senderLabel, slotName } from "./instances.js";
 import type { Message } from "./mailbox.js";
@@ -12,7 +15,7 @@ import { checkEvidence, oldestPending, pendingProposals, PENDING_SHOWN, proposal
 import type { PrCandidate } from "./pr-comments.js";
 import { selectDelivery } from "../packages/lyceum-ctx-tool/src/core/context-delivery.js";
 import type { ContextItem, ContextSelection, ContextSource } from "../packages/lyceum-ctx-tool/src/core/context-select.js";
-import { activeRecordsBytes, buildRecordsView, effectiveActive, listRecords, RECORD_KINDS, RECORDS_BUDGET } from "./records.js";
+import { activeRecordsBytes, buildRecordsView, effectiveActive, listRecords, RECORD_KINDS, RECORDS_BUDGET, recordsViewParts, renderEntry } from "./records.js";
 import { commonFile, isReviewer, mayPropose, memoryDirs, outboxDir, ownAgentDirAllowed, projectAgentDir, proposalsDir, recordsKindDir, repoDirFor, sharedDir, sharedIndex } from "./policy.js";
 
 function memoryLabel(agent: ResolvedAgent, dir: string): string {
@@ -218,7 +221,18 @@ export function readPersona(agent: Pick<ResolvedAgent, "agentMd">): string {
   const read = readFileCapped(agent.agentMd, PERSONA_LIMIT);
   if (!read) return "";
   const text = read.text.trim();
-  return read.truncated ? `${text}\n\n[persona truncated at ${PERSONA_LIMIT} bytes]` : text;
+  return read.truncated ? `${text}${PERSONA_CUT}` : text;
+}
+const PERSONA_CUT = `\n\n[persona truncated at ${PERSONA_LIMIT} bytes]`;
+
+const cutAt = (limit: number, file: string) => ({ reason: `cut at ${limit} bytes`, version: wholeVersion(file) });
+
+/** A role text from {@link readPersona} as a call-record source; nothing for an empty one. */
+export function personaSource(name: string, file: string, persona: string): CallSource[] {
+  const cut = persona.endsWith(PERSONA_CUT) ? cutAt(PERSONA_LIMIT, file) : undefined;
+  const text = (cut ? persona.slice(0, -PERSONA_CUT.length) : persona).trim();
+  if (!text) return [];
+  return [{ id: `persona:${name}`, kind: "persona", required: true, version: cut ? cut.version : sha256Of(text), selected: true, text, ...(cut ? { loss: { stage: "limit" as const, reason: cut.reason } } : {}) }];
 }
 
 /** What the lead (or a solo agent) is told about the handoff notes: they are what a reopened task starts from. */
@@ -758,7 +772,7 @@ export interface UserPromptBuildOpts {
   /** The solo pipeline's persona choice for this task: its AGENT.md as read-only role guidance. */
   persona?: { name: string; source: string; text: string };
   /** Skills from the config's skill folders (the task's, then the persona's): shown in full, with the folder their scripts and references sit in. */
-  skills?: { name: string; dir: string; file: string; text: string; truncated: boolean }[];
+  skills?: { name: string; dir: string; file: string; text: string; truncated: boolean; noDiff?: true }[];
   /** The solo pipeline loads memory by retrieval instead of every MEMORY.md index. */
   skipMemoryIndex?: boolean;
   completionGate?: string;
@@ -771,6 +785,8 @@ export interface UserPromptBuildResult {
   /** Parts with every optional item kept (byte-identical to `parts` when the budget is null). */
   partsBeforeSelection: PromptSegment[];
   selection: ContextSelection;
+  /** For the call record: the sources placed outside the selector, with what a length limit cut. */
+  sources: CallSource[];
 }
 
 type UserPromptStep =
@@ -804,6 +820,11 @@ export function buildUserPromptWithSelection(
 ): UserPromptBuildResult {
   const budget = opts?.maxOptionalBytes ?? null;
   const steps: UserPromptStep[] = [];
+  const sources: CallSource[] = [];
+  /** `cut`: the limit that shortened `text`, and the digest of the whole source. */
+  const note = (id: string, kind: string, required: boolean, text: string, cut?: { reason: string; version: string | null }) => {
+    if (text) sources.push({ id, kind, required, version: cut ? cut.version : sha256Of(text), selected: true, text, ...(cut ? { loss: { stage: "limit", reason: cut.reason } } : {}) });
+  };
   const pushFixed = (...lines: AttrLine[]) => {
     if (lines.length) steps.push({ kind: "fixed", lines });
   };
@@ -816,6 +837,7 @@ export function buildUserPromptWithSelection(
   if (!common) commonLines.push({ source: "project", line: "(empty)" });
   else {
     commonLines.push({ source: "project", line: common.text.trim() });
+    note("common:COMMON.md", "rules", true, common.text.trim(), common.truncated ? cutAt(COMMON_LIMIT, commonFile(project)) : undefined);
     if (common.truncated) {
       commonLines.push({ source: "project", line: `\n[COMMON.md was truncated at ${COMMON_LIMIT} bytes — the lead should condense it.]` });
     }
@@ -828,13 +850,27 @@ export function buildUserPromptWithSelection(
     ["project_lessons", "lessons"],
   ] as const) {
     const view = buildRecordsView(project, kind, CONTEXT_LIMIT);
+    if (view) {
+      const { shown, rest } = recordsViewParts(listRecords(project, kind), CONTEXT_LIMIT);
+      for (const r of shown) note(`record:${kind}/${r.id}`, "record", false, r.text);
+      for (const r of rest) {
+        sources.push({ id: `record:${kind}/${r.id}`, kind: "record", required: false, version: sha256Of(renderEntry(r)), selected: true,
+          loss: { stage: "limit", reason: `over the ${CONTEXT_LIMIT} bytes for ${kind}: only its title is listed` } });
+      }
+    }
     if (view) pushFixed(...attrLines("project", ["", `<${tag}>`, view, `</${tag}>`])); // nothing recorded yet: no tag, no tokens
   }
 
   // Only the real lead decides proposals: a solo agent is the lead of a team of one and must not be told to (spec 30, D-02).
   if (agent.name === project.lead && !project.solo) pushFixed(...attrLines("project", pendingProposalLines(project)));
 
-  pushFixed(...attrLines("project", userTaskBlock(project, agent, unread, userTask?.text, userTask?.file, opts?.includeOriginalTask)));
+  const taskBlock = userTaskBlock(project, agent, unread, userTask?.text, userTask?.file, opts?.includeOriginalTask);
+  pushFixed(...attrLines("project", taskBlock));
+  if (taskBlock.length && userTask) {
+    const whole = userTask.text.trim();
+    const shown = cutUtf8(Buffer.from(whole, "utf8"), USER_TASK_LIMIT).toString("utf8");
+    note("task:original", "task", false, shown, shown === whole ? undefined : { reason: `cut at ${USER_TASK_LIMIT} bytes; the prompt names the file`, version: sha256Of(whole) });
+  }
 
   if (opts?.reviewTarget) {
     const { base, head } = opts.reviewTarget;
@@ -848,6 +884,7 @@ export function buildUserPromptWithSelection(
   }
 
   if (opts?.completionGate) {
+    note("protocol:completion-gate", "rules", true, opts.completionGate);
     pushFixed(...attrLines("project", ["", "<completion_gate>", opts.completionGate, "</completion_gate>"]));
   }
 
@@ -864,6 +901,7 @@ export function buildUserPromptWithSelection(
   const handoffFile = handoff ? sharedIndex(project) : undefined;
   const notes = handoffFile ? readCapped(handoffFile, HANDOFF_LIMIT) : undefined;
   if (handoffFile && notes?.text.trim()) {
+    note("handoff:MEMORY.md", "handoff", false, notes.text.trim(), notes.truncated ? cutAt(HANDOFF_LIMIT, handoffFile) : undefined);
     const handoffLines = attrLines("memory", ["", `<handoff_notes from="earlier segments of this task" file="${attr(handoffFile)}">`, notes.text.trim()]);
     if (notes.truncated) {
       handoffLines.push({ source: "memory", line: `\n[handoff index truncated at ${HANDOFF_LIMIT} bytes — the lead should condense it.]` });
@@ -874,6 +912,7 @@ export function buildUserPromptWithSelection(
 
   if (opts?.persona) {
     const { name, source, text } = opts.persona;
+    sources.push(...personaSource(name, source, text));
     pushFixed(
       ...attrLines("persona", [
         "",
@@ -885,12 +924,14 @@ export function buildUserPromptWithSelection(
   }
 
   for (const sk of opts?.skills ?? []) {
+    note(`skill:${sk.name}`, "skill", false, sk.text.trim(), sk.truncated ? { reason: `cut at ${MAX_SKILL_BYTES} bytes`, version: skillVersion(sk) } : undefined);
     pushFixed(
       ...attrLines("persona", [
         "",
         `<skill name="${attr(sk.name)}" source="${attr(sk.file)}" dir="${attr(sk.dir)}" note="a skill from the config's skill folder: follow it for this task; files it mentions are in dir">`,
         sk.text.trim(),
         ...(sk.truncated ? ["[skill truncated: read the file for the rest]"] : []),
+        ...(sk.noDiff ? [NO_DIFF_NOTE] : []),
         "</skill>",
       ]),
     );
@@ -904,6 +945,8 @@ export function buildUserPromptWithSelection(
     const content = ["", ...block].join("\n");
     const n = seenMemDirs.get(dir) ?? 0;
     seenMemDirs.set(dir, n + 1);
+    // Four lines only when the index was cut: tag, text, note, tag.
+    note(n === 0 ? `memory:${dir}` : `memory:${dir}#${n}`, "memory", true, block[1]!, block.length > 3 ? cutAt(MEMORY_INDEX_LIMIT, path.join(dir, "MEMORY.md")) : undefined);
     // Standing lessons: every memory index is required. Unique id if the same path is listed twice.
     pushItem(
       {
@@ -937,6 +980,10 @@ export function buildUserPromptWithSelection(
     const raw = Buffer.from(m.body, "utf8");
     const shown = cutUtf8(raw, Math.min(MAIL_BODY_LIMIT, remaining));
     remaining -= shown.length;
+    const cut = shown.length < raw.length;
+    if (cut && !shown.length) {
+      sources.push({ id: `mail:${m.meta.id}`, kind: "mail", required: false, version: sha256Of(m.body), selected: true, loss: { stage: "limit", reason: `no room left in the ${MAIL_BATCH_LIMIT} bytes for mail` } });
+    } else note(`mail:${m.meta.id}`, "mail", false, shown.toString("utf8"), cut ? { reason: `cut at ${shown.length} bytes; the prompt names the file`, version: sha256Of(m.body) } : undefined);
     const body =
       shown.length === raw.length
         ? m.body
@@ -984,7 +1031,7 @@ export function buildUserPromptWithSelection(
   const selection = { ...delivery, excluded: items.filter(item => dropped.has(item.id)) };
   const partsBeforeSelection = emitUserPromptSteps(steps, new Set(items.map(i => i.id)));
   const parts = emitUserPromptSteps(steps, new Set(selection.included.map((i) => i.id)));
-  return { parts, partsBeforeSelection, selection };
+  return { parts, partsBeforeSelection, selection, sources };
 }
 
 export function buildUserPromptParts(
