@@ -549,4 +549,20 @@ describe("context audit", { timeout: 60_000 }, () => {
     fs.rmSync(path.join(cwd, "memory/retry.md"));
     expect(find(one(), "suspected_conflict")[0]!.evidence.map((item) => item.snippet)).toEqual(["Use npm publish.", "Use pnpm publish."]);
   });
+
+  it("shows the difference after a long heading and multi-byte text", () => {
+    const heading = "## 正式環境發布流程與部署前檢查清單（所有服務皆適用）";
+    const body = "部署前務必確認所有單元測試和整合測試都已通過，並請值班工程師再次確認正式環境版本號，最後使用";
+    for (const repeat of [0, 1, 2, 3, 4]) {
+      const text = (tool: string) => `${heading}\n\n${"先備份。".repeat(repeat * 3)}${body} ${tool} publish。\n\nHost: ${"😀".repeat(repeat * 15)}${tool}\n`;
+      write("AGENTS.md", text("npm"));
+      write("memory/release.md", text("pnpm"));
+      const conflicts = find(one(), "suspected_conflict");
+      expect(conflicts).toHaveLength(2);
+      for (const { evidence } of conflicts) {
+        expect(evidence.map((item) => /p?npm/.exec(item.snippet!)?.[0])).toEqual(["npm", "pnpm"]);
+        expect(evidence.map((item) => item.snippet).join()).not.toContain("\uFFFD");
+      }
+    }
+  });
 });

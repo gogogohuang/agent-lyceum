@@ -189,7 +189,7 @@ function evidence(document: Document, startLine: number, lines: readonly string[
 
 type Located = { text: string; at: AuditEvidence };
 /** One side of a possible conflict, with the blocks its text comes from. */
-type Side = Located & { document: Document; parts: Pick<Block, "start" | "lines">[]; /** Columns before the compared text. */ skip?: number };
+type Side = Located & { document: Document; parts: Pick<Block, "start" | "lines">[]; /** Columns before the compared text. */ skip?: number; heading?: string };
 
 /** Groups by key and returns the groups `keep` accepts. */
 function groups<T extends Located>(entries: readonly (T & { key: string })[], keep: (group: T[]) => boolean): [string, T[]][] {
@@ -252,11 +252,16 @@ function showDifference(group: Side[]): void {
     const word = words[common];
     return { side, word: word ? { ...word, column: word.column + prefix } : words.at(-1)! };
   });
-  const near = MAX_SNIPPET_BYTES / 4;
-  if (places.every(({ word }) => !word.block && !word.row && word.column < near)) return;
+  // Bytes, like the snippet limit. The rest leaves room for the difference itself.
+  const fits = (...before: string[]) => Buffer.byteLength(before.join("\n")) <= MAX_SNIPPET_BYTES * 0.7;
+  if (places.every(({ side, word }) => {
+    const { lines } = side.parts[0]!;
+    return !word.block && fits(...(side.heading === undefined ? [] : [side.heading]), ...lines.slice(0, word.row),
+      lines[word.row]!.slice(0, word.column));
+  })) return;
   for (const { side, word } of places) {
     const { start, lines } = side.parts[word.block]!;
-    let from = word.column < near ? 0 : word.column - 20;
+    let from = fits(lines[word.row]!.slice(0, word.column)) ? 0 : word.column - 20;
     if (/[\uDC00-\uDFFF]/.test(lines[word.row]![from] ?? "")) from += 1;
     side.at = evidence(side.document, start + word.row, [lines[word.row]!.slice(from), ...lines.slice(word.row + 1)]);
   }
@@ -294,7 +299,7 @@ function conflicts(documents: readonly Document[], cut: (limit: string) => void)
         const body = section[0]!;
         // Blank lines and code may sit between a heading and its text, so the end comes from the text itself.
         const at = { ...evidence(document, block.start, [...block.lines, ...body.lines]), endLine: body.start + body.lines.length - 1 };
-        headings.push({ key: title, text: normalize(section.flatMap((part) => part.lines)), at, document, parts: section });
+        headings.push({ key: title, text: normalize(section.flatMap((part) => part.lines)), at, document, parts: section, heading: block.lines[0]! });
         continue;
       }
       for (const [at, line] of block.lines.entries()) {
