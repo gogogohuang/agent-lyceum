@@ -2,86 +2,52 @@
 // Finds an independent reviewer for a finished run and, only when authorised, submits one review of it.
 //   review.mjs candidates --run id [--project p]
 //   review.mjs submit     --run id --reviewer agent --authorized [--project p]
-// Common: [--home dir] [--cli-json '["agent-lyceum"]']. Prints one JSON object; see references/review.md.
+// Common: [--home dir] [--cli-json '["/trusted/bin/agent-lyceum"]']. Prints one JSON object; see references/review.md.
 // `submit` with `--authorized` is the only path here that calls a model.
 import { spawn } from "node:child_process";
-import fs from "node:fs";
-import os from "node:os";
-import { reviewPolicy } from "./status.mjs";
-import path from "node:path";
+import { invocation } from "./cli-bootstrap.mjs";
+import { call, inProject, isObject, lastLines, needFlags, parse, Refusal, reviewPolicy, withCli } from "./status.mjs";
 import { parseArgs } from "node:util";
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 const OPS = ["candidates", "submit"];
-const READ_TIMEOUT_MS = 180_000;
 const PERSON = "A person reviews the delivery and decides.";
 const FOLLOW_UP = "Send what has to change as a follow-up to the same run (references/resume.md); a new commit can be reviewed again.";
 
-class Refusal extends Error {
-  constructor(code, message, next, extra = {}) {
-    super(message);
-    this.code = code;
-    this.next = next;
-    this.extra = extra;
-  }
-}
 const usage = (message) => new Refusal("usage", message, ["review.mjs candidates --run <id>", "review.mjs submit --run <id> --reviewer <agent> --authorized"]);
 const unavailable = (reason, message, next, extra) => new Refusal("review_unavailable", message, next, { reason, ...extra });
 
 // ---- the CLI ----
 
-function call(ctx, args, { live = false } = {}) {
-  const [file, ...base] = ctx.command;
+function submitOnce(ctx, args) {
+  const {file, args: argv, env, cwd} = invocation(ctx.handle, args);
+  ctx.handle.retain();
   return new Promise((resolve) => {
-    const child = spawn(file, [...base, "--home", ctx.home, ...args], { shell: false, stdio: ["ignore", "pipe", "pipe"], env: ctx.env, ...(live ? {} : { signal: AbortSignal.timeout(READ_TIMEOUT_MS) }) });
+    const child = spawn(file, argv, { shell: false, stdio: ["ignore", "pipe", "pipe"], env, cwd });
     const out = [];
     const err = [];
     child.stdout.on("data", (c) => out.push(c));
-    child.stderr.on("data", (c) => {
-      err.push(c);
-      if (live) process.stderr.write(c);
-    });
-    // Stopping this script stops the review too; the CLI then records nothing.
+    child.stderr.on("data", c => err.push(c));
     const stop = (signal) => child.kill(signal);
-    if (live) for (const s of ["SIGINT", "SIGTERM"]) process.on(s, stop);
+    for (const s of ["SIGINT", "SIGTERM"]) process.on(s, stop);
     const end = (r) => {
-      if (live) for (const s of ["SIGINT", "SIGTERM"]) process.off(s, stop);
+      for (const s of ["SIGINT", "SIGTERM"]) process.off(s, stop);
       resolve(r);
     };
-    child.on("error", (error) => end({ code: null, stdout: "", stderr: error.message, missing: error.code === "ENOENT" }));
-    child.on("close", (code) => end({ code, stdout: Buffer.concat(out).toString("utf8"), stderr: Buffer.concat(err).toString("utf8") }));
+    let failed = false;
+    child.on("error", () => { failed = true; });
+    child.on("close", (code) => end({ code: failed ? null : code, stdout: Buffer.concat(out).toString("utf8"), stderr: Buffer.concat(err).toString("utf8") }));
   });
 }
 
-const parse = (text) => {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return undefined;
-  }
-};
-const isObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
-const inProject = (ctx) => (ctx.project ? ["-p", ctx.project] : []);
-const lastLines = (text) => text.trim().split("\n").slice(-6).join("\n").slice(0, 1500);
 const unreadable = (what) => new Refusal("source_unreadable", `${what} could not be read, so no review is started.`, ["Try again.", "Check the version of the CLI: 0.84.0 or newer is expected."]);
-
-async function connect(ctx) {
-  const r = await call(ctx, ["--version"]);
-  if (r.missing) throw new Refusal("cli_missing", `Cannot start ${ctx.command[0]}: ${r.stderr}`, ["Install Node.js 22 or newer (npx comes with it), or pass --cli-json with the command that starts agent-lyceum."]);
-  // Releases up to at least 0.84.0 have no --version: the version is then unknown, not an error.
-  ctx.cli = { command: ctx.command, version: r.code === 0 ? (/\d+\.\d+\.\d+\S*/.exec(r.stdout)?.[0] ?? null) : null };
-  for (const [sub, flags] of [[["status"], ["--json", "--task-id"]], [["review", "gate"], ["--json"]], [["review", "submit"], ["--reviewer"]], [["doctor"], ["--resolved", "--json"]]]) {
-    const help = await call(ctx, [...sub, "--help"]);
-    if (help.code !== 0 || [...flags, "--project"].some((f) => !help.stdout.includes(f))) throw new Refusal("unsupported_cli", `\`agent-lyceum ${sub.join(" ")}\` of this version lacks ${flags.join(", ")}.`, ["Use agent-lyceum 0.84.0 or newer, for example: npx --yes agent-lyceum@latest"]);
-  }
-}
 
 async function readRun(ctx, id) {
   const r = await call(ctx, ["status", "--task-id", id, "--json", ...inProject(ctx)]);
   if (r.code !== 0) {
     const text = lastLines(r.stderr) || `exit ${r.code}`;
     const code = /No project given|is not registered in/.test(text) ? "not_registered" : /matches several runs/.test(text) ? "ambiguous_run" : /Run ".*" not found/s.test(text) ? "run_not_found" : "cli_failed";
-    throw new Refusal(code, text, ["Find the project, home and run id first: status.mjs list"]);
+    throw new Refusal(code, "Unable to read the requested run.", ["Find the project, home and run id first: status.mjs list"]);
   }
   const report = parse(r.stdout);
   const run = report?.run;
@@ -108,9 +74,13 @@ const roleOf = (agent) => agent.split("--")[0];
 
 /** Every agent the project lists, sorted into those that may review this run and those that may not. */
 async function readReviewers(ctx, run, lead) {
-  const resolved = parse((await call(ctx, ["doctor", "--resolved", "--json", ...inProject(ctx)])).stdout);
+  const [config, checksResult] = await Promise.allSettled([
+    call(ctx, ["doctor", "--resolved", "--json", ...inProject(ctx)]),
+    call(ctx, ["doctor", "--json", ...inProject(ctx)]),
+  ]);
+  const resolved = config.status === "fulfilled" && parse(config.value.stdout);
+  const doctor = checksResult.status === "fulfilled" && parse(checksResult.value.stdout);
   if (!isObject(resolved?.values)) throw unreadable("The project's agents");
-  const doctor = parse((await call(ctx, ["doctor", "--json", ...inProject(ctx)])).stdout);
   if (!Array.isArray(doctor?.checks) || !Array.isArray(doctor.runtimes)) throw unreadable("The runtime and pipeline checks");
   const checks = doctor.checks;
   const message = (subject, re) => checks.map((c) => (c?.subject === subject ? re.exec(String(c.message)) : null)).find(Boolean);
@@ -232,13 +202,13 @@ async function submit(ctx, id, reviewer, authorized) {
     throw new Refusal("consent_required", `Submitting starts ${reviewer} on ${known.runtime} once, read-only. It reads the task and the committed change of run ${run.run_id}, sends them to that provider and uses its quota.`, ["Ask the user. After a yes, repeat the command with --authorized."], { candidates: who.available });
   }
 
-  const r = await call(ctx, ["review", "submit", run.run_id, "--reviewer", reviewer, ...inProject(ctx)], { live: true });
+  const r = await submitOnce(ctx, ["review", "submit", run.run_id, "--reviewer", reviewer, ...inProject(ctx)]);
   const started = /^Reviewing \S+ of run /m.test(r.stderr);
   if (r.code === 130) throw new Refusal("cancelled", "The review was cancelled; nothing was recorded.", ["Submit again only when the user asks for it."], { reviewer_started: started });
   if (r.code === null) throw new Refusal("launch_unknown", "The review process ended without an answer; a review may have been recorded.", ["Do not submit again yet. Check first: status.mjs gate --run " + run.run_id], { reviewer_started: started });
   if (r.code !== 0) {
-    const [, reason, detail] = [...r.stderr.matchAll(/^([a-z]+(?:-[a-z]+)*): (.+)$/gm)].filter((m) => m[1] !== "warning").at(-1) ?? [undefined, "refused", lastLines(r.stderr) || `exit ${r.code}`];
-    throw unavailable(reason, detail, [/^Next: (.+)$/m.exec(r.stderr)?.[1] ?? "Read the detail and decide with the user.", ...(started ? ["The reviewer was called and used quota: ask before submitting again."] : [])], { reviewer_started: started });
+    const reason = /^(retry-limit|no-verdict|no-findings|invalid-evidence|call-failed|inconsistent-verdict|voided|not-git|requirements-too-large|requirements-not-text|requirements-unreadable|no-run|not-committed|head-moved|verify-missing|verify-stale|runtime-policy|ledger-corrupt|reviewer-unknown|reviewer-is-implementer): /m.exec(r.stderr)?.[1] ?? "refused";
+    throw unavailable(reason, "Review failed (" + reason + ").", ["Check status.mjs gate --run " + run.run_id + " before considering another authorized review."], { reviewer_started: started });
   }
   const field = (name) => new RegExp(`^${name}: (.+)$`, "m").exec(r.stdout)?.[1] ?? null;
   const gate = await readGate(ctx, run.run_id);
@@ -252,51 +222,27 @@ async function submit(ctx, id, reviewer, authorized) {
 
 // ---- entry ----
 
-function options(argv, env) {
+function options(argv) {
   let parsed;
   try {
     parsed = parseArgs({ args: argv, allowPositionals: true, options: { ...Object.fromEntries(["run", "reviewer", "project", "home", "cli-json"].map((k) => [k, { type: "string" }])), authorized: { type: "boolean" } } });
-  } catch (e) {
-    throw usage(e.message);
+  } catch {
+    throw usage("Check the option names and values.");
   }
   const { values, positionals } = parsed;
   if (positionals.length !== 1 || !OPS.includes(positionals[0])) throw usage(`Give one of: ${OPS.join(", ")}.`);
-  for (const k of ["run", "reviewer", "project"]) if (values[k] !== undefined && !NAME.test(values[k])) throw usage(`--${k} is not a valid name: ${values[k]}`);
+  for (const k of ["run", "reviewer", "project"]) if (values[k] !== undefined && !NAME.test(values[k])) throw usage(`--${k} is not a valid name.`);
   if (!values.run) throw usage(`${positionals[0]} needs --run.`);
   if (positionals[0] === "submit" && !values.reviewer) throw usage("submit needs --reviewer.");
-  const command = parse(values["cli-json"] ?? env.LYCEUM_CLI_JSON ?? '["npx","--yes","agent-lyceum@latest"]');
-  if (!Array.isArray(command) || !command.length || !command.every((c) => typeof c === "string" && c)) throw usage("--cli-json must be a JSON array of strings.");
-  return { op: positionals[0], values, command };
+  return { op: positionals[0], values };
 }
 
-function homeOf(argv, env) {
-  const i = argv.indexOf("--home");
-  const given = (i >= 0 ? argv[i + 1] : argv.find((a) => a.startsWith("--home="))?.slice(7)) || env.AGENT_LYCEUM_HOME || path.join(os.homedir(), "agent-lyceum-config");
-  return path.resolve(given.replace(/^~(?=$|\/)/, os.homedir()));
-}
-
-async function main(argv, env) {
-  const ctx = { env, home: homeOf(argv, env), project: null, run_id: null, name: null, cli: null, command: [] };
-  let op = OPS.includes(argv[0]) ? argv[0] : null;
-  const envelope = (rest) => ({ schema: "lyceum-skill/1", ok: !rest.error, op: `review.${op ?? "unknown"}`, home: ctx.home, project: ctx.project, run_id: ctx.run_id, name: ctx.name, cli: ctx.cli, ...rest });
-  try {
-    const { values, command, ...o } = options(argv, env);
-    op = o.op;
-    ctx.command = command;
-    ctx.project = values.project ?? null;
-    const worker = /\/(?:projects\/[^/]+\/(?:runs|worktrees)|calls)\/\d{8}T\d+Z-[0-9a-f]+(?:\/|$)/;
-    if (env.AGENT_LYCEUM_AGENT || env.LYCEUM_BUILD_DIR || worker.test(fs.realpathSync(process.cwd()))) {
-      throw new Refusal("inside_worker", "A worker cannot start or steer reviews.", ["Run this from the project checkout outside the worker."]);
-    }
-    await connect(ctx);
-    const data = op === "candidates" ? await candidates(ctx, values.run) : await submit(ctx, values.run, values.reviewer, values.authorized === true);
-    return { code: 0, out: envelope({ data }) };
-  } catch (e) {
-    if (!(e instanceof Refusal)) return { code: 1, out: envelope({ error: { code: "cli_failed", message: String(e?.message ?? e), next: ["Report this as a problem of the skill."], candidates: [] } }) };
-    return { code: e.code === "usage" ? 2 : 1, out: envelope({ error: { code: e.code, message: e.message, next: e.next, candidates: [], ...e.extra } }) };
-  }
-}
-
-const { code, out } = await main(process.argv.slice(2), process.env);
+const { code, out } = await withCli("review", OPS, process.argv.slice(2), options, async (ctx, { op, values }) => {
+  await needFlags(ctx, ["status"], ["--json", "--task-id"]);
+  await needFlags(ctx, ["review", "gate"], ["--json"]);
+  await needFlags(ctx, ["review", "submit"], ["--reviewer"]);
+  await needFlags(ctx, ["doctor"], ["--resolved", "--json"]);
+  return op === "candidates" ? candidates(ctx, values.run) : submit(ctx, values.run, values.reviewer, values.authorized === true);
+});
 process.stdout.write(`${JSON.stringify(out, null, 2)}\n`);
 process.exitCode = code;

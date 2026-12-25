@@ -16,6 +16,13 @@ const kind = (() => {
   if (args[0] === "doctor") return has("--resolved") ? "resolved" : "doctor";
   return args[0];
 })();
+fs.appendFileSync(file + ".context", JSON.stringify({ cwd: process.cwd(), home: process.env.AGENT_LYCEUM_HOME, override: process.env.LYCEUM_CLI_JSON }) + "\n");
+if (process.env.PAIR && ["doctor", "resolved"].includes(kind)) {
+  fs.writeFileSync(file + "." + kind, "");
+  const other = file + (kind === "doctor" ? ".resolved" : ".doctor");
+  for (let i = 0; i < 100 && !fs.existsSync(other); i++) await new Promise(r => setTimeout(r, 10));
+  if (!fs.existsSync(other)) process.exit(1);
+}
 const a = answers[kind];
 if (!a) {
   process.stderr.write(`fake-cli: no answer for ${kind}\n`);

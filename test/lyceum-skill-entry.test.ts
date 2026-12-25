@@ -234,6 +234,14 @@ describe("project.mjs resolve (A-AC2, AB-L1)", () => {
   });
 });
 
+it.each(["--cwd", "--home"])("rejects ambiguous %s before project probes", flag => {
+  fs.mkdirSync(box.repo + "/deep");
+  fs.symlinkSync(box.repo + "/deep", box.dir + "/alias");
+  const r = resolve([flag, box.dir + "/alias/.."]);
+  expect(box.calls()).toEqual([]);
+  expect(r.json.error?.code).toBe("usage");
+});
+
 describe("shared behaviour", () => {
   it("returns inside_worker from a worker's environment or directory, before any CLI call (A-AC4, AB-L6)", () => {
     const id = RUN_A;
