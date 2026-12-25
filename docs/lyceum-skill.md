@@ -127,6 +127,12 @@ Keep credentials, private paths and unrelated conversation out of the request. T
 
 ## Solo, Team and consent
 
+Ask Lyceum to complete #123 or give a GitHub issue URL. The host reads the parent, children and acceptance criteria with gh. An explicit mode takes precedence. A self-contained task for one member uses Solo. Cross-role work or independent units in an Epic select Team even with a Solo default. Existing applicable approval is sufficient. Otherwise the host asks for Team consent only.
+
+The lead sends independent tasks separately. When capacity permits, multiple instances of one role work in distinct worktrees. Excess work queues during saturation or cooldown. Overlapping writes and dependent tasks run in sequence. Report concurrency only from observed runs.
+
+For other tasks use the following defaults.
+
 | Case | What happens |
 |---|---|
 | The project has one member, or `solo.default_agent` | Solo: one agent does the work. |
