@@ -92,7 +92,7 @@ async function approvedArchive(onTestFinished: (fn: () => void) => void) {
 }
 
 it("checks archived independent approval offline", async ({ onTestFinished }) => {
-  const { dir, cli, state, baseSha, ledger, entry, review, reply } = await approvedArchive(onTestFinished);
+  const { dir, cli, state } = await approvedArchive(onTestFinished);
   const result = cli(dir);
   expect(result.status, result.stdout + result.stderr).toBe(0);
   expect(JSON.parse(result.stdout)).toMatchObject({ status: "PASS", matrix: { review: { required: true, completed: true, approved: true } } });
@@ -106,7 +106,10 @@ it("checks archived independent approval offline", async ({ onTestFinished }) =>
     expect(blocked.status).toBe("BLOCKED");
     expect(blocked.blockers).toEqual(["evidence-probes-1.json: " + reason + " probe evidence"]);
   }
-  writeFileSync(sidecar, bytes);
+});
+
+it("blocks a changed archived approval offline", async ({ onTestFinished }) => {
+  const { dir, cli, baseSha, ledger, entry, review, reply } = await approvedArchive(onTestFinished);
   unlinkSync(review);
   expect(replay(dir).blockers.join()).toContain("review evidence");
   writeFileSync(review, reply);
