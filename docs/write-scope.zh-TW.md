@@ -33,10 +33,10 @@ agent 的 `sandbox`（`write`、`network`、`local_binding`、`unix_sockets`；�
 
 - **`write`** 把目錄加進該 agent 的寫入範圍，就是給 Claude `Edit` 規則、`allowWrite`、`--add-dir`、給 Codex `writable_roots`、以及給 Cursor `cli-config.json` 內 `Write(...)` 規則（`--workspace` 之外的路徑另加 `--add-dir`）的同一份清單。受保護路徑永遠不能加，例如：設定資料夾或 repo 內的任何位置、所有 `AGENT.md`、記憶資料夾、inbox 與 outbox、`COMMON.md`、紀錄資料夾、該 run 的資料、其他 agent 的 worktree 與 git 目錄、git common dir、worktrees 根目錄、repo 的 `CLAUDE.md`／`AGENTS.md`、`~/.claude`、`~/.codex`，以及它們的祖先。完整清單見[設定](configuration.zh-TW.md#sandbox-放寬)；被拒絕的 invocation 會記為 `sandbox-refused`，不重試。
 - **`unix_sockets`** 允許所列路徑下的 Unix socket **bind 與 connect**，不只是測試裡的 listen。該資料夾內的服務都連得到，所以不要把 Docker、ssh-agent 之類的 socket 放進去。只有 Claude Code 有作用；Codex 與 Cursor 什麼都不會得到，`doctor` 會警告。
-- **`local_binding`**（只有 Claude Code）允許在**任何本機 IP**（不只 loopback）bind 與接受連入連線，以及連出到 localhost 上的服務。它不是「只在 localhost 提供服務」。依 Claude Code 文件，它在 Linux 上無效果（[sandboxing](https://code.claude.com/docs/en/sandboxing)）。它不涵蓋 Unix socket。
-- **`network`**：Claude Code 逐網域；Codex 全有全無（列任何網域就開放所有主機）；Cursor **未套用**（目前不會送出任何網路設定，所以什麼都不會開放；`doctor` 顯示「not applied by cursor」）。
+- **`local_binding`**（Claude Code，以及 macOS 上的 Codex）允許在**任何本機 IP**（不只 loopback）bind 與接受連入連線，以及連出到 localhost 上的服務。它不是「只在 localhost 提供服務」。依 Claude Code 文件，它在 Linux 上無效果（[sandboxing](https://code.claude.com/docs/en/sandboxing)）。它不涵蓋 Unix socket。
+- **`network`**：Claude Code 逐網域；Codex 在 macOS 透過[權限 profile](configuration.zh-TW.md#sandbox-放寬)逐網域，其他平台全有全無（列任何網域就開放所有主機）；Cursor **未套用**（目前不會送出任何網路設定，所以什麼都不會開放；`doctor` 顯示「not applied by cursor」）。
 - **Cursor 上的 `allow_web`**：`allow_web: fetch` 會加入 `WebFetch(*)` allow 規則；`none` 或未設則 deny。`allow_web: search` 目前沒有對應的 Cursor permission token，`WebFetch` 仍會被拒絕，除非改設 `fetch`（見[網路存取](web-access.zh-TW.md)）。
-- **不變：** `allowUnsandboxedCommands` 維持 `false`，Codex 維持 `workspace-write`，沒有任何鍵能讓任何 agent（含 lead）在 sandbox 外執行。非 lead 的 agent 永遠不會在 sandbox 外執行。（lead 的 `done` 被接受且要求時，推分支與開 PR 的是 dispatcher，不是 agent。）
+- **不變：** `allowUnsandboxedCommands` 維持 `false`，Codex 維持 `workspace-write` 或繼承 `:workspace` 的 profile，沒有任何鍵能讓任何 agent（含 lead）在 sandbox 外執行。非 lead 的 agent 永遠不會在 sandbox 外執行。（lead 的 `done` 被接受且要求時，推分支與開 PR 的是 dispatcher，不是 agent。）
 - **是寫入範圍，不是讀取隔離：** 這些鍵放寬的是 agent 可寫入或可連線的範圍，不限制讀取，也不會讓某個 agent 無法讀其他 agent 的記憶。
 - **沒有 OS sandbox：** Claude 的 `write` 只擴大 `Edit` 工具規則（Bash 可繞過），其他鍵無作用；Codex 只靠提示。路徑在每次 invocation 前檢查，但檢查與 spawn 之間被換掉的路徑無法防禦；邊界是 OS sandbox。
 

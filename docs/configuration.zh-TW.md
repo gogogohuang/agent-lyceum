@@ -197,10 +197,17 @@ agents:
 
 | 鍵 | Claude Code | Codex | Cursor |
 |---|---|---|---|
-| `write` | 加進 `Edit` 規則、sandbox `allowWrite` 與 `--add-dir` | 加進 `sandbox_workspace_write.writable_roots` | 以每次 wake 的 `cli-config.json`（`CURSOR_CONFIG_DIR`）內 `Write(...)` 規則套用，並加 `--sandbox enabled`；`--workspace` 之外的路徑另加 `--add-dir` |
-| `network` | `sandbox.network.allowedDomains`（逐網域） | 只要有任何網域就開 `network_access=true`：**所有主機**，不只列出的；`doctor` 警告 | **未套用**（目前不會送出任何網路設定；`doctor` 顯示「not applied by cursor」） |
-| `local_binding` | `sandbox.network.allowLocalBinding: true` | 不套用；`doctor` 警告 | 不套用；`doctor` 警告 |
+| `write` | 加進 `Edit` 規則、sandbox `allowWrite` 與 `--add-dir` | 加進 `sandbox_workspace_write.writable_roots`；有權限 profile 時也加進 profile | 以每次 wake 的 `cli-config.json`（`CURSOR_CONFIG_DIR`）內 `Write(...)` 規則套用，並加 `--sandbox enabled`；`--workspace` 之外的路徑另加 `--add-dir` |
+| `network` | `sandbox.network.allowedDomains`（逐網域） | macOS：權限 profile，逐網域。其他平台只要有任何網域就開 `network_access=true`：**所有主機**，不只列出的；`doctor` 警告 | **未套用**（目前不會送出任何網路設定；`doctor` 顯示「not applied by cursor」） |
+| `local_binding` | `sandbox.network.allowLocalBinding: true` | macOS：權限 profile。其他平台不套用；`doctor` 警告 | 不套用；`doctor` 警告 |
 | `unix_sockets` | `sandbox.network.allowUnixSockets` | 不套用；`doctor` 警告 | 不套用；`doctor` 警告 |
+
+**Codex 權限 profile（macOS）。** 設了 `network` 或 `local_binding` 時，Codex 會透過 `-c` 參數拿到名為 `agent-lyceum` 的 profile，只對該次 invocation 有效，不會改你的 `config.toml`。它繼承 `:workspace`，所以 `.git`、`.codex`、`.agents` 仍是唯讀。以下在 codex-cli 0.179.0 的新 session 與續接 session 驗證過：
+
+- 它會取代你 `config.toml` 裡的 `sandbox_mode`，包括 `danger-full-access`。
+- 網域由 Codex 的 `network_proxy` 功能強制，Codex 將它標為實驗性。只設 `local_binding` 時，連不到任何外部主機。
+- **指令若透過 proxy 連到清單外的主機，整個指令會被中止**，包括 dev server，不只是該次連線失敗。請列出指令需要的主機。
+- 同時會傳 `sandbox_mode="workspace-write"`，用意是當作不支援 profile 的 Codex 的底線：不會多開任何權限（未在舊版實測）。
 
 帶 policy override 的喚醒（例如記憶整理）不會套用任何放寬。沒有 OS sandbox（Windows、沒有 `bwrap` 的 Linux）時：Claude 的 `write` 只擴大 `Edit` 工具規則，Bash 可繞過，其他鍵無作用；Codex 只靠提示，沒有任何放寬被強制。`doctor` 會逐 agent 說明。各鍵真正放行的範圍見 [寫入範圍](write-scope.zh-TW.md#sandbox-放寬)。
 
@@ -260,7 +267,7 @@ agents:
 - 項目的 `effort` 不適用於它的 runtime；
 - agent 自己的清單裡，項目與該 agent 自己的 runtime 和 model 都相同。共用的 `dispatcher.fallback` 若剛好含有某個 agent 自己的模型則不算錯誤，該項目對這個 agent 會直接略過；
 - 備用模型的防護比主要模型弱：在記憶、`AGENT.md`、其他 agent 的 context、交接筆記或 repo 的 `CLAUDE.md`／`AGENTS.md` 這幾項，備用模型是 `prompt-only` 而主要模型更強。例如沒有 OS 沙箱時，`claude-code` 退到 tool rules，但 `codex` 備援會是 prompt-only，這個切換會被拒絕。見 [Write scope](write-scope.zh-TW.md)。
-- 備援透過 `sandbox` 被允許的比主要的更多：只計 runtime 與平台實際會套用的部分，依 `network`（none < domains < all）、`local_binding`（off < on）、`unix_sockets`（off < on）比較。例如 `claude-code` 主要模型設了 `network: [registry.npmjs.org]` 而備援是 `codex`，會被拒絕，因為 Codex 會連所有主機；Codex 主要模型的 `local_binding: true`（未套用）搭配 macOS 上的 Claude Code 備援也會被拒絕。每次 invocation 前會重查整條備援鏈。見 [Sandbox 放寬](#sandbox-放寬)。
+- 備援透過 `sandbox` 被允許的比主要的更多：只計 runtime 與平台實際會套用的部分，依 `network`（none < domains < all）、`local_binding`（off < on）、`unix_sockets`（off < on）比較。例如 `claude-code` 主要模型設了 `network: [registry.npmjs.org]` 而備援是 `codex`：在 macOS 上可接受，因為兩者都逐網域套用；其他平台會被拒絕，因為 Codex 會連所有主機。每次 invocation 前會重查整條備援鏈。見 [Sandbox 放寬](#sandbox-放寬)。
 
 只要有任何 agent 設了備援，`doctor --resolved` 就會顯示生效的備援鏈與它的來源。
 
