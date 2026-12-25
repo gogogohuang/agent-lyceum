@@ -149,6 +149,8 @@ agent 設有 `fallback` 備援鏈（見[備援模型](configuration.zh-TW.md#備
 
 **Solo 與 Team 共用角色。** 在專案設定把成員的 `agent_md` 指向 `agents/<role>/AGENT.md`，把 `memory.project` 指向 `agents/<role>/memory`。共用規範放在 `shared/common/COMMON.md`。在角色描述和 `skills/<name>/SKILL.md` 首段寫明相同的工作內容。開啟 `solo.pipeline.enabled` 並指定 `solo.pipeline.reviewer`。沒有匹配規則時，Solo 可依描述選出明確符合的專案角色，平手時可能不選。Team 沿用指派的角色。若兩種模式都要檢索記憶條目，請設 `dispatcher.memory_retrieval.enabled: true`。關閉或未設定時，Team 跳過檢索，Solo 實作流程仍使用預設檢索設定。
 
+**共用的 persona 內容只維護一份。** persona 只需寫角色本身。Team 與 Solo run 的協定已在 prompt 加入寫入範圍、郵件或報告格式，以及 `COMMON.md` 的位置，`AGENT.md` 不必重複。獨立的 `call` 沒有郵件，也不載入 `COMMON.md`。整個專案的規則放在 `COMMON.md`。run 的每個 agent 每次喚醒都會讀它，prompt 只取前 8 KiB，因此只給少數角色（例如 reviewer）的內容應留在各自的 persona。專案的 `AGENT.md` 會取代全域版，兩者不會合併。若 `team.yaml` 已為該角色設定 `agent_md`，`project.yaml` 也要設定，因為明確指定的路徑優先於預設的專案檔案。若複製全域檔再擴充，請把專案內容寫在標記行以下，並在全域檔變更時比對標記以上的部分。`eval context` 會列出跨 persona 的重複文字。這是維護成本，不會增加每次喚醒的 token，也看不出用詞已經不一致的副本。
+
 未啟用 pipeline 的 Solo 沿用指定角色，與 Team 成員共用任務、後續指示及角色 Skill 的解析流程。一般 Team 任務即使指定 `read_only: true` 或 `playbook: investigate`，也能載入任務和角色的 Skill，寫入權限仍維持唯讀。協調者、審查角色（含設定指定者）、固定版本的審查和 tidy 都不載入這些實作 Skill。選用的 `persona.yaml` 可連結到角色目錄內的普通檔案（上限 64 KiB）。斷鏈、越界或無效檔案會產生警告，該角色不再以描述推論。
 
 新建的 Solo pipeline run 會在 run 目錄保存經遮罩的實作與審查輸入快照。金鑰也在目錄內，請保護整個目錄。resume 會核對需求、權限、審查紀錄與進度證據。新增指令請用 follow-up。`eval tasks` 顯示紀錄狀態。clear 會移除快照，留下標示過期的索引，tidy 不會整理該索引。詳見[復原與留存](specs/38-solo-recovery.md)。
