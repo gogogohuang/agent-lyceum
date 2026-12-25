@@ -460,7 +460,7 @@ describe("skill installer safety", () => {
     expect(fs.existsSync(path.join(root, "cfg"))).toBe(false);
   });
 
-  it("leaves an existing Lyceum home byte-identical and its run readable by the plain CLI", () => {
+  it("leaves v1 Data byte-identical and a completed result readable without a runtime", () => {
     lyceum = makeEnv();
     const env = lyceum;
     const id = "20261225T000000000Z-00000000000000000000000000000001";
@@ -470,14 +470,18 @@ describe("skill installer safety", () => {
     fs.writeFileSync(path.join(runDir, "result.md"), "Fixed.\n");
     saveRunState(runDir, { ...newRunState({ run_id: id }), end_reason: "done", outcome: "completed", ended_at: "2026-12-25T00:01:00Z" });
     const cli = (...args: string[]) => {
-      const r = spawnSync(process.execPath, ["--import", "tsx", path.join(repoRoot, "src", "cli.ts"), "--home", env.home, ...args], { encoding: "utf8", cwd: repoRoot, env: cleanEnv(home) });
-      return { code: r.status, out: r.stdout };
+      const r = spawnSync(process.execPath, ["--import", "tsx", path.join(repoRoot, "src", "cli.ts"), "--home", env.home, ...args], { encoding: "utf8", cwd: repoRoot, env: cleanEnv(home, { PATH: "/usr/bin:/bin", AGENT_LYCEUM_CONFIG_HOME: env.config }) });
+      return { code: r.status, out: r.stdout, err: r.stderr };
     };
     const look = () => [cli("status", "-p", "demo", "--task-id", id, "--json"), cli("resume", id, "-p", "demo")];
     const [status, resumed] = look();
     expect(status!.code).toBe(0);
     expect(status!.out).toContain(id);
-    expect(resumed!.code).toBe(0);
+    expect(resumed!.code, resumed!.err).toBe(0);
+    expect(resumed!.out).toContain("Fixed.");
+    const followup = cli("resume", id, "Continue the work", "-p", "demo");
+    expect(followup.code).not.toBe(0);
+    expect(followup.err).toContain("claude not found on PATH");
     const before = snapshot(env.home);
 
     const withHome = { env: { AGENT_LYCEUM_HOME: env.home } };

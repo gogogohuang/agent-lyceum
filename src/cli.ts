@@ -754,12 +754,14 @@ const resumeCommand = async (runArg: string | undefined, textArg: string | undef
       if (text !== undefined || state.end_reason !== "done") assertResumeRoster(pr, state);
       // A solo run needs only its own agent's runtime, as when it started.
       if (isolated && blockers.length) fail(blockers.join("\n"));
-      if (!isolated) await preflight(state.solo_agent ? onlyAgent(soloProject(effective, state.solo_agent), state.solo_agent) : pr, blockers);
+      // Reading a completed result needs access checks but no executable runtime.
+      const pendingReview = !waking && pipelineReviewPending(pr, state);
+      if (!isolated && (waking || pendingReview)) await preflight(state.solo_agent ? onlyAgent(soloProject(effective, state.solo_agent), state.solo_agent) : pr, blockers);
       if (!state.end_reason && runIsAlive(state, pr)) fail(`Run ${runLabel(state)} is still running (pid ${state.pid}).`, 1, { code: "run_active" });
       const reopen = text !== undefined;
       if (reopen && state.end_reason !== "done")
         fail(`Run ${runLabel(state)} is not finished (${state.end_reason ?? "interrupted"}); resume it without text first, then follow up.`);
-      if (!reopen && state.end_reason === "done" && pipelineReviewPending(pr, state)) {
+      if (pendingReview) {
         // The pipeline saves `done` before it reviews: a stop inside the review loop is picked up here, from the ledger and the stored replies.
         const o = outcomeOf(state)!;
         const pending: RunSummary = { runId: state.run_id, runDir: dir, rounds: state.rounds, endReason: "done", outcome: o.outcome, project: pr.name };
