@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Starts and continues Lyceum runs, and finds the run a launch or a request belongs to. The only skill script that starts agents.
+import { beforeRun } from "./auto-update.mjs";
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -346,6 +347,19 @@ async function run(ctx, opts) {
   const existing = await listRuns(ctx);
   const warnings = [...place.warnings, ...sectionWarnings(task.text), ...(await checkReady(ctx, members, agent))];
 
+  const update = await beforeRun(ctx);
+  if (typeof update === "string") warnings.push(update);
+  else if (update?.changed) {
+    // Nothing has been dispatched. Reload all modules in a clean process exactly once.
+    ctx.handle.close();
+    await new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, process.argv.slice(1), {
+        stdio: "inherit", env: { ...process.env, LYCEUM_SKILL_AUTO_UPDATE: "0" },
+      });
+      child.once("error", reject);
+      child.once("exit", (code) => resolve(code ?? 1));
+    }).then(code => process.exit(code));
+  }
   const name = newName(task.text);
   if (existing.some((r) => r.name === name)) refuse("ambiguous_run", "Launch name already exists.");
   const dir = launchDir(name);

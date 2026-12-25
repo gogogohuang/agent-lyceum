@@ -46,6 +46,7 @@ if(mode==="flood")process.stdout.write("secret".repeat(500000));
 if(mode==="missing")process.exit();
 const nm=cache+"/_npx/a/node_modules", pkg=nm+"/agent-lyceum";
 fs.mkdirSync(pkg+"/dist",{recursive:true});
+if(mode==="skill")fs.cpSync(${JSON.stringify(root + "/new-skill")},pkg+"/skills/lyceum",{recursive:true});
 fs.mkdirSync(nm+"/.bin");
 if(mode==="duplicate")fs.mkdirSync(cache+"/_npx/b");
 fs.writeFileSync(pkg+"/package.json",JSON.stringify({name:mode==="name"?"other":"agent-lyceum",
@@ -225,3 +226,34 @@ it("keeps retained dependencies after resolver exit and separates concurrent que
   expect(path.basename(scratch)).toMatch(/^lyceum-cli-/);
   fs.rmSync(scratch,{recursive:true});
 });
+
+it("checks the isolated package only when enabled and loads the updated module", () => {
+  const source = path.resolve("skills/lyceum");
+  const staged = path.join(root, "new-skill");
+  fs.cpSync(source, staged, { recursive: true });
+  write(staged + "/VERSION", "1.0.0");
+  const installed = root + "/.agents/skills/lyceum";
+  const setup = spawnSync(process.execPath, [staged + "/scripts/install.mjs", "install", "--host", "codex"], {
+    env: { HOME: root, PATH: "/usr/bin:/bin" }, encoding: "utf8",
+  });
+  expect(setup.status, setup.stderr).toBe(0);
+  write(staged + "/VERSION", "1.1.0");
+  write(staged + "/scripts/new.mjs", "export default 'new';");
+  const step = (enabled: string) => `
+    process.env.LYCEUM_SKILL_AUTO_UPDATE="${enabled}";
+    const {beforeRun}=await import(${JSON.stringify(pathToFileURL(installed + "/scripts/auto-update.mjs").href)});
+    const update=await beforeRun({cwd,home});
+    console.log(JSON.stringify({update}));
+  `;
+  expect(run("skill", "{}", step("0"))).toEqual({});
+  expect(fs.existsSync(root + "/log")).toBe(false);
+  expect(run("missing", "{}", step("1")).update).toMatch(/connectivity/);
+  expect(fs.readFileSync(installed + "/VERSION", "utf8")).toBe("1.0.0");
+  const r = run("skill", "{}", step("1"));
+  expect(r.update).toMatchObject({ changed: true, from_version: "1.0.0", version: "1.1.0" });
+  expect(run("skill", "{}", step("1"))).toEqual({});
+  const probe = spawnSync(process.execPath, ["--input-type=module", "-e",
+    `console.log((await import(${JSON.stringify(pathToFileURL(installed + "/scripts/new.mjs").href)})).default)`],
+    { encoding: "utf8" });
+  expect(probe.stdout.trim()).toBe("new");
+}, 30000);

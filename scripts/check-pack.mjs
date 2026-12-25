@@ -1,4 +1,4 @@
-// Fails when the npm tarball holds anything but the built CLI, the web monitor (incl. its favicon), package.json, the READMEs and the LICENSE.
+// Fails when the npm tarball holds anything but the managed Skill, built CLI, the web monitor (incl. its favicon), package.json, the READMEs and the LICENSE.
 import { execFileSync } from 'node:child_process'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -28,7 +28,7 @@ try {
   const pack = Array.isArray(parsed) ? parsed[0] : Object.values(parsed)[0]
   const files = pack.files.map((f) => f.path)
   console.log(`Packed ${pack.filename}: ${files.length} files`)
-  const allowed = /^(dist\/.+\.(js|d\.ts)|web\/dist\/.+\.(js|css|html|svg)|package\.json|README(\.zh-TW)?\.md|LICENSE)$/
+  const allowed = /^(skills\/lyceum\/(VERSION|SKILL\.md|(?:assets(?:\/contract)?|references|scripts)\/[a-z0-9.-]+\.(?:mjs|md|json))|dist\/.+\.(js|d\.ts)|web\/dist\/.+\.(js|css|html|svg)|package\.json|README(\.zh-TW)?\.md|LICENSE)$/
 
   const extra = files.filter((p) => !allowed.test(p))
   if (extra.length) {
@@ -78,6 +78,18 @@ function checkInstalled(pack) {
   const help = execute(bin, ['--help'], { cwd: scratch, encoding: 'utf8' })
   if (!help.startsWith('Usage: agent-lyceum')) throw new Error('The packaged agent-lyceum entry point did not start')
   console.log('Installed CLI help succeeded')
+  const profile = path.join(scratch, 'profile')
+  const skillEnv = { ...env, HOME: profile }
+  for (const host of ['codex', 'claude']) {
+    const run = op => execute(bin, ['skill', op, '--host', host], { cwd: scratch, env: skillEnv, encoding: 'utf8' })
+    assert.match(run('install'), /updated/)
+    const target = path.join(profile, host === 'codex' ? '.agents' : '.claude', 'skills/lyceum')
+    for (const rel of ['VERSION', 'SKILL.md', 'scripts/auto-update.mjs', 'assets/contract/run.json']) {
+      assert.deepEqual(fs.readFileSync(path.join(target, rel)), fs.readFileSync(path.join(repo, 'skills/lyceum', rel)))
+    }
+    assert.match(run('update'), /unchanged/)
+  }
+  console.log('Packaged Skill installed on both targets and same-version update was a no-op')
   fs.writeFileSync(path.join(scratch, 'wake.mjs'), String.raw`
 import assert from 'node:assert/strict'
 import fs from 'node:fs'

@@ -35,7 +35,9 @@ function parse(argv) {
   const o = { op, dryRun: false, force: false }
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i]
-    if (a === '--dry-run') o.dryRun = true
+    if (a === '--managed') o.managed = true
+    else if (a === '--automatic') o.automatic = o.managed = true
+    else if (a === '--dry-run') o.dryRun = true
     else if (a === '--force') o.force = true
     else if (a === '--host' || a === '--dest') {
       const v = rest[++i]
@@ -307,6 +309,18 @@ function plan(o, target, state, source) {
     changed: Object.keys(source.files).filter((f) => Object.hasOwn(now, f) && now[f] !== source.files[f]).sort(),
     removed: Object.keys(now).filter((f) => !Object.hasOwn(source.files, f)).sort(),
   }
+  // Check the installed version under the swap lock, including concurrent launches.
+  if (o.managed) {
+    refuseTouched()
+    if (state.manifest.host !== o.host) throw new Refusal('foreign_folder', 'Host mismatch. Inspect the installed Skill.')
+    const stable = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
+    const a = stable.exec(from.split('-')[0])
+    const b = stable.exec(source.version)
+    if (from === source.version) return { changed: false, from, changes }
+    const diff = a && b && [1, 2, 3].map(i => Number(b[i]) - Number(a[i])).find(n => n !== 0)
+    if (!a || !b || a[1] !== b[1] || (diff ?? (from.includes('-') ? 1 : 0)) <= 0)
+      throw new Refusal('incompatible_version', 'Keep Skill ' + from + '. Check compatibility before installing ' + source.version + '.')
+  }
   const same = state.owned && !changes.added.length && !changes.changed.length && !changes.removed.length && state.manifest.version === source.version && state.manifest.source_commit === source.source_commit
   if (same) return { changed: false, from, changes }
   refuseTouched()
@@ -321,6 +335,7 @@ function warnings(o) {
 
 function main(argv) {
   const o = parse(argv)
+  if (o.managed && (o.force || (o.automatic && o.op !== 'update'))) throw usage('Managed updates cannot force changes.')
   o.explicitDest = argv.includes('--dest')
   const target = path.join(o.dest, NAME)
   checkPaths(o.dest, target)

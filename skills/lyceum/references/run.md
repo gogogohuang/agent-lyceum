@@ -2,6 +2,8 @@
 
 Apply [original intent and scope](intent.md) to the task and every handoff. Use prior applicable consent. Preserve the original request and append confirmed changes.
 
+For managed installations, launch.mjs checks for a stable update before new work. Report update warnings. Never run a separate update for status, resume, or a worker.
+
 Use FILE for the absolute private input file and NAME for the confirmed launch name.
 
 1. Follow the project's before and after launch checks. Record any required expectations before dispatch. If a required check cannot run, report the gap and stop. Resolve the project first. Confirm the checkout and review configuration, including any missing reviewer.

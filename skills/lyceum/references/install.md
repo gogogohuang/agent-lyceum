@@ -2,6 +2,23 @@
 
 Read this only when the user asks to install, update, remove or check the skill itself. Node 22+ is required.
 
+## Install and upgrade from npm
+
+After the release, run these commands from a trusted directory outside the checkout with Node 22 or newer. The published version has not yet been verified.
+
+```sh
+npx agent-lyceum@latest skill install
+npx agent-lyceum@latest skill update
+```
+
+Install detects Codex and Claude Code on PATH without starting them. It installs both when present. Update targets existing installations. Append `--host codex` or `--host claude` to limit either command. Check the CLI version and each Skill version separately. Start a fresh Host session after a manual change.
+
+By default a managed Skill checks the official npm package before an authorized new task, applies a newer stable release of the same major version and reloads the launch script before dispatch. Set `LYCEUM_SKILL_AUTO_UPDATE=0` in the outer Host environment to disable this check, or set it to `1` to enable it again. This setting does not disable CLI resolution. Queries, workers, running work and resume never trigger the Skill update.
+
+For a failed check, keep the existing installation. Inspect local changes or an unrecognized folder before retrying. If another installer is active, wait for it. After interruption, rerun update with the same Host. Offline, the default CLI may also be unavailable. Restore connectivity or configure a trusted CLI. Do not force an overwrite.
+
+## Manual installation from a verified copy
+
 Set SOURCE to the trusted absolute skills/lyceum directory of the desired version outside the target project. Use the clean Host environment from SKILL.md with AGENT_LYCEUM_HOME set to H. The installer copies the skill containing it.
 
 ```bash

@@ -194,7 +194,7 @@ export async function resolveCli({command = latest, cwd = process.cwd(), home, h
       directory = fs.openSync(scratch, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW);
       const pkg = await install(node, base[1], scratch, run);
       expected = pkg.version;
-      privateCli.set(handle, {file:node,base:[pkg.entry],cwd,home,env});
+      privateCli.set(handle, {file:node,base:[pkg.entry],cwd,home,env, latestEntry: base[1] === latest[2] ? pkg.entry : null});
     }
     handle.help = await run(invocation(handle, [...help,"--help"]));
     if (!handle.help) throw failure();
@@ -207,4 +207,12 @@ export async function resolveCli({command = latest, cwd = process.cwd(), home, h
     handle.close();
     throw ["cli_failed","cli_missing","cancelled","inside_worker"].includes(e.code) ? e : failure();
   }
+}
+
+// Only the isolated registry resolver can supply the package, never a checkout or CLI override.
+export function registryInstaller(handle) {
+  const entry = privateCli.get(handle)?.latestEntry;
+  if (!entry) return null;
+  const script = path.resolve(path.dirname(entry), "../skills/lyceum/scripts/install.mjs");
+  return fs.existsSync(script) ? checked(script) : null;
 }

@@ -6,6 +6,21 @@
 
 > **尚未發布。** Skill `1.0.0-rc.1` 是開發版本。v0.1 Preview 與 v1.0 都是待發布，目前沒有可供安裝的版本標記。本頁說明該版本預期的行為。實際檢查過的項目請看[驗收矩陣](lyceum-skill-acceptance.md)，其中標為 `unknown` 或 `NOT RUN` 的項目都還沒有證據證明可用。
 
+## 從 npm 安裝與升級
+
+發版後，在專案外可信任的目錄使用 Node 22 以上版本執行下列指令。目前尚未驗證正式 npm 來源。
+
+```sh
+npx agent-lyceum@latest skill install
+npx agent-lyceum@latest skill update
+```
+
+安裝會偵測 PATH 中的 Codex、Claude Code，兩者都有就一起安裝。更新只處理已安裝的目標。兩個指令都能加上 `--host codex` 或 `--host claude` 指定單一目標。請分別查看 CLI 版本與各端的 Skill 版本。手動變更後，開啟新的 Host 對話載入。
+
+預設在外層 Host 啟動已授權的新任務前檢查官方 npm 套件。受管的 Skill 只自動套用同主版號的較新穩定版，派工前重新載入啟動程式。在外層 Host 環境設 `LYCEUM_SKILL_AUTO_UPDATE=0` 可停用，改為 `1` 可重新啟用。這個開關不影響 CLI 解析。唯讀查詢、worker、執行中的任務與續作都不會觸發 Skill 更新。
+
+檢查失敗時保留舊版。若有本機修改或非受管目錄，先檢查內容。另一個安裝器執行中時請等待。中斷後可對同一 Host 重跑更新。離線時預設 CLI 也可能無法使用，請恢復連線或指定可信任的 CLI。不要強制覆寫。
+
 ## 需求
 
 - macOS 或 Linux，並已安裝 Node 22+ 與 Git。

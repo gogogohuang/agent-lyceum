@@ -6,6 +6,21 @@ Use one skill in Codex or Claude Code to hand work to agent-lyceum, find the sam
 
 > **Unreleased.** Skill `1.0.0-rc.1` is a development version. The v0.1 Preview and v1.0 are both pending release: there is no version tag to install from. This page describes the intended behavior of that version. The [acceptance matrix](lyceum-skill-acceptance.md) shows what has been checked; anything `unknown` or `NOT RUN` there has not been shown to work.
 
+## Install and upgrade from npm
+
+After the release, run these commands from a trusted directory outside the checkout with Node 22 or newer. The published version has not yet been verified.
+
+```sh
+npx agent-lyceum@latest skill install
+npx agent-lyceum@latest skill update
+```
+
+Install detects Codex and Claude Code on PATH without starting them. It installs both when present. Update targets existing installations. Append `--host codex` or `--host claude` to limit either command. Check the CLI version and each Skill version separately. Start a fresh Host session after a manual change.
+
+By default a managed Skill checks the official npm package before an authorized new task, applies a newer stable release of the same major version and reloads the launch script before dispatch. Set `LYCEUM_SKILL_AUTO_UPDATE=0` in the outer Host environment to disable this check, or set it to `1` to enable it again. This setting does not disable CLI resolution. Queries, workers, running work and resume never trigger the Skill update.
+
+For a failed check, keep the existing installation. Inspect local changes or an unrecognized folder before retrying. If another installer is active, wait for it. After interruption, rerun update with the same Host. Offline, the default CLI may also be unavailable. Restore connectivity or configure a trusted CLI. Do not force an overwrite.
+
 ## Requirements
 
 - Node 22+ and Git, on macOS or Linux.

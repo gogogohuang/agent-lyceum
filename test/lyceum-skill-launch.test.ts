@@ -524,13 +524,13 @@ describe("dispatch evidence", () => {
   it("uses one private handle, closes refusals and retains detached children", async () => {
     const dest = path.join(box.dir, "scripts");
     fs.mkdirSync(dest);
-    for (const file of ["launch.mjs","project.mjs","cli-bootstrap.mjs"]) fs.copyFileSync(path.join(skill,"scripts",file), path.join(dest,file));
+    for (const file of ["launch.mjs","project.mjs","cli-bootstrap.mjs","auto-update.mjs"]) fs.copyFileSync(path.join(skill,"scripts",file), path.join(dest,file));
     fs.renameSync(path.join(dest,"cli-bootstrap.mjs"),path.join(dest,"original.mjs"));
     const events = box.file("events", "");
     fs.writeFileSync(path.join(dest,"cli-bootstrap.mjs"), `
       import fs from "node:fs";
       import {resolveCli as resolve} from "./original.mjs";
-      export {guardOuter, invocation} from "./original.mjs";
+      export {guardOuter, invocation, registryInstaller} from "./original.mjs";
       const mark = c => fs.appendFileSync(${JSON.stringify(events)}, c);
       export async function resolveCli(o) {
         const h = await resolve(o);
