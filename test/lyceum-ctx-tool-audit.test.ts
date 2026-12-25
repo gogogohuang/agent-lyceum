@@ -583,4 +583,20 @@ describe("context audit", { timeout: 60_000 }, () => {
     expect(findings.map((finding) => [finding.certainty, finding.path, [...new Set(finding.evidence.map((item) => item.file))]]))
       .toEqual([["confirmed", "src/index.ts", ["release.md"]], ["needs_review", "src/index.ts", ["AGENTS.md"]]]);
   });
+
+  it("does not judge a link that leaves the authorized roots by another root", () => {
+    write("package.json", "{}\n");
+    write("src/AGENTS.md", "See [manifest](../package.json) and [gone](gone.md).\n");
+    write("src/core/a.ts", "export {};\n");
+    const config: ContextConfig = {
+      version: 1, roots: { src: "src", core: "src/core" },
+      sources: [
+        { id: "agents", kind: "rules", root: "src", file: "AGENTS.md" },
+        { id: "env", kind: "environment", root: "core" },
+      ],
+    };
+    const report = one({ config });
+    expect(find(report, "stale_path").map((finding) => finding.path)).toEqual(["gone.md"]);
+    expect(find(report, "path_unknown").map((finding) => finding.path)).toEqual(["../package.json"]);
+  });
 });

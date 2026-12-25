@@ -411,8 +411,9 @@ function stalePaths(documents: readonly Document[], repoRoots: readonly string[]
       return [index];
     });
     if (unchecked) cut(`${MAX_PATH_CHECKS} path checks`);
-    // Only a Markdown link says it is relative to its own file. Other paths need a repository root to be judged.
-    const judged = !unchecked && checks.length > 0 && !goesBack(reference.target) && (reference.link || repoRoots.length > 0);
+    // Only a Markdown link says it is relative to its own file, so that place must be readable. Other paths need a repository root.
+    const reachable = reference.link ? roots.some((root) => inside(root, path.resolve(bases[0]!, reference.target))) : repoRoots.length > 0;
+    const judged = !unchecked && checks.length > 0 && !goesBack(reference.target) && reachable;
     return { ...reference, checks, judged };
   });
   const results = runAuthorizedOperations(requests);
