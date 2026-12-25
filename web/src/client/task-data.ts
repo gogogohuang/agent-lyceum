@@ -10,7 +10,7 @@ export function tasks(projects: Map<string, WatchFrame>, hidden: Set<string>): T
 }
 
 export function status(run: Run) {
-  if (run.ask?.unanswered || run.state === "waiting" || run.outcome === "waiting" || run.end_reason === "waiting") return "等待回答";
+  if (!run.delivery && (run.ask?.unanswered || run.state === "waiting" || run.outcome === "waiting" || run.end_reason === "waiting")) return "等待回答";
   if (run.state === "running" && run.live === false) return "程序已停止";
   if (awaitsReview(run) && run.outcome !== "completed") return runLabel(run) + " · 待人工審查";
   return runLabel(run);
@@ -22,6 +22,16 @@ export function group(run: Run) {
   if (run.state === "running") return run.live === false ? "attention" : "running";
   if (run.outcome === "cancelled") return "history";
   return (run.outcome === "completed" || run.review_status === "passed") && run.outcome_verified ? "done" : "attention";
+}
+
+/** Text colour of the status in the task list. */
+export function statusColor(run: Run) {
+  if (run.delivery?.state === "stopped") return "text-ink/60";
+  if (run.outcome === "failed" || (run.live === false && run.state === "running")) return "text-failed";
+  const kind = group(run);
+  if (kind === "attention") return "text-warn";
+  if (kind === "running") return "text-signal";
+  return kind === "done" ? "text-success" : "text-ink/60";
 }
 
 export function usage(rows: Task[], by: "agent" | "model") {
