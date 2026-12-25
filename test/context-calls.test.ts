@@ -180,6 +180,11 @@ describe("through a run", () => {
     expect((await run({ pipeline, prep: settings })).rows()[0]).toMatchObject({ verdict: "unknown", incomplete: "memory retrieval was not complete" });
   });
 
+  it.each([true, false])("gives the repo's own instructions one version, with a context manifest or without (pipeline %s)", async (pipeline) => {
+    const row = (await run({ pipeline, prep: () => write(path.join(env.repo, "AGENTS.md"), "repo rules\n") })).rows()[0]!;
+    expect(row.sources.find((s) => s.id === `instructions:${path.join(env.repo, "AGENTS.md")}`)).toMatchObject({ required: true, sent: "unknown", version: sha256Of("repo rules") });
+  });
+
   it("marks AGENTS.md of the repo as unknown", async () => {
     write(path.join(env.repo, "AGENTS.md"), "repo rules\n");
     const row = (await run()).rows()[0]!;

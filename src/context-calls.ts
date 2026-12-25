@@ -1,7 +1,7 @@
 /**
  * One record per model call: which context sources were selected, and which of them the final request carried (#290 P1).
  *
- * Written for every wake attempt, whether or not the run has recovery evidence. Holds ids, digests and reasons, never the text. What the
+ * Written for every attempt of a wake, a classification, a review and a `call`, whether or not the run has recovery evidence. Holds ids, digests and reasons, never the text. What the
  * runtime then hands the model cannot be seen from here, so `model_received` is always "unknown".
  */
 import path from "node:path";
@@ -98,14 +98,17 @@ export const lookupsSchema = z.strictObject({
 export type Lookups = z.infer<typeof lookupsSchema>;
 const callRow = z.object({
   schema_version: z.literal(1),
+  /** What the model was called for. Records from before this field are all wakes. */
+  purpose: z.enum(["wake", "classify", "review", "call"]).default("wake"),
   call: z.string(),
   at: z.string(),
+  /** The dispatcher's round; 0 for a call made outside one. */
   round: z.number().int(),
   attempt: z.number().int(),
   agent: z.string(),
   runtime: z.string().nullable(),
   model: z.string().nullable(),
-  /** `start`: the agent's first wake of the run. `during`: any later one, with context selected again. */
+  /** `start`: before or at the agent's first wake of the run, or a `call`. `during`: any later wake, with context selected again, and every review. */
   phase: z.enum(["start", "during"]),
   /** Digest of the final system and user prompt; null when the adapter never reported it. */
   request_sha256: digest,
@@ -139,7 +142,7 @@ function settle(s: CallSource, request: string | undefined): SourceRow {
   return s.loss ? row("partial", s.loss) : row("full");
 }
 
-export function contextCall(i: Pick<ContextCall, "call" | "round" | "attempt" | "agent" | "runtime" | "model" | "phase"> & {
+export function contextCall(i: Partial<Pick<ContextCall, "purpose">> & Pick<ContextCall, "call" | "round" | "attempt" | "agent" | "runtime" | "model" | "phase"> & {
   sources: readonly CallSource[];
   /** The final prompts as the adapter reported them. */
   request: { system: string; user: string } | undefined;
@@ -148,7 +151,7 @@ export function contextCall(i: Pick<ContextCall, "call" | "round" | "attempt" | 
   lookups: Lookups;
   incomplete?: string;
 }): ContextCall {
-  const { sources: given, request, started, lookups, incomplete, ...meta } = i;
+  const { sources: given, request, started, lookups, incomplete, purpose = "wake", ...meta } = i;
   const sources = given.map((s) => settle(s, request && started ? `${request.system}\0${request.user}` : undefined));
   const required = sources.filter((s) => s.required);
   const unauthorized = new Set(lookups.events.flatMap((e) => e.sources).filter((s) => !s.authorized && s.returned === "full").map((s) => s.id));
@@ -159,6 +162,7 @@ export function contextCall(i: Pick<ContextCall, "call" | "round" | "attempt" | 
   const unknown = required.filter((s) => s.sent === "unknown" && s.stage !== "limit").map((s) => s.id);
   return {
     schema_version: 1,
+    purpose,
     ...meta,
     at: new Date().toISOString(),
     request_sha256: request ? sha256Of(JSON.stringify([request.system, request.user])) : null,
@@ -199,14 +203,28 @@ export function repoInstructionSources(repoDir: string): CallSource[] {
   });
 }
 
+/** A prompt block the dispatcher itself wrote or passes on whole. */
+export function wholeSource(id: string, kind: string, text: string, required = true): CallSource {
+  return { id, kind, required, version: sha256Of(text), selected: true, text };
+}
+
+/** Why a memory search may have missed a note; empty when it saw everything. */
+export function retrievalGaps(r: { scanTruncated: boolean; skips: { io?: number; identity_changed?: number; unsupported?: number } }): string[] {
+  const { io, identity_changed, unsupported } = r.skips;
+  return r.scanTruncated || io || identity_changed || unsupported ? ["memory retrieval was not complete"] : [];
+}
+
 /** A note that matched and was not selected. */
 export function belowTopK(id: string, scope: string, version: string | null, topK: number): CallSource {
   return { id, kind: "memory", scope, required: false, version, selected: false, loss: { stage: "retrieval", reason: `ranked below the top ${topK}` } };
 }
 
-/** Every source of one wake: what the builder placed, what the selector kept or dropped, and what was considered and left out. */
+/** For a note shown as an excerpt. */
+export const excerptLoss = (cut: boolean): Pick<CallSource, "loss"> => (cut ? { loss: { stage: "limit", reason: "only an excerpt of the note is shown" } } : {});
+
+/** Every source of one call: what the builder placed, what the selector kept or dropped, and what was considered and left out. */
 export function wakeSources(i: {
-  built: { sources: readonly CallSource[]; selection: ContextSelection };
+  built: { sources: readonly CallSource[]; selection: Pick<ContextSelection, "included" | "excluded"> };
   manifest?: ContextManifest;
   /** Digest and scope of the notes and skills themselves, by id. */
   facts: ReadonlyMap<string, { version: string | null; scope?: string }>;
@@ -235,8 +253,7 @@ export function wakeSources(i: {
     return { id: x.id, kind: known?.kind ?? ITEM_KINDS[x.source], ...scopeOf(x.id), required: x.required || mustHave(x.id), version: versionOf(x.id, sha256Of(x.content)), selected: true };
   };
   for (const x of i.built.selection.included) {
-    const cut = x.content.endsWith("\n[memory excerpt truncated]\n</memory_entry>");
-    add({ ...item(x), text: x.content, ...(cut ? { loss: { stage: "limit", reason: "only an excerpt of the note is shown" } } : {}) });
+    add({ ...item(x), text: x.content, ...excerptLoss(x.content.endsWith("\n[memory excerpt truncated]\n</memory_entry>")) });
   }
   for (const x of i.built.selection.excluded) add({ ...item(x), loss: { stage: "budget", reason: "over dispatcher.max_optional_bytes" } });
   for (const x of i.manifest?.items ?? []) {

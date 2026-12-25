@@ -30,6 +30,12 @@ export function skillRoots(project: ResolvedProject, reviewer?: string): SkillRo
   ].map(root => ({ ...root, project: project.name, reviewer, warnings, unsafe: !safe(project, root.dir) }));
 }
 
+/** Why the skills listed from `roots` may lack some; ask after they were discovered. */
+export function skillGaps(roots: readonly SkillRoot[]): string[] {
+  const reasons = new Set([...(roots.some(r => r.unsafe) ? ["Unsafe skill root"] : []), ...roots.flatMap(r => r.warnings ?? [])]);
+  return reasons.size ? [`skill discovery was not complete: ${[...reasons].join(", ")}`] : [];
+}
+
 function domainItems(project: ResolvedProject, query: string, warnings: string[], below: CallSource[], excluded: Excluded[], reviewer?: string, exclude: SkillGate["exclude"] = []): KnowledgeItem[] {
   const base = path.join(project.home, "domains");
   const roots: MemoryRoot[] = [];
