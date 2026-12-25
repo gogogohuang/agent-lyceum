@@ -6,8 +6,8 @@ const cli = fs.readFileSync(new URL("../src/cli.ts", import.meta.url), "utf8");
 
 /** Commands registered on the CLI: top level (`program\n  .command("x")`) and under `project`. */
 function registered(): string[] {
-  const top = [...cli.matchAll(/(?:^|\s)program\s*\n\s*\.command\("([a-z-]+)/g)].map((m) => m[1] as string);
-  const sub = [...cli.matchAll(/^project\s*\n\s*\.command\("([a-z-]+)/gm)].map((m) => `project ${m[1] as string}`);
+  const top = [...cli.matchAll(/\bprogram\s*\.command\("([a-z-]+)/g)].map((m) => m[1] as string);
+  const sub = [...cli.matchAll(/\bproject\s*\.command\("([a-z-]+)/gm)].map((m) => `project ${m[1] as string}`);
   return [...top, ...sub];
 }
 
