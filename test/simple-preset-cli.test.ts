@@ -20,6 +20,7 @@ beforeEach(() => {
   execFileSync("git", ["-C", repo, "add", "package.json"], { env });
   execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "-q", "-m", "base"], { env });
   for (const bin of ["claude", "codex"]) fs.writeFileSync(path.join(root, bin), `#!/bin/sh
+echo probe >> "$HOME/probes"
 case "$*" in
   --version) echo v1 ;;
   *--help) echo '--sandbox --json --settings --resume --output-format' ;;
@@ -78,6 +79,26 @@ it("runs setup through the actual CLI and honors reviewer none", () => {
   expect(validateProject(p).ok).toBe(true);
   expect(p.pipeline.enabled).toBe(false);
 }, 30000);
+
+for (const command of [["init"], ["project", "add", "demo"]]) {
+  it.each(["--home", "env", "--dir"])(command.join(" ") + " refuses ambiguous %s before probes", source => {
+    fs.mkdirSync(root + "/physical/deep", { recursive: true });
+    fs.symlinkSync(root + "/physical/deep", root + "/alias");
+    execFileSync("git", ["clone", "-q", repo, root + "/physical/demo"], { env });
+    fs.mkdirSync(root + "/physical/trust");
+    fs.writeFileSync(root + "/physical/trust/team.yaml", "isolation: required");
+    const trust = source === "--dir" ? home : root + "/alias/../trust";
+    const dir = source === "--dir" ? root + "/alias/../demo" : repo;
+    const args = source === "env" ? [] : ["--home", trust];
+    const r = spawnSync(process.execPath, [...cli.slice(1), ...args, ...command, "--dir", dir,
+      "--preset", "simple", "--json", "--accept-runtime-access"], {
+      cwd: repo, env: { ...env, AGENT_LYCEUM_HOME: trust }, encoding: "utf8", timeout: 15000,
+    });
+    expect([r.status, fs.existsSync(root + "/probes"), fs.existsSync(home), fs.existsSync(root + "/trust")]).toEqual([1,false,false,false]);
+    expect(JSON.parse(r.stdout).error.code).toBe("usage");
+    expect(snapshot(root + "/physical/trust")).toEqual([["team.yaml","isolation: required"]]);
+  });
+}
 
 it("rejects bad options as one JSON error before writing", () => {
   for (const args of [["--preset", "bad"], ["--preset", "simple", "--developer", "other"], ["--preset", "simple", "--reviewer", "other"], ["--dry-run"], ["--preset", "simple", "--developer"]]) {

@@ -7,6 +7,7 @@ import { resolveProject } from "../src/config.js";
 import { resolveCallAgent } from "../src/call.js";
 import { validateProject } from "../src/validate.js";
 import { GLOBAL_TEAM_YAML, initHome, addProject } from "../src/scaffold.js";
+import { planWorkspace } from "../src/worktree.js";
 import { TRUSTED } from "../src/schema.js";
 import { detectEnvironment, planSimplePreset, applySimplePreset } from "../src/simple-preset.js";
 
@@ -111,6 +112,47 @@ it.each([false,true])("recovers from first persona ENOSPC, existing=%s",async ex
 
 const detect = () => detectEnvironment(home,repo,{ env });
 const options = { name:"demo", acceptRuntimeAccess:true };
+
+it.each(["fetch","cached"])("keeps verification informational for a mutable origin (%s)", async mode => {
+  const git = (...args: string[]) => execFileSync("git", ["-C",repo,...args], {env, encoding:"utf8"}).trim();
+  const local = git("rev-parse","HEAD");
+  const scripts = {pretest:"echo before",test:"echo remote",posttest:"echo after"};
+  fs.writeFileSync(path.join(repo,"package.json"), JSON.stringify({scripts}));
+  commitManifest();
+  const remote = git("rev-parse","HEAD");
+  git("branch","-M","main");
+  git("clone","-q","--bare",repo,root+"/remote.git");
+  git("checkout","-q","--detach",local);
+  git("remote","add","origin",root+"/remote.git");
+  if (mode === "cached") git("update-ref","refs/remotes/origin/main",remote);
+  const refs = git("show-ref");
+  const plan = planSimplePreset(await detect(),options);
+  expect(git("show-ref")).toBe(refs);
+  expect(fs.existsSync(repo+"/.git/FETCH_HEAD")).toBe(false);
+  expect(fs.existsSync(home)).toBe(false);
+  applySimplePreset(plan);
+  const p = resolveProject(home,"demo");
+  const workspace = planWorkspace(p,undefined,mode === "cached" ? {fetch:()=>({ok:false})} : {});
+  expect(workspace.baseSha).toBe(remote);
+  expect(!!workspace.fetchFailed).toBe(mode === "cached");
+  expect(JSON.parse(git("show",workspace.baseSha+":package.json")).scripts).toEqual(scripts);
+  expect(plan.committedCommands ?? plan.commands).toContainEqual(expect.objectContaining({lifecycle:{test:"echo ok"}}));
+  expect([p.pipeline.enabled, p.verify?.commands.length ?? 0]).toEqual([false,0]);
+  expect(plan.commands).toEqual([]);
+  expect(plan.limits.join(" ")).toMatch(/reconfirm/i);
+  expect(validateProject(p).ok).toBe(true);
+});
+
+it("rechecks locality before writing even for a cached ref matching HEAD without origin", async () => {
+  const plan = planSimplePreset(await detect(), options);
+  expect(plan.commands.length).toBeGreaterThan(0);
+  execFileSync("git", ["-C", repo, "update-ref", "refs/remotes/origin/main", "HEAD"], { env });
+  expect(() => applySimplePreset(plan)).toThrow(/reconfirm/i);
+  expect(fs.existsSync(home)).toBe(false);
+  const next = await detect();
+  expect(next.commands).toEqual([]);
+  expect(planSimplePreset(next, {...options, reviewer:"claude-code"}).error?.code).toBe("review_unavailable");
+});
 
 it("plans without writes, refuses without consent, creates a validated Solo and independent reviewer once", async () => {
   const d = await detect();

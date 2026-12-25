@@ -154,7 +154,10 @@ export function reviewPolicy(ctx, solo) {
     const start = lines.findIndex(l => l.startsWith(section + ":"));
     if (start < 0) return false;
     const end = lines.findIndex((l, i) => i > start && !l.startsWith(" "));
-    const block = lines.slice(start, end < 0 ? undefined : end);
+    // A quoted, single-line command is data. Keep YAML keys and unquoted
+    // anchors visible to the conservative policy checks below.
+    const block = lines.slice(start, end < 0 ? undefined : end).map(line =>
+      line.replace(/(^\s*(?:- +)?run: +|[,{] *run: +)(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')(?=\s*(?:[,}]|#|$))/g, "$1_"));
     if (block.some(l => /[\\&*!]|<<:|["']\s*:/.test(l))) return undefined;
     const matches = block.filter(l => l.includes(key));
     if (!matches.length) return false;

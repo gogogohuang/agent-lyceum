@@ -221,13 +221,28 @@ function verifyMoved(backup, state) {
 }
 
 function replaceTarget(target, backup, state, next) {
-  if (state.installed) fs.renameSync(target, backup)
+  // A held descriptor can change the original even after the last inventory.
+  // Reserve a private sibling of the skills directory, never a reusable slot.
+  let retained = null
+  if (state.installed) {
+    const dest = fs.realpathSync(path.dirname(target))
+    const parent = path.dirname(dest)
+    if (parent === dest) throw new Refusal('unsafe_target', 'No backup location outside the skills directory')
+    const dir = fs.mkdtempSync(path.join(parent, '.lyceum-backup-'))
+    retained = path.join(dir, 'original')
+    fs.renameSync(target, backup)
+  }
   try {
     if (state.installed) verifyMoved(backup, state)
     if (lstat(target)) throw conflict(target, backup)
     if (next) fs.renameSync(next, target)
     // A writer may still hold the original directory open during publication.
     if (state.installed && next) verifyMoved(backup, state)
+    if (retained) {
+      if (!lstat(path.dirname(retained))?.isDirectory() || lstat(retained)) throw conflict(target, backup, retained)
+      fs.renameSync(backup, retained)
+    }
+    return retained
   } catch (e) {
     if (state.installed) {
       if (lstat(target)) throw conflict(target, backup)
@@ -235,7 +250,6 @@ function replaceTarget(target, backup, state, next) {
     }
     throw e
   }
-  if (state.installed) fs.rmSync(backup, { recursive: true })
 }
 
 function swapIn(work, target, manifest, state) {
@@ -249,7 +263,7 @@ function swapIn(work, target, manifest, state) {
   const d = drift(hashTree(next), manifest)
   if (d.modified.length + d.extra.length + d.missing.length) throw new Refusal('invalid_source', 'the skill to install changed while it was copied; nothing was changed')
   fs.writeFileSync(path.join(next, MANIFEST), `${JSON.stringify(manifest, null, 2)}\n`)
-  replaceTarget(target, old, state, next)
+  return replaceTarget(target, old, state, next)
 }
 
 /** Decide what `op` would do to the folder as it is now, or refuse. */
@@ -261,10 +275,10 @@ function plan(o, target, state, source) {
     if (o.op === 'install') return { changed: true, from: null, changes: { added: Object.keys(source.files).sort(), changed: [], removed: [] } }
     throw new Refusal('not_installed', `the skill is not installed in ${o.dest}`, { next: [cmd('install')] })
   }
-  if (!state.owned && !o.force) throw new Refusal('foreign_folder', `${target} was not installed by this installer; nothing was changed`, { next: ['Move that folder away, or repeat with --force to delete it.'] })
+  if (!state.owned && !o.force) throw new Refusal('foreign_folder', `${target} was not installed by this installer; nothing was changed`, { next: ['Move that folder away, or approve moving it aside with --force.'] })
   const touched = state.owned ? [...state.modified, ...state.extra, ...state.missing].sort() : []
   const refuseTouched = () => {
-    if (touched.length && !o.force) throw new Refusal('modified_files', `${touched.length} file(s) in ${target} were changed after installation; nothing was changed`, { next: ['Save your changes elsewhere, then repeat with --force to discard them.'], candidates: touched })
+    if (touched.length && !o.force) throw new Refusal('modified_files', `${touched.length} file(s) in ${target} were changed after installation; nothing was changed`, { next: ['Inspect your changes before allowing --force to move this folder aside.'], candidates: touched })
   }
   const from = state.manifest?.version ?? null
   const now = state.files ?? hashTree(target)
@@ -322,9 +336,11 @@ function main(argv) {
     const state = inspect(target)
     if (state.installed && !state.owned && o.force) state.files = hashTree(target)
     const p = plan(o, target, state, source)
-    if (p.changed && o.op === 'remove') replaceTarget(target, path.join(work, 'removed'), state)
-    else if (p.changed) swapIn(work, target, { ...source, host: o.host }, state)
-    return report(p)
+    let backup = null
+    if (p.changed && o.op === 'remove') backup = replaceTarget(target, path.join(work, 'removed'), state)
+    else if (p.changed) backup = swapIn(work, target, { ...source, host: o.host }, state)
+    if (backup) base.warnings.push('Original retained at ' + backup + '. Close all writers and check for edits before manual cleanup. Each backup uses disk space.')
+    return { ...report(p), backup }
   })
 }
 
