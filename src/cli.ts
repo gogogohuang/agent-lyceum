@@ -155,11 +155,12 @@ async function simpleSetup(opts: PresetFlags, name?: string): Promise<void> {
   }
 }
 
-presetOptions(program.command("init"))
-  .option("--dir <repo>", "repository for the simple preset (default: current directory)")
-  .option("--name <project>", "project name for the simple preset (default: repository name)")
+const init = program
+  .command("init")
   .description("Create the agent-lyceum home with a global agent library")
   .option("-y, --yes", "do not ask for confirmation of the home path")
+  .option("--dir <repo>", "repository for the simple preset (default: current directory)")
+  .option("--name <project>", "project name for the simple preset (default: repository name)")
   .action(async (opts: PresetFlags & { yes?: boolean }, command: Command) => {
     if (opts.preset) return simpleSetup(opts);
     if (Object.keys(opts).some(key => key !== "yes")) command.error("These options require --preset simple.");
@@ -177,6 +178,7 @@ presetOptions(program.command("init"))
     for (const f of r.skipped) console.log(`  kept     ${path.relative(h, f)}`);
     console.log(`\nNext: agent-lyceum project add <name> --dir <your-repo>`);
   });
+presetOptions(init);
 
 const project = program
   .command("project")
@@ -187,7 +189,8 @@ const project = program
     if (!list.length) console.log("No projects registered.");
     for (const p of list) console.log(`${p.name}  ->  ${p.dir}`);
   });
-presetOptions(project.command("add <name>"))
+project
+  .command("add <name>")
   .description("Register a project (config and context live in the home, not in the repo)")
   .requiredOption("--dir <repo>", "the repo agents will work in")
   .action(async (name: string, opts: PresetFlags & { dir: string }, command: Command) => {
@@ -200,6 +203,8 @@ presetOptions(project.command("add <name>"))
       fail((e as Error).message);
     }
   });
+// The web coverage guard needs `project` to start its own statement, so the options are added afterwards.
+presetOptions(project.commands.find(c => c.name() === "add")!);
 project
   .command("remove <name>")
   .description("Unregister a project (keeps its context unless --purge)")

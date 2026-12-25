@@ -587,6 +587,10 @@ const reportLabel = (r: RunReport) => r.quota_due_at ? `額度續跑待處理 ${
 const mailText = (m: QueueItem, slots?: Record<string, string[]>) => `來自 ${shownName(m.from, slots)} 的 ${m.type}：「${clip(m.subject, 60)}」${m.held ? "（保留中，等待空閒實例）" : ""}`;
 const taskText = (s: RunReport) => s.task_summary ?? (s.task_source === "file" ? `檔案 ${s.task_path}` : "文字");
 
+/** Same words as `deliveryLabels` in `web/src/client/view.ts` (`web/` and `src/` cannot import each other); a test compares the two. */
+const DELIVERY_LABELS: Record<Delivery["state"], string> = { running: "執行中", waiting: "等待中", blocked: "受阻", in_review: "待審查", deliverable: "可交付", stopped: "已停止" };
+const deliveryLines = (r: RunReport, indent = "") => (r.delivery ? [`${indent}交付：${DELIVERY_LABELS[r.delivery.state]} · ${r.delivery.detail}`] : []);
+
 /** The readable top block: what is happening, what is next, how far along the task is. */
 function summaryBlock(run: RunReport | undefined, now: number, c: Paint): string[] {
   const L = (label: string) => c.bold(c.cyan(label)) + " ".repeat(Math.max(1, 10 - cols(label)));
@@ -596,6 +600,7 @@ function summaryBlock(run: RunReport | undefined, now: number, c: Paint): string
   const lines = [
     `${c.bold("執行 " + runLabel(s))}  [${stateColor(c, reportLabel(s))}]  第 ${roundsText(s)} 輪`,
     `${L("任務：")}${taskText(s)}`,
+    ...deliveryLines(s),
   ];
 
   const steps = stepsLine(s.steps, c, s.end_reason === "done");
@@ -656,6 +661,7 @@ function describeRun(s: RunReport, now: number, c: Paint, limit = Infinity): str
   const lines = [
     `${c.bold("執行 " + runLabel(s))}  [${stateColor(c, reportLabel(s))}]  輪次 ${roundsText(s)}  輸出 tokens ${tokens(s.output_tokens)}${cacheText(s.cache_read_tokens, s.cache_write_tokens) ? `  ${cacheText(s.cache_read_tokens, s.cache_write_tokens)}` : ""}`,
     `  任務：${taskText(s)}`,
+    ...deliveryLines(s, "  "),
   ];
   const steps = stepsLine(s.steps, c);
   if (steps) lines.push(`  進度：${steps}`);

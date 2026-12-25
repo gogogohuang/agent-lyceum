@@ -130,7 +130,7 @@ function previewProof(ctx, log, follow) {
 
 /**
  * Start the CLI detached and find out which run it became.
- * `spec`: { sub, args, dir, record, matches(run), claim? }. With --detach the CLI answers with a receipt, otherwise the run is looked up.
+ * `spec`: { sub, args, dir, record, matches(run), input?, file? }. With --detach the CLI answers with a receipt, otherwise the run is looked up.
  * Three ends: bound (returned), refused by the CLI (the claim is given back), or `launch_unknown`. It never starts a second time.
  */
 async function start(ctx, spec, opts) {
@@ -141,23 +141,27 @@ async function start(ctx, spec, opts) {
   const receiptFile = path.join(dir, "receipt.json");
   const call = invocation(ctx.handle, [spec.sub, ...spec.args, ...(spec.core ? ["--detach", "--json"] : [])]);
   const record = { ...spec.record, home: ctx.home, project: ctx.project, run_id: ctx.run_id, core: spec.core, pid: null, started_at: new Date().toISOString() };
-  writeRecord(dir, record);
-
-  const logFd = fs.openSync(log, "ax", 0o600);
-  const outFd = spec.core ? fs.openSync(receiptFile, "ax", 0o600) : logFd;
-  let child;
-  let ended; // { code } once the process we started is gone
+  const release = spec.input
+    ? await claim(ctx, spec, opts["new-run"])
+    : () => {};
+  let logFd, outFd, child, ended;
   try {
+    makeLaunchDir(dir);
+    if (spec.input) fs.writeFileSync(spec.file, spec.input.content, { flag: "wx", mode: 0o600 });
+    writeRecord(dir, record);
+    logFd = fs.openSync(log, "ax", 0o600);
+    outFd = spec.core ? fs.openSync(receiptFile, "ax", 0o600) : logFd;
     ctx.handle.retain();
     child = spawn(call.file, call.args, { cwd: call.cwd, env: call.env, shell: false, detached: true, stdio: ["ignore", outFd, logFd] });
     child.on("exit", (code) => (ended = { code }));
     await new Promise((resolve, reject) => child.once("spawn", resolve).once("error", reject));
   } catch (e) {
-    spec.release();
+    release();
+    if (!child && outFd === undefined) refuse("launch_failed", "Cannot prepare private launch files. Check permissions and disk space before retrying.");
     return cliBroken(ctx, e);
   } finally {
-    fs.closeSync(logFd);
-    if (spec.core) fs.closeSync(outFd);
+    if (logFd !== undefined) fs.closeSync(logFd);
+    if (spec.core && outFd !== undefined) fs.closeSync(outFd);
   }
   child.unref();
   writeRecord(dir, { ...record, pid: child.pid });
@@ -178,7 +182,7 @@ async function start(ctx, spec, opts) {
     };
   };
   const failed = (code, message, next = []) => {
-    spec.release();
+    release();
     return refuse(code, message, { next: [...next, `Log: ${log}`] });
   };
 
@@ -191,6 +195,13 @@ async function start(ctx, spec, opts) {
       const same = receipt.schema_version === 1 && receipt.home === ctx.home && receipt.project === ctx.project &&
         (receipt.name == null || receipt.name === record.name);
       if (!same) return unknown(ctx, record.name, log);
+      // Core refuses a resume with these before it saves the follow-up, and names the run. Any other failure may come after the save.
+      const conflict = receipt.status === "lock_conflict";
+      if (spec.sub === "resume" && (conflict || (receipt.status === "failed" && receipt.error?.code === "spawn_failed"))) {
+        if (receipt.run_id !== ctx.run_id) return unknown(ctx, record.name, log);
+        const retry = conflict && spec.input ? ["The follow-up was not saved. When the run or project is free, send the same file again with the same resume command."] : [];
+        return failed(code, receipt.error?.message ?? "The CLI refused without a reason.", [...(receipt.next ?? []), ...retry]);
+      }
       if (receipt.run_id || receipt.error?.code === "died_after_start") {
         const childLog = receipt.log || log;
         if (spec.sub === "resume" && receipt.run_id !== ctx.run_id) return unknown(ctx, record.name, log);
@@ -208,12 +219,20 @@ async function start(ctx, spec, opts) {
     if (run) {
       const trusted = receipt?.schema_version === 1 && receipt.ok === true && receipt.status === "accepted" && receipt.home === ctx.home && receipt.project === ctx.project && receipt.run_id === run.run_id && receipt.name === (run.name ?? null) && Number.isSafeInteger(receipt.pid) && receipt.pid > 1;
       if (spec.sub === "resume" && spec.core && !trusted) return unknown(ctx, record.name, log);
-      if (spec.follow && !spec.core && !previewProof(ctx, log, spec.follow)) {
-        return unknown(ctx, record.name, log, " The run changed but this follow-up is unconfirmed.");
+      if (spec.sub === "resume" && spec.input) {
+        if (!spec.core && !previewProof(ctx, log, spec.input)) {
+          return unknown(ctx, record.name, log, " The run changed but this follow-up is unconfirmed.");
+        }
+        // Only this invocation's verified receipt or Preview proof can acknowledge these bytes.
+        writeRecord(dir, { ...record, pid: child.pid, delivered: hash(spec.input.content), log: receipt?.log ?? log });
       }
       return accepted(run, trusted ? { receipt: "core", pid: receipt.pid ?? null, log: receipt.log ?? log } : { receipt: "lookup", pid: spec.core ? null : child.pid });
     }
     if (gone && !spec.core && gone.code !== 0 && !unreadable) {
+      // Core saves the follow-up before the run state: an unchanged run does not prove that nothing arrived.
+      if (spec.input && spec.sub === "resume" && previewProof(ctx, log, spec.input)) {
+        return unknown(ctx, record.name, log, ` The CLI failed (${gone.code === null ? "stopped by a signal" : `exit code ${gone.code}`}) after it saved this follow-up.`);
+      }
       const said = clip(fs.readFileSync(log, "utf8").trim());
       return failed(/only one can be active|is still running|needs the project to itself|holds it\. Try again|just took it/.test(said) ? "lock_conflict" : "launch_failed", said || `The CLI ended with exit code ${gone.code}.`);
     }
@@ -227,41 +246,78 @@ async function start(ctx, spec, opts) {
 function unknown(ctx, name, log, why = "") {
   return refuse("launch_unknown", `It is not known whether "${name}" started: no run could be bound to it yet.${why} Log: ${log}`, {
     name,
-    next: [`Look again, without starting anything: node scripts/launch.mjs reconcile --name ${name}`, "Do not send the task again before that; only the user may decide on --new-run."],
+    next: [`Look again, without starting anything: node scripts/launch.mjs reconcile --name ${name}`, "Do not resend while delivery is uncertain, even with --new-run."],
   });
+}
+
+// Exclusive creation distinguishes a competing owner from our own partial write.
+function reserve(file, owner) {
+  let fd;
+  try {
+    fd = fs.openSync(file, "wx", 0o600);
+  } catch (e) {
+    if (e.code === "EEXIST") return false;
+    throw e;
+  }
+  try {
+    try {
+      fs.writeFileSync(fd, owner);
+    } finally {
+      fs.closeSync(fd);
+    }
+    return true;
+  } catch (e) {
+    fs.unlinkSync(file);
+    throw e;
+  }
 }
 
 /**
  * One launch per content: the first caller owns the claim file, a later one is told what became of the first.
  * Returns a function that gives the claim back (only for a launch that certainly started nothing).
  */
-async function claim(ctx, key, name, dir, again) {
+async function claim(ctx, spec, again) {
+  const { sub, dir, record: { name } } = spec;
+  const digest = hash(spec.input.content);
+  const resume = sub === "resume";
+  const key = resume ? [sub, ctx.run_id, digest] : [sub, digest];
   const claims = path.join(stateDir(), "claims");
   fs.mkdirSync(claims, { recursive: true, mode: 0o700 });
-  const file = path.join(claims, crypto.createHash("sha256").update(JSON.stringify([ctx.home, ctx.project, ...key])).digest("hex"));
-  const release = () => fs.rmSync(file, { force: true });
+  const file = path.join(claims, hash(JSON.stringify([ctx.home, ctx.project, ...key])));
+  const owner = JSON.stringify({ name, dir });
+  const release = () => {
+    if (readJson(file)?.dir === dir) fs.unlinkSync(file);
+  };
 
-  for (let attempt = 0; attempt < 2; attempt++) {
+  if (reserve(file, owner)) return release;
+  const prior = readJson(file);
+  if (!prior?.dir || !prior.name) refuse("launch_unknown", "Another launch is reserving this task. Check status before retrying.");
+  const record = readJson(path.join(prior.dir, "launch.json"));
+  const log = record?.log ?? path.join(prior.dir, "output.log");
+  if (resume && (record?.run_id !== ctx.run_id || record.delivered !== digest)) {
+    return unknown(ctx, prior.name, log, " Delivery of this follow-up is unconfirmed.");
+  }
+  const run = (await listRuns(ctx)).find((r) => (record?.run_id ? r.run_id === record.run_id : r.name === prior.name));
+  if (!run) {
+    if (record?.run_id) ctx.run_id = record.run_id;
+    return unknown(ctx, prior.name, log);
+  }
+  if (again && run.state === "ended" && run.end_reason === "done") {
+    // Serialize repeat requests and recheck ownership after the asynchronous status lookup.
+    const next = file + ".next";
+    if (!reserve(next, owner)) return unknown(ctx, prior.name, log);
     try {
-      fs.writeFileSync(file, JSON.stringify({ name, dir }), { flag: "wx", mode: 0o600 });
+      if (readJson(file)?.dir !== prior.dir) return unknown(ctx, prior.name, log);
+      fs.renameSync(next, file);
       return release;
     } catch (e) {
-      if (e.code !== "EEXIST") throw e;
+      fs.unlinkSync(next);
+      throw e;
     }
-    const prior = readJson(file) ?? {};
-    if (!prior.dir || !prior.name) refuse("launch_unknown", "Another launch is reserving this task. Check status before retrying.");
-    const record = readJson(path.join(prior.dir, "launch.json"));
-    const run = (await listRuns(ctx)).find((r) => (record?.run_id ? r.run_id === record.run_id : r.name === prior.name));
-    if (run) {
-      if (again && run.state === "ended" && run.end_reason === "done") { release(); continue; }
-      bind(ctx, run);
-      if (run.state === "running") refuse("run_active", `This was already sent and ${run.run_id} is running.`, { next: ["Report its progress (references/status.md)."] });
-      refuse("already_launched", `This was already sent: run ${run.run_id} is ${run.state}.`, { candidates: [brief(run)], next: ["Report that run, or continue it with launch.mjs resume.", "Only if the user wants the same work done again: --new-run."] });
-    }
-    if (record?.run_id) ctx.run_id = record.run_id;
-    unknown(ctx, prior.name, record?.log ?? path.join(prior.dir, "output.log"));
   }
-  return refuse("launch_unknown", "Another launch of the same task is in progress.");
+  bind(ctx, run);
+  if (run.state === "running") refuse("run_active", `This was already sent and ${run.run_id} is running.`, { next: ["Report its progress (references/status.md)."] });
+  refuse("already_launched", `This was already sent: run ${run.run_id} is ${run.state}.`, { candidates: [brief(run)], next: ["Report that run, or continue it with launch.mjs resume.", "Only if the user wants the same work done again: --new-run."] });
 }
 /** Without the core receipt our child is the run itself: once it is gone and no run exists, nothing started. */
 const startedNothing = (record) => !!record && !record.core && !!record.pid && !alive(record.pid);
@@ -293,13 +349,10 @@ async function run(ctx, opts) {
   const name = newName(task.text);
   if (existing.some((r) => r.name === name)) refuse("ambiguous_run", "Launch name already exists.");
   const dir = launchDir(name);
-  const release = await claim(ctx, ["run", hash(task.content)], name, dir, opts["new-run"]);
-  makeLaunchDir(dir);
   const file = path.join(dir, "task.md");
-  fs.writeFileSync(file, task.content, { flag: "wx", mode: 0o600 });
   const spec = {
     sub: "run", args: ["-p", ctx.project, "--task-file", file, "--name", name, ...who], core: has.has("--detach") && has.has("--json"),
-    dir, lead, release, record: { op: "run", name }, matches: (r) => r.name === name,
+    dir, lead, file, input: task, record: { op: "run", name }, matches: (r) => r.name === name,
   };
   return { ...(await start(ctx, spec, opts)), task_file: file, warnings };
 }
@@ -329,16 +382,11 @@ async function resume(ctx, opts) {
   // The CLI takes a follow-up only for a finished run: an unfinished one is continued first, on its own.
   const deliver = finished;
   const dir = path.join(launchDir(NAME.test(ctx.name ?? "") ? ctx.name : id), `resume-${crypto.randomBytes(4).toString("hex")}`);
-  const release = deliver ? await claim(ctx, ["resume", id, hash(follow.content)], ctx.name ?? id, dir, opts["new-run"]) : () => {};
-  makeLaunchDir(dir);
   const args = [id, "-p", ctx.project];
-  if (deliver) {
-    const file = path.join(dir, "followup.md");
-    fs.writeFileSync(file, follow.content, { flag: "wx", mode: 0o600 });
-    args.push("--task-file", file);
-  }
+  const file = path.join(dir, "followup.md");
+  if (deliver) args.push("--task-file", file);
   const moved = (r) => r.run_id === id && (r.state !== before.state || r.ended_at !== before.ended_at || r.rounds !== before.rounds);
-  const spec = { sub: "resume", args, follow: deliver ? follow : undefined, core: has.has("--detach") && has.has("--json"), dir, lead, release, record: { op: "resume", name: ctx.name ?? id }, matches: moved };
+  const spec = { sub: "resume", args, file, input: deliver ? follow : undefined, core: has.has("--detach") && has.has("--json"), dir, lead, record: { op: "resume", name: ctx.name ?? id }, matches: moved };
   const data = await start(ctx, spec, opts);
   const next = follow && !deliver ? ["The follow-up was NOT delivered: this only continues the unfinished work. When the run has ended with done, send the same resume command again without --confirm-recover."] : [];
   return { ...data, followup_delivered: deliver, next, warnings };

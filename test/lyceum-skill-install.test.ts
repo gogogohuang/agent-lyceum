@@ -222,6 +222,49 @@ describe.each(HOSTS)("skill installer on %s", (host, rel) => {
     expect(snapshot(home)).toEqual(before);
   });
 
+  it.each(["dest", "home"])("rejects link/.. in %s before touching either sibling", (field) => {
+    const a = path.join(root, "A");
+    const b = path.join(root, "B");
+    fs.mkdirSync(a);
+    fs.mkdirSync(path.join(b, "child"), { recursive: true });
+    fs.symlinkSync("../B/child", path.join(a, "link"));
+    const raw = a + "/link/..";
+    expect(fs.realpathSync.native(raw)).toBe(b);
+    const dest = field === "dest" ? raw + "/skills" : path.join(b, "config", "skills");
+    const env = { AGENT_LYCEUM_HOME: field === "home" ? raw + "/config" : path.join(home, "config") };
+    const check = (op: string, ...flags: string[]) => {
+      const before = snapshot(root);
+      const result = call([op, "--host", host, "--dest", dest, ...flags], { env });
+      const installed = (dir: string) => fs.existsSync(path.join(dir, "skills", "lyceum", "SKILL.md"));
+      expect(result, `${op} A=${installed(a)} B=${installed(b)} Home=${installed(path.join(b, "config"))}`).toMatchObject({
+        code: 1, json: { error: { code: "unsafe_target" } },
+      });
+      expect(snapshot(root)).toEqual(before);
+    };
+    check("install");
+    check("install", "--dry-run");
+    for (const dir of [a, b]) {
+      const skills = field === "dest" ? path.join(dir, "skills") : path.join(dir, "config", "skills");
+      expect(run("install", "--dest", skills).code).toBe(0);
+    }
+    release2();
+    for (const op of ["status", "install", "update", "remove"]) {
+      check(op);
+      check(op, "--dry-run");
+      check(op, "--force");
+    }
+  });
+
+  it("allows ordinary parent traversal and missing destination descendants", () => {
+    fs.mkdirSync(path.join(root, "child"));
+    const args = ["--dest", "child/../new/skills"];
+    const before = snapshot(root);
+    expect(run("install", ...args, "--dry-run").code).toBe(0);
+    expect(snapshot(root)).toEqual(before);
+    expect(run("install", ...args).code).toBe(0);
+    expect(fs.existsSync(path.join(root, "new/skills/lyceum/SKILL.md"))).toBe(true);
+  });
+
   it("refuses a symlinked skill folder or skills directory, even with --force", () => {
     const real = path.join(root, "real");
     write(path.join(real, "SKILL.md"), "real\n");

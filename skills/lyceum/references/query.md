@@ -14,7 +14,7 @@ The project is matched against registered directories in the same Lyceum home. R
 | Before and after configuration changes | changes --window 10 | Correlation only |
 | Context selection accuracy | selection --cases FILE | Ask for the labelled JSON file when missing |
 | Replay historical evidence | replay --dir DIR | Ask for the offline evidence directory. Never claim current eligibility |
-| 哪些 Agent 的記憶需要整理 | inventory | tidy --dry-run. Optional --agent NAME and --layer project or global. Default project. Sizes and changes only |
+| 哪些 Agent 的記憶需要整理 | inventory | tidy --dry-run. Optional --agent NAME and --layer project or global. Default project. Only use global when explicitly requested. An empty project report never authorizes a wider lookup. Sizes and changes only |
 | 有哪些待確認的知識提案 | proposals | proposals list, no approval |
 | 找之前處理 API timeout 的經驗 | search --query "API timeout" | Search only authorized memory sources under the selected repository's context configuration |
 | Read an identified match | get --handle HANDLE | Only use a handle returned by this search and only when necessary |
