@@ -1,5 +1,5 @@
 // Fails when the npm tarball holds anything but the managed Skill, built CLI, the web monitor (incl. its favicon), package.json, the READMEs and the LICENSE.
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -21,11 +21,22 @@ env.GIT_CONFIG_SYSTEM = '/dev/null'
 const execute = (file, args, options = {}) => execFileSync(file, args, { env, timeout: 120_000, ...options })
 try {
   if (scratch) assert(!scratch.startsWith(repo + path.sep), 'Pack scratch must be outside the checkout')
-  const mode = scratch ? ['--pack-destination', scratch] : ['--dry-run']
-  const out = execute('npm', ['pack', '--json', '--ignore-scripts', ...mode], { cwd: repo, encoding: 'utf8' })
-  // npm <=11 prints an array of packs; npm 12 prints an object keyed by package name.
-  const parsed = JSON.parse(out)
-  const pack = Array.isArray(parsed) ? parsed[0] : Object.values(parsed)[0]
+  const index = process.argv.indexOf('--tarball')
+  let pack
+  if (index !== -1) {
+    assert(scratch && process.argv[index + 1], 'Use --installed --tarball FILE')
+    const filename = 'candidate.tgz'
+    const archive = path.join(scratch, filename)
+    fs.copyFileSync(path.resolve(process.argv[index + 1]), archive, fs.constants.COPYFILE_EXCL)
+    const entries = execute('tar', ['-tzf', archive], { encoding: 'utf8' }).trimEnd().split('\n')
+    assert(entries.every(f => f.startsWith('package/') && !f.split('/').includes('..')))
+    assert.equal(new Set(entries).size, entries.length)
+    pack = { filename, files: entries.map(f => ({ path: f.slice('package/'.length) })) }
+  } else {
+    const mode = scratch ? ['--pack-destination', scratch] : ['--dry-run']
+    const parsed = JSON.parse(execute('npm', ['pack', '--json', '--ignore-scripts', ...mode], { cwd: repo, encoding: 'utf8' }))
+    pack = Array.isArray(parsed) ? parsed[0] : Object.values(parsed)[0]
+  }
   const files = pack.files.map((f) => f.path)
   console.log(`Packed ${pack.filename}: ${files.length} files`)
   const allowed = /^(skills\/lyceum\/(VERSION|SKILL\.md|(?:assets(?:\/contract)?|references|scripts)\/[a-z0-9.-]+\.(?:mjs|md|json))|dist\/.+\.(js|d\.ts)|web\/dist\/.+\.(js|css|html|svg)|package\.json|README(\.zh-TW)?\.md|LICENSE)$/
@@ -45,7 +56,7 @@ try {
       throw new Error(`Missing web file ${required}`)
     }
   }
-  for (const required of ['dist/src/cli.js', 'dist/packages/lyceum-ctx-tool/src/core/memory-retrieval-darwin.js']) {
+  for (const required of ['skills/lyceum/VERSION', 'skills/lyceum/SKILL.md', 'skills/lyceum/scripts/install.mjs', 'skills/lyceum/scripts/launch.mjs', 'skills/lyceum/scripts/auto-update.mjs', 'dist/src/cli.js', 'dist/packages/lyceum-ctx-tool/src/core/memory-retrieval-darwin.js']) {
     if (!files.includes(required)) throw new Error(`pack is missing ${required}`)
   }
   if (installedSmoke) {
@@ -79,7 +90,33 @@ function checkInstalled(pack) {
   if (!help.startsWith('Usage: agent-lyceum')) throw new Error('The packaged agent-lyceum entry point did not start')
   console.log('Installed CLI help succeeded')
   const profile = path.join(scratch, 'profile')
-  const skillEnv = { ...env, HOME: profile }
+  const home = path.join(profile, 'data')
+  const skillEnv = { ...env, HOME: profile, AGENT_LYCEUM_HOME: home }
+  const internal = path.join(installed, 'dist/src/cli.js')
+  const version = JSON.parse(fs.readFileSync(path.join(repo, 'package.json'))).version
+  assert.equal(execute(bin, ['--version'], { cwd: scratch, encoding: 'utf8' }).trim(), version)
+  for (const cmd of ['init', 'project', 'run', 'resume', 'status', 'review', 'call', 'eval', 'tidy', 'doctor', 'clear', 'demo']) {
+    const result = spawnSync(bin, [cmd], { env: skillEnv, cwd: scratch, encoding: 'utf8' })
+    assert.equal(result.status, 2, cmd)
+    assert.match(result.stderr, /Lyceum Skill/)
+    assert(!fs.existsSync(home))
+    assert.match(execute(process.execPath, [internal, cmd, '--help'], { cwd: scratch, env: skillEnv, encoding: 'utf8' }), /Usage:/)
+  }
+  const data = path.join(home, 'history')
+  const repoDir = path.join(scratch, 'check-project')
+  fs.mkdirSync(repoDir)
+  const core = args => execute(process.execPath, [internal, '--home', home, ...args], { cwd: repoDir, env: skillEnv, encoding: 'utf8' })
+  core(['init', '--yes'])
+  core(['project', 'add', 'check', '--dir', repoDir])
+  const baseline = JSON.parse(core(['status', '--task-list', '--json', '--project', 'check']))
+  assert.deepEqual(baseline.runs, [])
+  skillEnv.LYCEUM_CLI_JSON = JSON.stringify([process.execPath, internal])
+  fs.writeFileSync(data, 'original')
+  const bundle = path.join(repo, 'skills/lyceum')
+  for (const file of fs.readdirSync(bundle, { recursive: true })) {
+    if (fs.statSync(path.join(bundle, file)).isFile())
+      assert.deepEqual(fs.readFileSync(path.join(installed, 'skills/lyceum', file)), fs.readFileSync(path.join(bundle, file)), file)
+  }
   for (const host of ['codex', 'claude']) {
     const run = op => execute(bin, ['skill', op, '--host', host], { cwd: scratch, env: skillEnv, encoding: 'utf8' })
     assert.match(run('install'), /updated/)
@@ -87,14 +124,26 @@ function checkInstalled(pack) {
     for (const rel of ['VERSION', 'SKILL.md', 'scripts/auto-update.mjs', 'assets/contract/run.json']) {
       assert.deepEqual(fs.readFileSync(path.join(target, rel)), fs.readFileSync(path.join(repo, 'skills/lyceum', rel)))
     }
+    const status = () => JSON.parse(execute(process.execPath, [path.join(target, 'scripts/status.mjs'), 'list', '--home', home, '--project', 'check'], { cwd: repoDir, env: skillEnv, encoding: 'utf8' }))
+    assert.equal(status().ok, true)
     assert.match(run('update'), /unchanged/)
+    assert.match(run('remove'), /removed/)
+    assert(!fs.existsSync(target))
+    assert.match(run('install'), /updated/)
+    assert.equal(status().ok, true)
+    assert.equal(fs.readFileSync(data, 'utf8'), 'original')
+    const entry = path.join(target, 'SKILL.md')
+    fs.appendFileSync(entry, '\nlocal edit')
+    const refused = spawnSync(bin, ['skill', 'update', '--host', host], { cwd: scratch, env: skillEnv })
+    assert.equal(refused.status, 1)
+    assert(fs.readFileSync(entry, 'utf8').endsWith('local edit'))
   }
   console.log('Packaged Skill installed on both targets and same-version update was a no-op')
   fs.writeFileSync(path.join(scratch, 'wake.mjs'), String.raw`
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 

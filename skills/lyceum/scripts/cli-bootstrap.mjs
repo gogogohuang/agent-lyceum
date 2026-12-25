@@ -109,11 +109,11 @@ function installed(cache, spec) {
   const pkg = path.join(modules, name);
   const {name: id, version, bin} = manifest(pkg);
   if (id !== name || bin?.[name] !== "dist/cli.js" || typeof version !== "string" ||
-      !/^\d+\.\d+\.\d+$/.test(version) || (spec !== latest[2] && spec !== name + "@" + version)) throw failure();
+      !(spec === latest[2] ? /^\d+\.\d+\.\d+$/ : /^\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?$/).test(version) || (spec !== latest[2] && spec !== name + "@" + version)) throw failure();
   const entry = checked(path.join(pkg, "dist/cli.js"));
   const link = path.join(checked(path.join(modules, ".bin"), true), name);
   if (!fs.lstatSync(link).isSymbolicLink() || fs.realpathSync(link) !== entry) throw failure();
-  return { entry, version };
+  return { entry: checked(path.join(pkg, "dist/src/cli.js")), version };
 }
 
 async function install(node, spec, scratch, run) {
@@ -154,7 +154,7 @@ export async function resolveCli({command = latest, cwd = process.cwd(), home, h
   if (!Array.isArray(command) || !command.length || command.some(a => typeof a !== "string" || !a || a.includes("\0")) ||
       !home || !path.isAbsolute(home)) throw failure("usage", "Supply an absolute home and trusted CLI argv.");
   const [file, ...base] = command;
-  const useNpm = file === "npx" && base.length === 2 && base[0] === "--yes" && [latest[2], name+"@0.84.0"].includes(base[1]);
+  const useNpm = file === "npx" && base.length === 2 && base[0] === "--yes" && (base[1] === latest[2] || /^agent-lyceum@\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?$/.test(base[1]));
   if (!useNpm && !path.isAbsolute(file)) throw failure("usage", "Use the default CLI source or a trusted absolute executable.");
   let scratch, directory, retained = false;
   const handle = {
@@ -213,6 +213,6 @@ export async function resolveCli({command = latest, cwd = process.cwd(), home, h
 export function registryInstaller(handle) {
   const entry = privateCli.get(handle)?.latestEntry;
   if (!entry) return null;
-  const script = path.resolve(path.dirname(entry), "../skills/lyceum/scripts/install.mjs");
+  const script = path.resolve(path.dirname(entry), "../../skills/lyceum/scripts/install.mjs");
   return fs.existsSync(script) ? checked(script) : null;
 }

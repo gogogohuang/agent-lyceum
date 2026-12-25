@@ -9,9 +9,10 @@ After the release, run these commands from a trusted directory outside the check
 ```sh
 npx agent-lyceum@latest skill install
 npx agent-lyceum@latest skill update
+npx agent-lyceum@latest skill remove
 ```
 
-Install detects Codex and Claude Code on PATH without starting them. It installs both when present. Update targets existing installations. Append `--host codex` or `--host claude` to limit either command. Check the CLI version and each Skill version separately. Start a fresh Host session after a manual change.
+Install detects Codex and Claude Code on PATH without starting them. It installs both when present. Update targets existing installations. Append `--host codex` or `--host claude` to limit any command. Check the CLI version and each Skill version separately. Start a fresh Host session after a manual change.
 
 By default a managed Skill checks the official npm package before an authorized new task, applies a newer stable release of the same major version and reloads the launch script before dispatch. Set `LYCEUM_SKILL_AUTO_UPDATE=0` in the outer Host environment to disable this check, or set it to `1` to enable it again. This setting does not disable CLI resolution. Queries, workers, running work and resume never trigger the Skill update.
 

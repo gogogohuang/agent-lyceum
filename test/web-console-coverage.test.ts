@@ -28,7 +28,6 @@ const COVERED: Record<string, string[]> = {
 
 /** Commands the web console deliberately does not run, with the reason. */
 const UNSUPPORTED: Record<string, string> = {
-  skill: "Host-local installation must run on the user machine",
   status: "read-only: the live page is the status view, and `status --web` is the server itself",
   proposals: "not in the web console in v1 (spec 30): `list` only reads and `review` wakes the lead with the project to itself; use the CLI",
   review: "independent review of a committed head (spec 35): `submit` calls a reviewer agent and `gate` is a delivery check; CLI only",

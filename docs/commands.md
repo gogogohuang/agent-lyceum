@@ -1,6 +1,6 @@
 # Commands
 
-Full reference for every command. The [README](../README.md) has the short version. `agent-lyceum --help` shows a one-line summary per command; `agent-lyceum <command> --help` shows its full description and options.
+This is the internal command reference for the Skill and Web. End users use the [Skill](lyceum-skill.md). The npm binary rejects task commands.
 
 ## init
 

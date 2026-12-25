@@ -68,19 +68,11 @@ import { evalJsonExtras } from "./eval-view.js";
 import { buildTaskReport, formatTasks, loadTaskLedger } from "./eval-tasks.js";
 import { ledgerPath } from "./review-ledger.js";
 
-import { manageSkill } from "./skill.js";
-
 const program = new Command();
 program
   .name("agent-lyceum")
   .description("Configure and run a team of Claude Code / Codex agents with scoped context and file mailboxes.")
   .option("--home <dir>", "agent-lyceum home (default: $AGENT_LYCEUM_HOME or ~/agent-lyceum-config)");
-
-program
-  .command("skill <operation>")
-  .description("Install or update the Lyceum Skill (install, update)")
-  .option("--host <host>", "limit to codex or claude")
-  .action(manageSkill);
 
 const home = () => resolveHome(program.opts().home);
 

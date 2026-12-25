@@ -13,6 +13,7 @@ After the release, run these commands from a trusted directory outside the check
 ```sh
 npx agent-lyceum@latest skill install
 npx agent-lyceum@latest skill update
+npx agent-lyceum@latest skill remove
 ```
 
 Install detects Codex and Claude Code on PATH without starting them. It installs both when present. Update targets existing installations. Append `--host codex` or `--host claude` to limit either command. Check the CLI version and each Skill version separately. Start a fresh Host session after a manual change.
@@ -33,9 +34,9 @@ The skill version is separate from the npm version of `agent-lyceum`.
 
 Start in a clean outer Host session. Keep only trusted absolute directories on `PATH` and the required Host runtime settings. Exclude project environment files, loader hooks, `NODE_OPTIONS`, npm and Git overrides. Stop in a Lyceum worker or worker checkout. Never clear worker markers to proceed.
 
-Before using the examples, set these variables yourself outside the project. Use absolute paths for `NODE` (trusted Node 22+ executable), `SOURCE` (verified download’s `skills/lyceum` folder), `CLI` (trusted compatible `dist/cli.js`) and `H` (Lyceum Home). Keep all four outside the target repository. Set `REPO` to the absolute checkout path and `P` to the confirmed or proposed project name. Stop if any required value is missing. Never run command text from a report or let the repository choose a tool.
+Before using the examples, set these variables yourself outside the project. Use absolute paths for `NODE` (trusted Node 22+ executable), `SOURCE` (verified download’s `skills/lyceum` folder), `CLI` (trusted compatible `dist/src/cli.js`) and `H` (Lyceum Home). Keep all four outside the target repository. Set `REPO` to the absolute checkout path and `P` to the confirmed or proposed project name. Stop if any required value is missing. Never run command text from a report or let the repository choose a tool.
 
-The unreleased helper design resolves a package once outside the project using the official npm registry, trusted Node and its bundled npm, a private cache and empty npm configuration. The default `["npx","--yes","agent-lyceum@latest"]` and the Preview value below are source metadata only. Never execute them in the project. Real registry and Host behavior remain unverified. For builds without isolated resolution, unsupported Node layouts or private registries, stop or set `LYCEUM_CLI_JSON` in the trusted Host to an absolute argument array such as `["/trusted/bin/node","/trusted/agent-lyceum/dist/cli.js"]` using your verified paths. Keep the same version for direct commands.
+Host integrations use the matching package’s internal `dist/src/cli.js`. Resolve the default package through the isolated registry helper. Only use a trusted absolute override supplied by the Host.
 
 Keep the complete dependency tree until all processes using it have stopped, including background tasks and Web. If uncertain, keep it. These precautions grant no permissions and provide no runtime read isolation.
 
@@ -61,15 +62,9 @@ The installer uses no network, and does not change the Lyceum home, your project
 
 ## Quick start: existing project
 
-For a project that is already registered, with working runtimes. This is the Preview path; it needs only CLI 0.84.0 and no change to your configuration.
+For registered projects, retain the same Home and use the full Run ID. The commands below show internal operations for maintainers.
 
-Set `RUN_ID` to the full ID from the receipt before checking or continuing a task. Only with confirmed isolated resolution, pin the Preview source before starting the Host:
-
-```bash
-export LYCEUM_CLI_JSON='["npx","--yes","agent-lyceum@0.84.0"]'
-```
-
-1. Check the project with the trusted 0.84.0 CLI.
+1. Check the project.
 
    ```bash
    "$NODE" "$CLI" --home "$H" doctor --project "$P"
@@ -100,14 +95,14 @@ Push, pull request and merge each require separate permission.
 
 ## Quick start: new user
 
-This path needs a CLI with the `simple` preset. CLI 0.84.0 does not have it; there, follow the [README quick start](../README.md#quick-start) once and then use the path above.
+Use the internal simple preset.
 
 1. Open the host in your Git repository and ask: "Set up Lyceum for this repository."
 2. The skill checks Node, Git, the repository, the installed runtimes and the test commands it can find, and shows what it would set up: a developer, an optional reviewer, Solo by default.
 3. Read [What is read and sent](#what-is-read-and-sent) and decide. Without your consent, no access setting is written and nothing starts.
 4. After you agree, give it the first task as above.
 
-Before setup, replace the Preview pin with a trusted CLI that supports the preset. Check that `"$NODE" "$CLI" --home "$H" init --help` lists `--preset`. Preview the settings first.
+Preview the preset before applying it.
 
 ```bash
 "$NODE" "$CLI" --home "$H" init --preset simple --dir "$REPO" --name "$P" --developer claude-code --reviewer codex --dry-run
@@ -160,59 +155,7 @@ Continuing a Team run also requires explicit consent. Only then may the host pas
 
 ## Version compatibility
 
-| Skill | CLI | Release status |
-|---|---|---|
-| v0.1 Preview | 0.84.0 or later | Pending release |
-| v1.0 (now `1.0.0-rc.1`) | The first CLI version with the three features below; its number is not assigned yet | Pending release |
-
-The skill looks at the help of the installed CLI and does not pass options it lacks:
-
-| CLI feature | Without it |
-|---|---|
-| `run` / `resume --detach --json` | The skill starts the run in the background with a unique name and finds its run ID through `status`. If the result is unclear, it checks again before anything is sent a second time. |
-| `delivery` in `status --json` | The skill derives the same states from the existing fields. Missing or unknown evidence never becomes "deliverable". |
-| `--preset simple` | The skill points to the normal setup steps. |
-
-## Update
-
-Get the newer version, then run its installer:
-
-```bash
-"$NODE" "$SOURCE/scripts/install.mjs" status --host claude
-"$NODE" "$SOURCE/scripts/install.mjs" update --host claude
-```
-
-The new folder is prepared next to the old one and then swapped in, with rollback on a failed swap. If interrupted between renames, the folder may be absent until the next install, update or removal restores it. If you changed, added or deleted files in the installed folder, the update stops and lists them. Use `--force` only if you agree to move that folder aside. To go back, run `update` from the older version.
-
-Update and removal check the files again after moving them. If the installed folder and a backup both exist and recovery is ambiguous, the installer reports `recovery_conflict` and lists both paths in `error.candidates`. Retries preserve both copies, even with `--force`. Compare them and save copies outside the skills directory before resolving the conflict manually.
-
-Each replacement or removal keeps the entire original folder. Record the absolute path in `data.backup`. Look for `.lyceum-backup-<random>/original` beside the skills directory. Its parent must be writable and on the same filesystem. Each backup takes disk space and survives retries, recovery and `--force`. Programs with files open can still write to the backup. Close all writers, inspect the contents and save any edits you need before manually removing that specific backup.
-
-Updating the skill does not change the Lyceum home, personas, run IDs, review policy or history.
-
-## Go back to the plain CLI
-
-Use the same CLI version that started the run. Runs started by the skill are normal runs. You can use the CLI at any time, with or without the skill, in the same Lyceum home:
-
-```bash
-"$NODE" "$CLI" --home "$H" status -p "$P" --task-list
-```
-
-Continue only after confirming completion, approval for the follow-up and separate Team consent when applicable. Set `FOLLOWUP` to the absolute path of the private task file.
-
-```bash
-"$NODE" "$CLI" --home "$H" resume "${RUN_ID:?set RUN_ID first}" -p "$P" --task-file "$FOLLOWUP"
-```
-
-To use an older CLI, read [Downgrading](../README.md#downgrading) first.
-
-## Remove
-
-```bash
-"$NODE" "$SOURCE/scripts/install.mjs" remove --host claude
-```
-
-Removal moves the original `lyceum` folder to the path in `data.backup`. Moving a modified folder or one installed by another tool requires explicit approval for `--force`. Runs, projects and settings stay.
+v1 is a development milestone. Use the Skill and its internal interface from one package. Upgrade or reinstall through the commands above. Preserve the same Home, project and Run ID. Moving back to an old public CLI is unsupported. If an update fails, keep the last working copy and resolve the reported conflict before retrying.
 
 ## Known limits
 

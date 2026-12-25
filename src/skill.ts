@@ -19,7 +19,7 @@ function detected(host: Host): boolean {
 }
 
 export function manageSkill(operation: string, opts: { host?: string }): void {
-  if (operation !== "install" && operation !== "update") throw new Error("Use skill install or skill update.");
+  if (operation !== "install" && operation !== "update" && operation !== "remove") throw new Error("Use skill install, update or remove.");
   if (opts.host !== undefined && !hosts.some(h => h === opts.host)) throw new Error("Use --host codex or --host claude.");
   const root = packageRootFrom(import.meta.url);
   const script = path.join(root, "skills/lyceum/scripts/install.mjs");
@@ -44,7 +44,7 @@ export function manageSkill(operation: string, opts: { host?: string }): void {
       continue;
     }
     const d = response.data;
-    console.log(`${host}: ${d.target} · Skill ${d.from_version ?? "absent"} -> ${d.version} · ${d.changed ? "updated, start a fresh Host session to reload" : "unchanged"}`);
+    console.log(`${host}: ${d.target} · Skill ${d.from_version ?? "absent"} -> ${d.version ?? "absent"} · ${operation === "remove" ? "removed, restart the Host" : d.changed ? "updated, start a fresh Host session to reload" : "unchanged"}`);
     for (const warning of d.warnings) console.warn(warning);
   }
 }

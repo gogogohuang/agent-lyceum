@@ -1,6 +1,6 @@
 # 指令
 
-每個指令的完整說明。[README](../README.zh-TW.md) 只放簡短版本。`agent-lyceum --help` 只列每個指令的一行簡述；`agent-lyceum <指令> --help` 會印出完整說明與選項。
+這是 Skill 與 Web 的內部介面參考。使用者請透過 [Skill](lyceum-skill.zh-TW.md) 操作。npm 公開入口會拒絕任務命令。
 
 ## init
 

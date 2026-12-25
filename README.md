@@ -19,27 +19,15 @@ A direct runtime session is still useful for a small, one-shot edit. Lyceum is u
 
 ## Quick start
 
-Requires Node 22+ and the runtime CLIs you use on your `PATH` and logged in: `claude` (Claude Code), `codex` (Codex), and/or `agent` (Cursor, with a Grok-capable account). Supported platforms are macOS (the latest two versions, currently 26 and 27) and Linux (Linux needs `bwrap` for OS sandboxing). Windows only gets warnings.
+This development milestone changes the public interface. Once published, install the single Lyceum Skill from a trusted folder with Node 22+.
 
-```bash
-npx agent-lyceum@latest init                       # create the config home and global agent library
+```sh
+npx agent-lyceum@latest skill install
+npx agent-lyceum@latest skill update
+npx agent-lyceum@latest skill remove
 ```
 
-**Before running agents**, consider that agents and reviewers can read other projects and credentials and send data to providers. Only if you accept this risk, set `runtime_access: i-trust-this-host-and-providers-without-read-isolation` at the top of your home’s `team.yaml`. Missing consent blocks launch. [Isolated Solo on macOS](docs/specs/37-trusted-environment.md) supports `require-read-isolation` with separate implementation, verification and review environments and local model relays. Context roots and shared Memory control input selection. For verification commands and host permissions, see [Verify](docs/configuration.md#verify).
-
-```bash
-cd ~/code/web-app                                 # your own repository
-npx agent-lyceum@latest project add web --dir .
-npx agent-lyceum@latest doctor --project web       # check config and enforcement levels
-# Prepare spec.md with scope, acceptance criteria and verification commands.
-npx agent-lyceum@latest run --agent fe-member --name first-task --task-file spec.md
-npx agent-lyceum@latest status
-npx agent-lyceum@latest status --web               # open the local console
-```
-
-For a Team run, use `run --team --task-file spec.md`. To try a three-agent team fixing a failing test on a throwaway sample repo, run `npx agent-lyceum@latest demo` (real model calls). See the [task template](docs/task-template.md) and the configuration example below.
-
-To run unreleased code, use `npx github:gogogohuang/agent-lyceum <command>`.
+Add `--host codex` or `--host claude` to target one Host. Restart the Host, then ask “Use Lyceum to complete #123”. The Skill chooses Solo or Team and checks authorization. To inspect or continue work, ask for progress or a follow-up with the original Run ID. Removal keeps the Home and history. Reinstall to resume.
 
 ## Lyceum Skill (unreleased)
 
@@ -49,9 +37,9 @@ One skill for Claude Code and Codex that hands a task to Lyceum, continues the s
 
 | Mode | When to use it | How to start |
 |---|---|---|
-| Solo | Focused work by one agent, with its own task memory and result. | `run --agent <name>` |
+| Solo | Focused work by one agent, with its own task memory and result. | Ask for Solo |
 | Solo pipeline | Work by one agent with context selection, verification and independent review. | Enable `solo.pipeline` and start a Solo run. |
-| Team | Work that needs several roles, coordination or parallel execution. | `run --team` |
+| Team | Work that needs several roles, coordination or parallel execution. | Authorize Team |
 
 A one-member project defaults to Solo. A multi-member project defaults to Team unless you set `solo.default_agent`. An explicit `--agent` or `--team` overrides that default. Resume keeps the original mode and owner. See [Configuration](docs/configuration.md#default-to-solo-with-multiple-members).
 
@@ -64,16 +52,7 @@ With the Solo pipeline enabled, the dispatcher follows these stages:
 
 Inspect the review result and `needs_human_review` even when the implementation is `completed`. For an independently reviewed delivery, the read-only Delivery Gate rechecks the recorded branch head, requirements, verified tree, review evidence and runtime independence. A failed or blocked run cannot pass. See [Solo pipeline](docs/commands.md#solo-pipeline) and [Independent review gate](docs/how-it-works.md#independent-review-gate).
 
-```bash
-# With verification and a reviewer configured, review a Solo run manually if needed:
-npx agent-lyceum@latest review submit first-task --reviewer qa-member
-# Check delivery eligibility (also for pipeline runs):
-npx agent-lyceum@latest review gate first-task
-# Continue the same task with new requirements or review feedback:
-npx agent-lyceum@latest resume first-task --task-file followup.md
-```
-
-Use the name or ID of your run from `status`. Manual submissions and pipeline reviews share the applicable review budget. Open the pipeline's PR after the gate passes.
+Ask Lyceum to review the original Run and continue it with confirmed feedback.
 
 ## How it works
 
@@ -108,25 +87,16 @@ To pass the rules from each directory along a file’s path to Codex, see the [r
 
 ## Commands
 
-| Command | What it does |
-|---|---|
-| `init` | Create the home and global agent library. [Details](docs/commands.md#init) |
-| `project add` / `project` / `project remove` | Register, list or remove projects. [Details](docs/commands.md#project-add) |
-| `doctor` | Check configuration, Git, locks and runtime CLIs without waking agents. [Details](docs/commands.md#doctor) |
-| `run` | Start a Solo or Team run, using the project default or `--agent` / `--team`. [Details](docs/commands.md#run) |
-| `resume` | Continue an interrupted run or reopen a finished run with a follow-up. [Details](docs/commands.md#resume) |
-| `status` | Inspect runs, mail and agents; `status --web` opens the local console for registered projects. Use `--allow-host` for additional trusted local hostnames. [Details](docs/commands.md#status) |
-| `review submit` / `review gate` | Record an independent review or check whether the delivery still passes. [Details](docs/commands.md#review) |
-| `export` | Export a run's stage events, context manifests and review data as JSON Lines. [Details](docs/commands.md#export) |
-| `eval` | Compare runs and configuration changes (`trend`, `changes`), audit context (`context`), or inspect costs, reliability and quality (`wakes`, `solo`, `tasks`). Read-only. [Details](docs/commands.md#eval) |
-| `proposals` | List or review lesson and decision proposals, or derive records from PR review comments addressed by later commits. [Details](docs/commands.md#proposals) |
-| `tidy` | Consolidate memory and records, preview and reuse reviewed knowledge, or undo maintenance. [Details](docs/commands.md#tidy) |
-| `clear` | Delete a run or remove a stale lock. [Details](docs/commands.md#clear) |
-| `call <agent>` | Call a global agent outside a project run. `-p` optionally associates proposals with a project. [Details](docs/commands.md#call) |
-| `demo` | Try a three-agent team on a throwaway sample repo. [Details](docs/commands.md#demo) |
-| `ship` | Apply edits with verification and rollback in an enabled agent wake. [Details](docs/configuration.md#ship-edits-that-stay-only-if-tests-pass) |
+Public commands manage the Skill. Use `--help` and `--version` for package information. Migrate task commands to requests in the Host.
 
-`npx agent-lyceum@latest <command> --help` prints the full options. Ctrl-C cancels cleanly; [exit codes](docs/commands.md#exit-codes) tell scripts how a run ended.
+| Former operations | Ask Lyceum |
+|---|---|
+| init, project, doctor | Set up or check this project |
+| run, call | Complete #123, or explicitly request analysis only |
+| status, resume, review | Show the Web view, continue or review the original Run |
+| eval, tidy, proposals | Compare the last ten tasks, inspect memory or list proposals |
+
+Replace old shell aliases, scheduled tasks and external Agent instructions separately. Point trusted Web and monitoring integrations to the matching package’s private `dist/src/cli.js`, never the public binary. Internal options are version-specific. Do not edit active Run files.
 
 ## Configuration
 

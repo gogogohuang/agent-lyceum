@@ -19,27 +19,15 @@
 
 ## 快速開始
 
-需求為 Node 22+，以及你要使用的 runtime CLI 已在 `PATH` 上且完成登入，包括 `claude`（Claude Code）、`codex`（Codex）及／或 `agent`（Cursor，需支援 Grok 的帳號）。支援 macOS（最近兩個版本，目前為 26 與 27）與 Linux（Linux 需要 `bwrap` 才有 OS 沙箱）。Windows 只會顯示警告。
+本開發里程碑更動公開入口。發布後請在可信任目錄使用 Node 22 以上版本安裝共用 Skill。
 
-```bash
-npx agent-lyceum@latest init                       # 建立設定 home 與全域 agent 庫
+```sh
+npx agent-lyceum@latest skill install
+npx agent-lyceum@latest skill update
+npx agent-lyceum@latest skill remove
 ```
 
-**執行前請確認信任範圍。** Agent 和 reviewer 可能讀取其他專案與憑證，並將資料傳給模型供應商。只有接受此風險時，才在 home 的 `team.yaml` 頂層加入 `runtime_access: i-trust-this-host-and-providers-without-read-isolation`。未設定時拒絕啟動。[macOS 隔離 Solo](docs/specs/37-trusted-environment.md) 支援 `require-read-isolation`，使用彼此獨立的實作、驗證及審查環境，以及本機模型轉送服務。Context roots 與共用 Memory 控制背景選取。驗證指令及主機權限的說明見[驗證](docs/configuration.zh-TW.md#驗證verify)。
-
-```bash
-cd ~/code/web-app                                 # 你自己的 repo
-npx agent-lyceum@latest project add web --dir .
-npx agent-lyceum@latest doctor --project web       # 檢查設定及各項防護等級
-# 準備 spec.md，寫明範圍、驗收條件及驗證指令。
-npx agent-lyceum@latest run --agent fe-member --name first-task --task-file spec.md
-npx agent-lyceum@latest status
-npx agent-lyceum@latest status --web               # 開啟本機網頁操作台
-```
-
-若要執行 Team，使用 `run --team --task-file spec.md`。也可執行 `npx agent-lyceum@latest demo`，讓三位 agent 在拋棄式範例 repo 中修好失敗的測試（會實際呼叫模型）。見[任務檔範本](docs/task-template.zh-TW.md)及下方設定範例。
-
-要執行尚未發佈的程式碼，可用 `npx github:gogogohuang/agent-lyceum <command>`。
+加上 `--host codex` 或 `--host claude` 可指定單一目標。重開 Host 後說「用 Lyceum 完成 #123」，由 Skill 判斷 Solo 或 Team 並確認授權。要看進度或續作時，提供原 Run ID。移除會保留 Home 和歷史，重裝後可接續。
 
 ## Lyceum Skill（尚未發布）
 
@@ -49,9 +37,9 @@ npx agent-lyceum@latest status --web               # 開啟本機網頁操作台
 
 | 模式 | 適用情境 | 啟動方式 |
 |---|---|---|
-| Solo | 由單一 agent 處理明確的任務，擁有自己的 task memory 與成果。 | `run --agent <name>` |
+| Solo | 由單一 agent 處理明確的任務，擁有自己的 task memory 與成果。 | 指定 Solo |
 | Solo pipeline | 單一 agent 實作，搭配背景選取、驗證與獨立審查。 | 啟用 `solo.pipeline` 後執行 Solo。 |
-| Team | 需要多種角色、協作或平行執行的任務。 | `run --team` |
+| Team | 需要多種角色、協作或平行執行的任務。 | 明確授權 Team |
 
 只有一位成員的專案預設使用 Solo。多成員專案預設使用 Team，也可設定 `solo.default_agent` 變更預設模式。明確指定 `--agent` 或 `--team` 時，以指定的模式為準。Resume 會沿用原本的模式及任務負責人。見[多成員專案預設使用 Solo](docs/configuration.zh-TW.md#多成員專案預設使用-solo)。
 
@@ -64,16 +52,7 @@ npx agent-lyceum@latest status --web               # 開啟本機網頁操作台
 
 即使實作標示為 `completed`，仍應確認 review 結果與 `needs_human_review`。對於需要獨立審查的交付，唯讀的 Delivery Gate 會重新核對結果 branch 的 head、需求、通過驗證的 tree、審查證據及 runtime 獨立性。失敗或阻塞的 run 無法通過。見 [Solo pipeline](docs/commands.zh-TW.md#solo-pipeline) 與 [Independent review gate](docs/how-it-works.zh-TW.md#independent-review-gate)。
 
-```bash
-# 已設定驗證及 reviewer 時，可依需要手動審查 Solo run：
-npx agent-lyceum@latest review submit first-task --reviewer qa-member
-# 檢查是否可以交付（也適用於 pipeline run）：
-npx agent-lyceum@latest review gate first-task
-# 在同一任務中追加需求或審查回饋：
-npx agent-lyceum@latest resume first-task --task-file followup.md
-```
-
-請使用 `status` 查到的 run 名稱或 ID。手動與 pipeline 審查共用適用的審查次數上限。Pipeline 的 PR 應在 gate 通過後開啟。
+請 Lyceum 審查原 Run，依確認後的回饋續作。
 
 ## 運作方式
 
@@ -108,25 +87,16 @@ Solo agent 可提出 decision 與 lesson，Team 中以 `-reviewer` 結尾的角�
 
 ## 指令
 
-| 指令 | 功能 |
-|---|---|
-| `init` | 建立 home 與全域 agent 庫。[詳細](docs/commands.zh-TW.md#init) |
-| `project add` / `project` / `project remove` | 註冊、列出或移除專案。[詳細](docs/commands.zh-TW.md#project-add) |
-| `doctor` | 不喚醒 agent，檢查設定、Git、鎖與 runtime CLI。[詳細](docs/commands.zh-TW.md#doctor) |
-| `run` | 依專案預設模式或 `--agent`／`--team` 啟動 Solo 或 Team run。[詳細](docs/commands.zh-TW.md#run) |
-| `resume` | 繼續中斷的 run，或用追加需求重開已結束的 run。[詳細](docs/commands.zh-TW.md#resume) |
-| `status` | 檢視 run、信件與 agent；`status --web` 開啟已註冊專案的本機操作台。其他受信任的本機主機名稱可用 `--allow-host` 設定。[詳細](docs/commands.zh-TW.md#status) |
-| `review submit` / `review gate` | 記錄獨立審查，或檢查交付是否仍通過 gate。[詳細](docs/commands.zh-TW.md#review) |
-| `export` | 將 run 的階段事件、context manifest 及審查資料匯出成 JSON Lines。[詳細](docs/commands.zh-TW.md#export) |
-| `eval` | 比較各 run 與設定變更（`trend`、`changes`）、稽核背景（`context`）、檢視成本、可靠度與品質（`wakes`、`solo`、`tasks`）。唯讀。[詳細](docs/commands.zh-TW.md#eval) |
-| `proposals` | 列出或審查 lesson、decision 提案，或將後續 commit 已處理的 PR 審查留言整理成 records。[詳細](docs/commands.zh-TW.md#proposals) |
-| `tidy` | 整併 Memory 與 records、預覽及復用審查後知識，或復原整理操作。[詳細](docs/commands.zh-TW.md#tidy) |
-| `clear` | 刪除 run 或移除殘留的鎖。[詳細](docs/commands.zh-TW.md#clear) |
-| `call <agent>` | 在專案 run 之外呼叫全域 agent；可指定 `-p` 將提案與專案關聯。[詳細](docs/commands.zh-TW.md#call) |
-| `demo` | 在拋棄式範例 repo 上試跑三位 agent 的團隊。[詳細](docs/commands.zh-TW.md#demo) |
-| `ship` | 在已啟用此功能的 agent wake 中套用修改、執行驗證並於失敗時還原。[詳細](docs/configuration.zh-TW.md#ship測試過才留下的編輯) |
+公開命令管理 Skill，另有 `--help` 和 `--version`。請在 Host 用以下方式遷移舊指令。
 
-`npx agent-lyceum@latest <指令> --help` 會顯示完整選項。Ctrl-C 可乾淨取消；腳本可依[結束碼](docs/commands.zh-TW.md#退出碼)判斷 run 的結果。
+| 原操作 | 改向 Lyceum 提出需求 |
+|---|---|
+| init、project、doctor | 設定或檢查這個專案 |
+| run、call | 完成 #123，或明確要求只做分析 |
+| status、resume、review | 開啟 Web、接續原 Run 或審查交付 |
+| eval、tidy、proposals | 比較近十次任務、盤點記憶或列出提案 |
+
+另行更新外部別名、排程和 Agent 規則。Web 與監看程式使用同一套件的內部 `dist/src/cli.js`。內部參數隨版本變更，不應修改進行中的 Run 檔案。
 
 ## 設定
 

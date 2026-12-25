@@ -2,6 +2,21 @@
 
 What has and has not been checked for the [Lyceum Skill](lyceum-skill.md), and the steps for the manual checks. The full criteria are in the linked tickets of [#427](https://github.com/gogogohuang/agent-lyceum/issues/427).
 
+## Current release criteria
+
+The v1 development milestone does not assign stable versions or authorize publication. The internal interface decision on [#427](https://github.com/gogogohuang/agent-lyceum/issues/427) and [#435](https://github.com/gogogohuang/agent-lyceum/issues/435) supersedes older public CLI checks below. Retain all other checks. A previous fixture result alone does not satisfy a replacement.
+
+| Original criteria | Replacement checks |
+|---|---|
+| #428–430 | Both Hosts use the Skill, private dispatcher and Web with the same Home and Run ID. |
+| #431 | Record actual package versions. Remove and reinstall, check data and continue the original Run. |
+| #432 | Repeat setup through the Skill, check authorization and Team behavior. |
+| #433 | Check private receipts and rejection of old public routes. Drop legacy output and downgrade expectations. |
+| #434 | Compare private state with Skill and Web, including historical data. Drop old field and exit-code requirements. |
+| #435 | No public CLI rollback. Both Hosts, release evidence and registry verification remain required. |
+
+For #427 AC20–24 and #435 AC25–29, run `node scripts/check-pack.mjs --installed --tarball FILE` against the exact candidate. Verify public refusals, private entry, real Host flows, the release gate and dry run. Record the source revision and artifact digest. After separate publication authorization, verify the version and dist-tag on npm. Pending until evidenced.
+
 ## Release status
 
 | Version | Skill | CLI | Status |
@@ -148,7 +163,7 @@ With the same offline issue adapter, Claude Code selected Solo for #11 and Team 
 
 ## Managed npm installation and upgrade
 
-The current ticket snapshot has 77 rows including shared requirements on both tickets. Earlier fixture results below describe the indicated snapshots. Recheck them on the release build.
+The installation snapshot had 77 rows. The subsequent public interface decision brings the current snapshot to 87 rows including shared requirements on both tickets. Earlier fixture results below describe the indicated snapshots. Recheck them on the release build.
 
 | #427 / #435 | Observed on 888f8f2 | Still required |
 |---|---|---|
@@ -206,7 +221,7 @@ These steps use real models and cost money. Do them only with approval. Repeat f
 
 Start in a clean shell outside the repository. Keep only trusted absolute directories on `PATH` and required host settings. Exclude project environment files, loader hooks, `NODE_OPTIONS`, npm and Git overrides. Independently verify these absolute paths outside the scratch repository before use. Stop if any is missing or untrusted.
 
-- `NODE` points to Node 22+ and `CLI` to the pinned CLI's `dist/cli.js`. Record the version from the verified package. Preview uses 0.84.0, which lacks `--version`. Use the candidate CLI for v1.0.
+- `NODE` points to Node 22+ and `CLI` to the matching package’s private `dist/src/cli.js`. Record both the package and the installed Skill version.
 - `SOURCE` points to the verified distribution's `skills/lyceum` directory. Set `HOST` to `codex` or `claude`.
 - `H` is a fresh Lyceum home path under a private scratch directory. Keep it throughout R6. Start R7 with a new path.
 

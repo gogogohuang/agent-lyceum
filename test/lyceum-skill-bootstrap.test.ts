@@ -45,7 +45,7 @@ if(mode==="hang")setInterval(()=>{},5000);
 if(mode==="flood")process.stdout.write("secret".repeat(500000));
 if(mode==="missing")process.exit();
 const nm=cache+"/_npx/a/node_modules", pkg=nm+"/agent-lyceum";
-fs.mkdirSync(pkg+"/dist",{recursive:true});
+fs.mkdirSync(pkg+"/dist/src",{recursive:true});
 if(mode==="skill")fs.cpSync(${JSON.stringify(root + "/new-skill")},pkg+"/skills/lyceum",{recursive:true});
 fs.mkdirSync(nm+"/.bin");
 if(mode==="duplicate")fs.mkdirSync(cache+"/_npx/b");
@@ -55,6 +55,7 @@ fs.writeFileSync(nm+"/late-dependency.js","module.exports=42");
 const entry=pkg+"/dist/cli.js";
 if(mode==="escape")fs.symlinkSync(${JSON.stringify(root + "/override.cjs")},entry);
 else fs.writeFileSync(entry,${JSON.stringify(cli)},{mode:0o755});
+fs.writeFileSync(pkg+"/dist/src/cli.js",${JSON.stringify(cli)},{mode:0o755});
 fs.symlinkSync(mode==="link"?process.execPath:entry,nm+"/.bin/agent-lyceum");
 `);
   const result = spawnSync(process.execPath, ["--input-type=module", "-e", `
