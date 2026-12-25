@@ -94,7 +94,7 @@ export type MemorySkips = Partial<Record<MemorySkip, number>>;
 
 export type MemoryRead =
   | { ok: true; buf: Buffer; mtimeMs: number; /** Full stat precision; sort key only, never serialized. Absent in fake reads: derived from mtimeMs. */ mtimeNs?: bigint; truncated: boolean }
-  | { ok: false; reason: MemoryReadSkip };
+  | { ok: false; reason: MemoryReadSkip; /** Opening the file showed that it does not exist. */ missing?: true };
 
 export interface MemorySnapshot {
   indexes: (MemorySource & { buf: Buffer })[];
@@ -797,6 +797,12 @@ function candidatesBySource(snapshot: MemorySnapshot, skips: MemorySkips): Map<s
     bySource.set(key, list);
   }
   return bySource;
+}
+
+/** The body of an admitted note: its text without frontmatter. */
+export function noteBody(buf: Buffer, truncated: boolean): string {
+  const parsed = parseMemoryFrontmatter(buf, truncated);
+  return parsed.kind === "invalid" ? "" : parsed.body;
 }
 
 /** Every note that ranking may return, whatever the query: valid, current and not superseded. */

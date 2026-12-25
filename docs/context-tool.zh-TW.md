@@ -150,10 +150,10 @@ audit --task '修正重試上限' --task '撰寫版本說明'
 | `selectedBy` | `lyceum-ctx-tool`。報告只說明本工具的選擇，不代表原生 agent 已載入。 |
 | `tasks[]` | `task`；`direct`（`source`、`kind`、`location`、`bytes`）；`onDemand`（`source`、`file`、`handle`、`bytes`）；`excluded`（`source`、`reason`、`bytes`，可得時附 `file` 或 `handle`）；`budget`（`optionalLimit`、`requiredBytes`、`optionalBytes`、`totalBytes`） |
 | `findings[]` | `code`、`certainty`（`confirmed` 或 `needs_review`）、`sources`、`evidence`（`source`、`file`、`startLine`、`endLine`、`snippet`）、`reason`，適用時附 `taskIndex`（在 `tasks` 中的位置）、`path`、`bytes` |
-| `diagnostics[]` | 與 `brief` 相同的診斷，另有分析被上限截斷時的 `audit_truncated` |
+| `diagnostics[]` | 與 `brief` 相同的診斷，另有分析被上限截斷時的 `audit_truncated`，以及已納入的 rules 檔同時屬於被 scope 排除的來源時的 `scope_overlap`。這種檔案與 `brief` 一樣計入 `budget`，但不列出也不分析。 |
 | `durationMs` | 耗時 |
 
-`location`、`file` 與 `path` 都是相對路徑：以來源的 root 為基準，但 `stale_path` 與 `path_unknown` 的 `path` 是原文寫法。被 scope 排除的來源只列出 id 與原因。
+`location`、`file` 與 `path` 都是相對路徑：以來源的 root 為基準，但 `stale_path` 與 `path_unknown` 的 `path` 是原文寫法。被 scope 排除的來源，或檔案無法安全讀取（例如 symlink）的來源，只列出 id 與原因。
 
 | 代碼 | 確定程度 | 意義 |
 |---|---|---|
@@ -163,7 +163,7 @@ audit --task '修正重試上限' --task '撰寫版本說明'
 | `optional_over_budget` | confirmed | 預算排除了選用項目（`bytes.limit`、`bytes.excluded`） |
 | `duplicate_block` | confirmed | 同一段落或清單區塊（忽略空白與項目符號差異）在已納入的 rules 與 memory 中出現多次；少於 40 個字元的區塊忽略 |
 | `stale_path` | confirmed | 參照的檔案不存在 |
-| `path_unknown` | needs_review | 參照的路徑無法檢查：超出授權 root、經過 symlink，或只有 memory 筆記提到且沒有 rules 或 environment root 代表 repository |
+| `path_unknown` | needs_review | 參照的路徑無法檢查：超出授權 root、經過 symlink、讀取期間發生變動，或只有 memory 筆記提到且沒有 rules 或 environment root 代表 repository |
 | `suspected_conflict` | needs_review | 兩個檔案有相同標題或相同的 `label: value` 標籤，內容卻不同；不判定哪一方正確 |
 
 發現依上表代碼順序排列，再依任務、路徑與位置。路徑參照是指 Markdown 連結目標，或含 `/` 且以副檔名結尾的行內程式碼，並排除 URL、錨點、glob、預留位置、指令與絕對路徑。查找位置是寫出它的檔案所在目錄，以及已納入的 rules 與 environment 來源 root，不跟隨 symlink。

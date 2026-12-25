@@ -150,10 +150,10 @@ Reports what `lyceum-ctx-tool` would select for one or more representative tasks
 | `selectedBy` | `lyceum-ctx-tool`. The report says what this tool selects, never what a native agent loaded. |
 | `tasks[]` | `task`; `direct` (`source`, `kind`, `location`, `bytes`); `onDemand` (`source`, `file`, `handle`, `bytes`); `excluded` (`source`, `reason`, `bytes`, and `file` or `handle` where known); `budget` (`optionalLimit`, `requiredBytes`, `optionalBytes`, `totalBytes`) |
 | `findings[]` | `code`, `certainty` (`confirmed` or `needs_review`), `sources`, `evidence` (`source`, `file`, `startLine`, `endLine`, `snippet`), `reason`, and where they apply `taskIndex` (position in `tasks`), `path`, `bytes` |
-| `diagnostics[]` | The same diagnostics as `brief`, plus `audit_truncated` when a limit cut the analysis |
+| `diagnostics[]` | The same diagnostics as `brief`, plus `audit_truncated` when a limit cut the analysis, and `scope_overlap` when an admitted rules file also belongs to a source the scope filter excludes. Such a file is counted in `budget`, as in `brief`, but not listed or analysed. |
 | `durationMs` | Timing |
 
-`location`, `file` and `path` are relative: to the source's root, except that `path` of a `stale_path` or `path_unknown` finding is the reference as written. An excluded source is named by id and reason only when the scope filter left it out.
+`location`, `file` and `path` are relative: to the source's root, except that `path` of a `stale_path` or `path_unknown` finding is the reference as written. A source that the scope filter leaves out, or whose file is not safe to read (such as a symlink), is named by id and reason only.
 
 | Code | Certainty | Meaning |
 |---|---|---|
@@ -163,7 +163,7 @@ Reports what `lyceum-ctx-tool` would select for one or more representative tasks
 | `optional_over_budget` | confirmed | The budget leaves optional items out (`bytes.limit`, `bytes.excluded`) |
 | `duplicate_block` | confirmed | The same paragraph or list block, after whitespace and bullet normalization, appears more than once across admitted rules and memory. Blocks under 40 characters are ignored. |
 | `stale_path` | confirmed | A referenced file does not exist |
-| `path_unknown` | needs_review | A referenced path cannot be checked: it leaves the authorized roots, crosses a symlink, or a memory note names it and no rules or environment root stands for the repository |
+| `path_unknown` | needs_review | A referenced path cannot be checked: it leaves the authorized roots, crosses a symlink, changes while it is read, or a memory note names it and no rules or environment root stands for the repository |
 | `suspected_conflict` | needs_review | Two files have the same heading, or the same `label: value` label, with different content. Neither side is assumed right. |
 
 Findings are ordered by the code order above, then task, path and location. A path reference is a Markdown link target or an inline code path that contains a `/`, ends in a file extension and is not a URL, anchor, glob, placeholder, command or absolute path. It is looked up next to the file that names it and under the roots of admitted rules and environment sources, without following symlinks.

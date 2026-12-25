@@ -4,7 +4,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as authorized from "../packages/lyceum-ctx-tool/src/core/memory-retrieval-darwin.js";
 import { audit, type AuditReport, type ContextConfig, resolve } from "../packages/lyceum-ctx-tool/src/index.js";
 
 const cli = fileURLToPath(new URL("../packages/lyceum-ctx-tool/src/cli.ts", import.meta.url));
@@ -261,5 +262,97 @@ describe("context audit", { timeout: 60_000 }, () => {
     write("memory/retry.md", `---\nstatus: superseded\n---\n${paragraph}\n`);
     write("memory/release.md", `${paragraph}\n`);
     expect(find(one(), "duplicate_block")).toEqual([]);
+  });
+
+  it("AC3: names a rejected symlinked rules source by id only", () => {
+    const marker = "REJECTED_RULES_4821";
+    fs.writeFileSync(path.join(scratch, "target.md"), "text\n");
+    fs.symlinkSync(path.join(scratch, "target.md"), path.join(cwd, `${marker}.md`));
+    const config: ContextConfig = {
+      version: 1, roots: { repo: "." }, sources: [{ id: "linked", kind: "rules", root: "repo", file: `${marker}.md` }],
+    };
+    const report = one({ config });
+    expect(report.tasks[0]!.excluded).toEqual([{ source: "linked", reason: "unsafe_path", bytes: 0 }]);
+    expect(JSON.stringify(report)).not.toContain(marker);
+  });
+
+  it("AC3: does not report an admitted rules file that lies in an excluded memory root", () => {
+    const marker = "OVERLAP_MARKER_5530";
+    write(`docs/${marker}.md`, `${marker}: value\n\nSee \`${marker}/gone.ts\`.\n`);
+    write("AGENTS.md", `${marker.toLowerCase()}: other\n`);
+    const config: ContextConfig = {
+      version: 1, roots: { repo: ".", docs: "docs" },
+      sources: [
+        { id: "overlap", kind: "rules", root: "repo", file: `docs/${marker}.md` },
+        { id: "hidden", kind: "memory", root: "docs", scope: "task" },
+      ],
+    };
+    for (const maxBytes of [0, 8000]) {
+      const report = one({ config, scopes: ["project"], maxBytes });
+      expect(JSON.stringify(report)).not.toContain(marker);
+      expect(report.findings.filter((finding) => finding.evidence.length)).toEqual([]);
+      expect(report.tasks[0]!.direct).toEqual([]);
+      expect(report.diagnostics).toContainEqual(expect.objectContaining({ code: "scope_overlap", source: "overlap" }));
+    }
+  });
+
+  it("handles more findings and repeated labels than fit in one call's arguments", () => {
+    const labels = (prefix: string, value: string) =>
+      Array.from({ length: 90_000 }, (_, i) => `${prefix}${i.toString(36)}: ${value}`).join("\n");
+    write("A.md", labels("a", "1"));
+    write("B.md", labels("a", "2"));
+    write("C.md", labels("c", "1"));
+    write("D.md", labels("c", "2"));
+    write("E.md", "k: 1\n".repeat(60_000));
+    const config: ContextConfig = {
+      version: 1, roots: { repo: "." },
+      sources: ["A", "B", "C", "D", "E"].map((id) => ({ id, kind: "rules" as const, root: "repo", file: `${id}.md` })),
+    };
+    const report = one({ config });
+    expect(report.findings).toHaveLength(100);
+    expect(report.diagnostics).toContainEqual(expect.objectContaining({ code: "audit_truncated" }));
+  });
+
+  it("keeps a snippet with a lone CR inside its literal Markdown block", () => {
+    write("AGENTS.md", "See `src/gone.ts`.\rESCAPED <b>x</b>\n");
+    const output = run("--format", "markdown", "audit", "--task", "x");
+    expect(output.status, output.stderr).toBe(0);
+    const lines = output.stdout.split(/\r\n|\r|\n/).filter((line) => line.includes("ESCAPED"));
+    expect(lines.length).toBeGreaterThan(0);
+    for (const line of lines) expect(line).toMatch(/^ {4}/);
+  });
+
+  it("reports a path as unknown when the reader cannot confirm the file's identity", () => {
+    write("AGENTS.md", "See `src/gone.ts`.\n");
+    expect(find(one(), "stale_path")).toHaveLength(1);
+    const real = authorized.runAuthorizedOperations;
+    const spy = vi.spyOn(authorized, "runAuthorizedOperations").mockImplementation((requests) =>
+      requests[0]?.kind === "read" ? requests.map(() => ({ ok: false, reason: "identity_changed" })) : real(requests));
+    try {
+      const report = one();
+      expect(find(report, "stale_path")).toEqual([]);
+      expect(find(report, "path_unknown")).toMatchObject([{ certainty: "needs_review", path: "src/gone.ts" }]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("applies supersession before the snapshot size limit", () => {
+    write("AGENTS.md", `# Rules\n\n${paragraph}\n`);
+    write("memory/a-old.md", `${paragraph}\n`);
+    for (let i = 0; i < 40; i++) write(`memory/m${i}.md`, `${`filler ${i} `.repeat(8000).slice(0, 60_000)}\n`);
+    write("memory/z-new.md", "---\nsupersedes: [a-old]\n---\nThe current rule.\n");
+    const report = one();
+    expect(find(report, "duplicate_block")).toEqual([]);
+    expect(report.diagnostics).toContainEqual(expect.objectContaining({ code: "audit_truncated" }));
+  });
+
+  it("keeps a note whose name is ambiguous, like selection does", () => {
+    write("AGENTS.md", `# Rules\n\n${paragraph}\n`);
+    write("memory/one.md", `---\naliases: [shared]\nname: shared\n---\n${paragraph}\n`);
+    write("memory/two.md", "---\naliases: [shared]\nname: shared\n---\nOther text.\n");
+    write("memory/x.md", "---\nsupersedes: [shared]\n---\nX.\n");
+    write("memory/y.md", "---\nsupersedes: [two]\n---\nY.\n");
+    expect(find(one(), "duplicate_block")).toHaveLength(1);
   });
 });

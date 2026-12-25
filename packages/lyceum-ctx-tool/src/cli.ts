@@ -91,7 +91,8 @@ function loaded(values: readonly string[] | undefined) {
 
 /** Indented code blocks keep retrieved text literal in the Markdown format. */
 function literal(value: string): string {
-  return value.split("\n").map((line) => `    ${line}`).join("\n");
+  // A lone CR ends a line in Markdown too.
+  return `    ${value.replace(/\r\n|\r|\n/g, "$&    ")}`;
 }
 
 type Brief = ReturnType<typeof resolve>;

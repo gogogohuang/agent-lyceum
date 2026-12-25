@@ -18,7 +18,7 @@ import {
 } from "./config.js";
 import { compareContextItemIds } from "./core/context-select.js";
 import { MAX_SNAPSHOT_BYTES, runAuthorizedOperations, snapshotAuthorizedNotes } from "./core/memory-retrieval-darwin.js";
-import { admittedNotes } from "./core/memory-retrieval.js";
+import { noteBody } from "./core/memory-retrieval.js";
 import { cutUtf8 } from "./core/utf8.js";
 import type { ContextDiagnostic } from "./core.js";
 import { resolve } from "./index.js";
@@ -150,7 +150,11 @@ type Located = { text: string; at: AuditEvidence };
 /** Groups by key and returns the groups `keep` accepts. */
 function groups(entries: readonly (Located & { key: string })[], keep: (group: Located[]) => boolean): [string, Located[]][] {
   const byKey = new Map<string, Located[]>();
-  for (const { key, ...entry } of entries) byKey.set(key, [...(byKey.get(key) ?? []), entry]);
+  for (const { key, ...entry } of entries) {
+    const group = byKey.get(key);
+    if (group) group.push(entry);
+    else byKey.set(key, [entry]);
+  }
   return [...byKey].filter(([, group]) => keep(group));
 }
 
@@ -168,6 +172,13 @@ function duplicates(documents: readonly Document[]): AuditFinding[] {
   }));
 }
 
+function headingTitle(line: string): string {
+  const text = line.trim();
+  let end = text.length;
+  while (text[end - 1] === "#") end -= 1;
+  return text.slice(0, end).replace(/^#+/, "").trim().toLowerCase();
+}
+
 const LABEL = /^\s*(?:(?:[-*+]|\d{1,9}[.)])\s+)?(?:\*\*)?([\p{L}\p{N}][\p{L}\p{N} _/-]{0,39}?)(?:\*\*)?\s*(?::|：)(?:\*\*)?\s+(\S.*)$/u;
 
 function conflicts(documents: readonly Document[]): AuditFinding[] {
@@ -177,10 +188,11 @@ function conflicts(documents: readonly Document[]): AuditFinding[] {
     const found = blocks(document);
     for (const [index, block] of found.entries()) {
       if (block.kind === "heading") {
-        const next = found.findIndex((other, at) => at > index && other.kind === "heading");
-        const section = found.slice(index + 1, next < 0 ? found.length : next);
+        let end = index + 1;
+        while (end < found.length && found[end]!.kind !== "heading") end += 1;
+        const section = found.slice(index + 1, end);
         if (!section.length) continue;
-        const title = block.lines[0]!.replace(/^\s*#+|#+\s*$/g, "").trim().toLowerCase();
+        const title = headingTitle(block.lines[0]!);
         const body = section[0]!;
         // Blank lines and code may sit between a heading and its text, so the end comes from the text itself.
         const at = { ...evidence(document, block.start, [...block.lines, ...body.lines]), endLine: body.start + body.lines.length - 1 };
@@ -215,6 +227,30 @@ function filePath(raw: string, link: boolean): string | undefined {
   return target;
 }
 
+/** Inline code of one line and the text around it, in linear time: a run of backticks closes at the next run of its length. */
+function splitCode(line: string): { code: string[]; prose: string } {
+  const runs = [...line.matchAll(/`+/g)].map((match) => ({ start: match.index, end: match.index + match[0].length }));
+  const closing: (number | undefined)[] = [];
+  const nextOfLength = new Map<number, number>();
+  for (let i = runs.length - 1; i >= 0; i -= 1) {
+    const length = runs[i]!.end - runs[i]!.start;
+    closing[i] = nextOfLength.get(length);
+    nextOfLength.set(length, i);
+  }
+  const code: string[] = [];
+  let prose = "";
+  let from = 0;
+  for (let i = 0; i < runs.length; i += 1) {
+    const close = closing[i];
+    if (close === undefined) continue;
+    prose += `${line.slice(from, runs[i]!.start)} `;
+    code.push(line.slice(runs[i]!.end, runs[close]!.start).trim());
+    from = runs[close]!.end;
+    i = close;
+  }
+  return { code, prose: prose + line.slice(from) };
+}
+
 function references(document: Document) {
   return blocks(document).flatMap((block) => block.lines.flatMap((line, at) => {
     const found: { target: string; link: boolean }[] = [];
@@ -222,11 +258,9 @@ function references(document: Document) {
       const target = filePath(raw, link);
       if (target) found.push({ target, link });
     };
-    const prose = line.replace(/(`+)(.*?)\1/g, (_, _ticks: string, code: string) => {
-      add(code.trim(), false);
-      return " ";
-    });
-    for (const match of prose.matchAll(/\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g)) add(match[1]!, true);
+    const { code, prose } = splitCode(line);
+    for (const item of code) add(item, false);
+    for (const match of prose.matchAll(/\]\(\s*<?([^)\s>]{1,4096})>?(?:\s+"[^"]*")?\s*\)/g)) add(match[1]!, true);
     return found.map((reference) => ({ ...reference, document, at: evidence(document, block.start + at, [line]) }));
   }));
 }
@@ -272,7 +306,8 @@ function stalePaths(documents: readonly Document[], repoRoots: readonly string[]
     const states = checks.map((index) => {
       const result = results[index]!;
       if (result.ok || result.reason === "not_regular") return "exists";
-      return result.reason === "missing" || result.reason === "identity_changed" ? "missing" : "unknown";
+      // A file whose identity could not be verified is not known to be gone.
+      return result.reason === "missing" || result.missing ? "missing" : "unknown";
     });
     if (states.includes("exists")) continue;
     (judged && !states.includes("unknown") ? missing : unknown).push({ key: target, text: target, at });
@@ -304,6 +339,9 @@ function exclusion(all: readonly Source[], request: ContextRequest): (file: stri
   };
 }
 
+/** Failures of the file itself. For any other one, such as a symlink, the source is not admitted and its file stays unnamed. */
+const NAMED_FAILURES = new Set(["missing_or_changed", "file_truncated"]);
+
 function missingRule(source: Source, reason: string, file?: string): AuditFinding {
   return {
     code: "required_rule_missing", certainty: "confirmed", sources: [source.id], evidence: [],
@@ -329,12 +367,18 @@ function readDocuments(all: readonly Source[], request: ContextRequest, denied: 
       if (source.required) findings.push(missingRule(source, "is excluded by the scope filter"));
       continue;
     }
+    if (denied(path.join(source.directory, source.file))) {
+      diagnostics.push({
+        code: "scope_overlap", source: source.id, severity: "warning",
+        message: `${source.id}: also belongs to a source the scope filter excludes, so it is counted in the budget but not audited`,
+      });
+      continue;
+    }
     const read = readText(source, relativeComponents(source.file)!, MAX_FILE_BYTES);
     diagnostics.push(...read.diagnostics);
     const code = read.diagnostics[0]?.code;
     if (source.required && code) {
-      const named = code === "missing_or_changed" || code === "file_truncated";
-      findings.push(missingRule(source, `cannot be read completely (${code})`, named ? source.file : undefined));
+      findings.push(missingRule(source, `cannot be read completely (${code})`, NAMED_FAILURES.has(code) ? source.file : undefined));
     }
     if (read.content !== undefined) {
       // Rules may open with frontmatter too; its keys are metadata, not instructions.
@@ -352,17 +396,16 @@ function readDocuments(all: readonly Source[], request: ContextRequest, denied: 
   }
   if (memory.length) {
     const snapshot = snapshotAuthorizedNotes(memory.map((source) => ({ dir: source.directory, scope: source.scope })));
-    const { notes, skips } = admittedNotes(snapshot);
-    for (const [reason, count] of Object.entries(skips)) {
+    for (const [reason, count] of Object.entries(snapshot.skips)) {
       diagnostics.push({ code: reason, severity: "warning", message: `Memory search skipped ${count} (${reason})` });
     }
     if (snapshot.scanTruncated) cut(`the memory scan limits (${MAX_SNAPSHOT_BYTES} bytes of notes at most)`);
-    const texts = new Map(snapshot.files.map((file) => [file.path, file.read.buf.toString("utf8")]));
-    for (const note of notes.sort((a, b) => compareContextItemIds(a.path, b.path))) {
+    for (const note of snapshot.files.sort((a, b) => compareContextItemIds(a.path, b.path))) {
       const source = memory.find((source) => source.scope === note.scope && path.join(source.directory, note.rel) === note.path);
       if (!source || !validMemoryFile(note.rel) || denied(note.path)) continue;
-      if (note.truncated) cut("the per-note read limit");
-      add(source, note.rel, texts.get(note.path)!, note.body);
+      const { buf, truncated } = note.read;
+      if (truncated) cut("the per-note read limit");
+      add(source, note.rel, buf.toString("utf8"), noteBody(buf, truncated));
     }
   }
   return { documents, findings };
@@ -380,7 +423,7 @@ function selection(request: AuditRequest, task: string, all: readonly Source[], 
     if (item.reference) {
       const { file, handle } = item.reference;
       if (!hidden(source.id, file)) report.onDemand.push({ source: source.id, file, handle, bytes: item.bytes });
-    } else {
+    } else if (source.kind !== "rules" || !hidden(source.id, source.file!)) {
       report.direct.push({
         source: source.id, kind: source.kind as "rules" | "environment", location: source.file ?? ".", bytes: item.bytes,
       });
@@ -394,8 +437,10 @@ function selection(request: AuditRequest, task: string, all: readonly Source[], 
       if (!hidden(source, file)) report.excluded.push({ ...entry, file, handle: item.id });
     } else {
       const config = byId.get(source)!;
-      // An excluded source is named by id and reason only, as `brief --explain` does.
-      report.excluded.push({ ...entry, ...(item.reason !== "scope" && config.kind === "rules" ? { file: config.file } : {}) });
+      // A source that is not admitted is named by id and reason only, as `brief --explain` does.
+      const overlap = config.kind === "rules" && hidden(source, config.file);
+      const named = config.kind === "rules" && !overlap && (item.reason === "budget" || NAMED_FAILURES.has(item.reason));
+      report.excluded.push({ ...entry, ...(overlap ? { bytes: 0 } : {}), ...(named ? { file: config.file } : {}) });
     }
   }
   return { report, diagnostics: result.diagnostics };
@@ -463,11 +508,11 @@ export function audit(request: AuditRequest): AuditReport {
   findings.push(...selected.flatMap((task, index) => budgetFindings(task.report, index, required)));
   const repoRoots = [...new Set(all.filter((source) => source.kind !== "memory" && allowed(request, source))
     .map((source) => source.directory))];
-  findings.push(...duplicates(documents), ...conflicts(documents), ...stalePaths(documents, repoRoots, cut));
-
-  findings.sort(compareFindings);
-  if (findings.length > MAX_FINDINGS) cut(`${MAX_FINDINGS} findings`);
-  for (const finding of findings) {
+  // Joined, not spread into push(): the number of findings is only bounded below.
+  const sorted = findings.concat(duplicates(documents), conflicts(documents), stalePaths(documents, repoRoots, cut)).sort(compareFindings);
+  if (sorted.length > MAX_FINDINGS) cut(`${MAX_FINDINGS} findings`);
+  const kept = sorted.slice(0, MAX_FINDINGS);
+  for (const finding of kept) {
     finding.evidence.sort(compareEvidence);
     if (finding.evidence.length > MAX_EVIDENCE) {
       cut(`${MAX_EVIDENCE} locations per finding`);
@@ -481,7 +526,7 @@ export function audit(request: AuditRequest): AuditReport {
     schemaVersion: 1,
     selectedBy: "lyceum-ctx-tool",
     tasks: selected.map((task) => task.report),
-    findings: findings.slice(0, MAX_FINDINGS),
+    findings: kept,
     diagnostics: [...new Map(diagnostics.map((entry) => [JSON.stringify(entry), entry])).values()],
     durationMs: performance.now() - start,
   };

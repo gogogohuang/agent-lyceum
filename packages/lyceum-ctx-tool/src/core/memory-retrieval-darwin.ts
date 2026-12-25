@@ -19,6 +19,7 @@ import {
   type RetrievedMemory,
   type MemoryRetrievalRules,
   type MemorySnapshot,
+  admittedNotes,
   matchableTerms,
   memoryRetrievalRulesForEval,
   rankMemorySnapshot,
@@ -230,11 +231,15 @@ export const MAX_SNAPSHOT_BYTES = 2 * 1024 * 1024;
 
 type WireNote = { rootIndex: number; rel: string; base64: string; truncated: boolean };
 
+/** Admits before the size limit: a note cut by it must still supersede the ones that stay. */
 function snapshotToWire(snapshot: MemorySnapshot, roots: readonly MemoryRoot[]) {
+  const { notes, skips } = admittedNotes(snapshot);
+  const admitted = new Set(notes.map((note) => note.path));
   let bytes = 0;
   let scanTruncated = snapshot.scanTruncated;
   const files: WireNote[] = [];
   for (const file of snapshot.files) {
+    if (!admitted.has(file.path)) continue;
     bytes += file.read.buf.length;
     if (bytes > MAX_SNAPSHOT_BYTES) {
       scanTruncated = true;
@@ -243,10 +248,10 @@ function snapshotToWire(snapshot: MemorySnapshot, roots: readonly MemoryRoot[]) 
     const rootIndex = roots.findIndex((root) => root.scope === file.scope && path.join(root.dir, file.rel) === file.path);
     files.push({ rootIndex, rel: file.rel, base64: file.read.buf.toString("base64"), truncated: file.read.truncated });
   }
-  return { files, scanTruncated, skips: snapshot.skips };
+  return { files, scanTruncated, skips };
 }
 
-/** The bounded memory scanner's full result (indexes aside), through the helper on macOS. */
+/** The admitted notes of the bounded memory scanner, without indexes, through the helper on macOS. */
 export function snapshotAuthorizedNotes(roots: readonly MemoryRoot[]): MemorySnapshot {
   let wire: ReturnType<typeof snapshotToWire> | undefined;
   if (process.platform === "darwin") {

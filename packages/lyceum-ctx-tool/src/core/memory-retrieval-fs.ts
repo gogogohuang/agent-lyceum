@@ -168,6 +168,12 @@ function isEnoent(e: unknown): boolean {
   return (e as NodeJS.ErrnoException).code === "ENOENT";
 }
 
+/** `missing` only when opening the file said so; a failed identity check (`stat`) does not prove absence. */
+function openFailure(e: unknown): { ok: false; reason: MemoryReadSkip; missing?: true } {
+  const missing = isEnoent(e) && (e as NodeJS.ErrnoException).syscall !== "stat";
+  return { ok: false, reason: classifyOpenError(e), ...(missing ? { missing } : {}) };
+}
+
 function validComponent(c: string): boolean {
   if (!c || c === "." || c === "..") return false;
   if (c.includes("\0") || c.includes("/") || (path.sep !== "/" && c.includes(path.sep))) return false;
@@ -536,7 +542,7 @@ function readPinnedMemoryFileDarwin(root: PinnedMemoryRoot, components: string[]
     const mtimeMs = Number(st.mtimeMs);
     return { ok: true, buf: out, mtimeMs: Number.isFinite(mtimeMs) ? mtimeMs : 0, mtimeNs: st.mtimeNs, truncated };
   } catch (e) {
-    return { ok: false, reason: classifyOpenError(e) };
+    return openFailure(e);
   } finally {
     closeQuiet(leafFd);
   }
@@ -628,7 +634,7 @@ export function readPinnedMemoryFile(root: PinnedMemoryRoot, components: string[
     const mtimeMs = Number(st.mtimeMs);
     return { ok: true, buf: out, mtimeMs: Number.isFinite(mtimeMs) ? mtimeMs : 0, mtimeNs: st.mtimeNs, truncated };
   } catch (e) {
-    return { ok: false, reason: classifyOpenError(e) };
+    return openFailure(e);
   } finally {
     closeQuiet(leafFd);
     for (const fd of opened) closeQuiet(fd);
@@ -817,7 +823,7 @@ export type AuthorizedRequest =
   | { root: string; kind: "read"; components: string[]; limit: number };
 
 export type AuthorizedResult =
-  | { ok: false; reason: MemoryReadSkip | "missing" }
+  | { ok: false; reason: MemoryReadSkip | "missing"; /** The file is known not to exist. */ missing?: true }
   | { ok: true; kind: "probe" }
   | { ok: true; kind: "read"; base64: string; truncated: boolean }
   | { ok: true; kind: "environment"; value?: string; truncated: boolean; unsafePaths: boolean };
@@ -872,7 +878,7 @@ export function runPinnedOperation(request: AuthorizedRequest, darwin = false): 
       if (request.kind === "environment") return inspectPinnedEnvironment(root);
       if (request.kind === "read") {
         const read = readPinnedMemoryFile(root, request.components, request.limit + 1);
-        if (!read.ok) return { ok: false, reason: read.reason };
+        if (!read.ok) return { ok: false, reason: read.reason, ...(read.missing ? { missing: true } : {}) };
         return {
           ok: true, kind: "read",
           base64: read.buf.subarray(0, request.limit).toString("base64"),
