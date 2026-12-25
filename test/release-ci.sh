@@ -100,8 +100,37 @@ npm() {
       echo bytes > "$4/agent-lyceum-$VERSION.tgz"
       echo "agent-lyceum-$VERSION.tgz" ;;
     pkg) : ;;
-    view) echo "${PUBLISHED:-}" ;;
-    publish) [[ -z "${FAIL_NPM:-}" ]] ;;
+    view)
+      [[ "$2" != lyceum-ctx-tool@* ]] || return 0
+      local state=${REGISTRY:-missing} channel=latest
+      if [[ -f "$box/published" ]]; then state=${AFTER:-match}; fi
+      [[ "$VERSION" != *-* ]] || channel=next
+      case "$state" in
+        timeout) return 124 ;;
+        empty) return 0 ;;
+        malformed) echo '{'; return ;;
+        unknown) echo '{"error":"unknown"}'; return ;;
+        bad-tags) echo '{"name":"agent-lyceum","versions":["1.10.0"],"dist-tags":{"latest":"1.10.0","next":42}}'; return ;;
+        missing) echo '{"name":"agent-lyceum","versions":["1.10.0"],"dist-tags":{"latest":"1.10.0"}}'; return ;;
+      esac
+      # Legacy version-only lookup cannot distinguish a different tarball.
+      if [[ "$*" == "view agent-lyceum@$VERSION version" ]]; then echo "$VERSION"; return; fi
+      if [[ "$2" == agent-lyceum ]]; then
+        [[ "$state" != wrong-channel ]] || channel=other
+        jq -nc --arg v "$VERSION" --arg tag "$channel" \
+          '{name:"agent-lyceum",versions:["1.10.0",$v],"dist-tags":{latest:"1.10.0",($tag):$v}}'
+      else
+        [[ "$2" == "agent-lyceum@$VERSION" ]] || return 91
+        jq -nc --arg v "$VERSION" --arg sri "$SRI" --arg state "$state" '
+          {name:"agent-lyceum",version:$v,dist:{integrity:$sri}}
+          | if $state=="different" then .dist.integrity="sha512-other"
+            elif $state=="no-sri" then del(.dist.integrity)
+            elif $state=="wrong-version" then .version="1.10.0"
+            else . end'
+      fi ;;
+    publish)
+      [[ -z "${FAIL_NPM:-}" ]] || return 1
+      touch "$box/published" ;;
     *) return 99 ;;
   esac
 }
@@ -126,7 +155,7 @@ done
 grep -q '!inputs.dry_run' "$workflow" || fail "dry-run publishes"
 grep -Fq 'needs.package.outputs.sha256' "$workflow" || fail "missing digest"
 grep -Fq 'path: ${{ steps.pack.outputs.tarball }}' "$workflow" || fail "wildcard upload"
-clear_log() { : > "$box/log"; }
+clear_log() { : > "$box/log"; rm -f "$box/published"; }
 has() { grep -Fq -- "$1" "$box/log" || fail "missing $1"; }
 no_writes() {
   if grep -E '^(git (push|commit|tag v|fetch)|gh |npm (publish|pkg))' "$box/log"; then fail "unexpected mutation"; fi
@@ -163,6 +192,31 @@ MAIN=moved reject publish
 REMOTE=yes PARENT=foreign reject publish
 if grep -Eq '^(git push|npm publish)' "$box/log"; then fail "foreign tag or moved main"; fi
 clear_log
+export SRI="sha512-$(openssl dgst -sha512 -binary < "$file" | openssl base64 -A)"
+for state in different no-sri wrong-version wrong-channel timeout malformed empty unknown; do
+  clear_log
+  if REMOTE=yes REGISTRY=$state publish > "$box/out" 2>&1; then
+    grep '^gh release create' "$box/log" | head -1
+    fail "registry $state allowed release"
+  fi
+  if grep -Eq '^(git (tag v|push|commit)|npm (pkg|publish)|gh )' "$box/log"; then fail "registry $state wrote"; fi
+done
+for state in match timeout malformed empty unknown bad-tags; do
+  clear_log
+  REGISTRY=$state reject publish
+  no_writes
+done
+for state in different no-sri wrong-version wrong-channel timeout malformed empty unknown missing; do
+  clear_log
+  AFTER=$state reject publish
+  has "npm publish $file"
+  if grep -q '^gh ' "$box/log"; then fail "notes after $state"; fi
+done
+clear_log
+REMOTE=yes REGISTRY=match publish
+has 'gh release create'
+if grep -Eq 'npm publish|git push' "$box/log"; then fail "matching retry wrote again"; fi
+clear_log
 FAIL_NPM=1 reject publish
 has 'git push --atomic'
 if grep -q 'gh release create' "$box/log"; then fail "release before npm"; fi
@@ -173,7 +227,7 @@ for term in 'Breaking' '1.0.0' 'verified' 'external' 'Home' 'projects' 'IDs' 'he
 for op in install update remove; do has "npx agent-lyceum@$VERSION skill $op"; done
 if grep -q 'git push' "$box/log"; then fail "retry pushed"; fi
 clear_log
-REMOTE=yes PUBLISHED=yes EXISTS=yes publish
+REMOTE=yes REGISTRY=match EXISTS=yes publish
 if grep -Eq 'npm publish|gh release create|git push' "$box/log"; then fail "duplicate"; fi
 clear_log
 VERSION=1.11.0-beta.1
