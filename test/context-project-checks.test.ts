@@ -30,7 +30,7 @@ it("runs both standalone package checks in CI after dependency installation", ()
   const action = "./.github/actions/check-node";
   expect(workflow.jobs.test.strategy.matrix.node).toEqual([22, 24, 26]);
   expect(workflow.jobs.test.steps).toContainEqual(expect.objectContaining({ uses: action, with: { node: expect.stringContaining("matrix.node") } }));
-  expect(workflow.jobs.macos).toBeUndefined();
+  expect(workflow.jobs.macos.uses).toBe("./.github/workflows/macos.yml");
   const manual = parse(fs.readFileSync(path.join(root, ".github/workflows/manual-macos.yml"), "utf8"));
   expect(Object.keys(manual.on)).toEqual(["workflow_dispatch"]);
   expect(manual.on.workflow_dispatch.inputs.full).toMatchObject({ type: "boolean", default: false });
@@ -53,15 +53,17 @@ it("requires the macOS checks before either npm publish", () => {
   for (const name of ["npm-publish.yml", "npm-publish-ctx.yml"]) {
     const { jobs } = workflow(name);
     expect([jobs.publish.needs].flat()).toContain("macos");
-    expect(jobs.macos.uses).toBe("./.github/workflows/release-macos.yml");
+    expect(jobs.macos.uses).toBe("./.github/workflows/macos.yml");
   }
   // `!cancelled()` drops the implicit "every needed job succeeded", so the condition has to name each one.
   const { on, jobs } = workflow("npm-publish.yml");
   expect(Object.keys(on)).toEqual(["workflow_dispatch"]);
   expect(jobs.publish.needs).toEqual(["plan", "linux", "macos", "package"]);
-  for (const job of ["plan", "macos", "package"]) expect(jobs.publish.if).toContain(`needs.${job}.result == 'success'`);
-  expect(jobs.publish.if).toContain("(needs.linux.result == 'success' || (needs.linux.result == 'skipped' && needs.plan.outputs.linux == 'reuse'))");
-  const { steps } = workflow("release-macos.yml").jobs.macos;
+  for (const job of ["plan", "package"]) expect(jobs.publish.if).toContain(`needs.${job}.result == 'success'`);
+  for (const os of ["linux", "macos"]) {
+    expect(jobs.publish.if).toContain(`(needs.${os}.result == 'success' || (needs.${os}.result == 'skipped' && needs.plan.outputs.${os} == 'reuse'))`);
+  }
+  const { steps } = workflow("macos.yml").jobs.macos;
   expect(steps.filter((s: { uses?: string }) => s.uses === "./.github/actions/check-node")
     .map((s: { with: unknown }) => s.with)).toEqual([{ node: 22, "platform-only": true }]);
   expect(jobs.linux.strategy.matrix.node).toEqual([22, 24, 26]);

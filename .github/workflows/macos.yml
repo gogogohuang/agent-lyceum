@@ -1,4 +1,4 @@
-name: Release macOS checks
+name: macOS checks
 
 on:
   workflow_call:

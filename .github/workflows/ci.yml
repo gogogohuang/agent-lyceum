@@ -24,8 +24,14 @@ jobs:
         with:
           node: ${{ matrix.node }}
 
+  # Only what behaves differently on macOS. GitHub cancels it when no machine is free; the release then runs it itself.
+  macos:
+    uses: ./.github/workflows/macos.yml
+    permissions:
+      contents: read
+
   flaky:
-    needs: test
+    needs: [test, macos]
     if: ${{ !cancelled() && github.event_name == 'push' }}
     uses: ./.github/workflows/report-flaky.yml
     permissions:

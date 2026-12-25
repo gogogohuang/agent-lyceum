@@ -1,7 +1,7 @@
 # 發版：在 Actions 頁按「Run workflow」，或執行 `npm run release -- minor`。
 # 全部檢查通過後，才會推版本 commit 與 tag、發布到 npm、建立 GitHub Release。
 #
-# - Linux：這個 commit 第一次的 main CI 已全過就沿用，否則在這裡跑。
+# - Linux 與 macOS：這個 commit 第一次的 main CI 已通過的就沿用，沒跑成的（例如分不到機器）在這裡跑。
 # - 失敗時什麼都沒發布。機器問題可直接「Re-run failed jobs」；publish 重跑會接著做未完成的部分。
 # - 版本 commit 只改 package.json 的 version，由 GITHUB_TOKEN 推送，不會再觸發一輪 CI。
 #
@@ -41,6 +41,7 @@ jobs:
     outputs:
       version: ${{ steps.plan.outputs.version }}
       linux: ${{ steps.plan.outputs.linux }}
+      macos: ${{ steps.plan.outputs.macos }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -55,9 +56,9 @@ jobs:
             exit 1
           fi
           version=$(bash scripts/next-version.sh "$BUMP")
-          linux=$(bash scripts/release-linux-gate.sh)
-          { echo "version=$version"; echo "linux=$linux"; } >> "$GITHUB_OUTPUT"
-          echo "v$version from $GITHUB_SHA, Linux checks: $linux" >> "$GITHUB_STEP_SUMMARY"
+          gate=$(bash scripts/release-gate.sh)
+          { echo "version=$version"; echo "$gate"; } >> "$GITHUB_OUTPUT"
+          echo "v$version from $GITHUB_SHA, checks: ${gate//$'\n'/, }" >> "$GITHUB_STEP_SUMMARY"
 
   linux:
     needs: plan
@@ -76,7 +77,8 @@ jobs:
 
   macos:
     needs: plan
-    uses: ./.github/workflows/release-macos.yml
+    if: needs.plan.outputs.macos != 'reuse'
+    uses: ./.github/workflows/macos.yml
     permissions:
       contents: read
 
@@ -108,8 +110,9 @@ jobs:
     needs: [plan, linux, macos, package]
     if: >-
       !cancelled() && !inputs.dry_run
-      && needs.plan.result == 'success' && needs.macos.result == 'success' && needs.package.result == 'success'
+      && needs.plan.result == 'success' && needs.package.result == 'success'
       && (needs.linux.result == 'success' || (needs.linux.result == 'skipped' && needs.plan.outputs.linux == 'reuse'))
+      && (needs.macos.result == 'success' || (needs.macos.result == 'skipped' && needs.plan.outputs.macos == 'reuse'))
     runs-on: ubuntu-latest
     environment: npm
     permissions:

@@ -9,7 +9,7 @@ trap 'rm -rf "$box"' EXIT
 export box
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.invalid GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.invalid
 
-# 1. Linux gate
+# 1. What main CI already checked
 sha=$(git rev-parse HEAD)
 export sha scenario
 gh() {
@@ -20,30 +20,32 @@ gh() {
         unavailable) return 1 ;;
       esac
       jq -nc --arg sha "$sha" --arg s "$scenario" '
-        [{databaseId:1,headSha:$sha,status:"completed",attempt:1,conclusion:"success"}]
-        | if $s=="pending" then .[0] += {status:"queued",conclusion:""}
-          elif $s=="failed" then .[0].conclusion="failure"
+        [{databaseId:1,headSha:$sha,status:"completed",attempt:1}]
+        | if $s=="pending" then .[0] += {status:"queued"}
           elif $s=="retry" then .[0].attempt=2
           elif $s=="wrong" then .[0].headSha="other"
           else . end' ;;
     view)
       jq -nc --arg s "$scenario" '
-        {jobs:(["test (22)","test (24)","test (26)","flaky / report"] | map({name:.,conclusion:"success"}))}
+        {jobs:(["test (22)","test (24)","test (26)","macos / macos","flaky / report"] | map({name:.,conclusion:"success"}))}
         | if $s=="skipped" then .jobs[0].conclusion="skipped"
           elif $s=="partial" then del(.jobs[1])
+          elif $s=="failed" then .jobs[2].conclusion="failure"
+          elif $s=="mac-failed" then .jobs[3].conclusion="failure"
+          elif $s=="no-mac" then .jobs[3].conclusion="cancelled"
           else . end' ;;
     *) return 1 ;;
   esac
 }
 export -f gh
-for scenario in missing pending retry wrong skipped partial; do
-  [[ "$(bash "$scripts/release-linux-gate.sh")" == run ]] || fail "gate: $scenario must run the checks"
+gate() { [[ "$(bash "$scripts/release-gate.sh" | tr '\n' ' ')" == "linux=$1 macos=$2 " ]] || fail "gate: $scenario must give linux=$1 macos=$2"; }
+for scenario in missing pending retry wrong; do gate run run; done
+for scenario in skipped partial; do gate run reuse; done
+scenario=no-mac; gate reuse run
+for scenario in failed mac-failed unavailable; do
+  if bash "$scripts/release-gate.sh" > /dev/null 2>&1; then fail "gate: $scenario must stop the release"; fi
 done
-for scenario in failed unavailable; do
-  if bash "$scripts/release-linux-gate.sh" > /dev/null 2>&1; then fail "gate: $scenario must stop the release"; fi
-done
-scenario=success
-[[ "$(bash "$scripts/release-linux-gate.sh")" == reuse ]] || fail "gate: success must be reused"
+scenario=success; gate reuse reuse
 
 # 2. Next version
 git init -q --bare -b main "$box/origin"
