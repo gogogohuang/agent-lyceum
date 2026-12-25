@@ -35,6 +35,8 @@ const save = (run) => {
 const runs = () =>
   fs.readdirSync(runsDir).filter((f) => f.endsWith(".json")).sort().reverse().map((f) => JSON.parse(fs.readFileSync(path.join(runsDir, f), "utf8")));
 
+if (config.checkContext && (process.cwd() !== config.checkContext || process.env.AGENT_LYCEUM_HOME !== home ||
+    process.env.LYCEUM_CLI_JSON || process.env.npm_execpath || process.env.GIT_DIR)) die("wrong invocation context");
 if (sub === "--version") config.version ? console.log(config.version) : die("error: unknown option '--version'");
 else if (args.includes("--help")) {
   // The prose names --detach on purpose: only the option list says what is supported.

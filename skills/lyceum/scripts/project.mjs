@@ -8,10 +8,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
-const DEFAULT_CLI = ["npx", "--yes", "agent-lyceum@latest"];
+import { guardOuter, invocation, resolveCli } from "./cli-bootstrap.mjs";
+
 const QUERY_TIMEOUT_MS = 120_000;
-const RUN_ID = String.raw`\d{8}T\d+Z-[0-9a-f]+`;
-const WORKER_DIR = new RegExp(String.raw`/(?:projects/[^/]+/(?:runs|worktrees)|calls)/${RUN_ID}(?:/|$)`);
 
 /** A refusal or failure: `code` is what callers act on, `next` what to do about it. `known` fills envelope fields (run_id, name). */
 export class Refusal extends Error {
@@ -57,51 +56,43 @@ export function exec(command, args, { cwd, env = process.env, timeout = QUERY_TI
   });
 }
 
-/**
- * The environment for CLI calls. Without `npm_execpath`: a host that was itself started by npx passes it on, and a CLI that sees it
- * takes its parent for a launcher and cancels the run when that parent (this script) exits. npx sets it again when it is the launcher.
- */
-export function cliEnv() {
-  const { npm_execpath: _, ...env } = process.env;
-  return env;
-}
-
 function parseCli(json) {
-  if (!json) return DEFAULT_CLI;
-  let value;
+  if (json === undefined) return undefined;
   try {
-    value = JSON.parse(json);
-  } catch {}
-  if (!Array.isArray(value) || !value.length || value.some((v) => typeof v !== "string" || !v)) refuse("usage", "--cli-json / LYCEUM_CLI_JSON must be a JSON array of non-empty strings.");
-  return value;
+    return JSON.parse(json);
+  } catch {
+    refuse("usage", "Invalid CLI override JSON.", { next: ["Supply a JSON array starting with a trusted absolute executable."] });
+  }
 }
 
 /** One CLI call, `--home` first. */
 export async function cli(ctx, args) {
-  const [command, ...base] = ctx.cli.command;
+  const call = invocation(ctx.handle, args);
   try {
-    return await exec(command, [...base, "--home", ctx.home, ...args], { cwd: ctx.cwd, env: cliEnv() });
+    return await exec(call.file, call.args, call);
   } catch (e) {
     return cliBroken(ctx, e);
   }
 }
 export function cliBroken(ctx, e) {
-  if (e.code === "ENOENT") refuse("cli_missing", `Cannot start ${ctx.cli.command[0]}: not found.`, { next: ["Install Node.js 22 or newer (it brings npx), or see references/install.md."] });
-  return refuse("cli_failed", e.message);
+  if (e.code === "ENOENT") refuse("cli_missing", "CLI executable not found.", { next: ["Install Node.js 22 or newer (it brings npx), or see references/install.md."] });
+  return refuse("cli_failed", "CLI process failed.", { next: ["Check the CLI installation and retry the query."] });
 }
 export async function cliJson(ctx, args) {
   const r = await cli(ctx, args);
   try {
     return JSON.parse(r.stdout);
   } catch {
-    if (/is not registered in/.test(r.stderr)) refuse("not_registered", clip(r.stderr.trim()));
-    return refuse("cli_failed", `\`${args.join(" ")}\` gave no JSON (exit ${r.code}): ${clip((r.stderr || r.stdout).trim())}`);
+    const next = ["Check project registration and run doctor with the same home."];
+    if (/is not registered in/.test(r.stderr)) refuse("not_registered", "Project not registered in this home.", { next });
+    return refuse("cli_failed", `${args[0]} returned invalid JSON (exit ${r.code}).`, { next });
   }
 }
 
 /** The options a subcommand lists in its --help. Only the option list counts: the prose may name options of other commands. */
 export async function supported(ctx, sub) {
-  const { stdout } = await cli(ctx, [sub, "--help"]);
+  const { stdout, code } = sub === ctx.helpFor ? { stdout: ctx.handle.help, code: 0 } : await cli(ctx, [sub, "--help"]);
+  if (code !== 0) refuse("cli_failed", "Cannot check CLI capabilities.", { next: ["Check the installed CLI version."] });
   const list = stdout.split(/^Options:$/m)[1] ?? "";
   return new Set([...list.matchAll(/^ {1,4}(?:-\w, )?(--[a-z][a-z-]*)/gm)].map((m) => m[1]));
 }
@@ -110,44 +101,6 @@ export async function requireOptions(ctx, sub, options) {
   const missing = options.filter((o) => !has.has(o));
   if (missing.length) refuse("unsupported_cli", `This agent-lyceum (${ctx.cli.version ?? "version unknown"}) has no ${missing.join(", ")} for \`${sub}\`.`, { next: ["Use agent-lyceum 0.84.0 or newer."] });
   return has;
-}
-
-/** Walk up from the CLI's real file to the package.json of agent-lyceum. */
-function packageVersion(file) {
-  try {
-    for (let dir = path.dirname(fs.realpathSync(file)), up; ; dir = up) {
-      const manifest = path.join(dir, "package.json");
-      if (fs.existsSync(manifest)) {
-        const pkg = JSON.parse(fs.readFileSync(manifest, "utf8"));
-        if (pkg.name === "agent-lyceum") return pkg.version ?? null;
-      }
-      up = path.dirname(dir);
-      if (up === dir) return null;
-    }
-  } catch {
-    return null;
-  }
-}
-const onPath = (name) => (process.env.PATH ?? "").split(path.delimiter).map((d) => path.join(d, name)).find((f) => fs.existsSync(f));
-
-/** 0.84.0 has no --version, so fall back to the package that holds the CLI. `null` when it cannot be told; it never blocks the work. */
-async function cliVersion(ctx) {
-  const [command, ...base] = ctx.cli.command;
-  try {
-    const r = await exec(command, [...base, "--home", ctx.home, "--version"], { cwd: ctx.cwd, env: cliEnv() });
-    const version = /^v?(\d+\.\d+\.\d+\S*)\s*$/.exec(r.stdout)?.[1];
-    if (r.code === 0 && version) return version;
-    const at = base.findIndex((a) => /^agent-lyceum(@.+)?$/.test(a));
-    if (path.basename(command) === "npx" && at >= 0) {
-      const probe = [...base.slice(0, at), "--package", base[at], "--", "node", fileURLToPath(import.meta.url), "cli-package-version"];
-      return JSON.parse((await exec(command, probe, { cwd: ctx.cwd, env: cliEnv() })).stdout).data.version;
-    }
-  } catch (e) {
-    if (e.code === "ENOENT") cliBroken(ctx, e);
-    return null;
-  }
-  const file = ctx.cli.command.findLast((a) => path.isAbsolute(a) && fs.existsSync(a)) ?? onPath(path.basename(command));
-  return file ? packageVersion(file) : null;
 }
 
 // ---- resolution ----
@@ -165,7 +118,7 @@ async function gitInfo(dir) {
 
 async function listProjects(ctx) {
   const r = await cli(ctx, ["project"]);
-  if (r.code !== 0) refuse("cli_failed", `Cannot list the projects of ${ctx.home}: ${clip((r.stderr || r.stdout).trim())}`);
+  if (r.code !== 0) refuse("cli_failed", "Cannot list registered projects.", { next: ["Check the home and its configuration."] });
   return [...r.stdout.matchAll(/^(\S+) {2}-> {2}(.+)$/gm)].map((m) => ({ project: m[1], dir: m[2] }));
 }
 
@@ -297,21 +250,17 @@ export async function checkReady(ctx, members, agent) {
 // ---- command line ----
 
 /** Fill the context every operation shares and refuse work from inside a Lyceum worker, before the CLI is touched. */
-async function open(ctx, opts) {
-  ctx.cwd = path.resolve(opts.cwd ?? process.cwd());
-  // AGENT_LYCEUM_AGENT is set by every runtime adapter; the isolated macOS sandbox replaces the environment and sets LYCEUM_BUILD_DIR.
-  const dir = [process.cwd(), ctx.cwd].map(real).find((d) => WORKER_DIR.test(d));
-  if (process.env.AGENT_LYCEUM_AGENT || process.env.LYCEUM_BUILD_DIR || dir) {
-    refuse("inside_worker", `This is inside a Lyceum run${dir ? ` (${dir})` : ""}: a worker does its own task and never starts or steers runs.`, {
-      next: ["Worker: go on with your task.", "User: run this from the project's own checkout."],
-    });
-  }
+async function open(ctx, opts, name) {
   const home = (opts.home ?? process.env.AGENT_LYCEUM_HOME) || path.join(os.homedir(), "agent-lyceum-config");
   ctx.home = path.resolve(home.replace(/^~(?=$|\/)/, os.homedir()));
+  ctx.cwd = path.resolve(opts.cwd ?? process.cwd());
+  guardOuter(opts.cwd, home, ctx.home, opts["task-file"], opts["query-file"]);
   if (ctx.local) return;
-  ctx.cli = { command: parseCli(opts["cli-json"] ?? process.env.LYCEUM_CLI_JSON), version: null };
+  const command = parseCli(opts["cli-json"] ?? process.env.LYCEUM_CLI_JSON);
   if (!fs.existsSync(ctx.cwd)) refuse("usage", `${ctx.cwd} does not exist.`);
-  ctx.cli.version = await cliVersion(ctx); // on its own: a first npx call must finish installing before others start
+  ctx.helpFor = name === "resolve" ? "doctor" : ["run", "resume"].includes(name) ? name : "status";
+  ctx.handle = await resolveCli({ cwd: ctx.cwd, home: ctx.home, command, help: [ctx.helpFor] });
+  ctx.cli = ctx.handle.cli;
 }
 
 const SHARED = { home: { type: "string" }, project: { type: "string" }, cwd: { type: "string" }, "cli-json": { type: "string" } };
@@ -328,6 +277,7 @@ export async function main(script, operations) {
     process.stdout.write(`${JSON.stringify({ schema: "lyceum-skill/1", ok, op: Object.hasOwn(operations, name ?? "") ? `${script}.${name}` : script, home, project, run_id, name: run, cli: used, ...rest })}\n`);
   };
   try {
+    guardOuter();
     if (!Object.hasOwn(operations, name ?? "")) refuse("usage", `Usage: ${script}.mjs <${Object.keys(operations).join("|")}> [options]`);
     const operation = operations[name];
     let opts;
@@ -337,9 +287,19 @@ export async function main(script, operations) {
       refuse("usage", e.message);
     }
     ctx.local = operation.local;
-    await open(ctx, opts);
-    print(true, { data: await operation.action(ctx, opts) });
+    let data;
+    try {
+      await open(ctx, opts, name);
+      data = await operation.action(ctx, opts);
+    } finally {
+      ctx.handle?.close();
+    }
+    print(true, { data });
   } catch (e) {
+    if (!(e instanceof Refusal) && ["inside_worker", "usage", "cli_missing", "cli_failed", "cancelled"].includes(e.code)) {
+      const next = e.code === "inside_worker" ? "Continue the assigned work and use the outer Host for Lyceum." : "Check Node 22+ and use the default source or a trusted absolute CLI.";
+      e = new Refusal(e.code, e.message, { next: [next] });
+    }
     const { code, next, candidates, known } = e instanceof Refusal ? e : { code: "internal", next: [], candidates: [], known: {} };
     if (code === "internal") console.error(e);
     Object.assign(ctx, known);
@@ -352,21 +312,16 @@ export async function main(script, operations) {
 export const isMain = (url) => !!process.argv[1] && real(process.argv[1]) === fileURLToPath(url);
 
 if (isMain(import.meta.url)) {
-  if (process.argv[2] === "cli-package-version") {
-    const file = onPath("agent-lyceum"); // started by cliVersion() inside npx, which puts the package's bin on PATH
-    console.log(JSON.stringify({ data: { version: file ? packageVersion(file) : null } }));
-  } else {
-    await main("project", {
-      resolve: {
-        async action(ctx, opts) {
-          const { warnings, ...place } = await resolveProject(ctx, opts.project);
-          const team = await readMembers(ctx);
-          const agent = team.solo_default ?? undefined;
-          warnings.push(...(await checkReady(ctx, team.members, agent)));
-          const launch = { mode: agent ? "solo" : "team", agent: agent ?? team.lead, needs_team_consent: !agent };
-          return { ...place, ...team, launch, warnings };
-        },
+  await main("project", {
+    resolve: {
+      async action(ctx, opts) {
+        const { warnings, ...place } = await resolveProject(ctx, opts.project);
+        const team = await readMembers(ctx);
+        const agent = team.solo_default ?? undefined;
+        warnings.push(...(await checkReady(ctx, team.members, agent)));
+        const launch = { mode: agent ? "solo" : "team", agent: agent ?? team.lead, needs_team_consent: !agent };
+        return { ...place, ...team, launch, warnings };
       },
-    });
-  }
+    },
+  });
 }

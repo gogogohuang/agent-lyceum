@@ -90,26 +90,58 @@ describe("project.mjs resolve (A-AC2, AB-L1)", () => {
     for (const c of box.calls()) expect(c.slice(0, 2)).toEqual(["--home", box.home]);
   });
 
-  it("reports the version from --version, else from the package that holds the CLI", () => {
-    expect(resolve().json.cli!.version).toBe(JSON.parse(fs.readFileSync(path.join(skill, "../../package.json"), "utf8")).version);
+  it("uses only the explicit absolute CLI, with one version probe and no package guessing", () => {
+    const r = resolve(["--cli-json", box.env.LYCEUM_CLI_JSON!], { env: { LYCEUM_CLI_JSON: "invalid" } });
+    expect(r.json.cli).toEqual({ command: JSON.parse(box.env.LYCEUM_CLI_JSON!), version: null });
+    expect(box.calls().filter(c => c.includes("--version"))).toHaveLength(1);
     box.configure({ version: "9.8.7" });
     expect(resolve().json.cli!.version).toBe("9.8.7");
+    box.configure({ version: "invalid PRIVATE" });
+    const bad = resolve();
+    expect(bad.json.error?.code).toBe("cli_failed");
+    expect(bad.json.error?.next.length).toBeGreaterThan(0);
+    expect(bad.stdout + bad.stderr).not.toContain("PRIVATE");
   });
 
-  it("asks the package itself for the version when the CLI runs through npx", () => {
-    const bin = path.join(box.dir, "bin");
-    const pkg = path.join(box.dir, "cache", "node_modules", "agent-lyceum");
-    fs.mkdirSync(path.join(pkg, "dist"), { recursive: true });
-    fs.mkdirSync(path.join(box.dir, "cache", "node_modules", ".bin"), { recursive: true });
-    fs.mkdirSync(bin);
-    fs.writeFileSync(path.join(pkg, "package.json"), '{"name":"agent-lyceum","version":"0.84.0"}');
-    fs.writeFileSync(path.join(pkg, "dist", "cli.js"), "");
-    fs.symlinkSync("../agent-lyceum/dist/cli.js", path.join(box.dir, "cache", "node_modules", ".bin", "agent-lyceum"));
-    const fakeCli = JSON.parse(box.env.LYCEUM_CLI_JSON!)[1];
-    // npx [--yes] agent-lyceum@latest ... runs the CLI; npx --package ... -- node ... runs node with the package's bin on PATH.
-    fs.writeFileSync(path.join(bin, "npx"), `#!/bin/sh\nshift\nif [ "$1" = "--package" ]; then shift 3; PATH="${box.dir}/cache/node_modules/.bin:$PATH" exec "$@"; fi\nshift\nexec "${process.execPath}" "${fakeCli}" "$@"\n`, { mode: 0o755 });
-    const r = resolve([], { env: { LYCEUM_CLI_JSON: "", PATH: `${bin}:${process.env.PATH}` } });
-    expect(r.json.cli).toEqual({ command: ["npx", "--yes", "agent-lyceum@latest"], version: "0.84.0" });
+  it.each(["project","doctor"])("keeps private %s diagnostics out of the envelope", sub => {
+    const fake = box.file("diagnostic.mjs", `
+      if (process.argv[4] === "${sub}" && !process.argv.includes("--help")) {
+        console.error("PRIVATE diagnostic");
+        process.exit(1);
+      }
+      await import(${JSON.stringify(JSON.parse(box.env.LYCEUM_CLI_JSON!)[1])});
+    `);
+    const r = resolve(["--cli-json", JSON.stringify([process.execPath, fake])]);
+    expect(r.json.ok).toBe(false);
+    expect(r.stdout + r.stderr).not.toContain("PRIVATE");
+    expect(r.json.error?.next.length).toBeGreaterThan(0);
+  });
+
+  it("never searches PATH for an override", () => {
+    const marker = path.join(box.dir, "invoked");
+    const bin = box.file("fake-cli", '#!/bin/sh\ntouch "' + marker + '"\nexit 1\n');
+    fs.chmodSync(bin, 0o755);
+    const r = resolve(["--cli-json", '["fake-cli"]'], { env: { PATH: box.dir + ":" + process.env.PATH } });
+    expect(fs.existsSync(marker)).toBe(false);
+    expect(r.json.error?.code).toBe("usage");
+  });
+
+  it("guards empty markers, lexical and physical worker targets before override parsing", () => {
+    const worker = path.join(box.home, "projects/demo/worktrees/w/dev");
+    fs.mkdirSync(worker, {recursive:true});
+    const alias = path.join(box.dir, "alias");
+    fs.symlinkSync(worker, alias);
+    const link = path.join(worker, "outside");
+    fs.symlinkSync(box.repo, link);
+    const results = [
+      resolve([], {env:{ AGENT_LYCEUM_AGENT:"" }}),
+      resolve([], {env:{ PWD:link }}),
+      resolve(["--cwd",link]),
+      box.sh("launch", ["run","--cwd",alias,"--task-file","missing","--cli-json","bad"]),
+      box.sh("launch", ["match","--query","x"], {env:{LYCEUM_BUILD_DIR:""}}),
+    ];
+    expect(box.calls()).toEqual([]);
+    for (const r of results) expect(r.json.error?.code).toBe("inside_worker");
   });
 
   it("refuses an unregistered directory and an unknown project, listing what exists", () => {

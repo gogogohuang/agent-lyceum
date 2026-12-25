@@ -6,7 +6,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { checkReady, cliBroken, cliEnv, cliJson, clip, exec, isMain, main, readMembers, refuse, Refusal, requireOptions, resolveProject } from "./project.mjs";
+import { invocation } from "./cli-bootstrap.mjs";
+import { checkReady, cliBroken, cliJson, clip, exec, isMain, main, readMembers, refuse, Refusal, requireOptions, resolveProject } from "./project.mjs";
 
 const TASK_MAX = 1024 * 1024; // the CLI's own limit for --task-file
 const NAME = /^(?=.{1,30}$)[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -138,8 +139,7 @@ async function start(ctx, spec, opts) {
   const poll = milliseconds(opts["poll-ms"], 1000);
   const log = path.join(dir, "output.log");
   const receiptFile = path.join(dir, "receipt.json");
-  const [command, ...base] = ctx.cli.command;
-  const args = [...base, "--home", ctx.home, spec.sub, ...spec.args, ...(spec.core ? ["--detach", "--json"] : [])];
+  const call = invocation(ctx.handle, [spec.sub, ...spec.args, ...(spec.core ? ["--detach", "--json"] : [])]);
   const record = { ...spec.record, home: ctx.home, project: ctx.project, run_id: ctx.run_id, core: spec.core, pid: null, started_at: new Date().toISOString() };
   writeRecord(dir, record);
 
@@ -148,7 +148,8 @@ async function start(ctx, spec, opts) {
   let child;
   let ended; // { code } once the process we started is gone
   try {
-    child = spawn(command, args, { cwd: spec.cwd, env: cliEnv(), shell: false, detached: true, stdio: ["ignore", outFd, logFd] });
+    ctx.handle.retain();
+    child = spawn(call.file, call.args, { cwd: call.cwd, env: call.env, shell: false, detached: true, stdio: ["ignore", outFd, logFd] });
     child.on("exit", (code) => (ended = { code }));
     await new Promise((resolve, reject) => child.once("spawn", resolve).once("error", reject));
   } catch (e) {
@@ -298,7 +299,7 @@ async function run(ctx, opts) {
   fs.writeFileSync(file, task.content, { flag: "wx", mode: 0o600 });
   const spec = {
     sub: "run", args: ["-p", ctx.project, "--task-file", file, "--name", name, ...who], core: has.has("--detach") && has.has("--json"),
-    dir, cwd: place.dir, lead, release, record: { op: "run", name }, matches: (r) => r.name === name,
+    dir, lead, release, record: { op: "run", name }, matches: (r) => r.name === name,
   };
   return { ...(await start(ctx, spec, opts)), task_file: file, warnings };
 }
@@ -337,7 +338,7 @@ async function resume(ctx, opts) {
     args.push("--task-file", file);
   }
   const moved = (r) => r.run_id === id && (r.state !== before.state || r.ended_at !== before.ended_at || r.rounds !== before.rounds);
-  const spec = { sub: "resume", args, follow: deliver ? follow : undefined, core: has.has("--detach") && has.has("--json"), dir, cwd: place.dir, lead, release, record: { op: "resume", name: ctx.name ?? id }, matches: moved };
+  const spec = { sub: "resume", args, follow: deliver ? follow : undefined, core: has.has("--detach") && has.has("--json"), dir, lead, release, record: { op: "resume", name: ctx.name ?? id }, matches: moved };
   const data = await start(ctx, spec, opts);
   const next = follow && !deliver ? ["The follow-up was NOT delivered: this only continues the unfinished work. When the run has ended with done, send the same resume command again without --confirm-recover."] : [];
   return { ...data, followup_delivered: deliver, next, warnings };

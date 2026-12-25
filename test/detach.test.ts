@@ -237,6 +237,30 @@ fs.renameSync = (src, dst) => {
     expect(t.runIds()).toEqual([id]);
   });
 
+  it.each(["BAD", "taken", "free"])("keeps foreground preflight diagnostics before name checks for %s", async (name) => {
+    const t = setup();
+    const id = "20261225T000000000Z-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    write(path.join(t.runDir(id), "state.json"), JSON.stringify({ run_id: id, name: "taken", rounds: 1, max_rounds: 10, last_wake: {}, wakes: [], end_reason: "cancelled", outcome: "cancelled" }));
+    const args = ["run", "x", "-p", "demo", "--name", name];
+    const missing = await t.run(args, { HOME: env.root, PATH: "/usr/bin:/bin" });
+    expect(missing).toMatchObject({
+      code: 1, out: "",
+      err: "ERROR  claude not found on PATH (needed by lead, fe-member, qa-member).\nFix the above (see `agent-lyceum doctor`).\n",
+    });
+    const dir = path.join(env.project().paths.root, "detached");
+    expect(fs.existsSync(dir) ? fs.readdirSync(dir) : []).toEqual([]);
+    if (name === "free") return;
+    const bin = path.join(env.root, "bin", "claude");
+    const script = fs.readFileSync(bin, "utf8");
+    fs.writeFileSync(bin, script.replace("#!/bin/sh", '#!/bin/sh\nif [ "$1" = --version ]; then echo probe >> "$HOME/probes"; fi'));
+    const ready = await t.run(args, { HOME: env.root, FAKE_MODE: "completed" });
+    expect(ready).toMatchObject({ code: 1, out: "", err: name === "BAD"
+      ? 'Invalid run name "BAD": use lowercase letters, digits and "-", at most 30 characters.\n'
+      : 'A run named "taken" already exists in project demo.\n' });
+    expect(fs.readFileSync(path.join(env.root, "probes"), "utf8")).toBe("probe\n");
+    expect(t.runIds()).toEqual([id]);
+  });
+
   it.each([true, false])("reserves across CLI modes during preflight (detached first: %s)", async (background) => {
     const t = setup();
     const args = ["run", "work", "--name", "mixed", "-p", "demo"];
