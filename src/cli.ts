@@ -218,6 +218,7 @@ async function detachIfAsked(command: "run" | "resume", opts: DetachFlags, query
     name: opts.name ?? target?.name,
     resumeId: target?.run_id,
     cliFile: fileURLToPath(import.meta.url),
+    stateMissing: (runId) => fs.lstatSync(path.join(pr.paths.runs, runId, "state.json"), { throwIfNoEntry: false }) === undefined,
     readRun: (runId) => {
       try {
         const dir = path.join(pr.paths.runs, runId);
@@ -510,7 +511,7 @@ program
         checked = onlyAgent(soloProject(pr, soloAgent, hints), soloAgent);
       }
       const isolated = checkRunAccess(pr, soloAgent);
-      if (!isolated && !detachChild) await preflight(checked);
+      if (!isolated && opts.name === undefined) await preflight(checked);
 
       const runs = listRuns(pr, Infinity);
       const taken = runs.flatMap((r) => (r.state.name ? [r.state.name] : []));
@@ -540,19 +541,16 @@ program
           const holder = runs.find((r) => r.state.name === requested);
           return detachChild && holder ? refuseName(holder.state.run_id) : fail(picked.error);
         }
-        if (picked.note) console.error(picked.note);
         const { name } = picked;
         chosenName = name;
-        if (detachChild) {
-          // The caller may have lost an earlier receipt: the name is kept until this run's state has it.
-          const kept = reserveRunName(path.join(pr.paths.root, DETACHED_DIR), name, runId, () => listRuns(pr, Infinity).find((r) => r.state.name === name)?.state.run_id);
-          if (!kept.ok) return refuseName(kept.runId);
-          releaseName = kept.release;
-        }
+        // Both modes must hold the name through preflight until the saved run takes its place.
+        const kept = reserveRunName(path.join(pr.paths.root, DETACHED_DIR), name, runId, () => listRuns(pr, Infinity).find((r) => r.state.name === name)?.state.run_id);
+        if (!kept.ok) return detachChild ? refuseName(kept.runId) : fail(`A run named "${name}" already exists in project ${pr.name}.`);
+        releaseName = kept.release;
+        if (!isolated) await preflight(checked);
+        if (picked.note) console.error(picked.note);
       }
 
-      // Reserve explicit names before a slow runtime probe can outlive the receipt deadline.
-      if (!isolated && detachChild) await preflight(checked);
       const runDir = path.join(pr.paths.runs, runId);
       const intended = planWorkspace(pr);
       const locked = takeNewRunLock(pr, runId, isolated ? toLeadWorktree(intended) : intended);

@@ -7,6 +7,7 @@ import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanEnv, doctor, parseOne, RUN_ID, scenario, type Scenario, script, states } from "./fixtures/lyceum-skill/status/scenarios.js";
 import { SOLO_REVIEW_PENDING } from "../src/review-gate.js";
+import { buildStatusReport } from "../src/status.js";
 import { createStatusWatcher } from "../src/status-watch.js";
 import { startWebServer, type StartWebOptions } from "../web/src/start.js";
 
@@ -322,6 +323,8 @@ describe("status web-check (C-AC3, C-L4)", () => {
 
   it("finds the same run in the real web server and links to its mode", async () => {
     const t = make((st) => states.completed(st));
+    // Compare the same Core revision, including delivery on both sides.
+    t.override({ show: { stdout: buildStatusReport(t.fx.env.project(), RUN_ID) } });
     const web = await realWeb(t);
     try {
       const d = (await webCheck(t, web.get)).out.data;

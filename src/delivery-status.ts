@@ -3,7 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import type { ResolvedProject } from "./config.js";
 import { evaluateReviewGate, type GateFacts } from "./delivery-gate.js";
-import { digestOf } from "./review-evidence.js";
+import { collectRequirements, inputDigest } from "./review-input.js";
+import { criteria, digestOf } from "./review-evidence.js";
 import { collectFacts } from "./review-facts.js";
 import { crossRuntimeBlock, isSoloReviewPending } from "./review-gate.js";
 import { ledgerPath, readLedger } from "./review-ledger.js";
@@ -198,7 +199,7 @@ function branches(project: ResolvedProject) {
 const recent = new Map<string, { stamp: string; at: number; delivery: Delivery }>();
 function inputs(dir: string, root = true): string {
   const entries = fs.readdirSync(dir);
-  const paths = root ? entries.filter(n => /^(state\.json|task\.md|result\.md|review-attempt|wake-metrics\.jsonl|evidence-.*\.json|followups|reviews|evidence)$/.test(n)) : entries;
+  const paths = root ? entries.filter(n => /^(state\.json|task\.md|result\.md|review-ledger\.jsonl|review-attempt|wake-metrics\.jsonl|evidence-.*\.json|followups|reviews|evidence)$/.test(n)) : entries;
   return JSON.stringify(paths.map(n => {
     const file = path.join(dir, n);
     const st = fs.lstatSync(file);
@@ -207,10 +208,28 @@ function inputs(dir: string, root = true): string {
   }));
 }
 
+// Reuse only the digest while the committed instructions and run inputs are unchanged.
+const requirements = new Map<string, { key: string; digest: string; at: number }>();
+function currentDigest(project: ResolvedProject, id: string, head: string) {
+  const dir = path.join(project.paths.runs, id);
+  const key = JSON.stringify([project.dir, head, inputs(dir)]);
+  const hit = requirements.get(dir);
+  if (hit?.key === key && Date.now() - hit.at < 300_000) return hit.digest;
+  const { parts } = collectRequirements(dir, project.dir, head);
+  if (!criteria(parts).length) return undefined;
+  const digest = inputDigest(parts);
+  if (requirements.size >= 512) requirements.delete(requirements.keys().next().value!);
+  requirements.set(dir, { key, digest, at: Date.now() });
+  return digest;
+}
+
 function reviewed(project: ResolvedProject, facts: DeliveryFacts, stamp?: string): Delivery {
   const implRunId = facts.run.run_id;
   const dir = path.join(project.paths.runs, implRunId);
-  const key = stamp && JSON.stringify([stamp, inputs(dir), facts.policy, facts.run.outcome, facts.run.needs_human_review, facts.gate?.run]);
+  const key = stamp && JSON.stringify([
+    stamp, inputs(dir), digestOf([project.verify, project.pipeline]), facts.policy,
+    facts.verify_unbound, facts.verify_changed, facts.run.outcome, facts.run.needs_human_review, facts.gate?.run,
+  ]);
   const hit = recent.get(dir);
   if (key && hit?.stamp === key && Date.now() - hit.at < 300_000) return hit.delivery;
   const c = collectFacts({ home: project.home, project: project.name, implRunId });
@@ -223,7 +242,7 @@ function reviewed(project: ResolvedProject, facts: DeliveryFacts, stamp?: string
     facts.policy.review_required ||= archive.matrix.review.required;
   }
   const check = c.facts.run && reviewPreflight(c, c.facts.run, ledgerPath(project.home, project.name));
-  const delivery = deriveDelivery({ ...facts, gate: c.facts, problem: c.problem, verify_changed: !!c.verifyError && c.facts.run?.verify?.passed,
+  const delivery = deriveDelivery({ ...facts, gate: c.facts, problem: c.problem, verify_changed: facts.verify_changed || (!!c.verifyError && c.facts.run?.verify?.passed),
     submit_refusal: check && !check.ok ? check.reason : undefined });
   if (key) {
     if (recent.size >= 512) recent.delete(recent.keys().next().value!);
@@ -259,16 +278,20 @@ export function deliveryCollector(project: ResolvedProject, sharedStamp?: string
         policy.review_required ||= required;
         policy.in_run_review = required && !crossRuntimeBlock(team, state, "worktree") && (!state.review_target || state.review_target.head === rb.head);
       }
+      if (v) {
+        facts.verify_unbound = !v.commands_digest || v.commands.some(c => !c.command_digest) ||
+          (!!state.solo_agent && (!v.head || !v.input_digest));
+        facts.verify_changed = v.commands_digest !== digestOf(commands) || v.commands.length !== commands.length ||
+          v.commands.some((c, i) => !commandPassed(c) || c.name !== commands[i]?.name || c.command_digest !== digestOf(commands[i]));
+      }
       if (state.verify_done || ledger.entries.some(e => e.impl_run_id === run.run_id) || (policy.review_required && !policy.in_run_review)) {
         stamp ??= reviewStampOf(project);
         return reviewed(project, facts, stamp);
       }
       refs ??= branches(project);
       Object.assign(gate.run!, refs.get(rb.branch));
-      if (v && state.solo_agent) {
-        facts.verify_unbound = !v.commands_digest || !v.head || !v.input_digest;
-        facts.verify_changed = v.commands_digest !== digestOf(commands) || v.head !== rb.head ||
-          v.commands.length !== commands.length || v.commands.some((c, i) => !commandPassed(c) || c.command_digest !== digestOf(commands[i]));
+      if (state.solo_agent && v?.passed && !facts.verify_unbound && !facts.verify_changed && gate.run!.branchTip === rb.head) {
+        facts.verify_changed = v.head !== rb.head || v.input_digest !== currentDigest(project, run.run_id, rb.head);
       }
       return deriveDelivery(facts);
     } catch {

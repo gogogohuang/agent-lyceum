@@ -139,6 +139,8 @@ node skills/lyceum/scripts/install.mjs update --host claude
 
 新版會先在舊版旁邊準備好再替換，替換失敗時會嘗試還原。若在兩次更名之間中斷，資料夾可能暫時消失，下次安裝、更新或移除時會先還原。若你在安裝後的資料夾中修改、新增或刪除過檔案，更新會停止並列出這些檔案；`--force` 會捨棄這些變更。要退回舊版時，從舊版執行 `update`。
 
+更新與移除會在搬移後再次檢查檔案。若安裝目錄與備份同時存在而無法安全還原，安裝程式會回報 `recovery_conflict`，並在 `error.candidates` 列出兩個路徑。重試或加上 `--force` 都會保留兩份資料。請先比較兩份內容，在 Skill 目錄外另存副本，再手動處理衝突。
+
 更新 Skill 不會改變 Lyceum home、Persona、Run ID、審查政策或歷史紀錄。
 
 ## 改回一般 CLI

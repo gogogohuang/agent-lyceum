@@ -65,6 +65,8 @@ export interface Observation {
   exit?: { code: number | null; signal: NodeJS.Signals | null };
   spawnError?: string;
   logTail?: string;
+  /** Confirmed absent after the new run's process exited, not merely unreadable. */
+  stateMissing?: boolean;
   /** The caller was told to stop (SIGINT, SIGTERM, SIGHUP) and passed it on. */
   interrupted: boolean;
   /** The time to wait is over. */
@@ -125,6 +127,13 @@ export function toReceipt(launch: Launch, seen: Observation): DetachReceipt | un
     }
   }
   if (exit) {
+    // A resume already had state. Without this attempt's acknowledgement it may have consumed the follow-up.
+    if (launch.command === "resume" || !seen.stateMissing || exit.code === 0 || report?.phase === "started") {
+      return refuse("unknown", launch.run_id, {
+        code: "launch_unknown",
+        message: `The background process ended (${exitText(exit)}) without a verifiable start receipt. Check the run and log before retrying.`,
+      }, launch.run_id ? [look(launch.run_id)] : []);
+    }
     if (exit.code === 130 || ["SIGINT", "SIGTERM", "SIGHUP"].includes(exit.signal ?? "")) {
       return refuse("cancelled", runId, { code: "cancelled", message: "The start was cancelled before the run began." }, runId ? [look(runId)] : []);
     }
@@ -173,6 +182,7 @@ export interface DetachOptions {
   cliFile: string;
   /** Read a run the way `status` does; undefined while it cannot be read. */
   readRun: (runId: string) => VisibleRun | undefined;
+  stateMissing: (runId: string) => boolean;
 }
 
 /** Start the detached process and wait for the receipt. Never starts a second one. */
@@ -212,7 +222,14 @@ export async function launchDetached(o: DetachOptions): Promise<{ receipt: Detac
     now.report = readReport(reportFile);
     const reported = now.report?.run_id;
     if (reported && reported === launch.run_id && NAME_RE.test(reported) && (now.report?.phase === "started" || now.exit)) now.run = o.readRun(reported);
-    if (now.exit) now.logTail = readTail(log);
+    if (now.exit && o.command === "run" && !now.report) {
+      try {
+        now.stateMissing = o.stateMissing(id);
+      } catch {
+        // Inaccessible state cannot rule out a start.
+      }
+      if (now.stateMissing) now.logTail = readTail(log);
+    }
     const receipt = toReceipt(launch, now);
     if (receipt) {
       if (receipt.ok || receipt.status !== "unknown") fs.rmSync(reportFile, { force: true });

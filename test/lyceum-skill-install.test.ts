@@ -244,6 +244,61 @@ describe("skill installer safety", () => {
     expect(fs.readFileSync(path.join(outside, "keep.md"), "utf8")).toBe("keep\n");
   });
 
+  function interceptMove(action: string, watch = target()) {
+    const hook = path.join(root, "move.cjs");
+    write(hook, `
+      const fs = require("node:fs");
+      const move = fs.renameSync;
+      fs.renameSync = (from, to) => {
+        if (from === ${JSON.stringify(watch)}) { ${action} }
+        return move(from, to);
+      };
+    `);
+    return { NODE_OPTIONS: `--require="${hook}"` };
+  }
+
+  it.each(["update", "remove"])("refuses a note added immediately before the %s move", (op) => {
+    expect(run("install").code).toBe(0);
+    const before = snapshot(target());
+    release2();
+    const env = interceptMove('fs.writeFileSync(from + "/note", "keep");');
+    const result = call([op, "--host", "claude", "--dest", dest()], { env });
+    expect(result).toMatchObject({ code: 1, json: { error: { code: "modified_files" } } });
+    expect(fs.readFileSync(path.join(target(), "note"), "utf8")).toBe("keep");
+    expect(snapshot(target())).toMatchObject(before);
+    expect(run(op).json.error.code).toBe("modified_files");
+  });
+
+  it.each([["update", "old"], ["remove", "removed"]])("keeps both copies on repeated recovery after %s", (op, slot) => {
+    expect(run("install").code).toBe(0);
+    release2();
+    const env = interceptMove("move(from, to); process.exit(73);");
+    const child = spawnSync(process.execPath, [path.join(source, "scripts/install.mjs"), op, "--host", "claude", "--dest", dest()], { cwd: root, env: cleanEnv(home, env) });
+    expect(child.status).toBe(73);
+    const backup = path.join(dest(), WORK, slot);
+    write(path.join(backup, "keep"), "old");
+    write(path.join(target(), "note"), "new");
+    const before = snapshot(dest());
+    for (const args of [[], [], ["--force"]]) {
+      expect(run(op, ...args)).toMatchObject({ code: 1, json: { error: { code: "recovery_conflict", candidates: [target(), backup] } } });
+      expect(snapshot(dest())).toEqual(before);
+    }
+  });
+
+  it("retains an edit to the backup during publication and on retry", () => {
+    expect(run("install").code).toBe(0);
+    release2();
+    const backup = path.join(dest(), WORK, "old");
+    const env = interceptMove('move(from, to); fs.writeFileSync(require("node:path").join(from, "../old/keep"), "late"); return;', path.join(dest(), WORK, "new"));
+    const result = call(["update", "--host", "claude", "--dest", dest()], { env });
+    expect(result.json.error).toMatchObject({ code: "recovery_conflict", candidates: [target(), backup] });
+    expect(fs.readFileSync(path.join(backup, "keep"), "utf8")).toBe("late");
+    expect(fs.readFileSync(path.join(target(), "VERSION"), "utf8")).toBe("1.0.0\n");
+    const before = snapshot(dest());
+    expect(run("update").json.error.code).toBe("recovery_conflict");
+    expect(snapshot(dest())).toEqual(before);
+  });
+
   it("puts the old version back when an update was killed between its two renames", () => {
     run("install");
     const v1 = snapshot(target());

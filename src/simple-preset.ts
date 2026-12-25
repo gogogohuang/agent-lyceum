@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import YAML from "yaml";
 import { listProjects, loadGlobal, resolveProject } from "./config.js";
-import { type Cap, type ProbeOptions, probeRuntime, suggestVerify } from "./doctor.js";
+import { type Cap, type ProbeOptions, probeRuntime } from "./doctor.js";
 import { checkRunAccess } from "./isolation-policy.js";
 import { assertName, homePaths, NAME_RE, projectPaths } from "./paths.js";
 import { runtimeAccess } from "./runtime-access.js";
@@ -55,15 +55,47 @@ async function runtime(engine: Engine, probes: ProbeOptions) {
   };
 }
 
-function discoverCommands(repo: string) {
-  const manifest = fs.lstatSync(path.join(repo, "package.json"), { throwIfNoEntry: false });
-  if (!manifest?.isFile() || manifest.size > 1024 * 1024) return [];
-  const hint = suggestVerify(repo);
-  if (!hint) return [];
-  const scripts = JSON.parse(fs.readFileSync(path.join(repo, "package.json"), "utf8")).scripts;
-  return [...hint.matchAll(/\{ name: (test|typecheck|lint), run: "(npm [a-z ]+)" \}/g)]
-    .flatMap(([, name, run]) => name && run && scripts[name]?.trim() && !scripts[name].includes("no test specified")
-      ? [{ name, run, scope: repo, source: "package.json#scripts." + name }] : []);
+function gitReader(dir: string, probes: ProbeOptions = {}) {
+  const env = Object.fromEntries(Object.entries(probes.env ?? process.env).filter(([k]) => !k.startsWith("GIT_")));
+  const read = (...args: string[]) => {
+    const r = spawnSync("git", ["-C", path.resolve(dir), ...args], {
+      cwd: os.tmpdir(), env, timeout: probes.timeoutMs ?? 5000, killSignal: "SIGKILL", maxBuffer: 1024 * 1024,
+    });
+    return r.status === 0 ? r.stdout : null;
+  };
+  return { read, text: (...args: string[]) => read(...args)?.toString("utf8").replace(/\n$/, "") ?? null };
+}
+
+const mismatch = "package.json does not match a readable committed manifest. Restore or commit it, detect again and reconfirm scripts and hooks.";
+
+function readManifest(repo: string, commit: string, git: ReturnType<typeof gitReader>) {
+  const entry = git.text("ls-tree", commit, "--", "package.json");
+  const file = path.join(repo, "package.json");
+  const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+  if (entry === "") return { matches: !stat, scripts: {} };
+  if (!entry?.startsWith("100")) return null;
+  const blob = git.read("cat-file", "blob", commit + ":package.json");
+  if (!blob) return null;
+  const matches = !!stat?.isFile() && stat.size === blob.length && blob.equals(fs.readFileSync(file));
+  try {
+    const pkg = JSON.parse(blob.toString("utf8"));
+    const scripts = pkg?.scripts ?? {};
+    if (!pkg || typeof pkg !== "object" || Array.isArray(pkg) || typeof scripts !== "object" || Array.isArray(scripts)) return null;
+    return { matches, scripts: scripts as Record<string, unknown> };
+  } catch {
+    return null;
+  }
+}
+
+function discoverCommands(repo: string, scripts: Record<string, unknown>) {
+  return ["typecheck", "lint", "test"].flatMap(name => {
+    const script = scripts[name];
+    if (typeof script !== "string" || !script.trim() || script.includes("no test specified")) return [];
+    const lifecycle = Object.fromEntries(["pre" + name, name, "post" + name]
+      .filter(key => typeof scripts[key] === "string").map(key => [key, scripts[key]]));
+    const run = name === "test" ? "npm test" : "npm run " + name;
+    return [{ name, run, scope: repo, source: "package.json#scripts." + name, lifecycle }];
+  });
 }
 
 function accessAt(home: string) {
@@ -79,17 +111,18 @@ function accessAt(home: string) {
 
 export async function detectEnvironment(home: string, dir: string, probes: ProbeOptions = {}) {
   home = path.resolve(home);
-  const env = Object.fromEntries(Object.entries(probes.env ?? process.env).filter(([k]) => !k.startsWith("GIT_")));
-  const git = (...args: string[]) => {
-    const r = query("git", ["-C", path.resolve(dir), ...args], { ...probes, env });
-    return r.status === 0 ? r.stdout.trim() : null;
-  };
-  const repo = git("rev-parse", "--show-toplevel");
+  const git = gitReader(dir, probes);
+  const repo = git.text("rev-parse", "--show-toplevel");
+  const commit = git.text("rev-parse", "--verify", "HEAD");
+  const manifest = repo && commit ? readManifest(repo, commit, gitReader(repo, probes)) : null;
+  const commands = repo && manifest ? discoverCommands(repo, manifest.scripts) : [];
+  const manifestMismatch = !!commit && !manifest?.matches;
   const [codex, claude] = await Promise.all([runtime("codex", probes), runtime("claude-code", probes)]);
   return {
-    home, repo, node: process.version, git: git("--version"), hasCommit: !!git("rev-parse", "--verify", "HEAD"),
+    home, repo, node: process.version, git: git.text("--version"), commit, hasCommit: !!commit, manifestMismatch,
     runtimes: { codex, "claude-code": claude }, access: accessAt(home),
-    commands: repo && query("npm", ["--version"], probes).status === 0 ? discoverCommands(repo) : [],
+    committedCommands: manifestMismatch ? commands : undefined,
+    commands: !manifestMismatch && commands.length && query("npm", ["--version"], probes).status === 0 ? commands : [],
     registered: listProjects(home).find(p => p.dir === repo)?.name,
   };
 }
@@ -113,6 +146,8 @@ export function planSimplePreset(d: SimpleEnvironment, options: SimpleOptions = 
   function refusal() {
     if (!d.access.fresh && !d.access.allowed) return { code: "consent_required", message: d.access.message };
     if (!d.repo || !d.hasCommit || Number(d.node.slice(1).split(".")[0]) < 22) return { code: "usage", message: "Use Node 22+ and a Git repository with a commit." };
+    if (/\$\{?[A-Za-z_]/.test(d.repo)) return { code: "usage", message: "Repository path would expand environment variables on reload. Use a literal path without variable references." };
+    if (d.manifestMismatch) return { code: "consent_required", message: mismatch };
     if (!NAME_RE.test(name)) return { code: "usage", message: "Supply --name with letters, digits, hyphens or underscores, starting with a letter or digit." };
     if (d.registered) return { code: "ambiguous_project", message: "Already registered as " + d.registered };
     if (!developer || !ready.includes(developer)) return { code: "runtime_missing", message: "Install and sign in to a supported Codex or Claude Code CLI with JSON and resume support." };
@@ -154,13 +189,45 @@ export function applySimplePreset(plan: SimplePlan) {
       throw new Error("Existing global role would change preset permissions. Use a separate home.");
     }
   }
+  const git = gitReader(plan.repo);
+  if (!plan.commit || git.text("rev-parse", "--verify", "HEAD") !== plan.commit ||
+      !readManifest(plan.repo, plan.commit, git)?.matches) throw new Error(mismatch);
+  const parent = access.fresh ? path.dirname(home) : hp.projectsDir;
+  fs.mkdirSync(parent, { recursive: true, mode: 0o700 });
+  if (!access.fresh && fs.lstatSync(parent).isSymbolicLink()) throw new Error("Refusing symlinked staging parent");
+  if (fs.lstatSync(pp.root, { throwIfNoEntry: false })) throw new Error("Project already exists");
+  const stage = fs.mkdtempSync(path.join(parent, ".simple-"));
+  let moved = false;
+  try {
+    stageProject(stage, plan);
+    const project = resolveProject(stage, name);
+    if (fs.realpathSync(project.dir) !== fs.realpathSync(plan.repo)) throw new Error("Repository changed on reload");
+    const validation = validateProject(project);
+    if (!validation.ok) throw new Error(validation.issues.map(i => i.message).join("\n"));
+    checkRunAccess(project, "developer");
+    if (access.fresh) {
+      if (!accessAt(home).fresh) throw new Error("Home changed during setup");
+      fs.renameSync(stage, home);
+      moved = true;
+    } else {
+      if (!accessAt(home).allowed || fs.lstatSync(pp.root, { throwIfNoEntry: false })) throw new Error("Home changed during setup");
+      fs.renameSync(projectPaths(stage, name).root, pp.root);
+    }
+  } finally {
+    if (!moved) fs.rmSync(stage, { recursive: true, force: true });
+  }
+  return { root: pp.root, config: pp.config };
+}
+
+function stageProject(stage: string, plan: SimplePlan) {
+  const pp = projectPaths(stage, plan.name);
+  const { reviewer } = plan;
   const yaml = projectYaml(plan);
   const mkdir = (dir: string) => fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const write = (file: string, content: string) => fs.writeFileSync(file, content, { flag: "wx", mode: 0o600 });
-  mkdir(hp.projectsDir);
-  if (fs.lstatSync(hp.projectsDir).isSymbolicLink()) throw new Error("Refusing symlinked projects directory");
-  fs.mkdirSync(pp.root, { mode: 0o700 });
-  if (access.fresh) write(hp.globalConfig, YAML.stringify({ runtime_access: TRUSTED, agents: {} }));
+  const team = plan.access.fresh ? YAML.stringify({ runtime_access: TRUSTED, agents: {} })
+    : fs.readFileSync(homePaths(plan.home).globalConfig, "utf8");
+  write(homePaths(stage).globalConfig, team);
   mkdir(pp.runs);
   mkdir(path.join(pp.shared, "common"));
   function persona(role: string, body: string) {
@@ -171,9 +238,4 @@ export function applySimplePreset(plan: SimplePlan) {
   persona("developer", "# Developer\nFollow the user's scope and repository instructions. Test the change, inspect your diff and report evidence and gaps. Ask before destructive or external actions.");
   if (reviewer) persona("reviewer", "# Reviewer\nIndependently inspect the diff against the request and verification evidence. Report concrete defects with paths and line numbers. Do not edit files.");
   write(pp.config, yaml);
-  const project = resolveProject(home, name);
-  const validation = validateProject(project);
-  if (!validation.ok) throw new Error(validation.issues.map(i => i.message).join("\n"));
-  checkRunAccess(project, "developer");
-  return { root: pp.root, config: pp.config };
 }

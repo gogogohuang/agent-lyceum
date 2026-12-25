@@ -142,13 +142,44 @@ async function readGate(ctx, runId) {
   return r.code === 0 && isObject(e) && e.impl_run_id === runId && e.verdict === "pass" && COMMIT.test(e.head) ? g : undefined;
 }
 
-/** Whether the project's pipeline is reviewing this run now, from `doctor`. */
+// 0.84 doctor --resolved omits these switches. Consult only simple mappings
+// in the CLI-validated config. Never treat unsupported YAML as a disabled policy.
+export function reviewPolicy(ctx, solo) {
+  if (!ctx.project || !NAME.test(ctx.project)) return undefined;
+  const file = path.join(ctx.home, "projects", ctx.project, "project.yaml");
+  try {
+    const stat = fs.lstatSync(file);
+    if (!stat.isFile() || stat.size > 1024 * 1024) return undefined;
+    const text = fs.readFileSync(file, "utf8");
+    const section = solo ? "solo" : "verify";
+    const key = solo ? "enabled" : "cross_runtime";
+    // Only unquoted top-level keys. No aliases, tags, multiline flow or escaped keys.
+    const lines = text.split(/\r?\n/).filter(l => !/^\s*(?:#|$)/.test(l));
+    if (!lines.length || !/^\w+:/.test(lines[0]) || lines.some(l => !/^(?: +|\w+:)/.test(l))) return undefined;
+    const start = lines.findIndex(l => l.startsWith(section + ":"));
+    if (start < 0) return false;
+    const end = lines.findIndex((l, i) => i > start && !l.startsWith(" "));
+    const block = lines.slice(start, end < 0 ? undefined : end);
+    if (block.some(l => /[\\&*!]|<<:|["']\s*:/.test(l))) return undefined;
+    const matches = block.filter(l => l.includes(key));
+    if (!matches.length) return false;
+    if (matches.length !== 1) return undefined;
+    const line = matches[0];
+    const hit = new RegExp("(?:^ *|[{,] *)" + key + ": +(true|false) *(?:[,}]|#|$)", "i").exec(line);
+    if (!hit || (solo && !block.some(l => /\bpipeline:/.test(l)))) return undefined;
+    return hit[1].toLowerCase() === "true";
+  } catch {
+    return undefined;
+  }
+}
+
+/** Doctor reports the default Solo pipeline but can omit explicit --agent runs. */
 async function readPipeline(ctx, runId) {
   await needFlags(ctx, ["doctor"], ["--json"]);
   const report = parse((await call(ctx, ["doctor", "--json", ...inProject(ctx)])).stdout);
   const checks = Array.isArray(report?.checks) ? report.checks : [];
   const says = (subject, start) => checks.some((c) => c?.subject === subject && String(c.message).startsWith(start));
-  return { active: says("lock", `A run is active: ${runId} (`), configured: says("team", "The solo pipeline reviews each delivery with ") };
+  return { active: says("lock", `A run is active: ${runId} (`), configured: says("team", "The solo pipeline reviews each delivery with ") || reviewPolicy(ctx, true) };
 }
 
 // ---- delivery ----
@@ -203,10 +234,14 @@ export function deriveDelivery(run, gate, pipeline) {
     return is("blocked", reason, `The pipeline's independent review ended as ${run.review}.`);
   }
   if (pipeline?.active) return is("in_review", "pipeline_review_running", "The project's pipeline is reviewing the delivery now.");
+  if (pipeline && pipeline.configured === undefined) return is("blocked", "pipeline_unknown", "Confirm solo.pipeline in project.yaml before requesting a review.");
   if (pipeline?.configured) return is("blocked", "pipeline_review_unfinished", "The project's pipeline reviews this delivery, but no review result is recorded and no process is working on it.");
 
   if (gate === null) return is("blocked", "gate_not_checked", "The review gate was not asked; show the run for its delivery state.");
   if (!gate) return is("blocked", "gate_unknown", "The review gate gave no answer that can be used.");
+  if (gate.reason === "wrong-version" && !(run.solo_agent && run.review_status === "pending")) {
+    return is("blocked", "preflight_unknown", "A different revision was reviewed. The remaining review budget cannot be confirmed.");
+  }
   if (mapped) return is("blocked", mapped[0], gate.detail);
   if (run.outcome !== "completed" && !(run.outcome === "partial" && run.review_status === "passed")) return is("blocked", `outcome_${run.outcome}`, run.outcome_note);
   if (evidence.verification === "not_configured") return is("blocked", "verification_not_configured", "The review passed, but the project has no verify commands, so no check ran on this commit.");
@@ -278,6 +313,7 @@ function nextSteps(ctx, run, delivery) {
     case "outcome_blocked":
       return [followup];
     case "needs_human_review":
+    case "preflight_unknown":
     case "review_exhausted":
     case "review_failed":
     case "review_skipped":
@@ -367,7 +403,15 @@ function view(ctx, run, gate, pipeline) {
 async function show(ctx, wanted) {
   await needFlags(ctx, ["status"], ["--json", "--task-id", "--task-list"]);
   const run = await readRun(ctx, wanted);
-  if (run.state !== "ended" || isObject(run.delivery)) return view(ctx, run);
+  if (run.state !== "ended") return view(ctx, run);
+  if (isObject(run.delivery)) {
+    const data = view(ctx, run);
+    if (run.solo_agent && run.outcome === "completed" && run.review === undefined && run.delivery.reason === "review_pending") {
+      const pipeline = await readPipeline(ctx, run.run_id);
+      if (pipeline.active || pipeline.configured) data.next = nextSteps(ctx, run, { reason: pipeline.active ? "pipeline_review_running" : "pipeline_review_unfinished" });
+    }
+    return data;
+  }
   const gate = await readGate(ctx, run.run_id);
   // A pipeline saves the finished run before it reviews it: without a recorded review it may be at work, or may have been cut off.
   const pipeline = run.solo_agent && run.outcome === "completed" && run.review === undefined && !gate?.ok ? await readPipeline(ctx, run.run_id) : undefined;

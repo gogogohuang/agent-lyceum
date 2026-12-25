@@ -166,10 +166,17 @@ const alive = (pid) => {
   }
 }
 
+function conflict(target, ...backups) {
+  const candidates = [target, ...backups]
+  return new Refusal('recovery_conflict', `Cannot safely reconcile these paths: ${candidates.join(', ')}`, {
+    candidates, next: ['Compare and save both copies outside the skills directory. Resolve the conflict manually before retrying.'],
+  })
+}
+
 /** Take the lock, finish or undo what a killed installer left, run `fn`, and clean up. */
 function withLock(dest, target, fn) {
   const work = path.join(dest, WORK)
-  const old = path.join(work, 'old')
+  const backups = () => ['old', 'removed'].map((name) => path.join(work, name)).filter(lstat)
   fs.mkdirSync(dest, { recursive: true })
   const st = lstat(work)
   if (st) {
@@ -182,8 +189,9 @@ function withLock(dest, target, fn) {
         throw new Refusal('unsafe_target', `Unexpected recovery entry in ${work}: ${entry}`)
       }
     }
-    // Killed between the two renames: the previous version is complete in `old`.
-    if (!lstat(target) && lstat(old)) fs.renameSync(old, target)
+    const saved = backups()
+    if (saved.length > 1 || (saved.length && lstat(target))) throw conflict(target, ...saved)
+    if (saved.length) fs.renameSync(saved[0], target)
     fs.rmSync(work, { recursive: true, force: true })
   }
   // The directory gets its pid before it gets its name, so a lock without an owner never shows.
@@ -199,12 +207,38 @@ function withLock(dest, target, fn) {
   try {
     return fn(work)
   } finally {
-    // Never delete the only copy: if the old version could not be put back, it stays here for the next run.
-    if (lstat(target) || !lstat(old)) fs.rmSync(work, { recursive: true, force: true })
+    // A failed rollback or an ambiguous publication must survive every retry.
+    if (!backups().length) fs.rmSync(work, { recursive: true, force: true })
   }
 }
 
-function swapIn(work, target, manifest) {
+function verifyMoved(backup, state) {
+  if (!lstat(backup)?.isDirectory()) throw new Refusal('unsafe_target', `Unexpected backup: ${backup}`)
+  const d = drift(hashTree(backup), state)
+  const candidates = [...d.modified, ...d.extra, ...d.missing]
+  if (JSON.stringify(readManifest(backup)) !== JSON.stringify(state.manifest)) candidates.push(MANIFEST)
+  if (candidates.length) throw new Refusal('modified_files', 'Files changed during installation. Inspect the changes before retrying.', { candidates })
+}
+
+function replaceTarget(target, backup, state, next) {
+  if (state.installed) fs.renameSync(target, backup)
+  try {
+    if (state.installed) verifyMoved(backup, state)
+    if (lstat(target)) throw conflict(target, backup)
+    if (next) fs.renameSync(next, target)
+    // A writer may still hold the original directory open during publication.
+    if (state.installed && next) verifyMoved(backup, state)
+  } catch (e) {
+    if (state.installed) {
+      if (lstat(target)) throw conflict(target, backup)
+      fs.renameSync(backup, target)
+    }
+    throw e
+  }
+  if (state.installed) fs.rmSync(backup, { recursive: true })
+}
+
+function swapIn(work, target, manifest, state) {
   const next = path.join(work, 'new')
   const old = path.join(work, 'old')
   for (const f of Object.keys(manifest.files)) {
@@ -215,14 +249,7 @@ function swapIn(work, target, manifest) {
   const d = drift(hashTree(next), manifest)
   if (d.modified.length + d.extra.length + d.missing.length) throw new Refusal('invalid_source', 'the skill to install changed while it was copied; nothing was changed')
   fs.writeFileSync(path.join(next, MANIFEST), `${JSON.stringify(manifest, null, 2)}\n`)
-  const replace = !!lstat(target)
-  if (replace) fs.renameSync(target, old)
-  try {
-    fs.renameSync(next, target)
-  } catch (e) {
-    if (replace) fs.renameSync(old, target)
-    throw e
-  }
+  replaceTarget(target, old, state, next)
 }
 
 /** Decide what `op` would do to the folder as it is now, or refuse. */
@@ -292,9 +319,11 @@ function main(argv) {
   const report = (p) => ({ ...base, version: source?.version ?? null, source_commit: source?.source_commit ?? null, from_version: p.from, changed: p.changed, changes: p.changes, dry_run: o.dryRun })
   if (o.dryRun || (o.op !== 'install' && !lstat(o.dest))) return report(plan(o, target, inspect(target), source))
   return withLock(o.dest, target, (work) => {
-    const p = plan(o, target, inspect(target), source)
-    if (p.changed && o.op === 'remove') fs.renameSync(target, path.join(work, 'removed'))
-    else if (p.changed) swapIn(work, target, { ...source, host: o.host })
+    const state = inspect(target)
+    if (state.installed && !state.owned && o.force) state.files = hashTree(target)
+    const p = plan(o, target, state, source)
+    if (p.changed && o.op === 'remove') replaceTarget(target, path.join(work, 'removed'), state)
+    else if (p.changed) swapIn(work, target, { ...source, host: o.host }, state)
     return report(p)
   })
 }

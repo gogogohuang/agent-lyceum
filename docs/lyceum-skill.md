@@ -139,6 +139,8 @@ node skills/lyceum/scripts/install.mjs update --host claude
 
 The new folder is prepared next to the old one and then swapped in, with rollback on a failed swap. If interrupted between renames, the folder may be absent until the next install, update or removal restores it. If you changed, added or deleted files in the installed folder, the update stops and lists them; `--force` discards those changes. To go back, run `update` from the older version.
 
+Update and removal check the files again after moving them. If the installed folder and a backup both exist and recovery is ambiguous, the installer reports `recovery_conflict` and lists both paths in `error.candidates`. Retries preserve both copies, even with `--force`. Compare them and save copies outside the skills directory before resolving the conflict manually.
+
 Updating the skill does not change the Lyceum home, personas, run IDs, review policy or history.
 
 ## Go back to the plain CLI
