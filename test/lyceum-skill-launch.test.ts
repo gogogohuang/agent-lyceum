@@ -461,6 +461,41 @@ describe("dispatch evidence", () => {
     expect(box.runs()[0]?.followup).toBeUndefined();
   });
 
+  it("Preview keeps the claim when the CLI fails after it saved the follow-up", () => {
+    box.addRun(original);
+    box.configure({ resume: { crash: "after" } });
+    const args = ["--run", RUN_A, "--task-file", task("hello")];
+    const first = resume(args).json;
+    expect(fs.readFileSync(path.join(box.home, "projects", "demo", "runs", RUN_A, "followups", "1.md"), "utf8")).toBe("hello\n");
+    expect(box.runs()).toEqual([expect.objectContaining(original)]);
+    expect.soft(first).toMatchObject({ ok: false, run_id: RUN_A, error: { code: "launch_unknown" } });
+    expect.soft(first.error!.message).toContain("exit code 1");
+    box.configure({ resume: {} });
+    for (const extra of [[], ["--new-run"]]) expect.soft(resume([...args, ...extra]).json.error?.code).toBe("launch_unknown");
+    expect(box.starts()).toHaveLength(1);
+  });
+
+  it.each<[string, Record<string, unknown>, string]>([
+    ["a lock conflict", { fail: "Run x (pid 1) needs the project to itself; wait for it to finish, then try again." }, "lock_conflict"],
+    ["a plain failure", { fail: "Configuration is invalid" }, "launch_failed"],
+    ["a failure between the reopening line and the save", { crash: "before" }, "launch_failed"],
+  ])("Preview gives the claim back after %s, and the resend arrives once", async (_, mode, code) => {
+    for (const extra of [[], ["--new-run"]]) {
+      const before = box.starts().length;
+      box.addRun(original);
+      box.configure({ resume: mode });
+      const args = ["--run", RUN_A, "--task-file", task(`hello ${extra.length}`)];
+      expect(resume(args).json.error?.code).toBe(code);
+      expect(box.runs()[0]?.followup).toBeUndefined();
+      box.configure({ resume: {} });
+      expect(resume([...args, ...extra]).json).toMatchObject({ ok: true, run_id: RUN_A, data: { receipt: "lookup", followup_delivered: true } });
+      await until(() => box.runs()[0]?.state === "ended");
+      expect(box.runs()).toMatchObject([{ run_id: RUN_A, followup: `hello ${extra.length}` }]);
+      expect(resume(args).json.error?.code).toBe("already_launched");
+      expect(box.starts()).toHaveLength(before + 2); // the refused start and the one delivery
+    }
+  });
+
   it("does not speak of a follow-up when a recovery without one meets a lock conflict", () => {
     refuseResume("lock_conflict", "lock_conflict");
     box.addRun({ ...original, state: "interrupted", end_reason: undefined });

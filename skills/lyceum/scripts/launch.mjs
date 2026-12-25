@@ -229,6 +229,10 @@ async function start(ctx, spec, opts) {
       return accepted(run, trusted ? { receipt: "core", pid: receipt.pid ?? null, log: receipt.log ?? log } : { receipt: "lookup", pid: spec.core ? null : child.pid });
     }
     if (gone && !spec.core && gone.code !== 0 && !unreadable) {
+      // Core saves the follow-up before the run state: an unchanged run does not prove that nothing arrived.
+      if (spec.input && spec.sub === "resume" && previewProof(ctx, log, spec.input)) {
+        return unknown(ctx, record.name, log, ` The CLI failed (${gone.code === null ? "stopped by a signal" : `exit code ${gone.code}`}) after it saved this follow-up.`);
+      }
       const said = clip(fs.readFileSync(log, "utf8").trim());
       return failed(/only one can be active|is still running|needs the project to itself|holds it\. Try again|just took it/.test(said) ? "lock_conflict" : "launch_failed", said || `The CLI ended with exit code ${gone.code}.`);
     }
