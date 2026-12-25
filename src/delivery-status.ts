@@ -216,11 +216,11 @@ function reviewed(project: ResolvedProject, facts: DeliveryFacts, stamp?: string
   const c = collectFacts({ home: project.home, project: project.name, implRunId });
   if (c.state?.verify_done) {
     const archive = replay(dir);
-    if (archive.status === "BLOCKED" || archive.sourceSha !== c.head || !archive.matrix) {
+    if (!("matrix" in archive) || archive.status !== "PASS" || archive.sourceSha !== c.head ||
+      archive.matrix.mandatory !== "PASS") {
       return deriveDelivery({ ...facts, gate: c.facts, problem: { reason: "archive" } });
     }
     facts.policy.review_required ||= archive.matrix.review.required;
-    if (archive.matrix.mandatory !== "PASS") return deriveDelivery({ ...facts, gate: c.facts, problem: { reason: "archive" } });
   }
   const check = c.facts.run && reviewPreflight(c, c.facts.run, ledgerPath(project.home, project.name));
   const delivery = deriveDelivery({ ...facts, gate: c.facts, problem: c.problem, verify_changed: !!c.verifyError && c.facts.run?.verify?.passed,

@@ -5,6 +5,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type Delivery, type DeliveryFacts, deriveDelivery } from "../src/delivery-status.js";
 import { SOLO_REVIEW_PENDING } from "../src/review-gate.js";
+import * as archive from "../src/solo-evidence-replay.js";
 import { submitReview } from "../src/review-submit.js";
 import { buildStatusReport, buildTaskListReport } from "../src/status.js";
 import { buildWatchFrame } from "../src/status-watch.js";
@@ -73,6 +74,17 @@ function completed(o: FixtureOptions = {}) {
   f = makeReviewFixture(o);
   f.setState((s) => { s.outcome = "completed"; });
 }
+function completedWithMarker() {
+  completed();
+  f.setState((s) => {
+    s.schema_version = 6;
+    s.workflow = { name: "feature", accepted: [] };
+    s.verify_done = {
+      epoch: 1, nonce: "00000000-0000-4000-8000-000000000001", initial: f.base,
+      digest: "a".repeat(64), phase: "accepted", verifyBase: 0, snapshotId: "b".repeat(64),
+    };
+  });
+}
 /** The delivery every surface of the core reports, after checking that they agree. */
 function shown(): Delivery {
   const p = f.env.project();
@@ -88,6 +100,31 @@ const review = (verdict: string) => submitReview({
 });
 
 describe("the collector on a real repo", () => {
+  it("blocks an accepted marker without its archived proof", () => {
+    completedWithMarker();
+    expect(shown()).toMatchObject({ state: "blocked", reason: "evidence_unreadable" });
+  });
+
+  it.each<[string, "PASS" | "FAIL", boolean, string]>([
+    ["FAIL", "PASS", true, "blocked"],
+    ["BLOCKED", "PASS", true, "blocked"],
+    ["PASS", "FAIL", true, "blocked"],
+    ["PASS", "PASS", false, "blocked"],
+    ["PASS", "PASS", true, "deliverable"],
+  ])("checks replay %s, mandatory %s and matching head %s", (status, mandatory, matches, expected) => {
+    completedWithMarker();
+    const replay = vi.spyOn(archive, "replay").mockReturnValue({
+      historical: true, facts: {}, blockers: [], status, sourceSha: matches ? f.head : f.base,
+      matrix: {
+        mandatory, rows: [], blockers: [], taskOutcome: "completed",
+        review: { required: false, completed: false, approved: false, verdict: null },
+        delivery: { observed: false, eligible: false, repo: null, ref: null, sha: null },
+      },
+    });
+    expect(shown().state).toBe(expected);
+    expect(replay).toHaveBeenCalled();
+  });
+
   it("a Solo run waits for its review, then is deliverable, then not when the branch moves", async () => {
     f = makeReviewFixture({ crossRuntime: true });
     f.setState((s) => { s.outcome_note = SOLO_REVIEW_PENDING; });
