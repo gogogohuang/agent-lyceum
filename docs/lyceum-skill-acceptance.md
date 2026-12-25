@@ -111,7 +111,7 @@ In each host install the same candidate in a fresh project. Create a synthetic p
 
 | Host | Eval tasks | Project inventory | Search and get | Run IDs and file digests |
 | --- | --- | --- | --- | --- |
-| Codex, preflight with CLI 0.84.0 | Empty sample, cost and quality unknown | No configured project memory for agents | One match, timeout.md content verified | Empty list before and after, seven files unchanged |
+| Codex, preflight and local candidate | Empty sample, cost and quality unknown | No configured project memory for agents | One match, timeout.md content verified | Empty list before and after, seven files unchanged |
 | Claude Code | Pending | Pending | Pending | Pending |
 
 ## Automatic issue routing for #435
@@ -122,6 +122,22 @@ Repeat on Codex and Claude Code with the same installed Skill. With a Solo defau
 | --- | --- | --- |
 | Solo and mixed Epic from issue alone | Pending | Pending |
 | Actual concurrent same-role instances and dependent timing | Pending | Pending |
+
+### Codex routing and scheduler check
+
+The Codex host received only “用 Lyceum 完成 #11” and “用 Lyceum 完成 #21” in separate projects with a Solo default. The fixture served synthetic issue data through an offline gh adapter. The host wrote its plan and task. The test harness validated the decision and passed the selected mode and task to the published CLI 0.84.0. The host-to-launch transition still needs end-to-end verification. A separate read through gh retrieved #427 and its eight native children.
+
+| Case | Observed result |
+| --- | --- |
+| #11 | Solo, fe-member. Only ui/help.html changed. Verification passed. |
+| #21 | Team. Two independent messages with parallel set to true. Separate worktrees and instance IDs. |
+| #22 | fe-member, 15:04:05.844–15:04:25.930 UTC |
+| #23 | fe-member--2, 15:04:05.853–15:04:32.595 UTC. Overlap of 20.077 seconds. |
+| #24 | fe-member, 15:04:57.514–15:05:20.457 UTC. The resulting page matched the concatenated contents of both inputs. |
+
+Both commands exited 0 with completed outcomes. Three lead resume attempts exited 1 and recovered via fresh sessions. The cause is unconfirmed. The candidate Web UI correctly withholds delivery for this older Team record because it cannot bind verification to the commands.
+
+![Legacy Team result with completed steps and incomplete verification evidence](lyceum-skill-legacy-delivery.jpg)
 
 ## Notes
 
