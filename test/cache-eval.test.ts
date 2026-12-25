@@ -49,7 +49,7 @@ it("weights hits by inclusive input and separates unknown and reset samples", ()
     coverage: 2 / 3,
     savings: null,
   });
-  expect(groups[1]?.rate).toBeNull();
+  expect(groups[1]).toMatchObject({ rate: null, input: null, read: null, coverage: 0 });
   expect(groups[2]?.rate).toBeNull();
   expect(groups[3]).toMatchObject({ attempts: 2, known: 1, input: 10, read: 5, rate: 0.5 });
 });

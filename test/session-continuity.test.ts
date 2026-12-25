@@ -128,7 +128,36 @@ describe("context use of the last model call", () => {
 
   it("Claude: reads the last main-thread call, not the invocation total, and that model's window", () => {
     const r = claude([assistant(20_000), assistant(33_000), assistant(1, "tool", "claude-haiku-5-5"), result({ modelUsage: { "claude-haiku-5-5": usage(200_000), "claude-opus-5-6[1m]": usage(WINDOW) } })]);
+    expect(r.reportedModel).toBeNull();
     expect(r).toMatchObject({ contextTokens: 33_107, contextWindow: WINDOW, cacheReadTokens: 90_000 });
+  });
+
+  it("attributes Claude usage only to a single matching runtime model", () => {
+    const single = result({ modelUsage: { "claude-opus-5-6[1m]": usage(WINDOW) } });
+    expect(claude([assistant(15), single]).reportedModel).toBe("claude-opus-5-6");
+    expect(claude([assistant(15, null, "other"), single]).reportedModel).toBeNull();
+    expect(claude(result({ modelUsage: { "private/path": usage(WINDOW) } })).reportedModel).toBeNull();
+    expect(claude(result({})).reportedModel).toBeUndefined();
+  });
+
+  it("attributes Codex usage only to current turn metadata, excluding stale and conflicting names", () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "codex-home-"));
+    try {
+      const id = "01a29bdc-94f6-7a32-9d33-378a596db9e7";
+      const file = path.join(home, "sessions/2026/12/22", `rollout-x-${id}.jsonl`);
+      const turn = (time: number, model: string) => JSON.stringify({type:"turn_context",timestamp:new Date(time).toISOString(),payload:{model}});
+      const count = JSON.stringify({type:"event_msg",payload:{type:"token_count",info:{last_token_usage:{total_tokens:123},model_context_window:10000}}});
+      const probe = (...events: string[]) => {
+        write(file, [...events,count].join("\n"));
+        return codexContext(id,home,100).reportedModel;
+      };
+      expect(probe(turn(99,"stale"))).toBeUndefined();
+      expect(probe(turn(99,"stale"),turn(100,"gpt-6.3-astra"))).toBe("gpt-6.3-astra");
+      expect(probe(turn(101,"a"),turn(102,"b"))).toBeNull();
+      expect(probe(turn(102,"private/path"))).toBeNull();
+    } finally {
+      fs.rmSync(home, {recursive:true,force:true});
+    }
   });
 
   it("Claude: unknown stays absent when the window cannot be matched", () => {

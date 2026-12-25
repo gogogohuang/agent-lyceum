@@ -52,6 +52,7 @@ export const realInvoker: Invoker = async (input) => {
     if (e instanceof CursorPromptTooLongError) return { ok: false, text: "", exitCode: null, timedOut: false, error: e.message, kind: "config" };
     throw e;
   }
+  const startedAt = Date.now();
   const result = await runInvocation(inv, {
     timeoutSec: input.timeoutSec,
     signal: input.signal,
@@ -62,7 +63,7 @@ export const realInvoker: Invoker = async (input) => {
   // `codex exec --json` prints thread totals only. A failed or killed attempt has still grown the thread, so it is read then too.
   if (inv.cmd === "codex" && !input.classifyOnly) {
     const thread = result.sessionId ?? result.killedUsage?.sessionId ?? input.sessionId;
-    if (thread) Object.assign(result, codexContext(thread, inv.env?.CODEX_HOME));
+    if (thread) Object.assign(result, codexContext(thread, inv.env?.CODEX_HOME, startedAt));
   }
   sanitizeFailure(input, result, inv.cmd);
   if (input.classifyOnly && result.ok) {

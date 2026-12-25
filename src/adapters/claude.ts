@@ -190,7 +190,7 @@ const bareModel = (m: string): string => m.replace(/\[[^\]]*\]$/, "");
  * Context after the last main-thread call. The result's last `iterations` entry has that call's final counts; an assistant event
  * (sub-agent events carry a parent) names its model. A window that cannot be tied to one model stays absent.
  */
-function claudeContext(j: ClaudeResult, events: unknown[]): Pick<Parsed, "contextTokens" | "contextWindow"> {
+function claudeContext(j: ClaudeResult, events: unknown[]): Pick<Parsed, "contextTokens" | "contextWindow" | "reportedModel"> {
   const main = events.filter((e): e is ClaudeAssistant => {
     const a = e as ClaudeAssistant | null;
     return a?.type === "assistant" && !a.parent_tool_use_id && !!a.message?.usage;
@@ -203,6 +203,9 @@ function claudeContext(j: ClaudeResult, events: unknown[]): Pick<Parsed, "contex
   const windows = new Set(matched.map(([, u]) => u.contextWindow));
   const [window] = windows;
   return {
+    // Top-level usage covers all models, even when the last main-thread window is unambiguous.
+    ...(models.length ? { reportedModel: models.length === 1 && matched.length === 1 &&
+      /^[a-zA-Z0-9_.:-]{1,128}(?:\[\d+[km]\])?$/.test(models[0]![0]) ? bareModel(models[0]![0]) : null } : {}),
     ...(contextTokens ? { contextTokens } : {}),
     ...(windows.size === 1 && typeof window === "number" && window > 0 ? { contextWindow: window } : {}),
   };

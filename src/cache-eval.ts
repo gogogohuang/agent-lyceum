@@ -74,6 +74,8 @@ export function cacheEval(samples: Sample[]) {
   }
   return [...groups.values()].map((g) => ({
     ...g,
+    input: g.known ? g.input : null,
+    read: g.known ? g.read : null,
     rate: g.input ? g.read / g.input : null,
     coverage: g.known / g.attempts,
     savings: null,

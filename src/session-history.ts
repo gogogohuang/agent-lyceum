@@ -9,7 +9,9 @@ const label = (s: unknown) => (typeof s === "string" && /^[a-zA-Z0-9_.:-]{1,128}
 type Row = {
   usage: NormalizedUsage;
   model: string;
+  modelSource: string;
   phase: string;
+  prefixChange: string;
   accounting: string;
   prefixes: { call: string; bytes: number; sha256: string; version: number }[];
   agent: string;
@@ -79,7 +81,9 @@ export function sessionHistory(dir: string) {
         runtime: "unknown",
         usage: {},
         phase: "unknown",
+        prefixChange: "unknown",
         model: "unknown",
+        modelSource: "unknown",
         accounting: "unknown",
         prefixes: [],
         decision: "unknown",
@@ -121,6 +125,7 @@ export function sessionHistory(dir: string) {
         row.completed = typeof e.ok === "boolean" ? e.ok : null;
         row.calls = count(e.calls);
         row.model = label(e.model);
+        row.modelSource = label(e.model_source);
         row.phase = label(e.cache_phase);
         row.accounting = label(e.accounting);
         for (const key of ["inputTokens", "cacheReadTokens", "cacheWriteTokens", "outputTokens"] as const) {
@@ -133,6 +138,22 @@ export function sessionHistory(dir: string) {
     }
   }
   const timeline = [...rows.values()];
+  // A resume belongs to the post-rotation group only with an observed new session on this instance.
+  const rotated = new Set<string>();
+  const previous = new Map<string, Row>();
+  for (const row of timeline) {
+    const key = JSON.stringify([row.agent, row.runtime, row.session]);
+    if (row.session && row.phase === "rotation" && row.previous && row.previous !== row.session) rotated.add(key);
+    if (row.session && row.phase === "resume" && rotated.has(key)) row.phase = "post_rotation";
+    const last = previous.get(row.agent);
+    if (row.prefixes.length === 1) {
+      if (!last) row.prefixChange = "first_observed";
+      else if (last.runtime !== row.runtime) row.prefixChange = "runtime_changed";
+      else if (last.prefixes.length === 1)
+        row.prefixChange = last.prefixes[0]!.sha256 === row.prefixes[0]!.sha256 ? "unchanged" : "stable_content_changed";
+    }
+    previous.set(row.agent, row);
+  }
   const measured = timeline.filter((r) => r.after !== null && r.window !== null && r.window > 0 && r.after <= r.window);
   const changed = timeline.filter((r) => r.previous && r.session && r.previous !== r.session);
   return {

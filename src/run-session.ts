@@ -1833,7 +1833,10 @@ export class RunSession {
         const reportedRepeat = repeat && reportedThread !== undefined && reportedThread === previousThread;
         const normalized = normalizeUsage({ result, resumed: sessionId !== undefined || reportedRepeat, baseline: usageBaseline });
         log("session_result", { agent: agent.name, round, attempt:att.id, runtime: c.runtime,
-          session: result.sessionId && sha256Of(result.sessionId), ok: result.ok, calls:processes,model:c.model,usage:normalized.usage,
+          session: result.sessionId && sha256Of(result.sessionId), ok: result.ok, calls:processes,
+          model:result.reportedModel === undefined ? c.model : result.reportedModel,
+          model_source:result.reportedModel === null ? "ambiguous" : result.reportedModel ? "runtime" : c.model ? "configured" : "unknown",
+          usage:normalized.usage,
           accounting:result.sessionCumulative?"thread-delta":"attempt",
           cache_phase:processes!==1?"unknown":sessionId?"resume":saved?"rotation":"fresh",
           context_tokens: result.contextTokens, context_window: result.contextWindow });

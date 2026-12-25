@@ -49,3 +49,26 @@ it("deduplicates rotated logs and reports missing evidence separately from obser
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+it("separates the first rotated call from later calls on the same instance and tracks prefix changes", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "history-"));
+  try {
+    const events = ["a", "b", "c", "d"].flatMap((attempt, i) => {
+      const common = { attempt, agent: i === 2 ? "dev--2" : "dev", runtime: "codex", round: i + 1 };
+      return [
+        { ...common, event: "session_plan", previous: (i ? "b" : "a").repeat(64), decision: i ? "resume" : "handoff" },
+        { ...common, event: "prompt_prefix", call: attempt + "/1", prefix: { sha256: (i === 3 ? "d" : "c").repeat(64), version: 1, bytes: 10 } },
+        { ...common, event: "session_result", model: "gpt-6.3-astra", model_source: "runtime", ok: true, session: "b".repeat(64),
+          calls: 1, cache_phase: i ? "resume" : "rotation", usage: { inputTokens: 8, cacheReadTokens: 2 } },
+      ];
+    });
+    fs.writeFileSync(path.join(dir, "log.jsonl"), events.map(e => JSON.stringify(e)).join("\n"));
+    const report = sessionHistory(dir);
+    expect(report.timeline.map(t => t.phase)).toEqual(["rotation", "post_rotation", "resume", "post_rotation"]);
+    expect(report.timeline.map(t => t.prefixChange)).toEqual(["first_observed", "unchanged", "first_observed", "stable_content_changed"]);
+    expect(report.timeline[0]?.modelSource).toBe("runtime");
+    expect(report.cache.find(g => g.phase === "post_rotation")).toMatchObject({ input: 20, read: 4, rate: 0.2 });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
