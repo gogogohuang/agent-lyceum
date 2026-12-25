@@ -30,6 +30,7 @@ describe("SKILL.md", () => {
     expect(text.split("\n").length).toBeLessThan(90);
     const row = (op: string) => text.split("\n").find((l) => l.startsWith("|") && l.includes(op))!;
     expect(row("Eval or memory lookup")).toContain("references/query.md | scripts/query.mjs (read only, never dispatch)");
+    expect(row("GitHub Issue implementation")).toContain("references/issue.md | scripts/issue.mjs");
     expect(row("New task")).toContain("references/run.md");
     expect(row("Follow-up")).toContain("references/resume.md");
     expect(row("Progress")).toContain("references/status.md");
@@ -44,7 +45,7 @@ describe("SKILL.md", () => {
 
   it("names only scripts and references of the agreed layout", () => {
     const names = new Set([...(text + read("references/run.md") + read("references/resume.md") + read("references/contract.md")).matchAll(/(?:scripts|references)\/[a-z]+\.(?:mjs|md)/g)].map((m) => m[0]));
-    const agreed = ["project", "launch", "status", "review", "setup", "install", "query"].map((n) => `scripts/${n}.mjs`).concat(["run", "resume", "contract", "status", "review", "recovery", "setup", "install", "query"].map((n) => `references/${n}.md`));
+    const agreed = ["project", "launch", "status", "review", "setup", "install", "query", "issue"].map((n) => `scripts/${n}.mjs`).concat(["run", "resume", "contract", "status", "review", "recovery", "setup", "install", "query", "issue"].map((n) => `references/${n}.md`));
     expect([...names].filter((n) => !agreed.includes(n))).toEqual([]);
   });
 

@@ -1,6 +1,6 @@
 ---
 name: lyceum
-description: Use when a user asks Codex or Claude Code to delegate work with Lyceum (用 Lyceum 修復登入問題), continue a task, check progress, review delivery, recover, set up Lyceum, evaluate task costs and quality, or query memory (評估成本、查詢記憶). Do not trigger inside a Lyceum worker.
+description: "Use when a user asks Codex or Claude Code to delegate work with Lyceum (用 Lyceum 修復登入問題、用 Lyceum 完成 #123 或 Issue URL), continue a task, check progress, review delivery, recover, set up Lyceum, evaluate task costs and quality, or query memory (評估成本、查詢記憶). Do not trigger inside a Lyceum worker."
 ---
 
 # Lyceum
@@ -12,6 +12,7 @@ Choose by intent. Read only the indicated reference. A progress question is read
 | Intent | Read | Tool |
 | --- | --- | --- |
 | Eval or memory lookup · 成本、成效、記憶、提案 | references/query.md | scripts/query.mjs (read only, never dispatch) |
+| GitHub Issue implementation · 完成 #123 或 Issue URL | references/issue.md | scripts/issue.mjs read then plan |
 | New task · 新增工作 | references/run.md | scripts/launch.mjs run |
 | Follow-up · 原任務追加 | references/resume.md | scripts/launch.mjs match then resume |
 | Progress · 進度、Web | references/status.md | scripts/status.mjs |
