@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Decides what the release still has to check on Linux for the current commit:
-#   reuse  the first main CI run of this commit already passed both Node versions
+#   reuse  the first main CI run of this commit already passed every Node version
 #   run    no such result (missing, unfinished, incomplete, or only a rerun passed): check it in the release
 # Fails when main CI of this commit failed.
 set -euo pipefail
@@ -16,5 +16,5 @@ fi
 jq -e '.status == "completed" and .attempt == 1' <<< "$run" > /dev/null || { echo run; exit 0; }
 # A skipped job can still leave a workflow green.
 gh run view "$(jq -r .databaseId <<< "$run")" --json jobs | jq -r '
-  [.jobs[] | select(.name == "test (22)" or .name == "test (24)") | .conclusion]
-  | if . == ["success", "success"] then "reuse" else "run" end'
+  [.jobs[] | select(.conclusion == "success") | .name] as $passed
+  | if ["test (22)", "test (24)", "test (26)"] - $passed == [] then "reuse" else "run" end'

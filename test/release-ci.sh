@@ -28,7 +28,7 @@ gh() {
           else . end' ;;
     view)
       jq -nc --arg s "$scenario" '
-        {jobs:(["test (22)","test (24)","flaky / report"] | map({name:.,conclusion:"success"}))}
+        {jobs:(["test (22)","test (24)","test (26)","flaky / report"] | map({name:.,conclusion:"success"}))}
         | if $s=="skipped" then .jobs[0].conclusion="skipped"
           elif $s=="partial" then del(.jobs[1])
           else . end' ;;

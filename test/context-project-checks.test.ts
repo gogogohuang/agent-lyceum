@@ -28,7 +28,7 @@ it.each(["configuration.md", "configuration.zh-TW.md"])("loads the provider name
 it("runs both standalone package checks in CI after dependency installation", () => {
   const workflow = parse(fs.readFileSync(path.join(root, ".github/workflows/ci.yml"), "utf8"));
   const action = "./.github/actions/check-node";
-  expect(workflow.jobs.test.strategy.matrix.node).toEqual([22, 24]);
+  expect(workflow.jobs.test.strategy.matrix.node).toEqual([22, 24, 26]);
   expect(workflow.jobs.test.steps).toContainEqual(expect.objectContaining({ uses: action, with: { node: expect.stringContaining("matrix.node") } }));
   expect(workflow.jobs.macos).toBeUndefined();
   const manual = parse(fs.readFileSync(path.join(root, ".github/workflows/manual-macos.yml"), "utf8"));
@@ -36,10 +36,8 @@ it("runs both standalone package checks in CI after dependency installation", ()
   expect(manual.on.workflow_dispatch.inputs.full).toMatchObject({ type: "boolean", default: false });
   const mac = manual.jobs.macos;
   expect(mac["runs-on"]).toBe("macos-latest");
-  expect(mac.steps.filter((s: { uses?: string }) => s.uses === action).map((s: { with: { node: number } }) => s.with.node)).toEqual([22, 24]);
-  expect(mac.steps).toContainEqual(expect.objectContaining({ id: "node22", "continue-on-error": true }));
-  expect(mac.steps.at(-1)).toMatchObject({ if: "steps.node22.outcome == 'failure'", run: "exit 1" });
-  expect(mac.steps.filter((s: { uses?: string }) => s.uses === action).map((s: { with: Record<string, unknown> }) => s.with["platform-only"])).toEqual([expect.stringContaining("!inputs.full"), expect.stringContaining("!inputs.full")]);
+  expect(mac.steps.filter((s: { uses?: string }) => s.uses === action).map((s: { with: unknown }) => s.with))
+    .toEqual([{ node: 22, "platform-only": expect.stringContaining("!inputs.full") }]);
   const checks = parse(fs.readFileSync(path.join(root, action, "action.yml"), "utf8"));
   const commands = checks.runs.steps.flatMap((step: { run?: string }) => step.run ? [step.run] : []);
   const install = commands.findIndex((command: string) => command.startsWith("pnpm install --frozen-lockfile"));
@@ -50,7 +48,7 @@ it("runs both standalone package checks in CI after dependency installation", ()
   ]));
 });
 
-it("requires both full macOS checks before either npm publish", () => {
+it("requires the macOS checks before either npm publish", () => {
   const workflow = (name: string) => parse(fs.readFileSync(path.join(root, ".github/workflows", name), "utf8"));
   for (const name of ["npm-publish.yml", "npm-publish-ctx.yml"]) {
     const { jobs } = workflow(name);
@@ -65,8 +63,8 @@ it("requires both full macOS checks before either npm publish", () => {
   expect(jobs.publish.if).toContain("(needs.linux.result == 'success' || (needs.linux.result == 'skipped' && needs.plan.outputs.linux == 'reuse'))");
   const { steps } = workflow("release-macos.yml").jobs.macos;
   expect(steps.filter((s: { uses?: string }) => s.uses === "./.github/actions/check-node")
-    .map((s: { with: unknown }) => s.with)).toEqual([{ node: 22 }, { node: 24 }]);
-  expect(steps.at(-1)).toMatchObject({ if: "steps.node22.outcome == 'failure'", run: "exit 1" });
+    .map((s: { with: unknown }) => s.with)).toEqual([{ node: 22, "platform-only": true }]);
+  expect(jobs.linux.strategy.matrix.node).toEqual([22, 24, 26]);
 });
 
 it("keeps host platform branches in the macOS suites", () => {

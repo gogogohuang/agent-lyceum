@@ -12,18 +12,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
-      - name: Check Node 22
-        id: node22
-        continue-on-error: true
-        uses: ./.github/actions/check-node
+      # Only what behaves differently on macOS: Linux runs every suite on every supported Node version.
+      - uses: ./.github/actions/check-node
         with:
           node: 22
-      # Clean the first install and build outputs without requesting another runner.
-      - uses: actions/checkout@v7
-      - name: Check Node 24
-        uses: ./.github/actions/check-node
-        with:
-          node: 24
-      - name: Propagate Node 22 failure
-        if: steps.node22.outcome == 'failure'
-        run: exit 1
+          platform-only: true
