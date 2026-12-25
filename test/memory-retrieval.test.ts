@@ -810,4 +810,15 @@ describe("retrieveMemory", () => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("does not print note content in YAML warnings", () => {
+    const warn = vi.spyOn(process, "emitWarning").mockImplementation(() => {});
+    try {
+      const parsed = parseMemoryFrontmatter(Buffer.from("---\n[PRIVATE_MARKER]: value\n---\nbody\n", "utf8"), false);
+      expect(parsed.kind).toBe("valid");
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
 });

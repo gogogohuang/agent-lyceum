@@ -478,7 +478,8 @@ export function parseMemoryFrontmatter(buf: Buffer, truncated: boolean): Frontma
 
   let doc: ReturnType<typeof YAML.parseDocument>;
   try {
-    doc = YAML.parseDocument(header, { uniqueKeys: true });
+    // The parser prints warnings with the text they are about, also for notes the caller may not read.
+    doc = YAML.parseDocument(header, { uniqueKeys: true, logLevel: "error" });
   } catch {
     return { kind: "invalid" };
   }

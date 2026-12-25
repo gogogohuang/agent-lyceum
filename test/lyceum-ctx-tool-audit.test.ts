@@ -190,7 +190,8 @@ describe("context audit", { timeout: 60_000 }, () => {
     fs.symlinkSync(path.join(scratch, `${marker}.md`), path.join(cwd, "memory", "linked.md"));
     fs.symlinkSync(scratch, path.join(cwd, "memory", "outside"));
     // The excluded rules file also sits inside an admitted memory root.
-    write(`memory/${marker}-rules.md`, body);
+    // Its header makes the YAML parser warn with the key.
+    write(`memory/${marker}-rules.md`, `---\n[${marker}]: value\n---\nharbor retry\n${body}`);
     const config: ContextConfig = {
       version: 1, roots: { repo: ".", memory: "memory", private: "private" },
       sources: [
