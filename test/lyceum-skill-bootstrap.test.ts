@@ -81,7 +81,7 @@ it.each(["latest","0.84.0"])("isolates npm and restores target context for %s", 
   const r=run("",version==="latest"?"{}":"{command:"+exact+"}");
   expect(r).toMatchObject({cli:{version:"0.84.0"},data:{cwd:repo,home:root,args:["--home",root+"/home","status","a b;$"],leaked:[]}});
   expect(r.help).toContain("--json");
-  expect(r.data.path.split(":")).toEqual(["/usr/bin","/bin"]);
+  expect(r.data.path.split(":")).toEqual(["/usr/bin","/bin"].map(dir=>fs.realpathSync.native(dir)));
   expect(logs()).toHaveLength(1);
   const [log]=logs();
   expect(log.args).toEqual(["--yes","--ignore-scripts","--package=agent-lyceum@"+version,"--call=true"]);
@@ -91,6 +91,72 @@ it.each(["latest","0.84.0"])("isolates npm and restores target context for %s", 
   expect(fs.existsSync(log.env.HOME)).toBe(false);
   expect(fs.existsSync(repo+"/BAD")).toBe(false);
   expect(fs.existsSync(repo+"/.npmrc")).toBe(true);
+});
+
+const checkInvocation = `
+    const h=await resolveCli(opts);
+    const {file,args,cwd:dir,env}=invocation(h,["status"]);
+    const data=JSON.parse(execFileSync(file,args,{cwd:dir,env}));
+    h.close();
+    console.log(JSON.stringify({data,dir}));`;
+
+it("refuses unsafe fallback paths and aliases containing PATH delimiters",()=>{
+  fs.mkdirSync(root+"/unsafe:bin");
+  fs.symlinkSync(root+"/unsafe:bin",root+"/link");
+  const r=run("","{}",`
+    process.env.PATH=root+"/link";
+    opts.command=[process.execPath,root+"/override.cjs"];
+    ${checkInvocation}`);
+  expect(r.data.path.split(":")).toEqual(["/usr/bin","/bin"].map(dir=>fs.realpathSync.native(dir)));
+  expect(run("","{}",`
+    opts.cwd="/";
+    opts.command=[process.execPath,root+"/override.cjs"];
+    ${checkInvocation}`).code).toBe("cli_failed");
+});
+
+it("emits only checked physical PATH entries and runs in the checked cwd",()=>{
+  const safe=root+"/safe";
+  for(const [link,dir] of [["bin-link",repo+"/bin"],["nm-link",root+"/node_modules/bin"],["good",safe]]){
+    fs.mkdirSync(dir+"/deep",{recursive:true});
+    fs.symlinkSync(dir+"/deep",root+"/"+link);
+  }
+  const r=run("","{}",`
+    process.env.PATH=root+"/bin-link/..:"+root+"/nm-link/..:"+root+"/good/..:/usr/bin";
+    ${checkInvocation}`);
+  const entries=r.data.path.split(":");
+  expect(entries.map((s:string)=>fs.realpathSync.native(s))).toEqual([safe,"/usr/bin"]);
+  expect(entries).toEqual([safe,"/usr/bin"]);
+  expect(r.dir).toBe(repo);
+  expect(r.data.cwd).toBe(repo);
+});
+
+it("uses the physical destination of a safe alias followed by ..",()=>{
+  fs.mkdirSync(repo+"/nested");
+  fs.symlinkSync(repo+"/nested",root+"/link");
+  const r=run("","{}",`
+    opts.cwd=root+"/link/..";
+    ${checkInvocation}`);
+  expect(r.dir).toBe(repo);
+  expect(r.data.cwd).toBe(repo);
+});
+
+it.each(["cwd","PWD","target","missing","home"])("blocks worker alias in %s before probes",field=>{
+  const nested=root+"/projects/x/worktrees/id/nested";
+  fs.mkdirSync(nested,{recursive:true});
+  fs.symlinkSync(nested,root+"/worker");
+  write(root+"/probe.cjs",'require("node:fs").appendFileSync('+JSON.stringify(root+"/probe")+',"called");'+cli);
+  const r=run("","{}",`
+    const raw=root+"/worker/..", field=${JSON.stringify(field)};
+    if(field==="cwd") opts.cwd=raw;
+    if(field==="PWD") process.env.PWD=raw;
+    if(field==="home") opts.home=raw+"/new";
+    if(field==="target") guardOuter(raw+"/new");
+    if(field==="missing") guardOuter(root+"/worker/new/file");
+    const h=await resolveCli({...opts,command:[process.execPath,root+"/probe.cjs"]});
+    h.close();
+    console.log("{}");`);
+  expect(fs.existsSync(root+"/probe")).toBe(false);
+  expect(r.code).toBe("inside_worker");
 });
 
 it("cancels an active install and cleans up",()=>{

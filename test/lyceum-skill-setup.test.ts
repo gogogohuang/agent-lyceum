@@ -2,29 +2,105 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { it, expect } from "vitest";
+import { afterEach, beforeEach, expect, it } from "vitest";
 
-it("uses one envelope, checks CLI help and consent before writing and never launches",()=>{
-  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"setup-"));
-  try {
-    const fake=path.join(dir,"fake.mjs");
-    const log=path.join(dir,"calls");
-    fs.writeFileSync(fake,`import fs from 'node:fs';
+let root: string, home: string, repo: string, fake: string, log: string, setup: string;
+beforeEach(() => {
+  root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "setup-")));
+  home = path.join(root, "private home");
+  repo = path.join(root, "repo ; $x");
+  fs.mkdirSync(repo);
+  log = path.join(root, "calls");
+  fake = path.join(root, "fake.mjs");
+  setup = path.resolve("skills/lyceum/scripts/setup.mjs");
+  fs.writeFileSync(fake, `import fs from 'node:fs';
 const args=process.argv.slice(2);
-fs.appendFileSync(process.env.LOG,JSON.stringify(args)+'\\n');
-if(args.includes('--version'))console.log('0.84.0');
+fs.appendFileSync(process.env.LOG,JSON.stringify({args,cwd:process.cwd(),home:process.env.AGENT_LYCEUM_HOME,override:process.env.LYCEUM_CLI_JSON})+'\\n');
+if(args.includes('--version'))console.log(process.env.VERSION || '0.84.0');
 else if(args.includes('--help'))console.log(process.env.OLD?'Options:':'Options:\\n  --preset\\n  --dir\\n  --name\\n  --developer\\n  --reviewer\\n  --accept-runtime-access\\n  --dry-run\\n  --json');
+else if(process.env.DENY){console.error('PRIVATE');console.log(JSON.stringify({error:{code:'consent_required',message:'PRIVATE'},next:['PRIVATE']}));process.exitCode=1;}
 else console.log(JSON.stringify({name:'demo',developer:'codex',reviewer:null,preview:args.includes('--dry-run')}));`);
-    const call=(op:string,args:string[]=[], OLD="")=>{
-      const r=spawnSync(process.execPath,[path.resolve("skills/lyceum/scripts/setup.mjs"),op,"--dir",dir,"--name","demo",...args],{cwd:dir,encoding:"utf8",env:{HOME:dir,LOG:log,OLD,AGENT_LYCEUM_HOME:dir,LYCEUM_CLI_JSON:JSON.stringify([process.execPath,fake])}});
-      return JSON.parse(r.stdout);
-    };
-    expect(call("detect",[],"1").error.code).toBe("unsupported_cli");
-    expect(call("detect")).toMatchObject({schema:"lyceum-skill/1",ok:true,home:dir,project:"demo",data:{preview:true}});
-    expect(call("apply").error.code).toBe("consent_required");
-    expect(call("apply",["--accept-runtime-access","--developer","codex","--reviewer","none"]).data.preview).toBe(false);
-    const calls=fs.readFileSync(log,"utf8").trim().split("\n").map(l=>JSON.parse(l) as string[]);
-    for(const c of calls)expect(c.slice(0,2)).toEqual(["--home",dir]);
-    expect(calls.filter(c=>!c.includes("--help")&&!c.includes("--version")&&!c.includes("--dry-run"))).toEqual([expect.arrayContaining(["init","--preset","simple","--accept-runtime-access","--json","--reviewer","none"])]);
-  }finally{fs.rmSync(dir,{recursive:true,force:true});}
+  for (const bin of ["npx", "lyceum"]) {
+    fs.writeFileSync(path.join(root, bin), '#!/bin/sh\necho PATH >> "$LOG"\nexit 1\n', { mode: 0o700 });
+  }
+});
+afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
+
+function call(op: string, args: string[] = [], env: NodeJS.ProcessEnv = {}) {
+  const r = spawnSync(process.execPath, [setup, op, "--dir", repo, "--name", "demo", ...args], {
+    cwd: root, encoding: "utf8", timeout: 10000,
+    env: { HOME: root, PATH: root, LOG: log, AGENT_LYCEUM_HOME: home, LYCEUM_CLI_JSON: JSON.stringify([process.execPath, fake]), ...env },
+  });
+  expect(r.stderr + r.stdout).not.toContain("PRIVATE");
+  const body = JSON.parse(r.stdout);
+  expect(r.status).toBe(body.ok ? 0 : body.error.code === "usage" ? 2 : 1);
+  if (!body.ok) expect(body.error.next.length).toBeGreaterThan(0);
+  return body;
+}
+const calls = () => fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n").map(l => JSON.parse(l)) : [];
+
+it("requires explicit apply consent before probes, writes or override parsing", () => {
+  expect(call("apply").error.code).toBe("consent_required");
+  expect(calls()).toEqual([]);
+  expect(call("apply", ["--cli-json", "PRIVATE"]).error.code).toBe("consent_required");
+  expect(fs.existsSync(home)).toBe(false);
+});
+
+it("blocks empty worker markers and lexical or physical targets before parsing overrides", () => {
+  const worker = path.join(root, "projects/p/worktrees/w");
+  fs.mkdirSync(worker, { recursive: true });
+  const alias = path.join(root, "alias");
+  fs.symlinkSync(worker, alias);
+  for (const env of [{ AGENT_LYCEUM_AGENT: "" }, { LYCEUM_BUILD_DIR: "" }, { PWD: worker }]) {
+    expect(call("detect", [], env).error.code).toBe("inside_worker");
+  }
+  for (const args of [["--dir", alias], ["--home", alias + "/new"], ["--dir", worker + "/../../.."], ["--home", root + "/calls/x"]]) {
+    expect(call("detect", [...args, "--cli-json", "PRIVATE"]).error.code).toBe("inside_worker");
+  }
+  expect(calls()).toEqual([]);
+});
+
+it("rejects PATH executables and unsafe overrides without spawning", () => {
+  for (const override of ['["lyceum"]', '["npx","untrusted"]', "PRIVATE"]) {
+    expect(call("detect", ["--cli-json", override]).error.code).toBe("usage");
+  }
+  expect(calls()).toEqual([]);
+});
+
+it("checks version and capabilities, offers Preview and sanitizes failures", () => {
+  const old = call("detect", [], { OLD: "1" });
+  expect(old.error.code).toBe("unsupported_cli");
+  expect(old.error.next.join(" ")).toContain("Preview");
+  expect(call("detect", [], { VERSION: "bad" }).error.code).toBe("cli_failed");
+  expect(calls()).toHaveLength(4);
+  expect(call("apply", ["--accept-runtime-access"], { DENY: "1" }).error.code).toBe("consent_required");
+});
+
+it("preserves the envelope and invokes only private argv for detect and apply", () => {
+  const scripts = path.dirname(setup);
+  fs.copyFileSync(setup, path.join(root, "setup.mjs"));
+  setup = path.join(root, "setup.mjs");
+  fs.copyFileSync(path.join(scripts, "cli-bootstrap.mjs"), path.join(root, "original.mjs"));
+  fs.writeFileSync(path.join(root, "cli-bootstrap.mjs"), `
+export * from "./original.mjs";
+import {resolveCli as resolve} from "./original.mjs";
+export async function resolveCli(options) {
+  const h = await resolve(options);
+  h.cli.command = ["lyceum"];
+  return h;
+}`);
+  const command = JSON.stringify([process.execPath, fake]);
+  const flags = ["--cli-json", command, "--home", home];
+  const env = { LYCEUM_CLI_JSON: "INVALID", AGENT_LYCEUM_HOME: root };
+  expect(call("detect", [...flags, "--accept-runtime-access"], env)).toMatchObject({
+    schema: "lyceum-skill/1", ok: true, op: "setup.detect", home, project: "demo", run_id: null, name: null,
+    cli: { command: ["lyceum"], version: "0.84.0" }, data: { preview: true },
+  });
+  expect(fs.existsSync(home)).toBe(false);
+  const roles = ["--developer", "codex", "--reviewer", "none"];
+  expect(call("apply", [...flags, ...roles, "--accept-runtime-access"], env)).toMatchObject({ ok: true, op: "setup.apply", data: { preview: false } });
+  const init = ["init", "--preset", "simple", "--dir", repo, "--json", "--name", "demo"];
+  const probes = [["init", "--help"], ["--version"]];
+  expect(calls()).toEqual([...probes, [...init, "--dry-run"], ...probes, [...init, ...roles, "--accept-runtime-access"]]
+    .map(args => ({ args: ["--home", home, ...args], home, cwd: repo })));
 });
