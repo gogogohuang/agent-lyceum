@@ -1,0 +1,109 @@
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, writeFileSync, rmSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { resolve, join } from "node:path";
+import { afterEach, beforeEach, describe, it, expect } from "vitest";
+
+const script = resolve("skills/lyceum/scripts/query.mjs");
+let cwd: string;
+beforeEach(() => {
+  cwd = mkdtempSync(join(tmpdir(), "query-"));
+  writeFileSync(
+    join(cwd, "fake.cjs"),
+    `
+const args=process.argv.slice(2);
+const fs=require('node:fs');
+if(args.includes("--version")){console.log("0.84.0");process.exit(0)}
+fs.appendFileSync("calls",JSON.stringify(args)+"\\n");
+const mode=process.env.MODE;
+if(args[2]==="project")console.log("example  ->  "+process.cwd()+(mode==="two"?"\\nother  ->  "+process.cwd():""));
+else if(args[0]==="inspect") console.log(JSON.stringify({sources:mode==="none"?[]:[{id:"m",scope:"project",kind:"memory",status:"available"}],diagnostics:[]}));
+else if(args[0]==="search")console.log(JSON.stringify({matches:[],diagnostics:mode==="partial"?[{code:"scan_truncated"}]:[]}));
+else if(args[0]==="get"){console.log(JSON.stringify({found:false,diagnostics:[{code:"unauthorized_handle"}]}));process.exitCode=4;}
+else if(args[3]==="selection"){console.log(JSON.stringify({status:"insufficient"}));process.exitCode=1;}
+else console.log(JSON.stringify(args));
+`,
+  );
+});
+afterEach(() => rmSync(cwd, { recursive: true, force: true }));
+function query(args: string[], mode = "") {
+  const cli = JSON.stringify([process.execPath, join(cwd, "fake.cjs")]);
+  const r = spawnSync(process.execPath, [script, ...args], {
+    cwd,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      MODE: mode,
+      LYCEUM_CLI_JSON: cli,
+      LYCEUM_CTX_CLI_JSON: mode === "missing" ? '["/missing/ctx"]' : cli,
+    },
+  });
+  const log = join(cwd, "calls");
+  const calls: string[][] = existsSync(log)
+    ? readFileSync(log, "utf8")
+        .trim()
+        .split("\n")
+        .map((x) => JSON.parse(x))
+    : [];
+  return { code: r.status, body: JSON.parse(r.stdout), last: calls.at(-1), calls };
+}
+describe("read-only skill queries", () => {
+  it.each(["trend", "changes", "wakes", "context", "solo", "tasks", "selection", "replay"])("routes eval %s", (op) => {
+    const args =
+      op === "replay"
+        ? ["--dir", "."]
+        : op === "selection"
+          ? ["--cases", "fake.cjs"]
+          : op === "context"
+            ? ["--run", "abc"]
+            : ["--window", "10"];
+    const r = query([op, ...args]);
+    expect(r.code).toBe(0);
+    expect(r.last?.slice(2, 4)).toEqual(["eval", op]);
+    expect(r.last?.at(-1)).toBe("--json");
+    if (op === "selection") expect(r.body.data.status).toBe("insufficient");
+    if (op === "tasks") expect(r.last).toContain("--window=10");
+    if (op === "context") expect(r.last).toContain("--run=abc");
+  });
+  it("permits only a scoped dry run and listing", () => {
+    expect(query(["inventory", "--agent", "dev", "--layer", "global"]).last?.slice(2)).toEqual([
+      "tidy",
+      "--dry-run",
+      "--layer",
+      "global",
+      "--agent=dev",
+      "--project",
+      "example",
+    ]);
+    expect(query(["proposals"]).last?.slice(2)).toEqual(["proposals", "list", "--project", "example"]);
+  });
+  it("does not guess project or accept writes", () => {
+    const r = query(["tasks"], "two");
+    expect(r.calls.length).toBe(1);
+    expect(r.body.error.code).toBe("ambiguous_project");
+    expect(query(["tasks", "--project", "other"], "two").body.project).toBe("other");
+    for (const bad of [
+      ["run"],
+      ["resume"],
+      ["tidy"],
+      ["call"],
+      ["inventory", "--approve"],
+      ["tasks", "--playbook", "bug"],
+      ["selection"],
+      ["replay"],
+      ["context", "--window", "-1"],
+    ])
+      expect(query(bad).code).toBe(2);
+  });
+  it("distinguishes missing, denied, partial and no match and never executes input", () => {
+    const q = "--help ; touch bad $(touch bad)";
+    const r = query(["search", "--query=" + q]);
+    expect(r.last).toEqual(["search", "--compact", "--", q]);
+    expect(existsSync(join(cwd, "bad"))).toBe(false);
+    expect(r.body.data.result).toBe("no_match");
+    expect(query(["search", "--query=x"], "partial").body.data.result).toBe("unknown");
+    expect(query(["search", "--query=x"], "none").body.error.code).toBe("not_covered");
+    expect(query(["search", "--query=x"], "missing").body.error.code).toBe("tool_unavailable");
+    expect(query(["get", "--handle=ctx1:m:test:test"]).body.error.code).toBe("access_denied");
+  });
+});
