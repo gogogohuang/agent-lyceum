@@ -6,3 +6,5 @@ Use the original home and project. Apply the same permissions and pre/post accep
 - Running means report progress only. Waiting means follow references/recovery.md to answer the existing questions.
 - For interrupted or unsuccessful work, explain why it stopped and obtain consent. Use `node scripts/launch.mjs resume --run <id> --confirm-recover`. This continues pending work only. Keep any follow-up until completion.
 - After end_reason done, prepare the scoped, sanitized follow-up using assets/task-template.md and run `node scripts/launch.mjs resume --run <id> --task-file <file>`. Check the original ID and data.followup_delivered. Report the log and cancellation instructions. If uncertain, inspect status and the log. Seeing the old ID alone cannot prove delivery. Never resend blindly.
+
+Preview checks the follow-up number in this launch’s log and the corresponding saved text. Core requires a matching acceptance receipt. If either check is inconclusive, inspect the log and original task before retrying. Reconciliation by name locates the run only.

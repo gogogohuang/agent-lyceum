@@ -82,6 +82,12 @@ else if (args.includes("--help")) {
     );
   } else {
     console.log(`Project ${run.project}`);
+    if (sub === "resume" && text !== undefined) {
+      const dir = path.join(home, "projects", run.project, "runs", run.run_id, "followups");
+      fs.mkdirSync(dir, { recursive: true });
+      console.log(`Reopening run ${run.name} (${run.run_id}) (follow-up 1): ${text.trim().split("\n")[0]}`);
+      fs.writeFileSync(path.join(dir, "1.md"), text.trimEnd() + "\n");
+    }
     await sleep(mode.hold ?? 0);
     save({ ...run, state: "ended", end_reason: "done", outcome: "completed", ended_at: new Date().toISOString(), rounds: run.rounds + 1 });
   }

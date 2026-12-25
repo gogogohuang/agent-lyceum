@@ -102,6 +102,31 @@ const milliseconds = (value, fallback) => {
   return /^\d{1,7}$/.test(value) && Number(value) > 0 ? Number(value) : refuse("usage", "--wait-ms and --poll-ms take a positive number of milliseconds.");
 };
 
+// Preview logs the ordinal under the run lock. The line precedes persistence,
+// so also check the numbered file against this launch's private submission.
+function previewProof(ctx, log, follow) {
+  const label = ctx.name ? `${ctx.name} (${ctx.run_id})` : ctx.run_id;
+  const prefix = `Reopening run ${label} (follow-up `;
+  let fd;
+  try {
+    fd = fs.openSync(log, "r");
+    const buffer = Buffer.alloc(16384);
+    const length = fs.readSync(fd, buffer);
+    const line = buffer.toString("utf8", 0, length).split("\n").find(l => l.startsWith(prefix));
+    const ordinal = line && /^([1-9]\d*)\): /.exec(line.slice(prefix.length))?.[1];
+    if (!ordinal) return false;
+    const file = path.join(ctx.home, "projects", ctx.project, "runs", ctx.run_id, "followups", ordinal + ".md");
+    const stat = fs.lstatSync(file);
+    if (!stat.isFile() || stat.size > TASK_MAX + 1) return false;
+    const saved = fs.readFileSync(file);
+    return saved.equals(follow.content) || saved.equals(Buffer.from(follow.text.trimEnd() + "\n"));
+  } catch {
+    return false;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
 /**
  * Start the CLI detached and find out which run it became.
  * `spec`: { sub, args, dir, record, matches(run), claim? }. With --detach the CLI answers with a receipt, otherwise the run is looked up.
@@ -162,11 +187,29 @@ async function start(ctx, spec, opts) {
     const receipt = spec.core && gone ? readJson(receiptFile) : undefined;
     if (receipt?.ok === false && receipt.status !== "unknown") {
       const code = ["lock_conflict", "cancelled"].includes(receipt.status) ? receipt.status : "launch_failed";
+      const same = receipt.schema_version === 1 && receipt.home === ctx.home && receipt.project === ctx.project &&
+        (receipt.name == null || receipt.name === record.name);
+      if (!same) return unknown(ctx, record.name, log);
+      if (receipt.run_id || receipt.error?.code === "died_after_start") {
+        const childLog = receipt.log || log;
+        if (spec.sub === "resume" && receipt.run_id !== ctx.run_id) return unknown(ctx, record.name, log);
+        ctx.run_id = receipt.run_id ?? ctx.run_id;
+        ctx.name = record.name;
+        writeRecord(dir, { ...record, pid: child.pid, run_id: ctx.run_id, log: childLog });
+        return refuse(code, receipt.error?.message ?? "Check the interrupted run.", {
+          next: [...(receipt.next ?? []), `Log: ${childLog}`, `Check before retrying: node scripts/launch.mjs reconcile --name ${record.name}`],
+        });
+      }
+      if (receipt.run_id !== null) return unknown(ctx, record.name, log);
       return failed(code, receipt.error?.message ?? "The CLI refused without a reason.", receipt.next);
     }
     const { run, failed: unreadable } = spec.core && !gone && Date.now() < deadline ? {} : await lookup();
     if (run) {
       const trusted = receipt?.schema_version === 1 && receipt.ok === true && receipt.status === "accepted" && receipt.home === ctx.home && receipt.project === ctx.project && receipt.run_id === run.run_id && receipt.name === (run.name ?? null) && Number.isSafeInteger(receipt.pid) && receipt.pid > 1;
+      if (spec.sub === "resume" && spec.core && !trusted) return unknown(ctx, record.name, log);
+      if (spec.follow && !spec.core && !previewProof(ctx, log, spec.follow)) {
+        return unknown(ctx, record.name, log, " The run changed but this follow-up is unconfirmed.");
+      }
       return accepted(run, trusted ? { receipt: "core", pid: receipt.pid ?? null, log: receipt.log ?? log } : { receipt: "lookup", pid: spec.core ? null : child.pid });
     }
     if (gone && !spec.core && gone.code !== 0 && !unreadable) {
@@ -214,7 +257,8 @@ async function claim(ctx, key, name, dir, again) {
       if (run.state === "running") refuse("run_active", `This was already sent and ${run.run_id} is running.`, { next: ["Report its progress (references/status.md)."] });
       refuse("already_launched", `This was already sent: run ${run.run_id} is ${run.state}.`, { candidates: [brief(run)], next: ["Report that run, or continue it with launch.mjs resume.", "Only if the user wants the same work done again: --new-run."] });
     }
-    unknown(ctx, prior.name, path.join(prior.dir, "output.log"));
+    if (record?.run_id) ctx.run_id = record.run_id;
+    unknown(ctx, prior.name, record?.log ?? path.join(prior.dir, "output.log"));
   }
   return refuse("launch_unknown", "Another launch of the same task is in progress.");
 }
@@ -293,7 +337,7 @@ async function resume(ctx, opts) {
     args.push("--task-file", file);
   }
   const moved = (r) => r.run_id === id && (r.state !== before.state || r.ended_at !== before.ended_at || r.rounds !== before.rounds);
-  const spec = { sub: "resume", args, core: has.has("--detach") && has.has("--json"), dir, cwd: place.dir, lead, release, record: { op: "resume", name: ctx.name ?? id }, matches: moved };
+  const spec = { sub: "resume", args, follow: deliver ? follow : undefined, core: has.has("--detach") && has.has("--json"), dir, cwd: place.dir, lead, release, record: { op: "resume", name: ctx.name ?? id }, matches: moved };
   const data = await start(ctx, spec, opts);
   const next = follow && !deliver ? ["The follow-up was NOT delivered: this only continues the unfinished work. When the run has ended with done, send the same resume command again without --confirm-recover."] : [];
   return { ...data, followup_delivered: deliver, next, warnings };
@@ -338,7 +382,11 @@ async function reconcile(ctx, opts) {
   const matching = (await listRuns(ctx)).filter((r) => r.name === opts.name);
   if (matching.length > 1) refuse("ambiguous_run", "Several runs share the name.", { candidates: matching.map(brief) });
   const [found] = matching;
-  const log = path.join(dir, "output.log");
+  const log = record?.log ?? path.join(dir, "output.log");
+  if (record?.run_id && found?.run_id !== record.run_id) {
+    ctx.run_id = record.run_id;
+    return unknown(ctx, opts.name, log);
+  }
   if (found) {
     bind(ctx, found);
     return { ...brief(found), action: actionFor(found), ...(record ? { log } : {}), commands: { status: statusCommand(ctx) } };
