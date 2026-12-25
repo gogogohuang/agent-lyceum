@@ -20,7 +20,7 @@ For a failed check, keep the existing installation. Inspect local changes or an 
 
 ## Manual installation from a verified copy
 
-Set SOURCE to the trusted absolute skills/lyceum directory of the desired version outside the target project. Use the clean Host environment from SKILL.md with AGENT_LYCEUM_HOME set to H. The installer copies the skill containing it.
+Set SOURCE to the trusted absolute skills/lyceum directory of the desired version outside the target project. Use the clean Host environment from SKILL.md with AGENT_LYCEUM_DATA_HOME set to H. The installer copies the skill containing it.
 
 ```bash
 "$NODE" "$SOURCE/scripts/install.mjs" install --host claude   # or: --host codex

@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-import { adoptData } from "./adopt-data.js";
 import { pinnedProject, reviewPreflight } from "./solo-delivery.js";
 import { readObservations } from "./eval-observations.js";
 import { checkRecovery } from "./recovery.js";
@@ -73,17 +72,7 @@ const program = new Command();
 program
   .name("agent-lyceum")
   .description("Configure and run a team of Claude Code / Codex agents with scoped context and file mailboxes.")
-  .option("--home <dir>", "managed data Home or an existing installation");
-
-program
-  .command("adopt-data")
-  .description("Preview an offline Home snapshot, or copy it to a new data directory with a confirmed digest")
-  .requiredOption("--from <dir>", "existing Home")
-  .requiredOption("--to <dir>", "new independent Home")
-  .option("--apply-digest <digest>", "copy only the exact previewed snapshot")
-  .action((o: { from: string; to: string; applyDigest?: string }) => {
-    console.log(JSON.stringify(adoptData(o.from, o.to, o.applyDigest)));
-  });
+  .option("--home <dir>", "v1 data Home");
 
 const home = () => resolveHome(program.opts().home);
 
@@ -151,7 +140,8 @@ function presetOptions(command: Command): Command {
 async function simpleSetup(opts: PresetFlags, name?: string): Promise<void> {
   const print = (data: object) => console.log(JSON.stringify(data, null, opts.json ? undefined : 2));
   try {
-    const rawHome = program.opts().home ?? process.env.AGENT_LYCEUM_DATA_HOME ?? process.env.AGENT_LYCEUM_HOME ?? home();
+    const validated = home();
+    const rawHome = program.opts().home ?? process.env.AGENT_LYCEUM_DATA_HOME ?? validated;
     const detected = await detectEnvironment(rawHome, opts.dir ?? process.cwd());
     const plan = planSimplePreset(detected, { managed: opts.preset === "managed", name: name ?? opts.name, developer: opts.developer, reviewer: opts.reviewer, acceptRuntimeAccess: opts.acceptRuntimeAccess });
     if (opts.dryRun) return print(plan);
@@ -176,12 +166,12 @@ const init = program
     if (opts.preset) return simpleSetup(opts);
     if (Object.keys(opts).some(key => key !== "yes")) command.error("These options require --preset simple.");
     const h = home();
-    const explicit = program.opts().home || process.env.AGENT_LYCEUM_HOME;
+    const explicit = program.opts().home || process.env.AGENT_LYCEUM_DATA_HOME;
     if (!opts.yes && !explicit && !fs.existsSync(h) && process.stdin.isTTY) {
       const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
       const ans = (await rl.question(`Create agent-lyceum home at ${h}? [Y/n] `)).trim().toLowerCase();
       rl.close();
-      if (ans === "n" || ans === "no") fail("Aborted. Set AGENT_LYCEUM_HOME or pass --home to choose another location.");
+      if (ans === "n" || ans === "no") fail("Aborted. Set AGENT_LYCEUM_DATA_HOME or pass --home to choose another location.");
     }
     const r = initHome(h);
     console.log(`Home: ${r.home}`);

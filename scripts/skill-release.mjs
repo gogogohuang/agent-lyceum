@@ -7,7 +7,7 @@ const root = "skills/lyceum";
 const required = [
   "VERSION", "SKILL.md", "assets/task-template.md",
   ...["auto-update", "epic", "intent", "issue", "query", "cli-bootstrap", "install", "launch", "project", "review", "setup", "status"].map(n => "scripts/" + n + ".mjs"),
-  ...["storage", "epic", "intent", "issue", "query", "contract", "install", "recovery", "resume", "review", "run", "setup", "status"].map(n => "references/" + n + ".md"),
+  ...["epic", "intent", "issue", "query", "contract", "install", "recovery", "resume", "review", "run", "setup", "status"].map(n => "references/" + n + ".md"),
 ];
 
 function parse(value) {

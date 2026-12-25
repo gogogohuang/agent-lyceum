@@ -92,7 +92,7 @@ for (const command of [["init"], ["project", "add", "demo"]]) {
     const args = source === "env" ? [] : ["--home", trust];
     const r = spawnSync(process.execPath, [...cli.slice(1), ...args, ...command, "--dir", dir,
       "--preset", "simple", "--json", "--accept-runtime-access"], {
-      cwd: repo, env: { ...env, AGENT_LYCEUM_HOME: trust }, encoding: "utf8", timeout: 15000,
+      cwd: repo, env: { ...env, AGENT_LYCEUM_DATA_HOME: trust }, encoding: "utf8", timeout: 15000,
     });
     expect([r.status, fs.existsSync(root + "/probes"), fs.existsSync(home), fs.existsSync(root + "/trust")]).toEqual([1,false,false,false]);
     expect(JSON.parse(r.stdout).error.code).toBe("usage");

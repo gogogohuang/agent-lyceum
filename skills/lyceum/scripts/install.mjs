@@ -93,6 +93,14 @@ function checkPaths(dest, target) {
   const lyceum = process.env.AGENT_LYCEUM_HOME ? checkedPath(process.env.AGENT_LYCEUM_HOME) : path.join(home, 'agent-lyceum-config')
   const data = process.env.AGENT_LYCEUM_DATA_HOME ? checkedPath(process.env.AGENT_LYCEUM_DATA_HOME) : path.join(home, '.local/share/agent-lyceum')
   if (inside(realish(dest), realish(data)) || [target, path.join(dest, WORK)].some(slot => inside(realish(data), realish(slot)))) throw new Refusal('unsafe_target', 'The installer must stay outside the data Home.')
+  const legacy = path.join(home, 'agent-lyceum-config')
+  if (inside(realish(dest), realish(legacy)) || [target, path.join(dest, WORK)].some(slot => inside(realish(legacy), realish(slot)))) throw new Refusal('unsafe_target', 'Keep the legacy Home untouched.')
+  const config = process.env.AGENT_LYCEUM_CONFIG_HOME ? checkedPath(process.env.AGENT_LYCEUM_CONFIG_HOME) : path.join(home, '.config/agent-lyceum')
+  const overlaps = (a, b) => inside(realish(a), realish(b)) || inside(realish(b), realish(a))
+  if (overlaps(data, config) || [data, config].some(root => [legacy, lyceum].some(old => overlaps(root, old))) ||
+      inside(realish(dest), realish(config)) || [target, path.join(dest, WORK)].some(slot => overlaps(slot, config))) {
+    throw new Refusal('unsafe_target', 'Keep configuration, data, legacy Home and the installed Skill separate.')
+  }
   const parts = [target, dest]
   if (inside(dest, home)) for (let p = path.dirname(dest); p !== home && inside(p, home); p = path.dirname(p)) parts.push(p)
   for (const p of parts) {

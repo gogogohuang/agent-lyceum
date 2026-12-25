@@ -311,7 +311,7 @@ describe("status web-check (C-AC3, C-L4)", () => {
     `;
     const stdout = execFileSync(process.execPath, ["--input-type=module", "-e", code], {
       cwd: repo, encoding: "utf8", input: JSON.stringify(responses),
-      env: cleanEnv({ HOME: root, PWD: repo, AGENT_LYCEUM_HOME: home, LYCEUM_CLI_JSON: JSON.stringify([process.execPath, FAKE_CLI, path.join(root, "answers.json")]) }),
+      env: cleanEnv({ HOME: root, PWD: repo, AGENT_LYCEUM_DATA_HOME: home, LYCEUM_CLI_JSON: JSON.stringify([process.execPath, FAKE_CLI, path.join(root, "answers.json")]) }),
     });
     return { out: parseOne(stdout) };
   }
@@ -453,7 +453,7 @@ describe.each(["status.mjs", "review.mjs"])("%s outer host", name => {
         return h;
       }`);
     const stdout = execFileSync(process.execPath, [path.join(root, name), ...args, "--cli-json", JSON.stringify(command)], {
-      cwd: repo, encoding: "utf8", env: cleanEnv({ HOME: root, PWD: repo, AGENT_LYCEUM_HOME: home, LYCEUM_CLI_JSON: "INVALID" }),
+      cwd: repo, encoding: "utf8", env: cleanEnv({ HOME: root, PWD: repo, AGENT_LYCEUM_DATA_HOME: home, LYCEUM_CLI_JSON: "INVALID" }),
     });
     expect(parseOne(stdout)).toMatchObject({ ok: true, run_id: RUN_ID, cli: { command: ["/missing/public"], version: "0.84.0" } });
     expect(fs.readFileSync(path.join(repo, "closed"), "utf8")).toBe("1");

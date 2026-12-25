@@ -261,3 +261,42 @@ it("prepares Solo and Team on first use with stable identity, no custom roles an
   expect(() => applySimplePreset(next)).toThrow();
   expect(fs.readFileSync(saved.config)).toEqual(prior);
 });
+
+it("keeps managed registrations, worktrees and memories independent of settings and legacy data", async () => {
+  const { resolveHome, projectWorktrees } = await import("../src/paths.js");
+  const old = path.join(root, "agent-lyceum-config");
+  const config = path.join(root, ".config", "agent-lyceum");
+  fs.mkdirSync(old);
+  fs.writeFileSync(path.join(old, "marker"), "unchanged");
+  vi.stubEnv("HOME", root);
+  vi.stubEnv("AGENT_LYCEUM_HOME", old);
+  vi.stubEnv("AGENT_LYCEUM_CONFIG_HOME", config);
+  vi.stubEnv("AGENT_LYCEUM_DATA_HOME", undefined);
+  try {
+    home = resolveHome();
+    expect(home).toBe(path.join(root, ".local/share/agent-lyceum"));
+    expect(() => resolveHome(path.join(old, "nested"))).toThrow(/legacy/);
+    expect(() => resolveHome(config)).toThrow(/separate/);
+    fs.symlinkSync(old, path.join(root,"alias"));
+    expect(() => resolveHome(path.join(root,"alias","new"))).toThrow(/legacy/);
+    const plan = planSimplePreset(await detect(), { managed: true, acceptRuntimeAccess: true });
+    const saved = applySimplePreset(plan);
+    expect(fs.existsSync(config)).toBe(false);
+    expect(fs.readdirSync(home,{recursive:true}).filter(file => /yaml$|AGENT\.md$/.test(String(file)))).toEqual([]);
+    const before = fs.readFileSync(saved.config);
+    const initial = resolveProject(home,plan.name);
+    expect(projectWorktrees(initial)).toBe(path.join(home,"worktrees",plan.name));
+    expect(initial.agents.developer!.memory.project).toBe(path.join(saved.root,"memory","developer"));
+    const custom = path.join(config, "agents/developer/AGENT.md");
+    fs.mkdirSync(path.dirname(custom),{recursive:true});
+    fs.writeFileSync(custom,"custom",{mode:0o400});
+    expect(resolveProject(home,plan.name).agents.developer!.agentMd).toBe(custom);
+    fs.renameSync(config,config+".removed");
+    expect(resolveProject(home,plan.name).agents.developer!.agentMd).toBe(initial.agents.developer!.agentMd);
+    expect(fs.readFileSync(saved.config)).toEqual(before);
+    expect(fs.readdirSync(old)).toEqual(["marker"]);
+    expect(fs.readFileSync(path.join(old,"marker"), "utf8")).toBe("unchanged");
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});

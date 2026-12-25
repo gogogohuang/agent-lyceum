@@ -131,7 +131,7 @@ async function readReviewers(ctx, run, lead) {
   const message = (subject, re) => checks.map((c) => (c?.subject === subject ? re.exec(String(c.message)) : null)).find(Boolean);
   const installed = new Set(doctor.runtimes.filter((r) => r?.binary === "found").map((r) => r.runtime));
   if (resolved.project !== ctx.project || doctor.project !== ctx.project) throw unreadable("The reviewer project");
-  const policy = reviewPolicy(ctx, Boolean(run.solo_agent));
+  const policy = resolved.values[run.solo_agent ? "solo.pipeline.enabled" : "verify.cross_runtime"] ?? reviewPolicy(ctx, Boolean(run.solo_agent));
   const requiresCross = Boolean(run.solo_agent) || policy === true;
 
   const wakes = Array.isArray(run.wakes) ? run.wakes : [];

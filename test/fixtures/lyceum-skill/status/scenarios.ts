@@ -101,7 +101,7 @@ export function scenario(change: (s: RunState, fx: ReturnType<typeof makeReviewF
     run(name: string, args: string[], env: Record<string, string> = {}, cwd = fx.env.repo) {
       const r = spawnSync(process.execPath, [script(name), ...args], {
         cwd, encoding: "utf8",
-        env: cleanEnv({ HOME: fx.env.root, PWD: cwd, AGENT_LYCEUM_HOME: fx.env.home, LYCEUM_CLI_JSON: JSON.stringify([process.execPath, FAKE_CLI, file]), ...env }),
+        env: cleanEnv({ HOME: fx.env.root, PWD: cwd, AGENT_LYCEUM_DATA_HOME: fx.env.home, LYCEUM_CLI_JSON: JSON.stringify([process.execPath, FAKE_CLI, file]), ...env }),
       });
       return { code: r.status, out: parseOne(r.stdout, r.stderr), err: r.stderr };
     },

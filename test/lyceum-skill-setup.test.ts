@@ -15,7 +15,7 @@ beforeEach(() => {
   setup = path.resolve("skills/lyceum/scripts/setup.mjs");
   fs.writeFileSync(fake, `import fs from 'node:fs';
 const args=process.argv.slice(2);
-fs.appendFileSync(process.env.LOG,JSON.stringify({args,cwd:process.cwd(),home:process.env.AGENT_LYCEUM_HOME,override:process.env.LYCEUM_CLI_JSON})+'\\n');
+fs.appendFileSync(process.env.LOG,JSON.stringify({args,cwd:process.cwd(),home:process.env.AGENT_LYCEUM_DATA_HOME,override:process.env.LYCEUM_CLI_JSON})+'\\n');
 if(args.includes('--version'))console.log(process.env.VERSION || '0.84.0');
 else if(args.includes('--help'))console.log(process.env.OLD?'Options:':'Options:\\n  --preset\\n  --dir\\n  --name\\n  --developer\\n  --reviewer\\n  --accept-runtime-access\\n  --dry-run\\n  --json');
 else if(process.env.DENY){console.error('PRIVATE');console.log(JSON.stringify({error:{code:'consent_required',message:'PRIVATE'},next:['PRIVATE']}));process.exitCode=1;}
@@ -29,7 +29,7 @@ afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 function call(op: string, args: string[] = [], env: NodeJS.ProcessEnv = {}) {
   const r = spawnSync(process.execPath, [setup, op, "--dir", repo, "--name", "demo", ...args], {
     cwd: root, encoding: "utf8", timeout: 10000,
-    env: { HOME: root, PATH: root, LOG: log, AGENT_LYCEUM_HOME: home, LYCEUM_CLI_JSON: JSON.stringify([process.execPath, fake]), ...env },
+    env: { HOME: root, PATH: root, LOG: log, AGENT_LYCEUM_DATA_HOME: home, LYCEUM_CLI_JSON: JSON.stringify([process.execPath, fake]), ...env },
   });
   expect(r.stderr + r.stdout).not.toContain("PRIVATE");
   const body = JSON.parse(r.stdout);
@@ -115,7 +115,7 @@ export async function resolveCli(options) {
 }`);
   const command = JSON.stringify([process.execPath, fake]);
   const flags = ["--cli-json", command, "--home", home];
-  const env = { LYCEUM_CLI_JSON: "INVALID", AGENT_LYCEUM_HOME: root };
+  const env = { LYCEUM_CLI_JSON: "INVALID", AGENT_LYCEUM_DATA_HOME: root };
   expect(call("detect", [...flags, "--accept-runtime-access"], env)).toMatchObject({
     schema: "lyceum-skill/1", ok: true, op: "setup.detect", home, project: "demo", run_id: null, name: null,
     cli: { command: ["lyceum"], version: "0.84.0" }, data: { preview: true },

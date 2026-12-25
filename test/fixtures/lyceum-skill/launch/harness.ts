@@ -49,7 +49,7 @@ export function sandbox(config: Record<string, unknown> = {}) {
     fs.writeFileSync(path.join(db, "config.json"), JSON.stringify(config));
   };
   configure({});
-  const env = cleanEnv({ AGENT_LYCEUM_HOME: home, FAKE_LYCEUM_DIR: db, LYCEUM_CLI_JSON: JSON.stringify([process.execPath, fake]), LYCEUM_SKILL_STATE_DIR: state });
+  const env = cleanEnv({ AGENT_LYCEUM_DATA_HOME: home, FAKE_LYCEUM_DIR: db, LYCEUM_CLI_JSON: JSON.stringify([process.execPath, fake]), LYCEUM_SKILL_STATE_DIR: state });
   const parse = (code: number | null, stdout: string, stderr: string): Result => {
     if (stdout.trim().split("\n").length !== 1) throw new Error(`expected one JSON line, got:\n${stdout}\n${stderr}`);
     return { code, json: JSON.parse(stdout) as Envelope, stdout, stderr };

@@ -7,7 +7,7 @@ import YAML from "yaml";
 import { listProjects, loadGlobal, resolveProject } from "./config.js";
 import { type Cap, type ProbeOptions, probeRuntime } from "./doctor.js";
 import { checkRunAccess } from "./isolation-policy.js";
-import { assertName, homePaths, NAME_RE, projectPaths } from "./paths.js";
+import { isManaged, assertName, homePaths, NAME_RE, projectPaths } from "./paths.js";
 import { runtimeAccess } from "./runtime-access.js";
 import { ProjectConfig, TRUSTED } from "./schema.js";
 import { validateProject } from "./validate.js";
@@ -102,6 +102,7 @@ function discoverCommands(repo: string, scripts: Record<string, unknown>) {
 
 function accessAt(home: string) {
   const hp = homePaths(home);
+  if (isManaged(home)) return { fresh: false, ...runtimeAccess(home) };
   if (!fs.existsSync(hp.globalConfig)) {
     const fresh = !fs.existsSync(home) || fs.readdirSync(home).length === 0;
     return { fresh, allowed: false, message: fresh
@@ -141,7 +142,7 @@ function localBaseOnly(git: ReturnType<typeof gitReader>): boolean {
 const uncertainBase = "Automatic verification and delivery review disabled. A fetch or cached origin ref may select a different base, or locality could not be established. Local HEAD commands are informational only. Inspect the actual run base and reconfirm scripts and lifecycle hooks before enabling verification.";
 
 export async function detectEnvironment(home: string, dir: string, probes: ProbeOptions = {}) {
-  home = checkedPath(home.replace(/^~(?=$|\/)/, () => os.homedir()), "--home or AGENT_LYCEUM_HOME");
+  home = checkedPath(home.replace(/^~(?=$|\/)/, () => os.homedir()), "--home or AGENT_LYCEUM_DATA_HOME");
   dir = checkedPath(dir, "--dir");
   const git = gitReader(dir, probes);
   const repo = git.text("rev-parse", "--show-toplevel");
@@ -228,6 +229,7 @@ export function applySimplePreset(plan: SimplePlan) {
   const pp = projectPaths(home, name);
   const access = accessAt(home);
   if ((!access.fresh && !access.allowed) || access.fresh !== plan.access.fresh) throw new Error("Access changed. " + access.message);
+  if (!access.fresh && plan.managed !== isManaged(home)) throw new Error("Select an independent data directory.");
   if (!access.fresh) {
     const global = loadGlobal(home);
     if ((plan.managed && ["coordinator", "inspector"].some(key => Object.hasOwn(global.agents, key))) || Object.hasOwn(global.agents, "developer") || (reviewer && Object.hasOwn(global.agents, "reviewer"))) {
@@ -262,12 +264,23 @@ export function applySimplePreset(plan: SimplePlan) {
   } finally {
     if (!moved) fs.rmSync(stage, { recursive: true, force: true });
   }
-  return { root: pp.root, config: pp.config };
+  return { root: pp.root, config: plan.managed ? path.join(pp.root, "registration.json") : pp.config };
 }
 
 function stageProject(stage: string, plan: SimplePlan) {
   const pp = projectPaths(stage, plan.name);
   const { reviewer } = plan;
+  if (plan.managed) {
+    fs.mkdirSync(pp.runs, { recursive: true, mode: 0o700 });
+    fs.mkdirSync(path.join(pp.shared, "common"), { recursive: true, mode: 0o700 });
+    const save = (file: string, value: unknown) => fs.writeFileSync(file, JSON.stringify(value), { flag: "wx", mode: 0o600 });
+    save(path.join(stage, "access.json"), { version: 1, runtime_access: TRUSTED });
+    save(path.join(pp.root, "registration.json"), {
+      version: 1, dir: plan.repo, developer: plan.developer, reviewer,
+      commands: plan.commands.map(({ name, run }) => ({ name, run })),
+    });
+    return;
+  }
   const yaml = projectYaml(plan);
   const mkdir = (dir: string) => fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const write = (file: string, content: string) => fs.writeFileSync(file, content, { flag: "wx", mode: 0o600 });
@@ -282,10 +295,6 @@ function stageProject(stage: string, plan: SimplePlan) {
     write(path.join(dir, "AGENT.md"), body + "\n");
   }
   persona("developer", "# Developer\nFollow the user's scope and repository instructions. Test the change, inspect your diff and report evidence and gaps. Ask before destructive or external actions.");
-  if (plan.managed) {
-    persona("coordinator", "# Coordinator\nPreserve user intent, task constraints and acceptance evidence across handoffs. Send each independent task to developer as a new message with parallel: true. Use separate instances for independent files. Serialize overlaps and wait for prerequisites to integrate. Request independent review from inspector when available. Report missing verification or review as blocked.");
-    if (reviewer) persona("inspector", "# Independent inspector\nCompare the integrated diff and tests against each original requirement. Report evidence and gaps. Do not modify files.");
-  }
   if (reviewer) persona("reviewer", "# Reviewer\nIndependently inspect the diff against the request and verification evidence. Report concrete defects with paths and line numbers. Do not edit files.");
   write(pp.config, yaml);
 }

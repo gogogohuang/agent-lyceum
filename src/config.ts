@@ -4,6 +4,8 @@ import YAML from "yaml";
 import { z } from "zod";
 import {
   canonicalPath,
+  isManaged,
+  configRoot,
   escapesParent,
   expandHome,
   configPath,
@@ -14,6 +16,7 @@ import {
 import type { AgentWorkspace } from "./worktree.js";
 import { availableTiers } from "./tiers.js";
 import {
+  TRUSTED,
   DISPATCHER_DEFAULTS,
   GlobalConfig,
   REMOVED_AGENT_KEYS,
@@ -144,11 +147,42 @@ function readYaml<T extends z.ZodTypeAny>(file: string, schema: T, label: string
 
 export function loadGlobal(home: string) {
   const file = homePaths(home).globalConfig;
+  if (isManaged(home)) {
+    const receipt = z.object({ version: z.literal(1), runtime_access: z.literal(TRUSTED) }).parse(JSON.parse(fs.readFileSync(path.join(home, "access.json"), "utf8")));
+    const preferences = fs.existsSync(file) ? readYaml(file, GlobalConfig, "Preferences") : GlobalConfig.parse({});
+    return { ...preferences, runtime_access: preferences.runtime_access ?? receipt.runtime_access };
+  }
   return readYaml(file, GlobalConfig, "Global config");
 }
 
 export function loadProjectRaw(home: string, name: string) {
   const file = projectPaths(home, name).config;
+  if (isManaged(home)) {
+    const engine = z.enum(["codex", "claude-code"]);
+    const record = z.object({
+      version: z.literal(1), dir: z.string().min(1), developer: engine, reviewer: engine.nullable(),
+      commands: z.array(z.object({ name: z.string(), run: z.string() })),
+    }).parse(JSON.parse(fs.readFileSync(path.join(projectPaths(home, name).root, "registration.json"), "utf8")));
+    const role = (runtime: string, id: string) => {
+      const packaged = path.resolve(import.meta.dirname, import.meta.dirname.endsWith(path.sep + "dist/src") ? "../../defaults" : "../defaults", id, "AGENT.md");
+      const persona = [path.join(path.dirname(file), "agents", id, "AGENT.md"), path.join(configRoot(), "agents", id, "AGENT.md")].find(f => fs.existsSync(f));
+      return { runtime, agent_md: persona ?? packaged, can_edit_agent_md: false };
+    };
+    const reviewer = record.reviewer;
+    const overrides = fs.existsSync(file) ? z.record(z.string(), z.unknown()).parse(YAML.parse(fs.readFileSync(file, "utf8"))) : {};
+    return ProjectConfig.parse({
+      team: { lead: "coordinator" }, dispatcher: { max_instances: 4 },
+      agents: {
+        developer: { ...role(record.developer, "developer"), resume: true, can_message: ["coordinator"] },
+        coordinator: { ...role(record.developer, "coordinator"), resume: true, can_message: "all" },
+        ...(reviewer ? { inspector: { ...role(reviewer, "inspector"), can_message: ["coordinator"] } } : {}),
+      },
+      solo: { default_agent: "developer", pipeline: reviewer ? { enabled: true, reviewer: "reviewer" } : { enabled: false } },
+      reviewers: reviewer ? { reviewer: role(reviewer, "reviewer") } : undefined,
+      verify: record.commands.length ? { commands: record.commands } : undefined,
+      ...overrides, dir: record.dir,
+    });
+  }
   return readYaml(file, ProjectConfig, `Project "${name}" config`);
 }
 
@@ -219,8 +253,8 @@ export function resolveProjectFrom(home: string, name: string, g: ReturnType<typ
 
   const agents: Record<string, ResolvedAgent> = {};
   for (const agentName of Object.keys(p.agents)) {
-    const gl = resolveLayer(g.agents[agentName], home);
-    const pl = resolveLayer(p.agents[agentName], paths.root);
+    const gl = resolveLayer(g.agents[agentName], path.dirname(hp.globalConfig));
+    const pl = resolveLayer(p.agents[agentName], path.dirname(paths.config));
     const sources: Record<string, Source> = {};
 
     const pick = <K extends keyof AgentPartialT>(key: K): AgentPartialT[K] | undefined => {
@@ -262,7 +296,10 @@ export function resolveProjectFrom(home: string, name: string, g: ReturnType<typ
       memory.project = gl.memory.project;
       sources["memory.project"] = "global";
     }
-    if (!memory.global && !memory.project) {
+    if (isManaged(home)) {
+      memory.project = path.join(paths.root, "memory", agentName);
+      memory.global = path.join(home, "memory", agentName);
+    } else if (!memory.global && !memory.project) {
       memory.project = path.join(paths.agentsDir, agentName, "memory");
       sources["memory.project"] = "default";
     }
@@ -498,6 +535,9 @@ export function resolveProjectWithSources(home: string, name: string): { project
     dir: { file: projectFile, key: "dir" },
     "team.lead": { file: projectFile, key: "team.lead" },
   };
+  if (isManaged(home)) {
+    for (const key of ["solo.default_agent", "solo.pipeline.enabled", "verify.cross_runtime"]) sources[key] = { default: true };
+  }
   const anyFallback = Object.values(project.agents).some((a) => a.fallback.length > 0);
   for (const k of Object.keys(DISPATCHER_DEFAULTS) as (keyof DispatcherSettings)[]) {
     if (k === "fallback_cooldown_sec" && !anyFallback) continue;
@@ -549,6 +589,11 @@ export function resolveProjectWithSources(home: string, name: string): { project
 /** Every effective setting under the same keys as `resolveProjectWithSources` reports sources for. */
 export function flattenResolved(project: ResolvedProject): Record<string, unknown> {
   const v: Record<string, unknown> = { dir: project.dir, "team.lead": project.lead };
+  if (isManaged(project.home)) {
+    v["solo.default_agent"] = project.defaultSoloAgent;
+    v["solo.pipeline.enabled"] = project.pipeline.enabled;
+    v["verify.cross_runtime"] = project.verify?.cross_runtime ?? false;
+  }
   const anyFallback = Object.values(project.agents).some((a) => a.fallback.length > 0);
   for (const rt of RUNTIMES) if (project.modelTiers[rt]) v[`model_tiers.${rt}`] = project.modelTiers[rt];
   for (const [k, val] of Object.entries(project.dispatcher)) {

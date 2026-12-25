@@ -260,7 +260,7 @@ describe("with the real CLI and a scripted stand-in for the reviewer's runtime",
     const calls = path.join(root, "script.json");
     fs.writeFileSync(calls, JSON.stringify({ calls: [{ agent: "fe-member", result: "Fine.\nREVIEW_VERDICT: pass" }] }));
     const tsx = pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href;
-    const env = cleanEnv({ HOME: root, PWD: repo, AGENT_LYCEUM_HOME: home, FAKE_SCRIPT: calls, PATH: `${bin}:${process.env.PATH}`, LYCEUM_CLI_JSON: JSON.stringify([process.execPath, "--import", tsx, path.join(here, "..", "src", "cli.ts")]) });
+    const env = cleanEnv({ HOME: root, PWD: repo, AGENT_LYCEUM_DATA_HOME: home, FAKE_SCRIPT: calls, PATH: `${bin}:${process.env.PATH}`, LYCEUM_CLI_JSON: JSON.stringify([process.execPath, "--import", tsx, path.join(here, "..", "src", "cli.ts")]) });
     const go = (name: string, ...args: string[]) => {
       const r = spawnSync(process.execPath, [script(name), ...args], { cwd: repo, encoding: "utf8", env });
       return { code: r.status, out: parseOne(r.stdout, r.stderr) };

@@ -10,7 +10,9 @@
 
 只給明確任務或 Epic 即可。Host 偵測已登入的 Runtime，按需取得存取、驗證與 Team 授權，建立內建角色並接續原請求。新專案以 Git 根目錄的實體路徑產生識別碼。移動專案後，請先核對既有註冊，以免重建專案。
 
-新安裝預設把執行資料和受管專案登記放在 `~/.local/share/agent-lyceum`。自訂資料目錄使用 `AGENT_LYCEUM_DATA_HOME`。既有 Home 沿用原路徑，不自動遷移。請保留完整資料目錄，包括 Git 忽略的檔案。換機或移除選配設定前，先依[離線接管指引](../skills/lyceum/references/storage.md)核對副本。遇到執行中任務、連結工作樹或資料不全時會停止，仍使用原 Home。
+v1 僅使用全新的 `~/.local/share/agent-lyceum` 或獨立的 `AGENT_LYCEUM_DATA_HOME`。設定庫為選配。歷史、搜尋和續作僅限 v1 資料。
+
+選配設定放在 `~/.config/agent-lyceum/` 或 `AGENT_LYCEUM_CONFIG_HOME`。兩個根目錄不得重疊。舊環境變數不能用來指定資料來源。
 
 ## 從 npm 安裝與升級
 
@@ -48,7 +50,7 @@ Host 整合使用相同套件的內部 `dist/src/cli.js`。預設透過隔離解
 
 ## 安裝
 
-使用可信任的開發版來源。在 Host 環境將 `AGENT_LYCEUM_HOME` 設為與 `H` 相同的絕對路徑，讓安裝程式能保護該 Home。
+使用可信任的開發版來源。在 Host 環境將 `AGENT_LYCEUM_DATA_HOME` 設為與 `H` 相同的絕對路徑，讓安裝程式能保護該 Home。
 
 ```bash
 "$NODE" "$SOURCE/scripts/install.mjs" install --host claude --dry-run   # 只顯示將寫入的內容
@@ -173,4 +175,4 @@ v1 為開發里程碑。使用同一套件的 Skill 與內部介面。透過上�
 - npm 套件不包含這個 Skill。
 - 尚未測試 Windows。
 
-找不到 run 時，請確認指令、網頁與 Skill 使用相同的 Lyceum home（`--home` 或 `AGENT_LYCEUM_HOME`）和專案，並選擇正確的 Solo 或 Team 檢視。
+找不到 run 時，請確認指令、網頁與 Skill 使用相同的 Lyceum home（`--home` 或 `AGENT_LYCEUM_DATA_HOME`）和專案，並選擇正確的 Solo 或 Team 檢視。

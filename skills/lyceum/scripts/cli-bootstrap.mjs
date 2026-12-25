@@ -3,10 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 
 export function defaultHome() {
-  const legacy = path.join(os.homedir(), "agent-lyceum-config");
-  const data = path.join(os.homedir(), ".local", "share", "agent-lyceum");
-  return process.env.AGENT_LYCEUM_DATA_HOME || process.env.AGENT_LYCEUM_HOME ||
-    (fs.existsSync(data) || !fs.existsSync(legacy) ? data : legacy);
+  return process.env.AGENT_LYCEUM_DATA_HOME || path.join(os.homedir(), ".local", "share", "agent-lyceum");
 }
 import path from "node:path";
 
@@ -49,7 +46,8 @@ function inside(root, file) {
 function runtimeEnv(target, home) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
     !/^(?:npm_|node_|git_|dyld_|ld_|bash_env$|env$|init_cwd$|pwd$|oldpwd$|lyceum_cli_json$)/i.test(key)));
-  env.AGENT_LYCEUM_HOME = home;
+  delete env.AGENT_LYCEUM_HOME;
+  env.AGENT_LYCEUM_DATA_HOME = home;
   const checkedPath = value => value.split(":").flatMap(dir => {
     if (!path.isAbsolute(dir)) return [];
     try {
@@ -157,6 +155,24 @@ export function invocation(handle, args) {
 
 export async function resolveCli({command = latest, cwd = process.cwd(), home, help = [], signal, timeoutMs = 60000, apply = false, acceptRuntimeAccess = false}) {
   guardOuter(cwd, home);
+  const config = process.env.AGENT_LYCEUM_CONFIG_HOME || path.join(os.homedir(), ".config", "agent-lyceum");
+  function canonical(dir) {
+    const rest = [];
+    let p = path.resolve(dir);
+    while (!fs.existsSync(p)) {
+      if (fs.lstatSync(p, {throwIfNoEntry:false}) || path.dirname(p) === p) throw failure("unsafe_home");
+      rest.unshift(path.basename(p));
+      p = path.dirname(p);
+    }
+    return path.join(fs.realpathSync.native(p), ...rest);
+  }
+  for (const [a,b] of [[home,config], ...[path.join(os.homedir(), "agent-lyceum-config"),process.env.AGENT_LYCEUM_HOME].flatMap(old => [[home,old],[config,old]])]) {
+    if (!a || !b) continue;
+    const x = canonical(a), y = canonical(b.replace(/^~(?=$|\/)/, () => os.homedir()));
+    if (inside(x,y) || inside(y,x)) {
+      throw failure("unsafe_home", "Choose a separate v1 data directory outside the legacy Home.");
+    }
+  }
   if (apply && acceptRuntimeAccess !== true) throw failure("consent_required", "Confirm runtime access before applying setup.");
   if (signal?.aborted) throw failure("cancelled");
   if (!Array.isArray(command) || !command.length || command.some(a => typeof a !== "string" || !a || a.includes("\0")) ||

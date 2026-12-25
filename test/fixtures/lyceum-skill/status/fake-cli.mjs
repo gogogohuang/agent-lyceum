@@ -16,7 +16,7 @@ const kind = (() => {
   if (args[0] === "doctor") return has("--resolved") ? "resolved" : "doctor";
   return args[0];
 })();
-fs.appendFileSync(file + ".context", JSON.stringify({ cwd: process.cwd(), home: process.env.AGENT_LYCEUM_HOME, override: process.env.LYCEUM_CLI_JSON }) + "\n");
+fs.appendFileSync(file + ".context", JSON.stringify({ cwd: process.cwd(), home: process.env.AGENT_LYCEUM_DATA_HOME, override: process.env.LYCEUM_CLI_JSON }) + "\n");
 if (process.env.PAIR && ["doctor", "resolved"].includes(kind)) {
   fs.writeFileSync(file + "." + kind, "");
   const other = file + (kind === "doctor" ? ".resolved" : ".doctor");

@@ -10,7 +10,9 @@ Use one skill in Codex or Claude Code to hand work to agent-lyceum, find the sam
 
 Supply the task or Epic. The Host detects signed-in runtimes, checks access, verification and Team authorization, creates built-in roles and continues the original request. The project ID uses the physical Git root. Check the prior registration before moving a checkout.
 
-New installations keep durable records and managed project registrations under `~/.local/share/agent-lyceum`. Use `AGENT_LYCEUM_DATA_HOME` for a custom data root. Existing Homes stay in place. Preserve the full filesystem including ignored files. Before changing optional configuration, verify an offline copy with the [adoption guide](../skills/lyceum/references/storage.md). Active jobs, linked worktrees and incomplete data block adoption. Keep the original Home available.
+v1 uses only `~/.local/share/agent-lyceum` or a separate `AGENT_LYCEUM_DATA_HOME`. Configuration is optional. History, search and resume cover only records created in v1.
+
+Optional settings live in `~/.config/agent-lyceum/` or `AGENT_LYCEUM_CONFIG_HOME`. The two roots must be disjoint. Legacy environment variables cannot select a data source.
 
 ## Install and upgrade from npm
 
@@ -48,7 +50,7 @@ Keep the complete dependency tree until all processes using it have stopped, inc
 
 ## Install
 
-Use a trusted download of the development version. Set `AGENT_LYCEUM_HOME` to the same absolute path as `H` in the Host environment so the installer can guard that Home.
+Use a trusted download of the development version. Set `AGENT_LYCEUM_DATA_HOME` to the same absolute path as `H` in the Host environment so the installer can guard that Home.
 
 ```bash
 "$NODE" "$SOURCE/scripts/install.mjs" install --host claude --dry-run   # show what would be written
@@ -173,4 +175,4 @@ v1 is a development milestone. Use the Skill and its internal interface from one
 - The npm package does not contain the skill.
 - Windows is not tested.
 
-If a run is missing, check that the command, the web page and the skill use the same Lyceum home (`--home` or `AGENT_LYCEUM_HOME`), the same project, and the right Solo or Team view.
+If a run is missing, check that the command, the web page and the skill use the same Lyceum home (`--home` or `AGENT_LYCEUM_DATA_HOME`), the same project, and the right Solo or Team view.

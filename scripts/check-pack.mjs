@@ -56,7 +56,7 @@ try {
       throw new Error(`Missing web file ${required}`)
     }
   }
-  for (const required of ['skills/lyceum/VERSION', 'skills/lyceum/SKILL.md', 'skills/lyceum/scripts/install.mjs', 'skills/lyceum/scripts/launch.mjs', 'skills/lyceum/scripts/auto-update.mjs', 'dist/src/cli.js', 'dist/packages/lyceum-ctx-tool/src/core/memory-retrieval-darwin.js']) {
+  for (const required of ['defaults/developer/AGENT.md', 'defaults/coordinator/AGENT.md', 'defaults/reviewer/AGENT.md', 'defaults/inspector/AGENT.md', 'skills/lyceum/VERSION', 'skills/lyceum/SKILL.md', 'skills/lyceum/scripts/install.mjs', 'skills/lyceum/scripts/launch.mjs', 'skills/lyceum/scripts/auto-update.mjs', 'dist/src/cli.js', 'dist/packages/lyceum-ctx-tool/src/core/memory-retrieval-darwin.js']) {
     if (!files.includes(required)) throw new Error(`pack is missing ${required}`)
   }
   if (installedSmoke) {
@@ -91,7 +91,11 @@ function checkInstalled(pack) {
   console.log('Installed CLI help succeeded')
   const profile = path.join(scratch, 'profile')
   const home = path.join(profile, 'data')
-  const skillEnv = { ...env, HOME: profile, AGENT_LYCEUM_HOME: home }
+  const legacy = path.join(profile, 'agent-lyceum-config')
+  const config = path.join(profile, '.config/agent-lyceum')
+  fs.mkdirSync(legacy, { recursive: true })
+  fs.writeFileSync(path.join(legacy, 'marker'), 'legacy')
+  const skillEnv = { ...env, HOME: profile, AGENT_LYCEUM_HOME: legacy, AGENT_LYCEUM_CONFIG_HOME: config, AGENT_LYCEUM_DATA_HOME: home }
   const internal = path.join(installed, 'dist/src/cli.js')
   const version = JSON.parse(fs.readFileSync(path.join(repo, 'package.json'))).version
   assert.equal(execute(bin, ['--version'], { cwd: scratch, encoding: 'utf8' }).trim(), version)
@@ -138,6 +142,9 @@ function checkInstalled(pack) {
     assert.equal(refused.status, 1)
     assert(fs.readFileSync(entry, 'utf8').endsWith('local edit'))
   }
+  assert.deepEqual(fs.readdirSync(legacy), ['marker'])
+  assert.equal(fs.readFileSync(path.join(legacy, 'marker'), 'utf8'), 'legacy')
+  assert(!fs.existsSync(config))
   console.log('Packaged Skill installed on both targets and same-version update was a no-op')
   fs.writeFileSync(path.join(scratch, 'wake.mjs'), String.raw`
 import assert from 'node:assert/strict'
@@ -166,7 +173,7 @@ const { memoryRetrievalRoots, retrieveMemoryDefault, setRetrieveMemoryForTest } 
 
 const home = path.join(scratch, 'home')
 const repo = path.join(scratch, 'repo')
-process.env.AGENT_LYCEUM_HOME = home
+process.env.AGENT_LYCEUM_DATA_HOME = home
 const write = (file, content) => {
   fs.mkdirSync(path.dirname(file), { recursive: true })
   fs.writeFileSync(file, content)

@@ -30,19 +30,37 @@ export function configPath(p: string, base: string, env: NodeJS.ProcessEnv = pro
   return absPath(expandEnv(p, env), base);
 }
 
+export function configRoot(): string {
+  return path.resolve(expandHome(process.env.AGENT_LYCEUM_CONFIG_HOME || path.join(os.homedir(), ".config", "agent-lyceum")));
+}
+
 export function resolveHome(opt?: string): string {
-  const legacy = path.join(os.homedir(), "agent-lyceum-config");
   const data = path.join(os.homedir(), ".local", "share", "agent-lyceum");
-  // Existing installations stay in place until an explicit, verified adoption.
-  const raw = opt ?? process.env.AGENT_LYCEUM_DATA_HOME ?? process.env.AGENT_LYCEUM_HOME ??
-    (fs.existsSync(data) || !fs.existsSync(legacy) ? data : legacy);
-  return path.resolve(expandHome(raw));
+  const root = path.resolve(expandHome(opt ?? process.env.AGENT_LYCEUM_DATA_HOME ?? data));
+  const config = configRoot();
+  const overlaps = (a: string, b: string) => isInside(a, b) || isInside(b, a);
+  const conflict = (a: string, b: string) => overlaps(a, b) || overlaps(canonicalPath(a), canonicalPath(b));
+  if (conflict(root, config)) throw new Error("Config and Data must be separate directories.");
+  for (const old of [path.join(os.homedir(), "agent-lyceum-config"), process.env.AGENT_LYCEUM_HOME]) {
+    if (!old) continue;
+    const legacy = path.resolve(expandHome(old));
+    if (conflict(legacy, root) || conflict(legacy, config)) throw new Error("Keep v1 directories separate from the legacy Home.");
+  }
+  return root;
 }
 
 export function assertName(kind: string, name: string): void {
   if (!NAME_RE.test(name)) {
     throw new Error(`Invalid ${kind} name "${name}": use letters, digits, "-" or "_" (must not start with "-" or "_").`);
   }
+}
+
+export function isManaged(home: string): boolean {
+  return fs.existsSync(path.join(home, "access.json"));
+}
+
+export function projectWorktrees(project: {home: string; name: string; paths: {root: string}}): string {
+  return isManaged(project.home) ? path.join(project.home, "worktrees", project.name) : path.join(project.paths.root, "worktrees");
 }
 
 export interface HomePaths {
@@ -55,11 +73,13 @@ export interface HomePaths {
 }
 
 export function homePaths(home: string): HomePaths {
+  const managed = isManaged(home);
+  const settings = managed ? configRoot() : home;
   return {
     home,
-    globalConfig: path.join(home, "team.yaml"),
-    globalAgentsDir: path.join(home, "agents"),
-    globalSkillsDir: path.join(home, "skills"),
+    globalConfig: path.join(settings, managed ? "preferences.yaml" : "team.yaml"),
+    globalAgentsDir: path.join(settings, "agents"),
+    globalSkillsDir: path.join(settings, "skills"),
     projectsDir: path.join(home, "projects"),
   };
 }
@@ -81,11 +101,12 @@ export interface ProjectPaths {
 export function projectPaths(home: string, project: string): ProjectPaths {
   const root = path.join(home, "projects", project);
   const shared = path.join(root, "shared");
+  const settings = isManaged(home) ? path.join(configRoot(), "projects", project) : root;
   return {
     root,
-    config: path.join(root, "project.yaml"),
-    agentsDir: path.join(root, "agents"),
-    skillsDir: path.join(root, "skills"),
+    config: path.join(settings, "project.yaml"),
+    agentsDir: path.join(settings, "agents"),
+    skillsDir: path.join(settings, "skills"),
     shared,
     inboxRoot: path.join(shared, "inbox"),
     outboxRoot: path.join(shared, "outbox"),
