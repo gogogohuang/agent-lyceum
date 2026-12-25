@@ -19,8 +19,7 @@ Skill 版號與 `agent-lyceum` 的 npm 版號各自獨立。
 正式發布前，請從含有 `skills/lyceum` 的 checkout 安裝：
 
 ```bash
-git clone https://github.com/gogogohuang/agent-lyceum.git
-cd agent-lyceum
+# 在包含此開發版本的 repo 根目錄執行
 node skills/lyceum/scripts/install.mjs install --host claude --dry-run   # 只顯示將寫入的內容
 node skills/lyceum/scripts/install.mjs install --host claude
 ```
@@ -40,11 +39,17 @@ Codex 請改用 `--host codex`。
 
 適用於已註冊且 runtime 可用的專案。這是 Preview 的使用方式，只需要 CLI 0.84.0，不必更動設定。
 
+以下以專案 `web` 為例。查詢或續作前，將 `RUN_ID` 設為實際收到的 ID。要固定測試 Preview，請先在同一個終端機設定以下變數，再啟動 Host。
+
+```bash
+export LYCEUM_CLI_JSON='["npx","--yes","agent-lyceum@0.84.0"]'
+```
+
 1. 先用一般 CLI 確認專案：
 
    ```bash
-   npx agent-lyceum@latest project
-   npx agent-lyceum@latest doctor --project web
+   npx agent-lyceum@0.84.0 project
+   npx agent-lyceum@0.84.0 doctor --project web
    ```
 
 2. 在 repo 中開啟 Claude Code 或 Codex，輸入：「用 Lyceum 修復登入問題，`npm test` 通過才算完成。」
@@ -52,18 +57,18 @@ Codex 請改用 `--host codex`。
 4. 隨時可問：「登入問題處理得如何？」也可以自行查看：
 
    ```bash
-   npx agent-lyceum@latest status -p web --task-id <run-id>
-   npx agent-lyceum@latest status --web
+   npx agent-lyceum@0.84.0 status -p web --task-id "${RUN_ID:?set RUN_ID first}"
+   npx agent-lyceum@0.84.0 status --web
    ```
 
 5. 對同一任務追加需求，例如：「也要處理 token 過期的情況。」已完成的 run 會以相同 Run ID 重開。仍在執行的 run 只會回報進度，不會重複啟動。
 6. 詢問：「可以交付了嗎？」回答會分開列出實作、驗證、獨立審查與 delivery gate。也可以自行檢查 gate：
 
    ```bash
-   npx agent-lyceum@latest review gate <run-id> -p web
+   npx agent-lyceum@0.84.0 review gate "${RUN_ID:?set RUN_ID first}" -p web
    ```
 
-Skill 不會合併程式碼。只有在你要求時才會推送或開 PR。
+推送、開 PR 與合併都需要分別取得授權。
 
 ## 快速開始：新使用者
 
@@ -74,7 +79,7 @@ Skill 不會合併程式碼。只有在你要求時才會推送或開 PR。
 3. 閱讀[讀取與傳送的資料](#讀取與傳送的資料)後再決定。未取得你的同意前，不會寫入存取設定，也不會啟動任何工作。
 4. 同意後，依上面的方式交代第一個任務。
 
-使用支援此 preset 的 CLI 時，也可以在終端機完成相同設定：
+若已固定 Preview，請先取消 `LYCEUM_CLI_JSON` 或改指向新版 CLI。使用下列規劃中的指令前，請確認 `agent-lyceum init --help` 有列出 `--preset`。
 
 ```bash
 agent-lyceum init --preset simple --dir . --name web --dry-run
@@ -106,6 +111,8 @@ agent-lyceum init --preset simple --dir . --name web --developer claude-code --r
 
 同意使用 Team、同意 runtime 存取，以及同意推送或開 PR 是不同的授權，不會互相代替。`agent-lyceum call` 只做單次分析，不是 run，也不會出現在網頁的 run 清單中。
 
+續作 Team 任務也需要明確同意。取得同意後，Host 才能在 `scripts/launch.mjs resume` 加上 `--allow-team`。一般 CLI 的 `resume` 沒有這個旗標。
+
 ## 版本相容性
 
 | Skill | CLI | 發布狀態 |
@@ -126,22 +133,21 @@ Skill 會查看已安裝 CLI 的說明，不會傳入它不支援的選項：
 取得新版後，執行新版的安裝程式：
 
 ```bash
-git -C agent-lyceum pull
-node agent-lyceum/skills/lyceum/scripts/install.mjs status --host claude
-node agent-lyceum/skills/lyceum/scripts/install.mjs update --host claude
+node skills/lyceum/scripts/install.mjs status --host claude
+node skills/lyceum/scripts/install.mjs update --host claude
 ```
 
-新版會先在舊版旁邊準備好再替換，因此更新失敗時仍保留舊版。若你在安裝後的資料夾中修改、新增或刪除過檔案，更新會停止並列出這些檔案；`--force` 會捨棄這些變更。要退回舊版時，從舊版執行 `update`。
+新版會先在舊版旁邊準備好再替換，替換失敗時會嘗試還原。若在兩次更名之間中斷，資料夾可能暫時消失，下次安裝、更新或移除時會先還原。若你在安裝後的資料夾中修改、新增或刪除過檔案，更新會停止並列出這些檔案；`--force` 會捨棄這些變更。要退回舊版時，從舊版執行 `update`。
 
 更新 Skill 不會改變 Lyceum home、Persona、Run ID、審查政策或歷史紀錄。
 
 ## 改回一般 CLI
 
-由 Skill 啟動的 run 就是一般的 run。無論是否保留 Skill，都能在同一個 Lyceum home 使用 CLI：
+請使用啟動該 run 的 CLI 版本。由 Skill 啟動的 run 就是一般的 run。無論是否保留 Skill，都能在同一個 Lyceum home 使用 CLI：
 
 ```bash
-npx agent-lyceum@latest status -p web --task-list
-npx agent-lyceum@latest resume <run-id> -p web --task-file followup.md
+agent-lyceum status -p web --task-list
+agent-lyceum resume "${RUN_ID:?set RUN_ID first}" -p web --task-file followup.md
 ```
 
 要改用較舊的 CLI 時，請先閱讀[降級](../README.zh-TW.md#降級改用舊版)。
@@ -149,7 +155,7 @@ npx agent-lyceum@latest resume <run-id> -p web --task-file followup.md
 ## 移除
 
 ```bash
-node agent-lyceum/skills/lyceum/scripts/install.mjs remove --host claude
+node skills/lyceum/scripts/install.mjs remove --host claude
 ```
 
 只會刪除由這個安裝程式寫入的 `lyceum` 資料夾。若資料夾含有你的修改，或不是由它安裝，除非使用 `--force`，否則都會保留。Run、專案與設定也會保留。

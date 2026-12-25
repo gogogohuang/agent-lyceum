@@ -119,6 +119,12 @@ describe("the collector on a real repo", () => {
     expect(shown()).toMatchObject({ state: "blocked", reason: "verification_missing" });
   });
 
+  it("does not accept a Solo verification missing its command binding", () => {
+    completed();
+    f.setState(s => { delete s.verify!.at(-1)!.commands_digest; });
+    expect(shown().state).toBe("blocked");
+  });
+
   it("a verify of commands that changed since is stale", () => {
     completed();
     const file = path.join(f.env.home, "projects/demo/project.yaml");
@@ -222,8 +228,11 @@ describe("cost", () => {
     const list = () => buildTaskListReport(f.env.project()).runs[0]!.delivery!.state;
     const first = spawned(() => expect(list()).toBe("deliverable"));
     const second = spawned(() => expect(list()).toBe("deliverable"));
-    expect(first.length).toBeGreaterThan(2);
-    expect(second).toEqual(["git for-each-ref", "git for-each-ref"]);
+    // Ref stamp + HEAD, branch and tree + two checks each for AGENTS.md and CLAUDE.md.
+    expect(first).toHaveLength(8);
+    expect(first.every(command => command.startsWith("git "))).toBe(true);
+    // The project stamp already includes the branch tips, so a hit needs no second scan.
+    expect(second).toEqual(["git for-each-ref"]);
     fs.writeFileSync(path.join(f.runDir, "task.md"), "Something else.\n");
     expect(list()).toBe("blocked");
   });

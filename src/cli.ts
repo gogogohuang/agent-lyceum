@@ -198,22 +198,25 @@ interface DetachFlags {
 }
 
 /** `run|resume --detach --json`: start the command in the background and exit with its receipt. Returns when this process has to do the work itself. */
-async function detachIfAsked(command: "run" | "resume", opts: DetachFlags): Promise<void> {
+async function detachIfAsked(command: "run" | "resume", opts: DetachFlags, query?: string): Promise<void> {
   if (detachChild || (!opts.detach && !opts.json)) return;
   if (!opts.json) fail("--detach needs --json.");
   jsonFailure = { home: home(), project: opts.project ?? null };
   const usage = (msg: string) => fail(msg, 1, { code: "usage" });
   if (!opts.detach) usage("--json needs --detach.");
+  if (command === "resume" && (!query || !NAME_RE.test(query))) usage("Detached resume requires a run id or name.");
   if (opts.answer && opts.edit !== false) usage("--answer opens an editor, which a detached process has no terminal for: edit ask-reply.md, then resume without --answer.");
   if (opts.waitQuota || opts.cancelQuota) usage("--wait-quota and --cancel-quota do not go with --detach: they hold no run lock, so nothing can be confirmed.");
   const pr = loadProject(opts.project);
   jsonFailure.project = pr.name;
+  const target = command === "resume" && query ? findRun(pr, query).state : undefined;
   const { receipt, exitCode } = await launchDetached({
     command,
     home: home(),
     project: pr.name,
     root: pr.paths.root,
-    name: opts.name,
+    name: opts.name ?? target?.name,
+    resumeId: target?.run_id,
     cliFile: fileURLToPath(import.meta.url),
     readRun: (runId) => {
       try {
@@ -507,7 +510,7 @@ program
         checked = onlyAgent(soloProject(pr, soloAgent, hints), soloAgent);
       }
       const isolated = checkRunAccess(pr, soloAgent);
-      if (!isolated) await preflight(checked);
+      if (!isolated && !detachChild) await preflight(checked);
 
       const runs = listRuns(pr, Infinity);
       const taken = runs.flatMap((r) => (r.state.name ? [r.state.name] : []));
@@ -520,7 +523,7 @@ program
         const nameTaken = taken.includes(requested);
         const picked = pickRunName({
           name: requested,
-          tidy: opts.tidy === true,
+          tidy: !detachChild && opts.tidy === true,
           project: pr.name,
           taken,
           holders: nameTaken
@@ -548,6 +551,8 @@ program
         }
       }
 
+      // Reserve explicit names before a slow runtime probe can outlive the receipt deadline.
+      if (!isolated && detachChild) await preflight(checked);
       const runDir = path.join(pr.paths.runs, runId);
       const intended = planWorkspace(pr);
       const locked = takeNewRunLock(pr, runId, isolated ? toLeadWorktree(intended) : intended);
@@ -643,7 +648,7 @@ async function waitQuota(pr: ResolvedProject, dir: string, ticket: QuotaTicket, 
 
 const resumeCommand = async (runArg: string | undefined, textArg: string | undefined, opts: { project?: string; taskFile?: string; answer?: boolean; edit?: boolean; assumeDefaults?: boolean; waitQuota?: boolean; cancelQuota?: boolean; due?: string; allowWakes?: string; maxRounds?: string; reason?: string; detach?: boolean; json?: boolean }): Promise<never> => {
     try {
-      await detachIfAsked("resume", opts);
+      await detachIfAsked("resume", opts, runArg);
       const maxRounds = parseMaxRounds(opts.maxRounds, opts.reason);
       if (maxRounds && (opts.waitQuota || opts.cancelQuota)) fail("--max-rounds does not go with --wait-quota or --cancel-quota; resume the run with it instead.");
       const pr = loadProject(opts.project);
@@ -675,6 +680,7 @@ const resumeCommand = async (runArg: string | undefined, textArg: string | undef
         if (!found) fail("No unfinished run to resume. Start one with: agent-lyceum run \"<task>\"", 1, { code: "run_not_found" });
       }
       const { dir, state } = found!;
+      if (detachChild && detachChild.runId !== state.run_id) fail("The resume target changed during launch. Check status before retrying.");
       detachChild?.resolved(state.run_id);
       if (opts.waitQuota || opts.cancelQuota || opts.due) {
         if (!query || text !== undefined || opts.answer || (opts.waitQuota && opts.cancelQuota)) fail("Specify one quota action and a run ID without follow-up text.");

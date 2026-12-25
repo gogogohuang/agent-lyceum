@@ -19,8 +19,7 @@ The skill version is separate from the npm version of `agent-lyceum`.
 Until a version is released, get the skill from a checkout that contains `skills/lyceum`:
 
 ```bash
-git clone https://github.com/gogogohuang/agent-lyceum.git
-cd agent-lyceum
+# From the root of a checkout containing this development version
 node skills/lyceum/scripts/install.mjs install --host claude --dry-run   # show what would be written
 node skills/lyceum/scripts/install.mjs install --host claude
 ```
@@ -40,11 +39,17 @@ The installer copies files only. It uses no network, and does not change the Lyc
 
 For a project that is already registered, with working runtimes. This is the Preview path; it needs only CLI 0.84.0 and no change to your configuration.
 
+Replace `web` with your project and set `RUN_ID` to the ID you receive before checking or continuing the run. To pin the Preview baseline, set this variable before starting the host from the same shell.
+
+```bash
+export LYCEUM_CLI_JSON='["npx","--yes","agent-lyceum@0.84.0"]'
+```
+
 1. Check the project with the plain CLI:
 
    ```bash
-   npx agent-lyceum@latest project
-   npx agent-lyceum@latest doctor --project web
+   npx agent-lyceum@0.84.0 project
+   npx agent-lyceum@0.84.0 doctor --project web
    ```
 
 2. Open Claude Code or Codex in the repository and ask: "Use Lyceum to fix the login problem. Done when `npm test` passes."
@@ -52,18 +57,18 @@ For a project that is already registered, with working runtimes. This is the Pre
 4. Ask "How is the login task going?" at any time. To look yourself:
 
    ```bash
-   npx agent-lyceum@latest status -p web --task-id <run-id>
-   npx agent-lyceum@latest status --web
+   npx agent-lyceum@0.84.0 status -p web --task-id "${RUN_ID:?set RUN_ID first}"
+   npx agent-lyceum@0.84.0 status --web
    ```
 
 5. Ask for changes to the same task: "Also cover the expired-token case." A finished run is reopened under the same run ID. A run that is still working is only reported, not started twice.
 6. Ask "Can it be delivered?" The answer lists implementation, verification, independent review and delivery gate separately. You can check the gate yourself:
 
    ```bash
-   npx agent-lyceum@latest review gate <run-id> -p web
+   npx agent-lyceum@0.84.0 review gate "${RUN_ID:?set RUN_ID first}" -p web
    ```
 
-The skill does not merge. It pushes or opens a pull request only when you asked for that.
+Push, pull request and merge each require separate permission.
 
 ## Quick start: new user
 
@@ -74,7 +79,7 @@ This path needs a CLI with the `simple` preset. CLI 0.84.0 does not have it; the
 3. Read [What is read and sent](#what-is-read-and-sent) and decide. Without your consent, no access setting is written and nothing starts.
 4. After you agree, give it the first task as above.
 
-The same setup from a terminal, with a CLI that has the preset:
+If you pinned Preview, unset `LYCEUM_CLI_JSON` or point it at the new CLI first. Check `agent-lyceum init --help` for `--preset` before using these planned commands:
 
 ```bash
 agent-lyceum init --preset simple --dir . --name web --dry-run
@@ -106,6 +111,8 @@ Keep credentials, private paths and unrelated conversation out of the request. T
 
 Consent to Team, to runtime access, and to pushing or opening a pull request are separate. One does not imply another. `agent-lyceum call` is a single analysis: it is not a run and does not appear among the runs on the web page.
 
+Continuing a Team run also requires explicit consent. Only then may the host pass `--allow-team` to `scripts/launch.mjs resume`. The plain CLI has no such resume flag.
+
 ## Version compatibility
 
 | Skill | CLI | Release status |
@@ -126,22 +133,21 @@ The skill looks at the help of the installed CLI and does not pass options it la
 Get the newer version, then run its installer:
 
 ```bash
-git -C agent-lyceum pull
-node agent-lyceum/skills/lyceum/scripts/install.mjs status --host claude
-node agent-lyceum/skills/lyceum/scripts/install.mjs update --host claude
+node skills/lyceum/scripts/install.mjs status --host claude
+node skills/lyceum/scripts/install.mjs update --host claude
 ```
 
-The new folder is prepared next to the old one and then swapped in, so a failed update leaves the old version. If you changed, added or deleted files in the installed folder, the update stops and lists them; `--force` discards those changes. To go back, run `update` from the older version.
+The new folder is prepared next to the old one and then swapped in, with rollback on a failed swap. If interrupted between renames, the folder may be absent until the next install, update or removal restores it. If you changed, added or deleted files in the installed folder, the update stops and lists them; `--force` discards those changes. To go back, run `update` from the older version.
 
 Updating the skill does not change the Lyceum home, personas, run IDs, review policy or history.
 
 ## Go back to the plain CLI
 
-Runs started by the skill are normal runs. You can use the CLI at any time, with or without the skill, in the same Lyceum home:
+Use the same CLI version that started the run. Runs started by the skill are normal runs. You can use the CLI at any time, with or without the skill, in the same Lyceum home:
 
 ```bash
-npx agent-lyceum@latest status -p web --task-list
-npx agent-lyceum@latest resume <run-id> -p web --task-file followup.md
+agent-lyceum status -p web --task-list
+agent-lyceum resume "${RUN_ID:?set RUN_ID first}" -p web --task-file followup.md
 ```
 
 To use an older CLI, read [Downgrading](../README.md#downgrading) first.
@@ -149,7 +155,7 @@ To use an older CLI, read [Downgrading](../README.md#downgrading) first.
 ## Remove
 
 ```bash
-node agent-lyceum/skills/lyceum/scripts/install.mjs remove --host claude
+node skills/lyceum/scripts/install.mjs remove --host claude
 ```
 
 Only the `lyceum` folder that this installer wrote is deleted. A folder with your changes, or one it did not install, is kept unless you use `--force`. Runs, projects and settings stay.

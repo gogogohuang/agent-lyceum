@@ -14,7 +14,7 @@ node skills/lyceum/scripts/install.mjs remove  --host claude
 | Option | Meaning |
 |---|---|
 | `--host claude` | Default directory `~/.claude/skills` ([official documentation](https://code.claude.com/docs/en/skills)). |
-| `--host codex` | Default directory `~/.agents/skills`. Unverified against the official Codex documentation. |
+| `--host codex` | Default directory `~/.agents/skills`. Unverified against the [official Codex documentation](https://developers.openai.com/codex/skills). |
 | `--dest <dir>` | The skills directory to use instead. The skill goes into `<dir>/lyceum`. |
 | `--dry-run` | Report the result without writing anything. |
 | `--force` | Replace or delete the folder even if it has changed files or was not installed by this installer. Those files are lost; ask the user first. |

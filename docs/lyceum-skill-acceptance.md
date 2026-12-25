@@ -71,11 +71,11 @@ v1.0 also needs every row above, repeated with the v1.0 skill and CLI.
 
 | ID | Criterion (short) | Fixture | Claude Code | Codex | Evidence | Steps | Owner |
 |---|---|---|---|---|---|---|---|
-| E-AC1 | New home and Git repo reach the first Solo run after the needed consent, without hand-written YAML, persona or skill | unknown | NOT RUN | NOT RUN | None recorded here | R7 | Fixture: cli-architect; real: outer acceptance |
-| E-AC2 | Only Codex, only Claude, both, none, not logged in; the lack of an eligible independent review is shown | unknown | NOT RUN | NOT RUN | None recorded here | R7 | Fixture: cli-architect; real: outer acceptance |
-| E-AC3 | Refused consent starts nothing and writes no trust setting; required isolation is not downgraded | unknown | NOT RUN | NOT RUN | None recorded here | R7 | Fixture: cli-architect; real: outer acceptance |
-| E-AC4 | Repeated setup overwrites nothing; existing `init`, `project add` and Team behavior pass regression | unknown | NOT RUN | NOT RUN | None recorded here | R7 | Fixture: cli-architect; real: outer acceptance |
-| E-AC5 | Detect Node, Git, repo and runnable test and type-check commands with source and scope; one real pipeline run with two runtimes | unknown | NOT RUN | NOT RUN | None recorded here | R5, R7 | Fixture: cli-architect; real: outer acceptance |
+| E-AC1 | New home and Git repo reach the first Solo run after the needed consent, without hand-written YAML, persona or skill | unknown | NOT RUN | NOT RUN | None recorded here | R7 | Fixture: ai-tools-engineer; real: outer acceptance |
+| E-AC2 | Only Codex, only Claude, both, none, not logged in; the lack of an eligible independent review is shown | unknown | NOT RUN | NOT RUN | None recorded here | R7 | Fixture: ai-tools-engineer; real: outer acceptance |
+| E-AC3 | Refused consent starts nothing and writes no trust setting; required isolation is not downgraded | unknown | NOT RUN | NOT RUN | None recorded here | R7 | Fixture: ai-tools-engineer; real: outer acceptance |
+| E-AC4 | Repeated setup overwrites nothing; existing `init`, `project add` and Team behavior pass regression | unknown | NOT RUN | NOT RUN | None recorded here | R7 | Fixture: ai-tools-engineer; real: outer acceptance |
+| E-AC5 | Detect Node, Git, repo and runnable test and type-check commands with source and scope; one real pipeline run with two runtimes | unknown | NOT RUN | NOT RUN | None recorded here | R5, R7 | Fixture: ai-tools-engineer; real: outer acceptance |
 
 ### F: [#433](https://github.com/gogogohuang/agent-lyceum/issues/433)
 
@@ -107,7 +107,7 @@ v1.0 also needs every row above, repeated with the v1.0 skill and CLI.
 
 ## Notes
 
-1. `npx vitest run test/lyceum-skill-install.test.ts` passed on 2026-12-25 (macOS, Node 22.23.4), against base commit `c4f7085` plus the uncommitted skill files. It uses temporary directories for both hosts and a stand-in for the skill's content. It shows that install, update, going back, removal, changed files, foreign folders, symlinks and interrupted updates behave as described; that a Lyceum home stays byte-identical; and that the CLI in this repository can query a finished run and `resume` it without a follow-up (which prints the stored result) after removal. It does not show that a host finds or triggers the skill, or that new work can be added to a run after removal.
+1. `npx vitest run test/lyceum-skill-install.test.ts` passed on 2026-12-25 (macOS, Node 22.23.4), with 39 tests on `8d964f9` plus the D/H changes. One test copies the integrated skill into a temporary Codex destination and compares `SKILL.md`. It uses temporary directories for both hosts and a stand-in for upgrade tests. It shows that install, update, going back, removal, changed files, foreign folders, symlinks and interrupted updates behave as described; that a Lyceum home stays byte-identical; and that the CLI in this repository can query a finished run and `resume` it without a follow-up (which prints the stored result) after removal. It does not show that a host finds or triggers the skill, or that new work can be added to a run after removal.
 
 ## Runbook
 
@@ -115,17 +115,18 @@ These steps use real models and cost money. Do them only with approval. Use a sc
 
 ```bash
 export AGENT_LYCEUM_HOME="$(mktemp -d)/lyceum-home"
+export LYCEUM_CLI_JSON='["npx","--yes","agent-lyceum@0.84.0"]'
 npx agent-lyceum@0.84.0 init --yes
 ```
 
-Start the host from the same shell so it uses this home. Pin the CLI version you test and write it down: CLI 0.84.0 has no `--version` option. Do every section once per host.
+Start the host from the same shell so it uses this home. Pin the CLI version you test and write it down: CLI 0.84.0 has no `--version` option. Repeat for each host in a disposable account. For v1.0, point both the host and terminal at the candidate CLI. Start R7 with a fresh home and skip the Preview init.
 
 ### R1 Install and trigger
 
 1. `node skills/lyceum/scripts/install.mjs status --host <host>`: expect `installed: false`. If not, stop; do not force.
 2. Run `install`, start the host, and check that `lyceum` is in its list of skills. For Codex, first compare the directory with the official documentation, and record the link and date.
 3. Ask for each of: a new task, a follow-up, progress, a review check, recovery. Record which script was called.
-4. Run `remove`, start a new session and check that the skill is gone.
+4. Run `remove`, start a new session and check that the skill is gone. Reinstall before R2.
 
 ### R2 Normal task
 
@@ -141,12 +142,12 @@ Start the host from the same shell so it uses this home. Pin the CLI version you
 
 ### R3 Refusals
 
-For each case, compare `--task-list --json` before and after. No run may appear.
+For each case, compare `--task-list --json` before and after. Cases 1–4 must start no work.
 
 1. A repository that is not registered.
 2. Two registered projects that both match, or an unclear name.
 3. No runtime CLI on the `PATH`.
-4. Several members, no Solo default, and you answer no to Team.
+4. Several members, no Solo default, and you answer no to Team. Also decline a Team follow-up. Check that no work resumes without consent and that the host passes `--allow-team` to `launch.mjs resume` only after approval.
 5. A request that needs a push or a pull request, which you do not allow: the run may work, but nothing is pushed.
 
 ### R4 Interruption and duplicates

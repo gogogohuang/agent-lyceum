@@ -1,5 +1,6 @@
 import { wokenDispatches, type SessionHandoff, type WakeException } from "./session-continuity.js";
 import fs from "node:fs";
+import { type Delivery, deliveryCollector } from "./delivery-status.js";
 import path from "node:path";
 import { askReplyPath, readAskReply } from "./ask-reply.js";
 import { RESULT_FILE } from "./dispatcher.js";
@@ -192,6 +193,7 @@ export interface QueueItem {
 }
 
 export interface RunReport {
+  delivery?: Delivery;
   solo_agent?: string;
   run_id: string;
   /** Absent on runs from older versions. */
@@ -338,7 +340,7 @@ const shownName = (name: string, slots?: Record<string, string[]>): string => {
 };
 
 /** One run as `status` sees it. Without `project`, liveness falls back to the recorded pid and there is no queue. */
-export function buildRunReport(run: { dir: string; state: RunState }, project?: ResolvedProject, opts: { detail?: boolean; reviews?: { cache: SoloReviewCache; stamp: string } } = {}): RunReport {
+export function buildRunReport(run: { dir: string; state: RunState }, project?: ResolvedProject, opts: { collect?: ReturnType<typeof deliveryCollector>; detail?: boolean; reviews?: { cache: SoloReviewCache; stamp: string } } = {}): RunReport {
   const s = run.state;
   const detail = opts.detail ?? true;
   const live = runIsAlive(s, project) && !s.end_reason;
@@ -410,6 +412,7 @@ export function buildRunReport(run: { dir: string; state: RunState }, project?: 
   if (lastVerify) lastVerifyOf.set(report, lastVerify); // human output only: `status --json` stays as it was
   const override = activeRoundOverride(s);
   if (override) roundOverrideOf.set(report, override);
+  if (project) report.delivery = (opts.collect ?? deliveryCollector(project))(report, s);
   return report;
 }
 
@@ -552,7 +555,8 @@ export function buildStatusReport(base: ResolvedProject, runId?: string, now = D
 export function buildTaskListReport(project: ResolvedProject, cache?: SoloReviewCache): TaskListReport {
   const stamp = cache && reviewStampOf(project);
   const reviews = cache && stamp !== undefined ? { cache, stamp } : undefined;
-  return { schema_version: 1, project: projectInfo(project), runs: listRuns(project, Infinity).map((r) => buildRunReport(r, project, { detail: false, reviews })) };
+  const collect = deliveryCollector(project, stamp);
+  return { schema_version: 1, project: projectInfo(project), runs: listRuns(project, Infinity).map((r) => buildRunReport(r, project, { detail: false, reviews, collect })) };
 }
 
 // ---- text pages ----

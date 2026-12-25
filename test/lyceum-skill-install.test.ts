@@ -200,6 +200,33 @@ describe("skill installer safety", () => {
   const run = (op: string, ...rest: string[]) => call([op, "--host", "claude", "--dest", dest(), ...rest]);
   const deadPid = () => spawnSync(process.execPath, ["-e", ""]).pid;
 
+  it.each(["__proto__", ".DS_Store/notes"])("preserves added files named %s", (name) => {
+    expect(run("install").code).toBe(0);
+    write(path.join(target(), name), "keep");
+    expect(run("remove").json.error?.code).toBe("modified_files");
+    expect(fs.readFileSync(path.join(target(), name), "utf8")).toBe("keep");
+  });
+
+  it("rejects a target containing the Lyceum home even with force", () => {
+    const dir = path.join(target(), "config");
+    write(path.join(dir, "team.yaml"), "keep");
+    expect(call(["remove", "--host", "claude", "--dest", dest(), "--force"], { env: { AGENT_LYCEUM_HOME: dir } }).json.error?.code).toBe("unsafe_target");
+    expect(fs.readFileSync(path.join(dir, "team.yaml"), "utf8")).toBe("keep");
+  });
+
+  it("rejects a symlink in the recovery slot", () => {
+    write(path.join(dest(), WORK, "pid"), String(deadPid()));
+    fs.symlinkSync(source, path.join(dest(), WORK, "old"));
+    expect(run("update").json.error?.code).toBe("unsafe_target");
+    expect(fs.existsSync(target())).toBe(false);
+  });
+
+  it("installs the integrated skill from the checkout", () => {
+    const from = path.dirname(path.dirname(installer));
+    expect(call(["install", "--host", "codex", "--dest", dest()], { from }).code).toBe(0);
+    expect(fs.readFileSync(path.join(target(), "SKILL.md"))).toEqual(fs.readFileSync(path.join(from, "SKILL.md")));
+  });
+
   it("reports usage errors with exit 2", () => {
     for (const args of [[], ["install"], ["install", "--host", "cursor"], ["upgrade", "--host", "claude"], ["install", "--host", "claude", "--nope"], ["install", "--host", "claude", "--dest"]]) {
       expect(call(args)).toMatchObject({ code: 2, json: { ok: false, error: { code: "usage" } } });

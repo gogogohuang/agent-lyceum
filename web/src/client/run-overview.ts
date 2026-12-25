@@ -1,5 +1,5 @@
 import type { Run } from "../types";
-import { awaitsReview } from "./view";
+import { awaitsReview, runLabel } from "./view";
 
 // status --json already emits quota_due_at for a pending resume ticket.
 type OverviewRun = Run & { quota_due_at?: string };
@@ -35,6 +35,10 @@ function currentAndNext(run: OverviewRun, live: "up" | "down"): [Cell, Cell] {
   if (live === "down") return [cell("資料過期 · 目前未知", "SSE 已斷線，顯示最後收到的紀錄"), unknown];
   if (run.state === "running" && run.live === false) {
     return [cell("程序已不存在 · 目前未知", "state=running、live=false"), unknown];
+  }
+  if (run.delivery) {
+    const { detail, next, reason } = run.delivery;
+    return [cell(runLabel(run) + " · " + detail, reason), cell(next.map(n => n.text).join("、"), detail)];
   }
   const active = Object.keys(run.active ?? {});
   const unanswered = run.ask?.unanswered ?? 0;

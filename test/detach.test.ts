@@ -22,6 +22,8 @@ describe("toReceipt", () => {
     expect(seen({})).toBeUndefined();
     expect(seen({ report: { phase: "resolved", run_id: "r1" } })).toBeUndefined();
     expect(seen({ report: { phase: "started", run_id: "r1" } })).toBeUndefined(); // status cannot show it yet
+    expect(seen({ report: { phase: "started", run_id: "r1" }, run: { ...run, run_id: "other" } })).toBeUndefined();
+    expect(seen({ report: { phase: "started", run_id: "other" }, run: { ...run, run_id: "other" }, expired: true })).toMatchObject({ status: "unknown", run_id: "r1" });
   });
 
   it("accepts a started and visible run, whatever it became meanwhile, without calling it completed", () => {
@@ -124,9 +126,10 @@ describe("run/resume --detach --json", { timeout: 60_000 }, () => {
       let err = "";
       child.stdout.on("data", (d) => (out += d));
       child.stderr.on("data", (d) => (err += d));
-      const result = new Promise<{ code: number | null; out: string; err: string; json: any }>((resolve) =>
+      type Output = { pid: number; run_id: string; log: string; status: string; error: { message: string }; run: unknown };
+      const result = new Promise<{ code: number | null; out: string; err: string; json: Output }>((resolve) =>
         child.on("close", (code) => {
-          let json: any;
+          let json = {} as Output;
           try {
             json = JSON.parse(out);
             if (json.pid) pids.add(json.pid);
@@ -167,6 +170,10 @@ describe("run/resume --detach --json", { timeout: 60_000 }, () => {
     await stop(r.json.pid);
     expect(loadRunState(t.runDir(r.json.run_id)).end_reason).toBe("cancelled");
 
+    const slow = await t.detach(["resume", "login"], { ...t.hold, AGENT_LYCEUM_DETACH_TIMEOUT_MS: "1" });
+    expect(slow.json).toMatchObject({ status: "unknown", run_id: r.json.run_id, name: "login" });
+    await stop(slow.json.pid);
+    fs.writeFileSync(t.hold.HOLD, "");
     const resumed = await t.detach(["resume", "login"], { FAKE_MODE: "completed" });
     expect(resumed.code).toBe(0);
     expect(resumed.json).toMatchObject({ status: "accepted", run_id: r.json.run_id, name: "login" });
@@ -225,7 +232,7 @@ describe("run/resume --detach --json", { timeout: 60_000 }, () => {
     expect(nope).toMatchObject({ code: 1, json: { status: "failed", error: { code: "run_not_found" } } });
     expect(ask).toMatchObject({ code: 1, json: { status: "failed", run_id: "20260101-000000", error: { code: "waiting_answer" } } });
 
-    env.editProjectYaml((y) => y.replace(/^lead:.*$/m, "lead: nobody"));
+    env.editProjectYaml((y) => y.replace("  lead: lead", "  lead: nobody"));
     const bad = await t.detach(["run", "x"]);
     expect(bad.code).toBe(1);
     expect(bad.json).toMatchObject({ ok: false, status: "failed", project: "demo" });
@@ -239,6 +246,7 @@ describe("run/resume --detach --json", { timeout: 60_000 }, () => {
     const cases = [
       ["run", "x", "-p", "demo", "--json"],
       ["resume", "-p", "demo", "--json"],
+      ["resume", "-p", "demo", "--detach", "--json"],
       ["resume", "-p", "demo", "--detach", "--json", "--answer"],
       ["resume", "x", "-p", "demo", "--detach", "--json", "--wait-quota"],
       ["resume", "x", "-p", "demo", "--detach", "--json", "--cancel-quota"],

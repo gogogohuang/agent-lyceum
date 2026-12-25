@@ -9,6 +9,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { atomicWrite } from "./fs-util.js";
+import { NAME_RE } from "./paths.js";
 import { lockHolderAlive, pidStartFrom, withMutexFile, writerPs } from "./project-lock.js";
 import { maskCredentials } from "./redaction.js";
 import { newRunId } from "./run-store.js";
@@ -39,7 +40,7 @@ export interface Launch {
   command: "run" | "resume";
   home: string;
   project: string;
-  /** Known before the start for `run`; for `resume` once the detached process found the run. */
+  /** Chosen or resolved before spawning, including when resuming by name. */
   run_id: string | null;
   name: string | null;
   pid: number | null;
@@ -96,13 +97,15 @@ export function refusal(at: { home: string; project: string | null }, error: { c
 
 /** What the caller can be told from what was seen so far; undefined = keep waiting. */
 export function toReceipt(launch: Launch, seen: Observation): DetachReceipt | undefined {
-  const { report, run, exit } = seen;
+  const { exit } = seen;
+  const report = seen.report?.run_id && seen.report.run_id !== launch.run_id ? undefined : seen.report;
+  const run = seen.run?.run_id === report?.run_id ? seen.run : undefined;
   const look = (id: string) => commandLine(launch, "status", "--task-id", id, "--json");
   const refuse = (status: "failed" | "lock_conflict" | "cancelled" | "unknown", runId: string | null, error: { code: string; message: string; run_id?: string }, next: string[]): DetachReceipt => ({
     schema_version: 1, ok: false, status, home: launch.home, project: launch.project, run_id: runId, name: run?.name ?? launch.name, error, next, pid: launch.pid, log: launch.log,
   });
   // A new run that never saved its state is not there to be looked up; a resumed one always is.
-  const runId = run?.run_id ?? (launch.command === "resume" ? (report?.run_id ?? null) : null);
+  const runId = run?.run_id ?? (launch.command === "resume" ? launch.run_id : null);
 
   if (seen.spawnError !== undefined) return refuse("failed", runId, { code: "spawn_failed", message: `The background process could not be started: ${seen.spawnError}` }, []);
   if (report?.phase === "failed") {
@@ -165,6 +168,7 @@ export interface DetachOptions {
   /** The project's home, where the log and the report go. */
   root: string;
   name?: string;
+  resumeId?: string;
   /** This CLI's entry file, started again with the arguments of this process. */
   cliFile: string;
   /** Read a run the way `status` does; undefined while it cannot be read. */
@@ -180,13 +184,13 @@ export async function launchDetached(o: DetachOptions): Promise<{ receipt: Detac
   const log = path.join(dir, `${o.command}-${id}.log`);
   const seen: Observation = { interrupted: false, expired: false };
   const configured = Number(process.env[TIMEOUT_ENV]);
-  let deadline = Date.now() + (configured > 0 ? configured : START_TIMEOUT_MS);
+  let deadline = Date.now() + (Number.isFinite(configured) && configured > 0 ? configured : START_TIMEOUT_MS);
 
   const fd = fs.openSync(log, "wx", 0o600);
   const child = spawn(process.execPath, [...process.execArgv, o.cliFile, ...process.argv.slice(2)], {
     detached: true, // its own session: neither the caller's exit nor its terminal reaches it
     stdio: ["ignore", fd, fd],
-    env: { ...process.env, [CHILD_ENV]: JSON.stringify({ report: reportFile, run_id: id }) },
+    env: { ...process.env, [CHILD_ENV]: JSON.stringify({ report: reportFile, run_id: o.resumeId ?? id }) },
   });
   fs.closeSync(fd);
   child.on("error", (e) => (seen.spawnError = e.message));
@@ -201,12 +205,13 @@ export async function launchDetached(o: DetachOptions): Promise<{ receipt: Detac
   const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
   for (const s of signals) process.on(s, onSignal);
 
-  const launch: Launch = { command: o.command, home: o.home, project: o.project, run_id: o.command === "run" ? id : null, name: o.name ?? null, pid: child.pid ?? null, log };
+  const launch: Launch = { command: o.command, home: o.home, project: o.project, run_id: o.resumeId ?? id, name: o.name ?? null, pid: child.pid ?? null, log };
   for (;;) {
     // The order matters: what is read after the exit (or the deadline) was noticed is final.
     const now: Observation = { ...seen, expired: Date.now() >= deadline };
     now.report = readReport(reportFile);
-    if (now.report?.phase === "started" || (now.report?.run_id && now.exit)) now.run = o.readRun(now.report.run_id!);
+    const reported = now.report?.run_id;
+    if (reported && reported === launch.run_id && NAME_RE.test(reported) && (now.report?.phase === "started" || now.exit)) now.run = o.readRun(reported);
     if (now.exit) now.logTail = readTail(log);
     const receipt = toReceipt(launch, now);
     if (receipt) {
@@ -219,7 +224,7 @@ export async function launchDetached(o: DetachOptions): Promise<{ receipt: Detac
 
 /** The detached process's side of the start. */
 export interface DetachChild {
-  /** The id the caller was given for a new run. */
+  /** The id assigned by the parent, including the pinned resume target. */
   readonly runId: string;
   /** Which run this is about; before anything is locked. */
   resolved(runId: string): void;

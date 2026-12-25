@@ -1,0 +1,8 @@
+# First Solo project
+
+Use Node 22+, Git and a repository with a commit. Run from the outer host. Keep the same absolute home and repo throughout.
+
+1. Use `node scripts/setup.mjs detect --home <home> --dir <repo> --name <project>`. This previews `init --preset simple --dry-run --json`. It creates no project. If unsupported, upgrade to a CLI with the preset or use Preview on a registered project.
+2. Show the repo root, installed and signed-in status, runtime sources, developer, reviewer, limits and verification commands. Unknown login needs confirmation through the runtime's login tools followed by detection again. No generation is needed. Use `--developer codex --reviewer claude-code`, the reverse, or `--reviewer none` and repeat detection for the chosen pair. Explicitly disclose missing independent review.
+3. Explain that trust is home-wide. Without OS read isolation, agents and reviewers can read other projects, memory and credentials available to the account and send data to their providers. Verify commands run repository code outside the sandbox. Inspect the scripts and lifecycle hooks. Ask for approval of those commands, the roles and access. If declined, stop. Keep isolation when required. For existing homes without consent, let the owner choose explicit trust in team.yaml or configure isolation manually. Never edit existing settings here.
+4. Only with approval use `node scripts/setup.mjs apply --home <home> --dir <repo> --name <project> --developer codex --reviewer claude-code --accept-runtime-access`, substituting the confirmed choices. This registers the project and starts nothing. Do not retry an existing project. Resolve it and use references/run.md for the first authorized Solo task. Check actual review evidence separately.

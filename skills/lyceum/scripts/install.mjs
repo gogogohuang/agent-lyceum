@@ -17,8 +17,6 @@ const WORK = '.lyceum-skill-work'
 const OPS = ['install', 'update', 'remove', 'status']
 const HOST_DIRS = { claude: ['.claude', 'skills'], codex: ['.agents', 'skills'] }
 const USAGE = 'install.mjs install|update|remove|status --host claude|codex [--dest <skills dir>] [--dry-run] [--force]'
-/** Written by Finder, never by a person. */
-const IGNORED = new Set(['.DS_Store'])
 
 const SOURCE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -82,14 +80,17 @@ function checkPaths(dest, target) {
     if (st && !st.isDirectory()) throw new Refusal('unsafe_target', `${p} is not a directory`)
   }
   const lyceum = path.resolve(process.env.AGENT_LYCEUM_HOME || path.join(home, 'agent-lyceum-config'))
+  for (const slot of [target, path.join(dest, WORK)]) {
+    if (inside(realish(lyceum), realish(slot))) throw new Refusal('unsafe_target', `${slot} contains the Lyceum home`)
+  }
   if (inside(realish(dest), realish(lyceum))) throw new Refusal('unsafe_target', `${dest} is inside the Lyceum home, whose skills are given to workers; this skill is for the outer host only`)
 }
 
 /** Relative path -> sha256, or the entry type for anything that is not a regular file. Links are never followed. */
-function hashTree(dir, prefix = '', out = {}) {
+function hashTree(dir, prefix = '', out = Object.create(null)) {
   for (const e of fs.readdirSync(path.join(dir, prefix), { withFileTypes: true })) {
     const rel = prefix ? `${prefix}/${e.name}` : e.name
-    if (IGNORED.has(e.name) || rel === MANIFEST) continue
+    if (rel === MANIFEST) continue
     if (e.isDirectory()) hashTree(dir, rel, out)
     else if (e.isFile()) out[rel] = createHash('sha256').update(fs.readFileSync(path.join(dir, rel))).digest('hex')
     else out[rel] = e.isSymbolicLink() ? 'symlink' : 'special'
@@ -176,6 +177,11 @@ function withLock(dest, target, fn) {
     const pid = Number(lstat(path.join(work, 'pid'))?.isFile() ? fs.readFileSync(path.join(work, 'pid'), 'utf8') : NaN)
     if (!Number.isInteger(pid) || pid <= 0) throw new Refusal('unsafe_target', `${work} was not made by this installer; check it and remove it yourself`)
     if (alive(pid)) throw new Refusal('install_busy', `another installer (pid ${pid}) is working in ${dest}`, { next: ['Wait for it to end and try again.'] })
+    for (const entry of fs.readdirSync(work)) {
+      if (entry !== 'pid' && (!['old', 'new', 'removed'].includes(entry) || !lstat(path.join(work, entry))?.isDirectory())) {
+        throw new Refusal('unsafe_target', `Unexpected recovery entry in ${work}: ${entry}`)
+      }
+    }
     // Killed between the two renames: the previous version is complete in `old`.
     if (!lstat(target) && lstat(old)) fs.renameSync(old, target)
     fs.rmSync(work, { recursive: true, force: true })

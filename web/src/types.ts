@@ -32,7 +32,21 @@ export type Wake = {
 
 export type Step = { text: string; done: boolean };
 
+export type Delivery = {
+  state: "running" | "waiting" | "blocked" | "in_review" | "deliverable" | "stopped";
+  reason: string;
+  detail: string;
+  next: { text: string; command?: string[] }[];
+  evidence: {
+    verification: "passed" | "failed" | "missing" | "stale" | "not_configured" | "unknown";
+    review: "passed" | "changes_requested" | "failed" | "exhausted" | "missing" | "stale" | "not_required" | "unknown";
+    gate: "passed" | "rejected" | "not_required" | "unknown";
+    head?: string;
+  };
+};
+
 export type Run = {
+  delivery?: Delivery;
   run_id: string;
   name?: string;
   tidy?: boolean;
