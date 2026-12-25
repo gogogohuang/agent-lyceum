@@ -113,8 +113,12 @@ bash "$scripts/report-flaky.sh" "$box/flaky" > /dev/null
 bash "$scripts/report-flaky.sh" "$box/absent" > /dev/null
 [[ ! -e "$box/comments" ]] || fail "flaky: nothing to report"
 mkdir "$box/flaky/flaky-Linux-node22-attempt1"
-echo test/a.test.ts > "$box/flaky/flaky-Linux-node22-attempt1/flaky-tests.txt"
+echo test/a.test.ts > "$box/flaky/flaky-Linux-node22-attempt1/flaky-Linux-node22-attempt1.txt"
 bash "$scripts/report-flaky.sh" "$box/flaky" > /dev/null
 bash "$scripts/report-flaky.sh" "$box/flaky" > /dev/null
 [[ "$(grep -c '^7 - `test/a.test.ts` (Linux-node22-attempt1)$' "$box/comments")" == 2 ]] || fail "flaky: comment"
+# A single artifact is unpacked without its own directory.
+mkdir "$box/one" && echo test/b.test.ts > "$box/one/flaky-macOS-node22-attempt1.txt"
+bash "$scripts/report-flaky.sh" "$box/one" > /dev/null
+grep -q '^7 - `test/b.test.ts` (macOS-node22-attempt1)$' "$box/comments" || fail "flaky: one artifact"
 echo "release scripts ok"

@@ -3,8 +3,9 @@
 # Usage: report-flaky.sh <dir with the downloaded flaky-* artifacts>
 set -euo pipefail
 mkdir -p "$1" # absent when no job uploaded a list
-list=$(find "$1" -name flaky-tests.txt -print0 | while IFS= read -r -d '' file; do
-  job=$(basename "$(dirname "$file")")
+# Each file is named after its job: download-artifact makes no directory when only one artifact matches.
+list=$(find "$1" -name 'flaky-*.txt' -print0 | while IFS= read -r -d '' file; do
+  job=$(basename "$file" .txt)
   sed "s|.*|- \`&\` (${job#flaky-})|" "$file"
 done | sort -u)
 [[ -n "$list" ]] || { echo "No flaky tests in this run"; exit 0; }

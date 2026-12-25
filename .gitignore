@@ -8,7 +8,7 @@ npm-debug.log*
 .vitest-cache/
 coverage/
 *.tsbuildinfo
-flaky-tests.txt
+flaky-*.txt
 
 # packaging
 *.tgz

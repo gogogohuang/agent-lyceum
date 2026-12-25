@@ -39,10 +39,13 @@ runs:
       shell: bash
       run: bash scripts/test-macos.sh
     - if: always() && hashFiles('flaky-tests.txt') != ''
+      shell: bash
+      run: mv flaky-tests.txt "flaky-$RUNNER_OS-node${{ inputs.node }}-attempt$GITHUB_RUN_ATTEMPT.txt"
+    - if: always() && hashFiles('flaky-*.txt') != ''
       uses: actions/upload-artifact@v7
       with:
         name: flaky-${{ runner.os }}-node${{ inputs.node }}-attempt${{ github.run_attempt }}
-        path: flaky-tests.txt
+        path: flaky-*.txt
     - shell: bash
       run: pnpm run check:pack # `pnpm install` already ran `prepare`, which builds
     - if: inputs.platform-only != 'true'

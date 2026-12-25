@@ -105,6 +105,7 @@ jobs:
           name: package
           path: agent-lyceum-*.tgz
           if-no-files-found: error
+          overwrite: true # 「Re-run all jobs」時同名檔案已存在
 
   publish:
     needs: [plan, linux, macos, package]
