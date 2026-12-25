@@ -153,7 +153,7 @@ Solo runs without the pipeline use the assigned role and load task and follow-up
 
 New Solo pipeline runs keep private, masked recovery snapshots of implementation and review inputs in the run directory. Protect the entire directory, including the key. Resume checks requirements, permissions, recorded reviews and checkpoint evidence. Use a follow-up for new instructions. `eval tasks` reports recovery coverage. Clear removes the snapshots and keeps an expired metadata index outside tidy. See [recovery and retention](specs/38-solo-recovery.md).
 
-1. **classify and assemble.** The first writable wake saves the selection and baseline to `runs/<id>/plan.json` and any model reply to `plan.raw.txt`. Each wake loads persona, skills and memory afresh. Task and follow-up `persona:` and `skills:` directives take precedence. On `resume`, the classify event records `reused: true` and the plan stays unchanged.
+1. **classify and assemble.** The first writable wake saves the selection and baseline to `runs/<id>/plan.json` and any model reply to `plan.raw.txt`. Each wake loads persona, skills and memory afresh. Task and follow-up `persona:` and `skills:` directives take precedence. On `resume`, the classify event records `reused: true` and the plan stays unchanged. The plan can also rule out a memory, domain note or skill it judges irrelevant: `choice.exclude` holds its `id`, `source` and `reason`. An excluded item is not loaded, and the manifest keeps it with `shown: false` and `exclusion: { stage: "plan", reason }`, also in a later wake whose search no longer finds it. A skill the task names is always loaded. Exclusions end when a follow-up brings other work; a review fix keeps them.
 2. **implement.** The agent works and sends `done`. The `verify` commands run before the report is accepted, as for any run. The agent does not commit (the Codex sandbox refuses writes to the shared `.git`): the dispatcher commits its files when the run ends, and the review reads that commit. If a solo report is not `completed` and mentions a refused Git write, it goes back once so the agent can say whether anything else is left. The next report stands: `completed` still has to pass `verify` and the review, and `partial` stays `partial` without a review.
 3. **review.** The configured `solo.pipeline.reviewer` (read-only, a fresh instance; on a runtime outside the set of writing runtimes) reviews the exact head. At most `max_review_rounds` reviews (1 or 2, default 2).
 4. **fix.** Only blocking findings within the acceptance criteria go to the implementer. After the review budget is spent, a human takes over.
@@ -232,7 +232,7 @@ lyceum:
 Compare each invoice with its original payment.
 ```
 
-All header fields are optional. The CLI ignores previous external rules. Before use, restrict shared Skills in their own headers or move them into project folders. Unknown keys in the header or in `lyceum` invalidate the Skill. Role inference and the classifier use `description` or the first paragraph. Omit `projects` for all projects within the folder’s scope. Optional `keywords` match literal substrings in the task or current mail, ignoring case (1–64 strings of 2–100 characters). Ordinary Solo, pipeline Solo and Team members load a match once, including when task front matter or `persona.yaml` also requests `skills: [reconcile]`. Explicit names cannot override project restrictions. Independent review uses requirements and changed paths and always requires the Skill’s `reviewers` grant, including for a review Persona. Omission grants no reviewer access. Team coordinators only get domain notes. Calls, tidy and pinned review-target wakes skip automatic shared knowledge.
+All header fields are optional. The CLI ignores previous external rules. Before use, restrict shared Skills in their own headers or move them into project folders. Unknown keys in the header or in `lyceum` invalidate the Skill. Role inference and the classifier use `description` or the first paragraph. Omit `projects` for all projects within the folder’s scope. Optional `keywords` match literal substrings in the task or current mail, ignoring case (1–64 strings of 2–100 characters). Ordinary Solo, pipeline Solo and Team members load a match once, including when task front matter or `persona.yaml` also requests `skills: [reconcile]`. Explicit names cannot override project restrictions. Independent review uses requirements and changed paths and always requires the Skill’s `reviewers` grant, including for a review Persona. Omission grants no reviewer access. Add `needs: [diff]` under `lyceum` to a Skill that reviews a change: a read-only Solo task that mentions no change to look at, or says there is none (`no diff`, `無 diff`), does not load it, and the manifest gives the reason. After a follow-up, its text decides instead of the original task's; there, words such as “your changes” also name a change. A review fix always loads it. A Skill that only looks like a change review, or one the task names itself, is loaded with a note that there is no diff. Team coordinators only get domain notes. Calls, tidy and pinned review-target wakes skip automatic shared knowledge.
 
 Discovery stops before a directory would exceed 128 entries. Explicit names still resolve. Use plain names starting with a letter or digit followed by letters, digits, underscores or hyphens. Match folder spelling exactly, including case. Symlinks, multiply linked SKILL.md files and invalid headers are skipped. Native requests use a 16 KiB cap with a truncation notice and a directory reference for nearby scripts. Optional keyword matches skip oversized files.
 
@@ -249,6 +249,8 @@ Add `domains/billing/refunds.md` containing “Refund invoices require a payment
 Keyword matches and retrieved notes compete for `dispatcher.max_optional_bytes`. Check `shown`, `dropped` and warnings in the assembly manifest or `stages/knowledge-r<round>/<agent>/context-manifest.json`, and `included` and `skipped` for reviews. Inclusion records prompt delivery only. Run `npm run build` once, then `node scripts/check-knowledge.mjs` for a disposable three-project exercise with simulated model responses.
 
 **Records.** `runs/<id>/stages/assemble-r<wake>/context-manifest.json` holds the instruction files, the chosen persona, the skills, every candidate's scores, the memory found (with hashes) and a hash of the context. Each item says whether the agent was shown it (`shown`): `true` when it is in the prompt; `false` when the context selector dropped it (for `dispatcher.max_optional_bytes`); `null` for the repo's `AGENTS.md` and `CLAUDE.md`, which the runtime loads itself and lyceum cannot confirm. `dropped` lists every id the selector dropped (items and provider blocks alike), and `context_sha256` covers the items not dropped plus that list. The manifest is written once per wake, after the selector has run, through a temporary file and a rename, so it never claims content that was not sent; if it cannot be written the `assemble` end event carries `manifest_error` and the run goes on. Retries and fallbacks inside a wake reuse that wake's manifest, and a resumed run assembles again from the current config. A wake that was interrupted before it started leaves a manifest that the next assemble of the same round overwrites: the `assemble` end event whose `context_sha256` matches the file is the live one. Only hashes and sizes are retained for item content. `log.jsonl` gets `stage-start` and `stage-end` events (`schema_version: 1`; the `assemble` end event also lists `skills`, `missing_skills`, `dropped` (everything the selector dropped, including provider blocks) and `context_sha256`, `stage` = `classify`, `assemble`, `review`, `fix` or `pipeline`). [`export`](#export) prints them.
+
+**Per-call record.** Every wake attempt of a run adds one line to `runs/<id>/context-calls.jsonl`, with or without recovery and with or without the pipeline. It lists each source with its `id`, `version` (sha256 of the whole source), whether it was `selected`, and whether the final request carried it (`sent`: `full`, `partial`, `none` or `unknown`). Whatever was not selected, dropped or cut also has a `stage` and a `reason`. `phase` is `start` for the agent's first wake and `during` for later ones. `verdict` is `fail` when a required source was cut or lost, or the agent read one it has no grant for, and `unknown` when delivery cannot be confirmed. A `fail` also writes `context-required-lost` or `context-unauthorized-lookup` to `log.jsonl`; it does not stop the run. When the sources could not all be collected, the record says why in `incomplete` and never passes. The file holds no source text. What the model received is always `unknown`, as is delivery of the repo's `AGENTS.md` and `CLAUDE.md`. `runtime_lookups` is what the agent did by itself, as far as the runtime reports it; only Codex does. `events` has one entry per tool call, in order and never merged: its `item`, `thread` and `turn`, the places of its start and end in one count (`started`, `completed`), and the context files it read, with version, scope and whether they are `authorized`. `state` is `resolved` only for a plain `cat` of absolute paths whose whole content came out, or a tool that reads no file; `npm test` is `unresolved`, a call without an end `unfinished`. `returned: full` means the tool gave the whole file back, not that the model got it: Codex does not report the model requests inside a turn, so `next_request` is always `unknown`. `coverage` is `reported` only with valid events from the first turn to the end of the process, `partial` when some may be missing (`gaps` says why: an unreadable line, an unknown event, a failed or unfinished turn, a timeout), and `opaque` without any valid event, as always for Claude and Cursor. The classifier, the independent reviewer and `call` are not in this file. [`eval selection`](#eval-selection) reads it.
 
 **Patch base.** When the task branch merged the base branch in, `lead.patch`, the file count and the diff the reviewer sees start at the merge base with the base ref, so commits that came in with the merge are not counted as the agent's work. `result_branch.base` is unchanged and `result_branch.patch_base` is set when it differs.
 
@@ -486,7 +488,7 @@ Prints the stage records of one run as JSON Lines on stdout, for evaluation and 
 
 ## eval
 
-**Usage:** `eval trend [-p name] [--playbook type] [--window n] [--json]` · `eval changes [-p name] [--playbook type] [--window n] [--json]` · `eval wakes [-p name] [--playbook type] [--window n] [--run id] [--json]` · `eval context [-p name] [--playbook type] [--window n] [--run id] [--json]` · `eval tasks [-p name] [--window n] [--run id] [--json]`
+**Usage:** `eval trend [-p name] [--playbook type] [--window n] [--json]` · `eval changes [-p name] [--playbook type] [--window n] [--json]` · `eval wakes [-p name] [--playbook type] [--window n] [--run id] [--json]` · `eval context [-p name] [--playbook type] [--window n] [--run id] [--json]` · `eval tasks [-p name] [--window n] [--run id] [--json]` · `eval selection --cases file [-p name] [--json]`
 
 Reads the runs of a project and compares them. Every eval subcommand only reads: they never write to `runs/`.
 
@@ -511,6 +513,49 @@ Reads the runs of a project and compares them. Every eval subcommand only reads:
 Reads existing records and selects the latest n matching solo runs. Each playbook group shows declared agreement, confidence, differences from baseline, completion rates, rounds, send-backs and tokens. Configuration comparisons use plan-origin choices only. The report includes review quality, stage usage and time, plus context counts, bytes and drops by kind. Review costs cover recorded calls only and are marked `partial`. Missing values show as `n/a`. The report separates `unclassified` and marks groups smaller than five with `樣本不足`. Comparisons show correlation only.
 
 Solo counts implementation tasks only. It excludes tidy and review-only runs before applying the window and counts each v2 review ID once per task. `nextPassRate` describes second verdicts after an initial return, without checking delivery eligibility. `manifestCoverage` compares readable, matching context manifests with distinct wake rounds, including pending active rounds left by a stopped run. A recorded wake takes precedence over an active entry for the same round. Live runs remain excluded. Gaps list the run, round and reason. Legacy runs may have no manifests. A missing first round excludes the run from the plan comparison.
+
+### eval selection
+
+`eval selection --cases file [-p name] [--json]`
+
+Checks labelled cases against the [per-call records](#solo-pipeline): did each call get the sources it should, and none it should not? It makes no model call. A case names a recorded call and labels its sources:
+
+```json
+{
+  "schema_version": 1,
+  "matrix": [
+    { "workdir": "shop", "task_type": "bugfix", "phase": "start", "min": 50 },
+    { "workdir": "blog", "task_type": "feature", "phase": "during", "min": 50 }
+  ],
+  "cases": [{
+    "id": "shop-refund-1", "set": "holdout", "workdir": "shop", "task_type": "bugfix", "phase": "start",
+    "evidence": "labelled by hand before the run was read",
+    "run": "20261225T010203004Z", "call": "<call from context-calls.jsonl>",
+    "expect": [{ "id": "common:COMMON.md", "version": "<sha256>", "must": true }],
+    "forbid": [{ "id": "domain:billing:refunds", "why": "irrelevant" }]
+  }]
+}
+```
+
+- `expect` also takes the `scope` a memory or skill must come from, and `"via": "lookup"` for one the agent has to read by itself during the call.
+- `why` is `irrelevant`, `scope` or `unauthorized`. `observed` replaces `run` and `call` when the record is not at hand; a `holdout` case must name a recorded call.
+- A case is an error when a source is missed, wrongly loaded, or has another version or scope. A cut source counts as missed. A forbidden source that was selected is an error even if the budget then dropped it.
+- A case is `unknown`, never correct, when it names no `must` source, its record is missing or incomplete, delivery, a version or a scope is not confirmed, or a selected or looked-up memory, skill or persona has no label.
+- Labels only add requirements. Whatever the call's own record lists as failed blocks, also when the case labels that source `forbid`, `lookup`, or not at all.
+- What cannot be seen also makes it `unknown`: every Claude and Cursor call, and every Codex call that used a tool, as the model requests after it are not reported. A `"via": "lookup"` source can therefore be wrong or unknown today, never correct. A repo with `AGENTS.md` or `CLAUDE.md` is `unknown` too. In practice few real calls can be judged correct.
+- `matrix` is what the `holdout` cases must cover. Fix it before the evaluation: at least 2 workdirs, 2 task types and both phases, each cell with its own `min`. Only cases that are not `unknown` count toward a cell, and a `holdout` case outside the matrix is refused. The report gives the `sha256` of the matrix, so that you can compare it with the one you fixed; it cannot prove when that was.
+- The 95% upper bound is given twice: for confirmed errors only, and with every unknown counted as an error.
+- Each error type is reported with its own denominator, errors also by stage (`selection`, `delivery`, `lookup`), and cases by set, workdir, task type and phase. `with_unknown` counts every case with something unconfirmed, those with an error included.
+
+| Status | Meaning |
+|---|---|
+| `blocked` | an unauthorized load, or a must-read that did not arrive whole and in the right version, in any case |
+| `insufficient` | fewer than 100 `holdout` cases, no `matrix`, or a part of it not covered |
+| `above-target` | more than 1% of the `holdout` cases are errors |
+| `undecided` | errors and `unknown` cases together exceed 1% |
+| `within-target` | errors and `unknown` cases together are at most 1% |
+
+The exit code is `0` only for `within-target`. The report also gives the one-sided 95% upper bound of the error rate; 100 cases without an error still allow 3%.
 
 ### eval tasks
 

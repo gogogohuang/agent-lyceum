@@ -126,7 +126,8 @@ it("compares actual CLI, SDK, core candidates and nonpipeline wake before prompt
   expect(prompts).toHaveLength(1);
   const wake = calls[0]!;
   expect(wake.query).toBe(query);
-  expect(wake.settings).toEqual(defaults);
+  // The wake looks 10 further down the ranking, only to record what was not selected (#290). It still delivers `defaults.topK`.
+  expect(wake.settings).toEqual({ ...defaults, topK: defaults.topK + 10 });
   expect(wake.injected).toBe(false);
   expect(wake.scopes).toBeUndefined();
   expect(wake.roots).toEqual([

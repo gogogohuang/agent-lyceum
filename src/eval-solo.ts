@@ -116,7 +116,7 @@ function histogram(values: string[]) {
 }
 function group(playbook: string, runs: SoloRun[], ledger: Ledger) {
   const gaps: ManifestGap[] = [];
-  const loaded: Record<string, { items: number; bytes: number; dropped: number }> = {};
+  const loaded: Record<string, { items: number; bytes: number; dropped: number; excluded?: number }> = {};
   const personas: string[] = [],
     missingSkills: string[] = [],
     reasons: string[] = [],
@@ -165,6 +165,11 @@ function group(playbook: string, runs: SoloRun[], ledger: Ledger) {
       for (const item of m.items) {
         const row = loaded[item.kind] ?? { items: 0, bytes: 0, dropped: 0 };
         loaded[item.kind] = row;
+        // Left out on purpose: neither loaded nor dropped by the budget.
+        if (item.exclusion) {
+          row.excluded = (row.excluded ?? 0) + 1;
+          continue;
+        }
         row.items++;
         row.bytes += item.bytes;
         if (item.shown === false) row.dropped++;
@@ -180,7 +185,7 @@ function group(playbook: string, runs: SoloRun[], ledger: Ledger) {
     if (items.length !== first.items.length) continue;
     const explicit = new Set(items.filter((x) => x.origin === "directive").map((x) => x.id));
     const skills = items
-      .filter((x) => x.origin === "plan" && x.kind === "skill")
+      .filter((x) => x.origin === "plan" && x.kind === "skill" && !x.exclusion)
       .map((x) => x.id.slice(6))
       .sort();
     const baseline = plan.baseline.skills.filter((name) => !explicit.has("skill:" + name)).sort();

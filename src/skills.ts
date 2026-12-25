@@ -1,5 +1,7 @@
 import { parse } from "yaml";
 import { z } from "zod";
+import type { Exclusion } from "./context-manifest.js";
+import type { PlanExclusion } from "./plan.js";
 import { NAME_RE } from "./paths.js";
 import { isRealDir, readRegularFileCappedNoFollow } from "./fs-util.js";
 import fs from "node:fs";
@@ -26,6 +28,10 @@ export interface ResolvedSkill {
   file: string;
   text: string;
   truncated: boolean;
+  /** `declared`: its header says `lyceum: {needs: [diff]}`. `inferred`: its name and summary only read like a review of changes. */
+  needsDiff?: "declared" | "inferred";
+  /** Set when it is loaded for a task that has no diff: the prompt says so. */
+  noDiff?: true;
 }
 export interface ResolvedSkills {
   found: ResolvedSkill[];
@@ -45,10 +51,41 @@ const header = z.object({
     projects: names.min(1).optional(),
     reviewers: names.optional(),
     keywords: z.array(z.string().trim().min(2).max(100)).min(1).max(64).optional(),
+    needs: z.array(z.enum(["diff"])).optional(),
   }).strict().optional(),
 }).strict();
 
-function metadata(text: string, root: SkillRoot) {
+const looksLikeReview = (text: string) =>
+  /\breview|審查/i.test(text) && /\b(?:diffs?|changes?|pull requests?|PRs?|commits?|patch(?:es)?|code|tests?)\b|變更|改動|差異|測試|程式碼/i.test(text);
+
+/** Shown with a review skill loaded for a read-only task (#290). */
+export const NO_DIFF_NOTE = "[no diff: this task is read-only and has no change to review; skip the steps that need one]";
+
+export interface SkillGate {
+  exclude?: readonly PlanExclusion[];
+  /** The task is read-only and names no change to look at. */
+  noDiff?: boolean;
+}
+
+/**
+ * Apply a plan's exclusions and a read-only task's missing diff. A skill the task names is always loaded. A skill that declares it needs
+ * a diff is left out without one; one that only reads like a review is a guess, so it is loaded with a note instead.
+ */
+export function gateSkills<T extends ResolvedSkill>(skills: readonly T[], explicit: readonly string[], gate: SkillGate) {
+  const loaded: T[] = [];
+  const excluded: { skill: T; exclusion: Exclusion }[] = [];
+  for (const skill of skills) {
+    const named = explicit.includes(skill.name);
+    const planned = gate.exclude?.find((e) => e.source === skill.file);
+    if (planned && !named) excluded.push({ skill, exclusion: { stage: "plan", reason: planned.reason } });
+    else if (gate.noDiff && skill.needsDiff === "declared" && !named) {
+      excluded.push({ skill, exclusion: { stage: "task", reason: "the task is read-only and has no diff to review" } });
+    } else loaded.push(gate.noDiff && skill.needsDiff ? { ...skill, noDiff: true } : skill);
+  }
+  return { loaded, excluded };
+}
+
+function metadata(text: string, root: SkillRoot, file: string) {
   const trimmed = text.trim();
   const block = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(trimmed);
   if (!block && /^---(?:\s|$)/.test(trimmed)) throw Error();
@@ -57,7 +94,10 @@ function metadata(text: string, root: SkillRoot) {
   if (policy?.projects && (!root.project || !policy.projects.includes(root.project))) return;
   if (root.reviewer !== undefined && !policy?.reviewers?.includes(root.reviewer)) return;
   const body = trimmed.slice(block?.[0].length ?? 0).trim();
-  return { summary: (meta.description ?? body.split(/\n\s*\n/, 1)[0]!).slice(0, 512), keywords: policy?.keywords ?? [] };
+  const summary = (meta.description ?? body.split(/\n\s*\n/, 1)[0]!).slice(0, 512);
+  const title = path.basename(path.dirname(file)).replaceAll("-", " ");
+  const needsDiff = policy?.needs?.includes("diff") ? "declared" as const : looksLikeReview(`${title} ${summary}`) ? "inferred" as const : undefined;
+  return { summary, keywords: policy?.keywords ?? [], ...(needsDiff ? { needsDiff } : {}) };
 }
 
 /** Cuts `text` so its UTF-8 form fits `max` bytes (bad bytes decode to a 3-byte replacement character, so the bytes read are not the bytes kept). */
@@ -104,7 +144,7 @@ export function resolveSkills(names: readonly string[], roots: readonly SkillRoo
           if (path.basename(fs.realpathSync.native(dir)) !== name) break;
           const read = readCapped(file);
           if (!read) throw Error();
-          const meta = metadata(read.text, r);
+          const meta = metadata(read.text, r, file);
           if (meta) hit = { name, scope: r.scope, dir, file, ...read, ...meta };
         } catch {
           r.warnings?.push("Invalid or unreadable " + r.scope + " SKILL.md");

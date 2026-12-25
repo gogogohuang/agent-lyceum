@@ -243,6 +243,7 @@ export function runInvocation(inv: Invocation, opts: RunnerOptions): Promise<Wak
         else if (line) onLine(line);
       }
       if (skipping || text.length > MAX_LINE_BYTES) {
+        if (!skipping) parser.skipped?.();
         skipping = true; // drop the rest of an enormous line
       } else partial = text;
     });

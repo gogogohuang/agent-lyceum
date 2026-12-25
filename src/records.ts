@@ -158,7 +158,7 @@ function newestFirst(records: ProjectRecord[]): ProjectRecord[] {
   return [...records].sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
 }
 
-function renderEntry(r: ProjectRecord): string {
+export function renderEntry(r: ProjectRecord): string {
   return `## ${r.title} [${r.id}]${r.body ? `\n${r.body}` : ""}`;
 }
 

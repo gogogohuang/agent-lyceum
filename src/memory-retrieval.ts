@@ -98,3 +98,14 @@ export function retrieveMemory(
 ): MemoryRetrievalResult {
   return retrieveMemoryImpl(query, agent, settings, deps, extra, scopes);
 }
+
+/** How many matches past the top K are looked at, only to record that they were not selected. */
+const NEAR_MISSES = 10;
+
+export const withNearMisses = (settings: MemoryRetrievalSettings): MemoryRetrievalSettings =>
+  ({ ...settings, topK: Math.max(settings.topK, Math.min(50, settings.topK + NEAR_MISSES)) });
+
+/** Split a result retrieved {@link withNearMisses} into what `topK` selects and what ranked just below it. */
+export function splitTopK(result: MemoryRetrievalResult, topK: number) {
+  return { selected: { ...result, entries: result.entries.slice(0, topK) }, below: result.entries.slice(topK) };
+}

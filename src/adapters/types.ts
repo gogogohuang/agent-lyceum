@@ -9,6 +9,8 @@ export interface WakeInput {
   observeSandbox?: (applied: ReturnType<typeof import("../isolation.js").isolatedProcess>["applied"]) => void;
   observePrompt?: (system: string, user: string) => void;
   observeTool?: (event: unknown) => void;
+  /** What the agent runs during the call, output included. Only an adapter whose runtime reports it calls this. */
+  observeLookup?: (event: import("../context-lookups.js").LookupEvent) => void;
   /** Isolated, prompt-only classification or independent proposal review. */
   classifyOnly?: boolean;
   project: ResolvedProject;
@@ -97,6 +99,8 @@ export type ParsedUsage = Pick<Parsed, "sessionId" | "inputTokens" | "outputToke
 /** Reads a runtime's stdout line by line while it runs, keeping only what it needs. */
 export interface StreamParser {
   line(text: string): void;
+  /** A line was longer than is kept: `line` will not see it. */
+  skipped?(): void;
   finish(out: { code: number | null; stdoutTail: string; stderrTail: string }): Parsed;
   /**
    * Opt-in, for a killed process: the usage in the lines seen so far. It must not do any I/O, because it runs on the
