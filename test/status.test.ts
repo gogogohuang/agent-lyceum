@@ -6,7 +6,7 @@ import { briefOf, parseSteps } from "../src/format.js";
 import { deliver } from "../src/mailbox.js";
 import { acquireProjectLock } from "../src/project-lock.js";
 import { loadRunState, newRunState, saveRunState } from "../src/run-store.js";
-import { awaitsReview, buildStatusReport, buildTaskListReport, formatRunDetail, formatStatus, formatStatusReport, formatTaskList } from "../src/status.js";
+import { retryableQuotaReview, awaitsReview, buildStatusReport, buildTaskListReport, formatRunDetail, formatStatus, formatStatusReport, formatTaskList } from "../src/status.js";
 import { makeEnv, makeMemoryEnv, write, type TestEnv } from "./helpers.js";
 
 let env: TestEnv;
@@ -440,4 +440,22 @@ describe("status: runs that need a human review", () => {
     expect("review" in (buildStatusReport(plain.project(), "20260101-000000").run ?? {})).toBe(false);
     plain.cleanup();
   });
+});
+
+it("retries only a confirmed pipeline quota failure with zero verdicts", () => {
+  env = makeEnv();
+  const state = newRunState({ run_id: "retry", solo_agent: "lead" });
+  Object.assign(state, { end_reason: "done", outcome: "completed", needs_human_review: true, review: "skipped", review_rounds: 0, review_reason: "call-failed" });
+  const file = path.join(env.root, "log.jsonl");
+  const e = { event: "stage-end", stage: "pipeline", review: "skipped", rounds: 0, needs_human_review: true,
+    reason: "call-failed: The review call failed: claude failed (rate_limit, exit 1). Nothing was recorded; submit again." };
+  expect(retryableQuotaReview(state, env.root)).toBe(false);
+  write(file, JSON.stringify(e));
+  expect(retryableQuotaReview(state, env.root)).toBe(true);
+  expect(retryableQuotaReview({ ...state, review_rounds: 1 }, env.root)).toBe(false);
+  expect(retryableQuotaReview({ ...state, review: "pass" }, env.root)).toBe(false);
+  write(file, JSON.stringify(e).replace("rate_limit", "unknown"));
+  expect(retryableQuotaReview(state, env.root)).toBe(false);
+  write(file, JSON.stringify(e) + "\n{");
+  expect(retryableQuotaReview(state, env.root)).toBe(false);
 });

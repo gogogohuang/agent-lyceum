@@ -382,7 +382,9 @@ async function resume(ctx, opts) {
     refuse("waiting_answer", `Run ${id} waits for ${before.ask?.unanswered ?? "some"} answer(s)${before.ask?.path ? ` in ${before.ask.path}` : ""}.`, { next: ["Show the user the questions, write their answers into that file, then continue as in references/recovery.md."] });
   }
   const finished = before.state === "ended" && before.end_reason === "done";
-  if (finished && !follow) refuse("usage", `Run ${id} has finished; give the follow-up with --task-file.`);
+  const retryReview = finished && !follow && before.solo_agent && before.review === "skipped" && before.review_retryable === true;
+  if (retryReview && !opts["confirm-recover"]) refuse("needs_resume_confirmation", "Confirm recovery of this quota-rejected review before retrying.");
+  if (finished && !follow && !retryReview) refuse("usage", `Run ${id} has finished; give the follow-up with --task-file.`);
   if (!finished && !opts["confirm-recover"]) {
     const quota = before.quota_due_at ? ` It waits for a quota reset at ${before.quota_due_at}.` : "";
     refuse("needs_resume_confirmation", `Run ${id} did not finish (${before.end_reason ?? before.state}).${quota}`, { next: ["Read why it stopped (references/recovery.md) and ask the user; if they agree, repeat with --confirm-recover."] });
@@ -393,12 +395,12 @@ async function resume(ctx, opts) {
   const warnings = [...place.warnings, ...(follow ? sectionWarnings(follow.text) : []), ...(await checkReady(ctx, members, before.solo_agent))];
 
   // The CLI takes a follow-up only for a finished run: an unfinished one is continued first, on its own.
-  const deliver = finished;
+  const deliver = finished && !!follow;
   const dir = path.join(launchDir(ctx, NAME.test(ctx.name ?? "") ? ctx.name : id), `resume-${crypto.randomBytes(4).toString("hex")}`);
   const args = [id, "-p", ctx.project];
   const file = path.join(dir, "followup.md");
   if (deliver) args.push("--task-file", file);
-  const moved = (r) => r.run_id === id && (r.state !== before.state || r.ended_at !== before.ended_at || r.rounds !== before.rounds);
+  const moved = (r) => r.run_id === id && (r.state !== before.state || r.ended_at !== before.ended_at || r.rounds !== before.rounds || (retryReview && r.review !== before.review));
   const spec = { sub: "resume", args, file, input: deliver ? follow : undefined, core: has.has("--detach") && has.has("--json"), dir, lead, record: { op: "resume", name: ctx.name ?? id }, matches: moved };
   const data = await start(ctx, spec, opts);
   const next = follow && !deliver ? ["The follow-up was NOT delivered: this only continues the unfinished work. When the run has ended with done, send the same resume command again without --confirm-recover."] : [];

@@ -1,5 +1,8 @@
 # Continue the same task
 
+When Core explicitly reports `review_retryable: true` for a quota-rejected Solo review with zero verdicts, keep the delivery blocked. After quota recovery and authorization, use `launch.mjs resume --run "$ID" --project "$P" --confirm-recover` with the original home and working directory, without a task file. Recheck the gate. Never submit a duplicate review, start a new Run, or infer eligibility from skipped status alone.
+
+
 Apply [original intent and scope](intent.md) to the task and every handoff. Use prior applicable consent. Preserve the original request and append confirmed changes.
 
 Set FILE to the absolute private input path. Use the original home and project. Apply the same permissions and pre/post acceptance checks as for launch. For a Team run obtain Team consent and include `--allow-team` on resume. Never change modes or agents on a follow-up.

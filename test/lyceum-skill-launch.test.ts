@@ -235,6 +235,18 @@ describe("task files and sources (B-AC1, B-AC5)", () => {
 describe("launch.mjs resume (B-AC3, AB-L5)", () => {
   const follow = (text = "# Also handle logout\n") => box.file("follow.md", text);
 
+  it("requires authorization and resumes only the existing quota-blocked review", () => {
+    box.configure({ ...DETACH, resume: { hold: 500 } });
+    const row = { run_id: RUN_A, name: "login-1", state: "ended", end_reason: "done", outcome: "completed", solo_agent: "lead", review: "skipped", review_retryable: true } as const;
+    box.addRun(row);
+    expect(resume(["--run", RUN_A]).json.error?.code).toBe("needs_resume_confirmation");
+    expect(box.starts()).toHaveLength(0);
+    const r = resume(["--run", RUN_A, "--confirm-recover"]);
+    expect(r.json, r.stdout).toMatchObject({ ok: true, run_id: RUN_A, data: { followup_delivered: false } });
+    expect(box.starts()).toHaveLength(1);
+    expect(box.runs()).toHaveLength(1);
+  });
+
   it("reopens a finished run under the same id with the follow-up, with and without the core receipt", async () => {
     for (const config of [{}, DETACH]) {
       box.configure({ extraHelp: {}, resume: { hold: 500 }, ...config });

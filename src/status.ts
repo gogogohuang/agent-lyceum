@@ -215,6 +215,7 @@ export interface RunReport {
   /** Solo pipeline: a person has to review this delivery before it is merged. */
   needs_human_review?: boolean;
   /** Solo pipeline: how the independent review ended; absent when the pipeline did not run. */
+  review_retryable?: boolean;
   review?: "pass" | "exhausted" | "fail" | "skipped";
   /** For display: a Solo run that is `partial` only because of its cross-runtime review. `outcome` keeps what was recorded. */
   review_status?: SoloReviewStatus;
@@ -380,6 +381,7 @@ export function buildRunReport(run: { dir: string; state: RunState }, project?: 
     ...(s.quota_resume?.status === "pending" ? { quota_due_at: s.quota_resume.dueAt } : {}),
     ...(s.needs_human_review ? { needs_human_review: true } : {}),
     ...(s.review ? { review: s.review } : {}),
+    ...(project?.pipeline.enabled && project.pipeline.reviewer && retryableQuotaReview(s, run.dir) ? { review_retryable: true } : {}),
     ...(reviewStatus ? { review_status: reviewStatus } : {}),
     verification: s.verification,
     started_at: s.started_at,
@@ -433,6 +435,22 @@ export const isFinishedRun = (r: Pick<RunReport, "state" | "outcome">): boolean 
 /** An ended run whose pipeline review did not settle on a pass (or that is flagged for a person): the monitor keeps listing it as needing a human. */
 export const awaitsReview = (r: Pick<RunReport, "state" | "review" | "needs_human_review">): boolean =>
   r.state === "ended" && (r.needs_human_review === true || r.review === "exhausted" || r.review === "fail" || r.review === "skipped");
+
+/** Only resume a quota rejection before any verdict. The pipeline rechecks the ledger under lock. */
+export function retryableQuotaReview(s: RunState, dir: string): boolean {
+  if (!s.solo_agent || s.end_reason !== "done" || s.outcome !== "completed" || s.workflow?.name === "investigate" ||
+      s.review !== "skipped" || s.review_reason !== "call-failed" || s.review_rounds !== 0 || !s.needs_human_review) return false;
+  try {
+    const last = fs.readFileSync(path.join(dir, "log.jsonl"), "utf8").trimEnd().split("\n").at(-1);
+    if (!last) return false;
+    const e = JSON.parse(last);
+    return e.event === "stage-end" && e.stage === "pipeline" && e.review === "skipped" && e.rounds === 0 &&
+      e.needs_human_review === true && typeof e.reason === "string" &&
+      /^call-failed: The review call failed: (?:claude|codex) failed \(rate_limit, exit \d+\)\. Nothing was recorded; submit again\.$/.test(e.reason);
+  } catch {
+    return false;
+  }
+}
 
 /** The `reason` the pipeline recorded when it ended, from the run's log; empty when there is none. */
 function pipelineReason(dir: string): string {

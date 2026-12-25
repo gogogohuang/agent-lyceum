@@ -38,7 +38,7 @@ import { exitCodeForOutcome, RUNTIMES, type Runtime } from "./schema.js";
 import { absPath, assertName, NAME_RE, projectPaths, resolveHome } from "./paths.js";
 import { applySimplePreset, detectEnvironment, planSimplePreset, SimplePathError, type SimpleOptions } from "./simple-preset.js";
 import { removeProject } from "./scaffold.js";
-import { buildRunReport, buildStatusReport, buildTaskListReport, formatMonitor, formatRunDetail, formatStatusWithLog, formatTaskList, latestUnfinishedRun, listRuns, reopenCandidates, runIsAlive } from "./status.js";
+import { buildRunReport, buildStatusReport, buildTaskListReport, formatMonitor, formatRunDetail, formatStatusWithLog, formatTaskList, latestUnfinishedRun, listRuns, reopenCandidates, retryableQuotaReview, runIsAlive } from "./status.js";
 import { lintTaskContent, prepareTask, readTaskFile, taskMessageBody } from "./task.js";
 import { DETACHED_DIR, launchDetached, refusal, reserveRunName, takeDetachChild, type DetachChild, type FailInfo } from "./detach.js";
 import { callAgent, callProject, callsDir, resolveCallAgent } from "./call.js";
@@ -444,9 +444,9 @@ async function driveRun(pr: ResolvedProject, runDir: string, first: RunSummary, 
   return reportRun(summary, runDir);
 }
 
-/** A finished solo run whose pipeline review has not recorded how it ended (`state.review` unset), in a project that has the pipeline on. */
-function pipelineReviewPending(pr: ResolvedProject, state: RunState): boolean {
-  return state.workflow?.name !== "investigate" && pr.pipeline.enabled && !!pr.pipeline.reviewer && state.solo_agent !== undefined && state.review === undefined && outcomeOf(state)?.outcome === "completed";
+/** A finished solo run whose pipeline review is pending or quota-rejected before the first verdict, in a project that has the pipeline on. */
+function pipelineReviewPending(pr: ResolvedProject, state: RunState, dir: string): boolean {
+  return state.workflow?.name !== "investigate" && pr.pipeline.enabled && !!pr.pipeline.reviewer && state.solo_agent !== undefined && (state.review === undefined || retryableQuotaReview(state, dir)) && outcomeOf(state)?.outcome === "completed";
 }
 
 /**
@@ -467,7 +467,7 @@ async function reviewSoloRun(pr: ResolvedProject, runDir: string, first: RunSumm
   const cancel = cancelOnSignals();
   try {
     const state = loadRunState(runDir);
-    if (state.end_reason !== "done" || !pipelineReviewPending(pr, state)) return first;
+    if (state.end_reason !== "done" || !pipelineReviewPending(pr, state, runDir)) return first;
     detachChild?.started(first.runId); // a resume that only has the review left to do
     console.log(`\nReviewing the delivery with ${reviewer} (up to ${pr.pipeline.maxReviewRounds} rounds)...`);
     const result = await runPipelineReview({
@@ -755,7 +755,7 @@ const resumeCommand = async (runArg: string | undefined, textArg: string | undef
       // A solo run needs only its own agent's runtime, as when it started.
       if (isolated && blockers.length) fail(blockers.join("\n"));
       // Reading a completed result needs access checks but no executable runtime.
-      const pendingReview = !waking && pipelineReviewPending(pr, state);
+      const pendingReview = !waking && pipelineReviewPending(pr, state, dir);
       if (!isolated && (waking || pendingReview)) await preflight(state.solo_agent ? onlyAgent(soloProject(effective, state.solo_agent), state.solo_agent) : pr, blockers);
       if (!state.end_reason && runIsAlive(state, pr)) fail(`Run ${runLabel(state)} is still running (pid ${state.pid}).`, 1, { code: "run_active" });
       const reopen = text !== undefined;
