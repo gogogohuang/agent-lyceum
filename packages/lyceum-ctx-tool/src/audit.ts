@@ -181,10 +181,10 @@ function conflicts(documents: readonly Document[]): AuditFinding[] {
         const section = found.slice(index + 1, next < 0 ? found.length : next);
         if (!section.length) continue;
         const title = block.lines[0]!.replace(/^\s*#+|#+\s*$/g, "").trim().toLowerCase();
-        headings.push({
-          key: title, text: normalize(section.flatMap((part) => part.lines)),
-          at: evidence(document, block.start, [...block.lines, ...section[0]!.lines]),
-        });
+        const body = section[0]!;
+        // Blank lines and code may sit between a heading and its text, so the end comes from the text itself.
+        const at = { ...evidence(document, block.start, [...block.lines, ...body.lines]), endLine: body.start + body.lines.length - 1 };
+        headings.push({ key: title, text: normalize(section.flatMap((part) => part.lines)), at });
         continue;
       }
       for (const [at, line] of block.lines.entries()) {
@@ -401,12 +401,12 @@ function selection(request: AuditRequest, task: string, all: readonly Source[], 
   return { report, diagnostics: result.diagnostics };
 }
 
-function budgetFindings(task: AuditTask, taskIndex: number): AuditFinding[] {
+function budgetFindings(task: AuditTask, taskIndex: number, required: ReadonlySet<string>): AuditFinding[] {
   const found: AuditFinding[] = [];
   const { optionalLimit: limit, requiredBytes } = task.budget;
   if (requiredBytes > limit) found.push({
     code: "required_over_budget", certainty: "confirmed", evidence: [], taskIndex,
-    sources: task.direct.map((item) => item.source),
+    sources: task.direct.map((item) => item.source).filter((source) => required.has(source)),
     bytes: { limit, required: requiredBytes },
     reason: "Required content is larger than the byte budget; it is still delivered in full",
   });
@@ -459,7 +459,8 @@ export function audit(request: AuditRequest): AuditReport {
     code: "required_rules_unknown", certainty: "needs_review", sources: [], evidence: [],
     reason: "No required rules source is configured or discovered, so whether a rule is missing is unknown",
   });
-  findings.push(...selected.flatMap((task, index) => budgetFindings(task.report, index)));
+  const required = new Set(all.filter((source) => source.required).map((source) => source.id));
+  findings.push(...selected.flatMap((task, index) => budgetFindings(task.report, index, required)));
   const repoRoots = [...new Set(all.filter((source) => source.kind !== "memory" && allowed(request, source))
     .map((source) => source.directory))];
   findings.push(...duplicates(documents), ...conflicts(documents), ...stalePaths(documents, repoRoots, cut));

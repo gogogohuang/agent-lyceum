@@ -92,6 +92,9 @@ describe("context audit", { timeout: 60_000 }, () => {
     const report = one();
     const conflicts = find(report, "suspected_conflict");
     expect(conflicts).toHaveLength(2);
+    const heading = conflicts.find((finding) => finding.reason.includes("heading"))!;
+    expect(heading.evidence.map((item) => [item.file, item.startLine, item.endLine]))
+      .toEqual([["AGENTS.md", 5, 7], ["release.md", 3, 5]]);
     for (const finding of conflicts) {
       expect(finding.certainty).toBe("needs_review");
       expect(finding.sources).toEqual(["agents", "memory"]);
@@ -158,6 +161,7 @@ describe("context audit", { timeout: 60_000 }, () => {
 
   it("AC2: reports required content over budget and optional items excluded by it", () => {
     write("package.json", "{}");
+    write("AGENTS.md", `# Rules\n\n${"Keep the change small. ".repeat(100)}\n`);
     const over = one({ maxBytes: 0 });
     const size = fs.statSync(path.join(cwd, "AGENTS.md")).size;
     expect(find(over, "required_over_budget")).toMatchObject([
@@ -167,6 +171,10 @@ describe("context audit", { timeout: 60_000 }, () => {
     expect(excluded).toMatchObject({ certainty: "confirmed", taskIndex: 0 });
     expect(excluded!.sources).toEqual(["checks", "memory"]);
     expect(excluded!.bytes!.excluded).toBeGreaterThan(0);
+    // Optional content that still fits the budget is not part of the required overflow.
+    const partly = one({ maxBytes: size - 1 });
+    expect(partly.tasks[0]!.direct.map((item) => item.source)).toContain("checks");
+    expect(find(partly, "required_over_budget")[0]!.sources).toEqual(["agents"]);
     const fits = one({ maxBytes: 100_000 });
     expect(find(fits, "required_over_budget")).toEqual([]);
     expect(find(fits, "optional_over_budget")).toEqual([]);
