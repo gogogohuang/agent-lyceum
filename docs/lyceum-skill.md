@@ -42,7 +42,7 @@ For Codex, use `--host codex`.
 
 `--dest <dir>` names another skills directory; the skill is written to `<dir>/lyceum`. `CLAUDE_CONFIG_DIR` is not followed; pass `--dest "$CLAUDE_CONFIG_DIR/skills"` if you use it (unverified).
 
-The installer copies files only. It uses no network, and does not change the Lyceum home, your projects or host settings. It writes `.lyceum-skill.json` with the version, the file hashes and, when the source folder is committed without local changes, its commit.
+The installer uses no network, and does not change the Lyceum home, your projects or host settings. It writes `.lyceum-skill.json` with the version, the file hashes and, when the source folder is committed without local changes, its commit.
 
 ## Quick start: existing project
 
@@ -167,9 +167,11 @@ Get the newer version, then run its installer:
 "$NODE" "$SOURCE/scripts/install.mjs" update --host claude
 ```
 
-The new folder is prepared next to the old one and then swapped in, with rollback on a failed swap. If interrupted between renames, the folder may be absent until the next install, update or removal restores it. If you changed, added or deleted files in the installed folder, the update stops and lists them; `--force` discards those changes. To go back, run `update` from the older version.
+The new folder is prepared next to the old one and then swapped in, with rollback on a failed swap. If interrupted between renames, the folder may be absent until the next install, update or removal restores it. If you changed, added or deleted files in the installed folder, the update stops and lists them. Use `--force` only if you agree to move that folder aside. To go back, run `update` from the older version.
 
 Update and removal check the files again after moving them. If the installed folder and a backup both exist and recovery is ambiguous, the installer reports `recovery_conflict` and lists both paths in `error.candidates`. Retries preserve both copies, even with `--force`. Compare them and save copies outside the skills directory before resolving the conflict manually.
+
+Each replacement or removal keeps the entire original folder. Record the absolute path in `data.backup`. Look for `.lyceum-backup-<random>/original` beside the skills directory. Its parent must be writable and on the same filesystem. Each backup takes disk space and survives retries, recovery and `--force`. Programs with files open can still write to the backup. Close all writers, inspect the contents and save any edits you need before manually removing that specific backup.
 
 Updating the skill does not change the Lyceum home, personas, run IDs, review policy or history.
 
@@ -195,7 +197,7 @@ To use an older CLI, read [Downgrading](../README.md#downgrading) first.
 "$NODE" "$SOURCE/scripts/install.mjs" remove --host claude
 ```
 
-Only the `lyceum` folder that this installer wrote is deleted. A folder with your changes, or one it did not install, is kept unless you use `--force`. Runs, projects and settings stay.
+Removal moves the original `lyceum` folder to the path in `data.backup`. Moving a modified folder or one installed by another tool requires explicit approval for `--force`. Runs, projects and settings stay.
 
 ## Known limits
 

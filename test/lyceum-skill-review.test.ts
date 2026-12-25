@@ -4,6 +4,8 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { buildStatusReport } from "../src/status.js";
+import { buildWakeMetricRow, WAKE_METRICS_FILE } from "../src/wake-metrics.js";
 import { digestOf } from "../src/review-evidence.js";
 import { collectFacts } from "../src/review-facts.js";
 import { reviewPreflight } from "../src/review-preflight.js";
@@ -268,15 +270,76 @@ describe("with the real CLI and a scripted stand-in for the reviewer's runtime",
     const first = go("review.mjs", "submit", ...args, "--reviewer", "fe-member", "--authorized");
     expect(first.out, JSON.stringify(first.out)).toMatchObject({ ok: true, data: { review: { verdict: "pass" }, gate: { passed: true, head: t.fx.head } } });
     expect(go("status.mjs", "show", ...args).out.data.delivery.reason).toBe("verification_unknown");
-    const commands = t.fx.env.project().verify!.commands;
-    t.setState(st => {
-      const v = st.verify!.at(-1)!;
-      v.commands_digest = digestOf(commands);
-      v.commands = commands.map(c => ({
-        name: c.name, command_digest: digestOf(c), exit: 0, timed_out: false, ms: 1, log: "verify/1-test.log",
-      }));
-    });
+    bindTeam(t);
     expect(go("status.mjs", "show", ...args).out.data.delivery).toMatchObject({ state: "deliverable", evidence: { head: t.fx.head } });
     expect(go("review.mjs", "submit", ...args, "--reviewer", "fe-member", "--authorized").out.error).toMatchObject({ code: "review_unavailable", reason: "already_passed" });
+  });
+});
+
+function bindTeam(t: Scenario) {
+  const commands = t.fx.env.project().verify!.commands;
+  t.setState(st => {
+    const v = st.verify!.at(-1)!;
+    v.commands_digest = digestOf(commands);
+    v.commands = commands.map(c => ({
+      name: c.name, command_digest: digestOf(c), exit: 0, timed_out: false, ms: 1, log: "verify/1-test.log",
+    }));
+  });
+}
+
+const metric = buildWakeMetricRow({ runId: RUN_ID, round: 1, agentId: "lead", reason: "init", attempt: 0, ok: true, runtime: "claude-code" });
+describe.each(["Preview", "current"])("%s first independent review", version => {
+  function prepare(t: Scenario) {
+    const report = buildStatusReport(t.fx.env.project(), RUN_ID);
+    t.override({ submit: submitted, ...(version === "current" ? { show: { stdout: report } } : {}) });
+    return report.run!;
+  }
+
+  it.each(["first-review-blocked", "policy-parser-false-negative", "incomplete-runtime-evidence"])("%s", finding => {
+    const teamRun = finding !== "first-review-blocked";
+    const t = make(states.completed, { teamRun, crossRuntime: teamRun,
+      wakes: [wake("lead", finding === "incomplete-runtime-evidence" ? {} : { runtime: "claude-code" })] });
+    if (finding === "policy-parser-false-negative") t.fx.env.editProjectYaml(y => y.replace('"true"', '"npm run lint && npm test"'));
+    if (finding === "incomplete-runtime-evidence") fs.writeFileSync(path.join(t.fx.runDir, WAKE_METRICS_FILE), JSON.stringify(metric) + "\n");
+    if (teamRun) bindTeam(t);
+    const run = prepare(t);
+    const facts = collectFacts({ home: t.fx.env.home, project: "demo", implRunId: RUN_ID });
+    expect(reviewPreflight(facts, facts.facts.run!, t.fx.ledger).ok).toBe(true);
+    expect(facts.implRuntimes).toEqual(["claude-code"]);
+    if (!teamRun) {
+      expect(run.review_status).toBeUndefined();
+      expect(run.delivery?.reason).toBe("ready");
+    }
+    const d = t.run("review.mjs", ["candidates", "--run", RUN_ID]).out.data;
+    expect(d, JSON.stringify(d)).toMatchObject({ submittable: true, implementer_runtimes: facts.implRuntimes, available: [{ agent: "fe-member", runtime: "codex" }] });
+    expect(submit(t, []).out.error?.code).toBe("consent_required");
+    expect(submit(t).out.data.gate.passed).toBe(true);
+    expect(submits(t)).toHaveLength(1);
+    expect(t.calls().at(-1)).toContain("gate");
+  });
+
+  it("rejects missing, malformed, mismatched and conflicting runtime evidence", () => {
+    const t = make(states.completed, { teamRun: true, crossRuntime: true, wakes: [wake("lead")] });
+    bindTeam(t);
+    prepare(t);
+    const file = path.join(t.fx.runDir, WAKE_METRICS_FILE);
+    for (const row of ["", "{", ...[{ runId: "other" }, { wakeId: RUN_ID + ":2" }, { agentId: "other" }, { attempt: -1 }].map(change => JSON.stringify({ ...metric, ...change }))]) {
+      fs.writeFileSync(file, row + "\n");
+      expect(submit(t).out.ok).toBe(false);
+    }
+    fs.writeFileSync(file, JSON.stringify(metric) + "\n");
+    t.setState(st => { st.wakes[0]!.runtime = "codex"; });
+    prepare(t);
+    expect(submit(t).out.ok).toBe(false);
+    expect(submits(t)).toEqual([]);
+  }, 30000);
+
+  it("keeps cross-runtime policy with shell operators and refuses the same runtime", () => {
+    const t = make(states.completed, { teamRun: true, crossRuntime: true, reviewerRuntime: "claude-code", wakes: [wake("lead", { runtime: "claude-code" })] });
+    t.fx.env.editProjectYaml(y => y.replace('"true"', '"npm run lint && npm test"'));
+    bindTeam(t);
+    prepare(t);
+    expect(submit(t).out.error?.reason).toBe("same_runtime");
+    expect(submits(t)).toEqual([]);
   });
 });

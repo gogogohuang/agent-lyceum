@@ -148,7 +148,11 @@ async function scenario(kind: Kind, extraProjectYaml = "") {
       .join("\n"),
   );
   out[`${kind}.mailtree.txt`] = norm(listFiles(path.join(runDir, "mail")).map((f) => path.relative(runDir, f)).filter((f) => !f.includes("attempts/")).join("\n") + "\n");
-  out[`${kind}.status.json`] = norm(JSON.stringify(buildStatusReport(env.project(), "run-1", NOW), null, 2));
+  const report = buildStatusReport(env.project(), "run-1", NOW);
+  // Validate the new field separately and compare every legacy byte with the original snapshot.
+  const { delivery, ...legacy } = report.run!;
+  expect(delivery).toMatchObject({ state: "blocked", reason: kind === "f" ? "run_blocked" : "verification_not_configured" });
+  out[`${kind}.status.json`] = norm(JSON.stringify({ ...report, run: legacy }, null, 2));
   for (const w of wakes) {
     const id = w.agent.replace("#", "-");
     out[`${kind}.wake.${id}.system.txt`] = norm(w.system);

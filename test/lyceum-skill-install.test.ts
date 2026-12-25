@@ -104,6 +104,42 @@ describe.each(HOSTS)("skill installer on %s", (host, rel) => {
     expect(run("status").json.data).toMatchObject({ installed: true, owned: true, version: "1.0.0-rc.1", available_version: "1.0.0-rc.1", up_to_date: true, modified: [], extra: [], missing: [] });
   });
 
+  it.each([["update", "old"], ["remove", "removed"]])("preserves an open writer after the last %s scan", (op, slot) => {
+    expect(run("install").code).toBe(0);
+    const original = fs.readFileSync(path.join(target(), "SKILL.md"), "utf8");
+    release2();
+    const hook = path.join(root, "writer.cjs");
+    write(hook, `
+      const fs = require("node:fs");
+      const fd = fs.openSync(${JSON.stringify(path.join(target(), "SKILL.md"))}, "a");
+      const read = fs.readFileSync;
+      let remaining = ${op === "update" ? 2 : 1};
+      fs.readFileSync = (file, ...args) => {
+        const bytes = read(file, ...args);
+        if (String(file).endsWith("/${slot}/SKILL.md") && --remaining === 0) {
+          fs.writeSync(fd, "saved");
+          fs.fsyncSync(fd);
+          process.stderr.write("writer synced");
+        }
+        return bytes;
+      };
+    `);
+    const result = call([op, "--host", host], { env: { NODE_OPTIONS: `--require="${hook}"` } });
+    expect(result.err).toContain("writer synced");
+    expect(result.code).toBe(0);
+    const saved = result.json.data.backup;
+    expect(Object.values(snapshot(home))).toContain(`file ${fs.statSync(path.join(source, "SKILL.md")).mode} ${createHash("sha256").update(original + "saved").digest("hex")}`);
+    expect(path.dirname(path.dirname(saved))).toBe(path.dirname(path.join(home, rel)));
+    expect(fs.lstatSync(saved).isDirectory()).toBe(true);
+    expect(run("install").code).toBe(0);
+    fs.appendFileSync(path.join(target(), "SKILL.md"), "another");
+    const second = run("remove", "--force").json.data.backup;
+    expect(second).not.toBe(saved);
+    expect(fs.readFileSync(path.join(second, "SKILL.md"), "utf8")).toMatch(/another$/);
+    expect(run("install").code).toBe(0);
+    expect(fs.readFileSync(path.join(saved, "SKILL.md"), "utf8")).toBe(original + "saved");
+  });
+
   it("updates, drops files the new version no longer has, and can go back", () => {
     run("install");
     const v1 = snapshot(target());
@@ -153,8 +189,16 @@ describe.each(HOSTS)("skill installer on %s", (host, rel) => {
     write(path.join(home, rel.split("/")[0]!, "settings.json"), "{}\n");
     const before = snapshot(home);
     run("install");
-    expect(run("remove")).toMatchObject({ code: 0, json: { data: { changed: true } } });
-    expect(snapshot(home)).toEqual(before);
+    const installed = snapshot(target());
+    const removal = run("remove");
+    expect(removal).toMatchObject({ code: 0, json: { data: { changed: true } } });
+    const saved = removal.json.data.backup;
+    expect(snapshot(saved)).toEqual(installed);
+    const dir = path.dirname(saved);
+    expect(fs.readdirSync(dir)).toEqual(["original"]);
+    const prefix = path.relative(home, dir);
+    const remaining = Object.entries(snapshot(home)).filter(([key]) => key !== prefix && !key.startsWith(prefix + path.sep));
+    expect(Object.fromEntries(remaining)).toEqual(before);
     expect(run("remove")).toMatchObject({ code: 1, json: { error: { code: "not_installed" } } });
     expect(run("update")).toMatchObject({ code: 1, json: { error: { code: "not_installed" } } });
   });

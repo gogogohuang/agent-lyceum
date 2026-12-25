@@ -59,7 +59,7 @@ function gitReader(dir: string, probes: ProbeOptions = {}) {
   const env = Object.fromEntries(Object.entries(probes.env ?? process.env).filter(([k]) => !k.startsWith("GIT_")));
   const read = (...args: string[]) => {
     const r = spawnSync("git", ["-C", path.resolve(dir), ...args], {
-      cwd: os.tmpdir(), env, timeout: probes.timeoutMs ?? 5000, killSignal: "SIGKILL", maxBuffer: 1024 * 1024,
+      cwd: os.tmpdir(), env: { ...env, GIT_NO_LAZY_FETCH: "1" }, timeout: probes.timeoutMs ?? 5000, killSignal: "SIGKILL", maxBuffer: 1024 * 1024,
     });
     return r.status === 0 ? r.stdout : null;
   };
@@ -109,20 +109,52 @@ function accessAt(home: string) {
   return { fresh: false, ...runtimeAccess(home) };
 }
 
+export class SimplePathError extends Error {}
+
+// Check each parent before normalization, even when the final Home does not exist.
+function checkedPath(raw: string, option: string): string {
+  let dir = path.isAbsolute(raw) ? "/" : process.cwd();
+  for (const part of raw.split("/")) {
+    if (part === "..") {
+      const parent = path.dirname(dir);
+      try {
+        if (fs.realpathSync.native(dir + "/..") === fs.realpathSync.native(parent)) {
+          dir = parent;
+          continue;
+        }
+      } catch { /* An unresolved parent cannot be safely collapsed. */ }
+      throw new SimplePathError("Use an unambiguous " + option + " path without .. segments.");
+    } else dir = path.join(dir, part);
+  }
+  return dir;
+}
+
+// planWorkspace may fetch origin or use cached origin refs even without a remote.
+function localBaseOnly(git: ReturnType<typeof gitReader>): boolean {
+  const remotes = git.text("remote");
+  return remotes !== null && !remotes.split("\n").includes("origin") &&
+    git.text("for-each-ref", "--count=1", "--format=%(refname)", "refs/remotes/origin/") === "";
+}
+
+const uncertainBase = "Automatic verification and delivery review disabled. A fetch or cached origin ref may select a different base, or locality could not be established. Local HEAD commands are informational only. Inspect the actual run base and reconfirm scripts and lifecycle hooks before enabling verification.";
+
 export async function detectEnvironment(home: string, dir: string, probes: ProbeOptions = {}) {
-  home = path.resolve(home);
+  home = checkedPath(home.replace(/^~(?=$|\/)/, () => os.homedir()), "--home or AGENT_LYCEUM_HOME");
+  dir = checkedPath(dir, "--dir");
   const git = gitReader(dir, probes);
   const repo = git.text("rev-parse", "--show-toplevel");
   const commit = git.text("rev-parse", "--verify", "HEAD");
   const manifest = repo && commit ? readManifest(repo, commit, gitReader(repo, probes)) : null;
   const commands = repo && manifest ? discoverCommands(repo, manifest.scripts) : [];
   const manifestMismatch = !!commit && !manifest?.matches;
+  const localOnly = !!commit && localBaseOnly(git);
   const [codex, claude] = await Promise.all([runtime("codex", probes), runtime("claude-code", probes)]);
   return {
     home, repo, node: process.version, git: git.text("--version"), commit, hasCommit: !!commit, manifestMismatch,
     runtimes: { codex, "claude-code": claude }, access: accessAt(home),
-    committedCommands: manifestMismatch ? commands : undefined,
-    commands: !manifestMismatch && commands.length && query("npm", ["--version"], probes).status === 0 ? commands : [],
+    localOnly,
+    committedCommands: manifestMismatch || !localOnly ? commands : undefined,
+    commands: localOnly && !manifestMismatch && commands.length && query("npm", ["--version"], probes).status === 0 ? commands : [],
     registered: listProjects(home).find(p => p.dir === repo)?.name,
   };
 }
@@ -139,7 +171,8 @@ export function planSimplePreset(d: SimpleEnvironment, options: SimpleOptions = 
   const second = ready.find(engine => engine !== developer);
   const reviewer = options.reviewer === "none" || !d.commands.length ? null : second ?? null;
   const limits: string[] = [];
-  if (!d.commands.length) limits.push("No verification commands detected. Delivery review requires verification.");
+  if (d.commit && !d.localOnly) limits.push(uncertainBase);
+  else if (!d.commands.length) limits.push("No verification commands detected. Delivery review requires verification.");
   if (!reviewer) limits.push(options.reviewer === "none" ? "Independent review disabled by request." : "No qualified independent reviewer.");
   else limits.push("Review uses the other runtime. A passing review is not guaranteed.");
   if (d.commands.length) limits.push("Verify runs project scripts outside the sandbox. Inspect scripts and lifecycle hooks before applying.");
@@ -190,6 +223,7 @@ export function applySimplePreset(plan: SimplePlan) {
     }
   }
   const git = gitReader(plan.repo);
+  if (plan.commands.length && !localBaseOnly(git)) throw new Error(uncertainBase);
   if (!plan.commit || git.text("rev-parse", "--verify", "HEAD") !== plan.commit ||
       !readManifest(plan.repo, plan.commit, git)?.matches) throw new Error(mismatch);
   const parent = access.fresh ? path.dirname(home) : hp.projectsDir;

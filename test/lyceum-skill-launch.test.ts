@@ -275,16 +275,26 @@ describe("launch.mjs resume (B-AC3, AB-L5)", () => {
     expect(box.starts()).toEqual([]);
   });
 
-  it("an unfinished run needs confirmation; then it is continued without the follow-up, which is reported as pending", () => {
-    for (const run of [{ state: "interrupted" }, { state: "ended", end_reason: "agent_failed", ended_at: "2026-12-01T01:00:00Z" }]) {
-      box.configure({ resume: { hold: 500 } });
-      box.addRun({ run_id: RUN_A, name: "a", ...run });
-      const before = box.starts().length;
-      const args = ["--run", RUN_A, "--task-file", follow()];
+  it("keeps unfinished recovery pending when a previous recovery finishes between confirmations", async () => {
+    const cases = [
+      { run_id: RUN_A, name: "a", state: "interrupted" },
+      { run_id: RUN_B, name: "b", state: "ended", end_reason: "agent_failed", ended_at: "2026-12-01T01:00:00Z" },
+    ];
+    for (const [index, run] of cases.entries()) {
+      box.configure({ resume: { waitForRelease: index === 0 } });
+      box.addRun(run);
+      const args = ["--run", run.run_id, "--task-file", follow()];
       expect(resume(args).json.error!.code).toBe("needs_resume_confirmation");
-      expect(box.starts()).toHaveLength(before);
+      expect(box.starts()).toHaveLength(index);
+      if (index === 1) {
+        fs.writeFileSync(path.join(box.db, "release"), "");
+        await until(() => box.runs().some(r => r.run_id === RUN_A && r.end_reason === "done"));
+      }
+      expect(box.runs().find(r => r.run_id === run.run_id)).toMatchObject(run);
       const r = resume([...args, "--confirm-recover"]).json;
-      expect(r).toMatchObject({ ok: true, run_id: RUN_A, data: { followup_delivered: false } });
+      expect(box.starts()).toHaveLength(index + 1);
+      expect(box.starts().at(-1)).toEqual(["--home", box.home, "resume", run.run_id, "-p", "demo"]);
+      expect(r).toMatchObject({ ok: true, run_id: run.run_id, data: { followup_delivered: false } });
       expect(r.data.next.join(" ")).toMatch(/follow-up/);
       expect(box.starts().at(-1)).not.toContain("--task-file");
     }

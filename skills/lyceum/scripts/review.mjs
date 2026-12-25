@@ -4,6 +4,8 @@
 //   review.mjs submit     --run id --reviewer agent --authorized [--project p]
 // Common: [--home dir] [--cli-json '["/trusted/bin/agent-lyceum"]']. Prints one JSON object; see references/review.md.
 // `submit` with `--authorized` is the only path here that calls a model.
+import fs from "node:fs";
+import path from "node:path";
 import { spawn } from "node:child_process";
 import { invocation } from "./cli-bootstrap.mjs";
 import { call, inProject, isObject, lastLines, needFlags, parse, Refusal, reviewPolicy, withCli } from "./status.mjs";
@@ -52,7 +54,7 @@ async function readRun(ctx, id) {
   const report = parse(r.stdout);
   const run = report?.run;
   if (!isObject(run) || typeof run.run_id !== "string" || typeof run.state !== "string") throw unreadable("The run's report");
-  if (run.run_id !== id || !NAME.test(run.run_id) || !report.project?.name || (ctx.project && ctx.project !== report.project.name)) throw unreadable("The selected run or project");
+  if (run.run_id !== id || !NAME.test(run.run_id) || typeof report.project?.name !== "string" || !NAME.test(report.project.name) || (ctx.project && ctx.project !== report.project.name)) throw unreadable("The selected run or project");
   ctx.project = report.project.name;
   ctx.run_id = run.run_id;
   ctx.name = run.name ?? null;
@@ -71,6 +73,49 @@ const gateView = (g) => (g.ok ? { passed: true, head: g.entry.head, review_id: g
 // ---- who can review ----
 
 const roleOf = (agent) => agent.split("--")[0];
+
+// Read only the Core sidecar for this run. Never consult a path supplied by a metric.
+function wakeMetrics(ctx) {
+  const home = fs.realpathSync.native(ctx.home);
+  const dir = path.join(home, "projects", ctx.project, "runs", ctx.run_id);
+  if (fs.realpathSync.native(dir) !== dir) throw unreadable("Run directory");
+  let fd;
+  try {
+    fd = fs.openSync(path.join(dir, "wake-metrics.jsonl"), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile() || stat.size > 16 * 1024 * 1024) throw unreadable("Wake metrics");
+    const bytes = Buffer.alloc(stat.size + 1);
+    if (fs.readSync(fd, bytes) !== stat.size) throw unreadable("Wake metrics");
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, stat.size));
+  } catch (error) {
+    if (error.code === "ENOENT") return "";
+    throw unreadable("Wake metrics");
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
+function writingRuntimes(writers, runId, text) {
+  const byId = new Map(writers.map(w => [runId + ":" + w.round, w]));
+  if (writers.some(w => !Number.isSafeInteger(w.round) || w.round < 0) || byId.size !== writers.length) return [];
+  const seen = new Map();
+  for (const line of text.split("\n")) {
+    if (!line) continue;
+    if (Buffer.byteLength(line) > 65536) return [];
+    const row = parse(line);
+    if (!row || row.runId !== runId) return [];
+    if (row.kind === "wake-skip") continue;
+    if (row.kind !== "wake") return [];
+    const w = byId.get(row.wakeId);
+    if (!w) continue;
+    if (typeof row.reason !== "string" || row.cancelled || seen.has(row.wakeId) || row.agentId !== w.agent || row.outcome !== "success" ||
+        !Number.isSafeInteger(row.attempt) || row.attempt < 0 ||
+        !/^(fallback|retry|redo|dispatcher_failure|follow_up|init|unknown|mail:[A-Za-z0-9_.-]{1,32})$/.test(row.reason) ||
+        (row.runtime !== undefined && w.runtime !== undefined && row.runtime !== w.runtime)) return [];
+    seen.set(row.wakeId, row.runtime);
+  }
+  return writers.map(w => seen.get(runId + ":" + w.round) ?? w.runtime);
+}
 
 /** Every agent the project lists, sorted into those that may review this run and those that may not. */
 async function readReviewers(ctx, run, lead) {
@@ -91,7 +136,8 @@ async function readReviewers(ctx, run, lead) {
 
   const wakes = Array.isArray(run.wakes) ? run.wakes : [];
   const workers = new Set([run.solo_agent ?? lead, ...wakes.map((w) => roleOf(w.agent))].filter(Boolean));
-  const wrote = wakes.filter((w) => w.ok && !w.read_only).map((w) => w.runtime);
+  const writers = wakes.filter(w => w.ok === true && !w.read_only);
+  const wrote = writingRuntimes(writers, run.run_id, wakeMetrics(ctx));
   const known = wrote.length > 0 && wrote.every(rt => ["claude-code", "codex", "cursor"].includes(rt));
   const runtimes = known ? [...new Set(wrote)].sort() : [];
   const pipelineReviewer = message("team", /^The solo pipeline reviews each delivery with (\S+) after the run/)?.[1] ?? null;
@@ -152,11 +198,16 @@ async function inspect(ctx, id) {
   const who = await readReviewers(ctx, run, lead);
   let problem = pipelineProblem(run, who);
   if (!problem && who.policy === undefined) problem = unreadable("The review policy in project.yaml");
-  // Solo pending includes reviewPreflight, unlike the gate's wrong-version.
-  // A first Team review has no ledger entries. For a changed Team head,
-  // require the newer Core's positive preflight before suggesting a retry.
-  const pending = run.delivery ? run.delivery.reason === "review_pending" : run.solo_agent && run.review_status === "pending";
-  if (!problem && (run.delivery?.reason === "review_unavailable" || ((run.solo_agent || gate.reason !== "no-entry") && !pending))) {
+  // no-entry proves there are no earlier reviews. Optional first Solo reviews
+  // have no pending marker, even when Core reports a verified ready delivery.
+  const d = run.delivery;
+  const pending = d ? d.reason === "review_pending" : run.solo_agent && run.review_status === "pending";
+  const firstSolo = gate.reason === "no-entry" && run.solo_agent && run.review_status === undefined &&
+    run.outcome === "completed" && run.outcome_verified === true && run.end_reason === "done" &&
+    (d === undefined || (d.reason === "ready" && d.state === "deliverable" &&
+      d.evidence?.verification === "passed" && d.evidence.review === "not_required"));
+  const firstTeam = gate.reason === "no-entry" && !run.solo_agent && d?.reason !== "review_unavailable";
+  if (!problem && !pending && !firstSolo && !firstTeam) {
     problem = unavailable("preflight_unknown", "The review budget or eligibility cannot be confirmed for this revision.", [PERSON]);
   }
   return { run, lead, gate, who, problem };

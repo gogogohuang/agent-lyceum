@@ -36,7 +36,7 @@ import { saveRunState, loadRunState, newRunId, outcomeOf, pickRunName, resolveRu
 import { printRun } from "./run-print.js";
 import { exitCodeForOutcome, RUNTIMES, type Runtime } from "./schema.js";
 import { absPath, assertName, NAME_RE, projectPaths, resolveHome } from "./paths.js";
-import { applySimplePreset, detectEnvironment, planSimplePreset, type SimpleOptions } from "./simple-preset.js";
+import { applySimplePreset, detectEnvironment, planSimplePreset, SimplePathError, type SimpleOptions } from "./simple-preset.js";
 import { addProject, initHome, removeProject } from "./scaffold.js";
 import { buildRunReport, buildStatusReport, buildTaskListReport, formatMonitor, formatRunDetail, formatStatusWithLog, formatTaskList, latestUnfinishedRun, listRuns, reopenCandidates, runIsAlive } from "./status.js";
 import { lintTaskContent, prepareTask, readTaskFile, taskMessageBody } from "./task.js";
@@ -140,7 +140,8 @@ function presetOptions(command: Command): Command {
 async function simpleSetup(opts: PresetFlags, name?: string): Promise<void> {
   const print = (data: object) => console.log(JSON.stringify(data, null, opts.json ? undefined : 2));
   try {
-    const detected = await detectEnvironment(home(), opts.dir ?? process.cwd());
+    const rawHome = program.opts().home ?? process.env.AGENT_LYCEUM_HOME ?? home();
+    const detected = await detectEnvironment(rawHome, opts.dir ?? process.cwd());
     const plan = planSimplePreset(detected, { name: name ?? opts.name, developer: opts.developer, reviewer: opts.reviewer, acceptRuntimeAccess: opts.acceptRuntimeAccess });
     if (opts.dryRun) return print(plan);
     if (plan.error) {
@@ -150,7 +151,7 @@ async function simpleSetup(opts: PresetFlags, name?: string): Promise<void> {
     print({ ...plan, ...applySimplePreset(plan) });
   } catch (e) {
     process.exitCode = 1;
-    print({ error: { code: "setup_failed", message: (e as Error).message } });
+    print({ error: { code: e instanceof SimplePathError ? "usage" : "setup_failed", message: (e as Error).message } });
   }
 }
 
