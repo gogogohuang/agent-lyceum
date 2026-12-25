@@ -90,6 +90,13 @@ else if (args.includes("--help")) {
       console.log(`Reopening run ${run.name} (${run.run_id}) (follow-up 1): ${text.trim().split("\n")[0]}`);
       fs.writeFileSync(path.join(dir, "1.md"), text.trimEnd() + "\n");
     }
+    if (mode.waitForRelease) {
+      const deadline = Date.now() + 15000;
+      while (!fs.existsSync(path.join(root, "release"))) {
+        if (!fs.existsSync(root) || Date.now() >= deadline) die("Recovery fixture was not released");
+        await sleep(20);
+      }
+    }
     await sleep(mode.hold ?? 0);
     save({ ...run, state: "ended", end_reason: "done", outcome: "completed", ended_at: new Date().toISOString(), rounds: run.rounds + 1 });
   }
