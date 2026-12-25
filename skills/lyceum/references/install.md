@@ -2,13 +2,13 @@
 
 Read this only when the user asks to install, update, remove or check the skill itself. Node 22+ is required.
 
-Run the installer from the folder of the version you want. It copies the folder it is in.
+Set SOURCE to the trusted absolute skills/lyceum directory of the desired version outside the target project. Use the clean Host environment from SKILL.md with AGENT_LYCEUM_HOME set to H. The installer copies the skill containing it.
 
 ```bash
-node skills/lyceum/scripts/install.mjs install --host claude   # or: --host codex
-node skills/lyceum/scripts/install.mjs status  --host claude
-node skills/lyceum/scripts/install.mjs update  --host claude   # run from the newer download
-node skills/lyceum/scripts/install.mjs remove  --host claude
+"$NODE" "$SOURCE/scripts/install.mjs" install --host claude   # or: --host codex
+"$NODE" "$SOURCE/scripts/install.mjs" status  --host claude
+"$NODE" "$SOURCE/scripts/install.mjs" update  --host claude   # run from the newer download
+"$NODE" "$SOURCE/scripts/install.mjs" remove  --host claude
 ```
 
 | Option | Meaning |
@@ -36,4 +36,4 @@ One JSON object is printed on stdout. Exit codes: `0` done, `1` refused or faile
 
 If an installer was killed, `status` shows `interrupted: true`. If the target is absent and there is one backup, the next install, update or removal restores it before checking for edits. If the target and backup both exist, the operation stops with `recovery_conflict`.
 
-The installer never touches the Lyceum home, projects, or host settings. Removing the skill does not remove runs: they stay available through `agent-lyceum status` and `agent-lyceum resume`.
+The installer never touches the Lyceum home, projects, or host settings. Removing the skill does not remove runs: they stay available through the trusted CLI with the original Home, project and ID. See [status](status.md) and [recovery](recovery.md).

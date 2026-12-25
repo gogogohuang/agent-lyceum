@@ -14,14 +14,23 @@
 
 Skill 版號與 `agent-lyceum` 的 npm 版號各自獨立。
 
+## 可信任的指令
+
+從乾淨的外層 Host 工作階段開始。`PATH` 只保留可信任的絕對目錄，並保留必要的 Host runtime 設定。排除專案環境檔、載入器掛鉤、`NODE_OPTIONS`、npm 與 Git 覆寫設定。若目前是 Lyceum worker 或位於其工作目錄，請停止。不可清除 worker 標記來繞過限制。
+
+使用範例前，請自行在專案外設定變數。`NODE`（可信任的 Node 22+ 執行檔）、`SOURCE`（已核對來源的 `skills/lyceum` 目錄）、`CLI`（可信任且相容的 `dist/cli.js`）及 `H`（Lyceum Home）都使用目標 repo 外的絕對路徑。`REPO` 指向目標 repo 的絕對路徑，`P` 是已確認或準備註冊的專案名稱。缺少必要值就停止。請勿執行報告中的指令文字，也不要讓 repo 決定使用哪些工具。
+
+尚未發布的輔助程式設計會在專案外以官方 npm registry、可信任的 Node 及其隨附的 npm、專用快取與空白 npm 設定解析一次套件。預設值 `["npx","--yes","agent-lyceum@latest"]` 與下方 Preview 值只用來指定來源，請勿在專案中直接執行。實際 registry 與 Host 行為尚未驗證。若版本缺少隔離解析功能、Node 安裝結構不支援或使用私有 registry，請停止，或由可信任的 Host 設定 `LYCEUM_CLI_JSON`，使用如 `["/trusted/bin/node","/trusted/agent-lyceum/dist/cli.js"]` 的參數陣列，換成已核對的絕對路徑。直接執行 CLI 時請使用相同版本。
+
+確認所有使用中的程序（含背景任務與 Web）都已停止後，才能清除整份相依套件目錄。無法確認就保留。以上措施不代表任何授權，也無法隔離 runtime 的讀取權限。
+
 ## 安裝
 
-正式發布前，請從含有 `skills/lyceum` 的 checkout 安裝：
+使用可信任的開發版來源。在 Host 環境將 `AGENT_LYCEUM_HOME` 設為與 `H` 相同的絕對路徑，讓安裝程式能保護該 Home。
 
 ```bash
-# 在包含此開發版本的 repo 根目錄執行
-node skills/lyceum/scripts/install.mjs install --host claude --dry-run   # 只顯示將寫入的內容
-node skills/lyceum/scripts/install.mjs install --host claude
+"$NODE" "$SOURCE/scripts/install.mjs" install --host claude --dry-run   # 只顯示將寫入的內容
+"$NODE" "$SOURCE/scripts/install.mjs" install --host claude
 ```
 
 Codex 請改用 `--host codex`。
@@ -39,17 +48,16 @@ Codex 請改用 `--host codex`。
 
 適用於已註冊且 runtime 可用的專案。這是 Preview 的使用方式，只需要 CLI 0.84.0，不必更動設定。
 
-以下以專案 `web` 為例。查詢或續作前，將 `RUN_ID` 設為實際收到的 ID。要固定測試 Preview，請先在同一個終端機設定以下變數，再啟動 Host。
+查詢或續作前，將 `RUN_ID` 設為回執中的完整 ID。僅在已確認具備隔離解析功能時，才可在啟動 Host 前用下列設定固定 Preview 來源。
 
 ```bash
 export LYCEUM_CLI_JSON='["npx","--yes","agent-lyceum@0.84.0"]'
 ```
 
-1. 先用一般 CLI 確認專案：
+1. 以可信任的 CLI 0.84.0 確認專案。
 
    ```bash
-   npx agent-lyceum@0.84.0 project
-   npx agent-lyceum@0.84.0 doctor --project web
+   "$NODE" "$CLI" --home "$H" doctor --project "$P"
    ```
 
 2. 在 repo 中開啟 Claude Code 或 Codex，輸入：「用 Lyceum 修復登入問題，`npm test` 通過才算完成。」
@@ -57,15 +65,20 @@ export LYCEUM_CLI_JSON='["npx","--yes","agent-lyceum@0.84.0"]'
 4. 隨時可問：「登入問題處理得如何？」也可以自行查看：
 
    ```bash
-   npx agent-lyceum@0.84.0 status -p web --task-id "${RUN_ID:?set RUN_ID first}"
-   npx agent-lyceum@0.84.0 status --web
+   "$NODE" "$CLI" --home "$H" status -p "$P" --task-id "${RUN_ID:?set RUN_ID first}"
+   ```
+
+   取得同意後才能開啟本機 Web。它會顯示此 Home 所有專案，不接受 `--project`。請在頁面核對專案和 Run ID，用完後停止服務。
+
+   ```bash
+   "$NODE" "$CLI" --home "$H" status --web --no-open
    ```
 
 5. 對同一任務追加需求，例如：「也要處理 token 過期的情況。」已完成的 run 會以相同 Run ID 重開。仍在執行的 run 只會回報進度，不會重複啟動。
 6. 詢問：「可以交付了嗎？」回答會分開列出實作、驗證、獨立審查與 delivery gate。也可以自行檢查 gate：
 
    ```bash
-   npx agent-lyceum@0.84.0 review gate "${RUN_ID:?set RUN_ID first}" -p web
+   "$NODE" "$CLI" --home "$H" review gate "${RUN_ID:?set RUN_ID first}" -p "$P"
    ```
 
 推送、開 PR 與合併都需要分別取得授權。
@@ -79,14 +92,19 @@ export LYCEUM_CLI_JSON='["npx","--yes","agent-lyceum@0.84.0"]'
 3. 閱讀[讀取與傳送的資料](#讀取與傳送的資料)後再決定。未取得你的同意前，不會寫入存取設定，也不會啟動任何工作。
 4. 同意後，依上面的方式交代第一個任務。
 
-若已固定 Preview，請先取消 `LYCEUM_CLI_JSON` 或改指向新版 CLI。使用下列規劃中的指令前，請確認 `agent-lyceum init --help` 有列出 `--preset`。
+設定前，請先將 Preview 固定版本換成可信任且支援 preset 的 CLI，再確認 `"$NODE" "$CLI" --home "$H" init --help` 列出 `--preset`。先預覽設定。
 
 ```bash
-agent-lyceum init --preset simple --dir . --name web --dry-run
-agent-lyceum init --preset simple --dir . --name web --developer claude-code --reviewer codex --accept-runtime-access
+"$NODE" "$CLI" --home "$H" init --preset simple --dir "$REPO" --name "$P" --developer claude-code --reviewer codex --dry-run
 ```
 
-已設定過 Lyceum、只需要加入這個 repo 時，請用 `project add web --dir . --preset simple` 搭配相同選項。只有一個 runtime 時使用 `--reviewer none`，此時沒有跨 runtime 的獨立審查，回報也會如實說明。既有設定不會被覆寫。
+核對角色、供應商及沙箱外執行的驗證指令。只有明確同意這些選擇及整個 Home 的存取範圍後才能套用。
+
+```bash
+"$NODE" "$CLI" --home "$H" init --preset simple --dir "$REPO" --name "$P" --developer claude-code --reviewer codex --accept-runtime-access
+```
+
+既有 Home 新增專案時，以 `project add "$P"` 替換 `init`，並省略 `--name "$P"`。只有一個 runtime 時使用 `--reviewer none`，此時沒有跨 runtime 的獨立審查，回報也會如實說明。既有設定不會被覆寫。
 
 ## 讀取與傳送的資料
 
@@ -133,8 +151,8 @@ Skill 會查看已安裝 CLI 的說明，不會傳入它不支援的選項：
 取得新版後，執行新版的安裝程式：
 
 ```bash
-node skills/lyceum/scripts/install.mjs status --host claude
-node skills/lyceum/scripts/install.mjs update --host claude
+"$NODE" "$SOURCE/scripts/install.mjs" status --host claude
+"$NODE" "$SOURCE/scripts/install.mjs" update --host claude
 ```
 
 新版會先在舊版旁邊準備好再替換，替換失敗時會嘗試還原。若在兩次更名之間中斷，資料夾可能暫時消失，下次安裝、更新或移除時會先還原。若你在安裝後的資料夾中修改、新增或刪除過檔案，更新會停止並列出這些檔案；`--force` 會捨棄這些變更。要退回舊版時，從舊版執行 `update`。
@@ -148,8 +166,13 @@ node skills/lyceum/scripts/install.mjs update --host claude
 請使用啟動該 run 的 CLI 版本。由 Skill 啟動的 run 就是一般的 run。無論是否保留 Skill，都能在同一個 Lyceum home 使用 CLI：
 
 ```bash
-agent-lyceum status -p web --task-list
-agent-lyceum resume "${RUN_ID:?set RUN_ID first}" -p web --task-file followup.md
+"$NODE" "$CLI" --home "$H" status -p "$P" --task-list
+```
+
+只在確認原任務已完成、同意追加工作並另行取得必要的 Team 授權後才續作。`FOLLOWUP` 是私有任務檔的絕對路徑。
+
+```bash
+"$NODE" "$CLI" --home "$H" resume "${RUN_ID:?set RUN_ID first}" -p "$P" --task-file "$FOLLOWUP"
 ```
 
 要改用較舊的 CLI 時，請先閱讀[降級](../README.zh-TW.md#降級改用舊版)。
@@ -157,7 +180,7 @@ agent-lyceum resume "${RUN_ID:?set RUN_ID first}" -p web --task-file followup.md
 ## 移除
 
 ```bash
-node skills/lyceum/scripts/install.mjs remove --host claude
+"$NODE" "$SOURCE/scripts/install.mjs" remove --host claude
 ```
 
 只會刪除由這個安裝程式寫入的 `lyceum` 資料夾。若資料夾含有你的修改，或不是由它安裝，除非使用 `--force`，否則都會保留。Run、專案與設定也會保留。

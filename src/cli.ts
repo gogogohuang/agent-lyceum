@@ -11,7 +11,7 @@ import path from "node:path";
 import readline from "node:readline/promises";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { Command } from "commander";
+import { Command, Option } from "commander";
 import { ConfigError, findProjectForCwd, flattenResolved, listProjects, loadGlobal, resolveProject, resolveProjectWithSources, type ResolvedProject, type SourceInfo } from "./config.js";
 import { openInEditor, prepareAnswers } from "./ask-answer.js";
 import { reviewedTidy } from "./reviewed-tidy.js";
@@ -36,6 +36,7 @@ import { saveRunState, loadRunState, newRunId, outcomeOf, pickRunName, resolveRu
 import { printRun } from "./run-print.js";
 import { exitCodeForOutcome, RUNTIMES, type Runtime } from "./schema.js";
 import { absPath, assertName, NAME_RE, projectPaths, resolveHome } from "./paths.js";
+import { applySimplePreset, detectEnvironment, planSimplePreset, type SimpleOptions } from "./simple-preset.js";
 import { addProject, initHome, removeProject } from "./scaffold.js";
 import { buildRunReport, buildStatusReport, buildTaskListReport, formatMonitor, formatRunDetail, formatStatusWithLog, formatTaskList, latestUnfinishedRun, listRuns, reopenCandidates, runIsAlive } from "./status.js";
 import { lintTaskContent, prepareTask, readTaskFile, taskMessageBody } from "./task.js";
@@ -120,11 +121,47 @@ function loadProject(projectOpt: string | undefined): ResolvedProject {
   return resolveProject(h, name);
 }
 
-program
-  .command("init")
+type PresetFlags = SimpleOptions & { preset?: string; dir?: string; dryRun?: boolean; json?: boolean };
+
+function presetOptions(command: Command): Command {
+  // Commander may reject a value before parsing a trailing --json.
+  if (process.argv.slice(2).includes("--json")) {
+    command.configureOutput({ outputError: message => console.log(JSON.stringify({ error: { code: "usage", message: message.trim() } })) });
+  }
+  return command
+    .addOption(new Option("--preset <preset>", "set up a Solo project").choices(["simple"]))
+    .addOption(new Option("--developer <runtime>", "runtime for the developer").choices(["codex", "claude-code"]))
+    .addOption(new Option("--reviewer <runtime>", "independent reviewer or none").choices(["codex", "claude-code", "none"]))
+    .option("--accept-runtime-access", "accept provider access without read isolation")
+    .option("--dry-run", "show the simple preset plan without writing")
+    .option("--json", "print the simple preset result as JSON");
+}
+
+async function simpleSetup(opts: PresetFlags, name?: string): Promise<void> {
+  const print = (data: object) => console.log(JSON.stringify(data, null, opts.json ? undefined : 2));
+  try {
+    const detected = await detectEnvironment(home(), opts.dir ?? process.cwd());
+    const plan = planSimplePreset(detected, { name: name ?? opts.name, developer: opts.developer, reviewer: opts.reviewer, acceptRuntimeAccess: opts.acceptRuntimeAccess });
+    if (opts.dryRun) return print(plan);
+    if (plan.error) {
+      process.exitCode = 1;
+      return print(plan);
+    }
+    print({ ...plan, ...applySimplePreset(plan) });
+  } catch (e) {
+    process.exitCode = 1;
+    print({ error: { code: "setup_failed", message: (e as Error).message } });
+  }
+}
+
+presetOptions(program.command("init"))
+  .option("--dir <repo>", "repository for the simple preset (default: current directory)")
+  .option("--name <project>", "project name for the simple preset (default: repository name)")
   .description("Create the agent-lyceum home with a global agent library")
   .option("-y, --yes", "do not ask for confirmation of the home path")
-  .action(async (opts: { yes?: boolean }) => {
+  .action(async (opts: PresetFlags & { yes?: boolean }, command: Command) => {
+    if (opts.preset) return simpleSetup(opts);
+    if (Object.keys(opts).some(key => key !== "yes")) command.error("These options require --preset simple.");
     const h = home();
     const explicit = program.opts().home || process.env.AGENT_LYCEUM_HOME;
     if (!opts.yes && !explicit && !fs.existsSync(h) && process.stdin.isTTY) {
@@ -149,11 +186,12 @@ const project = program
     if (!list.length) console.log("No projects registered.");
     for (const p of list) console.log(`${p.name}  ->  ${p.dir}`);
   });
-project
-  .command("add <name>")
+presetOptions(project.command("add <name>"))
   .description("Register a project (config and context live in the home, not in the repo)")
   .requiredOption("--dir <repo>", "the repo agents will work in")
-  .action((name: string, opts: { dir: string }) => {
+  .action(async (name: string, opts: PresetFlags & { dir: string }, command: Command) => {
+    if (opts.preset) return simpleSetup(opts, name);
+    if (Object.keys(opts).some(key => key !== "dir")) command.error("These options require --preset simple.");
     try {
       const r = addProject(home(), name, opts.dir);
       console.log(`Project "${name}" created: ${r.config}\nEdit it, then run: agent-lyceum doctor --project ${name}`);

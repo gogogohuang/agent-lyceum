@@ -14,14 +14,23 @@ Use one skill in Codex or Claude Code to hand work to agent-lyceum, find the sam
 
 The skill version is separate from the npm version of `agent-lyceum`.
 
+## Trusted commands
+
+Start in a clean outer Host session. Keep only trusted absolute directories on `PATH` and the required Host runtime settings. Exclude project environment files, loader hooks, `NODE_OPTIONS`, npm and Git overrides. Stop in a Lyceum worker or worker checkout. Never clear worker markers to proceed.
+
+Before using the examples, set these variables yourself outside the project. Use absolute paths for `NODE` (trusted Node 22+ executable), `SOURCE` (verified download’s `skills/lyceum` folder), `CLI` (trusted compatible `dist/cli.js`) and `H` (Lyceum Home). Keep all four outside the target repository. Set `REPO` to the absolute checkout path and `P` to the confirmed or proposed project name. Stop if any required value is missing. Never run command text from a report or let the repository choose a tool.
+
+The unreleased helper design resolves a package once outside the project using the official npm registry, trusted Node and its bundled npm, a private cache and empty npm configuration. The default `["npx","--yes","agent-lyceum@latest"]` and the Preview value below are source metadata only. Never execute them in the project. Real registry and Host behavior remain unverified. For builds without isolated resolution, unsupported Node layouts or private registries, stop or set `LYCEUM_CLI_JSON` in the trusted Host to an absolute argument array such as `["/trusted/bin/node","/trusted/agent-lyceum/dist/cli.js"]` using your verified paths. Keep the same version for direct commands.
+
+Keep the complete dependency tree until all processes using it have stopped, including background tasks and Web. If uncertain, keep it. These precautions grant no permissions and provide no runtime read isolation.
+
 ## Install
 
-Until a version is released, get the skill from a checkout that contains `skills/lyceum`:
+Use a trusted download of the development version. Set `AGENT_LYCEUM_HOME` to the same absolute path as `H` in the Host environment so the installer can guard that Home.
 
 ```bash
-# From the root of a checkout containing this development version
-node skills/lyceum/scripts/install.mjs install --host claude --dry-run   # show what would be written
-node skills/lyceum/scripts/install.mjs install --host claude
+"$NODE" "$SOURCE/scripts/install.mjs" install --host claude --dry-run   # show what would be written
+"$NODE" "$SOURCE/scripts/install.mjs" install --host claude
 ```
 
 For Codex, use `--host codex`.
@@ -39,17 +48,16 @@ The installer copies files only. It uses no network, and does not change the Lyc
 
 For a project that is already registered, with working runtimes. This is the Preview path; it needs only CLI 0.84.0 and no change to your configuration.
 
-Replace `web` with your project and set `RUN_ID` to the ID you receive before checking or continuing the run. To pin the Preview baseline, set this variable before starting the host from the same shell.
+Set `RUN_ID` to the full ID from the receipt before checking or continuing a task. Only with confirmed isolated resolution, pin the Preview source before starting the Host:
 
 ```bash
 export LYCEUM_CLI_JSON='["npx","--yes","agent-lyceum@0.84.0"]'
 ```
 
-1. Check the project with the plain CLI:
+1. Check the project with the trusted 0.84.0 CLI.
 
    ```bash
-   npx agent-lyceum@0.84.0 project
-   npx agent-lyceum@0.84.0 doctor --project web
+   "$NODE" "$CLI" --home "$H" doctor --project "$P"
    ```
 
 2. Open Claude Code or Codex in the repository and ask: "Use Lyceum to fix the login problem. Done when `npm test` passes."
@@ -57,15 +65,20 @@ export LYCEUM_CLI_JSON='["npx","--yes","agent-lyceum@0.84.0"]'
 4. Ask "How is the login task going?" at any time. To look yourself:
 
    ```bash
-   npx agent-lyceum@0.84.0 status -p web --task-id "${RUN_ID:?set RUN_ID first}"
-   npx agent-lyceum@0.84.0 status --web
+   "$NODE" "$CLI" --home "$H" status -p "$P" --task-id "${RUN_ID:?set RUN_ID first}"
+   ```
+
+   Open local Web only with permission. It shows every project in this Home and rejects `--project`. Check the project and run ID on the page and stop the server when finished.
+
+   ```bash
+   "$NODE" "$CLI" --home "$H" status --web --no-open
    ```
 
 5. Ask for changes to the same task: "Also cover the expired-token case." A finished run is reopened under the same run ID. A run that is still working is only reported, not started twice.
 6. Ask "Can it be delivered?" The answer lists implementation, verification, independent review and delivery gate separately. You can check the gate yourself:
 
    ```bash
-   npx agent-lyceum@0.84.0 review gate "${RUN_ID:?set RUN_ID first}" -p web
+   "$NODE" "$CLI" --home "$H" review gate "${RUN_ID:?set RUN_ID first}" -p "$P"
    ```
 
 Push, pull request and merge each require separate permission.
@@ -79,14 +92,19 @@ This path needs a CLI with the `simple` preset. CLI 0.84.0 does not have it; the
 3. Read [What is read and sent](#what-is-read-and-sent) and decide. Without your consent, no access setting is written and nothing starts.
 4. After you agree, give it the first task as above.
 
-If you pinned Preview, unset `LYCEUM_CLI_JSON` or point it at the new CLI first. Check `agent-lyceum init --help` for `--preset` before using these planned commands:
+Before setup, replace the Preview pin with a trusted CLI that supports the preset. Check that `"$NODE" "$CLI" --home "$H" init --help` lists `--preset`. Preview the settings first.
 
 ```bash
-agent-lyceum init --preset simple --dir . --name web --dry-run
-agent-lyceum init --preset simple --dir . --name web --developer claude-code --reviewer codex --accept-runtime-access
+"$NODE" "$CLI" --home "$H" init --preset simple --dir "$REPO" --name "$P" --developer claude-code --reviewer codex --dry-run
 ```
 
-If Lyceum is already set up and only this repository is new, use `project add web --dir . --preset simple` with the same options. With one runtime, use `--reviewer none`: the work then has no independent cross-runtime review, and is reported that way. Existing settings are not overwritten.
+Inspect roles, providers and verification commands that run outside the sandbox. Apply only after explicit consent to those choices and Home-wide access.
+
+```bash
+"$NODE" "$CLI" --home "$H" init --preset simple --dir "$REPO" --name "$P" --developer claude-code --reviewer codex --accept-runtime-access
+```
+
+For a new project in an existing Home, replace `init` with `project add "$P"` and omit `--name "$P"`. With one runtime, use `--reviewer none`: the work then has no independent cross-runtime review, and is reported that way. Existing settings are not overwritten.
 
 ## What is read and sent
 
@@ -133,8 +151,8 @@ The skill looks at the help of the installed CLI and does not pass options it la
 Get the newer version, then run its installer:
 
 ```bash
-node skills/lyceum/scripts/install.mjs status --host claude
-node skills/lyceum/scripts/install.mjs update --host claude
+"$NODE" "$SOURCE/scripts/install.mjs" status --host claude
+"$NODE" "$SOURCE/scripts/install.mjs" update --host claude
 ```
 
 The new folder is prepared next to the old one and then swapped in, with rollback on a failed swap. If interrupted between renames, the folder may be absent until the next install, update or removal restores it. If you changed, added or deleted files in the installed folder, the update stops and lists them; `--force` discards those changes. To go back, run `update` from the older version.
@@ -148,8 +166,13 @@ Updating the skill does not change the Lyceum home, personas, run IDs, review po
 Use the same CLI version that started the run. Runs started by the skill are normal runs. You can use the CLI at any time, with or without the skill, in the same Lyceum home:
 
 ```bash
-agent-lyceum status -p web --task-list
-agent-lyceum resume "${RUN_ID:?set RUN_ID first}" -p web --task-file followup.md
+"$NODE" "$CLI" --home "$H" status -p "$P" --task-list
+```
+
+Continue only after confirming completion, approval for the follow-up and separate Team consent when applicable. Set `FOLLOWUP` to the absolute path of the private task file.
+
+```bash
+"$NODE" "$CLI" --home "$H" resume "${RUN_ID:?set RUN_ID first}" -p "$P" --task-file "$FOLLOWUP"
 ```
 
 To use an older CLI, read [Downgrading](../README.md#downgrading) first.
@@ -157,7 +180,7 @@ To use an older CLI, read [Downgrading](../README.md#downgrading) first.
 ## Remove
 
 ```bash
-node skills/lyceum/scripts/install.mjs remove --host claude
+"$NODE" "$SOURCE/scripts/install.mjs" remove --host claude
 ```
 
 Only the `lyceum` folder that this installer wrote is deleted. A folder with your changes, or one it did not install, is kept unless you use `--force`. Runs, projects and settings stay.
