@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import http from "node:http";
@@ -5,7 +6,7 @@ import type { Socket } from "node:net";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { cleanEnv, doctor, parseOne, RUN_ID, scenario, type Scenario, script, states } from "./fixtures/lyceum-skill/status/scenarios.js";
+import { FAKE_CLI, cleanEnv, doctor, parseOne, RUN_ID, scenario, type Scenario, script, states } from "./fixtures/lyceum-skill/status/scenarios.js";
 import { SOLO_REVIEW_PENDING } from "../src/review-gate.js";
 import { buildStatusReport } from "../src/status.js";
 import { createStatusWatcher } from "../src/status-watch.js";
@@ -293,13 +294,26 @@ describe("status list and gate, choosing the run, and errors", () => {
 
 describe("status web-check (C-AC3, C-L4)", () => {
   type Get = (url: URL) => Promise<{ status: number; body: string }>;
-  /** The script in this process with the network replaced; everything else is real. */
+  /** Run outside the worker, replaying responses from the in-process Web handler. */
   async function webCheck(t: Scenario, get: Get) {
-    const mod = (await import(pathToFileURL(script("status.mjs")).href)) as { main: (argv: string[], deps: object) => Promise<{ code: number; out: unknown }> };
-    const answers = path.join(t.fx.env.root, "answers.json");
-    const { FAKE_CLI } = await import("./fixtures/lyceum-skill/status/scenarios.js");
-    const r = await mod.main(["web-check", "--run", RUN_ID, "--project", "demo"], { env: cleanEnv({ AGENT_LYCEUM_HOME: t.fx.env.home, LYCEUM_CLI_JSON: JSON.stringify([process.execPath, FAKE_CLI, answers]) }), httpGet: get });
-    return { code: r.code, out: parseOne(JSON.stringify(r.out)) };
+    const { root, home, repo } = t.fx.env;
+    const responses: Record<string, Awaited<ReturnType<Get>>> = {};
+    for (const route of ["/health", "/snapshot"]) {
+      try { responses[route] = await get(new URL(route, "http://127.0.0.1:8787")); } catch { break; }
+    }
+    const code = `
+      import { main } from ${JSON.stringify(pathToFileURL(script("status.mjs")).href)};
+      import fs from "node:fs";
+      const responses = JSON.parse(fs.readFileSync(0, "utf8"));
+      const httpGet = async url => responses[url.pathname] ?? Promise.reject(new Error("offline"));
+      const r = await main(["web-check", "--run", "${RUN_ID}", "--project", "demo"], { httpGet });
+      console.log(JSON.stringify(r.out));
+    `;
+    const stdout = execFileSync(process.execPath, ["--input-type=module", "-e", code], {
+      cwd: repo, encoding: "utf8", input: JSON.stringify(responses),
+      env: cleanEnv({ HOME: root, PWD: repo, AGENT_LYCEUM_HOME: home, LYCEUM_CLI_JSON: JSON.stringify([process.execPath, FAKE_CLI, path.join(root, "answers.json")]) }),
+    });
+    return { out: parseOne(stdout) };
   }
   /** The real web server over the fixture's home, reached without a socket. */
   async function realWeb(t: Scenario, home = t.fx.env.home, projects = ["demo"]) {
@@ -388,5 +402,66 @@ describe("status web-check (C-AC3, C-L4)", () => {
     } finally {
       server.close();
     }
+  });
+});
+
+describe.each(["status.mjs", "review.mjs"])("%s outer host", name => {
+  const args = [name === "status.mjs" ? "show" : "candidates", "--run", RUN_ID, "--project", "demo"];
+  it("refuses worker markers and paths before parsing or probing", () => {
+    const t = make();
+    const { root } = t.fx.env;
+    const worker = path.join(root, "projects/p/worktrees/w");
+    fs.mkdirSync(path.join(worker, "child"), { recursive: true });
+    const link = path.join(root, "link");
+    fs.symlinkSync(path.join(worker, "child"), link);
+    for (const env of [{ AGENT_LYCEUM_AGENT: "" }, { LYCEUM_BUILD_DIR: "" }, { PWD: worker },
+      { PWD: link + "/.." }, { AGENT_LYCEUM_AGENT: "lead", LYCEUM_CLI_JSON: "PRIVATE" }]) {
+      expect(t.run(name, args, env).out.error?.code).toBe("inside_worker");
+    }
+    expect(t.run(name, args, {}, link).out.error?.code).toBe("inside_worker");
+    expect(t.run(name, [...args, "--home", link + "/..", "--cli-json", "PRIVATE"]).out.error?.code).toBe("inside_worker");
+    expect(t.calls()).toEqual([]);
+  });
+  it("requires absolute overrides and suppresses raw diagnostics", () => {
+    const t = make();
+    expect(t.run(name, [...args, "--cli-json", '["node"]']).out.error?.code).toBe("usage");
+    expect(t.calls()).toEqual([]);
+    t.override({ version: { stdout: "bad" } });
+    expect(t.run(name, args).out.error?.code).toBe("cli_failed");
+    t.override({ version: { stdout: "0.84.0" }, show: { code: 1, stderr: "PRIVATE" } });
+    const r = t.run(name, args);
+    expect(r.out.error?.next.length).toBeGreaterThan(0);
+    expect(JSON.stringify(r)).not.toContain("PRIVATE");
+  });
+  it("uses one bootstrap and a private command for reads", () => {
+    const t = make();
+    const { root, repo, home } = t.fx.env;
+    const file = path.join(root, "answers.json");
+    const command = [process.execPath, FAKE_CLI, file];
+    for (const entry of ["status.mjs", "review.mjs"]) fs.copyFileSync(script(entry), path.join(root, entry));
+    fs.copyFileSync(script("cli-bootstrap.mjs"), path.join(root, "original.mjs"));
+    fs.writeFileSync(path.join(root, "cli-bootstrap.mjs"), `
+      export * from "./original.mjs";
+      import fs from "node:fs";
+      import {resolveCli as resolve} from "./original.mjs";
+      export async function resolveCli(options) {
+        const h = await resolve(options);
+        const close = h.close;
+        h.close = () => { close(); fs.appendFileSync("closed", "1"); };
+        h.retain = () => { throw new Error("retained read"); };
+        h.cli.command = ["/missing/public"];
+        return h;
+      }`);
+    const stdout = execFileSync(process.execPath, [path.join(root, name), ...args, "--cli-json", JSON.stringify(command)], {
+      cwd: repo, encoding: "utf8", env: cleanEnv({ HOME: root, PWD: repo, AGENT_LYCEUM_HOME: home, LYCEUM_CLI_JSON: "INVALID" }),
+    });
+    expect(parseOne(stdout)).toMatchObject({ ok: true, run_id: RUN_ID, cli: { command: ["/missing/public"], version: "0.84.0" } });
+    expect(fs.readFileSync(path.join(repo, "closed"), "utf8")).toBe("1");
+    const calls = t.calls();
+    expect(calls.filter(c => c.includes("--version"))).toEqual([["--home", home, "--version"]]);
+    expect(calls).toContainEqual(["--home", home, "status", "--task-id", RUN_ID, "--json", "-p", "demo"]);
+    expect(calls.every(READ_ONLY)).toBe(true);
+    const contexts = fs.readFileSync(file + ".context", "utf8").trim().split("\n").map(l => JSON.parse(l));
+    expect(contexts).toEqual(calls.map(() => ({ cwd: fs.realpathSync.native(repo), home })));
   });
 });

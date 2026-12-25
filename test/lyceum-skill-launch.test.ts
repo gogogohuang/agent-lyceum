@@ -315,6 +315,19 @@ describe("launch.mjs resume (B-AC3, AB-L5)", () => {
   });
 });
 
+it.each(["--task-file", "--query-file"])("refuses ambiguous %s before reading or dispatch", flag => {
+  fs.mkdirSync(box.repo + "/deep");
+  fs.symlinkSync(box.repo + "/deep", box.dir + "/alias");
+  fs.writeFileSync(box.dir + "/input", "wrong", {mode:0o600});
+  fs.writeFileSync(box.repo + "/input", "right", {mode:0o600});
+  const args = [flag, box.dir + "/alias/../input"];
+  const r = flag === "--task-file" ? run(args) : box.sh("launch", ["match", ...args]);
+  expect(box.starts()).toEqual([]);
+  expect(box.calls()).toEqual([]);
+  expect(r.json.error?.code).toBe("usage");
+  expect(fs.existsSync(box.state)).toBe(false);
+});
+
 describe("launch.mjs match (B-AC3, AB-L5)", () => {
   const match = (...args: string[]) => box.sh("launch", ["match", ...args]);
   beforeEach(() => {

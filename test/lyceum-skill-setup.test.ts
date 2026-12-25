@@ -39,6 +39,29 @@ function call(op: string, args: string[] = [], env: NodeJS.ProcessEnv = {}) {
 }
 const calls = () => fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n").map(l => JSON.parse(l)) : [];
 
+it.each(["detect", "apply"])("refuses ambiguous dir and new home before %s probes", op => {
+  fs.mkdirSync(repo + "/deep");
+  fs.symlinkSync(repo + "/deep", root + "/alias");
+  const consent = op === "apply" ? ["--accept-runtime-access"] : [];
+  const alias = root + "/alias/..";
+  expect(fs.realpathSync.native(alias)).toBe(repo);
+  const dir = call(op, [...consent, "--dir", alias, "--home", home]);
+  const other = call(op, [...consent, "--home", alias + "/new"]);
+  expect(calls()).toEqual([]);
+  expect([dir.error.code, other.error.code]).toEqual(["usage", "usage"]);
+  for (const result of [dir, other]) expect(result.error.next[0]).toContain("without ..");
+  expect(fs.existsSync(root + "/new")).toBe(false);
+});
+
+it("accepts ordinary relative parents and a missing home", () => {
+  fs.mkdirSync(repo + "/deep");
+  expect(call("detect", ["--dir", path.basename(repo) + "/deep/..", "--home", "future/home"]).ok).toBe(true);
+  const last = calls().at(-1);
+  expect(last).toMatchObject({ cwd: repo, home: root + "/future/home" });
+  expect(last.args.slice(0, 2)).toEqual(["--home", root + "/future/home"]);
+  expect(last.args[last.args.indexOf("--dir") + 1]).toBe(repo);
+});
+
 it("requires explicit apply consent before probes, writes or override parsing", () => {
   expect(call("apply").error.code).toBe("consent_required");
   expect(calls()).toEqual([]);
@@ -78,6 +101,7 @@ it("checks version and capabilities, offers Preview and sanitizes failures", () 
 
 it("preserves the envelope and invokes only private argv for detect and apply", () => {
   const scripts = path.dirname(setup);
+  fs.copyFileSync(path.join(scripts, "project.mjs"), path.join(root, "project.mjs"));
   fs.copyFileSync(setup, path.join(root, "setup.mjs"));
   setup = path.join(root, "setup.mjs");
   fs.copyFileSync(path.join(scripts, "cli-bootstrap.mjs"), path.join(root, "original.mjs"));

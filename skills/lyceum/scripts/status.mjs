@@ -4,8 +4,9 @@
 //   status.mjs show      [--run id] [--project p]
 //   status.mjs gate      --run id [--project p]
 //   status.mjs web-check --run id [--project p] [--url http://127.0.0.1:8787/]
-// Common: [--home dir] [--cli-json '["agent-lyceum"]']. Prints one JSON object; see references/status.md.
+// Common: [--home dir] [--cli-json '["/trusted/bin/agent-lyceum"]']. Prints one JSON object; see references/status.md.
 import { spawn } from "node:child_process";
+import { guardOuter, invocation, resolveCli } from "./cli-bootstrap.mjs";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -18,7 +19,7 @@ const COMMIT = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
 const OPS = ["list", "show", "gate", "web-check"];
 const READ_TIMEOUT_MS = 180_000;
 
-class Refusal extends Error {
+export class Refusal extends Error {
   constructor(code, message, next, extra = {}) {
     super(message);
     this.code = code;
@@ -38,44 +39,38 @@ function isRead(args) {
   return args[0] === "doctor" || (args[0] === "project" && args.length === 1);
 }
 
-function call(ctx, args) {
+export function call(ctx, args) {
   if (!isRead(args)) throw new Error(`not a read-only call: ${args.join(" ")}`);
-  const [file, ...base] = ctx.command;
+  const { file, args: argv, env, cwd } = invocation(ctx.handle, args);
   return new Promise((resolve) => {
-    const child = spawn(file, [...base, "--home", ctx.home, ...args], { shell: false, stdio: ["ignore", "pipe", "pipe"], env: ctx.env, signal: AbortSignal.timeout(READ_TIMEOUT_MS) });
+    const child = spawn(file, argv, { shell: false, stdio: ["ignore", "pipe", "pipe"], env, cwd, killSignal: "SIGKILL", signal: AbortSignal.timeout(READ_TIMEOUT_MS) });
     const out = [];
     const err = [];
     child.stdout.on("data", (c) => out.push(c));
     child.stderr.on("data", (c) => err.push(c));
-    child.on("error", (error) => resolve({ code: null, stdout: "", stderr: error.message, missing: error.code === "ENOENT" }));
-    child.on("close", (code) => resolve({ code, stdout: Buffer.concat(out).toString("utf8"), stderr: Buffer.concat(err).toString("utf8") }));
+    let failed = false;
+    child.on("error", () => { failed = true; });
+    child.on("close", (code) => resolve({ code: failed ? null : code, stdout: Buffer.concat(out).toString("utf8"), stderr: Buffer.concat(err).toString("utf8") }));
   });
 }
 
-const parse = (text) => {
+export const parse = (text) => {
   try {
     return JSON.parse(text);
   } catch {
     return undefined;
   }
 };
-const isObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
-const inProject = (ctx) => (ctx.project ? ["-p", ctx.project] : []);
-const lastLines = (text) => text.trim().split("\n").slice(-6).join("\n").slice(0, 1500);
+export const isObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+export const inProject = (ctx) => (ctx.project ? ["-p", ctx.project] : []);
+export const lastLines = (text) => text.trim().split("\n").slice(-6).join("\n").slice(0, 1500);
 
-async function connect(ctx) {
-  const r = await call(ctx, ["--version"]);
-  if (r.missing) throw new Refusal("cli_missing", `Cannot start ${ctx.command[0]}: ${r.stderr}`, ["Install Node.js 22 or newer (npx comes with it), or pass --cli-json with the command that starts agent-lyceum."]);
-  // Releases up to at least 0.84.0 have no --version: the version is then unknown, not an error.
-  const version = r.code === 0 ? (/\d+\.\d+\.\d+\S*/.exec(r.stdout)?.[0] ?? null) : null;
-  ctx.cli = { command: ctx.command, version };
-}
-
-async function needFlags(ctx, sub, flags) {
-  const r = await call(ctx, [...sub, "--help"]);
-  const missing = [...flags, "--project"].filter((f) => !r.stdout.includes(f));
+export async function needFlags(ctx, sub, flags) {
+  const r = sub[0] === "status" ? { code: 0, stdout: ctx.handle.help } : await call(ctx, [...sub, "--help"]);
+  const available = new Set(r.stdout.split(/[\s,=]+/));
+  const missing = [...flags, "--project"].filter(f => !available.has(f));
   if (r.code !== 0 || missing.length) {
-    throw new Refusal("unsupported_cli", `\`agent-lyceum ${sub.join(" ")}\` of this version has no ${missing.join(", ") || "usable help"}.`, ["Use agent-lyceum 0.84.0 or newer, for example: npx --yes agent-lyceum@latest"]);
+    throw new Refusal("unsupported_cli", `\`agent-lyceum ${sub.join(" ")}\` of this version has no ${missing.join(", ") || "usable help"}.`, ["Use a trusted CLI supporting these options."]);
   }
 }
 
@@ -85,11 +80,11 @@ async function cliError(ctx, r) {
   if (/No project given|is not registered in/.test(text)) {
     const list = await call(ctx, ["project"]);
     const candidates = list.stdout.split("\n").flatMap((l) => (/^(\S+) {2}-> {2}(.+)$/.exec(l) ?? []).slice(1, 3).length ? [{ project: l.split("  ->  ")[0], dir: l.split("  ->  ")[1] }] : []);
-    return new Refusal("not_registered", text, ["Run it inside a registered repository, or pass --project with one of the candidates.", "A project registered under another home needs --home."], { candidates });
+    return new Refusal("not_registered", "No registered project matched.", ["Run it inside a registered repository, or pass --project with one of the candidates.", "A project registered under another home needs --home."], { candidates });
   }
-  if (/matches several runs/.test(text)) return new Refusal("ambiguous_run", text, ["Pass the full run id with --run.", "status.mjs list"]);
-  if (/Run ".*" not found/s.test(text)) return new Refusal("run_not_found", text, ["Check the id: status.mjs list", "A run of another project or home needs --project or --home."]);
-  return new Refusal("cli_failed", text, ["Check the setup: agent-lyceum doctor"]);
+  if (/matches several runs/.test(text)) return new Refusal("ambiguous_run", "Several runs match.", ["Pass the full run id with --run.", "status.mjs list"]);
+  if (/Run ".*" not found/s.test(text)) return new Refusal("run_not_found", "The requested run was not found.", ["Check the id: status.mjs list", "A run of another project or home needs --project or --home."]);
+  return new Refusal("cli_failed", "The status query failed.", ["Check the setup: agent-lyceum doctor"]);
 }
 
 const unreadable = (what) => new Refusal("source_unreadable", `${what} could not be read, so nothing is known about the run.`, ["Try again.", "Check the version of the CLI: 0.84.0 or newer is expected."]);
@@ -269,7 +264,7 @@ const step = (text, command) => {
 };
 
 function nextSteps(ctx, run, delivery) {
-  const cli = (...args) => [...ctx.command, "--home", ctx.home, ...args, ...inProject(ctx)];
+  const cli = (...args) => [...ctx.cli.command, "--home", ctx.home, ...args, ...inProject(ctx)];
   const id = run.run_id;
   const resume = (text, ...more) => step(text, cli("resume", id, ...more));
   const followup = step("Send what has to change as a follow-up to this same run (references/resume.md).", cli("resume", id, "--task-file", "<follow-up.md>"));
@@ -465,7 +460,7 @@ function loopbackUrl(text) {
   try {
     url = new URL(text);
   } catch {
-    throw usage(`--url is not a URL: ${text}`);
+    throw usage("Invalid --url.");
   }
   if (url.protocol !== "http:" || !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) || url.username) throw usage("--url must be a local http address such as http://127.0.0.1:8787/");
   return new URL("/", url);
@@ -483,7 +478,7 @@ async function webCheck(ctx, wanted, base, get) {
   await needFlags(ctx, ["status"], ["--json", "--task-id", "--task-list", "--web", "--port", "--no-open"]);
   const run = await readRun(ctx, wanted);
   const mode = modeOf(run);
-  const open = (...more) => [...ctx.command, "--home", ctx.home, "status", "--web", "--no-open", ...more];
+  const open = (...more) => [...ctx.cli.command, "--home", ctx.home, "status", "--web", "--no-open", ...more];
   const read = async (p) => {
     const r = await get(new URL(p, base));
     return r.status === 200 ? parse(r.body) : undefined;
@@ -520,11 +515,11 @@ async function webCheck(ctx, wanted, base, get) {
   }
   const frame = snapshot.projects.find((p) => p?.name === ctx.project)?.frame;
   if (!frame) {
-    note("project_not_listed", `The page does not list the project ${ctx.project}. Check that it is registered in this home.`, [...ctx.command, "--home", ctx.home, "project"]);
+    note("project_not_listed", `The page does not list the project ${ctx.project}. Check that it is registered in this home.`, [...ctx.cli.command, "--home", ctx.home, "project"]);
     return out;
   }
   if (frame.error) {
-    note("project_unreadable", `The page cannot read the project: ${frame.error}`, [...ctx.command, "--home", ctx.home, "doctor", "-p", ctx.project]);
+    note("project_unreadable", "The page cannot read the project.", [...ctx.cli.command, "--home", ctx.home, "doctor", "-p", ctx.project]);
     return out;
   }
   const shown = frame.runs?.[run.run_id]?.run ?? (frame.report?.run?.run_id === run.run_id ? frame.report.run : undefined);
@@ -546,47 +541,67 @@ async function webCheck(ctx, wanted, base, get) {
 
 // ---- entry ----
 
-function options(argv, env) {
+function options(argv) {
   let parsed;
   try {
     parsed = parseArgs({ args: argv, allowPositionals: true, options: Object.fromEntries(["run", "project", "home", "cli-json", "url"].map((k) => [k, { type: "string" }])) });
-  } catch (e) {
-    throw usage(e.message);
+  } catch {
+    throw usage("Check the option names and values.");
   }
   const { values, positionals } = parsed;
   if (positionals.length !== 1 || !OPS.includes(positionals[0])) throw usage(`Give one of: ${OPS.join(", ")}.`);
-  for (const k of ["run", "project"]) if (values[k] !== undefined && !NAME.test(values[k])) throw usage(`--${k} is not a valid name: ${values[k]}`);
+  for (const k of ["run", "project"]) if (values[k] !== undefined && !NAME.test(values[k])) throw usage(`--${k} is not a valid name.`);
   if (["gate", "web-check"].includes(positionals[0]) && !values.run) throw usage(`${positionals[0]} needs --run.`);
-  const command = parse(values["cli-json"] ?? env.LYCEUM_CLI_JSON ?? '["npx","--yes","agent-lyceum@latest"]');
-  if (!Array.isArray(command) || !command.length || !command.every((c) => typeof c === "string" && c)) throw usage("--cli-json must be a JSON array of strings.");
-  return { op: positionals[0], values, command, url: loopbackUrl(values.url ?? "http://127.0.0.1:8787/") };
+  return { op: positionals[0], values, url: loopbackUrl(values.url ?? "http://127.0.0.1:8787/") };
 }
 
-function homeOf(argv, env) {
-  const i = argv.indexOf("--home");
-  const given = (i >= 0 ? argv[i + 1] : argv.find((a) => a.startsWith("--home="))?.slice(7)) || env.AGENT_LYCEUM_HOME || path.join(os.homedir(), "agent-lyceum-config");
-  return path.resolve(given.replace(/^~(?=$|\/)/, os.homedir()));
-}
-
-/** Returns the exit code and the one object to print. */
-export async function main(argv, deps = {}) {
-  const env = deps.env ?? process.env;
-  const ctx = { env, home: homeOf(argv, env), project: null, run_id: null, name: null, cli: null, command: [] };
-  let op = OPS.includes(argv[0]) ? argv[0] : null;
-  const envelope = (rest) => ({ schema: "lyceum-skill/1", ok: !rest.error, op: `status.${op ?? "unknown"}`, home: ctx.home, project: ctx.project, run_id: ctx.run_id, name: ctx.name, cli: ctx.cli, ...rest });
+export async function withCli(prefix, ops, argv, options, operation) {
+  const ctx = { home: null, project: null, run_id: null, name: null, cli: null };
+  let op = ops.includes(argv[0]) ? argv[0] : null;
+  const envelope = rest => ({ schema: "lyceum-skill/1", ok: !rest.error, op: prefix + "." + (op ?? "unknown"), home: ctx.home, project: ctx.project, run_id: ctx.run_id, name: ctx.name, cli: ctx.cli, ...rest });
   try {
-    const o = options(argv, env);
+    guardOuter();
+    const o = options(argv);
     op = o.op;
-    ctx.command = o.command;
+    const rawHome = (o.values.home || process.env.AGENT_LYCEUM_HOME || path.join(os.homedir(), "agent-lyceum-config")).replace(/^~(?=$|\/)/, os.homedir());
+    guardOuter(rawHome);
+    if (rawHome.split("/").includes("..")) {
+      try { ctx.home = fs.realpathSync.native(rawHome); }
+      catch { throw usage("Supply an absolute home without parent traversal."); }
+    } else ctx.home = path.resolve(rawHome);
     ctx.project = o.values.project ?? null;
-    await connect(ctx);
-    const run = o.values.run;
-    const data = op === "list" ? await list(ctx) : op === "show" ? await show(ctx, run) : op === "gate" ? await gateOp(ctx, run) : await webCheck(ctx, run, o.url, deps.httpGet ?? httpGet);
-    return { code: 0, out: envelope({ data }) };
+    const raw = o.values["cli-json"] ?? process.env.LYCEUM_CLI_JSON;
+    const command = raw === undefined ? undefined : parse(raw);
+    if (raw !== undefined && !Array.isArray(command)) throw usage("Supply trusted absolute CLI argv.");
+    const h = await resolveCli({ cwd: process.cwd(), home: ctx.home, command, help: ["status"] });
+    try {
+      ctx.handle = h;
+      ctx.cli = h.cli;
+      const data = await operation(ctx, o);
+      return { code: 0, out: envelope({ data }) };
+    } finally {
+      h.close();
+    }
   } catch (e) {
-    if (!(e instanceof Refusal)) return { code: 1, out: envelope({ error: { code: "cli_failed", message: String(e?.message ?? e), next: ["Report this as a problem of the skill."], candidates: [] } }) };
-    return { code: e.code === "usage" ? 2 : 1, out: envelope({ error: { code: e.code, message: e.message, next: e.next, candidates: [], ...e.extra } }) };
+    const error = e instanceof Refusal ? e : bootstrapError(e.code);
+    return { code: error.code === "usage" ? 2 : 1, out: envelope({ error: { code: error.code, message: error.message, next: error.next, candidates: [], ...error.extra } }) };
   }
+}
+
+function bootstrapError(code) {
+  if (code === "inside_worker") return new Refusal(code, "Workers cannot use the outer Skill.", ["Use the outer Host outside worker directories."]);
+  if (code === "usage") return usage("Use the default source or a trusted absolute CLI executable.");
+  return new Refusal(code === "cli_missing" ? code : "cli_failed", "Could not verify or run the CLI.", ["Check Node and the trusted CLI installation. Check the gate before retrying any review."]);
+}
+
+export function main(argv, deps = {}) {
+  return withCli("status", OPS, argv, options, (ctx, o) => {
+    const run = o.values.run;
+    if (o.op === "list") return list(ctx);
+    if (o.op === "show") return show(ctx, run);
+    if (o.op === "gate") return gateOp(ctx, run);
+    return webCheck(ctx, run, o.url, deps.httpGet ?? httpGet);
+  });
 }
 
 if (process.argv[1] && realPath(process.argv[1]) === realPath(fileURLToPath(import.meta.url))) {

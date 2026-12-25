@@ -12,6 +12,26 @@ import { guardOuter, invocation, resolveCli } from "./cli-bootstrap.mjs";
 
 const QUERY_TIMEOUT_MS = 120_000;
 
+// Only collapse a parent segment when the OS would reach the same directory.
+// Check prefixes so a missing final home or input file cannot hide a mismatch.
+export function checkedPath(value) {
+  if (!value.includes("..")) return path.resolve(value);
+  let dir = path.isAbsolute(value) ? "/" : process.cwd();
+  for (const part of value.split("/")) {
+    if (part === "..") {
+      try {
+        if (fs.realpathSync.native(dir + "/..") === fs.realpathSync.native(path.dirname(dir))) {
+          dir = path.dirname(dir);
+          continue;
+        }
+      } catch { /* An unresolved parent cannot safely be collapsed. */ }
+      refuse("usage", "Cannot safely resolve a parent directory.", { next: ["Supply an absolute path without .. segments."] });
+    }
+    dir = path.join(dir, part);
+  }
+  return dir;
+}
+
 /** A refusal or failure: `code` is what callers act on, `next` what to do about it. `known` fills envelope fields (run_id, name). */
 export class Refusal extends Error {
   constructor(code, message, { next = [], candidates = [], ...known } = {}) {
@@ -252,9 +272,13 @@ export async function checkReady(ctx, members, agent) {
 /** Fill the context every operation shares and refuse work from inside a Lyceum worker, before the CLI is touched. */
 async function open(ctx, opts, name) {
   const home = (opts.home ?? process.env.AGENT_LYCEUM_HOME) || path.join(os.homedir(), "agent-lyceum-config");
-  ctx.home = path.resolve(home.replace(/^~(?=$|\/)/, os.homedir()));
-  ctx.cwd = path.resolve(opts.cwd ?? process.cwd());
-  guardOuter(opts.cwd, home, ctx.home, opts["task-file"], opts["query-file"]);
+  const expanded = home.replace(/^~(?=$|\/)/, () => os.homedir());
+  guardOuter(opts.cwd, home, expanded, opts["task-file"], opts["query-file"]);
+  ctx.home = checkedPath(expanded);
+  ctx.cwd = checkedPath(opts.cwd ?? process.cwd());
+  for (const key of ["task-file", "query-file"]) {
+    if (opts[key] !== undefined) opts[key] = checkedPath(opts[key]);
+  }
   if (ctx.local) return;
   const command = parseCli(opts["cli-json"] ?? process.env.LYCEUM_CLI_JSON);
   if (!fs.existsSync(ctx.cwd)) refuse("usage", `${ctx.cwd} does not exist.`);

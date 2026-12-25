@@ -4,6 +4,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 
 import { guardOuter, invocation, resolveCli } from "./cli-bootstrap.mjs";
+import { checkedPath, Refusal } from "./project.mjs";
 
 const [op, ...args] = process.argv.slice(2);
 const result = { schema: "lyceum-skill/1", ok: false, op: op === "detect" ? "setup.detect" : "setup.apply", home: null, project: null, run_id: null, name: null, cli: null };
@@ -49,13 +50,13 @@ async function setup() {
   } });
   const home = v.home || process.env.AGENT_LYCEUM_HOME || path.join(os.homedir(), "agent-lyceum-config");
   guardOuter(v.dir, home);
-  result.home = path.resolve(home);
+  result.home = checkedPath(home);
   result.project = v.name ?? v.project ?? null;
   if (v.name && v.project && v.name !== v.project) fail("usage");
   const apply = op === "apply";
   const acceptRuntimeAccess = !!v["accept-runtime-access"];
   if (apply && !acceptRuntimeAccess) fail("consent_required");
-  const dir = path.resolve(v.dir ?? process.cwd());
+  const dir = checkedPath(v.dir ?? process.cwd());
   const raw = v["cli-json"] ?? process.env.LYCEUM_CLI_JSON;
   const command = raw === undefined ? undefined : JSON.parse(raw);
   const argv = ["init","--preset","simple","--dir",dir,"--json"];
@@ -76,7 +77,7 @@ try {
 } catch (e) {
   const code = typeof e.code === "string" && Object.hasOwn(guidance, e.code) ? e.code
     : e instanceof SyntaxError || e.code?.startsWith?.("ERR_PARSE_ARGS_") ? "usage" : "cli_failed";
-  result.error = { code, message: "Setup failed (" + code + ").", next: [guidance[code]], candidates: [] };
+  result.error = { code, message: "Setup failed (" + code + ").", next: e instanceof Refusal ? e.next : [guidance[code]], candidates: [] };
   process.exitCode = code === "usage" ? 2 : 1;
 }
 console.log(JSON.stringify(result));

@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { digestOf } from "../src/review-evidence.js";
 import { collectFacts } from "../src/review-facts.js";
 import { reviewPreflight } from "../src/review-preflight.js";
 import { cleanEnv, doctor, parseOne, RUN_ID, scenario, type Scenario, script, states, wake } from "./fixtures/lyceum-skill/status/scenarios.js";
@@ -23,6 +24,13 @@ const submit = (t: Scenario, more: string[] = ["--authorized"], reviewer = "fe-m
 const submits = (t: Scenario) => t.calls().filter((c) => c.includes("submit") && !c.includes("--help"));
 
 describe("review candidates (C-AC5)", () => {
+  it("reads both doctor reports in parallel without submitting", () => {
+    const t = make();
+    const r = t.run("review.mjs", ["candidates", "--run", RUN_ID], { PAIR: "1" });
+    expect(r.out.data?.submittable).toBe(true);
+    expect(submits(t)).toEqual([]);
+  });
+
   it("finds an independent reviewer on another runtime and starts nothing", () => {
     const t = make();
     const r = t.run("review.mjs", ["candidates", "--run", RUN_ID]);
@@ -250,7 +258,7 @@ describe("with the real CLI and a scripted stand-in for the reviewer's runtime",
     const calls = path.join(root, "script.json");
     fs.writeFileSync(calls, JSON.stringify({ calls: [{ agent: "fe-member", result: "Fine.\nREVIEW_VERDICT: pass" }] }));
     const tsx = pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href;
-    const env = cleanEnv({ AGENT_LYCEUM_HOME: home, FAKE_SCRIPT: calls, PATH: `${bin}:${process.env.PATH}`, LYCEUM_CLI_JSON: JSON.stringify([process.execPath, "--import", tsx, path.join(here, "..", "src", "cli.ts")]) });
+    const env = cleanEnv({ HOME: root, PWD: repo, AGENT_LYCEUM_HOME: home, FAKE_SCRIPT: calls, PATH: `${bin}:${process.env.PATH}`, LYCEUM_CLI_JSON: JSON.stringify([process.execPath, "--import", tsx, path.join(here, "..", "src", "cli.ts")]) });
     const go = (name: string, ...args: string[]) => {
       const r = spawnSync(process.execPath, [script(name), ...args], { cwd: repo, encoding: "utf8", env });
       return { code: r.status, out: parseOne(r.stdout, r.stderr) };
@@ -259,6 +267,15 @@ describe("with the real CLI and a scripted stand-in for the reviewer's runtime",
     expect(go("status.mjs", "gate", ...args).out.data).toMatchObject({ passed: false, reason: "no-entry" });
     const first = go("review.mjs", "submit", ...args, "--reviewer", "fe-member", "--authorized");
     expect(first.out, JSON.stringify(first.out)).toMatchObject({ ok: true, data: { review: { verdict: "pass" }, gate: { passed: true, head: t.fx.head } } });
+    expect(go("status.mjs", "show", ...args).out.data.delivery.reason).toBe("verification_unknown");
+    const commands = t.fx.env.project().verify!.commands;
+    t.setState(st => {
+      const v = st.verify!.at(-1)!;
+      v.commands_digest = digestOf(commands);
+      v.commands = commands.map(c => ({
+        name: c.name, command_digest: digestOf(c), exit: 0, timed_out: false, ms: 1, log: "verify/1-test.log",
+      }));
+    });
     expect(go("status.mjs", "show", ...args).out.data.delivery).toMatchObject({ state: "deliverable", evidence: { head: t.fx.head } });
     expect(go("review.mjs", "submit", ...args, "--reviewer", "fe-member", "--authorized").out.error).toMatchObject({ code: "review_unavailable", reason: "already_passed" });
   });
