@@ -414,20 +414,24 @@ function stalePaths(documents: readonly Document[], repoRoots: readonly string[]
     // Only a Markdown link says it is relative to its own file, so that place must be readable. Other paths need a repository root.
     const reachable = reference.link ? roots.some((root) => inside(root, path.resolve(bases[0]!, reference.target))) : repoRoots.length > 0;
     const judged = !unchecked && checks.length > 0 && !goesBack(reference.target) && reachable;
-    return { ...reference, checks, judged };
+    return { ...reference, checks, judged, own: reachable && !unchecked };
   });
   const results = runAuthorizedOperations(requests);
-  const missing: (Located & { key: string; link: boolean })[] = [];
+  /** `elsewhere`: a broken link whose path exists under another root, so its author may have meant that file. */
+  const missing: (Located & { key: string; link: boolean; elsewhere: boolean })[] = [];
   const unknown: typeof missing = [];
-  for (const { target, link, checks, judged, at } of planned) {
+  for (const { target, link, checks, judged, own, at } of planned) {
     const states = checks.map((index) => {
       const result = results[index]!;
       if (result.ok || result.reason === "not_regular") return "exists";
       // A file whose identity could not be verified is not known to be gone.
       return result.reason === "missing" || result.missing ? "missing" : "unknown";
     });
-    if (states.includes("exists")) continue;
-    (judged && !states.includes("unknown") ? missing : unknown).push({ key: target, text: target, link, at });
+    // A link means the place next to its file, which is its first check. The other roots only tell how sure the finding is.
+    const deciding = link ? states.slice(0, own ? 1 : 0) : states;
+    if (deciding.includes("exists")) continue;
+    (judged && !deciding.includes("unknown") ? missing : unknown)
+      .push({ key: target, text: target, link, elsewhere: link && states.includes("exists"), at });
   }
   const findings = (entries: typeof missing, code: "stale_path" | "path_unknown", certainty: AuditFinding["certainty"], reason: string) =>
     groups(entries, () => true).map(([target, group]): AuditFinding => ({
@@ -435,7 +439,9 @@ function stalePaths(documents: readonly Document[], repoRoots: readonly string[]
     }));
   // A link says which file it means. Inline code is often an example, a later output or relative to another directory.
   return [
-    ...findings(missing.filter((entry) => entry.link), "stale_path", "confirmed", "The linked file does not exist"),
+    ...findings(missing.filter((entry) => entry.link && !entry.elsewhere), "stale_path", "confirmed", "The linked file does not exist"),
+    ...findings(missing.filter((entry) => entry.elsewhere), "stale_path", "needs_review",
+      "The link is broken from its own file, but this path exists under another root"),
     ...findings(missing.filter((entry) => !entry.link), "stale_path", "needs_review",
       "No file has this path; it may be outdated, an example, generated or relative to another directory"),
     ...findings(unknown, "path_unknown", "needs_review", "Whether the referenced file exists cannot be checked inside the authorized roots"),

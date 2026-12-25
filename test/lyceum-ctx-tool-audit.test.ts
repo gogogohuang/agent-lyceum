@@ -584,10 +584,10 @@ describe("context audit", { timeout: 60_000 }, () => {
       .toEqual([["confirmed", "src/index.ts", ["release.md"]], ["needs_review", "src/index.ts", ["AGENTS.md"]]]);
   });
 
-  it("does not judge a link that leaves the authorized roots by another root", () => {
+  it("judges a link by its own place, not by the same path under another root", () => {
     write("package.json", "{}\n");
-    write("src/AGENTS.md", "See [manifest](../package.json) and [gone](gone.md).\n");
-    write("src/core/a.ts", "export {};\n");
+    write("src/AGENTS.md", "See [manifest](../package.json), [up](../b.ts), [a](a.ts), `a.ts`, `deep/a.ts`, [own](own.ts), [back](core/../own.ts) and [gone](gone.md).\n");
+    for (const file of ["src/core/a.ts", "src/core/deep/a.ts", "src/b.ts", "src/own.ts"]) write(file, "export {};\n");
     const config: ContextConfig = {
       version: 1, roots: { src: "src", core: "src/core" },
       sources: [
@@ -596,7 +596,9 @@ describe("context audit", { timeout: 60_000 }, () => {
       ],
     };
     const report = one({ config });
-    expect(find(report, "stale_path").map((finding) => finding.path)).toEqual(["gone.md"]);
-    expect(find(report, "path_unknown").map((finding) => finding.path)).toEqual(["../package.json"]);
+    expect(find(report, "stale_path").map((finding) => [finding.path, finding.certainty])).toEqual([
+      ["a.ts", "needs_review"], ["gone.md", "confirmed"],
+    ]);
+    expect(find(report, "path_unknown").map((finding) => finding.path)).toEqual(["../b.ts", "../package.json"]);
   });
 });
