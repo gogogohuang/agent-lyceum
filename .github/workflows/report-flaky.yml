@@ -1,0 +1,22 @@
+# Adds test files that only passed when rerun alone to the open "Flaky tests" issue.
+name: Report flaky tests
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: flaky-*
+          path: flaky
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/report-flaky.sh flaky

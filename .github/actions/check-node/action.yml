@@ -34,7 +34,12 @@ runs:
       run: pnpm run typecheck # includes the mod's pure logic
     - if: inputs.platform-only != 'true'
       shell: bash
-      run: pnpm test # includes the mod's pure-logic tests
+      run: pnpm run test:ci # includes the mod's pure-logic tests; a failed file is rerun once, alone
+    - if: always() && hashFiles('flaky-tests.txt') != ''
+      uses: actions/upload-artifact@v7
+      with:
+        name: flaky-${{ runner.os }}-node${{ inputs.node }}-attempt${{ github.run_attempt }}
+        path: flaky-tests.txt
     - if: inputs.platform-only == 'true'
       shell: bash
       run: bash scripts/test-macos.sh

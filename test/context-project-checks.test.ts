@@ -54,9 +54,15 @@ it("requires both full macOS checks before either npm publish", () => {
   const workflow = (name: string) => parse(fs.readFileSync(path.join(root, ".github/workflows", name), "utf8"));
   for (const name of ["npm-publish.yml", "npm-publish-ctx.yml"]) {
     const { jobs } = workflow(name);
-    expect(jobs.publish.needs).toBe("macos");
+    expect([jobs.publish.needs].flat()).toContain("macos");
     expect(jobs.macos.uses).toBe("./.github/workflows/release-macos.yml");
   }
+  // `!cancelled()` drops the implicit "every needed job succeeded", so the condition has to name each one.
+  const { on, jobs } = workflow("npm-publish.yml");
+  expect(Object.keys(on)).toEqual(["workflow_dispatch"]);
+  expect(jobs.publish.needs).toEqual(["plan", "linux", "macos", "package"]);
+  for (const job of ["plan", "macos", "package"]) expect(jobs.publish.if).toContain(`needs.${job}.result == 'success'`);
+  expect(jobs.publish.if).toContain("(needs.linux.result == 'success' || (needs.linux.result == 'skipped' && needs.plan.outputs.linux == 'reuse'))");
   const { steps } = workflow("release-macos.yml").jobs.macos;
   expect(steps.filter((s: { uses?: string }) => s.uses === "./.github/actions/check-node")
     .map((s: { with: unknown }) => s.with)).toEqual([{ node: 22 }, { node: 24 }]);

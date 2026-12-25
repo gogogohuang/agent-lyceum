@@ -1,58 +1,145 @@
-# 在 GitHub 發布 Release 時自動發布到 npm。
-# 版本號取自 Release 的 tag（v1.2.3 → 1.2.3）；標記為 pre-release 的會發布到 npm 的 next 標籤。
+# 發版：在 Actions 頁按「Run workflow」，或執行 `npm run release -- minor`。
+# 全部檢查通過後，才會推版本 commit 與 tag、發布到 npm、建立 GitHub Release。
 #
-# 使用 npm Trusted Publishing（OIDC），不需要 NPM_TOKEN；
-# 需先在 npmjs.com 的套件設定中把這個 repo 與 npm-publish.yml 加為 Trusted Publisher
-# （套件須已存在，所以第一版要先在本機手動發布）。
+# - Linux：這個 commit 第一次的 main CI 已全過就沿用，否則在這裡跑。
+# - 失敗時什麼都沒發布。機器問題可直接「Re-run failed jobs」；publish 重跑會接著做未完成的部分。
+# - 版本 commit 只改 package.json 的 version，由 GITHUB_TOKEN 推送，不會再觸發一輪 CI。
+#
+# 使用 npm Trusted Publishing（OIDC），不需要 NPM_TOKEN。npm 綁定的是這個檔名，不要改名。
 name: npm publish
 
 on:
-  release:
-    types: [published]
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: 要升的版本
+        type: choice
+        options: [patch, minor, major]
+        default: minor
+      version:
+        description: 指定完整版本（選填，例如 1.2.3 或 1.2.3-beta.1；填了就不看上面）
+        type: string
+        default: ''
+      dry_run:
+        description: 只跑檢查，不發布
+        type: boolean
+        default: false
 
 permissions:
-  actions: read
   contents: read
-  id-token: write # npm Trusted Publishing 與 provenance
+
+concurrency:
+  group: npm-publish
+  cancel-in-progress: false
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      linux: ${{ steps.plan.outputs.linux }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUMP: ${{ inputs.version || inputs.bump }}
+        run: |
+          if [[ "$GITHUB_REF" != refs/heads/main ]]; then
+            echo "::error::只能從 main 發版"
+            exit 1
+          fi
+          version=$(bash scripts/next-version.sh "$BUMP")
+          linux=$(bash scripts/release-linux-gate.sh)
+          { echo "version=$version"; echo "linux=$linux"; } >> "$GITHUB_OUTPUT"
+          echo "v$version from $GITHUB_SHA, Linux checks: $linux" >> "$GITHUB_STEP_SUMMARY"
+
+  linux:
+    needs: plan
+    if: needs.plan.outputs.linux != 'reuse'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: ./.github/actions/check-node
+        with:
+          node: ${{ matrix.node }}
+
   macos:
-    # ctx-v* 的 Release 是 lyceum-ctx-tool 的，由 npm-publish-ctx.yml 處理
-    if: ${{ !startsWith(github.event.release.tag_name, 'ctx-v') }}
+    needs: plan
     uses: ./.github/workflows/release-macos.yml
     permissions:
       contents: read
 
-  publish:
-    needs: macos
+  package:
+    needs: plan
     runs-on: ubuntu-latest
-    environment: npm
     steps:
       - uses: actions/checkout@v7
-      - name: Require first-pass main CI for the release commit
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: bash scripts/check-release-ci.sh
       - uses: pnpm/action-setup@v6 # 版本取自 package.json 的 packageManager
       - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: pnpm
-          registry-url: https://registry.npmjs.org
-      - name: 以 Release tag 設定版本
-        env:
-          TAG: ${{ github.event.release.tag_name }}
-        run: |
-          version="${TAG#v}"
-          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-            echo "::error::Release tag $TAG 不是有效的版本號，請用 v1.2.3 或 v1.2.3-beta.1 的格式"
-            exit 1
-          fi
-          npm pkg set version="$version"
-      - run: npm install -g npm@latest # Trusted Publishing 需要 npm 11.5.1 以上
-      - run: pnpm install --frozen-lockfile
+      - env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: npm pkg set version="$VERSION"
+      - run: pnpm install --frozen-lockfile # prepare 會一併 build
       - run: pnpm --dir web install --frozen-lockfile
       - run: pnpm --dir web build
-      - run: pnpm run check:context-compat
-      # prepublishOnly 會再跑 typecheck、test、build
-      - run: npm publish --provenance --access public --tag ${{ github.event.release.prerelease && 'next' || 'latest' }}
+      - run: pnpm run check:pack
+      - run: npm pack --ignore-scripts
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package
+          path: agent-lyceum-*.tgz
+          if-no-files-found: error
+
+  publish:
+    needs: [plan, linux, macos, package]
+    if: >-
+      !cancelled() && !inputs.dry_run
+      && needs.plan.result == 'success' && needs.macos.result == 'success' && needs.package.result == 'success'
+      && (needs.linux.result == 'success' || (needs.linux.result == 'skipped' && needs.plan.outputs.linux == 'reuse'))
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      contents: write # 版本 commit、tag、Release
+      id-token: write # npm Trusted Publishing 與 provenance
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@v8
+        with:
+          name: package
+          path: ${{ runner.temp }}/package
+      - run: npm install -g npm@latest # Trusted Publishing 需要 npm 11.5.1 以上
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          bash scripts/publish-release.sh "$VERSION" "$RUNNER_TEMP/package/agent-lyceum-$VERSION.tgz"
+
+  flaky:
+    needs: [linux, macos]
+    if: '!cancelled()'
+    uses: ./.github/workflows/report-flaky.yml
+    permissions:
+      contents: read
+      issues: write

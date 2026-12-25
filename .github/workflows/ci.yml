@@ -23,3 +23,11 @@ jobs:
       - uses: ./.github/actions/check-node
         with:
           node: ${{ matrix.node }}
+
+  flaky:
+    needs: test
+    if: ${{ !cancelled() && github.event_name == 'push' }}
+    uses: ./.github/workflows/report-flaky.yml
+    permissions:
+      contents: read
+      issues: write
