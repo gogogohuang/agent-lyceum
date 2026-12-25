@@ -14,13 +14,19 @@ export function guardOuter(...targets) {
   const paths = [process.cwd(), process.env.PWD, ...targets].filter(Boolean);
   if (paths.some(p => worker.test(p) || worker.test(path.resolve(p)))) refuse();
   for (const p of paths) {
-    let dir = path.resolve(p);
+    // Keep symlink/.. intact until the OS has resolved the existing prefix.
+    let dir = path.isAbsolute(p) ? p : process.cwd() + "/" + p;
+    const missing = [];
     for (;;) {
       try {
-        if (worker.test(fs.realpathSync(dir))) refuse();
+        const real = fs.realpathSync.native(dir);
+        if (worker.test(real) || worker.test(path.join(real, ...missing))) refuse();
         break;
       } catch (e) {
         if (e.code !== "ENOENT" || dir === "/") throw e;
+        const part = path.basename(dir);
+        if (part === "..") refuse();
+        missing.unshift(part);
         dir = path.dirname(dir);
       }
     }
@@ -36,13 +42,16 @@ function runtimeEnv(target, home) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
     !/^(?:npm_|node_|git_|dyld_|ld_|bash_env$|env$|init_cwd$|pwd$|oldpwd$|lyceum_cli_json$)/i.test(key)));
   env.AGENT_LYCEUM_HOME = home;
-  env.PATH = (env.PATH ?? "").split(":").filter(dir => {
-    if (!path.isAbsolute(dir)) return false;
+  const checkedPath = value => value.split(":").flatMap(dir => {
+    if (!path.isAbsolute(dir)) return [];
     try {
-      const real = fs.realpathSync(dir);
-      return !inside(target, real) && !real.split("/").includes("node_modules");
-    } catch { return false; }
-  }).join(":") || "/usr/bin:/bin";
+      const real = fs.realpathSync.native(dir);
+      if (real.includes(":") || inside(target, real) || real.split("/").includes("node_modules")) return [];
+      return [real];
+    } catch { return []; }
+  }).join(":");
+  env.PATH = checkedPath(env.PATH ?? "") || checkedPath("/usr/bin:/bin");
+  if (!env.PATH) throw failure();
   return env;
 }
 
@@ -139,7 +148,7 @@ export function invocation(handle, args) {
 }
 
 export async function resolveCli({command = latest, cwd = process.cwd(), home, help = [], signal, timeoutMs = 60000, apply = false, acceptRuntimeAccess = false}) {
-  guardOuter(cwd);
+  guardOuter(cwd, home);
   if (apply && acceptRuntimeAccess !== true) throw failure("consent_required", "Confirm runtime access before applying setup.");
   if (signal?.aborted) throw failure("cancelled");
   if (!Array.isArray(command) || !command.length || command.some(a => typeof a !== "string" || !a || a.includes("\0")) ||
@@ -168,7 +177,8 @@ export async function resolveCli({command = latest, cwd = process.cwd(), home, h
   };
   const run = (options, legacy) => probe(options, signal, Math.min(60000, timeoutMs), legacy);
   try {
-    cwd = fs.realpathSync(cwd);
+    cwd = fs.realpathSync.native(cwd);
+    guardOuter(cwd);
     const env = runtimeEnv(cwd, home);
     privateCli.set(handle, {file,base,cwd,home,env});
     let expected;
@@ -195,6 +205,6 @@ export async function resolveCli({command = latest, cwd = process.cwd(), home, h
     return handle;
   } catch (e) {
     handle.close();
-    throw ["cli_failed","cli_missing","cancelled"].includes(e.code) ? e : failure();
+    throw ["cli_failed","cli_missing","cancelled","inside_worker"].includes(e.code) ? e : failure();
   }
 }
