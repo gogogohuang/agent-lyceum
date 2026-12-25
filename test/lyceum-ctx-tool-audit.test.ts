@@ -509,4 +509,30 @@ describe("context audit", { timeout: 60_000 }, () => {
     one();
     expect(performance.now() - start).toBeLessThan(15_000);
   });
+
+  it("follows indentation, lists and nested fences to tell code from text", () => {
+    write("AGENTS.md", [
+      "Text.", "", "    - [guide](code/indented-item.md)", "", "Text with [a](real/a.md).", "",
+      "~~~md", "> ```", "> [x](code/x.md)", "> ```", "[y](code/y.md)", "    ~~~", "[z](code/z.md)", "~~~", "[b](real/b.md)", "",
+      "- item", "", "    - nested [c](real/c.md)", "", "      still nested [d](real/d.md)", "", "          [w](code/w.md)", "",
+      "- ```", "  [v](code/v.md)", "", "After an unclosed fence in a list: [e](real/e.md).", "",
+      "\t[tab](code/tab.md)", "",
+    ].join("\n"));
+    expect(find(one(), "stale_path").map((finding) => finding.path))
+      .toEqual(["real/a.md", "real/b.md", "real/c.md", "real/d.md", "real/e.md"]);
+  });
+
+  it("shows the text that differs in a conflict", () => {
+    const same = "Run the following command. ";
+    write("AGENTS.md", `# Deployment\n\n${same}\n\nUse npm publish.\n\n## Long\n\n${same.repeat(20)}Then alpha.\n\nHost: ${"h".repeat(300)}1\n`);
+    write("memory/release.md", `# Deployment\n\n${same}\n\nUse pnpm publish.\n\n## Long\n\n${same.repeat(20)}Then beta.\n\nHost: ${"h".repeat(300)}2\n`);
+    const conflicts = find(one(), "suspected_conflict");
+    expect(conflicts).toHaveLength(3);
+    for (const finding of conflicts) expect(new Set(finding.evidence.map((item) => item.snippet)).size).toBe(2);
+    const deployment = conflicts.find((finding) => finding.reason.includes("deployment"))!;
+    expect(deployment.evidence).toMatchObject([
+      { file: "AGENTS.md", startLine: 5, endLine: 5, snippet: "Use npm publish." },
+      { file: "release.md", startLine: 5, endLine: 5, snippet: "Use pnpm publish." },
+    ]);
+  });
 });

@@ -100,41 +100,74 @@ interface Block {
 }
 
 const LIST_ITEM = /^\s*(?:[-*+]|\d{1,9}[.)])\s+/;
-
 /** Quote markers, also behind list markers. */
 const QUOTE = /^(?:\s*(?:(?:[-*+]|\d{1,9}[.)])\s+)*>)*/;
 /** The info string of a backtick fence has no backticks; otherwise it is inline code. */
-const FENCE = /^\s*(?:(?:[-*+]|\d{1,9}[.)])\s+)*(`{3,}(?=[^`]*$)|~{3,})/;
+const FENCE = /^(\s*(?:(?:[-*+]|\d{1,9}[.)])\s+)*)(`{3,}(?=[^`]*$)|~{3,})/;
+
+/** Columns before the first other character. */
+function columns(text: string): number {
+  let width = 0;
+  for (const char of text) {
+    if (char === "\t") width += 4 - (width % 4);
+    else if (char === " ") width += 1;
+    else break;
+  }
+  return width;
+}
 
 /** Paragraphs, list blocks and headings with 1-based file lines. Code blocks are left out. */
 function blocks({ lines, offset }: Document): Block[] {
   const found: Block[] = [];
   let current: Block | undefined;
-  let fence: { marker: string; depth: number } | undefined;
+  let fence: { marker: string; column: number; container: number } | undefined;
+  let depth = 0;
+  /** Content columns of the open list items, inside the current quote. */
+  let items: number[] = [];
   for (const [index, line] of lines.entries()) {
     const quote = QUOTE.exec(line)![0];
-    const text = line.slice(quote.length);
-    const depth = quote.split(">").length - 1;
-    // A fence ends with its quote, even when it was never closed.
-    if (fence && depth >= fence.depth) {
+    const text = quote ? line.slice(quote.length).replace(/^ /, "") : line;
+    const quotes = quote.split(">").length - 1;
+    const indent = columns(text);
+    const blank = !text.trim();
+    // A fence ends at its closing marker, or with the quote or list item that holds it. Deeper quotes are its content.
+    if (fence && (quotes > depth || (quotes === depth && (blank || indent >= fence.container)))) {
       const marker = text.trim();
-      if (marker.startsWith(fence.marker) && /^(?:`+|~+)$/.test(marker)) fence = undefined;
+      if (quotes === depth && indent < fence.column + 4 && marker.startsWith(fence.marker) && /^(?:`+|~+)$/.test(marker)) {
+        fence = undefined;
+      }
       continue;
     }
-    const marker = FENCE.exec(text)?.[1];
-    fence = marker ? { marker, depth } : undefined;
-    if (marker || !text.trim()) {
+    fence = undefined;
+    if (quotes !== depth) {
+      if (quotes > depth || blank) current = undefined;
+      if (quotes > depth || !current) items = [];
+      depth = quotes;
+    }
+    if (blank) {
       current = undefined;
       continue;
     }
+    const item = LIST_ITEM.exec(text)?.[0];
+    if (!current || item) while (items.length && indent < items.at(-1)!) items.pop();
+    // Four columns past its container is code, unless a paragraph is open.
+    if (!current && indent >= (items.at(-1) ?? 0) + 4) continue;
+    const opening = FENCE.exec(text);
+    if (opening) {
+      if (item) items.push(columns(opening[1]!.replace(/\S/g, " ")));
+      fence = { marker: opening[2]!, column: columns(opening[1]!.replace(/\S/g, " ")), container: items.at(-1) ?? 0 };
+      current = undefined;
+      continue;
+    }
+    if (item) items.push(columns(item.replace(/\S/g, " ")));
     const start = offset + index + 1;
-    if (/^ {0,3}#{1,6}\s/.test(line)) {
+    if (/^\s*#{1,6}\s/.test(text)) {
       found.push({ kind: "heading", start, lines: [line] });
       current = undefined;
-    } else if (current && (current.kind === "list" || !LIST_ITEM.test(line))) {
+    } else if (current && (current.kind === "list" || !item)) {
       current.lines.push(line);
-    } else if (LIST_ITEM.test(line) || !/^(?: {4}|\t)/.test(quote ? text.replace(/^ /, "") : line)) { // An indented block is code.
-      current = { kind: LIST_ITEM.test(line) ? "list" : "paragraph", start, lines: [line] };
+    } else {
+      current = { kind: item ? "list" : "paragraph", start, lines: [line] };
       found.push(current);
     }
   }
@@ -155,11 +188,14 @@ function evidence(document: Document, startLine: number, lines: readonly string[
 }
 
 type Located = { text: string; at: AuditEvidence };
+/** One side of a possible conflict, with the blocks its text comes from. */
+type Side = Located & { document: Document; parts: Pick<Block, "start" | "lines">[] };
 
 /** Groups by key and returns the groups `keep` accepts. */
-function groups(entries: readonly (Located & { key: string })[], keep: (group: Located[]) => boolean): [string, Located[]][] {
-  const byKey = new Map<string, Located[]>();
-  for (const { key, ...entry } of entries) {
+function groups<T extends Located>(entries: readonly (T & { key: string })[], keep: (group: T[]) => boolean): [string, T[]][] {
+  const byKey = new Map<string, T[]>();
+  for (const entry of entries) {
+    const { key } = entry;
     const group = byKey.get(key);
     if (group) group.push(entry);
     else byKey.set(key, [entry]);
@@ -185,10 +221,36 @@ function headingTitle(line: string): string {
   const text = line.trim();
   let end = text.length;
   while (text[end - 1] === "#") end -= 1;
-  return text.slice(0, end).replace(/^#+/, "").trim().toLowerCase();
+  return text.slice(0, end).replace(/^[>\s]*#+/, "").trim().toLowerCase();
 }
 
 const LABEL = /^\s*(?:(?:[-*+]|\d{1,9}[.)])\s+)?(?:\*\*)?([\p{L}\p{N}][\p{L}\p{N} _/-]{0,39}?)(?:\*\*)?\s*(?::|：)(?:\*\*)?\s+(\S.*)$/u;
+
+/** Points each side at the first block that is not the same everywhere, and at the difference when that block starts alike. */
+function showDifference(group: Side[]): void {
+  const [first, ...others] = group as [Side, ...Side[]];
+  let part = 0;
+  while (first.parts[part] && others.every(({ parts }) => parts[part] &&
+    normalize(parts[part]!.lines) === normalize(first.parts[part]!.lines))) part += 1;
+  const raw = group.map(({ parts }) => (parts[part] ?? parts.at(-1)!).lines.join("\n"));
+  let common = raw[0]!.length;
+  for (const text of raw) {
+    let same = 0;
+    while (same < common && text[same] === raw[0]![same]) same += 1;
+    if (text !== raw[0]) common = same;
+  }
+  // The start is enough while the difference still fits in the snippet.
+  const from = common < MAX_SNIPPET_BYTES / 4 ? 0 : common - 20;
+  if (!part && !from) return;
+  for (const [index, side] of group.entries()) {
+    const { start, lines } = side.parts[part] ?? side.parts.at(-1)!;
+    const text = raw[index]!;
+    const at = Math.min(from, Math.max(0, text.length - 20));
+    const cut = at && /[\uDC00-\uDFFF]/.test(text[at] ?? "") ? at + 1 : at;
+    const skipped = text.slice(0, cut).split("\n").length - 1;
+    side.at = { ...evidence(side.document, start + skipped, text.slice(cut).split("\n")), endLine: start + lines.length - 1 };
+  }
+}
 
 /** At most `MAX_EVIDENCE` entries that still show two files with different text, then as many other texts as fit. */
 function conflictEvidence(group: Located[], cut: (limit: string) => void): AuditEvidence[] {
@@ -208,8 +270,8 @@ function conflictEvidence(group: Located[], cut: (limit: string) => void): Audit
 }
 
 function conflicts(documents: readonly Document[], cut: (limit: string) => void): AuditFinding[] {
-  const headings: (Located & { key: string })[] = [];
-  const labels: (Located & { key: string })[] = [];
+  const headings: (Side & { key: string })[] = [];
+  const labels: (Side & { key: string })[] = [];
   for (const document of documents) {
     const found = blocks(document);
     for (const [index, block] of found.entries()) {
@@ -222,13 +284,14 @@ function conflicts(documents: readonly Document[], cut: (limit: string) => void)
         const body = section[0]!;
         // Blank lines and code may sit between a heading and its text, so the end comes from the text itself.
         const at = { ...evidence(document, block.start, [...block.lines, ...body.lines]), endLine: body.start + body.lines.length - 1 };
-        headings.push({ key: title, text: normalize(section.flatMap((part) => part.lines)), at });
+        headings.push({ key: title, text: normalize(section.flatMap((part) => part.lines)), at, document, parts: section });
         continue;
       }
       for (const [at, line] of block.lines.entries()) {
         const match = LABEL.exec(line);
         if (match) labels.push({
           key: match[1]!.trim().toLowerCase(), text: normalize([match[2]!]), at: evidence(document, block.start + at, [line]),
+          document, parts: [{ start: block.start + at, lines: [line] }],
         });
       }
     }
@@ -236,11 +299,14 @@ function conflicts(documents: readonly Document[], cut: (limit: string) => void)
   const differs = (group: Located[]) => new Set(group.map((entry) => entry.text)).size > 1 &&
     new Set(group.map((entry) => JSON.stringify([entry.at.source, entry.at.file]))).size > 1;
   return [["heading", headings] as const, ["label", labels] as const].flatMap(([signal, entries]) =>
-    groups(entries, differs).map(([key, group]): AuditFinding => ({
-      code: "suspected_conflict", certainty: "needs_review", sources: sourceIds(group.map((entry) => entry.at)),
-      evidence: conflictEvidence(group, cut),
-      reason: `Same ${signal} "${cutUtf8(Buffer.from(key), 80).toString("utf8")}" with different content; neither side is assumed right`,
-    })));
+    groups(entries, differs).map(([key, group]): AuditFinding => {
+      showDifference(group);
+      return {
+        code: "suspected_conflict", certainty: "needs_review", sources: sourceIds(group.map((entry) => entry.at)),
+        evidence: conflictEvidence(group, cut),
+        reason: `Same ${signal} "${cutUtf8(Buffer.from(key), 80).toString("utf8")}" with different content; neither side is assumed right`,
+      };
+    }));
 }
 
 /** A target that clearly names a repo-relative file, without its line or anchor suffix. */
