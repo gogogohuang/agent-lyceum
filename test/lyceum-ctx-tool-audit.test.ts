@@ -574,4 +574,12 @@ describe("context audit", { timeout: 60_000 }, () => {
     ].join("\n"));
     expect(find(one(), "stale_path").map((finding) => finding.path)).toEqual(["packages/tool/src/b.ts", "src/c.ts"]);
   });
+
+  it("keeps a broken link apart from inline code with the same path", () => {
+    write("AGENTS.md", "From packages/tool, edit `src/index.ts`.\n\n".repeat(25));
+    write("memory/release.md", "See [entry point](src/index.ts).\n");
+    const findings = find(one(), "stale_path").sort((a, b) => a.certainty.localeCompare(b.certainty));
+    expect(findings.map((finding) => [finding.certainty, finding.path, [...new Set(finding.evidence.map((item) => item.file))]]))
+      .toEqual([["confirmed", "src/index.ts", ["release.md"]], ["needs_review", "src/index.ts", ["AGENTS.md"]]]);
+  });
 });

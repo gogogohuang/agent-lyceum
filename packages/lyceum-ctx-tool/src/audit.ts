@@ -428,16 +428,17 @@ function stalePaths(documents: readonly Document[], repoRoots: readonly string[]
     if (states.includes("exists")) continue;
     (judged && !states.includes("unknown") ? missing : unknown).push({ key: target, text: target, link, at });
   }
-  const findings = (entries: typeof missing, code: "stale_path" | "path_unknown") => groups(entries, () => true)
-    .map(([target, group]): AuditFinding => ({
-      // A link says which file it means. Inline code is often an example, a later output or relative to another directory.
-      code, certainty: code === "stale_path" && group.some((entry) => entry.link) ? "confirmed" : "needs_review",
-      sources: sourceIds(group.map((entry) => entry.at)), evidence: group.map((entry) => entry.at), path: target,
-      reason: code === "stale_path" ? (group.some((entry) => entry.link) ? "The linked file does not exist"
-        : "No file has this path; it may be outdated, an example, generated or relative to another directory")
-        : "Whether the referenced file exists cannot be checked inside the authorized roots",
+  const findings = (entries: typeof missing, code: "stale_path" | "path_unknown", certainty: AuditFinding["certainty"], reason: string) =>
+    groups(entries, () => true).map(([target, group]): AuditFinding => ({
+      code, certainty, sources: sourceIds(group.map((entry) => entry.at)), evidence: group.map((entry) => entry.at), path: target, reason,
     }));
-  return [...findings(missing, "stale_path"), ...findings(unknown, "path_unknown")];
+  // A link says which file it means. Inline code is often an example, a later output or relative to another directory.
+  return [
+    ...findings(missing.filter((entry) => entry.link), "stale_path", "confirmed", "The linked file does not exist"),
+    ...findings(missing.filter((entry) => !entry.link), "stale_path", "needs_review",
+      "No file has this path; it may be outdated, an example, generated or relative to another directory"),
+    ...findings(unknown, "path_unknown", "needs_review", "Whether the referenced file exists cannot be checked inside the authorized roots"),
+  ];
 }
 
 /** Rules files and memory roots outside the admitted scopes. They stay unread even inside an admitted root. */
