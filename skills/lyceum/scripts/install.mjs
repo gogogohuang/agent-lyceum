@@ -44,7 +44,7 @@ function parse(argv) {
     } else throw usage(`unknown argument: ${a}`)
   }
   if (!Object.hasOwn(HOST_DIRS, o.host ?? '')) throw usage('--host must be claude or codex')
-  o.dest = path.resolve(o.dest ?? path.join(os.homedir(), ...HOST_DIRS[o.host]))
+  o.dest = o.dest ? checkedPath(o.dest) : path.join(checkedPath(os.homedir()), ...HOST_DIRS[o.host])
   return o
 }
 
@@ -55,6 +55,22 @@ function lstat(p) {
     if (e.code === 'ENOENT') return undefined
     throw e
   }
+}
+
+// Resolving the whole string first would erase link/.. before we can inspect it.
+// Only cancel an existing directory. New descendants may still be created.
+function checkedPath(raw) {
+  let current = path.isAbsolute(raw) ? path.parse(raw).root : process.cwd()
+  for (const part of raw.split(path.sep)) {
+    if (!part || part === '.') continue
+    if (part === '..') {
+      if (!lstat(current)?.isDirectory()) throw new Refusal('unsafe_target', `Cannot safely traverse .. from ${current}`)
+      current = path.dirname(current)
+    } else {
+      current = path.join(current, part)
+    }
+  }
+  return current
 }
 
 const inside = (child, parent) => {
@@ -71,7 +87,8 @@ function realish(p) {
 
 function checkPaths(dest, target) {
   // Below the user's home every component counts; elsewhere the parents may be system links such as /tmp.
-  const home = os.homedir()
+  const home = checkedPath(os.homedir())
+  const lyceum = process.env.AGENT_LYCEUM_HOME ? checkedPath(process.env.AGENT_LYCEUM_HOME) : path.join(home, 'agent-lyceum-config')
   const parts = [target, dest]
   if (inside(dest, home)) for (let p = path.dirname(dest); p !== home && inside(p, home); p = path.dirname(p)) parts.push(p)
   for (const p of parts) {
@@ -79,7 +96,6 @@ function checkPaths(dest, target) {
     if (st?.isSymbolicLink()) throw new Refusal('unsafe_target', `${p} is a symlink; nothing was changed`, { next: ['Pass the real skills directory with --dest, or remove the link yourself.'] })
     if (st && !st.isDirectory()) throw new Refusal('unsafe_target', `${p} is not a directory`)
   }
-  const lyceum = path.resolve(process.env.AGENT_LYCEUM_HOME || path.join(home, 'agent-lyceum-config'))
   for (const slot of [target, path.join(dest, WORK)]) {
     if (inside(realish(lyceum), realish(slot))) throw new Refusal('unsafe_target', `${slot} contains the Lyceum home`)
   }
