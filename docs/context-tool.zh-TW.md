@@ -162,7 +162,7 @@ audit --task '修正重試上限' --task '撰寫版本說明'
 | `required_over_budget` | confirmed | 必要內容超過預算（`bytes.limit`、`bytes.required`），仍完整提供 |
 | `optional_over_budget` | confirmed | 預算排除了選用項目（`bytes.limit`、`bytes.excluded`） |
 | `duplicate_block` | confirmed | 同一段落或清單區塊（忽略空白與項目符號差異）在已納入的 rules 與 memory 中出現多次；少於 40 個字元的區塊忽略 |
-| `stale_path` | confirmed | 參照的檔案不存在 |
+| `stale_path` | 連結為 confirmed，其餘為 needs_review | 參照的檔案不存在。行內程式碼中的路徑也可能是範例、執行後才產生的檔案，或相對於 `src/` 等其他目錄，需要人工確認。 |
 | `path_unknown` | needs_review | 參照的路徑無法檢查：超出授權 root、經過 symlink、經由目錄折返（`a/../b`）、讀取期間發生變動，或只有 memory 筆記提到且沒有 rules 或 environment root 代表 repository |
 | `suspected_conflict` | needs_review | 兩個檔案有相同標題或相同的 `label: value` 標籤，內容卻不同；不判定哪一方正確 |
 

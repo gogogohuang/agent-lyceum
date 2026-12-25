@@ -118,7 +118,7 @@ describe("context audit", { timeout: 60_000 }, () => {
       "", "```sh", "cat src/fenced-gone.ts", "`src/fenced-gone.ts`", "```", "",
     ].join("\n"));
     expect(find(one(), "stale_path").map((finding) => [finding.certainty, finding.path, finding.evidence[0]!.startLine]))
-      .toEqual([["confirmed", "docs/guide.md", 3], ["confirmed", "src/gone.ts", 3]]);
+      .toEqual([["confirmed", "docs/guide.md", 3], ["needs_review", "src/gone.ts", 3]]);
     write("src/gone.ts", "export {};\n");
     write("docs/guide.md", "guide\n");
     expect(find(one(), "stale_path")).toEqual([]);
@@ -235,7 +235,7 @@ describe("context audit", { timeout: 60_000 }, () => {
       ["required_rules_unknown", "needs_review"],
       ["optional_over_budget", "confirmed"],
       ["duplicate_block", "confirmed"],
-      ["stale_path", "confirmed"],
+      ["stale_path", "needs_review"],
       ["suspected_conflict", "needs_review"],
     ]);
     expect(find(report, "required_rules_unknown")[0]!.reason).toMatch(/no required rules/i);
@@ -564,5 +564,14 @@ describe("context audit", { timeout: 60_000 }, () => {
         expect(evidence.map((item) => item.snippet).join()).not.toContain("\uFFFD");
       }
     }
+  });
+
+  it("judges a link by its target, not by a path in its label", () => {
+    write("packages/tool/src/index.ts", "export {};\n");
+    write("AGENTS.md", [
+      "Edit [`src/index.ts`](packages/tool/src/index.ts) or [the `src/a.ts` file][ref].",
+      "Gone: [`src/b.ts`](packages/tool/src/b.ts), `src/c.ts`.", "",
+    ].join("\n"));
+    expect(find(one(), "stale_path").map((finding) => finding.path)).toEqual(["packages/tool/src/b.ts", "src/c.ts"]);
   });
 });

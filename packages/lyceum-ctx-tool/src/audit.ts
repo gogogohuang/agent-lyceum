@@ -334,7 +334,7 @@ function filePath(raw: string, link: boolean): string | undefined {
   return target;
 }
 
-/** Inline code of one line and the text around it, in linear time: a run of backticks closes at the next run of its length. */
+/** Inline code of one line and the text around it, with `\\0<index>\\0` in place of each code, in linear time: a run of backticks closes at the next run of its length. */
 function splitCode(line: string): { code: string[]; prose: string } {
   const runs = [...line.matchAll(/`+/g)].map((match) => ({ start: match.index, end: match.index + match[0].length }));
   const closing: (number | undefined)[] = [];
@@ -350,7 +350,7 @@ function splitCode(line: string): { code: string[]; prose: string } {
   for (let i = 0; i < runs.length; i += 1) {
     const close = closing[i];
     if (close === undefined) continue;
-    prose += `${line.slice(from, runs[i]!.start)} `;
+    prose += `${line.slice(from, runs[i]!.start)}\0${code.length}\0`;
     code.push(line.slice(runs[i]!.end, runs[close]!.start).trim());
     from = runs[close]!.end;
     i = close;
@@ -372,7 +372,10 @@ function references(document: Document) {
       if (target) found.push({ target, link });
     };
     const { code, prose } = splitCode(line);
-    for (const item of code) add(item, false);
+    // The label of a link is display text, often a shortened path. Its target says which file is meant.
+    const labels = new Set([...prose.matchAll(/\[([^[\]]*)\](?=[([])/g)]
+      .flatMap((match) => [...match[1]!.matchAll(/\0(\d+)\0/g)].map((label) => Number(label[1]))));
+    for (const [index, item] of code.entries()) if (!labels.has(index)) add(item, false);
     for (const match of prose.matchAll(/\]\(\s*<?([^)\s>]{1,4096})>?(?:\s+"[^"]*")?\s*\)/g)) add(match[1]!, true);
     return found.map((reference) => ({ ...reference, document, at: evidence(document, block.start + at, [line]) }));
   }));
@@ -413,9 +416,9 @@ function stalePaths(documents: readonly Document[], repoRoots: readonly string[]
     return { ...reference, checks, judged };
   });
   const results = runAuthorizedOperations(requests);
-  const missing: (Located & { key: string })[] = [];
-  const unknown: (Located & { key: string })[] = [];
-  for (const { target, checks, judged, at } of planned) {
+  const missing: (Located & { key: string; link: boolean })[] = [];
+  const unknown: typeof missing = [];
+  for (const { target, link, checks, judged, at } of planned) {
     const states = checks.map((index) => {
       const result = results[index]!;
       if (result.ok || result.reason === "not_regular") return "exists";
@@ -423,13 +426,15 @@ function stalePaths(documents: readonly Document[], repoRoots: readonly string[]
       return result.reason === "missing" || result.missing ? "missing" : "unknown";
     });
     if (states.includes("exists")) continue;
-    (judged && !states.includes("unknown") ? missing : unknown).push({ key: target, text: target, at });
+    (judged && !states.includes("unknown") ? missing : unknown).push({ key: target, text: target, link, at });
   }
   const findings = (entries: typeof missing, code: "stale_path" | "path_unknown") => groups(entries, () => true)
     .map(([target, group]): AuditFinding => ({
-      code, certainty: code === "stale_path" ? "confirmed" : "needs_review",
+      // A link says which file it means. Inline code is often an example, a later output or relative to another directory.
+      code, certainty: code === "stale_path" && group.some((entry) => entry.link) ? "confirmed" : "needs_review",
       sources: sourceIds(group.map((entry) => entry.at)), evidence: group.map((entry) => entry.at), path: target,
-      reason: code === "stale_path" ? "The referenced file does not exist"
+      reason: code === "stale_path" ? (group.some((entry) => entry.link) ? "The linked file does not exist"
+        : "No file has this path; it may be outdated, an example, generated or relative to another directory")
         : "Whether the referenced file exists cannot be checked inside the authorized roots",
     }));
   return [...findings(missing, "stale_path"), ...findings(unknown, "path_unknown")];

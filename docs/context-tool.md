@@ -162,7 +162,7 @@ Reports what `lyceum-ctx-tool` would select for one or more representative tasks
 | `required_over_budget` | confirmed | Required content exceeds the budget (`bytes.limit`, `bytes.required`). It is still delivered in full. |
 | `optional_over_budget` | confirmed | The budget leaves optional items out (`bytes.limit`, `bytes.excluded`) |
 | `duplicate_block` | confirmed | The same paragraph or list block, after whitespace and bullet normalization, appears more than once across admitted rules and memory. Blocks under 40 characters are ignored. |
-| `stale_path` | confirmed | A referenced file does not exist |
+| `stale_path` | confirmed for a link, otherwise needs_review | A referenced file does not exist. A path in inline code can also be an example, a generated file or relative to another directory such as `src/`, so it needs a look. |
 | `path_unknown` | needs_review | A referenced path cannot be checked: it leaves the authorized roots, crosses a symlink, goes back through a directory (`a/../b`), changes while it is read, or a memory note names it and no rules or environment root stands for the repository |
 | `suspected_conflict` | needs_review | Two files have the same heading, or the same `label: value` label, with different content. Neither side is assumed right. |
 
