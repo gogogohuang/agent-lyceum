@@ -26,7 +26,7 @@ export async function beforeRun(ctx) {
     if (!script) return "No compatible Skill in the npm package. Check npm connectivity and retry the update.";
     const child = spawnSync(process.execPath, [script, "update", "--host", host, "--dest", path.dirname(root), "--automatic"], {
       cwd: path.dirname(script), encoding: "utf8", timeout: 30000,
-      env: { HOME: process.env.HOME, PATH: path.dirname(process.execPath) },
+      env: { HOME: process.env.HOME, AGENT_LYCEUM_HOME: ctx.home, AGENT_LYCEUM_DATA_HOME: process.env.AGENT_LYCEUM_DATA_HOME, PATH: path.dirname(process.execPath) },
     });
     const response = JSON.parse(child.stdout);
     if (!response.ok || child.status !== 0)

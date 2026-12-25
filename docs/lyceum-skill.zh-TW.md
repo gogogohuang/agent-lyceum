@@ -6,6 +6,12 @@
 
 > **尚未發布。** Skill `1.0.0-rc.1` 是開發版本。v0.1 Preview 與 v1.0 都是待發布，目前沒有可供安裝的版本標記。本頁說明該版本預期的行為。實際檢查過的項目請看[驗收矩陣](lyceum-skill-acceptance.md)，其中標為 `unknown` 或 `NOT RUN` 的項目都還沒有證據證明可用。
 
+## 新專案與既有資料
+
+只給明確任務或 Epic 即可。Host 偵測已登入的 Runtime，按需取得存取、驗證與 Team 授權，建立內建角色並接續原請求。新專案以 Git 根目錄的實體路徑產生識別碼。移動專案後，請先核對既有註冊，以免重建專案。
+
+新安裝預設把執行資料和受管專案登記放在 `~/.local/share/agent-lyceum`。自訂資料目錄使用 `AGENT_LYCEUM_DATA_HOME`。既有 Home 沿用原路徑，不自動遷移。請保留完整資料目錄，包括 Git 忽略的檔案。換機或移除選配設定前，先依[離線接管指引](../skills/lyceum/references/storage.md)核對副本。遇到執行中任務、連結工作樹或資料不全時會停止，仍使用原 Home。
+
 ## 從 npm 安裝與升級
 
 發版後，在專案外可信任的目錄使用 Node 22 以上版本執行下列指令。目前尚未驗證正式 npm 來源。
@@ -95,7 +101,7 @@ Codex 請改用 `--host codex`。
 
 ## 快速開始：新使用者
 
-使用內部 simple preset。
+使用內部 managed preset。
 
 1. 在你的 Git repo 中開啟 host，輸入：「幫這個 repo 設定 Lyceum。」
 2. Skill 會檢查 Node、Git、repo、已安裝的 runtime 與找得到的測試指令，並顯示預計的設定：一位 developer、可選的 reviewer，預設使用 Solo。
@@ -105,13 +111,13 @@ Codex 請改用 `--host codex`。
 套用前先預覽。
 
 ```bash
-"$NODE" "$CLI" --home "$H" init --preset simple --dir "$REPO" --name "$P" --developer claude-code --reviewer codex --dry-run
+"$NODE" "$CLI" --home "$H" init --preset managed --dir "$REPO" --name "$P" --developer claude-code --reviewer codex --dry-run
 ```
 
 核對角色、供應商及沙箱外執行的驗證指令。只有明確同意這些選擇及整個 Home 的存取範圍後才能套用。
 
 ```bash
-"$NODE" "$CLI" --home "$H" init --preset simple --dir "$REPO" --name "$P" --developer claude-code --reviewer codex --accept-runtime-access
+"$NODE" "$CLI" --home "$H" init --preset managed --dir "$REPO" --name "$P" --developer claude-code --reviewer codex --accept-runtime-access
 ```
 
 既有 Home 新增專案時，以 `project add "$P"` 替換 `init`，並省略 `--name "$P"`。只有一個 runtime 時使用 `--reviewer none`，此時沒有跨 runtime 的獨立審查，回報也會如實說明。既有設定不會被覆寫。

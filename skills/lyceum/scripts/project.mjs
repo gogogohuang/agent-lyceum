@@ -8,7 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
-import { guardOuter, invocation, resolveCli } from "./cli-bootstrap.mjs";
+import { defaultHome, guardOuter, invocation, resolveCli } from "./cli-bootstrap.mjs";
 
 const QUERY_TIMEOUT_MS = 120_000;
 
@@ -271,7 +271,7 @@ export async function checkReady(ctx, members, agent) {
 
 /** Fill the context every operation shares and refuse work from inside a Lyceum worker, before the CLI is touched. */
 async function open(ctx, opts, name) {
-  const home = (opts.home ?? process.env.AGENT_LYCEUM_HOME) || path.join(os.homedir(), "agent-lyceum-config");
+  const home = opts.home || defaultHome();
   const expanded = home.replace(/^~(?=$|\/)/, () => os.homedir());
   guardOuter(opts.cwd, home, expanded, opts["task-file"], opts["query-file"]);
   ctx.home = checkedPath(expanded);

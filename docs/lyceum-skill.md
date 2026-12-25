@@ -6,6 +6,12 @@ Use one skill in Codex or Claude Code to hand work to agent-lyceum, find the sam
 
 > **Unreleased.** Skill `1.0.0-rc.1` is a development version. The v0.1 Preview and v1.0 are both pending release: there is no version tag to install from. This page describes the intended behavior of that version. The [acceptance matrix](lyceum-skill-acceptance.md) shows what has been checked; anything `unknown` or `NOT RUN` there has not been shown to work.
 
+## First use and existing data
+
+Supply the task or Epic. The Host detects signed-in runtimes, checks access, verification and Team authorization, creates built-in roles and continues the original request. The project ID uses the physical Git root. Check the prior registration before moving a checkout.
+
+New installations keep durable records and managed project registrations under `~/.local/share/agent-lyceum`. Use `AGENT_LYCEUM_DATA_HOME` for a custom data root. Existing Homes stay in place. Preserve the full filesystem including ignored files. Before changing optional configuration, verify an offline copy with the [adoption guide](../skills/lyceum/references/storage.md). Active jobs, linked worktrees and incomplete data block adoption. Keep the original Home available.
+
 ## Install and upgrade from npm
 
 After the release, run these commands from a trusted directory outside the checkout with Node 22 or newer. The published version has not yet been verified.
@@ -95,7 +101,7 @@ Push, pull request and merge each require separate permission.
 
 ## Quick start: new user
 
-Use the internal simple preset.
+Use the internal managed preset.
 
 1. Open the host in your Git repository and ask: "Set up Lyceum for this repository."
 2. The skill checks Node, Git, the repository, the installed runtimes and the test commands it can find, and shows what it would set up: a developer, an optional reviewer, Solo by default.
@@ -105,13 +111,13 @@ Use the internal simple preset.
 Preview the preset before applying it.
 
 ```bash
-"$NODE" "$CLI" --home "$H" init --preset simple --dir "$REPO" --name "$P" --developer claude-code --reviewer codex --dry-run
+"$NODE" "$CLI" --home "$H" init --preset managed --dir "$REPO" --name "$P" --developer claude-code --reviewer codex --dry-run
 ```
 
 Inspect roles, providers and verification commands that run outside the sandbox. Apply only after explicit consent to those choices and Home-wide access.
 
 ```bash
-"$NODE" "$CLI" --home "$H" init --preset simple --dir "$REPO" --name "$P" --developer claude-code --reviewer codex --accept-runtime-access
+"$NODE" "$CLI" --home "$H" init --preset managed --dir "$REPO" --name "$P" --developer claude-code --reviewer codex --accept-runtime-access
 ```
 
 For a new project in an existing Home, replace `init` with `project add "$P"` and omit `--name "$P"`. With one runtime, use `--reviewer none`: the work then has no independent cross-runtime review, and is reported that way. Existing settings are not overwritten.

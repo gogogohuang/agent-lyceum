@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 
-import { guardOuter, invocation, resolveCli } from "./cli-bootstrap.mjs";
+import { defaultHome, guardOuter, invocation, resolveCli } from "./cli-bootstrap.mjs";
 import { checkedPath, Refusal } from "./project.mjs";
 
 const [op, ...args] = process.argv.slice(2);
@@ -48,7 +48,7 @@ async function setup() {
     home: str, dir: str, name: str, project: str, developer: str, reviewer: str,
     "cli-json": str, "accept-runtime-access": { type: "boolean" },
   } });
-  const home = v.home || process.env.AGENT_LYCEUM_HOME || path.join(os.homedir(), "agent-lyceum-config");
+  const home = v.home || defaultHome();
   guardOuter(v.dir, home);
   result.home = checkedPath(home);
   result.project = v.name ?? v.project ?? null;
@@ -59,7 +59,7 @@ async function setup() {
   const dir = checkedPath(v.dir ?? process.cwd());
   const raw = v["cli-json"] ?? process.env.LYCEUM_CLI_JSON;
   const command = raw === undefined ? undefined : JSON.parse(raw);
-  const argv = ["init","--preset","simple","--dir",dir,"--json"];
+  const argv = ["init","--preset","managed","--dir",dir,"--json"];
   if (result.project !== null) argv.push("--name",result.project);
   for (const key of ["developer","reviewer"]) if (v[key] !== undefined) argv.push("--"+key,v[key]);
   argv.push(op === "detect" ? "--dry-run" : "--accept-runtime-access");

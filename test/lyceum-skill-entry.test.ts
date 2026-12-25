@@ -45,7 +45,7 @@ describe("SKILL.md", () => {
 
   it("names only scripts and references of the agreed layout", () => {
     const names = new Set([...(text + read("references/run.md") + read("references/resume.md") + read("references/contract.md")).matchAll(/(?:scripts|references)\/[a-z]+\.(?:mjs|md)/g)].map((m) => m[0]));
-    const agreed = ["project", "launch", "status", "review", "setup", "install", "query", "issue", "intent", "epic"].map((n) => `scripts/${n}.mjs`).concat(["run", "resume", "contract", "status", "review", "recovery", "setup", "install", "query", "issue", "intent", "epic"].map((n) => `references/${n}.md`));
+    const agreed = ["project", "launch", "status", "review", "setup", "install", "query", "issue", "intent", "epic"].map((n) => `scripts/${n}.mjs`).concat(["storage", "run", "resume", "contract", "status", "review", "recovery", "setup", "install", "query", "issue", "intent", "epic"].map((n) => `references/${n}.md`));
     expect([...names].filter((n) => !agreed.includes(n))).toEqual([]);
   });
 

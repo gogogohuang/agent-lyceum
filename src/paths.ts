@@ -31,7 +31,11 @@ export function configPath(p: string, base: string, env: NodeJS.ProcessEnv = pro
 }
 
 export function resolveHome(opt?: string): string {
-  const raw = opt ?? process.env.AGENT_LYCEUM_HOME ?? path.join(os.homedir(), "agent-lyceum-config");
+  const legacy = path.join(os.homedir(), "agent-lyceum-config");
+  const data = path.join(os.homedir(), ".local", "share", "agent-lyceum");
+  // Existing installations stay in place until an explicit, verified adoption.
+  const raw = opt ?? process.env.AGENT_LYCEUM_DATA_HOME ?? process.env.AGENT_LYCEUM_HOME ??
+    (fs.existsSync(data) || !fs.existsSync(legacy) ? data : legacy);
   return path.resolve(expandHome(raw));
 }
 

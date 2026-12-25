@@ -91,6 +91,8 @@ function checkPaths(dest, target) {
   // Below the user's home every component counts; elsewhere the parents may be system links such as /tmp.
   const home = checkedPath(os.homedir())
   const lyceum = process.env.AGENT_LYCEUM_HOME ? checkedPath(process.env.AGENT_LYCEUM_HOME) : path.join(home, 'agent-lyceum-config')
+  const data = process.env.AGENT_LYCEUM_DATA_HOME ? checkedPath(process.env.AGENT_LYCEUM_DATA_HOME) : path.join(home, '.local/share/agent-lyceum')
+  if (inside(realish(dest), realish(data)) || [target, path.join(dest, WORK)].some(slot => inside(realish(data), realish(slot)))) throw new Refusal('unsafe_target', 'The installer must stay outside the data Home.')
   const parts = [target, dest]
   if (inside(dest, home)) for (let p = path.dirname(dest); p !== home && inside(p, home); p = path.dirname(p)) parts.push(p)
   for (const p of parts) {

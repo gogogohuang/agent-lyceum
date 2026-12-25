@@ -530,7 +530,7 @@ describe("dispatch evidence", () => {
     fs.writeFileSync(path.join(dest,"cli-bootstrap.mjs"), `
       import fs from "node:fs";
       import {resolveCli as resolve} from "./original.mjs";
-      export {guardOuter, invocation, registryInstaller} from "./original.mjs";
+      export {defaultHome, guardOuter, invocation, registryInstaller} from "./original.mjs";
       const mark = c => fs.appendFileSync(${JSON.stringify(events)}, c);
       export async function resolveCli(o) {
         const h = await resolve(o);

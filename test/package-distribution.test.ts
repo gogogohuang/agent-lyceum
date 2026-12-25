@@ -22,7 +22,7 @@ it("builds the published CLI and loads its web assets and version from the packa
   try {
     const pkg = path.join(env.root, "package with spaces");
     fs.mkdirSync(pkg);
-    for (const file of ["package.json", "tsconfig.json", "cli.ts", "src"]) {
+    for (const file of ["package.json", "tsconfig.json", "cli.ts", "src", "skills/lyceum"]) {
       fs.cpSync(path.join(root, file), path.join(pkg, file), { recursive: true });
     }
     const shared = "packages/lyceum-ctx-tool/src/core";
@@ -30,7 +30,11 @@ it("builds the published CLI and loads its web assets and version from the packa
     fs.symlinkSync(path.join(root, "node_modules"), path.join(pkg, "node_modules"), "dir");
     const manifest = JSON.parse(fs.readFileSync(path.join(pkg, "package.json"), "utf8"));
     output(run("npm", ["run", "build"], pkg));
-    const cli = path.join(pkg, manifest.bin["agent-lyceum"]);
+    const bin = path.join(pkg, manifest.bin["agent-lyceum"]);
+    expect(run(process.execPath, [bin, "--home", env.home, "status", "--web"], env.repo)).toMatchObject({
+      status: 2, stderr: expect.stringContaining("Lyceum Skill"),
+    });
+    const cli = path.join(pkg, "dist/src/cli.js");
 
     // Exercise the real CLI's web bootstrap without relying on permission to bind a socket.
     write(path.join(pkg, "web/dist/public/index.html"), "<!doctype html>");

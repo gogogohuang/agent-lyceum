@@ -41,7 +41,7 @@ npx agent-lyceum@latest skill remove
 | Solo pipeline | 單一 agent 實作，搭配背景選取、驗證與獨立審查。 | 啟用 `solo.pipeline` 後執行 Solo。 |
 | Team | 需要多種角色、協作或平行執行的任務。 | 明確授權 Team |
 
-只有一位成員的專案預設使用 Solo。多成員專案預設使用 Team，也可設定 `solo.default_agent` 變更預設模式。明確指定 `--agent` 或 `--team` 時，以指定的模式為準。Resume 會沿用原本的模式及任務負責人。見[多成員專案預設使用 Solo](docs/configuration.zh-TW.md#多成員專案預設使用-solo)。
+只有一位成員的專案預設使用 Solo。多成員專案預設使用 Team，也可設定 `solo.default_agent` 變更預設模式。指定模式時依使用者選擇。即使預設 Solo，Skill 也能依 Epic 的獨立子任務選 Team。Resume 會沿用原本的模式及任務負責人。見[多成員專案預設使用 Solo](docs/configuration.zh-TW.md#多成員專案預設使用-solo)。
 
 啟用 Solo pipeline 後，dispatcher 依序執行以下階段：
 
@@ -61,7 +61,7 @@ npx agent-lyceum@latest skill remove
 3. Agent 把回信寫入自己的 `outbox/`，dispatcher 檢查通信權限後投遞。Team 成員可平行工作。
 4. `done` 報告包含執行結果、檔案、驗證、決策與未完成項目。Dispatcher 套用已設定的完成條件，以及啟用時的 Solo pipeline 審查。
 
-Lyceum 預設將設定、信箱、log、Memory 及額外的 worktree 放在 `~/agent-lyceum-config/`。在有 commit 的 Git repo 中，run 通常從遠端預設 branch 建立任務 branch，符合條件時直接使用專案 checkout。如果 checkout 有未提交修改、HEAD 不在基準版本，HEAD 已在 `agent-lyceum/*` branch，或 checkout 已被其他 run 使用，則建立獨立 worktree。沒有遠端基準時，從本機 HEAD 建立 worktree。Worktree run 不包含未提交的修改。Team 成員使用各自的 worktree，可同時執行多個 run，並產生結果 branch（`agent-lyceum/<run-id>/<lead>`）。Lyceum 不會自動合併。
+新安裝預設將專案登記、信箱、紀錄、Memory 和工作樹保存在 `~/.local/share/agent-lyceum`，不必準備設定庫。既有 Home 留在原處，備份時應包含 Git 忽略的檔案。在有 commit 的 Git repo 中，run 通常從遠端預設 branch 建立任務 branch，符合條件時直接使用專案 checkout。如果 checkout 有未提交修改、HEAD 不在基準版本，HEAD 已在 `agent-lyceum/*` branch，或 checkout 已被其他 run 使用，則建立獨立 worktree。沒有遠端基準時，從本機 HEAD 建立 worktree。Worktree run 不包含未提交的修改。Team 成員使用各自的 worktree，可同時執行多個 run，並產生結果 branch（`agent-lyceum/<run-id>/<lead>`）。Lyceum 不會自動合併。
 
 在非 Git 資料夾、沒有 commit 或使用 reftable 的 repo 中，run 直接在資料夾內工作，一次只執行一位 agent，且同時只能有一個這類 run。Team lead 也能讓同一角色的多個 instance 平行處理互不相依的任務。新的 Solo pipeline run 會保留私有的恢復快照，讓中斷的工作可依記錄的輸入及審查證據繼續。設定 `dispatcher.quota_resume.enabled` 後，因額度耗盡且已知重置時間的 run 可等待並繼續執行。詳見[一次執行如何運作](docs/how-it-works.zh-TW.md)，包含並行、失敗恢復、模型分級及開 PR。
 

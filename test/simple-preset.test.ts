@@ -242,3 +242,22 @@ it("refuses a non-repo and refuses stale plans after isolation is requested",asy
   expect(()=>applySimplePreset(plan)).toThrow();
   expect(fs.existsSync(path.join(home,"projects"))).toBe(false);
 });
+
+it("prepares Solo and Team on first use with stable identity, no custom roles and no overwrite", async () => {
+  const plan = planSimplePreset(await detect(), { managed: true, acceptRuntimeAccess: true });
+  expect(plan.error).toBeUndefined();
+  expect(plan.name).toMatch(/^repo-[a-f0-9]{24}$/);
+  const saved = applySimplePreset(plan);
+  const project = resolveProject(home, plan.name);
+  expect(project.defaultSoloAgent).toBe("developer");
+  expect(project.lead).toBe("coordinator");
+  expect(Object.keys(project.agents).sort()).toEqual(["coordinator","developer","inspector"]);
+  expect(project.pipeline.reviewer).toBe("reviewer");
+  expect(project.agents.inspector!.runtime).not.toBe(project.agents.developer!.runtime);
+  const prior = fs.readFileSync(saved.config);
+  const next = planSimplePreset(await detect(), { managed: true, acceptRuntimeAccess: true });
+  expect(next.registered).toBe(plan.name);
+  expect(next.error?.code).toBe("ambiguous_project");
+  expect(() => applySimplePreset(next)).toThrow();
+  expect(fs.readFileSync(saved.config)).toEqual(prior);
+});

@@ -6,7 +6,7 @@
 //   status.mjs web-check --run id [--project p] [--url http://127.0.0.1:8787/]
 // Common: [--home dir] [--cli-json '["/trusted/bin/agent-lyceum"]']. Prints one JSON object; see references/status.md.
 import { spawn } from "node:child_process";
-import { guardOuter, invocation, resolveCli } from "./cli-bootstrap.mjs";
+import { defaultHome, guardOuter, invocation, resolveCli } from "./cli-bootstrap.mjs";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -566,7 +566,7 @@ export async function withCli(prefix, ops, argv, options, operation) {
     guardOuter();
     const o = options(argv);
     op = o.op;
-    const rawHome = (o.values.home || process.env.AGENT_LYCEUM_HOME || path.join(os.homedir(), "agent-lyceum-config")).replace(/^~(?=$|\/)/, os.homedir());
+    const rawHome = (o.values.home || defaultHome()).replace(/^~(?=$|\/)/, os.homedir());
     guardOuter(rawHome);
     if (rawHome.split("/").includes("..")) {
       try { ctx.home = fs.realpathSync.native(rawHome); }

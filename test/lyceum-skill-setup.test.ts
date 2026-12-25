@@ -123,7 +123,7 @@ export async function resolveCli(options) {
   expect(fs.existsSync(home)).toBe(false);
   const roles = ["--developer", "codex", "--reviewer", "none"];
   expect(call("apply", [...flags, ...roles, "--accept-runtime-access"], env)).toMatchObject({ ok: true, op: "setup.apply", data: { preview: false } });
-  const init = ["init", "--preset", "simple", "--dir", repo, "--json", "--name", "demo"];
+  const init = ["init", "--preset", "managed", "--dir", repo, "--json", "--name", "demo"];
   const probes = [["init", "--help"], ["--version"]];
   expect(calls()).toEqual([...probes, [...init, "--dry-run"], ...probes, [...init, ...roles, "--accept-runtime-access"]]
     .map(args => ({ args: ["--home", home, ...args], home, cwd: repo })));

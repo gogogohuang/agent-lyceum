@@ -1,5 +1,13 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
+
+export function defaultHome() {
+  const legacy = path.join(os.homedir(), "agent-lyceum-config");
+  const data = path.join(os.homedir(), ".local", "share", "agent-lyceum");
+  return process.env.AGENT_LYCEUM_DATA_HOME || process.env.AGENT_LYCEUM_HOME ||
+    (fs.existsSync(data) || !fs.existsSync(legacy) ? data : legacy);
+}
 import path from "node:path";
 
 const name = "agent-lyceum";

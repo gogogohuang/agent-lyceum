@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -14,6 +15,7 @@ import { validateProject } from "./validate.js";
 const choices = ["codex", "claude-code"] as const;
 type Engine = typeof choices[number];
 export interface SimpleOptions {
+  managed?: boolean;
   name?: string;
   developer?: Engine;
   reviewer?: Engine | "none";
@@ -162,7 +164,9 @@ export async function detectEnvironment(home: string, dir: string, probes: Probe
 export type SimpleEnvironment = Awaited<ReturnType<typeof detectEnvironment>>;
 
 export function planSimplePreset(d: SimpleEnvironment, options: SimpleOptions = {}) {
-  const name = options.name ?? (d.repo ? path.basename(d.repo) : "");
+  const managed = options.managed === true;
+  const key = d.repo && managed ? createHash("sha256").update(fs.realpathSync(d.repo)).digest("hex").slice(0, 24) : null;
+  const name = options.name ?? (key ? "repo-" + key : d.repo ? path.basename(d.repo) : "");
   const ready = choices.filter(engine => {
     const r = d.runtimes[engine];
     return r.installed === "yes" && r.signedIn === "yes" && r.json === "yes" && r.resume === "yes";
@@ -188,7 +192,7 @@ export function planSimplePreset(d: SimpleEnvironment, options: SimpleOptions = 
     if (options.acceptRuntimeAccess !== true) return { code: "consent_required", message: d.access.message + " Confirm with --accept-runtime-access." };
     return undefined;
   }
-  return { ...d, name, developer, reviewer, limits, accepted: options.acceptRuntimeAccess === true, error: refusal() };
+  return { ...d, name, managed, developer, reviewer, limits, accepted: options.acceptRuntimeAccess === true, error: refusal() };
 }
 
 export type SimplePlan = ReturnType<typeof planSimplePreset>;
@@ -196,8 +200,16 @@ export type SimplePlan = ReturnType<typeof planSimplePreset>;
 function projectYaml(plan: SimplePlan) {
   const role = (runtime: Engine, name: string) => ({ runtime, agent_md: "agents/" + name + "/AGENT.md" });
   const config = {
-    dir: plan.repo, team: { lead: "developer" },
-    agents: { developer: { ...role(plan.developer!, "developer"), resume: true, can_edit_agent_md: false } },
+    dir: plan.repo, team: { lead: plan.managed ? "coordinator" : "developer" },
+    ...(plan.managed ? { dispatcher: { max_instances: 4 } } : {}),
+    agents: {
+      developer: { ...role(plan.developer!, "developer"), resume: true, can_edit_agent_md: false,
+        ...(plan.managed ? { can_message: ["coordinator"] } : {}) },
+      ...(plan.managed ? {
+        coordinator: { ...role(plan.developer!, "coordinator"), can_message: "all", resume: true },
+        ...(plan.reviewer ? { inspector: { ...role(plan.reviewer, "inspector"), can_message: ["coordinator"] } } : {}),
+      } : {}),
+    },
     solo: { default_agent: "developer", pipeline: plan.reviewer ? { enabled: true, reviewer: "reviewer" } : { enabled: false } },
     reviewers: plan.reviewer ? { reviewer: role(plan.reviewer, "reviewer") } : undefined,
     verify: plan.commands.length ? { commands: plan.commands.map(({ name, run }) => ({ name, run })) } : undefined,
@@ -218,7 +230,7 @@ export function applySimplePreset(plan: SimplePlan) {
   if ((!access.fresh && !access.allowed) || access.fresh !== plan.access.fresh) throw new Error("Access changed. " + access.message);
   if (!access.fresh) {
     const global = loadGlobal(home);
-    if (Object.hasOwn(global.agents, "developer") || (reviewer && Object.hasOwn(global.agents, "reviewer"))) {
+    if ((plan.managed && ["coordinator", "inspector"].some(key => Object.hasOwn(global.agents, key))) || Object.hasOwn(global.agents, "developer") || (reviewer && Object.hasOwn(global.agents, "reviewer"))) {
       throw new Error("Existing global role would change preset permissions. Use a separate home.");
     }
   }
@@ -270,6 +282,10 @@ function stageProject(stage: string, plan: SimplePlan) {
     write(path.join(dir, "AGENT.md"), body + "\n");
   }
   persona("developer", "# Developer\nFollow the user's scope and repository instructions. Test the change, inspect your diff and report evidence and gaps. Ask before destructive or external actions.");
+  if (plan.managed) {
+    persona("coordinator", "# Coordinator\nPreserve user intent, task constraints and acceptance evidence across handoffs. Send each independent task to developer as a new message with parallel: true. Use separate instances for independent files. Serialize overlaps and wait for prerequisites to integrate. Request independent review from inspector when available. Report missing verification or review as blocked.");
+    if (reviewer) persona("inspector", "# Independent inspector\nCompare the integrated diff and tests against each original requirement. Report evidence and gaps. Do not modify files.");
+  }
   if (reviewer) persona("reviewer", "# Reviewer\nIndependently inspect the diff against the request and verification evidence. Report concrete defects with paths and line numbers. Do not edit files.");
   write(pp.config, yaml);
 }

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { adoptData } from "./adopt-data.js";
 import { pinnedProject, reviewPreflight } from "./solo-delivery.js";
 import { readObservations } from "./eval-observations.js";
 import { checkRecovery } from "./recovery.js";
@@ -72,7 +73,17 @@ const program = new Command();
 program
   .name("agent-lyceum")
   .description("Configure and run a team of Claude Code / Codex agents with scoped context and file mailboxes.")
-  .option("--home <dir>", "agent-lyceum home (default: $AGENT_LYCEUM_HOME or ~/agent-lyceum-config)");
+  .option("--home <dir>", "managed data Home or an existing installation");
+
+program
+  .command("adopt-data")
+  .description("Preview an offline Home snapshot, or copy it to a new data directory with a confirmed digest")
+  .requiredOption("--from <dir>", "existing Home")
+  .requiredOption("--to <dir>", "new independent Home")
+  .option("--apply-digest <digest>", "copy only the exact previewed snapshot")
+  .action((o: { from: string; to: string; applyDigest?: string }) => {
+    console.log(JSON.stringify(adoptData(o.from, o.to, o.applyDigest)));
+  });
 
 const home = () => resolveHome(program.opts().home);
 
@@ -129,7 +140,7 @@ function presetOptions(command: Command): Command {
     command.configureOutput({ outputError: message => console.log(JSON.stringify({ error: { code: "usage", message: message.trim() } })) });
   }
   return command
-    .addOption(new Option("--preset <preset>", "set up a Solo project").choices(["simple"]))
+    .addOption(new Option("--preset <preset>", "set up a project").choices(["simple", "managed"]))
     .addOption(new Option("--developer <runtime>", "runtime for the developer").choices(["codex", "claude-code"]))
     .addOption(new Option("--reviewer <runtime>", "independent reviewer or none").choices(["codex", "claude-code", "none"]))
     .option("--accept-runtime-access", "accept provider access without read isolation")
@@ -140,9 +151,9 @@ function presetOptions(command: Command): Command {
 async function simpleSetup(opts: PresetFlags, name?: string): Promise<void> {
   const print = (data: object) => console.log(JSON.stringify(data, null, opts.json ? undefined : 2));
   try {
-    const rawHome = program.opts().home ?? process.env.AGENT_LYCEUM_HOME ?? home();
+    const rawHome = program.opts().home ?? process.env.AGENT_LYCEUM_DATA_HOME ?? process.env.AGENT_LYCEUM_HOME ?? home();
     const detected = await detectEnvironment(rawHome, opts.dir ?? process.cwd());
-    const plan = planSimplePreset(detected, { name: name ?? opts.name, developer: opts.developer, reviewer: opts.reviewer, acceptRuntimeAccess: opts.acceptRuntimeAccess });
+    const plan = planSimplePreset(detected, { managed: opts.preset === "managed", name: name ?? opts.name, developer: opts.developer, reviewer: opts.reviewer, acceptRuntimeAccess: opts.acceptRuntimeAccess });
     if (opts.dryRun) return print(plan);
     if (plan.error) {
       process.exitCode = 1;
