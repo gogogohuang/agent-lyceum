@@ -222,9 +222,18 @@ describe("review submit / review gate", { timeout: 90_000 }, () => {
     expect(r.err).toMatch(/head-moved/);
   });
 
-  it("existing commands keep their --help output (baseline: main 0464a71); only the top-level list gains review", () => {
+  it("preserves 0464a71 help apart from review and the new detach receipt options", () => {
     const t = setup();
-    for (const [c, text] of Object.entries(baseline as Record<string, string>)) expect(t.sync([c, "--help"]).out.trimEnd(), c).toBe(text.trimEnd());
+    for (const [c, text] of Object.entries(baseline as Record<string, string>)) {
+      const help = t.sync([c, "--help"]).out.trimEnd();
+      if (c !== "run" && c !== "resume") {
+        expect(help, c).toBe(text.trimEnd());
+        continue;
+      }
+      const added = /^  --detach +with --json:[^\n]*(?:\n {4,}[^\n]*)*\n  --json +with --detach:[^\n]*(?:\n {4,}[^\n]*)*\n/m;
+      expect(help).toMatch(added);
+      expect(help.replace(added, ""), c).toBe(text.trimEnd());
+    }
     const top = t.sync(["--help"]).out;
     expect(top).toMatch(/\n\s+review\b/);
     expect(top.replace(/\n {2}review [^\n]*\n(?: {4}[^\n]*\n)*/, "\n")).not.toMatch(/\n\s+review\b/);

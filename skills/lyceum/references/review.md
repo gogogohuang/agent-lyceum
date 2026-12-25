@@ -1,5 +1,7 @@
 # Independent review
 
+Apply [original intent and scope](intent.md) to the task and every handoff. Use prior applicable consent. Preserve the original request and append confirmed changes.
+
 Use the same absolute Home, project and full ID as [status](status.md). Use the trusted paths and clean Host environment in SKILL.md. These checks never start a reviewer.
 
 ```sh

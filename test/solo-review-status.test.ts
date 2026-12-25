@@ -41,7 +41,21 @@ function expectShown(label: "待審查" | "已完成" | "部分完成") {
   expect(formatStatus(p)).toContain(`[${cli}]`);
   expect(formatRunDetail({ dir: f.runDir, state: loadRunState(f.runDir) }, Date.now(), false, p)).toContain(`[${cli}]`);
   for (const report of [listed, detail]) {
-    const run = JSON.parse(JSON.stringify(report)) as Run;
+    const current = JSON.parse(JSON.stringify(report)) as Run;
+    // Current frames expose the delivery decision separately from the immutable run outcome.
+    const state = current.delivery!.state;
+    const expected = { in_review: "待審查", deliverable: "可交付", blocked: "受阻", stopped: "已停止" };
+    if (label === "已完成") expect(state).toBe("deliverable");
+    else if (label === "待審查") expect(state).toBe("in_review");
+    else expect(["blocked", "stopped"]).toContain(state);
+    const shown = expected[state as keyof typeof expected];
+    expect(runLabel(current)).toBe(shown);
+    expect(status(current)).toBe(shown);
+    expect(runOverview(current, "up")[1].text).toContain(shown);
+    expect(group(current)).toBe(label === "已完成" ? "done" : "attention");
+    expect(isOpen(current)).toBe(label !== "已完成");
+    // Older Web snapshots must retain all historical labels and grouping.
+    const run = { ...current, delivery: undefined };
     expect(run.outcome).toBe("partial");
     expect(runLabel(run)).toBe(label);
     expect(status(run)).toBe(label);

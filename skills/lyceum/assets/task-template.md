@@ -3,11 +3,14 @@
 ## Goal
 <!-- FILL: Requested outcome -->
 
+## Intent
+<!-- FILL: Sanitized JSON from references/intent.md including original request, confirmed clarifications, assumptions, sources, allowed paths, exclusions and criteria. Preserve it in handoffs and review. Stop affected work on a scope change. -->
+
 ## Scope
 <!-- FILL: Allowed files and exclusions -->
 
 ## Acceptance criteria
-<!-- FILL: Observable requirements with IDs, ask about missing decisions -->
+<!-- FILL: Observable requirements with IDs, ask only about unresolved outcome-changing decisions -->
 
 ## Constraints
 <!-- FILL: Project rules and authorization limits including external actions -->

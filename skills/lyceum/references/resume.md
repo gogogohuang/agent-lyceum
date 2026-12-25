@@ -1,5 +1,7 @@
 # Continue the same task
 
+Apply [original intent and scope](intent.md) to the task and every handoff. Use prior applicable consent. Preserve the original request and append confirmed changes.
+
 Set FILE to the absolute private input path. Use the original home and project. Apply the same permissions and pre/post acceptance checks as for launch. For a Team run obtain Team consent and include `--allow-team` on resume. Never change modes or agents on a follow-up.
 
 - Look up an explicit ID or name with `"$NODE" "$SKILL/scripts/launch.mjs" match --cwd "$REPO" --home "$H" --project "$P" --run "$ID"`. Otherwise use `"$NODE" "$SKILL/scripts/launch.mjs" match --cwd "$REPO" --home "$H" --project "$P" --query-file "$FILE"` on a private file describing the original work. Compare the returned summary with the request. A likely match requires confirmation. If missing or ambiguous, show candidates and ask. Do not create another run.
