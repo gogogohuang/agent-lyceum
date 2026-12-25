@@ -17,8 +17,8 @@ describe("rules a persona does not need to repeat", () => {
       const prompt = mode === "team" ? buildSystemPrompt(project, agent) : buildSoloSystemPrompt({ ...project, solo: "run" }, agent);
       expect(prompt).toContain("Only the role.");
       expect(prompt).toContain("Never touch another agent's memory, inbox or outbox");
-      expect(prompt).toContain("the repository's");
-      expect(prompt).toContain("COMMON.md");
+      expect(prompt).toMatch(/^- .*shared team context.*`[^`]*COMMON\.md`/m);
+      expect(prompt).toMatch(/^- .*(Never edit another agent's AGENT\.md|You may edit .*`AGENT\.md`)/m);
       expect(prompt).toMatch(/^subject: </m);
     }
   });
