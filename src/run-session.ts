@@ -1242,8 +1242,15 @@ export class RunSession {
       if (!plan || !state.reopened?.some((r) => !r.review_fix)) return plan;
       return { ...plan, choice: { ...plan.choice, exclude: undefined } };
     };
-    // After any follow-up, a review fix included, there may be a change to look at.
-    const noDiff = project.solo === "run" && !state.reopened?.length && hasNoDiff(readOriginal());
+    // The words that count are those of the work at hand: the latest follow-up, or the original task when there is none.
+    const saysNoDiff = () => {
+      const last = state.reopened?.at(-1);
+      if (!last) return hasNoDiff(readOriginal());
+      if (last.review_fix) return false; // the reviewed change is there
+      const text = readFileCapped(path.join(runDir, "followups", `${state.reopened!.length}.md`), TASK_FILE_MAX);
+      return Boolean(text && !text.truncated && hasNoDiff(text.text, true));
+    };
+    const noDiff = project.solo === "run" && saysNoDiff();
     const memorySettings = opts.tidy || state.tidy ? null : (resolveMemoryRetrievalSettings(project) ?? (pipelineAssemble ? PIPELINE_MEMORY_DEFAULTS : null));
     const roots = useKnowledge && !coordinate ? skillRoots(project, implementation ? undefined : role) : [];
     let extraManifest: BuiltManifest | undefined;

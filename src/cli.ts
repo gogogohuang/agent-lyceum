@@ -1681,9 +1681,9 @@ evalCmd
   .option("--json", "print JSON")
   .action((opts: { cases: string; project?: string; json?: boolean }) => {
     try {
-      const cases = parseCases(JSON.parse(fs.readFileSync(opts.cases, "utf8")));
-      const runs = opts.project !== undefined || cases.some((c) => c.run) ? loadProject(opts.project).paths.runs : undefined;
-      const report = evaluateSelection(cases, runs);
+      const file = parseCases(JSON.parse(fs.readFileSync(opts.cases, "utf8")));
+      const runs = opts.project !== undefined || file.cases.some((c) => c.run) ? loadProject(opts.project).paths.runs : undefined;
+      const report = evaluateSelection(file, runs);
       console.log(opts.json ? diagnosticJson(report, 2) : maskCredentials(formatSelection(report)));
       if (report.status !== "within-target") process.exitCode = 1;
     } catch (e) {

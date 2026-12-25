@@ -17,7 +17,7 @@ import { FULL_DONE, makeEnv, plainMemorySnapshot, write, type TestEnv } from "./
 
 const meta = { call: "a/1", round: 1, attempt: 1, agent: "x", runtime: "codex", model: null, phase: "start" as const };
 const src = (over: Partial<CallSource>): CallSource => ({ id: "rules", kind: "rules", required: true, version: "v", selected: true, text: "RULE", ...over });
-const call = (sources: CallSource[], request: { system: string; user: string } | undefined, started = true) => contextCall({ ...meta, sources, request, started, lookups: { coverage: "reported", calls: 0, unresolved: 0, sources: [] } });
+const call = (sources: CallSource[], request: { system: string; user: string } | undefined, started = true) => contextCall({ ...meta, sources, request, started, lookups: { coverage: "reported", gaps: [], events: [] } });
 
 describe("contextCall", () => {
   const request = { system: "sys", user: "a RULE b" };

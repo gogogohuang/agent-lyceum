@@ -7,7 +7,8 @@
  */
 import path from "node:path";
 import { z } from "zod";
-import { lookupsSchema, readContextCalls, type Lookups } from "./context-calls.js";
+import { lookupsSchema, readContextCalls, type ContextCall, type Lookups } from "./context-calls.js";
+import { sha256Of } from "./context-manifest.js";
 
 /** The target: at most this share of the held-out cases has a loading error. */
 export const TARGET = 0.01;
@@ -59,7 +60,27 @@ const caseSchema = z.strictObject({
   const seen = c.observed?.sources.map((s) => s.id) ?? [];
   if (new Set(seen).size !== seen.length) say("a source is observed twice");
 });
-const fileSchema = z.strictObject({ schema_version: z.literal(1), note: z.string().optional(), cases: z.array(caseSchema).min(1) }).superRefine((f, ctx) => {
+const cellSchema = z.strictObject({ workdir: id, task_type: id, phase: z.enum(["start", "during"]), min: z.number().int().positive() });
+type Cell = z.infer<typeof cellSchema>;
+const cellName = (c: Omit<Cell, "min">) => `${c.workdir} / ${c.task_type} / ${c.phase}`;
+const fileSchema = z.strictObject({
+  schema_version: z.literal(1),
+  note: z.string().optional(),
+  /** What the held-out cases must cover, fixed before the evaluation. Without it no result is within the target. */
+  matrix: z.array(cellSchema).min(1).optional(),
+  cases: z.array(caseSchema).min(1),
+}).superRefine((f, ctx) => {
+  const cells = f.matrix?.map(cellName) ?? [];
+  if (new Set(cells).size !== cells.length) ctx.addIssue({ code: "custom", message: "a matrix cell is given twice" });
+  const workdirs = new Map<string, string>();
+  for (const c of f.cases) {
+    if (f.matrix && c.set === "holdout" && !cells.includes(cellName(c))) ctx.addIssue({ code: "custom", message: `${c.id}: a held-out case outside the matrix (${cellName(c)})` });
+    if (!c.run) continue;
+    // A run belongs to one project: another label would fill a cell that nothing was seen of.
+    const known = workdirs.get(c.run) ?? c.workdir;
+    if (known !== c.workdir) ctx.addIssue({ code: "custom", message: `${c.id}: run ${c.run} is given two workdirs` });
+    workdirs.set(c.run, known);
+  }
   // The same case or call counted twice would make the denominator look larger than it is.
   for (const keys of [f.cases.map((c) => c.id), f.cases.filter((c) => c.run).map((c) => `${c.run} ${c.call}`)]) {
     const twice = keys.find((k, n) => keys.indexOf(k) !== n);
@@ -70,7 +91,9 @@ export type SelectionCase = z.infer<typeof caseSchema>;
 type Observed = z.infer<typeof observedSource>;
 type Expected = Omit<SelectionCase["expect"][number], "version"> & { version?: string };
 
-export const parseCases = (json: unknown): SelectionCase[] => fileSchema.parse(json).cases;
+export type SelectionFile = Pick<z.infer<typeof fileSchema>, "cases" | "matrix">;
+
+export const parseCases = (json: unknown): SelectionFile => fileSchema.parse(json);
 
 type ErrorKind = "missed" | "wrong-version" | "wrong-load" | "wrong-scope" | "unauthorized";
 const STAGES = ["selection", "delivery", "lookup"] as const;
@@ -91,6 +114,8 @@ interface CaseResult extends Pick<SelectionCase, "id" | "set" | "workdir" | "tas
   expected: number;
   arrived: number;
   loaded: number;
+  /** Expected sources whose version and scope were compared: selected, sent, or read whole. */
+  compared: number;
   /** Sources judged at each stage. */
   judged: Record<Stage, number>;
 }
@@ -102,6 +127,9 @@ interface Evidence {
   sources: Observed[];
   lookups?: Lookups;
   problem?: string;
+  /** What the call's own record concluded. A label may add to it, never take away. */
+  verdict?: ContextCall["verdict"];
+  failed?: ContextCall["failed"];
 }
 type ReadRun = (run: string) => ReturnType<typeof readContextCalls>;
 
@@ -111,15 +139,18 @@ function observe(c: SelectionCase, readRun: ReadRun | undefined): Evidence {
   if (!readRun) return none("no project to read the run from");
   const rows = readRun(c.run!).rows.filter((r) => r.call === c.call);
   const row = rows[0];
-  if (rows.length !== 1 || !row) return none(rows.length ? "more than one record of this call" : `no record of call ${c.call} in run ${c.run}`);
+  if (!row) return none(`no record of call ${c.call} in run ${c.run}`);
+  // A record that cannot be judged still blocks on what it says went wrong.
+  const failed = rows.flatMap((r) => r.failed);
+  if (rows.length !== 1) return { ...none("more than one record of this call"), failed };
   // What the agent reads by itself in its first call is read during the work.
   const looksUp = c.phase === "during" && c.expect.some((e) => e.via === "lookup");
-  if (row.phase !== c.phase && !looksUp) return none(`the call was made in phase ${row.phase}`);
-  return { complete: !row.incomplete, sources: row.sources, lookups: row.runtime_lookups, ...(row.incomplete ? { problem: `the record is incomplete: ${row.incomplete}` } : {}) };
+  if (row.phase !== c.phase && !looksUp) return { ...none(`the call was made in phase ${row.phase}`), failed };
+  return { complete: !row.incomplete, sources: row.sources, lookups: row.runtime_lookups, verdict: row.verdict, failed, ...(row.incomplete ? { problem: `the record is incomplete: ${row.incomplete}` } : {}) };
 }
 
 function judge(c: SelectionCase, readRun: ReadRun | undefined): CaseResult {
-  const { complete, sources, lookups, problem } = observe(c, readRun);
+  const { complete, sources, lookups, problem, verdict, failed = [] } = observe(c, readRun);
   const byId = new Map(sources.map((s) => [s.id, s]));
   const findings: Finding[] = [];
   const blocking: string[] = [];
@@ -146,11 +177,14 @@ function judge(c: SelectionCase, readRun: ReadRun | undefined): CaseResult {
   if (!c.expect.some((e) => e.must)) unsure("the case names no must-read source");
 
   let arrived = 0;
-  // A required source of the record counts whether or not the case names it.
-  const inRequest: Expected[] = [
-    ...c.expect.filter((e) => e.via !== "lookup"),
-    ...sources.filter((s) => s.required && !labelled.has(s.id)).map((s) => ({ id: s.id, must: true })),
-  ];
+  let compared = 0;
+  // A required source of the record counts whatever the case says about it: not named, forbidden, or only to be looked up.
+  const inRequest: Expected[] = c.expect.filter((e) => e.via !== "lookup");
+  for (const name of [...sources.filter((s) => s.required), ...failed.filter((f) => f.stage !== "lookup")].map((s) => s.id)) {
+    if (inRequest.some((e) => e.id === name)) continue;
+    const label = c.expect.find((e) => e.id === name);
+    inRequest.push({ id: name, must: true, version: label?.version, scope: label?.scope });
+  }
   for (const e of inRequest) {
     const s = byId.get(e.id);
     const must = Boolean(e.must || s?.required);
@@ -165,7 +199,9 @@ function judge(c: SelectionCase, readRun: ReadRun | undefined): CaseResult {
       wrong("missed", e.id, why(s), s.selected ? ["delivery"] : ["selection", "delivery"], must);
     } else if (!whole) unsure(why(s), e.id);
     else arrived++;
-    if (s.selected || whole) compare(e, s, [...(s.selected ? ["selection" as const] : []), ...(whole ? ["delivery" as const] : [])], whole, must);
+    if (!s.selected && !whole) continue;
+    compared++;
+    compare(e, s, [...(s.selected ? ["selection" as const] : []), ...(whole ? ["delivery" as const] : [])], whole, must);
   }
   for (const f of c.forbid) {
     const s = byId.get(f.id);
@@ -179,14 +215,20 @@ function judge(c: SelectionCase, readRun: ReadRun | undefined): CaseResult {
     if (CHOSEN.has(s.kind) && (s.selected || s.sent !== "none") && !s.required && !labelled.has(s.id)) unsure("was selected, and the case does not say whether it should be", s.id);
   }
 
-  const read = lookups?.sources ?? [];
-  const allSeen = lookups?.coverage === "reported" && lookups.unresolved === 0;
+  const events = lookups?.events ?? [];
+  // The same source read twice in the same way is one finding.
+  const read = [...new Map(events.flatMap((e) => e.sources).map((s) => [JSON.stringify(s), s])).values()];
+  const unclear = events.filter((e) => e.state !== "resolved").length;
+  const allSeen = lookups?.coverage === "reported" && !unclear;
   const viaLookup = c.expect.filter((e) => e.via === "lookup");
   for (const e of viaLookup) {
     const hits = read.filter((s) => s.id === e.id);
-    const whole = hits.filter((s) => s.delivery === "full");
-    if (whole.length) arrived++;
-    else if (hits.length) unsure("was looked up, and what came back is not confirmed", e.id);
+    const whole = hits.filter((s) => s.returned === "full");
+    // Not counted as arrived: what the tool gave back is no evidence of what the model was sent.
+    if (whole.length) {
+      compared++;
+      unsure("was read whole, and whether the next model request carried it is not reported", e.id);
+    } else if (hits.length) unsure("was looked up, and what came back is not confirmed", e.id);
     else if (allSeen) wrong("missed", e.id, "the agent did not look it up", ["lookup"], Boolean(e.must));
     else unsure("no lookup of it was seen, and not every lookup could be", e.id);
     for (const s of whole) compare(e, s, ["lookup"], true, Boolean(e.must));
@@ -194,7 +236,7 @@ function judge(c: SelectionCase, readRun: ReadRun | undefined): CaseResult {
   for (const s of read) {
     const label = c.forbid.find((f) => f.id === s.id);
     const kind = !s.authorized ? "unauthorized" : label && FORBIDDEN[label.why];
-    if (kind && s.delivery === "full") wrong(kind, s.id, "the agent read it during the call", ["lookup"], kind === "unauthorized");
+    if (kind && s.returned === "full") wrong(kind, s.id, "the agent read it during the call", ["lookup"], kind === "unauthorized");
     else if (kind) unsure("the agent may have read it during the call", s.id);
     else if (CHOSEN.has(s.kind) && !labelled.has(s.id)) unsure("was looked up, and the case does not say whether it should be", s.id);
     // The file may have changed since the request was built, by the agent's own hand too.
@@ -202,19 +244,28 @@ function judge(c: SelectionCase, readRun: ReadRun | undefined): CaseResult {
   }
   if (!lookups) unsure("what the agent looked up during the call is not recorded");
   else if (lookups.coverage === "opaque") unsure("the runtime does not report what the agent looked up");
-  else if (lookups.unresolved) unsure(`${lookups.unresolved} of ${lookups.calls} tool calls may have read other sources`);
+  else if (lookups.coverage === "partial") unsure(`lookups may be missing: ${lookups.gaps.join("; ")}`);
+  if (unclear) unsure(`${unclear} of ${events.length} tool calls may have read other sources`);
+  if (events.length) unsure(`the model was asked again after tool calls (${events.length}), and those requests are not reported`);
   if (problem) unsure(problem);
+
+  // Last, so that a failure already found keeps its more exact reason.
+  for (const f of failed) {
+    const kind = f.stage === "lookup" ? "unauthorized" : "missed";
+    if (!blocking.includes(`${c.id}: ${kind} ${f.id}`)) wrong(kind, f.id, `recorded by the call itself: ${f.stage}: ${f.reason}`, [f.stage === "lookup" ? "lookup" : "delivery"], true);
+  }
+  if (verdict && verdict !== "pass" && !findings.length) unsure(`the call itself was recorded as ${verdict}`);
 
   const size = (ids: string[]) => new Set(ids).size;
   const wanted = inRequest.map((e) => e.id);
   const selected = sources.filter((s) => s.selected && chosen(s)).map((s) => s.id);
   const sentIds = sources.filter((s) => (s.sent === "full" || s.sent === "partial") && chosen(s)).map((s) => s.id);
-  const looked = read.filter((s) => chosen(s) || !s.authorized).map((s) => s.id);
+  const looked = [...read.filter((s) => chosen(s) || !s.authorized), ...failed.filter((f) => f.stage === "lookup")].map((s) => s.id);
   const { set, workdir, task_type, phase, related } = c;
   return {
     id: c.id, set, workdir, task_type, phase, related,
     result: findings.some((f) => f.kind !== "unknown") ? "error" : findings.length ? "unknown" : "correct",
-    findings, blocking, expected: inRequest.length + viaLookup.length, arrived,
+    findings, blocking: [...new Set(blocking)], expected: inRequest.length + viaLookup.length, arrived, compared,
     loaded: size([...selected, ...sentIds, ...looked]),
     judged: { selection: size([...wanted, ...selected]), delivery: size([...wanted, ...sentIds]), lookup: size([...viaLookup.map((e) => e.id), ...looked]) },
   };
@@ -251,7 +302,23 @@ const tally = (rows: readonly CaseResult[]) => ({
   with_unknown: rows.filter((r) => r.findings.some((f) => f.kind === "unknown")).length,
 });
 
-export function evaluateSelection(cases: readonly SelectionCase[], runsDir?: string) {
+/** What the held-out cases do not cover. Only a judged case counts: an unknown one says nothing about its cell. */
+function missingCoverage(matrix: readonly Cell[] | undefined, holdout: readonly CaseResult[]): string[] {
+  if (!matrix) return ["the case file fixes no matrix"];
+  const judged = holdout.filter((r) => r.result !== "unknown").map(cellName);
+  const kinds = (of: "workdir" | "task_type" | "phase") => new Set(matrix.map((c) => c[of])).size;
+  return [
+    ...(kinds("workdir") < 2 ? ["the matrix needs at least 2 workdirs"] : []),
+    ...(kinds("task_type") < 2 ? ["the matrix needs at least 2 task types"] : []),
+    ...(kinds("phase") < 2 ? ["the matrix needs both phases"] : []),
+    ...matrix.flatMap((c) => {
+      const n = judged.filter((name) => name === cellName(c)).length;
+      return n < c.min ? [`${cellName(c)}: ${n} of ${c.min}`] : [];
+    }),
+  ];
+}
+
+export function evaluateSelection({ cases, matrix }: SelectionFile, runsDir?: string) {
   const runs = new Map<string, ReturnType<ReadRun>>();
   const readRun: ReadRun | undefined = runsDir === undefined ? undefined : (run) => {
     const known = runs.get(run) ?? readContextCalls(path.join(runsDir, run));
@@ -260,13 +327,15 @@ export function evaluateSelection(cases: readonly SelectionCase[], runsDir?: str
   };
   const rows = cases.map((c) => judge(c, readRun));
   const sum = (of: (r: CaseResult) => number) => rows.reduce((n, r) => n + of(r), 0);
-  const count = (kind: ErrorKind, of: "expected" | "arrived" | "loaded") => ({ n: sum((r) => r.findings.filter((f) => f.kind === kind).length), of: sum((r) => r[of]) });
+  const count = (kind: ErrorKind, of: "expected" | "compared" | "loaded") => ({ n: sum((r) => r.findings.filter((f) => f.kind === kind).length), of: sum((r) => r[of]) });
   const stage = (s: Stage) => ({ errors: sum((r) => r.findings.filter((f) => f.stages?.includes(s)).length), of: sum((r) => r.judged[s]) });
-  const holdout = tally(rows.filter((r) => r.set === "holdout"));
+  const held = rows.filter((r) => r.set === "holdout");
+  const holdout = tally(held);
+  const missing = missingCoverage(matrix, held);
   const blocking = rows.flatMap((r) => r.blocking);
   const rate = (n: number) => n / holdout.cases;
   const status = blocking.length ? "blocked" as const
-    : holdout.cases < MIN_HOLDOUT ? "insufficient" as const
+    : holdout.cases < MIN_HOLDOUT || missing.length ? "insufficient" as const
     : rate(holdout.errors) > TARGET ? "above-target" as const
     : rate(holdout.errors + holdout.unknown) > TARGET ? "undecided" as const
     : "within-target" as const;
@@ -274,11 +343,16 @@ export function evaluateSelection(cases: readonly SelectionCase[], runsDir?: str
     schema_version: 1 as const,
     status,
     blocking,
+    /** `sha256` shows which matrix this was. It cannot show that it was fixed beforehand. */
+    matrix: { sha256: matrix ? sha256Of(JSON.stringify(matrix)) : null, missing },
     all: tally(rows),
-    holdout: { ...holdout, ...(holdout.cases ? { error_upper_95: upperBound95(holdout.errors, holdout.cases) } : {}) },
+    holdout: { ...holdout, ...(holdout.cases ? {
+      confirmed_error_upper_95: upperBound95(holdout.errors, holdout.cases),
+      worst_case_error_upper_95: upperBound95(holdout.errors + holdout.unknown, holdout.cases),
+    } : {}) },
     counts: {
       missed: count("missed", "expected"),
-      wrong_version: count("wrong-version", "arrived"),
+      wrong_version: count("wrong-version", "compared"),
       wrong_load: count("wrong-load", "loaded"),
       wrong_scope: count("wrong-scope", "loaded"),
       unauthorized: count("unauthorized", "loaded"),
@@ -293,7 +367,7 @@ export type SelectionReport = ReturnType<typeof evaluateSelection>;
 
 const MEANING: Record<SelectionReport["status"], string> = {
   blocked: "an unauthorized load or a must-read that did not arrive; no average makes up for it",
-  insufficient: `fewer than ${MIN_HOLDOUT} held-out cases, so the ${TARGET * 100}% target is neither met nor missed`,
+  insufficient: `fewer than ${MIN_HOLDOUT} held-out cases, or a fixed matrix is missing or not covered, so the ${TARGET * 100}% target is neither met nor missed`,
   "above-target": `more than ${TARGET * 100}% of the held-out cases have an error`,
   undecided: `the unknown cases could take the error rate over ${TARGET * 100}%`,
   "within-target": `at most ${TARGET * 100}% of the held-out cases have an error, unknown ones counted as errors`,
@@ -302,12 +376,19 @@ const MEANING: Record<SelectionReport["status"], string> = {
 export function formatSelection(r: SelectionReport): string {
   const line = (t: ReturnType<typeof tally>) => `${t.errors} with an error, ${t.unknown} only unknown, ${t.with_unknown} with something unknown, of ${t.cases}`;
   const c = r.counts;
+  const percent = (n: number) => `${(n * 100).toFixed(1)}%`;
+  const { confirmed_error_upper_95: confirmed, worst_case_error_upper_95: worst } = r.holdout;
   return [
     `Status: ${r.status} (${MEANING[r.status]})`,
     ...r.blocking.map((b) => `  blocking: ${b}`),
     `Cases: ${line(r.all)}`,
-    `Held out: ${line(r.holdout)}${r.holdout.error_upper_95 === undefined ? "" : `; error rate at most ${(r.holdout.error_upper_95 * 100).toFixed(1)}% (95%, one-sided)`}`,
-    `Sources: missed ${c.missed.n}/${c.missed.of} expected, wrong version ${c.wrong_version.n}/${c.wrong_version.of} arrived; of ${c.wrong_load.of} selected or read: wrong load ${c.wrong_load.n}, wrong scope ${c.wrong_scope.n}, unauthorized ${c.unauthorized.n}`,
+    `Held out: ${line(r.holdout)}`,
+    ...(confirmed === undefined || worst === undefined ? [] : [
+      `Error rate (95%, one-sided), confirmed errors only: at most ${percent(confirmed)}; with every unknown as an error: at most ${percent(worst)}`,
+    ]),
+    `Matrix: ${r.matrix.sha256 ?? "none"}${r.matrix.missing.length ? "" : ", covered"}`,
+    ...r.matrix.missing.map((m) => `  missing: ${m}`),
+    `Sources: missed ${c.missed.n}/${c.missed.of} expected, wrong version ${c.wrong_version.n}/${c.wrong_version.of} compared; of ${c.wrong_load.of} selected or read: wrong load ${c.wrong_load.n}, wrong scope ${c.wrong_scope.n}, unauthorized ${c.unauthorized.n}`,
     `Errors by stage: ${STAGES.map((s) => `${s} ${r.stages[s].errors}/${r.stages[s].of}`).join(", ")}`,
     ...r.groups.map((g) => `  ${g.by} ${g.value}: ${line(g)}`),
     ...r.cases.filter((x) => x.findings.length).flatMap((x) => [

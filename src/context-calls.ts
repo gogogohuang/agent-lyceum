@@ -62,20 +62,37 @@ const sourceRow = z.object({
 });
 /** What the agent read by itself during the call, as far as the runtime reports it. */
 export const lookupsSchema = z.strictObject({
-  /** `opaque`: the runtime does not report it, so an empty list says nothing. */
-  coverage: z.enum(["reported", "opaque"]),
-  calls: z.number().int().nonnegative(),
-  /** Calls that may have read something this list does not have. */
-  unresolved: z.number().int().nonnegative(),
-  sources: z.array(z.strictObject({
-    id: z.string(),
-    kind: z.string(),
-    scope: z.string().optional(),
-    /** Known only when the whole source came out. */
-    version: digest,
-    delivery: z.enum(["full", "unknown"]),
-    /** false: outside what this agent is granted. */
-    authorized: z.boolean(),
+  /**
+   * `reported`: valid events from the first turn to the end of the process. `partial`: some may be missing, `gaps` says why.
+   * `opaque`: no valid event came, so an empty list says nothing.
+   */
+  coverage: z.enum(["reported", "partial", "opaque"]),
+  gaps: z.array(z.string()),
+  /** One entry per tool call, in the order they were first seen. The same source read twice is in two entries. */
+  events: z.array(z.strictObject({
+    item: z.string().nullable(),
+    thread: z.string().nullable(),
+    /** The turn of this process, from 1. One turn can hold many model requests. */
+    turn: z.number().int().nullable(),
+    tool: z.string().nullable(),
+    /** Places in one count over all starts and ends; null when that event was not seen. */
+    started: z.number().int().nullable(),
+    completed: z.number().int().nullable(),
+    /** `resolved`: everything it read is in `sources`. */
+    state: z.enum(["resolved", "unresolved", "unfinished"]),
+    sources: z.array(z.strictObject({
+      id: z.string(),
+      kind: z.string(),
+      scope: z.string().optional(),
+      /** Known only when the whole source came out. */
+      version: digest,
+      /** What the tool gave back to the runtime. It does not say what the runtime then put in a model request. */
+      returned: z.enum(["full", "unknown"]),
+      /** false: outside what this agent is granted. */
+      authorized: z.boolean(),
+    })),
+    /** Whether the model request after it carried the output. No runtime reports that request. */
+    next_request: z.literal("unknown"),
   })),
 });
 export type Lookups = z.infer<typeof lookupsSchema>;
@@ -134,9 +151,10 @@ export function contextCall(i: Pick<ContextCall, "call" | "round" | "attempt" | 
   const { sources: given, request, started, lookups, incomplete, ...meta } = i;
   const sources = given.map((s) => settle(s, request && started ? `${request.system}\0${request.user}` : undefined));
   const required = sources.filter((s) => s.required);
+  const unauthorized = new Set(lookups.events.flatMap((e) => e.sources).filter((s) => !s.authorized && s.returned === "full").map((s) => s.id));
   const failed: ContextCall["failed"] = [
     ...required.filter((s) => s.sent === "none" || s.stage === "limit").map((s) => ({ id: s.id, stage: s.stage!, reason: s.reason! })),
-    ...lookups.sources.filter((s) => !s.authorized && s.delivery === "full").map((s) => ({ id: s.id, stage: "lookup" as const, reason: "read without a grant" })),
+    ...[...unauthorized].map((id) => ({ id, stage: "lookup" as const, reason: "read without a grant" })),
   ];
   const unknown = required.filter((s) => s.sent === "unknown" && s.stage !== "limit").map((s) => s.id);
   return {

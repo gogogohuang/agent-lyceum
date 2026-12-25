@@ -113,24 +113,36 @@ function inputUsageAdder(): { line(text: string): void; usage(): CodexInputUsage
   };
 }
 
-/** Items that read no local file. A kind this list does not know counts as a possible read. */
-const NO_LOOKUP = new Set(["agent_message", "user_message", "reasoning", "file_change", "web_search", "todo_list", "error"]);
+/** Items that are no tool call. */
+const NO_TOOL = new Set(["agent_message", "user_message", "reasoning", "error"]);
+/** Tools that read no local source. A kind neither list knows counts as a possible read. */
+const SOURCELESS = new Set(["file_change", "web_search", "todo_list"]);
+const gap = (reason: string): LookupEvent => ({ type: "gap", reason });
 
+/** What a line says about tool calls; undefined when it is understood and says nothing. Anything else is a gap, without its text. */
 function lookupEvent(line: string): LookupEvent | undefined {
-  if (!line.trim().startsWith("{")) return undefined;
-  let type: unknown;
-  let item: Record<string, unknown> | undefined;
+  if (!line.trim()) return undefined;
+  let event: { type?: unknown; thread_id?: unknown; item?: Record<string, unknown> } | null;
   try {
-    ({ type, item } = JSON.parse(line));
+    event = JSON.parse(line);
   } catch {
-    return undefined;
+    return gap("a line could not be read as an event");
   }
-  if (!item || typeof item.type !== "string" || NO_LOOKUP.has(item.type)) return undefined;
-  const id = typeof item.id === "string" ? { id: item.id } : {};
-  if (type === "item.started") return { type: "started", ...id };
-  if (type !== "item.completed") return undefined;
+  const type = event?.type;
+  if (type === "thread.started") return typeof event?.thread_id === "string" ? { type: "thread", id: event.thread_id } : gap("a thread has no id");
+  if (type === "turn.started") return { type: "turn", state: "started" };
+  if (type === "turn.completed") return { type: "turn", state: "completed" };
+  if (type === "turn.failed") return gap("a turn failed");
+  if (type === "error") return undefined;
+  if (type !== "item.started" && type !== "item.updated" && type !== "item.completed") return gap("an event is of an unknown kind");
+  const item = event?.item;
+  if (!item || typeof item.type !== "string") return gap("an item has no kind");
+  if (NO_TOOL.has(item.type) || type === "item.updated") return undefined;
+  const call = { ...(typeof item.id === "string" ? { id: item.id } : {}), tool: item.type };
+  if (type === "item.started") return { type: "started", ...call };
   return {
-    type: "completed", ...id,
+    type: "completed", ...call,
+    ...(SOURCELESS.has(item.type) ? { sourceless: true } : {}),
     ...(item.type === "command_execution" && typeof item.command === "string" ? { command: item.command } : {}),
     ...(typeof item.aggregated_output === "string" ? { output: item.aggregated_output } : {}),
     ...(typeof item.exit_code === "number" ? { exit: item.exit_code } : {}),
@@ -198,7 +210,6 @@ export function buildCodexInvocation(raw: WakeInput): Invocation {
       let sessionId: string | undefined;
       let tokens: number | undefined;
       const inputs = inputUsageAdder();
-      input.observeLookup?.({ type: "ready" });
       return {
         line(l) {
           sessionId ??= sessionIdOf(l);
@@ -220,7 +231,11 @@ export function buildCodexInvocation(raw: WakeInput): Invocation {
           }
         },
         usage: () => ({ ...inputs.usage(), outputTokens: tokens, sessionId, ...cumulative }),
-        finish: ({ code, stdoutTail, stderrTail }) => ({ ...finishCodex(lastFile, sessionId, tokens, stdoutTail, stderrTail, code), ...inputs.usage(), ...cumulative }),
+        skipped: () => input.observeLookup?.(gap("a line was too long to keep")),
+        finish({ code, stdoutTail, stderrTail }) {
+          if (code !== null) input.observeLookup?.({ type: "end" });
+          return { ...finishCodex(lastFile, sessionId, tokens, stdoutTail, stderrTail, code), ...inputs.usage(), ...cumulative };
+        },
       };
     },
   };

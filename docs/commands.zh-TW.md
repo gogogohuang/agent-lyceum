@@ -226,7 +226,7 @@ lyceum:
 Compare each invoice with its original payment.
 ```
 
-檔頭欄位皆可省略。CLI 忽略舊版外部規則。使用前請在共用 Skill 檔頭限制專案，或將檔案移入專案目錄。檔頭或 `lyceum` 內出現未知欄位時會略過該 Skill。角色推斷和分類器使用 `description` 或第一段。省略 `projects` 表示開放給該目錄範圍內的所有專案。選填的 `keywords` 在任務或當輪郵件中比對不分大小寫的子字串（1–64 個，每個 2–100 字元）。一般 Solo、pipeline Solo 與 Team 成員命中時只載入一次，即使任務檔頭或 `persona.yaml` 也指定 `skills: [reconcile]`。明列名稱無法繞過專案限制。獨立審查依需求與變更路徑比對，必須在 Skill 的 `reviewers` 明列審查角色，審查 Persona 指定的 Skill 也一樣。省略即不開放審查。需要變更內容才能審查的 Skill，可在 `lyceum` 下加上 `needs: [diff]`：唯讀的 Solo 任務若沒有提到任何變更，或寫明沒有（如「無 diff」、`no diff`），就不載入，manifest 會寫明原因。只是看起來像變更審查的 Skill，或任務自己明列的 Skill，仍會載入，並註明沒有 diff。Team 協調者只取得領域筆記。call、tidy 與指定 review-target 的 wake 跳過自動共用知識。
+檔頭欄位皆可省略。CLI 忽略舊版外部規則。使用前請在共用 Skill 檔頭限制專案，或將檔案移入專案目錄。檔頭或 `lyceum` 內出現未知欄位時會略過該 Skill。角色推斷和分類器使用 `description` 或第一段。省略 `projects` 表示開放給該目錄範圍內的所有專案。選填的 `keywords` 在任務或當輪郵件中比對不分大小寫的子字串（1–64 個，每個 2–100 字元）。一般 Solo、pipeline Solo 與 Team 成員命中時只載入一次，即使任務檔頭或 `persona.yaml` 也指定 `skills: [reconcile]`。明列名稱無法繞過專案限制。獨立審查依需求與變更路徑比對，必須在 Skill 的 `reviewers` 明列審查角色，審查 Persona 指定的 Skill 也一樣。省略即不開放審查。需要變更內容才能審查的 Skill，可在 `lyceum` 下加上 `needs: [diff]`：唯讀的 Solo 任務若沒有提到任何變更，或寫明沒有（如「無 diff」、`no diff`），就不載入，manifest 會寫明原因。有後續任務時，改以最新後續任務的文字判斷，此時「剛才的改動」這類說法也算提到變更；審查修正一律載入。只是看起來像變更審查的 Skill，或任務自己明列的 Skill，仍會載入，並註明沒有 diff。Team 協調者只取得領域筆記。call、tidy 與指定 review-target 的 wake 跳過自動共用知識。
 
 若加入某目錄會超過 128 項，探索會在該目錄前停止，明列名稱仍可解析。名稱以英數開頭，後續可用英數、底線和連字號。名稱大小寫須與資料夾完全一致。略過符號連結、有多個硬連結的 SKILL.md 及錯誤檔頭。原生載入上限 16 KiB，截斷時會提示，並附目錄供查找腳本。關鍵字選用項目會略過超大檔案。
 
@@ -244,7 +244,7 @@ domains:
 
 **紀錄。** `runs/<id>/stages/assemble-r<wake>/context-manifest.json` 記錄 instruction 檔、選中的 persona、skill、每個候選的各項分數、找到的記憶（含 hash）與 context 的 hash。每個項目的 `shown` 表示 agent 有沒有看到：`true` 是在 prompt 裡；`false` 是被 context selector 丟掉（因 `dispatcher.max_optional_bytes`）；`null` 是 repo 的 `AGENTS.md`、`CLAUDE.md`，由 runtime 自己載入，lyceum 無法確認。`dropped` 列出 selector 丟掉的所有 id（項目與 provider 區塊都算），`context_sha256` 涵蓋沒被丟掉的項目加上這份清單。manifest 每次 wake 在 selector 跑完後只寫一次（先寫暫存檔再 rename），所以不會宣稱沒送出的內容；寫不進去時 `assemble` 的 end 事件會帶 `manifest_error`，run 照常進行。同一次 wake 內的重試與 fallback 沿用該次 wake 的 manifest，resume 則依當時的 config 重新 assemble。若某次 wake 在開始前就被中斷，下一次同一輪的 assemble 會覆寫該 manifest：以 `context_sha256` 與檔案相符的那筆 `assemble` end 事件為準。只保留內容的雜湊及大小，不另存原文。`log.jsonl` 有 `stage-start`／`stage-end` 事件（`schema_version: 1`；`assemble` 的 end 事件另有 `skills`、`missing_skills`、`dropped`（selector 丟掉的全部，含 provider 區塊）與 `context_sha256`，`stage` 為 `classify`、`assemble`、`review`、`fix` 或 `pipeline`）。用 [`export`](#export) 印出。
 
-**逐次呼叫紀錄。** run 的每次 wake 嘗試都會在 `runs/<id>/context-calls.jsonl` 加一行，不論是否啟用 recovery 或 pipeline。每個來源都有 `id`、`version`（整份來源的 sha256）、是否選取（`selected`），以及最終請求是否帶到（`sent`：`full`、`partial`、`none` 或 `unknown`）。沒選取、被移除或被截斷的來源另有 `stage` 與 `reason`。`phase` 在 agent 第一次 wake 為 `start`，之後為 `during`。必要來源被截斷或遺失，或 agent 讀了未獲授權的來源時，`verdict` 是 `fail`；無法確認送達是 `unknown`。`fail` 時 `log.jsonl` 另有 `context-required-lost` 或 `context-unauthorized-lookup`，但不會停止 run。來源無法完整收集時，紀錄以 `incomplete` 寫明原因，且不會是 `pass`。檔案不含來源原文。模型實際收到的內容一律是 `unknown`，repo 的 `AGENTS.md`、`CLAUDE.md` 是否送達也是。`runtime_lookups` 列出 agent 自己讀取的 context 檔案，含版本、scope 與是否獲授權（`authorized`）。只有 Codex 會回報。其中 `unresolved` 是可能還讀了其他內容的工具呼叫數：除了以絕對路徑 `cat` 且完整輸出的呼叫，其餘都算，`npm test` 也是。Claude 與 Cursor 的 `coverage` 是 `opaque`，表示完全不知道它們查了什麼。分類器、獨立審查與 `call` 不在這個檔案內。由 [`eval selection`](#eval-selection) 讀取。
+**逐次呼叫紀錄。** run 的每次 wake 嘗試都會在 `runs/<id>/context-calls.jsonl` 加一行，不論是否啟用 recovery 或 pipeline。每個來源都有 `id`、`version`（整份來源的 sha256）、是否選取（`selected`），以及最終請求是否帶到（`sent`：`full`、`partial`、`none` 或 `unknown`）。沒選取、被移除或被截斷的來源另有 `stage` 與 `reason`。`phase` 在 agent 第一次 wake 為 `start`，之後為 `during`。必要來源被截斷或遺失，或 agent 讀了未獲授權的來源時，`verdict` 是 `fail`；無法確認送達是 `unknown`。`fail` 時 `log.jsonl` 另有 `context-required-lost` 或 `context-unauthorized-lookup`，但不會停止 run。來源無法完整收集時，紀錄以 `incomplete` 寫明原因，且不會是 `pass`。檔案不含來源原文。模型實際收到的內容一律是 `unknown`，repo 的 `AGENTS.md`、`CLAUDE.md` 是否送達也是。`runtime_lookups` 記錄 runtime 回報的 agent 自行操作，目前只有 Codex 會回報。`events` 依序列出每次工具呼叫，不合併：`item`、`thread`、`turn`、開始與結束在同一計數中的位置（`started`、`completed`），以及讀到的 context 檔案，含版本、scope 與是否獲授權（`authorized`）。只有以絕對路徑 `cat` 且完整輸出的呼叫，或不讀檔的工具，`state` 才是 `resolved`；`npm test` 是 `unresolved`，沒有結束事件的是 `unfinished`。`returned: full` 表示工具交回了整份檔案，不代表模型已收到：Codex 不回報 turn 內的各次模型請求，所以 `next_request` 一律是 `unknown`。從第一個 turn 到程序結束都有有效事件，`coverage` 才是 `reported`；可能有缺漏時是 `partial`，由 `gaps` 寫明原因（無法解析的行、未知事件、失敗或未結束的 turn、逾時）；沒有任何有效事件時是 `opaque`，Claude 與 Cursor 一律如此。分類器、獨立審查與 `call` 不在這個檔案內。由 [`eval selection`](#eval-selection) 讀取。
 
 **Patch base。** 任務分支把 base 分支 merge 進來後，`lead.patch`、檔案數和審查者看到的 diff 從與 base ref 的 merge base 開始算，隨 merge 進來的提交不會算成 agent 的工作。`result_branch.base` 不變；兩者不同時另有 `result_branch.patch_base`。
 
@@ -517,6 +517,10 @@ Reviewer 需在最後一行 `REVIEW_VERDICT:` 前提供一行 `REVIEW_EVIDENCE:`
 ```json
 {
   "schema_version": 1,
+  "matrix": [
+    { "workdir": "shop", "task_type": "bugfix", "phase": "start", "min": 50 },
+    { "workdir": "blog", "task_type": "feature", "phase": "during", "min": 50 }
+  ],
   "cases": [{
     "id": "shop-refund-1", "set": "holdout", "workdir": "shop", "task_type": "bugfix", "phase": "start",
     "evidence": "查看 run 之前人工標註",
@@ -531,13 +535,16 @@ Reviewer 需在最後一行 `REVIEW_VERDICT:` 前提供一行 `REVIEW_EVIDENCE:`
 - `why` 為 `irrelevant`、`scope` 或 `unauthorized`。手邊沒有紀錄時，以 `observed` 取代 `run` 與 `call`；`holdout` 案例必須指向有紀錄的呼叫。
 - 漏載、誤載、版本不符或 scope 不符都算錯誤案例。被截斷的來源算漏載。不該載的來源只要被選取就是錯誤，之後因預算被移除也一樣。
 - 案例沒有列出 `must` 來源、紀錄缺少或不完整、送達、版本或 scope 無法確認，或被選取、被查閱的記憶、skill、persona 沒有標註時，為 `unknown`，不算正確。
-- 看不到的查閱也會讓案例成為 `unknown`：所有 Claude 與 Cursor 呼叫，以及含有 `unresolved` 工具呼叫的 Codex 呼叫。repo 有 `AGENTS.md` 或 `CLAUDE.md` 時也是。因此目前能判定為正確的真實呼叫很少。
+- 標註只能增加要求。呼叫本身的紀錄列為失敗的來源一律阻擋，即使案例把它標為 `forbid`、`lookup` 或沒有標註。
+- 看不到的部分也會讓案例成為 `unknown`：所有 Claude 與 Cursor 呼叫，以及所有用過工具的 Codex 呼叫，因為之後的模型請求沒有回報。因此 `"via": "lookup"` 的來源目前只會是錯誤或 `unknown`，不會是正確。repo 有 `AGENTS.md` 或 `CLAUDE.md` 時也是 `unknown`。能判定為正確的真實呼叫很少。
+- `matrix` 是 `holdout` 案例必須涵蓋的範圍，要在評估前固定：至少 2 個工作目錄、2 種任務類型與兩個階段，每格各有 `min`。只有不是 `unknown` 的案例才計入該格；超出 matrix 的 `holdout` 案例會被拒絕。報告會列出 matrix 的 `sha256`，供你與事先固定的版本比對，但無法證明固定的時間。
+- 95% 上界分兩個：只計已確認的錯誤，以及把所有 `unknown` 都當成錯誤。
 - 每種錯誤各自列出分母，錯誤另依階段（`selection`、`delivery`、`lookup`）統計，案例另依 set、工作目錄、任務類型與階段分組。`with_unknown` 計入所有含未確認項目的案例，包含已有錯誤的案例。
 
 | 狀態 | 意義 |
 |---|---|
 | `blocked` | 任一案例有未授權載入，或必讀來源沒有以正確版本完整送達 |
-| `insufficient` | `holdout` 案例少於 100 |
+| `insufficient` | `holdout` 案例少於 100、沒有 `matrix`，或 matrix 未完全涵蓋 |
 | `above-target` | 超過 1% 的 `holdout` 案例有錯誤 |
 | `undecided` | 錯誤加上 `unknown` 案例超過 1% |
 | `within-target` | 錯誤加上 `unknown` 案例不超過 1% |

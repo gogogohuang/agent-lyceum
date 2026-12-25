@@ -44,26 +44,35 @@ export function isReadOnlyTask(content: string): boolean {
 }
 
 const CHANGE = String.raw`(?:\b(?:diffs?|PRs?|pull requests?|commits?|branch(?:es)?|patch(?:es)?)\b|差異|分支)`;
+/** Once the run has done work, these can mean that work. In a first task they say nothing about a change that exists. */
+const OWN_CHANGE = String.raw`(?:\bchang(?:es?|ed)\b|\bwhat you(?:'ve| have)? (?:did|done|made|wrote|written|built|fixed)\b|\byour (?:work|edits?|fix(?:es)?|implementation)\b|改動|變更|修改|剛才|剛剛)`;
 /** What says there is no change, or bans making one. Removed before looking for a change the task does name. */
-const NO_CHANGE = (() => {
+const noChange = (change: string): RegExp[] => {
   // "PR 12", "commit abc1234" and "branch feat/x" are a change to look at, whatever stands before them.
   const unnamed = String.raw`(?!\s*(?:#?\d|[0-9a-f]{7,40}\b|[\w.-]+/[\w.-]))`;
   const verb = String.raw`(?:(?:have|create|open|make|push|submit|raise|start)\s+|(?:建立|開啟|開|建|發|送|推送|提交|產生)\s*)?`;
   const which = String.raw`(?:(?:any|an?|open|existing|new|related)\s+|(?:任何|新的|新|相關的?)\s*)*`;
-  const item = `${verb}${which}${CHANGE}${unnamed}`;
+  const item = `${verb}${which}${change}${unnamed}`;
   const list = String.raw`${item}(?:(?:\s*,\s*${item})*\s*,?\s*(?:\bor\b|\bnor\b)\s*${item}|(?:\s*[、或和與及/]\s*${item})*)`;
   // "if there is no diff" and "有無 diff" do not say there is none.
   const certain = String.raw`(?<!(?:如果|若|假如|\bif\b|\bwhen\b|\bunless\b)[^。.;；\n]{0,16})(?<!有|不是|並非)`;
   const not = String.raw`(?:\b(?:no|without|do not|don't|never|must not)\s+|(?:沒有|没有|尚無|並無|無|不含|不涉及|不要|不得|禁止|不可|勿)\s*)`;
   return [
     new RegExp(`${certain}${not}${list}`, "gi"),
-    new RegExp(String.raw`${CHANGE}\s*[:：]\s*(?:無|沒有|没有|none\b|n/a\b)`, "gi"),
+    new RegExp(String.raw`${change}\s*[:：]\s*(?:無|沒有|没有|none\b|n/a\b)`, "gi"),
   ];
-})();
+};
 
-/** A read-only task that names no existing change (a PR, a commit, a diff): there is nothing a review skill could look at. */
-export function hasNoDiff(content: string): boolean {
-  return isReadOnlyTask(content) && !new RegExp(CHANGE, "i").test(NO_CHANGE.reduce((text, re) => text.replace(re, " "), content));
+/**
+ * A read-only task that names no existing change (a PR, a commit, a diff): there is nothing a review skill could look at.
+ * `afterWork`: the text is a follow-up, so the run's own work counts as a change it may name.
+ */
+export function hasNoDiff(content: string, afterWork = false): boolean {
+  if (!isReadOnlyTask(content)) return false;
+  const change = afterWork ? `(?:${CHANGE}|${OWN_CHANGE})` : CHANGE;
+  // "Do not change any files" bans a change, it does not name one.
+  const bans = afterWork ? READ_ONLY_TEXT.map((re) => new RegExp(re.source, `${re.flags}g`)) : [];
+  return !new RegExp(change, "i").test([...bans, ...noChange(change)].reduce((text, re) => text.replace(re, " "), content));
 }
 
 /** Walks `text` outside quotes. A `#` after whitespace (or at the start) begins a YAML comment and ends the line; the pieces are the top-level comma-separated parts. */

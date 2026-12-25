@@ -1,7 +1,8 @@
 /**
  * What an agent reads by itself during a call (#290 P1), as far as the runtime reports it. Only Codex does: its event stream has each
  * command with its output. A command counts as understood only when it is a plain `cat` of absolute paths; any other one could have read
- * anything, so it is counted as unresolved and never taken as "nothing was looked up".
+ * anything, so it is kept as unresolved and never taken as "nothing was looked up". Codex does not report the model requests between tool
+ * calls, so what a tool gave back is no evidence that the model received it.
  */
 import path from "node:path";
 import type { ResolvedAgent, ResolvedProject } from "./config.js";
@@ -13,14 +14,21 @@ import { canonicalPath, homePaths, isInside } from "./paths.js";
 import { commonFile } from "./policy.js";
 import { discoverSkills, type SkillRoot } from "./skills.js";
 
-/** An adapter's report. `ready`: this runtime does report its tool calls. */
+/** An adapter's report. Each is a valid event of the runtime, except `gap` and `end`. */
 export type LookupEvent =
-  | { type: "ready" }
-  | { type: "started"; id?: string }
-  | { type: "completed"; id?: string; command?: string; output?: string; exit?: number | null };
+  | { type: "thread"; id: string }
+  | { type: "turn"; state: "started" | "completed" }
+  | { type: "started"; id?: string; tool?: string }
+  /** `sourceless`: this tool cannot have read a local source. */
+  | { type: "completed"; id?: string; tool?: string; sourceless?: boolean; command?: string; output?: string; exit?: number | null }
+  /** Something may have been missed. `reason` is a fixed text, never output of the runtime. */
+  | { type: "gap"; reason: string }
+  /** The process ended by itself and all it printed was read. */
+  | { type: "end" };
 
-type LookupSource = Lookups["sources"][number];
-type Classified = Omit<LookupSource, "version" | "delivery">;
+type Lookup = Lookups["events"][number];
+type LookupSource = Lookup["sources"][number];
+type Classified = Omit<LookupSource, "version" | "returned">;
 /** The source a file is, `null` when it is no context source, `undefined` when that cannot be told. */
 type Classifier = (file: string) => Classified | null | undefined;
 
@@ -98,15 +106,19 @@ const absolute = (p: string) => (p.startsWith("~") ? path.join(process.env.HOME 
 
 /** Collects one call's lookups. `result` keeps ids and digests, never a command or its output. */
 export function lookupObserver(classify: Classifier) {
-  let reported = false;
-  /** Per call, whether everything it read is known. */
-  const calls: boolean[] = [];
-  /** Started and not completed: the call's place in `calls`, by id. */
-  const open = new Map<string, number>();
-  const sources = new Map<string, LookupSource>();
+  const events: Lookup[] = [];
+  const gaps = new Set<string>();
+  /** Started and not completed, by item id. */
+  const open = new Map<string, Lookup>();
+  let thread: string | null = null;
+  let turns = 0;
+  let inTurn = false;
+  let valid = false;
+  let ended = false;
+  let count = 0;
 
-  /** Whether everything this command read is known. */
-  const read = (e: Extract<LookupEvent, { type: "completed" }>): boolean => {
+  /** Adds what this command read to `sources`. Returns whether that is known to be everything. */
+  const read = (e: Extract<LookupEvent, { type: "completed" }>, sources: LookupSource[]): boolean => {
     if (e.command === undefined) return false;
     const command = unwrap(e.command);
     const plain = plainRead(command);
@@ -120,38 +132,61 @@ export function lookupObserver(classify: Classifier) {
       const text = now && !now.truncated ? now.text.trim() : undefined;
       const whole = e.exit === 0 && text !== undefined && (text !== "" || plain) && Boolean(e.output?.includes(text));
       if (!whole) clear = false;
-      const row: LookupSource = { ...source, version: whole ? sha256Of(text!) : null, delivery: whole ? "full" : "unknown" };
-      sources.set(JSON.stringify([row.id, row.version]), row);
+      sources.push({ ...source, version: whole ? sha256Of(text!) : null, returned: whole ? "full" : "unknown" });
     }
     return clear;
+  };
+  const add = (e: { id?: string; tool?: string }): Lookup => {
+    const row: Lookup = {
+      item: e.id ?? null, thread, turn: turns || null, tool: e.tool ?? null, started: null, completed: null, state: "unfinished", sources: [], next_request: "unknown",
+    };
+    events.push(row);
+    return row;
   };
 
   return {
     observe(e: LookupEvent): void {
-      if (e.type === "ready") {
-        reported = true;
+      if (e.type === "gap") {
+        gaps.add(e.reason);
         return;
       }
-      if (e.type === "started") {
-        if (e.id !== undefined) open.set(e.id, calls.length);
-        calls.push(false);
+      if (e.type === "end") {
+        ended = true;
         return;
       }
-      // An id that comes back later is another call: its result must not replace the first one's.
-      const n = (e.id === undefined ? undefined : open.get(e.id)) ?? calls.length;
-      if (e.id !== undefined) open.delete(e.id);
-      calls[n] = false;
-      try {
-        calls[n] = read(e);
-      } catch {
-        // Stays unresolved. Bookkeeping must not disturb the call.
+      valid = true;
+      if (e.type === "thread") thread = e.id;
+      else if (e.type === "turn") {
+        const starts = e.state === "started";
+        if (inTurn === starts) gaps.add("the start or the end of a turn is missing");
+        inTurn = starts;
+        if (starts) turns++;
+      } else if (e.type === "started") {
+        const row = add(e);
+        row.started = ++count;
+        if (e.id !== undefined) open.set(e.id, row);
+      } else {
+        // An id that comes back later is another call: its result must not replace the first one's.
+        const row = (e.id === undefined ? undefined : open.get(e.id)) ?? add(e);
+        if (e.id !== undefined) open.delete(e.id);
+        row.completed = ++count;
+        row.state = "unresolved";
+        try {
+          if (e.sourceless || read(e, row.sources)) row.state = "resolved";
+        } catch {
+          // Stays unresolved. Bookkeeping must not disturb the call.
+        }
       }
     },
-    result: (): Lookups => ({
-      coverage: reported ? "reported" : "opaque",
-      calls: calls.length,
-      unresolved: calls.filter((clear) => !clear).length,
-      sources: [...sources.values()],
-    }),
+    result(): Lookups {
+      const missing = [...gaps];
+      if (!valid) missing.push("the runtime reported no events");
+      else {
+        if (!turns) missing.push("no turn was reported");
+        if (inTurn) missing.push("a turn did not end");
+        if (!ended) missing.push("the end of the process was not seen");
+      }
+      return { coverage: !valid ? "opaque" : missing.length ? "partial" : "reported", gaps: missing, events: structuredClone(events) };
+    },
   };
 }

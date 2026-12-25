@@ -178,6 +178,11 @@ describe("AC-c: a task that says there is no diff", () => {
   ])("%j has one, or is not read-only", (text) => expect(hasNoDiff(text)).toBe(false));
 });
 
+describe("AC-c: a follow-up in a run that may already have changes", () => {
+  it.each(["只讀估算、勿改檔、沒有 diff", "唯讀任務：估算另一個功能，勿改動檔案。", "Read-only estimate. No changes, no diff."])("%j has no diff", (text) => expect(hasNoDiff(text, true)).toBe(true));
+  it.each(["唯讀任務：檢查剛才的改動", "唯讀審查：說明這些變更", "Read-only review of your changes", "Read-only task: explain what you did"])("%j has one", (text) => expect(hasNoDiff(text, true)).toBe(false));
+});
+
 describe("AC-c: read-only tasks", () => {
   it.each([
     "---\nread_only: true\n---\nEstimate", "---\nplaybook: investigate\n---\nEstimate", "估算人日，勿改檔。", "只讀任務：估算人日",
@@ -223,7 +228,7 @@ describe("through a run", () => {
     const opts = { project, runDir, soloAgent: "fe-member", invoker, log: () => {} };
     await runTeam({ ...opts, task: prepareTask({ text, cwd: env.root, runDir }) });
     const manifest = (n: number) => JSON.parse(fs.readFileSync(path.join(runDir, "stages", `assemble-r${n}`, "context-manifest.json"), "utf8"));
-    return { prompts, manifest, followup: (t: string) => runTeam({ ...opts, resume: loadRunState(runDir), followup: { text: t } }) };
+    return { prompts, manifest, followup: (t: string, reviewFix = false) => runTeam({ ...opts, resume: loadRunState(runDir), followup: { text: t }, ...(reviewFix ? { reviewFix } : {}) }) };
   }
 
   it("keeps an excluded memory out of the prompt, and stops excluding once the user follows up with other work", async () => {
@@ -247,6 +252,34 @@ describe("through a run", () => {
       write(path.join(i.project.paths.skillsDir, "test-review", "SKILL.md"), "---\nlyceum: {needs: [diff]}\n---\nReview the tests in a change."));
     expect(r.prompts[0]).not.toContain("Review the tests in a change.");
     expect(r.manifest(1).items).toContainEqual(expect.objectContaining({ id: "skill:test-review", shown: false, exclusion: { stage: "task", reason: expect.stringContaining("no diff") } }));
+  });
+  describe("a follow-up is judged by its own words", () => {
+    const BODY = "Review the tests in a change.";
+    const needsDiff = (i: AssembleWakeInput) => write(path.join(i.project.paths.skillsDir, "test-review", "SKILL.md"), `---\nlyceum: {needs: [diff]}\n---\n${BODY}`);
+    it("work, then a read-only task without a diff: the skill is left out, with the reason", async () => {
+      const r = await run("Implement quartz", { skills: ["test-review"] }, needsDiff);
+      expect(r.prompts[0]).toContain(BODY);
+      await r.followup("只讀估算、勿改檔、沒有 diff");
+      expect(r.prompts[1]).not.toContain(BODY);
+      expect(r.manifest(2).items).toContainEqual(expect.objectContaining({ id: "skill:test-review", shown: false, exclusion: { stage: "task", reason: expect.stringContaining("no diff") } }));
+    });
+    it.each(["Implement it now", "唯讀任務：檢查剛才的改動"])("a read-only task without a diff, then %j: the skill is loaded", async (text) => {
+      const r = await run("唯讀任務，無 diff", { skills: ["test-review"] }, needsDiff);
+      expect(r.prompts[0]).not.toContain(BODY);
+      await r.followup(text);
+      expect(r.prompts[1]).toContain(BODY);
+    });
+    it("a skill that only looks like a review is loaded with the note", async () => {
+      const r = await run("Implement quartz", { skills: ["pr-look"] }, looksLikeReview);
+      expect(r.prompts[0]).not.toContain("[no diff:");
+      await r.followup("只讀估算、勿改檔、沒有 diff");
+      expect(r.prompts[1]).toContain("[no diff:");
+    });
+    it("a review fix has a change to look at, whatever its text says", async () => {
+      const r = await run("唯讀任務，無 diff", { skills: ["test-review"] }, needsDiff);
+      await r.followup("唯讀任務，無 diff", true);
+      expect(r.prompts[1]).toContain(BODY);
+    });
   });
   it.each(["唯讀任務：審查 PR 12 的 diff", "Implement quartz"])("does not claim there is no diff for %j", async (text) => {
     const r = await run(text, { skills: ["pr-look"] }, looksLikeReview);
