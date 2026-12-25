@@ -413,12 +413,64 @@ describe("dispatch evidence", () => {
     expect(box.starts()).toHaveLength(1);
   });
 
-  it("retries Core spawn_failed with the original ID exactly once", () => {
+  /** The next Core resume of run a is refused with this receipt; the fake then saves nothing. */
+  const refuseResume = (status: string, code: string, over: Record<string, unknown> = {}) => {
     box.addRun(original);
     box.configure({ ...DETACH, resume: { receipt: {
-      schema_version: 1, ok: false, status: "failed", home: box.home, project: "demo", run_id: RUN_A, name: "a",
-      error: { code: "spawn_failed", message: "no child" }, next: [],
+      schema_version: 1, ok: false, status, home: box.home, project: "demo", run_id: RUN_A, name: "a",
+      error: { code, message: "refused by Core" }, next: ["look at the run"], ...over,
     } } });
+  };
+
+  for (const code of ["lock_conflict", "run_active"]) {
+    for (const extra of [[], ["--new-run"]]) {
+      it(`lock conflict, release, resend the same file (${[code, ...extra].join(" ")})`, () => {
+        refuseResume("lock_conflict", code);
+        const args = ["--run", RUN_A, "--task-file", task("hello")];
+        const first = resume(args).json;
+        expect(first).toMatchObject({ ok: false, run_id: RUN_A, error: { code: "lock_conflict", message: "refused by Core" } });
+        expect(first.error!.next).toContain("look at the run");
+        expect.soft(first.error!.next.join("\n")).toMatch(/send the same file again/);
+        expect(box.runs()[0]?.followup).toBeUndefined();
+        box.configure({ resume: {} });
+        expect(resume([...args, ...extra]).json).toMatchObject({ ok: true, run_id: RUN_A, data: { receipt: "core", followup_delivered: true } });
+        expect(box.runs()).toMatchObject([{ run_id: RUN_A, followup: "hello" }]);
+        box.addRun({ ...original, rounds: 2, followup: "hello" });
+        expect(resume(args).json.error?.code).toBe("already_launched");
+        expect(box.starts().map((c) => c[3])).toEqual([RUN_A, RUN_A]); // the refused start and the one delivery
+      });
+    }
+  }
+
+  it.each<[string, string, string, Record<string, unknown>]>([
+    ["lock_conflict for another home", "lock_conflict", "lock_conflict", { home: "/other" }],
+    ["lock_conflict for another project", "lock_conflict", "lock_conflict", { project: "other" }],
+    ["lock_conflict for another name", "lock_conflict", "lock_conflict", { name: "b" }],
+    ["lock_conflict for another run ID", "lock_conflict", "lock_conflict", { run_id: RUN_B }],
+    ["lock_conflict without a run ID", "lock_conflict", "lock_conflict", { run_id: null }],
+    ["start_failed", "failed", "start_failed", {}],
+    ["unknown", "unknown", "launch_unknown", {}],
+    ["died_after_start", "failed", "died_after_start", {}],
+  ])("keeps the claim after %s", (_, status, code, over) => {
+    refuseResume(status, code, over);
+    const args = ["--run", RUN_A, "--task-file", task("hello")];
+    expect(resume(args).json.error?.code).toBe(status === "failed" ? "launch_failed" : "launch_unknown");
+    box.configure({ resume: {} });
+    for (const extra of [[], ["--new-run"]]) expect.soft(resume([...args, ...extra]).json.error?.code).toBe("launch_unknown");
+    expect(box.starts()).toHaveLength(1);
+    expect(box.runs()[0]?.followup).toBeUndefined();
+  });
+
+  it("does not speak of a follow-up when a recovery without one meets a lock conflict", () => {
+    refuseResume("lock_conflict", "lock_conflict");
+    box.addRun({ ...original, state: "interrupted", end_reason: undefined });
+    const r = resume(["--run", RUN_A, "--confirm-recover"]).json;
+    expect(r.error?.code).toBe("lock_conflict");
+    expect(r.error!.next.join("\n")).not.toMatch(/same file/);
+  });
+
+  it("retries Core spawn_failed with the original ID exactly once", () => {
+    refuseResume("failed", "spawn_failed");
     const args = ["--run", RUN_A, "--task-file", task("hello")];
     const first = resume(args).json;
     expect(box.runs()[0]?.followup).toBeUndefined();

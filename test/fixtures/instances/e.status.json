@@ -202,6 +202,22 @@
         "at": "<ISO>",
         "ok": true
       }
+    },
+    "delivery": {
+      "state": "blocked",
+      "reason": "verification_not_configured",
+      "detail": "未設定驗證",
+      "next": [
+        {
+          "text": "設定驗證指令後續作"
+        }
+      ],
+      "evidence": {
+        "verification": "not_configured",
+        "review": "not_required",
+        "gate": "not_required",
+        "head": "<SHA1>"
+      }
     }
   }
 }

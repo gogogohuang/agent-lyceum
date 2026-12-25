@@ -195,9 +195,12 @@ async function start(ctx, spec, opts) {
       const same = receipt.schema_version === 1 && receipt.home === ctx.home && receipt.project === ctx.project &&
         (receipt.name == null || receipt.name === record.name);
       if (!same) return unknown(ctx, record.name, log);
-      // Core keeps the old run ID even if it could not spawn the resume child.
-      if (spec.sub === "resume" && receipt.run_id === ctx.run_id && receipt.status === "failed" && receipt.error?.code === "spawn_failed") {
-        return failed(code, receipt.error.message, receipt.next);
+      // Core refuses a resume with these before it saves the follow-up, and names the run. Any other failure may come after the save.
+      const conflict = receipt.status === "lock_conflict";
+      if (spec.sub === "resume" && (conflict || (receipt.status === "failed" && receipt.error?.code === "spawn_failed"))) {
+        if (receipt.run_id !== ctx.run_id) return unknown(ctx, record.name, log);
+        const retry = conflict && spec.input ? ["The follow-up was not saved. When the run or project is free, send the same file again with the same resume command."] : [];
+        return failed(code, receipt.error?.message ?? "The CLI refused without a reason.", [...(receipt.next ?? []), ...retry]);
       }
       if (receipt.run_id || receipt.error?.code === "died_after_start") {
         const childLog = receipt.log || log;

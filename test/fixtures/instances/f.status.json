@@ -290,6 +290,22 @@
         "at": "<ISO>",
         "ok": true
       }
+    },
+    "delivery": {
+      "state": "blocked",
+      "reason": "run_blocked",
+      "detail": "任務無法繼續",
+      "next": [
+        {
+          "text": "查看阻塞原因並補充所需資料"
+        }
+      ],
+      "evidence": {
+        "verification": "unknown",
+        "review": "unknown",
+        "gate": "unknown",
+        "head": "<SHA1>"
+      }
     }
   }
 }
