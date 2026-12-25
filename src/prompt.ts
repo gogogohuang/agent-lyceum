@@ -2,7 +2,7 @@ import { cutUtf8, readFileCapped, readRegularFileCappedNoFollow, isRealDir } fro
 import path from "node:path";
 import { SOLO_COMMIT_RULE } from "./commit-block.js";
 import { REQUIRED_SECTIONS } from "./format.js";
-import { skillVersion, wholeVersion, type CallSource } from "./context-calls.js";
+import { skillVersion, wholeSource, wholeVersion, type CallSource } from "./context-calls.js";
 import { sha256Of } from "./context-manifest.js";
 import { MAX_SKILL_BYTES, NO_DIFF_NOTE } from "./skills.js";
 import type { ResolvedAgent, ResolvedProject } from "./config.js";
@@ -31,12 +31,14 @@ function attr(v: string): string {
   return v.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 }
 
+const noIndex = (readOnly = false) => (readOnly ? "(no MEMORY.md)" : "(no MEMORY.md yet — create one when you have something worth keeping)");
+
 /** One memory directory as a `<memory>` block: its MEMORY.md index, or a hint to create one. */
 function memoryBlock(agent: ResolvedAgent, dir: string, readOnly = false): string[] {
   const idx = isRealDir(dir) ? readRegularFileCappedNoFollow(path.join(dir, "MEMORY.md"), MEMORY_INDEX_LIMIT, { singleLink: true }) : undefined;
   const scope = memoryLabel(agent, dir).split(" ")[0];
   const out = [`<memory scope="${attr(scope ?? "")}" dir="${attr(dir)}" index="MEMORY.md">`];
-  if (!idx?.ok) out.push(readOnly ? "(no MEMORY.md)" : "(no MEMORY.md yet — create one when you have something worth keeping)");
+  if (!idx?.ok) out.push(noIndex(readOnly));
   else {
     out.push(idx.buf.toString("utf8").trim());
     if (idx.truncated) out.push(`\n[index truncated at ${MEMORY_INDEX_LIMIT} bytes — trim it]`);
@@ -509,13 +511,37 @@ function realRecordTitles(project: ResolvedProject): string[] {
 
 /** The prompt of a `call`: the memory indexes the agent is used to, then the task. */
 export function buildCallUserPrompt(agent: ResolvedAgent, task: string, project?: ResolvedProject, opts: SoloPromptOptions = {}): string {
+  return callUserPrompt(agent, task, project, opts).text;
+}
+
+/** {@link buildCallUserPrompt} with, for the call record, the sources it placed. */
+export function callUserPrompt(agent: ResolvedAgent, task: string, project?: ResolvedProject, opts: SoloPromptOptions = {}): { text: string; sources: CallSource[] } {
   const parts: string[] = [];
-  for (const dir of memoryDirs(agent)) parts.push(...memoryBlock(agent, dir, opts.readOnly), "");
+  const sources: CallSource[] = [];
+  for (const dir of memoryDirs(agent)) {
+    const block = memoryBlock(agent, dir, opts.readOnly);
+    parts.push(...block, "");
+    const index = block[1]!;
+    // Four lines only when the index was cut: tag, text, note, tag.
+    const cut = block.length > 3 ? cutAt(MEMORY_INDEX_LIMIT, path.join(dir, "MEMORY.md")) : undefined;
+    if (cut || (index && index !== noIndex(opts.readOnly))) {
+      sources.push({ ...wholeSource(`memory:${dir}`, "memory", index), ...(cut ? { version: cut.version, loss: { stage: "limit", reason: cut.reason } } : {}) });
+    }
+  }
   // `call -p` (spec 30, D-16): the titles of what the project already records, so a proposal does not repeat it. Bodies are read on demand.
   const titles = project?.proposalsRef ? realRecordTitles(project) : [];
   if (titles.length) parts.push('<existing_records note="titles only; the files are in the project records folders">', ...titles, "</existing_records>", "");
+  if (titles.length) sources.push(wholeSource("records:titles", "record", titles.join("\n"), false));
   parts.push("<task>", task.trim(), "</task>");
-  return parts.join("\n");
+  sources.push(wholeSource("task:original", "task", task.trim()));
+  return { text: parts.join("\n"), sources };
+}
+
+/** The system prompt of a `call` as call-record sources. */
+export function callSystemSources(project: ResolvedProject, agent: ResolvedAgent, opts: SoloPromptOptions = {}): CallSource[] {
+  // The persona comes first, so the rest is one block.
+  const protocol = joinPromptParts(buildSoloSystemPromptParts(project, agent, opts).filter((p) => p.source !== "persona")).trim();
+  return [wholeSource("protocol:system", "protocol", protocol), ...personaSource(agent.name, agent.agentMd, readPersona(agent))];
 }
 
 /** Everything that goes to the runtime's system prompt, as attributed segments. */

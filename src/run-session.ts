@@ -42,8 +42,9 @@ import { classify } from "./classify.js";
 import type { Plan } from "./plan.js";
 import { roleSkills, skillManifestItem } from "./assemble.js";
 import { discoverSkills, gateSkills, resolveSkills } from "./skills.js";
-import { appendContextCall, belowTopK, contextCall, noteVersion, repoInstructionSources, skillVersion, wakeSources, type CallSource } from "./context-calls.js";
-import { lookupClassifier, lookupObserver } from "./context-lookups.js";
+import { belowTopK, noteVersion, repoInstructionSources, retrievalGaps, skillVersion, wakeSources, type CallSource } from "./context-calls.js";
+import { lookupClassifier } from "./context-lookups.js";
+import { recordCalls } from "./context-record.js";
 import { assembleWake, implementationRoleFilter, PIPELINE_MEMORY_DEFAULTS, skillRoots } from "./assemble-wake.js";
 import { knowledgeFor, recordKnowledge } from "./knowledge.js";
 import { buildManifest, sha256Of, type ContextManifest, sealManifest, writeManifest, type BuiltManifest } from "./context-manifest.js";
@@ -1334,8 +1335,7 @@ export class RunSession {
           shownSources.set(retrievedMemories[n]!.id, () => ({ ...shownExcerpt(e.path, e.excerpt, e.excerptTruncated), ...(root ? { root } : {}) }));
         }
         memoryRetrievalMetric = memoryRetrievalMetricFromResult(retrieved);
-        const { io, identity_changed, unsupported } = retrieved.skips;
-        if (retrieved.scanTruncated || io || identity_changed || unsupported) sourceGaps.push("memory retrieval was not complete");
+        sourceGaps.push(...retrievalGaps(retrieved));
       } catch {
         sourceGaps.push("memory retrieval failed");
         retrievedMemories = [];
@@ -1431,6 +1431,7 @@ export class RunSession {
     try {
       const protocol = joinParts(systemParts.filter((p) => p.source !== "persona")).trim();
       const available = discoverSkills(roots);
+      const repoFiles = repoInstructionSources(repoDir);
       callSources = wakeSources({
         built: {
           selection: contextSelection,
@@ -1442,10 +1443,11 @@ export class RunSession {
           ],
         },
         manifest: recoveryManifest ?? extraManifest,
-        facts: new Map([...sourceFacts, ...available.map((s) => [`skill:${s.name}`, { version: skillVersion(s), scope: s.scope }] as const)]),
+        // The manifest hashes the repo's instruction files untrimmed; a record gives them the version every other call does.
+        facts: new Map([...sourceFacts, ...repoFiles.map((s) => [s.id, { version: s.version }] as const), ...available.map((s) => [`skill:${s.name}`, { version: skillVersion(s), scope: s.scope }] as const)]),
         taskSkills: pipelineAssemble || member ? readTaskContext().directives.skills : [],
         candidates: [
-          ...repoInstructionSources(repoDir),
+          ...repoFiles,
           ...notSelected,
           ...available.map((s): CallSource => ({ id: `skill:${s.name}`, kind: "skill", scope: s.scope, required: false, version: skillVersion(s), selected: false,
             loss: { stage: "selection", reason: "not named by the task, the plan, the role or a keyword" } })),
@@ -1696,43 +1698,15 @@ export class RunSession {
         let evidenceFailure: unknown;
         // Innermost wrapper: it sees the prompt the adapter really builds, with or without recovery evidence, once per process start.
         let processes = 0;
-        const recordedInvoke: Invoker = async (input) => {
-          const call = `${att.id}/${++processes}`;
-          let request: { system: string; user: string } | undefined;
-          let ran = false;
-          let classifyLookup: ReturnType<typeof lookupClassifier> | undefined;
-          const lookups = lookupObserver((file) => {
-            classifyLookup ??= lookupClassifier({ project, agent, extra: personaMemory, skillRoots: roots, ids: sourceIds, ...(implementation || !useKnowledge ? {} : { reviewer: role }) });
-            return classifyLookup(file);
-          });
-          try {
-            const r = await invoke({
-              ...input,
-              observePrompt: (system, user) => {
-                request = { system, user };
-                input.observePrompt?.(system, user);
-              },
-              observeLookup: lookups.observe,
-            });
-            ran = r.exitCode !== null || r.timedOut || r.cancelled === true;
-            return r;
-          } finally {
-            try {
-              const row = contextCall({
-                call, round, attempt: attempt + 1, agent: agent.name, runtime: c.runtime ?? null, model: c.model ?? null, phase: callPhase,
-                sources: callSources, request, started: ran, lookups: lookups.result(),
-                ...(sourceGaps.length ? { incomplete: sourceGaps.join("; ") } : {}),
-              });
-              const lost = row.failed.filter((f) => f.stage !== "lookup");
-              const ungranted = row.failed.filter((f) => f.stage === "lookup").map((f) => f.id);
-              if (lost.length) log("context-required-lost", { agent: agent.name, call, failed: lost });
-              if (ungranted.length) log("context-unauthorized-lookup", { agent: agent.name, call, sources: ungranted });
-              appendContextCall(runDir, row);
-            } catch (e) {
-              log("context-call-unrecorded", { agent: agent.name, call, error: (e as Error).message.split("\n")[0] });
-            }
-          }
-        };
+        const recordedInvoke = recordCalls(invoke, {
+          dir: runDir,
+          call: () => `${att.id}/${++processes}`,
+          meta: { purpose: "wake", round, attempt: attempt + 1, agent: agent.name, runtime: c.runtime ?? null, model: c.model ?? null, phase: callPhase },
+          sources: callSources,
+          gaps: sourceGaps,
+          classifier: () => lookupClassifier({ project, agent, extra: personaMemory, skillRoots: roots, ids: sourceIds, ...(implementation || !useKnowledge ? {} : { reviewer: role }) }),
+          log,
+        });
         const timedInvoke: Invoker = async (input) => {
           const t0 = wakeMetricsNow(attemptFailures);
           try {

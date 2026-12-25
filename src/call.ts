@@ -1,6 +1,9 @@
 import { selectDelivery } from "../packages/lyceum-ctx-tool/src/core/context-delivery.js";
-import { memoryRetrievalItems } from "./memory-retrieval-context.js";
-import { retrieveMemory } from "./memory-retrieval.js";
+import { belowTopK, type CallSource, type ContextCall, noteVersion, repoInstructionSources, retrievalGaps, wakeSources, wholeSource } from "./context-calls.js";
+import { type Classifier, lookupClassifier } from "./context-lookups.js";
+import { recordCalls } from "./context-record.js";
+import { memoryRetrievalIds, memoryRetrievalItems } from "./memory-retrieval-context.js";
+import { retrieveMemory, splitTopK, withNearMisses } from "./memory-retrieval.js";
 import { requireRuntimeAccess } from "./runtime-access.js";
 import fs from "node:fs";
 import path from "node:path";
@@ -15,7 +18,7 @@ import { assertName, configPath, homePaths, isInside, projectPaths, type Project
 import { memoryDirs, osSandboxAvailable, readOnlyPolicy, type WritePolicy } from "./policy.js";
 import { acquireProjectLock, listRunLocks, lockHolderAlive, type LockInfo, type ProjectLease } from "./project-lock.js";
 import { shortIdOf } from "./proposals.js";
-import { buildCallUserPrompt, buildSoloSystemPrompt } from "./prompt.js";
+import { buildSoloSystemPrompt, callSystemSources, callUserPrompt } from "./prompt.js";
 import { newRunId } from "./run-store.js";
 import { DISPATCHER_DEFAULTS } from "./schema.js";
 
@@ -47,6 +50,23 @@ export interface CallOptions {
    * empty scratch folder and reads `dir` by path. Unset: the call is exactly what it always was.
    */
   readOnly?: boolean;
+  /** Set by a run that makes this call: where its record goes and what the task text is made of. Unset: the call's own folder. */
+  record?: CallRecord;
+}
+
+export interface CallRecord {
+  dir: string;
+  purpose: Extract<ContextCall["purpose"], "classify" | "review">;
+  phase: ContextCall["phase"];
+  /** Prefix of the record's `call`; unique in `dir`. */
+  id: string;
+  /** What `task` was put together from, in place of the task as one source. */
+  sources: readonly CallSource[];
+  gaps: readonly string[];
+  /** What the agent may read by itself, when that is not what a plain call may. */
+  classifier?: () => Classifier;
+  /** Where a lost source or an unwritten record is reported. Default: `say`. */
+  log?: (event: string, data: Record<string, unknown>) => void;
 }
 
 /** Token counts the runtime reported for the attempt that answered; a field the runtime did not report is left out. */
@@ -275,17 +295,52 @@ export async function callAgent(o: CallOptions): Promise<CallResult> {
     // A project supplies preferences only. A review already selected its own pinned context.
     const dispatcher = { ...project.dispatcher, ...ref?.dispatcher };
     const settings = ref && !o.agentProject ? resolveMemoryRetrievalSettings({ ...project, dispatcher }) : null;
-    const required = buildCallUserPrompt(agent, o.task, project, { readOnly: o.readOnly }) + (o.readOnly ? readOnlyNotice(dir) : "");
-    const optional = settings ? memoryRetrievalItems(retrieveMemory(o.task, agent, settings), "call") : [];
+    const prompt = callUserPrompt(agent, o.task, project, { readOnly: o.readOnly });
+    const notice = o.readOnly ? readOnlyNotice(dir) : "";
+    const required = prompt.text + notice;
+    const found = settings ? retrieveMemory(o.task, agent, withNearMisses(settings)) : undefined;
+    const retrieved = found && settings ? splitTopK(found, settings.topK) : undefined;
+    const optional = retrieved ? memoryRetrievalItems(retrieved.selected, "call") : [];
     let userPrompt = required;
+    let dropped = new Set<string>();
     if (!o.agentProject) {
       const delivery = selectDelivery([
         { id: "call:" + agent.name, source: "protocol", required: true, priority: 0, content: required },
         ...optional,
       ], dispatcher.max_optional_bytes ?? null);
       userPrompt = delivery.included.map(item => item.content).join("\n");
+      dropped = new Set(delivery.excluded.map(item => item.id));
       if (delivery.excluded.length) say(`Context excluded: budget (${delivery.excluded.length} items)`);
     }
+    const record = o.record;
+    const gaps = [...(record?.gaps ?? []), ...(found ? retrievalGaps(found) : [])];
+    let sources: CallSource[] = [];
+    try {
+      const ids = found ? memoryRetrievalIds(found) : [];
+      const chosen = optional.length;
+      sources = wakeSources({
+        built: {
+          sources: [
+            ...callSystemSources(project, agent, { readOnly: o.readOnly }),
+            ...prompt.sources.filter(s => !record || s.id !== "task:original"),
+            ...(notice ? [wholeSource("protocol:read-only", "protocol", notice.trim())] : []),
+            ...(record?.sources ?? []),
+          ],
+          selection: { included: optional.filter(item => !dropped.has(item.id)), excluded: optional.filter(item => dropped.has(item.id)) },
+        },
+        facts: new Map((found?.entries ?? []).map((e, n) => [ids[n]!, { version: noteVersion(e), scope: e.scope }])),
+        taskSkills: [],
+        candidates: [
+          ...(found?.entries ?? []).slice(chosen).map((e, n) => belowTopK(ids[chosen + n]!, e.scope, noteVersion(e), settings!.topK)),
+          // A read-only call starts in an empty folder, where the runtime finds no instructions of the repo.
+          ...(o.readOnly ? [] : repoInstructionSources(dir)),
+        ],
+      });
+    } catch (e) {
+      gaps.push(`the sources could not be collected: ${(e as Error).message.split("\n")[0]}`);
+    }
+    const purpose = record?.purpose ?? "call";
+    let processes = 0;
     let lastTried: Candidate | undefined;
     const outcome = await runWithFallback<WakeResult>({
       candidates: all,
@@ -302,7 +357,15 @@ export async function callAgent(o: CallOptions): Promise<CallResult> {
       invoke: (c, ctx) => {
         lastTried = c;
         return invokeWithSandboxChecks(
-          invoke,
+          recordCalls(invoke, {
+            dir: record?.dir ?? callDir,
+            call: () => `${purpose}:${record?.id ?? callId}/${++processes}`,
+            meta: { purpose, round: 0, attempt: all.indexOf(c) + 1, agent: agent.name, runtime: c.runtime, model: c.model ?? null, phase: record?.phase ?? "start" },
+            sources,
+            gaps,
+            classifier: record?.classifier ?? (() => lookupClassifier({ project, agent, extra: [], skillRoots: [] })),
+            log: record?.log ?? ((event, data) => say(`warn   ${JSON.stringify({ event, ...data })}`)),
+          }),
           {
             project,
             agent: agentForCandidate(agent, c),

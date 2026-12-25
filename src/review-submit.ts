@@ -1,5 +1,9 @@
 import { workflowReview } from "./solo-evidence-proof.js";
 import { resolveProject } from "./config.js";
+import { type CallSource, readContextCalls, wholeSource } from "./context-calls.js";
+import { lookupClassifier } from "./context-lookups.js";
+import { skillRoots } from "./knowledge.js";
+import type { MemoryRoot } from "./memory-retrieval.js";
 import { reviewContext } from "./review-context.js";
 import { evidenceError, instructions } from "./review-evidence.js";
 import { requireRuntimeAccess } from "./runtime-access.js";
@@ -7,6 +11,7 @@ import { createRunLog } from "./run-log.js";
 import { checkIsolation } from "./isolation.js";
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
+import { sha256Of } from "./context-manifest.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -149,11 +154,15 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
       return Buffer.byteLength(system) + Buffer.byteLength(user);
     };
     let context: string | undefined;
+    let optional: CallSource[] = [];
+    let gaps: string[] = [];
+    let personaMemory: MemoryRoot[] = [];
     if (solo) {
       const paths = git(repo, ["diff", "--name-only", "-z", from, head]).split("\0").filter(Boolean);
       const assembled = reviewContext(resolveProject(o.home, o.project), o.reviewer, requirements, paths,
         text => promptBytes(text) - promptBytes("") - Buffer.byteLength(text));
       context = assembled.text;
+      ({ sources: optional, gaps, personaMemory } = assembled);
       const manifest = { review_id: reviewId, delivery_id: solo.delivery, head, base: from, input_digest: digest, ...assembled.manifest };
       atomicWrite(path.join(c.runDir, `review-context-${reviewId}.json`), JSON.stringify(manifest, null, 2));
     }
@@ -167,6 +176,26 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
       "Leave that checkout exactly as it is: no edits, no new files, no commits, no branches. Any change voids this review.",
     ].join("\n");
     say(`Reviewing ${head} of run ${run.id} with ${o.reviewer} (review ${reviewId})`);
+    const wake = readContextCalls(c.runDir).rows.filter((x) => x.purpose === "wake" && x.agent === c.lead).at(-1);
+    const repoFiles = wake?.sources.filter((s) => s.kind === "instructions") ?? [];
+    const sources: CallSource[] = [
+      wholeSource("review:instructions", "rules", prompt.system),
+      wholeSource("review:checkout", "protocol", where),
+      ...requirements.map((p) => {
+        const text = p.bytes.toString("utf8");
+        const trimmed = sha256Of(text.trim());
+        if (!p.label.startsWith("repo:")) return { ...wholeSource(p.label === "task" ? "task:original" : `requirement:${p.label}`, "task", text), version: trimmed };
+        // What is shown is the file as committed at head. Its id is the one the run's wakes gave it: they may have worked in a worktree.
+        const file = p.label.slice("repo:".length);
+        const known = repoFiles.find((s) => path.basename(s.id) === file);
+        return { ...wholeSource(known?.id ?? `instructions:${path.join(c.projectDir, file)}`, "instructions", text), version: trimmed };
+      }),
+      ...(workflow ? [wholeSource("review:workflow", "rules", workflow.prompt.trim())] : []),
+      required.diff === undefined
+        ? { id: "review:diff", kind: "diff", required: false, version: null, selected: true, loss: { stage: "limit", reason: "too large for the prompt, which only has its stat" } }
+        : wholeSource("review:diff", "diff", required.diff, false),
+      ...optional,
+    ];
     let attempt = 0;
     // Wrap the adapter inside recovery, which installs its own prompt observer.
     const adapter: Invoker = workflow ? input => {
@@ -195,6 +224,13 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
       isolatedReview: isolated,
       sandboxSink: isolated ? { event: createRunLog(path.join(c.runDir, "log.jsonl"), resolveProject(o.home, o.project).dispatcher.log_max_bytes) } : undefined,
       readOnly: true,
+      record: {
+        dir: c.runDir, purpose: "review", phase: "during", id: reviewId, sources, gaps,
+        classifier: () => {
+          const project = resolveProject(o.home, o.project);
+          return lookupClassifier({ project, agent: resolveCallAgent(o.home, o.reviewer, o.project), extra: personaMemory, skillRoots: skillRoots(project, o.reviewer), reviewer: o.reviewer });
+        },
+      },
       invoker,
       signal: o.signal,
       say,

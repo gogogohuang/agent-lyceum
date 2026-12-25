@@ -30,7 +30,7 @@ type Lookup = Lookups["events"][number];
 type LookupSource = Lookup["sources"][number];
 type Classified = Omit<LookupSource, "version" | "returned">;
 /** The source a file is, `null` when it is no context source, `undefined` when that cannot be told. */
-type Classifier = (file: string) => Classified | null | undefined;
+export type Classifier = (file: string) => Classified | null | undefined;
 
 export function lookupClassifier(i: {
   project: ResolvedProject;

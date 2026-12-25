@@ -195,6 +195,7 @@ export function observe(dir: string, role: "impl" | "review", loc: Attempt, extr
       result = await invoke({ ...input, observeTool, observePrompt: (system, user) => {
         save(role + "-dispatch", { related: [id], digest: sha256Of(JSON.stringify([system, user])),
           system: system !== systemPrompt ? system : undefined, user: user !== userPrompt ? user : undefined });
+        input.observePrompt?.(system, user);
       } });
       return result;
     } finally {
