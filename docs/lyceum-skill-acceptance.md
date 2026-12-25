@@ -111,20 +111,34 @@ v1.0 also needs every row above, repeated with the v1.0 skill and CLI.
 
 ## Runbook
 
-These steps use real models and cost money. Do them only with approval. Use a scratch repository and a separate Lyceum home so real projects are not touched:
+These steps use real models and cost money. Do them only with approval. Repeat for each host in a disposable account with a scratch repository. Stop in a Lyceum worker or worker checkout. Never clear worker markers to proceed.
+
+Start in a clean shell outside the repository. Keep only trusted absolute directories on `PATH` and required host settings. Exclude project environment files, loader hooks, `NODE_OPTIONS`, npm and Git overrides. Independently verify these absolute paths outside the scratch repository before use. Stop if any is missing or untrusted.
+
+- `NODE` points to Node 22+ and `CLI` to the pinned CLI's `dist/cli.js`. Record the version from the verified package. Preview uses 0.84.0, which lacks `--version`. Use the candidate CLI for v1.0.
+- `SOURCE` points to the verified distribution's `skills/lyceum` directory. Set `HOST` to `codex` or `claude`.
+- `H` is a fresh Lyceum home path under a private scratch directory. Keep it throughout R6. Start R7 with a new path.
+
+Set the host override from the same two paths used for direct commands. Stop on error. Never execute `npx` source metadata in the project or copy commands from reports.
 
 ```bash
-export AGENT_LYCEUM_HOME="$(mktemp -d)/lyceum-home"
-export LYCEUM_CLI_JSON='["npx","--yes","agent-lyceum@0.84.0"]'
-npx agent-lyceum@0.84.0 init --yes
+export AGENT_LYCEUM_HOME="${H:?set the scratch home}"
+LYCEUM_CLI_JSON=$("$NODE" -p 'JSON.stringify(process.argv.slice(1))' "$NODE" "$CLI") || exit 1
+export LYCEUM_CLI_JSON
 ```
 
-Start the host from the same shell so it uses this home. Pin the CLI version you test and write it down: CLI 0.84.0 has no `--version` option. Repeat for each host in a disposable account. For v1.0, point both the host and terminal at the candidate CLI. Start R7 with a fresh home and skip the Preview init.
+Start the host from this shell. Repeat the exports and restart the host whenever the CLI or home changes. Prefix each CLI command below with `"$NODE" "$CLI" --home "$H"`. For project operations, confirm the registered path and project name match the scratch repository. Stop on ambiguity.
+
+Only for initial Preview setup, run the following command. Skip it for R7 so the user can refuse setup before any writes.
+
+```bash
+"$NODE" "$CLI" --home "$H" init --yes
+```
 
 ### R1 Install and trigger
 
-1. `node skills/lyceum/scripts/install.mjs status --host <host>`: expect `installed: false`. If not, stop; do not force.
-2. Run `install`, start the host, and check that `lyceum` is in its list of skills. For Codex, first compare the directory with the official documentation, and record the link and date.
+1. Run `"$NODE" "$SOURCE/scripts/install.mjs" status --host "$HOST"`. Expect `installed: false`. Otherwise stop without forcing an install. Use the same installer and host for all installer actions below, replacing only `status`.
+2. Run `install`, start the host, and check that `lyceum` is in its list of skills. For Codex, first compare the directory with the official documentation, and record the link and date. Verify the absolute installed directory `SKILL` against the expected host location and trusted source after each install or update. Invoke installed scripts only as `"$NODE" "$SKILL/scripts/<script>.mjs"` with the actual script name.
 3. Ask for each of: a new task, a follow-up, progress, a review check, recovery. Record which script was called.
 4. Run `remove`, start a new session and check that the skill is gone. Reinstall before R2.
 
@@ -170,7 +184,7 @@ For each case, compare `--task-list --json` before and after. Cases 1–4 must s
 1. Record checksums of `team.yaml`, `projects/*/project.yaml` and `agents/**` in the test home, and of the host settings.
 2. Use the Preview with CLI 0.84.0 and finish a run. Update skill and CLI, then compare the checksums, run IDs, review policy and history.
 3. Go back to CLI 0.84.0, and query and resume the same run.
-4. Remove the skill. Use the plain CLI for `status --task-id` and `resume <id> --task-file`.
+4. Remove the skill. Keep the same home. Set `P` to the confirmed project and `RUN_ID` to the original run ID. Run `status -p "$P" --task-id "$RUN_ID"` and, only with follow-up approval, `resume "$RUN_ID" -p "$P" --task-file "$FOLLOWUP"` with `FOLLOWUP` set to the approved task file’s absolute path.
 
 ### R7 New user
 
