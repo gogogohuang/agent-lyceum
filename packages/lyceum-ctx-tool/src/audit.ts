@@ -189,7 +189,7 @@ function evidence(document: Document, startLine: number, lines: readonly string[
 
 type Located = { text: string; at: AuditEvidence };
 /** One side of a possible conflict, with the blocks its text comes from. */
-type Side = Located & { document: Document; parts: Pick<Block, "start" | "lines">[] };
+type Side = Located & { document: Document; parts: Pick<Block, "start" | "lines">[]; /** Columns before the compared text. */ skip?: number };
 
 /** Groups by key and returns the groups `keep` accepts. */
 function groups<T extends Located>(entries: readonly (T & { key: string })[], keep: (group: T[]) => boolean): [string, T[]][] {
@@ -226,29 +226,39 @@ function headingTitle(line: string): string {
 
 const LABEL = /^\s*(?:(?:[-*+]|\d{1,9}[.)])\s+)?(?:\*\*)?([\p{L}\p{N}][\p{L}\p{N} _/-]{0,39}?)(?:\*\*)?\s*(?::|：)(?:\*\*)?\s+(\S.*)$/u;
 
-/** Points each side at the first block that is not the same everywhere, and at the difference when that block starts alike. */
+/** The words of a side, compared like `normalize` compares them, so line and paragraph breaks do not matter. */
+function words({ parts, skip = 0 }: Side) {
+  return parts.flatMap((part, block) => part.lines.flatMap((line, row) =>
+    [...line.slice(skip).matchAll(/\S+/g)].map((match, index) => ({
+      block, row, column: skip + match.index, text: !index && /^[*+]$/.test(match[0]) ? "-" : match[0],
+    }))));
+}
+
+/** Points each side at the first word that is not the same everywhere, unless its evidence already starts close to it. */
 function showDifference(group: Side[]): void {
-  const [first, ...others] = group as [Side, ...Side[]];
-  let part = 0;
-  while (first.parts[part] && others.every(({ parts }) => parts[part] &&
-    normalize(parts[part]!.lines) === normalize(first.parts[part]!.lines))) part += 1;
-  const raw = group.map(({ parts }) => (parts[part] ?? parts.at(-1)!).lines.join("\n"));
-  let common = raw[0]!.length;
-  for (const text of raw) {
+  const sides = group.map((side) => ({ side, words: words(side) }));
+  const first = sides[0]!.words;
+  let common = first.length;
+  for (const { words } of sides) {
     let same = 0;
-    while (same < common && text[same] === raw[0]![same]) same += 1;
-    if (text !== raw[0]) common = same;
+    while (same < common && words[same]?.text === first[same]!.text) same += 1;
+    if (same < common) common = same;
   }
-  // The start is enough while the difference still fits in the snippet.
-  const from = common < MAX_SNIPPET_BYTES / 4 ? 0 : common - 20;
-  if (!part && !from) return;
-  for (const [index, side] of group.entries()) {
-    const { start, lines } = side.parts[part] ?? side.parts.at(-1)!;
-    const text = raw[index]!;
-    const at = Math.min(from, Math.max(0, text.length - 20));
-    const cut = at && /[\uDC00-\uDFFF]/.test(text[at] ?? "") ? at + 1 : at;
-    const skipped = text.slice(0, cut).split("\n").length - 1;
-    side.at = { ...evidence(side.document, start + skipped, text.slice(cut).split("\n")), endLine: start + lines.length - 1 };
+  // Long words, such as URLs, can differ far from their start.
+  const next = sides.map(({ words }) => words[common]?.text ?? "");
+  let prefix = 0;
+  while (prefix < next[0]!.length && next.every((text) => text[prefix] === next[0]![prefix])) prefix += 1;
+  const places = sides.map(({ side, words }) => {
+    const word = words[common];
+    return { side, word: word ? { ...word, column: word.column + prefix } : words.at(-1)! };
+  });
+  const near = MAX_SNIPPET_BYTES / 4;
+  if (places.every(({ word }) => !word.block && !word.row && word.column < near)) return;
+  for (const { side, word } of places) {
+    const { start, lines } = side.parts[word.block]!;
+    let from = word.column < near ? 0 : word.column - 20;
+    if (/[\uDC00-\uDFFF]/.test(lines[word.row]![from] ?? "")) from += 1;
+    side.at = evidence(side.document, start + word.row, [lines[word.row]!.slice(from), ...lines.slice(word.row + 1)]);
   }
 }
 
@@ -291,7 +301,7 @@ function conflicts(documents: readonly Document[], cut: (limit: string) => void)
         const match = LABEL.exec(line);
         if (match) labels.push({
           key: match[1]!.trim().toLowerCase(), text: normalize([match[2]!]), at: evidence(document, block.start + at, [line]),
-          document, parts: [{ start: block.start + at, lines: [line] }],
+          document, parts: [{ start: block.start + at, lines: [line] }], skip: line.length - match[2]!.length,
         });
       }
     }
@@ -314,7 +324,7 @@ function filePath(raw: string, link: boolean): string | undefined {
   const target = (link ? raw.replace(/[#?].*$/, "") : raw).replace(/:\d+(?:[-:]\d+)?$/, "");
   if (!/[^/]\.[A-Za-z][A-Za-z0-9]{0,7}$/.test(target) || (!link && !target.includes("/"))) return undefined;
   // Whitespace (commands), globs, placeholders, URLs, absolute and home paths.
-  if (/[\s*?{}[\]<>$|\\:…"'`()=,;%#]/.test(target) || /^[/~@-]|\.\.\.|(^|\/)path\/to\/|XXX|NNN|YYYY/.test(target)) return undefined;
+  if (/[\s*?{}[\]<>$|\\:…"'`()=,;%#]/.test(target) || /^[/~@!+^&-]|\.\.\.|(^|\/)path\/to\/|XXX|NNN|YYYY/.test(target)) return undefined;
   if (/^[^./][^/]*\.(?:com|org|net|io|dev|ai)\//.test(target) || /(^|\/)(node_modules|dist)\//.test(target)) return undefined;
   return target;
 }

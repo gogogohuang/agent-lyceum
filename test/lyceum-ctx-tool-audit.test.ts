@@ -114,7 +114,7 @@ describe("context audit", { timeout: 60_000 }, () => {
       "See `src/gone.ts:12` and [guide](docs/guide.md#top).",
       "Fine: `src/present.ts`, `src/present.ts:1`, [present](./src/present.ts), [memory](memory/retry.md).",
       "Skip: [web](https://example.com/a.md) `https://example.com/b.ts` [anchor](#part) `src/*.ts` `npm run test/x.ts`",
-      "`/etc/passwd.conf` `<dir>/file.ts` `path/to/file.ts` `src/{a,b}.ts` `$HOME/x.json` `e.g.` `Node.js` `~/x.md`",
+      "`/etc/passwd.conf` `<dir>/file.ts` `path/to/file.ts` `src/{a,b}.ts` `!docs/skip.md` `$HOME/x.json` `e.g.` `Node.js` `~/x.md`",
       "", "```sh", "cat src/fenced-gone.ts", "`src/fenced-gone.ts`", "```", "",
     ].join("\n"));
     expect(find(one(), "stale_path").map((finding) => [finding.certainty, finding.path, finding.evidence[0]!.startLine]))
@@ -534,5 +534,19 @@ describe("context audit", { timeout: 60_000 }, () => {
       { file: "AGENTS.md", startLine: 5, endLine: 5, snippet: "Use npm publish." },
       { file: "release.md", startLine: 5, endLine: 5, snippet: "Use pnpm publish." },
     ]);
+  });
+
+  it("shows the difference when the same text is split into other paragraphs", () => {
+    write("AGENTS.md", "## Deploy\n\n* Check changelog.\nVerify staging.\nUse npm publish.\n\nDone.\n");
+    write("memory/release.md", "## Deploy\n\n- Check changelog.\n\nVerify\nstaging.\n\nUse pnpm publish.\n\nDone.\n");
+    write("memory/retry.md", "## Deploy\n\n- Check changelog.\n");
+    const [finding] = find(one(), "suspected_conflict");
+    expect(finding!.evidence.map((item) => [item.file, item.startLine, item.endLine, item.snippet])).toEqual([
+      ["AGENTS.md", 4, 5, "Verify staging.\nUse npm publish."],
+      ["release.md", 5, 6, "Verify\nstaging."],
+      ["retry.md", 3, 3, "- Check changelog."],
+    ]);
+    fs.rmSync(path.join(cwd, "memory/retry.md"));
+    expect(find(one(), "suspected_conflict")[0]!.evidence.map((item) => item.snippet)).toEqual(["Use npm publish.", "Use pnpm publish."]);
   });
 });
