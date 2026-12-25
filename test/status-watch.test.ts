@@ -127,6 +127,19 @@ describe("createStatusWatcher", () => {
     expect(m.watch.mock.calls[0][0]).toBe(env.project().paths.runs);
   });
 
+  it("picks up a change made between the first frame and the start of the watch, without a file event", () => {
+    const m = make();
+    m.watch.mockImplementationOnce(() => {
+      writeRun("20260101-000000");
+      return { close: m.closed };
+    });
+    m.w.beat();
+    expect(m.lines).toHaveLength(1);
+    vi.advanceTimersByTime(100);
+    expect(m.lines).toHaveLength(2);
+    expect(Object.keys(m.lines[1].runs ?? {})).toEqual(["20260101-000000"]);
+  });
+
   it("debounces a burst of file events into one frame", () => {
     const m = make();
     writeRun("20260101-000000");

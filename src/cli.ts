@@ -255,6 +255,22 @@ function cancelOnSignals(): { signal: AbortSignal; dispose: () => void } {
   };
 }
 
+/** Signal handling of a run that ended on a quota reset, kept for the wait that follows: a signal in between must cancel the wait. */
+let quotaSignals: ReturnType<typeof cancelOnSignals> | undefined;
+
+/** The run stopped: stop handling signals, unless it now waits for a quota reset. */
+function endRunSignals(cancel: ReturnType<typeof cancelOnSignals>, runDir: string): void {
+  try {
+    if (pendingQuota(loadRunState(runDir))) {
+      quotaSignals = cancel;
+      return;
+    }
+  } catch {
+    // no readable state: nothing to wait for
+  }
+  cancel.dispose();
+}
+
 function reportRun(summary: RunSummary, runDir: string): never {
   printRun(summary, runDir);
   process.exit(exitCodeForOutcome(summary.outcome));
@@ -287,7 +303,7 @@ async function continueRun(pr: ResolvedProject, dir: string, runId: string, foll
     else console.log(`Resuming run ${runLabel(state)} (${state.end_reason ?? "interrupted"}) at round ${roundsLabel(state.rounds, maxRounds?.value ?? roundLimit(state, pr.dispatcher.max_rounds))}: ${state.task_summary}`);
     return await runTeam({ project: pr, resume: state, evidenceLease: state.schema_version === 6 ? lease : undefined, plan, runDir: dir, signal: cancel.signal, followup, reviewFix: !!reviewLease, allowWakes, maxRounds });
   } finally {
-    cancel.dispose();
+    endRunSignals(cancel, dir);
     if (!reviewLease) lease.release();
   }
 }
@@ -469,7 +485,7 @@ program
         const name = chosenName ?? uniqueName(slugify(taskMessageBody(prepared).subject), taken);
         summary = await runTeam({ project: pr, isolated, name, plan, task: prepared, evidenceLease: prepared.evidence ? lease : undefined, runDir, soloAgent, team: opts.team, tidy: opts.tidy, startCheckout, maxRounds, signal: cancel.signal });
       } finally {
-        cancel.dispose();
+        endRunSignals(cancel, runDir);
         lease.release();
       }
       await driveRun(pr, runDir, summary, !!opts.assumeDefaults);
@@ -522,7 +538,8 @@ function cancelQuota(pr: ResolvedProject, dir: string, ticket: QuotaTicket): nev
 // Sleep without a lease. A manual resume is allowed to take over at any time.
 async function waitQuota(pr: ResolvedProject, dir: string, ticket: QuotaTicket, assumeDefaults: boolean): Promise<never> {
   console.log(`Quota reset: waiting until ${ticket.dueAt}. Restart with: agent-lyceum resume ${ticket.runId} -p ${pr.name} --wait-quota`);
-  const cancel = cancelOnSignals();
+  const cancel = quotaSignals ?? cancelOnSignals();
+  quotaSignals = undefined;
   try {
     for (;;) {
       if (cancel.signal.aborted) return cancelQuota(pr, dir, ticket);

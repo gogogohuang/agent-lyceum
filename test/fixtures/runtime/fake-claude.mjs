@@ -36,7 +36,11 @@ const lifetimeMs = (() => {
 const sleepForever = () => {
   if (process.env.FAKE_IGNORE_TERM) process.on("SIGTERM", () => {});
   const gc = spawn(process.execPath, ["-e", `setTimeout(() => process.exit(0), ${lifetimeMs}); setInterval(() => {}, 1000);`], { stdio: "inherit" });
-  if (process.env.FAKE_MARKER) fs.writeFileSync(process.env.FAKE_MARKER, JSON.stringify({ pid: process.pid, grandchild: gc.pid }));
+  if (process.env.FAKE_MARKER) {
+    // Renamed into place: a test waits for the file to exist and then reads it.
+    fs.writeFileSync(`${process.env.FAKE_MARKER}.tmp`, JSON.stringify({ pid: process.pid, grandchild: gc.pid }));
+    fs.renameSync(`${process.env.FAKE_MARKER}.tmp`, process.env.FAKE_MARKER);
+  }
   setTimeout(() => process.exit(0), lifetimeMs);
   setInterval(() => {}, 1000);
 };
