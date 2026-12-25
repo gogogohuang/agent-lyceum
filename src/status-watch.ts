@@ -142,6 +142,7 @@ export function createStatusWatcher(d: WatchDeps): { beat: () => void; close: ()
     try {
       watcher = watch(dir, schedule);
       watching = dir;
+      schedule(); // the frame just printed was built before the watch: catch a change in between
     } catch {
       /* recursive watch unsupported or the directory vanished: the beat covers it */
     }

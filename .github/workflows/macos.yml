@@ -1,0 +1,19 @@
+name: macOS checks
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      # Only what behaves differently on macOS: Linux runs every suite on every supported Node version.
+      - uses: ./.github/actions/check-node
+        with:
+          node: 22
+          platform-only: true

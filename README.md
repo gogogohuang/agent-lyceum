@@ -19,7 +19,7 @@ A direct runtime session is still useful for a small, one-shot edit. Lyceum is u
 
 ## Quick start
 
-Requires Node 22+ and the runtime CLIs you use on your `PATH` and logged in: `claude` (Claude Code), `codex` (Codex), and/or `agent` (Cursor, with a Grok-capable account). Supported platforms are macOS and Linux (Linux needs `bwrap` for OS sandboxing). Windows only gets warnings.
+Requires Node 22+ and the runtime CLIs you use on your `PATH` and logged in: `claude` (Claude Code), `codex` (Codex), and/or `agent` (Cursor, with a Grok-capable account). Supported platforms are macOS (the latest two versions, currently 26 and 27) and Linux (Linux needs `bwrap` for OS sandboxing). Windows only gets warnings.
 
 ```bash
 npx agent-lyceum@latest init                       # create the config home and global agent library

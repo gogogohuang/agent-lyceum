@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: [22, 24]
+        node: [22, 24, 26]
     steps:
       - uses: actions/checkout@v7
       - run: bash test/release-ci.sh
@@ -23,3 +23,19 @@ jobs:
       - uses: ./.github/actions/check-node
         with:
           node: ${{ matrix.node }}
+
+  # Only what behaves differently on macOS. Not on pull requests: a free machine can take 10 minutes or more.
+  # GitHub cancels it when none is free; the release then runs it itself.
+  macos:
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/macos.yml
+    permissions:
+      contents: read
+
+  flaky:
+    needs: [test, macos]
+    if: ${{ !cancelled() && github.event_name == 'push' }}
+    uses: ./.github/workflows/report-flaky.yml
+    permissions:
+      contents: read
+      issues: write

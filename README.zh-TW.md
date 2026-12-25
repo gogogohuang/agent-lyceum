@@ -19,7 +19,7 @@
 
 ## 快速開始
 
-需求為 Node 22+，以及你要使用的 runtime CLI 已在 `PATH` 上且完成登入，包括 `claude`（Claude Code）、`codex`（Codex）及／或 `agent`（Cursor，需支援 Grok 的帳號）。支援 macOS 與 Linux（Linux 需要 `bwrap` 才有 OS 沙箱）。Windows 只會顯示警告。
+需求為 Node 22+，以及你要使用的 runtime CLI 已在 `PATH` 上且完成登入，包括 `claude`（Claude Code）、`codex`（Codex）及／或 `agent`（Cursor，需支援 Grok 的帳號）。支援 macOS（最近兩個版本，目前為 26 與 27）與 Linux（Linux 需要 `bwrap` 才有 OS 沙箱）。Windows 只會顯示警告。
 
 ```bash
 npx agent-lyceum@latest init                       # 建立設定 home 與全域 agent 庫

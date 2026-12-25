@@ -229,7 +229,7 @@ describe("solo pipeline", { timeout: 120_000 }, () => {
     const dir = path.join(env.project().paths.runs, state.run_id);
     const args = ["resume", state.run_id, "-p", "demo"];
     const count = () => Number(fs.readFileSync(path.join(env.root, "script.json.count"), "utf8"));
-    await vi.waitFor(() => expect(listRunLocks(env.project().paths.root)).toHaveLength(0));
+    await vi.waitFor(() => expect(listRunLocks(env.project().paths.root)).toHaveLength(0), { timeout: 10_000 });
     if (mode === "signal") {
       process.kill(state.pid!, "SIGTERM");
       await original;

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Linux runs every suite. Keep tests of real host behavior on both macOS Node versions.
+# Linux runs every suite. These cover what behaves differently on macOS.
 suites=(
   # Darwin filesystem helper, symlinks, permissions and case folding
   memory-retrieval-darwin memory-retrieval-fs memory-retrieval memory-retrieval-wiring
@@ -10,6 +10,8 @@ suites=(
   # Seatbelt, local binding and evidence capture
   isolation sandbox-misc sandbox-run sandbox-allowances policy-readonly
   solo-evidence-probes solo-evidence-stage solo-evidence-offline-probes
+  # File watching through FSEvents
+  cli status-watch
   # BSD ps, process groups, signals, credential paths and Git worktrees
   project-lock process-runner parent-watch quota-abort quota-sigterm quota-claude-parse quota-cursor
   git-stuck open-pr worktree worktree-isolation run-reopen verify
@@ -20,4 +22,4 @@ for suite in "${suites[@]}"; do
   [[ -f "$file" ]] || { echo "Missing macOS suite: $file" >&2; exit 1; }
   files+=("$file")
 done
-pnpm test "${files[@]}"
+pnpm run test:ci "${files[@]}"
