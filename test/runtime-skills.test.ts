@@ -310,3 +310,24 @@ it.each(["codex", "claude-code"])("respects an explicit choice among equivalent 
   expect(result.sources.map(s => s.id)).toEqual(["skill:beta"]);
   expect(result.sources[0]?.required).toBe(true);
 });
+
+it.each([
+  ["codex", "CODEX_HOME", ".claude"],
+  ["claude-code", "CLAUDE_CONFIG_DIR", ".agents"],
+])("AC34 uses a trusted configured %s installation before portable alternatives", (runtime, variable, other) => {
+  const base = path.join(home, "user-runtime");
+  install("user-runtime", "query-guide", "LOCAL-CUSTOM");
+  install(other, "query-guide", "PORTABLE-CONTROL", true);
+  vi.stubEnv(variable, base);
+  expect(choose(runtime).sources[0]?.text).toContain("LOCAL-CUSTOM");
+  vi.stubEnv(variable, path.join(home, "alias"));
+  fs.symlinkSync(base, path.join(home, "alias"), "dir");
+  expect(choose(runtime).sources[0]?.text).toContain("PORTABLE-CONTROL");
+  vi.stubEnv(variable, base);
+  fs.chmodSync(base, 0o777);
+  expect(choose(runtime).sources[0]?.text).toContain("PORTABLE-CONTROL");
+  fs.chmodSync(base, 0o700);
+  install("config/foreign", "query-guide", "CONFIG-LEAK");
+  vi.stubEnv(variable, path.join(home, "config", "foreign"));
+  expect(choose(runtime).sources[0]?.text).toContain("PORTABLE-CONTROL");
+});

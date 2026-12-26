@@ -1,6 +1,7 @@
 import { intentFit } from "./skill-intent.js";
 import { predictSkills } from "./skill-assessment.js";
 import os from "node:os";
+import fs from "node:fs";
 import path from "node:path";
 import { packageRootFrom } from "./package-layout.js";
 import { assertRealChain } from "./fs-util.js";
@@ -246,9 +247,40 @@ export function runtimeSkills(input: {
     }
   }
   for (const root of input.roots) visit(root);
+  function hostRoots(folder: string, opposite: string, portable: boolean) {
+    const home = os.homedir();
+    const standard = path.join(home, folder);
+    directory(home, path.join(standard, "skills"), "host", portable);
+    if (!requested.size && !missing.size) return;
+    const configured = folder === ".agents" ? process.env.CODEX_HOME : process.env.CLAUDE_CONFIG_DIR;
+    if (!configured || !path.isAbsolute(configured)) return;
+    const base = path.resolve(configured);
+    if (base === standard) return;
+    // Environment settings identify a candidate, not a grant. Only accept
+    // user-owned directories below HOME, outside repositories and protected roots.
+    const target = path.join(base, "skills");
+    try {
+      const uid = process.getuid?.();
+      if (uid === undefined || base === home || !isInside(home, base) || isInside(path.join(home, opposite), base))
+        throw Error();
+      for (const root of [input.home, configRoot(), path.join(home, "agent-lyceum-config"), process.env.AGENT_LYCEUM_HOME]) {
+        if (root && (isInside(expandHome(root), target) || isInside(target, expandHome(root)))) throw Error();
+      }
+      let current = home;
+      for (const part of path.relative(home, target).split(path.sep)) {
+        current = path.join(current, part);
+        const stat = fs.lstatSync(current);
+        if (!stat.isDirectory() || stat.uid !== uid || (stat.mode & 0o022) || fs.existsSync(path.join(current, ".git")))
+          throw Error();
+      }
+      directory(home, target, "host", portable);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") notes.push("unsafe configured host source");
+    }
+  }
   if (own) {
-    directory(os.homedir(), path.join(os.homedir(), own, "skills"), "host");
-    directory(os.homedir(), path.join(os.homedir(), other, "skills"), "host", true);
+    hostRoots(own, other, false);
+    hostRoots(other, own, true);
   }
   const pkg = packageRootFrom(import.meta.url);
   directory(pkg, path.join(pkg, "defaults", "skills"), "builtin");
