@@ -131,7 +131,9 @@ export function canonicalPath(p: string): string {
   for (;;) {
     try {
       return path.join(fs.realpathSync.native(head), ...rest);
-    } catch {
+    } catch (error) {
+      // A dangling link is an existing entry, not a missing path component.
+      if (fs.lstatSync(head, { throwIfNoEntry: false })?.isSymbolicLink()) throw error;
       const up = path.dirname(head);
       if (up === head) return abs;
       rest.unshift(path.basename(head));

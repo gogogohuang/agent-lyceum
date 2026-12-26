@@ -158,7 +158,7 @@ export async function resolveCli({command = latest, cwd = process.cwd(), home, h
   const config = process.env.AGENT_LYCEUM_CONFIG_HOME || path.join(os.homedir(), ".config", "agent-lyceum");
   function canonical(dir) {
     const rest = [];
-    let p = path.resolve(dir);
+    let p = path.resolve(dir.replace(/^~(?=$|\/)/, () => os.homedir()));
     while (!fs.existsSync(p)) {
       if (fs.lstatSync(p, {throwIfNoEntry:false}) || path.dirname(p) === p) throw failure("unsafe_home");
       rest.unshift(path.basename(p));
@@ -168,7 +168,7 @@ export async function resolveCli({command = latest, cwd = process.cwd(), home, h
   }
   for (const [a,b] of [[home,config], ...[path.join(os.homedir(), "agent-lyceum-config"),process.env.AGENT_LYCEUM_HOME].flatMap(old => [[home,old],[config,old]])]) {
     if (!a || !b) continue;
-    const x = canonical(a), y = canonical(b.replace(/^~(?=$|\/)/, () => os.homedir()));
+    const x = canonical(a), y = canonical(b);
     if (inside(x,y) || inside(y,x)) {
       throw failure("unsafe_home", "Choose a separate v1 data directory outside the legacy Home.");
     }

@@ -261,3 +261,14 @@ it("checks the isolated package only when enabled and loads the updated module",
     { encoding: "utf8" });
   expect(probe.stdout.trim()).toBe("new");
 }, 30000);
+
+it("rejects a tilde Config inside the legacy Home before resolving the CLI", () => {
+  const result = run("", "{}", `
+    process.env.AGENT_LYCEUM_CONFIG_HOME = "~/agent-lyceum-config/settings";
+    const handle = await resolveCli(opts);
+    handle.close();
+    console.log(JSON.stringify({code:"resolved"}));
+  `);
+  expect(result.code).toBe("unsafe_home");
+  expect(fs.existsSync(root + "/log")).toBe(false);
+});

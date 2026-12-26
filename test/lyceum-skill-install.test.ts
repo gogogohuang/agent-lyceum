@@ -473,13 +473,33 @@ describe("skill installer safety", () => {
     expect(call(["install", "--host", "codex"], { from: target() }).json.data.source_commit).toBe(head);
   });
 
-  it("refuses to install into the Lyceum home, whose skills belong to workers", () => {
-    const lyceumHome = path.join(root, "lyceum-home");
+  it.each(["absolute", "tilde"])("refuses to install into the Lyceum home (%s)", (form) => {
+    const lyceumHome = path.join(home, "lyceum-home");
     write(path.join(lyceumHome, "team.yaml"), "agents: {}\n");
     const before = snapshot(lyceumHome);
-    const r = call(["install", "--host", "claude", "--dest", path.join(lyceumHome, "skills")], { env: { AGENT_LYCEUM_HOME: lyceumHome } });
+    const env = { AGENT_LYCEUM_HOME: form === "tilde" ? "~/lyceum-home" : lyceumHome };
+    const r = call(["install", "--host", "claude", "--dest", path.join(lyceumHome, "skills")], { env });
     expect(r).toMatchObject({ code: 1, json: { error: { code: "unsafe_target" } } });
     expect(snapshot(lyceumHome)).toEqual(before);
+  });
+
+  it.each(["AGENT_LYCEUM_CONFIG_HOME", "AGENT_LYCEUM_DATA_HOME"])("protects tilde-prefixed %s", (key) => {
+    const root = path.join(home, "protected");
+    write(path.join(root, "marker"), "unchanged");
+    const before = snapshot(root);
+    const r = call(["install", "--host", "claude", "--dest", path.join(root, "skills")], { env: { [key]: "~/protected" } });
+    expect(r.json.error?.code).toBe("unsafe_target");
+    expect(snapshot(root)).toEqual(before);
+  });
+
+  it("installs separately without touching a tilde-prefixed legacy Home", () => {
+    const legacy = path.join(home, "lyceum-home");
+    write(path.join(legacy, "runs", "marker"), "old");
+    const before = snapshot(legacy);
+    const r = call(["install", "--host", "claude"], { env: { AGENT_LYCEUM_HOME: "~/lyceum-home" } });
+    expect(r.code).toBe(0);
+    expect(fs.existsSync(path.join(home, ".claude", "skills", "lyceum", "SKILL.md"))).toBe(true);
+    expect(snapshot(legacy)).toEqual(before);
   });
 
   it("warns that CLAUDE_CONFIG_DIR is not followed", () => {
