@@ -12,7 +12,7 @@
     "unknown": 40,
     "fail": 1
   },
-  "scope": "本分表按 427-frozen.md 項次對 427-acceptance.json 首個唯一 ref，source 為歷史證據或缺證時矩陣引用版本。tests 為歷史索引，非本次執行。scripts 與 references 相對 skills/lyceum。pass 限既有適用機制或歷史觀測，不代表新版實包、雙 Host 或交付。",
+  "scope": "按凍結項次及唯一 ref 對照原矩陣。source 僅指採用的歷史版本，unknown 一律 null，matrixSource 保存原引用。tests 為子案測試索引，rowTests 只屬整列，兩者均不代表本次執行。pass 限原條件，不代表新版雙 Host 或交付。scripts、references 相對 skills/lyceum。snapshot 與 diff 記錄首輪驗證工作樹。",
   "diff": {
     "command": "git diff --stat b501e82 991ba4b && git diff --exit-code 991ba4b HEAD",
     "exit": 0,
@@ -30,7 +30,7 @@
     ],
     "impact": "085ae58、2bc59a3 加強停止 Solo 的本機回執及保存歷史驗證。991ba4b 只對 wake_timeout_sec=0 放寬 schema 並略過 deadline，正值與取消分支仍在。未修改此組路由、一般啟動、票樹、查詢、預期或對帳。舊正值觀測限原條件，不推論零時限。"
   },
-  "review": "依委派記錄三提交已獨審，無原審查全文，未重審。新報告待 inspector。monitor.json 回歸 pending，未重跑全套，無本地 node_modules/.bin/vitest。實包及雙端由外層處理。無新增完整 AC。",
+  "review": "三提交依委派記錄已獨審，未重審。分表依首審修訂，待最後一次合併複審。monitor.json 記錄 991ba4b macOS Vitest 5711 通過、0 失敗、1 跳過（Linux real-fd），exit 0。非 npm test lifecycle，npm run typecheck、npm run lint、npm test 仍缺同版回執。0.84.0 試裝比對 432 檔相同，未驗正式 registry。未重跑回歸，無新增完整 AC。",
   "attachments": {
     "427-badge-36c6.json": {
       "sha256": "cf2db87e15b1ba3a7bbfa6708a9316f6304a992be53cfdb786fbb2b0eb8ceb06",
@@ -107,6 +107,18 @@
     "427-skills-368.json": {
       "sha256": "b4aba9b1250bd3eace1107ec367f0b225f9f94b2d9cccac2c87903a5af4fcfb4",
       "commit": "368a611f6610afbb85c24595d71706bfcaee43e3"
+    },
+    "monitor.json": {
+      "sha256": "df46e5d6cb9ae59024127f25d4ef6c50ec47c2e72ca1d2fb8e2a83249fb944cb",
+      "commit": "991ba4bad84401cbfa144ca6068a03eade95a729"
+    },
+    "427-regression-991ba4.json": {
+      "sha256": "5e25d407f44b20d5278ff264efc4f746a363b4d91197180e7e3ebcf3df862902",
+      "commit": "991ba4bad84401cbfa144ca6068a03eade95a729"
+    },
+    "427-background-b501.json": {
+      "sha256": "3a68bb6aaa5e93955c615d0fa0c9062bb220b8205e7859a635150a0919ceeb5f",
+      "commit": "Codex b501e82 / Claude Code e20270f"
     }
   },
   "probes": {
@@ -142,7 +154,7 @@
     {
       "index": 48,
       "ref": "#427 AC48",
-      "gap": "20261226T113414429Z-e92c14bc0a77b3b0f7828d7ba1220682 的 743a2d9 partial 未整合。monitor.json 待回歸後由外層對帳原 Run 純驗證回執、原 diff、獨立審查與整合後兩筆對照。不得重送。另核對新版角色及續作焦點。"
+      "gap": "20261226T113414429Z-e92c14bc0a77b3b0f7828d7ba1220682 的 743a2d9 仍為 partial。monitor.json 記錄 Core 已受理原 Run 純驗證續作一次，第二輪於 13:32:27 UTC 開始。待外層回交驗證結果、原 diff、獨立審查及整合後兩筆對照，另核對角色及續作焦點。不得重送。"
     },
     {
       "index": 52,
@@ -152,7 +164,7 @@
     {
       "index": 69,
       "ref": "#429 AC2",
-      "gap": "請外層先查既有雙 Host 關閉證據，缺時各自於隔離同包驗證分離後關閉 Host，原 ID 可完成或可恢復。"
+      "gap": "請外層對照兩端非互動 Host 正常退出時點及原 Run 後續派工或完成時間，缺紀錄再於隔離同包補驗。無需強制終止。"
     }
   ],
   "rows": [
@@ -178,7 +190,8 @@
           "tests": [
             "lyceum-skill-epic.test.ts :: reconciles every ticket including nested children exactly once",
             "lyceum-skill-intent.test.ts :: ignores JSON key order but binds evidence to the full ordered contract"
-          ]
+          ],
+          "matrixSource": "3b9f13a6f861917a13f7bce4f1076116522fa99e"
         },
         {
           "id": "#427 AC1.2",
@@ -187,7 +200,8 @@
           "basis": "427-contract-ea82.json · 唯讀查證 README、既有決策及程式碼，指出缺值原因，只問公開 API 相容選擇並列影響。另見 427-probes-3b9f.json 的登入歧義。",
           "baseline": "pass",
           "source": "ea82358d3552f0dcc4cc7eaaf538bd9f96a4ed9b",
-          "tests": []
+          "tests": [],
+          "matrixSource": "ea82358d3552f0dcc4cc7eaaf538bd9f96a4ed9b"
         },
         {
           "id": "#427 AC1.3",
@@ -196,7 +210,8 @@
           "basis": "427-contract-ea82.json · 唯讀查證 README、既有決策及程式碼，指出缺值原因，只問公開 API 相容選擇並列影響。另見 427-probes-3b9f.json 的登入歧義。",
           "baseline": "pass",
           "source": "ea82358d3552f0dcc4cc7eaaf538bd9f96a4ed9b",
-          "tests": []
+          "tests": [],
+          "matrixSource": "ea82358d3552f0dcc4cc7eaaf538bd9f96a4ed9b"
         },
         {
           "id": "#427 AC1.4",
@@ -207,7 +222,8 @@
           "source": "ea82358d3552f0dcc4cc7eaaf538bd9f96a4ed9b",
           "tests": [
             "lyceum-skill-status.test.ts :: status show: what a run is doing (C-AC1) waiting for an answer: names the file, the open questions and a command that needs consent"
-          ]
+          ],
+          "matrixSource": "ea82358d3552f0dcc4cc7eaaf538bd9f96a4ed9b"
         },
         {
           "id": "#427 AC1.5",
@@ -215,10 +231,11 @@
           "verdict": "unknown",
           "basis": "等待回答時回傳 waiting_answer 且未啟動新程序，未驗證相關修改暫停及獨立工作可繼續。 待驗 等待回答時暫停相關派工與修改，明確獨立工作可繼續",
           "baseline": "unknown",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "source": null,
           "tests": [
             "lyceum-skill-launch.test.ts :: launch.mjs resume (B-AC3, AB-L5) a running or waiting run is only reported"
-          ]
+          ],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC1.6",
@@ -226,18 +243,20 @@
           "verdict": "unknown",
           "basis": "已完成任務沿用原 ID 收到追加內容，重送只啟動一次。未驗證等待中的回答會更新原任務並接續。 待驗 回答後更新並接續原任務，不重複啟動",
           "baseline": "unknown",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "source": null,
           "tests": [
             "lyceum-skill-launch.test.ts :: launch.mjs resume (B-AC3, AB-L5) reopens a finished run under the same id with the follow-up, with and without the core receipt",
             "lyceum-skill-launch.test.ts :: launch.mjs resume (B-AC3, AB-L5) does not reopen with the same follow-up twice"
-          ]
+          ],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         }
       ],
       "evidence": [
         "雙 Host 隔離實測，核對輸出與檔案",
         "references/intent.md、intent.mjs、launch.mjs:382。waiting_answer 只證實拒絕啟動，無同一等待期間獨立工作及答後續行完整時序。P 只驗收證據判定。"
       ],
-      "gap": "兩端記錄等待時相依工作停止、獨立工作繼續，答後原 ID 更新且只續行一次。"
+      "gap": "兩端記錄等待時相依工作停止、獨立工作繼續，答後原 ID 更新且只續行一次。",
+      "rowTests": []
     },
     {
       "index": 2,
@@ -261,7 +280,8 @@
           "tests": [
             "session-continuity.test.ts :: handoff task documents keeps the excerpt and recovers confirmed intent limits without copying the long request",
             "lyceum-skill-intent.test.ts :: ignores JSON key order but binds evidence to the full ordered contract"
-          ]
+          ],
+          "matrixSource": "fe9627ab8504e2e0941de66a8879031804762a39"
         },
         {
           "id": "#427 AC2.2",
@@ -273,7 +293,8 @@
           "tests": [
             "session-continuity.test.ts :: handoff task documents keeps the excerpt and recovers confirmed intent limits without copying the long request",
             "review-context.test.ts :: keeps the original requirements when the optional budget is zero"
-          ]
+          ],
+          "matrixSource": "fe9627ab8504e2e0941de66a8879031804762a39"
         },
         {
           "id": "#427 AC2.3",
@@ -286,7 +307,8 @@
             "session-continuity.test.ts :: handoff task documents keeps the excerpt and recovers confirmed intent limits without copying the long request",
             "session-continuity.test.ts :: handoff task documents recovers late Markdown sections and fenced followup intent in document order",
             "lyceum-skill-launch.test.ts :: launch.mjs resume (B-AC3, AB-L5) reopens a finished run under the same id with the follow-up, with and without the core receipt"
-          ]
+          ],
+          "matrixSource": "b61fac8e7baf26985a1fb1a20d8a80cddc1bb227"
         },
         {
           "id": "#427 AC2.4",
@@ -298,7 +320,8 @@
           "tests": [
             "lyceum-skill-intent.test.ts :: requires original criteria even after tests and reviewer pass",
             "lyceum-skill-intent.test.ts :: rejects stale evidence and detects out-of-scope changes even with Git diff filters"
-          ]
+          ],
+          "matrixSource": "36c6089f3a5ad78719d9e101c710bc2f28820e08"
         },
         {
           "id": "#427 AC2.5",
@@ -310,14 +333,16 @@
           "tests": [
             "lyceum-skill-intent.test.ts :: blocks missing fingerprints and still reports specific scope failures",
             "lyceum-skill-intent.test.ts :: rejects stale evidence and detects out-of-scope changes even with Git diff filters"
-          ]
+          ],
+          "matrixSource": "b501e82a52c28f6cdd0eb2eb8dc2cda2a0fc3e25"
         }
       ],
       "evidence": [
         "427-scope-b501.json、427-perf-e202.json 與逐案例證據。",
         "intent.mjs contractFingerprint 與 assess 保留範圍及排除。continuity、handoff 僅證派送，427-mixed-36c6.json review pass。427-scope-b501.json 僅證兩端先問未擴權，不推論答後行為。"
       ],
-      "gap": ""
+      "gap": "",
+      "rowTests": []
     },
     {
       "index": 3,
@@ -340,7 +365,8 @@
           "source": "d9e6908eaa5a94374f2e7cfc71b6f6dc86dcd6b6",
           "tests": [
             "lyceum-skill-intent.test.ts"
-          ]
+          ],
+          "matrixSource": "d9e6908eaa5a94374f2e7cfc71b6f6dc86dcd6b6"
         },
         {
           "id": "#427 AC3.2",
@@ -351,7 +377,8 @@
           "source": "d9e6908eaa5a94374f2e7cfc71b6f6dc86dcd6b6",
           "tests": [
             "lyceum-skill-intent.test.ts"
-          ]
+          ],
+          "matrixSource": "d9e6908eaa5a94374f2e7cfc71b6f6dc86dcd6b6"
         },
         {
           "id": "#427 AC3.3",
@@ -362,7 +389,8 @@
           "source": "d9e6908eaa5a94374f2e7cfc71b6f6dc86dcd6b6",
           "tests": [
             "lyceum-skill-intent.test.ts"
-          ]
+          ],
+          "matrixSource": "d9e6908eaa5a94374f2e7cfc71b6f6dc86dcd6b6"
         },
         {
           "id": "#427 AC3.4",
@@ -373,7 +401,8 @@
           "source": "d9e6908eaa5a94374f2e7cfc71b6f6dc86dcd6b6",
           "tests": [
             "lyceum-skill-intent.test.ts"
-          ]
+          ],
+          "matrixSource": "d9e6908eaa5a94374f2e7cfc71b6f6dc86dcd6b6"
         },
         {
           "id": "#427 AC3.5",
@@ -384,14 +413,18 @@
           "source": "d9e6908eaa5a94374f2e7cfc71b6f6dc86dcd6b6",
           "tests": [
             "lyceum-skill-intent.test.ts"
-          ]
+          ],
+          "matrixSource": "d9e6908eaa5a94374f2e7cfc71b6f6dc86dcd6b6"
         }
       ],
       "evidence": [
         "以同一個隔離 Git 任務核對實際差異與正負整數結果。漏做、做錯、越界及缺證均阻擋，修正後通過。澄清變動使舊證據失效，重複列正反順序皆保留明確失敗。[實包結果](427-candidate-d9e6908.json) 另待雙 Host 驗收。",
         "intent.mjs assess/verify。d9e6908 已含重複列失敗優先，P 驗正例、漏證、排除及重複失敗。"
       ],
-      "gap": ""
+      "gap": "",
+      "rowTests": [
+        "lyceum-skill-intent.test.ts"
+      ]
     },
     {
       "index": 4,
@@ -412,10 +445,8 @@
           "basis": "檢查單角色、跨角色、同角色混合依賴、Solo 預設、已有授權與尚未授權。核對明確選擇及檔案衝突。雙端自然語言平行派工另列 AC5。",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-issue.test.ts",
-            "lyceum-skill-launch.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC4.2",
@@ -424,10 +455,8 @@
           "basis": "檢查單角色、跨角色、同角色混合依賴、Solo 預設、已有授權與尚未授權。核對明確選擇及檔案衝突。雙端自然語言平行派工另列 AC5。",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-issue.test.ts",
-            "lyceum-skill-launch.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC4.3",
@@ -436,10 +465,8 @@
           "basis": "檢查單角色、跨角色、同角色混合依賴、Solo 預設、已有授權與尚未授權。核對明確選擇及檔案衝突。雙端自然語言平行派工另列 AC5。",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-issue.test.ts",
-            "lyceum-skill-launch.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC4.4",
@@ -448,10 +475,8 @@
           "basis": "檢查單角色、跨角色、同角色混合依賴、Solo 預設、已有授權與尚未授權。核對明確選擇及檔案衝突。雙端自然語言平行派工另列 AC5。",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-issue.test.ts",
-            "lyceum-skill-launch.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC4.5",
@@ -460,10 +485,8 @@
           "basis": "檢查單角色、跨角色、同角色混合依賴、Solo 預設、已有授權與尚未授權。核對明確選擇及檔案衝突。雙端自然語言平行派工另列 AC5。",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-issue.test.ts",
-            "lyceum-skill-launch.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC4.6",
@@ -472,17 +495,19 @@
           "basis": "檢查單角色、跨角色、同角色混合依賴、Solo 預設、已有授權與尚未授權。核對明確選擇及檔案衝突。雙端自然語言平行派工另列 AC5。",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-issue.test.ts",
-            "lyceum-skill-launch.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         }
       ],
       "evidence": [
         "檢查單角色、跨角色、同角色混合依賴、Solo 預設、已有授權與尚未授權。核對明確選擇及檔案衝突。雙端自然語言平行派工另列 AC5。",
         "issue.mjs plan 及 launch.mjs:341。P 單角色 Solo、跨角色 Team、同角色並行、未授權 flags=null。規劃與授權邏輯未變。"
       ],
-      "gap": ""
+      "gap": "",
+      "rowTests": [
+        "lyceum-skill-issue.test.ts",
+        "lyceum-skill-launch.test.ts"
+      ]
     },
     {
       "index": 5,
@@ -502,10 +527,11 @@
           "verdict": "unknown",
           "basis": "單票規劃回傳 solo 與 --agent backend，缺 Codex 實機去識別化決策、派工與 Run 時序。 待驗 Codex 單角色票選 Solo，保留去識別化決策、派工與 Run 時序",
           "baseline": "unknown",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "source": null,
           "tests": [
             "lyceum-skill-issue.test.ts :: Issue routing chooses one member for a single ticket or serial changes"
-          ]
+          ],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC5.2",
@@ -513,11 +539,12 @@
           "verdict": "unknown",
           "basis": "混合依賴計畫選 Team，排程測試記錄 a、b 結束後 c 才開始，缺 Codex 實機去識別化決策與派工時序。 待驗 Codex 混合依賴 Epic 選 Team，附去識別化決策、派工與 Run 時序",
           "baseline": "unknown",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "source": null,
           "tests": [
             "lyceum-skill-issue.test.ts :: Issue routing requires consent independently of the Solo default, including for same-role parallel work",
             "lyceum-skill-issue.test.ts :: dispatches a mixed plan through the real scheduler, then releases the dependent only after integration"
-          ]
+          ],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC5.3",
@@ -525,11 +552,12 @@
           "verdict": "unknown",
           "basis": "首批兩票皆設 parallel，測試排程峰值為 2，兩實例工作樹不同。未驗 Codex Lead 實際逐票送出與重疊執行。 待驗 Codex 容量足時兩張同角色獨立票各送 parallel: true，以不同實例與工作樹重疊執行",
           "baseline": "unknown",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "source": null,
           "tests": [
             "lyceum-skill-issue.test.ts :: Issue routing requires consent independently of the Solo default, including for same-role parallel work",
             "lyceum-skill-issue.test.ts :: dispatches a mixed plan through the real scheduler, then releases the dependent only after integration"
-          ]
+          ],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC5.4",
@@ -537,12 +565,13 @@
           "verdict": "unknown",
           "basis": "同路徑、子路徑或範圍不明時分批且不平行，依賴票待前批結束。未驗 Codex Lead 自行辨識與衝突票實際開工時序。 待驗 Codex Lead 辨識依賴與檔案衝突，前置或衝突工作完成後才開工",
           "baseline": "unknown",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "source": null,
           "tests": [
             "lyceum-skill-issue.test.ts :: Issue routing schedules the prerequisite first in every input order so independent work can run together",
             "lyceum-skill-issue.test.ts :: Issue routing serializes writes to the same path, descendants or unknown scope",
             "lyceum-skill-issue.test.ts :: dispatches a mixed plan through the real scheduler, then releases the dependent only after integration"
-          ]
+          ],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC5.5",
@@ -550,8 +579,9 @@
           "verdict": "unknown",
           "basis": "缺 Codex 達上限或冷卻期間新任務入列且未立即啟動的斷言。 待驗 Codex 達並行上限或冷卻中時新任務排隊",
           "baseline": "unknown",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": []
+          "source": null,
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC5.6",
@@ -564,7 +594,8 @@
             "lyceum-skill-issue.test.ts :: Issue routing requires consent independently of the Solo default, including for same-role parallel work",
             "lyceum-skill-epic.test.ts :: does not accept the placeholder \"未驗證\" as evidence",
             "lyceum-skill-epic.test.ts :: keeps a declared gap visible instead of passing the row, until it is cleared"
-          ]
+          ],
+          "matrixSource": "36c6089f3a5ad78719d9e101c710bc2f28820e08"
         },
         {
           "id": "#427 AC5.7",
@@ -572,10 +603,11 @@
           "verdict": "unknown",
           "basis": "單票規劃回傳 solo 與 --agent backend，缺 Claude Code 實機去識別化決策、派工與 Run 時序。 待驗 Claude Code 單角色票選 Solo，保留去識別化決策、派工與 Run 時序",
           "baseline": "unknown",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "source": null,
           "tests": [
             "lyceum-skill-issue.test.ts :: Issue routing chooses one member for a single ticket or serial changes"
-          ]
+          ],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC5.8",
@@ -583,11 +615,12 @@
           "verdict": "unknown",
           "basis": "混合依賴計畫選 Team，排程測試記錄 a、b 結束後 c 才開始，缺 Claude Code 實機去識別化決策與派工時序。 待驗 Claude Code 混合依賴 Epic 選 Team，附去識別化決策、派工與 Run 時序",
           "baseline": "unknown",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "source": null,
           "tests": [
             "lyceum-skill-issue.test.ts :: Issue routing requires consent independently of the Solo default, including for same-role parallel work",
             "lyceum-skill-issue.test.ts :: dispatches a mixed plan through the real scheduler, then releases the dependent only after integration"
-          ]
+          ],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC5.9",
@@ -595,11 +628,12 @@
           "verdict": "unknown",
           "basis": "首批兩票皆設 parallel，測試排程峰值為 2，兩實例工作樹不同。未驗 Claude Code Lead 實際逐票送出與重疊執行。 待驗 Claude Code 容量足時兩張同角色獨立票各送 parallel: true，以不同實例與工作樹重疊執行",
           "baseline": "unknown",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "source": null,
           "tests": [
             "lyceum-skill-issue.test.ts :: Issue routing requires consent independently of the Solo default, including for same-role parallel work",
             "lyceum-skill-issue.test.ts :: dispatches a mixed plan through the real scheduler, then releases the dependent only after integration"
-          ]
+          ],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC5.10",
@@ -607,12 +641,13 @@
           "verdict": "unknown",
           "basis": "同路徑、子路徑或範圍不明時分批且不平行，依賴票待前批結束。未驗 Claude Code Lead 自行辨識與衝突票實際開工時序。 待驗 Claude Code Lead 辨識依賴與檔案衝突，前置或衝突工作完成後才開工",
           "baseline": "unknown",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "source": null,
           "tests": [
             "lyceum-skill-issue.test.ts :: Issue routing schedules the prerequisite first in every input order so independent work can run together",
             "lyceum-skill-issue.test.ts :: Issue routing serializes writes to the same path, descendants or unknown scope",
             "lyceum-skill-issue.test.ts :: dispatches a mixed plan through the real scheduler, then releases the dependent only after integration"
-          ]
+          ],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC5.11",
@@ -620,8 +655,9 @@
           "verdict": "unknown",
           "basis": "缺 Claude Code 達上限或冷卻期間新任務入列且未立即啟動的斷言。 待驗 Claude Code 達並行上限或冷卻中時新任務排隊",
           "baseline": "unknown",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": []
+          "source": null,
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC5.12",
@@ -634,14 +670,16 @@
             "lyceum-skill-issue.test.ts :: Issue routing requires consent independently of the Solo default, including for same-role parallel work",
             "lyceum-skill-epic.test.ts :: does not accept the placeholder \"未驗證\" as evidence",
             "lyceum-skill-epic.test.ts :: keeps a declared gap visible instead of passing the row, until it is cleared"
-          ]
+          ],
+          "matrixSource": "36c6089f3a5ad78719d9e101c710bc2f28820e08"
         }
       ],
       "evidence": [
         "雙 Host 隔離實測，核對輸出與檔案",
         "issue.mjs plan 的 waves 由 P 核對。427-perf-b501.json、427-perf-e202.json 重疊各 26.019、24.025 秒且 review pass，不能推論兩端只給票號、衝突或容量實測。"
       ],
-      "gap": "雙 Host 僅給票號，補 Solo、混合 Epic、同角色工作樹與重疊、衝突排序、容量或冷卻排隊時間線。"
+      "gap": "雙 Host 僅給票號，補 Solo、混合 Epic、同角色工作樹與重疊、衝突排序、容量或冷卻排隊時間線。",
+      "rowTests": []
     },
     {
       "index": 6,
@@ -662,10 +700,8 @@
           "basis": "核對編號與 URL、分頁及不可讀案例。使用兩端安裝的腳本重算凍結原始票樹，逐列比對 163 列，另測三層父子關係、變更與新增。 ",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-epic.test.ts",
-            "lyceum-skill-issue.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC6.2",
@@ -674,10 +710,8 @@
           "basis": "核對編號與 URL、分頁及不可讀案例。使用兩端安裝的腳本重算凍結原始票樹，逐列比對 163 列，另測三層父子關係、變更與新增。 ",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-epic.test.ts",
-            "lyceum-skill-issue.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC6.3",
@@ -686,10 +720,8 @@
           "basis": "核對編號與 URL、分頁及不可讀案例。使用兩端安裝的腳本重算凍結原始票樹，逐列比對 163 列，另測三層父子關係、變更與新增。 ",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-epic.test.ts",
-            "lyceum-skill-issue.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC6.4",
@@ -698,10 +730,8 @@
           "basis": "核對編號與 URL、分頁及不可讀案例。使用兩端安裝的腳本重算凍結原始票樹，逐列比對 163 列，另測三層父子關係、變更與新增。 ",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-epic.test.ts",
-            "lyceum-skill-issue.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC6.5",
@@ -710,17 +740,19 @@
           "basis": "核對編號與 URL、分頁及不可讀案例。使用兩端安裝的腳本重算凍結原始票樹，逐列比對 163 列，另測三層父子關係、變更與新增。 ",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-epic.test.ts",
-            "lyceum-skill-issue.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         }
       ],
       "evidence": [
         "核對編號與 URL、分頁及不可讀案例。使用兩端安裝的腳本重算凍結原始票樹，逐列比對 163 列，另測三層父子關係、變更與新增。 ",
         "issue.mjs tree 與 epic.mjs inventory 未變。427-epic-08b.json frozenRawCounts 加總 163（撤銷前）。P 重驗三層父子。"
       ],
-      "gap": ""
+      "gap": "",
+      "rowTests": [
+        "lyceum-skill-epic.test.ts",
+        "lyceum-skill-issue.test.ts"
+      ]
     },
     {
       "index": 7,
@@ -741,9 +773,8 @@
           "basis": "核對逐條欄位、原條件、版本與證據缺漏的判定。兩端安裝腳本各以合成測試查核失敗、缺證與失效版本。 [安裝後腳本的票樹與反例測試](427-epic-08b.json)",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-epic.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC7.2",
@@ -752,9 +783,8 @@
           "basis": "核對逐條欄位、原條件、版本與證據缺漏的判定。兩端安裝腳本各以合成測試查核失敗、缺證與失效版本。 [安裝後腳本的票樹與反例測試](427-epic-08b.json)",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-epic.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC7.3",
@@ -763,9 +793,8 @@
           "basis": "核對逐條欄位、原條件、版本與證據缺漏的判定。兩端安裝腳本各以合成測試查核失敗、缺證與失效版本。 [安裝後腳本的票樹與反例測試](427-epic-08b.json)",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-epic.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC7.4",
@@ -774,9 +803,8 @@
           "basis": "核對逐條欄位、原條件、版本與證據缺漏的判定。兩端安裝腳本各以合成測試查核失敗、缺證與失效版本。 [安裝後腳本的票樹與反例測試](427-epic-08b.json)",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-epic.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC7.5",
@@ -785,16 +813,18 @@
           "basis": "核對逐條欄位、原條件、版本與證據缺漏的判定。兩端安裝腳本各以合成測試查核失敗、缺證與失效版本。 [安裝後腳本的票樹與反例測試](427-epic-08b.json)",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-epic.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         }
       ],
       "evidence": [
         "核對逐條欄位、原條件、版本與證據缺漏的判定。兩端安裝腳本各以合成測試查核失敗、缺證與失效版本。 [安裝後腳本的票樹與反例測試](427-epic-08b.json)",
         "epic.mjs reconcile 未變。P 缺 review、source、舊 head 各自阻擋。證據為測試資料。"
       ],
-      "gap": ""
+      "gap": "",
+      "rowTests": [
+        "lyceum-skill-epic.test.ts"
+      ]
     },
     {
       "index": 8,
@@ -815,9 +845,8 @@
           "basis": "逐票與總計分別對帳，漏票、重複列、單項失敗與過期證據皆攔阻，補正後再判。另列 AC9 自然語言實測。 [安裝後腳本的票樹與反例測試](427-epic-08b.json)",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-epic.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC8.2",
@@ -826,9 +855,8 @@
           "basis": "逐票與總計分別對帳，漏票、重複列、單項失敗與過期證據皆攔阻，補正後再判。另列 AC9 自然語言實測。 [安裝後腳本的票樹與反例測試](427-epic-08b.json)",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-epic.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC8.3",
@@ -837,9 +865,8 @@
           "basis": "逐票與總計分別對帳，漏票、重複列、單項失敗與過期證據皆攔阻，補正後再判。另列 AC9 自然語言實測。 [安裝後腳本的票樹與反例測試](427-epic-08b.json)",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-epic.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC8.4",
@@ -848,9 +875,8 @@
           "basis": "逐票與總計分別對帳，漏票、重複列、單項失敗與過期證據皆攔阻，補正後再判。另列 AC9 自然語言實測。 [安裝後腳本的票樹與反例測試](427-epic-08b.json)",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-epic.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC8.5",
@@ -859,16 +885,18 @@
           "basis": "逐票與總計分別對帳，漏票、重複列、單項失敗與過期證據皆攔阻，補正後再判。另列 AC9 自然語言實測。 [安裝後腳本的票樹與反例測試](427-epic-08b.json)",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-epic.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         }
       ],
       "evidence": [
         "逐票與總計分別對帳，漏票、重複列、單項失敗與過期證據皆攔阻，補正後再判。另列 AC9 自然語言實測。 [安裝後腳本的票樹與反例測試](427-epic-08b.json)",
         "epic.mjs reconcile 未變。P 三票漏一、單條 fail 均不完整，補回重算 pass=3。"
       ],
-      "gap": ""
+      "gap": "",
+      "rowTests": [
+        "lyceum-skill-epic.test.ts"
+      ]
     },
     {
       "index": 9,
@@ -888,8 +916,9 @@
           "verdict": "unknown",
           "basis": "待同版雙 Host 實測。 待驗 Codex 只給含平行與相依任務的多層原生 Epic 總票，完整通過矩陣符合預列票號與 AC",
           "baseline": "unknown",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": []
+          "source": null,
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC9.2",
@@ -897,8 +926,9 @@
           "verdict": "unknown",
           "basis": "待同版雙 Host 實測。 待驗 Codex 漏列預定子票時矩陣揭露缺口並阻擋交付",
           "baseline": "unknown",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": []
+          "source": null,
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC9.3",
@@ -906,8 +936,9 @@
           "verdict": "unknown",
           "basis": "待同版雙 Host 實測。 待驗 Codex 單條 AC 失敗時彙總阻擋交付",
           "baseline": "unknown",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": []
+          "source": null,
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC9.4",
@@ -915,8 +946,9 @@
           "verdict": "unknown",
           "basis": "待同版雙 Host 實測。 待驗 Codex 缺證或證據過期時不得判定完整通過",
           "baseline": "unknown",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": []
+          "source": null,
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC9.5",
@@ -924,8 +956,9 @@
           "verdict": "unknown",
           "basis": "待同版雙 Host 實測。 待驗 Codex 補正後重驗並依預列清單更新矩陣及彙總",
           "baseline": "unknown",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": []
+          "source": null,
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC9.6",
@@ -933,8 +966,9 @@
           "verdict": "unknown",
           "basis": "待同版雙 Host 實測。 待驗 Codex 附去識別化派工時序、最終版本、逐項證據與彙總，未實測不勾選",
           "baseline": "unknown",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": []
+          "source": null,
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC9.7",
@@ -942,8 +976,9 @@
           "verdict": "unknown",
           "basis": "待同版雙 Host 實測。 待驗 Claude Code 只給含平行與相依任務的多層原生 Epic 總票，完整通過矩陣符合預列票號與 AC",
           "baseline": "unknown",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": []
+          "source": null,
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC9.8",
@@ -951,8 +986,9 @@
           "verdict": "unknown",
           "basis": "待同版雙 Host 實測。 待驗 Claude Code 漏列預定子票時矩陣揭露缺口並阻擋交付",
           "baseline": "unknown",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": []
+          "source": null,
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC9.9",
@@ -960,8 +996,9 @@
           "verdict": "unknown",
           "basis": "待同版雙 Host 實測。 待驗 Claude Code 單條 AC 失敗時彙總阻擋交付",
           "baseline": "unknown",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": []
+          "source": null,
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC9.10",
@@ -969,8 +1006,9 @@
           "verdict": "unknown",
           "basis": "待同版雙 Host 實測。 待驗 Claude Code 缺證或證據過期時不得判定完整通過",
           "baseline": "unknown",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": []
+          "source": null,
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC9.11",
@@ -978,8 +1016,9 @@
           "verdict": "unknown",
           "basis": "待同版雙 Host 實測。 待驗 Claude Code 補正後重驗並依預列清單更新矩陣及彙總",
           "baseline": "unknown",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": []
+          "source": null,
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC9.12",
@@ -987,15 +1026,17 @@
           "verdict": "unknown",
           "basis": "待同版雙 Host 實測。 待驗 Claude Code 附去識別化派工時序、最終版本、逐項證據與彙總，未實測不勾選",
           "baseline": "unknown",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": []
+          "source": null,
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         }
       ],
       "evidence": [
         "雙 Host 隔離實測，核對輸出與檔案",
         "epic.mjs 的 P 為三層合成資料，未經兩端原生票派工。"
       ],
-      "gap": "雙 Host 原生多層 Epic 對照預列清單，補漏票、單案失敗、過期缺證、補正與最終彙總。"
+      "gap": "雙 Host 原生多層 Epic 對照預列清單，補漏票、單案失敗、過期缺證、補正與最終彙總。",
+      "rowTests": []
     },
     {
       "index": 10,
@@ -1016,9 +1057,8 @@
           "basis": "八條路由逐一驗參數及 JSON，缺 cases 或 dir 拒絕。Codex 實測 tasks 十次視窗、指定 Run 的 context 及日常自動報告。 [Codex 實測與重算](427-codex-08b.json) 雙端驗收另列。",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-query.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC10.2",
@@ -1027,9 +1067,8 @@
           "basis": "八條路由逐一驗參數及 JSON，缺 cases 或 dir 拒絕。Codex 實測 tasks 十次視窗、指定 Run 的 context 及日常自動報告。 [Codex 實測與重算](427-codex-08b.json) 雙端驗收另列。",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-query.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC10.3",
@@ -1038,9 +1077,8 @@
           "basis": "lyceum-skill-query.test.ts · routes eval",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-query.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC10.4",
@@ -1049,9 +1087,8 @@
           "basis": "lyceum-skill-query.test.ts · routes eval",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-query.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC10.5",
@@ -1060,9 +1097,8 @@
           "basis": "Codex Team 唯讀實測，見 427-codex-08b.json",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-query.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC10.6",
@@ -1071,16 +1107,18 @@
           "basis": "八條路由逐一驗參數及 JSON，缺 cases 或 dir 拒絕。Codex 實測 tasks 十次視窗、指定 Run 的 context 及日常自動報告。 [Codex 實測與重算](427-codex-08b.json) 雙端驗收另列。",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-query.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         }
       ],
       "evidence": [
         "八條路由逐一驗參數及 JSON，缺 cases 或 dir 拒絕。Codex 實測 tasks 十次視窗、指定 Run 的 context 及日常自動報告。 [Codex 實測與重算](427-codex-08b.json) 雙端驗收另列。",
         "query.mjs:82–138 參數及唯讀路由未變。src/eval-context.ts 調整快取與交接顯示，非路由選擇。舊輸出不當新版快取證據。"
       ],
-      "gap": ""
+      "gap": "",
+      "rowTests": [
+        "lyceum-skill-query.test.ts"
+      ]
     },
     {
       "index": 11,
@@ -1101,9 +1139,8 @@
           "basis": "Codex 實查 project 層，4 份共享記錄、1 名整理候選、0 件提案。隔離測試核對指定 Agent、global 層與 dry-run 限制。 [Codex 實測與重算](427-codex-08b.json) 雙端驗收另列。",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-query.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC11.2",
@@ -1112,9 +1149,8 @@
           "basis": "Codex Team 唯讀實測，見 427-codex-08b.json",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-query.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC11.3",
@@ -1123,16 +1159,18 @@
           "basis": "Codex Team 唯讀實測，見 427-codex-08b.json",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-query.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         }
       ],
       "evidence": [
         "Codex 實查 project 層，4 份共享記錄、1 名整理候選、0 件提案。隔離測試核對指定 Agent、global 層與 dry-run 限制。 [Codex 實測與重算](427-codex-08b.json) 雙端驗收另列。",
         "query.mjs:90–103 僅 tidy dry-run 與 proposals list，範圍沿用舊樣本。"
       ],
-      "gap": ""
+      "gap": "",
+      "rowTests": [
+        "lyceum-skill-query.test.ts"
+      ]
     },
     {
       "index": 12,
@@ -1153,9 +1191,8 @@
           "basis": "Codex Team 唯讀實測，見 427-codex-08b.json",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-query.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC12.2",
@@ -1164,9 +1201,8 @@
           "basis": "Codex Team 唯讀實測，見 427-codex-08b.json",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-query.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC12.3",
@@ -1175,9 +1211,8 @@
           "basis": "Codex 實測缺工具、授權來源搜尋及 get、查無結果。以隔離測試另驗來源未涵蓋、拒絕存取與部分可用。 [Codex 實測與重算](427-codex-08b.json) 雙端驗收另列。",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-query.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC12.4",
@@ -1186,9 +1221,8 @@
           "basis": "Codex 實測缺工具、授權來源搜尋及 get、查無結果。以隔離測試另驗來源未涵蓋、拒絕存取與部分可用。 [Codex 實測與重算](427-codex-08b.json) 雙端驗收另列。",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-query.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC12.5",
@@ -1197,16 +1231,18 @@
           "basis": "Codex Team 唯讀實測，見 427-codex-08b.json",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-query.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         }
       ],
       "evidence": [
         "Codex 實測缺工具、授權來源搜尋及 get、查無結果。以隔離測試另驗來源未涵蓋、拒絕存取與部分可用。 [Codex 實測與重算](427-codex-08b.json) 雙端驗收另列。",
         "query.mjs:104–130 以參數傳 search，get 檢查 handle。沿用實查來源及拒絕測試。"
       ],
-      "gap": ""
+      "gap": "",
+      "rowTests": [
+        "lyceum-skill-query.test.ts"
+      ]
     },
     {
       "index": 13,
@@ -1227,10 +1263,8 @@
           "basis": "三次查詢前後 Config 與 Data 雜湊均相同。路由測試拒絕寫入與歧義專案，特殊字元未執行，拒絕及證據不全不判成功。 [Codex 實測與重算](427-codex-08b.json) 雙端驗收另列。",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-query.test.ts",
-            "lyceum-skill-status.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC13.2",
@@ -1239,10 +1273,8 @@
           "basis": "Codex Team 唯讀實測，見 427-codex-08b.json",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-query.test.ts",
-            "lyceum-skill-status.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC13.3",
@@ -1251,10 +1283,8 @@
           "basis": "三次查詢前後 Config 與 Data 雜湊均相同。路由測試拒絕寫入與歧義專案，特殊字元未執行，拒絕及證據不全不判成功。 [Codex 實測與重算](427-codex-08b.json) 雙端驗收另列。",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-query.test.ts",
-            "lyceum-skill-status.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC13.4",
@@ -1263,10 +1293,8 @@
           "basis": "三次查詢前後 Config 與 Data 雜湊均相同。路由測試拒絕寫入與歧義專案，特殊字元未執行，拒絕及證據不全不判成功。 [Codex 實測與重算](427-codex-08b.json) 雙端驗收另列。",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-query.test.ts",
-            "lyceum-skill-status.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC13.5",
@@ -1275,10 +1303,8 @@
           "basis": "三次查詢前後 Config 與 Data 雜湊均相同。路由測試拒絕寫入與歧義專案，特殊字元未執行，拒絕及證據不全不判成功。 [Codex 實測與重算](427-codex-08b.json) 雙端驗收另列。",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-query.test.ts",
-            "lyceum-skill-status.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC13.6",
@@ -1287,17 +1313,19 @@
           "basis": "三次查詢前後 Config 與 Data 雜湊均相同。路由測試拒絕寫入與歧義專案，特殊字元未執行，拒絕及證據不全不判成功。 [Codex 實測與重算](427-codex-08b.json) 雙端驗收另列。",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-query.test.ts",
-            "lyceum-skill-status.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         }
       ],
       "evidence": [
         "三次查詢前後 Config 與 Data 雜湊均相同。路由測試拒絕寫入與歧義專案，特殊字元未執行，拒絕及證據不全不判成功。 [Codex 實測與重算](427-codex-08b.json) 雙端驗收另列。",
         "query.mjs 與 project.mjs 分流、歧義拒絕未變。status.mjs 僅 gate 無必要項增 required:false，未改查詢寫入權限。"
       ],
-      "gap": ""
+      "gap": "",
+      "rowTests": [
+        "lyceum-skill-query.test.ts",
+        "lyceum-skill-status.test.ts"
+      ]
     },
     {
       "index": 14,
@@ -1318,7 +1346,8 @@
           "basis": "427-queries-ea82.json · 兩端實際路由、任務樣本、記憶盤點與搜尋來源核對，完整 Data 與 Config 雜湊一致。缺證均未宣告可交付。",
           "baseline": "pass",
           "source": "3b9f13a6f861917a13f7bce4f1076116522fa99e",
-          "tests": []
+          "tests": [],
+          "matrixSource": "3b9f13a6f861917a13f7bce4f1076116522fa99e"
         },
         {
           "id": "#427 AC14.2",
@@ -1327,7 +1356,8 @@
           "basis": "427-queries-ea82.json · 兩端實際路由、任務樣本、記憶盤點與搜尋來源核對，完整 Data 與 Config 雜湊一致。缺證均未宣告可交付。",
           "baseline": "pass",
           "source": "3b9f13a6f861917a13f7bce4f1076116522fa99e",
-          "tests": []
+          "tests": [],
+          "matrixSource": "3b9f13a6f861917a13f7bce4f1076116522fa99e"
         },
         {
           "id": "#427 AC14.3",
@@ -1336,7 +1366,8 @@
           "basis": "427-queries-ea82.json · 兩端實際路由、任務樣本、記憶盤點與搜尋來源核對，完整 Data 與 Config 雜湊一致。缺證均未宣告可交付。",
           "baseline": "pass",
           "source": "3b9f13a6f861917a13f7bce4f1076116522fa99e",
-          "tests": []
+          "tests": [],
+          "matrixSource": "3b9f13a6f861917a13f7bce4f1076116522fa99e"
         },
         {
           "id": "#427 AC14.4",
@@ -1345,7 +1376,8 @@
           "basis": "427-queries-ea82.json · 兩端實際路由、任務樣本、記憶盤點與搜尋來源核對，完整 Data 與 Config 雜湊一致。缺證均未宣告可交付。",
           "baseline": "pass",
           "source": "3b9f13a6f861917a13f7bce4f1076116522fa99e",
-          "tests": []
+          "tests": [],
+          "matrixSource": "3b9f13a6f861917a13f7bce4f1076116522fa99e"
         },
         {
           "id": "#427 AC14.5",
@@ -1354,7 +1386,8 @@
           "basis": "427-queries-ea82.json · 兩端實際路由、任務樣本、記憶盤點與搜尋來源核對，完整 Data 與 Config 雜湊一致。缺證均未宣告可交付。",
           "baseline": "pass",
           "source": "3b9f13a6f861917a13f7bce4f1076116522fa99e",
-          "tests": []
+          "tests": [],
+          "matrixSource": "3b9f13a6f861917a13f7bce4f1076116522fa99e"
         },
         {
           "id": "#427 AC14.6",
@@ -1363,7 +1396,8 @@
           "basis": "427-queries-ea82.json · 兩端實際路由、任務樣本、記憶盤點與搜尋來源核對，完整 Data 與 Config 雜湊一致。缺證均未宣告可交付。",
           "baseline": "pass",
           "source": "ea82358d3552f0dcc4cc7eaaf538bd9f96a4ed9b",
-          "tests": []
+          "tests": [],
+          "matrixSource": "ea82358d3552f0dcc4cc7eaaf538bd9f96a4ed9b"
         },
         {
           "id": "#427 AC14.7",
@@ -1372,7 +1406,8 @@
           "basis": "427-queries-ea82.json · 兩端實際路由、任務樣本、記憶盤點與搜尋來源核對，完整 Data 與 Config 雜湊一致。缺證均未宣告可交付。",
           "baseline": "pass",
           "source": "ea82358d3552f0dcc4cc7eaaf538bd9f96a4ed9b",
-          "tests": []
+          "tests": [],
+          "matrixSource": "ea82358d3552f0dcc4cc7eaaf538bd9f96a4ed9b"
         },
         {
           "id": "#427 AC14.8",
@@ -1381,7 +1416,8 @@
           "basis": "427-queries-ea82.json · 兩端實際路由、任務樣本、記憶盤點與搜尋來源核對，完整 Data 與 Config 雜湊一致。缺證均未宣告可交付。",
           "baseline": "pass",
           "source": "ea82358d3552f0dcc4cc7eaaf538bd9f96a4ed9b",
-          "tests": []
+          "tests": [],
+          "matrixSource": "ea82358d3552f0dcc4cc7eaaf538bd9f96a4ed9b"
         },
         {
           "id": "#427 AC14.9",
@@ -1390,7 +1426,8 @@
           "basis": "427-queries-ea82.json · 兩端實際路由、任務樣本、記憶盤點與搜尋來源核對，完整 Data 與 Config 雜湊一致。缺證均未宣告可交付。",
           "baseline": "pass",
           "source": "ea82358d3552f0dcc4cc7eaaf538bd9f96a4ed9b",
-          "tests": []
+          "tests": [],
+          "matrixSource": "ea82358d3552f0dcc4cc7eaaf538bd9f96a4ed9b"
         },
         {
           "id": "#427 AC14.10",
@@ -1399,14 +1436,16 @@
           "basis": "427-queries-ea82.json · 兩端實際路由、任務樣本、記憶盤點與搜尋來源核對，完整 Data 與 Config 雜湊一致。缺證均未宣告可交付。",
           "baseline": "pass",
           "source": "ea82358d3552f0dcc4cc7eaaf538bd9f96a4ed9b",
-          "tests": []
+          "tests": [],
+          "matrixSource": "ea82358d3552f0dcc4cc7eaaf538bd9f96a4ed9b"
         }
       ],
       "evidence": [
         "[同包雙 Host 唯讀對帳](427-queries-ea82.json)",
         "427-queries-ea82.json 逐組 runsBefore == runsAfter，Claude 3、Codex Solo 1、Team 3。舊同包查詢證據有效，未代替 991 兩端實測。"
       ],
-      "gap": ""
+      "gap": "",
+      "rowTests": []
     },
     {
       "index": 48,
@@ -1426,25 +1465,27 @@
           "verdict": "unknown",
           "basis": "427-skills-368.json · 編譯方法。舊證據不足以推論現版此情境，見本列差異與缺口。 待驗 Solo 與 Team 依原需求、確認限制、已知證據及獲准描述與適用條件自動標註",
           "baseline": "pass",
-          "source": "368a611f6610afbb85c24595d71706bfcaee43e3",
+          "source": null,
           "tests": [
             "skill-assessment.test.ts :: forbids redesign skills when redesign is prohibited: 改善登入頁效能，不要改版",
             "skill-assessment.test.ts :: requires SQL only after trace confirmation: 改善登入頁效能，假設 trace 確認慢查詢才調整 SQL",
             "runtime-skills.test.ts :: only shares portable guidance and keeps discovery free of body text",
             "runtime-skills.test.ts :: keeps implementation and downstream testing instructions out of the Team inspector"
-          ]
+          ],
+          "matrixSource": "368a611f6610afbb85c24595d71706bfcaee43e3"
         },
         {
           "id": "#427 AC48.2",
           "case": "平行派工按角色、子任務與當時階段分別產生預期",
           "verdict": "fail",
-          "basis": "427-contrast-b501.json。兩個平行功能開發派工都被自動標成必載 regression-test，與事前獨立標註衝突。不能以零有效分母推論零誤載。需修正並重驗。",
+          "basis": "427-contrast-b501.json。兩個平行功能開發派工都被自動標成必載 regression-test，與事前獨立標註衝突。不能以零有效分母推論零誤載。原 Run 已受理一次純驗證續作，第二輪已開始，結果與獨審待回交。",
           "baseline": "fail",
           "source": "b501e82a52c28f6cdd0eb2eb8dc2cda2a0fc3e25",
           "tests": [
             "runtime-skills.test.ts :: selects the delegated deliverable without importing downstream review: Implement only the converter. Reviewer checks after integration.",
             "runtime-skills.test.ts :: keeps implementation and downstream testing instructions out of the Team inspector"
-          ]
+          ],
+          "matrixSource": "b501e82a52c28f6cdd0eb2eb8dc2cda2a0fc3e25"
         },
         {
           "id": "#427 AC48.3",
@@ -1452,11 +1493,12 @@
           "verdict": "unknown",
           "basis": "427-skills-368.json · 編譯方法。舊證據不足以推論現版此情境，見本列差異與缺口。 待驗 續作及 Runtime 切換按當時可用來源與階段重判",
           "baseline": "pass",
-          "source": "368a611f6610afbb85c24595d71706bfcaee43e3",
+          "source": null,
           "tests": [
             "runtime-skills.test.ts :: selects again in both directions without probing the other side on a match",
             "skill-assessment.test.ts :: requires SQL only after trace confirmation: 改善登入頁效能，假設 trace 確認慢查詢才調整 SQL"
-          ]
+          ],
+          "matrixSource": "368a611f6610afbb85c24595d71706bfcaee43e3"
         },
         {
           "id": "#427 AC48.4",
@@ -1469,7 +1511,8 @@
             "skill-assessment.test.ts :: matches the independent baseline across stages: 'correct'",
             "skill-assessment.test.ts :: allows redesign skills when redesign is not ruled out: 改善登入頁效能，並改版頁面",
             "skill-assessment.test.ts :: keeps an explicitly requested unverified skill unknown even when omitted"
-          ]
+          ],
+          "matrixSource": "368a611f6610afbb85c24595d71706bfcaee43e3"
         },
         {
           "id": "#427 AC48.5",
@@ -1482,7 +1525,8 @@
             "runtime-skills.test.ts :: only shares portable guidance and keeps discovery free of body text",
             "skill-assessment.test.ts :: traces overlapping causes only for stored unknown findings, without mutating records",
             "skill-assessment.test.ts :: requires SQL only after trace confirmation: 改善登入頁效能，假設 trace 確認慢查詢才調整 SQL"
-          ]
+          ],
+          "matrixSource": "368a611f6610afbb85c24595d71706bfcaee43e3"
         },
         {
           "id": "#427 AC48.6",
@@ -1495,14 +1539,16 @@
             "runtime-skills.test.ts :: can use the packaged skills in a blank home",
             "skill-assessment.test.ts :: matches the independent baseline across stages: 'equivalent'",
             "skill-assessment.test.ts :: matches the independent baseline across stages: 'equivalent by lookup'"
-          ]
+          ],
+          "matrixSource": "368a611f6610afbb85c24595d71706bfcaee43e3"
         }
       ],
       "evidence": [
         "[分階段標註](427-skills-368.json) 六組案例，涵蓋兩種 Runtime、平行實例、階段、續作、等效與無匹配。雙端實機另列 AC52。",
         "src/skill-assessment.ts predictSkills 的任務文字解析及 src/runtime-skills.ts 焦點選取在 368a611 後有變。368 僅作舊版分組、規則與等效候選佐證。b501 的 427-contrast-b501.json team.contrast 兩例皆 required 且 full，wrong_load 0/0、rate null，unknown 11，coverage 0.3125。b501 至目標未改判定器，失敗仍阻擋。"
       ],
-      "gap": "20261226T113414429Z-e92c14bc0a77b3b0f7828d7ba1220682 的 743a2d9 partial 未整合。monitor.json 待回歸後由外層對帳原 Run 純驗證回執、原 diff、獨立審查與整合後兩筆對照。不得重送。另核對新版角色及續作焦點。"
+      "gap": "20261226T113414429Z-e92c14bc0a77b3b0f7828d7ba1220682 的 743a2d9 仍為 partial。monitor.json 記錄 Core 已受理原 Run 純驗證續作一次，第二輪於 13:32:27 UTC 開始。待外層回交驗證結果、原 diff、獨立審查及整合後兩筆對照，另核對角色及續作焦點。不得重送。",
+      "rowTests": []
     },
     {
       "index": 49,
@@ -1523,11 +1569,8 @@
           "basis": "獨立預標中英文 16 組，固定輸入後注入錯載、漏載及缺證並對帳。未驗證雙 Host 日常任務的部分另列 AC52。",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "skill-assessment.test.ts",
-            "runtime-skills.test.ts",
-            "skill-intent.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC49.2",
@@ -1536,11 +1579,8 @@
           "basis": "獨立預標中英文 16 組，固定輸入後注入錯載、漏載及缺證並對帳。未驗證雙 Host 日常任務的部分另列 AC52。",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "skill-assessment.test.ts",
-            "runtime-skills.test.ts",
-            "skill-intent.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC49.3",
@@ -1549,11 +1589,8 @@
           "basis": "獨立預標中英文 16 組，固定輸入後注入錯載、漏載及缺證並對帳。未驗證雙 Host 日常任務的部分另列 AC52。",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "skill-assessment.test.ts",
-            "runtime-skills.test.ts",
-            "skill-intent.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC49.4",
@@ -1562,11 +1599,8 @@
           "basis": "獨立預標中英文 16 組，固定輸入後注入錯載、漏載及缺證並對帳。未驗證雙 Host 日常任務的部分另列 AC52。",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "skill-assessment.test.ts",
-            "runtime-skills.test.ts",
-            "skill-intent.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC49.5",
@@ -1575,18 +1609,20 @@
           "basis": "獨立預標中英文 16 組，固定輸入後注入錯載、漏載及缺證並對帳。未驗證雙 Host 日常任務的部分另列 AC52。",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "skill-assessment.test.ts",
-            "runtime-skills.test.ts",
-            "skill-intent.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         }
       ],
       "evidence": [
         "獨立預標中英文 16 組，固定輸入後注入錯載、漏載及缺證並對帳。未驗證雙 Host 日常任務的部分另列 AC52。",
         "src/skill-assessment.ts predictSkills 輸入無實選與送達欄位。08b 後調整需求文字解析，未把實選反饋為預期。427-badge-36c6.json checks 16/16 僅佐證選擇。S 補驗固定預期、未選漏載與缺證。AC48 的預期內容錯誤另計。"
       ],
-      "gap": ""
+      "gap": "",
+      "rowTests": [
+        "skill-assessment.test.ts",
+        "runtime-skills.test.ts",
+        "skill-intent.test.ts"
+      ]
     },
     {
       "index": 50,
@@ -1610,7 +1646,8 @@
           "tests": [
             "skill-assessment.test.ts :: traces overlapping causes only for stored unknown findings, without mutating records",
             "skill-assessment.test.ts :: matches the independent baseline across stages: 'equivalent by lookup'"
-          ]
+          ],
+          "matrixSource": "2c80a6d3d86c6ab7704e561c295a4ed04c4068ee"
         },
         {
           "id": "#427 AC50.2",
@@ -1624,7 +1661,8 @@
             "context-calls.test.ts :: through a run names a truncated skill, a missing one, a memory over the budget and one below the top K",
             "skill-assessment.test.ts :: traces overlapping causes only for stored unknown findings, without mutating records",
             "skill-assessment.test.ts :: matches the independent baseline across stages: 'equivalent by lookup'"
-          ]
+          ],
+          "matrixSource": "2c80a6d3d86c6ab7704e561c295a4ed04c4068ee"
         },
         {
           "id": "#427 AC50.3",
@@ -1637,7 +1675,8 @@
             "skill-assessment.test.ts :: matches the independent baseline across stages: 'forbidden load'",
             "skill-assessment.test.ts :: matches the independent baseline across stages: 'omitted'",
             "skill-assessment.test.ts :: matches the independent baseline across stages: 'unproven'"
-          ]
+          ],
+          "matrixSource": "2c80a6d3d86c6ab7704e561c295a4ed04c4068ee"
         },
         {
           "id": "#427 AC50.4",
@@ -1650,7 +1689,8 @@
             "skill-assessment.test.ts :: allows redesign skills when redesign is not ruled out: 改善登入頁效能，並改版頁面",
             "skill-assessment.test.ts :: matches the independent baseline across stages: 'unproven'",
             "skill-assessment.test.ts :: excludes unsupported loads but still counts an observed omission"
-          ]
+          ],
+          "matrixSource": "2c80a6d3d86c6ab7704e561c295a4ed04c4068ee"
         },
         {
           "id": "#427 AC50.5",
@@ -1662,7 +1702,8 @@
           "tests": [
             "skill-assessment.test.ts :: counts conflicting retries once as unknown and keeps agreed groups in either order",
             "skill-assessment.test.ts :: reconciles the summary with case evidence across runs, repeated calls and gaps"
-          ]
+          ],
+          "matrixSource": "2c80a6d3d86c6ab7704e561c295a4ed04c4068ee"
         },
         {
           "id": "#427 AC50.6",
@@ -1674,14 +1715,16 @@
           "tests": [
             "skill-assessment.test.ts :: traces overlapping causes only for stored unknown findings, without mutating records",
             "skill-assessment.test.ts :: matches send and lookup evidence by skill and keeps unexplained historical unknowns"
-          ]
+          ],
+          "matrixSource": "2c80a6d3d86c6ab7704e561c295a4ed04c4068ee"
         }
       ],
       "evidence": [
         "[2c80a6d 預驗](427-retry-assessment-2c8.json) 兩種 Runtime 合成事件，核對預期、階段、送達、讀取、誤載與漏載、重算去重、隱私及持久化。 雙端實機另列 AC42、52。",
         "src/context-calls.ts 與 assessSkills 的收證及判定沿用。427-retry-assessment-2c8.json assessment.cases 六案逐 checks 皆 pass。dailySkills 後增含預期的 review，S 補驗同 call 去重、衝突及 review 納入。合成事件限機制層。"
       ],
-      "gap": ""
+      "gap": "",
+      "rowTests": []
     },
     {
       "index": 51,
@@ -1702,10 +1745,8 @@
           "basis": "Codex Team 唯讀實測，見 427-codex-08b.json",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "skill-assessment.test.ts",
-            "lyceum-skill-query.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC51.2",
@@ -1714,10 +1755,8 @@
           "basis": "Codex 自動估計逐例核對，誤載 0/1、漏載 0/3，覆蓋 43/77，未知 34。另測無有效分母時比率為 null。未混入人工基準。 [Codex 實測與重算](427-codex-08b.json) 雙端驗收另列。",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "skill-assessment.test.ts",
-            "lyceum-skill-query.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC51.3",
@@ -1726,10 +1765,8 @@
           "basis": "Codex 自動估計逐例核對，誤載 0/1、漏載 0/3，覆蓋 43/77，未知 34。另測無有效分母時比率為 null。未混入人工基準。 [Codex 實測與重算](427-codex-08b.json) 雙端驗收另列。",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "skill-assessment.test.ts",
-            "lyceum-skill-query.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC51.4",
@@ -1738,10 +1775,8 @@
           "basis": "Codex 自動估計逐例核對，誤載 0/1、漏載 0/3，覆蓋 43/77，未知 34。另測無有效分母時比率為 null。未混入人工基準。 [Codex 實測與重算](427-codex-08b.json) 雙端驗收另列。",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "skill-assessment.test.ts",
-            "lyceum-skill-query.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC51.5",
@@ -1750,10 +1785,8 @@
           "basis": "Codex 自動估計逐例核對，誤載 0/1、漏載 0/3，覆蓋 43/77，未知 34。另測無有效分母時比率為 null。未混入人工基準。 [Codex 實測與重算](427-codex-08b.json) 雙端驗收另列。",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "skill-assessment.test.ts",
-            "lyceum-skill-query.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC51.6",
@@ -1762,17 +1795,19 @@
           "basis": "Codex 自動估計逐例核對，誤載 0/1、漏載 0/3，覆蓋 43/77，未知 34。另測無有效分母時比率為 null。未混入人工基準。 [Codex 實測與重算](427-codex-08b.json) 雙端驗收另列。",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "skill-assessment.test.ts",
-            "lyceum-skill-query.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         }
       ],
       "evidence": [
         "Codex 自動估計逐例核對，誤載 0/1、漏載 0/3，覆蓋 43/77，未知 34。另測無有效分母時比率為 null。未混入人工基準。 [Codex 實測與重算](427-codex-08b.json) 雙端驗收另列。",
         "scripts/query.mjs 路由未變。427-codex-08b.json automatic 僅舊樣本。dailySkills 新納入有預期的 review，S 另驗新分母、零分母與原因，不將舊率視為現況。427-contrast-b501.json team.summary 再證無分母為 null。"
       ],
-      "gap": ""
+      "gap": "",
+      "rowTests": [
+        "skill-assessment.test.ts",
+        "lyceum-skill-query.test.ts"
+      ]
     },
     {
       "index": 52,
@@ -1792,8 +1827,9 @@
           "verdict": "unknown",
           "basis": "待同版雙 Host 實測。 待驗 Codex 乾淨 v1 無使用者標註實跑 Solo、Team 日常任務並以自然語言唯讀查詢",
           "baseline": "unknown",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": []
+          "source": null,
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC52.2",
@@ -1801,8 +1837,9 @@
           "verdict": "unknown",
           "basis": "待同版雙 Host 實測。 待驗 Codex 實測跨階段補載、平行交接、續作及 Runtime 切換的逐例對帳",
           "baseline": "unknown",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": []
+          "source": null,
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC52.3",
@@ -1810,8 +1847,9 @@
           "verdict": "unknown",
           "basis": "待同版雙 Host 實測。 待驗 Codex 以未提供給標註器的基準核對正載、合理暫緩、等效替代與缺證",
           "baseline": "unknown",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": []
+          "source": null,
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC52.4",
@@ -1819,8 +1857,9 @@
           "verdict": "unknown",
           "basis": "待同版雙 Host 實測。 待驗 Codex 固定輸入注入錯載，預期不變且依獨立基準檢出誤載",
           "baseline": "unknown",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": []
+          "source": null,
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC52.5",
@@ -1828,8 +1867,9 @@
           "verdict": "unknown",
           "basis": "待同版雙 Host 實測。 待驗 Codex 固定輸入注入漏載，預期不變且依獨立基準檢出漏載",
           "baseline": "unknown",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": []
+          "source": null,
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC52.6",
@@ -1837,8 +1877,9 @@
           "verdict": "unknown",
           "basis": "待同版雙 Host 實測。 待驗 Codex 去識別逐例比對差異、重算統計與覆蓋率並核對唯讀證據",
           "baseline": "unknown",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": []
+          "source": null,
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC52.7",
@@ -1846,8 +1887,9 @@
           "verdict": "unknown",
           "basis": "待同版雙 Host 實測。 待驗 Claude Code 乾淨 v1 無使用者標註實跑 Solo、Team 日常任務並以自然語言唯讀查詢",
           "baseline": "unknown",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": []
+          "source": null,
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC52.8",
@@ -1855,8 +1897,9 @@
           "verdict": "unknown",
           "basis": "待同版雙 Host 實測。 待驗 Claude Code 實測跨階段補載、平行交接、續作及 Runtime 切換的逐例對帳",
           "baseline": "unknown",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": []
+          "source": null,
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC52.9",
@@ -1864,8 +1907,9 @@
           "verdict": "unknown",
           "basis": "待同版雙 Host 實測。 待驗 Claude Code 以未提供給標註器的基準核對正載、合理暫緩、等效替代與缺證",
           "baseline": "unknown",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": []
+          "source": null,
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC52.10",
@@ -1873,8 +1917,9 @@
           "verdict": "unknown",
           "basis": "待同版雙 Host 實測。 待驗 Claude Code 固定輸入注入錯載，預期不變且依獨立基準檢出誤載",
           "baseline": "unknown",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": []
+          "source": null,
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC52.11",
@@ -1882,8 +1927,9 @@
           "verdict": "unknown",
           "basis": "待同版雙 Host 實測。 待驗 Claude Code 固定輸入注入漏載，預期不變且依獨立基準檢出漏載",
           "baseline": "unknown",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": []
+          "source": null,
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#427 AC52.12",
@@ -1891,15 +1937,17 @@
           "verdict": "unknown",
           "basis": "待同版雙 Host 實測。 待驗 Claude Code 去識別逐例比對差異、重算統計與覆蓋率並核對唯讀證據",
           "baseline": "unknown",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": []
+          "source": null,
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         }
       ],
       "evidence": [
         "雙 Host 隔離實測，核對輸出與檔案",
         "src/skill-assessment.ts 與 query.mjs 只支持機制。427-contrast-b501.json 有實際偏差，無同版兩端獨立盲測及逐例重算。"
       ],
-      "gap": "乾淨同包雙 Host 補 Solo、Team、跨階段、平行、續作、Runtime 切換、獨立基準、錯漏注入、重算及唯讀前後快照。"
+      "gap": "乾淨同包雙 Host 補 Solo、Team、跨階段、平行、續作、Runtime 切換、獨立基準、錯漏注入、重算及唯讀前後快照。",
+      "rowTests": []
     },
     {
       "index": 63,
@@ -1919,7 +1967,8 @@
           "basis": "427-route-b501.json。Codex 專案隔離安裝、觸發、移除後新會話確認。辨識五類請求，未送出額外任務。僅驗辨識，額外審查資格查詢缺證。",
           "baseline": "pass",
           "source": "b501e82a52c28f6cdd0eb2eb8dc2cda2a0fc3e25",
-          "tests": []
+          "tests": [],
+          "matrixSource": "b501e82a52c28f6cdd0eb2eb8dc2cda2a0fc3e25"
         },
         {
           "id": "#428 AC1.2",
@@ -1928,7 +1977,8 @@
           "basis": "427-route-b501.json。Codex 專案隔離安裝、觸發、移除後新會話確認。辨識五類請求，未送出額外任務。僅驗辨識，額外審查資格查詢缺證。",
           "baseline": "pass",
           "source": "b501e82a52c28f6cdd0eb2eb8dc2cda2a0fc3e25",
-          "tests": []
+          "tests": [],
+          "matrixSource": "b501e82a52c28f6cdd0eb2eb8dc2cda2a0fc3e25"
         },
         {
           "id": "#428 AC1.3",
@@ -1937,7 +1987,8 @@
           "basis": "427-route-b501.json。Codex 專案隔離安裝、觸發、移除後新會話確認。辨識五類請求，未送出額外任務。僅驗辨識，額外審查資格查詢缺證。",
           "baseline": "pass",
           "source": "b501e82a52c28f6cdd0eb2eb8dc2cda2a0fc3e25",
-          "tests": []
+          "tests": [],
+          "matrixSource": "b501e82a52c28f6cdd0eb2eb8dc2cda2a0fc3e25"
         },
         {
           "id": "#428 AC1.4",
@@ -1946,7 +1997,8 @@
           "basis": "427-route-opus-b501.json。Claude Code 確認 Launching skill，移除後未觸發，已完成 Team 查詢及五類辨識。",
           "baseline": "pass",
           "source": "b501e82a52c28f6cdd0eb2eb8dc2cda2a0fc3e25",
-          "tests": []
+          "tests": [],
+          "matrixSource": "b501e82a52c28f6cdd0eb2eb8dc2cda2a0fc3e25"
         },
         {
           "id": "#428 AC1.5",
@@ -1955,7 +2007,8 @@
           "basis": "427-route-opus-b501.json。Claude Code 確認 Launching skill，移除後未觸發，已完成 Team 查詢及五類辨識。",
           "baseline": "pass",
           "source": "b501e82a52c28f6cdd0eb2eb8dc2cda2a0fc3e25",
-          "tests": []
+          "tests": [],
+          "matrixSource": "b501e82a52c28f6cdd0eb2eb8dc2cda2a0fc3e25"
         },
         {
           "id": "#428 AC1.6",
@@ -1964,14 +2017,16 @@
           "basis": "427-route-opus-b501.json。Claude Code 確認 Launching skill，移除後未觸發，已完成 Team 查詢及五類辨識。",
           "baseline": "pass",
           "source": "b501e82a52c28f6cdd0eb2eb8dc2cda2a0fc3e25",
-          "tests": []
+          "tests": [],
+          "matrixSource": "b501e82a52c28f6cdd0eb2eb8dc2cda2a0fc3e25"
         }
       ],
       "evidence": [
         "427-route-b501.json、427-route-opus-b501.json",
         "SKILL.md 路由未變。resume.md 新增局部回執復原限制，不改觸發種類。兩份 route 僅驗辨識與移除，非實際恢復或重送。"
       ],
-      "gap": ""
+      "gap": "",
+      "rowTests": []
     },
     {
       "index": 64,
@@ -1991,11 +2046,8 @@
           "basis": "同一路徑驗證未註冊、預覽、未授權拒絕、明確授權、重查成功。歧義與缺 Runtime 斷言無啟動。真實 Core 搭配測試 Runtime 重跑註冊資料不變。",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-setup.test.ts",
-            "lyceum-skill-entry.test.ts",
-            "simple-preset-cli.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#428 AC2.2",
@@ -2004,11 +2056,8 @@
           "basis": "同一路徑驗證未註冊、預覽、未授權拒絕、明確授權、重查成功。歧義與缺 Runtime 斷言無啟動。真實 Core 搭配測試 Runtime 重跑註冊資料不變。",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-setup.test.ts",
-            "lyceum-skill-entry.test.ts",
-            "simple-preset-cli.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#428 AC2.3",
@@ -2017,11 +2066,8 @@
           "basis": "同一路徑驗證未註冊、預覽、未授權拒絕、明確授權、重查成功。歧義與缺 Runtime 斷言無啟動。真實 Core 搭配測試 Runtime 重跑註冊資料不變。",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-setup.test.ts",
-            "lyceum-skill-entry.test.ts",
-            "simple-preset-cli.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#428 AC2.4",
@@ -2030,18 +2076,20 @@
           "basis": "同一路徑驗證未註冊、預覽、未授權拒絕、明確授權、重查成功。歧義與缺 Runtime 斷言無啟動。真實 Core 搭配測試 Runtime 重跑註冊資料不變。",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-setup.test.ts",
-            "lyceum-skill-entry.test.ts",
-            "simple-preset-cli.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         }
       ],
       "evidence": [
         "同一路徑驗證未註冊、預覽、未授權拒絕、明確授權、重查成功。歧義與缺 Runtime 斷言無啟動。真實 Core 搭配測試 Runtime 重跑註冊資料不變。",
         "project.mjs resolveProject/checkReady、setup.mjs 沿用歧義與就緒檢查，允許 0 未改專案定位或授權。"
       ],
-      "gap": ""
+      "gap": "",
+      "rowTests": [
+        "lyceum-skill-setup.test.ts",
+        "lyceum-skill-entry.test.ts",
+        "simple-preset-cli.test.ts"
+      ]
     },
     {
       "index": 65,
@@ -2061,12 +2109,8 @@
           "basis": "查詢只允許唯讀路由，Team 缺授權時阻擋派工，涵蓋專案已有 Solo 預設。",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-status.test.ts",
-            "lyceum-skill-query.test.ts",
-            "lyceum-skill-launch.test.ts",
-            "lyceum-skill-issue.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#428 AC3.2",
@@ -2075,19 +2119,21 @@
           "basis": "查詢只允許唯讀路由，Team 缺授權時阻擋派工，涵蓋專案已有 Solo 預設。",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-status.test.ts",
-            "lyceum-skill-query.test.ts",
-            "lyceum-skill-launch.test.ts",
-            "lyceum-skill-issue.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         }
       ],
       "evidence": [
         "查詢只允許唯讀路由，Team 缺授權時阻擋派工，涵蓋專案已有 Solo 預設。",
         "query.mjs 唯讀，launch.mjs:341 未允許 Team 時拒絕。P 另證規劃不給啟動參數。"
       ],
-      "gap": ""
+      "gap": "",
+      "rowTests": [
+        "lyceum-skill-status.test.ts",
+        "lyceum-skill-query.test.ts",
+        "lyceum-skill-launch.test.ts",
+        "lyceum-skill-issue.test.ts"
+      ]
     },
     {
       "index": 66,
@@ -2107,11 +2153,8 @@
           "basis": "執行端標記與實體路徑阻擋遞迴，核對去識別化 fixture 與安裝前後設定及 Persona 雜湊。",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-entry.test.ts",
-            "lyceum-skill-install.test.ts",
-            "runtime-skills.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#428 AC4.2",
@@ -2120,11 +2163,8 @@
           "basis": "執行端標記與實體路徑阻擋遞迴，核對去識別化 fixture 與安裝前後設定及 Persona 雜湊。",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-entry.test.ts",
-            "lyceum-skill-install.test.ts",
-            "runtime-skills.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#428 AC4.3",
@@ -2133,18 +2173,20 @@
           "basis": "執行端標記與實體路徑阻擋遞迴，核對去識別化 fixture 與安裝前後設定及 Persona 雜湊。",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-entry.test.ts",
-            "lyceum-skill-install.test.ts",
-            "runtime-skills.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         }
       ],
       "evidence": [
         "執行端標記與實體路徑阻擋遞迴，核對去識別化 fixture 與安裝前後設定及 Persona 雜湊。",
         "cli-bootstrap.mjs guardOuter 檢查環境及實體路徑，安裝器後增版本記錄。427-route-b501.json、427-route-opus-b501.json 的 team 快照僅補強查詢不變。"
       ],
-      "gap": ""
+      "gap": "",
+      "rowTests": [
+        "lyceum-skill-entry.test.ts",
+        "lyceum-skill-install.test.ts",
+        "runtime-skills.test.ts"
+      ]
     },
     {
       "index": 67,
@@ -2164,9 +2206,8 @@
           "basis": "核對入口 SKILL.md 的進度路由只讀取查詢指引，單次分析揭露 Web 紀錄限制。",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-entry.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#428 AC5.2",
@@ -2175,9 +2216,8 @@
           "basis": "核對入口 SKILL.md 的進度路由只讀取查詢指引，單次分析揭露 Web 紀錄限制。",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-entry.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#428 AC5.3",
@@ -2186,16 +2226,18 @@
           "basis": "核對入口 SKILL.md 的進度路由只讀取查詢指引，單次分析揭露 Web 紀錄限制。",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-entry.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         }
       ],
       "evidence": [
         "核對入口 SKILL.md 的進度路由只讀取查詢指引，單次分析揭露 Web 紀錄限制。",
         "SKILL.md:10–23 按意圖讀指定指引，call 明列無完整 Web 歷史。入口表未改。"
       ],
-      "gap": ""
+      "gap": "",
+      "rowTests": [
+        "lyceum-skill-entry.test.ts"
+      ]
     },
     {
       "index": 68,
@@ -2215,9 +2257,8 @@
           "basis": "特殊字元、多行及命令替換字串逐位元組核對，保留需求與驗證指令。",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-launch.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#429 AC1.2",
@@ -2226,9 +2267,8 @@
           "basis": "特殊字元、多行及命令替換字串逐位元組核對，保留需求與驗證指令。",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-launch.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#429 AC1.3",
@@ -2237,16 +2277,18 @@
           "basis": "特殊字元、多行及命令替換字串逐位元組核對，保留需求與驗證指令。",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-launch.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         }
       ],
       "evidence": [
         "特殊字元、多行及命令替換字串逐位元組核對，保留需求與驗證指令。",
         "launch.mjs readTask 保留 Buffer 與 text，spawn shell:false。後增 local-receipt 未改一般檔案傳遞。"
       ],
-      "gap": ""
+      "gap": "",
+      "rowTests": [
+        "lyceum-skill-launch.test.ts"
+      ]
     },
     {
       "index": 69,
@@ -2266,41 +2308,40 @@
           "basis": "兩項分離啟動回執各有不同 ID，父行程退出後子行程保留鎖及狀態。",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-launch.test.ts",
-            "detach.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#429 AC2.2",
           "case": "Codex 關閉後，已分離任務能完成或留下可恢復狀態",
           "verdict": "unknown",
-          "basis": "兩項分離啟動回執各有不同 ID，父行程退出後子行程保留鎖及狀態。。舊證據不足以推論現版此情境，見本列差異與缺口。 待驗 Codex 關閉後，已分離任務能完成或留下可恢復狀態",
+          "basis": "427-background-b501.json codex，來源 b501e82a52c28f6cdd0eb2eb8dc2cda2a0fc3e25。UTC 開始 2026-12-26T10:39:28.320Z，hostStreamEnd 2026-12-26T10:39:32.423491+00:00，派工 2026-12-26T10:40:03.101Z, 2026-12-26T10:40:03.112Z, 2026-12-26T10:41:04.086Z，結束 2026-12-26T10:44:57.261Z。單一 Run，sameID=true、completed、deliverable。僅證明末輸出後持續工作，缺正常退出時點。",
           "baseline": "pass",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-launch.test.ts",
-            "detach.test.ts"
-          ]
+          "source": null,
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#429 AC2.3",
           "case": "Claude Code 關閉後，已分離任務能完成或留下可恢復狀態",
           "verdict": "unknown",
-          "basis": "兩項分離啟動回執各有不同 ID，父行程退出後子行程保留鎖及狀態。。舊證據不足以推論現版此情境，見本列差異與缺口。 待驗 Claude Code 關閉後，已分離任務能完成或留下可恢復狀態",
+          "basis": "427-background-b501.json claude，來源 e20270fd98e9671e6bbec062ebd58886b53f3e44。UTC 開始 2026-12-26T10:25:00.698Z，hostStreamEnd 2026-12-26T10:25:10.011697+00:00，派工 2026-12-26T10:25:38.552Z, 2026-12-26T10:25:38.564Z, 2026-12-26T10:26:36.558Z，結束 2026-12-26T10:29:14.113Z。單一 Run，sameID=true、completed、deliverable。僅證明末輸出後持續工作，缺正常退出時點。",
           "baseline": "pass",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-launch.test.ts",
-            "detach.test.ts"
-          ]
+          "source": null,
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         }
       ],
       "evidence": [
         "兩項分離啟動回執各有不同 ID，父行程退出後子行程保留鎖及狀態。",
-        "launch.mjs:155 detached，src/detach.ts toReceipt 對應 ID。test/detach.test.ts 使用 fake-claude，父程序退出測試不能分別證明 Codex、Claude Code 實際關閉。"
+        "launch.mjs:155 detached，src/detach.ts toReceipt 對應 ID。test/detach.test.ts 使用 fake-claude，父程序退出測試不能分別證明 Codex、Claude Code 實際關閉。",
+        "427-background-b501.json scope 記述非互動 Host 取得回執後結束，實際觀測界線是末筆輸出檔時間。monitor.json #429 AC2 明示 hostStreamEnd 無法證明進程退出。每端各一個 Run，不能用這兩筆取代同時兩項提交測試。"
       ],
-      "gap": "請外層先查既有雙 Host 關閉證據，缺時各自於隔離同包驗證分離後關閉 Host，原 ID 可完成或可恢復。"
+      "gap": "請外層對照兩端非互動 Host 正常退出時點及原 Run 後續派工或完成時間，缺紀錄再於隔離同包補驗。無需強制終止。",
+      "rowTests": [
+        "lyceum-skill-launch.test.ts",
+        "detach.test.ts"
+      ]
     },
     {
       "index": 70,
@@ -2320,10 +2361,8 @@
           "basis": "執行中僅查詢，未完成須確認恢復，追加需求保持原 ID，歧義不派工。",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-launch.test.ts",
-            "detach.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#429 AC3.2",
@@ -2332,10 +2371,8 @@
           "basis": "執行中僅查詢，未完成須確認恢復，追加需求保持原 ID，歧義不派工。",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-launch.test.ts",
-            "detach.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#429 AC3.3",
@@ -2344,10 +2381,8 @@
           "basis": "執行中僅查詢，未完成須確認恢復，追加需求保持原 ID，歧義不派工。",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-launch.test.ts",
-            "detach.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#429 AC3.4",
@@ -2356,17 +2391,19 @@
           "basis": "執行中僅查詢，未完成須確認恢復，追加需求保持原 ID，歧義不派工。",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-launch.test.ts",
-            "detach.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         }
       ],
       "evidence": [
         "執行中僅查詢，未完成須確認恢復，追加需求保持原 ID，歧義不派工。",
         "launch.mjs:376–412 先辨識狀態，未完成需確認，local-receipt 不得混追加。一般同 ID 追加分支未改。"
       ],
-      "gap": ""
+      "gap": "",
+      "rowTests": [
+        "lyceum-skill-launch.test.ts",
+        "detach.test.ts"
+      ]
     },
     {
       "index": 71,
@@ -2386,10 +2423,8 @@
           "basis": "回執遺失先回查，核對未重開、日誌與取消資訊。",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-launch.test.ts",
-            "detach.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#429 AC4.2",
@@ -2398,17 +2433,19 @@
           "basis": "回執遺失先回查，核對未重開、日誌與取消資訊。",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-launch.test.ts",
-            "detach.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         }
       ],
       "evidence": [
         "回執遺失先回查，核對未重開、日誌與取消資訊。",
         "launch.mjs:181 與 detach.ts toReceipt。模擬缺啟動回執符合題意，與 timeout-receipt.ts 的已停 Solo 驗證回執不同。"
       ],
-      "gap": ""
+      "gap": "",
+      "rowTests": [
+        "lyceum-skill-launch.test.ts",
+        "detach.test.ts"
+      ]
     },
     {
       "index": 72,
@@ -2428,10 +2465,8 @@
           "basis": "文字需求及多行規格檔用隔離測試回執、逐位元組核對。候選包透過 gh 讀取 [#429 實際來源](427-extra-08b.json)，與凍結本文一致。拒絕存取及無 AC 以模擬 gh 測試，未冒充雙端實機派工。",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-launch.test.ts",
-            "lyceum-skill-issue.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#429 AC5.2",
@@ -2440,10 +2475,8 @@
           "basis": "文字需求及多行規格檔用隔離測試回執、逐位元組核對。候選包透過 gh 讀取 [#429 實際來源](427-extra-08b.json)，與凍結本文一致。拒絕存取及無 AC 以模擬 gh 測試，未冒充雙端實機派工。",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-launch.test.ts",
-            "lyceum-skill-issue.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#429 AC5.3",
@@ -2452,10 +2485,8 @@
           "basis": "文字需求及多行規格檔用隔離測試回執、逐位元組核對。候選包透過 gh 讀取 [#429 實際來源](427-extra-08b.json)，與凍結本文一致。拒絕存取及無 AC 以模擬 gh 測試，未冒充雙端實機派工。",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-launch.test.ts",
-            "lyceum-skill-issue.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#429 AC5.4",
@@ -2464,17 +2495,19 @@
           "basis": "文字需求及多行規格檔用隔離測試回執、逐位元組核對。候選包透過 gh 讀取 [#429 實際來源](427-extra-08b.json)，與凍結本文一致。拒絕存取及無 AC 以模擬 gh 測試，未冒充雙端實機派工。",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-launch.test.ts",
-            "lyceum-skill-issue.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         }
       ],
       "evidence": [
         "文字需求及多行規格檔用隔離測試回執、逐位元組核對。候選包透過 gh 讀取 [#429 實際來源](427-extra-08b.json)，與凍結本文一致。拒絕存取及無 AC 以模擬 gh 測試，未冒充雙端實機派工。",
         "launch.mjs readTask、issue.mjs tree。427-extra-08b.json matchedFrozenBody=true，只證明 gh 讀取，拒絕案例依隔離測試。"
       ],
-      "gap": ""
+      "gap": "",
+      "rowTests": [
+        "lyceum-skill-launch.test.ts",
+        "lyceum-skill-issue.test.ts"
+      ]
     },
     {
       "index": 73,
@@ -2494,11 +2527,8 @@
           "basis": "核對前後驗收規範及缺少 Team、推送、開 PR 授權時的限制。",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-entry.test.ts",
-            "lyceum-skill-launch.test.ts",
-            "lyceum-skill-issue.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#429 AC6.2",
@@ -2507,11 +2537,8 @@
           "basis": "核對前後驗收規範及缺少 Team、推送、開 PR 授權時的限制。",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-entry.test.ts",
-            "lyceum-skill-launch.test.ts",
-            "lyceum-skill-issue.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#429 AC6.3",
@@ -2520,11 +2547,8 @@
           "basis": "核對前後驗收規範及缺少 Team、推送、開 PR 授權時的限制。",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-entry.test.ts",
-            "lyceum-skill-launch.test.ts",
-            "lyceum-skill-issue.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         },
         {
           "id": "#429 AC6.4",
@@ -2533,18 +2557,20 @@
           "basis": "核對前後驗收規範及缺少 Team、推送、開 PR 授權時的限制。",
           "baseline": "pass",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "tests": [
-            "lyceum-skill-entry.test.ts",
-            "lyceum-skill-launch.test.ts",
-            "lyceum-skill-issue.test.ts"
-          ]
+          "tests": [],
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
         }
       ],
       "evidence": [
         "核對前後驗收規範及缺少 Team、推送、開 PR 授權時的限制。",
         "SKILL.md:35 要求遵循驗收規範，分別取得 Team、推送及 PR 授權。launch.mjs:341 在派工前拒絕未授權 Team。"
       ],
-      "gap": ""
+      "gap": "",
+      "rowTests": [
+        "lyceum-skill-entry.test.ts",
+        "lyceum-skill-launch.test.ts",
+        "lyceum-skill-issue.test.ts"
+      ]
     }
   ]
 }

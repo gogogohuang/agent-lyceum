@@ -4,7 +4,7 @@
   "matrix": "427-acceptance.json",
   "snapshot": "924ad3f",
   "scope": "逐案功能證據。pass 含沿用，非同版最終交付。測試替身限於分支、保護及路徑檢查，不代替雙 Host。未執行發布、Host、舊 Run 或全套回歸。",
-  "review": "依交接已審 085ae58、2bc59a3、991ba4b，未另收審查原件，不重審。報告待獨立核對。",
+  "review": "依交接已審 085ae58、2bc59a3、991ba4b，未另收審查原件，不重審。R1 修訂後待合併複審。",
   "checks": [
     "git diff --stat 991ba4b 無差異。git diff --check b501e82 991ba4b 退出 0。10 檔含 docs/commands 雙語、skills/lyceum/references/resume.md、src/{schema,process-runner,timeout-receipt}.ts 與四測試。0 停用 wake 計時，預設與正值分支保留。新回執覆蓋重試與 partial，驗證及獨審仍必要。",
     "Node v22.23.4。node scripts/skill-release.mjs --dry-run 退出 0。git ls-tree v0.84.0 skills/lyceum 空。node scripts/skill-release.mjs --version 0.85.0 僅檢查，預期退出 1，Skill release: Cannot publish prerelease Skill to latest。package.json 0.84.0，Skill 1.0.0-rc.1。",
@@ -13,7 +13,7 @@
     "git diff 36c6089 991ba4b -- skills/lyceum/scripts/launch.mjs 僅 local-receipt。git diff 08b98a2 991ba4b -- scripts cli.ts 無差異。git diff f8b7cff 991ba4b -- src/skill.ts skills/lyceum/scripts/{install,auto-update}.mjs 無差異。"
   ],
   "pathCheck": "env -i HOME=\"$PWD/.fixture-does-not-exist\" \"$(command -v node)\" --experimental-strip-types --input-type=module <<'JS'\nimport assert from 'node:assert/strict'\nimport {configRoot,resolveHome,homePaths,projectPaths} from './src/paths.ts'\nconst e=process.env,h=e.HOME\ne.AGENT_LYCEUM_HOME=h+'/old'\nassert.equal(resolveHome(),h+'/.local/share/agent-lyceum')\nassert.equal(configRoot(),h+'/.config/agent-lyceum')\ne.AGENT_LYCEUM_CONFIG_HOME=h+'/c';e.AGENT_LYCEUM_DATA_HOME=h+'/d'\nconst d=resolveHome(),p=projectPaths(d,'p')\nassert.equal(d,h+'/d')\nassert.equal(homePaths(d).globalConfig,h+'/c/preferences.yaml')\nassert.equal(p.config,h+'/c/projects/p/project.yaml')\nassert.equal(p.runs,d+'/projects/p/runs')\nassert.equal(p.taskMemory,d+'/projects/p/task-memory')\nfor(const x of ['old','old/a','agent-lyceum-config','agent-lyceum-config/a','c','c/a',''])assert.throws(()=>resolveHome(h+'/'+x),/separate/)\ne.AGENT_LYCEUM_CONFIG_HOME=h+'/old/c';assert.throws(()=>resolveHome(),/legacy/)\nconsole.log('7 path assertions + 8 refusals passed')\nJS",
-  "external": "外層先對帳 pending 991 回歸，提供最終同包版本、來源、SHA256、CI 與兩端各 Solo/Team 獨立起點、授權、去識別 Run、前後檔案與 Web 回執。正式 npm 另候授權。各列 gap 為補驗清單。",
+  "external": "991ba4b 仍需 npm run typecheck、npm run lint、npm test 三命令回執與同版 CI。請外層核對實包檔本身的雜湊及雙端各 Solo/Team 獨立起點、授權、去識別 Run、前後檔案與 Web 回執。正式 npm 另候授權。各列 gap 為補驗清單。",
   "rows": [
     {
       "index": 15,
@@ -29,9 +29,13 @@
           "case": "Codex 單端自動偵測並以 npx agent-lyceum@latest skill install 安裝",
           "verdict": "unknown",
           "basis": "僅在已有 Claude 時加入 Codex，未測單端偵測或 npx @latest。",
-          "source": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
+          "source": null,
           "baseline": "unknown",
-          "required": "Codex 單端自動偵測並以 npx agent-lyceum@latest skill install 安裝"
+          "required": "Codex 單端自動偵測並以 npx agent-lyceum@latest skill install 安裝",
+          "matrixSource": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
+          "tests": [
+            "lyceum-skill-npm.test.ts :: detects none, one and both without executing a Host, then updates installed targets only"
+          ]
         },
         {
           "id": "#427 AC15.2",
@@ -39,7 +43,11 @@
           "verdict": "pass",
           "basis": "427-npx-d9e.json · 隔離候選包預驗",
           "source": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
+          "tests": [
+            "lyceum-skill-install.test.ts :: skill installer on codex installs an exact copy with a manifest, and a second install changes nothing"
+          ]
         },
         {
           "id": "#427 AC15.3",
@@ -47,7 +55,11 @@
           "verdict": "pass",
           "basis": "427-npx-d9e.json · 隔離候選包預驗",
           "source": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
+          "tests": [
+            "lyceum-skill-npm.test.ts :: detects none, one and both without executing a Host, then updates installed targets only"
+          ]
         },
         {
           "id": "#427 AC15.4",
@@ -55,7 +67,11 @@
           "verdict": "pass",
           "basis": "427-npx-d9e.json · 隔離候選包預驗",
           "source": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
+          "tests": [
+            "lyceum-skill-install.test.ts :: skill installer on codex installs an exact copy with a manifest, and a second install changes nothing"
+          ]
         },
         {
           "id": "#427 AC15.5",
@@ -63,16 +79,24 @@
           "verdict": "pass",
           "basis": "427-npx-d9e.json · 隔離候選包預驗",
           "source": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
+          "tests": [
+            "lyceum-skill-install.test.ts :: skill installer on codex installs an exact copy with a manifest, and a second install changes nothing"
+          ]
         },
         {
           "id": "#427 AC15.6",
           "case": "Claude Code 單端自動偵測並以 npx agent-lyceum@latest skill install 安裝",
           "verdict": "unknown",
           "basis": "僅放入模擬 claude 時原始碼 CLI 成功且未建 Codex 目錄，未跑 npx @latest。",
-          "source": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
+          "source": null,
           "baseline": "unknown",
-          "required": "Claude Code 單端自動偵測並以 npx agent-lyceum@latest skill install 安裝"
+          "required": "Claude Code 單端自動偵測並以 npx agent-lyceum@latest skill install 安裝",
+          "matrixSource": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
+          "tests": [
+            "lyceum-skill-npm.test.ts :: detects none, one and both without executing a Host, then updates installed targets only"
+          ]
         },
         {
           "id": "#427 AC15.7",
@@ -80,7 +104,11 @@
           "verdict": "pass",
           "basis": "427-npx-d9e.json · 隔離候選包預驗",
           "source": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
+          "tests": [
+            "lyceum-skill-install.test.ts :: skill installer on claude installs an exact copy with a manifest, and a second install changes nothing"
+          ]
         },
         {
           "id": "#427 AC15.8",
@@ -88,7 +116,11 @@
           "verdict": "pass",
           "basis": "427-npx-d9e.json · 隔離候選包預驗",
           "source": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
+          "tests": [
+            "lyceum-skill-npm.test.ts :: detects none, one and both without executing a Host, then updates installed targets only"
+          ]
         },
         {
           "id": "#427 AC15.9",
@@ -96,7 +128,11 @@
           "verdict": "pass",
           "basis": "427-npx-d9e.json · 隔離候選包預驗",
           "source": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
+          "tests": [
+            "lyceum-skill-install.test.ts :: skill installer on claude installs an exact copy with a manifest, and a second install changes nothing"
+          ]
         },
         {
           "id": "#427 AC15.10",
@@ -104,7 +140,11 @@
           "verdict": "pass",
           "basis": "427-npx-d9e.json · 隔離候選包預驗",
           "source": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
+          "tests": [
+            "lyceum-skill-install.test.ts :: skill installer on claude installs an exact copy with a manifest, and a second install changes nothing"
+          ]
         },
         {
           "id": "#427 AC15.11",
@@ -112,20 +152,36 @@
           "verdict": "pass",
           "basis": "427-npx-d9e.json · 隔離候選包預驗",
           "source": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
+          "tests": [
+            "lyceum-skill-npm.test.ts :: detects none, one and both without executing a Host, then updates installed targets only"
+          ]
         }
       ],
-      "evidence": {
-        "matrixRow": "#427 AC15",
-        "source": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
-        "method": "雙 Host 隔離實測，核對輸出與檔案",
-        "files": [
-          "427-npx-d9e.json",
-          "427-preflight-f8.json"
-        ],
-        "applicability": "src/skill.ts 按 PATH 或 --host 選端，f8b7cff 之後安裝器未變。保留隔離安裝結果，偵測替身只佐證分支。"
-      },
-      "gap": "兩個獨立單端起點以正式 @latest 實裝。"
+      "evidence": [
+        {
+          "matrixRow": "#427 AC15",
+          "source": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
+          "method": "雙 Host 隔離實測，核對輸出與檔案",
+          "files": [
+            "427-npx-d9e.json",
+            "427-preflight-f8.json"
+          ],
+          "applicability": "src/skill.ts 按 PATH 或 --host 選端，f8b7cff 之後安裝器未變。保留隔離安裝結果，偵測替身只佐證分支。"
+        },
+        {
+          "source": "991ba4bad84401cbfa144ca6068a03eade95a729",
+          "files": [
+            "monitor.json",
+            "991ba4b.manifest",
+            "routes-991ba4.json"
+          ],
+          "basis": "monitor991 的專案 Skill 安裝檢查移除退出 0，兩端目錄已移除，Config/Data 標記保留。未證明實機啟動、重裝更新、正式來源或全部設定與舊根保全。"
+        }
+      ],
+      "gap": "兩個獨立單端起點以正式 @latest 實裝。",
+      "baseline": "unknown"
     },
     {
       "index": 16,
@@ -141,27 +197,40 @@
           "case": "Codex npx agent-lyceum@latest skill update 更新已安裝 Skill 本體",
           "verdict": "unknown",
           "basis": "安裝器更新 SKILL.md、VERSION 及參考檔後比對副本，未以 npx @latest skill update 執行。",
-          "source": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
+          "source": null,
           "baseline": "unknown",
-          "required": "Codex npx agent-lyceum@latest skill update 更新已安裝 Skill 本體"
+          "required": "Codex npx agent-lyceum@latest skill update 更新已安裝 Skill 本體",
+          "matrixSource": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
+          "tests": [
+            "lyceum-skill-install.test.ts :: skill installer on codex updates, drops files the new version no longer has, and can go back"
+          ]
         },
         {
           "id": "#427 AC16.2",
           "case": "Codex 指定 --host codex 僅更新本端 Skill",
           "verdict": "unknown",
           "basis": "427-update-ea82.json · 指定端成功更新並顯示版本，另一端雜湊及時間戳不變。僅合成穩定版本，實際 RC 依政策拒絕更新，正式實測待驗。",
-          "source": "ea82358d3552f0dcc4cc7eaaf538bd9f96a4ed9b",
+          "source": null,
           "baseline": "unknown",
-          "required": "Codex 指定 --host codex 僅更新本端 Skill"
+          "required": "Codex 指定 --host codex 僅更新本端 Skill",
+          "matrixSource": "ea82358d3552f0dcc4cc7eaaf538bd9f96a4ed9b",
+          "tests": [
+            "lyceum-skill-install.test.ts :: skill installer on codex updates, drops files the new version no longer has, and can go back",
+            "lyceum-skill-npm.test.ts :: detects none, one and both without executing a Host, then updates installed targets only"
+          ]
         },
         {
           "id": "#427 AC16.3",
           "case": "Codex 顯示更新前後 Skill 與 npm 套件版本",
           "verdict": "unknown",
           "basis": "427-update-ea82.json · 指定端成功更新並顯示版本，另一端雜湊及時間戳不變。僅合成穩定版本，實際 RC 依政策拒絕更新，正式實測待驗。",
-          "source": "ea82358d3552f0dcc4cc7eaaf538bd9f96a4ed9b",
+          "source": null,
           "baseline": "unknown",
-          "required": "Codex 顯示更新前後 Skill 與 npm 套件版本"
+          "required": "Codex 顯示更新前後 Skill 與 npm 套件版本",
+          "matrixSource": "ea82358d3552f0dcc4cc7eaaf538bd9f96a4ed9b",
+          "tests": [
+            "lyceum-skill-install.test.ts :: skill installer on codex updates, drops files the new version no longer has, and can go back"
+          ]
         },
         {
           "id": "#427 AC16.4",
@@ -169,7 +238,11 @@
           "verdict": "pass",
           "basis": "427-npx-d9e.json · 隔離候選包預驗",
           "source": "d9e6908eaa5a94374f2e7cfc71b6f6dc86dcd6b6",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "d9e6908eaa5a94374f2e7cfc71b6f6dc86dcd6b6",
+          "tests": [
+            "lyceum-skill-npm.test.ts :: detects none, one and both without executing a Host, then updates installed targets only"
+          ]
         },
         {
           "id": "#427 AC16.5",
@@ -177,34 +250,51 @@
           "verdict": "pass",
           "basis": "427-npx-d9e.json · 隔離候選包預驗",
           "source": "d9e6908eaa5a94374f2e7cfc71b6f6dc86dcd6b6",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "d9e6908eaa5a94374f2e7cfc71b6f6dc86dcd6b6",
+          "tests": [
+            "lyceum-skill-install.test.ts :: skill installer on codex removes only its own folder and leaves other skills and host settings"
+          ]
         },
         {
           "id": "#427 AC16.6",
           "case": "Claude Code npx agent-lyceum@latest skill update 更新已安裝 Skill 本體",
           "verdict": "unknown",
           "basis": "安裝器更新 SKILL.md、VERSION 及參考檔後比對副本，未以 npx @latest skill update 執行。",
-          "source": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
+          "source": null,
           "baseline": "unknown",
-          "required": "Claude Code npx agent-lyceum@latest skill update 更新已安裝 Skill 本體"
+          "required": "Claude Code npx agent-lyceum@latest skill update 更新已安裝 Skill 本體",
+          "matrixSource": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
+          "tests": [
+            "lyceum-skill-install.test.ts :: skill installer on claude updates, drops files the new version no longer has, and can go back"
+          ]
         },
         {
           "id": "#427 AC16.7",
           "case": "Claude Code 指定 --host claude 僅更新本端 Skill",
           "verdict": "unknown",
           "basis": "427-update-ea82.json · 指定端成功更新並顯示版本，另一端雜湊及時間戳不變。僅合成穩定版本，實際 RC 依政策拒絕更新，正式實測待驗。",
-          "source": "ea82358d3552f0dcc4cc7eaaf538bd9f96a4ed9b",
+          "source": null,
           "baseline": "unknown",
-          "required": "Claude Code 指定 --host claude 僅更新本端 Skill"
+          "required": "Claude Code 指定 --host claude 僅更新本端 Skill",
+          "matrixSource": "ea82358d3552f0dcc4cc7eaaf538bd9f96a4ed9b",
+          "tests": [
+            "lyceum-skill-install.test.ts :: skill installer on claude updates, drops files the new version no longer has, and can go back",
+            "lyceum-skill-npm.test.ts :: detects none, one and both without executing a Host, then updates installed targets only"
+          ]
         },
         {
           "id": "#427 AC16.8",
           "case": "Claude Code 顯示更新前後 Skill 與 npm 套件版本",
           "verdict": "unknown",
           "basis": "427-update-ea82.json · 指定端成功更新並顯示版本，另一端雜湊及時間戳不變。僅合成穩定版本，實際 RC 依政策拒絕更新，正式實測待驗。",
-          "source": "ea82358d3552f0dcc4cc7eaaf538bd9f96a4ed9b",
+          "source": null,
           "baseline": "unknown",
-          "required": "Claude Code 顯示更新前後 Skill 與 npm 套件版本"
+          "required": "Claude Code 顯示更新前後 Skill 與 npm 套件版本",
+          "matrixSource": "ea82358d3552f0dcc4cc7eaaf538bd9f96a4ed9b",
+          "tests": [
+            "lyceum-skill-install.test.ts :: skill installer on claude updates, drops files the new version no longer has, and can go back"
+          ]
         },
         {
           "id": "#427 AC16.9",
@@ -212,7 +302,11 @@
           "verdict": "pass",
           "basis": "427-npx-d9e.json · 隔離候選包預驗",
           "source": "d9e6908eaa5a94374f2e7cfc71b6f6dc86dcd6b6",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "d9e6908eaa5a94374f2e7cfc71b6f6dc86dcd6b6",
+          "tests": [
+            "lyceum-skill-npm.test.ts :: detects none, one and both without executing a Host, then updates installed targets only"
+          ]
         },
         {
           "id": "#427 AC16.10",
@@ -220,21 +314,37 @@
           "verdict": "pass",
           "basis": "427-npx-d9e.json · 隔離候選包預驗",
           "source": "d9e6908eaa5a94374f2e7cfc71b6f6dc86dcd6b6",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "d9e6908eaa5a94374f2e7cfc71b6f6dc86dcd6b6",
+          "tests": [
+            "lyceum-skill-npm.test.ts :: reports missing or foreign targets and never replaces foreign content"
+          ]
         }
       ],
-      "evidence": {
-        "matrixRow": "#427 AC16",
-        "source": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
-        "method": "雙 Host 隔離實測，核對輸出與檔案",
-        "files": [
-          "427-npx-d9e.json",
-          "427-npx-f8.json",
-          "427-update-ea82.json"
-        ],
-        "applicability": "src/skill.ts 分列來源與執行 npm 版，f8b7cff 已複驗同版及未安裝。ea82358 RC 拒絕升級，正例為合成穩定版。"
-      },
-      "gap": "正式來源逐端指定升級，比對兩端 Skill 雜湊及雙版本輸出。"
+      "evidence": [
+        {
+          "matrixRow": "#427 AC16",
+          "source": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
+          "method": "雙 Host 隔離實測，核對輸出與檔案",
+          "files": [
+            "427-npx-d9e.json",
+            "427-npx-f8.json",
+            "427-update-ea82.json"
+          ],
+          "applicability": "src/skill.ts 分列來源與執行 npm 版，f8b7cff 已複驗同版及未安裝。ea82358 RC 拒絕升級，正例為合成穩定版。"
+        },
+        {
+          "source": "991ba4bad84401cbfa144ca6068a03eade95a729",
+          "files": [
+            "monitor.json",
+            "991ba4b.manifest",
+            "routes-991ba4.json"
+          ],
+          "basis": "monitor991 的專案 Skill 安裝檢查移除退出 0，兩端目錄已移除，Config/Data 標記保留。未證明實機啟動、重裝更新、正式來源或全部設定與舊根保全。"
+        }
+      ],
+      "gap": "正式來源逐端指定升級，比對兩端 Skill 雜湊及雙版本輸出。",
+      "baseline": "unknown"
     },
     {
       "index": 17,
@@ -251,43 +361,64 @@
           "verdict": "pass",
           "basis": "427-npx-d9e.json · 隔離候選包預驗",
           "source": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
+          "tests": []
         },
         {
           "id": "#427 AC17.2",
           "case": "Codex 外層啟動下次新任務前自動檢查並套用可信 npm 來源的較新穩定版 Skill",
           "verdict": "unknown",
           "basis": "模擬 npm 下直接呼叫 beforeRun 可升至 1.1.0 並載入新模組，另測拒絕 beta，未驗證外層新任務自動觸發及實際來源。",
-          "source": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
+          "source": null,
           "baseline": "unknown",
-          "required": "Codex 外層啟動下次新任務前自動檢查並套用可信 npm 來源的較新穩定版 Skill"
+          "required": "Codex 外層啟動下次新任務前自動檢查並套用可信 npm 來源的較新穩定版 Skill",
+          "matrixSource": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
+          "tests": [
+            "lyceum-skill-bootstrap.test.ts :: checks the isolated package only when enabled and loads the updated module",
+            "lyceum-skill-npm.test.ts :: accepts newer stable versions only and leaves local edits intact"
+          ]
         },
         {
           "id": "#427 AC17.3",
           "case": "Codex 停用後新任務不自動更新，重新啟用後恢復",
           "verdict": "unknown",
           "basis": "直接呼叫 beforeRun 時設 0 無 npm 紀錄，改 1 可升版，未經新任務啟動流程驗證開關。",
-          "source": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
+          "source": null,
           "baseline": "unknown",
-          "required": "Codex 停用後新任務不自動更新，重新啟用後恢復"
+          "required": "Codex 停用後新任務不自動更新，重新啟用後恢復",
+          "matrixSource": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
+          "tests": [
+            "lyceum-skill-bootstrap.test.ts :: checks the isolated package only when enabled and loads the updated module"
+          ]
         },
         {
           "id": "#427 AC17.4",
           "case": "Codex 唯讀查詢與 worker 不觸發更新或改寫",
           "verdict": "unknown",
           "basis": "查詢拒絕寫入命令，worker 在 npm 前遭拒，未監測本端唯讀與 worker 路徑是否呼叫更新或改寫 Skill。",
-          "source": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
+          "source": null,
           "baseline": "unknown",
-          "required": "Codex 唯讀查詢與 worker 不觸發更新或改寫"
+          "required": "Codex 唯讀查詢與 worker 不觸發更新或改寫",
+          "matrixSource": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
+          "tests": [
+            "lyceum-skill-query.test.ts :: read-only skill queries does not guess project or accept writes",
+            "lyceum-skill-bootstrap.test.ts :: refuses worker markers, target aliases, cancellation and untrusted sources before npm"
+          ]
         },
         {
           "id": "#427 AC17.5",
           "case": "Codex 既有 Run 執行及續作不觸發更新或改寫，進行中任務不受干擾",
           "verdict": "unknown",
           "basis": "執行中或等待中未另啟程序，完成後以原 ID 續作，未監測更新呼叫或 Skill 寫入。",
-          "source": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
+          "source": null,
           "baseline": "unknown",
-          "required": "Codex 既有 Run 執行及續作不觸發更新或改寫，進行中任務不受干擾"
+          "required": "Codex 既有 Run 執行及續作不觸發更新或改寫，進行中任務不受干擾",
+          "matrixSource": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
+          "tests": [
+            "lyceum-skill-launch.test.ts :: launch.mjs resume (B-AC3, AB-L5) a running or waiting run is only reported",
+            "lyceum-skill-launch.test.ts :: launch.mjs resume (B-AC3, AB-L5) reopens a finished run under the same id with the follow-up, with and without the core receipt"
+          ]
         },
         {
           "id": "#427 AC17.6",
@@ -295,56 +426,84 @@
           "verdict": "pass",
           "basis": "427-npx-d9e.json · 隔離候選包預驗",
           "source": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
+          "tests": []
         },
         {
           "id": "#427 AC17.7",
           "case": "Claude Code 外層啟動下次新任務前自動檢查並套用可信 npm 來源的較新穩定版 Skill",
           "verdict": "unknown",
           "basis": "未見 Claude 外層新任務啟動前自動檢查可信 npm 來源並套用穩定版的斷言。",
-          "source": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
+          "source": null,
           "baseline": "unknown",
-          "required": "Claude Code 外層啟動下次新任務前自動檢查並套用可信 npm 來源的較新穩定版 Skill"
+          "required": "Claude Code 外層啟動下次新任務前自動檢查並套用可信 npm 來源的較新穩定版 Skill",
+          "matrixSource": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
+          "tests": []
         },
         {
           "id": "#427 AC17.8",
           "case": "Claude Code 停用後新任務不自動更新，重新啟用後恢復",
           "verdict": "unknown",
           "basis": "未見 Claude 在停用及重新啟用後分別啟動新任務並核對更新行為。",
-          "source": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
+          "source": null,
           "baseline": "unknown",
-          "required": "Claude Code 停用後新任務不自動更新，重新啟用後恢復"
+          "required": "Claude Code 停用後新任務不自動更新，重新啟用後恢復",
+          "matrixSource": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
+          "tests": []
         },
         {
           "id": "#427 AC17.9",
           "case": "Claude Code 唯讀查詢與 worker 不觸發更新或改寫",
           "verdict": "unknown",
           "basis": "查詢拒絕寫入命令，worker 在 npm 前遭拒，未監測本端唯讀與 worker 路徑是否呼叫更新或改寫 Skill。",
-          "source": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
+          "source": null,
           "baseline": "unknown",
-          "required": "Claude Code 唯讀查詢與 worker 不觸發更新或改寫"
+          "required": "Claude Code 唯讀查詢與 worker 不觸發更新或改寫",
+          "matrixSource": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
+          "tests": [
+            "lyceum-skill-query.test.ts :: read-only skill queries does not guess project or accept writes",
+            "lyceum-skill-bootstrap.test.ts :: refuses worker markers, target aliases, cancellation and untrusted sources before npm"
+          ]
         },
         {
           "id": "#427 AC17.10",
           "case": "Claude Code 既有 Run 執行及續作不觸發更新或改寫，進行中任務不受干擾",
           "verdict": "unknown",
           "basis": "執行中或等待中未另啟程序，完成後以原 ID 續作，未監測更新呼叫或 Skill 寫入。",
-          "source": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
+          "source": null,
           "baseline": "unknown",
-          "required": "Claude Code 既有 Run 執行及續作不觸發更新或改寫，進行中任務不受干擾"
+          "required": "Claude Code 既有 Run 執行及續作不觸發更新或改寫，進行中任務不受干擾",
+          "matrixSource": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
+          "tests": [
+            "lyceum-skill-launch.test.ts :: launch.mjs resume (B-AC3, AB-L5) a running or waiting run is only reported",
+            "lyceum-skill-launch.test.ts :: launch.mjs resume (B-AC3, AB-L5) reopens a finished run under the same id with the follow-up, with and without the core receipt"
+          ]
         }
       ],
-      "evidence": {
-        "matrixRow": "#427 AC17",
-        "source": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
-        "method": "雙 Host 隔離實測，核對輸出與檔案",
-        "files": [
-          "427-npx-d9e.json",
-          "427-preflight-f8.json"
-        ],
-        "applicability": "auto-update.mjs 的受管檢查與 registryInstaller 未改。模擬 registry 只驗流程，不能證明 Host 重載。"
-      },
-      "gap": "兩端新任務前可信穩定版更新及載入，停用／重啟、查詢、worker、續作與在途不寫。"
+      "evidence": [
+        {
+          "matrixRow": "#427 AC17",
+          "source": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
+          "method": "雙 Host 隔離實測，核對輸出與檔案",
+          "files": [
+            "427-npx-d9e.json",
+            "427-preflight-f8.json"
+          ],
+          "applicability": "auto-update.mjs 的受管檢查與 registryInstaller 未改。模擬 registry 只驗流程，不能證明 Host 重載。"
+        },
+        {
+          "source": "991ba4bad84401cbfa144ca6068a03eade95a729",
+          "files": [
+            "monitor.json",
+            "991ba4b.manifest",
+            "routes-991ba4.json"
+          ],
+          "basis": "monitor991 的專案 Skill 安裝檢查移除退出 0，兩端目錄已移除，Config/Data 標記保留。未證明實機啟動、重裝更新、正式來源或全部設定與舊根保全。"
+        }
+      ],
+      "gap": "兩端新任務前可信穩定版更新及載入，停用／重啟、查詢、worker、續作與在途不寫。",
+      "baseline": "unknown"
     },
     {
       "index": 18,
@@ -361,7 +520,9 @@
           "verdict": "pass",
           "basis": "兩端實包測試共十組，包含本機修改、中斷復原及四路同時更新。新版使用模擬穩定版，離線由單元測試模擬。",
           "source": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
+          "tests": []
         },
         {
           "id": "#427 AC18.2",
@@ -369,7 +530,9 @@
           "verdict": "pass",
           "basis": "兩端實包測試共十組，包含本機修改、中斷復原及四路同時更新。新版使用模擬穩定版，離線由單元測試模擬。",
           "source": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
+          "tests": []
         },
         {
           "id": "#427 AC18.3",
@@ -377,7 +540,9 @@
           "verdict": "pass",
           "basis": "兩端實包測試共十組，包含本機修改、中斷復原及四路同時更新。新版使用模擬穩定版，離線由單元測試模擬。",
           "source": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
+          "tests": []
         },
         {
           "id": "#427 AC18.4",
@@ -385,7 +550,9 @@
           "verdict": "pass",
           "basis": "兩端實包測試共十組，包含本機修改、中斷復原及四路同時更新。新版使用模擬穩定版，離線由單元測試模擬。",
           "source": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
+          "tests": []
         },
         {
           "id": "#427 AC18.5",
@@ -393,7 +560,9 @@
           "verdict": "pass",
           "basis": "兩端實包測試共十組，包含本機修改、中斷復原及四路同時更新。新版使用模擬穩定版，離線由單元測試模擬。",
           "source": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
+          "tests": []
         },
         {
           "id": "#427 AC18.6",
@@ -401,17 +570,37 @@
           "verdict": "pass",
           "basis": "兩端實包測試共十組，包含本機修改、中斷復原及四路同時更新。新版使用模擬穩定版，離線由單元測試模擬。",
           "source": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
+          "tests": []
         }
       ],
-      "evidence": {
-        "matrixRow": "#427 AC18",
-        "source": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
-        "method": "兩端實包測試共十組，包含本機修改、中斷復原及四路同時更新。新版使用模擬穩定版，離線由單元測試模擬。",
-        "files": [],
-        "applicability": "install.mjs 的 lock、backup、verifyMoved 和受管目錄防護未改。沿用隔離保護測試，離線注入只驗錯誤處理，真實更新另列 19。"
-      },
-      "gap": ""
+      "evidence": [
+        {
+          "matrixRow": "#427 AC18",
+          "source": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
+          "method": "兩端實包測試共十組，包含本機修改、中斷復原及四路同時更新。新版使用模擬穩定版，離線由單元測試模擬。",
+          "files": [],
+          "applicability": "install.mjs 的 lock、backup、verifyMoved 和受管目錄防護未改。沿用隔離保護測試，離線注入只驗錯誤處理，真實更新另列 19。"
+        },
+        {
+          "source": "991ba4bad84401cbfa144ca6068a03eade95a729",
+          "files": [
+            "monitor.json",
+            "991ba4b.manifest",
+            "routes-991ba4.json"
+          ],
+          "basis": "monitor991 的專案 Skill 安裝檢查移除退出 0，兩端目錄已移除，Config/Data 標記保留。未證明實機啟動、重裝更新、正式來源或全部設定與舊根保全。"
+        }
+      ],
+      "gap": "",
+      "baseline": "pass",
+      "rowTests": [
+        "lyceum-skill-install.test.ts",
+        "lyceum-skill-npm.test.ts",
+        "lyceum-skill-bootstrap.test.ts"
+      ],
+      "rowTestsScope": "矩陣整列測試索引，無逐案映射。"
     },
     {
       "index": 19,
@@ -427,80 +616,100 @@
           "case": "Codex 乾淨單端一行安裝後可觸發，雙端並存與重跑仍可用",
           "verdict": "unknown",
           "basis": "兩端乾淨安裝觸發、並存、手動與自動更新實載、開關及失敗保全，候選與正式各留前後證據。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#427 AC19.2",
           "case": "Codex 手動更新後核對去識別化指令輸出、版本、檔案及設定前後差異",
           "verdict": "unknown",
           "basis": "兩端乾淨安裝觸發、並存、手動與自動更新實載、開關及失敗保全，候選與正式各留前後證據。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#427 AC19.3",
           "case": "Codex v1 Skill 自動更新後實際載入新版，停用與重新啟用生效",
           "verdict": "unknown",
           "basis": "兩端乾淨安裝觸發、並存、手動與自動更新實載、開關及失敗保全，候選與正式各留前後證據。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#427 AC19.4",
           "case": "Codex 本機修改、離線或更新失敗時保留原安裝，唯讀查詢無寫入",
           "verdict": "unknown",
           "basis": "兩端乾淨安裝觸發、並存、手動與自動更新實載、開關及失敗保全，候選與正式各留前後證據。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#427 AC19.5",
           "case": "發布後 Codex 以正式 npm 來源實測安裝、觸發及手動與自動更新，未實測不勾選",
           "verdict": "unknown",
           "basis": "兩端乾淨安裝觸發、並存、手動與自動更新實載、開關及失敗保全，候選與正式各留前後證據。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#427 AC19.6",
           "case": "Claude Code 乾淨單端一行安裝後可觸發，雙端並存與重跑仍可用",
           "verdict": "unknown",
           "basis": "兩端乾淨安裝觸發、並存、手動與自動更新實載、開關及失敗保全，候選與正式各留前後證據。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#427 AC19.7",
           "case": "Claude Code 手動更新後核對去識別化指令輸出、版本、檔案及設定前後差異",
           "verdict": "unknown",
           "basis": "兩端乾淨安裝觸發、並存、手動與自動更新實載、開關及失敗保全，候選與正式各留前後證據。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#427 AC19.8",
           "case": "Claude Code v1 Skill 自動更新後實際載入新版，停用與重新啟用生效",
           "verdict": "unknown",
           "basis": "兩端乾淨安裝觸發、並存、手動與自動更新實載、開關及失敗保全，候選與正式各留前後證據。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#427 AC19.9",
           "case": "Claude Code 本機修改、離線或更新失敗時保留原安裝，唯讀查詢無寫入",
           "verdict": "unknown",
           "basis": "兩端乾淨安裝觸發、並存、手動與自動更新實載、開關及失敗保全，候選與正式各留前後證據。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#427 AC19.10",
           "case": "發布後 Claude Code 以正式 npm 來源實測安裝、觸發及手動與自動更新，未實測不勾選",
           "verdict": "unknown",
           "basis": "兩端乾淨安裝觸發、並存、手動與自動更新實載、開關及失敗保全，候選與正式各留前後證據。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#427 AC19.11",
@@ -508,7 +717,9 @@
           "verdict": "pass",
           "basis": "427-npx-d9e.json · 隔離候選包預驗",
           "source": "d9e6908eaa5a94374f2e7cfc71b6f6dc86dcd6b6",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "d9e6908eaa5a94374f2e7cfc71b6f6dc86dcd6b6",
+          "tests": []
         },
         {
           "id": "#427 AC19.12",
@@ -516,19 +727,33 @@
           "verdict": "pass",
           "basis": "逐檔 node --check skills/lyceum/scripts/*.mjs 共 12 個皆成功。Python 對 docs/lyceum-skill{,.zh-TW}.md 各驗 8 字串通過，含 npx @latest 三操作、兩個 --host、停用開關、rc 版及 worker。另讀 22–35 行確認重載、重新啟用與失敗保護。",
           "source": "991ba4bad84401cbfa144ca6068a03eade95a729",
-          "baseline": "unknown"
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         }
       ],
-      "evidence": {
-        "matrixRow": "#427 AC19",
-        "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-        "method": "雙 Host 隔離實測，核對輸出與檔案",
-        "files": [
-          "427-npx-d9e.json"
-        ],
-        "applicability": "docs/lyceum-skill.md 及中文版 22–35 行，src/skill.ts 無 Host 指引。新版 resume.md 內容有變，必須重取包雜湊。"
-      },
-      "gap": "兩端乾淨安裝觸發、並存、手動與自動更新實載、開關及失敗保全，候選與正式各留前後證據。"
+      "evidence": [
+        {
+          "matrixRow": "#427 AC19",
+          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "method": "雙 Host 隔離實測，核對輸出與檔案",
+          "files": [
+            "427-npx-d9e.json"
+          ],
+          "applicability": "docs/lyceum-skill.md 及中文版 22–35 行，src/skill.ts 無 Host 指引。新版 resume.md 內容有變，必須重取包雜湊。"
+        },
+        {
+          "source": "991ba4bad84401cbfa144ca6068a03eade95a729",
+          "files": [
+            "monitor.json",
+            "991ba4b.manifest",
+            "routes-991ba4.json"
+          ],
+          "basis": "monitor991 的專案 Skill 安裝檢查移除退出 0，兩端目錄已移除，Config/Data 標記保留。未證明實機啟動、重裝更新、正式來源或全部設定與舊根保全。"
+        }
+      ],
+      "gap": "兩端乾淨安裝觸發、並存、手動與自動更新實載、開關及失敗保全，候選與正式各留前後證據。",
+      "baseline": "unknown"
     },
     {
       "index": 20,
@@ -545,7 +770,9 @@
           "verdict": "pass",
           "basis": "比對安裝後 430 個檔案。實際執行公開入口的說明與版本查詢，另 14 組舊指令或未開放操作全數拒絕，空白 HOME 無新增檔案。",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#427 AC20.2",
@@ -553,7 +780,9 @@
           "verdict": "pass",
           "basis": "比對安裝後 430 個檔案。實際執行公開入口的說明與版本查詢，另 14 組舊指令或未開放操作全數拒絕，空白 HOME 無新增檔案。",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#427 AC20.3",
@@ -561,15 +790,19 @@
           "verdict": "pass",
           "basis": "比對安裝後 430 個檔案。實際執行公開入口的說明與版本查詢，另 14 組舊指令或未開放操作全數拒絕，空白 HOME 無新增檔案。",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#427 AC20.4",
           "case": "公開介面保留必要說明與版本查詢",
           "verdict": "pass",
-          "basis": "比對安裝後 430 個檔案。實際執行公開入口的說明與版本查詢，另 14 組舊指令或未開放操作全數拒絕，空白 HOME 無新增檔案。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "pass"
+          "basis": "routes-991ba4.json 安裝比對 432 檔相同。版本 0.84.0 與 help 各退出 0。所有 HOME 檔案數均為 0。",
+          "source": "991ba4bad84401cbfa144ca6068a03eade95a729",
+          "baseline": "pass",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#427 AC20.5",
@@ -577,7 +810,9 @@
           "verdict": "pass",
           "basis": "比對安裝後 430 個檔案。實際執行公開入口的說明與版本查詢，另 14 組舊指令或未開放操作全數拒絕，空白 HOME 無新增檔案。",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#427 AC20.6",
@@ -585,25 +820,128 @@
           "verdict": "pass",
           "basis": "比對安裝後 430 個檔案。實際執行公開入口的說明與版本查詢，另 14 組舊指令或未開放操作全數拒絕，空白 HOME 無新增檔案。",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#427 AC20.7",
           "case": "直接呼叫舊任務或未開放命令遭公開路由拒絕且無啟動或寫入",
           "verdict": "pass",
-          "basis": "比對安裝後 430 個檔案。實際執行公開入口的說明與版本查詢，另 14 組舊指令或未開放操作全數拒絕，空白 HOME 無新增檔案。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "pass"
+          "basis": "routes-991ba4.json 安裝比對 432 檔相同。14 組未開放命令全部退出 2。所有 HOME 檔案數均為 0。",
+          "source": "991ba4bad84401cbfa144ca6068a03eade95a729",
+          "baseline": "pass",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         }
       ],
-      "evidence": {
-        "matrixRow": "#427 AC20",
-        "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-        "method": "比對安裝後 430 個檔案。實際執行公開入口的說明與版本查詢，另 14 組舊指令或未開放操作全數拒絕，空白 HOME 無新增檔案。",
-        "files": [],
-        "applicability": "cli.ts 白名單與 scripts 未改，src/cli.ts 增加內部 local-receipt 與 Team 隔離條件，未新增公開路由。保留非法命令無寫入檢查。"
-      },
-      "gap": ""
+      "evidence": [
+        {
+          "matrixRow": "#427 AC20",
+          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "method": "比對安裝後 430 個檔案。實際執行公開入口的說明與版本查詢，另 14 組舊指令或未開放操作全數拒絕，空白 HOME 無新增檔案。",
+          "files": [],
+          "applicability": "cli.ts 白名單與 scripts 未改，src/cli.ts 增加內部 local-receipt 與 Team 隔離條件，未新增公開路由。保留非法命令無寫入檢查。"
+        },
+        {
+          "source": "991ba4bad84401cbfa144ca6068a03eade95a729",
+          "files": [
+            "monitor.json",
+            "991ba4b.manifest",
+            "routes-991ba4.json"
+          ],
+          "basis": "monitor991 的專案 Skill 安裝檢查移除退出 0，兩端目錄已移除，Config/Data 標記保留。未證明實機啟動、重裝更新、正式來源或全部設定與舊根保全。",
+          "routes": [
+            {
+              "args": "--version",
+              "code": 0,
+              "home_files": 0
+            },
+            {
+              "args": "--help",
+              "code": 0,
+              "home_files": 0
+            },
+            {
+              "args": "init",
+              "code": 2,
+              "home_files": 0
+            },
+            {
+              "args": "project add demo",
+              "code": 2,
+              "home_files": 0
+            },
+            {
+              "args": "run test",
+              "code": 2,
+              "home_files": 0
+            },
+            {
+              "args": "resume original",
+              "code": 2,
+              "home_files": 0
+            },
+            {
+              "args": "status --json",
+              "code": 2,
+              "home_files": 0
+            },
+            {
+              "args": "review submit",
+              "code": 2,
+              "home_files": 0
+            },
+            {
+              "args": "call developer",
+              "code": 2,
+              "home_files": 0
+            },
+            {
+              "args": "eval tasks",
+              "code": 2,
+              "home_files": 0
+            },
+            {
+              "args": "tidy",
+              "code": 2,
+              "home_files": 0
+            },
+            {
+              "args": "doctor",
+              "code": 2,
+              "home_files": 0
+            },
+            {
+              "args": "proposals list",
+              "code": 2,
+              "home_files": 0
+            },
+            {
+              "args": "demo",
+              "code": 2,
+              "home_files": 0
+            },
+            {
+              "args": "skill run",
+              "code": 2,
+              "home_files": 0
+            },
+            {
+              "args": "--home . run test",
+              "code": 2,
+              "home_files": 0
+            }
+          ]
+        }
+      ],
+      "gap": "",
+      "baseline": "pass",
+      "rowTests": [
+        "lyceum-skill-entry.test.ts",
+        "lyceum-skill-npm.test.ts"
+      ],
+      "rowTestsScope": "矩陣整列測試索引，無逐案映射。"
     },
     {
       "index": 21,
@@ -620,57 +958,71 @@
           "verdict": "pass",
           "basis": "427-web-solo-b501.json。實際 setup.apply、launch.run 核對相同專案、Run ID 與 Web。超時後 stopped 和另一個進行中 running 均一致。",
           "source": "b501e82a52c28f6cdd0eb2eb8dc2cda2a0fc3e25",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "b501e82a52c28f6cdd0eb2eb8dc2cda2a0fc3e25",
+          "tests": []
         },
         {
           "id": "#427 AC21.2",
           "case": "Codex 內部續作與查詢回執符合 Web 狀態",
           "verdict": "unknown",
           "basis": "427-resume-085a.json。Codex 追加已接受並保存一次，後續子程序失敗。Web 只在另一次恢復後核對，首次追加時的 Web 狀態仍缺證。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "source": null,
           "baseline": "unknown",
-          "required": "Codex 內部續作與查詢回執符合 Web 狀態"
+          "required": "Codex 內部續作與查詢回執符合 Web 狀態",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#427 AC21.3",
           "case": "Codex 內部審查回執符合 Web 狀態",
           "verdict": "unknown",
           "basis": "兩端逐操作對照 Skill、Web、錯誤及在途無干擾，含新回執路徑。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#427 AC21.4",
           "case": "Codex 內部 Eval 與 Memory 查詢唯讀且回執符合 Web 狀態",
           "verdict": "unknown",
           "basis": " 427-web-ea82.json · 已核對四環境 8 個既有 Run 及查詢前後雜湊。尚缺同版實機續作等證據。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "source": null,
           "baseline": "unknown",
-          "required": "Codex 內部 Eval 與 Memory 查詢唯讀且回執符合 Web 狀態"
+          "required": "Codex 內部 Eval 與 Memory 查詢唯讀且回執符合 Web 狀態",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#427 AC21.5",
           "case": "Codex 內部操作錯誤與 Web 顯示一致",
           "verdict": "unknown",
           "basis": "兩端逐操作對照 Skill、Web、錯誤及在途無干擾，含新回執路徑。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#427 AC21.6",
           "case": "Codex 內部操作不干擾執行中的任務",
           "verdict": "unknown",
           "basis": "兩端逐操作對照 Skill、Web、錯誤及在途無干擾，含新回執路徑。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#427 AC21.7",
           "case": "Claude Code v1 內部初始化與啟動回執符合 Web 狀態",
           "verdict": "unknown",
           "basis": "兩端逐操作對照 Skill、Web、錯誤及在途無干擾，含新回執路徑。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#427 AC21.8",
@@ -678,54 +1030,67 @@
           "verdict": "pass",
           "basis": "427-resume-085a.json。Claude Code Host 取得 b501e82 實包的 Core 恢復回執，原 ID 恢復至 running，Skill 查詢與同一 Web 狀態一致，未重送追加。",
           "source": "b501e82a52c28f6cdd0eb2eb8dc2cda2a0fc3e25",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "b501e82a52c28f6cdd0eb2eb8dc2cda2a0fc3e25",
+          "tests": []
         },
         {
           "id": "#427 AC21.9",
           "case": "Claude Code 內部審查回執符合 Web 狀態",
           "verdict": "unknown",
           "basis": "兩端逐操作對照 Skill、Web、錯誤及在途無干擾，含新回執路徑。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#427 AC21.10",
           "case": "Claude Code 內部 Eval 與 Memory 查詢唯讀且回執符合 Web 狀態",
           "verdict": "unknown",
           "basis": " 427-web-ea82.json · 已核對四環境 8 個既有 Run 及查詢前後雜湊。尚缺同版實機續作等證據。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "source": null,
           "baseline": "unknown",
-          "required": "Claude Code 內部 Eval 與 Memory 查詢唯讀且回執符合 Web 狀態"
+          "required": "Claude Code 內部 Eval 與 Memory 查詢唯讀且回執符合 Web 狀態",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#427 AC21.11",
           "case": "Claude Code 內部操作錯誤與 Web 顯示一致",
           "verdict": "unknown",
           "basis": "兩端逐操作對照 Skill、Web、錯誤及在途無干擾，含新回執路徑。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#427 AC21.12",
           "case": "Claude Code 內部操作不干擾執行中的任務",
           "verdict": "unknown",
           "basis": "兩端逐操作對照 Skill、Web、錯誤及在途無干擾，含新回執路徑。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         }
       ],
-      "evidence": {
-        "matrixRow": "#427 AC21",
-        "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-        "method": "雙 Host 隔離實測，核對輸出與檔案",
-        "files": [
-          "427-resume-085a.json",
-          "427-web-ea82.json",
-          "427-web-solo-b501.json"
-        ],
-        "applicability": "src/cli.ts 的一般啟動不依賴 local-receipt，保留 Codex 啟動對照。085ae58 恢復後 Web 吻合僅限所觀察流程。"
-      },
-      "gap": "兩端逐操作對照 Skill、Web、錯誤及在途無干擾，含新回執路徑。"
+      "evidence": [
+        {
+          "matrixRow": "#427 AC21",
+          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "method": "雙 Host 隔離實測，核對輸出與檔案",
+          "files": [
+            "427-resume-085a.json",
+            "427-web-ea82.json",
+            "427-web-solo-b501.json"
+          ],
+          "applicability": "src/cli.ts 的一般啟動不依賴 local-receipt，保留 Codex 啟動對照。085ae58 恢復後 Web 吻合僅限所觀察流程。"
+        }
+      ],
+      "gap": "兩端逐操作對照 Skill、Web、錯誤及在途無干擾，含新回執路徑。",
+      "baseline": "unknown"
     },
     {
       "index": 22,
@@ -742,7 +1107,9 @@
           "verdict": "pass",
           "basis": "檢查首次加入、僅改 Core、Skill 未升版與缺檔。bash test/release-ci.sh 以替身模擬 Actions、npm 與 GitHub，驗證預發布標籤與 dry-run，退出碼 0。",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#427 AC22.2",
@@ -750,7 +1117,9 @@
           "verdict": "pass",
           "basis": "檢查首次加入、僅改 Core、Skill 未升版與缺檔。bash test/release-ci.sh 以替身模擬 Actions、npm 與 GitHub，驗證預發布標籤與 dry-run，退出碼 0。",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#427 AC22.3",
@@ -758,7 +1127,9 @@
           "verdict": "pass",
           "basis": "檢查首次加入、僅改 Core、Skill 未升版與缺檔。bash test/release-ci.sh 以替身模擬 Actions、npm 與 GitHub，驗證預發布標籤與 dry-run，退出碼 0。",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#427 AC22.4",
@@ -766,7 +1137,9 @@
           "verdict": "pass",
           "basis": "檢查首次加入、僅改 Core、Skill 未升版與缺檔。bash test/release-ci.sh 以替身模擬 Actions、npm 與 GitHub，驗證預發布標籤與 dry-run，退出碼 0。",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#427 AC22.5",
@@ -774,7 +1147,9 @@
           "verdict": "pass",
           "basis": "檢查首次加入、僅改 Core、Skill 未升版與缺檔。bash test/release-ci.sh 以替身模擬 Actions、npm 與 GitHub，驗證預發布標籤與 dry-run，退出碼 0。",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#427 AC22.6",
@@ -782,17 +1157,27 @@
           "verdict": "pass",
           "basis": "檢查首次加入、僅改 Core、Skill 未升版與缺檔。bash test/release-ci.sh 以替身模擬 Actions、npm 與 GitHub，驗證預發布標籤與 dry-run，退出碼 0。",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         }
       ],
-      "evidence": {
-        "matrixRow": "#427 AC22",
-        "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-        "method": "檢查首次加入、僅改 Core、Skill 未升版與缺檔。bash test/release-ci.sh 以替身模擬 Actions、npm 與 GitHub，驗證預發布標籤與 dry-run，退出碼 0。",
-        "files": [],
-        "applicability": "scripts/skill-release.mjs 及 release.sh 沿用；v0.84.0 無 skills/lyceum，候選首次納入通過，預發布 Skill 阻擋 stable。缺檔、未升版及 Core-only 依原隔離測試。"
-      },
-      "gap": ""
+      "evidence": [
+        {
+          "matrixRow": "#427 AC22",
+          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "method": "檢查首次加入、僅改 Core、Skill 未升版與缺檔。bash test/release-ci.sh 以替身模擬 Actions、npm 與 GitHub，驗證預發布標籤與 dry-run，退出碼 0。",
+          "files": [],
+          "applicability": "scripts/skill-release.mjs 及 release.sh 沿用；v0.84.0 無 skills/lyceum，候選首次納入通過，預發布 Skill 阻擋 stable。缺檔、未升版及 Core-only 依原隔離測試。"
+        }
+      ],
+      "gap": "",
+      "baseline": "pass",
+      "rowTests": [
+        "skill-release.test.ts",
+        "skill-release-bump.test.ts"
+      ],
+      "rowTestsScope": "矩陣整列測試索引，無逐案映射。"
     },
     {
       "index": 23,
@@ -808,54 +1193,82 @@
           "case": "Codex 乾淨隔離環境以同份待發布 .tgz 安裝並觸發，附實測證據",
           "verdict": "unknown",
           "basis": "僅比對安裝器副本，缺同份待發布 .tgz 的隔離安裝與實機觸發紀錄。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "source": null,
           "baseline": "unknown",
-          "required": "Codex 乾淨隔離環境以同份待發布 .tgz 安裝並觸發，附實測證據"
+          "required": "Codex 乾淨隔離環境以同份待發布 .tgz 安裝並觸發，附實測證據",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": [
+            "lyceum-skill-install.test.ts :: skill installer on codex installs an exact copy with a manifest, and a second install changes nothing"
+          ]
         },
         {
           "id": "#427 AC23.2",
           "case": "Codex 同份 .tgz 實測手動與自動更新及失敗保護，附前後證據",
           "verdict": "unknown",
           "basis": "有本機升版及拒絕覆蓋編輯檔的快照，缺同份 .tgz 實機手動、自動更新與失敗前後證據。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "source": null,
           "baseline": "unknown",
-          "required": "Codex 同份 .tgz 實測手動與自動更新及失敗保護，附前後證據"
+          "required": "Codex 同份 .tgz 實測手動與自動更新及失敗保護，附前後證據",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": [
+            "lyceum-skill-install.test.ts :: skill installer on codex updates, drops files the new version no longer has, and can go back",
+            "lyceum-skill-install.test.ts :: skill installer on codex refuses to update or remove a copy with an edited file unless forced"
+          ]
         },
         {
           "id": "#427 AC23.3",
           "case": "Codex 同份 .tgz 實測移除與重裝，附 v1 資料隔離證據",
           "verdict": "unknown",
           "basis": "歷史限定。427-release-3b9f.json · Codex 兩隔離環境重裝及資料雜湊、安裝驗證失敗阻擋及離線 dry-run refs 對照。 scripts/pack-release.sh 未變，歷史 CI 只佐證機制。resume.md 已變，舊 tgz 不能證明本次安裝、移除或重裝。",
-          "source": "3b9f13a6f861917a13f7bce4f1076116522fa99e",
+          "source": null,
           "baseline": "pass",
-          "required": "Codex 同份 .tgz 實測移除與重裝，附 v1 資料隔離證據"
+          "required": "Codex 同份 .tgz 實測移除與重裝，附 v1 資料隔離證據",
+          "matrixSource": "3b9f13a6f861917a13f7bce4f1076116522fa99e",
+          "tests": [
+            "lyceum-skill-install.test.ts :: skill installer on codex removes only its own folder and leaves other skills and host settings",
+            "lyceum-skill-install.test.ts :: skill installer safety leaves v1 Data byte-identical and a completed result readable without a runtime"
+          ]
         },
         {
           "id": "#427 AC23.4",
           "case": "Claude Code 乾淨隔離環境以同份待發布 .tgz 安裝並觸發，附實測證據",
           "verdict": "unknown",
           "basis": "僅比對安裝器副本，缺同份待發布 .tgz 的隔離安裝與實機觸發紀錄。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "source": null,
           "baseline": "unknown",
-          "required": "Claude Code 乾淨隔離環境以同份待發布 .tgz 安裝並觸發，附實測證據"
+          "required": "Claude Code 乾淨隔離環境以同份待發布 .tgz 安裝並觸發，附實測證據",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": [
+            "lyceum-skill-install.test.ts :: skill installer on claude installs an exact copy with a manifest, and a second install changes nothing"
+          ]
         },
         {
           "id": "#427 AC23.5",
           "case": "Claude Code 同份 .tgz 實測手動與自動更新及失敗保護，附前後證據",
           "verdict": "unknown",
           "basis": "有本機升版及拒絕覆蓋編輯檔的快照，缺同份 .tgz 實機手動、自動更新與失敗前後證據。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "source": null,
           "baseline": "unknown",
-          "required": "Claude Code 同份 .tgz 實測手動與自動更新及失敗保護，附前後證據"
+          "required": "Claude Code 同份 .tgz 實測手動與自動更新及失敗保護，附前後證據",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": [
+            "lyceum-skill-install.test.ts :: skill installer on claude updates, drops files the new version no longer has, and can go back",
+            "lyceum-skill-install.test.ts :: skill installer on claude refuses to update or remove a copy with an edited file unless forced"
+          ]
         },
         {
           "id": "#427 AC23.6",
           "case": "Claude Code 同份 .tgz 實測移除與重裝，附 v1 資料隔離證據",
           "verdict": "unknown",
           "basis": "427-claude-reinstall-ea82.json · 完成移除、重裝與雙環境資料雜湊比對。尚待 Opus 主機重新載入。",
-          "source": "ea82358d3552f0dcc4cc7eaaf538bd9f96a4ed9b",
+          "source": null,
           "baseline": "unknown",
-          "required": "Claude Code 同份 .tgz 實測移除與重裝，附 v1 資料隔離證據"
+          "required": "Claude Code 同份 .tgz 實測移除與重裝，附 v1 資料隔離證據",
+          "matrixSource": "ea82358d3552f0dcc4cc7eaaf538bd9f96a4ed9b",
+          "tests": [
+            "lyceum-skill-install.test.ts :: skill installer on claude removes only its own folder and leaves other skills and host settings",
+            "lyceum-skill-install.test.ts :: skill installer safety leaves v1 Data byte-identical and a completed result readable without a runtime"
+          ]
         },
         {
           "id": "#427 AC23.7",
@@ -863,7 +1276,11 @@
           "verdict": "pass",
           "basis": "427-pack-ci-b501.json。CI 51927459702 的 Node 22/24/26 均成功執行 pack-release.sh，檢查同份 tarball 且檢查錯誤即退出。相關三份檔案至 b501e82 無變動。b501e82 實包在本機核對 432 檔、16 路由，未當作遠端實測。",
           "source": "623f78888ea133cf770e53c942ffed589097d89f",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "623f78888ea133cf770e53c942ffed589097d89f",
+          "tests": [
+            "skill-release.test.ts :: blocks missing required files even on initial release"
+          ]
         },
         {
           "id": "#427 AC23.8",
@@ -871,7 +1288,11 @@
           "verdict": "pass",
           "basis": "427-release-3b9f.json · Codex 兩隔離環境重裝及資料雜湊、安裝驗證失敗阻擋及離線 dry-run refs 對照。",
           "source": "3b9f13a6f861917a13f7bce4f1076116522fa99e",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "3b9f13a6f861917a13f7bce4f1076116522fa99e",
+          "tests": [
+            "skill-release.test.ts :: blocks missing required files even on initial release"
+          ]
         },
         {
           "id": "#427 AC23.9",
@@ -879,21 +1300,37 @@
           "verdict": "pass",
           "basis": "427-release-3b9f.json · Codex 兩隔離環境重裝及資料雜湊、安裝驗證失敗阻擋及離線 dry-run refs 對照。",
           "source": "3b9f13a6f861917a13f7bce4f1076116522fa99e",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "3b9f13a6f861917a13f7bce4f1076116522fa99e",
+          "tests": [
+            "skill-release-bump.test.ts :: keeps main dry-run local and uses the gate for numeric RC ordering"
+          ]
         }
       ],
-      "evidence": {
-        "matrixRow": "#427 AC23",
-        "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-        "method": "雙 Host 隔離實測，核對輸出與檔案",
-        "files": [
-          "427-claude-reinstall-ea82.json",
-          "427-pack-ci-b501.json",
-          "427-release-3b9f.json"
-        ],
-        "applicability": "scripts/pack-release.sh 未變，歷史 CI 只佐證機制。resume.md 已變，舊 tgz 不能證明本次安裝、移除或重裝。"
-      },
-      "gap": "同一 SHA256 的最終 tgz、CI 必要檔與內部入口、dry-run 無副作用及兩端全週期回執。"
+      "evidence": [
+        {
+          "matrixRow": "#427 AC23",
+          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "method": "雙 Host 隔離實測，核對輸出與檔案",
+          "files": [
+            "427-claude-reinstall-ea82.json",
+            "427-pack-ci-b501.json",
+            "427-release-3b9f.json"
+          ],
+          "applicability": "scripts/pack-release.sh 未變，歷史 CI 只佐證機制。resume.md 已變，舊 tgz 不能證明本次安裝、移除或重裝。"
+        },
+        {
+          "source": "991ba4bad84401cbfa144ca6068a03eade95a729",
+          "files": [
+            "monitor.json",
+            "991ba4b.manifest",
+            "routes-991ba4.json"
+          ],
+          "basis": "monitor991 的專案 Skill 安裝檢查移除退出 0，兩端目錄已移除，Config/Data 標記保留。未證明實機啟動、重裝更新、正式來源或全部設定與舊根保全。"
+        }
+      ],
+      "gap": "同一 SHA256 的最終 tgz、CI 必要檔與內部入口、dry-run 無副作用及兩端全週期回執。",
+      "baseline": "unknown"
     },
     {
       "index": 24,
@@ -910,59 +1347,74 @@
           "verdict": "pass",
           "basis": "427-setup-97f9.json · public24，雙 Host 另驗。",
           "source": "97f9d253b2776213f9e80d6408bfac41ad32a243",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "97f9d253b2776213f9e80d6408bfac41ad32a243",
+          "tests": []
         },
         {
           "id": "#427 AC24.2",
           "case": "發版說明列出全新架構、資料目錄界線、npm 與 Skill 版號、來源提交及安裝更新方式",
           "verdict": "unknown",
           "basis": "完整 release notes 與授權狀態，發布後核對 dist-tag、版本、乾淨安裝更新執行和兩票回填。",
-          "source": "97f9d253b2776213f9e80d6408bfac41ad32a243",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "97f9d253b2776213f9e80d6408bfac41ad32a243",
+          "tests": []
         },
         {
           "id": "#427 AC24.3",
           "case": "未另獲授權不發布，未發布保留待發布，未實測不勾選",
           "verdict": "unknown",
           "basis": "完整 release notes 與授權狀態，發布後核對 dist-tag、版本、乾淨安裝更新執行和兩票回填。",
-          "source": "97f9d253b2776213f9e80d6408bfac41ad32a243",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "97f9d253b2776213f9e80d6408bfac41ad32a243",
+          "tests": []
         },
         {
           "id": "#427 AC24.4",
           "case": "發布後 依對應版本與 dist-tag 從實際 npm 來源乾淨安裝",
           "verdict": "unknown",
           "basis": "完整 release notes 與授權狀態，發布後核對 dist-tag、版本、乾淨安裝更新執行和兩票回填。",
-          "source": "97f9d253b2776213f9e80d6408bfac41ad32a243",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "97f9d253b2776213f9e80d6408bfac41ad32a243",
+          "tests": []
         },
         {
           "id": "#427 AC24.5",
           "case": "發布後 依對應版本與 dist-tag 從實際 npm 來源更新 Skill 並執行",
           "verdict": "unknown",
           "basis": "完整 release notes 與授權狀態，發布後核對 dist-tag、版本、乾淨安裝更新執行和兩票回填。",
-          "source": "97f9d253b2776213f9e80d6408bfac41ad32a243",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "97f9d253b2776213f9e80d6408bfac41ad32a243",
+          "tests": []
         },
         {
           "id": "#427 AC24.6",
           "case": "發布後 將實測證據回填 #427 與 #435",
           "verdict": "unknown",
           "basis": "完整 release notes 與授權狀態，發布後核對 dist-tag、版本、乾淨安裝更新執行和兩票回填。",
-          "source": "97f9d253b2776213f9e80d6408bfac41ad32a243",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "97f9d253b2776213f9e80d6408bfac41ad32a243",
+          "tests": []
         }
       ],
-      "evidence": {
-        "matrixRow": "#427 AC24",
-        "source": "97f9d253b2776213f9e80d6408bfac41ad32a243",
-        "method": "雙 Host 隔離實測，核對輸出與檔案",
-        "files": [
-          "427-setup-97f9.json"
-        ],
-        "applicability": "雙語安裝文件覆核。docs/commands 只改 wake 說明，未改既有範例流程。"
-      },
-      "gap": "完整 release notes 與授權狀態，發布後核對 dist-tag、版本、乾淨安裝更新執行和兩票回填。"
+      "evidence": [
+        {
+          "matrixRow": "#427 AC24",
+          "source": "97f9d253b2776213f9e80d6408bfac41ad32a243",
+          "method": "雙 Host 隔離實測，核對輸出與檔案",
+          "files": [
+            "427-setup-97f9.json"
+          ],
+          "applicability": "雙語安裝文件覆核。docs/commands 只改 wake 說明，未改既有範例流程。"
+        }
+      ],
+      "gap": "完整 release notes 與授權狀態，發布後核對 dist-tag、版本、乾淨安裝更新執行和兩票回填。",
+      "baseline": "unknown"
     },
     {
       "index": 25,
@@ -979,7 +1431,13 @@
           "verdict": "pass",
           "basis": "427-layout-b61.json · cache25 隔離路徑與實包檢查，實機另驗。",
           "source": "b61fac8e7baf26985a1fb1a20d8a80cddc1bb227",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "b61fac8e7baf26985a1fb1a20d8a80cddc1bb227",
+          "tests": [
+            "simple-preset.test.ts :: keeps managed registrations, worktrees and memories independent of settings and legacy data",
+            "lyceum-skill-install.test.ts :: skill installer safety leaves v1 Data byte-identical and a completed result readable without a runtime",
+            "lyceum-skill-bootstrap.test.ts :: isolates npm and restores target context for latest"
+          ]
         },
         {
           "id": "#427 AC25.2",
@@ -987,7 +1445,12 @@
           "verdict": "pass",
           "basis": "427-f8-prefix-storage.json",
           "source": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
+          "tests": [
+            "simple-preset-cli.test.ts :: isolates v1 setup and queries with legacy Home unset",
+            "lyceum-skill-install.test.ts :: skill installer safety leaves v1 Data byte-identical and a completed result readable without a runtime"
+          ]
         },
         {
           "id": "#427 AC25.3",
@@ -995,7 +1458,13 @@
           "verdict": "pass",
           "basis": "427-persist-b177.json、427-badge-36c6.json · 新 Solo 實際 Run、事件、兩次驗證與審查、原始 Eval、4 個 call、交付報告等共 16 檔核實雜湊。",
           "source": "36c6089f3a5ad78719d9e101c710bc2f28820e08",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "36c6089f3a5ad78719d9e101c710bc2f28820e08",
+          "tests": [
+            "session-continuity.test.ts :: continuing a session across mail on claude-code AC55 delivers the reply once and starts fresh when the after checkpoint fails",
+            "lyceum-skill-status.test.ts :: status show: what a run is doing (C-AC1) completed with a passing gate: deliverable, and each result names its source",
+            "lyceum-skill-install.test.ts :: skill installer safety leaves v1 Data byte-identical and a completed result readable without a runtime"
+          ]
         },
         {
           "id": "#427 AC25.4",
@@ -1003,7 +1472,12 @@
           "verdict": "pass",
           "basis": "427-memory-b61.json · 兩專案隔離的檔案寫入與政策測試，查詢使用程序內後端。",
           "source": "b61fac8e7baf26985a1fb1a20d8a80cddc1bb227",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "b61fac8e7baf26985a1fb1a20d8a80cddc1bb227",
+          "tests": [
+            "simple-preset.test.ts :: keeps Data memory when a read-only Config persona in agents is removed",
+            "simple-preset.test.ts :: keeps Data memory when a read-only Config persona in projects/demo/agents is removed"
+          ]
         },
         {
           "id": "#427 AC25.5",
@@ -1011,7 +1485,12 @@
           "verdict": "pass",
           "basis": "427-handoff-b61.json 隔離實包測試，使用合成工作樹或模擬接收者。雙 Host 另驗。",
           "source": "b61fac8e7baf26985a1fb1a20d8a80cddc1bb227",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "b61fac8e7baf26985a1fb1a20d8a80cddc1bb227",
+          "tests": [
+            "simple-preset.test.ts :: keeps managed registrations, worktrees and memories independent of settings and legacy data",
+            "simple-preset.test.ts :: keeps Data memory when a read-only Config persona in projects/demo/agents is removed"
+          ]
         },
         {
           "id": "#427 AC25.6",
@@ -1019,25 +1498,41 @@
           "verdict": "pass",
           "basis": "427-persist-b177.json · Claude Code 重裝後新會話辨識原專案、Run、審查、1 個 Eval 樣本。三次雜湊相同，保留 427-codex-97f9.json 的 Codex 重裝讀取證據。",
           "source": "b177c6d3425fd560fdc21f7fc113f7280f21a0c1",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "b177c6d3425fd560fdc21f7fc113f7280f21a0c1",
+          "tests": [
+            "lyceum-skill-install.test.ts :: skill installer safety leaves v1 Data byte-identical and a completed result readable without a runtime"
+          ]
         }
       ],
-      "evidence": {
-        "matrixRow": "#427 AC25",
-        "source": "b177c6d3425fd560fdc21f7fc113f7280f21a0c1",
-        "method": "427-persist-b177.json · Claude Code 重新安裝後核對原始資料與查詢，另有 Codex 97f9d25 重裝紀錄。",
-        "files": [
-          "427-badge-36c6.json",
-          "427-codex-97f9.json",
-          "427-f8-prefix-storage.json",
-          "427-handoff-b61.json",
-          "427-layout-b61.json",
-          "427-memory-b61.json",
-          "427-persist-b177.json"
-        ],
-        "applicability": "src/paths.ts 分開專案資料與設定。沿用實際重裝及歷史持久化證據，合成工作樹只佐證資料保留。免設定索引不依賴 wake 上限。"
-      },
-      "gap": ""
+      "evidence": [
+        {
+          "matrixRow": "#427 AC25",
+          "source": "b177c6d3425fd560fdc21f7fc113f7280f21a0c1",
+          "method": "427-persist-b177.json · Claude Code 重新安裝後核對原始資料與查詢，另有 Codex 97f9d25 重裝紀錄。",
+          "files": [
+            "427-badge-36c6.json",
+            "427-codex-97f9.json",
+            "427-f8-prefix-storage.json",
+            "427-handoff-b61.json",
+            "427-layout-b61.json",
+            "427-memory-b61.json",
+            "427-persist-b177.json"
+          ],
+          "applicability": "src/paths.ts 分開專案資料與設定。沿用實際重裝及歷史持久化證據，合成工作樹只佐證資料保留。免設定索引不依賴 wake 上限。"
+        },
+        {
+          "source": "991ba4bad84401cbfa144ca6068a03eade95a729",
+          "files": [
+            "monitor.json",
+            "991ba4b.manifest",
+            "routes-991ba4.json"
+          ],
+          "basis": "monitor991 的專案 Skill 安裝檢查移除退出 0，兩端目錄已移除，Config/Data 標記保留。未證明實機啟動、重裝更新、正式來源或全部設定與舊根保全。"
+        }
+      ],
+      "gap": "",
+      "baseline": "pass"
     },
     {
       "index": 26,
@@ -1054,7 +1549,13 @@
           "verdict": "pass",
           "basis": "全新 Git 目錄無資料根及自訂角色，預設初始化產生 repo 雜湊識別，註冊內容符合目錄與探測出的 codex，使用模擬 Runtime。",
           "source": "623f78888ea133cf770e53c942ffed589097d89f",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "623f78888ea133cf770e53c942ffed589097d89f",
+          "tests": [
+            "simple-preset-cli.test.ts :: requires runtime consent for default initialization and writes only v1 data",
+            "simple-preset-cli.test.ts :: isolates v1 setup and queries with legacy Home unset",
+            "simple-preset.test.ts :: prepares Solo and Team on first use with stable identity, no custom roles and no overwrite"
+          ]
         },
         {
           "id": "#427 AC26.2",
@@ -1062,7 +1563,13 @@
           "verdict": "pass",
           "basis": "427-first-solo-623f.json · Claude Code 空白 Data 首次自然語言缺陷，未指定角色，開發與獨立審查完成。另核對 36c6089 新專案啟動和本版內建角色初始化測試。",
           "source": "fba0e564339a9ff39d13adc0328dddf8d9a700c6",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "fba0e564339a9ff39d13adc0328dddf8d9a700c6",
+          "tests": [
+            "lyceum-skill-issue.test.ts :: Issue routing chooses one member for a single ticket or serial changes",
+            "simple-preset.test.ts :: prepares Solo and Team on first use with stable identity, no custom roles and no overwrite",
+            "solo-run.test.ts :: runTeam with soloAgent wakes only that agent, gives it a solo prompt, and ends on its done"
+          ]
         },
         {
           "id": "#427 AC26.3",
@@ -1070,7 +1577,12 @@
           "verdict": "pass",
           "basis": "427-first-solo-623f.json · 原 Run 多次續作後唯一註冊檔時間早於首次啟動，查回結果與驗證。另有 97f9d253 的偏好、註冊與 Data 前後比對。",
           "source": "623f78888ea133cf770e53c942ffed589097d89f",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "623f78888ea133cf770e53c942ffed589097d89f",
+          "tests": [
+            "lyceum-skill-install.test.ts :: skill installer safety leaves v1 Data byte-identical and a completed result readable without a runtime",
+            "lyceum-skill-status.test.ts :: status show: what a run is doing (C-AC1) completed with a passing gate: deliverable, and each result names its source"
+          ]
         },
         {
           "id": "#427 AC26.4",
@@ -1078,7 +1590,13 @@
           "verdict": "pass",
           "basis": "427-first-solo-623f.json · 原 Run 多次續作後唯一註冊檔時間早於首次啟動，查回結果與驗證。另有 97f9d253 的偏好、註冊與 Data 前後比對。",
           "source": "623f78888ea133cf770e53c942ffed589097d89f",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "623f78888ea133cf770e53c942ffed589097d89f",
+          "tests": [
+            "simple-preset-cli.test.ts :: applies setup with reviewer none, resolves from cwd and preserves registration on retry",
+            "simple-preset-cli.test.ts :: isolates v1 setup and queries with legacy Home unset",
+            "simple-preset.test.ts :: prepares Solo and Team on first use with stable identity, no custom roles and no overwrite"
+          ]
         },
         {
           "id": "#427 AC26.5",
@@ -1086,19 +1604,28 @@
           "verdict": "pass",
           "basis": "缺 Runtime 回報 runtime_missing，指定審查者不可用或無驗證指令時回報 review_unavailable，缺授權明示 consent_required。",
           "source": "623f78888ea133cf770e53c942ffed589097d89f",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "623f78888ea133cf770e53c942ffed589097d89f",
+          "tests": [
+            "simple-preset.test.ts :: distinguishes absent, signed out and unknown, never silently substitutes a requested reviewer",
+            "lyceum-skill-entry.test.ts :: project.mjs resolve (A-AC2, AB-L1) maps doctor errors: missing runtime, refused access, broken configuration",
+            "simple-preset.test.ts :: avoids enabling a delivery pipeline without verify and never grants access on preview"
+          ]
         }
       ],
-      "evidence": {
-        "matrixRow": "#427 AC26",
-        "source": "623f78888ea133cf770e53c942ffed589097d89f",
-        "method": "427-first-solo-623f.json · fba0e56 首次空白啟動紀錄、36c6089 自動 Solo、623f788 專案探索與查詢、偏好保留另驗。",
-        "files": [
-          "427-first-solo-623f.json"
-        ],
-        "applicability": "src/simple-preset.ts 的首次選角與重用不受零時限影響。採 fba0e56 首跑、97f9d25 重跑與 623f788 查詢，各自限定用途。"
-      },
-      "gap": ""
+      "evidence": [
+        {
+          "matrixRow": "#427 AC26",
+          "source": "623f78888ea133cf770e53c942ffed589097d89f",
+          "method": "427-first-solo-623f.json · fba0e56 首次空白啟動紀錄、36c6089 自動 Solo、623f788 專案探索與查詢、偏好保留另驗。",
+          "files": [
+            "427-first-solo-623f.json"
+          ],
+          "applicability": "src/simple-preset.ts 的首次選角與重用不受零時限影響。採 fba0e56 首跑、97f9d25 重跑與 623f788 查詢，各自限定用途。"
+        }
+      ],
+      "gap": "",
+      "baseline": "pass"
     },
     {
       "index": 27,
@@ -1115,7 +1642,12 @@
           "verdict": "pass",
           "basis": "427-mixed-36c6.json · Claude 新專案首次任務自動選 Team，沿用授權；雙端缺授權時停止，明確規格只問 Team 及尚未授權的沙箱外驗證。兩份 Data/Config 前後雜湊一致。",
           "source": "36c6089f3a5ad78719d9e101c710bc2f28820e08",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "36c6089f3a5ad78719d9e101c710bc2f28820e08",
+          "tests": [
+            "lyceum-skill-issue.test.ts :: Issue routing requires consent independently of the Solo default, including for same-role parallel work",
+            "simple-preset.test.ts :: prepares Solo and Team on first use with stable identity, no custom roles and no overwrite"
+          ]
         },
         {
           "id": "#427 AC27.2",
@@ -1123,7 +1655,12 @@
           "verdict": "pass",
           "basis": "首次建立即有 coordinator 領隊、developer、不同 Runtime 的 inspector 及管線 reviewer，無合格獨立審查者時明示限制。",
           "source": "36c6089f3a5ad78719d9e101c710bc2f28820e08",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "36c6089f3a5ad78719d9e101c710bc2f28820e08",
+          "tests": [
+            "simple-preset.test.ts :: prepares Solo and Team on first use with stable identity, no custom roles and no overwrite",
+            "simple-preset.test.ts :: distinguishes absent, signed out and unknown, never silently substitutes a requested reviewer"
+          ]
         },
         {
           "id": "#427 AC27.3",
@@ -1131,7 +1668,12 @@
           "verdict": "pass",
           "basis": "427-mixed-36c6.json · Claude 新專案首次任務自動選 Team，沿用授權；雙端缺授權時停止，明確規格只問 Team 及尚未授權的沙箱外驗證。兩份 Data/Config 前後雜湊一致。",
           "source": "36c6089f3a5ad78719d9e101c710bc2f28820e08",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "36c6089f3a5ad78719d9e101c710bc2f28820e08",
+          "tests": [
+            "lyceum-skill-issue.test.ts :: Issue routing requires consent independently of the Solo default, including for same-role parallel work",
+            "lyceum-skill-launch.test.ts :: Team consent (A-AC3, AB-L4) does not start a Team without consent; --agent picks one member; --allow-team starts the Team"
+          ]
         },
         {
           "id": "#427 AC27.4",
@@ -1139,7 +1681,11 @@
           "verdict": "pass",
           "basis": "同角色 fe-member 與 fe-member--2 的工作目錄不同，並行峰值為 2，兩者均在任一結束前啟動。",
           "source": "36c6089f3a5ad78719d9e101c710bc2f28820e08",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "36c6089f3a5ad78719d9e101c710bc2f28820e08",
+          "tests": [
+            "lyceum-skill-issue.test.ts :: dispatches a mixed plan through the real scheduler, then releases the dependent only after integration"
+          ]
         },
         {
           "id": "#427 AC27.5",
@@ -1147,7 +1693,12 @@
           "verdict": "pass",
           "basis": "規劃分為 [a,b]、[c]，領隊確認前波檔案已整合才派工，軌跡顯示 a、b 都結束後 c 才開始。",
           "source": "36c6089f3a5ad78719d9e101c710bc2f28820e08",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "36c6089f3a5ad78719d9e101c710bc2f28820e08",
+          "tests": [
+            "lyceum-skill-issue.test.ts :: Issue routing requires consent independently of the Solo default, including for same-role parallel work",
+            "lyceum-skill-issue.test.ts :: dispatches a mixed plan through the real scheduler, then releases the dependent only after integration"
+          ]
         },
         {
           "id": "#427 AC27.6",
@@ -1155,20 +1706,30 @@
           "verdict": "pass",
           "basis": "427-isolation-3b9f.json · 隔離路由及工作樹測試，未計雙 Host 實機。",
           "source": "3b9f13a6f861917a13f7bce4f1076116522fa99e",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "3b9f13a6f861917a13f7bce4f1076116522fa99e",
+          "tests": [
+            "runtime-access.test.ts :: refuses require-read-isolation before creating call or invocation files, even after project resolution",
+            "lyceum-skill-launch.test.ts :: Team consent (A-AC3, AB-L4) a runtime only other members need does not stop a Solo run, but stops the Team",
+            "simple-preset.test.ts :: distinguishes absent, signed out and unknown, never silently substitutes a requested reviewer",
+            "simple-preset.test.ts :: avoids enabling a delivery pipeline without verify and never grants access on preview"
+          ]
         }
       ],
-      "evidence": {
-        "matrixRow": "#427 AC27",
-        "source": "36c6089f3a5ad78719d9e101c710bc2f28820e08",
-        "method": "427-mixed-36c6.json · 首次自動選 Team，獨立工作樹同角色重疊 15.962 秒，合入後才派相依工作，3 測試及 Astra 獨立審查通過。",
-        "files": [
-          "427-isolation-3b9f.json",
-          "427-mixed-36c6.json"
-        ],
-        "applicability": "36c6089 至今 launch.mjs 僅改 resume 參數。混合 Team 的首派、不同工作樹重疊 15962ms、整合後依賴派工沿用，拒絕降級另有隔離測試。"
-      },
-      "gap": ""
+      "evidence": [
+        {
+          "matrixRow": "#427 AC27",
+          "source": "36c6089f3a5ad78719d9e101c710bc2f28820e08",
+          "method": "427-mixed-36c6.json · 首次自動選 Team，獨立工作樹同角色重疊 15.962 秒，合入後才派相依工作，3 測試及 Astra 獨立審查通過。",
+          "files": [
+            "427-isolation-3b9f.json",
+            "427-mixed-36c6.json"
+          ],
+          "applicability": "36c6089 至今 launch.mjs 僅改 resume 參數。混合 Team 的首派、不同工作樹重疊 15962ms、整合後依賴派工沿用，拒絕降級另有隔離測試。"
+        }
+      ],
+      "gap": "",
+      "baseline": "pass"
     },
     {
       "index": 28,
@@ -1185,7 +1746,9 @@
           "verdict": "pass",
           "basis": "[同一候選包額外驗收](427-extra-08b.json) 在預設與自訂兩個模擬舊目錄放置標記，逐次比對安裝、初始化、查詢、更新、移除及模擬 wake 前後清單與完整內容。另測未提供設定與重跑。雙端實機路徑驗收另列 AC33。",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#427 AC28.2",
@@ -1193,7 +1756,9 @@
           "verdict": "pass",
           "basis": "[同一候選包額外驗收](427-extra-08b.json) 在預設與自訂兩個模擬舊目錄放置標記，逐次比對安裝、初始化、查詢、更新、移除及模擬 wake 前後清單與完整內容。另測未提供設定與重跑。雙端實機路徑驗收另列 AC33。",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#427 AC28.3",
@@ -1201,7 +1766,9 @@
           "verdict": "pass",
           "basis": "[同一候選包額外驗收](427-extra-08b.json) 在預設與自訂兩個模擬舊目錄放置標記，逐次比對安裝、初始化、查詢、更新、移除及模擬 wake 前後清單與完整內容。另測未提供設定與重跑。雙端實機路徑驗收另列 AC33。",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#427 AC28.4",
@@ -1209,7 +1776,9 @@
           "verdict": "pass",
           "basis": "[同一候選包額外驗收](427-extra-08b.json) 在預設與自訂兩個模擬舊目錄放置標記，逐次比對安裝、初始化、查詢、更新、移除及模擬 wake 前後清單與完整內容。另測未提供設定與重跑。雙端實機路徑驗收另列 AC33。",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#427 AC28.5",
@@ -1217,7 +1786,9 @@
           "verdict": "pass",
           "basis": "[同一候選包額外驗收](427-extra-08b.json) 在預設與自訂兩個模擬舊目錄放置標記，逐次比對安裝、初始化、查詢、更新、移除及模擬 wake 前後清單與完整內容。另測未提供設定與重跑。雙端實機路徑驗收另列 AC33。",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#427 AC28.6",
@@ -1225,19 +1796,40 @@
           "verdict": "pass",
           "basis": "[同一候選包額外驗收](427-extra-08b.json) 在預設與自訂兩個模擬舊目錄放置標記，逐次比對安裝、初始化、查詢、更新、移除及模擬 wake 前後清單與完整內容。另測未提供設定與重跑。雙端實機路徑驗收另列 AC33。",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         }
       ],
-      "evidence": {
-        "matrixRow": "#427 AC28",
-        "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-        "method": "[同一候選包額外驗收](427-extra-08b.json) 在預設與自訂兩個模擬舊目錄放置標記，逐次比對安裝、初始化、查詢、更新、移除及模擬 wake 前後清單與完整內容。另測未提供設定與重跑。雙端實機路徑驗收另列 AC33。",
-        "files": [
-          "427-extra-08b.json"
-        ],
-        "applicability": "src/paths.ts 將舊變數用於排除衝突。69e0880 加嚴歧義路徑，不更動合法根。沿用標記檔保全與模擬 wake，實機另列 33。"
-      },
-      "gap": ""
+      "evidence": [
+        {
+          "matrixRow": "#427 AC28",
+          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "method": "[同一候選包額外驗收](427-extra-08b.json) 在預設與自訂兩個模擬舊目錄放置標記，逐次比對安裝、初始化、查詢、更新、移除及模擬 wake 前後清單與完整內容。另測未提供設定與重跑。雙端實機路徑驗收另列 AC33。",
+          "files": [
+            "427-extra-08b.json"
+          ],
+          "applicability": "src/paths.ts 將舊變數用於排除衝突。69e0880 加嚴歧義路徑，不更動合法根。沿用標記檔保全與模擬 wake，實機另列 33。"
+        },
+        {
+          "source": "991ba4bad84401cbfa144ca6068a03eade95a729",
+          "files": [
+            "monitor.json",
+            "991ba4b.manifest",
+            "routes-991ba4.json"
+          ],
+          "basis": "monitor991 的專案 Skill 安裝檢查移除退出 0，兩端目錄已移除，Config/Data 標記保留。未證明實機啟動、重裝更新、正式來源或全部設定與舊根保全。"
+        }
+      ],
+      "gap": "",
+      "baseline": "pass",
+      "rowTests": [
+        "simple-preset-cli.test.ts",
+        "config-path-env.test.ts",
+        "lyceum-skill-install.test.ts",
+        "runtime-skills.test.ts"
+      ],
+      "rowTestsScope": "矩陣整列測試索引，無逐案映射。"
     },
     {
       "index": 29,
@@ -1253,106 +1845,133 @@
           "case": "Codex 空白環境實測 Solo 並附去識別化結果及新資料獨立保存證據",
           "verdict": "unknown",
           "basis": "四個獨立起點，移除測試 Config 重啟後原 ID 續作，核對 Web、Eval、Memory 來源權限及缺證顯示。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#427 AC29.2",
           "case": "Codex 空白環境實測 Team 並附去識別化結果及新資料獨立保存證據",
           "verdict": "unknown",
           "basis": "四個獨立起點，移除測試 Config 重啟後原 ID 續作，核對 Web、Eval、Memory 來源權限及缺證顯示。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#427 AC29.3",
           "case": "Codex 移除測試選配設定並重啟後 Skill 與 Web 皆可找到 v1 Run 並以原 ID 續作",
           "verdict": "unknown",
           "basis": "四個獨立起點，移除測試 Config 重啟後原 ID 續作，核對 Web、Eval、Memory 來源權限及缺證顯示。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#427 AC29.4",
           "case": "Codex 移除設定並重啟後 Eval 樣本可與原 Run 對帳",
           "verdict": "unknown",
           "basis": "四個獨立起點，移除測試 Config 重啟後原 ID 續作，核對 Web、Eval、Memory 來源權限及缺證顯示。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#427 AC29.5",
           "case": "Codex 移除設定並重啟後 Memory 搜尋結果、來源、分層及權限正確",
           "verdict": "unknown",
           "basis": "四個獨立起點，移除測試 Config 重啟後原 ID 續作，核對 Web、Eval、Memory 來源權限及缺證顯示。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#427 AC29.6",
           "case": "Codex 缺資料標未知，未驗項目不得通過",
           "verdict": "unknown",
           "basis": "四個獨立起點，移除測試 Config 重啟後原 ID 續作，核對 Web、Eval、Memory 來源權限及缺證顯示。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#427 AC29.7",
           "case": "Claude Code 空白環境實測 Solo 並附去識別化結果及新資料獨立保存證據",
           "verdict": "unknown",
           "basis": "四個獨立起點，移除測試 Config 重啟後原 ID 續作，核對 Web、Eval、Memory 來源權限及缺證顯示。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#427 AC29.8",
           "case": "Claude Code 空白環境實測 Team 並附去識別化結果及新資料獨立保存證據",
           "verdict": "unknown",
           "basis": "四個獨立起點，移除測試 Config 重啟後原 ID 續作，核對 Web、Eval、Memory 來源權限及缺證顯示。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#427 AC29.9",
           "case": "Claude Code 移除測試選配設定並重啟後 Skill 與 Web 皆可找到 v1 Run 並以原 ID 續作",
           "verdict": "unknown",
           "basis": "四個獨立起點，移除測試 Config 重啟後原 ID 續作，核對 Web、Eval、Memory 來源權限及缺證顯示。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#427 AC29.10",
           "case": "Claude Code 移除設定並重啟後 Eval 樣本可與原 Run 對帳",
           "verdict": "unknown",
           "basis": "四個獨立起點，移除測試 Config 重啟後原 ID 續作，核對 Web、Eval、Memory 來源權限及缺證顯示。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#427 AC29.11",
           "case": "Claude Code 移除設定並重啟後 Memory 搜尋結果、來源、分層及權限正確",
           "verdict": "unknown",
           "basis": "四個獨立起點，移除測試 Config 重啟後原 ID 續作，核對 Web、Eval、Memory 來源權限及缺證顯示。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#427 AC29.12",
           "case": "Claude Code 缺資料標未知，未驗項目不得通過",
           "verdict": "unknown",
           "basis": "四個獨立起點，移除測試 Config 重啟後原 ID 續作，核對 Web、Eval、Memory 來源權限及缺證顯示。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         }
       ],
-      "evidence": {
-        "matrixRow": "#427 AC29",
-        "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-        "method": "雙 Host 隔離實測，核對輸出與檔案",
-        "files": [],
-        "applicability": "projectPaths 可定位 runs、taskMemory。既有跨版重裝與歷史 Run 查詢不足以串成全新起點。"
-      },
-      "gap": "四個獨立起點，移除測試 Config 重啟後原 ID 續作，核對 Web、Eval、Memory 來源權限及缺證顯示。"
+      "evidence": [
+        {
+          "matrixRow": "#427 AC29",
+          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "method": "雙 Host 隔離實測，核對輸出與檔案",
+          "files": [],
+          "applicability": "projectPaths 可定位 runs、taskMemory。既有跨版重裝與歷史 Run 查詢不足以串成全新起點。"
+        }
+      ],
+      "gap": "四個獨立起點，移除測試 Config 重啟後原 ID 續作，核對 Web、Eval、Memory 來源權限及缺證顯示。",
+      "baseline": "unknown"
     },
     {
       "index": 30,
@@ -1369,7 +1988,13 @@
           "verdict": "pass",
           "basis": "427-setup-97f9.json · config30，雙 Host 另驗。",
           "source": "97f9d253b2776213f9e80d6408bfac41ad32a243",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "97f9d253b2776213f9e80d6408bfac41ad32a243",
+          "tests": [
+            "simple-preset.test.ts :: keeps Data memory when a read-only Config persona in agents is removed",
+            "simple-preset.test.ts :: keeps Data memory when a read-only Config persona in projects/demo/agents is removed",
+            "lyceum-skill-entry.test.ts :: shared behaviour keeps preferences and repository intact and records launches only in Data (A-AC4)"
+          ]
         },
         {
           "id": "#427 AC30.2",
@@ -1377,7 +2002,12 @@
           "verdict": "pass",
           "basis": "427-setup-97f9.json · config30，雙 Host 另驗。",
           "source": "97f9d253b2776213f9e80d6408bfac41ad32a243",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "97f9d253b2776213f9e80d6408bfac41ad32a243",
+          "tests": [
+            "simple-preset.test.ts :: prepares Solo and Team on first use with stable identity, no custom roles and no overwrite",
+            "simple-preset.test.ts :: keeps Data memory when a read-only Config persona in agents is removed"
+          ]
         },
         {
           "id": "#427 AC30.3",
@@ -1385,7 +2015,14 @@
           "verdict": "pass",
           "basis": "427-isolation-3b9f.json · 隔離路由及工作樹測試，未計雙 Host 實機。",
           "source": "3b9f13a6f861917a13f7bce4f1076116522fa99e",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "3b9f13a6f861917a13f7bce4f1076116522fa99e",
+          "tests": [
+            "simple-preset-cli.test.ts :: requires runtime consent for default initialization and writes only v1 data",
+            "simple-preset.test.ts :: prepares Solo and Team on first use with stable identity, no custom roles and no overwrite",
+            "simple-preset.test.ts :: keeps managed registrations, worktrees and memories independent of settings and legacy data",
+            "simple-preset.test.ts :: keeps Data memory when a read-only Config persona in agents is removed"
+          ]
         },
         {
           "id": "#427 AC30.4",
@@ -1393,7 +2030,14 @@
           "verdict": "pass",
           "basis": "427-isolation-3b9f.json · 隔離路由及工作樹測試，未計雙 Host 實機。",
           "source": "3b9f13a6f861917a13f7bce4f1076116522fa99e",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "3b9f13a6f861917a13f7bce4f1076116522fa99e",
+          "tests": [
+            "simple-preset-cli.test.ts :: requires runtime consent for default initialization and writes only v1 data",
+            "simple-preset.test.ts :: prepares Solo and Team on first use with stable identity, no custom roles and no overwrite",
+            "simple-preset.test.ts :: keeps managed registrations, worktrees and memories independent of settings and legacy data",
+            "simple-preset.test.ts :: keeps Data memory when a read-only Config persona in projects/demo/agents is removed"
+          ]
         },
         {
           "id": "#427 AC30.5",
@@ -1401,7 +2045,14 @@
           "verdict": "pass",
           "basis": "427-setup-97f9.json · config30，雙 Host 另驗。",
           "source": "97f9d253b2776213f9e80d6408bfac41ad32a243",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "97f9d253b2776213f9e80d6408bfac41ad32a243",
+          "tests": [
+            "simple-preset-cli.test.ts :: requires runtime consent for default initialization and writes only v1 data",
+            "simple-preset.test.ts :: keeps managed registrations, worktrees and memories independent of settings and legacy data",
+            "simple-preset.test.ts :: refuses a missing access receipt without reading settings from Data",
+            "lyceum-skill-entry.test.ts :: project.mjs resolve (A-AC2, AB-L1) ignores project.yaml in Data when the resolved default is absent"
+          ]
         },
         {
           "id": "#427 AC30.6",
@@ -1409,21 +2060,38 @@
           "verdict": "pass",
           "basis": "427-layout-b61.json · hostInstall 隔離路徑與實包檢查，實機另驗。",
           "source": "b61fac8e7baf26985a1fb1a20d8a80cddc1bb227",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "b61fac8e7baf26985a1fb1a20d8a80cddc1bb227",
+          "tests": [
+            "lyceum-skill-install.test.ts :: skill installer on claude installs an exact copy with a manifest, and a second install changes nothing",
+            "lyceum-skill-install.test.ts :: skill installer on codex installs an exact copy with a manifest, and a second install changes nothing"
+          ]
         }
       ],
-      "evidence": {
-        "matrixRow": "#427 AC30",
-        "source": "b61fac8e7baf26985a1fb1a20d8a80cddc1bb227",
-        "method": "[設定隔離與雙端安裝位置](427-layout-b61.json) · 無設定與唯讀設定各啟動 Solo、Team 至首封收件，使用模擬接收者。",
-        "files": [
-          "427-isolation-3b9f.json",
-          "427-layout-b61.json",
-          "427-setup-97f9.json"
-        ],
-        "applicability": "homePaths 與 projectPaths 指向 Config 及 Data 各自位置。沿用隔離 dispatcher 至首封收件的啟動證據，合成 Runtime 不證明雙端完成。"
-      },
-      "gap": ""
+      "evidence": [
+        {
+          "matrixRow": "#427 AC30",
+          "source": "b61fac8e7baf26985a1fb1a20d8a80cddc1bb227",
+          "method": "[設定隔離與雙端安裝位置](427-layout-b61.json) · 無設定與唯讀設定各啟動 Solo、Team 至首封收件，使用模擬接收者。",
+          "files": [
+            "427-isolation-3b9f.json",
+            "427-layout-b61.json",
+            "427-setup-97f9.json"
+          ],
+          "applicability": "homePaths 與 projectPaths 指向 Config 及 Data 各自位置。沿用隔離 dispatcher 至首封收件的啟動證據，合成 Runtime 不證明雙端完成。"
+        },
+        {
+          "source": "991ba4bad84401cbfa144ca6068a03eade95a729",
+          "files": [
+            "monitor.json",
+            "991ba4b.manifest",
+            "routes-991ba4.json"
+          ],
+          "basis": "monitor991 的專案 Skill 安裝檢查移除退出 0，兩端目錄已移除，Config/Data 標記保留。未證明實機啟動、重裝更新、正式來源或全部設定與舊根保全。"
+        }
+      ],
+      "gap": "",
+      "baseline": "pass"
     },
     {
       "index": 31,
@@ -1440,7 +2108,14 @@
           "verdict": "pass",
           "basis": "427-setup-97f9.json · three31，雙 Host 另驗。",
           "source": "97f9d253b2776213f9e80d6408bfac41ad32a243",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "97f9d253b2776213f9e80d6408bfac41ad32a243",
+          "tests": [
+            "simple-preset.test.ts :: prepares Solo and Team on first use with stable identity, no custom roles and no overwrite",
+            "simple-preset-cli.test.ts :: isolates v1 setup and queries with legacy Home custom",
+            "lyceum-skill-entry.test.ts :: shared behaviour keeps preferences and repository intact and records launches only in Data (A-AC4)",
+            "web-runner.test.ts :: runShort passes --home first and argv verbatim, in the given cwd"
+          ]
         },
         {
           "id": "#427 AC31.2",
@@ -1448,7 +2123,13 @@
           "verdict": "pass",
           "basis": "427-setup-97f9.json · records31，雙 Host 另驗。",
           "source": "97f9d253b2776213f9e80d6408bfac41ad32a243",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "97f9d253b2776213f9e80d6408bfac41ad32a243",
+          "tests": [
+            "simple-preset-cli.test.ts :: requires runtime consent for default initialization and writes only v1 data",
+            "simple-preset.test.ts :: keeps managed registrations, worktrees and memories independent of settings and legacy data",
+            "lyceum-skill-entry.test.ts :: shared behaviour keeps preferences and repository intact and records launches only in Data (A-AC4)"
+          ]
         },
         {
           "id": "#427 AC31.3",
@@ -1456,7 +2137,13 @@
           "verdict": "pass",
           "basis": "427-setup-97f9.json · reports31，雙 Host 另驗。",
           "source": "97f9d253b2776213f9e80d6408bfac41ad32a243",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "97f9d253b2776213f9e80d6408bfac41ad32a243",
+          "tests": [
+            "simple-preset.test.ts :: keeps Data memory when a read-only Config persona in agents is removed",
+            "simple-preset.test.ts :: keeps Data memory when a read-only Config persona in projects/demo/agents is removed",
+            "solo-run.test.ts :: runTeam with soloAgent creates the proposals directory for the agent and reverts its write to the records (spec 30)"
+          ]
         },
         {
           "id": "#427 AC31.4",
@@ -1464,7 +2151,15 @@
           "verdict": "pass",
           "basis": "427-setup-97f9.json · config30，雙 Host 另驗。",
           "source": "97f9d253b2776213f9e80d6408bfac41ad32a243",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "97f9d253b2776213f9e80d6408bfac41ad32a243",
+          "tests": [
+            "eval-context.test.ts :: buildContextAudit counts injections across runs; unknown without metrics",
+            "eval-context.test.ts :: buildContextAudit legacy run: rows without includedContext and torn/invalid lines give unknown, valid rows still count",
+            "eval-context.test.ts :: injection labels never carry absolute paths (C1) AC31: changing current memory roots cannot regroup recorded indexes",
+            "eval-context.test.ts :: current prompt file diagnostics AC31: changing today's persona changes file diagnostics for the same run, preserving recorded samples",
+            "eval-context.test.ts :: reports only the captured scope even when the current scope changes"
+          ]
         },
         {
           "id": "#427 AC31.5",
@@ -1472,7 +2167,16 @@
           "verdict": "pass",
           "basis": "427-data-b61.json · memory",
           "source": "b61fac8e7baf26985a1fb1a20d8a80cddc1bb227",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "b61fac8e7baf26985a1fb1a20d8a80cddc1bb227",
+          "tests": [
+            "simple-preset.test.ts :: keeps Data memory when a read-only Config persona in agents is removed",
+            "simple-preset.test.ts :: keeps Data memory when a read-only Config persona in projects/demo/agents is removed",
+            "solo-run.test.ts :: solo pipeline: assemble per task loads the selected persona and its memory, and not the agent's own MEMORY.md index",
+            "solo-run.test.ts :: solo pipeline: assemble per task a follow-up with persona: frontend continues session S1: a persona's private memory does not outlive its selection (#376)",
+            "solo-run.test.ts :: solo pipeline: assemble per task a follow-up with persona: none continues session undefined: a persona's private memory does not outlive its selection (#376)",
+            "knowledge.test.ts :: refuses hard-linked role memory before disclosure, including explicit and automatic reads"
+          ]
         },
         {
           "id": "#427 AC31.6",
@@ -1480,20 +2184,38 @@
           "verdict": "pass",
           "basis": "427-setup-97f9.json · resume31，雙 Host 另驗。",
           "source": "97f9d253b2776213f9e80d6408bfac41ad32a243",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "97f9d253b2776213f9e80d6408bfac41ad32a243",
+          "tests": [
+            "simple-preset.test.ts :: keeps Data memory when a read-only Config persona in agents is removed",
+            "simple-preset.test.ts :: keeps Data memory when a read-only Config persona in projects/demo/agents is removed",
+            "lyceum-skill-entry.test.ts :: shared behaviour keeps preferences and repository intact and records launches only in Data (A-AC4)"
+          ]
         }
       ],
-      "evidence": {
-        "matrixRow": "#427 AC31",
-        "source": "b61fac8e7baf26985a1fb1a20d8a80cddc1bb227",
-        "method": "[Data 存放位置與存取驗證](427-data-b61.json) · 同版六項子案例及六個記憶權限測試。",
-        "files": [
-          "427-data-b61.json",
-          "427-setup-97f9.json"
-        ],
-        "applicability": "projectPaths 的 runs 和 taskMemory 均位於 Data，設定檔在 Config。沿用一般續作與資料落點檢驗，未推論新 timeout 回復。"
-      },
-      "gap": ""
+      "evidence": [
+        {
+          "matrixRow": "#427 AC31",
+          "source": "b61fac8e7baf26985a1fb1a20d8a80cddc1bb227",
+          "method": "[Data 存放位置與存取驗證](427-data-b61.json) · 同版六項子案例及六個記憶權限測試。",
+          "files": [
+            "427-data-b61.json",
+            "427-setup-97f9.json"
+          ],
+          "applicability": "projectPaths 的 runs 和 taskMemory 均位於 Data，設定檔在 Config。沿用一般續作與資料落點檢驗，未推論新 timeout 回復。"
+        },
+        {
+          "source": "991ba4bad84401cbfa144ca6068a03eade95a729",
+          "files": [
+            "monitor.json",
+            "991ba4b.manifest",
+            "routes-991ba4.json"
+          ],
+          "basis": "monitor991 的專案 Skill 安裝檢查移除退出 0，兩端目錄已移除，Config/Data 標記保留。未證明實機啟動、重裝更新、正式來源或全部設定與舊根保全。"
+        }
+      ],
+      "gap": "",
+      "baseline": "pass"
     },
     {
       "index": 32,
@@ -1510,7 +2232,16 @@
           "verdict": "pass",
           "basis": "427-guard-2c8.json + 427-2c8-review.json + model-tiers-wake.test.ts",
           "source": "2c80a6d3d86c6ab7704e561c295a4ed04c4068ee",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "2c80a6d3d86c6ab7704e561c295a4ed04c4068ee",
+          "tests": [
+            "simple-preset.test.ts :: keeps managed registrations, worktrees and memories independent of settings and legacy data",
+            "simple-preset-cli.test.ts :: isolates v1 setup and queries with legacy Home custom",
+            "simple-preset-cli.test.ts :: isolates v1 setup and queries with legacy Home default",
+            "simple-preset-cli.test.ts :: isolates v1 setup and queries with legacy Home unset",
+            "lyceum-skill-bootstrap.test.ts :: rejects a tilde Config inside the legacy Home before resolving the CLI",
+            "lyceum-skill-install.test.ts :: skill installer safety installs separately without touching a tilde-prefixed legacy Home"
+          ]
         },
         {
           "id": "#427 AC32.2",
@@ -1518,7 +2249,9 @@
           "verdict": "pass",
           "basis": "427-guard-2c8.json + 427-2c8-review.json + model-tiers-wake.test.ts",
           "source": "2c80a6d3d86c6ab7704e561c295a4ed04c4068ee",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "2c80a6d3d86c6ab7704e561c295a4ed04c4068ee",
+          "tests": []
         },
         {
           "id": "#427 AC32.3",
@@ -1526,7 +2259,18 @@
           "verdict": "pass",
           "basis": "427-guard-2c8.json + 427-2c8-review.json + model-tiers-wake.test.ts",
           "source": "2c80a6d3d86c6ab7704e561c295a4ed04c4068ee",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "2c80a6d3d86c6ab7704e561c295a4ed04c4068ee",
+          "tests": [
+            "simple-preset.test.ts :: keeps managed registrations, worktrees and memories independent of settings and legacy data",
+            "config-path-env.test.ts :: checks data symlink isolation (runs)",
+            "config-path-env.test.ts :: checks data symlink isolation (not-created)",
+            "lyceum-skill-bootstrap.test.ts :: rejects Config lexically under legacy Home before npm",
+            "lyceum-skill-bootstrap.test.ts :: rejects Data lexically under legacy Home before npm",
+            "lyceum-skill-bootstrap.test.ts :: rejects a tilde Config inside the legacy Home before resolving the CLI",
+            "lyceum-skill-install.test.ts :: skill installer safety refuses to install into the Lyceum home (absolute)",
+            "lyceum-skill-install.test.ts :: skill installer safety refuses to install into the Lyceum home (tilde)"
+          ]
         },
         {
           "id": "#427 AC32.4",
@@ -1534,7 +2278,32 @@
           "verdict": "pass",
           "basis": "427-guard-2c8.json + 427-2c8-review.json + model-tiers-wake.test.ts",
           "source": "2c80a6d3d86c6ab7704e561c295a4ed04c4068ee",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "2c80a6d3d86c6ab7704e561c295a4ed04c4068ee",
+          "tests": [
+            "config-path-env.test.ts :: Data root selection rejects Config at .local overlapping the default Data root",
+            "config-path-env.test.ts :: Data root selection rejects Config at .local/share/agent-lyceum overlapping the default Data root",
+            "config-path-env.test.ts :: Data root selection rejects Config at .local/share/agent-lyceum/config overlapping the default Data root",
+            "config-path-env.test.ts :: Data root selection rejects ambiguous symlink/.. in AGENT_LYCEUM_CONFIG_HOME even for a new root",
+            "config-path-env.test.ts :: Data root selection rejects ambiguous symlink/.. in AGENT_LYCEUM_DATA_HOME even for a new root",
+            "config-path-env.test.ts :: Data root selection rejects ambiguous symlink/.. in --home even for a new root",
+            "config-path-env.test.ts :: checks data symlink isolation (runs)",
+            "config-path-env.test.ts :: checks data symlink isolation (not-created)",
+            "lyceum-skill-bootstrap.test.ts :: rejects Config lexically under Data before npm",
+            "lyceum-skill-bootstrap.test.ts :: rejects Data lexically under Config before npm",
+            "lyceum-skill-bootstrap.test.ts :: rejects alias of a missing Data directory before npm",
+            "lyceum-skill-bootstrap.test.ts :: rejects Config reaching Data through link/.. before npm",
+            "lyceum-skill-bootstrap.test.ts :: rejects Data reaching Config through link/.. before npm",
+            "lyceum-skill-install.test.ts :: skill installer on claude refuses a symlinked skill folder or skills directory, even with --force",
+            "lyceum-skill-install.test.ts :: skill installer on codex refuses a symlinked skill folder or skills directory, even with --force",
+            "lyceum-skill-install.test.ts :: skill installer safety refuses overlapping Config shared and Data shared/out/data before writing",
+            "lyceum-skill-install.test.ts :: skill installer safety refuses overlapping Config shared/out/config and Data shared before writing",
+            "lyceum-skill-install.test.ts :: skill installer safety refuses overlapping Config shared and Data alias before writing",
+            "lyceum-skill-install.test.ts :: skill installer safety refuses overlapping Config alias/config and Data shared before writing",
+            "lyceum-skill-install.test.ts :: skill installer safety refuses overlapping Config shared and Data alias/data before writing",
+            "lyceum-skill-install.test.ts :: skill installer safety refuses a retargeted AGENT_LYCEUM_CONFIG_HOME after acquiring the recovery claim or staging an update",
+            "lyceum-skill-install.test.ts :: skill installer safety refuses a retargeted AGENT_LYCEUM_DATA_HOME after acquiring the recovery claim or staging an update"
+          ]
         },
         {
           "id": "#427 AC32.5",
@@ -1542,7 +2311,14 @@
           "verdict": "pass",
           "basis": "427-guard-2c8.json + 427-2c8-review.json + model-tiers-wake.test.ts",
           "source": "2c80a6d3d86c6ab7704e561c295a4ed04c4068ee",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "2c80a6d3d86c6ab7704e561c295a4ed04c4068ee",
+          "tests": [
+            "simple-preset-cli.test.ts :: isolates v1 setup and queries with legacy Home custom",
+            "simple-preset-cli.test.ts :: isolates v1 setup and queries with legacy Home default",
+            "simple-preset-cli.test.ts :: isolates v1 setup and queries with legacy Home unset",
+            "lyceum-skill-install.test.ts :: skill installer safety installs separately without touching a tilde-prefixed legacy Home"
+          ]
         },
         {
           "id": "#427 AC32.6",
@@ -1550,20 +2326,38 @@
           "verdict": "pass",
           "basis": "427-guard-2c8.json + 427-2c8-review.json + model-tiers-wake.test.ts",
           "source": "2c80a6d3d86c6ab7704e561c295a4ed04c4068ee",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "2c80a6d3d86c6ab7704e561c295a4ed04c4068ee",
+          "tests": [
+            "context-calls-other.test.ts :: call writes one row per attempt of a fallback chain, and unknown when the process did not start",
+            "model-tiers-wake.test.ts :: back-compat (T-13) T-13d: an existing fallback chain without a tier behaves as before (fallback_from, session key, note)",
+            "model-tiers-wake.test.ts :: order, step-up and fallback (T-9b..f, T-16) T-9c/T-16c: a rate-limited ceiling after the step-up goes to the chain, whose record names the ceiling"
+          ]
         }
       ],
-      "evidence": {
-        "matrixRow": "#427 AC32",
-        "source": "2c80a6d3d86c6ab7704e561c295a4ed04c4068ee",
-        "method": "[舊目錄保全](427-guard-2c8.json) 430 個套件檔案、來源與文件掃描，兩個模擬舊 Home 及工作樹標記前後一致。模擬執行者以原 ID 續作。另驗 [48 個路徑反例](427-2c8-review.json) 及 Runtime 額度切換。雙端實機另列 AC33。",
-        "files": [
-          "427-2c8-review.json",
-          "427-guard-2c8.json"
-        ],
-        "applicability": "2c80a6d 至今 src/paths.ts 無差異。沿用禁用舊路徑、連結反例與 Runtime fallback 測試，補查 resolveHome 的兩種舊根與重疊。"
-      },
-      "gap": ""
+      "evidence": [
+        {
+          "matrixRow": "#427 AC32",
+          "source": "2c80a6d3d86c6ab7704e561c295a4ed04c4068ee",
+          "method": "[舊目錄保全](427-guard-2c8.json) 430 個套件檔案、來源與文件掃描，兩個模擬舊 Home 及工作樹標記前後一致。模擬執行者以原 ID 續作。另驗 [48 個路徑反例](427-2c8-review.json) 及 Runtime 額度切換。雙端實機另列 AC33。",
+          "files": [
+            "427-2c8-review.json",
+            "427-guard-2c8.json"
+          ],
+          "applicability": "2c80a6d 至今 src/paths.ts 無差異。沿用禁用舊路徑、連結反例與 Runtime fallback 測試，補查 resolveHome 的兩種舊根與重疊。"
+        },
+        {
+          "source": "991ba4bad84401cbfa144ca6068a03eade95a729",
+          "files": [
+            "monitor.json",
+            "991ba4b.manifest",
+            "routes-991ba4.json"
+          ],
+          "basis": "monitor991 的專案 Skill 安裝檢查移除退出 0，兩端目錄已移除，Config/Data 標記保留。未證明實機啟動、重裝更新、正式來源或全部設定與舊根保全。"
+        }
+      ],
+      "gap": "",
+      "baseline": "pass"
     },
     {
       "index": 33,
@@ -1579,106 +2373,142 @@
           "case": "Codex 隔離使用者目錄以純測試資料全新安裝，缺 Config 可運作",
           "verdict": "unknown",
           "basis": "各端純測試新舊環境，含 Config 四態、舊變數、重疊與 symlink，逐操作提供去識別樹、內容雜湊及重啟續作。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#427 AC33.2",
           "case": "Codex 模擬舊目錄與舊變數下更新及重啟，舊路徑未採用或變更",
           "verdict": "unknown",
           "basis": "各端純測試新舊環境，含 Config 四態、舊變數、重疊與 symlink，逐操作提供去識別樹、內容雜湊及重啟續作。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#427 AC33.3",
           "case": "Codex 唯讀 Config 下 Solo 與 Team 資料分寫且設定未變",
           "verdict": "unknown",
           "basis": "各端純測試新舊環境，含 Config 四態、舊變數、重疊與 symlink，逐操作提供去識別樹、內容雜湊及重啟續作。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#427 AC33.4",
           "case": "Codex 自訂 Config 後續作、Web、Eval、Memory 各讀寫正確根目錄",
           "verdict": "unknown",
           "basis": "各端純測試新舊環境，含 Config 四態、舊變數、重疊與 symlink，逐操作提供去識別樹、內容雜湊及重啟續作。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#427 AC33.5",
           "case": "Codex 根目錄重疊或符號連結指向同處時設定與資料不混寫",
           "verdict": "unknown",
           "basis": "各端純測試新舊環境，含 Config 四態、舊變數、重疊與 symlink，逐操作提供去識別樹、內容雜湊及重啟續作。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#427 AC33.6",
           "case": "Codex 移除 Config 與解除安裝前後以去識別目錄樹、檔案及雜湊核對隔離",
           "verdict": "unknown",
           "basis": "各端純測試新舊環境，含 Config 四態、舊變數、重疊與 symlink，逐操作提供去識別樹、內容雜湊及重啟續作。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#427 AC33.7",
           "case": "Claude Code 隔離使用者目錄以純測試資料全新安裝，缺 Config 可運作",
           "verdict": "unknown",
           "basis": "各端純測試新舊環境，含 Config 四態、舊變數、重疊與 symlink，逐操作提供去識別樹、內容雜湊及重啟續作。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#427 AC33.8",
           "case": "Claude Code 模擬舊目錄與舊變數下更新及重啟，舊路徑未採用或變更",
           "verdict": "unknown",
           "basis": "各端純測試新舊環境，含 Config 四態、舊變數、重疊與 symlink，逐操作提供去識別樹、內容雜湊及重啟續作。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#427 AC33.9",
           "case": "Claude Code 唯讀 Config 下 Solo 與 Team 資料分寫且設定未變",
           "verdict": "unknown",
           "basis": "各端純測試新舊環境，含 Config 四態、舊變數、重疊與 symlink，逐操作提供去識別樹、內容雜湊及重啟續作。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#427 AC33.10",
           "case": "Claude Code 自訂 Config 後續作、Web、Eval、Memory 各讀寫正確根目錄",
           "verdict": "unknown",
           "basis": "各端純測試新舊環境，含 Config 四態、舊變數、重疊與 symlink，逐操作提供去識別樹、內容雜湊及重啟續作。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#427 AC33.11",
           "case": "Claude Code 根目錄重疊或符號連結指向同處時設定與資料不混寫",
           "verdict": "unknown",
           "basis": "各端純測試新舊環境，含 Config 四態、舊變數、重疊與 symlink，逐操作提供去識別樹、內容雜湊及重啟續作。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#427 AC33.12",
           "case": "Claude Code 移除 Config 與解除安裝前後以去識別目錄樹、檔案及雜湊核對隔離",
           "verdict": "unknown",
           "basis": "各端純測試新舊環境，含 Config 四態、舊變數、重疊與 symlink，逐操作提供去識別樹、內容雜湊及重啟續作。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         }
       ],
-      "evidence": {
-        "matrixRow": "#427 AC33",
-        "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-        "method": "雙 Host 隔離實測，核對輸出與檔案",
-        "files": [],
-        "applicability": "resolveHome 衝突檢查與舊版隔離測試只佐證路徑防護。"
-      },
-      "gap": "各端純測試新舊環境，含 Config 四態、舊變數、重疊與 symlink，逐操作提供去識別樹、內容雜湊及重啟續作。"
+      "evidence": [
+        {
+          "matrixRow": "#427 AC33",
+          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "method": "雙 Host 隔離實測，核對輸出與檔案",
+          "files": [],
+          "applicability": "resolveHome 衝突檢查與舊版隔離測試只佐證路徑防護。"
+        },
+        {
+          "source": "991ba4bad84401cbfa144ca6068a03eade95a729",
+          "files": [
+            "monitor.json",
+            "991ba4b.manifest",
+            "routes-991ba4.json"
+          ],
+          "basis": "monitor991 的專案 Skill 安裝檢查移除退出 0，兩端目錄已移除，Config/Data 標記保留。未證明實機啟動、重裝更新、正式來源或全部設定與舊根保全。"
+        }
+      ],
+      "gap": "各端純測試新舊環境，含 Config 四態、舊變數、重疊與 symlink，逐操作提供去識別樹、內容雜湊及重啟續作。",
+      "baseline": "unknown"
     },
     {
       "index": 79,
@@ -1692,61 +2522,83 @@
           "id": "#431 AC1.1",
           "case": "Codex 新增任務後可在背景執行並於 Web 觀察該任務",
           "verdict": "pass",
-          "basis": "427-background-b501.json · codex 外層非互動呼叫回傳 Run ID，結束輸出後原 Run 依序完成平行與相依派工。唯一 start、end，無重啟。候選包 Web 與 Skill 對到同一 ID、狀態和交付結果。未模擬強制終止。",
+          "basis": "427-background-b501.json codex b501e82，單一 Run，末輸出 2026-12-26T10:39:32.423491+00:00 後三次派工，2026-12-26T10:44:57.261Z 完成。Web 同 ID、deliverable。依 monitor.json #429 AC2，hostStreamEnd 只證明末次輸出。缺與 Run 關聯的實際退出回執及其後仍執行的時序，不要求強制終止。",
           "source": "b501e82a52c28f6cdd0eb2eb8dc2cda2a0fc3e25",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "b501e82a52c28f6cdd0eb2eb8dc2cda2a0fc3e25",
+          "tests": []
         },
         {
           "id": "#431 AC1.2",
           "case": "Codex 追加需求後核對同一任務的結果是否涵蓋追加內容",
           "verdict": "unknown",
           "basis": "各端同 ID 追加後的交付內容比對及去識別全程紀錄。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#431 AC1.3",
           "case": "Codex 端到端測試紀錄附去識別化 Run ID",
           "verdict": "unknown",
           "basis": "各端同 ID 追加後的交付內容比對及去識別全程紀錄。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#431 AC1.4",
           "case": "Claude Code 新增任務後可在背景執行並於 Web 觀察該任務",
           "verdict": "pass",
-          "basis": "427-background-b501.json · claude 外層非互動呼叫回傳 Run ID，結束輸出後原 Run 依序完成平行與相依派工。唯一 start、end，無重啟。候選包 Web 與 Skill 對到同一 ID、狀態和交付結果。未模擬強制終止。",
+          "basis": "427-background-b501.json claude e20270f，單一 Run，末輸出 2026-12-26T10:25:10.011697+00:00 後三次派工，2026-12-26T10:29:14.113Z 完成。Web 同 ID、deliverable。依 monitor.json #429 AC2，hostStreamEnd 只證明末次輸出。缺與 Run 關聯的實際退出回執及其後仍執行的時序，不要求強制終止。",
           "source": "e20270fd98e9671e6bbec062ebd58886b53f3e44",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "e20270fd98e9671e6bbec062ebd58886b53f3e44",
+          "tests": []
         },
         {
           "id": "#431 AC1.5",
           "case": "Claude Code 追加需求後核對同一任務的結果是否涵蓋追加內容",
           "verdict": "unknown",
           "basis": "各端同 ID 追加後的交付內容比對及去識別全程紀錄。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#431 AC1.6",
           "case": "Claude Code 端到端測試紀錄附去識別化 Run ID",
           "verdict": "unknown",
           "basis": "各端同 ID 追加後的交付內容比對及去識別全程紀錄。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         }
       ],
-      "evidence": {
-        "matrixRow": "#431 AC1",
-        "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-        "method": "雙 Host 隔離實測，核對輸出與檔案",
-        "files": [
-          "427-background-b501.json"
-        ],
-        "applicability": "背景與 Web 實測在外層非互動進程結束後仍持續。未觀察強制終止。一般背景執行未改。"
-      },
-      "gap": "各端同 ID 追加後的交付內容比對及去識別全程紀錄。"
+      "evidence": [
+        {
+          "matrixRow": "#431 AC1",
+          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "method": "雙 Host 隔離實測，核對輸出與檔案",
+          "files": [
+            "427-background-b501.json"
+          ],
+          "applicability": "末次輸出後的背景派工和 Web 完成狀態可採計。未推論 Host 已退出。"
+        },
+        {
+          "files": [
+            "427-background-b501.json",
+            "monitor.json"
+          ],
+          "basis": "見 background 兩端各自來源版本、完整 UTC 時序及單 Run 核對。"
+        }
+      ],
+      "gap": "各端同 ID 追加後的交付內容比對及去識別全程紀錄。",
+      "baseline": "unknown"
     },
     {
       "index": 80,
@@ -1762,7 +2614,9 @@
           "verdict": "pass",
           "basis": "核對中斷恢復須確認、回執遺失不重複送件、未授權 Team、缺審查者與未註冊專案的負向測試。",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#431 AC2.2",
@@ -1770,7 +2624,9 @@
           "verdict": "pass",
           "basis": "核對中斷恢復須確認、回執遺失不重複送件、未授權 Team、缺審查者與未註冊專案的負向測試。",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#431 AC2.3",
@@ -1778,7 +2634,9 @@
           "verdict": "pass",
           "basis": "核對中斷恢復須確認、回執遺失不重複送件、未授權 Team、缺審查者與未註冊專案的負向測試。",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#431 AC2.4",
@@ -1786,7 +2644,9 @@
           "verdict": "pass",
           "basis": "核對中斷恢復須確認、回執遺失不重複送件、未授權 Team、缺審查者與未註冊專案的負向測試。",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#431 AC2.5",
@@ -1794,17 +2654,28 @@
           "verdict": "pass",
           "basis": "核對中斷恢復須確認、回執遺失不重複送件、未授權 Team、缺審查者與未註冊專案的負向測試。",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         }
       ],
-      "evidence": {
-        "matrixRow": "#431 AC2",
-        "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-        "method": "核對中斷恢復須確認、回執遺失不重複送件、未授權 Team、缺審查者與未註冊專案的負向測試。",
-        "files": [],
-        "applicability": "test/lyceum-skill-launch.test.ts、simple-preset.test.ts 覆蓋一般確認恢復、重複送件與授權限制。新增 local-receipt 有獨立入口，不將普通恢復擴及逾時重試。"
-      },
-      "gap": ""
+      "evidence": [
+        {
+          "matrixRow": "#431 AC2",
+          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "method": "核對中斷恢復須確認、回執遺失不重複送件、未授權 Team、缺審查者與未註冊專案的負向測試。",
+          "files": [],
+          "applicability": "test/lyceum-skill-launch.test.ts、simple-preset.test.ts 覆蓋一般確認恢復、重複送件與授權限制。新增 local-receipt 有獨立入口，不將普通恢復擴及逾時重試。"
+        }
+      ],
+      "gap": "",
+      "baseline": "pass",
+      "rowTests": [
+        "lyceum-skill-launch.test.ts",
+        "lyceum-skill-status.test.ts",
+        "lyceum-skill-review.test.ts"
+      ],
+      "rowTestsScope": "矩陣整列測試索引，無逐案映射。"
     },
     {
       "index": 81,
@@ -1818,27 +2689,43 @@
           "id": "#431 AC3.1",
           "case": "單獨安裝 Preview 後可使用且全域與專案設定不變",
           "verdict": "pass",
-          "basis": "獨立 HOME 依序安裝、同版更新、移除兩端入口，六次退出碼均為 0。11 份模擬設定與資料的逐次雜湊一致。",
+          "basis": "獨立 HOME 依序安裝、同版更新、移除兩端入口，六次退出碼均為 0。11 份模擬設定與資料的逐次雜湊一致。 新版 monitor991 另確認移除後兩專案 Skill 目錄消失與標記保留，完整設定雜湊沿用歷史。",
           "source": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
+          "tests": []
         },
         {
           "id": "#431 AC3.2",
           "case": "單獨移除 Preview 後不再可用且全域與專案設定不變",
           "verdict": "pass",
-          "basis": "獨立 HOME 依序安裝、同版更新、移除兩端入口，六次退出碼均為 0。11 份模擬設定與資料的逐次雜湊一致。",
+          "basis": "獨立 HOME 依序安裝、同版更新、移除兩端入口，六次退出碼均為 0。11 份模擬設定與資料的逐次雜湊一致。 新版 monitor991 另確認移除後兩專案 Skill 目錄消失與標記保留，完整設定雜湊沿用歷史。",
           "source": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
+          "tests": []
         }
       ],
-      "evidence": {
-        "matrixRow": "#431 AC3",
-        "source": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
-        "method": "獨立 HOME 依序安裝、同版更新、移除兩端入口，六次退出碼均為 0。11 份模擬設定與資料的逐次雜湊一致。",
-        "files": [],
-        "applicability": "f8b7cff 至今 src/skill.ts、install.mjs 未改，沿用獨立 HOME 逐次設定雜湊。僅證 Preview 安裝及移除。"
-      },
-      "gap": ""
+      "evidence": [
+        {
+          "matrixRow": "#431 AC3",
+          "source": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe",
+          "method": "獨立 HOME 依序安裝、同版更新、移除兩端入口，六次退出碼均為 0。11 份模擬設定與資料的逐次雜湊一致。",
+          "files": [],
+          "applicability": "f8b7cff 至今 src/skill.ts、install.mjs 未改，沿用獨立 HOME 逐次設定雜湊。僅證 Preview 安裝及移除。"
+        },
+        {
+          "source": "991ba4bad84401cbfa144ca6068a03eade95a729",
+          "files": [
+            "monitor.json",
+            "991ba4b.manifest",
+            "routes-991ba4.json"
+          ],
+          "basis": "monitor991 的專案 Skill 安裝檢查移除退出 0，兩端目錄已移除，Config/Data 標記保留。未證明實機啟動、重裝更新、正式來源或全部設定與舊根保全。"
+        }
+      ],
+      "gap": "",
+      "baseline": "pass"
     },
     {
       "index": 82,
@@ -1853,37 +2740,46 @@
           "case": "總議題載明測試矩陣與版本",
           "verdict": "unknown",
           "basis": "無測試核對總議題是否列出測試矩陣及對應版本。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "source": null,
           "baseline": "unknown",
-          "required": "總議題載明測試矩陣與版本"
+          "required": "總議題載明測試矩陣與版本",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#431 AC4.2",
           "case": "總議題載明限制及安裝方式",
           "verdict": "unknown",
           "basis": "無測試核對總議題是否載明限制及安裝方式。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "source": null,
           "baseline": "unknown",
-          "required": "總議題載明限制及安裝方式"
+          "required": "總議題載明限制及安裝方式",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#431 AC4.3",
           "case": "僅在所有必要案例通過後才標記 Preview 可發布",
           "verdict": "unknown",
           "basis": "無測試斷言必要案例未全數通過時不得標記 Preview 可發布。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "source": null,
           "baseline": "unknown",
-          "required": "僅在所有必要案例通過後才標記 Preview 可發布"
+          "required": "僅在所有必要案例通過後才標記 Preview 可發布",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         }
       ],
-      "evidence": {
-        "matrixRow": "#431 AC4",
-        "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-        "method": "雙 Host 隔離實測，核對輸出與檔案",
-        "files": [],
-        "applicability": "docs/lyceum-skill.md 標記未發布，文件不能證明總議題狀態。"
-      },
-      "gap": "外層提供版本矩陣、限制、安裝方法及 Preview 未放行的議題快照。"
+      "evidence": [
+        {
+          "matrixRow": "#431 AC4",
+          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "method": "雙 Host 隔離實測，核對輸出與檔案",
+          "files": [],
+          "applicability": "docs/lyceum-skill.md 標記未發布，文件不能證明總議題狀態。"
+        }
+      ],
+      "gap": "外層提供版本矩陣、限制、安裝方法及 Preview 未放行的議題快照。",
+      "baseline": "unknown"
     },
     {
       "index": 83,
@@ -1898,50 +2794,63 @@
           "case": "等待發版授權時議題保持開啟並標為待發布",
           "verdict": "unknown",
           "basis": "保持待發布，外層確認 v0.1 核准來源，另獲授權後附標記、commit、重裝 smoke 與 #427 回填。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#431 AC5.2",
           "case": "取得授權後才發布 Skill v0.1 標記與安裝來源",
           "verdict": "unknown",
           "basis": "保持待發布，外層確認 v0.1 核准來源，另獲授權後附標記、commit、重裝 smoke 與 #427 回填。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#431 AC5.3",
           "case": "發布後 Skill v0.1 標記與安裝來源可追溯至同一 commit",
           "verdict": "unknown",
           "basis": "保持待發布，外層確認 v0.1 核准來源，另獲授權後附標記、commit、重裝 smoke 與 #427 回填。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#431 AC5.4",
           "case": "發布後在乾淨環境依公開指引重裝並完成一次 smoke",
           "verdict": "unknown",
           "basis": "保持待發布，外層確認 v0.1 核准來源，另獲授權後附標記、commit、重裝 smoke 與 #427 回填。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#431 AC5.5",
           "case": "發布後將版本連結、實測套件版本與結果回填 #427",
           "verdict": "unknown",
           "basis": "保持待發布，外層確認 v0.1 核准來源，另獲授權後附標記、commit、重裝 smoke 與 #427 回填。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         }
       ],
-      "evidence": {
-        "matrixRow": "#431 AC5",
-        "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-        "method": "雙 Host 隔離實測，核對輸出與檔案",
-        "files": [],
-        "applicability": "目前 Skill 1.0.0-rc.1，無法據此認定 v0.1 Preview 標記。"
-      },
-      "gap": "保持待發布，外層確認 v0.1 核准來源，另獲授權後附標記、commit、重裝 smoke 與 #427 回填。"
+      "evidence": [
+        {
+          "matrixRow": "#431 AC5",
+          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "method": "雙 Host 隔離實測，核對輸出與檔案",
+          "files": [],
+          "applicability": "目前 Skill 1.0.0-rc.1，無法據此認定 v0.1 Preview 標記。"
+        }
+      ],
+      "gap": "保持待發布，外層確認 v0.1 核准來源，另獲授權後附標記、commit、重裝 smoke 與 #427 回填。",
+      "baseline": "unknown"
     },
     {
       "index": 84,
@@ -1956,28 +2865,42 @@
           "case": "全新 Home 與 Git repo 經必要確認後可啟動首個 Solo Run",
           "verdict": "unknown",
           "basis": "新 Git repo 未授權時不建立 Home，授權後可註冊。解析結果為 Solo 且 run_id 為空，未驗證首跑啟動。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "source": null,
           "baseline": "unknown",
-          "required": "全新 Home 與 Git repo 經必要確認後可啟動首個 Solo Run"
+          "required": "全新 Home 與 Git repo 經必要確認後可啟動首個 Solo Run",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": [
+            "simple-preset-cli.test.ts :: requires runtime consent for default initialization and writes only v1 data",
+            "simple-preset-cli.test.ts :: applies setup with reviewer none, resolves from cwd and preserves registration on retry"
+          ]
         },
         {
           "id": "#432 AC1.2",
           "case": "首次 Solo Run 無須手寫 YAML、Persona 或專業 Skill",
           "verdict": "unknown",
           "basis": "預設初始化只寫入 access.json 與 registration.json，無自訂設定也能解析 developer。未驗證無手寫 YAML、Persona 或專業 Skill 時能實際首跑。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "source": null,
           "baseline": "unknown",
-          "required": "首次 Solo Run 無須手寫 YAML、Persona 或專業 Skill"
+          "required": "首次 Solo Run 無須手寫 YAML、Persona 或專業 Skill",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": [
+            "simple-preset-cli.test.ts :: requires runtime consent for default initialization and writes only v1 data",
+            "simple-preset.test.ts :: keeps managed registrations, worktrees and memories independent of settings and legacy data",
+            "simple-preset.test.ts :: prepares Solo and Team on first use with stable identity, no custom roles and no overwrite"
+          ]
         }
       ],
-      "evidence": {
-        "matrixRow": "#432 AC1",
-        "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-        "method": "雙 Host 隔離實測，核對輸出與檔案",
-        "files": [],
-        "applicability": "simple-preset.test.ts:230 驗證首用。AC26 歷史首次空白 Data 不能證明雙端獨立全新 Home。"
-      },
-      "gap": "各端乾淨 Home、Git、授權與無自訂角色的實際首跑回執。"
+      "evidence": [
+        {
+          "matrixRow": "#432 AC1",
+          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "method": "雙 Host 隔離實測，核對輸出與檔案",
+          "files": [],
+          "applicability": "simple-preset.test.ts:230 驗證首用。AC26 歷史首次空白 Data 不能證明雙端獨立全新 Home。"
+        }
+      ],
+      "gap": "各端乾淨 Home、Git、授權與無自訂角色的實際首跑回執。",
+      "baseline": "unknown"
     },
     {
       "index": 85,
@@ -1993,7 +2916,9 @@
           "verdict": "pass",
           "basis": "涵蓋單一、兩者、皆無、未登入與未知，揭露無法獨立審查。",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#432 AC2.2",
@@ -2001,7 +2926,9 @@
           "verdict": "pass",
           "basis": "涵蓋單一、兩者、皆無、未登入與未知，揭露無法獨立審查。",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#432 AC2.3",
@@ -2009,7 +2936,9 @@
           "verdict": "pass",
           "basis": "涵蓋單一、兩者、皆無、未登入與未知，揭露無法獨立審查。",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#432 AC2.4",
@@ -2017,7 +2946,9 @@
           "verdict": "pass",
           "basis": "涵蓋單一、兩者、皆無、未登入與未知，揭露無法獨立審查。",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#432 AC2.5",
@@ -2025,7 +2956,9 @@
           "verdict": "pass",
           "basis": "涵蓋單一、兩者、皆無、未登入與未知，揭露無法獨立審查。",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#432 AC2.6",
@@ -2033,17 +2966,27 @@
           "verdict": "pass",
           "basis": "涵蓋單一、兩者、皆無、未登入與未知，揭露無法獨立審查。",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         }
       ],
-      "evidence": {
-        "matrixRow": "#432 AC2",
-        "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-        "method": "涵蓋單一、兩者、皆無、未登入與未知，揭露無法獨立審查。",
-        "files": [],
-        "applicability": "simple-preset.test.ts:181 區別缺席、未登入、未知與指定 reviewer 不可用。沿用探測案例，未據此推定單端完成任務。"
-      },
-      "gap": ""
+      "evidence": [
+        {
+          "matrixRow": "#432 AC2",
+          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "method": "涵蓋單一、兩者、皆無、未登入與未知，揭露無法獨立審查。",
+          "files": [],
+          "applicability": "simple-preset.test.ts:181 區別缺席、未登入、未知與指定 reviewer 不可用。沿用探測案例，未據此推定單端完成任務。"
+        }
+      ],
+      "gap": "",
+      "baseline": "pass",
+      "rowTests": [
+        "simple-preset.test.ts",
+        "simple-preset-cli.test.ts"
+      ],
+      "rowTestsScope": "矩陣整列測試索引，無逐案映射。"
     },
     {
       "index": 86,
@@ -2059,7 +3002,9 @@
           "verdict": "pass",
           "basis": "拒絕與預覽不授權，隔離缺失或失效時阻擋執行。",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#432 AC3.2",
@@ -2067,7 +3012,9 @@
           "verdict": "pass",
           "basis": "拒絕與預覽不授權，隔離缺失或失效時阻擋執行。",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#432 AC3.3",
@@ -2075,17 +3022,28 @@
           "verdict": "pass",
           "basis": "拒絕與預覽不授權，隔離缺失或失效時阻擋執行。",
           "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         }
       ],
-      "evidence": {
-        "matrixRow": "#432 AC3",
-        "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-        "method": "拒絕與預覽不授權，隔離缺失或失效時阻擋執行。",
-        "files": [],
-        "applicability": "simple-preset.test.ts:157,221 確認拒絕無寫入及過期隔離計畫阻擋。後續 Team worktree 檢查加嚴，未放寬授權。"
-      },
-      "gap": ""
+      "evidence": [
+        {
+          "matrixRow": "#432 AC3",
+          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "method": "拒絕與預覽不授權，隔離缺失或失效時阻擋執行。",
+          "files": [],
+          "applicability": "simple-preset.test.ts:157,221 確認拒絕無寫入及過期隔離計畫阻擋。後續 Team worktree 檢查加嚴，未放寬授權。"
+        }
+      ],
+      "gap": "",
+      "baseline": "pass",
+      "rowTests": [
+        "simple-preset.test.ts",
+        "simple-preset-cli.test.ts",
+        "runtime-access.test.ts"
+      ],
+      "rowTestsScope": "矩陣整列測試索引，無逐案映射。"
     },
     {
       "index": 87,
@@ -2101,7 +3059,13 @@
           "verdict": "pass",
           "basis": "427-setup-97f9.json · rerun432，雙 Host 另驗。",
           "source": "97f9d253b2776213f9e80d6408bfac41ad32a243",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "97f9d253b2776213f9e80d6408bfac41ad32a243",
+          "tests": [
+            "simple-preset-cli.test.ts :: previews from cwd, refuses without consent, applies project add once and keeps the files",
+            "simple-preset-cli.test.ts :: applies setup with reviewer none, resolves from cwd and preserves registration on retry",
+            "simple-preset.test.ts :: prepares Solo and Team on first use with stable identity, no custom roles and no overwrite"
+          ]
         },
         {
           "id": "#432 AC4.2",
@@ -2109,7 +3073,12 @@
           "verdict": "pass",
           "basis": "427-pipeline-36c6.json · 兩個新專案首個任務分別完成 Solo、Team。20 項 simple-preset 測試含來源及範圍。註冊配置及實機紀錄確認 Claude 開發與 Codex 獨立審查，兩次驗證及審查均通過。",
           "source": "36c6089f3a5ad78719d9e101c710bc2f28820e08",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "36c6089f3a5ad78719d9e101c710bc2f28820e08",
+          "tests": [
+            "simple-preset.test.ts :: prepares Solo and Team on first use with stable identity, no custom roles and no overwrite",
+            "simple-preset-cli.test.ts :: applies setup with reviewer none, resolves from cwd and preserves registration on retry"
+          ]
         },
         {
           "id": "#432 AC4.3",
@@ -2117,20 +3086,27 @@
           "verdict": "pass",
           "basis": "427-pipeline-36c6.json · 兩個新專案首個任務分別完成 Solo、Team。20 項 simple-preset 測試含來源及範圍。註冊配置及實機紀錄確認 Claude 開發與 Codex 獨立審查，兩次驗證及審查均通過。",
           "source": "36c6089f3a5ad78719d9e101c710bc2f28820e08",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "36c6089f3a5ad78719d9e101c710bc2f28820e08",
+          "tests": [
+            "simple-preset.test.ts :: prepares Solo and Team on first use with stable identity, no custom roles and no overwrite"
+          ]
         }
       ],
-      "evidence": {
-        "matrixRow": "#432 AC4",
-        "source": "36c6089f3a5ad78719d9e101c710bc2f28820e08",
-        "method": "427-pipeline-36c6.json · 實際註冊、回執、執行及審查紀錄，並核對同版 simple-preset 完整測試。",
-        "files": [
-          "427-pipeline-36c6.json",
-          "427-setup-97f9.json"
-        ],
-        "applicability": "97f9d25 註冊重用與偏好保全，36c6089 新專案首派。src/simple-preset.ts 自 97f9d25 未改，已有其他專案的 Data 不當作空 Home。"
-      },
-      "gap": ""
+      "evidence": [
+        {
+          "matrixRow": "#432 AC4",
+          "source": "36c6089f3a5ad78719d9e101c710bc2f28820e08",
+          "method": "427-pipeline-36c6.json · 實際註冊、回執、執行及審查紀錄，並核對同版 simple-preset 完整測試。",
+          "files": [
+            "427-pipeline-36c6.json",
+            "427-setup-97f9.json"
+          ],
+          "applicability": "97f9d25 註冊重用與偏好保全，36c6089 新專案首派。src/simple-preset.ts 自 97f9d25 未改，已有其他專案的 Data 不當作空 Home。"
+        }
+      ],
+      "gap": "",
+      "baseline": "pass"
     },
     {
       "index": 88,
@@ -2146,7 +3122,11 @@
           "verdict": "pass",
           "basis": "427-pipeline-36c6.json · 兩個新專案首個任務分別完成 Solo、Team。20 項 simple-preset 測試含來源及範圍。註冊配置及實機紀錄確認 Claude 開發與 Codex 獨立審查，兩次驗證及審查均通過。",
           "source": "36c6089f3a5ad78719d9e101c710bc2f28820e08",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "36c6089f3a5ad78719d9e101c710bc2f28820e08",
+          "tests": [
+            "simple-preset.test.ts :: plans without writes, refuses without consent, creates a validated Solo and independent reviewer once"
+          ]
         },
         {
           "id": "#432 AC5.2",
@@ -2154,7 +3134,11 @@
           "verdict": "pass",
           "basis": "427-pipeline-36c6.json · 兩個新專案首個任務分別完成 Solo、Team。20 項 simple-preset 測試含來源及範圍。註冊配置及實機紀錄確認 Claude 開發與 Codex 獨立審查，兩次驗證及審查均通過。",
           "source": "36c6089f3a5ad78719d9e101c710bc2f28820e08",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "36c6089f3a5ad78719d9e101c710bc2f28820e08",
+          "tests": [
+            "simple-preset.test.ts :: plans without writes, refuses without consent, creates a validated Solo and independent reviewer once"
+          ]
         },
         {
           "id": "#432 AC5.3",
@@ -2162,7 +3146,11 @@
           "verdict": "pass",
           "basis": "427-pipeline-36c6.json · 兩個新專案首個任務分別完成 Solo、Team。20 項 simple-preset 測試含來源及範圍。註冊配置及實機紀錄確認 Claude 開發與 Codex 獨立審查，兩次驗證及審查均通過。",
           "source": "36c6089f3a5ad78719d9e101c710bc2f28820e08",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "36c6089f3a5ad78719d9e101c710bc2f28820e08",
+          "tests": [
+            "simple-preset.test.ts :: plans without writes, refuses without consent, creates a validated Solo and independent reviewer once"
+          ]
         },
         {
           "id": "#432 AC5.4",
@@ -2170,19 +3158,26 @@
           "verdict": "pass",
           "basis": "427-pipeline-36c6.json · 兩個新專案首個任務分別完成 Solo、Team。20 項 simple-preset 測試含來源及範圍。註冊配置及實機紀錄確認 Claude 開發與 Codex 獨立審查，兩次驗證及審查均通過。",
           "source": "36c6089f3a5ad78719d9e101c710bc2f28820e08",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "36c6089f3a5ad78719d9e101c710bc2f28820e08",
+          "tests": [
+            "simple-preset.test.ts :: plans without writes, refuses without consent, creates a validated Solo and independent reviewer once"
+          ]
         }
       ],
-      "evidence": {
-        "matrixRow": "#432 AC5",
-        "source": "36c6089f3a5ad78719d9e101c710bc2f28820e08",
-        "method": "427-pipeline-36c6.json · 實際註冊、回執、執行及審查紀錄，並核對同版 simple-preset 完整測試。",
-        "files": [
-          "427-pipeline-36c6.json"
-        ],
-        "applicability": "36c6089 已有實際雙 Runtime 開發審查及 simple-preset 測試。來源偵測與一般 Pipeline 未改，僅採原方向。"
-      },
-      "gap": ""
+      "evidence": [
+        {
+          "matrixRow": "#432 AC5",
+          "source": "36c6089f3a5ad78719d9e101c710bc2f28820e08",
+          "method": "427-pipeline-36c6.json · 實際註冊、回執、執行及審查紀錄，並核對同版 simple-preset 完整測試。",
+          "files": [
+            "427-pipeline-36c6.json"
+          ],
+          "applicability": "36c6089 已有實際雙 Runtime 開發審查及 simple-preset 測試。來源偵測與一般 Pipeline 未改，僅採原方向。"
+        }
+      ],
+      "gap": "",
+      "baseline": "pass"
     },
     {
       "index": 96,
@@ -2197,58 +3192,82 @@
           "case": "Codex 乾淨環境從安裝到首個任務無須手寫角色或設定",
           "verdict": "unknown",
           "basis": "雙端各從乾淨安裝至首務、Web、交付的完整同版紀錄。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#435 AC1.2",
           "case": "Codex 可在 Web 觀察乾淨環境的首個任務",
           "verdict": "unknown",
           "basis": "雙端各從乾淨安裝至首務、Web、交付的完整同版紀錄。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#435 AC1.3",
           "case": "Codex 乾淨環境安裝後的首個任務可完成交付",
           "verdict": "unknown",
           "basis": "雙端各從乾淨安裝至首務、Web、交付的完整同版紀錄。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#435 AC1.4",
           "case": "Claude Code 乾淨環境從安裝到首個任務無須手寫角色或設定",
           "verdict": "unknown",
           "basis": "雙端各從乾淨安裝至首務、Web、交付的完整同版紀錄。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#435 AC1.5",
           "case": "Claude Code 可在 Web 觀察乾淨環境的首個任務",
           "verdict": "unknown",
           "basis": "雙端各從乾淨安裝至首務、Web、交付的完整同版紀錄。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#435 AC1.6",
           "case": "Claude Code 乾淨環境安裝後的首個任務可完成交付",
           "verdict": "unknown",
           "basis": "雙端各從乾淨安裝至首務、Web、交付的完整同版紀錄。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         }
       ],
-      "evidence": {
-        "matrixRow": "#435 AC1",
-        "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-        "method": "雙 Host 隔離實測，核對輸出與檔案",
-        "files": [],
-        "applicability": "舊起點不同包與不同任務。入口腳本語法通過無法證明交付。"
-      },
-      "gap": "雙端各從乾淨安裝至首務、Web、交付的完整同版紀錄。"
+      "evidence": [
+        {
+          "matrixRow": "#435 AC1",
+          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "method": "雙 Host 隔離實測，核對輸出與檔案",
+          "files": [],
+          "applicability": "舊起點不同包與不同任務。入口腳本語法通過無法證明交付。"
+        },
+        {
+          "source": "991ba4bad84401cbfa144ca6068a03eade95a729",
+          "files": [
+            "monitor.json",
+            "991ba4b.manifest",
+            "routes-991ba4.json"
+          ],
+          "basis": "monitor991 的專案 Skill 安裝檢查移除退出 0，兩端目錄已移除，Config/Data 標記保留。未證明實機啟動、重裝更新、正式來源或全部設定與舊根保全。"
+        }
+      ],
+      "gap": "雙端各從乾淨安裝至首務、Web、交付的完整同版紀錄。",
+      "baseline": "unknown"
     },
     {
       "index": 97,
@@ -2263,38 +3282,47 @@
           "case": "全新 v1 環境建立任務，驗收資料全由 v1 產生",
           "verdict": "unknown",
           "basis": " 427-web-ea82.json · 已核對四環境 8 個既有 Run 及查詢前後雜湊。尚缺同版實機續作等證據。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "source": null,
           "baseline": "unknown",
-          "required": "全新 v1 環境建立任務，驗收資料全由 v1 產生"
+          "required": "全新 v1 環境建立任務，驗收資料全由 v1 產生",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#435 AC2.2",
           "case": "重啟後透過 Skill 以原 Run ID 續作 v1 自建任務",
           "verdict": "unknown",
           "basis": "兩端同版自建資料、重啟、Skill 同 ID 續作及 Web 對照。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#435 AC2.3",
           "case": "Web 可檢視重啟後續作的同一筆 v1 任務",
           "verdict": "unknown",
           "basis": "兩端同版自建資料、重啟、Skill 同 ID 續作及 Web 對照。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         }
       ],
-      "evidence": {
-        "matrixRow": "#435 AC2",
-        "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-        "method": "雙 Host 隔離實測，核對輸出與檔案",
-        "files": [
-          "427-restart-b501.json",
-          "427-web-ea82.json"
-        ],
-        "applicability": "歷史重啟只讀到既有 v1 任務，且 Codex 交付受阻。resume.md 及 timeout-receipt.ts 已變。"
-      },
-      "gap": "兩端同版自建資料、重啟、Skill 同 ID 續作及 Web 對照。"
+      "evidence": [
+        {
+          "matrixRow": "#435 AC2",
+          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "method": "雙 Host 隔離實測，核對輸出與檔案",
+          "files": [
+            "427-restart-b501.json",
+            "427-web-ea82.json"
+          ],
+          "applicability": "歷史重啟只讀到既有 v1 任務，且 Codex 交付受阻。resume.md 及 timeout-receipt.ts 已變。"
+        }
+      ],
+      "gap": "兩端同版自建資料、重啟、Skill 同 ID 續作及 Web 對照。",
+      "baseline": "unknown"
     },
     {
       "index": 98,
@@ -2310,41 +3338,53 @@
           "verdict": "pass",
           "basis": "427-gate-b501.json。Codex 明確拒絕 Team 與執行授權，未送出，未降級。Config 與 Data 前後相同。",
           "source": "b501e82a52c28f6cdd0eb2eb8dc2cda2a0fc3e25",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "b501e82a52c28f6cdd0eb2eb8dc2cda2a0fc3e25",
+          "tests": []
         },
         {
           "id": "#435 AC3.2",
           "case": "分別核對單 Runtime 與跨 Runtime 執行均無重複或誤報",
           "verdict": "unknown",
           "basis": " 427-probes-3b9f.json · 補充合成對帳與 Codex 唯讀實測，未驗雙端實際派工。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "source": null,
           "baseline": "unknown",
-          "required": "分別核對單 Runtime 與跨 Runtime 執行均無重複或誤報"
+          "required": "分別核對單 Runtime 與跨 Runtime 執行均無重複或誤報",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#435 AC3.3",
           "case": "Codex 外層關閉後任務不重複執行且回報符合實況",
-          "verdict": "pass",
-          "basis": "427-background-b501.json · codex 外層非互動呼叫回傳 Run ID，結束輸出後原 Run 依序完成平行與相依派工。唯一 start、end，無重啟。候選包 Web 與 Skill 對到同一 ID、狀態和交付結果。未模擬強制終止。",
-          "source": "b501e82a52c28f6cdd0eb2eb8dc2cda2a0fc3e25",
-          "baseline": "pass"
+          "verdict": "unknown",
+          "basis": "427-background-b501.json codex b501e82，單一 Run，末輸出 2026-12-26T10:39:32.423491+00:00 後三次派工，2026-12-26T10:44:57.261Z 完成。Web 同 ID、deliverable。依 monitor.json #429 AC2，hostStreamEnd 只證明末次輸出。缺與 Run 關聯的實際退出回執及其後仍執行的時序，不要求強制終止。",
+          "source": null,
+          "baseline": "pass",
+          "matrixSource": "b501e82a52c28f6cdd0eb2eb8dc2cda2a0fc3e25",
+          "tests": [],
+          "required": "同一 Run 的 Host 退出回執與後續執行時間對照"
         },
         {
           "id": "#435 AC3.4",
           "case": "Claude Code 外層關閉後任務不重複執行且回報符合實況",
-          "verdict": "pass",
-          "basis": "427-background-b501.json · claude 外層非互動呼叫回傳 Run ID，結束輸出後原 Run 依序完成平行與相依派工。唯一 start、end，無重啟。候選包 Web 與 Skill 對到同一 ID、狀態和交付結果。未模擬強制終止。",
-          "source": "e20270fd98e9671e6bbec062ebd58886b53f3e44",
-          "baseline": "pass"
+          "verdict": "unknown",
+          "basis": "427-background-b501.json claude e20270f，單一 Run，末輸出 2026-12-26T10:25:10.011697+00:00 後三次派工，2026-12-26T10:29:14.113Z 完成。Web 同 ID、deliverable。依 monitor.json #429 AC2，hostStreamEnd 只證明末次輸出。缺與 Run 關聯的實際退出回執及其後仍執行的時序，不要求強制終止。",
+          "source": null,
+          "baseline": "pass",
+          "matrixSource": "e20270fd98e9671e6bbec062ebd58886b53f3e44",
+          "tests": [],
+          "required": "同一 Run 的 Host 退出回執與後續執行時間對照"
         },
         {
           "id": "#435 AC3.5",
           "case": "異常恢復後不重複執行且回報符合實況",
           "verdict": "unknown",
-          "basis": "歷史限定。427-recovery-b501.json。原 v1 Run 超時後僅核對一次本地回執，驗證受阻時未放行。補依賴後沿用同一成果樹完成，無重複實作。 拒絕、外層退出與審查不通過仍有歷史證據。timeout-receipt.ts 已改本地回執核對及重試鏈，舊單次異常恢復需補證。",
-          "source": "e20270fd98e9671e6bbec062ebd58886b53f3e44",
+          "basis": "歷史限定。427-recovery-b501.json。原 v1 Run 超時後僅核對一次本地回執，驗證受阻時未放行。補依賴後沿用同一成果樹完成，無重複實作。 拒絕與審查不通過有歷史證據。外層退出缺時間證明，異常恢復受 timeout-receipt.ts 變動影響。",
+          "source": null,
           "baseline": "pass",
-          "required": "異常恢復後不重複執行且回報符合實況"
+          "required": "異常恢復後不重複執行且回報符合實況",
+          "matrixSource": "e20270fd98e9671e6bbec062ebd58886b53f3e44",
+          "tests": []
         },
         {
           "id": "#435 AC3.6",
@@ -2352,23 +3392,35 @@
           "verdict": "pass",
           "basis": "427-gate-b501.json。Claude Solo 55aa88e 一次啟動一次追加，審查由通過變為失敗。e20270f 同雜湊候選包重查交付與 Web 均 blocked。另由 Codex 實查受阻案例。",
           "source": "e20270fd98e9671e6bbec062ebd58886b53f3e44",
-          "baseline": "pass"
+          "baseline": "pass",
+          "matrixSource": "e20270fd98e9671e6bbec062ebd58886b53f3e44",
+          "tests": []
         }
       ],
-      "evidence": {
-        "matrixRow": "#435 AC3",
-        "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-        "method": "雙 Host 隔離實測，核對輸出與檔案",
-        "files": [
-          "427-background-b501.json",
-          "427-gate-b501.json",
-          "427-probes-3b9f.json",
-          "427-recovery-b501.json",
-          "427-single-b501.json"
-        ],
-        "applicability": "拒絕、外層退出與審查不通過仍有歷史證據。timeout-receipt.ts 已改本地回執核對及重試鏈，舊單次異常恢復需補證。"
-      },
-      "gap": "單與跨 Runtime 實際執行對照、新版異常恢復無重送與交付狀態。僅對帳既有授權回執，禁重跑舊任務。"
+      "evidence": [
+        {
+          "matrixRow": "#435 AC3",
+          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "method": "雙 Host 隔離實測，核對輸出與檔案",
+          "files": [
+            "427-background-b501.json",
+            "427-gate-b501.json",
+            "427-probes-3b9f.json",
+            "427-recovery-b501.json",
+            "427-single-b501.json"
+          ],
+          "applicability": "拒絕與審查不通過有歷史證據。外層退出缺時間證明，異常恢復受 timeout-receipt.ts 變動影響。"
+        },
+        {
+          "files": [
+            "427-background-b501.json",
+            "monitor.json"
+          ],
+          "basis": "見 background 兩端各自來源版本、完整 UTC 時序及單 Run 核對。"
+        }
+      ],
+      "gap": "單與跨 Runtime 實際執行對照、新版異常恢復無重送與交付狀態。僅對帳既有授權回執，禁重跑舊任務。 依 monitor.json #429 AC2，hostStreamEnd 只證明末次輸出。缺與 Run 關聯的實際退出回執及其後仍執行的時序，不要求強制終止。",
+      "baseline": "unknown"
     },
     {
       "index": 99,
@@ -2383,34 +3435,43 @@
           "case": "總議題載明版本矩陣與驗證證據",
           "verdict": "unknown",
           "basis": "外層提供總議題版本、證據、限制、安裝移除及未知項狀態。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#435 AC4.2",
           "case": "總議題載明已知限制、安裝與移除方式",
           "verdict": "unknown",
           "basis": "外層提供總議題版本、證據、限制、安裝移除及未知項狀態。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#435 AC4.3",
           "case": "總議題未將未測項計為通過",
           "verdict": "unknown",
           "basis": "外層提供總議題版本、證據、限制、安裝移除及未知項狀態。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         }
       ],
-      "evidence": {
-        "matrixRow": "#435 AC4",
-        "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-        "method": "雙 Host 隔離實測，核對輸出與檔案",
-        "files": [],
-        "applicability": "文件記載未發布與限制，無總議題回填證據。"
-      },
-      "gap": "外層提供總議題版本、證據、限制、安裝移除及未知項狀態。"
+      "evidence": [
+        {
+          "matrixRow": "#435 AC4",
+          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "method": "雙 Host 隔離實測，核對輸出與檔案",
+          "files": [],
+          "applicability": "文件記載未發布與限制，無總議題回填證據。"
+        }
+      ],
+      "gap": "外層提供總議題版本、證據、限制、安裝移除及未知項狀態。",
+      "baseline": "unknown"
     },
     {
       "index": 100,
@@ -2425,50 +3486,63 @@
           "case": "等待發版授權時議題保持開啟並標為待發布",
           "verdict": "unknown",
           "basis": "維持待發布，另獲授權後核對核准版本、commit、來源、重裝 smoke 及 #427 雙版號回填。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#435 AC5.2",
           "case": "取得授權後才依核准的實際版本發布",
           "verdict": "unknown",
           "basis": "維持待發布，另獲授權後核對核准版本、commit、來源、重裝 smoke 及 #427 雙版號回填。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#435 AC5.3",
           "case": "發布後版本標記與安裝來源可追溯至同一 commit",
           "verdict": "unknown",
           "basis": "維持待發布，另獲授權後核對核准版本、commit、來源、重裝 smoke 及 #427 雙版號回填。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#435 AC5.4",
           "case": "發布後在乾淨環境依公開指引重裝並完成 smoke",
           "verdict": "unknown",
           "basis": "維持待發布，另獲授權後核對核准版本、commit、來源、重裝 smoke 及 #427 雙版號回填。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         },
         {
           "id": "#435 AC5.5",
           "case": "發布後將版本連結、套件版本、Skill 版本與結果回填 #427",
           "verdict": "unknown",
           "basis": "維持待發布，另獲授權後核對核准版本、commit、來源、重裝 smoke 及 #427 雙版號回填。",
-          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-          "baseline": "unknown"
+          "source": null,
+          "baseline": "unknown",
+          "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
         }
       ],
-      "evidence": {
-        "matrixRow": "#435 AC5",
-        "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
-        "method": "雙 Host 隔離實測，核對輸出與檔案",
-        "files": [],
-        "applicability": "scripts/skill-release.mjs 拒絕目前預發布 Skill 進 latest。沒有正式發版授權或可追溯發布證據。"
-      },
-      "gap": "維持待發布，另獲授權後核對核准版本、commit、來源、重裝 smoke 及 #427 雙版號回填。"
+      "evidence": [
+        {
+          "matrixRow": "#435 AC5",
+          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "method": "雙 Host 隔離實測，核對輸出與檔案",
+          "files": [],
+          "applicability": "scripts/skill-release.mjs 拒絕目前預發布 Skill 進 latest。沒有正式發版授權或可追溯發布證據。"
+        }
+      ],
+      "gap": "維持待發布，另獲授權後核對核准版本、commit、來源、重裝 smoke 及 #427 雙版號回填。",
+      "baseline": "unknown"
     }
   ],
   "attachmentSHA256": {
@@ -2503,7 +3577,11 @@
     "427-gate-b501.json": "c2e41f4632bc3aa32c943cccf42a95f0eb0dca1b32b00c67cb7c85803e4bac47",
     "427-probes-3b9f.json": "ef617027d2b67958c024d75cbd8b0adb8aeed0b2928e9ef2c6d937907b98d865",
     "427-recovery-b501.json": "6ed0a570b8040322f67d11c4d7303c3d5e598b177194430f4d74526f13821f75",
-    "427-single-b501.json": "953cb88dbcb717ed31b3db21b3b2cadbfea8c2196a86b204d40a859238d0f1c9"
+    "427-single-b501.json": "953cb88dbcb717ed31b3db21b3b2cadbfea8c2196a86b204d40a859238d0f1c9",
+    "991ba4b.manifest": "6704d325da645534097466cd6c519cbdf36f6a6005cbc3d4956f494f8b94b281",
+    "routes-991ba4.json": "e0b41ed21702f4394261ee0c344183df7554c81d81489bc788d2b747a12bd5ee",
+    "427-regression-991ba4.json": "5e25d407f44b20d5278ff264efc4f746a363b4d91197180e7e3ebcf3df862902",
+    "monitor.json": "df46e5d6cb9ae59024127f25d4ef6c50ec47c2e72ca1d2fb8e2a83249fb944cb"
   },
   "counts": {
     "rows": {
@@ -2511,8 +3589,76 @@
       "pass": 16
     },
     "cases": {
-      "unknown": 104,
-      "pass": 112
+      "unknown": 106,
+      "pass": 110
+    }
+  },
+  "monitor991": {
+    "commit": "991ba4bad84401cbfa144ca6068a03eade95a729",
+    "package": "0.84.0 scripts/pack-release.sh; 432 files identical; trial install/check/remove both project Skill folders absent after removal; Config & Data keep sentinels retained. exit 0. No live registry testing.",
+    "manifest": "991ba4b.manifest 共 432 個唯一檔名，含公開與內部 CLI、Skill 入口、VERSION、install.mjs、resume.md。清單只驗名稱。",
+    "routesReportedSHA256": "9728b9ef88a13b484889555fd4724c5c4dc731712ee5aeec8962121f5df7c69c",
+    "hashScope": "routes 回執內 sha256 獨立保留，未直接取得 tgz 重算。attachmentSHA256 各值為交接檔位元組摘要，reportSHA 為回歸原報告引用。",
+    "reportSHA": "4f3e4907c53783a6897bdfd2ea217bdc5cb2f18f848ce6b0c8c9c568ca4d2a67",
+    "command": "regress991ba4.sh vitest run --configLoader runner --maxWorkers=3; macOS; exit 0; not npm test lifecycle. Typecheck/lint and npm test pass for original reviewed 0040681 only, not attested as 991ba4b.",
+    "totals": {
+      "numPassedTests": 5711,
+      "numFailedTests": 0,
+      "numPendingTests": 1
+    },
+    "limits": "macOS Vitest 退出 0，分組僅 AC62、AC55、wake_timeout_sec。無本表逐案執行明細，不替代實機、npm test lifecycle 或同版三命令。tests 和 rowTests 僅作原矩陣索引。"
+  },
+  "background": {
+    "file": "427-background-b501.json",
+    "scope": "兩個 Host 非互動進程取得回執並結束後，原任務持續執行。末筆輸出檔時間為觀測界線，非強制終止。Web 由候選包本機伺服器提供。API timeout 搜尋未涵蓋，不推論記憶為空。",
+    "limit": "依 monitor.json #429 AC2，hostStreamEnd 只證明末次輸出。缺與 Run 關聯的實際退出回執及其後仍執行的時序，不要求強制終止。",
+    "codex": {
+      "source": "b501e82a52c28f6cdd0eb2eb8dc2cda2a0fc3e25",
+      "start": "2026-12-26T10:39:28.320Z",
+      "hostStreamEnd": "2026-12-26T10:39:32.423491+00:00",
+      "dispatch": [
+        "2026-12-26T10:40:03.101Z",
+        "2026-12-26T10:40:03.112Z",
+        "2026-12-26T10:41:04.086Z"
+      ],
+      "end": "2026-12-26T10:44:57.261Z",
+      "runCount": 1,
+      "web": {
+        "mode": "team",
+        "identity": "35339fc230bc5092d357f6a65de9a2039bfc05254eb20322a73026c65d004505",
+        "sameHome": true,
+        "healthy": true,
+        "visible": true,
+        "same": true,
+        "sameID": true,
+        "delivery": "deliverable",
+        "web": "deliverable",
+        "outcome": "completed"
+      }
+    },
+    "claude": {
+      "source": "e20270fd98e9671e6bbec062ebd58886b53f3e44",
+      "start": "2026-12-26T10:25:00.698Z",
+      "hostStreamEnd": "2026-12-26T10:25:10.011697+00:00",
+      "dispatch": [
+        "2026-12-26T10:25:38.552Z",
+        "2026-12-26T10:25:38.564Z",
+        "2026-12-26T10:26:36.558Z"
+      ],
+      "end": "2026-12-26T10:29:14.113Z",
+      "runCount": 1,
+      "web": {
+        "mode": "team",
+        "identity": "242d2bf647001230682ec69f1abf7329146112bdb63d45911daa37b793b75a99",
+        "sameHome": true,
+        "healthy": true,
+        "visible": true,
+        "same": true,
+        "sameID": true,
+        "delivery": "deliverable",
+        "web": "deliverable",
+        "outcome": "completed"
+      }
     }
   }
 }
