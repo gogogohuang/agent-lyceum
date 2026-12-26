@@ -26,7 +26,7 @@ import { addBatch, askersWithAnswers, askReplyPath, checkAnswers, describeCheck,
 import { deliver, deliverOnce, ensureAgentDirs, ensureProjectDirs, finishDone, listUnread, parseRaw, PENDING_DIR, readMessageNoFollow, rejectDone, routeOutboxes, unreadFiles, type InstanceRouting, type Message, type RouteResult } from "./mailbox.js";
 import { type InstanceContainment, instanceContainment } from "./instance-containment.js";
 import { DEFAULT_MAX_INSTANCES, assertInstancesResumable, heldStallKey, instanceCap, ownersOf, parseSlotName, planAssignments, roleOfName, type HeldMsg } from "./instances.js";
-import { abandonClaim, attemptLogDir, sourceIdOf, beginAttempt, claimMessages, commitClaim, fault, finishAttempt, loadClaim, markOutputReady, openClaimStatusOf, parkOutbox, previousClaim, recoverRunMail, setClaimReadOnly, RouteJournal, type AttemptRecord, type ClaimRecord } from "./message-store.js";
+import { abandonClaim, attemptLogDir, sourceIdOf, beginAttempt, listAttempts, markTimeoutPending, claimMessages, commitClaim, fault, finishAttempt, loadClaim, markOutputReady, openClaimStatusOf, parkOutbox, previousClaim, recoverRunMail, setClaimReadOnly, RouteJournal, type AttemptRecord, type ClaimRecord } from "./message-store.js";
 import { createRunLog } from "./run-log.js";
 import { COMMIT_BLOCK_REPLY, mentionsCommitBlock } from "./commit-block.js";
 import { endOutcome, resolveDoneOutcome } from "./run-outcome.js";
@@ -327,6 +327,7 @@ export class RunSession {
   private readonly evidence?: ReturnType<typeof evidenceSetup>;
   private soloPlan?: Plan;
   private checkpointRoutedSteps?: () => Promise<void>;
+  private readonly unresolvedTimeouts = new Map<string, ClaimRecord>();
   private classificationChecked = false;
   private readonly resume: RunState | undefined;
   /** The handoff index as this segment started; the lead is noted when it is the same at `done`. */
@@ -1141,6 +1142,13 @@ export class RunSession {
     }
     // Oldest message per wake-up (the lead takes a run of replies at once); the rest stay unread for later wake-ups.
     const unread = pickMessages(project, agent, queue);
+    // Preserve unread input when a crash left no trustworthy completion receipt.
+    for (const [attempt, pending] of this.unresolvedTimeouts) {
+      if (pending.agent !== agent.name || !unread.some(m => pending.message_ids.includes(m.meta.id))) continue;
+      const error = "Cannot safely replay " + attempt + ": reconcile the timed-out operation against its external receipt first.";
+      log("recovery_blocked", { agent: agent.name, attempt, reason: "timeout_unconfirmed" });
+      return { ok: false, error, attempts: 0 };
+    }
     const claim = claimMessages(runDir, agent.name, unread);
     claims.set(agent.name, claim);
     const workDir = path.join(runDir, "agents", agent.name);
@@ -1833,6 +1841,7 @@ export class RunSession {
           timedOut: false,
           error: e.message,
         }));
+        if (!result.ok && (result.timedOut || result.kind === "timeout")) markTimeoutPending(runDir, att);
         if (state.recovery) {
           if (evidenceFailure) throw evidenceFailure;
           const notes = importNotes(runDir, agent.memory.task!, cwd, loc);
@@ -2928,7 +2937,16 @@ export class RunSession {
     const { say, runId, runDir, project, wsMode, log } = this;
     if (this.resume?.end_reason === "waiting") this.deliverAnswers();
     const rec = recoverRunMail(runDir, { outboxOf: (agent) => outboxDir(project, agent) });
+    for (const prior of listAttempts(runDir)) {
+      if (!prior.timeout_pending) continue;
+      const claim = loadClaim(runDir, prior.claim_id);
+      if (claim.status === "abandoned") this.unresolvedTimeouts.set(prior.id, claim);
+    }
     for (const i of rec.interrupted) {
+      if (i.attempt.timeout_pending) {
+        this.note(i.attempt.id + " timed out before acknowledgement. Check external effects before retrying.");
+        continue;
+      }
       this.note(
         `${i.attempt.agent} attempt ${i.attempt.n} was interrupted${i.parked.length ? `; ${i.parked.length} output file(s) set aside in ${path.join("mail", "attempts", i.attempt.id, "outbox")}` : ""}. ` +
           `Anything it already did outside its mailbox (file edits, commands) may have happened and can happen again when the message is redone: side effects may have happened.`,
@@ -2956,7 +2974,10 @@ export class RunSession {
         if (agent && ws) this.integrateMember(agent, ws, c.id);
       }
     }
-    for (const c of rec.abandoned) say(`  ${c.agent}'s unfinished wake-up is redone: its ${c.message_ids.length} message(s) stay unread`);
+    for (const c of rec.abandoned) {
+      if ([...this.unresolvedTimeouts.values()].some(p => p.id === c.id)) continue;
+      say(`  ${c.agent}'s unfinished wake-up is redone: its ${c.message_ids.length} message(s) stay unread`);
+    }
     await this.settle([], []);
     // Wake-ups that had finished before the crash: their output is routed now, so their input is consumed.
     // Skip append is after commitClaim completes (spec 33 T6): a kill between committed and append leaves a gap.
