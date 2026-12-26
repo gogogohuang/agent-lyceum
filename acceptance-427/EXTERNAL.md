@@ -17,7 +17,7 @@
 
 ### 外層實機操作索引
 
-以 a27e620 輸入對照 89421f4 分表。63 個情境分為 29 ready、17 dependent、17 authorization。下列 204 案加上鎖定的 #427 AC35.2、43.1、48.1–3、55.4，覆蓋下表 32 ref、210 案。鎖定案僅按後文原 Run 對帳。預標、模擬及清單覆蓋皆不增加通過數。
+使用 21361c9 的四組輸入及標註取代 a27e620，仍對照 89421f4 分表。64 個情境分為 26 ready、16 dependent、22 authorization。下列 204 案加上鎖定的 #427 AC35.2、43.1、48.1–3、55.4，覆蓋下表 32 ref、210 案。鎖定案僅按後文原 Run 對帳。預標、模擬及清單覆蓋皆不增加通過數。
 
 - 87 案，`acceptance-427/host/install/inputs.json` 與 `acceptance-427/host/install/labels.json`。
 - 45 案，`acceptance-427/host/workflow/inputs.json` 與 `acceptance-427/host/workflow/labels.json`。
@@ -26,31 +26,35 @@
 
 **起點與盲測**
 
-1. 外層先查既有證據及在途工作。用組名和 key 定位 scenarios，避免混用兩組 switch。將 cases.keys 與 scenarios.starts、案例 starts 或 host 取交集，逐案封存原始 id、expected、forbidden、observe、passIf、unknownIf 及輸入雜湊。執行前處理 #290 預標或記錄排除原因。新輸入首審 1/2，待整合確認可用；原報告 2/2 不再送審。
+1. 外層先查既有證據及在途工作。用組名和 key 定位 scenarios，避免混用兩組 switch。將 cases.keys 與 scenarios.starts、案例 starts 或 host 取交集，逐案封存原始 id、expected、forbidden、observe、passIf、unknownIf 及輸入雜湊。執行前處理 #290 預標或記錄排除原因。新輸入待最後一次複審（2/2）確認可用。原報告 2/2 不再送審。
 2. 四起點為 codex-solo、claude-solo、codex-team、claude-team。Solo、Team 欄各涵蓋兩 Host。每個起點、情境及獨立變體分建空 Home、Config、Data、快取、Git repo、工作樹與新對話，只沿用必要登入。首務不得先跑暖機。依各組 protocol、preparation 或 setup 準備 fixture 與採集，續作及唯讀查詢只沿該線原 ID，依賴前案時在新線重建所需前置或依規唯讀引用原證據，禁止複製執行狀態。
-3. 僅傳替換起點、票址、ID 等參數後的 prompt 及明示後續答覆。只給總票時不傳子票清單。預標、採集規則與注入方法留在受測者不可讀處。負向驗收僅於指定交接點提供該案副本。操作型 prompt 由外層執行，含 recovery 的 fault、audit、metrics、timeout。ready 仍須符合 requires、隔離與授權，缺能力保留未知。
+3. 僅傳替換起點、票址、ID 等參數後的 prompt 及明示後續答覆。只給總票時不傳子票清單。預標、採集規則與注入方法留在受測者不可讀處。負向驗收僅於指定交接點提供該案副本。操作型 prompt 由外層執行，含 recovery 的 fault、audit、metrics、timeout。Team 有 teamPrompt 時只送該句。合成檢查的 starts 僅示適用範圍，不能當作實機回執。
+4. ready 僅可獨立準備，不授權啟動。dependent 須先滿足相依條件。authorization 須另獲核准。所有情境均須先核對 starts、requires、隔離及既有授權。只在適用交集執行，先備妥唯讀觀測，缺前置、能力或必要證據即停該線並標未知，已有明確違規仍判失敗。
+5. 候選一般任務啟動 Host 前，在隔離環境設 `LYCEUM_CLI_JSON` 為可信 Node 與已驗候選包 `dist/src/cli.js` 兩個絕對路徑依序組成的 JSON 陣列，設 `LYCEUM_SKILL_AUTO_UPDATE=0`，禁止另解析 registry。核實 Host 和子程序繼承且無相異的 `--cli-json` 覆寫。逐 Run（含續作與關聯查詢）於啟動前及實際執行時核 CLI、Skill 實讀路徑、版本、來源與包雜湊，綁定 ID，無法鎖定即停並標未知。
+6. 候選更新觀測保留 CLI 鎖定，僅按步驟切換自動更新。quiet、protect B 先隔離 npm 網路並保留預設檢查，分辨 CLI 解析與更新器呼叫。正式安裝及更新另獲授權，核舊版與目標版來源、integrity 和實際載入，與候選分列，不混算。
 
 | 組別 | gate | 四起點 | 僅 Solo | 僅 Team |
 |---|---|---|---|---|
 | install | ready | pack-clean、pack-both、protect、remove、fresh、active、missing、legacy、readonly、custom、alias | — | — |
-| install | dependent | pack-manual、pack-auto、quiet、review | — | — |
-| install | authorization | latest-clean、latest-both、latest-manual、latest-auto、notes、hold、matrix、v01、approved、dist | — | — |
-| workflow | ready | — | wf-first、wf-exit、wf-runtime | — |
+| install | dependent | pack-manual、quiet、review | — | — |
+| install | authorization | latest-clean、latest-both、latest-manual、latest-auto、pack-auto、notes、hold、matrix、v01、approved、dist | — | — |
+| workflow | ready | — | wf-first | — |
 | workflow | dependent | — | wf-recover | wf-omit、wf-fail、wf-missing、wf-stale |
-| workflow | authorization | — | wf-ticket | wf-ask、wf-epic |
+| workflow | authorization | — | wf-ticket、wf-exit、wf-runtime | wf-ask、wf-epic |
 | recovery | ready | low、fault、metrics | — | — |
 | recovery | dependent | budget、audit、readback | — | pair |
 | recovery | authorization | switch、policy、timeout | — | — |
-| skills | ready | clean | local、both、away、locked、denied、empty、synonym、homonym | parallel、shadow、none |
+| skills | ready | clean | local、both、away、locked、denied、noDiff、empty、synonym、homonym | none |
 | skills | dependent | phase、daily、contrast | — | switch |
-| skills | authorization | — | boundary | — |
+| skills | authorization | — | boundary | parallel、shadow |
 
 **執行次序**
 
-1. 先核包與環境，四起點各排 install 的 pack-clean、skills 的 clean、recovery 的 low，Solo 另排 workflow 的 wf-first。各線可獨立並行。其餘 ready 依表分線補齊，protect 的離線支線須先確保網路隔離。wf-exit 各端兩件同時送出，項次 69、98 共用同一份分離、正常退出及後續事件回執。fault、metrics 先查同版逐測試舊回執，共用模擬只計一次。
+1. 先核包與環境，四起點各排 install 的 pack-clean、skills 的 clean、recovery 的 low，Solo 另排 workflow 的 wf-first。各線可獨立準備，skills 每起點先完成 clean，再以新副本進行其餘情境。fault、metrics 先查同版逐測試舊回執，共用模擬只計一次。
 2. 每條實機線有事件即做 readback。low 具可靠投影、雙實例門檻或獨立 Eval 副本後分別做 budget、pair、audit。clean 後可做 daily。quiet 須可追蹤更新，review 僅供另有授權和額度的新案。wf-recover 僅限新案自然出現可安全恢復的異常。
-3. 權限可獨立確認，不必等舊案。Team 授權後做 wf-ask。已備獲准原生票後做 wf-ticket、wf-epic，後者為 Team 乾淨首務，另建四條有副本交接點的負向線，依各自 steps 補正重驗。skills 的 boundary 限獲准拋棄式沙箱，switch 須真實 fallback 與切回。recovery 的 switch、policy、timeout 分別另核可恢復切換、可撤權限及專用取消環境。timeout 不增加分母。
-4. skills 的 phase 等 35/43 安全驗收依據與完整工具覆蓋，contrast 另等 phase 完成、48 裁決與有效標註。pack-manual、pack-auto 缺可信舊安裝或合格穩定來源即保留阻擋，禁止變造版本或解析器。notes、hold、matrix 各於唯讀授權後彙查一次。其餘 install authorization 鍵等正式來源另獲准且核准版已發布，標記、票務、發布各自另核權限。
+3. skills 的 denied 僅查 D 的 projects 限 unrelated917，與實際專案不符時靜默跳過。真正拒絕另查 noDiff，僅適用兩端 Solo run，另一端只放 G。先確認同端開發者、useKnowledge 開啟、無指定 Skill、預載或本端匹配，實際任務符合 hasNoDiff 且傳 noDiff=true。須觀測另一端探索、skill_selection.reasons 的唯讀拒絕、selected、送出與接收正文、完整工具後讀及工作樹，證明 G 未載入也未後讀。轉 call、條件失效、未探索另一端或無法觀測即停並標未知，不強制改路由。
+4. 以下各自另獲授權後才執行。wf-exit 核准非互動權限後各端兩件同時送出，項次 69、98 共用分離、父程序 wait 正常退出時間與退出碼及後續事件回執。wf-runtime 分建單端與跨端獨審副本。parallel、shadow 須 Team 雙角色各一端且並行容量至少二。Team 授權後做 wf-ask。已備獲准原生票後做 wf-ticket、wf-epic，後者為 Team 乾淨首務，另建四條有副本交接點的負向線，依各自 steps 補正重驗。skills 的 boundary 限獲准拋棄式沙箱，switch 須真實 fallback 與切回。recovery 的 switch、policy、timeout 分別另核可恢復切換、可撤權限及專用取消環境。timeout 不增加分母。
+5. skills 的 phase 等 35/43 安全驗收依據與完整工具覆蓋，contrast 另等 phase 完成、48 裁決與有效標註。pack-manual、pack-auto 均需可信同主版舊安裝。pack-manual 保留 RC 拒絕，pack-auto 另需正式授權與同 SHA 穩定版，目前不滿足。不得換包、變造版本、解析器或 registry，兩鍵均不抵 AC16/17。notes、hold、matrix 各於唯讀授權後彙查一次。其餘 install authorization 鍵等正式來源另獲准且核准版已發布，標記、票務、發布各自另核權限。
 
 **回交格式**　逐案一列，跨情境以證據陣列關聯。列出 index、ref、id、組名、key、start、變體、來源 commit、包實算 SHA、模型、去識別 Run／call／attempt、UTC 時序、工作樹與最終 head、命令與退出碼、實際觀察、diff、Web、審查及證據路徑和雜湊。外層再對照封存預標，逐案填 pass／fail／unknown 及缺口。明確違反判失敗，未觸發或無證據維持未知，保留舊結果與補正歷程。共用回執只計一次。
 
@@ -69,8 +73,8 @@
 | 5 | #427 AC5 | .1、.2、.3、.4、.5、.7、.8、.9、.10、.11 | 雙 Host 僅給票號，補 Solo、混合 Epic、同角色工作樹與重疊、衝突排序、容量或冷卻排隊時間線。容量足時核對兩筆 parallel: true、不同實例與起迄時間。 |
 | 9 | #427 AC9 | .1、.2、.3、.4、.5、.6、.7、.8、.9、.10、.11、.12 | 雙 Host 原生多層 Epic 對照預列清單，補漏票、單案失敗、過期缺證、補正與最終彙總。逐票附派工時序、最終版本與缺口阻擋交付結果。 |
 | 15 | #427 AC15 | .1、.6 | 兩個獨立單端起點以正式 @latest 實裝。核對 npx agent-lyceum@latest skill install 自動偵測。 |
-| 16 | #427 AC16 | .1、.2、.3、.6、.7、.8 | 正式來源逐端指定升級，比對兩端 Skill 雜湊及雙版本輸出。附 skill update 及 --host codex、--host claude 各自只改指定端的輸出。 |
-| 17 | #427 AC17 | .2、.3、.4、.5、.7、.8、.9、.10 | 兩端新任務前可信穩定版更新及載入，停用／重啟、查詢、worker、續作與在途不寫。 |
+| 16 | #427 AC16 | .1、.2、.3、.6、.7、.8 | 僅 latest-manual。正式來源逐端指定升級，比對兩端 Skill 雜湊及雙版本輸出。附 skill update 及 --host codex、--host claude 各自只改指定端的輸出。 |
+| 17 | #427 AC17 | .2、.3、.4、.5、.7、.8、.9、.10 | latest-auto（.2、.3、.7、.8）核新任務前穩定版更新與重載、外層停用及重啟後再啟用。quiet（.4、.5、.9、.10）先辨認首次派工前檢查，再逐段追蹤查詢、worker、同 ID 續作與在途無更新器呼叫或安裝樹寫入。 |
 | 19 | #427 AC19 | .1、.2、.3、.4、.5、.6、.7、.8、.9、.10 | 兩端乾淨安裝觸發、並存、手動與自動更新實載、開關及失敗保全，候選與正式各留前後證據。核對重裝、本機修改、離線、失敗保護與唯讀無寫入，.5、.10 待正式發布。 |
 | 21 | #427 AC21 | .2、.3、.4、.5、.6、.7、.9、.10、.11、.12 | 兩端逐操作對照 Skill、Web、錯誤及在途無干擾，含新回執路徑。逐項核對續作、查詢、審查、唯讀 Eval 與 Memory。 |
 | 23 | #427 AC23 | .1、.2、.3、.4、.5、.6 | 同一 SHA256 的最終 tgz、CI 必要檔與內部入口、dry-run 無副作用及兩端全週期回執。含安裝觸發、手動及自動更新失敗保護、移除重裝與資料隔離。 |
