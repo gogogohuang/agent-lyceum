@@ -11,7 +11,7 @@ import { skillVersion, type CallSource } from "./context-calls.js";
 const areas = {
   implementation:
     /\b(?:implement|build|create|fix|debug|repair|add|refactor|bug|feature)\w*\b|修復|修正|新增|建立|實作|開發|重構|除錯|缺陷/i,
-  test: /\b(?:test|regression|coverage|spec|assertion)\w*\b|測試|驗證|回歸|覆蓋率/i,
+  test: /\b(?:(?:test|regression|coverage|assertion)\w*|specs?)\b|測試|驗證|回歸|覆蓋率/i,
   review: /\b(?:review|inspect|audit)\w*\b|審查|稽核|檢視變更/i,
 };
 const tokens = (text: string) => new Set(text.toLowerCase().match(/[a-z][a-z0-9]{3,}|[\p{Script=Han}]{2}/gu) ?? []);

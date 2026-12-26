@@ -295,3 +295,10 @@ it.each([
   expect(result.roots.flatMap(r => r.portableNames ?? [])).toEqual([]);
   expect(result.notes).toContain("unverified dependency: slow-query");
 });
+
+it.each(["codex", "claude-code"])("does not infer test work from unrelated spec prefixes on %s", (runtime) => {
+  for (const task of ["Organize quartz specimens", "Summarize the special offers"]) {
+    expect(choose(runtime, task).sources).toEqual([]);
+  }
+  expect(choose(runtime, "Write regression specs").sources.map(s => s.id)).toContain("skill:regression-test");
+});
