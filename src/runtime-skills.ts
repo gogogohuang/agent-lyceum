@@ -39,6 +39,7 @@ export function runtimeSkills(input: {
   roots: SkillRoot[];
   budget: number;
   loaded: Set<string>;
+  injectedTexts?: readonly string[];
   explicit?: string[];
   gate?: SkillGate;
 }) {
@@ -80,6 +81,9 @@ export function runtimeSkills(input: {
       if (re.test(name.replaceAll("-", " "))) missing.delete(ability);
     }
   }
+  // Compare complete instructions already present in this prompt, without opening excluded files.
+  const bodyOf = (text: string) => text.trim().replace(/^---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/, "").trim();
+  const bodies = new Set(input.injectedTexts?.map(bodyOf).filter(Boolean));
   const used = new Set(loaded);
   // A selected skill can cover more than one ability.
   const covered = new Set<string>();
@@ -167,6 +171,13 @@ export function runtimeSkills(input: {
           notes.push("gate denied: " + s.name);
           continue;
         }
+        const body = bodyOf(skill.text);
+        // Relative resources resolve against each skill's own directory.
+        if (!named && bodies.has(body) && !/[\\/]|\]\(|\b[\w-]+\.[a-z0-9]{1,8}\b/i.test(body)) {
+          notes.push("already injected: " + skill.name);
+          missing.delete(ability);
+          break;
+        }
         const origin = portable ? "portable" : root.origin;
         const text =
           '<skill name="' +
@@ -184,6 +195,7 @@ export function runtimeSkills(input: {
           continue;
         }
         remaining -= bytes;
+        if (body) bodies.add(body);
         sources.push({
           id: "skill:" + skill.name,
           scope: origin,

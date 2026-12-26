@@ -1657,6 +1657,7 @@ export class RunSession {
           assignment: unread.length === 1 && unread[0]!.meta.type === "task" && unread[0]!.meta.from !== "user"
             ? assignmentFocus(unread[0]!.meta.subject, unread[0]!.body) : undefined, roots,
           explicit: implementation ? readTaskContext().directives.skills : [],
+          injectedTexts: assembledSkills.filter(s => !s.truncated).map(s => s.text),
           loaded: new Set([...assembledSkills.map(s => s.name), ...excludedSkills, ...callSources.filter(s => s.selected && s.kind === "skill").map(s => s.id.slice(6))]),
           budget: Math.max(0, (project.dispatcher.max_optional_bytes ?? 16384) - contextSelection.optionalBytes),
           gate: { noDiff, exclude: pipelineAssemble ? planForWake()?.choice.exclude : undefined },

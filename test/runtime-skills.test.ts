@@ -215,3 +215,25 @@ it("does not let a plan-excluded candidate cause a tie or a false missed skill",
   expect(result.expected.groups.find(g => g.basis === "query evidence")?.ids).toEqual(["skill:sql-b"]);
   expect(result.notes).toContain("gate denied: sql-a");
 });
+
+it("deduplicates already injected instructions across names but keeps distinct skill bodies", () => {
+  install(".agents", "test-query", "Load schema samples\nRecord checkpoint: verify-schema");
+  const select = (body: string) => runtimeSkills({
+    runtime: "codex", role: "developer", task: "Test database query latency",
+    home: path.join(home, "data"), project: "demo", roots: [], budget: 8000,
+    loaded: new Set(["integration"]), injectedTexts: [body],
+  });
+  expect(select("Load schema samples\nRecord checkpoint: verify-schema").sources).toEqual([]);
+  expect(select("Check interface declarations").sources.map(s => s.id)).toEqual(["skill:test-query"]);
+});
+
+it("preserves identical instructions that refer to different skill directories", () => {
+  const instructions = "Read references/schema.md";
+  install(".agents", "test-query", instructions);
+  const result = runtimeSkills({
+    runtime: "codex", role: "developer", task: "Test database query latency",
+    home: path.join(home, "data"), project: "demo", roots: [], budget: 8000,
+    loaded: new Set(["integration"]), injectedTexts: [instructions],
+  });
+  expect(result.sources.map(s => s.id)).toEqual(["skill:test-query"]);
+});

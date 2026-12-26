@@ -74,6 +74,7 @@ async function go(
   },
 ) {
   const { env, project, runDir } = setup(o);
+  write(path.join(runDir, "task.md"), "t");
   const p = bindRunProject(project, runDir, "run");
   saveRunState(runDir, {
     ...newRunState({ run_id: "run-a", project: project.name, max_rounds: 20, rounds: 1, pid: 1, task_summary: "t" }),

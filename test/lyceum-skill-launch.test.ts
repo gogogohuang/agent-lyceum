@@ -473,6 +473,15 @@ describe("dispatch evidence", () => {
     expect(box.runs()[0]?.followup).toBeUndefined();
   });
 
+  it("Preview leaves the run unchanged when the follow-up write fails", () => {
+    box.addRun(original);
+    const target = path.join(box.home, "projects", "demo", "runs", RUN_A, "followups", "1.md");
+    fs.mkdirSync(target, { recursive: true }); // Fail the actual write without a simulated crash.
+    const first = resume(["--run", RUN_A, "--task-file", task("hello")]).json;
+    expect(first.error?.code).toBe("launch_failed");
+    expect(box.runs()).toEqual([expect.objectContaining(original)]);
+  });
+
   it("Preview keeps the claim when the CLI fails after it saved the follow-up", () => {
     box.addRun(original);
     box.configure({ resume: { crash: "after" } });

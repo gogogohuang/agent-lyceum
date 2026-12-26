@@ -75,7 +75,8 @@ else if (args.includes("--help")) {
     run = runs().find((r) => r.run_id === args[1]);
     run = { ...run, state: "running", end_reason: undefined, outcome: undefined, ended_at: undefined, ...(text === undefined ? {} : { followup: text }) };
   }
-  if (mode.receipt?.ok !== false && !mode.crash) save(run); // `crash`: a Preview resume dies "before" or "after" it saves the follow-up
+  const previewFollowup = !args.includes("--detach") && sub === "resume" && text !== undefined;
+  if (!previewFollowup && mode.receipt?.ok !== false && !mode.crash) save(run);
   if (args.includes("--detach")) {
     console.log(
       JSON.stringify(
@@ -84,13 +85,15 @@ else if (args.includes("--help")) {
     );
   } else {
     console.log(`Project ${run.project}`);
-    if (sub === "resume" && text !== undefined) {
+    if (previewFollowup) {
       const dir = path.join(home, "projects", run.project, "runs", run.run_id, "followups");
       fs.mkdirSync(dir, { recursive: true });
       console.log(`Reopening run ${run.name} (${run.run_id}) (follow-up 1): ${text.trim().split("\n")[0]}`);
       if (mode.crash === "before") die("disk full");
       fs.writeFileSync(path.join(dir, "1.md"), text.trimEnd() + "\n");
       if (mode.crash === "after") die("disk full");
+      // Preview persists the follow-up before status can report the reopened run.
+      save(run);
     }
     if (mode.waitForRelease) {
       const deadline = Date.now() + 15000;
