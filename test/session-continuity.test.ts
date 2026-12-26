@@ -214,6 +214,11 @@ describe.each(["claude-code", "codex"] as const)("continuing a session across ma
     expect(r.state().wakes.filter((w) => w.agent === FE)).toMatchObject([{ context_tokens: 200_000, context_window: WINDOW }, { session: "resumed" }, { session: "resumed" }]);
   });
 
+  it("AC40 reports unavailable requested capabilities to the worker", async () => {
+    const r = await team(on({ jobs: 1, taskText: "---\nskills: [absent-fixture-forty]\n---\nVerify parser.ts" }));
+    expect(r.of(FE)[0]?.prompt).toContain("required skill unavailable: absent-fixture-forty");
+  });
+
   it("AC54 binds the final checkpoint to accepted checklist progress", async () => {
     const r = await team(on({ jobs: 1, taskText: "Build.\n## Steps\n- [ ] Verify parser.ts", finalSteps: "## Steps\n- [x] Verify parser.ts\n" }));
     const state = r.state();

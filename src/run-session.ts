@@ -1677,6 +1677,13 @@ export class RunSession {
         }) : {sources: [], roots: [], notes: []};
         if (auto.notes.length) log("skill_selection", { agent: agent.name, runtime: c.runtime, round, reasons: auto.notes, selected: auto.sources.map(s => ({id:s.id, version:s.version})) });
         const skillParts = auto.sources.map(s => ({source: "persona" as const, text: s.text!}));
+        const unavailable = auto.notes.filter(note => /^required skill unavailable: [a-zA-Z0-9_.-]+$/.test(note));
+        if (unavailable.length) {
+          skillParts.push({
+            source: "persona",
+            text: ["Report these limitations in your reply. Do not assume additional permissions or install tools.", ...unavailable].join("\n"),
+          });
+        }
         // Budget the same rendered text we send, including checkpoint, skills and retry details.
         const buildPrompt = (notice: string) => {
           const sessionParts = [
