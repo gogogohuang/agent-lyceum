@@ -367,3 +367,9 @@ it("distinguishes rendered reload bytes, persisted checkpoint size and unknown b
   expect(historyFor([plan, result]).timeline[0]).toMatchObject({ handoffBytes: null, checkpointReloadBytes: null });
   expect(historyFor([p, { ...p, handoffBytes: 30 }, p, result]).timeline[0]?.handoffBytes).toBeNull();
 });
+
+it("attributes usage to the observed runtime when the plan and result differ", () => {
+  const report = historyFor([plan, { ...result, runtime: "claude-code", accounting: "attempt" }]);
+  expect(report.timeline[0]?.runtime).toBe("claude-code");
+  expect(report.cache).toMatchObject([{ runtime: "claude-code", known: 1, input: 10 }]);
+});

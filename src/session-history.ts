@@ -225,6 +225,8 @@ export function sessionHistory(dir: string) {
   const rotated = new Set<string>();
   const previous = new Map<string, Row>();
   for (const row of evidence) {
+    // Compare the plan with the result above, then group usage by the runtime that actually ran.
+    if (row.resultRuntime !== "unknown") row.runtime = row.resultRuntime;
     const expectsCheck = row.decision === "handoff" || checkpointSizes.has(`${row.agent}/${row.attempt}/session_checkpoint/before`);
     if (expectsCheck && row.recovery === "unknown") incomplete = true;
     const key = JSON.stringify([row.agent, row.runtime, row.session]);
