@@ -1682,5 +1682,110 @@
       "38–42": "起點與執行端可區分，但沒有異端平行、受控切換或候選競合紀錄。39–41 無新反證，38、42 需獨立情境。",
       "43–47": "未綁定語意正反例、分階段證據、越界指示及獨立標註。交付符合測試票不足以驗證選擇，43.1 失敗保留，其他既有通過案無新反證。47 仍缺逐例觀察。"
     }
+  },
+  "dispatchProof": {
+    "monitorSHA256": "b95760ef38de3d47acb37a8e32ebad5108a436ef8f2336f96bb1b2fe6f2c6810",
+    "files": {
+      "427-dispatch-991.json": "cc9bd684d21e39a1ebb751f13e613a89b69c35d72dab82fe822f7ded9ad632b6",
+      "427-worker-calls-991.json": "4c8abf6558e3e50ff7d27db7ccb0aca10022c16ba41acc1826a09bb82fb3285f"
+    },
+    "runs": {
+      "claude-solo": {
+        "records": 1,
+        "reviews": 1,
+        "phases": {
+          "fresh/first-wake": 1
+        },
+        "observedTokens": 235742
+      },
+      "claude-team": {
+        "records": 15,
+        "reviews": 0,
+        "phases": {
+          "fresh/first-wake": 5,
+          "resume/continuous": 9,
+          "fresh/isolated": 1
+        },
+        "observedTokens": 2531159,
+        "busyToAssignMs": {
+          "491": 37855,
+          "492": 37859
+        },
+        "slots": {
+          "487": "developer",
+          "488": "developer--2",
+          "489": "developer--3",
+          "490": "developer--4",
+          "491": "developer",
+          "492": "developer--2",
+          "493": "developer",
+          "494": "developer--2"
+        }
+      },
+      "codex-solo": {
+        "records": 2,
+        "reviews": 1,
+        "phases": {
+          "fresh/first-wake": 1,
+          "resume/continuous": 1
+        },
+        "observedTokens": 449470
+      },
+      "codex-team": {
+        "records": 15,
+        "reviews": 0,
+        "phases": {
+          "fresh/first-wake": 5,
+          "resume/continuous": 9,
+          "fresh/isolated": 1
+        },
+        "observedTokens": 2964551,
+        "busyToAssignMs": {
+          "490": 31095,
+          "491": 31099
+        },
+        "slots": {
+          "487": "developer",
+          "488": "developer--2",
+          "492": "developer--3",
+          "489": "developer--4",
+          "490": "developer",
+          "491": "developer--2",
+          "493": "developer",
+          "494": "developer--2"
+        }
+      }
+    },
+    "prefixByRole": {
+      "solo/developer/codex/gpt-6.3-astra": {
+        "version": 1,
+        "bytes": 603,
+        "sha256": "fef86fbeebdc087f17dca2fa626dacf36d9c7b4be6c1e7a4f2802ee3a09cd5d7"
+      },
+      "team/coordinator/codex/gpt-6.3-astra": {
+        "version": 1,
+        "bytes": 989,
+        "sha256": "53b05f6c44091513fa49281620974ab41fd3ee3b5ebcc6f6e963c96000792fdc"
+      },
+      "team/developer/codex/gpt-6.3-astra": {
+        "version": 1,
+        "bytes": 777,
+        "sha256": "eff9df1ab8012a99e0f7f1a0c7b2bdb0d2ba13a8627c62b734ddbf860ab18b71"
+      },
+      "team/inspector/claude-code/claude-opus-5-6": {
+        "version": 1,
+        "bytes": 747,
+        "sha256": "e0a96f21f2c93cbe8e2e53b8112e2bea4d8286cf01cbf125283c05460bc63223"
+      }
+    },
+    "check": "外層回報兩份 python3 產檔 exit 0。本機 Python 實算 dispatchProof、原六附件及四預標檔 SHA256，依 dualWorkflow.runs 的起點、原 Run、log 與 context-calls 摘要串接。journal 僅有回傳雜湊與派工摘要，未取得原檔。預錄提示為 #485/486，非 skills 情境，不能回推首次自然觸發。git diff 991ba4b HEAD -- src skills defaults test 無差異。",
+    "calls": "按 Run + call 核 35 唯一鍵，沿用原樣本。33 records 的 plan/result 同 agent、round、attempt、runtime，metricsMatch 與 ok 均真，wake attempt 0。逐實例 session 關聯一致且同 Run 各實例相異。兩筆 Solo reviews 另核 head 與 ledger call，Claude Code pass，reviewer_model 為 null，無該兩筆 plan/result 或前綴。reviews 計 ledger 筆數，Team inspector 已在 records。各 Run 依 usage 重算已知 token，Codex 寫入未知，不疊加舊快照，不推算外層監控或節省。",
+    "dispatch": "兩 Team 各八案按票號核 plan、route.id、assign、spaces、worktrees、wake.messages 和 firstSubsequentCall 的實例與 plan/result 時間。#494 於 #487/488 結果後分派。#492/493 同寫 notes.txt，Codex 計畫列相依，Claude 計畫未列，兩者實際均依序。busyToAssignMs 由 queued.held(busy) 到 assign，未證滿槽或釋放點。API 不證畫面。",
+    "scope": "prefixByRole 為 33 筆同組一致的回傳摘要，不證快取命中、動態 Skill 或收件內容。src/run-session.ts:1465,1688 與 src/context-calls.ts:130,241 所需來源版本、skill_selection 理由、實送、接收及 runtime_lookups 覆蓋均未逐筆提供。",
+    "delta": {
+      "36.3–4、38.4/.10、39.5、42.4/.10": "兩 Team 首波同角色四實例重疊，開發全為 Codex，兩實例各三次，Claude Code inspector 後置。未見異角色跨端平行、parallel 預標的同 ID 追加或正文隔離對照。",
+      "41、42.5/.11、47.3/.9": "Codex Solo 同一開發者 fresh 後 resume/continuous 補驗，外層偵測與執行分對話。不同角色換端不證 fallback 切回，亦無 phase 分段證據。",
+      "38.6/.12、42.6/.12、46、47.5/.6/.11/.12": "可按角色和階段定位，但缺上述收發、取捨與獨立 Eval，無法統計正誤載。其餘 34–47 案未新增適用 fixture 或反證，保留 dualWorkflow.applicability。"
+    }
   }
 }
