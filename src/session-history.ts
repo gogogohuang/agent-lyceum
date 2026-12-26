@@ -43,7 +43,14 @@ type Evidence = Row & {
   resultRuntime: string;
 };
 
-function changedSession(row: Row) {
+// Claude uses --resume with --fork-session. The new ID inherits the previous context.
+function resumedFork(row: Evidence) {
+  return row.runtime === "claude-code" && row.resultRuntime === "claude-code" &&
+    row.decision === "resume" && row.phase === "resume";
+}
+
+function changedSession(row: Evidence) {
+  if (resumedFork(row)) return false;
   return row.completed === true && row.previous !== null && row.session !== null && row.previous !== row.session;
 }
 
@@ -285,6 +292,7 @@ export function sessionHistory(dir: string) {
   const rotated = new Set<string>();
   const previous = new Map<string, Row>();
   for (const row of evidence) {
+    const fork = resumedFork(row);
     // Compare the plan with the result above, then group usage by the runtime that actually ran.
     if (row.resultRuntime !== "unknown") row.runtime = row.resultRuntime;
     const expectsCheck = row.decision === "handoff" || checkpointSizes.has(`${row.agent}/${row.attempt}/session_checkpoint/before`);
@@ -293,7 +301,9 @@ export function sessionHistory(dir: string) {
     if (row.phase === "rotation") {
       if (changedSession(row) && row.runtime !== "unknown") rotated.add(key);
       else row.phase = "unknown";
-    } else if (row.phase === "resume" && row.completed === true && row.session && row.previous === row.session && rotated.has(key)) {
+    } else if (row.phase === "resume" && row.completed === true && row.session && row.previous &&
+      (row.previous === row.session || fork) && rotated.has(JSON.stringify([row.agent, row.runtime, row.previous]))) {
+      rotated.add(key);
       row.phase = "post_rotation";
     }
     const last = previous.get(row.agent);

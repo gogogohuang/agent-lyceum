@@ -413,3 +413,20 @@ it("AC60 rejects cross-round prefix attribution without dropping actual usage", 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+it("treats Claude resume forks as continuity and follows the resumed lineage after a rotation", () => {
+  const runtime = "claude-code";
+  const turn = (attempt: string, previous: string, id: string, rotate = false) => [
+    { ...plan, runtime, attempt, previous: previous.repeat(64), decision: rotate ? "handoff" : "resume" },
+    { ...result, runtime, attempt, session: id.repeat(64), cache_phase: rotate ? "rotation" : "resume" },
+  ];
+  const report = historyFor([
+    ...turn("a", "a", "b"),
+    ...turn("b", "b", "c", true),
+    ...turn("c", "c", "d"),
+    ...turn("d", "d", "e"),
+    ...turn("e", "b", "f"),
+  ]);
+  expect(report.observedRotations).toBe(1);
+  expect(report.timeline.map(r => r.phase)).toEqual(["resume", "rotation", "post_rotation", "post_rotation", "resume"]);
+});
