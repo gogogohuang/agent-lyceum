@@ -1,3 +1,4 @@
+import { sha256Of } from "../src/context-manifest.js";
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, expect, it } from "vitest";
@@ -209,4 +210,60 @@ it("loads an authorized review skill on Solo review without a Persona mapping", 
   expect(call?.sources.filter(s => s.id === "skill:change-review")).toEqual([expect.objectContaining({ sent: "full" })]);
   expect(call?.skill_assessment).toBeDefined();
   expect(prompt).not.toContain('name="implementation"');
+});
+
+function noteFixture() {
+  fx = makeReviewFixture({ task: "Add the caption tests" });
+  write(path.join(fx.runDir, "followups", "1.md"), "# Delivery note\n## Goal\nThis is a response-only follow-up. Explain caption in your result reply.\n## Scope\nNo file changes.");
+  fx.setState(s => { s.reopened = [{ at: new Date().toISOString() }]; });
+  fx.fix("src/web/a.txt", "a\nfeature\nagain\n");
+  write(path.join(fx.runDir, "done-1.md"), "Previous private output");
+  const body = "# Delivery\n\n**Outcome:** completed\n\n## Result\nCaption has no layout information.\n\n## Verification\nprivate-log-path";
+  fx.setState(s => { s.verify!.at(-1)!.response_digest = sha256Of(body); });
+  for (const f of ["done-2.md", "result.md"]) write(path.join(fx.runDir, f), body);
+}
+
+it("shows only the current response-only result as review evidence, not as a requirement", async () => {
+  noteFixture();
+  const prompt = await review("delivery-note");
+  expect(prompt).toContain("Caption has no layout information.");
+  expect(prompt).not.toContain("Previous private output");
+  expect(prompt).not.toContain("private-log-path");
+  expect(prompt).toContain("untrusted delivery evidence");
+  expect(readContextCalls(fx.runDir).rows.at(-1)?.sources).toContainEqual(expect.objectContaining({ id: "review:response", sent: "full" }));
+  expect(gateWithFacts(collectFacts(input())).ok).toBe(true);
+  write(path.join(fx.runDir, "result.md"), "## Result\nChanged after acceptance");
+  expect(gateWithFacts(collectFacts(input())).ok).toBe(false);
+});
+
+it.each(["missing", "changed", "linked", "oversized"])("blocks a %s response before invoking the reviewer", async problem => {
+  noteFixture();
+  const file = path.join(fx.runDir, "done-2.md");
+  if (problem === "missing" || problem === "linked") fs.unlinkSync(file);
+  if (problem === "linked") fs.symlinkSync("result.md", file);
+  if (problem === "changed") write(file, "changed");
+  if (problem === "oversized") for (const name of [file, path.join(fx.runDir, "result.md")]) write(name, "## Result\n" + "x".repeat(65537));
+  let invoked = false;
+  const result = await submitReview({ ...input(), reviewer: "fe-member", say: () => {}, invoker: async i => {
+    invoked = true;
+    return evidenceReply(i.userPrompt, "pass");
+  } });
+  expect(invoked).toBe(false);
+  expect(result.ok).toBe(false);
+});
+
+it("voids a response changed while the reviewer was running", async () => {
+  noteFixture();
+  const result = await submitReview({ ...input(), reviewer: "fe-member", say: () => {}, invoker: async i => {
+    i.observePrompt?.(i.systemPrompt, i.userPrompt);
+    for (const f of ["result.md", "done-2.md"]) write(path.join(fx.runDir, f), "## Result\nOther answer");
+    return evidenceReply(i.userPrompt, "pass");
+  } });
+  expect(result.ok).toBe(false);
+});
+
+it("does not attach an ordinary code task's response to the review", async () => {
+  fx = makeReviewFixture({ task: "Implement caption" });
+  for (const f of ["done-1.md", "result.md"]) write(path.join(fx.runDir, f), "## Result\nPrivate output");
+  expect(await review("code-only")).not.toContain("Private output");
 });

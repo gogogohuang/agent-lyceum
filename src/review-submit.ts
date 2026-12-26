@@ -148,7 +148,7 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
     // The same parts the digest was computed from (collectFacts), so the reviewer sees exactly what input_digest names.
     // From where the run's own work starts: commits that came in with a merge of the base branch are not what is under review.
     const from = c.patchBase ?? base;
-    const required = { parts: requirements, base: from, head, diffStat: git(repo, ["diff", "--stat", from, head]),
+    const required = { response: c.response, parts: requirements, base: from, head, diffStat: git(repo, ["diff", "--stat", from, head]),
       diff: isolated ? c.isolatedDiff : diffOrUndefined(repo, from, head), digest, structured };
     const promptBytes = (context: string) => {
       const { system, user } = buildReviewPrompt({ ...required, context });
@@ -205,6 +205,7 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
         const known = repoFiles.find((s) => path.basename(s.id) === file);
         return { ...wholeSource(known?.id ?? `instructions:${path.join(c.projectDir, file)}`, "instructions", text), version: trimmed };
       }),
+      ...(c.response ? [wholeSource("review:response", "evidence", c.response)] : []),
       ...(workflow ? [wholeSource("review:workflow", "rules", workflow.prompt.trim())] : []),
       required.diff === undefined
         ? { id: "review:diff", kind: "diff", required: false, version: null, selected: true, loss: { stage: "limit", reason: "too large for the prompt, which only has its stat" } }
@@ -213,10 +214,10 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
     ];
     let attempt = 0;
     // Wrap the adapter inside recovery, which installs its own prompt observer.
-    const adapter: Invoker = workflow ? input => {
+    const adapter: Invoker = workflow || c.response ? input => {
       seen = false;
       return (o.invoker ?? realInvoker)({ ...input, observePrompt(system, user) {
-        seen = user.includes(workflow.prompt);
+        seen = workflow ? user.includes(workflow.prompt) : user.includes(prompt.user);
         input.observePrompt?.(system, user);
       } });
     } : o.invoker ?? realInvoker;
@@ -291,6 +292,7 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
       const error = evidenceError(r.text, verdict, c.target, reviewId, repo, c.state!.verify!.at(-1)!.commands.length);
       if (error) return no("invalid-evidence", error);
       const fresh = collectFacts(o);
+      if (c.response && (!seen || fresh.response !== c.response)) return no("invalid-evidence", "Response missing or changed during review");
       const currentWorkflow = workflowReview(c.runDir, fresh.state, head, repo, deliveryEntries(fresh.facts.ledger.entries,run.id,solo?.delivery));
       if (workflow && "code" in workflow && (!seen || fresh.facts.ledger.corrupt)) return no("invalid-evidence", "Missing code review prompt or corrupt ledger");
       if (workflow && !seen) return no("invalid-evidence", "Reviewer did not receive the frozen report");

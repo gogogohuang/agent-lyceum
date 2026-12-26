@@ -2576,6 +2576,7 @@ export class RunSession {
           throw error;
         }
       } else {
+        if (state.solo_agent && verified?.record.passed) verified.record.response_digest = sha256Of(report);
         atomicWrite(path.join(runDir, RESULT_FILE), report);
         atomicWrite(path.join(runDir, `done-${(state.reopened?.length ?? 0) + 1}.md`), report);
       }

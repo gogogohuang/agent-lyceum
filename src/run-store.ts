@@ -127,6 +127,7 @@ export interface VerifyRecord {
   diff_hash?: string;
   /** Solo verification snapshot. Command definitions are hashed to avoid copying secrets. */
   input_digest?: string;
+  response_digest?: string;
   commands_digest?: string;
   head?: string;
   /** spec 28: this done was stopped as a repeat, in this segment (state.reopened length). */

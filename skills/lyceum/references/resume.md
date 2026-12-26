@@ -1,6 +1,6 @@
 # Continue the same task
 
-For response-only follow-ups, state the current goal in the user's terms. Keep old examples and file names in Scope, not in the assignment title. Verify a no-file-change requirement by comparing the before and after trees and working copies. Core can add an empty closing commit. Require an unchanged HEAD only if explicitly requested, and flag any conflict before dispatch.
+For response-only follow-ups, mark the current Goal as response-only and state it in the user's terms. Put the answer in the current Result section for the independent reviewer. Keep private logs and unrelated material out of that section. Keep old examples and file names in Scope, not in the assignment title. Verify a no-file-change requirement by comparing the before and after trees and working copies. Core can add an empty closing commit. Require an unchanged HEAD only if explicitly requested, and flag any conflict before dispatch.
 
 When Core reports `review_recovery: "reconcile"`, the first review finished after quota recovery but the previous summary still blocks delivery. With authorization, run `launch.mjs resume --run "$ID" --project "$P" --confirm-recover` using the original home and working directory without a task file. This validates the existing verdict without another model call. Check the gate again and report any discrepancy. Do not submit a new review or change the implementation.
 
