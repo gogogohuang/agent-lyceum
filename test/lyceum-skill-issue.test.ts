@@ -27,6 +27,22 @@ describe("Issue routing", () => {
     expect(p.waves[0].every((t: { parallel: boolean }) => t.parallel)).toBe(true);
     expect(p.instructions).toContain("parallel: true");
   });
+  it("schedules the prerequisite first in every input order so independent work can run together", () => {
+    const a = task("a", "x.ts");
+    const b = task("b", "x.ts");
+    const c = task("c", "y.ts", ["b"]);
+    for (const jobs of [[a, b, c], [a, c, b], [b, a, c], [b, c, a], [c, a, b], [c, b, a]]) {
+      expect(plan(jobs, roles)).toMatchObject({
+        mode: "team",
+        waves: [[{ id: "b", parallel: false }], [{ id: "a", parallel: true }, { id: "c", parallel: true }]],
+      });
+    }
+  });
+  it("recovers independent work even when both competing tasks are prerequisites", () => {
+    const p = plan([task("a", "x"), task("b", "x"), task("c", "y", ["b"]), task("d", "x", ["a", "c"])], roles);
+    expect(p.mode).toBe("team");
+    expect(p.waves.map((w: typeof epic) => w.map(t => t.id))).toEqual([["b"], ["a", "c"], ["d"]]);
+  });
   it("serializes writes to the same path, descendants or unknown scope", () => {
     for (const f of ["src/a.ts", "SRC", "*", "src/*.ts"]) {
       const p = plan([a, task("b", f)], roles, { team: true, approved: true });

@@ -15,7 +15,7 @@ const stats = (items) => ({
   unknown: items.filter((x) => x.verdict === "unknown").length,
 });
 
-export function inventory(root) {
+export function inventory(root, missingBodies = undefined) {
   const issues = [],
     seen = new Set();
   function visit(node, parent) {
@@ -27,7 +27,8 @@ export function inventory(root) {
     )
       refuse("source_unreadable", "Unreadable or duplicate issue. Resolve the tree before claiming coverage.");
     seen.add(node.number);
-    const body = node.body ?? "";
+    const body = typeof node.body === "string" ? node.body : "";
+    if (!body.trim()) missingBodies?.add(node.number);
     const lines = body.split(/\r?\n/);
     const criteria = [];
     for (let i = 0; i < lines.length; i++) {
@@ -56,31 +57,50 @@ export function inventory(root) {
 
 export function reconcile(previous, current, evidence, head) {
   if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head ?? "")) refuse("usage", "Supply the final integrated commit.");
+  const missingBodies = new Set();
   const old = inventory(previous),
-    fresh = inventory(current);
+    fresh = inventory(current, missingBodies);
   const gaps = [],
     issues = [];
   const packets = rows(evidence?.issues);
+  const priorVersions = new Map(old.map((i) => [i.number, i.version]));
+  const changed = new Map(
+    fresh.filter((i) => priorVersions.get(i.number) !== i.version).map((i) => [i.number, i.version]),
+  );
+  const direct = new Map(packets.map((p) => [p?.number, rows(p?.dependencies)]));
+  function changedPrerequisites(number) {
+    const seen = new Set([number]);
+    const pending = [...(direct.get(number) ?? [])];
+    const required = [];
+    while (pending.length) {
+      const n = pending.pop();
+      if (seen.has(n)) continue;
+      seen.add(n);
+      if (changed.has(n)) required.push(n);
+      pending.push(...(direct.get(n) ?? []));
+    }
+    return required;
+  }
   // Keep the last known criteria for every missing descendant in the matrix.
   const currentNumbers = new Set(fresh.map((x) => x.number));
   const missing = old.filter((prior) => !currentNumbers.has(prior.number));
   for (const issue of [...fresh, ...missing]) {
     const { number, version, parent } = issue;
-    const prior = old.find((x) => x.number === number);
+    const missingBody = missingBodies.has(number);
     const removed = !currentNumbers.has(number);
-    const change = !prior ? "added" : removed || prior.version !== version ? "changed" : "unchanged";
+    const change = !priorVersions.has(number) ? "added" : removed || changed.has(number) ? "changed" : "unchanged";
     const matches = packets.filter((x) => x?.number === number);
     const packet = matches.length === 1 ? matches[0] : null;
     const dependencies = packet?.dependencies;
     const scoped =
-      !removed &&
+      !removed && !missingBody &&
       packet?.version === version &&
       packet.scopeConfirmed === true &&
       Array.isArray(dependencies) &&
       dependencies.every((n) => Number.isSafeInteger(n) && n !== number && currentNumbers.has(n));
     if (removed) gaps.push("Reconcile removed or unexpected #" + number);
     else if (!scoped) gaps.push("#" + number + " missing, duplicate, stale or unresolved scope");
-    const expected = [...issue.criteria];
+    const expected = [...(missingBody ? old.find(x => x.number === number)?.criteria ?? [] : issue.criteria)];
     if (packet?.additional != null && !Array.isArray(packet.additional))
       gaps.push("#" + number + " invalid additional criterion");
     for (const extra of rows(packet?.additional)) {
@@ -90,12 +110,14 @@ export function reconcile(previous, current, evidence, head) {
     }
     if (!expected.length) gaps.push("#" + number + " missing acceptance criteria");
     const checks = rows(packet?.checks);
+    const required = scoped ? changedPrerequisites(number) : [];
     if (checks.some((c) => !expected.some((x) => x.id === c?.id))) gaps.push("#" + number + " unmatched evidence");
     const criteria = expected.map(({ id, condition }) => {
       const hits = checks.filter((c) => c?.id === id);
       const r = hits.length === 1 ? hits[0] : {};
       const complete =
         scoped &&
+        required.every((n) => !missingBodies.has(n) && r.dependencyVersions?.[n] === changed.get(n)) &&
         text(condition) &&
         r.head === head &&
         r.condition === condition &&

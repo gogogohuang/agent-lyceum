@@ -169,7 +169,8 @@ function taskLimits(text: string, cut: number, file: string): string {
     if (Object.values(limits).some((xs) => xs !== undefined &&
         (!Array.isArray(xs) || xs.some((x) => typeof x !== "string" || !x.trim()))) ||
         !Array.isArray(criteria) || !criteria.length || criteria.some((c) =>
-          typeof c?.id !== "string" || !c.id.trim() || typeof c.expected !== "string" || !c.expected.trim())) {
+          typeof c?.id !== "string" || !c.id.trim() || typeof c.expected !== "string" || !c.expected.trim()) ||
+        new Set(criteria.map((c) => c.id)).size !== criteria.length) {
       throw new Error(`handoff: ${file} has invalid intent constraints or acceptance criteria`);
     }
     return JSON.stringify({ ...limits, criteria });

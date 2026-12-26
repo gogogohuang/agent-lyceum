@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it, expect } from "vitest";
-import { assess, verify } from "../skills/lyceum/scripts/intent.mjs";
+import { assess, contractFingerprint, verify } from "../skills/lyceum/scripts/intent.mjs";
 const spec = {
   request: "Preserve email",
   clarifications: ["Never retain password"],
@@ -23,7 +23,39 @@ const checks = spec.criteria.map((c) => ({
   evidence: ["timeout regression"],
   verdict: "pass",
 }));
-const report = { checks, diffReview: "only login handler", testsPassed: true, reviewPassed: true };
+const report = {
+  contractFingerprint: contractFingerprint(spec),
+  checks,
+  diffReview: "only login handler",
+  testsPassed: true,
+  reviewPassed: true,
+};
+it("ignores JSON key order but binds evidence to the full ordered contract", () => {
+  const { criteria, ...rest } = spec;
+  const reordered = { criteria: criteria.map(({ id, expected }) => ({ expected, id })), ...rest };
+  expect(contractFingerprint(reordered)).toBe(report.contractFingerprint);
+  for (const change of [
+    { request: "Preserve email after timeout" },
+    { clarifications: ["Retain email only"] },
+    { assumptions: ["Same browser"] },
+    { sources: ["issue 18"] },
+    { allow: ["login", "test"] },
+    { exclude: ["login/providers", "login/admin"] },
+    { criteria: [...spec.criteria].reverse() },
+  ]) {
+    const result = assess({ ...spec, ...change }, report, ["login/form"]);
+    expect(result.verdict).toBe("unknown");
+    expect(result.results).toMatchObject([{ verdict: "unknown" }, { verdict: "unknown" }]);
+  }
+});
+it("blocks missing fingerprints and still reports specific scope failures", () => {
+  const missing = { checks, diffReview: report.diffReview };
+  expect(assess(spec, missing, []).verdict).toBe("unknown");
+  const restricted = { ...spec, exclude: ["login/form"] };
+  for (const evidence of [missing, report]) {
+    expect(assess(restricted, evidence, ["login/form"])).toMatchObject({ verdict: "fail", outside: ["login/form"] });
+  }
+});
 it("requires original criteria even after tests and reviewer pass", () => {
   expect(assess(spec, { ...report, checks: checks.slice(1) }, []).verdict).toBe("unknown");
   expect(

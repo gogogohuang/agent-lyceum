@@ -49,15 +49,63 @@ it("counts a removed subtree as unknown with or without old evidence", () => {
     expect(r.complete).toBe(false);
   }
 });
+it.each([
+  { number: 1, current: { ...root, body: "" } },
+  { number: 2, current: issue(1, [{ number: 2, children: [issue(4)] }, issue(3)]) },
+])("keeps prior criteria unknown when #$number has no body", ({ number, current }) => {
+  const e = evidence();
+  const index = number - 1;
+  e.issues[index].version = inventory(current)[index].version;
+  const r = reconcile(root, current, e, head);
+  expect(r.issues[index]).toMatchObject({
+    number,
+    criteria: [
+      { id: "AC1", condition: "feature", verdict: "unknown" },
+      { id: "AC2", condition: "tests", verdict: "unknown" },
+    ],
+  });
+  const unknown = number === 2 ? 4 : 2; // #4 depends on #2.
+  expect(r.counts).toEqual({ total: 8, pass: 8 - unknown, fail: 0, unknown });
+  expect(r.complete).toBe(false);
+});
 it("requires fresh evidence for a reparented child and counts it once", () => {
   const current = issue(1, [issue(2), issue(3, [issue(4)])]);
   const e = evidence(current);
+  for (const check of e.issues[3].checks)
+    Object.assign(check, { dependencyVersions: { 2: e.issues[1].version, 3: e.issues[2].version } });
   const r = reconcile(root, current, e, head);
   expect(r.issues[3]).toMatchObject({ number: 4, parent: 3, change: "changed" });
   expect(r.counts.total).toBe(8);
   expect(r.complete).toBe(true);
   e.issues[3] = evidence().issues[2];
   expect(reconcile(root, current, e, head).counts.unknown).toBe(2);
+});
+it("requires each dependent check to cite the changed prerequisite even after its own evidence is fresh", () => {
+  const current = issue(1, [issue(2, [issue(4)]), { ...issue(3), title: "revised" }]);
+  const e = evidence(current);
+  const checks = e.issues[2].checks;
+  Object.assign(checks[0], { dependencyVersions: { 3: evidence().issues[3].version } });
+  const stale = reconcile(root, current, e, head);
+  expect(stale.issues[2]).toMatchObject({ number: 4, counts: { unknown: 2 } });
+  expect(stale.counts).toEqual({ total: 8, pass: 6, fail: 0, unknown: 2 });
+  const dependencyVersions = { 3: e.issues[3].version };
+  Object.assign(checks[0], { dependencyVersions });
+  expect(reconcile(root, current, e, head).counts.unknown).toBe(1);
+  Object.assign(checks[1], { dependencyVersions });
+  expect(reconcile(root, current, e, head).complete).toBe(true);
+});
+it("requires the changed version through an unchanged intermediate dependency", () => {
+  const current = issue(1, [issue(2, [issue(4)]), { ...issue(3), title: "revised" }]);
+  const e = evidence(current);
+  e.issues[2].dependencies = [2];
+  e.issues[1].dependencies = [3];
+  const dependencyVersions = { 3: e.issues[3].version };
+  for (const check of e.issues[1].checks) Object.assign(check, { dependencyVersions });
+  const stale = reconcile(root, current, e, head);
+  expect(stale.issues[2]).toMatchObject({ number: 4, counts: { unknown: 2 } });
+  expect(stale.counts.pass).toBe(6);
+  for (const check of e.issues[2].checks) Object.assign(check, { dependencyVersions });
+  expect(reconcile(root, current, e, head).complete).toBe(true);
 });
 it("does not resolve a dependency against a retained missing ticket", () => {
   const current = issue(1, [issue(2, [issue(4)])]);

@@ -14,8 +14,10 @@ Example Intent JSON stored in the task. Paths are repository-relative files or d
 {"request":"Preserve the login form after timeout","clarifications":["Retain email only"],"assumptions":[],"sources":["Issue 12 AC1"],"allow":["src/login","test/login"],"exclude":["src/login/providers"],"criteria":[{"id":"AC1","expected":"After timeout the email remains, password clears"}]}
 ```
 
+When collecting evidence, run `"$NODE" "$SKILL/scripts/intent.mjs" fingerprint --cwd "$REPO" --contract "$CONTRACT"` offline. Copy `data.contractFingerprint` into the report. This SHA-256 digest covers the full contract, including clarifications, assumptions, sources, allowed paths and exclusions. JSON object key order and formatting are ignored. Array order and exact strings matter. If the contract changes, reassess behavior and scope before recording a new fingerprint. A missing or stale fingerprint leaves passing checks unknown. Explicit failures and out-of-scope paths still fail.
+
 Example report. For each check, copy `id` and `expected` exactly from the current criterion. A missing or mismatched `expected` blocks a pass. Describe actual behavior independently in `observed`. Replace placeholders with current independently checked evidence. Use fail for a demonstrated mismatch and unknown for unavailable evidence.
 
 ```json
-{"base":"BASE","head":"HEAD","diffReview":"Only the login timeout handler and regression test changed","checks":[{"id":"AC1","expected":"After timeout the email remains, password clears","observed":"Timeout retained the email and cleared the password","verdict":"pass","evidence":["test/login/timeout.test.ts, timeout case passed"]}]}
+{"base":"BASE","head":"HEAD","contractFingerprint":"FINGERPRINT","diffReview":"Only the login timeout handler and regression test changed","checks":[{"id":"AC1","expected":"After timeout the email remains, password clears","observed":"Timeout retained the email and cleared the password","verdict":"pass","evidence":["test/login/timeout.test.ts, timeout case passed"]}]}
 ```

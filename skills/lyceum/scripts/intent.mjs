@@ -1,5 +1,6 @@
 // The host evaluates behavior. This read-only check enforces coverage, revision and file boundaries.
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { isMain, main, refuse } from "./project.mjs";
 
@@ -8,7 +9,7 @@ const strings = (xs) => Array.isArray(xs) && Array.from(xs).every(text);
 const validPath = (s) => text(s) && !s.includes("\\") && !s.split("/").some((x) => !x || x === ".." || x === ".");
 const inside = (p, root) => p === root || p.startsWith(root + "/");
 const validRevision = (x) => typeof x === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(x);
-export function assess(contract, report, changed) {
+export function contractFingerprint(contract) {
   if (
     !contract ||
     !text(contract.request) ||
@@ -25,6 +26,16 @@ export function assess(contract, report, changed) {
     new Set(contract.criteria.map((c) => c.id)).size !== contract.criteria.length
   )
     refuse("usage", "Supply original intent, scope, decisions, sources and unique observable criteria.");
+  const canonical = JSON.stringify(contract, (_, value) =>
+    value && typeof value === "object" && !Array.isArray(value)
+      ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, value[key]]))
+      : value,
+  );
+  return createHash("sha256").update(canonical).digest("hex");
+}
+
+export function assess(contract, report, changed) {
+  const current = contractFingerprint(contract) === report?.contractFingerprint;
   const outside = changed.filter(
     (p) => !validPath(p) || !contract.allow.some((r) => inside(p, r)) || contract.exclude.some((r) => inside(p, r)),
   );
@@ -37,7 +48,7 @@ export function assess(contract, report, changed) {
     const verdict =
       r?.verdict === "fail"
         ? "fail"
-        : r?.verdict === "pass" && r.expected === expected && observed && evidence.length
+        : current && r?.verdict === "pass" && r.expected === expected && observed && evidence.length
           ? "pass"
           : "unknown";
     return { id, expected, observed, evidence, verdict };
@@ -71,21 +82,24 @@ export function verify(cwd, contract, report, base, head) {
   }
   return { ...assess(contract, report, paths), base, head };
 }
+function read(p) {
+  try {
+    return JSON.parse(readFileSync(p, "utf8"));
+  } catch {
+    refuse("source_unreadable", "Supply readable private intent and evidence JSON files.");
+  }
+}
 const arg = { type: "string" };
 if (isMain(import.meta.url))
   await main("intent", {
+    fingerprint: {
+      local: true,
+      options: { contract: arg },
+      action: (_ctx, o) => ({ contractFingerprint: contractFingerprint(read(o.contract)) }),
+    },
     check: {
       local: true,
       options: { contract: arg, report: arg, base: arg, head: arg },
-      action: (ctx, o) => {
-        const read = (p) => {
-          try {
-            return JSON.parse(readFileSync(p, "utf8"));
-          } catch {
-            refuse("source_unreadable", "Supply readable private intent and evidence JSON files.");
-          }
-        };
-        return verify(ctx.cwd, read(o.contract), read(o.report), o.base, o.head);
-      },
+      action: (ctx, o) => verify(ctx.cwd, read(o.contract), read(o.report), o.base, o.head),
     },
   });

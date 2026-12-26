@@ -730,6 +730,16 @@ describe("handoff task documents", () => {
     expect(() => handoffPrompt(i)).toThrow(/invalid intent constraints/);
   });
 
+  it("blocks conflicting AC55 criteria in intent after the task excerpt", () => {
+    const i = input();
+    const intent = { request: "update", criteria: [
+      { id: "AC55", expected: "keep the API" },
+      { id: "AC55", expected: "remove the API" },
+    ] };
+    write(path.join(i.runDir, "task.md"), "x".repeat(13 * 1024) + "\n## Intent\n" + JSON.stringify(intent));
+    expect(() => handoffPrompt(i)).toThrow(/task\.md.*invalid intent.*acceptance criteria/);
+  });
+
   it("blocks malformed intent and limits that cannot fit after escaping", () => {
     const i = input();
     const file = path.join(i.runDir, "followups/1.md");

@@ -21,6 +21,7 @@ if(args[2]==="project")console.log("example  ->  "+process.cwd()+(mode==="two"?"
 else if(args[0]==="inspect") console.log(JSON.stringify({sources:mode==="none"?[]:[{id:"m",scope:"project",kind:"memory",status:"available"}],diagnostics:[]}));
 else if(args[0]==="search")console.log(JSON.stringify({matches:[],diagnostics:mode==="partial"?[{code:"scan_truncated"}]:[]}));
 else if(args[0]==="get"){console.log(JSON.stringify({found:false,diagnostics:[{code:"unauthorized_handle"}]}));process.exitCode=4;}
+else if(args[3]==="context" && mode==="report")console.log(fs.readFileSync("report.json","utf8"));
 else if(args[3]==="selection"){console.log(JSON.stringify({status:"insufficient"}));process.exitCode=1;}
 else console.log(JSON.stringify(args));
 `,
@@ -65,6 +66,29 @@ describe("read-only skill queries", () => {
     if (op === "selection") expect(r.body.data.status).toBe("insufficient");
     if (op === "tasks") expect(r.last).toContain("--window=10");
     if (op === "context") expect(r.last).toContain("--run=abc");
+  });
+  it("preserves populated context reports and nulls without extra queries", () => {
+    const report = {
+      rotationDelivery: [
+        { run: "abc", report: { freshness: { known: 3, conflicts: 2, confirmedStale: 1, unknown: 4 } } },
+      ],
+      automaticSkills: {
+        wrong_load: { errors: 1, denominator: 2, rate: 0.5 },
+        missed: { errors: 0, denominator: 0, rate: null },
+      },
+      sessions: [
+        { run: "abc", history: { rotationOccupancy: { known: 0, rotations: 0, coverage: null } } },
+      ],
+      cache: [{ runtime: "codex", model: "example", phase: "fresh", rate: null, read: 0 }],
+    };
+    writeFileSync(join(cwd, "report.json"), JSON.stringify(report));
+    const r = query(["context", "--window", "10"], "report");
+    expect(r.code).toBe(0);
+    expect(r.body.data).toStrictEqual(report);
+    expect(r.calls.map((args) => args.slice(2))).toEqual([
+      ["project"],
+      ["eval", "context", "--project", "example", "--window=10", "--json"],
+    ]);
   });
   it.each([
     {

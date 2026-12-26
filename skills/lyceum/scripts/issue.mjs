@@ -86,6 +86,11 @@ export function plan(tasks, members, { agent, team = false, approved = false } =
     return { id: t.id, role: t.role, after: t.after, writes: t.writes, acceptance: t.acceptance };
   });
   const roles = new Set(pending.map((t) => t.role));
+  // Give prerequisites first pick of contested writes, breaking ties by ID.
+  const prerequisites = new Set(pending.flatMap((t) => t.after));
+  pending.sort(
+    (a, b) => Number(prerequisites.has(b.id)) - Number(prerequisites.has(a.id)) || a.id.localeCompare(b.id, "en"),
+  );
   const waves = [],
     done = new Set();
   while (pending.length) {
@@ -97,6 +102,26 @@ export function plan(tasks, members, { agent, team = false, approved = false } =
     waves.push(wave);
     wave.forEach((t) => done.add(t.id));
     pending = pending.filter((t) => !done.has(t.id));
+  }
+  // A greedy serial order can hide a safe pair. In topological order, move only
+  // prerequisites ahead of that pair and keep the remaining tasks in order.
+  if (waves.length > 1 && waves.every(w => w.length === 1)) {
+    const ordered = waves.flat();
+    const ancestors = new Map();
+    for (const t of ordered) {
+      const before = new Set(t.after);
+      for (const id of t.after) for (const dep of ancestors.get(id)) before.add(dep);
+      ancestors.set(t.id, before);
+      const partner = ordered.find(other => other !== t && ancestors.has(other.id) && !before.has(other.id) && !overlap(t, other));
+      if (!partner) continue;
+      for (const dep of ancestors.get(partner.id)) before.add(dep);
+      const rest = ordered.filter(other => other !== t && other !== partner);
+      waves.length = 0;
+      for (const other of rest) if (before.has(other.id)) waves.push([other]);
+      waves.push([partner, t]);
+      for (const other of rest) if (!before.has(other.id)) waves.push([other]);
+      break;
+    }
   }
   const independent = waves.some((w) => w.length > 1);
   const useTeam = team || (agent === undefined && (roles.size > 1 || independent));
