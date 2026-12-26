@@ -383,3 +383,12 @@ it.each([
   expect(choose("codex", "Add test/example.test.ts and fix a defect in src/example.ts").sources.map(s => s.id))
     .toContain("skill:implementation");
 });
+
+it("keeps the downstream independent review out of the Solo developer's test-only prompt", () => {
+  const task = "新增回歸測試。只新增 test/example.test.ts，驗證「修復缺陷」需要 implementation。\nIndependent review on Codex.";
+  for (const runtime of ["codex", "claude-code"] as const) {
+    const result = choose(runtime, task);
+    expect(result.sources.map(s => s.id)).toEqual(["skill:regression-test"]);
+    expect(result.expected.groups.find(g => g.ids.includes("skill:change-review"))?.mode).toBe("forbidden");
+  }
+});

@@ -1,4 +1,4 @@
-import { implementationRequests, intentFit, taskActions } from "./skill-intent.js";
+import { exclusiveTestFile, implementationRequests, intentFit, taskActions } from "./skill-intent.js";
 import { predictSkills } from "./skill-assessment.js";
 import os from "node:os";
 import fs from "node:fs";
@@ -72,6 +72,7 @@ export function runtimeSkills(input: {
         ? key === "review"
         : key === "review"
           ? re.test(intent) && !areas.implementation.test(implementationRequests(taskActions(task)))
+            && !(role === "developer" && exclusiveTestFile(intent) && !/review (?:this|the) (?:code|diff)|審查程式碼/i.test(intent))
           : re.test(key === "implementation" ? implementationIntent : intent) && !(key === "implementation" && testOnly) && !(key === "test" && verifyOnly),
     )
     .map(([key]) => key);
