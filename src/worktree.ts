@@ -466,6 +466,13 @@ export function toLeadWorktree(plan: WorkspacePlan): WorkspacePlan {
   return { ...rest, leadWorktree: true };
 }
 
+/** The Skill requests Team explicitly. A shared checkout cannot isolate its assignments. */
+export function requireTeamWorktrees(plan: WorkspacePlan): void {
+  if (plan.mode !== "worktree") {
+    throw new Error(`Team requires Git worktree isolation: ${plan.reason ?? "shared checkout"}.`);
+  }
+}
+
 /** Does this (new run's) plan intend to borrow the project checkout? */
 export const borrowsCheckout = (plan: WorkspacePlan): boolean => plan.leadWorktree === false && plan.baseSha !== undefined;
 

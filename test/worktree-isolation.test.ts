@@ -711,13 +711,26 @@ describe.skipIf(!reftableSupported || posixOnly)("a repository that uses git's r
     noWorktreeYet(project);
   });
 
-  it("runs a new run in the shared checkout without error, and a normal repository is isolated", async () => {
+  it("AC27 refuses an explicit Team on reftable before dispatch", async () => {
+    reftableProject();
+    const project = env.project();
+    const runDir = path.join(project.paths.runs, "run-team");
+    const task = prepareTask({ text: "go", cwd: env.root, runDir });
+    await expect(runTeam({ project, task, runDir, team: true, log: () => {},
+      invoker: async () => { throw new Error("unexpected dispatch"); },
+    })).rejects.toThrow(/Team requires Git worktree isolation.*reftable/);
+    expect(fs.existsSync(path.join(runDir, "state.json"))).toBe(false);
+    noWorktreeYet(project);
+  });
+
+  it("keeps a Solo run in the shared checkout and isolates a normal repository", async () => {
     reftableProject();
     const project = env.project();
     const runDir = path.join(project.paths.runs, "run-1");
     const task = prepareTask({ text: "go", cwd: env.root, runDir });
     const s = await runTeam({
       project,
+      soloAgent: "lead",
       task,
       runDir,
       log: () => {},

@@ -3,7 +3,7 @@ import { selectSoloAgent } from "./solo.js";
 import { pinnedProject } from "./solo-delivery.js";
 import { RunSession, type RunOptions, type RunSummary } from "./run-session.js";
 import { newRunId } from "./run-store.js";
-import { borrowsCheckout, planWorkspace, toLeadWorktree, type WorkspacePlan } from "./worktree.js";
+import { borrowsCheckout, planWorkspace, requireTeamWorktrees, toLeadWorktree, type WorkspacePlan } from "./worktree.js";
 
 export { newRunId };
 export type { ActiveWake, EndReason, RunState, SentTopic, WakeRecord, WakeTopic } from "./run-store.js";
@@ -21,6 +21,7 @@ export async function runTeam(opts: Omit<RunOptions, "plan"> & Partial<Pick<RunO
   const isolated = checkRunAccess(opts.resume ? pinnedProject(opts.project, opts.resume) : opts.project, owner, opts.resume);
   if (opts.isolated !== undefined && isolated !== opts.isolated) throw new Error("Launch refused: isolation mode changed after preflight");
   const plan = opts.plan ?? defaultPlan(opts);
+  if (!opts.resume && opts.team) requireTeamWorktrees(plan);
   if (isolated && (!plan.leadWorktree || plan.mode !== "worktree" || opts.startCheckout || opts.tidy || opts.resume?.tidy)) {
     throw new Error("Isolation requires a dedicated Git worktree and a normal Solo task");
   }

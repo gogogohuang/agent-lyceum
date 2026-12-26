@@ -50,12 +50,22 @@ describe("solo.default_agent", { timeout: 60_000 }, () => {
   ] as const)("selects the right owner with %j", (flags, owner) => {
     const t = setup({ calls: [{ agent: owner ?? "lead", mail: [{ type: "done", outcome: "completed" }] }] });
     env.editProjectYaml(y => y + "\nsolo: { default_agent: fe-member }\n");
+    if (!owner) initGitRepo(env.repo);
     const result = t.sync(["run", "x", "-p", "demo", ...flags]);
     expect(result.code, result.err).toBe(0);
     const runs = env.project().paths.runs;
     const state = loadRunState(path.join(runs, fs.readdirSync(runs)[0]!));
     expect(state.solo_agent).toBe(owner);
     expect(state.wakes.map(w => w.agent)).toEqual([owner ?? "lead"]);
+  });
+
+  it("AC27 refuses Team before taking a run lock when worktrees are unavailable", () => {
+    const t = setup({ calls: [] });
+    const result = t.sync(["run", "x", "-p", "demo", "--team"]);
+    expect(result.code).not.toBe(0);
+    expect(result.err).toMatch(/Team requires Git worktree isolation/);
+    const project = env.project();
+    expect(fs.existsSync(project.paths.runs) ? fs.readdirSync(project.paths.runs) : []).toEqual([]);
   });
 
   it("rejects conflicting flags, a single-member team and an unknown default", () => {

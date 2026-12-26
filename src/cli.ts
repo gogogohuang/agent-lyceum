@@ -29,7 +29,7 @@ import { RESULT_FILE, runTeam, type RunSummary } from "./dispatcher.js";
 import { executeRunCleanup, parseAge, planMergedCleanup, planRunCleanup } from "./run-cleanup.js";
 import { diagnoseProject, formatDoctor, preflightRuntimes, runtimesUsed } from "./doctor.js";
 import { acquireProjectLock, forceUnlock, inspectRunLock, listRunLocks, listUnreadableRunLocks, LOCK_FILE, lockForPlan, lockHolderAlive, type ProjectLease } from "./project-lock.js";
-import { assertCheckoutResumable, borrowsCheckout, checkoutBlockedNow, currentCheckoutRef, planWorkspace, toLeadWorktree, type WorkspacePlan } from "./worktree.js";
+import { assertCheckoutResumable, borrowsCheckout, checkoutBlockedNow, currentCheckoutRef, planWorkspace, requireTeamWorktrees, toLeadWorktree, type WorkspacePlan } from "./worktree.js";
 import { defaultSleep } from "./fallback.js";
 import { pendingQuota } from "./quota-resume.js";
 import { saveRunState, loadRunState, newRunId, outcomeOf, pickRunName, resolveRun, roundsLabel, runLabel, slugify, uniqueName, type RunRef, type RunState } from "./run-store.js";
@@ -579,6 +579,7 @@ program
 
       const runDir = path.join(pr.paths.runs, runId);
       const intended = planWorkspace(pr);
+      if (opts.team) requireTeamWorktrees(intended);
       const locked = takeNewRunLock(pr, runId, isolated ? toLeadWorktree(intended) : intended);
       const { lease } = locked;
       let { plan } = locked;
