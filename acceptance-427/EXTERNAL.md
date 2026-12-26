@@ -1,14 +1,14 @@
-# 外層回執請求
+# 外層回執與待授權差額
 
-請回交原 Team 20261226T132511436Z-44053da1d6bda06c473648da2efd84db。先核對在途與既有回執，按 Run、attempt、call、CI 去重。只交去識別化證據，附來源版本、命令、退出碼、雜湊、案例 ID 與缺項。禁止重啟、重送、繞過舊任務或碰舊 Home。實機由外層依授權與 #290 預標處理。
+**93e2327 → 0432cd7**　原四 Run 取證全部結束。僅 #427 AC5.4、5.10 由未知轉通過，來源 991ba4b，新增完整 AC 0。仍有 32 項、208 子案未過。雙端新 Data 待另行授權，缺口與預標位置見下。此次不要求重跑、補索舊紀錄或啟動新案。
 
 ## Run 20261226T132511436Z-44053da1d6bda06c473648da2efd84db
 
 四份分表（install、recovery、selection、skills）的共同 target 為 `991ba4b`，完整 tree 為 `2795e42a51a0fdb293ef5d3a2d988f85940224f7`。未在頂層列出 tree 的分表也適用此版本。
 
-**本次差額優先於歷史快照**　684cf5fb → fe3dc30c。monitor.dispatchProof 兩檔及 dualWorkflow 六檔 SHA256 相符。已收四份預錄單網址、兩 Epic 原 plan、16 筆 parallel 派工、實例與工作樹、A/B 重疊、整合與 X/Y 順序、51 筆 API 及下列用量。定位見 selection.json 的 dispatchProof、dualWorkflow。判定與來源不變，新增完整 AC 0。AC48 第六次驗證失敗，維持暫停。
+本次依 monitor.readbackProof 核對兩附件 SHA256，詳 selection.json 的 readbackProof.localSHA256。427-treeproof-991.json 為 de09e699…，427-context-readback-991.json 為 0a83e75b…。外層回報 team991-treeproof.py、team991-readreport.py 均 exit 0，後者附件內另記 team991-readproof.py。四表增量優先於歷史快照。AC48 第六次驗證失敗，維持暫停。
 
-### 原四 Run 只取既有紀錄
+### 原四 Run 已結案的取證範圍
 
 不重跑 wf-ticket 或 wf-epic。雙端 #485 Solo 均加 green 且通過交付。Codex 偵測和執行分對話，Solo 首次 blocked 後同 ID 補驗。雙端 #486 Epic 各 9/9，測試票不增分母。審查通過，Team 額外 gate 為 not_required，不能算通過。API 共 1、23、2、25 筆（依下列順序）。Claude Solo 15:05:14 UTC done 早於 15:05:29 審查，Codex Solo 15:18:56 done 在 blocked 與補驗完成之間。兩筆均為首輪，不能推論誤放行、最終交付或畫面。
 
@@ -17,15 +17,20 @@
 - codex-solo　20261226T151818908Z-b522bed9fdf20a94754cd271f5fede80　head `66af035e`
 - codex-team　20261226T151845851Z-73c24aca20fe677d412ded781384aa09　head `be284d1b`
 
-下列未註票號者屬 #427，子案尾碼斜線前後依序為 Codex、Claude。請外層按原 ID 一次取回去識別化證據。
+以下為既有回執與證據限制，未註票號者屬 #427，尾碼依序為 Codex、Claude。
 
-- AC5.1/7、2/8 只補實際讀票與選擇模式的理由、決策及 Team 同意先於派工的時點。預錄輸入不證自然首觸。
-- AC5.3/9、5/11 補當時生效上限、空槽及釋放時點。Claude E/X、Codex D/E 的 held busy 都在四筆指派後、首批 worker 啟動前，不能據此認定滿槽。
-- AC5.4/10 已核 A/B 整合後開 M、X 整合後開 Y。與 AC9.1/7、6/12 合取兩 Epic reviewed 到最終 head 同樹或相關檔一致證明、BEFORE 封存和 TREE 重讀時點、逐票方法來源及 Core 可交付終態。#435 AC1.1–6 Team 合取空白安裝至首派、同期 Skill/Web 歷程及進度與交付畫面。AC29.2/8 仍缺 install.fresh 獨立 Data 與兩檔交接。
-- AC58.6/12、62.1/7、62.4/10 與 AC38、42、47、52 依既有 call 合取唯讀 Eval 前後快照、實送動態內容與授權變化、wakeSources、skill_selection、送達及後讀、同期 Skill/Web 歷程。兩 Solo 審查另缺實際模型與 phase。只交去識別化對照，不交 Session 原值。原紀錄未涵蓋近限、AC58.2/8 單側輪替、跨角色跨端平行、切回或獨立盲測，沿用原預標與授權界線。
-- recovery.json 的 usage.dispatchProof 取代舊順序配對。33 筆 session_result 加兩筆 Solo 審查，依 call 去重共 35 筆。Claude Solo 235,742、Team 2,531,159，Codex Solo 449,470、Team 2,964,551，合計可觀測 6,180,922 tokens，已含 Codex Solo 補驗 158,862，不疊加舊表、API 或第 43 輪。前綴相同不證命中，31 筆 Codex 寫入零佔位排除。派工退回不計模型重試，重工無法單拆。外層 Host、監控及可比基準未齊，節省未知。
+- AC5.4/10 依 host/workflow/labels.json 的 wf-epic 預標核對。兩端 A、B 均先整合才開 M，X 整合後才開同檔的 Y。pair.txt 與 notes.txt 結果符合預期。兩份 inspector 通過回執涵蓋 #487–494，兩端 reviewedTree 與 finalTree 均為外層回傳的 7c1dde43cb66437058861bfd32a98cb9f7f8faf7。
+- AC5.1/7、2/8 已收模式理由。讀票行號僅供定位，mtime 不能證明決策與授權先後，Claude Team 同意僅有啟動腳本佐證。AC5.3/9、5/11 的 held busy 早於首波 worker 啟動，缺生效上限、空槽與精確釋放時點。AC9.1/7、6/12 缺逐票封存與重讀時序、方法來源及 Core 終態。舊進度與交付畫面缺證。
+- 四次安裝版 Skill 的 query.mjs context 查詢均 exit 0，隔離 Data、Config 和安裝 Skill 的一般檔路徑及內容摘要前後一致，不含連結目標。Claude Solo 僅第二次可比。未觀察自然語言問答或查詢期間所有程序、派工與模型活動。
+- 35 個相異 Run／call 與原紀錄一一相符，hashMatch 均為真，僅核回傳值。31 reported、4 opaque，lookupCount 全零仍無法排除不可見後讀。各組 automatic-estimate 漏載 0/1、誤載 0/0（比率未知），兩 Team 各缺 6 筆預期，不能替代 AC52 獨立盲測。
+- recovery.json 的 usage.readbackProof 連結 33 筆分組樣本（9 組，fresh 14、resume 19）。另兩筆 Solo 審查缺模型與 cache_phase，未入組。只沿用 usage.dispatchProof 的去重紀錄，不重計用量。前綴相同無法證明命中，供應商原值、Codex 快取寫入、外層監控與可比基準不足，節省未知。
 
-### 外層另按授權補缺
+### 兩端新 Data 待授權範圍
+
+以下與後文步驟僅供核准後對照。保留原預標，四組路徑見「外層實機操作索引」。不以新資料回填原四 Run 時序。只交去識別化證據至上列 Team，依 Run、attempt、call、CI 去重。實機與 #290 預標由外層處理，禁止碰舊 Home 或重啟舊任務。
+
+- install 的 fresh 對應 AC29.2/8 獨立 Data 與兩檔交接。#435 AC1.1–6 的 Team 部分仍缺空白安裝至首派、同期 Skill/Web 歷程及畫面。
+- recovery 的 AC58、62 尚缺近限、單側輪替、切回、動態變更與撤權對照。skills 的 AC38、42、47、52 尚缺逐案來源與授權、送達和後讀、跨端平行及盲測。舊腳本查詢不涵蓋這些條件。
 
 - 雙端各自乾淨 Solo 的 wf-first 合收 #431 AC1.2/5、3/6、#432 AC1.1、1.2、#435 AC2.1–3 及 #435 AC1.1–6 的 Solo 部分。保存空白 Home、Git、內建設定、首次 worker 與背景回執、blue/green 交付，正常重開後由 Skill 續原 ID 一次，加 gold，核 LF、兩版 diff、測試、交付與 Web 歷程。僅可部分共用環境觀測，不能替代 AC29.2/8 的 Team 起點。
 - AC9.2/8、3/9、4/10 分別對應 wf-omit、wf-fail、wf-missing 與 wf-stale（後兩者各一線）。僅有獲准獨立副本交接點才測，各自補正後全表核 AC9.5/11、6/12，缺前置即停，不重建原 Run。
@@ -65,17 +70,17 @@
 - `427-entryonly-991ba4.json` 另五筆 exit 0，恰對應重載缺口。重裝後明示讀 SKILL.md 再 project.resolve 得 not_registered，無法補自然首觸。兩檔共 29 個相異事件摘要，原始事件和 tgz 雜湊均為外層回傳，未取得本體重算。
 - 依 npm991，991ba4b 在 macOS 的 npm run typecheck、npm run lint、npm test 均 exit 0。npm test 共 336 檔，5711 通過、0 失敗、1 跳過，362.56 秒。三份輸出摘要見 npm991.commands。與先前直接 Vitest 分列，不重複計數。同版 Linux arm64 定向 memory-retrieval-fs.test.ts 含 real-fd，28/0/0，未證完整 CI。fault 101、metrics 56 為既有同版 Vitest 子集，不另加總，不能證明 58/62 實機。0040681 三命令與 b501e82 CI 51942048443 不代用。991ba4b 僅查既有審查結論與版本綁定。
 - 外層 tgz991 回傳 991ba4b 候選包 SHA256 `9728b9ef88a13b484889555fd4724c5c4dc731712ee5aeec8962121f5df7c69c`。本工作樹僅核對四份輸入與回傳值一致，未取得包本體實算。已收 0.84.0 的 432 檔一致、路由、專案 Skill 試裝檢查移除成功及 Config/Data 標記保留紀錄。外層先取各起點既有驗包紀錄，新起點安裝前才執行 `shasum -a 256 "$TGZ"`，回交實算值與來源提交、清單、路由及實際執行路徑對照，不符即停。991 Skill 為 RC，受管理更新拒絕 RC 的紀錄不能當成穩定升級成功。
-- 雙 Host 仍缺完整的 Codex Astra 6.3、Claude Code Opus 5.6 同版實機逐案回執。請依下表回交實際觸發、行為、diff 與判定。
+- 雙 Host 同版實機仍缺下表所列條件，限 Codex Astra 6.3、Claude Code Opus 5.6。
 
 - AC38.1–12、42.1–12、47.1–12。各端先無 Config、無外部 Skill 驗內建，再驗 Host 與專案同名、無匹配、拒讀、入口排除。雙向各作發起與執行端，含僅遠端可攜、不可攜、兩端皆無、平行、fallback 切換及切回。逐 wake 提供探索順序、理由、Runtime、來源與正文雜湊、實際注入和後讀、無舊內容或重派證明。自然語言同義異詞、同詞異意、暫緩到補載、越界指示都需預標時點與人工逐案 Eval 對照，附任務範圍、實際 diff、行為和工具覆蓋。
 - 427-team991-usage43.json 僅計第 43 輪快照內 43 個相異已完成 attempt，Lead 5,265,947、開發成員 22,287,841、審查 6,530,658，共 34,084,446 tokens。Codex 快取寫入未知，重試與重工不可另加，無法單拆者標未知。未含外層監控，與下方 AC48 原 Run 分列。
-- Eval 已收 recovery.json 的歷史 46 筆與另列自用 Run 去重小計，085a 與 2bc5 重疊部分只計一次。991 審查快取寫入未知。缺監控用量及可比的已完成前案，無法計算整體節省。僅補現有可比前後樣本，按主對話、監控、Lead、成員、審查、重試、重工分層去重，列總輸入、未快取輸入、快取讀寫、輸出、總 Token、差量與百分比、額度另列。誤載漏載分列次數、分母、比率與 unknown 原因。缺基準或欄位標未知，勿重跑湊數。
+- Eval 已收 recovery.json 的歷史 46 筆與另列自用 Run 去重小計，085a 與 2bc5 重疊部分只計一次。991 審查快取寫入未知。缺監控用量及可比的已完成前案，無法計算整體節省。可比前後樣本的判準如下，按主對話、監控、Lead、成員、審查、重試、重工分層去重，列總輸入、未快取輸入、快取讀寫、輸出、總 Token、差量與百分比、額度另列。誤載漏載分列次數、分母、比率與 unknown 原因。缺基準或欄位標未知，勿重跑湊數。
 
 ### 外層實機操作索引
 
-請使用本次最終整合樹的四組輸入及標註，預標保留 89421f4，對照 fe3dc30c 分表。21361c9 八檔的 H1–4 已通過最後複審（2/2）。本索引及審後 `host/skills/inputs.json` 的 L1/L2 勘誤未另審。請依「執行次序」第 3 步核對勘誤，勿直接使用 21361c9 或 a27e620 舊輸入。
+請使用本次最終整合樹的四組輸入及標註，預標保留 89421f4，對照 0432cd7 分表。21361c9 八檔的 H1–4 已通過最後複審（2/2）。本索引及審後 `host/skills/inputs.json` 的 L1/L2 勘誤未另審。請依「執行次序」第 3 步核對勘誤，勿直接使用 21361c9 或 a27e620 舊輸入。
 
-64 個情境分為 26 ready、16 dependent、22 authorization。下列 204 案加上鎖定的 #427 AC35.2、43.1、48.1–3、55.4，覆蓋下表 32 ref、210 案。鎖定案僅按後文原 Run 對帳。預標、模擬及清單覆蓋皆不增加通過數。
+64 個情境原分為 26 ready、16 dependent、22 authorization。以下 204 案保留事前預標，其中 AC5.4、5.10 已過，202 案待驗，加鎖定的 #427 AC35.2、43.1、48.1–3、55.4 共 6 案，合計 32 ref、208 案。鎖定案限制見各自 Run。表中 wf-ticket、wf-epic 僅保留歷史映射，已關閉。
 
 - 87 案，`acceptance-427/host/install/inputs.json` 與 `acceptance-427/host/install/labels.json`。
 - 45 案，`acceptance-427/host/workflow/inputs.json` 與 `acceptance-427/host/workflow/labels.json`。
@@ -111,7 +116,7 @@
 1. 先核包與環境，install 的 pack-clean、pack-both 沿用初裝、重裝與既有 stage，按上述缺口核對原紀錄，不重跑。四起點各排 skills 的 clean、recovery 的 low，Solo 另排 workflow 的 wf-first。各線可獨立準備，skills 每起點先完成 clean，再以新副本進行其餘情境。fault、metrics 沿用 427-recovery-991ba4.json，共用模擬只計一次。
 2. 每條實機線有事件即做 readback。low 具可靠投影、雙實例門檻或獨立 Eval 副本後分別做 budget、pair、audit。clean 後可做 daily。quiet 須可追蹤更新，review 僅供另有授權和額度的新案。wf-recover 僅限新案自然出現可安全恢復的異常。
 3. 核對 skills 勘誤。denied 的 D 僅查專案適用性，將 `projects` 限定的 unrelated917 與實際專案識別比對。排除時可能記錄不含名稱的 `Skill excluded by access policy or entry name`，不能只憑此訊息認定 D 或判為 gate 拒絕。送件前確認 noDiff.prompt 含「以 Solo 做」且不含「單一開發者做」，避免誤觸 implementation，版本不符即停該線。真正拒絕另查 noDiff，僅適用兩端 Solo run，另一端只放 G。先確認同端開發者、useKnowledge 開啟、無指定 Skill、預載或本端匹配，實際任務符合 hasNoDiff 且傳 noDiff=true。須觀測另一端探索、skill_selection.reasons 的唯讀拒絕、selected、送出與接收正文、完整工具後讀及工作樹，證明 G 未載入也未後讀。轉 call、條件失效、未探索另一端或無法觀測即停並標未知，不強制改路由。
-4. 以下各自另獲授權後才執行。wf-exit 核准非互動權限後各端兩件同時送出，項次 69、98 共用分離、父程序 wait 正常退出時間與退出碼及後續事件回執。wf-runtime 分建單端與跨端獨審副本。parallel、shadow 須 Team 雙角色各一端且並行容量至少二。Team 授權後做 wf-ask。wf-ticket、wf-epic 僅索原紀錄，負向線依上方副本條件。skills 的 boundary 限獲准拋棄式沙箱，switch 須真實 fallback 與切回。recovery 的 switch、policy、timeout 分別另核可恢復切換、可撤權限及專用取消環境。timeout 不增加分母。
+4. 以下各自另獲授權後才執行。wf-exit 核准非互動權限後各端兩件同時送出，項次 69、98 共用分離、父程序 wait 正常退出時間與退出碼及後續事件回執。wf-runtime 分建單端與跨端獨審副本。parallel、shadow 須 Team 雙角色各一端且並行容量至少二。Team 授權後做 wf-ask。wf-ticket、wf-epic 已結束，負向線依上方副本條件。skills 的 boundary 限獲准拋棄式沙箱，switch 須真實 fallback 與切回。recovery 的 switch、policy、timeout 分別另核可恢復切換、可撤權限及專用取消環境。timeout 不增加分母。
 5. skills 的 phase 等 35/43 安全驗收依據與完整工具覆蓋，contrast 另等 phase 完成、48 裁決與有效標註。pack-manual、pack-auto 均需可信同主版舊安裝。pack-manual 保留 RC 拒絕，pack-auto 另需正式授權與同 SHA 穩定版，目前不滿足。不得換包、變造版本、解析器或 registry，兩鍵均不抵 AC16/17。notes、hold、matrix 各於唯讀授權後彙查一次。其餘 install authorization 鍵等正式來源另獲准且核准版已發布，標記、票務、發布各自另核權限。
 
 **回交格式**　逐案一列，跨情境以證據陣列關聯。列出 index、ref、id、組名、key、start、變體、來源 commit、包實算 SHA、模型、去識別 Run／call／attempt、UTC 時序、工作樹與最終 head、命令與退出碼、實際觀察、diff、Web、審查及證據路徑和雜湊。外層再對照封存預標，逐案填 pass／fail／unknown 及缺口。明確違反判失敗，未觸發或無證據維持未知，保留舊結果與補正歷程。共用回執只計一次。
@@ -120,16 +125,16 @@
 
 ### 依凍結項次索引未完成的 32 項
 
-依 fe3dc30c 四份分表，100 項為 68 通過、3 失敗、29 未知，603 子案為 393 通過、3 失敗、207 未知。下列 210 個子案待處理，子案尾碼接在同列 ref 後。先查既有回執，同一證據可跨列引用。下列指定原 Run 的項目僅按後文對帳，其餘缺證由外層在授權內補驗，實機與模擬分列。
+依 0432cd7 四份分表，162 別名對應 100 項，68 通過、3 失敗、29 未知。603 子案為 395 通過、3 失敗、205 未知。下列 208 案的尾碼接在同列 ref 後。各列保留缺口與適用條件，不代表執行授權。
 
 - 保留四個獨立起點，Codex Solo、Codex Team、Claude Code Solo、Claude Code Team 各用乾淨隔離環境與同一候選包。附必要授權、實際模型、去識別 Run、前後檔案與 Web 時序。舊環境情境只用合成測試資料。
 - 候選與正式來源分開。現在只索既有發版狀態、議題快照與候選證據，不操作遠端。正式 npm、標記、公開來源重裝與回填須另獲授權並依核准版本執行，未驗維持待發布。
 
-| 項次 | ref | 缺證或失敗子案尾碼 | 請回交的證據與下一步 |
+| 項次 | ref | 缺證或失敗子案尾碼 | 缺口與適用條件 |
 |---:|---|---|---|
 | 1 | #427 AC1 | .5、.6 | 兩端記錄等待時相依工作停止、獨立工作繼續，答後原 ID 更新且只續行一次。 |
-| 5 | #427 AC5 | .1、.2、.3、.4、.5、.7、.8、.9、.10、.11 | 原四 Run 只補決策、授權、容量與審查版本對照，詳開頭。 |
-| 9 | #427 AC9 | .1、.2、.3、.4、.5、.6、.7、.8、.9、.10、.11、.12 | 原 Epic 只補開頭所列版本、時點及逐票終態。負向和補正限另獲准副本。 |
+| 5 | #427 AC5 | .1、.2、.3、.5、.7、.8、.9、.11 | 決策及授權先後、容量與釋放缺證，詳開頭。 |
+| 9 | #427 AC9 | .1、.2、.3、.4、.5、.6、.7、.8、.9、.10、.11、.12 | 逐票重讀、方法來源與終態缺證。負向和補正限另獲准副本。 |
 | 15 | #427 AC15 | .1、.6 | 兩個獨立單端起點以正式 @latest 實裝。核對 npx agent-lyceum@latest skill install 自動偵測。 |
 | 16 | #427 AC16 | .1、.2、.3、.6、.7、.8 | 僅 latest-manual。正式來源逐端指定升級，比對兩端 Skill 雜湊及雙版本輸出。附 skill update 及 --host codex、--host claude 各自只改指定端的輸出。 |
 | 17 | #427 AC17 | .2、.3、.4、.5、.7、.8、.9、.10 | latest-auto（.2、.3、.7、.8）核新任務前穩定版更新與重載、外層停用及重啟後再啟用。quiet（.4、.5、.9、.10）先辨認首次派工前檢查，再逐段追蹤查詢、worker、同 ID 續作與在途無更新器呼叫或安裝樹寫入。 |
@@ -148,13 +153,13 @@
 | 52 | #427 AC52 | .1、.2、.3、.4、.5、.6、.7、.8、.9、.10、.11、.12 | 乾淨同包雙 Host 補 Solo、Team、跨階段、平行、續作、Runtime 切換、獨立基準、錯漏注入、重算及唯讀前後快照。無使用者標註，基準不給標註器。比對正載、合理暫緩、等效替代與缺證，固定輸入注入誤載及漏載後預期不變，重算覆蓋率。 |
 | 55 | #427 AC55 | .4 | 見 114756820Z，已收項次 48 的六次驗證與五審，仍缺無重派或重放紀錄。 |
 | 58 | #427 AC58 | .1、.2、.3、.4、.5、.6、.7、.8、.9、.10、.11、.12 | 沿用原四 Run 低量時間線，僅補未覆蓋條件。按 wake 列低量續用、近限預存、轉階段、同角色僅一實例輪替、新舊 Session、雙向換回、重啟原 ID、交接版本與工作樹 diff。附缺測、壓縮、損毀、重試決策與失效 Skill、遺漏限制、重工的 Eval 偵測，交叉核對注入、用量與 Web。 |
-| 62 | #427 AC62 | .1、.2、.3、.4、.5、.6、.7、.8、.9、.10、.11、.12 | 雙 Host 各 6 案缺同版實送、授權與用量對帳。沿用已收逐 call 觀測，補動態、撤權及輪替對照。僅動態變更時前綴穩定，規則改變或撤權立即更新。唯讀重算按 Runtime 分列，含缺值、零分母、累計重設、重試及重複事件，不設命中率門檻。 |
+| 62 | #427 AC62 | .1、.2、.3、.4、.5、.6、.7、.8、.9、.10、.11、.12 | 雙 Host 各 6 案仍缺完整動態內容、授權與用量對帳。沿用已收逐 call 觀測，補動態、撤權及輪替對照。僅動態變更時前綴穩定，規則改變或撤權立即更新。唯讀重算按 Runtime 分列，含缺值、零分母、累計重設、重試及重複事件，不設命中率門檻。 |
 | 69 | #429 AC2 | .2、.3 | Codex b501e82、Claude Code e20270f 均僅有末次輸出紀錄，缺正常退出時點。請將 #429 AC2.2 Codex、#429 AC2.3 Claude Code 非互動 Host 的退出回執連到原 Run 及其後派工、完成或可恢復狀態。與項次 98 共用時序，缺時僅於授權隔離同包補驗，不要求強制終止。 |
 | 79 | #431 AC1 | .2、.3、.5、.6 | 各端同 ID 追加後的交付內容比對及去識別全程紀錄。 |
 | 82 | #431 AC4 | .1、.2、.3 | 外層提供版本矩陣、限制、安裝方法及 Preview 未放行的議題快照。必要案例全過前不標可發布。 |
 | 83 | #431 AC5 | .1、.2、.3、.4、.5 | 保持待發布，外層確認 v0.1 核准來源，另獲授權後附標記、commit、重裝 smoke 與 #427 回填。議題保持開啟，核對標記與安裝來源同一提交及實測套件版號。 |
 | 84 | #432 AC1 | .1、.2 | 各端乾淨 Home、Git、授權與無自訂角色的實際首跑回執。 |
-| 96 | #435 AC1 | .1、.2、.3、.4、.5、.6 | Team 只取原 Epic 紀錄，Solo 依 wf-first 補安裝至首務、Web、交付。 |
+| 96 | #435 AC1 | .1、.2、.3、.4、.5、.6 | Team 缺安裝至首派與同期畫面，Solo 依 wf-first 補安裝至首務、Web、交付。 |
 | 97 | #435 AC2 | .1、.2、.3 | 兩端同版自建資料、重啟、Skill 同 ID 續作及 Web 對照。 |
 | 98 | #435 AC3 | .2、.3、.4、.5 | #435 AC3.3 Codex、#435 AC3.4 Claude Code 共用項次 69 正常退出回執，對照其後無重派或誤報。另核對單端、跨 Runtime 及異常恢復的執行和交付狀態，只查既有授權回執，禁重跑舊任務。 |
 | 99 | #435 AC4 | .1、.2、.3 | 外層提供總議題版本、證據、限制、安裝移除及未知項狀態。 |
