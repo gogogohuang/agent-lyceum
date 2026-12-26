@@ -30,6 +30,8 @@ export function configPath(p: string, base: string, env: NodeJS.ProcessEnv = pro
   return absPath(expandEnv(p, env), base);
 }
 
+export class PathUsageError extends Error {}
+
 function resolveV1Root(raw: string): string {
   // Preserve link/.. through home expansion so we can compare both destinations.
   const expanded = raw.replace(/^~(?=$|\/)/, () => os.homedir());
@@ -43,7 +45,7 @@ function resolveV1Root(raw: string): string {
     current = part === ".." ? path.dirname(canonicalPath(current)) : path.join(current, part);
   }
   if (canonicalPath(current) !== canonicalPath(resolved)) {
-    throw new Error(`Ambiguous symlink/.. in Config or Data root: ${raw}`);
+    throw new PathUsageError(`Ambiguous symlink/.. in Config or Data root: ${raw}`);
   }
   return resolved;
 }

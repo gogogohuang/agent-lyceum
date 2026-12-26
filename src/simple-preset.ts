@@ -6,7 +6,7 @@ import path from "node:path";
 import { listProjects, loadGlobal, resolveProject } from "./config.js";
 import { type Cap, type ProbeOptions, probeRuntime } from "./doctor.js";
 import { checkRunAccess } from "./isolation-policy.js";
-import { assertName, homePaths, NAME_RE, projectPaths } from "./paths.js";
+import { assertName, homePaths, NAME_RE, PathUsageError, projectPaths } from "./paths.js";
 import { runtimeAccess } from "./runtime-access.js";
 import { TRUSTED } from "./schema.js";
 import { validateProject } from "./validate.js";
@@ -109,8 +109,6 @@ function accessAt(home: string) {
     "No OS read isolation. Agents and reviewers may read other projects, memory and credentials accessible to your account and send data to their providers." };
 }
 
-export class SimplePathError extends Error {}
-
 // Check each parent before normalization, even when the final Home does not exist.
 function checkedPath(raw: string, option: string): string {
   let dir = path.isAbsolute(raw) ? "/" : process.cwd();
@@ -123,7 +121,7 @@ function checkedPath(raw: string, option: string): string {
           continue;
         }
       } catch { /* An unresolved parent cannot be safely collapsed. */ }
-      throw new SimplePathError("Use an unambiguous " + option + " path without .. segments.");
+      throw new PathUsageError("Use an unambiguous " + option + " path without .. segments.");
     } else dir = path.join(dir, part);
   }
   return dir;

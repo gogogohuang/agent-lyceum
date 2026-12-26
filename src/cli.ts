@@ -35,8 +35,8 @@ import { pendingQuota } from "./quota-resume.js";
 import { saveRunState, loadRunState, newRunId, outcomeOf, pickRunName, resolveRun, roundsLabel, runLabel, slugify, uniqueName, type RunRef, type RunState } from "./run-store.js";
 import { printRun } from "./run-print.js";
 import { exitCodeForOutcome, RUNTIMES, type Runtime } from "./schema.js";
-import { absPath, assertName, NAME_RE, projectPaths, resolveHome } from "./paths.js";
-import { applySimplePreset, detectEnvironment, planSimplePreset, SimplePathError, type SimpleOptions } from "./simple-preset.js";
+import { absPath, assertName, NAME_RE, PathUsageError, projectPaths, resolveHome } from "./paths.js";
+import { applySimplePreset, detectEnvironment, planSimplePreset, type SimpleOptions } from "./simple-preset.js";
 import { removeProject } from "./scaffold.js";
 import { buildRunReport, buildStatusReport, buildTaskListReport, formatMonitor, formatRunDetail, formatStatusWithLog, formatTaskList, latestUnfinishedRun, listRuns, reopenCandidates, retryableQuotaReview, runIsAlive } from "./status.js";
 import { lintTaskContent, prepareTask, readTaskFile, taskMessageBody } from "./task.js";
@@ -153,7 +153,7 @@ async function simpleSetup(opts: PresetFlags, name?: string): Promise<void> {
     print({ ...plan, ...applySimplePreset(plan) });
   } catch (e) {
     process.exitCode = 1;
-    print({ error: { code: e instanceof SimplePathError ? "usage" : "setup_failed", message: (e as Error).message } });
+    print({ error: { code: e instanceof PathUsageError ? "usage" : "setup_failed", message: (e as Error).message } });
   }
 }
 
