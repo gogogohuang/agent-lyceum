@@ -120,6 +120,31 @@ it.each(["改善登入頁效能，沒有慢查詢", "Improve login performance, 
 const modeOf = (plan: typeof before, skill: string) => plan.groups.find(g => g.ids.includes("skill:" + skill))?.mode;
 const report = (plan: typeof before, skill: string) => dailySkills([{id:"r",rows:[example("1",plan,skill)],unreadable:0}]);
 
+const unverified = { name: "sql-b", summary: "SQL", eligibility: "unverified" } as const;
+
+it("keeps an explicitly requested unverified skill unknown even when omitted", () => {
+  const plan = predictSkills("developer", "", [unverified], ["sql-b"]);
+  expect(plan.groups).toMatchObject([{ mode: "unknown", ids: ["skill:sql-b"] }]);
+  const r = report(plan, "");
+  expect(r.unknown).toBe(1);
+  expect(r.missed.denominator).toBe(0);
+});
+
+it("does not count an unverified load as a premature SQL load", () => {
+  const plan = predictSkills("developer", "Improve performance", [unverified]);
+  expect(modeOf(plan, "sql-b")).toBe("unknown");
+  const r = report(plan, "sql-b");
+  expect(r.unknown).toBe(1);
+  expect(r.wrong_load.denominator).toBe(0);
+});
+
+it("keeps an unverified equivalent out of the required SQL group", () => {
+  const plan = predictSkills("developer", "Trace confirmed slow queries", [catalogue[0]!, unverified]);
+  expect(plan.groups.filter(g => g.mode === "required").map(g => g.ids)).toEqual([["skill:sql-a"]]);
+  expect(modeOf(plan, "sql-b")).toBe("unknown");
+  expect(report(plan, "sql-b").missed).toEqual({ errors: 1, denominator: 1, rate: 1 });
+});
+
 it.each([
   "改善登入頁效能，追蹤後沒有發現慢查詢",
   "Improve login performance; the trace completed without slow queries",

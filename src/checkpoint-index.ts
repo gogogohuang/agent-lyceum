@@ -14,10 +14,15 @@ const fields = {
   allow: "constraints", exclude: "constraints", constraints: "constraints",
   clarifications: "decisions", assumptions: "decisions", decisions: "decisions",
   criteria: "criteria", sources: "sources",
+  dependencies: "dependencies", blockers: "blockers",
 } as const;
 const headings = new Map([
   ["goal", "goals"], ["目標", "goals"], ["scope", "constraints"], ["constraints", "constraints"],
-  ["限制", "constraints"], ["範圍", "constraints"], ["acceptance criteria", "criteria"],
+  ["allow", "constraints"], ["允許", "constraints"], ["允许", "constraints"],
+  ["exclude", "constraints"], ["排除", "constraints"],
+  ["dependency", "dependencies"], ["dependencies", "dependencies"], ["依賴", "dependencies"], ["依赖", "dependencies"],
+  ["blocker", "blockers"], ["blockers", "blockers"], ["阻塞", "blockers"], ["阻礙", "blockers"], ["阻碍", "blockers"],
+  ["限制", "constraints"], ["範圍", "constraints"], ["范围", "constraints"], ["acceptance criteria", "criteria"],
   ["驗收", "criteria"], ["驗收標準", "criteria"], ["decisions", "decisions"], ["決策", "decisions"],
   ["assumptions", "decisions"], ["clarifications", "decisions"], ["sources", "sources"],
 ] as const);
@@ -31,7 +36,7 @@ const headings = new Map([
 export function checkpointIndex({ task, followups, steps }: Input) {
   const groups = {
     goals: [], constraints: [], criteria: [], decisions: [], sources: [],
-    followups: [], progress: [], pending: [],
+    dependencies: [], blockers: [], followups: [], progress: [], pending: [],
   };
   type Group = keyof typeof groups;
   const refs: Record<Group, Ref[]> = groups;
@@ -120,7 +125,7 @@ export function checkpointIndex({ task, followups, steps }: Input) {
     if (!text.trim()) result.complete = false;
     add(done ? "progress" : "pending", { source: "steps", index, sha256: digest(text) });
   }
-  if (!refs.criteria.length || result.omitted) result.complete = false;
+  if (!refs.goals.length || !refs.criteria.length || result.omitted) result.complete = false;
 
   // Trim the longest lists first so a long checklist cannot crowd out intent.
   const lists = Object.values(refs);

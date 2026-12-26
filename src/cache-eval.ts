@@ -14,6 +14,7 @@ type Sample = {
   phase: string;
   usage: NormalizedUsage;
   calls: number | null;
+  prefixes?: readonly { call: string }[];
   accounting: string;
   after?: number | null;
   window?: number | null;
@@ -70,7 +71,9 @@ export function cacheEval(samples: Sample[]) {
       gap("unknown usage accounting");
       continue;
     }
-    if (calls !== 1 || phase === "unknown") {
+    // Repeated prefix records can describe one call, but distinct IDs contradict a single-call result.
+    const prefixes = sample.prefixes;
+    if (calls !== 1 || phase === "unknown" || prefixes?.some((p) => p.call !== prefixes[0]!.call)) {
       gap("ambiguous call boundary");
       continue;
     }

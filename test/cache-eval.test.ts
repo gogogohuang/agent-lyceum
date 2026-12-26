@@ -74,6 +74,18 @@ it("weights hits by inclusive input and separates unknown and reset samples", ()
   expect(groups[3]).toMatchObject({ attempts: 2, known: 1, input: 10, read: 5, write: 4, writeKnown: 1, rate: 0.5 });
 });
 
+it("keeps duplicate prefix evidence but excludes distinct retry calls from single-call attribution", () => {
+  const sample = { runtime: "codex", model: "m", phase: "resume", accounting: "attempt", calls: 1 };
+  const [group] = cacheEval([
+    { ...sample, prefixes: [{ call: "a/1" }, { call: "a/1" }], usage: { inputTokens: 3, cacheReadTokens: 1 } },
+    { ...sample, prefixes: [{ call: "b/1" }, { call: "b/2" }], usage: { inputTokens: 0, cacheReadTokens: 6 } },
+  ]);
+  expect(group).toMatchObject({
+    attempts: 2, known: 1, coverage: 0.5, input: 4, read: 1, rate: 0.25,
+    unknown: { "ambiguous call boundary": 1 },
+  });
+});
+
 it("counts measured writes, occupancy and reload independently of the hit-rate denominator", () => {
   const sample = { runtime: "codex", model: "m", phase: "rotation", accounting: "attempt", calls: 1, window: 100 };
   const usage = { inputTokens: 3, cacheReadTokens: 1, cacheWriteTokens: 7 };

@@ -250,6 +250,10 @@ export function formatContextAudit(r: ContextAuditReport): string {
   for (const { run, report } of r.rotationDelivery ?? []) {
     const gaps = report.skills.some(s => s.sent !== "unknown") ? report.gaps : "unknown";
     lines.push(`  ${run}: ${report.linked}/${report.rotations} rotations linked, ${gaps} observed delivery gaps`);
+    const f = report.freshness;
+    lines.push(f?.known
+      ? `    Skill render conflicts: ${f.conflicts}/${f.known}, confirmed prior renders: ${f.confirmedStale}/${f.known}, unknown: ${f.unknown}`
+      : "    Skill render comparison: unknown");
     for (const [reason, count] of Object.entries(report.unknown)) lines.push(`    unknown (${reason}): ${count}`);
   }
   for (const { run, history: h } of r.sessions ?? []) {

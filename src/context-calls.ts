@@ -98,6 +98,14 @@ export const lookupsSchema = z.strictObject({
 });
 export type Lookups = z.infer<typeof lookupsSchema>;
 const callRow = z.object({
+  /** Whole automatic skill blocks in observed order, including repeats. Absent when unknown. */
+  skill_renders: z.array(digest.unwrap()).optional(),
+  skill_plan: z.array(z.strictObject({
+    id: z.string(),
+    scope: z.string().optional(),
+    version: digest,
+    rendered_sha256: digest,
+  })).optional(),
   skill_expectation:expectation.optional(),
   skill_assessment:z.array(z.object({
     mode:z.string(),basis:z.string(),ids:z.array(z.string()),actual:z.string(),result:z.enum(["unknown","missed","wrong_load","allowed","satisfied"]),

@@ -20,7 +20,7 @@ type Group = Expected["groups"][number];
 export function predictSkills(
   role: string,
   evidence: string,
-  candidates: readonly { name: string; summary: string }[],
+  candidates: readonly { name: string; summary: string; eligibility?: "unverified" }[],
   requested: readonly string[] = [],
   assignment?: string,
 ): Expected {
@@ -32,6 +32,7 @@ export function predictSkills(
     for (const id of ids) seen.add(id.slice(6));
     groups.push({ mode, basis, ids });
   }
+  add("unknown", "portable eligibility unverified", candidates.filter(s => s.eligibility === "unverified").map(s => s.name));
   for (const name of requested) add("required", "explicit", [name]);
   const perf = /效能|延遲|載入太慢|performance|latency|slow loading/i.test(evidence);
   // Evaluate observations separately so a tentative diagnosis cannot override a later finding.
@@ -184,7 +185,7 @@ export function dailySkills(records: { id: string; rows: ContextCall[]; unreadab
         const reasons: string[] = [];
         if (f.result !== "unknown") return { ...f, reasons };
         if (f.mode === "unknown")
-          reasons.push(f.basis === "missing description" ? "missing description" : "unknown expectation");
+          reasons.push(f.basis === "missing description" || f.basis === "portable eligibility unverified" ? f.basis : "unknown expectation");
         if (c.incomplete) reasons.push("incomplete call");
         if (!c.request_sha256) reasons.push("missing request hash");
         if (c.runtime_lookups.coverage !== "reported") reasons.push("lookup coverage not reported");

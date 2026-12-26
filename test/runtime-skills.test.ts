@@ -81,9 +81,17 @@ it("selects again in both directions without probing the other side on a match",
 it("only shares portable guidance and keeps discovery free of body text", () => {
   const dir = install(".claude", "slow-query", "PORTABLE_BODY", true);
   expect(discoverSkills([{ dir: path.dirname(dir), scope: "global" }])[0]?.text).toBe("");
-  expect(choose("codex").sources[0]?.text).toContain("PORTABLE_BODY");
+  const verified = choose("codex");
+  expect(verified.sources[0]?.text).toContain("PORTABLE_BODY");
+  expect(verified.expected.groups).toContainEqual({
+    mode: "required", basis: "query evidence", ids: ["skill:slow-query"],
+  });
   install(".claude", "slow-query", "Use scripts/tool", true);
-  expect(choose("codex").sources).toEqual([]);
+  const rejected = choose("codex");
+  expect(rejected.sources).toEqual([]);
+  expect(rejected.notes).toContain("unverified dependency: slow-query");
+  expect(rejected.expected.groups.filter(g => g.mode === "required").flatMap(g => g.ids))
+    .not.toContain("skill:slow-query");
   install(".claude", "slow-query", "NOT_PORTABLE");
   expect(choose("codex").sources).toEqual([]);
 });

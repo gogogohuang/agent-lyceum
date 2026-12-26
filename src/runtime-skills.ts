@@ -47,7 +47,7 @@ export function runtimeSkills(input: {
   const notes: string[] = [];
   const sources: CallSource[] = [];
   const roots: SkillRoot[] = [];
-  const catalogue = new Map<string, { name: string; summary: string }>();
+  const catalogue = new Map<string, { name: string; summary: string; eligibility?: "unverified" }>();
   const snapshot = () => predictSkills(role, task, [...catalogue.values()], input.explicit, input.assignment);
   let expected = snapshot();
   const own = runtime === "codex" ? ".agents" : runtime === "claude-code" ? ".claude" : undefined;
@@ -100,7 +100,7 @@ export function runtimeSkills(input: {
     for (const { skill } of excluded) notes.push("gate denied: " + skill.name);
     for (const s of candidates)
       if (!catalogue.has(s.name) && (!portable || s.portable))
-        catalogue.set(s.name, { name: s.name, summary: s.summary });
+        catalogue.set(s.name, { name: s.name, summary: s.summary, ...(portable ? { eligibility: "unverified" as const } : {}) });
     expected = snapshot();
     for (const ability of [...requested, ...missing]) {
       const named = requested.has(ability);
@@ -170,6 +170,11 @@ export function runtimeSkills(input: {
         if (!gateSkills([skill], input.explicit ?? [], input.gate ?? {}).loaded.length) {
           notes.push("gate denied: " + s.name);
           continue;
+        }
+        // Resolve portability before deduplication or budget decisions, regardless of delivery.
+        if (catalogue.get(s.name)?.eligibility === "unverified") {
+          catalogue.set(s.name, { name: s.name, summary: s.summary });
+          expected = snapshot();
         }
         const body = bodyOf(skill.text);
         // Relative resources resolve against each skill's own directory.

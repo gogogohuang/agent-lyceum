@@ -10,6 +10,7 @@ import { cutUtf8, readRegularFileCappedNoFollow } from "./fs-util.js";
 import { readMessageNoFollow, type Message } from "./mailbox.js";
 import { listAttempts, loadClaim } from "./message-store.js";
 import type { ErrorKind, Runtime } from "./schema.js";
+import { TASK_FILE_MAX } from "./task.js";
 
 /** At or above this share of the model's context window, the next mail starts a new session. */
 export const CONTEXT_LIMIT_PERCENT = 60;
@@ -153,6 +154,64 @@ const clip = (text: string, limit: number, file: string): string => {
 };
 const quote = (text: string): string => text.trim().replace(/&/g, "&amp;").replace(/</g, "&lt;");
 
+/** Recover limits beyond the excerpt, following the intent forms in checkpoint-index. */
+function taskLimits(text: string, cut: number, file: string): string {
+  const parts: string[] = [];
+  function intent(raw: string) {
+    let data: Record<string, unknown>;
+    try {
+      data = JSON.parse(raw.trim());
+    } catch {
+      throw new Error(`handoff: ${file} has invalid intent JSON`);
+    }
+    const { allow, exclude, constraints, clarifications, decisions, criteria } = data ?? {};
+    if ([allow, exclude, constraints, clarifications, decisions].some((xs) => xs !== undefined &&
+        (!Array.isArray(xs) || xs.some((x) => typeof x !== "string" || !x.trim()))) ||
+        !Array.isArray(criteria) || !criteria.length || criteria.some((c) =>
+          typeof c?.id !== "string" || !c.id.trim() || typeof c.expected !== "string" || !c.expected.trim())) {
+      throw new Error(`handoff: ${file} has invalid intent constraints or acceptance criteria`);
+    }
+    parts.push(JSON.stringify({ allow, exclude, constraints, clarifications, decisions, criteria }));
+  }
+  if (text.trimStart().startsWith("{")) {
+    intent(text);
+    return parts[0]!;
+  }
+
+  const lines = text.split(/(?<=\n)/);
+  const first = lines.findIndex((line) => line.trim());
+  let section = "";
+  let start = 0;
+  let offset = 0;
+  for (let n = 0; n < lines.length; n++) {
+    const line = lines[n]!.trim();
+    const heading = /^#{1,6}\s+(.+)$/.exec(line);
+    const fence = /^(`{3,}|~{3,})(.*)$/.exec(line);
+    const isIntent = /^intent(?:\s+json)?$/.test(section);
+    const from = n;
+    if (heading) {
+      section = heading[1]!.replace(/#+$/, "").trim().replace(/[:：]$/, "").trim().toLowerCase();
+      start = offset;
+    } else if (fence) {
+      n++;
+      while (n < lines.length && !lines[n]!.trim().startsWith(fence[1]!)) n++;
+      if (n === lines.length) throw new Error(`handoff: ${file} has an unclosed fence; cannot recover limits`);
+      if (isIntent || (from === first && fence[2]!.trim().toLowerCase() === "json")) {
+        intent(lines.slice(from + 1, n).join(""));
+      }
+    } else if (isIntent && line) {
+      while (n + 1 < lines.length && !/^\s*#{1,6}\s/.test(lines[n + 1]!)) n++;
+      intent(lines.slice(from, n + 1).join(""));
+    }
+    for (let j = from; j <= n; j++) offset += lines[j]!.length;
+    if (offset <= cut || (n + 1 < lines.length && !/^\s*#{1,6}\s/.test(lines[n + 1]!))) continue;
+    if (/^(?:scope|constraints|clarifications|decisions|決策|allow|exclude|acceptance(?: criteria)?|ac|範圍|范围|限制|允許|允许|排除|驗收(?:標準)?|验收(?:标准)?)$/.test(section)) {
+      parts.push(text.slice(start, offset));
+    }
+  }
+  return parts.join("\n");
+}
+
 /** Every mail of the run that `agent` sent, and every answer of the user it already handled; newest first. */
 function runMail(inboxRoot: string, agent: string, own: (m: Message) => boolean): { sent: Message[]; answers: Message[] } {
   const sent: Message[] = [];
@@ -216,10 +275,23 @@ export function handoffPrompt(i: HandoffInput): string {
     docs.push(...fs.readdirSync(followups).filter((f) => /^\d+\.md$/.test(f)).sort((a, b) => parseInt(a, 10) - parseInt(b, 10)).map((f) => path.join(followups, f)));
   }
   const list = (rows: string[]) => (rows.length ? rows.join("\n") : "None recorded.");
+  let limitsRoom = TASK_BUDGET;
   const task = docs.map((f) => {
-    const got = fs.lstatSync(f, { throwIfNoEntry: false })?.isFile() ? readRegularFileCappedNoFollow(f, TASK_BUDGET) : undefined;
+    // prepareTask may append a newline to a maximum-size input.
+    const got = fs.lstatSync(f, { throwIfNoEntry: false })?.isFile() ? readRegularFileCappedNoFollow(f, TASK_FILE_MAX + 1) : undefined;
     if (!got?.ok) throw new Error(`handoff: ${path.basename(f)} is not readable`);
-    return `<task file="${f}">\n${quote(clip(got.buf.toString("utf8"), TASK_BUDGET - 1, f))}\n</task>`;
+    if (got.truncated) throw new Error(`handoff: ${f} exceeds the task size limit; cannot recover constraints`);
+    let excerpt = got.buf.toString("utf8");
+    let extra = "";
+    if (got.buf.length >= TASK_BUDGET) {
+      const prefix = cutUtf8(got.buf, TASK_BUDGET - 1).toString("utf8");
+      const limits = quote(taskLimits(excerpt, prefix.length, f));
+      excerpt = `${prefix}\n[cut; the rest is in ${f}]`;
+      if (limits) extra = `\nScope and acceptance criteria from this file:\n${limits}`;
+      limitsRoom -= Buffer.byteLength(extra);
+      if (limitsRoom < 0) throw new Error(`handoff: ${f} constraints and acceptance criteria exceed the handoff budget`);
+    }
+    return `<task file="${f}">\n${quote(excerpt)}${extra}\n</task>`;
   });
   const mail = runMail(i.inboxRoot, i.agent, i.ownMail ?? (() => true));
   let room = ANSWER_BUDGET;

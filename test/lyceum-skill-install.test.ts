@@ -287,6 +287,16 @@ describe("skill installer safety", () => {
   const run = (op: string, ...rest: string[]) => call([op, "--host", "claude", "--dest", dest(), ...rest]);
   const deadPid = () => spawnSync(process.execPath, ["-e", ""]).pid;
 
+  it.each(["install", "update", "remove"])("refuses %s on another host's installation even with --force", (op) => {
+    expect(call(["install", "--host", "codex", "--dest", dest()]).code).toBe(0);
+    if (op === "update") release2();
+    const before = snapshot(root);
+    for (const flags of [[], ["--force"], ["--managed"], ["--dry-run"]]) {
+      expect(run(op, ...flags)).toMatchObject({ code: 1, json: { ok: false, error: { code: "foreign_folder" } } });
+      expect(snapshot(root)).toEqual(before);
+    }
+  });
+
   it.each(["__proto__", ".DS_Store/notes"])("preserves added files named %s", (name) => {
     expect(run("install").code).toBe(0);
     write(path.join(target(), name), "keep");

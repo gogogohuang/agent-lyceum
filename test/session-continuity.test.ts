@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildClaudeInvocation } from "../src/adapters/claude.js";
 import { codexContext } from "../src/adapters/codex-context.js";
 import type { Invoker, WakeInput, WakeResult } from "../src/adapters/index.js";
@@ -12,6 +12,7 @@ import { deliverOnce, listUnread } from "../src/mailbox.js";
 import { RouteJournal } from "../src/message-store.js";
 import { outboxDir } from "../src/policy.js";
 import { bindRunProject, loadRunState, saveRunState } from "../src/run-store.js";
+import * as checkpoints from "../src/session-checkpoint.js";
 import { contextFull, handoffPrompt, parseAllowWakes, planSession, shownExcerpt, type MailSession } from "../src/session-continuity.js";
 import { formatRunDetail } from "../src/status.js";
 import { prepareTask } from "../src/task.js";
@@ -204,6 +205,28 @@ describe.each(["claude-code", "codex"] as const)("continuing a session across ma
     expect(r.state().wakes.filter((w) => w.agent === FE)).toMatchObject([{ context_tokens: 200_000, context_window: WINDOW }, { session: "resumed" }, { session: "resumed" }]);
   });
 
+  it("AC55 delivers the reply once and starts fresh when the after checkpoint fails", async () => {
+    const spy = vi.spyOn(checkpoints, "checkpoint");
+    try {
+      const r = await team(on({
+        edit: member((a) => (a.resume = true)),
+        member: (n) => {
+          if (n === 1) spy.mockImplementationOnce(() => { throw new Error("checkpoint write failed"); });
+          return undefined;
+        },
+      }));
+      expect(r.s.endReason).toBe("done");
+      expect(ids(r.of(FE))).toEqual([undefined, "fe-member-s0", undefined]);
+      expect(r.state().wakes.filter((w) => w.agent === "lead").slice(1).map((w) => w.handling?.map((m) => m.subject)))
+        .toEqual([["reply 1"], ["reply 2"], ["reply 3"]]);
+      expect(events(r.runDir, "session_checkpoint_check")).toContainEqual(
+        expect.objectContaining({ agent: FE, phase: "after", validity: "unavailable" }),
+      );
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("counts the rendered continuation and retry even with no optional skill allowance", async () => {
     const bytes: number[] = [];
     const r = await team(on({
@@ -256,6 +279,35 @@ describe.each(["claude-code", "codex"] as const)("continuing a session across ma
       ["handoff", Buffer.byteLength(handoff), 0],
     ]);
     expect(JSON.stringify(plans)).not.toContain("交接");
+  });
+
+  it.each(["corrupt hash", "different session"])("AC55: at 20% usage a checkpoint with a %s cannot resume on new mail or retry", async (fault) => {
+    let limit = 3;
+    const r = await team(on({
+      jobs: 2,
+      git: true,
+      edit: (p) => {
+        p.dispatcher.max_rounds = limit;
+        p.agents[FE]!.resume = true;
+      },
+      member: (n) => n === 1 ? { ok: false, error: "slow", kind: "timeout", contextTokens: 210_000, contextWindow: WINDOW } : undefined,
+    }));
+    expect(r.s.endReason).toBe("max_rounds");
+    const state = r.state();
+    const saved = state.mail_sessions![FE]!;
+    expect(saved).toMatchObject({ session_id: "fe-member-s0", context_tokens: 200_000, context_window: WINDOW });
+    expect(saved.checkpoint?.hash).toMatch(/^[a-f0-9]{64}$/);
+    if (fault === "corrupt hash") saved.checkpoint!.hash = "0".repeat(64);
+    else saved.session_id = "unrelated-session";
+    saveRunState(r.runDir, state);
+
+    limit = 0;
+    expect((await r.resume()).endReason).toBe("done");
+    expect(ids(r.of(FE))).toEqual([undefined, undefined, undefined]);
+    for (const call of r.of(FE).slice(1)) {
+      expect(call.prompt).toContain("job 2");
+      expect(call.prompt).not.toContain("# Continued session");
+    }
   });
 
   it("below 60% it continues; at 60% the turn finishes and the next mail starts a new session with a handoff", async () => {
@@ -374,14 +426,29 @@ describe("the per-agent wake limit", () => {
 });
 
 describe("handoff content and reports", () => {
+  it("fails the lead at 20% usage when task.md disappears during the first member reply", async () => {
+    const r = await team({
+      jobs: 2,
+      member: (n, i) => {
+        if (n === 0) fs.unlinkSync(path.join(i.project.paths.runs, "run-a", "task.md"));
+        return undefined;
+      },
+    });
+    expect(r.s.endReason).toBe("lead_failed");
+    expect(r.state().failure).toMatchObject({ agent: "lead", error: expect.stringContaining("task.md") });
+    expect(r.calls.map((c) => c.agent)).toEqual(["lead", FE]);
+  });
+
   it("names a file that cannot be read instead of handing over less", async () => {
     const r = await team({
       jobs: 2,
       edit: member((a) => (a.fallback = [{ runtime: "codex", model: "backup" }])),
-      member: (n) => {
+      member: () => ({ contextTokens: 700_000 }),
+      lead: (n) => {
+        // Remove it immediately before the member handoff. Earlier loss blocks the lead itself.
         const task = path.join(env!.project().paths.runs, "run-a", "task.md");
-        if (n === 0) fs.renameSync(task, task + ".saved");
-        return { contextTokens: 700_000 };
+        if (n === 1) fs.renameSync(task, task + ".saved");
+        return undefined;
       },
     });
     expect(r.s.endReason).toBe("agent_failed");
@@ -594,6 +661,49 @@ describe("handoff task documents", () => {
     write(path.join(runDir, "task.md"), "original task");
     return { runDir, inboxRoot: path.join(runDir, "inbox"), agent: "lead", reason: "context-limit" as const, handled: [], waiting: [], changedFiles: [] };
   };
+
+  it("keeps the excerpt and recovers confirmed intent limits without copying the long request", () => {
+    const i = input();
+    write(path.join(i.runDir, "task.md"), JSON.stringify({
+      confirmed: true, request: "start " + "x".repeat(1000 * 1024) + "omitted tail",
+      clarifications: ["limit to offline"], allow: ["src/only"], exclude: ["private/"], constraints: ["keep </task> & data"],
+      criteria: [{ id: "AC55", expected: "preserve limits" }],
+    }));
+    const text = handoffPrompt(i);
+    expect(text).toContain("start " + "x".repeat(12000));
+    expect(text).toContain("[cut; the rest is in");
+    expect(text).not.toContain("omitted tail");
+    expect(Buffer.byteLength(text)).toBeLessThan(24 * 1024);
+    expect(text).toContain("limit to offline");
+    expect(text).toContain("src/only");
+    expect(text).toContain("private/");
+    expect(text).toContain("keep &lt;/task> &amp; data");
+    expect(text).toContain("AC55");
+    expect(text).toContain("preserve limits");
+  });
+
+  it("recovers late Markdown sections and fenced followup intent in document order", () => {
+    const i = input();
+    const prefix = "界".repeat(4097) + "\n";
+    write(path.join(i.runDir, "task.md"), prefix + "## Scope\nonly here\n## Notes\nskip this\n## Acceptance criteria\ncheck </task>");
+    const intent = { request: "update", constraints: ["keep API"], criteria: [{ id: "B", expected: "still works" }] };
+    write(path.join(i.runDir, "followups/1.md"), prefix + "## Intent JSON\n~~~json\n" + JSON.stringify(intent) + "\n~~~");
+    write(path.join(i.runDir, "followups/2.md"), prefix + "## 範圍\n限此處\n## 驗收\n通過");
+    const text = handoffPrompt(i);
+    expect(text).toMatch(/only here[\s\S]*check &lt;\/task>[\s\S]*keep API[\s\S]*still works[\s\S]*限此處[\s\S]*通過/);
+    expect(text).not.toContain("skip this");
+    expect(text).not.toContain("�");
+  });
+
+  it("blocks malformed intent and limits that cannot fit after escaping", () => {
+    const i = input();
+    const file = path.join(i.runDir, "followups/1.md");
+    const prefix = "x".repeat(13 * 1024) + "\n";
+    write(file, prefix + "## Intent\n{broken");
+    expect(() => handoffPrompt(i)).toThrow(/1\.md.*invalid intent JSON/);
+    write(file, prefix + "## Scope\n" + "&".repeat(3000));
+    expect(() => handoffPrompt(i)).toThrow(/1\.md.*constraints.*budget/);
+  });
 
   it.each(["task.md", "followups", "followups/1.md"])("rejects a symlink at %s", (part) => {
     const i = input();

@@ -67,4 +67,92 @@ describe("rotationDelivery", () => {
     expect(result.gaps).toBe(0);
     expect(result.unknown).toEqual({});
   });
+
+  describe("planned skill freshness", () => {
+    const request_sha256 = "4".repeat(64);
+    const entry = { id: skill.id, version: skill.version, rendered_sha256: "3".repeat(64) };
+    const current: Call = { ...wake, request_sha256, skill_plan: [entry] };
+    const prior: Call = { ...wake, request_sha256, call: "old/1", round: 1 };
+    const conflict = { known: 1, unknown: 0, conflicts: 1, confirmedStale: 0 };
+    const unknown = { known: 0, unknown: 1, conflicts: 0, confirmedStale: 0 };
+    const oldDigest = skill.sent_sha256!;
+    const omitted: Call = { ...wake, request_sha256, skill_renders: [oldDigest],
+      sources: [{ ...skill, kind: "protocol", id: "protocol" }] };
+
+    it("counts each distinct earlier render once with no selected skills or plan", () => {
+      const other = "5".repeat(64);
+      const earlier = { ...prior, sources: [skill, { ...skill, id: "skill:y", sent_sha256: other }] };
+      expect(report([earlier, { ...omitted, skill_renders: [oldDigest, other, oldDigest] }]).freshness)
+        .toEqual({ known: 2, unknown: 0, conflicts: 2, confirmedStale: 2 });
+      expect(report([earlier, { ...omitted, skill_renders: [] }]).freshness)
+        .toEqual({ ...unknown, unknown: 0 });
+    });
+
+    it("detects a previous block replacing a different selection or accompanying its fresh render", () => {
+      const next = { ...skill, id: "skill:y", sent_sha256: entry.rendered_sha256 };
+      const planned = { ...current, skill_plan: [{ ...entry, id: next.id }] };
+      expect(report([prior, { ...planned, sources: [{ ...next, sent: "none", sent_sha256: null }],
+        skill_renders: [oldDigest] }]).freshness).toEqual({ ...conflict, confirmedStale: 1 });
+      expect(report([prior, { ...planned, sources: [next],
+        skill_renders: [next.sent_sha256, oldDigest] }]).freshness)
+        .toEqual({ ...conflict, known: 2, confirmedStale: 1 });
+    });
+
+    it("does not count a source conflict again through observed blocks", () => {
+      expect(report([prior, { ...current, skill_renders: [oldDigest, oldDigest] }]).freshness)
+        .toEqual({ ...conflict, confirmedStale: 1 });
+    });
+
+    it("requires complete request evidence and the exact earlier selected block, including its header", () => {
+      for (const change of [
+        { purpose: "review" as const }, { agent: "other" }, { round: 2 }, { incomplete: "missing" },
+        { request_sha256: null }, { sources: [{ ...skill, selected: false }] },
+        { sources: [{ ...skill, sent: "partial" as const }] },
+        { sources: [{ ...skill, stage: "limit" as const }] },
+        { sources: [{ ...skill, sent_sha256: entry.rendered_sha256 }] },
+      ]) {
+        expect(report([{ ...prior, ...change }, omitted]).freshness).toEqual(unknown);
+      }
+      expect(report([prior, { ...omitted, request_sha256: null }]).freshness).toEqual(unknown);
+      expect(report([prior, { ...omitted, incomplete: "missing" }]).freshness).toEqual(unknown);
+      expect(report([prior, { ...omitted, sources: [skill] }]).freshness).toEqual(unknown);
+      expect(report([prior, { ...current, incomplete: "missing", skill_renders: [oldDigest] }]).freshness)
+        .toEqual(unknown);
+    });
+
+    it("compares optional skills by scoped render, independently of source version", () => {
+      const result = report([{ ...current, sources: [
+        { ...skill, required: false, scope: "project" },
+        { ...skill, kind: "protocol" },
+        { ...skill, sent: "none", required: false },
+      ], skill_plan: [entry, { ...entry, scope: "project", version: null, rendered_sha256: skill.sent_sha256 }] }]);
+      expect(result.freshness).toEqual({ ...conflict, conflicts: 0 });
+      expect(result.skills).toEqual([]);
+    });
+
+    it("keeps missing or ambiguous evidence and partial renders unknown", () => {
+      for (const change of [
+        { skill_plan: [] }, { skill_plan: [{ ...entry, scope: "other" }] },
+        { skill_plan: [entry, { ...entry, rendered_sha256: skill.sent_sha256 }] },
+        { skill_plan: [{ ...entry, rendered_sha256: null }] },
+        { request_sha256: null }, { sources: [{ ...skill, sent_sha256: null }] },
+        { sources: [{ ...skill, sent: "partial" as const }] },
+      ]) {
+        expect(report([prior, { ...current, ...change }]).freshness).toEqual(unknown);
+      }
+    });
+
+    it("confirms a conflict as stale only with the same agent's earlier full request digest", () => {
+      expect(report([current]).freshness).toEqual(conflict);
+      expect(report([prior, current]).freshness).toEqual({ ...conflict, confirmedStale: 1 });
+      for (const change of [
+        { agent: "other" }, { round: 2 }, { round: 3 }, { request_sha256: null },
+        { sources: [{ ...skill, id: "skill:y" }] },
+        { sources: [{ ...skill, sent: "partial" as const }] },
+        { sources: [{ ...skill, sent_sha256: entry.rendered_sha256 }] },
+      ]) {
+        expect(report([{ ...prior, ...change }, current]).freshness).toEqual(conflict);
+      }
+    });
+  });
 });

@@ -6,6 +6,7 @@ import { checkpointIndex } from "../src/checkpoint-index.js";
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 const contract = {
   request: "private-goal", allow: ["private-path"], exclude: ["private-exclusion"],
+  dependencies: ["private-dependency"], blockers: ["private-blocker"],
   clarifications: ["private-choice"], assumptions: ["private-assumption"], sources: ["private-source"],
   criteria: [{ id: "private-id", expected: "private-result" }, { id: "private-other", expected: "private-result" }],
 };
@@ -23,6 +24,11 @@ test("Intent references bind each ID to its expectation without disclosing eithe
   assert.deepEqual(index.constraints.map((r) => r.sha256), [...contract.allow, ...contract.exclude].map(hash));
   assert.deepEqual(index.decisions.map((r) => r.sha256), [...contract.clarifications, ...contract.assumptions].map(hash));
   assert.equal(index.sources[0]?.sha256, hash(contract.sources[0]!));
+  for (const field of ["dependencies", "blockers"] as const) {
+    assert.deepEqual(index[field], [{
+      source: "intent", line: 4, field, index: 0, sha256: hash(contract[field][0]!),
+    }]);
+  }
   const raw = checkpointIndex({ task: JSON.stringify(contract), followups: [], steps: [] });
   assert.equal(raw.complete, true);
   assert.deepEqual(raw.criteria.map((r) => r.sha256), index.criteria.map((r) => r.sha256));
@@ -68,8 +74,23 @@ test("Markdown references preserve exact lines, duplicate positions and checklis
   assert.equal(index.acceptance, "unknown");
 });
 
+test("Markdown indexes constraints, dependencies and blockers in English and Chinese", () => {
+  const lines = ["## Allow", "private-a", "## Exclude", "private-b", "## 允許：", "private-c", "## 排除", "private-d",
+    "## Dependencies", " private-e ", "## 依賴", "private-f", "## Blockers", "private-g", "## 阻塞", "private-h",
+    "## 驗收", "private-check", "## 范围", "private-i"];
+  const task = lines.join("\n");
+  const index = checkpointIndex({ task, followups: [], steps: [] });
+  const lineRef = (line: number) => ({ source: "task", line, sha256: hash(lines[line - 1]!) });
+  assert.deepEqual(index.constraints, [2, 4, 6, 8, 20].map(lineRef));
+  assert.deepEqual(index.dependencies, [10, 12].map(lineRef));
+  assert.deepEqual(index.blockers, [14, 16].map(lineRef));
+  assert.doesNotMatch(JSON.stringify(index), /private-/);
+  assert.equal(index.complete, false);
+  assert.equal(checkpointIndex({ task: "goal\n" + task, followups: [], steps: [] }).complete, true);
+});
+
 test("invalid Intent leaves coverage incomplete while retaining Markdown fallback", () => {
-  const task = "## Intent\n```json\n{private-invalid\n```\n## Acceptance criteria\n- fallback";
+  const task = "goal\n## Intent\n```json\n{private-invalid\n```\n## Acceptance criteria\n- fallback";
   const index = checkpointIndex({ task, followups: [], steps: [] });
   assert.equal(index.complete, false);
   assert.equal(index.criteria[0]?.sha256, hash("- fallback"));
@@ -79,7 +100,7 @@ test("invalid Intent leaves coverage incomplete while retaining Markdown fallbac
 test("oversized input has deterministic bounded coverage and accounts for every omitted reference", () => {
   const items = Array.from({ length: 1000 }, (_, i) => "機密" + i);
   const input = {
-    task: "## Goal\n機密\n## Acceptance criteria\n" + items.join("\n"),
+    task: ["## Goal", "機密", "## Acceptance criteria", ...items, "## Dependencies", ...items, "## Blockers", ...items].join("\n"),
     followups: items,
     steps: items.map((text, i) => ({ text, done: i % 2 === 0 })),
   };
@@ -88,9 +109,9 @@ test("oversized input has deterministic bounded coverage and accounts for every 
   assert.ok(Buffer.byteLength(JSON.stringify(index)) <= 8192);
   assert.doesNotMatch(JSON.stringify(index), /機密/);
   assert.equal(index.complete, false);
-  const lists = [index.goals, index.criteria, index.followups, index.progress, index.pending];
+  const lists = [index.goals, index.criteria, index.dependencies, index.blockers, index.followups, index.progress, index.pending];
   assert.ok(lists.every((list) => list.length > 0));
-  assert.equal(lists.reduce((n, list) => n + list.length, index.omitted), 3001);
+  assert.equal(lists.reduce((n, list) => n + list.length, index.omitted), 5001);
 });
 
 test("duplicate Intent criterion IDs cannot certify a complete checkpoint", () => {

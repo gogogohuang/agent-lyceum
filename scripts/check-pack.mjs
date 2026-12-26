@@ -95,6 +95,8 @@ function checkInstalled(pack) {
     return result
   }
   const skillEnv = { ...env, HOME: profile, AGENT_LYCEUM_HOME: oldCustom, AGENT_LYCEUM_CONFIG_HOME: config, AGENT_LYCEUM_DATA_HOME: home }
+  delete skillEnv.CLAUDE_CONFIG_DIR
+  delete skillEnv.CODEX_HOME
   // npm keeps the caller's HOME for its cache (needed offline); package scripts are disabled.
   guarded('npm install', () => execute('npm', [...install, path.join(scratch, pack.filename)], { cwd: scratch, stdio: 'inherit' }))
   const modules = path.join(scratch, 'node_modules')
@@ -165,14 +167,55 @@ esac
     const run = op => guarded('skill ' + op + ' ' + host, () => execute(bin, ['skill', op, '--host', host], { cwd: scratch, env: skillEnv, encoding: 'utf8' }))
     assert.match(run('install'), /updated/)
     const target = path.join(profile, host === 'codex' ? '.agents' : '.claude', 'skills/lyceum')
+    const dest = path.dirname(target)
+    const refuseRemove = kind => {
+      const before = snapshot(dest)
+      const result = guarded(kind + ' remove ' + host, () => spawnSync(bin, ['skill', 'remove', '--host', host], { cwd: scratch, env: skillEnv, encoding: 'utf8' }))
+      assert.equal(result.status, 1, kind + ' remove ' + host)
+      assert.deepEqual(snapshot(dest), before)
+    }
     for (const rel of ['VERSION', 'SKILL.md', 'scripts/auto-update.mjs', 'assets/contract/run.json']) {
       assert.deepEqual(fs.readFileSync(path.join(target, rel)), fs.readFileSync(path.join(repo, 'skills/lyceum', rel)))
     }
     const status = () => JSON.parse(guarded('skill status ' + host, () => execute(process.execPath, [path.join(target, 'scripts/status.mjs'), 'list', '--home', home, '--project', 'check'], { cwd: repoDir, env: skillEnv, encoding: 'utf8' })))
     assert.equal(status().ok, true)
     assert.match(run('update'), /unchanged/)
+    const work = path.join(dest, '.lyceum-skill-work')
+    fs.mkdirSync(work)
+    fs.writeFileSync(path.join(work, 'pid'), String(process.pid))
+    const locked = snapshot(dest)
+    const busy = guarded('locked remove ' + host, () => spawnSync(process.execPath, [path.join(installed, 'skills/lyceum/scripts/install.mjs'), 'remove', '--host', host], { cwd: scratch, env: skillEnv, encoding: 'utf8' }))
+    assert.equal(busy.status, 1)
+    assert.equal(JSON.parse(busy.stdout).error.code, 'install_busy')
+    assert.deepEqual(snapshot(dest), locked)
+    fs.rmSync(work, { recursive: true })
+
+    // Simulate an updater killed between moving the original and publishing its replacement.
+    const original = snapshot(dest)
+    const owner = spawnSync(process.execPath, ['-e', ''], { cwd: scratch, env: skillEnv })
+    assert.equal(owner.status, 0)
+    fs.mkdirSync(path.join(work, 'new'), { recursive: true })
+    fs.writeFileSync(path.join(work, 'pid'), String(owner.pid))
+    fs.renameSync(target, path.join(work, 'old'))
+    fs.writeFileSync(path.join(work, 'new/SKILL.md'), 'half\n')
+    const interrupted = JSON.parse(guarded('interrupted status ' + host, () => execute(process.execPath, [path.join(installed, 'skills/lyceum/scripts/install.mjs'), 'status', '--host', host], { cwd: scratch, env: skillEnv, encoding: 'utf8' })))
+    assert.equal(interrupted.data.installed, false)
+    assert.equal(interrupted.data.interrupted, true)
+    assert.match(run('update'), /unchanged/)
+    assert.deepEqual(snapshot(dest), original)
+
+    const manifest = path.join(target, '.lyceum-skill.json')
+    const saved = fs.readFileSync(manifest, 'utf8')
+    fs.writeFileSync(manifest, JSON.stringify({ ...JSON.parse(saved), host: host === 'codex' ? 'claude' : 'codex' }))
+    refuseRemove('wrong-host')
+    fs.writeFileSync(manifest, saved)
     assert.match(run('remove'), /removed/)
     assert(!fs.existsSync(target))
+    fs.mkdirSync(target)
+    fs.writeFileSync(path.join(target, 'SKILL.md'), "someone else's\n")
+    refuseRemove('unmanaged')
+    fs.unlinkSync(path.join(target, 'SKILL.md'))
+    fs.rmdirSync(target)
     assert.match(run('install'), /updated/)
     assert.equal(status().ok, true)
     assert.equal(fs.readFileSync(data, 'utf8'), 'original')

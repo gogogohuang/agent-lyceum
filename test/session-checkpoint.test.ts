@@ -9,7 +9,7 @@ it("binds each evidence reference to one attempt, workspace, task, grant and ins
   const data = {
     run: "r",
     agent: "dev",
-    task: "private goal\n## Acceptance criteria\n- private condition",
+    task: "private goal\n## Acceptance criteria\n- private condition\n## Dependencies\nprivate dependency\n## Blockers\nprivate blocker",
     followups: ["private clarification"],
     steps: [{ text: "private pending step", done: false }],
     grants: "permission",
@@ -29,6 +29,13 @@ it("binds each evidence reference to one attempt, workspace, task, grant and ins
   expect(checkCheckpoint(root, data, ref, "changed", "def")).toBe("stale");
   expect(checkCheckpoint(root, data, ref, "abc", "changed")).toBe("stale");
   expect(checkCheckpoint(root, data, ref)).toBe("unknown");
+  const saved = { session_id: data.session, round: data.round };
+  expect(checkCheckpoint(root, data, ref, "abc", "def", saved)).toBe("verified");
+  expect(checkCheckpoint(root, data, ref, "abc", "def", { ...saved, session_id: "other" })).toBe("invalid");
+  expect(checkCheckpoint(root, data, ref, "abc", "def", { ...saved, round: 2 })).toBe("invalid");
+  const before = checkpoint(root, { ...data, phase: "before" });
+  expect(checkCheckpoint(root, data, before, "abc", "def")).toBe("verified");
+  expect(checkCheckpoint(root, data, before, "abc", "def", saved)).toBe("invalid");
   for (const part of ["agent", "grants", "task", "cwd", "run"])
     expect(checkCheckpoint(root, { ...data, [part]: "other" }, ref, "abc", "def")).not.toBe("verified");
   const dir = path.join(root, "session-checkpoints");
@@ -36,6 +43,8 @@ it("binds each evidence reference to one attempt, workspace, task, grant and ins
   expect(fs.readFileSync(file, "utf8")).not.toMatch(/private|secret|permission/);
   const index = JSON.parse(fs.readFileSync(file, "utf8")).payload.index;
   expect(index.criteria).toHaveLength(1);
+  expect(index.dependencies).toEqual([{ source: "task", line: 5, sha256: expect.stringMatching(/^[a-f0-9]{64}$/) }]);
+  expect(index.blockers).toEqual([{ source: "task", line: 7, sha256: expect.stringMatching(/^[a-f0-9]{64}$/) }]);
   expect(index.pending).toHaveLength(1);
   expect(index.followups).toHaveLength(1);
   expect(index.acceptance).toBe("unknown");

@@ -93,6 +93,7 @@ export function checkCheckpoint(
   ref: { key: string; hash: string },
   head?: string,
   tree?: string,
+  expected?: { session_id: string; round: number },
 ) {
   if (!/^[a-f0-9]{64}$/.test(ref.key)) return "invalid";
   const dir = directory(root, i);
@@ -105,6 +106,8 @@ export function checkCheckpoint(
       payload.version !== 1 ||
       payload.scope !== scope(i) ||
       payload.key !== ref.key ||
+      (expected !== undefined &&
+        (payload.phase !== "after" || payload.round !== expected.round || payload.session !== digest(expected.session_id))) ||
       hash !== ref.hash ||
       hash !== digest(JSON.stringify(payload)) ||
       // JSON.parse discards duplicate keys. Require the exact bytes the writer emits.

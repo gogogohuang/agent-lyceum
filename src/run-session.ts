@@ -1701,9 +1701,18 @@ export class RunSession {
         };
         if (continues && saved && (session.kind === "handoff" || budget?.action === "prepare")) {
           const before = await evidence("before",saved.session_id);
-          const validity = saved.checkpoint ? checkCheckpoint(runDir,identityKey,saved.checkpoint,before.head,before.tree) : "unavailable";
+          const validity = saved.checkpoint ? checkCheckpoint(runDir,identityKey,saved.checkpoint,before.head,before.tree,saved) : "unavailable";
           log("session_checkpoint_check",{agent:agent.name,round,attempt:att.id,validity});
-          if (validity !== "verified" && session.kind === "resume") session = {kind:"fresh",reason:"knowledge-changed"};
+          if (validity !== "verified" && session.kind === "resume") session = {kind:"handoff",reason:"resume-failed"};
+        } else if (continues && saved && session.kind === "resume") {
+          // Other workers may have advanced the tree. Only verify this session's identity here.
+          const integrity = saved.checkpoint
+            ? checkCheckpoint(runDir,identityKey,saved.checkpoint,undefined,undefined,saved)
+            : "unavailable";
+          if (integrity === "invalid" || integrity === "unavailable") {
+            log("session_checkpoint_check",{agent:agent.name,round,attempt:att.id,validity:integrity});
+            session = {kind:"handoff",reason:"resume-failed"};
+          }
         }
         let handoff = "";
         if (session.kind === "handoff") {
@@ -1832,9 +1841,14 @@ export class RunSession {
           const known = { context_tokens: result.contextTokens, context_window: result.contextWindow };
           const kept = { ...state.mail_sessions };
           if (result.ok) {
-            // No id means nothing to continue: an older session would miss this wake.
-            if (result.sessionId) {
-              kept[agent.name] = { checkpoint:(await evidence("after",result.sessionId)).ref, session_id: result.sessionId, runtime: must(c.runtime, "runtime"), ...(c.model ? { model: c.model } : {}), cwd: sessionCwd, grants, round,
+            // The reply is already in the outbox. Losing continuity must not replay this wake.
+            const after = result.sessionId && await evidence("after", result.sessionId).catch(() => {
+              delete state.sessions[sessionKey];
+              if (state.session_mail) delete state.session_mail[sessionKey];
+              log("session_checkpoint_check", { agent: agent.name, round, attempt: att.id, phase: "after", validity: "unavailable" });
+            });
+            if (result.sessionId && after) {
+              kept[agent.name] = { checkpoint: after.ref, session_id: result.sessionId, runtime: must(c.runtime, "runtime"), ...(c.model ? { model: c.model } : {}), cwd: sessionCwd, grants, round,
                 shown: continued || (ownMail && saved?.session_id === ownMail) ? mergeShown(saved?.shown, shownNow) : shownNow, ...known };
               if (result.contextTokens && result.contextWindow && contextFull(result.contextTokens, result.contextWindow)) {
                 say(`  ${agent.name} used ${Math.floor((result.contextTokens * 100) / result.contextWindow)}% of its context: its next mail starts a new session`);

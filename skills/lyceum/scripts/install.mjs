@@ -327,6 +327,7 @@ function plan(o, target, state, source) {
     throw new Refusal('not_installed', `the skill is not installed in ${o.dest}`, { next: [cmd('install')] })
   }
   if (!state.owned && !o.force) throw new Refusal('foreign_folder', `${target} was not installed by this installer; nothing was changed`, { next: ['Move that folder away, or approve moving it aside with --force.'] })
+  if (state.owned && state.manifest.host !== o.host) throw new Refusal('foreign_folder', 'Host mismatch. Inspect the installed Skill.')
   const touched = state.owned ? [...state.modified, ...state.extra, ...state.missing].sort() : []
   const refuseTouched = () => {
     if (touched.length && !o.force) throw new Refusal('modified_files', `${touched.length} file(s) in ${target} were changed after installation; nothing was changed`, { next: ['Inspect your changes before allowing --force to move this folder aside.'], candidates: touched })
@@ -345,7 +346,6 @@ function plan(o, target, state, source) {
   // Check the installed version under the swap lock, including concurrent launches.
   if (o.managed) {
     refuseTouched()
-    if (state.manifest.host !== o.host) throw new Refusal('foreign_folder', 'Host mismatch. Inspect the installed Skill.')
     const stable = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
     const a = stable.exec(from.split('-')[0])
     const b = stable.exec(source.version)

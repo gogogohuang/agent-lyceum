@@ -4,7 +4,16 @@ import type { sessionHistory } from "./session-history.js";
 type History = ReturnType<typeof sessionHistory>;
 type Attempt = Pick<History["timeline"][number],
   "agent" | "attempt" | "round" | "runtime" | "phase" | "completed" | "calls" | "prefixes">;
-type Call = Pick<ContextCall, "agent" | "round" | "runtime" | "purpose" | "call" | "sources" | "incomplete">;
+type Source = ContextCall["sources"][number];
+type Call = Pick<ContextCall, "agent" | "round" | "runtime" | "purpose" | "call" | "sources" | "incomplete"> & {
+  request_sha256?: ContextCall["request_sha256"];
+  skill_renders?: readonly string[];
+  skill_plan?: readonly (Pick<Source, "id" | "scope" | "version"> & { rendered_sha256: string | null })[];
+};
+
+function fullRender(call: Call, source: Source) {
+  return call.request_sha256 && source.sent === "full" && source.stage !== "limit" ? source.sent_sha256 : null;
+}
 
 /** One run. sessionHistory verifies rotation before shortening session IDs.
  * Versions describe observed sources, not freshness or model receipt. */
@@ -35,6 +44,57 @@ export function rotationDelivery(
   let rotations = 0;
   let linked = 0;
   let gaps = 0;
+  const freshness = { known: 0, unknown: 0, conflicts: 0, confirmedStale: 0 };
+  let hasFreshness = false;
+  function earlierRender(call: Call, digest: string, source?: Source) {
+    return records.rows.some(prior => prior.purpose === "wake" && prior.agent === call.agent &&
+      prior.round < call.round && prior.incomplete === undefined &&
+      prior.sources.some(s => s.kind === "skill" && s.selected && fullRender(prior, s) === digest &&
+        (!source || (s.id === source.id && s.scope === source.scope))));
+  }
+  function compareRender(call: Call, source: Source) {
+    const entries = call.skill_plan?.filter(p => p.id === source.id && p.scope === source.scope);
+    const expected = entries?.length === 1 ? entries[0]!.rendered_sha256 : null;
+    const observed = fullRender(call, source);
+    if (call.incomplete !== undefined || !observed || !expected) {
+      freshness.unknown++;
+      return;
+    }
+    freshness.known++;
+    if (observed === expected) return;
+    freshness.conflicts++;
+    if (earlierRender(call, observed, source)) {
+      freshness.confirmedStale++;
+    }
+  }
+
+  function compareExtras(call: Call) {
+    if (!call.skill_renders) return;
+    hasFreshness = true;
+    const extras = new Set(call.skill_renders);
+    for (const entry of call.skill_plan ?? []) {
+      if (entry.rendered_sha256) extras.delete(entry.rendered_sha256);
+    }
+    // A sent source already has a comparison, even when its evidence is ambiguous.
+    if (call.skill_plan) {
+      for (const s of call.sources) {
+        if (s.kind === "skill" && s.sent !== "none" && s.sent_sha256) extras.delete(s.sent_sha256);
+      }
+    }
+    const complete = call.request_sha256 && call.incomplete === undefined &&
+      (call.skill_plan ? call.skill_plan.every(p => p.rendered_sha256) :
+        !call.sources.some(s => s.kind === "skill" && s.selected));
+    for (const digest of extras) {
+      if (!complete || !earlierRender(call, digest)) {
+        freshness.unknown++;
+        continue;
+      }
+      freshness.known++;
+      freshness.conflicts++;
+      freshness.confirmedStale++;
+    }
+  }
+
   for (const row of history.timeline) {
     if (row.phase !== "rotation") continue;
     rotations++;
@@ -52,8 +112,14 @@ export function rotationDelivery(
       linked++;
       if (call.incomplete !== undefined) count("incomplete sources");
       if (!call.sources.some(s => s.required)) count("missing required evidence");
-      for (const { kind, required, id, sent, version, stage, scope } of call.sources) {
-        if (kind !== "skill" || !required) continue;
+      const plan = call.skill_plan;
+      if (plan) hasFreshness = true;
+      compareExtras(call);
+      for (const source of call.sources) {
+        const { kind, required, id, sent, version, stage, scope } = source;
+        if (kind !== "skill") continue;
+        if (plan && sent !== "none") compareRender(call, source);
+        if (!required) continue;
         skills.push({ call: call.call, agent: row.agent, runtime: row.runtime, id, sent, version, ...(scope ? { scope } : {}), ...(stage ? { stage } : {}) });
         if (sent === "none" || sent === "partial" || stage === "limit") gaps++;
         else if (sent === "unknown") count("unknown delivery");
@@ -62,5 +128,5 @@ export function rotationDelivery(
     }
   }
   if (history.observedRotations > rotations) count("unverified rotation", history.observedRotations - rotations);
-  return { rotations: history.observedRotations, linked, gaps, skills, unknown };
+  return { rotations: history.observedRotations, linked, gaps, skills, unknown, ...(hasFreshness ? { freshness } : {}) };
 }
