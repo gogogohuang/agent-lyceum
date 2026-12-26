@@ -145,7 +145,9 @@ export function lookupObserver(classify: Classifier) {
       const source = classify(file);
       if (source === undefined) clear = false;
       if (!source) continue;
-      const now = readFileCapped(file, 8 * 1024 * 1024);
+      // Failed commands cannot establish delivery. Never reopen a reference
+      // (including a denied path or symlink) merely to confirm that failure.
+      const now = e.exit === 0 ? readFileCapped(file, 8 * 1024 * 1024) : undefined;
       const text = now && !now.truncated ? now.text.trim() : undefined;
       const whole = e.exit === 0 && text !== undefined && (text !== "" || plain) && Boolean(e.output?.includes(text));
       if (!whole) clear = false;

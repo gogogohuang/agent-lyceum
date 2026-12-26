@@ -237,3 +237,17 @@ describe("through a run", () => {
     expect(row).toMatchObject({ verdict: "unknown", incomplete: "the sources could not be collected: collection broke", sources: [] });
   });
 });
+
+it("AC36 never opens a denied reference to check a failed command", () => {
+  const file = path.join(setup().project.paths.skillsDir, "hidden", "guide.md");
+  write(file, "private fixture");
+  const observer = lookupObserver(() => ({ id: "skill:hidden:guide.md", kind: "skill", scope: "project", authorized: false }));
+  const open = vi.spyOn(fs, "openSync");
+  try {
+    observer.observe({ type: "completed", id: "lookup", tool: "command_execution", command: "cat " + file, output: "", exit: 1 });
+    expect(open.mock.calls.some(([p]) => p === file)).toBe(false);
+    expect(observer.result().events[0]?.sources).toMatchObject([{ authorized: false, returned: "unknown", version: null }]);
+  } finally {
+    open.mockRestore();
+  }
+});
