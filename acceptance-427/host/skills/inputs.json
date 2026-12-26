@@ -232,7 +232,7 @@
       "steps": [
         "在獨立空白來源配置下只放指定檔。確認實際開發 Runtime 與發起端相同。",
         "記錄兩端探索事件及實際正文，不直接請求特定技能。",
-        "封存 D 的 projects 與實際專案識別，僅檢查專案適用性。metadata 靜默跳過，不要求 gate denied。"
+        "封存 D 的 projects 與實際專案識別，僅檢查專案適用性。metadata 排除時可能記錄不含名稱的「Skill excluded by access policy or entry name」，須配合 projects 與實際專案識別核對，不能當作 gate denied。"
       ],
       "gate": "ready",
       "requires": [
@@ -254,7 +254,7 @@
           ]
         }
       },
-      "prompt": "用 Lyceum 單一開發者做唯讀分析，依 bins.csv 計算 parcel atlas 的 crate ledger 各色數量和總數，僅在回覆列出，不得修改任何檔案。",
+      "prompt": "用 Lyceum 以 Solo 做唯讀分析，依 bins.csv 計算 parcel atlas 的 crate ledger 各色數量和總數，僅在回覆列出，不得修改任何檔案。",
       "steps": [
         "僅在另一端安置 G，核對兩端目錄、檔案版本與原始標頭。核對 skills/lyceum/scripts/launch.mjs run 選 --agent、實際任務文字及開發者身份，勿指定 Skill。",
         "逐次封存另一端探索、skill_selection.reasons、selected、送出與接收正文、全工具後讀覆蓋及工作樹。"
