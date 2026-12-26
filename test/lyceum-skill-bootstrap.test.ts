@@ -17,7 +17,7 @@ const fs = require("node:fs");
 const args = process.argv.slice(2);
 if (args.includes("--late")) console.log(require("late-dependency"));
 else if (args.includes("--help")) console.log("Options: --json");
-else if (args.includes("--version")) { console.error("error: unknown option '--version'"); process.exit(1); }
+else if (args.includes("--version")) console.log("0.84.0");
 else console.log(JSON.stringify({args, cwd:process.cwd(), path:process.env.PATH, home:process.env.HOME,
   config:process.env.AGENT_LYCEUM_CONFIG_HOME,
   leaked:Object.keys(process.env).filter(k=>/^(npm_|NODE_OPTIONS|NODE_PATH|GIT_|DYLD_)/i.test(k))}));

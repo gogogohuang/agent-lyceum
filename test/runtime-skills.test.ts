@@ -100,6 +100,17 @@ it.each([
 it.each([
   ["codex", ".claude"],
   ["claude-code", ".agents"],
+])("does not supplement an ability already covered by a portable skill: %s", (runtime, other) => {
+  install(other, "implement-test-query", "BOTH", true);
+  install(other, "test-query", "REDUNDANT", true);
+  const result = choose(runtime, "Implement and test database query latency");
+  expect(result.sources.map((s) => s.id)).toEqual(["skill:implement-test-query"]);
+  expect(result.roots.find((r) => r.dir === path.join(home, other, "skills"))?.portableNames)
+    .toEqual(["implement-test-query"]);
+});
+it.each([
+  ["codex", ".claude"],
+  ["claude-code", ".agents"],
 ])("excludes non-portable, denied and entry skills from the other side with a reason: %s", (runtime, other) => {
   const shared = (result: ReturnType<typeof choose>) =>
     result.roots.find((r) => r.dir === path.join(home, other, "skills"))?.portableNames;

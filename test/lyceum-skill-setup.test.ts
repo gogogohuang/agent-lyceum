@@ -15,11 +15,22 @@ beforeEach(() => {
   setup = path.resolve("skills/lyceum/scripts/setup.mjs");
   fs.writeFileSync(fake, `import fs from 'node:fs';
 const args=process.argv.slice(2);
+const registration=process.env.AGENT_LYCEUM_DATA_HOME+'/registration';
 fs.appendFileSync(process.env.LOG,JSON.stringify({args,cwd:process.cwd(),home:process.env.AGENT_LYCEUM_DATA_HOME,override:process.env.LYCEUM_CLI_JSON})+'\\n');
 if(args.includes('--version'))console.log(process.env.VERSION || '0.84.0');
+else if(args[2]==='project')console.log(fs.existsSync(registration)?fs.readFileSync(registration,'utf8'):'');
+else if(args[2]==='doctor' && args.includes('--help'))console.log('Options:\\n  --project\\n  --resolved\\n  --json');
+else if(args[2]==='doctor')console.log(JSON.stringify(args.includes('--resolved')
+  ? {values:{'team.lead':'dev','agents.dev.runtime':'codex'}} : {ok:true,checks:[]}));
 else if(args.includes('--help'))console.log(process.env.OLD?'Options:':'Options:\\n  --preset\\n  --dir\\n  --name\\n  --developer\\n  --reviewer\\n  --accept-runtime-access\\n  --dry-run\\n  --json');
 else if(process.env.DENY){console.error('PRIVATE');console.log(JSON.stringify({error:{code:'consent_required',message:'PRIVATE'},next:['PRIVATE']}));process.exitCode=1;}
-else console.log(JSON.stringify({name:'demo',developer:'codex',reviewer:null,preview:args.includes('--dry-run')}));`);
+else {
+  if(args[2]==='init' && args.includes('--accept-runtime-access') && !args.includes('--dry-run')){
+    fs.mkdirSync(process.env.AGENT_LYCEUM_DATA_HOME,{recursive:true});
+    fs.writeFileSync(registration,args[args.indexOf('--name')+1]+'  ->  '+args[args.indexOf('--dir')+1]);
+  }
+  console.log(JSON.stringify({name:'demo',developer:'codex',reviewer:null,preview:args.includes('--dry-run')}));
+}`);
   for (const bin of ["npx", "lyceum"]) {
     fs.writeFileSync(path.join(root, bin), '#!/bin/sh\necho PATH >> "$LOG"\nexit 1\n', { mode: 0o700 });
   }
@@ -27,7 +38,10 @@ else console.log(JSON.stringify({name:'demo',developer:'codex',reviewer:null,pre
 afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 
 function call(op: string, args: string[] = [], env: NodeJS.ProcessEnv = {}) {
-  const r = spawnSync(process.execPath, [setup, op, "--dir", repo, "--name", "demo", ...args], {
+  const argv = op === "resolve"
+    ? [path.join(path.dirname(setup), "project.mjs"), op, "--cwd", repo, ...args]
+    : [setup, op, "--dir", repo, "--name", "demo", ...args];
+  const r = spawnSync(process.execPath, argv, {
     cwd: root, encoding: "utf8", timeout: 10000,
     env: { HOME: root, PATH: root, LOG: log, AGENT_LYCEUM_DATA_HOME: home, LYCEUM_CLI_JSON: JSON.stringify([process.execPath, fake]), ...env },
   });
@@ -67,6 +81,20 @@ it("requires explicit apply consent before probes, writes or override parsing", 
   expect(calls()).toEqual([]);
   expect(call("apply", ["--cli-json", "PRIVATE"]).error.code).toBe("consent_required");
   expect(fs.existsSync(home)).toBe(false);
+});
+
+it("resolves the same directory only after explicit setup consent, without launching (AC2)", () => {
+  expect(call("resolve").error.code).toBe("not_registered");
+  expect(call("detect")).toMatchObject({ ok: true, data: { preview: true } });
+  expect(call("apply").error.code).toBe("consent_required");
+  expect(call("resolve").error.code).toBe("not_registered");
+
+  expect(call("apply", ["--accept-runtime-access"])).toMatchObject({ ok: true, project: "demo", home });
+  expect(call("resolve")).toMatchObject({
+    ok: true, op: "project.resolve", home, project: "demo", run_id: null,
+    data: { dir: repo, launch: { mode: "solo", agent: "dev" } },
+  });
+  expect(calls().filter(({ args }) => ["run", "resume", "call"].includes(args[2]))).toEqual([]);
 });
 
 it("blocks empty worker markers and lexical or physical targets before parsing overrides", () => {

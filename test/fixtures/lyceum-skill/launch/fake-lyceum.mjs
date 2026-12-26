@@ -1,4 +1,4 @@
-// A stand-in for the agent-lyceum CLI. It never starts a runtime. The option surface follows 0.84.0 (no --version, no --detach);
+// A stand-in for the agent-lyceum CLI. It never starts a runtime. The option surface follows 0.84.0 (no --detach by default);
 // config.json in FAKE_LYCEUM_DIR changes that. Every call is appended to calls.jsonl, each run is one file in runs/.
 import fs from "node:fs";
 import path from "node:path";
@@ -37,7 +37,7 @@ const runs = () =>
 
 if (config.checkContext && (process.cwd() !== config.checkContext || process.env.AGENT_LYCEUM_DATA_HOME !== home ||
     process.env.LYCEUM_CLI_JSON || process.env.npm_execpath || process.env.GIT_DIR)) die("wrong invocation context");
-if (sub === "--version") config.version ? console.log(config.version) : die("error: unknown option '--version'");
+if (sub === "--version") console.log(config.version ?? "0.84.0");
 else if (args.includes("--help")) {
   // The prose names --detach on purpose: only the option list says what is supported.
   console.log(`Usage: agent-lyceum ${sub} [options]\n\nProse that mentions --detach and --json.\n\nOptions:`);

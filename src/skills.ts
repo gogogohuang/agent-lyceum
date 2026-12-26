@@ -168,9 +168,16 @@ export function resolveSkills(names: readonly string[], roots: readonly SkillRoo
         const file = path.join(dir, "SKILL.md");
         try {
           if (r.anchor) assertRealChain(r.anchor, r.dir, "Skill");
-          // Presence shadows lower layers even if the local copy is invalid or denied.
           if (!fs.lstatSync(dir, { throwIfNoEntry: false })) continue;
-          if (!isRealDir(r.dir) || !isRealDir(dir)) throw Error();
+          if (!isRealDir(r.dir)) throw Error();
+        } catch {
+          // The root itself is unusable, so it holds no local copy that could shadow the other roots.
+          r.warnings?.push("Cannot access " + (r.origin ?? r.scope) + " skill root");
+          continue;
+        }
+        try {
+          // Presence shadows lower layers even if the local copy is invalid or denied.
+          if (!isRealDir(dir)) throw Error();
           // Reject case aliases before reading. A present local alias still shadows lower roots.
           if (path.basename(fs.realpathSync.native(dir)) !== name) break;
           const read = metadataOnly ? readHeader(file) : readCapped(file);

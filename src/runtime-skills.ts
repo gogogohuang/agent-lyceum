@@ -72,7 +72,7 @@ export function runtimeSkills(input: {
   if (!wants.length) wants.push("topic");
   const missing = new Set(loaded.size ? [] : wants);
   const used = new Set(loaded);
-  // Abilities an already selected local skill also serves: no reason to probe the other runtime.
+  // A selected skill can cover more than one ability.
   const covered = new Set<string>();
   let remaining = input.budget;
   function visit(root: SkillRoot, portable = false) {
@@ -114,7 +114,7 @@ export function runtimeSkills(input: {
             return [];
           }
           if (selected) {
-            if (!portable && selectedHere.has(s.name)) covered.add(ability);
+            if (selectedHere.has(s.name)) covered.add(ability);
             return [];
           }
           if (portable && !s.portable) {
@@ -124,6 +124,10 @@ export function runtimeSkills(input: {
           return [{ s, score: hits + Number(keyword) * 4 + Number(intent === "evidence") * 8 }];
         })
         .sort((a, b) => b.score - a.score || a.s.name.localeCompare(b.s.name));
+      if (portable && covered.has(ability)) {
+        missing.delete(ability);
+        continue;
+      }
       if (!named && ranked.length > 1 && ranked[0]!.score === ranked[1]!.score) {
         notes.push("deferred: ambiguous " + ability);
         missing.delete(ability);

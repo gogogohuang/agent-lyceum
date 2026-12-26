@@ -83,6 +83,7 @@ it("applies setup with reviewer none, resolves from cwd and preserves registrati
   const before = snapshot(home);
   expect(JSON.parse(invoke(["resolve"], 0, project))).toMatchObject({
     ok: true, op: "project.resolve", home, project: "solo", run_id: null,
+    cli: { version: JSON.parse(fs.readFileSync("package.json", "utf8")).version },
     data: { dir: repo, git_root: repo, launch: { mode: "solo", agent: "developer" } },
   });
   expect(snapshot(home)).toEqual(before);

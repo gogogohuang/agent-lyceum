@@ -71,6 +71,7 @@ import { ledgerPath } from "./review-ledger.js";
 const program = new Command();
 program
   .name("agent-lyceum")
+  .version(JSON.parse(fs.readFileSync(path.join(packageRootFrom(import.meta.url), "package.json"), "utf8")).version)
   .description("Configure and run a team of Claude Code / Codex agents with scoped context and file mailboxes.")
   .option("--home <dir>", "v1 data Home");
 

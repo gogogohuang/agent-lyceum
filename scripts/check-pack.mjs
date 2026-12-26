@@ -121,6 +121,7 @@ function checkInstalled(pack) {
   const internal = path.join(installed, 'dist/src/cli.js')
   const version = JSON.parse(fs.readFileSync(path.join(repo, 'package.json'))).version
   assert.equal(guarded('--version', () => execute(bin, ['--version'], { cwd: scratch, env: skillEnv, encoding: 'utf8' })).trim(), version)
+  assert.equal(guarded('internal --version', () => execute(process.execPath, [internal, '--home', home, '--version'], { cwd: scratch, env: skillEnv, encoding: 'utf8' })).trim(), version)
   for (const cmd of ['init', 'project', 'run', 'resume', 'status', 'review', 'call', 'eval', 'tidy', 'doctor', 'clear', 'demo']) {
     const result = guarded('public ' + cmd, () => spawnSync(bin, [cmd], { env: skillEnv, cwd: scratch, encoding: 'utf8' }))
     assert.equal(result.status, 2, cmd)

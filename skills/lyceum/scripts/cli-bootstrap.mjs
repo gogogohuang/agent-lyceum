@@ -62,11 +62,11 @@ function runtimeEnv(target, home) {
 }
 
 // Probes have no task arguments. Never surface their stderr or npm's private paths.
-function probe({file, args, cwd, env}, signal, timeout, legacy = false) {
+function probe({file, args, cwd, env}, signal, timeout) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(failure("cancelled"));
     const child = spawn(file, args, { cwd, env, detached: true, shell: false, stdio: ["ignore","pipe","pipe"] });
-    let bytes = 0, stdout = "", stderr = "", error;
+    let bytes = 0, stdout = "", error;
     function stop(code) {
       error ??= failure(code);
       if (child.pid) {
@@ -82,14 +82,13 @@ function probe({file, args, cwd, env}, signal, timeout, legacy = false) {
       return chunk.toString();
     };
     child.stdout.on("data", b => { stdout += collect(b); });
-    child.stderr.on("data", b => { stderr += collect(b); });
+    child.stderr.on("data", b => { collect(b); });
     child.on("error", () => { error ??= failure("cli_missing"); });
     child.on("close", code => {
       clearTimeout(timer);
       signal?.removeEventListener("abort", cancel);
       if (error) reject(error);
       else if (code === 0) resolve(stdout.trim());
-      else if (legacy && code === 1 && /unknown option.*--version/i.test(stderr)) resolve(null);
       else reject(failure());
     });
   });
@@ -200,7 +199,7 @@ export async function resolveCli({command = latest, cwd = process.cwd(), home, h
       }
     },
   };
-  const run = (options, legacy) => probe(options, signal, Math.min(60000, timeoutMs), legacy);
+  const run = options => probe(options, signal, Math.min(60000, timeoutMs));
   try {
     cwd = fs.realpathSync.native(cwd);
     guardOuter(cwd);
@@ -225,8 +224,8 @@ export async function resolveCli({command = latest, cwd = process.cwd(), home, h
     }
     handle.help = await run(invocation(handle, [...help,"--help"]));
     if (!handle.help) throw failure();
-    const reported = await run(invocation(handle, ["--version"]), true);
-    const version = reported === null ? expected ?? null : /^v?(\d+\.\d+\.\d+(?:[-+]\S+)?)$/.exec(reported)?.[1];
+    const reported = await run(invocation(handle, ["--version"]));
+    const version = /^v?(\d+\.\d+\.\d+(?:[-+]\S+)?)$/.exec(reported)?.[1];
     if (version === undefined || (expected && version !== expected)) throw failure();
     handle.cli.version = version;
     return handle;

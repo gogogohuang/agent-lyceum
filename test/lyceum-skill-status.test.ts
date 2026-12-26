@@ -278,7 +278,7 @@ describe("status list and gate, choosing the run, and errors", () => {
     const t = make();
     expect(t.run("status.mjs", ["list"], { LYCEUM_CLI_JSON: '["/nonexistent/agent-lyceum"]' }).out.error!.code).toBe("cli_missing");
     t.override({ version: { stderr: "error: unknown option '--version'", code: 1 } });
-    expect(t.run("status.mjs", ["list"]).out.cli!.version).toBeNull();
+    expect(t.run("status.mjs", ["list"]).out.error?.code).toBe("cli_failed");
   });
 
   it.each([[[]], [["submit"]], [["show", "--run", "--web"]], [["show", "--nope"]], [["show", "--run", "a b"]], [["list", "--cli-json", "npx"]], [["web-check", "--run", "x", "--url", "http://example.com/"]]])("usage error: %j", (args) => {

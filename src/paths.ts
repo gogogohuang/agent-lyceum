@@ -35,8 +35,9 @@ export function configRoot(): string {
 }
 
 export function resolveHome(opt?: string): string {
+  if (opt !== undefined && opt.trim() === "") throw new Error("--home must not be blank.");
   const data = path.join(os.homedir(), ".local", "share", "agent-lyceum");
-  const root = path.resolve(expandHome(opt ?? process.env.AGENT_LYCEUM_DATA_HOME ?? data));
+  const root = path.resolve(expandHome(opt ?? (process.env.AGENT_LYCEUM_DATA_HOME || data)));
   const config = configRoot();
   const overlaps = (a: string, b: string) => isInside(a, b) || isInside(b, a);
   const conflict = (a: string, b: string) => overlaps(a, b) || overlaps(canonicalPath(a), canonicalPath(b));

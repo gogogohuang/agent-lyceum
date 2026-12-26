@@ -94,7 +94,7 @@ describe("project.mjs resolve (A-AC2, AB-L1)", () => {
 
   it("uses only the explicit absolute CLI, with one version probe and no package guessing", () => {
     const r = resolve(["--cli-json", box.env.LYCEUM_CLI_JSON!], { env: { LYCEUM_CLI_JSON: "invalid" } });
-    expect(r.json.cli).toEqual({ command: JSON.parse(box.env.LYCEUM_CLI_JSON!), version: null });
+    expect(r.json.cli).toEqual({ command: JSON.parse(box.env.LYCEUM_CLI_JSON!), version: "0.84.0" });
     expect(box.calls().filter(c => c.includes("--version"))).toHaveLength(1);
     box.configure({ version: "9.8.7" });
     expect(resolve().json.cli!.version).toBe("9.8.7");
@@ -171,6 +171,7 @@ describe("project.mjs resolve (A-AC2, AB-L1)", () => {
     const r = resolve();
     expect(r.json.error!.code).toBe("ambiguous_project");
     expect(r.json.error!.candidates.map((c) => c.project)).toEqual(["one", "two"]);
+    expect(box.starts()).toEqual([]);
     expect(resolve(["--project", "two"]).json.project).toBe("two");
   });
 
@@ -179,6 +180,7 @@ describe("project.mjs resolve (A-AC2, AB-L1)", () => {
     fs.mkdirSync(path.join(box.repo, "pkg"));
     box.configure({ projects: [{ name: "pkg", dir: path.join(box.repo, "pkg") }] });
     expect(resolve().json.error).toMatchObject({ code: "ambiguous_project", candidates: [{ project: "pkg" }] });
+    expect(box.starts()).toEqual([]);
   });
 
   it("refuses when the named project is not the one of the current directory", () => {
@@ -188,6 +190,7 @@ describe("project.mjs resolve (A-AC2, AB-L1)", () => {
     const r = resolve(["--project", "b"]);
     expect(r.json.error!.code).toBe("ambiguous_project");
     expect(r.json.error!.candidates.map((c) => c.project).sort()).toEqual(["b", "demo"]);
+    expect(box.starts()).toEqual([]);
     expect(resolve(["--project", "b", "--cwd", b]).json.project).toBe("b");
   });
 
@@ -198,6 +201,7 @@ describe("project.mjs resolve (A-AC2, AB-L1)", () => {
     box.git(nested, "init", "-q");
     expect(resolve([], { cwd: nested }).json.error!.code).toBe("ambiguous_project");
     expect(resolve(["--project", "demo"], { cwd: nested }).json.error?.code).toBe("ambiguous_project");
+    expect(box.starts()).toEqual([]);
   });
 
   it("maps a linked worktree outside the repo to its project and warns that the run starts from the project's HEAD", () => {

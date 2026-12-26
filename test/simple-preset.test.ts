@@ -288,3 +288,55 @@ it("keeps managed registrations, worktrees and memories independent of settings 
     vi.unstubAllEnvs();
   }
 });
+
+it.each(["agents", "projects/demo/agents"])("keeps Data memory when a read-only Config persona in %s is removed", async personas => {
+  const config = path.join(root, "config");
+  const custom = path.join(config, personas, "developer", "AGENT.md");
+  const tree = (dir: string) => Object.fromEntries(fs.readdirSync(dir, { recursive: true }).map(String).sort().map(entry => {
+    const file = path.join(dir, entry);
+    return [entry, fs.statSync(file).isDirectory() ? null : fs.readFileSync(file, "utf8")];
+  }));
+  fs.mkdirSync(path.dirname(custom), { recursive: true });
+  fs.writeFileSync(custom, "# Custom developer\n", { mode: 0o400 });
+  const settings = tree(config);
+  const dirs = [config, ...Object.keys(settings).filter(entry => settings[entry] === null).map(entry => path.join(config, entry))];
+  try {
+    for (const dir of dirs) fs.chmodSync(dir, 0o500);
+
+    // A new project can be created and loaded without writing to Config.
+    const plan = planSimplePreset(await detect(), options);
+    expect(plan.error).toBeUndefined();
+    const saved = applySimplePreset(plan);
+    const customized = resolveProject(home, "demo").agents.developer!;
+    expect(customized.agentMd).toBe(custom);
+    expect(customized.memory).toEqual({
+      project: path.join(saved.root, "memory", "developer"),
+      global: path.join(home, "memory", "developer"),
+    });
+    for (const [scope, dir] of Object.entries(customized.memory)) {
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, "MEMORY.md"), scope + " memory\n");
+    }
+    const data = tree(home);
+    expect(tree(config)).toEqual(settings);
+
+    for (const dir of dirs) fs.chmodSync(dir, 0o700);
+    fs.rmSync(config, { recursive: true });
+
+    // Without Config the packaged persona loads, and Data is left exactly as it was.
+    const fallback = resolveProject(home, "demo");
+    const developer = fallback.agents.developer!;
+    expect(developer.agentMd.endsWith(path.join("defaults", "developer", "AGENT.md"))).toBe(true);
+    expect(fs.readFileSync(developer.agentMd, "utf8")).not.toBe("# Custom developer\n");
+    expect(validateProject(fallback).ok).toBe(true);
+    expect(developer.memory).toEqual(customized.memory);
+    for (const [scope, dir] of Object.entries(developer.memory)) {
+      expect(fs.readFileSync(path.join(dir, "MEMORY.md"), "utf8")).toBe(scope + " memory\n");
+    }
+    expect(tree(home)).toEqual(data);
+    expect(fs.existsSync(config)).toBe(false);
+  } finally {
+    // Let afterEach delete the fixture even when an assertion fails early.
+    if (fs.existsSync(config)) for (const dir of dirs) fs.chmodSync(dir, 0o700);
+  }
+});

@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { parsePersonaMeta } from "../src/persona.js";
-import { MAX_SKILL_BYTES, resolveSkills } from "../src/skills.js";
+import { discoverSkills, MAX_SKILL_BYTES, resolveSkills, type SkillRoot } from "../src/skills.js";
 import { parseTaskSkills, taskDirectives } from "../src/task.js";
 import { write } from "./helpers.js";
 
@@ -157,5 +157,48 @@ describe("resolveSkills", () => {
       fs.chmodSync(path.join(global, "a", "SKILL.md"), 0o644);
       fs.chmodSync(path.join(global, "b", "SKILL.md"), 0o644);
     }
+  });
+
+  function configRoots() {
+    const anchor = fs.realpathSync.native(tmp());
+    const project = path.join(anchor, "projects", "demo", "skills");
+    const config = path.join(anchor, "skills");
+    const warnings: string[] = [];
+    write(path.join(config, "a", "SKILL.md"), "config a\n");
+    const roots: SkillRoot[] = [
+      { scope: "project", origin: "project", anchor, dir: project, warnings },
+      { scope: "global", origin: "config", anchor, dir: config, warnings },
+    ];
+    return { roots, project, warnings };
+  }
+  it("a project root that links out is not read and does not block the config root", () => {
+    const { roots, project, warnings } = configRoots();
+    const outside = tmp();
+    write(path.join(outside, "a", "SKILL.md"), "OUTSIDE\n");
+    write(path.join(outside, "secret", "SKILL.md"), "OUTSIDE\n");
+    fs.mkdirSync(path.dirname(project), { recursive: true });
+    fs.symlinkSync(outside, project);
+    const r = resolveSkills(["a", "secret"], roots);
+    expect(r.found.map((s) => [s.name, s.origin, s.text.trim()])).toEqual([["a", "config", "config a"]]);
+    expect(r.missing).toEqual(["secret"]);
+    expect(warnings).toContain("Cannot access project skill root");
+    expect(discoverSkills(roots).map((s) => [s.name, s.origin])).toEqual([["a", "config"]]);
+  });
+  it.skipIf(!canChmod)("an unreadable project root does not block the config root", () => {
+    const { roots, project, warnings } = configRoots();
+    write(path.join(project, "b", "SKILL.md"), "project b\n");
+    fs.chmodSync(project, 0o000);
+    try {
+      expect(discoverSkills(roots).map((s) => [s.name, s.origin])).toEqual([["a", "config"]]);
+      expect(resolveSkills(["a"], roots).found.map((s) => s.text.trim())).toEqual(["config a"]);
+      expect(warnings).toContain("Cannot access project skill root");
+    } finally {
+      fs.chmodSync(project, 0o755);
+    }
+  });
+  it("an invalid project copy inside a usable root still shadows the config one", () => {
+    const { roots, project } = configRoots();
+    write(path.join(project, "a", "SKILL.md"), "---\nunknown: x\n---\nproject a\n");
+    expect(resolveSkills(["a"], roots)).toMatchObject({ found: [], missing: ["a"] });
   });
 });
