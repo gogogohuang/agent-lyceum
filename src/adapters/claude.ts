@@ -211,6 +211,11 @@ function claudeContext(j: ClaudeResult, events: unknown[]): Pick<Parsed, "contex
   };
 }
 
+function compactBoundary(event: unknown) {
+  const e = event as { type?: string; subtype?: string; parent_tool_use_id?: string } | null;
+  return e?.type === "system" && e.subtype === "compact_boundary" && e.parent_tool_use_id == null;
+}
+
 function interpretClaude(j: ClaudeResult | undefined, events: unknown[], stdout: string, stderr: string, code: number | null): Parsed {
   if (!j) return { ok: false, text: stdout, error: (stderr || stdout || `exit code ${code}`).slice(0, 500), kind: classifyClaudeError({ code, stdout, stderr }) };
   const ok = code === 0 && !j.is_error;
@@ -220,6 +225,7 @@ function interpretClaude(j: ClaudeResult | undefined, events: unknown[], stdout:
     sessionId: j.session_id,
     ...claudeUsage(j),
     ...claudeContext(j, events),
+    ...(events.some(compactBoundary) ? { contextCompacted: true } : {}),
     error: ok ? undefined : String(j.result ?? stderr).slice(0, 500),
     kind: ok ? undefined : classifyClaudeError({ code, stdout, stderr, result: j.is_error && j.result !== undefined ? String(j.result) : undefined }),
   };
@@ -228,6 +234,7 @@ function interpretClaude(j: ClaudeResult | undefined, events: unknown[], stdout:
 /** Reads `--output-format json` output line by line: only JSON lines are kept, and only the last few, so a flood of other output costs nothing. */
 function claudeStream(): StreamParser {
   const candidates: unknown[] = [];
+  let compacted = false;
   const lastResult = () => {
     for (const parsed of [...candidates].reverse()) {
       const j = pickClaudeResult(parsed);
@@ -239,7 +246,9 @@ function claudeStream(): StreamParser {
     line(text) {
       if (text[0] !== "{" && text[0] !== "[") return;
       try {
-        candidates.push(JSON.parse(text));
+        const event = JSON.parse(text);
+        compacted ||= Array.isArray(event) ? event.some(compactBoundary) : compactBoundary(event);
+        candidates.push(event);
         if (candidates.length > 8) candidates.shift();
       } catch {
         /* not JSON: ignore the line */
@@ -249,7 +258,10 @@ function claudeStream(): StreamParser {
       const j = lastResult();
       return j ? claudeUsage(j) : {};
     },
-    finish: ({ code, stdoutTail, stderrTail }) => interpretClaude(lastResult(), candidates.flat(), stdoutTail, stderrTail, code),
+    finish: ({ code, stdoutTail, stderrTail }) => ({
+      ...interpretClaude(lastResult(), candidates.flat(), stdoutTail, stderrTail, code),
+      ...(compacted ? { contextCompacted: true as const } : {}),
+    }),
   };
 }
 

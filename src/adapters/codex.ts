@@ -226,16 +226,19 @@ export function buildCodexInvocation(raw: WakeInput): Invocation {
     env: { ...process.env, AGENT_LYCEUM_AGENT: agent.name },
     parse({ stdout, stderr, code }) {
       const inputs = inputUsageAdder();
-      for (const l of stdout.split("\n")) inputs.line(l);
-      return { ...finishCodex(lastFile, findSessionId(stdout), codexOutputTokens(stdout), stdout, stderr, code), ...inputs.usage(), ...cumulative };
+      const lines = stdout.split("\n");
+      for (const l of lines) inputs.line(l);
+      return { ...finishCodex(lastFile, findSessionId(stdout), codexOutputTokens(stdout), stdout, stderr, code), ...inputs.usage(), ...cumulative, ...(lines.some(compactionEvent) ? { contextCompacted: true } : {}) };
     },
     stream(): StreamParser {
       // one pass over the events as they arrive; only the session id and the token totals are kept
+      let compacted = false;
       let sessionId: string | undefined;
       let tokens: number | undefined;
       const inputs = inputUsageAdder();
       return {
         line(l) {
+          compacted ||= compactionEvent(l);
           sessionId ??= sessionIdOf(l);
           const n = tokensOf(l);
           if (n !== null) tokens = n;
@@ -258,7 +261,7 @@ export function buildCodexInvocation(raw: WakeInput): Invocation {
         skipped: () => input.observeLookup?.(gap("a line was too long to keep")),
         finish({ code, stdoutTail, stderrTail }) {
           if (code !== null) input.observeLookup?.({ type: "end" });
-          return { ...finishCodex(lastFile, sessionId, tokens, stdoutTail, stderrTail, code), ...inputs.usage(), ...cumulative };
+          return { ...finishCodex(lastFile, sessionId, tokens, stdoutTail, stderrTail, code), ...inputs.usage(), ...cumulative, ...(compacted ? { contextCompacted: true } : {}) };
         },
       };
     },
@@ -307,6 +310,14 @@ export function classifyCodexError(out: { code: number | null; stdout: string; s
   const hit = CODEX_RULES.find((r) => r.re.test(text));
   if (hit) return hit.kind;
   return out.code === null ? "crash" : "unknown"; // killed by a signal; otherwise never guess crash
+}
+
+function compactionEvent(line: string): boolean {
+  if (!line.includes("context_compaction")) return false;
+  try {
+    const event = JSON.parse(line);
+    return event?.type === "item.completed" && event.item?.type === "context_compaction";
+  } catch { return false; }
 }
 
 function finishCodex(lastFile: string, sessionId: string | undefined, outputTokens: number | undefined, stdout: string, stderr: string, code: number | null): Parsed {

@@ -542,3 +542,23 @@ describe("a write-policy override (memory tidy)", () => {
     expect(codexWritableRoots(input(env, "lead")).some((r) => r.includes("outbox"))).toBe(true);
   });
 });
+
+it.each(["claude-code", "codex"])("retains a %s compaction signal beyond the stream tail", runtime => {
+  env = makeEnv();
+  const claude = runtime === "claude-code";
+  const inv = (claude ? buildClaudeInvocation : buildCodexInvocation)(input(env, "lead"));
+  const signal = claude ? { type: "system", subtype: "compact_boundary", session_id: "s" }
+    : { type: "item.completed", item: { type: "context_compaction" } };
+  const end = claude ? { type: "result", result: "ok", session_id: "s", is_error: false } : { type: "turn.completed" };
+  for (const compact of [false, true]) {
+    const events = [compact ? signal : { type: "assistant", message: { content: JSON.stringify(signal) } },
+      ...Array.from({ length: 12 }, () => ({ type: "other" })), end];
+    const lines = events.map(e => JSON.stringify(e));
+    const stdout = claude ? JSON.stringify(events) : lines.join("\n");
+    const parsed = inv.parse({ stdout, stderr: "", code: 0 });
+    const stream = inv.stream!();
+    for (const line of lines) stream.line(line);
+    const streamed = stream.finish({ code: 0, stdoutTail: lines.at(-1)!, stderrTail: "" });
+    for (const result of [parsed, streamed]) expect(Boolean(result.contextCompacted)).toBe(compact);
+  }
+});

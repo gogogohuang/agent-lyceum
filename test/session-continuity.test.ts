@@ -153,6 +153,11 @@ describe("context use of the last model call", () => {
         write(file, [...events,count].join("\n"));
         return codexContext(id,home,100).reportedModel;
       };
+      const compact = (time: number) => JSON.stringify({ type: "compacted", timestamp: new Date(time).toISOString() });
+      probe(compact(99));
+      expect(codexContext(id, home, 100).contextCompacted).toBeUndefined();
+      probe(compact(101));
+      expect(codexContext(id, home, 100).contextCompacted).toBe(true);
       expect(probe(turn(99,"stale"))).toBeUndefined();
       expect(probe(turn(99,"stale"),turn(100,"gpt-6.3-astra"))).toBe("gpt-6.3-astra");
       expect(probe(turn(101,"a"),turn(102,"b"))).toBeNull();

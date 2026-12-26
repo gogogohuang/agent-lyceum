@@ -68,6 +68,7 @@ export interface WakeResult {
   contextTokens?: number;
   /** The context window of the model that made that call. Absent = unknown. */
   contextWindow?: number;
+  contextCompacted?: true;
   /** Runtime usage attribution. null means ambiguous, never fall back to a configured model. */
   reportedModel?: string | null;
   exitCode: number | null;
@@ -91,6 +92,7 @@ export type Parsed = {
   usageUnreported?: true;
   contextTokens?: number;
   contextWindow?: number;
+  contextCompacted?: true;
   /** Runtime usage attribution. null means ambiguous, never fall back to a configured model. */
   reportedModel?: string | null;
   error?: string;

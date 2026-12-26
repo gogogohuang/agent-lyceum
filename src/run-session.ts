@@ -1842,7 +1842,7 @@ export class RunSession {
           state.session_mail = { ...state.session_mail, [sessionKey]: tag };
         }
         if (continues) {
-          const known = { context_tokens: result.contextTokens, context_window: result.contextWindow };
+          const known = { context_tokens: result.contextTokens, context_window: result.contextWindow, compacted: result.contextCompacted };
           const kept = { ...state.mail_sessions };
           if (result.ok) {
             // The reply is already in the outbox. Losing continuity must not replay this wake.
@@ -1877,6 +1877,7 @@ export class RunSession {
           usage:normalized.usage,
           accounting:result.sessionCumulative?"thread-delta":"attempt",
           cache_phase:processes!==1?"unknown":sessionId?"resume":saved?"rotation":"fresh",
+          ...(result.contextCompacted ? { compacted: true } : {}),
           context_tokens: result.contextTokens, context_window: result.contextWindow });
         const usage = normalized.usage;
         if (normalized.baseline) state.usage_baselines = { ...state.usage_baselines, [sessionKey]: normalized.baseline };

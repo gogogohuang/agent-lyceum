@@ -46,11 +46,12 @@ export interface MailSession {
   shown?: ShownSource[];
   context_tokens?: number;
   context_window?: number;
+  compacted?: true;
   /** The runtime could not continue it. */
   broken?: true;
 }
 
-export type HandoffReason = "context-limit" | "resume-failed" | "model-changed" | "workspace-changed" | "retry-fresh";
+export type HandoffReason = "context-compacted" | "context-limit" | "resume-failed" | "model-changed" | "workspace-changed" | "retry-fresh";
 export type FreshReason = "task-changed" | "stage-changed" | "context-unknown" | "knowledge-changed" | "handoff-failed";
 
 export interface SessionHandoff {
@@ -130,6 +131,7 @@ export function planSession(i: {
   if (s.grants !== i.grants || !(s.shown ?? []).every((x) => (!x.root || i.roots.includes(x.root)) && stillThere(x))) return { kind: "fresh", reason: "knowledge-changed" };
   if ((s.taskEpoch ?? 0) !== (i.taskEpoch ?? 0)) return { kind: "fresh", reason: "task-changed" };
   if (s.stage !== i.stage) return { kind: "fresh", reason: "stage-changed" };
+  if (s.compacted) return { kind: "handoff", reason: "context-compacted" };
   if (s.broken) return { kind: "handoff", reason: "resume-failed" };
   if (s.runtime !== i.runtime || s.model !== i.model) return { kind: "handoff", reason: "model-changed" };
   if (s.cwd !== i.cwd) return { kind: "handoff", reason: "workspace-changed" };
@@ -274,6 +276,7 @@ export interface HandoffInput {
 }
 
 const WHY: Record<HandoffReason, string> = {
+  "context-compacted": "the runtime compacted the thread; recheck the task and current evidence",
   "context-limit": `its context reached ${CONTEXT_LIMIT_PERCENT}% of the model's window`,
   "resume-failed": "it could not be continued",
   "model-changed": "this wake-up runs on another model",
