@@ -79,7 +79,7 @@ export function checkpoint(root: string, i: Snapshot) {
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delay);
         existing = readRegularFileCappedNoFollow(target, limit, { singleLink: true });
       }
-      if (!existing.ok || existing.truncated || existing.buf.toString() !== content) throw Error("Checkpoint conflict");
+      if (!existing.ok || existing.truncated || !existing.buf.equals(Buffer.from(content))) throw Error("Checkpoint conflict");
     }
   } finally {
     fs.unlinkSync(temp);

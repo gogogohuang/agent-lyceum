@@ -66,6 +66,7 @@ import {
   type WakeMemoryRetrievalMetric,
   emitWakeMetricBestEffort,
   safePromptSourceBytes,
+  wakeContextItemRef,
   wakeMetricsAddMs,
   wakeMetricsDurationMs,
   wakeMetricsNow,
@@ -1428,6 +1429,8 @@ export class RunSession {
     const userParts = userBuilt.parts;
     const userPartsBeforeSelection = userBuilt.partsBeforeSelection;
     const contextSelection = userBuilt.selection;
+    const indexRoots = memoryRetrievalRoots(agent);
+    const includedContext = contextSelection.included.map(item => wakeContextItemRef(item, indexRoots));
     if (contextSelection.excluded.length) {
       log("note", { text: `Context excluded: budget (${contextSelection.excluded.length} items, ${agent.name})` });
     }
@@ -1632,18 +1635,58 @@ export class RunSession {
         const repeat = attempt > 0 || redo.prior.length > 0;
         const previousThread = state.sessions[sessionKey];
         const saved = state.mail_sessions?.[agent.name];
-        const budget = sessionBudget(saved?.context_tokens, saved?.context_window,
-          Buffer.byteLength(systemPrompt) + Buffer.byteLength(joinParts(userParts)) +
-          Math.max(0, (project.dispatcher.max_optional_bytes ?? 16384) - contextSelection.optionalBytes),
-          project.dispatcher.session_budget);
         const ownMail = agent.resume && repeat && !continues && !state.review_target && !readOnly
           ? state.sessions[sessionKey] : undefined;
         let session: SessionPlan = !continues
           ? { kind: "fresh" }
           : planSession({ saved, repeat, resumeRepeats: agent.resume, runtime: must(c.runtime, "runtime"), model: c.model, cwd: sessionCwd, grants, roots: personaRoots });
+        const attemptBuildStart = wakeMetricsNow(attemptFailures);
+        const loc = { round, attempt: att.id, head: state.recovery ? currentHead(project, ws) : undefined };
+        const cwd = ws?.dir ?? project.dir;
+        const instructions = state.recovery ? Object.fromEntries([
+          ["system", sha256Of(systemPrompt)],
+          ...(recoveryManifest?.items ?? []).filter((i) => i.kind !== "memory" && !i.exclusion).map((i) => [i.id, i.sha256]),
+        ]) : {};
+        const beforeTree = state.recovery ? await workingTreeHash(project, ws) : undefined;
+        const handover = state.recovery ? transfer(runDir, agent.memory.task!, cwd, loc, redo.prior[0]?.id, state, instructions, beforeTree) : undefined;
+        if (handover) log("checkpoint", { attempt: att.id, status: handover.status });
+        const current = memoryRetrievalQuery(unread, this.initialPointerTaskText(unread));
+        const auto = useKnowledge && !coordinate ? runtimeSkills({
+          runtime: c.runtime, project: project.name, home: project.home, role,
+          reviewer: implementation ? undefined : role, task: current || readOriginal(),
+          assignment: unread.length === 1 && unread[0]!.meta.type === "task" && unread[0]!.meta.from !== "user"
+            ? assignmentFocus(unread[0]!.meta.subject, unread[0]!.body) : undefined, roots,
+          explicit: implementation ? readTaskContext().directives.skills : [],
+          loaded: new Set([...assembledSkills.map(s => s.name), ...excludedSkills, ...callSources.filter(s => s.selected && s.kind === "skill").map(s => s.id.slice(6))]),
+          budget: Math.max(0, (project.dispatcher.max_optional_bytes ?? 16384) - contextSelection.optionalBytes),
+          gate: { noDiff, exclude: pipelineAssemble ? planForWake()?.choice.exclude : undefined },
+        }) : {sources: [], roots: [], notes: []};
+        if (auto.notes.length) log("skill_selection", { agent: agent.name, runtime: c.runtime, round, reasons: auto.notes, selected: auto.sources.map(s => ({id:s.id, version:s.version})) });
+        const skillParts = auto.sources.map(s => ({source: "persona" as const, text: s.text!}));
+        // Budget the same rendered text we send, including checkpoint, skills and retry details.
+        const buildPrompt = (notice: string) => {
+          const sessionParts = [
+            ...(handover ? [{ source: "redo" as const, text: handover.prompt }] : []),
+            ...(notice ? [{ source: "redo" as const, text: notice }] : []),
+          ];
+          const finalUserParts = redoUserPromptParts([...userParts, ...skillParts, ...sessionParts], {
+            attempt,
+            error: ctx.previous?.error,
+            prior: redo.prior,
+            drafts: redo.drafts,
+            taskMemory: agent.memory.task,
+          });
+          const userPrompt = joinParts(finalUserParts);
+          const budget = sessionBudget(saved?.context_tokens, saved?.context_window,
+            Buffer.byteLength(systemPrompt) + Buffer.byteLength(userPrompt), project.dispatcher.session_budget);
+          return { sessionParts, finalUserParts, userPrompt, budget };
+        };
+        const plannedKind = session.kind;
+        const candidate = plannedKind === "handoff" ? undefined : buildPrompt(plannedKind === "resume" ? CONTINUED_NOTICE : "");
+        const budget = candidate?.budget;
         if (session.kind === "resume") {
-          if (budget.action === "rotate") session = { kind: "handoff", reason: "context-limit" };
-          if (budget.action === "unknown") session = { kind: "fresh", reason: "context-unknown" };
+          if (budget?.action === "rotate") session = { kind: "handoff", reason: "context-limit" };
+          if (budget?.action === "unknown") session = { kind: "fresh", reason: "context-unknown" };
         }
         const identityKey = {run:state.run_id, agent:agent.name, task:readOriginal(), grants, cwd:ws?.dir ?? project.dir};
         const evidence = async (phase:"before"|"after", id?:string) => {
@@ -1655,7 +1698,7 @@ export class RunSession {
           log("session_checkpoint",{agent:agent.name,round,attempt:att.id,phase,...ref});
           return {ref,head,tree};
         };
-        if (continues && saved && (session.kind === "handoff" || budget.action === "prepare")) {
+        if (continues && saved && (session.kind === "handoff" || budget?.action === "prepare")) {
           const before = await evidence("before",saved.session_id);
           const validity = saved.checkpoint ? checkCheckpoint(runDir,identityKey,saved.checkpoint,before.head,before.tree) : "unavailable";
           log("session_checkpoint_check",{agent:agent.name,round,attempt:att.id,validity});
@@ -1684,47 +1727,14 @@ export class RunSession {
           log("session_fresh", { agent: agent.name, round, reason: session.reason });
         }
         const sessionId = ownMail ?? (session.kind === "resume" ? session.sessionId : undefined);
-        log("session_plan", { agent: agent.name, round, attempt:att.id, runtime: c.runtime, budget,
+        const continued = session.kind === "resume";
+        const { sessionParts, finalUserParts, userPrompt, budget: sentBudget } =
+          candidate && session.kind === plannedKind ? candidate : buildPrompt(handoff);
+        log("session_plan", { agent: agent.name, round, attempt:att.id, runtime: c.runtime, budget: sentBudget,
+          ...(candidate && plannedKind === "resume" && !continued ? { resumeBudget: candidate.budget } : {}),
           previous: saved && sha256Of(saved.session_id), decision: ownMail ? "retry" : session.kind,
           reason: session.kind === "resume" ? "continuous" : session.reason });
-        const continued = session.kind === "resume";
-        const attemptBuildStart = wakeMetricsNow(attemptFailures);
-        const loc = { round, attempt: att.id, head: state.recovery ? currentHead(project, ws) : undefined };
-        const cwd = ws?.dir ?? project.dir;
-        const instructions = state.recovery ? Object.fromEntries([
-          ["system", sha256Of(systemPrompt)],
-          ...(recoveryManifest?.items ?? []).filter((i) => i.kind !== "memory" && !i.exclusion).map((i) => [i.id, i.sha256]),
-        ]) : {};
-        const beforeTree = state.recovery ? await workingTreeHash(project, ws) : undefined;
-        const handover = state.recovery ? transfer(runDir, agent.memory.task!, cwd, loc, redo.prior[0]?.id, state, instructions, beforeTree) : undefined;
-        if (handover) log("checkpoint", { attempt: att.id, status: handover.status });
-        const sessionParts = [
-          ...(handover ? [{ source: "redo" as const, text: handover.prompt }] : []),
-          ...(continued || handoff ? [{ source: "redo" as const, text: continued ? CONTINUED_NOTICE : handoff }] : []),
-        ];
         if (state.recovery && handoff) record(runDir, "handoff", att.id, loc, { agent: agent.name, ...context, text: handoff, digest: sha256Of(handoff) });
-        const current = memoryRetrievalQuery(unread, this.initialPointerTaskText(unread));
-        const auto = useKnowledge && !coordinate ? runtimeSkills({
-          runtime: c.runtime, project: project.name, home: project.home, role,
-          reviewer: implementation ? undefined : role, task: current || readOriginal(),
-          assignment: unread.length === 1 && unread[0]!.meta.type === "task" && unread[0]!.meta.from !== "user"
-            ? assignmentFocus(unread[0]!.meta.subject, unread[0]!.body) : undefined, roots,
-          explicit: implementation ? readTaskContext().directives.skills : [],
-          loaded: new Set([...assembledSkills.map(s => s.name), ...excludedSkills, ...callSources.filter(s => s.selected && s.kind === "skill").map(s => s.id.slice(6))]),
-          budget: Math.max(0, (project.dispatcher.max_optional_bytes ?? 16384) - contextSelection.optionalBytes),
-          gate: { noDiff, exclude: pipelineAssemble ? planForWake()?.choice.exclude : undefined },
-        }) : {sources: [], roots: [], notes: []};
-        if (auto.notes.length) log("skill_selection", { agent: agent.name, runtime: c.runtime, round, reasons: auto.notes, selected: auto.sources.map(s => ({id:s.id, version:s.version})) });
-        const skillParts = auto.sources.map(s => ({source: "persona" as const, text: s.text!}));
-        const augmented = [...userParts, ...skillParts, ...sessionParts];
-        const finalUserParts = redoUserPromptParts(augmented, {
-          attempt,
-          error: ctx.previous?.error,
-          prior: redo.prior,
-          drafts: redo.drafts,
-          taskMemory: agent.memory.task,
-        });
-        const userPrompt = joinParts(finalUserParts);
         let contextBuildMs = wakeMetricsDurationMs(attemptBuildStart, undefined, attemptFailures);
         // First actual attempt owns base build time and the one-time provider resolution metrics.
         const chargeBase = !baseAttributed;
@@ -1937,7 +1947,7 @@ export class RunSession {
               contextBytes: context?.total,
               contextSources: context?.bySource,
               contextBytesBeforeSelection: before?.total,
-              includedContext: contextSelection.included.map((i) => ({ id: i.id, source: i.source })),
+              includedContext,
               excludedContext: contextSelection.excluded.map((i) => ({ id: i.id, source: i.source })),
               contextResolution: recordContextResolution
                 ? {

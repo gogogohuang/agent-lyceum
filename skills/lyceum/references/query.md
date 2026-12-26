@@ -22,7 +22,7 @@ The project is matched against registered directories in the same Lyceum home. R
 | 找之前處理 API timeout 的經驗 | search --query "API timeout" | Search only authorized memory sources under the selected repository's context configuration |
 | Read an identified match | get --handle HANDLE | Only use a handle returned by this search and only when necessary |
 
-For all context queries, follow `provenance`. Even with --run, `agents` (including `promptFileBytes` and duplicate groups), `crossFile`, `skippedFiles` and `significant` describe current files. Report historical samples separately. Count injections only for wakes with recorded `includedContext`. Missing evidence means unknown, including for older reports. Never infer actual injected content, bytes or duplication from current files, snapshot hashes, record IDs or item frequencies.
+For all context queries, follow `provenance`. Even with --run, `agents` (including `promptFileBytes` and duplicate groups), `crossFile`, `skippedFiles` and `significant` describe current files. Report historical samples separately. Count injections only for wakes with recorded `includedContext`. Use only the recorded memory scope. Keep `memory:unknown#<hash>` unknown even if the current configuration suggests a scope. Missing evidence means unknown, including for older reports. Never infer actual injected content, bytes or duplication from current files, snapshot hashes, record IDs or item frequencies.
 
 All eval operations request JSON. Tasks, context, wakes and solo accept one of --run or --window. Only context, wakes, solo, trend and changes accept --playbook. Never add flags outside the listed operation.
 

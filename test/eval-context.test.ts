@@ -159,7 +159,7 @@ describe("buildContextAudit", () => {
 });
 
 describe("injection labels never carry absolute paths (C1)", () => {
-  it("maps memory:<abs dir> to its scope, redacts other path-bearing ids, lists memory indexes separately", () => {
+  it("redacts paths and counts distinct recorded memory index ids separately", () => {
     const p = setup();
     const base = scratch();
     const projDir = path.join(base, "secret-home", "proj-mem");
@@ -181,19 +181,34 @@ describe("injection labels never carry absolute paths (C1)", () => {
       expect(out).not.toContain("secret-home");
       expect(out).not.toContain(projDir);
     }
-    expect(r.requiredInjections).toEqual([
-      { label: "memory:project", count: 2 },
-      { label: "memory:global", count: 1 },
-      { label: expect.stringMatching(/^memory:other#[0-9a-f]{8}$/), count: 1 },
-      { label: "memory:project#1", count: 1 },
-    ]);
+    const indexes = r.requiredInjections!;
+    expect(indexes.map((i) => i.count)).toEqual([2, 1, 1, 1]);
+    expect(new Set(indexes.map((i) => i.label)).size).toBe(4);
+    for (const i of indexes) expect(i.label).toMatch(/^memory:unknown#[0-9a-f]{8}$/);
     const labels = r.injections!.map((i) => i.label);
     expect(labels).toContain("queued:abc");
     expect(labels.some((l) => /^memory:#[0-9a-f]{8}$/.test(l))).toBe(true);
     expect(labels.some((l) => /^project:#[0-9a-f]{8}$/.test(l))).toBe(true);
-    expect(labels.some((l) => l.startsWith("memory:project"))).toBe(false);
+    expect(labels.some((l) => l.startsWith("memory:unknown#"))).toBe(false);
     expect(text).toContain("Required memory indexes");
-    expect(section(text, "Required memory indexes")).toContain("  memory:project: 2");
+    expect(section(text, "Required memory indexes")).toContain(`  ${indexes[0]!.label}: 2`);
+  });
+
+  it("AC31: changing current memory roots cannot regroup recorded indexes", () => {
+    const p = setup();
+    const a = path.join(scratch(), "a");
+    const b = path.join(scratch(), "b");
+    p.agents.lead!.memory = { project: a };
+    p.agents["fe-member"]!.memory = { project: b };
+    const runs = [mkRun("r1", row("r1", [`memory:${a}`, `memory:${b}`]))];
+    const before = buildContextAudit(p, runs);
+    p.agents["fe-member"]!.memory = { global: b };
+    const after = buildContextAudit(p, runs);
+    expect(after.requiredInjections).toEqual(before.requiredInjections);
+    expect(after.requiredInjections?.map((i) => i.count)).toEqual([1, 1]);
+    expect(section(formatContextAudit(after), "Required memory indexes")).toEqual(
+      section(formatContextAudit(before), "Required memory indexes"),
+    );
   });
 });
 
@@ -311,4 +326,16 @@ describe("current prompt file diagnostics", () => {
     expect(formatContextAudit(r)).toContain(`lead: ${bytes(c)} B duplicated`);
     expect(formatContextAudit(r)).not.toContain("每次提交");
   });
+});
+
+it("reports only the captured scope even when the current scope changes", () => {
+  const p = setup();
+  const dir = path.join(scratch(), "confidential");
+  p.agents.lead!.memory = { global: dir };
+  const packet = JSON.parse(row("r1", ["memory:" + dir]));
+  packet.includedContext[0].memoryScope = "shared-project";
+  const run = () => buildContextAudit(p, [mkRun("r1", JSON.stringify(packet) + "\n")]);
+  expect(run().requiredInjections).toEqual([{ label: expect.stringMatching(/^memory:shared-project#[a-f0-9]{8}$/), count: 1 }]);
+  packet.includedContext[0].memoryScope = dir;
+  expect(run().requiredInjections).toEqual([{ label: expect.stringMatching(/^memory:unknown#[a-f0-9]{8}$/), count: 1 }]);
 });

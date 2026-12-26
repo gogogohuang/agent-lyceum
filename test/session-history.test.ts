@@ -113,6 +113,58 @@ const result = {
   usage: { inputTokens: 8, cacheReadTokens: 2, cacheWriteTokens: 0, outputTokens: 3 },
 };
 
+it("keeps the rejected resume projection separate from handoff bytes and measured occupancy", () => {
+  const handoff = {
+    ...plan, decision: "handoff", previous: "a".repeat(64),
+    resumeBudget: { tokens: 61000, projected: 70200, promptBytes: 5104, text: "secret resume" },
+    budget: { tokens: 61000, projected: 73096, promptBytes: 8000, text: "secret handoff" },
+  };
+  const sample = { ...result, cache_phase: "rotation", context_tokens: 7000, context_window: 100000 };
+  const report = historyFor([handoff, sample]);
+  expect(report.timeline).toMatchObject([{
+    before: 61000, projected: 70200, after: 7000, plannedPromptBytes: 5104, actualPromptBytes: 8000,
+  }]);
+  expect(report.peak).toBe(7000);
+  expect(JSON.stringify(report)).not.toContain("secret");
+});
+
+it("keeps disputed plan measurements unknown across replays", () => {
+  const first = { ...plan, budget: { tokens: 0, projected: 50 } };
+  for (const phase of [undefined, "other"]) {
+    const other = { ...plan, phase, budget: { tokens: 10, projected: 50 } };
+    for (const copies of [[first, other, first], [other, first, other]]) {
+      const report = historyFor([...copies, result]);
+      expect(report.incomplete).toBe(true);
+      expect(report.timeline).toMatchObject([{ before: null, projected: 50 }]);
+    }
+  }
+  const partial = historyFor([{ ...plan, budget: { tokens: 0 } }, { ...plan, budget: { projected: 50 } }, result]);
+  expect(partial.timeline).toMatchObject([{ before: null, projected: null }]);
+});
+
+it("never pairs context tokens and windows across snapshots or attempts", () => {
+  const tokens = { ...result, context_tokens: 80 };
+  const windowOnly = { ...result, context_window: 100 };
+  const report = historyFor([
+    plan, tokens, windowOnly, tokens,
+    { ...plan, attempt: "b" }, { ...tokens, attempt: "b" },
+    { ...plan, attempt: "c" }, { ...windowOnly, attempt: "c" },
+  ]);
+  expect(report).toMatchObject({ attempts: 3, measured: 0, coverage: 0, peak: null });
+});
+
+it("counts measured zero once per attempt including a failed call and its retry", () => {
+  const sample = { ...result, context_tokens: 0, context_window: 100 };
+  const failed = { ...sample, ok: false };
+  const report = historyFor([
+    plan, failed, failed,
+    { ...plan, attempt: "b" }, { ...sample, attempt: "b" },
+    { ...plan, agent: "dev--2" }, { ...sample, agent: "dev--2" },
+    { ...plan, attempt: "c" }, { ...sample, attempt: "c", context_tokens: 101 },
+  ]);
+  expect(report).toMatchObject({ attempts: 4, measured: 3, coverage: 0.75, peak: 0 });
+});
+
 it.each(["codex", "claude-code"])("requires consistent per-attempt accounting for %s cache rates", (runtime) => {
   const usage = { ...result.usage, cacheWriteTokens: 2 };
   const sample = { ...result, usage };

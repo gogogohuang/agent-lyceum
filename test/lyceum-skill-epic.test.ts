@@ -3,9 +3,9 @@ import { inventory, reconcile } from "../skills/lyceum/scripts/epic.mjs";
 const head = "a".repeat(40);
 const issue = (number: number, children: unknown[] = []) => ({ number, body: "- [ ] feature\n- [x] tests", children });
 const root = issue(1, [issue(2, [issue(4)]), issue(3)]);
-function evidence() {
+function evidence(tree = root) {
   return {
-    issues: inventory(root).map(
+    issues: inventory(tree).map(
       (i: { number: number; version: string; criteria: { id: string; condition: string }[] }) => ({
         number: i.number,
         version: i.version,
@@ -35,6 +35,35 @@ it("reconciles every ticket including nested children exactly once", () => {
   ]);
   expect(r.complete).toBe(true);
   expect(r.counts).toEqual({ total: 8, pass: 8, fail: 0, unknown: 0 });
+});
+it("counts a removed subtree as unknown with or without old evidence", () => {
+  const current = issue(1, [issue(3)]);
+  const e = evidence(current);
+  for (const packets of [[], evidence().issues.slice(1, 3)]) {
+    const r = reconcile(root, current, { issues: [...e.issues, ...packets] }, head);
+    expect(r.issues.slice(2)).toMatchObject([
+      { number: 2, parent: 1, counts: { unknown: 2 } },
+      { number: 4, parent: 2, counts: { unknown: 2 } },
+    ]);
+    expect(r.counts).toEqual({ total: 8, pass: 4, fail: 0, unknown: 4 });
+    expect(r.complete).toBe(false);
+  }
+});
+it("requires fresh evidence for a reparented child and counts it once", () => {
+  const current = issue(1, [issue(2), issue(3, [issue(4)])]);
+  const e = evidence(current);
+  const r = reconcile(root, current, e, head);
+  expect(r.issues[3]).toMatchObject({ number: 4, parent: 3, change: "changed" });
+  expect(r.counts.total).toBe(8);
+  expect(r.complete).toBe(true);
+  e.issues[3] = evidence().issues[2];
+  expect(reconcile(root, current, e, head).counts.unknown).toBe(2);
+});
+it("does not resolve a dependency against a retained missing ticket", () => {
+  const current = issue(1, [issue(2, [issue(4)])]);
+  const r = reconcile(root, current, evidence(current), head);
+  expect(r.issues[2]).toMatchObject({ number: 4, dependencies: [2, 3], counts: { unknown: 2 } });
+  expect(r.counts).toMatchObject({ total: 8, unknown: 4 });
 });
 it("retains missing tickets and detects changed scope, absent criteria or duplicate IDs", () => {
   const e = evidence();

@@ -35,7 +35,11 @@ export function assess(contract, report, changed) {
     const observed = text(r?.observed) ? r.observed : null;
     const evidence = strings(r?.evidence) ? r.evidence : [];
     const verdict =
-      r?.verdict === "fail" ? "fail" : r?.verdict === "pass" && observed && evidence.length ? "pass" : "unknown";
+      r?.verdict === "fail"
+        ? "fail"
+        : r?.verdict === "pass" && r.expected === expected && observed && evidence.length
+          ? "pass"
+          : "unknown";
     return { id, expected, observed, evidence, verdict };
   });
   const verdict =

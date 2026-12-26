@@ -81,6 +81,29 @@ it.each([
   expect(checkCheckpoint(root, data, ref, "abc", "def")).toBe(tree ? "verified" : "unknown");
 });
 
+it("rejects a retry over malformed UTF-8 without disturbing the prior attempt", () => {
+  fs.mkdirSync(root, { recursive: true });
+  const data = {
+    run: "r", agent: "dev", task: "goal", grants: "permission", cwd: "dir",
+    round: 1, attempt: "a", phase: "after" as const, head: "abc", tree: "def", messages: [],
+  };
+  const prior = checkpoint(root, data);
+  const retry = { ...data, attempt: "b", head: "\uFFFD" };
+  const ref = checkpoint(root, retry);
+  const base = path.join(root, "session-checkpoints");
+  const file = path.join(base, fs.readdirSync(base)[0]!, ref.key + ".json");
+  const original = fs.readFileSync(file);
+  const offset = original.indexOf(retry.head);
+  expect(offset).toBeGreaterThanOrEqual(0);
+  const malformed = Buffer.concat([original.subarray(0, offset), Buffer.from([0xff]), original.subarray(offset + 3)]);
+  expect(malformed.toString()).toBe(original.toString());
+  fs.writeFileSync(file, malformed);
+  expect(checkCheckpoint(root, retry, ref, retry.head, retry.tree)).toBe("invalid");
+  expect(() => checkpoint(root, retry)).toThrow(/conflict/);
+  expect(fs.readFileSync(file)).toEqual(malformed);
+  expect(checkCheckpoint(root, data, prior, data.head, data.tree)).toBe("verified");
+});
+
 // Recreates the state another publisher leaves between linkSync and unlinkSync.
 it.each([
   { name: "accepts the same snapshot once the other publisher unlinks", released: true, tree: "def", ok: true },

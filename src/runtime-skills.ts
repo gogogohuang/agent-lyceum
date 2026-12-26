@@ -90,7 +90,10 @@ export function runtimeSkills(input: {
     if (portable) roots.push({ ...root, portableNames: allowed });
     else roots.push(root);
     const selectedHere = new Set<string>();
-    const candidates = discoverSkills([root]);
+    // Apply exclusions to metadata before ranking or fixing Eval expectations.
+    // Recheck the resolved file at delivery in case its requirements changed.
+    const { loaded: candidates, excluded } = gateSkills(discoverSkills([root]), input.explicit ?? [], input.gate ?? {});
+    for (const { skill } of excluded) notes.push("gate denied: " + skill.name);
     for (const s of candidates)
       if (!catalogue.has(s.name) && (!portable || s.portable))
         catalogue.set(s.name, { name: s.name, summary: s.summary });

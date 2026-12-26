@@ -56,6 +56,54 @@ it("keeps expectations fixed under omission, substitution and early injection", 
   expect(r.missed).toEqual({ errors: 1, denominator: 2, rate: 0.5 });
   expect(r.unknown).toBeGreaterThan(0);
 });
+it("counts conflicting retries once as unknown and keeps agreed groups in either order", () => {
+  const loaded = example("1", before, "sql-a");
+  const omitted = example("1", before, "");
+  omitted.attempt = 2;
+  for (const rows of [[loaded, loaded, omitted], [omitted, loaded, loaded]]) {
+    const r = dailySkills([{ id: "r", rows, unreadable: 0 }]);
+    expect(r.cases).toHaveLength(1);
+    expect(r.cases[0]!.findings.map(f => f.result)).toEqual(["allowed", "unknown"]);
+    expect(r.wrong_load).toEqual({ errors: 0, denominator: 1, rate: 0 });
+    expect(r.unknownReasons).toEqual({ "conflicting assessments": 1 });
+    expect(r.unknown).toBe(1);
+    expect(r.coverage).toBe(0.5);
+  }
+});
+
+it("excludes unsupported loads but still counts an observed omission", () => {
+  const required = example("1", after, "sql-a");
+  const deferred = example("2", before, "sql-b");
+  required.skill_assessment![0]!.evidence = [];
+  deferred.skill_assessment![1]!.evidence = [];
+  const rows = [required, deferred, example("3", after, "")];
+  const r = dailySkills([{ id: "r", rows, unreadable: 0 }]);
+  expect(r.unknownReasons).toEqual({ "missing load evidence": 2 });
+  expect(r.missed).toEqual({ errors: 1, denominator: 1, rate: 1 });
+  expect(r.wrong_load).toEqual({ errors: 0, denominator: 1, rate: 0 });
+});
+
+it("counts incompatible expectations for one call as a single gap", () => {
+  const rows = [example("1", before, ""), example("1", after, "")];
+  const r = dailySkills([{ id: "r", rows, unreadable: 0 }]);
+  expect(r.unknownReasons).toEqual({ "conflicting expectations": 1 });
+  expect(r.unknown).toBe(1);
+  expect(r.coverage).toBe(0);
+});
+
+it("does not score orphan assessments or silently drop a missing group", () => {
+  const orphan = example("1", after, "sql-a");
+  Reflect.deleteProperty(orphan, "skill_expectation");
+  const partial = example("2", after, "");
+  partial.skill_assessment!.shift();
+  const r = dailySkills([{ id: "r", rows: [orphan, partial], unreadable: 0 }]);
+  expect(r.cases[0]!.findings).toEqual([]);
+  expect(r.missed).toEqual({ errors: 0, denominator: 0, rate: null });
+  expect(r.unknownReasons).toEqual({ "missing expectations": 1, "missing assessment": 1 });
+  expect(r.unknown).toBe(2);
+  expect(r.coverage).toBe(1 / 3);
+});
+
 it("never treats unseen cases as an error-free population", () => {
   const r = dailySkills([{ id: "r", rows: [], unreadable: 0 }]);
   expect(r.wrong_load.rate).toBeNull();

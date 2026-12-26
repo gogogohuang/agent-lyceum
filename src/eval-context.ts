@@ -98,33 +98,10 @@ function shortHash(s: string): string {
   return crypto.createHash("sha256").update(s).digest("hex").slice(0, 8);
 }
 
-/** resolved memory dir -> scope name, across every agent of the project. */
-function memoryScopes(project: ResolvedProject): Map<string, string> {
-  const scopes = new Map<string, string>();
-  for (const agent of Object.values(project.agents)) {
-    for (const root of memoryRetrievalRoots(agent)) if (!scopes.has(root.dir)) scopes.set(root.dir, root.scope);
-  }
-  return scopes;
-}
-
-/**
- * A path-free label for an injected context id. `memory:<abs dir>[#n]` (a required memory index) becomes
- * `memory:<scope>[#n]`, or `memory:other#<hash>` for a dir no agent has now. Any other id that looks like it holds a
- * path becomes `<source>:#<hash>`. Other ids (mail ids and the like) are kept.
- */
-function injectionLabel(
-  ref: { id: string; source: string },
-  scopes: Map<string, string>,
-  taskRoot: string,
-): { label: string; required: boolean } {
-  if (ref.id.startsWith("memory:")) {
-    const m = /^(.*?)(#\d+)?$/s.exec(ref.id.slice("memory:".length))!;
-    const dir = m[1] ?? "";
-    if (path.isAbsolute(dir) || /[\\/]/.test(dir)) {
-      const resolved = path.resolve(dir);
-      const scope = scopes.get(resolved) ?? (resolved.startsWith(taskRoot + path.sep) ? "task" : undefined);
-      return { label: scope ? `memory:${scope}${m[2] ?? ""}` : `memory:other#${shortHash(ref.id)}`, required: true };
-    }
+/** Use only the scope recorded at injection time. Distinguish indexes within one scope. */
+function injectionLabel(ref: { id: string; source: string; memoryScope?: string }): { label: string; required: boolean } {
+  if (ref.id.startsWith("memory:") && /[\\/]/.test(ref.id)) {
+    return { label: `memory:${ref.memoryScope ?? "unknown"}#${shortHash(ref.id)}`, required: true };
   }
   if (/[\\/~]/.test(ref.id)) return { label: `${ref.source}:#${shortHash(ref.id)}`, required: false };
   return { label: ref.id, required: false };
@@ -158,8 +135,6 @@ export function buildContextAudit(project: ResolvedProject, runs: EvalRun[]): Co
     });
   }
 
-  const scopes = memoryScopes(project);
-  const taskRoot = path.resolve(project.paths.taskMemory);
   const optional: { includedContext: { id: string }[] }[] = [];
   const required: { includedContext: { id: string }[] }[] = [];
   for (const run of runs) {
@@ -169,7 +144,7 @@ export function buildContextAudit(project: ResolvedProject, runs: EvalRun[]): Co
       const opt: { id: string }[] = [];
       const req: { id: string }[] = [];
       for (const ref of row.includedContext) {
-        const l = injectionLabel(ref, scopes, taskRoot);
+        const l = injectionLabel(ref);
         (l.required ? req : opt).push({ id: l.label });
       }
       optional.push({ includedContext: opt });
@@ -225,7 +200,7 @@ export function formatContextAudit(r: ContextAuditReport): string {
   lines.push("", `Injection frequency (top ${TOP_INJECTIONS} optional items, recorded includedContext only)`);
   if (r.wakesWithItems !== null) lines.push(`  wakes with includedContext: ${r.wakesWithItems}`);
   pushCounts(lines, r.injections, TOP_INJECTIONS);
-  lines.push("", "Required memory indexes (recorded samples only)");
+  lines.push("", "Required memory indexes (recorded samples only, scope unknown)");
   pushCounts(lines, r.requiredInjections, Number.POSITIVE_INFINITY);
   lines.push("", "per-source byte totals and context bytes before/after selection: run lyceum eval wakes", "");
   for(const {run,history:h} of r.sessions??[]) {

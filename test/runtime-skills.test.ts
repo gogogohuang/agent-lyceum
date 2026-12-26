@@ -126,6 +126,7 @@ it.each([
   expect(refused.sources).toEqual([]);
   expect(refused.notes).toContain("gate denied: slow-query");
   expect(shared(refused)).toEqual([]);
+  expect(refused.expected.groups.flatMap(g => g.ids)).not.toContain("skill:slow-query");
 
   const allowed = choose(runtime);
   expect(allowed.sources.map((s) => s.id)).toEqual(["skill:slow-query"]);
@@ -204,4 +205,13 @@ it("keeps implementation and downstream testing instructions out of the Team ins
   });
   expect(selection.sources.map(s => s.id)).toEqual(["skill:change-review"]);
   expect(selection.expected.groups.filter(g => g.mode === "required").map(g => g.ids)).toEqual([["skill:change-review"]]);
+});
+
+it("does not let a plan-excluded candidate cause a tie or a false missed skill", () => {
+  const denied = install(".agents", "sql-a", "DENIED");
+  install(".agents", "sql-b", "ALLOWED");
+  const result = choose("codex", undefined, undefined, path.join(denied, "SKILL.md"));
+  expect(result.sources.map(s => s.id)).toEqual(["skill:sql-b"]);
+  expect(result.expected.groups.find(g => g.basis === "query evidence")?.ids).toEqual(["skill:sql-b"]);
+  expect(result.notes).toContain("gate denied: sql-a");
 });

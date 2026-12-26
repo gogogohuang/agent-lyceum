@@ -119,7 +119,9 @@ export function assessSkills(call: ContextCall, plan: Expected) {
   });
 }
 export function dailySkills(records: { id: string; rows: ContextCall[]; unreadable: number }[]) {
-  const seen = new Set<string>();
+  const wakes = new Map<string, { id: string; copies: ContextCall[] }>();
+  const groupKey = (g: { mode: string; basis: string; ids: string[] }) =>
+    JSON.stringify([g.mode, g.basis, [...g.ids].sort()]);
   // Count each reason once per unknown finding. Multiple causes can coexist.
   const unknownReasons: Record<string, number> = {};
   function count(reason: string, n = 1) {
@@ -128,17 +130,25 @@ export function dailySkills(records: { id: string; rows: ContextCall[]; unreadab
   for (const r of records) {
     if (r.unreadable) count("unreadable record", r.unreadable);
     if (!r.rows.length) count("missing records");
+    for (const c of r.rows) {
+      if (c.purpose !== "wake") continue;
+      const key = JSON.stringify([r.id, c.call]);
+      const wake = wakes.get(key);
+      if (wake) wake.copies.push(c);
+      else wakes.set(key, { id: r.id, copies: [c] });
+    }
   }
-  const cases = records.flatMap(({ id, rows }) =>
-    rows.flatMap((c) => {
-      const key = JSON.stringify([id, c.call]);
-      if (seen.has(key) || c.purpose !== "wake") return [];
-      seen.add(key);
-      const gap = !c.skill_expectation
-        ? "missing expectations"
-        : !c.skill_assessment?.length
-          ? "no assessable candidates"
-          : undefined;
+  const cases = Array.from(
+    wakes.values(),
+    ({ id, copies }) => {
+      const c = copies[0]!;
+      const groups = c.skill_expectation?.groups ?? [];
+      const planKey = (items: Group[]) => JSON.stringify(items.map(groupKey).sort());
+      let gap: string | undefined;
+      if (copies.some(row => !row.skill_expectation)) gap = "missing expectations";
+      else if (copies.some(row => row !== c && planKey(row.skill_expectation!.groups) !== planKey(groups)))
+        gap = "conflicting expectations";
+      else if (!groups.length || copies.every(row => !row.skill_assessment?.length)) gap = "no assessable candidates";
       if (gap) count(gap);
       const sent = c.sources
         .filter((s) => s.id.startsWith("skill:"))
@@ -147,7 +157,30 @@ export function dailySkills(records: { id: string; rows: ContextCall[]; unreadab
         .flatMap((e) => e.sources)
         .filter((s) => s.id.startsWith("skill:"))
         .map(({ id, scope, version, returned, authorized }) => ({ id, scope, version, returned, authorized }));
-      const findings = (c.skill_assessment ?? []).map((f) => {
+      // Match by expectation, since retry rows can list findings in a different order.
+      const assessments = copies.map(row => {
+        const index = new Map<string, NonNullable<ContextCall["skill_assessment"]>>();
+        for (const item of row.skill_assessment ?? []) {
+          const key = groupKey(item);
+          const items = index.get(key);
+          if (items) items.push(item);
+          else index.set(key, [item]);
+        }
+        return index;
+      });
+      const findings = (gap ? [] : groups).map((group) => {
+        const key = groupKey(group);
+        const matches = assessments.flatMap(index => index.get(key) ?? []);
+        const f = matches[0];
+        function unknown(reason: string) {
+          count(reason);
+          return { ...group, actual: "unknown", result: "unknown" as const, evidence: [], reasons: [reason] };
+        }
+        if (!f || assessments.some(index => !index.has(key))) return unknown("missing assessment");
+        if (matches.some(item => item.result !== f.result)) return unknown("conflicting assessments");
+        if ((f.result === "satisfied" || f.result === "wrong_load") &&
+            matches.some(item => !item.evidence.some(e => group.ids.includes(e.id))))
+          return unknown("missing load evidence");
         const reasons: string[] = [];
         if (f.result !== "unknown") return { ...f, reasons };
         if (f.mode === "unknown")
@@ -166,29 +199,27 @@ export function dailySkills(records: { id: string; rows: ContextCall[]; unreadab
         for (const reason of reasons) count(reason);
         return { ...f, reasons };
       });
-      return [
-        {
-          run: id,
-          call: c.call,
-          agent: c.agent,
-          runtime: c.runtime,
-          phase: c.phase,
-          round: c.round,
-          attempt: c.attempt,
-          role: c.skill_expectation?.role,
-          expected: c.skill_expectation?.groups,
-          rules: c.skill_expectation?.version,
-          at: c.skill_expectation?.at,
-          request_sha256: c.request_sha256,
-          incomplete: c.incomplete,
-          lookupCoverage: c.runtime_lookups.coverage,
-          sent,
-          lookups,
-          findings,
-          gap,
-        },
-      ];
-    }),
+      return {
+        run: id,
+        call: c.call,
+        agent: c.agent,
+        runtime: c.runtime,
+        phase: c.phase,
+        round: c.round,
+        attempt: c.attempt,
+        role: c.skill_expectation?.role,
+        expected: c.skill_expectation?.groups,
+        rules: c.skill_expectation?.version,
+        at: c.skill_expectation?.at,
+        request_sha256: c.request_sha256,
+        incomplete: c.incomplete,
+        lookupCoverage: c.runtime_lookups.coverage,
+        sent,
+        lookups,
+        findings,
+        gap,
+      };
+    },
   );
   const findings = cases.flatMap((c) => c.findings);
   function rate(error: string, modes: string[]) {

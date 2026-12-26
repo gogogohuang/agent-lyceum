@@ -26,6 +26,8 @@ type Row = {
   after: number | null;
   window: number | null;
   projected: number | null;
+  plannedPromptBytes: number | null;
+  actualPromptBytes: number | null;
   checkpointBytes: number | null;
   recovery: string;
   completed: boolean | null;
@@ -49,6 +51,7 @@ export function sessionHistory(dir: string) {
       let e: Record<string, unknown> & {
         event: string;
         budget?: Record<string, unknown>;
+        resumeBudget?: Record<string, unknown>;
         prefix?: Record<string, unknown>;
         usage?: Record<string, unknown>;
       };
@@ -71,12 +74,19 @@ export function sessionHistory(dir: string) {
         continue;
       }
       const key = agent + "/" + attempt;
-      const event = e.event === "session_result"
-        ? key + "/session_result"
+      const snapshot = e.event === "session_result" || e.event === "session_plan";
+      const event = snapshot
+        ? key + "/" + e.event
         : key + "/" + e.event + "/" + label(e.phase) + "/" + (e.event === "prompt_prefix" ? e.call : "");
       const repeated = seen.has(event);
-      if (repeated && e.event !== "session_result") continue;
+      if (repeated && !snapshot) continue;
       seen.add(event);
+      // Keep only evidence shared by all copies of an attempt snapshot.
+      function agree<T>(prior: T, next: T, unknown: T): T {
+        if (!repeated || prior === next) return next;
+        incomplete = true;
+        return unknown;
+      }
       const row: Row = rows.get(key) ?? {
         agent,
         attempt,
@@ -97,6 +107,8 @@ export function sessionHistory(dir: string) {
         after: null,
         window: null,
         projected: null,
+        plannedPromptBytes: null,
+        actualPromptBytes: null,
         checkpointBytes: null,
         recovery: "unknown",
         completed: null,
@@ -115,20 +127,17 @@ export function sessionHistory(dir: string) {
         )
           row.prefixes.push({ call: e.call, bytes: count(p.bytes)!, version: 1, sha256: p.sha256 });
       } else if (e.event === "session_plan") {
-        row.runtime = label(e.runtime);
-        row.decision = label(e.decision);
-        row.reason = label(e.reason);
-        row.previous = short(e.previous);
-        row.before = count(e.budget?.tokens);
-        row.projected = count(e.budget?.projected);
+        row.runtime = agree(row.runtime, label(e.runtime), "unknown");
+        row.decision = agree(row.decision, label(e.decision), "unknown");
+        row.reason = agree(row.reason, label(e.reason), "unknown");
+        row.previous = agree(row.previous, short(e.previous), null);
+        // A rejected resume projects the old session. The replacement prompt starts a new one.
+        const planned = e.resumeBudget ?? e.budget;
+        row.before = agree(row.before, count(planned?.tokens), null);
+        row.projected = agree(row.projected, count(planned?.projected), null);
+        row.plannedPromptBytes = agree(row.plannedPromptBytes, count(planned?.promptBytes), null);
+        row.actualPromptBytes = agree(row.actualPromptBytes, count(e.budget?.promptBytes), null);
       } else if (e.event === "session_result") {
-        // Results are attempt snapshots. Keep only evidence shared by all copies,
-        // so a later replay cannot restore a disputed value or splice partial totals.
-        function agree<T>(prior: T, next: T, unknown: T): T {
-          if (!repeated || prior === next) return next;
-          incomplete = true;
-          return unknown;
-        }
         row.after = agree(row.after, count(e.context_tokens), null);
         row.window = agree(row.window, count(e.context_window), null);
         row.session = agree(row.session, short(e.session), null);

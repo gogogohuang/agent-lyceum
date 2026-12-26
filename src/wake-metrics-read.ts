@@ -370,7 +370,11 @@ function parseContextItemRefs(v: unknown): WakeContextItemRef[] | undefined {
     const r = el as Record<string, unknown>;
     if (typeof r.id !== "string" || r.id.length < 1 || r.id.length > 1024) return undefined;
     if (!(PROMPT_SOURCES as readonly string[]).includes(r.source as string)) return undefined;
-    out.push({ id: r.id, source: r.source as PromptSource });
+    const ref: WakeContextItemRef = { id: r.id, source: r.source as PromptSource };
+    const scope = r.memoryScope;
+    if (ref.source === "memory" && (scope === "global" || scope === "project" || scope === "task" ||
+      scope === "shared-global" || scope === "shared-project")) ref.memoryScope = scope;
+    out.push(ref);
   }
   return out;
 }

@@ -61,19 +61,25 @@ export function reconcile(previous, current, evidence, head) {
   const gaps = [],
     issues = [];
   const packets = rows(evidence?.issues);
-  for (const issue of fresh) {
+  // Keep the last known criteria for every missing descendant in the matrix.
+  const currentNumbers = new Set(fresh.map((x) => x.number));
+  const missing = old.filter((prior) => !currentNumbers.has(prior.number));
+  for (const issue of [...fresh, ...missing]) {
     const { number, version, parent } = issue;
     const prior = old.find((x) => x.number === number);
-    const change = !prior ? "added" : prior.version !== version ? "changed" : "unchanged";
+    const removed = !currentNumbers.has(number);
+    const change = !prior ? "added" : removed || prior.version !== version ? "changed" : "unchanged";
     const matches = packets.filter((x) => x?.number === number);
     const packet = matches.length === 1 ? matches[0] : null;
     const dependencies = packet?.dependencies;
     const scoped =
+      !removed &&
       packet?.version === version &&
       packet.scopeConfirmed === true &&
       Array.isArray(dependencies) &&
-      dependencies.every((n) => Number.isSafeInteger(n) && n !== number && fresh.some((x) => x.number === n));
-    if (!scoped) gaps.push("#" + number + " missing, duplicate, stale or unresolved scope");
+      dependencies.every((n) => Number.isSafeInteger(n) && n !== number && currentNumbers.has(n));
+    if (removed) gaps.push("Reconcile removed or unexpected #" + number);
+    else if (!scoped) gaps.push("#" + number + " missing, duplicate, stale or unresolved scope");
     const expected = [...issue.criteria];
     if (packet?.additional != null && !Array.isArray(packet.additional))
       gaps.push("#" + number + " invalid additional criterion");
@@ -115,8 +121,8 @@ export function reconcile(previous, current, evidence, head) {
     });
     issues.push({ number, parent, change, version, dependencies, criteria, counts: stats(criteria) });
   }
-  for (const node of [...old, ...packets])
-    if (!fresh.some((x) => x.number === node?.number)) gaps.push("Reconcile removed or unexpected #" + node?.number);
+  for (const node of packets)
+    if (!issues.some((x) => x.number === node?.number)) gaps.push("Reconcile removed or unexpected #" + node?.number);
   const counts = stats(issues.flatMap((i) => i.criteria));
   return {
     head,

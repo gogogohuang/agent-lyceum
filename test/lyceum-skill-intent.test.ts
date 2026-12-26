@@ -18,7 +18,8 @@ const spec = {
 };
 const checks = spec.criteria.map((c) => ({
   id: c.id,
-  observed: c.expected,
+  expected: c.expected,
+  observed: c.id === "A" ? "Email stayed visible after timeout" : "Password field was empty after timeout",
   evidence: ["timeout regression"],
   verdict: "pass",
 }));
@@ -39,6 +40,14 @@ it("requires original criteria even after tests and reviewer pass", () => {
     "login2/extra",
   ]);
   expect(assess(spec, report, ["login/form"]).verdict).toBe("pass");
+});
+it("requires the exact current expectation even when the ID matches", () => {
+  const { expected, ...missing } = checks[1];
+  for (const check of [missing, { ...missing, expected: "password masked" }, { ...missing, expected: expected + " " }]) {
+    const result = assess(spec, { ...report, checks: [checks[0], check] }, []);
+    expect(result.results[1].verdict).toBe("unknown");
+    expect(result.verdict).toBe("unknown");
+  }
 });
 it.each(["login/../outside", "login/./providers/oauth", "login//providers/oauth", "login/..\\outside"])(
   "fails closed for a noncanonical changed path %s",

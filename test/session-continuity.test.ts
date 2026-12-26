@@ -203,6 +203,24 @@ describe.each(["claude-code", "codex"] as const)("continuing a session across ma
     expect(r.state().wakes.filter((w) => w.agent === FE)).toMatchObject([{ context_tokens: 200_000, context_window: WINDOW }, { session: "resumed" }, { session: "resumed" }]);
   });
 
+  it("counts the rendered continuation and retry even with no optional skill allowance", async () => {
+    const bytes: number[] = [];
+    const r = await team(on({
+      jobs: 2,
+      edit: (p) => {
+        p.dispatcher.max_optional_bytes = 0;
+        p.agents[FE]!.resume = true;
+      },
+      member: (n, i) => {
+        bytes.push(Buffer.byteLength(i.systemPrompt) + Buffer.byteLength(i.userPrompt));
+        return n === 1 ? { ok: false, error: "逾時", kind: "timeout", contextTokens: 210_000, contextWindow: WINDOW } : undefined;
+      },
+    }));
+    expect(ids(r.of(FE))).toEqual([undefined, "fe-member-s0", "fe-member-s0"]);
+    const plans = events(r.runDir, "session_plan").filter(e => e.agent === FE);
+    expect(plans.map(e => e.budget.promptBytes)).toEqual(bytes);
+  });
+
   it.each([
     [true, true, [undefined, "fe-member-s0", "fe-member-s0"]],
     [true, false, [undefined, "fe-member-s0", undefined]],
