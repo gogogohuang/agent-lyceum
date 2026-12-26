@@ -103,7 +103,7 @@ export async function cliJson(ctx, args) {
   try {
     return JSON.parse(r.stdout);
   } catch {
-    const next = ["Check project registration and run doctor with the same home."];
+    const next = ['Ask the Lyceum Skill "Check this project’s registration and setup in the same Lyceum home."'];
     if (/is not registered in/.test(r.stderr)) refuse("not_registered", "Project not registered in this home.", { next });
     return refuse("cli_failed", `${args[0]} returned invalid JSON (exit ${r.code}).`, { next });
   }
@@ -189,6 +189,8 @@ export async function resolveProject(ctx, named) {
   return { dir: found.dir, git_root: git?.top ?? null, warnings };
 }
 
+const checkSetup = (ctx) => `Ask the Lyceum Skill "Check the setup for project ${ctx.project} in the same Lyceum home."`;
+
 /** The members of the project and how `run` would start: Solo with one member, or the Team. */
 export async function readMembers(ctx) {
   await requireOptions(ctx, "doctor", ["--project", "--resolved", "--json"]);
@@ -196,7 +198,7 @@ export async function readMembers(ctx) {
   try {
     ({ values } = await cliJson(ctx, ["doctor", "--resolved", "--json", "-p", ctx.project]));
   } catch (e) {
-    if (e.code === "cli_failed") refuse("config_invalid", e.message, { next: [`Fix the configuration, then check it with: agent-lyceum doctor -p ${ctx.project}`] });
+    if (e.code === "cli_failed") refuse("config_invalid", e.message, { next: [`Fix the configuration. ${checkSetup(ctx)}`] });
     throw e;
   }
   if (!values || typeof values !== "object") refuse("config_invalid", "Missing resolved settings.");
@@ -217,16 +219,15 @@ export async function checkReady(ctx, members, agent) {
   for (const member of members) runtimes.add(member.runtime);
   const errors = (report.checks ?? []).filter((c) => c.level === "error");
   const say = (list) => list.map((c) => `${c.subject}: ${c.message}`).join("\n");
-  const doctor = `Check again with: agent-lyceum doctor -p ${ctx.project}`;
 
   const access = errors.filter((c) => c.subject === "runtime_access");
   if (access.some((c) => c.message.includes("set runtime_access"))) {
     refuse("consent_required", say(access), { next: ["Tell the user what agents can read and which providers receive data; change runtime_access only after they agree (references/setup.md)."] });
   }
   const missing = errors.filter((c) => runtimes.has(c.subject) && (needed == null || c.subject === needed));
-  if (missing.length) refuse("runtime_missing", say(missing), { next: ["Install and log in to the runtime, or choose a member that runs on another one.", doctor] });
+  if (missing.length) refuse("runtime_missing", say(missing), { next: ["Install and log in to the runtime, or choose a member that runs on another one.", checkSetup(ctx)] });
   const config = errors.filter((c) => ["config", "runtime_access"].includes(c.subject));
-  if (config.length) refuse("config_invalid", say(config), { next: [doctor] });
+  if (config.length) refuse("config_invalid", say(config), { next: [checkSetup(ctx)] });
   return errors.length ? [say(errors)] : [];
 }
 

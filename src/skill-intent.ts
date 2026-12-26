@@ -1,11 +1,25 @@
 // Evidence constraints apply even when a keyword or role hint matched.
 const perf = /效能|速度|載入緩慢|回應太慢|頁面很慢|latency|performance|load time|slow (?:login|page)/i;
-const query = /慢(?:速)?查詢|查詢耗時|查詢計畫|查詢瓶頸|slow quer|query plan|database query latency|SQL trace/i;
-const negatedSlowQuery = /(?:無|沒有(?:發現|觀察到)?|未發現|未觀察到)\s*慢(?:速)?查詢|\b(?:no|without)\s+(?:any\s+)?slow quer(?:y|ies)\b/gi;
+const query = /查詢耗時|查詢計畫|查詢瓶頸|query plan|database query latency|SQL trace|診斷\s*SQL|SQL\s*診斷|\bdiagnose\s+(?:the\s+)?SQL\b|\bSQL diagnostics?\b/i;
+const slowQuery = /慢(?:速)?查詢|\bslow quer(?:y|ies)\b/gi;
+const uncertainZh = /(?:無|沒有(?:發現|觀察到)?|未發現|未觀察到|排除(?:了)?|排查|是否|若|如果|假設性?|可能|疑似)(?:有|存在|出現|發現|是|的)?\s*$/;
+const uncertainEn = /\b(?:no|without|if|whether|possible|potential|hypothetical|suspected|check for|look for|investigate|rule[ds]? out)\s+(?:there (?:is|are) |we (?:find|see) )?(?:a |any |the )?$/i;
+const uncertainAfter = /^\s*(?:(?:已經?)?(?:被)?排除|待排查|(?:has been |have been |was |were |is |are )?(?:ruled out|unconfirmed|suspected|pending investigation)\b)/i;
+
+function hasSlowQuery(task: string) {
+  // Qualify each mention separately so a later trace can confirm it.
+  for (const match of task.matchAll(slowQuery)) {
+    const before = task.slice(Math.max(0, match.index - 128), match.index);
+    if (uncertainZh.test(before) || uncertainEn.test(before)) continue;
+    if (!uncertainAfter.test(task.slice(match.index + match[0].length))) return true;
+  }
+  return false;
+}
+
 const database = /\bsql\b|database quer|資料庫查詢|慢查詢|索引診斷/i;
 export function intentFit(task: string, description: string) {
   if (database.test(description)) {
-    if (query.test(task.replace(negatedSlowQuery, " "))) return "evidence";
+    if (query.test(task) || hasSlowQuery(task)) return "evidence";
     if (perf.test(task)) return "defer";
   }
   if (

@@ -74,6 +74,8 @@ export async function needFlags(ctx, sub, flags) {
   }
 }
 
+const checkSetup = (ctx) => `Ask the Lyceum Skill "Check the setup for ${ctx.project ? `project ${ctx.project}` : "this project"} in the same Lyceum home."`;
+
 /** What the CLI's error text means. The text is the only thing it gives on a failure. */
 async function cliError(ctx, r) {
   const text = lastLines(r.stderr) || `exit ${r.code}`;
@@ -84,7 +86,7 @@ async function cliError(ctx, r) {
   }
   if (/matches several runs/.test(text)) return new Refusal("ambiguous_run", "Several runs match.", ["Pass the full run id with --run.", "status.mjs list"]);
   if (/Run ".*" not found/s.test(text)) return new Refusal("run_not_found", "The requested run was not found.", ["Check the id: status.mjs list", "A run of another project or home needs --project or --home."]);
-  return new Refusal("cli_failed", "The status query failed.", ["Check the setup: agent-lyceum doctor"]);
+  return new Refusal("cli_failed", "The status query failed.", [checkSetup(ctx)]);
 }
 
 const unreadable = (what) => new Refusal("source_unreadable", `${what} could not be read, so nothing is known about the run.`, ["Try again.", "Check the version of the CLI: 0.84.0 or newer is expected."]);
@@ -257,7 +259,7 @@ function nextSteps(ctx, run, delivery) {
     case "agent_failed":
     case "failed":
     case "lead_failed":
-      return [step("Fix the cause first (login, model, quota or timeout).", cli("doctor")), resume("Then continue the same run.")];
+      return [step(`${checkSetup(ctx)} Fix the cause first (login, model, quota or timeout).`), resume("Then continue the same run.")];
     case "max_rounds":
       return [resume("Continue with a higher round limit for this run.", "--max-rounds", "<n>")];
     case "wake_limit":
@@ -300,7 +302,7 @@ function nextSteps(ctx, run, delivery) {
     case "gate_passed":
       return [step("Report it. Merging, pushing and opening a pull request each need the user's own request.")];
     default:
-      return [step("Read the detail and decide with the user."), step("Check the setup.", cli("doctor"))];
+      return [step("Read the detail and decide with the user."), step(checkSetup(ctx))];
   }
 }
 
@@ -495,7 +497,7 @@ async function webCheck(ctx, wanted, base, get) {
     return out;
   }
   if (frame.error) {
-    note("project_unreadable", "The page cannot read the project.", [...ctx.cli.command, "--home", ctx.home, "doctor", "-p", ctx.project]);
+    note("project_unreadable", `The page cannot read the project. ${checkSetup(ctx)}`);
     return out;
   }
   const shown = frame.runs?.[run.run_id]?.run ?? (frame.report?.run?.run_id === run.run_id ? frame.report.run : undefined);

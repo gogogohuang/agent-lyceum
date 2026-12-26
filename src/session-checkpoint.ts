@@ -61,7 +61,13 @@ export function checkpoint(root: string, i: Snapshot) {
       fs.linkSync(temp, target);
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
-      const existing = readRegularFileCappedNoFollow(target, limit, { singleLink: true });
+      // A concurrent publisher briefly holds two links, between linkSync and
+      // unlinkSync. Wait for it (briefly, up to 31 ms) instead of accepting two links.
+      let existing = readRegularFileCappedNoFollow(target, limit, { singleLink: true });
+      for (let delay = 1; !existing.ok && existing.reason === "link_count" && delay <= 16; delay *= 2) {
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delay);
+        existing = readRegularFileCappedNoFollow(target, limit, { singleLink: true });
+      }
       if (!existing.ok || existing.truncated || existing.buf.toString() !== content) throw Error("Checkpoint conflict");
     }
   } finally {

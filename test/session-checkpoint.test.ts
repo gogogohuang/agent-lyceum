@@ -1,4 +1,4 @@
-import { it, expect, afterEach } from "vitest";
+import { it, expect, afterEach, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -39,4 +39,49 @@ it("binds each evidence reference to one attempt, workspace, task, grant and ins
   fs.writeFileSync(file, "{");
   expect(checkCheckpoint(root, data, ref, "abc", "def")).toBe("invalid");
   expect(checkCheckpoint(root, data, next, "abc", "def")).toBe("verified");
+});
+
+// Recreates the state another publisher leaves between linkSync and unlinkSync.
+it.each([
+  { name: "accepts the same snapshot once the other publisher unlinks", released: true, tree: "def", ok: true },
+  { name: "rejects a different snapshot after the other publisher unlinks", released: true, tree: "other", ok: false },
+  { name: "rejects a target that keeps a second link", released: false, tree: "def", ok: false },
+])("concurrent publish: $name", ({ released, tree, ok }) => {
+  fs.mkdirSync(root, { recursive: true });
+  const data = {
+    run: "r",
+    agent: "dev",
+    task: "goal",
+    grants: "permission",
+    cwd: "dir",
+    round: 1,
+    attempt: "a",
+    phase: "after" as const,
+    head: "abc",
+    tree: "def",
+    messages: [],
+  };
+  const ref = checkpoint(root, data);
+  const base = path.join(root, "session-checkpoints");
+  const dir = path.join(base, fs.readdirSync(base)[0]!);
+  const target = path.join(dir, ref.key + ".json");
+  const pending = path.join(dir, "other-publisher.tmp");
+  const original = fs.readFileSync(target, "utf8");
+  fs.linkSync(target, pending);
+  // The other publisher finishes, or never does, while this one waits.
+  const wait = vi.spyOn(Atomics, "wait").mockImplementation(() => {
+    if (released) fs.rmSync(pending, { force: true });
+    return "timed-out";
+  });
+  try {
+    const retry = () => checkpoint(root, { ...data, tree });
+    if (ok) expect(retry()).toEqual(ref);
+    else expect(retry).toThrow(/conflict/);
+    expect(wait).toHaveBeenCalled();
+  } finally {
+    wait.mockRestore();
+  }
+  expect(fs.readFileSync(target, "utf8")).toBe(original);
+  expect(fs.statSync(target).nlink).toBe(released ? 1 : 2);
+  expect(fs.readdirSync(dir).length).toBe(released ? 1 : 2);
 });

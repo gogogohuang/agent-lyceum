@@ -77,6 +77,9 @@ describe("status show: what a run is doing (C-AC1)", () => {
     const d = show(make(states.failed)).out.data;
     expect(d.delivery).toMatchObject({ state: "stopped", reason: "agent_failed" });
     expect(d.blockers[0]).toMatchObject({ reason: "agent_failed", detail: expect.stringContaining("Invalid API key") });
+    expect(d.next[0]).toEqual({ text: expect.stringContaining("Ask the Lyceum Skill"), starts_agents: false, needs_consent: false });
+    expect(JSON.stringify(d.next)).not.toMatch(/\bdoctor\b/i);
+    expect(d.next[1]).toMatchObject({ command: expect.arrayContaining(["resume", RUN_ID]), starts_agents: true, needs_consent: true });
   });
 
   it("completed with a passing gate: deliverable, and each result names its source", async () => {
@@ -265,6 +268,10 @@ describe("status list and gate, choosing the run, and errors", () => {
     const r = show(t);
     expect(r).toMatchObject({ code: 1, out: { ok: false, home: t.fx.env.home, error: { code } } });
     expect(r.out.error!.next.length).toBeGreaterThan(0);
+    if (code === "cli_failed") {
+      expect(r.out.error!.next.join(" ")).toContain("Ask the Lyceum Skill");
+      expect(r.out.error!.next.join(" ")).not.toMatch(/\bdoctor\b/i);
+    }
   });
 
   it("a missing CLI, and a CLI without --version", () => {
@@ -397,6 +404,18 @@ describe("status web-check (C-AC3, C-L4)", () => {
     } finally {
       await web.close();
     }
+  });
+
+  it("suggests a Skill setup check without a command when the page cannot read the project", async () => {
+    const t = make();
+    const { out } = await webCheck(t, async (url) => ({
+      status: 200,
+      body: JSON.stringify(url.pathname === "/health"
+        ? { app: "agent-lyceum-web", home: t.fx.env.home }
+        : { projects: [{ name: "demo", frame: { error: "unreadable" } }] }),
+    }));
+    expect(out.data.checks[0]).toEqual({ cause: "project_unreadable", detail: expect.stringContaining("Ask the Lyceum Skill") });
+    expect(out.data.checks[0].detail).not.toMatch(/\bdoctor\b/i);
   });
 
   it("a page that does not list the project, and one that shows an older state", async () => {

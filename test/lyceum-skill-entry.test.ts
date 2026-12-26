@@ -117,6 +117,11 @@ describe("project.mjs resolve (A-AC2, AB-L1)", () => {
     expect(r.json.ok).toBe(false);
     expect(r.stdout + r.stderr).not.toContain("PRIVATE");
     expect(r.json.error?.next.length).toBeGreaterThan(0);
+    if (sub === "doctor") {
+      expect(r.json.error?.code).toBe("config_invalid");
+      expect(r.json.error!.next.join(" ")).toContain("Ask the Lyceum Skill");
+      expect(r.json.error!.next.join(" ")).not.toMatch(/\bdoctor\b/i);
+    }
   });
 
   it("never searches PATH for an override", () => {
@@ -208,13 +213,19 @@ describe("project.mjs resolve (A-AC2, AB-L1)", () => {
   it("maps doctor errors: missing runtime, refused access, broken configuration", () => {
     const doctor = (subject: string, message: string) => box.configure({ doctor: { ok: false, checks: [{ level: "error", subject, message }], runtimes: [{ runtime: "claude-code" }] } });
     doctor("claude-code", "claude not found on PATH (needed by dev).");
-    expect(resolve().json.error).toMatchObject({ code: "runtime_missing" });
+    const missing = resolve().json.error!;
+    expect(missing.code).toBe("runtime_missing");
+    expect(missing.next.join(" ")).toContain("Ask the Lyceum Skill");
+    expect(missing.next.join(" ")).not.toMatch(/\bdoctor\b/i);
     doctor("runtime_access", "Launch refused. Only if you accept these risks, set runtime_access: x in team.yaml.");
     expect(resolve().json.error).toMatchObject({ code: "consent_required" });
     doctor("runtime_access", "Default launch unsupported: no isolation");
     expect(resolve().json.error).toMatchObject({ code: "config_invalid" });
     doctor("config", "team.lead is not an agent");
-    expect(resolve().json.error).toMatchObject({ code: "config_invalid" });
+    const invalid = resolve().json.error!;
+    expect(invalid.code).toBe("config_invalid");
+    expect(invalid.next.join(" ")).toContain("Ask the Lyceum Skill");
+    expect(invalid.next.join(" ")).not.toMatch(/\bdoctor\b/i);
     expect(box.starts()).toEqual([]);
   });
 
