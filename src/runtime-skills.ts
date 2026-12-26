@@ -55,7 +55,11 @@ export function runtimeSkills(input: {
   const other = own === ".agents" ? ".claude" : ".agents";
   // A verification command in a task template does not request a new test suite.
   const intent = taskActions(input.assignment ?? task).replace(/\b(?:npm|yarn|pnpm|bun)\s+(?:run\s+)?test\b/gi, "");
-  const implementationIntent = implementationRequests(intent);
+  // Scope creation verbs to their object, including Solo tasks without a mailbox assignment.
+  const implementationIntent = implementationRequests(intent).replace(
+    /\b(?:add|create)\s+(?:(?:a|an|unit|integration|regression|smoke|e2e|end-to-end)\s+)*tests?\b|(?:新增|建立)\s*(?:單元|整合|回歸|端對端)?測試/gi,
+    " ",
+  );
   const words = tokens(intent);
   const testOnly = input.assignment && /\.test\.|\.spec\.|(?:write|add|create) (?:[\w-]+ ){0,3}tests?\b|新增.{0,8}測試|撰寫測試/i.test(intent)
     && !/\b(?:implement|fix|repair)\b|修復|修正|實作/i.test(implementationIntent);

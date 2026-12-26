@@ -363,3 +363,12 @@ it.each(["Run regression tests for the fixture. Do not fix the bug.",
     }
   },
 );
+
+it.each(["新增回歸測試，使用 fixture，不要修復", "Add regression tests with fixtures. Do not fix bugs."])(
+  "AC43 test creation alone does not request product implementation: %s", task => {
+    for (const runtime of ["codex", "claude-code"] as const) {
+      expect(choose(runtime, task).sources.map(s => s.id)).toEqual(["skill:regression-test"]);
+      expect(choose(runtime, "Add an endpoint. " + task).sources.map(s => s.id)).toContain("skill:implementation");
+    }
+  },
+);
