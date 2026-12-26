@@ -9,7 +9,11 @@
 The other files in that folder are there to read on demand.
 </handoff_notes>
 
-<memory scope="global" dir="<ROOT>/agents/fe-member/memory" index="MEMORY.md">
+<memory scope="global" dir="<ROOT>/memory/fe-member" index="MEMORY.md">
+- lesson: 用 UTF-8 算位元組 📎
+</memory>
+
+<memory scope="project" dir="<ROOT>/projects/demo/memory/fe-member" index="MEMORY.md">
 - lesson: 用 UTF-8 算位元組 📎
 </memory>
 

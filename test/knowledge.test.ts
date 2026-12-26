@@ -22,14 +22,14 @@ function fixture() {
   const project = resolveProject(fs.realpathSync(env.home), "demo");
   const dir = path.join(env.home, "domains/billing");
   write(path.join(dir, "refund.md"), "invoice </memory_entry> note");
-  write(path.join(env.home, "skills/trace/SKILL.md"), "---\ndescription: invoice\nlyceum:\n  projects: [demo]\n  keywords: [invoice]\n  reviewers: [fe-member, external-reviewer]\n---\nglobal trace");
+  write(path.join(env.config, "skills/trace/SKILL.md"), "---\ndescription: invoice\nlyceum:\n  projects: [demo]\n  keywords: [invoice]\n  reviewers: [fe-member, external-reviewer]\n---\nglobal trace");
   return { project, dir };
 }
 
 it("refuses hard-linked role memory before disclosure, including explicit and automatic reads", () => {
   const { project } = fixture();
-  const note = path.join(env.home, "agents/qa-member/memory/private.md");
-  const file = path.join(env.home, "skills/trace/SKILL.md");
+  const note = path.join(env.home, "memory/qa-member/private.md");
+  const file = path.join(env.config, "skills/trace/SKILL.md");
   fs.unlinkSync(file);
   write(note, "PRIVATE invoice");
   fs.linkSync(note, file);
@@ -44,7 +44,7 @@ it("requires the listed spelling for explicit, classifier and reviewer Skills", 
   const { project } = fixture();
   // Emulate alias lookup on case-sensitive hosts while reading the real directory.
   const join = path.join;
-  const global = join(project.home, "skills");
+  const global = join(env.config, "skills");
   if (!fs.existsSync(join(global, "Trace"))) {
     vi.spyOn(path, "join").mockImplementation((...parts) =>
       parts[0] === global && parts[1] === "Trace" ? join(global, "trace") : join(...parts));
@@ -76,7 +76,7 @@ it("limits explicit and inferred candidates and respects local shadowing", () =>
   write(file, "---\nlyceum: {keywords: [invoice]}\n---\nlocal trace");
   expect(knowledgeFor(project, "invoice").items[1]?.content).toContain("local trace");
   fs.unlinkSync(file);
-  fs.symlinkSync(path.join(env.home, "skills/trace/SKILL.md"), file);
+  fs.symlinkSync(path.join(env.config, "skills/trace/SKILL.md"), file);
   expect(candidates()).toEqual([]);
 });
 
@@ -158,7 +158,7 @@ it("rechecks subscriptions, edits and unsafe roots", () => {
 
 it("keeps role notes and symlink targets outside the subscribed corpus and honors top K", () => {
   const { project, dir } = fixture();
-  const privateNote = path.join(env.home, "agents/qa-member/memory/secret.md");
+  const privateNote = path.join(env.home, "memory/qa-member/secret.md");
   write(privateNote, "invoice PRIVATE");
   fs.symlinkSync(privateNote, path.join(dir, "secret.md"));
   write(path.join(dir, "invoice.md"), "invoice preferred");
@@ -184,11 +184,11 @@ it("reports a domain note it could not read as a gap, not as no match", () => {
   }
 });
 
-it("denies linked Skill roots without reopening the global fallback", () => {
+it("denies linked project roots while keeping an independent global source", () => {
   const { project } = fixture();
-  fs.symlinkSync(path.join(env.home, "skills"), project.paths.skillsDir);
-  expect(skillSummaries(skillRoots(project), ["trace"])).toEqual([]);
-  expect(knowledgeFor(project, "invoice").warnings).toContain("Unsafe skill root");
+  fs.symlinkSync(path.join(env.config, "skills"), project.paths.skillsDir);
+  expect(skillSummaries(skillRoots(project), ["trace"])).toEqual([{name:"trace",summary:"invoice"}]);
+  expect(knowledgeFor(project, "invoice").warnings).toContain("Unsafe skill root: project");
 });
 
 it("keeps reviewer opt-in independent of routing directives and accounts for budget", () => {
@@ -219,7 +219,7 @@ it.each(["team", "solo", "large", "pipeline", "budget", "explicit", "alias", "in
   const runDir = path.join(project.paths.runs, "knowledge");
   if (mode === "inferred") {
     write(project.agents.lead!.agentMd, "Backend invoice validation");
-    write(path.join(env.home, "skills/trace/SKILL.md"), "Backend invoice validation global trace");
+    write(path.join(env.config, "skills/trace/SKILL.md"), "Backend invoice validation global trace");
   }
   const name = mode === "alias" ? "Trace" : "trace";
   const text = mode === "alias" || mode === "explicit" ? `---\nskills: [${name}]\n---\ninvoice` : mode === "inferred" ? "backend invoice validation" : "invoice";

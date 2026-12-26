@@ -44,7 +44,7 @@ const submit = (invoker: Invoker, over: Partial<Parameters<typeof submitReview>[
 
 /** Set a global agent's runtime in team.yaml. */
 function setGlobalRuntime(agent: string, runtime: string): void {
-  const team = path.join(fx.env.home, "team.yaml");
+  const team = path.join(fx.env.config, "preferences.yaml");
   fs.writeFileSync(team, fs.readFileSync(team, "utf8").replace(new RegExp(`(\\n  ${agent}:\\n    runtime: )[a-z-]+`), `$1${runtime}`));
 }
 
@@ -55,7 +55,7 @@ describe("submitReview", () => {
   it("1. pass: one ledger line bound to head, the run's state untouched, no member added", async () => {
     setup();
     const stateFile = path.join(fx.runDir, "state.json");
-    const projectYaml = path.join(fx.env.home, "projects", "demo", "project.yaml");
+    const projectYaml = path.join(fx.env.config, "projects", "demo", "project.yaml");
     const before = { state: fs.readFileSync(stateFile), yaml: fs.readFileSync(projectYaml) };
     const { seen, invoker } = recorder(() => reply(PASS, { inputTokens: 10, outputTokens: 3 }));
     const r = await submit(invoker);
@@ -528,7 +528,7 @@ describe("submitReview", () => {
   describe("the reviewer as the project configures it (#281)", () => {
     /** Add a reviewer entry under `agents:` of the demo project.yaml. */
     function addProjectAgent(name: string, body: string): void {
-      const file = path.join(fx.env.home, "projects", "demo", "project.yaml");
+      const file = path.join(fx.env.config, "projects", "demo", "project.yaml");
       fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("agents:\n", `agents:\n  ${name}: ${body}\n`));
     }
 
@@ -552,18 +552,18 @@ describe("submitReview", () => {
     it("finds a reviewer that exists only in the project", async () => {
       setup({ crossRuntime: true });
       addProjectAgent("proj-reviewer", "{ runtime: codex }");
-      const agentMd = path.join(fx.env.home, "projects", "demo", "agents", "proj-reviewer", "AGENT.md");
+      const agentMd = path.join(fx.env.config, "projects", "demo", "agents", "proj-reviewer", "AGENT.md");
       write(agentMd, "You review.\n");
       const { seen, invoker } = recorder(() => reply(PASS));
       expect(await submit(invoker, { reviewer: "proj-reviewer" })).toMatchObject({ ok: true, entry: { reviewer_runtime: "codex" } });
       expect(seen[0]!.agent.agentMd).toBe(agentMd);
       // Nothing is created in the global library for it.
-      expect(fs.existsSync(path.join(fx.env.home, "agents", "proj-reviewer"))).toBe(false);
+      expect(fs.existsSync(path.join(fx.env.config, "agents", "proj-reviewer"))).toBe(false);
     });
 
     /** Add a `reviewers:` section to the demo project.yaml. */
     function addReviewers(yaml: string): void {
-      const file = path.join(fx.env.home, "projects", "demo", "project.yaml");
+      const file = path.join(fx.env.config, "projects", "demo", "project.yaml");
       fs.appendFileSync(file, `reviewers:\n${yaml}\n`);
     }
 
@@ -628,7 +628,7 @@ describe("submitReview", () => {
     it("gives project-only reviewers of the same name in two projects their own call lock", async () => {
       setup();
       addReviewers("  proj-reviewer: { runtime: codex }");
-      write(path.join(fx.env.home, "projects", "demo", "agents", "proj-reviewer", "AGENT.md"), "You review.\n");
+      write(path.join(fx.env.config, "projects", "demo", "agents", "proj-reviewer", "AGENT.md"), "You review.\n");
       const other = lockAgent(fx.env.home, "other.proj-reviewer", "held");
       try {
         expect(await submit(recorder(() => reply(PASS)).invoker, { reviewer: "proj-reviewer" })).toMatchObject({ ok: true });
@@ -648,7 +648,7 @@ describe("submitReview", () => {
       addProjectAgent("fe-member", "{ memory: { global: agents/fe-member/memory } }");
       const { seen, invoker } = recorder(() => reply(PASS));
       expect(await submit(invoker)).toMatchObject({ ok: true });
-      expect(seen[0]!.agent.memory.global).toBe(path.join(fx.env.home, "agents", "fe-member", "memory"));
+      expect(seen[0]!.agent.memory.global).toBe(path.join(fx.env.home, "memory", "fe-member"));
       expect(seen[0]!.agent.memory.project).toBeUndefined();
     });
   });
@@ -706,8 +706,8 @@ it("refuses a large deletion before isolated review and invalidates a previous p
     return evidenceReply(i.userPrompt);
   })).ok).toBe(true);
   expect(gateWithFacts(collectFacts(input)).ok).toBe(true);
-  const config = path.join(fx.env.home, "team.yaml");
-  fs.writeFileSync(config, fs.readFileSync(config, "utf8").replace(/^runtime_access: .*/m, "runtime_access: require-read-isolation"));
+  const config = path.join(fx.env.config, "preferences.yaml");
+  fs.writeFileSync(config, fs.readFileSync(config, "utf8").replace(/^(?:# )?runtime_access: .*/m, "runtime_access: require-read-isolation"));
   fx.setState(s => { s.isolated = true; });
   const facts = collectFacts(input);
   expect(gateWithFacts(facts).ok).toBe(false);

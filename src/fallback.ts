@@ -194,6 +194,8 @@ export interface RunWithFallbackOptions<R extends AttemptResult> {
   cooldowns: Cooldowns;
   cooldownSec: number;
   invoke(candidate: Candidate, ctx: AttemptCtx<R>): Promise<R>;
+  /** A failed call may be unsafe to replay, including on another candidate. */
+  mayRetry?(result: R): boolean;
   /** Runs before each call; "stop" ends the loop without calling (e.g. the round limit). */
   beforeAttempt?(candidate: Candidate, ctx: AttemptCtx<R>): "stop" | undefined;
   /** Runs after each call, awaited before the next decision. */
@@ -238,6 +240,7 @@ export async function runWithFallback<R extends AttemptResult>(o: RunWithFallbac
     if (result.ok || result.cancelled) return { result, tried, used };
     tried.push({ runtime: used.runtime, model: used.model, kind: result.kind, error: result.error, ...(result.quotaResetMs ? { quotaResetMs: result.quotaResetMs } : {}) });
     if (!o.legacy && (result.kind === "rate_limit" || result.kind === "quota")) o.cooldowns.mark(used.key, result.kind, now(), o.cooldownSec);
+    if (o.mayRetry?.(result) === false) return { result, tried, used };
     const next = list[index + 1];
     const step = nextStep(result.kind, ctx.candidateAttempt + 1, o.retry, !!next, o.legacy);
     if (step === "stop") return { result, tried, used };

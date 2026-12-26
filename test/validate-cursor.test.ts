@@ -59,7 +59,7 @@ describe("validate cursor runtime", () => {
 
   it("mentions grok-* in the no-runtime hint", () => {
     env = makeEnv();
-    const file = path.join(env.home, "team.yaml");
+    const file = path.join(env.config, "preferences.yaml");
     fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace(/\n {4}runtime: claude-code\n {4}agent_md: agents\/fe-member/, "\n    agent_md: agents/fe-member"));
     setFe(env, "    model: mystery-model");
     expect(errors(env).join("\n")).toMatch(/has no runtime.*grok-\*/);

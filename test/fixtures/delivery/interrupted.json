@@ -1,0 +1,25 @@
+{
+  "name": "interrupted",
+  "facts": {
+    "project": "demo",
+    "run": {
+      "run_id": "run-1",
+      "state": "interrupted",
+      "outcome_verified": false
+    },
+    "policy": {
+      "verify_configured": true,
+      "review_required": true,
+      "in_run_review": false
+    }
+  },
+  "expected": {
+    "state": "stopped",
+    "reason": "interrupted",
+    "evidence": {
+      "verification": "unknown",
+      "review": "unknown",
+      "gate": "unknown"
+    }
+  }
+}

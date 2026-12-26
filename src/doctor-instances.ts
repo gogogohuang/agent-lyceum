@@ -1,8 +1,7 @@
-import path from "node:path";
 import type { DoctorCheck } from "./doctor.js";
 import type { ResolvedProject } from "./config.js";
 import { DEFAULT_MAX_INSTANCES, instanceCap } from "./instances.js";
-import { NAME_RE, canonicalPath, isInside } from "./paths.js";
+import { projectWorktrees, NAME_RE, canonicalPath, isInside } from "./paths.js";
 import { osSandboxAvailable } from "./policy.js";
 import { git } from "./worktree.js";
 
@@ -38,7 +37,7 @@ export function diagnoseInstances(project: ResolvedProject, blocker: string | un
   }
 
   // The shared memory must not contain, or lie inside, a folder an extra instance writes: that is under the run data roots.
-  const roots = [project.paths.taskMemory, project.paths.runs, path.join(project.paths.root, "worktrees")];
+  const roots = [project.paths.taskMemory, project.paths.runs, projectWorktrees(project)];
   try {
     roots.push(git(project.dir, ["rev-parse", "--path-format=absolute", "--git-common-dir"]));
   } catch {

@@ -172,6 +172,11 @@ export const DispatcherPartial = z
      * Cap on optional context UTF-8 bytes per wake (#211). `null` or unset = legacy (include every optional item).
      * Does not remove required context. Not in `DISPATCHER_DEFAULTS` (doctor lists it only when written).
      */
+    session_budget: z.object({
+      prepare_percent: z.number().int().min(1).max(100).optional(),
+      rotate_percent: z.number().int().min(1).max(100).optional(),
+      output_reserve: z.number().int().positive().optional(),
+    }).strict().optional(),
     max_optional_bytes: z.number().int().min(0).nullable().optional(),
     /**
      * Opt-in memory keyword retrieval (#212). Unset = off. Not in `DISPATCHER_DEFAULTS`
@@ -336,6 +341,7 @@ export interface DispatcherSettings {
    * Optional-context budget in UTF-8 bytes (#211). Unset = legacy. Explicit `null` also means legacy.
    * Not in `DISPATCHER_DEFAULTS`, so `doctor --resolved` lists it only when written.
    */
+  session_budget?: import("./session-budget.js").SessionBudgetPolicy;
   max_optional_bytes?: number | null;
   /**
    * Opt-in memory keyword retrieval (#212). Unset = off. Not in `DISPATCHER_DEFAULTS`.

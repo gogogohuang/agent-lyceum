@@ -67,7 +67,7 @@ describe("a call without readOnly", () => {
 
 describe("callAgent used", () => {
   const chain = (...entries: string[]) => {
-    const f = path.join(env.home, "team.yaml");
+    const f = path.join(env.config, "preferences.yaml");
     fs.writeFileSync(f, fs.readFileSync(f, "utf8").replace("  fe-member:", `  fe-member:\n    fallback: [${entries.join(", ")}]`));
   };
 
@@ -140,7 +140,7 @@ describe("callAgent readOnly", () => {
     expect(pol.allowDirs).toEqual([]);
     expect(pol.allowFiles).toEqual([]);
     expect(pol.readDirs).toContain(env.repo);
-    expect(pol.readDirs).toContain(path.join(env.home, "agents/fe-member/memory"));
+    expect(pol.readDirs).toContain(path.join(env.home, "memory/fe-member"));
     const agent = resolveCallAgent(env.home, "fe-member");
     expect(pol.deny).toContain(agent.agentMd);
     expect(r.ok).toBe(true);
@@ -187,7 +187,7 @@ describe("callAgent readOnly", () => {
 
   it("keeps the same policy on a backup attempt and reports the backup as used", async () => {
     env = makeEnv();
-    const f = path.join(env.home, "team.yaml");
+    const f = path.join(env.config, "preferences.yaml");
     fs.writeFileSync(f, fs.readFileSync(f, "utf8").replace("  fe-member:", "  fe-member:\n    fallback: [{ runtime: codex, model: gpt-5 }]"));
     const seen: WakeInput[] = [];
     const r = await callAgent(
@@ -217,7 +217,7 @@ describe("callAgent readOnly", () => {
   it("reports sandbox off when the runtime that answered is cursor, even with an OS sandbox", async () => {
     env = makeEnv();
     setOsSandboxForTest(true);
-    const f = path.join(env.home, "team.yaml");
+    const f = path.join(env.config, "preferences.yaml");
     fs.writeFileSync(f, fs.readFileSync(f, "utf8").replace("  fe-member:", "  fe-member:\n    fallback: [{ runtime: cursor }]"));
     const r = await callAgent(opts(async (i) => (i.agent.runtime === "cursor" ? reply("ok") : FAIL("quota")), { readOnly: true }));
     expect(r.used).toEqual({ runtime: "cursor" });

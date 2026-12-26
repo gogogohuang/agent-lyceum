@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildClaudeInvocation } from "../src/adapters/claude.js";
 import { codexContext } from "../src/adapters/codex-context.js";
 import type { Invoker, WakeInput, WakeResult } from "../src/adapters/index.js";
@@ -12,6 +12,7 @@ import { deliverOnce, listUnread } from "../src/mailbox.js";
 import { RouteJournal } from "../src/message-store.js";
 import { outboxDir } from "../src/policy.js";
 import { bindRunProject, loadRunState, saveRunState } from "../src/run-store.js";
+import * as checkpoints from "../src/session-checkpoint.js";
 import { contextFull, handoffPrompt, parseAllowWakes, planSession, shownExcerpt, type MailSession } from "../src/session-continuity.js";
 import { formatRunDetail } from "../src/status.js";
 import { prepareTask } from "../src/task.js";
@@ -35,7 +36,9 @@ const send = (i: WakeInput, to: string, subject: string, type = "reply", extra =
 
 interface Call { agent: string; sessionId?: string; prompt: string; model?: string }
 interface Options {
+  taskText?: string;
   jobs?: number;
+  finalSteps?: string;
   edit?: (p: ResolvedProject) => void;
   yaml?: (t: string) => string;
   /** Answer of the member's n-th call (0-based); undefined = the normal reply. */
@@ -59,7 +62,7 @@ async function team(o: Options = {}) {
   };
   const project = load();
   const runDir = path.join(project.paths.runs, "run-a");
-  const task = prepareTask({ text: "Build the thing. Never touch prod.", cwd: env.root, runDir });
+  const task = prepareTask({ text: o.taskText ?? "Build the thing. Never touch prod.", cwd: env.root, runDir });
   const calls: Call[] = [];
   const count: Record<string, number> = {};
   let replies = 0;
@@ -76,7 +79,10 @@ async function team(o: Options = {}) {
     if (a === "lead") {
       if (sent > replies) return { ...OK, sessionId: own, ...custom };
       if (sent < jobs) send(i, FE, `job ${++sent}`, "task", o.jobExtra?.(sent));
-      else send(i, "lead", "shipped", "done");
+      else {
+        send(i, "lead", "shipped", "done");
+        if (o.finalSteps) fs.appendFileSync(path.join(outboxDir(i.project, a), "shipped.md"), o.finalSteps);
+      }
     } else send(i, "lead", `reply ${++replies}`);
     return { ...OK, sessionId: own, ...custom };
   };
@@ -128,7 +134,41 @@ describe("context use of the last model call", () => {
 
   it("Claude: reads the last main-thread call, not the invocation total, and that model's window", () => {
     const r = claude([assistant(20_000), assistant(33_000), assistant(1, "tool", "claude-haiku-5-5"), result({ modelUsage: { "claude-haiku-5-5": usage(200_000), "claude-opus-5-6[1m]": usage(WINDOW) } })]);
+    expect(r.reportedModel).toBeNull();
     expect(r).toMatchObject({ contextTokens: 33_107, contextWindow: WINDOW, cacheReadTokens: 90_000 });
+  });
+
+  it("attributes Claude usage only to a single matching runtime model", () => {
+    const single = result({ modelUsage: { "claude-opus-5-6[1m]": usage(WINDOW) } });
+    expect(claude([assistant(15), single]).reportedModel).toBe("claude-opus-5-6");
+    expect(claude([assistant(15, null, "other"), single]).reportedModel).toBeNull();
+    expect(claude(result({ modelUsage: { "private/path": usage(WINDOW) } })).reportedModel).toBeNull();
+    expect(claude(result({})).reportedModel).toBeUndefined();
+  });
+
+  it("attributes Codex usage only to current turn metadata, excluding stale and conflicting names", () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "codex-home-"));
+    try {
+      const id = "01a29bdc-94f6-7a32-9d33-378a596db9e7";
+      const file = path.join(home, "sessions/2026/12/22", `rollout-x-${id}.jsonl`);
+      const turn = (time: number, model: string) => JSON.stringify({type:"turn_context",timestamp:new Date(time).toISOString(),payload:{model}});
+      const count = JSON.stringify({type:"event_msg",payload:{type:"token_count",info:{last_token_usage:{total_tokens:123},model_context_window:10000}}});
+      const probe = (...events: string[]) => {
+        write(file, [...events,count].join("\n"));
+        return codexContext(id,home,100).reportedModel;
+      };
+      const compact = (time: number) => JSON.stringify({ type: "compacted", timestamp: new Date(time).toISOString() });
+      probe(compact(99));
+      expect(codexContext(id, home, 100).contextCompacted).toBeUndefined();
+      probe(compact(101));
+      expect(codexContext(id, home, 100).contextCompacted).toBe(true);
+      expect(probe(turn(99,"stale"))).toBeUndefined();
+      expect(probe(turn(99,"stale"),turn(100,"gpt-6.3-astra"))).toBe("gpt-6.3-astra");
+      expect(probe(turn(101,"a"),turn(102,"b"))).toBeNull();
+      expect(probe(turn(102,"private/path"))).toBeNull();
+    } finally {
+      fs.rmSync(home, {recursive:true,force:true});
+    }
   });
 
   it("Claude: unknown stays absent when the window cannot be matched", () => {
@@ -174,6 +214,64 @@ describe.each(["claude-code", "codex"] as const)("continuing a session across ma
     expect(r.state().wakes.filter((w) => w.agent === FE)).toMatchObject([{ context_tokens: 200_000, context_window: WINDOW }, { session: "resumed" }, { session: "resumed" }]);
   });
 
+  it("AC40 reports unavailable requested capabilities to the worker", async () => {
+    const r = await team(on({ jobs: 1, taskText: "---\nskills: [absent-fixture-forty]\n---\nVerify parser.ts" }));
+    expect(r.of(FE)[0]?.prompt).toContain("required skill unavailable: absent-fixture-forty");
+  });
+
+  it("AC54 binds the final checkpoint to accepted checklist progress", async () => {
+    const r = await team(on({ jobs: 1, taskText: "Build.\n## Steps\n- [ ] Verify parser.ts", finalSteps: "## Steps\n- [x] Verify parser.ts\n" }));
+    const state = r.state();
+    expect(state.steps).toEqual([{ text: "Verify parser.ts", done: true }]);
+    const ref = state.mail_sessions!.lead!.checkpoint!;
+    const root = path.join(r.runDir, "session-checkpoints");
+    const file = fs.readdirSync(root).map(dir => path.join(root, dir, ref.key + ".json")).find(f => fs.existsSync(f))!;
+    const record = JSON.parse(fs.readFileSync(file, "utf8"));
+    expect(record.hash).toBe(ref.hash);
+    expect(record.payload.index.pending).toEqual([]);
+    expect(record.payload.index.progress).toHaveLength(1);
+  });
+
+  it("AC55 delivers the reply once and starts fresh when the after checkpoint fails", async () => {
+    const spy = vi.spyOn(checkpoints, "checkpoint");
+    try {
+      const r = await team(on({
+        edit: member((a) => (a.resume = true)),
+        member: (n) => {
+          if (n === 1) spy.mockImplementationOnce(() => { throw new Error("checkpoint write failed"); });
+          return undefined;
+        },
+      }));
+      expect(r.s.endReason).toBe("done");
+      expect(ids(r.of(FE))).toEqual([undefined, "fe-member-s0", undefined]);
+      expect(r.state().wakes.filter((w) => w.agent === "lead").slice(1).map((w) => w.handling?.map((m) => m.subject)))
+        .toEqual([["reply 1"], ["reply 2"], ["reply 3"]]);
+      expect(events(r.runDir, "session_checkpoint_check")).toContainEqual(
+        expect.objectContaining({ agent: FE, phase: "after", validity: "unavailable" }),
+      );
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("counts the rendered continuation and retry even with no optional skill allowance", async () => {
+    const bytes: number[] = [];
+    const r = await team(on({
+      jobs: 2,
+      edit: (p) => {
+        p.dispatcher.max_optional_bytes = 0;
+        p.agents[FE]!.resume = true;
+      },
+      member: (n, i) => {
+        bytes.push(Buffer.byteLength(i.systemPrompt) + Buffer.byteLength(i.userPrompt));
+        return n === 1 ? { ok: false, error: "逾時", kind: "timeout", noExternalEffects: true, contextTokens: 210_000, contextWindow: WINDOW } : undefined;
+      },
+    }));
+    expect(ids(r.of(FE))).toEqual([undefined, "fe-member-s0", "fe-member-s0"]);
+    const plans = events(r.runDir, "session_plan").filter(e => e.agent === FE);
+    expect(plans.map(e => e.budget.promptBytes)).toEqual(bytes);
+  });
+
   it.each([
     [true, true, [undefined, "fe-member-s0", "fe-member-s0"]],
     [true, false, [undefined, "fe-member-s0", undefined]],
@@ -183,7 +281,7 @@ describe.each(["claude-code", "codex"] as const)("continuing a session across ma
     const r = await team(on({
       jobs: 2,
       edit: member((a) => Object.assign(a, { resumeAcrossMail: across, resume })),
-      member: (n) => (n === 1 ? { ok: false, error: "slow", kind: "timeout", contextTokens: 210_000, contextWindow: WINDOW } : undefined),
+      member: (n) => (n === 1 ? { ok: false, error: "slow", kind: "timeout", noExternalEffects: true, contextTokens: 210_000, contextWindow: WINDOW } : undefined),
     }));
     expect(r.s.endReason).toBe("done");
     expect(ids(r.of(FE))).toEqual(want);
@@ -196,8 +294,54 @@ describe.each(["claude-code", "codex"] as const)("continuing a session across ma
     expect(r.state().mail_sessions?.[FE]).toBeUndefined();
   });
 
+  it("counts only rendered handoff bytes and keeps task text out of session plans", async () => {
+    const r = await team(on({ taskText: "交接 🚀", member: (n) => n === 1 ? { contextTokens: 600_000 } : undefined }));
+    const prompt = r.of(FE)[2]!.prompt;
+    const handoff = prompt.slice(prompt.indexOf("\n\n# Session handoff"), prompt.lastIndexOf("</report>") + "</report>".length);
+    expect(handoff).toContain("交接 🚀");
+    const plans = events(r.runDir, "session_plan").filter(e => e.agent === FE);
+    expect(plans.map(e => [e.decision, e.handoffBytes, e.checkpointReloadBytes])).toEqual([
+      ["fresh", 0, 0],
+      ["resume", 0, 0],
+      ["handoff", Buffer.byteLength(handoff), 0],
+    ]);
+    expect(JSON.stringify(plans)).not.toContain("交接");
+  });
+
+  it.each(["corrupt hash", "different session"])("AC55: at 20% usage a checkpoint with a %s cannot resume on new mail or retry", async (fault) => {
+    let limit = 3;
+    const r = await team(on({
+      jobs: 2,
+      git: true,
+      edit: (p) => {
+        p.dispatcher.max_rounds = limit;
+        p.agents[FE]!.resume = true;
+      },
+      member: (n) => n === 1 ? { ok: false, error: "slow", kind: "timeout", noExternalEffects: true, contextTokens: 210_000, contextWindow: WINDOW } : undefined,
+    }));
+    expect(r.s.endReason).toBe("max_rounds");
+    const state = r.state();
+    const saved = state.mail_sessions![FE]!;
+    expect(saved).toMatchObject({ session_id: "fe-member-s0", context_tokens: 200_000, context_window: WINDOW });
+    expect(saved.checkpoint?.hash).toMatch(/^[a-f0-9]{64}$/);
+    if (fault === "corrupt hash") saved.checkpoint!.hash = "0".repeat(64);
+    else saved.session_id = "unrelated-session";
+    saveRunState(r.runDir, state);
+
+    limit = 0;
+    expect((await r.resume()).endReason).toBe("done");
+    expect(ids(r.of(FE))).toEqual([undefined, undefined, undefined]);
+    for (const call of r.of(FE).slice(1)) {
+      expect(call.prompt).toContain("job 2");
+      expect(call.prompt).not.toContain("# Continued session");
+    }
+  });
+
   it("below 60% it continues; at 60% the turn finishes and the next mail starts a new session with a handoff", async () => {
-    const r = await team(on({ member: (n) => (n === 1 ? { contextTokens: 600_000 } : undefined) }));
+    const r = await team(on({ member: (n, i) => {
+      i.observePrompt?.(i.systemPrompt, i.userPrompt);
+      return n === 1 ? { contextTokens: 600_000 } : undefined;
+    } }));
     expect(r.s.endReason).toBe("done");
     expect(ids(r.of(FE))).toEqual([undefined, "fe-member-s0", undefined]);
     const p = r.of(FE)[2]!.prompt;
@@ -207,6 +351,12 @@ describe.each(["claude-code", "codex"] as const)("continuing a session across ma
     expect(p).toContain("body of reply 2");
     expect(p).toContain("job 3");
     expect(r.state().session_handoffs).toMatchObject([{ agent: FE, reason: "context-limit", context_tokens: 600_000, context_window: WINDOW }]);
+    const calls = fs.readFileSync(path.join(r.runDir, "context-calls.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line));
+    const handoffs = calls.filter(call => call.agent === FE).flatMap(call => call.sources)
+      .filter(source => source.id === "handoff:session");
+    expect(handoffs).toHaveLength(1);
+    expect(handoffs[0]).toMatchObject({ kind: "handoff", required: true, sent: "full", sent_sha256: expect.stringMatching(/^[a-f0-9]{64}$/) });
+    expect(JSON.stringify(handoffs)).not.toContain("Never touch prod.");
     // A handoff is not a wake of its own.
     expect(r.state().wakes.filter((w) => w.agent === FE)).toHaveLength(3);
   });
@@ -263,7 +413,7 @@ describe("the per-agent wake limit", () => {
   });
 
   it("counts a dispatch once however often it is retried, and lets it be redone at the limit", async () => {
-    const r = await team({ ...off, jobs: 2, member: (n) => (n >= 1 && n <= 3 ? { ok: false, error: "boom", kind: "timeout" } : undefined) });
+    const r = await team({ ...off, jobs: 2, member: (n) => (n >= 1 && n <= 3 ? { ok: false, error: "boom", kind: "timeout", noExternalEffects: true } : undefined) });
     expect(r.s.endReason).toBe("agent_failed");
     expect((await r.resume()).endReason).toBe("done");
     expect(r.of(FE)).toHaveLength(5);
@@ -312,18 +462,48 @@ describe("the per-agent wake limit", () => {
 });
 
 describe("handoff content and reports", () => {
+  it("fails the lead at 20% usage when task.md disappears during the first member reply", async () => {
+    const r = await team({
+      jobs: 2,
+      member: (n, i) => {
+        if (n === 0) fs.unlinkSync(path.join(i.project.paths.runs, "run-a", "task.md"));
+        return undefined;
+      },
+    });
+    expect(r.s.endReason).toBe("lead_failed");
+    expect(r.state().failure).toMatchObject({ agent: "lead", error: expect.stringContaining("task.md") });
+    expect(r.calls.map((c) => c.agent)).toEqual(["lead", FE]);
+  });
+
   it("names a file that cannot be read instead of handing over less", async () => {
-    const r = await team({ jobs: 2, member: (n) => {
-      if (n === 0) fs.rmSync(path.join(env!.project().paths.runs, "run-a", "task.md"));
-      return { contextTokens: 700_000 };
-    } });
-    expect(ids(r.of(FE))).toEqual([undefined, undefined]);
+    const r = await team({
+      jobs: 2,
+      edit: member((a) => (a.fallback = [{ runtime: "codex", model: "backup" }])),
+      member: () => ({ contextTokens: 700_000 }),
+      lead: (n) => {
+        // Remove it immediately before the member handoff. Earlier loss blocks the lead itself.
+        const task = path.join(env!.project().paths.runs, "run-a", "task.md");
+        if (n === 1) fs.renameSync(task, task + ".saved");
+        return undefined;
+      },
+    });
+    expect(r.s.endReason).toBe("agent_failed");
+    expect(r.state().failure).toMatchObject({ agent: FE, error: expect.stringContaining("task.md"), attempts: 1 });
+    expect(r.calls.map((c) => c.agent)).toEqual(["lead", FE, "lead"]);
+    expect(listUnread(r.bound(), FE).map((m) => m.meta.subject)).toEqual(["job 2"]);
     expect(events(r.runDir, "handoff_failed")).toMatchObject([{ agent: FE, error: expect.stringContaining("task.md") }]);
     expect(r.state().session_handoffs?.some((h) => h.agent === FE)).toBeFalsy();
+
+    fs.renameSync(path.join(r.runDir, "task.md.saved"), path.join(r.runDir, "task.md"));
+    expect((await r.resume()).endReason).toBe("done");
+    expect(ids(r.of(FE))).toEqual([undefined, undefined]);
+    expect(r.of(FE)[1]!.prompt).toContain("# Session handoff");
+    expect(r.of(FE)[1]!.prompt).toContain("Never touch prod.");
+    expect(listUnread(r.bound(), FE)).toHaveLength(0);
   });
 
   it("counts a handoff once when its wake is retried, and hands over again", async () => {
-    const r = await team({ jobs: 2, member: (n) => (n === 0 ? { contextTokens: 600_000 } : n === 1 ? { ok: false, error: "slow", kind: "timeout" } : undefined) });
+    const r = await team({ jobs: 2, member: (n) => (n === 0 ? { contextTokens: 600_000 } : n === 1 ? { ok: false, error: "slow", kind: "timeout", noExternalEffects: true } : undefined) });
     expect(r.of(FE)).toHaveLength(3);
     expect(r.of(FE)[2]!.prompt).toContain("# Session handoff");
     expect(r.state().session_handoffs).toHaveLength(1);
@@ -370,6 +550,30 @@ describe("what a handoff may contain and run", () => {
   };
   const mail = (dir: string, box: string, id: string, from: string, type: string, body: string) =>
     write(path.join(dir, "inbox", box, "read", `${id}.md`), `---\nid: ${id}\nfrom: ${from}\nto: ${box}\ntype: ${type}\nsubject: s-${id}\ncreated: 2026-12-22T00:00:0${id.length}Z\n---\n\n${body}\n`);
+
+  it.each(["inbox", "inbox/lead", "inbox/lead/read"])("does not follow a link to another run at %s", (part) => {
+    env = makeEnv();
+    const i = input(path.join(env.root, "run-a"));
+    const other = path.join(env.root, "run-b");
+    mail(other, "lead", "a", "user", "reply", "foreign answer");
+    const link = path.join(i.runDir, part);
+    fs.mkdirSync(path.dirname(link), { recursive: true });
+    fs.symlinkSync(path.join(other, part), link, "dir");
+    expect(handoffPrompt(i)).not.toContain("foreign answer");
+  });
+
+  it("points to the newest omitted report instead of showing a superseded update from a shared inbox", () => {
+    env = makeEnv();
+    const i = input(path.join(env.root, "run-a"));
+    mail(i.runDir, "fe", "a", "lead", "task", "still pending");
+    mail(i.runDir, "fe", "bb", "lead", "task", "finished, verify next " + "x".repeat(6000));
+    mail(i.runDir, "fe", "ccc", "lead", "task", "foreign report");
+    const text = handoffPrompt({ ...i, progress: "p".repeat(44 * 1024), ownMail: (m) => m.meta.id !== "ccc" });
+    expect(text).toContain(path.join(i.inboxRoot, "fe", "read", "bb.md"));
+    expect(text).toContain("2 report(s) omitted");
+    expect(text).not.toContain("still pending");
+    expect(text).not.toContain("ccc.md");
+  });
 
   it("keeps the user's answers and leaves out mail another run put in a shared mailbox", () => {
     env = makeEnv();
@@ -438,6 +642,13 @@ describe("planSession", () => {
   const saved = (extra: Partial<MailSession> = {}): MailSession => ({ session_id: "S", runtime: "codex", cwd: "/r", grants: "g", round: 1, context_tokens: 1, context_window: 100, ...extra });
   const plan = (s: MailSession, extra = {}) => planSession({ saved: s, repeat: false, resumeRepeats: true, runtime: "codex", cwd: "/r", grants: "g", roots: [], ...extra });
 
+  it("starts fresh across an explicit task boundary or workflow stage without replaying the old session", () => {
+    expect(plan(saved(), { taskEpoch: 1 })).toEqual({ kind: "fresh", reason: "task-changed" });
+    expect(plan(saved({ taskEpoch: 1 }), { taskEpoch: 1 })).toEqual({ kind: "resume", sessionId: "S" });
+    expect(plan(saved({ stage: "evidence" }), { stage: "cause-report" })).toEqual({ kind: "fresh", reason: "stage-changed" });
+    expect(plan(saved({ stage: "evidence" }), { stage: "evidence" }).kind).toBe("resume");
+  });
+
   it("drops a session whose grants changed, without a handoff, before anything else", () => {
     expect(plan(saved({ broken: true }), { grants: "other" })).toEqual({ kind: "fresh", reason: "knowledge-changed" });
     expect(plan(saved(), { cwd: "/other" })).toEqual({ kind: "handoff", reason: "workspace-changed" });
@@ -483,5 +694,125 @@ describe("--allow-wakes", () => {
     expect(parseAllowWakes("qa-member=2", "late finding")).toEqual({ agent: "qa-member", extra: 2, reason: "late finding" });
     expect(parseAllowWakes(undefined, undefined)).toBeUndefined();
     for (const [v, why] of [["qa", "x"], ["qa=0", "x"], ["qa=1", " "], [undefined, "x"]] as const) expect(() => parseAllowWakes(v, why)).toThrow();
+  });
+});
+
+describe("handoff task documents", () => {
+  const input = () => {
+    env = makeEnv();
+    const runDir = path.join(env.root, "run-a");
+    write(path.join(runDir, "task.md"), "original task");
+    return { runDir, inboxRoot: path.join(runDir, "inbox"), agent: "lead", reason: "context-limit" as const, handled: [], waiting: [], changedFiles: [] };
+  };
+
+  it("keeps the excerpt and recovers confirmed intent limits without copying the long request", () => {
+    const i = input();
+    write(path.join(i.runDir, "task.md"), JSON.stringify({
+      confirmed: true, request: "start " + "x".repeat(1000 * 1024) + "omitted tail",
+      clarifications: ["limit to offline"], allow: ["src/only"], exclude: ["private/"], constraints: ["keep </task> & data"],
+      assumptions: ["offline host"], sources: ["spec.md"], dependencies: ["local cache"], blockers: ["missing fixture"],
+      criteria: [{ id: "AC55", expected: "preserve limits" }],
+    }));
+    const text = handoffPrompt(i);
+    expect(text).toContain("start " + "x".repeat(12000));
+    expect(text).toContain("[cut; the rest is in");
+    expect(text).not.toContain("omitted tail");
+    expect(Buffer.byteLength(text)).toBeLessThan(24 * 1024);
+    expect(text).toContain("limit to offline");
+    expect(text).toContain("src/only");
+    expect(text).toContain("private/");
+    expect(text).toContain("keep &lt;/task> &amp; data");
+    for (const value of ["offline host", "spec.md", "local cache", "missing fixture"]) expect(text).toContain(value);
+    expect(text).toContain("AC55");
+    expect(text).toContain("preserve limits");
+  });
+
+  it("recovers late Markdown sections and fenced followup intent in document order", () => {
+    const i = input();
+    const prefix = "界".repeat(4097) + "\n";
+    write(path.join(i.runDir, "task.md"), prefix + "## Scope\nonly here\n## Notes\nskip this\n## Acceptance criteria\ncheck </task>");
+    const intent = { request: "update", constraints: ["keep API"], criteria: [{ id: "B", expected: "still works" }] };
+    write(path.join(i.runDir, "followups/1.md"), prefix + "## Intent JSON\n~~~json\n" + JSON.stringify(intent) + "\n~~~");
+    write(path.join(i.runDir, "followups/2.md"), prefix + "## 範圍\n限此處\n## 驗收\n通過");
+    const text = handoffPrompt(i);
+    expect(text).toMatch(/only here[\s\S]*check &lt;\/task>[\s\S]*keep API[\s\S]*still works[\s\S]*限此處[\s\S]*通過/);
+    expect(text).not.toContain("skip this");
+    expect(text).not.toContain("�");
+  });
+
+  it("keeps nested limits through the next sibling and recovers Markdown intent fields", () => {
+    const i = input();
+    write(path.join(i.runDir, "task.md"), [
+      "x".repeat(13 * 1024), "## Scope", "### Files", "only src", "## Notes", "skip notes",
+      "## Acceptance", "### Offline", "#### Cache", "no downloads", "## Appendix", "skip appendix",
+      "## Assumptions", "offline host", "## Sources", "spec.md", "## Dependencies", "local cache", "## Blockers", "missing fixture",
+    ].join("\n"));
+    const text = handoffPrompt(i);
+    expect(text).toContain("## Scope\n### Files\nonly src");
+    expect(text).toContain("## Acceptance\n### Offline\n#### Cache\nno downloads");
+    expect(text).not.toMatch(/skip notes|skip appendix/);
+    for (const value of ["offline host", "spec.md", "local cache", "missing fixture"]) expect(text).toContain(value);
+  });
+
+  it("skips fully visible intent blocks but recovers intent crossing the cut", () => {
+    const i = input();
+    const visible = JSON.stringify({ criteria: [{ id: "A", expected: "visible once" }] });
+    const crossing = JSON.stringify({ request: "x".repeat(13 * 1024), criteria: [{ id: "B", expected: "late check" }] });
+    write(path.join(i.runDir, "task.md"), [
+      "~~~json", visible, "~~~", "## Intent", "{broken", "## Intent JSON", "~~~json", crossing, "~~~",
+    ].join("\n"));
+    const text = handoffPrompt(i);
+    expect(text.match(/visible once/g)).toHaveLength(1);
+    expect(text).toContain("late check");
+  });
+
+  it.each(["assumptions", "sources", "dependencies", "blockers"])("rejects invalid late intent %s", (field) => {
+    const i = input();
+    const intent = { [field]: [" "], criteria: [{ id: "A", expected: "works" }] };
+    write(path.join(i.runDir, "task.md"), "x".repeat(13 * 1024) + "\n## Scope\n### Intent\n" + JSON.stringify(intent));
+    expect(() => handoffPrompt(i)).toThrow(/invalid intent constraints/);
+  });
+
+  it("blocks conflicting AC55 criteria in intent after the task excerpt", () => {
+    const i = input();
+    const intent = { request: "update", criteria: [
+      { id: "AC55", expected: "keep the API" },
+      { id: "AC55", expected: "remove the API" },
+    ] };
+    write(path.join(i.runDir, "task.md"), "x".repeat(13 * 1024) + "\n## Intent\n" + JSON.stringify(intent));
+    expect(() => handoffPrompt(i)).toThrow(/task\.md.*invalid intent.*acceptance criteria/);
+  });
+
+  it("blocks malformed intent and limits that cannot fit after escaping", () => {
+    const i = input();
+    const file = path.join(i.runDir, "followups/1.md");
+    const prefix = "x".repeat(13 * 1024) + "\n";
+    write(file, prefix + "## Intent\n{broken");
+    expect(() => handoffPrompt(i)).toThrow(/1\.md.*invalid intent JSON/);
+    write(file, prefix + "## Scope\n" + "&".repeat(3000));
+    expect(() => handoffPrompt(i)).toThrow(/1\.md.*constraints.*budget/);
+  });
+
+  it.each(["task.md", "followups", "followups/1.md"])("rejects a symlink at %s", (part) => {
+    const i = input();
+    write(path.join(i.runDir, "followups", "1.md"), "first update");
+    const link = path.join(i.runDir, part);
+    fs.renameSync(link, link + ".saved");
+    fs.symlinkSync(link + ".saved", link, part === "followups" ? "dir" : "file");
+    expect(() => handoffPrompt(i)).toThrow(path.basename(link));
+  });
+
+  it("allows absent followups but rejects a dangling directory link", () => {
+    const i = input();
+    expect(handoffPrompt(i)).toContain("original task");
+    fs.symlinkSync("missing", path.join(i.runDir, "followups"), "dir");
+    expect(() => handoffPrompt(i)).toThrow("followups");
+  });
+
+  it("keeps regular numbered followups in numeric order", () => {
+    const i = input();
+    write(path.join(i.runDir, "followups", "10.md"), "tenth update");
+    write(path.join(i.runDir, "followups", "2.md"), "second update");
+    expect(handoffPrompt(i)).toMatch(/original task[\s\S]*second update[\s\S]*tenth update/);
   });
 });

@@ -12,6 +12,7 @@ import {
   safePromptSourceBytes,
   setWakeMetricsAttributionHook,
   setWakeMetricsClock,
+  wakeContextItemRef,
   wakeMetricsAddMs,
   wakeMetricsDurationMs,
   wakeMetricsNow,
@@ -34,6 +35,27 @@ const base = (over: Partial<WakeReasonInput> = {}): WakeReasonInput => ({
   leadId: "lead",
   messages: [{ from: "user", type: "task", created: "2026-01-01T00:00:00.000Z" }],
   ...over,
+});
+
+describe("wakeContextItemRef", () => {
+  const roots = [
+    { dir: path.resolve("custom"), scope: "shared-project" },
+    { dir: path.resolve("custom#2"), scope: "task" },
+  ] as const;
+  const index = { id: "memory:custom", source: "memory", required: true } as const;
+
+  it("uses resolved roots, preserving duplicate IDs and literal #n directories", () => {
+    for (const [suffix, memoryScope] of [["", "shared-project"], ["#12", "shared-project"], ["#2", "task"]]) {
+      const id = index.id + suffix;
+      expect(wakeContextItemRef({ ...index, id }, roots)).toStrictEqual({ id, source: "memory", memoryScope });
+    }
+  });
+
+  it("omits scope for unmatched roots, optional items and retrieval IDs", () => {
+    for (const item of [{ ...index, id: "memory:custom/sub" }, { ...index, required: false }, { ...index, id: "memret:task:file" }]) {
+      expect(wakeContextItemRef(item, roots)).toStrictEqual({ id: item.id, source: item.source });
+    }
+  });
 });
 
 describe("classifyWakeReason", () => {

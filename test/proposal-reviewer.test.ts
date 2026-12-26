@@ -56,7 +56,7 @@ team: {lead: lead}
 agents: {lead: {}}
 tidy: {runtime: claude-code, model: opus}
 `);
-  const team = path.join(env.home, "team.yaml");
+  const team = path.join(env.config, "preferences.yaml");
   write(team, fs.readFileSync(team, "utf8").replace("  fe-member:\n    runtime: claude-code", "  fe-member:\n    runtime: codex"));
   history("claude-code");
   put();

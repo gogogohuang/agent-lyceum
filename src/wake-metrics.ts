@@ -31,7 +31,7 @@
 import { diagnosticData } from "./redaction.js";
 import path from "node:path";
 import { cutUtf8, appendJsonLine } from "./fs-util.js";
-import type { MemorySkips } from "./memory-retrieval.js";
+import type { MemoryRoot, MemorySkips } from "./memory-retrieval.js";
 import { promptSourceBytes, type PromptSegment, type PromptSource } from "./prompt.js";
 import type { Runtime } from "./schema.js";
 
@@ -46,8 +46,22 @@ export const MEMORY_RETRIEVAL_METRICS_MAX_BYTES = 16 * 1024;
 
 export type WakeMetricOutcome = "success" | "failed";
 
-/** Id + source only (never raw prompt text) for #211 selection observability. */
-export type WakeContextItemRef = { id: string; source: PromptSource };
+/** Required memory indexes carry their injection-time scope when known (#427). */
+export type WakeContextItemRef = { id: string; source: PromptSource; memoryScope?: MemoryRoot["scope"] };
+
+export function wakeContextItemRef(
+  { id, source, required }: { id: string; source: PromptSource; required: boolean },
+  roots: readonly MemoryRoot[],
+): WakeContextItemRef {
+  if (required && source === "memory" && id.startsWith("memory:")) {
+    const dir = id.slice("memory:".length);
+    const lookup = (name: string) => roots.find(root => root.dir === path.resolve(name));
+    // A literal directory ending in #n takes precedence over a duplicate index suffix.
+    const root = lookup(dir) ?? (/#\d+$/.test(dir) ? lookup(dir.replace(/#\d+$/, "")) : undefined);
+    if (root) return { id, source, memoryScope: root.scope };
+  }
+  return { id, source };
+}
 
 /** Per-provider Context Resolver timing (#213 S3). Never holds fact values, URLs, paths, or stderr. */
 export type ContextResolutionOutcome = "resolved" | "unavailable" | "ambiguous";
@@ -107,7 +121,7 @@ export interface WakeMetricRow extends WakeTokens {
   contextSources?: Record<PromptSource, number>;
   /** UTF-8 prompt bytes before optional-context selection (#211). Absent on pre-#211 rows. */
   contextBytesBeforeSelection?: number;
-  /** Optional items kept after selection (ids only). */
+  /** Required and optional items kept after selection. */
   includedContext?: WakeContextItemRef[];
   /** Optional items left out by the budget (ids only). Required items never appear here. */
   excludedContext?: WakeContextItemRef[];

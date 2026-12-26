@@ -1,14 +1,16 @@
+import {intentFit} from "./skill-intent.js";
+import fs from "node:fs";
 import path from "node:path";
 import { resolveMemoryRetrievalSettings, type ResolvedProject } from "./config.js";
 import type { ContextItem } from "./context-select.js";
 import { sha256Of, type BuiltManifest, type Exclusion } from "./context-manifest.js";
-import { assertRealChain } from "./decision-log.js";
+import { assertRealChain } from "./fs-util.js";
 import { belowTopK, noteVersion, skillVersion, wholeVersion, type CallSource } from "./context-calls.js";
 import { readFileCapped } from "./fs-util.js";
 import { MEMORY_RETRIEVAL_DEFAULTS, retrieveMemoryFromRoots, splitTopK, withNearMisses, type MemoryRoot } from "./memory-retrieval.js";
 import { entryBlock, memoryRetrievalPriority } from "./memory-retrieval-context.js";
-import { discoverSkills, gateSkills, NO_DIFF_NOTE, type SkillGate, type SkillRoot } from "./skills.js";
-import { homePaths, isInside, NAME_RE } from "./paths.js";
+import { resolveSkills, discoverSkills, gateSkills, NO_DIFF_NOTE, type SkillGate, type SkillRoot } from "./skills.js";
+import { configRoot, homePaths, isInside, NAME_RE } from "./paths.js";
 
 type KnowledgeItem = ContextItem & { file: string; kind: "skill" | "memory"; scope: string; summary: string; version: string | null };
 type Excluded = KnowledgeItem & { exclusion: Exclusion };
@@ -24,10 +26,20 @@ function safe(project: ResolvedProject, dir: string) {
 
 export function skillRoots(project: ResolvedProject, reviewer?: string): SkillRoot[] {
   const warnings: string[] = [];
-  return [
-    { scope: "project" as const, dir: project.paths.skillsDir },
-    { scope: "global" as const, dir: homePaths(project.home).globalSkillsDir },
-  ].map(root => ({ ...root, project: project.name, reviewer, warnings, unsafe: !safe(project, root.dir) }));
+  const roots: SkillRoot[] = [];
+  const add = (origin: SkillRoot["origin"], anchor: string, dir: string) => {
+    try {
+      if (!fs.lstatSync(anchor, { throwIfNoEntry: false })) return;
+      assertRealChain(anchor, dir, "Skill");
+      roots.push({ scope: origin === "project" ? "project" : "global", origin, anchor, dir, project: project.name, reviewer, warnings });
+    } catch {
+      warnings.push("Unsafe skill root: " + origin);
+    }
+  };
+  const config = configRoot();
+  add("project", config, project.paths.skillsDir);
+  add("config", config, homePaths(project.home).globalSkillsDir);
+  return roots;
 }
 
 /** Why the skills listed from `roots` may lack some; ask after they were discovered. */
@@ -82,8 +94,10 @@ export function knowledgeFor(project: ResolvedProject, query: string, loaded: st
   const gaps = warnings.filter(w => /^Domain (?:retrieval failed|scan truncated|skip: (?:io|identity_changed|unsupported))$/.test(w));
   if (!domainsOnly) {
     const text = query.toLowerCase();
-    for (const skill of discoverSkills(roots)) {
-      if (loaded.includes(skill.name) || !skill.keywords.some(k => text.includes(k.toLowerCase()))) continue;
+    for (const candidate of discoverSkills(roots)) {
+      if (intentFit(query,candidate.name+" "+candidate.summary)==="defer" || loaded.includes(candidate.name) || !candidate.keywords.some(k => text.includes(k.toLowerCase()))) continue;
+      const skill = resolveSkills([candidate.name], roots).found[0];
+      if (!skill || skill.file !== candidate.file) continue;
       if (skill.truncated) {
         warnings.push("Oversize skill: " + skill.name);
         continue;

@@ -1,0 +1,150 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { it, expect } from "vitest";
+import { assess, contractFingerprint, verify } from "../skills/lyceum/scripts/intent.mjs";
+const spec = {
+  request: "Preserve email",
+  clarifications: ["Never retain password"],
+  sources: ["issue 17"],
+  assumptions: [],
+  allow: ["login"],
+  exclude: ["login/providers"],
+  criteria: [
+    { id: "A", expected: "email retained" },
+    { id: "B", expected: "password cleared" },
+  ],
+};
+const checks = spec.criteria.map((c) => ({
+  id: c.id,
+  expected: c.expected,
+  observed: c.id === "A" ? "Email stayed visible after timeout" : "Password field was empty after timeout",
+  evidence: ["timeout regression"],
+  verdict: "pass",
+}));
+const report = {
+  contractFingerprint: contractFingerprint(spec),
+  checks,
+  diffReview: "only login handler",
+  testsPassed: true,
+  reviewPassed: true,
+};
+it("ignores JSON key order but binds evidence to the full ordered contract", () => {
+  const { criteria, ...rest } = spec;
+  const reordered = { criteria: criteria.map(({ id, expected }) => ({ expected, id })), ...rest };
+  expect(contractFingerprint(reordered)).toBe(report.contractFingerprint);
+  for (const change of [
+    { request: "Preserve email after timeout" },
+    { clarifications: ["Retain email only"] },
+    { assumptions: ["Same browser"] },
+    { sources: ["issue 18"] },
+    { allow: ["login", "test"] },
+    { exclude: ["login/providers", "login/admin"] },
+    { criteria: [...spec.criteria].reverse() },
+  ]) {
+    const result = assess({ ...spec, ...change }, report, ["login/form"]);
+    expect(result.verdict).toBe("unknown");
+    expect(result.results).toMatchObject([{ verdict: "unknown" }, { verdict: "unknown" }]);
+  }
+});
+it("blocks missing fingerprints and still reports specific scope failures", () => {
+  const missing = { checks, diffReview: report.diffReview };
+  expect(assess(spec, missing, []).verdict).toBe("unknown");
+  const restricted = { ...spec, exclude: ["login/form"] };
+  for (const evidence of [missing, report]) {
+    expect(assess(restricted, evidence, ["login/form"])).toMatchObject({ verdict: "fail", outside: ["login/form"] });
+  }
+});
+it("requires original criteria even after tests and reviewer pass", () => {
+  expect(assess(spec, { ...report, checks: checks.slice(1) }, []).verdict).toBe("unknown");
+  expect(
+    assess(
+      spec,
+      { ...report, checks: [checks[0], { ...checks[1], observed: "password retained", verdict: "fail" }] },
+      [],
+    ).verdict,
+  ).toBe("fail");
+  expect(assess(spec, { ...report, checks: [checks[0], { ...checks[1], evidence: [] }] }, []).verdict).toBe("unknown");
+  expect(assess(spec, { ...report, diffReview: "" }, []).verdict).toBe("unknown");
+  expect(assess(spec, report, ["login/providers/oauth", "login2/extra"]).outside).toEqual([
+    "login/providers/oauth",
+    "login2/extra",
+  ]);
+  expect(assess(spec, report, ["login/form"]).verdict).toBe("pass");
+});
+it("requires the exact current expectation even when the ID matches", () => {
+  const { expected, ...missing } = checks[1];
+  for (const check of [missing, { ...missing, expected: "password masked" }, { ...missing, expected: expected + " " }]) {
+    const result = assess(spec, { ...report, checks: [checks[0], check] }, []);
+    expect(result.results[1].verdict).toBe("unknown");
+    expect(result.verdict).toBe("unknown");
+  }
+});
+it.each(["login/../outside", "login/./providers/oauth", "login//providers/oauth", "login/..\\outside"])(
+  "fails closed for a noncanonical changed path %s",
+  (path) => {
+    expect(assess(spec, report, [path])).toMatchObject({ verdict: "fail", outside: [path] });
+  },
+);
+it("keeps a pass without actual evidence unknown even with green tests and review", () => {
+  for (const evidence of [new Array<string>(1), ["   "], [null]]) {
+    const result = assess(spec, { ...report, checks: [checks[0], { ...checks[1], evidence }] }, ["login/form"]);
+    expect(result.results[1]).toMatchObject({ verdict: "unknown", evidence: [] });
+    expect(result.verdict).toBe("unknown");
+  }
+});
+it("rejects stale evidence and detects out-of-scope changes even with Git diff filters", () => {
+  const dir = mkdtempSync(join(tmpdir(), "intent-"));
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-c", "user.email=t@example.invalid", "-c", "user.name=test", ...args], {
+      cwd: dir,
+      encoding: "utf8",
+    }).trim();
+  try {
+    git("init", "-q", "-b", "main");
+    writeFileSync(join(dir, "outside"), "old");
+    git("add", "outside");
+    git("commit", "-qm", "base");
+    const base = git("rev-parse", "HEAD");
+    git("mv", "outside", "login");
+    git("commit", "-qm", "move");
+    const head = git("rev-parse", "HEAD");
+    expect(verify(dir, spec, { ...report, base, head }, base, head).outside).toEqual(["outside"]);
+    expect(() => verify(dir, spec, { ...report, base, head: base }, base, head)).toThrow();
+
+    const nested = join(dir, "nested");
+    mkdirSync(nested);
+    git("config", "--local", "diff.relative", "true");
+    expect(verify(nested, spec, { ...report, base, head }, base, head).outside).toEqual(["outside"]);
+
+    git("update-index", "--add", "--cacheinfo", `160000,${base},vendor`);
+    git("commit", "-qm", "add outside gitlink");
+    const next = git("rev-parse", "HEAD");
+    git("config", "--local", "diff.ignoreSubmodules", "all");
+    expect(verify(dir, spec, { ...report, base: head, head: next }, head, next)).toMatchObject({
+      verdict: "fail",
+      outside: ["vendor"],
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+it("routes both hosts and all task stages to one scope policy", () => {
+  for (const name of [
+    "SKILL.md",
+    "references/issue.md",
+    "references/run.md",
+    "references/resume.md",
+    "references/review.md",
+    "assets/task-template.md",
+  ])
+    expect(readFileSync(join(import.meta.dirname, "../skills/lyceum", name), "utf8")).toContain("intent.md");
+});
+
+it("preserves an explicit failure among duplicate checks even with a stale fingerprint", () => {
+  const duplicate = { ...checks[0], verdict: "fail" };
+  for (const entries of [[...checks, duplicate], [duplicate, ...checks]]) {
+    expect(assess(spec, { ...report, contractFingerprint: "stale", checks: entries }, []).verdict).toBe("fail");
+  }
+});

@@ -9,7 +9,7 @@ export const label = (prefix, index) => prefix + String(index).padStart(2, "0");
 /** Projects in directory order, so P01.. stays comparable with the earlier reports on #274. */
 export function projectNames(home) {
   const root = path.join(home, "projects");
-  return fs.readdirSync(root).filter((name) => fs.existsSync(path.join(root, name, "project.yaml"))).sort();
+  return fs.readdirSync(root).filter((name) => fs.existsSync(path.join(root, name, "registration.json"))).sort();
 }
 
 function walk(dir, visit) {

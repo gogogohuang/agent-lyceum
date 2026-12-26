@@ -79,11 +79,11 @@ function rawMetrics(runDir: string): string {
 }
 
 function leadMemDir(): string {
-  return path.join(env.home, "projects", "demo", "agents", "lead", "memory");
+  return path.join(env.home, "projects", "demo", "memory", "lead");
 }
 
 function feMemDir(): string {
-  return path.join(env.home, "projects", "demo", "agents", "fe-member", "memory");
+  return path.join(env.home, "projects", "demo", "memory", "fe-member");
 }
 
 function seedLeadEntry(rel: string, body: string): void {
@@ -233,7 +233,7 @@ describe("memoryRetrievalItems / query helpers", () => {
       expect(rendered(actual).includes("SECOND_WAKE")).toBe(count === 2);
     }
 
-    write(path.join(env.home, "skills/framing/SKILL.md"), "---\nlyceum: {keywords: [framing]}\n---\nSKILL_WAKE 指引");
+    write(path.join(env.config, "skills/framing/SKILL.md"), "---\nlyceum: {keywords: [framing]}\n---\nSKILL_WAKE 指引");
     write(path.join(env.home, "domains/framing/note.md"), "framing DOMAIN_WAKE 指引");
     const retrieveFromRoots = retrieval.retrieveMemoryFromRoots;
     vi.spyOn(retrieval, "retrieveMemoryFromRoots").mockImplementation((query, roots, settings) =>

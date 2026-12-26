@@ -1,5 +1,9 @@
+import { quotaReviewAction } from "./review-quota.js";
+import { sessionHistory } from "./session-history.js";
 import { wokenDispatches, type SessionHandoff, type WakeException } from "./session-continuity.js";
 import fs from "node:fs";
+import { isDeepStrictEqual } from "node:util";
+import { type Delivery, deliveryCollector } from "./delivery-status.js";
 import path from "node:path";
 import { askReplyPath, readAskReply } from "./ask-reply.js";
 import { RESULT_FILE } from "./dispatcher.js";
@@ -192,6 +196,7 @@ export interface QueueItem {
 }
 
 export interface RunReport {
+  delivery?: Delivery;
   solo_agent?: string;
   run_id: string;
   /** Absent on runs from older versions. */
@@ -211,6 +216,8 @@ export interface RunReport {
   /** Solo pipeline: a person has to review this delivery before it is merged. */
   needs_human_review?: boolean;
   /** Solo pipeline: how the independent review ended; absent when the pipeline did not run. */
+  review_retryable?: boolean;
+  review_recovery?: "retry" | "reconcile";
   review?: "pass" | "exhausted" | "fail" | "skipped";
   /** For display: a Solo run that is `partial` only because of its cross-runtime review. `outcome` keeps what was recorded. */
   review_status?: SoloReviewStatus;
@@ -221,6 +228,7 @@ export interface RunReport {
   /** 0 = no limit. */
   max_rounds: number;
   /** Sessions replaced by a new one with a handoff, and approved wake-ups past the per-agent limit (#376); absent when there are none. */
+  session_history?: ReturnType<typeof sessionHistory>;
   session_handoffs?: SessionHandoff[];
   wake_exceptions?: WakeException[];
   /** Set when an agent kept failing and the run stopped: `resume` after fixing the cause. */
@@ -338,7 +346,7 @@ const shownName = (name: string, slots?: Record<string, string[]>): string => {
 };
 
 /** One run as `status` sees it. Without `project`, liveness falls back to the recorded pid and there is no queue. */
-export function buildRunReport(run: { dir: string; state: RunState }, project?: ResolvedProject, opts: { detail?: boolean; reviews?: { cache: SoloReviewCache; stamp: string } } = {}): RunReport {
+export function buildRunReport(run: { dir: string; state: RunState }, project?: ResolvedProject, opts: { summary?: RunReport; collect?: ReturnType<typeof deliveryCollector>; detail?: boolean; reviews?: { cache: SoloReviewCache; stamp: string } } = {}): RunReport {
   const s = run.state;
   const detail = opts.detail ?? true;
   const live = runIsAlive(s, project) && !s.end_reason;
@@ -347,7 +355,8 @@ export function buildRunReport(run: { dir: string; state: RunState }, project?: 
   const result = path.join(run.dir, RESULT_FILE);
   const hasResult = detail && s.end_reason === "done" && fs.existsSync(result);
   const cur = s.steps?.find((x) => !x.done);
-  const reviewStatus = project && soloReviewStatus(project, s, opts.reviews);
+  const recovery = project?.pipeline.enabled && project.pipeline.reviewer ? quotaReviewAction(s, run.dir) : undefined;
+  const reviewStatus = opts.summary ? opts.summary.review_status : project && soloReviewStatus(project, s, opts.reviews);
   let ask: RunReport["ask"];
   if (s.end_reason === "waiting") {
     try {
@@ -375,6 +384,7 @@ export function buildRunReport(run: { dir: string; state: RunState }, project?: 
     ...(s.quota_resume?.status === "pending" ? { quota_due_at: s.quota_resume.dueAt } : {}),
     ...(s.needs_human_review ? { needs_human_review: true } : {}),
     ...(s.review ? { review: s.review } : {}),
+    ...(recovery ? { review_retryable: true, review_recovery: recovery } : {}),
     ...(reviewStatus ? { review_status: reviewStatus } : {}),
     verification: s.verification,
     started_at: s.started_at,
@@ -403,6 +413,7 @@ export function buildRunReport(run: { dir: string; state: RunState }, project?: 
     last_wake: s.last_wake,
     ...(s.instances ? { instances: s.instances.roles } : {}),
     ...(ask ? { ask } : {}),
+    ...(detail ? {session_history:sessionHistory(run.dir)} : {}),
     ...(s.session_handoffs?.length ? { session_handoffs: s.session_handoffs } : {}),
     ...(s.wake_exceptions?.length ? { wake_exceptions: s.wake_exceptions } : {}),
   };
@@ -410,6 +421,7 @@ export function buildRunReport(run: { dir: string; state: RunState }, project?: 
   if (lastVerify) lastVerifyOf.set(report, lastVerify); // human output only: `status --json` stays as it was
   const override = activeRoundOverride(s);
   if (override) roundOverrideOf.set(report, override);
+  if (project) report.delivery = opts.summary?.delivery ?? (opts.collect ?? deliveryCollector(project))(report, s);
   return report;
 }
 
@@ -426,6 +438,10 @@ export const isFinishedRun = (r: Pick<RunReport, "state" | "outcome">): boolean 
 /** An ended run whose pipeline review did not settle on a pass (or that is flagged for a person): the monitor keeps listing it as needing a human. */
 export const awaitsReview = (r: Pick<RunReport, "state" | "review" | "needs_human_review">): boolean =>
   r.state === "ended" && (r.needs_human_review === true || r.review === "exhausted" || r.review === "fail" || r.review === "skipped");
+
+export function retryableQuotaReview(s: RunState, dir: string): boolean {
+  return quotaReviewAction(s, dir) !== undefined;
+}
 
 /** The `reason` the pipeline recorded when it ended, from the run's log; empty when there is none. */
 function pipelineReason(dir: string): string {
@@ -503,7 +519,10 @@ export function memoryAdviceLines(project: ResolvedProject): string[] {
 }
 
 /** The status of a project: its agents and one run (the newest running one, else the newest, or the one named by `runId`). */
-export function buildStatusReport(base: ResolvedProject, runId?: string, now = Date.now(), memoryAdvice?: string[]): StatusReport {
+/** Private to one watch frame. Only reuse the gate decisions for exactly the state we listed. */
+export type WatchSnapshot = { state: RunState; summary: RunReport };
+
+export function buildStatusReport(base: ResolvedProject, runId?: string, now = Date.now(), memoryAdvice?: string[], snapshot?: WatchSnapshot): StatusReport {
   let run: { dir: string; state: RunState } | undefined;
   if (runId) {
     const dir = path.join(base.paths.runs, runId);
@@ -512,7 +531,8 @@ export function buildStatusReport(base: ResolvedProject, runId?: string, now = D
   } else run = currentRun(base);
   // Mail is per run: count the unread mail of the run being shown.
   const project = run ? bindRunProject(base, run.dir, run.state.mail_layout, run.state.instances) : base;
-  const report = run ? buildRunReport(run, base) : undefined;
+  const summary = snapshot && run?.state.end_reason && isDeepStrictEqual(run.state, snapshot.state) ? snapshot.summary : undefined;
+  const report = run ? buildRunReport(run, base, { summary }) : undefined;
   const advice = memoryAdvice ?? memoryAdviceLines(base);
   const cleanup = cleanupAdviceLines(base, 7, now);
   const wakes = run?.state.wakes ?? [];
@@ -549,10 +569,16 @@ export function buildStatusReport(base: ResolvedProject, runId?: string, now = D
 }
 
 /** Every run of the project, newest first. `cache` lets a watcher skip gate checks whose inputs did not change. */
-export function buildTaskListReport(project: ResolvedProject, cache?: SoloReviewCache): TaskListReport {
+export function buildTaskListReport(project: ResolvedProject, cache?: SoloReviewCache, snapshots?: Map<string, WatchSnapshot>): TaskListReport {
   const stamp = cache && reviewStampOf(project);
   const reviews = cache && stamp !== undefined ? { cache, stamp } : undefined;
-  return { schema_version: 1, project: projectInfo(project), runs: listRuns(project, Infinity).map((r) => buildRunReport(r, project, { detail: false, reviews })) };
+  const collect = deliveryCollector(project, stamp);
+  const runs = listRuns(project, Infinity).map(run => {
+    const summary = buildRunReport(run, project, { detail: false, reviews, collect });
+    snapshots?.set(summary.run_id, { state: run.state, summary });
+    return summary;
+  });
+  return { schema_version: 1, project: projectInfo(project), runs };
 }
 
 // ---- text pages ----
@@ -573,6 +599,10 @@ const reportLabel = (r: RunReport) => r.quota_due_at ? `額度續跑待處理 ${
 const mailText = (m: QueueItem, slots?: Record<string, string[]>) => `來自 ${shownName(m.from, slots)} 的 ${m.type}：「${clip(m.subject, 60)}」${m.held ? "（保留中，等待空閒實例）" : ""}`;
 const taskText = (s: RunReport) => s.task_summary ?? (s.task_source === "file" ? `檔案 ${s.task_path}` : "文字");
 
+/** Same words as `deliveryLabels` in `web/src/client/view.ts` (`web/` and `src/` cannot import each other); a test compares the two. */
+const DELIVERY_LABELS: Record<Delivery["state"], string> = { running: "執行中", waiting: "等待中", blocked: "受阻", in_review: "待審查", deliverable: "可交付", stopped: "已停止" };
+const deliveryLines = (r: RunReport, indent = "") => (r.delivery ? [`${indent}交付：${DELIVERY_LABELS[r.delivery.state]} · ${r.delivery.detail}`] : []);
+
 /** The readable top block: what is happening, what is next, how far along the task is. */
 function summaryBlock(run: RunReport | undefined, now: number, c: Paint): string[] {
   const L = (label: string) => c.bold(c.cyan(label)) + " ".repeat(Math.max(1, 10 - cols(label)));
@@ -582,6 +612,7 @@ function summaryBlock(run: RunReport | undefined, now: number, c: Paint): string
   const lines = [
     `${c.bold("執行 " + runLabel(s))}  [${stateColor(c, reportLabel(s))}]  第 ${roundsText(s)} 輪`,
     `${L("任務：")}${taskText(s)}`,
+    ...deliveryLines(s),
   ];
 
   const steps = stepsLine(s.steps, c, s.end_reason === "done");
@@ -642,6 +673,7 @@ function describeRun(s: RunReport, now: number, c: Paint, limit = Infinity): str
   const lines = [
     `${c.bold("執行 " + runLabel(s))}  [${stateColor(c, reportLabel(s))}]  輪次 ${roundsText(s)}  輸出 tokens ${tokens(s.output_tokens)}${cacheText(s.cache_read_tokens, s.cache_write_tokens) ? `  ${cacheText(s.cache_read_tokens, s.cache_write_tokens)}` : ""}`,
     `  任務：${taskText(s)}`,
+    ...deliveryLines(s, "  "),
   ];
   const steps = stepsLine(s.steps, c);
   if (steps) lines.push(`  進度：${steps}`);

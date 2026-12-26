@@ -222,9 +222,29 @@ describe("review submit / review gate", { timeout: 90_000 }, () => {
     expect(r.err).toMatch(/head-moved/);
   });
 
-  it("existing commands keep their --help output (baseline: main 0464a71); only the top-level list gains review", () => {
+  it("checks internal help including detach and local Solo recovery receipts", () => {
     const t = setup();
-    for (const [c, text] of Object.entries(baseline as Record<string, string>)) expect(t.sync([c, "--help"]).out.trimEnd(), c).toBe(text.trimEnd());
+    for (const [c, text] of Object.entries(baseline as Record<string, string>)) {
+      const help = t.sync([c, "--help"]).out.trimEnd();
+      if (c !== "run" && c !== "resume") {
+        expect(help, c).toBe(text.trimEnd());
+        continue;
+      }
+      const added = /^  --detach +with --json:[^\n]*(?:\n {4,}[^\n]*)*\n  --json +with --detach:[^\n]*(?:\n {4,}[^\n]*)*\n/m;
+      expect(help).toMatch(added);
+      const original = help.replace(added, "");
+      if (c === "resume") {
+        // Commander wraps every option at a different column when the longest flag changes.
+        const receipt = /^ {2}--local-receipt <receipt> [^\n]*(?:\n {4,}[^\n]*)*/gm;
+        const normalize = (s: string) => s.trim().replace(/\s+/g, " ");
+        expect(original.match(receipt)?.map(normalize)).toEqual([
+          "--local-receipt <receipt> verify an independently reconciled local Solo result without replay",
+        ]);
+        expect(normalize(original.replace(receipt, ""))).toBe(normalize(text));
+      } else {
+        expect(original, c).toBe(text.trimEnd());
+      }
+    }
     const top = t.sync(["--help"]).out;
     expect(top).toMatch(/\n\s+review\b/);
     expect(top.replace(/\n {2}review [^\n]*\n(?: {4}[^\n]*\n)*/, "\n")).not.toMatch(/\n\s+review\b/);

@@ -11,7 +11,7 @@ import path from "node:path";
 import readline from "node:readline/promises";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { Command } from "commander";
+import { Command, Option } from "commander";
 import { ConfigError, findProjectForCwd, flattenResolved, listProjects, loadGlobal, resolveProject, resolveProjectWithSources, type ResolvedProject, type SourceInfo } from "./config.js";
 import { openInEditor, prepareAnswers } from "./ask-answer.js";
 import { reviewedTidy } from "./reviewed-tidy.js";
@@ -29,16 +29,18 @@ import { RESULT_FILE, runTeam, type RunSummary } from "./dispatcher.js";
 import { executeRunCleanup, parseAge, planMergedCleanup, planRunCleanup } from "./run-cleanup.js";
 import { diagnoseProject, formatDoctor, preflightRuntimes, runtimesUsed } from "./doctor.js";
 import { acquireProjectLock, forceUnlock, inspectRunLock, listRunLocks, listUnreadableRunLocks, LOCK_FILE, lockForPlan, lockHolderAlive, type ProjectLease } from "./project-lock.js";
-import { assertCheckoutResumable, borrowsCheckout, checkoutBlockedNow, currentCheckoutRef, planWorkspace, toLeadWorktree, type WorkspacePlan } from "./worktree.js";
+import { assertCheckoutResumable, borrowsCheckout, checkoutBlockedNow, currentCheckoutRef, planWorkspace, requireTeamWorktrees, toLeadWorktree, type WorkspacePlan } from "./worktree.js";
 import { defaultSleep } from "./fallback.js";
 import { pendingQuota } from "./quota-resume.js";
 import { saveRunState, loadRunState, newRunId, outcomeOf, pickRunName, resolveRun, roundsLabel, runLabel, slugify, uniqueName, type RunRef, type RunState } from "./run-store.js";
 import { printRun } from "./run-print.js";
 import { exitCodeForOutcome, RUNTIMES, type Runtime } from "./schema.js";
-import { absPath, assertName, NAME_RE, projectPaths, resolveHome } from "./paths.js";
-import { addProject, initHome, removeProject } from "./scaffold.js";
-import { buildStatusReport, buildTaskListReport, formatMonitor, formatRunDetail, formatStatusWithLog, formatTaskList, latestUnfinishedRun, listRuns, reopenCandidates, runIsAlive } from "./status.js";
+import { absPath, assertName, NAME_RE, PathUsageError, projectPaths, resolveHome } from "./paths.js";
+import { applySimplePreset, detectEnvironment, planSimplePreset, type SimpleOptions } from "./simple-preset.js";
+import { removeProject } from "./scaffold.js";
+import { buildRunReport, buildStatusReport, buildTaskListReport, formatMonitor, formatRunDetail, formatStatusWithLog, formatTaskList, latestUnfinishedRun, listRuns, reopenCandidates, retryableQuotaReview, runIsAlive } from "./status.js";
 import { lintTaskContent, prepareTask, readTaskFile, taskMessageBody } from "./task.js";
+import { DETACHED_DIR, launchDetached, refusal, reserveRunName, takeDetachChild, type DetachChild, type FailInfo } from "./detach.js";
 import { callAgent, callProject, callsDir, resolveCallAgent } from "./call.js";
 import { formatEnforcement, validateProject } from "./validate.js";
 import { must } from "./assert.js";
@@ -69,8 +71,9 @@ import { ledgerPath } from "./review-ledger.js";
 const program = new Command();
 program
   .name("agent-lyceum")
+  .version(JSON.parse(fs.readFileSync(path.join(packageRootFrom(import.meta.url), "package.json"), "utf8")).version)
   .description("Configure and run a team of Claude Code / Codex agents with scoped context and file mailboxes.")
-  .option("--home <dir>", "agent-lyceum home (default: $AGENT_LYCEUM_HOME or ~/agent-lyceum-config)");
+  .option("--home <dir>", "v1 data Home");
 
 const home = () => resolveHome(program.opts().home);
 
@@ -85,8 +88,15 @@ function anyProjectUsesCursor(dir: string): boolean {
   });
 }
 
-function fail(msg: string, code = 1): never {
-  console.error(msg);
+/** This process is the background half of `--detach`: how its start went is reported to the caller. */
+const detachChild: DetachChild | undefined = takeDetachChild();
+/** This process is the caller's half of `--detach --json`: a failure is one JSON object on stdout. */
+let jsonFailure: { home: string; project: string | null } | undefined;
+
+function fail(msg: string, code = 1, info?: FailInfo): never {
+  detachChild?.failed(msg, info);
+  if (jsonFailure) console.log(JSON.stringify(refusal(jsonFailure, { code: info?.code ?? "start_failed", message: msg })));
+  else console.error(msg);
   process.exit(code);
 }
 
@@ -103,32 +113,58 @@ function loadProject(projectOpt: string | undefined): ResolvedProject {
           (known.length
             ? `Registered projects:\n${known.map((p) => `  ${p.name}  ->  ${p.dir}`).join("\n")}\nUse --project <name>.`
             : `No projects registered. Use: agent-lyceum project add <name> --dir <repo>`),
+        1,
+        { code: "not_registered" },
       );
     }
   }
-  if (!fs.existsSync(projectPaths(h, name).config)) fail(`Project "${name}" is not registered in ${h}.`);
+  if (!fs.existsSync(path.join(projectPaths(h, name).root, "registration.json"))) fail(`Project "${name}" is not registered in ${h}.`, 1, { code: "not_registered" });
   return resolveProject(h, name);
 }
 
-program
-  .command("init")
-  .description("Create the agent-lyceum home with a global agent library")
-  .option("-y, --yes", "do not ask for confirmation of the home path")
-  .action(async (opts: { yes?: boolean }) => {
-    const h = home();
-    const explicit = program.opts().home || process.env.AGENT_LYCEUM_HOME;
-    if (!opts.yes && !explicit && !fs.existsSync(h) && process.stdin.isTTY) {
-      const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-      const ans = (await rl.question(`Create agent-lyceum home at ${h}? [Y/n] `)).trim().toLowerCase();
-      rl.close();
-      if (ans === "n" || ans === "no") fail("Aborted. Set AGENT_LYCEUM_HOME or pass --home to choose another location.");
+type PresetFlags = SimpleOptions & { preset?: string; dir?: string; dryRun?: boolean; json?: boolean };
+
+function presetOptions(command: Command): Command {
+  // Commander may reject a value before parsing a trailing --json.
+  if (process.argv.slice(2).includes("--json")) {
+    command.configureOutput({ outputError: message => console.log(JSON.stringify({ error: { code: "usage", message: message.trim() } })) });
+  }
+  return command
+    .addOption(new Option("--preset <preset>", "set up a project").choices(["simple", "managed"]))
+    .addOption(new Option("--developer <runtime>", "runtime for the developer").choices(["codex", "claude-code"]))
+    .addOption(new Option("--reviewer <runtime>", "independent reviewer or none").choices(["codex", "claude-code", "none"]))
+    .option("--accept-runtime-access", "accept provider access without read isolation")
+    .option("--dry-run", "show the simple preset plan without writing")
+    .option("--json", "print the simple preset result as JSON");
+}
+
+async function simpleSetup(opts: PresetFlags, name?: string): Promise<void> {
+  const print = (data: object) => console.log(JSON.stringify(data, null, opts.json ? undefined : 2));
+  try {
+    const validated = home();
+    const rawHome = program.opts().home ?? process.env.AGENT_LYCEUM_DATA_HOME ?? validated;
+    const detected = await detectEnvironment(rawHome, opts.dir ?? process.cwd());
+    const plan = planSimplePreset(detected, { managed: opts.preset === "managed", name: name ?? opts.name, developer: opts.developer, reviewer: opts.reviewer, acceptRuntimeAccess: opts.acceptRuntimeAccess });
+    if (opts.dryRun) return print(plan);
+    if (plan.error) {
+      process.exitCode = 1;
+      return print(plan);
     }
-    const r = initHome(h);
-    console.log(`Home: ${r.home}`);
-    for (const f of r.created) console.log(`  created  ${path.relative(h, f)}`);
-    for (const f of r.skipped) console.log(`  kept     ${path.relative(h, f)}`);
-    console.log(`\nNext: agent-lyceum project add <name> --dir <your-repo>`);
-  });
+    print({ ...plan, ...applySimplePreset(plan) });
+  } catch (e) {
+    process.exitCode = 1;
+    print({ error: { code: e instanceof PathUsageError ? "usage" : "setup_failed", message: (e as Error).message } });
+  }
+}
+
+const init = program
+  .command("init")
+  .description("Register a v1 project with bundled roles")
+  .option("-y, --yes", "do not ask for confirmation of the home path")
+  .option("--dir <repo>", "repository for the simple preset (default: current directory)")
+  .option("--name <project>", "project name for the simple preset (default: repository name)")
+  .action(async (opts: PresetFlags) => simpleSetup(opts));
+presetOptions(init);
 
 const project = program
   .command("project")
@@ -141,16 +177,11 @@ const project = program
   });
 project
   .command("add <name>")
-  .description("Register a project (config and context live in the home, not in the repo)")
+  .description("Register a v1 project")
   .requiredOption("--dir <repo>", "the repo agents will work in")
-  .action((name: string, opts: { dir: string }) => {
-    try {
-      const r = addProject(home(), name, opts.dir);
-      console.log(`Project "${name}" created: ${r.config}\nEdit it, then run: agent-lyceum doctor --project ${name}`);
-    } catch (e) {
-      fail((e as Error).message);
-    }
-  });
+  .action(async (name: string, opts: PresetFlags) => simpleSetup(opts, name));
+// The web coverage guard needs `project` to start its own statement, so the options are added afterwards.
+presetOptions(project.commands.find(c => c.name() === "add")!);
 project
   .command("remove <name>")
   .description("Unregister a project (keeps its context unless --purge)")
@@ -163,6 +194,66 @@ project
       fail((e as Error).message);
     }
   });
+
+/** Print the configuration problems and stop on an error. */
+function requireValid(pr: ResolvedProject): void {
+  const res = validateProject(pr);
+  for (const i of res.issues) console.error(`${i.level === "error" ? "ERROR" : "warn "}  ${i.message}`);
+  if (res.ok) return;
+  const text = "Configuration is invalid; fix the errors above (see `agent-lyceum doctor`).";
+  // The caller of a detached start does not see the lines above.
+  detachChild?.failed([text, ...res.issues.filter((i) => i.level === "error").map((i) => i.message)].join("\n"), { code: "config_invalid" });
+  console.error(text);
+  process.exit(1);
+}
+
+interface DetachFlags {
+  project?: string;
+  name?: string;
+  detach?: boolean;
+  json?: boolean;
+  answer?: boolean;
+  edit?: boolean;
+  waitQuota?: boolean;
+  cancelQuota?: boolean;
+}
+
+/** `run|resume --detach --json`: start the command in the background and exit with its receipt. Returns when this process has to do the work itself. */
+async function detachIfAsked(command: "run" | "resume", opts: DetachFlags, query?: string): Promise<void> {
+  if (detachChild || (!opts.detach && !opts.json)) return;
+  if (!opts.json) fail("--detach needs --json.");
+  jsonFailure = { home: home(), project: opts.project ?? null };
+  const usage = (msg: string) => fail(msg, 1, { code: "usage" });
+  if (!opts.detach) usage("--json needs --detach.");
+  if (command === "resume" && (!query || !NAME_RE.test(query))) usage("Detached resume requires a run id or name.");
+  if (opts.answer && opts.edit !== false) usage("--answer opens an editor, which a detached process has no terminal for: edit ask-reply.md, then resume without --answer.");
+  if (opts.waitQuota || opts.cancelQuota) usage("--wait-quota and --cancel-quota do not go with --detach: they hold no run lock, so nothing can be confirmed.");
+  const pr = loadProject(opts.project);
+  jsonFailure.project = pr.name;
+  const target = command === "resume" && query ? findRun(pr, query).state : undefined;
+  const { receipt, exitCode } = await launchDetached({
+    command,
+    home: home(),
+    project: pr.name,
+    root: pr.paths.root,
+    name: opts.name ?? target?.name,
+    resumeId: target?.run_id,
+    cliFile: fileURLToPath(import.meta.url),
+    stateMissing: (runId) => fs.lstatSync(path.join(pr.paths.runs, runId, "state.json"), { throwIfNoEntry: false }) === undefined,
+    readRun: (runId) => {
+      try {
+        const dir = path.join(pr.paths.runs, runId);
+        const state = loadRunState(dir);
+        const r = buildRunReport({ dir, state }, pr, { detail: false });
+        return { run_id: r.run_id, name: r.name ?? null, mode: r.solo_agent ? "solo" : "team", agent: r.solo_agent ?? pr.lead, state: r.state, ...(r.outcome ? { outcome: r.outcome } : {}), ...(r.quota_due_at ? { quota_due_at: r.quota_due_at } : {}) };
+      } catch {
+        return undefined; // not there yet
+      }
+    },
+  });
+  console.log(JSON.stringify(receipt));
+  process.exit(exitCode);
+}
 
 /** Ask the runtime CLIs what they support: refuse to start when something the team needs is explicitly missing, warn when unknown. */
 async function preflight(pr: ResolvedProject, known: readonly string[] = []): Promise<void> {
@@ -184,17 +275,20 @@ function findRun(pr: ResolvedProject, query: string): RunRef {
   assertName("run", query);
   const r = resolveRun(listRuns(pr, Infinity), query);
   if (r.ok) return r.run;
-  if (r.reason === "none") return fail(`Run "${query}" not found in ${pr.paths.runs}. List runs with: agent-lyceum status --task-list`);
+  if (r.reason === "none") return fail(`Run "${query}" not found in ${pr.paths.runs}. List runs with: agent-lyceum status --task-list`, 1, { code: "run_not_found" });
   const list = r.candidates.map((c) => `  ${c.state.name ?? "(no name)"}  ${c.state.run_id}  ${c.state.task_summary}`).join("\n");
-  return fail(`"${query}" matches several runs:\n${list}\nGive more of the name or id.`);
+  return fail(`"${query}" matches several runs:\n${list}\nGive more of the name or id.`, 1, { code: "ambiguous_run" });
 }
+
+/** A lock refusal says who holds it; a file system error (it has a `code`) is not a conflict. */
+const lockFailure = (e: unknown): FailInfo | undefined => ((e as NodeJS.ErrnoException).code === undefined ? { code: "lock_conflict" } : undefined);
 
 /** Take the lock of one run, or exit with the reason. `checkout`: the run works in the project checkout, so only one may be active. `exclusive`: it needs the whole project (memory tidy). */
 function takeLock(pr: ResolvedProject, runId: string, opts: { checkout?: boolean; exclusive?: boolean; reason?: string } = {}): ProjectLease {
   try {
     return acquireProjectLock(pr.paths.root, runId, { checkout: opts.checkout, exclusive: opts.exclusive, dir: pr.dir, reason: opts.reason });
   } catch (e) {
-    return fail((e as Error).message);
+    return fail((e as Error).message, 1, lockFailure(e));
   }
 }
 
@@ -211,7 +305,7 @@ function takeNewRunLock(pr: ResolvedProject, runId: string, intended: WorkspaceP
     if (r.plan.lockFallback !== undefined) console.error(`The project checkout cannot be borrowed (${r.plan.lockFallback}); this run works in its own worktree.`);
     return r;
   } catch (e) {
-    return fail((e as Error).message);
+    return fail((e as Error).message, 1, lockFailure(e));
   }
 }
 
@@ -219,7 +313,7 @@ function takeNewRunLock(pr: ResolvedProject, runId: string, intended: WorkspaceP
  * Ctrl-C (or SIGTERM) stops the run cleanly: the first signal cancels it (agents are killed, unread mail is kept,
  * the lock is released, exit code 130); a second one quits at once.
  * Started through a launcher that does not relay SIGHUP (npx, npm exec, tsx), the launcher exiting counts as that
- * first signal: otherwise closing the terminal would leave this process running on its own (spec 21).
+ * first signal: otherwise closing the terminal would leave this process running on its own (spec 21). Not with `--detach`: its launcher always exits.
  */
 function cancelOnSignals(): { signal: AbortSignal; dispose: () => void } {
   const ac = new AbortController();
@@ -245,7 +339,7 @@ function cancelOnSignals(): { signal: AbortSignal; dispose: () => void } {
   process.on("SIGINT", onInt);
   process.on("SIGTERM", onTerm);
   process.on("SIGHUP", onHup); // the terminal went away
-  const stopWatch = startedByWrapper() ? watchParent(onParentGone, { startPpid: LAUNCH_PPID }) : () => {};
+  const stopWatch = !detachChild && startedByWrapper() ? watchParent(onParentGone, { startPpid: LAUNCH_PPID }) : () => {};
   return { signal: ac.signal, dispose: () => {
       stopWatch();
       process.off("SIGINT", onInt);
@@ -279,7 +373,7 @@ function reportRun(summary: RunSummary, runDir: string): never {
 const firstLine = (t: string): string => t.trim().split("\n")[0]!.trim();
 
 /** Take the lock and continue a run; the lock is released when it stops (also when it stops because it waits for answers). */
-async function continueRun(pr: ResolvedProject, dir: string, runId: string, followup?: { text: string }, reviewLease?: ProjectLease, expected?: RunState, allowWakes?: { agent: string; extra: number; reason: string }, maxRounds?: MaxRoundsRequest): Promise<RunSummary> {
+async function continueRun(pr: ResolvedProject, dir: string, runId: string, followup?: { text: string }, reviewLease?: ProjectLease, expected?: RunState, allowWakes?: { agent: string; extra: number; reason: string }, maxRounds?: MaxRoundsRequest, localReceipt?: string): Promise<RunSummary> {
   const planned = loadRunState(dir);
   // Where the run works is decided (from its state) before the lock is taken, and handed to the session as is.
   const plan = planWorkspace(pr, planned);
@@ -301,7 +395,7 @@ async function continueRun(pr: ResolvedProject, dir: string, runId: string, foll
     console.log(`Project ${pr.name} — repo ${pr.dir}`);
     if (followup) console.log(`Reopening run ${runLabel(state)} (follow-up ${(state.reopened?.length ?? 0) + 1}): ${firstLine(followup.text)}`);
     else console.log(`Resuming run ${runLabel(state)} (${state.end_reason ?? "interrupted"}) at round ${roundsLabel(state.rounds, maxRounds?.value ?? roundLimit(state, pr.dispatcher.max_rounds))}: ${state.task_summary}`);
-    return await runTeam({ project: pr, resume: state, evidenceLease: state.schema_version === 6 ? lease : undefined, plan, runDir: dir, signal: cancel.signal, followup, reviewFix: !!reviewLease, allowWakes, maxRounds });
+    return await runTeam({ project: pr, resume: state, evidenceLease: state.schema_version === 6 ? lease : undefined, plan, runDir: dir, signal: cancel.signal, onStarted: () => detachChild?.started(runId), followup, reviewFix: !!reviewLease, allowWakes, maxRounds, localReceipt });
   } finally {
     endRunSignals(cancel, dir);
     if (!reviewLease) lease.release();
@@ -351,9 +445,9 @@ async function driveRun(pr: ResolvedProject, runDir: string, first: RunSummary, 
   return reportRun(summary, runDir);
 }
 
-/** A finished solo run whose pipeline review has not recorded how it ended (`state.review` unset), in a project that has the pipeline on. */
-function pipelineReviewPending(pr: ResolvedProject, state: RunState): boolean {
-  return state.workflow?.name !== "investigate" && pr.pipeline.enabled && !!pr.pipeline.reviewer && state.solo_agent !== undefined && state.review === undefined && outcomeOf(state)?.outcome === "completed";
+/** A finished solo run whose pipeline review is pending or quota-rejected before the first verdict, in a project that has the pipeline on. */
+function pipelineReviewPending(pr: ResolvedProject, state: RunState, dir: string): boolean {
+  return state.workflow?.name !== "investigate" && pr.pipeline.enabled && !!pr.pipeline.reviewer && state.solo_agent !== undefined && (state.review === undefined || retryableQuotaReview(state, dir)) && outcomeOf(state)?.outcome === "completed";
 }
 
 /**
@@ -374,7 +468,8 @@ async function reviewSoloRun(pr: ResolvedProject, runDir: string, first: RunSumm
   const cancel = cancelOnSignals();
   try {
     const state = loadRunState(runDir);
-    if (state.end_reason !== "done" || !pipelineReviewPending(pr, state)) return first;
+    if (state.end_reason !== "done" || !pipelineReviewPending(pr, state, runDir)) return first;
+    detachChild?.started(first.runId); // a resume that only has the review left to do
     console.log(`\nReviewing the delivery with ${reviewer} (up to ${pr.pipeline.maxReviewRounds} rounds)...`);
     const result = await runPipelineReview({
       home: home(),
@@ -419,14 +514,15 @@ program
   .option("--assume-defaults", "when the run stops to ask, use the suggested answer for every question that has one")
   .option("--max-rounds <n>", "stop this run after n rounds instead of the project's dispatcher.max_rounds (0 = no limit); project.yaml is not changed")
   .option("--reason <text>", "with --max-rounds: why; kept in the run")
-  .action(async (task: string | undefined, opts: { project?: string; taskFile?: string; agent?: string; team?: boolean; name?: string; tidy?: boolean; assumeDefaults?: boolean; maxRounds?: string; reason?: string }) => {
+  .option("--detach", "with --json: run in the background; returns once the run holds its lock and `status` shows it, or says why not")
+  .option("--json", "with --detach: print the receipt as one JSON object (accepted, failed, lock_conflict, cancelled or unknown)")
+  .action(async (task: string | undefined, opts: { project?: string; taskFile?: string; agent?: string; team?: boolean; name?: string; tidy?: boolean; assumeDefaults?: boolean; maxRounds?: string; reason?: string; detach?: boolean; json?: boolean }) => {
     try {
+      await detachIfAsked("run", opts);
       const maxRounds = parseMaxRounds(opts.maxRounds, opts.reason);
       if (!maxRounds && opts.reason !== undefined) fail("--reason only goes with --max-rounds.");
       const pr = loadProject(opts.project);
-      const res = validateProject(pr);
-      for (const i of res.issues) console.error(`${i.level === "error" ? "ERROR" : "warn "}  ${i.message}`);
-      if (!res.ok) fail("Configuration is invalid; fix the errors above (see `agent-lyceum doctor`).");
+      requireValid(pr);
       const soloAgent = selectSoloAgent(pr, opts.agent, opts.team);
       let checked = pr;
       if (soloAgent !== undefined) {
@@ -436,18 +532,25 @@ program
         checked = onlyAgent(soloProject(pr, soloAgent, hints), soloAgent);
       }
       const isolated = checkRunAccess(pr, soloAgent);
-      if (!isolated) await preflight(checked);
+      if (!isolated && opts.name === undefined) await preflight(checked);
 
       const runs = listRuns(pr, Infinity);
       const taken = runs.flatMap((r) => (r.state.name ? [r.state.name] : []));
+      const runId = detachChild?.runId ?? newRunId();
       let chosenName: string | undefined;
+      let releaseName: (() => void) | undefined;
       if (opts.name !== undefined) {
         const requested = opts.name;
-        if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(requested) || requested.length > 30) fail(`Invalid run name "${requested}": use lowercase letters, digits and "-", at most 30 characters.`);
+        // Foreground preflight errors historically take priority even when no name can be reserved.
+        const rejectName = async (message: string) => {
+          if (!detachChild && !isolated) await preflight(checked);
+          fail(message);
+        };
+        if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(requested) || requested.length > 30) return rejectName(`Invalid run name "${requested}": use lowercase letters, digits and "-", at most 30 characters.`);
         const nameTaken = taken.includes(requested);
         const picked = pickRunName({
           name: requested,
-          tidy: opts.tidy === true,
+          tidy: !detachChild && opts.tidy === true,
           project: pr.name,
           taken,
           holders: nameTaken
@@ -459,14 +562,24 @@ program
               })
             : [],
         });
-        if (!picked.ok) fail(picked.error);
+        const refuseName = (id: string) => fail(`A run named "${requested}" already exists or is being started in project ${pr.name}: ${id}.`, 1, { code: "name_taken", existingRun: id });
+        if (!picked.ok) {
+          const holder = runs.find((r) => r.state.name === requested);
+          return detachChild && holder ? refuseName(holder.state.run_id) : rejectName(picked.error);
+        }
+        const { name } = picked;
+        chosenName = name;
+        // Both modes must hold the name through preflight until the saved run takes its place.
+        const kept = reserveRunName(path.join(pr.paths.root, DETACHED_DIR), name, runId, () => listRuns(pr, Infinity).find((r) => r.state.name === name)?.state.run_id);
+        if (!kept.ok) return detachChild ? refuseName(kept.runId) : rejectName(`A run named "${name}" already exists in project ${pr.name}.`);
+        releaseName = kept.release;
+        if (!isolated) await preflight(checked);
         if (picked.note) console.error(picked.note);
-        chosenName = picked.name;
       }
 
-      const runId = newRunId();
       const runDir = path.join(pr.paths.runs, runId);
       const intended = planWorkspace(pr);
+      if (opts.team) requireTeamWorktrees(intended);
       const locked = takeNewRunLock(pr, runId, isolated ? toLeadWorktree(intended) : intended);
       const { lease } = locked;
       let { plan } = locked;
@@ -483,7 +596,10 @@ program
         console.log(`Task: ${prepared.source === "file" ? `file ${prepared.sourcePath}` : "text"} (${prepared.bytes} bytes${prepared.inline ? "" : ", passed by reference"})`);
         if (prepared.source === "file") for (const w of lintTaskContent(prepared.content)) console.error(`warning: task file ${w}`);
         const name = chosenName ?? uniqueName(slugify(taskMessageBody(prepared).subject), taken);
-        summary = await runTeam({ project: pr, isolated, name, plan, task: prepared, evidenceLease: prepared.evidence ? lease : undefined, runDir, soloAgent, team: opts.team, tidy: opts.tidy, startCheckout, maxRounds, signal: cancel.signal });
+        summary = await runTeam({ project: pr, isolated, name, plan, task: prepared, evidenceLease: prepared.evidence ? lease : undefined, runDir, soloAgent, team: opts.team, tidy: opts.tidy, startCheckout, maxRounds, signal: cancel.signal, onStarted: () => {
+            detachChild?.started(runId);
+            releaseName?.();
+          } });
       } finally {
         endRunSignals(cancel, runDir);
         lease.release();
@@ -497,11 +613,11 @@ program
 /** With a follow-up text and no run named: the one finished run to reopen. Several: ask in a terminal, otherwise list them. Never guesses. */
 async function pickReopenRun(pr: ResolvedProject): Promise<RunRef> {
   const cands = reopenCandidates(pr);
-  if (cands.length === 0) return fail('No run to continue. Start one with: agent-lyceum run "<task>"');
+  if (cands.length === 0) return fail('No run to continue. Start one with: agent-lyceum run "<task>"', 1, { code: "run_not_found" });
   if (cands.length === 1) return cands[0]!;
   const label = (c: RunRef) => `${runLabel(c.state)}  [${c.state.end_reason ?? "interrupted"}]  ${firstLine(c.state.task_summary)}`;
   if (!interactive()) {
-    return fail(`Several runs could take this follow-up:\n${cands.map((c) => `  ${c.state.name ? `${c.state.name}  ` : ""}${c.state.run_id}  [${c.state.end_reason ?? "interrupted"}]  ${firstLine(c.state.task_summary)}`).join("\n")}\nName one: agent-lyceum resume <name> "..."`);
+    return fail(`Several runs could take this follow-up:\n${cands.map((c) => `  ${c.state.name ? `${c.state.name}  ` : ""}${c.state.run_id}  [${c.state.end_reason ?? "interrupted"}]  ${firstLine(c.state.task_summary)}`).join("\n")}\nName one: agent-lyceum resume <name> "..."`, 1, { code: "ambiguous_run" });
   }
   console.log("Which run should get the follow-up?");
   for (const [i, c] of cands.entries()) console.log(`  ${i + 1}) ${label(c)}`);
@@ -555,14 +671,13 @@ async function waitQuota(pr: ResolvedProject, dir: string, ticket: QuotaTicket, 
   return resumeCommand(ticket.runId, undefined, { project: pr.name, due: ticket.dueAt, assumeDefaults });
 }
 
-const resumeCommand = async (runArg: string | undefined, textArg: string | undefined, opts: { project?: string; taskFile?: string; answer?: boolean; edit?: boolean; assumeDefaults?: boolean; waitQuota?: boolean; cancelQuota?: boolean; due?: string; allowWakes?: string; maxRounds?: string; reason?: string }): Promise<never> => {
+const resumeCommand = async (runArg: string | undefined, textArg: string | undefined, opts: { localReceipt?: string; project?: string; taskFile?: string; answer?: boolean; edit?: boolean; assumeDefaults?: boolean; waitQuota?: boolean; cancelQuota?: boolean; due?: string; allowWakes?: string; maxRounds?: string; reason?: string; detach?: boolean; json?: boolean }): Promise<never> => {
     try {
+      await detachIfAsked("resume", opts, runArg);
       const maxRounds = parseMaxRounds(opts.maxRounds, opts.reason);
       if (maxRounds && (opts.waitQuota || opts.cancelQuota)) fail("--max-rounds does not go with --wait-quota or --cancel-quota; resume the run with it instead.");
       const pr = loadProject(opts.project);
-      const res = validateProject(pr);
-      for (const i of res.issues) console.error(`${i.level === "error" ? "ERROR" : "warn "}  ${i.message}`);
-      if (!res.ok) fail("Configuration is invalid; fix the errors above (see `agent-lyceum doctor`).");
+      requireValid(pr);
 
       let text = textArg;
       let query = runArg;
@@ -587,9 +702,11 @@ const resumeCommand = async (runArg: string | undefined, textArg: string | undef
         found = await pickReopenRun(pr);
       } else {
         found = latestUnfinishedRun(pr);
-        if (!found) fail("No unfinished run to resume. Start one with: agent-lyceum run \"<task>\"");
+        if (!found) fail("No unfinished run to resume. Start one with: agent-lyceum run \"<task>\"", 1, { code: "run_not_found" });
       }
       const { dir, state } = found!;
+      if (detachChild && detachChild.runId !== state.run_id) fail("The resume target changed during launch. Check status before retrying.");
+      detachChild?.resolved(state.run_id);
       if (opts.waitQuota || opts.cancelQuota || opts.due) {
         if (!query || text !== undefined || opts.answer || (opts.waitQuota && opts.cancelQuota)) fail("Specify one quota action and a run ID without follow-up text.");
         const ticket = pendingQuota(state);
@@ -639,12 +756,14 @@ const resumeCommand = async (runArg: string | undefined, textArg: string | undef
       if (text !== undefined || state.end_reason !== "done") assertResumeRoster(pr, state);
       // A solo run needs only its own agent's runtime, as when it started.
       if (isolated && blockers.length) fail(blockers.join("\n"));
-      if (!isolated) await preflight(state.solo_agent ? onlyAgent(soloProject(effective, state.solo_agent), state.solo_agent) : pr, blockers);
-      if (!state.end_reason && runIsAlive(state, pr)) fail(`Run ${runLabel(state)} is still running (pid ${state.pid}).`);
+      // Reading a completed result needs access checks but no executable runtime.
+      const pendingReview = !waking && pipelineReviewPending(pr, state, dir);
+      if (!isolated && (waking || pendingReview)) await preflight(state.solo_agent ? onlyAgent(soloProject(effective, state.solo_agent), state.solo_agent) : pr, blockers);
+      if (!state.end_reason && runIsAlive(state, pr)) fail(`Run ${runLabel(state)} is still running (pid ${state.pid}).`, 1, { code: "run_active" });
       const reopen = text !== undefined;
       if (reopen && state.end_reason !== "done")
         fail(`Run ${runLabel(state)} is not finished (${state.end_reason ?? "interrupted"}); resume it without text first, then follow up.`);
-      if (!reopen && state.end_reason === "done" && pipelineReviewPending(pr, state)) {
+      if (pendingReview) {
         // The pipeline saves `done` before it reviews: a stop inside the review loop is picked up here, from the ledger and the stored replies.
         const o = outcomeOf(state)!;
         const pending: RunSummary = { runId: state.run_id, runDir: dir, rounds: state.rounds, endReason: "done", outcome: o.outcome, project: pr.name };
@@ -654,6 +773,7 @@ const resumeCommand = async (runArg: string | undefined, textArg: string | undef
         const result = path.join(dir, RESULT_FILE);
         if (!fs.existsSync(result)) fail(`Run ${runLabel(state)} already finished (done); nothing to resume.`);
         const o = outcomeOf(state)!;
+        detachChild?.failed(`Run ${runLabel(state)} already finished (done, ${o.outcome}); give a follow-up to reopen it. Result: ${result}`, { code: "nothing_to_resume" });
         console.log(`Run ${runLabel(state)} already finished (done); nothing to resume. Outcome: ${o.outcome}${o.verified ? "" : " (not verified: this run ended before outcomes were recorded)"}. Result: ${result}\n\n${fs.readFileSync(result, "utf8")}`);
         process.exit(exitCodeForOutcome(o.outcome));
       }
@@ -667,12 +787,13 @@ const resumeCommand = async (runArg: string | undefined, textArg: string | undef
         if (opts.answer && opts.edit) openInEditor(prepareAnswers(dir, {}).path);
         const prep = prepareAnswers(dir, { assumeDefaults: !!opts.assumeDefaults });
         if (!prep.complete) {
+          detachChild?.failed([`Run ${state.run_id} is waiting for answers in ${prep.path}.`, ...prep.problems].join("\n"), { code: "waiting_answer" });
           printWaiting(pr, state.run_id, prep.path, prep.problems);
           if (maxRounds) console.log("--max-rounds was not applied; give it again when you continue.");
           process.exit(3);
         }
       }
-      const summary = await continueRun(pr, dir, state.run_id, reopen ? { text: text! } : undefined, undefined, state, allowWakes, maxRounds);
+      const summary = await continueRun(pr, dir, state.run_id, reopen ? { text: text! } : undefined, undefined, state, allowWakes, maxRounds, opts.localReceipt);
       return await driveRun(pr, dir, summary, !!opts.assumeDefaults);
     } catch (e) {
       fail(e instanceof ConfigError ? e.message : (e as Error).message);
@@ -692,9 +813,12 @@ program
   .option("--assume-defaults", "if the run waits for answers, use the suggested answer for every unanswered question that has one")
   .option("--wait-quota", "restore a pending one-shot quota wait after restart")
   .option("--cancel-quota", "cancel a pending quota resume")
+  .option("--local-receipt <receipt>", "verify an independently reconciled local Solo result without replay")
   .option("--allow-wakes <agent=n>", "approve n more dispatches for an agent that reached its wake limit (needs --reason)")
   .option("--max-rounds <n>", "round limit for this run only, project.yaml is not changed: the total for a run that is continued, or n more rounds with a follow-up (0 = no limit)")
   .option("--reason <text>", "why: required with --allow-wakes, optional with --max-rounds; kept in the run")
+  .option("--detach", "with --json: continue in the background; returns once the run holds its lock and `status` shows it, or says why not")
+  .option("--json", "with --detach: print the receipt as one JSON object (accepted, failed, lock_conflict, cancelled or unknown)")
   .action(resumeCommand);
 
 /** Color when writing to a terminal, unless NO_COLOR is set; FORCE_COLOR overrides. */
@@ -1459,9 +1583,9 @@ program
 
 program
   .command("demo")
-  .summary("Try a 3-agent team on a tiny sample repo (real agents, a few minutes)")
+  .summary("Try a team on a tiny sample repo (real agents, a few minutes)")
   .description(
-    "Build a throwaway sandbox (a tiny git repo with one failing test, plus its own agent-lyceum home), then run a lead, a frontend member and a QA member on it until `npm test` passes.\n\nIt uses real `claude` / `codex` calls, so it spends a little of your quota. Requires runtime_access consent in team.yaml. The sample has its own working directory but agents can read outside it.",
+    "Build a throwaway sandbox (a tiny git repo with one failing test, plus its own agent-lyceum home), then run the built-in team on it until `npm test` passes.\n\nIt uses real `claude` / `codex` calls, so it spends a little of your quota. Requires runtime access consent. The sample has its own working directory but agents can read outside it.",
   )
   .option("--dir <path>", "the sandbox directory, must be empty or new (default: a new folder in the system temp dir)")
   .option("--runtime <runtime>", `${RUNTIMES.join(" | ")} (default: whichever CLI is on your PATH)`)
@@ -1479,7 +1603,7 @@ program
       }
       if (!opts.setupOnly && !opts.yes && interactive()) {
         const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-        const ans = (await rl.question(`This runs a 3-agent team with real ${runtime} calls on a sample repo (a few minutes, a small amount of quota). Continue? [Y/n] `)).trim().toLowerCase();
+        const ans = (await rl.question(`This runs a team with real ${runtime} calls on a sample repo (a few minutes, a small amount of quota). Continue? [Y/n] `)).trim().toLowerCase();
         rl.close();
         if (ans === "n" || ans === "no") fail("Aborted.");
       }
@@ -1494,13 +1618,13 @@ program
       ];
       if (opts.setupOnly) {
         fs.writeFileSync(path.join(demo.dir, "task.md"), `${DEMO_TASK}\n`);
-        console.log(`Review the read risks in ${h}/team.yaml and opt in there before starting.\nRun the team yourself:\n  agent-lyceum --home ${h} run -p ${DEMO_PROJECT} --task-file ${path.join(demo.dir, "task.md")}\n\nThen:\n${next.map((l) => `  ${l}`).join("\n")}`);
+        console.log(`Confirm runtime access before starting.\nRun the team yourself:\n  agent-lyceum --home ${h} run -p ${DEMO_PROJECT} --task-file ${path.join(demo.dir, "task.md")}\n\nThen:\n${next.map((l) => `  ${l}`).join("\n")}`);
         return;
       }
-      fs.appendFileSync(path.join(h, "team.yaml"), `\nruntime_access: ${loadGlobal(home()).runtime_access}\n`);
+      fs.copyFileSync(path.join(home(), "access.json"), path.join(h, "access.json"), fs.constants.COPYFILE_EXCL);
       console.log(`Task for the lead:\n${DEMO_TASK.split("\n").map((l) => `  | ${l}`).join("\n")}\n`);
       // The real `run`, in a child: the demo shows exactly what a normal run does (progress, Ctrl-C, exit codes).
-      const r = spawnSync(process.execPath, [...process.execArgv, process.argv[1]!, "--home", h, "run", DEMO_TASK, "-p", DEMO_PROJECT, "--name", "demo-slugify"], { stdio: "inherit", cwd: demo.repo });
+      const r = spawnSync(process.execPath, [...process.execArgv, process.argv[1]!, "--home", h, "run", "--team", DEMO_TASK, "-p", DEMO_PROJECT, "--name", "demo-slugify"], { stdio: "inherit", cwd: demo.repo });
       const code = r.status ?? 1;
       console.log(code === 0 ? "\nDone. See what happened:" : `\nThe run ended with exit code ${code} (see docs/commands.md#exit-codes). Look around:`);
       console.log(next.map((l) => `  ${l}`).join("\n"));

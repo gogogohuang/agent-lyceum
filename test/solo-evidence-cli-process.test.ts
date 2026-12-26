@@ -51,7 +51,7 @@ else {
   fs.chmodSync(executable, 0o700);
   function cli(exit: number, ...args: string[]) {
     const result = spawnSync(process.execPath, ["--import", "tsx", "src/cli.ts", "--home", env.home, ...args], {
-      env: { HOME: env.root, PATH: env.root + ":/usr/bin:/bin", GIT_CONFIG_NOSYSTEM: "1" },
+      env: { HOME: env.root, AGENT_LYCEUM_CONFIG_HOME: env.config, PATH: env.root + ":/usr/bin:/bin", GIT_CONFIG_NOSYSTEM: "1" },
       encoding: "utf8", timeout: 15000,
     });
     expect(result.status, result.stderr + result.stdout).toBe(exit);

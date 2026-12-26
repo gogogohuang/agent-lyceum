@@ -79,7 +79,8 @@ export const MEMORY_SIGNAL_FLOOR = 8;
 
 export function implementationRoleFilter(project: ResolvedProject) {
   const reviewers = loadProjectRaw(project.home, project.name).reviewers ?? {};
-  return (name: string) => !Object.hasOwn(reviewers, name) && name !== project.pipeline.reviewer && !/(^|-)reviewer$/.test(name);
+  // The built-in Team inspector lives in agents, separate from the Solo reviewer table.
+  return (name: string) => name !== "inspector" && !Object.hasOwn(reviewers, name) && name !== project.pipeline.reviewer && !/(^|-)reviewer$/.test(name);
 }
 
 function wakePersonas(i: AssembleWakeInput, eligible: (name: string) => boolean) {
@@ -124,7 +125,7 @@ export function assembleWake(i: AssembleWakeInput): WakeAssembly {
   const raw = new Map<string, number>();
   for (const d of dirs) {
     if (!contenders.has(d.name)) continue;
-    const hit = retrieveMemoryFromRoots(i.query, () => [{ scope: "project", dir: path.join(d.dir, "memory") }], i.settings, i.deps);
+    const hit = retrieveMemoryFromRoots(i.query, () => [{ scope: "project", dir: path.join(i.project.paths.root, "memory", d.name) }], i.settings, i.deps);
     raw.set(d.name, hit.entries[0]?.score ?? 0);
   }
   const top = Math.max(MEMORY_SIGNAL_FLOOR, ...raw.values());
@@ -138,7 +139,7 @@ export function assembleWake(i: AssembleWakeInput): WakeAssembly {
   const member = selected && i.project.agents[selected.name];
   const extra = member && member.agentMd === selected?.agentMd
     ? memoryRetrievalRoots(member).filter((root) => root.scope === "global" || root.scope === "project")
-    : selected ? [{ scope: "project" as const, dir: selected.memoryDir }] : [];
+    : selected ? [{ scope: "project" as const, dir: path.join(i.project.paths.root, "memory", selected.name) }] : [];
   const memory = i.plan?.choice.memory;
   // Reserve at most a quarter of the keyword budget for hints, even on long mail.
   // Joined words lose their hyphens, so take the alias phrases ("sign-in") along here.

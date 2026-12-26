@@ -1,9 +1,29 @@
 import type { Run } from "../types";
-import { awaitsReview } from "./view";
+import { awaitsReview, runLabel } from "./view";
 
 // status --json already emits quota_due_at for a pending resume ticket.
 type OverviewRun = Run & { quota_due_at?: string };
 type Cell = { text: string; evidence: string };
+
+type SessionHistory = NonNullable<Run["session_history"]>;
+
+export function sessionSummary({ measured, attempts, coverage, peak }: SessionHistory): string {
+  const percent = coverage == null ? "未知" : `${Math.round(coverage * 1000) / 10}%`;
+  return `本次執行視窗用量實測覆蓋率 ${percent}（${measured} / ${attempts} 次），實測峰值 ${peak ?? "未知"} tokens。`;
+}
+
+export function sessionMetrics(row: SessionHistory["timeline"][number]) {
+  const { after, window, usage } = row;
+  const measured = after != null && after >= 0 && Number.isSafeInteger(after) &&
+    window != null && window > 0 && Number.isSafeInteger(window) && after <= window;
+  const accounting = row.accounting === "attempt" ? "單次回報" : row.accounting === "thread-delta" ? "對話累計差額" : "未知";
+  return {
+    context: `前次 ${row.before ?? "未知"} · 預估 ${row.projected ?? "未知"} · 本次實測 ${measured ? after : "未知"} / 視窗 ${window ?? "未知"} tokens`,
+    usage: `未快取輸入 ${usage?.inputTokens ?? "未知"} · 快取讀取 ${usage?.cacheReadTokens ?? "未知"} · 快取寫入 ${usage?.cacheWriteTokens ?? "未知"} · 輸出 ${usage?.outputTokens ?? "未知"} · 計量方式 ${accounting}`,
+    recovery: `交接 ${row.handoffBytes ?? "未知"} B · 重載 ${row.checkpointReloadBytes ?? "未知"} B · 存檔 ${row.checkpointBytes ?? "未知"} B`,
+    prompt: `計畫 ${row.plannedPromptBytes ?? "未知"} bytes · 實際 ${row.actualPromptBytes ?? "未知"} bytes`,
+  };
+}
 
 function cell(text: string, evidence: string): Cell {
   return { text, evidence };
@@ -35,6 +55,10 @@ function currentAndNext(run: OverviewRun, live: "up" | "down"): [Cell, Cell] {
   if (live === "down") return [cell("資料過期 · 目前未知", "SSE 已斷線，顯示最後收到的紀錄"), unknown];
   if (run.state === "running" && run.live === false) {
     return [cell("程序已不存在 · 目前未知", "state=running、live=false"), unknown];
+  }
+  if (run.delivery) {
+    const { detail, next, reason } = run.delivery;
+    return [cell(runLabel(run) + " · " + detail, reason), cell(next.map(n => n.text).join("、"), detail)];
   }
   const active = Object.keys(run.active ?? {});
   const unanswered = run.ask?.unanswered ?? 0;

@@ -1,3 +1,5 @@
+import { reconcileLocalTimeout } from "./timeout-receipt.js";
+import {prefixEvidence} from "./cache-eval.js";
 import { assertDoneMail } from "./mailbox.js";
 import { evidenceSetup } from "./solo-evidence-stage.js";
 import { refuseEvidence } from "./solo-evidence-admission.js";
@@ -25,7 +27,7 @@ import { addBatch, askersWithAnswers, askReplyPath, checkAnswers, describeCheck,
 import { deliver, deliverOnce, ensureAgentDirs, ensureProjectDirs, finishDone, listUnread, parseRaw, PENDING_DIR, readMessageNoFollow, rejectDone, routeOutboxes, unreadFiles, type InstanceRouting, type Message, type RouteResult } from "./mailbox.js";
 import { type InstanceContainment, instanceContainment } from "./instance-containment.js";
 import { DEFAULT_MAX_INSTANCES, assertInstancesResumable, heldStallKey, instanceCap, ownersOf, parseSlotName, planAssignments, roleOfName, type HeldMsg } from "./instances.js";
-import { abandonClaim, attemptLogDir, sourceIdOf, beginAttempt, claimMessages, commitClaim, fault, finishAttempt, loadClaim, markOutputReady, openClaimStatusOf, parkOutbox, previousClaim, recoverRunMail, setClaimReadOnly, RouteJournal, type AttemptRecord, type ClaimRecord } from "./message-store.js";
+import { abandonClaim, attemptLogDir, sourceIdOf, beginAttempt, listAttempts, markTimeoutPending, claimMessages, commitClaim, fault, finishAttempt, loadClaim, markOutputReady, openClaimStatusOf, parkOutbox, previousClaim, recoverRunMail, setClaimReadOnly, RouteJournal, type AttemptRecord, type ClaimRecord } from "./message-store.js";
 import { createRunLog } from "./run-log.js";
 import { COMMIT_BLOCK_REPLY, mentionsCommitBlock } from "./commit-block.js";
 import { endOutcome, resolveDoneOutcome } from "./run-outcome.js";
@@ -40,9 +42,12 @@ import { contextItemBytes, type ContextItem } from "../packages/lyceum-ctx-tool/
 import { memoryRetrievalIds, memoryRetrievalItems, memoryRetrievalQuery } from "./memory-retrieval-context.js";
 import { classify } from "./classify.js";
 import type { Plan } from "./plan.js";
+import { checkpoint, checkCheckpoint } from "./session-checkpoint.js";
+import { sessionBudget } from "./session-budget.js";
+import { assignmentFocus, runtimeSkills } from "./runtime-skills.js";
 import { roleSkills, skillManifestItem } from "./assemble.js";
 import { discoverSkills, gateSkills, resolveSkills } from "./skills.js";
-import { belowTopK, noteVersion, repoInstructionSources, retrievalGaps, skillVersion, wakeSources, type CallSource } from "./context-calls.js";
+import { belowTopK, noteVersion, repoInstructionSources, retrievalGaps, skillVersion, wakeSources, wholeSource, type CallSource } from "./context-calls.js";
 import { lookupClassifier } from "./context-lookups.js";
 import { recordCalls } from "./context-record.js";
 import { assembleWake, implementationRoleFilter, PIPELINE_MEMORY_DEFAULTS, skillRoots } from "./assemble-wake.js";
@@ -51,7 +56,7 @@ import { buildManifest, sha256Of, type ContextManifest, sealManifest, writeManif
 import { stageLogger } from "./stage-log.js";
 import { memoryRetrievalRoots, retrieveMemory, splitTopK, withNearMisses, type MemoryRetrievalResult, type MemoryRoot } from "./memory-retrieval.js";
 import { isInside } from "./paths.js";
-import { buildSystemPromptParts, buildUserPromptWithSelection, personaSource, pickMessages, readPersona } from "./prompt.js";
+import { EXECUTION_BOUNDARY, buildSystemPromptParts, buildUserPromptWithSelection, personaSource, pickMessages, readPersona } from "./prompt.js";
 import { collectDrafts, priorFailedAttempts, redoUserPromptParts, type DraftsResult, type PriorAttempt } from "./redo.js";
 import { atomicWrite, readFileCapped, readRegularFileCappedNoFollow } from "./fs-util.js";
 import {
@@ -62,6 +67,7 @@ import {
   type WakeMemoryRetrievalMetric,
   emitWakeMetricBestEffort,
   safePromptSourceBytes,
+  wakeContextItemRef,
   wakeMetricsAddMs,
   wakeMetricsDurationMs,
   wakeMetricsNow,
@@ -234,6 +240,7 @@ export interface RunOptions {
   task?: PreparedTask;
   /** Continue this earlier run (same run dir, sessions and counters) instead of starting a new one. */
   resume?: RunState;
+  localReceipt?: string;
   /** Where the run's agents work, decided by `planWorkspace` before the run's lock was taken; the session never recomputes it. */
   plan: WorkspacePlan;
   /**
@@ -252,6 +259,8 @@ export interface RunOptions {
   invoker?: Invoker;
   /** Runs git and gh for the pull request. Tests pass a fake; the default is the real thing. */
   pr?: CommandRunner;
+  /** Called once the run's state is saved and its task delivered, before the first wake-up. Must not throw. */
+  onStarted?: () => void;
   /** Stop the run when this fires: running agents are killed, unread mail is kept, the run ends `cancelled` and can be resumed. */
   signal?: AbortSignal;
   log?: (line: string) => void;
@@ -319,6 +328,8 @@ export class RunSession {
   private readonly opts: RunOptions;
   private readonly evidence?: ReturnType<typeof evidenceSetup>;
   private soloPlan?: Plan;
+  private checkpointRoutedSteps?: () => Promise<void>;
+  private readonly unresolvedTimeouts = new Map<string, ClaimRecord>();
   private classificationChecked = false;
   private readonly resume: RunState | undefined;
   /** The handoff index as this segment started; the lead is noted when it is the same at `done`. */
@@ -486,6 +497,11 @@ export class RunSession {
     }
     if (!resume && plan.mode === "worktree" && concurrent && plan.reason) say(`  ${project.lead} works in its own git worktree (${plan.reason})`);
 
+    if (opts.localReceipt !== undefined) {
+      if (!resume || !leadSpace || opts.followup || opts.allowWakes || opts.maxRounds) throw new Error("Invalid local recovery options.");
+      reconcileLocalTimeout(opts.localReceipt, resume, project, runDir, leadSpace.dir);
+      log("local_timeout_reconciled", { receipt: opts.localReceipt });
+    }
     let state: RunState;
     if (resume) {
       const ticket = pendingQuota(resume);
@@ -524,7 +540,10 @@ export class RunSession {
           state.workflow = { name: workflow.name, accepted };
         }
         if (!opts.reviewFix && resume.deliveries) state.deliveries = nextDeliveries(resume, opts.followup.text);
-        state.reopened = [...(resume.reopened ?? []), { at: new Date().toISOString(), ...(opts.reviewFix ? { review_fix: true } : {}) }];
+        state.reopened = [...(resume.reopened ?? []), { at: new Date().toISOString(), review_fix: !!opts.reviewFix }];
+        // A user can keep the run but explicitly discard its prior task. Invalidate every instance, including idle ones.
+        if (!opts.reviewFix && /^(?:discard the previous work[.!]?\s*|unrelated task\s*[:：]|改做(?:另一個|一個)?(?:不相關|無關)的?任務|忽略(?:先前|之前|上一個)的?任務)/iu.test(opts.followup.text.trimStart()))
+          state.task_epoch = (resume.task_epoch ?? 0) + 1;
         const references = taskReferences(opts.followup.text);
         state.followup_references = references.length ? references : undefined;
         // Automatic fixes still belong to the current request and share its budget.
@@ -703,6 +722,7 @@ export class RunSession {
     this.cooldowns = Cooldowns.from(state.cooldowns);
     // Only a segment that starts here has a baseline: a fresh run or a follow-up reopen. A plain resume continues one begun by an earlier process.
     this.sharedAtStart = !resume || opts.followup ? readIndex(sharedIndex(project)) : undefined;
+    opts.onStarted?.();
   }
 
 
@@ -1129,6 +1149,13 @@ export class RunSession {
     }
     // Oldest message per wake-up (the lead takes a run of replies at once); the rest stay unread for later wake-ups.
     const unread = pickMessages(project, agent, queue);
+    // Preserve unread input when a crash left no trustworthy completion receipt.
+    for (const [attempt, pending] of this.unresolvedTimeouts) {
+      if (pending.agent !== agent.name || !unread.some(m => pending.message_ids.includes(m.meta.id))) continue;
+      const error = "Cannot safely replay " + attempt + ": reconcile the timed-out operation against its external receipt first.";
+      log("recovery_blocked", { agent: agent.name, attempt, reason: "timeout_unconfirmed" });
+      return { ok: false, error, attempts: 0 };
+    }
     const claim = claimMessages(runDir, agent.name, unread);
     claims.set(agent.name, claim);
     const workDir = path.join(runDir, "agents", agent.name);
@@ -1235,7 +1262,8 @@ export class RunSession {
         // No follow-ups, or a folder that cannot be listed: the original task's lines still apply.
       }
       const original = readOriginal();
-      return { original, directives: taskDirectives(original, followupFiles.map((f) => readDirective(path.join(runDir, "followups", f)))) };
+      const followups = followupFiles.map((f) => readDirective(path.join(runDir, "followups", f)));
+      return { original, followups, directives: taskDirectives(original, followups) };
     };
     // The plan judged the original task, so its exclusions end when the user follows up with other work. A review fix is still the same task.
     const planForWake = (): Plan | undefined => {
@@ -1420,6 +1448,8 @@ export class RunSession {
     const userParts = userBuilt.parts;
     const userPartsBeforeSelection = userBuilt.partsBeforeSelection;
     const contextSelection = userBuilt.selection;
+    const indexRoots = memoryRetrievalRoots(agent);
+    const includedContext = contextSelection.included.map(item => wakeContextItemRef(item, indexRoots));
     if (contextSelection.excluded.length) {
       log("note", { text: `Context excluded: budget (${contextSelection.excluded.length} items, ${agent.name})` });
     }
@@ -1524,6 +1554,7 @@ export class RunSession {
       else dropAgentSessions(state, agent.name);
     }
     const continues = this.mayContinue(agent, readOnly);
+    const sessionScope = { taskEpoch: state.task_epoch, stage: state.workflow && workflowStage(state.workflow) };
     const grants = sha256Of(JSON.stringify([agent.memory, agent.sharedMemory, project.domains, memorySettings]));
     const shownNow = contextSelection.included.flatMap((item) => shownSources.get(item.id)?.() ?? []);
     const sessionCwd = base.policy ? scratchCwd(workDir) : repoDir;
@@ -1555,7 +1586,10 @@ export class RunSession {
     }
     let calls = 0;
     let stoppedByCancel = false;
+    const unresolvedTimeout = (r: WakeResult) =>
+      !r.ok && (r.timedOut || r.kind === "timeout") && r.noExternalEffects !== true;
     const outcome = await runWithFallback<WakeResult>({
+      mayRetry: result => !unresolvedTimeout(result),
       candidates,
       deferred,
       legacy: !chain,
@@ -1622,18 +1656,104 @@ export class RunSession {
         say(`[round ${roundsLabel(state.rounds, state.max_rounds)}] waking ${agent.name} (${chain ? modelLabel(c) : agent.runtime}${c.tiered ? `, tier ${tier}` : ""})${retryN ? ` — retry ${retryN}` : ""}`);
         // Retry and redo load the session stored before this attempt. A new mail stored nothing (it was dropped above).
         const repeat = attempt > 0 || redo.prior.length > 0;
-        const ownMail = agent.resume && repeat ? state.sessions[sessionKey] : undefined;
+        const previousThread = state.sessions[sessionKey];
         const saved = state.mail_sessions?.[agent.name];
-        let session: SessionPlan = ownMail || !continues
+        const ownMail = agent.resume && repeat && !continues && !state.review_target && !readOnly
+          ? state.sessions[sessionKey] : undefined;
+        let session: SessionPlan = !continues
           ? { kind: "fresh" }
-          : planSession({ saved, repeat, resumeRepeats: agent.resume, runtime: must(c.runtime, "runtime"), model: c.model, cwd: sessionCwd, grants, roots: personaRoots });
+          : planSession({ ...sessionScope, saved, repeat, resumeRepeats: agent.resume, runtime: must(c.runtime, "runtime"), model: c.model, cwd: sessionCwd, grants, roots: personaRoots });
+        const attemptBuildStart = wakeMetricsNow(attemptFailures);
+        const loc = { round, attempt: att.id, head: state.recovery ? currentHead(project, ws) : undefined };
+        const cwd = ws?.dir ?? project.dir;
+        const instructions = state.recovery ? Object.fromEntries([
+          ["system", sha256Of(systemPrompt)],
+          ...(recoveryManifest?.items ?? []).filter((i) => i.kind !== "memory" && !i.exclusion).map((i) => [i.id, i.sha256]),
+        ]) : {};
+        const beforeTree = state.recovery ? await workingTreeHash(project, ws) : undefined;
+        const handover = state.recovery ? transfer(runDir, agent.memory.task!, cwd, loc, redo.prior[0]?.id, state, instructions, beforeTree) : undefined;
+        if (handover) log("checkpoint", { attempt: att.id, status: handover.status });
+        const current = memoryRetrievalQuery(unread, this.initialPointerTaskText(unread));
+        const auto = useKnowledge && !coordinate ? runtimeSkills({
+          runtime: c.runtime, project: project.name, home: project.home, role,
+          reviewer: implementation ? undefined : role, task: current || readOriginal(),
+          assignment: unread.length === 1 && unread[0]!.meta.type === "task"
+            ? assignmentFocus(unread[0]!.meta.subject, unread[0]!.body, unread[0]!.meta.from === "user") : undefined, roots,
+          explicit: implementation ? readTaskContext().directives.skills : [],
+          injectedTexts: assembledSkills.filter(s => !s.truncated).map(s => s.text),
+          loaded: new Set([...assembledSkills.map(s => s.name), ...excludedSkills, ...callSources.filter(s => s.selected && s.kind === "skill").map(s => s.id.slice(6))]),
+          budget: Math.max(0, (project.dispatcher.max_optional_bytes ?? 16384) - contextSelection.optionalBytes),
+          gate: { noDiff, exclude: pipelineAssemble ? planForWake()?.choice.exclude : undefined },
+        }) : {sources: [], roots: [], notes: []};
+        if (auto.notes.length) log("skill_selection", { agent: agent.name, runtime: c.runtime, round, reasons: auto.notes, selected: auto.sources.map(s => ({id:s.id, version:s.version})) });
+        const skillParts = auto.sources.map(s => ({source: "persona" as const, text: s.text!}));
+        const unavailable = auto.notes.filter(note => /^required skill unavailable: [a-zA-Z0-9_.-]+$/.test(note));
+        if (unavailable.length) {
+          skillParts.push({
+            source: "persona",
+            text: ["Report these limitations in your reply. Do not assume additional permissions or install tools.", ...unavailable].join("\n"),
+          });
+        }
+        // Budget the same rendered text we send, including checkpoint, skills and retry details.
+        const buildPrompt = (notice: string) => {
+          const sessionParts = [
+            ...(handover ? [{ source: "redo" as const, text: handover.prompt }] : []),
+            ...(notice ? [{ source: "redo" as const, text: notice }] : []),
+          ];
+          const finalUserParts = redoUserPromptParts([...userParts, ...skillParts, ...sessionParts], {
+            attempt,
+            error: ctx.previous?.error,
+            prior: redo.prior,
+            drafts: redo.drafts,
+            taskMemory: agent.memory.task,
+          });
+          const userPrompt = joinParts(finalUserParts);
+          const budget = sessionBudget(saved?.context_tokens, saved?.context_window,
+            Buffer.byteLength(systemPrompt) + Buffer.byteLength(userPrompt), project.dispatcher.session_budget);
+          return { sessionParts, finalUserParts, userPrompt, budget };
+        };
+        const plannedKind = session.kind;
+        const candidate = plannedKind === "handoff" ? undefined : buildPrompt(plannedKind === "resume" ? CONTINUED_NOTICE : "");
+        const budget = candidate?.budget;
+        if (session.kind === "resume") {
+          if (budget?.action === "rotate") session = { kind: "handoff", reason: "context-limit" };
+          if (budget?.action === "unknown") session = { kind: "fresh", reason: "context-unknown" };
+        }
+        const identityKey = {run:state.run_id, agent:agent.name, task:readOriginal(), grants, cwd:ws?.dir ?? project.dir};
+        const evidence = async (phase:"before"|"after", id?:string, routed = false) => {
+          const head = currentHead(project,ws);
+          const tree = head ? await workingTreeHash(project,ws) : undefined;
+          const ref = checkpoint(runDir,{...identityKey,phase,session:id,round,attempt:routed ? att.id + ":steps" : att.id,head,tree,
+            messages:messageIds,followups:readTaskContext().followups,steps:state.steps ?? [],
+            verification:agent.name === project.lead ? state.verify?.at(-1) : undefined});
+          log(routed ? "session_checkpoint_steps" : "session_checkpoint",{agent:agent.name,round,attempt:att.id,phase,...ref});
+          return {ref,head,tree};
+        };
+        if (continues && saved && (session.kind === "handoff" || budget?.action === "prepare")) {
+          const before = await evidence("before",saved.session_id);
+          const validity = saved.checkpoint ? checkCheckpoint(runDir,identityKey,saved.checkpoint,before.head,before.tree,saved) : "unavailable";
+          log("session_checkpoint_check",{agent:agent.name,round,attempt:att.id,validity});
+          if (validity !== "verified" && session.kind === "resume") session = {kind:"handoff",reason:"resume-failed"};
+        } else if (continues && saved && session.kind === "resume") {
+          // Other workers may have advanced the tree. Only verify this session's identity here.
+          const integrity = saved.checkpoint
+            ? checkCheckpoint(runDir,identityKey,saved.checkpoint,undefined,undefined,saved)
+            : "unavailable";
+          if (integrity === "invalid" || integrity === "unavailable") {
+            log("session_checkpoint_check",{agent:agent.name,round,attempt:att.id,validity:integrity});
+            session = {kind:"handoff",reason:"resume-failed"};
+          }
+        }
         let handoff = "";
         if (session.kind === "handoff") {
           try {
             handoff = this.handoff(agent.name, session.reason, queue.slice(unread.length), ws);
           } catch (e) {
-            session = { kind: "fresh", reason: "handoff-failed" };
-            log("handoff_failed", { agent: agent.name, round, error: (e as Error).message.split("\n")[0] });
+            const error = (e as Error).message;
+            log("handoff_failed", { agent: agent.name, round, error: error.split("\n")[0] });
+            finishAttempt(runDir, att.id, "failed", { error, parked: [] });
+            // A retry or another model cannot restore missing handoff records.
+            return { ok: false, kind: "config", error, text: "", exitCode: 1, timedOut: false };
           }
         }
         const context = { context_tokens: saved?.context_tokens, context_window: saved?.context_window };
@@ -1648,30 +1768,15 @@ export class RunSession {
         }
         const sessionId = ownMail ?? (session.kind === "resume" ? session.sessionId : undefined);
         const continued = session.kind === "resume";
-        const attemptBuildStart = wakeMetricsNow(attemptFailures);
-        const loc = { round, attempt: att.id, head: state.recovery ? currentHead(project, ws) : undefined };
-        const cwd = ws?.dir ?? project.dir;
-        const instructions = state.recovery ? Object.fromEntries([
-          ["system", sha256Of(systemPrompt)],
-          ...(recoveryManifest?.items ?? []).filter((i) => i.kind !== "memory" && !i.exclusion).map((i) => [i.id, i.sha256]),
-        ]) : {};
-        const beforeTree = state.recovery ? await workingTreeHash(project, ws) : undefined;
-        const handover = state.recovery ? transfer(runDir, agent.memory.task!, cwd, loc, redo.prior[0]?.id, state, instructions, beforeTree) : undefined;
-        if (handover) log("checkpoint", { attempt: att.id, status: handover.status });
-        const sessionParts = [
-          ...(handover ? [{ source: "redo" as const, text: handover.prompt }] : []),
-          ...(continued || handoff ? [{ source: "redo" as const, text: continued ? CONTINUED_NOTICE : handoff }] : []),
-        ];
+        const { sessionParts, finalUserParts, userPrompt, budget: sentBudget } =
+          candidate && session.kind === plannedKind ? candidate : buildPrompt(handoff);
+        log("session_plan", { agent: agent.name, round, attempt:att.id, runtime: c.runtime, budget: sentBudget,
+          handoffBytes: Buffer.byteLength(handoff),
+          checkpointReloadBytes: Buffer.byteLength(handover?.prompt ?? ""),
+          ...(candidate && plannedKind === "resume" && !continued ? { resumeBudget: candidate.budget } : {}),
+          previous: saved && sha256Of(saved.session_id), decision: ownMail ? "retry" : session.kind,
+          reason: ownMail ? "retry" : session.kind === "resume" ? "continuous" : session.reason ?? (continues ? "first-wake" : "isolated") });
         if (state.recovery && handoff) record(runDir, "handoff", att.id, loc, { agent: agent.name, ...context, text: handoff, digest: sha256Of(handoff) });
-        const augmented = [...userParts, ...sessionParts];
-        const finalUserParts = redoUserPromptParts(augmented, {
-          attempt,
-          error: ctx.previous?.error,
-          prior: redo.prior,
-          drafts: redo.drafts,
-          taskMemory: agent.memory.task,
-        });
-        const userPrompt = joinParts(finalUserParts);
         let contextBuildMs = wakeMetricsDurationMs(attemptBuildStart, undefined, attemptFailures);
         // First actual attempt owns base build time and the one-time provider resolution metrics.
         const chargeBase = !baseAttributed;
@@ -1699,12 +1804,18 @@ export class RunSession {
         // Innermost wrapper: it sees the prompt the adapter really builds, with or without recovery evidence, once per process start.
         let processes = 0;
         const recordedInvoke = recordCalls(invoke, {
+          onRequest:(call,system)=>log("prompt_prefix",{agent:agent.name,round,attempt:att.id,call,
+            runtime:c.runtime,model:c.model,prefix:prefixEvidence(system,EXECUTION_BOUNDARY)}),
           dir: runDir,
           call: () => `${att.id}/${++processes}`,
           meta: { purpose: "wake", round, attempt: attempt + 1, agent: agent.name, runtime: c.runtime ?? null, model: c.model ?? null, phase: callPhase },
-          sources: callSources,
+          expected: "expected" in auto ? auto.expected : undefined,
+          sources: [...callSources.filter(s => !auto.sources.some(a => a.id === s.id)), ...auto.sources,
+            ...(handoff ? [wholeSource("handoff:session", "handoff", handoff)] : []),
+            ...(handover?.prompt ? [wholeSource("handoff:recovery", "handoff", handover.prompt)] : []),
+          ],
           gaps: sourceGaps,
-          classifier: () => lookupClassifier({ project, agent, extra: personaMemory, skillRoots: roots, ids: sourceIds, ...(implementation || !useKnowledge ? {} : { reviewer: role }) }),
+          classifier: () => lookupClassifier({ project, agent, extra: personaMemory, skillRoots: [...new Set([...roots,...auto.roots])], ids: sourceIds, ...(implementation || !useKnowledge ? {} : { reviewer: role }) }),
           log,
         });
         const timedInvoke: Invoker = async (input) => {
@@ -1750,6 +1861,7 @@ export class RunSession {
           timedOut: false,
           error: e.message,
         }));
+        if (unresolvedTimeout(result)) markTimeoutPending(runDir, att);
         if (state.recovery) {
           if (evidenceFailure) throw evidenceFailure;
           const notes = importNotes(runDir, agent.memory.task!, cwd, loc);
@@ -1760,13 +1872,36 @@ export class RunSession {
           state.session_mail = { ...state.session_mail, [sessionKey]: tag };
         }
         if (continues) {
-          const known = { context_tokens: result.contextTokens, context_window: result.contextWindow };
+          const known = { context_tokens: result.contextTokens, context_window: result.contextWindow, compacted: result.contextCompacted };
+          // A sibling wake can finish while we await the checkpoint. Snapshot the
+          // session map only after that await so its new session is retained.
+          const after = result.ok && result.sessionId && await evidence("after", result.sessionId).catch(() => {
+            delete state.sessions[sessionKey];
+            if (state.session_mail) delete state.session_mail[sessionKey];
+            log("session_checkpoint_check", { agent: agent.name, round, attempt: att.id, phase: "after", validity: "unavailable" });
+          });
           const kept = { ...state.mail_sessions };
           if (result.ok) {
-            // No id means nothing to continue: an older session would miss this wake.
-            if (result.sessionId) {
-              kept[agent.name] = { session_id: result.sessionId, runtime: must(c.runtime, "runtime"), ...(c.model ? { model: c.model } : {}), cwd: sessionCwd, grants, round,
+            // The reply is already in the outbox. Losing continuity must not replay this wake.
+            if (result.sessionId && after) {
+              kept[agent.name] = { ...sessionScope, checkpoint: after.ref, session_id: result.sessionId, runtime: must(c.runtime, "runtime"), ...(c.model ? { model: c.model } : {}), cwd: sessionCwd, grants, round,
                 shown: continued || (ownMail && saved?.session_id === ownMail) ? mergeShown(saved?.shown, shownNow) : shownNow, ...known };
+              // Only routing can accept the lead's checklist. Preserve the immutable
+              // wake record and bind the session to the accepted progress separately.
+              if (agent.name === project.lead) {
+                const id = result.sessionId;
+                this.checkpointRoutedSteps = async () => {
+                  const entry = state.mail_sessions?.[agent.name];
+                  if (entry?.checkpoint?.key !== after.ref.key) return;
+                  try {
+                    entry.checkpoint = (await evidence("after", id, true)).ref;
+                  } catch {
+                    delete entry.checkpoint;
+                    entry.broken = true;
+                    log("session_checkpoint_check", { agent: agent.name, round, attempt: att.id, phase: "after", validity: "unavailable" });
+                  }
+                };
+              }
               if (result.contextTokens && result.contextWindow && contextFull(result.contextTokens, result.contextWindow)) {
                 say(`  ${agent.name} used ${Math.floor((result.contextTokens * 100) / result.contextWindow)}% of its context: its next mail starts a new session`);
               }
@@ -1778,7 +1913,20 @@ export class RunSession {
           if (Object.keys(kept).length || state.mail_sessions) state.mail_sessions = kept;
         }
         // One per-attempt usage feeds state.json, `status` and wake metrics; a failed normalization is absent usage, not a failed wake.
-        const normalized = normalizeUsage({ result, resumed: sessionId !== undefined, baseline: usageBaseline });
+        // Billing follows the thread actually reported by the adapter. A retry may
+        // report the saved thread even if the dispatcher requested a fresh start.
+        const reportedThread = result.killedUsage?.sessionId ?? result.sessionId;
+        const reportedRepeat = repeat && reportedThread !== undefined && reportedThread === previousThread;
+        const normalized = normalizeUsage({ result, resumed: sessionId !== undefined || reportedRepeat, baseline: usageBaseline });
+        log("session_result", { agent: agent.name, round, attempt:att.id, runtime: c.runtime,
+          session: result.sessionId && sha256Of(result.sessionId), ok: result.ok, calls:processes,
+          model:result.reportedModel === undefined ? c.model : result.reportedModel,
+          model_source:result.reportedModel === null ? "ambiguous" : result.reportedModel ? "runtime" : c.model ? "configured" : "unknown",
+          usage:normalized.usage,
+          accounting:result.sessionCumulative?"thread-delta":"attempt",
+          cache_phase:processes!==1?"unknown":sessionId?"resume":saved?"rotation":"fresh",
+          ...(result.contextCompacted ? { compacted: true } : {}),
+          context_tokens: result.contextTokens, context_window: result.contextWindow });
         const usage = normalized.usage;
         if (normalized.baseline) state.usage_baselines = { ...state.usage_baselines, [sessionKey]: normalized.baseline };
         if (usage.outputTokens) state.output_tokens += usage.outputTokens;
@@ -1839,7 +1987,7 @@ export class RunSession {
           build: () => {
             // Attribution stays inside the best-effort build so a throw cannot abort or retry the wake.
             const context = safePromptSourceBytes([...systemParts, ...finalUserParts], attemptFailures);
-            const beforeParts = redoUserPromptParts([...userPartsBeforeSelection, ...sessionParts], {
+            const beforeParts = redoUserPromptParts([...userPartsBeforeSelection, ...skillParts, ...sessionParts], {
               attempt,
               error: ctx.previous?.error,
               prior: redo.prior,
@@ -1869,7 +2017,7 @@ export class RunSession {
               contextBytes: context?.total,
               contextSources: context?.bySource,
               contextBytesBeforeSelection: before?.total,
-              includedContext: contextSelection.included.map((i) => ({ id: i.id, source: i.source })),
+              includedContext,
               excludedContext: contextSelection.excluded.map((i) => ({ id: i.id, source: i.source })),
               contextResolution: recordContextResolution
                 ? {
@@ -1914,6 +2062,12 @@ export class RunSession {
         fault("park:before-finish");
         finishAttempt(runDir, att.id, "failed", { error: result.error, parked });
         say(`  ${agent.name} failed: ${result.error ?? "unknown error"}`);
+        if (unresolvedTimeout(result)) {
+          const error = "Cannot safely replay " + att.id + ": reconcile the timed-out operation against its external receipt first.";
+          log("recovery_blocked", { agent: agent.name, attempt: att.id, reason: "timeout_unconfirmed" });
+          this.note(error);
+          return { ...result, error };
+        }
         if (result.kind === "config" && result.error?.startsWith("sandbox refused")) {
           this.note(`${agent.name} attempt ${att.n} was refused before it started (${result.error}); nothing was run, so there are no side effects to undo.`);
           return result;
@@ -2338,7 +2492,12 @@ export class RunSession {
     };
     for (const d of route.delivered) handedOff(d.from, { to: d.to, type: d.type, subject: d.subject });
     if (route.done) handedOff(route.done.from, { to: "(done)", type: "done", subject: route.done.subject });
-    if (route.steps) state.steps = mergeSteps(state.step_base, route.steps);
+    const publishSteps = this.checkpointRoutedSteps;
+    this.checkpointRoutedSteps = undefined;
+    if (route.steps) {
+      state.steps = mergeSteps(state.step_base, route.steps);
+      await publishSteps?.();
+    }
     this.saveState();
     // Output is routed: only now is the input these wake-ups handled consumed.
     for (const a of batch) {
@@ -2426,6 +2585,7 @@ export class RunSession {
           throw error;
         }
       } else {
+        if (state.solo_agent && verified?.record.passed) verified.record.response_digest = sha256Of(report);
         atomicWrite(path.join(runDir, RESULT_FILE), report);
         atomicWrite(path.join(runDir, `done-${(state.reopened?.length ?? 0) + 1}.md`), report);
       }
@@ -2547,8 +2707,9 @@ export class RunSession {
     const record: VerifyRecord = {
       at: new Date().toISOString(), passed: out.passed, source,
       ...(diffHash ? { diff_hash: diffHash } : {}),
-      commands: state.solo_agent ? out.commands.map((result, i) => ({ ...result, command_digest: evidenceDigest(verify.commands[i]) })) : out.commands,
-      ...(input_digest ? { input_digest, commands_digest: evidenceDigest(verify.commands) } : {}),
+      commands: out.commands.map((result, i) => ({ ...result, command_digest: evidenceDigest(verify.commands[i]) })),
+      ...(!state.solo_agent || input_digest ? { commands_digest: evidenceDigest(verify.commands) } : {}),
+      ...(input_digest ? { input_digest } : {}),
     };
     if (state.recovery) saveVerification(runDir, state, record, currentHead(project, this.leadSpace));
     state.verify = [...(state.verify ?? []), record];
@@ -2805,7 +2966,16 @@ export class RunSession {
     const { say, runId, runDir, project, wsMode, log } = this;
     if (this.resume?.end_reason === "waiting") this.deliverAnswers();
     const rec = recoverRunMail(runDir, { outboxOf: (agent) => outboxDir(project, agent) });
+    for (const prior of listAttempts(runDir)) {
+      if (!prior.timeout_pending) continue;
+      const claim = loadClaim(runDir, prior.claim_id);
+      if (claim.status === "abandoned") this.unresolvedTimeouts.set(prior.id, claim);
+    }
     for (const i of rec.interrupted) {
+      if (i.attempt.timeout_pending) {
+        this.note(i.attempt.id + " timed out before acknowledgement. Check external effects before retrying.");
+        continue;
+      }
       this.note(
         `${i.attempt.agent} attempt ${i.attempt.n} was interrupted${i.parked.length ? `; ${i.parked.length} output file(s) set aside in ${path.join("mail", "attempts", i.attempt.id, "outbox")}` : ""}. ` +
           `Anything it already did outside its mailbox (file edits, commands) may have happened and can happen again when the message is redone: side effects may have happened.`,
@@ -2833,7 +3003,10 @@ export class RunSession {
         if (agent && ws) this.integrateMember(agent, ws, c.id);
       }
     }
-    for (const c of rec.abandoned) say(`  ${c.agent}'s unfinished wake-up is redone: its ${c.message_ids.length} message(s) stay unread`);
+    for (const c of rec.abandoned) {
+      if ([...this.unresolvedTimeouts.values()].some(p => p.id === c.id)) continue;
+      say(`  ${c.agent}'s unfinished wake-up is redone: its ${c.message_ids.length} message(s) stay unread`);
+    }
     await this.settle([], []);
     // Wake-ups that had finished before the crash: their output is routed now, so their input is consumed.
     // Skip append is after commitClaim completes (spec 33 T6): a kill between committed and append leaves a gap.

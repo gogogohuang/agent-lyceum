@@ -1,0 +1,64 @@
+{
+  "name": "verification-missing",
+  "facts": {
+    "project": "demo",
+    "run": {
+      "run_id": "run-1",
+      "state": "ended",
+      "end_reason": "done",
+      "outcome": "completed",
+      "outcome_verified": true
+    },
+    "branch": "agent-lyceum/run-1/lead",
+    "files": 2,
+    "policy": {
+      "verify_configured": true,
+      "review_required": true,
+      "in_run_review": false
+    },
+    "gate": {
+      "run": {
+        "id": "run-1",
+        "outcome": "completed",
+        "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "branchTip": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "headTree": "cccccccccccccccccccccccccccccccccccccccc",
+        "implRuntime": "claude-code"
+      },
+      "inputDigest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "verifyRequired": true,
+      "crossRuntimeRequired": true,
+      "ledger": {
+        "entries": [
+          {
+            "v": 1,
+            "impl_run_id": "run-1",
+            "review_id": "rev-1",
+            "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "input_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "verify_head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "impl_runtime": "claude-code",
+            "reviewer_runtime": "codex",
+            "reviewer_model": null,
+            "verdict": "pass",
+            "attempt_no": 1,
+            "at": "2026-12-16T00:00:00.000Z"
+          }
+        ],
+        "corrupt": false
+      }
+    }
+  },
+  "expected": {
+    "state": "blocked",
+    "reason": "verification_missing",
+    "evidence": {
+      "verification": "missing",
+      "review": "unknown",
+      "gate": "rejected",
+      "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  }
+}

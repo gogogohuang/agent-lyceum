@@ -1,0 +1,25 @@
+{
+  "name": "running",
+  "facts": {
+    "project": "demo",
+    "run": {
+      "run_id": "run-1",
+      "state": "running",
+      "outcome_verified": false
+    },
+    "policy": {
+      "verify_configured": true,
+      "review_required": true,
+      "in_run_review": false
+    }
+  },
+  "expected": {
+    "state": "running",
+    "reason": "in_progress",
+    "evidence": {
+      "verification": "unknown",
+      "review": "unknown",
+      "gate": "unknown"
+    }
+  }
+}

@@ -84,7 +84,7 @@ it("reads accepted Solo evidence and detects drift", async ({ onTestFinished }) 
   expect(await read()).toMatchObject(ready);
   const wrong = await readEvidence(path.resolve(dir, "../../../.."), state.project, state.run_id, dir);
   expect(wrong.body).toMatchObject({ kind: "blocked" });
-  fs.appendFileSync(path.join(dir, "../../worktrees", state.run_id, state.solo_agent, "src/a"), "changed");
+  fs.appendFileSync(path.join(dir, "../../../../worktrees", state.project, state.run_id, state.solo_agent, "src/a"), "changed");
   expect(await read()).toMatchObject({ freshness: "stale", mandatory: "BLOCKED", canResume: false });
   fs.appendFileSync(path.join(dir, "evidence", "1", state.verify_done.snapshotId, "inputs.json"), " ");
   expect((await read()).kind).toBe("blocked");

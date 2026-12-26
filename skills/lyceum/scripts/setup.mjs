@@ -1,0 +1,83 @@
+import { spawnSync } from "node:child_process";
+import os from "node:os";
+import path from "node:path";
+import { parseArgs } from "node:util";
+
+import { defaultHome, guardOuter, invocation, resolveCli } from "./cli-bootstrap.mjs";
+import { checkedPath, Refusal } from "./project.mjs";
+
+const [op, ...args] = process.argv.slice(2);
+const result = { schema: "lyceum-skill/1", ok: false, op: op === "detect" ? "setup.detect" : "setup.apply", home: null, project: null, run_id: null, name: null, cli: null };
+const guidance = {
+  usage: "Check setup options and supply a trusted absolute CLI argv or use the default source.",
+  inside_worker: "Use setup from the outer Host outside worker directories.",
+  consent_required: "Review detect, provider access and isolation. Only after explicit consent use --accept-runtime-access.",
+  unsupported_cli: "Install a CLI supporting init --preset simple or use Preview with an existing project.",
+  cli_missing: "Check the trusted CLI executable and Node installation.",
+  cli_failed: "Check the CLI version, home and registration before retrying.",
+  setup_failed: "Inspect the home and project registration before retrying.",
+  ambiguous_project: "Resolve the existing registration instead of applying setup again.",
+  runtime_missing: "Check runtime installation and sign-in, then run detect.",
+  review_unavailable: "Check verification commands and independent runtime availability with detect.",
+};
+function fail(code) {
+  throw Object.assign(new Error("Setup refused"), { code });
+}
+
+function init(handle, argv) {
+  const flags = new Set([...handle.help.matchAll(/^\s*(?:-\w, )?(--[a-z-]+)\b/gm)].map(m => m[1]));
+  if (argv.some(a => a.startsWith("--") && !flags.has(a))) fail("unsupported_cli");
+  const { file, args, cwd, env } = invocation(handle, argv);
+  const reply = spawnSync(file, args, {
+    cwd, env, shell: false, encoding: "utf8", timeout: 60000, killSignal: "SIGKILL", stdio: ["ignore", "pipe", "ignore"],
+  });
+  if (reply.error) fail(reply.error.code === "ENOENT" ? "cli_missing" : "cli_failed");
+  let data;
+  try { data = JSON.parse(reply.stdout); } catch { fail("cli_failed"); }
+  if (!data || typeof data !== "object" || Array.isArray(data)) fail("cli_failed");
+  result.project ??= data.name ?? null;
+  if (reply.status !== 0 || data.ok === false || (op === "apply" && data.error)) fail(data.error?.code ?? "cli_failed");
+  return data;
+}
+
+async function setup() {
+  guardOuter();
+  if (!["detect", "apply"].includes(op)) fail("usage");
+  const str = { type: "string" };
+  const { values: v } = parseArgs({ args, options: {
+    home: str, dir: str, name: str, project: str, developer: str, reviewer: str,
+    "cli-json": str, "accept-runtime-access": { type: "boolean" },
+  } });
+  const home = v.home || defaultHome();
+  guardOuter(v.dir, home);
+  result.home = checkedPath(home);
+  result.project = v.name ?? v.project ?? null;
+  if (v.name && v.project && v.name !== v.project) fail("usage");
+  const apply = op === "apply";
+  const acceptRuntimeAccess = !!v["accept-runtime-access"];
+  if (apply && !acceptRuntimeAccess) fail("consent_required");
+  const dir = checkedPath(v.dir ?? process.cwd());
+  const raw = v["cli-json"] ?? process.env.LYCEUM_CLI_JSON;
+  const command = raw === undefined ? undefined : JSON.parse(raw);
+  const argv = ["init","--preset","managed","--dir",dir,"--json"];
+  if (result.project !== null) argv.push("--name",result.project);
+  for (const key of ["developer","reviewer"]) if (v[key] !== undefined) argv.push("--"+key,v[key]);
+  argv.push(op === "detect" ? "--dry-run" : "--accept-runtime-access");
+  const handle = await resolveCli({ cwd: dir, home: result.home, command, help: ["init"], apply, acceptRuntimeAccess });
+  try {
+    result.cli = handle.cli;
+    result.data = init(handle, argv);
+  } finally {
+    handle.close();
+  }
+}
+try {
+  await setup();
+  result.ok = true;
+} catch (e) {
+  const code = typeof e.code === "string" && Object.hasOwn(guidance, e.code) ? e.code
+    : e instanceof SyntaxError || e.code?.startsWith?.("ERR_PARSE_ARGS_") ? "usage" : "cli_failed";
+  result.error = { code, message: "Setup failed (" + code + ").", next: e instanceof Refusal ? e.next : [guidance[code]], candidates: [] };
+  process.exitCode = code === "usage" ? 2 : 1;
+}
+console.log(JSON.stringify(result));

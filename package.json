@@ -26,6 +26,8 @@
     "agent-lyceum": "dist/cli.js"
   },
   "files": [
+    "defaults",
+    "skills/lyceum",
     "dist/cli.js",
     "dist/cli.d.ts",
     "dist/src",

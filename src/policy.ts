@@ -1,7 +1,8 @@
+import { homePaths } from "./paths.js";
 import fs from "node:fs";
 import path from "node:path";
 import type { ResolvedAgent, ResolvedProject } from "./config.js";
-import { findOnPath } from "./fs-util.js";
+import { assertRealChain, findOnPath } from "./fs-util.js";
 import { roleOfName } from "./instances.js";
 import { canonicalPath } from "./paths.js";
 
@@ -157,7 +158,7 @@ export function repoDirFor(project: ResolvedProject, agent: string): string {
 }
 
 export function projectAgentDir(project: ResolvedProject, agentName: string): string {
-  return path.join(project.paths.agentsDir, agentName);
+  return path.join(project.paths.root, "memory", agentName);
 }
 
 export function projectCommonDir(project: ResolvedProject): string {
@@ -202,15 +203,26 @@ function staysInside(dir: string, parent: string): boolean {
   return real === root || real.startsWith(root + path.sep);
 }
 
-/** True when `agents/<name>/` stays inside the project agents directory and does not overlap another agent's protected paths. */
+/** True when `memory/<name>/` stays inside the project memory directory and does not overlap another agent's protected paths. */
 export function ownAgentDirAllowed(project: ResolvedProject, agent: ResolvedAgent): boolean {
   const dir = projectAgentDir(project, agent.name);
-  return staysInside(dir, project.paths.agentsDir) && !overlapsForeign(project, agent, dir);
+  return staysInside(dir, path.join(project.paths.root, "memory")) && !overlapsForeign(project, agent, dir);
 }
 
 /** True when `shared/common/` does not overlap another agent's persona, memory, inbox or outbox. */
 export function projectCommonDirAllowed(project: ResolvedProject, agent: ResolvedAgent): boolean {
   return !overlapsForeign(project, agent, projectCommonDir(project));
+}
+
+function writableMemory(project: ResolvedProject, agent: ResolvedAgent): string[] {
+  return memoryDirs(agent).filter(dir => {
+    try {
+      assertRealChain(project.home, dir, "Memory");
+      return !overlapsForeign(project, agent, dir);
+    } catch {
+      return false;
+    }
+  });
 }
 
 export function writePolicy(project: ResolvedProject, agent: ResolvedAgent): WritePolicy {
@@ -220,17 +232,14 @@ export function writePolicy(project: ResolvedProject, agent: ResolvedAgent): Wri
   const shared = sharedDir(project);
   const sharedIdx = sharedIndex(project);
   const mayWriteShared = !!shared && agent.name === project.lead;
-  const ownDir = projectAgentDir(project, agent.name);
-  const grantOwnDir = ownAgentDirAllowed(project, agent);
   const allowDirs = [
-    ...memoryDirs(agent),
+    ...writableMemory(project,agent),
     ...(project.solo === "call" ? [] : [outboxDir(project, agent.name)]),
     ...(ws ? [ws.gitDir] : []),
     ...(shared && mayWriteShared ? [shared] : []),
     ...(isLead ? [recordsDir(project)] : []),
     // Proposals: the lead (it decides them) and a solo agent (it writes them); the guard holds the solo agent to its own `proposed` files.
     ...(isLead || mayPropose(project) || isReviewer(project, agent) ? [proposalsDir(project)] : []),
-    ...(grantOwnDir ? [ownDir] : []),
     // Spec 25: canonical, because the OS sandbox compares real paths (`/tmp` is `/private/tmp` on macOS).
     ...(agent.sandbox?.write ?? []).map(canonicalPath),
   ];
@@ -244,9 +253,8 @@ export function writePolicy(project: ResolvedProject, agent: ResolvedAgent): Wri
 
   const deny: string[] = [];
   const allowedFileSet = new Set(allowFiles);
-  const grantedRoots = [...(grantOwnDir ? [ownDir] : [])];
   const addDeny = (p: string) => {
-    if (!allowedFileSet.has(p) && !grantedRoots.some((d) => covers(d, p))) deny.push(p);
+    if (!allowedFileSet.has(p)) deny.push(p);
   };
   for (const a of Object.values(project.agents)) {
     addDeny(a.agentMd);
@@ -258,7 +266,7 @@ export function writePolicy(project: ResolvedProject, agent: ResolvedAgent): Wri
   for (const f of repoInstructionFiles(project)) addDeny(f);
   if (shared && !mayWriteShared) deny.push(shared);
   if (!isLead) deny.push(recordsDir(project));
-  deny.push(...runDenyPaths(project), project.paths.config, path.join(project.home, "team.yaml"));
+  deny.push(...runDenyPaths(project), project.paths.config, homePaths(project.home).globalConfig);
   const domains = path.join(project.home, "domains");
   if (fs.existsSync(domains)) deny.push(domains);
   // In a worktree: other agents' checkouts are off limits, and so are this checkout's own copies of the protected files.
@@ -292,14 +300,11 @@ export function coordinatePolicy(project: ResolvedProject, agent: ResolvedAgent)
   const normal = writePolicy(project, agent);
   const repo = repoDirFor(project, agent.name);
   const outside = (p: string) => !insideRepo(repo, p);
-  const ownDir = projectAgentDir(project, agent.name);
-  const grantOwnDir = ownAgentDirAllowed(project, agent);
   const isLead = agent.name === project.lead && !project.solo;
   const shared = sharedDir(project);
   const allowDirs = [
-    ...memoryDirs(agent),
+    ...writableMemory(project,agent),
     ...(project.solo === "call" ? [] : [outboxDir(project, agent.name)]),
-    ...(grantOwnDir ? [ownDir] : []),
     ...(isLead ? [recordsDir(project)] : []),
     ...(isLead || mayPropose(project) || isReviewer(project, agent) ? [proposalsDir(project)] : []),
     ...(shared && agent.name === project.lead ? [shared] : []),
@@ -321,12 +326,9 @@ export function coordinatePolicy(project: ResolvedProject, agent: ResolvedAgent)
 export function readOnlyPolicy(project: ResolvedProject, agent: ResolvedAgent): WritePolicy {
   const normal = writePolicy(project, agent);
   const checkout = project.workspaces?.[agent.name]?.root ?? project.dir;
-  const ownDir = projectAgentDir(project, agent.name);
-  const grantOwnDir = ownAgentDirAllowed(project, agent);
   const allowDirs = [
-    ...memoryDirs(agent),
+    ...writableMemory(project,agent),
     ...(project.solo === "call" ? [] : [outboxDir(project, agent.name)]),
-    ...(grantOwnDir ? [ownDir] : []),
     ...(isReviewer(project, agent) ? [proposalsDir(project)] : []),
   ].filter((dir) => !covers(checkout, dir) && !covers(dir, checkout));
   return {
@@ -439,9 +441,7 @@ const SANDBOX_NOTE_TEXT: Record<"claude" | "codex" | "cursor", { noOs: string; n
 /** Can `agent` legitimately change this protected file? */
 export function mayEditProtected(project: ResolvedProject, agent: ResolvedAgent, file: string): boolean {
   const pol = writePolicy(project, agent);
-  if (pol.allowFiles.includes(file)) return true;
-  const roots = [projectAgentDir(project, agent.name)].filter((d) => pol.allowDirs.includes(d));
-  return roots.some((d) => file === d || file.startsWith(d + path.sep));
+  return pol.allowFiles.includes(file);
 }
 
 export type SandboxRelation = "equal" | "inside" | "contains";

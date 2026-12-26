@@ -9,6 +9,7 @@ import { setFaultHook } from "../src/message-store.js";
 import type { CommandRunner } from "../src/open-pr.js";
 import { outboxDir, sharedContextFiles } from "../src/policy.js";
 import { repeatStopNote } from "../src/repeat-detect.js";
+import { digestOf } from "../src/review-evidence.js";
 import { bindRunProject, loadRunState, saveRunState } from "../src/run-store.js";
 import { ProjectConfig } from "../src/schema.js";
 import { prepareTask } from "../src/task.js";
@@ -240,6 +241,13 @@ describe("a completed done is verified by the dispatcher", () => {
     const st = loadRunState(runDir);
     expect(st.verify).toHaveLength(1);
     expect(st.verify![0]).toMatchObject({ passed: true, commands: [{ name: "one", exit: 0, log: "verify/1-one.log" }, { name: "two", exit: 0, log: "verify/2-two.log" }] });
+    const commands = project.verify!.commands;
+    const record = st.verify![0]!;
+    expect(record.commands_digest).toBe(digestOf(commands));
+    expect(record.commands.map((r) => r.command_digest)).toEqual(commands.map((cmd) => digestOf(cmd)));
+    const changed = { ...commands[0]!, run: "echo changed" };
+    expect(record.commands_digest).not.toBe(digestOf([changed, ...commands.slice(1)]));
+    expect(record.commands[0]!.command_digest).not.toBe(digestOf(changed));
     expect(st.verify![0]!.diff_hash).toBeUndefined(); // not a git repo
     expect(fs.readFileSync(path.join(runDir, "verify", "1-one.log"), "utf8")).toBe("hello\n");
     const ev = events(runDir).map((e) => e.event);
@@ -313,6 +321,11 @@ describe("a completed done is verified by the dispatcher", () => {
     expect(st.verify).toHaveLength(2);
     expect(st.verify![0]).toMatchObject({ passed: false });
     expect(st.verify![0]!.commands).toHaveLength(1);
+    const commands = project.verify!.commands;
+    const digests = commands.map((cmd) => digestOf(cmd));
+    for (const attempt of st.verify!) expect(attempt.commands_digest).toBe(digestOf(commands));
+    expect(st.verify![0]!.commands.map((r) => r.command_digest)).toEqual(digests.slice(0, 1));
+    expect(st.verify![1]!.commands.map((r) => r.command_digest)).toEqual(digests);
     expect(st.verify_rejections).toBe(1);
     expect(fs.existsSync(marker)).toBe(true); // the second command ran once the first passed
     expect(fs.existsSync(path.join(runDir, "verify", "1-first.log"))).toBe(true);

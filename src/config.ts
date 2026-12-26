@@ -1,9 +1,12 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import fs from "node:fs";
 import path from "node:path";
 import YAML from "yaml";
+import { packageRootFrom } from "./package-layout.js";
 import { z } from "zod";
 import {
   canonicalPath,
+  configRoot,
   escapesParent,
   expandHome,
   configPath,
@@ -14,6 +17,7 @@ import {
 import type { AgentWorkspace } from "./worktree.js";
 import { availableTiers } from "./tiers.js";
 import {
+  TRUSTED,
   DISPATCHER_DEFAULTS,
   GlobalConfig,
   REMOVED_AGENT_KEYS,
@@ -142,14 +146,64 @@ function readYaml<T extends z.ZodTypeAny>(file: string, schema: T, label: string
   return parsed.data;
 }
 
+const privateLibrary = new AsyncLocalStorage<{home: string; settings: z.infer<typeof GlobalConfig>}>();
+export function withPrivateLibrary<T>(home: string, settings: unknown, run: () => T): T {
+  return privateLibrary.run({ home, settings: GlobalConfig.parse(settings) }, run);
+}
+
 export function loadGlobal(home: string) {
+  const library = privateLibrary.getStore();
+  if (library?.home === home) return library.settings;
   const file = homePaths(home).globalConfig;
-  return readYaml(file, GlobalConfig, "Global config");
+  const preferences = fs.existsSync(file) ? readYaml(file, GlobalConfig, "Preferences") : GlobalConfig.parse({});
+  const access = path.join(home, "access.json");
+  const receipt = fs.existsSync(access)
+    ? z.object({ version: z.literal(1), runtime_access: z.literal(TRUSTED) }).strict().parse(JSON.parse(fs.readFileSync(access, "utf8")))
+    : undefined;
+  return { ...preferences, runtime_access: preferences.runtime_access ?? receipt?.runtime_access };
 }
 
 export function loadProjectRaw(home: string, name: string) {
+  return loadProjectSettings(home, name).raw;
+}
+
+function loadProjectSettings(home: string, name: string) {
   const file = projectPaths(home, name).config;
-  return readYaml(file, ProjectConfig, `Project "${name}" config`);
+  const registration = path.join(projectPaths(home, name).root, "registration.json");
+  if (!fs.existsSync(registration)) throw new ConfigError(`Project "${name}" config not found: missing v1 registration`);
+  const engine = z.enum(["codex", "claude-code"]);
+  const record = z.object({
+    version: z.literal(1), dir: z.string().min(1), developer: engine, reviewer: engine.nullable(),
+    commands: z.array(z.object({ name: z.string(), run: z.string() })),
+  }).strict().parse(JSON.parse(fs.readFileSync(registration, "utf8")));
+  const personaSources = new Map<string, SourceInfo>();
+  const role = (runtime: string, id: string) => {
+    const packaged = path.join(packageRootFrom(import.meta.url), "defaults", id, "AGENT.md");
+    const persona = [path.join(path.dirname(file), "agents", id, "AGENT.md"), path.join(configRoot(), "agents", id, "AGENT.md")].find(f => fs.existsSync(f));
+    personaSources.set(id, persona ? { file: persona, key: `agents.${id}.agent_md` } : { default: true });
+    return { runtime, agent_md: persona ?? packaged, can_edit_agent_md: false };
+  };
+  const reviewer = record.reviewer;
+  const overrides = fs.existsSync(file) ? readYaml(file, z.record(z.string(), z.unknown()), "Project settings") : {};
+  const parsed = ProjectConfig.safeParse({
+    team: { lead: "coordinator" }, dispatcher: { max_instances: 4 },
+    agents: {
+      developer: { ...role(record.developer, "developer"), resume: true, can_message: ["coordinator"] },
+      coordinator: { ...role(record.developer, "coordinator"), resume: true, can_message: "all" },
+      ...(reviewer ? { inspector: { ...role(reviewer, "inspector"), can_message: ["coordinator"] } } : {}),
+    },
+    solo: { default_agent: "developer", pipeline: reviewer ? { enabled: true, reviewer: "reviewer" } : { enabled: false } },
+    reviewers: reviewer ? { reviewer: role(reviewer, "reviewer") } : undefined,
+    verify: record.commands.length ? { commands: record.commands } : undefined,
+    ...(overrides.agents ? { solo: {}, reviewers: {} } : {}),
+    ...overrides, dir: record.dir,
+  });
+  if (!parsed.success) {
+    const issues = parsed.error.issues.map(i => i.path.join(".") + ": " + i.message);
+    throw new ConfigError("Invalid project " + file + "\n" + issues.join("\n"));
+  }
+  // An explicit agents block replaces the entire preset.
+  return { raw: parsed.data, personaSources: overrides.agents ? undefined : personaSources };
 }
 
 function resolveLayer(p: AgentPartialT | undefined, base: string): AgentPartialT {
@@ -219,8 +273,8 @@ export function resolveProjectFrom(home: string, name: string, g: ReturnType<typ
 
   const agents: Record<string, ResolvedAgent> = {};
   for (const agentName of Object.keys(p.agents)) {
-    const gl = resolveLayer(g.agents[agentName], home);
-    const pl = resolveLayer(p.agents[agentName], paths.root);
+    const gl = resolveLayer(g.agents[agentName], path.dirname(hp.globalConfig));
+    const pl = resolveLayer(p.agents[agentName], path.dirname(paths.config));
     const sources: Record<string, Source> = {};
 
     const pick = <K extends keyof AgentPartialT>(key: K): AgentPartialT[K] | undefined => {
@@ -247,25 +301,12 @@ export function resolveProjectFrom(home: string, name: string, g: ReturnType<typ
       }
     }
 
-    const memory: { global?: string; project?: string } = {};
-    if (pl.memory?.global) {
-      memory.global = pl.memory.global;
-      sources["memory.global"] = "project";
-    } else if (gl.memory?.global) {
-      memory.global = gl.memory.global;
-      sources["memory.global"] = "global";
-    }
-    if (pl.memory?.project) {
-      memory.project = pl.memory.project;
-      sources["memory.project"] = "project";
-    } else if (gl.memory?.project) {
-      memory.project = gl.memory.project;
-      sources["memory.project"] = "global";
-    }
-    if (!memory.global && !memory.project) {
-      memory.project = path.join(paths.agentsDir, agentName, "memory");
-      sources["memory.project"] = "default";
-    }
+    const memory = {
+      project: path.join(paths.root, "memory", agentName),
+      global: path.join(home, "memory", agentName),
+    };
+    sources["memory.project"] = "default";
+    sources["memory.global"] = "default";
 
     const model = pick("model");
     // Precedence: project runtime > project model > global runtime > global model.
@@ -346,7 +387,7 @@ export function resolveProjectFrom(home: string, name: string, g: ReturnType<typ
       resume: resume ?? isLead,
       resumeAcrossMail: resumeAcrossMail ?? true,
       canMessage: canMessage ?? (isLead ? "all" : [lead]),
-      canEditAgentMd: canEdit ?? isLead,
+      canEditAgentMd: false,
       canAskUser: canAsk ?? isLead,
       allowWeb,
       ...(allowMcp?.length ? { allowMcp } : {}),
@@ -442,7 +483,7 @@ export function listProjects(home: string): { name: string; dir: string }[] {
 export function findProjectForCwd(home: string, cwd: string): string | undefined {
   let best: { name: string; len: number } | undefined;
   for (const pr of listProjects(home)) {
-    const rel = path.relative(pr.dir, cwd);
+    const rel = path.relative(canonicalPath(pr.dir), canonicalPath(cwd));
     if (!escapesParent(rel)) {
       if (!best || pr.dir.length > best.len) best = { name: pr.name, len: pr.dir.length };
     }
@@ -490,14 +531,16 @@ export function resolveSandbox(agent: string, s: SandboxPartialT | undefined): S
 
 /** The resolved project plus, for every setting, the file and key it was taken from (or "default"). */
 export function resolveProjectWithSources(home: string, name: string): { project: ResolvedProject; sources: Record<string, SourceInfo> } {
-  const project = resolveProject(home, name);
-  const raw = loadProjectRaw(home, name);
+  const global = loadGlobal(home);
+  const { raw, personaSources } = loadProjectSettings(home, name);
+  const project = resolveProjectFrom(home, name, global, raw);
   const globalFile = homePaths(home).globalConfig;
   const projectFile = project.paths.config;
   const sources: Record<string, SourceInfo> = {
     dir: { file: projectFile, key: "dir" },
     "team.lead": { file: projectFile, key: "team.lead" },
   };
+  for (const key of ["solo.default_agent", "solo.pipeline.enabled", "verify.cross_runtime"]) sources[key] = { default: true };
   const anyFallback = Object.values(project.agents).some((a) => a.fallback.length > 0);
   for (const k of Object.keys(DISPATCHER_DEFAULTS) as (keyof DispatcherSettings)[]) {
     if (k === "fallback_cooldown_sec" && !anyFallback) continue;
@@ -533,6 +576,7 @@ export function resolveProjectWithSources(home: string, name: string): { project
         const m = at(a.sources.model, "model");
         return "file" in m ? { inferred_from: m } : { default: true };
       })();
+      else if (f === "agent_md" && personaSources?.has(a.name)) sources[`agents.${a.name}.${f}`] = personaSources.get(a.name)!;
       // A project-level AGENT.md found by convention is not a setting in project.yaml.
       else if (f === "agent_md" && src === "project" && raw.agents[a.name]?.agent_md === undefined) sources[`agents.${a.name}.${f}`] = { default: true };
       // A chain inherited from dispatcher.fallback lives under that key, not under the agent.
@@ -549,6 +593,9 @@ export function resolveProjectWithSources(home: string, name: string): { project
 /** Every effective setting under the same keys as `resolveProjectWithSources` reports sources for. */
 export function flattenResolved(project: ResolvedProject): Record<string, unknown> {
   const v: Record<string, unknown> = { dir: project.dir, "team.lead": project.lead };
+  v["solo.default_agent"] = project.defaultSoloAgent;
+  v["solo.pipeline.enabled"] = project.pipeline.enabled;
+  v["verify.cross_runtime"] = project.verify?.cross_runtime ?? false;
   const anyFallback = Object.values(project.agents).some((a) => a.fallback.length > 0);
   for (const rt of RUNTIMES) if (project.modelTiers[rt]) v[`model_tiers.${rt}`] = project.modelTiers[rt];
   for (const [k, val] of Object.entries(project.dispatcher)) {

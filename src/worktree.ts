@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import type { ResolvedProject } from "./config.js";
 import { atomicWrite } from "./fs-util.js";
-import { escapesParent } from "./paths.js";
+import { projectWorktrees, escapesParent } from "./paths.js";
 import { killTree, register, unregister } from "./process-runner.js";
 import { patchBaseFor } from "./patch-base.js";
 import type { RunState } from "./run-store.js";
@@ -466,6 +466,13 @@ export function toLeadWorktree(plan: WorkspacePlan): WorkspacePlan {
   return { ...rest, leadWorktree: true };
 }
 
+/** The Skill requests Team explicitly. A shared checkout cannot isolate its assignments. */
+export function requireTeamWorktrees(plan: WorkspacePlan): void {
+  if (plan.mode !== "worktree") {
+    throw new Error(`Team requires Git worktree isolation: ${plan.reason ?? "shared checkout"}.`);
+  }
+}
+
 /** Does this (new run's) plan intend to borrow the project checkout? */
 export const borrowsCheckout = (plan: WorkspacePlan): boolean => plan.leadWorktree === false && plan.baseSha !== undefined;
 
@@ -769,7 +776,7 @@ interface WorkspaceMeta {
   worktreeConfig?: string;
 }
 
-export const workspaceRoot = (project: ResolvedProject, runId: string, agent: string): string => path.join(project.paths.root, "worktrees", runId, agent);
+export const workspaceRoot = (project: ResolvedProject, runId: string, agent: string): string => path.join(projectWorktrees(project), runId, agent);
 
 /** The user's repo's git common dir, as a real absolute path. Asked of the user's repo, never of a worktree. */
 const commonDirOf = (top: string): string => fs.realpathSync(git(top, ["rev-parse", "--path-format=absolute", "--git-common-dir"]));
@@ -1312,7 +1319,7 @@ export function recutLeadWorkspace(project: ResolvedProject, runId: string, agen
 
 /** Names of the agents that have a worktree for this run. */
 export function listWorkspaceAgents(project: ResolvedProject, runId: string): string[] {
-  const dir = path.join(project.paths.root, "worktrees", runId);
+  const dir = path.join(projectWorktrees(project), runId);
   if (!fs.existsSync(dir)) return [];
   return fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort();
 }

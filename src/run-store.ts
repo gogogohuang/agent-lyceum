@@ -127,6 +127,7 @@ export interface VerifyRecord {
   diff_hash?: string;
   /** Solo verification snapshot. Command definitions are hashed to avoid copying secrets. */
   input_digest?: string;
+  response_digest?: string;
   commands_digest?: string;
   head?: string;
   /** spec 28: this done was stopped as a repeat, in this segment (state.reopened length). */
@@ -144,6 +145,7 @@ export interface RunState {
   task_source: "text" | "file";
   task_path?: string;
   /** Explicit references from the latest user follow-up. */
+  task_epoch?: number;
   followup_references?: string[];
   started_at: string;
   ended_at?: string;
@@ -334,6 +336,7 @@ const WireState = z
     project: z.string().optional(),
     task_source: z.enum(["text", "file"]).optional(),
     task_path: z.string().optional(),
+    task_epoch: z.number().int().nonnegative().optional(),
     followup_references: z.array(z.string()).optional(),
     started_at: z.string().optional(),
     ended_at: z.string().optional(),

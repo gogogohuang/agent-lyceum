@@ -1,13 +1,17 @@
 # 一次執行如何運作
 
-1. 任務（文字，或 `--task-file` 的唯讀副本 `runs/<id>/task.md`）會成為寄給 lead 的第一封信。≤ 16 KB 的任務直接內嵌，更大的改以引用方式傳遞。超過 1 MB 的檔案會被拒絕。
+在 Host（Codex 或 Claude Code）的專案對話中向 [Lyceum Skill](lyceum-skill.zh-TW.md) 提出任務，例如「請用 Lyceum 修正登入問題」。首次使用時，Host 會偵測已登入的 runtime、檢查存取權限、驗證方式與 Team 授權，建立內建角色後接續原要求。若需要 Team 且尚未取得授權，會先等你同意。
+
+v1 的 Config 為選配（`~/.config/agent-lyceum/` 或 `AGENT_LYCEUM_CONFIG_HOME`）。Run 紀錄存放在獨立的 Data（`~/.local/share/agent-lyceum` 或 `AGENT_LYCEUM_DATA_HOME`）。兩個根目錄不可相同或互相包含。歷史、搜尋與接續只涵蓋 v1 建立的紀錄。
+
+1. 任務（文字，或任務檔的唯讀副本 `runs/<id>/task.md`）會成為寄給 lead 的第一封信。≤ 16 KB 的任務直接內嵌，更大的改以引用方式傳遞。超過 1 MB 的檔案會被拒絕。
 2. dispatcher 用 `claude -p` 或 `codex exec`（headless）喚醒有未讀信件的 agent。每次喚醒都是新的 process。lead 與做實作的成員預設會接回自己先前信件的 session（`resume_across_mail`），直到用量達 context window 的 60%；審查一律開新 session。`resume: true` 是另一個開關，讓同一封信的 retry 或 redo 載回 session。見[跨信件接回與喚醒上限](configuration.zh-TW.md#跨信件接回與喚醒上限)。
 3. 每次喚醒的 prompt 都包含：該 agent 的 `AGENT.md`、團隊協定、`COMMON.md`（由 lead 維護，並應保持簡短，≤ 8 KB；其他 agent 唯讀）、專案紀錄（見下）、除 lead 以外的每個 agent 還會拿到使用者的原始任務（該 run 的 `task.md`，最多 4 KiB，放在 `<user_task>` 區塊；信件已帶同樣標籤時不重複）、每個記憶資料夾的 `MEMORY.md` 索引、**最舊**一封未讀信件（內文在下述預算內；每次喚醒只處理一封；lead 例外，會一次拿到所有已在等待、內文還放得進 64 KiB 預算的 `reply`/`failure`（最多 20 封），下一封若一點內文都放不進就留著未讀；其他 agent 則會一次拿到同一討論串連續最多 5 封 `reply`/`failure`，並一併決策），以及排隊中信件的標題；排隊的信維持未讀，等各自的喚醒再處理。放進 prompt 的信件內文每封最多 16 KiB，同一次喚醒的信合計最多 64 KiB（header 與截斷標記不計入）；內文超過時會在 UTF-8 字元邊界截斷，並附上原檔路徑。信件檔本身不變。
-   **專案紀錄：**lead 把每個決策或教訓各寫成一個檔：`shared/common/records/decisions/<id>.md` 或 `records/lessons/<id>.md`（`id` ＝不含 `.md` 的檔名：小寫字母、數字、`-`）。Frontmatter：`status: active|superseded`（必填）、`date: YYYY-MM-DD`（必填）、`title`（必填）、`run` 與 `supersedes`（選填；`supersedes` 列出同類別的 id）；lesson 的內文是教訓與原因；決策的內文使用 `## Context`、`## Decision`、`## Alternatives`、`## Consequences` 四節。只有 lead 能寫紀錄（可改 `status`）；其他 agent 的改動會被還原並記為違規；但若同專案另一個 run 仍存活，該改動無法歸屬，會保留並只記入日誌（見[寫入範圍](write-scope.zh-TW.md)）。成員可寫 `agents/<name>/`，包含在那裡建立 `AGENT.md`；這個檔在下一次執行會成為這個專案的人設，全域人設仍受保護。每個決策或教訓各是一個檔，所以同時執行的 run 若新增 id 不同的條目，不會改到同一個檔；兩個 run 改同一個條目仍可能衝突。prompt 只顯示有效的 active 條目（`status: active` 且未被其他條目的 `supersedes` 指名），依日期、再依 id 由新到舊，只放完整條目，每類約 12 KB；放不下的條目每個一行，附路徑，需要時再讀。沒有條目就不顯示。某類別有效 active 條目超過 12 KB 時，lead 的 `done` 會被拒絕；把條目標為 `superseded` 或合併即可。`records/.archive/` 放 `tidy` 的輸出，不會顯示。單獨執行的 agent 不能寫 records：它們寫**提案**（`proposals/lessons|decisions/`，與 `shared/` 同層），由 lead 決議（見 [proposals](commands.zh-TW.md#proposals)）。lesson 還可以寫 `seen`（正整數）與 `guard: verify-configured`。有效的 lesson 若 `seen` 達到 2 且沒有 guard，或兩則有效 lesson 的標題在忽略空白與大小寫後相同，`doctor` 會警告；guard 已設但 `verify.commands` 是空的則報錯。不要把 shell 指令寫進 lesson。`init` 不會覆寫已經存在的 `AGENT.md`。請自行補上這三句：lead 每封 task 都要設 `playbook`，驗收要是指令、檔名或測試名稱；成員在 investigate 或 `read_only: true` 時不要改 repo；QA 把 `verdict` 寫在 frontmatter。或刪掉 `AGENT.md` 再跑一次 init。`seen`／`guard` 那句屬於 lead 的 done 提示，只會寫進新建的 lead `AGENT.md`。
+   **專案紀錄：**lead 把每個決策或教訓各寫成一個檔：`shared/common/records/decisions/<id>.md` 或 `records/lessons/<id>.md`（`id` ＝不含 `.md` 的檔名：小寫字母、數字、`-`）。Frontmatter：`status: active|superseded`（必填）、`date: YYYY-MM-DD`（必填）、`title`（必填）、`run` 與 `supersedes`（選填；`supersedes` 列出同類別的 id）；lesson 的內文是教訓與原因；決策的內文使用 `## Context`、`## Decision`、`## Alternatives`、`## Consequences` 四節。只有 lead 能寫紀錄（可改 `status`）；其他 agent 的改動會被還原並記為違規；但若同專案另一個 run 仍存活，該改動無法歸屬，會保留並只記入日誌（見[寫入範圍](write-scope.zh-TW.md)）。成員可寫 `agents/<name>/`，包含在那裡建立 `AGENT.md`；這個檔在下一次執行會成為這個專案的人設，全域人設仍受保護。每個決策或教訓各是一個檔，所以同時執行的 run 若新增 id 不同的條目，不會改到同一個檔；兩個 run 改同一個條目仍可能衝突。prompt 只顯示有效的 active 條目（`status: active` 且未被其他條目的 `supersedes` 指名），依日期、再依 id 由新到舊，只放完整條目，每類約 12 KB；放不下的條目每個一行，附路徑，需要時再讀。沒有條目就不顯示。某類別有效 active 條目超過 12 KB 時，lead 的 `done` 會被拒絕；把條目標為 `superseded` 或合併即可。`records/.archive/` 放 `tidy` 的輸出，不會顯示。單獨執行的 agent 不能寫 records：它們寫**提案**（`proposals/lessons|decisions/`，與 `shared/` 同層），由 lead 決議（見 [proposals](commands.zh-TW.md#proposals)）。lesson 還可以寫 `seen`（正整數）與 `guard: verify-configured`。有效的 lesson 若 `seen` 達到 2 且沒有 guard，或兩則有效 lesson 的標題在忽略空白與大小寫後相同，`doctor` 會警告；guard 已設但 `verify.commands` 是空的則報錯。不要把 shell 指令寫進 lesson。既有的 `AGENT.md` 會保留。角色分工如下：lead 每封 task 都要設 `playbook`，驗收要是指令、檔名或測試名稱；成員在 investigate 或 `read_only: true` 時不要改 repo；QA 把 `verdict` 寫在 frontmatter。`seen`／`guard` 那句屬於 lead 的 done 提示，只會寫進新建的 lead `AGENT.md`。
 4. agent 寄信的方式，是在**自己的** `outbox/` 寫一個含 frontmatter（`to`、`type`、`subject`）的 Markdown 檔。dispatcher 會檢查 `can_message`、蓋上真正的寄件者，並移到收件者的 `inbox/`。處理完的信件移至 `inbox/<agent>/read/`。信箱屬於單一 run（`runs/<run-id>/mail/`），信件不會跨 run。舊版本啟動的 run 繼續使用共用的 `shared/{inbox,outbox}/` 信箱（信件不會被搬移），接續這類 run 時會沿用舊版配置。
    每封 `task` 和 `reply` 的內文應包含固定的 `##` 標題（會注入每個 agent 的 prompt）：`task` → `Goal`、`Acceptance criteria`、`Scope`、`Upstream`；`reply` → `Changes`、`Verification`、`Open items`、`Risks`（沒內容就寫 `None`；`done` 免檢）。缺標題的 `task` 或 `reply` 會退回給寄件人，並以 `failure` 信列出缺少的標題；同一 run 內同一寄件人、type 與主旨最多退回兩次，之後仍會送達，但開頭會加上警告說明，run log 也會記一筆 `format-warning`。舊版配置的 run 一律直接送達並附警告。
    使用獨立信箱的團隊 run 可在後續任務的 `## Upstream` 填入先前的信件 ID。收件人會看到同一 run 內雙方往來的信件摘錄，最多三封，每封最多 4 KiB，重複引用只顯示一次。摘錄中的引用不會再展開。其他隊友提供的必要資訊請寫入派工信。團隊 prompt 會要求 lead 追蹤審查與測試預算、核對各輪互相矛盾的證據，並請成員在任務記憶索引記下環境設定、交付前檢查 UI 邊界情境。這些指示不會改動 dispatcher 的驗收條件。
-5. 結束條件：lead 寄出 `type: done`、所有信箱都空了，或（有設上限時）喚醒次數達到 `max_rounds`；預設 `0` 代表不限輪數。`done` 的 frontmatter 必須有 `outcome: completed|partial|blocked|failed`，內文要有 `## Result`、`## Files`、`## Verification`、`## Decisions`（每個選擇一個 `###` 區塊，含 `**Context:**`、`**Decision:**`、`**Alternatives:**`、`**Consequences:**`；自由文字或 `None` 仍接受）、`## Not done`（`## Decisions` 和 `## Files`、`## Verification` 一樣，只有 `completed` 才必填）；`completed` 還要求 `## Steps` 全部勾選。`completed` 的 `## Spot-check`、`## Quiz` 只是建議：缺少時照收，並在 `result.md` 最上方加一行格式警告。不符合的 `done` 會退回給 lead（最多兩次，之後以 `partial` 收下）。除非你設定 `verify`，否則 agent-lyceum 不會檢查 lead 回報的內容是否屬實；見[驗證 completed 的 done](#驗證-completed-的-done)。喚醒失敗最多重試 `retry` 次（預設 2，即最多呼叫 3 次）；仍然失敗就停止整個 run（成員失敗為 `agent_failed`，lead 失敗為 `lead_failed`），不會少了它繼續跑：它正在處理的那封信維持未讀，結束訊息會告訴你怎麼查原因與怎麼繼續（修正後 `agent-lyceum resume <run>`，或用 `clear` 放棄）。新的一封信即使 `resume: true` 也從新 session 開始：上一封信的 session 會清掉，prompt 只有這封信。同一次喚醒裡的 retry 只載回這次嘗試之前存下的 session（若有），prompt 會重送這封信並附上 Retry 提示，以及失敗嘗試留在 outbox、尚未投遞的草稿。同一封未完成信件的 redo（之後的喚醒，含 `resume`）只在 session 是為這封信存下時才載回，prompt 會重送這封信並附上 Redo 提示，以及失敗嘗試留在 outbox、尚未投遞的草稿：只給同一個 agent、標為未驗證、最多 4 KB、不會被投遞。redo 的 prompt 也會要求 agent 先讀自己的 task memory。Claude 的 `--resume` 會搭配 `--fork-session`，只有這次嘗試成功才把 fork 的 id 存下來。這些都是 prompt 要求，模型是否照做尚未用真實 runtime 驗證。同一個寄件人寄給同一個收件人、type、reply_to 與內文（忽略空白差異）都相同的信不會再被投遞，並通知寄件人，避免兩個 agent 對著同一封信繞圈。
+5. 結束條件：lead 寄出 `type: done`、所有信箱都空了，或（有設上限時）喚醒次數達到 `max_rounds`；預設 `0` 代表不限輪數。`done` 的 frontmatter 必須有 `outcome: completed|partial|blocked|failed`，內文要有 `## Result`、`## Files`、`## Verification`、`## Decisions`（每個選擇一個 `###` 區塊，含 `**Context:**`、`**Decision:**`、`**Alternatives:**`、`**Consequences:**`；自由文字或 `None` 仍接受）、`## Not done`（`## Decisions` 和 `## Files`、`## Verification` 一樣，只有 `completed` 才必填）；`completed` 還要求 `## Steps` 全部勾選。`completed` 的 `## Spot-check`、`## Quiz` 只是建議：缺少時照收，並在 `result.md` 最上方加一行格式警告。不符合的 `done` 會退回給 lead（最多兩次，之後以 `partial` 收下）。除非你設定 `verify`，否則 agent-lyceum 不會檢查 lead 回報的內容是否屬實；見[驗證 completed 的 done](#驗證-completed-的-done)。喚醒失敗最多重試 `retry` 次（預設 2，即最多呼叫 3 次）；仍然失敗就停止整個 run（成員失敗為 `agent_failed`，lead 失敗為 `lead_failed`），不會少了它繼續跑：它正在處理的那封信維持未讀，結束訊息會告訴你怎麼查原因與怎麼繼續（修正原因後，在 Host 告訴 Lyceum Skill「請接續 Run `<run-id>`，先完成原任務」，或選擇放棄並清除該 run）。新的一封信即使 `resume: true` 也從新 session 開始：上一封信的 session 會清掉，prompt 只有這封信。同一次喚醒裡的 retry 只載回這次嘗試之前存下的 session（若有），prompt 會重送這封信並附上 Retry 提示，以及失敗嘗試留在 outbox、尚未投遞的草稿。同一封未完成信件的 redo（之後的喚醒，含 `resume`）只在 session 是為這封信存下時才載回，prompt 會重送這封信並附上 Redo 提示，以及失敗嘗試留在 outbox、尚未投遞的草稿：只給同一個 agent、標為未驗證、最多 4 KB、不會被投遞。redo 的 prompt 也會要求 agent 先讀自己的 task memory。Claude 的 `--resume` 會搭配 `--fork-session`，只有這次嘗試成功才把 fork 的 id 存下來。這些都是 prompt 要求，模型是否照做尚未用真實 runtime 驗證。同一個寄件人寄給同一個收件人、type、reply_to 與內文（忽略空白差異）都相同的信不會再被投遞，並通知寄件人，避免兩個 agent 對著同一封信繞圈。
 
 有待處理信件的成員會平行喚醒，一輪最多 `dispatcher.max_awake` 人（整數 1–16，預設 8；還沒被喚醒的人留到下一輪），且絕不與 lead 同時執行。lead 借用專案資料夾時也是這個上限。沒有 worktree 的 run 仍一次只醒一個人。它們在哪裡工作取決於資料夾；見[同時執行多個 task](#同時執行多個-task)。worktree 只隔離檔案，無法隔離對外部服務、資料庫或網路的副作用。
 
@@ -17,7 +21,7 @@ lead 在每封 task 上設 `playbook: investigate|fix|feature|refactor`。`inves
 
 ## 同時執行多個 task
 
-並行不需要任何設定，同一專案可同時有任意多個 run，只要其中最多一個借用專案資料夾，其餘都有自己的 worktree。新的 run（包括單獨的 `run --agent <name>`）怎麼做取決於資料夾：
+並行不需要任何設定，同一專案可同時有任意多個 run，只要其中最多一個借用專案資料夾，其餘都有自己的 worktree。新的 run（包括 Solo）怎麼做取決於資料夾：
 
 - **有 commit 的 git repo（預設 `files` ref 儲存），預設情況：** run 從 remote 的預設分支（`origin/HEAD`，沒有則 `origin/main`，再沒有則 `origin/master`；會先 fetch `origin`，fetch 失敗不算錯誤，改用 repo 裡已有的 remote ref）開出 `agent-lyceum/<run-id>/<lead>`，你留在專案資料夾。lead 就在該資料夾的這個 branch 上工作，每個成員在從它分出的 worktree 工作，成員完成的成果會整合回該資料夾。run 在狀態中把這個 branch 記為 `task_branch`。
 - **有 commit 的 git repo，lead 改用 worktree：** 資料夾有未提交的修改、`HEAD` 不是那顆 remote commit、`HEAD` 已經在某個 `agent-lyceum/*` branch 上，或已有另一個 checkout run 佔著該資料夾時，lead 改在 `projects/<name>/worktrees/<run-id>/<lead>` 工作、branch 仍為 `agent-lyceum/<run-id>/<lead>`，每個成員的 worktree 從 lead 的內容分出。基準仍是那顆 remote commit。沒有 remote 基準（沒有 `origin`，或 `origin/HEAD`、`origin/main`、`origin/master` 都不存在）時，worktree 從你本地的 `HEAD` 開。允許你有未提交的修改，但這些修改**不會**在其中（啟動訊息會寫出有幾個檔案）。你的工作目錄、index 與 HEAD 一律不會被動到，結果也**不會**寫進你的工作目錄：請用 `git merge <branch>` 或 `open_pr` 取得。
@@ -34,7 +38,7 @@ lead 在每封 task 上設 `playbook: investigate|fix|feature|refactor`。`inves
 已知限制：
 
 - worktree 的一輪（包含 lead 借用專案資料夾的那種）最多喚醒 `dispatcher.max_awake` 個成員（預設 8）。沒有 worktree 的 run 仍一次只醒一個人。
-- 團隊 run 的 lead 不改 repo，包含 `CLAUDE.md` 與 `AGENTS.md`。它寫信、紀錄、`COMMON.md`、交接筆記，以及 repo 以外的 `AGENT.md`。它在自己的 worktree 裡做的修改，會在這次喚醒結束時清掉。一行小修正是 `run --agent <name>`，指定實際寫 code 的 agent。`run --agent` 與 `call` 仍會改 repo。借用專案資料夾的唯讀喚醒不改該資料夾，只記下變動。
+- 團隊 run 的 lead 不改 repo，包含 `CLAUDE.md` 與 `AGENTS.md`。它寫信、紀錄、`COMMON.md`、交接筆記，以及 repo 以外的 `AGENT.md`。它在自己的 worktree 裡做的修改，會在這次喚醒結束時清掉。一行小修正可在 Host 告訴 Lyceum Skill「請用 Solo 讓前端 agent 修正這行程式」。Solo 與內部的 `call` 仍會改 repo。借用專案資料夾的唯讀喚醒不改該資料夾，只記下變動。
 - `COMMON.md` 與各 `AGENT.md` 由專案的所有 run 共用。每個 run 的防護只判斷它自己的 agent 工作期間發生的修改，所以某個 run 的修改會被保留。若該批喚醒期間同專案另一個 run 仍存活，且該批沒有任何 agent 可編輯該檔案，guard 不會還原這項變更（無法歸屬），改記 `protected-change-unattributed`；見[寫入範圍](write-scope.zh-TW.md)。
 - 兩個 run 修改同一個檔案時，要由你在合併時自行整合；agent-lyceum 從不自動合併。
 
@@ -42,7 +46,7 @@ lead 在每封 task 上設 `playbook: investigate|fix|feature|refactor`。`inves
 
 lead 可以讓一位成員同時處理幾個互不相依的 task：該成員會有額外的**實例**，各自在自己的 worktree 工作。由 lead 決定；dispatcher 不判斷 task 之間是否相依。（規格 23.1、23.3）
 
-- **限制：** 只在 worktree 模式（有 commit 的 git repo；否則成員一次只做一件事，旗標會被忽略並留下一條備註）。只有成員能有實例，lead 不行，solo 的 `run --agent` 也不行。每位成員最多 `dispatcher.max_instances` 個實例（1–8，預設 4；見[設定](configuration.zh-TW.md#平行實例)）。（23.4）
+- **限制：** 只在 worktree 模式（有 commit 的 git repo；否則成員一次只做一件事，旗標會被忽略並留下一條備註）。只有成員能有實例，lead 不行，Solo run 也不行。每位成員最多 `dispatcher.max_instances` 個實例（1–8，預設 4；見[設定](configuration.zh-TW.md#平行實例)）。（23.4）
 - **命名：** 實例 1 就是成員本名（`frontend`），其餘為 `frontend--2`、`frontend--3`……各自有信箱、worktree、branch（`agent-lyceum/<run>/frontend--2`）與 task memory。lead 看到的寄件人是 `frontend--2 (frontend, instance 2)`。實例不能寄信給同角色的另一個實例。（23.5、23.7.1、23.12）
 - **標記平行：** lead 在**新的** `task`（沒有 `reply_to`、沒有 `thread`）的 frontmatter 寫 `parallel: true`，對每位收件人分別判斷。非 lead 寄的（成員的信不論值是什麼，包括非布林值，都忽略此欄位）、回信或非 task 信、或收件成員上限只有 1 時，旗標會被忽略：信當一般信投遞並留下備註。`parallel: false` 等於沒寫。lead 的信若值不是 YAML 布林，信會像格式錯誤的信一樣被退回。旗標記在 dispatcher 的 journal，不在投遞出去的信裡。（23.3）
 - **保留佇列與指派：** 成員在 run 裡第一次被平行使用之後，寄給它（成員本名或它的實例）的信都先放在 `inbox/<member>/pending/`，由 dispatcher 在每批喚醒前指派。規則順序：修訂回到原本的負責實例；直接寫明某實例的新 task 送到該實例；平行 task 送給編號最小的空閒實例，若上限與冷卻允許就開新實例；其他新 task 送給實例 1。每次決定都先寫進 journal 才搬信，所以當機後重播會回到同一個實例。平行 task 遇到所有實例都忙時留在佇列（`status --json` 顯示 `held: true`）；同一目的地的 task 維持先後順序。（23.6、23.7.2）
@@ -58,15 +62,15 @@ lead 可以讓一位成員同時處理幾個互不相依的 task：該成員會�
 
 ## 接續已完成的 run
 
-每個 run 都有**名稱**：由 task 第一個非空白行產生（小寫字母、數字與 `-`，最多 30 字元；沒有可用字元時用 `task`；重複時加 `-2`、`-3`），或用 `run --name <name>` 指定（字元與長度限制相同；撞名規則見 [run](commands.zh-TW.md#run)）。`resume`、`clear` 與 `status --task-id` 接受完整 run id、名稱，或兩者之一的唯一前綴；前綴有歧義時會列出候選並以 `1` 結束，空字串會被拒絕。`status` 會在 id 旁顯示名稱。
+每個 run 都有**名稱**：由 task 第一個非空白行產生（小寫字母、數字與 `-`，最多 30 字元；沒有可用字元時用 `task`；重複時加 `-2`、`-3`），或在啟動時指定（字元與長度限制相同；撞名規則見 [run](commands.zh-TW.md#run)）。`resume`、`clear` 與 `status --task-id` 接受完整 run id、名稱，或兩者之一的唯一前綴；前綴有歧義時會列出候選並以 `1` 結束，空字串會被拒絕。`status` 會在 id 旁顯示名稱。
 
-已完成（`done`）的 run 可以用追加要求重開：`agent-lyceum resume [run] "<追加要求>"`（或 `--task-file f`）。lead 會把這段文字當成新的 `task` 收到，run 沿用同一個 run 目錄、任務記憶、session 與 lead 的 worktree 繼續。
+要重開已完成（`done`）的 run，請在 Host 向 Lyceum Skill 提出追加要求，例如「請用 Lyceum 接續 Run `<run-id>`，補上登入失敗的測試」。也可以指定載有追加要求的檔案。lead 會把這段文字當成新的 `task` 收到，run 沿用同一個 run 目錄、任務記憶、session 與 lead 的 worktree 繼續。
 
-- **哪些 run：** 只有已完成的 run 能重開。仍在執行的 run 會拒絕；尚未完成的 run 若帶文字也會拒絕（先不帶文字 resume 它）。不帶文字時行為不變：已完成的 run 只印出結果。沒指定 run 時，候選是已完成的 run，由新到舊：剛好一個就用它，沒有就報錯，有多個就列出（在終端機可用編號或名稱選；非互動環境則報錯並列出候選）。只有一個參數時，只有在它不可能是 run 參照（含空白，或含 run 名稱不能用的字元）才會被當成追加要求；單一個詞的追加要求要寫成 `resume <run> "<text>"` 或用 `--task-file`。
+- **哪些 run：** 只有已完成的 run 能重開。仍在執行的 run 會拒絕；尚未完成的 run 若帶文字也會拒絕（先不帶文字 resume 它）。不帶文字時行為不變：已完成的 run 只印出結果。沒指定 run 時，候選是已完成的 run，由新到舊：剛好一個就用它，沒有就報錯，有多個就列出（在終端機可用編號或名稱選；非互動環境則報錯並列出候選）。只有一個參數時，只有在它不可能是 run 參照（含空白，或含 run 名稱不能用的字元）才會被當成追加要求；內部解析器需要明確的 run 參照或任務檔才能辨識單詞形式的追加要求。
 - **保留什麼：** 追加要求存成 `runs/<run-id>/followups/<n>.md`。每份 `done` 報告保留為 `done-<n>.md`，`result.md` 永遠是最新一份。`state.json` 新增 `name`、`reopened`、`round_floor`、`step_base`（都是選填，舊的 run 照樣能讀）。進度（`## Steps`）會接續：重開時的清單保留，lead 為追加要求列的步驟接在後面（再次列出的舊步驟只更新勾選狀態）；追加要求的 `completed` 只要求它自己的步驟全部勾選。未解決的 blocked integration 會保留；每段重開的 done 規範提醒重新計算。
-- **輪數上限：** 有設 `max_rounds` 時，它從重開時起算：`rounds` 持續累加，上限是重開當下的輪數加 `max_rounds`（用 `resume … --max-rounds n` 時改加 `n`）。
+- **輪數上限：** 有設 `max_rounds` 時，它從重開時起算：`rounds` 持續累加，上限是重開當下的輪數加 `max_rounds`（接續時若另設上限 `n`，則改加 `n`）。
 - **lead 的 branch**（lead 有 worktree 的 run）：若該 branch 已合併進你的 `HEAD`，且 lead 的 worktree 乾淨、自 run 結束後沒被動過，worktree 與 branch（同名，`agent-lyceum/<run-id>/<lead>`）會從你目前的 `HEAD` 重新切出，並印一行說明。否則沿用原本的 worktree 與 branch。若已記錄 PR（`pr_url`）且 branch 沒有重切，新的 `open_pr: true` 只會 push（「pull request updated」），而且只在該 PR 仍開啟時；若它已被合併（含 squash merge）或關閉，就改開一個新的 PR；若 branch 重切了，已記錄的 `pr_url` 會被清掉（舊網址留在 run 的 notes），要求時再開一個新的 PR。agent-lyceum 仍然從不合併。
-- **交接筆記：** lead 在送 `done` 之前，把追加要求會用到的內容寫進 agent-lyceum home 裡的 `task-memory/<run-id>/_shared/`（`MEMORY.md` 為索引）：做過的決定與理由、介面約定、目前狀態、剩下的事與下一步、踩過的坑。成員可讀不可寫（用 `run --agent` 啟動的 run 只有一個 agent，它就是自己的 lead，所以可寫；`call` 沒有這個資料夾）。run 重開後，每個 agent 的每次喚醒都在 prompt 裡拿到 `MEMORY.md`（前 8 KB，較長的索引會被截斷並標示），重開的 `task` 信的 `Upstream` 也會指向它；第一段的 prompt 不含它。若 lead 在該段沒有更動 `MEMORY.md` 就送出 `done`，run 不會被擋，只會在 run 的 notes 加一筆 `shared-not-updated`。`clear` 會連同任務記憶一併刪除；`tidy` 不會動它。只放這個 task 的筆記，跨 task 的教訓仍放 project 或 global memory。
+- **交接筆記：** lead 在送 `done` 之前，把追加要求會用到的內容寫進 v1 Data 中的 `task-memory/<run-id>/_shared/`（`MEMORY.md` 為索引）：做過的決定與理由、介面約定、目前狀態、剩下的事與下一步、踩過的坑。成員可讀不可寫（Solo run 只有一個 agent，它就是自己的 lead，所以可寫；`call` 沒有這個資料夾）。run 重開後，每個 agent 的每次喚醒都在 prompt 裡拿到 `MEMORY.md`（前 8 KB，較長的索引會被截斷並標示），重開的 `task` 信的 `Upstream` 也會指向它；第一段的 prompt 不含它。若 lead 在該段沒有更動 `MEMORY.md` 就送出 `done`，run 不會被擋，只會在 run 的 notes 加一筆 `shared-not-updated`。`clear` 會連同任務記憶一併刪除；`tidy` 不會動它。只放這個 task 的筆記，跨 task 的教訓仍放 project 或 global memory。
 
 ## 開 PR
 
@@ -87,7 +91,7 @@ lead 可以讓一位成員同時處理幾個互不相依的 task：該成員會�
 - **不驗證：** `partial`、`blocked`、`failed` 的 `done`（包含契約提醒用完後以 `partial` 收下的那種）。
 - **驗證中按 Ctrl-C：** 指令被停止，run 以 `cancelled` 結束，不寫判定；`done` 留在 lead 的 outbox，`resume` 會再驗證一次。
 - **崩潰之後：** 該 `done` 會從第一條指令重新驗證。指令可能重複產生副作用；agent-lyceum 不保證冪等。如果 dispatcher 本身被殺掉（`kill -9`），它當時在跑的指令會繼續執行，可能與重跑的那次重疊。
-- **後續追問**（`resume <run> "<follow-up>"`）會重新計算退回次數。
+- **後續追問**會重新計算退回次數。
 - **記錄在哪：** `result.md` 與 `done-<n>.md` 的結尾有 dispatcher 寫的 `## Dispatcher verification` 段落（每條指令：通過、FAILED 或未執行、耗時、log 路徑）。它是最後一個標題，但 lead 的報告也可能寫出同樣的文字，所以請以 `state.json` 的 `verify` 為準，那才是真正的記錄。各指令輸出在 `runs/<run-id>/verify/<n>-<name>.log`（最後 1 MiB；`n` 累計整個 run 跑過的每條指令，跨多次驗證）。逾時或 Ctrl-C 會停止指令的 process group；自行另開 process group 的子行程不會被停止。`status` 會顯示最近一次驗證；`status --json` 不會。
 - **安全：** 預設關閉，只有你能開。指令在 **agent 的 sandbox 之外，以你的權限與未過濾的環境變數**執行，而且執行的是 agent 寫的程式，所以 agent 可以藉由它們做你帳號能做的任何事，包括改寫 `project.yaml` 與 `runs/`。exit 0 不保證測試真的跑了（agent 可能改了 `package.json`）。worktree 只是工作目錄，不是隔離。**沒有 worktree 時，指令直接在 `project.dir`（你實際的工作目錄）執行。** 指令產生、且 git 沒有忽略的檔案，會和 lead 的成果一起被 commit。`doctor` 的 sandbox 等級與 `dispatcher.strict` 都不涵蓋這條路徑。詳見[設定](configuration.zh-TW.md#驗證verify)。
 
@@ -136,9 +140,9 @@ lead 可以讓一位成員同時處理幾個互不相依的 task：該成員會�
 
 ## Independent review gate
 
-對一個 agent 做完事的專案，`review submit` 與 `review gate` 為交付提供一次綁定確切 commit 的獨立唯讀審查。它是選用的：不用這兩個命令，run 的一切都不變。設計見 [spec 35](specs/35-independent-review-gate.md)；第一版以它取代 [spec 31](specs/31-solo-reviewer.md) 的同 run reviewer。
+對一個 agent 做完事的專案，`review submit` 與 `review gate` 為交付提供一次綁定確切 commit 的獨立唯讀審查。它是選用的：未要求獨立審查時，run 的一切都不變。設計見 [spec 35](specs/35-independent-review-gate.md)；第一版以它取代 [spec 31](specs/31-solo-reviewer.md) 的同 run reviewer。
 
-**流程。** 實作 run 結束並提交（`result_branch`）→ verify 通過 → `review submit <run> --reviewer <agent>` → 交付前跑 `review gate <run>`。verdict 若是 `changes_requested`，在 follow-up run 修正、讓 verify 在新 head 通過，再送審。每次送審都是新的 review id：不會 resume，也不會沿用舊 verdict。兩次 `changes_requested` 後第三次送審會被拒絕（`retry-limit`），請用新 run 重做任務。
+**流程。** 實作 run 結束並提交（`result_branch`）→ verify 通過 → 由另一個 runtime 獨立審查 → 交付前檢查 review gate。verdict 若是 `changes_requested`，在 follow-up run 修正、讓 verify 在新 head 通過，再送審。每次送審都是新的 review id：不會 resume，也不會沿用舊 verdict。兩次 `changes_requested` 後第三次送審會被拒絕（`retry-limit`），請用新 run 重做任務。
 
 **送審做什麼。**
 
@@ -149,7 +153,7 @@ lead 可以讓一位成員同時處理幾個互不相依的 task：該成員會�
 - 呼叫後 checkout 必須仍在 head 且沒有改動，專案 repo 的任何 ref 也不能變。否則整次審查作廢、不寫紀錄：審查期間 repo 的任何 ref 變動都會作廢它，連你自己做的變動也算，請重新送審。
 - 暫存 checkout 放在系統暫存目錄，名為 `agent-lyceum-review-*`，結束後移除。被強制終止（SIGKILL）時可能留下一個，`agent-lyceum-review-*` 是裝著 `checkout/` 的暫存上層目錄，可放心清理：在專案 repo 執行 `git worktree remove --force <上層目錄>/checkout` 與 `git worktree prune`，再刪掉上層目錄。
 
-**Ledger。** `<home>/projects/<project>/review-ledger.jsonl`，只能附加，每次審查一行 JSON，在獨占鎖下寫入。欄位：`v`、`impl_run_id`、`review_id`、`base`、`head`、`input_digest`、`verify_head`（head；專案沒有 verify 指令時為 null）、`impl_runtime`、`reviewer_runtime`、`reviewer_model`、`verdict`、`attempt_no`、`at`，以及 runtime 有回報時才有的 `usage`。只放 SHA、digest、id 與 runtime 名稱，不放本機路徑。`reviewer_runtime` 是實際回覆的 runtime（含 fallback 之後）。`impl_runtime` 是該 run 裡任何 agent 成功且非唯讀的喚醒所跑過的每個 runtime，排序後以 `,` 串接。Solo 即使沒有 fallback chain 也記錄實際 runtime。Team 缺少喚醒紀錄時沿用目前設定的 runtime。無法解析的行會讓 gate 拒絕（`ledger-corrupt`），不會略過。
+**Ledger。** `<Data>/projects/<project>/review-ledger.jsonl`，只能附加，每次審查一行 JSON，在獨占鎖下寫入。欄位：`v`、`impl_run_id`、`review_id`、`base`、`head`、`input_digest`、`verify_head`（head；專案沒有 verify 指令時為 null）、`impl_runtime`、`reviewer_runtime`、`reviewer_model`、`verdict`、`attempt_no`、`at`，以及 runtime 有回報時才有的 `usage`。只放 SHA、digest、id 與 runtime 名稱，不放本機路徑。`reviewer_runtime` 是實際回覆的 runtime（含 fallback 之後）。`impl_runtime` 是該 run 裡任何 agent 成功且非唯讀的喚醒所跑過的每個 runtime，排序後以 `,` 串接。Solo 即使沒有 fallback chain 也記錄實際 runtime。Team 缺少喚醒紀錄時沿用目前設定的 runtime。無法解析的行會讓 gate 拒絕（`ledger-corrupt`），不會略過。
 
 **Gate。** `review gate` 每次都重新計算，不信任先前的 pass：branch 尖端仍是 head、tree 仍與 verify 相符、需求 digest 未變，並以專案當下的 `verify` 設定為準。Solo 一律需要跨 runtime 審查，Team 在 `verify.cross_runtime: true` 或 `verify.require_solo_review: true` 時也需要。同一個 head 有多筆審查時以最新一筆為準。原因見[命令](commands.zh-TW.md#review)。除了純 gate 的原因，事實收集不全時還會印出 `not-git` 與 `requirements-*`，以及 `ledger-corrupt`。`runtime-missing` 有兩種意思（沒記 reviewer 的 runtime，或實作者的 runtime 不明），請看 detail。需要跨 runtime 審查時，reviewer 的 runtime 必須在整個集合之外：reviewer 設定在其中時 `submit` 拒絕，fallback 落到其中時不寫紀錄；gate 在 reviewer 記錄的 runtime 屬於審查時記下的集合、或 run 現在的集合時拒絕。run 沒有任何成功的寫入喚醒時，`submit` 改以 `runtime-policy` 拒絕。Solo 送審和交付都會檢查審查次數上限。gate 的 `Next:` 提示印在 stderr。
 
@@ -163,4 +167,4 @@ lead 可以讓一位成員同時處理幾個互不相依的 task：該成員會�
 - 跑在沒有 OS sandbox 的 runtime 上的 reviewer（`sandbox` off）可以寫到 checkout 之外而不被發現：只比對 checkout 與 repo 的 ref。
 - repo 的 `post-checkout` hook 若會寫檔，每次審查都會作廢，因為 checkout 已不是 git 產生的樣子。
 
-**尚未驗證。** 從拋棄式 checkout 內，sandbox 對 repo `.git` 的讀取權限沒有對真實 adapter 驗證過，真實 runtime 的 smoke test 也還沒做。用真實 runtime 手動檢查：`agent-lyceum run --agent <impl> ...` 並等它結束且 verify 通過；`agent-lyceum review submit <run> --reviewer <另一個 runtime 的 agent>` 並讀 verdict；若要求修改，在 follow-up run 修正後對新 head 再送審；`review gate <run>` 在 pass 後應 exit `0`，branch 或 task 一有變動就 exit `1` 並給原因。留意 reviewer 能否在 checkout 內執行 `git diff` 與 `git log`。
+**尚未驗證。** 從拋棄式 checkout 內，sandbox 對 repo `.git` 的讀取權限沒有對真實 adapter 驗證過，真實 runtime 的 smoke test 也還沒做。手動驗證時，在 Host 向 Lyceum Skill 提出要求：「請用 Lyceum 以 Solo 完成實作，等 verify 通過後，請另一個 runtime 的 reviewer 獨立審查同一個 Run 的提交，並回報判定。」讀完判定後，若需修改，再要求「請接續原 Run 修正，等新 head 通過驗證後重新送審」。交付前要求「請檢查這個 Run 的 review gate 並說明結果」。內部 gate 通過時應以 `0` 結束，branch 或 task 一有變動就應以 `1` 結束並給出原因。留意 reviewer 能否在 checkout 內執行 `git diff` 與 `git log`。

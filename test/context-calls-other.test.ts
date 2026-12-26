@@ -44,7 +44,7 @@ describe("call", () => {
     const r = await callAgent({ home: env.home, agent: "fe-member", task: "quartz question", dir: env.repo, invoker, say: (s) => said.push(s), sleep: async () => {}, ...over });
     return { r, said, rows: readContextCalls(r.callDir).rows };
   };
-  const memory = () => path.join(env.home, "agents", "fe-member", "memory");
+  const memory = () => path.join(env.home, "memory", "fe-member");
 
   it.each([false, true])("records what it was given, in its own folder (readOnly %s)", async (readOnly) => {
     env = makeEnv();
@@ -85,7 +85,7 @@ describe("call", () => {
   it("keeps the notes over the budget and below the top K apart", async () => {
     env = makeEnv();
     for (const n of [1, 2, 3]) write(path.join(memory(), `note-${n}.md`), "quartz question\n");
-    fs.writeFileSync(path.join(env.home, "projects", "demo", "project.yaml"),
+    fs.writeFileSync(path.join(env.config, "projects", "demo", "project.yaml"),
       `dir: ${env.repo}\nteam: { lead: lead }\nagents: { lead: {} }\ndispatcher:\n  memory_retrieval: { enabled: true, top_k: 2 }\n  max_optional_bytes: 1\n`);
     let prompt = "";
     const { rows } = await run({ project: "demo" }, (i) => { prompt = i.userPrompt; return ok(); });
@@ -96,7 +96,7 @@ describe("call", () => {
 
   it("writes one row per attempt of a fallback chain, and unknown when the process did not start", async () => {
     env = makeEnv();
-    const team = path.join(env.home, "team.yaml");
+    const team = path.join(env.config, "preferences.yaml");
     fs.writeFileSync(team, fs.readFileSync(team, "utf8").replace("  fe-member:\n    runtime: claude-code\n", "  fe-member:\n    runtime: claude-code\n    fallback: [{ runtime: codex }]\n"));
     const { rows } = await run({}, (_i, n) => (n === 1 ? { ok: false, text: "", exitCode: null, timedOut: false, error: "limit", kind: "rate_limit" } : ok()));
     expect(rows.map((x) => [x.attempt, x.runtime, x.verdict])).toEqual([[1, "claude-code", "unknown"], [2, "codex", "pass"]]);
@@ -166,7 +166,7 @@ describe("classify", () => {
 
   it("keeps a candidate that has the classifier's own name apart from its role", async () => {
     const input = setup();
-    write(path.join(env.home, "agents", "classifier", "AGENT.md"), "---\ndescription: quartz sorting\n---\nrole\n");
+    write(path.join(env.config, "agents", "classifier", "AGENT.md"), "---\ndescription: quartz sorting\n---\nrole\n");
     await classify(input, () => {}, async (i) => { adapter(i); return ok(answer); });
     const row = readContextCalls(input.runDir).rows[0]!;
     expect(one(row, "persona:classifier")).toMatchObject({ required: true, sent: "full" });
@@ -239,7 +239,7 @@ describe("review", () => {
 
   it("negative: a reviewer role text cut at its limit fails with the source and the reason, and the evaluation blocks on it", async () => {
     const role = `# role ${"x".repeat(PERSONA_LIMIT)} LAST RULE`;
-    const { fx, r, said, rows } = await review({}, (f) => write(path.join(f.env.home, "agents", "fe-member", "AGENT.md"), role));
+    const { fx, r, said, rows } = await review({}, (f) => write(path.join(f.env.config, "agents", "fe-member", "AGENT.md"), role));
     expect(r.ok).toBe(true);
     expect(rows[0]).toMatchObject({ verdict: "fail", failed: [{ id: "persona:fe-member", stage: "limit", reason: `cut at ${PERSONA_LIMIT} bytes` }] });
     expect(said.join("\n")).toContain("context-required-lost");
@@ -252,15 +252,15 @@ describe("review", () => {
 
   it("gives the reviewer's own persona, skills and notes the ids, versions and losses a wake would", () => {
     env = makeEnv();
-    const dir = path.join(env.home, "agents", "qa-member", "personas");
+    const dir = path.join(env.config, "agents", "qa-member", "personas");
     const shared = "---\nlyceum: {reviewers: [qa-member]}\n---\n";
     const big = `${shared}big ${"y".repeat(20_000)}`;
     write(path.join(dir, "api", "persona.yaml"), "keywords: [quartz]\nskills: [lint, ghost, big]\n");
     write(path.join(dir, "api", "AGENT.md"), "api role\n");
     write(path.join(dir, "ui", "persona.yaml"), "keywords: [button]\n");
     write(path.join(dir, "ui", "AGENT.md"), "ui role\n");
-    write(path.join(env.home, "skills", "lint", "SKILL.md"), `${shared}lint body\n`);
-    write(path.join(env.home, "skills", "big", "SKILL.md"), big);
+    write(path.join(env.config, "skills", "lint", "SKILL.md"), `${shared}lint body\n`);
+    write(path.join(env.config, "skills", "big", "SKILL.md"), big);
     const { sources, text } = reviewContext(resolveProject(fs.realpathSync(env.home), "demo"), "qa-member", [{ label: "task", bytes: Buffer.from("quartz task") }], []);
     const by = new Map(sources.map((s) => [s.id, s]));
     expect(by.get("persona:api")).toMatchObject({ selected: true, scope: "global", version: sha256Of("api role") });
@@ -275,13 +275,13 @@ describe("review", () => {
     env = makeEnv();
     const home = fs.realpathSync(env.home);
     const skill = (name: string, keywords: string, body: string) =>
-      write(path.join(home, "skills", name, "SKILL.md"), `---\nlyceum: {reviewers: [qa-member], keywords: [${keywords}]}\n---\n${body}`);
+      write(path.join(env.config, "skills", name, "SKILL.md"), `---\nlyceum: {reviewers: [qa-member], keywords: [${keywords}]}\n---\n${body}`);
     skill("big", "quartz", "y".repeat(20_000));
     skill("idle", "button", "idle");
-    const dir = path.join(home, "agents", "qa-member", "personas", "api");
+    const dir = path.join(env.config, "agents", "qa-member", "personas", "api");
     write(path.join(dir, "persona.yaml"), "keywords: [quartz]\n");
     write(path.join(dir, "AGENT.md"), "api role\n");
-    for (const n of [1, 2]) write(path.join(dir, "memory", `n${n}.md`), "quartz note\n");
+    for (const n of [1, 2]) write(path.join(home,"memory/.personas/qa-member/api/memory", `n${n}.md`), "quartz note\n");
     const project = resolveProject(home, "demo");
     project.dispatcher.memory_retrieval = { enabled: true, top_k: 1 } as never;
     const task = [{ label: "task", bytes: Buffer.from("quartz task") }];
@@ -300,16 +300,16 @@ describe("review", () => {
 it("negative: a reviewer's unusable persona and an unlisted skill folder are recorded", () => {
   env = makeEnv();
   const home = fs.realpathSync(env.home);
-  write(path.join(home, "agents", "qa-member", "personas", "bad", "persona.yaml"), "keywords: 1\n");
+  write(path.join(env.config, "agents", "qa-member", "personas", "bad", "persona.yaml"), "keywords: 1\n");
   const context = () => reviewContext(resolveProject(home, "demo"), "qa-member", [{ label: "task", bytes: Buffer.from("quartz") }], []);
   expect(context().gaps).toEqual([]);
   expect(context().sources).toContainEqual(expect.objectContaining({ id: "persona:bad", selected: false, loss: { stage: "resolve", reason: "invalid-metadata" } }));
   // The same name in both scopes: neither may hide the other.
-  write(path.join(home, "projects", "demo", "agents", "qa-member", "personas", "bad", "persona.yaml"), "keywords: 1\n");
+  write(path.join(env.config, "projects", "demo", "agents", "qa-member", "personas", "bad", "persona.yaml"), "keywords: 1\n");
   const bad = context().sources.filter((s) => s.id.startsWith("persona:bad"));
   expect(new Set(bad.map((s) => s.id)).size).toBe(2);
   expect(bad.map((s) => s.scope).sort()).toEqual(["global", "project"]);
-  for (let n = 0; n < 129; n++) fs.mkdirSync(path.join(home, "skills", `s${n}`), { recursive: true });
+  for (let n = 0; n < 129; n++) fs.mkdirSync(path.join(env.config, "skills", `s${n}`), { recursive: true });
   expect(context().gaps.join()).toContain("Skill discovery exceeded 128 entries");
 });
 

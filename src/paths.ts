@@ -30,15 +30,54 @@ export function configPath(p: string, base: string, env: NodeJS.ProcessEnv = pro
   return absPath(expandEnv(p, env), base);
 }
 
+export class PathUsageError extends Error {}
+
+function resolveV1Root(raw: string): string {
+  // Preserve link/.. through home expansion so we can compare both destinations.
+  const expanded = raw.replace(/^~(?=$|\/)/, () => os.homedir());
+  const resolved = path.resolve(expanded);
+  const root = path.parse(expanded).root;
+  const parts = expanded.slice(root.length).split(path.sep === "\\" ? /[\\/]/ : "/");
+  if (!parts.includes("..")) return resolved;
+
+  let current = path.resolve(root);
+  for (const part of parts) {
+    current = part === ".." ? path.dirname(canonicalPath(current)) : path.join(current, part);
+  }
+  if (canonicalPath(current) !== canonicalPath(resolved)) {
+    throw new PathUsageError(`Ambiguous symlink/.. in Config or Data root: ${raw}`);
+  }
+  return resolved;
+}
+
+export function configRoot(): string {
+  return resolveV1Root(process.env.AGENT_LYCEUM_CONFIG_HOME || path.join(os.homedir(), ".config", "agent-lyceum"));
+}
+
 export function resolveHome(opt?: string): string {
-  const raw = opt ?? process.env.AGENT_LYCEUM_HOME ?? path.join(os.homedir(), "agent-lyceum-config");
-  return path.resolve(expandHome(raw));
+  if (opt !== undefined && opt.trim() === "") throw new Error("--home must not be blank.");
+  const data = path.join(os.homedir(), ".local", "share", "agent-lyceum");
+  const root = resolveV1Root(opt ?? (process.env.AGENT_LYCEUM_DATA_HOME || data));
+  const config = configRoot();
+  const overlaps = (a: string, b: string) => isInside(a, b) || isInside(b, a);
+  const conflict = (a: string, b: string) => overlaps(a, b) || overlaps(canonicalPath(a), canonicalPath(b));
+  if (conflict(root, config)) throw new Error("Config and Data must be separate directories.");
+  for (const old of [path.join(os.homedir(), "agent-lyceum-config"), process.env.AGENT_LYCEUM_HOME]) {
+    if (!old) continue;
+    const legacy = resolveV1Root(old);
+    if (conflict(legacy, root) || conflict(legacy, config)) throw new Error("Keep v1 directories separate from the legacy Home.");
+  }
+  return root;
 }
 
 export function assertName(kind: string, name: string): void {
   if (!NAME_RE.test(name)) {
     throw new Error(`Invalid ${kind} name "${name}": use letters, digits, "-" or "_" (must not start with "-" or "_").`);
   }
+}
+
+export function projectWorktrees(project: {home: string; name: string; paths: {root: string}}): string {
+  return path.join(project.home, "worktrees", project.name);
 }
 
 export interface HomePaths {
@@ -51,11 +90,12 @@ export interface HomePaths {
 }
 
 export function homePaths(home: string): HomePaths {
+  const settings = configRoot();
   return {
     home,
-    globalConfig: path.join(home, "team.yaml"),
-    globalAgentsDir: path.join(home, "agents"),
-    globalSkillsDir: path.join(home, "skills"),
+    globalConfig: path.join(settings, "preferences.yaml"),
+    globalAgentsDir: path.join(settings, "agents"),
+    globalSkillsDir: path.join(settings, "skills"),
     projectsDir: path.join(home, "projects"),
   };
 }
@@ -77,11 +117,12 @@ export interface ProjectPaths {
 export function projectPaths(home: string, project: string): ProjectPaths {
   const root = path.join(home, "projects", project);
   const shared = path.join(root, "shared");
+  const settings = path.join(configRoot(), "projects", project);
   return {
     root,
-    config: path.join(root, "project.yaml"),
-    agentsDir: path.join(root, "agents"),
-    skillsDir: path.join(root, "skills"),
+    config: path.join(settings, "project.yaml"),
+    agentsDir: path.join(settings, "agents"),
+    skillsDir: path.join(settings, "skills"),
     shared,
     inboxRoot: path.join(shared, "inbox"),
     outboxRoot: path.join(shared, "outbox"),
@@ -111,7 +152,9 @@ export function canonicalPath(p: string): string {
   for (;;) {
     try {
       return path.join(fs.realpathSync.native(head), ...rest);
-    } catch {
+    } catch (error) {
+      // A dangling link is an existing entry, not a missing path component.
+      if (fs.lstatSync(head, { throwIfNoEntry: false })?.isSymbolicLink()) throw error;
       const up = path.dirname(head);
       if (up === head) return abs;
       rest.unshift(path.basename(head));

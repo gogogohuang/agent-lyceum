@@ -27,7 +27,9 @@ export function instanceContainment(base: ResolvedProject, runDir: string, layou
     const bound = bindRunProject(base, runDir, layout, { roles: { [role]: slots } });
     const inst = bound.agents[slotName(role, k)];
     if (!inst) return undefined;
-    const roots = slotWritableRoots(writePolicy(bound, inst), work);
+    // The write policy can withhold an overlapping grant. The slot still needs
+    // independent task memory, so validate the intended path before activation.
+    const roots = slotWritableRoots(writePolicy(bound, inst), inst.memory.task ? [...work, inst.memory.task] : work);
     const c = containmentConflict(shared, roots, canonicalPath, platform === "darwin");
     return c ? `could write the shared memory ${c.shared} of "${role}": its writable path ${c.root} contains it or lies inside it` : undefined;
   };

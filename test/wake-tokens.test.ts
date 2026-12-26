@@ -296,7 +296,7 @@ describe("usage of a killed attempt", () => {
     const task = prepareTask({ text: "go", cwd: env.root, runDir });
     let calls = 0;
     const invoker: Invoker = async (i) => {
-      if (calls++ === 0) return result({ ok: false, exitCode: null, timedOut: true, error: "timed out", kind: "timeout", killedUsage: usage });
+      if (calls++ === 0) return result({ ok: false, exitCode: null, timedOut: true, error: "timed out", kind: "timeout", noExternalEffects: true, killedUsage: usage });
       write(path.join(outboxDir(i.project, "lead"), "done.md"), `---\nto: lead\ntype: done\nsubject: s\noutcome: completed\n---\n\n${FULL_DONE}\n`);
       return result({});
     };
@@ -413,7 +413,7 @@ describe("usage normalization through RunSession (#264)", () => {
     ["a throwing invoker", (): WakeResult => {
       throw new Error("invoker blew up");
     }],
-    ["a timeout", (): WakeResult => cumulative(11, { ok: false, exitCode: null, timedOut: true, error: "timed out", kind: "timeout", killedUsage: cumulative(11) })],
+    ["a timeout", (): WakeResult => cumulative(11, { ok: false, exitCode: null, timedOut: true, error: "timed out", kind: "timeout", noExternalEffects: true, killedUsage: cumulative(11) })],
   ])("%s: the attempt after it is n/a on the same thread, the one after that is a delta again", async (_name, first) => {
     const { state, rows, wakes } = await resumedRun(
       (n) => {

@@ -20,7 +20,7 @@ describe("config merge", () => {
     expect(p.agents.lead.canMessage).toBe("all");
     expect(p.agents["fe-member"].runtime).toBe("claude-code");
     expect(p.agents["fe-member"].sources.runtime).toBe("global");
-    expect(p.agents["fe-member"].agentMd).toBe(path.join(env.home, "agents/fe-member/AGENT.md"));
+    expect(p.agents["fe-member"].agentMd).toBe(path.join(env.config, "agents/fe-member/AGENT.md"));
   });
 
   it("project values override global, arrays are replaced, memory keys merge", () => {
@@ -35,23 +35,23 @@ describe("config merge", () => {
     expect(fe.runtime).toBe("codex");
     expect(fe.sources.runtime).toBe("project");
     expect(fe.canMessage).toEqual(["lead", "qa-member"]);
-    expect(fe.memory.global).toBe(path.join(env.home, "agents/fe-member/memory"));
-    expect(fe.memory.project).toBe(path.join(env.home, "projects/demo/agents/fe-member/memory"));
+    expect(fe.memory.global).toBe(path.join(env.home, "memory/fe-member"));
+    expect(fe.memory.project).toBe(path.join(env.home, "projects/demo/memory/fe-member"));
   });
 
   it("defaults project memory when none is configured and prefers a project-level AGENT.md", () => {
     env = makeEnv();
     fs.writeFileSync(
-      path.join(env.home, "team.yaml"),
+      path.join(env.config, "preferences.yaml"),
       "agents:\n  lead: { runtime: claude-code }\n  fe-member: { runtime: claude-code }\n  qa-member: { runtime: claude-code }\n",
     );
-    const projAgent = path.join(env.home, "projects/demo/agents/qa-member/AGENT.md");
+    const projAgent = path.join(env.config, "projects/demo/agents/qa-member/AGENT.md");
     fs.mkdirSync(path.dirname(projAgent), { recursive: true });
     fs.writeFileSync(projAgent, "# qa override");
     const p = env.project();
     expect(p.agents["qa-member"].agentMd).toBe(projAgent);
-    expect(p.agents["qa-member"].memory.project).toBe(path.join(env.home, "projects/demo/agents/qa-member/memory"));
-    expect(p.agents.lead.agentMd).toBe(path.join(env.home, "agents/lead/AGENT.md"));
+    expect(p.agents["qa-member"].memory.project).toBe(path.join(env.home, "projects/demo/memory/qa-member"));
+    expect(p.agents.lead.agentMd).toBe(path.join(env.config, "agents/lead/AGENT.md"));
   });
 
   it("rejects unknown fields with a readable error", () => {
@@ -99,8 +99,8 @@ describe("resolved configuration with sources", () => {
     env.editProjectYaml((t) =>
       t.replace("max_rounds: 0 ", "max_rounds: 12 ").replace("  fe-member:\n    can_message: [lead]", "  fe-member:\n    model: gpt-5\n    can_message: [lead, qa-member]"),
     );
-    const projectFile = path.join(env.home, "projects/demo/project.yaml");
-    const globalFile = path.join(env.home, "team.yaml");
+    const projectFile = path.join(env.config, "projects/demo/project.yaml");
+    const globalFile = path.join(env.config, "preferences.yaml");
     expect(where(env, "dispatcher.max_rounds")).toEqual({ file: projectFile, key: "dispatcher.max_rounds" });
     expect(where(env, "dispatcher.retry")).toEqual({ file: projectFile, key: "dispatcher.retry" }); // the template writes it out
     expect(where(env, "agents.lead.runtime")).toEqual({ file: globalFile, key: "agents.lead.runtime" });
@@ -119,7 +119,7 @@ describe("resolved configuration with sources", () => {
   it("project values replace global ones, arrays are replaced rather than merged, and the winner is the one reported", () => {
     env = makeEnv();
     fs.writeFileSync(
-      path.join(env.home, "team.yaml"),
+      path.join(env.config, "preferences.yaml"),
       "agents:\n  lead: { runtime: claude-code }\n  fe-member: { runtime: claude-code, can_message: [qa-member, lead] }\n  qa-member: { runtime: claude-code }\n",
     );
     const r = resolveProjectWithSources(env.home, "demo");
@@ -127,15 +127,15 @@ describe("resolved configuration with sources", () => {
     expect((r.sources["agents.fe-member.can_message"] as { file: string }).file).toContain("project.yaml");
   });
 
-  it("resolves relative paths against the file they were written in and reports that file", () => {
+  it("keeps memory in Data regardless of role settings", () => {
     env = makeEnv();
     const r = resolveProjectWithSources(env.home, "demo");
-    expect(r.project.agents.lead.memory.global).toBe(path.join(env.home, "agents/lead/memory")); // team.yaml is relative to the home
-    expect(r.sources["agents.lead.memory.global"]).toEqual({ file: path.join(env.home, "team.yaml"), key: "agents.lead.memory.global" });
+    expect(r.project.agents.lead.memory.global).toBe(path.join(env.home, "memory/lead"));
+    expect(r.sources["agents.lead.memory.global"]).toEqual({ default: true });
     env.editProjectYaml((t) => t.replace("  fe-member:\n    can_message: [lead]", "  fe-member:\n    memory: { project: mem/fe }\n    can_message: [lead]"));
     const r2 = resolveProjectWithSources(env.home, "demo");
-    expect(r2.project.agents["fe-member"].memory.project).toBe(path.join(env.home, "projects/demo/mem/fe")); // project.yaml is relative to the project folder
-    expect((r2.sources["agents.fe-member.memory.project"] as { file: string }).file).toBe(path.join(env.home, "projects/demo/project.yaml"));
+    expect(r2.project.agents["fe-member"].memory.project).toBe(path.join(env.home, "projects/demo/memory/fe-member"));
+    expect(r2.sources["agents.fe-member.memory.project"]).toEqual({ default:true });
   });
 
   it("flattens the resolved values under the same keys as the sources", () => {
@@ -167,7 +167,7 @@ describe("ship: false and sources", () => {
   it("ship: false in the project overrides a global ship: true without a dangling source", () => {
     env = makeEnv();
     fs.writeFileSync(
-      path.join(env.home, "team.yaml"),
+      path.join(env.config, "preferences.yaml"),
       "agents:\n  lead: { runtime: claude-code }\n  fe-member: { runtime: claude-code, ship: true }\n  qa-member: { runtime: claude-code }\n",
     );
     env.editProjectYaml((t) => t.replace("  fe-member:\n", "  fe-member:\n    ship: false\n"));
@@ -204,7 +204,7 @@ describe("can_ask_user", () => {
 describe("removed settings", () => {
   it("ignores removed settings with one warning per file", () => {
     env = makeEnv();
-    const globalFile = path.join(env.home, "team.yaml");
+    const globalFile = path.join(env.config, "preferences.yaml");
     fs.appendFileSync(globalFile, "");
     fs.writeFileSync(globalFile, fs.readFileSync(globalFile, "utf8").replace("  fe-member:", "  fe-member:\n    owns: ['a/**']"));
     env.editProjectYaml((t) =>
@@ -231,7 +231,7 @@ describe("removed settings", () => {
     expect(() => env.project()).toThrow(ConfigError);
     env.cleanup();
     env = makeEnv();
-    const globalFile = path.join(env.home, "team.yaml");
+    const globalFile = path.join(env.config, "preferences.yaml");
     fs.writeFileSync(globalFile, fs.readFileSync(globalFile, "utf8").replace("  fe-member:", "  fe-member:\n    foo: 1"));
     expect(() => env.project()).toThrow(ConfigError);
   });
@@ -274,8 +274,8 @@ describe("fallback resolution", () => {
 
   it("lets the project agent's fallback override the global one", () => {
     env = makeEnv();
-    const g = fs.readFileSync(path.join(env.home, "team.yaml"), "utf8").replace("  fe-member:", "  fe-member:\n    fallback: [{ model: haiku }]");
-    fs.writeFileSync(path.join(env.home, "team.yaml"), g);
+    const g = fs.readFileSync(path.join(env.config, "preferences.yaml"), "utf8").replace("  fe-member:", "  fe-member:\n    fallback: [{ model: haiku }]");
+    fs.writeFileSync(path.join(env.config, "preferences.yaml"), g);
     const fe = () => env.project().agents["fe-member"];
     expect(fe().fallback).toEqual([{ runtime: "claude-code", model: "haiku" }]);
     expect(fe().sources.fallback).toBe("global");
@@ -295,7 +295,7 @@ describe("fallback resolution", () => {
     env = makeEnv();
     env.editProjectYaml(withProject("", "[{ model: sonnet }]"));
     const { sources } = resolveProjectWithSources(env.home, "demo");
-    expect(sources["agents.fe-member.fallback"]).toEqual({ file: path.join(env.home, "projects/demo/project.yaml"), key: "dispatcher.fallback" });
+    expect(sources["agents.fe-member.fallback"]).toEqual({ file: path.join(env.config, "projects/demo/project.yaml"), key: "dispatcher.fallback" });
   });
 
   it("leaves doctor --resolved output unchanged without fallback, and adds it only when set", () => {
@@ -328,7 +328,7 @@ describe("dispatcher.max_instances (spec 23.4)", () => {
       env.editProjectYaml(withKey(v));
       const r = resolveProjectWithSources(env.home, "demo");
       expect(r.project.dispatcher.max_instances).toBe(Number(v));
-      expect(r.sources["dispatcher.max_instances"]).toEqual({ file: path.join(env.home, "projects/demo/project.yaml"), key: "dispatcher.max_instances" });
+      expect(r.sources["dispatcher.max_instances"]).toEqual({ file: path.join(env.config, "projects/demo/project.yaml"), key: "dispatcher.max_instances" });
       expect(flattenResolved(r.project)["dispatcher.max_instances"]).toBe(Number(v));
       env.cleanup();
     }
@@ -381,7 +381,7 @@ describe("dispatcher.max_awake", () => {
       env.editProjectYaml(withKey(v));
       const r = resolveProjectWithSources(env.home, "demo");
       expect(r.project.dispatcher.max_awake).toBe(Number(v));
-      expect(r.sources["dispatcher.max_awake"]).toEqual({ file: path.join(env.home, "projects/demo/project.yaml"), key: "dispatcher.max_awake" });
+      expect(r.sources["dispatcher.max_awake"]).toEqual({ file: path.join(env.config, "projects/demo/project.yaml"), key: "dispatcher.max_awake" });
       expect(flattenResolved(r.project)["dispatcher.max_awake"]).toBe(Number(v));
       env.cleanup();
     }

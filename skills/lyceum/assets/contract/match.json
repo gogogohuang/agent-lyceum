@@ -1,0 +1,25 @@
+{
+  "schema": "lyceum-skill/1",
+  "ok": true,
+  "op": "launch.match",
+  "home": "/h",
+  "project": "demo",
+  "run_id": "20261201T000000000Z-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "name": "login-12345678",
+  "cli": {
+    "command": [
+      "agent-lyceum"
+    ],
+    "version": "0.84.0"
+  },
+  "data": {
+    "match": "exact",
+    "candidates": [
+      {
+        "run_id": "20261201T000000000Z-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "name": "login-12345678",
+        "state": "running"
+      }
+    ]
+  }
+}

@@ -41,7 +41,7 @@ const origin = async ({ dir, commit }) => (await pinned(dir))?.facts ?? provenan
 
 async function evaluate(target, cli, kind, project, live) {
   const { dir: spec, home = live } = parseArm(target);
-  const env = { ...process.env, AGENT_LYCEUM_HOME: home };
+  const env = { ...process.env, AGENT_LYCEUM_DATA_HOME: home };
   const args = ["eval", kind, "-p", project, "--json"];
   const opts = { env, maxBuffer: 1 << 28 };
   const { stdout } = cli

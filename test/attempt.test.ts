@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Invoker, WakeInput, WakeResult } from "../src/adapters/index.js";
 import { runTeam } from "../src/dispatcher.js";
 import { deliver, listUnread } from "../src/mailbox.js";
-import { attemptOutboxDir, beginAttempt, claimMessages, loadAttempt, mailDir } from "../src/message-store.js";
+import { attemptOutboxDir, beginAttempt, claimMessages, loadAttempt, mailDir, setFaultHook } from "../src/message-store.js";
 import { buildUserPrompt } from "../src/prompt.js";
 import { inboxDir, outboxDir } from "../src/policy.js";
 import { bindRunProject, loadRunState, newRunState, saveRunState } from "../src/run-store.js";
@@ -121,6 +121,50 @@ describe("attempts", () => {
     });
     expect(s.rounds).toBeGreaterThan(30);
     expect(s.endReason).toBe("done");
+  });
+
+  it("AC55 blocks an immediate retry when the external receipt is missing", async () => {
+    let effects = 0;
+    const invoker: Invoker = async i => {
+      effects++;
+      return { ...FAIL, timedOut: true, kind: "timeout" };
+    };
+    const {s,runDir} = await start(invoker);
+    expect(effects).toBe(1);
+    expect(s.endReason).toBe("lead_failed");
+    expect(s.failure?.error).toMatch(/reconcile/i);
+    const resumed = await runTeam({ project: env.project(), runDir, resume: loadRunState(runDir), invoker, log: () => {} });
+    expect(resumed.endReason).toBe("lead_failed");
+    expect(effects).toBe(1);
+  });
+
+  it("AC55 does not replay a timed-out operation interrupted before its result was recorded", async () => {
+    env = makeEnv();
+    const project = env.project();
+    const runDir = path.join(project.paths.runs, "run-a");
+    const task = prepareTask({ text: "go", cwd: env.root, runDir });
+    let effects = 0;
+    const invoker: Invoker = async i => {
+      if (i.agent.name === "lead") {
+        send(i.project, "lead", "fe-member", "job", "task");
+        return OK;
+      }
+      effects++;
+      return { ...FAIL, timedOut: true, kind: "timeout" };
+    };
+    setFaultHook(step => { if (step === "park:before-finish") throw Error("fixture crash"); });
+    try {
+      await expect(runTeam({project, runDir, task, invoker, log: () => {}})).rejects.toThrow("fixture crash");
+    } finally {
+      setFaultHook(undefined);
+    }
+    for (let n = 0; n < 2; n++) {
+      const result = await runTeam({project: env.project(), runDir, resume: loadRunState(runDir), invoker, sleep: async () => {}, log: () => {}});
+      expect(effects).toBe(1);
+      expect(result.endReason).toBe("agent_failed");
+      expect(result.failure?.error).toMatch(/reconcile/i);
+      expect(listUnread(bindRunProject(env.project(), runDir, "run"), "fe-member")).toHaveLength(1);
+    }
   });
 
   it("on resume, sets aside what an interrupted attempt left, redoes the message, and warns about side effects", async () => {
@@ -379,7 +423,7 @@ describe("redo context", () => {
 });
 
 describe("a draft is handed back whatever the session state (T17)", () => {
-  const timedOut: WakeResult = { ok: false, text: "", exitCode: null, timedOut: true, error: "timed out" };
+  const timedOut: WakeResult = { noExternalEffects: true, ok: false, text: "", exitCode: null, timedOut: true, error: "timed out" };
   const runWith = async (resume: boolean, firstResult: WakeResult) => {
     env = makeEnv();
     const project = env.project();
@@ -460,6 +504,7 @@ describe("a session follows one mail", () => {
     env = makeEnv();
     const project = env.project();
     project.agents["fe-member"]!.resume = true;
+    project.agents["fe-member"]!.resumeAcrossMail = false;
     const runDir = path.join(project.paths.runs, "run-a");
     const p = bindRunProject(project, runDir, "run");
     fs.mkdirSync(runDir, { recursive: true });

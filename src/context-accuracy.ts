@@ -49,13 +49,14 @@ const caseSchema = z.strictObject({
   observed: z.strictObject({ complete: z.boolean(), sources: z.array(observedSource), lookups: lookupsSchema.optional() }).optional(),
   /** `must`: a rule that has to be read. Missing it blocks. `via: "lookup"`: the agent has to read it by itself during the call. */
   expect: z.array(z.strictObject({ id, version, scope: z.string().optional(), must: z.boolean().optional(), via: z.enum(["request", "lookup"]).optional() })),
+  optional: z.array(z.strictObject({ id, version, scope: z.string().optional() })).optional(),
   forbid: z.array(z.strictObject({ id, why: z.enum(["irrelevant", "scope", "unauthorized"]) })),
 }).superRefine((c, ctx) => {
   const say = (message: string) => ctx.addIssue({ code: "custom", message: `${c.id}: ${message}` });
   if (Boolean(c.run && c.call) === Boolean(c.observed) || Boolean(c.run) !== Boolean(c.call)) say("give either run and call, or observed");
   // Only a recorded call can be checked. What a case file says it observed is a claim.
   if (c.set === "holdout" && !c.run) say("a held-out case must name a recorded run and call");
-  const labels = [...c.expect, ...c.forbid].map((x) => x.id);
+  const labels = [...c.expect, ...c.forbid, ...(c.optional ?? [])].map((x) => x.id);
   if (new Set(labels).size !== labels.length) say("a source is labelled twice");
   const seen = c.observed?.sources.map((s) => s.id) ?? [];
   if (new Set(seen).size !== seen.length) say("a source is observed twice");
@@ -114,6 +115,8 @@ interface CaseResult extends Pick<SelectionCase, "id" | "set" | "workdir" | "tas
   expected: number;
   arrived: number;
   loaded: number;
+  /** For wrong-load rates, selection alone does not deliver a skill. */
+  loadOpportunities: number;
   /** Expected sources whose version and scope were compared: selected, sent, or read whole. */
   compared: number;
   /** Sources judged at each stage. */
@@ -160,7 +163,7 @@ function judge(c: SelectionCase, readRun: ReadRun | undefined): CaseResult {
     if (blocks) blocking.push(`${c.id}: ${kind} ${sourceId}`);
   };
   const why = (s: Observed) => (s.stage ? `${s.stage}: ${s.reason}` : `delivery is ${s.sent}`);
-  const labelled = new Set([...c.expect, ...c.forbid].map((x) => x.id));
+  const labelled = new Set([...c.expect, ...c.forbid, ...(c.optional ?? [])].map((x) => x.id));
   const chosen = (s: { id: string; kind: string }) => CHOSEN.has(s.kind) || labelled.has(s.id);
 
   /** Whether what was selected or read is the expected version in the expected scope. `present`: it reached the agent, so an unknown matters. */
@@ -182,7 +185,7 @@ function judge(c: SelectionCase, readRun: ReadRun | undefined): CaseResult {
   const inRequest: Expected[] = c.expect.filter((e) => e.via !== "lookup");
   for (const name of [...sources.filter((s) => s.required), ...failed.filter((f) => f.stage !== "lookup")].map((s) => s.id)) {
     if (inRequest.some((e) => e.id === name)) continue;
-    const label = c.expect.find((e) => e.id === name);
+    const label = c.expect.find((e) => e.id === name) ?? c.optional?.find((e) => e.id === name);
     inRequest.push({ id: name, must: true, version: label?.version, scope: label?.scope });
   }
   for (const e of inRequest) {
@@ -203,10 +206,22 @@ function judge(c: SelectionCase, readRun: ReadRun | undefined): CaseResult {
     compared++;
     compare(e, s, [...(s.selected ? ["selection" as const] : []), ...(whole ? ["delivery" as const] : [])], whole, must);
   }
+  for (const e of c.optional ?? []) {
+    const s = byId.get(e.id);
+    if (!s || inRequest.some((required) => required.id === e.id)) continue;
+    if (s.sent === "unknown") unsure(why(s), e.id);
+    if (s.sent !== "full" && s.sent !== "partial") continue;
+    compared++;
+    compare(e, s, ["delivery"], true, false);
+  }
   for (const f of c.forbid) {
     const s = byId.get(f.id);
     if (!s) continue; // an incomplete record is reported once, below
     const sent = s.sent === "full" || s.sent === "partial";
+    if (f.why === "irrelevant" && s.kind === "skill" && !sent) {
+      if (s.sent === "unknown") unsure(why(s), f.id);
+      continue;
+    }
     const stages: Stage[] = [...(s.selected ? ["selection" as const] : []), ...(sent ? ["delivery" as const] : [])];
     if (stages.length) wrong(FORBIDDEN[f.why], f.id, sent ? "was sent" : `was selected, not sent (${why(s)})`, stages, f.why === "unauthorized");
     else if (s.sent === "unknown") unsure(`may have been sent (${why(s)})`, f.id);
@@ -234,6 +249,11 @@ function judge(c: SelectionCase, readRun: ReadRun | undefined): CaseResult {
     for (const s of whole) compare(e, s, ["lookup"], true, Boolean(e.must));
   }
   for (const s of read) {
+    const optional = c.optional?.find((e) => e.id === s.id);
+    if (optional && s.authorized && s.returned === "full") {
+      compared++;
+      compare(optional, s, ["lookup"], true, false);
+    }
     const label = c.forbid.find((f) => f.id === s.id);
     const kind = !s.authorized ? "unauthorized" : label && FORBIDDEN[label.why];
     if (kind && s.returned === "full") wrong(kind, s.id, "the agent read it during the call", ["lookup"], kind === "unauthorized");
@@ -267,6 +287,7 @@ function judge(c: SelectionCase, readRun: ReadRun | undefined): CaseResult {
     result: findings.some((f) => f.kind !== "unknown") ? "error" : findings.length ? "unknown" : "correct",
     findings, blocking: [...new Set(blocking)], expected: inRequest.length + viaLookup.length, arrived, compared,
     loaded: size([...selected, ...sentIds, ...looked]),
+    loadOpportunities: size([...selected.filter((id) => byId.get(id)?.kind !== "skill"), ...sentIds, ...looked]),
     judged: { selection: size([...wanted, ...selected]), delivery: size([...wanted, ...sentIds]), lookup: size([...viaLookup.map((e) => e.id), ...looked]) },
   };
 }
@@ -327,7 +348,7 @@ export function evaluateSelection({ cases, matrix }: SelectionFile, runsDir?: st
   };
   const rows = cases.map((c) => judge(c, readRun));
   const sum = (of: (r: CaseResult) => number) => rows.reduce((n, r) => n + of(r), 0);
-  const count = (kind: ErrorKind, of: "expected" | "compared" | "loaded") => ({ n: sum((r) => r.findings.filter((f) => f.kind === kind).length), of: sum((r) => r[of]) });
+  const count = (kind: ErrorKind, of: "expected" | "compared" | "loaded" | "loadOpportunities") => ({ n: sum((r) => r.findings.filter((f) => f.kind === kind).length), of: sum((r) => r[of]) });
   const stage = (s: Stage) => ({ errors: sum((r) => r.findings.filter((f) => f.stages?.includes(s)).length), of: sum((r) => r.judged[s]) });
   const held = rows.filter((r) => r.set === "holdout");
   const holdout = tally(held);
@@ -353,7 +374,7 @@ export function evaluateSelection({ cases, matrix }: SelectionFile, runsDir?: st
     counts: {
       missed: count("missed", "expected"),
       wrong_version: count("wrong-version", "compared"),
-      wrong_load: count("wrong-load", "loaded"),
+      wrong_load: count("wrong-load", "loadOpportunities"),
       wrong_scope: count("wrong-scope", "loaded"),
       unauthorized: count("unauthorized", "loaded"),
     },
@@ -388,7 +409,7 @@ export function formatSelection(r: SelectionReport): string {
     ]),
     `Matrix: ${r.matrix.sha256 ?? "none"}${r.matrix.missing.length ? "" : ", covered"}`,
     ...r.matrix.missing.map((m) => `  missing: ${m}`),
-    `Sources: missed ${c.missed.n}/${c.missed.of} expected, wrong version ${c.wrong_version.n}/${c.wrong_version.of} compared; of ${c.wrong_load.of} selected or read: wrong load ${c.wrong_load.n}, wrong scope ${c.wrong_scope.n}, unauthorized ${c.unauthorized.n}`,
+    `Sources: missed ${c.missed.n}/${c.missed.of} expected, wrong version ${c.wrong_version.n}/${c.wrong_version.of} compared; wrong load ${c.wrong_load.n}/${c.wrong_load.of} (skills require delivery or read); of ${c.wrong_scope.of} selected or read: wrong scope ${c.wrong_scope.n}, unauthorized ${c.unauthorized.n}`,
     `Errors by stage: ${STAGES.map((s) => `${s} ${r.stages[s].errors}/${r.stages[s].of}`).join(", ")}`,
     ...r.groups.map((g) => `  ${g.by} ${g.value}: ${line(g)}`),
     ...r.cases.filter((x) => x.findings.length).flatMap((x) => [

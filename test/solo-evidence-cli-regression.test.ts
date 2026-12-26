@@ -97,7 +97,7 @@ ${JSON.stringify(rows)}
     replay(expected: "PASS" | "BLOCKED") {
       const child = spawnSync(process.execPath, ["--import", import.meta.resolve("tsx"), resolve("src/cli.ts"),
         "eval", "replay", realpathSync(dir), "--json"], { cwd: dir, encoding: "utf8", timeout: 15000,
-        env: { HOME: env.root, AGENT_LYCEUM_HOME: env.home, PATH: "", TSX_DISABLE_CACHE: "1" } });
+        env: { HOME: env.root, AGENT_LYCEUM_DATA_HOME: env.home, PATH: "", TSX_DISABLE_CACHE: "1" } });
       expect(child.status, child.stderr + child.stdout).toBe(expected === "PASS" ? 0 : 1);
       const result = JSON.parse(child.stdout);
       expect(result.status).toBe(expected);

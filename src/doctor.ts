@@ -5,12 +5,10 @@ import { runtimeAccess } from "./runtime-access.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import YAML from "yaml";
 import { cursorConfigDir, hasCursorAuth } from "./adapters/cursor.js";
 import type { Invocation } from "./adapters/types.js";
 import type { ResolvedProject } from "./config.js";
 import { findOnPath, isRealDir, readRegularFileCappedNoFollow } from "./fs-util.js";
-import { packageRootFrom } from "./package-layout.js";
 import { ARCHIVE_DIR, listArchives, tidyAdvice } from "./memory-tidy.js";
 import { cleanupAdviceLines } from "./status.js";
 import { teamRunFindings } from "./review-gate.js";
@@ -189,26 +187,6 @@ export async function preflightRuntimes(project: ResolvedProject, opts: ProbeOpt
   };
 }
 
-/** The version of this binary (package.json), or undefined when it cannot be read. */
-function ownVersion(): string | undefined {
-  try {
-    const v = (JSON.parse(fs.readFileSync(path.join(packageRootFrom(import.meta.url), "package.json"), "utf8")) as { version?: unknown }).version;
-    return typeof v === "string" ? v : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-/** True when the raw project.yaml carries a `solo.pipeline` key (older binaries reject it as an unrecognized key). Never throws. */
-function hasPipelineKey(project: ResolvedProject): boolean {
-  try {
-    const raw = YAML.parse(fs.readFileSync(path.join(project.home, "projects", project.name, "project.yaml"), "utf8")) as { solo?: { pipeline?: unknown } } | null;
-    return raw?.solo?.pipeline !== undefined;
-  } catch {
-    return false;
-  }
-}
-
 // Only doctor consults tidy history here. Archived entries must stay out of live records and prompts.
 function archivedRecordLookup(project: ResolvedProject) {
   const root = recordsDir(project);
@@ -246,8 +224,6 @@ export async function diagnoseProject(project: ResolvedProject, opts: ProbeOptio
   for (const i of v.issues) checks.push({ level: i.level === "error" ? "error" : "warn", subject: "config", message: i.message });
   if (!v.issues.length) checks.push({ level: "ok", subject: "config", message: "Configuration is valid." });
 
-  const ownV = ownVersion();
-  if (ownV && hasPipelineKey(project)) checks.push({ level: "info", subject: "config", message: `solo.pipeline needs agent-lyceum >= ${ownV}; older binaries reject the key` });
 
   const blocker = fs.existsSync(project.dir) ? isolationBlocker(project.dir) : undefined;
   if (fs.existsSync(project.dir)) {

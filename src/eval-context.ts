@@ -1,14 +1,20 @@
+import {dailySkills} from "./skill-assessment.js";
+import {readContextCalls} from "./context-calls.js";
+import { rotationDelivery } from "./rotation-delivery.js";
+import { cacheWithEvidence, sessionHistory } from "./session-history.js";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { ResolvedAgent, ResolvedProject } from "./config.js";
 import { countInjections, type DupReport, type DupSource, findDuplicates } from "./context-dup.js";
 import type { EvalRun } from "./eval-metrics.js";
+import { taskKind } from "./eval-tasks.js";
 import { readRegularFileCappedNoFollow } from "./fs-util.js";
 import { memoryRetrievalRoots } from "./memory-retrieval.js";
 import { commonFile } from "./policy.js";
 import { COMMON_LIMIT, CONTEXT_LIMIT, MEMORY_INDEX_LIMIT, PERSONA_LIMIT } from "./prompt.js";
 import { listRecords, RECORD_KINDS, recordsViewParts } from "./records.js";
+import { loadRunState } from "./run-store.js";
 import { readWakeMetricsForRun } from "./wake-metrics-read.js";
 
 /** An agent whose same-prompt duplicate text reaches this many bytes makes the verdict "significant". */
@@ -22,12 +28,25 @@ export interface InjectionCount {
   count: number;
 }
 
+const provenance = {
+  currentFiles: ["agents", "crossFile", "skippedFiles", "significant"],
+  historicalSamples: ["injections", "requiredInjections", "wakesWithItems", "sessions", "cache", "automaticSkills", "rework", "rotationDelivery"],
+  historicalPromptFileBytes: "unknown",
+  historicalPromptDuplication: "unknown",
+} as const;
+
 export interface ContextAuditReport {
+  provenance: typeof provenance;
+  cache?:ReturnType<typeof cacheWithEvidence>;
+  automaticSkills?:ReturnType<typeof dailySkills>;
+  sessions?: {run:string; history:ReturnType<typeof sessionHistory>}[];
+  rotationDelivery?: { run: string; report: ReturnType<typeof rotationDelivery> }[];
+  rework?: { run: string; recorded: { reviewFixes: number; userFollowups: number; unknown: number } | null }[];
   agents: { name: string; promptFileBytes: number; samePromptDuplicateBytes: number; groups: DupReport["groups"] }[];
   crossFile: { persona: DupReport };
   /** Optional context items (mail, retrieved memory, environment facts) by path-free label. */
   injections: InjectionCount[] | null;
-  /** Memory indexes: required, so each one is in every wake of its agent. */
+  /** Memory indexes recorded in sampled wakes. */
   requiredInjections: InjectionCount[] | null;
   wakesWithItems: number | null;
   skippedFiles: number;
@@ -83,33 +102,10 @@ function shortHash(s: string): string {
   return crypto.createHash("sha256").update(s).digest("hex").slice(0, 8);
 }
 
-/** resolved memory dir -> scope name, across every agent of the project. */
-function memoryScopes(project: ResolvedProject): Map<string, string> {
-  const scopes = new Map<string, string>();
-  for (const agent of Object.values(project.agents)) {
-    for (const root of memoryRetrievalRoots(agent)) if (!scopes.has(root.dir)) scopes.set(root.dir, root.scope);
-  }
-  return scopes;
-}
-
-/**
- * A path-free label for an injected context id. `memory:<abs dir>[#n]` (a required memory index) becomes
- * `memory:<scope>[#n]`, or `memory:other#<hash>` for a dir no agent has now. Any other id that looks like it holds a
- * path becomes `<source>:#<hash>`. Other ids (mail ids and the like) are kept.
- */
-function injectionLabel(
-  ref: { id: string; source: string },
-  scopes: Map<string, string>,
-  taskRoot: string,
-): { label: string; required: boolean } {
-  if (ref.id.startsWith("memory:")) {
-    const m = /^(.*?)(#\d+)?$/s.exec(ref.id.slice("memory:".length))!;
-    const dir = m[1] ?? "";
-    if (path.isAbsolute(dir) || /[\\/]/.test(dir)) {
-      const resolved = path.resolve(dir);
-      const scope = scopes.get(resolved) ?? (resolved.startsWith(taskRoot + path.sep) ? "task" : undefined);
-      return { label: scope ? `memory:${scope}${m[2] ?? ""}` : `memory:other#${shortHash(ref.id)}`, required: true };
-    }
+/** Use only the scope recorded at injection time. Distinguish indexes within one scope. */
+function injectionLabel(ref: { id: string; source: string; memoryScope?: string }): { label: string; required: boolean } {
+  if (ref.id.startsWith("memory:") && /[\\/]/.test(ref.id)) {
+    return { label: `memory:${ref.memoryScope ?? "unknown"}#${shortHash(ref.id)}`, required: true };
   }
   if (/[\\/~]/.test(ref.id)) return { label: `${ref.source}:#${shortHash(ref.id)}`, required: false };
   return { label: ref.id, required: false };
@@ -119,8 +115,39 @@ function toCounts(rows: { includedContext: { id: string }[] }[]): InjectionCount
   return countInjections(rows).map((c) => ({ label: c.id, count: c.count }));
 }
 
+// Legacy fix stages can have unmarked reopens. Use only persisted flags, never inferred fixes.
+function recordedRework(run: EvalRun) {
+  if (!run.runDir) return null;
+  try {
+    const stat = fs.lstatSync(path.join(run.runDir, "state.json"));
+    if (!stat.isFile() || stat.nlink !== 1) return null;
+    const state = loadRunState(run.runDir);
+    if (state.run_id !== run.id) return null;
+    if (taskKind(state) !== "task") return undefined;
+    if (!Array.isArray(state.reopened)) return null;
+    const counts = { reviewFixes: 0, userFollowups: 0, unknown: 0 };
+    for (const reopen of state.reopened) {
+      const flag: unknown = reopen?.review_fix;
+      if (flag === true) counts.reviewFixes++;
+      else if (flag === false) counts.userFollowups++;
+      else counts.unknown++;
+    }
+    return counts;
+  } catch {
+    return null;
+  }
+}
+
 export function buildContextAudit(project: ResolvedProject, runs: EvalRun[]): ContextAuditReport {
+  const safeRuns = [...new Map(runs.filter(run => /^[a-zA-Z0-9_-]+$/.test(run.id)).map(run => [run.id, run])).values()];
+  const calls = safeRuns.map(run => ({ id: run.id, ...readContextCalls(path.join(project.paths.runs, run.id)) }));
+  const sessions=safeRuns.map(run=>({run:run.id,history:sessionHistory(path.join(project.paths.runs,run.id))}));
   const skips: Skips = { n: 0 };
+  const rework: NonNullable<ContextAuditReport["rework"]> = [];
+  for (const run of safeRuns) {
+    const recorded = recordedRework(run);
+    if (recorded !== undefined) rework.push({ run: run.id, recorded });
+  }
   const shared = projectSources(project, skips);
   const agents: ContextAuditReport["agents"] = [];
   const personas: DupSource[] = [];
@@ -142,8 +169,6 @@ export function buildContextAudit(project: ResolvedProject, runs: EvalRun[]): Co
     });
   }
 
-  const scopes = memoryScopes(project);
-  const taskRoot = path.resolve(project.paths.taskMemory);
   const optional: { includedContext: { id: string }[] }[] = [];
   const required: { includedContext: { id: string }[] }[] = [];
   for (const run of runs) {
@@ -153,7 +178,7 @@ export function buildContextAudit(project: ResolvedProject, runs: EvalRun[]): Co
       const opt: { id: string }[] = [];
       const req: { id: string }[] = [];
       for (const ref of row.includedContext) {
-        const l = injectionLabel(ref, scopes, taskRoot);
+        const l = injectionLabel(ref);
         (l.required ? req : opt).push({ id: l.label });
       }
       optional.push({ includedContext: opt });
@@ -163,6 +188,11 @@ export function buildContextAudit(project: ResolvedProject, runs: EvalRun[]): Co
   const maxDup = agents.reduce((m, a) => Math.max(m, a.samePromptDuplicateBytes), 0);
   const haveRows = optional.length > 0;
   return {
+    provenance,
+    rework,
+    automaticSkills: dailySkills(calls),
+    rotationDelivery: sessions.map(({run, history}, i) => ({run, report: rotationDelivery(history, calls[i]!)})),
+    sessions,cache:cacheWithEvidence(sessions.flatMap(s=>s.history.timeline)),
     agents,
     crossFile: { persona: findDuplicates(personas) },
     injections: haveRows ? toCounts(optional) : null,
@@ -184,13 +214,13 @@ function agentMemoryIndexes(agent: ResolvedAgent, skips: Skips): DupSource[] {
 }
 
 function pushCounts(lines: string[], counts: InjectionCount[] | null, limit: number): void {
-  if (counts === null) lines.push("  n/a");
+  if (counts === null) lines.push("  unknown");
   else if (counts.length === 0) lines.push("  none");
   else for (const i of counts.slice(0, limit)) lines.push(`  ${i.label}: ${i.count}`);
 }
 
 export function formatContextAudit(r: ContextAuditReport): string {
-  const lines: string[] = ["Context duplication audit", "", "Same-prompt duplicates (per agent)"];
+  const lines: string[] = ["Context duplication audit", "", "Current file diagnostics", "Same-prompt duplicates (per agent)"];
   if (r.agents.length === 0) lines.push("  n/a");
   for (const a of r.agents) {
     lines.push(`  ${a.name}: ${a.samePromptDuplicateBytes} B duplicated of ${a.promptFileBytes} B in prompt files`);
@@ -200,15 +230,48 @@ export function formatContextAudit(r: ContextAuditReport): string {
   const p = r.crossFile.persona;
   lines.push(`  ${p.duplicateBytes} B`);
   for (const g of p.groups.slice(0, TOP_GROUPS)) lines.push(`    ${g.bytes} B x${g.occurrences}: ${g.labels.join(", ")}`);
-  lines.push("", `Injection frequency (top ${TOP_INJECTIONS} optional items)`);
-  if (r.injections === null) lines.push("  n/a");
-  else {
-    lines.push(`  wakes with items: ${r.wakesWithItems ?? "n/a"}`);
-    for (const i of r.injections.slice(0, TOP_INJECTIONS)) lines.push(`  ${i.label}: ${i.count}`);
-  }
-  lines.push("", "Required memory indexes (in every wake of their agent)");
-  pushCounts(lines, r.requiredInjections, Number.POSITIVE_INFINITY);
-  lines.push("", `skipped files: ${r.skippedFiles}`, "per-source byte totals and context bytes before/after selection: run lyceum eval wakes", "");
+  lines.push("", `skipped files: ${r.skippedFiles}`);
   lines.push(r.significant ? `significant duplication (>= ${DUP_SIGNIFICANT_BYTES} B in at least one agent)` : "no significant duplication");
+  lines.push("", "Historical samples", "Prompt file bytes and duplication at injection time: unknown");
+  lines.push("", `Injection frequency (top ${TOP_INJECTIONS} optional items, recorded includedContext only)`);
+  if (r.wakesWithItems !== null) lines.push(`  wakes with includedContext: ${r.wakesWithItems}`);
+  pushCounts(lines, r.injections, TOP_INJECTIONS);
+  lines.push("", "Required memory indexes (scope as recorded at injection)");
+  pushCounts(lines, r.requiredInjections, Number.POSITIVE_INFINITY);
+  if (r.rework?.length) {
+    lines.push("", "Recorded reopens per task (review_fix)");
+    for (const { run, recorded } of r.rework)
+      lines.push(recorded
+        ? `  ${run}: review fixes=${recorded.reviewFixes}, user follow-ups=${recorded.userFollowups}, unknown=${recorded.unknown}`
+        : `  ${run}: unknown`);
+  }
+  if (r.rotationDelivery?.length) lines.push("", "Required Skill prompt delivery after rotation");
+  for (const { run, report } of r.rotationDelivery ?? []) {
+    const gaps = report.skills.some(s => s.sent !== "unknown") ? report.gaps : "unknown";
+    lines.push(`  ${run}: ${report.linked}/${report.rotations} rotations linked, ${gaps} observed delivery gaps`);
+    for (const h of report.handoffs ?? []) {
+      lines.push(`    Handoff ${h.call} ${h.id} (${h.required ? "required" : "optional"}): ${h.sent}${h.stage ? " / " + h.stage : ""}`);
+    }
+    const f = report.freshness;
+    lines.push(f?.known
+      ? `    Skill render conflicts: ${f.conflicts}/${f.known}, confirmed prior renders: ${f.confirmedStale}/${f.known}, unknown: ${f.unknown}`
+      : "    Skill render comparison: unknown");
+    for (const [reason, count] of Object.entries(report.unknown)) lines.push(`    unknown (${reason}): ${count}`);
+  }
+  for (const { run, history: h } of r.sessions ?? []) {
+    const occupancy = h.rotationOccupancy;
+    const coverage = occupancy.coverage === null ? "unknown" : `${(100 * occupancy.coverage).toFixed(1)}%`;
+    lines.push("", `${run} measured ${h.measured}/${h.attempts} attempts, observed rotations ${h.observedRotations}`);
+    lines.push(`  rotationOccupancy: ${occupancy.known}/${occupancy.rotations} comparable, coverage ${coverage}`);
+    for (const { agent, attempt, oldMinusNewTokens } of occupancy.comparisons)
+      lines.push(`    ${agent} ${attempt} window decrease (old minus new): ${oldMinusNewTokens} tokens`);
+    for (const [reason, count] of Object.entries(occupancy.unknown))
+      lines.push(`    unknown (${reason}): ${count}`);
+    lines.push("  Token savings, cost savings and quality unknown. Window occupancy is not cumulative billing.");
+    for (const row of h.timeline)
+      lines.push(`  ${row.agent} ${row.attempt} ${row.runtime} round ${row.round ?? "unknown"} ${row.decision} ${row.reason} ` +
+        `occupancy ${row.before ?? "unknown"} → ${row.after ?? "unknown"} tokens, checkpoint ${row.recovery}, ` +
+        `handoffBytes=${row.handoffBytes ?? "unknown"}, checkpointReloadBytes=${row.checkpointReloadBytes ?? "unknown"}`);
+  }
   return `${lines.join("\n")}\n`;
 }

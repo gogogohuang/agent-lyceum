@@ -1,0 +1,16 @@
+# Account for the entire Epic
+
+The host owns one private matrix per task, updated across wake, handoffs and resume. The lead assigns criteria by issue number and AC ID. A closed issue, passing reviewer, green test suite or worker claim alone does not establish delivery.
+
+1. Save the complete issue.mjs read JSON privately before dispatch. Run `"$NODE" "$SKILL/scripts/epic.mjs" inventory --tree "$BEFORE"`. Walk every parent and child. Check the returned conditions against the prose, comments, linked requirements and clarified intent. The parser extracts Markdown checkboxes only. Add all remaining observable requirements as additional criteria, record dependencies and verification methods. Mark unclear scope, inaccessible sources and missing AC as gaps. Do not infer acceptance from a heading. Preserve the original snapshot.
+2. At delivery read the issue tree again into TREE and repeat inventory. Compare the full tree, versions, constraints and dependencies. Recheck changed or added requirements, removed tickets, affected integrations and any old evidence against the actual final head. Preserve ticket IDs and parent links. A removed ticket needs an explicit scope resolution before rebaselining. Never silently prune it.
+3. Independently inspect actual diff and observed behavior. For each issue write one packet in the same evidence file. Use current inventory version only after manual reconciliation. Include direct dependency numbers, all non-checkbox criteria and exactly one check per ID. Record a diff or commit, command or manual procedure, observed result, review outcome (or reason it does not apply), traceable source, gap and final commit for every check. Link shared evidence without duplicating rows. A repeated requirement on another ticket remains a separate obligation. Never count it as another test execution.
+4. Run `"$NODE" "$SKILL/scripts/epic.mjs" check --before "$BEFORE" --tree "$TREE" --evidence "$EVIDENCE" --head "$HEAD"`. Return ticket and whole-tree counts, each row and outstanding gaps. Check the evidence contents yourself. Require data.complete, the original-intent check and the Core gate before claiming full delivery. Failures or unknowns block delivery. Continue the same task to correct and recheck, preserving prior decisions and updating the same report.
+
+Keep `dependencies` as direct issue numbers. After rechecking an affected criterion, put `dependencyVersions` on its check, keyed by issue number with the exact current inventory version of each changed or added direct or transitive prerequisite. If #4 depends on #2 and #2 depends on #3, and only #3 changed, every check on #2 and #4 needs `"dependencyVersions":{"3":"current inventory version of #3"}`. Missing or stale versions leave that check unknown even when #3 passes. Checks with no changed or added prerequisites can omit the field.
+
+Packet example with abbreviated placeholders. A cited manual check must include its actual steps and result.
+
+```json
+{"issues":[{"number":12,"version":"inventory version","scopeConfirmed":true,"dependencies":[],"additional":[],"checks":[{"id":"AC1","condition":"exact inventory text","head":"full commit","diff":"commit or diff reference","method":"node check.mjs","result":"exit 0 and expected output","review":"review decision and reference","source":"test log reference","verdict":"pass","gap":null}]}]}
+```

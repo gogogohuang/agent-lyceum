@@ -107,7 +107,7 @@ describe("buildContextAudit", () => {
     const text = formatContextAudit(r);
     expect(text).toContain("no significant duplication");
     expect(text).toContain("skipped files: 0");
-    expect(section(text, "Injection frequency")).toEqual(["  n/a"]);
+    expect(section(text, "Injection frequency")).toEqual(["  unknown"]);
   });
 
   it("skips a symlinked memory dir", () => {
@@ -124,15 +124,15 @@ describe("buildContextAudit", () => {
     expect(r.agents.find((a) => a.name === "lead")!.samePromptDuplicateBytes).toBe(0);
   });
 
-  it("counts injections across runs; n/a without metrics", () => {
+  it("counts injections across runs; unknown without metrics", () => {
     const p = setup();
     const r = buildContextAudit(p, [mkRun("r1", row("r1", ["m1", "m2"])), mkRun("r2", row("r2", ["m1"]))]);
     expect(r.injections?.find((i) => i.label === "m1")?.count).toBe(2);
     expect(r.wakesWithItems).toBe(2);
     const none = buildContextAudit(p, [mkRun("r3")]);
     expect(none.injections).toBeNull();
-    expect(section(formatContextAudit(none), "Injection frequency")).toEqual(["  n/a"]);
-    expect(section(formatContextAudit(r), "Injection frequency")).toEqual(["  wakes with items: 2", "  m1: 2", "  m2: 1"]);
+    expect(section(formatContextAudit(none), "Injection frequency")).toEqual(["  unknown"]);
+    expect(section(formatContextAudit(r), "Injection frequency")).toEqual(["  wakes with includedContext: 2", "  m1: 2", "  m2: 1"]);
   });
 
   it("never prints the duplicated text", () => {
@@ -144,13 +144,14 @@ describe("buildContextAudit", () => {
     expect(text).not.toContain("zzsecret");
   });
 
-  it("legacy run: rows without includedContext and torn/invalid lines give n/a, valid rows still count", () => {
+  it("legacy run: rows without includedContext and torn/invalid lines give unknown, valid rows still count", () => {
     const p = setup();
     const legacy = `${JSON.stringify(buildWakeMetricRow({ runId: "r1", round: 1, agentId: "lead", reason: "init", attempt: 0, ok: true }))}\nnot json\n{"kind":"wake","runId":"r1"`;
     const only = buildContextAudit(p, [mkRun("r1", legacy)]);
     expect(only.injections).toBeNull();
     expect(only.wakesWithItems).toBeNull();
-    expect(section(formatContextAudit(only), "Injection frequency")).toEqual(["  n/a"]);
+    expect(section(formatContextAudit(only), "Injection frequency")).toEqual(["  unknown"]);
+    expect(section(formatContextAudit(only), "Required memory indexes")).toEqual(["  unknown"]);
     const mixed = buildContextAudit(p, [mkRun("r1", legacy), mkRun("r2", row("r2", ["queued:m-1"]))]);
     expect(mixed.wakesWithItems).toBe(1);
     expect(mixed.injections).toEqual([{ label: "queued:m-1", count: 1 }]);
@@ -158,7 +159,7 @@ describe("buildContextAudit", () => {
 });
 
 describe("injection labels never carry absolute paths (C1)", () => {
-  it("maps memory:<abs dir> to its scope, redacts other path-bearing ids, lists memory indexes separately", () => {
+  it("redacts paths and counts distinct recorded memory index ids separately", () => {
     const p = setup();
     const base = scratch();
     const projDir = path.join(base, "secret-home", "proj-mem");
@@ -180,23 +181,38 @@ describe("injection labels never carry absolute paths (C1)", () => {
       expect(out).not.toContain("secret-home");
       expect(out).not.toContain(projDir);
     }
-    expect(r.requiredInjections).toEqual([
-      { label: "memory:project", count: 2 },
-      { label: "memory:global", count: 1 },
-      { label: expect.stringMatching(/^memory:other#[0-9a-f]{8}$/), count: 1 },
-      { label: "memory:project#1", count: 1 },
-    ]);
+    const indexes = r.requiredInjections!;
+    expect(indexes.map((i) => i.count)).toEqual([2, 1, 1, 1]);
+    expect(new Set(indexes.map((i) => i.label)).size).toBe(4);
+    for (const i of indexes) expect(i.label).toMatch(/^memory:unknown#[0-9a-f]{8}$/);
     const labels = r.injections!.map((i) => i.label);
     expect(labels).toContain("queued:abc");
     expect(labels.some((l) => /^memory:#[0-9a-f]{8}$/.test(l))).toBe(true);
     expect(labels.some((l) => /^project:#[0-9a-f]{8}$/.test(l))).toBe(true);
-    expect(labels.some((l) => l.startsWith("memory:project"))).toBe(false);
+    expect(labels.some((l) => l.startsWith("memory:unknown#"))).toBe(false);
     expect(text).toContain("Required memory indexes");
-    expect(section(text, "Required memory indexes")).toContain("  memory:project: 2");
+    expect(section(text, "Required memory indexes")).toContain(`  ${indexes[0]!.label}: 2`);
+  });
+
+  it("AC31: changing current memory roots cannot regroup recorded indexes", () => {
+    const p = setup();
+    const a = path.join(scratch(), "a");
+    const b = path.join(scratch(), "b");
+    p.agents.lead!.memory = { project: a };
+    p.agents["fe-member"]!.memory = { project: b };
+    const runs = [mkRun("r1", row("r1", [`memory:${a}`, `memory:${b}`]))];
+    const before = buildContextAudit(p, runs);
+    p.agents["fe-member"]!.memory = { global: b };
+    const after = buildContextAudit(p, runs);
+    expect(after.requiredInjections).toEqual(before.requiredInjections);
+    expect(after.requiredInjections?.map((i) => i.count)).toEqual([1, 1]);
+    expect(section(formatContextAudit(after), "Required memory indexes")).toEqual(
+      section(formatContextAudit(before), "Required memory indexes"),
+    );
   });
 });
 
-describe("same-prompt view matches what a wake sends", () => {
+describe("current prompt file diagnostics", () => {
   function memSetup() {
     const p = setup();
     const base = scratch();
@@ -206,6 +222,27 @@ describe("same-prompt view matches what a wake sends", () => {
     return { p, g, pr, base };
   }
   const lead = (r: ReturnType<typeof buildContextAudit>) => r.agents.find((a) => a.name === "lead")!;
+
+  it("AC31: changing today's persona changes file diagnostics for the same run, preserving recorded samples", () => {
+    const p = setup();
+    const run = mkRun("r1", row("r1", ["queued:m-1"]));
+    write(commonFile(p), PARA);
+    write(p.agents.lead!.agentMd, "# Lead\n\n");
+    const before = buildContextAudit(p, [run]);
+    write(p.agents.lead!.agentMd, `# Lead\n\n${PARA}`);
+    const after = buildContextAudit(p, [run]);
+    expect(lead(after).promptFileBytes).toBe(lead(before).promptFileBytes + bytes(PARA));
+    expect(lead(after).samePromptDuplicateBytes).toBe(bytes(PARA));
+    expect(after.injections).toEqual(before.injections);
+    expect(after.injections).toEqual([{ label: "queued:m-1", count: 1 }]);
+    expect(JSON.parse(JSON.stringify(after)).provenance).toMatchObject({
+      currentFiles: ["agents", "crossFile", "skippedFiles", "significant"],
+      historicalSamples: expect.arrayContaining(["injections", "requiredInjections", "wakesWithItems"]),
+      historicalPromptFileBytes: "unknown",
+      historicalPromptDuplication: "unknown",
+    });
+    expect(formatContextAudit(after)).toMatch(/Current file diagnostics[\s\S]*no significant duplication[\s\S]*Historical samples\nPrompt file bytes and duplication at injection time: unknown/);
+  });
 
   it("finds the same paragraph in two scopes' MEMORY.md (I1) with scope-qualified labels", () => {
     const { p, g, pr, base } = memSetup();
@@ -289,4 +326,88 @@ describe("same-prompt view matches what a wake sends", () => {
     expect(formatContextAudit(r)).toContain(`lead: ${bytes(c)} B duplicated`);
     expect(formatContextAudit(r)).not.toContain("每次提交");
   });
+});
+
+describe("AC57 recorded rework", () => {
+  it("reports one row per task using only explicit flags and keeps state private and unchanged", () => {
+    const p = setup();
+    const run = mkRun("mixed");
+    const file = path.join(run.runDir!, "state.json");
+    const reopened = [true, false, undefined, undefined, true].map((review_fix, i) => ({
+      at: new Date(i * 1000).toISOString(), review_fix, text: "private-followup",
+    }));
+    const state = JSON.stringify({ run_id: run.id, wakes: [], reopened });
+    write(file, state);
+    const report = buildContextAudit(p, [run, run]);
+    expect(report.rework).toEqual([{ run: "mixed", recorded: { reviewFixes: 2, userFollowups: 1, unknown: 2 } }]);
+    const text = formatContextAudit(report);
+    expect(section(text, "Recorded reopens")).toEqual(["  mixed: review fixes=2, user follow-ups=1, unknown=2"]);
+    expect(text).not.toContain("private-followup");
+    expect(JSON.stringify(report)).not.toContain("private-followup");
+    expect(fs.readFileSync(file, "utf8")).toBe(state);
+  });
+
+  it("distinguishes empty history from missing or unreadable evidence", () => {
+    const p = setup();
+    const empty = mkRun("empty");
+    const legacy = mkRun("legacy");
+    const broken = mkRun("broken");
+    write(path.join(empty.runDir!, "state.json"), JSON.stringify({ run_id: empty.id, wakes: [], reopened: [] }));
+    write(path.join(legacy.runDir!, "state.json"), JSON.stringify({ run_id: legacy.id, wakes: [] }));
+    write(path.join(broken.runDir!, "state.json"), "{");
+    const report = buildContextAudit(p, [empty, legacy, broken]);
+    expect(report.rework).toEqual([
+      { run: "empty", recorded: { reviewFixes: 0, userFollowups: 0, unknown: 0 } },
+      { run: "legacy", recorded: null },
+      { run: "broken", recorded: null },
+    ]);
+    expect(formatContextAudit(report)).toContain("  legacy: unknown");
+  });
+});
+
+it("separates comparable window changes from savings and preserves unknown measurements", () => {
+  const p = setup();
+  const run = mkRun("r1");
+  const audit = () => formatContextAudit(buildContextAudit(p, [run]));
+  expect(audit()).toContain("rotationOccupancy: 0/0 comparable, coverage unknown");
+  const events = ["a", "b", "c"].flatMap((attempt, i) => {
+    const base = { agent: "lead", runtime: "codex", attempt };
+    return [
+      { ...base, event: "session_plan", previous: i ? (i === 1 ? "a" : "b").repeat(64) : null,
+        budget: { tokens: 40, window: 100 }, ...(i === 1 ? { handoffBytes: 0, checkpointReloadBytes: 12 } : {}) },
+      { ...base, event: "session_result", ok: true, session: attempt.repeat(64),
+        context_tokens: 50, context_window: i === 2 ? 200 : 100 },
+    ];
+  });
+  write(path.join(p.paths.runs, run.id, "log.jsonl"), events.map(e => JSON.stringify(e)).join("\n") + "\n");
+  write(path.join(run.runDir!, "state.json"), JSON.stringify({
+    run_id: run.id, wakes: [], reopened: [{ at: "2026-01-01T00:00:00Z", review_fix: true }],
+  }));
+  const text = audit();
+  expect(section(text, "Recorded reopens")).toEqual(["  r1: review fixes=1, user follow-ups=0, unknown=0"]);
+  expect(text).toContain("0/2 rotations linked, unknown observed delivery gaps");
+  expect(text).toContain("rotationOccupancy: 1/2 comparable, coverage 50.0%");
+  expect(text).toContain("lead b window decrease (old minus new): -10 tokens");
+  expect(text.match(/window decrease/g)).toHaveLength(1);
+  expect(text).toContain("unknown (window mismatch): 1");
+  expect(text).toContain("handoffBytes=0, checkpointReloadBytes=12");
+  expect(text).toContain("handoffBytes=unknown, checkpointReloadBytes=unknown");
+  expect(text).toContain("Token savings, cost savings and quality unknown");
+  expect(text).toContain("Window occupancy is not cumulative billing");
+  expect(text).not.toContain("run lyceum eval");
+});
+
+it("reports only the captured scope even when the current scope changes", () => {
+  const p = setup();
+  const dir = path.join(scratch(), "confidential");
+  p.agents.lead!.memory = { global: dir };
+  const packet = JSON.parse(row("r1", ["memory:" + dir]));
+  packet.includedContext[0].memoryScope = "shared-project";
+  const run = () => buildContextAudit(p, [mkRun("r1", JSON.stringify(packet) + "\n")]);
+  expect(run().requiredInjections).toEqual([{ label: expect.stringMatching(/^memory:shared-project#[a-f0-9]{8}$/), count: 1 }]);
+  const text = formatContextAudit(run());
+  expect(text).toContain("memory:shared-project#");
+  expect(text).not.toContain("scope unknown");
+  packet.includedContext[0].memoryScope = dir;
+  expect(run().requiredInjections).toEqual([{ label: expect.stringMatching(/^memory:unknown#[a-f0-9]{8}$/), count: 1 }]);
 });

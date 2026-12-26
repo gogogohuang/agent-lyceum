@@ -68,8 +68,13 @@ export interface WakeResult {
   contextTokens?: number;
   /** The context window of the model that made that call. Absent = unknown. */
   contextWindow?: number;
+  contextCompacted?: true;
+  /** Runtime usage attribution. null means ambiguous, never fall back to a configured model. */
+  reportedModel?: string | null;
   exitCode: number | null;
   timedOut: boolean;
+  /** Trusted invoker evidence only. A missing receipt or empty output is not proof. */
+  noExternalEffects?: true;
   error?: string;
   /** Stopped because the run was cancelled, not because it failed. */
   cancelled?: boolean;
@@ -89,6 +94,9 @@ export type Parsed = {
   usageUnreported?: true;
   contextTokens?: number;
   contextWindow?: number;
+  contextCompacted?: true;
+  /** Runtime usage attribution. null means ambiguous, never fall back to a configured model. */
+  reportedModel?: string | null;
   error?: string;
   /** Set on failure only; `unknown` when no rule recognizes the output. */
   kind?: ErrorKind;

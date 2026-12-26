@@ -1,0 +1,27 @@
+{
+  "name": "legacy-unverified",
+  "facts": {
+    "project": "demo",
+    "run": {
+      "run_id": "run-1",
+      "state": "ended",
+      "end_reason": "done",
+      "outcome": "partial",
+      "outcome_verified": false
+    },
+    "policy": {
+      "verify_configured": true,
+      "review_required": true,
+      "in_run_review": false
+    }
+  },
+  "expected": {
+    "state": "stopped",
+    "reason": "outcome_unverified",
+    "evidence": {
+      "verification": "unknown",
+      "review": "unknown",
+      "gate": "unknown"
+    }
+  }
+}

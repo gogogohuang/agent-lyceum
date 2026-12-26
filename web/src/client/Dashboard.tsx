@@ -2,7 +2,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import type { QuotaReport } from "../types";
 import { confirmedRunning, currentAgents } from "./run-overview";
 import { modeLink } from "./modes";
-import { group, status, usage, type Task } from "./task-data";
+import { group, status, statusColor, usage, type Task } from "./task-data";
 import { isRunControlLocked } from "./run-state";
 import { runElapsed, tokenText } from "./view";
 import { ProjectTidy } from "./ProjectTidy";
@@ -75,16 +75,6 @@ export function Dashboard({
           const agents = currentAgents(r, live);
           const info = [p, r.solo_agent && (agents.join(", ") || r.solo_agent), active && r.current_step].filter(Boolean).join(" · ");
           const time = r.ended_at || r.started_at;
-          const color =
-            r.outcome === "failed" || (r.live === false && r.state === "running")
-              ? "text-failed"
-              : kind === "attention"
-                ? "text-warn"
-                : active
-                  ? "text-signal"
-                  : kind === "done"
-                    ? "text-success"
-                    : "text-ink/60";
           return (
             <div key={modeLink(r.solo_agent ? "solo" : "team", p, r.run_id)} className="flex items-center gap-2 border-b border-ink/10 last:border-b-0 hover:bg-wall">
               <a
@@ -107,7 +97,7 @@ export function Dashboard({
                     </div>
                   )}
                 </div>
-                <span className={"flex items-center gap-1.5 text-xs font-medium " + color}>
+                <span className={"flex items-center gap-1.5 text-xs font-medium " + statusColor(r)}>
                   <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-current" />
                   {status(r)}
                 </span>

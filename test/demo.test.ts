@@ -27,7 +27,7 @@ describe("prepareDemo", () => {
     expect(test.status).not.toBe(0);
 
     const pr = resolveProject(d.home, "demo");
-    expect(Object.values(pr.agents).map((a) => a.runtime)).toEqual(["codex", "codex", "codex"]);
+    expect(Object.values(pr.agents).map((a) => a.runtime)).toEqual(["codex", "codex"]);
     expect(validateProject(pr).issues.filter((i) => i.level === "error")).toEqual([]);
   });
 
@@ -45,10 +45,10 @@ describe("demo command", { timeout: 60_000 }, () => {
     const bin = path.join(root, "bin");
     fs.mkdirSync(bin);
     fs.writeFileSync(path.join(bin, "claude"), `#!/bin/sh\nexec "${process.execPath}" "${fake}" "$@"\n`, { mode: 0o755 });
-    const env: NodeJS.ProcessEnv = { ...process.env, PATH: `${bin}:${process.env.PATH}`, AGENT_LYCEUM_HOME: path.join(root, "unused-home") };
+    const env: NodeJS.ProcessEnv = { ...process.env, PATH: `${bin}:${process.env.PATH}`, AGENT_LYCEUM_DATA_HOME: path.join(root, "unused-home") };
     if (script) {
-      fs.mkdirSync(env.AGENT_LYCEUM_HOME!);
-      fs.writeFileSync(path.join(env.AGENT_LYCEUM_HOME!, "team.yaml"), "runtime_access: i-trust-this-host-and-providers-without-read-isolation\n");
+      fs.mkdirSync(env.AGENT_LYCEUM_DATA_HOME!);
+      fs.writeFileSync(path.join(env.AGENT_LYCEUM_DATA_HOME!, "access.json"), JSON.stringify({version:1, runtime_access:"i-trust-this-host-and-providers-without-read-isolation"}));
       fs.writeFileSync(path.join(root, "script.json"), JSON.stringify(script));
       env.FAKE_SCRIPT = path.join(root, "script.json");
     }
@@ -66,7 +66,7 @@ describe("demo command", { timeout: 60_000 }, () => {
   });
 
   it("runs the team to done with the detected runtime", () => {
-    const r = run(["--yes"], { calls: [{ agent: "lead", mail: [{ to: "lead", type: "done", subject: "slugify works", outcome: "completed" }] }] });
+    const r = run(["--yes"], { calls: [{ agent: "coordinator", mail: [{ to: "coordinator", type: "done", subject: "slugify works", outcome: "completed" }] }] });
     expect(r.out + r.err).toMatch(/Done\. See what happened/);
     expect(r.code).toBe(0);
   });

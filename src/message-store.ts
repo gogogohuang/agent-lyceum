@@ -357,6 +357,8 @@ export interface AttemptRecord {
   started_at: string;
   finished_at?: string;
   error?: string;
+  /** The runtime timed out before the dispatcher could record a disposition. */
+  timeout_pending?: true;
   /** Outbox files set aside because this attempt did not succeed. */
   parked?: string[];
 }
@@ -415,8 +417,13 @@ export function beginAttempt(runDir: string, claimId: string): AttemptRecord {
   return rec;
 }
 
+export function markTimeoutPending(runDir: string, attempt: AttemptRecord): void {
+  saveAttempt(runDir, { ...attempt, timeout_pending: true });
+}
+
 export function finishAttempt(runDir: string, attemptId: string, status: Exclude<AttemptStatus, "started">, extra: { error?: string; parked?: string[] } = {}): AttemptRecord {
   const rec = { ...loadAttempt(runDir, attemptId), status, finished_at: new Date().toISOString(), ...extra };
+  if (status !== "failed") delete rec.timeout_pending;
   saveAttempt(runDir, rec);
   return rec;
 }

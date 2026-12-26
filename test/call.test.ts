@@ -31,16 +31,16 @@ describe("resolveCallAgent", () => {
   it("resolves a global agent: global persona and global memory only, no mail, no ask", () => {
     env = makeEnv();
     const a = resolveCallAgent(env.home, "fe-member");
-    expect(a.agentMd).toBe(path.join(env.home, "agents/fe-member/AGENT.md"));
-    expect(a.memory).toEqual({ global: path.join(env.home, "agents/fe-member/memory") });
+    expect(a.agentMd).toBe(path.join(env.config, "agents/fe-member/AGENT.md"));
+    expect(a.memory).toEqual({ global: path.join(env.home, "memory/fe-member") });
     expect([a.canMessage, a.canAskUser, a.canEditAgentMd, a.resume]).toEqual([[], false, false, false]);
   });
 
   it("falls back to <home>/agents/<name>/memory when team.yaml sets no memory", () => {
     env = makeEnv();
-    write(path.join(env.home, "agents/pm/AGENT.md"), "# pm\n");
-    fs.appendFileSync(path.join(env.home, "team.yaml"), "  pm:\n    runtime: claude-code\n");
-    expect(resolveCallAgent(env.home, "pm").memory).toEqual({ global: path.join(env.home, "agents/pm/memory") });
+    write(path.join(env.config, "agents/pm/AGENT.md"), "# pm\n");
+    fs.appendFileSync(path.join(env.config, "preferences.yaml"), "  pm:\n    runtime: claude-code\n");
+    expect(resolveCallAgent(env.home, "pm").memory).toEqual({ global: path.join(env.home, "memory/pm") });
   });
 
   it("lists the global agents when the name is not one of them", () => {
@@ -51,8 +51,8 @@ describe("resolveCallAgent", () => {
 
   it("refuses an agent without a runtime", () => {
     env = makeEnv();
-    write(path.join(env.home, "agents/pm/AGENT.md"), "# pm\n");
-    fs.appendFileSync(path.join(env.home, "team.yaml"), "  pm: {}\n");
+    write(path.join(env.config, "agents/pm/AGENT.md"), "# pm\n");
+    fs.appendFileSync(path.join(env.config, "preferences.yaml"), "  pm: {}\n");
     expect(() => resolveCallAgent(env.home, "pm")).toThrow(/no runtime/);
   });
 });
@@ -65,12 +65,11 @@ describe("what a call may write", () => {
     const pol = writePolicy(project, agent);
     expect(project.dir).toBe(env.repo);
     expect(pol.allowDirs).toEqual([
-      path.join(env.home, "agents/fe-member/memory"),
-      path.join(callsDir(env.home), "c1", "agents", "fe-member"),
+      path.join(env.home, "memory/fe-member"),
     ]);
     expect(pol.allowFiles).toEqual([]);
     expect(pol.deny).toContain(agent.agentMd);
-    expect(pol.deny).toContain(path.join(env.home, "team.yaml"));
+    expect(pol.deny).toContain(path.join(env.config, "preferences.yaml"));
   });
 
   it("lets the sandbox write only the working directory, the agent's own memory and the call's own agent dir, never shared/common, the home or another agent's files", () => {
@@ -80,8 +79,7 @@ describe("what a call may write", () => {
     const sandbox = buildClaudeSettings(project, agent).sandbox as { filesystem: { allowWrite: string[] } };
     expect(sandbox.filesystem.allowWrite).toEqual([
       env.repo,
-      path.join(env.home, "agents/fe-member/memory"),
-      path.join(callsDir(env.home), "c1", "agents", "fe-member"),
+      path.join(env.home, "memory/fe-member"),
     ]);
   });
 });
@@ -108,7 +106,7 @@ describe("callAgent", () => {
   it("creates the global memory directory the agent is told about", async () => {
     env = makeEnv();
     await callAgent(opts(async () => reply("ok")));
-    expect(fs.statSync(path.join(env.home, "agents/fe-member/memory")).isDirectory()).toBe(true);
+    expect(fs.statSync(path.join(env.home, "memory/fe-member")).isDirectory()).toBe(true);
   });
 
   it("reports a failed wake-up and writes the error to result.md", async () => {
@@ -130,7 +128,7 @@ describe("callAgent", () => {
 
   it("puts back an AGENT.md the agent changed and says so", async () => {
     env = makeEnv();
-    const md = path.join(env.home, "agents/fe-member/AGENT.md");
+    const md = path.join(env.config, "agents/fe-member/AGENT.md");
     const before = fs.readFileSync(md, "utf8");
     const r = await callAgent(opts(async () => {
       fs.writeFileSync(md, "# hijacked\n");
@@ -169,7 +167,7 @@ describe("callAgent", () => {
 
 describe("callAgent with a fallback chain", () => {
   const chain = (...entries: string[]) => {
-    const f = path.join(env.home, "team.yaml");
+    const f = path.join(env.config, "preferences.yaml");
     fs.writeFileSync(f, fs.readFileSync(f, "utf8").replace("  fe-member:", `  fe-member:\n    fallback: [${entries.join(", ")}]`));
   };
   const fail = (kind: WakeResult["kind"], error = `${kind} error`): WakeResult => ({ ok: false, text: "", exitCode: 1, timedOut: false, error, kind });

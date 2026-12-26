@@ -72,6 +72,7 @@ describe("reopening a done run", () => {
     expect(seen).toContain(path.join(runDir, "done-1.md")); // the Upstream pointer names a file that exists
     const st = loadRunState(runDir);
     expect(st.reopened).toHaveLength(1);
+    expect(st.reopened![0]!.review_fix).toBe(false);
     expect(st.round_floor).toBe(1);
     expect(fs.readFileSync(path.join(runDir, "followups", "1.md"), "utf8")).toContain("Also add rate limiting");
     expect(fs.readFileSync(path.join(runDir, "done-1.md"), "utf8")).toContain("first result");

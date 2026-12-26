@@ -178,13 +178,12 @@ function probe(api, home, scratch, name, rows) {
   try {
     const root = path.join(copy, "projects", name);
     fs.mkdirSync(root, { recursive: true });
-    copyTree(path.join(home, "team.yaml"), path.join(copy, "team.yaml"));
     fs.mkdirSync(path.join(root, "shared"));
-    for (const part of ["project.yaml", "shared/common", "tidy-promoted", "proposals", "agents"]) {
+    for (const part of ["registration.json", "shared/common", "tidy-promoted", "proposals"]) {
       const from = path.join(home, "projects", name, part);
       if (fs.existsSync(from)) copyTree(from, path.join(root, part));
     }
-    for (const dir of ["agents", "domains", "skills", "templates"]) if (fs.existsSync(path.join(home, dir))) copyTree(path.join(home, dir), path.join(copy, dir));
+    for (const dir of ["domains"]) if (fs.existsSync(path.join(home, dir))) copyTree(path.join(home, dir), path.join(copy, dir));
     const project = api.resolveProject(copy, name);
     const ids = () => new Set(api.tidySources(project).sources.map((s) => s.id));
     const before = ids();

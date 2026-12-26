@@ -20,7 +20,8 @@ beforeEach(() => { env = makeEnv(); });
 afterEach(() => env.cleanup());
 
 function setAccess(value?: string) {
-  const file = path.join(env.home, "team.yaml");
+  if (value === undefined) fs.rmSync(path.join(env.home, "access.json"), {force:true});
+  const file = path.join(env.config, "preferences.yaml");
   const yaml = fs.readFileSync(file, "utf8").replace(/^runtime_access: .*$/m, "");
   fs.writeFileSync(file, value ? yaml + "\nruntime_access: " + value + "\n" : yaml);
 }

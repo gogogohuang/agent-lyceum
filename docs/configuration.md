@@ -1,36 +1,41 @@
 # Layout
 
-**Before running agents**, consider that agents and reviewers can read other projects and credentials and send data to providers. Only if you accept this risk, set `runtime_access: i-trust-this-host-and-providers-without-read-isolation` at the top of your home’s `team.yaml`. Missing consent blocks launch. [Isolated Solo on macOS](specs/37-trusted-environment.md) supports `require-read-isolation` with a separate reviewer and local model relays. Context roots and sharedMemory only select inputs. [#286](specs/37-trusted-environment.md)
+Ask the Lyceum Skill for a task in a Git project. The Skill checks authorization and registers the project. Without read isolation, agents and reviewers can read other projects and credentials and send them to model providers. Review this risk before granting access. Access applies to every project in this Data directory. Team authorization is separate.
 
-```
-~/agent-lyceum-config/
-├── team.yaml                         # global agent library
-├── agents/<agent>/{AGENT.md, memory/}  # global persona + cross-project memory
-├── calls/<call-id>/{task.md, log/, result.md}   # one folder per `call` (outside any project), plus .lock-<agent>
-└── projects/<project>/
-    ├── project.yaml                  # team, repo dir, overrides
-    ├── agents/<agent>/{AGENT.md?, memory/}   # that member may write this directory; AGENT.md here, once present, is the project persona and replaces the global file for this project
-    ├── shared/common/{COMMON.md, records/{decisions,lessons}/<id>.md, records/.archive/}   # the lead writes these; read-only for every other agent; one file per decision/lesson (frontmatter: status, date, run?, supersedes?, title); .archive = tidy output, never shown in prompts
-    ├── locks/<run-id>.json           # held while that run is active
-    ├── task-memory/<run-id>/{<agent>/, _shared/}   # per-run memory, never shared between runs; _shared = the lead's handoff notes for follow-ups
-    └── runs/<run-id>/{task.md, log.jsonl, state.json, result.md, done-<n>.md, followups/<n>.md, snapshots/, agents/, mail/{inbox,outbox}/<agent>/}
+Configuration is optional. If you override the roots with `AGENT_LYCEUM_CONFIG_HOME` or `AGENT_LYCEUM_DATA_HOME`, keep the directories disjoint.
+
+```text
+~/.config/agent-lyceum/
+├── preferences.yaml
+├── agents/<agent>/AGENT.md
+├── projects/<project-id>/{project.yaml,agents/,skills/}
+├── skills/
+└── templates/
+
+~/.local/share/agent-lyceum/
+├── access.json
+├── projects/<project-id>/
+│   ├── registration.json
+│   ├── runs/<run-id>/
+│   ├── memory/
+│   ├── task-memory/
+│   ├── proposals/
+│   ├── shared/
+│   └── review-ledger.jsonl
+├── worktrees/
+└── logs/
 ```
 
-`team.yaml` defines reusable agents; `project.yaml` picks the team and overrides fields. Objects merge field by field, arrays (`can_message`) are replaced. Relative paths resolve against the folder of the file they are written in; `~` is allowed. `dir`, `agent_md` and `memory.*` also accept `$VAR` / `${VAR}` (an unset variable is an error), so one config synced between machines can use e.g. `dir: ${WORK_ROOT}/web-app`; `sandbox.*` paths still do not expand variables. The config home itself is `--home`, else `$AGENT_LYCEUM_HOME`, else `~/agent-lyceum-config`.
+The registration determines the project directory. Built-in roles prefer the project Persona, then the global Persona, then the packaged default. An explicit `agents` block replaces the preset roster. To adjust concurrency alone, set just this field.
 
 ```yaml
-# project.yaml
-dir: ~/code/web-app
-team: { lead: lead }
-dispatcher: { max_rounds: 0, wake_timeout_sec: 600, retry: 2, strict: false, log_max_bytes: 8388608 }
-agents:
-  lead:      { resume: true, can_message: all, can_edit_agent_md: true }
-  fe-member: { runtime: codex, can_message: [lead] }
-  qa-member: { can_message: [lead] }
-  pm:        { can_message: [lead], allow_web: fetch }   # pm may search and read pages; the others have no web tools
+# projects/<project-id>/project.yaml
+dispatcher:
+  max_instances: 4
 ```
 
-Agent fields: `runtime` (`claude-code`|`codex`|`cursor`; optional when `model` is recognizable: `opus`/`sonnet`/`haiku`/`claude-*` → Claude Code, `gpt-*`/`o3`/`*codex*` → Codex, `grok-*` → Cursor; precedence: project runtime > project model > global runtime > global model), `model`, `effort` (Claude Code: `low`|`medium`|`high`|`xhigh`|`max` via `--effort`; Codex: `minimal`|`low`|`medium`|`high`|`xhigh` via `model_reasoning_effort`; Cursor: **not supported** — do not set `effort`; unset = CLI default for Claude Code and Codex), `agent_md`, `memory.global` / `memory.project`, `resume` (a retry or redo of the same mail may reload its session; default only the lead), `resume_across_mail` (new mail continues the agent's session; default `true`, see [Sessions across mail](#sessions-across-mail-and-the-wake-limit)), `can_message` (`all` or list; default `[lead]`, lead default `all`), `can_edit_agent_md` (default only the lead; a member may still write its own `agents/<name>/AGENT.md`, which does not grant editing anyone else's persona or the repo instructions), `can_ask_user` (may send `type: ask` mail to you and pause the run for an answer; default only the lead), `allow_web` (`none`|`search`|`fetch`; what the agent may use of the web, off unless set; see "Web access" below), `allow_mcp` (list of exact MCP tool names such as `mcp__<server>__<tool>`, Claude Code only; agents run in `dontAsk` mode, so a connected server's tools are denied unless listed; no wildcards, so keep write tools out), `sandbox` (`write`, `network`, `local_binding`, `unix_sockets`; per-agent sandbox allowances, all off unless set; see [Sandbox allowances](#sandbox-allowances)), `ship` (`true` or `{ verify?, timeout_sec? }`; Claude Code **and** Codex wakes get a ship session plus the `agent-lyceum ship` CLI in the prompt; off by default; see [Ship](#ship-edits-that-stay-only-if-tests-pass)).
+
+Agent fields: `runtime` (`claude-code`|`codex`|`cursor`; optional when `model` is recognizable: `opus`/`sonnet`/`haiku`/`claude-*` → Claude Code, `gpt-*`/`o3`/`*codex*` → Codex, `grok-*` → Cursor; precedence: project runtime > project model > global runtime > global model), `model`, `effort` (Claude Code: `low`|`medium`|`high`|`xhigh`|`max` via `--effort`; Codex: `minimal`|`low`|`medium`|`high`|`xhigh` via `model_reasoning_effort`; Cursor: **not supported** — do not set `effort`; unset = CLI default for Claude Code and Codex), `agent_md`, `memory.global` / `memory.project`, `resume` (a retry or redo of the same mail may reload its session; default only the lead), `resume_across_mail` (new mail continues the agent's session; default `true`, see [Sessions across mail](#sessions-across-mail-and-the-wake-limit)), `can_message` (`all` or list; default `[lead]`, lead default `all`), `can_edit_agent_md` (default only the lead; a member may still write its own `agents/<name>/AGENT.md`, which does not grant editing anyone else's persona or the repo instructions), `can_ask_user` (may send `type: ask` mail to you and pause the run for an answer; default only the lead), `allow_web` (`none`|`search`|`fetch`; what the agent may use of the web, off unless set; see "Web access" below), `allow_mcp` (list of exact MCP tool names such as `mcp__<server>__<tool>`, Claude Code only; agents run in `dontAsk` mode, so a connected server's tools are denied unless listed; no wildcards, so keep write tools out), `sandbox` (`write`, `network`, `local_binding`, `unix_sockets`; per-agent sandbox allowances, all off unless set; see [Sandbox allowances](#sandbox-allowances)), `ship` (`true` or `{ verify?, timeout_sec? }`; Claude Code **and** Codex wakes get a ship session plus the `internal ship` CLI in the prompt; off by default; see [Ship](#ship-edits-that-stay-only-if-tests-pass)).
 
 Rules checked by `doctor`: ≥ 2 agents (the lead and one member; the template has three), the lead is a listed agent, every agent has a runtime (explicit or inferred from `model`) and an existing `AGENT.md`, `effort` is valid for the agent's runtime (warning if `runtime` contradicts a recognizable `model`), `can_message` targets exist, and memory dirs don't overlap. Settings removed in the zero-config concurrency change (see [Upgrading](upgrading-run-v2.md)) still load and only produce a warning.
 
@@ -39,7 +44,7 @@ Rules checked by `doctor`: ≥ 2 agents (the lead and one member; the template h
 Use the Cursor CLI binary `agent` with a **grok-\*** model (a Grok-capable Cursor account). Explicit `runtime: cursor` requires an explicit grok model; `inferRuntime` maps any recognizable `grok-*` `model` to Cursor.
 
 ```yaml
-# project.yaml (or team.yaml)
+# project.yaml (or preferences.yaml)
 agents:
   grok-reviewer: { runtime: cursor, model: grok-4.7 }
 ```
@@ -57,21 +62,21 @@ solo:
   default_agent: fe-member
 ```
 
-`run` starts fe-member alone. Use `run --agent NAME` for another member or `run --team` for the full team under the original lead. Omit this setting to keep Team as the multi-member default. `resume` preserves the original mode and owner. Both Solo entry points share `solo.pipeline`. With explicit `verify.cross_runtime: true` and no pipeline, Solo deliveries with changes await independent review.
+Tell the Skill if you want a specific mode. An Epic with independent assignments can use Team even with a Solo default.
 
 ## Single-agent projects
 
-To use one agent, list only that agent in `project.yaml` and set `team.lead` to its name. This example inherits the runtime and persona of `fe-member` from the global library created by `agent-lyceum init`.
+For a custom roster of one, set the lead to that member.
 
 ```yaml
-dir: /path/to/repo
+
 team:
   lead: fe-member
 agents:
   fe-member: {}
 ```
 
-`agent-lyceum run -p <project> "<task>"` automatically starts a Solo run. The agent owns the task and works in the usual run workspace with access to its configured context and memory. It can edit the workspace and submit proposals. Its own `done` goes through the completion contract and configured verification commands. The dispatcher records the Solo owner for `resume` and `status --json`. Projects with multiple agents and no Solo default fall back to a team run and can select one member with `run --agent <name>`. If a project shrinks to one agent, restore its team configuration to resume a team run.
+Ask the Skill for Solo. A cross-runtime review policy still requires an independent reviewer.
 
 For a one-agent project that requires independent review, set `verify.cross_runtime: true` explicitly. A completed delivery with repository changes finishes as `partial` pending a separate read-only review of the delivered revision, even if the verification commands pass. A failed repository check is treated as a change. A delivery with no repository changes can complete. Review it with [`review submit`](commands.md) and a reviewer on another runtime, then check with `review gate`. To give the reviewer project settings, or to define one only for this project, add it under `reviewers:`, not `agents:` (a second `agents:` entry ends the one-agent setup):
 
@@ -81,18 +86,12 @@ reviewers:
     model: gpt-5   # or runtime: claude-code, when the implementer runs on codex
 ```
 
-`review submit` looks a reviewer up in `reviewers:`, then `agents:`, then the global `team.yaml`; runs never wake a `reviewers:` entry. Omit the key for Solo tasks that do not require independent review.
+`review submit` looks a reviewer up in `reviewers:`, then `agents:`, then the global `preferences.yaml`; runs never wake a `reviewers:` entry. Omit the key for Solo tasks that do not require independent review.
 
 ### One Skill folder for every runtime
 
-Codex reads project Skills from `.agents/skills`. Claude Code reads them only from `.claude/skills`. Keep the Skills in `.agents/skills` and commit a link, so there is one copy (a run works in a git worktree, which holds only committed files):
+Built-in Skills need no manual mapping. Put optional Skills under `projects/<project-id>/skills/<name>/SKILL.md` or `skills/<name>/SKILL.md` in Config. Selection follows the task and permissions. No symlinks between Hosts are needed.
 
-```sh
-mkdir -p .claude && ln -s ../.agents/skills .claude/skills
-git add .agents/skills .claude/skills
-```
-
-If the repository already has a `.claude/skills` folder, move its contents into `.agents/skills` first: `ln -s` would otherwise put the link inside it. Git symlinks need extra setup on Windows, which has not been tested.
 
 ## Solo pipeline
 
@@ -117,9 +116,8 @@ All three fields under `common_agent` are optional. The runtime defaults to the 
 Write one `PLAYBOOK.md` each for `investigate`, `fix`, `feature` and `refactor`. The project file at `projects/<project>/playbooks/<name>/PLAYBOOK.md` takes precedence over `<home>/playbooks/<name>/PLAYBOOK.md`. Describe how to choose context in plain language. For example, “For a regression, prefer a persona familiar with the module. Look for prior failures and testing skills. Prefer low for a local change.” If any guideline is missing, classification skips the model and records `unclassified`.
 
 - With it on, a one-agent project with `verify.cross_runtime: true` no longer ends `partial` waiting for review: the run ends `completed` and the pipeline reviews it, so read `review` (`pass`, `exhausted`, `fail`, `skipped`) and `needs_human_review` instead of trusting `completed`. Details: [Solo pipeline](commands.md#solo-pipeline).
-- **Upgrade order.** An agent-lyceum build that does not know `solo.pipeline` rejects the file (`Unrecognized key`). Upgrade the CLI everywhere it runs first, then edit `project.yaml`. `doctor` prints a note while the key is present.
 - Persona selection uses an optional `agents/<name>/persona.yaml` (`scope`, `keywords`, `skills`); keep keyword lists short, because the score is the fraction of listed keywords found in the task.
-- Skills are folders with a `SKILL.md` under `projects/<name>/skills/` or `<home>/skills/`; a task file (`skills: [a, b]` in its front matter) or a persona (`skills` in `persona.yaml`) asks for them by name. See [commands.md](commands.md#solo-pipeline).
+- Skills are folders with a `SKILL.md` under `projects/<name>/skills/` or `<Config>/skills/`; a task file (`skills: [a, b]` in its front matter) or a persona (`skills` in `persona.yaml`) asks for them by name. See [commands.md](commands.md#solo-pipeline).
 
 ## Parallel instances
 
@@ -166,7 +164,7 @@ When the feature is available the harness adds a `## Parallel tasks` section to 
 Per-agent opt-in widening of the OS sandbox. Everything is off unless set; an agent without `sandbox` gets exactly the settings it got before. Design: [spec 25](specs/25-sandbox-allowances.md). Spec 25 is implemented in 0.28.0; end-to-end effects marked "unverified" have not been tested.
 
 ```yaml
-# project.yaml (or team.yaml)
+# project.yaml (or preferences.yaml)
 agents:
   fe-member:
     sandbox:
@@ -176,7 +174,7 @@ agents:
       unix_sockets: [/private/tmp/tsx-501]   # Unix sockets under this path (bind and connect)
 ```
 
-All four keys are optional; `[]` and `false` mean the same as leaving them out. Unknown keys under `sandbox` are a config error. A `sandbox` in `project.yaml` replaces the one in `team.yaml` as a whole; keys are not merged, so a project can narrow what the team file allows. The lead is treated like any other agent.
+All four keys are optional; `[]` and `false` mean the same as leaving them out. Unknown keys under `sandbox` are a config error. A `sandbox` in `project.yaml` replaces the one in `preferences.yaml` as a whole; keys are not merged, so a project can narrow what the team file allows. The lead is treated like any other agent.
 
 **Path rules** (`write` and `unix_sockets`):
 
@@ -211,7 +209,7 @@ A wake-up that runs with a policy override (such as the memory tidy) gets none o
 
 ## Ship (edits that stay only if tests pass)
 
-A per-agent wake path through this package's **CLI** (`agent-lyceum ship` — not Turnpack or an external MCP): multi-file search/replace, verify, byte-exact rollback on failure. Shared by Claude Code, Codex and Cursor. Does not change mail, the dispatcher, or the `done` contract; complements project-level `verify` (after the lead's `done`). Design: [spec](superpowers/specs/2026-11-15-agent-ship-design.md).
+A per-agent wake path through this package's **CLI** (`internal ship` — not Turnpack or an external MCP): multi-file search/replace, verify, byte-exact rollback on failure. Shared by Claude Code, Codex and Cursor. Does not change mail, the dispatcher, or the `done` contract; complements project-level `verify` (after the lead's `done`). Design: [spec](superpowers/specs/2026-11-15-agent-ship-design.md).
 
 ```yaml
 # project.yaml
@@ -239,7 +237,7 @@ When a model keeps failing for a temporary reason, a run can switch to a backup 
 Where to write it, from the strongest to the weakest:
 
 1. `agents.<name>.fallback` in `project.yaml`;
-2. `fallback` of the agent in `team.yaml`;
+2. `fallback` of the agent in `preferences.yaml`;
 3. `dispatcher.fallback` in `project.yaml`, shared by every agent that has none of its own;
 4. nothing: the agent has no backup.
 
@@ -272,7 +270,7 @@ Config fails to load (`doctor` and `run` report an error) when:
 An agent's `model` can be a ceiling instead of a fixed choice: the lead marks a task `tier: low|mid|high` and the dispatcher wakes the member on a cheaper model of the same runtime, never above its `model`. See [Model tiers per task](how-it-works.md#model-tiers-per-task) for how a tier is chosen and applied. (Spec 24.1)
 
 ```yaml
-# team.yaml (global) or projects/<name>/project.yaml
+# preferences.yaml (global) or projects/<name>/project.yaml
 model_tiers:
   claude-code: [claude-haiku-5-5, claude-sonnet-5-5, claude-opus-5-5]   # lowest → highest
   codex: [gpt-6.1-mini, gpt-6.1-sol]
@@ -282,7 +280,7 @@ agents:
   cli-reviewer:  { model: gpt-6.1-sol }        # tiers: gpt-6.1-mini, gpt-6.1-sol
 ```
 
-- **Where and merging:** `model_tiers` is a top-level key with one list per runtime (`claude-code`, `codex`), ordered lowest to highest. It may be written in `team.yaml` and in `project.yaml`. For each runtime the project's list replaces the team's whole; `model_tiers: { codex: [] }` in `project.yaml` turns the Codex ladder off for that project. (24.2 D-01, 24.3)
+- **Where and merging:** `model_tiers` is a top-level key with one list per runtime (`claude-code`, `codex`), ordered lowest to highest. It may be written in `preferences.yaml` and in `project.yaml`. For each runtime the project's list replaces the team's whole; `model_tiers: { codex: [] }` in `project.yaml` turns the Codex ladder off for that project. (24.2 D-01, 24.3)
 - **`model` is the ceiling:** an agent can use the ladder entries from the lowest up to and including its `model`; anything above is never used. The `model` must be on its runtime's ladder. An agent without a `model`, or whose `model` is the lowest entry, has nothing to lower and runs as before. (D-02, 24.3.3)
 - **Runtimes stay apart:** an agent only moves on the ladder of its own runtime. A reviewer on the other runtime than the member it reviews is unaffected; tiers never switch runtime. `effort` is not tiered: the agent's setting is used at every tier. (24.1, D-09)
 - **Mapping:** with `n` usable entries `A` (lowest first, `A[n-1]` = the ceiling), `low` = `A[0]`, `high` = `A[n-1]`, `mid` = `A[floor(n/2)]`, so `mid` rounds up when `n` is even. (D-03, 24.4)
@@ -306,7 +304,6 @@ Config fails to load (`doctor` and `run` report an error) when: (24.3.4)
 
 `doctor --resolved` lists `model_tiers.<runtime>` with the file it came from, and `agents.<name>.model_tiers` (the entries that agent can use). Neither line appears when no ladder is set. (24.9)
 
-**Mixed versions:** older binaries refuse a `team.yaml` or `project.yaml` that contains `model_tiers`; see [Downgrading](../README.md#downgrading). (24.3.2, 24.13 R-4)
 
 **Lead guidance:** when at least one member can run below its `model`, the harness adds a `## Task tiers` section to the lead's system prompt; without a ladder the prompt is unchanged. A resumed Claude lead may keep its old system prompt, so a ladder added mid-run may not reach it (unverified). (24.10)
 
@@ -315,7 +312,7 @@ Config fails to load (`doctor` and `run` report an error) when: (24.3.4)
 Every tidy wake ignores the agent's own `model`, tier ladder and fallback chain: `tidy` (incl. the web button), proposals review, from-pr, and `run --tidy`. They run on the `tidy` setting, each field optional:
 
 ```yaml
-# team.yaml (global) or projects/<name>/project.yaml; project.yaml wins per field
+# preferences.yaml (global) or projects/<name>/project.yaml; project.yaml wins per field
 tidy:
   runtime: claude-code        # default: the agent's own runtime
   model: claude-sonnet-5-5    # default: the runtime's own CLI default model
@@ -346,7 +343,7 @@ A mixed-runtime solo run with repository changes ends as `partial` while an exte
 - **`commands[].name`:** lowercase letters, digits and `-`, unique within the list. It names the log file and appears in messages.
 - **`commands[].run`:** one string, run with `sh -c` (macOS/Linux only).
 - **`commands[].timeout_sec`:** integer 1-7200, default 600. On timeout the command's process group is stopped (SIGTERM, then SIGKILL) and the command counts as failed.
-- Any other key under `verify` or a command is a load error that names the key. Only you write `project.yaml`; `verify` is not accepted in `team.yaml`.
+- Any other key under `verify` or a command is a load error that names the key. Only you write `project.yaml`; `verify` is not accepted in `preferences.yaml`.
 - `project.yaml` is read when the run starts; editing `verify` during a run does not change that run.
 
 **Security: read this before you turn it on.** These commands run **outside the agent sandbox, with your permissions and your unfiltered environment** (the dispatcher's env is passed on as is), and they run code the agents wrote: `npm test` executes the tests and build scripts any member just changed. Anything your account can do, that code can do, including editing `project.yaml` (`verify` itself) and `runs/`. Consequences:
@@ -368,7 +365,6 @@ Not tested: a real `claude`/`codex` lead, a real project, and whether two runs o
 
 `doctor` prints a `verify` warning with each command, its timeout and the rejection limit, only when `verify` is set. `status` (text) adds a line with the last verification; `status --json` is unchanged.
 
-**Mixed versions:** older binaries refuse a `project.yaml` that contains `verify` (a load error, "Unrecognized key"), as with `model_tiers`; see [Downgrading](../README.md#downgrading). (Spec 27.4)
 
 ## Saving tokens
 
@@ -386,10 +382,10 @@ These are prompt rules. Whether models follow them is not measured. The dispatch
 
 ### Choosing models per role
 
-Models are set in your own `team.yaml` or `project.yaml`; the repo does not change your config. The aliases `opus`, `sonnet` and `haiku` are accepted and infer the `claude-code` runtime (`inferRuntime` in `src/schema.ts`). The Claude CLI resolves an alias to a concrete model, which depends on your provider and CLI version (on the Anthropic API `haiku` is Haiku 5.5, `claude-haiku-5-5`; see [Model aliases](https://code.claude.com/docs/en/model-config#model-aliases)); write the full model ID if you need a fixed one.
+Models are set in your own `preferences.yaml` or `project.yaml`; the repo does not change your config. The aliases `opus`, `sonnet` and `haiku` are accepted and infer the `claude-code` runtime (`inferRuntime` in `src/schema.ts`). The Claude CLI resolves an alias to a concrete model, which depends on your provider and CLI version (on the Anthropic API `haiku` is Haiku 5.5, `claude-haiku-5-5`; see [Model aliases](https://code.claude.com/docs/en/model-config#model-aliases)); write the full model ID if you need a fixed one.
 
 ```yaml
-# team.yaml (or agents: in project.yaml)
+# preferences.yaml (or agents: in project.yaml)
 agents:
   tech-lead:      { runtime: claude-code, model: opus }
   cli-architect:  { runtime: claude-code, model: opus }
@@ -416,12 +412,12 @@ This is a rule of thumb adapted for this project. It is not copied from the "Gra
 
 ### Sessions across mail and the wake limit
 
-With `agents.<name>.resume_across_mail` (default `true`, in `team.yaml` or `project.yaml`; the project wins) the next mail continues the agent's session instead of starting a new one. Every wake-up is still a new process.
+With `agents.<name>.resume_across_mail` (default `true`, in `preferences.yaml` or `project.yaml`; the project wins) the next mail continues the agent's session instead of starting a new one. Every wake-up is still a new process.
 
 - **Who:** the lead (also the agent of a solo run) and members whose dispatch may edit the repo, on Claude Code or Codex. A review or another `read_only` dispatch, a role that is a reviewer, an isolated run and Cursor always start fresh.
 - **`resume` is separate:** it only decides whether a retry or redo of the same mail loads a session. `resume: false` does not turn `resume_across_mail` off.
 - **Handoff at 60%:** when the last model call left the session at 60% of the model's context window or more, the turn finishes and the next mail starts a new session. Its prompt gets the task and follow-ups, the user's answers to the agent's questions, the checklist, handled and waiting mail, changed files and the agent's own reports; a solo pipeline run adds the last progress note of its checkpoint. A session is also handed over when the model (also through a tier) or working folder changes and when the runtime cannot continue it.
-- **Plain fresh session:** when the context use or window is unknown, when the memory grants changed, when it saw memory of a persona that is no longer selected, or when knowledge shown earlier is gone from its file. The reason is in `log.jsonl` (`session_fresh`, `session_handoff`, `handoff_failed`).
+- **Plain fresh session:** when the context use or window is unknown, when the memory grants changed, when it saw memory of a persona that is no longer selected, or when knowledge shown earlier is gone from its file. The reason is in `log.jsonl` (`session_fresh`, `session_handoff`). If a required handoff document is missing, unreadable or a symbolic link, the dispatch stops before calling the model. Restore the document and resume the same run. See `handoff_failed`.
 - **Wake limit:** 2 dispatches per agent and run (counted again after a human follow-up) for an agent with `resume_across_mail: false`, and for the implementation work of a member that cannot continue a session (Cursor, isolated runs). Retries, fallbacks, redos and resumes of one dispatch count once. At the third the run stops as `wake_limit` with outcome `blocked`, and the mail stays unread. Allow more with `resume <run> --allow-wakes <agent>=<n> --reason "<why>"`; the exception is kept in the run. Everything else has no such limit and is bounded by `max_rounds`: work that continues its session, reviews and other read-only dispatches, and the lead on any runtime.
 
 Continuing is not always cheaper: every model call reads the whole session again, so an agent whose mails are unrelated may cost less with `resume_across_mail: false` (which brings the wake limit back).
@@ -433,15 +429,7 @@ Continuing is not always cheaper: every model call reads the whole session again
 It is not a token or money budget and guarantees no spending cap: the cost of a wake-up varies with the model, retries, output length and cache hits. The ~300k-token figure above is one user's measurement, not a benchmark.
 
 - At the limit the run ends `partial` ("Stopped at the round limit before the lead sent done.", `src/run-outcome.ts`), and [`resume`](commands.md#resume) refuses until you give this run a higher total with `--max-rounds` (`src/cli.ts`). After a reopen the limit counts from the reopen; see `resume` in the same page.
-- **Long jobs:** keep `max_rounds` at what your usual runs need, and set the limit of one run on the command line instead of editing `project.yaml`, which every run of the project shares:
-
-  ```sh
-  agent-lyceum run --task-file big.md --max-rounds 120 --reason "front-end rewrite"
-  agent-lyceum resume <run> --max-rounds 168 --reason "rate limits used 23 rounds"   # stopped at 120/120: go on to round 168 in total
-  agent-lyceum resume <run> "follow-up" --max-rounds 40                               # reopened: 40 rounds from here
-  ```
-
-  The override holds for the current request, automatic review fixes and later resumes included. The next follow-up starts from the project's `max_rounds` again unless you pass the option. Value, reason and the project's value at that time are kept in `state.json` (`max_rounds_overrides`), `log.jsonl` (`max_rounds_override`) and `eval-snapshot.json` (when the run has one). `status` shows `95/168（run 覆寫）`. An agent-lyceum version without this option ignores the override and applies `project.yaml` when it resumes the run.
+- For longer tasks, ask the Skill to continue the original Run ID and explain any change to the round limit.
 - The default is `0`, which means no limit (`src/schema.ts`; validated as an integer of at least 0).
 
 ### Not done

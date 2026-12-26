@@ -14,7 +14,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Message } from "../src/mailbox.js";
-import { commonFile, projectAgentDir, proposalsDir, recordsKindDir, sharedIndex } from "../src/policy.js";
+import { commonFile, proposalsDir, recordsKindDir, sharedIndex } from "../src/policy.js";
 import {
   buildSoloSystemPrompt,
   buildSystemPrompt,
@@ -78,6 +78,7 @@ function normalize(text: string, roots: string[]): string {
   let out = text;
   const ordered = [...new Set(roots.filter(Boolean))].sort((a, b) => b.length - a.length);
   for (const r of ordered) out = out.split(r).join("<ROOT>");
+  out = out.replaceAll("/private<ROOT>", "<ROOT>");
   // Belt-and-braces: never leave a real home directory path in a committed fixture.
   const home = os.homedir();
   if (home) out = out.split(home).join("<HOME>");
@@ -571,13 +572,13 @@ describe.skipIf(GOLDEN_BASELINE)("prompt parts invariants (after refactor)", () 
         Buffer.byteLength(PROJECT_NAME, "utf8") +
         Buffer.byteLength(PROJECT_LEAD, "utf8") +
         Buffer.byteLength(p.dir, "utf8");
-      const ownDir = projectAgentDir(p, agent.name);
       const memoryLines = [
         "",
         "## Memory",
         `- global (all projects): \`${agent.memory.global}\``,
+        `- project (all tasks of this project): \`${agent.memory.project}\``,
         `- task (this task only, isolated): \`${agent.memory.task}\``,
-        `Keep a \`MEMORY.md\` index in each memory directory (one line per entry, pointing at a file). Its contents are shown in your prompt on every wake-up. You may also write \`${ownDir}/\`.`,
+        `Keep a \`MEMORY.md\` index in each memory directory (one line per entry, pointing at a file). Its contents are shown in your prompt on every wake-up.`,
         "Put anything specific to the current task (decisions, progress, findings, branch names) in the **task** memory: it is private to this task and starts empty for every new task.",
         "Read your task index and upstream evidence before repeating work. When a check may need follow-up, save the revision, environment, commands, results, setup or fixture paths and next check in task memory. Update its `MEMORY.md` with the key finding and a pointer. Omit secrets and session data.",
         "Also record approaches you considered but rejected, with the reason, so they can be revisited or reversed later.",
@@ -621,13 +622,13 @@ describe.skipIf(GOLDEN_BASELINE)("prompt parts invariants (after refactor)", () 
       const sysBytes = partsApi.promptSourceBytes!(sysParts);
 
       const expectedProject = Buffer.byteLength(p.dir, "utf8");
-      const ownDir = projectAgentDir(p, agent.name);
       const memoryLines = [
         "",
         "## Memory",
         `- global (all projects): \`${agent.memory.global}\``,
+        `- project (all tasks of this project): \`${agent.memory.project}\``,
         `- task (this task only, isolated): \`${agent.memory.task}\``,
-        `Keep a \`MEMORY.md\` index in each memory directory (one line per entry, pointing at a file). Its contents are shown in your prompt on every wake-up. You may also write \`${ownDir}/\`.`,
+        `Keep a \`MEMORY.md\` index in each memory directory (one line per entry, pointing at a file). Its contents are shown in your prompt on every wake-up.`,
         "Use memory only for durable lessons that stay true across tasks; never record task-specific details there.",
       ];
       const expectedMemory = Buffer.byteLength(`\n${memoryLines.join("\n")}`, "utf8");

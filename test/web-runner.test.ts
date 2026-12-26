@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { COMMANDS } from "../web/src/commands.js";
 import { projectTidyJobs, listJobs, readJob, runShort, startJob, type CliLauncher } from "../web/src/server/runner.js";
 
 let dir: string;
@@ -101,6 +102,24 @@ describe("startJob", () => {
     expect(view?.command).toBe("run");
     expect(view?.tail).toContain('"SLOW"');
     expect(listJobs(jobsDir).map((j) => j.id)).toEqual([job.id]);
+  });
+  it("resume goes through the given launcher, keeping the run id and a hostile follow-up verbatim", async () => {
+    const jobsDir = path.join(dir, "web-jobs");
+    const run = "20261110-fix-it";
+    const followup = "--help; echo sentinel && \"雙引號\" '單引號' $(x) `y` $HOME %PATH% \\ | > *\n第二行 😀";
+    const argv = COMMANDS.resume.argv({ project: "web", run, followup });
+    // Packaged: just the script. Dev: loader flags before the script.
+    for (const args of [cli.args, ["--no-warnings", ...cli.args]]) {
+      const job = startJob({ execPath: cli.execPath, args }, "/h", jobsDir, "resume", argv, dir);
+      await until(() => readJob(jobsDir, job.id)?.state === "ended");
+      const spec = JSON.parse(fs.readFileSync(path.join(jobsDir, job.id, "spec.json"), "utf8")) as { execPath: string; args: string[] };
+      expect(spec.execPath).toBe(cli.execPath);
+      expect(spec.args.slice(0, args.length)).toEqual(args);
+      const view = readJob(jobsDir, job.id);
+      expect(view?.exit).toBe(0);
+      const out = JSON.parse((view?.tail ?? "").replace(/err-line$/, "")) as { args: string[] };
+      expect(out.args).toEqual(["--home", "/h", "resume", "-p", "web", "--", run, followup]);
+    }
   });
   it("records a failing exit code", async () => {
     const jobsDir = path.join(dir, "web-jobs");

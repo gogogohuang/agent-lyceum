@@ -18,7 +18,7 @@ afterEach(() => env?.cleanup());
 /** A project whose lead has project memory (MEMORY.md, a.md, b.md); `script` gets the lead's memory dir and returns the fake claude's script. */
 function setup(script: (memDir: string) => object, makeBase: () => TestEnv = makeMemoryEnv) {
   env = makeBase();
-  const memDir = path.join(env.project().paths.root, "agents", "lead", "memory");
+  const memDir = path.join(env.project().paths.root, "memory", "lead");
   write(path.join(memDir, "MEMORY.md"), "- [a](a.md)\n- [b](b.md)\n");
   write(path.join(memDir, "a.md"), "alpha");
   write(path.join(memDir, "b.md"), "beta");
@@ -141,11 +141,12 @@ describe("tidy → tidy --undo", { timeout: 60_000 }, () => {
     expect(t.sync(["tidy", "-p", "demo", "--layer", "task"]).code).not.toBe(0);
   });
 
-  it("explains how to get project memory when no agent has any", () => {
+  it("skips empty project memory without a runtime", () => {
     const t = setup(() => ({ calls: [] }), makeEnv);
+    fs.rmSync(env.project().agents.lead!.memory.project!, {recursive:true});
     const r = t.sync(["tidy", "-p", "demo"]);
     expect(r.code).toBe(0);
-    expect(r.out + r.err).toMatch(/memory\.project/);
+    expect(r.out + r.err).toContain("no memory files");
     expect(fs.existsSync(t.counter)).toBe(false);
   });
 
@@ -201,14 +202,14 @@ it("previews, applies and undoes reviewed project memory without a runtime", { t
 it("selects a reviewer-only persona through CLI preview and undo", () => {
   const t = setup(() => ({}));
   env.editProjectYaml(text => text + "\nreviewers:\n  common-reviewer:\n    runtime: codex\n");
-  const root = path.join(env.project().paths.agentsDir, "common-reviewer/personas");
+  const root = path.join(env.project().paths.root,"memory/.personas/common-reviewer");
   const stamp = "20261008T031500Z";
   for (const name of ["ci", "frontend"]) {
-    const persona = path.join(root, name);
+    const persona = path.join(env.project().paths.agentsDir,"common-reviewer/personas",name);
     write(path.join(persona, "persona.yaml"), "{}");
     write(path.join(persona, "AGENT.md"), name);
-    write(path.join(persona, "memory/live.md"), name);
-    write(path.join(persona, "memory/.archive", stamp, "old.md"), name);
+    write(path.join(root, name, "memory/live.md"), name);
+    write(path.join(root, name, "memory/.archive", stamp, "old.md"), name);
   }
   const args = ["tidy", "-p", "demo", "--agent", "common-reviewer", "--persona", "ci"];
   const dry = t.sync([...args, "--dry-run"]);

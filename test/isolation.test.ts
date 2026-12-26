@@ -20,12 +20,12 @@ let config: string;
 beforeEach(() => {
   env = makeEnv();
   repo = fs.realpathSync(env.repo);
-  config = path.join(env.home, "team.yaml");
+  config = path.join(env.config, "preferences.yaml");
 });
 afterEach(() => { vi.unstubAllEnvs(); env.cleanup(); });
 
 function isolate() {
-  fs.writeFileSync(config, fs.readFileSync(config, "utf8").replace(/^runtime_access: .*/m, "runtime_access: require-read-isolation"));
+  fs.writeFileSync(config, fs.readFileSync(config, "utf8").replace(/^(# )?runtime_access: .*/m, "runtime_access: require-read-isolation"));
 }
 
 it("rejects unsupported candidates, missing relays and unsupported entry points", () => {

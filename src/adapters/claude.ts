@@ -190,7 +190,7 @@ const bareModel = (m: string): string => m.replace(/\[[^\]]*\]$/, "");
  * Context after the last main-thread call. The result's last `iterations` entry has that call's final counts; an assistant event
  * (sub-agent events carry a parent) names its model. A window that cannot be tied to one model stays absent.
  */
-function claudeContext(j: ClaudeResult, events: unknown[]): Pick<Parsed, "contextTokens" | "contextWindow"> {
+function claudeContext(j: ClaudeResult, events: unknown[]): Pick<Parsed, "contextTokens" | "contextWindow" | "reportedModel"> {
   const main = events.filter((e): e is ClaudeAssistant => {
     const a = e as ClaudeAssistant | null;
     return a?.type === "assistant" && !a.parent_tool_use_id && !!a.message?.usage;
@@ -203,9 +203,17 @@ function claudeContext(j: ClaudeResult, events: unknown[]): Pick<Parsed, "contex
   const windows = new Set(matched.map(([, u]) => u.contextWindow));
   const [window] = windows;
   return {
+    // Top-level usage covers all models, even when the last main-thread window is unambiguous.
+    ...(models.length ? { reportedModel: models.length === 1 && matched.length === 1 &&
+      /^[a-zA-Z0-9_.:-]{1,128}(?:\[\d+[km]\])?$/.test(models[0]![0]) ? bareModel(models[0]![0]) : null } : {}),
     ...(contextTokens ? { contextTokens } : {}),
     ...(windows.size === 1 && typeof window === "number" && window > 0 ? { contextWindow: window } : {}),
   };
+}
+
+function compactBoundary(event: unknown) {
+  const e = event as { type?: string; subtype?: string; parent_tool_use_id?: string } | null;
+  return e?.type === "system" && e.subtype === "compact_boundary" && e.parent_tool_use_id == null;
 }
 
 function interpretClaude(j: ClaudeResult | undefined, events: unknown[], stdout: string, stderr: string, code: number | null): Parsed {
@@ -217,6 +225,7 @@ function interpretClaude(j: ClaudeResult | undefined, events: unknown[], stdout:
     sessionId: j.session_id,
     ...claudeUsage(j),
     ...claudeContext(j, events),
+    ...(events.some(compactBoundary) ? { contextCompacted: true } : {}),
     error: ok ? undefined : String(j.result ?? stderr).slice(0, 500),
     kind: ok ? undefined : classifyClaudeError({ code, stdout, stderr, result: j.is_error && j.result !== undefined ? String(j.result) : undefined }),
   };
@@ -225,6 +234,7 @@ function interpretClaude(j: ClaudeResult | undefined, events: unknown[], stdout:
 /** Reads `--output-format json` output line by line: only JSON lines are kept, and only the last few, so a flood of other output costs nothing. */
 function claudeStream(): StreamParser {
   const candidates: unknown[] = [];
+  let compacted = false;
   const lastResult = () => {
     for (const parsed of [...candidates].reverse()) {
       const j = pickClaudeResult(parsed);
@@ -236,7 +246,9 @@ function claudeStream(): StreamParser {
     line(text) {
       if (text[0] !== "{" && text[0] !== "[") return;
       try {
-        candidates.push(JSON.parse(text));
+        const event = JSON.parse(text);
+        compacted ||= Array.isArray(event) ? event.some(compactBoundary) : compactBoundary(event);
+        candidates.push(event);
         if (candidates.length > 8) candidates.shift();
       } catch {
         /* not JSON: ignore the line */
@@ -246,7 +258,10 @@ function claudeStream(): StreamParser {
       const j = lastResult();
       return j ? claudeUsage(j) : {};
     },
-    finish: ({ code, stdoutTail, stderrTail }) => interpretClaude(lastResult(), candidates.flat(), stdoutTail, stderrTail, code),
+    finish: ({ code, stdoutTail, stderrTail }) => ({
+      ...interpretClaude(lastResult(), candidates.flat(), stdoutTail, stderrTail, code),
+      ...(compacted ? { contextCompacted: true as const } : {}),
+    }),
   };
 }
 

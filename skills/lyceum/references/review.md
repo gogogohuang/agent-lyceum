@@ -1,0 +1,30 @@
+# Independent review
+
+When Core reports `review_recovery: "reconcile"`, the first review finished after quota recovery but the previous summary still blocks delivery. With authorization, run `launch.mjs resume --run "$ID" --project "$P" --confirm-recover` using the original home and working directory without a task file. This validates the existing verdict without another model call. Check the gate again and report any discrepancy. Do not submit a new review or change the implementation.
+
+When Core explicitly reports `review_retryable: true` for a quota-rejected Solo review with zero verdicts, keep the delivery blocked. After quota recovery and authorization, use `launch.mjs resume --run "$ID" --project "$P" --confirm-recover` with the original home and working directory, without a task file. Recheck the gate. Never submit a duplicate review, start a new Run, or infer eligibility from skipped status alone.
+
+
+Apply [original intent and scope](intent.md) to the task and every handoff. Use prior applicable consent. Preserve the original request and append confirmed changes.
+
+Use the same absolute Home, project and full ID as [status](status.md). Use the trusted paths and clean Host environment in SKILL.md. These checks never start a reviewer.
+
+```sh
+"$NODE" "$SKILL/scripts/status.mjs" show --home "$H" --project "$P" --run "$ID"
+"$NODE" "$SKILL/scripts/status.mjs" gate --home "$H" --project "$P" --run "$ID"
+"$NODE" "$SKILL/scripts/review.mjs" candidates --home "$H" --project "$P" --run "$ID"
+```
+
+Run review commands only from a Host checkout. Worker environment markers and real worker directories stop the script before any CLI probe.
+
+Keep the configured pipeline, including explicit Solo runs in Team projects. If its verdict is missing and the process has stopped, ask to resume the original ID without a follow-up. If active, wait. If interrupted, see [recovery](recovery.md). Never resubmit its verdict, a passing gate, a rejected unchanged head or an exhausted review budget. Respect the two-round limit and any lower project limit. If history is unclear, ask for evidence before spending quota.
+
+Without a pipeline, check blockers and excluded roles. A completed Solo run can receive its first optional review when the gate reports no prior entry, even without a pending marker. A changed head does not reset the budget. Require positive preflight evidence for a repeat review. Read policy from the resolved internal report only. The Skill checks recorded writing runtimes against the same run's wake-metrics.jsonl (up to 16 MiB, 64 KiB per line). Missing or conflicting runtime evidence cannot establish cross-runtime independence. If policy, eligibility or a required runtime is unknown, seek human review. Prefer a project reviewer on a different runtime who did no work on this run. Doctor probes binary availability, which cannot establish login or remaining quota. The CLI enforces independence and budget at submission. If no eligible candidate exists, explain the blocker and request human review or a configured independent reviewer.
+
+Explain who will run, which provider may receive the task, context, repository contents and committed diff, and the quota cost. Only after explicit authorization for that reviewer and run, outside a Lyceum worker, run once with REVIEWER set to the approved name.
+
+```sh
+"$NODE" "$SKILL/scripts/review.mjs" submit --home "$H" --project "$P" --run "$ID" --reviewer "$REVIEWER" --authorized
+```
+
+This calls a model and can record a review. Report the verdict and data.gate.passed separately. Repeat show for delivery and human review requirements. On interruption or an unreadable gate, check gate and show before considering any retry. For changes requested, discuss the findings and use [a follow-up](resume.md) on the original run. Never merge automatically.

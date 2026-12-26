@@ -16,7 +16,7 @@ import type { PrCandidate } from "./pr-comments.js";
 import { selectDelivery } from "../packages/lyceum-ctx-tool/src/core/context-delivery.js";
 import type { ContextItem, ContextSelection, ContextSource } from "../packages/lyceum-ctx-tool/src/core/context-select.js";
 import { activeRecordsBytes, buildRecordsView, effectiveActive, listRecords, RECORD_KINDS, RECORDS_BUDGET, recordsViewParts, renderEntry } from "./records.js";
-import { commonFile, isReviewer, mayPropose, memoryDirs, outboxDir, ownAgentDirAllowed, projectAgentDir, proposalsDir, recordsKindDir, repoDirFor, sharedDir, sharedIndex } from "./policy.js";
+import { commonFile, isReviewer, mayPropose, memoryDirs, outboxDir, proposalsDir, recordsKindDir, repoDirFor, sharedDir, sharedIndex } from "./policy.js";
 
 function memoryLabel(agent: ResolvedAgent, dir: string): string {
   if (dir === agent.memory.task) return "task (this task only, isolated)";
@@ -246,20 +246,8 @@ function handoffRule(dir: string): string[] {
   ];
 }
 
-function extraWritableDirs(project: ResolvedProject, agent: ResolvedAgent): string[] {
-  if (project.solo === "call") return [];
-  return ownAgentDirAllowed(project, agent) ? [projectAgentDir(project, agent.name)] : [];
-}
-
-function extraWriteClause(dirs: string[]): string {
-  return dirs.length ? ` You may also write ${dirs.map((d) => `\`${d}/\``).join(" and ")}.` : "";
-}
-
 function writeScopeRules(project: ResolvedProject, agent: ResolvedAgent): string[] {
   const isLead = agent.name === project.lead && !project.solo;
-  const ownDir = projectAgentDir(project, agent.name);
-  const mayWriteOwn = project.solo !== "call" && ownAgentDirAllowed(project, agent);
-  const ownPersona = mayWriteOwn && (agent.agentMd === path.join(ownDir, "AGENT.md") || agent.agentMd.startsWith(ownDir + path.sep));
   // A `call -p` has a temporary project: the records and COMMON.md it reads are the real project's (spec 30, D-04).
   const recRoot = project.proposalsRef?.recordsRoot;
   const kindDir = (k: "decisions" | "lessons") => (recRoot ? path.join(recRoot, k) : recordsKindDir(project, k));
@@ -269,15 +257,13 @@ function writeScopeRules(project: ResolvedProject, agent: ResolvedAgent): string
     isLead
       ? `- You keep the shared team context \`${commonPath}\` (you maintain it; keep it short) and two kinds of durable records for every future run of this project, one Markdown file per entry: ${records} Add or update entries before you send \`done\`.`
       : `- The shared team context is in \`${commonPath}\` (read-only). Project records are ${records} Both are read-only.`,
-    ...(mayWriteOwn ? [`- You may write your project agent directory \`${ownDir}/\`. Creating \`AGENT.md\` there makes it this project's persona on the next run; the global persona file stays read-only.`] : []),
-    ...(ownPersona ? [`- You may edit your project persona \`${agent.agentMd}\`.`] : []),
     ...(isLead ? ["- You do not edit product code. Send that work to a teammate. A one-line fix is `run --agent <name>` of the agent who writes it. You still write mail, records, and handoff notes."] : []),
     ...(agent.canEditAgentMd
       ? isLead
         ? ["- You may edit `AGENT.md` files that live outside the repository. You do not edit the repository's `CLAUDE.md`/`AGENTS.md`."]
         : ["- You may edit every `AGENT.md` and the repository's `CLAUDE.md`/`AGENTS.md`; those changes are logged."]
-      : ["- Never edit another agent's AGENT.md, a global `AGENT.md`, or the repository's own `CLAUDE.md`/`AGENTS.md`."]),
-    "- Never touch another agent's memory, inbox or outbox, or the configuration files of agent-lyceum (`project.yaml`, `team.yaml`, `runs/`).",
+      : ["- Never edit any persona, a global `AGENT.md`, or the repository's own `CLAUDE.md`/`AGENTS.md`."]),
+    "- Never touch another agent's memory, inbox or outbox, or the configuration files of agent-lyceum (`project.yaml`, `preferences.yaml`, `runs/`).",
   ];
 }
 
@@ -287,11 +273,13 @@ export interface SoloPromptOptions {
 }
 
 /** Solo system prompt as attributed segments (persona / protocol / memory). */
+export const EXECUTION_BOUNDARY = "## Current assignment";
+
 function buildSoloSystemPromptParts(project: ResolvedProject, agent: ResolvedAgent, opts: SoloPromptOptions = {}): PromptSegment[] {
   const isCall = project.solo === "call";
   const lines: AttrLine[] = [
     { source: "persona", line: readPersona(agent) },
-    ...attrLines("protocol", ["", "---", "", "# Solo protocol (injected by agent-lyceum)", ""]),
+    ...attrLines("protocol", ["", "---", "", "# Solo protocol (injected by agent-lyceum)", "", PR_ATTRIBUTION_RULE, NO_DAEMONS_RULE, "", EXECUTION_BOUNDARY,""]),
     ...splitAttributedLine([
       {
         source: "protocol",
@@ -341,17 +329,16 @@ function buildSoloSystemPromptParts(project: ResolvedProject, agent: ResolvedAge
     // A read-only call (spec 35 G-05) may read its memory but must not be told to keep it.
     lines.push(...attrLines("memory", ["This call is read-only: you may read these memory directories, but write nothing there."]));
   } else if (mems.length) {
-    const extra = extraWritableDirs(project, agent);
     lines.push(
       ...attrLines("memory", [
-        `Keep a \`MEMORY.md\` index in each memory directory (one line per entry, pointing at a file). Its contents are shown in your prompt on every wake-up.${extraWriteClause(extra)}`,
+        `Keep a \`MEMORY.md\` index in each memory directory (one line per entry, pointing at a file). Its contents are shown in your prompt on every wake-up.`,
         "Use memory only for durable lessons that stay true across tasks; never record task-specific details there.",
       ]),
     );
   }
   lines.push(...attrLines("protocol", proposalRules(project, isCall)));
   lines.push(
-    ...attrLines("protocol", ["", "## Rules", ...writeScopeRules(project, agent), ...(isCall ? [] : [SOLO_COMMIT_RULE, `- When the task is to fix a bug, ${REPRODUCE_FIRST}`]), PR_ATTRIBUTION_RULE, NO_DAEMONS_RULE]),
+    ...attrLines("protocol", ["", "## Rules", ...writeScopeRules(project, agent), ...(isCall ? [] : [SOLO_COMMIT_RULE, `- When the task is to fix a bug, ${REPRODUCE_FIRST}`])]),
   );
   return joinAttributed(lines);
 }
@@ -587,7 +574,7 @@ export function buildSystemPromptParts(project: ResolvedProject, agent: Resolved
         ]);
   const lines: AttrLine[] = [
     { source: "persona", line: readPersona(agent) },
-    ...attrLines("protocol", ["", "---", "", "# Team protocol (injected by agent-lyceum)", ""]),
+    ...attrLines("protocol", ["", "---", "", "# Team protocol (injected by agent-lyceum)", "", PR_ATTRIBUTION_RULE, NO_DAEMONS_RULE, "", EXECUTION_BOUNDARY,""]),
     ...intro,
     ...attrLines("protocol", [
       ...(agent.instance?.k === 1
@@ -698,10 +685,9 @@ export function buildSystemPromptParts(project: ResolvedProject, agent: Resolved
     lines.push({ source: "memory", line: `- ${memoryLabel(agent, m)}: \`${m}\`` });
   }
   if (mems.length) {
-    const extra = extraWritableDirs(project, agent);
     lines.push(
       ...attrLines("memory", [
-        `Keep a \`MEMORY.md\` index in each memory directory (one line per entry, pointing at a file). Its contents are shown in your prompt on every wake-up.${extraWriteClause(extra)}`,
+        `Keep a \`MEMORY.md\` index in each memory directory (one line per entry, pointing at a file). Its contents are shown in your prompt on every wake-up.`,
         "Put anything specific to the current task (decisions, progress, findings, branch names) in the **task** memory: it is private to this task and starts empty for every new task.",
         ...(agent.memory.task
           ? ["Read your task index and upstream evidence before repeating work. When a check may need follow-up, save the revision, environment, commands, results, setup or fixture paths and next check in task memory. Update its `MEMORY.md` with the key finding and a pointer. Omit secrets and session data."]
@@ -713,7 +699,7 @@ export function buildSystemPromptParts(project: ResolvedProject, agent: Resolved
       ]),
     );
   }
-  lines.push(...attrLines("protocol", ["", "## Rules", ...writeScopeRules(project, agent), PR_ATTRIBUTION_RULE, NO_DAEMONS_RULE]));
+  lines.push(...attrLines("protocol", ["", "## Rules", ...writeScopeRules(project, agent)]));
   let parts = joinAttributed(lines);
   if (isLead && project.run?.instances) {
     parts = [...parts, { source: "protocol", text: `\n\n${PARALLEL_SECTION(project.run.instances.max)}` }];

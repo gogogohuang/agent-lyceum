@@ -42,7 +42,7 @@ export interface Assembled {
   excludedSkills: string[];
   /** Task skills first, then the chosen persona's; each name once. */
   skills: (ResolvedSkill & { reason: "task" | "persona" | "plan" })[];
-  persona?: { inferred: boolean; name: string; agentMd: string; text: string; memoryDir: string };
+  persona?: { inferred: boolean; name: string; agentMd: string; text: string };
 }
 
 const readIf = (file: string): string | undefined => {
@@ -263,7 +263,7 @@ export function assemble(i: AssembleInput): Assembled {
     missingSkills: resolved.missing,
     warnings,
   });
-  return { manifest, skills, excludedSkills: excluded.map((e) => e.skill.name), ...(chosen && agentMd && text !== undefined ? { persona: { inferred, name: chosen.name, agentMd, text, memoryDir: path.join(chosen.dir, "memory") } } : {}) };
+  return { manifest, skills, excludedSkills: excluded.map((e) => e.skill.name), ...(chosen && agentMd && text !== undefined ? { persona: { inferred, name: chosen.name, agentMd, text } } : {}) };
 }
 
 /** Persona directories under `roots` (first root wins on a repeated name): every `<root>/<name>/AGENT.md`. */

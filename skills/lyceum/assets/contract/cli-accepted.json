@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "ok": true,
+  "status": "accepted",
+  "home": "/h",
+  "project": "demo",
+  "run_id": "20261201T000000000Z-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "name": "login-12345678",
+  "mode": "solo",
+  "agent": "dev",
+  "state": "running",
+  "pid": 123,
+  "log": "/logs/run.log"
+}

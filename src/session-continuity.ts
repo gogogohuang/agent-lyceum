@@ -6,10 +6,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { sha256Of } from "./context-manifest.js";
 import type { Step } from "./format.js";
-import { cutUtf8, readFileCapped, readRegularFileCappedNoFollow } from "./fs-util.js";
+import { cutUtf8, readRegularFileCappedNoFollow } from "./fs-util.js";
 import { readMessageNoFollow, type Message } from "./mailbox.js";
 import { listAttempts, loadClaim } from "./message-store.js";
 import type { ErrorKind, Runtime } from "./schema.js";
+import { TASK_FILE_MAX } from "./task.js";
 
 /** At or above this share of the model's context window, the next mail starts a new session. */
 export const CONTEXT_LIMIT_PERCENT = 60;
@@ -31,7 +32,10 @@ export interface ShownSource {
 
 /** The session an agent's next mail continues. */
 export interface MailSession {
+  taskEpoch?: number;
+  stage?: string;
   session_id: string;
+  checkpoint?: {key:string; hash:string};
   runtime: Runtime;
   model?: string;
   /** Claude finds a session only from the directory it was started in. */
@@ -42,12 +46,13 @@ export interface MailSession {
   shown?: ShownSource[];
   context_tokens?: number;
   context_window?: number;
+  compacted?: true;
   /** The runtime could not continue it. */
   broken?: true;
 }
 
-export type HandoffReason = "context-limit" | "resume-failed" | "model-changed" | "workspace-changed" | "retry-fresh";
-export type FreshReason = "context-unknown" | "knowledge-changed" | "handoff-failed";
+export type HandoffReason = "context-compacted" | "context-limit" | "resume-failed" | "model-changed" | "workspace-changed" | "retry-fresh";
+export type FreshReason = "task-changed" | "stage-changed" | "context-unknown" | "knowledge-changed" | "handoff-failed";
 
 export interface SessionHandoff {
   agent: string;
@@ -108,6 +113,8 @@ export function mergeShown(a: readonly ShownSource[] = [], b: readonly ShownSour
 /** How the next invocation gets its session, for an agent whose mail may continue one. `repeat`: a retry or redo of the same mail. */
 export function planSession(i: {
   saved: MailSession | undefined;
+  taskEpoch?: number;
+  stage?: string;
   repeat: boolean;
   /** The agent's `resume` setting: may a repeat load a session at all? */
   resumeRepeats: boolean;
@@ -122,6 +129,9 @@ export function planSession(i: {
   if (!s) return { kind: "fresh" };
   // Checked first: a handoff repeats what the old session wrote, so it must not follow a withdrawn grant either.
   if (s.grants !== i.grants || !(s.shown ?? []).every((x) => (!x.root || i.roots.includes(x.root)) && stillThere(x))) return { kind: "fresh", reason: "knowledge-changed" };
+  if ((s.taskEpoch ?? 0) !== (i.taskEpoch ?? 0)) return { kind: "fresh", reason: "task-changed" };
+  if (s.stage !== i.stage) return { kind: "fresh", reason: "stage-changed" };
+  if (s.compacted) return { kind: "handoff", reason: "context-compacted" };
   if (s.broken) return { kind: "handoff", reason: "resume-failed" };
   if (s.runtime !== i.runtime || s.model !== i.model) return { kind: "handoff", reason: "model-changed" };
   if (s.cwd !== i.cwd) return { kind: "handoff", reason: "workspace-changed" };
@@ -152,13 +162,84 @@ const clip = (text: string, limit: number, file: string): string => {
 };
 const quote = (text: string): string => text.trim().replace(/&/g, "&amp;").replace(/</g, "&lt;");
 
+/** Recover limits beyond the excerpt, following the intent forms in checkpoint-index. */
+function taskLimits(text: string, cut: number, file: string): string {
+  function intent(raw: string, start: number): string {
+    if (start + raw.trimEnd().length <= cut) return "";
+    let data: Record<string, unknown>;
+    try {
+      data = JSON.parse(raw.trim());
+    } catch {
+      throw new Error(`handoff: ${file} has invalid intent JSON`);
+    }
+    const { allow, exclude, constraints, clarifications, decisions, assumptions, sources, dependencies, blockers, criteria } = data ?? {};
+    const limits = { allow, exclude, constraints, clarifications, decisions, assumptions, sources, dependencies, blockers };
+    if (Object.values(limits).some((xs) => xs !== undefined &&
+        (!Array.isArray(xs) || xs.some((x) => typeof x !== "string" || !x.trim()))) ||
+        !Array.isArray(criteria) || !criteria.length || criteria.some((c) =>
+          typeof c?.id !== "string" || !c.id.trim() || typeof c.expected !== "string" || !c.expected.trim()) ||
+        new Set(criteria.map((c) => c.id)).size !== criteria.length) {
+      throw new Error(`handoff: ${file} has invalid intent constraints or acceptance criteria`);
+    }
+    return JSON.stringify({ ...limits, criteria });
+  }
+  if (text.trimStart().startsWith("{")) return intent(text, 0);
+
+  const parts: string[] = [];
+
+  const lines = text.split(/(?<=\n)/);
+  const first = lines.findIndex((line) => line.trim());
+  let limitDepth = 0;
+  let isIntent = false;
+  let start = 0;
+  let offset = 0;
+  for (let n = 0; n < lines.length; n++) {
+    const line = lines[n]!.trim();
+    const heading = /^(#{1,6})\s+(.+)$/.exec(line);
+    const fence = /^(`{3,}|~{3,})(.*)$/.exec(line);
+    const from = n;
+    if (heading) {
+      const depth = heading[1]!.length;
+      const section = heading[2]!.replace(/#+$/, "").trim().replace(/[:：]$/, "").trim().toLowerCase();
+      const nextIntent = /^intent(?:\s+json)?$/.test(section);
+      // Nested headings inherit the limit section, but Intent contributes only its decoded limits.
+      if (limitDepth && (depth <= limitDepth || nextIntent || isIntent)) {
+        if (!isIntent && offset > cut) parts.push(text.slice(start, offset));
+        if (depth <= limitDepth) limitDepth = 0;
+        start = offset;
+      }
+      isIntent = nextIntent;
+      if (!limitDepth && /^(?:scope|assumptions|sources|dependency|dependencies|blockers?|依賴|依赖|阻塞|阻礙|阻碍|constraints|clarifications|decisions|決策|allow|exclude|acceptance(?: criteria)?|ac|範圍|范围|限制|允許|允许|排除|驗收(?:標準)?|验收(?:标准)?)$/.test(section)) {
+        limitDepth = depth;
+        start = offset;
+      }
+    } else if (fence) {
+      n++;
+      while (n < lines.length && !lines[n]!.trim().startsWith(fence[1]!)) n++;
+      if (n === lines.length) throw new Error(`handoff: ${file} has an unclosed fence; cannot recover limits`);
+      if (isIntent || (from === first && fence[2]!.trim().toLowerCase() === "json")) {
+        parts.push(intent(lines.slice(from + 1, n).join(""), offset + lines[from]!.length));
+      }
+    } else if (isIntent && line) {
+      while (n + 1 < lines.length && !/^\s*#{1,6}\s/.test(lines[n + 1]!)) n++;
+      parts.push(intent(lines.slice(from, n + 1).join(""), offset));
+    }
+    for (let j = from; j <= n; j++) offset += lines[j]!.length;
+  }
+  if (limitDepth && !isIntent && offset > cut) parts.push(text.slice(start));
+  return parts.join("\n");
+}
+
 /** Every mail of the run that `agent` sent, and every answer of the user it already handled; newest first. */
 function runMail(inboxRoot: string, agent: string, own: (m: Message) => boolean): { sent: Message[]; answers: Message[] } {
   const sent: Message[] = [];
   const answers: Message[] = [];
-  for (const box of fs.existsSync(inboxRoot) ? fs.readdirSync(inboxRoot) : []) {
-    for (const [dir, handled] of [[path.join(inboxRoot, box), false], [path.join(inboxRoot, box, "read"), true]] as const) {
-      if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) continue;
+  if (!fs.lstatSync(inboxRoot, { throwIfNoEntry: false })?.isDirectory()) return { sent, answers };
+  for (const box of fs.readdirSync(inboxRoot)) {
+    const mailbox = path.join(inboxRoot, box);
+    if (!fs.lstatSync(mailbox, { throwIfNoEntry: false })?.isDirectory()) continue;
+    for (const [dir, handled] of [[mailbox, false], [path.join(mailbox, "read"), true]] as const) {
+      if (handled && !fs.lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) continue;
       for (const f of fs.readdirSync(dir)) {
         if (!f.endsWith(".md")) continue;
         try {
@@ -195,6 +276,7 @@ export interface HandoffInput {
 }
 
 const WHY: Record<HandoffReason, string> = {
+  "context-compacted": "the runtime compacted the thread; recheck the task and current evidence",
   "context-limit": `its context reached ${CONTEXT_LIMIT_PERCENT}% of the model's window`,
   "resume-failed": "it could not be continued",
   "model-changed": "this wake-up runs on another model",
@@ -206,14 +288,29 @@ const WHY: Record<HandoffReason, string> = {
 export function handoffPrompt(i: HandoffInput): string {
   const docs = [path.join(i.runDir, "task.md")];
   const followups = path.join(i.runDir, "followups");
-  if (fs.existsSync(followups)) {
+  const dir = fs.lstatSync(followups, { throwIfNoEntry: false });
+  if (dir) {
+    if (!dir.isDirectory()) throw new Error("handoff: followups is not a real directory");
     docs.push(...fs.readdirSync(followups).filter((f) => /^\d+\.md$/.test(f)).sort((a, b) => parseInt(a, 10) - parseInt(b, 10)).map((f) => path.join(followups, f)));
   }
   const list = (rows: string[]) => (rows.length ? rows.join("\n") : "None recorded.");
+  let limitsRoom = TASK_BUDGET;
   const task = docs.map((f) => {
-    const got = readFileCapped(f, TASK_BUDGET);
-    if (!got) throw new Error(`handoff: ${path.basename(f)} is not readable`);
-    return `<task file="${f}">\n${quote(clip(got.text, TASK_BUDGET - 1, f))}\n</task>`;
+    // prepareTask may append a newline to a maximum-size input.
+    const got = fs.lstatSync(f, { throwIfNoEntry: false })?.isFile() ? readRegularFileCappedNoFollow(f, TASK_FILE_MAX + 1) : undefined;
+    if (!got?.ok) throw new Error(`handoff: ${path.basename(f)} is not readable`);
+    if (got.truncated) throw new Error(`handoff: ${f} exceeds the task size limit; cannot recover constraints`);
+    let excerpt = got.buf.toString("utf8");
+    let extra = "";
+    if (got.buf.length >= TASK_BUDGET) {
+      const prefix = cutUtf8(got.buf, TASK_BUDGET - 1).toString("utf8");
+      const limits = quote(taskLimits(excerpt, prefix.length, f));
+      excerpt = `${prefix}\n[cut; the rest is in ${f}]`;
+      if (limits) extra = `\nScope and acceptance criteria from this file:\n${limits}`;
+      limitsRoom -= Buffer.byteLength(extra);
+      if (limitsRoom < 0) throw new Error(`handoff: ${f} constraints and acceptance criteria exceed the handoff budget`);
+    }
+    return `<task file="${f}">\n${quote(excerpt)}${extra}\n</task>`;
   });
   const mail = runMail(i.inboxRoot, i.agent, i.ownMail ?? (() => true));
   let room = ANSWER_BUDGET;
@@ -245,17 +342,16 @@ export function handoffPrompt(i: HandoffInput): string {
     "## Your earlier reports (decisions, reasons, changes and open items; newest first)",
   ].join("\n");
   let text = head;
-  let left = 0;
-  for (const m of mail.sent) {
+  for (const [index, m] of mail.sent.entries()) {
     const block = `\n<report to="${m.meta.to}" type="${m.meta.type}" file="${m.file}">\n${quote(m.meta.subject)}\n${quote(clip(m.body, MAIL_BUDGET, m.file))}\n</report>`;
     if (Buffer.byteLength(text + block) > HANDOFF_BUDGET) {
-      left++;
-      continue;
+      // Keep a newest-first prefix so an older report cannot displace a later correction.
+      text += `\n${mail.sent.length - index} report(s) omitted. Read ${m.file} before you act (newest omitted report).`;
+      break;
     }
     text += block;
   }
   if (!mail.sent.length) text += "\nNone recorded.";
-  if (left) text += `\n${left} more report(s) are in ${i.inboxRoot}.`;
   return text;
 }
 
