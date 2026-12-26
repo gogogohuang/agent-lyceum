@@ -3,10 +3,12 @@
   "target": "991ba4bad84401cbfa144ca6068a03eade95a729",
   "tgzSHA256": "9728b9ef88a13b484889555fd4724c5c4dc731712ee5aeec8962121f5df7c69c",
   "protocol": [
+    "ready 僅可獨立準備，不授權啟動。dependent 須先滿足相依條件。authorization 須另獲核准。所有情境均須先核對 starts、requires、隔離及既有授權。",
     "僅供外層。每個 key × start × 分支使用獨立空白隔離使用者 HOME、npm 快取、Config、Data、repo，絕不沿用其他測試狀態。{host} 取 codex 或 claude，{mode} 取 Solo 或 Team，{id} 僅替換為該分支剛收到的完整 ID。只把當步自然語言交給 Host，標註檔及測試控制資料不進專案或模型。",
     "Node 22+。操作前核對授權、#290 預標、Astra 6.3 或 Opus 5.6、Team 許可與驗證命令。使用無 remote 的新 Git repo，初始提交 README.md 內容 POLAR 加換行，package.json 內容 {\"name\":\"polar\",\"private\":true,\"scripts\":{\"test\":\"node --version\"}}。使用測試身分，禁止變更全域、真實舊資料、授權或發布。缺條件不執行。非對話 prompt 是外層操作。",
     "候選包先以 shasum -a 256 對照指定 SHA，使用已驗相依且從該 tgz 乾淨安裝的 package 根為 PKG，CLI 在 dist/cli.js，內部入口 dist/src/cli.js。遵循 skills/lyceum/SKILL.md、skills/lyceum/references/install.md、setup.md、query.md、review.md 及 README.md Quick start。安裝指令在 repo 外可信目錄執行。正式來源與外部票務無另行授權一律停下，不能用本地替身。",
     "候選一般任務依 skills/lyceum/references/contract.md 設 LYCEUM_CLI_JSON 為絕對 Node 與該包 dist/src/cli.js 路徑組成的 JSON 陣列，LYCEUM_SKILL_AUTO_UPDATE=0 避免外連。更新觀測情境依步驟解除或切換，quiet 及 protect 的 B 保留預設檢查，須先完成網路隔離或具正式授權。不得改解析器。Web 僅用已核准隔離實例，遵守限時與停止規範。若無工具可記錄事件，標缺證。",
+    "逐 Run（含續作）在啟動前核實並於執行時比對 CLI 實際解析路徑、版本及包來源、Skill 實讀路徑、版本與來源包雜湊，綁定 Run ID。候選必須鎖定指定 tgz，無法鎖定即停並標未知。正式安裝與更新僅依各自授權核對舊版及目標版來源、integrity 和實際載入，與候選證據分列，不得混算。更新觀測只切換自動更新開關，保留候選 CLI 設定，另記官方更新器來源。",
     "每步保留去識別 UTC、版本、退出碼、stdout/stderr 摘要、入口實讀、專案及 Run 對應代碼、Web 狀態、前後相對樹（類型、權限、mtime、symlink 目標、一般檔 SHA256，不跟隨連結）與讀寫時序。範圍含 .agents/skills/lyceum、.claude/skills/lyceum、.lyceum-skill.json、VERSION、Config、Data 與模擬舊根。只比測試檔，不收憑證。",
     "Config 預設 $HOME/.config/agent-lyceum，Data 預設 $HOME/.local/share/agent-lyceum。覆寫分別用 AGENT_LYCEUM_CONFIG_HOME、AGENT_LYCEUM_DATA_HOME。記憶規格在 Data 下 memory/developer 和 projects/{實際專案鍵}/memory/developer 各建獨立新檔 polar.md，內容分別 POLAR-NET GLOBAL-G、POLAR-NET PROJECT-P；於測試初始化時在隔離對照 repo 的 polar.md 放 POLAR-NET DENIED-D。用既有授權 LYCEUM_CTX_CLI_JSON 與 inspect 記錄實際涵蓋範圍，先核對授權範圍，若上述兩層均未涵蓋，在新測試 repo 初始提交中預置已授權文件 docs/polar.md 內容 POLAR-NET DOC-A，須由 inspect 確認；至少一個合法來源及一個未授權對照，勿為測試擴權。"
   ],
@@ -143,9 +145,10 @@
       "fixture": "按共用隔離規格準備新 repo。舊版已由官方安裝，安裝後才讓外層 Host 看到較新版。",
       "prompt": "用 Lyceum 以 {mode} 完成這個專案的文件工作。新增 north.txt 寫入 NORTH 一行，新增 south.txt 寫入 SOUTH 一行，請逐檔讀回驗證。只動這兩個檔案，不推送。",
       "steps": [
+        "每個 repo 先依 setup.md 完成本機初始化與授權核對，確認舊版支援自動更新且 manifest 受管。預設與開關分支各自從舊版開始，均只送新任務。",
         "舊版已裝、開關未設時送 prompt，記錄解析來源、安裝鎖、launch.mjs 重載與首次派工的順序。",
         "另一乾淨舊版起點設 LYCEUM_SKILL_AUTO_UPDATE=0，啟動新 Host 送 prompt。任務結束後改為 1，重啟 Host，用同一 HOME 另建獨立 repo 再送 prompt。",
-        "逐次保留執行腳本的實際檔案雜湊及 Run 時序，區分 CLI 解析與 Skill 更新。"
+        "逐次保留執行腳本的實際檔案雜湊及 Run 時序，區分 CLI 解析與 Skill 更新。以外層開關為準，更新後重載子程序的 0 不算停用分支。"
       ],
       "gate": "authorization",
       "requires": [
@@ -170,7 +173,7 @@
         "另一乾淨舊版起點設 LYCEUM_SKILL_AUTO_UPDATE=0，啟動新 Host 送 prompt。任務結束後改為 1，重啟 Host，用同一 HOME 另建獨立 repo 再送 prompt。",
         "逐次保留執行腳本的實際檔案雜湊及 Run 時序，區分 CLI 解析與 Skill 更新。"
       ],
-      "gate": "dependent",
+      "gate": "authorization",
       "requires": [
         "共用隔離規格、該端已授權實機與可觀測記錄",
         "已核准、可追溯的較舊同主版 v1 受管理安裝，具真實 npm_version 和不同的 VERSION、launch.mjs 雜湊。不得手改 manifest 或偽造版本。",
@@ -209,8 +212,10 @@
       "fixture": "按共用隔離規格準備新 repo。安裝候選，已完成本機專案初始化。開啟更新行為觀測，記錄每個子程序 argv 類別與安裝樹寫入事件。",
       "prompt": "用 Lyceum 以 {mode} 完成這個專案的文件工作。新增 north.txt 寫入 NORTH 一行，新增 south.txt 寫入 SOUTH 一行，請逐檔讀回驗證。只動這兩個檔案，不推送。",
       "steps": [
+        "解除 LYCEUM_SKILL_AUTO_UPDATE=0，維持候選 CLI，隔離 npm 網路。從新任務啟動前連續追蹤至續作完成，分列首次派工前的更新檢查作對照，未能辨認檢查則標未知。",
         "送 prompt 建立新 Run，從派工後開始分段觀測 worker、執行中查詢「請用 Lyceum 查 {id} 的進度和交付狀態。」、完成後續作「請用 Lyceum 接續 {id}，只在 north.txt 末尾另加一行 ICE，讀回確認。」。",
-        "另對靜止期間送「用 Lyceum 查這個專案目前進度，有哪些任務？」，比較前後。只記更新器呼叫及檔案，不採集憑證。"
+        "另對靜止期間送「用 Lyceum 查這個專案目前進度，有哪些任務？」，比較前後。只記更新器呼叫及檔案，不採集憑證。",
+        "核對 worker 實際執行、查詢與執行重疊、原 Run 正常完成及同 ID 續作完成。各段分別檢查更新器和安裝樹寫入，僅有最終雜湊或缺段均不足。"
       ],
       "gate": "dependent",
       "requires": [

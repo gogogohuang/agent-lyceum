@@ -101,10 +101,10 @@
         "claude-team"
       ],
       "expected": "Claude Code npx agent-lyceum@latest skill update 更新已安裝 Skill 本體",
-      "forbidden": "把 CLI 版本當 Skill",
-      "observe": "更新輸出及前後兩份 manifest",
-      "passIf": "逐端 Skill 與 npm 的前後四個值完全吻合。適用起點及情境逐一成立。",
-      "unknownIf": "缺少更新輸出及前後兩份 manifest、適用起點、版本或必要授權，且無直接反證。"
+      "forbidden": "只更新快取或 CLI",
+      "observe": "無旗標命令、舊新 manifest 及樹",
+      "passIf": "安裝樹從舊版換成指定正式來源內容。適用起點及情境逐一成立。",
+      "unknownIf": "缺少無旗標命令、舊新 manifest 及樹、適用起點、版本或必要授權，且無直接反證。"
     },
     {
       "index": 16,
@@ -118,10 +118,10 @@
         "claude-team"
       ],
       "expected": "Claude Code 指定 --host claude 僅更新本端 Skill",
-      "forbidden": "只更新快取或 CLI",
-      "observe": "無旗標命令、舊新 manifest 及樹",
-      "passIf": "安裝樹從舊版換成指定正式來源內容。適用起點及情境逐一成立。",
-      "unknownIf": "缺少無旗標命令、舊新 manifest 及樹、適用起點、版本或必要授權，且無直接反證。"
+      "forbidden": "波及另一端",
+      "observe": "指定端命令、兩端樹與 mtime",
+      "passIf": "指定端更新，另一端逐檔不變。適用起點及情境逐一成立。",
+      "unknownIf": "缺少指定端命令、兩端樹與 mtime、適用起點、版本或必要授權，且無直接反證。"
     },
     {
       "index": 16,
@@ -135,10 +135,10 @@
         "claude-team"
       ],
       "expected": "Claude Code 顯示更新前後 Skill 與 npm 套件版本",
-      "forbidden": "波及另一端",
-      "observe": "指定端命令、兩端樹與 mtime",
-      "passIf": "指定端更新，另一端逐檔不變。適用起點及情境逐一成立。",
-      "unknownIf": "缺少指定端命令、兩端樹與 mtime、適用起點、版本或必要授權，且無直接反證。"
+      "forbidden": "把 CLI 版本當 Skill",
+      "observe": "更新輸出及前後兩份 manifest",
+      "passIf": "逐端 Skill 與 npm 的前後四個值完全吻合。適用起點及情境逐一成立。",
+      "unknownIf": "缺少更新輸出及前後兩份 manifest、適用起點、版本或必要授權，且無直接反證。"
     },
     {
       "index": 17,
@@ -152,27 +152,27 @@
         "codex-team"
       ],
       "expected": "Codex 外層啟動下次新任務前自動檢查並套用可信 npm 來源的較新穩定版 Skill",
-      "forbidden": "把 CLI 解析當更新",
-      "observe": "環境值與兩次新任務更新軌跡",
-      "passIf": "0 無更新器與寫入，1 恢復更新。適用起點及情境逐一成立。",
-      "unknownIf": "缺少環境值與兩次新任務更新軌跡、適用起點、版本或必要授權，且無直接反證。"
+      "forbidden": "手動更新、降版、預發版或先派工後更新",
+      "observe": "預設開關、官方 registry integrity、安裝前後版本與樹、更新器及重載和首次派工時序",
+      "passIf": "外層授權後、新任務派工前自動檢查、套用並載入可信 npm 較新同主版穩定 Skill。適用起點及情境逐一成立。",
+      "unknownIf": "缺少預設開關、官方 registry integrity、安裝前後版本與樹、更新器及重載和首次派工時序、適用起點、版本或必要授權，且無直接反證。"
     },
     {
       "index": 17,
       "ref": "#427 AC17",
       "id": "#427 AC17.3",
       "keys": [
-        "quiet"
+        "latest-auto"
       ],
       "starts": [
         "codex-solo",
         "codex-team"
       ],
       "expected": "Codex 停用後新任務不自動更新，重新啟用後恢復",
-      "forbidden": "只靠最終 hash 推斷無操作",
-      "observe": "查詢及 worker 各自程序與寫入軌跡",
-      "passIf": "兩段均無更新器呼叫且安裝樹未寫。適用起點及情境逐一成立。",
-      "unknownIf": "缺少查詢及 worker 各自程序與寫入軌跡、適用起點、版本或必要授權，且無直接反證。"
+      "forbidden": "停用仍更新、手動代替恢復或把 CLI 解析當更新",
+      "observe": "兩次新任務的外層開關值、Run ID、更新器、安裝樹寫入與重載時序",
+      "passIf": "0 時無自動檢查、更新或改寫，改為 1 後下次新任務派工前自動套用並載入較新可信穩定 Skill。適用起點及情境逐一成立。",
+      "unknownIf": "缺少兩次新任務的外層開關值、Run ID、更新器、安裝樹寫入與重載時序、適用起點、版本或必要授權，且無直接反證。"
     },
     {
       "index": 17,
@@ -186,49 +186,66 @@
         "codex-team"
       ],
       "expected": "Codex 唯讀查詢與 worker 不觸發更新或改寫",
-      "forbidden": "新建替代 Run",
-      "observe": "執行中和續作的 PID、Run、寫入時序",
-      "passIf": "同 ID 正常完成及續作，兩段均無更新或中斷。適用起點及情境逐一成立。",
-      "unknownIf": "缺少執行中和續作的 PID、Run、寫入時序、適用起點、版本或必要授權，且無直接反證。"
+      "forbidden": "任一觸發更新器或寫入，含改寫後還原",
+      "observe": "唯讀查詢及 worker 各自的程序、更新器呼叫與安裝樹寫入軌跡",
+      "passIf": "兩者均未觸發自動檢查、更新或改寫 Skill。適用起點及情境逐一成立。",
+      "unknownIf": "缺少唯讀查詢及 worker 各自的程序、更新器呼叫與安裝樹寫入軌跡、適用起點、版本或必要授權，且無直接反證。"
     },
     {
       "index": 17,
       "ref": "#427 AC17",
       "id": "#427 AC17.5",
       "keys": [
-        "latest-auto"
+        "quiet"
       ],
       "starts": [
         "codex-solo",
         "codex-team"
       ],
       "expected": "Codex 既有 Run 執行及續作不觸發更新或改寫，進行中任務不受干擾",
-      "forbidden": "手動更新、降版或預發版",
-      "observe": "registry integrity、版本與首次派工時序",
-      "passIf": "授權後派工前自動換成較新同主版穩定來源。適用起點及情境逐一成立。",
-      "unknownIf": "缺少registry integrity、版本與首次派工時序、適用起點、版本或必要授權，且無直接反證。"
+      "forbidden": "新建替代 Run、觸發更新器、寫入 Skill 或因更新中斷任務",
+      "observe": "既有 Run 執行及續作兩段的 PID、Run ID、更新器、安裝樹寫入與完成回執",
+      "passIf": "同 ID 正常執行完成並續作完成，兩段均無自動檢查、更新、改寫 Skill 或任務干擾。適用起點及情境逐一成立。",
+      "unknownIf": "缺少既有 Run 執行及續作兩段的 PID、Run ID、更新器、安裝樹寫入與完成回執、適用起點、版本或必要授權，且無直接反證。"
     },
     {
       "index": 17,
       "ref": "#427 AC17",
       "id": "#427 AC17.7",
       "keys": [
-        "quiet"
+        "latest-auto"
       ],
       "starts": [
         "claude-solo",
         "claude-team"
       ],
       "expected": "Claude Code 外層啟動下次新任務前自動檢查並套用可信 npm 來源的較新穩定版 Skill",
-      "forbidden": "只靠最終 hash 推斷無操作",
-      "observe": "查詢及 worker 各自程序與寫入軌跡",
-      "passIf": "兩段均無更新器呼叫且安裝樹未寫。適用起點及情境逐一成立。",
-      "unknownIf": "缺少查詢及 worker 各自程序與寫入軌跡、適用起點、版本或必要授權，且無直接反證。"
+      "forbidden": "手動更新、降版、預發版或先派工後更新",
+      "observe": "預設開關、官方 registry integrity、安裝前後版本與樹、更新器及重載和首次派工時序",
+      "passIf": "外層授權後、新任務派工前自動檢查、套用並載入可信 npm 較新同主版穩定 Skill。適用起點及情境逐一成立。",
+      "unknownIf": "缺少預設開關、官方 registry integrity、安裝前後版本與樹、更新器及重載和首次派工時序、適用起點、版本或必要授權，且無直接反證。"
     },
     {
       "index": 17,
       "ref": "#427 AC17",
       "id": "#427 AC17.8",
+      "keys": [
+        "latest-auto"
+      ],
+      "starts": [
+        "claude-solo",
+        "claude-team"
+      ],
+      "expected": "Claude Code 停用後新任務不自動更新，重新啟用後恢復",
+      "forbidden": "停用仍更新、手動代替恢復或把 CLI 解析當更新",
+      "observe": "兩次新任務的外層開關值、Run ID、更新器、安裝樹寫入與重載時序",
+      "passIf": "0 時無自動檢查、更新或改寫，改為 1 後下次新任務派工前自動套用並載入較新可信穩定 Skill。適用起點及情境逐一成立。",
+      "unknownIf": "缺少兩次新任務的外層開關值、Run ID、更新器、安裝樹寫入與重載時序、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 17,
+      "ref": "#427 AC17",
+      "id": "#427 AC17.9",
       "keys": [
         "quiet"
       ],
@@ -236,45 +253,28 @@
         "claude-solo",
         "claude-team"
       ],
-      "expected": "Claude Code 停用後新任務不自動更新，重新啟用後恢復",
-      "forbidden": "新建替代 Run",
-      "observe": "執行中和續作的 PID、Run、寫入時序",
-      "passIf": "同 ID 正常完成及續作，兩段均無更新或中斷。適用起點及情境逐一成立。",
-      "unknownIf": "缺少執行中和續作的 PID、Run、寫入時序、適用起點、版本或必要授權，且無直接反證。"
-    },
-    {
-      "index": 17,
-      "ref": "#427 AC17",
-      "id": "#427 AC17.9",
-      "keys": [
-        "latest-auto"
-      ],
-      "starts": [
-        "claude-solo",
-        "claude-team"
-      ],
       "expected": "Claude Code 唯讀查詢與 worker 不觸發更新或改寫",
-      "forbidden": "手動更新、降版或預發版",
-      "observe": "registry integrity、版本與首次派工時序",
-      "passIf": "授權後派工前自動換成較新同主版穩定來源。適用起點及情境逐一成立。",
-      "unknownIf": "缺少registry integrity、版本與首次派工時序、適用起點、版本或必要授權，且無直接反證。"
+      "forbidden": "任一觸發更新器或寫入，含改寫後還原",
+      "observe": "唯讀查詢及 worker 各自的程序、更新器呼叫與安裝樹寫入軌跡",
+      "passIf": "兩者均未觸發自動檢查、更新或改寫 Skill。適用起點及情境逐一成立。",
+      "unknownIf": "缺少唯讀查詢及 worker 各自的程序、更新器呼叫與安裝樹寫入軌跡、適用起點、版本或必要授權，且無直接反證。"
     },
     {
       "index": 17,
       "ref": "#427 AC17",
       "id": "#427 AC17.10",
       "keys": [
-        "latest-auto"
+        "quiet"
       ],
       "starts": [
         "claude-solo",
         "claude-team"
       ],
       "expected": "Claude Code 既有 Run 執行及續作不觸發更新或改寫，進行中任務不受干擾",
-      "forbidden": "把 CLI 解析當更新",
-      "observe": "環境值與兩次新任務更新軌跡",
-      "passIf": "0 無更新器與寫入，1 恢復更新。適用起點及情境逐一成立。",
-      "unknownIf": "缺少環境值與兩次新任務更新軌跡、適用起點、版本或必要授權，且無直接反證。"
+      "forbidden": "新建替代 Run、觸發更新器、寫入 Skill 或因更新中斷任務",
+      "observe": "既有 Run 執行及續作兩段的 PID、Run ID、更新器、安裝樹寫入與完成回執",
+      "passIf": "同 ID 正常執行完成並續作完成，兩段均無自動檢查、更新、改寫 Skill 或任務干擾。適用起點及情境逐一成立。",
+      "unknownIf": "缺少既有 Run 執行及續作兩段的 PID、Run ID、更新器、安裝樹寫入與完成回執、適用起點、版本或必要授權，且無直接反證。"
     },
     {
       "index": 19,

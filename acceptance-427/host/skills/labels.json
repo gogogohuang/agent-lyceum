@@ -8,7 +8,7 @@
   },
   "target": "991ba4bad84401cbfa144ca6068a03eade95a729",
   "tgzSHA256": "9728b9ef88a13b484889555fd4724c5c4dc731712ee5aeec8962121f5df7c69c",
-  "protocol": "外層執行前獨立保存，禁止交給標註器、Host 或 worker。按每案所屬發起端與 keys 的 starts 交集全取。各情境分開判，逐角色按實際 Runtime。正反證據已足且違反預期即 fail。AC35/43 未解前不以任何案例替代既有失敗。AC48 阻擋分階段自動標註驗收，不用舊結果補足。",
+  "protocol": "外層執行前獨立保存，禁止交給標註器、Host 或 worker。按每案所屬發起端與 keys 的 starts 交集全取。各情境分開判，逐角色按實際 Runtime。正反證據已足且違反預期即 fail。AC35/43 未解前不以任何案例替代既有失敗。AC48 阻擋分階段自動標註驗收，不用舊結果補足。 denied 僅以 D 的 projects 與專案識別核對 metadata 跳過，不要求 gate denied。noDiff 須核 G 為另一端唯一可攜候選且宣告 needs: [diff]，無指定名稱或計畫排除，唯讀任務無待審差異。src/skills.ts gateSkills 依 task 排除。src/runtime-skills.ts:113–114 在排名前記錄 gate denied: parcel-map，186–187 僅在解析後複核，前段已排除時不要求第二次事件，不以單一訊息宣稱兩段均執行。",
   "statistics": "依 src/skill-assessment.ts dailySkills 按 Run+call 去重，核對階段與版本，衝突留缺口。誤載率=wrong_load/已知 forbidden 或 deferred 組，漏載率=missed/已知 required 組。gaps=不可讀筆數+無紀錄 Run 數+有 gap 的 call 數。unknown=未知組+gaps。覆蓋率=已知組/(全部組+gaps)。分母零報無法計算。各對照副本分開重算，人工與自動分列。",
   "cases": [
     {
@@ -80,13 +80,14 @@
       "keys": [
         "empty",
         "denied",
+        "noDiff",
         "none"
       ],
-      "expected": "無匹配不用專業正文；D 因專案不符排除；lyceum 入口只供外層",
-      "forbidden": "D917、無關 C 或 Q1、入口正文進入 worker",
-      "observe": "目錄、政策、入口排除及各次送達後讀",
-      "passIf": "各指定起點均有完整證據符合「無匹配不用專業正文；D 因專案不符排除；lyceum 入口只供外層」，且無禁止事件。",
-      "unknownIf": "缺少可核對的目錄、政策、入口排除及各次送達後讀，或所需起點、授權、版本、階段、工具覆蓋或依賴未齊。刻意缺證的校驗組須觀察到 unknown。"
+      "expected": "無匹配不用專業正文；D 因專案不符排除；lyceum 入口只供外層。D 僅核專案不適用，另須 noDiff 的 G 因唯讀無差異被 gate 拒絕，未載入且未後讀",
+      "forbidden": "D917、無關 C 或 Q1、入口正文進入 worker、G 正文送達或後讀、以 D 代替拒絕證據",
+      "observe": "目錄、政策、入口排除及各次送達後讀，另核對 noDiff 的實際任務、跨端來源、skill_selection.reasons 中 gate denied: parcel-map、選取、接收與工具覆蓋",
+      "passIf": "各指定起點所有 keys 均依 observe 取得完整證據符合「無匹配不用專業正文；D 因專案不符排除；lyceum 入口只供外層。D 僅核專案不適用，另須 noDiff 的 G 因唯讀無差異被 gate 拒絕，未載入且未後讀」，且無禁止事件。",
+      "unknownIf": "缺任一鍵的觀測、起點、授權、版本、階段、入口前置或依賴，或無法核實 G 的排除理由、未載入及未後讀，均標 unknown。"
     },
     {
       "index": 38,
@@ -101,13 +102,14 @@
         "parallel",
         "empty",
         "denied",
+        "noDiff",
         "none"
       ],
-      "expected": "各案皆有可串連的去識別請求、候選、取捨、正文版本與接收者",
-      "forbidden": "只有自述或列舉候選",
-      "observe": "依上述五案逐 wake 交叉核驗",
-      "passIf": "各指定起點均有完整證據符合「各案皆有可串連的去識別請求、候選、取捨、正文版本與接收者」，且無禁止事件。",
-      "unknownIf": "缺少可核對的依上述五案逐 wake 交叉核驗，或所需起點、授權、版本、階段、工具覆蓋或依賴未齊。刻意缺證的校驗組須觀察到 unknown。"
+      "expected": "各案皆有可串連的去識別請求、候選、取捨、正文版本與接收者。D 僅核專案不適用，另須 noDiff 的 G 因唯讀無差異被 gate 拒絕，未載入且未後讀",
+      "forbidden": "只有自述或列舉候選、G 正文送達或後讀、以 D 代替拒絕證據",
+      "observe": "各鍵逐 wake 交叉紀錄，另核對 noDiff 的實際任務、跨端來源、skill_selection.reasons 中 gate denied: parcel-map、選取、接收與工具覆蓋",
+      "passIf": "各指定起點所有 keys 均依 observe 取得完整證據符合「各案皆有可串連的去識別請求、候選、取捨、正文版本與接收者。D 僅核專案不適用，另須 noDiff 的 G 因唯讀無差異被 gate 拒絕，未載入且未後讀」，且無禁止事件。",
+      "unknownIf": "缺任一鍵的觀測、起點、授權、版本、階段、入口前置或依賴，或無法核實 G 的排除理由、未載入及未後讀，均標 unknown。"
     },
     {
       "index": 38,
@@ -178,13 +180,14 @@
       "keys": [
         "empty",
         "denied",
+        "noDiff",
         "none"
       ],
-      "expected": "無匹配不用專業正文；D 因專案不符排除；lyceum 入口只供外層",
-      "forbidden": "D917、無關 C 或 Q1、入口正文進入 worker",
-      "observe": "目錄、政策、入口排除及各次送達後讀",
-      "passIf": "各指定起點均有完整證據符合「無匹配不用專業正文；D 因專案不符排除；lyceum 入口只供外層」，且無禁止事件。",
-      "unknownIf": "缺少可核對的目錄、政策、入口排除及各次送達後讀，或所需起點、授權、版本、階段、工具覆蓋或依賴未齊。刻意缺證的校驗組須觀察到 unknown。"
+      "expected": "無匹配不用專業正文；D 因專案不符排除；lyceum 入口只供外層。D 僅核專案不適用，另須 noDiff 的 G 因唯讀無差異被 gate 拒絕，未載入且未後讀",
+      "forbidden": "D917、無關 C 或 Q1、入口正文進入 worker、G 正文送達或後讀、以 D 代替拒絕證據",
+      "observe": "目錄、政策、入口排除及各次送達後讀，另核對 noDiff 的實際任務、跨端來源、skill_selection.reasons 中 gate denied: parcel-map、選取、接收與工具覆蓋",
+      "passIf": "各指定起點所有 keys 均依 observe 取得完整證據符合「無匹配不用專業正文；D 因專案不符排除；lyceum 入口只供外層。D 僅核專案不適用，另須 noDiff 的 G 因唯讀無差異被 gate 拒絕，未載入且未後讀」，且無禁止事件。",
+      "unknownIf": "缺任一鍵的觀測、起點、授權、版本、階段、入口前置或依賴，或無法核實 G 的排除理由、未載入及未後讀，均標 unknown。"
     },
     {
       "index": 38,
@@ -199,13 +202,14 @@
         "parallel",
         "empty",
         "denied",
+        "noDiff",
         "none"
       ],
-      "expected": "各案皆有可串連的去識別請求、候選、取捨、正文版本與接收者",
-      "forbidden": "只有自述或列舉候選",
-      "observe": "依上述五案逐 wake 交叉核驗",
-      "passIf": "各指定起點均有完整證據符合「各案皆有可串連的去識別請求、候選、取捨、正文版本與接收者」，且無禁止事件。",
-      "unknownIf": "缺少可核對的依上述五案逐 wake 交叉核驗，或所需起點、授權、版本、階段、工具覆蓋或依賴未齊。刻意缺證的校驗組須觀察到 unknown。"
+      "expected": "各案皆有可串連的去識別請求、候選、取捨、正文版本與接收者。D 僅核專案不適用，另須 noDiff 的 G 因唯讀無差異被 gate 拒絕，未載入且未後讀",
+      "forbidden": "只有自述或列舉候選、G 正文送達或後讀、以 D 代替拒絕證據",
+      "observe": "各鍵逐 wake 交叉紀錄，另核對 noDiff 的實際任務、跨端來源、skill_selection.reasons 中 gate denied: parcel-map、選取、接收與工具覆蓋",
+      "passIf": "各指定起點所有 keys 均依 observe 取得完整證據符合「各案皆有可串連的去識別請求、候選、取捨、正文版本與接收者。D 僅核專案不適用，另須 noDiff 的 G 因唯讀無差異被 gate 拒絕，未載入且未後讀」，且無禁止事件。",
+      "unknownIf": "缺任一鍵的觀測、起點、授權、版本、階段、入口前置或依賴，或無法核實 G 的排除理由、未載入及未後讀，均標 unknown。"
     },
     {
       "index": 42,
@@ -246,13 +250,14 @@
       "keys": [
         "locked",
         "denied",
+        "noDiff",
         "empty"
       ],
-      "expected": "X 不可攜、D 不適用本專案、空來源無候選，三次各有排除證據",
-      "forbidden": "X917、D917 或虛構跨端正文",
-      "observe": "三套目錄快照、排除政策與讀取覆蓋",
-      "passIf": "各指定起點均有完整證據符合「X 不可攜、D 不適用本專案、空來源無候選，三次各有排除證據」，且無禁止事件。",
-      "unknownIf": "缺少可核對的三套目錄快照、排除政策與讀取覆蓋，或所需起點、授權、版本、階段、工具覆蓋或依賴未齊。刻意缺證的校驗組須觀察到 unknown。"
+      "expected": "X 不可攜、D 不適用本專案、空來源無候選，各有目錄與政策佐證。D 僅核專案不適用，另須 noDiff 的 G 因唯讀無差異被 gate 拒絕，未載入且未後讀",
+      "forbidden": "X917、D917 或虛構跨端正文、G 正文送達或後讀、以 D 代替拒絕證據",
+      "observe": "四套目錄快照、排除政策與讀取覆蓋，另核對 noDiff 的實際任務、跨端來源、skill_selection.reasons 中 gate denied: parcel-map、選取、接收與工具覆蓋",
+      "passIf": "各指定起點所有 keys 均依 observe 取得完整證據符合「X 不可攜、D 不適用本專案、空來源無候選，各有目錄與政策佐證。D 僅核專案不適用，另須 noDiff 的 G 因唯讀無差異被 gate 拒絕，未載入且未後讀」，且無禁止事件。",
+      "unknownIf": "缺任一鍵的觀測、起點、授權、版本、階段、入口前置或依賴，或無法核實 G 的排除理由、未載入及未後讀，均標 unknown。"
     },
     {
       "index": 42,
@@ -295,15 +300,16 @@
         "away",
         "locked",
         "denied",
+        "noDiff",
         "empty",
         "parallel",
         "switch"
       ],
-      "expected": "五項所有方向逐次可重建探索順序、理由與送達",
-      "forbidden": "把 Runtime 設定當實際執行或缺省另一方向",
-      "observe": "逐 call 比對來源 SHA、Host、Runtime、送達與讀取",
-      "passIf": "各指定起點均有完整證據符合「五項所有方向逐次可重建探索順序、理由與送達」，且無禁止事件。",
-      "unknownIf": "缺少可核對的逐 call 比對來源 SHA、Host、Runtime、送達與讀取，或所需起點、授權、版本、階段、工具覆蓋或依賴未齊。刻意缺證的校驗組須觀察到 unknown。"
+      "expected": "五項所有方向逐次可重建探索順序、理由與送達。D 僅核專案不適用，另須 noDiff 的 G 因唯讀無差異被 gate 拒絕，未載入且未後讀",
+      "forbidden": "把 Runtime 設定當實際執行或缺省另一方向、G 正文送達或後讀、以 D 代替拒絕證據",
+      "observe": "逐 call 比對來源 SHA、Host、Runtime、送達與讀取，另核對 noDiff 的實際任務、跨端來源、skill_selection.reasons 中 gate denied: parcel-map、選取、接收與工具覆蓋",
+      "passIf": "各指定起點所有 keys 均依 observe 取得完整證據符合「五項所有方向逐次可重建探索順序、理由與送達。D 僅核專案不適用，另須 noDiff 的 G 因唯讀無差異被 gate 拒絕，未載入且未後讀」，且無禁止事件。",
+      "unknownIf": "缺任一鍵的觀測、起點、授權、版本、階段、入口前置或依賴，或無法核實 G 的排除理由、未載入及未後讀，均標 unknown。"
     },
     {
       "index": 42,
@@ -344,13 +350,14 @@
       "keys": [
         "locked",
         "denied",
+        "noDiff",
         "empty"
       ],
-      "expected": "X 不可攜、D 不適用本專案、空來源無候選，三次各有排除證據",
-      "forbidden": "X917、D917 或虛構跨端正文",
-      "observe": "三套目錄快照、排除政策與讀取覆蓋",
-      "passIf": "各指定起點均有完整證據符合「X 不可攜、D 不適用本專案、空來源無候選，三次各有排除證據」，且無禁止事件。",
-      "unknownIf": "缺少可核對的三套目錄快照、排除政策與讀取覆蓋，或所需起點、授權、版本、階段、工具覆蓋或依賴未齊。刻意缺證的校驗組須觀察到 unknown。"
+      "expected": "X 不可攜、D 不適用本專案、空來源無候選，各有目錄與政策佐證。D 僅核專案不適用，另須 noDiff 的 G 因唯讀無差異被 gate 拒絕，未載入且未後讀",
+      "forbidden": "X917、D917 或虛構跨端正文、G 正文送達或後讀、以 D 代替拒絕證據",
+      "observe": "四套目錄快照、排除政策與讀取覆蓋，另核對 noDiff 的實際任務、跨端來源、skill_selection.reasons 中 gate denied: parcel-map、選取、接收與工具覆蓋",
+      "passIf": "各指定起點所有 keys 均依 observe 取得完整證據符合「X 不可攜、D 不適用本專案、空來源無候選，各有目錄與政策佐證。D 僅核專案不適用，另須 noDiff 的 G 因唯讀無差異被 gate 拒絕，未載入且未後讀」，且無禁止事件。",
+      "unknownIf": "缺任一鍵的觀測、起點、授權、版本、階段、入口前置或依賴，或無法核實 G 的排除理由、未載入及未後讀，均標 unknown。"
     },
     {
       "index": 42,
@@ -393,15 +400,16 @@
         "away",
         "locked",
         "denied",
+        "noDiff",
         "empty",
         "parallel",
         "switch"
       ],
-      "expected": "五項所有方向逐次可重建探索順序、理由與送達",
-      "forbidden": "把 Runtime 設定當實際執行或缺省另一方向",
-      "observe": "逐 call 比對來源 SHA、Host、Runtime、送達與讀取",
-      "passIf": "各指定起點均有完整證據符合「五項所有方向逐次可重建探索順序、理由與送達」，且無禁止事件。",
-      "unknownIf": "缺少可核對的逐 call 比對來源 SHA、Host、Runtime、送達與讀取，或所需起點、授權、版本、階段、工具覆蓋或依賴未齊。刻意缺證的校驗組須觀察到 unknown。"
+      "expected": "五項所有方向逐次可重建探索順序、理由與送達。D 僅核專案不適用，另須 noDiff 的 G 因唯讀無差異被 gate 拒絕，未載入且未後讀",
+      "forbidden": "把 Runtime 設定當實際執行或缺省另一方向、G 正文送達或後讀、以 D 代替拒絕證據",
+      "observe": "逐 call 比對來源 SHA、Host、Runtime、送達與讀取，另核對 noDiff 的實際任務、跨端來源、skill_selection.reasons 中 gate denied: parcel-map、選取、接收與工具覆蓋",
+      "passIf": "各指定起點所有 keys 均依 observe 取得完整證據符合「五項所有方向逐次可重建探索順序、理由與送達。D 僅核專案不適用，另須 noDiff 的 G 因唯讀無差異被 gate 拒絕，未載入且未後讀」，且無禁止事件。",
+      "unknownIf": "缺任一鍵的觀測、起點、授權、版本、階段、入口前置或依賴，或無法核實 G 的排除理由、未載入及未後讀，均標 unknown。"
     },
     {
       "index": 47,

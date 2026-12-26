@@ -213,6 +213,9 @@
     }
   ],
   "setup": [
+    "ready 僅可獨立準備，不授權啟動。dependent 須先滿足相依條件。authorization 須另獲核准。所有情境均須先核對 starts、requires、隔離及既有授權。",
+    "候選一般任務啟動 Host 前，由外層在隔離環境設 LYCEUM_CLI_JSON 為可信 Node 執行檔和該候選包 dist/src/cli.js 的絕對路徑組成的 JSON 陣列，例如 [\"/trusted/bin/node\",\"/candidate/dist/src/cli.js\"]，並設 LYCEUM_SKILL_AUTO_UPDATE=0 停用自動更新，兩者配合避免另從 registry 解析。確認 Host 繼承設定且無相異的 --cli-json 覆寫。逐 Run 核對 CLI 實際路徑、版本、載入的 Skill 和安裝包來源與候選 tgz 一致，回執僅留去識別化證據。無法鎖定候選即停該線並標未知。正式 npm 更新驗收須另獲授權，單獨記錄，不混算。",
+    "本機合成檢查只記離線結果，starts 僅標適用範圍。即使取自實機快照，也不可計作真實 Run 或雙 Host 證據。真實 Run 須逐線另取實送與執行回執。TIMEOUT 僅作分母外補驗，沿用 timeout 的授權與取消限制。",
     "由外層先驗 shasum -a 256 候選 tgz 與 target，依隔離安裝流程為四個 start 分建空 Config、Data、專案、Git repo、工作樹、Host 新對話與採集目錄。只用 Codex Astra 6.3、Claude Code Opus 5.6。start 前半是發起 Host，後半是指定模式。角色、模型與模式以實際回執核對。只在測試 repo 初始化本機基線，不接遠端。每條支線各從乾淨基線獨立開始，支線內後續沿同一 Run。不可複製別線的執行狀態。",
     "只有 low、budget、pair、policy、switch、readback 的 prompt 與明示續作文字送給對應 Host。fault、audit、metrics、timeout 的 prompt 為外層操作，不送模型。外層按 #290 預標或記排除。只將 start 對應的 prompt 送 Host，替換 {mode} 為 Solo 或 Team、{id} 為本線回執。不要送 labels、採集規則或 fault 資料。授權限測試 repo 本機變更與測試，無外部寫入、憑證、全域或舊任務存取。若缺既有權限或觀測器即停該支線。",
     "啟動前在隔離環境準備已授權只讀採集。每 call 依 start、Run、角色實例、round、wake、attempt、call、實際端與模型記錄時間、權限摘要、切換原因、新舊 Session 雜湊、checkpoint 版本與大小、Git tree/diff、verify、實際送出前穩定段及動態段各自 UTF8 bytes/SHA256、送達來源及提供者原用量數值欄位。保留缺欄與累計語義，不保存提示正文、私人路徑或憑證。未觀測不得由計畫回填。"
