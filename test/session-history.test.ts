@@ -95,3 +95,60 @@ it("separates the first rotated call from later calls on the same instance and t
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+function historyFor(events: object[]) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "history-"));
+  try {
+    fs.writeFileSync(path.join(dir, "log.jsonl"), events.map((event) => JSON.stringify(event)).join("\n"));
+    return sessionHistory(dir);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const plan = { agent: "dev", attempt: "a", event: "session_plan", runtime: "codex", decision: "resume" };
+const result = {
+  agent: "dev", attempt: "a", event: "session_result", ok: true, calls: 1, session: "b".repeat(64),
+  model: "fixture", model_source: "runtime", cache_phase: "resume",
+  usage: { inputTokens: 8, cacheReadTokens: 2, cacheWriteTokens: 0, outputTokens: 3 },
+};
+
+it("counts failed work, its retry and another instance once each despite identical usage and replays", () => {
+  const failed = { ...result, ok: false };
+  const report = historyFor([
+    plan, failed, failed,
+    { ...plan, attempt: "b" }, { ...result, attempt: "b" },
+    { ...plan, agent: "dev--2" }, { ...result, agent: "dev--2" },
+  ]);
+  expect(report.timeline.map((r) => [r.agent, r.attempt, r.completed, r.usage])).toEqual([
+    ["dev", "a", false, result.usage],
+    ["dev", "b", true, result.usage],
+    ["dev--2", "a", true, result.usage],
+  ]);
+  expect(report.incomplete).toBe(false);
+  expect(report.cache.reduce((sum, g) => sum + (g.input ?? 0), 0)).toBe(30);
+  expect(report.cache.reduce((sum, g) => sum + (g.read ?? 0), 0)).toBe(6);
+});
+
+it("keeps conflicting result evidence unknown through replays regardless of phase or order", () => {
+  for (const phase of [undefined, "other"]) {
+    const conflict = { ...result, phase, model: "different", usage: { ...result.usage, cacheReadTokens: 7 } };
+    for (const copies of [[result, conflict, result], [conflict, result, conflict]]) {
+      const report = historyFor([plan, ...copies]);
+      expect(report.incomplete).toBe(true);
+      expect(report.timeline).toHaveLength(1);
+      expect(report.timeline[0]?.model).toBe("unknown");
+      expect(report.timeline[0]?.usage).toEqual({ inputTokens: 8, cacheWriteTokens: 0, outputTokens: 3 });
+      expect(report.cache.some((g) => typeof g.rate === "number")).toBe(false);
+    }
+  }
+});
+
+it("distinguishes zero from missing usage and never constructs a cache rate from partial snapshots", () => {
+  const input = { ...result, usage: { inputTokens: 8, outputTokens: 0 } };
+  const read = { ...result, phase: "other", usage: { cacheReadTokens: 2, outputTokens: 0 } };
+  expect(historyFor([plan, input]).timeline[0]?.usage).toEqual(input.usage);
+  const report = historyFor([plan, input, read]);
+  expect(report.timeline[0]?.usage).toEqual({ outputTokens: 0 });
+  expect(report.cache.some((g) => typeof g.rate === "number")).toBe(false);
+});

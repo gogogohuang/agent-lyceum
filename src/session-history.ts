@@ -71,8 +71,11 @@ export function sessionHistory(dir: string) {
         continue;
       }
       const key = agent + "/" + attempt;
-      const event = key + "/" + e.event + "/" + label(e.phase) + "/" + (e.event === "prompt_prefix" ? e.call : "");
-      if (seen.has(event)) continue;
+      const event = e.event === "session_result"
+        ? key + "/session_result"
+        : key + "/" + e.event + "/" + label(e.phase) + "/" + (e.event === "prompt_prefix" ? e.call : "");
+      const repeated = seen.has(event);
+      if (repeated && e.event !== "session_result") continue;
       seen.add(event);
       const row: Row = rows.get(key) ?? {
         agent,
@@ -119,18 +122,26 @@ export function sessionHistory(dir: string) {
         row.before = count(e.budget?.tokens);
         row.projected = count(e.budget?.projected);
       } else if (e.event === "session_result") {
-        row.after = count(e.context_tokens);
-        row.window = count(e.context_window);
-        row.session = short(e.session);
-        row.completed = typeof e.ok === "boolean" ? e.ok : null;
-        row.calls = count(e.calls);
-        row.model = label(e.model);
-        row.modelSource = label(e.model_source);
-        row.phase = label(e.cache_phase);
-        row.accounting = label(e.accounting);
-        for (const key of ["inputTokens", "cacheReadTokens", "cacheWriteTokens", "outputTokens"] as const) {
-          const n = count(e.usage?.[key]);
-          if (n !== null) row.usage[key] = n;
+        // Results are attempt snapshots. Keep only evidence shared by all copies,
+        // so a later replay cannot restore a disputed value or splice partial totals.
+        function agree<T>(prior: T, next: T, unknown: T): T {
+          if (!repeated || prior === next) return next;
+          incomplete = true;
+          return unknown;
+        }
+        row.after = agree(row.after, count(e.context_tokens), null);
+        row.window = agree(row.window, count(e.context_window), null);
+        row.session = agree(row.session, short(e.session), null);
+        row.completed = agree(row.completed, typeof e.ok === "boolean" ? e.ok : null, null);
+        row.calls = agree(row.calls, count(e.calls), null);
+        row.model = agree(row.model, label(e.model), "unknown");
+        row.modelSource = agree(row.modelSource, label(e.model_source), "unknown");
+        row.phase = agree(row.phase, label(e.cache_phase), "unknown");
+        row.accounting = agree(row.accounting, label(e.accounting), "unknown");
+        for (const field of ["inputTokens", "cacheReadTokens", "cacheWriteTokens", "outputTokens"] as const) {
+          const n = agree(row.usage[field] ?? null, count(e.usage?.[field]), null);
+          if (n === null) delete row.usage[field];
+          else row.usage[field] = n;
         }
       } else if (e.event === "session_checkpoint_check") row.recovery = label(e.validity);
       else row.checkpointBytes = count(e.bytes);

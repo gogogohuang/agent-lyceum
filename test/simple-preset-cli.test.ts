@@ -113,3 +113,60 @@ it("requires runtime consent for default initialization and writes only v1 data"
   expect(result.name).toMatch(/^repo-[a-f0-9]{24}$/);
   expect(snapshot(home).map(([file]) => file)).toEqual(["access.json", "projects/" + result.name + "/registration.json"]);
 }, 15000);
+
+it.each(["custom", "default", "unset"])("isolates v1 setup and queries with legacy Home %s", source => {
+  const defaultHome = path.join(root, "agent-lyceum-config");
+  const legacy = source === "custom" ? path.join(root, "old-home") : defaultHome;
+  const oldHomes = [...new Set([defaultHome, legacy])];
+  const config = path.join(root, "missing-config");
+  const isolated = {
+    ...env, AGENT_LYCEUM_DATA_HOME: home, AGENT_LYCEUM_CONFIG_HOME: config,
+    ...(source === "unset" ? {} : { AGENT_LYCEUM_HOME: legacy }),
+  };
+  const markers = {
+    "team.yaml": "runtime_access: require-read-isolation\n",
+    "agents/developer.md": "legacy-developer",
+    "projects/legacy-demo/project.yaml": `dir: ${JSON.stringify(repo)}\n`,
+    "projects/legacy-demo/runs/old/run.json": '{"name":"legacy-run"}',
+    "projects/legacy-demo/evals/old/eval.json": '{"name":"legacy-eval"}',
+    "projects/legacy-demo/memory/old.md": "legacy-memory",
+  };
+  for (const dir of oldHomes) {
+    for (const [file, content] of Object.entries(markers)) {
+      const target = path.join(dir, file);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, content);
+    }
+  }
+  const legacyState = () => oldHomes.map(dir => ({
+    entries: fs.readdirSync(dir, { recursive: true, encoding: "utf8" }).sort(),
+    files: snapshot(dir),
+  }));
+  const before = legacyState();
+  function run(args: string[], code = 0) {
+    expect(fs.existsSync(config)).toBe(false);
+    const r = spawnSync(process.execPath, [...cli.slice(1), ...args, "--json"], {
+      cwd: repo, env: isolated, encoding: "utf8", timeout: 15000,
+    });
+    expect(legacyState()).toEqual(before);
+    expect(fs.existsSync(config)).toBe(false);
+    expect(r.status, r.stderr + r.stdout).toBe(code);
+    expect(r.stdout).not.toContain("legacy-");
+    return JSON.parse(r.stdout);
+  }
+
+  const init = ["init", "--accept-runtime-access"];
+  const result = run(init);
+  expect(result.name).toMatch(/^repo-[a-f0-9]{24}$/);
+  const registration = `projects/${result.name}/registration.json`;
+  expect(result).toMatchObject({ accepted: true, config: path.join(home, registration) });
+  const data = snapshot(home);
+  expect(data.map(([file]) => file)).toEqual(["access.json", registration]);
+  expect(JSON.parse(data[1][1])).toMatchObject({ version: 1, dir: repo, developer: "codex" });
+  expect(JSON.stringify(data)).not.toContain("legacy-");
+
+  expect(run(init, 1).error.code).toBe("ambiguous_project");
+  expect(snapshot(home)).toEqual(data);
+  expect(run(["init", "--dry-run"])).toMatchObject({ home, registered: result.name });
+  expect(snapshot(home)).toEqual(data);
+}, 45000);

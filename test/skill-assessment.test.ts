@@ -208,3 +208,101 @@ it("counts missing request hashes per unknown finding and excludes proven loads"
   expect(r.coverage).toBe(1 / 3);
   expect(r.missed).toEqual({ errors: 0, denominator: 1, rate: 0 });
 });
+
+// The annotator sees only these inputs and the catalogue.
+const stages = ["改善登入頁效能", "改善登入頁效能，追蹤確認慢查詢"];
+// Hand-written answers. Never pass them to predictSkills or derive them from its output.
+const baseline = [
+  [
+    { mode: "forbidden", ids: ["skill:layout"] },
+    { mode: "deferred", ids: ["skill:sql-a", "skill:sql-b"] },
+  ],
+  [
+    { mode: "forbidden", ids: ["skill:layout"] },
+    { mode: "required", ids: ["skill:sql-a", "skill:sql-b"] },
+  ],
+];
+type Load = { skill?: string; lookup?: string; opaque?: boolean };
+type Injection = {
+  name: string;
+  loads: [Load, Load];
+  // Per stage: [layout, SQL group].
+  verdicts: string[][];
+  wrong: [number, number];
+  missed: [number, number];
+  unknown: number;
+};
+const injections: Injection[] = [
+  { name: "correct", loads: [{}, { skill: "sql-a" }], verdicts: [["allowed", "allowed"], ["allowed", "satisfied"]], wrong: [0, 3], missed: [0, 1], unknown: 0 },
+  { name: "equivalent", loads: [{}, { skill: "sql-b" }], verdicts: [["allowed", "allowed"], ["allowed", "satisfied"]], wrong: [0, 3], missed: [0, 1], unknown: 0 },
+  { name: "equivalent by lookup", loads: [{}, { lookup: "sql-b" }], verdicts: [["allowed", "allowed"], ["allowed", "satisfied"]], wrong: [0, 3], missed: [0, 1], unknown: 0 },
+  { name: "omitted", loads: [{}, {}], verdicts: [["allowed", "allowed"], ["allowed", "missed"]], wrong: [0, 3], missed: [1, 1], unknown: 0 },
+  { name: "forbidden load", loads: [{ skill: "layout" }, { skill: "sql-a" }], verdicts: [["wrong_load", "allowed"], ["allowed", "satisfied"]], wrong: [1, 3], missed: [0, 1], unknown: 0 },
+  { name: "early load does not cover the later stage", loads: [{ skill: "sql-a" }, {}], verdicts: [["allowed", "wrong_load"], ["allowed", "missed"]], wrong: [1, 3], missed: [1, 1], unknown: 0 },
+  { name: "unproven", loads: [{}, { opaque: true }], verdicts: [["allowed", "allowed"], ["unknown", "unknown"]], wrong: [0, 2], missed: [0, 0], unknown: 2 },
+];
+const ratio = ([errors, denominator]: [number, number]) => ({ errors, denominator, rate: denominator ? errors / denominator : null });
+function inject(loads: Load[]) {
+  return loads.map(({ skill, lookup, opaque }, i) => {
+    const plan = predictSkills("developer", stages[i]!, catalogue);
+    const row = example(String(i + 1), plan, skill ?? "", opaque);
+    if (lookup) {
+      Object.assign(row.runtime_lookups, {
+        events: [{ sources: [{ id: "skill:" + lookup, scope: "project", version: "f".repeat(64), returned: "full", authorized: true }] }],
+      });
+      row.skill_assessment = assessSkills(row, plan);
+    }
+    return row;
+  });
+}
+
+it.each(injections)("matches the independent baseline across stages: $name", ({ loads, verdicts, wrong, missed, unknown }) => {
+  const r = dailySkills([{ id: "r", rows: inject(loads), unreadable: 0 }]);
+  expect(r.cases.map((c) => c.expected!.map(({ mode, ids }) => ({ mode, ids })))).toEqual(baseline);
+  expect(r.cases.map((c) => c.findings.map((f) => f.result))).toEqual(verdicts);
+  r.cases.forEach((c, i) => {
+    const { skill, lookup } = loads[i]!;
+    const proof = skill
+      ? [{ id: "skill:" + skill, scope: "project", version: "e".repeat(64) }]
+      : lookup
+        ? [{ id: "skill:" + lookup, scope: "project", version: "f".repeat(64) }]
+        : [];
+    expect(c.findings.flatMap((f) => f.evidence)).toEqual(proof);
+    expect([...c.sent, ...c.lookups].map(({ id, scope, version }) => ({ id, scope, version }))).toEqual(proof);
+  });
+  expect(r.wrong_load).toEqual(ratio(wrong));
+  expect(r.missed).toEqual(ratio(missed));
+  expect(r.unknown).toBe(unknown);
+  expect(r.coverage).toBe((4 - unknown) / 4);
+});
+
+it("reconciles the summary with case evidence across runs, repeated calls and gaps", () => {
+  const records = injections.map(({ name, loads }) => {
+    const rows = inject(loads);
+    return { id: name, rows: [...rows, ...rows], unreadable: 0 };
+  });
+  const r = dailySkills([...records, { id: "gap", rows: [], unreadable: 1 }]);
+  expect(r.cases).toHaveLength(14);
+
+  // Recount from the returned cases using baseline modes, not the modes reported by the annotator.
+  const recount = { wrong: [0, 0] as [number, number], missed: [0, 0] as [number, number], unknown: 0 };
+  for (const c of r.cases) {
+    c.findings.forEach((f, i) => {
+      if (f.result === "unknown") {
+        recount.unknown++;
+        return;
+      }
+      const required = baseline[Number(c.call) - 1]![i]!.mode === "required";
+      const tally = required ? recount.missed : recount.wrong;
+      tally[1]++;
+      if (f.result === (required ? "missed" : "wrong_load")) tally[0]++;
+    });
+  }
+  expect(recount).toEqual({ wrong: [2, 20], missed: [2, 6], unknown: 2 });
+  expect(r.wrong_load).toEqual(ratio(recount.wrong));
+  expect(r.missed).toEqual(ratio(recount.missed));
+  // Two unknown findings, one unreadable record and one run without records.
+  expect(r.unknown).toBe(4);
+  expect(r.unknownReasons).toEqual({ "unreadable record": 1, "missing records": 1, "lookup coverage not reported": 2 });
+  expect(r.coverage).toBe(26 / 30);
+});
