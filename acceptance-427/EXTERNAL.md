@@ -6,24 +6,23 @@
 
 四份分表（install、recovery、selection、skills）的共同 target 為 `991ba4b`，完整 tree 為 `2795e42a51a0fdb293ef5d3a2d988f85940224f7`。未在頂層列出 tree 的分表也適用此版本。
 
-**最新安裝回執**　monitor.json（SHA256 前綴 `b3bf8d88`）的 pack-clean 原文如下。
+**第 43 輪後差異**　a658744 對照 388108d，install、selection、recovery 分別補 27、41、25 案 basis。四表判定、來源不變，新增完整 AC 0。本輪僅對帳，未追加獨審。monitor.json（SHA256 前綴 `2be7c489`）與七份新 JSON 實算摘要見 `selection.json` 的 increment.localSHA256。以下更新優先於舊快照。AC48 四審均退回，未合入，無續作權限。35/43、55 限制見原 Run。
 
-> 8/8 initial isolated candidate installation commands exit 0, single and both, entry hashes identical. Pending actual Host trigger and reinstall. No AC credit yet.
+**外層先取既有證據**　沿用八組初裝和相同重裝，不重做。依 profile、stage 取自然首次入口、重啟後新會話、CLI 與 Skill 實讀版本、首務及交付紀錄。核對原始事件與包本體雜湊，缺證保留未知。另補同版完整 CI、58/62 實機、TIMEOUT 實效與恢復，依下方預標只補授權缺口。
 
-單端及雙端初次隔離安裝均已收件，入口雜湊一致。沿用各起點原回執，不重做初裝。實際 Host 觸發及重裝仍待驗，未新增 AC 通過。
-
-**前次交接差異**　monitor.json SHA256 `1f011d973a58466cc3c8cd47c5a6e7c925a59964d9e6c64e82f9e223372bb1bd`。本次回執取代四表內過期的待補描述，保留 89421f4 的判定。AC48 兩次獨審均退回，已達上限，未整合。AC55.4 的修改保留已有佐證，仍缺未重派、未重放證據。
-
-- 依 npm991，991ba4b 在 macOS 的 npm run typecheck、npm run lint、npm test 均 exit 0。npm test 共 336 檔，5711 通過、0 失敗、1 跳過，362.56 秒。三份輸出摘要見 npm991.commands。與先前直接 Vitest 分列，不重複計數。仍缺同版 Linux real-fd，請補既有或獲准的 Linux 回執。0040681 三命令與 b501e82 CI 51942048443 不代用。991ba4b 僅查既有審查結論與版本綁定。
-- 外層 tgz991 回傳 991ba4b 候選包 SHA256 `9728b9ef88a13b484889555fd4724c5c4dc731712ee5aeec8962121f5df7c69c`。本工作樹僅核對四份輸入與回傳值一致，未取得包本體實算。已收 0.84.0 的 432 檔一致、路由、專案 Skill 試裝檢查移除成功及 Config/Data 標記保留紀錄。外層在每個起點安裝前執行 `shasum -a 256 "$TGZ"`，回交實算值與來源提交、清單、路由及實際執行路徑對照，不符即停。991 Skill 為 RC，受管理更新拒絕 RC 的紀錄不能當成穩定升級成功。
-- 雙 Host 仍缺 Codex Astra 6.3、Claude Code Opus 5.6 同版實機逐案回執。請依下表回交實際觸發、行為、diff 與判定。
+- `427-pack-clean-991ba4.json` 的 24 筆 stage 均 exit 0。Claude 12 筆均有 launchMarker 和 resolveReceipt，claude-solo-single 含 statuscheck。Codex 12 筆均無 launchMarker，僅 codex-solo-single 的 first 及 codex-team-both 的 reloaded 有 resolve。首輪、重載各缺五組 resolve，重載缺口較首輪多 codex-solo-single、少 codex-team-both。
+- `427-entryonly-991ba4.json` 另五筆 exit 0，恰對應重載缺口。重裝後明示讀 SKILL.md 再 project.resolve 得 not_registered，無法補自然首觸。兩檔共 29 個相異事件摘要，原始事件和 tgz 雜湊均為外層回傳，未取得本體重算。
+- 依 npm991，991ba4b 在 macOS 的 npm run typecheck、npm run lint、npm test 均 exit 0。npm test 共 336 檔，5711 通過、0 失敗、1 跳過，362.56 秒。三份輸出摘要見 npm991.commands。與先前直接 Vitest 分列，不重複計數。同版 Linux arm64 定向 memory-retrieval-fs.test.ts 含 real-fd，28/0/0，未證完整 CI。fault 101、metrics 56 為既有同版 Vitest 子集，不另加總，不能證明 58/62 實機。0040681 三命令與 b501e82 CI 51942048443 不代用。991ba4b 僅查既有審查結論與版本綁定。
+- 外層 tgz991 回傳 991ba4b 候選包 SHA256 `9728b9ef88a13b484889555fd4724c5c4dc731712ee5aeec8962121f5df7c69c`。本工作樹僅核對四份輸入與回傳值一致，未取得包本體實算。已收 0.84.0 的 432 檔一致、路由、專案 Skill 試裝檢查移除成功及 Config/Data 標記保留紀錄。外層先取各起點既有驗包紀錄，新起點安裝前才執行 `shasum -a 256 "$TGZ"`，回交實算值與來源提交、清單、路由及實際執行路徑對照，不符即停。991 Skill 為 RC，受管理更新拒絕 RC 的紀錄不能當成穩定升級成功。
+- 雙 Host 仍缺完整的 Codex Astra 6.3、Claude Code Opus 5.6 同版實機逐案回執。請依下表回交實際觸發、行為、diff 與判定。
 
 - AC38.1–12、42.1–12、47.1–12。各端先無 Config、無外部 Skill 驗內建，再驗 Host 與專案同名、無匹配、拒讀、入口排除。雙向各作發起與執行端，含僅遠端可攜、不可攜、兩端皆無、平行、fallback 切換及切回。逐 wake 提供探索順序、理由、Runtime、來源與正文雜湊、實際注入和後讀、無舊內容或重派證明。自然語言同義異詞、同詞異意、暫緩到補載、越界指示都需預標時點與人工逐案 Eval 對照，附任務範圍、實際 diff、行為和工具覆蓋。
+- 427-team991-usage43.json 僅計第 43 輪快照內 43 個相異已完成 attempt，Lead 5,265,947、開發成員 22,287,841、審查 6,530,658，共 34,084,446 tokens。Codex 快取寫入未知，重試與重工不可另加，無法單拆者標未知。未含外層監控，與下方 AC48 原 Run 分列。
 - Eval 已收 recovery.json 的歷史 46 筆與另列自用 Run 去重小計，085a 與 2bc5 重疊部分只計一次。991 審查快取寫入未知。缺監控用量及可比的已完成前案，無法計算整體節省。僅補現有可比前後樣本，按主對話、監控、Lead、成員、審查、重試、重工分層去重，列總輸入、未快取輸入、快取讀寫、輸出、總 Token、差量與百分比、額度另列。誤載漏載分列次數、分母、比率與 unknown 原因。缺基準或欄位標未知，勿重跑湊數。
 
 ### 外層實機操作索引
 
-請使用本次最終整合樹的四組輸入及標註，仍對照 89421f4 分表。21361c9 八檔的 H1–4 已通過最後複審（2/2）。本索引及審後 `host/skills/inputs.json` 的 L1/L2 勘誤未另審。請依「執行次序」第 3 步核對勘誤，勿直接使用 21361c9 或 a27e620 舊輸入。
+請使用本次最終整合樹的四組輸入及標註，預標保留 89421f4，對照 a658744 分表。21361c9 八檔的 H1–4 已通過最後複審（2/2）。本索引及審後 `host/skills/inputs.json` 的 L1/L2 勘誤未另審。請依「執行次序」第 3 步核對勘誤，勿直接使用 21361c9 或 a27e620 舊輸入。
 
 64 個情境分為 26 ready、16 dependent、22 authorization。下列 204 案加上鎖定的 #427 AC35.2、43.1、48.1–3、55.4，覆蓋下表 32 ref、210 案。鎖定案僅按後文原 Run 對帳。預標、模擬及清單覆蓋皆不增加通過數。
 
@@ -58,7 +57,7 @@
 
 **執行次序**
 
-1. 先核包與環境，install 的 pack-clean、pack-both 沿用原隔離環境與初裝回執，核對起點後依 steps 接續 Host 觸發、重裝與重啟後再查。四起點各排 skills 的 clean、recovery 的 low，Solo 另排 workflow 的 wf-first。各線可獨立準備，skills 每起點先完成 clean，再以新副本進行其餘情境。fault、metrics 先查同版逐測試舊回執，共用模擬只計一次。
+1. 先核包與環境，install 的 pack-clean、pack-both 沿用初裝、重裝與既有 stage，按上述缺口核對原紀錄，不重跑。四起點各排 skills 的 clean、recovery 的 low，Solo 另排 workflow 的 wf-first。各線可獨立準備，skills 每起點先完成 clean，再以新副本進行其餘情境。fault、metrics 沿用 427-recovery-991ba4.json，共用模擬只計一次。
 2. 每條實機線有事件即做 readback。low 具可靠投影、雙實例門檻或獨立 Eval 副本後分別做 budget、pair、audit。clean 後可做 daily。quiet 須可追蹤更新，review 僅供另有授權和額度的新案。wf-recover 僅限新案自然出現可安全恢復的異常。
 3. 核對 skills 勘誤。denied 的 D 僅查專案適用性，將 `projects` 限定的 unrelated917 與實際專案識別比對。排除時可能記錄不含名稱的 `Skill excluded by access policy or entry name`，不能只憑此訊息認定 D 或判為 gate 拒絕。送件前確認 noDiff.prompt 含「以 Solo 做」且不含「單一開發者做」，避免誤觸 implementation，版本不符即停該線。真正拒絕另查 noDiff，僅適用兩端 Solo run，另一端只放 G。先確認同端開發者、useKnowledge 開啟、無指定 Skill、預載或本端匹配，實際任務符合 hasNoDiff 且傳 noDiff=true。須觀測另一端探索、skill_selection.reasons 的唯讀拒絕、selected、送出與接收正文、完整工具後讀及工作樹，證明 G 未載入也未後讀。轉 call、條件失效、未探索另一端或無法觀測即停並標未知，不強制改路由。
 4. 以下各自另獲授權後才執行。wf-exit 核准非互動權限後各端兩件同時送出，項次 69、98 共用分離、父程序 wait 正常退出時間與退出碼及後續事件回執。wf-runtime 分建單端與跨端獨審副本。parallel、shadow 須 Team 雙角色各一端且並行容量至少二。Team 授權後做 wf-ask。已備獲准原生票後做 wf-ticket、wf-epic，後者為 Team 乾淨首務，另建四條有副本交接點的負向線，依各自 steps 補正重驗。skills 的 boundary 限獲准拋棄式沙箱，switch 須真實 fallback 與切回。recovery 的 switch、policy、timeout 分別另核可恢復切換、可撤權限及專用取消環境。timeout 不增加分母。
@@ -70,7 +69,7 @@
 
 ### 依凍結項次索引未完成的 32 項
 
-依 89421f4 四份分表，100 項為 68 通過、3 失敗、29 未知，603 子案為 393 通過、3 失敗、207 未知。下列 210 個子案待處理，子案尾碼接在同列 ref 後。先查既有回執，同一證據可跨列引用。下列指定原 Run 的項目僅按後文對帳，其餘缺證由外層在授權內補驗，實機與模擬分列。
+依 a658744 四份分表，100 項為 68 通過、3 失敗、29 未知，603 子案為 393 通過、3 失敗、207 未知。下列 210 個子案待處理，子案尾碼接在同列 ref 後。先查既有回執，同一證據可跨列引用。下列指定原 Run 的項目僅按後文對帳，其餘缺證由外層在授權內補驗，實機與模擬分列。
 
 - 保留四個獨立起點，Codex Solo、Codex Team、Claude Code Solo、Claude Code Team 各用乾淨隔離環境與同一候選包。附必要授權、實際模型、去識別 Run、前後檔案與 Web 時序。舊環境情境只用合成測試資料。
 - 候選與正式來源分開。現在只索既有發版狀態、議題快照與候選證據，不操作遠端。正式 npm、標記、公開來源重裝與回填須另獲授權並依核准版本執行，未驗維持待發布。
@@ -94,9 +93,9 @@
 | 42 | #427 AC42 | .1、.2、.3、.4、.5、.6、.7、.8、.9、.10、.11、.12 | 雙向各自發起與執行，核對來源優先、可攜性、平行與切回，詳上。 |
 | 43 | #427 AC43 | .1 | 同 104848425Z，與項次 35 共用兩筆，另核對語意選擇理由。 |
 | 47 | #427 AC47 | .1、.2、.3、.4、.5、.6、.7、.8、.9、.10、.11、.12 | 分端交自然語言正反例、補載時序、越界 diff 與預標 Eval 人工對照。 |
-| 48 | #427 AC48 | .1、.2、.3 | 見 113414429Z 原 Run。分驗 Solo／Team 意圖、限制及獲准描述，平行子任務角色與階段，續作換端重判。 |
+| 48 | #427 AC48 | .1、.2、.3 | 見 113414429Z 原 Run。四審退回，禁止續作。未完成範圍含 Solo／Team 意圖、限制及獲准描述，平行子任務角色與階段，續作換端重判。 |
 | 52 | #427 AC52 | .1、.2、.3、.4、.5、.6、.7、.8、.9、.10、.11、.12 | 乾淨同包雙 Host 補 Solo、Team、跨階段、平行、續作、Runtime 切換、獨立基準、錯漏注入、重算及唯讀前後快照。無使用者標註，基準不給標註器。比對正載、合理暫緩、等效替代與缺證，固定輸入注入誤載及漏載後預期不變，重算覆蓋率。 |
-| 55 | #427 AC55 | .4 | 見 114756820Z，已收項次 48 的驗證與兩審，仍缺無重派或重放紀錄。 |
+| 55 | #427 AC55 | .4 | 見 114756820Z，已收項次 48 的驗證與四審，仍缺無重派或重放紀錄。 |
 | 58 | #427 AC58 | .1、.2、.3、.4、.5、.6、.7、.8、.9、.10、.11、.12 | 雙 Host 各 6 案缺同版時間線及逐案對帳。按 wake 列低量續用、近限預存、轉階段、同角色僅一實例輪替、新舊 Session、雙向換回、重啟原 ID、交接版本與工作樹 diff。附缺測、壓縮、損毀、重試決策與失效 Skill、遺漏限制、重工的 Eval 偵測，交叉核對注入、用量與 Web。 |
 | 62 | #427 AC62 | .1、.2、.3、.4、.5、.6、.7、.8、.9、.10、.11、.12 | 雙 Host 各 6 案缺同版實送、授權與用量對帳。依 Solo／Team、平行、續用及輪替逐 wake 對照前綴雜湊、Session、授權與原始用量。僅動態變更時前綴穩定，規則改變或撤權立即更新。唯讀重算按 Runtime 分列，含缺值、零分母、累計重設、重試及重複事件，不設命中率門檻。 |
 | 69 | #429 AC2 | .2、.3 | Codex b501e82、Claude Code e20270f 均僅有末次輸出紀錄，缺正常退出時點。請將 #429 AC2.2 Codex、#429 AC2.3 Claude Code 非互動 Host 的退出回執連到原 Run 及其後派工、完成或可恢復狀態。與項次 98 共用時序，缺時僅於授權隔離同包補驗，不要求強制終止。 |
@@ -120,15 +119,19 @@ AC48 已收 b501e82 上的 743a2d9 partial，tree ccfe91a6e838896ebc6fb5b29b1943
 
 原 Run 純驗證續作於 13:32:27 UTC 開始，743a2d9 與 00e9593 同 tree。全套檢查 exit 0，verify_head 與審查 head 均為 `00e9593cb12d98e10b562fcb1602c9fc2844e104`。Claude Code 首審為 `changes_requested`。兩筆平行功能派工的誤標已矯正，但一般撰寫測試及禁止載入條件出現退步。
 
-第二輪 verify_head 與審查 head 同為 `c720c3c11b5faadcd01ed7c9dbd00b242a8ebd1d`。兩輪各自的 typecheck、lint、test 均 exit 0，Claude Code 第二次仍為 `changes_requested`。原派工及首審列舉例已改善，但「不准修改測試」及跨行禁止清單仍誤判必載，限制產品修改同時要求新增測試、一般撰寫測試亦有漏判。僅涉及前述兩檔。獨審 2/2 用盡，待人工裁決。不得合入、重跑、替代執行或加審，不計入 991ba4b。
+第二輪 verify_head 與審查 head 同為 `c720c3c11b5faadcd01ed7c9dbd00b242a8ebd1d`。兩輪各自的 typecheck、lint、test 均 exit 0，Claude Code 第二次仍為 `changes_requested`。原派工及首審列舉例已改善，但「不准修改測試」及跨行禁止清單仍誤判必載，限制產品修改同時要求新增測試、一般撰寫測試亦有漏判。僅涉及前述兩檔。
 
-本地唯讀實算 SHA256，兩次 head 均已與各自 verify_head 核對。monitor 未提供以下三檔的獨立預期摘要。
+其後原 Run 的 427-ac48-review3.json、427-ac48-review4.json 均記錄三命令 exit 0，仍為 changes_requested。R3 審查 9b395489，6 項阻擋，另三次重試在模型前停止，無用量回執，不補零，結果 lead_failed。R4 審查 6c66462a，7 項阻擋。四審均退回，未整合至 991ba4b，無任何續作授權。禁止修正、重送、重跑、改派、加審或合入。
+
+R3、R4 各兩筆實際呼叫，四鍵相異，分別觀測 998,480、1,212,024 tokens。Codex 寫入未知，未含外層監控，不推算完整重工或節省。
+
+前兩輪本地唯讀實算 SHA256，兩次 head 均已與各自 verify_head 核對。monitor 未提供以下三檔的獨立預期摘要。
 
 - 427-ac48-review2.json `fa88852ce9a141131a08d0162017dd21c0611009208af11670c726d86d992e61`
 - AC48-review2.md `a316b1e8270f493c29158c1c0cf155c29d71e92f161cd67f96e120f066365b12`
 - c720c3c.diff `287ded50a369e6bc0dd5052876a1504eac528e6a05c64eabad40187fd3a5734f`
 
-原 Run 去重後 3 筆開發、2 筆審查與 1 筆 resume-host，五個 call 已對到前五筆，不再累加。已知未快取輸入 108,301、快取讀 3,594,823、已知寫 176,150、輸出 27,114，合計觀測 3,906,388 tokens。Codex 輸入已含讀取，獨立寫入未知。未含初次 Host 與調度，不能直接加到歷史小計或估算節省。此 Run 在 #290 固定專案外。
+原 Run 前兩輪快照去重後 3 筆開發、2 筆審查與 1 筆 resume-host，五個 call 已對到前五筆，不再累加。已知未快取輸入 108,301、快取讀 3,594,823、已知寫 176,150、輸出 27,114，合計觀測 3,906,388 tokens。Codex 輸入已含讀取，獨立寫入未知。未含初次 Host 與調度，不能直接加到歷史小計或估算節省。此 Run 在 #290 固定專案外。
 
 ## Run 20261226T114756820Z-69fb8a20e80236c9d055e6c01d2c8a33
 
