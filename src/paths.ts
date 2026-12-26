@@ -64,7 +64,7 @@ export function resolveHome(opt?: string): string {
   if (conflict(root, config)) throw new Error("Config and Data must be separate directories.");
   for (const old of [path.join(os.homedir(), "agent-lyceum-config"), process.env.AGENT_LYCEUM_HOME]) {
     if (!old) continue;
-    const legacy = path.resolve(expandHome(old));
+    const legacy = resolveV1Root(old);
     if (conflict(legacy, root) || conflict(legacy, config)) throw new Error("Keep v1 directories separate from the legacy Home.");
   }
   return root;

@@ -79,6 +79,22 @@ describe("Data root selection", () => {
     expect(resolveHome("~/link/../data")).toBe(path.join(home, "data"));
   });
 
+  it.each(["--home", "AGENT_LYCEUM_DATA_HOME", "AGENT_LYCEUM_CONFIG_HOME"])(
+    "rejects %s at the physical legacy root behind a symlink and parent traversal",
+    (source) => {
+      const physical = path.join(home, "old");
+      fs.mkdirSync(path.join(physical, "child"), { recursive: true });
+      fs.symlinkSync(path.join(physical, "child"), path.join(home, "alias"), "dir");
+      vi.stubEnv("AGENT_LYCEUM_HOME", "~/alias/../history");
+      for (const suffix of ["", "runs"]) {
+        const target = path.join(physical, "history", suffix);
+        if (source !== "--home") vi.stubEnv(source, target);
+        expect(() => resolveHome(source === "--home" ? target : undefined)).toThrow(/symlink|legacy Home/);
+      }
+      expect(fs.existsSync(path.join(physical, "history"))).toBe(false);
+    },
+  );
+
   it("checks the default Data directory against the legacy Home override", () => {
     vi.stubEnv("AGENT_LYCEUM_HOME", path.join(home, ".local"));
     expect(() => resolveHome()).toThrow(/legacy Home/);
