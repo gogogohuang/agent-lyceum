@@ -116,11 +116,52 @@ export function assessSkills(call: ContextCall, plan: Expected) {
 }
 export function dailySkills(records: { id: string; rows: ContextCall[]; unreadable: number }[]) {
   const seen = new Set<string>();
+  // Count each reason once per unknown finding. Multiple causes can coexist.
+  const unknownReasons: Record<string, number> = {};
+  function count(reason: string, n = 1) {
+    unknownReasons[reason] = (unknownReasons[reason] ?? 0) + n;
+  }
+  for (const r of records) {
+    if (r.unreadable) count("unreadable record", r.unreadable);
+    if (!r.rows.length) count("missing records");
+  }
   const cases = records.flatMap(({ id, rows }) =>
     rows.flatMap((c) => {
       const key = JSON.stringify([id, c.call]);
       if (seen.has(key) || c.purpose !== "wake") return [];
       seen.add(key);
+      const gap = !c.skill_expectation
+        ? "missing expectations"
+        : !c.skill_assessment?.length
+          ? "no assessable candidates"
+          : undefined;
+      if (gap) count(gap);
+      const sent = c.sources
+        .filter((s) => s.id.startsWith("skill:"))
+        .map(({ id, scope, version, selected, sent }) => ({ id, scope, version, selected, sent }));
+      const lookups = c.runtime_lookups.events
+        .flatMap((e) => e.sources)
+        .filter((s) => s.id.startsWith("skill:"))
+        .map(({ id, scope, version, returned, authorized }) => ({ id, scope, version, returned, authorized }));
+      const findings = (c.skill_assessment ?? []).map((f) => {
+        const reasons: string[] = [];
+        if (f.result !== "unknown") return { ...f, reasons };
+        if (f.mode === "unknown")
+          reasons.push(f.basis === "missing description" ? "missing description" : "unknown expectation");
+        if (c.incomplete) reasons.push("incomplete call");
+        if (!c.request_sha256) reasons.push("missing request hash");
+        if (c.runtime_lookups.coverage !== "reported") reasons.push("lookup coverage not reported");
+        const sources = sent.filter((s) => f.ids.includes(s.id));
+        const reads = lookups.filter((s) => f.ids.includes(s.id));
+        if (sources.some((s) => s.sent === "unknown")) reasons.push("unknown send status");
+        if (reads.some((s) => s.returned === "unknown")) reasons.push("unknown lookup result");
+        if (sources.some((s) => s.sent === "full" && !s.version) ||
+            reads.some((s) => s.returned === "full" && !s.version)) reasons.push("missing version");
+        if (reads.some((s) => s.returned === "full" && !s.authorized)) reasons.push("lookup authorization unconfirmed");
+        if (!reasons.length) reasons.push("reason not recorded");
+        for (const reason of reasons) count(reason);
+        return { ...f, reasons };
+      });
       return [
         {
           run: id,
@@ -129,14 +170,18 @@ export function dailySkills(records: { id: string; rows: ContextCall[]; unreadab
           runtime: c.runtime,
           phase: c.phase,
           round: c.round,
+          attempt: c.attempt,
+          role: c.skill_expectation?.role,
+          expected: c.skill_expectation?.groups,
           rules: c.skill_expectation?.version,
           at: c.skill_expectation?.at,
-          findings: c.skill_assessment ?? [],
-          gap: !c.skill_expectation
-            ? "missing expectations"
-            : !c.skill_assessment?.length
-              ? "no assessable candidates"
-              : undefined,
+          request_sha256: c.request_sha256,
+          incomplete: c.incomplete,
+          lookupCoverage: c.runtime_lookups.coverage,
+          sent,
+          lookups,
+          findings,
+          gap,
         },
       ];
     }),
@@ -155,6 +200,7 @@ export function dailySkills(records: { id: string; rows: ContextCall[]; unreadab
     cases,
     missed: rate("missed", ["required"]),
     wrong_load: rate("wrong_load", ["forbidden", "deferred"]),
+    unknownReasons,
     unknown: gaps + findings.length - known,
     coverage: findings.length + gaps ? known / (findings.length + gaps) : null,
     gaps: records

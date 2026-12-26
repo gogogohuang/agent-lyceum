@@ -7,7 +7,17 @@ export function prefixEvidence(system: string, boundary: string) {
   const stable = system.slice(0, end + boundary.length);
   return { version: 1, bytes: Buffer.byteLength(stable), sha256: createHash("sha256").update(stable).digest("hex") };
 }
-type Sample = { runtime: string; model: string; phase: string; usage: NormalizedUsage; calls: number | null };
+type Sample = {
+  runtime: string;
+  model: string;
+  phase: string;
+  usage: NormalizedUsage;
+  calls: number | null;
+  after?: number | null;
+  window?: number | null;
+  // Only directly measured reload input qualifies. Stored checkpoint bytes do not.
+  checkpointReloadTokens?: number | null;
+};
 const valid = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 export function cacheEval(samples: Sample[]) {
@@ -21,6 +31,12 @@ export function cacheEval(samples: Sample[]) {
       known: number;
       input: number;
       read: number;
+      write: number;
+      writeKnown: number;
+      windowPeak: number | null;
+      windowKnown: number;
+      reload: number;
+      reloadKnown: number;
       unknown: Record<string, number>;
     }
   >();
@@ -35,6 +51,12 @@ export function cacheEval(samples: Sample[]) {
       known: 0,
       input: 0,
       read: 0,
+      write: 0,
+      writeKnown: 0,
+      windowPeak: null,
+      windowKnown: 0,
+      reload: 0,
+      reloadKnown: 0,
       unknown: {},
     };
     groups.set(id, g);
@@ -56,6 +78,19 @@ export function cacheEval(samples: Sample[]) {
       continue;
     }
     const { inputTokens: input, cacheReadTokens: read, cacheWriteTokens: write } = usage;
+    const { after, window, checkpointReloadTokens } = sample;
+    if (valid(write)) {
+      g.write += write;
+      g.writeKnown++;
+    }
+    if (valid(after) && valid(window) && window > 0 && after <= window) {
+      g.windowPeak = g.windowPeak === null ? after : Math.max(g.windowPeak, after);
+      g.windowKnown++;
+    }
+    if (valid(checkpointReloadTokens)) {
+      g.reload += checkpointReloadTokens;
+      g.reloadKnown++;
+    }
     if (!valid(input) || !valid(read)) {
       gap("missing input or cache read");
       continue;
@@ -83,8 +118,21 @@ export function cacheEval(samples: Sample[]) {
       g.unknown["unsafe group totals"] = g.known;
       g.known = 0;
     }
+    const { reload, reloadKnown, ...group } = g;
+    const safeReload = valid(reload);
     return {
-      ...g,
+      ...group,
+      write: g.writeKnown && valid(g.write) ? g.write : null,
+      writeKnown: valid(g.write) ? g.writeKnown : 0,
+      writeUnit: "tokens",
+      windowPeakUnit: "tokens",
+      checkpointReload: {
+        value: reloadKnown && safeReload ? reload : null,
+        unit: "tokens",
+        known: safeReload ? reloadKnown : 0,
+        status: reloadKnown && safeReload ? "measured" : "unknown",
+        reason: !safeReload ? "unsafe reload total" : reloadKnown ? null : "no measured checkpoint reload tokens",
+      },
       input: g.known ? g.input : null,
       read: g.known ? g.read : null,
       rate: g.known ? g.read / g.input : null,

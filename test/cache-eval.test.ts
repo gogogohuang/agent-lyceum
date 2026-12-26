@@ -51,7 +51,57 @@ it("weights hits by inclusive input and separates unknown and reset samples", ()
   });
   expect(groups[1]).toMatchObject({ rate: null, input: null, read: null, coverage: 0 });
   expect(groups[2]?.rate).toBeNull();
-  expect(groups[3]).toMatchObject({ attempts: 2, known: 1, input: 10, read: 5, rate: 0.5 });
+  expect(groups[3]).toMatchObject({ attempts: 2, known: 1, input: 10, read: 5, write: 4, writeKnown: 1, rate: 0.5 });
+});
+
+it("counts measured writes, occupancy and reload independently of the hit-rate denominator", () => {
+  const sample = { runtime: "codex", model: "m", phase: "rotation", calls: 1, window: 100 };
+  const usage = { inputTokens: 3, cacheReadTokens: 1, cacheWriteTokens: 7 };
+  const [first, later] = cacheEval([
+    { ...sample, usage, after: 30, checkpointReloadTokens: 2 },
+    { ...sample, usage: { cacheWriteTokens: 5 }, after: 24, checkpointReloadTokens: 3 },
+    { ...sample, usage: {}, after: 101 },
+    { ...sample, calls: 2, usage, after: 90, checkpointReloadTokens: 50 },
+    { ...sample, phase: "post_rotation", usage: { cacheWriteTokens: 0 }, after: 0, checkpointReloadTokens: 0 },
+  ]);
+  expect(first).toMatchObject({
+    known: 1, input: 4, read: 1, rate: 0.25, coverage: 0.25,
+    write: 12, writeKnown: 2, writeUnit: "tokens",
+    windowPeak: 30, windowKnown: 2, windowPeakUnit: "tokens",
+    checkpointReload: { value: 5, unit: "tokens", known: 2, status: "measured" },
+  });
+  expect(later).toMatchObject({
+    rate: null, write: 0, writeKnown: 1, windowPeak: 0, windowKnown: 1,
+    checkpointReload: { value: 0, known: 1, status: "measured" },
+  });
+});
+
+it("does not infer reload from storage bytes or replace missing measurements with zero", () => {
+  const row = {
+    runtime: "codex", model: "m", phase: "rotation", calls: 1,
+    usage: { inputTokens: 1, cacheReadTokens: 1 }, checkpointBytes: 4096,
+  };
+  const [group] = cacheEval([
+    row,
+    { ...row, after: 0, window: 0, usage: { cacheWriteTokens: -1 }, checkpointReloadTokens: 0.5 },
+  ]);
+  expect(group).toMatchObject({
+    rate: 0.5, write: null, writeKnown: 0, windowPeak: null, windowKnown: 0,
+    checkpointReload: {
+      value: null, unit: "tokens", known: 0, status: "unknown", reason: "no measured checkpoint reload tokens",
+    },
+  });
+});
+
+it("withholds unsafe write and reload sums without discarding valid hits", () => {
+  const row = { runtime: "codex", model: "m", phase: "resume", calls: 1 };
+  const [group] = cacheEval([Number.MAX_SAFE_INTEGER, 1].map((n) => ({
+    ...row, usage: { inputTokens: 1, cacheReadTokens: 1, cacheWriteTokens: n }, checkpointReloadTokens: n,
+  })));
+  expect(group).toMatchObject({
+    rate: 0.5, write: null, writeKnown: 0,
+    checkpointReload: { value: null, known: 0, status: "unknown", reason: "unsafe reload total" },
+  });
 });
 
 it("withholds unsafe group totals while keeping exact totals at the safe limit", () => {

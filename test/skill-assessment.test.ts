@@ -116,3 +116,95 @@ it("recognizes a database latency diagnosis independent of selection", () => {
   expect(report.missed).toEqual({errors:1,denominator:2,rate:0.5});
   expect(report.wrong_load.errors).toBe(0);
 });
+
+it("counts record and wake gaps without changing the coverage population", () => {
+  const missing = example("1", before, "");
+  Reflect.deleteProperty(missing, "skill_expectation");
+  missing.skill_assessment = [];
+  const empty = example("2", before, "");
+  empty.skill_assessment = [];
+  const r = dailySkills([
+    { id: "empty", rows: [], unreadable: 2 },
+    { id: "r", rows: [missing, missing, empty], unreadable: 0 },
+  ]);
+  expect(r.unknownReasons).toEqual({
+    "unreadable record": 2,
+    "missing records": 1,
+    "missing expectations": 1,
+    "no assessable candidates": 1,
+  });
+  expect(r.cases.map((c) => c.gap)).toEqual(["missing expectations", "no assessable candidates"]);
+  expect(r.cases[1]!.expected).toEqual(before.groups);
+  expect(r.unknown).toBe(5);
+  expect(r.coverage).toBe(0);
+  expect(r.missed.rate).toBeNull();
+  expect(r.wrong_load.rate).toBeNull();
+});
+
+it("traces overlapping causes only for stored unknown findings, without mutating records", () => {
+  const plan = predictSkills("developer", "", [
+    { name: "a", summary: "" },
+    { name: "b", summary: "other" },
+  ], ["b"]);
+  const row = example("1", plan, "b", true);
+  row.incomplete = true;
+  const records = [{ id: "r", rows: [row, row], unreadable: 0 }];
+  const original = JSON.stringify(records);
+  const r = dailySkills(records);
+  expect(r.kind).toBe("automatic-estimate");
+  expect(r.unknownReasons).toEqual({
+    "missing description": 1,
+    "incomplete call": 1,
+    "lookup coverage not reported": 1,
+  });
+  expect(r.unknown).toBe(1);
+  expect(r.coverage).toBe(0.5);
+  expect(r.missed).toEqual({ errors: 0, denominator: 1, rate: 0 });
+  expect(r.cases).toMatchObject([{
+    run: "r", call: "1", request_sha256: row.request_sha256, incomplete: true, lookupCoverage: "opaque",
+    sent: [{ id: "skill:b", scope: "project", version: "e".repeat(64), selected: true, sent: "full" }],
+    findings: [
+      { mode: "required", basis: "explicit", actual: "full", result: "satisfied" },
+      { ids: ["skill:a"], result: "unknown", reasons: Object.keys(r.unknownReasons) },
+    ],
+  }]);
+  expect(JSON.stringify(r)).not.toContain("body");
+  expect(JSON.stringify(records)).toBe(original);
+});
+
+it("matches send and lookup evidence by skill and keeps unexplained historical unknowns", () => {
+  const plan = predictSkills("developer", "", [], ["a", "b", "c"]);
+  const row = example("1", plan, "a");
+  Object.assign(row.sources[0]!, { sent: "unknown", text: "private body" });
+  const source = { id: "skill:b", scope: "project", version: null, authorized: false, text: "private body" };
+  Object.assign(row.runtime_lookups, {
+    events: [{ sources: [{ ...source, returned: "unknown" }, { ...source, returned: "full" }] }],
+  });
+  row.skill_assessment = assessSkills(row, plan);
+  row.skill_assessment[2]!.result = "unknown";
+  const r = dailySkills([{ id: "r", rows: [row], unreadable: 0 }]);
+  expect(r.cases[0]!.findings).toMatchObject([
+    { reasons: ["unknown send status"] },
+    { reasons: ["unknown lookup result", "missing version", "lookup authorization unconfirmed"] },
+    { reasons: ["reason not recorded"] },
+  ]);
+  expect(r.cases[0]!.lookups).toMatchObject([
+    { id: "skill:b", returned: "unknown" },
+    { id: "skill:b", returned: "full", authorized: false, version: null },
+  ]);
+  expect(r.unknown).toBe(3);
+  expect(r.missed.rate).toBeNull();
+  expect(JSON.stringify(r)).not.toContain("private body");
+});
+
+it("counts missing request hashes per unknown finding and excludes proven loads", () => {
+  const plan = predictSkills("developer", "", [], ["a", "b", "c"]);
+  const row = example("1", plan, "a");
+  Object.assign(row, { request_sha256: null });
+  row.skill_assessment = assessSkills(row, plan);
+  const r = dailySkills([{ id: "r", rows: [row], unreadable: 0 }]);
+  expect(r.unknownReasons).toEqual({ "missing request hash": 2 });
+  expect(r.unknown).toBe(2);
+  expect(r.coverage).toBe(1 / 3);
+  expect(r.missed).toEqual({ errors: 0, denominator: 1, rate: 0 });
+});

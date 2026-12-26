@@ -66,6 +66,49 @@ describe("read-only skill queries", () => {
     if (op === "tasks") expect(r.last).toContain("--window=10");
     if (op === "context") expect(r.last).toContain("--run=abc");
   });
+  it.each([
+    {
+      question: "最近十次 Run 的 Cache 命中率如何？輪替後有省 Token 嗎？",
+      rules: [
+        /one row per runtime \/ model \/ phase \(resumed, fresh, first call after rotation, later calls\)/,
+        /numerator \(cache read tokens\), denominator \(input tokens including cache\), rate, samples, coverage, and unknown count with reasons/,
+        /No valid denominator: show 無法計算, not 0%/,
+        /first calls cannot be separated, mark that phase unknown/,
+        /List separately cache read, cache write, total input, window occupancy and checkpoint reload tokens/,
+        /file size is not reload cost; if reload was not measured, say unknown/,
+        /Never fill missing fields with zero/,
+        /No paired baseline means savings unknown/,
+        /No reliable pricing means no amount/,
+      ],
+    },
+    {
+      question: "最近十次任務有哪些 Skill 誤載或漏載？",
+      rules: [
+        /List every wrong-load and missed-load case, not just rates or a few examples/,
+        /Run \/ call, expected, actual, basis and evidence/,
+        /lacks evidence, say so and do not infer/,
+        /wrong loads and missed loads separately, each with numerator, denominator, rate, coverage, and unknown count with reasons/,
+        /No valid denominator: show 無法計算, not 0%/,
+        /automatic estimates\. Keep separate from labelled selection/,
+        /Never require user labels/,
+      ],
+    },
+  ])("documents the full report contract for $question", ({ question, rules }) => {
+    const rows = readFileSync(resolve("skills/lyceum/references/query.md"), "utf8")
+      .split("\n")
+      .filter((line) => line.startsWith("|"))
+      .map((line) => line.split("|").slice(1, -1).map((cell) => cell.trim()))
+      .filter(([intent]) => intent === question);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toHaveLength(3);
+    const [, args, scope] = rows[0]!;
+    for (const rule of rules) expect(scope).toMatch(rule);
+    // The documented arguments must still reach the read-only eval route.
+    const r = query(args!.split(" "));
+    expect(r.code).toBe(0);
+    expect(r.last?.slice(2, 4)).toEqual(["eval", "context"]);
+    expect(r.last).toContain("--window=10");
+  });
   it("permits only a scoped dry run and listing", () => {
     expect(query(["inventory", "--agent", "dev", "--layer", "global"]).last?.slice(2)).toEqual([
       "tidy",
