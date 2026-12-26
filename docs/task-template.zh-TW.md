@@ -1,6 +1,6 @@
 # 任務檔範本
 
-複製成 `spec.md` 填寫後，執行 `agent-lyceum run --task-file spec.md`。任務一開始就寫清楚範圍、驗收條件與驗證指令，lead 才能把獨立工作一次派齊，並在小修改時略過 QA 層（見 [節省 token](configuration.zh-TW.md#節省-token)）。沒有驗收條件或驗證指令章節的任務檔會收到警告（仍會執行）。括號內是提示，填完請刪除。
+複製成 `spec.md` 填寫後，在 Host（Codex 或 Claude Code）的專案對話中向 [Lyceum Skill](lyceum-skill.zh-TW.md) 提出要求：「請用 Lyceum 依照 `spec.md` 完成任務，逐項驗收並回報驗證結果。」任務一開始就寫清楚範圍、驗收條件與驗證指令，lead 才能把獨立工作一次派齊，並在小修改時略過 QA 層（見 [節省 token](configuration.zh-TW.md#節省-token)）。沒有驗收條件或驗證指令章節的任務檔會收到警告（仍會執行）。括號內是提示，填完請刪除。
 
 ```markdown
 # <一行標題>

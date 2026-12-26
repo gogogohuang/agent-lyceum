@@ -1,6 +1,6 @@
 # 監控 mod（Claude Code）
 
-`plugins/status-monitor` 是 Claude Code **mod**，不是一般的 plugin：它依 Claude Code 的 mod hooks API 撰寫（`import type { Register } from 'claude-code'`），在 Claude Code session 內執行，提供通知與 `/status-monitor` 面板。`web` 設成 `pane` 或 `session` 且有指定專案名稱時，面板讀那一支 `status --web` 的 `GET /snapshot`。其他情況資料來自 `agent-lyceum status --json --watch`：每個專案一個長駐程序，run 的檔案有變動才輸出一行。需要支援 mod 的 Claude Code 版本；不會改變 agent-lyceum 本身的運作。會顯示一個或多個專案的即時執行狀態。
+`plugins/status-monitor` 是 Claude Code **mod**，不是一般的 plugin：它依 Claude Code 的 mod hooks API 撰寫（`import type { Register } from 'claude-code'`），在 Claude Code session 內執行，提供通知與 `/status-monitor` 面板。`web` 設成 `pane` 或 `session` 且有指定專案名稱時，面板讀那一支 `status --web` 的 `GET /snapshot`。其他情況資料來自 `node dist/src/cli.js status --json --watch`：每個專案一個長駐程序，run 的檔案有變動才輸出一行。需要支援 mod 的 Claude Code 版本；不會改變 agent-lyceum 本身的運作。會顯示一個或多個專案的即時執行狀態。
 
 **載入。** 先 build（`npm run build`；mod 會執行 `dist/src/cli.js`），再用下面的指令啟動 session：
 
@@ -32,11 +32,11 @@ claude --plugin-dir /path/to/agent-lyceum/plugins/status-monitor
 
 **網頁。** `web` 設成 `pane` 或 `session` 時，mod 會啟動 `status --web --no-open --exit-with-parent --host 127.0.0.1 --port <webPort>`，並在面板顯示網址。`-p`／SDK session 不會啟動。`pane` 模式下，面板與 band 都收起後約 1 秒關閉伺服器（面板與 band 互相切換不會關）；`session` 模式維持到 session 結束（`/clear` 與 resume 不會關）。同一台機器只跑一個伺服器：第二個 session 用 `GET /health` 發現後會跟隨，擁有者停止後約 10 秒接手。每個 session 只會關自己啟動的伺服器。網頁沒有建置時，面板顯示原因與建置指令，不會重試；修好後在面板按 **retry**。埠被其他程式占用時，mod 等 30 秒再試，不會自動換埠。**已知缺口：** 停止只是請求，不是保證。`command` 如果經過 `npx` 這類 wrapper，wrapper 可能不轉送 signal，伺服器會比面板活得久；請把 `command` 直接指向 binary（`node /path/to/agent-lyceum/dist/src/cli.js`）。父程序被 kill 的伺服器會在數個 heartbeat（每次 5 秒）內自行結束。伺服器關閉時會對用量查詢的子程序（`claude -p`、`codex app-server`）送 SIGTERM；忽略它的子程序可能殘留。網頁現在會拒絕未知的 `Host` 名稱，見 [commands](commands.zh-TW.md#status) 的 `--allow-host`。
 
-**備援標記。** 設有備援鏈的 agent 正在使用備用模型時，它的區塊標題會多一個小小的 `備援中` 標記，其他版面不變。從哪個模型切換、原因，以及冷卻狀態，請看 `agent-lyceum status`。
+**備援標記。** 設有備援鏈的 agent 正在使用備用模型時，它的區塊標題會多一個小小的 `備援中` 標記，其他版面不變。要查切換詳情，可在 Host（Codex 或 Claude Code）問 [Lyceum Skill](lyceum-skill.zh-TW.md)：「請用 Lyceum 查這個 Run 的備援狀態。這位 agent 從哪個模型切換？原因是什麼？原模型還在冷卻嗎？」
 
-**快取用量。** 執行那一行也會顯示這個 run 讀取與寫入的 prompt 快取輸入 token，以及讀取所占比例（`快取 讀 … 寫 … 命中 …%`），`agent-lyceum status` 的顯示相同。只記錄 `claude` agent；這項記錄出現之前的 run 與 codex agent 不顯示。
+**快取用量。** 執行那一行也會顯示這個 run 讀取與寫入的 prompt 快取輸入 token，以及讀取所占比例（`快取 讀 … 寫 … 命中 …%`）。也可以在 Host 問 Lyceum Skill：「請列出這個 Run 的 prompt 快取讀取與寫入 token 數，以及讀取占比。」請按 Runtime 核對，缺少用量紀錄時標為未知。
 
-**如何保持最新。** `web` 設成 `pane` 或 `session` 且有指定專案名稱時，mod 不會為每個專案各啟動一支 `status --watch`。那一支 `status --web` 在自己的 process 裡監看每個已註冊專案的 `runs/` 目錄，面板在它是擁有者或跟隨者時，依 `intervalSeconds` 讀 `GET /snapshot`。通知也用這些畫面。`web: off`、`project` 留空（依 session 目錄推斷）、或非互動 session，仍對每個監看的專案啟動一個 `agent-lyceum status --json --watch`。它監看專案的 `runs/` 目錄（debounce 100 ms，因為一輪會寫好幾個檔），結果與上一行不同時才輸出一行 JSON（專案報告加上每個尚未結束的 task（已完成或部分完成者除外）各一份）；剛結束的 task 會再多帶一次，讓通知能觸發。`--heartbeat <秒>`（預設 5）是慢速補查，處理檔案事件看不到的情況（鎖的持有者死掉、`runs/` 當時還不存在）。父程序消失時它會自行結束。若它跑不起來，mod 會把原因寫進 debug log，並改回依 `intervalSeconds` 輪詢。瀏覽器裡查看某次 run 的報告（`GET /api/reports`）仍由這支網頁讀檔，不經過每個專案的 `--watch`。
+**如何保持最新。** `web` 設成 `pane` 或 `session` 且有指定專案名稱時，mod 不會為每個專案各啟動一支 `status --watch`。那一支 `status --web` 在自己的 process 裡監看每個已註冊專案的 `runs/` 目錄，面板在它是擁有者或跟隨者時，依 `intervalSeconds` 讀 `GET /snapshot`。通知也用這些畫面。`web: off`、`project` 留空（依 session 目錄推斷）、或非互動 session，仍對每個監看的專案啟動一個 `node dist/src/cli.js status --json --watch`。它監看專案的 `runs/` 目錄（debounce 100 ms，因為一輪會寫好幾個檔），結果與上一行不同時才輸出一行 JSON（專案報告加上每個尚未結束的 task（已完成或部分完成者除外）各一份）；剛結束的 task 會再多帶一次，讓通知能觸發。`--heartbeat <秒>`（預設 5）是慢速補查，處理檔案事件看不到的情況（鎖的持有者死掉、`runs/` 當時還不存在）。父程序消失時它會自行結束。若它跑不起來，mod 會把原因寫進 debug log，並改回依 `intervalSeconds` 輪詢。瀏覽器裡查看某次 run 的報告（`GET /api/reports`）仍由這支網頁讀檔，不經過每個專案的 `--watch`。
 
 **監看程序升級。** 安裝新版 CLI **與** mod 後，必須先重開 Claude Code session 一次：既有的舊程序無法自行更新。監看程序會在 heartbeat 檢查自己現有的程式碼目錄；指紋改變後，連續兩次讀取相同便以 `75` 結束，並向 stderr 寫出標記 `status --watch: agent-lyceum code changed on disk; restart to load it`。這是 debounce，不代表 build 已完成。mod 只在子程序以該標記結束後依序重啟，每個滾動的一分鐘內最多五次。替代程序失敗、其他結束原因或達到重啟上限，都會改為輪詢，直到重開 session。替換期間完成的任務可能漏掉通知。`npx agent-lyceum@latest` 更新若使用另一個快取目錄，也必須重開 session。
 

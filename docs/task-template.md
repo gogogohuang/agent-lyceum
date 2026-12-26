@@ -1,6 +1,6 @@
 # Task file template
 
-Copy this to `spec.md` and fill it in, then run `agent-lyceum run --task-file spec.md`. A task that states its scope, acceptance criteria and verification command up front lets the lead send all independent work in one wake-up and skip the QA layer for a small fix (see [Saving tokens](configuration.md#saving-tokens)). A task file without an Acceptance criteria or a Verification section gets a warning (it still runs). Delete the hints in parentheses.
+Copy this to `spec.md` and fill it in. In your Host (Codex or Claude Code), open a conversation in the project and ask the [Lyceum Skill](lyceum-skill.md), “Use Lyceum to complete the task in `spec.md`. Check each acceptance criterion and report the verification results.” A task that states its scope, acceptance criteria and verification command up front lets the lead send all independent work in one wake-up and skip the QA layer for a small fix (see [Saving tokens](configuration.md#saving-tokens)). A task file without an Acceptance criteria or a Verification section gets a warning (it still runs). Delete the hints in parentheses.
 
 ```markdown
 # <One-line title>
