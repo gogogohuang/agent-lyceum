@@ -8,7 +8,7 @@ import { outboxDir, proposalsDir, readOnlyPolicy, recordsDir } from "../src/poli
 import { loadRunState, newRunState, saveRunState } from "../src/run-store.js";
 import { prepareTask } from "../src/task.js";
 import { retrieveMemoryDefault, setRetrieveMemoryForTest } from "../src/memory-retrieval.js";
-import { FULL_DONE, makeEnv, makeMemoryEnv, plainMemorySnapshot, write, type TestEnv } from "./helpers.js";
+import { FULL_DONE, initGitRepo, makeEnv, makeMemoryEnv, plainMemorySnapshot, write, type TestEnv } from "./helpers.js";
 
 let env: TestEnv;
 afterEach(() => {
@@ -137,6 +137,7 @@ describe("runTeam with soloAgent", () => {
 
   it.each([true, false])("keeps the original mode and owner after changing the default (team=%s)", async team => {
     const { project, runDir, task } = setup();
+    if (team) initGitRepo(env.repo);
     project.defaultSoloAgent = "fe-member";
     const owner = team ? "lead" : "fe-member";
     const invoker: Invoker = async i => {
