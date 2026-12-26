@@ -4,7 +4,7 @@ import path from "node:path";
 import { readRegularFileCappedNoFollow } from "./fs-util.js";
 
 const count = (n: unknown) => (typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : null);
-const short = (id: unknown) => (typeof id === "string" && /^[a-f0-9]{64}$/.test(id) ? id.slice(0, 16) : null);
+const digest = (id: unknown) => (typeof id === "string" && /^[a-f0-9]{64}$/.test(id) ? id : null);
 const label = (s: unknown) => (typeof s === "string" && /^[a-zA-Z0-9_.:-]{1,128}$/.test(s) ? s : "unknown");
 type Row = {
   usage: NormalizedUsage;
@@ -28,15 +28,60 @@ type Row = {
   projected: number | null;
   plannedPromptBytes: number | null;
   actualPromptBytes: number | null;
+  handoffBytes: number | null;
+  checkpointReloadBytes: number | null;
   checkpointBytes: number | null;
   recovery: string;
   completed: boolean | null;
   calls: number | null;
 };
 
+// Keep full IDs private so display prefixes cannot establish a session match.
+type Evidence = Row & {
+  beforeWindow: number | null;
+  resultRuntime: string;
+};
+
+function changedSession(row: Row) {
+  return row.completed === true && row.previous !== null && row.session !== null && row.previous !== row.session;
+}
+
+function rotationOccupancy(rows: Evidence[]) {
+  const saved = new Map<string, Evidence>();
+  const unknown: Record<string, number> = {};
+  const comparisons: { agent: string; attempt: string; oldMinusNewTokens: number }[] = [];
+  let rotations = 0;
+  for (const row of rows) {
+    if (row.completed !== true) continue;
+    const old = saved.get(row.agent);
+    saved.set(row.agent, row);
+    if (!changedSession(row)) continue;
+    rotations++;
+    // The plan's budget measures the saved session, but its runtime describes the new request.
+    const { before, beforeWindow, after, window } = row;
+    let reason: string;
+    if (!old || old.session !== row.previous) reason = "unconfirmed previous session";
+    else if (old.resultRuntime === "unknown" || row.runtime === "unknown" || row.resultRuntime === "unknown")
+      reason = "unknown runtime";
+    else if (old.resultRuntime !== row.runtime || row.runtime !== row.resultRuntime ||
+      (old.runtime !== "unknown" && old.runtime !== old.resultRuntime)) reason = "runtime mismatch";
+    else if (before === null || !beforeWindow || before > beforeWindow) reason = "unknown old occupancy";
+    else if (after === null || !window || after > window) reason = "unknown new occupancy";
+    else if (beforeWindow !== window || (old.window !== null && old.window !== window)) reason = "window mismatch";
+    else {
+      comparisons.push({ agent: row.agent, attempt: row.attempt, oldMinusNewTokens: before - after });
+      continue;
+    }
+    unknown[reason] = (unknown[reason] ?? 0) + 1;
+  }
+  const known = comparisons.length;
+  return { rotations, known, coverage: rotations ? known / rotations : null, unknown, comparisons };
+}
+
 // Only export whitelisted metadata. Missing or truncated evidence cannot prove savings.
 export function sessionHistory(dir: string) {
-  const rows = new Map<string, Row>();
+  const rows = new Map<string, Evidence>();
+  const checkpointSizes = new Map<string, number | null>();
   const seen = new Set<string>();
   let incomplete = false;
   for (const file of ["log.1.jsonl", "log.jsonl"]) {
@@ -74,12 +119,11 @@ export function sessionHistory(dir: string) {
         continue;
       }
       const key = agent + "/" + attempt;
-      const snapshot = e.event === "session_result" || e.event === "session_plan";
-      const event = snapshot
-        ? key + "/" + e.event
-        : key + "/" + e.event + "/" + label(e.phase) + "/" + (e.event === "prompt_prefix" ? e.call : "");
+      const snapshot = e.event === "session_result" || e.event === "session_plan" || e.event === "session_checkpoint_check";
+      const base = key + "/" + e.event;
+      const event = snapshot ? base : base + "/" + label(e.phase) + (e.event === "prompt_prefix" ? "/" + e.call : "");
       const repeated = seen.has(event);
-      if (repeated && !snapshot) continue;
+      if (repeated && e.event === "prompt_prefix") continue;
       seen.add(event);
       // Keep only evidence shared by all copies of an attempt snapshot.
       function agree<T>(prior: T, next: T, unknown: T): T {
@@ -87,7 +131,9 @@ export function sessionHistory(dir: string) {
         incomplete = true;
         return unknown;
       }
-      const row: Row = rows.get(key) ?? {
+      const row: Evidence = rows.get(key) ?? {
+        beforeWindow: null,
+        resultRuntime: "unknown",
         agent,
         attempt,
         round: count(e.round),
@@ -109,6 +155,8 @@ export function sessionHistory(dir: string) {
         projected: null,
         plannedPromptBytes: null,
         actualPromptBytes: null,
+        handoffBytes: null,
+        checkpointReloadBytes: null,
         checkpointBytes: null,
         recovery: "unknown",
         completed: null,
@@ -122,7 +170,7 @@ export function sessionHistory(dir: string) {
           /^\d+$/.test(e.call.slice(attempt.length + 1)) &&
           p?.version === 1 &&
           typeof p.sha256 === "string" &&
-          short(p.sha256) &&
+          digest(p.sha256) &&
           count(p.bytes) !== null
         )
           row.prefixes.push({ call: e.call, bytes: count(p.bytes)!, version: 1, sha256: p.sha256 });
@@ -130,22 +178,28 @@ export function sessionHistory(dir: string) {
         row.runtime = agree(row.runtime, label(e.runtime), "unknown");
         row.decision = agree(row.decision, label(e.decision), "unknown");
         row.reason = agree(row.reason, label(e.reason), "unknown");
-        row.previous = agree(row.previous, short(e.previous), null);
+        row.previous = agree(row.previous, digest(e.previous), null);
         // A rejected resume projects the old session. The replacement prompt starts a new one.
         const planned = e.resumeBudget ?? e.budget;
         row.before = agree(row.before, count(planned?.tokens), null);
+        row.beforeWindow = agree(row.beforeWindow, count(planned?.window), null);
         row.projected = agree(row.projected, count(planned?.projected), null);
         row.plannedPromptBytes = agree(row.plannedPromptBytes, count(planned?.promptBytes), null);
+        row.handoffBytes = agree(row.handoffBytes, count(e.handoffBytes), null);
+        row.checkpointReloadBytes = agree(row.checkpointReloadBytes, count(e.checkpointReloadBytes), null);
         row.actualPromptBytes = agree(row.actualPromptBytes, count(e.budget?.promptBytes), null);
       } else if (e.event === "session_result") {
         row.after = agree(row.after, count(e.context_tokens), null);
         row.window = agree(row.window, count(e.context_window), null);
-        row.session = agree(row.session, short(e.session), null);
+        row.resultRuntime = agree(row.resultRuntime, label(e.runtime), "unknown");
+        row.session = agree(row.session, digest(e.session), null);
         row.completed = agree(row.completed, typeof e.ok === "boolean" ? e.ok : null, null);
         row.calls = agree(row.calls, count(e.calls), null);
         row.model = agree(row.model, label(e.model), "unknown");
         row.modelSource = agree(row.modelSource, label(e.model_source), "unknown");
-        row.phase = agree(row.phase, label(e.cache_phase), "unknown");
+        // post_rotation is derived below, never emitted by the runtime.
+        const phase = e.cache_phase === "post_rotation" ? "unknown" : label(e.cache_phase);
+        row.phase = agree(row.phase, phase, "unknown");
         const accounting = e.accounting === "attempt" || e.accounting === "thread-delta" ? e.accounting : "unknown";
         row.accounting = agree(row.accounting, accounting, "unknown");
         for (const field of ["inputTokens", "cacheReadTokens", "cacheWriteTokens", "outputTokens"] as const) {
@@ -153,22 +207,29 @@ export function sessionHistory(dir: string) {
           if (n === null) delete row.usage[field];
           else row.usage[field] = n;
         }
-      } else if (e.event === "session_checkpoint_check") row.recovery = label(e.validity);
-      else row.checkpointBytes = count(e.bytes);
+      } else if (e.event === "session_checkpoint_check") {
+        const validity = e.validity === "verified" || e.validity === "stale" || e.validity === "invalid" ||
+          e.validity === "unavailable" ? e.validity : "unknown";
+        row.recovery = agree(row.recovery, validity, "unknown");
+      } else {
+        const bytes = agree(checkpointSizes.get(event) ?? null, count(e.bytes), null);
+        checkpointSizes.set(event, bytes);
+        if (e.phase === "after" || !checkpointSizes.has(base + "/after")) row.checkpointBytes = bytes;
+      }
       rows.set(key, row);
     }
   }
-  const timeline = [...rows.values()];
+  const evidence = [...rows.values()];
+  const occupancy = rotationOccupancy(evidence);
   // cache_phase describes the request. Only a successful result can establish a new saved session.
   const rotated = new Set<string>();
-  let observedRotations = 0;
   const previous = new Map<string, Row>();
-  for (const row of timeline) {
+  for (const row of evidence) {
+    const expectsCheck = row.decision === "handoff" || checkpointSizes.has(`${row.agent}/${row.attempt}/session_checkpoint/before`);
+    if (expectsCheck && row.recovery === "unknown") incomplete = true;
     const key = JSON.stringify([row.agent, row.runtime, row.session]);
-    const changed = row.completed === true && row.previous !== null && row.session !== null && row.previous !== row.session;
-    if (changed) observedRotations++;
     if (row.phase === "rotation") {
-      if (changed) rotated.add(key);
+      if (changedSession(row) && row.runtime !== "unknown") rotated.add(key);
       else row.phase = "unknown";
     } else if (row.phase === "resume" && row.completed === true && row.session && row.previous === row.session && rotated.has(key)) {
       row.phase = "post_rotation";
@@ -183,6 +244,9 @@ export function sessionHistory(dir: string) {
     }
     previous.set(row.agent, row);
   }
+  const timeline = evidence.map(({ beforeWindow, resultRuntime, ...row }) => ({
+    ...row, previous: row.previous?.slice(0, 16) ?? null, session: row.session?.slice(0, 16) ?? null,
+  }));
   const measured = timeline.filter((r) => r.after !== null && r.window !== null && r.window > 0 && r.after <= r.window);
   return {
     timeline,
@@ -193,7 +257,8 @@ export function sessionHistory(dir: string) {
     attempts: timeline.length,
     coverage: timeline.length ? measured.length / timeline.length : null,
     peak: measured.length ? measured.reduce((n, r) => Math.max(n, r.after!), 0) : null,
-    observedRotations,
+    observedRotations: occupancy.rotations,
+    rotationOccupancy: occupancy,
     costSavings: null,
     quality: null,
     limitation: "No paired baseline or independent acceptance evidence. Window occupancy is not cumulative billing.",

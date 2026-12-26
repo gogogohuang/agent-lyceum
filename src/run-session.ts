@@ -531,7 +531,7 @@ export class RunSession {
           state.workflow = { name: workflow.name, accepted };
         }
         if (!opts.reviewFix && resume.deliveries) state.deliveries = nextDeliveries(resume, opts.followup.text);
-        state.reopened = [...(resume.reopened ?? []), { at: new Date().toISOString(), ...(opts.reviewFix ? { review_fix: true } : {}) }];
+        state.reopened = [...(resume.reopened ?? []), { at: new Date().toISOString(), review_fix: !!opts.reviewFix }];
         const references = taskReferences(opts.followup.text);
         state.followup_references = references.length ? references : undefined;
         // Automatic fixes still belong to the current request and share its budget.
@@ -1732,6 +1732,8 @@ export class RunSession {
         const { sessionParts, finalUserParts, userPrompt, budget: sentBudget } =
           candidate && session.kind === plannedKind ? candidate : buildPrompt(handoff);
         log("session_plan", { agent: agent.name, round, attempt:att.id, runtime: c.runtime, budget: sentBudget,
+          handoffBytes: Buffer.byteLength(handoff),
+          checkpointReloadBytes: Buffer.byteLength(handover?.prompt ?? ""),
           ...(candidate && plannedKind === "resume" && !continued ? { resumeBudget: candidate.budget } : {}),
           previous: saved && sha256Of(saved.session_id), decision: ownMail ? "retry" : session.kind,
           reason: session.kind === "resume" ? "continuous" : session.reason });

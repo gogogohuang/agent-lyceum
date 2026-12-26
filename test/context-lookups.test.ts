@@ -72,6 +72,40 @@ const states = (r: Lookups) => r.events.map((e) => e.state);
 const cat = (f: string, output = fs.readFileSync(f, "utf8")) => codexLine("item.completed", `/bin/zsh -lc 'cat ${f}'`, output);
 
 describe("codex", () => {
+  it("does not transfer skill access through links or extend portable access to references", () => {
+    const { project, agent, files } = setup();
+    const dir = project.paths.skillsDir;
+    const ref = path.join(dir, "audit", "references", "guide.md");
+    const denied = path.join(dir, "hidden", "guide.md");
+    const alias = path.join(dir, "audit", "guide.md");
+    const linked = path.join(dir, "hidden", "references");
+    write(ref, "guide");
+    write(denied, "private");
+    fs.symlinkSync(files.skill, alias);
+    fs.symlinkSync(path.dirname(ref), linked, "dir");
+    const classify = (portableNames?: string[]) => lookupClassifier({
+      project, agent, extra: [], skillRoots: [{ dir, scope: "global", portableNames }],
+    });
+    const local = classify();
+    expect(local(ref)).toMatchObject({ authorized: true });
+    expect(local(denied)).toMatchObject({ authorized: false });
+    expect(local(path.join(linked, "guide.md"))).toMatchObject({ authorized: false });
+    const portable = classify(["audit"]);
+    expect(portable(files.skill)).toMatchObject({ authorized: true });
+    expect(portable(ref)).toMatchObject({ authorized: false });
+    expect(portable(alias)).toMatchObject({ authorized: false });
+  });
+  it("checks the shadowed copy's own policy for later reference reads", () => {
+    const { project, agent } = setup();
+    const dir = path.join(env.root, "shared-skills");
+    const ref = path.join(dir, "audit", "guide.md");
+    write(path.join(dir, "audit", "SKILL.md"), "---\nlyceum: {projects: [elsewhere]}\n---\nprivate");
+    write(ref, "private");
+    const classify = lookupClassifier({ project, agent, extra: [], skillRoots: [
+      { dir: project.paths.skillsDir, scope: "project" }, { dir, scope: "global" },
+    ] });
+    expect(classify(ref)).toMatchObject({ authorized: false });
+  });
   it("names the source, version and scope of a file it read whole, and whether it may", () => {
     const s = setup();
     const r = codex(s, Object.values(s.files).map((f) => cat(f)));

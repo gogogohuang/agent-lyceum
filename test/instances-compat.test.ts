@@ -101,7 +101,7 @@ async function scenario(kind: Kind, extraProjectYaml = "") {
   if (extraProjectYaml) env.editProjectYaml(extraProjectYaml.startsWith("dispatcher:") ? (t) => t.replace("dispatcher:\n", `${extraProjectYaml}\n`) : (t) => t + extraProjectYaml);
   const project = env.project();
   const runDir = path.join(project.paths.runs, "run-1");
-  const wakes: { agent: string; system: string; policy: string; claude: string; codex: string }[] = [];
+  const wakes: { agent: string; promptBytes: number; system: string; policy: string; claude: string; codex: string }[] = [];
   const calls: Record<string, number> = {};
   let leadDir = "";
   const summary = await runTeam({
@@ -114,6 +114,7 @@ async function scenario(kind: Kind, extraProjectYaml = "") {
       calls[i.agent.name] = n;
       wakes.push({
         agent: `${i.agent.name}#${n}`,
+        promptBytes: Buffer.byteLength(i.systemPrompt) + Buffer.byteLength(i.userPrompt),
         system: i.systemPrompt,
         policy: JSON.stringify(writePolicy(i.project, i.agent), null, 2),
         claude: JSON.stringify(buildClaudeSettings(i.project, i.agent), null, 2),
@@ -152,7 +153,23 @@ async function scenario(kind: Kind, extraProjectYaml = "") {
   // Validate the new field separately and compare every legacy byte with the original snapshot.
   const { delivery, ...legacy } = report.run!;
   expect(delivery).toMatchObject({ state: "blocked", reason: kind === "f" ? "run_blocked" : "verification_not_configured" });
-  out[`${kind}.status.json`] = norm(JSON.stringify({ ...report, run: legacy }, null, 2));
+  // Absolute fixture paths and the parallel hint vary in length. Check the actual
+  // byte counts against each invocation before comparing the stable snapshot.
+  const history = legacy.session_history!;
+  expect(history.timeline).toHaveLength(wakes.length);
+  const { rotationOccupancy, ...stableHistory } = history;
+  expect(rotationOccupancy).toEqual({ rotations: 0, known: 0, coverage: null, unknown: {}, comparisons: [] });
+  const timeline = history.timeline.map(({ plannedPromptBytes, actualPromptBytes, handoffBytes, checkpointReloadBytes, ...row }, index) => {
+    expect(handoffBytes).toBe(0);
+    expect(checkpointReloadBytes).toBe(0);
+    const wake = wakes[index]!;
+    expect(row.agent).toBe(wake.agent.split("#")[0]);
+    expect(plannedPromptBytes).toBe(wake.promptBytes);
+    expect(actualPromptBytes).toBe(wake.promptBytes);
+    return row;
+  });
+  const stable = { ...legacy, session_history: { ...stableHistory, timeline } };
+  out[`${kind}.status.json`] = norm(JSON.stringify({ ...report, run: stable }, null, 2));
   for (const w of wakes) {
     const id = w.agent.replace("#", "-");
     out[`${kind}.wake.${id}.system.txt`] = norm(w.system);

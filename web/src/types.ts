@@ -77,9 +77,11 @@ export type Run = {
   current_step: string | null;
   active: Record<string, { since: string; round?: number; handling?: Mail[] }>;
   queue: (Mail & { agent: string })[];
-  session_history?: {incomplete:boolean; measured:number; attempts:number; timeline:Array<{
+  session_history?: {incomplete:boolean; measured:number; attempts:number; coverage?:number|null; peak?:number|null; timeline:Array<{
     agent:string; runtime:string; attempt:string; decision:string; reason:string; round:number|null;
     before:number|null; after:number|null; window:number|null; checkpointBytes:number|null; recovery:string;
+    handoffBytes?:number|null; checkpointReloadBytes?:number|null;
+    projected?:number|null; plannedPromptBytes?:number|null; actualPromptBytes?:number|null;
     session:string|null; previous:string|null;
   }>};
   wakes: Wake[];

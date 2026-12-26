@@ -57,15 +57,26 @@ function reviewerCatalog(project: ResolvedProject, reviewer: string, skipped: Sk
         rejected.push({ name, scope: root.scope, reason: "unsafe-directory" });
         continue;
       }
-      const file = readRegularFileCappedNoFollow(path.join(dir, "persona.yaml"), MAX_SKILL_BYTES);
+      const file = readRegularFileCappedNoFollow(path.join(dir, "persona.yaml"), MAX_SKILL_BYTES, { singleLink: true });
+      let meta: PersonaMeta;
       try {
         if (!file.ok || file.truncated) throw Error("metadata unavailable");
-        const meta = parsePersonaMeta(file.buf.toString("utf8"));
-        candidates.set(name, { name, source, scope: root.scope, dir, meta, memory: 0 });
+        meta = parsePersonaMeta(file.buf.toString("utf8"));
       } catch {
         skipped.push({ source, reason: "invalid-metadata" });
         rejected.push({ name, scope: root.scope, reason: "invalid-metadata" });
+        continue;
       }
+      // An unusable role must not shadow another persona or create a scoring tie.
+      try {
+        const role = fs.lstatSync(path.join(dir, "AGENT.md"));
+        if (!role.isFile() || role.nlink !== 1 || !role.size) throw Error();
+      } catch {
+        skipped.push({ source, reason: "unreadable" });
+        rejected.push({ name, scope: root.scope, reason: "unreadable" });
+        continue;
+      }
+      candidates.set(name, { name, source, scope: root.scope, dir, meta, memory: 0 });
     }
   }
   return candidates;
@@ -171,7 +182,7 @@ export function reviewContext(project: ResolvedProject, reviewer: string, parts:
     };
   };
   if (!choice) return result("no-match");
-  const file = readRegularFileCappedNoFollow(path.join(choice.dir, "AGENT.md"), Math.min(budget, MAX_SKILL_BYTES));
+  const file = readRegularFileCappedNoFollow(path.join(choice.dir, "AGENT.md"), Math.min(budget, MAX_SKILL_BYTES), { singleLink: true });
   if (!file.ok || file.truncated) {
     skipped.push({ source: choice.source, reason: file.ok ? "budget" : "unreadable" });
     leave({ id: personaId(choice.name), kind: "persona", scope: choice.scope, version: null }, true,

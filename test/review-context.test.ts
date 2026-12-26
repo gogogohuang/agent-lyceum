@@ -108,6 +108,25 @@ it("ignores implementation directives and unsafe or malformed reviewer files", a
   ]));
 });
 
+it("keeps a valid perspective and enforces reviewer grants when a matching role is a symlink", async () => {
+  fx = makeReviewFixture({ task: "Deliver the feature" });
+  configure();
+  const catalog = path.join(project(), "agents/fe-member/personas");
+  write(path.join(catalog, "broken/persona.yaml"), 'scope: ["src/web/**"]');
+  fs.symlinkSync(path.join(fx.env.home, "projects/demo/memory/lead/feature.md"), path.join(catalog, "broken/AGENT.md"));
+  write(path.join(catalog, "alias/AGENT.md"), "aliased perspective");
+  write(path.join(catalog, "alias/copy.yaml"), 'scope: ["src/web/**"]');
+  fs.linkSync(path.join(catalog, "alias/copy.yaml"), path.join(catalog, "alias/persona.yaml"));
+  write(path.join(catalog, "ui/persona.yaml"), 'scope: ["src/web/**"]\nskills: [restricted, ui]');
+  write(path.join(project(), "skills/restricted/SKILL.md"), "---\nlyceum: {reviewers: [lead], keywords: [feature]}\n---\nforbidden-checklist");
+  const prompt = await review("mixed");
+  expect(prompt).toContain("perspective-ui");
+  expect(prompt).toContain("checklist-ui");
+  expect(prompt).not.toContain("forbidden-checklist");
+  expect(manifest("mixed").skipped).toContainEqual({ source: "project:persona:broken", reason: "unreadable" });
+  expect(manifest("mixed").skipped).toContainEqual({ source: "project:persona:alias", reason: "invalid-metadata" });
+});
+
 it("uses task acceptance keywords and skips oversized skills without losing the persona", async () => {
   fx = makeReviewFixture({ task: "## Acceptance criteria\n- keyboard navigation works" });
   const dir = path.join(fx.env.config, "agents/fe-member/personas/accessibility");

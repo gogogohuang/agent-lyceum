@@ -193,6 +193,54 @@ it.each(["codex", "claude-code"])("requires consistent per-attempt accounting fo
   }
 });
 
+it("keeps successful handoffs separate from missing or unverified checkpoint evidence", () => {
+  const handoff = { ...plan, decision: "handoff", previous: "a".repeat(64) };
+  const rotation = { ...result, cache_phase: "rotation" };
+  const check = { agent: "dev", attempt: "a", event: "session_checkpoint_check" };
+  for (const validity of ["invalid", "stale", "unavailable", "unknown"]) {
+    const report = historyFor([handoff, { ...check, validity }, rotation]);
+    expect(report.timeline[0]).toMatchObject({ completed: true, recovery: validity });
+  }
+  for (const checks of [[], [check], [{ ...check, validity: "success" }]]) {
+    const report = historyFor([handoff, ...checks, rotation]);
+    expect(report.incomplete).toBe(true);
+    expect(report.timeline[0]?.recovery).toBe("unknown");
+  }
+});
+
+it("retains only consistent checkpoint evidence across replays", () => {
+  const check = { agent: "dev", attempt: "a", event: "session_checkpoint_check", validity: "verified" };
+  const before = { agent: "dev", attempt: "a", event: "session_checkpoint", phase: "before", bytes: 10 };
+  const after = { ...before, phase: "after", bytes: 20 };
+  expect(historyFor([before, plan, result]).incomplete).toBe(true);
+  const replay = historyFor([plan, after, before, check, check, result]);
+  expect(replay.timeline).toMatchObject([{ recovery: "verified", checkpointBytes: 20 }]);
+  expect(replay.incomplete).toBe(false);
+  for (const phase of [undefined, "other"]) {
+    const stale = { ...check, phase, validity: "stale" };
+    for (const copies of [[check, stale, check], [stale, check, stale]]) {
+      const report = historyFor([plan, ...copies, result]);
+      expect(report.incomplete).toBe(true);
+      expect(report.timeline[0]?.recovery).toBe("unknown");
+    }
+  }
+  const disputed = historyFor([plan, before, after, { ...after, bytes: undefined }, after, result]);
+  expect(disputed.incomplete).toBe(true);
+  expect(disputed.timeline[0]?.checkpointBytes).toBeNull();
+});
+
+it("never accepts a logged post-rotation claim or links sessions through unknown runtimes", () => {
+  const report = historyFor([
+    { ...plan, runtime: undefined, previous: "a".repeat(64), decision: "handoff" },
+    { ...result, cache_phase: "rotation" },
+    { ...plan, runtime: undefined, attempt: "b", previous: result.session },
+    { ...result, attempt: "b" },
+    { ...result, attempt: "c", cache_phase: "post_rotation" },
+  ]);
+  expect(report.timeline.map((r) => r.phase)).toEqual(["unknown", "resume", "unknown"]);
+  expect(report.cache.some((g) => g.phase === "post_rotation")).toBe(false);
+});
+
 it("requires a successful change of session IDs before counting a rotation sample", () => {
   const old = "a".repeat(64);
   for (const [previous, session, ok] of [
@@ -206,8 +254,55 @@ it("requires a successful change of session IDs before counting a rotation sampl
       { ...result, cache_phase: "rotation", session, ok },
     ]);
     expect(report.observedRotations).toBe(0);
+    expect(report.rotationOccupancy).toEqual({ rotations: 0, known: 0, coverage: null, unknown: {}, comparisons: [] });
     expect(report.timeline[0]?.phase).toBe("unknown");
     expect(report.cache.some((g) => g.phase === "rotation")).toBe(false);
+  }
+});
+
+const prior = {
+  ...result, runtime: "codex", attempt: "prior", session: "a".repeat(64), context_tokens: 80, context_window: 100,
+};
+const rotate = {
+  ...plan, previous: prior.session, decision: "handoff",
+  resumeBudget: { tokens: 80, window: 100, projected: 120 }, budget: { promptBytes: 500 },
+};
+const replacement = { ...result, runtime: "codex", cache_phase: "rotation", context_tokens: 0, context_window: 100 };
+
+it("reports signed occupancy differences once per confirmed session change, independent of request phase", () => {
+  const report = historyFor([
+    prior, rotate, replacement, rotate, replacement,
+    { ...plan, attempt: "b", previous: replacement.session, budget: { tokens: 0, window: 100 } },
+    { ...replacement, attempt: "b", session: "c".repeat(64), cache_phase: "resume", context_tokens: 10 },
+    { ...rotate, agent: "dev--2" }, { ...replacement, agent: "dev--2" },
+  ]);
+  expect(report.observedRotations).toBe(3);
+  expect(report.rotationOccupancy).toEqual({
+    rotations: 3, known: 2, coverage: 2 / 3, unknown: { "unconfirmed previous session": 1 },
+    comparisons: [
+      { agent: "dev", attempt: "a", oldMinusNewTokens: 80 },
+      { agent: "dev", attempt: "b", oldMinusNewTokens: -10 },
+    ],
+  });
+  expect(JSON.stringify(report)).not.toContain(prior.session);
+  expect(report.costSavings).toBeNull();
+});
+
+it("keeps incomparable rotations in coverage without inferring missing measurements", () => {
+  for (const [reason, events] of [
+    ["unconfirmed previous session", [{ ...prior, session: "a".repeat(63) + "b" }, rotate, replacement]],
+    ["runtime mismatch", [{ ...prior, runtime: "claude-code" }, rotate, replacement]],
+    ["unknown runtime", [prior, rotate, { ...replacement, runtime: undefined }]],
+    ["unknown runtime", [prior, rotate, replacement, { ...replacement, runtime: "claude-code" }, replacement]],
+    ["window mismatch", [prior, rotate, { ...replacement, context_window: 200 }]],
+    ["unknown old occupancy", [prior, { ...rotate, resumeBudget: { projected: 120, window: 100 } }, replacement]],
+    ["unknown old occupancy", [prior, rotate, { ...rotate, resumeBudget: { tokens: 80, window: 200 } }, rotate, replacement]],
+    ["unknown new occupancy", [prior, rotate, { ...replacement, context_tokens: 101 }]],
+    ["unknown new occupancy", [prior, rotate, { ...replacement, context_window: undefined }]],
+  ] as const) {
+    expect(historyFor([...events]).rotationOccupancy).toEqual({
+      rotations: 1, known: 0, coverage: 0, unknown: { [reason]: 1 }, comparisons: [],
+    });
   }
 });
 
@@ -262,4 +357,13 @@ it("distinguishes zero from missing usage and never constructs a cache rate from
   const report = historyFor([plan, input, read]);
   expect(report.timeline[0]?.usage).toEqual({ outputTokens: 0 });
   expect(report.cache.some((g) => typeof g.rate === "number")).toBe(false);
+});
+it("distinguishes rendered reload bytes, persisted checkpoint size and unknown billing", () => {
+  const p = { ...plan, handoffBytes: 120, checkpointReloadBytes: 0 };
+  const snap = { ...plan, event: "session_checkpoint", phase: "after", bytes: 555 };
+  const history = historyFor([p, snap, result]);
+  expect(history.timeline[0]).toMatchObject({ handoffBytes: 120, checkpointReloadBytes: 0, checkpointBytes: 555 });
+  expect(history.cache[0]?.checkpointReload.value).toBeNull();
+  expect(historyFor([plan, result]).timeline[0]).toMatchObject({ handoffBytes: null, checkpointReloadBytes: null });
+  expect(historyFor([p, { ...p, handoffBytes: 30 }, p, result]).timeline[0]?.handoffBytes).toBeNull();
 });

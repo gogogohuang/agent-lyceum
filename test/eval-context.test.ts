@@ -328,6 +328,75 @@ describe("current prompt file diagnostics", () => {
   });
 });
 
+describe("AC57 recorded rework", () => {
+  it("reports one row per task using only explicit flags and keeps state private and unchanged", () => {
+    const p = setup();
+    const run = mkRun("mixed");
+    const file = path.join(run.runDir!, "state.json");
+    const reopened = [true, false, undefined, undefined, true].map((review_fix, i) => ({
+      at: new Date(i * 1000).toISOString(), review_fix, text: "private-followup",
+    }));
+    const state = JSON.stringify({ run_id: run.id, wakes: [], reopened });
+    write(file, state);
+    const report = buildContextAudit(p, [run, run]);
+    expect(report.rework).toEqual([{ run: "mixed", recorded: { reviewFixes: 2, userFollowups: 1, unknown: 2 } }]);
+    const text = formatContextAudit(report);
+    expect(section(text, "Recorded reopens")).toEqual(["  mixed: review fixes=2, user follow-ups=1, unknown=2"]);
+    expect(text).not.toContain("private-followup");
+    expect(JSON.stringify(report)).not.toContain("private-followup");
+    expect(fs.readFileSync(file, "utf8")).toBe(state);
+  });
+
+  it("distinguishes empty history from missing or unreadable evidence", () => {
+    const p = setup();
+    const empty = mkRun("empty");
+    const legacy = mkRun("legacy");
+    const broken = mkRun("broken");
+    write(path.join(empty.runDir!, "state.json"), JSON.stringify({ run_id: empty.id, wakes: [], reopened: [] }));
+    write(path.join(legacy.runDir!, "state.json"), JSON.stringify({ run_id: legacy.id, wakes: [] }));
+    write(path.join(broken.runDir!, "state.json"), "{");
+    const report = buildContextAudit(p, [empty, legacy, broken]);
+    expect(report.rework).toEqual([
+      { run: "empty", recorded: { reviewFixes: 0, userFollowups: 0, unknown: 0 } },
+      { run: "legacy", recorded: null },
+      { run: "broken", recorded: null },
+    ]);
+    expect(formatContextAudit(report)).toContain("  legacy: unknown");
+  });
+});
+
+it("separates comparable window changes from savings and preserves unknown measurements", () => {
+  const p = setup();
+  const run = mkRun("r1");
+  const audit = () => formatContextAudit(buildContextAudit(p, [run]));
+  expect(audit()).toContain("rotationOccupancy: 0/0 comparable, coverage unknown");
+  const events = ["a", "b", "c"].flatMap((attempt, i) => {
+    const base = { agent: "lead", runtime: "codex", attempt };
+    return [
+      { ...base, event: "session_plan", previous: i ? (i === 1 ? "a" : "b").repeat(64) : null,
+        budget: { tokens: 40, window: 100 }, ...(i === 1 ? { handoffBytes: 0, checkpointReloadBytes: 12 } : {}) },
+      { ...base, event: "session_result", ok: true, session: attempt.repeat(64),
+        context_tokens: 50, context_window: i === 2 ? 200 : 100 },
+    ];
+  });
+  write(path.join(p.paths.runs, run.id, "log.jsonl"), events.map(e => JSON.stringify(e)).join("\n") + "\n");
+  write(path.join(run.runDir!, "state.json"), JSON.stringify({
+    run_id: run.id, wakes: [], reopened: [{ at: "2026-01-01T00:00:00Z", review_fix: true }],
+  }));
+  const text = audit();
+  expect(section(text, "Recorded reopens")).toEqual(["  r1: review fixes=1, user follow-ups=0, unknown=0"]);
+  expect(text).toContain("0/2 rotations linked, unknown observed delivery gaps");
+  expect(text).toContain("rotationOccupancy: 1/2 comparable, coverage 50.0%");
+  expect(text).toContain("lead b window decrease (old minus new): -10 tokens");
+  expect(text.match(/window decrease/g)).toHaveLength(1);
+  expect(text).toContain("unknown (window mismatch): 1");
+  expect(text).toContain("handoffBytes=0, checkpointReloadBytes=12");
+  expect(text).toContain("handoffBytes=unknown, checkpointReloadBytes=unknown");
+  expect(text).toContain("Token savings, cost savings and quality unknown");
+  expect(text).toContain("Window occupancy is not cumulative billing");
+  expect(text).not.toContain("run lyceum eval");
+});
+
 it("reports only the captured scope even when the current scope changes", () => {
   const p = setup();
   const dir = path.join(scratch(), "confidential");
@@ -336,6 +405,9 @@ it("reports only the captured scope even when the current scope changes", () => 
   packet.includedContext[0].memoryScope = "shared-project";
   const run = () => buildContextAudit(p, [mkRun("r1", JSON.stringify(packet) + "\n")]);
   expect(run().requiredInjections).toEqual([{ label: expect.stringMatching(/^memory:shared-project#[a-f0-9]{8}$/), count: 1 }]);
+  const text = formatContextAudit(run());
+  expect(text).toContain("memory:shared-project#");
+  expect(text).not.toContain("scope unknown");
   packet.includedContext[0].memoryScope = dir;
   expect(run().requiredInjections).toEqual([{ label: expect.stringMatching(/^memory:unknown#[a-f0-9]{8}$/), count: 1 }]);
 });

@@ -1,7 +1,7 @@
 import { teamFlow } from "../web/src/client/team-flow";
 import { describe, expect, it } from "vitest";
 import type { Run } from "../web/src/types";
-import { currentAgents, runOverview } from "../web/src/client/run-overview";
+import { currentAgents, runOverview, sessionMetrics, sessionSummary } from "../web/src/client/run-overview";
 
 const at = "2026-12-20T04:00:00.000Z";
 const base: Run = {
@@ -50,6 +50,37 @@ describe("event snapshots", () => {
     expect(cells.map((cell) => cell.text)).toEqual(expected);
     expect(cells.every((cell) => cell.evidence.length > 0)).toBe(true);
     expect(JSON.stringify(cells)).not.toContain("PRIVATE_");
+  });
+});
+
+describe("session history", () => {
+  const row = {
+    agent: "frontend", runtime: "codex", attempt: "1", round: 1, decision: "rotate", reason: "limit",
+    session: null, previous: null, recovery: "unknown", checkpointBytes: null,
+    before: 80, after: 12, window: 100, prompt: "PRIVATE_PROMPT",
+  };
+
+  it("keeps run measurements separate from the projected session and prompt sizes", () => {
+    const next = { ...row, attempt: "2", projected: 120, after: null, plannedPromptBytes: 240, actualPromptBytes: 60 };
+    expect(sessionSummary({ incomplete: true, measured: 1, attempts: 2, coverage: 0.5, peak: 12, timeline: [row, next] }))
+      .toBe("本次執行視窗用量實測覆蓋率 50%（1 / 2 次），實測峰值 12 tokens。");
+    expect(sessionMetrics(next)).toEqual({
+      context: "前次 80 · 預估 120 · 本次實測 未知 / 視窗 100 tokens",
+      prompt: "計畫 240 bytes · 實際 60 bytes",
+      recovery: "交接 未知 B · 重載 未知 B · 存檔 未知 B",
+    });
+  });
+
+  it("distinguishes the stored checkpoint from text included in a handoff", () => {
+    expect(sessionMetrics({ ...row, checkpointBytes: 590, handoffBytes: 315, checkpointReloadBytes: 0 }).recovery)
+      .toEqual("交接 315 B · 重載 0 B · 存檔 590 B");
+  });
+
+  it("preserves zero and leaves missing measurements unknown", () => {
+    const history = { incomplete: true, measured: 0, attempts: 1, timeline: [{ ...row, after: null }] };
+    expect(sessionSummary({ ...history, coverage: 0, peak: null })).toContain("0%（0 / 1 次），實測峰值 未知 tokens");
+    expect(sessionMetrics({ ...row, plannedPromptBytes: 0, actualPromptBytes: null }).prompt).toBe("計畫 0 bytes · 實際 未知 bytes");
+    expect(sessionMetrics({ ...row, actualPromptBytes: 0 }).prompt).toBe("計畫 未知 bytes · 實際 0 bytes");
   });
 });
 

@@ -12,7 +12,7 @@ import { readFileCapped } from "./fs-util.js";
 import { memoryRetrievalRoots, type MemoryRoot } from "./memory-retrieval.js";
 import { canonicalPath, isInside } from "./paths.js";
 import { commonFile } from "./policy.js";
-import { discoverSkills, type SkillRoot } from "./skills.js";
+import { discoverSkills, resolveSkills, type SkillRoot } from "./skills.js";
 
 /** An adapter's report. Each is a valid event of the runtime, except `gap` and `end`. */
 export type LookupEvent =
@@ -50,7 +50,7 @@ export function lookupClassifier(i: {
   const skills = discoverSkills(i.skillRoots.map(r => ({...r, denied}))).map((s) => ({ name: s.name, scope: s.scope, real: canonicalPath(s.dir) }));
   // Without a warning, a skill that is not listed is one this project or role may not use.
   const allListed = i.skillRoots.length > 0 && !i.skillRoots.some((r) => r.unsafe || r.warnings?.length);
-  const folders = i.skillRoots.filter(r => !r.unsafe).map(r => ({scope: r.scope, dir: canonicalPath(r.dir)}));
+  const folders = i.skillRoots.filter(r => !r.unsafe).map(root => ({root, scope: root.scope, dir: canonicalPath(root.dir)}));
   const ids = new Map([...(i.ids ?? [])].map(([file, id]) => [canonicalPath(file), id]));
   const common = canonicalPath(commonFile(i.project));
   const domains = path.join(home, "domains");
@@ -72,15 +72,24 @@ export function lookupClassifier(i: {
     if (blocked) return { id: id(path.basename(blocked), path.relative(blocked, file)), kind: "skill", scope: folder.scope, authorized: false };
     if (!allListed) return undefined;
     const [name = "", ...rest] = path.relative(folder.dir, file).split(path.sep);
-    // A shared skill the project replaces is not forbidden: it is the right name from the wrong scope.
-    return { id: id(name, rest.join("/")), kind: "skill", scope: folder.scope, authorized: skills.some((s) => s.name === name) };
+    // A shadowed copy can still be allowed, but discovery only checked the winning copy's policy.
+    const authorized = skills.some((s) => s.name === name) && resolveSkills([name], [folder.root], true).found.length > 0;
+    return { id: id(name, rest.join("/")), kind: "skill", scope: folder.scope, authorized };
   };
 
   return (given) => {
     const file = canonicalPath(given);
-    const folder = folders.find(f => isInside(f.dir, path.resolve(given)));
-    if (folder && !isInside(folder.dir,file)) return {id:"skill:escape",kind:"skill",scope:folder.scope,authorized:false};
-    if (folders.some(f => isInside(f.dir,file))) return skillOf(file);
+    // A linked file or directory must not inherit the target's skill grant, even within one root.
+    const requested = path.resolve(given);
+    for (const folder of folders) {
+      const base = isInside(folder.dir, requested) ? folder.dir : path.resolve(folder.root.dir);
+      const inside = isInside(base, requested);
+      if (!inside && !isInside(folder.dir, file)) continue;
+      if (!inside || path.join(folder.dir, path.relative(base, requested)) !== file) {
+        return { id: "skill:escape", kind: "skill", scope: folder.scope, authorized: false };
+      }
+      return skillOf(file);
+    }
     const root = memory.find((r) => isInside(r.real, file));
     if (root) {
       const rel = path.relative(root.real, file);

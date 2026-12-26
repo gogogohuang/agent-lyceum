@@ -1,6 +1,7 @@
 import {cacheEval} from "./cache-eval.js";
 import {dailySkills} from "./skill-assessment.js";
 import {readContextCalls} from "./context-calls.js";
+import { rotationDelivery } from "./rotation-delivery.js";
 import { sessionHistory } from "./session-history.js";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -8,11 +9,13 @@ import path from "node:path";
 import type { ResolvedAgent, ResolvedProject } from "./config.js";
 import { countInjections, type DupReport, type DupSource, findDuplicates } from "./context-dup.js";
 import type { EvalRun } from "./eval-metrics.js";
+import { taskKind } from "./eval-tasks.js";
 import { readRegularFileCappedNoFollow } from "./fs-util.js";
 import { memoryRetrievalRoots } from "./memory-retrieval.js";
 import { commonFile } from "./policy.js";
 import { COMMON_LIMIT, CONTEXT_LIMIT, MEMORY_INDEX_LIMIT, PERSONA_LIMIT } from "./prompt.js";
 import { listRecords, RECORD_KINDS, recordsViewParts } from "./records.js";
+import { loadRunState } from "./run-store.js";
 import { readWakeMetricsForRun } from "./wake-metrics-read.js";
 
 /** An agent whose same-prompt duplicate text reaches this many bytes makes the verdict "significant". */
@@ -28,7 +31,7 @@ export interface InjectionCount {
 
 const provenance = {
   currentFiles: ["agents", "crossFile", "skippedFiles", "significant"],
-  historicalSamples: ["injections", "requiredInjections", "wakesWithItems", "sessions", "cache", "automaticSkills"],
+  historicalSamples: ["injections", "requiredInjections", "wakesWithItems", "sessions", "cache", "automaticSkills", "rework", "rotationDelivery"],
   historicalPromptFileBytes: "unknown",
   historicalPromptDuplication: "unknown",
 } as const;
@@ -38,6 +41,8 @@ export interface ContextAuditReport {
   cache?:ReturnType<typeof cacheEval>;
   automaticSkills?:ReturnType<typeof dailySkills>;
   sessions?: {run:string; history:ReturnType<typeof sessionHistory>}[];
+  rotationDelivery?: { run: string; report: ReturnType<typeof rotationDelivery> }[];
+  rework?: { run: string; recorded: { reviewFixes: number; userFollowups: number; unknown: number } | null }[];
   agents: { name: string; promptFileBytes: number; samePromptDuplicateBytes: number; groups: DupReport["groups"] }[];
   crossFile: { persona: DupReport };
   /** Optional context items (mail, retrieved memory, environment facts) by path-free label. */
@@ -111,9 +116,39 @@ function toCounts(rows: { includedContext: { id: string }[] }[]): InjectionCount
   return countInjections(rows).map((c) => ({ label: c.id, count: c.count }));
 }
 
+// Legacy fix stages can have unmarked reopens. Use only persisted flags, never inferred fixes.
+function recordedRework(run: EvalRun) {
+  if (!run.runDir) return null;
+  try {
+    const stat = fs.lstatSync(path.join(run.runDir, "state.json"));
+    if (!stat.isFile() || stat.nlink !== 1) return null;
+    const state = loadRunState(run.runDir);
+    if (state.run_id !== run.id) return null;
+    if (taskKind(state) !== "task") return undefined;
+    if (!Array.isArray(state.reopened)) return null;
+    const counts = { reviewFixes: 0, userFollowups: 0, unknown: 0 };
+    for (const reopen of state.reopened) {
+      const flag: unknown = reopen?.review_fix;
+      if (flag === true) counts.reviewFixes++;
+      else if (flag === false) counts.userFollowups++;
+      else counts.unknown++;
+    }
+    return counts;
+  } catch {
+    return null;
+  }
+}
+
 export function buildContextAudit(project: ResolvedProject, runs: EvalRun[]): ContextAuditReport {
-  const sessions=runs.filter(run=>/^[a-zA-Z0-9_-]+$/.test(run.id)).map(run=>({run:run.id,history:sessionHistory(path.join(project.paths.runs,run.id))}));
+  const safeRuns = [...new Map(runs.filter(run => /^[a-zA-Z0-9_-]+$/.test(run.id)).map(run => [run.id, run])).values()];
+  const calls = safeRuns.map(run => ({ id: run.id, ...readContextCalls(path.join(project.paths.runs, run.id)) }));
+  const sessions=safeRuns.map(run=>({run:run.id,history:sessionHistory(path.join(project.paths.runs,run.id))}));
   const skips: Skips = { n: 0 };
+  const rework: NonNullable<ContextAuditReport["rework"]> = [];
+  for (const run of safeRuns) {
+    const recorded = recordedRework(run);
+    if (recorded !== undefined) rework.push({ run: run.id, recorded });
+  }
   const shared = projectSources(project, skips);
   const agents: ContextAuditReport["agents"] = [];
   const personas: DupSource[] = [];
@@ -155,7 +190,9 @@ export function buildContextAudit(project: ResolvedProject, runs: EvalRun[]): Co
   const haveRows = optional.length > 0;
   return {
     provenance,
-    automaticSkills:dailySkills(runs.filter(run=>/^[a-zA-Z0-9_-]+$/.test(run.id)).map(run=>({id:run.id,...readContextCalls(path.join(project.paths.runs,run.id))}))),
+    rework,
+    automaticSkills: dailySkills(calls),
+    rotationDelivery: sessions.map(({run, history}, i) => ({run, report: rotationDelivery(history, calls[i]!)})),
     sessions,cache:cacheEval(sessions.flatMap(s=>s.history.timeline)),
     agents,
     crossFile: { persona: findDuplicates(personas) },
@@ -200,12 +237,35 @@ export function formatContextAudit(r: ContextAuditReport): string {
   lines.push("", `Injection frequency (top ${TOP_INJECTIONS} optional items, recorded includedContext only)`);
   if (r.wakesWithItems !== null) lines.push(`  wakes with includedContext: ${r.wakesWithItems}`);
   pushCounts(lines, r.injections, TOP_INJECTIONS);
-  lines.push("", "Required memory indexes (recorded samples only, scope unknown)");
+  lines.push("", "Required memory indexes (scope as recorded at injection)");
   pushCounts(lines, r.requiredInjections, Number.POSITIVE_INFINITY);
-  lines.push("", "per-source byte totals and context bytes before/after selection: run lyceum eval wakes", "");
-  for(const {run,history:h} of r.sessions??[]) {
-    lines.push(run+" measured "+h.measured+"/"+h.attempts+" attempts, observed rotations "+h.observedRotations+", savings and quality unknown");
-    for(const row of h.timeline) lines.push("  "+[row.agent,row.runtime,row.round,row.decision,row.reason,row.before??"?", "→",row.after??"?",row.recovery].join(" "));
+  if (r.rework?.length) {
+    lines.push("", "Recorded reopens per task (review_fix)");
+    for (const { run, recorded } of r.rework)
+      lines.push(recorded
+        ? `  ${run}: review fixes=${recorded.reviewFixes}, user follow-ups=${recorded.userFollowups}, unknown=${recorded.unknown}`
+        : `  ${run}: unknown`);
+  }
+  if (r.rotationDelivery?.length) lines.push("", "Required Skill prompt delivery after rotation");
+  for (const { run, report } of r.rotationDelivery ?? []) {
+    const gaps = report.skills.some(s => s.sent !== "unknown") ? report.gaps : "unknown";
+    lines.push(`  ${run}: ${report.linked}/${report.rotations} rotations linked, ${gaps} observed delivery gaps`);
+    for (const [reason, count] of Object.entries(report.unknown)) lines.push(`    unknown (${reason}): ${count}`);
+  }
+  for (const { run, history: h } of r.sessions ?? []) {
+    const occupancy = h.rotationOccupancy;
+    const coverage = occupancy.coverage === null ? "unknown" : `${(100 * occupancy.coverage).toFixed(1)}%`;
+    lines.push("", `${run} measured ${h.measured}/${h.attempts} attempts, observed rotations ${h.observedRotations}`);
+    lines.push(`  rotationOccupancy: ${occupancy.known}/${occupancy.rotations} comparable, coverage ${coverage}`);
+    for (const { agent, attempt, oldMinusNewTokens } of occupancy.comparisons)
+      lines.push(`    ${agent} ${attempt} window decrease (old minus new): ${oldMinusNewTokens} tokens`);
+    for (const [reason, count] of Object.entries(occupancy.unknown))
+      lines.push(`    unknown (${reason}): ${count}`);
+    lines.push("  Token savings, cost savings and quality unknown. Window occupancy is not cumulative billing.");
+    for (const row of h.timeline)
+      lines.push(`  ${row.agent} ${row.attempt} ${row.runtime} round ${row.round ?? "unknown"} ${row.decision} ${row.reason} ` +
+        `occupancy ${row.before ?? "unknown"} → ${row.after ?? "unknown"} tokens, checkpoint ${row.recovery}, ` +
+        `handoffBytes=${row.handoffBytes ?? "unknown"}, checkpointReloadBytes=${row.checkpointReloadBytes ?? "unknown"}`);
   }
   return `${lines.join("\n")}\n`;
 }

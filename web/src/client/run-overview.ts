@@ -5,6 +5,21 @@ import { awaitsReview, runLabel } from "./view";
 type OverviewRun = Run & { quota_due_at?: string };
 type Cell = { text: string; evidence: string };
 
+type SessionHistory = NonNullable<Run["session_history"]>;
+
+export function sessionSummary({ measured, attempts, coverage, peak }: SessionHistory): string {
+  const percent = coverage == null ? "未知" : `${Math.round(coverage * 1000) / 10}%`;
+  return `本次執行視窗用量實測覆蓋率 ${percent}（${measured} / ${attempts} 次），實測峰值 ${peak ?? "未知"} tokens。`;
+}
+
+export function sessionMetrics(row: SessionHistory["timeline"][number]) {
+  return {
+    context: `前次 ${row.before ?? "未知"} · 預估 ${row.projected ?? "未知"} · 本次實測 ${row.after ?? "未知"} / 視窗 ${row.window ?? "未知"} tokens`,
+    recovery: `交接 ${row.handoffBytes ?? "未知"} B · 重載 ${row.checkpointReloadBytes ?? "未知"} B · 存檔 ${row.checkpointBytes ?? "未知"} B`,
+    prompt: `計畫 ${row.plannedPromptBytes ?? "未知"} bytes · 實際 ${row.actualPromptBytes ?? "未知"} bytes`,
+  };
+}
+
 function cell(text: string, evidence: string): Cell {
   return { text, evidence };
 }

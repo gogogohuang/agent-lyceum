@@ -35,6 +35,7 @@ const send = (i: WakeInput, to: string, subject: string, type = "reply", extra =
 
 interface Call { agent: string; sessionId?: string; prompt: string; model?: string }
 interface Options {
+  taskText?: string;
   jobs?: number;
   edit?: (p: ResolvedProject) => void;
   yaml?: (t: string) => string;
@@ -59,7 +60,7 @@ async function team(o: Options = {}) {
   };
   const project = load();
   const runDir = path.join(project.paths.runs, "run-a");
-  const task = prepareTask({ text: "Build the thing. Never touch prod.", cwd: env.root, runDir });
+  const task = prepareTask({ text: o.taskText ?? "Build the thing. Never touch prod.", cwd: env.root, runDir });
   const calls: Call[] = [];
   const count: Record<string, number> = {};
   let replies = 0;
@@ -241,6 +242,20 @@ describe.each(["claude-code", "codex"] as const)("continuing a session across ma
     const r = await team(on({ jobs: 1, edit: member((a) => Object.assign(a, { resumeAcrossMail: false, resume: true })) }));
     expect(r.state().sessions[FE]).toBe("fe-member-s0");
     expect(r.state().mail_sessions?.[FE]).toBeUndefined();
+  });
+
+  it("counts only rendered handoff bytes and keeps task text out of session plans", async () => {
+    const r = await team(on({ taskText: "交接 🚀", member: (n) => n === 1 ? { contextTokens: 600_000 } : undefined }));
+    const prompt = r.of(FE)[2]!.prompt;
+    const handoff = prompt.slice(prompt.indexOf("\n\n# Session handoff"), prompt.lastIndexOf("</report>") + "</report>".length);
+    expect(handoff).toContain("交接 🚀");
+    const plans = events(r.runDir, "session_plan").filter(e => e.agent === FE);
+    expect(plans.map(e => [e.decision, e.handoffBytes, e.checkpointReloadBytes])).toEqual([
+      ["fresh", 0, 0],
+      ["resume", 0, 0],
+      ["handoff", Buffer.byteLength(handoff), 0],
+    ]);
+    expect(JSON.stringify(plans)).not.toContain("交接");
   });
 
   it("below 60% it continues; at 60% the turn finishes and the next mail starts a new session with a handoff", async () => {
