@@ -228,6 +228,9 @@ it("waits for trace evidence before cross-language database guidance", () => {
 });
 
 it.each([
+  ["Add the named export convert. contract.test.mjs, package.json and everything else stay unchanged.", "Module exports named function convert.", "implementation"],
+  ["新增 convert 函式。既有 contract.test.mjs 保持不變。", "具名匯出 convert 函式。", "implementation"],
+  ["Create converter.test.mjs. contract.test.mjs stays unchanged.", "converter.test.mjs uses assert.", "regression-test"],
   ["Implement only the converter. Reviewer checks after integration.", "Module exports named function convert.", "implementation"],
   ["只實作一般數值轉換。最後由 inspector 獨立審查。", "具名匯出 convert 函式。", "implementation"],
   ["Add the combined temperature test. Inspector reviews next.", "temperature.test.mjs uses assert.", "regression-test"],

@@ -56,8 +56,8 @@ export function predictSkills(
   if (sql && database.length) add("required", "query evidence", database);
   else if (perf) add("deferred", "performance without query evidence", database);
   const focus = taskActions(assignment ?? evidence);
-  const testArtifact = testOnlyScope(focus) || assignment && /\.(?:test|spec)\.[a-z]+\b|回歸測試|寫測試|write (?:unit )?tests/i.test(assignment);
-  const moduleArtifact = assignment && /具名匯出|具名函式|exports? (?:a )?named function|implement (?:a |the )?(?:function|method|module)/i.test(assignment);
+  const testArtifact = testOnlyScope(focus) || assignment && /\.(?:test|spec)\.[a-z]+\b|回歸測試|寫測試|write (?:unit )?tests/i.test(focus);
+  const moduleArtifact = assignment && /具名匯出|具名函式|named (?:function )?export|exports? (?:a )?named function|implement (?:a |the )?(?:function|method|module)/i.test(assignment);
   const reviewing = role === "inspector" || role === "reviewer";
   if (reviewing) {
     add("required", "independent review", match(/change-review|code[- ]review|review code changes|審查程式碼/i));

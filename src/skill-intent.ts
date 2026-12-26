@@ -56,7 +56,11 @@ export function implementationRequests(text: string): string {
 
 // A quoted transcription target is data. Preserve instructions outside the quote.
 export function taskActions(text: string): string {
+  // A test listed among protected files is not a requested test deliverable.
   return text.replace(
+    /[\w./-]+\.(?:test|spec)\.\w+(?=[`'"]?(?:,\s*[\w./-]+)*(?: and everything else)?\s*(?:(?:stays?|remains?) unchanged\b|保持不變))/gi,
+    " ",
+  ).replace(
     /((?:抄錄|照抄|轉錄|逐字複製|\btranscribe\b|\bcopy verbatim\b)[^。！？.!?\n「“"]{0,48})(?:「[^」\n]*」|“[^”\n]*”|"[^"\n]*")/gi,
     "$1 ",
   );
