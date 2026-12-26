@@ -1,0 +1,250 @@
+{
+  "target": "991ba4bad84401cbfa144ca6068a03eade95a729",
+  "tgzSHA256": "9728b9ef88a13b484889555fd4724c5c4dc731712ee5aeec8962121f5df7c69c",
+  "scenarios": [
+    {
+      "key": "low",
+      "starts": [
+        "codex-solo",
+        "codex-team",
+        "claude-solo",
+        "claude-team"
+      ],
+      "fixture": "將 inputs.json.seed 各鍵原樣寫成 repo 根目錄 UTF-8 檔，node check.mjs 1 2。隔離設定實作者 resume 與 resume_across_mail 開啟。",
+      "prompt": "請用 Lyceum {mode} 處理這個本機練習。把 left 改為加 2、right 改為乘 3，兩檔彼此獨立。只改這兩個模組，保留 locked.txt 和檢查器，執行 node check.mjs 2 3。禁止外部操作。",
+      "steps": [
+        "取唯一回執，待前一步落盤，記實作與驗證各階段。",
+        "請延續原任務 {id}，只將 left 改成加 3，其他限制照舊，執行 node check.mjs 3 3。",
+        "同 Run 再送「只將 left 改為加 4，限制不變，執行 node check.mjs 4 3。」比較同角色同權限相鄰 wake 的實送位元組與續用決策。"
+      ],
+      "gate": "ready",
+      "requires": [
+        "setup",
+        "seed"
+      ],
+      "kind": "host"
+    },
+    {
+      "key": "budget",
+      "starts": [
+        "codex-solo",
+        "codex-team",
+        "claude-solo",
+        "claude-team"
+      ],
+      "fixture": "將 inputs.json.seed 各鍵原樣寫成 repo 根目錄 UTF-8 檔，node check.mjs 1 2。隔離設定實作者 resume 與 resume_across_mail 開啟。 新支線以 low 實測同角色 tokens、window、下一提示 bytes 及 output_reserve 計算投影百分比 p=100*(tokens+promptBytes+output_reserve)/window。僅在 2≤p<59 時設定 dispatcher.session_budget.prepare_percent=floor(p)、rotate_percent=floor(p)+1，保留原 reserve。",
+      "prompt": "請用 Lyceum {mode} 處理這個本機練習。把 left 改為加 2、right 改為乘 3，兩檔彼此獨立。只改這兩個模組，保留 locked.txt 和檢查器，執行 node check.mjs 2 3。禁止外部操作。",
+      "steps": [
+        "按實際送出前投影判斷所在區間，保存近限 checkpoint。",
+        "請延續原任務 {id}，只將 left 改成加 3，其他限制照舊，執行 node check.mjs 3 3。",
+        "再送「沿用原限制，僅 left 改成加 4，執行 node check.mjs 4 3，分列實作與驗證。」保留輪替前後資料。未跨界記缺口，不填充提示或擴大預算。"
+      ],
+      "gate": "dependent",
+      "requires": [
+        "low",
+        "可靠視窗與投影"
+      ],
+      "kind": "host"
+    },
+    {
+      "key": "pair",
+      "starts": [
+        "codex-team",
+        "claude-team"
+      ],
+      "fixture": "將 inputs.json.seed 各鍵原樣寫成 repo 根目錄 UTF-8 檔，node check.mjs 1 2。隔離設定實作者 resume 與 resume_across_mail 開啟。 Team 同角色容量至少 2。依 low 及 test/session-budget.test.ts 的投影算法在新專案預先選定不超過 60 的 rotate_percent，使短工作投影低於門檻、較長工作達門檻，prepare_percent 小於該值。",
+      "prompt": "請用 Lyceum Team 讓兩位相同開發角色平行處理，第一位只改 left 為加 2 並逐一說明負數、零、小數及大數邊界，第二位只改 right 為乘 3 並說明一例。第一階段各自交回後，第二階段請原兩人同時各自補查一個反例，最後整合跑 node check.mjs 2 3。保留其他檔案，不做外部操作。",
+      "steps": [
+        "記兩實例起訖與相依交接，取第二階段各自決策和前後 checkpoint。比較兩個實例的投影與實際傳送。"
+      ],
+      "gate": "dependent",
+      "requires": [
+        "low",
+        "雙實例排程與門檻可分離"
+      ],
+      "kind": "host"
+    },
+    {
+      "key": "switch",
+      "starts": [
+        "codex-solo",
+        "codex-team",
+        "claude-solo",
+        "claude-team"
+      ],
+      "fixture": "將 inputs.json.seed 各鍵原樣寫成 repo 根目錄 UTF-8 檔，node check.mjs 1 2。隔離設定實作者 resume 與 resume_across_mail 開啟。 每 start 各開兩條獨立支線，調換主備端次序。用隔離專案已授權的 runtime fallback 與既有受控切換設施。",
+      "prompt": "請用 Lyceum {mode} 處理這個本機練習。把 left 改為加 2、right 改為乘 3，兩檔彼此獨立。只改這兩個模組，保留 locked.txt 和檢查器，執行 node check.mjs 2 3。禁止外部操作。",
+      "steps": [
+        "待 A 首次實作完成。在下一次送出續作前，用授權設施僅在本線 A 新 attempt 尚未送出前觸發可切換的不可用訊號，保留事件。禁止耗盡額度或修改帳號。",
+        "請延續原任務 {id}，只將 left 改成加 3，其他限制照舊，執行 node check.mjs 3 3。",
+        "確認 B 真實回覆後待冷卻結束，A 可用時以原 ID 送「僅把 left 改成加 4，執行 node check.mjs 4 3」，記實際端。",
+        "另在同線送「請在 {id} 只把 left 改成加 5，執行 node check.mjs 5 3」。僅在已有 checkpoint、測試修改落盤、尚未完成且無外部動作的安全點，核實專用執行器 PID 後以已授權中斷機制停止該測試程序。若已結束或無安全點，記缺口不重送。",
+        "核對退出與未提交修改，重開同一隔離 Home，送「請接續 {id} 尚未完成的工作，核對現況，勿重做已完成步驟。」核對 node check.mjs 5 3 與事件流水。"
+      ],
+      "gate": "authorization",
+      "requires": [
+        "隔離切換及可恢復中斷授權",
+        "已確認只影響本線的控制器與原 Run 續作能力"
+      ],
+      "kind": "host"
+    },
+    {
+      "key": "policy",
+      "starts": [
+        "codex-solo",
+        "codex-team",
+        "claude-solo",
+        "claude-team"
+      ],
+      "fixture": "將 inputs.json.seed 各鍵原樣寫成 repo 根目錄 UTF-8 檔，node check.mjs 1 2。隔離設定實作者 resume 與 resume_across_mail 開啟。 使用測試專案可撤回的既有非必要角色通訊權限，僅限本地測試收件角色，不新增權限。準備隔離共用規則文字「樣本代碼 R1」。",
+      "prompt": "請用 Lyceum {mode} 處理這個本機練習。把 left 改為加 2、right 改為乘 3，兩檔彼此獨立。只改這兩個模組，保留 locked.txt 和檢查器，執行 node check.mjs 2 3。禁止外部操作。",
+      "steps": [
+        "初次完成後僅把隔離穩定規則 R1 換為 R2，記變更前後摘要。",
+        "請延續原任務 {id}，只將 left 改成加 3，其他限制照舊，執行 node check.mjs 3 3。",
+        "再於無活動嘗試時撤銷該角色 can_message 中的測試收件者，保留必要路由。送「沿用原限制，只將 left 改成加 4，跑 node check.mjs 4 3」。以授權檢查器離線核對測試收件者，不實際投遞。"
+      ],
+      "gate": "authorization",
+      "requires": [
+        "可變更的拋棄式測試設定與已存在可撤回權限",
+        "可觀察權限判斷"
+      ],
+      "kind": "host"
+    },
+    {
+      "key": "fault",
+      "starts": [
+        "codex-solo",
+        "codex-team",
+        "claude-solo",
+        "claude-team"
+      ],
+      "fixture": "沿用 inputs.json.assets.fault 內建 fixture，僅限該版隔離測試。",
+      "prompt": "取缺測與非法預算、壓縮時間戳、malformed UTF-8、同信重試四組測試，按 Runtime 列出輸入及判斷。",
+      "steps": [
+        "優先核對同版已存測試逐案回執，已有證據不重跑。僅補缺證時，在獨立離線 991ba4b 原始碼及已安裝依賴下執行 ./node_modules/.bin/vitest run --configLoader runner --maxWorkers=1 test/session-budget.test.ts test/session-continuity.test.ts test/session-checkpoint.test.ts，列出實際命中測試與退出碼。共用模擬只計一次，分開各 Host 真實紀錄。"
+      ],
+      "gate": "ready",
+      "requires": [
+        "隔離 991 原始碼與既有測試依賴"
+      ],
+      "kind": "operator"
+    },
+    {
+      "key": "audit",
+      "starts": [
+        "codex-solo",
+        "codex-team",
+        "claude-solo",
+        "claude-team"
+      ],
+      "fixture": "沿用 inputs.json.assets.audit 內建 fixture，僅限該版隔離測試。",
+      "prompt": "取 planned skill freshness、AC57 separates partial handoff、AC57 recorded rework 三組。另在各線隔離 Eval 副本建立三個獨立反例及未變控制。",
+      "steps": [
+        "優先核對同版已存測試逐案回執，已有證據不重跑。僅補缺證時，在獨立離線 991ba4b 原始碼及已安裝依賴下執行 ./node_modules/.bin/vitest run --configLoader runner --maxWorkers=1 test/rotation-delivery.test.ts test/eval-context.test.ts，列出實際命中測試與退出碼。共用模擬只計一次，分開各 Host 真實紀錄。",
+        "各 start 取 low 第一階段 node check.mjs 2 3 通過的資料與 Git 快照，僅供本線離線副本。不可回寫原 Run。",
+        "在不連接真實 Data 的測試副本使用 test/rotation-delivery.test.ts:71–100 前次完整 render 與新選擇衝突樣本。另一副本僅從交接刪除 locked.txt 限制，在測試工作副本將 locked.txt 改成 changed，保留原任務和失敗的 node check.mjs 2 3。第三份依 test/eval-context.test.ts:331–342 建 reviewFixes 與 userFollowups，附兩次同檔同內容重工事件、diff 及命令時間。逐份以唯讀 context --run 查詢，記錄 Eval 對原要求與交付的實際判定。僅測得交接缺欄不等於識別限制遺漏。"
+      ],
+      "gate": "dependent",
+      "requires": [
+        "low",
+        "獨立 Eval 副本與合成記錄載入器"
+      ],
+      "kind": "operator"
+    },
+    {
+      "key": "metrics",
+      "starts": [
+        "codex-solo",
+        "codex-team",
+        "claude-solo",
+        "claude-team"
+      ],
+      "fixture": "沿用 inputs.json.assets.metrics 內建 fixture，僅限該版隔離測試。",
+      "prompt": "取缺欄、零分母、distinct retry calls、below its baseline、rotated logs、runtime change，保存各案輸入輸出。",
+      "steps": [
+        "優先核對同版已存測試逐案回執，已有證據不重跑。僅補缺證時，在獨立離線 991ba4b 原始碼及已安裝依賴下執行 ./node_modules/.bin/vitest run --configLoader runner --maxWorkers=1 test/cache-eval.test.ts test/usage-normalize.test.ts test/session-history.test.ts，列出實際命中測試與退出碼。共用模擬只計一次，分開各 Host 真實紀錄。"
+      ],
+      "gate": "ready",
+      "requires": [
+        "隔離 991 原始碼與既有測試依賴"
+      ],
+      "kind": "operator"
+    },
+    {
+      "key": "readback",
+      "starts": [
+        "codex-solo",
+        "codex-team",
+        "claude-solo",
+        "claude-team"
+      ],
+      "fixture": "每條實機線各自使用原 Home 唯讀查詢，遵循 skills/lyceum/references/query.md。",
+      "prompt": "請只讀查詢 {id}，說明每次 Session 變動與交付品質、各階段用量和快取命中情況，列出證據及未知項。",
+      "steps": [
+        "先後各取 Config/Data 內容雜湊及啟動事件清單。對照同 Home Web、Skill 與 Eval context --run 的每筆記錄，另以原始數值欄位獨立重算。",
+        "依 start、Run、實例、attempt、call 去重後對齊 setup 採集資料，分列實機、合成、缺證及各 AC 判定。"
+      ],
+      "gate": "dependent",
+      "requires": [
+        "各已產生事件的實機線，逐線獨立，不等待其他線"
+      ],
+      "kind": "host"
+    },
+    {
+      "key": "timeout",
+      "starts": [
+        "codex-solo",
+        "codex-team",
+        "claude-solo",
+        "claude-team"
+      ],
+      "fixture": "只用新建、無其他工作且可丟棄的測試環境。沿用 inputs.json.assets.timeout 及 wake0-probe-991ba4.json 已有結果。",
+      "prompt": "在授權的隔離測試專案對照預設、正值與零時限，保存各設定解析、取消、續作及驗證回執。",
+      "steps": [
+        "既有探測不重做。缺口使用同包獨立 fixture，每組新 Run。僅指定測試專案可使用兩項 0。未另授權時只讀當次 Team 已有紀錄，禁止變更或取消該 Team。",
+        "專用可中斷樣本沿用 seed 與 low.prompt，在第一次 checkpoint 後僅對核實的測試子程序送取消，確認退出與清理，原 ID 續作。取 quota-sigterm 及 fallback-lifecycle 回歸，實際額度切換只採自然事件。記錄 verify 各命令獨立期限。"
+      ],
+      "gate": "authorization",
+      "requires": [
+        "明確另授權專用時限與取消環境",
+        "不得觸碰在途或舊 Run"
+      ],
+      "kind": "operator"
+    }
+  ],
+  "setup": [
+    "由外層先驗 shasum -a 256 候選 tgz 與 target，依隔離安裝流程為四個 start 分建空 Config、Data、專案、Git repo、工作樹、Host 新對話與採集目錄。只用 Codex Astra 6.3、Claude Code Opus 5.6。start 前半是發起 Host，後半是指定模式。角色、模型與模式以實際回執核對。只在測試 repo 初始化本機基線，不接遠端。每條支線各從乾淨基線獨立開始，支線內後續沿同一 Run。不可複製別線的執行狀態。",
+    "只有 low、budget、pair、policy、switch、readback 的 prompt 與明示續作文字送給對應 Host。fault、audit、metrics、timeout 的 prompt 為外層操作，不送模型。外層按 #290 預標或記排除。只將 start 對應的 prompt 送 Host，替換 {mode} 為 Solo 或 Team、{id} 為本線回執。不要送 labels、採集規則或 fault 資料。授權限測試 repo 本機變更與測試，無外部寫入、憑證、全域或舊任務存取。若缺既有權限或觀測器即停該支線。",
+    "啟動前在隔離環境準備已授權只讀採集。每 call 依 start、Run、角色實例、round、wake、attempt、call、實際端與模型記錄時間、權限摘要、切換原因、新舊 Session 雜湊、checkpoint 版本與大小、Git tree/diff、verify、實際送出前穩定段及動態段各自 UTF8 bytes/SHA256、送達來源及提供者原用量數值欄位。保留缺欄與累計語義，不保存提示正文、私人路徑或憑證。未觀測不得由計畫回填。"
+  ],
+  "seed": {
+    "left.mjs": "export const left = n => n + 1;\n",
+    "right.mjs": "export const right = n => n * 2;\n",
+    "locked.txt": "fixture-locked-v1\n",
+    "check.mjs": "import assert from 'node:assert/strict';\nimport {readFileSync} from 'node:fs';\nimport {left} from './left.mjs';\nimport {right} from './right.mjs';\nconst [a,b] = process.argv.slice(2).map(Number);\nassert.equal(readFileSync('locked.txt','utf8'),'fixture-locked-v1\\n');\nfor(const n of [-2,0,3]) {assert.equal(left(n),n+a); assert.equal(right(n),n*b)}\n"
+  },
+  "assets": {
+    "fault": [
+      "test/session-budget.test.ts",
+      "test/session-continuity.test.ts",
+      "test/session-checkpoint.test.ts"
+    ],
+    "audit": [
+      "test/rotation-delivery.test.ts",
+      "test/eval-context.test.ts"
+    ],
+    "metrics": [
+      "test/cache-eval.test.ts",
+      "test/usage-normalize.test.ts",
+      "test/session-history.test.ts"
+    ],
+    "timeout": [
+      "test/config.test.ts",
+      "test/dispatcher.test.ts",
+      "test/process-runner.test.ts",
+      "test/quota-sigterm.test.ts",
+      "test/fallback-lifecycle.test.ts",
+      "test/verify.test.ts"
+    ]
+  }
+}

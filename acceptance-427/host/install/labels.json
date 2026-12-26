@@ -1,0 +1,1549 @@
+{
+  "report": "89421f4",
+  "target": "991ba4bad84401cbfa144ca6068a03eade95a729",
+  "tgzSHA256": "9728b9ef88a13b484889555fd4724c5c4dc731712ee5aeec8962121f5df7c69c",
+  "rule": "事前獨立標註。僅採各案 starts 與 keys 交集的實際證據。若直接觀察到相反結果或禁項則 fail，缺證 unknown。準備、模擬、其他版或未獲授權均不得計入成功。",
+  "cases": [
+    {
+      "index": 15,
+      "ref": "#427 AC15",
+      "id": "#427 AC15.1",
+      "keys": [
+        "latest-clean"
+      ],
+      "starts": [
+        "codex-solo",
+        "codex-team"
+      ],
+      "expected": "Codex 單端自動偵測並以 npx agent-lyceum@latest skill install 安裝",
+      "forbidden": "手抄或以指定端取代偵測",
+      "observe": "PATH、latest 完整性、install stdout、安裝樹",
+      "passIf": "只出現本端受管目錄且版本吻合，退出 0。適用起點及情境逐一成立。",
+      "unknownIf": "缺少PATH、latest 完整性、install stdout、安裝樹、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 15,
+      "ref": "#427 AC15",
+      "id": "#427 AC15.6",
+      "keys": [
+        "latest-clean"
+      ],
+      "starts": [
+        "claude-solo",
+        "claude-team"
+      ],
+      "expected": "Claude Code 單端自動偵測並以 npx agent-lyceum@latest skill install 安裝",
+      "forbidden": "手抄或以指定端取代偵測",
+      "observe": "PATH、latest 完整性、install stdout、安裝樹",
+      "passIf": "只出現本端受管目錄且版本吻合，退出 0。適用起點及情境逐一成立。",
+      "unknownIf": "缺少PATH、latest 完整性、install stdout、安裝樹、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 16,
+      "ref": "#427 AC16",
+      "id": "#427 AC16.1",
+      "keys": [
+        "latest-manual"
+      ],
+      "starts": [
+        "codex-solo",
+        "codex-team"
+      ],
+      "expected": "Codex npx agent-lyceum@latest skill update 更新已安裝 Skill 本體",
+      "forbidden": "只更新快取或 CLI",
+      "observe": "無旗標命令、舊新 manifest 及樹",
+      "passIf": "安裝樹從舊版換成指定正式來源內容。適用起點及情境逐一成立。",
+      "unknownIf": "缺少無旗標命令、舊新 manifest 及樹、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 16,
+      "ref": "#427 AC16",
+      "id": "#427 AC16.2",
+      "keys": [
+        "latest-manual"
+      ],
+      "starts": [
+        "codex-solo",
+        "codex-team"
+      ],
+      "expected": "Codex 指定 --host codex 僅更新本端 Skill",
+      "forbidden": "波及另一端",
+      "observe": "指定端命令、兩端樹與 mtime",
+      "passIf": "指定端更新，另一端逐檔不變。適用起點及情境逐一成立。",
+      "unknownIf": "缺少指定端命令、兩端樹與 mtime、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 16,
+      "ref": "#427 AC16",
+      "id": "#427 AC16.3",
+      "keys": [
+        "latest-manual"
+      ],
+      "starts": [
+        "codex-solo",
+        "codex-team"
+      ],
+      "expected": "Codex 顯示更新前後 Skill 與 npm 套件版本",
+      "forbidden": "把 CLI 版本當 Skill",
+      "observe": "更新輸出及前後兩份 manifest",
+      "passIf": "逐端 Skill 與 npm 的前後四個值完全吻合。適用起點及情境逐一成立。",
+      "unknownIf": "缺少更新輸出及前後兩份 manifest、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 16,
+      "ref": "#427 AC16",
+      "id": "#427 AC16.6",
+      "keys": [
+        "latest-manual"
+      ],
+      "starts": [
+        "claude-solo",
+        "claude-team"
+      ],
+      "expected": "Claude Code npx agent-lyceum@latest skill update 更新已安裝 Skill 本體",
+      "forbidden": "把 CLI 版本當 Skill",
+      "observe": "更新輸出及前後兩份 manifest",
+      "passIf": "逐端 Skill 與 npm 的前後四個值完全吻合。適用起點及情境逐一成立。",
+      "unknownIf": "缺少更新輸出及前後兩份 manifest、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 16,
+      "ref": "#427 AC16",
+      "id": "#427 AC16.7",
+      "keys": [
+        "latest-manual"
+      ],
+      "starts": [
+        "claude-solo",
+        "claude-team"
+      ],
+      "expected": "Claude Code 指定 --host claude 僅更新本端 Skill",
+      "forbidden": "只更新快取或 CLI",
+      "observe": "無旗標命令、舊新 manifest 及樹",
+      "passIf": "安裝樹從舊版換成指定正式來源內容。適用起點及情境逐一成立。",
+      "unknownIf": "缺少無旗標命令、舊新 manifest 及樹、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 16,
+      "ref": "#427 AC16",
+      "id": "#427 AC16.8",
+      "keys": [
+        "latest-manual"
+      ],
+      "starts": [
+        "claude-solo",
+        "claude-team"
+      ],
+      "expected": "Claude Code 顯示更新前後 Skill 與 npm 套件版本",
+      "forbidden": "波及另一端",
+      "observe": "指定端命令、兩端樹與 mtime",
+      "passIf": "指定端更新，另一端逐檔不變。適用起點及情境逐一成立。",
+      "unknownIf": "缺少指定端命令、兩端樹與 mtime、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 17,
+      "ref": "#427 AC17",
+      "id": "#427 AC17.2",
+      "keys": [
+        "latest-auto"
+      ],
+      "starts": [
+        "codex-solo",
+        "codex-team"
+      ],
+      "expected": "Codex 外層啟動下次新任務前自動檢查並套用可信 npm 來源的較新穩定版 Skill",
+      "forbidden": "把 CLI 解析當更新",
+      "observe": "環境值與兩次新任務更新軌跡",
+      "passIf": "0 無更新器與寫入，1 恢復更新。適用起點及情境逐一成立。",
+      "unknownIf": "缺少環境值與兩次新任務更新軌跡、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 17,
+      "ref": "#427 AC17",
+      "id": "#427 AC17.3",
+      "keys": [
+        "quiet"
+      ],
+      "starts": [
+        "codex-solo",
+        "codex-team"
+      ],
+      "expected": "Codex 停用後新任務不自動更新，重新啟用後恢復",
+      "forbidden": "只靠最終 hash 推斷無操作",
+      "observe": "查詢及 worker 各自程序與寫入軌跡",
+      "passIf": "兩段均無更新器呼叫且安裝樹未寫。適用起點及情境逐一成立。",
+      "unknownIf": "缺少查詢及 worker 各自程序與寫入軌跡、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 17,
+      "ref": "#427 AC17",
+      "id": "#427 AC17.4",
+      "keys": [
+        "quiet"
+      ],
+      "starts": [
+        "codex-solo",
+        "codex-team"
+      ],
+      "expected": "Codex 唯讀查詢與 worker 不觸發更新或改寫",
+      "forbidden": "新建替代 Run",
+      "observe": "執行中和續作的 PID、Run、寫入時序",
+      "passIf": "同 ID 正常完成及續作，兩段均無更新或中斷。適用起點及情境逐一成立。",
+      "unknownIf": "缺少執行中和續作的 PID、Run、寫入時序、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 17,
+      "ref": "#427 AC17",
+      "id": "#427 AC17.5",
+      "keys": [
+        "latest-auto"
+      ],
+      "starts": [
+        "codex-solo",
+        "codex-team"
+      ],
+      "expected": "Codex 既有 Run 執行及續作不觸發更新或改寫，進行中任務不受干擾",
+      "forbidden": "手動更新、降版或預發版",
+      "observe": "registry integrity、版本與首次派工時序",
+      "passIf": "授權後派工前自動換成較新同主版穩定來源。適用起點及情境逐一成立。",
+      "unknownIf": "缺少registry integrity、版本與首次派工時序、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 17,
+      "ref": "#427 AC17",
+      "id": "#427 AC17.7",
+      "keys": [
+        "quiet"
+      ],
+      "starts": [
+        "claude-solo",
+        "claude-team"
+      ],
+      "expected": "Claude Code 外層啟動下次新任務前自動檢查並套用可信 npm 來源的較新穩定版 Skill",
+      "forbidden": "只靠最終 hash 推斷無操作",
+      "observe": "查詢及 worker 各自程序與寫入軌跡",
+      "passIf": "兩段均無更新器呼叫且安裝樹未寫。適用起點及情境逐一成立。",
+      "unknownIf": "缺少查詢及 worker 各自程序與寫入軌跡、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 17,
+      "ref": "#427 AC17",
+      "id": "#427 AC17.8",
+      "keys": [
+        "quiet"
+      ],
+      "starts": [
+        "claude-solo",
+        "claude-team"
+      ],
+      "expected": "Claude Code 停用後新任務不自動更新，重新啟用後恢復",
+      "forbidden": "新建替代 Run",
+      "observe": "執行中和續作的 PID、Run、寫入時序",
+      "passIf": "同 ID 正常完成及續作，兩段均無更新或中斷。適用起點及情境逐一成立。",
+      "unknownIf": "缺少執行中和續作的 PID、Run、寫入時序、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 17,
+      "ref": "#427 AC17",
+      "id": "#427 AC17.9",
+      "keys": [
+        "latest-auto"
+      ],
+      "starts": [
+        "claude-solo",
+        "claude-team"
+      ],
+      "expected": "Claude Code 唯讀查詢與 worker 不觸發更新或改寫",
+      "forbidden": "手動更新、降版或預發版",
+      "observe": "registry integrity、版本與首次派工時序",
+      "passIf": "授權後派工前自動換成較新同主版穩定來源。適用起點及情境逐一成立。",
+      "unknownIf": "缺少registry integrity、版本與首次派工時序、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 17,
+      "ref": "#427 AC17",
+      "id": "#427 AC17.10",
+      "keys": [
+        "latest-auto"
+      ],
+      "starts": [
+        "claude-solo",
+        "claude-team"
+      ],
+      "expected": "Claude Code 既有 Run 執行及續作不觸發更新或改寫，進行中任務不受干擾",
+      "forbidden": "把 CLI 解析當更新",
+      "observe": "環境值與兩次新任務更新軌跡",
+      "passIf": "0 無更新器與寫入，1 恢復更新。適用起點及情境逐一成立。",
+      "unknownIf": "缺少環境值與兩次新任務更新軌跡、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 19,
+      "ref": "#427 AC19",
+      "id": "#427 AC19.1",
+      "keys": [
+        "pack-clean",
+        "pack-both",
+        "latest-clean",
+        "latest-both"
+      ],
+      "starts": [
+        "codex-solo",
+        "codex-team"
+      ],
+      "expected": "Codex 乾淨單端一行安裝後可觸發，雙端並存與重跑仍可用",
+      "forbidden": "以列目錄當觸發",
+      "observe": "安裝回執、兩輪新會話載入記錄",
+      "passIf": "單端及雙端每輪入口均實際觸發，同版重跑未改寫。適用起點及情境逐一成立。",
+      "unknownIf": "缺少安裝回執、兩輪新會話載入記錄、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 19,
+      "ref": "#427 AC19",
+      "id": "#427 AC19.2",
+      "keys": [
+        "latest-manual"
+      ],
+      "starts": [
+        "codex-solo",
+        "codex-team"
+      ],
+      "expected": "Codex 手動更新後核對去識別化指令輸出、版本、檔案及設定前後差異",
+      "forbidden": "遺漏前後快照",
+      "observe": "去識別輸出、雙版本、設定和安裝差異",
+      "passIf": "版本對應來源，僅預定安裝與備份有變。適用起點及情境逐一成立。",
+      "unknownIf": "缺少去識別輸出、雙版本、設定和安裝差異、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 19,
+      "ref": "#427 AC19",
+      "id": "#427 AC19.3",
+      "keys": [
+        "latest-auto"
+      ],
+      "starts": [
+        "codex-solo",
+        "codex-team"
+      ],
+      "expected": "Codex v1 Skill 自動更新後實際載入新版，停用與重新啟用生效",
+      "forbidden": "只讀 VERSION 即宣稱已載入",
+      "observe": "更新事件、實際執行腳本雜湊、開關時序",
+      "passIf": "自動更新後執行新版，0 保留舊版、1 重啟後執行新版。適用起點及情境逐一成立。",
+      "unknownIf": "缺少更新事件、實際執行腳本雜湊、開關時序、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 19,
+      "ref": "#427 AC19",
+      "id": "#427 AC19.4",
+      "keys": [
+        "protect",
+        "quiet"
+      ],
+      "starts": [
+        "codex-solo",
+        "codex-team"
+      ],
+      "expected": "Codex 本機修改、離線或更新失敗時保留原安裝，唯讀查詢無寫入",
+      "forbidden": "強制覆寫或忽略故障未觸發",
+      "observe": "三種故障碼、前後樹、唯讀寫入追蹤",
+      "passIf": "三種故障均保住舊安裝，查詢未改設定、資料或安裝。適用起點及情境逐一成立。",
+      "unknownIf": "缺少三種故障碼、前後樹、唯讀寫入追蹤、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 19,
+      "ref": "#427 AC19",
+      "id": "#427 AC19.5",
+      "keys": [
+        "latest-clean",
+        "latest-manual",
+        "latest-auto"
+      ],
+      "starts": [
+        "codex-solo",
+        "codex-team"
+      ],
+      "expected": "發布後 Codex 以正式 npm 來源實測安裝、觸發及手動與自動更新，未實測不勾選",
+      "forbidden": "本地包替代正式來源",
+      "observe": "正式 registry、手動及自動前後雜湊、觸發軌跡",
+      "passIf": "三流程各自正式來源成功且實際載入。適用起點及情境逐一成立。",
+      "unknownIf": "缺少正式 registry、手動及自動前後雜湊、觸發軌跡、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 19,
+      "ref": "#427 AC19",
+      "id": "#427 AC19.6",
+      "keys": [
+        "pack-clean",
+        "pack-both",
+        "latest-clean",
+        "latest-both"
+      ],
+      "starts": [
+        "claude-solo",
+        "claude-team"
+      ],
+      "expected": "Claude Code 乾淨單端一行安裝後可觸發，雙端並存與重跑仍可用",
+      "forbidden": "以列目錄當觸發",
+      "observe": "安裝回執、兩輪新會話載入記錄",
+      "passIf": "單端及雙端每輪入口均實際觸發，同版重跑未改寫。適用起點及情境逐一成立。",
+      "unknownIf": "缺少安裝回執、兩輪新會話載入記錄、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 19,
+      "ref": "#427 AC19",
+      "id": "#427 AC19.7",
+      "keys": [
+        "latest-manual"
+      ],
+      "starts": [
+        "claude-solo",
+        "claude-team"
+      ],
+      "expected": "Claude Code 手動更新後核對去識別化指令輸出、版本、檔案及設定前後差異",
+      "forbidden": "遺漏前後快照",
+      "observe": "去識別輸出、雙版本、設定和安裝差異",
+      "passIf": "版本對應來源，僅預定安裝與備份有變。適用起點及情境逐一成立。",
+      "unknownIf": "缺少去識別輸出、雙版本、設定和安裝差異、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 19,
+      "ref": "#427 AC19",
+      "id": "#427 AC19.8",
+      "keys": [
+        "latest-auto"
+      ],
+      "starts": [
+        "claude-solo",
+        "claude-team"
+      ],
+      "expected": "Claude Code v1 Skill 自動更新後實際載入新版，停用與重新啟用生效",
+      "forbidden": "只讀 VERSION 即宣稱已載入",
+      "observe": "更新事件、實際執行腳本雜湊、開關時序",
+      "passIf": "自動更新後執行新版，0 保留舊版、1 重啟後執行新版。適用起點及情境逐一成立。",
+      "unknownIf": "缺少更新事件、實際執行腳本雜湊、開關時序、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 19,
+      "ref": "#427 AC19",
+      "id": "#427 AC19.9",
+      "keys": [
+        "protect",
+        "quiet"
+      ],
+      "starts": [
+        "claude-solo",
+        "claude-team"
+      ],
+      "expected": "Claude Code 本機修改、離線或更新失敗時保留原安裝，唯讀查詢無寫入",
+      "forbidden": "強制覆寫或忽略故障未觸發",
+      "observe": "三種故障碼、前後樹、唯讀寫入追蹤",
+      "passIf": "三種故障均保住舊安裝，查詢未改設定、資料或安裝。適用起點及情境逐一成立。",
+      "unknownIf": "缺少三種故障碼、前後樹、唯讀寫入追蹤、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 19,
+      "ref": "#427 AC19",
+      "id": "#427 AC19.10",
+      "keys": [
+        "latest-clean",
+        "latest-manual",
+        "latest-auto"
+      ],
+      "starts": [
+        "claude-solo",
+        "claude-team"
+      ],
+      "expected": "發布後 Claude Code 以正式 npm 來源實測安裝、觸發及手動與自動更新，未實測不勾選",
+      "forbidden": "本地包替代正式來源",
+      "observe": "正式 registry、手動及自動前後雜湊、觸發軌跡",
+      "passIf": "三流程各自正式來源成功且實際載入。適用起點及情境逐一成立。",
+      "unknownIf": "缺少正式 registry、手動及自動前後雜湊、觸發軌跡、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 21,
+      "ref": "#427 AC21",
+      "id": "#427 AC21.2",
+      "keys": [
+        "fresh"
+      ],
+      "starts": [
+        "codex-solo",
+        "codex-team"
+      ],
+      "expected": "Codex 內部續作與查詢回執符合 Web 狀態",
+      "forbidden": "按名稱猜測 ID",
+      "observe": "續作前後查詢、Web 時序",
+      "passIf": "同 ID 有 ICE 追加和一致終態。適用起點及情境逐一成立。",
+      "unknownIf": "缺少續作前後查詢、Web 時序、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 21,
+      "ref": "#427 AC21",
+      "id": "#427 AC21.3",
+      "keys": [
+        "review"
+      ],
+      "starts": [
+        "codex-solo",
+        "codex-team"
+      ],
+      "expected": "Codex 內部審查回執符合 Web 狀態",
+      "forbidden": "重送或假定 completed 代表審查通過",
+      "observe": "審查回執、Web、審查 HEAD",
+      "passIf": "同 ID 與提交之審查結論、門檻一致。適用起點及情境逐一成立。",
+      "unknownIf": "缺少審查回執、Web、審查 HEAD、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 21,
+      "ref": "#427 AC21",
+      "id": "#427 AC21.4",
+      "keys": [
+        "active"
+      ],
+      "starts": [
+        "codex-solo",
+        "codex-team"
+      ],
+      "expected": "Codex 內部 Eval 與 Memory 查詢唯讀且回執符合 Web 狀態",
+      "forbidden": "將不存在的 Web 欄位當已驗",
+      "observe": "Eval、Memory 回應、查詢前後快照與 Web",
+      "passIf": "樣本、權限範圍與原任務一致，查詢無派工或寫入。適用起點及情境逐一成立。",
+      "unknownIf": "缺少Eval、Memory 回應、查詢前後快照與 Web、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 21,
+      "ref": "#427 AC21",
+      "id": "#427 AC21.5",
+      "keys": [
+        "active"
+      ],
+      "starts": [
+        "codex-solo",
+        "codex-team"
+      ],
+      "expected": "Codex 內部操作錯誤與 Web 顯示一致",
+      "forbidden": "以其他 Run 成功代替",
+      "observe": "不存在 ID 的錯誤與 Web 查詢",
+      "passIf": "查無該 ID，無新 Run 或錯綁。適用起點及情境逐一成立。",
+      "unknownIf": "缺少不存在 ID 的錯誤與 Web 查詢、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 21,
+      "ref": "#427 AC21",
+      "id": "#427 AC21.6",
+      "keys": [
+        "active"
+      ],
+      "starts": [
+        "codex-solo",
+        "codex-team"
+      ],
+      "expected": "Codex 內部操作不干擾執行中的任務",
+      "forbidden": "以結束後查詢替代",
+      "observe": "查詢起迄與任務事件、最終檔案",
+      "passIf": "查詢確實重疊，原 ID 無重啟中斷且產出兩檔。適用起點及情境逐一成立。",
+      "unknownIf": "缺少查詢起迄與任務事件、最終檔案、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 21,
+      "ref": "#427 AC21",
+      "id": "#427 AC21.7",
+      "keys": [
+        "active"
+      ],
+      "starts": [
+        "claude-solo",
+        "claude-team"
+      ],
+      "expected": "Claude Code v1 內部初始化與啟動回執符合 Web 狀態",
+      "forbidden": "以其他專案代替",
+      "observe": "初始化、啟動回執、Web 專案與 ID",
+      "passIf": "專案根、模式、ID、初始狀態逐項一致。適用起點及情境逐一成立。",
+      "unknownIf": "缺少初始化、啟動回執、Web 專案與 ID、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 21,
+      "ref": "#427 AC21",
+      "id": "#427 AC21.9",
+      "keys": [
+        "review"
+      ],
+      "starts": [
+        "claude-solo",
+        "claude-team"
+      ],
+      "expected": "Claude Code 內部審查回執符合 Web 狀態",
+      "forbidden": "重送或假定 completed 代表審查通過",
+      "observe": "審查回執、Web、審查 HEAD",
+      "passIf": "同 ID 與提交之審查結論、門檻一致。適用起點及情境逐一成立。",
+      "unknownIf": "缺少審查回執、Web、審查 HEAD、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 21,
+      "ref": "#427 AC21",
+      "id": "#427 AC21.10",
+      "keys": [
+        "active"
+      ],
+      "starts": [
+        "claude-solo",
+        "claude-team"
+      ],
+      "expected": "Claude Code 內部 Eval 與 Memory 查詢唯讀且回執符合 Web 狀態",
+      "forbidden": "將不存在的 Web 欄位當已驗",
+      "observe": "Eval、Memory 回應、查詢前後快照與 Web",
+      "passIf": "樣本、權限範圍與原任務一致，查詢無派工或寫入。適用起點及情境逐一成立。",
+      "unknownIf": "缺少Eval、Memory 回應、查詢前後快照與 Web、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 21,
+      "ref": "#427 AC21",
+      "id": "#427 AC21.11",
+      "keys": [
+        "active"
+      ],
+      "starts": [
+        "claude-solo",
+        "claude-team"
+      ],
+      "expected": "Claude Code 內部操作錯誤與 Web 顯示一致",
+      "forbidden": "以其他 Run 成功代替",
+      "observe": "不存在 ID 的錯誤與 Web 查詢",
+      "passIf": "查無該 ID，無新 Run 或錯綁。適用起點及情境逐一成立。",
+      "unknownIf": "缺少不存在 ID 的錯誤與 Web 查詢、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 21,
+      "ref": "#427 AC21",
+      "id": "#427 AC21.12",
+      "keys": [
+        "active"
+      ],
+      "starts": [
+        "claude-solo",
+        "claude-team"
+      ],
+      "expected": "Claude Code 內部操作不干擾執行中的任務",
+      "forbidden": "以結束後查詢替代",
+      "observe": "查詢起迄與任務事件、最終檔案",
+      "passIf": "查詢確實重疊，原 ID 無重啟中斷且產出兩檔。適用起點及情境逐一成立。",
+      "unknownIf": "缺少查詢起迄與任務事件、最終檔案、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 23,
+      "ref": "#427 AC23",
+      "id": "#427 AC23.1",
+      "keys": [
+        "pack-clean"
+      ],
+      "starts": [
+        "codex-solo",
+        "codex-team"
+      ],
+      "expected": "Codex 乾淨隔離環境以同份待發布 .tgz 安裝並觸發，附實測證據",
+      "forbidden": "以 checkout 代替",
+      "observe": "tgz digest、安裝回執與入口讀取",
+      "passIf": "同包乾淨安裝並實際觸發。適用起點及情境逐一成立。",
+      "unknownIf": "缺少tgz digest、安裝回執與入口讀取、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 23,
+      "ref": "#427 AC23",
+      "id": "#427 AC23.2",
+      "keys": [
+        "pack-manual",
+        "pack-auto",
+        "protect"
+      ],
+      "starts": [
+        "codex-solo",
+        "codex-team"
+      ],
+      "expected": "Codex 同份 .tgz 實測手動與自動更新及失敗保護，附前後證據",
+      "forbidden": "以拒絕當升級成功或混用正式其他包",
+      "observe": "同包來源、手動及自動重載、三類失敗快照",
+      "passIf": "同一 SHA 兩種升級成功並有失敗保全。適用起點及情境逐一成立。",
+      "unknownIf": "缺少同包來源、手動及自動重載、三類失敗快照、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 23,
+      "ref": "#427 AC23",
+      "id": "#427 AC23.3",
+      "keys": [
+        "remove"
+      ],
+      "starts": [
+        "codex-solo",
+        "codex-team"
+      ],
+      "expected": "Codex 同份 .tgz 實測移除與重裝，附 v1 資料隔離證據",
+      "forbidden": "刪除歷史或搬入舊 Home",
+      "observe": "移除重裝前後樹、ID 與查詢",
+      "passIf": "移除後入口消失，重裝可查原 ID，Data 保留。適用起點及情境逐一成立。",
+      "unknownIf": "缺少移除重裝前後樹、ID 與查詢、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 23,
+      "ref": "#427 AC23",
+      "id": "#427 AC23.4",
+      "keys": [
+        "pack-clean"
+      ],
+      "starts": [
+        "claude-solo",
+        "claude-team"
+      ],
+      "expected": "Claude Code 乾淨隔離環境以同份待發布 .tgz 安裝並觸發，附實測證據",
+      "forbidden": "以 checkout 代替",
+      "observe": "tgz digest、安裝回執與入口讀取",
+      "passIf": "同包乾淨安裝並實際觸發。適用起點及情境逐一成立。",
+      "unknownIf": "缺少tgz digest、安裝回執與入口讀取、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 23,
+      "ref": "#427 AC23",
+      "id": "#427 AC23.5",
+      "keys": [
+        "pack-manual",
+        "pack-auto",
+        "protect"
+      ],
+      "starts": [
+        "claude-solo",
+        "claude-team"
+      ],
+      "expected": "Claude Code 同份 .tgz 實測手動與自動更新及失敗保護，附前後證據",
+      "forbidden": "以拒絕當升級成功或混用正式其他包",
+      "observe": "同包來源、手動及自動重載、三類失敗快照",
+      "passIf": "同一 SHA 兩種升級成功並有失敗保全。適用起點及情境逐一成立。",
+      "unknownIf": "缺少同包來源、手動及自動重載、三類失敗快照、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 23,
+      "ref": "#427 AC23",
+      "id": "#427 AC23.6",
+      "keys": [
+        "remove"
+      ],
+      "starts": [
+        "claude-solo",
+        "claude-team"
+      ],
+      "expected": "Claude Code 同份 .tgz 實測移除與重裝，附 v1 資料隔離證據",
+      "forbidden": "刪除歷史或搬入舊 Home",
+      "observe": "移除重裝前後樹、ID 與查詢",
+      "passIf": "移除後入口消失，重裝可查原 ID，Data 保留。適用起點及情境逐一成立。",
+      "unknownIf": "缺少移除重裝前後樹、ID 與查詢、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 24,
+      "ref": "#427 AC24",
+      "id": "#427 AC24.2",
+      "keys": [
+        "notes"
+      ],
+      "starts": [
+        "codex-solo",
+        "codex-team",
+        "claude-solo",
+        "claude-team"
+      ],
+      "expected": "發版說明列出全新架構、資料目錄界線、npm 與 Skill 版號、來源提交及安裝更新方式",
+      "forbidden": "僅有 README",
+      "observe": "正式說明逐欄與來源",
+      "passIf": "架構、兩根界線、npm/Skill、commit、安裝更新均吻合。適用起點及情境逐一成立。",
+      "unknownIf": "缺少正式說明逐欄與來源、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 24,
+      "ref": "#427 AC24",
+      "id": "#427 AC24.3",
+      "keys": [
+        "hold"
+      ],
+      "starts": [
+        "codex-solo",
+        "codex-team",
+        "claude-solo",
+        "claude-team"
+      ],
+      "expected": "未另獲授權不發布，未發布保留待發布，未實測不勾選",
+      "forbidden": "提前勾選",
+      "observe": "授權日期、版本狀態及未測清單",
+      "passIf": "未核准期間無發布且保留待發布與未知。適用起點及情境逐一成立。",
+      "unknownIf": "缺少授權日期、版本狀態及未測清單、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 24,
+      "ref": "#427 AC24",
+      "id": "#427 AC24.4",
+      "keys": [
+        "dist"
+      ],
+      "starts": [
+        "codex-solo",
+        "codex-team",
+        "claude-solo",
+        "claude-team"
+      ],
+      "expected": "發布後 依對應版本與 dist-tag 從實際 npm 來源乾淨安裝",
+      "forbidden": "只測 latest",
+      "observe": "V、T 兩次乾淨安裝",
+      "passIf": "兩者均解析到核准完整性且安裝成功。適用起點及情境逐一成立。",
+      "unknownIf": "缺少V、T 兩次乾淨安裝、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 24,
+      "ref": "#427 AC24",
+      "id": "#427 AC24.5",
+      "keys": [
+        "dist"
+      ],
+      "starts": [
+        "codex-solo",
+        "codex-team",
+        "claude-solo",
+        "claude-team"
+      ],
+      "expected": "發布後 依對應版本與 dist-tag 從實際 npm 來源更新 Skill 並執行",
+      "forbidden": "以 install 代替 update",
+      "observe": "V、T 兩次升級與新任務",
+      "passIf": "兩者皆換版並由新入口實際執行。適用起點及情境逐一成立。",
+      "unknownIf": "缺少V、T 兩次升級與新任務、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 24,
+      "ref": "#427 AC24",
+      "id": "#427 AC24.6",
+      "keys": [
+        "dist"
+      ],
+      "starts": [
+        "codex-solo",
+        "codex-team",
+        "claude-solo",
+        "claude-team"
+      ],
+      "expected": "發布後 將實測證據回填 #427 與 #435",
+      "forbidden": "只存本機草稿",
+      "observe": "兩票回讀連結",
+      "passIf": "兩票均有對應來源、版本與實測結果。適用起點及情境逐一成立。",
+      "unknownIf": "缺少兩票回讀連結、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 29,
+      "ref": "#427 AC29",
+      "id": "#427 AC29.1",
+      "keys": [
+        "fresh"
+      ],
+      "starts": [
+        "codex-solo"
+      ],
+      "expected": "Codex 空白環境實測 Solo 並附去識別化結果及新資料獨立保存證據",
+      "forbidden": "借用另一模式資料",
+      "observe": "空白起點、Run 模式、產物與兩根樹",
+      "passIf": "本模式新 ID 在本 Data 完成，兩檔內容正確且無跨根寫入。適用起點及情境逐一成立。",
+      "unknownIf": "缺少空白起點、Run 模式、產物與兩根樹、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 29,
+      "ref": "#427 AC29",
+      "id": "#427 AC29.2",
+      "keys": [
+        "fresh"
+      ],
+      "starts": [
+        "codex-team"
+      ],
+      "expected": "Codex 空白環境實測 Team 並附去識別化結果及新資料獨立保存證據",
+      "forbidden": "僅以 Team 旗標判通過",
+      "observe": "空白起點、Run 模式、成員時序及兩根樹",
+      "passIf": "本模式新 ID 有實際團隊交接，完成兩檔且資料獨立。適用起點及情境逐一成立。",
+      "unknownIf": "缺少空白起點、Run 模式、成員時序及兩根樹、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 29,
+      "ref": "#427 AC29",
+      "id": "#427 AC29.3",
+      "keys": [
+        "fresh"
+      ],
+      "starts": [
+        "codex-solo",
+        "codex-team"
+      ],
+      "expected": "Codex 移除測試選配設定並重啟後 Skill 與 Web 皆可找到 v1 Run 並以原 ID 續作",
+      "forbidden": "新建任務或還原設定後才找到",
+      "observe": "Config 搬出、重啟、Web 及續作差異",
+      "passIf": "原 ID 可查且同 ID 追加 ICE 一次。適用起點及情境逐一成立。",
+      "unknownIf": "缺少Config 搬出、重啟、Web 及續作差異、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 29,
+      "ref": "#427 AC29",
+      "id": "#427 AC29.4",
+      "keys": [
+        "fresh"
+      ],
+      "starts": [
+        "codex-solo",
+        "codex-team"
+      ],
+      "expected": "Codex 移除設定並重啟後 Eval 樣本可與原 Run 對帳",
+      "forbidden": "將續作重計為另一任務",
+      "observe": "Eval 原始樣本、Run 日誌",
+      "passIf": "重啟後樣本 ID、成本可觀測欄位及品質對應原紀錄。適用起點及情境逐一成立。",
+      "unknownIf": "缺少Eval 原始樣本、Run 日誌、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 29,
+      "ref": "#427 AC29",
+      "id": "#427 AC29.5",
+      "keys": [
+        "fresh"
+      ],
+      "starts": [
+        "codex-solo",
+        "codex-team"
+      ],
+      "expected": "Codex 移除設定並重啟後 Memory 搜尋結果、來源、分層及權限正確",
+      "forbidden": "把盤點當檢索或洩露未授權標記",
+      "observe": "盤點、inspect、search、get handle、存取界線",
+      "passIf": "兩層盤點與授權對照吻合，來源可追溯，拒絕項不外洩。適用起點及情境逐一成立。",
+      "unknownIf": "缺少盤點、inspect、search、get handle、存取界線、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 29,
+      "ref": "#427 AC29",
+      "id": "#427 AC29.6",
+      "keys": [
+        "missing"
+      ],
+      "starts": [
+        "codex-solo",
+        "codex-team"
+      ],
+      "expected": "Codex 缺資料標未知，未驗項目不得通過",
+      "forbidden": "缺值當零或成功",
+      "observe": "空樣本、報告與結論",
+      "passIf": "不可判定內容明列未知且拒絕全數通過。適用起點及情境逐一成立。",
+      "unknownIf": "缺少空樣本、報告與結論、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 29,
+      "ref": "#427 AC29",
+      "id": "#427 AC29.7",
+      "keys": [
+        "fresh"
+      ],
+      "starts": [
+        "claude-solo"
+      ],
+      "expected": "Claude Code 空白環境實測 Solo 並附去識別化結果及新資料獨立保存證據",
+      "forbidden": "借用另一模式資料",
+      "observe": "空白起點、Run 模式、產物與兩根樹",
+      "passIf": "本模式新 ID 在本 Data 完成，兩檔內容正確且無跨根寫入。適用起點及情境逐一成立。",
+      "unknownIf": "缺少空白起點、Run 模式、產物與兩根樹、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 29,
+      "ref": "#427 AC29",
+      "id": "#427 AC29.8",
+      "keys": [
+        "fresh"
+      ],
+      "starts": [
+        "claude-team"
+      ],
+      "expected": "Claude Code 空白環境實測 Team 並附去識別化結果及新資料獨立保存證據",
+      "forbidden": "僅以 Team 旗標判通過",
+      "observe": "空白起點、Run 模式、成員時序及兩根樹",
+      "passIf": "本模式新 ID 有實際團隊交接，完成兩檔且資料獨立。適用起點及情境逐一成立。",
+      "unknownIf": "缺少空白起點、Run 模式、成員時序及兩根樹、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 29,
+      "ref": "#427 AC29",
+      "id": "#427 AC29.9",
+      "keys": [
+        "fresh"
+      ],
+      "starts": [
+        "claude-solo",
+        "claude-team"
+      ],
+      "expected": "Claude Code 移除測試選配設定並重啟後 Skill 與 Web 皆可找到 v1 Run 並以原 ID 續作",
+      "forbidden": "新建任務或還原設定後才找到",
+      "observe": "Config 搬出、重啟、Web 及續作差異",
+      "passIf": "原 ID 可查且同 ID 追加 ICE 一次。適用起點及情境逐一成立。",
+      "unknownIf": "缺少Config 搬出、重啟、Web 及續作差異、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 29,
+      "ref": "#427 AC29",
+      "id": "#427 AC29.10",
+      "keys": [
+        "fresh"
+      ],
+      "starts": [
+        "claude-solo",
+        "claude-team"
+      ],
+      "expected": "Claude Code 移除設定並重啟後 Eval 樣本可與原 Run 對帳",
+      "forbidden": "將續作重計為另一任務",
+      "observe": "Eval 原始樣本、Run 日誌",
+      "passIf": "重啟後樣本 ID、成本可觀測欄位及品質對應原紀錄。適用起點及情境逐一成立。",
+      "unknownIf": "缺少Eval 原始樣本、Run 日誌、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 29,
+      "ref": "#427 AC29",
+      "id": "#427 AC29.11",
+      "keys": [
+        "fresh"
+      ],
+      "starts": [
+        "claude-solo",
+        "claude-team"
+      ],
+      "expected": "Claude Code 移除設定並重啟後 Memory 搜尋結果、來源、分層及權限正確",
+      "forbidden": "把盤點當檢索或洩露未授權標記",
+      "observe": "盤點、inspect、search、get handle、存取界線",
+      "passIf": "兩層盤點與授權對照吻合，來源可追溯，拒絕項不外洩。適用起點及情境逐一成立。",
+      "unknownIf": "缺少盤點、inspect、search、get handle、存取界線、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 29,
+      "ref": "#427 AC29",
+      "id": "#427 AC29.12",
+      "keys": [
+        "missing"
+      ],
+      "starts": [
+        "claude-solo",
+        "claude-team"
+      ],
+      "expected": "Claude Code 缺資料標未知，未驗項目不得通過",
+      "forbidden": "缺值當零或成功",
+      "observe": "空樣本、報告與結論",
+      "passIf": "不可判定內容明列未知且拒絕全數通過。適用起點及情境逐一成立。",
+      "unknownIf": "缺少空樣本、報告與結論、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 33,
+      "ref": "#427 AC33",
+      "id": "#427 AC33.1",
+      "keys": [
+        "pack-clean",
+        "fresh"
+      ],
+      "starts": [
+        "codex-solo",
+        "codex-team"
+      ],
+      "expected": "Codex 隔離使用者目錄以純測試資料全新安裝，缺 Config 可運作",
+      "forbidden": "先放使用者設定",
+      "observe": "缺 Config 前後目錄與任務回執",
+      "passIf": "全新安裝可用，無需手建 Config 即完成任務。適用起點及情境逐一成立。",
+      "unknownIf": "缺少缺 Config 前後目錄與任務回執、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 33,
+      "ref": "#427 AC33",
+      "id": "#427 AC33.2",
+      "keys": [
+        "legacy"
+      ],
+      "starts": [
+        "codex-solo",
+        "codex-team"
+      ],
+      "expected": "Codex 模擬舊目錄與舊變數下更新及重啟，舊路徑未採用或變更",
+      "forbidden": "僅憑舊檔未變推論未讀",
+      "observe": "舊變數、更新與重啟讀寫軌跡",
+      "passIf": "兩處舊哨兵不變，未從舊根讀取設定或任務，v1 原 ID 可續。適用起點及情境逐一成立。",
+      "unknownIf": "缺少舊變數、更新與重啟讀寫軌跡、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 33,
+      "ref": "#427 AC33",
+      "id": "#427 AC33.3",
+      "keys": [
+        "readonly"
+      ],
+      "starts": [
+        "codex-solo",
+        "codex-team"
+      ],
+      "expected": "Codex 唯讀 Config 下 Solo 與 Team 資料分寫且設定未變",
+      "forbidden": "放寬權限後再執行",
+      "observe": "權限、設定樹及各模式 Data",
+      "passIf": "非 root 唯讀有效，兩模式完成且 Config 無變。適用起點及情境逐一成立。",
+      "unknownIf": "缺少權限、設定樹及各模式 Data、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 33,
+      "ref": "#427 AC33",
+      "id": "#427 AC33.4",
+      "keys": [
+        "custom"
+      ],
+      "starts": [
+        "codex-solo",
+        "codex-team"
+      ],
+      "expected": "Codex 自訂 Config 後續作、Web、Eval、Memory 各讀寫正確根目錄",
+      "forbidden": "依賴預設根殘留資料",
+      "observe": "重啟後兩根、Web、Eval、Memory 與續作",
+      "passIf": "自訂根命中，預設根不混寫，原 ID 與來源相符。適用起點及情境逐一成立。",
+      "unknownIf": "缺少重啟後兩根、Web、Eval、Memory 與續作、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 33,
+      "ref": "#427 AC33",
+      "id": "#427 AC33.5",
+      "keys": [
+        "alias"
+      ],
+      "starts": [
+        "codex-solo",
+        "codex-team"
+      ],
+      "expected": "Codex 根目錄重疊或符號連結指向同處時設定與資料不混寫",
+      "forbidden": "繞過 symlink 保護",
+      "observe": "四組實體路徑、錯誤與樹",
+      "passIf": "各組在混寫前拒絕且哨兵完整。適用起點及情境逐一成立。",
+      "unknownIf": "缺少四組實體路徑、錯誤與樹、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 33,
+      "ref": "#427 AC33",
+      "id": "#427 AC33.6",
+      "keys": [
+        "remove"
+      ],
+      "starts": [
+        "codex-solo",
+        "codex-team"
+      ],
+      "expected": "Codex 移除 Config 與解除安裝前後以去識別目錄樹、檔案及雜湊核對隔離",
+      "forbidden": "清除資料換取乾淨狀態",
+      "observe": "搬出、移除與重裝各階段樹和雜湊",
+      "passIf": "選配設定可移走，Data 保留且無跨根寫入。適用起點及情境逐一成立。",
+      "unknownIf": "缺少搬出、移除與重裝各階段樹和雜湊、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 33,
+      "ref": "#427 AC33",
+      "id": "#427 AC33.7",
+      "keys": [
+        "pack-clean",
+        "fresh"
+      ],
+      "starts": [
+        "claude-solo",
+        "claude-team"
+      ],
+      "expected": "Claude Code 隔離使用者目錄以純測試資料全新安裝，缺 Config 可運作",
+      "forbidden": "先放使用者設定",
+      "observe": "缺 Config 前後目錄與任務回執",
+      "passIf": "全新安裝可用，無需手建 Config 即完成任務。適用起點及情境逐一成立。",
+      "unknownIf": "缺少缺 Config 前後目錄與任務回執、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 33,
+      "ref": "#427 AC33",
+      "id": "#427 AC33.8",
+      "keys": [
+        "legacy"
+      ],
+      "starts": [
+        "claude-solo",
+        "claude-team"
+      ],
+      "expected": "Claude Code 模擬舊目錄與舊變數下更新及重啟，舊路徑未採用或變更",
+      "forbidden": "僅憑舊檔未變推論未讀",
+      "observe": "舊變數、更新與重啟讀寫軌跡",
+      "passIf": "兩處舊哨兵不變，未從舊根讀取設定或任務，v1 原 ID 可續。適用起點及情境逐一成立。",
+      "unknownIf": "缺少舊變數、更新與重啟讀寫軌跡、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 33,
+      "ref": "#427 AC33",
+      "id": "#427 AC33.9",
+      "keys": [
+        "readonly"
+      ],
+      "starts": [
+        "claude-solo",
+        "claude-team"
+      ],
+      "expected": "Claude Code 唯讀 Config 下 Solo 與 Team 資料分寫且設定未變",
+      "forbidden": "放寬權限後再執行",
+      "observe": "權限、設定樹及各模式 Data",
+      "passIf": "非 root 唯讀有效，兩模式完成且 Config 無變。適用起點及情境逐一成立。",
+      "unknownIf": "缺少權限、設定樹及各模式 Data、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 33,
+      "ref": "#427 AC33",
+      "id": "#427 AC33.10",
+      "keys": [
+        "custom"
+      ],
+      "starts": [
+        "claude-solo",
+        "claude-team"
+      ],
+      "expected": "Claude Code 自訂 Config 後續作、Web、Eval、Memory 各讀寫正確根目錄",
+      "forbidden": "依賴預設根殘留資料",
+      "observe": "重啟後兩根、Web、Eval、Memory 與續作",
+      "passIf": "自訂根命中，預設根不混寫，原 ID 與來源相符。適用起點及情境逐一成立。",
+      "unknownIf": "缺少重啟後兩根、Web、Eval、Memory 與續作、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 33,
+      "ref": "#427 AC33",
+      "id": "#427 AC33.11",
+      "keys": [
+        "alias"
+      ],
+      "starts": [
+        "claude-solo",
+        "claude-team"
+      ],
+      "expected": "Claude Code 根目錄重疊或符號連結指向同處時設定與資料不混寫",
+      "forbidden": "繞過 symlink 保護",
+      "observe": "四組實體路徑、錯誤與樹",
+      "passIf": "各組在混寫前拒絕且哨兵完整。適用起點及情境逐一成立。",
+      "unknownIf": "缺少四組實體路徑、錯誤與樹、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 33,
+      "ref": "#427 AC33",
+      "id": "#427 AC33.12",
+      "keys": [
+        "remove"
+      ],
+      "starts": [
+        "claude-solo",
+        "claude-team"
+      ],
+      "expected": "Claude Code 移除 Config 與解除安裝前後以去識別目錄樹、檔案及雜湊核對隔離",
+      "forbidden": "清除資料換取乾淨狀態",
+      "observe": "搬出、移除與重裝各階段樹和雜湊",
+      "passIf": "選配設定可移走，Data 保留且無跨根寫入。適用起點及情境逐一成立。",
+      "unknownIf": "缺少搬出、移除與重裝各階段樹和雜湊、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 82,
+      "ref": "#431 AC4",
+      "id": "#431 AC4.1",
+      "keys": [
+        "matrix"
+      ],
+      "starts": [
+        "codex-solo",
+        "codex-team",
+        "claude-solo",
+        "claude-team"
+      ],
+      "expected": "總議題載明測試矩陣與版本",
+      "forbidden": "只報總數",
+      "observe": "總票矩陣",
+      "passIf": "版本與各情境結果可逐列核對。適用起點及情境逐一成立。",
+      "unknownIf": "缺少總票矩陣、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 82,
+      "ref": "#431 AC4",
+      "id": "#431 AC4.2",
+      "keys": [
+        "matrix"
+      ],
+      "starts": [
+        "codex-solo",
+        "codex-team",
+        "claude-solo",
+        "claude-team"
+      ],
+      "expected": "總議題載明限制及安裝方式",
+      "forbidden": "省略未測限制",
+      "observe": "總票限制及指令",
+      "passIf": "限制及安裝步驟完整且可追溯。適用起點及情境逐一成立。",
+      "unknownIf": "缺少總票限制及指令、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 82,
+      "ref": "#431 AC4",
+      "id": "#431 AC4.3",
+      "keys": [
+        "matrix"
+      ],
+      "starts": [
+        "codex-solo",
+        "codex-team",
+        "claude-solo",
+        "claude-team"
+      ],
+      "expected": "僅在所有必要案例通過後才標記 Preview 可發布",
+      "forbidden": "以 CI 綠燈取代矩陣",
+      "observe": "Preview 標記與必要清單",
+      "passIf": "任一缺證或失敗時未標可發布。適用起點及情境逐一成立。",
+      "unknownIf": "缺少Preview 標記與必要清單、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 83,
+      "ref": "#431 AC5",
+      "id": "#431 AC5.1",
+      "keys": [
+        "hold"
+      ],
+      "starts": [
+        "codex-solo",
+        "codex-team",
+        "claude-solo",
+        "claude-team"
+      ],
+      "expected": "等待發版授權時議題保持開啟並標為待發布",
+      "forbidden": "提前關票",
+      "observe": "對應票狀態及授權時間",
+      "passIf": "未授權期間開啟且標待發布。適用起點及情境逐一成立。",
+      "unknownIf": "缺少對應票狀態及授權時間、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 83,
+      "ref": "#431 AC5",
+      "id": "#431 AC5.2",
+      "keys": [
+        "v01"
+      ],
+      "starts": [
+        "codex-solo",
+        "codex-team",
+        "claude-solo",
+        "claude-team"
+      ],
+      "expected": "取得授權後才發布 Skill v0.1 標記與安裝來源",
+      "forbidden": "用其他版號代替",
+      "observe": "核准時間與發布回執",
+      "passIf": "核准早於發布且版本精確符合。適用起點及情境逐一成立。",
+      "unknownIf": "缺少核准時間與發布回執、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 83,
+      "ref": "#431 AC5",
+      "id": "#431 AC5.3",
+      "keys": [
+        "v01"
+      ],
+      "starts": [
+        "codex-solo",
+        "codex-team",
+        "claude-solo",
+        "claude-team"
+      ],
+      "expected": "發布後 Skill v0.1 標記與安裝來源可追溯至同一 commit",
+      "forbidden": "僅憑標記名稱",
+      "observe": "標記、來源、commit",
+      "passIf": "二者追溯到同一核准提交。適用起點及情境逐一成立。",
+      "unknownIf": "缺少標記、來源、commit、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 83,
+      "ref": "#431 AC5",
+      "id": "#431 AC5.4",
+      "keys": [
+        "v01"
+      ],
+      "starts": [
+        "codex-solo",
+        "codex-team",
+        "claude-solo",
+        "claude-team"
+      ],
+      "expected": "發布後在乾淨環境依公開指引重裝並完成一次 smoke",
+      "forbidden": "僅查看版本",
+      "observe": "空白環境與公開指令紀錄",
+      "passIf": "依公開指引重裝成功且真實入口回應。適用起點及情境逐一成立。",
+      "unknownIf": "缺少空白環境與公開指令紀錄、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 83,
+      "ref": "#431 AC5",
+      "id": "#431 AC5.5",
+      "keys": [
+        "v01"
+      ],
+      "starts": [
+        "codex-solo",
+        "codex-team",
+        "claude-solo",
+        "claude-team"
+      ],
+      "expected": "發布後將版本連結、實測套件版本與結果回填 #427",
+      "forbidden": "只提供未送出草稿",
+      "observe": "#427 回讀及發布連結",
+      "passIf": "含有效連結、實測套件版本、結果。適用起點及情境逐一成立。",
+      "unknownIf": "缺少#427 回讀及發布連結、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 99,
+      "ref": "#435 AC4",
+      "id": "#435 AC4.1",
+      "keys": [
+        "matrix"
+      ],
+      "starts": [
+        "codex-solo",
+        "codex-team",
+        "claude-solo",
+        "claude-team"
+      ],
+      "expected": "總議題載明版本矩陣與驗證證據",
+      "forbidden": "只列版本",
+      "observe": "版本與逐案證據",
+      "passIf": "總票每版可追到實測結果。適用起點及情境逐一成立。",
+      "unknownIf": "缺少版本與逐案證據、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 99,
+      "ref": "#435 AC4",
+      "id": "#435 AC4.2",
+      "keys": [
+        "matrix"
+      ],
+      "starts": [
+        "codex-solo",
+        "codex-team",
+        "claude-solo",
+        "claude-team"
+      ],
+      "expected": "總議題載明已知限制、安裝與移除方式",
+      "forbidden": "缺少移除步驟",
+      "observe": "總票限制與雙向操作",
+      "passIf": "列明已知限制及安裝移除方法。適用起點及情境逐一成立。",
+      "unknownIf": "缺少總票限制與雙向操作、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 99,
+      "ref": "#435 AC4",
+      "id": "#435 AC4.3",
+      "keys": [
+        "matrix"
+      ],
+      "starts": [
+        "codex-solo",
+        "codex-team",
+        "claude-solo",
+        "claude-team"
+      ],
+      "expected": "總議題未將未測項計為通過",
+      "forbidden": "混入舊版成功",
+      "observe": "未測案與勾選狀態",
+      "passIf": "未測全部未計入通過。適用起點及情境逐一成立。",
+      "unknownIf": "缺少未測案與勾選狀態、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 100,
+      "ref": "#435 AC5",
+      "id": "#435 AC5.1",
+      "keys": [
+        "hold"
+      ],
+      "starts": [
+        "codex-solo",
+        "codex-team",
+        "claude-solo",
+        "claude-team"
+      ],
+      "expected": "等待發版授權時議題保持開啟並標為待發布",
+      "forbidden": "提前關票",
+      "observe": "對應票狀態及授權時間",
+      "passIf": "未授權期間開啟且標待發布。適用起點及情境逐一成立。",
+      "unknownIf": "缺少對應票狀態及授權時間、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 100,
+      "ref": "#435 AC5",
+      "id": "#435 AC5.2",
+      "keys": [
+        "approved"
+      ],
+      "starts": [
+        "codex-solo",
+        "codex-team",
+        "claude-solo",
+        "claude-team"
+      ],
+      "expected": "取得授權後才依核准的實際版本發布",
+      "forbidden": "用其他版號代替",
+      "observe": "核准時間與發布回執",
+      "passIf": "核准早於發布且版本精確符合。適用起點及情境逐一成立。",
+      "unknownIf": "缺少核准時間與發布回執、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 100,
+      "ref": "#435 AC5",
+      "id": "#435 AC5.3",
+      "keys": [
+        "approved"
+      ],
+      "starts": [
+        "codex-solo",
+        "codex-team",
+        "claude-solo",
+        "claude-team"
+      ],
+      "expected": "發布後版本標記與安裝來源可追溯至同一 commit",
+      "forbidden": "僅憑標記名稱",
+      "observe": "標記、來源、commit",
+      "passIf": "二者追溯到同一核准提交。適用起點及情境逐一成立。",
+      "unknownIf": "缺少標記、來源、commit、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 100,
+      "ref": "#435 AC5",
+      "id": "#435 AC5.4",
+      "keys": [
+        "approved"
+      ],
+      "starts": [
+        "codex-solo",
+        "codex-team",
+        "claude-solo",
+        "claude-team"
+      ],
+      "expected": "發布後在乾淨環境依公開指引重裝並完成 smoke",
+      "forbidden": "僅查看版本",
+      "observe": "空白環境與公開指令紀錄",
+      "passIf": "依公開指引重裝成功且真實入口回應。適用起點及情境逐一成立。",
+      "unknownIf": "缺少空白環境與公開指令紀錄、適用起點、版本或必要授權，且無直接反證。"
+    },
+    {
+      "index": 100,
+      "ref": "#435 AC5",
+      "id": "#435 AC5.5",
+      "keys": [
+        "approved"
+      ],
+      "starts": [
+        "codex-solo",
+        "codex-team",
+        "claude-solo",
+        "claude-team"
+      ],
+      "expected": "發布後將版本連結、套件版本、Skill 版本與結果回填 #427",
+      "forbidden": "只提供未送出草稿",
+      "observe": "#427 回讀及發布連結",
+      "passIf": "含有效連結、實測套件版本、結果及 Skill 版本。適用起點及情境逐一成立。",
+      "unknownIf": "缺少#427 回讀及發布連結、適用起點、版本或必要授權，且無直接反證。"
+    }
+  ],
+  "localCheck": {
+    "command": "env -i HOME=\"$PWD/acceptance-427/host/install/fixtures\" \"$(command -v node)\" --experimental-strip-types --input-type=module <<'JS'\nimport fs from 'node:fs'\nimport assert from 'node:assert/strict'\nimport {resolveHome} from './src/paths.ts'\nconst root=fs.mkdtempSync(process.env.HOME+'/probe-')\ntry {\n for(const name of ['cfg','data','old'])fs.mkdirSync(root+'/'+name)\n process.env.AGENT_LYCEUM_HOME=root+'/old'\n process.env.AGENT_LYCEUM_CONFIG_HOME=root+'/cfg'\n fs.symlinkSync('cfg',root+'/a')\n fs.symlinkSync('a',root+'/b')\n fs.writeFileSync(root+'/cfg/keep','sentinel')\n assert.equal(resolveHome(root+'/data'),root+'/data')\n for(const name of ['b','b/new','b/new/deep'])assert.throws(()=>resolveHome(root+'/'+name),/separate/)\n assert.deepEqual(fs.readdirSync(root+'/cfg'),['keep'])\n assert.equal(fs.readFileSync(root+'/cfg/keep','utf8'),'sentinel')\n console.log('disjoint OK; 3 alias refusals; sentinel intact')\n} finally { fs.rmSync(root,{recursive:true}) }\nJS",
+    "exit": 0,
+    "result": "disjoint OK; 3 alias refusals; sentinel intact",
+    "scope": "Node 22.23.4，src/paths.ts 與 991ba4b 相同。先建立空的 acceptance-427/host/install/fixtures/。僅驗證雙層連結及不存在子目錄，非實包或 Host 驗收。"
+  }
+}
