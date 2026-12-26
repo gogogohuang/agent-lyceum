@@ -4,7 +4,7 @@
   "matrix": "427-acceptance.json",
   "snapshot": "924ad3f",
   "scope": "逐案功能證據。pass 含沿用，非同版最終交付。測試替身限於分支、保護及路徑檢查，不代替雙 Host。未執行發布、Host、舊 Run 或全套回歸。",
-  "review": "依交接已審 085ae58、2bc59a3、991ba4b，未另收審查原件，不重審。R1 修訂後待合併複審。",
+  "review": "依交接已審 085ae58、2bc59a3、991ba4b，未另收審查原件，不重審。原報告已用盡兩次審查。本次僅追加回執對帳，未另審。",
   "checks": [
     "git diff --stat 991ba4b 無差異。git diff --check b501e82 991ba4b 退出 0。10 檔含 docs/commands 雙語、skills/lyceum/references/resume.md、src/{schema,process-runner,timeout-receipt}.ts 與四測試。0 停用 wake 計時，預設與正值分支保留。新回執覆蓋重試與 partial，驗證及獨審仍必要。",
     "Node v22.23.4。node scripts/skill-release.mjs --dry-run 退出 0。git ls-tree v0.84.0 skills/lyceum 空。node scripts/skill-release.mjs --version 0.85.0 僅檢查，預期退出 1，Skill release: Cannot publish prerelease Skill to latest。package.json 0.84.0，Skill 1.0.0-rc.1。",
@@ -13,7 +13,7 @@
     "git diff 36c6089 991ba4b -- skills/lyceum/scripts/launch.mjs 僅 local-receipt。git diff 08b98a2 991ba4b -- scripts cli.ts 無差異。git diff f8b7cff 991ba4b -- src/skill.ts skills/lyceum/scripts/{install,auto-update}.mjs 無差異。"
   ],
   "pathCheck": "env -i HOME=\"$PWD/.fixture-does-not-exist\" \"$(command -v node)\" --experimental-strip-types --input-type=module <<'JS'\nimport assert from 'node:assert/strict'\nimport {configRoot,resolveHome,homePaths,projectPaths} from './src/paths.ts'\nconst e=process.env,h=e.HOME\ne.AGENT_LYCEUM_HOME=h+'/old'\nassert.equal(resolveHome(),h+'/.local/share/agent-lyceum')\nassert.equal(configRoot(),h+'/.config/agent-lyceum')\ne.AGENT_LYCEUM_CONFIG_HOME=h+'/c';e.AGENT_LYCEUM_DATA_HOME=h+'/d'\nconst d=resolveHome(),p=projectPaths(d,'p')\nassert.equal(d,h+'/d')\nassert.equal(homePaths(d).globalConfig,h+'/c/preferences.yaml')\nassert.equal(p.config,h+'/c/projects/p/project.yaml')\nassert.equal(p.runs,d+'/projects/p/runs')\nassert.equal(p.taskMemory,d+'/projects/p/task-memory')\nfor(const x of ['old','old/a','agent-lyceum-config','agent-lyceum-config/a','c','c/a',''])assert.throws(()=>resolveHome(h+'/'+x),/separate/)\ne.AGENT_LYCEUM_CONFIG_HOME=h+'/old/c';assert.throws(()=>resolveHome(),/legacy/)\nconsole.log('7 path assertions + 8 refusals passed')\nJS",
-  "external": "991ba4b 仍需 npm run typecheck、npm run lint、npm test 三命令回執與同版 CI。請外層核對實包檔本身的雜湊及雙端各 Solo/Team 獨立起點、授權、去識別 Run、前後檔案與 Web 回執。正式 npm 另候授權。各列 gap 為補驗清單。",
+  "external": "991ba4b macOS 三命令已收，Linux real-fd 定向已收，仍缺同版完整 CI。沿用八組初裝與重裝，勿重送。請外層補原始自然入口讀取、重啟新會話及實際 CLI 和 Skill 來源與包雜湊對照，缺證保留未知。雙端 Solo/Team 仍需獨立授權、去識別 Run、前後檔案與 Web 回執。正式 npm 待另獲授權及核准版發布。",
   "rows": [
     {
       "index": 15,
@@ -28,7 +28,7 @@
           "id": "#427 AC15.1",
           "case": "Codex 單端自動偵測並以 npx agent-lyceum@latest skill install 安裝",
           "verdict": "unknown",
-          "basis": "僅在已有 Claude 時加入 Codex，未測單端偵測或 npx @latest。",
+          "basis": "僅在已有 Claude 時加入 Codex，未測單端偵測或 npx @latest。 991ba4b monitor991.packEvidence（latest-clean）：候選非正式 @latest。",
           "source": null,
           "baseline": "unknown",
           "required": "Codex 單端自動偵測並以 npx agent-lyceum@latest skill install 安裝",
@@ -89,7 +89,7 @@
           "id": "#427 AC15.6",
           "case": "Claude Code 單端自動偵測並以 npx agent-lyceum@latest skill install 安裝",
           "verdict": "unknown",
-          "basis": "僅放入模擬 claude 時原始碼 CLI 成功且未建 Codex 目錄，未跑 npx @latest。",
+          "basis": "僅放入模擬 claude 時原始碼 CLI 成功且未建 Codex 目錄，未跑 npx @latest。 991ba4b monitor991.packEvidence（latest-clean）：候選非正式 @latest。",
           "source": null,
           "baseline": "unknown",
           "required": "Claude Code 單端自動偵測並以 npx agent-lyceum@latest skill install 安裝",
@@ -180,7 +180,7 @@
           "basis": "monitor991 的專案 Skill 安裝檢查移除退出 0，兩端目錄已移除，Config/Data 標記保留。未證明實機啟動、重裝更新、正式來源或全部設定與舊根保全。"
         }
       ],
-      "gap": "兩個獨立單端起點以正式 @latest 實裝。",
+      "gap": "候選非正式 @latest。兩個獨立單端起點以正式 @latest 實裝。",
       "baseline": "unknown"
     },
     {
@@ -615,7 +615,7 @@
           "id": "#427 AC19.1",
           "case": "Codex 乾淨單端一行安裝後可觸發，雙端並存與重跑仍可用",
           "verdict": "unknown",
-          "basis": "兩端乾淨安裝觸發、並存、手動與自動更新實載、開關及失敗保全，候選與正式各留前後證據。",
+          "basis": "兩端乾淨安裝觸發、並存、手動與自動更新實載、開關及失敗保全，候選與正式各留前後證據。 991ba4b monitor991.packEvidence（pack-clean、pack-both、latest-clean、latest-both）：Codex 缺自然載入標記，明示診斷不得補初次。雙端並存仍缺 Codex 入口及正式來源。",
           "source": null,
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -665,7 +665,7 @@
           "id": "#427 AC19.6",
           "case": "Claude Code 乾淨單端一行安裝後可觸發，雙端並存與重跑仍可用",
           "verdict": "unknown",
-          "basis": "兩端乾淨安裝觸發、並存、手動與自動更新實載、開關及失敗保全，候選與正式各留前後證據。",
+          "basis": "兩端乾淨安裝觸發、並存、手動與自動更新實載、開關及失敗保全，候選與正式各留前後證據。 991ba4b monitor991.packEvidence（pack-clean、pack-both、latest-clean、latest-both）：Claude 有入口及解析標記，Solo 單端僅 statuscheck 與 reloaded，缺首次自然觸發證明。雙端並存仍缺 Codex 入口及正式來源。",
           "source": null,
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -752,7 +752,7 @@
           "basis": "monitor991 的專案 Skill 安裝檢查移除退出 0，兩端目錄已移除，Config/Data 標記保留。未證明實機啟動、重裝更新、正式來源或全部設定與舊根保全。"
         }
       ],
-      "gap": "兩端乾淨安裝觸發、並存、手動與自動更新實載、開關及失敗保全，候選與正式各留前後證據。",
+      "gap": "八組安裝及重裝已收，仍缺兩輪新會話自然讀取及同版未改寫的逐檔佐證。兩端乾淨安裝觸發、並存、手動與自動更新實載、開關及失敗保全，候選與正式各留前後證據。",
       "baseline": "unknown"
     },
     {
@@ -1192,7 +1192,7 @@
           "id": "#427 AC23.1",
           "case": "Codex 乾淨隔離環境以同份待發布 .tgz 安裝並觸發，附實測證據",
           "verdict": "unknown",
-          "basis": "僅比對安裝器副本，缺同份待發布 .tgz 的隔離安裝與實機觸發紀錄。",
+          "basis": "歷史快照：僅比對安裝器副本，缺同份待發布 .tgz 的隔離安裝與實機觸發紀錄。 991ba4b 已收候選初裝及原地重裝，見 monitor991.packEvidence（pack-clean）：Codex 缺自然載入標記，明示診斷不得補初次。",
           "source": null,
           "baseline": "unknown",
           "required": "Codex 乾淨隔離環境以同份待發布 .tgz 安裝並觸發，附實測證據",
@@ -1219,7 +1219,7 @@
           "id": "#427 AC23.3",
           "case": "Codex 同份 .tgz 實測移除與重裝，附 v1 資料隔離證據",
           "verdict": "unknown",
-          "basis": "歷史限定。427-release-3b9f.json · Codex 兩隔離環境重裝及資料雜湊、安裝驗證失敗阻擋及離線 dry-run refs 對照。 scripts/pack-release.sh 未變，歷史 CI 只佐證機制。resume.md 已變，舊 tgz 不能證明本次安裝、移除或重裝。",
+          "basis": "歷史限定。427-release-3b9f.json · Codex 兩隔離環境重裝及資料雜湊、安裝驗證失敗阻擋及離線 dry-run refs 對照。 scripts/pack-release.sh 未變，歷史 CI 只佐證機制。resume.md 已變，舊 tgz 不能證明本次安裝、移除或重裝。 991ba4b monitor991.packEvidence（remove）：原地重裝未驗移除後資料隔離。",
           "source": null,
           "baseline": "pass",
           "required": "Codex 同份 .tgz 實測移除與重裝，附 v1 資料隔離證據",
@@ -1233,7 +1233,7 @@
           "id": "#427 AC23.4",
           "case": "Claude Code 乾淨隔離環境以同份待發布 .tgz 安裝並觸發，附實測證據",
           "verdict": "unknown",
-          "basis": "僅比對安裝器副本，缺同份待發布 .tgz 的隔離安裝與實機觸發紀錄。",
+          "basis": "歷史快照：僅比對安裝器副本，缺同份待發布 .tgz 的隔離安裝與實機觸發紀錄。 991ba4b 已收候選初裝及原地重裝，見 monitor991.packEvidence（pack-clean）：Claude 有入口及解析標記，Solo 單端僅 statuscheck 與 reloaded，缺首次自然觸發證明。",
           "source": null,
           "baseline": "unknown",
           "required": "Claude Code 乾淨隔離環境以同份待發布 .tgz 安裝並觸發，附實測證據",
@@ -1260,7 +1260,7 @@
           "id": "#427 AC23.6",
           "case": "Claude Code 同份 .tgz 實測移除與重裝，附 v1 資料隔離證據",
           "verdict": "unknown",
-          "basis": "427-claude-reinstall-ea82.json · 完成移除、重裝與雙環境資料雜湊比對。尚待 Opus 主機重新載入。",
+          "basis": "歷史快照：427-claude-reinstall-ea82.json · 完成移除、重裝與雙環境資料雜湊比對。尚待 Opus 主機重新載入。 991ba4b 已收候選初裝及原地重裝，見 monitor991.packEvidence（remove）：原地重裝未驗移除後資料隔離。",
           "source": null,
           "baseline": "unknown",
           "required": "Claude Code 同份 .tgz 實測移除與重裝，附 v1 資料隔離證據",
@@ -1329,7 +1329,7 @@
           "basis": "monitor991 的專案 Skill 安裝檢查移除退出 0，兩端目錄已移除，Config/Data 標記保留。未證明實機啟動、重裝更新、正式來源或全部設定與舊根保全。"
         }
       ],
-      "gap": "同一 SHA256 的最終 tgz、CI 必要檔與內部入口、dry-run 無副作用及兩端全週期回執。",
+      "gap": "候選安裝與原地重裝已有部分回執，仍缺自然入口、移除後重裝及同版完整 CI。同一 SHA256 的最終 tgz、CI 必要檔與內部入口、dry-run 無副作用及兩端全週期回執。",
       "baseline": "unknown"
     },
     {
@@ -2372,7 +2372,7 @@
           "id": "#427 AC33.1",
           "case": "Codex 隔離使用者目錄以純測試資料全新安裝，缺 Config 可運作",
           "verdict": "unknown",
-          "basis": "各端純測試新舊環境，含 Config 四態、舊變數、重疊與 symlink，逐操作提供去識別樹、內容雜湊及重啟續作。",
+          "basis": "各端純測試新舊環境，含 Config 四態、舊變數、重疊與 symlink，逐操作提供去識別樹、內容雜湊及重啟續作。 991ba4b monitor991.packEvidence（pack-clean、fresh）：Codex 缺自然載入標記，明示診斷不得補初次。退出時目錄缺席不足以驗證 fresh 的任務完成。",
           "source": null,
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -2422,7 +2422,7 @@
           "id": "#427 AC33.6",
           "case": "Codex 移除 Config 與解除安裝前後以去識別目錄樹、檔案及雜湊核對隔離",
           "verdict": "unknown",
-          "basis": "各端純測試新舊環境，含 Config 四態、舊變數、重疊與 symlink，逐操作提供去識別樹、內容雜湊及重啟續作。",
+          "basis": "各端純測試新舊環境，含 Config 四態、舊變數、重疊與 symlink，逐操作提供去識別樹、內容雜湊及重啟續作。 991ba4b monitor991.packEvidence（remove）：原地重裝缺移除 Config 與解除安裝前後目錄樹及雜湊。",
           "source": null,
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -2432,7 +2432,7 @@
           "id": "#427 AC33.7",
           "case": "Claude Code 隔離使用者目錄以純測試資料全新安裝，缺 Config 可運作",
           "verdict": "unknown",
-          "basis": "各端純測試新舊環境，含 Config 四態、舊變數、重疊與 symlink，逐操作提供去識別樹、內容雜湊及重啟續作。",
+          "basis": "各端純測試新舊環境，含 Config 四態、舊變數、重疊與 symlink，逐操作提供去識別樹、內容雜湊及重啟續作。 991ba4b monitor991.packEvidence（pack-clean、fresh）：Claude 有入口及解析標記，Solo 單端僅 statuscheck 與 reloaded，缺首次自然觸發證明。退出時目錄缺席不足以驗證 fresh 的任務完成。",
           "source": null,
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -2482,7 +2482,7 @@
           "id": "#427 AC33.12",
           "case": "Claude Code 移除 Config 與解除安裝前後以去識別目錄樹、檔案及雜湊核對隔離",
           "verdict": "unknown",
-          "basis": "各端純測試新舊環境，含 Config 四態、舊變數、重疊與 symlink，逐操作提供去識別樹、內容雜湊及重啟續作。",
+          "basis": "各端純測試新舊環境，含 Config 四態、舊變數、重疊與 symlink，逐操作提供去識別樹、內容雜湊及重啟續作。 991ba4b monitor991.packEvidence（remove）：原地重裝缺移除 Config 與解除安裝前後目錄樹及雜湊。",
           "source": null,
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -2507,7 +2507,7 @@
           "basis": "monitor991 的專案 Skill 安裝檢查移除退出 0，兩端目錄已移除，Config/Data 標記保留。未證明實機啟動、重裝更新、正式來源或全部設定與舊根保全。"
         }
       ],
-      "gap": "各端純測試新舊環境，含 Config 四態、舊變數、重疊與 symlink，逐操作提供去識別樹、內容雜湊及重啟續作。",
+      "gap": "退出時目錄缺席不足以驗證 fresh 的任務完成。各端純測試新舊環境，含 Config 四態、舊變數、重疊與 symlink，逐操作提供去識別樹、內容雜湊及重啟續作。",
       "baseline": "unknown"
     },
     {
@@ -2532,7 +2532,7 @@
           "id": "#431 AC1.2",
           "case": "Codex 追加需求後核對同一任務的結果是否涵蓋追加內容",
           "verdict": "unknown",
-          "basis": "各端同 ID 追加後的交付內容比對及去識別全程紀錄。",
+          "basis": "各端同 ID 追加後的交付內容比對及去識別全程紀錄。 991ba4b monitor991.packEvidence（wf-first）：入口重載無同 ID 追加證據。",
           "source": null,
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -2542,7 +2542,7 @@
           "id": "#431 AC1.3",
           "case": "Codex 端到端測試紀錄附去識別化 Run ID",
           "verdict": "unknown",
-          "basis": "各端同 ID 追加後的交付內容比對及去識別全程紀錄。",
+          "basis": "各端同 ID 追加後的交付內容比對及去識別全程紀錄。 991ba4b monitor991.packEvidence（wf-first）：入口重載無同 ID 追加證據。",
           "source": null,
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -2562,7 +2562,7 @@
           "id": "#431 AC1.5",
           "case": "Claude Code 追加需求後核對同一任務的結果是否涵蓋追加內容",
           "verdict": "unknown",
-          "basis": "各端同 ID 追加後的交付內容比對及去識別全程紀錄。",
+          "basis": "各端同 ID 追加後的交付內容比對及去識別全程紀錄。 991ba4b monitor991.packEvidence（wf-first）：入口重載無同 ID 追加證據。",
           "source": null,
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -2572,7 +2572,7 @@
           "id": "#431 AC1.6",
           "case": "Claude Code 端到端測試紀錄附去識別化 Run ID",
           "verdict": "unknown",
-          "basis": "各端同 ID 追加後的交付內容比對及去識別全程紀錄。",
+          "basis": "各端同 ID 追加後的交付內容比對及去識別全程紀錄。 991ba4b monitor991.packEvidence（wf-first）：入口重載無同 ID 追加證據。",
           "source": null,
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -2597,7 +2597,7 @@
           "basis": "見 background 兩端各自來源版本、完整 UTC 時序及單 Run 核對。"
         }
       ],
-      "gap": "各端同 ID 追加後的交付內容比對及去識別全程紀錄。",
+      "gap": "入口重載無同 ID 追加證據。各端同 ID 追加後的交付內容比對及去識別全程紀錄。",
       "baseline": "unknown"
     },
     {
@@ -2864,7 +2864,7 @@
           "id": "#432 AC1.1",
           "case": "全新 Home 與 Git repo 經必要確認後可啟動首個 Solo Run",
           "verdict": "unknown",
-          "basis": "新 Git repo 未授權時不建立 Home，授權後可註冊。解析結果為 Solo 且 run_id 為空，未驗證首跑啟動。",
+          "basis": "新 Git repo 未授權時不建立 Home，授權後可註冊。解析結果為 Solo 且 run_id 為空，未驗證首跑啟動。 991ba4b monitor991.packEvidence（wf-first）：解析未註冊不證明首務啟動。",
           "source": null,
           "baseline": "unknown",
           "required": "全新 Home 與 Git repo 經必要確認後可啟動首個 Solo Run",
@@ -2878,7 +2878,7 @@
           "id": "#432 AC1.2",
           "case": "首次 Solo Run 無須手寫 YAML、Persona 或專業 Skill",
           "verdict": "unknown",
-          "basis": "預設初始化只寫入 access.json 與 registration.json，無自訂設定也能解析 developer。未驗證無手寫 YAML、Persona 或專業 Skill 時能實際首跑。",
+          "basis": "預設初始化只寫入 access.json 與 registration.json，無自訂設定也能解析 developer。未驗證無手寫 YAML、Persona 或專業 Skill 時能實際首跑。 991ba4b monitor991.packEvidence（wf-first）：解析未註冊不證明首務啟動。",
           "source": null,
           "baseline": "unknown",
           "required": "首次 Solo Run 無須手寫 YAML、Persona 或專業 Skill",
@@ -2899,7 +2899,7 @@
           "applicability": "simple-preset.test.ts:230 驗證首用。AC26 歷史首次空白 Data 不能證明雙端獨立全新 Home。"
         }
       ],
-      "gap": "各端乾淨 Home、Git、授權與無自訂角色的實際首跑回執。",
+      "gap": "解析未註冊不證明首務啟動。各端乾淨 Home、Git、授權與無自訂角色的實際首跑回執。",
       "baseline": "unknown"
     },
     {
@@ -3191,7 +3191,7 @@
           "id": "#435 AC1.1",
           "case": "Codex 乾淨環境從安裝到首個任務無須手寫角色或設定",
           "verdict": "unknown",
-          "basis": "雙端各從乾淨安裝至首務、Web、交付的完整同版紀錄。",
+          "basis": "雙端各從乾淨安裝至首務、Web、交付的完整同版紀錄。 991ba4b monitor991.packEvidence（wf-first、wf-epic）：安裝線缺首務鏈，不能代 wf-first 或 wf-epic。",
           "source": null,
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -3201,7 +3201,7 @@
           "id": "#435 AC1.2",
           "case": "Codex 可在 Web 觀察乾淨環境的首個任務",
           "verdict": "unknown",
-          "basis": "雙端各從乾淨安裝至首務、Web、交付的完整同版紀錄。",
+          "basis": "雙端各從乾淨安裝至首務、Web、交付的完整同版紀錄。 991ba4b monitor991.packEvidence（wf-first、wf-epic）：安裝線缺首務鏈，不能代 wf-first 或 wf-epic。",
           "source": null,
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -3211,7 +3211,7 @@
           "id": "#435 AC1.3",
           "case": "Codex 乾淨環境安裝後的首個任務可完成交付",
           "verdict": "unknown",
-          "basis": "雙端各從乾淨安裝至首務、Web、交付的完整同版紀錄。",
+          "basis": "雙端各從乾淨安裝至首務、Web、交付的完整同版紀錄。 991ba4b monitor991.packEvidence（wf-first、wf-epic）：安裝線缺首務鏈，不能代 wf-first 或 wf-epic。",
           "source": null,
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -3221,7 +3221,7 @@
           "id": "#435 AC1.4",
           "case": "Claude Code 乾淨環境從安裝到首個任務無須手寫角色或設定",
           "verdict": "unknown",
-          "basis": "雙端各從乾淨安裝至首務、Web、交付的完整同版紀錄。",
+          "basis": "雙端各從乾淨安裝至首務、Web、交付的完整同版紀錄。 991ba4b monitor991.packEvidence（wf-first、wf-epic）：安裝線缺首務鏈，不能代 wf-first 或 wf-epic。",
           "source": null,
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -3231,7 +3231,7 @@
           "id": "#435 AC1.5",
           "case": "Claude Code 可在 Web 觀察乾淨環境的首個任務",
           "verdict": "unknown",
-          "basis": "雙端各從乾淨安裝至首務、Web、交付的完整同版紀錄。",
+          "basis": "雙端各從乾淨安裝至首務、Web、交付的完整同版紀錄。 991ba4b monitor991.packEvidence（wf-first、wf-epic）：安裝線缺首務鏈，不能代 wf-first 或 wf-epic。",
           "source": null,
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -3241,7 +3241,7 @@
           "id": "#435 AC1.6",
           "case": "Claude Code 乾淨環境安裝後的首個任務可完成交付",
           "verdict": "unknown",
-          "basis": "雙端各從乾淨安裝至首務、Web、交付的完整同版紀錄。",
+          "basis": "雙端各從乾淨安裝至首務、Web、交付的完整同版紀錄。 991ba4b monitor991.packEvidence（wf-first、wf-epic）：安裝線缺首務鏈，不能代 wf-first 或 wf-epic。",
           "source": null,
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -3266,7 +3266,7 @@
           "basis": "monitor991 的專案 Skill 安裝檢查移除退出 0，兩端目錄已移除，Config/Data 標記保留。未證明實機啟動、重裝更新、正式來源或全部設定與舊根保全。"
         }
       ],
-      "gap": "雙端各從乾淨安裝至首務、Web、交付的完整同版紀錄。",
+      "gap": "安裝線缺首務鏈，不能代 wf-first 或 wf-epic。雙端各從乾淨安裝至首務、Web、交付的完整同版紀錄。",
       "baseline": "unknown"
     },
     {
@@ -3281,7 +3281,7 @@
           "id": "#435 AC2.1",
           "case": "全新 v1 環境建立任務，驗收資料全由 v1 產生",
           "verdict": "unknown",
-          "basis": " 427-web-ea82.json · 已核對四環境 8 個既有 Run 及查詢前後雜湊。尚缺同版實機續作等證據。",
+          "basis": " 427-web-ea82.json · 已核對四環境 8 個既有 Run 及查詢前後雜湊。尚缺同版實機續作等證據。 991ba4b monitor991.packEvidence（wf-first）：reloaded 缺同 ID 續作鏈。",
           "source": null,
           "baseline": "unknown",
           "required": "全新 v1 環境建立任務，驗收資料全由 v1 產生",
@@ -3292,7 +3292,7 @@
           "id": "#435 AC2.2",
           "case": "重啟後透過 Skill 以原 Run ID 續作 v1 自建任務",
           "verdict": "unknown",
-          "basis": "兩端同版自建資料、重啟、Skill 同 ID 續作及 Web 對照。",
+          "basis": "兩端同版自建資料、重啟、Skill 同 ID 續作及 Web 對照。 991ba4b monitor991.packEvidence（wf-first）：reloaded 缺同 ID 續作鏈。",
           "source": null,
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -3302,7 +3302,7 @@
           "id": "#435 AC2.3",
           "case": "Web 可檢視重啟後續作的同一筆 v1 任務",
           "verdict": "unknown",
-          "basis": "兩端同版自建資料、重啟、Skill 同 ID 續作及 Web 對照。",
+          "basis": "兩端同版自建資料、重啟、Skill 同 ID 續作及 Web 對照。 991ba4b monitor991.packEvidence（wf-first）：reloaded 缺同 ID 續作鏈。",
           "source": null,
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -3321,7 +3321,7 @@
           "applicability": "歷史重啟只讀到既有 v1 任務，且 Codex 交付受阻。resume.md 及 timeout-receipt.ts 已變。"
         }
       ],
-      "gap": "兩端同版自建資料、重啟、Skill 同 ID 續作及 Web 對照。",
+      "gap": "reloaded 缺同 ID 續作鏈。兩端同版自建資料、重啟、Skill 同 ID 續作及 Web 對照。",
       "baseline": "unknown"
     },
     {
@@ -3581,7 +3581,10 @@
     "991ba4b.manifest": "6704d325da645534097466cd6c519cbdf36f6a6005cbc3d4956f494f8b94b281",
     "routes-991ba4.json": "e0b41ed21702f4394261ee0c344183df7554c81d81489bc788d2b747a12bd5ee",
     "427-regression-991ba4.json": "5e25d407f44b20d5278ff264efc4f746a363b4d91197180e7e3ebcf3df862902",
-    "monitor.json": "df46e5d6cb9ae59024127f25d4ef6c50ec47c2e72ca1d2fb8e2a83249fb944cb"
+    "monitor.json": "2be7c489d8b533a3005f67cb6b95172cb2c20457ee23a53a4ca6a496c1e25a47",
+    "427-pack-clean-991ba4.json": "e4bd0b6d4310f75129f37bac6a9e7167e9313eac4d858667d6f721176163a742",
+    "427-entryonly-991ba4.json": "0799a2f2055df91443a99dee72292d5f571b1e024c1cee52fd5df9b3ac0584a3",
+    "427-linux-991ba4.json": "334c3903cdca874c2c232cce55c3672a6d996288de5eba1edede7ec20e80a940"
   },
   "counts": {
     "rows": {
@@ -3600,13 +3603,116 @@
     "routesReportedSHA256": "9728b9ef88a13b484889555fd4724c5c4dc731712ee5aeec8962121f5df7c69c",
     "hashScope": "routes 回執內 sha256 獨立保留，未直接取得 tgz 重算。attachmentSHA256 各值為交接檔位元組摘要，reportSHA 為回歸原報告引用。",
     "reportSHA": "4f3e4907c53783a6897bdfd2ea217bdc5cb2f18f848ce6b0c8c9c568ca4d2a67",
-    "command": "regress991ba4.sh vitest run --configLoader runner --maxWorkers=3; macOS; exit 0; not npm test lifecycle. Typecheck/lint and npm test pass for original reviewed 0040681 only, not attested as 991ba4b.",
+    "command": "regress991ba4.sh vitest run --configLoader runner --maxWorkers=3; macOS; exit 0; not npm test lifecycle. Earlier 0040681 checks remain separate.",
     "totals": {
       "numPassedTests": 5711,
       "numFailedTests": 0,
       "numPendingTests": 1
     },
-    "limits": "macOS Vitest 退出 0，分組僅 AC62、AC55、wake_timeout_sec。無本表逐案執行明細，不替代實機、npm test lifecycle 或同版三命令。tests 和 rowTests 僅作原矩陣索引。"
+    "limits": "前述直接 Vitest 不替代 npm lifecycle。以下 npm991 為另收回執，不加總兩次測試。tests、rowTests 仍為原矩陣索引。",
+    "previousMonitorSHA256": "df46e5d6cb9ae59024127f25d4ef6c50ec47c2e72ca1d2fb8e2a83249fb944cb",
+    "npm991": {
+      "commit": "991ba4bad84401cbfa144ca6068a03eade95a729",
+      "commands": [
+        {
+          "command": "npm run typecheck",
+          "exit": 0,
+          "sha256": "e6d485a8176822a5a56c322c90662f3c4e02fc7bef89df91f8383c2f69db68ad"
+        },
+        {
+          "command": "npm run lint",
+          "exit": 0,
+          "sha256": "672fe9561cc016fd69127e5e673e847b2ba66fd0a2b80246b477a55d123137c2"
+        },
+        {
+          "command": "npm test",
+          "exit": 0,
+          "sha256": "19b6240624cf66cd6c551c04eb2374268cd7f18b5a6b2fad7d9987bcd9ad8cb2"
+        }
+      ],
+      "platform": "macOS",
+      "files": 336,
+      "passed": 5711,
+      "failed": 0,
+      "skipped": 1,
+      "durationSeconds": 362.56
+    },
+    "linux": {
+      "commit": "991ba4bad84401cbfa144ca6068a03eade95a729",
+      "tree": "2795e42a51a0fdb293ef5d3a2d988f85940224f7",
+      "platform": "linux arm64 Node 22.24.0",
+      "image": "sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e",
+      "testIsolation": "non-root, network none, no bind mounts",
+      "command": "vitest run --configLoader runner --maxWorkers=1 --reporter=json test/memory-retrieval-fs.test.ts",
+      "exit": 0,
+      "reportSHA256": "0d8d8c4dd7765cb72dc6c394c62b17c6211416dd5cee448778637ea9c234d279",
+      "passed": 28,
+      "failed": 0,
+      "skipped": 0,
+      "limit": "Same source targeted Linux suite, not full Linux CI or host verification."
+    },
+    "regressionScope": "macOS 跳過 1 保留。Linux 定向 28/28 含 retrieval-never-reads-outside-roots (linux real-fd)，非完整 CI。b501e82 CI 51942048443 不代用。命令輸出與 Linux reportSHA256 均為回傳值，僅附件本身由本地實算。",
+    "packEvidence": {
+      "commit": "991ba4bad84401cbfa144ca6068a03eade95a729",
+      "tgzReportedSHA256": "9728b9ef88a13b484889555fd4724c5c4dc731712ee5aeec8962121f5df7c69c",
+      "files": [
+        "427-pack-clean-991ba4.json",
+        "427-entryonly-991ba4.json"
+      ],
+      "binding": "monitor.tgz991、routes、pack-clean、五筆 entryonly.pack、install/workflow inputs 一致。entryonly 無獨立 commit，按包與 profile 關聯。事件與安裝輸出摘要為外層回傳，未取得原輸出或包本體重算。",
+      "legend": "profile 為發起端、模式、single 或 both，分別對應 pack-clean 或 pack-both。stage 沿用附件端名與階段，兩位依序為 launchMarker、resolveReceipt，1 表示有，0 表示缺。codex-entryonly 另列重裝後指定入口的 entry→resolve 事件序號。",
+      "profiles": {
+        "claude-solo-both": {
+          "claude-initial": "11",
+          "claude-reloaded": "11",
+          "codex-other": "00",
+          "codex-reloaded": "00",
+          "codex-entryonly": "0→5"
+        },
+        "claude-solo-single": {
+          "claude-reloaded": "11",
+          "claude-statuscheck": "11"
+        },
+        "claude-team-both": {
+          "claude-initial": "11",
+          "claude-reloaded": "11",
+          "codex-other": "00",
+          "codex-reloaded": "00",
+          "codex-entryonly": "0→3"
+        },
+        "claude-team-single": {
+          "claude-initial": "11",
+          "claude-reloaded": "11"
+        },
+        "codex-solo-both": {
+          "claude-other": "11",
+          "claude-reloaded": "11",
+          "codex-initial": "00",
+          "codex-reloaded": "00",
+          "codex-entryonly": "0→4"
+        },
+        "codex-solo-single": {
+          "codex-first": "01",
+          "codex-reloaded": "00",
+          "codex-entryonly": "0→3"
+        },
+        "codex-team-both": {
+          "claude-other": "11",
+          "claude-reloaded": "11",
+          "codex-initial": "00",
+          "codex-reloaded": "01"
+        },
+        "codex-team-single": {
+          "codex-initial": "00",
+          "codex-reloaded": "00",
+          "codex-entryonly": "0→2"
+        }
+      },
+      "installation": "四起點各單雙端共八組初裝及八組重裝。每組 install、reinstall 各有固定摘要。外層報重裝內容不變、退出時 Config/Data 缺席，未以命令輸出摘要推論檔案相同。24 筆 stage 均 exit 0。排除兩次登入重試，既有登入、明示指令與可能全域指引限制自然觸發判讀。",
+      "claude": "12/12 兩標記俱有，含六筆 reloaded。claude-solo-single 原欄為 statuscheck，非 initial，不推定首次自然探索。缺實讀來源、無引導提示與每輪新會話對照。",
+      "codex": "12 筆 launchMarker 全缺。僅 codex-solo-single first、codex-team-both reloaded 有 resolve，直接 CLI 不證明 Skill。六個首輪中五個缺 resolve，六個 reloaded 中亦五個缺。兩集合不同。",
+      "diagnostic": "五筆明示 SKILL.md 後 project.resolve not_registered，exit 0。診斷集合對應缺 resolve 的重載組，含 codex-solo-single，不含初輪缺證的 codex-team-both。不可按筆數配對或回填五個 Codex 初次缺證，亦不證明自然重啟、首務或交付。"
+    }
   },
   "background": {
     "file": "427-background-b501.json",

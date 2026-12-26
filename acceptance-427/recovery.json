@@ -264,7 +264,7 @@
           "id": "#427 AC55.4",
           "case": "中斷重啟與重試保留修改，不重複派工或重放已完成外部操作",
           "verdict": "unknown",
-          "basis": "b501 失敗保留。085ae58、2bc59a3 兩次審查通過，991 timeout-receipt 32/32。AC48 原 Run 純驗證已受理一次，尚缺最終驗證與獨審。詳 recovery。",
+          "basis": "b501 失敗保留。085ae58、2bc59a3 兩次審查通過，991 timeout-receipt 32/32。AC48 同 Run 第三、四審各三命令退出 0，分別 6、7 個阻擋，均未整合。第三階段三次自動重試在送模型前停止，不能推及全程。",
           "source": null,
           "tests": [
             "session-continuity.test.ts :: continuing a session across mail on claude-code AC55 delivers the reply once and starts fresh when the after checkpoint fails",
@@ -309,9 +309,10 @@
       "evidence": [
         "427-solo-e202.json、427-timeouts-b501.json",
         "session-continuity.ts 與 checkCheckpoint 未改。僅第 4 案涉及新增 timeout-receipt.ts 對帳路徑，見 recovery。",
-        "427-regression-991ba4.json groups.AC55。僅回歸，詳 regression。"
+        "427-regression-991ba4.json groups.AC55。僅回歸，詳 regression。",
+        "monitor.json AC48、427-ac48-review3.json、427-ac48-review4.json，詳 usage.ac48Stages。"
       ],
-      "gap": "AC55.4 等 AC48 原 Run 唯一純驗證結果、保留 tree 與獨審回執。AC35/43 仍阻擋，禁止重播。"
+      "gap": "55.4 缺逐步修改保留、派工及外部操作無重放的同 Run 完整流水。不同階段 tree 或測試成功均不足。AC35/43 仍阻擋，AC48、55 審查已用盡，禁止重做。"
     },
     {
       "index": 56,
@@ -534,7 +535,7 @@
           "id": "#427 AC58.1",
           "case": "Codex 隔離 v1 自然語言實跑 Solo 與 Team 多次 wake，低量續用、近限預存",
           "verdict": "unknown",
-          "basis": "待外層交回同版逐案實測與證據索引。Codex 隔離 v1 自然語言實跑 Solo 與 Team 多次 wake，低量續用、近限預存",
+          "basis": "991ba4b codex low,budget。無該案實機回執。待核對：兩模式各有多輪，低量同工作續用，近限投影在 prepare 與 rotate 間且下次送出前有效預存。",
           "source": null,
           "tests": [],
           "baseline": "unknown",
@@ -544,7 +545,7 @@
           "id": "#427 AC58.2",
           "case": "Codex 實測階段轉換與同角色平行，僅一實例輪替並核對新舊 Session 關聯",
           "verdict": "unknown",
-          "basis": "待外層交回同版逐案實測與證據索引。Codex 實測階段轉換與同角色平行，僅一實例輪替並核對新舊 Session 關聯",
+          "basis": "991ba4b codex pair。無該案實機回執。待核對：Team 兩同角色實例有重疊且進入下一階段，僅一個更換 Session 並連回自己舊 ID，另一個續用。",
           "source": null,
           "tests": [],
           "baseline": "unknown",
@@ -554,7 +555,7 @@
           "id": "#427 AC58.3",
           "case": "Codex 實測雙向換端再切回，中斷重啟續原 Run 並核對交接版本、工作樹與 diff",
           "verdict": "unknown",
-          "basis": "待外層交回同版逐案實測與證據索引。Codex 實測雙向換端再切回，中斷重啟續原 Run 並核對交接版本、工作樹與 diff",
+          "basis": "991ba4b codex switch。無該案實機回執。待核對：兩方向各 A→B→A，換端新 Session，中斷重啟同 ID 經有效交接保留修改，流水證明無重送。",
           "source": null,
           "tests": [],
           "baseline": "unknown",
@@ -564,7 +565,7 @@
           "id": "#427 AC58.4",
           "case": "Codex 可重現缺測、壓縮、交接損毀與重試時的輪替及恢復決策",
           "verdict": "unknown",
-          "basis": "待外層交回同版逐案實測與證據索引。Codex 可重現缺測、壓縮、交接損毀與重試時的輪替及恢復決策",
+          "basis": "991ba4b codex fault。fault 共用缺測、非法預算、損毀 UTF-8、同信重試。99/101 壓縮時點僅 Codex 合成斷言，缺逐端原始值。待核對：四組皆可重現，缺測保守處理，壓縮後重核，壞交接重建或阻擋，同信重試只接續正確工作。",
           "source": null,
           "tests": [],
           "baseline": "unknown",
@@ -574,7 +575,7 @@
           "id": "#427 AC58.5",
           "case": "Codex 注入失效 Skill、遺漏限制及重複工作，Eval 逐項識別",
           "verdict": "unknown",
-          "basis": "待外層交回同版逐案實測與證據索引。Codex 注入失效 Skill、遺漏限制及重複工作，Eval 逐項識別",
+          "basis": "991ba4b codex audit。無該案實機回執。待核對：Eval 分別指出同實例舊 Skill、locked.txt 限制遺漏及同工作重做，乾淨對照無誤報。",
           "source": null,
           "tests": [],
           "baseline": "unknown",
@@ -584,7 +585,7 @@
           "id": "#427 AC58.6",
           "case": "Codex 去識別時間線分列實機與模擬，逐條 AC 對照用量、實際注入、Web 與 Eval",
           "verdict": "unknown",
-          "basis": "待外層交回同版逐案實測與證據索引。Codex 去識別時間線分列實機與模擬，逐條 AC 對照用量、實際注入、Web 與 Eval",
+          "basis": "991ba4b codex low,budget,pair,switch,fault,audit,readback。fault 共用缺測、非法預算、損毀 UTF-8、同信重試。99/101 壓縮時點僅 Codex 合成斷言，缺逐端原始值。待核對：兩模式同步核對各適用情境，真實與合成分列，事件逐筆相符並列出所有缺口。",
           "source": null,
           "tests": [],
           "baseline": "unknown",
@@ -594,7 +595,7 @@
           "id": "#427 AC58.7",
           "case": "Claude Code 隔離 v1 自然語言實跑 Solo 與 Team 多次 wake，低量續用、近限預存",
           "verdict": "unknown",
-          "basis": "待外層交回同版逐案實測與證據索引。Claude Code 隔離 v1 自然語言實跑 Solo 與 Team 多次 wake，低量續用、近限預存",
+          "basis": "991ba4b claude low,budget。無該案實機回執。待核對：兩模式各有多輪，低量同工作續用，近限投影在 prepare 與 rotate 間且下次送出前有效預存。",
           "source": null,
           "tests": [],
           "baseline": "unknown",
@@ -604,7 +605,7 @@
           "id": "#427 AC58.8",
           "case": "Claude Code 實測階段轉換與同角色平行，僅一實例輪替並核對新舊 Session 關聯",
           "verdict": "unknown",
-          "basis": "待外層交回同版逐案實測與證據索引。Claude Code 實測階段轉換與同角色平行，僅一實例輪替並核對新舊 Session 關聯",
+          "basis": "991ba4b claude pair。無該案實機回執。待核對：Team 兩同角色實例有重疊且進入下一階段，僅一個更換 Session 並連回自己舊 ID，另一個續用。",
           "source": null,
           "tests": [],
           "baseline": "unknown",
@@ -614,7 +615,7 @@
           "id": "#427 AC58.9",
           "case": "Claude Code 實測雙向換端再切回，中斷重啟續原 Run 並核對交接版本、工作樹與 diff",
           "verdict": "unknown",
-          "basis": "待外層交回同版逐案實測與證據索引。Claude Code 實測雙向換端再切回，中斷重啟續原 Run 並核對交接版本、工作樹與 diff",
+          "basis": "991ba4b claude switch。無該案實機回執。待核對：兩方向各 A→B→A，換端新 Session，中斷重啟同 ID 經有效交接保留修改，流水證明無重送。",
           "source": null,
           "tests": [],
           "baseline": "unknown",
@@ -624,7 +625,7 @@
           "id": "#427 AC58.10",
           "case": "Claude Code 可重現缺測、壓縮、交接損毀與重試時的輪替及恢復決策",
           "verdict": "unknown",
-          "basis": "待外層交回同版逐案實測與證據索引。Claude Code 可重現缺測、壓縮、交接損毀與重試時的輪替及恢復決策",
+          "basis": "991ba4b claude fault。fault 共用缺測、非法預算、損毀 UTF-8、同信重試。99/101 壓縮時點僅 Codex 合成斷言，缺逐端原始值。待核對：四組皆可重現，缺測保守處理，壓縮後重核，壞交接重建或阻擋，同信重試只接續正確工作。",
           "source": null,
           "tests": [],
           "baseline": "unknown",
@@ -634,7 +635,7 @@
           "id": "#427 AC58.11",
           "case": "Claude Code 注入失效 Skill、遺漏限制及重複工作，Eval 逐項識別",
           "verdict": "unknown",
-          "basis": "待外層交回同版逐案實測與證據索引。Claude Code 注入失效 Skill、遺漏限制及重複工作，Eval 逐項識別",
+          "basis": "991ba4b claude audit。無該案實機回執。待核對：Eval 分別指出同實例舊 Skill、locked.txt 限制遺漏及同工作重做，乾淨對照無誤報。",
           "source": null,
           "tests": [],
           "baseline": "unknown",
@@ -644,7 +645,7 @@
           "id": "#427 AC58.12",
           "case": "Claude Code 去識別時間線分列實機與模擬，逐條 AC 對照用量、實際注入、Web 與 Eval",
           "verdict": "unknown",
-          "basis": "待外層交回同版逐案實測與證據索引。Claude Code 去識別時間線分列實機與模擬，逐條 AC 對照用量、實際注入、Web 與 Eval",
+          "basis": "991ba4b claude low,budget,pair,switch,fault,audit,readback。fault 共用缺測、非法預算、損毀 UTF-8、同信重試。99/101 壓縮時點僅 Codex 合成斷言，缺逐端原始值。待核對：兩模式同步核對各適用情境，真實與合成分列，事件逐筆相符並列出所有缺口。",
           "source": null,
           "tests": [],
           "baseline": "unknown",
@@ -653,9 +654,10 @@
       ],
       "evidence": [
         "雙 Host 隔離實測，核對輸出與檔案",
-        "缺最終同版雙 Host 證據。66a/942 模擬與 623f 平行只支援分項。"
+        "缺最終同版雙 Host 證據。66a/942 模擬與 623f 平行只支援分項。",
+        "host/recovery/labels.json 按 id 對應 inputs.json。427-recovery-991ba4.json groups.fault 見 regression.shared，未計實機。"
       ],
-      "gap": "雙 Host 各 6 案缺同版時間線及逐案對帳。"
+      "gap": "雙 Host 各 6 案缺同版時間線及逐案對帳。共享測試僅覆蓋部分斷言，逐案仍缺 basis 所列回執。"
     },
     {
       "index": 59,
@@ -956,7 +958,7 @@
           "id": "#427 AC62.1",
           "case": "Codex 隔離 v1 同一候選版本實跑 Solo、Team 多次 wake、平行實例、續用與輪替",
           "verdict": "unknown",
-          "basis": "待外層交回同版逐案實測與證據索引。Codex 隔離 v1 同一候選版本實跑 Solo、Team 多次 wake、平行實例、續用與輪替",
+          "basis": "991ba4b codex low,budget,pair。無該案實機回執。待核對：兩模式同一指定包各多次 wake 且有續用與輪替，Team 有實例重疊。",
           "source": null,
           "tests": [],
           "baseline": "unknown",
@@ -966,7 +968,7 @@
           "id": "#427 AC62.2",
           "case": "Codex 僅改動態內容時實送前綴可重現且授權不變",
           "verdict": "unknown",
-          "basis": "待外層交回同版逐案實測與證據索引。Codex 僅改動態內容時實送前綴可重現且授權不變",
+          "basis": "991ba4b codex low。無該案實機回執。待核對：兩模式各有至少一對動態摘要不同、穩定段逐 byte 一致且權限摘要相同。",
           "source": null,
           "tests": [],
           "baseline": "unknown",
@@ -976,7 +978,7 @@
           "id": "#427 AC62.3",
           "case": "Codex 變更穩定規則或撤銷權限後實送內容與授權立即更新",
           "verdict": "unknown",
-          "basis": "待外層交回同版逐案實測與證據索引。Codex 變更穩定規則或撤銷權限後實送內容與授權立即更新",
+          "basis": "991ba4b codex policy。無該案實機回執。待核對：兩模式首個新請求即含新規則無舊規則，撤權後首請求無舊權限且檢查拒絕。",
           "source": null,
           "tests": [],
           "baseline": "unknown",
@@ -986,7 +988,7 @@
           "id": "#427 AC62.4",
           "case": "Codex 去識別前綴與 Session 時序對照 Runtime 原始用量，唯讀重算 Eval 不設命中率門檻",
           "verdict": "unknown",
-          "basis": "待外層交回同版逐案實測與證據索引。Codex 去識別前綴與 Session 時序對照 Runtime 原始用量，唯讀重算 Eval 不設命中率門檻",
+          "basis": "991ba4b codex low,budget,pair,readback。無該案實機回執。待核對：按實際端模型階段分組，Codex 差分含讀輸入，Claude 未快取加讀寫，總讀除總含快取輸入與 Eval 一致，覆蓋率可核，查詢不寫入不派工。",
           "source": null,
           "tests": [],
           "baseline": "unknown",
@@ -996,7 +998,7 @@
           "id": "#427 AC62.5",
           "case": "Codex 缺值、零分母或 Runtime 切換時分端計量並揭露缺口",
           "verdict": "unknown",
-          "basis": "待外層交回同版逐案實測與證據索引。Codex 缺值、零分母或 Runtime 切換時分端計量並揭露缺口",
+          "basis": "991ba4b codex metrics,switch,readback。metrics 共用 5/100、覆蓋 2/3、零分母、缺欄、重設、重試歸屬、日誌去重與換端斷言，未附原始中間值。待核對：缺必要欄、零分母各無比率且有原因，切端不跨端扣基線，覆蓋數正確。",
           "source": null,
           "tests": [],
           "baseline": "unknown",
@@ -1006,7 +1008,7 @@
           "id": "#427 AC62.6",
           "case": "Codex 累計重設、重試與重複事件下真實用量不漏計或重算",
           "verdict": "unknown",
-          "basis": "待外層交回同版逐案實測與證據索引。Codex 累計重設、重試與重複事件下真實用量不漏計或重算",
+          "basis": "991ba4b codex metrics,readback。metrics 共用 5/100、覆蓋 2/3、零分母、缺欄、重設、重試歸屬、日誌去重與換端斷言，未附原始中間值。待核對：累計回退不產生負差，重設後由新有效基線差分，真重試各計一次，重複事件不重算，無法拆分則標未知。",
           "source": null,
           "tests": [],
           "baseline": "unknown",
@@ -1016,7 +1018,7 @@
           "id": "#427 AC62.7",
           "case": "Claude Code 隔離 v1 同一候選版本實跑 Solo、Team 多次 wake、平行實例、續用與輪替",
           "verdict": "unknown",
-          "basis": "待外層交回同版逐案實測與證據索引。Claude Code 隔離 v1 同一候選版本實跑 Solo、Team 多次 wake、平行實例、續用與輪替",
+          "basis": "991ba4b claude low,budget,pair。無該案實機回執。待核對：兩模式同一指定包各多次 wake 且有續用與輪替，Team 有實例重疊。",
           "source": null,
           "tests": [],
           "baseline": "unknown",
@@ -1026,7 +1028,7 @@
           "id": "#427 AC62.8",
           "case": "Claude Code 僅改動態內容時實送前綴可重現且授權不變",
           "verdict": "unknown",
-          "basis": "待外層交回同版逐案實測與證據索引。Claude Code 僅改動態內容時實送前綴可重現且授權不變",
+          "basis": "991ba4b claude low。無該案實機回執。待核對：兩模式各有至少一對動態摘要不同、穩定段逐 byte 一致且權限摘要相同。",
           "source": null,
           "tests": [],
           "baseline": "unknown",
@@ -1036,7 +1038,7 @@
           "id": "#427 AC62.9",
           "case": "Claude Code 變更穩定規則或撤銷權限後實送內容與授權立即更新",
           "verdict": "unknown",
-          "basis": "待外層交回同版逐案實測與證據索引。Claude Code 變更穩定規則或撤銷權限後實送內容與授權立即更新",
+          "basis": "991ba4b claude policy。無該案實機回執。待核對：兩模式首個新請求即含新規則無舊規則，撤權後首請求無舊權限且檢查拒絕。",
           "source": null,
           "tests": [],
           "baseline": "unknown",
@@ -1046,7 +1048,7 @@
           "id": "#427 AC62.10",
           "case": "Claude Code 去識別前綴與 Session 時序對照 Runtime 原始用量，唯讀重算 Eval 不設命中率門檻",
           "verdict": "unknown",
-          "basis": "待外層交回同版逐案實測與證據索引。Claude Code 去識別前綴與 Session 時序對照 Runtime 原始用量，唯讀重算 Eval 不設命中率門檻",
+          "basis": "991ba4b claude low,budget,pair,readback。無該案實機回執。待核對：按實際端模型階段分組，Codex 差分含讀輸入，Claude 未快取加讀寫，總讀除總含快取輸入與 Eval 一致，覆蓋率可核，查詢不寫入不派工。",
           "source": null,
           "tests": [],
           "baseline": "unknown",
@@ -1056,7 +1058,7 @@
           "id": "#427 AC62.11",
           "case": "Claude Code 缺值、零分母或 Runtime 切換時分端計量並揭露缺口",
           "verdict": "unknown",
-          "basis": "待外層交回同版逐案實測與證據索引。Claude Code 缺值、零分母或 Runtime 切換時分端計量並揭露缺口",
+          "basis": "991ba4b claude metrics,switch,readback。metrics 共用 5/100、覆蓋 2/3、零分母、缺欄、重設、重試歸屬、日誌去重與換端斷言，未附原始中間值。待核對：缺必要欄、零分母各無比率且有原因，切端不跨端扣基線，覆蓋數正確。",
           "source": null,
           "tests": [],
           "baseline": "unknown",
@@ -1066,7 +1068,7 @@
           "id": "#427 AC62.12",
           "case": "Claude Code 累計重設、重試與重複事件下真實用量不漏計或重算",
           "verdict": "unknown",
-          "basis": "待外層交回同版逐案實測與證據索引。Claude Code 累計重設、重試與重複事件下真實用量不漏計或重算",
+          "basis": "991ba4b claude metrics,readback。metrics 共用 5/100、覆蓋 2/3、零分母、缺欄、重設、重試歸屬、日誌去重與換端斷言，未附原始中間值。待核對：累計回退不產生負差，重設後由新有效基線差分，真重試各計一次，重複事件不重算，無法拆分則標未知。",
           "source": null,
           "tests": [],
           "baseline": "unknown",
@@ -1076,9 +1078,10 @@
       "evidence": [
         "雙 Host 隔離實測，核對輸出與檔案",
         "缺同版全程雙 Host 實測。舊 36c6、623f、b501 與本地計量反例均不能代替。",
-        "427-regression-991ba4.json groups.AC62。僅回歸，詳 regression。"
+        "427-regression-991ba4.json groups.AC62。僅回歸，詳 regression。",
+        "host/recovery/labels.json 按 id 對應 inputs.json。427-recovery-991ba4.json groups.metrics 見 regression.shared，未計實機。"
       ],
-      "gap": "雙 Host 各 6 案缺同版實送、授權與用量對帳。"
+      "gap": "雙 Host 各 6 案缺同版實送、授權與用量對帳。共享測試僅覆蓋部分斷言，逐案仍缺 basis 所列回執。"
     },
     {
       "index": 74,
@@ -2018,11 +2021,39 @@
       "revision": "b501e82a52c28f6cdd0eb2eb8dc2cda2a0fc3e25"
     },
     "monitor.json": {
-      "sha256": "df46e5d6cb9ae59024127f25d4ef6c50ec47c2e72ca1d2fb8e2a83249fb944cb",
+      "sha256": "2be7c489d8b533a3005f67cb6b95172cb2c20457ee23a53a4ca6a496c1e25a47",
       "revision": "991ba4bad84401cbfa144ca6068a03eade95a729"
+    },
+    "427-linux-991ba4.json": {
+      "sha256": "334c3903cdca874c2c232cce55c3672a6d996288de5eba1edede7ec20e80a940",
+      "revision": "991ba4bad84401cbfa144ca6068a03eade95a729"
+    },
+    "427-recovery-991ba4.json": {
+      "sha256": "f09020fcbbbb80c18e62a1696bc332d84061512c5e10674bd607822691cf265c",
+      "revision": "991ba4bad84401cbfa144ca6068a03eade95a729"
+    },
+    "427-team991-usage43.json": {
+      "sha256": "bf21a343cd891f4408947e46da763dd4a2bec01139458c358953a1e038343b80",
+      "revision": "991ba4bad84401cbfa144ca6068a03eade95a729"
+    },
+    "427-pack-clean-991ba4.json": {
+      "sha256": "e4bd0b6d4310f75129f37bac6a9e7167e9313eac4d858667d6f721176163a742",
+      "revision": "991ba4bad84401cbfa144ca6068a03eade95a729"
+    },
+    "427-entryonly-991ba4.json": {
+      "sha256": "0799a2f2055df91443a99dee72292d5f571b1e024c1cee52fd5df9b3ac0584a3",
+      "revision": "991ba4bad84401cbfa144ca6068a03eade95a729"
+    },
+    "427-ac48-review3.json": {
+      "sha256": "3e41cb9942ee9f38951b7cd0501ab4212484c8ff59802209b64af1c681e8bf7d",
+      "revision": "9b395489c76824cca3cfd2a30626a50e5843fa73"
+    },
+    "427-ac48-review4.json": {
+      "sha256": "018b20e8d2d18621f9d2353291161aa57c454e1f99c58984cb3151587da86768",
+      "revision": "6c66462a46e3b50c4cc9410a1f6b590a9caa2797"
     }
   },
-  "policy": "依 427-frozen.md 項次及 427-acceptance.json ref 去重。pass 僅沿用 b501 已驗且差異未改變該行為的子案。tests 為歷史矩陣索引，未在此重跑。未知不計新增，新增完整 AC 0。全案仍待同版 npm 三命令、實包雙 Host 完整驗收。審查狀態依交接，未另審舊修正。",
+  "policy": "依 427-frozen.md 項次及 427-acceptance.json ref 去重。pass 僅沿用 b501 已驗且差異未改變該行為的子案。tests 為歷史矩陣索引，未在此重跑。未知不計新增，新增完整 AC 0。全案已收同版 npm 三命令，仍待實包雙 Host 完整驗收。審查狀態依交接，未另審舊修正。",
   "checks": [
     "git diff --stat b501e82 991ba4b 共 10 檔，產品限 src/{timeout-receipt,schema,process-runner}.ts，另有兩份命令文件、resume.md 及四測試。git diff --check 通過，git diff 991ba4b 924ad3f 無差異。正值計時器與既有一般查詢、派工不變。",
     "427-regression-b501.json 5666 pass / 0 fail / 1 Linux pending。CI 51942048443 僅 b501。991 回歸採 monitor 與 regression 附件，未重跑。",
@@ -2038,7 +2069,7 @@
     "implementation": "src/timeout-receipt.ts:119–275 限定三次額度後一次逾時或首輪 partial，查 claim、事件、樹及 Codex reported-only 工具紀錄。partial 綁原始位元組 SHA256、64 KiB 上限、原驗證命令和獨立 reviewer。先以 journal 去重送純驗證再退原信。test/timeout-receipt.test.ts 有拒絕缺鏈、變更、越界和重送案例，991 收據 32、Checkpoint 12、連續性 86 皆通過。",
     "external": [
       "AC35/43 20261226T104848425Z-95193f29e28c18a7d711247f78651d6d，168dc30 與 3b09df0 同樹不足以證實無外部操作。工具不可觀測，保持阻擋，不恢復或繞過。monitor 兩 diff 雜湊相同，427-timeout-coverage-b501.json 確認四輪不可觀測。",
-      "AC48 20261226T113414429Z-e92c14bc0a77b3b0f7828d7ba1220682，743a2d9 partial，monitor.json 確認 Core 已受理一次純驗證，第二輪 13:32:27 UTC 開始。待原命令結果、保留 tree 與獨審回執，不重送。"
+      "AC48 20261226T113414429Z-e92c14bc0a77b3b0f7828d7ba1220682，743a2d9 partial，monitor.json 確認 Core 已受理一次純驗證，第二輪 13:32:27 UTC 開始。後續四審退回，授權已用盡，不修正、重送、整合、改派或追加審查。見 usage.ac48Stages。"
     ],
     "reviews": [
       {
@@ -2101,7 +2132,7 @@
         "sha256": "e507418f0d9f36d98a60b1cb55a50018e7d8fb37dc7ae564c25043971f21e230"
       }
     },
-    "scope": "427-integration-085a/2bc5 各審一次，三命令結果屬各自來源。427-resume-085a 是修復 Run 的 b501 實包，非 AC48 回執。AC48 全套 1 失敗仍保留，59 項重查不抵銷。",
+    "scope": "427-integration-085a/2bc5 各審一次，三命令結果屬各自來源。427-resume-085a 是修復 Run 的 b501 實包，非 AC48 回執。AC48 歷史 b501 全套 1 失敗仍保留，59 項重查不抵銷。",
     "coverage": "b501e82 隔離實機，原 Run 的 checkRecovery 僅讀檢查。Claude 四輪工具活動均不可觀測，無法用空陣列證明未發生外部操作。Codex 78 筆為工具事件數，不能視為 78 個獨立操作；另有暫存的 partial 回覆。兩案均不得自動重播。"
   },
   "timeout": {
@@ -2110,7 +2141,7 @@
     "run": "20261226T130313727Z-1f67f3ad253e8ba8dd1d74896175288d",
     "source": "src/schema.ts:156–160,251,283,360–361 max_rounds 預設 0、wake_timeout_sec 預設 600，皆非負整數。verify timeout_sec 1..7200 預設 600，src/verify.ts:175 使用自身命令值。run-session.ts:1501,1608,3077 傳遞 wake、僅正輪限停止。checkpoint 保存與檢核、取消、quota_resume:3150 未改。",
     "observed": "src/round-limit.ts roundLimit floor=7 上限 0/5 得 0/12，followup override 0 得 0，-1 拒絕。src/process-runner.ts runInvocation 啟動本機 Node 延遲子程序，同步記錄 setTimeout。0 秒無計時器，220ms 正常完成，另一個 80ms abort 後 cancelled 且未逾時。1 秒設 1000ms，2200ms 工作 timedOut。2 秒設 2000ms，80ms 工作成功。四次 runningCount 均歸零。",
-    "external": "state 未另記每次 wake 時限，待同版實際 wake 生效、取消後原 Run 續作、Checkpoint 與額度切換及 verify 執行隔離回執。勿干擾在途工作。",
+    "external": "state 未另記每次 wake 時限，待同版實際 wake 生效、取消後原 Run 續作、Checkpoint 與額度切換及 verify 執行隔離回執。勿干擾在途工作。usage43 僅記完成的 attempt，無 wake 計時器證明。專用取消與零時限樣本須另授權，未授權僅讀既有紀錄。",
     "teamRun": "20261226T132511436Z-44053da1d6bda06c473648da2efd84db",
     "resolved": {
       "max_rounds": 0,
@@ -2180,7 +2211,7 @@
     },
     "effect": "monitor.json 當次 Team Skill 前後解析均為輪限 0、wake 0，Run 輪限 0，max_instances 4，三項 verify 各 600。新 Team 未中斷舊 wake。wake0-probe-991ba4.json 實包預設 600、正值 1000ms 逾時、0 正常完成、手動取消未誤報逾時。100ms 延遲仍在，非 wake 截止。991 regression wake_timeout_sec 六組 205 項通過。"
   },
-  "externalHosts": "AC58、62 請由外層按各 case 交回同一候選包版本、雜湊、兩個隔離 Host 自然語言獨立起點、實際模型、Run 與逐案證據索引。模擬分列。另需 991 typecheck、lint、test 及授權後正式 npm 證據。",
+  "externalHosts": "AC58、62 請由外層按各 case 交回同一候選包版本、雜湊、兩個隔離 Host 自然語言獨立起點、實際模型、Run 與逐案證據索引。模擬分列。另需 授權後正式 npm 證據。",
   "usage": {
     "unit": "tokens",
     "samples": {
@@ -2613,11 +2644,190 @@
         "runtime": "Claude Code 執行、Codex 審查，實收模型未知。"
       }
     ],
-    "selfDevelopmentScope": "另列兩個自用 Run，排除在歷史 46 筆之外。427-integration-085a 兩 call、四層與 2bc5 前段一致，只計 2bc5。991ba4 兩 call 與前者無重複。9 個 call 不含另列外層。三次失敗保留 null，991 審查寫入未知。僅已觀測小計，不代表含監控、主對話、Lead、額外驗收及重工的完整成本。"
+    "selfDevelopmentScope": "另列兩個自用 Run，排除在歷史 46 筆之外。427-integration-085a 兩 call、四層與 2bc5 前段一致，只計 2bc5。991ba4 兩 call 與前者無重複。9 個 call 不含另列外層。三次失敗保留 null，991 審查寫入未知。僅已觀測小計，不代表含監控、主對話、Lead、額外驗收及重工的完整成本。",
+    "team991Snapshot": {
+      "run": "20261226T132511436Z-44053da1d6bda06c473648da2efd84db",
+      "groups": [
+        {
+          "role": "coordinator",
+          "runtime": "codex",
+          "known": 15,
+          "unknown": 0,
+          "uncached": 269057,
+          "read": 4967167,
+          "write": null,
+          "output": 29723,
+          "total": 5265947,
+          "inclusiveInput": 5236224
+        },
+        {
+          "role": "developer",
+          "runtime": "codex",
+          "known": 11,
+          "unknown": 0,
+          "uncached": 295727,
+          "read": 7484786,
+          "write": null,
+          "output": 43497,
+          "total": 7824010,
+          "inclusiveInput": 7780513
+        },
+        {
+          "role": "developer--2",
+          "runtime": "codex",
+          "known": 4,
+          "unknown": 0,
+          "uncached": 161942,
+          "read": 4220389,
+          "write": null,
+          "output": 26450,
+          "total": 4408781,
+          "inclusiveInput": 4382331
+        },
+        {
+          "role": "developer--3",
+          "runtime": "codex",
+          "known": 4,
+          "unknown": 0,
+          "uncached": 156137,
+          "read": 4496447,
+          "write": null,
+          "output": 24968,
+          "total": 4677552,
+          "inclusiveInput": 4652584
+        },
+        {
+          "role": "developer--4",
+          "runtime": "codex",
+          "known": 5,
+          "unknown": 0,
+          "uncached": 180571,
+          "read": 5169081,
+          "write": null,
+          "output": 27846,
+          "total": 5377498,
+          "inclusiveInput": 5349652
+        },
+        {
+          "role": "inspector",
+          "runtime": "claude-code",
+          "known": 4,
+          "unknown": 0,
+          "uncached": 92,
+          "read": 5754540,
+          "write": 701452,
+          "output": 74574,
+          "total": 6530658,
+          "inclusiveInput": 6456084
+        }
+      ],
+      "scope": "completed Team session_result events by distinct attempt, excludes outer monitoring. No estimate of overall savings. Codex cache write unreported.",
+      "attempts": 43,
+      "known": 43,
+      "observed": 34084446
+    },
+    "snapshotScope": "427-team991-usage43.json 單次快照。按來源已去重 attempt，無逐筆鍵供重驗。六角色分列，實作四實例共 24 次，協調 15 次、審查 4 次。重試、重工及階段拆分未知。inclusiveInput 原樣保留，不另加。Codex 寫入未知，Claude 已列。未疊加其他快照、歷史 46 筆或自用 9 筆。",
+    "ac48Stages": {
+      "run": "20261226T113414429Z-e92c14bc0a77b3b0f7828d7ba1220682",
+      "stages": [
+        {
+          "reviewed": "9b395489c76824cca3cfd2a30626a50e5843fa73",
+          "tree": "3a085cc77c52ed5ccbf9874067f1d994bef68dda",
+          "checks": [
+            [
+              "typecheck",
+              0
+            ],
+            [
+              "lint",
+              0
+            ],
+            [
+              "test",
+              0
+            ]
+          ],
+          "blocking": 6,
+          "verdict": "changes_requested",
+          "observed": 998480,
+          "outcome": "lead_failed after automatic retries stopped. No further authorization, no integration.",
+          "stage": 3,
+          "source": "427-ac48-review3.json",
+          "calls": [
+            {
+              "role": "developer",
+              "keySHA256": "7cadcc50deb3546ee22895ef8b4a7b6b9595aa61dbb34fce6df967e9608adcff",
+              "inputTokens": 27333,
+              "outputTokens": 4345,
+              "cacheReadTokens": 740927,
+              "cacheWriteTokens": null,
+              "subtotal": 772605
+            },
+            {
+              "role": "reviewer",
+              "keySHA256": "f0bdec89aa1d63d3a73b94c99226ecb63c339d28a69bf49588c0c6044203aa78",
+              "inputTokens": 6,
+              "outputTokens": 6209,
+              "cacheReadTokens": 141825,
+              "cacheWriteTokens": 77835,
+              "subtotal": 225875
+            }
+          ],
+          "beforeModelRetries": 3
+        },
+        {
+          "reviewed": "6c66462a46e3b50c4cc9410a1f6b590a9caa2797",
+          "tree": "b6357d5f9329c439d06258ea4aa0195621637027",
+          "checks": [
+            [
+              "typecheck",
+              0
+            ],
+            [
+              "lint",
+              0
+            ],
+            [
+              "test",
+              0
+            ]
+          ],
+          "blocking": 7,
+          "verdict": "changes_requested",
+          "observed": 1212024,
+          "outcome": "review exhausted. No further authorization, no integration.",
+          "stage": 4,
+          "source": "427-ac48-review4.json",
+          "calls": [
+            {
+              "role": "developer",
+              "keySHA256": "2708a50a7f4ef727e04ebb669b975dc8a47dfca65c2adfcad4a00f87562dbbce",
+              "inputTokens": 61999,
+              "outputTokens": 4314,
+              "cacheReadTokens": 655838,
+              "cacheWriteTokens": null,
+              "subtotal": 722151
+            },
+            {
+              "role": "reviewer",
+              "keySHA256": "5ec56f80e998490d0f5741249afddd5b8b1ca1aa63df6721108fb222e9acad05",
+              "inputTokens": 12,
+              "outputTokens": 7693,
+              "cacheReadTokens": 401908,
+              "cacheWriteTokens": 80260,
+              "subtotal": 489873
+            }
+          ],
+          "beforeModelRetries": 0
+        }
+      ],
+      "observed": 2210504,
+      "scope": "僅 review3、4，依 Run 及 actualCalls 鍵去重，按回執序配對 usage。模型前停止的重試另列，無用量回執，不補零。Codex inputTokens 已扣讀，寫入未知。前兩階段、外層監控及完整重工成本未知，不估節省。"
+    }
   },
   "target": "991ba4bad84401cbfa144ca6068a03eade95a729",
   "regression": {
-    "command": "regress991ba4.sh vitest run --configLoader runner --maxWorkers=3; macOS; exit 0; not npm test lifecycle. Typecheck/lint and npm test pass for original reviewed 0040681 only, not attested as 991ba4b.",
+    "command": "regress991ba4.sh vitest run --configLoader runner --maxWorkers=3; macOS; exit 0; not npm test lifecycle. 原摘要的三命令僅指 0040681，991 另見 npm991。",
     "totals": {
       "numPassedTests": 5711,
       "numFailedTests": 0,
@@ -2655,6 +2865,110 @@
     "artifact": "9728b9ef88a13b484889555fd4724c5c4dc731712ee5aeec8962121f5df7c69c",
     "routes": 16,
     "focus": 303,
-    "gap": "991ba4b 仍缺 npm run typecheck、npm run lint、npm test lifecycle 回執與 Linux 專項。同版 Vitest 不能取代三命令。"
+    "gap": "macOS npm 三命令皆 0。原跳過的 real-fd 已依完整測試名比對 Linux 同 tree 定向通過，未取得 991 全量 Linux CI。兩平台及相同測試不累加。",
+    "previousMonitorSHA256": "df46e5d6cb9ae59024127f25d4ef6c50ec47c2e72ca1d2fb8e2a83249fb944cb",
+    "npm991": {
+      "commit": "991ba4bad84401cbfa144ca6068a03eade95a729",
+      "commands": [
+        {
+          "command": "npm run typecheck",
+          "exit": 0,
+          "sha256": "e6d485a8176822a5a56c322c90662f3c4e02fc7bef89df91f8383c2f69db68ad"
+        },
+        {
+          "command": "npm run lint",
+          "exit": 0,
+          "sha256": "672fe9561cc016fd69127e5e673e847b2ba66fd0a2b80246b477a55d123137c2"
+        },
+        {
+          "command": "npm test",
+          "exit": 0,
+          "sha256": "19b6240624cf66cd6c551c04eb2374268cd7f18b5a6b2fad7d9987bcd9ad8cb2"
+        }
+      ],
+      "platform": "macOS",
+      "files": 336,
+      "passed": 5711,
+      "failed": 0,
+      "skipped": 1,
+      "exception": "Linux real-fd pending",
+      "durationSeconds": 362.56
+    },
+    "linux": {
+      "commit": "991ba4bad84401cbfa144ca6068a03eade95a729",
+      "tree": "2795e42a51a0fdb293ef5d3a2d988f85940224f7",
+      "platform": "linux arm64 Node 22.24.0",
+      "image": "sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e",
+      "testIsolation": "non-root, network none, no bind mounts",
+      "command": "vitest run --configLoader runner --maxWorkers=1 --reporter=json test/memory-retrieval-fs.test.ts",
+      "exit": 0,
+      "reportSHA256": "0d8d8c4dd7765cb72dc6c394c62b17c6211416dd5cee448778637ea9c234d279",
+      "passed": 28,
+      "failed": 0,
+      "skipped": 0,
+      "limit": "Same source targeted Linux suite, not full Linux CI or host verification.",
+      "matched": "retrieval-never-reads-outside-roots retrieval-never-reads-outside-roots (linux real-fd)"
+    },
+    "shared": {
+      "inputs": "a032c33ab45003c0943300660a5b75602fa726311e65fa5f4bf46d989c6e531c",
+      "labels": "50f88cf14c2b2aca81335370bef8e2e552756477a009a38aa2aecdd24227437d",
+      "sha256": "4f3e4907c53783a6897bdfd2ea217bdc5cb2f18f848ce6b0c8c9c568ca4d2a67",
+      "command": "vitest run --configLoader runner --maxWorkers=3",
+      "exit": 0,
+      "observations": [
+        "Codex compaction timestamp relative to 100: 99 ignored, 101 true. Invalid budgets, malformed UTF-8 and same-mail retry assertions passed.",
+        "Cache Eval: 5/100=0.05 for 2/3 coverage. Zero denominator no rate. Missing and reset baselines, retry ambiguity, rotated logs and runtime changes covered. Raw intermediate values not separately captured."
+      ],
+      "groups": {
+        "fault": {
+          "ids": [
+            "#427 AC58.4",
+            "#427 AC58.6",
+            "#427 AC58.10",
+            "#427 AC58.12"
+          ],
+          "files": {
+            "test/session-budget.test.ts": {
+              "sha256": "4b762f639edb3486e025144c62504118ac104ea1d96d98ccb9ac3c3c2533adf1",
+              "uniquePassed": 3
+            },
+            "test/session-continuity.test.ts": {
+              "sha256": "1d19501ad609444758b9a69fd72ca9b0225478cec0c8af9b4adfd131c1effbaa",
+              "uniquePassed": 86
+            },
+            "test/session-checkpoint.test.ts": {
+              "sha256": "e3fff59f0a0036157b3a3a34a02c30106104d4c72c2cd0fd436961e455760cbe",
+              "uniquePassed": 12
+            }
+          }
+        },
+        "metrics": {
+          "ids": [
+            "#427 AC62.5",
+            "#427 AC62.6",
+            "#427 AC62.11",
+            "#427 AC62.12"
+          ],
+          "files": {
+            "test/cache-eval.test.ts": {
+              "sha256": "61026d5a7111fe0646df6e8001e97e936e87cda6fbeeaf58e73ec5b844eab837",
+              "uniquePassed": 14
+            },
+            "test/usage-normalize.test.ts": {
+              "sha256": "3de76bbf7086b47a5a2d3101a00feea49728a0424c4f3d1be9dbc9a9d5a013d3",
+              "uniquePassed": 18
+            },
+            "test/session-history.test.ts": {
+              "sha256": "c6cc6ed6c14658d63654dba122975fdd4c1084be2b06c22b14603b5a3bf474ab",
+              "uniquePassed": 24
+            }
+          }
+        }
+      },
+      "uniquePassed": 157,
+      "method": "427-recovery-991ba4.json groups.files.pass 按檔名及完整測試名去重。fault 101、metrics 56，均屬原 reportSHA 子集，與 passedBySuite 重疊不再加計。每組四案共用，無逐 Host 實測。"
+    },
+    "hashScope": "本地實算 sources 新增附件與新版 monitor、host/recovery 下 inputs.json、labels.json 及六測試檔（另比對 991 Git blob）。npm 日誌、Linux 報告、Vitest 原報告、包、事件及獨審正文雜湊為外層回傳。usage43 依 Team Run、entryonly 依包雜湊關聯 target。",
+    "diagnostics": "427-pack-clean-991ba4.json 八組安裝重裝。427-entryonly-991ba4.json 同包五組重裝後指定入口診斷，只到未註冊邊界，不能補首次自然觸發或實機線。"
   }
 }
