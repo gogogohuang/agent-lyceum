@@ -82,7 +82,7 @@ it("separates the first rotated call from later calls on the same instance and t
         { ...common, event: "session_plan", previous: (i ? "b" : "a").repeat(64), decision: i ? "resume" : "handoff" },
         { ...common, event: "prompt_prefix", call: attempt + "/1", prefix: { sha256: (i === 3 ? "d" : "c").repeat(64), version: 1, bytes: 10 } },
         { ...common, event: "session_result", model: "gpt-6.3-astra", model_source: "runtime", ok: true, session: "b".repeat(64),
-          calls: 1, cache_phase: i ? "resume" : "rotation", usage: { inputTokens: 8, cacheReadTokens: 2 } },
+          calls: 1, accounting: "thread-delta", cache_phase: i ? "resume" : "rotation", usage: { inputTokens: 8, cacheReadTokens: 2 } },
       ];
     });
     fs.writeFileSync(path.join(dir, "log.jsonl"), events.map(e => JSON.stringify(e)).join("\n"));
@@ -109,9 +109,37 @@ function historyFor(events: object[]) {
 const plan = { agent: "dev", attempt: "a", event: "session_plan", runtime: "codex", decision: "resume" };
 const result = {
   agent: "dev", attempt: "a", event: "session_result", ok: true, calls: 1, session: "b".repeat(64),
-  model: "fixture", model_source: "runtime", cache_phase: "resume",
+  model: "fixture", model_source: "runtime", cache_phase: "resume", accounting: "thread-delta",
   usage: { inputTokens: 8, cacheReadTokens: 2, cacheWriteTokens: 0, outputTokens: 3 },
 };
+
+it.each(["codex", "claude-code"])("requires consistent per-attempt accounting for %s cache rates", (runtime) => {
+  const usage = { ...result.usage, cacheWriteTokens: 2 };
+  const sample = { ...result, usage };
+  const direct = { ...sample, accounting: "attempt" };
+  const report = historyFor([
+    { ...plan, runtime }, sample, sample,
+    { ...plan, runtime, attempt: "b" }, { ...direct, attempt: "b" },
+    { ...plan, runtime, attempt: "c" }, { ...sample, attempt: "c", accounting: undefined },
+    { ...plan, runtime, attempt: "d" }, { ...sample, attempt: "d", accounting: "cumulative" },
+  ]);
+  const input = runtime === "claude-code" ? 24 : 20;
+  expect(report.cache[0]).toMatchObject({
+    attempts: 4, known: 2, coverage: 0.5, input, read: 4, rate: 4 / input,
+    unknown: { "unknown usage accounting": 2 },
+  });
+  expect(report.timeline.map((r) => r.accounting)).toEqual(["thread-delta", "attempt", "unknown", "unknown"]);
+  expect(report.timeline[2]).toMatchObject({ calls: 1, usage });
+
+  for (const copies of [[sample, direct, sample], [direct, sample, direct]]) {
+    const replay = historyFor([{ ...plan, runtime }, ...copies]);
+    expect(replay.incomplete).toBe(true);
+    expect(replay.timeline[0]).toMatchObject({ accounting: "unknown", calls: 1, usage });
+    expect(replay.cache[0]).toMatchObject({
+      attempts: 1, known: 0, input: null, read: null, rate: null, unknown: { "unknown usage accounting": 1 },
+    });
+  }
+});
 
 it("requires a successful change of session IDs before counting a rotation sample", () => {
   const old = "a".repeat(64);

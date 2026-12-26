@@ -222,6 +222,25 @@ const baseline = [
     { mode: "required", ids: ["skill:sql-a", "skill:sql-b"] },
   ],
 ];
+it.each([
+  ["改善登入頁效能，假設 trace 確認慢查詢才調整 SQL", "後續 trace 確認慢查詢"],
+  ["改善登入頁效能，待排查是否有慢查詢", "追蹤發現慢查詢"],
+  ["改善登入頁效能，trace 已排除慢查詢", "新的 trace 顯示有慢查詢"],
+  ["改善搜尋效能，待排查慢查詢", "日誌證實慢查詢"],
+  ["Improve search performance; slow query ruled out", "a later profile found a slow query"],
+  ["Improve login performance; check for slow queries", "a later trace confirmed slow queries"],
+])("requires SQL only after trace confirmation: %s", (initial, finding) => {
+  const first = predictSkills("developer", initial, catalogue);
+  const next = predictSkills("developer", initial + "; " + finding, catalogue);
+  const rows = [example("1", first, "sql-a"), example("2", next, "")];
+  const r = dailySkills([{ id: "r", rows, unreadable: 0 }]);
+  expect(r.cases.map(c => c.expected!.map(({ mode, ids }) => ({ mode, ids })))).toEqual(baseline);
+  expect(r.cases.map(c => c.findings.map(f => f.result))).toEqual([
+    ["allowed", "wrong_load"],
+    ["allowed", "missed"],
+  ]);
+});
+
 type Load = { skill?: string; lookup?: string; opaque?: boolean };
 type Injection = {
   name: string;

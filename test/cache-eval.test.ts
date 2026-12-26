@@ -25,7 +25,7 @@ it.each([true, false])("uses the same actual protocol prefix across dynamic work
   }
 });
 it("weights hits by inclusive input and separates unknown and reset samples", () => {
-  const sample = { runtime: "codex", model: "gpt-6.3-astra", phase: "resume", calls: 1 };
+  const sample = { runtime: "codex", model: "gpt-6.3-astra", phase: "resume", accounting: "attempt", calls: 1 };
   const groups = cacheEval([
     { ...sample, usage: { inputTokens: 5, cacheReadTokens: 5 } },
     { ...sample, usage: { inputTokens: 90, cacheReadTokens: 0 } },
@@ -55,7 +55,7 @@ it("weights hits by inclusive input and separates unknown and reset samples", ()
 });
 
 it("counts measured writes, occupancy and reload independently of the hit-rate denominator", () => {
-  const sample = { runtime: "codex", model: "m", phase: "rotation", calls: 1, window: 100 };
+  const sample = { runtime: "codex", model: "m", phase: "rotation", accounting: "attempt", calls: 1, window: 100 };
   const usage = { inputTokens: 3, cacheReadTokens: 1, cacheWriteTokens: 7 };
   const [first, later] = cacheEval([
     { ...sample, usage, after: 30, checkpointReloadTokens: 2 },
@@ -78,7 +78,7 @@ it("counts measured writes, occupancy and reload independently of the hit-rate d
 
 it("does not infer reload from storage bytes or replace missing measurements with zero", () => {
   const row = {
-    runtime: "codex", model: "m", phase: "rotation", calls: 1,
+    runtime: "codex", model: "m", phase: "rotation", accounting: "attempt", calls: 1,
     usage: { inputTokens: 1, cacheReadTokens: 1 }, checkpointBytes: 4096,
   };
   const [group] = cacheEval([
@@ -94,7 +94,7 @@ it("does not infer reload from storage bytes or replace missing measurements wit
 });
 
 it("withholds unsafe write and reload sums without discarding valid hits", () => {
-  const row = { runtime: "codex", model: "m", phase: "resume", calls: 1 };
+  const row = { runtime: "codex", model: "m", phase: "resume", accounting: "attempt", calls: 1 };
   const [group] = cacheEval([Number.MAX_SAFE_INTEGER, 1].map((n) => ({
     ...row, usage: { inputTokens: 1, cacheReadTokens: 1, cacheWriteTokens: n }, checkpointReloadTokens: n,
   })));
@@ -105,7 +105,7 @@ it("withholds unsafe write and reload sums without discarding valid hits", () =>
 });
 
 it("withholds unsafe group totals while keeping exact totals at the safe limit", () => {
-  const sample = { runtime: "codex", model: "gpt-6.3-astra", phase: "resume", calls: 1 };
+  const sample = { runtime: "codex", model: "gpt-6.3-astra", phase: "resume", accounting: "attempt", calls: 1 };
   const max = Number.MAX_SAFE_INTEGER;
   const large = { ...sample, usage: { inputTokens: max - 2, cacheReadTokens: 1 } };
   const hit = { ...sample, usage: { inputTokens: 0, cacheReadTokens: 1 } };
@@ -136,7 +136,7 @@ it.each([
   ["codex", " Unknown "],
 ])("withholds the rate for unresolved runtime %j or model %j", (runtime, model) => {
   const [group] = cacheEval([
-    { runtime, model, phase: "resume", calls: 1, usage: { inputTokens: 1, cacheReadTokens: 1 } },
+    { runtime, model, phase: "resume", accounting: "attempt", calls: 1, usage: { inputTokens: 1, cacheReadTokens: 1 } },
   ]);
   expect(group).toMatchObject({
     attempts: 1,

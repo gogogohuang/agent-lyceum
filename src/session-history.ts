@@ -137,7 +137,8 @@ export function sessionHistory(dir: string) {
         row.model = agree(row.model, label(e.model), "unknown");
         row.modelSource = agree(row.modelSource, label(e.model_source), "unknown");
         row.phase = agree(row.phase, label(e.cache_phase), "unknown");
-        row.accounting = agree(row.accounting, label(e.accounting), "unknown");
+        const accounting = e.accounting === "attempt" || e.accounting === "thread-delta" ? e.accounting : "unknown";
+        row.accounting = agree(row.accounting, accounting, "unknown");
         for (const field of ["inputTokens", "cacheReadTokens", "cacheWriteTokens", "outputTokens"] as const) {
           const n = agree(row.usage[field] ?? null, count(e.usage?.[field]), null);
           if (n === null) delete row.usage[field];

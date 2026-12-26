@@ -1242,7 +1242,8 @@ export class RunSession {
         // No follow-ups, or a folder that cannot be listed: the original task's lines still apply.
       }
       const original = readOriginal();
-      return { original, directives: taskDirectives(original, followupFiles.map((f) => readDirective(path.join(runDir, "followups", f)))) };
+      const followups = followupFiles.map((f) => readDirective(path.join(runDir, "followups", f)));
+      return { original, followups, directives: taskDirectives(original, followups) };
     };
     // The plan judged the original task, so its exclusions end when the user follows up with other work. A review fix is still the same task.
     const planForWake = (): Plan | undefined => {
@@ -1649,7 +1650,8 @@ export class RunSession {
           const head = currentHead(project,ws);
           const tree = head ? await workingTreeHash(project,ws) : undefined;
           const ref = checkpoint(runDir,{...identityKey,phase,session:id,round,attempt:att.id,head,tree,
-            messages:messageIds,verification:state.verify?.at(-1)});
+            messages:messageIds,followups:readTaskContext().followups,steps:state.steps ?? [],
+            verification:agent.name === project.lead ? state.verify?.at(-1) : undefined});
           log("session_checkpoint",{agent:agent.name,round,attempt:att.id,phase,...ref});
           return {ref,head,tree};
         };

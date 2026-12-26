@@ -1,3 +1,4 @@
+import { checkpointIndex } from "./checkpoint-index.js";
 import fs from "node:fs";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
@@ -15,10 +16,19 @@ type Snapshot = Identity & {
   head?: string;
   tree?: string;
   messages: string[];
-  verification?: { passed: boolean; head?: string };
+  followups?: string[];
+  steps?: { text: string; done: boolean }[];
+  verification?: { passed: boolean; head?: string; diff_hash?: string };
 };
 const scope = ({ run, agent, task, grants, cwd }: Identity) => digest(JSON.stringify([run, agent, task, grants, cwd]));
 const directory = (root: string, i: Identity) => path.join(root, "session-checkpoints", scope(i));
+
+// The latest result may describe older work. Keep it only when it was run on this
+// tree. A head is recorded only after delivery, so it may be absent but not differ.
+function currentVerification({ verification: v, head, tree }: Snapshot) {
+  if (!v || !tree || v.diff_hash !== tree || (v.head !== undefined && v.head !== head)) return undefined;
+  return { passed: v.passed, head: v.head };
+}
 
 // Each attempt has its own immutable entry. Publish only after sync, without
 // replacing a concurrent writer. The durable task and mailbox own the text.
@@ -37,12 +47,13 @@ export function checkpoint(root: string, i: Snapshot) {
     phase: i.phase,
     session: i.session && digest(i.session),
     taskRef: digest(i.task),
+    index: checkpointIndex({ task: i.task, followups: i.followups ?? [], steps: i.steps ?? [] }),
     worktree: digest(i.cwd),
     head: i.head,
     tree: i.tree,
     messages: i.messages.slice(0, 64).map(digest),
     messageCount: i.messages.length,
-    verification: i.verification && { passed: i.verification.passed, head: i.verification.head },
+    verification: currentVerification(i),
   };
   const hash = digest(JSON.stringify(payload));
   const content = JSON.stringify({ payload, hash });

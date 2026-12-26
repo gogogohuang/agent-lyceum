@@ -13,6 +13,7 @@ type Sample = {
   phase: string;
   usage: NormalizedUsage;
   calls: number | null;
+  accounting: string;
   after?: number | null;
   window?: number | null;
   // Only directly measured reload input qualifies. Stored checkpoint bytes do not.
@@ -41,7 +42,7 @@ export function cacheEval(samples: Sample[]) {
     }
   >();
   for (const sample of samples) {
-    const { runtime, model, phase, usage, calls } = sample;
+    const { runtime, model, phase, usage, calls, accounting } = sample;
     const id = JSON.stringify([runtime, model, phase]);
     const g: ReturnType<typeof groups.get> = groups.get(id) ?? {
       runtime,
@@ -64,6 +65,10 @@ export function cacheEval(samples: Sample[]) {
     const gap = (reason: string) => {
       g.unknown[reason] = (g.unknown[reason] ?? 0) + 1;
     };
+    if (accounting !== "attempt" && accounting !== "thread-delta") {
+      gap("unknown usage accounting");
+      continue;
+    }
     if (calls !== 1 || phase === "unknown") {
       gap("ambiguous call boundary");
       continue;

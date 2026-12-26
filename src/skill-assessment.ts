@@ -34,9 +34,11 @@ export function predictSkills(
   }
   for (const name of requested) add("required", "explicit", [name]);
   const perf = /效能|延遲|載入太慢|performance|latency|slow loading/i.test(evidence);
-  // A negative trace is not a reason to require SQL. Preserve independent positive evidence in later clauses.
-  const observations = evidence.replace(/(?:無|沒有(?:發現|觀察到)?|未發現|未觀察到)\s*慢(?:速)?查詢|\b(?:no|without)\s+(?:any\s+)?slow\s+quer(?:y|ies)\b/gi, "");
-  const sql = /慢查詢|慢速查詢|查詢耗時|slow quer|query plan|database trace|database query latency|sql latency/i.test(observations);
+  // Evaluate observations separately so a tentative diagnosis cannot override a later finding.
+  const tentative = /假設|如果|若|可能|疑似|懷疑|待排查|待確認|是否|排除|尚未|未確認|沒有|未發現|未觀察到|無慢|[?？]|\b(?:if|possible|suspect\w*|whether|not|no|without|unconfirmed|check for|rule[ds]? out)\b/i;
+  const sql = evidence.split(/[，,。.;；\n]|但|\bbut\b/i).some(clause =>
+    !tentative.test(clause) && /慢(?:速)?查詢|查詢耗時|slow quer(?:y|ies)\b|query plan|database trace|database query latency|sql latency/i.test(clause),
+  );
   const defs = candidates.map((s) => ({ ...s, desc: s.name + " " + s.summary }));
   const match = (re: RegExp) => defs.filter((s) => re.test(s.desc)).map((s) => s.name);
   // A prohibition is not a redesign request. The lookbehind keeps 要不要改版 (question) and 不得不改版 (must) intact.

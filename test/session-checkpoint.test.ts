@@ -9,7 +9,9 @@ it("binds each evidence reference to one attempt, workspace, task, grant and ins
   const data = {
     run: "r",
     agent: "dev",
-    task: "private goal",
+    task: "private goal\n## Acceptance criteria\n- private condition",
+    followups: ["private clarification"],
+    steps: [{ text: "private pending step", done: false }],
     grants: "permission",
     cwd: "private dir",
     round: 1,
@@ -32,6 +34,11 @@ it("binds each evidence reference to one attempt, workspace, task, grant and ins
   const dir = path.join(root, "session-checkpoints");
   const file = path.join(dir, fs.readdirSync(dir)[0]!, ref.key + ".json");
   expect(fs.readFileSync(file, "utf8")).not.toMatch(/private|secret|permission/);
+  const index = JSON.parse(fs.readFileSync(file, "utf8")).payload.index;
+  expect(index.criteria).toHaveLength(1);
+  expect(index.pending).toHaveLength(1);
+  expect(index.followups).toHaveLength(1);
+  expect(index.acceptance).toBe("unknown");
   const next = checkpoint(root, { ...data, attempt: "b" });
   const original = fs.readFileSync(file, "utf8");
   fs.writeFileSync(file, original.replace('"head":"abc"', '"head":"old","head":"abc"'));
@@ -39,6 +46,39 @@ it("binds each evidence reference to one attempt, workspace, task, grant and ins
   fs.writeFileSync(file, "{");
   expect(checkCheckpoint(root, data, ref, "abc", "def")).toBe("invalid");
   expect(checkCheckpoint(root, data, next, "abc", "def")).toBe("verified");
+});
+
+it.each([
+  { name: "keeps a pass for this head and tree", verification: { passed: true, head: "abc", diff_hash: "def" }, kept: { passed: true, head: "abc" } },
+  { name: "keeps a pass for this tree before delivery records a head", verification: { passed: true, diff_hash: "def" }, kept: { passed: true } },
+  { name: "keeps a failure for this tree", verification: { passed: false, diff_hash: "def" }, kept: { passed: false } },
+  { name: "drops a pass for another head", verification: { passed: true, head: "old", diff_hash: "def" }, kept: undefined },
+  { name: "drops a pass for another tree at the same head", verification: { passed: true, head: "abc", diff_hash: "old" }, kept: undefined },
+  { name: "drops a pass that names no tree", verification: { passed: true, head: "abc" }, kept: undefined },
+  { name: "drops a pass when the current tree is unknown", tree: undefined, verification: { passed: true, head: "abc" }, kept: undefined },
+])("verification: $name", ({ verification, kept, ...rest }) => {
+  fs.mkdirSync(root, { recursive: true });
+  const tree = "tree" in rest ? rest.tree : "def";
+  const data = {
+    run: "r",
+    agent: "dev",
+    task: "goal",
+    grants: "permission",
+    cwd: "dir",
+    round: 1,
+    attempt: "a",
+    phase: "after" as const,
+    head: "abc",
+    tree,
+    messages: [],
+    verification,
+  };
+  const ref = checkpoint(root, data);
+  const base = path.join(root, "session-checkpoints");
+  const file = path.join(base, fs.readdirSync(base)[0]!, ref.key + ".json");
+  expect(JSON.parse(fs.readFileSync(file, "utf8")).payload.verification).toEqual(kept);
+  // Dropping an outdated result does not make the workspace snapshot itself stale.
+  expect(checkCheckpoint(root, data, ref, "abc", "def")).toBe(tree ? "verified" : "unknown");
 });
 
 // Recreates the state another publisher leaves between linkSync and unlinkSync.
