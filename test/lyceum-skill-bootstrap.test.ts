@@ -250,6 +250,9 @@ it("checks the isolated package only when enabled and loads the updated module",
   expect(fs.existsSync(root + "/log")).toBe(false);
   expect(run("missing", "{}", step("1")).update).toMatch(/connectivity/);
   expect(fs.readFileSync(installed + "/VERSION", "utf8")).toBe("1.0.0");
+  const overlap = `process.env.AGENT_LYCEUM_CONFIG_HOME = ${JSON.stringify(installed)};` + step("1");
+  expect(run("skill", "{}", overlap).update).toMatch(/separate/);
+  expect(fs.readFileSync(installed + "/VERSION", "utf8")).toBe("1.0.0");
   const r = run("skill", "{}", step("1"));
   expect(r.update).toMatchObject({ changed: true, from_version: "1.0.0", version: "1.1.0" });
   expect(run("skill", "{}", step("1"))).toEqual({});
