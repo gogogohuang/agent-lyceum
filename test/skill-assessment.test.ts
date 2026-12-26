@@ -69,6 +69,46 @@ it.each(["改善登入頁效能，沒有慢查詢", "Improve login performance, 
   expect(dailySkills([{id:"r",rows:[example("1",plan,"")],unreadable:0}]).missed.denominator).toBe(0);
 });
 
+const modeOf = (plan: typeof before, skill: string) => plan.groups.find(g => g.ids.includes("skill:" + skill))?.mode;
+const report = (plan: typeof before, skill: string) => dailySkills([{id:"r",rows:[example("1",plan,skill)],unreadable:0}]);
+
+it.each([
+  "改善登入頁效能，追蹤後沒有發現慢查詢",
+  "Improve login performance; the trace completed without slow queries",
+])("defers SQL when slow queries are ruled out: %s", evidence => {
+  const plan = predictSkills("developer", evidence, catalogue);
+  expect(modeOf(plan, "sql-a")).toBe("deferred");
+  expect(report(plan, "").missed).toEqual({errors:0,denominator:0,rate:null});
+  expect(report(plan, "sql-a").wrong_load).toEqual({errors:1,denominator:2,rate:0.5});
+});
+
+it("still requires SQL when a later clause reports slow queries", () => {
+  const plan = predictSkills("developer", "改善登入頁效能，沒有快取命中，但追蹤發現慢查詢", catalogue);
+  expect(modeOf(plan, "sql-a")).toBe("required");
+  expect(report(plan, "").missed).toEqual({errors:1,denominator:1,rate:1});
+});
+
+it.each([
+  "改善登入頁效能，不要改版",
+  "Improve login performance; do not redesign the page",
+])("forbids redesign skills when redesign is prohibited: %s", evidence => {
+  const plan = predictSkills("developer", evidence, catalogue);
+  expect(modeOf(plan, "layout")).toBe("forbidden");
+  expect(report(plan, "layout").wrong_load).toEqual({errors:1,denominator:2,rate:0.5});
+});
+
+it.each([
+  "改善登入頁效能，並改版頁面",
+  "Improve login performance and redesign the page",
+  "改善登入頁效能，不要改版首頁，但要重新設計登入頁",
+  "改善登入頁效能，評估要不要改版",
+  "改善登入頁效能，不得不改版",
+])("allows redesign skills when redesign is not ruled out: %s", evidence => {
+  const plan = predictSkills("developer", evidence, catalogue);
+  expect(modeOf(plan, "layout")).toBe("optional");
+  expect(report(plan, "layout").wrong_load).toEqual({errors:0,denominator:1,rate:0});
+});
+
 it("recognizes a database latency diagnosis independent of selection", () => {
   const plan = predictSkills("developer", "Diagnose database query latency", catalogue);
   expect(plan.groups.find(g => g.ids.includes("skill:sql-a"))?.mode).toBe("required");
