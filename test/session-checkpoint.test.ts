@@ -24,6 +24,7 @@ it("binds each evidence reference to one attempt, workspace, task, grant and ins
   expect(checkpoint(root, data)).toEqual(ref);
   expect(() => checkpoint(root, { ...data, tree: "conflict" })).toThrow(/conflict/);
   expect(checkCheckpoint(root, data, ref, "abc", "def")).toBe("verified");
+  expect(checkCheckpoint(root, data, ref, "changed", "def")).toBe("stale");
   expect(checkCheckpoint(root, data, ref, "abc", "changed")).toBe("stale");
   expect(checkCheckpoint(root, data, ref)).toBe("unknown");
   for (const part of ["agent", "grants", "task", "cwd", "run"])
@@ -32,6 +33,9 @@ it("binds each evidence reference to one attempt, workspace, task, grant and ins
   const file = path.join(dir, fs.readdirSync(dir)[0]!, ref.key + ".json");
   expect(fs.readFileSync(file, "utf8")).not.toMatch(/private|secret|permission/);
   const next = checkpoint(root, { ...data, attempt: "b" });
+  const original = fs.readFileSync(file, "utf8");
+  fs.writeFileSync(file, original.replace('"head":"abc"', '"head":"old","head":"abc"'));
+  expect(checkCheckpoint(root, data, ref, "abc", "def")).toBe("invalid");
   fs.writeFileSync(file, "{");
   expect(checkCheckpoint(root, data, ref, "abc", "def")).toBe("invalid");
   expect(checkCheckpoint(root, data, next, "abc", "def")).toBe("verified");

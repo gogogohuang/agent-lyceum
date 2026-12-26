@@ -89,7 +89,9 @@ export function checkCheckpoint(
       payload.scope !== scope(i) ||
       payload.key !== ref.key ||
       hash !== ref.hash ||
-      hash !== digest(JSON.stringify(payload))
+      hash !== digest(JSON.stringify(payload)) ||
+      // JSON.parse discards duplicate keys. Require the exact bytes the writer emits.
+      !file.buf.equals(Buffer.from(JSON.stringify({ payload, hash })))
     )
       return "invalid";
     if (!head || !tree || !payload.head || !payload.tree) return "unknown";
