@@ -63,6 +63,23 @@ function rendezvous(n: number, ms = 3000) {
 }
 
 describe("dispatcher", () => {
+  it.each([
+    ["0", "  wake_timeout_sec: 0\n", 0],
+    ["a positive value", "  wake_timeout_sec: 45\n", 45],
+    ["the 600 s default when unset", "", 600],
+  ])("hands wake_timeout_sec to the runtime unchanged: %s", async (_name, line, want) => {
+    env = makeEnv();
+    env.editProjectYaml((t) => t.replace("  wake_timeout_sec: 600\n", line));
+    const seen: number[] = [];
+    const s = await run(async (i) => {
+      seen.push(i.timeoutSec);
+      mail(i, "lead", "all good", "done");
+      return OK;
+    });
+    expect(s.endReason).toBe("done");
+    expect(seen).toEqual([want]);
+  });
+
   it("routes a task lead -> fe-member -> lead and ends on done", async () => {
     env = makeEnv();
     const seen: string[] = [];

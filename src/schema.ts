@@ -156,7 +156,8 @@ export const DispatcherPartial = z
     max_rounds: z.number().int().min(0).optional(),
     max_parallel: z.unknown().optional(),
     max_concurrent_runs: z.unknown().optional(),
-    wake_timeout_sec: z.number().int().positive().optional(),
+    /** 0 = no time limit for a wake; unset = 600. */
+    wake_timeout_sec: z.number().int().min(0).optional(),
     retry: z.number().int().min(0).optional(),
     strict: z.boolean().optional(),
     workspace_mode: z.unknown().optional(),
@@ -325,6 +326,7 @@ export const ProjectConfig = z
 
 export interface DispatcherSettings {
   max_rounds: number;
+  /** Time limit of one agent wake in seconds; 0 = no limit. */
   wake_timeout_sec: number;
   retry: number;
   strict: boolean;

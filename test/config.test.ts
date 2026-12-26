@@ -201,6 +201,28 @@ describe("can_ask_user", () => {
   });
 });
 
+describe("dispatcher.wake_timeout_sec", () => {
+  const load = (line: string) => {
+    env = makeEnv();
+    env.editProjectYaml((t) => t.replace("  wake_timeout_sec: 600\n", line));
+    return env.project();
+  };
+
+  it.each([
+    ["an explicit 0 (no limit)", "  wake_timeout_sec: 0\n", 0],
+    ["a positive integer", "  wake_timeout_sec: 45\n", 45],
+    ["600 when unset", "", 600],
+  ])("resolves %s", (_name, line, want) => {
+    const p = load(line);
+    expect(p.dispatcher.wake_timeout_sec).toBe(want);
+    expect(flattenResolved(p)["dispatcher.wake_timeout_sec"]).toBe(want);
+  });
+
+  it.each(["-1", "0.5", "1.5", '"0"', "null", "false"])("rejects %s", (value) => {
+    expect(() => load(`  wake_timeout_sec: ${value}\n`)).toThrow(/wake_timeout_sec/);
+  });
+});
+
 describe("removed settings", () => {
   it("ignores removed settings with one warning per file", () => {
     env = makeEnv();

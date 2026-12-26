@@ -8,6 +8,7 @@ export const TAIL_BYTES = 64 * 1024;
 export const MAX_LINE_BYTES = 16 * 1024 * 1024;
 
 export interface RunnerOptions {
+  /** Seconds before the process tree is stopped; exactly 0 = no time limit (only `signal` stops it). */
   timeoutSec: number;
   signal?: AbortSignal;
   /** Reserved invocation directory. Raw runtime streams stay in memory. */
@@ -150,7 +151,7 @@ export function killAllRunning(): void {
 }
 
 /**
- * Run an invocation as a child process in its own process group, with a timeout, cancellation, bounded memory
+ * Run an invocation as a child process in its own process group, with an optional timeout, cancellation, bounded memory
  * and a bounded finish: whatever the runtime and its descendants do with the output pipes, this settles once,
  * and the whole process tree is gone by then (SIGTERM, then SIGKILL after `killGraceMs`).
  */
@@ -224,7 +225,7 @@ export function runInvocation(inv: Invocation, opts: RunnerOptions): Promise<Wak
       stop("cancel");
     }
     opts.signal?.addEventListener("abort", onAbort, { once: true });
-    timers.push(setTimeout(() => stop("timeout"), opts.timeoutSec * 1000));
+    if (opts.timeoutSec !== 0) timers.push(setTimeout(() => stop("timeout"), opts.timeoutSec * 1000));
 
     // stdout: keep a tail, and give each line to the adapter
     let partial = "";
