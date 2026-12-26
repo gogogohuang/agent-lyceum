@@ -4,6 +4,8 @@
 
 ## Run 20261226T132511436Z-44053da1d6bda06c473648da2efd84db
 
+四份分表（install、recovery、selection、skills）的共同 target 為 `991ba4b`，完整 tree 為 `2795e42a51a0fdb293ef5d3a2d988f85940224f7`。未在頂層列出 tree 的分表也適用此版本。
+
 **最新交接差異**　monitor.json 新增 AC48-source，列出 743a2d9 的基底、tree、patch SHA256 及兩項成功檢查。僅屬未整合 partial，詳 113414429Z。
 
 - 回歸已收 991ba4b macOS Vitest 5711 通過、0 失敗、1 跳過（Linux real-fd），exit 0。未涵蓋 npm test lifecycle。請先查同版 npm run typecheck、npm run lint、npm test 及 Linux 結果，僅補缺項。0040681 三命令與 b501e82 CI 51942048443 不代用。991ba4b 審查只索既有 verdict 和版本綁定，不追加審查。
@@ -44,7 +46,7 @@
 | 55 | #427 AC55 | .4 | 見 114756820Z，待項次 48 的原 Run 驗證、保留 tree 對照及獨審。 |
 | 58 | #427 AC58 | .1、.2、.3、.4、.5、.6、.7、.8、.9、.10、.11、.12 | 雙 Host 各 6 案缺同版時間線及逐案對帳。按 wake 列低量續用、近限預存、轉階段、同角色僅一實例輪替、新舊 Session、雙向換回、重啟原 ID、交接版本與工作樹 diff。附缺測、壓縮、損毀、重試決策與失效 Skill、遺漏限制、重工的 Eval 偵測，交叉核對注入、用量與 Web。 |
 | 62 | #427 AC62 | .1、.2、.3、.4、.5、.6、.7、.8、.9、.10、.11、.12 | 雙 Host 各 6 案缺同版實送、授權與用量對帳。依 Solo／Team、平行、續用及輪替逐 wake 對照前綴雜湊、Session、授權與原始用量。僅動態變更時前綴穩定，規則改變或撤權立即更新。唯讀重算按 Runtime 分列，含缺值、零分母、累計重設、重試及重複事件，不設命中率門檻。 |
-| 69 | #429 AC2 | .2、.3 | b501e82 兩端輸出結束後工作仍進行，缺正常退出時點。請將 #429 AC2.2 Codex、#429 AC2.3 Claude Code 非互動 Host 的退出回執連到原 Run 及其後派工、完成或可恢復狀態。與項次 98 共用時序，缺時僅於授權隔離同包補驗，不要求強制終止。 |
+| 69 | #429 AC2 | .2、.3 | Codex b501e82、Claude Code e20270f 均僅有末次輸出紀錄，缺正常退出時點。請將 #429 AC2.2 Codex、#429 AC2.3 Claude Code 非互動 Host 的退出回執連到原 Run 及其後派工、完成或可恢復狀態。與項次 98 共用時序，缺時僅於授權隔離同包補驗，不要求強制終止。 |
 | 79 | #431 AC1 | .2、.3、.5、.6 | 各端同 ID 追加後的交付內容比對及去識別全程紀錄。 |
 | 82 | #431 AC4 | .1、.2、.3 | 外層提供版本矩陣、限制、安裝方法及 Preview 未放行的議題快照。必要案例全過前不標可發布。 |
 | 83 | #431 AC5 | .1、.2、.3、.4、.5 | 保持待發布，外層確認 v0.1 核准來源，另獲授權後附標記、commit、重裝 smoke 與 #427 回填。議題保持開啟，核對標記與安裝來源同一提交及實測套件版號。 |
@@ -61,7 +63,7 @@ AC35.2、43.1 已收 168dc30、3b09df0 對 b501e82 的相同 diff，991ba4b 未�
 
 ## Run 20261226T113414429Z-e92c14bc0a77b3b0f7828d7ba1220682
 
-AC48 已收 b501e82 上的 743a2d9 partial，tree ccfe91a6e838896ebc6fb5b29b1943f9af976716，patch SHA256 ca1db0e1b316f707c8dc09a6495297f74d165aa9aa2e1c395e451c0e312be940。typecheck、lint 各 exit 0。Core 已受理一次純驗證續作，第二輪 13:32:27 UTC 開始。待原 Run 完整結果、原 diff 內容與上述摘要對照及獨立審查，勿重送或代做。若後續整合，逐筆對照兩個平行功能派工的獨立預標與自動預期，確認 regression-test 必載誤標是否消除，零分母仍未知。
+AC48 已收 b501e82 上的 743a2d9 partial，tree ccfe91a6e838896ebc6fb5b29b1943f9af976716，原檔 `743a2d9.diff` 已核對，與 monitor.json 記載的 SHA256 一致，值為 ca1db0e1b316f707c8dc09a6495297f74d165aa9aa2e1c395e451c0e312be940。差異僅涉及 `src/skill-assessment.ts` 和 `test/skill-assessment.test.ts`，尚未整合。typecheck、lint 各 exit 0。Core 已受理一次純驗證續作，第二輪 13:32:27 UTC 開始。待原 Run 純驗證完整結果及獨立審查，勿重送或代做。若後續整合，逐筆對照兩個平行功能派工的獨立預標與自動預期，確認 regression-test 必載誤標是否消除，零分母仍未知。
 
 ## Run 20261226T114756820Z-69fb8a20e80236c9d055e6c01d2c8a33
 
