@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import * as worktree from "../src/worktree.js";
 import { loadRunState } from "../src/run-store.js";
 import { assertSupportedVersion } from "../src/run-store.js";
 import { git, write } from "./helpers.js";
@@ -24,6 +25,41 @@ const roles = () => state().instances?.roles["fe-member"];
 const branches = () => execFileSync("git", ["-C", world.env.repo, "branch", "--list", "agent-lyceum/*"], { encoding: "utf8" });
 
 describe("two instances in one batch (eval 9.2)", () => {
+  it("retains both session checkpoints when parallel workers finish together", async () => {
+    world = newWorld(p => { p.agents["fe-member"]!.runtime = "claude-code"; });
+    const barrier = overlap(2);
+    const replied = new Set<string>();
+    const hash = worktree.workingTreeHash;
+    const spy = vi.spyOn(worktree, "workingTreeHash").mockImplementation(async (p, ws, opts) => {
+      const tree = await hash(p, ws, opts);
+      if (ws && replied.delete(ws.agent)) await barrier.hold();
+      return tree;
+    });
+    try {
+      const result = await run(world, w => {
+        if (w.agent === "lead") {
+          if (w.n === 1) {
+            send(w.i, "fe-member", "task one", "task", "parallel: true\n");
+            send(w.i, "fe-member", "task two", "task", "parallel: true\n");
+          } else send(w.i, "lead", "bye", "done");
+          return;
+        }
+        mine(w);
+        send(w.i, "lead", `finished by ${w.agent}`, "reply");
+        replied.add(w.agent);
+        return { ...OK, sessionId: `session-${w.agent}` };
+      });
+      expect(result.endReason).toBe("done");
+      expect(barrier.max()).toBe(2);
+      for (const name of ["fe-member", "fe-member--2"]) {
+        expect(state().mail_sessions?.[name]?.session_id).toBe(`session-${name}`);
+        expect(state().mail_sessions?.[name]?.checkpoint).toBeDefined();
+      }
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("both are woken together in their own worktrees; different files both reach the lead's tree; the state is v3 and the lead sees role+number", async () => {
     world = newWorld();
     const ov = overlap(2);

@@ -1866,14 +1866,16 @@ export class RunSession {
         }
         if (continues) {
           const known = { context_tokens: result.contextTokens, context_window: result.contextWindow, compacted: result.contextCompacted };
+          // A sibling wake can finish while we await the checkpoint. Snapshot the
+          // session map only after that await so its new session is retained.
+          const after = result.ok && result.sessionId && await evidence("after", result.sessionId).catch(() => {
+            delete state.sessions[sessionKey];
+            if (state.session_mail) delete state.session_mail[sessionKey];
+            log("session_checkpoint_check", { agent: agent.name, round, attempt: att.id, phase: "after", validity: "unavailable" });
+          });
           const kept = { ...state.mail_sessions };
           if (result.ok) {
             // The reply is already in the outbox. Losing continuity must not replay this wake.
-            const after = result.sessionId && await evidence("after", result.sessionId).catch(() => {
-              delete state.sessions[sessionKey];
-              if (state.session_mail) delete state.session_mail[sessionKey];
-              log("session_checkpoint_check", { agent: agent.name, round, attempt: att.id, phase: "after", validity: "unavailable" });
-            });
             if (result.sessionId && after) {
               kept[agent.name] = { ...sessionScope, checkpoint: after.ref, session_id: result.sessionId, runtime: must(c.runtime, "runtime"), ...(c.model ? { model: c.model } : {}), cwd: sessionCwd, grants, round,
                 shown: continued || (ownMail && saved?.session_id === ownMail) ? mergeShown(saved?.shown, shownNow) : shownNow, ...known };
