@@ -11,7 +11,7 @@ import { skillVersion, type CallSource } from "./context-calls.js";
 
 const areas = {
   implementation:
-    /\b(?:implement|build|create|fix|debug|repair|add|refactor|bug|feature)\w*\b|修復|修正|新增|建立|實作|開發|重構|除錯|缺陷/i,
+    /\b(?:fix(?:es|ed|ing)?|(?:implement|build|create|debug|repair|add|refactor|bug|feature)\w*)\b|修復|修正|新增|建立|實作|開發|重構|除錯|缺陷/i,
   test: /\b(?:(?:test|regression|coverage|assertion)\w*|specs?)\b|測試|驗證|回歸|覆蓋率/i,
   review: /\b(?:review|inspect|audit)\w*\b|審查|稽核|檢視變更/i,
 };

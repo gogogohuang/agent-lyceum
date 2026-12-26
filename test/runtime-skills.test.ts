@@ -353,3 +353,13 @@ it.each(["只抄錄標題「修復」，不要進行任何操作。", "Transcrib
     expect(choose("claude-code", task + " Fix an export bug.").sources.map(s => s.id)).toEqual(["skill:implementation"]);
   },
 );
+
+it.each(["Run regression tests for the fixture. Do not fix the bug.",
+  "只讀驗證，若失敗請停止，不要修復。授權執行 fixture 的 npm test。"])(
+  "AC43 distinguishes test fixtures from requested fixes: %s", task => {
+    expect(choose("codex", task).sources.map(s => s.id)).toEqual(["skill:regression-test"]);
+    for (const action of ["Fix", "Fixing", "Fixes"]) {
+      expect(choose("claude-code", action + " login").sources.map(s => s.id)).toEqual(["skill:implementation"]);
+    }
+  },
+);
