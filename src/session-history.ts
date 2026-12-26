@@ -148,7 +148,8 @@ export function sessionHistory(dir: string) {
     const last = previous.get(row.agent);
     if (row.prefixes.length === 1) {
       if (!last) row.prefixChange = "first_observed";
-      else if (last.runtime !== row.runtime) row.prefixChange = "runtime_changed";
+      else if (last.runtime !== row.runtime)
+        row.prefixChange = last.runtime === "unknown" || row.runtime === "unknown" ? "unknown" : "runtime_changed";
       else if (last.prefixes.length === 1)
         row.prefixChange = last.prefixes[0]!.sha256 === row.prefixes[0]!.sha256 ? "unchanged" : "stable_content_changed";
     }

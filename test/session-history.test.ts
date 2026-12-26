@@ -50,6 +50,29 @@ it("deduplicates rotated logs and reports missing evidence separately from obser
   }
 });
 
+it("reports a runtime change only when both runtimes were observed", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "history-"));
+  try {
+    const prefix = { version: 1, bytes: 10, sha256: "a".repeat(64) };
+    const events = ["codex", null, "codex", "claude-code"].flatMap((runtime, i) => {
+      const common = { agent: "dev", attempt: `a-${i}` };
+      return [
+        ...(runtime === null ? [] : [{ ...common, event: "session_plan", runtime, decision: "fresh" }]),
+        { ...common, event: "prompt_prefix", call: common.attempt + "/1", prefix },
+        { ...common, event: "session_result", ok: true, calls: 1 },
+      ];
+    });
+    fs.writeFileSync(path.join(dir, "log.jsonl"), events.map((e) => JSON.stringify(e)).join("\n"));
+    const { timeline, incomplete } = sessionHistory(dir);
+    expect(timeline.map((row) => row.runtime)).toEqual(["codex", "unknown", "codex", "claude-code"]);
+    expect(timeline.map((row) => row.prefixes.length)).toEqual([1, 1, 1, 1]);
+    expect(incomplete).toBe(true);
+    expect(timeline.map((row) => row.prefixChange)).toEqual(["first_observed", "unknown", "unknown", "runtime_changed"]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 it("separates the first rotated call from later calls on the same instance and tracks prefix changes", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "history-"));
   try {
