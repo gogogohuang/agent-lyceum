@@ -326,6 +326,7 @@ export class RunSession {
   private readonly opts: RunOptions;
   private readonly evidence?: ReturnType<typeof evidenceSetup>;
   private soloPlan?: Plan;
+  private checkpointRoutedSteps?: () => Promise<void>;
   private classificationChecked = false;
   private readonly resume: RunState | undefined;
   /** The handoff index as this segment started; the lead is noted when it is the same at `done`. */
@@ -1694,13 +1695,13 @@ export class RunSession {
           if (budget?.action === "unknown") session = { kind: "fresh", reason: "context-unknown" };
         }
         const identityKey = {run:state.run_id, agent:agent.name, task:readOriginal(), grants, cwd:ws?.dir ?? project.dir};
-        const evidence = async (phase:"before"|"after", id?:string) => {
+        const evidence = async (phase:"before"|"after", id?:string, routed = false) => {
           const head = currentHead(project,ws);
           const tree = head ? await workingTreeHash(project,ws) : undefined;
-          const ref = checkpoint(runDir,{...identityKey,phase,session:id,round,attempt:att.id,head,tree,
+          const ref = checkpoint(runDir,{...identityKey,phase,session:id,round,attempt:routed ? att.id + ":steps" : att.id,head,tree,
             messages:messageIds,followups:readTaskContext().followups,steps:state.steps ?? [],
             verification:agent.name === project.lead ? state.verify?.at(-1) : undefined});
-          log("session_checkpoint",{agent:agent.name,round,attempt:att.id,phase,...ref});
+          log(routed ? "session_checkpoint_steps" : "session_checkpoint",{agent:agent.name,round,attempt:att.id,phase,...ref});
           return {ref,head,tree};
         };
         if (continues && saved && (session.kind === "handoff" || budget?.action === "prepare")) {
@@ -1854,6 +1855,22 @@ export class RunSession {
             if (result.sessionId && after) {
               kept[agent.name] = { ...sessionScope, checkpoint: after.ref, session_id: result.sessionId, runtime: must(c.runtime, "runtime"), ...(c.model ? { model: c.model } : {}), cwd: sessionCwd, grants, round,
                 shown: continued || (ownMail && saved?.session_id === ownMail) ? mergeShown(saved?.shown, shownNow) : shownNow, ...known };
+              // Only routing can accept the lead's checklist. Preserve the immutable
+              // wake record and bind the session to the accepted progress separately.
+              if (agent.name === project.lead) {
+                const id = result.sessionId;
+                this.checkpointRoutedSteps = async () => {
+                  const entry = state.mail_sessions?.[agent.name];
+                  if (entry?.checkpoint?.key !== after.ref.key) return;
+                  try {
+                    entry.checkpoint = (await evidence("after", id, true)).ref;
+                  } catch {
+                    delete entry.checkpoint;
+                    entry.broken = true;
+                    log("session_checkpoint_check", { agent: agent.name, round, attempt: att.id, phase: "after", validity: "unavailable" });
+                  }
+                };
+              }
               if (result.contextTokens && result.contextWindow && contextFull(result.contextTokens, result.contextWindow)) {
                 say(`  ${agent.name} used ${Math.floor((result.contextTokens * 100) / result.contextWindow)}% of its context: its next mail starts a new session`);
               }
@@ -2438,7 +2455,12 @@ export class RunSession {
     };
     for (const d of route.delivered) handedOff(d.from, { to: d.to, type: d.type, subject: d.subject });
     if (route.done) handedOff(route.done.from, { to: "(done)", type: "done", subject: route.done.subject });
-    if (route.steps) state.steps = mergeSteps(state.step_base, route.steps);
+    const publishSteps = this.checkpointRoutedSteps;
+    this.checkpointRoutedSteps = undefined;
+    if (route.steps) {
+      state.steps = mergeSteps(state.step_base, route.steps);
+      await publishSteps?.();
+    }
     this.saveState();
     // Output is routed: only now is the input these wake-ups handled consumed.
     for (const a of batch) {

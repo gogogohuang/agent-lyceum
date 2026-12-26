@@ -215,6 +215,10 @@ it("retains only consistent checkpoint evidence across replays", () => {
   expect(historyFor([before, plan, result]).incomplete).toBe(true);
   const replay = historyFor([plan, after, before, check, check, result]);
   expect(replay.timeline).toMatchObject([{ recovery: "verified", checkpointBytes: 20 }]);
+  const routed = { ...after, event: "session_checkpoint_steps", bytes: 32 };
+  for (const snapshots of [[routed, after], [after, routed]]) {
+    expect(historyFor([plan, ...snapshots, before, check, result]).timeline[0]?.checkpointBytes).toBe(32);
+  }
   expect(replay.incomplete).toBe(false);
   for (const phase of [undefined, "other"]) {
     const stale = { ...check, phase, validity: "stale" };

@@ -38,6 +38,7 @@ interface Call { agent: string; sessionId?: string; prompt: string; model?: stri
 interface Options {
   taskText?: string;
   jobs?: number;
+  finalSteps?: string;
   edit?: (p: ResolvedProject) => void;
   yaml?: (t: string) => string;
   /** Answer of the member's n-th call (0-based); undefined = the normal reply. */
@@ -78,7 +79,10 @@ async function team(o: Options = {}) {
     if (a === "lead") {
       if (sent > replies) return { ...OK, sessionId: own, ...custom };
       if (sent < jobs) send(i, FE, `job ${++sent}`, "task", o.jobExtra?.(sent));
-      else send(i, "lead", "shipped", "done");
+      else {
+        send(i, "lead", "shipped", "done");
+        if (o.finalSteps) fs.appendFileSync(path.join(outboxDir(i.project, a), "shipped.md"), o.finalSteps);
+      }
     } else send(i, "lead", `reply ${++replies}`);
     return { ...OK, sessionId: own, ...custom };
   };
@@ -208,6 +212,19 @@ describe.each(["claude-code", "codex"] as const)("continuing a session across ma
     expect(ids(r.of("lead"))).toEqual([undefined, "lead-s0", "lead-s0", "lead-s0"]);
     expect(r.of(FE)[1]!.prompt).toContain("# Continued session");
     expect(r.state().wakes.filter((w) => w.agent === FE)).toMatchObject([{ context_tokens: 200_000, context_window: WINDOW }, { session: "resumed" }, { session: "resumed" }]);
+  });
+
+  it("AC54 binds the final checkpoint to accepted checklist progress", async () => {
+    const r = await team(on({ jobs: 1, taskText: "Build.\n## Steps\n- [ ] Verify parser.ts", finalSteps: "## Steps\n- [x] Verify parser.ts\n" }));
+    const state = r.state();
+    expect(state.steps).toEqual([{ text: "Verify parser.ts", done: true }]);
+    const ref = state.mail_sessions!.lead!.checkpoint!;
+    const root = path.join(r.runDir, "session-checkpoints");
+    const file = fs.readdirSync(root).map(dir => path.join(root, dir, ref.key + ".json")).find(f => fs.existsSync(f))!;
+    const record = JSON.parse(fs.readFileSync(file, "utf8"));
+    expect(record.hash).toBe(ref.hash);
+    expect(record.payload.index.pending).toEqual([]);
+    expect(record.payload.index.progress).toHaveLength(1);
   });
 
   it("AC55 delivers the reply once and starts fresh when the after checkpoint fails", async () => {

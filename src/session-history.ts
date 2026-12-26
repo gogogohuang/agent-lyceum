@@ -107,7 +107,7 @@ export function sessionHistory(dir: string) {
         continue;
       }
       if (
-        !["prompt_prefix", "session_plan", "session_result", "session_checkpoint", "session_checkpoint_check"].includes(
+        !["prompt_prefix", "session_plan", "session_result", "session_checkpoint", "session_checkpoint_steps", "session_checkpoint_check"].includes(
           e?.event,
         )
       )
@@ -214,7 +214,9 @@ export function sessionHistory(dir: string) {
       } else {
         const bytes = agree(checkpointSizes.get(event) ?? null, count(e.bytes), null);
         checkpointSizes.set(event, bytes);
-        if (e.phase === "after" || !checkpointSizes.has(base + "/after")) row.checkpointBytes = bytes;
+        const routed = key + "/session_checkpoint_steps/after";
+        if (checkpointSizes.has(routed)) row.checkpointBytes = checkpointSizes.get(routed) ?? null;
+        else if (e.phase === "after" || !checkpointSizes.has(base + "/after")) row.checkpointBytes = bytes;
       }
       rows.set(key, row);
     }
