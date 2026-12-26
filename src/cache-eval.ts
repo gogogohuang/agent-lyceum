@@ -46,7 +46,12 @@ export function cacheEval(samples: Sample[]) {
       gap("ambiguous call boundary");
       continue;
     }
-    if (!["codex", "claude-code"].includes(runtime) || model === "unknown") {
+    if (
+      !["codex", "claude-code"].includes(runtime) ||
+      typeof model !== "string" ||
+      !model.trim() ||
+      model.trim().toLowerCase() === "unknown"
+    ) {
       gap("unknown runtime or model");
       continue;
     }
@@ -72,12 +77,19 @@ export function cacheEval(samples: Sample[]) {
     g.input += total;
     g.read += read;
   }
-  return [...groups.values()].map((g) => ({
-    ...g,
-    input: g.known ? g.input : null,
-    read: g.known ? g.read : null,
-    rate: g.input ? g.read / g.input : null,
-    coverage: g.known / g.attempts,
-    savings: null,
-  }));
+  return [...groups.values()].map((g) => {
+    // Reject the whole aggregate so sample order cannot select a partial rate.
+    if (!valid(g.input) || !valid(g.read)) {
+      g.unknown["unsafe group totals"] = g.known;
+      g.known = 0;
+    }
+    return {
+      ...g,
+      input: g.known ? g.input : null,
+      read: g.known ? g.read : null,
+      rate: g.known ? g.read / g.input : null,
+      coverage: g.known / g.attempts,
+      savings: null,
+    };
+  });
 }

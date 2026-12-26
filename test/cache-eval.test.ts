@@ -53,3 +53,48 @@ it("weights hits by inclusive input and separates unknown and reset samples", ()
   expect(groups[2]?.rate).toBeNull();
   expect(groups[3]).toMatchObject({ attempts: 2, known: 1, input: 10, read: 5, rate: 0.5 });
 });
+
+it("withholds unsafe group totals while keeping exact totals at the safe limit", () => {
+  const sample = { runtime: "codex", model: "gpt-6.3-astra", phase: "resume", calls: 1 };
+  const max = Number.MAX_SAFE_INTEGER;
+  const large = { ...sample, usage: { inputTokens: max - 2, cacheReadTokens: 1 } };
+  const hit = { ...sample, usage: { inputTokens: 0, cacheReadTokens: 1 } };
+  const groups = cacheEval([
+    large,
+    hit,
+    hit,
+    { ...sample, usage: {} },
+    { ...large, phase: "fresh" },
+    { ...hit, phase: "fresh" },
+  ]);
+  expect(groups[0]).toMatchObject({
+    attempts: 4,
+    known: 0,
+    coverage: 0,
+    input: null,
+    read: null,
+    rate: null,
+    unknown: { "unsafe group totals": 3, "missing input or cache read": 1 },
+  });
+  expect(groups[1]).toMatchObject({ known: 2, coverage: 1, input: max, read: 2, rate: 2 / max });
+});
+
+it.each([
+  ["unknown", "gpt-6.3-astra"],
+  ["codex", ""],
+  ["codex", "   "],
+  ["codex", " Unknown "],
+])("withholds the rate for unresolved runtime %j or model %j", (runtime, model) => {
+  const [group] = cacheEval([
+    { runtime, model, phase: "resume", calls: 1, usage: { inputTokens: 1, cacheReadTokens: 1 } },
+  ]);
+  expect(group).toMatchObject({
+    attempts: 1,
+    known: 0,
+    coverage: 0,
+    input: null,
+    read: null,
+    rate: null,
+    unknown: { "unknown runtime or model": 1 },
+  });
+});
