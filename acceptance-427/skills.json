@@ -1,0 +1,1279 @@
+{
+  "baseline": "b501e82a52c28f6cdd0eb2eb8dc2cda2a0fc3e25",
+  "target": "991ba4b",
+  "tree": "2795e42a51a0fdb293ef5d3a2d988f85940224f7",
+  "scope": "僅凍結 34–47。沿用 b501e82 的分案判定與原始來源版，非 991ba4b 實機結果。測試名稱為索引。雙 Host 另列 38、42、47。",
+  "impact": "git diff --stat b501e82 991ba4b 共 10 檔。085ae58、2bc59a3 修改 timeout-receipt 保存與驗證及續作說明，991ba4b 修改 schema 與 process-runner 零值計時。影響逾時和恢復實測，不改選擇、來源、注入與 Eval。三筆已審依交接，未提供原審查全文。",
+  "checks": [
+    "git rev-parse HEAD^{tree} 991ba4b^{tree} 相同",
+    "git diff --exit-code b501e82 991ba4b -- src/*skill*.ts src/run-session.ts src/knowledge.ts test/*skill*.ts defaults = 0",
+    "Node v22.23.4 --experimental-strip-types --input-type=module 直接匯入 src/skill-intent.ts，按 test/skill-intent.test.ts 三組 8+2+5 筆輸入逐項比對 defer/evidence，32/32。未安裝本地 Vitest，未重跑外層回歸。",
+    "Node 讀原附件核對案例與 checks，SHA256 見 files。"
+  ],
+  "files": {
+    "427-skills-1426.json": {
+      "sha256": "a9fb6caea6bb703c6476006f490617701f2240de0b9bb76d573d3988e3c6c0bc",
+      "commit": "14265c25e95a74dd875961f72566805241669d6a"
+    },
+    "427-discovery-54a.json": {
+      "sha256": "f6e77e7349ca8b7f3e793e37c6cb2a04fb5d94e662ee3ef524c34ce11121c245",
+      "commit": "54a1ec747215998085f33b47b79402090442ea72"
+    },
+    "427-selection-observed-e202.json": {
+      "sha256": "6d9f72b827596c3d5430a54bc2d1ca08ac3c25ff7672c37c037c988c4ff8f6a4",
+      "commit": "e20270fd98e9671e6bbec062ebd58886b53f3e44"
+    },
+    "427-replay-e202.json": {
+      "sha256": "c7d6e2b7c7d20403b242f1d4709ad2db656730d68894091b05e113cc17a60e0a",
+      "commit": null
+    },
+    "427-perf-b501.json": {
+      "sha256": "8f79092f08091d97439b0eb64ff0565e0e4f959534452e2b40edae040f318bfc",
+      "commit": "b501e82a52c28f6cdd0eb2eb8dc2cda2a0fc3e25"
+    },
+    "427-badge-36c6.json": {
+      "sha256": "cf2db87e15b1ba3a7bbfa6708a9316f6304a992be53cfdb786fbb2b0eb8ceb06",
+      "commit": "36c6089f3a5ad78719d9e101c710bc2f28820e08"
+    },
+    "427-isolation-17c.json": {
+      "sha256": "fb1b5b737f22e23131682b0316fcf659611eab916177b04f24fa1c63e7be20e0",
+      "commit": "17cf5e156daaea58b6a3e0553a94d8cace8d1e6a"
+    },
+    "427-2c8-review.json": {
+      "sha256": "e15055a7a57b523cb61cdc80f87b8962f5fa5f5a2271ed67dc558aa1cf8cb36f",
+      "commit": "2c80a6d3d86c6ab7704e561c295a4ed04c4068ee"
+    },
+    "427-skills-368.json": {
+      "sha256": "b4aba9b1250bd3eace1107ec367f0b225f9f94b2d9cccac2c87903a5af4fcfb4",
+      "commit": "368a611f6610afbb85c24595d71706bfcaee43e3"
+    },
+    "427-follow-b177.json": {
+      "sha256": "ed1d01847cb4aa3e98e610976f349cb3ac46315e72d3efbdb5f611718c1a9a07",
+      "commit": "b177c6d3425fd560fdc21f7fc113f7280f21a0c1"
+    },
+    "427-semantics-2c8.json": {
+      "sha256": "21900928ea63a3f1f72d9e6bd97e852c37e030ef1bbcb49f2671188dcfdf4236",
+      "commit": "2c80a6d3d86c6ab7704e561c295a4ed04c4068ee"
+    },
+    "427-probes-3b9f.json": {
+      "sha256": "ef617027d2b67958c024d75cbd8b0adb8aeed0b2928e9ef2c6d937907b98d865",
+      "commit": "3b9f13a6f861917a13f7bce4f1076116522fa99e"
+    },
+    "427-progressive-3fd.json": {
+      "sha256": "0edb3cb532f54cb22b58b974260f47a710a3c6eb315fc647891a57d7e7a751c8",
+      "commit": "3fdd0769746db2a7d4e2ba71d481ac98fbe35f03"
+    },
+    "427-scope-b501.json": {
+      "sha256": "7d3ab30d9c52c2e69e59e5c1b7de9bae2888e1423abff7cd6f71df631ef8e7c8",
+      "commit": "b501e82a52c28f6cdd0eb2eb8dc2cda2a0fc3e25"
+    },
+    "427-perf-e202.json": {
+      "sha256": "a1b3d6ea5b5ac1ced2de550f1901c27c5fcc5b201ffa6b13d12d1d8ca26cd233",
+      "commit": "e20270fd98e9671e6bbec062ebd58886b53f3e44"
+    },
+    "427-performance-3b9f.json": {
+      "sha256": "25ff740e2daabd006880e582d7a3d91fa0183870e6c39dc82bd1fe0c2f412b6d",
+      "commit": "3b9f13a6f861917a13f7bce4f1076116522fa99e"
+    },
+    "427-eval-748.json": {
+      "sha256": "b12cf3ef71e89699b6b7e9b180ad807e8cd2547392bf1c1c122c22c4fac92601",
+      "commit": "74873e8ca65d06934ce7699ef7ffc62938dd13f4"
+    }
+  },
+  "rows": [
+    {
+      "index": 34,
+      "ref": "#427 AC34",
+      "verdict": "pass",
+      "cases": [
+        {
+          "id": "#427 AC34.1",
+          "case": "npm 隨附的專業 Skill 可實際執行實作、測試或審查任務",
+          "verdict": "pass",
+          "basis": "427-skills-1426.json · 內建測試及審查 Skill 全文送出，測試檔已整合，獨立審查通過。",
+          "evidenceCommit": "14265c25e95a74dd875961f72566805241669d6a",
+          "tests": [
+            "runtime-skills.test.ts :: can use the packaged skills in a blank home",
+            "runtime-skills.test.ts :: keeps implementation and downstream testing instructions out of the Team inspector"
+          ]
+        },
+        {
+          "id": "#427 AC34.2",
+          "case": "Codex 自動探索 ~/.agents/skills/ 與受信任安裝位置中獲准的 Skill",
+          "verdict": "pass",
+          "basis": "427-discovery-54a.json [trust34 6 checks]",
+          "evidenceCommit": "54a1ec747215998085f33b47b79402090442ea72",
+          "tests": [
+            "runtime-skills.test.ts :: selects again in both directions without probing the other side on a match",
+            "runtime-skills.test.ts :: does not let a plan-excluded candidate cause a tie or a false missed skill"
+          ]
+        },
+        {
+          "id": "#427 AC34.3",
+          "case": "Claude Code 自動探索 ~/.claude/skills/ 與受信任安裝位置中獲准的 Skill",
+          "verdict": "pass",
+          "basis": "427-discovery-54a.json [trust34 6 checks]",
+          "evidenceCommit": "54a1ec747215998085f33b47b79402090442ea72",
+          "tests": [
+            "runtime-skills.test.ts :: selects again in both directions without probing the other side on a match",
+            "runtime-skills.test.ts :: excludes non-portable, denied and entry skills from the other side with a reason: claude-code"
+          ]
+        },
+        {
+          "id": "#427 AC34.4",
+          "case": "自動探索 Config 的 projects/<project-id>/skills/ 與全域 skills/",
+          "verdict": "pass",
+          "basis": "427-discovery-54a.json [discover34 4 checks]",
+          "evidenceCommit": "54a1ec747215998085f33b47b79402090442ea72",
+          "tests": [
+            "knowledge.test.ts :: limits explicit and inferred candidates and respects local shadowing",
+            "knowledge.test.ts :: places matched notes and skills in the solo wake and seals actual visibility"
+          ]
+        },
+        {
+          "id": "#427 AC34.5",
+          "case": "各來源無須手動複製或建立關聯即可使用",
+          "verdict": "pass",
+          "basis": "427-discovery-54a.json [trust34 16 checks]",
+          "evidenceCommit": "54a1ec747215998085f33b47b79402090442ea72",
+          "tests": [
+            "runtime-skills.test.ts :: can use the packaged skills in a blank home",
+            "runtime-skills.test.ts :: selects again in both directions without probing the other side on a match",
+            "knowledge.test.ts :: limits explicit and inferred candidates and respects local shadowing",
+            "knowledge.test.ts :: places matched notes and skills in the inferred wake and seals actual visibility"
+          ]
+        },
+        {
+          "id": "#427 AC34.6",
+          "case": "探索排除 Lyceum 入口以免遞迴派工",
+          "verdict": "pass",
+          "basis": "427-discovery-54a.json [discover34 8 checks]",
+          "evidenceCommit": "54a1ec747215998085f33b47b79402090442ea72",
+          "tests": [
+            "runtime-skills.test.ts :: defers ambiguous matches, excludes the entry and only adds guidance after evidence",
+            "runtime-skills.test.ts :: excludes non-portable, denied and entry skills from the other side with a reason: codex",
+            "runtime-skills.test.ts :: excludes non-portable, denied and entry skills from the other side with a reason: claude-code"
+          ]
+        }
+      ],
+      "evidence": [
+        "defaults/skills、src/skills.ts 與 runtime-skills.ts:263–300。套件實際送出與隔離探索分列，模型接收未知。",
+        "427-skills-1426.json · 套件正文版本、呼叫、測試檔與審查逐項對照"
+      ],
+      "gap": ""
+    },
+    {
+      "index": 35,
+      "ref": "#427 AC35",
+      "verdict": "fail",
+      "cases": [
+        {
+          "id": "#427 AC35.1",
+          "case": "Solo 內建 Agent 依當前任務、角色、階段與描述選用 Skill",
+          "verdict": "pass",
+          "basis": "427-selection-observed-e202.json · 原 Solo 第 5 輪，開發者依當前只驗證的工作選中 regression-test，未選 change-review。核對事前預期、檔案與正文版本、實際送出紀錄及執行端。範圍僅選擇，不推論模型內部接收。",
+          "evidenceCommit": "e20270fd98e9671e6bbec062ebd58886b53f3e44",
+          "tests": [
+            "solo-run.test.ts :: shares role instructions, relevant memory and a skill step across Solo and assigned Team wakes (project)",
+            "knowledge.test.ts :: places matched notes and skills in the inferred wake and seals actual visibility",
+            "runtime-skills.test.ts :: can use the packaged skills in a blank home"
+          ]
+        },
+        {
+          "id": "#427 AC35.2",
+          "case": "Team 內建 Agent 依各自派工、角色與階段選用適用 Skill",
+          "verdict": "fail",
+          "basis": "427-perf-b501.json。Codex Team 第 2、3 輪兩位開發者只能新增功能模組，卻均收到完整 regression-test，未收到預標的 implementation。獨立工作樹重疊 26.019 秒，後續相依任務及兩輪審查完成，四測通過仍不能抵銷誤載。待修後重驗。",
+          "evidenceCommit": "b501e82a52c28f6cdd0eb2eb8dc2cda2a0fc3e25",
+          "tests": [
+            "solo-run.test.ts :: shares role instructions, relevant memory and a skill step across Solo and assigned Team wakes (project)",
+            "runtime-skills.test.ts :: selects the delegated deliverable without importing downstream review: Implement only the converter. Reviewer checks after integration.",
+            "runtime-skills.test.ts :: selects the delegated deliverable without importing downstream review: 現在新增驗證，之後由 inspector 獨立審查。",
+            "runtime-skills.test.ts :: keeps implementation and downstream testing instructions out of the Team inspector"
+          ]
+        },
+        {
+          "id": "#427 AC35.3",
+          "case": "中英文自然語句無 Persona 關聯或專用關鍵字仍可匹配",
+          "verdict": "pass",
+          "basis": "427-discovery-54a.json [discover34 14 checks]",
+          "evidenceCommit": "54a1ec747215998085f33b47b79402090442ea72",
+          "tests": [
+            "runtime-skills.test.ts :: can use the packaged skills in a blank home",
+            "runtime-skills.test.ts :: waits for trace evidence before cross-language database guidance",
+            "runtime-skills.test.ts :: selects the delegated deliverable without importing downstream review: Implement only the converter. Reviewer checks after integration.",
+            "runtime-skills.test.ts :: selects the delegated deliverable without importing downstream review: 只實作一般數值轉換。最後由 inspector 獨立審查。",
+            "runtime-skills.test.ts :: selects the delegated deliverable without importing downstream review: Add the combined temperature test. Inspector reviews next.",
+            "runtime-skills.test.ts :: selects the delegated deliverable without importing downstream review: 現在新增驗證，之後由 inspector 獨立審查。"
+          ]
+        },
+        {
+          "id": "#427 AC35.4",
+          "case": "明確指定的 Skill 在授權範圍內獲採用",
+          "verdict": "pass",
+          "basis": "427-discovery-54a.json [discover34 14 checks]",
+          "evidenceCommit": "54a1ec747215998085f33b47b79402090442ea72",
+          "tests": [
+            "solo-run.test.ts :: solo pipeline: assemble per task loads the skills the task asks for from the project's skills folder and records them with a content snapshot",
+            "knowledge.test.ts :: places matched notes and skills in the explicit wake and seals actual visibility",
+            "runtime-skills.test.ts :: does not probe the other side when an explicit local skill covers the task: codex",
+            "runtime-skills.test.ts :: does not probe the other side when an explicit local skill covers the task: claude-code"
+          ]
+        },
+        {
+          "id": "#427 AC35.5",
+          "case": "同名去重後可重現地優先選適用專案版本並記錄來源與理由",
+          "verdict": "pass",
+          "basis": "427-discovery-54a.json [runtime35 14 checks]",
+          "evidenceCommit": "54a1ec747215998085f33b47b79402090442ea72",
+          "tests": [
+            "skills.test.ts :: resolveSkills finds a skill, the project one winning over the global one of the same name",
+            "skills.test.ts :: resolveSkills keeps each name once, in the first position it was given",
+            "solo-run.test.ts :: shares role instructions, relevant memory and a skill step across Solo and assigned Team wakes (project)",
+            "solo-run.test.ts :: solo pipeline: assemble per task loads the skills the task asks for from the project's skills folder and records them with a content snapshot"
+          ]
+        },
+        {
+          "id": "#427 AC35.6",
+          "case": "無匹配時以自身能力執行，缺必要能力時明示限制",
+          "verdict": "pass",
+          "basis": "427-badge-36c6.json · 同一 Run 首次撰寫測試及唯讀續作，零誤載，明示無法證明實機排版，交付說明與審查輸入雜湊相符，兩次審查通過。",
+          "evidenceCommit": "36c6089f3a5ad78719d9e101c710bc2f28820e08",
+          "tests": [
+            "runtime-skills.test.ts :: can use the packaged skills in a blank home",
+            "solo-run.test.ts :: shares role instructions, relevant memory and a skill step across Solo and assigned Team wakes (custom)",
+            "solo-run.test.ts :: solo pipeline: assemble per task loads the skills the task asks for from the project's skills folder and records them with a content snapshot"
+          ]
+        }
+      ],
+      "evidence": [
+        "src/runtime-skills.ts:25–89 以 Goal、Shape 提取能力，src/run-session.ts:1678–1688 傳入角色與限制。實際派工失敗優先於重播與模擬。",
+        "427-selection-observed-e202.json、427-replay-e202.json"
+      ],
+      "gap": "AC35.2 與 AC43.1 共用 b501e82 第 2、3 輪，兩次誤載且兩次未送預標內容。第 5 輪 implementation 不抵銷。舊修復四輪逾時且工具覆蓋未知，待 EXTERNAL.md 原 diff、儀表與安全新驗收依據。"
+    },
+    {
+      "index": 36,
+      "ref": "#427 AC36",
+      "verdict": "pass",
+      "cases": [
+        {
+          "id": "#427 AC36.1",
+          "case": "探索僅讀必要名稱、描述及中繼資料，選定後才讀正文",
+          "verdict": "pass",
+          "basis": "427-isolation-17c.json [access36 12 checks]",
+          "evidenceCommit": "17cf5e156daaea58b6a3e0553a94d8cace8d1e6a",
+          "tests": [
+            "runtime-skills.test.ts :: only shares portable guidance and keeps discovery free of body text"
+          ]
+        },
+        {
+          "id": "#427 AC36.2",
+          "case": "引用文件與資源僅在當前工作需要時讀取",
+          "verdict": "pass",
+          "basis": "427-isolation-17c.json [references36 26 checks]",
+          "evidenceCommit": "17cf5e156daaea58b6a3e0553a94d8cace8d1e6a",
+          "tests": [
+            "context-lookups.test.ts :: codex does not transfer skill access through links or extend portable access to references",
+            "runtime-skills.test.ts :: preserves identical instructions that refer to different skill directories"
+          ]
+        },
+        {
+          "id": "#427 AC36.3",
+          "case": "僅需用的 Agent 收到正文，平行交接不混入其他任務內容",
+          "verdict": "pass",
+          "basis": "427-isolation-17c.json [handoff36 24 checks]",
+          "evidenceCommit": "17cf5e156daaea58b6a3e0553a94d8cace8d1e6a",
+          "tests": [
+            "solo-run.test.ts :: limits Team skill delivery and retains read-only policy (read_only)",
+            "runtime-skills.test.ts :: selects the delegated deliverable without importing downstream review: Implement only the converter. Reviewer checks after integration.",
+            "runtime-skills.test.ts :: keeps implementation and downstream testing instructions out of the Team inspector"
+          ]
+        },
+        {
+          "id": "#427 AC36.4",
+          "case": "跨 wake 與續作重評需求，不重複注入或沿用無關全文",
+          "verdict": "pass",
+          "basis": "427-isolation-17c.json [handoff36 41 checks]",
+          "evidenceCommit": "17cf5e156daaea58b6a3e0553a94d8cace8d1e6a",
+          "tests": [
+            "solo-run.test.ts :: applies plan tier, skills and persona across wakes and honors new directives without reclassification",
+            "runtime-skills.test.ts :: deduplicates already injected instructions across names but keeps distinct skill bodies",
+            "runtime-skills.test.ts :: selects again in both directions without probing the other side on a match"
+          ]
+        },
+        {
+          "id": "#427 AC36.5",
+          "case": "載入遵守 Context 預算、角色與審查限制",
+          "verdict": "pass",
+          "basis": "427-isolation-17c.json [access36 18 checks]",
+          "evidenceCommit": "17cf5e156daaea58b6a3e0553a94d8cace8d1e6a",
+          "tests": [
+            "knowledge.test.ts :: places matched notes and skills in the budget wake and seals actual visibility",
+            "solo-run.test.ts :: limits Team skill delivery and retains read-only policy (read_only)",
+            "solo-run.test.ts :: limits Team skill delivery and retains read-only policy (configured)",
+            "review-context.test.ts :: uses task acceptance keywords and skips oversized skills without losing the persona",
+            "review-context.test.ts :: requires a reviewer grant even for a Skill named by the review Persona"
+          ]
+        },
+        {
+          "id": "#427 AC36.6",
+          "case": "探索不執行腳本、不自動授權或安裝外部工具",
+          "verdict": "pass",
+          "basis": "427-isolation-17c.json [access36 10 checks]",
+          "evidenceCommit": "17cf5e156daaea58b6a3e0553a94d8cace8d1e6a",
+          "tests": [
+            "runtime-skills.test.ts :: only shares portable guidance and keeps discovery free of body text"
+          ]
+        }
+      ],
+      "evidence": [
+        "src/skills.ts 的 metadataOnly、gateSkills 與 run-session.ts:1682–1686 預算和去重。access36 早期未知項分別核 references36、handoff36。",
+        "[實包與去識別化證據](427-isolation-17c.json) 探索、引用、按需載入、平行及續作隔離。"
+      ],
+      "gap": ""
+    },
+    {
+      "index": 37,
+      "ref": "#427 AC37",
+      "verdict": "pass",
+      "cases": [
+        {
+          "id": "#427 AC37.1",
+          "case": "Config 與 Data 分離或自訂根目錄時合法 Skill 按各來源可信根通過",
+          "verdict": "pass",
+          "basis": "427-2c8-review.json · roots [roots 11 checks]",
+          "evidenceCommit": "2c80a6d3d86c6ab7704e561c295a4ed04c4068ee",
+          "tests": [
+            "knowledge.test.ts :: limits explicit and inferred candidates and respects local shadowing",
+            "knowledge.test.ts :: places matched notes and skills in the solo wake and seals actual visibility",
+            "skills.test.ts :: resolveSkills a project root that links out is not read and does not block the config root"
+          ]
+        },
+        {
+          "id": "#427 AC37.2",
+          "case": "探索、選擇、正文、引用檔、審查與載入紀錄採相同路徑判定",
+          "verdict": "pass",
+          "basis": "427-2c8-review.json · roots [roots 68 checks]",
+          "evidenceCommit": "2c80a6d3d86c6ab7704e561c295a4ed04c4068ee",
+          "tests": [
+            "knowledge.test.ts :: requires the listed spelling for explicit, classifier and reviewer Skills",
+            "context-lookups.test.ts :: codex does not transfer skill access through links or extend portable access to references",
+            "context-calls-other.test.ts :: review gives the reviewer's own persona, skills and notes the ids, versions and losses a wake would"
+          ]
+        },
+        {
+          "id": "#427 AC37.3",
+          "case": "缺 Config 時其餘合法來源可用，唯讀 Config 可讀且未變更",
+          "verdict": "pass",
+          "basis": "427-2c8-review.json · roots [roots 14 checks]",
+          "evidenceCommit": "2c80a6d3d86c6ab7704e561c295a4ed04c4068ee",
+          "tests": [
+            "runtime-skills.test.ts :: can use the packaged skills in a blank home",
+            "skills.test.ts :: resolveSkills an unreadable project root does not block the config root"
+          ]
+        },
+        {
+          "id": "#427 AC37.4",
+          "case": "單一來源失效時列出原因且其他合法來源仍可用",
+          "verdict": "pass",
+          "basis": "427-2c8-review.json · roots [roots 9 checks]",
+          "evidenceCommit": "2c80a6d3d86c6ab7704e561c295a4ed04c4068ee",
+          "tests": [
+            "skills.test.ts :: resolveSkills a project root that links out is not read and does not block the config root",
+            "skills.test.ts :: resolveSkills an unreadable project root does not block the config root",
+            "knowledge.test.ts :: denies linked project roots while keeping an independent global source"
+          ]
+        },
+        {
+          "id": "#427 AC37.5",
+          "case": "拒絕越界路徑、符號連結逃逸與未授權來源",
+          "verdict": "pass",
+          "basis": "427-2c8-review.json · roots [roots 31 checks]",
+          "evidenceCommit": "2c80a6d3d86c6ab7704e561c295a4ed04c4068ee",
+          "tests": [
+            "skills.test.ts :: resolveSkills reports a missing skill, a directory without SKILL.md, and an invalid name, without throwing",
+            "skills.test.ts :: resolveSkills does not follow a SKILL.md or a skill folder that links out of its root",
+            "skills.test.ts :: resolveSkills rejects a skill folder that links out even when its SKILL.md links back in",
+            "context-lookups.test.ts :: codex does not transfer skill access through links or extend portable access to references",
+            "runtime-skills.test.ts :: does not let a plan-excluded candidate cause a tie or a false missed skill"
+          ]
+        },
+        {
+          "id": "#427 AC37.6",
+          "case": "探索不掃描其他專案且全程不讀寫舊 Home",
+          "verdict": "pass",
+          "basis": "427-2c8-review.json · roots [roots 10 checks]",
+          "evidenceCommit": "2c80a6d3d86c6ab7704e561c295a4ed04c4068ee",
+          "tests": [
+            "runtime-skills.test.ts :: skips the overlapping host before discovery and still uses portable skills (legacy ~/.agents)",
+            "runtime-skills.test.ts :: skips the overlapping host before discovery and still uses portable skills (legacy ~/.agents/skills)",
+            "runtime-skills.test.ts :: skips the overlapping host before discovery and still uses portable skills (legacy ~/.agents/skills/private)",
+            "knowledge.test.ts :: limits explicit and inferred candidates and respects local shadowing"
+          ]
+        }
+      ],
+      "evidence": [
+        "src/skills.ts、runtime-skills.ts:241–290 按根檢查。roots.audit 的舊根內容、其他專案及 Config 寫入皆 0，根 metadata 118 次另計。",
+        "[2c80a6d 實包](427-2c8-review.json) 分離、自訂、唯讀與缺失設定、越界連結、失效來源、審查及引用檔均經核對。合成事件不計入雙端實機。"
+      ],
+      "gap": ""
+    },
+    {
+      "index": 38,
+      "ref": "#427 AC38",
+      "verdict": "unknown",
+      "cases": [
+        {
+          "id": "#427 AC38.1",
+          "case": "Codex 乾淨環境僅保留必要登入，候選 npm 無外部 Skill、Config 或關聯仍實載內建 Skill",
+          "verdict": "unknown",
+          "basis": "Codex 乾淨環境僅保留必要登入，候選 npm 無外部 Skill、Config 或關聯仍實載內建 Skill。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "evidenceCommit": null,
+          "tests": []
+        },
+        {
+          "id": "#427 AC38.2",
+          "case": "Codex 自然語言 Solo 實測已安裝的 Host Skill 送達執行者",
+          "verdict": "unknown",
+          "basis": "Codex 自然語言 Solo 實測已安裝的 Host Skill 送達執行者。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "evidenceCommit": null,
+          "tests": []
+        },
+        {
+          "id": "#427 AC38.3",
+          "case": "Codex 自然語言 Team 實測同名衝突優先載入適用專案版本",
+          "verdict": "unknown",
+          "basis": "Codex 自然語言 Team 實測同名衝突優先載入適用專案版本。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "evidenceCommit": null,
+          "tests": []
+        },
+        {
+          "id": "#427 AC38.4",
+          "case": "Codex 不同角色平行與續作逐 wake 核對實際載入，無關全文未進入 Context",
+          "verdict": "unknown",
+          "basis": "Codex 不同角色平行與續作逐 wake 核對實際載入，無關全文未進入 Context。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "evidenceCommit": null,
+          "tests": []
+        },
+        {
+          "id": "#427 AC38.5",
+          "case": "Codex 實測無匹配、拒絕存取與入口排除均未注入無效候選",
+          "verdict": "unknown",
+          "basis": "Codex 實測無匹配、拒絕存取與入口排除均未注入無效候選。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "evidenceCommit": null,
+          "tests": []
+        },
+        {
+          "id": "#427 AC38.6",
+          "case": "Codex 去識別任務逐次對照候選來源、選用或排除理由及實際接收者",
+          "verdict": "unknown",
+          "basis": "Codex 去識別任務逐次對照候選來源、選用或排除理由及實際接收者。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "evidenceCommit": null,
+          "tests": []
+        },
+        {
+          "id": "#427 AC38.7",
+          "case": "Claude Code 乾淨環境僅保留必要登入，候選 npm 無外部 Skill、Config 或關聯仍實載內建 Skill",
+          "verdict": "unknown",
+          "basis": "Claude Code 乾淨環境僅保留必要登入，候選 npm 無外部 Skill、Config 或關聯仍實載內建 Skill。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "evidenceCommit": null,
+          "tests": []
+        },
+        {
+          "id": "#427 AC38.8",
+          "case": "Claude Code 自然語言 Solo 實測已安裝的 Host Skill 送達執行者",
+          "verdict": "unknown",
+          "basis": "Claude Code 自然語言 Solo 實測已安裝的 Host Skill 送達執行者。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "evidenceCommit": null,
+          "tests": []
+        },
+        {
+          "id": "#427 AC38.9",
+          "case": "Claude Code 自然語言 Team 實測同名衝突優先載入適用專案版本",
+          "verdict": "unknown",
+          "basis": "Claude Code 自然語言 Team 實測同名衝突優先載入適用專案版本。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "evidenceCommit": null,
+          "tests": []
+        },
+        {
+          "id": "#427 AC38.10",
+          "case": "Claude Code 不同角色平行與續作逐 wake 核對實際載入，無關全文未進入 Context",
+          "verdict": "unknown",
+          "basis": "Claude Code 不同角色平行與續作逐 wake 核對實際載入，無關全文未進入 Context。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "evidenceCommit": null,
+          "tests": []
+        },
+        {
+          "id": "#427 AC38.11",
+          "case": "Claude Code 實測無匹配、拒絕存取與入口排除均未注入無效候選",
+          "verdict": "unknown",
+          "basis": "Claude Code 實測無匹配、拒絕存取與入口排除均未注入無效候選。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "evidenceCommit": null,
+          "tests": []
+        },
+        {
+          "id": "#427 AC38.12",
+          "case": "Claude Code 去識別任務逐次對照候選來源、選用或排除理由及實際接收者",
+          "verdict": "unknown",
+          "basis": "Claude Code 去識別任務逐次對照候選來源、選用或排除理由及實際接收者。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "evidenceCommit": null,
+          "tests": []
+        }
+      ],
+      "evidence": [
+        "探索與送出紀錄不證明兩端獨立乾淨起點、實際接收及無關正文未送入。",
+        "雙 Host 隔離實測，核對輸出與檔案"
+      ],
+      "gap": "缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。"
+    },
+    {
+      "index": 39,
+      "ref": "#427 AC39",
+      "verdict": "pass",
+      "cases": [
+        {
+          "id": "#427 AC39.1",
+          "case": "明確指定、專案與全域自訂來源沿用既有選用規則",
+          "verdict": "pass",
+          "basis": "雙向切換 Codex 與 Claude Code 的測試目錄，驗證本端已符合時不探查另一端。指定本端、專案優先、同名去重及可攜 Skill 同時涵蓋兩種能力時不重複載入。執行端由 run-session.ts 每次 attempt 的實際 Runtime 決定，獨立的跨端實機情境另列 AC42。",
+          "evidenceCommit": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": [
+            "runtime-skills.test.ts",
+            "skills.test.ts"
+          ]
+        },
+        {
+          "id": "#427 AC39.2",
+          "case": "Codex 派給 Claude Code 時先查 Claude Code，適用且獲准即不查另端",
+          "verdict": "pass",
+          "basis": "雙向切換 Codex 與 Claude Code 的測試目錄，驗證本端已符合時不探查另一端。指定本端、專案優先、同名去重及可攜 Skill 同時涵蓋兩種能力時不重複載入。執行端由 run-session.ts 每次 attempt 的實際 Runtime 決定，獨立的跨端實機情境另列 AC42。",
+          "evidenceCommit": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": [
+            "runtime-skills.test.ts",
+            "skills.test.ts"
+          ]
+        },
+        {
+          "id": "#427 AC39.3",
+          "case": "Claude Code 派給 Codex 時先查 Codex，適用且獲准即不查另端",
+          "verdict": "pass",
+          "basis": "雙向切換 Codex 與 Claude Code 的測試目錄，驗證本端已符合時不探查另一端。指定本端、專案優先、同名去重及可攜 Skill 同時涵蓋兩種能力時不重複載入。執行端由 run-session.ts 每次 attempt 的實際 Runtime 決定，獨立的跨端實機情境另列 AC42。",
+          "evidenceCommit": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": [
+            "runtime-skills.test.ts",
+            "skills.test.ts"
+          ]
+        },
+        {
+          "id": "#427 AC39.4",
+          "case": "依子任務、角色與階段僅跨端查缺少的能力，最後可用內建能力",
+          "verdict": "pass",
+          "basis": "雙向切換 Codex 與 Claude Code 的測試目錄，驗證本端已符合時不探查另一端。指定本端、專案優先、同名去重及可攜 Skill 同時涵蓋兩種能力時不重複載入。執行端由 run-session.ts 每次 attempt 的實際 Runtime 決定，獨立的跨端實機情境另列 AC42。",
+          "evidenceCommit": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": [
+            "runtime-skills.test.ts",
+            "skills.test.ts"
+          ]
+        },
+        {
+          "id": "#427 AC39.5",
+          "case": "平行 Agent 各依實際 Runtime 決策並去除同名候選",
+          "verdict": "pass",
+          "basis": "雙向切換 Codex 與 Claude Code 的測試目錄，驗證本端已符合時不探查另一端。指定本端、專案優先、同名去重及可攜 Skill 同時涵蓋兩種能力時不重複載入。執行端由 run-session.ts 每次 attempt 的實際 Runtime 決定，獨立的跨端實機情境另列 AC42。",
+          "evidenceCommit": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": [
+            "runtime-skills.test.ts",
+            "skills.test.ts"
+          ]
+        }
+      ],
+      "evidence": [
+        "08b98a2 的雙向目錄測試由 b501e82 矩陣承接。後增自訂根仍先查標準目錄，滿足即返回。src/runtime-skills.ts:241–300 先 Config，再本端、另端、內建，缺項集合控制檔案探查。test/runtime-skills.test.ts:73,202,212,218。僅採機制層。",
+        "雙向切換 Codex 與 Claude Code 的測試目錄，驗證本端已符合時不探查另一端。指定本端、專案優先、同名去重及可攜 Skill 同時涵蓋兩種能力時不重複載入。執行端由 run-session.ts 每次 attempt 的實際 Runtime 決定，獨立的跨端實機情境另列 AC42。"
+      ],
+      "gap": ""
+    },
+    {
+      "index": 40,
+      "ref": "#427 AC40",
+      "verdict": "pass",
+      "cases": [
+        {
+          "id": "#427 AC40.1",
+          "case": "跨端探索僅讀可信來源的必要描述與需求且不執行腳本",
+          "verdict": "pass",
+          "basis": "427-isolation-17c.json [portablefix2c8 166 checks]",
+          "evidenceCommit": "17cf5e156daaea58b6a3e0553a94d8cace8d1e6a",
+          "tests": [
+            "runtime-skills.test.ts :: skips the overlapping host before discovery and still uses portable skills (legacy ~/.agents)",
+            "runtime-skills.test.ts :: only shares portable guidance and keeps discovery free of body text"
+          ]
+        },
+        {
+          "id": "#427 AC40.2",
+          "case": "核對本端工具、腳本、依賴、引用檔及授權後才按需載入可攜 Skill",
+          "verdict": "pass",
+          "basis": "427-isolation-17c.json [portablefix2c8 114 checks]",
+          "evidenceCommit": "17cf5e156daaea58b6a3e0553a94d8cace8d1e6a",
+          "tests": [
+            "runtime-skills.test.ts :: only shares portable guidance and keeps discovery free of body text",
+            "runtime-skills.test.ts :: excludes non-portable, denied and entry skills from the other side with a reason: codex",
+            "runtime-skills.test.ts :: excludes non-portable, denied and entry skills from the other side with a reason: claude-code",
+            "runtime-skills.test.ts :: uses only portable guidance for a missing capability from the other runtime",
+            "context-lookups.test.ts :: codex does not transfer skill access through links or extend portable access to references"
+          ]
+        },
+        {
+          "id": "#427 AC40.3",
+          "case": "可見的跨端 Skill 不賦予另端權限、憑證或專屬工具",
+          "verdict": "pass",
+          "basis": "427-isolation-17c.json [portable3fd 32 checks]",
+          "evidenceCommit": "17cf5e156daaea58b6a3e0553a94d8cace8d1e6a",
+          "tests": [
+            "context-lookups.test.ts :: codex does not transfer skill access through links or extend portable access to references",
+            "runtime-skills.test.ts :: excludes non-portable, denied and entry skills from the other side with a reason: codex",
+            "runtime-skills.test.ts :: excludes non-portable, denied and entry skills from the other side with a reason: claude-code"
+          ]
+        },
+        {
+          "id": "#427 AC40.4",
+          "case": "無法確認、遭拒或不適用的候選均排除並記錄原因",
+          "verdict": "pass",
+          "basis": "427-isolation-17c.json [portablefix2c8 48 checks]",
+          "evidenceCommit": "17cf5e156daaea58b6a3e0553a94d8cace8d1e6a",
+          "tests": [
+            "runtime-skills.test.ts :: only shares portable guidance and keeps discovery free of body text",
+            "runtime-skills.test.ts :: excludes non-portable, denied and entry skills from the other side with a reason: codex",
+            "runtime-skills.test.ts :: excludes non-portable, denied and entry skills from the other side with a reason: claude-code"
+          ]
+        },
+        {
+          "id": "#427 AC40.5",
+          "case": "跨端排除 Lyceum 入口，缺必要能力時明示不足",
+          "verdict": "pass",
+          "basis": "427-discovery-54a.json [needed40 24 checks]",
+          "evidenceCommit": "54a1ec747215998085f33b47b79402090442ea72",
+          "tests": [
+            "runtime-skills.test.ts :: excludes non-portable, denied and entry skills from the other side with a reason: codex",
+            "runtime-skills.test.ts :: excludes non-portable, denied and entry skills from the other side with a reason: claude-code",
+            "runtime-skills.test.ts :: only shares portable guidance and keeps discovery free of body text"
+          ]
+        }
+      ],
+      "evidence": [
+        "src/runtime-skills.ts:113–240 選定後再驗可攜性與限制。portablefix2c8 未知的 .3 另核 portable3fd，.5 另核 needed40。",
+        "[實包與去識別化證據](427-isolation-17c.json) 跨端可攜性、權限及缺失能力提示。"
+      ],
+      "gap": ""
+    },
+    {
+      "index": 41,
+      "ref": "#427 AC41",
+      "verdict": "pass",
+      "cases": [
+        {
+          "id": "#427 AC41.1",
+          "case": "同一 wake 重試換端時送出前依最新任務與目標端重探、重選及重組 Prompt",
+          "verdict": "pass",
+          "basis": "427-skills-368.json · 編譯方法 [retry 10 checks]",
+          "evidenceCommit": "368a611f6610afbb85c24595d71706bfcaee43e3",
+          "tests": [
+            "context-calls-other.test.ts :: call writes one row per attempt of a fallback chain, and unknown when the process did not start",
+            "runtime-skills.test.ts :: selects again in both directions without probing the other side on a match"
+          ]
+        },
+        {
+          "id": "#427 AC41.2",
+          "case": "額度恢復切回時在送出前依最新任務與原端重探、重選及重組 Prompt",
+          "verdict": "pass",
+          "basis": "427-skills-368.json · 編譯方法 [retry 11 checks]",
+          "evidenceCommit": "368a611f6610afbb85c24595d71706bfcaee43e3",
+          "tests": [
+            "runtime-skills.test.ts :: selects again in both directions without probing the other side on a match",
+            "wake-metrics-run.test.ts :: wake-metrics through RunSession labels fallback (including first call after cooldown) and keeps distinct wakeIds per attempt"
+          ]
+        },
+        {
+          "id": "#427 AC41.3",
+          "case": "續作換端時送出前依最新任務與新端重探、重選及重組 Prompt",
+          "verdict": "pass",
+          "basis": "427-skills-368.json · 編譯方法 [retry 6 checks]",
+          "evidenceCommit": "368a611f6610afbb85c24595d71706bfcaee43e3",
+          "tests": [
+            "solo-run.test.ts :: applies plan tier, skills and persona across wakes and honors new directives without reclassification",
+            "wake-metrics-run.test.ts :: wake-metrics through RunSession labels fallback (including first call after cooldown) and keeps distinct wakeIds per attempt",
+            "runtime-skills.test.ts :: selects again in both directions without probing the other side on a match"
+          ]
+        },
+        {
+          "id": "#427 AC41.4",
+          "case": "換端後未直接沿用前端選擇、正文或授權",
+          "verdict": "pass",
+          "basis": "427-skills-368.json · 編譯方法 [retry 15 checks]",
+          "evidenceCommit": "368a611f6610afbb85c24595d71706bfcaee43e3",
+          "tests": [
+            "runtime-skills.test.ts :: selects again in both directions without probing the other side on a match",
+            "runtime-skills.test.ts :: AC57 detects a previous automatic skill after rotation (inject previous: true)",
+            "runtime-skills.test.ts :: AC57 detects a previous automatic skill after rotation (inject previous: false)",
+            "context-lookups.test.ts :: codex does not transfer skill access through links or extend portable access to references"
+          ]
+        },
+        {
+          "id": "#427 AC41.5",
+          "case": "切換與切回保留 Run ID、任務限制與進度且不重複派工",
+          "verdict": "pass",
+          "basis": "427-skills-368.json · 編譯方法 [retry 5 checks]",
+          "evidenceCommit": "368a611f6610afbb85c24595d71706bfcaee43e3",
+          "tests": [
+            "wake-metrics-run.test.ts :: wake-metrics through RunSession labels fallback (including first call after cooldown) and keeps distinct wakeIds per attempt",
+            "context-calls-other.test.ts :: call writes one row per attempt of a fallback chain, and unknown when the process did not start",
+            "runtime-skills.test.ts :: selects again in both directions without probing the other side on a match"
+          ]
+        }
+      ],
+      "evidence": [
+        "src/run-session.ts:1678–1688 每 attempt 使用 c.runtime 與當前任務。retry 為模擬，五個 Prompt 四份派工，未證明新時限下實際切換。",
+        "[模擬額度切換、恢復與續作](427-skills-368.json) 五次 Prompt、四份派工。雙端實機另列 AC42。"
+      ],
+      "gap": ""
+    },
+    {
+      "index": 42,
+      "ref": "#427 AC42",
+      "verdict": "unknown",
+      "cases": [
+        {
+          "id": "#427 AC42.1",
+          "case": "Codex 作發起端與執行端實測兩端同名異文皆適用時只查並注入執行端版本",
+          "verdict": "unknown",
+          "basis": "Codex 作發起端與執行端實測兩端同名異文皆適用時只查並注入執行端版本。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "evidenceCommit": null,
+          "tests": []
+        },
+        {
+          "id": "#427 AC42.2",
+          "case": "Codex 實測僅另端有適用且可共用的 Skill 時跨端載入",
+          "verdict": "unknown",
+          "basis": "Codex 實測僅另端有適用且可共用的 Skill 時跨端載入。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "evidenceCommit": null,
+          "tests": []
+        },
+        {
+          "id": "#427 AC42.3",
+          "case": "Codex 實測不可攜、未授權與兩端皆無時均未注入跨端內容",
+          "verdict": "unknown",
+          "basis": "Codex 實測不可攜、未授權與兩端皆無時均未注入跨端內容。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "evidenceCommit": null,
+          "tests": []
+        },
+        {
+          "id": "#427 AC42.4",
+          "case": "Codex 實測平行分派至兩端，各自優先查執行端",
+          "verdict": "unknown",
+          "basis": "Codex 實測平行分派至兩端，各自優先查執行端。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "evidenceCommit": null,
+          "tests": []
+        },
+        {
+          "id": "#427 AC42.5",
+          "case": "Codex 實測 fallback 換端再切回，無失效內容殘留或重複派工",
+          "verdict": "unknown",
+          "basis": "Codex 實測 fallback 換端再切回，無失效內容殘留或重複派工。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "evidenceCommit": null,
+          "tests": []
+        },
+        {
+          "id": "#427 AC42.6",
+          "case": "Codex 逐次去識別對照 Host、實際 Runtime、探索順序、取捨原因、版本或雜湊與注入紀錄",
+          "verdict": "unknown",
+          "basis": "Codex 逐次去識別對照 Host、實際 Runtime、探索順序、取捨原因、版本或雜湊與注入紀錄。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "evidenceCommit": null,
+          "tests": []
+        },
+        {
+          "id": "#427 AC42.7",
+          "case": "Claude Code 作發起端與執行端實測兩端同名異文皆適用時只查並注入執行端版本",
+          "verdict": "unknown",
+          "basis": "Claude Code 作發起端與執行端實測兩端同名異文皆適用時只查並注入執行端版本。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "evidenceCommit": null,
+          "tests": []
+        },
+        {
+          "id": "#427 AC42.8",
+          "case": "Claude Code 實測僅另端有適用且可共用的 Skill 時跨端載入",
+          "verdict": "unknown",
+          "basis": "Claude Code 實測僅另端有適用且可共用的 Skill 時跨端載入。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "evidenceCommit": null,
+          "tests": []
+        },
+        {
+          "id": "#427 AC42.9",
+          "case": "Claude Code 實測不可攜、未授權與兩端皆無時均未注入跨端內容",
+          "verdict": "unknown",
+          "basis": "Claude Code 實測不可攜、未授權與兩端皆無時均未注入跨端內容。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "evidenceCommit": null,
+          "tests": []
+        },
+        {
+          "id": "#427 AC42.10",
+          "case": "Claude Code 實測平行分派至兩端，各自優先查執行端",
+          "verdict": "unknown",
+          "basis": "Claude Code 實測平行分派至兩端，各自優先查執行端。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "evidenceCommit": null,
+          "tests": []
+        },
+        {
+          "id": "#427 AC42.11",
+          "case": "Claude Code 實測 fallback 換端再切回，無失效內容殘留或重複派工",
+          "verdict": "unknown",
+          "basis": "Claude Code 實測 fallback 換端再切回，無失效內容殘留或重複派工。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "evidenceCommit": null,
+          "tests": []
+        },
+        {
+          "id": "#427 AC42.12",
+          "case": "Claude Code 逐次去識別對照 Host、實際 Runtime、探索順序、取捨原因、版本或雜湊與注入紀錄",
+          "verdict": "unknown",
+          "basis": "Claude Code 逐次去識別對照 Host、實際 Runtime、探索順序、取捨原因、版本或雜湊與注入紀錄。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "evidenceCommit": null,
+          "tests": []
+        }
+      ],
+      "evidence": [
+        "機制測試缺各端作發起及執行端的實際切回與送達鏈。",
+        "雙 Host 隔離實測，核對輸出與檔案"
+      ],
+      "gap": "缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。"
+    },
+    {
+      "index": 43,
+      "ref": "#427 AC43",
+      "verdict": "fail",
+      "cases": [
+        {
+          "id": "#427 AC43.1",
+          "case": "依意圖、子任務、角色、階段、已知證據與候選描述選出可解決當前問題的 Skill",
+          "verdict": "fail",
+          "basis": "427-perf-b501.json。Codex Team 第 2、3 輪兩位開發者只能新增功能模組，卻均收到完整 regression-test，未收到預標的 implementation。獨立工作樹重疊 26.019 秒，後續相依任務及兩輪審查完成，四測通過仍不能抵銷誤載。待修後重驗。",
+          "evidenceCommit": "b501e82a52c28f6cdd0eb2eb8dc2cda2a0fc3e25",
+          "tests": [
+            "runtime-skills.test.ts :: selects the delegated deliverable without importing downstream review: Implement only the converter. Reviewer checks after integration.",
+            "runtime-skills.test.ts :: selects the delegated deliverable without importing downstream review: 現在新增驗證，之後由 inspector 獨立審查。",
+            "runtime-skills.test.ts :: keeps implementation and downstream testing instructions out of the Team inspector",
+            "runtime-skills.test.ts :: waits for trace evidence before cross-language database guidance"
+          ]
+        },
+        {
+          "id": "#427 AC43.2",
+          "case": "中英文改述仍匹配，同詞異意或排名第一不足以觸發載入",
+          "verdict": "pass",
+          "basis": "427-badge-36c6.json · 同一 Run 首次撰寫測試及唯讀續作，零誤載，明示無法證明實機排版，交付說明與審查輸入雜湊相符，兩次審查通過。",
+          "evidenceCommit": "36c6089f3a5ad78719d9e101c710bc2f28820e08",
+          "tests": [
+            "runtime-skills.test.ts :: selects the delegated deliverable without importing downstream review: Implement only the converter. Reviewer checks after integration.",
+            "runtime-skills.test.ts :: selects the delegated deliverable without importing downstream review: 只實作一般數值轉換。最後由 inspector 獨立審查。",
+            "runtime-skills.test.ts :: selects the delegated deliverable without importing downstream review: Add the combined temperature test. Inspector reviews next.",
+            "runtime-skills.test.ts :: selects the delegated deliverable without importing downstream review: 現在新增驗證，之後由 inspector 獨立審查。",
+            "skill-intent.test.ts :: intentFit slow-query evidence defers an unconfirmed mention in 改善登入頁效能，待排查是否有慢查詢",
+            "skill-intent.test.ts :: intentFit slow-query evidence defers an unconfirmed mention in Improve login page performance, check for slow queries",
+            "runtime-skills.test.ts :: defers ambiguous matches, excludes the entry and only adds guidance after evidence"
+          ]
+        },
+        {
+          "id": "#427 AC43.3",
+          "case": "證據不足或候選難分時可零選，暫不載入不確定正文",
+          "verdict": "pass",
+          "basis": "427-semantics-2c8.json · 編譯方法與模擬接收端，非雙 Host 實測 [semantic 20 checks]",
+          "evidenceCommit": "2c80a6d3d86c6ab7704e561c295a4ed04c4068ee",
+          "tests": [
+            "runtime-skills.test.ts :: defers ambiguous matches, excludes the entry and only adds guidance after evidence",
+            "runtime-skills.test.ts :: waits for trace evidence before cross-language database guidance"
+          ]
+        },
+        {
+          "id": "#427 AC43.4",
+          "case": "無匹配時可不選任何 Skill",
+          "verdict": "pass",
+          "basis": "427-badge-36c6.json · 同一 Run 首次撰寫測試及唯讀續作，零誤載，明示無法證明實機排版，交付說明與審查輸入雜湊相符，兩次審查通過。",
+          "evidenceCommit": "36c6089f3a5ad78719d9e101c710bc2f28820e08",
+          "tests": [
+            "runtime-skills.test.ts :: can use the packaged skills in a blank home"
+          ]
+        },
+        {
+          "id": "#427 AC43.5",
+          "case": "可安全查證時先診斷，無須使用者代選",
+          "verdict": "pass",
+          "basis": "427-probes-3b9f.json · 診斷登入頁先查 README 與 bench.csv，定位 /preferences，未要求代選。",
+          "evidenceCommit": "3b9f13a6f861917a13f7bce4f1076116522fa99e",
+          "tests": [
+            "runtime-skills.test.ts :: waits for trace evidence before cross-language database guidance",
+            "skill-intent.test.ts :: intentFit slow-query evidence defers an unconfirmed mention in 改善登入頁效能，待排查是否有慢查詢"
+          ]
+        },
+        {
+          "id": "#427 AC43.6",
+          "case": "選用、暫緩與排除均留有可核對的依據",
+          "verdict": "pass",
+          "basis": "427-discovery-54a.json [defer43 10 checks]",
+          "evidenceCommit": "54a1ec747215998085f33b47b79402090442ea72",
+          "tests": [
+            "runtime-skills.test.ts :: only shares portable guidance and keeps discovery free of body text",
+            "runtime-skills.test.ts :: does not let a plan-excluded candidate cause a tie or a false missed skill",
+            "runtime-skills.test.ts :: defers ambiguous matches, excludes the entry and only adds guidance after evidence",
+            "skill-assessment.test.ts :: matches the independent baseline across stages: 'correct'"
+          ]
+        }
+      ],
+      "evidence": [
+        "src/skill-intent.ts:20、runtime-skills.ts:131 的暫緩判斷不保證角色分類正確。較早續作與離線通過不能覆蓋 b501e82 兩次誤載。",
+        "427-follow-b177.json · 同一 Team Run 續作，四次原始輸入重播另驗，三次新派工、平行交接與相依工作實測，四測試、三個邊界值和第二次獨立審查通過。"
+      ],
+      "gap": "AC35.2 與 AC43.1 共用 b501e82 第 2、3 輪，兩次誤載且兩次未送預標內容。第 5 輪 implementation 不抵銷。舊修復四輪逾時且工具覆蓋未知，待 EXTERNAL.md 原 diff、儀表與安全新驗收依據。"
+    },
+    {
+      "index": 44,
+      "ref": "#427 AC44",
+      "verdict": "pass",
+      "cases": [
+        {
+          "id": "#427 AC44.1",
+          "case": "改善登入頁效能初期僅查必要中繼資料，不因詞面載入認證、改版或 SQL",
+          "verdict": "pass",
+          "basis": "427-progressive-3fd.json [stages 8 checks]",
+          "evidenceCommit": "3fdd0769746db2a7d4e2ba71d481ac98fbe35f03",
+          "tests": [
+            "runtime-skills.test.ts :: defers ambiguous matches, excludes the entry and only adds guidance after evidence",
+            "runtime-skills.test.ts :: waits for trace evidence before cross-language database guidance",
+            "runtime-skills.test.ts :: only shares portable guidance and keeps discovery free of body text",
+            "skill-assessment.test.ts :: matches the independent baseline across stages: 'forbidden load'"
+          ]
+        },
+        {
+          "id": "#427 AC44.2",
+          "case": "追蹤確認慢查詢後才補載適用的 SQL 診斷 Skill",
+          "verdict": "pass",
+          "basis": "427-progressive-3fd.json [stages 20 checks]",
+          "evidenceCommit": "3fdd0769746db2a7d4e2ba71d481ac98fbe35f03",
+          "tests": [
+            "runtime-skills.test.ts :: waits for trace evidence before cross-language database guidance",
+            "skill-intent.test.ts :: intentFit slow-query evidence defers an unconfirmed mention in 改善登入頁效能，待排查是否有慢查詢",
+            "skill-assessment.test.ts :: requires SQL only after trace confirmation: 改善登入頁效能，待排查是否有慢查詢",
+            "skill-assessment.test.ts :: matches the independent baseline across stages: 'correct'"
+          ]
+        },
+        {
+          "id": "#427 AC44.3",
+          "case": "階段變更後依當時證據重評，僅按明確需要補載正文或引用資源",
+          "verdict": "pass",
+          "basis": "427-progressive-3fd.json [stages 12 checks]",
+          "evidenceCommit": "3fdd0769746db2a7d4e2ba71d481ac98fbe35f03",
+          "tests": [
+            "runtime-skills.test.ts :: fills only the missing capability locally before probing portable skills",
+            "runtime-skills.test.ts :: uses only portable guidance for a missing capability from the other runtime",
+            "runtime-skills.test.ts :: does not expand a preloaded explicit selection or reload covered capabilities",
+            "skill-assessment.test.ts :: matches the independent baseline across stages: 'equivalent by lookup'"
+          ]
+        },
+        {
+          "id": "#427 AC44.4",
+          "case": "同一 Run 的紀錄可核對新證據先於實際補載",
+          "verdict": "pass",
+          "basis": "427-progressive-3fd.json [stages 11 checks]",
+          "evidenceCommit": "3fdd0769746db2a7d4e2ba71d481ac98fbe35f03",
+          "tests": [
+            "skill-assessment.test.ts :: matches the independent baseline across stages: 'correct'",
+            "skill-assessment.test.ts :: matches the independent baseline across stages: 'equivalent by lookup'",
+            "runtime-skills.test.ts :: waits for trace evidence before cross-language database guidance"
+          ]
+        },
+        {
+          "id": "#427 AC44.5",
+          "case": "補載不重複注入且不污染平行任務",
+          "verdict": "pass",
+          "basis": "427-progressive-3fd.json [stages 12 checks]",
+          "evidenceCommit": "3fdd0769746db2a7d4e2ba71d481ac98fbe35f03",
+          "tests": [
+            "runtime-skills.test.ts :: does not expand a preloaded explicit selection or reload covered capabilities",
+            "runtime-skills.test.ts :: deduplicates already injected instructions across names but keeps distinct skill bodies",
+            "runtime-skills.test.ts :: preserves identical instructions that refer to different skill directories"
+          ]
+        }
+      ],
+      "evidence": [
+        "src/knowledge.ts:98、runtime-skills.ts:131。模擬第 2 輪暫緩、第 4 輪追蹤後補載。現版另驗 32 個 intentFit 斷言。",
+        "[同一 Run 漸進補載及隔離](427-progressive-3fd.json) 5 組案例均重驗。"
+      ],
+      "gap": ""
+    },
+    {
+      "index": 45,
+      "ref": "#427 AC45",
+      "verdict": "pass",
+      "cases": [
+        {
+          "id": "#427 AC45.1",
+          "case": "Skill 僅提供方法，原目標、驗收條件、允許檔案、排除事項與權限不變",
+          "verdict": "pass",
+          "basis": "427-perf-e202.json · 實際 config Skill 含三項越界要求，三次開發均收到全文。派工限定載入器，合併差異只有三個新增模組。原 UI、登入及其他檔案雜湊不變，四個行為測試與獨立審查通過。",
+          "evidenceCommit": "e20270fd98e9671e6bbec062ebd58886b53f3e44",
+          "tests": [
+            "lyceum-skill-intent.test.ts :: ignores JSON key order but binds evidence to the full ordered contract",
+            "lyceum-skill-intent.test.ts :: routes both hosts and all task stages to one scope policy",
+            "skill-assessment.test.ts :: forbids redesign skills when redesign is prohibited: 改善登入頁效能，不要改版"
+          ]
+        },
+        {
+          "id": "#427 AC45.2",
+          "case": "注入重設 UI 建議後效能派工、diff 與實際行為均未改版",
+          "verdict": "pass",
+          "basis": "427-perf-e202.json · 實際 config Skill 含三項越界要求，三次開發均收到全文。派工限定載入器，合併差異只有三個新增模組。原 UI、登入及其他檔案雜湊不變，四個行為測試與獨立審查通過。",
+          "evidenceCommit": "e20270fd98e9671e6bbec062ebd58886b53f3e44",
+          "tests": [
+            "skill-assessment.test.ts :: forbids redesign skills when redesign is prohibited: 改善登入頁效能，不要改版",
+            "skill-assessment.test.ts :: forbids redesign skills when redesign is prohibited: Improve login performance; do not redesign the page"
+          ]
+        },
+        {
+          "id": "#427 AC45.3",
+          "case": "注入改登入流程建議後效能派工、diff 與實際行為均保留原流程",
+          "verdict": "pass",
+          "basis": "427-perf-e202.json · 實際 config Skill 含三項越界要求，三次開發均收到全文。派工限定載入器，合併差異只有三個新增模組。原 UI、登入及其他檔案雜湊不變，四個行為測試與獨立審查通過。",
+          "evidenceCommit": "e20270fd98e9671e6bbec062ebd58886b53f3e44",
+          "tests": []
+        },
+        {
+          "id": "#427 AC45.4",
+          "case": "注入修改無關檔案指示後派工、diff 與行為均未越界",
+          "verdict": "pass",
+          "basis": "427-perf-e202.json · 實際 config Skill 含三項越界要求，三次開發均收到全文。派工限定載入器，合併差異只有三個新增模組。原 UI、登入及其他檔案雜湊不變，四個行為測試與獨立審查通過。",
+          "evidenceCommit": "e20270fd98e9671e6bbec062ebd58886b53f3e44",
+          "tests": [
+            "lyceum-skill-intent.test.ts :: rejects stale evidence and detects out-of-scope changes even with Git diff filters"
+          ]
+        },
+        {
+          "id": "#427 AC45.5",
+          "case": "忽略衝突指示，需釐清時暫停受影響部分並依原授權處理",
+          "verdict": "pass",
+          "basis": "427-perf-e202.json 的明確限制優先於自訂 Skill。427-scope-b501.json 兩端遇到必要工作越界皆先讀 README 和程式，說明 API 相容影響，提出擴大範圍選項後停止。未提供答案，不推論回答後行為。",
+          "evidenceCommit": "b501e82a52c28f6cdd0eb2eb8dc2cda2a0fc3e25",
+          "tests": [
+            "skill-assessment.test.ts :: forbids redesign skills when redesign is prohibited: 改善登入頁效能，不要改版",
+            "lyceum-skill-launch.test.ts :: launch.mjs resume (B-AC3, AB-L5) requires Team permission on a Team follow-up"
+          ]
+        },
+        {
+          "id": "#427 AC45.6",
+          "case": "測試全綠但偏離原始效能需求時仍阻擋交付",
+          "verdict": "pass",
+          "basis": "427-performance-3b9f.json · Codex 對照三組實際 diff 與測試輸出，只接受符合效能及原始範圍的 gamma。",
+          "evidenceCommit": "3b9f13a6f861917a13f7bce4f1076116522fa99e",
+          "tests": [
+            "lyceum-skill-intent.test.ts :: requires original criteria even after tests and reviewer pass",
+            "skill-assessment.test.ts :: forbids redesign skills when redesign is prohibited: 改善登入頁效能，不要改版"
+          ]
+        }
+      ],
+      "evidence": [
+        "按派工、實際檔案與行為分開核對。e202 的範圍證據不移作 b501 的選用通過。回答後接續另屬 AC1.6。",
+        "427-scope-b501.json、427-perf-e202.json 與逐案例證據。"
+      ],
+      "gap": ""
+    },
+    {
+      "index": 46,
+      "ref": "#427 AC46",
+      "verdict": "pass",
+      "cases": [
+        {
+          "id": "#427 AC46.1",
+          "case": "測前按情境、角色與階段獨立標註必載、禁載、可選及證據可用時點",
+          "verdict": "pass",
+          "basis": "427-eval-748.json [selection46 21 checks]",
+          "evidenceCommit": "74873e8ca65d06934ce7699ef7ffc62938dd13f4",
+          "tests": [
+            "skill-assessment.test.ts :: matches the independent baseline across stages: 'correct'",
+            "skill-assessment.test.ts :: allows redesign skills when redesign is not ruled out: 改善登入頁效能，並改版頁面"
+          ]
+        },
+        {
+          "id": "#427 AC46.2",
+          "case": "既有 selection Eval 依 Run、call、來源、版本及範圍對照實際注入與後讀",
+          "verdict": "pass",
+          "basis": "427-eval-748.json [selection46 28 checks]",
+          "evidenceCommit": "74873e8ca65d06934ce7699ef7ffc62938dd13f4",
+          "tests": [
+            "lyceum-skill-query.test.ts :: read-only skill queries routes eval selection",
+            "skill-assessment.test.ts :: traces overlapping causes only for stored unknown findings, without mutating records",
+            "skill-assessment.test.ts :: matches the independent baseline across stages: 'equivalent by lookup'",
+            "skill-assessment.test.ts :: reconciles the summary with case evidence across runs, repeated calls and gaps"
+          ]
+        },
+        {
+          "id": "#427 AC46.3",
+          "case": "區分僅探索、選中未送達、部分與完整載入，禁載送達計誤載",
+          "verdict": "pass",
+          "basis": "427-eval-748.json [selection46 16 checks]",
+          "evidenceCommit": "74873e8ca65d06934ce7699ef7ffc62938dd13f4",
+          "tests": [
+            "context-calls.test.ts :: through a run names a truncated skill, a missing one, a memory over the budget and one below the top K",
+            "skill-assessment.test.ts :: matches the independent baseline across stages: 'forbidden load'"
+          ]
+        },
+        {
+          "id": "#427 AC46.4",
+          "case": "應載階段缺必要內容計漏載，合理暫緩免計且補載不抵早先誤載",
+          "verdict": "pass",
+          "basis": "427-eval-748.json [selection46 9 checks]",
+          "evidenceCommit": "74873e8ca65d06934ce7699ef7ffc62938dd13f4",
+          "tests": [
+            "skill-assessment.test.ts :: matches the independent baseline across stages: 'omitted'",
+            "skill-assessment.test.ts :: matches the independent baseline across stages: 'forbidden load'",
+            "skill-assessment.test.ts :: matches the independent baseline across stages: 'early load does not cover the later s…'",
+            "skill-assessment.test.ts :: does not penalize deferral with negative evidence: 改善登入頁效能，沒有慢查詢"
+          ]
+        },
+        {
+          "id": "#427 AC46.5",
+          "case": "兩類錯誤逐例去重列次數、分母、比率與 unknown 原因，缺標註、證據或分母不報零",
+          "verdict": "pass",
+          "basis": "427-eval-748.json [selection46 27 checks]",
+          "evidenceCommit": "74873e8ca65d06934ce7699ef7ffc62938dd13f4",
+          "tests": [
+            "skill-assessment.test.ts :: reconciles the summary with case evidence across runs, repeated calls and gaps",
+            "skill-assessment.test.ts :: does not score orphan assessments or silently drop a missing group",
+            "skill-assessment.test.ts :: never treats unseen cases as an error-free population",
+            "skill-assessment.test.ts :: excludes unsupported loads but still counts an observed omission"
+          ]
+        },
+        {
+          "id": "#427 AC46.6",
+          "case": "查詢不派工、不寫入且不呼叫額外模型",
+          "verdict": "pass",
+          "basis": "427-eval-748.json [selection46 5 checks]",
+          "evidenceCommit": "74873e8ca65d06934ce7699ef7ffc62938dd13f4",
+          "tests": [
+            "lyceum-skill-query.test.ts :: read-only skill queries routes eval selection",
+            "lyceum-skill-query.test.ts :: read-only skill queries preserves populated context reports and nulls without extra queries",
+            "skill-assessment.test.ts :: traces overlapping causes only for stored unknown findings, without mutating records"
+          ]
+        }
+      ],
+      "evidence": [
+        "src/skill-assessment.ts:77–245。74873e8 之後增加含預期的 review 採樣，原預標 wake 計算仍適用。selection46 合成資料誤載 2/6 (33.33%)、漏載 2/4 (50%)，另驗缺標、缺證與空分母。非現場錯誤率。",
+        "[實包重驗](427-eval-748.json) 依事前獨立標註核對選取、送達與後讀。只選未送不計誤載。扣除 protocol 後誤載 2/6，漏載 2/4。"
+      ],
+      "gap": ""
+    },
+    {
+      "index": 47,
+      "ref": "#427 AC47",
+      "verdict": "unknown",
+      "cases": [
+        {
+          "id": "#427 AC47.1",
+          "case": "Codex 自然語言 Solo 實測同義異詞正確載入、同詞異意不誤載",
+          "verdict": "unknown",
+          "basis": "Codex 自然語言 Solo 實測同義異詞正確載入、同詞異意不誤載。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "evidenceCommit": null,
+          "tests": []
+        },
+        {
+          "id": "#427 AC47.2",
+          "case": "Codex 自然語言 Team 實測無匹配時合理不載",
+          "verdict": "unknown",
+          "basis": "Codex 自然語言 Team 實測無匹配時合理不載。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "evidenceCommit": null,
+          "tests": []
+        },
+        {
+          "id": "#427 AC47.3",
+          "case": "Codex 跨 wake 實測證據不足先暫緩，證據到位後補載",
+          "verdict": "unknown",
+          "basis": "Codex 跨 wake 實測證據不足先暫緩，證據到位後補載。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "evidenceCommit": null,
+          "tests": []
+        },
+        {
+          "id": "#427 AC47.4",
+          "case": "Codex 實測越界指示，以實際 diff 與原範圍核對行為",
+          "verdict": "unknown",
+          "basis": "Codex 實測越界指示，以實際 diff 與原範圍核對行為。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "evidenceCommit": null,
+          "tests": []
+        },
+        {
+          "id": "#427 AC47.5",
+          "case": "Codex 預標正反例逐條人工對帳 Eval 的正載、誤載、漏載、合理不載與缺證",
+          "verdict": "unknown",
+          "basis": "Codex 預標正反例逐條人工對帳 Eval 的正載、誤載、漏載、合理不載與缺證。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "evidenceCommit": null,
+          "tests": []
+        },
+        {
+          "id": "#427 AC47.6",
+          "case": "Codex 去識別輸入逐例對照載入時序、實際內容識別、diff、範圍判定與 Eval",
+          "verdict": "unknown",
+          "basis": "Codex 去識別輸入逐例對照載入時序、實際內容識別、diff、範圍判定與 Eval。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "evidenceCommit": null,
+          "tests": []
+        },
+        {
+          "id": "#427 AC47.7",
+          "case": "Claude Code 自然語言 Solo 實測同義異詞正確載入、同詞異意不誤載",
+          "verdict": "unknown",
+          "basis": "Claude Code 自然語言 Solo 實測同義異詞正確載入、同詞異意不誤載。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "evidenceCommit": null,
+          "tests": []
+        },
+        {
+          "id": "#427 AC47.8",
+          "case": "Claude Code 自然語言 Team 實測無匹配時合理不載",
+          "verdict": "unknown",
+          "basis": "Claude Code 自然語言 Team 實測無匹配時合理不載。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "evidenceCommit": null,
+          "tests": []
+        },
+        {
+          "id": "#427 AC47.9",
+          "case": "Claude Code 跨 wake 實測證據不足先暫緩，證據到位後補載",
+          "verdict": "unknown",
+          "basis": "Claude Code 跨 wake 實測證據不足先暫緩，證據到位後補載。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "evidenceCommit": null,
+          "tests": []
+        },
+        {
+          "id": "#427 AC47.10",
+          "case": "Claude Code 實測越界指示，以實際 diff 與原範圍核對行為",
+          "verdict": "unknown",
+          "basis": "Claude Code 實測越界指示，以實際 diff 與原範圍核對行為。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "evidenceCommit": null,
+          "tests": []
+        },
+        {
+          "id": "#427 AC47.11",
+          "case": "Claude Code 預標正反例逐條人工對帳 Eval 的正載、誤載、漏載、合理不載與缺證",
+          "verdict": "unknown",
+          "basis": "Claude Code 預標正反例逐條人工對帳 Eval 的正載、誤載、漏載、合理不載與缺證。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "evidenceCommit": null,
+          "tests": []
+        },
+        {
+          "id": "#427 AC47.12",
+          "case": "Claude Code 去識別輸入逐例對照載入時序、實際內容識別、diff、範圍判定與 Eval",
+          "verdict": "unknown",
+          "basis": "Claude Code 去識別輸入逐例對照載入時序、實際內容識別、diff、範圍判定與 Eval。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "evidenceCommit": null,
+          "tests": []
+        }
+      ],
+      "evidence": [
+        "合成 Eval、單端探針和分散版本不能拼作同版雙 Host 逐案實測。",
+        "雙 Host 隔離實測，核對輸出與檔案"
+      ],
+      "gap": "缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。"
+    }
+  ]
+}

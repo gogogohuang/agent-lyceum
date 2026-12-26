@@ -1,0 +1,1976 @@
+{
+  "rows": [
+    {
+      "index": 53,
+      "ref": "#427 AC53",
+      "aliases": [
+        "#427 AC53",
+        "#435 AC58"
+      ],
+      "baseline": "pass",
+      "verdict": "pass",
+      "cases": [
+        {
+          "id": "#427 AC53.1",
+          "case": "Solo、Team 各實例於 wake、重試與續作送出前獨立判斷並記錄原因",
+          "verdict": "pass",
+          "basis": "427-session-66a.json",
+          "source": "66a9dae20b9ffe02756f7d27cb16d626b68d4b0a",
+          "tests": [
+            "session-continuity.test.ts :: continuing a session across mail on claude-code lead and member each continue their own session, one logical wake per mail, no exception needed",
+            "session-continuity.test.ts :: continuing a session across mail on codex lead and member each continue their own session, one logical wake per mail, no exception needed",
+            "session-continuity.test.ts :: continuing a session across mail on claude-code counts the rendered continuation and retry even with no optional skill allowance",
+            "session-continuity.test.ts :: continuing a session across mail on codex counts the rendered continuation and retry even with no optional skill allowance",
+            "solo-run.test.ts :: solo pipeline: assemble per task a follow-up with persona: frontend continues session S1: a persona's private memory does not outlive its selection (#376)",
+            "solo-run.test.ts :: solo pipeline: assemble per task a follow-up with persona: none continues session undefined: a persona's private memory does not outlive its selection (#376)"
+          ]
+        },
+        {
+          "id": "#427 AC53.2",
+          "case": "計入現有佔用、下次輸入與輸出預留，低用量且工作連續可續用",
+          "verdict": "pass",
+          "basis": "427-waves-623f.json · 兩批平行實例及相依任務，所有續用均核對上次成功的 Session 和最新佔用。磁碟狀態保留兩個實例各自的最新進度。",
+          "source": "623f78888ea133cf770e53c942ffed589097d89f",
+          "tests": [
+            "session-budget.test.ts :: reserves input and output before the stricter existing boundary",
+            "session-continuity.test.ts :: continuing a session across mail on claude-code counts the rendered continuation and retry even with no optional skill allowance",
+            "session-continuity.test.ts :: continuing a session across mail on codex counts the rendered continuation and retry even with no optional skill allowance",
+            "session-continuity.test.ts :: continuing a session across mail on claude-code below 60% it continues; at 60% the turn finishes and the next mail starts a new session with a handoff",
+            "session-continuity.test.ts :: continuing a session across mail on codex below 60% it continues; at 60% the turn finishes and the next mail starts a new session with a handoff",
+            "solo-run.test.ts :: solo pipeline: assemble per task a follow-up with persona: frontend continues session S1: a persona's private memory does not outlive its selection (#376)"
+          ]
+        },
+        {
+          "id": "#427 AC53.3",
+          "case": "近限預存、超安全預算輪替，50% 與 70% 參考值可調且服從更嚴限制",
+          "verdict": "pass",
+          "basis": "427-session-66a.json",
+          "source": "66a9dae20b9ffe02756f7d27cb16d626b68d4b0a",
+          "tests": [
+            "session-budget.test.ts :: reserves input and output before the stricter existing boundary",
+            "session-continuity.test.ts :: continuing a session across mail on claude-code below 60% it continues; at 60% the turn finishes and the next mail starts a new session with a handoff",
+            "session-continuity.test.ts :: continuing a session across mail on codex below 60% it continues; at 60% the turn finishes and the next mail starts a new session with a handoff"
+          ]
+        },
+        {
+          "id": "#427 AC53.4",
+          "case": "依任務、階段、授權與工作樹辨識無關工作或失效內容並換新 Session",
+          "verdict": "pass",
+          "basis": "427-session-66a.json",
+          "source": "66a9dae20b9ffe02756f7d27cb16d626b68d4b0a",
+          "tests": [
+            "session-continuity.test.ts :: planSession drops a session whose grants changed, without a handoff, before anything else",
+            "session-checkpoint.test.ts :: binds each evidence reference to one attempt, workspace, task, grant and instance",
+            "solo-run.test.ts :: solo pipeline: assemble per task a follow-up with persona: none continues session undefined: a persona's private memory does not outlive its selection (#376)"
+          ]
+        },
+        {
+          "id": "#427 AC53.5",
+          "case": "實際 Runtime 切換、切回及獨立審查均使用乾淨 Session",
+          "verdict": "pass",
+          "basis": "427-session-66a.json",
+          "source": "66a9dae20b9ffe02756f7d27cb16d626b68d4b0a",
+          "tests": [
+            "session-continuity.test.ts :: continuing a session across mail on claude-code never continues a session on another model",
+            "session-continuity.test.ts :: continuing a session across mail on codex never continues a session on another model",
+            "session-continuity.test.ts :: continuing a session across mail on claude-code a read-only dispatch gets a new session and does not replace the implementation session",
+            "session-continuity.test.ts :: continuing a session across mail on codex a read-only dispatch gets a new session and does not replace the implementation session"
+          ]
+        },
+        {
+          "id": "#427 AC53.6",
+          "case": "缺可靠用量時保守估算或按階段分界，自動壓縮後核對必要資訊",
+          "verdict": "pass",
+          "basis": "427-session-66a.json",
+          "source": "66a9dae20b9ffe02756f7d27cb16d626b68d4b0a",
+          "tests": [
+            "session-budget.test.ts :: keeps missing and invalid measurements unknown",
+            "session-continuity.test.ts :: continuing a session across mail on claude-code starts fresh and says why when context use is unknown",
+            "session-continuity.test.ts :: continuing a session across mail on codex starts fresh and says why when context use is unknown"
+          ]
+        }
+      ],
+      "evidence": [
+        "427-waves-623f.json · 固定交錯反例修前失敗，修後 137 項測試通過，實包兩批重疊 15.858 及 17.076 秒，11 次呼叫、5 項測試及審查通過。",
+        "run-session.ts 送出前預算與 session-continuity.ts 判斷未改。66a 模擬補邊界，623f 真實並行覆蓋先前時序失敗。另驗零時限。"
+      ],
+      "gap": ""
+    },
+    {
+      "index": 54,
+      "ref": "#427 AC54",
+      "aliases": [
+        "#427 AC54",
+        "#435 AC59"
+      ],
+      "baseline": "pass",
+      "verdict": "pass",
+      "cases": [
+        {
+          "id": "#427 AC54.1",
+          "case": "v1 Data 按 Run、實例與任務隔離版本化 Checkpoint",
+          "verdict": "pass",
+          "basis": "427-session-66a.json",
+          "source": "66a9dae20b9ffe02756f7d27cb16d626b68d4b0a",
+          "tests": [
+            "session-checkpoint.test.ts :: binds each evidence reference to one attempt, workspace, task, grant and instance"
+          ]
+        },
+        {
+          "id": "#427 AC54.2",
+          "case": "每次有效工作完成及安全輪替前原子保存並保留上一份有效紀錄",
+          "verdict": "pass",
+          "basis": "427-session-66a.json",
+          "source": "66a9dae20b9ffe02756f7d27cb16d626b68d4b0a",
+          "tests": [
+            "session-checkpoint.test.ts :: binds each evidence reference to one attempt, workspace, task, grant and instance",
+            "session-checkpoint.test.ts :: rejects a retry over malformed UTF-8 without disturbing the prior attempt",
+            "session-continuity.test.ts :: continuing a session across mail on claude-code AC55 delivers the reply once and starts fresh when the after checkpoint fails",
+            "session-continuity.test.ts :: continuing a session across mail on codex AC55 delivers the reply once and starts fresh when the after checkpoint fails"
+          ]
+        },
+        {
+          "id": "#427 AC54.3",
+          "case": "交接逐條保存 AC、目標、確認澄清、限制與決策",
+          "verdict": "pass",
+          "basis": "427-session-66a.json",
+          "source": "66a9dae20b9ffe02756f7d27cb16d626b68d4b0a",
+          "tests": [
+            "checkpoint-index.test.ts :: Intent references bind each ID to its expectation without disclosing either",
+            "checkpoint-index.test.ts :: Markdown references preserve exact lines, duplicate positions and checklist state",
+            "session-checkpoint.test.ts :: binds each evidence reference to one attempt, workspace, task, grant and instance"
+          ]
+        },
+        {
+          "id": "#427 AC54.4",
+          "case": "交接列出完成項、待辦、相依與派工狀態及下一步",
+          "verdict": "pass",
+          "basis": "427-session-66a.json",
+          "source": "66a9dae20b9ffe02756f7d27cb16d626b68d4b0a",
+          "tests": [
+            "checkpoint-index.test.ts :: Markdown references preserve exact lines, duplicate positions and checklist state",
+            "session-checkpoint.test.ts :: binds each evidence reference to one attempt, workspace, task, grant and instance"
+          ]
+        },
+        {
+          "id": "#427 AC54.5",
+          "case": "Core 以 Git、未提交變更、事件與驗證紀錄核對變更檔、工作樹版本、驗證結果與證據索引",
+          "verdict": "pass",
+          "basis": "427-session-66a.json",
+          "source": "66a9dae20b9ffe02756f7d27cb16d626b68d4b0a",
+          "tests": [
+            "session-checkpoint.test.ts :: binds each evidence reference to one attempt, workspace, task, grant and instance",
+            "session-checkpoint.test.ts :: verification: 'keeps a pass for this head and tree'",
+            "session-checkpoint.test.ts :: verification: 'drops a pass for another head'",
+            "session-checkpoint.test.ts :: verification: 'drops a pass that names no tree'"
+          ]
+        },
+        {
+          "id": "#427 AC54.6",
+          "case": "交接限制大小、存取與敏感資料，不複製完整對話或憑證",
+          "verdict": "pass",
+          "basis": "427-session-66a.json",
+          "source": "66a9dae20b9ffe02756f7d27cb16d626b68d4b0a",
+          "tests": [
+            "checkpoint-index.test.ts :: oversized input has deterministic bounded coverage and accounts for every omitted reference",
+            "session-checkpoint.test.ts :: binds each evidence reference to one attempt, workspace, task, grant and instance"
+          ]
+        }
+      ],
+      "evidence": [
+        "[輪替、交接及中斷重試](427-session-66a.json) 路由確認後另存最新清單，前後紀錄分離。實測 Git 及工作樹，兩端模擬派工皆對帳完成。",
+        "session-checkpoint.ts 及 run-session.ts 路由後保存未改。66a 實包、模擬執行者及真 Git，120 + 21 項測試只屬歷史版。"
+      ],
+      "gap": ""
+    },
+    {
+      "index": 55,
+      "ref": "#427 AC55",
+      "aliases": [
+        "#427 AC55",
+        "#435 AC60"
+      ],
+      "baseline": "fail",
+      "verdict": "unknown",
+      "cases": [
+        {
+          "id": "#427 AC55.1",
+          "case": "同執行者輪替關聯新舊 Session，保留 Run ID、Agent ID、實例、工作樹與進度",
+          "verdict": "pass",
+          "basis": "427-recovery-942.json",
+          "source": "942e3a5444598bf450e5af11a70f5d7899c4effb",
+          "tests": [
+            "session-continuity.test.ts :: continuing a session across mail on claude-code below 60% it continues; at 60% the turn finishes and the next mail starts a new session with a handoff",
+            "session-continuity.test.ts :: continuing a session across mail on codex below 60% it continues; at 60% the turn finishes and the next mail starts a new session with a handoff",
+            "session-checkpoint.test.ts :: binds each evidence reference to one attempt, workspace, task, grant and instance"
+          ]
+        },
+        {
+          "id": "#427 AC55.2",
+          "case": "新 Session 僅載核實交接，依任務、角色、授權與目標端重選 Skill、Memory 和證據",
+          "verdict": "pass",
+          "basis": "427-recovery-942.json",
+          "source": "942e3a5444598bf450e5af11a70f5d7899c4effb",
+          "tests": [
+            "session-checkpoint.test.ts :: binds each evidence reference to one attempt, workspace, task, grant and instance",
+            "session-continuity.test.ts :: planSession drops a session whose grants changed, without a handoff, before anything else",
+            "session-continuity.test.ts :: shown knowledge that is no longer safe or allowed does not continue a session that saw a persona's memory once that persona is not selected"
+          ]
+        },
+        {
+          "id": "#427 AC55.3",
+          "case": "恢復未繼承失效內容、其他實例資料或額外權限",
+          "verdict": "pass",
+          "basis": "427-recovery-942.json",
+          "source": "942e3a5444598bf450e5af11a70f5d7899c4effb",
+          "tests": [
+            "session-continuity.test.ts :: planSession drops a session whose grants changed, without a handoff, before anything else",
+            "session-continuity.test.ts :: planSession knowledge that was shown must still be in its file; lines added to it are fine",
+            "session-continuity.test.ts :: shown knowledge that is no longer safe or allowed does not continue a session that saw a persona's memory once that persona is not selected",
+            "session-checkpoint.test.ts :: binds each evidence reference to one attempt, workspace, task, grant and instance"
+          ]
+        },
+        {
+          "id": "#427 AC55.4",
+          "case": "中斷重啟與重試保留修改，不重複派工或重放已完成外部操作",
+          "verdict": "unknown",
+          "basis": "b501e82 失敗保留。085ae58、2bc59a3 已修且已審兩次，無修後完整回執，詳 recovery。",
+          "source": null,
+          "tests": [
+            "session-continuity.test.ts :: continuing a session across mail on claude-code AC55 delivers the reply once and starts fresh when the after checkpoint fails",
+            "session-continuity.test.ts :: continuing a session across mail on codex AC55 delivers the reply once and starts fresh when the after checkpoint fails"
+          ]
+        },
+        {
+          "id": "#427 AC55.5",
+          "case": "交接缺失、過期或損毀時先核對有效紀錄與現況再重建",
+          "verdict": "pass",
+          "basis": "427-recovery-942.json",
+          "source": "942e3a5444598bf450e5af11a70f5d7899c4effb",
+          "tests": [
+            "session-checkpoint.test.ts :: binds each evidence reference to one attempt, workspace, task, grant and instance",
+            "session-continuity.test.ts :: continuing a session across mail on claude-code AC55: at 20% usage a checkpoint with a corrupt hash cannot resume on new mail or retry",
+            "session-continuity.test.ts :: continuing a session across mail on claude-code AC55: at 20% usage a checkpoint with a different session cannot resume on new mail or retry",
+            "session-continuity.test.ts :: continuing a session across mail on codex AC55: at 20% usage a checkpoint with a corrupt hash cannot resume on new mail or retry",
+            "session-continuity.test.ts :: continuing a session across mail on codex AC55: at 20% usage a checkpoint with a different session cannot resume on new mail or retry"
+          ]
+        },
+        {
+          "id": "#427 AC55.6",
+          "case": "並行寫入後核對交接，無法確認時阻擋受影響工作並說明缺口",
+          "verdict": "pass",
+          "basis": "427-waves-623f.json · 兩批平行實例及相依任務，所有續用均核對上次成功的 Session 和最新佔用。磁碟狀態保留兩個實例各自的最新進度。",
+          "source": "623f78888ea133cf770e53c942ffed589097d89f",
+          "tests": [
+            "session-checkpoint.test.ts :: concurrent publish: 'accepts the same snapshot once the ot…'",
+            "session-checkpoint.test.ts :: concurrent publish: 'rejects a different snapshot after th…'",
+            "session-checkpoint.test.ts :: concurrent publish: 'rejects a target that keeps a second …'",
+            "session-continuity.test.ts :: continuing a session across mail on claude-code AC55 delivers the reply once and starts fresh when the after checkpoint fails",
+            "session-continuity.test.ts :: continuing a session across mail on codex AC55 delivers the reply once and starts fresh when the after checkpoint fails"
+          ]
+        }
+      ],
+      "evidence": [
+        "427-solo-e202.json、427-timeouts-b501.json",
+        "session-continuity.ts 與 checkCheckpoint 未改。僅第 4 案涉及新增 timeout-receipt.ts 對帳路徑，見 recovery。"
+      ],
+      "gap": "AC55.4 原結果安全核對、修後回歸及 AC48 原 Run 純驗證與獨審回執待補。不可重播。"
+    },
+    {
+      "index": 56,
+      "ref": "#427 AC56",
+      "aliases": [
+        "#427 AC56",
+        "#435 AC61"
+      ],
+      "baseline": "pass",
+      "verdict": "pass",
+      "cases": [
+        {
+          "id": "#427 AC56.1",
+          "case": "用量可逐筆追溯至 Run、實例、wake、call、Session 與 Runtime",
+          "verdict": "pass",
+          "basis": "427-usage-3fd.json",
+          "source": "3fdd0769746db2a7d4e2ba71d481ac98fbe35f03",
+          "tests": [
+            "session-history.test.ts :: counts failed work, its retry and another instance once each despite identical usage and replays",
+            "session-history.test.ts :: separates the first rotated call from later calls on the same instance and tracks prefix changes"
+          ]
+        },
+        {
+          "id": "#427 AC56.2",
+          "case": "紀錄可用視窗、峰值、輪替前後佔用與輪替原因",
+          "verdict": "pass",
+          "basis": "427-usage-3fd.json",
+          "source": "3fdd0769746db2a7d4e2ba71d481ac98fbe35f03",
+          "tests": [
+            "session-continuity.test.ts :: continuing a session across mail on claude-code below 60% it continues; at 60% the turn finishes and the next mail starts a new session with a handoff",
+            "session-continuity.test.ts :: continuing a session across mail on codex below 60% it continues; at 60% the turn finishes and the next mail starts a new session with a handoff",
+            "session-history.test.ts :: deduplicates rotated logs and reports missing evidence separately from observed context"
+          ]
+        },
+        {
+          "id": "#427 AC56.3",
+          "case": "可核對 Checkpoint 大小及重載成本",
+          "verdict": "pass",
+          "basis": "427-usage-3fd.json",
+          "source": "3fdd0769746db2a7d4e2ba71d481ac98fbe35f03",
+          "tests": [
+            "session-history.test.ts :: distinguishes rendered reload bytes, persisted checkpoint size and unknown billing",
+            "cache-eval.test.ts :: counts measured writes, occupancy and reload independently of the hit-rate denominator",
+            "cache-eval.test.ts :: does not infer reload from storage bytes or replace missing measurements with zero"
+          ]
+        },
+        {
+          "id": "#427 AC56.4",
+          "case": "當下視窗佔用、累積計費 Token、快取與壓縮分列",
+          "verdict": "pass",
+          "basis": "427-usage-3fd.json",
+          "source": "3fdd0769746db2a7d4e2ba71d481ac98fbe35f03",
+          "tests": [
+            "session-continuity.test.ts :: context use of the last model call Claude: reads the last main-thread call, not the invocation total, and that model's window",
+            "web-run-overview.test.ts :: session history shows normalized usage and accounting separately for each attempt",
+            "session-history.test.ts :: keeps the rejected resume projection separate from handoff bytes and measured occupancy"
+          ]
+        },
+        {
+          "id": "#427 AC56.5",
+          "case": "各用量標明實測、估算或 unknown 及依據",
+          "verdict": "pass",
+          "basis": "427-usage-3fd.json",
+          "source": "3fdd0769746db2a7d4e2ba71d481ac98fbe35f03",
+          "tests": [
+            "web-run-overview.test.ts :: session history keeps run measurements separate from the projected session and prompt sizes",
+            "web-run-overview.test.ts :: session history shows normalized usage and accounting separately for each attempt",
+            "cache-eval.test.ts :: does not infer reload from storage bytes or replace missing measurements with zero"
+          ]
+        },
+        {
+          "id": "#427 AC56.6",
+          "case": "Web 與 Skill 唯讀查同一 Run 的 Session 歷程、用量及恢復結果且不露敏感正文",
+          "verdict": "pass",
+          "basis": "427-usage-3fd.json",
+          "source": "3fdd0769746db2a7d4e2ba71d481ac98fbe35f03",
+          "tests": [
+            "session-history.test.ts :: deduplicates rotated logs and reports missing evidence separately from observed context",
+            "web-run-overview.test.ts :: session history keeps run measurements separate from the projected session and prompt sizes",
+            "lyceum-skill-query.test.ts :: read-only skill queries preserves populated context reports and nulls without extra queries"
+          ]
+        }
+      ],
+      "evidence": [
+        "[六組用量與查詢案例](427-usage-3fd.json) 壓縮、視窗、累積用量與來源分列，3 筆去重後 119 Token。缺欄不補零。",
+        "session-history.ts、Web 及 Skill 查詢未改。3fd 合成事件 3 筆去重 119 Token。現版 cacheEval 核對 17 筆，未重跑瀏覽器。"
+      ],
+      "gap": ""
+    },
+    {
+      "index": 57,
+      "ref": "#427 AC57",
+      "aliases": [
+        "#427 AC57",
+        "#435 AC62"
+      ],
+      "baseline": "pass",
+      "verdict": "pass",
+      "cases": [
+        {
+          "id": "#427 AC57.1",
+          "case": "自然語言可查本次 Run 換 Session 原因、Context 節省與工作遺漏",
+          "verdict": "pass",
+          "basis": "427-query-b61fac8.json · Codex Team 測試紀錄，自然語言唯讀查詢，前後雜湊相同。",
+          "source": "b61fac8e7baf26985a1fb1a20d8a80cddc1bb227",
+          "tests": [
+            "lyceum-skill-query.test.ts :: read-only skill queries routes eval context",
+            "lyceum-skill-query.test.ts :: read-only skill queries documents the full report contract for '最近十次 Run 的 Cache 命中率如何？輪替後有省 Token 嗎？'",
+            "eval-context.test.ts :: separates comparable window changes from savings and preserves unknown measurements"
+          ]
+        },
+        {
+          "id": "#427 AC57.2",
+          "case": "以送達與後讀紀錄核對輪替次數、前後用量、重載、重複內容與失效 Skill 殘留",
+          "verdict": "pass",
+          "basis": "427-fork-fc2e.json · 兩端自然語言唯讀查詢。17 次實機紀錄對照重算為 4 次輪替，第 17 輪為輪替後續用，Web 及 Eval 相同。",
+          "source": "fc2e98ff44d78fc4b2af4d0dbfcf6a3535082271",
+          "tests": [
+            "session-history.test.ts :: reports signed occupancy differences once per confirmed session change, independent of request phase",
+            "session-history.test.ts :: distinguishes rendered reload bytes, persisted checkpoint size and unknown billing",
+            "rotation-delivery.test.ts :: rotationDelivery uses actual required skill delivery and omits free-form diagnostics",
+            "runtime-skills.test.ts :: AC57 detects a previous automatic skill after rotation (inject previous: true)",
+            "runtime-skills.test.ts :: AC57 detects a previous automatic skill after rotation (inject previous: false)",
+            "eval-context.test.ts :: separates comparable window changes from savings and preserves unknown measurements"
+          ]
+        },
+        {
+          "id": "#427 AC57.3",
+          "case": "依 diff、測試與逐條 AC 核對交接遺漏、重工與交付品質，缺證不算通過",
+          "verdict": "pass",
+          "basis": "427-audit-b501.json。Team 逐條核對四檔差異、兩指令與追加零值，獨立固定 HEAD 重驗。6 次 redo 不當作實作返工；3 筆交接只連結 1 筆，資訊完整及節省均未知。Solo 缺證阻擋。",
+          "source": "b501e82a52c28f6cdd0eb2eb8dc2cda2a0fc3e25",
+          "tests": [
+            "eval-context.test.ts :: AC57 recorded rework reports one row per task using only explicit flags and keeps state private and unchanged",
+            "eval-context.test.ts :: AC57 recorded rework distinguishes empty history from missing or unreadable evidence",
+            "lyceum-skill-intent.test.ts :: requires original criteria even after tests and reviewer pass",
+            "lyceum-skill-intent.test.ts :: keeps a pass without actual evidence unknown even with green tests and review",
+            "lyceum-skill-intent.test.ts :: rejects stale evidence and detects out-of-scope changes even with Git diff filters"
+          ]
+        },
+        {
+          "id": "#427 AC57.4",
+          "case": "相同任務可比條件下對照續用與輪替，分列視窗縮減與總成本，缺基準不推論節省",
+          "verdict": "pass",
+          "basis": "427-usage-3fd.json",
+          "source": "3fdd0769746db2a7d4e2ba71d481ac98fbe35f03",
+          "tests": [
+            "session-history.test.ts :: reports signed occupancy differences once per confirmed session change, independent of request phase",
+            "session-history.test.ts :: keeps incomparable rotations in coverage without inferring missing measurements",
+            "eval-context.test.ts :: separates comparable window changes from savings and preserves unknown measurements"
+          ]
+        },
+        {
+          "id": "#427 AC57.5",
+          "case": "按事件去重列分子、分母、覆蓋率、unknown 與原因",
+          "verdict": "pass",
+          "basis": "427-eval-748.json",
+          "source": "74873e8ca65d06934ce7699ef7ffc62938dd13f4",
+          "tests": [
+            "session-history.test.ts :: reports signed occupancy differences once per confirmed session change, independent of request phase",
+            "session-history.test.ts :: keeps incomparable rotations in coverage without inferring missing measurements",
+            "session-history.test.ts :: counts failed work, its retry and another instance once each despite identical usage and replays",
+            "eval-context.test.ts :: separates comparable window changes from savings and preserves unknown measurements"
+          ]
+        },
+        {
+          "id": "#427 AC57.6",
+          "case": "查詢不寫入、不派工且不啟動額外模型",
+          "verdict": "pass",
+          "basis": "427-usage-3fd.json",
+          "source": "3fdd0769746db2a7d4e2ba71d481ac98fbe35f03",
+          "tests": [
+            "lyceum-skill-query.test.ts :: read-only skill queries preserves populated context reports and nulls without extra queries",
+            "lyceum-skill-query.test.ts :: read-only skill queries does not guess project or accept writes",
+            "eval-context.test.ts :: AC57 recorded rework reports one row per task using only explicit flags and keeps state private and unchanged"
+          ]
+        }
+      ],
+      "evidence": [
+        "427-audit-b501.json、427-regression-b501.json 與各子案例證據。",
+        "rotation-delivery.ts 和 Eval 查詢未改。b501 歷史 Team 差異與兩項測試 exit 0，查詢前後雜湊一致。沒有同條件成本基準。"
+      ],
+      "gap": ""
+    },
+    {
+      "index": 58,
+      "ref": "#427 AC58",
+      "aliases": [
+        "#427 AC58",
+        "#435 AC63"
+      ],
+      "baseline": "unknown",
+      "verdict": "unknown",
+      "cases": [
+        {
+          "id": "#427 AC58.1",
+          "case": "Codex 隔離 v1 自然語言實跑 Solo 與 Team 多次 wake，低量續用、近限預存",
+          "verdict": "unknown",
+          "basis": "待外層交回同版逐案實測與證據索引。Codex 隔離 v1 自然語言實跑 Solo 與 Team 多次 wake，低量續用、近限預存",
+          "source": null,
+          "tests": []
+        },
+        {
+          "id": "#427 AC58.2",
+          "case": "Codex 實測階段轉換與同角色平行，僅一實例輪替並核對新舊 Session 關聯",
+          "verdict": "unknown",
+          "basis": "待外層交回同版逐案實測與證據索引。Codex 實測階段轉換與同角色平行，僅一實例輪替並核對新舊 Session 關聯",
+          "source": null,
+          "tests": []
+        },
+        {
+          "id": "#427 AC58.3",
+          "case": "Codex 實測雙向換端再切回，中斷重啟續原 Run 並核對交接版本、工作樹與 diff",
+          "verdict": "unknown",
+          "basis": "待外層交回同版逐案實測與證據索引。Codex 實測雙向換端再切回，中斷重啟續原 Run 並核對交接版本、工作樹與 diff",
+          "source": null,
+          "tests": []
+        },
+        {
+          "id": "#427 AC58.4",
+          "case": "Codex 可重現缺測、壓縮、交接損毀與重試時的輪替及恢復決策",
+          "verdict": "unknown",
+          "basis": "待外層交回同版逐案實測與證據索引。Codex 可重現缺測、壓縮、交接損毀與重試時的輪替及恢復決策",
+          "source": null,
+          "tests": []
+        },
+        {
+          "id": "#427 AC58.5",
+          "case": "Codex 注入失效 Skill、遺漏限制及重複工作，Eval 逐項識別",
+          "verdict": "unknown",
+          "basis": "待外層交回同版逐案實測與證據索引。Codex 注入失效 Skill、遺漏限制及重複工作，Eval 逐項識別",
+          "source": null,
+          "tests": []
+        },
+        {
+          "id": "#427 AC58.6",
+          "case": "Codex 去識別時間線分列實機與模擬，逐條 AC 對照用量、實際注入、Web 與 Eval",
+          "verdict": "unknown",
+          "basis": "待外層交回同版逐案實測與證據索引。Codex 去識別時間線分列實機與模擬，逐條 AC 對照用量、實際注入、Web 與 Eval",
+          "source": null,
+          "tests": []
+        },
+        {
+          "id": "#427 AC58.7",
+          "case": "Claude Code 隔離 v1 自然語言實跑 Solo 與 Team 多次 wake，低量續用、近限預存",
+          "verdict": "unknown",
+          "basis": "待外層交回同版逐案實測與證據索引。Claude Code 隔離 v1 自然語言實跑 Solo 與 Team 多次 wake，低量續用、近限預存",
+          "source": null,
+          "tests": []
+        },
+        {
+          "id": "#427 AC58.8",
+          "case": "Claude Code 實測階段轉換與同角色平行，僅一實例輪替並核對新舊 Session 關聯",
+          "verdict": "unknown",
+          "basis": "待外層交回同版逐案實測與證據索引。Claude Code 實測階段轉換與同角色平行，僅一實例輪替並核對新舊 Session 關聯",
+          "source": null,
+          "tests": []
+        },
+        {
+          "id": "#427 AC58.9",
+          "case": "Claude Code 實測雙向換端再切回，中斷重啟續原 Run 並核對交接版本、工作樹與 diff",
+          "verdict": "unknown",
+          "basis": "待外層交回同版逐案實測與證據索引。Claude Code 實測雙向換端再切回，中斷重啟續原 Run 並核對交接版本、工作樹與 diff",
+          "source": null,
+          "tests": []
+        },
+        {
+          "id": "#427 AC58.10",
+          "case": "Claude Code 可重現缺測、壓縮、交接損毀與重試時的輪替及恢復決策",
+          "verdict": "unknown",
+          "basis": "待外層交回同版逐案實測與證據索引。Claude Code 可重現缺測、壓縮、交接損毀與重試時的輪替及恢復決策",
+          "source": null,
+          "tests": []
+        },
+        {
+          "id": "#427 AC58.11",
+          "case": "Claude Code 注入失效 Skill、遺漏限制及重複工作，Eval 逐項識別",
+          "verdict": "unknown",
+          "basis": "待外層交回同版逐案實測與證據索引。Claude Code 注入失效 Skill、遺漏限制及重複工作，Eval 逐項識別",
+          "source": null,
+          "tests": []
+        },
+        {
+          "id": "#427 AC58.12",
+          "case": "Claude Code 去識別時間線分列實機與模擬，逐條 AC 對照用量、實際注入、Web 與 Eval",
+          "verdict": "unknown",
+          "basis": "待外層交回同版逐案實測與證據索引。Claude Code 去識別時間線分列實機與模擬，逐條 AC 對照用量、實際注入、Web 與 Eval",
+          "source": null,
+          "tests": []
+        }
+      ],
+      "evidence": [
+        "雙 Host 隔離實測，核對輸出與檔案",
+        "缺最終同版雙 Host 證據。66a/942 模擬與 623f 平行只支援分項。"
+      ],
+      "gap": "雙 Host 各 6 案缺同版時間線及逐案對帳。"
+    },
+    {
+      "index": 59,
+      "ref": "#427 AC59",
+      "aliases": [
+        "#427 AC59",
+        "#435 AC64"
+      ],
+      "baseline": "pass",
+      "verdict": "pass",
+      "cases": [
+        {
+          "id": "#427 AC59.1",
+          "case": "Solo 與 Team 依固定順序及格式組裝共用規則、適用 Persona 與穩定專案指引",
+          "verdict": "pass",
+          "basis": "427-prefix-fe9.json · 模擬接收端",
+          "source": "fe9627ab8504e2e0941de66a8879031804762a39",
+          "tests": [
+            "cache-eval.test.ts :: uses the same actual protocol prefix across dynamic workspace changes, solo=true",
+            "cache-eval.test.ts :: uses the same actual protocol prefix across dynamic workspace changes, solo=false"
+          ]
+        },
+        {
+          "id": "#427 AC59.2",
+          "case": "前綴組裝保留指令優先級、授權及 Runtime 訊息邊界",
+          "verdict": "pass",
+          "basis": "427-prefix-fe9.json · 模擬接收端",
+          "source": "fe9627ab8504e2e0941de66a8879031804762a39",
+          "tests": [
+            "cache-eval.test.ts :: withholds prefix evidence when the persona repeats the boundary heading, solo=true",
+            "cache-eval.test.ts :: withholds prefix evidence when the persona repeats the boundary heading, solo=false"
+          ]
+        },
+        {
+          "id": "#427 AC59.3",
+          "case": "時間、識別碼、實例路徑、當次 Skill、Memory、Checkpoint 與 Mailbox 置後",
+          "verdict": "pass",
+          "basis": "427-prefix-ea82.json · Solo、Team 各兩組樣本，核對兩個 Runtime 轉接器的欄位位元組位置及邊界。",
+          "source": "ea82358d3552f0dcc4cc7eaaf538bd9f96a4ed9b",
+          "tests": [
+            "cache-eval.test.ts :: uses the same actual protocol prefix across dynamic workspace changes, solo=true",
+            "cache-eval.test.ts :: uses the same actual protocol prefix across dynamic workspace changes, solo=false"
+          ]
+        },
+        {
+          "id": "#427 AC59.4",
+          "case": "Codex 相同有效設定僅改動態輸入時實送穩定段逐位元組相同",
+          "verdict": "pass",
+          "basis": "427-conflict-36c6.json · 兩次 Codex 審查者的動態段相異，747 bytes 固定段均於送出前逐位元組等於相同基準。",
+          "source": "36c6089f3a5ad78719d9e101c710bc2f28820e08",
+          "tests": [
+            "cache-eval.test.ts :: uses the same actual protocol prefix across dynamic workspace changes, solo=true",
+            "cache-eval.test.ts :: uses the same actual protocol prefix across dynamic workspace changes, solo=false"
+          ]
+        },
+        {
+          "id": "#427 AC59.5",
+          "case": "Claude Code 相同有效設定僅改動態輸入時實送穩定段逐位元組相同",
+          "verdict": "pass",
+          "basis": "427-mixed-36c6.json · Claude Code 兩實例使用不同動態段，三次開發者穩定段逐位元組等於同一公開基準。",
+          "source": "36c6089f3a5ad78719d9e101c710bc2f28820e08",
+          "tests": [
+            "cache-eval.test.ts :: uses the same actual protocol prefix across dynamic workspace changes, solo=true",
+            "cache-eval.test.ts :: uses the same actual protocol prefix across dynamic workspace changes, solo=false"
+          ]
+        },
+        {
+          "id": "#427 AC59.6",
+          "case": "規則、Persona、權限或來源變更立即反映，無失效殘留、擴權、跨任務洩漏或填充",
+          "verdict": "pass",
+          "basis": "427-prefix-fe9.json · 模擬接收端",
+          "source": "fe9627ab8504e2e0941de66a8879031804762a39",
+          "tests": [
+            "cache-eval.test.ts :: uses the same actual protocol prefix across dynamic workspace changes, solo=true",
+            "cache-eval.test.ts :: uses the same actual protocol prefix across dynamic workspace changes, solo=false",
+            "solo-run.test.ts :: solo pipeline: assemble per task a follow-up with persona: none continues session undefined: a persona's private memory does not outlive its selection (#376)",
+            "session-continuity.test.ts :: planSession drops a session whose grants changed, without a handoff, before anything else"
+          ]
+        }
+      ],
+      "evidence": [
+        "427-conflict-36c6.json 與 427-mixed-36c6.json 實送前比對兩種 Runtime。",
+        "固定段組裝及轉接器未改，resume 說明與當次驗證信屬動態內容。36c6 實送與 fe9/ea82 合成邊界分開採信。另驗 prefixEvidence。"
+      ],
+      "gap": ""
+    },
+    {
+      "index": 60,
+      "ref": "#427 AC60",
+      "aliases": [
+        "#427 AC60",
+        "#435 AC65"
+      ],
+      "baseline": "pass",
+      "verdict": "pass",
+      "cases": [
+        {
+          "id": "#427 AC60.1",
+          "case": "依 Run、實例、wake、call、attempt、Session、實際 Runtime 與模型追溯前綴",
+          "verdict": "pass",
+          "basis": "427-trace60-e202.json 與 427-trace60-codex-e202.json。e20270f 實包逐一對照 623f788 Claude Host 17 次與 b7822e2 Codex Host 9 次真實 call。按 attempt、call、wake 與實例關聯 Session 雜湊、前綴、Runtime、模型。舊版只取原事件，不用舊判讀。",
+          "source": "e20270fd98e9671e6bbec062ebd58886b53f3e44",
+          "tests": [
+            "session-history.test.ts :: separates the first rotated call from later calls on the same instance and tracks prefix changes",
+            "session-history.test.ts :: reports a runtime change only when both runtimes were observed",
+            "cache-eval.test.ts :: keeps duplicate prefix evidence but excludes distinct retry calls from single-call attribution"
+          ]
+        },
+        {
+          "id": "#427 AC60.2",
+          "case": "前綴紀錄含版本、長度、雜湊及變更原因且不含敏感正文",
+          "verdict": "pass",
+          "basis": "427-eval-748.json",
+          "source": "74873e8ca65d06934ce7699ef7ffc62938dd13f4",
+          "tests": [
+            "cache-eval.test.ts :: uses the same actual protocol prefix across dynamic workspace changes, solo=true",
+            "cache-eval.test.ts :: uses the same actual protocol prefix across dynamic workspace changes, solo=false",
+            "session-history.test.ts :: separates the first rotated call from later calls on the same instance and tracks prefix changes"
+          ]
+        },
+        {
+          "id": "#427 AC60.3",
+          "case": "Codex 實報輸入、快取讀寫與輸出逐欄標明定義、粒度及來源",
+          "verdict": "pass",
+          "basis": "427-perf-e202.json · Codex inspector 原始 turn.completed 含快取輸入 126173，讀取 99847、寫入 0、輸出 1777，與 session_result 的 26326 未快取輸入逐欄相符。",
+          "source": "e20270fd98e9671e6bbec062ebd58886b53f3e44",
+          "tests": [
+            "usage-normalize.test.ts :: normalizeUsage walks both measured threads through the real parser: deltas, baselines and the thread total",
+            "session-history.test.ts :: requires consistent per-attempt accounting for codex cache rates",
+            "web-run-overview.test.ts :: session history shows normalized usage and accounting separately for each attempt"
+          ]
+        },
+        {
+          "id": "#427 AC60.4",
+          "case": "Claude Code 實報輸入、快取讀寫與輸出逐欄標明定義、粒度及來源",
+          "verdict": "pass",
+          "basis": "427-worker-b501.json · Codex Host 的 Claude Code 協調者首次呼叫，result.usage 的未快取輸入 6、讀 148218、寫 83549、輸出 3816，對照 session_result 及 wake-metrics 一致。另見 427-usage-b501.json 的外層獨立樣本。",
+          "source": "b501e82a52c28f6cdd0eb2eb8dc2cda2a0fc3e25",
+          "tests": [
+            "usage-normalize.test.ts :: normalizeUsage passes Claude through without reading or writing a baseline",
+            "session-history.test.ts :: requires consistent per-attempt accounting for claude-code cache rates",
+            "web-run-overview.test.ts :: session history shows normalized usage and accounting separately for each attempt"
+          ]
+        },
+        {
+          "id": "#427 AC60.5",
+          "case": "依輸入是否含快取及累計或增量計量，重試保留真實消耗且重複事件不重算",
+          "verdict": "pass",
+          "basis": "427-eval-748.json",
+          "source": "74873e8ca65d06934ce7699ef7ffc62938dd13f4",
+          "tests": [
+            "usage-normalize.test.ts :: normalizeUsage walks both measured threads through the real parser: deltas, baselines and the thread total",
+            "usage-normalize.test.ts :: normalizeUsage passes Claude through without reading or writing a baseline",
+            "session-history.test.ts :: requires consistent per-attempt accounting for codex cache rates",
+            "session-history.test.ts :: requires consistent per-attempt accounting for claude-code cache rates",
+            "session-history.test.ts :: counts failed work, its retry and another instance once each despite identical usage and replays",
+            "cache-eval.test.ts :: weights hits by inclusive input and separates unknown and reset samples"
+          ]
+        },
+        {
+          "id": "#427 AC60.6",
+          "case": "相同前綴不推定命中，未觀測的供應商內部行為不作推論",
+          "verdict": "pass",
+          "basis": "427-eval-748.json",
+          "source": "74873e8ca65d06934ce7699ef7ffc62938dd13f4",
+          "tests": [
+            "cache-eval.test.ts :: uses the same actual protocol prefix across dynamic workspace changes, solo=true",
+            "cache-eval.test.ts :: weights hits by inclusive input and separates unknown and reset samples",
+            "session-history.test.ts :: separates the first rotated call from later calls on the same instance and tracks prefix changes"
+          ]
+        }
+      ],
+      "evidence": [
+        "427-worker-b501.json、427-perf-e202.json 及各案例的前綴、計量與去重證據。",
+        "usage-normalize.ts、session-history.ts 及計量轉接器未改。兩份 trace 由 e202 讀取，實報取 perf、worker，累計邊界見 checks。"
+      ],
+      "gap": ""
+    },
+    {
+      "index": 61,
+      "ref": "#427 AC61",
+      "aliases": [
+        "#427 AC61",
+        "#435 AC66"
+      ],
+      "baseline": "pass",
+      "verdict": "pass",
+      "cases": [
+        {
+          "id": "#427 AC61.1",
+          "case": "自然語言查最近十次 Run 命中率與輪替節省，按 Runtime、模型比較續用、新建、輪替首呼與後續",
+          "verdict": "pass",
+          "basis": "427-fork-fc2e.json · 兩端自然語言唯讀查詢。17 次實機紀錄對照重算為 4 次輪替，第 17 輪為輪替後續用，Web 及 Eval 相同。",
+          "source": "fc2e98ff44d78fc4b2af4d0dbfcf6a3535082271",
+          "tests": []
+        },
+        {
+          "id": "#427 AC61.2",
+          "case": "命中率以可對帳樣本快取讀取總量除以含快取輸入總量，列分子、分母、樣本數與覆蓋率",
+          "verdict": "pass",
+          "basis": "427-fork-fc2e.json · 雙端資料雜湊不變。Claude 發起端分組命中率按原用量重算，Codex 較早樣本保留未知。",
+          "source": "fc2e98ff44d78fc4b2af4d0dbfcf6a3535082271",
+          "tests": []
+        },
+        {
+          "id": "#427 AC61.3",
+          "case": "缺欄不補零，首呼難分列 unknown 並說明原因，無有效分母不計比率",
+          "verdict": "pass",
+          "basis": "427-fork-fc2e.json · 雙端資料雜湊不變。Claude 發起端分組命中率按原用量重算，Codex 較早樣本保留未知。",
+          "source": "fc2e98ff44d78fc4b2af4d0dbfcf6a3535082271",
+          "tests": []
+        },
+        {
+          "id": "#427 AC61.4",
+          "case": "視窗佔用、總輸入、快取讀寫與 Checkpoint 重載開銷分列",
+          "verdict": "pass",
+          "basis": "427-fork-fc2e.json · 雙端資料雜湊不變。Claude 發起端分組命中率按原用量重算，Codex 較早樣本保留未知。",
+          "source": "fc2e98ff44d78fc4b2af4d0dbfcf6a3535082271",
+          "tests": []
+        },
+        {
+          "id": "#427 AC61.5",
+          "case": "缺可比基準不推論節省，缺可靠計價依據不報金額",
+          "verdict": "pass",
+          "basis": "Codex Team 唯讀實測，見 427-codex-08b.json",
+          "source": "fc2e98ff44d78fc4b2af4d0dbfcf6a3535082271",
+          "tests": []
+        },
+        {
+          "id": "#427 AC61.6",
+          "case": "查詢不寫入、不派工且不啟動額外模型",
+          "verdict": "pass",
+          "basis": "427-fork-fc2e.json · 雙端資料雜湊不變。Claude 發起端分組命中率按原用量重算，Codex 較早樣本保留未知。",
+          "source": "fc2e98ff44d78fc4b2af4d0dbfcf6a3535082271",
+          "tests": []
+        }
+      ],
+      "evidence": [
+        "427-fork-fc2e.json · 雙端資料雜湊不變。Claude 發起端分組命中率按原用量重算，Codex 較早樣本保留未知。",
+        "cache-eval.ts 與唯讀查詢未改。重算 427-fork-fc2e.json 的 17 個 attempt 與 5 組完全一致，雙端快照前後相同，Codex 舊 Run 覆蓋不全。"
+      ],
+      "gap": ""
+    },
+    {
+      "index": 62,
+      "ref": "#427 AC62",
+      "aliases": [
+        "#427 AC62",
+        "#435 AC67"
+      ],
+      "baseline": "unknown",
+      "verdict": "unknown",
+      "cases": [
+        {
+          "id": "#427 AC62.1",
+          "case": "Codex 隔離 v1 同一候選版本實跑 Solo、Team 多次 wake、平行實例、續用與輪替",
+          "verdict": "unknown",
+          "basis": "待外層交回同版逐案實測與證據索引。Codex 隔離 v1 同一候選版本實跑 Solo、Team 多次 wake、平行實例、續用與輪替",
+          "source": null,
+          "tests": []
+        },
+        {
+          "id": "#427 AC62.2",
+          "case": "Codex 僅改動態內容時實送前綴可重現且授權不變",
+          "verdict": "unknown",
+          "basis": "待外層交回同版逐案實測與證據索引。Codex 僅改動態內容時實送前綴可重現且授權不變",
+          "source": null,
+          "tests": []
+        },
+        {
+          "id": "#427 AC62.3",
+          "case": "Codex 變更穩定規則或撤銷權限後實送內容與授權立即更新",
+          "verdict": "unknown",
+          "basis": "待外層交回同版逐案實測與證據索引。Codex 變更穩定規則或撤銷權限後實送內容與授權立即更新",
+          "source": null,
+          "tests": []
+        },
+        {
+          "id": "#427 AC62.4",
+          "case": "Codex 去識別前綴與 Session 時序對照 Runtime 原始用量，唯讀重算 Eval 不設命中率門檻",
+          "verdict": "unknown",
+          "basis": "待外層交回同版逐案實測與證據索引。Codex 去識別前綴與 Session 時序對照 Runtime 原始用量，唯讀重算 Eval 不設命中率門檻",
+          "source": null,
+          "tests": []
+        },
+        {
+          "id": "#427 AC62.5",
+          "case": "Codex 缺值、零分母或 Runtime 切換時分端計量並揭露缺口",
+          "verdict": "unknown",
+          "basis": "待外層交回同版逐案實測與證據索引。Codex 缺值、零分母或 Runtime 切換時分端計量並揭露缺口",
+          "source": null,
+          "tests": []
+        },
+        {
+          "id": "#427 AC62.6",
+          "case": "Codex 累計重設、重試與重複事件下真實用量不漏計或重算",
+          "verdict": "unknown",
+          "basis": "待外層交回同版逐案實測與證據索引。Codex 累計重設、重試與重複事件下真實用量不漏計或重算",
+          "source": null,
+          "tests": []
+        },
+        {
+          "id": "#427 AC62.7",
+          "case": "Claude Code 隔離 v1 同一候選版本實跑 Solo、Team 多次 wake、平行實例、續用與輪替",
+          "verdict": "unknown",
+          "basis": "待外層交回同版逐案實測與證據索引。Claude Code 隔離 v1 同一候選版本實跑 Solo、Team 多次 wake、平行實例、續用與輪替",
+          "source": null,
+          "tests": []
+        },
+        {
+          "id": "#427 AC62.8",
+          "case": "Claude Code 僅改動態內容時實送前綴可重現且授權不變",
+          "verdict": "unknown",
+          "basis": "待外層交回同版逐案實測與證據索引。Claude Code 僅改動態內容時實送前綴可重現且授權不變",
+          "source": null,
+          "tests": []
+        },
+        {
+          "id": "#427 AC62.9",
+          "case": "Claude Code 變更穩定規則或撤銷權限後實送內容與授權立即更新",
+          "verdict": "unknown",
+          "basis": "待外層交回同版逐案實測與證據索引。Claude Code 變更穩定規則或撤銷權限後實送內容與授權立即更新",
+          "source": null,
+          "tests": []
+        },
+        {
+          "id": "#427 AC62.10",
+          "case": "Claude Code 去識別前綴與 Session 時序對照 Runtime 原始用量，唯讀重算 Eval 不設命中率門檻",
+          "verdict": "unknown",
+          "basis": "待外層交回同版逐案實測與證據索引。Claude Code 去識別前綴與 Session 時序對照 Runtime 原始用量，唯讀重算 Eval 不設命中率門檻",
+          "source": null,
+          "tests": []
+        },
+        {
+          "id": "#427 AC62.11",
+          "case": "Claude Code 缺值、零分母或 Runtime 切換時分端計量並揭露缺口",
+          "verdict": "unknown",
+          "basis": "待外層交回同版逐案實測與證據索引。Claude Code 缺值、零分母或 Runtime 切換時分端計量並揭露缺口",
+          "source": null,
+          "tests": []
+        },
+        {
+          "id": "#427 AC62.12",
+          "case": "Claude Code 累計重設、重試與重複事件下真實用量不漏計或重算",
+          "verdict": "unknown",
+          "basis": "待外層交回同版逐案實測與證據索引。Claude Code 累計重設、重試與重複事件下真實用量不漏計或重算",
+          "source": null,
+          "tests": []
+        }
+      ],
+      "evidence": [
+        "雙 Host 隔離實測，核對輸出與檔案",
+        "缺同版全程雙 Host 實測。舊 36c6、623f、b501 與本地計量反例均不能代替。"
+      ],
+      "gap": "雙 Host 各 6 案缺同版實送、授權與用量對帳。"
+    },
+    {
+      "index": 74,
+      "ref": "#430 AC1",
+      "aliases": [
+        "#430 AC1"
+      ],
+      "baseline": "pass",
+      "verdict": "pass",
+      "cases": [
+        {
+          "id": "#430 AC1.1",
+          "case": "執行中 fixture 的回報狀態為執行中",
+          "verdict": "pass",
+          "basis": "五種任務狀態及無步驟案例，回報有根據的步驟數，不提供推測百分比。",
+          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
+        },
+        {
+          "id": "#430 AC1.2",
+          "case": "等待回答 fixture 的回報狀態為等待回答",
+          "verdict": "pass",
+          "basis": "五種任務狀態及無步驟案例，回報有根據的步驟數，不提供推測百分比。",
+          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
+        },
+        {
+          "id": "#430 AC1.3",
+          "case": "中斷 fixture 的回報狀態為中斷",
+          "verdict": "pass",
+          "basis": "五種任務狀態及無步驟案例，回報有根據的步驟數，不提供推測百分比。",
+          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
+        },
+        {
+          "id": "#430 AC1.4",
+          "case": "等待額度 fixture 的回報狀態為等待額度",
+          "verdict": "pass",
+          "basis": "五種任務狀態及無步驟案例，回報有根據的步驟數，不提供推測百分比。",
+          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
+        },
+        {
+          "id": "#430 AC1.5",
+          "case": "完成 fixture 的回報狀態為完成",
+          "verdict": "pass",
+          "basis": "五種任務狀態及無步驟案例，回報有根據的步驟數，不提供推測百分比。",
+          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
+        },
+        {
+          "id": "#430 AC1.6",
+          "case": "fixture 未提供完成比例時不捏造百分比",
+          "verdict": "pass",
+          "basis": "五種任務狀態及無步驟案例，回報有根據的步驟數，不提供推測百分比。",
+          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
+        }
+      ],
+      "evidence": [
+        "五種任務狀態及無步驟案例，回報有根據的步驟數，不提供推測百分比。",
+        "test/lyceum-skill-status.test.ts 30–85 行。狀態與步驟欄未改，現版另測 deriveDelivery。"
+      ],
+      "gap": ""
+    },
+    {
+      "index": 75,
+      "ref": "#430 AC2",
+      "aliases": [
+        "#430 AC2"
+      ],
+      "baseline": "pass",
+      "verdict": "pass",
+      "cases": [
+        {
+          "id": "#430 AC2.1",
+          "case": "實作完成但 needs_human_review 時不顯示可交付",
+          "verdict": "pass",
+          "basis": "待人工、未知驗證與拒絕交付皆阻擋，已完成 Pipeline 審查不會重送。",
+          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
+        },
+        {
+          "id": "#430 AC2.2",
+          "case": "實作完成但驗證結果未知時不顯示可交付",
+          "verdict": "pass",
+          "basis": "待人工、未知驗證與拒絕交付皆阻擋，已完成 Pipeline 審查不會重送。",
+          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
+        },
+        {
+          "id": "#430 AC2.3",
+          "case": "實作完成但必要 gate 拒絕時不顯示可交付",
+          "verdict": "pass",
+          "basis": "待人工、未知驗證與拒絕交付皆阻擋，已完成 Pipeline 審查不會重送。",
+          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
+        },
+        {
+          "id": "#430 AC2.4",
+          "case": "自動 Pipeline 已審查時不重複送審",
+          "verdict": "pass",
+          "basis": "待人工、未知驗證與拒絕交付皆阻擋，已完成 Pipeline 審查不會重送。",
+          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
+        }
+      ],
+      "evidence": [
+        "待人工、未知驗證與拒絕交付皆阻擋，已完成 Pipeline 審查不會重送。",
+        "test/lyceum-skill-status.test.ts 114–159 行及 delivery-status.test.ts。人工、缺驗證及審查阻擋路徑未改。"
+      ],
+      "gap": ""
+    },
+    {
+      "index": 76,
+      "ref": "#430 AC3",
+      "aliases": [
+        "#430 AC3"
+      ],
+      "baseline": "pass",
+      "verdict": "pass",
+      "cases": [
+        {
+          "id": "#430 AC3.1",
+          "case": "同一 Home、專案與 Run ID 在內部介面、Skill 和 Web 的查詢結果一致",
+          "verdict": "pass",
+          "basis": "430-filter-d9e.json",
+          "source": "d9e6908eaa5a94374f2e7cfc71b6f6dc86dcd6b6",
+          "tests": [
+            "lyceum-skill-status.test.ts :: status web-check (C-AC3, C-L4) finds the same run in the real web server and links to its mode",
+            "lyceum-skill-status.test.ts :: status web-check (C-AC3, C-L4) after each update of the same run, the next query matches a fresh web snapshot and lists no unverified pull request (#430 AC4)"
+          ]
+        },
+        {
+          "id": "#430 AC3.2",
+          "case": "Home 不同導致查無任務時提供可操作的 Home 核對步驟",
+          "verdict": "pass",
+          "basis": "430-filter-d9e.json",
+          "source": "d9e6908eaa5a94374f2e7cfc71b6f6dc86dcd6b6",
+          "tests": [
+            "lyceum-skill-status.test.ts :: status web-check (C-AC3, C-L4) another home: gives no address of this run and says how to open the right one"
+          ]
+        },
+        {
+          "id": "#430 AC3.3",
+          "case": "模式篩選隱藏任務時提供調整篩選的步驟",
+          "verdict": "pass",
+          "basis": "430-filter-d9e.json",
+          "source": "d9e6908eaa5a94374f2e7cfc71b6f6dc86dcd6b6",
+          "tests": [
+            "lyceum-skill-status.test.ts :: status web-check (C-AC3, C-L4) finds the same run in the real web server and links to its mode"
+          ]
+        }
+      ],
+      "evidence": [
+        "[隔離 Chrome 實測](430-filter-d9e.json) 同一專案與任務在 Team 顯示找不到，依 Skill 指引切到 Solo 後顯示第三輪可交付，與內部狀態一致。不同 Home 的提示另以隔離測試核對。",
+        "430-filter-d9e.json 不在授權讀取範圍，僅使用 427-acceptance.json 保存的逐案 Chrome 結果與測試索引。status.mjs web-check、Web 篩選與 Core status.ts 未改。"
+      ],
+      "gap": ""
+    },
+    {
+      "index": 77,
+      "ref": "#430 AC4",
+      "aliases": [
+        "#430 AC4"
+      ],
+      "baseline": "pass",
+      "verdict": "pass",
+      "cases": [
+        {
+          "id": "#430 AC4.1",
+          "case": "Web 續作後首次 Skill 查詢顯示原 Run ID 與最新結果",
+          "verdict": "pass",
+          "basis": "427-web-748.json",
+          "source": "74873e8ca65d06934ce7699ef7ffc62938dd13f4",
+          "tests": [
+            "lyceum-skill-status.test.ts :: status web-check (C-AC3, C-L4) after each update of the same run, the next query matches a fresh web snapshot and lists no unverified pull request (#430 AC4)",
+            "lyceum-skill-status.test.ts :: status show: results come only from the report (C-AC4, C-AC5, C-L4) shows the same id and the latest result after the run was resumed elsewhere"
+          ]
+        },
+        {
+          "id": "#430 AC4.2",
+          "case": "不存在的 PR 不列為成果",
+          "verdict": "pass",
+          "basis": "僅在 result.md 宣稱的 PR #999 未出現在輸出，成果不含 pull_request，且明列為未回報。",
+          "source": "74873e8ca65d06934ce7699ef7ffc62938dd13f4",
+          "tests": [
+            "lyceum-skill-status.test.ts :: status show: results come only from the report (C-AC4, C-AC5, C-L4) does not list a pull request or link that only the agent's text claims",
+            "lyceum-skill-status.test.ts :: status web-check (C-AC3, C-L4) after each update of the same run, the next query matches a fresh web snapshot and lists no unverified pull request (#430 AC4)"
+          ]
+        },
+        {
+          "id": "#430 AC4.3",
+          "case": "未驗證的網址不列為成果",
+          "verdict": "pass",
+          "basis": "未驗證的 pr_url 指向 pull/404 時不列為 PR 成果，驗證文字中的 CI 網址也未出現在輸出。",
+          "source": "74873e8ca65d06934ce7699ef7ffc62938dd13f4",
+          "tests": [
+            "lyceum-skill-status.test.ts :: status show: results come only from the report (C-AC4, C-AC5, C-L4) does not promote an unverified URL to a result",
+            "lyceum-skill-status.test.ts :: status show: results come only from the report (C-AC4, C-AC5, C-L4) does not list a pull request or link that only the agent's text claims"
+          ]
+        }
+      ],
+      "evidence": [
+        "[Web 追問與查詢](427-web-748.json) 3d481a4 Web 追問後首次查詢與 74873e8 重查均為同 ID 第三輪、2.5、npm test，未將未知 PR 算作成果。",
+        "3d481a4 首查，74873e8 重查相同 ID 及 double(1.25)=2.5。status.mjs 成果過濾與 Web 未改，歷史 PATH 未偵測 Codex。"
+      ],
+      "gap": ""
+    },
+    {
+      "index": 78,
+      "ref": "#430 AC5",
+      "aliases": [
+        "#430 AC5"
+      ],
+      "baseline": "pass",
+      "verdict": "pass",
+      "cases": [
+        {
+          "id": "#430 AC5.1",
+          "case": "未配置 Pipeline 時能辨識可用的獨立 reviewer",
+          "verdict": "pass",
+          "basis": "未設 Pipeline 時辨識獨立審查者，授權後同 Run 送審並核對 gate 及缺口。只顯示有證據的步驟、用量、分支與已驗證 PR。",
+          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
+        },
+        {
+          "id": "#430 AC5.2",
+          "case": "無 Pipeline 時僅在獲授權後於原 Run 送審",
+          "verdict": "pass",
+          "basis": "未設 Pipeline 時辨識獨立審查者，授權後同 Run 送審並核對 gate 及缺口。只顯示有證據的步驟、用量、分支與已驗證 PR。",
+          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
+        },
+        {
+          "id": "#430 AC5.3",
+          "case": "獨立送審後核對 gate 結果",
+          "verdict": "pass",
+          "basis": "未設 Pipeline 時辨識獨立審查者，授權後同 Run 送審並核對 gate 及缺口。只顯示有證據的步驟、用量、分支與已驗證 PR。",
+          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
+        },
+        {
+          "id": "#430 AC5.4",
+          "case": "缺少獨立送審條件時列出具體阻塞原因",
+          "verdict": "pass",
+          "basis": "未設 Pipeline 時辨識獨立審查者，授權後同 Run 送審並核對 gate 及缺口。只顯示有證據的步驟、用量、分支與已驗證 PR。",
+          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
+        },
+        {
+          "id": "#430 AC5.5",
+          "case": "顯示有證據支持的步驟與用量",
+          "verdict": "pass",
+          "basis": "未設 Pipeline 時辨識獨立審查者，授權後同 Run 送審並核對 gate 及缺口。只顯示有證據的步驟、用量、分支與已驗證 PR。",
+          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
+        },
+        {
+          "id": "#430 AC5.6",
+          "case": "顯示有證據支持的分支與 PR",
+          "verdict": "pass",
+          "basis": "未設 Pipeline 時辨識獨立審查者，授權後同 Run 送審並核對 gate 及缺口。只顯示有證據的步驟、用量、分支與已驗證 PR。",
+          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
+        }
+      ],
+      "evidence": [
+        "未設 Pipeline 時辨識獨立審查者，授權後同 Run 送審並核對 gate 及缺口。只顯示有證據的步驟、用量、分支與已驗證 PR。",
+        "test/lyceum-skill-status.test.ts 與 src/delivery-status.ts。無 Pipeline 的審查資格與證據顯示未改。新增 partial 對帳另要求原 Pipeline，見 55。"
+      ],
+      "gap": ""
+    },
+    {
+      "index": 89,
+      "ref": "#433 AC1",
+      "aliases": [
+        "#433 AC1"
+      ],
+      "baseline": "pass",
+      "verdict": "pass",
+      "cases": [
+        {
+          "id": "#433 AC1.1",
+          "case": "run 成功時 stdout 可解析為單一 JSON",
+          "verdict": "pass",
+          "basis": "啟動與續作完整 stdout 解析成單一 JSON，核對五項欄位及 status 的 ID。",
+          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
+        },
+        {
+          "id": "#433 AC1.2",
+          "case": "run 回執含 project、run_id、mode、agent、state",
+          "verdict": "pass",
+          "basis": "啟動與續作完整 stdout 解析成單一 JSON，核對五項欄位及 status 的 ID。",
+          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
+        },
+        {
+          "id": "#433 AC1.3",
+          "case": "run 回執的 run_id 可由 status 查到",
+          "verdict": "pass",
+          "basis": "啟動與續作完整 stdout 解析成單一 JSON，核對五項欄位及 status 的 ID。",
+          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
+        },
+        {
+          "id": "#433 AC1.4",
+          "case": "resume 成功時 stdout 可解析為單一 JSON",
+          "verdict": "pass",
+          "basis": "啟動與續作完整 stdout 解析成單一 JSON，核對五項欄位及 status 的 ID。",
+          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
+        },
+        {
+          "id": "#433 AC1.5",
+          "case": "resume 回執含 project、run_id、mode、agent、state",
+          "verdict": "pass",
+          "basis": "啟動與續作完整 stdout 解析成單一 JSON，核對五項欄位及 status 的 ID。",
+          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
+        },
+        {
+          "id": "#433 AC1.6",
+          "case": "resume 回執的 run_id 可由 status 查到",
+          "verdict": "pass",
+          "basis": "啟動與續作完整 stdout 解析成單一 JSON，核對五項欄位及 status 的 ID。",
+          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
+        }
+      ],
+      "evidence": [
+        "啟動與續作完整 stdout 解析成單一 JSON，核對五項欄位及 status 的 ID。",
+        "test/detach.test.ts:151,196。src/detach.ts 回執格式與狀態查詢未改。launch.mjs 僅另接明示 local-receipt 的續作。"
+      ],
+      "gap": ""
+    },
+    {
+      "index": 90,
+      "ref": "#433 AC2",
+      "aliases": [
+        "#433 AC2"
+      ],
+      "baseline": "pass",
+      "verdict": "pass",
+      "cases": [
+        {
+          "id": "#433 AC2.1",
+          "case": "父行程結束後背景工作仍存活",
+          "verdict": "pass",
+          "basis": "父行程退出後仍存活，區分失敗、鎖衝突、取消及啟動不明。",
+          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
+        },
+        {
+          "id": "#433 AC2.2",
+          "case": "可辨識失敗且不誤報完成",
+          "verdict": "pass",
+          "basis": "父行程退出後仍存活，區分失敗、鎖衝突、取消及啟動不明。",
+          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
+        },
+        {
+          "id": "#433 AC2.3",
+          "case": "可辨識鎖衝突且不誤報完成",
+          "verdict": "pass",
+          "basis": "父行程退出後仍存活，區分失敗、鎖衝突、取消及啟動不明。",
+          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
+        },
+        {
+          "id": "#433 AC2.4",
+          "case": "可辨識取消且不誤報完成",
+          "verdict": "pass",
+          "basis": "父行程退出後仍存活，區分失敗、鎖衝突、取消及啟動不明。",
+          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
+        },
+        {
+          "id": "#433 AC2.5",
+          "case": "可辨識啟動結果不明且不誤報完成",
+          "verdict": "pass",
+          "basis": "父行程退出後仍存活，區分失敗、鎖衝突、取消及啟動不明。",
+          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
+        }
+      ],
+      "evidence": [
+        "父行程退出後仍存活，區分失敗、鎖衝突、取消及啟動不明。",
+        "test/detach.test.ts:21–58,151。啟動鎖、脫離父行程及回執判別未改。另測 process-runner 子程序取消。"
+      ],
+      "gap": ""
+    },
+    {
+      "index": 91,
+      "ref": "#433 AC3",
+      "aliases": [
+        "#433 AC3"
+      ],
+      "baseline": "pass",
+      "verdict": "pass",
+      "cases": [
+        {
+          "id": "#433 AC3.1",
+          "case": "平行啟動時各回執對應原請求且不重複執行",
+          "verdict": "pass",
+          "basis": "平行回查比對各自 ID，遺失回執不重送，續作保留 ID。",
+          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
+        },
+        {
+          "id": "#433 AC3.2",
+          "case": "遺失回執後回查可對應正確 Run 且不重複執行",
+          "verdict": "pass",
+          "basis": "平行回查比對各自 ID，遺失回執不重送，續作保留 ID。",
+          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
+        },
+        {
+          "id": "#433 AC3.3",
+          "case": "resume 成功後仍使用原 Run ID",
+          "verdict": "pass",
+          "basis": "平行回查比對各自 ID，遺失回執不重送，續作保留 ID。",
+          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
+        }
+      ],
+      "evidence": [
+        "平行回查比對各自 ID，遺失回執不重送，續作保留 ID。",
+        "test/lyceum-skill-launch.test.ts:51,100,133 及 detach.test.ts:151,196。一般啟動與回查 ID 未改。特殊逾時收據另列 55。"
+      ],
+      "gap": ""
+    },
+    {
+      "index": 92,
+      "ref": "#434 AC1",
+      "aliases": [
+        "#434 AC1"
+      ],
+      "baseline": "pass",
+      "verdict": "pass",
+      "cases": [
+        {
+          "id": "#434 AC1.1",
+          "case": "同一執行中 fixture 在內部 JSON、Skill 與 Web 均顯示執行中",
+          "verdict": "pass",
+          "basis": "以同批 fixture 驗證六種 Core 判定、Skill 原樣回傳及 Web 標籤、下一步。",
+          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
+        },
+        {
+          "id": "#434 AC1.2",
+          "case": "同一等待 fixture 在內部 JSON、Skill 與 Web 均顯示等待",
+          "verdict": "pass",
+          "basis": "以同批 fixture 驗證六種 Core 判定、Skill 原樣回傳及 Web 標籤、下一步。",
+          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
+        },
+        {
+          "id": "#434 AC1.3",
+          "case": "同一阻塞 fixture 在內部 JSON、Skill 與 Web 均顯示阻塞",
+          "verdict": "pass",
+          "basis": "以同批 fixture 驗證六種 Core 判定、Skill 原樣回傳及 Web 標籤、下一步。",
+          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
+        },
+        {
+          "id": "#434 AC1.4",
+          "case": "同一審查 fixture 在內部 JSON、Skill 與 Web 均顯示審查",
+          "verdict": "pass",
+          "basis": "以同批 fixture 驗證六種 Core 判定、Skill 原樣回傳及 Web 標籤、下一步。",
+          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
+        },
+        {
+          "id": "#434 AC1.5",
+          "case": "同一可交付 fixture 在內部 JSON、Skill 與 Web 均顯示可交付",
+          "verdict": "pass",
+          "basis": "以同批 fixture 驗證六種 Core 判定、Skill 原樣回傳及 Web 標籤、下一步。",
+          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
+        },
+        {
+          "id": "#434 AC1.6",
+          "case": "同一停止 fixture 在內部 JSON、Skill 與 Web 均顯示停止",
+          "verdict": "pass",
+          "basis": "以同批 fixture 驗證六種 Core 判定、Skill 原樣回傳及 Web 標籤、下一步。",
+          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
+        }
+      ],
+      "evidence": [
+        "以同批 fixture 驗證六種 Core 判定、Skill 原樣回傳及 Web 標籤、下一步。",
+        "test/delivery-status.test.ts:33 及 lyceum-skill-status.test.ts。Core 與 Web 未改，現版 Skill 純函式覆蓋六狀態，未重跑整合。"
+      ],
+      "gap": ""
+    },
+    {
+      "index": 93,
+      "ref": "#434 AC2",
+      "aliases": [
+        "#434 AC2"
+      ],
+      "baseline": "pass",
+      "verdict": "pass",
+      "cases": [
+        {
+          "id": "#434 AC2.1",
+          "case": "completed 但待人工審查時顯示待審且不可交付",
+          "verdict": "pass",
+          "basis": "427-gate-83a7.json · 兩端唯讀查詢及回執對照，前後雜湊一致。",
+          "source": "83a79d8bcfc3605f2651235e2db395eb19aea4cd",
+          "tests": []
+        },
+        {
+          "id": "#434 AC2.2",
+          "case": "驗證失敗時不判為可交付",
+          "verdict": "pass",
+          "basis": "427-gate-83a7.json · 兩端唯讀查詢及回執對照，前後雜湊一致。",
+          "source": "83a79d8bcfc3605f2651235e2db395eb19aea4cd",
+          "tests": []
+        },
+        {
+          "id": "#434 AC2.3",
+          "case": "缺少必要證據時不判為通過",
+          "verdict": "pass",
+          "basis": "427-gate-83a7.json · 兩端唯讀查詢及回執對照，前後雜湊一致。",
+          "source": "83a79d8bcfc3605f2651235e2db395eb19aea4cd",
+          "tests": []
+        },
+        {
+          "id": "#434 AC2.4",
+          "case": "舊 head 的審查結果不算作目前 head 通過",
+          "verdict": "pass",
+          "basis": "427-gate-83a7.json · 兩端唯讀查詢及回執對照，前後雜湊一致。",
+          "source": "83a79d8bcfc3605f2651235e2db395eb19aea4cd",
+          "tests": []
+        },
+        {
+          "id": "#434 AC2.5",
+          "case": "審查超限時顯示超限且不誤報通過",
+          "verdict": "pass",
+          "basis": "427-gate-83a7.json · 兩端唯讀查詢及回執對照，前後雜湊一致。",
+          "source": "83a79d8bcfc3605f2651235e2db395eb19aea4cd",
+          "tests": []
+        },
+        {
+          "id": "#434 AC2.6",
+          "case": "未要求獨立審查時不因缺少該審查而阻塞",
+          "verdict": "pass",
+          "basis": "427-gate-83a7.json · 雙端實機對照 show 與 gate，兩端均識別非必要且未通過的獨立 gate。",
+          "source": "83a79d8bcfc3605f2651235e2db395eb19aea4cd",
+          "tests": []
+        }
+      ],
+      "evidence": [
+        "427-gate-83a7.json · 兩端唯讀查詢及回執對照，前後雜湊一致。",
+        "test/delivery-status.test.ts:117–189,261。83a79d8 核對兩端既有資料的可選 gate，現版另測舊 head、缺驗證、人工及超限。"
+      ],
+      "gap": ""
+    },
+    {
+      "index": 94,
+      "ref": "#434 AC3",
+      "aliases": [
+        "#434 AC3"
+      ],
+      "baseline": "pass",
+      "verdict": "pass",
+      "cases": [
+        {
+          "id": "#434 AC3.1",
+          "case": "狀態回報附具體原因與可執行的下一步",
+          "verdict": "pass",
+          "basis": "核對查詢呼叫清單、狀態原因、可執行下一步及未知 gate 阻擋。",
+          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
+        },
+        {
+          "id": "#434 AC3.2",
+          "case": "缺少資料時不推算為通過",
+          "verdict": "pass",
+          "basis": "核對查詢呼叫清單、狀態原因、可執行下一步及未知 gate 阻擋。",
+          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
+        },
+        {
+          "id": "#434 AC3.3",
+          "case": "查詢狀態不觸發 Runtime",
+          "verdict": "pass",
+          "basis": "核對查詢呼叫清單、狀態原因、可執行下一步及未知 gate 阻擋。",
+          "source": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
+          "tests": []
+        }
+      ],
+      "evidence": [
+        "核對查詢呼叫清單、狀態原因、可執行下一步及未知 gate 阻擋。",
+        "test/delivery-status.test.ts:33,38,391 及 lyceum-skill-status.test.ts。原因、下一步與唯讀查詢未改，另測缺證阻擋。"
+      ],
+      "gap": ""
+    },
+    {
+      "index": 95,
+      "ref": "#434 AC4",
+      "aliases": [
+        "#434 AC4"
+      ],
+      "baseline": "pass",
+      "verdict": "pass",
+      "cases": [
+        {
+          "id": "#434 AC4.1",
+          "case": "v1 自建 Run 在 Skill 與內部狀態顯示一致",
+          "verdict": "pass",
+          "basis": "427-web-d9e.json",
+          "source": "d9e6908eaa5a94374f2e7cfc71b6f6dc86dcd6b6",
+          "tests": [
+            "lyceum-skill-status.test.ts :: status web-check (C-AC3, C-L4) after each update of the same run, the next query matches a fresh web snapshot and lists no unverified pull request (#430 AC4)",
+            "lyceum-skill-status.test.ts :: status show: never deliverable without complete evidence (C-AC2, C-L3) uses the CLI's own delivery unchanged and does not ask the gate again"
+          ]
+        },
+        {
+          "id": "#434 AC4.2",
+          "case": "v1 自建 Run 的 Web 歷史檢視與內部狀態一致",
+          "verdict": "pass",
+          "basis": "427-web-d9e.json",
+          "source": "d9e6908eaa5a94374f2e7cfc71b6f6dc86dcd6b6",
+          "tests": [
+            "lyceum-skill-status.test.ts :: status web-check (C-AC3, C-L4) after each update of the same run, the next query matches a fresh web snapshot and lists no unverified pull request (#430 AC4)"
+          ]
+        }
+      ],
+      "evidence": [
+        "[Codex Solo 查詢](427-web-d9e.json) 第三輪的原 ID、完成狀態、審查及交付與內部介面及 Web 一致。隔離 PATH 未偵測到 Runtime，唯讀查詢成功。未重新啟動任務。",
+        "僅按凍結 condition 核對 v1 自建資料。d9e 同 Home、ID 及第三輪歷史，Core、Web 與 show 未改，隔離 PATH 未偵測 Runtime。"
+      ],
+      "gap": ""
+    }
+  ],
+  "counts": {
+    "rows": {
+      "pass": 19,
+      "unknown": 3
+    },
+    "cases": {
+      "pass": 100,
+      "unknown": 25
+    }
+  },
+  "baseline": "b501e82a52c28f6cdd0eb2eb8dc2cda2a0fc3e25",
+  "candidate": "991ba4bad84401cbfa144ca6068a03eade95a729",
+  "sources": {
+    "427-audit-b501.json": {
+      "sha256": "67febb4478e86f89c1d076dbe1dc88f6bc6cccb9c5c33dbe12b41dd72d4311b7",
+      "revision": "b501e82a52c28f6cdd0eb2eb8dc2cda2a0fc3e25"
+    },
+    "427-codex-08b.json": {
+      "sha256": "0a2a92b955d126643d98d79499a80fe4a85095a37f56bbfb6bd30ddba9d506bc",
+      "revision": "08b98a294f214f51bc0ff9e2ffc10812bea18244"
+    },
+    "427-conflict-36c6.json": {
+      "sha256": "5e29a82e113f623fb53f4c706a703c4ea8de660c2ab3c53e4521cdd983790606",
+      "revision": "36c6089f3a5ad78719d9e101c710bc2f28820e08"
+    },
+    "427-eval-748.json": {
+      "sha256": "b12cf3ef71e89699b6b7e9b180ad807e8cd2547392bf1c1c122c22c4fac92601",
+      "revision": "74873e8ca65d06934ce7699ef7ffc62938dd13f4"
+    },
+    "427-f8-prefix-storage.json": {
+      "sha256": "0ce0c44f8c01c3925881ff5fcc5297463046c956969d302c0c9c73049b7e6689",
+      "revision": "f8b7cff0b5219d07f9d2d7ba1582e03504b1ccbe"
+    },
+    "427-fork-fc2e.json": {
+      "sha256": "73d1f0b68cdf3cb5669a45176fc3092d396b9af633932184596e95d2770f9aa1",
+      "revision": "fc2e98ff44d78fc4b2af4d0dbfcf6a3535082271"
+    },
+    "427-gate-83a7.json": {
+      "sha256": "357487beedcc1ac0f797e8f6314819dd7f25da53d219e588f214f78ee9eed419",
+      "revision": "83a79d8bcfc3605f2651235e2db395eb19aea4cd"
+    },
+    "427-mixed-36c6.json": {
+      "sha256": "d1c800bea3a1bfb4308fe3555c8d3763b1bea3522960c7d0c3964bd21a629ba4",
+      "revision": "36c6089f3a5ad78719d9e101c710bc2f28820e08"
+    },
+    "427-perf-e202.json": {
+      "sha256": "a1b3d6ea5b5ac1ced2de550f1901c27c5fcc5b201ffa6b13d12d1d8ca26cd233",
+      "revision": "e20270fd98e9671e6bbec062ebd58886b53f3e44"
+    },
+    "427-prefix-ea82.json": {
+      "sha256": "0d130367d1c5223bbabe01a93f24a5ae4b6d9235a42e712229e09e90fb737b9c",
+      "revision": "ea82358d3552f0dcc4cc7eaaf538bd9f96a4ed9b"
+    },
+    "427-prefix-fe9.json": {
+      "sha256": "d2668dd1393f034e69b1477186f5c7611770582587cb957ae589c9d7f528c4a5",
+      "revision": "fe9627ab8504e2e0941de66a8879031804762a39"
+    },
+    "427-query-b61fac8.json": {
+      "sha256": "be10fd35e0adc430511d6a3b1c22365190e9c026ceea9d6feafb62469c979d3d",
+      "revision": "b61fac8e7baf26985a1fb1a20d8a80cddc1bb227"
+    },
+    "427-recovery-942.json": {
+      "sha256": "4c4f04144ec2268b39d6fea7ec37f3e7482d034e36305e3fd022481353f8b1d8",
+      "revision": "942e3a5444598bf450e5af11a70f5d7899c4effb"
+    },
+    "427-regression-b501.json": {
+      "sha256": "54ef786b50cfefdf7bbee9477cf81ce5216b6f68c0ebd5fcef518ebeb11dbc88",
+      "revision": "b501e82a52c28f6cdd0eb2eb8dc2cda2a0fc3e25"
+    },
+    "427-semantics-2c8.json": {
+      "sha256": "21900928ea63a3f1f72d9e6bd97e852c37e030ef1bbcb49f2671188dcfdf4236",
+      "revision": "2c80a6d3d86c6ab7704e561c295a4ed04c4068ee"
+    },
+    "427-session-66a.json": {
+      "sha256": "764b7f6f12e94b71103f489a0b6f2d4e876326c510bde0878b2af1266921c8b4",
+      "revision": "66a9dae20b9ffe02756f7d27cb16d626b68d4b0a"
+    },
+    "427-solo-e202.json": {
+      "sha256": "007d3c9854cdc7072d13482854743b3bc345be87fe26f0cb42532d1084af940d",
+      "revision": "e20270fd98e9671e6bbec062ebd58886b53f3e44"
+    },
+    "427-timeouts-b501.json": {
+      "sha256": "5e34d4f5c22d8a8a194ffc5bd35bd4afaecdb12b6f9351e71d8966605a6a1472",
+      "revision": "b501e82a52c28f6cdd0eb2eb8dc2cda2a0fc3e25"
+    },
+    "427-trace60-codex-e202.json": {
+      "sha256": "06dd9dc6d56ac08a1f9c2777b4314499950443193725ac158fde88080c5848f6",
+      "revision": "b7822e2ff102b49b39d4e3aafcd8208e007c72ba",
+      "reader": "e20270fd98e9671e6bbec062ebd58886b53f3e44"
+    },
+    "427-trace60-e202.json": {
+      "sha256": "50e284f5de282d1acfe11c3dbdc70a2e4592ce529216b0a69c2024a2b84957b3",
+      "revision": "623f78888ea133cf770e53c942ffed589097d89f",
+      "reader": "e20270fd98e9671e6bbec062ebd58886b53f3e44"
+    },
+    "427-usage-3fd.json": {
+      "sha256": "f8d039de66ca81b5766f61cc0d941499724d3f952723110a98ce73e34a8cab8e",
+      "revision": "3fdd0769746db2a7d4e2ba71d481ac98fbe35f03"
+    },
+    "427-usage-b501.json": {
+      "sha256": "7f34c4cb8c1bcb06c9ca09b640f59b14c36a41321da42fe878e3ca32c075031b",
+      "revision": "b501e82a52c28f6cdd0eb2eb8dc2cda2a0fc3e25"
+    },
+    "427-waves-623f.json": {
+      "sha256": "10f7a8cf5ad3d8b6ee0bcc1932cbfefcef760df4ef60dc92ffcc78983e67427b",
+      "revision": "623f78888ea133cf770e53c942ffed589097d89f"
+    },
+    "427-web-748.json": {
+      "sha256": "be7a96879b9204156256bbe999cead47abb01b6b194e793d2bf083aea035f594",
+      "revision": "74873e8ca65d06934ce7699ef7ffc62938dd13f4"
+    },
+    "427-web-d9e.json": {
+      "sha256": "42a795b04333f2794c0b10e0801dec7c09bde3d4a1f0147d666126222a26c8f8",
+      "revision": "d9e6908eaa5a94374f2e7cfc71b6f6dc86dcd6b6"
+    },
+    "427-worker-b501.json": {
+      "sha256": "b4cf63d08de9ee71a3924d522b9512ed10307f7e214372948079ccc1ba4e91d2",
+      "revision": "b501e82a52c28f6cdd0eb2eb8dc2cda2a0fc3e25"
+    }
+  },
+  "policy": "依 427-frozen.md 項次及 427-acceptance.json ref 去重。pass 僅沿用 b501 已驗且差異未改變該行為的子案。tests 為歷史矩陣索引，未在此重跑。未知不計新增，新增完整 AC 0。全案仍待同版回歸、實包與雙 Host。審查狀態依交接，未另審舊修正。",
+  "checks": [
+    "git diff --stat b501e82 991ba4b 共 10 檔，產品限 src/{timeout-receipt,schema,process-runner}.ts，另有兩份命令文件、resume.md 及四測試。git diff --check 通過，git diff 991ba4b 924ad3f 無差異。正值計時器與既有一般查詢、派工不變。",
+    "427-regression-b501.json 5666 pass / 0 fail / 1 Linux pending。monitor.json 的 51942048443 僅 b501。此樹無 node_modules 或 vitest，991 回歸由外層進行中，未重跑。",
+    "Node v22.23.4，以下皆 node --experimental-strip-types --input-type=module，stdin 直接 import 工作樹源碼，assert 成功 exit 0，無巢狀 Host。",
+    "skills/lyceum/scripts/status.mjs deriveDelivery 11 案。running、waiting_answer、quota_wait、interrupted、gate_passed、needs_human_review、review_exhausted、outcome_unverified、preflight_unknown、verification_unknown、pipeline_review_running 均符合預期。未操作 UI。",
+    "src/usage-normalize.ts normalizeUsage 累計 16/5 減 10/3 得 6/2，重設、過期、跨 thread 均空，signal 終止無新 baseline。",
+    "src/cache-eval.ts cacheEval(427-fork-fc2e.json history.timeline) 與 history.cache 去掉 evidence 後 deepEqual。Claude fresh 530242/768289、resume 2486792/2574909、rotation 892889/1232510、post_rotation 455292/471622，Codex fresh 189945/250481。多 call、缺欄、零分母、未知 phase 均 null。prefixEvidence 動態變更相等、固定段變更不等、重複邊界 null。36c6 誤載問題不採為 Skill 選擇通過。",
+    "Python 逐筆核對 trace60 26 筆 totalInput，waves 11 筆 call SHA256 與 trace60-e202 前 11 筆相同，fork 17 筆按 attempt 對應用量一致，其中兩筆排序互換。詳 usage。"
+  ],
+  "recovery": {
+    "baseline": "427-solo-e202.json 首輪無暫存回覆一次本機收據只適用舊案。427-timeouts-b501.json 兩案 timeout_unconfirmed，保留失敗。",
+    "revision": "085ae58 + 2bc59a3，Run 20261226T114756820Z-69fb8a20e80236c9d055e6c01d2c8a33 已審兩次。",
+    "implementation": "src/timeout-receipt.ts:119–275 限定三次額度後一次逾時或首輪 partial，查 claim、事件、樹及 Codex reported-only 工具紀錄。partial 綁原始位元組 SHA256、64 KiB 上限、原驗證命令和獨立 reviewer。先以 journal 去重送純驗證再退原信。test/timeout-receipt.test.ts 有拒絕缺鏈、變更、越界和重送案例，待 991 結果。",
+    "external": [
+      "AC35/43 20261226T104848425Z-95193f29e28c18a7d711247f78651d6d，168dc30 與 3b09df0 同樹不足以證實無外部操作。工具不可觀測，保持阻擋，不恢復或繞過。請回傳既有去識別阻擋證據及同版安全拒絕測試。",
+      "AC48 20261226T113414429Z-e92c14bc0a77b3b0f7828d7ba1220682，743a2d9 partial，等外層回交原 Run 唯一純驗證、原命令、保留 tree 與獨審回執。不可重送。"
+    ]
+  },
+  "timeout": {
+    "verdict": "unknown",
+    "additionalAC": 0,
+    "run": "20261226T130313727Z-1f67f3ad253e8ba8dd1d74896175288d",
+    "source": "src/schema.ts:156–160,251,283,360–361 max_rounds 預設 0、wake_timeout_sec 預設 600，皆非負整數。verify timeout_sec 1..7200 預設 600，src/verify.ts:175 使用自身命令值。run-session.ts:1501,1608,3077 傳遞 wake、僅正輪限停止。checkpoint 保存與檢核、取消、quota_resume:3150 未改。",
+    "observed": "src/round-limit.ts roundLimit floor=7 上限 0/5 得 0/12，followup override 0 得 0，-1 拒絕。src/process-runner.ts runInvocation 啟動本機 Node 延遲子程序，同步記錄 setTimeout。0 秒無計時器，220ms 正常完成，另一個 80ms abort 後 cancelled 且未逾時。1 秒設 1000ms，2200ms 工作 timedOut。2 秒設 2000ms，80ms 工作成功。四次 runningCount 均歸零。",
+    "external": "當次 Team 20261226T132511436Z-44053da1d6bda06c473648da2efd84db 請提供兩項實際設定名稱及 0 的同版實包雜湊、解析與生效回讀、平行設定及 verify 未改、正值與預設、取消後恢復、Checkpoint 及額度切換回執。max_rounds 是輪限，不能由原始碼推定外層時限或在途生效。勿重啟。"
+  },
+  "externalHosts": "AC58、62 請由外層按各 case 交回同一候選包版本、雜湊、兩個隔離 Host 自然語言獨立起點、實際模型、Run 與逐案證據索引。模擬分列。另需 991 typecheck、lint、test 及授權後正式 npm 證據。",
+  "usage": {
+    "unit": "tokens",
+    "samples": {
+      "trace60-e202": {
+        "coordinator claude-opus-5-6": {
+          "input": 2838908,
+          "uncached": 52,
+          "read": 2509205,
+          "write": 329651,
+          "output": 22933,
+          "total": 2861841,
+          "calls": 8
+        },
+        "developer claude-opus-5-6": {
+          "input": 2208422,
+          "uncached": 50,
+          "read": 1856010,
+          "write": 352362,
+          "output": 12803,
+          "total": 2221225,
+          "calls": 7
+        },
+        "inspector gpt-6.3-astra": {
+          "input": 250481,
+          "uncached": 60536,
+          "read": 189945,
+          "write": 0,
+          "output": 2796,
+          "total": 253277,
+          "calls": 2
+        }
+      },
+      "trace60-codex-e202": {
+        "coordinator gpt-6.3-astra": {
+          "input": 748215,
+          "uncached": 52792,
+          "read": 695423,
+          "write": 0,
+          "output": 5760,
+          "total": 753975,
+          "calls": 5
+        },
+        "developer gpt-6.3-astra": {
+          "input": 440497,
+          "uncached": 46964,
+          "read": 393533,
+          "write": 0,
+          "output": 2800,
+          "total": 443297,
+          "calls": 3
+        },
+        "inspector claude-opus-5-6": {
+          "input": 279998,
+          "uncached": 8,
+          "read": 197357,
+          "write": 82633,
+          "output": 3792,
+          "total": 283790,
+          "calls": 1
+        }
+      },
+      "conflict-36c6": {
+        "coordinator claude-opus-5-6": {
+          "input": 1851699,
+          "uncached": 32,
+          "read": 1700702,
+          "write": 150965,
+          "output": 16924,
+          "total": 1868623,
+          "calls": 5
+        },
+        "developer claude-opus-5-6": {
+          "input": 1483170,
+          "uncached": 32,
+          "read": 1297742,
+          "write": 185396,
+          "output": 8658,
+          "total": 1491828,
+          "calls": 4
+        },
+        "inspector gpt-6.3-astra": {
+          "input": 122879,
+          "uncached": 21575,
+          "read": 101304,
+          "write": 0,
+          "output": 1106,
+          "total": 123985,
+          "calls": 1
+        }
+      },
+      "mixed-36c6": {
+        "coordinator claude-opus-5-6": {
+          "input": 1131212,
+          "uncached": 26,
+          "read": 1026175,
+          "write": 105011,
+          "output": 8612,
+          "total": 1139824,
+          "calls": 4
+        },
+        "developer claude-opus-5-6": {
+          "input": 671385,
+          "uncached": 20,
+          "read": 541741,
+          "write": 129624,
+          "output": 4181,
+          "total": 675566,
+          "calls": 3
+        },
+        "inspector gpt-6.3-astra": {
+          "input": 118753,
+          "uncached": 25678,
+          "read": 93075,
+          "write": 0,
+          "output": 1207,
+          "total": 119960,
+          "calls": 1
+        }
+      },
+      "worker-b501": {
+        "coordinator claude-opus-5-6": {
+          "input": 231773,
+          "uncached": 6,
+          "read": 148218,
+          "write": 83549,
+          "output": 3816,
+          "total": 235589,
+          "calls": 1
+        }
+      },
+      "perf-e202": {
+        "inspector codex-model-unknown": {
+          "input": 126173,
+          "uncached": 26326,
+          "read": 99847,
+          "write": 0,
+          "output": 1777,
+          "total": 127950,
+          "calls": 1
+        }
+      }
+    },
+    "distinctCalls": 46,
+    "hostSamples": {
+      "usage-b501 Opus": {
+        "input": 46864,
+        "uncached": 8,
+        "read": 31815,
+        "write": 15041,
+        "output": 1467,
+        "total": 48331
+      },
+      "codex-08b query": {
+        "input": 429704,
+        "uncached": 31526,
+        "read": 398178,
+        "write": 0,
+        "output": 4293,
+        "total": 433997
+      },
+      "codex-08b memory": {
+        "input": 172472,
+        "uncached": 20400,
+        "read": 152072,
+        "write": 0,
+        "output": 845,
+        "total": 173317
+      },
+      "codex-08b eval": {
+        "input": 293355,
+        "uncached": 13818,
+        "read": 279537,
+        "write": 0,
+        "output": 3504,
+        "total": 296859
+      },
+      "audit-b501 actual-team": {
+        "input": 456058,
+        "uncached": 29974,
+        "read": 426084,
+        "write": 0,
+        "output": 4281,
+        "total": 460339
+      },
+      "audit-b501 rotation": {
+        "input": 559385,
+        "uncached": 37872,
+        "read": 521513,
+        "write": 0,
+        "output": 5809,
+        "total": 565194
+      },
+      "audit-b501 recovery": {
+        "input": 461872,
+        "uncached": 28831,
+        "read": 433041,
+        "write": 0,
+        "output": 3605,
+        "total": 465477
+      },
+      "web-748 Codex": {
+        "input": 163946,
+        "uncached": 21017,
+        "read": 142929,
+        "write": 0,
+        "output": 995,
+        "total": 164941
+      }
+    },
+    "method": "鍵為 427-<key>.json，按來源任務及角色模型分層，coordinator 為 Lead、developer 合併成員、inspector 為審查角色。兩 trace、兩 calls、首個 worker、單筆 perf 按 call 或唯一 attempt 去重。waves 和 fork 重疊不另加。Codex 未快取加讀取，寫入另列，Claude 再加建立，總量加輸出。外層各查詢獨列，未跨任務加總。無法確認重試或重工歸屬的呼叫保留原角色且不另計。",
+    "unknown": [
+      "監控",
+      "重試與重工拆分",
+      "任務全量及外層關聯",
+      "主對話與本 Team 同工作量、模式、模型、品質完成樣本"
+    ],
+    "comparison": {
+      "input": {
+        "before": null,
+        "after": null,
+        "delta": null,
+        "percent": null
+      },
+      "uncached": {
+        "before": null,
+        "after": null,
+        "delta": null,
+        "percent": null
+      },
+      "read": {
+        "before": null,
+        "after": null,
+        "delta": null,
+        "percent": null
+      },
+      "write": {
+        "before": null,
+        "after": null,
+        "delta": null,
+        "percent": null
+      },
+      "output": {
+        "before": null,
+        "after": null,
+        "delta": null,
+        "percent": null
+      },
+      "total": {
+        "before": null,
+        "after": null,
+        "delta": null,
+        "percent": null
+      }
+    },
+    "quota": {
+      "Codex": "unknown",
+      "Claude": "unknown"
+    },
+    "note": "null 表示未知。無可比完成配對，未由 Token 推算額度或節省。"
+  }
+}
