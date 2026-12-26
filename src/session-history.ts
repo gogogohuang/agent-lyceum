@@ -122,6 +122,8 @@ export function sessionHistory(dir: string) {
   const rows = new Map<string, Evidence>();
   const checkpointSizes = new Map<string, number | null>();
   const seen = new Set<string>();
+  const rounds = new Map<string, number>();
+  const conflictingRounds = new Set<string>();
   let incomplete = false;
   for (const file of ["log.1.jsonl", "log.jsonl"]) {
     const read = readRegularFileCappedNoFollow(path.join(dir, file), 8 * 1024 * 1024, { singleLink: true });
@@ -158,6 +160,15 @@ export function sessionHistory(dir: string) {
         continue;
       }
       const key = agent + "/" + attempt;
+      // Check before deduplication so replay order cannot hide a conflicting wake.
+      const round = count(e.round);
+      if (round !== null) {
+        if (rounds.has(key) && rounds.get(key) !== round) {
+          incomplete = true;
+          conflictingRounds.add(key);
+        }
+        rounds.set(key, round);
+      }
       const snapshot = e.event === "session_result" || e.event === "session_plan" || e.event === "session_checkpoint_check";
       const base = key + "/" + e.event;
       const event = snapshot ? base : base + "/" + label(e.phase) + (e.event === "prompt_prefix" ? "/" + e.call : "");
@@ -261,6 +272,11 @@ export function sessionHistory(dir: string) {
       }
       rows.set(key, row);
     }
+  }
+  for (const key of conflictingRounds) {
+    const row = rows.get(key)!;
+    row.round = null;
+    row.prefixes = [];
   }
   const evidence = [...rows.values()];
   const usageIncomplete = incomplete || evidence.some(row => row.accounting === "unknown" || row.completed === null);

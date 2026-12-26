@@ -234,7 +234,8 @@ describe("through a run", () => {
   it("records that the sources could not be collected instead of a pass", async () => {
     failing.on = true;
     const { row } = await run((i) => { buildClaudeInvocation(i); });
-    expect(row).toMatchObject({ verdict: "unknown", incomplete: "the sources could not be collected: collection broke", sources: [] });
+    expect(row).toMatchObject({ verdict: "unknown", incomplete: "the sources could not be collected: collection broke",
+      sources: [{ id: "handoff:recovery", kind: "handoff", required: true, sent: "full" }] });
   });
 });
 

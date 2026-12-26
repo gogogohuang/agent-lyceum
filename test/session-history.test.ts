@@ -394,3 +394,22 @@ it("AC56 separates compaction, measured counters, cumulative tokens and estimate
   expect(historyFor([plan, {...done, accounting: "unknown"}]).cumulativeTokens).toBeNull();
   expect(historyFor([resume, done, {...done, compacted: false}]).timeline[0]).toMatchObject({compacted:null});
 });
+
+it("AC60 rejects cross-round prefix attribution without dropping actual usage", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "history-round-"));
+  try {
+    const common = { agent: "dev", attempt: "a", round: 3, runtime: "codex" };
+    const plan = { ...common, event: "session_plan", decision: "resume" };
+    const prefix = { ...common, event: "prompt_prefix", call: "a/1", prefix: { bytes: 20, version: 1, sha256: "b".repeat(64) } };
+    const foreign = { ...prefix, round: 99 };
+    const result = { ...common, event: "session_result", ok: true, calls: 1, usage: { inputTokens: 18 } };
+    for (const events of [[plan, foreign, result], [foreign, plan, result], [plan, prefix, result, foreign]]) {
+      fs.writeFileSync(path.join(dir, "log.jsonl"), events.map(e => JSON.stringify(e)).join("\n"));
+      expect(sessionHistory(dir)).toMatchObject({ incomplete: true, timeline: [
+        { round: null, completed: true, prefixes: [], prefixChange: "unknown", usage: { inputTokens: 18 } },
+      ] });
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
