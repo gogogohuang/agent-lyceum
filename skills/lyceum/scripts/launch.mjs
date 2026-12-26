@@ -398,6 +398,12 @@ async function resume(ctx, opts) {
   const deliver = finished && !!follow;
   const dir = path.join(launchDir(ctx, NAME.test(ctx.name ?? "") ? ctx.name : id), `resume-${crypto.randomBytes(4).toString("hex")}`);
   const args = [id, "-p", ctx.project];
+  if (opts["local-receipt"] !== undefined) {
+    if (!opts["confirm-recover"] || follow || before.end_reason !== "lead_failed" || !opts["local-receipt"].startsWith(id + ":")) {
+      refuse("usage", "Local reconciliation requires the exact stopped Solo run and separate confirmation, without a follow-up.");
+    }
+    args.push("--local-receipt", opts["local-receipt"]);
+  }
   const file = path.join(dir, "followup.md");
   if (deliver) args.push("--task-file", file);
   const moved = (r) => r.run_id === id && (r.state !== before.state || r.ended_at !== before.ended_at || r.rounds !== before.rounds || (retryReview && r.review !== before.review));
@@ -487,7 +493,7 @@ const waiting = { "wait-ms": text, "poll-ms": text };
 if (isMain(import.meta.url)) {
   await main("launch", {
     run: { options: { "task-file": text, agent: text, team: flag, "allow-team": flag, "new-run": flag, ...waiting }, action: run },
-    resume: { options: { run: text, "allow-team": flag, "task-file": text, "confirm-recover": flag, "new-run": flag, ...waiting }, action: resume },
+    resume: { options: { run: text, "allow-team": flag, "task-file": text, "confirm-recover": flag, "local-receipt": text, "new-run": flag, ...waiting }, action: resume },
     match: { options: { run: text, query: text, "query-file": text }, action: match },
     reconcile: { options: { name: text }, action: reconcile },
     source: { options: { issue: text }, local: true, action: source },

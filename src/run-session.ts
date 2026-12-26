@@ -1,3 +1,4 @@
+import { reconcileLocalTimeout } from "./timeout-receipt.js";
 import {prefixEvidence} from "./cache-eval.js";
 import { assertDoneMail } from "./mailbox.js";
 import { evidenceSetup } from "./solo-evidence-stage.js";
@@ -239,6 +240,7 @@ export interface RunOptions {
   task?: PreparedTask;
   /** Continue this earlier run (same run dir, sessions and counters) instead of starting a new one. */
   resume?: RunState;
+  localReceipt?: string;
   /** Where the run's agents work, decided by `planWorkspace` before the run's lock was taken; the session never recomputes it. */
   plan: WorkspacePlan;
   /**
@@ -495,6 +497,11 @@ export class RunSession {
     }
     if (!resume && plan.mode === "worktree" && concurrent && plan.reason) say(`  ${project.lead} works in its own git worktree (${plan.reason})`);
 
+    if (opts.localReceipt !== undefined) {
+      if (!resume || !leadSpace || opts.followup || opts.allowWakes || opts.maxRounds) throw new Error("Invalid local recovery options.");
+      reconcileLocalTimeout(opts.localReceipt, resume, project, runDir, leadSpace.dir);
+      log("local_timeout_reconciled", { receipt: opts.localReceipt });
+    }
     let state: RunState;
     if (resume) {
       const ticket = pendingQuota(resume);
