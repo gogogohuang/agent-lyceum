@@ -43,6 +43,11 @@ export function testOnlyScope(text: string): boolean {
 export function implementationRequests(text: string): string {
   if (testOnlyScope(text))
     return "";
+  // A response-only explanation is a prose deliverable. Keep independent code requests intact.
+  text = text.replace(
+    /\b(?:add|create|write)\s+(?:a\s+|an\s+)?read[- ]only\s+(?:delivery\s+)?(?:note|summary|description|explanation|report)\b|(?:新增|建立|撰寫)\s*唯讀(?:交付)?(?:說明|摘要|報告)/gi,
+    " ",
+  );
   return text.replace(/但(?:是)?|\b(?:but|instead)\b/gi, ";").replace(
     /(?:不要|不得|不可|禁止|請勿|勿|無需|無須|不用)\s*(?:自行|嘗試)?\s*(?:修復|修正|實作|重構|新增|建立|開發|除錯)[^，。；！？、,;.!?\n]*|\b(?:do not|don't|don’t|must not|never|without)\s+(?:try to )?(?:fix(?:ing)?|repair(?:ing)?|implement(?:ing)?|refactor(?:ing)?|debug(?:ging)?)\b[^,;.!?\n]*/gi,
     " ",

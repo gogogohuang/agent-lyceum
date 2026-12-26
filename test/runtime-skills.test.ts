@@ -406,6 +406,9 @@ it.each([
 });
 
 it.each([
+  ["Add a read-only delivery note for label", "只需說明英文字母如何顯示，不修改任何專案檔案。", []],
+  ["新增唯讀說明", "僅回覆說明，不修改專案。", []],
+  ["Add a read-only field", "Implement feature: a read-only field on the form.", ["skill:implementation"]],
   ["補充唯讀交付說明", "只說明空白如何顯示，不改任何專案檔案。", []],
   ["Explain the output", "Describe whitespace handling. Do not edit files.", []],
   ["補充回歸測試", "新增回歸測試", ["skill:regression-test"]],

@@ -1,5 +1,7 @@
 # Continue the same task
 
+For response-only follow-ups, state the current goal in the user's terms. Keep old examples and file names in Scope, not in the assignment title. Verify a no-file-change requirement by comparing the before and after trees and working copies. Core can add an empty closing commit. Require an unchanged HEAD only if explicitly requested, and flag any conflict before dispatch.
+
 When Core reports `review_recovery: "reconcile"`, the first review finished after quota recovery but the previous summary still blocks delivery. With authorization, run `launch.mjs resume --run "$ID" --project "$P" --confirm-recover` using the original home and working directory without a task file. This validates the existing verdict without another model call. Check the gate again and report any discrepancy. Do not submit a new review or change the implementation.
 
 When Core explicitly reports `review_retryable: true` for a quota-rejected Solo review with zero verdicts, keep the delivery blocked. After quota recovery and authorization, use `launch.mjs resume --run "$ID" --project "$P" --confirm-recover` with the original home and working directory, without a task file. Recheck the gate. Never submit a duplicate review, start a new Run, or infer eligibility from skipped status alone.
