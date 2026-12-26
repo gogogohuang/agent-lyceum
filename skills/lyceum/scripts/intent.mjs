@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { isMain, main, refuse } from "./project.mjs";
 
 const text = (x) => typeof x === "string" && x.trim().length > 0;
-const strings = (xs) => Array.isArray(xs) && xs.every(text);
+const strings = (xs) => Array.isArray(xs) && Array.from(xs).every(text);
 const validPath = (s) => text(s) && !s.includes("\\") && !s.split("/").some((x) => !x || x === ".." || x === ".");
 const inside = (p, root) => p === root || p.startsWith(root + "/");
 const validRevision = (x) => typeof x === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(x);
@@ -26,7 +26,7 @@ export function assess(contract, report, changed) {
   )
     refuse("usage", "Supply original intent, scope, decisions, sources and unique observable criteria.");
   const outside = changed.filter(
-    (p) => !contract.allow.some((r) => inside(p, r)) || contract.exclude.some((r) => inside(p, r)),
+    (p) => !validPath(p) || !contract.allow.some((r) => inside(p, r)) || contract.exclude.some((r) => inside(p, r)),
   );
   const rows = Array.isArray(report?.checks) ? report.checks : [];
   const results = contract.criteria.map(({ id, expected }) => {
@@ -56,7 +56,10 @@ export function verify(cwd, contract, report, base, head) {
     const git = (...args) =>
       execFileSync("git", args, { cwd, env, encoding: "utf8", timeout: 20000, stdio: ["ignore", "pipe", "pipe"] });
     for (const rev of [base, head]) if (git("cat-file", "-t", rev).trim() !== "commit") throw Error();
-    paths = git("diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", "-z", base, head, "--")
+    paths = git(
+      "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-relative", "--ignore-submodules=none",
+      "--name-only", "-z", base, head, "--",
+    )
       .split("\0")
       .filter(Boolean);
   } catch {

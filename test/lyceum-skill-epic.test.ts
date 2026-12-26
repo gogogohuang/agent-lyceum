@@ -48,7 +48,47 @@ it("retains missing tickets and detects changed scope, absent criteria or duplic
   expect(reconcile(root, root, d, head).counts).toMatchObject({ total: 8, unknown: 1 });
   expect(() => inventory(issue(1, [issue(1)]))).toThrow();
 });
-it("rechecks each final revision, fails on one wrong result and passes after correction", () => {
+it.each(["未驗證", "缺證", "已過期", "已失效", "missing", "Stale", " expired "])(
+  "does not accept the placeholder %j as evidence",
+  (placeholder) => {
+    const e = evidence();
+    e.issues[0].checks[0].result = placeholder;
+    const r = reconcile(root, root, e, head);
+    expect(r.counts).toEqual({ total: 8, pass: 7, fail: 0, unknown: 1 });
+    expect(r.complete).toBe(false);
+  },
+);
+it("keeps a declared gap visible instead of passing the row, until it is cleared", () => {
+  const e = evidence(),
+    check = Object.assign(e.issues[0].checks[0], { gap: "log-1 expired" });
+  const r = reconcile(root, root, e, head);
+  expect(r.counts).toEqual({ total: 8, pass: 7, fail: 0, unknown: 1 });
+  expect(r.gaps).toEqual(["#1 AC1 log-1 expired"]);
+  expect(r.complete).toBe(false);
+  check.verdict = "fail";
+  expect(reconcile(root, root, e, head).counts).toMatchObject({ fail: 1, unknown: 0 });
+  Object.assign(check, { verdict: "pass", gap: null });
+  expect(reconcile(root, root, e, head).complete).toBe(true);
+});
+it("blocks completion when additional criteria are not a list", () => {
+  const e = evidence();
+  Object.assign(e.issues[0], { additional: { id: "X1", condition: "extra requirement" } });
+  const r = reconcile(root, root, e, head);
+  expect(r.gaps).toEqual(["#1 invalid additional criterion"]);
+  expect(r.complete).toBe(false);
+});
+it("does not pass duplicate ticket packets or evidence from an older ticket version", () => {
+  const e = evidence();
+  e.issues.push(e.issues[0]);
+  const duplicate = reconcile(root, root, e, head);
+  expect(duplicate.counts).toEqual({ total: 8, pass: 6, fail: 0, unknown: 2 });
+  expect(duplicate.complete).toBe(false);
+  const edited = { ...root, body: root.body + "\n\nnew constraint" };
+  const stale = reconcile(root, edited, evidence(), head);
+  expect(stale.counts).toEqual({ total: 8, pass: 6, fail: 0, unknown: 2 });
+  expect(stale.complete).toBe(false);
+});
+it("rechecks each final revision,fails on one wrong result and passes after correction", () => {
   const e = evidence(),
     check = e.issues[1].checks[0];
   check.verdict = "fail";

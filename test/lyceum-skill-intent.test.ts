@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it, expect } from "vitest";
@@ -40,7 +40,20 @@ it("requires original criteria even after tests and reviewer pass", () => {
   ]);
   expect(assess(spec, report, ["login/form"]).verdict).toBe("pass");
 });
-it("checks actual Git changes and rejects stale evidence or a renamed out-of-scope file", () => {
+it.each(["login/../outside", "login/./providers/oauth", "login//providers/oauth", "login/..\\outside"])(
+  "fails closed for a noncanonical changed path %s",
+  (path) => {
+    expect(assess(spec, report, [path])).toMatchObject({ verdict: "fail", outside: [path] });
+  },
+);
+it("keeps a pass without actual evidence unknown even with green tests and review", () => {
+  for (const evidence of [new Array<string>(1), ["   "], [null]]) {
+    const result = assess(spec, { ...report, checks: [checks[0], { ...checks[1], evidence }] }, ["login/form"]);
+    expect(result.results[1]).toMatchObject({ verdict: "unknown", evidence: [] });
+    expect(result.verdict).toBe("unknown");
+  }
+});
+it("rejects stale evidence and detects out-of-scope changes even with Git diff filters", () => {
   const dir = mkdtempSync(join(tmpdir(), "intent-"));
   const git = (...args: string[]) =>
     execFileSync("git", ["-c", "user.email=t@example.invalid", "-c", "user.name=test", ...args], {
@@ -58,6 +71,20 @@ it("checks actual Git changes and rejects stale evidence or a renamed out-of-sco
     const head = git("rev-parse", "HEAD");
     expect(verify(dir, spec, { ...report, base, head }, base, head).outside).toEqual(["outside"]);
     expect(() => verify(dir, spec, { ...report, base, head: base }, base, head)).toThrow();
+
+    const nested = join(dir, "nested");
+    mkdirSync(nested);
+    git("config", "--local", "diff.relative", "true");
+    expect(verify(nested, spec, { ...report, base, head }, base, head).outside).toEqual(["outside"]);
+
+    git("update-index", "--add", "--cacheinfo", `160000,${base},vendor`);
+    git("commit", "-qm", "add outside gitlink");
+    const next = git("rev-parse", "HEAD");
+    git("config", "--local", "diff.ignoreSubmodules", "all");
+    expect(verify(dir, spec, { ...report, base: head, head: next }, head, next)).toMatchObject({
+      verdict: "fail",
+      outside: ["vendor"],
+    });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

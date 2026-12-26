@@ -2,7 +2,10 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { isMain, main, refuse } from "./project.mjs";
 
-const text = (x) => typeof x === "string" && x.trim() !== "" && !/^(unknown|pending|todo|未驗|未知)$/i.test(x.trim());
+const text = (x) =>
+  typeof x === "string" &&
+  x.trim() !== "" &&
+  !/^(unknown|pending|todo|missing|stale|expired|未驗|未驗證|未知|缺證|缺失|過期|已過期|失效|已失效)$/i.test(x.trim());
 const hash = (x) => createHash("sha256").update(JSON.stringify(x)).digest("hex");
 const rows = (x) => (Array.isArray(x) ? x : []);
 const stats = (items) => ({
@@ -72,6 +75,8 @@ export function reconcile(previous, current, evidence, head) {
       dependencies.every((n) => Number.isSafeInteger(n) && n !== number && fresh.some((x) => x.number === n));
     if (!scoped) gaps.push("#" + number + " missing, duplicate, stale or unresolved scope");
     const expected = [...issue.criteria];
+    if (packet?.additional != null && !Array.isArray(packet.additional))
+      gaps.push("#" + number + " invalid additional criterion");
     for (const extra of rows(packet?.additional)) {
       if (!text(extra?.id) || !text(extra.condition) || expected.some((c) => c.id === extra.id))
         gaps.push("#" + number + " invalid additional criterion");
@@ -89,7 +94,8 @@ export function reconcile(previous, current, evidence, head) {
         r.head === head &&
         r.condition === condition &&
         [r.diff, r.method, r.result, r.review, r.source].every(text);
-      const verdict = complete && ["pass", "fail"].includes(r.verdict) ? r.verdict : "unknown";
+      // A pass that still declares a gap contradicts itself, so it stays unknown.
+      const verdict = complete && (r.verdict === "fail" || (r.verdict === "pass" && !r.gap)) ? r.verdict : "unknown";
       const gap =
         verdict === "pass" ? null : r.gap || (!complete ? "Missing, duplicate or stale evidence" : "Fix or recheck");
       if (gap) gaps.push("#" + number + " " + id + " " + gap);
