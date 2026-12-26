@@ -42,7 +42,7 @@ export function assess(contract, report, changed) {
   const rows = Array.isArray(report?.checks) ? report.checks : [];
   const results = contract.criteria.map(({ id, expected }) => {
     const matches = rows.filter((r) => r?.id === id);
-    const r = matches.length === 1 ? matches[0] : null;
+    const r = matches.find((row) => row.verdict === "fail") ?? (matches.length === 1 ? matches[0] : null);
     const observed = text(r?.observed) ? r.observed : null;
     const evidence = strings(r?.evidence) ? r.evidence : [];
     const verdict =

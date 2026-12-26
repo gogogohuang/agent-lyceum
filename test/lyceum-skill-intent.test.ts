@@ -141,3 +141,10 @@ it("routes both hosts and all task stages to one scope policy", () => {
   ])
     expect(readFileSync(join(import.meta.dirname, "../skills/lyceum", name), "utf8")).toContain("intent.md");
 });
+
+it("preserves an explicit failure among duplicate checks even with a stale fingerprint", () => {
+  const duplicate = { ...checks[0], verdict: "fail" };
+  for (const entries of [[...checks, duplicate], [duplicate, ...checks]]) {
+    expect(assess(spec, { ...report, contractFingerprint: "stale", checks: entries }, []).verdict).toBe("fail");
+  }
+});
