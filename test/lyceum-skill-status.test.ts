@@ -236,6 +236,16 @@ describe("status list and gate, choosing the run, and errors", () => {
     expect(r.out.data.runs).toEqual([expect.objectContaining({ run_id: RUN_ID, name: "add-feature", mode: "solo", state: "ended", delivery: expect.objectContaining({ state: "blocked", reason: "gate_not_checked" }) })]);
   });
 
+  it("distinguishes an optional missing gate from a required or unknown gate", () => {
+    const t = make();
+    const gate = () => t.run("status.mjs", ["gate", "--run", RUN_ID]).out.data;
+    expect(gate()).not.toHaveProperty("required", false);
+    t.editRun(run => { run.delivery = { state: "deliverable", evidence: { gate: "not_required" } }; });
+    expect(gate()).toMatchObject({ passed: false, reason: "no-entry", required: false });
+    t.editRun(run => { run.delivery = { state: "blocked", evidence: { gate: "rejected" } }; });
+    expect(gate()).not.toHaveProperty("required", false);
+  });
+
   it("gate: ok means the answer was read; `passed` says whether it passed", async () => {
     const t = make();
     const no = t.run("status.mjs", ["gate", "--run", RUN_ID]);

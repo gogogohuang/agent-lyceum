@@ -408,7 +408,10 @@ async function gateOp(ctx, wanted) {
   const run = await readRun(ctx, wanted);
   const g = await readGate(ctx, run.run_id);
   if (!g) throw unreadable("The review gate's answer");
-  if (!g.ok) return { passed: false, reason: g.reason, detail: g.detail };
+  if (!g.ok) {
+    const optional = g.reason === "no-entry" && run.delivery?.evidence?.gate === "not_required";
+    return { passed: false, reason: g.reason, detail: g.detail, ...(optional ? { required: false } : {}) };
+  }
   const { review_id, verdict, reviewer_runtime, head, verify_head, at } = g.entry;
   return { passed: true, head, review: { review_id, verdict, reviewer_runtime, at }, verified_head: verify_head };
 }
