@@ -24,6 +24,26 @@ it.each([true, false])("uses the same actual protocol prefix across dynamic work
     env.cleanup();
   }
 });
+it.each([true, false])("withholds prefix evidence when the persona repeats the boundary heading, solo=%s", (solo) => {
+  const env = makeEnv();
+  try {
+    const p = env.project();
+    if (solo) p.solo = "run";
+    const agent = p.agents.lead!;
+    const prompt = (tail: string) => {
+      write(agent.agentMd, `Guidelines\n\n${EXECUTION_BOUNDARY}\n\n${tail}`);
+      return buildSystemPrompt(p, agent);
+    };
+    const a = prompt("first tail"),
+      b = prompt("second tail");
+    expect(a).not.toBe(b);
+    // Cutting at the first match would hash both prompts to the same prefix.
+    expect(prefixEvidence(a, EXECUTION_BOUNDARY)).toBeNull();
+    expect(prefixEvidence(b, EXECUTION_BOUNDARY)).toBeNull();
+  } finally {
+    env.cleanup();
+  }
+});
 it("weights hits by inclusive input and separates unknown and reset samples", () => {
   const sample = { runtime: "codex", model: "gpt-6.3-astra", phase: "resume", accounting: "attempt", calls: 1 };
   const groups = cacheEval([

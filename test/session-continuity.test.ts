@@ -342,13 +342,28 @@ describe("the per-agent wake limit", () => {
 
 describe("handoff content and reports", () => {
   it("names a file that cannot be read instead of handing over less", async () => {
-    const r = await team({ jobs: 2, member: (n) => {
-      if (n === 0) fs.rmSync(path.join(env!.project().paths.runs, "run-a", "task.md"));
-      return { contextTokens: 700_000 };
-    } });
-    expect(ids(r.of(FE))).toEqual([undefined, undefined]);
+    const r = await team({
+      jobs: 2,
+      edit: member((a) => (a.fallback = [{ runtime: "codex", model: "backup" }])),
+      member: (n) => {
+        const task = path.join(env!.project().paths.runs, "run-a", "task.md");
+        if (n === 0) fs.renameSync(task, task + ".saved");
+        return { contextTokens: 700_000 };
+      },
+    });
+    expect(r.s.endReason).toBe("agent_failed");
+    expect(r.state().failure).toMatchObject({ agent: FE, error: expect.stringContaining("task.md"), attempts: 1 });
+    expect(r.calls.map((c) => c.agent)).toEqual(["lead", FE, "lead"]);
+    expect(listUnread(r.bound(), FE).map((m) => m.meta.subject)).toEqual(["job 2"]);
     expect(events(r.runDir, "handoff_failed")).toMatchObject([{ agent: FE, error: expect.stringContaining("task.md") }]);
     expect(r.state().session_handoffs?.some((h) => h.agent === FE)).toBeFalsy();
+
+    fs.renameSync(path.join(r.runDir, "task.md.saved"), path.join(r.runDir, "task.md"));
+    expect((await r.resume()).endReason).toBe("done");
+    expect(ids(r.of(FE))).toEqual([undefined, undefined]);
+    expect(r.of(FE)[1]!.prompt).toContain("# Session handoff");
+    expect(r.of(FE)[1]!.prompt).toContain("Never touch prod.");
+    expect(listUnread(r.bound(), FE)).toHaveLength(0);
   });
 
   it("counts a handoff once when its wake is retried, and hands over again", async () => {
@@ -399,6 +414,30 @@ describe("what a handoff may contain and run", () => {
   };
   const mail = (dir: string, box: string, id: string, from: string, type: string, body: string) =>
     write(path.join(dir, "inbox", box, "read", `${id}.md`), `---\nid: ${id}\nfrom: ${from}\nto: ${box}\ntype: ${type}\nsubject: s-${id}\ncreated: 2026-12-22T00:00:0${id.length}Z\n---\n\n${body}\n`);
+
+  it.each(["inbox", "inbox/lead", "inbox/lead/read"])("does not follow a link to another run at %s", (part) => {
+    env = makeEnv();
+    const i = input(path.join(env.root, "run-a"));
+    const other = path.join(env.root, "run-b");
+    mail(other, "lead", "a", "user", "reply", "foreign answer");
+    const link = path.join(i.runDir, part);
+    fs.mkdirSync(path.dirname(link), { recursive: true });
+    fs.symlinkSync(path.join(other, part), link, "dir");
+    expect(handoffPrompt(i)).not.toContain("foreign answer");
+  });
+
+  it("points to the newest omitted report instead of showing a superseded update from a shared inbox", () => {
+    env = makeEnv();
+    const i = input(path.join(env.root, "run-a"));
+    mail(i.runDir, "fe", "a", "lead", "task", "still pending");
+    mail(i.runDir, "fe", "bb", "lead", "task", "finished, verify next " + "x".repeat(6000));
+    mail(i.runDir, "fe", "ccc", "lead", "task", "foreign report");
+    const text = handoffPrompt({ ...i, progress: "p".repeat(44 * 1024), ownMail: (m) => m.meta.id !== "ccc" });
+    expect(text).toContain(path.join(i.inboxRoot, "fe", "read", "bb.md"));
+    expect(text).toContain("2 report(s) omitted");
+    expect(text).not.toContain("still pending");
+    expect(text).not.toContain("ccc.md");
+  });
 
   it("keeps the user's answers and leaves out mail another run put in a shared mailbox", () => {
     env = makeEnv();
@@ -512,5 +551,37 @@ describe("--allow-wakes", () => {
     expect(parseAllowWakes("qa-member=2", "late finding")).toEqual({ agent: "qa-member", extra: 2, reason: "late finding" });
     expect(parseAllowWakes(undefined, undefined)).toBeUndefined();
     for (const [v, why] of [["qa", "x"], ["qa=0", "x"], ["qa=1", " "], [undefined, "x"]] as const) expect(() => parseAllowWakes(v, why)).toThrow();
+  });
+});
+
+describe("handoff task documents", () => {
+  const input = () => {
+    env = makeEnv();
+    const runDir = path.join(env.root, "run-a");
+    write(path.join(runDir, "task.md"), "original task");
+    return { runDir, inboxRoot: path.join(runDir, "inbox"), agent: "lead", reason: "context-limit" as const, handled: [], waiting: [], changedFiles: [] };
+  };
+
+  it.each(["task.md", "followups", "followups/1.md"])("rejects a symlink at %s", (part) => {
+    const i = input();
+    write(path.join(i.runDir, "followups", "1.md"), "first update");
+    const link = path.join(i.runDir, part);
+    fs.renameSync(link, link + ".saved");
+    fs.symlinkSync(link + ".saved", link, part === "followups" ? "dir" : "file");
+    expect(() => handoffPrompt(i)).toThrow(path.basename(link));
+  });
+
+  it("allows absent followups but rejects a dangling directory link", () => {
+    const i = input();
+    expect(handoffPrompt(i)).toContain("original task");
+    fs.symlinkSync("missing", path.join(i.runDir, "followups"), "dir");
+    expect(() => handoffPrompt(i)).toThrow("followups");
+  });
+
+  it("keeps regular numbered followups in numeric order", () => {
+    const i = input();
+    write(path.join(i.runDir, "followups", "10.md"), "tenth update");
+    write(path.join(i.runDir, "followups", "2.md"), "second update");
+    expect(handoffPrompt(i)).toMatch(/original task[\s\S]*second update[\s\S]*tenth update/);
   });
 });

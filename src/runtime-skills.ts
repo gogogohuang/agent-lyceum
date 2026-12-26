@@ -70,7 +70,16 @@ export function runtimeSkills(input: {
     .map(([key]) => key);
   if (!wants.length && !reviewer && /^(qa|tester)\b/i.test(role)) wants.push("test");
   if (!wants.length) wants.push("topic");
-  const missing = new Set(loaded.size ? [] : wants);
+  // A preloaded skill suppresses topic fallback, but other capabilities may still be needed.
+  const missing = new Set(loaded.size && input.explicit?.length ? [] : wants);
+  const reviewSkill = /(?:^|[-_])review(?:er)?(?:$|[-_])/i;
+  if (loaded.size) missing.delete("topic");
+  for (const name of loaded) {
+    for (const [ability, re] of Object.entries(areas)) {
+      if (ability !== "review" && reviewSkill.test(name)) continue;
+      if (re.test(name.replaceAll("-", " "))) missing.delete(ability);
+    }
+  }
   const used = new Set(loaded);
   // A selected skill can cover more than one ability.
   const covered = new Set<string>();
@@ -88,11 +97,12 @@ export function runtimeSkills(input: {
     expected = snapshot();
     for (const ability of [...requested, ...missing]) {
       const named = requested.has(ability);
+      let preloaded = false;
       const ranked = candidates
         .flatMap((s) => {
           if (s.name === "lyceum") return [];
           const selected = used.has(s.name);
-          if (!named && ability !== "review" && /(?:^|[-_])review(?:er)?(?:$|[-_])/i.test(s.name)) {
+          if (!named && ability !== "review" && reviewSkill.test(s.name)) {
             if (!selected) notes.push("deferred: review is outside the current assignment for " + s.name);
             return [];
           }
@@ -114,6 +124,7 @@ export function runtimeSkills(input: {
             return [];
           }
           if (selected) {
+            if (loaded.has(s.name)) preloaded = true;
             if (selectedHere.has(s.name)) covered.add(ability);
             return [];
           }
@@ -124,7 +135,7 @@ export function runtimeSkills(input: {
           return [{ s, score: hits + Number(keyword) * 4 + Number(intent === "evidence") * 8 }];
         })
         .sort((a, b) => b.score - a.score || a.s.name.localeCompare(b.s.name));
-      if (portable && covered.has(ability)) {
+      if (preloaded || (portable && covered.has(ability))) {
         missing.delete(ability);
         continue;
       }

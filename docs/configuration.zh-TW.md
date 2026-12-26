@@ -425,7 +425,7 @@ Codex：reviewer 放在另一個 runtime（`codex`），搜尋與實作用 Claud
 - **適用對象：** lead（含 solo run 的 agent），以及派工可修改 repo 的成員，runtime 限 Claude Code 與 Codex。審查或其他 `read_only` 派工、reviewer 角色、隔離 run 與 Cursor 一律開新 session。
 - **與 `resume` 分開：** `resume` 只決定同一封信的 retry／redo 能否載入 session。`resume: false` 不會關掉 `resume_across_mail`。
 - **60% 交接：** 最後一次模型呼叫後，session 達模型 context window 的 60% 以上時，當輪照常做完，下一封信改開新 session。新 session 的 prompt 會帶任務與追加要求、使用者對提問的回答、進度清單、已處理與待處理信件、改過的檔案，以及該 agent 自己的回報；solo pipeline run 另附 checkpoint 的最後一筆進度。模型（含因 tier 而換模型）或工作目錄改變，或 runtime 無法接回時，也會交接。
-- **直接開新 session：** 無法取得 context 用量或 window、memory 授權改變、看過的 persona 記憶已不再選用，或先前顯示的知識已從檔案移除時。原因記在 `log.jsonl`（`session_fresh`、`session_handoff`、`handoff_failed`）。
+- **直接開新 session：** 無法取得 context 用量或 window、memory 授權改變、看過的 persona 記憶已不再選用，或先前顯示的知識已從檔案移除時。原因記在 `log.jsonl`（`session_fresh`、`session_handoff`）。必要交接文件缺失、無法讀取或使用符號連結時，該次派工會在呼叫模型前停止。修復文件後可續作原 Run。事件記為 `handoff_failed`。
 - **喚醒上限：** 設了 `resume_across_mail: false` 的 agent，以及無法接回 session 的成員（Cursor、隔離 run）的實作派工，每個 agent 在一個 run 內最多處理 2 次派工（人工追加要求後重新起算）。同一派工的重試、備援、redo 與續跑只算一次。遇到第三次時，run 以 `wake_limit` 停止，結果為 `blocked`，信件保持未讀。要放行，用 `resume <run> --allow-wakes <agent>=<n> --reason "<原因>"`，例外會記在 run 裡。其餘沒有這個上限，由 `max_rounds` 控制：接回 session 的工作、審查與其他唯讀派工，以及任何 runtime 的 lead。
 
 接回不一定比較省：每次模型呼叫都要重讀整段 session。若各封信彼此無關，設 `resume_across_mail: false` 可能更便宜，但會套用喚醒上限。

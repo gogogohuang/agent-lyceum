@@ -59,9 +59,16 @@ export function checkpointIndex({ task, followups, steps }: Input) {
         result.complete = false;
         continue;
       }
+      const ids = new Set<string>();
       items.forEach((item, index) => {
         let value = item;
-        if (field === "criteria" && typeof item?.id === "string" && typeof item.expected === "string") {
+        if (field === "criteria") {
+          if (typeof item?.id !== "string" || !item.id.trim() || ids.has(item.id) ||
+              typeof item.expected !== "string" || !item.expected.trim()) {
+            result.complete = false;
+            return;
+          }
+          ids.add(item.id);
           value = JSON.stringify([item.id, item.expected]);
         }
         if (typeof value !== "string" || !value.trim()) result.complete = false;
@@ -110,6 +117,7 @@ export function checkpointIndex({ task, followups, steps }: Input) {
     add("followups", { source: "followups", index, sha256: digest(text) });
   }
   for (const [index, { text, done }] of steps.entries()) {
+    if (!text.trim()) result.complete = false;
     add(done ? "progress" : "pending", { source: "steps", index, sha256: digest(text) });
   }
   if (!refs.criteria.length || result.omitted) result.complete = false;

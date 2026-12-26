@@ -3,7 +3,8 @@ import type { NormalizedUsage } from "./usage-normalize.js";
 
 export function prefixEvidence(system: string, boundary: string) {
   const end = system.indexOf(boundary);
-  if (end < 0) return null;
+  // A persona may contain the boundary text too. With several matches the real one is unknown, so do not guess.
+  if (end < 0 || system.indexOf(boundary, end + 1) >= 0) return null;
   const stable = system.slice(0, end + boundary.length);
   return { version: 1, bytes: Buffer.byteLength(stable), sha256: createHash("sha256").update(stable).digest("hex") };
 }

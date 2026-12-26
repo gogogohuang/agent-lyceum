@@ -164,6 +164,10 @@ export function loadGlobal(home: string) {
 }
 
 export function loadProjectRaw(home: string, name: string) {
+  return loadProjectSettings(home, name).raw;
+}
+
+function loadProjectSettings(home: string, name: string) {
   const file = projectPaths(home, name).config;
   const registration = path.join(projectPaths(home, name).root, "registration.json");
   if (!fs.existsSync(registration)) throw new ConfigError(`Project "${name}" config not found: missing v1 registration`);
@@ -172,9 +176,11 @@ export function loadProjectRaw(home: string, name: string) {
     version: z.literal(1), dir: z.string().min(1), developer: engine, reviewer: engine.nullable(),
     commands: z.array(z.object({ name: z.string(), run: z.string() })),
   }).strict().parse(JSON.parse(fs.readFileSync(registration, "utf8")));
+  const personaSources = new Map<string, SourceInfo>();
   const role = (runtime: string, id: string) => {
     const packaged = path.join(packageRootFrom(import.meta.url), "defaults", id, "AGENT.md");
     const persona = [path.join(path.dirname(file), "agents", id, "AGENT.md"), path.join(configRoot(), "agents", id, "AGENT.md")].find(f => fs.existsSync(f));
+    personaSources.set(id, persona ? { file: persona, key: `agents.${id}.agent_md` } : { default: true });
     return { runtime, agent_md: persona ?? packaged, can_edit_agent_md: false };
   };
   const reviewer = record.reviewer;
@@ -196,7 +202,8 @@ export function loadProjectRaw(home: string, name: string) {
     const issues = parsed.error.issues.map(i => i.path.join(".") + ": " + i.message);
     throw new ConfigError("Invalid project " + file + "\n" + issues.join("\n"));
   }
-  return parsed.data;
+  // An explicit agents block replaces the entire preset.
+  return { raw: parsed.data, personaSources: overrides.agents ? undefined : personaSources };
 }
 
 function resolveLayer(p: AgentPartialT | undefined, base: string): AgentPartialT {
@@ -524,8 +531,9 @@ export function resolveSandbox(agent: string, s: SandboxPartialT | undefined): S
 
 /** The resolved project plus, for every setting, the file and key it was taken from (or "default"). */
 export function resolveProjectWithSources(home: string, name: string): { project: ResolvedProject; sources: Record<string, SourceInfo> } {
-  const project = resolveProject(home, name);
-  const raw = loadProjectRaw(home, name);
+  const global = loadGlobal(home);
+  const { raw, personaSources } = loadProjectSettings(home, name);
+  const project = resolveProjectFrom(home, name, global, raw);
   const globalFile = homePaths(home).globalConfig;
   const projectFile = project.paths.config;
   const sources: Record<string, SourceInfo> = {
@@ -568,6 +576,7 @@ export function resolveProjectWithSources(home: string, name: string): { project
         const m = at(a.sources.model, "model");
         return "file" in m ? { inferred_from: m } : { default: true };
       })();
+      else if (f === "agent_md" && personaSources?.has(a.name)) sources[`agents.${a.name}.${f}`] = personaSources.get(a.name)!;
       // A project-level AGENT.md found by convention is not a setting in project.yaml.
       else if (f === "agent_md" && src === "project" && raw.agents[a.name]?.agent_md === undefined) sources[`agents.${a.name}.${f}`] = { default: true };
       // A chain inherited from dispatcher.fallback lives under that key, not under the agent.

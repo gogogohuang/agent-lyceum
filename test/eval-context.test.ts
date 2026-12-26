@@ -107,7 +107,7 @@ describe("buildContextAudit", () => {
     const text = formatContextAudit(r);
     expect(text).toContain("no significant duplication");
     expect(text).toContain("skipped files: 0");
-    expect(section(text, "Injection frequency")).toEqual(["  n/a"]);
+    expect(section(text, "Injection frequency")).toEqual(["  unknown"]);
   });
 
   it("skips a symlinked memory dir", () => {
@@ -124,15 +124,15 @@ describe("buildContextAudit", () => {
     expect(r.agents.find((a) => a.name === "lead")!.samePromptDuplicateBytes).toBe(0);
   });
 
-  it("counts injections across runs; n/a without metrics", () => {
+  it("counts injections across runs; unknown without metrics", () => {
     const p = setup();
     const r = buildContextAudit(p, [mkRun("r1", row("r1", ["m1", "m2"])), mkRun("r2", row("r2", ["m1"]))]);
     expect(r.injections?.find((i) => i.label === "m1")?.count).toBe(2);
     expect(r.wakesWithItems).toBe(2);
     const none = buildContextAudit(p, [mkRun("r3")]);
     expect(none.injections).toBeNull();
-    expect(section(formatContextAudit(none), "Injection frequency")).toEqual(["  n/a"]);
-    expect(section(formatContextAudit(r), "Injection frequency")).toEqual(["  wakes with items: 2", "  m1: 2", "  m2: 1"]);
+    expect(section(formatContextAudit(none), "Injection frequency")).toEqual(["  unknown"]);
+    expect(section(formatContextAudit(r), "Injection frequency")).toEqual(["  wakes with includedContext: 2", "  m1: 2", "  m2: 1"]);
   });
 
   it("never prints the duplicated text", () => {
@@ -144,13 +144,14 @@ describe("buildContextAudit", () => {
     expect(text).not.toContain("zzsecret");
   });
 
-  it("legacy run: rows without includedContext and torn/invalid lines give n/a, valid rows still count", () => {
+  it("legacy run: rows without includedContext and torn/invalid lines give unknown, valid rows still count", () => {
     const p = setup();
     const legacy = `${JSON.stringify(buildWakeMetricRow({ runId: "r1", round: 1, agentId: "lead", reason: "init", attempt: 0, ok: true }))}\nnot json\n{"kind":"wake","runId":"r1"`;
     const only = buildContextAudit(p, [mkRun("r1", legacy)]);
     expect(only.injections).toBeNull();
     expect(only.wakesWithItems).toBeNull();
-    expect(section(formatContextAudit(only), "Injection frequency")).toEqual(["  n/a"]);
+    expect(section(formatContextAudit(only), "Injection frequency")).toEqual(["  unknown"]);
+    expect(section(formatContextAudit(only), "Required memory indexes")).toEqual(["  unknown"]);
     const mixed = buildContextAudit(p, [mkRun("r1", legacy), mkRun("r2", row("r2", ["queued:m-1"]))]);
     expect(mixed.wakesWithItems).toBe(1);
     expect(mixed.injections).toEqual([{ label: "queued:m-1", count: 1 }]);
@@ -196,7 +197,7 @@ describe("injection labels never carry absolute paths (C1)", () => {
   });
 });
 
-describe("same-prompt view matches what a wake sends", () => {
+describe("current prompt file diagnostics", () => {
   function memSetup() {
     const p = setup();
     const base = scratch();
@@ -206,6 +207,27 @@ describe("same-prompt view matches what a wake sends", () => {
     return { p, g, pr, base };
   }
   const lead = (r: ReturnType<typeof buildContextAudit>) => r.agents.find((a) => a.name === "lead")!;
+
+  it("AC31: changing today's persona changes file diagnostics for the same run, preserving recorded samples", () => {
+    const p = setup();
+    const run = mkRun("r1", row("r1", ["queued:m-1"]));
+    write(commonFile(p), PARA);
+    write(p.agents.lead!.agentMd, "# Lead\n\n");
+    const before = buildContextAudit(p, [run]);
+    write(p.agents.lead!.agentMd, `# Lead\n\n${PARA}`);
+    const after = buildContextAudit(p, [run]);
+    expect(lead(after).promptFileBytes).toBe(lead(before).promptFileBytes + bytes(PARA));
+    expect(lead(after).samePromptDuplicateBytes).toBe(bytes(PARA));
+    expect(after.injections).toEqual(before.injections);
+    expect(after.injections).toEqual([{ label: "queued:m-1", count: 1 }]);
+    expect(JSON.parse(JSON.stringify(after)).provenance).toMatchObject({
+      currentFiles: ["agents", "crossFile", "skippedFiles", "significant"],
+      historicalSamples: expect.arrayContaining(["injections", "requiredInjections", "wakesWithItems"]),
+      historicalPromptFileBytes: "unknown",
+      historicalPromptDuplication: "unknown",
+    });
+    expect(formatContextAudit(after)).toMatch(/Current file diagnostics[\s\S]*no significant duplication[\s\S]*Historical samples\nPrompt file bytes and duplication at injection time: unknown/);
+  });
 
   it("finds the same paragraph in two scopes' MEMORY.md (I1) with scope-qualified labels", () => {
     const { p, g, pr, base } = memSetup();

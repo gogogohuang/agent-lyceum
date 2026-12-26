@@ -1666,8 +1666,11 @@ export class RunSession {
           try {
             handoff = this.handoff(agent.name, session.reason, queue.slice(unread.length), ws);
           } catch (e) {
-            session = { kind: "fresh", reason: "handoff-failed" };
-            log("handoff_failed", { agent: agent.name, round, error: (e as Error).message.split("\n")[0] });
+            const error = (e as Error).message;
+            log("handoff_failed", { agent: agent.name, round, error: error.split("\n")[0] });
+            finishAttempt(runDir, att.id, "failed", { error, parked: [] });
+            // A retry or another model cannot restore missing handoff records.
+            return { ok: false, kind: "config", error, text: "", exitCode: 1, timedOut: false };
           }
         }
         const context = { context_tokens: saved?.context_tokens, context_window: saved?.context_window };

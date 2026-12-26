@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { sha256Of } from "./context-manifest.js";
 import type { Step } from "./format.js";
-import { cutUtf8, readFileCapped, readRegularFileCappedNoFollow } from "./fs-util.js";
+import { cutUtf8, readRegularFileCappedNoFollow } from "./fs-util.js";
 import { readMessageNoFollow, type Message } from "./mailbox.js";
 import { listAttempts, loadClaim } from "./message-store.js";
 import type { ErrorKind, Runtime } from "./schema.js";
@@ -157,9 +157,12 @@ const quote = (text: string): string => text.trim().replace(/&/g, "&amp;").repla
 function runMail(inboxRoot: string, agent: string, own: (m: Message) => boolean): { sent: Message[]; answers: Message[] } {
   const sent: Message[] = [];
   const answers: Message[] = [];
-  for (const box of fs.existsSync(inboxRoot) ? fs.readdirSync(inboxRoot) : []) {
-    for (const [dir, handled] of [[path.join(inboxRoot, box), false], [path.join(inboxRoot, box, "read"), true]] as const) {
-      if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) continue;
+  if (!fs.lstatSync(inboxRoot, { throwIfNoEntry: false })?.isDirectory()) return { sent, answers };
+  for (const box of fs.readdirSync(inboxRoot)) {
+    const mailbox = path.join(inboxRoot, box);
+    if (!fs.lstatSync(mailbox, { throwIfNoEntry: false })?.isDirectory()) continue;
+    for (const [dir, handled] of [[mailbox, false], [path.join(mailbox, "read"), true]] as const) {
+      if (handled && !fs.lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) continue;
       for (const f of fs.readdirSync(dir)) {
         if (!f.endsWith(".md")) continue;
         try {
@@ -207,14 +210,16 @@ const WHY: Record<HandoffReason, string> = {
 export function handoffPrompt(i: HandoffInput): string {
   const docs = [path.join(i.runDir, "task.md")];
   const followups = path.join(i.runDir, "followups");
-  if (fs.existsSync(followups)) {
+  const dir = fs.lstatSync(followups, { throwIfNoEntry: false });
+  if (dir) {
+    if (!dir.isDirectory()) throw new Error("handoff: followups is not a real directory");
     docs.push(...fs.readdirSync(followups).filter((f) => /^\d+\.md$/.test(f)).sort((a, b) => parseInt(a, 10) - parseInt(b, 10)).map((f) => path.join(followups, f)));
   }
   const list = (rows: string[]) => (rows.length ? rows.join("\n") : "None recorded.");
   const task = docs.map((f) => {
-    const got = readFileCapped(f, TASK_BUDGET);
-    if (!got) throw new Error(`handoff: ${path.basename(f)} is not readable`);
-    return `<task file="${f}">\n${quote(clip(got.text, TASK_BUDGET - 1, f))}\n</task>`;
+    const got = fs.lstatSync(f, { throwIfNoEntry: false })?.isFile() ? readRegularFileCappedNoFollow(f, TASK_BUDGET) : undefined;
+    if (!got?.ok) throw new Error(`handoff: ${path.basename(f)} is not readable`);
+    return `<task file="${f}">\n${quote(clip(got.buf.toString("utf8"), TASK_BUDGET - 1, f))}\n</task>`;
   });
   const mail = runMail(i.inboxRoot, i.agent, i.ownMail ?? (() => true));
   let room = ANSWER_BUDGET;
@@ -246,17 +251,16 @@ export function handoffPrompt(i: HandoffInput): string {
     "## Your earlier reports (decisions, reasons, changes and open items; newest first)",
   ].join("\n");
   let text = head;
-  let left = 0;
-  for (const m of mail.sent) {
+  for (const [index, m] of mail.sent.entries()) {
     const block = `\n<report to="${m.meta.to}" type="${m.meta.type}" file="${m.file}">\n${quote(m.meta.subject)}\n${quote(clip(m.body, MAIL_BUDGET, m.file))}\n</report>`;
     if (Buffer.byteLength(text + block) > HANDOFF_BUDGET) {
-      left++;
-      continue;
+      // Keep a newest-first prefix so an older report cannot displace a later correction.
+      text += `\n${mail.sent.length - index} report(s) omitted. Read ${m.file} before you act (newest omitted report).`;
+      break;
     }
     text += block;
   }
   if (!mail.sent.length) text += "\nNone recorded.";
-  if (left) text += `\n${left} more report(s) are in ${i.inboxRoot}.`;
   return text;
 }
 

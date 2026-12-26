@@ -88,6 +88,21 @@ it("still requires SQL when a later clause reports slow queries", () => {
   expect(report(plan, "").missed).toEqual({errors:1,denominator:1,rate:1});
 });
 
+// Hand-labelled from the sentence meaning, not from predictor, selector or delivery output.
+it.each([
+  ["Improve login performance; trace confirmed slow queries without authentication delays", "required"],
+  ["Improve login performance; trace found a slow query and no authentication delays", "required"],
+  ["改善登入頁效能，追蹤確認慢查詢且沒有驗證延遲", "required"],
+  ["Improve login performance; trace completed without slow queries or authentication delays", "deferred"],
+  ["Improve login performance; check whether the trace confirmed slow queries without authentication delays", "deferred"],
+  ["改善登入頁效能，追蹤確認慢查詢並沒有發生", "deferred"],
+  ["改善登入頁效能，尚未確認慢查詢且沒有驗證延遲", "deferred"],
+])("scopes negation to what it negates: %s", (evidence, mode) => {
+  const plan = predictSkills("developer", evidence, catalogue);
+  expect(modeOf(plan, "sql-a")).toBe(mode);
+  expect(report(plan, "").missed.errors).toBe(mode === "required" ? 1 : 0);
+});
+
 it.each([
   "改善登入頁效能，不要改版",
   "Improve login performance; do not redesign the page",

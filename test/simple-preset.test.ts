@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { resolveProject } from "../src/config.js";
+import { resolveProject, resolveProjectWithSources } from "../src/config.js";
 import { resolveCallAgent } from "../src/call.js";
 import { validateProject } from "../src/validate.js";
 import { planWorkspace } from "../src/worktree.js";
@@ -307,7 +307,10 @@ it.each(["agents", "projects/demo/agents"])("keeps Data memory when a read-only 
     const plan = planSimplePreset(await detect(), options);
     expect(plan.error).toBeUndefined();
     const saved = applySimplePreset(plan);
-    const customized = resolveProject(home, "demo").agents.developer!;
+    const resolved = resolveProjectWithSources(home, "demo");
+    const customized = resolved.project.agents.developer!;
+    const key = "agents.developer.agent_md";
+    expect(resolved.sources[key]).toEqual({ file: custom, key });
     expect(customized.agentMd).toBe(custom);
     expect(customized.memory).toEqual({
       project: path.join(saved.root, "memory", "developer"),
@@ -324,7 +327,8 @@ it.each(["agents", "projects/demo/agents"])("keeps Data memory when a read-only 
     fs.rmSync(config, { recursive: true });
 
     // Without Config the packaged persona loads, and Data is left exactly as it was.
-    const fallback = resolveProject(home, "demo");
+    const { project: fallback, sources } = resolveProjectWithSources(home, "demo");
+    expect(sources[key]).toEqual({ default: true });
     const developer = fallback.agents.developer!;
     expect(developer.agentMd.endsWith(path.join("defaults", "developer", "AGENT.md"))).toBe(true);
     expect(fs.readFileSync(developer.agentMd, "utf8")).not.toBe("# Custom developer\n");

@@ -144,6 +144,34 @@ it("can use the packaged skills in a blank home", () => {
   expect(choose("codex", "Check the result with npm test").sources).toEqual([]);
   expect(choose("codex", "Write regression tests").sources.map((s) => s.id)).toEqual(["skill:regression-test"]);
 });
+function withLoaded(loaded: string[], explicit?: string[]) {
+  return runtimeSkills({
+    runtime: "codex", role: "developer", task: "Implement and test database query latency",
+    home: path.join(home, "data"), project: "demo", roots: [], budget: 8000,
+    loaded: new Set(loaded), explicit,
+  });
+}
+it("fills only the missing capability locally before probing portable skills", () => {
+  const dir = install(".agents", "query-guide", "ALREADY LOADED");
+  fs.writeFileSync(path.join(dir, "SKILL.md"),
+    "---\nname: query-guide\ndescription: Implement database query latency improvements\n---\nALREADY LOADED");
+  install(".agents", "test-query", "LOCAL");
+  install(".claude", "test-query", "REMOTE", true);
+  const result = withLoaded(["query-guide"]);
+  expect(result.sources.map(s => [s.id, s.scope])).toEqual([["skill:test-query", "host"]]);
+  expect(result.roots).toHaveLength(1);
+});
+it("uses only portable guidance for a missing capability from the other runtime", () => {
+  install(".claude", "test-query", "PRIVATE");
+  install(".claude", "test-latency", "SHARED", true);
+  const result = withLoaded(["implementation"]);
+  expect(result.sources.map(s => [s.id, s.scope])).toEqual([["skill:test-latency", "portable"]]);
+});
+it("does not expand a preloaded explicit selection or reload covered capabilities", () => {
+  install(".agents", "test-query", "EXTRA");
+  expect(withLoaded(["implementation"], ["implementation"]).sources).toEqual([]);
+  expect(withLoaded(["implementation", "regression-test"]).sources).toEqual([]);
+});
 it("waits for trace evidence before cross-language database guidance", () => {
   install(".agents", "slow-query", "QUERY");
   expect(choose("codex", "登入頁回應太慢").sources).toEqual([]);

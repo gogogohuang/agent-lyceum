@@ -36,7 +36,9 @@ export function predictSkills(
   const perf = /效能|延遲|載入太慢|performance|latency|slow loading/i.test(evidence);
   // Evaluate observations separately so a tentative diagnosis cannot override a later finding.
   const tentative = /假設|如果|若|可能|疑似|懷疑|待排查|待確認|是否|排除|尚未|未確認|沒有|未發現|未觀察到|無慢|[?？]|\b(?:if|possible|suspect\w*|whether|not|no|without|unconfirmed|check for|rule[ds]? out)\b/i;
-  const sql = evidence.split(/[，,。.;；\n]|但|\bbut\b/i).some(clause =>
+  // A negation joined after a confirmed finding describes something else. Drop only that word so other doubts still count.
+  const confirmed = /(\b(?:confirmed|found|showed|revealed)\s+(?:a\s+)?slow quer(?:y|ies))\s+(?:without|with no|and no)\b|((?:確認|發現|證實|顯示)有?慢查詢)而?且(?:沒有|未發現|未觀察到)/gi;
+  const sql = evidence.replace(confirmed, "$1$2 ").split(/[，,。.;；\n]|但|\bbut\b/i).some(clause =>
     !tentative.test(clause) && /慢(?:速)?查詢|查詢耗時|slow quer(?:y|ies)\b|query plan|database trace|database query latency|sql latency/i.test(clause),
   );
   const defs = candidates.map((s) => ({ ...s, desc: s.name + " " + s.summary }));

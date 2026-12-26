@@ -26,7 +26,15 @@ export interface InjectionCount {
   count: number;
 }
 
+const provenance = {
+  currentFiles: ["agents", "crossFile", "skippedFiles", "significant"],
+  historicalSamples: ["injections", "requiredInjections", "wakesWithItems", "sessions", "cache", "automaticSkills"],
+  historicalPromptFileBytes: "unknown",
+  historicalPromptDuplication: "unknown",
+} as const;
+
 export interface ContextAuditReport {
+  provenance: typeof provenance;
   cache?:ReturnType<typeof cacheEval>;
   automaticSkills?:ReturnType<typeof dailySkills>;
   sessions?: {run:string; history:ReturnType<typeof sessionHistory>}[];
@@ -34,7 +42,7 @@ export interface ContextAuditReport {
   crossFile: { persona: DupReport };
   /** Optional context items (mail, retrieved memory, environment facts) by path-free label. */
   injections: InjectionCount[] | null;
-  /** Memory indexes: required, so each one is in every wake of its agent. */
+  /** Memory indexes recorded in sampled wakes. */
   requiredInjections: InjectionCount[] | null;
   wakesWithItems: number | null;
   skippedFiles: number;
@@ -171,6 +179,7 @@ export function buildContextAudit(project: ResolvedProject, runs: EvalRun[]): Co
   const maxDup = agents.reduce((m, a) => Math.max(m, a.samePromptDuplicateBytes), 0);
   const haveRows = optional.length > 0;
   return {
+    provenance,
     automaticSkills:dailySkills(runs.filter(run=>/^[a-zA-Z0-9_-]+$/.test(run.id)).map(run=>({id:run.id,...readContextCalls(path.join(project.paths.runs,run.id))}))),
     sessions,cache:cacheEval(sessions.flatMap(s=>s.history.timeline)),
     agents,
@@ -194,13 +203,13 @@ function agentMemoryIndexes(agent: ResolvedAgent, skips: Skips): DupSource[] {
 }
 
 function pushCounts(lines: string[], counts: InjectionCount[] | null, limit: number): void {
-  if (counts === null) lines.push("  n/a");
+  if (counts === null) lines.push("  unknown");
   else if (counts.length === 0) lines.push("  none");
   else for (const i of counts.slice(0, limit)) lines.push(`  ${i.label}: ${i.count}`);
 }
 
 export function formatContextAudit(r: ContextAuditReport): string {
-  const lines: string[] = ["Context duplication audit", "", "Same-prompt duplicates (per agent)"];
+  const lines: string[] = ["Context duplication audit", "", "Current file diagnostics", "Same-prompt duplicates (per agent)"];
   if (r.agents.length === 0) lines.push("  n/a");
   for (const a of r.agents) {
     lines.push(`  ${a.name}: ${a.samePromptDuplicateBytes} B duplicated of ${a.promptFileBytes} B in prompt files`);
@@ -210,16 +219,15 @@ export function formatContextAudit(r: ContextAuditReport): string {
   const p = r.crossFile.persona;
   lines.push(`  ${p.duplicateBytes} B`);
   for (const g of p.groups.slice(0, TOP_GROUPS)) lines.push(`    ${g.bytes} B x${g.occurrences}: ${g.labels.join(", ")}`);
-  lines.push("", `Injection frequency (top ${TOP_INJECTIONS} optional items)`);
-  if (r.injections === null) lines.push("  n/a");
-  else {
-    lines.push(`  wakes with items: ${r.wakesWithItems ?? "n/a"}`);
-    for (const i of r.injections.slice(0, TOP_INJECTIONS)) lines.push(`  ${i.label}: ${i.count}`);
-  }
-  lines.push("", "Required memory indexes (in every wake of their agent)");
-  pushCounts(lines, r.requiredInjections, Number.POSITIVE_INFINITY);
-  lines.push("", `skipped files: ${r.skippedFiles}`, "per-source byte totals and context bytes before/after selection: run lyceum eval wakes", "");
+  lines.push("", `skipped files: ${r.skippedFiles}`);
   lines.push(r.significant ? `significant duplication (>= ${DUP_SIGNIFICANT_BYTES} B in at least one agent)` : "no significant duplication");
+  lines.push("", "Historical samples", "Prompt file bytes and duplication at injection time: unknown");
+  lines.push("", `Injection frequency (top ${TOP_INJECTIONS} optional items, recorded includedContext only)`);
+  if (r.wakesWithItems !== null) lines.push(`  wakes with includedContext: ${r.wakesWithItems}`);
+  pushCounts(lines, r.injections, TOP_INJECTIONS);
+  lines.push("", "Required memory indexes (recorded samples only)");
+  pushCounts(lines, r.requiredInjections, Number.POSITIVE_INFINITY);
+  lines.push("", "per-source byte totals and context bytes before/after selection: run lyceum eval wakes", "");
   for(const {run,history:h} of r.sessions??[]) {
     lines.push(run+" measured "+h.measured+"/"+h.attempts+" attempts, observed rotations "+h.observedRotations+", savings and quality unknown");
     for(const row of h.timeline) lines.push("  "+[row.agent,row.runtime,row.round,row.decision,row.reason,row.before??"?", "→",row.after??"?",row.recovery].join(" "));

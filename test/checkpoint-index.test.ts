@@ -24,7 +24,30 @@ test("Intent references bind each ID to its expectation without disclosing eithe
   assert.deepEqual(index.decisions.map((r) => r.sha256), [...contract.clarifications, ...contract.assumptions].map(hash));
   assert.equal(index.sources[0]?.sha256, hash(contract.sources[0]!));
   const raw = checkpointIndex({ task: JSON.stringify(contract), followups: [], steps: [] });
+  assert.equal(raw.complete, true);
   assert.deepEqual(raw.criteria.map((r) => r.sha256), index.criteria.map((r) => r.sha256));
+});
+
+test("Intent requires a nonblank ID and expectation for each criterion", () => {
+  const valid = { id: " id ", expected: " result " };
+  for (const invalid of ["plain text", null, { id: "id" }, { ...valid, id: " " }, { ...valid, expected: "\t" }]) {
+    const task = JSON.stringify({ ...contract, criteria: [invalid, valid] });
+    const index = checkpointIndex({ task, followups: [], steps: [] });
+    assert.equal(index.complete, false);
+    assert.deepEqual(index.criteria, [{
+      source: "intent", line: 1, field: "criteria", index: 1, sha256: hash(JSON.stringify([valid.id, valid.expected])),
+    }]);
+  }
+});
+
+test("valid Intent cannot mask blank updates or followups dropped to fit the index", () => {
+  const task = JSON.stringify(contract);
+  assert.equal(checkpointIndex({ task, followups: [" "], steps: [] }).complete, false);
+  assert.equal(checkpointIndex({ task, followups: [], steps: [{ text: " ", done: true }] }).complete, false);
+  const followups = Array.from({ length: 80 }, (_, i) => String(i));
+  const index = checkpointIndex({ task, followups, steps: [] });
+  assert.ok(index.followups.length < followups.length);
+  assert.equal(index.complete, false);
 });
 
 test("Markdown references preserve exact lines, duplicate positions and checklist state", () => {
@@ -68,4 +91,9 @@ test("oversized input has deterministic bounded coverage and accounts for every 
   const lists = [index.goals, index.criteria, index.followups, index.progress, index.pending];
   assert.ok(lists.every((list) => list.length > 0));
   assert.equal(lists.reduce((n, list) => n + list.length, index.omitted), 3001);
+});
+
+test("duplicate Intent criterion IDs cannot certify a complete checkpoint", () => {
+  const task = JSON.stringify({ ...contract, criteria: [contract.criteria[0], contract.criteria[0]] });
+  assert.equal(checkpointIndex({ task, followups: [], steps: [] }).complete, false);
 });
