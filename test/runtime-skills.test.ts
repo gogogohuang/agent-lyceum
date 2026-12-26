@@ -372,3 +372,14 @@ it.each(["新增回歸測試，使用 fixture，不要修復", "Add regression t
     }
   },
 );
+
+it.each([
+  "新增回歸測試。只新增 test/example.test.ts，驗證「修復缺陷」需要 implementation。",
+  "Add a regression test for the phrase 'fix a defect'.\n- Allowed: add test/example.test.ts only.",
+])("AC43 examples in a test-only file request are not implementation deliverables: %s", task => {
+  const result = choose("claude-code", task);
+  expect(result.sources.map(s => s.id)).toEqual(["skill:regression-test"]);
+  expect(result.expected.groups.filter(g => g.mode === "required").map(g => g.ids)).toEqual([["skill:regression-test"]]);
+  expect(choose("codex", "Add test/example.test.ts and fix a defect in src/example.ts").sources.map(s => s.id))
+    .toContain("skill:implementation");
+});
