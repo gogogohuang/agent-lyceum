@@ -4,6 +4,7 @@ import { type CallSource, readContextCalls, wholeSource } from "./context-calls.
 import { lookupClassifier } from "./context-lookups.js";
 import { skillRoots } from "./knowledge.js";
 import type { MemoryRoot } from "./memory-retrieval.js";
+import { runtimeSkills } from "./runtime-skills.js";
 import { reviewContext } from "./review-context.js";
 import { evidenceError, instructions } from "./review-evidence.js";
 import { requireRuntimeAccess } from "./runtime-access.js";
@@ -157,11 +158,25 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
     let optional: CallSource[] = [];
     let gaps: string[] = [];
     let personaMemory: MemoryRoot[] = [];
+    let reviewSkills: import("./call.js").CallRecord["reviewSkills"];
     if (solo) {
       const paths = git(repo, ["diff", "--name-only", "-z", from, head]).split("\0").filter(Boolean);
       const assembled = reviewContext(resolveProject(o.home, o.project), o.reviewer, requirements, paths,
         text => promptBytes(text) - promptBytes("") - Buffer.byteLength(text));
       context = assembled.text;
+      const remaining = Math.max(0, assembled.manifest.budget - (promptBytes(context) - promptBytes("")));
+      reviewSkills = runtime => {
+        const project = resolveProject(o.home, o.project);
+        const roots = skillRoots(project, o.reviewer);
+        const auto = runtimeSkills({
+          runtime, project: o.project, home: o.home, reviewer: o.reviewer, role: "reviewer",
+          task: "Review code changes and audit the diff.\n" + paths.join("\n"), roots, budget: remaining,
+          loaded: new Set(optional.filter(s => s.selected && s.kind === "skill").map(s => s.id.slice(6))),
+          gate: required.diff === undefined ? { noDiff: true } : {},
+        });
+        return { ...auto, classifier: () => lookupClassifier({ project, agent: resolveCallAgent(o.home, o.reviewer, o.project),
+          extra: personaMemory, skillRoots: auto.roots, reviewer: o.reviewer }) };
+      };
       ({ sources: optional, gaps, personaMemory } = assembled);
       const manifest = { review_id: reviewId, delivery_id: solo.delivery, head, base: from, input_digest: digest, ...assembled.manifest };
       atomicWrite(path.join(c.runDir, `review-context-${reviewId}.json`), JSON.stringify(manifest, null, 2));
@@ -225,7 +240,7 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
       sandboxSink: isolated ? { event: createRunLog(path.join(c.runDir, "log.jsonl"), resolveProject(o.home, o.project).dispatcher.log_max_bytes) } : undefined,
       readOnly: true,
       record: {
-        dir: c.runDir, purpose: "review", phase: "during", id: reviewId, sources, gaps,
+        dir: c.runDir, purpose: "review", phase: "during", id: reviewId, sources, gaps, reviewSkills,
         classifier: () => {
           const project = resolveProject(o.home, o.project);
           return lookupClassifier({ project, agent: resolveCallAgent(o.home, o.reviewer, o.project), extra: personaMemory, skillRoots: skillRoots(project, o.reviewer), reviewer: o.reviewer });

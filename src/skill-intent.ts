@@ -33,12 +33,15 @@ export function intentFit(task: string, description: string) {
 
 // Only for extracting positive implementation requests. Keep the original text for
 // scope, explicit instructions and all other capabilities.
-export function exclusiveTestFile(text: string): boolean {
+export function testOnlyScope(text: string): boolean {
+  // A follow-up can cite completed code and a later independent review.
+  if (/(?:這次|本次|目前)只(?:做|執行|需)唯讀驗證|\b(?:this is a |current task: )verification-only (?:regression )?test\b/i.test(text))
+    return true;
   return /(?:^|[。！？\n])\s*只(?:新增|修改)\s*[\w./-]+\.(?:test|spec)\.[\w-]+\s*(?:[，。]|$)|^\s*(?:-\s*)?(?:allowed:\s*)?(?:add|edit|modify)\s+[\w./-]+\.(?:test|spec)\.[\w-]+\s+only[.]?\s*$/im.test(text);
 }
 
 export function implementationRequests(text: string): string {
-  if (exclusiveTestFile(text))
+  if (testOnlyScope(text))
     return "";
   return text.replace(/但(?:是)?|\b(?:but|instead)\b/gi, ";").replace(
     /(?:不要|不得|不可|禁止|請勿|勿|無需|無須|不用)\s*(?:自行|嘗試)?\s*(?:修復|修正|實作|重構|新增|建立|開發|除錯)[^，。；！？、,;.!?\n]*|\b(?:do not|don't|don’t|must not|never|without)\s+(?:try to )?(?:fix(?:ing)?|repair(?:ing)?|implement(?:ing)?|refactor(?:ing)?|debug(?:ging)?)\b[^,;.!?\n]*/gi,

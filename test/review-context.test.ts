@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, expect, it } from "vitest";
+import { readContextCalls } from "../src/context-calls.js";
 import { collectFacts, gateWithFacts } from "../src/review-facts.js";
 import { submitReview } from "../src/review-submit.js";
 import { tidyMemory, tidyStamp } from "../src/memory-tidy.js";
@@ -34,6 +35,7 @@ async function review(id: string, verdict = "pass") {
       expect(i.sessionId).toBeUndefined();
       expect(i.policy?.allowDirs).toEqual([]);
       prompt = i.userPrompt;
+      i.observePrompt?.(i.systemPrompt, i.userPrompt);
       return evidenceReply(prompt, verdict);
     },
   });
@@ -194,4 +196,17 @@ it.each([0, 1])("charges review framing once with a %i-byte shortfall", async sh
   expect(prompt).toContain("checklist-ui");
   expect(prompt.includes("lesson-ui")).toBe(!shortfall);
   if (shortfall) expect(manifest("bounded").skipped).toContainEqual({ source: "project:persona:ui:memory:feature.md", reason: "budget" });
+});
+
+it("loads an authorized review skill on Solo review without a Persona mapping", async () => {
+  fx = makeReviewFixture({ task: "Deliver the feature" });
+  write(path.join(project(), "skills/change-review/SKILL.md"),
+    "---\nname: change-review\ndescription: Review code changes and audit the diff\nlyceum: {reviewers: [fe-member]}\n---\ninspect-the-diff");
+  const prompt = await review("automatic");
+  expect(prompt).toContain("inspect-the-diff");
+  const call = readContextCalls(fx.runDir).rows.find(row => row.purpose === "review");
+  expect(call?.skill_expectation?.groups).toContainEqual(expect.objectContaining({ mode: "required", ids: ["skill:change-review"] }));
+  expect(call?.sources.filter(s => s.id === "skill:change-review")).toEqual([expect.objectContaining({ sent: "full" })]);
+  expect(call?.skill_assessment).toBeDefined();
+  expect(prompt).not.toContain('name="implementation"');
 });

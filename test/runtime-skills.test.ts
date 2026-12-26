@@ -392,3 +392,14 @@ it("keeps the downstream independent review out of the Solo developer's test-onl
     expect(result.expected.groups.find(g => g.ids.includes("skill:change-review"))?.mode).toBe("forbidden");
   }
 });
+
+it.each([
+  "測試已新增，這次只做唯讀驗證及據實回報。若實作與測試已完成，由核心啟動必要獨立審查。",
+  "The fix is complete. This is a verification-only regression test. Independent review follows.",
+])("AC43 a verification-only follow-up does not repeat completed work: %s", task => {
+  for (const runtime of ["codex", "claude-code"] as const) {
+    const result = choose(runtime, task);
+    expect(result.sources.map(s => s.id)).toEqual(["skill:regression-test"]);
+    expect(result.expected.groups.find(g => g.ids.includes("skill:implementation"))?.mode).not.toBe("required");
+  }
+});

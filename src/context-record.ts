@@ -75,7 +75,7 @@ export function recordCalls(invoke: Invoker, r: CallRecording): Invoker {
         if(request) r.onRequest?.(call,request.system);
         const row = contextCall({ ...r.meta, call, sources: r.sources, request, started: ran, lookups: lookups.result(), ...(r.gaps.length ? { incomplete: r.gaps.join("; ") } : {}) });
         if (skillPlan.length) row.skill_plan = skillPlan;
-        if (row.purpose === "wake" && ran && request) {
+        if ((row.purpose === "wake" || (row.purpose === "review" && r.expected)) && ran && request) {
           const renders = skillRenders(request.user);
           if (renders !== undefined) row.skill_renders = renders;
         }
