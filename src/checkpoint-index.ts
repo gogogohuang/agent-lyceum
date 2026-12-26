@@ -23,7 +23,7 @@ const headings = new Map([
   ["dependency", "dependencies"], ["dependencies", "dependencies"], ["依賴", "dependencies"], ["依赖", "dependencies"],
   ["blocker", "blockers"], ["blockers", "blockers"], ["阻塞", "blockers"], ["阻礙", "blockers"], ["阻碍", "blockers"],
   ["限制", "constraints"], ["範圍", "constraints"], ["范围", "constraints"], ["acceptance criteria", "criteria"],
-  ["驗收", "criteria"], ["驗收標準", "criteria"], ["decisions", "decisions"], ["決策", "decisions"],
+  ["ac", "criteria"], ["驗收", "criteria"], ["驗收標準", "criteria"], ["decisions", "decisions"], ["決策", "decisions"],
   ["assumptions", "decisions"], ["clarifications", "decisions"], ["sources", "sources"],
 ] as const);
 
@@ -89,14 +89,18 @@ export function checkpointIndex({ task, followups, steps }: Input) {
   } else {
     let section: Group | "intent" | undefined = "goals";
     const sections: ReadonlyMap<string, Group> = headings;
+    const parents: { depth: number; group: Group | undefined }[] = [];
     for (let i = 0; i < lines.length; i++) {
       const raw = lines[i]!;
       const text = raw.trim();
       if (!text) continue;
-      const heading = /^#{1,6}\s+(.+)$/.exec(text);
+      const heading = /^(#{1,6})\s+(.+)$/.exec(text);
       if (heading) {
-        const name = heading[1]!.replace(/#+$/, "").trim().replace(/[:：]$/, "").trim().toLowerCase();
-        section = /^intent(?:\s+json)?$/.test(name) ? "intent" : sections.get(name);
+        const depth = heading[1]!.length;
+        const name = heading[2]!.replace(/#+$/, "").trim().replace(/[:：]$/, "").trim().toLowerCase();
+        while (parents.length && parents[parents.length - 1]!.depth >= depth) parents.pop();
+        section = /^intent(?:\s+json)?$/.test(name) ? "intent" : sections.get(name) ?? parents[parents.length - 1]?.group;
+        parents.push({ depth, group: section === "intent" ? undefined : section });
         continue;
       }
       const fence = /^(`{3,}|~{3,})(.*)$/.exec(text);

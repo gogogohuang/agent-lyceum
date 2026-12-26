@@ -30,14 +30,32 @@ export function configPath(p: string, base: string, env: NodeJS.ProcessEnv = pro
   return absPath(expandEnv(p, env), base);
 }
 
+function resolveV1Root(raw: string): string {
+  // Preserve link/.. through home expansion so we can compare both destinations.
+  const expanded = raw.replace(/^~(?=$|\/)/, () => os.homedir());
+  const resolved = path.resolve(expanded);
+  const root = path.parse(expanded).root;
+  const parts = expanded.slice(root.length).split(path.sep === "\\" ? /[\\/]/ : "/");
+  if (!parts.includes("..")) return resolved;
+
+  let current = path.resolve(root);
+  for (const part of parts) {
+    current = part === ".." ? path.dirname(canonicalPath(current)) : path.join(current, part);
+  }
+  if (canonicalPath(current) !== canonicalPath(resolved)) {
+    throw new Error(`Ambiguous symlink/.. in Config or Data root: ${raw}`);
+  }
+  return resolved;
+}
+
 export function configRoot(): string {
-  return path.resolve(expandHome(process.env.AGENT_LYCEUM_CONFIG_HOME || path.join(os.homedir(), ".config", "agent-lyceum")));
+  return resolveV1Root(process.env.AGENT_LYCEUM_CONFIG_HOME || path.join(os.homedir(), ".config", "agent-lyceum"));
 }
 
 export function resolveHome(opt?: string): string {
   if (opt !== undefined && opt.trim() === "") throw new Error("--home must not be blank.");
   const data = path.join(os.homedir(), ".local", "share", "agent-lyceum");
-  const root = path.resolve(expandHome(opt ?? (process.env.AGENT_LYCEUM_DATA_HOME || data)));
+  const root = resolveV1Root(opt ?? (process.env.AGENT_LYCEUM_DATA_HOME || data));
   const config = configRoot();
   const overlaps = (a: string, b: string) => isInside(a, b) || isInside(b, a);
   const conflict = (a: string, b: string) => overlaps(a, b) || overlaps(canonicalPath(a), canonicalPath(b));

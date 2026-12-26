@@ -59,3 +59,32 @@ it("accepts newer stable versions only and leaves local edits intact", () => {
   expect(step("1.2.0").error.code).toBe("modified_files");
   expect(fs.readFileSync(target() + "/VERSION", "utf8")).toBe("1.1.0");
 });
+
+it("keeps protected roots relative to the caller when auto-update changes cwd", () => {
+  const scripts = path.join(target(), "scripts");
+  fs.mkdirSync(scripts, { recursive: true });
+  fs.writeFileSync(target() + "/.lyceum-skill.json", JSON.stringify({
+    schema: "lyceum-skill-install/1", name: "lyceum", host: "codex",
+  }));
+  fs.copyFileSync(source + "/scripts/auto-update.mjs", scripts + "/auto-update.mjs");
+  fs.writeFileSync(scripts + "/cli-bootstrap.mjs", `
+    export function guardOuter() {}
+    export function resolveCli() {}
+    export const registryInstaller = handle => handle;
+  `);
+  fs.symlinkSync(target(), home + "/link");
+  const update = (env: Record<string, string>) => {
+    const result = spawnSync(process.execPath, ["--input-type=module", "-e", `
+      import { beforeRun } from "./.agents/skills/lyceum/scripts/auto-update.mjs";
+      console.log(await beforeRun({ cwd: process.cwd(), home: process.env.AGENT_LYCEUM_DATA_HOME || "data", handle: process.argv[1] }));
+    `, source + "/scripts/install.mjs"], { cwd: home, encoding: "utf8", env: { HOME: home, ...env } });
+    expect(result.status, result.stderr).toBe(0);
+    return result.stdout;
+  };
+  const nested = ".agents/skills/lyceum/private";
+  expect(update({ AGENT_LYCEUM_HOME: nested })).toContain("contains the Lyceum home");
+  expect(update({ AGENT_LYCEUM_DATA_HOME: nested })).toContain("outside the data Home");
+  expect(update({ AGENT_LYCEUM_CONFIG_HOME: nested })).toContain("Keep configuration");
+  expect(update({ AGENT_LYCEUM_CONFIG_HOME: "~/" + nested })).toContain("Keep configuration");
+  expect(update({ AGENT_LYCEUM_CONFIG_HOME: "link/../config" })).toContain("Cannot safely traverse ..");
+});

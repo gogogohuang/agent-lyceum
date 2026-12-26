@@ -7,6 +7,15 @@ import { guardOuter, resolveCli, registryInstaller } from "./cli-bootstrap.mjs";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const setting = "LYCEUM_SKILL_AUTO_UPDATE";
 
+// The child changes cwd. Keep link/.. intact for the installer's checkedPath.
+function anchored(value) {
+  return !value || path.isAbsolute(value) ? value : process.cwd() + path.sep + value;
+}
+
+function protectedRoot(value) {
+  return /^~(?=$|\/)/.test(value) ? value : anchored(value);
+}
+
 // Only launch.run calls this, after authorization and before claiming any work.
 export async function beforeRun(ctx) {
   guardOuter(ctx.cwd, ctx.home);
@@ -26,8 +35,13 @@ export async function beforeRun(ctx) {
     if (!script) return "No compatible Skill in the npm package. Check npm connectivity and retry the update.";
     const child = spawnSync(process.execPath, [script, "update", "--host", host, "--dest", path.dirname(root), "--automatic"], {
       cwd: path.dirname(script), encoding: "utf8", timeout: 30000,
-      env: { HOME: process.env.HOME, AGENT_LYCEUM_HOME: process.env.AGENT_LYCEUM_HOME, AGENT_LYCEUM_DATA_HOME: ctx.home,
-        AGENT_LYCEUM_CONFIG_HOME: process.env.AGENT_LYCEUM_CONFIG_HOME, PATH: path.dirname(process.execPath) },
+      env: {
+        HOME: anchored(process.env.HOME),
+        AGENT_LYCEUM_HOME: protectedRoot(process.env.AGENT_LYCEUM_HOME),
+        AGENT_LYCEUM_DATA_HOME: protectedRoot(ctx.home),
+        AGENT_LYCEUM_CONFIG_HOME: protectedRoot(process.env.AGENT_LYCEUM_CONFIG_HOME),
+        PATH: path.dirname(process.execPath),
+      },
     });
     const response = JSON.parse(child.stdout);
     if (!response.ok || child.status !== 0)

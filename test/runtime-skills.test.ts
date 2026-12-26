@@ -2,6 +2,11 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { beforeEach, afterEach, it, expect, vi } from "vitest";
+import type { WakeInput } from "../src/adapters/types.js";
+import { readContextCalls } from "../src/context-calls.js";
+import { sha256Of } from "../src/context-manifest.js";
+import { recordCalls } from "../src/context-record.js";
+import { rotationDelivery } from "../src/rotation-delivery.js";
 import { assignmentFocus, runtimeSkills } from "../src/runtime-skills.js";
 import { discoverSkills } from "../src/skills.js";
 let home: string;
@@ -77,6 +82,39 @@ it("selects again in both directions without probing the other side on a match",
     expect(result.sources).toHaveLength(1);
     expect(result.sources[0]!.text).toContain(body);
   }
+});
+it.each([true, false])("AC57 detects a previous automatic skill after rotation (inject previous: %s)", async (inject) => {
+  install(".agents", "slow-query", 'Check "old" <plan> & timings');
+  install(".claude", "slow-query", "Check current plan");
+  const agent = "developer";
+  async function wake(round: number, runtime: string, extra = "") {
+    const { sources } = choose(runtime);
+    const userPrompt = sources[0]!.text!;
+    await recordCalls(async (input) => {
+      input.observePrompt?.(input.systemPrompt, input.userPrompt + extra);
+      return { ok: true, text: "ok", exitCode: 0, timedOut: false };
+    }, {
+      dir: home, call: () => `r${round}/1`, sources, gaps: [],
+      meta: { agent, runtime, round, attempt: 1, purpose: "wake", phase: "start", model: null },
+      classifier: () => { throw new Error("unexpected lookup"); }, log: () => {},
+    })({ systemPrompt: "sys", userPrompt } as WakeInput);
+    return userPrompt;
+  }
+  const previous = await wake(1, "codex");
+  await wake(2, "claude-code", inject ? "\n" + previous : "");
+  const records = readContextCalls(home);
+  expect(records.unreadable).toBe(0);
+  expect(records.rows).toHaveLength(2);
+  const result = rotationDelivery({
+    observedRotations: 1, incomplete: false,
+    timeline: [{
+      agent, runtime: "claude-code", round: 2, phase: "rotation", completed: true, attempt: "r2", calls: 1,
+      prefixes: [{ call: "r2/1", bytes: 3, version: 1, sha256: sha256Of("sys") }],
+    }],
+  }, records);
+  expect(result.freshness).toEqual(inject
+    ? { known: 2, unknown: 0, conflicts: 1, confirmedStale: 1 }
+    : { known: 1, unknown: 0, conflicts: 0, confirmedStale: 0 });
 });
 it("only shares portable guidance and keeps discovery free of body text", () => {
   const dir = install(".claude", "slow-query", "PORTABLE_BODY", true);

@@ -66,9 +66,28 @@ describe("session history", () => {
       .toBe("本次執行視窗用量實測覆蓋率 50%（1 / 2 次），實測峰值 12 tokens。");
     expect(sessionMetrics(next)).toEqual({
       context: "前次 80 · 預估 120 · 本次實測 未知 / 視窗 100 tokens",
+      usage: "未快取輸入 未知 · 快取讀取 未知 · 快取寫入 未知 · 輸出 未知 · 計量方式 未知",
       prompt: "計畫 240 bytes · 實際 60 bytes",
       recovery: "交接 未知 B · 重載 未知 B · 存檔 未知 B",
     });
+  });
+
+  it("shows normalized usage and accounting separately for each attempt", () => {
+    const usage = { inputTokens: 40, cacheReadTokens: 25, cacheWriteTokens: 0, outputTokens: 7 };
+    expect(sessionMetrics({ ...row, usage, accounting: "attempt" }).usage)
+      .toBe("未快取輸入 40 · 快取讀取 25 · 快取寫入 0 · 輸出 7 · 計量方式 單次回報");
+    expect(sessionMetrics({ ...row, attempt: "2", usage: { outputTokens: 0 }, accounting: "thread-delta" }).usage)
+      .toBe("未快取輸入 未知 · 快取讀取 未知 · 快取寫入 未知 · 輸出 0 · 計量方式 對話累計差額");
+    expect(sessionMetrics({ ...row, usage, accounting: "unknown" }).usage).toContain("計量方式 未知");
+  });
+
+  it("only shows measured occupancy within a known positive window", () => {
+    for (const after of [0, 100]) {
+      expect(sessionMetrics({ ...row, after }).context).toContain(`本次實測 ${after} /`);
+    }
+    for (const patch of [{ window: null }, { window: 0, after: 0 }, { after: 101 }, { after: -1 }]) {
+      expect(sessionMetrics({ ...row, ...patch }).context).toContain("本次實測 未知 /");
+    }
   });
 
   it("distinguishes the stored checkpoint from text included in a handoff", () => {

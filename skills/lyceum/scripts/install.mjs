@@ -97,7 +97,8 @@ function checkPaths(dest, target) {
   const legacy = path.join(home, 'agent-lyceum-config')
   if (inside(realish(dest), realish(legacy)) || [target, path.join(dest, WORK)].some(slot => inside(realish(legacy), realish(slot)))) throw new Refusal('unsafe_target', 'Keep the legacy Home untouched.')
   const config = process.env.AGENT_LYCEUM_CONFIG_HOME ? fromEnv(process.env.AGENT_LYCEUM_CONFIG_HOME) : path.join(home, '.config/agent-lyceum')
-  const overlaps = (a, b) => inside(realish(a), realish(b)) || inside(realish(b), realish(a))
+  const nested = (a, b) => inside(a, b) || inside(b, a)
+  const overlaps = (a, b) => nested(a, b) || nested(realish(a), realish(b))
   if (overlaps(data, config) || [data, config].some(root => [legacy, lyceum].some(old => overlaps(root, old))) ||
       inside(realish(dest), realish(config)) || [target, path.join(dest, WORK)].some(slot => overlaps(slot, config))) {
     throw new Refusal('unsafe_target', 'Keep configuration, data, legacy Home and the installed Skill separate.')
@@ -238,8 +239,12 @@ function withLock(dest, target, fn) {
         }
       }
       const saved = backups()
+      checkPaths(dest, target)
       if (saved.length > 1 || (saved.length && lstat(target))) throw conflict(target, ...saved)
-      if (saved.length) fs.renameSync(saved[0], target)
+      if (saved.length) {
+        fs.renameSync(saved[0], target)
+        checkPaths(dest, work)
+      }
       fs.rmSync(work, { recursive: true, force: true })
     } finally {
       fs.rmdirSync(claim)
@@ -256,10 +261,15 @@ function withLock(dest, target, fn) {
     throw e
   }
   try {
+    checkPaths(dest, target)
     return fn(work)
   } finally {
     // A failed rollback or an ambiguous publication must survive every retry.
-    if (!backups().length) fs.rmSync(work, { recursive: true, force: true })
+    if (!backups().length) {
+      // A retargeted Home may now point into staging, even on refusal.
+      checkPaths(dest, work)
+      fs.rmSync(work, { recursive: true, force: true })
+    }
   }
 }
 
@@ -272,6 +282,7 @@ function verifyMoved(backup, state) {
 }
 
 function replaceTarget(target, backup, state, next) {
+  checkPaths(path.dirname(target), target)
   // A held descriptor can change the original even after the last inventory.
   // Reserve a private sibling of the skills directory, never a reusable slot.
   let retained = null

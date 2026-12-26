@@ -74,6 +74,33 @@ test("Markdown references preserve exact lines, duplicate positions and checklis
   assert.equal(index.acceptance, "unknown");
 });
 
+test("nested Markdown inherits the nearest section and stops at unrelated siblings", () => {
+  const lines = [
+    "## Scope", "### Backend", "Only edit src/api.",
+    "### Sources", "#### Docs", "API guide", "### Frontend", "Leave UI alone.",
+    "## Notes", "Ignore this.", "### Details", "Ignore this too.",
+  ];
+  const index = checkpointIndex({ task: lines.join("\n"), followups: [], steps: [] });
+  const lineRef = (line: number) => ({ source: "task", line, sha256: hash(lines[line - 1]!) });
+  assert.deepEqual(index.constraints, [lineRef(3), lineRef(8)]);
+  assert.deepEqual(index.sources, [lineRef(6)]);
+  assert.deepEqual(index.goals, []);
+});
+
+test("recognized Markdown siblings route nested content to their own groups", () => {
+  const task = [
+    "goal", "## Constraints", "### Backend", "No uploads",
+    "## AC", "### Checks", "Pass", "## Assumptions", "### Environment", "Offline",
+    "## Sources", "### Local", "README", "## Notes", "Ignore",
+  ].join("\n");
+  const index = checkpointIndex({ task, followups: [], steps: [] });
+  assert.deepEqual(index.constraints.map((r) => r.sha256), [hash("No uploads")]);
+  assert.deepEqual(index.criteria.map((r) => r.sha256), [hash("Pass")]);
+  assert.deepEqual(index.decisions.map((r) => r.sha256), [hash("Offline")]);
+  assert.deepEqual(index.sources.map((r) => r.sha256), [hash("README")]);
+  assert.equal(index.complete, true);
+});
+
 test("Markdown indexes constraints, dependencies and blockers in English and Chinese", () => {
   const lines = ["## Allow", "private-a", "## Exclude", "private-b", "## 允許：", "private-c", "## 排除", "private-d",
     "## Dependencies", " private-e ", "## 依賴", "private-f", "## Blockers", "private-g", "## 阻塞", "private-h",

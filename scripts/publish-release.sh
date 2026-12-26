@@ -6,15 +6,19 @@
 set -euo pipefail
 die() { echo "❌ $*" >&2; exit 1; }
 package=$1 version=$2 tarball=$3
+verify_artifact() {
+  local digest
+  [[ -f "$tarball" && ! -L "$tarball" && "${SHA256:-}" =~ ^[0-9a-f]{64}$ ]] || die "Missing artifact or SHA256"
+  digest=$(shasum -a 256 < "$tarball")
+  [[ "${digest%% *}" == "$SHA256" ]] || die "Artifact SHA256 mismatch"
+}
 case "$package" in
   agent-lyceum)
     prefix=v
     node scripts/skill-release.mjs --version "$version"
     skill=$(<skills/lyceum/VERSION)
     [[ "${tarball##*/}" == "agent-lyceum-$version.tgz" ]] || die "Unexpected artifact for $version"
-    [[ -f "$tarball" && ! -L "$tarball" && "${SHA256:-}" =~ ^[0-9a-f]{64}$ ]] || die "Missing artifact or SHA256"
-    digest=$(shasum -a 256 < "$tarball")
-    [[ "${digest%% *}" == "$SHA256" ]] || die "Artifact SHA256 mismatch"
+    verify_artifact
     ;;
   lyceum-ctx-tool) prefix=ctx-v ;;
   *) die "不認得的套件：$package" ;;
@@ -139,6 +143,7 @@ else
     initial=$target
     check_registry
     [[ "$registry" == missing && "$initial" == "$target" ]] || die "npm $dist_tag changed before publishing $version"
+    verify_artifact
   fi
   npm publish "$tarball" --provenance --access public --tag "$dist_tag"
   if [[ "$package" == agent-lyceum ]]; then

@@ -286,6 +286,30 @@ it("leaves Config unset for the CLI when no custom path is given", () => {
   expect(r.data).not.toHaveProperty("config");
 });
 
+it.each([
+  ["Config lexically under Data", "/home", "/home/out/new"],
+  ["Data lexically under Config", "/home/out/new", "/home"],
+  ["Config lexically under legacy Home", "/data", "/home/out/new", "~/home"],
+  ["Data lexically under legacy Home", "/home/out/new", "/config", "~/home"],
+  ["alias of a missing Data directory", "/repo/new", "/alias/new"],
+  ["Config reaching Data through link/..", "/home", "/link/../new"],
+  ["Data reaching Config through link/..", "/link/../new", "/home"],
+])("rejects %s before npm", (_kind, data, config, legacy) => {
+  fs.mkdirSync(root + "/home/deep", { recursive: true });
+  fs.symlinkSync(repo, root + "/home/out");
+  fs.symlinkSync(root + "/home/deep", root + "/link");
+  const result = run("", "{}", `
+    opts.home = root + ${JSON.stringify(data)};
+    process.env.AGENT_LYCEUM_CONFIG_HOME = root + ${JSON.stringify(config)};
+    process.env.AGENT_LYCEUM_HOME = ${JSON.stringify(legacy ?? "")};
+    const handle = await resolveCli(opts);
+    handle.close();
+    console.log("{}");
+  `);
+  expect(result.code).toBe("unsafe_home");
+  expect(fs.existsSync(root + "/log")).toBe(false);
+});
+
 it("rejects a tilde Config inside the legacy Home before resolving the CLI", () => {
   const result = run("", "{}", `
     process.env.AGENT_LYCEUM_CONFIG_HOME = "~/agent-lyceum-config/settings";

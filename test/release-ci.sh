@@ -81,6 +81,7 @@ done
 [[ "$(bash "$scripts/next-version.sh" minor ctx-v)" == 9.1.0 ]] || fail "next version: ctx-v counts its own tags"
 
 # 3. Release preflight and exact artifact handoff
+export npm_config_dry_run=true
 export REAL_NODE="$(command -v node)"
 node() {
   echo "node $*" >> "$box/log"
@@ -117,7 +118,10 @@ npm() {
           post:*) [[ ! -f "$box/published" ]] || return 124 ;;
         esac
       fi
-      if [[ -f "$box/listed" ]]; then target=${DRIFT:-$target}; fi
+      if [[ -f "$box/listed" ]]; then
+        target=${DRIFT:-$target}
+        [[ -z "${LATE_TAMPER:-}" ]] || echo changed >> "$LATE_TAMPER"
+      fi
       touch "$box/listed"
       if [[ -f "$box/published" ]]; then state=${AFTER:-match}; fi
       [[ "$VERSION" != *-* ]] || channel=next
@@ -272,6 +276,13 @@ for drift in 1.10.2 1.12.0 timeout; do
   has 'git push --atomic'
   if grep -Eq 'npm publish|gh release create' "$box/log"; then fail "channel drift $drift"; fi
 done
+clear_log
+cp "$file" "$file.save"
+LATE_TAMPER="$file" reject publish
+has 'git push --atomic'
+grep -Fq 'Artifact SHA256 mismatch' "$box/out" || fail "late mutation missed"
+if grep -Eq '^(npm publish|gh release create)' "$box/log"; then fail "published altered tarball"; fi
+mv "$file.save" "$file"
 clear_log
 OFFLINE=post reject publish
 has "npm publish $file"

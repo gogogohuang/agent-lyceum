@@ -409,6 +409,51 @@ describe("skill installer safety", () => {
     expect(fs.readdirSync(dest())).toEqual(["lyceum"]);
   });
 
+  it.each([
+    ["AGENT_LYCEUM_CONFIG_HOME", "mkdirSync"],
+    ["AGENT_LYCEUM_DATA_HOME", "writeFileSync"],
+  ])("refuses a retargeted %s after acquiring the recovery claim or staging an update", (key, method) => {
+    expect(run("install").code).toBe(0);
+    release2();
+    const work = path.join(dest(), WORK);
+    let trigger = path.join(work, "new", MANIFEST);
+    let protectedDir = target();
+    if (method === "mkdirSync") {
+      write(path.join(work, "pid"), String(deadPid()));
+      protectedDir = path.join(work, "old");
+      fs.renameSync(target(), protectedDir);
+      const { dev, ino } = fs.lstatSync(work);
+      trigger = `${work}-recover-${dev}-${ino}`;
+    }
+    const link = path.join(home, "alias");
+    fs.mkdirSync(path.join(home, "safe"));
+    fs.symlinkSync(path.join(home, "safe"), link);
+    const hook = path.join(root, "retarget.cjs");
+    write(hook, `
+      const fs = require("node:fs");
+      const original = fs.${method};
+      fs.${method} = (p, ...args) => {
+        const result = original(p, ...args);
+        if (p === ${JSON.stringify(trigger)}) {
+          fs.unlinkSync(${JSON.stringify(link)});
+          fs.symlinkSync(${JSON.stringify(protectedDir)}, ${JSON.stringify(link)});
+        }
+        return result;
+      };
+    `);
+    const before = snapshot(dest());
+    const env = {
+      AGENT_LYCEUM_CONFIG_HOME: path.join(home, "config"),
+      AGENT_LYCEUM_DATA_HOME: path.join(home, "data"),
+      [key]: link,
+      NODE_OPTIONS: "--require=" + JSON.stringify(hook),
+    };
+    const result = call(["update", "--host", "claude", "--dest", dest()], { env });
+    expect(fs.readlinkSync(link)).toBe(protectedDir);
+    expect(result).toMatchObject({ code: 1, json: { error: { code: "unsafe_target" } } });
+    expect(snapshot(dest())).toEqual(before);
+  });
+
   it.each(["AGENT_LYCEUM_HOME", "AGENT_LYCEUM_CONFIG_HOME"])("never creates or removes a recovery claim at %s", (key) => {
     const work = path.join(dest(), WORK);
     write(path.join(work, "pid"), String(deadPid()));
@@ -522,6 +567,30 @@ describe("skill installer safety", () => {
     const r = call(["install", "--host", "claude", "--dest", path.join(lyceumHome, "skills")], { env });
     expect(r).toMatchObject({ code: 1, json: { error: { code: "unsafe_target" } } });
     expect(snapshot(lyceumHome)).toEqual(before);
+  });
+
+  it.each([
+    ["shared", "shared/out/data"],
+    ["shared/out/config", "shared"],
+    ["shared", "alias"],
+    ["alias/config", "shared"],
+    ["shared", "alias/data"],
+  ])("refuses overlapping Config %s and Data %s before writing", (config, data) => {
+    const shared = path.join(home, "shared");
+    const outside = path.join(home, "outside");
+    write(path.join(shared, "marker"), "keep");
+    write(path.join(outside, "marker"), "keep");
+    fs.symlinkSync(outside, path.join(shared, "out"));
+    fs.symlinkSync(shared, path.join(home, "alias"));
+    const env = {
+      AGENT_LYCEUM_CONFIG_HOME: path.join(home, config),
+      AGENT_LYCEUM_DATA_HOME: path.join(home, data),
+    };
+    const before = snapshot(home);
+    const result = call(["install", "--host", "claude", "--dest", dest()], { env });
+    expect(result).toMatchObject({ code: 1, json: { error: { code: "unsafe_target" } } });
+    expect(snapshot(home)).toEqual(before);
+    expect(fs.existsSync(dest())).toBe(false);
   });
 
   it.each(["AGENT_LYCEUM_CONFIG_HOME", "AGENT_LYCEUM_DATA_HOME"])("protects tilde-prefixed %s", (key) => {

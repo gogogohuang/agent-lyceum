@@ -80,6 +80,8 @@ export type Run = {
   session_history?: {incomplete:boolean; measured:number; attempts:number; coverage?:number|null; peak?:number|null; timeline:Array<{
     agent:string; runtime:string; attempt:string; decision:string; reason:string; round:number|null;
     before:number|null; after:number|null; window:number|null; checkpointBytes:number|null; recovery:string;
+    usage?: { inputTokens?:number; cacheReadTokens?:number; cacheWriteTokens?:number; outputTokens?:number };
+    accounting?:string;
     handoffBytes?:number|null; checkpointReloadBytes?:number|null;
     projected?:number|null; plannedPromptBytes?:number|null; actualPromptBytes?:number|null;
     session:string|null; previous:string|null;

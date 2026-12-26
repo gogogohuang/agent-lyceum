@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { configPath, expandEnv, resolveHome } from "../src/paths.js";
+import { configPath, configRoot, expandEnv, resolveHome } from "../src/paths.js";
 
 describe("config path env expansion", () => {
   const env = { WORK: "/mnt/work", EMPTY: "" } as NodeJS.ProcessEnv;
@@ -55,6 +55,28 @@ describe("Data root selection", () => {
 
   it("rejects the filesystem root as Data", () => {
     expect(() => resolveHome(path.parse(home).root)).toThrow(/Config and Data/);
+  });
+
+  it.each(["AGENT_LYCEUM_CONFIG_HOME", "AGENT_LYCEUM_DATA_HOME", "--home"])(
+    "rejects ambiguous symlink/.. in %s even for a new root",
+    (source) => {
+      const target = path.join(home, "other", "child");
+      fs.mkdirSync(target, { recursive: true });
+      fs.symlinkSync(target, path.join(home, "link"), "dir");
+      const raw = source === "--home" ? `${home}/link/../new` : "~/link/../new";
+      if (source !== "--home") vi.stubEnv(source, raw);
+      const readRoot = source === "AGENT_LYCEUM_CONFIG_HOME" ? configRoot : () => resolveHome(source === "--home" ? raw : undefined);
+      expect(readRoot).toThrow(/symlink/);
+    },
+  );
+
+  it("keeps plain .. and symlink/.. with the same destination working", () => {
+    const child = path.join(home, "child");
+    fs.mkdirSync(child);
+    fs.symlinkSync(child, path.join(home, "link"), "dir");
+    vi.stubEnv("AGENT_LYCEUM_CONFIG_HOME", "~/child/../config");
+    expect(configRoot()).toBe(path.join(home, "config"));
+    expect(resolveHome("~/link/../data")).toBe(path.join(home, "data"));
   });
 
   it("checks the default Data directory against the legacy Home override", () => {

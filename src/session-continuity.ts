@@ -156,59 +156,68 @@ const quote = (text: string): string => text.trim().replace(/&/g, "&amp;").repla
 
 /** Recover limits beyond the excerpt, following the intent forms in checkpoint-index. */
 function taskLimits(text: string, cut: number, file: string): string {
-  const parts: string[] = [];
-  function intent(raw: string) {
+  function intent(raw: string, start: number): string {
+    if (start + raw.trimEnd().length <= cut) return "";
     let data: Record<string, unknown>;
     try {
       data = JSON.parse(raw.trim());
     } catch {
       throw new Error(`handoff: ${file} has invalid intent JSON`);
     }
-    const { allow, exclude, constraints, clarifications, decisions, criteria } = data ?? {};
-    if ([allow, exclude, constraints, clarifications, decisions].some((xs) => xs !== undefined &&
+    const { allow, exclude, constraints, clarifications, decisions, assumptions, sources, dependencies, blockers, criteria } = data ?? {};
+    const limits = { allow, exclude, constraints, clarifications, decisions, assumptions, sources, dependencies, blockers };
+    if (Object.values(limits).some((xs) => xs !== undefined &&
         (!Array.isArray(xs) || xs.some((x) => typeof x !== "string" || !x.trim()))) ||
         !Array.isArray(criteria) || !criteria.length || criteria.some((c) =>
           typeof c?.id !== "string" || !c.id.trim() || typeof c.expected !== "string" || !c.expected.trim())) {
       throw new Error(`handoff: ${file} has invalid intent constraints or acceptance criteria`);
     }
-    parts.push(JSON.stringify({ allow, exclude, constraints, clarifications, decisions, criteria }));
+    return JSON.stringify({ ...limits, criteria });
   }
-  if (text.trimStart().startsWith("{")) {
-    intent(text);
-    return parts[0]!;
-  }
+  if (text.trimStart().startsWith("{")) return intent(text, 0);
+
+  const parts: string[] = [];
 
   const lines = text.split(/(?<=\n)/);
   const first = lines.findIndex((line) => line.trim());
-  let section = "";
+  let limitDepth = 0;
+  let isIntent = false;
   let start = 0;
   let offset = 0;
   for (let n = 0; n < lines.length; n++) {
     const line = lines[n]!.trim();
-    const heading = /^#{1,6}\s+(.+)$/.exec(line);
+    const heading = /^(#{1,6})\s+(.+)$/.exec(line);
     const fence = /^(`{3,}|~{3,})(.*)$/.exec(line);
-    const isIntent = /^intent(?:\s+json)?$/.test(section);
     const from = n;
     if (heading) {
-      section = heading[1]!.replace(/#+$/, "").trim().replace(/[:：]$/, "").trim().toLowerCase();
-      start = offset;
+      const depth = heading[1]!.length;
+      const section = heading[2]!.replace(/#+$/, "").trim().replace(/[:：]$/, "").trim().toLowerCase();
+      const nextIntent = /^intent(?:\s+json)?$/.test(section);
+      // Nested headings inherit the limit section, but Intent contributes only its decoded limits.
+      if (limitDepth && (depth <= limitDepth || nextIntent || isIntent)) {
+        if (!isIntent && offset > cut) parts.push(text.slice(start, offset));
+        if (depth <= limitDepth) limitDepth = 0;
+        start = offset;
+      }
+      isIntent = nextIntent;
+      if (!limitDepth && /^(?:scope|assumptions|sources|dependency|dependencies|blockers?|依賴|依赖|阻塞|阻礙|阻碍|constraints|clarifications|decisions|決策|allow|exclude|acceptance(?: criteria)?|ac|範圍|范围|限制|允許|允许|排除|驗收(?:標準)?|验收(?:标准)?)$/.test(section)) {
+        limitDepth = depth;
+        start = offset;
+      }
     } else if (fence) {
       n++;
       while (n < lines.length && !lines[n]!.trim().startsWith(fence[1]!)) n++;
       if (n === lines.length) throw new Error(`handoff: ${file} has an unclosed fence; cannot recover limits`);
       if (isIntent || (from === first && fence[2]!.trim().toLowerCase() === "json")) {
-        intent(lines.slice(from + 1, n).join(""));
+        parts.push(intent(lines.slice(from + 1, n).join(""), offset + lines[from]!.length));
       }
     } else if (isIntent && line) {
       while (n + 1 < lines.length && !/^\s*#{1,6}\s/.test(lines[n + 1]!)) n++;
-      intent(lines.slice(from, n + 1).join(""));
+      parts.push(intent(lines.slice(from, n + 1).join(""), offset));
     }
     for (let j = from; j <= n; j++) offset += lines[j]!.length;
-    if (offset <= cut || (n + 1 < lines.length && !/^\s*#{1,6}\s/.test(lines[n + 1]!))) continue;
-    if (/^(?:scope|constraints|clarifications|decisions|決策|allow|exclude|acceptance(?: criteria)?|ac|範圍|范围|限制|允許|允许|排除|驗收(?:標準)?|验收(?:标准)?)$/.test(section)) {
-      parts.push(text.slice(start, offset));
-    }
   }
+  if (limitDepth && !isIntent && offset > cut) parts.push(text.slice(start));
   return parts.join("\n");
 }
 

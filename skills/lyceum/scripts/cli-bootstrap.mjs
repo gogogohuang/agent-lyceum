@@ -155,10 +155,8 @@ export function invocation(handle, args) {
 export async function resolveCli({command = latest, cwd = process.cwd(), home, help = [], signal, timeoutMs = 60000, apply = false, acceptRuntimeAccess = false}) {
   guardOuter(cwd, home);
   const customConfig = process.env.AGENT_LYCEUM_CONFIG_HOME;
-  const config = canonical(customConfig || path.join(os.homedir(), ".config", "agent-lyceum"));
-  function canonical(dir) {
+  function canonical(p) {
     const rest = [];
-    let p = path.resolve(dir.replace(/^~(?=$|\/)/, () => os.homedir()));
     while (!fs.existsSync(p)) {
       if (fs.lstatSync(p, {throwIfNoEntry:false}) || path.dirname(p) === p) throw failure("unsafe_home");
       rest.unshift(path.basename(p));
@@ -166,12 +164,29 @@ export async function resolveCli({command = latest, cwd = process.cwd(), home, h
     }
     return path.join(fs.realpathSync.native(p), ...rest);
   }
-  for (const [a,b] of [[home,config], ...[path.join(os.homedir(), "agent-lyceum-config"),process.env.AGENT_LYCEUM_HOME].flatMap(old => [[home,old],[config,old]])]) {
-    if (!a || !b) continue;
-    const x = canonical(a), y = canonical(b);
-    if (inside(x,y) || inside(y,x)) {
+  function roots(dir) {
+    const expanded = dir.replace(/^~(?=$|\/)/, () => os.homedir());
+    const raw = path.isAbsolute(expanded) ? expanded : process.cwd() + "/" + expanded;
+    const lexical = path.resolve(raw);
+    const real = canonical(lexical);
+    // Core normalizes first. Reject link/.. if the OS would reach another directory.
+    if (raw.split("/").includes("..") && canonical(raw) !== real) throw failure("unsafe_home");
+    return { lexical, real };
+  }
+  const config = roots(customConfig || path.join(os.homedir(), ".config", "agent-lyceum"));
+  const data = home && roots(home);
+  const overlaps = (a, b) => inside(a, b) || inside(b, a);
+  function separate(a, b) {
+    if (a && (overlaps(a.lexical, b.lexical) || overlaps(a.real, b.real))) {
       throw failure("unsafe_home", "Choose a separate v1 data directory outside the legacy Home.");
     }
+  }
+  separate(data, config);
+  for (const old of [path.join(os.homedir(), "agent-lyceum-config"), process.env.AGENT_LYCEUM_HOME]) {
+    if (!old) continue;
+    const legacy = roots(old);
+    separate(data, legacy);
+    separate(config, legacy);
   }
   if (apply && acceptRuntimeAccess !== true) throw failure("consent_required", "Confirm runtime access before applying setup.");
   if (signal?.aborted) throw failure("cancelled");
@@ -205,7 +220,7 @@ export async function resolveCli({command = latest, cwd = process.cwd(), home, h
     guardOuter(cwd);
     const env = runtimeEnv(cwd, home);
     // The child runs in the target cwd, so pass the checked path, not the raw relative or ~ value.
-    if (customConfig) env.AGENT_LYCEUM_CONFIG_HOME = config;
+    if (customConfig) env.AGENT_LYCEUM_CONFIG_HOME = config.real;
     privateCli.set(handle, {file,base,cwd,home,env});
     let expected;
     if (useNpm) {

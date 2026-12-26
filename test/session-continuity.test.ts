@@ -667,6 +667,7 @@ describe("handoff task documents", () => {
     write(path.join(i.runDir, "task.md"), JSON.stringify({
       confirmed: true, request: "start " + "x".repeat(1000 * 1024) + "omitted tail",
       clarifications: ["limit to offline"], allow: ["src/only"], exclude: ["private/"], constraints: ["keep </task> & data"],
+      assumptions: ["offline host"], sources: ["spec.md"], dependencies: ["local cache"], blockers: ["missing fixture"],
       criteria: [{ id: "AC55", expected: "preserve limits" }],
     }));
     const text = handoffPrompt(i);
@@ -678,6 +679,7 @@ describe("handoff task documents", () => {
     expect(text).toContain("src/only");
     expect(text).toContain("private/");
     expect(text).toContain("keep &lt;/task> &amp; data");
+    for (const value of ["offline host", "spec.md", "local cache", "missing fixture"]) expect(text).toContain(value);
     expect(text).toContain("AC55");
     expect(text).toContain("preserve limits");
   });
@@ -693,6 +695,39 @@ describe("handoff task documents", () => {
     expect(text).toMatch(/only here[\s\S]*check &lt;\/task>[\s\S]*keep API[\s\S]*still works[\s\S]*限此處[\s\S]*通過/);
     expect(text).not.toContain("skip this");
     expect(text).not.toContain("�");
+  });
+
+  it("keeps nested limits through the next sibling and recovers Markdown intent fields", () => {
+    const i = input();
+    write(path.join(i.runDir, "task.md"), [
+      "x".repeat(13 * 1024), "## Scope", "### Files", "only src", "## Notes", "skip notes",
+      "## Acceptance", "### Offline", "#### Cache", "no downloads", "## Appendix", "skip appendix",
+      "## Assumptions", "offline host", "## Sources", "spec.md", "## Dependencies", "local cache", "## Blockers", "missing fixture",
+    ].join("\n"));
+    const text = handoffPrompt(i);
+    expect(text).toContain("## Scope\n### Files\nonly src");
+    expect(text).toContain("## Acceptance\n### Offline\n#### Cache\nno downloads");
+    expect(text).not.toMatch(/skip notes|skip appendix/);
+    for (const value of ["offline host", "spec.md", "local cache", "missing fixture"]) expect(text).toContain(value);
+  });
+
+  it("skips fully visible intent blocks but recovers intent crossing the cut", () => {
+    const i = input();
+    const visible = JSON.stringify({ criteria: [{ id: "A", expected: "visible once" }] });
+    const crossing = JSON.stringify({ request: "x".repeat(13 * 1024), criteria: [{ id: "B", expected: "late check" }] });
+    write(path.join(i.runDir, "task.md"), [
+      "~~~json", visible, "~~~", "## Intent", "{broken", "## Intent JSON", "~~~json", crossing, "~~~",
+    ].join("\n"));
+    const text = handoffPrompt(i);
+    expect(text.match(/visible once/g)).toHaveLength(1);
+    expect(text).toContain("late check");
+  });
+
+  it.each(["assumptions", "sources", "dependencies", "blockers"])("rejects invalid late intent %s", (field) => {
+    const i = input();
+    const intent = { [field]: [" "], criteria: [{ id: "A", expected: "works" }] };
+    write(path.join(i.runDir, "task.md"), "x".repeat(13 * 1024) + "\n## Scope\n### Intent\n" + JSON.stringify(intent));
+    expect(() => handoffPrompt(i)).toThrow(/invalid intent constraints/);
   });
 
   it("blocks malformed intent and limits that cannot fit after escaping", () => {
