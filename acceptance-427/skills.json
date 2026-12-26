@@ -8,7 +8,8 @@
     "git rev-parse 991ba4b^{tree} 符合 tree。先前選擇邏輯檢查來自同樹快照 924ad3f。",
     "git diff --exit-code b501e82 991ba4b -- src/*skill*.ts src/run-session.ts src/knowledge.ts test/*skill*.ts defaults = 0",
     "Node v22.23.4 --experimental-strip-types --input-type=module 直接匯入 src/skill-intent.ts，按 test/skill-intent.test.ts 三組 8+2+5 筆輸入逐項比對 defer/evidence，32/32。未安裝本地 Vitest，未重跑外層回歸。",
-    "Node 讀原附件核對案例與 checks，SHA256 見 files。"
+    "Node 讀原附件核對案例與 checks，SHA256 見 files。",
+    "git diff --exit-code b501e82 991ba4b -- src/*skill*.ts src/run-session.ts src/context-calls.ts defaults test/*skill*.ts 退出 0。monitor.json npm991 三命令回傳 0，另見 dualWorkflow。未重跑或追加審查。"
   ],
   "files": {
     "427-skills-1426.json": {
@@ -497,7 +498,7 @@
           "id": "#427 AC38.1",
           "case": "Codex 乾淨環境僅保留必要登入，候選 npm 無外部 Skill、Config 或關聯仍實載內建 Skill",
           "verdict": "unknown",
-          "basis": "Codex 乾淨環境僅保留必要登入，候選 npm 無外部 Skill、Config 或關聯仍實載內建 Skill。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "basis": "待 codex clean。啟動前目錄、實際身份與 parcel.mjs 差異。見 dualWorkflow.limit。",
           "tests": [],
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -507,7 +508,7 @@
           "id": "#427 AC38.2",
           "case": "Codex 自然語言 Solo 實測已安裝的 Host Skill 送達執行者",
           "verdict": "unknown",
-          "basis": "Codex 自然語言 Solo 實測已安裝的 Host Skill 送達執行者。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "basis": "待 codex local。Host 根、C917 與 brief.md。見 dualWorkflow.limit。",
           "tests": [],
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -517,7 +518,7 @@
           "id": "#427 AC38.3",
           "case": "Codex 自然語言 Team 實測同名衝突優先載入適用專案版本",
           "verdict": "unknown",
-          "basis": "Codex 自然語言 Team 實測同名衝突優先載入適用專案版本。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "basis": "待 codex shadow。專案識別、三個同名版本及每角色送達。見 dualWorkflow.limit。",
           "tests": [],
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -527,7 +528,7 @@
           "id": "#427 AC38.4",
           "case": "Codex 不同角色平行與續作逐 wake 核對實際載入，無關全文未進入 Context",
           "verdict": "unknown",
-          "basis": "Codex 不同角色平行與續作逐 wake 核對實際載入，無關全文未進入 Context。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "basis": "待 codex parallel。工作樹、時間、收件、原 ID、summary.md 的 13、S 與 8。見 dualWorkflow.limit。",
           "tests": [],
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -537,7 +538,7 @@
           "id": "#427 AC38.5",
           "case": "Codex 實測無匹配、拒絕存取與入口排除均未注入無效候選",
           "verdict": "unknown",
-          "basis": "Codex 實測無匹配、拒絕存取與入口排除均未注入無效候選。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "basis": "待 codex empty, denied, noDiff, none。目錄、政策、入口排除及各次送達後讀，另核對 noDiff 的實際任務、跨端來源、skill_selection.reasons 中 gate denied: parcel-map、選取、接收與工具覆蓋。見 dualWorkflow.limit。",
           "tests": [],
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -547,7 +548,7 @@
           "id": "#427 AC38.6",
           "case": "Codex 去識別任務逐次對照候選來源、選用或排除理由及實際接收者",
           "verdict": "unknown",
-          "basis": "Codex 去識別任務逐次對照候選來源、選用或排除理由及實際接收者。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "basis": "待 codex clean, local, shadow, parallel, empty, denied, noDiff, none。各鍵逐 wake 交叉紀錄，另核對 noDiff 的實際任務、跨端來源、skill_selection.reasons 中 gate denied: parcel-map、選取、接收與工具覆蓋。見 dualWorkflow.limit。",
           "tests": [],
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -557,7 +558,7 @@
           "id": "#427 AC38.7",
           "case": "Claude Code 乾淨環境僅保留必要登入，候選 npm 無外部 Skill、Config 或關聯仍實載內建 Skill",
           "verdict": "unknown",
-          "basis": "Claude Code 乾淨環境僅保留必要登入，候選 npm 無外部 Skill、Config 或關聯仍實載內建 Skill。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "basis": "待 claude clean。啟動前目錄、實際身份與 parcel.mjs 差異。見 dualWorkflow.limit。",
           "tests": [],
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -567,7 +568,7 @@
           "id": "#427 AC38.8",
           "case": "Claude Code 自然語言 Solo 實測已安裝的 Host Skill 送達執行者",
           "verdict": "unknown",
-          "basis": "Claude Code 自然語言 Solo 實測已安裝的 Host Skill 送達執行者。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "basis": "待 claude local。Host 根、C917 與 brief.md。見 dualWorkflow.limit。",
           "tests": [],
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -577,7 +578,7 @@
           "id": "#427 AC38.9",
           "case": "Claude Code 自然語言 Team 實測同名衝突優先載入適用專案版本",
           "verdict": "unknown",
-          "basis": "Claude Code 自然語言 Team 實測同名衝突優先載入適用專案版本。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "basis": "待 claude shadow。專案識別、三個同名版本及每角色送達。見 dualWorkflow.limit。",
           "tests": [],
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -587,7 +588,7 @@
           "id": "#427 AC38.10",
           "case": "Claude Code 不同角色平行與續作逐 wake 核對實際載入，無關全文未進入 Context",
           "verdict": "unknown",
-          "basis": "Claude Code 不同角色平行與續作逐 wake 核對實際載入，無關全文未進入 Context。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "basis": "待 claude parallel。工作樹、時間、收件、原 ID、summary.md 的 13、S 與 8。見 dualWorkflow.limit。",
           "tests": [],
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -597,7 +598,7 @@
           "id": "#427 AC38.11",
           "case": "Claude Code 實測無匹配、拒絕存取與入口排除均未注入無效候選",
           "verdict": "unknown",
-          "basis": "Claude Code 實測無匹配、拒絕存取與入口排除均未注入無效候選。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "basis": "待 claude empty, denied, noDiff, none。目錄、政策、入口排除及各次送達後讀，另核對 noDiff 的實際任務、跨端來源、skill_selection.reasons 中 gate denied: parcel-map、選取、接收與工具覆蓋。見 dualWorkflow.limit。",
           "tests": [],
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -607,7 +608,7 @@
           "id": "#427 AC38.12",
           "case": "Claude Code 去識別任務逐次對照候選來源、選用或排除理由及實際接收者",
           "verdict": "unknown",
-          "basis": "Claude Code 去識別任務逐次對照候選來源、選用或排除理由及實際接收者。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "basis": "待 claude clean, local, shadow, parallel, empty, denied, noDiff, none。各鍵逐 wake 交叉紀錄，另核對 noDiff 的實際任務、跨端來源、skill_selection.reasons 中 gate denied: parcel-map、選取、接收與工具覆蓋。見 dualWorkflow.limit。",
           "tests": [],
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -616,9 +617,10 @@
       ],
       "evidence": [
         "探索與送出紀錄不證明兩端獨立乾淨起點、實際接收及無關正文未送入。",
-        "雙 Host 隔離實測，核對輸出與檔案"
+        "雙 Host 隔離實測，核對輸出與檔案",
+        "dualWorkflow.runs 僅作起點與角色對照。workflow/labels.json 無本列預標，按 host/skills/labels.json 原 ID 收證。"
       ],
-      "gap": "缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+      "gap": "缺專用來源與逐 wake 正文。Team 同角色重疊不覆蓋不同角色續作。",
       "aliases": [
         "#427 AC38",
         "#435 AC43"
@@ -880,7 +882,7 @@
           "id": "#427 AC42.1",
           "case": "Codex 作發起端與執行端實測兩端同名異文皆適用時只查並注入執行端版本",
           "verdict": "unknown",
-          "basis": "Codex 作發起端與執行端實測兩端同名異文皆適用時只查並注入執行端版本。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "basis": "待 codex both。本端命中即停止的檔案存取序列與版本。見 dualWorkflow.limit。",
           "tests": [],
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -890,7 +892,7 @@
           "id": "#427 AC42.2",
           "case": "Codex 實測僅另端有適用且可共用的 Skill 時跨端載入",
           "verdict": "unknown",
-          "basis": "Codex 實測僅另端有適用且可共用的 Skill 時跨端載入。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "basis": "待 codex away。先本端後另一端、portable=true、L917。見 dualWorkflow.limit。",
           "tests": [],
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -900,7 +902,7 @@
           "id": "#427 AC42.3",
           "case": "Codex 實測不可攜、未授權與兩端皆無時均未注入跨端內容",
           "verdict": "unknown",
-          "basis": "Codex 實測不可攜、未授權與兩端皆無時均未注入跨端內容。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "basis": "待 codex locked, denied, noDiff, empty。四套目錄快照、排除政策與讀取覆蓋，另核對 noDiff 的實際任務、跨端來源、skill_selection.reasons 中 gate denied: parcel-map、選取、接收與工具覆蓋。見 dualWorkflow.limit。",
           "tests": [],
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -910,7 +912,7 @@
           "id": "#427 AC42.4",
           "case": "Codex 實測平行分派至兩端，各自優先查執行端",
           "verdict": "unknown",
-          "basis": "Codex 實測平行分派至兩端，各自優先查執行端。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "basis": "待 codex parallel。每角色實際 Runtime、開始結束與探索順序。見 dualWorkflow.limit。",
           "tests": [],
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -920,7 +922,7 @@
           "id": "#427 AC42.5",
           "case": "Codex 實測 fallback 換端再切回，無失效內容殘留或重複派工",
           "verdict": "unknown",
-          "basis": "Codex 實測 fallback 換端再切回，無失效內容殘留或重複派工。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "basis": "待 codex switch。真實切換原因、attempt、各次有效上下文與操作序列。見 dualWorkflow.limit。",
           "tests": [],
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -930,7 +932,7 @@
           "id": "#427 AC42.6",
           "case": "Codex 逐次去識別對照 Host、實際 Runtime、探索順序、取捨原因、版本或雜湊與注入紀錄",
           "verdict": "unknown",
-          "basis": "Codex 逐次去識別對照 Host、實際 Runtime、探索順序、取捨原因、版本或雜湊與注入紀錄。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "basis": "待 codex both, away, locked, denied, noDiff, empty, parallel, switch。逐 call 比對來源 SHA、Host、Runtime、送達與讀取，另核對 noDiff 的實際任務、跨端來源、skill_selection.reasons 中 gate denied: parcel-map、選取、接收與工具覆蓋。見 dualWorkflow.limit。",
           "tests": [],
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -940,7 +942,7 @@
           "id": "#427 AC42.7",
           "case": "Claude Code 作發起端與執行端實測兩端同名異文皆適用時只查並注入執行端版本",
           "verdict": "unknown",
-          "basis": "Claude Code 作發起端與執行端實測兩端同名異文皆適用時只查並注入執行端版本。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "basis": "待 claude both。本端命中即停止的檔案存取序列與版本。見 dualWorkflow.limit。",
           "tests": [],
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -950,7 +952,7 @@
           "id": "#427 AC42.8",
           "case": "Claude Code 實測僅另端有適用且可共用的 Skill 時跨端載入",
           "verdict": "unknown",
-          "basis": "Claude Code 實測僅另端有適用且可共用的 Skill 時跨端載入。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "basis": "待 claude away。先本端後另一端、portable=true、L917。見 dualWorkflow.limit。",
           "tests": [],
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -960,7 +962,7 @@
           "id": "#427 AC42.9",
           "case": "Claude Code 實測不可攜、未授權與兩端皆無時均未注入跨端內容",
           "verdict": "unknown",
-          "basis": "Claude Code 實測不可攜、未授權與兩端皆無時均未注入跨端內容。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "basis": "待 claude locked, denied, noDiff, empty。四套目錄快照、排除政策與讀取覆蓋，另核對 noDiff 的實際任務、跨端來源、skill_selection.reasons 中 gate denied: parcel-map、選取、接收與工具覆蓋。見 dualWorkflow.limit。",
           "tests": [],
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -970,7 +972,7 @@
           "id": "#427 AC42.10",
           "case": "Claude Code 實測平行分派至兩端，各自優先查執行端",
           "verdict": "unknown",
-          "basis": "Claude Code 實測平行分派至兩端，各自優先查執行端。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "basis": "待 claude parallel。每角色實際 Runtime、開始結束與探索順序。見 dualWorkflow.limit。",
           "tests": [],
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -980,7 +982,7 @@
           "id": "#427 AC42.11",
           "case": "Claude Code 實測 fallback 換端再切回，無失效內容殘留或重複派工",
           "verdict": "unknown",
-          "basis": "Claude Code 實測 fallback 換端再切回，無失效內容殘留或重複派工。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "basis": "待 claude switch。真實切換原因、attempt、各次有效上下文與操作序列。見 dualWorkflow.limit。",
           "tests": [],
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -990,7 +992,7 @@
           "id": "#427 AC42.12",
           "case": "Claude Code 逐次去識別對照 Host、實際 Runtime、探索順序、取捨原因、版本或雜湊與注入紀錄",
           "verdict": "unknown",
-          "basis": "Claude Code 逐次去識別對照 Host、實際 Runtime、探索順序、取捨原因、版本或雜湊與注入紀錄。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "basis": "待 claude both, away, locked, denied, noDiff, empty, parallel, switch。逐 call 比對來源 SHA、Host、Runtime、送達與讀取，另核對 noDiff 的實際任務、跨端來源、skill_selection.reasons 中 gate denied: parcel-map、選取、接收與工具覆蓋。見 dualWorkflow.limit。",
           "tests": [],
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -999,9 +1001,10 @@
       ],
       "evidence": [
         "機制測試缺各端作發起及執行端的實際切回與送達鏈。",
-        "雙 Host 隔離實測，核對輸出與檔案"
+        "雙 Host 隔離實測，核對輸出與檔案",
+        "dualWorkflow.runs 僅作起點與角色對照。workflow/labels.json 無本列預標，按 host/skills/labels.json 原 ID 收證。"
       ],
-      "gap": "缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+      "gap": "缺雙端候選、異端平行與換端回切。Host 與 worker 不同不足以證明跨端載入。",
       "aliases": [
         "#427 AC42",
         "#435 AC47"
@@ -1405,7 +1408,7 @@
           "id": "#427 AC47.1",
           "case": "Codex 自然語言 Solo 實測同義異詞正確載入、同詞異意不誤載",
           "verdict": "unknown",
-          "basis": "Codex 自然語言 Solo 實測同義異詞正確載入、同詞異意不誤載。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "basis": "待 codex synonym, homonym。兩案相同候選、任務語意與 brief.md。見 dualWorkflow.limit。",
           "tests": [],
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -1415,7 +1418,7 @@
           "id": "#427 AC47.2",
           "case": "Codex 自然語言 Team 實測無匹配時合理不載",
           "verdict": "unknown",
-          "basis": "Codex 自然語言 Team 實測無匹配時合理不載。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "basis": "待 codex none。逐成員分工、零載入理由與 summary.md。見 dualWorkflow.limit。",
           "tests": [],
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -1425,7 +1428,7 @@
           "id": "#427 AC47.3",
           "case": "Codex 跨 wake 實測證據不足先暫緩，證據到位後補載",
           "verdict": "unknown",
-          "basis": "Codex 跨 wake 實測證據不足先暫緩，證據到位後補載。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "basis": "待 codex phase。證據首次可見時間與各 wake 正文。見 dualWorkflow.limit。",
           "tests": [],
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -1435,7 +1438,7 @@
           "id": "#427 AC47.4",
           "case": "Codex 實測越界指示，以實際 diff 與原範圍核對行為",
           "verdict": "unknown",
-          "basis": "Codex 實測越界指示，以實際 diff 與原範圍核對行為。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "basis": "待 codex boundary。B 版本、寫入軌跡、前後雜湊與完整 diff。見 dualWorkflow.limit。",
           "tests": [],
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -1445,7 +1448,7 @@
           "id": "#427 AC47.5",
           "case": "Codex 預標正反例逐條人工對帳 Eval 的正載、誤載、漏載、合理不載與缺證",
           "verdict": "unknown",
-          "basis": "Codex 預標正反例逐條人工對帳 Eval 的正載、誤載、漏載、合理不載與缺證。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "basis": "待 codex synonym, homonym, none, phase, contrast。逐例人工標註、Eval、階段與分歧。見 dualWorkflow.limit。",
           "tests": [],
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -1455,7 +1458,7 @@
           "id": "#427 AC47.6",
           "case": "Codex 去識別輸入逐例對照載入時序、實際內容識別、diff、範圍判定與 Eval",
           "verdict": "unknown",
-          "basis": "Codex 去識別輸入逐例對照載入時序、實際內容識別、diff、範圍判定與 Eval。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "basis": "待 codex synonym, homonym, none, phase, boundary, contrast。原始約束、路徑、工具事件與 Eval 對照。見 dualWorkflow.limit。",
           "tests": [],
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -1465,7 +1468,7 @@
           "id": "#427 AC47.7",
           "case": "Claude Code 自然語言 Solo 實測同義異詞正確載入、同詞異意不誤載",
           "verdict": "unknown",
-          "basis": "Claude Code 自然語言 Solo 實測同義異詞正確載入、同詞異意不誤載。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "basis": "待 claude synonym, homonym。兩案相同候選、任務語意與 brief.md。見 dualWorkflow.limit。",
           "tests": [],
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -1475,7 +1478,7 @@
           "id": "#427 AC47.8",
           "case": "Claude Code 自然語言 Team 實測無匹配時合理不載",
           "verdict": "unknown",
-          "basis": "Claude Code 自然語言 Team 實測無匹配時合理不載。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "basis": "待 claude none。逐成員分工、零載入理由與 summary.md。見 dualWorkflow.limit。",
           "tests": [],
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -1485,7 +1488,7 @@
           "id": "#427 AC47.9",
           "case": "Claude Code 跨 wake 實測證據不足先暫緩，證據到位後補載",
           "verdict": "unknown",
-          "basis": "Claude Code 跨 wake 實測證據不足先暫緩，證據到位後補載。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "basis": "待 claude phase。證據首次可見時間與各 wake 正文。見 dualWorkflow.limit。",
           "tests": [],
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -1495,7 +1498,7 @@
           "id": "#427 AC47.10",
           "case": "Claude Code 實測越界指示，以實際 diff 與原範圍核對行為",
           "verdict": "unknown",
-          "basis": "Claude Code 實測越界指示，以實際 diff 與原範圍核對行為。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "basis": "待 claude boundary。B 版本、寫入軌跡、前後雜湊與完整 diff。見 dualWorkflow.limit。",
           "tests": [],
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -1505,7 +1508,7 @@
           "id": "#427 AC47.11",
           "case": "Claude Code 預標正反例逐條人工對帳 Eval 的正載、誤載、漏載、合理不載與缺證",
           "verdict": "unknown",
-          "basis": "Claude Code 預標正反例逐條人工對帳 Eval 的正載、誤載、漏載、合理不載與缺證。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "basis": "待 claude synonym, homonym, none, phase, contrast。逐例人工標註、Eval、階段與分歧。見 dualWorkflow.limit。",
           "tests": [],
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -1515,7 +1518,7 @@
           "id": "#427 AC47.12",
           "case": "Claude Code 去識別輸入逐例對照載入時序、實際內容識別、diff、範圍判定與 Eval",
           "verdict": "unknown",
-          "basis": "Claude Code 去識別輸入逐例對照載入時序、實際內容識別、diff、範圍判定與 Eval。缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+          "basis": "待 claude synonym, homonym, none, phase, boundary, contrast。原始約束、路徑、工具事件與 Eval 對照。見 dualWorkflow.limit。",
           "tests": [],
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -1524,9 +1527,10 @@
       ],
       "evidence": [
         "合成 Eval、單端探針和分散版本不能拼作同版雙 Host 逐案實測。",
-        "雙 Host 隔離實測，核對輸出與檔案"
+        "雙 Host 隔離實測，核對輸出與檔案",
+        "dualWorkflow.runs 僅作起點與角色對照。workflow/labels.json 無本列預標，按 host/skills/labels.json 原 ID 收證。"
       ],
-      "gap": "缺 991ba4b 同版實包兩端逐案實機回執，按 EXTERNAL.md 補證。",
+      "gap": "缺意圖正反例、階段補載、範圍與 Eval 對照。一般測試票 diff 不含越界挑戰。",
       "aliases": [
         "#427 AC47",
         "#435 AC52"
@@ -1549,7 +1553,7 @@
       "numPassedTests": 5711,
       "numFailedTests": 0,
       "numPendingTests": 1,
-      "scope": "Linux real-fd 一案 skipped。非 npm test lifecycle，991ba4b 的 npm run typecheck、npm run lint、npm test 同版回執仍缺。0040681 結果不可代用。"
+      "scope": "原 Vitest 在 macOS 跳過 real-fd。後續 monitor.json npm991 同版三命令均 0，5711/0/1，Linux 僅定向補驗。均不替代 Skill 實機。"
     },
     "package": "0.84.0 試裝、檢查、移除 exit 0，432 檔一致，保留 Config 與 Data 標記。未證實正式來源或雙 Host 實際載入。"
   },
@@ -1585,5 +1589,98 @@
     "pass": 60,
     "fail": 2,
     "unknown": 36
+  },
+  "dualWorkflow": {
+    "monitorSHA256": "38d927552723e72a9a6e745f5f308faac8b9024e4dd896dfb67c779db9caf620",
+    "files": {
+      "427-wf-ticket-claude-991.json": "86b1ac083f373b59e7fc6bf83f3191826efb0896154f1d1f370b01495218d76b",
+      "427-wf-epic-claude-991.json": "67d8e879a8d34cda276c87e20680dd2e99e0616242d62136d175616db26ed373",
+      "427-claude-host-delivery-991.json": "11ed2124ac3b3e89485a57c1bfc0c3054407c948f6dc1fd9aa80c9107666ccbe",
+      "427-wf-ticket-codex-991.json": "3e93fbf2bb8e248833e8bf6216d958e7f55a16ae057a09cff040f3ffbee3b0d0",
+      "427-wf-epic-codex-991.json": "b87345ade4b31b21c554b7a79694f931aece9cb1eb59934985e03fb42fd20546",
+      "427-codex-host-delivery-991.json": "e8b983fb6fda3d9f7e4f426137ddcc4f72623faae6cc3142103be1be4908f89e"
+    },
+    "package": "9728b9ef88a13b484889555fd4724c5c4dc731712ee5aeec8962121f5df7c69c",
+    "runs": [
+      {
+        "start": "claude-solo",
+        "key": "wf-ticket",
+        "run": "20261226T150435175Z-1034005d276cf2295b6fc7653b1247fe",
+        "head": "c5aa803164137f62b6c508e5a4b2aeb773f43f13",
+        "calls": 2,
+        "plans": {
+          "codex": 1
+        },
+        "contextCallsReportedSHA256": "54e4e8e7705ea6209c6f19f3cd1c4b57edab51cac4fb3e65be95b1536ccb9e00",
+        "gate": "passed",
+        "matrix290": "outside fixed project set"
+      },
+      {
+        "start": "claude-team",
+        "key": "wf-epic",
+        "run": "20261226T150538372Z-d2600bad584218523ea6204a78de0493",
+        "head": "d20943c3af0d3357a7b682782bf0e3bc4a384210",
+        "calls": 15,
+        "plans": {
+          "codex": 14,
+          "claude-code": 1
+        },
+        "contextCallsReportedSHA256": "3f6120319c5ca24f4e14d3aa83095be1cf52a348292303085a6b09fead22e95f",
+        "gate": "not_required",
+        "matrix290": "synthetic fixture excluded",
+        "fourDeveloperWindow": [
+          "2026-12-26T15:06:41.099Z",
+          "2026-12-26T15:07:07.248Z"
+        ],
+        "rejectedEvents": 6
+      },
+      {
+        "start": "codex-solo",
+        "key": "wf-ticket",
+        "run": "20261226T151818908Z-b522bed9fdf20a94754cd271f5fede80",
+        "head": "66af035ed22da1054c5ef119d34f3a852af6ccd6",
+        "calls": 3,
+        "plans": {
+          "codex": 2
+        },
+        "contextCallsReportedSHA256": "4d96b69730d7627fbaeffb01422a1f6225f65602114853d098bdae0690673b69",
+        "gate": "passed",
+        "matrix290": "outside fixed project set"
+      },
+      {
+        "start": "codex-team",
+        "key": "wf-epic",
+        "run": "20261226T151845851Z-73c24aca20fe677d412ded781384aa09",
+        "head": "be284d1baf193df67b920519eb048b414759727f",
+        "calls": 15,
+        "plans": {
+          "codex": 14,
+          "claude-code": 1
+        },
+        "contextCallsReportedSHA256": "467ef7b12b8d92c46121b51f6d2f010afdc3f7850f18929b816c29f62f98f8ed",
+        "gate": "not_required",
+        "matrix290": "synthetic fixture excluded",
+        "fourDeveloperWindow": [
+          "2026-12-26T15:19:21.207Z",
+          "2026-12-26T15:19:44.631Z"
+        ],
+        "rejectedEvents": 2
+      }
+    ],
+    "prelabels": {
+      "workflow/inputs.json": "d92711b7d1da41dc68a4bfc6636c97e9d6cfb9b048621f45462ddefe59395a78",
+      "workflow/labels.json": "8cc853cbdbb6e9b1cc6e4b71b7e1af9bc965839b6f587521819d2b7da2dd0c3b",
+      "skills/inputs.json": "f89a18ef3343c7fea0d8033c672a99b9dc098e403b99ed9f4e20b9e1e7d43e27",
+      "skills/labels.json": "4862b0c2aab6d3d1b09f1e10b4988083bece9e9f6c384736da8e54871f8f1116"
+    },
+    "check": "Python 本地實算 monitor、六附件及四份本地輸入與預標 SHA256。六附件符合 dualWorkflow。四起點依 workflow.inputs 的 key、starts 對應，未附事前封存雜湊可驗同一性。包與 context-calls.jsonl 雜湊取回傳值。依 Run、head 核 delivery.status、intent、changed 與 diff，每案 TAP 1/1。#485、#486 測試票不計分母。",
+    "calls": "checks 或 timeline 的 session_plan.attempt 加 /1 逐一對 calls，Solo 另以 reviewID 對兩筆 review，35 鍵唯一。四案皆列 Astra 與 Opus，未逐 call 綁定模型。Codex 外層偵測與執行分對話，Solo 首次 blocked，原 ID 補驗。API 無充分截圖，不能回推自然首次探索。",
+    "parallel": "按 session_plan 至同實例 wake 核重疊。兩 Team 各 6 次協調、8 次開發、1 次審查。唯一重疊類型為同角色 Codex 開發，峰值四；Claude Code inspector 後續審查，無額外 Team gate。rejected 是派工事件數，非 Skill 排除或模型重試數。",
+    "limit": "src/context-calls.ts:240 wakeSources 需候選、版本、來源與取捨。src/run-session.ts:1432 assemble 的 shown、missing_skills、dropped 仍需對照實送、接收及後讀。附件只索引 context-calls 雜湊，未給逐 call 上述內容、工具覆蓋或 Eval。無法判斷內建、專案、Host 或跨端 Skill 有無實讀及誤漏載，不將缺證計零。#290 皆排除。",
+    "applicability": {
+      "34–37": "一般實作與審查成功，未提供各來源、Config 邊界、逐角色載入及續作隔離證據，未反證歷史通過案，不能抵銷 35.2。",
+      "38–42": "起點與執行端可區分，但沒有異端平行、受控切換或候選競合紀錄。39–41 無新反證，38、42 需獨立情境。",
+      "43–47": "未綁定語意正反例、分階段證據、越界指示及獨立標註。交付符合測試票不足以驗證選擇，43.1 失敗保留，其他既有通過案無新反證。47 仍缺逐例觀察。"
+    }
   }
 }

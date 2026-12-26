@@ -104,7 +104,8 @@
       ],
       "evidence": [
         "427-waves-623f.json · 固定交錯反例修前失敗，修後 137 項測試通過，實包兩批重疊 15.858 及 17.076 秒，11 次呼叫、5 項測試及審查通過。",
-        "run-session.ts 送出前預算與 session-continuity.ts 判斷未改。66a 模擬補邊界，623f 真實並行覆蓋先前時序失敗。另驗零時限。"
+        "run-session.ts 送出前預算與 session-continuity.ts 判斷未改。66a 模擬補邊界，623f 真實並行覆蓋先前時序失敗。另驗零時限。",
+        "991 usage.dualWorkflow · 兩 Team 各 15 次 session_plan 與 wake，無決策原因與用量，不能據此推斷續用或輪替。"
       ],
       "gap": ""
     },
@@ -203,7 +204,8 @@
       ],
       "evidence": [
         "[輪替、交接及中斷重試](427-session-66a.json) 路由確認後另存最新清單，前後紀錄分離。實測 Git 及工作樹，兩端模擬派工皆對帳完成。",
-        "session-checkpoint.ts 及 run-session.ts 路由後保存未改。66a 實包、模擬執行者及真 Git，120 + 21 項測試只屬歷史版。"
+        "session-checkpoint.ts 及 run-session.ts 路由後保存未改。66a 實包、模擬執行者及真 Git，120 + 21 項測試只屬歷史版。",
+        "991 usage.dualWorkflow · 無 Checkpoint 版本、原子保存及重載明細。"
       ],
       "gap": ""
     },
@@ -310,7 +312,8 @@
         "427-solo-e202.json、427-timeouts-b501.json",
         "session-continuity.ts 與 checkCheckpoint 未改。僅第 4 案涉及新增 timeout-receipt.ts 對帳路徑，見 recovery。",
         "427-regression-991ba4.json groups.AC55。僅回歸，詳 regression。",
-        "monitor.json AC48、427-ac48-review3.json、427-ac48-review4.json，詳 usage.ac48Stages。"
+        "monitor.json AC48、427-ac48-review3.json、427-ac48-review4.json，詳 usage.ac48Stages。",
+        "991 usage.dualWorkflow · Codex Solo checks 首次 end 後同 Run 再有 developer 計畫、verify-end 0、end，limits 記載首次受阻待模型確認。補驗不等於中斷恢復，無前後樹、重派及外部操作流水，不解 .4。"
       ],
       "gap": "55.4 缺逐步修改保留、派工及外部操作無重放的同 Run 完整流水。不同階段 tree 或測試成功均不足。AC35/43 仍阻擋，AC48、55 審查已用盡，禁止重做。"
     },
@@ -410,7 +413,8 @@
       ],
       "evidence": [
         "[六組用量與查詢案例](427-usage-3fd.json) 壓縮、視窗、累積用量與來源分列，3 筆去重後 119 Token。缺欄不補零。",
-        "session-history.ts、Web 及 Skill 查詢未改。3fd 合成事件 3 筆去重 119 Token。現版 cacheEval 核對 17 筆，未重跑瀏覽器。"
+        "session-history.ts、Web 及 Skill 查詢未改。3fd 合成事件 3 筆去重 119 Token。現版 cacheEval 核對 17 筆，未重跑瀏覽器。",
+        "991 usage.dualWorkflow · Solo 用量僅順序配對，Team 僅呼叫數，缺視窗及重載成本。"
       ],
       "gap": ""
     },
@@ -517,7 +521,8 @@
       ],
       "evidence": [
         "427-audit-b501.json、427-regression-b501.json 與各子案例證據。",
-        "rotation-delivery.ts 和 Eval 查詢未改。b501 歷史 Team 差異與兩項測試 exit 0，查詢前後雜湊一致。沒有同條件成本基準。"
+        "rotation-delivery.ts 和 Eval 查詢未改。b501 歷史 Team 差異與兩項測試 exit 0，查詢前後雜湊一致。沒有同條件成本基準。",
+        "991 usage.dualWorkflow · 缺自然查詢、送達後讀及可比輪替樣本。"
       ],
       "gap": ""
     },
@@ -655,7 +660,8 @@
       "evidence": [
         "雙 Host 隔離實測，核對輸出與檔案",
         "缺最終同版雙 Host 證據。66a/942 模擬與 623f 平行只支援分項。",
-        "host/recovery/labels.json 按 id 對應 inputs.json。427-recovery-991ba4.json groups.fault 見 regression.shared，未計實機。"
+        "host/recovery/labels.json 按 id 對應 inputs.json。427-recovery-991ba4.json groups.fault 見 regression.shared，未計實機。",
+        "991 usage.dualWorkflow · 兩 Team 首波四名同角色 session_plan 至 wake 區間重疊，非模型執行耗時。缺 Session 關聯、輪替及 Eval。Solo Claude 僅一次開發計畫，Codex 兩次含補驗。"
       ],
       "gap": "雙 Host 各 6 案缺同版時間線及逐案對帳。共享測試僅覆蓋部分斷言，逐案仍缺 basis 所列回執。"
     },
@@ -752,7 +758,8 @@
       ],
       "evidence": [
         "427-conflict-36c6.json 與 427-mixed-36c6.json 實送前比對兩種 Runtime。",
-        "固定段組裝及轉接器未改，resume 說明與當次驗證信屬動態內容。36c6 實送與 fe9/ea82 合成邊界分開採信。另驗 prefixEvidence。"
+        "固定段組裝及轉接器未改，resume 說明與當次驗證信屬動態內容。36c6 實送與 fe9/ea82 合成邊界分開採信。另驗 prefixEvidence。",
+        "991 usage.dualWorkflow · 無逐次實送前綴與授權快照。"
       ],
       "gap": ""
     },
@@ -856,7 +863,8 @@
       ],
       "evidence": [
         "427-worker-b501.json、427-perf-e202.json 及各案例的前綴、計量與去重證據。",
-        "usage-normalize.ts、session-history.ts 及計量轉接器未改。兩份 trace 由 e202 讀取，實報取 perf、worker，累計邊界見 checks。"
+        "usage-normalize.ts、session-history.ts 及計量轉接器未改。兩份 trace 由 e202 讀取，實報取 perf、worker，累計邊界見 checks。",
+        "991 usage.dualWorkflow · calls 可去重，無前綴版本與供應商原始計量。"
       ],
       "gap": ""
     },
@@ -933,7 +941,8 @@
       ],
       "evidence": [
         "427-fork-fc2e.json · 雙端資料雜湊不變。Claude 發起端分組命中率按原用量重算，Codex 較早樣本保留未知。",
-        "cache-eval.ts 與唯讀查詢未改。重算 427-fork-fc2e.json 的 17 個 attempt 與 5 組完全一致，雙端快照前後相同，Codex 舊 Run 覆蓋不全。"
+        "cache-eval.ts 與唯讀查詢未改。重算 427-fork-fc2e.json 的 17 個 attempt 與 5 組完全一致，雙端快照前後相同，Codex 舊 Run 覆蓋不全。",
+        "991 usage.dualWorkflow · 無十次查詢、覆蓋分母與可比基線。"
       ],
       "gap": "",
       "rowTests": [
@@ -1079,7 +1088,8 @@
         "雙 Host 隔離實測，核對輸出與檔案",
         "缺同版全程雙 Host 實測。舊 36c6、623f、b501 與本地計量反例均不能代替。",
         "427-regression-991ba4.json groups.AC62。僅回歸，詳 regression。",
-        "host/recovery/labels.json 按 id 對應 inputs.json。427-recovery-991ba4.json groups.metrics 見 regression.shared，未計實機。"
+        "host/recovery/labels.json 按 id 對應 inputs.json。427-recovery-991ba4.json groups.metrics 見 regression.shared，未計實機。",
+        "991 usage.dualWorkflow · 四起點見多次呼叫及 Team 並行，缺續用輪替、前綴位元組、原始計量與唯讀重算。"
       ],
       "gap": "雙 Host 各 6 案缺同版實送、授權與用量對帳。共享測試僅覆蓋部分斷言，逐案仍缺 basis 所列回執。"
     },
@@ -1155,7 +1165,8 @@
       ],
       "evidence": [
         "五種任務狀態及無步驟案例，回報有根據的步驟數，不提供推測百分比。",
-        "test/lyceum-skill-status.test.ts 30–85 行。狀態與步驟欄未改，現版另測 deriveDelivery。"
+        "test/lyceum-skill-status.test.ts 30–85 行。狀態與步驟欄未改，現版另測 deriveDelivery。",
+        "991 usage.dualWorkflow · Solo web 的 Codex running、Claude in_review 及兩端 deliverable 與 CLI 一致。"
       ],
       "gap": "",
       "rowTests": [
@@ -1215,7 +1226,8 @@
       ],
       "evidence": [
         "待人工、未知驗證與拒絕交付皆阻擋，已完成 Pipeline 審查不會重送。",
-        "test/lyceum-skill-status.test.ts 114–159 行及 delivery-status.test.ts。人工、缺驗證及審查阻擋路徑未改。"
+        "test/lyceum-skill-status.test.ts 114–159 行及 delivery-status.test.ts。人工、缺驗證及審查阻擋路徑未改。",
+        "991 usage.dualWorkflow · 兩 Solo 最終 gate 通過，Claude 審查中未提前交付。"
       ],
       "gap": "",
       "rowTests": [
@@ -1273,7 +1285,8 @@
       ],
       "evidence": [
         "[隔離 Chrome 實測](430-filter-d9e.json) 同一專案與任務在 Team 顯示找不到，依 Skill 指引切到 Solo 後顯示第三輪可交付，與內部狀態一致。不同 Home 的提示另以隔離測試核對。",
-        "430-filter-d9e.json 不在授權讀取範圍，僅使用 427-acceptance.json 保存的逐案 Chrome 結果與測試索引。status.mjs web-check、Web 篩選與 Core status.ts 未改。"
+        "430-filter-d9e.json 不在授權讀取範圍，僅使用 427-acceptance.json 保存的逐案 Chrome 結果與測試索引。status.mjs web-check、Web 篩選與 Core status.ts 未改。",
+        "991 usage.dualWorkflow · API/CLI 成對，無同時 Skill 讀回。"
       ],
       "gap": ""
     },
@@ -1328,7 +1341,8 @@
       ],
       "evidence": [
         "[Web 追問與查詢](427-web-748.json) 3d481a4 Web 追問後首次查詢與 74873e8 重查均為同 ID 第三輪、2.5、npm test，未將未知 PR 算作成果。",
-        "3d481a4 首查，74873e8 重查相同 ID 及 double(1.25)=2.5。status.mjs 成果過濾與 Web 未改，歷史 PATH 未偵測 Codex。"
+        "3d481a4 首查，74873e8 重查相同 ID 及 double(1.25)=2.5。status.mjs 成果過濾與 Web 未改，歷史 PATH 未偵測 Codex。",
+        "991 usage.dualWorkflow · Codex 補驗未證由 Web 發起或首次 Skill 回讀。"
       ],
       "gap": ""
     },
@@ -1404,7 +1418,8 @@
       ],
       "evidence": [
         "未設 Pipeline 時辨識獨立審查者，授權後同 Run 送審並核對 gate 及缺口。只顯示有證據的步驟、用量、分支與已驗證 PR。",
-        "test/lyceum-skill-status.test.ts 與 src/delivery-status.ts。無 Pipeline 的審查資格與證據顯示未改。新增 partial 對帳另要求原 Pipeline，見 55。"
+        "test/lyceum-skill-status.test.ts 與 src/delivery-status.ts。無 Pipeline 的審查資格與證據顯示未改。新增 partial 對帳另要求原 Pipeline，見 55。",
+        "991 usage.dualWorkflow · Solo 各一 review call，未證無 Pipeline 的獨審授權路徑。"
       ],
       "gap": "",
       "rowTests": [
@@ -1485,7 +1500,8 @@
       ],
       "evidence": [
         "啟動與續作完整 stdout 解析成單一 JSON，核對五項欄位及 status 的 ID。",
-        "test/detach.test.ts:151,196。src/detach.ts 回執格式與狀態查詢未改。launch.mjs 僅另接明示 local-receipt 的續作。"
+        "test/detach.test.ts:151,196。src/detach.ts 回執格式與狀態查詢未改。launch.mjs 僅另接明示 local-receipt 的續作。",
+        "991 usage.dualWorkflow · 缺 run/resume 原始 stdout 單一 JSON。"
       ],
       "gap": "",
       "rowTests": [
@@ -1556,7 +1572,8 @@
       ],
       "evidence": [
         "父行程退出後仍存活，區分失敗、鎖衝突、取消及啟動不明。",
-        "test/detach.test.ts:21–58,151。啟動鎖、脫離父行程及回執判別未改。另測 process-runner 子程序取消。"
+        "test/detach.test.ts:21–58,151。啟動鎖、脫離父行程及回執判別未改。另測 process-runner 子程序取消。",
+        "991 usage.dualWorkflow · 無父程序退出及後續存活時序。"
       ],
       "gap": "",
       "rowTests": [
@@ -1607,7 +1624,8 @@
       ],
       "evidence": [
         "平行回查比對各自 ID，遺失回執不重送，續作保留 ID。",
-        "test/lyceum-skill-launch.test.ts:51,100,133 及 detach.test.ts:151,196。一般啟動與回查 ID 未改。特殊逾時收據另列 55。"
+        "test/lyceum-skill-launch.test.ts:51,100,133 及 detach.test.ts:151,196。一般啟動與回查 ID 未改。特殊逾時收據另列 55。",
+        "991 usage.dualWorkflow · Codex 原 ID 補驗支持 .3，無遺失回執或平行啟動對照。"
       ],
       "gap": "",
       "rowTests": [
@@ -1688,7 +1706,8 @@
       ],
       "evidence": [
         "以同批 fixture 驗證六種 Core 判定、Skill 原樣回傳及 Web 標籤、下一步。",
-        "test/delivery-status.test.ts:33 及 lyceum-skill-status.test.ts。Core 與 Web 未改，現版 Skill 純函式覆蓋六狀態，未重跑整合。"
+        "test/delivery-status.test.ts:33 及 lyceum-skill-status.test.ts。Core 與 Web 未改，現版 Skill 純函式覆蓋六狀態，未重跑整合。",
+        "991 usage.dualWorkflow · Solo API 與 CLI 僅部分階段，無三方齊證。"
       ],
       "gap": "",
       "rowTests": [
@@ -1769,7 +1788,8 @@
       ],
       "evidence": [
         "427-gate-83a7.json · 兩端唯讀查詢及回執對照，前後雜湊一致。",
-        "test/delivery-status.test.ts:117–189,261。83a79d8 核對兩端既有資料的可選 gate，現版另測舊 head、缺驗證、人工及超限。"
+        "test/delivery-status.test.ts:117–189,261。83a79d8 核對兩端既有資料的可選 gate，現版另測舊 head、缺驗證、人工及超限。",
+        "991 usage.dualWorkflow · src/delivery-status.ts:80–95。兩 Team inspector 核 #487–494，reviewed 與最後 head 不同，#486 另有最終驗證。no-entry 且 required=false 對應 not_required，非獨審通過或拒絕，支持 .6。"
       ],
       "gap": "",
       "rowTests": [
@@ -1821,7 +1841,8 @@
       ],
       "evidence": [
         "核對查詢呼叫清單、狀態原因、可執行下一步及未知 gate 阻擋。",
-        "test/delivery-status.test.ts:33,38,391 及 lyceum-skill-status.test.ts。原因、下一步與唯讀查詢未改，另測缺證阻擋。"
+        "test/delivery-status.test.ts:33,38,391 及 lyceum-skill-status.test.ts。原因、下一步與唯讀查詢未改，另測缺證阻擋。",
+        "991 usage.dualWorkflow · Codex 首次 blocked 僅 limits 說明，缺當時三方原因與下一步。"
       ],
       "gap": "",
       "rowTests": [
@@ -1868,7 +1889,8 @@
       ],
       "evidence": [
         "[Codex Solo 查詢](427-web-d9e.json) 第三輪的原 ID、完成狀態、審查及交付與內部介面及 Web 一致。隔離 PATH 未偵測到 Runtime，唯讀查詢成功。未重新啟動任務。",
-        "僅按凍結 condition 核對 v1 自建資料。d9e 同 Home、ID 及第三輪歷史，Core、Web 與 show 未改，隔離 PATH 未偵測 Runtime。"
+        "僅按凍結 condition 核對 v1 自建資料。d9e 同 Home、ID 及第三輪歷史，Core、Web 與 show 未改，隔離 PATH 未偵測 Runtime。",
+        "991 usage.dualWorkflow · Solo web 同 ID 兩階段相符，Team 只有快照數，無充分截圖與 Skill 查詢對照。"
       ],
       "gap": ""
     }
@@ -2051,6 +2073,30 @@
     "427-ac48-review4.json": {
       "sha256": "018b20e8d2d18621f9d2353291161aa57c454e1f99c58984cb3151587da86768",
       "revision": "6c66462a46e3b50c4cc9410a1f6b590a9caa2797"
+    },
+    "427-wf-ticket-claude-991.json": {
+      "sha256": "86b1ac083f373b59e7fc6bf83f3191826efb0896154f1d1f370b01495218d76b",
+      "revision": "991ba4bad84401cbfa144ca6068a03eade95a729"
+    },
+    "427-wf-epic-claude-991.json": {
+      "sha256": "67d8e879a8d34cda276c87e20680dd2e99e0616242d62136d175616db26ed373",
+      "revision": "991ba4bad84401cbfa144ca6068a03eade95a729"
+    },
+    "427-claude-host-delivery-991.json": {
+      "sha256": "11ed2124ac3b3e89485a57c1bfc0c3054407c948f6dc1fd9aa80c9107666ccbe",
+      "revision": "991ba4bad84401cbfa144ca6068a03eade95a729"
+    },
+    "427-wf-ticket-codex-991.json": {
+      "sha256": "3e93fbf2bb8e248833e8bf6216d958e7f55a16ae057a09cff040f3ffbee3b0d0",
+      "revision": "991ba4bad84401cbfa144ca6068a03eade95a729"
+    },
+    "427-wf-epic-codex-991.json": {
+      "sha256": "b87345ade4b31b21c554b7a79694f931aece9cb1eb59934985e03fb42fd20546",
+      "revision": "991ba4bad84401cbfa144ca6068a03eade95a729"
+    },
+    "427-codex-host-delivery-991.json": {
+      "sha256": "e8b983fb6fda3d9f7e4f426137ddcc4f72623faae6cc3142103be1be4908f89e",
+      "revision": "991ba4bad84401cbfa144ca6068a03eade95a729"
     }
   },
   "policy": "依 427-frozen.md 項次及 427-acceptance.json ref 去重。pass 僅沿用 b501 已驗且差異未改變該行為的子案。tests 為歷史矩陣索引，未在此重跑。未知不計新增，新增完整 AC 0。全案已收同版 npm 三命令，仍待實包雙 Host 完整驗收。審查狀態依交接，未另審舊修正。",
@@ -2209,7 +2255,7 @@
       "verify": 600,
       "instances": 4
     },
-    "effect": "monitor.json 當次 Team Skill 前後解析均為輪限 0、wake 0，Run 輪限 0，max_instances 4，三項 verify 各 600。新 Team 未中斷舊 wake。wake0-probe-991ba4.json 實包預設 600、正值 1000ms 逾時、0 正常完成、手動取消未誤報逾時。100ms 延遲仍在，非 wake 截止。991 regression wake_timeout_sec 六組 205 項通過。"
+    "effect": "monitor.json 當次 Team Skill 前後解析均為輪限 0、wake 0，Run 輪限 0，max_instances 4，三項 verify 各 600。新 Team 未中斷舊 wake。wake0-probe-991ba4.json 實包預設 600、正值 1000ms 逾時、0 正常完成、手動取消未誤報逾時。100ms 延遲仍在，非 wake 截止。991 regression wake_timeout_sec 六組 205 項通過。 dualWorkflow 四 Run 均非本次零時限 Team，無 dispatcher 設定與取消、逾時及恢復探針，verify-end 0 不改 TIMEOUT 判定。"
   },
   "externalHosts": "AC58、62 請由外層按各 case 交回同一候選包版本、雜湊、兩個隔離 Host 自然語言獨立起點、實際模型、Run 與逐案證據索引。模擬分列。另需 授權後正式 npm 證據。",
   "usage": {
@@ -2823,6 +2869,135 @@
       ],
       "observed": 2210504,
       "scope": "僅 review3、4，依 Run 及 actualCalls 鍵去重，按回執序配對 usage。模型前停止的重試另列，無用量回執，不補零。Codex inputTokens 已扣讀，寫入未知。前兩階段、外層監控及完整重工成本未知，不估節省。"
+    },
+    "dualWorkflow": {
+      "monitorSHA256": "38d927552723e72a9a6e745f5f308faac8b9024e4dd896dfb67c779db9caf620",
+      "inputsSHA256": "d92711b7d1da41dc68a4bfc6636c97e9d6cfb9b048621f45462ddefe59395a78",
+      "labelsSHA256": "8cc853cbdbb6e9b1cc6e4b71b7e1af9bc965839b6f587521819d2b7da2dd0c3b",
+      "package": "9728b9ef88a13b484889555fd4724c5c4dc731712ee5aeec8962121f5df7c69c",
+      "runs": {
+        "claude-solo": {
+          "source": "427-wf-ticket-claude-991.json",
+          "delivery": "427-claude-host-delivery-991.json",
+          "run": "20261226T150435175Z-1034005d276cf2295b6fc7653b1247fe",
+          "head": "c5aa803164137f62b6c508e5a4b2aeb773f43f13",
+          "receipt": "d4bff48cd7e332a3dc51c4fa28742a7217a051bbdbc65b7e5e5b1ecd9272b905",
+          "matrix290": "outside fixed project set",
+          "calls": 2,
+          "api": [
+            "in_review",
+            "deliverable"
+          ],
+          "usageByCallOrder": [
+            {
+              "role": "developer",
+              "uncached": 21775,
+              "read": 102798,
+              "write": null,
+              "output": 1153,
+              "observed": 125726
+            },
+            {
+              "role": "reviewer",
+              "uncached": 4,
+              "read": 54269,
+              "write": 54660,
+              "output": 1083,
+              "observed": 110016
+            }
+          ],
+          "observed": 235742
+        },
+        "claude-team": {
+          "source": "427-wf-epic-claude-991.json",
+          "delivery": "427-claude-host-delivery-991.json",
+          "run": "20261226T150538372Z-d2600bad584218523ea6204a78de0493",
+          "head": "d20943c3af0d3357a7b682782bf0e3bc4a384210",
+          "receipt": "5d61daec3a81c14750e6d3f424762df143c49cbca3375a78d93035aad334aa0c",
+          "matrix290": "synthetic fixture excluded",
+          "calls": 15,
+          "tree": "7c1dde43cb66437058861bfd32a98cb9f7f8faf7",
+          "reviewed": "8504b2d8bc03c3f8e7210326d83a2beae8a30422",
+          "callsByRoleRuntime": {
+            "coordinator/codex": 6,
+            "developer/codex": 8,
+            "inspector/claude-code": 1
+          },
+          "webSnapshots": 23,
+          "events": {
+            "rejected": 6,
+            "assign": 8,
+            "integrate": 8
+          },
+          "firstPlanToWakeOverlapMs": 26149
+        },
+        "codex-solo": {
+          "source": "427-wf-ticket-codex-991.json",
+          "delivery": "427-codex-host-delivery-991.json",
+          "run": "20261226T151818908Z-b522bed9fdf20a94754cd271f5fede80",
+          "head": "66af035ed22da1054c5ef119d34f3a852af6ccd6",
+          "receipt": "32df2146c14479a01476d4da315d2fa638e21e35776fb7f48939b28487da0a32",
+          "matrix290": "outside fixed project set",
+          "calls": 3,
+          "api": [
+            "running",
+            "deliverable"
+          ],
+          "usageByCallOrder": [
+            {
+              "role": "developer",
+              "uncached": 21451,
+              "read": 100805,
+              "write": null,
+              "output": 1401,
+              "observed": 123657
+            },
+            {
+              "role": "developer",
+              "uncached": 8970,
+              "read": 148129,
+              "write": null,
+              "output": 1763,
+              "observed": 158862
+            },
+            {
+              "role": "reviewer",
+              "uncached": 6,
+              "read": 108513,
+              "write": 56798,
+              "output": 1634,
+              "observed": 166951
+            }
+          ],
+          "observed": 449470
+        },
+        "codex-team": {
+          "source": "427-wf-epic-codex-991.json",
+          "delivery": "427-codex-host-delivery-991.json",
+          "run": "20261226T151845851Z-73c24aca20fe677d412ded781384aa09",
+          "head": "be284d1baf193df67b920519eb048b414759727f",
+          "receipt": "85d9b060a74417330ab4ad37b2a9fb77961a52a3ab8611f0d82ca214eb47104f",
+          "matrix290": "synthetic fixture excluded",
+          "calls": 15,
+          "tree": "7c1dde43cb66437058861bfd32a98cb9f7f8faf7",
+          "reviewed": "1108c7f0acb6915b80a0c29b81884345d03865c2",
+          "callsByRoleRuntime": {
+            "coordinator/codex": 6,
+            "developer/codex": 8,
+            "inspector/claude-code": 1
+          },
+          "webSnapshots": 25,
+          "events": {
+            "rejected": 2,
+            "assign": 8,
+            "integrate": 8
+          },
+          "firstPlanToWakeOverlapMs": 23424
+        }
+      },
+      "scope": "monitor.dualWorkflow 六檔 SHA256 實算。delivery 依 Run 及 head 關聯，receipt 為回傳摘要，非重算。workflow 預標按 key/starts 核對，附件未證事前封存時間。#290 排除。測試票 #485–494 不增分母。Codex 偵測和執行分對話，禁止回推自然首次觸發。",
+      "usage": "按 Run + calls 去重 4 Run 35 筆，delivery、Web 快照及先前 Team43 不疊加。Solo 依 calls/usage 陣列順序配對，無逐筆鍵，角色歸屬待原始事件確認。observed 為未快取、讀取、已知寫入及輸出小計，Codex 寫入未知。Codex 第二筆為同 Run 補驗，非另計重試。Team 依 session_plan.attempt 對 calls，兩組 wake 均 ok、attempt 0。rejected 為派工事件數，修正已含於原 Run，不推算模型重試。Team 無 token，外層 Host、監控、可拆重工消耗及可比前後基準未知，無節省結論。",
+      "verification": "Python hashlib、JSON 核六摘要、四 Run/版本/預標、calls、verify-end 0、TAP pass 1、intent pass、交付 head。Solo diff 對 blue+green LF 的 Git blob 前七碼。Team 依原 fixture 三檔及七個預期檔以 Git blob/tree 格式重算兩樹，均吻合，另核 inventory 九版與 epic.rows。card 測試本身允許無 green，不能單獨證明成果。git diff 991ba4b HEAD -- src skills defaults scripts test 無變更。"
     }
   },
   "target": "991ba4bad84401cbfa144ca6068a03eade95a729",

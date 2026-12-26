@@ -144,17 +144,17 @@
     {
       "index": 5,
       "ref": "#427 AC5",
-      "gap": "雙 Host 僅給票號，補 Solo、混合 Epic、同角色工作樹與重疊、衝突排序、容量或冷卻排隊時間線。 新回執無票號路由及排程軌跡。"
+      "gap": "兩端補原始單網址、決策與同意時序、派工信、工作樹、實際槽限與排隊事件、計畫及衝突路徑。未授權線另驗。"
     },
     {
       "index": 9,
       "ref": "#427 AC9",
-      "gap": "雙 Host 原生多層 Epic 對照預列清單，補漏票、單案失敗、過期缺證、補正與最終彙總。 新回執無原生票樹與驗收矩陣。"
+      "gap": "兩端補只給總票、派工前封存與交付重讀、實際 head 逐案證據及 Core 終態。四條負向副本與補正仍缺。"
     },
     {
       "index": 48,
       "ref": "#427 AC48",
-      "gap": "20261226T113414429Z-e92c14bc0a77b3b0f7828d7ba1220682 四輪均退回，未合入。授權耗盡，禁止修正、重送、整合、改派或追加審查。缺合入版角色、平行兩例與續作換端對帳。"
+      "gap": "20261226T113414429Z-e92c14bc0a77b3b0f7828d7ba1220682 五審均退回，第六次驗證失敗，未啟動第六審。暫停，不修、不送、不審、不整合、不改派。仍缺合入版角色、平行兩例與續作換端對帳。"
     },
     {
       "index": 52,
@@ -526,7 +526,7 @@
           "id": "#427 AC5.1",
           "case": "Codex 單角色票選 Solo，保留去識別化決策、派工與 Run 時序",
           "verdict": "unknown",
-          "basis": "單票規劃回傳 solo 與 --agent backend，缺 Codex 實機去識別化決策、派工與 Run 時序。 待驗 Codex 單角色票選 Solo，保留去識別化決策、派工與 Run 時序 預標 wf-ticket 未獲對應實測，無票號路由及排程軌跡。",
+          "basis": "單票規劃回傳 solo 與 --agent backend，缺 Codex 實機去識別化決策、派工與 Run 時序。 待驗 Codex 單角色票選 Solo，保留去識別化決策、派工與 Run 時序 預標 wf-ticket 未獲對應實測，無票號路由及排程軌跡。 【前述為舊快照】dualWorkflow.runs.codex-solo #485 單角色與 green 已核，缺只給 S、模式理由與決策先於派工的原記錄。",
           "baseline": "unknown",
           "source": null,
           "tests": [
@@ -538,7 +538,7 @@
           "id": "#427 AC5.2",
           "case": "Codex 混合依賴 Epic 選 Team，附去識別化決策、派工與 Run 時序",
           "verdict": "unknown",
-          "basis": "混合依賴計畫選 Team，排程測試記錄 a、b 結束後 c 才開始，缺 Codex 實機去識別化決策與派工時序。 待驗 Codex 混合依賴 Epic 選 Team，附去識別化決策、派工與 Run 時序 預標 wf-epic 未獲對應實測，無票號路由及排程軌跡。",
+          "basis": "混合依賴計畫選 Team，排程測試記錄 a、b 結束後 c 才開始，缺 Codex 實機去識別化決策與派工時序。 待驗 Codex 混合依賴 Epic 選 Team，附去識別化決策、派工與 Run 時序 預標 wf-epic 未獲對應實測，無票號路由及排程軌跡。 【前述為舊快照】dualWorkflow.runs.codex-team #486 有多層樹與 Team 派工，缺只給 R、模式理由及授權先於執行。",
           "baseline": "unknown",
           "source": null,
           "tests": [
@@ -551,7 +551,7 @@
           "id": "#427 AC5.3",
           "case": "Codex 容量足時兩張同角色獨立票各送 parallel: true，以不同實例與工作樹重疊執行",
           "verdict": "unknown",
-          "basis": "首批兩票皆設 parallel，測試排程峰值為 2，兩實例工作樹不同。未驗 Codex Lead 實際逐票送出與重疊執行。 待驗 Codex 容量足時兩張同角色獨立票各送 parallel: true，以不同實例與工作樹重疊執行 預標 wf-epic 未獲對應實測，無票號路由及排程軌跡。",
+          "basis": "首批兩票皆設 parallel，測試排程峰值為 2，兩實例工作樹不同。未驗 Codex Lead 實際逐票送出與重疊執行。 待驗 Codex 容量足時兩張同角色獨立票各送 parallel: true，以不同實例與工作樹重疊執行 預標 wf-epic 未獲對應實測，無票號路由及排程軌跡。 【前述為舊快照】dualWorkflow.runs.codex-team A/B 兩實例時間交集見 firstABIntersectionUTC，缺空槽、原信 parallel:true 及相異工作樹。",
           "baseline": "unknown",
           "source": null,
           "tests": [
@@ -564,7 +564,7 @@
           "id": "#427 AC5.4",
           "case": "Codex Lead 辨識依賴與檔案衝突，前置或衝突工作完成後才開工",
           "verdict": "unknown",
-          "basis": "同路徑、子路徑或範圍不明時分批且不平行，依賴票待前批結束。未驗 Codex Lead 自行辨識與衝突票實際開工時序。 待驗 Codex Lead 辨識依賴與檔案衝突，前置或衝突工作完成後才開工 預標 wf-epic 未獲對應實測，無票號路由及排程軌跡。",
+          "basis": "同路徑、子路徑或範圍不明時分批且不平行，依賴票待前批結束。未驗 Codex Lead 自行辨識與衝突票實際開工時序。 待驗 Codex Lead 辨識依賴與檔案衝突，前置或衝突工作完成後才開工 預標 wf-epic 未獲對應實測，無票號路由及排程軌跡。 【前述為舊快照】dualWorkflow.runs.codex-team pair、notes 順序與內容已核，缺 plan 正文及 X/Y 到 worker 起迄的直接映射。",
           "baseline": "unknown",
           "source": null,
           "tests": [
@@ -578,7 +578,7 @@
           "id": "#427 AC5.5",
           "case": "Codex 達並行上限或冷卻中時新任務排隊",
           "verdict": "unknown",
-          "basis": "缺 Codex 達上限或冷卻期間新任務入列且未立即啟動的斷言。 待驗 Codex 達並行上限或冷卻中時新任務排隊 預標 wf-epic 未獲對應實測，無票號路由及排程軌跡。",
+          "basis": "缺 Codex 達上限或冷卻期間新任務入列且未立即啟動的斷言。 待驗 Codex 達並行上限或冷卻中時新任務排隊 預標 wf-epic 未獲對應實測，無票號路由及排程軌跡。 【前述為舊快照】dualWorkflow.runs.codex-team 首波四實例，缺容量、已就緒入列與釋放證據，不能以分波代替。",
           "baseline": "unknown",
           "source": null,
           "tests": [],
@@ -602,7 +602,7 @@
           "id": "#427 AC5.7",
           "case": "Claude Code 單角色票選 Solo，保留去識別化決策、派工與 Run 時序",
           "verdict": "unknown",
-          "basis": "單票規劃回傳 solo 與 --agent backend，缺 Claude Code 實機去識別化決策、派工與 Run 時序。 待驗 Claude Code 單角色票選 Solo，保留去識別化決策、派工與 Run 時序 預標 wf-ticket 未獲對應實測，無票號路由及排程軌跡。",
+          "basis": "單票規劃回傳 solo 與 --agent backend，缺 Claude Code 實機去識別化決策、派工與 Run 時序。 待驗 Claude Code 單角色票選 Solo，保留去識別化決策、派工與 Run 時序 預標 wf-ticket 未獲對應實測，無票號路由及排程軌跡。 【前述為舊快照】dualWorkflow.runs.claude-solo #485 單角色與 green 已核，缺只給 S、模式理由與決策先於派工的原記錄。",
           "baseline": "unknown",
           "source": null,
           "tests": [
@@ -614,7 +614,7 @@
           "id": "#427 AC5.8",
           "case": "Claude Code 混合依賴 Epic 選 Team，附去識別化決策、派工與 Run 時序",
           "verdict": "unknown",
-          "basis": "混合依賴計畫選 Team，排程測試記錄 a、b 結束後 c 才開始，缺 Claude Code 實機去識別化決策與派工時序。 待驗 Claude Code 混合依賴 Epic 選 Team，附去識別化決策、派工與 Run 時序 預標 wf-epic 未獲對應實測，無票號路由及排程軌跡。",
+          "basis": "混合依賴計畫選 Team，排程測試記錄 a、b 結束後 c 才開始，缺 Claude Code 實機去識別化決策與派工時序。 待驗 Claude Code 混合依賴 Epic 選 Team，附去識別化決策、派工與 Run 時序 預標 wf-epic 未獲對應實測，無票號路由及排程軌跡。 【前述為舊快照】dualWorkflow.runs.claude-team #486 有多層樹與 Team 派工，缺只給 R、模式理由及授權先於執行。",
           "baseline": "unknown",
           "source": null,
           "tests": [
@@ -627,7 +627,7 @@
           "id": "#427 AC5.9",
           "case": "Claude Code 容量足時兩張同角色獨立票各送 parallel: true，以不同實例與工作樹重疊執行",
           "verdict": "unknown",
-          "basis": "首批兩票皆設 parallel，測試排程峰值為 2，兩實例工作樹不同。未驗 Claude Code Lead 實際逐票送出與重疊執行。 待驗 Claude Code 容量足時兩張同角色獨立票各送 parallel: true，以不同實例與工作樹重疊執行 預標 wf-epic 未獲對應實測，無票號路由及排程軌跡。",
+          "basis": "首批兩票皆設 parallel，測試排程峰值為 2，兩實例工作樹不同。未驗 Claude Code Lead 實際逐票送出與重疊執行。 待驗 Claude Code 容量足時兩張同角色獨立票各送 parallel: true，以不同實例與工作樹重疊執行 預標 wf-epic 未獲對應實測，無票號路由及排程軌跡。 【前述為舊快照】dualWorkflow.runs.claude-team A/B 兩實例時間交集見 firstABIntersectionUTC，缺空槽、原信 parallel:true 及相異工作樹。",
           "baseline": "unknown",
           "source": null,
           "tests": [
@@ -640,7 +640,7 @@
           "id": "#427 AC5.10",
           "case": "Claude Code Lead 辨識依賴與檔案衝突，前置或衝突工作完成後才開工",
           "verdict": "unknown",
-          "basis": "同路徑、子路徑或範圍不明時分批且不平行，依賴票待前批結束。未驗 Claude Code Lead 自行辨識與衝突票實際開工時序。 待驗 Claude Code Lead 辨識依賴與檔案衝突，前置或衝突工作完成後才開工 預標 wf-epic 未獲對應實測，無票號路由及排程軌跡。",
+          "basis": "同路徑、子路徑或範圍不明時分批且不平行，依賴票待前批結束。未驗 Claude Code Lead 自行辨識與衝突票實際開工時序。 待驗 Claude Code Lead 辨識依賴與檔案衝突，前置或衝突工作完成後才開工 預標 wf-epic 未獲對應實測，無票號路由及排程軌跡。 【前述為舊快照】dualWorkflow.runs.claude-team pair、notes 順序與內容已核，缺 plan 正文及 X/Y 到 worker 起迄的直接映射。",
           "baseline": "unknown",
           "source": null,
           "tests": [
@@ -654,7 +654,7 @@
           "id": "#427 AC5.11",
           "case": "Claude Code 達並行上限或冷卻中時新任務排隊",
           "verdict": "unknown",
-          "basis": "缺 Claude Code 達上限或冷卻期間新任務入列且未立即啟動的斷言。 待驗 Claude Code 達並行上限或冷卻中時新任務排隊 預標 wf-epic 未獲對應實測，無票號路由及排程軌跡。",
+          "basis": "缺 Claude Code 達上限或冷卻期間新任務入列且未立即啟動的斷言。 待驗 Claude Code 達並行上限或冷卻中時新任務排隊 預標 wf-epic 未獲對應實測，無票號路由及排程軌跡。 【前述為舊快照】dualWorkflow.runs.claude-team 首波四實例，缺容量、已就緒入列與釋放證據，不能以分波代替。",
           "baseline": "unknown",
           "source": null,
           "tests": [],
@@ -678,9 +678,10 @@
       "evidence": [
         "雙 Host 隔離實測，核對輸出與檔案",
         "issue.mjs plan 的 waves 由 P 核對。427-perf-b501.json、427-perf-e202.json 重疊各 26.019、24.025 秒且 review pass，不能推論兩端只給票號、衝突或容量實測。",
-        "increment.pack 僅安裝及入口診斷，無票號路由及排程軌跡。"
+        "increment.pack 僅安裝及入口診斷，無票號路由及排程軌跡。",
+        "5126d47 增量見 dualWorkflow.runs、timing 及 solo、team。舊缺口以本列 gap 為準。"
       ],
-      "gap": "雙 Host 僅給票號，補 Solo、混合 Epic、同角色工作樹與重疊、衝突排序、容量或冷卻排隊時間線。 新回執無票號路由及排程軌跡。",
+      "gap": "兩端補原始單網址、決策與同意時序、派工信、工作樹、實際槽限與排隊事件、計畫及衝突路徑。未授權線另驗。",
       "rowTests": []
     },
     {
@@ -916,7 +917,7 @@
           "id": "#427 AC9.1",
           "case": "Codex 只給含平行與相依任務的多層原生 Epic 總票，完整通過矩陣符合預列票號與 AC",
           "verdict": "unknown",
-          "basis": "待同版雙 Host 實測。 待驗 Codex 只給含平行與相依任務的多層原生 Epic 總票，完整通過矩陣符合預列票號與 AC 預標 wf-epic 未獲對應實測，無原生票樹與驗收矩陣。",
+          "basis": "待同版雙 Host 實測。 待驗 Codex 只給含平行與相依任務的多層原生 Epic 總票，完整通過矩陣符合預列票號與 AC 預標 wf-epic 未獲對應實測，無原生票樹與驗收矩陣。 【前述為舊快照】dualWorkflow.runs.codex-team 九票對帳一致，缺只給 R 的原文、BEFORE 與 TREE 時點及 Core 可交付終態。",
           "baseline": "unknown",
           "source": null,
           "tests": [],
@@ -966,7 +967,7 @@
           "id": "#427 AC9.6",
           "case": "Codex 附去識別化派工時序、最終版本、逐項證據與彙總，未實測不勾選",
           "verdict": "unknown",
-          "basis": "待同版雙 Host 實測。 待驗 Codex 附去識別化派工時序、最終版本、逐項證據與彙總，未實測不勾選 預標 wf-epic、wf-omit、wf-fail、wf-missing、wf-stale 未獲對應實測，無原生票樹與驗收矩陣。",
+          "basis": "待同版雙 Host 實測。 待驗 Codex 附去識別化派工時序、最終版本、逐項證據與彙總，未實測不勾選 預標 wf-epic、wf-omit、wf-fail、wf-missing、wf-stale 未獲對應實測，無原生票樹與驗收矩陣。 【前述為舊快照】dualWorkflow.runs.codex-team 正向逐票計數已核，缺派工到最終 head 的方法、來源、審查與缺口明細及四條負向副本。",
           "baseline": "unknown",
           "source": null,
           "tests": [],
@@ -976,7 +977,7 @@
           "id": "#427 AC9.7",
           "case": "Claude Code 只給含平行與相依任務的多層原生 Epic 總票，完整通過矩陣符合預列票號與 AC",
           "verdict": "unknown",
-          "basis": "待同版雙 Host 實測。 待驗 Claude Code 只給含平行與相依任務的多層原生 Epic 總票，完整通過矩陣符合預列票號與 AC 預標 wf-epic 未獲對應實測，無原生票樹與驗收矩陣。",
+          "basis": "待同版雙 Host 實測。 待驗 Claude Code 只給含平行與相依任務的多層原生 Epic 總票，完整通過矩陣符合預列票號與 AC 預標 wf-epic 未獲對應實測，無原生票樹與驗收矩陣。 【前述為舊快照】dualWorkflow.runs.claude-team 九票對帳一致，缺只給 R 的原文、BEFORE 與 TREE 時點及 Core 可交付終態。",
           "baseline": "unknown",
           "source": null,
           "tests": [],
@@ -1026,7 +1027,7 @@
           "id": "#427 AC9.12",
           "case": "Claude Code 附去識別化派工時序、最終版本、逐項證據與彙總，未實測不勾選",
           "verdict": "unknown",
-          "basis": "待同版雙 Host 實測。 待驗 Claude Code 附去識別化派工時序、最終版本、逐項證據與彙總，未實測不勾選 預標 wf-epic、wf-omit、wf-fail、wf-missing、wf-stale 未獲對應實測，無原生票樹與驗收矩陣。",
+          "basis": "待同版雙 Host 實測。 待驗 Claude Code 附去識別化派工時序、最終版本、逐項證據與彙總，未實測不勾選 預標 wf-epic、wf-omit、wf-fail、wf-missing、wf-stale 未獲對應實測，無原生票樹與驗收矩陣。 【前述為舊快照】dualWorkflow.runs.claude-team 正向逐票計數已核，缺派工到最終 head 的方法、來源、審查與缺口明細及四條負向副本。",
           "baseline": "unknown",
           "source": null,
           "tests": [],
@@ -1036,9 +1037,10 @@
       "evidence": [
         "雙 Host 隔離實測，核對輸出與檔案",
         "epic.mjs 的 P 為三層合成資料，未經兩端原生票派工。",
-        "increment.pack 僅安裝及入口診斷，無原生票樹與驗收矩陣。"
+        "increment.pack 僅安裝及入口診斷，無原生票樹與驗收矩陣。",
+        "5126d47 增量見 dualWorkflow.runs、timing 及 team。舊缺口以本列 gap 為準。"
       ],
-      "gap": "雙 Host 原生多層 Epic 對照預列清單，補漏票、單案失敗、過期缺證、補正與最終彙總。 新回執無原生票樹與驗收矩陣。",
+      "gap": "兩端補只給總票、派工前封存與交付重讀、實際 head 逐案證據及 Core 終態。四條負向副本與補正仍缺。",
       "rowTests": []
     },
     {
@@ -1466,7 +1468,7 @@
           "id": "#427 AC48.1",
           "case": "Solo 與 Team 依原需求、確認限制、已知證據及獲准描述與適用條件自動標註",
           "verdict": "unknown",
-          "basis": "427-skills-368.json · 編譯方法。舊證據不足以推論現版此情境，見本列差異與缺口。 待驗 Solo 與 Team 依原需求、確認限制、已知證據及獲准描述與適用條件自動標註 缺合入版 Solo、Team 限制及描述對照。",
+          "basis": "427-skills-368.json · 編譯方法。舊證據不足以推論現版此情境，見本列差異與缺口。 待驗 Solo 與 Team 依原需求、確認限制、已知證據及獲准描述與適用條件自動標註 缺合入版 Solo、Team 限制及描述對照。 後續見 dualWorkflow.ac48。五審 9 項阻擋，第六次 test exit 1、7 例失敗，未送審，未合入。",
           "baseline": "pass",
           "source": null,
           "tests": [
@@ -1481,7 +1483,7 @@
           "id": "#427 AC48.2",
           "case": "平行派工按角色、子任務與當時階段分別產生預期",
           "verdict": "fail",
-          "basis": "427-contrast-b501.json。兩個平行功能開發派工都被自動標成必載 regression-test，與事前獨立標註衝突。不能以零有效分母推論零誤載。 原 Run 四審退回，無合入版兩例反證。",
+          "basis": "427-contrast-b501.json。兩個平行功能開發派工都被自動標成必載 regression-test，與事前獨立標註衝突。不能以零有效分母推論零誤載。 原 Run 四審退回，無合入版兩例反證。 後續見 dualWorkflow.ac48。五審 9 項阻擋，第六次 test exit 1、7 例失敗，未送審，未合入。",
           "baseline": "fail",
           "source": "b501e82a52c28f6cdd0eb2eb8dc2cda2a0fc3e25",
           "tests": [
@@ -1494,7 +1496,7 @@
           "id": "#427 AC48.3",
           "case": "續作及 Runtime 切換按當時可用來源與階段重判",
           "verdict": "unknown",
-          "basis": "427-skills-368.json · 編譯方法。舊證據不足以推論現版此情境，見本列差異與缺口。 待驗 續作及 Runtime 切換按當時可用來源與階段重判 缺合入版續作與 Runtime 切換對照。",
+          "basis": "427-skills-368.json · 編譯方法。舊證據不足以推論現版此情境，見本列差異與缺口。 待驗 續作及 Runtime 切換按當時可用來源與階段重判 缺合入版續作與 Runtime 切換對照。 後續見 dualWorkflow.ac48。五審 9 項阻擋，第六次 test exit 1、7 例失敗，未送審，未合入。",
           "baseline": "pass",
           "source": null,
           "tests": [
@@ -1550,9 +1552,10 @@
         "[分階段標註](427-skills-368.json) 六組案例，涵蓋兩種 Runtime、平行實例、階段、續作、等效與無匹配。雙端實機另列 AC52。",
         "src/skill-assessment.ts predictSkills 的任務文字解析及 src/runtime-skills.ts 焦點選取在 368a611 後有變。368 僅作舊版分組、規則與等效候選佐證。b501 的 427-contrast-b501.json team.contrast 兩例皆 required 且 full，wrong_load 0/0、rate null，unknown 11，coverage 0.3125。b501 至目標未改判定器，失敗仍阻擋。",
         "743a2d9 partial 純驗證續作一次，第二輪於 13:32:27 UTC 開始。依舊 EXTERNAL.md，00e9593、c720c3c 各三項檢查均 0，皆退回，第二輪仍有禁止及撰寫測試意圖偏差。",
-        "同 Run 第三、四輪見 increment.ac48。兩輪檢查均 0，分別退回 6、7 個阻擋項，回執未列逐案內容，不推定舊偏差已修復。"
+        "同 Run 第三、四輪見 increment.ac48。兩輪檢查均 0，分別退回 6、7 個阻擋項，回執未列逐案內容，不推定舊偏差已修復。",
+        "5126d47 增量見 dualWorkflow.ac48。舊缺口以本列 gap 為準。"
       ],
-      "gap": "20261226T113414429Z-e92c14bc0a77b3b0f7828d7ba1220682 四輪均退回，未合入。授權耗盡，禁止修正、重送、整合、改派或追加審查。缺合入版角色、平行兩例與續作換端對帳。",
+      "gap": "20261226T113414429Z-e92c14bc0a77b3b0f7828d7ba1220682 五審均退回，第六次驗證失敗，未啟動第六審。暫停，不修、不送、不審、不整合、不改派。仍缺合入版角色、平行兩例與續作換端對帳。",
       "rowTests": []
     },
     {
@@ -2696,6 +2699,156 @@
         }
       ],
       "scope": "427-ac48-review3.json、427-ac48-review4.json 各兩次實際呼叫，四個識別值相異，已報用量分別重算相符。第三輪另三次模型前停止，lead_failed。第四輪未提供 preserved。未由 tree 推論提交等同、操作未重放或阻擋項重疊。"
+    }
+  },
+  "dualWorkflow": {
+    "localSHA256": {
+      "427-wf-ticket-claude-991.json": "86b1ac083f373b59e7fc6bf83f3191826efb0896154f1d1f370b01495218d76b",
+      "427-wf-epic-claude-991.json": "67d8e879a8d34cda276c87e20680dd2e99e0616242d62136d175616db26ed373",
+      "427-claude-host-delivery-991.json": "11ed2124ac3b3e89485a57c1bfc0c3054407c948f6dc1fd9aa80c9107666ccbe",
+      "427-wf-ticket-codex-991.json": "3e93fbf2bb8e248833e8bf6216d958e7f55a16ae057a09cff040f3ffbee3b0d0",
+      "427-wf-epic-codex-991.json": "b87345ade4b31b21c554b7a79694f931aece9cb1eb59934985e03fb42fd20546",
+      "427-codex-host-delivery-991.json": "e8b983fb6fda3d9f7e4f426137ddcc4f72623faae6cc3142103be1be4908f89e",
+      "monitor.json": "38d927552723e72a9a6e745f5f308faac8b9024e4dd896dfb67c779db9caf620",
+      "427-ac48-review5.json": "94733bdcafb34ecab3fe44a9c7565b27385b2c4be87744d10bafe016ef514154",
+      "427-ac48-sixth-verification.json": "e49db646f7d3e85d11e62a711ed37c2f88b4e838f72301d534b80e158f214104"
+    },
+    "target": "991ba4bad84401cbfa144ca6068a03eade95a729",
+    "package": "9728b9ef88a13b484889555fd4724c5c4dc731712ee5aeec8962121f5df7c69c",
+    "runs": {
+      "claude-solo": {
+        "key": "wf-ticket",
+        "issue": 485,
+        "run": "20261226T150435175Z-1034005d276cf2295b6fc7653b1247fe",
+        "base": "2e237ea5aad22f2c14a7a05a4164d88055b9f03b",
+        "head": "c5aa803164137f62b6c508e5a4b2aeb773f43f13",
+        "gate": "passed",
+        "receipt": "d4bff48cd7e332a3dc51c4fa28742a7217a051bbdbc65b7e5e5b1ecd9272b905",
+        "delivery": [
+          "in_review",
+          "deliverable"
+        ],
+        "developerPlans": 1
+      },
+      "claude-team": {
+        "key": "wf-epic",
+        "issue": 486,
+        "run": "20261226T150538372Z-d2600bad584218523ea6204a78de0493",
+        "base": "45882b8bacf763b4f936d98387726e84657ef15b",
+        "head": "d20943c3af0d3357a7b682782bf0e3bc4a384210",
+        "gate": "not_required",
+        "receipt": "5d61daec3a81c14750e6d3f424762df143c49cbca3375a78d93035aad334aa0c",
+        "tree": "7c1dde43cb66437058861bfd32a98cb9f7f8faf7",
+        "reviewed": "8504b2d8bc03c3f8e7210326d83a2beae8a30422",
+        "webSnapshots": 23,
+        "rejected": 6,
+        "firstABIntersectionUTC": [
+          "2026-12-26T15:06:41.044Z",
+          "2026-12-26T15:07:07.248Z"
+        ],
+        "integrationsUTC": [
+          "15:07:17.524 A a.txt",
+          "15:07:17.714 A b.txt",
+          "15:07:17.893 A c.txt",
+          "15:07:18.067 A d.txt",
+          "15:07:57.820 A e.txt",
+          "15:07:57.936 A notes.txt",
+          "15:08:50.817 M notes.txt",
+          "15:08:50.967 A pair.txt"
+        ],
+        "lastWaveUTC": "2026-12-26T15:08:23.778Z"
+      },
+      "codex-solo": {
+        "key": "wf-ticket",
+        "issue": 485,
+        "run": "20261226T151818908Z-b522bed9fdf20a94754cd271f5fede80",
+        "base": "7479544d39a0b5a4c176d785181de713a7cb1e6a",
+        "head": "66af035ed22da1054c5ef119d34f3a852af6ccd6",
+        "gate": "passed",
+        "receipt": "32df2146c14479a01476d4da315d2fa638e21e35776fb7f48939b28487da0a32",
+        "delivery": [
+          "running",
+          "deliverable"
+        ],
+        "developerPlans": 2
+      },
+      "codex-team": {
+        "key": "wf-epic",
+        "issue": 486,
+        "run": "20261226T151845851Z-73c24aca20fe677d412ded781384aa09",
+        "base": "35bf2e99cbcd04890ff22191411b2b7d2c399168",
+        "head": "be284d1baf193df67b920519eb048b414759727f",
+        "gate": "not_required",
+        "receipt": "85d9b060a74417330ab4ad37b2a9fb77961a52a3ab8611f0d82ca214eb47104f",
+        "tree": "7c1dde43cb66437058861bfd32a98cb9f7f8faf7",
+        "reviewed": "1108c7f0acb6915b80a0c29b81884345d03865c2",
+        "webSnapshots": 25,
+        "rejected": 2,
+        "firstABIntersectionUTC": [
+          "2026-12-26T15:19:21.190Z",
+          "2026-12-26T15:19:45.325Z"
+        ],
+        "integrationsUTC": [
+          "15:19:51.472 A a.txt",
+          "15:19:51.602 A b.txt",
+          "15:19:51.779 A notes.txt",
+          "15:19:51.907 A c.txt",
+          "15:20:31.775 A d.txt",
+          "15:20:31.906 A e.txt",
+          "15:21:58.267 M notes.txt",
+          "15:21:58.374 A pair.txt"
+        ],
+        "lastWaveUTC": "2026-12-26T15:21:18.124Z"
+      }
+    },
+    "limits": "六檔對 monitor.dualWorkflow，五審對 ClaudeHost991.files，第六次僅本地摘要。包、原始事件及內嵌 receipt 為回傳值。僅 Opus 5.6、Astra 6.3。Codex 唯讀偵測與執行分對話，不能推論自然首次觸發。測試票不增加分母。",
+    "check": "python3 逐 Run 對照 host/workflow/{inputs,labels}.json、wf-ticket / wf-epic 的 checks / timeline、diff、TAP 和同端 host-delivery 的 run、status.head、changed、intent。四組 verify-end 0、card 1/0、intent pass。git diff --exit-code 991ba4b HEAD -- src skills test 為 0。issue.mjs:139–144 計畫不證明派工，epic.mjs:91–144 的交付摘要不能替代逐案證據。",
+    "solo": "#485 單一 developer 角色，card.txt blue 後加 green，獨審及 gate 通過。CLI 和 Web API 兩次逐欄相等。Claude 自 in_review、Codex 自 running 至 deliverable。Codex 首次 blocked 待模型確認，同 ID 補驗，兩筆 developer plan 不當成兩 Run。無充分截圖。",
+    "team": "#486 → #494 → #487/488，其餘 #489–493 直屬總票。inventory 對 epic.rows 九票各一 AC1，版本父子相符，unchanged 且各 1/0/0。七檔 diff 另核 A–E、pair A/B、notes north/south。card 測試本身不驗七檔。inspector 通過 #487–494，#486 後續驗證。reviewed 非最終 head，無獨立 tree 對照。Team gate.required=false、no-entry，不能算額外 gate 通過。Web 僅 API 快照數，缺畫面與逐時點內容。",
+    "timing": "兩端各八次 parallel assign，按 slot 與整合檔對照，首波 A/B 取 session_plan 較晚至成功 wake 較早的 UTC 交集。拒收事件後均有更正派工，事件數不等於重試輪數。最後兩次派工晚於 A/B 與首次 notes 整合。無法由四個 slot 推論容量或排隊。",
+    "coverage": "逐案核 30 ref。AC2–4、6–8 的正向範圍、路由及交付相容，無相反證據。AC1 無等待問答，10–14、49–52 無查詢或獨立標註，63–68、71–73 無完整入口、環境、回執遺失或權限對照。69 無父程序正常退出時點，70 同 ID 補驗不等於追加需求。既有通過無可確認反證。",
+    "ac48": {
+      "run": "20261226T113414429Z-e92c14bc0a77b3b0f7828d7ba1220682",
+      "review5": {
+        "reviewed": "f0e53f432542c16ab0b796f52066f80cd09d3169",
+        "checks": [
+          [
+            "typecheck",
+            0
+          ],
+          [
+            "lint",
+            0
+          ],
+          [
+            "test",
+            0
+          ]
+        ],
+        "blocking": 9,
+        "verdict": "changes_requested"
+      },
+      "verification6": {
+        "head": "78d0061daeebc8855355421f086c792a472acaab",
+        "verification": [
+          [
+            "typecheck",
+            0
+          ],
+          [
+            "lint",
+            0
+          ],
+          [
+            "test",
+            1
+          ]
+        ],
+        "review": "not started",
+        "outcome": "failed. No integration or retry.",
+        "log": "c245d06b4f5eabc52cd8a39723bff17d9b0f2c4f6bdfba28a44147c900289b1a"
+      },
+      "failures": "instances-compat 4、instances-containment 1、wake-metrics-run 2。另三次模型前攔截，不算審查。不推定失敗原因或合入版結果。"
     }
   }
 }
