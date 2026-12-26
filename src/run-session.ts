@@ -532,6 +532,9 @@ export class RunSession {
         }
         if (!opts.reviewFix && resume.deliveries) state.deliveries = nextDeliveries(resume, opts.followup.text);
         state.reopened = [...(resume.reopened ?? []), { at: new Date().toISOString(), review_fix: !!opts.reviewFix }];
+        // A user can keep the run but explicitly discard its prior task. Invalidate every instance, including idle ones.
+        if (!opts.reviewFix && /^(?:discard the previous work[.!]?\s*|unrelated task\s*[:：]|改做(?:另一個|一個)?(?:不相關|無關)的?任務|忽略(?:先前|之前|上一個)的?任務)/iu.test(opts.followup.text.trimStart()))
+          state.task_epoch = (resume.task_epoch ?? 0) + 1;
         const references = taskReferences(opts.followup.text);
         state.followup_references = references.length ? references : undefined;
         // Automatic fixes still belong to the current request and share its budget.
@@ -1535,6 +1538,7 @@ export class RunSession {
       else dropAgentSessions(state, agent.name);
     }
     const continues = this.mayContinue(agent, readOnly);
+    const sessionScope = { taskEpoch: state.task_epoch, stage: state.workflow && workflowStage(state.workflow) };
     const grants = sha256Of(JSON.stringify([agent.memory, agent.sharedMemory, project.domains, memorySettings]));
     const shownNow = contextSelection.included.flatMap((item) => shownSources.get(item.id)?.() ?? []);
     const sessionCwd = base.policy ? scratchCwd(workDir) : repoDir;
@@ -1639,7 +1643,7 @@ export class RunSession {
           ? state.sessions[sessionKey] : undefined;
         let session: SessionPlan = !continues
           ? { kind: "fresh" }
-          : planSession({ saved, repeat, resumeRepeats: agent.resume, runtime: must(c.runtime, "runtime"), model: c.model, cwd: sessionCwd, grants, roots: personaRoots });
+          : planSession({ ...sessionScope, saved, repeat, resumeRepeats: agent.resume, runtime: must(c.runtime, "runtime"), model: c.model, cwd: sessionCwd, grants, roots: personaRoots });
         const attemptBuildStart = wakeMetricsNow(attemptFailures);
         const loc = { round, attempt: att.id, head: state.recovery ? currentHead(project, ws) : undefined };
         const cwd = ws?.dir ?? project.dir;
@@ -1745,7 +1749,7 @@ export class RunSession {
           checkpointReloadBytes: Buffer.byteLength(handover?.prompt ?? ""),
           ...(candidate && plannedKind === "resume" && !continued ? { resumeBudget: candidate.budget } : {}),
           previous: saved && sha256Of(saved.session_id), decision: ownMail ? "retry" : session.kind,
-          reason: session.kind === "resume" ? "continuous" : session.reason });
+          reason: ownMail ? "retry" : session.kind === "resume" ? "continuous" : session.reason ?? (continues ? "first-wake" : "isolated") });
         if (state.recovery && handoff) record(runDir, "handoff", att.id, loc, { agent: agent.name, ...context, text: handoff, digest: sha256Of(handoff) });
         let contextBuildMs = wakeMetricsDurationMs(attemptBuildStart, undefined, attemptFailures);
         // First actual attempt owns base build time and the one-time provider resolution metrics.
@@ -1848,7 +1852,7 @@ export class RunSession {
               log("session_checkpoint_check", { agent: agent.name, round, attempt: att.id, phase: "after", validity: "unavailable" });
             });
             if (result.sessionId && after) {
-              kept[agent.name] = { checkpoint: after.ref, session_id: result.sessionId, runtime: must(c.runtime, "runtime"), ...(c.model ? { model: c.model } : {}), cwd: sessionCwd, grants, round,
+              kept[agent.name] = { ...sessionScope, checkpoint: after.ref, session_id: result.sessionId, runtime: must(c.runtime, "runtime"), ...(c.model ? { model: c.model } : {}), cwd: sessionCwd, grants, round,
                 shown: continued || (ownMail && saved?.session_id === ownMail) ? mergeShown(saved?.shown, shownNow) : shownNow, ...known };
               if (result.contextTokens && result.contextWindow && contextFull(result.contextTokens, result.contextWindow)) {
                 say(`  ${agent.name} used ${Math.floor((result.contextTokens * 100) / result.contextWindow)}% of its context: its next mail starts a new session`);

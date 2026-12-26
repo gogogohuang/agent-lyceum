@@ -32,6 +32,8 @@ export interface ShownSource {
 
 /** The session an agent's next mail continues. */
 export interface MailSession {
+  taskEpoch?: number;
+  stage?: string;
   session_id: string;
   checkpoint?: {key:string; hash:string};
   runtime: Runtime;
@@ -49,7 +51,7 @@ export interface MailSession {
 }
 
 export type HandoffReason = "context-limit" | "resume-failed" | "model-changed" | "workspace-changed" | "retry-fresh";
-export type FreshReason = "context-unknown" | "knowledge-changed" | "handoff-failed";
+export type FreshReason = "task-changed" | "stage-changed" | "context-unknown" | "knowledge-changed" | "handoff-failed";
 
 export interface SessionHandoff {
   agent: string;
@@ -110,6 +112,8 @@ export function mergeShown(a: readonly ShownSource[] = [], b: readonly ShownSour
 /** How the next invocation gets its session, for an agent whose mail may continue one. `repeat`: a retry or redo of the same mail. */
 export function planSession(i: {
   saved: MailSession | undefined;
+  taskEpoch?: number;
+  stage?: string;
   repeat: boolean;
   /** The agent's `resume` setting: may a repeat load a session at all? */
   resumeRepeats: boolean;
@@ -124,6 +128,8 @@ export function planSession(i: {
   if (!s) return { kind: "fresh" };
   // Checked first: a handoff repeats what the old session wrote, so it must not follow a withdrawn grant either.
   if (s.grants !== i.grants || !(s.shown ?? []).every((x) => (!x.root || i.roots.includes(x.root)) && stillThere(x))) return { kind: "fresh", reason: "knowledge-changed" };
+  if ((s.taskEpoch ?? 0) !== (i.taskEpoch ?? 0)) return { kind: "fresh", reason: "task-changed" };
+  if (s.stage !== i.stage) return { kind: "fresh", reason: "stage-changed" };
   if (s.broken) return { kind: "handoff", reason: "resume-failed" };
   if (s.runtime !== i.runtime || s.model !== i.model) return { kind: "handoff", reason: "model-changed" };
   if (s.cwd !== i.cwd) return { kind: "handoff", reason: "workspace-changed" };

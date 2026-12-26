@@ -148,6 +148,8 @@ export async function detectEnvironment(home: string, dir: string, probes: Probe
   const localOnly = !!commit && localBaseOnly(git);
   const [codex, claude] = await Promise.all([runtime("codex", probes), runtime("claude-code", probes)]);
   return {
+    sources: { node: "process.version", git: "git --version", repo: "git rev-parse --show-toplevel" },
+    scopes: { node: "process", git: "PATH", repo: "project" },
     home, repo, node: process.version, git: git.text("--version"), commit, hasCommit: !!commit, manifestMismatch,
     runtimes: { codex, "claude-code": claude }, access: accessAt(home),
     localOnly,

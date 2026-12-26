@@ -344,3 +344,11 @@ it.each(["agents", "projects/demo/agents"])("keeps Data memory when a read-only 
     if (fs.existsSync(config)) for (const dir of dirs) fs.chmodSync(dir, 0o700);
   }
 });
+
+it("attributes Node, Git and repository detection to their actual sources and scopes", async () => {
+  const detected = await detect();
+  expect(detected).toMatchObject({
+    sources: { node: "process.version", git: "git --version", repo: "git rev-parse --show-toplevel" },
+    scopes: { node: "process", git: "PATH", repo: "project" },
+  });
+});

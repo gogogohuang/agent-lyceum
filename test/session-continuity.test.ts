@@ -606,6 +606,13 @@ describe("planSession", () => {
   const saved = (extra: Partial<MailSession> = {}): MailSession => ({ session_id: "S", runtime: "codex", cwd: "/r", grants: "g", round: 1, context_tokens: 1, context_window: 100, ...extra });
   const plan = (s: MailSession, extra = {}) => planSession({ saved: s, repeat: false, resumeRepeats: true, runtime: "codex", cwd: "/r", grants: "g", roots: [], ...extra });
 
+  it("starts fresh across an explicit task boundary or workflow stage without replaying the old session", () => {
+    expect(plan(saved(), { taskEpoch: 1 })).toEqual({ kind: "fresh", reason: "task-changed" });
+    expect(plan(saved({ taskEpoch: 1 }), { taskEpoch: 1 })).toEqual({ kind: "resume", sessionId: "S" });
+    expect(plan(saved({ stage: "evidence" }), { stage: "cause-report" })).toEqual({ kind: "fresh", reason: "stage-changed" });
+    expect(plan(saved({ stage: "evidence" }), { stage: "evidence" }).kind).toBe("resume");
+  });
+
   it("drops a session whose grants changed, without a handoff, before anything else", () => {
     expect(plan(saved({ broken: true }), { grants: "other" })).toEqual({ kind: "fresh", reason: "knowledge-changed" });
     expect(plan(saved(), { cwd: "/other" })).toEqual({ kind: "handoff", reason: "workspace-changed" });

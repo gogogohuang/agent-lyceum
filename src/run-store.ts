@@ -144,6 +144,7 @@ export interface RunState {
   task_source: "text" | "file";
   task_path?: string;
   /** Explicit references from the latest user follow-up. */
+  task_epoch?: number;
   followup_references?: string[];
   started_at: string;
   ended_at?: string;
@@ -334,6 +335,7 @@ const WireState = z
     project: z.string().optional(),
     task_source: z.enum(["text", "file"]).optional(),
     task_path: z.string().optional(),
+    task_epoch: z.number().int().nonnegative().optional(),
     followup_references: z.array(z.string()).optional(),
     started_at: z.string().optional(),
     ended_at: z.string().optional(),
