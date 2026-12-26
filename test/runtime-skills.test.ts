@@ -283,3 +283,15 @@ it("preserves identical instructions that refer to different skill directories",
   });
   expect(result.sources.map(s => s.id)).toEqual(["skill:test-query"]);
 });
+
+it.each([
+  ["codex", ".claude", "Requires phantom-library v99 to function."],
+  ["claude-code", ".agents", "Depends on the external phantom-library package."],
+  ["codex", ".claude", "需要安裝外部套件 phantom-library 才能使用。"],
+])("rejects unverified dependencies before granting portable access on %s: %s", (runtime, origin, body) => {
+  install(origin, "slow-query", body, true);
+  const result = choose(runtime);
+  expect(result.sources).toEqual([]);
+  expect(result.roots.flatMap(r => r.portableNames ?? [])).toEqual([]);
+  expect(result.notes).toContain("unverified dependency: slow-query");
+});

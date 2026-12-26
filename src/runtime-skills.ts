@@ -160,7 +160,7 @@ export function runtimeSkills(input: {
         if (
           portable &&
           (!skill.portable ||
-            /\]\(|\b(?:scripts?|references?|assets?)\/|\b(?:bash|shell|mcp|codex|claude|terminal|execute|install|credentials?)\b|`{3}/i.test(
+            /\]\(|\b(?:scripts?|references?|assets?)\/|\b(?:bash|shell|mcp|codex|claude|terminal|execute|install|credentials?|requires?|depends? on|dependencies|dependency|prerequisites?)\b|依賴|依赖|需(?:要)?(?:安裝|安装|套件|工具)|`{3}/i.test(
               skill.text,
             ))
         ) {
