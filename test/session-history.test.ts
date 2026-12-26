@@ -377,3 +377,20 @@ it("attributes usage to the observed runtime when the plan and result differ", (
   expect(report.timeline[0]?.runtime).toBe("claude-code");
   expect(report.cache).toMatchObject([{ runtime: "claude-code", known: 1, input: 10 }]);
 });
+
+it("AC56 separates compaction, measured counters, cumulative tokens and estimated occupancy", () => {
+  const resume = { ...plan, budget: { tokens: 80, window: 100, projected: 90 } };
+  const done = { ...result, compacted: true, context_tokens: 20, context_window: 100 };
+  const history = historyFor([resume, done, done]);
+  expect(history).toMatchObject({
+    cumulativeTokens: 13, peak: 20,
+    timeline: [{ compacted: true, before: 80, after: 20, projected: 90,
+      evidence: { projected: {status: "estimated"}, cacheWriteTokens: {status:"measured"} } }],
+  });
+  const partial = historyFor([plan, { ...result, usage: {inputTokens: 8} }]);
+  expect(partial).toMatchObject({ cumulativeTokens: null, timeline: [{compacted: null,
+    evidence: {compacted: {status: "unknown"}, cacheWriteTokens: {status:"unknown"}}}] });
+  expect(historyFor([])).toMatchObject({cumulativeTokens: null});
+  expect(historyFor([plan, {...done, accounting: "unknown"}]).cumulativeTokens).toBeNull();
+  expect(historyFor([resume, done, {...done, compacted: false}]).timeline[0]).toMatchObject({compacted:null});
+});

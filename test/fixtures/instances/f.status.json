@@ -299,6 +299,7 @@
           "round": 1,
           "runtime": "claude-code",
           "usage": {},
+          "compacted": null,
           "phase": "fresh",
           "prefixChange": "unknown",
           "model": "unknown",
@@ -306,7 +307,7 @@
           "accounting": "attempt",
           "prefixes": [],
           "decision": "fresh",
-          "reason": "unknown",
+          "reason": "first-wake",
           "previous": null,
           "session": null,
           "before": null,
@@ -316,7 +317,65 @@
           "checkpointBytes": null,
           "recovery": "unknown",
           "completed": true,
-          "calls": 1
+          "calls": 1,
+          "evidence": {
+            "inputTokens": {
+              "status": "unknown",
+              "reason": "missing or conflicting runtime session_result"
+            },
+            "cacheReadTokens": {
+              "status": "unknown",
+              "reason": "missing or conflicting runtime session_result"
+            },
+            "cacheWriteTokens": {
+              "status": "unknown",
+              "reason": "missing or conflicting runtime session_result"
+            },
+            "outputTokens": {
+              "status": "unknown",
+              "reason": "missing or conflicting runtime session_result"
+            },
+            "before": {
+              "status": "unknown",
+              "reason": "missing or conflicting session budget context"
+            },
+            "after": {
+              "status": "unknown",
+              "reason": "missing or conflicting runtime context"
+            },
+            "window": {
+              "status": "unknown",
+              "reason": "missing or conflicting runtime context window"
+            },
+            "compacted": {
+              "status": "unknown",
+              "reason": "missing or conflicting runtime compaction signal"
+            },
+            "projected": {
+              "status": "unknown",
+              "reason": "missing or conflicting budget projection"
+            },
+            "plannedPromptBytes": {
+              "status": "measured",
+              "source": "planned prompt"
+            },
+            "actualPromptBytes": {
+              "status": "measured",
+              "source": "rendered prompt"
+            },
+            "handoffBytes": {
+              "status": "measured",
+              "source": "handoff"
+            },
+            "checkpointReloadBytes": {
+              "status": "measured",
+              "source": "checkpoint reload"
+            },
+            "checkpointBytes": {
+              "status": "unknown",
+              "reason": "missing or conflicting checkpoint"
+            }
+          }
         },
         {
           "agent": "fe-member",
@@ -324,6 +383,7 @@
           "round": 2,
           "runtime": "claude-code",
           "usage": {},
+          "compacted": null,
           "phase": "fresh",
           "prefixChange": "unknown",
           "model": "unknown",
@@ -331,7 +391,7 @@
           "accounting": "attempt",
           "prefixes": [],
           "decision": "fresh",
-          "reason": "unknown",
+          "reason": "first-wake",
           "previous": null,
           "session": null,
           "before": null,
@@ -341,7 +401,65 @@
           "checkpointBytes": null,
           "recovery": "unknown",
           "completed": true,
-          "calls": 1
+          "calls": 1,
+          "evidence": {
+            "inputTokens": {
+              "status": "unknown",
+              "reason": "missing or conflicting runtime session_result"
+            },
+            "cacheReadTokens": {
+              "status": "unknown",
+              "reason": "missing or conflicting runtime session_result"
+            },
+            "cacheWriteTokens": {
+              "status": "unknown",
+              "reason": "missing or conflicting runtime session_result"
+            },
+            "outputTokens": {
+              "status": "unknown",
+              "reason": "missing or conflicting runtime session_result"
+            },
+            "before": {
+              "status": "unknown",
+              "reason": "missing or conflicting session budget context"
+            },
+            "after": {
+              "status": "unknown",
+              "reason": "missing or conflicting runtime context"
+            },
+            "window": {
+              "status": "unknown",
+              "reason": "missing or conflicting runtime context window"
+            },
+            "compacted": {
+              "status": "unknown",
+              "reason": "missing or conflicting runtime compaction signal"
+            },
+            "projected": {
+              "status": "unknown",
+              "reason": "missing or conflicting budget projection"
+            },
+            "plannedPromptBytes": {
+              "status": "measured",
+              "source": "planned prompt"
+            },
+            "actualPromptBytes": {
+              "status": "measured",
+              "source": "rendered prompt"
+            },
+            "handoffBytes": {
+              "status": "measured",
+              "source": "handoff"
+            },
+            "checkpointReloadBytes": {
+              "status": "measured",
+              "source": "checkpoint reload"
+            },
+            "checkpointBytes": {
+              "status": "unknown",
+              "reason": "missing or conflicting checkpoint"
+            }
+          }
         },
         {
           "agent": "lead",
@@ -349,6 +467,7 @@
           "round": 3,
           "runtime": "claude-code",
           "usage": {},
+          "compacted": null,
           "phase": "fresh",
           "prefixChange": "unknown",
           "model": "unknown",
@@ -356,7 +475,7 @@
           "accounting": "attempt",
           "prefixes": [],
           "decision": "fresh",
-          "reason": "unknown",
+          "reason": "first-wake",
           "previous": null,
           "session": null,
           "before": null,
@@ -366,7 +485,65 @@
           "checkpointBytes": null,
           "recovery": "unknown",
           "completed": true,
-          "calls": 1
+          "calls": 1,
+          "evidence": {
+            "inputTokens": {
+              "status": "unknown",
+              "reason": "missing or conflicting runtime session_result"
+            },
+            "cacheReadTokens": {
+              "status": "unknown",
+              "reason": "missing or conflicting runtime session_result"
+            },
+            "cacheWriteTokens": {
+              "status": "unknown",
+              "reason": "missing or conflicting runtime session_result"
+            },
+            "outputTokens": {
+              "status": "unknown",
+              "reason": "missing or conflicting runtime session_result"
+            },
+            "before": {
+              "status": "unknown",
+              "reason": "missing or conflicting session budget context"
+            },
+            "after": {
+              "status": "unknown",
+              "reason": "missing or conflicting runtime context"
+            },
+            "window": {
+              "status": "unknown",
+              "reason": "missing or conflicting runtime context window"
+            },
+            "compacted": {
+              "status": "unknown",
+              "reason": "missing or conflicting runtime compaction signal"
+            },
+            "projected": {
+              "status": "unknown",
+              "reason": "missing or conflicting budget projection"
+            },
+            "plannedPromptBytes": {
+              "status": "measured",
+              "source": "planned prompt"
+            },
+            "actualPromptBytes": {
+              "status": "measured",
+              "source": "rendered prompt"
+            },
+            "handoffBytes": {
+              "status": "measured",
+              "source": "handoff"
+            },
+            "checkpointReloadBytes": {
+              "status": "measured",
+              "source": "checkpoint reload"
+            },
+            "checkpointBytes": {
+              "status": "unknown",
+              "reason": "missing or conflicting checkpoint"
+            }
+          }
         },
         {
           "agent": "fe-member",
@@ -374,6 +551,7 @@
           "round": 4,
           "runtime": "claude-code",
           "usage": {},
+          "compacted": null,
           "phase": "fresh",
           "prefixChange": "unknown",
           "model": "unknown",
@@ -381,7 +559,7 @@
           "accounting": "attempt",
           "prefixes": [],
           "decision": "fresh",
-          "reason": "unknown",
+          "reason": "first-wake",
           "previous": null,
           "session": null,
           "before": null,
@@ -391,7 +569,65 @@
           "checkpointBytes": null,
           "recovery": "unknown",
           "completed": true,
-          "calls": 1
+          "calls": 1,
+          "evidence": {
+            "inputTokens": {
+              "status": "unknown",
+              "reason": "missing or conflicting runtime session_result"
+            },
+            "cacheReadTokens": {
+              "status": "unknown",
+              "reason": "missing or conflicting runtime session_result"
+            },
+            "cacheWriteTokens": {
+              "status": "unknown",
+              "reason": "missing or conflicting runtime session_result"
+            },
+            "outputTokens": {
+              "status": "unknown",
+              "reason": "missing or conflicting runtime session_result"
+            },
+            "before": {
+              "status": "unknown",
+              "reason": "missing or conflicting session budget context"
+            },
+            "after": {
+              "status": "unknown",
+              "reason": "missing or conflicting runtime context"
+            },
+            "window": {
+              "status": "unknown",
+              "reason": "missing or conflicting runtime context window"
+            },
+            "compacted": {
+              "status": "unknown",
+              "reason": "missing or conflicting runtime compaction signal"
+            },
+            "projected": {
+              "status": "unknown",
+              "reason": "missing or conflicting budget projection"
+            },
+            "plannedPromptBytes": {
+              "status": "measured",
+              "source": "planned prompt"
+            },
+            "actualPromptBytes": {
+              "status": "measured",
+              "source": "rendered prompt"
+            },
+            "handoffBytes": {
+              "status": "measured",
+              "source": "handoff"
+            },
+            "checkpointReloadBytes": {
+              "status": "measured",
+              "source": "checkpoint reload"
+            },
+            "checkpointBytes": {
+              "status": "unknown",
+              "reason": "missing or conflicting checkpoint"
+            }
+          }
         },
         {
           "agent": "lead",
@@ -399,6 +635,7 @@
           "round": 5,
           "runtime": "claude-code",
           "usage": {},
+          "compacted": null,
           "phase": "fresh",
           "prefixChange": "unknown",
           "model": "unknown",
@@ -406,7 +643,7 @@
           "accounting": "attempt",
           "prefixes": [],
           "decision": "fresh",
-          "reason": "unknown",
+          "reason": "first-wake",
           "previous": null,
           "session": null,
           "before": null,
@@ -416,9 +653,78 @@
           "checkpointBytes": null,
           "recovery": "unknown",
           "completed": true,
-          "calls": 1
+          "calls": 1,
+          "evidence": {
+            "inputTokens": {
+              "status": "unknown",
+              "reason": "missing or conflicting runtime session_result"
+            },
+            "cacheReadTokens": {
+              "status": "unknown",
+              "reason": "missing or conflicting runtime session_result"
+            },
+            "cacheWriteTokens": {
+              "status": "unknown",
+              "reason": "missing or conflicting runtime session_result"
+            },
+            "outputTokens": {
+              "status": "unknown",
+              "reason": "missing or conflicting runtime session_result"
+            },
+            "before": {
+              "status": "unknown",
+              "reason": "missing or conflicting session budget context"
+            },
+            "after": {
+              "status": "unknown",
+              "reason": "missing or conflicting runtime context"
+            },
+            "window": {
+              "status": "unknown",
+              "reason": "missing or conflicting runtime context window"
+            },
+            "compacted": {
+              "status": "unknown",
+              "reason": "missing or conflicting runtime compaction signal"
+            },
+            "projected": {
+              "status": "unknown",
+              "reason": "missing or conflicting budget projection"
+            },
+            "plannedPromptBytes": {
+              "status": "measured",
+              "source": "planned prompt"
+            },
+            "actualPromptBytes": {
+              "status": "measured",
+              "source": "rendered prompt"
+            },
+            "handoffBytes": {
+              "status": "measured",
+              "source": "handoff"
+            },
+            "checkpointReloadBytes": {
+              "status": "measured",
+              "source": "checkpoint reload"
+            },
+            "checkpointBytes": {
+              "status": "unknown",
+              "reason": "missing or conflicting checkpoint"
+            }
+          }
         }
       ],
+      "cumulativeTokens": null,
+      "evidence": {
+        "cumulativeTokens": {
+          "status": "unknown",
+          "reason": "missing or conflicting sum of normalized attempt usage"
+        },
+        "peak": {
+          "status": "unknown",
+          "reason": "missing or conflicting timeline context after attempts"
+        }
+      },
       "cache": [
         {
           "runtime": "claude-code",
@@ -446,7 +752,21 @@
           },
           "rate": null,
           "coverage": 0,
-          "savings": null
+          "savings": null,
+          "evidence": {
+            "input": {
+              "status": "unknown",
+              "reason": "missing or conflicting cache sample usage"
+            },
+            "read": {
+              "status": "unknown",
+              "reason": "missing or conflicting cache read usage"
+            },
+            "write": {
+              "status": "unknown",
+              "reason": "missing or conflicting cache write usage"
+            }
+          }
         }
       ],
       "incomplete": false,

@@ -8,6 +8,7 @@ const digest = (id: unknown) => (typeof id === "string" && /^[a-f0-9]{64}$/.test
 const label = (s: unknown) => (typeof s === "string" && /^[a-zA-Z0-9_.:-]{1,128}$/.test(s) ? s : "unknown");
 type Row = {
   usage: NormalizedUsage;
+  compacted: boolean | null;
   model: string;
   modelSource: string;
   phase: string;
@@ -78,6 +79,44 @@ function rotationOccupancy(rows: Evidence[]) {
   return { rotations, known, coverage: rotations ? known / rotations : null, unknown, comparisons };
 }
 
+const counters = ["inputTokens", "cacheReadTokens", "cacheWriteTokens", "outputTokens"] as const;
+function basis(value: unknown, source: string, estimated = false) {
+  return value == null
+    ? { status: "unknown", reason: "missing or conflicting " + source }
+    : { status: estimated ? "estimated" : "measured", source };
+}
+
+function rowEvidence(row: Row) {
+  const counterSource = row.accounting === "thread-delta" ? "runtime thread-delta from baseline" : "runtime session_result";
+  return {
+    ...Object.fromEntries(counters.map(field => [field, basis(row.usage[field], counterSource)])),
+    before: basis(row.before, "session budget context"),
+    after: basis(row.after, "runtime context"),
+    window: basis(row.window, "runtime context window"),
+    compacted: basis(row.compacted, "runtime compaction signal"),
+    projected: basis(row.projected, "budget projection", true),
+    plannedPromptBytes: basis(row.plannedPromptBytes, "planned prompt"),
+    actualPromptBytes: basis(row.actualPromptBytes, "rendered prompt"),
+    handoffBytes: basis(row.handoffBytes, "handoff"),
+    checkpointReloadBytes: basis(row.checkpointReloadBytes, "checkpoint reload"),
+    checkpointBytes: basis(row.checkpointBytes, "checkpoint"),
+  };
+}
+
+// Normalized inputs exclude cache. Do not substitute a missing counter with zero.
+function cumulative(rows: Row[]) {
+  if (!rows.length) return null;
+  let total = 0;
+  for (const row of rows) {
+    for (const field of counters) {
+      const n = row.usage[field];
+      if (n === undefined || !Number.isSafeInteger(total + n)) return null;
+      total += n;
+    }
+  }
+  return total;
+}
+
 // Only export whitelisted metadata. Missing or truncated evidence cannot prove savings.
 export function sessionHistory(dir: string) {
   const rows = new Map<string, Evidence>();
@@ -139,6 +178,7 @@ export function sessionHistory(dir: string) {
         round: count(e.round),
         runtime: "unknown",
         usage: {},
+        compacted: null,
         phase: "unknown",
         prefixChange: "unknown",
         model: "unknown",
@@ -189,6 +229,7 @@ export function sessionHistory(dir: string) {
         row.checkpointReloadBytes = agree(row.checkpointReloadBytes, count(e.checkpointReloadBytes), null);
         row.actualPromptBytes = agree(row.actualPromptBytes, count(e.budget?.promptBytes), null);
       } else if (e.event === "session_result") {
+        row.compacted = agree(row.compacted, typeof e.compacted === "boolean" ? e.compacted : null, null);
         row.after = agree(row.after, count(e.context_tokens), null);
         row.window = agree(row.window, count(e.context_window), null);
         row.resultRuntime = agree(row.resultRuntime, label(e.runtime), "unknown");
@@ -222,6 +263,7 @@ export function sessionHistory(dir: string) {
     }
   }
   const evidence = [...rows.values()];
+  const usageIncomplete = incomplete || evidence.some(row => row.accounting === "unknown" || row.completed === null);
   const occupancy = rotationOccupancy(evidence);
   // cache_phase describes the request. Only a successful result can establish a new saved session.
   const rotated = new Set<string>();
@@ -249,18 +291,32 @@ export function sessionHistory(dir: string) {
     previous.set(row.agent, row);
   }
   const timeline = evidence.map(({ beforeWindow, resultRuntime, ...row }) => ({
-    ...row, previous: row.previous?.slice(0, 16) ?? null, session: row.session?.slice(0, 16) ?? null,
+    ...row, evidence: rowEvidence(row), previous: row.previous?.slice(0, 16) ?? null, session: row.session?.slice(0, 16) ?? null,
   }));
   const measured = timeline.filter((r) => r.after !== null && r.window !== null && r.window > 0 && r.after <= r.window);
+  const cumulativeTokens = usageIncomplete ? null : cumulative(timeline);
+  const peak = measured.length ? measured.reduce((n, r) => Math.max(n, r.after!), 0) : null;
   return {
     timeline,
-    cache: cacheEval(timeline),
+    cumulativeTokens,
+    evidence: {
+      cumulativeTokens: basis(cumulativeTokens, "sum of normalized attempt usage"),
+      peak: basis(peak, "timeline context after attempts"),
+    },
+    cache: cacheEval(timeline).map(group => ({
+      ...group,
+      evidence: {
+        input: basis(group.input, "cache sample usage"),
+        read: basis(group.read, "cache read usage"),
+        write: basis(group.write, "cache write usage"),
+      },
+    })),
     incomplete:
       incomplete || !timeline.length || timeline.some((r) => r.completed === null || r.decision === "unknown"),
     measured: measured.length,
     attempts: timeline.length,
     coverage: timeline.length ? measured.length / timeline.length : null,
-    peak: measured.length ? measured.reduce((n, r) => Math.max(n, r.after!), 0) : null,
+    peak,
     observedRotations: occupancy.rotations,
     rotationOccupancy: occupancy,
     costSavings: null,
