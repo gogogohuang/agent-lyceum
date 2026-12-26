@@ -88,3 +88,38 @@ it("keeps protected roots relative to the caller when auto-update changes cwd", 
   expect(update({ AGENT_LYCEUM_CONFIG_HOME: "~/" + nested })).toContain("Keep configuration");
   expect(update({ AGENT_LYCEUM_CONFIG_HOME: "link/../config" })).toContain("Cannot safely traverse ..");
 });
+
+it("reports the installed package origin separately from the invoking npm version on update", () => {
+  const current = JSON.parse(fs.readFileSync("package.json", "utf8")).version;
+  expect(cli("install", "--host", "codex").status).toBe(0);
+  const file = path.join(target(), ".lyceum-skill.json");
+  const manifest = JSON.parse(fs.readFileSync(file, "utf8"));
+  expect(manifest.npm_version).toBe(current);
+  for (const prior of ["0.80.0", undefined]) {
+    fs.writeFileSync(file, JSON.stringify({ ...manifest, npm_version: prior }));
+    const before = fs.statSync(file);
+    const result = cli("update", "--host", "codex");
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain(`npm package ${prior ?? "unknown"} -> ${current}`);
+    expect(fs.statSync(file).mtimeMs).toBe(before.mtimeMs);
+  }
+}, 30000);
+
+it("preserves each package origin while installing a stable Skill update", () => {
+  const root = path.join(home, "fixture");
+  const pkg = path.join(root, "skills/lyceum");
+  fs.cpSync(source, pkg, { recursive: true });
+  const step = (npm: string, skill: string, operation: string) => {
+    fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ name: "agent-lyceum", version: npm }));
+    fs.writeFileSync(path.join(pkg, "VERSION"), skill);
+    const result = spawnSync(process.execPath, [pkg + "/scripts/install.mjs", operation, "--host", "claude", "--managed"], {
+      encoding: "utf8", env: { HOME: home, PATH: home },
+    });
+    expect(result.status).toBe(0);
+    return JSON.parse(result.stdout).data;
+  };
+  step("0.80.0", "1.0.0-rc.1", "install");
+  expect(step("0.81.0", "1.0.0", "update")).toMatchObject({ from_npm_version: "0.80.0", changed: true });
+  expect(step("0.82.0", "1.0.0", "update")).toMatchObject({ from_npm_version: "0.81.0", changed: false });
+  expect(JSON.parse(fs.readFileSync(target("claude") + "/.lyceum-skill.json", "utf8")).npm_version).toBe("0.81.0");
+});

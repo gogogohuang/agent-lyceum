@@ -176,6 +176,18 @@ function sourceCommit(files) {
   }
 }
 
+function npmVersion(value) {
+  return typeof value === 'string' && /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?$/.test(value) ? value : null
+}
+
+function packageVersion() {
+  if (path.basename(SOURCE) !== NAME || path.basename(path.dirname(SOURCE)) !== 'skills' || readManifest(SOURCE)) return null
+  const file = path.resolve(SOURCE, '../../package.json')
+  if (!lstat(file)?.isFile()) return null
+  const pkg = JSON.parse(fs.readFileSync(file, 'utf8'))
+  return pkg.name === 'agent-lyceum' ? npmVersion(pkg.version) : null
+}
+
 function readSource() {
   const bad = (message) => new Refusal('invalid_source', message, { next: ['Download the whole skills/lyceum folder again and run its scripts/install.mjs.'] })
   const files = hashTree(SOURCE)
@@ -405,6 +417,7 @@ function main(argv) {
   }
 
   const source = o.op === 'remove' ? undefined : readSource()
+  if (source && o.managed) source.npm_version = packageVersion()
   const report = (p) => ({ ...base, version: source?.version ?? null, source_commit: source?.source_commit ?? null, from_version: p.from, changed: p.changed, changes: p.changes, dry_run: o.dryRun })
   if (o.dryRun || (o.op !== 'install' && !lstat(o.dest))) return report(plan(o, target, inspect(target), source))
   return withLock(o.dest, target, (work) => {
@@ -415,7 +428,7 @@ function main(argv) {
     if (p.changed && o.op === 'remove') backup = replaceTarget(target, path.join(work, 'removed'), state)
     else if (p.changed) backup = swapIn(work, target, { ...source, host: o.host }, state)
     if (backup) base.warnings.push('Original retained at ' + backup + '. Close all writers and check for edits before manual cleanup. Each backup uses disk space.')
-    return { ...report(p), backup }
+    return { ...report(p), from_npm_version: npmVersion(state.manifest?.npm_version), backup }
   })
 }
 

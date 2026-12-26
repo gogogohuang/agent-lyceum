@@ -45,6 +45,9 @@ export function manageSkill(operation: string, opts: { host?: string }): void {
     }
     const d = response.data;
     console.log(`${host}: ${d.target} · Skill ${d.from_version ?? "absent"} -> ${d.version ?? "absent"} · ${operation === "remove" ? "removed, restart the Host" : d.changed ? "updated, start a fresh Host session to reload" : "unchanged"}`);
+    if (operation === "update") {
+      console.log(`Installed source -> invoking CLI (${host}) · npm package ${d.from_npm_version ?? "unknown"} -> ${cli}`);
+    }
     for (const warning of d.warnings) console.warn(warning);
   }
 }
