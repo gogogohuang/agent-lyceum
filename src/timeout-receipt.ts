@@ -54,8 +54,8 @@ export function reconcileLocalTimeout(token: string, run: RunState, project: Res
   // Preserve the failed attempt and abandoned claim for audit, never synthesize a verdict.
   deliverOnce(project, journal, source, {
     from: "user", to: project.lead, type: "task", subject: "Verify preserved local result after timeout",
-    body: "Local receipt " + token + ". Do not replay the original task or any external action. Inspect the existing diff against the original requirements at " + JSON.stringify(join(runDir, "task.md")) + ". " +
-      "Do not change files. Run only the targeted check. Leave full verification and independent review to Core. Report gaps honestly, then send done.",
+    body: "Local receipt " + token + ". Do not replay the original task or any external action. This is a verification-only regression test. Compare the preserved result with the original requirements at " + JSON.stringify(join(runDir, "task.md")) + ". " +
+      "Do not change files. Run only the authorized targeted check, if specified. Core handles all subsequent pipeline stages. Report gaps honestly, then send done.",
   });
   commitClaim(runDir, claimMessages(runDir, project.lead, [initial]).id);
 }

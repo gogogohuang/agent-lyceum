@@ -1,4 +1,6 @@
-import { expect, it } from "vitest";
+import { memoryRetrievalQuery } from "../src/memory-retrieval-context.js";
+import { assignmentFocus, runtimeSkills } from "../src/runtime-skills.js";
+import { expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -75,7 +77,19 @@ it("AC55 confirms only a local receipt once, preserves audit and never resends t
     expect(queue).toHaveLength(1);
     expect(queue[0]!.body).toContain("Do not replay");
     expect(queue[0]!.body).not.toContain("do not repeat this action");
+    vi.stubEnv("HOME", env.root);
+    vi.stubEnv("AGENT_LYCEUM_CONFIG_HOME", join(env.root, "settings"));
+    for (const runtime of ["claude-code", "codex"]) {
+      const msg = queue[0]!;
+      const choice = runtimeSkills({
+        runtime, role: "developer", task: memoryRetrievalQuery(queue),
+        assignment: assignmentFocus(msg.meta.subject, msg.body, true),
+        home: join(env.root, "data"), project: "demo", roots: [], loaded: new Set(), budget: 8000,
+      });
+      expect(choice.sources.map(s => s.id)).toEqual(["skill:regression-test"]);
+    }
   } finally {
+    vi.unstubAllEnvs();
     env.cleanup();
   }
 });
