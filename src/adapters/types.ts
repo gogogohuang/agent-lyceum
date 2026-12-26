@@ -73,6 +73,8 @@ export interface WakeResult {
   reportedModel?: string | null;
   exitCode: number | null;
   timedOut: boolean;
+  /** Trusted invoker evidence only. A missing receipt or empty output is not proof. */
+  noExternalEffects?: true;
   error?: string;
   /** Stopped because the run was cancelled, not because it failed. */
   cancelled?: boolean;

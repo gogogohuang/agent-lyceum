@@ -123,6 +123,21 @@ describe("attempts", () => {
     expect(s.endReason).toBe("done");
   });
 
+  it("AC55 blocks an immediate retry when the external receipt is missing", async () => {
+    let effects = 0;
+    const invoker: Invoker = async i => {
+      effects++;
+      return { ...FAIL, timedOut: true, kind: "timeout" };
+    };
+    const {s,runDir} = await start(invoker);
+    expect(effects).toBe(1);
+    expect(s.endReason).toBe("lead_failed");
+    expect(s.failure?.error).toMatch(/reconcile/i);
+    const resumed = await runTeam({ project: env.project(), runDir, resume: loadRunState(runDir), invoker, log: () => {} });
+    expect(resumed.endReason).toBe("lead_failed");
+    expect(effects).toBe(1);
+  });
+
   it("AC55 does not replay a timed-out operation interrupted before its result was recorded", async () => {
     env = makeEnv();
     const project = env.project();
@@ -408,7 +423,7 @@ describe("redo context", () => {
 });
 
 describe("a draft is handed back whatever the session state (T17)", () => {
-  const timedOut: WakeResult = { ok: false, text: "", exitCode: null, timedOut: true, error: "timed out" };
+  const timedOut: WakeResult = { noExternalEffects: true, ok: false, text: "", exitCode: null, timedOut: true, error: "timed out" };
   const runWith = async (resume: boolean, firstResult: WakeResult) => {
     env = makeEnv();
     const project = env.project();

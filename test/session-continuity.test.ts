@@ -264,7 +264,7 @@ describe.each(["claude-code", "codex"] as const)("continuing a session across ma
       },
       member: (n, i) => {
         bytes.push(Buffer.byteLength(i.systemPrompt) + Buffer.byteLength(i.userPrompt));
-        return n === 1 ? { ok: false, error: "逾時", kind: "timeout", contextTokens: 210_000, contextWindow: WINDOW } : undefined;
+        return n === 1 ? { ok: false, error: "逾時", kind: "timeout", noExternalEffects: true, contextTokens: 210_000, contextWindow: WINDOW } : undefined;
       },
     }));
     expect(ids(r.of(FE))).toEqual([undefined, "fe-member-s0", "fe-member-s0"]);
@@ -281,7 +281,7 @@ describe.each(["claude-code", "codex"] as const)("continuing a session across ma
     const r = await team(on({
       jobs: 2,
       edit: member((a) => Object.assign(a, { resumeAcrossMail: across, resume })),
-      member: (n) => (n === 1 ? { ok: false, error: "slow", kind: "timeout", contextTokens: 210_000, contextWindow: WINDOW } : undefined),
+      member: (n) => (n === 1 ? { ok: false, error: "slow", kind: "timeout", noExternalEffects: true, contextTokens: 210_000, contextWindow: WINDOW } : undefined),
     }));
     expect(r.s.endReason).toBe("done");
     expect(ids(r.of(FE))).toEqual(want);
@@ -317,7 +317,7 @@ describe.each(["claude-code", "codex"] as const)("continuing a session across ma
         p.dispatcher.max_rounds = limit;
         p.agents[FE]!.resume = true;
       },
-      member: (n) => n === 1 ? { ok: false, error: "slow", kind: "timeout", contextTokens: 210_000, contextWindow: WINDOW } : undefined,
+      member: (n) => n === 1 ? { ok: false, error: "slow", kind: "timeout", noExternalEffects: true, contextTokens: 210_000, contextWindow: WINDOW } : undefined,
     }));
     expect(r.s.endReason).toBe("max_rounds");
     const state = r.state();
@@ -404,7 +404,7 @@ describe("the per-agent wake limit", () => {
   });
 
   it("counts a dispatch once however often it is retried, and lets it be redone at the limit", async () => {
-    const r = await team({ ...off, jobs: 2, member: (n) => (n >= 1 && n <= 3 ? { ok: false, error: "boom", kind: "timeout" } : undefined) });
+    const r = await team({ ...off, jobs: 2, member: (n) => (n >= 1 && n <= 3 ? { ok: false, error: "boom", kind: "timeout", noExternalEffects: true } : undefined) });
     expect(r.s.endReason).toBe("agent_failed");
     expect((await r.resume()).endReason).toBe("done");
     expect(r.of(FE)).toHaveLength(5);
@@ -494,7 +494,7 @@ describe("handoff content and reports", () => {
   });
 
   it("counts a handoff once when its wake is retried, and hands over again", async () => {
-    const r = await team({ jobs: 2, member: (n) => (n === 0 ? { contextTokens: 600_000 } : n === 1 ? { ok: false, error: "slow", kind: "timeout" } : undefined) });
+    const r = await team({ jobs: 2, member: (n) => (n === 0 ? { contextTokens: 600_000 } : n === 1 ? { ok: false, error: "slow", kind: "timeout", noExternalEffects: true } : undefined) });
     expect(r.of(FE)).toHaveLength(3);
     expect(r.of(FE)[2]!.prompt).toContain("# Session handoff");
     expect(r.state().session_handoffs).toHaveLength(1);

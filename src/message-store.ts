@@ -423,7 +423,7 @@ export function markTimeoutPending(runDir: string, attempt: AttemptRecord): void
 
 export function finishAttempt(runDir: string, attemptId: string, status: Exclude<AttemptStatus, "started">, extra: { error?: string; parked?: string[] } = {}): AttemptRecord {
   const rec = { ...loadAttempt(runDir, attemptId), status, finished_at: new Date().toISOString(), ...extra };
-  delete rec.timeout_pending;
+  if (status !== "failed") delete rec.timeout_pending;
   saveAttempt(runDir, rec);
   return rec;
 }
@@ -460,9 +460,7 @@ export function recoverRunMail(runDir: string, opts: { outboxOf?: (agent: string
   for (const a of listAttempts(runDir)) {
     if (a.status !== "started") continue;
     const parked = opts.outboxOf ? parkOutbox(runDir, opts.outboxOf(a.agent), a.id) : [];
-    // Preserve any pending timeout across subsequent restarts.
-    const done: AttemptRecord = { ...a, status: "failed", finished_at: new Date().toISOString(), error: "interrupted", parked };
-    saveAttempt(runDir, done);
+    const done = finishAttempt(runDir, a.id, "failed", { error: "interrupted", parked });
     report.interrupted.push({ attempt: done, parked });
   }
   const dir = path.join(mailDir(runDir), "claims");

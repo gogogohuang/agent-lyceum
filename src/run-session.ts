@@ -1579,7 +1579,10 @@ export class RunSession {
     }
     let calls = 0;
     let stoppedByCancel = false;
+    const unresolvedTimeout = (r: WakeResult) =>
+      !r.ok && (r.timedOut || r.kind === "timeout") && r.noExternalEffects !== true;
     const outcome = await runWithFallback<WakeResult>({
+      mayRetry: result => !unresolvedTimeout(result),
       candidates,
       deferred,
       legacy: !chain,
@@ -1848,7 +1851,7 @@ export class RunSession {
           timedOut: false,
           error: e.message,
         }));
-        if (!result.ok && (result.timedOut || result.kind === "timeout")) markTimeoutPending(runDir, att);
+        if (unresolvedTimeout(result)) markTimeoutPending(runDir, att);
         if (state.recovery) {
           if (evidenceFailure) throw evidenceFailure;
           const notes = importNotes(runDir, agent.memory.task!, cwd, loc);
@@ -2047,6 +2050,12 @@ export class RunSession {
         fault("park:before-finish");
         finishAttempt(runDir, att.id, "failed", { error: result.error, parked });
         say(`  ${agent.name} failed: ${result.error ?? "unknown error"}`);
+        if (unresolvedTimeout(result)) {
+          const error = "Cannot safely replay " + att.id + ": reconcile the timed-out operation against its external receipt first.";
+          log("recovery_blocked", { agent: agent.name, attempt: att.id, reason: "timeout_unconfirmed" });
+          this.note(error);
+          return { ...result, error };
+        }
         if (result.kind === "config" && result.error?.startsWith("sandbox refused")) {
           this.note(`${agent.name} attempt ${att.n} was refused before it started (${result.error}); nothing was run, so there are no side effects to undo.`);
           return result;
