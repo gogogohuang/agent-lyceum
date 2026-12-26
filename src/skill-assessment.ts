@@ -1,3 +1,4 @@
+import { implementationRequests } from "./skill-intent.js";
 import { z } from "zod";
 import type { ContextCall } from "./context-calls.js";
 
@@ -66,7 +67,7 @@ export function predictSkills(
     add("forbidden", "development assignment excludes review", defs.filter(s => /code[-_]review|change[-_]review/i.test(s.name)).map(s => s.name));
   if (!reviewing && (testArtifact || /回歸測試|補測試|增加測試|regression test|add tests/i.test(focus)))
     add("required", "test deliverable", match(/回歸|regression|unit test|測試案例/i));
-  if (!reviewing && ((moduleArtifact && !testArtifact) || /修復|修正|fix (?:the |a )?(?:bug|defect)|implement feature/i.test(focus)))
+  if (!reviewing && ((moduleArtifact && !testArtifact) || /修復|修正|fix (?:the |a )?(?:bug|defect)|implement feature/i.test(implementationRequests(focus))))
     add("required", "implementation deliverable", match(/implementation|修復缺陷|fix bugs/i));
   for (const s of defs)
     add(s.summary ? "optional" : "unknown", s.summary ? "no proven requirement" : "missing description", [s.name]);

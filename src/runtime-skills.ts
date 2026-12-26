@@ -1,4 +1,4 @@
-import { intentFit } from "./skill-intent.js";
+import { implementationRequests, intentFit } from "./skill-intent.js";
 import { predictSkills } from "./skill-assessment.js";
 import os from "node:os";
 import fs from "node:fs";
@@ -55,10 +55,11 @@ export function runtimeSkills(input: {
   const other = own === ".agents" ? ".claude" : ".agents";
   // A verification command in a task template does not request a new test suite.
   const intent = (input.assignment ?? task).replace(/\b(?:npm|yarn|pnpm|bun)\s+(?:run\s+)?test\b/gi, "");
+  const implementationIntent = implementationRequests(intent);
   const words = tokens(intent);
   const testOnly = input.assignment && /\.test\.|\.spec\.|(?:write|add|create) (?:[\w-]+ ){0,3}tests?\b|新增.{0,8}測試|撰寫測試/i.test(intent)
-    && !/\b(?:implement|fix|repair)\b|修復|修正|實作/i.test(intent);
-  const verifyOnly = input.assignment && !testOnly && areas.implementation.test(intent)
+    && !/\b(?:implement|fix|repair)\b|修復|修正|實作/i.test(implementationIntent);
+  const verifyOnly = input.assignment && !testOnly && areas.implementation.test(implementationIntent)
     && !/\b(?:write|add|create|implement) (?:[\w-]+ ){0,3}tests?\b|\.(?:spec|test)\.|(?:新增|撰寫|補).{0,6}測試/i.test(intent);
   const requested = new Set(input.explicit?.filter((n) => !loaded.has(n)));
   const wants = Object.entries(areas)
@@ -66,8 +67,8 @@ export function runtimeSkills(input: {
       reviewer
         ? key === "review"
         : key === "review"
-          ? re.test(intent) && !areas.implementation.test(task)
-          : re.test(intent) && !(key === "implementation" && testOnly) && !(key === "test" && verifyOnly),
+          ? re.test(intent) && !areas.implementation.test(implementationRequests(task))
+          : re.test(key === "implementation" ? implementationIntent : intent) && !(key === "implementation" && testOnly) && !(key === "test" && verifyOnly),
     )
     .map(([key]) => key);
   if (!wants.length && !reviewer && /^(qa|tester)\b/i.test(role)) wants.push("test");

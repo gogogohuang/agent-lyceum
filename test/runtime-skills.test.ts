@@ -331,3 +331,18 @@ it.each([
   vi.stubEnv(variable, path.join(home, "config", "foreign"));
   expect(choose(runtime).sources[0]?.text).toContain("PORTABLE-CONTROL");
 });
+
+it.each([
+  "只讀驗證 double 並執行 npm test。若結果不符，回報實際值並停止，不要修復。",
+  "Run regression tests. Report failures, do not fix the bug.",
+  "只做回歸測試，禁止修正缺陷。",
+])("AC43 excludes prohibited fixes from a verification wake: %s", task => {
+  const choice = choose("codex", task);
+  expect(choice.sources.map(s => s.id)).toEqual(["skill:regression-test"]);
+  expect(choice.expected.groups.some(g => g.mode === "required" && g.basis === "implementation deliverable")).toBe(false);
+});
+it("AC43 preserves scoped positive implementation requests", () => {
+  for (const task of ["修復匯出錯誤，不要修正其他缺陷", "不要修正登入但修復匯出", "Do not fix the login bug but fix the export bug."]) {
+    expect(choose("claude-code", task).sources.map(s => s.id)).toEqual(["skill:implementation"]);
+  }
+});
