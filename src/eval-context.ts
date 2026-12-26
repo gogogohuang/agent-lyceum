@@ -249,6 +249,9 @@ export function formatContextAudit(r: ContextAuditReport): string {
   for (const { run, report } of r.rotationDelivery ?? []) {
     const gaps = report.skills.some(s => s.sent !== "unknown") ? report.gaps : "unknown";
     lines.push(`  ${run}: ${report.linked}/${report.rotations} rotations linked, ${gaps} observed delivery gaps`);
+    for (const h of report.handoffs ?? []) {
+      lines.push(`    Handoff ${h.call} ${h.id} (${h.required ? "required" : "optional"}): ${h.sent}${h.stage ? " / " + h.stage : ""}`);
+    }
     const f = report.freshness;
     lines.push(f?.known
       ? `    Skill render conflicts: ${f.conflicts}/${f.known}, confirmed prior renders: ${f.confirmedStale}/${f.known}, unknown: ${f.unknown}`

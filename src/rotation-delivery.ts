@@ -40,6 +40,7 @@ export function rotationDelivery(
     attempts.add(row.attempt);
   }
 
+  const handoffs: (Pick<Source, "id" | "sent" | "version" | "stage" | "required" | "sent_sha256"> & { call: string })[] = [];
   const skills: (Pick<Call["sources"][number], "id" | "sent" | "version" | "stage" | "scope"> & { call: string; agent: string; runtime: string })[] = [];
   let rotations = 0;
   let linked = 0;
@@ -117,6 +118,9 @@ export function rotationDelivery(
       compareExtras(call);
       for (const source of call.sources) {
         const { kind, required, id, sent, version, stage, scope } = source;
+        if (kind === "handoff") {
+          handoffs.push({ call: call.call, id, required, sent, version, sent_sha256: source.sent_sha256, ...(stage ? { stage } : {}) });
+        }
         if (kind !== "skill") continue;
         if (plan && sent !== "none") compareRender(call, source);
         if (!required) continue;
@@ -128,5 +132,5 @@ export function rotationDelivery(
     }
   }
   if (history.observedRotations > rotations) count("unverified rotation", history.observedRotations - rotations);
-  return { rotations: history.observedRotations, linked, gaps, skills, unknown, ...(hasFreshness ? { freshness } : {}) };
+  return { rotations: history.observedRotations, linked, gaps, skills, unknown, ...(handoffs.length ? { handoffs } : {}), ...(hasFreshness ? { freshness } : {}) };
 }

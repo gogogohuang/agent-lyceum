@@ -156,3 +156,14 @@ describe("rotationDelivery", () => {
     });
   });
 });
+
+it("AC57 separates partial handoff notes and missing checkpoint from required Skill gaps", () => {
+  const note = { ...skill, kind: "handoff", id: "handoff:MEMORY.md", required: false, sent: "partial" as const, stage: "limit" as const };
+  const checkpoint = { ...skill, kind: "handoff", id: "handoff:checkpoint", sent: "none" as const, sent_sha256: null };
+  const result = report([{ ...wake, sources: [skill, note, checkpoint] }]);
+  expect(result.gaps).toBe(0);
+  expect(result.handoffs).toMatchObject([
+    { call: "a/1", id: note.id, sent: "partial", stage: "limit", required: false },
+    { call: "a/1", id: checkpoint.id, sent: "none", required: true },
+  ]);
+});

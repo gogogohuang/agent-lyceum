@@ -46,7 +46,7 @@ import { sessionBudget } from "./session-budget.js";
 import { assignmentFocus, runtimeSkills } from "./runtime-skills.js";
 import { roleSkills, skillManifestItem } from "./assemble.js";
 import { discoverSkills, gateSkills, resolveSkills } from "./skills.js";
-import { belowTopK, noteVersion, repoInstructionSources, retrievalGaps, skillVersion, wakeSources, type CallSource } from "./context-calls.js";
+import { belowTopK, noteVersion, repoInstructionSources, retrievalGaps, skillVersion, wakeSources, wholeSource, type CallSource } from "./context-calls.js";
 import { lookupClassifier } from "./context-lookups.js";
 import { recordCalls } from "./context-record.js";
 import { assembleWake, implementationRoleFilter, PIPELINE_MEMORY_DEFAULTS, skillRoots } from "./assemble-wake.js";
@@ -1803,7 +1803,10 @@ export class RunSession {
           call: () => `${att.id}/${++processes}`,
           meta: { purpose: "wake", round, attempt: attempt + 1, agent: agent.name, runtime: c.runtime ?? null, model: c.model ?? null, phase: callPhase },
           expected: "expected" in auto ? auto.expected : undefined,
-          sources: [...callSources.filter(s => !auto.sources.some(a => a.id === s.id)), ...auto.sources],
+          sources: [...callSources.filter(s => !auto.sources.some(a => a.id === s.id)), ...auto.sources,
+            ...(handoff ? [wholeSource("handoff:session", "handoff", handoff)] : []),
+            ...(handover?.prompt ? [wholeSource("handoff:recovery", "handoff", handover.prompt)] : []),
+          ],
           gaps: sourceGaps,
           classifier: () => lookupClassifier({ project, agent, extra: personaMemory, skillRoots: [...new Set([...roots,...auto.roots])], ids: sourceIds, ...(implementation || !useKnowledge ? {} : { reviewer: role }) }),
           log,

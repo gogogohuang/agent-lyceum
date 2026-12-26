@@ -338,7 +338,10 @@ describe.each(["claude-code", "codex"] as const)("continuing a session across ma
   });
 
   it("below 60% it continues; at 60% the turn finishes and the next mail starts a new session with a handoff", async () => {
-    const r = await team(on({ member: (n) => (n === 1 ? { contextTokens: 600_000 } : undefined) }));
+    const r = await team(on({ member: (n, i) => {
+      i.observePrompt?.(i.systemPrompt, i.userPrompt);
+      return n === 1 ? { contextTokens: 600_000 } : undefined;
+    } }));
     expect(r.s.endReason).toBe("done");
     expect(ids(r.of(FE))).toEqual([undefined, "fe-member-s0", undefined]);
     const p = r.of(FE)[2]!.prompt;
@@ -348,6 +351,12 @@ describe.each(["claude-code", "codex"] as const)("continuing a session across ma
     expect(p).toContain("body of reply 2");
     expect(p).toContain("job 3");
     expect(r.state().session_handoffs).toMatchObject([{ agent: FE, reason: "context-limit", context_tokens: 600_000, context_window: WINDOW }]);
+    const calls = fs.readFileSync(path.join(r.runDir, "context-calls.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line));
+    const handoffs = calls.filter(call => call.agent === FE).flatMap(call => call.sources)
+      .filter(source => source.id === "handoff:session");
+    expect(handoffs).toHaveLength(1);
+    expect(handoffs[0]).toMatchObject({ kind: "handoff", required: true, sent: "full", sent_sha256: expect.stringMatching(/^[a-f0-9]{64}$/) });
+    expect(JSON.stringify(handoffs)).not.toContain("Never touch prod.");
     // A handoff is not a wake of its own.
     expect(r.state().wakes.filter((w) => w.agent === FE)).toHaveLength(3);
   });
