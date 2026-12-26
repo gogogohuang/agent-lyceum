@@ -13,7 +13,7 @@
     "git diff 36c6089 991ba4b -- skills/lyceum/scripts/launch.mjs 僅 local-receipt。git diff 08b98a2 991ba4b -- scripts cli.ts 無差異。git diff f8b7cff 991ba4b -- src/skill.ts skills/lyceum/scripts/{install,auto-update}.mjs 無差異。"
   ],
   "pathCheck": "env -i HOME=\"$PWD/.fixture-does-not-exist\" \"$(command -v node)\" --experimental-strip-types --input-type=module <<'JS'\nimport assert from 'node:assert/strict'\nimport {configRoot,resolveHome,homePaths,projectPaths} from './src/paths.ts'\nconst e=process.env,h=e.HOME\ne.AGENT_LYCEUM_HOME=h+'/old'\nassert.equal(resolveHome(),h+'/.local/share/agent-lyceum')\nassert.equal(configRoot(),h+'/.config/agent-lyceum')\ne.AGENT_LYCEUM_CONFIG_HOME=h+'/c';e.AGENT_LYCEUM_DATA_HOME=h+'/d'\nconst d=resolveHome(),p=projectPaths(d,'p')\nassert.equal(d,h+'/d')\nassert.equal(homePaths(d).globalConfig,h+'/c/preferences.yaml')\nassert.equal(p.config,h+'/c/projects/p/project.yaml')\nassert.equal(p.runs,d+'/projects/p/runs')\nassert.equal(p.taskMemory,d+'/projects/p/task-memory')\nfor(const x of ['old','old/a','agent-lyceum-config','agent-lyceum-config/a','c','c/a',''])assert.throws(()=>resolveHome(h+'/'+x),/separate/)\ne.AGENT_LYCEUM_CONFIG_HOME=h+'/old/c';assert.throws(()=>resolveHome(),/legacy/)\nconsole.log('7 path assertions + 8 refusals passed')\nJS",
-  "external": "991ba4b macOS 三命令已收，Linux real-fd 定向已收，仍缺同版完整 CI。沿用八組初裝與重裝，勿重送。請外層補原始自然入口讀取、重啟新會話及實際 CLI 和 Skill 來源與包雜湊對照，缺證保留未知。雙端 Solo/Team 仍需獨立授權、去識別 Run、前後檔案與 Web 回執。正式 npm 待另獲授權及核准版發布。 已收四個 wf-ticket／wf-epic 交付，勿重送。原 Team API 已逐筆核對，補原始安裝到起點的關聯、時戳畫面與審查樹，另依 wf-first 收雙端 Solo 首務及正常重開追加。",
+  "external": "991ba4b macOS 三命令已收，Linux real-fd 定向已收，仍缺同版完整 CI。沿用八組初裝與重裝，勿重送。請外層補原始自然入口讀取、重啟新會話及實際 CLI 和 Skill 來源與包雜湊對照，缺證保留未知。雙端 Solo/Team 仍需獨立授權、去識別 Run、前後檔案與 Web 回執。正式 npm 待另獲授權及核准版發布。 已收四個 wf-ticket／wf-epic 交付，勿重送。兩 Team 同樹已核。舊畫面、精確釋放及供應商原始用量缺證，不再索取。新 Data 待授權，雙端 wf-first 及正常重開追加仍缺。",
   "rows": [
     {
       "index": 15,
@@ -645,7 +645,7 @@
           "id": "#427 AC19.4",
           "case": "Codex 本機修改、離線或更新失敗時保留原安裝，唯讀查詢無寫入",
           "verdict": "unknown",
-          "basis": "兩端乾淨安裝觸發、並存、手動與自動更新實載、開關及失敗保全，候選與正式各留前後證據。",
+          "basis": "兩端乾淨安裝觸發、並存、手動與自動更新實載、開關及失敗保全，候選與正式各留前後證據。 readbackProof。查詢摘要一致，未涵蓋離線或更新失敗保護。",
           "source": null,
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -695,7 +695,7 @@
           "id": "#427 AC19.9",
           "case": "Claude Code 本機修改、離線或更新失敗時保留原安裝，唯讀查詢無寫入",
           "verdict": "unknown",
-          "basis": "兩端乾淨安裝觸發、並存、手動與自動更新實載、開關及失敗保全，候選與正式各留前後證據。",
+          "basis": "兩端乾淨安裝觸發、並存、手動與自動更新實載、開關及失敗保全，候選與正式各留前後證據。 readbackProof。查詢摘要一致，未涵蓋離線或更新失敗保護。",
           "source": null,
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -757,6 +757,14 @@
             "monitor.json"
           ],
           "basis": "monitor991.dualWorkflow。工作流無 single／both 安裝及重載關聯。"
+        },
+        {
+          "source": "991ba4bad84401cbfa144ca6068a03eade95a729",
+          "files": [
+            "427-treeproof-991.json",
+            "427-context-readback-991.json"
+          ],
+          "basis": "monitor991.readbackProof。查詢摘要一致，未涵蓋離線或更新失敗保護。"
         }
       ],
       "gap": "八組安裝及重裝已收，仍缺兩輪新會話自然讀取及同版未改寫的逐檔佐證。兩端乾淨安裝觸發、並存、手動與自動更新實載、開關及失敗保全，候選與正式各留前後證據。 工作流無 single／both 安裝及重載關聯。",
@@ -1001,7 +1009,7 @@
           "id": "#427 AC21.4",
           "case": "Codex 內部 Eval 與 Memory 查詢唯讀且回執符合 Web 狀態",
           "verdict": "unknown",
-          "basis": " 427-web-ea82.json · 已核對四環境 8 個既有 Run 及查詢前後雜湊。尚缺同版實機續作等證據。",
+          "basis": " 427-web-ea82.json · 已核對四環境 8 個既有 Run 及查詢前後雜湊。尚缺同版實機續作等證據。 readbackProof。context 讀回及檔案摘要已核，無同期 Web、Memory 查詢對照。",
           "source": null,
           "baseline": "unknown",
           "required": "Codex 內部 Eval 與 Memory 查詢唯讀且回執符合 Web 狀態",
@@ -1062,7 +1070,7 @@
           "id": "#427 AC21.10",
           "case": "Claude Code 內部 Eval 與 Memory 查詢唯讀且回執符合 Web 狀態",
           "verdict": "unknown",
-          "basis": " 427-web-ea82.json · 已核對四環境 8 個既有 Run 及查詢前後雜湊。尚缺同版實機續作等證據。",
+          "basis": " 427-web-ea82.json · 已核對四環境 8 個既有 Run 及查詢前後雜湊。尚缺同版實機續作等證據。 readbackProof。context 讀回及檔案摘要已核，無同期 Web、Memory 查詢對照。",
           "source": null,
           "baseline": "unknown",
           "required": "Claude Code 內部 Eval 與 Memory 查詢唯讀且回執符合 Web 狀態",
@@ -1116,6 +1124,14 @@
             "427-worker-calls-991.json"
           ],
           "basis": "monitor991.dispatchProof。API 活動時序與 Solo ledger 可核，未附各操作同時點的內部回執及畫面。"
+        },
+        {
+          "source": "991ba4bad84401cbfa144ca6068a03eade95a729",
+          "files": [
+            "427-treeproof-991.json",
+            "427-context-readback-991.json"
+          ],
+          "basis": "monitor991.readbackProof。context 讀回及檔案摘要已核，無同期 Web、Memory 查詢對照。"
         }
       ],
       "gap": "兩端逐操作對照 Skill、Web、錯誤及在途無干擾，含新回執路徑。 Solo 狀態對照僅兩時點，缺預標操作、在途無干擾及逐次內部回執。",
@@ -1597,7 +1613,7 @@
           "id": "#427 AC26.2",
           "case": "只給明確單角色任務且授權齊備時直接以內建預設角色執行 Solo",
           "verdict": "pass",
-          "basis": "427-first-solo-623f.json · Claude Code 空白 Data 首次自然語言缺陷，未指定角色，開發與獨立審查完成。另核對 36c6089 新專案啟動和本版內建角色初始化測試。 dualWorkflow。兩端單票均有 Solo 結果。Codex 待確認後原 ID 補驗，未證授權齊備仍阻擋。",
+          "basis": "427-first-solo-623f.json · Claude Code 空白 Data 首次自然語言缺陷，未指定角色，開發與獨立審查完成。另核對 36c6089 新專案啟動和本版內建角色初始化測試。 dualWorkflow。兩端單票均有 Solo 結果。Codex 待確認後原 ID 補驗，未證授權齊備仍阻擋。 readbackProof。兩端說明單檔或無子票選 Solo，原 Run 可讀回，未證內建角色預設。",
           "source": "fba0e564339a9ff39d13adc0328dddf8d9a700c6",
           "baseline": "pass",
           "matrixSource": "fba0e564339a9ff39d13adc0328dddf8d9a700c6",
@@ -1611,7 +1627,7 @@
           "id": "#427 AC26.3",
           "case": "Solo 產生可查詢的 Run ID、結果與驗證紀錄",
           "verdict": "pass",
-          "basis": "427-first-solo-623f.json · 原 Run 多次續作後唯一註冊檔時間早於首次啟動，查回結果與驗證。另有 97f9d253 的偏好、註冊與 Data 前後比對。 dualWorkflow。兩端單票均有 Solo 結果。Codex 待確認後原 ID 補驗，未證授權齊備仍阻擋。",
+          "basis": "427-first-solo-623f.json · 原 Run 多次續作後唯一註冊檔時間早於首次啟動，查回結果與驗證。另有 97f9d253 的偏好、註冊與 Data 前後比對。 dualWorkflow。兩端單票均有 Solo 結果。Codex 待確認後原 ID 補驗，未證授權齊備仍阻擋。 readbackProof。兩端說明單檔或無子票選 Solo，原 Run 可讀回，未證內建角色預設。",
           "source": "623f78888ea133cf770e53c942ffed589097d89f",
           "baseline": "pass",
           "matrixSource": "623f78888ea133cf770e53c942ffed589097d89f",
@@ -1665,6 +1681,14 @@
             "monitor.json"
           ],
           "basis": "monitor991.dualWorkflow。兩端單票均有 Solo 結果。Codex 待確認後原 ID 補驗，未證授權齊備仍阻擋。"
+        },
+        {
+          "source": "991ba4bad84401cbfa144ca6068a03eade95a729",
+          "files": [
+            "427-treeproof-991.json",
+            "427-context-readback-991.json"
+          ],
+          "basis": "monitor991.readbackProof。兩端說明單檔或無子票選 Solo，原 Run 可讀回，未證內建角色預設。"
         }
       ],
       "gap": "",
@@ -1683,7 +1707,7 @@
           "id": "#427 AC27.1",
           "case": "另一全新專案首派混合依賴 Epic 即選 Team，免先跑 Solo 或設定 Team",
           "verdict": "pass",
-          "basis": "427-mixed-36c6.json · Claude 新專案首次任務自動選 Team，沿用授權；雙端缺授權時停止，明確規格只問 Team 及尚未授權的沙箱外驗證。兩份 Data/Config 前後雜湊一致。 dualWorkflow。雙端 Epic 有 Team 派工、整合及獨審，派工格式退回不等於降級。",
+          "basis": "427-mixed-36c6.json · Claude 新專案首次任務自動選 Team，沿用授權；雙端缺授權時停止，明確規格只問 Team 及尚未授權的沙箱外驗證。兩份 Data/Config 前後雜湊一致。 dualWorkflow。雙端 Epic 有 Team 派工、整合及獨審，派工格式退回不等於降級。 readbackProof。Team 決策及首派符合原 Epic。Codex 有條件授權，Claude 同意僅腳本，未證空白首務及精確同意時點。",
           "source": "36c6089f3a5ad78719d9e101c710bc2f28820e08",
           "baseline": "pass",
           "matrixSource": "36c6089f3a5ad78719d9e101c710bc2f28820e08",
@@ -1696,7 +1720,7 @@
           "id": "#427 AC27.2",
           "case": "依需求提供內建 Lead、成員及適用審查角色",
           "verdict": "pass",
-          "basis": "首次建立即有 coordinator 領隊、developer、不同 Runtime 的 inspector 及管線 reviewer，無合格獨立審查者時明示限制。 dualWorkflow。雙端 Epic 有 Team 派工、整合及獨審，派工格式退回不等於降級。 dispatchProof。兩 Team 各八次派工對上工作樹與整合，四實例重疊，前置與同檔修改依序完成。",
+          "basis": "首次建立即有 coordinator 領隊、developer、不同 Runtime 的 inspector 及管線 reviewer，無合格獨立審查者時明示限制。 dualWorkflow。雙端 Epic 有 Team 派工、整合及獨審，派工格式退回不等於降級。 dispatchProof。兩 Team 各八次派工對上工作樹與整合，四實例重疊，前置與同檔修改依序完成。 readbackProof。兩端 inspector 所審子票樹與交付相符。",
           "source": "36c6089f3a5ad78719d9e101c710bc2f28820e08",
           "baseline": "pass",
           "matrixSource": "36c6089f3a5ad78719d9e101c710bc2f28820e08",
@@ -1709,7 +1733,7 @@
           "id": "#427 AC27.3",
           "case": "已有適用授權直接執行，缺授權只詢問必要授權",
           "verdict": "pass",
-          "basis": "427-mixed-36c6.json · Claude 新專案首次任務自動選 Team，沿用授權；雙端缺授權時停止，明確規格只問 Team 及尚未授權的沙箱外驗證。兩份 Data/Config 前後雜湊一致。",
+          "basis": "427-mixed-36c6.json · Claude 新專案首次任務自動選 Team，沿用授權；雙端缺授權時停止，明確規格只問 Team 及尚未授權的沙箱外驗證。兩份 Data/Config 前後雜湊一致。 readbackProof。Team 決策及首派符合原 Epic。Codex 有條件授權，Claude 同意僅腳本，未證空白首務及精確同意時點。",
           "source": "36c6089f3a5ad78719d9e101c710bc2f28820e08",
           "baseline": "pass",
           "matrixSource": "36c6089f3a5ad78719d9e101c710bc2f28820e08",
@@ -1784,6 +1808,14 @@
             "427-worker-calls-991.json"
           ],
           "basis": "monitor991.dispatchProof。兩 Team 各八次派工對上工作樹與整合，四實例重疊，前置與同檔修改依序完成。"
+        },
+        {
+          "source": "991ba4bad84401cbfa144ca6068a03eade95a729",
+          "files": [
+            "427-treeproof-991.json",
+            "427-context-readback-991.json"
+          ],
+          "basis": "monitor991.readbackProof。Team 決策及首派符合原 Epic。Codex 有條件授權，Claude 同意僅腳本，未證空白首務及精確同意時點。 兩端 inspector 所審子票樹與交付相符。"
         }
       ],
       "gap": "",
@@ -1902,7 +1934,7 @@
           "id": "#427 AC29.1",
           "case": "Codex 空白環境實測 Solo 並附去識別化結果及新資料獨立保存證據",
           "verdict": "unknown",
-          "basis": "四個獨立起點，移除測試 Config 重啟後原 ID 續作，核對 Web、Eval、Memory 來源權限及缺證顯示。 dualWorkflow。四個 Run 缺 fresh 的空白起點及 Data 獨立保存快照。 dispatchProof。已核四線工作樹代號，缺空白根、Data 路徑及前後內容。",
+          "basis": "四個獨立起點，移除測試 Config 重啟後原 ID 續作，核對 Web、Eval、Memory 來源權限及缺證顯示。 dualWorkflow。四個 Run 缺 fresh 的空白起點及 Data 獨立保存快照。 dispatchProof。已核四線工作樹代號，缺空白根、Data 路徑及前後內容。 readbackProof。階段檔摘要可連結，查詢前後一致，未證空白起點或分根。",
           "source": null,
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -1912,7 +1944,7 @@
           "id": "#427 AC29.2",
           "case": "Codex 空白環境實測 Team 並附去識別化結果及新資料獨立保存證據",
           "verdict": "unknown",
-          "basis": "四個獨立起點，移除測試 Config 重啟後原 ID 續作，核對 Web、Eval、Memory 來源權限及缺證顯示。 dualWorkflow。四個 Run 缺 fresh 的空白起點及 Data 獨立保存快照。 dispatchProof。已核四線工作樹代號，缺空白根、Data 路徑及前後內容。",
+          "basis": "四個獨立起點，移除測試 Config 重啟後原 ID 續作，核對 Web、Eval、Memory 來源權限及缺證顯示。 dualWorkflow。四個 Run 缺 fresh 的空白起點及 Data 獨立保存快照。 dispatchProof。已核四線工作樹代號，缺空白根、Data 路徑及前後內容。 readbackProof。階段檔摘要可連結，查詢前後一致，未證空白起點或分根。",
           "source": null,
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -1932,7 +1964,7 @@
           "id": "#427 AC29.4",
           "case": "Codex 移除設定並重啟後 Eval 樣本可與原 Run 對帳",
           "verdict": "unknown",
-          "basis": "四個獨立起點，移除測試 Config 重啟後原 ID 續作，核對 Web、Eval、Memory 來源權限及缺證顯示。",
+          "basis": "四個獨立起點，移除測試 Config 重啟後原 ID 續作，核對 Web、Eval、Memory 來源權限及缺證顯示。 readbackProof。Eval 可對既有 Run，未移除設定或重啟。",
           "source": null,
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -1962,7 +1994,7 @@
           "id": "#427 AC29.7",
           "case": "Claude Code 空白環境實測 Solo 並附去識別化結果及新資料獨立保存證據",
           "verdict": "unknown",
-          "basis": "四個獨立起點，移除測試 Config 重啟後原 ID 續作，核對 Web、Eval、Memory 來源權限及缺證顯示。 dualWorkflow。四個 Run 缺 fresh 的空白起點及 Data 獨立保存快照。 dispatchProof。已核四線工作樹代號，缺空白根、Data 路徑及前後內容。",
+          "basis": "四個獨立起點，移除測試 Config 重啟後原 ID 續作，核對 Web、Eval、Memory 來源權限及缺證顯示。 dualWorkflow。四個 Run 缺 fresh 的空白起點及 Data 獨立保存快照。 dispatchProof。已核四線工作樹代號，缺空白根、Data 路徑及前後內容。 readbackProof。階段檔摘要可連結，查詢前後一致，未證空白起點或分根。",
           "source": null,
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -1972,7 +2004,7 @@
           "id": "#427 AC29.8",
           "case": "Claude Code 空白環境實測 Team 並附去識別化結果及新資料獨立保存證據",
           "verdict": "unknown",
-          "basis": "四個獨立起點，移除測試 Config 重啟後原 ID 續作，核對 Web、Eval、Memory 來源權限及缺證顯示。 dualWorkflow。四個 Run 缺 fresh 的空白起點及 Data 獨立保存快照。 dispatchProof。已核四線工作樹代號，缺空白根、Data 路徑及前後內容。",
+          "basis": "四個獨立起點，移除測試 Config 重啟後原 ID 續作，核對 Web、Eval、Memory 來源權限及缺證顯示。 dualWorkflow。四個 Run 缺 fresh 的空白起點及 Data 獨立保存快照。 dispatchProof。已核四線工作樹代號，缺空白根、Data 路徑及前後內容。 readbackProof。階段檔摘要可連結，查詢前後一致，未證空白起點或分根。",
           "source": null,
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -1992,7 +2024,7 @@
           "id": "#427 AC29.10",
           "case": "Claude Code 移除設定並重啟後 Eval 樣本可與原 Run 對帳",
           "verdict": "unknown",
-          "basis": "四個獨立起點，移除測試 Config 重啟後原 ID 續作，核對 Web、Eval、Memory 來源權限及缺證顯示。",
+          "basis": "四個獨立起點，移除測試 Config 重啟後原 ID 續作，核對 Web、Eval、Memory 來源權限及缺證顯示。 readbackProof。Eval 可對既有 Run，未移除設定或重啟。",
           "source": null,
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -2041,6 +2073,14 @@
             "427-worker-calls-991.json"
           ],
           "basis": "monitor991.dispatchProof。已核四線工作樹代號，缺空白根、Data 路徑及前後內容。"
+        },
+        {
+          "source": "991ba4bad84401cbfa144ca6068a03eade95a729",
+          "files": [
+            "427-treeproof-991.json",
+            "427-context-readback-991.json"
+          ],
+          "basis": "monitor991.readbackProof。階段檔摘要可連結，查詢前後一致，未證空白起點或分根。 Eval 可對既有 Run，未移除設定或重啟。"
         }
       ],
       "gap": "四個獨立起點，移除測試 Config 重啟後原 ID 續作，核對 Web、Eval、Memory 來源權限及缺證顯示。 四個 Run 缺 fresh 的空白起點及 Data 獨立保存快照。",
@@ -2179,7 +2219,7 @@
           "id": "#427 AC31.1",
           "case": "Core、Skill、Web 共用專案識別與資料路徑",
           "verdict": "pass",
-          "basis": "427-setup-97f9.json · three31，雙 Host 另驗。",
+          "basis": "427-setup-97f9.json · three31，雙 Host 另驗。 readbackProof。同 Run 透過安裝腳本讀回，Config 一般檔摘要不變，未驗移除後續作。",
           "source": "97f9d253b2776213f9e80d6408bfac41ad32a243",
           "baseline": "pass",
           "matrixSource": "97f9d253b2776213f9e80d6408bfac41ad32a243",
@@ -2222,7 +2262,7 @@
           "id": "#427 AC31.4",
           "case": "Eval 按每次 Run 實際紀錄分析，缺證據標未知",
           "verdict": "pass",
-          "basis": "427-setup-97f9.json · config30，雙 Host 另驗。",
+          "basis": "427-setup-97f9.json · config30，雙 Host 另驗。 readbackProof。35 筆可追，Codex writeKnown 31 筆對應紀錄零值，原始語意未知，見 query。",
           "source": "97f9d253b2776213f9e80d6408bfac41ad32a243",
           "baseline": "pass",
           "matrixSource": "97f9d253b2776213f9e80d6408bfac41ad32a243",
@@ -2255,7 +2295,7 @@
           "id": "#427 AC31.6",
           "case": "建立、執行、查詢及續作不回寫 Config，移除設定後仍可查詢及續作 v1 任務",
           "verdict": "pass",
-          "basis": "427-setup-97f9.json · resume31，雙 Host 另驗。",
+          "basis": "427-setup-97f9.json · resume31，雙 Host 另驗。 readbackProof。同 Run 透過安裝腳本讀回，Config 一般檔摘要不變，未驗移除後續作。",
           "source": "97f9d253b2776213f9e80d6408bfac41ad32a243",
           "baseline": "pass",
           "matrixSource": "97f9d253b2776213f9e80d6408bfac41ad32a243",
@@ -2285,6 +2325,14 @@
             "routes-991ba4.json"
           ],
           "basis": "monitor991 的專案 Skill 安裝檢查移除退出 0，兩端目錄已移除，Config/Data 標記保留。未證明實機啟動、重裝更新、正式來源或全部設定與舊根保全。"
+        },
+        {
+          "source": "991ba4bad84401cbfa144ca6068a03eade95a729",
+          "files": [
+            "427-treeproof-991.json",
+            "427-context-readback-991.json"
+          ],
+          "basis": "monitor991.readbackProof。同 Run 透過安裝腳本讀回，Config 一般檔摘要不變，未驗移除後續作。 35 筆可追，Codex writeKnown 31 筆對應紀錄零值，原始語意未知，見 query。"
         }
       ],
       "gap": "",
@@ -2445,7 +2493,7 @@
           "id": "#427 AC33.1",
           "case": "Codex 隔離使用者目錄以純測試資料全新安裝，缺 Config 可運作",
           "verdict": "unknown",
-          "basis": "各端純測試新舊環境，含 Config 四態、舊變數、重疊與 symlink，逐操作提供去識別樹、內容雜湊及重啟續作。 991ba4b monitor991.packEvidence（pack-clean、fresh）：Codex 缺自然載入標記，明示診斷不得補初次。退出時目錄缺席不足以驗證 fresh 的任務完成。 dualWorkflow。工作流缺全程 Config 缺席證據，不能沿用 pack-clean 退出狀態。",
+          "basis": "各端純測試新舊環境，含 Config 四態、舊變數、重疊與 symlink，逐操作提供去識別樹、內容雜湊及重啟續作。 991ba4b monitor991.packEvidence（pack-clean、fresh）：Codex 缺自然載入標記，明示診斷不得補初次。退出時目錄缺席不足以驗證 fresh 的任務完成。 dualWorkflow。工作流缺全程 Config 缺席證據，不能沿用 pack-clean 退出狀態。 readbackProof。既有查詢無法證明新裝時 Config 缺席。",
           "source": null,
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -2505,7 +2553,7 @@
           "id": "#427 AC33.7",
           "case": "Claude Code 隔離使用者目錄以純測試資料全新安裝，缺 Config 可運作",
           "verdict": "unknown",
-          "basis": "各端純測試新舊環境，含 Config 四態、舊變數、重疊與 symlink，逐操作提供去識別樹、內容雜湊及重啟續作。 991ba4b monitor991.packEvidence（pack-clean、fresh）：Claude 有入口及解析標記，Solo 單端僅 statuscheck 與 reloaded，缺首次自然觸發證明。退出時目錄缺席不足以驗證 fresh 的任務完成。 dualWorkflow。工作流缺全程 Config 缺席證據，不能沿用 pack-clean 退出狀態。",
+          "basis": "各端純測試新舊環境，含 Config 四態、舊變數、重疊與 symlink，逐操作提供去識別樹、內容雜湊及重啟續作。 991ba4b monitor991.packEvidence（pack-clean、fresh）：Claude 有入口及解析標記，Solo 單端僅 statuscheck 與 reloaded，缺首次自然觸發證明。退出時目錄缺席不足以驗證 fresh 的任務完成。 dualWorkflow。工作流缺全程 Config 缺席證據，不能沿用 pack-clean 退出狀態。 readbackProof。既有查詢無法證明新裝時 Config 缺席。",
           "source": null,
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -2585,6 +2633,14 @@
             "monitor.json"
           ],
           "basis": "monitor991.dualWorkflow。工作流缺全程 Config 缺席證據，不能沿用 pack-clean 退出狀態。"
+        },
+        {
+          "source": "991ba4bad84401cbfa144ca6068a03eade95a729",
+          "files": [
+            "427-treeproof-991.json",
+            "427-context-readback-991.json"
+          ],
+          "basis": "monitor991.readbackProof。既有查詢無法證明新裝時 Config 缺席。"
         }
       ],
       "gap": "退出時目錄缺席不足以驗證 fresh 的任務完成。各端純測試新舊環境，含 Config 四態、舊變數、重疊與 symlink，逐操作提供去識別樹、內容雜湊及重啟續作。 工作流缺全程 Config 缺席證據，不能沿用 pack-clean 退出狀態。",
@@ -2602,7 +2658,7 @@
           "id": "#431 AC1.1",
           "case": "Codex 新增任務後可在背景執行並於 Web 觀察該任務",
           "verdict": "pass",
-          "basis": "427-background-b501.json codex b501e82，單一 Run，末輸出 2026-12-26T10:39:32.423491+00:00 後三次派工，2026-12-26T10:44:57.261Z 完成。Web 同 ID、deliverable。依 monitor.json #429 AC2，hostStreamEnd 只證明末次輸出。缺與 Run 關聯的實際退出回執及其後仍執行的時序，不要求強制終止。 dualWorkflow。有 Solo ID 與 API 狀態，無 wf-first 同 ID 追加及完整紀錄。 dispatchProof。可對原 ID 與活動輪次，未見正常追加後的端到端紀錄或背景程序退出時序。",
+          "basis": "427-background-b501.json codex b501e82，單一 Run，末輸出 2026-12-26T10:39:32.423491+00:00 後三次派工，2026-12-26T10:44:57.261Z 完成。Web 同 ID、deliverable。依 monitor.json #429 AC2，hostStreamEnd 只證明末次輸出。缺與 Run 關聯的實際退出回執及其後仍執行的時序，不要求強制終止。 dualWorkflow。有 Solo ID 與 API 狀態，無 wf-first 同 ID 追加及完整紀錄。 dispatchProof。可對原 ID 與活動輪次，未見正常追加後的端到端紀錄或背景程序退出時序。 readbackProof。階段檔 mtime 不證父程序退出。",
           "source": "b501e82a52c28f6cdd0eb2eb8dc2cda2a0fc3e25",
           "baseline": "pass",
           "matrixSource": "b501e82a52c28f6cdd0eb2eb8dc2cda2a0fc3e25",
@@ -2612,7 +2668,7 @@
           "id": "#431 AC1.2",
           "case": "Codex 追加需求後核對同一任務的結果是否涵蓋追加內容",
           "verdict": "unknown",
-          "basis": "各端同 ID 追加後的交付內容比對及去識別全程紀錄。 991ba4b monitor991.packEvidence（wf-first）：入口重載無同 ID 追加證據。 dualWorkflow。有 Solo ID 與 API 狀態，無 wf-first 同 ID 追加及完整紀錄。",
+          "basis": "各端同 ID 追加後的交付內容比對及去識別全程紀錄。 991ba4b monitor991.packEvidence（wf-first）：入口重載無同 ID 追加證據。 dualWorkflow。有 Solo ID 與 API 狀態，無 wf-first 同 ID 追加及完整紀錄。 readbackProof。原 ID 可讀回，無正常追加後完整歷程。",
           "source": null,
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -2622,7 +2678,7 @@
           "id": "#431 AC1.3",
           "case": "Codex 端到端測試紀錄附去識別化 Run ID",
           "verdict": "unknown",
-          "basis": "各端同 ID 追加後的交付內容比對及去識別全程紀錄。 991ba4b monitor991.packEvidence（wf-first）：入口重載無同 ID 追加證據。 dualWorkflow。有 Solo ID 與 API 狀態，無 wf-first 同 ID 追加及完整紀錄。 dispatchProof。可對原 ID 與活動輪次，未見正常追加後的端到端紀錄或背景程序退出時序。",
+          "basis": "各端同 ID 追加後的交付內容比對及去識別全程紀錄。 991ba4b monitor991.packEvidence（wf-first）：入口重載無同 ID 追加證據。 dualWorkflow。有 Solo ID 與 API 狀態，無 wf-first 同 ID 追加及完整紀錄。 dispatchProof。可對原 ID 與活動輪次，未見正常追加後的端到端紀錄或背景程序退出時序。 readbackProof。原 ID 可讀回，無正常追加後完整歷程。",
           "source": null,
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -2632,7 +2688,7 @@
           "id": "#431 AC1.4",
           "case": "Claude Code 新增任務後可在背景執行並於 Web 觀察該任務",
           "verdict": "pass",
-          "basis": "427-background-b501.json claude e20270f，單一 Run，末輸出 2026-12-26T10:25:10.011697+00:00 後三次派工，2026-12-26T10:29:14.113Z 完成。Web 同 ID、deliverable。依 monitor.json #429 AC2，hostStreamEnd 只證明末次輸出。缺與 Run 關聯的實際退出回執及其後仍執行的時序，不要求強制終止。 dualWorkflow。有 Solo ID 與 API 狀態，無 wf-first 同 ID 追加及完整紀錄。 dispatchProof。可對原 ID 與活動輪次，未見正常追加後的端到端紀錄或背景程序退出時序。",
+          "basis": "427-background-b501.json claude e20270f，單一 Run，末輸出 2026-12-26T10:25:10.011697+00:00 後三次派工，2026-12-26T10:29:14.113Z 完成。Web 同 ID、deliverable。依 monitor.json #429 AC2，hostStreamEnd 只證明末次輸出。缺與 Run 關聯的實際退出回執及其後仍執行的時序，不要求強制終止。 dualWorkflow。有 Solo ID 與 API 狀態，無 wf-first 同 ID 追加及完整紀錄。 dispatchProof。可對原 ID 與活動輪次，未見正常追加後的端到端紀錄或背景程序退出時序。 readbackProof。階段檔 mtime 不證父程序退出。",
           "source": "e20270fd98e9671e6bbec062ebd58886b53f3e44",
           "baseline": "pass",
           "matrixSource": "e20270fd98e9671e6bbec062ebd58886b53f3e44",
@@ -2642,7 +2698,7 @@
           "id": "#431 AC1.5",
           "case": "Claude Code 追加需求後核對同一任務的結果是否涵蓋追加內容",
           "verdict": "unknown",
-          "basis": "各端同 ID 追加後的交付內容比對及去識別全程紀錄。 991ba4b monitor991.packEvidence（wf-first）：入口重載無同 ID 追加證據。 dualWorkflow。有 Solo ID 與 API 狀態，無 wf-first 同 ID 追加及完整紀錄。",
+          "basis": "各端同 ID 追加後的交付內容比對及去識別全程紀錄。 991ba4b monitor991.packEvidence（wf-first）：入口重載無同 ID 追加證據。 dualWorkflow。有 Solo ID 與 API 狀態，無 wf-first 同 ID 追加及完整紀錄。 readbackProof。原 ID 可讀回，無正常追加後完整歷程。",
           "source": null,
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -2652,7 +2708,7 @@
           "id": "#431 AC1.6",
           "case": "Claude Code 端到端測試紀錄附去識別化 Run ID",
           "verdict": "unknown",
-          "basis": "各端同 ID 追加後的交付內容比對及去識別全程紀錄。 991ba4b monitor991.packEvidence（wf-first）：入口重載無同 ID 追加證據。 dualWorkflow。有 Solo ID 與 API 狀態，無 wf-first 同 ID 追加及完整紀錄。 dispatchProof。可對原 ID 與活動輪次，未見正常追加後的端到端紀錄或背景程序退出時序。",
+          "basis": "各端同 ID 追加後的交付內容比對及去識別全程紀錄。 991ba4b monitor991.packEvidence（wf-first）：入口重載無同 ID 追加證據。 dualWorkflow。有 Solo ID 與 API 狀態，無 wf-first 同 ID 追加及完整紀錄。 dispatchProof。可對原 ID 與活動輪次，未見正常追加後的端到端紀錄或背景程序退出時序。 readbackProof。原 ID 可讀回，無正常追加後完整歷程。",
           "source": null,
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -2690,6 +2746,14 @@
             "427-worker-calls-991.json"
           ],
           "basis": "monitor991.dispatchProof。可對原 ID 與活動輪次，未見正常追加後的端到端紀錄或背景程序退出時序。"
+        },
+        {
+          "source": "991ba4bad84401cbfa144ca6068a03eade95a729",
+          "files": [
+            "427-treeproof-991.json",
+            "427-context-readback-991.json"
+          ],
+          "basis": "monitor991.readbackProof。階段檔 mtime 不證父程序退出。 原 ID 可讀回，無正常追加後完整歷程。"
         }
       ],
       "gap": "入口重載無同 ID 追加證據。各端同 ID 追加後的交付內容比對及去識別全程紀錄。 有 Solo ID 與 API 狀態，無 wf-first 同 ID 追加及完整紀錄。",
@@ -2959,7 +3023,7 @@
           "id": "#432 AC1.1",
           "case": "全新 Home 與 Git repo 經必要確認後可啟動首個 Solo Run",
           "verdict": "unknown",
-          "basis": "新 Git repo 未授權時不建立 Home，授權後可註冊。解析結果為 Solo 且 run_id 為空，未驗證首跑啟動。 991ba4b monitor991.packEvidence（wf-first）：解析未註冊不證明首務啟動。 dualWorkflow。wf-ticket 未證空白 Home、首次同意與無手寫設定，缺 wf-first。 dispatchProof。預錄票有開發及獨審回執，pre 與 installed 摘要不能驗明空白起點或無手寫設定。",
+          "basis": "新 Git repo 未授權時不建立 Home，授權後可註冊。解析結果為 Solo 且 run_id 為空，未驗證首跑啟動。 991ba4b monitor991.packEvidence（wf-first）：解析未註冊不證明首務啟動。 dualWorkflow。wf-ticket 未證空白 Home、首次同意與無手寫設定，缺 wf-first。 dispatchProof。預錄票有開發及獨審回執，pre 與 installed 摘要不能驗明空白起點或無手寫設定。 readbackProof。兩端 Solo 決策有記錄，缺空白 Home 到首務無手寫設定證據。",
           "source": null,
           "baseline": "unknown",
           "required": "全新 Home 與 Git repo 經必要確認後可啟動首個 Solo Run",
@@ -2973,7 +3037,7 @@
           "id": "#432 AC1.2",
           "case": "首次 Solo Run 無須手寫 YAML、Persona 或專業 Skill",
           "verdict": "unknown",
-          "basis": "預設初始化只寫入 access.json 與 registration.json，無自訂設定也能解析 developer。未驗證無手寫 YAML、Persona 或專業 Skill 時能實際首跑。 991ba4b monitor991.packEvidence（wf-first）：解析未註冊不證明首務啟動。 dualWorkflow。wf-ticket 未證空白 Home、首次同意與無手寫設定，缺 wf-first。 dispatchProof。預錄票有開發及獨審回執，pre 與 installed 摘要不能驗明空白起點或無手寫設定。",
+          "basis": "預設初始化只寫入 access.json 與 registration.json，無自訂設定也能解析 developer。未驗證無手寫 YAML、Persona 或專業 Skill 時能實際首跑。 991ba4b monitor991.packEvidence（wf-first）：解析未註冊不證明首務啟動。 dualWorkflow。wf-ticket 未證空白 Home、首次同意與無手寫設定，缺 wf-first。 dispatchProof。預錄票有開發及獨審回執，pre 與 installed 摘要不能驗明空白起點或無手寫設定。 readbackProof。兩端 Solo 決策有記錄，缺空白 Home 到首務無手寫設定證據。",
           "source": null,
           "baseline": "unknown",
           "required": "首次 Solo Run 無須手寫 YAML、Persona 或專業 Skill",
@@ -3007,6 +3071,14 @@
             "427-worker-calls-991.json"
           ],
           "basis": "monitor991.dispatchProof。預錄票有開發及獨審回執，pre 與 installed 摘要不能驗明空白起點或無手寫設定。"
+        },
+        {
+          "source": "991ba4bad84401cbfa144ca6068a03eade95a729",
+          "files": [
+            "427-treeproof-991.json",
+            "427-context-readback-991.json"
+          ],
+          "basis": "monitor991.readbackProof。兩端 Solo 決策有記錄，缺空白 Home 到首務無手寫設定證據。"
         }
       ],
       "gap": "解析未註冊不證明首務啟動。各端乾淨 Home、Git、授權與無自訂角色的實際首跑回執。 wf-ticket 未證空白 Home、首次同意與無手寫設定，缺 wf-first。",
@@ -3301,7 +3373,7 @@
           "id": "#435 AC1.1",
           "case": "Codex 乾淨環境從安裝到首個任務無須手寫角色或設定",
           "verdict": "unknown",
-          "basis": "雙端各從乾淨安裝至首務、Web、交付的完整同版紀錄。 991ba4b monitor991.packEvidence（wf-first、wf-epic）：安裝線缺首務鏈，不能代 wf-first 或 wf-epic。 dispatchProof。預錄輸入及首次派工可核，缺空白安裝至首務無手寫設定的連續證據。 Solo wf-ticket 不能代 wf-first。",
+          "basis": "雙端各從乾淨安裝至首務、Web、交付的完整同版紀錄。 991ba4b monitor991.packEvidence（wf-first、wf-epic）：安裝線缺首務鏈，不能代 wf-first 或 wf-epic。 dispatchProof。預錄輸入及首次派工可核，缺空白安裝至首務無手寫設定的連續證據。 Solo wf-ticket 不能代 wf-first。 readbackProof。安裝階段摘要對上，缺檔案內容與空白起點。",
           "source": null,
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -3311,7 +3383,7 @@
           "id": "#435 AC1.2",
           "case": "Codex 可在 Web 觀察乾淨環境的首個任務",
           "verdict": "unknown",
-          "basis": "雙端各從乾淨安裝至首務、Web、交付的完整同版紀錄。 991ba4b monitor991.packEvidence（wf-first、wf-epic）：安裝線缺首務鏈，不能代 wf-first 或 wf-epic。 dispatchProof。Team API 已逐筆核對，缺首務時戳畫面與同 ID Core 狀態。 Solo wf-ticket 不能代 wf-first。",
+          "basis": "雙端各從乾淨安裝至首務、Web、交付的完整同版紀錄。 991ba4b monitor991.packEvidence（wf-first、wf-epic）：安裝線缺首務鏈，不能代 wf-first 或 wf-epic。 dispatchProof。Team API 已逐筆核對，缺首務時戳畫面與同 ID Core 狀態。 Solo wf-ticket 不能代 wf-first。 readbackProof。context 腳本無法補 Web 畫面。",
           "source": null,
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -3321,7 +3393,7 @@
           "id": "#435 AC1.3",
           "case": "Codex 乾淨環境安裝後的首個任務可完成交付",
           "verdict": "unknown",
-          "basis": "雙端各從乾淨安裝至首務、Web、交付的完整同版紀錄。 991ba4b monitor991.packEvidence（wf-first、wf-epic）：安裝線缺首務鏈，不能代 wf-first 或 wf-epic。 dispatchProof。Team 九票交付已收，缺 reviewed 與最終 head 同樹核對。 Solo wf-ticket 不能代 wf-first。",
+          "basis": "雙端各從乾淨安裝至首務、Web、交付的完整同版紀錄。 991ba4b monitor991.packEvidence（wf-first、wf-epic）：安裝線缺首務鏈，不能代 wf-first 或 wf-epic。 dispatchProof。Team 九票交付已收，缺 reviewed 與最終 head 同樹核對。 Solo wf-ticket 不能代 wf-first。 readbackProof。兩端 Team 已核審查與交付同樹，仍缺空白首務與 wf-first。",
           "source": null,
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -3331,7 +3403,7 @@
           "id": "#435 AC1.4",
           "case": "Claude Code 乾淨環境從安裝到首個任務無須手寫角色或設定",
           "verdict": "unknown",
-          "basis": "雙端各從乾淨安裝至首務、Web、交付的完整同版紀錄。 991ba4b monitor991.packEvidence（wf-first、wf-epic）：安裝線缺首務鏈，不能代 wf-first 或 wf-epic。 dispatchProof。預錄輸入及首次派工可核，缺空白安裝至首務無手寫設定的連續證據。 Solo wf-ticket 不能代 wf-first。",
+          "basis": "雙端各從乾淨安裝至首務、Web、交付的完整同版紀錄。 991ba4b monitor991.packEvidence（wf-first、wf-epic）：安裝線缺首務鏈，不能代 wf-first 或 wf-epic。 dispatchProof。預錄輸入及首次派工可核，缺空白安裝至首務無手寫設定的連續證據。 Solo wf-ticket 不能代 wf-first。 readbackProof。安裝階段摘要對上，缺檔案內容與空白起點。",
           "source": null,
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -3341,7 +3413,7 @@
           "id": "#435 AC1.5",
           "case": "Claude Code 可在 Web 觀察乾淨環境的首個任務",
           "verdict": "unknown",
-          "basis": "雙端各從乾淨安裝至首務、Web、交付的完整同版紀錄。 991ba4b monitor991.packEvidence（wf-first、wf-epic）：安裝線缺首務鏈，不能代 wf-first 或 wf-epic。 dispatchProof。Team API 已逐筆核對，缺首務時戳畫面與同 ID Core 狀態。 Solo wf-ticket 不能代 wf-first。",
+          "basis": "雙端各從乾淨安裝至首務、Web、交付的完整同版紀錄。 991ba4b monitor991.packEvidence（wf-first、wf-epic）：安裝線缺首務鏈，不能代 wf-first 或 wf-epic。 dispatchProof。Team API 已逐筆核對，缺首務時戳畫面與同 ID Core 狀態。 Solo wf-ticket 不能代 wf-first。 readbackProof。context 腳本無法補 Web 畫面。",
           "source": null,
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -3351,7 +3423,7 @@
           "id": "#435 AC1.6",
           "case": "Claude Code 乾淨環境安裝後的首個任務可完成交付",
           "verdict": "unknown",
-          "basis": "雙端各從乾淨安裝至首務、Web、交付的完整同版紀錄。 991ba4b monitor991.packEvidence（wf-first、wf-epic）：安裝線缺首務鏈，不能代 wf-first 或 wf-epic。 dispatchProof。Team 九票交付已收，缺 reviewed 與最終 head 同樹核對。 Solo wf-ticket 不能代 wf-first。",
+          "basis": "雙端各從乾淨安裝至首務、Web、交付的完整同版紀錄。 991ba4b monitor991.packEvidence（wf-first、wf-epic）：安裝線缺首務鏈，不能代 wf-first 或 wf-epic。 dispatchProof。Team 九票交付已收，缺 reviewed 與最終 head 同樹核對。 Solo wf-ticket 不能代 wf-first。 readbackProof。兩端 Team 已核審查與交付同樹，仍缺空白首務與 wf-first。",
           "source": null,
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -3389,9 +3461,17 @@
             "427-worker-calls-991.json"
           ],
           "basis": "monitor991.dispatchProof。兩端 wf-epic 首批派工及 API 已對帳。缺乾淨安裝至首務連結、Web 時戳畫面、審查同樹證據與雙端 wf-first。"
+        },
+        {
+          "source": "991ba4bad84401cbfa144ca6068a03eade95a729",
+          "files": [
+            "427-treeproof-991.json",
+            "427-context-readback-991.json"
+          ],
+          "basis": "monitor991.readbackProof。安裝階段摘要對上，缺檔案內容與空白起點。 context 腳本無法補 Web 畫面。 兩端 Team 已核審查與交付同樹，仍缺空白首務與 wf-first。"
         }
       ],
-      "gap": "兩端 wf-epic 首批派工及 API 已對帳。缺乾淨安裝至首務連結、Web 時戳畫面、審查同樹證據與雙端 wf-first。",
+      "gap": "兩端 Team 已核審查與交付同樹。缺空白安裝至首務無手寫設定證據、首務 Web 畫面及雙端 wf-first。",
       "baseline": "unknown"
     },
     {
@@ -3406,7 +3486,7 @@
           "id": "#435 AC2.1",
           "case": "全新 v1 環境建立任務，驗收資料全由 v1 產生",
           "verdict": "unknown",
-          "basis": " 427-web-ea82.json · 已核對四環境 8 個既有 Run 及查詢前後雜湊。尚缺同版實機續作等證據。 991ba4b monitor991.packEvidence（wf-first）：reloaded 缺同 ID 續作鏈。 dualWorkflow。缺 wf-first 建立前空白樹、正常重開後追加 gold 與同 ID Web 歷程。 dispatchProof。同 ID 補驗可追，無重開後追加及 Web 對應。",
+          "basis": " 427-web-ea82.json · 已核對四環境 8 個既有 Run 及查詢前後雜湊。尚缺同版實機續作等證據。 991ba4b monitor991.packEvidence（wf-first）：reloaded 缺同 ID 續作鏈。 dualWorkflow。缺 wf-first 建立前空白樹、正常重開後追加 gold 與同 ID Web 歷程。 dispatchProof。同 ID 補驗可追，無重開後追加及 Web 對應。 readbackProof。既有資料讀回未包含重開追加或 Web 對照。",
           "source": null,
           "baseline": "unknown",
           "required": "全新 v1 環境建立任務，驗收資料全由 v1 產生",
@@ -3417,7 +3497,7 @@
           "id": "#435 AC2.2",
           "case": "重啟後透過 Skill 以原 Run ID 續作 v1 自建任務",
           "verdict": "unknown",
-          "basis": "兩端同版自建資料、重啟、Skill 同 ID 續作及 Web 對照。 991ba4b monitor991.packEvidence（wf-first）：reloaded 缺同 ID 續作鏈。 dualWorkflow。缺 wf-first 建立前空白樹、正常重開後追加 gold 與同 ID Web 歷程。 dispatchProof。同 ID 補驗可追，無重開後追加及 Web 對應。",
+          "basis": "兩端同版自建資料、重啟、Skill 同 ID 續作及 Web 對照。 991ba4b monitor991.packEvidence（wf-first）：reloaded 缺同 ID 續作鏈。 dualWorkflow。缺 wf-first 建立前空白樹、正常重開後追加 gold 與同 ID Web 歷程。 dispatchProof。同 ID 補驗可追，無重開後追加及 Web 對應。 readbackProof。既有資料讀回未包含重開追加或 Web 對照。",
           "source": null,
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -3427,7 +3507,7 @@
           "id": "#435 AC2.3",
           "case": "Web 可檢視重啟後續作的同一筆 v1 任務",
           "verdict": "unknown",
-          "basis": "兩端同版自建資料、重啟、Skill 同 ID 續作及 Web 對照。 991ba4b monitor991.packEvidence（wf-first）：reloaded 缺同 ID 續作鏈。 dualWorkflow。缺 wf-first 建立前空白樹、正常重開後追加 gold 與同 ID Web 歷程。 dispatchProof。同 ID 補驗可追，無重開後追加及 Web 對應。",
+          "basis": "兩端同版自建資料、重啟、Skill 同 ID 續作及 Web 對照。 991ba4b monitor991.packEvidence（wf-first）：reloaded 缺同 ID 續作鏈。 dualWorkflow。缺 wf-first 建立前空白樹、正常重開後追加 gold 與同 ID Web 歷程。 dispatchProof。同 ID 補驗可追，無重開後追加及 Web 對應。 readbackProof。既有資料讀回未包含重開追加或 Web 對照。",
           "source": null,
           "baseline": "unknown",
           "matrixSource": "08b98a294f214f51bc0ff9e2ffc10812bea18244",
@@ -3459,6 +3539,14 @@
             "427-worker-calls-991.json"
           ],
           "basis": "monitor991.dispatchProof。同 ID 補驗可追，無重開後追加及 Web 對應。"
+        },
+        {
+          "source": "991ba4bad84401cbfa144ca6068a03eade95a729",
+          "files": [
+            "427-treeproof-991.json",
+            "427-context-readback-991.json"
+          ],
+          "basis": "monitor991.readbackProof。既有資料讀回未包含重開追加或 Web 對照。"
         }
       ],
       "gap": "reloaded 缺同 ID 續作鏈。兩端同版自建資料、重啟、Skill 同 ID 續作及 Web 對照。 缺 wf-first 建立前空白樹、正常重開後追加 gold 與同 ID Web 歷程。",
@@ -3486,7 +3574,7 @@
           "id": "#435 AC3.2",
           "case": "分別核對單 Runtime 與跨 Runtime 執行均無重複或誤報",
           "verdict": "unknown",
-          "basis": " 427-probes-3b9f.json · 補充合成對帳與 Codex 唯讀實測，未驗雙端實際派工。 dualWorkflow。Codex 補驗與兩端交付未證單端對照、程序退出、異常恢復或無重放。 dispatchProof。35 鍵唯一只涵蓋附件呼叫，缺異常恢復與外部操作無重放證明。",
+          "basis": " 427-probes-3b9f.json · 補充合成對帳與 Codex 唯讀實測，未驗雙端實際派工。 dualWorkflow。Codex 補驗與兩端交付未證單端對照、程序退出、異常恢復或無重放。 dispatchProof。35 鍵唯一只涵蓋附件呼叫，缺異常恢復與外部操作無重放證明。 readbackProof。兩端有跨 Runtime 分工及 35 個相異呼叫，不能推及單 Runtime。",
           "source": null,
           "baseline": "unknown",
           "required": "分別核對單 Runtime 與跨 Runtime 執行均無重複或誤報",
@@ -3497,7 +3585,7 @@
           "id": "#435 AC3.3",
           "case": "Codex 外層關閉後任務不重複執行且回報符合實況",
           "verdict": "unknown",
-          "basis": "427-background-b501.json codex b501e82，單一 Run，末輸出 2026-12-26T10:39:32.423491+00:00 後三次派工，2026-12-26T10:44:57.261Z 完成。Web 同 ID、deliverable。依 monitor.json #429 AC2，hostStreamEnd 只證明末次輸出。缺與 Run 關聯的實際退出回執及其後仍執行的時序，不要求強制終止。 dualWorkflow。Codex 補驗與兩端交付未證單端對照、程序退出、異常恢復或無重放。",
+          "basis": "427-background-b501.json codex b501e82，單一 Run，末輸出 2026-12-26T10:39:32.423491+00:00 後三次派工，2026-12-26T10:44:57.261Z 完成。Web 同 ID、deliverable。依 monitor.json #429 AC2，hostStreamEnd 只證明末次輸出。缺與 Run 關聯的實際退出回執及其後仍執行的時序，不要求強制終止。 dualWorkflow。Codex 補驗與兩端交付未證單端對照、程序退出、異常恢復或無重放。 readbackProof。階段檔時間不等於正常退出。",
           "source": null,
           "baseline": "pass",
           "matrixSource": "b501e82a52c28f6cdd0eb2eb8dc2cda2a0fc3e25",
@@ -3508,7 +3596,7 @@
           "id": "#435 AC3.4",
           "case": "Claude Code 外層關閉後任務不重複執行且回報符合實況",
           "verdict": "unknown",
-          "basis": "427-background-b501.json claude e20270f，單一 Run，末輸出 2026-12-26T10:25:10.011697+00:00 後三次派工，2026-12-26T10:29:14.113Z 完成。Web 同 ID、deliverable。依 monitor.json #429 AC2，hostStreamEnd 只證明末次輸出。缺與 Run 關聯的實際退出回執及其後仍執行的時序，不要求強制終止。 dualWorkflow。Codex 補驗與兩端交付未證單端對照、程序退出、異常恢復或無重放。",
+          "basis": "427-background-b501.json claude e20270f，單一 Run，末輸出 2026-12-26T10:25:10.011697+00:00 後三次派工，2026-12-26T10:29:14.113Z 完成。Web 同 ID、deliverable。依 monitor.json #429 AC2，hostStreamEnd 只證明末次輸出。缺與 Run 關聯的實際退出回執及其後仍執行的時序，不要求強制終止。 dualWorkflow。Codex 補驗與兩端交付未證單端對照、程序退出、異常恢復或無重放。 readbackProof。階段檔時間不等於正常退出。",
           "source": null,
           "baseline": "pass",
           "matrixSource": "e20270fd98e9671e6bbec062ebd58886b53f3e44",
@@ -3572,6 +3660,14 @@
             "427-worker-calls-991.json"
           ],
           "basis": "monitor991.dispatchProof。35 鍵唯一只涵蓋附件呼叫，缺異常恢復與外部操作無重放證明。"
+        },
+        {
+          "source": "991ba4bad84401cbfa144ca6068a03eade95a729",
+          "files": [
+            "427-treeproof-991.json",
+            "427-context-readback-991.json"
+          ],
+          "basis": "monitor991.readbackProof。兩端有跨 Runtime 分工及 35 個相異呼叫，不能推及單 Runtime。 階段檔時間不等於正常退出。"
         }
       ],
       "gap": "單與跨 Runtime 實際執行對照、新版異常恢復無重送與交付狀態。僅對帳既有授權回執，禁重跑舊任務。 依 monitor.json #429 AC2，hostStreamEnd 只證明末次輸出。缺與 Run 關聯的實際退出回執及其後仍執行的時序，不要求強制終止。 Codex 補驗與兩端交付未證單端對照、程序退出、異常恢復或無重放。",
@@ -3736,7 +3832,7 @@
     "991ba4b.manifest": "6704d325da645534097466cd6c519cbdf36f6a6005cbc3d4956f494f8b94b281",
     "routes-991ba4.json": "e0b41ed21702f4394261ee0c344183df7554c81d81489bc788d2b747a12bd5ee",
     "427-regression-991ba4.json": "5e25d407f44b20d5278ff264efc4f746a363b4d91197180e7e3ebcf3df862902",
-    "monitor.json": "b95760ef38de3d47acb37a8e32ebad5108a436ef8f2336f96bb1b2fe6f2c6810",
+    "monitor.json": "650cecec081e74598ba8a2b0eb516fd1e06f606cd247d0f46a3c06999e8d4aca",
     "427-pack-clean-991ba4.json": "e4bd0b6d4310f75129f37bac6a9e7167e9313eac4d858667d6f721176163a742",
     "427-entryonly-991ba4.json": "0799a2f2055df91443a99dee72292d5f571b1e024c1cee52fd5df9b3ac0584a3",
     "427-linux-991ba4.json": "334c3903cdca874c2c232cce55c3672a6d996288de5eba1edede7ec20e80a940",
@@ -3747,7 +3843,9 @@
     "427-wf-epic-codex-991.json": "b87345ade4b31b21c554b7a79694f931aece9cb1eb59934985e03fb42fd20546",
     "427-codex-host-delivery-991.json": "e8b983fb6fda3d9f7e4f426137ddcc4f72623faae6cc3142103be1be4908f89e",
     "427-dispatch-991.json": "cc9bd684d21e39a1ebb751f13e613a89b69c35d72dab82fe822f7ded9ad632b6",
-    "427-worker-calls-991.json": "4c8abf6558e3e50ff7d27db7ccb0aca10022c16ba41acc1826a09bb82fb3285f"
+    "427-worker-calls-991.json": "4c8abf6558e3e50ff7d27db7ccb0aca10022c16ba41acc1826a09bb82fb3285f",
+    "427-treeproof-991.json": "de09e6997a265ae6f76b2bbb302b085f8b983fe7585f526ac7b80b57371842a2",
+    "427-context-readback-991.json": "0a83e75b62f378b4547d417902041f579408c4fc55db1db08b9827583f924afe"
   },
   "counts": {
     "rows": {
@@ -3990,6 +4088,49 @@
       "review": "Solo 兩筆 ledgerSha 對應原附件，審查通過且 head 等於交付。Team 審查已含在 worker，無額外 gate。git cat-file -t 兩個 reviewed 均查無物件，不能獨立確認與交付 head 同樹。原四 Run 最終 verify-end 皆 0。",
       "usage": "33 筆 session_result 與 2 筆 Solo review 逐鍵對原 calls，35 唯一，metricsMatch 33/33。已觀測 6180922 tokens，未重加舊快照，Codex 寫入佔位零排除。前綴不證命中，外層用量與節省未知。",
       "scope": "預錄 #485、486 只定位任務。未連結初裝 profile、實讀來源、空白根或首次自然觸發。無證據推翻原 110 個通過子案。"
+    },
+    "readbackProof": {
+      "monitorSHA256": "650cecec081e74598ba8a2b0eb516fd1e06f606cd247d0f46a3c06999e8d4aca",
+      "files": [
+        "427-treeproof-991.json",
+        "427-context-readback-991.json"
+      ],
+      "starts": {
+        "claude-team": {
+          "index": "detect.events L81",
+          "firstStart": "2026-12-26T15:05:39.468Z",
+          "calls": 15,
+          "receipt": "eb8e3ac0659d5e68f39c76675b5618b5476d9b861c7db4668b3cb13d13fb8052",
+          "firstAssign": "2026-12-26T15:06:40.145Z",
+          "reviewSha": "09fd77c8975afc698fc138d6b2feba609e8f010be19d8a5603c62c06fa2a4f15"
+        },
+        "codex-team": {
+          "index": "execute.events L36",
+          "firstStart": "2026-12-26T15:18:46.287Z",
+          "calls": 15,
+          "receipt": "38fcffcda64805566d692ef2b409fa0976e508f7d984ace2b8c72d601e3ed81d",
+          "firstAssign": "2026-12-26T15:19:20.821Z",
+          "reviewSha": "00556d2065011c5c213c49200e4dd693dcd394de4df7d5533fb5374d04bb3092"
+        },
+        "claude-solo": {
+          "index": "detect.events L66",
+          "firstStart": "2026-12-26T15:04:37.006Z",
+          "calls": 2,
+          "receipt": "33ac7a9ce2a511d1e8f1a911e61aaab059cbd47c0992d0a8c0b1b02caf82016c"
+        },
+        "codex-solo": {
+          "index": "execute.events L24",
+          "firstStart": "2026-12-26T15:18:19.394Z",
+          "calls": 3,
+          "receipt": "d62e6b42962339d0771ebbf6ca4351f923d9543258b09a49e7de66c2ffe7401f"
+        }
+      },
+      "command": "991ba4b。外層回報 python3 team991-treeproof.py、python3 team991-readreport.py 各 exit 0。後者附件 command 記 team991-readproof.py <fixture> 使用已安裝 query.mjs context --run <id>，四筆 exit 0。未執行附件。",
+      "check": "Python 核十檔 SHA256，依 dualWorkflow.starts 同鍵及 Run 對帳。pre、installed、before 摘要核 dispatch，before、inventory 核原票，delivery.events 核交付 receipt。pre、installed、before、inventory、phaseEnd 的檔案時間依序早於 firstStart，firstStart 早於首個 worker plan。行號只定位公開說明，mtime 只屬檔案，未證登入、讀取內容、授權時點或空白環境。",
+      "decision": "Codex execute 說明 #485 無子票選 Solo、#486 五份獨立工作及順序與依賴選 Team，列成本與分工，execute.pre 有條件授權。Claude detect 說明單檔 Solo、多票平行 Team 及成本，同意僅見啟動腳本，go.pre 未含同意訊息。兩端 firstAssign 均與 dispatch 相符。偵測不等於首次自然觸發。",
+      "tree": "兩端 trees.reviewSha 對應原 wf-epic evidence 的 inspector 郵件摘要。reviewed 與 head 分別核符，兩端 reviewedTree 與 finalTree 均為先前重算的 7c1dde43cb66437058861bfd32a98cb9f7f8faf7。據外層樹回執補足 dispatchProof.review 的同樹缺口，未直接讀取原 Git 物件。獨審範圍 #487–494，#486 另驗，未增加 gate。",
+      "query": "既有四 Run 逐筆比對 call、agent、runtime，35 筆 hashMatch=true。33 筆分組輸入、讀寫與 session_result 相符，另兩筆 Solo 審查只對呼叫。Eval 把 Codex 31 筆 write=0 計為已知，來源亦記 0，缺供應商原值無法區分佔位和實測，維持未知，不推論缺值處理已失敗。不重計用量或推算節省。",
+      "scope": "四組 before=after 僅涵蓋 Data、Config、已安裝 Skill 一般檔路徑與內容，排除 symlink 目標。Claude Solo 首探無前摘要，僅核下一次。無自然語言查詢、重啟、安裝前樹或同期 Web 畫面證據。"
     }
   },
   "background": {

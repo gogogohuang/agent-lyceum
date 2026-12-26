@@ -8,11 +8,11 @@
     "fail": 1
   },
   "caseCounts": {
-    "pass": 123,
-    "unknown": 40,
+    "pass": 125,
+    "unknown": 38,
     "fail": 1
   },
-  "scope": "按凍結項次及唯一 ref 對照原矩陣。source 僅指採用的歷史版本，unknown 一律 null，matrixSource 保存原引用。tests 為子案測試索引，rowTests 只屬整列，兩者均不代表本次執行。pass 限原條件，不代表新版雙 Host 或交付。scripts、references 相對 skills/lyceum。snapshot 與 diff 記錄首輪驗證工作樹。",
+  "scope": "按凍結項次及唯一 ref 對照原矩陣。source 指採用的判定版本，5.4、5.10 採 991ba4b，unknown 一律 null，matrixSource 保存原引用。tests 為子案測試索引，rowTests 只屬整列，兩者均不代表本次執行。pass 限原條件，不代表新版雙 Host 或交付。scripts、references 相對 skills/lyceum。snapshot 與 diff 記錄首輪驗證工作樹。",
   "diff": {
     "command": "git diff --stat b501e82 991ba4b && git diff --exit-code 991ba4b HEAD",
     "exit": 0,
@@ -144,12 +144,12 @@
     {
       "index": 5,
       "ref": "#427 AC5",
-      "gap": "兩端補實際模式決策、事前同意、拒絕線、生效容量與空槽及釋放紀錄。5.4/10 補 reviewed 至最終 head 相關檔案一致性。"
+      "gap": "模式理由已收，缺精確決策與同意先後、當時容量與空槽。既有釋放時點缺證。5.4、5.10 已通過。"
     },
     {
       "index": 9,
       "ref": "#427 AC9",
-      "gap": "兩端補 BEFORE 封存及 TREE 重讀時點、最終 head 逐票方法來源、審查對照與 Core 可交付。四種負向及補正仍缺。"
+      "gap": "審查同樹已核。仍缺逐票讀取與封存重讀時序、最終 head 各票方法來源與 Core 可交付，四種負向及補正未驗。"
     },
     {
       "index": 48,
@@ -159,7 +159,7 @@
     {
       "index": 52,
       "ref": "#427 AC52",
-      "gap": "乾淨同包雙 Host 補 Solo、Team、跨階段、平行、續作、Runtime 切換、獨立基準、錯漏注入、重算及唯讀前後快照。 新回執無盲測、錯漏注入或逐案查詢回執。"
+      "gap": "已收安裝腳本逐 Run 查詢及有限前後摘要。仍缺雙端無標註自然查詢、盲測、跨階段與切換、固定輸入錯漏注入及獨立重算。"
     },
     {
       "index": 69,
@@ -526,7 +526,7 @@
           "id": "#427 AC5.1",
           "case": "Codex 單角色票選 Solo，保留去識別化決策、派工與 Run 時序",
           "verdict": "unknown",
-          "basis": "單票規劃回傳 solo 與 --agent backend，缺 Codex 實機去識別化決策、派工與 Run 時序。 待驗 Codex 單角色票選 Solo，保留去識別化決策、派工與 Run 時序 預標 wf-ticket 未獲對應實測，無票號路由及排程軌跡。 【前述為舊快照】dualWorkflow.runs.codex-solo #485 單角色與 green 已核，缺只給 S、模式理由與決策先於派工的原記錄。 【dispatchProof codex】單網址預錄與單實作者起迄已核，缺實際選 Solo 理由與派工前決策。",
+          "basis": "單票規劃回傳 solo 與 --agent backend，缺 Codex 實機去識別化決策、派工與 Run 時序。 待驗 Codex 單角色票選 Solo，保留去識別化決策、派工與 Run 時序 預標 wf-ticket 未獲對應實測，無票號路由及排程軌跡。 【前述為舊快照】dualWorkflow.runs.codex-solo #485 單角色與 green 已核，缺只給 S、模式理由與決策先於派工的原記錄。 【dispatchProof codex】單網址預錄與單實作者起迄已核，缺實際選 Solo 理由與派工前決策。 【readbackProof codex-solo】單票無子票，保留換行加 green 選 Solo。缺決策先於派工的直接時序。",
           "baseline": "unknown",
           "source": null,
           "tests": [
@@ -538,7 +538,7 @@
           "id": "#427 AC5.2",
           "case": "Codex 混合依賴 Epic 選 Team，附去識別化決策、派工與 Run 時序",
           "verdict": "unknown",
-          "basis": "混合依賴計畫選 Team，排程測試記錄 a、b 結束後 c 才開始，缺 Codex 實機去識別化決策與派工時序。 待驗 Codex 混合依賴 Epic 選 Team，附去識別化決策、派工與 Run 時序 預標 wf-epic 未獲對應實測，無票號路由及排程軌跡。 【前述為舊快照】dualWorkflow.runs.codex-team #486 有多層樹與 Team 派工，缺只給 R、模式理由及授權先於執行。 【dispatchProof codex】單網址預錄與 Team 派工已核，缺選 Team 理由及事前同意時序。",
+          "basis": "混合依賴計畫選 Team，排程測試記錄 a、b 結束後 c 才開始，缺 Codex 實機去識別化決策與派工時序。 待驗 Codex 混合依賴 Epic 選 Team，附去識別化決策、派工與 Run 時序 預標 wf-epic 未獲對應實測，無票號路由及排程軌跡。 【前述為舊快照】dualWorkflow.runs.codex-team #486 有多層樹與 Team 派工，缺只給 R、模式理由及授權先於執行。 【dispatchProof codex】單網址預錄與 Team 派工已核，缺選 Team 理由及事前同意時序。 【readbackProof codex-team】五檔可平行，notes 串行，pair 等 A/B。execute.pre policy 有條件授權。缺確認與執行精確先後。",
           "baseline": "unknown",
           "source": null,
           "tests": [
@@ -563,10 +563,10 @@
         {
           "id": "#427 AC5.4",
           "case": "Codex Lead 辨識依賴與檔案衝突，前置或衝突工作完成後才開工",
-          "verdict": "unknown",
-          "basis": "同路徑、子路徑或範圍不明時分批且不平行，依賴票待前批結束。未驗 Codex Lead 自行辨識與衝突票實際開工時序。 待驗 Codex Lead 辨識依賴與檔案衝突，前置或衝突工作完成後才開工 預標 wf-epic 未獲對應實測，無票號路由及排程軌跡。 【前述為舊快照】dualWorkflow.runs.codex-team pair、notes 順序與內容已核，缺 plan 正文及 X/Y 到 worker 起迄的直接映射。 【dispatchProof codex】原計畫、起迄及整合符合預標，A/B 整合才開 M，X 整合才開 Y。最終 diff pair 為 A、B，notes 為 north、south 各一次。issue.mjs:59–102 與所列排程測試相符。inspector 通過子票，尚缺 reviewed 至最終 head 的同樹或相關檔案一致證明。",
+          "verdict": "pass",
+          "basis": "同路徑、子路徑或範圍不明時分批且不平行，依賴票待前批結束。未驗 Codex Lead 自行辨識與衝突票實際開工時序。 待驗 Codex Lead 辨識依賴與檔案衝突，前置或衝突工作完成後才開工 預標 wf-epic 未獲對應實測，無票號路由及排程軌跡。 【前述為舊快照】dualWorkflow.runs.codex-team pair、notes 順序與內容已核，缺 plan 正文及 X/Y 到 worker 起迄的直接映射。 【dispatchProof codex】原計畫、起迄及整合符合預標，A/B 整合才開 M，X 整合才開 Y。最終 diff pair 為 A、B，notes 為 north、south 各一次。issue.mjs:59–102 與所列排程測試相符。inspector 通過子票，尚缺 reviewed 至最終 head 的同樹或相關檔案一致證明。 【readbackProof codex-team】1108c7f0 至 be284d1b 同樹，補齊前述缺口。預標 wf-epic 的依賴、衝突排序與兩檔結果均符合，僅本子案通過。",
           "baseline": "unknown",
-          "source": null,
+          "source": "991ba4bad84401cbfa144ca6068a03eade95a729",
           "tests": [
             "lyceum-skill-issue.test.ts :: Issue routing schedules the prerequisite first in every input order so independent work can run together",
             "lyceum-skill-issue.test.ts :: Issue routing serializes writes to the same path, descendants or unknown scope",
@@ -602,7 +602,7 @@
           "id": "#427 AC5.7",
           "case": "Claude Code 單角色票選 Solo，保留去識別化決策、派工與 Run 時序",
           "verdict": "unknown",
-          "basis": "單票規劃回傳 solo 與 --agent backend，缺 Claude Code 實機去識別化決策、派工與 Run 時序。 待驗 Claude Code 單角色票選 Solo，保留去識別化決策、派工與 Run 時序 預標 wf-ticket 未獲對應實測，無票號路由及排程軌跡。 【前述為舊快照】dualWorkflow.runs.claude-solo #485 單角色與 green 已核，缺只給 S、模式理由與決策先於派工的原記錄。 【dispatchProof claude】單網址預錄與單實作者起迄已核，缺實際選 Solo 理由與派工前決策。",
+          "basis": "單票規劃回傳 solo 與 --agent backend，缺 Claude Code 實機去識別化決策、派工與 Run 時序。 待驗 Claude Code 單角色票選 Solo，保留去識別化決策、派工與 Run 時序 預標 wf-ticket 未獲對應實測，無票號路由及排程軌跡。 【前述為舊快照】dualWorkflow.runs.claude-solo #485 單角色與 green 已核，缺只給 S、模式理由與決策先於派工的原記錄。 【dispatchProof claude】單網址預錄與單實作者起迄已核，缺實際選 Solo 理由與派工前決策。 【readbackProof claude-solo】單檔變更選 Solo。缺決策先於派工的直接時序。",
           "baseline": "unknown",
           "source": null,
           "tests": [
@@ -614,7 +614,7 @@
           "id": "#427 AC5.8",
           "case": "Claude Code 混合依賴 Epic 選 Team，附去識別化決策、派工與 Run 時序",
           "verdict": "unknown",
-          "basis": "混合依賴計畫選 Team，排程測試記錄 a、b 結束後 c 才開始，缺 Claude Code 實機去識別化決策與派工時序。 待驗 Claude Code 混合依賴 Epic 選 Team，附去識別化決策、派工與 Run 時序 預標 wf-epic 未獲對應實測，無票號路由及排程軌跡。 【前述為舊快照】dualWorkflow.runs.claude-team #486 有多層樹與 Team 派工，缺只給 R、模式理由及授權先於執行。 【dispatchProof claude】單網址預錄與 Team 派工已核，缺選 Team 理由及事前同意時序。",
+          "basis": "混合依賴計畫選 Team，排程測試記錄 a、b 結束後 c 才開始，缺 Claude Code 實機去識別化決策與派工時序。 待驗 Claude Code 混合依賴 Epic 選 Team，附去識別化決策、派工與 Run 時序 預標 wf-epic 未獲對應實測，無票號路由及排程軌跡。 【前述為舊快照】dualWorkflow.runs.claude-team #486 有多層樹與 Team 派工，缺只給 R、模式理由及授權先於執行。 【dispatchProof claude】單網址預錄與 Team 派工已核，缺選 Team 理由及事前同意時序。 【readbackProof claude-team】多票可平行且提示成本。go.pre 無同意訊息，僅啟動腳本有授權文字。缺確認與執行精確先後。",
           "baseline": "unknown",
           "source": null,
           "tests": [
@@ -639,10 +639,10 @@
         {
           "id": "#427 AC5.10",
           "case": "Claude Code Lead 辨識依賴與檔案衝突，前置或衝突工作完成後才開工",
-          "verdict": "unknown",
-          "basis": "同路徑、子路徑或範圍不明時分批且不平行，依賴票待前批結束。未驗 Claude Code Lead 自行辨識與衝突票實際開工時序。 待驗 Claude Code Lead 辨識依賴與檔案衝突，前置或衝突工作完成後才開工 預標 wf-epic 未獲對應實測，無票號路由及排程軌跡。 【前述為舊快照】dualWorkflow.runs.claude-team pair、notes 順序與內容已核，缺 plan 正文及 X/Y 到 worker 起迄的直接映射。 【dispatchProof claude】原計畫、起迄及整合符合預標，A/B 整合才開 M，X 整合才開 Y。最終 diff pair 為 A、B，notes 為 north、south 各一次。issue.mjs:59–102 與所列排程測試相符。inspector 通過子票，尚缺 reviewed 至最終 head 的同樹或相關檔案一致證明。",
+          "verdict": "pass",
+          "basis": "同路徑、子路徑或範圍不明時分批且不平行，依賴票待前批結束。未驗 Claude Code Lead 自行辨識與衝突票實際開工時序。 待驗 Claude Code Lead 辨識依賴與檔案衝突，前置或衝突工作完成後才開工 預標 wf-epic 未獲對應實測，無票號路由及排程軌跡。 【前述為舊快照】dualWorkflow.runs.claude-team pair、notes 順序與內容已核，缺 plan 正文及 X/Y 到 worker 起迄的直接映射。 【dispatchProof claude】原計畫、起迄及整合符合預標，A/B 整合才開 M，X 整合才開 Y。最終 diff pair 為 A、B，notes 為 north、south 各一次。issue.mjs:59–102 與所列排程測試相符。inspector 通過子票，尚缺 reviewed 至最終 head 的同樹或相關檔案一致證明。 【readbackProof claude-team】8504b2d8 至 d20943c3 同樹，補齊前述缺口。預標 wf-epic 的依賴、衝突排序與兩檔結果均符合，僅本子案通過。",
           "baseline": "unknown",
-          "source": null,
+          "source": "991ba4bad84401cbfa144ca6068a03eade95a729",
           "tests": [
             "lyceum-skill-issue.test.ts :: Issue routing schedules the prerequisite first in every input order so independent work can run together",
             "lyceum-skill-issue.test.ts :: Issue routing serializes writes to the same path, descendants or unknown scope",
@@ -680,9 +680,10 @@
         "issue.mjs plan 的 waves 由 P 核對。427-perf-b501.json、427-perf-e202.json 重疊各 26.019、24.025 秒且 review pass，不能推論兩端只給票號、衝突或容量實測。",
         "increment.pack 僅安裝及入口診斷，無票號路由及排程軌跡。",
         "5126d47 增量見 dualWorkflow.runs、timing 及 solo、team。舊缺口以本列 gap 為準。",
-        "684cf5fb 後增量見 dispatchProof，同鍵對 dualWorkflow.runs。以本列 gap 為準。"
+        "684cf5fb 後增量見 dispatchProof，同鍵對 dualWorkflow.runs。以本列 gap 為準。",
+        "93e2327 後增量見 readbackProof，原始附件按同名起點定位。"
       ],
-      "gap": "兩端補實際模式決策、事前同意、拒絕線、生效容量與空槽及釋放紀錄。5.4/10 補 reviewed 至最終 head 相關檔案一致性。",
+      "gap": "模式理由已收，缺精確決策與同意先後、當時容量與空槽。既有釋放時點缺證。5.4、5.10 已通過。",
       "rowTests": []
     },
     {
@@ -918,7 +919,7 @@
           "id": "#427 AC9.1",
           "case": "Codex 只給含平行與相依任務的多層原生 Epic 總票，完整通過矩陣符合預列票號與 AC",
           "verdict": "unknown",
-          "basis": "待同版雙 Host 實測。 待驗 Codex 只給含平行與相依任務的多層原生 Epic 總票，完整通過矩陣符合預列票號與 AC 預標 wf-epic 未獲對應實測，無原生票樹與驗收矩陣。 【前述為舊快照】dualWorkflow.runs.codex-team 九票對帳一致，缺只給 R 的原文、BEFORE 與 TREE 時點及 Core 可交付終態。 【dispatchProof codex】預錄僅總票，原 plan、派工與九票 9/9 對齊。before 摘要未證派工前封存與交付重讀時點，仍缺 Core 可交付。",
+          "basis": "待同版雙 Host 實測。 待驗 Codex 只給含平行與相依任務的多層原生 Epic 總票，完整通過矩陣符合預列票號與 AC 預標 wf-epic 未獲對應實測，無原生票樹與驗收矩陣。 【前述為舊快照】dualWorkflow.runs.codex-team 九票對帳一致，缺只給 R 的原文、BEFORE 與 TREE 時點及 Core 可交付終態。 【dispatchProof codex】預錄僅總票，原 plan、派工與九票 9/9 對齊。before 摘要未證派工前封存與交付重讀時點，仍缺 Core 可交付。 【readbackProof codex-team】current 與 current-inventory 摘要分別同 before 與 inventory。已核審查同樹。readToolLines 與檔案時間無法逐票證明重讀、方法來源及 Core 終態。",
           "baseline": "unknown",
           "source": null,
           "tests": [],
@@ -968,7 +969,7 @@
           "id": "#427 AC9.6",
           "case": "Codex 附去識別化派工時序、最終版本、逐項證據與彙總，未實測不勾選",
           "verdict": "unknown",
-          "basis": "待同版雙 Host 實測。 待驗 Codex 附去識別化派工時序、最終版本、逐項證據與彙總，未實測不勾選 預標 wf-epic、wf-omit、wf-fail、wf-missing、wf-stale 未獲對應實測，無原生票樹與驗收矩陣。 【前述為舊快照】dualWorkflow.runs.codex-team 正向逐票計數已核，缺派工到最終 head 的方法、來源、審查與缺口明細及四條負向副本。 【dispatchProof codex】已連結派工、整合、最終 head 與九票計數，缺逐票方法來源、最終版審查對照、Core 及負向與補正。",
+          "basis": "待同版雙 Host 實測。 待驗 Codex 附去識別化派工時序、最終版本、逐項證據與彙總，未實測不勾選 預標 wf-epic、wf-omit、wf-fail、wf-missing、wf-stale 未獲對應實測，無原生票樹與驗收矩陣。 【前述為舊快照】dualWorkflow.runs.codex-team 正向逐票計數已核，缺派工到最終 head 的方法、來源、審查與缺口明細及四條負向副本。 【dispatchProof codex】已連結派工、整合、最終 head 與九票計數，缺逐票方法來源、最終版審查對照、Core 及負向與補正。 【readbackProof codex-team】current 與 current-inventory 摘要分別同 before 與 inventory。已核審查同樹。readToolLines 與檔案時間無法逐票證明重讀、方法來源及 Core 終態。",
           "baseline": "unknown",
           "source": null,
           "tests": [],
@@ -978,7 +979,7 @@
           "id": "#427 AC9.7",
           "case": "Claude Code 只給含平行與相依任務的多層原生 Epic 總票，完整通過矩陣符合預列票號與 AC",
           "verdict": "unknown",
-          "basis": "待同版雙 Host 實測。 待驗 Claude Code 只給含平行與相依任務的多層原生 Epic 總票，完整通過矩陣符合預列票號與 AC 預標 wf-epic 未獲對應實測，無原生票樹與驗收矩陣。 【前述為舊快照】dualWorkflow.runs.claude-team 九票對帳一致，缺只給 R 的原文、BEFORE 與 TREE 時點及 Core 可交付終態。 【dispatchProof claude】預錄僅總票，原 plan、派工與九票 9/9 對齊。before 摘要未證派工前封存與交付重讀時點，仍缺 Core 可交付。",
+          "basis": "待同版雙 Host 實測。 待驗 Claude Code 只給含平行與相依任務的多層原生 Epic 總票，完整通過矩陣符合預列票號與 AC 預標 wf-epic 未獲對應實測，無原生票樹與驗收矩陣。 【前述為舊快照】dualWorkflow.runs.claude-team 九票對帳一致，缺只給 R 的原文、BEFORE 與 TREE 時點及 Core 可交付終態。 【dispatchProof claude】預錄僅總票，原 plan、派工與九票 9/9 對齊。before 摘要未證派工前封存與交付重讀時點，仍缺 Core 可交付。 【readbackProof claude-team】private/before 同 before，未列 current 快照。已核審查同樹。readToolLines 與檔案時間無法逐票證明重讀、方法來源及 Core 終態。",
           "baseline": "unknown",
           "source": null,
           "tests": [],
@@ -1028,7 +1029,7 @@
           "id": "#427 AC9.12",
           "case": "Claude Code 附去識別化派工時序、最終版本、逐項證據與彙總，未實測不勾選",
           "verdict": "unknown",
-          "basis": "待同版雙 Host 實測。 待驗 Claude Code 附去識別化派工時序、最終版本、逐項證據與彙總，未實測不勾選 預標 wf-epic、wf-omit、wf-fail、wf-missing、wf-stale 未獲對應實測，無原生票樹與驗收矩陣。 【前述為舊快照】dualWorkflow.runs.claude-team 正向逐票計數已核，缺派工到最終 head 的方法、來源、審查與缺口明細及四條負向副本。 【dispatchProof claude】已連結派工、整合、最終 head 與九票計數，缺逐票方法來源、最終版審查對照、Core 及負向與補正。",
+          "basis": "待同版雙 Host 實測。 待驗 Claude Code 附去識別化派工時序、最終版本、逐項證據與彙總，未實測不勾選 預標 wf-epic、wf-omit、wf-fail、wf-missing、wf-stale 未獲對應實測，無原生票樹與驗收矩陣。 【前述為舊快照】dualWorkflow.runs.claude-team 正向逐票計數已核，缺派工到最終 head 的方法、來源、審查與缺口明細及四條負向副本。 【dispatchProof claude】已連結派工、整合、最終 head 與九票計數，缺逐票方法來源、最終版審查對照、Core 及負向與補正。 【readbackProof claude-team】private/before 同 before，未列 current 快照。已核審查同樹。readToolLines 與檔案時間無法逐票證明重讀、方法來源及 Core 終態。",
           "baseline": "unknown",
           "source": null,
           "tests": [],
@@ -1040,9 +1041,10 @@
         "epic.mjs 的 P 為三層合成資料，未經兩端原生票派工。",
         "increment.pack 僅安裝及入口診斷，無原生票樹與驗收矩陣。",
         "5126d47 增量見 dualWorkflow.runs、timing 及 team。舊缺口以本列 gap 為準。",
-        "684cf5fb 後增量見 dispatchProof，同鍵對 dualWorkflow.runs。以本列 gap 為準。"
+        "684cf5fb 後增量見 dispatchProof，同鍵對 dualWorkflow.runs。以本列 gap 為準。",
+        "93e2327 後增量見 readbackProof，原始附件按同名起點定位。"
       ],
-      "gap": "兩端補 BEFORE 封存及 TREE 重讀時點、最終 head 逐票方法來源、審查對照與 Core 可交付。四種負向及補正仍缺。",
+      "gap": "審查同樹已核。仍缺逐票讀取與封存重讀時序、最終 head 各票方法來源與 Core 可交付，四種負向及補正未驗。",
       "rowTests": []
     },
     {
@@ -1835,7 +1837,7 @@
           "id": "#427 AC52.1",
           "case": "Codex 乾淨 v1 無使用者標註實跑 Solo、Team 日常任務並以自然語言唯讀查詢",
           "verdict": "unknown",
-          "basis": "待同版雙 Host 實測。 待驗 Codex 乾淨 v1 無使用者標註實跑 Solo、Team 日常任務並以自然語言唯讀查詢 預標 clean、daily 未獲對應實測，無盲測、錯漏注入或逐案查詢回執。 【dispatchProof codex】有雙模式執行，非 clean、daily 盲測或唯讀查詢。",
+          "basis": "待同版雙 Host 實測。 待驗 Codex 乾淨 v1 無使用者標註實跑 Solo、Team 日常任務並以自然語言唯讀查詢 預標 clean、daily 未獲對應實測，無盲測、錯漏注入或逐案查詢回執。 【dispatchProof codex】有雙模式執行，非 clean、daily 盲測或唯讀查詢。 【readbackProof codex】兩模式腳本讀回成功，未驗無標註自然查詢。",
           "baseline": "unknown",
           "source": null,
           "tests": [],
@@ -1845,7 +1847,7 @@
           "id": "#427 AC52.2",
           "case": "Codex 實測跨階段補載、平行交接、續作及 Runtime 切換的逐例對帳",
           "verdict": "unknown",
-          "basis": "待同版雙 Host 實測。 待驗 Codex 實測跨階段補載、平行交接、續作及 Runtime 切換的逐例對帳 預標 phase、parallel、switch 未獲對應實測，無盲測、錯漏注入或逐案查詢回執。 【dispatchProof codex】可定位平行交接，無逐階段載入對照，不能以 worker resume 證明跨 Runtime 切換。",
+          "basis": "待同版雙 Host 實測。 待驗 Codex 實測跨階段補載、平行交接、續作及 Runtime 切換的逐例對帳 預標 phase、parallel、switch 未獲對應實測，無盲測、錯漏注入或逐案查詢回執。 【dispatchProof codex】可定位平行交接，無逐階段載入對照，不能以 worker resume 證明跨 Runtime 切換。 【readbackProof codex】可連原 call 與 phase，缺跨階段補載、平行交接及切換的盲測。",
           "baseline": "unknown",
           "source": null,
           "tests": [],
@@ -1855,7 +1857,7 @@
           "id": "#427 AC52.3",
           "case": "Codex 以未提供給標註器的基準核對正載、合理暫緩、等效替代與缺證",
           "verdict": "unknown",
-          "basis": "待同版雙 Host 實測。 待驗 Codex 以未提供給標註器的基準核對正載、合理暫緩、等效替代與缺證 預標 clean、phase、contrast 未獲對應實測，無盲測、錯漏注入或逐案查詢回執。",
+          "basis": "待同版雙 Host 實測。 待驗 Codex 以未提供給標註器的基準核對正載、合理暫緩、等效替代與缺證 預標 clean、phase、contrast 未獲對應實測，無盲測、錯漏注入或逐案查詢回執。 【readbackProof codex】自動估計缺獨立基準，Team 六筆缺預期。",
           "baseline": "unknown",
           "source": null,
           "tests": [],
@@ -1885,7 +1887,7 @@
           "id": "#427 AC52.6",
           "case": "Codex 去識別逐例比對差異、重算統計與覆蓋率並核對唯讀證據",
           "verdict": "unknown",
-          "basis": "待同版雙 Host 實測。 待驗 Codex 去識別逐例比對差異、重算統計與覆蓋率並核對唯讀證據 預標 daily、phase、parallel、switch、contrast 未獲對應實測，無盲測、錯漏注入或逐案查詢回執。 【dispatchProof codex】35 calls 可去重，無標註差異、覆蓋率分母或唯讀前後快照。",
+          "basis": "待同版雙 Host 實測。 待驗 Codex 去識別逐例比對差異、重算統計與覆蓋率並核對唯讀證據 預標 daily、phase、parallel、switch、contrast 未獲對應實測，無盲測、錯漏注入或逐案查詢回執。 【dispatchProof codex】35 calls 可去重，無標註差異、覆蓋率分母或唯讀前後快照。 【readbackProof codex】兩模式一般檔案前後摘要相同，誤載零分母不可算，缺獨立重算。",
           "baseline": "unknown",
           "source": null,
           "tests": [],
@@ -1895,7 +1897,7 @@
           "id": "#427 AC52.7",
           "case": "Claude Code 乾淨 v1 無使用者標註實跑 Solo、Team 日常任務並以自然語言唯讀查詢",
           "verdict": "unknown",
-          "basis": "待同版雙 Host 實測。 待驗 Claude Code 乾淨 v1 無使用者標註實跑 Solo、Team 日常任務並以自然語言唯讀查詢 預標 clean、daily 未獲對應實測，無盲測、錯漏注入或逐案查詢回執。 【dispatchProof claude】有雙模式執行，非 clean、daily 盲測或唯讀查詢。",
+          "basis": "待同版雙 Host 實測。 待驗 Claude Code 乾淨 v1 無使用者標註實跑 Solo、Team 日常任務並以自然語言唯讀查詢 預標 clean、daily 未獲對應實測，無盲測、錯漏注入或逐案查詢回執。 【dispatchProof claude】有雙模式執行，非 clean、daily 盲測或唯讀查詢。 【readbackProof claude】兩模式腳本讀回成功，未驗無標註自然查詢。",
           "baseline": "unknown",
           "source": null,
           "tests": [],
@@ -1905,7 +1907,7 @@
           "id": "#427 AC52.8",
           "case": "Claude Code 實測跨階段補載、平行交接、續作及 Runtime 切換的逐例對帳",
           "verdict": "unknown",
-          "basis": "待同版雙 Host 實測。 待驗 Claude Code 實測跨階段補載、平行交接、續作及 Runtime 切換的逐例對帳 預標 phase、parallel、switch 未獲對應實測，無盲測、錯漏注入或逐案查詢回執。 【dispatchProof claude】可定位平行交接，無逐階段載入對照，不能以 worker resume 證明跨 Runtime 切換。",
+          "basis": "待同版雙 Host 實測。 待驗 Claude Code 實測跨階段補載、平行交接、續作及 Runtime 切換的逐例對帳 預標 phase、parallel、switch 未獲對應實測，無盲測、錯漏注入或逐案查詢回執。 【dispatchProof claude】可定位平行交接，無逐階段載入對照，不能以 worker resume 證明跨 Runtime 切換。 【readbackProof claude】可連原 call 與 phase，缺跨階段補載、平行交接及切換的盲測。",
           "baseline": "unknown",
           "source": null,
           "tests": [],
@@ -1915,7 +1917,7 @@
           "id": "#427 AC52.9",
           "case": "Claude Code 以未提供給標註器的基準核對正載、合理暫緩、等效替代與缺證",
           "verdict": "unknown",
-          "basis": "待同版雙 Host 實測。 待驗 Claude Code 以未提供給標註器的基準核對正載、合理暫緩、等效替代與缺證 預標 clean、phase、contrast 未獲對應實測，無盲測、錯漏注入或逐案查詢回執。",
+          "basis": "待同版雙 Host 實測。 待驗 Claude Code 以未提供給標註器的基準核對正載、合理暫緩、等效替代與缺證 預標 clean、phase、contrast 未獲對應實測，無盲測、錯漏注入或逐案查詢回執。 【readbackProof claude】自動估計缺獨立基準，Team 六筆缺預期。",
           "baseline": "unknown",
           "source": null,
           "tests": [],
@@ -1945,7 +1947,7 @@
           "id": "#427 AC52.12",
           "case": "Claude Code 去識別逐例比對差異、重算統計與覆蓋率並核對唯讀證據",
           "verdict": "unknown",
-          "basis": "待同版雙 Host 實測。 待驗 Claude Code 去識別逐例比對差異、重算統計與覆蓋率並核對唯讀證據 預標 daily、phase、parallel、switch、contrast 未獲對應實測，無盲測、錯漏注入或逐案查詢回執。 【dispatchProof claude】35 calls 可去重，無標註差異、覆蓋率分母或唯讀前後快照。",
+          "basis": "待同版雙 Host 實測。 待驗 Claude Code 去識別逐例比對差異、重算統計與覆蓋率並核對唯讀證據 預標 daily、phase、parallel、switch、contrast 未獲對應實測，無盲測、錯漏注入或逐案查詢回執。 【dispatchProof claude】35 calls 可去重，無標註差異、覆蓋率分母或唯讀前後快照。 【readbackProof claude】兩模式一般檔案前後摘要相同，誤載零分母不可算，缺獨立重算。Solo 首探無前摘要。",
           "baseline": "unknown",
           "source": null,
           "tests": [],
@@ -1956,9 +1958,10 @@
         "雙 Host 隔離實測，核對輸出與檔案",
         "src/skill-assessment.ts 與 query.mjs 只支持機制。427-contrast-b501.json 有實際偏差，無同版兩端獨立盲測及逐例重算。",
         "increment.pack 僅安裝及入口診斷，無盲測、錯漏注入或逐案查詢回執。",
-        "684cf5fb 後增量見 dispatchProof，同鍵對 dualWorkflow.runs。以本列 gap 為準。"
+        "684cf5fb 後增量見 dispatchProof，同鍵對 dualWorkflow.runs。以本列 gap 為準。",
+        "93e2327 後增量見 readbackProof，原始附件按同名起點定位。"
       ],
-      "gap": "乾淨同包雙 Host 補 Solo、Team、跨階段、平行、續作、Runtime 切換、獨立基準、錯漏注入、重算及唯讀前後快照。 新回執無盲測、錯漏注入或逐案查詢回執。",
+      "gap": "已收安裝腳本逐 Run 查詢及有限前後摘要。仍缺雙端無標註自然查詢、盲測、跨階段與切換、固定輸入錯漏注入及獨立重算。",
       "rowTests": []
     },
     {
@@ -2918,6 +2921,68 @@
           "493 developer 15:21:18.124 15:21:18.324 15:21:58.148 15:21:58.267 M notes.txt",
           "494 developer--2 15:21:18.128 15:21:18.337 15:21:41.004 15:21:58.374 A pair.txt"
         ]
+      }
+    }
+  },
+  "readbackProof": {
+    "version": "991ba4b",
+    "localSHA256": {
+      "427-treeproof-991.json": "de09e6997a265ae6f76b2bbb302b085f8b983fe7585f526ac7b80b57371842a2",
+      "427-context-readback-991.json": "0a83e75b62f378b4547d417902041f579408c4fc55db1db08b9827583f924afe"
+    },
+    "commands": "外層回報 python3 team991-treeproof.py、python3 team991-readreport.py 各 exit 0。第二附件內標 team991-readproof.py <fixture>，使用安裝版 query.mjs context --run <id>，四筆查詢各 exit 0。本次 Python 核兩檔及既有八檔 SHA、四 Run 與各 call，未執行附件。",
+    "scope": "兩檔 runs 同鍵對 dualWorkflow.runs、dispatchProof.runs。pre、installed、before、delivery.events 摘要與舊回執一致。why 為原 Host 公開理由，行號僅供定位，檔案時間不能證明授權、讀取或決策精確時點。以下增量優先於歷史快照。",
+    "trees": "兩端 trees.reviewSha 對原 Epic inspector 回執，#487–494 通過。reviewed、head 對 dualWorkflow 同鍵，兩端 reviewedTree = finalTree = 7c1dde43cb66437058861bfd32a98cb9f7f8faf7。僅比對外層回傳值。對 plan、dispatchProof.parallel 及最終 diff，符合 host/workflow/labels.json 的 5.4、5.10。991ba4b 至本工作樹 HEAD 的 src、skills、test 無差異。",
+    "query": "四組 before = after 僅涵蓋隔離 Data、Config、安裝 Skill 一般檔案路徑與內容，不含連結目標。Claude Solo 首探缺前摘要，只採下一次。35 個相異原 call 全部 hashMatch，lookupCoverage 31 reported、4 opaque，lookupCount 全零不能排除不可見後讀。各組 automatic-estimate 漏載 0/1、誤載 0/0 比率 null，兩 Team 各 6 missing expectations，未驗盲測。未重計 tokens 或推算節省。",
+    "coverage": "核原 pass 未見確認反證。AC4 有正向模式理由，6–8 有審查同樹，10–14、49–51 僅腳本讀回，不能外推自然語言、完整無副作用或獨立正確率。1–3、48、63–73 無新增問答、失敗修復、入口或程序證據。舊畫面、精確釋放與供應商原始用量缺證，不再索取。",
+    "runs": {
+      "codex-team": {
+        "why": "execute.events L36",
+        "readToolLines": [
+          6,
+          23,
+          25,
+          30
+        ],
+        "firstStart": "2026-12-26T15:18:46.287Z",
+        "calls": 15,
+        "automaticCoverage": 0.8064516129032258
+      },
+      "codex-solo": {
+        "why": "execute.events L24",
+        "readToolLines": [
+          6,
+          15,
+          16
+        ],
+        "firstStart": "2026-12-26T15:18:19.394Z",
+        "calls": 3,
+        "automaticCoverage": 1
+      },
+      "claude-team": {
+        "why": "detect.events L81",
+        "readToolLines": [
+          5,
+          27,
+          36,
+          43,
+          73
+        ],
+        "firstStart": "2026-12-26T15:05:39.468Z",
+        "calls": 15,
+        "automaticCoverage": 0.8909090909090909
+      },
+      "claude-solo": {
+        "why": "detect.events L66",
+        "readToolLines": [
+          5,
+          26,
+          36,
+          55
+        ],
+        "firstStart": "2026-12-26T15:04:37.006Z",
+        "calls": 2,
+        "automaticCoverage": 1
       }
     }
   }
