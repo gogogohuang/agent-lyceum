@@ -131,7 +131,9 @@ export function runtimeSkills(input: {
             return [];
           }
           if (selected) {
-            if (loaded.has(s.name)) preloaded = true;
+            // An explicit choice already delivered for this ability needs no automatic alternative.
+            if (loaded.has(s.name) || (!named && selectedHere.has(s.name) && input.explicit?.includes(s.name)))
+              preloaded = true;
             if (selectedHere.has(s.name)) covered.add(ability);
             return [];
           }

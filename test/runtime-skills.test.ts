@@ -302,3 +302,11 @@ it.each(["codex", "claude-code"])("does not infer test work from unrelated spec 
   }
   expect(choose(runtime, "Write regression specs").sources.map(s => s.id)).toContain("skill:regression-test");
 });
+it.each(["codex", "claude-code"])("respects an explicit choice among equivalent %s skills", runtime => {
+  const host = runtime === "codex" ? ".agents" : ".claude";
+  install(host, "alpha", "UNREQUESTED");
+  install(host, "beta", "REQUESTED");
+  const result = choose(runtime, undefined, ["beta"]);
+  expect(result.sources.map(s => s.id)).toEqual(["skill:beta"]);
+  expect(result.sources[0]?.required).toBe(true);
+});
