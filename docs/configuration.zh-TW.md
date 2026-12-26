@@ -1,36 +1,41 @@
 # 目錄結構
 
-**執行前請確認信任範圍。** Agent 和 reviewer 可能讀取其他專案與憑證，並將資料傳給模型供應商。只有接受此風險時，才在 home 的 `team.yaml` 頂層加入 `runtime_access: i-trust-this-host-and-providers-without-read-isolation`。未設定時拒絕啟動。使用獨立審查及本機模型轉送服務的 [macOS Solo](specs/37-trusted-environment.md) 可選 `require-read-isolation`。context roots 與 sharedMemory 僅用於選取輸入。 [#286](specs/37-trusted-environment.md)
+先在 Git 專案向 Lyceum Skill 提出任務。Skill 會確認授權並註冊專案。未隔離讀取權限時，Agent 及審查者可能讀取其他專案與憑證並傳給模型供應商。先確認可接受此風險。存取授權適用整個 Data，與 Team 授權分開。
 
-```
-~/agent-lyceum-config/
-├── team.yaml                         # 全域 agent 庫
-├── agents/<agent>/{AGENT.md, memory/}  # 全域人設 + 跨專案記憶
-├── calls/<call-id>/{task.md, log/, result.md}   # 每次 `call`（不屬於任何專案）一個資料夾，另有 .lock-<agent>
-└── projects/<project>/
-    ├── project.yaml                  # 團隊、repo 路徑、覆寫設定
-    ├── agents/<agent>/{AGENT.md?, memory/}   # 該成員可寫這個目錄；這裡的 AGENT.md 一旦存在，就是這個專案的人設，並取代全域那份
-    ├── shared/common/{COMMON.md, records/{decisions,lessons}/<id>.md, records/.archive/}   # 由 lead 寫；其他 agent 唯讀；每個決策／教訓一個檔（frontmatter：status、date、run?、supersedes?、title）；.archive 是 tidy 的輸出，不會放進 prompt
-    ├── locks/<run-id>.json           # 該 run 執行期間持有
-    ├── task-memory/<run-id>/{<agent>/, _shared/}   # 任務記憶：每次 run 獨立，不與其他任務共用；_shared 是 lead 為追加要求寫的交接筆記
-    └── runs/<run-id>/{task.md, log.jsonl, state.json, result.md, done-<n>.md, followups/<n>.md, snapshots/, agents/, mail/{inbox,outbox}/<agent>/}
+設定可省略。若設定 `AGENT_LYCEUM_CONFIG_HOME` 或 `AGENT_LYCEUM_DATA_HOME`，兩個根目錄仍須完全分離。
+
+```text
+~/.config/agent-lyceum/
+├── preferences.yaml
+├── agents/<agent>/AGENT.md
+├── projects/<project-id>/{project.yaml,agents/,skills/}
+├── skills/
+└── templates/
+
+~/.local/share/agent-lyceum/
+├── access.json
+├── projects/<project-id>/
+│   ├── registration.json
+│   ├── runs/<run-id>/
+│   ├── memory/
+│   ├── task-memory/
+│   ├── proposals/
+│   ├── shared/
+│   └── review-ledger.jsonl
+├── worktrees/
+└── logs/
 ```
 
-`team.yaml` 定義可重複使用的 agent；`project.yaml` 選擇團隊並覆寫欄位。物件會逐欄位合併，陣列（`can_message`）則整個取代。相對路徑以寫入該路徑的檔案所在資料夾為基準；允許使用 `~`。`dir`、`agent_md`、`memory.*` 也接受 `$VAR`／`${VAR}`（變數未設定會報錯），讓同步到多台電腦的同一份設定可寫成 `dir: ${WORK_ROOT}/web-app`；`sandbox.*` 路徑仍不展開變數。設定根目錄本身依序為 `--home`、`$AGENT_LYCEUM_HOME`、`~/agent-lyceum-config`。
+專案位置由註冊紀錄決定。內建角色優先選用專案 Persona，其次為全域 Persona，最後使用套件預設。自訂 `agents` 區塊會取代內建角色組合。若只想調整並行上限，可只設定下列欄位。
 
 ```yaml
-# project.yaml
-dir: ~/code/web-app
-team: { lead: lead }
-dispatcher: { max_rounds: 0, wake_timeout_sec: 600, retry: 2, strict: false, log_max_bytes: 8388608 }
-agents:
-  lead:      { resume: true, can_message: all, can_edit_agent_md: true }
-  fe-member: { runtime: codex, can_message: [lead] }
-  qa-member: { can_message: [lead] }
-  pm:        { can_message: [lead], allow_web: fetch }   # pm 可以搜尋並讀網頁；其他人沒有網路工具
+# projects/<project-id>/project.yaml
+dispatcher:
+  max_instances: 4
 ```
 
-Agent 欄位：`runtime`（`claude-code`|`codex`|`cursor`；若 `model` 可辨識則可省略：`opus`/`sonnet`/`haiku`/`claude-*` → Claude Code，`gpt-*`/`o3`/`*codex*` → Codex，`grok-*` → Cursor；優先順序：專案 runtime > 專案 model > 全域 runtime > 全域 model）、`model`、`effort`（Claude Code：`low`|`medium`|`high`|`xhigh`|`max`，經 `--effort`；Codex：`minimal`|`low`|`medium`|`high`|`xhigh`，經 `model_reasoning_effort`；Cursor：**不支援** — 不要設 `effort`；Claude Code 與 Codex 未設則用 CLI 預設）、`agent_md`、`memory.global` / `memory.project`、`resume`（同一封信的 retry／redo 可載回 session；預設只有 lead）、`resume_across_mail`（新信接回該 agent 的 session；預設 `true`，見[跨信件接回與喚醒上限](#跨信件接回與喚醒上限)）、`can_message`（`all` 或清單；預設 `[lead]`，lead 預設 `all`）、`can_edit_agent_md`（預設只有 lead；成員仍可寫自己的 `agents/<name>/AGENT.md`，這不會開放改別人的人設或 repo 指令檔）、`can_ask_user`（可用 `type: ask` 信件向你提問並暫停 run 等待回答；預設只有 lead）、`allow_web`（`none`|`search`|`fetch`：agent 可以使用多少網路，不設就是不開；見下方「網路存取」）、`allow_mcp`（完整 MCP 工具名稱清單，如 `mcp__<server>__<tool>`，僅 Claude Code；agent 以 `dontAsk` 模式執行，已連線 server 的工具未列入就會被拒；不支援萬用字元，寫入類工具請不要放），`sandbox`（`write`、`network`、`local_binding`、`unix_sockets`：以 agent 為單位的 sandbox 放寬，不設就全關；見 [Sandbox 放寬](#sandbox-放寬)）、`ship`（`true` 或 `{ verify?, timeout_sec? }`：Claude Code、Codex **與** Cursor 喚醒時寫入 ship session，並在 prompt 給出 `agent-lyceum ship` CLI；預設關閉；見 [Ship](#ship測試過才留下的編輯)）。
+
+Agent 欄位：`runtime`（`claude-code`|`codex`|`cursor`；若 `model` 可辨識則可省略：`opus`/`sonnet`/`haiku`/`claude-*` → Claude Code，`gpt-*`/`o3`/`*codex*` → Codex，`grok-*` → Cursor；優先順序：專案 runtime > 專案 model > 全域 runtime > 全域 model）、`model`、`effort`（Claude Code：`low`|`medium`|`high`|`xhigh`|`max`，經 `--effort`；Codex：`minimal`|`low`|`medium`|`high`|`xhigh`，經 `model_reasoning_effort`；Cursor：**不支援** — 不要設 `effort`；Claude Code 與 Codex 未設則用 CLI 預設）、`agent_md`、`memory.global` / `memory.project`、`resume`（同一封信的 retry／redo 可載回 session；預設只有 lead）、`resume_across_mail`（新信接回該 agent 的 session；預設 `true`，見[跨信件接回與喚醒上限](#跨信件接回與喚醒上限)）、`can_message`（`all` 或清單；預設 `[lead]`，lead 預設 `all`）、`can_edit_agent_md`（預設只有 lead；成員仍可寫自己的 `agents/<name>/AGENT.md`，這不會開放改別人的人設或 repo 指令檔）、`can_ask_user`（可用 `type: ask` 信件向你提問並暫停 run 等待回答；預設只有 lead）、`allow_web`（`none`|`search`|`fetch`：agent 可以使用多少網路，不設就是不開；見下方「網路存取」）、`allow_mcp`（完整 MCP 工具名稱清單，如 `mcp__<server>__<tool>`，僅 Claude Code；agent 以 `dontAsk` 模式執行，已連線 server 的工具未列入就會被拒；不支援萬用字元，寫入類工具請不要放），`sandbox`（`write`、`network`、`local_binding`、`unix_sockets`：以 agent 為單位的 sandbox 放寬，不設就全關；見 [Sandbox 放寬](#sandbox-放寬)）、`ship`（`true` 或 `{ verify?, timeout_sec? }`：Claude Code、Codex **與** Cursor 喚醒時寫入 ship session，並在 prompt 給出 `internal ship` CLI；預設關閉；見 [Ship](#ship測試過才留下的編輯)）。
 
 `doctor` 檢查的規則：至少 2 個 agent（lead 加一位成員；範本預設是三位）、lead 在 agent 清單內、每個 agent 都有 runtime（明設或由 `model` 推斷）且 `AGENT.md` 存在、`effort` 對該 runtime 合法（若 `runtime` 與可辨識的 `model` 矛盾則警告）、`can_message` 的目標存在，以及記憶資料夾互不重疊。零設定並行變更中移除的設定（見[升級](upgrading-run-v2.md)）仍可載入，只會產生警告。
 
@@ -39,7 +44,7 @@ Agent 欄位：`runtime`（`claude-code`|`codex`|`cursor`；若 `model` 可辨�
 使用 Cursor CLI 二進位 `agent`，搭配 **grok-\*** 模型（需可使用 Grok 的 Cursor 帳號）。明設 `runtime: cursor` 時必須明設 grok 模型；`inferRuntime` 會把可辨識的 `grok-*` `model` 對應到 Cursor。
 
 ```yaml
-# project.yaml（或 team.yaml）
+# project.yaml（或 preferences.yaml）
 agents:
   grok-reviewer: { runtime: cursor, model: grok-4.7 }
 ```
@@ -57,21 +62,21 @@ solo:
   default_agent: fe-member
 ```
 
-`run` 由 fe-member 單獨執行，`run --agent NAME` 改由指定成員執行，`run --team` 則由原 lead 協調完整團隊。省略此設定可恢復多人預設 Team。`resume` 沿用原模式與執行者。兩種 Solo 入口共用 `solo.pipeline`。若明確設定 `verify.cross_runtime: true` 且未啟用 pipeline，有變更的 Solo 交付會等待獨立審查。
+明確指定模式時，請直接向 Skill 說明。混合依賴的 Epic 可優先選 Team，即使已設定 Solo 預設。
 
 ## 單一 Agent 專案
 
-在 `project.yaml` 的 `agents` 只列一個 Agent，並讓 `team.lead` 指向同一個名稱。以下範例沿用 `agent-lyceum init` 在全域 Agent Library 建立的 `fe-member` Runtime 與 Persona。
+若自行設定單一角色，請指定該角色為 lead。
 
 ```yaml
-dir: /path/to/repo
+
 team:
   lead: fe-member
 agents:
   fe-member: {}
 ```
 
-`agent-lyceum run -p <project> "<task>"` 會自動啟動 Solo Run。該 Agent 負責任務，沿用既有的 Run 工作區、Context 與 Memory，可在工作區修改檔案並提出 proposals。它送出的 `done` 仍須通過完成契約及設定的驗證指令。Dispatcher 會保存 Solo 執行者供 `resume` 和 `status --json` 使用。多成員專案若未指定預設執行者，會走 Team Run，也可以用 `run --agent <name>` 指定單一成員。若專案縮減為單一成員，須先恢復團隊設定，才能繼續原本的 Team Run。
+請向 Skill 提出 Solo 任務。若政策要求跨 Runtime 審查，仍須具備獨立審查者。
 
 單成員專案若要求獨立審查，請明確設定 `verify.cross_runtime: true`。若交付包含 repo 變更，即使驗證指令全數通過，仍會回報 `partial`，等待對交付版本進行獨立唯讀審查。若無法檢查 repo，會視同有變更。沒有 repo 變更的交付可以完成。不需要獨立審查的 Solo 任務可以省略此欄位。
 
@@ -83,18 +88,12 @@ reviewers:
     model: gpt-5   # 實作者跑在 codex 時改用 runtime: claude-code
 ```
 
-`review submit` 依序查 `reviewers:`、`agents:`、global `team.yaml`；run 不會喚醒 `reviewers:` 的項目。
+`review submit` 依序查 `reviewers:`、`agents:`、global `preferences.yaml`；run 不會喚醒 `reviewers:` 的項目。
 
 ### 各 runtime 共用一個 Skill 目錄
 
-Codex 從 `.agents/skills` 讀取專案 Skill，Claude Code 只從 `.claude/skills` 讀取。把 Skill 放在 `.agents/skills`，再 commit 一個連結，就只需要維護一份（run 在 git worktree 裡工作，裡面只有已 commit 的檔案）：
+使用內建 Skill 無須設定關聯。自訂 Skill 可放在 Config 的 `projects/<project-id>/skills/<name>/SKILL.md` 或 `skills/<name>/SKILL.md`。執行時依任務與權限選擇，無需在兩端建立符號連結。
 
-```sh
-mkdir -p .claude && ln -s ../.agents/skills .claude/skills
-git add .agents/skills .claude/skills
-```
-
-repo 已經有 `.claude/skills` 目錄時，先把內容搬到 `.agents/skills`，否則 `ln -s` 會把連結建在那個目錄裡面。Windows 上 git 的 symlink 需要另外設定，尚未測試。
 
 ## Solo pipeline
 
@@ -119,9 +118,8 @@ solo:
 為 `investigate`、`fix`、`feature`、`refactor` 各寫一份 `PLAYBOOK.md`。優先讀取 `projects/<project>/playbooks/<name>/PLAYBOOK.md`，其次是 `<home>/playbooks/<name>/PLAYBOOK.md`。用自然語言說明選擇依據，例如「修復回歸時，優先選熟悉該模組的 persona，搜尋失敗案例和測試技能。小範圍修改優先用 low。」缺少任何一份就不呼叫模型，記為 `unclassified`。
 
 - 開啟後，只有一個 Agent 且 `verify.cross_runtime: true` 的專案不再因等待審查而以 `partial` 結束：run 以 `completed` 結束，再由 pipeline 審查，所以請看 `review`（`pass`、`exhausted`、`fail`、`skipped`）與 `needs_human_review`，不要只信 `completed`。細節見 [Solo pipeline](commands.zh-TW.md#solo-pipeline)。
-- **升級順序。** 不認得 `solo.pipeline` 的 agent-lyceum 版本會拒絕這個檔案（`Unrecognized key`）。先把每個執行 CLI 的地方升級，再改 `project.yaml`。key 存在時 `doctor` 會印出提醒。
 - persona 選取可用選用的 `agents/<name>/persona.yaml`（`scope`、`keywords`、`skills`）。關鍵字清單要短，因為分數是任務裡找到的關鍵字比例。
-- Skill 是 `projects/<name>/skills/` 或 `<home>/skills/` 底下含 `SKILL.md` 的資料夾；任務檔（front matter 的 `skills: [a, b]`）或 persona（`persona.yaml` 的 `skills`）用名稱指定。見 [commands.zh-TW.md](commands.zh-TW.md#solo-pipeline)。
+- Skill 是 `projects/<name>/skills/` 或 `<Config>/skills/` 底下含 `SKILL.md` 的資料夾；任務檔（front matter 的 `skills: [a, b]`）或 persona（`persona.yaml` 的 `skills`）用名稱指定。見 [commands.zh-TW.md](commands.zh-TW.md#solo-pipeline)。
 
 ## 平行實例
 
@@ -170,7 +168,7 @@ dispatcher:
 以 agent 為單位、需明確開啟的 OS sandbox 放寬。預設全關；沒寫 `sandbox` 的 agent 拿到的設定與以前完全相同。設計見 [spec 25](specs/25-sandbox-allowances.md)。spec 25 已在 0.28.0 實作；標「未驗證」的端到端效果尚未實測。
 
 ```yaml
-# project.yaml（或 team.yaml）
+# project.yaml（或 preferences.yaml）
 agents:
   fe-member:
     sandbox:
@@ -180,7 +178,7 @@ agents:
       unix_sockets: [/private/tmp/tsx-501]   # 此路徑下的 Unix socket（bind 與 connect）
 ```
 
-四個鍵都可省略；`[]` 與 `false` 等同不寫。`sandbox` 底下的未知鍵是設定錯誤。`project.yaml` 的 `sandbox` 整個取代 `team.yaml` 的，不逐鍵合併，所以專案可以收窄團隊檔允許的範圍。lead 與其他 agent 同樣處理。
+四個鍵都可省略；`[]` 與 `false` 等同不寫。`sandbox` 底下的未知鍵是設定錯誤。`project.yaml` 的 `sandbox` 整個取代 `preferences.yaml` 的，不逐鍵合併，所以專案可以收窄團隊檔允許的範圍。lead 與其他 agent 同樣處理。
 
 **路徑規則**（`write` 與 `unix_sockets`）：
 
@@ -215,7 +213,7 @@ agents:
 
 ## Ship（測試過才留下的編輯）
 
-單一 agent 在 wake 內透過 **本套件 CLI**（`agent-lyceum ship`，不是 Turnpack／外部 MCP）一次套用多檔 search/replace、跑 verify，失敗則逐 byte 還原。Claude Code、Codex 與 Cursor 共用同一入口。不改 mail／dispatcher／`done` 契約；與專案層 `verify`（lead `done` 後）互補。設計見 [spec](superpowers/specs/2026-11-15-agent-ship-design.md)。
+單一 agent 在 wake 內透過 **本套件 CLI**（`internal ship`，不是 Turnpack／外部 MCP）一次套用多檔 search/replace、跑 verify，失敗則逐 byte 還原。Claude Code、Codex 與 Cursor 共用同一入口。不改 mail／dispatcher／`done` 契約；與專案層 `verify`（lead `done` 後）互補。設計見 [spec](superpowers/specs/2026-11-15-agent-ship-design.md)。
 
 ```yaml
 # project.yaml
@@ -243,7 +241,7 @@ agents:
 寫在哪裡，優先順序由高到低：
 
 1. `project.yaml` 的 `agents.<name>.fallback`；
-2. `team.yaml` 中該 agent 的 `fallback`；
+2. `preferences.yaml` 中該 agent 的 `fallback`；
 3. `project.yaml` 的 `dispatcher.fallback`，由沒有自己清單的所有 agent 共用；
 4. 都沒有：該 agent 沒有備用模型。
 
@@ -276,7 +274,7 @@ agents:
 agent 的 `model` 可以是「上限」而不是固定選擇：lead 在 task 上標 `tier: low|mid|high`，dispatcher 就用同一 runtime 上較便宜的模型喚醒成員，絕不超過它的 `model`。tier 如何選擇與套用見[每個 task 的模型分級](how-it-works.zh-TW.md#每個-task-的模型分級)。（spec 24.1）
 
 ```yaml
-# team.yaml（全域）或 projects/<name>/project.yaml
+# preferences.yaml（全域）或 projects/<name>/project.yaml
 model_tiers:
   claude-code: [claude-haiku-5-5, claude-sonnet-5-5, claude-opus-5-5]   # 低 → 高
   codex: [gpt-6.1-mini, gpt-6.1-sol]
@@ -286,7 +284,7 @@ agents:
   cli-reviewer:  { model: gpt-6.1-sol }        # 可用：gpt-6.1-mini、gpt-6.1-sol
 ```
 
-- **寫在哪、如何合併：** `model_tiers` 是頂層鍵，每個 runtime（`claude-code`、`codex`）一條清單，由低到高排列；`team.yaml` 與 `project.yaml` 都可寫。同一 runtime 以 project 整條取代 team；在 `project.yaml` 寫 `model_tiers: { codex: [] }` 即在該專案關掉 Codex 階梯。（24.2 D-01、24.3）
+- **寫在哪、如何合併：** `model_tiers` 是頂層鍵，每個 runtime（`claude-code`、`codex`）一條清單，由低到高排列；`preferences.yaml` 與 `project.yaml` 都可寫。同一 runtime 以 project 整條取代 team；在 `project.yaml` 寫 `model_tiers: { codex: [] }` 即在該專案關掉 Codex 階梯。（24.2 D-01、24.3）
 - **`model` 是上限：** agent 可用階梯上從最低到它的 `model`（含）的項目，更高的永遠不用。`model` 必須在它所屬 runtime 的階梯上。沒寫 `model`、或 `model` 就是最低項的 agent 沒有可降的，照舊運作。（D-02、24.3.3）
 - **runtime 互不影響：** agent 只在自己 runtime 的階梯上移動；與被審者在不同 runtime 的 reviewer 不受影響，tier 不會換 runtime。`effort` 不分級：每個 tier 都用 agent 自己的設定。（24.1、D-09）
 - **對應：** 可用項目 `A` 共 `n` 項（由低到高，`A[n-1]` 為上限）：`low` = `A[0]`、`high` = `A[n-1]`、`mid` = `A[floor(n/2)]`，所以 `n` 為偶數時 `mid` 取偏高者。（D-03、24.4）
@@ -310,7 +308,6 @@ agents:
 
 `doctor --resolved` 會列出 `model_tiers.<runtime>` 與它的來源檔，以及 `agents.<name>.model_tiers`（該 agent 可用的項目）；沒設階梯時兩行都不出現。（24.9）
 
-**混用版本：** 舊版程式會拒絕載入含 `model_tiers` 的 `team.yaml` 或 `project.yaml`；見[降級（改用舊版）](../README.zh-TW.md#降級改用舊版)。（24.3.2、24.13 R-4）
 
 **Lead 指引：** 至少一個成員能低於自己的 `model` 時，harness 會在 lead 的系統提示加 `## Task tiers` 段落；沒有階梯時提示不變。續接的 Claude lead 可能保留舊系統提示，run 中途新增階梯時它可能看不到（未驗證）。（24.10）
 
@@ -319,7 +316,7 @@ agents:
 所有 tidy 喚醒都不用 agent 自己的 `model`、tier 階梯與 fallback：`tidy`（含 web 按鈕）、proposals review、from-pr、`run --tidy`。它們改用 `tidy` 設定，每個欄位都可省略：
 
 ```yaml
-# team.yaml（全域）或 projects/<name>/project.yaml；project.yaml 逐欄位優先
+# preferences.yaml（全域）或 projects/<name>/project.yaml；project.yaml 逐欄位優先
 tidy:
   runtime: claude-code        # 預設：該 agent 自己的 runtime
   model: claude-sonnet-5-5    # 預設：該 runtime 的 CLI 預設 model
@@ -350,7 +347,7 @@ verify:
 - **`commands[].name`：** 小寫字母、數字、`-`，清單內不可重複。用於 log 檔名與訊息。
 - **`commands[].run`：** 單一字串，用 `sh -c` 執行（僅 macOS／Linux）。
 - **`commands[].timeout_sec`：** 整數 1–7200，預設 600。逾時會停止該指令的 process group（先 SIGTERM，再 SIGKILL），並算作失敗。
-- `verify` 或指令下出現其他鍵，載入失敗並指出鍵名。只有你能寫 `project.yaml`；`team.yaml` 不接受 `verify`。
+- `verify` 或指令下出現其他鍵，載入失敗並指出鍵名。只有你能寫 `project.yaml`；`preferences.yaml` 不接受 `verify`。
 - `project.yaml` 在 run 啟動時讀取；run 進行中改 `verify` 不影響該 run。
 
 **安全：開啟前請先讀這一段。** 這些指令在 **agent 的 sandbox 之外，以你的權限與未過濾的環境變數**執行（dispatcher 的環境原樣傳下去），而且執行的是 agent 寫的程式：`npm test` 會執行任何成員剛改過的測試與 build 腳本。你的帳號能做的事，這些程式都能做，包括改寫 `project.yaml`（含 `verify` 本身）與 `runs/`。後果：
@@ -372,7 +369,6 @@ verify:
 
 只有設了 `verify` 時，`doctor` 才會印出一則 `verify` 警告，列出每條指令、逾時與退回上限。`status`（文字）多一行最近一次驗證；`status --json` 不變。
 
-**混用版本：** 舊版程式會拒絕載入含 `verify` 的 `project.yaml`（載入錯誤，「Unrecognized key」），與 `model_tiers` 相同；見[降級（改用舊版）](../README.zh-TW.md#降級改用舊版)。（spec 27.4）
 
 ## 節省 token
 
@@ -390,10 +386,10 @@ lead 的 prompt 有只給 lead 的 `## Keeping wake-ups few` 段落。摘要如�
 
 ### 各角色的模型選擇
 
-模型寫在你自己的 `team.yaml` 或 `project.yaml`；repo 不會改你的設定。別名 `opus`、`sonnet`、`haiku` 都接受並推斷為 `claude-code` runtime（`src/schema.ts` 的 `inferRuntime`）。別名由 Claude CLI 解析成實際模型，結果取決於你的供應商與 CLI 版本（在 Anthropic API 上 `haiku` 是 Haiku 5.5，即 `claude-haiku-5-5`；見 [Model aliases](https://code.claude.com/docs/en/model-config#model-aliases)）；需要固定模型時請寫完整 model ID。
+模型寫在你自己的 `preferences.yaml` 或 `project.yaml`；repo 不會改你的設定。別名 `opus`、`sonnet`、`haiku` 都接受並推斷為 `claude-code` runtime（`src/schema.ts` 的 `inferRuntime`）。別名由 Claude CLI 解析成實際模型，結果取決於你的供應商與 CLI 版本（在 Anthropic API 上 `haiku` 是 Haiku 5.5，即 `claude-haiku-5-5`；見 [Model aliases](https://code.claude.com/docs/en/model-config#model-aliases)）；需要固定模型時請寫完整 model ID。
 
 ```yaml
-# team.yaml（或 project.yaml 的 agents:）
+# preferences.yaml（或 project.yaml 的 agents:）
 agents:
   tech-lead:      { runtime: claude-code, model: opus }
   cli-architect:  { runtime: claude-code, model: opus }
@@ -420,7 +416,7 @@ Codex：reviewer 放在另一個 runtime（`codex`），搜尋與實作用 Claud
 
 ### 跨信件接回與喚醒上限
 
-`agents.<name>.resume_across_mail`（預設 `true`，寫在 `team.yaml` 或 `project.yaml`，專案優先）讓下一封信接回該 agent 的 session，不另開新的。每次喚醒仍是新的 process。
+`agents.<name>.resume_across_mail`（預設 `true`，寫在 `preferences.yaml` 或 `project.yaml`，專案優先）讓下一封信接回該 agent 的 session，不另開新的。每次喚醒仍是新的 process。
 
 - **適用對象：** lead（含 solo run 的 agent），以及派工可修改 repo 的成員，runtime 限 Claude Code 與 Codex。審查或其他 `read_only` 派工、reviewer 角色、隔離 run 與 Cursor 一律開新 session。
 - **與 `resume` 分開：** `resume` 只決定同一封信的 retry／redo 能否載入 session。`resume: false` 不會關掉 `resume_across_mail`。
@@ -437,15 +433,7 @@ Codex：reviewer 放在另一個 runtime（`codex`），搜尋與實作用 Claud
 它不是 token 或金額預算，也不保證花費上限：每次喚醒的成本隨模型、重試、輸出長度與 cache 命中而不同。上面約 300k token 的數字是單一使用者的量測，不是 benchmark。
 
 - 到達上限時 run 以 `partial` 結束（「Stopped at the round limit before the lead sent done.」，`src/run-outcome.ts`），[`resume`](commands.zh-TW.md#resume) 會拒絕接續，直到你用 `--max-rounds` 給這個 run 更高的總輪數（`src/cli.ts`）。重開之後，上限從重開時起算；見同一頁的 `resume`。
-- **長任務：** `max_rounds` 維持一般 run 需要的值，個別 run 的上限在指令列指定，不必改全專案共用的 `project.yaml`：
-
-  ```sh
-  agent-lyceum run --task-file big.md --max-rounds 120 --reason "前端改版"
-  agent-lyceum resume <run> --max-rounds 168 --reason "rate limit 用掉 23 輪"   # 停在 120/120：接續到總共 168 輪
-  agent-lyceum resume <run> "追加要求" --max-rounds 40                           # 重開：從這裡起算 40 輪
-  ```
-
-  覆寫對目前這個要求有效，包含審查退回後的自動修正與之後的 resume。下一次追加要求若沒帶這個選項，就改回用專案的 `max_rounds`。覆寫值、理由與當時的專案值會記在 `state.json`（`max_rounds_overrides`）、`log.jsonl`（`max_rounds_override`）和 `eval-snapshot.json`（run 有這個檔案時）。`status` 顯示 `95/168（run 覆寫）`。用沒有這個選項的舊版 agent-lyceum 接續時，會忽略覆寫並套用 `project.yaml`。
+- 長任務可請 Skill 使用原 Run ID 接續，並說明調整上限的原因。
 - 預設是 `0`，代表不限（`src/schema.ts`；驗證為不小於 0 的整數）。
 
 ### 未做

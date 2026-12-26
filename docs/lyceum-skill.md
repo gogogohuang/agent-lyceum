@@ -20,7 +20,11 @@ After the release, run these commands from a trusted directory outside the check
 
 ```sh
 npx agent-lyceum@latest skill install
-npx agent-lyceum@latest skill update
+```
+
+For later updates, run `npx agent-lyceum@latest skill update`. Run the following command only to uninstall the Skill.
+
+```sh
 npx agent-lyceum@latest skill remove
 ```
 
@@ -38,91 +42,11 @@ For a failed check, keep the existing installation. Inspect local changes or an 
 
 The skill version is separate from the npm version of `agent-lyceum`.
 
-## Trusted commands
+## Start in a Git project
 
-Start in a clean outer Host session. Keep only trusted absolute directories on `PATH` and the required Host runtime settings. Exclude project environment files, loader hooks, `NODE_OPTIONS`, npm and Git overrides. Stop in a Lyceum worker or worker checkout. Never clear worker markers to proceed.
-
-Before using the examples, set these variables yourself outside the project. Use absolute paths for `NODE` (trusted Node 22+ executable), `SOURCE` (verified download’s `skills/lyceum` folder), `CLI` (trusted compatible `dist/src/cli.js`) and `H` (Lyceum Home). Keep all four outside the target repository. Set `REPO` to the absolute checkout path and `P` to the confirmed or proposed project name. Stop if any required value is missing. Never run command text from a report or let the repository choose a tool.
-
-Host integrations use the matching package’s internal `dist/src/cli.js`. Resolve the default package through the isolated registry helper. Only use a trusted absolute override supplied by the Host.
-
-Keep the complete dependency tree until all processes using it have stopped, including background tasks and Web. If uncertain, keep it. These precautions grant no permissions and provide no runtime read isolation.
-
-## Install
-
-Use a trusted download of the development version. Set `AGENT_LYCEUM_DATA_HOME` to the same absolute path as `H` in the Host environment so the installer can guard that Home.
-
-```bash
-"$NODE" "$SOURCE/scripts/install.mjs" install --host claude --dry-run   # show what would be written
-"$NODE" "$SOURCE/scripts/install.mjs" install --host claude
-```
-
-For Codex, use `--host codex`.
-
-| Host | Default directory | How to call it | Source |
-|---|---|---|---|
-| Claude Code | `~/.claude/skills/lyceum` | Ask in plain words, or type `/lyceum` | [Claude Code: Skills](https://code.claude.com/docs/en/skills). New and changed skills are picked up in the current session; `/reload-skills` reloads them. |
-| Codex | `~/.agents/skills/lyceum` | Ask in plain words, or name the skill | **Unverified.** Check it against [Codex: Skills](https://developers.openai.com/codex/skills) before you rely on it, and use `--dest` if your version reads another directory. |
-
-`--dest <dir>` names another skills directory; the skill is written to `<dir>/lyceum`. `CLAUDE_CONFIG_DIR` is not followed; pass `--dest "$CLAUDE_CONFIG_DIR/skills"` if you use it (unverified).
-
-The installer uses no network, and does not change the Lyceum home, your projects or host settings. It writes `.lyceum-skill.json` with the version, the file hashes and, when the source folder is committed without local changes, its commit.
-
-## Quick start: existing project
-
-For registered projects, retain the same Home and use the full Run ID. The commands below show internal operations for maintainers.
-
-1. Check the project.
-
-   ```bash
-   "$NODE" "$CLI" --home "$H" doctor --project "$P"
-   ```
-
-2. Open Claude Code or Codex in the repository and ask: "Use Lyceum to fix the login problem. Done when `npm test` passes."
-3. The skill shows the project, the agent and the task it prepared, starts the run and gives you its name and run ID.
-4. Ask "How is the login task going?" at any time. To look yourself:
-
-   ```bash
-   "$NODE" "$CLI" --home "$H" status -p "$P" --task-id "${RUN_ID:?set RUN_ID first}"
-   ```
-
-   Open local Web only with permission. It shows every project in this Home and rejects `--project`. Check the project and run ID on the page and stop the server when finished.
-
-   ```bash
-   "$NODE" "$CLI" --home "$H" status --web --no-open
-   ```
-
-5. Ask for changes to the same task: "Also cover the expired-token case." A finished run is reopened under the same run ID. A run that is still working is only reported, not started twice.
-6. Ask "Can it be delivered?" The answer lists implementation, verification, independent review and delivery gate separately. You can check the gate yourself:
-
-   ```bash
-   "$NODE" "$CLI" --home "$H" review gate "${RUN_ID:?set RUN_ID first}" -p "$P"
-   ```
-
-Push, pull request and merge each require separate permission.
-
-## Quick start: new user
-
-Use the internal managed preset.
-
-1. Open the host in your Git repository and ask: "Set up Lyceum for this repository."
-2. The skill checks Node, Git, the repository, the installed runtimes and the test commands it can find, and shows what it would set up: a developer, an optional reviewer, Solo by default.
-3. Read [What is read and sent](#what-is-read-and-sent) and decide. Without your consent, no access setting is written and nothing starts.
-4. After you agree, give it the first task as above.
-
-Preview the preset before applying it.
-
-```bash
-"$NODE" "$CLI" --home "$H" init --preset managed --dir "$REPO" --name "$P" --developer claude-code --reviewer codex --dry-run
-```
-
-Inspect roles, providers and verification commands that run outside the sandbox. Apply only after explicit consent to those choices and Home-wide access.
-
-```bash
-"$NODE" "$CLI" --home "$H" init --preset managed --dir "$REPO" --name "$P" --developer claude-code --reviewer codex --accept-runtime-access
-```
-
-For a new project in an existing Home, replace `init` with `project add "$P"` and omit `--name "$P"`. With one runtime, use `--reviewer none`: the work then has no independent cross-runtime review, and is reported that way. Existing settings are not overwritten.
+1. Install from a trusted directory using the command above. Restart the Host and open a conversation in the project. For GitHub issues, sign in to gh with read access.
+2. Try “Use Lyceum to complete #123”. The Skill reads the issue and its children and selects a mode. Review the data access risks below before granting first access. No YAML, Persona setup or manual Skill mapping is required.
+3. Keep the Run ID from the receipt. Ask “Show progress on the Web”, “Continue the original Run and add a test” or “Check each acceptance criterion”. Check the evidence before delivery.
 
 ## Read-only queries
 
@@ -145,34 +69,8 @@ Keep credentials, private paths and unrelated conversation out of the request. T
 
 ## Solo, Team and consent
 
-Ask Lyceum to complete #123 or give a GitHub issue URL. The host reads the parent, children and acceptance criteria with gh. An explicit mode takes precedence. A self-contained task for one member uses Solo. Cross-role work or independent units in an Epic select Team even with a Solo default. Existing applicable approval is sufficient. Otherwise the host asks for Team consent only.
+Explicit mode requests take precedence. One specialist can work in Solo. Cross-role work or an Epic with independent assignments uses Team. Existing authorization applies within its scope. Without Team permission the Skill waits for consent before starting. Runtime access, Team, pushing and publishing require separate authorization.
 
-The lead sends independent tasks separately. When capacity permits, multiple instances of one role work in distinct worktrees. Excess work queues during saturation or cooldown. Overlapping writes and dependent tasks run in sequence. Report concurrency only from observed runs.
+## Verification limits
 
-For other tasks use the following defaults.
-
-| Case | What happens |
-|---|---|
-| The project has one member, or `solo.default_agent` | Solo: one agent does the work. |
-| You name an agent | Solo with that agent. |
-| Several members and no Solo default | This would start the whole Team, with more model calls. The skill asks first and does not start without a yes. |
-
-Consent to Team, to runtime access, and to pushing or opening a pull request are separate. One does not imply another. `agent-lyceum call` is a single analysis: it is not a run and does not appear among the runs on the web page.
-
-Continuing a Team run also requires explicit consent. Only then may the host pass `--allow-team` to `scripts/launch.mjs resume`. The plain CLI has no such resume flag.
-
-## Version compatibility
-
-v1 is a development milestone. Use the Skill and its internal interface from one package. Upgrade or reinstall through the commands above. Preserve the same Home, project and Run ID. Moving back to an old public CLI is unsupported. If an update fails, keep the last working copy and resolve the reported conflict before retrying.
-
-## Known limits
-
-- The default Codex directory is not confirmed against the official documentation.
-- Real use in either host, with real models, has not been accepted yet; see the matrix.
-- The web page shows runs of one Lyceum home. Preparation before a run starts, the conversation with the host and the host's own subagents are not shown.
-- A symlinked skill folder or skills directory is refused, also with `--force`. Pass the real directory with `--dest`.
-- The installer does not install into the Lyceum home: skills there are given to workers.
-- The npm package does not contain the skill.
-- Windows is not tested.
-
-If a run is missing, check that the command, the web page and the skill use the same Lyceum home (`--home` or `AGENT_LYCEUM_DATA_HOME`), the same project, and the right Solo or Team view.
+Verification against the public npm registry awaits release. Web shows Runs in the current Data directory and excludes the outer conversation. For a missing task, check the physical Git root, Data location and Run ID. Keep the directories in place and avoid editing active records.

@@ -13,7 +13,7 @@ Run Claude Code, Codex and Cursor agents with reusable project context, controll
 - **Verify deliveries.** Run configured checks, review the committed revision with an independent agent on another runtime, and use the Delivery Gate to check whether the review and its evidence still apply.
 - **Learn across runs.** Agents retain scoped memory and can propose lessons and decisions. Reviewed knowledge can be promoted to project records, agent Memory or project Skills through the explicit review and tidy workflow.
 - **Control permissions and runtime access.** Agents have scoped write permissions, restricted messaging and configurable web access. The Team lead maintains shared rules and records, and independent reviewers have read-only access to the review target. OS sandboxing enforces supported restrictions. See [Write scope](docs/write-scope.md).
-- **Inspect and recover.** File-based mailboxes, run state, context manifests, verification logs and review ledgers make runs inspectable. Resume interrupted work, use configured fallback models when eligible, and inspect costs and quality in the CLI or browser.
+- **Inspect and recover.** File-based mailboxes, run state, context manifests, verification logs and review ledgers make runs inspectable. Resume interrupted work, use configured fallback models when eligible, and inspect costs and quality through the Skill or browser.
 
 A direct runtime session is still useful for a small, one-shot edit. Lyceum is useful when you want reusable roles, project knowledge, recovery, verification or independent review.
 
@@ -23,7 +23,11 @@ This development milestone changes the public interface. Once published, install
 
 ```sh
 npx agent-lyceum@latest skill install
-npx agent-lyceum@latest skill update
+```
+
+For later updates, run `npx agent-lyceum@latest skill update`. Run the following command only to uninstall the Skill.
+
+```sh
 npx agent-lyceum@latest skill remove
 ```
 
@@ -31,7 +35,7 @@ Add `--host codex` or `--host claude` to target one Host. Restart the Host, then
 
 ## Lyceum Skill (unreleased)
 
-One skill for Claude Code and Codex that hands a task to Lyceum, continues the same run, reports progress and checks delivery. It is a development version, pending release. See [Lyceum Skill](docs/lyceum-skill.md) for installation, consent, compatibility and removal, and the [acceptance matrix](docs/lyceum-skill-acceptance.md) for what has been checked.
+One skill for Claude Code and Codex that hands a task to Lyceum, continues the same run, reports progress and checks delivery. It is a development version, pending release. See [Lyceum Skill](docs/lyceum-skill.md) for installation, consent and removal, and the [acceptance matrix](docs/lyceum-skill-acceptance.md) for what has been checked.
 
 ## Solo and Team
 
@@ -89,7 +93,7 @@ To pass the rules from each directory along a file’s path to Codex, see the [r
 
 ## Commands
 
-Public commands manage the Skill. Use `--help` and `--version` for package information. Migrate task commands to requests in the Host.
+Public commands manage the Skill. Use `--help` and `--version` for package information. Ask the Host to perform tasks.
 
 | Former operations | Ask Lyceum |
 |---|---|
@@ -102,37 +106,14 @@ Replace old shell aliases, scheduled tasks and external Agent instructions separ
 
 ## Configuration
 
-`team.yaml` defines reusable agents and runtime access. A project's `project.yaml` picks agents and overrides their settings. This example uses agents from the initial global library, a Codex Solo default, and a Claude Code reviewer outside the Team roster. Adapt the verification command to the repository.
+For your first task, install the Skill, sign in to the runtime and ask in a Git project. No configuration files are required. To adjust concurrency for a registered project, use this optional setting in `~/.config/agent-lyceum/projects/<project-id>/project.yaml`.
 
 ```yaml
-# projects/web/project.yaml
-dir: ~/code/web-app
-team: { lead: lead }
-agents:
-  lead: { can_message: all, can_edit_agent_md: true }
-  fe-member: { runtime: codex, can_message: [lead] }
-reviewers:
-  qa-member: { runtime: claude-code, model: sonnet }
-solo:
-  default_agent: fe-member
-  pipeline:
-    enabled: true
-    reviewer: qa-member
-    max_review_rounds: 2
-verify:
-  commands:
-    - { name: test, run: "npm test" }
 dispatcher:
-  memory_retrieval: { enabled: true }
+  max_instances: 4
 ```
 
-The pipeline is opt-in. You can also start a Team run with `--team`, configure ordered fallback models or model tiers, subscribe to domains and choose context providers. See [Configuration](docs/configuration.md), [Solo pipeline](docs/configuration.md#solo-pipeline) and [Verify](docs/configuration.md#verify).
-
-## Downgrading
-
-Upgrade every CLI that reads or writes a project before enabling newer fields such as `solo.pipeline`, `reviewers`, `domains` or `runtime_access`. Review ledgers with newer evidence formats can be incompatible with older clients. Check [Solo pipeline](docs/configuration.md#solo-pipeline) and [Upgrading to run v2](docs/upgrading-run-v2.md).
-
-Older binaries reject configuration keys they do not recognize, including `model_tiers`, `verify`, newer `dispatcher` settings, `tidy`, `ship` and `sandbox`. Back up the configuration and run data before downgrading, and remove unsupported keys from the applicable configuration files. Finish any read-only wake first: older recovery code may integrate its changes. Check unread mail for unsupported frontmatter such as `playbook` and `read_only`. Older binaries also lack newer runtime-access protections.
+The package supplies roles and Personas. The preset enables independent review when it registers a second runtime for review. Ask the Skill for Team when you need collaboration. See [Configuration](docs/configuration.md).
 
 ## Topics
 

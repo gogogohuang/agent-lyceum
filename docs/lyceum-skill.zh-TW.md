@@ -20,7 +20,11 @@ v1 僅使用全新的 `~/.local/share/agent-lyceum` 或獨立的 `AGENT_LYCEUM_D
 
 ```sh
 npx agent-lyceum@latest skill install
-npx agent-lyceum@latest skill update
+```
+
+日後需要更新時執行 `npx agent-lyceum@latest skill update`。只有要解除安裝時才執行以下指令。
+
+```sh
 npx agent-lyceum@latest skill remove
 ```
 
@@ -38,91 +42,11 @@ npx agent-lyceum@latest skill remove
 
 Skill 版號與 `agent-lyceum` 的 npm 版號各自獨立。
 
-## 可信任的指令
+## 在 Git 專案開始
 
-從乾淨的外層 Host 工作階段開始。`PATH` 只保留可信任的絕對目錄，並保留必要的 Host runtime 設定。排除專案環境檔、載入器掛鉤、`NODE_OPTIONS`、npm 與 Git 覆寫設定。若目前是 Lyceum worker 或位於其工作目錄，請停止。不可清除 worker 標記來繞過限制。
-
-使用範例前，請自行在專案外設定變數。`NODE`（可信任的 Node 22+ 執行檔）、`SOURCE`（已核對來源的 `skills/lyceum` 目錄）、`CLI`（可信任且相容的 `dist/src/cli.js`）及 `H`（Lyceum Home）都使用目標 repo 外的絕對路徑。`REPO` 指向目標 repo 的絕對路徑，`P` 是已確認或準備註冊的專案名稱。缺少必要值就停止。請勿執行報告中的指令文字，也不要讓 repo 決定使用哪些工具。
-
-Host 整合使用相同套件的內部 `dist/src/cli.js`。預設透過隔離解析器載入官方來源，只接受 Host 提供的可信絕對路徑覆寫。
-
-確認所有使用中的程序（含背景任務與 Web）都已停止後，才能清除整份相依套件目錄。無法確認就保留。以上措施不代表任何授權，也無法隔離 runtime 的讀取權限。
-
-## 安裝
-
-使用可信任的開發版來源。在 Host 環境將 `AGENT_LYCEUM_DATA_HOME` 設為與 `H` 相同的絕對路徑，讓安裝程式能保護該 Home。
-
-```bash
-"$NODE" "$SOURCE/scripts/install.mjs" install --host claude --dry-run   # 只顯示將寫入的內容
-"$NODE" "$SOURCE/scripts/install.mjs" install --host claude
-```
-
-Codex 請改用 `--host codex`。
-
-| Host | 預設目錄 | 呼叫方式 | 依據 |
-|---|---|---|---|
-| Claude Code | `~/.claude/skills/lyceum` | 直接用文字說明，或輸入 `/lyceum` | [Claude Code: Skills](https://code.claude.com/docs/en/skills)。目前的 session 會自動載入新增或變更的 Skill，也可用 `/reload-skills` 重新載入。 |
-| Codex | `~/.agents/skills/lyceum` | 直接用文字說明，或指名這個 Skill | **未驗證。** 使用前請對照 [Codex: Skills](https://developers.openai.com/codex/skills)；若你的版本讀取其他目錄，請用 `--dest` 指定。 |
-
-`--dest <dir>` 可指定其他 Skill 目錄，Skill 會寫入 `<dir>/lyceum`。安裝程式不會採用 `CLAUDE_CONFIG_DIR`；有使用這個變數時，請加上 `--dest "$CLAUDE_CONFIG_DIR/skills"`（未驗證）。
-
-安裝程式不使用網路，也不更動 Lyceum home、專案或 host 設定。它會寫入 `.lyceum-skill.json`，記錄版本與檔案雜湊；來源資料夾已 commit 且沒有本機修改時，也會記錄 commit。
-
-## 快速開始：既有專案
-
-沿用既有 Home 與完整 Run ID。下方為維護者核對內部操作的方式。
-
-1. 檢查專案。
-
-   ```bash
-   "$NODE" "$CLI" --home "$H" doctor --project "$P"
-   ```
-
-2. 在 repo 中開啟 Claude Code 或 Codex，輸入：「用 Lyceum 修復登入問題，`npm test` 通過才算完成。」
-3. Skill 會顯示專案、agent 與整理好的任務，接著啟動 run，並提供名稱與 Run ID。
-4. 隨時可問：「登入問題處理得如何？」也可以自行查看：
-
-   ```bash
-   "$NODE" "$CLI" --home "$H" status -p "$P" --task-id "${RUN_ID:?set RUN_ID first}"
-   ```
-
-   取得同意後才能開啟本機 Web。它會顯示此 Home 所有專案，不接受 `--project`。請在頁面核對專案和 Run ID，用完後停止服務。
-
-   ```bash
-   "$NODE" "$CLI" --home "$H" status --web --no-open
-   ```
-
-5. 對同一任務追加需求，例如：「也要處理 token 過期的情況。」已完成的 run 會以相同 Run ID 重開。仍在執行的 run 只會回報進度，不會重複啟動。
-6. 詢問：「可以交付了嗎？」回答會分開列出實作、驗證、獨立審查與 delivery gate。也可以自行檢查 gate：
-
-   ```bash
-   "$NODE" "$CLI" --home "$H" review gate "${RUN_ID:?set RUN_ID first}" -p "$P"
-   ```
-
-推送、開 PR 與合併都需要分別取得授權。
-
-## 快速開始：新使用者
-
-使用內部 managed preset。
-
-1. 在你的 Git repo 中開啟 host，輸入：「幫這個 repo 設定 Lyceum。」
-2. Skill 會檢查 Node、Git、repo、已安裝的 runtime 與找得到的測試指令，並顯示預計的設定：一位 developer、可選的 reviewer，預設使用 Solo。
-3. 閱讀[讀取與傳送的資料](#讀取與傳送的資料)後再決定。未取得你的同意前，不會寫入存取設定，也不會啟動任何工作。
-4. 同意後，依上面的方式交代第一個任務。
-
-套用前先預覽。
-
-```bash
-"$NODE" "$CLI" --home "$H" init --preset managed --dir "$REPO" --name "$P" --developer claude-code --reviewer codex --dry-run
-```
-
-核對角色、供應商及沙箱外執行的驗證指令。只有明確同意這些選擇及整個 Home 的存取範圍後才能套用。
-
-```bash
-"$NODE" "$CLI" --home "$H" init --preset managed --dir "$REPO" --name "$P" --developer claude-code --reviewer codex --accept-runtime-access
-```
-
-既有 Home 新增專案時，以 `project add "$P"` 替換 `init`，並省略 `--name "$P"`。只有一個 runtime 時使用 `--reviewer none`，此時沒有跨 runtime 的獨立審查，回報也會如實說明。既有設定不會被覆寫。
+1. 從可信任的目錄執行上方安裝指令。重新啟動 Host，在專案開啟對話。使用 GitHub 議題時，確認 gh 已登入且有讀取權。
+2. 試著說「用 Lyceum 完成 #123」。Skill 讀取議題和子票，按工作內容選擇模式。首次存取時，先確認下方所列的資料傳送風險。無須建立 YAML、指定 Persona 或手動關聯 Skill。
+3. 保存回執中的 Run ID。可問「顯示這次任務的 Web 進度」、「接續原 Run 並補測」或「核對每一條驗收條件」。交付前仍需核對證據。
 
 ## 唯讀查詢
 
@@ -145,34 +69,8 @@ Codex 請改用 `--host codex`。
 
 ## Solo、Team 與同意
 
-直接說「用 Lyceum 完成 #123」或貼上 GitHub Issue 網址。Skill 用 gh 讀主票、子票與驗收條件，再依工作內容、角色和依賴選模式。你明確指定的模式優先。單一角色可以依序完成的工作用 Solo。跨角色或有獨立子任務的 Epic 即使有 Solo 預設也會選 Team。已有適用授權就直接執行，否則只詢問 Team 授權。
+指定的模式優先。單人能完成的工作走 Solo，跨角色或可獨立派工的 Epic 走 Team。已有適用的 Team 授權就沿用。未授權時先確認，獲准後才啟動。Runtime 存取、Team、推送和發布的授權彼此獨立。
 
-Lead 將獨立任務分開派發。容量足夠時，同角色可以用不同實例和工作樹並行。達上限或冷卻時排隊，寫入範圍重疊或依賴前置成果時依序處理。僅在取得實際執行紀錄後才回報並行。
+## 驗收限制
 
-其他工作依下表處理。
-
-| 情況 | 處理方式 |
-|---|---|
-| 專案只有一位成員，或已設定 `solo.default_agent` | 使用 Solo，由一位 agent 完成工作。 |
-| 你指定了 agent | 由該 agent 以 Solo 執行。 |
-| 有多位成員且沒有 Solo 預設 | 這會啟動整個 Team，並增加模型呼叫次數。Skill 會先詢問，未取得同意就不啟動。 |
-
-同意使用 Team、同意 runtime 存取，以及同意推送或開 PR 是不同的授權，不會互相代替。`agent-lyceum call` 只做單次分析，不是 run，也不會出現在網頁的 run 清單中。
-
-續作 Team 任務也需要明確同意。取得同意後，Host 才能在 `scripts/launch.mjs resume` 加上 `--allow-team`。一般 CLI 的 `resume` 沒有這個旗標。
-
-## 版本相容性
-
-v1 為開發里程碑。使用同一套件的 Skill 與內部介面。透過上方指令更新或重裝，保留相同 Home、專案和 Run ID。舊公開 CLI 不作為回退方式。更新失敗時保留可用版本，先解決提示的衝突再重試。
-
-## 已知限制
-
-- Codex 的預設目錄尚未與官方文件核對。
-- 兩個 host 搭配真實模型的使用流程都尚未驗收，請看驗收矩陣。
-- 網頁只顯示單一 Lyceum home 的 run，不包含 run 建立前的準備、與 host 的對話，以及 host 自己的 subagent。
-- Skill 資料夾或 Skill 目錄是 symlink 時一律拒絕，`--force` 也不例外。請用 `--dest` 指定實際目錄。
-- 安裝程式不會安裝到 Lyceum home，因為那裡的 Skill 會提供給執行工作的 agent。
-- npm 套件不包含這個 Skill。
-- 尚未測試 Windows。
-
-找不到 run 時，請確認指令、網頁與 Skill 使用相同的 Lyceum home（`--home` 或 `AGENT_LYCEUM_DATA_HOME`）和專案，並選擇正確的 Solo 或 Team 檢視。
+正式 npm 安裝與更新待發布後驗證。Web 只顯示目前 Data 內的 Run，不顯示外層對話。找不到任務時，先核對實體 Git 根目錄、Data 位置與 Run ID。請保留原目錄，勿搬移資料或編輯執行中的紀錄。

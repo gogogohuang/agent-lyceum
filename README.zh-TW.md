@@ -13,7 +13,7 @@
 - **驗證交付成果。** 執行預先設定的驗證指令，由不同 runtime 的獨立 agent 審查已提交的版本，再透過 Delivery Gate 檢查 review 及證據是否仍然有效。
 - **跨任務累積知識。** Agent 保留有範圍限制的記憶，也能提出 lesson 與 decision。經審查的知識可透過明確的 review 與 tidy 流程整理進專案 records、agent Memory 或專案 Skill。
 - **管理權限與 runtime 存取。** Agent 有各自的寫入範圍、通信限制及網路存取設定。Team lead 維護共用規則與 records，獨立 reviewer 對審查目標只有讀取權限。支援的限制由 OS 沙箱強制執行。見[寫入範圍](docs/write-scope.zh-TW.md)。
-- **追蹤與恢復執行。** 檔案信箱、run 狀態、context manifest、驗證 log 與審查 ledger 都可查閱。可繼續中斷的任務、在符合條件時使用備援模型，並透過 CLI 或瀏覽器檢視成本及品質。
+- **追蹤與恢復執行。** 檔案信箱、run 狀態、context manifest、驗證 log 與審查 ledger 都可查閱。可繼續中斷的任務、在符合條件時使用備援模型，並透過 Skill 或瀏覽器檢視成本及品質。
 
 小而單次的修改仍適合直接使用 runtime session。需要可重複使用的角色、專案知識、任務恢復、驗證或獨立審查時，就可以使用 Lyceum。
 
@@ -23,7 +23,11 @@
 
 ```sh
 npx agent-lyceum@latest skill install
-npx agent-lyceum@latest skill update
+```
+
+日後需要更新時執行 `npx agent-lyceum@latest skill update`。只有要解除安裝時才執行以下指令。
+
+```sh
 npx agent-lyceum@latest skill remove
 ```
 
@@ -102,37 +106,14 @@ Solo agent 可提出 decision 與 lesson，Team 中以 `-reviewer` 結尾的角�
 
 ## 設定
 
-`team.yaml` 定義可重複使用的 agent 及 runtime 存取策略，專案的 `project.yaml` 選定成員並覆寫設定。以下使用初始全域 agent 庫中的角色，預設由 Codex 執行 Solo，並設定 Team 成員名單之外的 Claude Code reviewer。請依 repo 調整驗證指令。
+第一次使用無需建立設定。安裝 Skill 並登入 Runtime 後，在 Git 專案提出任務。若要調整已註冊專案的並行上限，可在 `~/.config/agent-lyceum/projects/<project-id>/project.yaml` 加入以下選配設定。
 
 ```yaml
-# projects/web/project.yaml
-dir: ~/code/web-app
-team: { lead: lead }
-agents:
-  lead: { can_message: all, can_edit_agent_md: true }
-  fe-member: { runtime: codex, can_message: [lead] }
-reviewers:
-  qa-member: { runtime: claude-code, model: sonnet }
-solo:
-  default_agent: fe-member
-  pipeline:
-    enabled: true
-    reviewer: qa-member
-    max_review_rounds: 2
-verify:
-  commands:
-    - { name: test, run: "npm test" }
 dispatcher:
-  memory_retrieval: { enabled: true }
+  max_instances: 4
 ```
 
-Pipeline 需自行啟用。你也可以透過 `--team` 執行 Team、設定依序使用的備援模型或模型分級、訂閱 Domain，以及選擇 context provider。見[設定](docs/configuration.zh-TW.md)、[Solo pipeline](docs/configuration.zh-TW.md#solo-pipeline)與[驗證](docs/configuration.zh-TW.md#驗證verify)。
-
-## 降級（改用舊版）
-
-啟用 `solo.pipeline`、`reviewers`、`domains` 或 `runtime_access` 等較新的欄位前，請先升級所有會讀寫該專案的 CLI。含新版證據格式的審查 ledger 可能與舊版 CLI 不相容。見 [Solo pipeline](docs/configuration.zh-TW.md#solo-pipeline) 與[升級到 run v2](docs/upgrading-run-v2.md)。
-
-舊版程式會拒絕載入它不認識的設定鍵，包括 `model_tiers`、`verify`、較新的 `dispatcher` 欄位、`tidy`、`ship` 與 `sandbox`。降級前請備份設定與 run 資料，並從適用的設定檔移除不支援的欄位。先結束所有尚未完成的唯讀 wake，因為舊版 recovery 可能將其改動整合進 repo。也請確認未讀信件是否含有舊版不支援的 `playbook` 或 `read_only` 等 frontmatter。舊版也缺少較新的 runtime 存取防護。
+內建角色與 Persona 隨套件提供。已有第二個可用的審查 Runtime 時，預設啟用獨立審查。向 Skill 指定 Team 即可要求團隊協作。詳見[設定](docs/configuration.zh-TW.md)。
 
 ## 主題
 
