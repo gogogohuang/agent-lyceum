@@ -214,6 +214,7 @@ export async function checkReady(ctx, members, agent) {
   const report = await cliJson(ctx, ["doctor", "--json", "-p", ctx.project]);
   const needed = agent === undefined ? undefined : members.find((m) => m.name === agent)?.runtime;
   const runtimes = new Set((report.runtimes ?? []).map((r) => r.runtime));
+  for (const member of members) runtimes.add(member.runtime);
   const errors = (report.checks ?? []).filter((c) => c.level === "error");
   const say = (list) => list.map((c) => `${c.subject}: ${c.message}`).join("\n");
   const doctor = `Check again with: agent-lyceum doctor -p ${ctx.project}`;

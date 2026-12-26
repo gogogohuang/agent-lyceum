@@ -290,8 +290,21 @@
           "known": 0,
           "input": null,
           "read": null,
+          "write": null,
+          "writeKnown": 0,
+          "windowPeak": null,
+          "windowKnown": 0,
           "unknown": {
             "unknown runtime or model": 3
+          },
+          "writeUnit": "tokens",
+          "windowPeakUnit": "tokens",
+          "checkpointReload": {
+            "value": null,
+            "unit": "tokens",
+            "known": 0,
+            "status": "unknown",
+            "reason": "no measured checkpoint reload tokens"
           },
           "rate": null,
           "coverage": 0,

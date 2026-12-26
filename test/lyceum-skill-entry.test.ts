@@ -218,6 +218,17 @@ describe("project.mjs resolve (A-AC2, AB-L1)", () => {
     expect(box.starts()).toEqual([]);
   });
 
+  it("honours required runtime errors even when doctor omits the runtime from its list", () => {
+    const checks = [{ level: "error", subject: "codex", message: "codex not found on PATH (needed by dev)." }];
+    box.configure({ values: TEAM, doctor: { ok: false, checks, runtimes: [] } });
+    expect(resolve().json.error?.code).toBe("runtime_missing");
+    box.configure({ values: { ...TEAM, "solo.default_agent": "dev" } });
+    expect(resolve().json.error?.code).toBe("runtime_missing");
+    box.configure({ values: { ...TEAM, "solo.default_agent": "qa" } });
+    expect(resolve().json.ok).toBe(true);
+    expect(box.starts()).toEqual([]);
+  });
+
   it("ignores project.yaml in Data when the resolved default is absent", () => {
     box.configure({ values: TEAM });
     const cfg = path.join(box.home, "projects", "demo", "project.yaml");

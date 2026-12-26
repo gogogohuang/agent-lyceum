@@ -90,6 +90,8 @@ describe("read-only skill queries", () => {
         /wrong loads and missed loads separately, each with numerator, denominator, rate, coverage, and unknown count with reasons/,
         /No valid denominator: show 無法計算, not 0%/,
         /automatic estimates\. Keep separate from labelled selection/,
+        /Show the manual baseline separately even when unavailable/,
+        /include the checked calls when there are no errors/,
         /Never require user labels/,
       ],
     },

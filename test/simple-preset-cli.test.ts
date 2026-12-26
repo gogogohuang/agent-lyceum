@@ -8,6 +8,7 @@ import { validateProject } from "../src/validate.js";
 
 const cli = [process.execPath, "--import", path.resolve("node_modules/tsx/dist/loader.mjs"), path.resolve("src/cli.ts")];
 const setup = path.resolve("skills/lyceum/scripts/setup.mjs");
+const project = path.resolve("skills/lyceum/scripts/project.mjs");
 let root: string, home: string, repo: string, env: NodeJS.ProcessEnv;
 beforeEach(() => {
   root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "simple-cli-")));
@@ -31,8 +32,8 @@ esac
 });
 afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 
-function invoke(args: string[], code = 0, skill = false) {
-  const argv = skill ? [setup, ...args, "--home", home] : [...cli.slice(1), "--home", home, ...args];
+function invoke(args: string[], code = 0, skill?: string) {
+  const argv = skill ? [skill, ...args, "--home", home] : [...cli.slice(1), "--home", home, ...args];
   const r = spawnSync(process.execPath, argv, { cwd: repo, env, encoding: "utf8", timeout: 15000 });
   expect(r.status, r.stderr + r.stdout).toBe(code);
   return r.stdout;
@@ -69,15 +70,27 @@ it("reports the committed scripts and blocks a changed manifest even with consen
   expect(fs.existsSync(home)).toBe(false);
 });
 
-it("runs setup through the actual CLI and honors reviewer none", () => {
+it("applies setup with reviewer none, resolves from cwd and preserves registration on retry", () => {
   const args = ["--name", "solo", "--developer", "codex", "--reviewer", "none"];
-  expect(JSON.parse(invoke(["detect", ...args], 0, true))).toMatchObject({ ok: true, data: { reviewer: null, developer: "codex" } });
+  expect(JSON.parse(invoke(["detect", ...args], 0, setup))).toMatchObject({ ok: true, data: { reviewer: null, developer: "codex" } });
   expect(fs.existsSync(home)).toBe(false);
-  expect(JSON.parse(invoke(["apply", ...args, "--accept-runtime-access"], 0, true))).toMatchObject({ ok: true, project: "solo", data: { accepted: true } });
+  const apply = ["apply", ...args, "--accept-runtime-access"];
+  expect(JSON.parse(invoke(apply, 0, setup))).toMatchObject({ ok: true, op: "setup.apply", home, project: "solo", data: { accepted: true } });
   const p = resolveProject(home, "solo");
   expect(validateProject(p).ok).toBe(true);
   expect(p.pipeline.enabled).toBe(false);
-}, 30000);
+
+  const before = snapshot(home);
+  expect(JSON.parse(invoke(["resolve"], 0, project))).toMatchObject({
+    ok: true, op: "project.resolve", home, project: "solo", run_id: null,
+    data: { dir: repo, git_root: repo, launch: { mode: "solo", agent: "developer" } },
+  });
+  expect(snapshot(home)).toEqual(before);
+  expect(JSON.parse(invoke(apply, 1, setup))).toMatchObject({
+    ok: false, op: "setup.apply", error: { code: "ambiguous_project" },
+  });
+  expect(snapshot(home)).toEqual(before);
+}, 60000);
 
 for (const command of [["init"], ["project", "add", "demo"]]) {
   it.each(["--home", "env", "--dir"])(command.join(" ") + " refuses ambiguous %s before probes", source => {

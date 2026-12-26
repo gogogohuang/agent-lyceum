@@ -76,7 +76,27 @@ function checkInstalled(pack) {
   const install = ['install', '--ignore-scripts', '--no-audit', '--no-fund']
   if (process.env.LYCEUM_CTX_PACK_OFFLINE === '1') install.push('--offline')
   fs.writeFileSync(path.join(scratch, 'package.json'), JSON.stringify({ private: true, type: 'module' }))
-  execute('npm', [...install, path.join(scratch, pack.filename)], { cwd: scratch, stdio: 'inherit' })
+  const profile = path.join(scratch, 'profile')
+  const home = path.join(profile, 'data')
+  const config = path.join(profile, '.config/agent-lyceum')
+  // Two fake old homes: the default location under HOME, and a custom one the old variable points at.
+  const oldDefault = path.join(profile, 'agent-lyceum-config')
+  const oldCustom = path.join(profile, 'custom-old-home')
+  writeOldHome(oldDefault, 'default')
+  writeOldHome(oldCustom, 'custom')
+  const before = [oldDefault, oldCustom].map((dir) => [dir, snapshot(dir)])
+  const checkOldHomes = (when) => {
+    for (const [dir, entries] of before) assert.deepEqual(snapshot(dir), entries, `Old home ${path.basename(dir)} changed ${when}`)
+  }
+  const guarded = (label, operation) => {
+    checkOldHomes('before ' + label)
+    const result = operation()
+    checkOldHomes('after ' + label)
+    return result
+  }
+  const skillEnv = { ...env, HOME: profile, AGENT_LYCEUM_HOME: oldCustom, AGENT_LYCEUM_CONFIG_HOME: config, AGENT_LYCEUM_DATA_HOME: home }
+  // npm keeps the caller's HOME for its cache (needed offline); package scripts are disabled.
+  guarded('npm install', () => execute('npm', [...install, path.join(scratch, pack.filename)], { cwd: scratch, stdio: 'inherit' }))
   const modules = path.join(scratch, 'node_modules')
   const installed = fs.realpathSync(path.join(modules, 'agent-lyceum'))
   assert(installed.startsWith(scratch + path.sep))
@@ -95,30 +115,23 @@ function checkInstalled(pack) {
     }
   }
   console.log('Isolated npm install succeeded')
-  const help = execute(bin, ['--help'], { cwd: scratch, encoding: 'utf8' })
+  const help = guarded('--help', () => execute(bin, ['--help'], { cwd: scratch, env: skillEnv, encoding: 'utf8' }))
   if (!help.startsWith('Usage: agent-lyceum')) throw new Error('The packaged agent-lyceum entry point did not start')
   console.log('Installed CLI help succeeded')
-  const profile = path.join(scratch, 'profile')
-  const home = path.join(profile, 'data')
-  const legacy = path.join(profile, 'agent-lyceum-config')
-  const config = path.join(profile, '.config/agent-lyceum')
-  fs.mkdirSync(legacy, { recursive: true })
-  fs.writeFileSync(path.join(legacy, 'marker'), 'legacy')
-  const skillEnv = { ...env, HOME: profile, AGENT_LYCEUM_HOME: legacy, AGENT_LYCEUM_CONFIG_HOME: config, AGENT_LYCEUM_DATA_HOME: home }
   const internal = path.join(installed, 'dist/src/cli.js')
   const version = JSON.parse(fs.readFileSync(path.join(repo, 'package.json'))).version
-  assert.equal(execute(bin, ['--version'], { cwd: scratch, encoding: 'utf8' }).trim(), version)
+  assert.equal(guarded('--version', () => execute(bin, ['--version'], { cwd: scratch, env: skillEnv, encoding: 'utf8' })).trim(), version)
   for (const cmd of ['init', 'project', 'run', 'resume', 'status', 'review', 'call', 'eval', 'tidy', 'doctor', 'clear', 'demo']) {
-    const result = spawnSync(bin, [cmd], { env: skillEnv, cwd: scratch, encoding: 'utf8' })
+    const result = guarded('public ' + cmd, () => spawnSync(bin, [cmd], { env: skillEnv, cwd: scratch, encoding: 'utf8' }))
     assert.equal(result.status, 2, cmd)
     assert.match(result.stderr, /Lyceum Skill/)
     assert(!fs.existsSync(home))
-    assert.match(execute(process.execPath, [internal, cmd, '--help'], { cwd: scratch, env: skillEnv, encoding: 'utf8' }), /Usage:/)
+    assert.match(guarded(cmd + ' --help', () => execute(process.execPath, [internal, cmd, '--help'], { cwd: scratch, env: skillEnv, encoding: 'utf8' })), /Usage:/)
   }
   const data = path.join(home, 'history')
   const repoDir = path.join(scratch, 'check-project')
   fs.mkdirSync(repoDir)
-  const core = args => execute(process.execPath, [internal, '--home', home, ...args], { cwd: repoDir, env: skillEnv, encoding: 'utf8' })
+  const core = args => guarded('core ' + args[0], () => execute(process.execPath, [internal, '--home', home, ...args], { cwd: repoDir, env: skillEnv, encoding: 'utf8' }))
   const stub = path.join(profile, 'bin')
   fs.mkdirSync(stub)
   for (const runtime of ['codex', 'claude']) {
@@ -148,13 +161,13 @@ esac
       assert.deepEqual(fs.readFileSync(path.join(installed, 'skills/lyceum', file)), fs.readFileSync(path.join(bundle, file)), file)
   }
   for (const host of ['codex', 'claude']) {
-    const run = op => execute(bin, ['skill', op, '--host', host], { cwd: scratch, env: skillEnv, encoding: 'utf8' })
+    const run = op => guarded('skill ' + op + ' ' + host, () => execute(bin, ['skill', op, '--host', host], { cwd: scratch, env: skillEnv, encoding: 'utf8' }))
     assert.match(run('install'), /updated/)
     const target = path.join(profile, host === 'codex' ? '.agents' : '.claude', 'skills/lyceum')
     for (const rel of ['VERSION', 'SKILL.md', 'scripts/auto-update.mjs', 'assets/contract/run.json']) {
       assert.deepEqual(fs.readFileSync(path.join(target, rel)), fs.readFileSync(path.join(repo, 'skills/lyceum', rel)))
     }
-    const status = () => JSON.parse(execute(process.execPath, [path.join(target, 'scripts/status.mjs'), 'list', '--home', home, '--project', 'check'], { cwd: repoDir, env: skillEnv, encoding: 'utf8' }))
+    const status = () => JSON.parse(guarded('skill status ' + host, () => execute(process.execPath, [path.join(target, 'scripts/status.mjs'), 'list', '--home', home, '--project', 'check'], { cwd: repoDir, env: skillEnv, encoding: 'utf8' })))
     assert.equal(status().ok, true)
     assert.match(run('update'), /unchanged/)
     assert.match(run('remove'), /removed/)
@@ -164,12 +177,10 @@ esac
     assert.equal(fs.readFileSync(data, 'utf8'), 'original')
     const entry = path.join(target, 'SKILL.md')
     fs.appendFileSync(entry, '\nlocal edit')
-    const refused = spawnSync(bin, ['skill', 'update', '--host', host], { cwd: scratch, env: skillEnv })
+    const refused = guarded('refused skill update ' + host, () => spawnSync(bin, ['skill', 'update', '--host', host], { cwd: scratch, env: skillEnv }))
     assert.equal(refused.status, 1)
     assert(fs.readFileSync(entry, 'utf8').endsWith('local edit'))
   }
-  assert.deepEqual(fs.readdirSync(legacy), ['marker'])
-  assert.equal(fs.readFileSync(path.join(legacy, 'marker'), 'utf8'), 'legacy')
   assert(!fs.existsSync(config))
   console.log('Packaged Skill installed on both targets and same-version update was a no-op')
   fs.writeFileSync(path.join(scratch, 'wake.mjs'), String.raw`
@@ -199,6 +210,10 @@ const { memoryRetrievalRoots, retrieveMemoryDefault, setRetrieveMemoryForTest } 
 
 const home = path.join(scratch, 'home')
 const repo = path.join(scratch, 'repo')
+// Both old homes are in place, and the old variable points at the custom one.
+assert.equal(process.env.HOME, path.join(scratch, 'profile'))
+assert.equal(process.env.AGENT_LYCEUM_HOME, path.join(scratch, 'profile/custom-old-home'))
+for (const dir of [path.join(process.env.HOME, 'agent-lyceum-config'), process.env.AGENT_LYCEUM_HOME]) assert(fs.existsSync(path.join(dir, 'marker')))
 process.env.AGENT_LYCEUM_DATA_HOME = home
 const write = (file, content) => {
   fs.mkdirSync(path.dirname(file), { recursive: true })
@@ -227,6 +242,10 @@ write(path.join(process.env.AGENT_LYCEUM_CONFIG_HOME, 'projects/demo/project.yam
 const project = resolveProject(home, 'demo')
 const globalDir = project.agents.coordinator.memory.global
 const projectDir = project.agents.coordinator.memory.project
+// Checked before any fixture is written: the old variable and the default old home must not decide these.
+for (const dir of [project.paths.runs, project.paths.taskMemory, globalDir, projectDir]) {
+  assert(path.resolve(dir).startsWith(home + path.sep), 'Not in a new home: ' + dir)
+}
 const note = (dir, file, content, seconds) => {
   const location = path.join(dir, file)
   write(location, content)
@@ -272,6 +291,7 @@ try {
 } finally {
   setRetrieveMemoryForTest(undefined)
 }
+assert(fs.readdirSync(runDir).length > 0, 'The wake must write its run in the new home')
 assert.equal(calls.length, 1)
 assert.equal(prompts.length, 1)
 const wake = calls[0]
@@ -305,9 +325,44 @@ assert(prompt.includes('scope="global" file="b.md"'))
 assert(prompt.includes('PROJECT_MARKER') && prompt.includes('GLOBAL_MARKER'))
 assert(prompt.indexOf('PROJECT_MARKER') < prompt.indexOf('GLOBAL_MARKER'))
 for (const content of [prompt, JSON.stringify(wake.result), JSON.stringify(log)]) {
-  for (const marker of ['DENIED_SENTINEL', 'STALE_SENTINEL', 'MALFORMED_SENTINEL']) assert(!content.includes(marker))
+  for (const marker of ['DENIED_SENTINEL', 'STALE_SENTINEL', 'MALFORMED_SENTINEL', 'OLD_HOME_SENTINEL']) assert(!content.includes(marker))
 }
 console.log('Installed wake completed once: project/a.md, global/b.md; candidates=7; delivered=5; invalid_frontmatter=1; unsafe_path=1')
 `)
-  execute(process.execPath, ['wake.mjs'], { cwd: scratch, stdio: 'inherit' })
+  // The same profile, old variable and stub runtimes as above; the script picks its own new data and config homes.
+  guarded('mock wake', () => execute(process.execPath, ['wake.mjs'], { cwd: scratch, env: skillEnv, stdio: 'inherit' }))
+  console.log('Default and custom old homes stayed unchanged through every installed operation')
+}
+
+// Synthetic old homes: only this script writes them, and the packed product must leave them alone.
+function writeOldHome(dir, name) {
+  const files = {
+    'marker': name + ' old home\n',
+    'access.json': JSON.stringify({ version: 1, marker: name }),
+    'projects/check/project.yaml': 'marker: ' + name + '\n',
+    'projects/demo/project.yaml': 'marker: ' + name + '\n',
+    'runs/check/old-run/state.json': JSON.stringify({ id: 'old-run', marker: name }),
+    'runs/demo/old-run/state.json': JSON.stringify({ id: 'old-run', marker: name }),
+    'evals/old-eval/result.json': JSON.stringify({ id: 'old-eval', marker: name }),
+    // Matches the mock wake query, so reading it by mistake would show up in the results.
+    'memory/global/old.md': 'quartzsync retry OLD_HOME_SENTINEL ' + name + '\n',
+    'memory/projects/demo/old.md': 'quartzsync retry OLD_HOME_SENTINEL ' + name + '\n',
+  }
+  for (const [rel, content] of Object.entries(files)) {
+    const file = path.join(dir, rel)
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, content, { flag: 'wx' })
+  }
+}
+
+// Every entry, including directories and links (never followed), with full file contents.
+function snapshot(dir) {
+  return fs.readdirSync(dir, { recursive: true }).sort().map((rel) => {
+    const file = path.join(dir, rel)
+    const stat = fs.lstatSync(file)
+    if (stat.isDirectory()) return [rel, 'directory']
+    if (stat.isSymbolicLink()) return [rel, 'link', fs.readlinkSync(file)]
+    if (stat.isFile()) return [rel, 'file', fs.readFileSync(file).toString('base64')]
+    return [rel, 'other']
+  })
 }

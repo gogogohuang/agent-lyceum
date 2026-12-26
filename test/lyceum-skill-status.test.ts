@@ -350,6 +350,42 @@ describe("status web-check (C-AC3, C-L4)", () => {
     }
   });
 
+  it("after each update of the same run, the next query matches a fresh web snapshot and lists no unverified pull request (#430 AC4)", async () => {
+    const t = make((st) => states.completed(st));
+    // Only the stored state changes here: this does not resume the run through the web page.
+    const query = async () => {
+      t.refresh();
+      t.override({ show: { stdout: buildStatusReport(t.fx.env.project(), RUN_ID) } });
+      const web = await realWeb(t);
+      try {
+        const { projects } = JSON.parse((await web.get(new URL("http://127.0.0.1:8787/snapshot"))).body);
+        const frame = projects.find((p: { name: string }) => p.name === "demo").frame;
+        const shown = frame.runs?.[RUN_ID]?.run ?? frame.report?.run;
+        return { skill: show(t).out, shown, check: (await webCheck(t, web.get)).out.data };
+      } finally {
+        await web.close();
+      }
+    };
+    expect((await query()).skill.data.state).toBe("ended");
+
+    t.setState((st) => { states.running(st); st.rounds = 2; });
+    const during = await query();
+    expect(during.skill).toMatchObject({ run_id: RUN_ID, data: { state: "running", evidence: { rounds: 2 } } });
+    expect(during.shown).toMatchObject({ run_id: RUN_ID, state: "running", rounds: 2 });
+    expect(during.check.comparison).toMatchObject({ same: true, web: { state: "running" } });
+
+    t.setState((st) => { st.end_reason = "done"; st.outcome = "partial"; st.outcome_note = SOLO_REVIEW_PENDING; st.pid = 0; st.active = {}; st.rounds = 3; });
+    fs.writeFileSync(path.join(t.fx.runDir, "result.md"), "PR: https://github.com/a/b/pull/999\n");
+    const after = await query();
+    expect(after.skill).toMatchObject({ run_id: RUN_ID, data: { state: "ended", evidence: { outcome: "partial", rounds: 3 } } });
+    expect(after.shown).toMatchObject({ run_id: RUN_ID, state: "ended", outcome: "partial", rounds: 3 });
+    expect(after.check.comparison).toMatchObject({ same: true, web: { state: "ended", outcome: "partial" } });
+    expect(after.skill.data.delivery.state).toBe(after.shown.delivery.state);
+    expect(after.skill.data.results).not.toContainEqual(expect.objectContaining({ kind: "pull_request" }));
+    expect(after.skill.data.not_reported).toContain("pull_request");
+    expect(JSON.stringify(after.skill)).not.toContain("pull/999");
+  });
+
   it("another home: gives no address of this run and says how to open the right one", async () => {
     const t = make();
     const web = await realWeb(t, "/other/home");
