@@ -58,7 +58,7 @@ it("previews from cwd, refuses without consent, applies project add once and kee
   expect(p.defaultSoloAgent).toBe("developer");
   expect(p.pipeline.enabled).toBe(true);
   const before = snapshot(home);
-  expect(JSON.parse(invoke(apply, 1)).error.code).toBe("ambiguous_project");
+  expect(JSON.parse(invoke(apply))).toMatchObject({ reused: true, accepted: true, name: "demo" });
   expect(snapshot(home)).toEqual(before);
 }, 30000);
 
@@ -87,8 +87,8 @@ it("applies setup with reviewer none, resolves from cwd and preserves registrati
     data: { dir: repo, git_root: repo, launch: { mode: "solo", agent: "developer" } },
   });
   expect(snapshot(home)).toEqual(before);
-  expect(JSON.parse(invoke(apply, 1, setup))).toMatchObject({
-    ok: false, op: "setup.apply", error: { code: "ambiguous_project" },
+  expect(JSON.parse(invoke(apply, 0, setup))).toMatchObject({
+    ok: true, op: "setup.apply", data: { reused: true, name: "solo" },
   });
   expect(snapshot(home)).toEqual(before);
 }, 60000);
@@ -179,7 +179,7 @@ it.each(["custom", "default", "unset"])("isolates v1 setup and queries with lega
   expect(JSON.parse(data[1][1])).toMatchObject({ version: 1, dir: repo, developer: "codex" });
   expect(JSON.stringify(data)).not.toContain("legacy-");
 
-  expect(run(init, 1).error.code).toBe("ambiguous_project");
+  expect(run(init)).toMatchObject({ reused: true, name: result.name, config: result.config });
   expect(snapshot(home)).toEqual(data);
   expect(run(["init", "--dry-run"])).toMatchObject({ home, registered: result.name });
   expect(snapshot(home)).toEqual(data);

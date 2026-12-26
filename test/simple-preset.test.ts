@@ -245,8 +245,16 @@ it("prepares Solo and Team on first use with stable identity, no custom roles an
   const prior = fs.readFileSync(saved.config);
   const next = planSimplePreset(await detect(), { managed: true, acceptRuntimeAccess: true });
   expect(next.registered).toBe(plan.name);
-  expect(next.error?.code).toBe("ambiguous_project");
+  expect(next.error).toBeUndefined();
+  expect(applySimplePreset(next)).toMatchObject({ reused: true, config: saved.config });
+  const env = await detect();
+  expect(planSimplePreset(env, { name: "other", acceptRuntimeAccess: true }).error?.code).toBe("ambiguous_project");
+  expect(planSimplePreset(env, { reviewer: "none", acceptRuntimeAccess: true }).error?.code).toBe("ambiguous_project");
+  expect(planSimplePreset(env).error?.code).toBe("consent_required");
+  fs.writeFileSync(saved.config, "{}");
   expect(() => applySimplePreset(next)).toThrow();
+  expect(fs.readFileSync(saved.config, "utf8")).toBe("{}");
+  fs.writeFileSync(saved.config, prior);
   expect(fs.readFileSync(saved.config)).toEqual(prior);
 });
 

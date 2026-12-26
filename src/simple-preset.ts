@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+import { readRegularFileCappedNoFollow } from "./fs-util.js";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -161,6 +163,24 @@ export async function detectEnvironment(home: string, dir: string, probes: Probe
 
 export type SimpleEnvironment = Awaited<ReturnType<typeof detectEnvironment>>;
 
+function registration(env: SimpleEnvironment, developer: Engine | null, reviewer: Engine | null) {
+  return { version: 1, dir: env.repo, developer, reviewer, commands: env.commands.map(({ name, run }) => ({ name, run })) };
+}
+
+function sameRegistration(env: SimpleEnvironment, name: string, developer: Engine | null, reviewer: Engine | null) {
+  if (env.registered !== name || !env.repo) return false;
+  const root = projectPaths(env.home, name).root;
+  try {
+    if (!fs.lstatSync(root).isDirectory() || !fs.lstatSync(path.dirname(root)).isDirectory()) return false;
+    const record = readRegularFileCappedNoFollow(path.join(root, "registration.json"), 1024 * 1024, { singleLink: true });
+    if (!record.ok || record.truncated || !isDeepStrictEqual(JSON.parse(record.buf.toString()), registration(env, developer, reviewer))) return false;
+    const matches = listProjects(env.home).filter(project => project.dir === env.repo);
+    return matches.length === 1 && matches[0]!.name === name;
+  } catch {
+    return false;
+  }
+}
+
 export function planSimplePreset(d: SimpleEnvironment, options: SimpleOptions = {}) {
   const managed = true;
   const key = d.repo && managed ? createHash("sha256").update(fs.realpathSync(d.repo)).digest("hex").slice(0, 24) : null;
@@ -184,7 +204,7 @@ export function planSimplePreset(d: SimpleEnvironment, options: SimpleOptions = 
     if (/\$\{?[A-Za-z_]/.test(d.repo)) return { code: "usage", message: "Repository path would expand environment variables on reload. Use a literal path without variable references." };
     if (d.manifestMismatch) return { code: "consent_required", message: mismatch };
     if (!NAME_RE.test(name)) return { code: "usage", message: "Supply --name with letters, digits, hyphens or underscores, starting with a letter or digit." };
-    if (d.registered) return { code: "ambiguous_project", message: "Already registered as " + d.registered };
+    if (d.registered && !sameRegistration(d, name, developer, reviewer)) return { code: "ambiguous_project", message: "Already registered as " + d.registered };
     if (!developer || !ready.includes(developer)) return { code: "runtime_missing", message: "Install and sign in to a supported Codex or Claude Code CLI with JSON and resume support." };
     if (options.reviewer && options.reviewer !== "none" && options.reviewer !== reviewer) return { code: "review_unavailable", message: "Requested review requires verification commands and a different signed-in runtime." };
     if (options.acceptRuntimeAccess !== true) return { code: "consent_required", message: d.access.message + " Confirm with --accept-runtime-access." };
@@ -215,6 +235,15 @@ export function applySimplePreset(plan: SimplePlan) {
   if (plan.commands.length && !localBaseOnly(git)) throw new Error(uncertainBase);
   if (!plan.commit || git.text("rev-parse", "--verify", "HEAD") !== plan.commit ||
       !readManifest(plan.repo, plan.commit, git)?.matches) throw new Error(mismatch);
+  if (plan.registered) {
+    // Recheck at apply time. A retry must never recreate a removed registration.
+    if (!sameRegistration(plan, name, developer, reviewer)) throw new Error("Registration changed during setup");
+    const project = resolveProject(home, name);
+    const validation = validateProject(project);
+    if (!validation.ok) throw new Error(validation.issues.map(i => i.message).join("\n"));
+    checkRunAccess(project, "developer");
+    return { root: pp.root, config: path.join(pp.root, "registration.json"), reused: true };
+  }
   const parent = access.fresh ? path.dirname(home) : hp.projectsDir;
   fs.mkdirSync(parent, { recursive: true, mode: 0o700 });
   if (!access.fresh && fs.lstatSync(parent).isSymbolicLink()) throw new Error("Refusing symlinked staging parent");
@@ -249,8 +278,5 @@ function stageProject(stage: string, plan: SimplePlan) {
   fs.mkdirSync(path.join(pp.shared, "common"), { recursive: true, mode: 0o700 });
   const save = (file: string, value: unknown) => fs.writeFileSync(file, JSON.stringify(value), { flag: "wx", mode: 0o600 });
   save(path.join(stage, "access.json"), { version: 1, runtime_access: TRUSTED });
-  save(path.join(pp.root, "registration.json"), {
-    version: 1, dir: plan.repo, developer: plan.developer, reviewer,
-    commands: plan.commands.map(({ name, run }) => ({ name, run })),
-  });
+  save(path.join(pp.root, "registration.json"), registration(plan, plan.developer, reviewer));
 }
