@@ -72,12 +72,15 @@ export function runtimeSkills(input: {
   if (!wants.length) wants.push("topic");
   const missing = new Set(loaded.size ? [] : wants);
   const used = new Set(loaded);
+  // Abilities an already selected local skill also serves: no reason to probe the other runtime.
+  const covered = new Set<string>();
   let remaining = input.budget;
   function visit(root: SkillRoot, portable = false) {
     if (root.unsafe) return;
     const allowed: string[] = [];
     if (portable) roots.push({ ...root, portableNames: allowed });
     else roots.push(root);
+    const selectedHere = new Set<string>();
     const candidates = discoverSkills([root]);
     for (const s of candidates)
       if (!catalogue.has(s.name) && (!portable || s.portable))
@@ -87,15 +90,16 @@ export function runtimeSkills(input: {
       const named = requested.has(ability);
       const ranked = candidates
         .flatMap((s) => {
-          if (used.has(s.name) || s.name === "lyceum") return [];
+          if (s.name === "lyceum") return [];
+          const selected = used.has(s.name);
           if (!named && ability !== "review" && /(?:^|[-_])review(?:er)?(?:$|[-_])/i.test(s.name)) {
-            notes.push("deferred: review is outside the current assignment for " + s.name);
+            if (!selected) notes.push("deferred: review is outside the current assignment for " + s.name);
             return [];
           }
           const description = s.name.replaceAll("-", " ") + " " + s.summary;
           const intent = intentFit(task, description);
           if (!named && intent === "defer") {
-            notes.push("deferred: missing diagnostic evidence for " + s.name);
+            if (!selected) notes.push("deferred: missing diagnostic evidence for " + s.name);
             return [];
           }
           const hits = [...tokens(description)].filter(
@@ -106,7 +110,11 @@ export function runtimeSkills(input: {
           if (named ? s.name !== ability : !(matches || (ability === "topic" && (hits >= 2 || intent === "evidence"))))
             return [];
           if (!named && root.origin !== "builtin" && intent !== "evidence" && hits < 2) {
-            notes.push("deferred: insufficient evidence for " + s.name);
+            if (!selected) notes.push("deferred: insufficient evidence for " + s.name);
+            return [];
+          }
+          if (selected) {
+            if (!portable && selectedHere.has(s.name)) covered.add(ability);
             return [];
           }
           if (portable && !s.portable) {
@@ -137,7 +145,10 @@ export function runtimeSkills(input: {
           notes.push("unverified dependency: " + s.name);
           continue;
         }
-        if (!gateSkills([skill], input.explicit ?? [], input.gate ?? {}).loaded.length) continue;
+        if (!gateSkills([skill], input.explicit ?? [], input.gate ?? {}).loaded.length) {
+          notes.push("gate denied: " + s.name);
+          continue;
+        }
         const origin = portable ? "portable" : root.origin;
         const text =
           '<skill name="' +
@@ -166,6 +177,7 @@ export function runtimeSkills(input: {
         });
         notes.push([runtime, role, origin, ability, skill.name].join(" / "));
         if (portable) allowed.push(skill.name);
+        selectedHere.add(skill.name);
         used.add(skill.name);
         requested.delete(ability);
         missing.delete(ability);
@@ -174,7 +186,8 @@ export function runtimeSkills(input: {
     }
   }
   function directory(anchor: string, dir: string, origin: "host" | "builtin", portable = false) {
-    if (!missing.size && !requested.size) return;
+    if (portable) for (const ability of covered) missing.delete(ability);
+    if (!requested.size && !missing.size) return;
     try {
       const real = canonicalPath(dir);
       const excluded = [

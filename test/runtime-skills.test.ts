@@ -29,9 +29,11 @@ function install(host: string, name: string, text: string, portable = false) {
   );
   return dir;
 }
-function choose(runtime: string, task = "Diagnose database query latency") {
+function choose(runtime: string, task = "Diagnose database query latency", explicit?: string[], excluded?: string) {
   return runtimeSkills({
     runtime,
+    explicit,
+    gate: excluded ? {exclude: [{source: excluded, reason:"restricted"}]} : {},
     task,
     home: path.join(home, "data"),
     project: "demo",
@@ -63,6 +65,39 @@ it("only shares portable guidance and keeps discovery free of body text", () => 
   expect(choose("codex").sources).toEqual([]);
   install(".claude", "slow-query", "NOT_PORTABLE");
   expect(choose("codex").sources).toEqual([]);
+});
+it.each([
+  ["codex", ".agents", ".claude"],
+  ["claude-code", ".claude", ".agents"],
+])("does not probe the other side when an explicit local skill covers the task: %s", (runtime, own, other) => {
+  install(own, "slow-query", "LOCAL");
+  install(other, "query-latency", "REMOTE", true);
+  const result = choose(runtime, undefined, ["slow-query"]);
+  expect(result.sources.map((s) => s.id)).toEqual(["skill:slow-query"]);
+  expect(result.roots.map((r) => r.dir)).not.toContain(path.join(home, other, "skills"));
+});
+it.each([
+  ["codex", ".claude"],
+  ["claude-code", ".agents"],
+])("excludes non-portable, denied and entry skills from the other side with a reason: %s", (runtime, other) => {
+  const shared = (result: ReturnType<typeof choose>) =>
+    result.roots.find((r) => r.dir === path.join(home, other, "skills"))?.portableNames;
+  install(other, "lyceum", "NEVER", true);
+  install(other, "slow-query", "BODY");
+  const local = choose(runtime);
+  expect(local.sources).toEqual([]);
+  expect(local.notes).toContain("not portable: slow-query");
+  expect(shared(local)).toEqual([]);
+
+  install(other, "slow-query", "BODY", true);
+  const refused = choose(runtime, undefined, undefined, path.join(home, other, "skills", "slow-query", "SKILL.md"));
+  expect(refused.sources).toEqual([]);
+  expect(refused.notes).toContain("gate denied: slow-query");
+  expect(shared(refused)).toEqual([]);
+
+  const allowed = choose(runtime);
+  expect(allowed.sources.map((s) => s.id)).toEqual(["skill:slow-query"]);
+  expect(shared(allowed)).toEqual(["slow-query"]);
 });
 it("defers ambiguous matches, excludes the entry and only adds guidance after evidence", () => {
   install(".agents", "lyceum", "NEVER");
