@@ -1,16 +1,18 @@
+import { createHash } from "node:crypto";
+import { digestOf as evidenceDigest } from "../src/review-evidence.js";
 import { briefOf, digestOf } from "../src/format.js";
 import { record, startRecovery } from "../src/recovery.js";
 import { prepareTask, taskMessageBody } from "../src/task.js";
 import { memoryRetrievalQuery } from "../src/memory-retrieval-context.js";
 import { assignmentFocus, runtimeSkills } from "../src/runtime-skills.js";
 import { expect, it, vi } from "vitest";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { git, initGitRepo } from "./helpers.js";
 import { checkLocalReceipt } from "../src/timeout-receipt.js";
 import { makeEnv } from "./helpers.js";
-import { abandonClaim, beginAttempt, claimMessages, finishAttempt, loadClaim, markTimeoutPending } from "../src/message-store.js";
+import { abandonClaim, beginAttempt, claimMessages, finishAttempt, loadClaim, markTimeoutPending, parkOutbox } from "../src/message-store.js";
 import { bindRunProject, type RunState } from "../src/run-store.js";
 import { deliver, ensureAgentDirs, listUnread } from "../src/mailbox.js";
 import { reconcileLocalTimeout } from "../src/timeout-receipt.js";
@@ -97,7 +99,10 @@ it("AC55 confirms only a local receipt once, preserves audit and never resends t
   }
 });
 
-function retryFixture(fault = "") {
+const draft = "---\ntype: done\nsubject: interrupted\noutcome: partial\n---\n## Result\nUNTRUSTED\n## Not done\nTests\n";
+const hash = (data: string) => createHash("sha256").update(data).digest("hex");
+
+function retryFixture(fault = "", partial = false) {
   const env = makeEnv();
   try {
     const baseProject = env.project();
@@ -107,6 +112,11 @@ function retryFixture(fault = "") {
     const runDir = join(baseProject.paths.runs, "r");
     const project = bindRunProject(baseProject, runDir, "run");
     const agent = project.lead;
+    if (partial) {
+      project.pipeline = { enabled: true, reviewer: "independent", maxReviewRounds: 2 };
+      project.verify = { cross_runtime: true, bind_task: false, max_rejections: 2,
+        commands: [{ name: "test", run: "npm test", timeout_sec: 600 }] };
+    }
     ensureAgentDirs(project, agent);
     const task = prepareTask({ runDir, text: "# Original\nDo the original action", cwd: dir });
     const recovery = startRecovery(runDir, "policy");
@@ -119,19 +129,22 @@ function retryFixture(fault = "") {
     function fail(claim: typeof first, round: number, head: string) {
       const a = beginAttempt(runDir, claim.id);
       const loc = { round, attempt: a.id, head: fault === "retry head" && round === 4 ? base : head };
-      const kind = round === 4 ? "timeout" : "rate_limit";
-      const error = round === 4 ? "timed out after 600s" : "429 Too Many Requests";
+      const timeout = partial || round === 4;
+      const kind = timeout ? "timeout" : "rate_limit";
+      const error = timeout ? "timed out after 600s" : "429 Too Many Requests";
       const input = record(runDir, "input", a.id, loc, {
-        agent, runtime: "codex", cwd: fault === "cwd" && round === 2 ? env.root : dir, tree, prior,
+        agent, runtime: "codex", cwd: fault === "cwd" && (partial || round === 2) ? env.root : dir, tree, prior,
+        pipeline: project.pipeline, verify: project.verify?.commands.map(cmd => ({ name: cmd.name, digest: evidenceDigest(cmd) })),
         messageIds: fault === "message" && round === 2 ? ["other"] : [original.meta.id],
       });
       record(runDir, "output", a.id, loc, {
-        related: [input], ok: false, kind: fault === "cause" && round === 2 ? "quota" : fault === "timeout" && round === 4 ? "crash" : kind,
-        failedOutput: "omitted", toolCoverage: "reported-only", omitted: fault === "incomplete" ? 1 : 0,
-        tools: round === 1 ? [{ type: "item.completed", digest: "a".repeat(64),
-          tool: fault === "external" ? "mcp_tool_call" : "file_change" }] : [],
+        related: [input], ok: false, kind: fault === "cause" && round === 2 ? "quota" : fault === "timeout" && timeout ? "crash" : kind,
+        failedOutput: "omitted", toolCoverage: fault === "unobservable" ? "unobservable" : "reported-only",
+        omitted: fault === "incomplete" ? 1 : 0,
+        tools: round === 1 && fault !== "empty" ? [{ type: fault === "started" ? "item.started" : "item.completed", digest: "a".repeat(64),
+          tool: fault === "external" ? "mcp_tool_call" : fault === "unknown" ? "unknown" : "file_change" }] : [],
       });
-      if (round === 1) {
+      if (round === 1 && fault !== "empty commit") {
         writeFileSync(join(dir, "local"), "result");
         git(dir, "add", "local");
         tree = git(dir, "write-tree");
@@ -140,8 +153,10 @@ function retryFixture(fault = "") {
       wakes.push({ agent, runtime: "codex", round, at: a.started_at, duration_ms: 1, ok: false, error,
         handling: [{ from: "user", type: "task", subject: original.meta.subject,
           brief: briefOf(original.body), digest: digestOf("task", original.body) }] });
-      if (round === 4) markTimeoutPending(runDir, a);
-      finishAttempt(runDir, a.id, "failed", { error, parked: [] });
+      if (timeout) markTimeoutPending(runDir, a);
+      const outbox = join(runDir, "mail", "outbox", agent);
+      if (partial) writeFileSync(join(outbox, "result.md"), draft);
+      finishAttempt(runDir, a.id, "failed", { error, parked: parkOutbox(runDir, outbox, a.id) });
       prior.unshift(a.id);
       return a;
     }
@@ -150,27 +165,35 @@ function retryFixture(fault = "") {
         endReason: "lead_failed", outcome: "failed", result: { ...result, head }, next: "resume",
       });
     }
-    for (let n = 1; n <= 3; n++) fail(first, n, base);
+    const initialAttempt = fail(first, 1, base);
+    for (let n = 2; !partial && n <= 3; n++) fail(first, n, base);
     abandonClaim(runDir, first.id);
     if (fault === "base parent") git(dir, "commit", "--allow-empty", "--only", "-qm", "interloper");
-    git(dir, "commit", "-qm", "save A");
+    git(dir, "commit", "--allow-empty", "-qm", "save A");
     const saved = git(dir, "rev-parse", "HEAD");
-    if (fault !== "missing A") close(3, saved);
-    const retry = claimMessages(runDir, agent, [original]);
-    const attempt = fail(retry, 4, saved);
-    abandonClaim(runDir, retry.id);
-    if (fault === "parent") git(dir, "commit", "--allow-empty", "-qm", "interloper");
-    if (fault === "tree") writeFileSync(join(dir, "local"), "changed");
-    git(dir, "commit", "-a", "--allow-empty", "-qm", "save B");
+    let retry = first;
+    let attempt = initialAttempt;
+    if (partial) {
+      if (fault !== "missing A") close(1, saved);
+    } else {
+      if (fault !== "missing A") close(3, saved);
+      retry = claimMessages(runDir, agent, [original]);
+      attempt = fail(retry, 4, saved);
+      abandonClaim(runDir, retry.id);
+      if (fault === "parent") git(dir, "commit", "--allow-empty", "-qm", "interloper");
+      if (fault === "tree") writeFileSync(join(dir, "local"), "changed");
+      git(dir, "commit", "-a", "--allow-empty", "-qm", "save B");
+      close(4, git(dir, "rev-parse", "HEAD"));
+    }
     const head = git(dir, "rev-parse", "HEAD");
-    close(4, head);
     if (fault === "extra output") record(runDir, "output", "extra", { round: 4, head }, { ok: true });
-    const run = { run_id: "r", solo_agent: agent, workspace_mode: "worktree", rounds: 4, recovery, wakes,
+    const run = { run_id: "r", solo_agent: agent, workspace_mode: "worktree", rounds: partial ? 1 : 4, recovery, wakes,
       task_source: "text", active: {}, failure: { agent, attempts: 1 }, outcome: "failed",
       end_reason: "lead_failed", lead_workspace: true, result_branch: { ...result, head } } as RunState;
     const check = (sha = head, id = attempt.id) => reconcileLocalTimeout("r:" + id + ":" + sha, run, project, runDir, dir);
     const queue = () => listUnread(project, agent);
-    return { check, queue, run, first, retry, saved, runDir, original, cleanup: () => env.cleanup() };
+    const path = join(runDir, "mail", "attempts", attempt.id);
+    return { check, queue, run, first, retry, saved, runDir, original, project, path, box: join(path, "outbox"), cleanup: () => env.cleanup() };
   } catch (error) {
     env.cleanup();
     throw error;
@@ -181,6 +204,7 @@ it("AC55.4 binds only the new timeout and B, preserves both claims and queues ve
   const f = retryFixture();
   try {
     expect(() => f.check(f.saved)).toThrow(/receipt/);
+    expect(() => f.check(f.run.result_branch!.head + ":" + hash(draft))).toThrow(/receipt/);
     expect(() => f.check(undefined, f.first.id + "-a1")).toThrow(/receipt/);
     expect(f.queue().map(m => m.meta.id)).toEqual([f.original.meta.id]);
     f.check();
@@ -248,6 +272,131 @@ it("AC55.4 rejects incomplete attempts, changed claims and extra output", () => 
     mkdirSync(box, { recursive: true });
     writeFileSync(join(box, "reply.md"), "unrecorded");
     expect(() => f.check()).toThrow(/output/);
+    expect(f.queue().map(m => m.meta.id)).toEqual([f.original.meta.id]);
+  } finally {
+    f.cleanup();
+  }
+});
+
+it("AC55.4 binds the single parked partial by full digest and queues only verification", () => {
+  const f = retryFixture("", true);
+  try {
+    const file = join(f.box, "result.md");
+    const failed = readFileSync(f.path + ".json", "utf8");
+    const state = JSON.stringify(f.run);
+    expect(() => f.check()).toThrow(/Three-field/);
+    const receipt = f.saved + ":" + hash(draft);
+    expect(() => f.check(receipt, "other-a1")).toThrow(/receipt/);
+    expect(() => f.check(receipt.slice(0, -1))).toThrow(/SHA256/);
+    expect(() => f.check(f.run.result_branch!.base + ":" + hash(draft))).toThrow(/receipt/);
+    f.check(receipt);
+    expect(() => f.check(receipt)).toThrow();
+    expect(f.queue().map(m => m.body)).toEqual([expect.stringContaining("Do not replay")]);
+    expect(f.queue()[0]!.body).not.toMatch(/UNTRUSTED|Do the original action|result\.md/);
+    expect(f.queue()[0]!.body).toContain("full verification pipeline and independent review");
+    expect(readFileSync(file, "utf8")).toBe(draft);
+    expect(readFileSync(f.path + ".json", "utf8")).toBe(failed);
+    expect(loadClaim(f.runDir, f.first.id).status).toBe("abandoned");
+    expect(JSON.stringify(f.run)).toBe(state);
+    expect(f.run.outcome).toBe("failed");
+  } finally {
+    f.cleanup();
+  }
+});
+
+it("AC55.4 checks raw bytes, explicit partial metadata and the size boundary", () => {
+  const f = retryFixture("", true);
+  try {
+    const file = join(f.box, "result.md");
+    const verify = (data: string) => f.check(f.saved + ":" + hash(data));
+    writeFileSync(file, draft + "changed");
+    expect(() => verify(draft)).toThrow(/SHA256/);
+    for (const invalid of [
+      draft.replace("partial", "completed"), draft.replace("done", "reply"),
+      draft.replace("outcome: partial", "outcome: failed\noutcome: partial"),
+      draft.replace("outcome: partial", "open_pr: true"), draft.replace("subject: interrupted", "subject: ["),
+      draft.replace("partial", "partial\nopen_pr: true"),
+    ]) {
+      writeFileSync(file, invalid);
+      expect(() => verify(invalid)).toThrow(/done\/partial/);
+    }
+    const limit = draft.padEnd(64 * 1024, "x");
+    writeFileSync(file, limit + "x");
+    expect(() => verify(limit + "x")).toThrow(/oversized/);
+    expect(f.queue().map(m => m.meta.id)).toEqual([f.original.meta.id]);
+    writeFileSync(file, limit);
+    verify(limit);
+    expect(f.queue()).toHaveLength(1);
+  } finally {
+    f.cleanup();
+  }
+});
+
+it("AC55.4 refuses missing, extra, linked and escaped parked output without consuming the task", () => {
+  const f = retryFixture("", true);
+  try {
+    const check = () => f.check(f.saved + ":" + hash(draft));
+    const file = join(f.box, "result.md");
+    const extra = join(f.box, ".extra");
+    writeFileSync(extra, "unrecorded");
+    expect(check).toThrow(/output/);
+    rmSync(extra);
+    const outside = join(f.runDir, "elsewhere");
+    renameSync(file, outside);
+    expect(check).toThrow(/Missing/);
+    symlinkSync(outside, file);
+    expect(check).toThrow(/output/);
+    rmSync(file);
+    linkSync(outside, file);
+    expect(check).toThrow(/Unsafe/);
+    rmSync(file);
+    renameSync(outside, file);
+    const raw = readFileSync(f.path + ".json", "utf8");
+    for (const parked of [[], ["../result.md"], ["result.md", "extra.md"]]) {
+      writeFileSync(f.path + ".json", JSON.stringify({ ...JSON.parse(raw), parked }));
+      expect(check).toThrow(/attempt/);
+      expect(() => f.check()).toThrow();
+    }
+    writeFileSync(f.path + ".json", raw);
+    renameSync(f.box, outside);
+    symlinkSync(outside, f.box, "dir");
+    expect(check).toThrow(/symlink/);
+    expect(f.queue().map(m => m.meta.id)).toEqual([f.original.meta.id]);
+  } finally {
+    f.cleanup();
+  }
+});
+
+it.each([
+  ["missing A", /saved head/], ["base parent", /base parent/], ["cwd", /worktree/],
+  ["timeout", /failed timeout/], ["extra output", /additional recovery output/],
+  ["empty commit", /nonempty/], ["started", /tool activity/],
+  ["unobservable", /tool activity/], ["unknown", /tool activity/], ["empty", /tool activity/],
+  ["external", /tool activity/], ["incomplete", /tool activity/],
+] as const)("AC55.4 refuses parked partial with inconsistent Core evidence (%s)", (fault, reason) => {
+  const f = retryFixture(fault, true);
+  try {
+    expect(() => f.check(f.saved + ":" + hash(draft))).toThrow(reason);
+    expect(f.queue().map(m => m.meta.id)).toEqual([f.original.meta.id]);
+  } finally {
+    f.cleanup();
+  }
+});
+
+it("AC55.4 requires the original verification commands and independent review for parked recovery", () => {
+  const f = retryFixture("", true);
+  try {
+    const check = () => f.check(f.saved + ":" + hash(draft));
+    f.project.pipeline.enabled = false;
+    expect(check).toThrow(/pipeline/);
+    f.project.pipeline.enabled = true;
+    f.project.pipeline.reviewer = undefined;
+    expect(check).toThrow(/reviewer/);
+    f.project.pipeline.reviewer = "independent";
+    f.project.verify!.commands[0]!.run = "true";
+    expect(check).toThrow(/verification/);
+    f.run.recovery = undefined;
+    expect(check).toThrow(/recovery chain/);
     expect(f.queue().map(m => m.meta.id)).toEqual([f.original.meta.id]);
   } finally {
     f.cleanup();
