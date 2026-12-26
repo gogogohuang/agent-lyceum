@@ -155,7 +155,8 @@ export function invocation(handle, args) {
 
 export async function resolveCli({command = latest, cwd = process.cwd(), home, help = [], signal, timeoutMs = 60000, apply = false, acceptRuntimeAccess = false}) {
   guardOuter(cwd, home);
-  const config = process.env.AGENT_LYCEUM_CONFIG_HOME || path.join(os.homedir(), ".config", "agent-lyceum");
+  const customConfig = process.env.AGENT_LYCEUM_CONFIG_HOME;
+  const config = canonical(customConfig || path.join(os.homedir(), ".config", "agent-lyceum"));
   function canonical(dir) {
     const rest = [];
     let p = path.resolve(dir.replace(/^~(?=$|\/)/, () => os.homedir()));
@@ -204,6 +205,8 @@ export async function resolveCli({command = latest, cwd = process.cwd(), home, h
     cwd = fs.realpathSync.native(cwd);
     guardOuter(cwd);
     const env = runtimeEnv(cwd, home);
+    // The child runs in the target cwd, so pass the checked path, not the raw relative or ~ value.
+    if (customConfig) env.AGENT_LYCEUM_CONFIG_HOME = config;
     privateCli.set(handle, {file,base,cwd,home,env});
     let expected;
     if (useNpm) {

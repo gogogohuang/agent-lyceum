@@ -399,6 +399,37 @@ describe("skill installer safety", () => {
     expect(fs.readdirSync(dest())).toEqual(["lyceum"]);
   });
 
+  it.each(["AGENT_LYCEUM_HOME", "AGENT_LYCEUM_CONFIG_HOME"])("never creates or removes a recovery claim at %s", (key) => {
+    const work = path.join(dest(), WORK);
+    write(path.join(work, "pid"), String(deadPid()));
+    const { dev, ino } = fs.lstatSync(work);
+    const claim = `${work}-recover-${dev}-${ino}`;
+    const hook = path.join(root, "watch-claim.cjs");
+    const log = path.join(root, "claim-operations");
+    // A final snapshot alone would miss a transient mkdir/rmdir pair.
+    write(hook, `
+      const fs = require("node:fs");
+      for (const method of ["mkdirSync", "rmdirSync"]) {
+        const original = fs[method];
+        fs[method] = (p, ...args) => {
+          if (p === ${JSON.stringify(claim)}) fs.appendFileSync(${JSON.stringify(log)}, method);
+          return original(p, ...args);
+        };
+      }
+    `);
+    const before = snapshot(dest());
+    const env = {
+      AGENT_LYCEUM_CONFIG_HOME: path.join(home, "config"),
+      AGENT_LYCEUM_DATA_HOME: path.join(home, "data"),
+      [key]: claim,
+      NODE_OPTIONS: "--require=" + JSON.stringify(hook),
+    };
+    const result = call(["install", "--host", "claude", "--dest", dest()], { env });
+    expect(fs.existsSync(log)).toBe(false);
+    expect(result).toMatchObject({ code: 1, json: { error: { code: "unsafe_target" } } });
+    expect(snapshot(dest())).toEqual(before);
+  });
+
   it("does not reap a new owner's swap directory after probing a stale pid", () => {
     expect(run("install").code).toBe(0);
     const work = path.join(dest(), WORK);

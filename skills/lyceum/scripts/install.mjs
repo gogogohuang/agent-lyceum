@@ -216,6 +216,8 @@ function withLock(dest, target, fn) {
     // Serialize recovery for this particular abandoned directory. A second
     // installer may have replaced it while we were probing the old owner.
     const claim = `${work}-recover-${st.dev}-${st.ino}`
+    // The claim is a sibling of work, outside the slots checked at startup.
+    checkPaths(dest, claim)
     try {
       fs.mkdirSync(claim, { mode: 0o700 })
     } catch (e) {

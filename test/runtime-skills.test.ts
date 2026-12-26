@@ -8,6 +8,7 @@ let home: string;
 beforeEach(() => {
   home = fs.mkdtempSync(path.join(os.tmpdir(), "runtime-skills-"));
   vi.stubEnv("HOME", home);
+  vi.stubEnv("AGENT_LYCEUM_HOME", undefined);
   vi.stubEnv("AGENT_LYCEUM_CONFIG_HOME", path.join(home, "config"));
 });
 afterEach(() => {
@@ -29,13 +30,14 @@ function install(host: string, name: string, text: string, portable = false) {
   );
   return dir;
 }
-function choose(runtime: string, task = "Diagnose database query latency", explicit?: string[], excluded?: string) {
+function choose(runtime: string, task = "Diagnose database query latency", explicit?: string[], excluded?: string,
+  dataHome = path.join(home, "data")) {
   return runtimeSkills({
     runtime,
     explicit,
     gate: excluded ? {exclude: [{source: excluded, reason:"restricted"}]} : {},
     task,
-    home: path.join(home, "data"),
+    home: dataHome,
     project: "demo",
     role: "developer",
     budget: 8000,
@@ -43,6 +45,25 @@ function choose(runtime: string, task = "Diagnose database query latency", expli
     loaded: new Set(),
   });
 }
+it.each([
+  ["legacy", "~/.agents"],
+  ["legacy", "~/.agents/skills"],
+  ["legacy", "~/.agents/skills/private"],
+  ["data", ".agents/skills/private"],
+  ["config", ".agents/skills/private"],
+])("skips the overlapping host before discovery and still uses portable skills (%s %s)", (source, location) => {
+  const blocked = path.dirname(install(".agents", "slow-query", "BLOCKED"));
+  install(".claude", "slow-query", "SAFE", true);
+  if (source === "legacy") vi.stubEnv("AGENT_LYCEUM_HOME", location);
+  if (source === "config") vi.stubEnv("AGENT_LYCEUM_CONFIG_HOME", path.join(home, location));
+  const dataHome = path.join(home, source === "data" ? location : "data");
+  const reads = vi.spyOn(fs, "readdirSync");
+  const result = choose("codex", undefined, undefined, undefined, dataHome);
+  expect(reads.mock.calls.map(([dir]) => dir)).not.toContain(blocked);
+  expect(result.roots.map((r) => r.dir)).not.toContain(blocked);
+  expect(result.sources.map((s) => s.scope)).toEqual(["portable"]);
+  expect(result.sources[0]?.text).toContain("SAFE");
+});
 it("selects again in both directions without probing the other side on a match", () => {
   install(".agents", "slow-query", "FIRST");
   install(".claude", "slow-query", "SECOND");

@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { packageRootFrom } from "./package-layout.js";
 import { assertRealChain } from "./fs-util.js";
-import { canonicalPath, configRoot, isInside } from "./paths.js";
+import { canonicalPath, configRoot, expandHome, isInside } from "./paths.js";
 import { discoverSkills, gateSkills, resolveSkills, type SkillGate, type SkillRoot } from "./skills.js";
 import { skillVersion, type CallSource } from "./context-calls.js";
 
@@ -196,7 +196,12 @@ export function runtimeSkills(input: {
         path.join(os.homedir(), "agent-lyceum-config"),
         process.env.AGENT_LYCEUM_HOME,
       ];
-      if (excluded.some((p) => p && isInside(canonicalPath(p), real))) throw Error();
+      for (const p of excluded) {
+        if (!p) continue;
+        const protectedDir = canonicalPath(expandHome(p));
+        if (real === protectedDir || isInside(protectedDir, real) || (origin === "host" && isInside(real, protectedDir)))
+          throw Error();
+      }
       assertRealChain(anchor, dir, "Skill");
       visit({ origin, anchor, dir, scope: "global", project, reviewer, warnings: notes }, portable);
     } catch {

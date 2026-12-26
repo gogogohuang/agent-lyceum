@@ -19,6 +19,7 @@ if (args.includes("--late")) console.log(require("late-dependency"));
 else if (args.includes("--help")) console.log("Options: --json");
 else if (args.includes("--version")) { console.error("error: unknown option '--version'"); process.exit(1); }
 else console.log(JSON.stringify({args, cwd:process.cwd(), path:process.env.PATH, home:process.env.HOME,
+  config:process.env.AGENT_LYCEUM_CONFIG_HOME,
   leaked:Object.keys(process.env).filter(k=>/^(npm_|NODE_OPTIONS|NODE_PATH|GIT_|DYLD_)/i.test(k))}));
 `;
 beforeEach(() => {
@@ -261,6 +262,29 @@ it("checks the isolated package only when enabled and loads the updated module",
     { encoding: "utf8" });
   expect(probe.stdout.trim()).toBe("new");
 }, 30000);
+
+it.each([
+  ["absolute", 'root+"/custom"'],
+  ["tilde", '"~/custom"'],
+  ["relative", '"../custom"'],
+  ["symlink", 'root+"/config-link"'],
+])("passes the checked %s Config to the CLI but not to npm", (_kind, value) => {
+  fs.mkdirSync(root + "/custom");
+  fs.symlinkSync(root + "/custom", root + "/config-link");
+  fs.mkdirSync(root + "/other/deep", { recursive: true });
+  const r = run("", '{cwd:root+"/other/deep"}', `
+    process.env.AGENT_LYCEUM_CONFIG_HOME = ${value};
+    ${checkInvocation}`);
+  expect(r.data).toMatchObject({ cwd: root + "/other/deep", config: root + "/custom" });
+  expect(logs()).toHaveLength(1);
+  expect(logs()[0].env).not.toHaveProperty("AGENT_LYCEUM_CONFIG_HOME");
+});
+
+it("leaves Config unset for the CLI when no custom path is given", () => {
+  const r = run("", "{}", checkInvocation);
+  expect(r.data.cwd).toBe(repo);
+  expect(r.data).not.toHaveProperty("config");
+});
 
 it("rejects a tilde Config inside the legacy Home before resolving the CLI", () => {
   const result = run("", "{}", `
