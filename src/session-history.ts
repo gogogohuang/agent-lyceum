@@ -303,14 +303,7 @@ export function sessionHistory(dir: string) {
       cumulativeTokens: basis(cumulativeTokens, "sum of normalized attempt usage"),
       peak: basis(peak, "timeline context after attempts"),
     },
-    cache: cacheEval(timeline).map(group => ({
-      ...group,
-      evidence: {
-        input: basis(group.input, "cache sample usage"),
-        read: basis(group.read, "cache read usage"),
-        write: basis(group.write, "cache write usage"),
-      },
-    })),
+    cache: cacheWithEvidence(timeline),
     incomplete:
       incomplete || !timeline.length || timeline.some((r) => r.completed === null || r.decision === "unknown"),
     measured: measured.length,
@@ -323,4 +316,15 @@ export function sessionHistory(dir: string) {
     quality: null,
     limitation: "No paired baseline or independent acceptance evidence. Window occupancy is not cumulative billing.",
   };
+}
+
+export function cacheWithEvidence(timeline: Parameters<typeof cacheEval>[0]) {
+  return cacheEval(timeline).map(group => ({
+    ...group,
+    evidence: {
+      input: basis(group.input, "cache sample usage"),
+      read: basis(group.read, "cache read usage"),
+      write: basis(group.write, "cache write usage"),
+    },
+  }));
 }

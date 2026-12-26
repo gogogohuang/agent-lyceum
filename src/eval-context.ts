@@ -1,8 +1,7 @@
-import {cacheEval} from "./cache-eval.js";
 import {dailySkills} from "./skill-assessment.js";
 import {readContextCalls} from "./context-calls.js";
 import { rotationDelivery } from "./rotation-delivery.js";
-import { sessionHistory } from "./session-history.js";
+import { cacheWithEvidence, sessionHistory } from "./session-history.js";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -38,7 +37,7 @@ const provenance = {
 
 export interface ContextAuditReport {
   provenance: typeof provenance;
-  cache?:ReturnType<typeof cacheEval>;
+  cache?:ReturnType<typeof cacheWithEvidence>;
   automaticSkills?:ReturnType<typeof dailySkills>;
   sessions?: {run:string; history:ReturnType<typeof sessionHistory>}[];
   rotationDelivery?: { run: string; report: ReturnType<typeof rotationDelivery> }[];
@@ -193,7 +192,7 @@ export function buildContextAudit(project: ResolvedProject, runs: EvalRun[]): Co
     rework,
     automaticSkills: dailySkills(calls),
     rotationDelivery: sessions.map(({run, history}, i) => ({run, report: rotationDelivery(history, calls[i]!)})),
-    sessions,cache:cacheEval(sessions.flatMap(s=>s.history.timeline)),
+    sessions,cache:cacheWithEvidence(sessions.flatMap(s=>s.history.timeline)),
     agents,
     crossFile: { persona: findDuplicates(personas) },
     injections: haveRows ? toCounts(optional) : null,
