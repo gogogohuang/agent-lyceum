@@ -6,7 +6,7 @@
 
 四份分表（install、recovery、selection、skills）的共同 target 為 `991ba4b`，完整 tree 為 `2795e42a51a0fdb293ef5d3a2d988f85940224f7`。未在頂層列出 tree 的分表也適用此版本。
 
-**最新交接差異**　monitor.json 新增 AC48-source，列出 743a2d9 的基底、tree、patch SHA256 及兩項成功檢查。僅屬未整合 partial，詳 113414429Z。
+**最新交接差異**　monitor.json（SHA256 `f02f86d0d4b5272778bb2f7e789630dd3b035e392997f48c9e84f4b412b77f74`）的 AC48、AC48-source、AC48-review1 回執優先於四份已審快照及下表項次 48、55 的舊待補描述。原 Run 已保留修改並通過首輪全套檢查，首審要求修改。以下分段列出尚缺證據，未將原 Run 結果計入 991ba4b，四表判定不變。
 
 - 回歸已收 991ba4b macOS Vitest 5711 通過、0 失敗、1 跳過（Linux real-fd），exit 0。未涵蓋 npm test lifecycle。請先查同版 npm run typecheck、npm run lint、npm test 及 Linux 結果，僅補缺項。0040681 三命令與 b501e82 CI 51942048443 不代用。991ba4b 審查只索既有 verdict 和版本綁定，不追加審查。
 - 實包已收 0.84.0 的 432 檔一致、路由、專案 Skill 試裝檢查移除成功及 Config/Data 標記保留紀錄。請提供最終 tgz 實算 SHA256 與來源提交、清單、路由回執及兩端實測用包對照。附件摘要不能代替包摘要。
@@ -63,11 +63,15 @@ AC35.2、43.1 已收 168dc30、3b09df0 對 b501e82 的相同 diff，991ba4b 未�
 
 ## Run 20261226T113414429Z-e92c14bc0a77b3b0f7828d7ba1220682
 
-AC48 已收 b501e82 上的 743a2d9 partial，tree ccfe91a6e838896ebc6fb5b29b1943f9af976716，原檔 `743a2d9.diff` 已核對，與 monitor.json 記載的 SHA256 一致，值為 ca1db0e1b316f707c8dc09a6495297f74d165aa9aa2e1c395e451c0e312be940。差異僅涉及 `src/skill-assessment.ts` 和 `test/skill-assessment.test.ts`，尚未整合。typecheck、lint 各 exit 0。Core 已受理一次純驗證續作，第二輪 13:32:27 UTC 開始。待原 Run 純驗證完整結果及獨立審查，勿重送或代做。若後續整合，逐筆對照兩個平行功能派工的獨立預標與自動預期，確認 regression-test 必載誤標是否消除，零分母仍未知。
+AC48 已收 b501e82 上的 743a2d9 partial，tree ccfe91a6e838896ebc6fb5b29b1943f9af976716，原檔 `743a2d9.diff` 已核對，與 monitor.json 記載的 SHA256 一致，值為 ca1db0e1b316f707c8dc09a6495297f74d165aa9aa2e1c395e451c0e312be940。差異僅涉及 `src/skill-assessment.ts` 和 `test/skill-assessment.test.ts`，尚未整合。typecheck、lint 各 exit 0。
+
+原 Run 純驗證續作於 13:32:27 UTC 開始，743a2d9 與 00e9593 同 tree。全套檢查 exit 0，verify_head 與審查 head 均為 `00e9593cb12d98e10b562fcb1602c9fc2844e104`。Claude Code 首審為 `changes_requested`。兩筆平行功能派工的誤標已矯正，但一般撰寫測試及禁止載入條件出現退步。
+
+快照時原流程已自動進入修復，第二次全套驗證進行中。待原流程回交修復版本、第二次驗證結果及對應版本的複審結論，逐案核對上述退步與兩筆派工，零分母仍未知。勿重送、代修或追加審查。
 
 ## Run 20261226T114756820Z-69fb8a20e80236c9d055e6c01d2c8a33
 
-AC55.4 已收 085ae58、2bc59a3 各一次整合審查摘要與 b501e82 修復 Run 同 ID 恢復紀錄，不追加審查。待 AC48 原 Run 唯一純驗證結果、保留 tree 及獨審，核對重試鏈、修改保留及無重派或重放。原全套一次失敗仍保留，59 項重查不抵銷。
+AC55.4 已收 085ae58、2bc59a3 各一次整合審查摘要與 b501e82 修復 Run 同 ID 恢復紀錄，不追加審查。AC48 原 Run 從 743a2d9 到 00e9593 的 tree 一致，佐證該次續作保留修改。仍需原 Run 重試鏈、派工與外部操作紀錄，確認未重複派工或重放已完成的外部操作。原全套一次失敗仍保留，59 項重查不抵銷。
 
 ## Run 20261226T130313727Z-1f67f3ad253e8ba8dd1d74896175288d
 
