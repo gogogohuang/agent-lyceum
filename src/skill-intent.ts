@@ -39,3 +39,11 @@ export function implementationRequests(text: string): string {
     " ",
   );
 }
+
+// A quoted transcription target is data. Preserve instructions outside the quote.
+export function taskActions(text: string): string {
+  return text.replace(
+    /((?:抄錄|照抄|轉錄|逐字複製|\btranscribe\b|\bcopy verbatim\b)[^。！？.!?\n「“"]{0,48})(?:「[^」\n]*」|“[^”\n]*”|"[^"\n]*")/gi,
+    "$1 ",
+  );
+}

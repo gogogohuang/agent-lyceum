@@ -1,4 +1,4 @@
-import { implementationRequests, intentFit } from "./skill-intent.js";
+import { implementationRequests, intentFit, taskActions } from "./skill-intent.js";
 import { predictSkills } from "./skill-assessment.js";
 import os from "node:os";
 import fs from "node:fs";
@@ -54,7 +54,7 @@ export function runtimeSkills(input: {
   const own = runtime === "codex" ? ".agents" : runtime === "claude-code" ? ".claude" : undefined;
   const other = own === ".agents" ? ".claude" : ".agents";
   // A verification command in a task template does not request a new test suite.
-  const intent = (input.assignment ?? task).replace(/\b(?:npm|yarn|pnpm|bun)\s+(?:run\s+)?test\b/gi, "");
+  const intent = taskActions(input.assignment ?? task).replace(/\b(?:npm|yarn|pnpm|bun)\s+(?:run\s+)?test\b/gi, "");
   const implementationIntent = implementationRequests(intent);
   const words = tokens(intent);
   const testOnly = input.assignment && /\.test\.|\.spec\.|(?:write|add|create) (?:[\w-]+ ){0,3}tests?\b|新增.{0,8}測試|撰寫測試/i.test(intent)
@@ -67,7 +67,7 @@ export function runtimeSkills(input: {
       reviewer
         ? key === "review"
         : key === "review"
-          ? re.test(intent) && !areas.implementation.test(implementationRequests(task))
+          ? re.test(intent) && !areas.implementation.test(implementationRequests(taskActions(task)))
           : re.test(key === "implementation" ? implementationIntent : intent) && !(key === "implementation" && testOnly) && !(key === "test" && verifyOnly),
     )
     .map(([key]) => key);

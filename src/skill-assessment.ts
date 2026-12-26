@@ -1,4 +1,4 @@
-import { implementationRequests } from "./skill-intent.js";
+import { implementationRequests, taskActions } from "./skill-intent.js";
 import { z } from "zod";
 import type { ContextCall } from "./context-calls.js";
 
@@ -55,7 +55,7 @@ export function predictSkills(
   const database = match(/sql|database query|資料庫查詢|慢查詢/i);
   if (sql && database.length) add("required", "query evidence", database);
   else if (perf) add("deferred", "performance without query evidence", database);
-  const focus = assignment ?? evidence;
+  const focus = taskActions(assignment ?? evidence);
   const testArtifact = assignment && /\.(?:test|spec)\.[a-z]+\b|回歸測試|寫測試|write (?:unit )?tests/i.test(assignment);
   const moduleArtifact = assignment && /具名匯出|具名函式|exports? (?:a )?named function|implement (?:a |the )?(?:function|method|module)/i.test(assignment);
   const reviewing = role === "inspector" || role === "reviewer";

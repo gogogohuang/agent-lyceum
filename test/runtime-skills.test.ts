@@ -346,3 +346,10 @@ it("AC43 preserves scoped positive implementation requests", () => {
     expect(choose("claude-code", task).sources.map(s => s.id)).toEqual(["skill:implementation"]);
   }
 });
+
+it.each(["只抄錄標題「修復」，不要進行任何操作。", "Transcribe only the title “Fix” verbatim."])(
+  "AC43 does not treat quoted copy as instructions: %s", task => {
+    expect(choose("codex", task).sources).toEqual([]);
+    expect(choose("claude-code", task + " Fix an export bug.").sources.map(s => s.id)).toEqual(["skill:implementation"]);
+  },
+);
