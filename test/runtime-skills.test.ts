@@ -1,3 +1,4 @@
+import { followupMessageBody } from "../src/task.js";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
@@ -401,5 +402,23 @@ it.each([
     const result = choose(runtime, task);
     expect(result.sources.map(s => s.id)).toEqual(["skill:regression-test"]);
     expect(result.expected.groups.find(g => g.ids.includes("skill:implementation"))?.mode).not.toBe("required");
+  }
+});
+
+it.each([
+  ["補充唯讀交付說明", "只說明空白如何顯示，不改任何專案檔案。", []],
+  ["Explain the output", "Describe whitespace handling. Do not edit files.", []],
+  ["補充回歸測試", "新增回歸測試", ["skill:regression-test"]],
+])("AC35 user follow-up scopes capability selection to the current deliverable: %s", (subject, goal, expected) => {
+  const task = `# ${subject}\n## Goal\n${goal}\n## Scope\nPrior examples: 修復缺陷, fix a defect. Original: test/display.test.mjs\n## Verification\nnpm test`;
+  const body = followupMessageBody({ text: task, acceptance: "Fix a defect", taskFile: "task.md", reportFile: "result.md", handoffLine: "", hasSteps: false });
+  expect(assignmentFocus(subject, task, true)).toBeUndefined();
+  for (const runtime of ["codex", "claude-code"] as const) {
+    const result = runtimeSkills({
+      runtime, role: "developer", task, assignment: assignmentFocus(subject, body, true),
+      project: "demo", home, roots: [], budget: 16384, loaded: new Set(),
+    });
+    expect(result.sources.filter(s => s.selected).map(s => s.id)).toEqual(expected);
+    expect(result.expected.groups.filter(g => g.mode === "required").flatMap(g => g.ids)).toEqual(expected);
   }
 });

@@ -1,3 +1,4 @@
+import { followupText } from "./task.js";
 import { testOnlyScope, implementationRequests, intentFit, taskActions } from "./skill-intent.js";
 import { predictSkills } from "./skill-assessment.js";
 import os from "node:os";
@@ -21,7 +22,13 @@ const xml = (s: string) =>
 
 // Scope positive capability signals to the current deliverable. Acceptance sections
 // also describe downstream work. Keep the complete task for restrictions and evidence.
-export function assignmentFocus(subject: string, body: string): string | undefined {
+export function assignmentFocus(subject: string, body: string, fromUser = false): string | undefined {
+  if (fromUser) {
+    // Original acceptance text and prior examples are not new user requests.
+    const text = followupText(body);
+    if (text === undefined) return undefined;
+    body = text;
+  }
   const sections = body.split(/^##[ \t]+/m);
   const goal = sections.find(part => /^Goal\s*\n/i.test(part));
   if (!goal) return undefined;

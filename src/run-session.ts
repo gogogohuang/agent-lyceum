@@ -1670,8 +1670,8 @@ export class RunSession {
         const auto = useKnowledge && !coordinate ? runtimeSkills({
           runtime: c.runtime, project: project.name, home: project.home, role,
           reviewer: implementation ? undefined : role, task: current || readOriginal(),
-          assignment: unread.length === 1 && unread[0]!.meta.type === "task" && unread[0]!.meta.from !== "user"
-            ? assignmentFocus(unread[0]!.meta.subject, unread[0]!.body) : undefined, roots,
+          assignment: unread.length === 1 && unread[0]!.meta.type === "task"
+            ? assignmentFocus(unread[0]!.meta.subject, unread[0]!.body, unread[0]!.meta.from === "user") : undefined, roots,
           explicit: implementation ? readTaskContext().directives.skills : [],
           injectedTexts: assembledSkills.filter(s => !s.truncated).map(s => s.text),
           loaded: new Set([...assembledSkills.map(s => s.name), ...excludedSkills, ...callSources.filter(s => s.selected && s.kind === "skill").map(s => s.id.slice(6))]),
