@@ -190,7 +190,7 @@ const alive = (pid) => {
     process.kill(pid, 0)
     return true
   } catch (e) {
-    return e.code === 'EPERM'
+    return e.code !== 'ESRCH'
   }
 }
 
@@ -212,15 +212,35 @@ function withLock(dest, target, fn) {
     const pid = Number(lstat(path.join(work, 'pid'))?.isFile() ? fs.readFileSync(path.join(work, 'pid'), 'utf8') : NaN)
     if (!Number.isInteger(pid) || pid <= 0) throw new Refusal('unsafe_target', `${work} was not made by this installer; check it and remove it yourself`)
     if (alive(pid)) throw new Refusal('install_busy', `another installer (pid ${pid}) is working in ${dest}`, { next: ['Wait for it to end and try again.'] })
-    for (const entry of fs.readdirSync(work)) {
-      if (entry !== 'pid' && (!['old', 'new', 'removed'].includes(entry) || !lstat(path.join(work, entry))?.isDirectory())) {
-        throw new Refusal('unsafe_target', `Unexpected recovery entry in ${work}: ${entry}`)
-      }
+    // Serialize recovery for this particular abandoned directory. A second
+    // installer may have replaced it while we were probing the old owner.
+    const claim = `${work}-recover-${st.dev}-${st.ino}`
+    try {
+      fs.mkdirSync(claim, { mode: 0o700 })
+    } catch (e) {
+      if (e.code !== 'EEXIST') throw e
+      throw new Refusal('install_busy', `Recovery in progress. Retry later or inspect an interrupted recovery at ${claim}`)
     }
-    const saved = backups()
-    if (saved.length > 1 || (saved.length && lstat(target))) throw conflict(target, ...saved)
-    if (saved.length) fs.renameSync(saved[0], target)
-    fs.rmSync(work, { recursive: true, force: true })
+    try {
+      const current = lstat(work)
+      const owner = path.join(work, 'pid')
+      if (!current?.isDirectory() || current.dev !== st.dev || current.ino !== st.ino ||
+          current.birthtimeMs !== st.birthtimeMs || !lstat(owner)?.isFile() ||
+          Number(fs.readFileSync(owner, 'utf8')) !== pid || alive(pid)) {
+        throw new Refusal('install_busy', 'Installer ownership changed during recovery. Retry later.')
+      }
+      for (const entry of fs.readdirSync(work)) {
+        if (entry !== 'pid' && (!['old', 'new', 'removed'].includes(entry) || !lstat(path.join(work, entry))?.isDirectory())) {
+          throw new Refusal('unsafe_target', `Unexpected recovery entry in ${work}: ${entry}`)
+        }
+      }
+      const saved = backups()
+      if (saved.length > 1 || (saved.length && lstat(target))) throw conflict(target, ...saved)
+      if (saved.length) fs.renameSync(saved[0], target)
+      fs.rmSync(work, { recursive: true, force: true })
+    } finally {
+      fs.rmdirSync(claim)
+    }
   }
   // The directory gets its pid before it gets its name, so a lock without an owner never shows.
   const draft = fs.mkdtempSync(`${work}-`)

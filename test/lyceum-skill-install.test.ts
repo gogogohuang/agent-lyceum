@@ -399,6 +399,34 @@ describe("skill installer safety", () => {
     expect(fs.readdirSync(dest())).toEqual(["lyceum"]);
   });
 
+  it("does not reap a new owner's swap directory after probing a stale pid", () => {
+    expect(run("install").code).toBe(0);
+    const work = path.join(dest(), WORK);
+    const dead = deadPid();
+    write(path.join(work, "pid"), String(dead));
+    // Simulate another recovery winning the race immediately after the liveness probe.
+    const hook = path.join(root, "swap.cjs");
+    write(hook, `
+      const fs = require("node:fs");
+      const probe = process.kill.bind(process);
+      process.kill = (pid, signal) => {
+        if (pid !== ${dead} || signal !== 0) return probe(pid, signal);
+        const work = ${JSON.stringify(work)};
+        fs.renameSync(work, work + "-prior");
+        fs.mkdirSync(work);
+        fs.writeFileSync(work + "/pid", String(process.ppid));
+        fs.mkdirSync(work + "/new");
+        fs.writeFileSync(work + "/new/progress", "active");
+        throw Object.assign(new Error("gone"), {code:"ESRCH"});
+      };
+    `);
+    const before = snapshot(target());
+    const result = call(["update", "--host", "claude", "--dest", dest()], {env:{ NODE_OPTIONS: "--require=" + JSON.stringify(hook) }});
+    expect(result.json.error?.code).toBe("install_busy");
+    expect(fs.readFileSync(path.join(work, "new/progress"), "utf8")).toBe("active");
+    expect(snapshot(target())).toEqual(before);
+  });
+
   it("refuses while another installer is working in the same directory", () => {
     run("install");
     write(path.join(dest(), WORK, "pid"), String(process.pid));
