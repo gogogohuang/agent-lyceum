@@ -13,3 +13,16 @@ it("keeps missing and invalid measurements unknown", () => {
     expect(sessionBudget(value, 100000, 1).action).toBe("unknown");
   expect(sessionBudget(0, 0, 1).action).toBe("unknown");
 });
+
+it("never continues on malformed runtime budgets or overflowing projections", () => {
+  for (const policy of [
+    { rotate_percent: NaN },
+    { prepare_percent: Infinity },
+    { output_reserve: -50000 },
+    { output_reserve: 0 },
+    { output_reserve: Number.MAX_SAFE_INTEGER },
+  ]) {
+    expect(sessionBudget(70000, 100000, 100, policy).action).toBe("unknown");
+  }
+  expect(sessionBudget(null as unknown as number, 100000, 100).action).toBe("unknown");
+});

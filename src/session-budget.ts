@@ -18,6 +18,11 @@ export function sessionBudget(
   const reserve = policy.output_reserve ?? 4096;
   const base = { rotate, prepare, reserve, promptBytes };
   if (
+    [policy.prepare_percent, policy.rotate_percent].some(
+      value => value !== undefined && (!Number.isSafeInteger(value) || value < 1 || value > 100),
+    ) ||
+    !Number.isSafeInteger(reserve) ||
+    reserve <= 0 ||
     tokens === undefined ||
     window === undefined ||
     !Number.isSafeInteger(tokens) ||
@@ -31,6 +36,7 @@ export function sessionBudget(
     return { ...base, action: "unknown" as const };
   }
   const projected = tokens + promptBytes + reserve;
+  if (!Number.isSafeInteger(projected)) return { ...base, action: "unknown" as const };
   const action =
     projected * 100 >= window * rotate ? "rotate" : projected * 100 >= window * prepare ? "prepare" : "continue";
   return { ...base, action, projected, tokens, window, basis: "reported-plus-byte-estimate" };
