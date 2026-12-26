@@ -149,13 +149,20 @@ export function sessionHistory(dir: string) {
     }
   }
   const timeline = [...rows.values()];
-  // A resume belongs to the post-rotation group only with an observed new session on this instance.
+  // cache_phase describes the request. Only a successful result can establish a new saved session.
   const rotated = new Set<string>();
+  let observedRotations = 0;
   const previous = new Map<string, Row>();
   for (const row of timeline) {
     const key = JSON.stringify([row.agent, row.runtime, row.session]);
-    if (row.session && row.phase === "rotation" && row.previous && row.previous !== row.session) rotated.add(key);
-    if (row.session && row.phase === "resume" && rotated.has(key)) row.phase = "post_rotation";
+    const changed = row.completed === true && row.previous !== null && row.session !== null && row.previous !== row.session;
+    if (changed) observedRotations++;
+    if (row.phase === "rotation") {
+      if (changed) rotated.add(key);
+      else row.phase = "unknown";
+    } else if (row.phase === "resume" && row.completed === true && row.session && row.previous === row.session && rotated.has(key)) {
+      row.phase = "post_rotation";
+    }
     const last = previous.get(row.agent);
     if (row.prefixes.length === 1) {
       if (!last) row.prefixChange = "first_observed";
@@ -167,7 +174,6 @@ export function sessionHistory(dir: string) {
     previous.set(row.agent, row);
   }
   const measured = timeline.filter((r) => r.after !== null && r.window !== null && r.window > 0 && r.after <= r.window);
-  const changed = timeline.filter((r) => r.previous && r.session && r.previous !== r.session);
   return {
     timeline,
     cache: cacheEval(timeline),
@@ -177,7 +183,7 @@ export function sessionHistory(dir: string) {
     attempts: timeline.length,
     coverage: timeline.length ? measured.length / timeline.length : null,
     peak: measured.length ? measured.reduce((n, r) => Math.max(n, r.after!), 0) : null,
-    observedRotations: changed.length,
+    observedRotations,
     costSavings: null,
     quality: null,
     limitation: "No paired baseline or independent acceptance evidence. Window occupancy is not cumulative billing.",

@@ -113,6 +113,37 @@ const result = {
   usage: { inputTokens: 8, cacheReadTokens: 2, cacheWriteTokens: 0, outputTokens: 3 },
 };
 
+it("requires a successful change of session IDs before counting a rotation sample", () => {
+  const old = "a".repeat(64);
+  for (const [previous, session, ok] of [
+    [undefined, result.session, true],
+    [old, undefined, true],
+    [old, old, true],
+    [old, result.session, false],
+  ] as const) {
+    const report = historyFor([
+      { ...plan, decision: "handoff", previous },
+      { ...result, cache_phase: "rotation", session, ok },
+    ]);
+    expect(report.observedRotations).toBe(0);
+    expect(report.timeline[0]?.phase).toBe("unknown");
+    expect(report.cache.some((g) => g.phase === "rotation")).toBe(false);
+  }
+});
+
+it("keeps a failed resume out of post-rotation usage without losing the next successful resume", () => {
+  const report = historyFor([
+    { ...plan, decision: "handoff", previous: "a".repeat(64) },
+    { ...result, cache_phase: "rotation" },
+    { ...plan, attempt: "b", previous: result.session },
+    { ...result, attempt: "b", ok: false },
+    { ...plan, attempt: "c", previous: result.session },
+    { ...result, attempt: "c" },
+  ]);
+  expect(report.timeline.map((r) => r.phase)).toEqual(["rotation", "resume", "post_rotation"]);
+  expect(report.cache.find((g) => g.phase === "post_rotation")).toMatchObject({ input: 10, read: 2 });
+});
+
 it("counts failed work, its retry and another instance once each despite identical usage and replays", () => {
   const failed = { ...result, ok: false };
   const report = historyFor([
