@@ -520,7 +520,7 @@ export function dailySkills(records: RecordSet[], groupTasks?: typeof groupInten
     for (const s of rest) {
       if (s.finding.mode !== "required") continue;
       const rivals = [...open].filter(l => l.finding.mode === "required" &&
-        l.finding.ids.some(id => s.finding.ids.includes(id)) && !distinctNeeds(s.need, l.need));
+        !distinctNeeds(s.need, l.need));
       if (rivals.length) unresolved.set(s.finding,
         !s.need || rivals.some(l => !l.need) ? "missing requirement evidence" : "requirement identity unconfirmed");
     }

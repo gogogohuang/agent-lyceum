@@ -525,3 +525,36 @@ it("settles an unclear middle inventory when the last one restates the requireme
   ];
   expect(score(bridged)).toEqual([0, 0, { "conflicting requirement evidence": 1 }]);
 });
+
+it.each<[string, Need, Need, string]>([
+  ["overlapping citation", needs.change, { ...needs.change, quote: "src/build.ts" }, "requirement identity unconfirmed"],
+  ["missing citation", needs.change, null, "missing requirement evidence"],
+])("does not treat a replaced method as a second requirement (%s)", async (_name, full, weak, reason) => {
+  // Either inventory may carry the weaker evidence. score() also reverses the plan order.
+  for (const [before, after] of [[full, weak], [weak, full]] as const)
+    // Matching or differing explanations must not affect the result.
+    for (const basis of [["same", "same"], ["one", "another"]]) {
+      // c0 is required first, then only optional once c2 is available.
+      const plans = await expansion([[["c0"], before]], [[["c2"], after]], basis);
+      expect(score(plans, "extra")).toEqual([0, 1, { [reason]: 1 }]);
+      // Nothing delivered is still one miss, never zero or two.
+      expect(score(plans)).toEqual([1, 1, { [reason]: 1 }]);
+    }
+});
+
+it("keeps verified distinct requirements separate across disjoint methods", async () => {
+  const { change, test } = needs;
+  for (const [before, after] of [[test, change], [change, test]] as const) {
+    const plans = await expansion([[["c0"], before]], [[["c2"], after]], ["same", "same"]);
+    expect(score(plans, "extra")).toEqual([1, 2, {}]);
+    expect(score(plans, "implementation")).toEqual([1, 2, {}]);
+    expect(score(plans)).toEqual([2, 2, {}]);
+  }
+  // An exact restatement of c0 leaves c2 as a separately listed obligation,
+  // even when the evidence for c2 is weak.
+  for (const weak of [{ ...change, quote: "src/build.ts" }, null]) {
+    const listed = await expansion([[["c0"], change]], [[["c0"], change], [["c2"], weak]], ["same", "same"]);
+    expect(score(listed, "extra")).toEqual([1, 2, {}]);
+    expect(score(listed)).toEqual([2, 2, {}]);
+  }
+});
