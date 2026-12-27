@@ -1,6 +1,6 @@
 import {assessSkills} from "./skill-assessment.js";
 import type { Invoker } from "./adapters/types.js";
-import { appendContextCall, contextCall, type CallSource, type ContextCall } from "./context-calls.js";
+import { assessIntentTasks, appendContextCall, contextCall, type CallSource, type ContextCall } from "./context-calls.js";
 import { sha256Of } from "./context-manifest.js";
 import { type Classifier, lookupObserver } from "./context-lookups.js";
 
@@ -11,6 +11,8 @@ export interface CallRecording {
   call: () => string;
   onRequest?:(call:string,system:string)=>void;
   meta: Pick<ContextCall, "purpose" | "round" | "attempt" | "agent" | "runtime" | "model" | "phase">;
+  plans?:NonNullable<ContextCall["skill_expectation"]>[];
+  pending?:(row:ContextCall)=>void;
   expected?:ContextCall["skill_expectation"];
   sources: readonly CallSource[];
   /** Why `sources` may lack some. */
@@ -54,6 +56,7 @@ export function recordCalls(invoke: Invoker, r: CallRecording): Invoker {
     const { agent } = r.meta;
     let request: { system: string; user: string } | undefined;
     let ran = false;
+    let completed = false;
     let classify: Classifier | undefined;
     const lookups = lookupObserver((file) => {
       classify ??= r.classifier();
@@ -68,6 +71,7 @@ export function recordCalls(invoke: Invoker, r: CallRecording): Invoker {
         },
         observeLookup: lookups.observe,
       });
+      completed = result.ok && result.exitCode === 0 && !result.cancelled && !result.timedOut;
       ran = result.exitCode !== null || result.timedOut || result.cancelled === true;
       return result;
     } finally {
@@ -83,7 +87,10 @@ export function recordCalls(invoke: Invoker, r: CallRecording): Invoker {
         const ungranted = row.failed.filter((f) => f.stage === "lookup").map((f) => f.id);
         if (lost.length) r.log("context-required-lost", { agent, call, failed: lost });
         if (ungranted.length) r.log("context-unauthorized-lookup", { agent, call, sources: ungranted });
-        if (r.expected) {
+        if (r.plans?.length) {
+          assessIntentTasks(row,r.plans,false);
+          if(completed&&ran&&request) r.pending?.(row);
+        } else if (r.expected) {
           row.skill_expectation=r.expected;
           row.skill_assessment=assessSkills(row,r.expected);
         }

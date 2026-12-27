@@ -1,3 +1,4 @@
+import {prepareMethods,type StructuredWake} from "./intent-runtime.js";
 import { followupText } from "./task.js";
 import { testOnlyScope, implementationRequests, intentFit, taskActions } from "./skill-intent.js";
 import { predictSkills } from "./skill-assessment.js";
@@ -37,6 +38,8 @@ export function assignmentFocus(subject: string, body: string, fromUser = false)
 }
 
 export function runtimeSkills(input: {
+  structured?: StructuredWake;
+  preloaded?: readonly string[];
   runtime?: string;
   project: string;
   home: string;
@@ -56,12 +59,12 @@ export function runtimeSkills(input: {
   const sources: CallSource[] = [];
   const roots: SkillRoot[] = [];
   const catalogue = new Map<string, { name: string; summary: string; eligibility?: "unverified" }>();
-  const snapshot = () => predictSkills(role, task, [...catalogue.values()], input.explicit, input.assignment);
+  const snapshot = () => input.structured ? undefined : predictSkills(role, task, [...catalogue.values()], input.explicit, input.assignment);
   let expected = snapshot();
   const own = runtime === "codex" ? ".agents" : runtime === "claude-code" ? ".claude" : undefined;
   const other = own === ".agents" ? ".claude" : ".agents";
   // A verification command in a task template does not request a new test suite.
-  const intent = taskActions(input.assignment ?? task).replace(/\b(?:npm|yarn|pnpm|bun)\s+(?:run\s+)?test\b/gi, "");
+  const intent = input.structured ? "" : taskActions(input.assignment ?? task).replace(/\b(?:npm|yarn|pnpm|bun)\s+(?:run\s+)?test\b/gi, "");
   // Scope creation verbs to their object, including Solo tasks without a mailbox assignment.
   const implementationIntent = implementationRequests(intent).replace(
     /\b(?:add|create)\s+(?:(?:a|an|unit|integration|regression|smoke|e2e|end-to-end)\s+)*tests?\b|(?:新增|建立)\s*(?:單元|整合|回歸|端對端)?測試/gi,
@@ -102,6 +105,8 @@ export function runtimeSkills(input: {
   // A selected skill can cover more than one ability.
   const covered = new Set<string>();
   let remaining = input.budget;
+  const local: SkillRoot[] = [...input.roots], foreign: SkillRoot[] = [], builtin: SkillRoot[] = [];
+  let prepared: ReturnType<typeof prepareMethods> | undefined;
   function visit(root: SkillRoot, portable = false) {
     if (root.unsafe) return;
     const allowed: string[] = [];
@@ -110,7 +115,8 @@ export function runtimeSkills(input: {
     const selectedHere = new Set<string>();
     // Apply exclusions to metadata before ranking or fixing Eval expectations.
     // Recheck the resolved file at delivery in case its requirements changed.
-    const { loaded: candidates, excluded } = gateSkills(discoverSkills([root]), input.explicit ?? [], input.gate ?? {});
+    const headers = prepared ? prepared.meta.filter(s => path.dirname(s.dir) === root.dir) : discoverSkills([root]);
+    const { loaded: candidates, excluded } = gateSkills(headers, input.explicit ?? [], input.gate ?? {});
     for (const { skill } of excluded) notes.push("gate denied: " + skill.name);
     for (const s of candidates)
       if (!catalogue.has(s.name) && (!portable || s.portable))
@@ -122,6 +128,7 @@ export function runtimeSkills(input: {
       const ranked = candidates
         .flatMap((s) => {
           if (s.name === "lyceum") return [];
+          if (prepared) return s.name === ability && !used.has(s.name) && (!portable || s.portable) ? [{s,score:0}] : [];
           const selected = used.has(s.name);
           if (!named && ability !== "review" && reviewSkill.test(s.name)) {
             if (!selected) notes.push("deferred: review is outside the current assignment for " + s.name);
@@ -169,7 +176,7 @@ export function runtimeSkills(input: {
       }
       for (const { s } of ranked) {
         const skill = resolveSkills([s.name], [root]).found[0];
-        if (!skill || skill.truncated || skill.summary !== s.summary) {
+        if (!skill || skill.truncated || skill.summary !== s.summary || (prepared && (skill.file !== s.file || JSON.stringify(skill.keywords) !== JSON.stringify(s.keywords)))) {
           notes.push("unavailable: " + s.name);
           continue;
         }
@@ -222,7 +229,7 @@ export function runtimeSkills(input: {
           scope: origin,
           kind: "skill",
           selected: true,
-          required: named,
+          required: prepared ? !!input.explicit?.includes(skill.name) : named,
           text,
           version: skillVersion(skill),
         });
@@ -238,7 +245,7 @@ export function runtimeSkills(input: {
   }
   function directory(anchor: string, dir: string, origin: "host" | "builtin", portable = false) {
     if (portable) for (const ability of covered) missing.delete(ability);
-    if (!requested.size && !missing.size) return;
+    if (!input.structured && !requested.size && !missing.size) return;
     try {
       const real = canonicalPath(dir);
       const excluded = [
@@ -254,17 +261,19 @@ export function runtimeSkills(input: {
           throw Error();
       }
       assertRealChain(anchor, dir, "Skill");
-      visit({ origin, anchor, dir, scope: "global", project, reviewer, warnings: notes }, portable);
+      const root: SkillRoot = { origin, anchor, dir, scope: "global", project, reviewer, warnings: notes };
+      if (input.structured) (portable ? foreign : origin === "builtin" ? builtin : local).push(root);
+      else visit(root, portable);
     } catch {
       notes.push("unsafe " + origin + " source");
     }
   }
-  for (const root of input.roots) visit(root);
+  if (!input.structured) for (const root of input.roots) visit(root);
   function hostRoots(folder: string, opposite: string, portable: boolean) {
     const home = os.homedir();
     const standard = path.join(home, folder);
     directory(home, path.join(standard, "skills"), "host", portable);
-    if (!requested.size && !missing.size) return;
+    if (!input.structured && !requested.size && !missing.size) return;
     const configured = folder === ".agents" ? process.env.CODEX_HOME : process.env.CLAUDE_CONFIG_DIR;
     if (!configured || !path.isAbsolute(configured)) return;
     const base = path.resolve(configured);
@@ -293,10 +302,22 @@ export function runtimeSkills(input: {
   }
   if (own) {
     hostRoots(own, other, false);
-    hostRoots(other, own, true);
+    if (!input.structured) hostRoots(other, own, true);
   }
   const pkg = packageRootFrom(import.meta.url);
   directory(pkg, path.join(pkg, "defaults", "skills"), "builtin");
-  for (const name of requested) notes.push("required skill unavailable: " + name);
-  return { sources, roots, notes, expected };
+  if (input.structured) {
+    prepared = prepareMethods(input.structured, runtime ?? "unknown", local, () => {
+      if (own) hostRoots(other, own, true);
+      return foreign;
+    }, builtin, input.explicit ?? [], input.gate ?? {}, input.preloaded ?? []);
+    missing.clear();
+    requested.clear();
+    for (const name of prepared.names) requested.add(name);
+    for (const root of prepared.roots) visit(root, foreign.includes(root));
+    for (const name of input.explicit ?? []) if (!prepared.names.has(name)) notes.push("intent denied: " + name);
+    expected = prepared.plans.length === 1 ? prepared.plans[0] : undefined;
+  }
+  for (const name of requested) notes.push((prepared && !input.explicit?.includes(name) ? "unavailable: " : "required skill unavailable: ") + name);
+  return { sources, roots, notes, expected, plans: prepared?.plans };
 }

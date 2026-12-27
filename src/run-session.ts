@@ -1,3 +1,4 @@
+import {openIntent,type IntentSession} from "./intent-session.js";
 import { reconcileLocalTimeout } from "./timeout-receipt.js";
 import {prefixEvidence} from "./cache-eval.js";
 import { assertDoneMail } from "./mailbox.js";
@@ -47,7 +48,7 @@ import { sessionBudget } from "./session-budget.js";
 import { assignmentFocus, runtimeSkills } from "./runtime-skills.js";
 import { roleSkills, skillManifestItem } from "./assemble.js";
 import { discoverSkills, gateSkills, resolveSkills } from "./skills.js";
-import { belowTopK, noteVersion, repoInstructionSources, retrievalGaps, skillVersion, wakeSources, wholeSource, type CallSource } from "./context-calls.js";
+import { closeIntentCall, type ContextCall, belowTopK, noteVersion, repoInstructionSources, retrievalGaps, skillVersion, wakeSources, wholeSource, type CallSource } from "./context-calls.js";
 import { lookupClassifier } from "./context-lookups.js";
 import { recordCalls } from "./context-record.js";
 import { assembleWake, implementationRoleFilter, PIPELINE_MEMORY_DEFAULTS, skillRoots } from "./assemble-wake.js";
@@ -377,6 +378,8 @@ export class RunSession {
   /** What the dispatcher's own verification of the accepted done came to (spec 27); set only when it ran. */
   private dispatcherVerification: { passed: boolean; text: string } | undefined;
   /** The accepted `done` carried `open_pr: true` (only the lead can send `done`). */
+  private readonly intentCalls = new Map<string,ContextCall>();
+  private readonly intent?: IntentSession;
   private openPrRequested = false;
   private readonly prRunner: CommandRunner;
   /** Inbox mail each agent in the current batch is working on; it is marked read only after its output is routed. */
@@ -446,6 +449,7 @@ export class RunSession {
     const layout = resume ? resume.mail_layout : "run";
     // Each run gets its own memory directory per agent and (new runs) its own mailboxes.
     const project = bindRunProject(base, runDir, layout, resume?.instances);
+    this.intent = openIntent(project, resume?.reopened?.length ?? 0, task?.content, opts.followup?.text);
     // Where agents work was decided before the lock was taken and is kept for the run's resumes. A resumed run that uses worktrees
     // is refused early (before anything is written) when its repo can no longer give them.
     const { plan } = opts;
@@ -809,6 +813,14 @@ export class RunSession {
     if (sandboxOff) log("read-only-unenforced", { agent: agent.name, runtime: agent.runtime });
     const snap = this.roSnaps.get(agent.name) ?? (claim.head ? { head: claim.head, dirty: claim.dirty ?? [] } : undefined);
     this.roSnaps.delete(agent.name);
+    if (this.intent && snap) {
+      const head = ws ? agentGit(ws, ["rev-parse", "HEAD"]) : git(project.dir, ["rev-parse", "HEAD"]);
+      const changed = ws ? workspaceStatusPaths(ws) : dirtyPaths(project.dir);
+      if (head !== snap.head || changed.some(p => !snap.dirty.includes(p))) {
+        markWorkflowViolation("Read-only wake changed repository files");
+        throw Error("Intent read-only scope violated, preserving workspace for inspection");
+      }
+    }
     if (!snap) return;
     if (!ws) {
       let drift: { headMoved: boolean; paths: string[] };
@@ -1162,7 +1174,11 @@ export class RunSession {
     const spaces = this.leadSpace ? { ...this.batchSpaces, [project.lead]: this.leadSpace } : this.batchSpaces;
     const aproject = Object.keys(spaces).length ? { ...project, workspaces: spaces } : project;
     const coordinate = agent.name === project.lead && !project.solo;
-    const readOnly = workflowReadOnly(state.workflow) || coordinate || Boolean(project.solo && state.review_target) || (agent.name !== project.lead && wakeIsReadOnly(unread.map((m) => ({ type: m.meta.type, playbook: m.meta.playbook, read_only: m.meta.read_only }))));
+    const restricted = workflowReadOnly(state.workflow) || coordinate || Boolean(project.solo && state.review_target) || (agent.name !== project.lead && wakeIsReadOnly(unread.map((m) => ({ type: m.meta.type, playbook: m.meta.playbook, read_only: m.meta.read_only }))));
+    const repoDir = repoDirFor(aproject, agent.name);
+    const bindIntent = () => this.intent?.resolve(project, agent.name, unread, claim.id, restricted, repoDir, state.workflow ? workflowStage(state.workflow) : undefined);
+    const grantsAtStart = bindIntent();
+    const readOnly = restricted || (grantsAtStart?.every(f => f.readOnly) ?? false);
     const joinParts = (parts: ReadonlyArray<{ text: string }>) => parts.map((p) => p.text).join("");
     // Base assembly boundary (system + user Parts, plus the system join the invoker needs). Metrics-only clocks.
     // Wake-local collector: base-build failures are reported on the first actual attempt only (not shared across wakes).
@@ -1172,7 +1188,6 @@ export class RunSession {
     // #213: re-resolve per wake in this agent's repo dir (no cache; resume does not reuse stale facts).
     // S3: time each configured provider inside resolveConfiguredProviders (single dispatch); field omitted when unset/[].
     const configuredProviders = project.dispatcher.context_providers;
-    const repoDir = repoDirFor(aproject, agent.name);
     const userTask = this.userTask();
     const timedProviders = configuredProviders?.length
       ? resolveConfiguredProviders(configuredProviders, repoDir, undefined, undefined, {
@@ -1283,7 +1298,7 @@ export class RunSession {
     const memorySettings = opts.tidy || state.tidy ? null : (resolveMemoryRetrievalSettings(project) ?? (pipelineAssemble ? PIPELINE_MEMORY_DEFAULTS : null));
     const roots = useKnowledge && !coordinate ? skillRoots(project, implementation ? undefined : role) : [];
     let extraManifest: BuiltManifest | undefined;
-    if (member) {
+    if (member && !this.intent) {
       const explicit = readTaskContext().directives.skills;
       const assigned = { name: role, dir: path.dirname(agent.agentMd), text: readPersona(agent) };
       const warnings: string[] = [];
@@ -1313,11 +1328,11 @@ export class RunSession {
           const { original, directives } = readTaskContext();
           const taskPersona = directives.persona;
           const input = {
-            project, agent, runDir, query, roots, settings: memorySettings, repoDir,
+            project, agent, runDir, query, roots: this.intent ? [] : roots, settings: memorySettings, repoDir,
             round: state.rounds + 1,
             taskText: userTask?.text ?? query,
             ...(taskPersona ? { override: taskPersona } : {}),
-            taskSkills: directives.skills,
+            taskSkills: this.intent ? [] : directives.skills,
             noDiff,
           };
           if (!this.soloPlan && !this.classificationChecked) {
@@ -1372,7 +1387,7 @@ export class RunSession {
     }
     if (useKnowledge) {
       const query = readOriginal() + "\n" + memoryRetrievalQuery(unread, this.initialPointerTaskText(unread));
-      const knowledge = knowledgeFor(project, query, [...assembledSkills.map(s => s.name), ...excludedSkills], implementation ? undefined : role, coordinate, roots,
+      const knowledge = knowledgeFor(project, query, [...assembledSkills.map(s => s.name), ...excludedSkills], implementation ? undefined : role, coordinate, this.intent ? [] : roots,
         { exclude: pipelineAssemble ? planForWake()?.choice.exclude : undefined, noDiff });
       for (const item of [...knowledge.items, ...knowledge.excluded]) sourceFacts.set(item.id, { version: item.version, scope: item.scope });
       sourceGaps.push(...knowledge.gaps);
@@ -1385,6 +1400,13 @@ export class RunSession {
         recordKnowledge(manifest, knowledge);
       }
     }
+    // With structured authority even declared methods are deferred until
+    // the actual runtime and its permitted headers are known.
+    const preloaded = this.intent && (member || pipelineAssemble) ? [
+      ...roleSkills({name: assembledPersona?.name ?? role, dir: path.dirname(assembledPersona?.source ?? agent.agentMd),
+        text: assembledPersona?.text ?? readPersona(agent)}, "", [], true),
+      ...(pipelineAssemble && planForWake()?.source === "common-agent" ? planForWake()!.choice.skills : []),
+    ] : [];
     const userBuilt = buildUserPromptWithSelection(
       project,
       agent,
@@ -1393,6 +1415,7 @@ export class RunSession {
       (state.reopened?.length ?? 0) > 0,
       userTask,
       {
+        intentRoot: this.intent?.root,
         maxOptionalBytes: project.dispatcher.max_optional_bytes ?? null,
         environmentFacts,
         retrievedMemories,
@@ -1460,7 +1483,7 @@ export class RunSession {
     let callSources: CallSource[] = [];
     try {
       const protocol = joinParts(systemParts.filter((p) => p.source !== "persona")).trim();
-      const available = discoverSkills(roots);
+      const available = this.intent ? [] : discoverSkills(roots);
       const repoFiles = repoInstructionSources(repoDir);
       callSources = wakeSources({
         built: {
@@ -1528,6 +1551,7 @@ export class RunSession {
         }
       } catch (e) {
         const message = (e as Error).message;
+        if (this.intent) throw Error("Intent read-only snapshot failed");
         if (coordinate) {
           this.note(`Could not record ${agent.name}'s checkout before the wake: ${message.split("\n")[0]}`);
         } else {
@@ -1555,7 +1579,8 @@ export class RunSession {
     }
     const continues = this.mayContinue(agent, readOnly);
     const sessionScope = { taskEpoch: state.task_epoch, stage: state.workflow && workflowStage(state.workflow) };
-    const grants = sha256Of(JSON.stringify([agent.memory, agent.sharedMemory, project.domains, memorySettings]));
+    const grants = sha256Of(JSON.stringify([agent.memory, agent.sharedMemory, project.domains, memorySettings,
+      ...(grantsAtStart ? [grantsAtStart.map(f => f.binding)] : [])]));
     const shownNow = contextSelection.included.flatMap((item) => shownSources.get(item.id)?.() ?? []);
     const sessionCwd = base.policy ? scratchCwd(workDir) : repoDir;
     const mailTier = agent.tiers && agent.tiers.length >= 2 ? wakeTier(unread.map((m) => m.meta.tier)) : undefined;
@@ -1674,7 +1699,21 @@ export class RunSession {
         const handover = state.recovery ? transfer(runDir, agent.memory.task!, cwd, loc, redo.prior[0]?.id, state, instructions, beforeTree) : undefined;
         if (handover) log("checkpoint", { attempt: att.id, status: handover.status });
         const current = memoryRetrievalQuery(unread, this.initialPointerTaskText(unread));
-        const auto = useKnowledge && !coordinate ? runtimeSkills({
+        this.intentCalls.delete(claim.id);
+        const facts = bindIntent();
+        const inspect = () => {
+          if (!this.intent) return;
+          this.intent.assertCurrent();
+          if (readOnly) return;
+          const head = ws ? agentGit(ws, ["rev-parse", "HEAD"]) : git(repoDir, ["rev-parse", "HEAD"]);
+          const base = ws?.base ?? state.base_sha ?? startHead;
+          this.intent.check(claim.id, repoDir, ws, {base,head});
+        };
+        const startHead = this.intent && !readOnly && !ws ? git(repoDir, ["rev-parse", "HEAD"]) : "";
+        inspect();
+        const auto = useKnowledge && (!coordinate || facts?.length) ? runtimeSkills({
+          preloaded,
+          structured: facts && this.intent ? { root: this.intent.root, facts } : undefined,
           runtime: c.runtime, project: project.name, home: project.home, role,
           reviewer: implementation ? undefined : role, task: current || readOriginal(),
           assignment: unread.length === 1 && unread[0]!.meta.type === "task"
@@ -1810,6 +1849,8 @@ export class RunSession {
           call: () => `${att.id}/${++processes}`,
           meta: { purpose: "wake", round, attempt: attempt + 1, agent: agent.name, runtime: c.runtime ?? null, model: c.model ?? null, phase: callPhase },
           expected: "expected" in auto ? auto.expected : undefined,
+          pending: row => this.intentCalls.set(claim.id, row),
+          plans: "plans" in auto ? auto.plans : undefined,
           sources: [...callSources.filter(s => !auto.sources.some(a => a.id === s.id)), ...auto.sources,
             ...(handoff ? [wholeSource("handoff:session", "handoff", handoff)] : []),
             ...(handover?.prompt ? [wholeSource("handoff:recovery", "handoff", handover.prompt)] : []),
@@ -1861,6 +1902,7 @@ export class RunSession {
           timedOut: false,
           error: e.message,
         }));
+        inspect();
         if (unresolvedTimeout(result)) markTimeoutPending(runDir, att);
         if (state.recovery) {
           if (evidenceFailure) throw evidenceFailure;
@@ -2224,10 +2266,12 @@ export class RunSession {
     let r: IntegrationResult;
     try {
       const who = this.workerRef(agent);
+      this.intent?.check(key, ws.dir, ws);
       changes = collectAgentChanges(ws, withTrailers(`agent-lyceum: changes by ${agent.name}`, undefined, trailers({ implementers: [who], runId: this.runId })));
       // A checkout run writes into the project checkout: nothing is applied once HEAD is not the task branch (it is the same refusal path as any blocked integration).
       const moved = this.checkoutMoved();
       if (moved) throw new Error(`${moved} Nothing was applied: ${agent.name}'s work is kept on its own branch.`);
+      this.intent?.check(key, ws.dir, ws, changes);
       r = integrateAgentChanges(project, changes, this.leadSpace);
     } catch (e) {
       // e.g. a worktree whose git files were tampered with: nothing is applied, and the lead is told like for any blocked integration
@@ -2248,7 +2292,7 @@ export class RunSession {
     say(`  ${agent.name}: changes NOT brought into the repo (${r.reason.split("\n")[0]})`);
     // A role with instances: the notice is about one of them, so the lead's reply to it goes back to that instance (spec 23.9).
     const instanced = !!state.instances?.roles[roleOfName(project.agents, agent.name)];
-    deliverOnce(
+    const failure = deliverOnce(
       project,
       this.journal(),
       `integration:${key}`,
@@ -2266,6 +2310,7 @@ export class RunSession {
       },
       instanced ? { about: agent.name } : {},
     );
+    this.intent?.link(failure.msg.meta.id, key, agent.name);
     this.saveState();
   }
 
@@ -2331,7 +2376,12 @@ export class RunSession {
     });
     // Verdict-only correction is only for a never-reopened isolated run layout (stale-review-credit).
     const verdictRevisions = (state.reopened?.length ?? 0) === 0 && project.run?.layout === "run";
-    const route = routeOutboxes(project, this.routing(), verdictRevisions);
+    this.intent?.assertCurrent();
+    const route = routeOutboxes(project, this.routing(), verdictRevisions, this.intent?.root, this.intent?.pinTask);
+    if (this.intent) for (const d of route.delivered) {
+      const claim = claims.get(d.from);
+      if (claim && d.type === "reply" && d.to === project.lead) this.intent.link(d.id, claim.id, d.from);
+    }
     if (this.evidence?.requiresReplay()) {
       if (!route.done) throw Error("Missing final evidence mail for replay");
       if (doneContract(route.done.meta, route.done.body).outcome !== "completed")
@@ -2379,6 +2429,7 @@ export class RunSession {
       if (!m.verdict || !a) continue;
       state.reviews = [...(state.reviews ?? []), { reviewer: a.name, ...(this.workerRef(a).model ? { model: this.workerRef(a).model } : {}), verdict: m.verdict, subject: m.subject, ...(m.reviewHead ? { head: m.reviewHead } : {}), at: new Date().toISOString() }];
     }
+    const acceptedBefore = state.workflow?.accepted.length;
     if (route.done && state.workflow && String(route.done.meta.outcome).trim().toLowerCase() === "completed") {
       const disposition = await this.settleWorkflowStage(route.done);
       if (disposition !== "final") route.done = undefined;
@@ -2504,6 +2555,14 @@ export class RunSession {
       const c = claims.get(a.name);
       if (!c) continue;
       commitClaim(runDir, c.id);
+      const row = this.intentCalls.get(c.id);
+      this.intentCalls.delete(c.id);
+      if (row && (a.name === project.lead
+        ? (route.done && contract?.outcome === "completed" && !contract.missing.length) || state.workflow?.accepted.length !== acceptedBefore
+        : route.delivered.some(d => d.type === "reply" && d.from === a.name && d.to === project.lead)
+          && !state.blocked_integrations?.some(b => b.agent === a.name))) {
+        try { closeIntentCall(runDir, row); } catch { log("context-call-unrecorded", {agent:a.name,call:row.call,error:"missing phase receipt"}); }
+      }
       claims.delete(a.name);
       const att = attempts.get(a.name);
       if (att) finishAttempt(runDir, att.id, "committed");

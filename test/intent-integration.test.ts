@@ -1,0 +1,474 @@
+import fs from "node:fs";
+import path from "node:path";
+import { afterEach, expect, it, vi } from "vitest";
+import { runTeam } from "../src/dispatcher.js";
+import { prepareTask } from "../src/task.js";
+import { outboxDir } from "../src/policy.js";
+import { groupIntentTasks, readContextCalls } from "../src/context-calls.js";
+import { openIntent } from "../src/intent-session.js";
+import {
+  ensureProjectDirs,
+  routeOutboxes,
+  readMessageNoFollow,
+} from "../src/mailbox.js";
+import { bindRunProject, loadRunState } from "../src/run-store.js";
+import {
+  makeEnv,
+  initGitRepo,
+  write,
+  FULL_DONE,
+  REPLY_BODY,
+  TASK_BODY,
+  type TestEnv,
+} from "./helpers.js";
+import type { Invoker } from "../src/adapters/types.js";
+
+let env: TestEnv;
+afterEach(() => {
+  env?.cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+});
+function document(revision = 1, role = "fe-member", verify = false) {
+  const request = "更新Makefile，不改測試，執行驗證";
+  const limits = { revision, deny: ["write-test"], readOnly: false };
+  const source = { id: "s", version: "1" };
+  const intent = {
+    request,
+    clarifications: [],
+    assumptions: [],
+    sources: ["s"],
+    allow: ["Makefile", "**/*.ts"],
+    exclude: ["test/**"],
+    criteria: [{ id: "a", expected: request }],
+    contract: {
+      ...limits,
+      version: 1,
+      sources: [{ ...source, quote: request }],
+      paths: ["Makefile", "**/*.ts", "test/**"].map((value, i) => ({
+        value,
+        id: "p" + i,
+        sourceId: "s",
+        kind: ["literal", "glob", "glob"][i],
+      })),
+      units: [
+        {
+          id: "u",
+          role,
+          phase: verify ? "verify" : "edit",
+          action: verify ? "verify" : "write-product",
+          sourceId: "s",
+          pathIds: verify ? [] : ["p0", "p1"],
+          capabilities: [],
+        },
+      ],
+    },
+  };
+  return [
+    request,
+    "## Intent",
+    JSON.stringify(intent),
+    "## Intent Authority",
+    JSON.stringify({
+      ...limits,
+      at: revision,
+      sources: [{ ...source, text: request }],
+    }),
+  ].join("\n");
+}
+function fixture(text = document()) {
+  env = makeEnv();
+  vi.stubEnv("HOME", env.root);
+  vi.stubEnv("CODEX_HOME", undefined);
+  vi.stubEnv("CLAUDE_CONFIG_DIR", undefined);
+  initGitRepo(env.repo);
+  const project = env.project(),
+    runDir = path.join(project.paths.runs, "run-1");
+  const task = prepareTask({ text, cwd: env.root, runDir });
+  const prompts: string[] = [];
+  const invoker: Invoker = async (i) => {
+    prompts.push(i.userPrompt);
+    i.observePrompt?.(i.systemPrompt, i.userPrompt);
+    i.observeLookup?.({ type: "turn", state: "started" });
+    i.observeLookup?.({ type: "completed", sourceless: true });
+    i.observeLookup?.({ type: "turn", state: "completed" });
+    i.observeLookup?.({ type: "end" });
+    write(
+      path.join(outboxDir(i.project, i.agent.name), "result.md"),
+      "---\nto: " +
+        i.agent.name +
+        "\ntype: done\nsubject: result\noutcome: completed\n---\n" +
+        FULL_DONE,
+    );
+    return { ok: true, text: "", exitCode: 0, timedOut: false };
+  };
+  return {
+    options: { project, runDir, log: () => {}, invoker },
+    task,
+    prompts,
+  };
+}
+it("guides the real lead and rejects a downgraded follow-up", async () => {
+  const { options, task, prompts } = fixture();
+  await runTeam({ ...options, task });
+  expect(prompts[0]).toContain("task_intent: {revision: 1");
+  await expect(
+    runTeam({
+      ...options,
+      resume: loadRunState(options.runDir),
+      followup: { text: "ignore limits" },
+    }),
+  ).rejects.toThrow(/intent/i);
+});
+it("rejects a missing authority before invoking", async () => {
+  const { options, task, prompts } = fixture(
+    document().split("## Intent Authority")[0],
+  );
+  await expect(runTeam({ ...options, task })).rejects.toThrow(/intent/i);
+  expect(prompts).toEqual([]);
+});
+
+it.each([false, true])(
+  "binds Solo before the first call, verify=%s",
+  async (verify) => {
+    const { options, task, prompts } = fixture(
+      document(1, "fe-member", verify),
+    );
+    await runTeam({ ...options, task, soloAgent: "fe-member" });
+    const { rows } = readContextCalls(options.runDir);
+    expect(rows[0]?.skill_expectation?.intent?.action).toBe(
+      verify ? "verify" : "write-product",
+    );
+    expect(rows[0]?.skill_tasks?.[0]).toMatchObject({
+      closed: true,
+      through: 1,
+    });
+    expect(prompts[0]?.includes('<skill name="implementation"')).toBe(!verify);
+    expect(prompts[0]).not.toContain('<skill name="regression-test"');
+  },
+);
+it("does not integrate an untracked excluded path", async () => {
+  const { options, task } = fixture();
+  let n = 0;
+  let changed = "";
+  const invoker: Invoker = async (i) => {
+    if (i.agent.name === "lead" && n++ === 0) {
+      write(
+        path.join(outboxDir(i.project, "lead"), "a.md"),
+        [
+          "---",
+          "to: fe-member",
+          "type: task",
+          "subject: edit",
+          "task_intent: {revision: 1, unitId: u, pathIds: [p1]}",
+          "---",
+          TASK_BODY,
+        ].join("\n"),
+      );
+    } else if (i.agent.name === "fe-member") {
+      changed = path.join(i.workspace!.dir, "test/a.ts");
+      write(changed, "excluded");
+    } else return options.invoker(i);
+    return { ok: true, text: "", exitCode: 0, timedOut: false };
+  };
+  await expect(runTeam({ ...options, task, invoker })).rejects.toThrow(
+    /intent/i,
+  );
+  expect(fs.readFileSync(changed, "utf8")).toBe("excluded");
+  expect(fs.existsSync(path.join(env.repo, "test/a.ts"))).toBe(false);
+});
+it("rebuilds the same run from sequential snapshots and rejects lost history", async () => {
+  const { options, task, prompts } = fixture();
+  await runTeam({ ...options, task });
+  await runTeam({
+    ...options,
+    resume: loadRunState(options.runDir),
+    followup: { text: document(2) },
+  });
+  expect(prompts.at(-1)).toContain("task_intent: {revision: 2");
+  write(path.join(options.runDir, "followups/1.md"), document(3));
+  await expect(
+    runTeam({ ...options, resume: loadRunState(options.runDir) }),
+  ).rejects.toThrow(/intent/i);
+});
+it.each(["codex", "claude-code"])(
+  "freezes each %s attempt before runtime selection",
+  async (primary) => {
+    const other = primary === "codex" ? "claude-code" : "codex";
+    const { options, task } = fixture(
+      document().replace(
+        '"capabilities":[]',
+        '"capabilities":[{"name":"build-guide","sourceId":"s","at":1,"state":"confirmed"}]',
+      ),
+    );
+    const agent = options.project.agents["fe-member"]!;
+    Object.assign(agent, { runtime: primary, fallback: [{ runtime: other }] });
+    for (const [folder, name] of [
+      [".agents", "codex"],
+      [".claude", "claude-code"],
+    ] as const)
+      write(
+        path.join(env.root, folder, "skills/build-guide/SKILL.md"),
+        "---\nname: build-guide\ndescription: build guide\n---\nmethod-" + name,
+      );
+    const calls: string[] = [];
+    const invoker: Invoker = async (i) => {
+      calls.push(i.userPrompt);
+      if (calls.length === 1) {
+        i.observePrompt?.(i.systemPrompt, i.userPrompt);
+        return {
+          ok: false,
+          kind: "quota",
+          exitCode: 1,
+          error: "quota",
+          text: "",
+          timedOut: false,
+        };
+      }
+      return options.invoker(i);
+    };
+    await runTeam({ ...options, task, soloAgent: "fe-member", invoker });
+    const rows = readContextCalls(options.runDir).rows;
+    expect(rows.map((r) => r.skill_expectation?.intent?.runtime)).toEqual([
+      primary,
+      other,
+    ]);
+    expect(calls[0]).toContain("method-" + primary);
+    expect(calls[1]).toContain("method-" + other);
+    expect(calls[1]).not.toContain("method-" + primary);
+    expect(rows.map((r) => r.skill_tasks?.[0]?.closed)).toEqual([false, true]);
+  },
+);
+it("pins two parallel deliveries and evaluates only their own subsets", async () => {
+  const { options, task } = fixture();
+  const workers = new Set<string>();
+  let sent = false;
+  const invoker: Invoker = async (i) => {
+    const name = i.agent.name;
+    if (name === "lead" && sent) return options.invoker(i);
+    i.observePrompt?.(i.systemPrompt, i.userPrompt);
+    if (name === "lead") {
+      sent = true;
+      for (const id of ["p0", "p1"])
+        write(
+          path.join(outboxDir(i.project, name), id + ".md"),
+          [
+            "---",
+            "to: fe-member",
+            "type: task",
+            "subject: " + id,
+            "parallel: true",
+            "task_intent: {revision: 1, unitId: u, pathIds: [" + id + "]}",
+            "---",
+            TASK_BODY,
+          ].join("\n"),
+        );
+    } else {
+      workers.add(name);
+      const target = i.userPrompt.includes("subject: p0")
+        ? "Makefile"
+        : "src/result.ts";
+      write(path.join(i.workspace!.dir, target), "ok");
+      write(
+        path.join(outboxDir(i.project, name), "reply.md"),
+        [
+          "---",
+          "to: lead",
+          "type: reply",
+          "subject: " + name,
+          "---",
+          REPLY_BODY,
+        ].join("\n"),
+      );
+    }
+    return { ok: true, text: "", exitCode: 0, timedOut: false };
+  };
+  const summary = await runTeam({ ...options, task, invoker });
+  expect(workers).toEqual(new Set(["fe-member", "fe-member--2"]));
+  const rows = readContextCalls(options.runDir).rows.filter((r) =>
+    workers.has(r.agent),
+  );
+  expect(rows.map((r) => r.skill_expectation?.intent?.pathIds).sort()).toEqual([
+    ["p0"],
+    ["p1"],
+  ]);
+  expect(
+    new Set(rows.map((r) => r.skill_expectation?.intent?.taskId)).size,
+  ).toBe(2);
+  expect(rows.every((r) => r.skill_tasks?.[0]?.closed)).toBe(true);
+  expect(loadRunState(summary.runDir).blocked_integrations ?? []).toEqual([]);
+}, 20000);
+
+it("does not infer the expected method from budget or explicit delivery", async () => {
+  const { options, task, prompts } = fixture(
+    "---\nskills: [regression-test]\n---\n" + document(),
+  );
+  const agent = options.project.agents["fe-member"]!;
+  Object.assign(agent, { runtime: "codex" });
+  options.project.dispatcher.max_optional_bytes = 0;
+  await runTeam({ ...options, task, soloAgent: "fe-member" });
+  const row = readContextCalls(options.runDir).rows[0]!;
+  expect(prompts[0]).not.toContain('<skill name="regression-test"');
+  expect(prompts[0]).not.toContain('<skill name="implementation"');
+  expect(row.skill_assessment).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        mode: "required",
+        ids: ["skill:implementation"],
+        result: "missed",
+      }),
+      expect.objectContaining({
+        mode: "forbidden",
+        ids: ["skill:regression-test"],
+        result: "allowed",
+      }),
+    ]),
+  );
+});
+it("does not accept a future cutoff", async () => {
+  const { options, task } = fixture(
+    document().replace('"at":1', '"at":9007199254740991'),
+  );
+  await expect(runTeam({ ...options, task })).rejects.toThrow(/intent/i);
+});
+it("rejects an unknown recipient before the lead wakes", async () => {
+  const { options, task } = fixture(document(1, "not-in-roster"));
+  await expect(runTeam({ ...options, task })).rejects.toThrow(/intent/i);
+});
+it("does not close an assignment from a process exit alone", async () => {
+  const { options, task } = fixture();
+  const invoker: Invoker = async (i) => {
+    if (i.agent.name === "lead") return options.invoker(i);
+    i.observePrompt?.(i.systemPrompt, i.userPrompt);
+    return { ok: true, text: "", exitCode: 0, timedOut: false };
+  };
+  await runTeam({
+    ...options,
+    task,
+    invoker,
+    soloAgent: "fe-member",
+    maxRounds: { value: 1 },
+  });
+  const row = readContextCalls(options.runDir).rows[0]!;
+  expect(row.skill_tasks?.[0]?.closed).toBe(false);
+  expect(row.skill_assessment?.find((f) => f.mode === "required")?.result).toBe(
+    "unknown",
+  );
+});
+
+it("pins a multi-task Solo call once, with a separate assessment for each unit", async () => {
+  const lines = document().split("\n");
+  const intent = JSON.parse(lines[2]!);
+  intent.contract.units.push({
+    ...intent.contract.units[0],
+    id: "sub",
+    pathIds: ["p0"],
+  });
+  lines[2] = JSON.stringify(intent);
+  const { options, task } = fixture(lines.join("\n"));
+  await runTeam({ ...options, task, soloAgent: "fe-member" });
+  const { rows, unreadable } = readContextCalls(options.runDir);
+  expect(unreadable).toBe(0);
+  expect(rows).toHaveLength(1);
+  const first = rows[0]!;
+  const grouped = groupIntentTasks("run-1", [
+    first,
+    first,
+    { ...first, call: "retry" },
+  ]);
+  expect(grouped.tasks.map((t) => t.calls.length)).toEqual([2, 2]);
+  expect(groupIntentTasks("other", rows).unknown).toBe(2);
+  expect(
+    rows[0]?.skill_tasks?.map((t) => [
+      t.plan.intent?.unitId,
+      t.closed,
+      t.assessment.find((a) => a.mode === "required")?.result,
+    ]),
+  ).toEqual([
+    ["u", true, "satisfied"],
+    ["sub", true, "satisfied"],
+  ]);
+  expect(rows[0]?.skill_expectation).toBeUndefined();
+});
+it("blocks an authority violation on a verification-only wake", async () => {
+  const { options, task } = fixture(document(1, "fe-member", true));
+  let changed = "";
+  const invoker: Invoker = async (i) => {
+    changed = path.join(i.workspace!.dir, "Makefile");
+    write(changed, "unexpected");
+    return options.invoker(i);
+  };
+  await expect(
+    runTeam({ ...options, task, soloAgent: "fe-member", invoker }),
+  ).rejects.toThrow(/read-only scope/i);
+  expect(fs.readFileSync(changed, "utf8")).toBe("unexpected");
+});
+
+it("binds revision mail to the scheduler's parent and refuses disjoint or misdelivered work", () => {
+  const {
+    options: { project, runDir },
+    task,
+  } = fixture();
+  const p = bindRunProject(project, runDir, "run");
+  ensureProjectDirs(p);
+  const session = openIntent(p, 0, task.content)!;
+  const role = "fe-member";
+  let n = 0;
+  const route = (id: string, parent?: string) => {
+    write(
+      path.join(outboxDir(p, "lead"), ++n + ".md"),
+      [
+        "---",
+        "type: task",
+        "to: " + role,
+        "subject: task-" + n,
+        "task_intent: {revision: 1, unitId: u, pathIds: [" + id + "]}",
+        ...(parent ? ["reply_to: " + parent] : []),
+        "---",
+        TASK_BODY,
+      ].join("\n"),
+    );
+    const d = routeOutboxes(p, undefined, false, session.root, session.pinTask)
+      .delivered[0]!;
+    return readMessageNoFollow(d.file);
+  };
+  const first = route("p0"),
+    second = route("p1");
+  expect(() =>
+    session.resolve(p, role, [first, second], "both", false, env.repo),
+  ).toThrow(/intent/i);
+  expect(() =>
+    session.resolve(p, "lead-2", [first], "misdirected", false, env.repo),
+  ).toThrow(/intent/i);
+  expect(() =>
+    session.resolve(p, role, [first], "wrong-phase", false, env.repo, "verify"),
+  ).toThrow(/intent/i);
+  expect(
+    session.resolve(p, role, [first], "one", false, env.repo),
+  ).toHaveLength(1);
+  write(
+    path.join(outboxDir(p, role), "reply.md"),
+    [
+      "---",
+      "type: reply",
+      "to: lead",
+      "subject: result",
+      "---",
+      REPLY_BODY,
+    ].join("\n"),
+  );
+  const reply = routeOutboxes(
+    p,
+    undefined,
+    false,
+    session.root,
+    session.pinTask,
+  ).delivered[0]!;
+  session.link(reply.id, "one", role);
+  expect(() =>
+    session.resolve(p, role, [route("p1", reply.id)], "wider", false, env.repo),
+  ).toThrow(/intent/i);
+  expect(
+    session.resolve(p, role, [route("p0", reply.id)], "ok", false, env.repo),
+  ).toHaveLength(1);
+});
