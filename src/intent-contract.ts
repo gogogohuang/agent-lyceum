@@ -1,4 +1,7 @@
 import { createHash } from "node:crypto";
+import { pathToFileURL } from "node:url";
+import { join } from "node:path";
+import { packageRootFrom } from "./package-layout.js";
 import { z } from "zod";
 
 const text = z.string().refine(s => s.trim().length > 0);
@@ -43,7 +46,7 @@ const authority = z.strictObject({
     unitId: id, pathId: id, action, sourceId: id, version: text, quote: text,
   })).optional(),
   revision, at: tick, ...limits,
-  sources: z.array(z.strictObject({ ...source, text })).min(1),
+  sources: z.array(z.strictObject({ ...source, text, decision: z.literal("user-scope").optional() })).min(1),
 });
 const reference = z.strictObject({ revision, unitId: id, pathIds: ids });
 const assignment = reference.extend({
@@ -66,7 +69,13 @@ export type IntentRoot = {
  * For reload only, pin the previously admitted fingerprint from trusted storage. */
 export type IntentAuthority = Frozen<z.infer<typeof authority>> & { readonly previous?: IntentRoot };
 
-const admitted = new WeakSet<IntentRoot>();
+type Rule = IntentContract["contract"]["paths"][number];
+const { preserves, validTarget }: {
+  preserves(previous: { intent: IntentContract; authority: IntentAuthority }, intent: IntentContract, authority: IntentAuthority): boolean;
+  validTarget(rule: Rule, excluded: readonly Rule[], quote: string): boolean;
+} = await import(pathToFileURL(join(packageRootFrom(import.meta.url), "skills/lyceum/scripts/intent-source.mjs")).href);
+
+const admitted = new WeakMap<IntentRoot, IntentAuthority>();
 const invalid = Object.freeze({ kind: "invalid" } as const);
 const legacy = Object.freeze({ kind: "legacy" } as const);
 type Parsed = IntentRoot | typeof invalid | typeof legacy;
@@ -114,7 +123,8 @@ function consistent(intent: IntentContract, trusted: z.infer<typeof authority>):
   // An explicit exclusion mentioned alongside an allowed target makes a
   // legacy unit ambiguous. Only inspect declared rules, never extract paths
   // or classify actions from prose. Scope checks still apply independently.
-  const exclusions = c.paths.filter(p => intent.exclude.includes(p.value))
+  const excluded = c.paths.filter(p => intent.exclude.includes(p.value));
+  const exclusions = excluded
     .map(p => p.kind === "glob" ? p.value.split(/[*?]/u)[0]! : p.value);
   const ambiguous = (s: string) => exclusions.some(prefix => prefix && s.includes(prefix));
   const targets = trusted.targets;
@@ -124,7 +134,7 @@ function consistent(intent: IntentContract, trusted: z.infer<typeof authority>):
       const p = paths.get(t.pathId);
       const s = sources.get(t.sourceId);
       if (!p || !s || p.sourceId !== t.sourceId || s.version !== t.version ||
-          !s.text.includes(t.quote) || !t.quote.includes(p.value) || ambiguous(t.quote)) return false;
+          !s.text.includes(t.quote) || !validTarget(p, excluded, t.quote)) return false;
     }
   }
 
@@ -145,24 +155,6 @@ function consistent(intent: IntentContract, trusted: z.infer<typeof authority>):
   );
 }
 
-// Clarifications may narrow an existing grant. A new or wider grant requires
-// a separate scope decision outside this continuation API.
-function preserves(next: IntentContract, previous: IntentRoot, at: number): boolean {
-  const old = previous.intent;
-  const a = old.contract;
-  const b = next.contract;
-  return at >= previous.at && b.revision === a.revision + 1 &&
-    next.request === old.request && subset(old.clarifications, next.clarifications) &&
-    old.criteria.every(x => next.criteria.some(y => y.id === x.id && y.expected === x.expected)) &&
-    subset(old.sources, next.sources) && subset(next.allow, old.allow) && subset(old.exclude, next.exclude) &&
-    (!a.readOnly || b.readOnly) && subset(a.deny, b.deny) &&
-    a.paths.every(p => (!next.exclude.includes(p.value) && !next.allow.includes(p.value)) ||
-      b.paths.some(q => q.id === p.id && q.kind === p.kind && q.value === p.value)) &&
-    b.units.every(u => !writes(u.action) || a.units.some(v =>
-      u.id === v.id && u.role === v.role && u.phase === v.phase && u.action === v.action && subset(u.pathIds, v.pathIds)
-    ));
-}
-
 /** Accept the decoded ## Intent JSON. Only a root can supply facts. */
 export function parseIntentContract(value: unknown, trust: IntentAuthority): Parsed {
   const data = structured.safeParse(value);
@@ -174,10 +166,11 @@ export function parseIntentContract(value: unknown, trust: IntentAuthority): Par
   const { fingerprint: pin, at } = checked.data;
   if (pin !== undefined && pin !== hash) return invalid;
   if (previous) {
-    if (!admitted.has(previous) || !preserves(data.data, previous, at)) return invalid;
+    const prior = admitted.get(previous);
+    if (!prior || !preserves({ intent: previous.intent, authority: prior }, data.data, checked.data)) return invalid;
   } else if (!pin && data.data.contract.revision !== 1) return invalid;
   const root = freeze({ kind: "root" as const, intent: data.data, fingerprint: hash, at });
-  admitted.add(root);
+  admitted.set(root, freeze(checked.data));
   return root;
 }
 

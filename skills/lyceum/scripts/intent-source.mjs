@@ -1,3 +1,5 @@
+import { scopeMatcher } from "./intent-scope.mjs";
+
 // Installed Skills run without the CLI's dependencies. Mirror intent-contract.ts
 // at the Host boundary; Core still admits the root and enforces file scope.
 const requireValid = ok => { if (!ok) throw Error("Invalid Host intent"); };
@@ -38,11 +40,29 @@ function sourcesById(rows, key) {
   requireValid(Array.isArray(rows) && rows.length > 0);
   const byId = new Map();
   for (const row of rows) {
-    fields(row, "id version " + key);
+    const decision = key === "text" && Object.hasOwn(row, "decision");
+    fields(row, "id version " + key + (decision ? " decision" : ""));
+    requireValid(!decision || row.decision === "user-scope");
     requireValid(id(row.id) && !byId.has(row.id) && text(row.version) && text(row[key]));
     byId.set(row.id, row);
   }
   return byId;
+}
+
+// Check the declared rule, not substrings inside its name. Keep the
+// conservative mixed-clause check for text outside the cited target.
+export function validTarget(rule, excluded, quote) {
+  if (!scopeMatcher([rule], excluded)) return false;
+  const start = quote.indexOf(rule.value);
+  if (start < 0) return false;
+  const before = quote.slice(0, start);
+  const after = quote.slice(start + rule.value.length);
+  const rest = [before.endsWith("./") ? before.slice(0, -2) : before, after];
+  if (rest[0].endsWith("/") || after.startsWith("/")) return false;
+  return excluded.every(p => {
+    const prefix = p.kind === "glob" ? p.value.split(/[*?]/u)[0] : p.value;
+    return !prefix || rest.every(part => !part.includes(prefix));
+  });
 }
 
 function validate(intent, authority) {
@@ -74,7 +94,8 @@ function validate(intent, authority) {
     paths.set(p.id, p.value);
   }
   requireValid(!rules.size && Array.isArray(c.units) && c.units.length && unique(c.units.map(u => u.id)));
-  const exclusions = c.paths.filter(p => intent.exclude.includes(p.value))
+  const excluded = c.paths.filter(p => intent.exclude.includes(p.value));
+  const exclusions = excluded
     .map(p => p.kind === "glob" ? p.value.split(/[*?]/u)[0] : p.value);
   const ambiguous = s => exclusions.some(prefix => prefix && s.includes(prefix));
   const targets = authority.targets;
@@ -85,7 +106,7 @@ function validate(intent, authority) {
       const p = c.paths.find(p => p.id === t.pathId);
       const s = snapshots.get(t.sourceId);
       requireValid(p && s && p.sourceId === t.sourceId && s.version === t.version && text(t.quote) &&
-        s.text.includes(t.quote) && t.quote.includes(p.value) && !ambiguous(t.quote));
+        s.text.includes(t.quote) && validTarget(p, excluded, t.quote));
     }
   }
   for (const u of c.units) {
@@ -108,28 +129,47 @@ function validate(intent, authority) {
   }
 }
 
-function preserves(previous, intent, authority) {
+// Called after structural and target validation at both boundaries. Only a
+// new Host-attested user answer can introduce a new write unit and rule.
+export function preserves(previous, intent, authority) {
   const old = previous.intent;
-  const snapshots = sourcesById(authority.sources, "text");
-  for (const prior of previous.authority.sources) {
-    const current = snapshots.get(prior.id);
-    requireValid(current && current.version === prior.version && current.text === prior.text);
-  }
   const a = old.contract;
   const b = intent.contract;
-  requireValid(b.revision === a.revision + 1 && authority.at >= previous.authority.at &&
-    old.request === intent.request && subset(old.clarifications, intent.clarifications) &&
-    subset(old.sources, intent.sources) && subset(intent.allow, old.allow) && subset(old.exclude, intent.exclude) &&
-    (!a.readOnly || b.readOnly) && subset(a.deny, b.deny) &&
-    old.criteria.every(x => intent.criteria.some(y => x.id === y.id && x.expected === y.expected)));
-  for (const p of a.paths) {
-    if (intent.exclude.includes(p.value) || intent.allow.includes(p.value))
-      requireValid(b.paths.some(q => q.value === p.value && p.id === q.id && p.kind === q.kind));
+  const prior = previous.authority;
+  if (b.revision !== a.revision + 1 || authority.at < prior.at ||
+      old.request !== intent.request || !old.clarifications.every((x, i) => intent.clarifications[i] === x) ||
+      !subset(old.exclude, intent.exclude) || (a.readOnly && !b.readOnly) || !subset(a.deny, b.deny) ||
+      !old.criteria.every(x => intent.criteria.some(y => x.id === y.id && x.expected === y.expected)) ||
+      !prior.sources.every(x => authority.sources.some(y => x.id === y.id && x.version === y.version &&
+        x.text === y.text && x.decision === y.decision)) ||
+      !a.sources.every(x => b.sources.some(y => x.id === y.id && x.quote === y.quote))) return false;
+
+  const added = new Set(intent.allow.filter(value => !old.allow.includes(value)));
+  const decisions = new Set(authority.sources.filter(s =>
+    s.decision === "user-scope" && authority.at > prior.at && !old.sources.includes(s.id) &&
+    !old.clarifications.includes(s.text) && intent.clarifications.slice(old.clarifications.length).includes(s.text) &&
+    !prior.sources.some(p => p.version === s.version || p.text.includes(s.text)) &&
+    b.sources.some(c => c.id === s.id && c.quote === s.text)
+  ).map(s => s.id));
+  for (const p of b.paths) {
+    const before = a.paths.find(q => q.value === p.value || q.id === p.id);
+    if (before && (before.id !== p.id || before.kind !== p.kind || before.value !== p.value ||
+        before.sourceId !== p.sourceId)) return false;
+    if (added.has(p.value) && (!decisions.has(p.sourceId) ||
+        !authority.targets?.some(t => t.pathId === p.id))) return false;
   }
-  for (const u of b.units.filter(writes)) {
-    requireValid(a.units.some(v => u.id === v.id && u.role === v.role && u.phase === v.phase &&
-      u.action === v.action && subset(u.pathIds, v.pathIds)));
+  for (const u of b.units) {
+    const v = a.units.find(x => x.id === u.id);
+    if (v && (u.role !== v.role || u.phase !== v.phase || u.action !== v.action ||
+        u.sourceId !== v.sourceId || !subset(u.pathIds, v.pathIds))) return false;
+    if (!writes(u)) continue;
+    if (!v && (!decisions.has(u.sourceId) || !u.pathIds.every(id =>
+      b.paths.some(p => p.id === id && added.has(p.value) && p.sourceId === u.sourceId)))) return false;
+    if (v && prior.targets && !u.pathIds.every(id => authority.targets?.some(t =>
+      t.unitId === u.id && t.pathId === id && prior.targets.some(x =>
+        x.unitId === u.id && x.pathId === id && x.quote === t.quote)))) return false;
   }
+  return true;
 }
 
 // Only for a Host-authored task document, never issue bodies, mail or query text.
@@ -157,7 +197,7 @@ export function readHostIntent(task, previous = null) {
   requireValid(structured && authorities.length === 1);
   const authority = section(task, authorities[0]).value;
   validate(intent, authority);
-  if (previous) preserves(previous, intent, authority);
+  if (previous) requireValid(preserves(previous, intent, authority));
   else requireValid(intent.contract.revision === 1);
   return { intent, authority, text: task.slice(0, start) + "\n" + JSON.stringify(intent) + "\n" + task.slice(end) };
 }

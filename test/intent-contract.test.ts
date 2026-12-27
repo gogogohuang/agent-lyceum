@@ -135,3 +135,91 @@ it("requires all trusted source IDs and distinguishes literal bracket names from
     expect.objectContaining({ kind: "literal", value: "中文/[id]" }),
   ]) } } });
 });
+
+function grant(value = "src/a.ts", excluded = "test") {
+  const text = "Change " + value;
+  const source = { id: "ticket", version: "v1" };
+  const limits = { revision: 1, readOnly: false, deny: ["write-test"] as const };
+  const target = { unitId: "a", pathId: "a", action: "write-product" as const,
+    sourceId: source.id, version: source.version, quote: text };
+  const authority = { ...limits, at: 1, sources: [{ ...source, text }], targets: [target] };
+  const intent = { ...legacy, request: text, allow: [value], exclude: [excluded], contract: {
+    ...limits, version: 1, sources: [{ ...source, quote: text }],
+    paths: [{ id: "a", value, sourceId: source.id, kind: "literal" },
+      { id: "x", value: excluded, sourceId: source.id, kind: "directory" }],
+    units: [{ ...unit, id: "a", pathIds: ["a"], capabilities: [] }],
+  } };
+  return { intent, authority };
+}
+
+it.each([["src/latest.ts", "test"], ["src/docs-loader.ts", "docs"]])("accepts a disjoint target %s", (value, excluded) => {
+  const { intent, authority } = grant(value, excluded);
+  expect(parseIntentContract(intent, authority).kind).toBe("root");
+});
+
+function clarified() {
+  const { intent, authority } = grant();
+  const previous = parseIntentContract(intent, authority);
+  if (previous.kind !== "root") throw Error("missing previous");
+  const text = "User confirmed: also change src/b.ts";
+  const source = { id: "answer", version: "turn-2" };
+  const decision = { ...source, text, decision: "user-scope" as const };
+  const next = structuredClone(intent);
+  next.contract.revision = 2;
+  next.sources = [...intent.sources, source.id];
+  next.contract.sources.push({ ...source, quote: text });
+  next.allow.push("src/b.ts");
+  next.contract.paths.push({ id: "b", value: "src/b.ts", sourceId: source.id, kind: "literal" });
+  next.contract.units.push({ ...next.contract.units[0]!, id: "b", sourceId: source.id, pathIds: ["b"] });
+  const target = { ...authority.targets[0]!, unitId: "b", pathId: "b", sourceId: source.id, version: source.version, quote: text };
+  const current = { ...authority, revision: 2, at: 2, sources: [...authority.sources, decision], targets: [...authority.targets, target] };
+  return { next: { ...next, clarifications: [text] }, current, previous };
+}
+
+it("admits a fresh user scope decision and restores the same pinned revision", () => {
+  const { next, current, previous } = clarified();
+  const root = parseIntentContract(next, { ...current, previous });
+  expect(root.kind).toBe("root");
+  if (root.kind !== "root") throw Error("missing root");
+  expect(parseIntentContract(next, { ...current, fingerprint: root.fingerprint })).toEqual(root);
+});
+
+it("rejects unsupported expansions, stale decisions and edits to the original grant", () => {
+  const mutations: Array<(f: ReturnType<typeof clarified>) => void> = [
+    f => { Reflect.deleteProperty(f.current.sources[1]!, "decision"); },
+    f => { Object.assign(f.current.sources[1]!, { decision: "lead" }); },
+    f => { Object.assign(f.current.sources[1]!, { decision: "ticket" }); },
+    f => { f.next.clarifications = []; },
+    f => { f.current.at = 1; },
+    f => { f.current.sources[0]!.text += " edited"; },
+    f => { f.current.sources[1]!.version = "forged"; },
+    f => { f.current.sources[1]!.version = f.current.targets[1]!.version = f.next.contract.sources[1]!.version = "v1"; },
+    f => { f.current.targets[1]!.version = "forged"; },
+    f => { f.current.targets.pop(); },
+    f => { f.next.allow.push("src/c.ts"); },
+    f => { f.next.contract.units[1]!.action = "write-test"; },
+    f => { f.next.contract.paths[0]!.kind = "directory"; },
+    f => { f.next.contract.units[0]!.pathIds.push("b"); },
+    f => { f.next.exclude = []; f.next.contract.paths.splice(1, 1); },
+    f => { f.next.contract.paths[1]!.kind = "literal"; },
+    f => { f.next.contract.paths[0]!.id = "renamed"; f.next.contract.units[0]!.pathIds = ["renamed"];
+      f.current.targets[0]!.pathId = "renamed"; },
+    f => { f.next.contract.units[1]!.id = "a"; f.next.contract.units.shift();
+      f.current.targets.shift(); f.current.targets[0]!.unitId = "a"; },
+  ];
+  for (const mutate of mutations) {
+    const f = clarified();
+    mutate(f);
+    expect(parseIntentContract(f.next, { ...f.current, previous: f.previous }).kind).toBe("invalid");
+  }
+});
+
+it("does not mistake an excluded subtree or another path's suffix for a target", () => {
+  for (const value of ["test/a.ts", "TEST/a.ts", "test/Dockerfile"]) {
+    const { intent, authority } = grant(value);
+    expect(parseIntentContract(intent, authority).kind).toBe("invalid");
+  }
+  const { intent, authority } = grant("src/a.ts");
+  intent.contract.sources[0]!.quote = authority.sources[0]!.text = authority.targets[0]!.quote = "Change other/src/a.ts";
+  expect(parseIntentContract(intent, authority).kind).toBe("invalid");
+});

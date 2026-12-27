@@ -143,3 +143,75 @@ it("keeps Team verification with its own role and no write paths", () => {
   const parsed = parseTaskIntent(String(box.runs()[0]!.received), f.authority);
   expect(parsed).toMatchObject({ kind: "root", intent: { contract: { units: [f.unit, verify] } } });
 });
+
+function hostGrant(value: string, excluded: string, expand = false) {
+  const f = fixture(expand ? 2 : 1);
+  const text = "Change " + value;
+  const decision = "User confirmed: also change src/b.ts";
+  f.intent.request = f.authority.sources[0]!.text = f.contract.sources[0]!.quote = text;
+  f.intent.allow = [value];
+  f.intent.exclude = [excluded];
+  f.contract.paths = [{ id: "a", sourceId: "s", value, kind: "literal" },
+    { id: "x", sourceId: "s", value: excluded, kind: "directory" }];
+  f.unit.pathIds = ["a"];
+  const targets = [{ unitId: "u", pathId: "a", action: "write-product", sourceId: "s", version: "v1", quote: text }];
+  if (expand) {
+    const s = { id: "answer", version: "turn-2" };
+    f.authority.at++;
+    f.intent.clarifications.push(decision);
+    f.intent.sources.push(s.id);
+    f.intent.allow.push("src/b.ts");
+    const answer = { ...s, text: decision, decision: "user-scope" };
+    f.authority.sources.push(answer);
+    f.contract.sources.push({ ...s, quote: decision });
+    f.contract.paths.push({ id: "b", sourceId: s.id, value: "src/b.ts", kind: "literal" });
+    f.contract.units.push({ ...f.unit, id: "b", sourceId: s.id, pathIds: ["b"], capabilities: [] });
+    targets.push({ unitId: "b", pathId: "b", action: "write-product", sourceId: s.id, version: s.version, quote: decision });
+  }
+  Object.assign(f.authority, { targets });
+  return f.task();
+}
+
+it.each([["src/latest.ts", "test"], ["src/docs-loader.ts", "docs"]])("launches a disjoint target %s", (value, excluded) => {
+  expect(send(hostGrant(value, excluded)).ok).toBe(true);
+});
+
+it("resumes with a fresh user scope decision on the saved Run", () => {
+  const first = hostGrant("src/a.ts", "test");
+  const second = hostGrant("src/a.ts", "test", true);
+  box.addRun({ run_id: RUN_A, name: "build", state: "ended", end_reason: "done" });
+  const dir = path.join(box.home, "projects/demo/runs", RUN_A);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "task.md"), first);
+  expect(send(second.replace(',"decision":"user-scope"', ""), RUN_A).error?.code).toBe("task_incomplete");
+  expect(send(second.replaceAll("turn-2", "v1"), RUN_A).error?.code).toBe("task_incomplete");
+  expect(send(second, RUN_A).data?.followup_delivered).toBe(true);
+});
+
+it("rebuilds the Core session from both pinned Host snapshots and rejects a changed decision", async () => {
+  const { makeEnv } = await import("./helpers.js");
+  const { openIntent } = await import("../src/intent-session.js");
+  const { bindRunProject, saveRunState, newRunState } = await import("../src/run-store.js");
+  const env = makeEnv();
+  try {
+    const project = env.project();
+    const dir = path.join(project.paths.runs, RUN_A);
+    const p = bindRunProject(project, dir, "run");
+    const doc = (expand: boolean) => hostGrant("src/a.ts", "test", expand).replaceAll('"role":"dev"', '"role":"fe-member"');
+    const first = doc(false), second = doc(true);
+    fs.mkdirSync(path.join(dir, "followups"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "task.md"), first);
+    expect(openIntent(p, 0, first)?.root.intent.allow).toEqual(["src/a.ts"]);
+    expect(() => openIntent(p, 0, undefined, second.replace(',"decision":"user-scope"', ""))).toThrow(/intent/i);
+    const resumed = openIntent(p, 0, undefined, second)!;
+    expect(resumed.root.intent.allow).toEqual(["src/a.ts", "src/b.ts"]);
+    const followup = path.join(dir, "followups/1.md");
+    fs.writeFileSync(followup, second);
+    saveRunState(dir, newRunState({ run_id: RUN_A, reopened: [{ at: new Date().toISOString() }] }));
+    expect(openIntent(p, 1)?.root).toEqual(resumed.root);
+    fs.writeFileSync(followup, second.replaceAll("src/b.ts", "src/c.ts"));
+    expect(() => openIntent(p, 1)).toThrow(/intent/i);
+  } finally {
+    env.cleanup();
+  }
+});

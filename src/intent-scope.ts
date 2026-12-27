@@ -3,8 +3,16 @@ import { join } from "node:path";
 import type { IntentFacts } from "./intent-contract.js";
 import { packageRootFrom } from "./package-layout.js";
 
+type Rule = IntentFacts["paths"][number];
+type ScopeModule = {
+  canonical(value: unknown): string | null;
+  scopeMatcher(paths: readonly Rule[], excludes: readonly Rule[]): ((value: string) => boolean) | null;
+  safePath(root: string, value: string, kind?: Rule["kind"]): boolean;
+  committedChanges(cwd: string, base: string, head: string): { paths: string[]; unsafe: Set<string> };
+};
+
 const modulePath = join(packageRootFrom(import.meta.url), "skills/lyceum/scripts/intent-scope.mjs");
-const rules: typeof import("../skills/lyceum/scripts/intent-scope.mjs") = await import(pathToFileURL(modulePath).href);
+const rules: ScopeModule = await import(pathToFileURL(modulePath).href);
 
 // Accept only facts from resolveIntentFacts. This checks pending constraints,
 // never grants capabilities or replaces a check of the actual paths.
