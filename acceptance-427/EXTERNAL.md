@@ -1,3 +1,57 @@
+# 35dd648 外層交接（四表 99a36fe）
+
+**blocked，新增完整 AC 0。** 全套失敗，請外層先取得新增阻擋的修正授權。這一輪合修額度已用完，scripts 未獲授權，本階段不得再修或送審。本段取代下方歷史請求，原驗收全部保留。
+
+Run `20261226T132511436Z-44053da1d6bda06c473648da2efd84db`，產品 `35dd648c04a89477f34f237d19c9e6ee0999e718`，tree `c7257d44219d54ea8379965e28f8a3de3932b70f`。相對 `4c5bf5a` 共 12 檔 +576 −21。四表移除 `repairDelta` 後與產品版原表相同，保留 100 ref／603 子案及原判定。增量共 47 ref／167 子案，按 ref、id 查 basis、checks、gap。未註票號均屬 #427。
+
+| 分表 | ref／子案 | 受影響條目 |
+|---|---:|---|
+| selection.json | 9／42 | AC10–11、13–14、48–52 |
+| skills.json | 14／74 | AC34–47 |
+| install.json | 15／28 | AC21、25–33，#432 AC1、3、5，#435 AC1、3 |
+| recovery.json | 9／23 | AC53、55–60、62，#430 AC5 |
+
+## 四項支線反例與定向結果
+
+以下為離線假傳輸或假執行，與整合測試重疊，不加總。舊反例見 `eedfe69c`、`427-arch-112e97b.json`。實機尚未驗證。
+
+- **S1 · AC35、43、46–52**　`src/semantic-{invoker,auth}.ts`、`test/semantic-invoker.test.ts`（5fcafa9f）。省略模型、別名及假登入檔由 5 敗到 16 過。按端解析 Astra 6.3、Opus 5.6。macOS 假檔 sandbox-exec 探針 exit 71。profile 採 allow default，只限制設定目錄讀取及 scratch 外寫入，未證完整 HOME 讀隔離、兩端普通登入、Keychain-only 或非 macOS。
+- **S2 · AC35、39、46、49**　`src/intent-runtime.ts`、`test/semantic-{selection,integration}.test.ts`（a3e7808e）。本端空或僅無關候選時，no_match 續查獲准跨端及內建來源，漏載分母 0 → 1，28 過。局部命中仍依賴模型回 insufficient 才擴查並重選。
+- **S3 · AC46、50–51**　`src/skill-assessment.ts`、`test/semantic-{assessment,accounting}.test.ts`（341ef760）。非空本端清單擴查後，同呼叫同單元的重疊義務去重，2 敗到 11 過。單次漏載 2/3 → 1/2，誤載 2/4 → 1/3，另保留 4 筆語意用量，未證真實重試成本。
+- **並行提案 · AC11.2、13.2、31.3、55.6 等**　`src/call.ts`、`src/guard.ts`、`test/call-proposals.test.ts:131`（e225a91e）。112e97b 全套及單跑均見 qa-member 誤撤 fe-member 提案。單跑 6 過 1 敗到 10 過，含成功、失敗、取消及越權撤銷。只同步同程序 guard 快照，跨程序競態與同路徑寫入歸屬未解。
+
+## 固定產品整合回執 d2885bd6
+
+`47a0c12` 與產品同樹，git archive 對 ls-tree 1174 筆 blob 與執行位一致，git diff --check 及前後工作樹乾淨。Darwin arm64，Node 22.23.4、npm 10.9.9、Vitest 4.1.12、TS 7.0.2、tsx 4.23.15。env -i 隔離 HOME、TMPDIR、Git 設定及假身份，PATH 無真 Host，npm offline。副本沿用離線依賴並補原版 tsx 與 local-biome 連結。實際／鎖版分別為 Biome 2.5.15／2.6.10、Vite 8.4.1／8.4.2、rolldown 及 darwin-arm64 binding 1.3.4／1.4.0、@rolldown/pluginutils 1.1.1／1.1.2、@oxc-project/types 0.160.0／0.161.0、postcss 8.5.34／8.5.35。
+
+- `npm run typecheck` 含 plugin，exit 0。`npm run lint` exit 0，693 檔，3 警告位於 attempt:128、fixtures/lyceum-skill/status/scenarios:34、review-cli:233。
+- **`npm test` exit 1**，340.70 秒。354 檔中 321 過、32 敗、1 跳。5962 案中 5813 過、137 敗、12 跳，另 2 個未捕捉錯誤。
+- `npm test -- test/semantic-*.test.ts test/call-proposals.test.ts test/guard*.test.ts test/intent-{blind,query,integration}.test.ts`（target）exit 0，39.01 秒，12 檔 222 過、0 敗、0 跳，全套中亦通過。
+
+原始日誌 SHA-256
+
+```text
+e6d485a8176822a5a56c322c90662f3c4e02fc7bef89df91f8383c2f69db68ad  typecheck
+be36cd2ae5a1b637362a00e62f017589bd4eefcfb1290d6b25e491ee7eab78a9  lint
+e2e4a808397d12994b47ee3a3e4cb5952c6646e5856799ed3f4c122d3fb6ea21  test
+8e00c1c7febc34ef66ee49154f422125945ee281bb3516e9d3bcf3c79fe2af2c  target
+```
+
+**確定新增阻擋**　`test/context-project-checks.test.ts:77` 的 keeps host platform branches in the macOS suites 失敗。`test/semantic-invoker.test.ts:311` 使用 process.platform，`scripts/test-macos.sh` 的 suites 缺 semantic-invoker。
+
+其餘 136 敗中，19 個使用 tsx 的檔案占 123 敗，觀察到 IPC listen EPERM、空輸出、exit 1 或逾時，不能全部歸因於 IPC。issue274-audit 2 敗見 ps EPERM，process-runner 4 敗見脫離群組子程序仍存活，isolation 4 敗含 sandbox_apply 拒絕、71 或空輸出。web-api 的 413 案逾時，cli 的 status --json --watch 僅一幀，verify 的字串斷言受 TMPDIR 名稱含 verify 影響。兩個未捕捉錯誤為 solo-cli 的 tsx IPC 與 web-api 的本機 listen EPERM。
+
+另因 web 缺 React，web-evidence-{actions,matrix,mounted,panel,view} 與 web-project-tidy 六套未收集。project-lock 跳 7 案，web-attach-e2e、ctx-eval-389、lyceum-skill-status、memory-retrieval-fs、solo-evidence-probes 各跳 1 案。
+
+## 外層處理順序
+
+1. 先向使用者確認新增阻擋的修正額度與 scripts 範圍。若獲准修正，重新固定產品 SHA 和 tree，分開保留舊版結果。
+2. 同一候選版依鎖檔安裝含 web 的依賴，在具 IPC、本機監聽及程序觀測能力的隔離環境使用中性 TMPDIR，完整重驗 typecheck、lint、npm test、macOS 套件及未收集、跳過項。以假 CLI 和假檔驗證單檔可讀不可寫、無其他設定或 HOME 資料洩漏、無工具及舊對話。缺證仍阻擋。
+3. 同版完整驗證通過並確認審前隔離後，才准一次全新 Opus 5.6 獨審。提供原始需求、限制、AC、反例、最終 diff 和驗證回執，禁用舊信、記憶、舊探針及舊 prompt。退回即停，不追加。
+4. 獨審通過再接同版實包、雙 Host 四環境及普通登入實測，沿用 host/{workflow,skills,install,recovery} 預標，逐案回交同一 Run。保留零時限及正值取消恢復等所有驗收，不重啟舊任務。正式 npm 另待授權。
+
+---
+
 # 112e97b 交接優先段（四表 c8fb935）
 
 **blocked，新增完整 AC 0。請外層交由使用者決定後續處置，停止修正與再審。** Run `20261226T132511436Z-44053da1d6bda06c473648da2efd84db`，產品 `112e97b`，tree `13fc720de3e6a71cc0fc1018fffb7a2f69efe4b5`。本段取代四表的待審狀態及以下所有歷史請求，舊段僅供追溯。
