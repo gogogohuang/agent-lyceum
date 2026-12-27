@@ -4,7 +4,10 @@
 <!-- FILL: Requested outcome -->
 
 ## Intent
-<!-- FILL: Sanitized JSON from references/intent.md including original request, confirmed clarifications, assumptions, sources, allowed paths, exclusions and criteria. Preserve it in handoffs and review. Stop affected work on a scope change. -->
+<!-- FILL: One JSON object from references/intent.md with original request, clarifications, assumptions, sources, allowed paths, exclusions, criteria and contract v1. Preserve restrictions across handoffs and review. -->
+
+## Intent Authority
+<!-- FILL: One independent Host JSON object from references/intent.md with revision, at, readOnly, deny and versioned sanitized source snapshots. No previous or fingerprint. -->
 
 ## Scope
 <!-- FILL: Allowed files and exclusions -->

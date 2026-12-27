@@ -7,6 +7,7 @@ import { sha256Of } from "./context-manifest.js";
 import { MAX_SKILL_BYTES, NO_DIFF_NOTE } from "./skills.js";
 import type { ResolvedAgent, ResolvedProject } from "./config.js";
 import { senderLabel, slotName } from "./instances.js";
+import type { IntentRoot } from "./intent-contract.js";
 import type { Message } from "./mailbox.js";
 import { upstreamMail } from "./upstream-mail.js";
 import type { Layer, MemoryFile, MissingPath, ProjectChanges } from "./memory-tidy.js";
@@ -789,6 +790,8 @@ export interface UserPromptBuildOpts {
   skipMemoryIndex?: boolean;
   completionGate?: string;
   includeOriginalTask?: boolean;
+  /** Current admitted root. Never infer authority from an inbox message. */
+  intentRoot?: IntentRoot;
   reviewTarget?: import("./attribution.js").ReviewTarget;
 }
 
@@ -882,6 +885,18 @@ export function buildUserPromptWithSelection(
     const whole = userTask.text.trim();
     const shown = cutUtf8(Buffer.from(whole, "utf8"), USER_TASK_LIMIT).toString("utf8");
     note("task:original", "task", false, shown, shown === whole ? undefined : { reason: `cut at ${USER_TASK_LIMIT} bytes; the prompt names the file`, version: sha256Of(whole) });
+  }
+
+  if (opts?.intentRoot && agent.name === project.lead && !project.solo) {
+    const { revision } = opts.intentRoot.intent.contract;
+    const guidance = [
+      "Use the current Host contract (## Intent and ## Intent Authority). Include this YAML reference on every task, including revisions:",
+      `task_intent: {revision: ${revision}, unitId: "unit-id", pathIds: ["path-id"]}`,
+      "Use one unit for the recipient role and phase, and only its needed path IDs ([] for read or verify). Preserve source references, limits and exclusions. Distinguish writing tests from running checks or another member’s work.",
+      "Send independent units separately. For revisions use reply_to within the original assignment. Never supply authority, permissions or Skill answers. If evidence is missing or conflicting, pause that part and clarify it.",
+    ].join("\n");
+    pushFixed(...attrLines("mailbox", ["", guidance]));
+    note("mail:dispatch-guidance", "rules", true, guidance);
   }
 
   if (opts?.reviewTarget) {
@@ -989,16 +1004,17 @@ export function buildUserPromptWithSelection(
     const msgLines: AttrLine[] = [
       { source: "mailbox", line: current.length > 1 ? `<message n="${i + 1}" of="${current.length}">` : "<message>" },
     ];
-    const raw = Buffer.from(m.body, "utf8");
+    const content = m.meta.task_intent ? `task_intent: ${JSON.stringify(m.meta.task_intent)}\n\n${m.body}` : m.body;
+    const raw = Buffer.from(content, "utf8");
     const shown = cutUtf8(raw, Math.min(MAIL_BODY_LIMIT, remaining));
     remaining -= shown.length;
     const cut = shown.length < raw.length;
     if (cut && !shown.length) {
-      sources.push({ id: `mail:${m.meta.id}`, kind: "mail", required: false, version: sha256Of(m.body), selected: true, loss: { stage: "limit", reason: `no room left in the ${MAIL_BATCH_LIMIT} bytes for mail` } });
-    } else note(`mail:${m.meta.id}`, "mail", false, shown.toString("utf8"), cut ? { reason: `cut at ${shown.length} bytes; the prompt names the file`, version: sha256Of(m.body) } : undefined);
+      sources.push({ id: `mail:${m.meta.id}`, kind: "mail", required: false, version: sha256Of(content), selected: true, loss: { stage: "limit", reason: `no room left in the ${MAIL_BATCH_LIMIT} bytes for mail` } });
+    } else note(`mail:${m.meta.id}`, "mail", false, shown.toString("utf8"), cut ? { reason: `cut at ${shown.length} bytes; the prompt names the file`, version: sha256Of(content) } : undefined);
     const body =
       shown.length === raw.length
-        ? m.body
+        ? content
         : `${shown.toString("utf8")}\n[agent-lyceum: this message was cut at ${shown.length} of ${raw.length} bytes; read the whole message in \`${m.file}\` (it moves to \`read/\` in the same folder after this wake-up)]`;
     msgLines.push(
       ...attrLines("mailbox", [

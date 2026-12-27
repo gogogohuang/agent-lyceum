@@ -1,13 +1,11 @@
 // The host evaluates behavior. This read-only check enforces coverage, revision and file boundaries.
-import { execFileSync } from "node:child_process";
+import { canonical as validPath, committedChanges, deliveryMatcher } from "./intent-scope.mjs";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { isMain, main, refuse } from "./project.mjs";
 
 const text = (x) => typeof x === "string" && x.trim().length > 0;
 const strings = (xs) => Array.isArray(xs) && Array.from(xs).every(text);
-const validPath = (s) => text(s) && !s.includes("\\") && !s.split("/").some((x) => !x || x === ".." || x === ".");
-const inside = (p, root) => p === root || p.startsWith(root + "/");
 const validRevision = (x) => typeof x === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(x);
 export function contractFingerprint(contract) {
   if (
@@ -34,11 +32,10 @@ export function contractFingerprint(contract) {
   return createHash("sha256").update(canonical).digest("hex");
 }
 
-export function assess(contract, report, changed) {
+export function assess(contract, report, changed, unsafe = new Set()) {
   const current = contractFingerprint(contract) === report?.contractFingerprint;
-  const outside = changed.filter(
-    (p) => !validPath(p) || !contract.allow.some((r) => inside(p, r)) || contract.exclude.some((r) => inside(p, r)),
-  );
+  const matches = deliveryMatcher(contract);
+  const outside = changed.filter(p => unsafe.has(p) || !matches?.(p));
   const rows = Array.isArray(report?.checks) ? report.checks : [];
   const results = contract.criteria.map(({ id, expected }) => {
     const matches = rows.filter((r) => r?.id === id);
@@ -54,7 +51,7 @@ export function assess(contract, report, changed) {
     return { id, expected, observed, evidence, verdict };
   });
   const verdict =
-    outside.length || results.some((r) => r.verdict === "fail")
+    !matches || outside.length || results.some((r) => r.verdict === "fail")
       ? "fail"
       : results.every((r) => r.verdict === "pass") && text(report?.diffReview) && rows.length === results.length
         ? "pass"
@@ -65,22 +62,13 @@ export function assess(contract, report, changed) {
 export function verify(cwd, contract, report, base, head) {
   if (!validRevision(base) || !validRevision(head) || report?.base !== base || report?.head !== head)
     refuse("evidence_mismatch", "Get current evidence for the exact base and delivered head.");
-  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_/i.test(k)));
-  let paths;
+  let changes;
   try {
-    const git = (...args) =>
-      execFileSync("git", args, { cwd, env, encoding: "utf8", timeout: 20000, stdio: ["ignore", "pipe", "pipe"] });
-    for (const rev of [base, head]) if (git("cat-file", "-t", rev).trim() !== "commit") throw Error();
-    paths = git(
-      "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-relative", "--ignore-submodules=none",
-      "--name-only", "-z", base, head, "--",
-    )
-      .split("\0")
-      .filter(Boolean);
+    changes = committedChanges(cwd, base, head);
   } catch {
     refuse("source_unreadable", "Cannot verify committed changes. Keep delivery unknown.");
   }
-  return { ...assess(contract, report, paths), base, head };
+  return { ...assess(contract, report, changes.paths, changes.unsafe), base, head };
 }
 function read(p) {
   try {

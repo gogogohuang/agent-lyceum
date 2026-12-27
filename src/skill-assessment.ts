@@ -1,9 +1,11 @@
 import { testOnlyScope, implementationRequests, taskActions } from "./skill-intent.js";
+import { intentProvenance } from "./intent-expectation.js";
 import { z } from "zod";
 import type { ContextCall } from "./context-calls.js";
 
 export const expectation = z.object({
   version: z.literal(1),
+  intent: intentProvenance.optional(),
   role: z.string(),
   at: z.string(),
   groups: z.array(
@@ -74,11 +76,28 @@ export function predictSkills(
   return { version: 1, role, at: new Date().toISOString(), groups };
 }
 
-export function assessSkills(call: ContextCall, plan: Expected) {
-  const reads = call.runtime_lookups.events.flatMap((e) => e.sources);
+/** through is the inclusive tool-event ordinal at the phase boundary.
+ * Without a known end, absence is not proof of a miss. */
+export function assessSkills(call: ContextCall, plan: Expected, boundary?: { closed: boolean; through: number }) {
+  const intent = plan.intent;
+  const events = call.runtime_lookups.events;
+  const limit = boundary && Number.isSafeInteger(boundary.through) && boundary.through >= 0
+    ? boundary.through : undefined;
+  const reads = events.filter(e => !intent || (limit !== undefined && e.state === "resolved" &&
+    e.completed !== null && e.completed <= limit && (e.started === null || e.started <= e.completed))).flatMap(e => e.sources);
+  const unplaced = intent && events.some(e => limit === undefined || e.completed === null ||
+    (e.completed <= limit && (e.state !== "resolved" || (e.started !== null && e.started > e.completed))));
+  const mismatch = intent && (intent.instanceId !== call.agent || intent.runtime !== call.runtime);
+  const candidates = new Map(intent?.candidates.map(c => ["skill:" + c.name, c]));
   return plan.groups.map((g) => {
-    const sent = call.sources.filter((s) => g.ids.includes(s.id));
-    const looked = reads.filter((s) => g.ids.includes(s.id));
+    const matches = (s: { id: string; scope?: string; version: string | null }) => {
+      const c = candidates.get(s.id);
+      return !intent || (c && c.scope === s.scope && c.version && c.version === s.version);
+    };
+    const offered = call.sources.filter(s => g.ids.includes(s.id));
+    const observed = reads.filter(s => g.ids.includes(s.id));
+    const sent = offered.filter(matches);
+    const looked = observed.filter(matches);
     const full =
       sent.some((s) => s.sent === "full" && s.version) ||
       looked.some((s) => s.returned === "full" && s.version && s.authorized);
@@ -94,6 +113,8 @@ export function assessSkills(call: ContextCall, plan: Expected) {
             ? "selected"
             : "metadata";
     const uncertain =
+      (intent && (!boundary?.closed || limit === undefined || unplaced || offered.length !== sent.length ||
+        observed.length !== looked.length || call.runtime_lookups.gaps.length > 0)) ||
       call.incomplete ||
       !call.request_sha256 ||
       call.runtime_lookups.coverage !== "reported" ||
@@ -101,7 +122,7 @@ export function assessSkills(call: ContextCall, plan: Expected) {
       looked.some((s) => s.returned === "unknown") ||
       (loaded && !full && !partial);
     const result: NonNullable<ContextCall["skill_assessment"]>[number]["result"] =
-      g.mode === "unknown"
+      mismatch || (intent && !call.request_sha256) || g.mode === "unknown"
         ? "unknown"
         : (g.mode === "forbidden" || g.mode === "deferred") && loaded
           ? "wrong_load"
@@ -116,7 +137,7 @@ export function assessSkills(call: ContextCall, plan: Expected) {
       ...g,
       actual,
       result,
-      evidence: [...sent, ...looked].map((s) => ({ id: s.id, scope: s.scope, version: s.version })),
+      evidence: [...offered, ...observed].map((s) => ({ id: s.id, scope: s.scope, version: s.version })),
     };
   });
 }
@@ -148,7 +169,11 @@ export function dailySkills(records: { id: string; rows: ContextCall[]; unreadab
       const planKey = (items: Group[]) => JSON.stringify(items.map(groupKey).sort());
       let gap: string | undefined;
       if (copies.some(row => !row.skill_expectation)) gap = "missing expectations";
-      else if (copies.some(row => row !== c && planKey(row.skill_expectation!.groups) !== planKey(groups)))
+      else if (copies.some(row => row.skill_expectation?.intent && (
+        row.skill_expectation.intent.runId !== id || row.skill_expectation.intent.instanceId !== row.agent ||
+        row.skill_expectation.intent.runtime !== row.runtime))) gap = "intent binding mismatch";
+      else if (copies.some(row => row !== c && (planKey(row.skill_expectation!.groups) !== planKey(groups) ||
+        JSON.stringify(row.skill_expectation!.intent) !== JSON.stringify(c.skill_expectation?.intent))))
         gap = "conflicting expectations";
       else if (!groups.length || copies.every(row => !row.skill_assessment?.length)) gap = "no assessable candidates";
       if (gap) count(gap);
@@ -185,7 +210,8 @@ export function dailySkills(records: { id: string; rows: ContextCall[]; unreadab
           return unknown("missing load evidence");
         const reasons: string[] = [];
         if (f.result !== "unknown") return { ...f, reasons };
-        if (f.mode === "unknown")
+        if (c.skill_expectation?.intent && f.mode === "unknown") reasons.push(f.basis);
+        else if (f.mode === "unknown")
           reasons.push(f.basis === "missing description" || f.basis === "portable eligibility unverified" ? f.basis : "unknown expectation");
         if (c.incomplete) reasons.push("incomplete call");
         if (!c.request_sha256) reasons.push("missing request hash");
@@ -197,6 +223,13 @@ export function dailySkills(records: { id: string; rows: ContextCall[]; unreadab
         if (sources.some((s) => s.sent === "full" && !s.version) ||
             reads.some((s) => s.returned === "full" && !s.version)) reasons.push("missing version");
         if (reads.some((s) => s.returned === "full" && !s.authorized)) reasons.push("lookup authorization unconfirmed");
+        if (c.skill_expectation?.intent) {
+          const snapshot = c.skill_expectation.intent.candidates;
+          if (f.evidence.some(e => !snapshot.some(s =>
+            "skill:" + s.name === e.id && s.scope === e.scope && s.version === e.version)))
+            reasons.push("source identity mismatch");
+          if (!reasons.length) reasons.push("phase or lookup evidence incomplete");
+        }
         if (!reasons.length) reasons.push("reason not recorded");
         for (const reason of reasons) count(reason);
         return { ...f, reasons };
@@ -211,6 +244,7 @@ export function dailySkills(records: { id: string; rows: ContextCall[]; unreadab
         attempt: c.attempt,
         role: c.skill_expectation?.role,
         expected: c.skill_expectation?.groups,
+        intent: c.skill_expectation?.intent,
         rules: c.skill_expectation?.version,
         at: c.skill_expectation?.at,
         request_sha256: c.request_sha256,

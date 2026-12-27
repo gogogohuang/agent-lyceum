@@ -56,9 +56,67 @@ function readTask(file) {
   const text = content.toString("utf8");
   if (!text.trim()) refuse("source_unreadable", `The task file is empty: ${full}`);
   if (text.includes("<!-- FILL:")) refuse("task_incomplete", "The task file still has <!-- FILL: ... --> parts of the template.", { next: ["Fill them from what the user said or from a source; ask the user for what neither states."] });
+  checkPrivate(text);
+  return { content, text };
+}
+function checkPrivate(text) {
   if (SECRETS.some((re) => re.test(text))) refuse("secret_in_task", "The task file seems to hold a credential; it would be sent to the providers.", { next: ["Replace the value with the name of the variable or secret that holds it."] });
   if (/(?:^|[\s"'`(=])\/(?:Users|home)\/[^/\s]+\//m.test(text)) refuse("task_incomplete", "The task names a private path under a home directory; use paths relative to the repo.");
-  return { content, text };
+}
+
+// Inspect only the selected run's immutable task snapshots, never mailbox text.
+// Core must independently recheck the same chain at dispatch time.
+async function priorIntent(ctx) {
+  const home = fs.realpathSync(ctx.home);
+  if (!/^[a-zA-Z0-9_-]+$/.test(ctx.project)) throw Error("Invalid project");
+  const dir = path.join(home, "projects", ctx.project, "runs", ctx.run_id);
+  const original = path.join(dir, "task.md");
+  if (!fs.lstatSync(original, { throwIfNoEntry: false })) return null;
+  const { readHostIntent } = await import("./intent-source.mjs");
+  function snapshot(file, previous) {
+    const stat = fs.lstatSync(file);
+    if (!stat.isFile() || stat.size > TASK_MAX || fs.realpathSync(file) !== file) throw Error("Unsafe snapshot");
+    return readHostIntent(fs.readFileSync(file, "utf8"), previous);
+  }
+  let previous = snapshot(original, null);
+  const folder = path.join(dir, "followups");
+  const stat = fs.lstatSync(folder, { throwIfNoEntry: false });
+  if (!stat) return previous;
+  if (!stat.isDirectory()) throw Error("Unsafe followups");
+  const files = fs.readdirSync(folder).filter(f => /^\d+\.md$/.test(f));
+  for (let i = 1; i <= files.length; i++) previous = snapshot(path.join(folder, i + ".md"), previous);
+  return previous;
+}
+
+async function hostTask(input, file, ctx, place, members, agent) {
+  try {
+    // A plain legacy task needs no contract module. On resume the saved
+    // document determines whether plain input would drop existing limits.
+    const previous = ctx.run_id ? await priorIntent(ctx) : null;
+    if (!previous && !input?.text.includes("##")) return input;
+    const { readHostIntent } = await import("./intent-source.mjs");
+    const root = input ? readHostIntent(input.text, previous) : previous;
+    if (!root) return input;
+    const roles = new Set(members.map(m => m.name));
+    if (root.intent.contract.units.some(u => !roles.has(u.role) || (agent && agent !== u.role)))
+      throw Error("Role outside the launch roster");
+    if (!input) return undefined;
+    const real = fs.realpathSync(file);
+    if (fs.lstatSync(file).isSymbolicLink() || !input.content.equals(Buffer.from(input.text)) ||
+        [ctx.home, place.dir, place.git_root].some(dir => dir && real.startsWith(fs.realpathSync(dir) + path.sep)))
+      throw Error("Expected a private Host input");
+    if (ctx.run_id && !previous) throw Error("Missing prior intent");
+    checkPrivate(JSON.stringify(root.authority));
+    checkPrivate(root.text);
+    const content = Buffer.from(root.text);
+    if (content.length > TASK_MAX) throw Error("Task too large");
+    return { text: root.text, content };
+  } catch (error) {
+    if (error instanceof Refusal) throw error;
+    refuse("task_incomplete", "Cannot verify Intent and Intent Authority against the original scope.", {
+      next: ["Rebuild the Host task from trusted sources and the same run’s prior revision. Preserve all restrictions."],
+    });
+  }
 }
 const sectionWarnings = (text) =>
   [["Acceptance criteria", /^#{1,6}\s.*(?:acceptance|驗收)/im], ["Verification", /^#{1,6}\s.*(?:verification|驗證)/im]].filter(([, re]) => !re.test(text)).map(([name]) => `The task has no ${name} section: say so to the user instead of inventing one.`);
@@ -331,7 +389,7 @@ function makeLaunchDir(dir) {
 // ---- operations ----
 
 async function run(ctx, opts) {
-  const task = readTask(opts["task-file"]);
+  const input = readTask(opts["task-file"]);
   if (opts.team && opts.agent) refuse("usage", "--team and --agent exclude each other.");
   const place = await resolveProject(ctx, opts.project);
   const { members, lead, solo_default } = await readMembers(ctx);
@@ -341,6 +399,7 @@ async function run(ctx, opts) {
   if (agent === undefined && !opts["allow-team"]) {
     refuse("team_consent_required", `Project ${ctx.project} would start its Team (${members.length} members), which costs much more than one agent.`, { candidates, next: ["Ask the user: one member (--agent <name>) or the whole Team (--allow-team)."] });
   }
+  const task = await hostTask(input, opts["task-file"], ctx, place, members, agent);
   const who = agent === undefined ? ["--team"] : ["--agent", agent]; // always said out loud: a changed default cannot turn it into a Team
   const has = await requireOptions(ctx, "run", ["--project", "--task-file", "--name", who[0]]);
   const existing = await listRuns(ctx);
@@ -373,7 +432,7 @@ const hash = (content) => crypto.createHash("sha256").update(content).digest("he
 
 async function resume(ctx, opts) {
   if (!opts.run) refuse("usage", "Name the run: --run <id or name>.");
-  const follow = opts["task-file"] === undefined ? undefined : readTask(opts["task-file"]);
+  let follow = opts["task-file"] === undefined ? undefined : readTask(opts["task-file"]);
   const place = await resolveProject(ctx, opts.project);
   const before = findRun(ctx, await listRuns(ctx), opts.run);
   const id = before.run_id;
@@ -392,6 +451,7 @@ async function resume(ctx, opts) {
   if (!before.solo_agent && !opts["allow-team"]) refuse("team_consent_required", "This resumes the Team. Get consent before passing --allow-team.");
   const has = await requireOptions(ctx, "resume", ["--project", "--task-file"]);
   const { members, lead } = await readMembers(ctx);
+  follow = await hostTask(follow, opts["task-file"], ctx, place, members, before.solo_agent);
   const warnings = [...place.warnings, ...(follow ? sectionWarnings(follow.text) : []), ...(await checkReady(ctx, members, before.solo_agent))];
 
   // The CLI takes a follow-up only for a finished run: an unfinished one is continued first, on its own.

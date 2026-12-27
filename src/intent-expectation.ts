@@ -1,0 +1,112 @@
+import { z } from "zod";
+import { resolveIntentFacts, type IntentBinding, type IntentRoot } from "./intent-contract.js";
+import type { expectation } from "./skill-assessment.js";
+
+const digest = z.string().regex(/^[a-f0-9]{64}$/);
+const key = z.string().min(1).max(256);
+const tick = z.number().int().nonnegative();
+const action = z.enum(["write-product", "write-test", "verify", "read"]);
+const candidate = z.strictObject({
+  name: key, scope: key, version: digest.nullable(), authorized: z.boolean().nullable(),
+  action: action.optional(), capability: key.optional(),
+});
+/** Trusted metadata only, captured before ranking. null means unverified.
+ * action/capability describe what the method does, never its expected grade. */
+export type IntentCandidate = z.infer<typeof candidate>;
+export const intentProvenance = z.object({
+  rules: z.literal(1), fingerprint: digest, revision: tick, cutoff: tick,
+  runId: key, instanceId: key, taskId: key, unitId: key, phase: key, runtime: key,
+  dispatch: z.enum(["valid", "invalid"]), scope: z.enum(["approved", "pending", "rejected", "none"]),
+  action, sourceId: key, sourceVersion: key, pathIds: z.array(key), deny: z.array(action), readOnly: z.boolean(),
+  capabilities: z.array(z.object({
+    name: key, sourceId: key, sourceVersion: key, at: tick, state: z.enum(["confirmed", "unconfirmed"]),
+  })),
+  candidates: z.array(candidate).max(256),
+});
+
+type Plan = z.infer<typeof expectation>;
+type Group = Plan["groups"][number];
+export interface IntentExpectationInput {
+  root: IntentRoot;
+  /** Dispatcher-owned assignment, independent of the incoming reference. */
+  binding: IntentBinding;
+  reference: unknown;
+  runtime: string;
+  /** Core verdict on this exact binding, including exclusions and aliases. */
+  scope?: "approved" | "pending" | "rejected";
+  candidates: readonly IntentCandidate[];
+}
+
+function freeze<T>(value: T): T {
+  if (value && typeof value === "object") {
+    for (const child of Object.values(value)) freeze(child);
+    Object.freeze(value);
+  }
+  return value;
+}
+
+/** One task per snapshot. Rebuild on new evidence, task or runtime.
+ * No text, path matching, discovery, ranking or call observations here. */
+export function freezeIntentExpectation(input: IntentExpectationInput): Plan {
+  const { root, binding: b, runtime, reference } = input;
+  const at = new Date().toISOString();
+  const gap = (basis: string): Plan => freeze({
+    version: 1, at, role: "unknown", groups: [{ mode: "unknown", basis, ids: [] }],
+  });
+  const { revision, unitId, pathIds, runId, instanceId, taskId, phase, role } = b;
+  const facts = resolveIntentFacts(root, { revision, unitId, pathIds }, b);
+  if (facts.kind !== "facts") return gap("invalid intent binding");
+  if (input.candidates.length > 256 || facts.capabilities.length > 256 || role.length > 256)
+    return gap("intent snapshot exceeds budget");
+  const dispatched = resolveIntentFacts(root, reference, b);
+  const valid = dispatched.kind === "facts" && dispatched.binding.pathIds.length === pathIds.length;
+  const versions = new Map(root.intent.contract.sources.map(s => [s.id, s.version]));
+  const parsed = intentProvenance.safeParse({
+    rules: 1, fingerprint: root.fingerprint, revision, cutoff: b.at, runId, instanceId, taskId, unitId, phase,
+    runtime, dispatch: valid ? "valid" : "invalid", scope: facts.scope === "none" ? "none" : input.scope ?? "pending",
+    pathIds, deny: facts.deny, readOnly: facts.readOnly,
+    action: facts.action, sourceId: facts.sourceId, sourceVersion: versions.get(facts.sourceId),
+    capabilities: facts.capabilities.map(c => ({ ...c, sourceVersion: versions.get(c.sourceId) })),
+    candidates: input.candidates,
+  });
+  if (!parsed.success) return gap("invalid intent metadata");
+  const intent = parsed.data;
+  const groups: Group[] = [];
+  const names = new Set<string>();
+  const ambiguous = new Set<string>();
+  for (const { name } of intent.candidates) {
+    if (names.has(name)) ambiguous.add(name);
+    names.add(name);
+  }
+  for (const c of intent.candidates) {
+    if (!names.delete(c.name)) continue;
+    const id = "skill:" + c.name;
+    function add(mode: Group["mode"], basis: string) {
+      // Only alternatives for the same obligation share a denominator.
+      const equivalent = mode === "required" && groups.find(g => g.mode === mode && g.basis === basis);
+      if (equivalent) equivalent.ids.push(id);
+      else groups.push({ mode, basis, ids: [id] });
+    }
+    const builtin = c.scope === "builtin";
+    const review = builtin && c.name === "change-review";
+    const method = builtin && c.name === "implementation" ? "write-product"
+      : builtin && c.name === "regression-test" ? "write-test" : c.action;
+    const fact = intent.capabilities.find(f => f.name === c.capability);
+    if (ambiguous.has(c.name)) add("unknown", "ambiguous candidate identity");
+    else if (c.authorized === false) add("forbidden", "not authorized");
+    else if (method && facts.deny.includes(method)) add("forbidden", "root prohibition");
+    else if (method && method !== facts.action) add("forbidden", "outside assigned action");
+    else if (review && !["reviewer", "inspector"].includes(role)) add("forbidden", "outside review role");
+    else if (!c.version || !c.authorized) add("unknown", "unverified source");
+    else if (facts.scope === "pending" && intent.scope !== "approved") add("unknown", "write scope unverified");
+    else if (fact?.state === "unconfirmed") add("deferred", "capability unconfirmed");
+    else if (fact) add("required", "capability " + fact.name);
+    else if (c.capability) add("optional", "no matching capability");
+    else if (review) add("required", "independent review");
+    else if (method) add("required", "assigned " + method);
+    else add("unknown", "missing capability metadata");
+  }
+  if (!groups.length) groups.push({ mode: "unknown", basis: "no candidate metadata", ids: [] });
+  const plan: Plan = { version: 1, at, role, intent, groups };
+  return Buffer.byteLength(JSON.stringify(plan)) > 64 * 1024 ? gap("intent snapshot exceeds budget") : freeze(plan);
+}

@@ -148,3 +148,46 @@ it("preserves an explicit failure among duplicate checks even with a stale finge
     expect(assess(spec, { ...report, contractFingerprint: "stale", checks: entries }, []).verdict).toBe("fail");
   }
 });
+
+it("blocks a legacy glob exclusion in a committed diff", () => {
+  const dir = mkdtempSync(join(tmpdir(), "intent-glob-"));
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-c", "user.email=t@example.invalid", "-c", "user.name=test", ...args], {
+      cwd: dir,
+      encoding: "utf8",
+    }).trim();
+  try {
+    git("init", "-q");
+    git("commit", "--allow-empty", "-qm", "base");
+    const base = git("rev-parse", "HEAD");
+    mkdirSync(join(dir, "test"));
+    writeFileSync(join(dir, "test/a.ts"), "");
+    git("add", ".");
+    git("commit", "-qm", "new");
+    const head = git("rev-parse", "HEAD");
+    const contract = { ...spec, allow: ["test"], exclude: ["test/**"] };
+    const evidence = { ...report, base, head, contractFingerprint: contractFingerprint(contract) };
+    expect(verify(dir, contract, evidence, base, head)).toMatchObject({ verdict: "fail", outside: ["test/a.ts"] });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it("does not fall back to a wider legacy scope on unsupported or missing rules", () => {
+  for (const patch of [
+    { allow: [] },
+    { allow: ["**"] },
+    { contract: null },
+    { exclude: ["login/**bad"] },
+    { exclude: ["login/{a,b}"] },
+    { exclude: ["./LOGIN"] },
+  ]) {
+    const intent = { ...spec, ...patch };
+    const evidence = { ...report, contractFingerprint: contractFingerprint(intent) };
+    expect(assess(intent, evidence, ["login/a"]).verdict).toBe("fail");
+  }
+  for (const value of ["login/**", "login/*", "login/**/*", "./login/**/*.ts"]) {
+    const intent = { ...spec, exclude: [value] };
+    expect(assess(intent, report, ["login/a.ts"]).outside).toEqual(["login/a.ts"]);
+  }
+});
