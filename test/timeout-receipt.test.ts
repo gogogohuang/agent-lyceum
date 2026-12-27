@@ -54,7 +54,7 @@ it("AC55 accepts only the explicitly reconciled Solo attempt on its exact clean 
 });
 
 
-it("AC55 confirms only a local receipt once, preserves audit and never resends the timed-out task", () => {
+function singleTimeoutFixture() {
   const env = makeEnv();
   try {
     const baseProject = env.project();
@@ -77,6 +77,93 @@ it("AC55 confirms only a local receipt once, preserves audit and never resends t
     const run = { run_id: "r", solo_agent: project.lead, workspace_mode: "worktree", rounds: 1,
       end_reason: "lead_failed", lead_workspace: true, result_branch: { head, base, branch: "main", files: 1 } } as RunState;
     const check = (sha: string) => reconcileLocalTimeout("r:" + attempt.id + ":" + sha, run, project, runDir, dir);
+    return { env, base, head, runDir, project, original, claim, attempt, check };
+  } catch (error) {
+    env.cleanup();
+    throw error;
+  }
+}
+
+it.each(["route:written", "route:delivered"])("AC55.4 recovers exact three-field verification mail once after %s with earlier journal history", boundary => {
+  const { env, head, runDir, project, original, claim, attempt, check } = singleTimeoutFixture();
+  try {
+    const history = new RouteJournal(runDir);
+    history.intent({ source: "earlier", to: project.lead, msg_id: "1234abcd", file: "20260101T000000000Z-user-1234abcd.md", created: "2026-01-01T00:00:00.000Z" });
+    history.delivered("earlier", project.lead);
+    const journal = join(runDir, "mail", "journal.jsonl");
+    const prefix = readFileSync(journal, "utf8");
+    setFaultHook(step => {
+      if (step === boundary) throw new Error("single timeout crash");
+    });
+    try {
+      expect(() => check(head)).toThrow("single timeout crash");
+    } finally {
+      setFaultHook(undefined);
+    }
+    const queue = () => listUnread(project, project.lead);
+    expect(queue()).toHaveLength(2);
+    const request = queue().find(m => m.meta.id !== original.meta.id)!;
+    const bytes = readFileSync(request.file);
+    const failed = join(runDir, "mail", "attempts", attempt.id + ".json");
+    const audit = readFileSync(failed);
+    const log = readFileSync(journal, "utf8");
+    expect(log.startsWith(prefix)).toBe(true);
+    check(head);
+    expect(queue().map(m => m.meta.id)).toEqual([request.meta.id]);
+    expect(readFileSync(request.file)).toEqual(bytes);
+    expect(readFileSync(failed)).toEqual(audit);
+    expect(loadClaim(runDir, claim.id).status).toBe("abandoned");
+    const completed = readFileSync(journal, "utf8");
+    expect(completed.startsWith(prefix)).toBe(true);
+    expect(completed.slice(prefix.length).trimEnd().split("\n").map(line => JSON.parse(line).t)).toEqual(["intent", "delivered"]);
+    if (boundary === "route:delivered") expect(completed).toBe(log);
+    const stable = snapshotRecoveryMail(runDir);
+    expect(() => check(head)).toThrow();
+    expect(snapshotRecoveryMail(runDir)).toEqual(stable);
+  } finally {
+    setFaultHook(undefined);
+    env.cleanup();
+  }
+});
+
+it.each(["route:written", "route:delivered"])("AC55.4 rejects changed three-field verification body after %s before any mutation", boundary => {
+  const { env, head, runDir, project, original, claim, check } = singleTimeoutFixture();
+  try {
+    setFaultHook(step => {
+      if (step === boundary) throw new Error("single timeout crash");
+    });
+    try {
+      expect(() => check(head)).toThrow("single timeout crash");
+    } finally {
+      setFaultHook(undefined);
+    }
+    const queue = () => listUnread(project, project.lead);
+    expect(queue()).toHaveLength(2);
+    const request = queue().find(m => m.meta.id !== original.meta.id)!;
+    const raw = readFileSync(request.file, "utf8");
+    const changed = raw.replace("Do not replay", "Replay");
+    expect(changed).not.toBe(raw);
+    writeFileSync(request.file, changed);
+    expect(queue().map(m => m.meta.id).sort()).toEqual([original.meta.id, request.meta.id].sort());
+    const before = snapshotRecoveryMail(runDir);
+    for (let repeat = 0; repeat < 2; repeat++) {
+      expect(() => check(head)).toThrow(/changed verification request/);
+      expect(snapshotRecoveryMail(runDir)).toEqual(before);
+      expect(loadClaim(runDir, claim.id).status).toBe("abandoned");
+    }
+    writeFileSync(request.file, raw);
+    check(head);
+    expect(queue().map(m => m.meta.id)).toEqual([request.meta.id]);
+    expect(readFileSync(request.file, "utf8")).toBe(raw);
+  } finally {
+    setFaultHook(undefined);
+    env.cleanup();
+  }
+});
+
+it("AC55 confirms only a local receipt once, preserves audit and never resends the timed-out task", () => {
+  const { env, base, head, runDir, project, original, claim, check } = singleTimeoutFixture();
+  try {
     expect(() => check(base)).toThrow();
     expect(listUnread(project, project.lead).map(m => m.meta.id)).toEqual([original.meta.id]);
     check(head);
@@ -475,6 +562,284 @@ it.each([["clean retry", false], ["parked partial", true], ["tampered request", 
   },
 );
 
+function snapshotRecoveryMail(runDir: string): Record<string, string> {
+  const result: Record<string, string> = {};
+  function visit(dir: string, prefix: string) {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const file = join(dir, entry.name);
+      const key = prefix + entry.name;
+      if (entry.isDirectory()) {
+        result[key + "/"] = "directory";
+        visit(file, key + "/");
+      } else if (entry.isFile()) {
+        result[key] = readFileSync(file).toString("base64");
+      } else {
+        result[key] = "nonregular";
+      }
+    }
+  }
+  visit(join(runDir, "mail"), "");
+  return result;
+}
+
+it.each([false, true])("AC55.4-016/017 rejects ambiguous timeout status before recovery writes (partial=%s)", partial => {
+  for (const last of ["started", "failed"]) {
+    const f = crashedAfterDelivery(partial);
+    try {
+      const retirement = claimMessages(f.runDir, f.project.lead, [f.original]);
+      const file = f.path + ".json";
+      const raw = readFileSync(file, "utf8");
+      const first = last === "started" ? "failed" : "started";
+      const bad = raw.replace('"status": "failed"', `"status": "${first}",\n  "status": "${last}"`);
+      expect(bad).not.toBe(raw);
+      writeFileSync(file, bad);
+      const before = snapshotRecoveryMail(f.runDir);
+      const outboxOf = vi.fn(() => join(f.runDir, "mail", "outbox", f.project.lead));
+      for (let repeat = 0; repeat < 2; repeat++) {
+        expect(() => f.check(f.receipt)).toThrow();
+        expect(snapshotRecoveryMail(f.runDir)).toEqual(before);
+        expect(() => recoverRunMail(f.runDir, { outboxOf })).toThrow();
+        expect(outboxOf).not.toHaveBeenCalled();
+        expect(snapshotRecoveryMail(f.runDir)).toEqual(before);
+        expect(loadClaim(f.runDir, retirement.id).status).toBe("claimed");
+      }
+      writeFileSync(file, raw);
+      f.check(f.receipt);
+      expect(loadClaim(f.runDir, retirement.id).status).toBe("committed");
+      expect(f.queue().map(m => m.body)).toEqual([expect.stringContaining("Do not replay")]);
+    } finally {
+      f.cleanup();
+    }
+  }
+});
+
+it.each([false, true])("AC55.4-009 rejects contradictory abandoned ownership before changing a retirement (partial=%s)", partial => {
+  const f = crashedAfterDelivery(partial);
+  try {
+    const retirement = claimMessages(f.runDir, f.project.lead, [f.original]);
+    const request = f.queue().find(m => m.meta.id !== f.original.meta.id)!;
+    const file = join(f.runDir, "mail", "claims", f.first.id + ".json");
+    const raw = readFileSync(file, "utf8");
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(raw), message_ids: [request.meta.id] }, null, 2));
+    const before = snapshotRecoveryMail(f.runDir);
+    expect(() => f.check(f.receipt)).toThrow();
+    expect(snapshotRecoveryMail(f.runDir)).toEqual(before);
+    expect(() => recoverRunMail(f.runDir)).toThrow();
+    expect(snapshotRecoveryMail(f.runDir)).toEqual(before);
+    expect(loadClaim(f.runDir, retirement.id).status).toBe("claimed");
+    writeFileSync(file, raw);
+    f.check(f.receipt);
+    expect(f.queue().map(m => m.meta.id)).toEqual([request.meta.id]);
+  } finally {
+    f.cleanup();
+  }
+});
+
+it.each([false, true])("AC55.4-021/022 rejects invalid historical writer timestamps before delivery completion (partial=%s)", partial => {
+  for (const step of ["route:written", "route:delivered"]) {
+    const f = crashedAfterDelivery(partial, step);
+    try {
+      const mail = join(f.runDir, "mail");
+      const files: [string, string][] = [
+        [f.path + ".json", "started_at"],
+        [f.path + ".json", "finished_at"],
+        [join(mail, "claims", f.retry.id + ".json"), "created"],
+      ];
+      if (!partial) {
+        files.push([join(mail, "attempts", f.first.id + "-a2.json"), "started_at"]);
+        files.push([join(mail, "attempts", f.first.id + "-a2.json"), "finished_at"]);
+        files.push([join(mail, "claims", f.first.id + ".json"), "created"]);
+      }
+      for (const [file, field] of files) {
+        const raw = readFileSync(file, "utf8");
+        for (const value of [true, 1, "not-an-instant", "2026-02-30T00:00:00.000Z"]) {
+          writeFileSync(file, JSON.stringify({ ...JSON.parse(raw), [field]: value }, null, 2));
+          const before = snapshotRecoveryMail(f.runDir);
+          expect(() => f.check(f.receipt)).toThrow();
+          expect(snapshotRecoveryMail(f.runDir)).toEqual(before);
+          writeFileSync(file, raw);
+        }
+      }
+      f.check(f.receipt);
+      expect(f.queue().map(m => m.body)).toEqual([expect.stringContaining("Do not replay")]);
+    } finally {
+      f.cleanup();
+    }
+  }
+});
+
+it.each([false, true])("AC55.4-033 rejects empty journal records without advancing interrupted delivery (partial=%s)", partial => {
+  for (const step of ["route:written", "route:delivered"]) {
+    const f = crashedAfterDelivery(partial, step);
+    try {
+      const file = join(f.runDir, "mail", "journal.jsonl");
+      const raw = readFileSync(file, "utf8");
+      for (const bad of ["\n" + raw, raw + "\n", raw.replace("\n", "\n\n")]) {
+        expect(bad).not.toBe(raw);
+        writeFileSync(file, bad);
+        const before = snapshotRecoveryMail(f.runDir);
+        expect(() => f.check(f.receipt)).toThrow();
+        expect(snapshotRecoveryMail(f.runDir)).toEqual(before);
+      }
+      writeFileSync(file, raw);
+      f.check(f.receipt);
+      expect(f.queue()).toHaveLength(1);
+    } finally {
+      f.cleanup();
+    }
+  }
+});
+
+it.each([false, true])("AC55.4-038 preserves a multiply linked original before reconciliation (partial=%s)", partial => {
+  for (const step of ["route:written", "route:delivered"]) {
+    const f = crashedAfterDelivery(partial, step);
+    try {
+      const alias = join(f.runDir, "original-evidence.md");
+      const raw = readFileSync(f.original.file);
+      linkSync(f.original.file, alias);
+      const before = snapshotRecoveryMail(f.runDir);
+      expect(() => f.check(f.receipt)).toThrow();
+      expect(snapshotRecoveryMail(f.runDir)).toEqual(before);
+      expect(readFileSync(alias)).toEqual(raw);
+      rmSync(alias);
+      f.check(f.receipt);
+      expect(f.queue()).toHaveLength(1);
+    } finally {
+      f.cleanup();
+    }
+  }
+});
+
+it("AC55.4-025 scans later contradictory attempts before parking earlier valid work or moving committed mail", () => {
+  const f = retryFixture();
+  try {
+    const agent = f.project.lead;
+    const other = deliver(f.project, { from: "user", to: agent, type: "task", subject: "independent", body: "preserve me" });
+    const committed = claimMessages(f.runDir, agent, [other]);
+    const committedFile = join(f.runDir, "mail", "claims", committed.id + ".json");
+    writeFileSync(committedFile, JSON.stringify({ ...committed, status: "committed" }, null, 2));
+    const active = claimMessages(f.runDir, agent, [f.original]);
+    const earlier = beginAttempt(f.runDir, active.id);
+    const later = beginAttempt(f.runDir, active.id);
+    const file = join(f.runDir, "mail", "attempts", later.id + ".json");
+    writeFileSync(file, JSON.stringify({ ...later, timeout_pending: true, parked: [] }, null, 2));
+    const outbox = join(f.runDir, "mail", "outbox", agent);
+    writeFileSync(join(outbox, "unfinished.md"), "unrouted evidence");
+    const outboxOf = vi.fn(() => outbox);
+    const before = snapshotRecoveryMail(f.runDir);
+    expect(earlier.id < later.id).toBe(true);
+    for (let repeat = 0; repeat < 2; repeat++) {
+      expect(() => recoverRunMail(f.runDir, { outboxOf })).toThrow(/Invalid recovery attempt/);
+      expect(outboxOf).not.toHaveBeenCalled();
+      expect(snapshotRecoveryMail(f.runDir)).toEqual(before);
+      expect(loadClaim(f.runDir, active.id).status).toBe("claimed");
+      expect(readFileSync(other.file, "utf8")).toContain("preserve me");
+    }
+  } finally {
+    f.cleanup();
+  }
+});
+
+it.each([false, true])("AC55.4-042/043 finalizes interrupted retirement exactly once (partial=%s)", partial => {
+  for (const boundary of ["claim:marked", "claim:moved"]) {
+    const f = retryFixture("", partial);
+    try {
+      const receipt = f.run.result_branch!.head + (partial ? ":" + hash(draft) : "");
+      const originalBytes = readFileSync(f.original.file);
+      const failed = readFileSync(f.path + ".json");
+      const state = JSON.stringify(f.run);
+      const claims = join(f.runDir, "mail", "claims");
+      const historical = readdirSync(claims);
+      setFaultHook(step => {
+        if (step === boundary) throw new Error("retirement crash");
+      });
+      try {
+        expect(() => f.check(receipt)).toThrow("retirement crash");
+      } finally {
+        setFaultHook(undefined);
+      }
+      const extra = readdirSync(claims).filter(name => !historical.includes(name));
+      expect(extra).toHaveLength(1);
+      const retirement = extra[0]!.slice(0, -5);
+      expect(loadClaim(f.runDir, retirement).status).toBe("committed");
+      const journal = join(f.runDir, "mail", "journal.jsonl");
+      const log = readFileSync(journal, "utf8");
+      expect(log.trimEnd().split("\n").map(line => JSON.parse(line).t)).toEqual(["intent", "delivered"]);
+      const request = f.queue().find(m => m.meta.id !== f.original.meta.id)!;
+      const requestBytes = readFileSync(request.file);
+      const first = recoverRunMail(f.runDir);
+      expect(first.finalized).toEqual(boundary === "claim:marked" ? [retirement] : []);
+      expect(first.abandoned).toEqual([]);
+      expect(first.interrupted).toEqual([]);
+      expect(f.queue().map(m => m.meta.id)).toEqual([request.meta.id]);
+      expect(readFileSync(join(f.original.file, "..", "read", f.original.file.split("/").pop()!))).toEqual(originalBytes);
+      const stable = snapshotRecoveryMail(f.runDir);
+      expect(recoverRunMail(f.runDir)).toEqual({ finalized: [], abandoned: [], ready: [], interrupted: [] });
+      expect(() => f.check(receipt)).toThrow();
+      expect(snapshotRecoveryMail(f.runDir)).toEqual(stable);
+      expect(readFileSync(request.file)).toEqual(requestBytes);
+      expect(readFileSync(journal, "utf8")).toBe(log);
+      expect(readFileSync(f.path + ".json")).toEqual(failed);
+      expect(JSON.stringify(f.run)).toBe(state);
+      expect(request.body).toContain("Do not replay");
+      expect(request.body).not.toMatch(/UNTRUSTED|Do the original action/);
+      if (partial) expect(readFileSync(join(f.box, "result.md"), "utf8")).toBe(draft);
+    } finally {
+      setFaultHook(undefined);
+      f.cleanup();
+    }
+  }
+});
+
+it.each([["only parked result", ["result.md"]], ["partially parked output", ["result.md", "second.md"]]] as const)(
+  "AC55.4-044/045 retains the complete parked inventory after park:moved (%s)", (_name, names) => {
+    const f = retryFixture();
+    try {
+      const agent = f.project.lead;
+      const c = claimMessages(f.runDir, agent, [f.original]);
+      const a = beginAttempt(f.runDir, c.id);
+      markTimeoutPending(f.runDir, a);
+      const outbox = join(f.runDir, "mail", "outbox", agent);
+      const parked = join(f.runDir, "mail", "attempts", a.id, "outbox");
+      const attemptFile = join(f.runDir, "mail", "attempts", a.id + ".json");
+      const started = readFileSync(attemptFile);
+      const before = readdirSync(outbox).sort();
+      expect(before).toEqual(["rejected"]);
+      for (const name of names) writeFileSync(join(outbox, name), name === "result.md" ? draft : "second evidence");
+      setFaultHook(step => {
+        if (step === "park:moved") throw new Error("parking crash");
+      });
+      try {
+        expect(() => recoverRunMail(f.runDir, { outboxOf: () => outbox })).toThrow("parking crash");
+      } finally {
+        setFaultHook(undefined);
+      }
+      expect(readFileSync(attemptFile)).toEqual(started);
+      expect(readdirSync(parked)).toHaveLength(1);
+      expect(loadClaim(f.runDir, c.id).status).toBe("claimed");
+      const report = recoverRunMail(f.runDir, { outboxOf: () => outbox });
+      expect(report.interrupted).toHaveLength(1);
+      expect(report.interrupted[0]!.attempt).toMatchObject({ id: a.id, status: "failed", timeout_pending: true, error: "interrupted" });
+      expect([...report.interrupted[0]!.parked].sort()).toEqual([...names].sort());
+      expect([...JSON.parse(readFileSync(attemptFile, "utf8")).parked].sort()).toEqual([...names].sort());
+      expect(readdirSync(parked).sort()).toEqual([...names].sort());
+      expect(readdirSync(outbox).sort()).toEqual(before);
+      expect(readdirSync(join(outbox, "rejected"))).toEqual([]);
+      for (const name of names) expect(readFileSync(join(parked, name), "utf8")).toBe(name === "result.md" ? draft : "second evidence");
+      expect(report.abandoned.map(item => item.id)).toEqual([c.id]);
+      const stable = snapshotRecoveryMail(f.runDir);
+      const outboxOf = vi.fn(() => outbox);
+      expect(recoverRunMail(f.runDir, { outboxOf })).toEqual({ finalized: [], abandoned: [], ready: [], interrupted: [] });
+      expect(outboxOf).not.toHaveBeenCalled();
+      expect(snapshotRecoveryMail(f.runDir)).toEqual(stable);
+      expect(f.queue().map(m => m.meta.id)).toEqual([f.original.meta.id]);
+    } finally {
+      setFaultHook(undefined);
+      f.cleanup();
+    }
+  },
+);
+
 function crashedAfterDelivery(partial: boolean, stepToFail = "route:delivered") {
   const f = retryFixture("", partial);
   try {
@@ -670,6 +1035,41 @@ it.each([false, true])("AC55.4 preserves contradictory started timeout evidence 
     writeFileSync(file, raw);
     f.check(f.receipt);
     expect(f.queue().map(m => m.meta.id)).toEqual(ids.filter(id => id !== f.original.meta.id));
+  } finally {
+    f.cleanup();
+  }
+});
+
+it("AC55.4 preserves an owned started attempt missing started_at before any recovery writes", () => {
+  const f = crashedAfterDelivery(false);
+  try {
+    const agent = f.project.lead;
+    const claim = claimMessages(f.runDir, agent, [f.original]);
+    const earlier = beginAttempt(f.runDir, claim.id);
+    const later = beginAttempt(f.runDir, claim.id);
+    markTimeoutPending(f.runDir, later);
+    const file = join(f.runDir, "mail", "attempts", later.id + ".json");
+    const raw = readFileSync(file, "utf8");
+    const malformed = JSON.parse(raw);
+    expect(malformed.status).toBe("started");
+    expect(malformed.started_at).toBe(later.started_at);
+    delete malformed.started_at;
+    writeFileSync(file, JSON.stringify(malformed, null, 2));
+    const outbox = join(f.runDir, "mail", "outbox", agent);
+    writeFileSync(join(outbox, "unfinished.md"), "preserve this output");
+    const outboxOf = vi.fn(() => outbox);
+    const before = snapshotRecoveryMail(f.runDir);
+    expect(earlier.id < later.id).toBe(true);
+    for (let repeat = 0; repeat < 2; repeat++) {
+      expect(() => recoverRunMail(f.runDir, { outboxOf })).toThrow(/Invalid recovery attempt/);
+      expect(outboxOf).not.toHaveBeenCalled();
+      expect(snapshotRecoveryMail(f.runDir)).toEqual(before);
+      expect(loadClaim(f.runDir, claim.id).status).toBe("claimed");
+    }
+    writeFileSync(file, raw);
+    const report = recoverRunMail(f.runDir, { outboxOf });
+    expect(report.interrupted.map(item => item.attempt.id)).toEqual([earlier.id, later.id]);
+    expect(report.abandoned.map(c => c.id)).toEqual([claim.id]);
   } finally {
     f.cleanup();
   }

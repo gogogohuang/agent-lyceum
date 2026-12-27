@@ -3,6 +3,8 @@ import { resetTime } from "../quota-resume.js";
 import { requireRuntimeAccess } from "../runtime-access.js";
 import fs from "node:fs";
 import path from "node:path";
+import { canonicalPath, isInside } from "../paths.js";
+import { scratchCwd, writePolicy } from "../policy.js";
 import { runInvocation } from "../process-runner.js";
 import { buildClaudeInvocation } from "./claude.js";
 import { buildCodexInvocation } from "./codex.js";
@@ -33,6 +35,33 @@ function sanitizeFailure(input: WakeInput, result: WakeResult, label: string) {
   }
 }
 
+// Use only a directory already writable by this invocation. A read-only
+// reviewer owns its per-wake scratch cwd, never the checkout under review.
+function claudeTemp(input: WakeInput, inv: Invocation): (() => void) | undefined {
+  if (inv.cmd !== "claude") return;
+  const workspace = input.project.workspaces?.[input.agent.name];
+  if (!input.policy && !workspace) return;
+  const root = input.policy ? input.workDir : workspace!.root;
+  const expected = input.policy ? scratchCwd(input.workDir) : workspace!.dir;
+  const cwd = fs.realpathSync(inv.cwd);
+  const policy = input.policy ?? writePolicy(input.project, input.agent);
+  if (path.resolve(expected) !== path.resolve(inv.cwd) || fs.lstatSync(inv.cwd).isSymbolicLink()
+    || !isInside(fs.realpathSync(root), cwd) || policy.deny.some(d => isInside(canonicalPath(d), cwd))) {
+    throw new Error("No authorized Claude temporary directory");
+  }
+  const dir = fs.mkdtempSync(path.join(cwd, ".lyceum-tmp-"));
+  const owner = fs.lstatSync(dir);
+  inv.env = { ...inv.env, TMPDIR: dir, TEMP: dir, TMP: dir, CLAUDE_CODE_TMPDIR: dir };
+  return () => {
+    const current = fs.lstatSync(dir, { throwIfNoEntry: false });
+    if (!current) return;
+    if (!current.isDirectory() || current.dev !== owner.dev || current.ino !== owner.ino || fs.realpathSync(dir) !== dir) {
+      throw new Error("Claude temporary directory changed during invocation");
+    }
+    fs.rmSync(dir, { recursive: true });
+  };
+}
+
 export const realInvoker: Invoker = async (input) => {
   let inv: Invocation;
   try {
@@ -52,12 +81,20 @@ export const realInvoker: Invoker = async (input) => {
     if (e instanceof CursorPromptTooLongError) return { ok: false, text: "", exitCode: null, timedOut: false, error: e.message, kind: "config" };
     throw e;
   }
+  let cleanup: (() => void) | undefined;
+  try {
+    cleanup = claudeTemp(input, inv);
+  } catch {
+    if (inv.transientFile) fs.rmSync(inv.transientFile, { force: true });
+    return { ok: false, text: "", exitCode: null, timedOut: false, error: "Cannot prepare Claude temporary directory", kind: "config" };
+  }
   const startedAt = Date.now();
   const result = await runInvocation(inv, {
     timeoutSec: input.timeoutSec,
     signal: input.signal,
     logDir: input.logDir ?? path.join(input.workDir, "logs"),
   }).finally(() => {
+    cleanup?.();
     if (inv.transientFile) fs.rmSync(inv.transientFile, { force: true });
   });
   // `codex exec --json` prints thread totals only. A failed or killed attempt has still grown the thread, so it is read then too.

@@ -753,16 +753,36 @@ export function pickMessages(project: ResolvedProject, agent: ResolvedAgent, que
   return run;
 }
 
+/** What a wake-up shows of each handled mail, in order, after the per-mail and batch caps. */
+function shownMail(handled: readonly Message[]) {
+  let remaining = MAIL_BATCH_LIMIT;
+  return handled.map((m) => {
+    const content = m.meta.task_intent ? `task_intent: ${JSON.stringify(m.meta.task_intent)}\n\n${m.body}` : m.body;
+    const raw = Buffer.from(content, "utf8");
+    const shown = cutUtf8(raw, Math.min(MAIL_BODY_LIMIT, remaining));
+    remaining -= shown.length;
+    return { content, raw, shown };
+  });
+}
+
 /** Most bytes of the user's original task put into a teammate's wake-up prompt. */
 export const USER_TASK_LIMIT = 4 * 1024;
 
 /**
  * The user's original task for a teammate's wake-up (`<user_task>`), so a reviewer or QA can judge the work against what the user asked,
- * not only against the lead's reading of it. Not for the lead (it has the task as its first mail), and not when a mail already carries the tag.
+ * not only against the lead's reading of it. Not for the lead (it has the task as its first mail), and not when a mail handled in this
+ * wake-up already shows the complete task inside the tag. A queued mail, a cut copy or a mere mention of the tag does not count.
  */
-export function userTaskBlock(project: ResolvedProject, agent: ResolvedAgent, unread: Message[], task: string | undefined, file?: string, includeLead = false): string[] {
+export function userTaskBlock(project: ResolvedProject, agent: ResolvedAgent, handled: Message[], task: string | undefined, file?: string, includeLead = false): string[] {
   if (!task?.trim() || (agent.name === project.lead && !includeLead)) return [];
-  if (unread.some((m) => m.body.includes("<user_task>"))) return [];
+  const goal = task.trim();
+  const delivered = shownMail(handled).some(({ shown }) =>
+    shown.toString("utf8").split("<user_task>").slice(1).some((part) => {
+      const rest = part.trimStart();
+      return rest.startsWith(goal) && rest.slice(goal.length).trimStart().startsWith("</user_task>");
+    }),
+  );
+  if (delivered) return [];
   const raw = Buffer.from(task.trim(), "utf8");
   const shown = cutUtf8(raw, USER_TASK_LIMIT);
   const text = shown.length === raw.length ? task.trim() : `${shown.toString("utf8")}\n[agent-lyceum: cut at ${shown.length} of ${raw.length} bytes${file ? `; the whole task is in \`${file}\`` : ""}]`;
@@ -879,7 +899,9 @@ export function buildUserPromptWithSelection(
   // Only the real lead decides proposals: a solo agent is the lead of a team of one and must not be told to (spec 30, D-02).
   if (agent.name === project.lead && !project.solo) pushFixed(...attrLines("project", pendingProposalLines(project)));
 
-  const taskBlock = userTaskBlock(project, agent, unread, userTask?.text, userTask?.file, opts?.includeOriginalTask);
+  const sorted = [...unread].sort((a, b) => path.basename(a.file).localeCompare(path.basename(b.file)));
+  const current = sorted.slice(0, handleCount);
+  const taskBlock = userTaskBlock(project, agent, current, userTask?.text, userTask?.file, opts?.includeOriginalTask);
   pushFixed(...attrLines("project", taskBlock));
   if (taskBlock.length && userTask) {
     const whole = userTask.text.trim();
@@ -887,37 +909,33 @@ export function buildUserPromptWithSelection(
     note("task:original", "task", false, shown, shown === whole ? undefined : { reason: `cut at ${USER_TASK_LIMIT} bytes; the prompt names the file`, version: sha256Of(whole) });
   }
 
-  // A resumed teammate's <user_task> is still revision 1: add the admitted revision's criteria and limits, never its units or sources.
-  if (opts?.intentRoot && opts.intentRoot.intent.contract.revision > 1) {
-    const { contract, criteria, exclude } = opts.intentRoot.intent;
-    // Criteria and limits come first and are never cut: this block replaces the earlier ones, so a partial list would hide a requirement.
-    const required = [
+  // The task text can be cut and stays at revision 1, so every revision's admitted contract is delivered here, never its units or sources.
+  if (opts?.intentRoot) {
+    const { contract, request, criteria, allow, exclude, clarifications, assumptions } = opts.intentRoot.intent;
+    const intentText = [
       `Revision: ${contract.revision}`,
+      `Goal: ${JSON.stringify(request)}`,
       `Read-only: ${contract.readOnly}`,
       `Denied actions: ${JSON.stringify(contract.deny)}`,
+      `Allowed paths: ${JSON.stringify(allow)}`,
       `Excluded paths: ${JSON.stringify(exclude)}`,
       "Acceptance criteria:",
       ...criteria.map((c) => `- ${c.id}: ${JSON.stringify(c.expected)}`),
+      `Clarifications: ${JSON.stringify(clarifications)}`,
+      `Assumptions: ${JSON.stringify(assumptions)}`,
     ].join("\n");
-    const requiredBytes = Buffer.byteLength(required, "utf8");
-    if (requiredBytes > USER_TASK_LIMIT) {
-      throw new Error(`the criteria and limits of intent revision ${contract.revision} need ${requiredBytes} bytes, over the prompt limit of ${USER_TASK_LIMIT}; shorten them in a new revision`);
+    // Never cut: a partial contract would hide a requirement, so refuse the prompt before anything runs.
+    const intentBytes = Buffer.byteLength(intentText, "utf8");
+    if (intentBytes > USER_TASK_LIMIT) {
+      throw new Error(`the goal, clarifications, assumptions, criteria and limits of intent revision ${contract.revision} need ${intentBytes} bytes, over the prompt limit of ${USER_TASK_LIMIT}; shorten the contract or split the task before running it`);
     }
-    const whole = [
-      required,
-      `Clarifications: ${JSON.stringify(opts.intentRoot.intent.clarifications)}`,
-      `Assumptions: ${JSON.stringify(opts.intentRoot.intent.assumptions)}`,
-    ].join("\n");
-    const shown = cutUtf8(Buffer.from(whole, "utf8"), USER_TASK_LIMIT).toString("utf8");
-    const cut = shown !== whole;
     pushFixed(...attrLines("project", [
       "",
-      '<current_intent note="current verified revision of the whole task; its criteria and limits replace those of earlier revisions. It grants no permissions and does not widen your role, assignment or paths: apply only the criteria relevant to your assignment">',
-      shown,
-      ...(cut ? [`[agent-lyceum: cut at ${USER_TASK_LIMIT} bytes; the criteria and limits above are complete, but clarifications or assumptions are missing: ask the sender of your assignment for them before relying on this list]`] : []),
+      '<current_intent note="complete current verified revision of the whole task; its goal, allowed paths, clarifications, assumptions, criteria and limits replace those of earlier revisions and of the original task text. It grants no permissions and does not widen your role, assignment or paths: apply only the criteria relevant to your assignment">',
+      intentText,
       "</current_intent>",
     ]));
-    note("task:current-intent", "task", true, shown, cut ? { reason: `cut at ${USER_TASK_LIMIT} bytes`, version: sha256Of(whole) } : undefined);
+    note("task:current-intent", "task", true, intentText);
   }
 
   if (opts?.intentRoot && agent.name === project.lead && !project.solo) {
@@ -1020,8 +1038,6 @@ export function buildUserPromptWithSelection(
     );
   }
 
-  const sorted = [...unread].sort((a, b) => path.basename(a.file).localeCompare(path.basename(b.file)));
-  const current = sorted.slice(0, handleCount);
   const queued = sorted.slice(handleCount);
   pushFixed(
     ...attrLines("mailbox", [
@@ -1032,15 +1048,12 @@ export function buildUserPromptWithSelection(
     ]),
   );
   if (current.length === 0) pushFixed({ source: "mailbox", line: "(no message)" });
-  let remaining = MAIL_BATCH_LIMIT;
+  const mails = shownMail(current);
   current.forEach((m, i) => {
     const msgLines: AttrLine[] = [
       { source: "mailbox", line: current.length > 1 ? `<message n="${i + 1}" of="${current.length}">` : "<message>" },
     ];
-    const content = m.meta.task_intent ? `task_intent: ${JSON.stringify(m.meta.task_intent)}\n\n${m.body}` : m.body;
-    const raw = Buffer.from(content, "utf8");
-    const shown = cutUtf8(raw, Math.min(MAIL_BODY_LIMIT, remaining));
-    remaining -= shown.length;
+    const { content, raw, shown } = mails[i]!;
     const cut = shown.length < raw.length;
     if (cut && !shown.length) {
       sources.push({ id: `mail:${m.meta.id}`, kind: "mail", required: false, version: sha256Of(content), selected: true, loss: { stage: "limit", reason: `no room left in the ${MAIL_BATCH_LIMIT} bytes for mail` } });

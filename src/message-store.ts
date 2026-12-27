@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { appendJsonLine, atomicWrite, readRegularFileNoFollow } from "./fs-util.js";
+import { appendJsonLine, assertRealChain, atomicWrite, readRegularFileNoFollow } from "./fs-util.js";
 
 /** Test seam: called after every durable step of routing and claim commits, so a test can "kill the process" there. */
 let faultHook: ((step: string) => void) | undefined;
@@ -234,6 +234,38 @@ function writerCreatedInstantMs(created: string): number | undefined {
   return ms;
 }
 
+function writerInstant(value: unknown): value is string {
+  return typeof value === "string" && writerCreatedInstantMs(value) !== undefined;
+}
+
+/** Parse syntax first, then inspect every object key before trusting the parsed values. */
+export function parseMailEvidence(raw: Buffer, invalid: Error): unknown {
+  const text = raw.toString("utf8");
+  if (!Buffer.from(text).equals(raw)) throw invalid;
+  const value: unknown = JSON.parse(text);
+  // Syntax is already valid. Consume whole strings so braces and quotes in values
+  // cannot affect nesting. Decode keys to catch equivalent escaped spellings.
+  const objects: Set<string>[] = [];
+  const tokens = /"(?:[^"\\]|\\.)*"|[{}]/g;
+  for (;;) {
+    const match = tokens.exec(text);
+    if (!match) break;
+    const token = match[0];
+    if (token === "{") objects.push(new Set<string>());
+    else if (token === "}") objects.pop();
+    else {
+      let next = tokens.lastIndex;
+      while (next < text.length && /[ \t\r\n]/.test(text.charAt(next))) next++;
+      if (text.charAt(next) !== ":") continue;
+      const keys = objects[objects.length - 1];
+      const key = JSON.parse(token) as string;
+      if (!keys || keys.has(key)) throw invalid;
+      keys.add(key);
+    }
+  }
+  return value;
+}
+
 /**
  * Fields the skip classifier uses for ordering/status. Invalid → unusable (omit via metrics_error),
  * not a silent clean miss. A valid claim for another messageId is fine.
@@ -433,19 +465,45 @@ export function finishAttempt(runDir: string, attemptId: string, status: Exclude
   return rec;
 }
 
-/** Move whatever is in an agent's outbox into the attempt's own folder, so it can never be mistaken for a later attempt's result. */
-export function parkOutbox(runDir: string, outbox: string, attemptId: string): string[] {
-  if (!fs.existsSync(outbox)) return [];
-  const moved: string[] = [];
+/** Inspect both sides before moving anything. A previous process may have parked a prefix. */
+function inspectParking(runDir: string, outbox: string | undefined, attemptId: string) {
   const dest = attemptOutboxDir(runDir, attemptId);
-  for (const e of fs.readdirSync(outbox, { withFileTypes: true })) {
-    if (!e.isFile() || e.name.startsWith(".")) continue;
-    fs.mkdirSync(dest, { recursive: true });
-    fs.renameSync(path.join(outbox, e.name), path.join(dest, e.name));
-    fault("park:moved");
-    moved.push(e.name);
+  const invalid = new Error("Invalid or conflicting parked output. Preserve evidence and do not replay.");
+  assertRealChain(runDir, dest, "Attempt outbox");
+  const parked = new Set<string>();
+  if (fs.existsSync(dest)) {
+    for (const entry of fs.readdirSync(dest, { withFileTypes: true })) {
+      if (!entry.isFile() || fs.lstatSync(path.join(dest, entry.name)).nlink !== 1) throw invalid;
+      parked.add(entry.name);
+    }
   }
-  return moved;
+  const live: string[] = [];
+  if (outbox !== undefined) {
+    const stat = fs.lstatSync(outbox, { throwIfNoEntry: false });
+    if (stat && !stat.isDirectory()) throw invalid;
+    if (stat) {
+      for (const entry of fs.readdirSync(outbox, { withFileTypes: true })) {
+        if (!entry.isFile() || entry.name.startsWith(".")) continue;
+        if (parked.has(entry.name) || fs.lstatSync(path.join(outbox, entry.name)).nlink !== 1) throw invalid;
+        live.push(entry.name);
+      }
+    }
+  }
+  return { dest, parked, live };
+}
+
+/** Return the complete inventory, including files moved before a park:moved crash. */
+export function parkOutbox(runDir: string, outbox: string, attemptId: string): string[] {
+  const { dest, parked, live } = inspectParking(runDir, outbox, attemptId);
+  for (const name of live) {
+    fs.mkdirSync(dest, { recursive: true });
+    const target = path.join(dest, name);
+    if (fs.lstatSync(target, { throwIfNoEntry: false })) throw new Error("Conflicting parked output. Preserve evidence and do not replay.");
+    fs.renameSync(path.join(outbox, name), target);
+    fault("park:moved");
+    parked.add(name);
+  }
+  return [...parked].sort();
 }
 
 export interface RecoveryReport {
@@ -470,35 +528,60 @@ function claimContradictsMail(c: ClaimRecord): boolean {
   });
 }
 
-/**
- * Started attempts that recovery may finish. A malformed record, or one whose file name, claim or agent does not match its
- * identity, is left untouched as evidence: finishing it by id could overwrite another attempt's record.
- */
+export function validMailClaim(value: unknown, name: string): value is ClaimRecord {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const c = value as ClaimRecord;
+  return typeof c.id === "string" && c.id.length > 0 && name === c.id + ".json" &&
+    typeof c.agent === "string" && c.agent.length > 0 && CLAIM_STATUSES.has(c.status) &&
+    writerInstant(c.created) && !claimContradictsMail(c);
+}
+
+function attemptIdentity(value: unknown, name: string): value is AttemptRecord {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const a = value as AttemptRecord;
+  return typeof a.id === "string" && name === a.id + ".json" &&
+    typeof a.claim_id === "string" && a.claim_id.length > 0 && typeof a.agent === "string" &&
+    Number.isSafeInteger(a.n) && a.n > 0 && a.id === `${a.claim_id}-a${a.n}`;
+}
+
+export function validMailAttempt(value: unknown, name: string): value is AttemptRecord {
+  if (!attemptIdentity(value, name) || !writerInstant(value.started_at)) return false;
+  if ("timeout_pending" in value && value.timeout_pending !== true) return false;
+  if (value.status === "started") {
+    return !("finished_at" in value || "error" in value || "parked" in value);
+  }
+  return (value.status === "failed" || value.status === "output_ready" || value.status === "committed") &&
+    writerInstant(value.finished_at) &&
+    (!("error" in value) || typeof value.error === "string") &&
+    (!("parked" in value) || (Array.isArray(value.parked) && value.parked.every(file => typeof file === "string")));
+}
+
+/** Preserve unreadable and unrelated attempts. Reject ambiguous owned evidence before any recovery write. */
 function recoveryAttempts(runDir: string, claims: ClaimRecord[]): AttemptRecord[] {
   const dir = path.join(mailDir(runDir), "attempts");
   if (!fs.existsSync(dir)) return [];
   const agents = new Map(claims.map(c => [c.id, c.agent] as const));
   return fs.readdirSync(dir).filter(name => name.endsWith(".json")).sort().flatMap(name => {
-    const raw = readRegularFileNoFollow(path.join(dir, name));
+    // Establish possible ownership from the filename, independently of last-key-wins JSON parsing.
+    const owner = /^(.+)-a([1-9]\d*)\.json$/.exec(name);
+    if (!owner || !Number.isSafeInteger(Number(owner[2])) || !agents.has(owner[1]!)) return [];
+    const file = path.join(dir, name);
+    const stat = fs.lstatSync(file);
+    if (!stat.isFile() || stat.nlink !== 1) return [];
+    const raw = readRegularFileNoFollow(file);
     if (!raw) return [];
-    let a: AttemptRecord | null;
+    const invalid = new Error("Invalid recovery attempt. Preserve evidence and do not replay.");
+    let a: unknown;
     try {
-      a = JSON.parse(raw.toString("utf8")) as AttemptRecord | null;
-    } catch {
+      a = parseMailEvidence(raw, invalid);
+    } catch (error) {
+      if (error === invalid) throw invalid;
       return [];
     }
-    if (a?.status !== "started" || typeof a.id !== "string" || name !== a.id + ".json" ||
-        typeof a.claim_id !== "string" || typeof a.agent !== "string" || !Number.isSafeInteger(a.n) ||
-        a.id !== `${a.claim_id}-a${a.n}`) return [];
-    if (a.n < 1 || agents.get(a.claim_id) !== a.agent) return [];
-    // Never rewrite ambiguous duplicate keys.
-    if (!raw.equals(Buffer.from(JSON.stringify(a, null, 2))) && !raw.equals(Buffer.from(JSON.stringify(a)))) return [];
-    // markTimeoutPending can precede a crash. Only finishAttempt writes completion fields.
-    // Reject conflicts during the full scan, before parking output or changing any claim.
-    if ("finished_at" in a || "error" in a || "parked" in a) {
-      throw new Error("Invalid recovery attempt. Preserve evidence and do not replay.");
-    }
-    return [a];
+    if (!attemptIdentity(a, name) || agents.get(a.claim_id) !== a.agent) return [];
+    // Check every owned status before selecting interrupted work, including historical failures.
+    if (!validMailAttempt(a, name)) throw invalid;
+    return a.status === "started" ? [a] : [];
   });
 }
 
@@ -508,22 +591,21 @@ function recoveryClaims(runDir: string, unreadable?: (name: string) => void): Cl
   return fs.readdirSync(dir).filter(name => name.endsWith(".json")).sort().flatMap(name => {
     const file = path.join(dir, name);
     const invalid = new Error("Invalid recovery claim. Preserve evidence and do not replay.");
-    if (fs.lstatSync(file).nlink !== 1) throw invalid;
+    const stat = fs.lstatSync(file);
+    if (!stat.isFile() || stat.nlink !== 1) throw invalid;
     const raw = readRegularFileNoFollow(file);
     if (!raw) throw invalid;
-    let c: ClaimRecord;
+    let c: unknown;
     try {
-      c = JSON.parse(raw.toString("utf8")) as ClaimRecord;
-    } catch {
+      c = parseMailEvidence(raw, invalid);
+    } catch (error) {
+      if (error === invalid) throw invalid;
       // Preserve unreadable JSON as evidence. Its attempts remain ineligible for recovery.
       unreadable?.(name);
       return [];
     }
-    // Both compact and indented records are valid. Never rewrite ambiguous duplicate keys.
-    if (!c || typeof c.id !== "string" || name !== c.id + ".json" ||
-        (!raw.equals(Buffer.from(JSON.stringify(c, null, 2))) && !raw.equals(Buffer.from(JSON.stringify(c))))) throw invalid;
-    // Recovery neither rewrites nor moves anything for an abandoned claim. Check every other claim before the first change.
-    if (c.status !== "abandoned" && claimContradictsMail(c)) throw invalid;
+    // Abandoned claims still attest to ownership of the original input.
+    if (!validMailClaim(c, name)) throw invalid;
     return c;
   });
 }
@@ -532,8 +614,16 @@ function recoveryClaims(runDir: string, unreadable?: (name: string) => void): Cl
 export function recoverRunMail(runDir: string, opts: { outboxOf?: (agent: string) => string; onUnreadableClaim?: (name: string) => void } = {}): RecoveryReport {
   const claims = recoveryClaims(runDir, opts.onUnreadableClaim);
   const report: RecoveryReport = { finalized: [], abandoned: [], ready: [], interrupted: [] };
-  for (const a of recoveryAttempts(runDir, claims)) {
-    const parked = opts.outboxOf ? parkOutbox(runDir, opts.outboxOf(a.agent), a.id) : [];
+  // Complete the evidence scan before resolving any outbox. Check all destinations
+  // before the first rename, attempt completion or claim transition.
+  const attempts = recoveryAttempts(runDir, claims);
+  const plans = attempts.map(a => {
+    const outbox = opts.outboxOf?.(a.agent);
+    const { parked } = inspectParking(runDir, outbox, a.id);
+    return { a, outbox, existing: [...parked].sort() };
+  });
+  for (const { a, outbox, existing } of plans) {
+    const parked = outbox === undefined ? existing : parkOutbox(runDir, outbox, a.id);
     const done = finishAttempt(runDir, a.id, "failed", { error: "interrupted", parked });
     report.interrupted.push({ attempt: done, parked });
   }
