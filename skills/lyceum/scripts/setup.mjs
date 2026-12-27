@@ -11,7 +11,7 @@ const result = { schema: "lyceum-skill/1", ok: false, op: op === "detect" ? "set
 const guidance = {
   usage: "Check setup options and supply a trusted absolute CLI argv or use the default source.",
   inside_worker: "Use setup from the outer Host outside worker directories.",
-  consent_required: "Review detect, provider access and isolation. Only after explicit consent use --accept-runtime-access.",
+  consent_required: "Review detect, provider access and isolation before --accept-runtime-access. Renew a local approval only after inspecting the new commit and scripts and obtaining explicit approval for --approve-local-commit <full SHA>.",
   unsupported_cli: "Install a CLI supporting init --preset simple or use Preview with an existing project.",
   cli_missing: "Check the trusted CLI executable and Node installation.",
   cli_failed: "Check the CLI version, home and registration before retrying.",

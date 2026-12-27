@@ -64,6 +64,23 @@ export interface LocalApproval {
 const oid = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const invalid = "Local verification approval changed. Inspect the local commit and reconfirm scripts and hooks.";
 
+function approvalFor(identity: Omit<LocalApproval, "digest">, commands: ReturnType<typeof discoverCommands>) {
+  const digest = createHash("sha256").update(JSON.stringify({ ...identity, commands })).digest("hex");
+  return { ...identity, digest };
+}
+
+// Setup only. Rebuild the prior receipt with the new command list (including
+// lifecycle scripts), without ever accepting the prior commit as current HEAD.
+export function matchesPriorApproval(previous: LocalApproval, current: LocalApproval, commands: ReturnType<typeof discoverCommands>) {
+  const { project, dir, commonDir } = current;
+  const { commit, tree } = previous;
+  if (!oid.test(commit) || commit === current.commit || !oid.test(tree)) return false;
+  const git = gitReader(dir);
+  return git.text("rev-parse", "--verify", commit + "^{commit}") === commit &&
+    git.text("rev-parse", "--verify", commit + "^{tree}") === tree &&
+    isDeepStrictEqual(previous, approvalFor({ project, dir, commit, tree, commonDir }, commands));
+}
+
 // Read objects only through the registered repository, never through an agent's .git file.
 function inspect(project: string, dir: string, commit: string, cwd: string) {
   // Workspace creation inherits the host environment. Refuse Git redirection
@@ -92,8 +109,7 @@ function inspect(project: string, dir: string, commit: string, cwd: string) {
   const commands = discoverCommands(dir, manifest.scripts);
   if (!commands.length) throw new Error(invalid);
   const identity = { project, dir, commit, tree, commonDir: fs.realpathSync(commonDir) };
-  const digest = createHash("sha256").update(JSON.stringify({ ...identity, commands })).digest("hex");
-  return { approval: { ...identity, digest }, commands };
+  return { approval: approvalFor(identity, commands), commands };
 }
 
 export function localApproval(project: string, dir: string, commit: string, expected: ReturnType<typeof discoverCommands>) {
