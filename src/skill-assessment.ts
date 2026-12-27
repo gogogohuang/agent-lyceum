@@ -1,7 +1,7 @@
 import { testOnlyScope, implementationRequests, taskActions } from "./skill-intent.js";
 import { intentProvenance } from "./intent-expectation.js";
 import { z } from "zod";
-import type { ContextCall } from "./context-calls.js";
+import type { ContextCall, groupIntentTasks } from "./context-calls.js";
 
 export const expectation = z.object({
   version: z.literal(1),
@@ -141,8 +141,90 @@ export function assessSkills(call: ContextCall, plan: Expected, boundary?: { clo
     };
   });
 }
-export function dailySkills(records: { id: string; rows: ContextCall[]; unreadable: number }[]) {
-  const wakes = new Map<string, { id: string; copies: ContextCall[] }>();
+type RecordSet = { id: string; rows: ContextCall[]; unreadable: number };
+type Task = NonNullable<ContextCall["skill_tasks"]>[number];
+type Sample = { id: string; copies: ContextCall[]; boundaries?: Task[]; conflict?: boolean };
+
+// context-calls initializes its schema with expectation. Inject its grouping
+// function from the query layer to keep this module usable during initialization.
+function samples(records: RecordSet[], group?: typeof groupIntentTasks) {
+  const runs = new Map<string, Map<string, ContextCall[]>>();
+  for (const { id, rows } of records) {
+    const calls = runs.get(id) ?? new Map<string, ContextCall[]>();
+    runs.set(id, calls);
+    for (const row of rows) {
+      if (row.purpose !== "wake" && !(row.purpose === "review" && (row.skill_expectation || row.skill_tasks))) continue;
+      const copies = calls.get(row.call);
+      if (copies) copies.push(row);
+      else calls.set(row.call, [row]);
+    }
+  }
+  const result: Sample[] = [];
+  for (const [id, calls] of runs) {
+    const structured: ContextCall[] = [];
+    const conflicts = new Set<string>();
+    const owners = new Map<string, Map<Expected, ContextCall>>();
+    for (const [call, copies] of calls) {
+      if (!copies.some(c => c.skill_tasks?.length)) {
+        result.push({ id, copies });
+        continue;
+      }
+      // Even a disputed replay may contain an additional task. Account for
+      // all affected bindings, without using any of them as proof of success.
+      const distinct = copies.length === 1 ? copies : [...new Map(copies.map(c => [JSON.stringify(c), c])).values()];
+      if (distinct.length > 1) conflicts.add(call);
+      for (const row of distinct) {
+        structured.push(row);
+        for (const task of row.skill_tasks ?? []) {
+          const plans = owners.get(call) ?? new Map<Expected, ContextCall>();
+          plans.set(task.plan, row);
+          owners.set(call, plans);
+          const intent = task.plan.intent;
+          if (!intent || intent.runId !== id || intent.instanceId !== row.agent || intent.runtime !== row.runtime)
+            result.push({
+              id, copies: [{ ...row, skill_expectation: task.plan, skill_assessment: task.assessment }],
+              boundaries: [task], conflict: conflicts.has(call),
+            });
+        }
+      }
+    }
+    if (!structured.length) continue;
+    const groups = (group ?? localGroups)(id, structured);
+    for (const task of groups.tasks) {
+      result.push({
+        id, boundaries: task.calls,
+        conflict: task.conflict || task.calls.some(t => conflicts.has(t.call)),
+        copies: task.calls.map(t => ({
+          ...owners.get(t.call)!.get(t.plan)!, skill_expectation: t.plan, skill_assessment: t.assessment,
+        })),
+      });
+    }
+  }
+  return result;
+}
+
+// Standalone scoring of in-memory fixtures has no context reader. Group
+// identical snapshots conservatively and never promote a changed plan.
+function localGroups(id: string, rows: ContextCall[]) {
+  type Entry = { calls: (Task & {call: string})[]; conflict: boolean };
+  const tasks = new Map<string, Entry>();
+  for (const row of rows) {
+    for (const task of row.skill_tasks ?? []) {
+      const i = task.plan.intent;
+      if (!i || i.runId !== id || i.instanceId !== row.agent || i.runtime !== row.runtime) continue;
+      const key = JSON.stringify([i.taskId, i.instanceId, i.unitId, i.phase, i.revision, i.fingerprint, i.runtime, i.cutoff]);
+      const entry = tasks.get(key) ?? { calls: [], conflict: false };
+      const previous = entry.calls.find(c => c.call === row.call);
+      const next = { call: row.call, ...task };
+      if (!previous) entry.calls.push(next);
+      else if (JSON.stringify(previous) !== JSON.stringify(next)) entry.conflict = true;
+      tasks.set(key, entry);
+    }
+  }
+  return { tasks: [...tasks.values()] };
+}
+
+export function dailySkills(records: RecordSet[], groupTasks?: typeof groupIntentTasks) {
   const groupKey = (g: { mode: string; basis: string; ids: string[] }) =>
     JSON.stringify([g.mode, g.basis, [...g.ids].sort()]);
   // Count each reason once per unknown finding. Multiple causes can coexist.
@@ -153,26 +235,21 @@ export function dailySkills(records: { id: string; rows: ContextCall[]; unreadab
   for (const r of records) {
     if (r.unreadable) count("unreadable record", r.unreadable);
     if (!r.rows.length) count("missing records");
-    for (const c of r.rows) {
-      if (c.purpose !== "wake" && !(c.purpose === "review" && c.skill_expectation)) continue;
-      const key = JSON.stringify([r.id, c.call]);
-      const wake = wakes.get(key);
-      if (wake) wake.copies.push(c);
-      else wakes.set(key, { id: r.id, copies: [c] });
-    }
   }
-  const cases = Array.from(
-    wakes.values(),
-    ({ id, copies }) => {
+  const cases = samples(records, groupTasks).map(
+    ({ id, copies, boundaries, conflict }) => {
       const c = copies[0]!;
       const groups = c.skill_expectation?.groups ?? [];
       const planKey = (items: Group[]) => JSON.stringify(items.map(groupKey).sort());
       let gap: string | undefined;
-      if (copies.some(row => !row.skill_expectation)) gap = "missing expectations";
+      if (conflict) gap = "conflicting call records";
+      else if (boundaries && !c.skill_expectation?.intent) gap = "missing intent binding";
+      else if (copies.some(row => !row.skill_expectation)) gap = "missing expectations";
       else if (copies.some(row => row.skill_expectation?.intent && (
         row.skill_expectation.intent.runId !== id || row.skill_expectation.intent.instanceId !== row.agent ||
         row.skill_expectation.intent.runtime !== row.runtime))) gap = "intent binding mismatch";
-      else if (copies.some(row => row !== c && (planKey(row.skill_expectation!.groups) !== planKey(groups) ||
+      else if (copies.some(row => row !== c && (row.skill_expectation!.role !== c.skill_expectation!.role ||
+        planKey(row.skill_expectation!.groups) !== planKey(groups) ||
         JSON.stringify(row.skill_expectation!.intent) !== JSON.stringify(c.skill_expectation?.intent))))
         gap = "conflicting expectations";
       else if (!groups.length || copies.every(row => !row.skill_assessment?.length)) gap = "no assessable candidates";
@@ -204,6 +281,23 @@ export function dailySkills(records: { id: string; rows: ContextCall[]; unreadab
           return { ...group, actual: "unknown", result: "unknown" as const, evidence: [], reasons: [reason] };
         }
         if (!f || assessments.some(index => !index.has(key))) return unknown("missing assessment");
+        if (boundaries) {
+          if (assessments.some(index => index.get(key)?.length !== 1)) return unknown("duplicate assessment");
+          // A witnessed violation survives later retries. Otherwise incomplete
+          // attempts cannot prove absence. A phase needs only one full delivery.
+          const wrong = matches.find(item => item.result === "wrong_load");
+          if (wrong?.evidence.some(e => group.ids.includes(e.id)))
+            return { ...wrong, evidenceCall: copies[matches.indexOf(wrong)]!.call, reasons: [] };
+          if (boundaries.some(b => !b.closed)) return unknown("phase not closed");
+          if (copies.some(row => row.runtime_lookups.coverage !== "reported" || row.runtime_lookups.gaps.length))
+            return unknown("lookup coverage not reported");
+          if (copies.some(row => row.incomplete || !row.request_sha256)) return unknown("incomplete call");
+          if (matches.some(item => item.result === "unknown") && matches.length > 1)
+            return unknown("incomplete phase evidence");
+          const full = matches.find(item => item.result === "satisfied");
+          if (full?.evidence.some(e => group.ids.includes(e.id)))
+            return { ...full, evidenceCall: copies[matches.indexOf(full)]!.call, reasons: [] };
+        }
         if (matches.some(item => item.result !== f.result)) return unknown("conflicting assessments");
         if ((f.result === "satisfied" || f.result === "wrong_load") &&
             matches.some(item => !item.evidence.some(e => group.ids.includes(e.id))))
@@ -235,6 +329,18 @@ export function dailySkills(records: { id: string; rows: ContextCall[]; unreadab
         return { ...f, reasons };
       });
       return {
+        calls: boundaries?.map(({ closed, through, plan, assessment }, n) => {
+          const row = copies[n]!;
+          return {
+            call: row.call, recordedAt: row.at, at: plan.at, closed, through, assessment,
+            round: row.round, attempt: row.attempt, phase: row.phase, request_sha256: row.request_sha256,
+            incomplete: row.incomplete, lookupCoverage: row.runtime_lookups.coverage,
+            sent: row.sources.filter(s => s.id.startsWith("skill:"))
+              .map(({ id, scope, version, selected, sent }) => ({ id, scope, version, selected, sent })),
+            lookups: row.runtime_lookups.events.map(({ started, completed, state, sources }) =>
+              ({ started, completed, state, sources: sources.filter(s => s.id.startsWith("skill:")) })),
+          };
+        }),
         run: id,
         call: c.call,
         agent: c.agent,

@@ -1,5 +1,5 @@
 import {dailySkills} from "./skill-assessment.js";
-import {readContextCalls} from "./context-calls.js";
+import {groupIntentTasks, readContextCalls} from "./context-calls.js";
 import { rotationDelivery } from "./rotation-delivery.js";
 import { cacheWithEvidence, sessionHistory } from "./session-history.js";
 import crypto from "node:crypto";
@@ -190,7 +190,7 @@ export function buildContextAudit(project: ResolvedProject, runs: EvalRun[]): Co
   return {
     provenance,
     rework,
-    automaticSkills: dailySkills(calls),
+    automaticSkills: dailySkills(calls, groupIntentTasks),
     rotationDelivery: sessions.map(({run, history}, i) => ({run, report: rotationDelivery(history, calls[i]!)})),
     sessions,cache:cacheWithEvidence(sessions.flatMap(s=>s.history.timeline)),
     agents,
@@ -238,6 +238,21 @@ export function formatContextAudit(r: ContextAuditReport): string {
   pushCounts(lines, r.injections, TOP_INJECTIONS);
   lines.push("", "Required memory indexes (scope as recorded at injection)");
   pushCounts(lines, r.requiredInjections, Number.POSITIVE_INFINITY);
+  if (r.automaticSkills) {
+    const skills = r.automaticSkills;
+    lines.push("", "Automatic Skill estimates");
+    for (const name of ["wrong_load", "missed"] as const) {
+      const { errors, denominator, rate } = skills[name];
+      lines.push(`  ${name} ${errors}/${denominator} (${rate ?? "n/a"})`);
+    }
+    lines.push(`  coverage ${skills.coverage ?? "n/a"}, unknown ${skills.unknown} ${JSON.stringify(skills.unknownReasons)}`);
+    for (const item of skills.cases) {
+      const calls = item.calls?.map(c => c.call) ?? [item.call];
+      const task = item.intent;
+      const key = [item.run, calls, item.agent, item.runtime, task?.taskId, task?.unitId, task?.phase, task?.revision, task?.cutoff];
+      lines.push(`  ${JSON.stringify(key)} ${JSON.stringify(item.gap ?? item.findings)}`);
+    }
+  }
   if (r.rework?.length) {
     lines.push("", "Recorded reopens per task (review_fix)");
     for (const { run, recorded } of r.rework)
