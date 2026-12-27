@@ -23,11 +23,7 @@ import {
   type RoutedTask,
   type ScheduledTask,
 } from "./intent-mail.js";
-import {
-  checkIntentChanges,
-  checkIntentDiff,
-  validateIntentScope,
-} from "./intent-scope.js";
+import { checkIntentChanges, validateIntentScope } from "./intent-scope.js";
 import { agentGit, git, type AgentWorkspace } from "./worktree.js";
 
 type Host = { intent: unknown; authority: IntentAuthority };
@@ -42,6 +38,23 @@ const {
       ),
     ).href
   );
+
+const {
+  committedChanges,
+}: {
+  committedChanges(
+    cwd: string,
+    base: string,
+    head: string,
+  ): { paths: string[]; unsafe: Set<string> };
+} = await import(
+  pathToFileURL(
+    path.join(
+      packageRootFrom(import.meta.url),
+      "skills/lyceum/scripts/intent-scope.mjs",
+    ),
+  ).href
+);
 
 function requireIntent(ok: unknown): asserts ok {
   if (!ok)
@@ -59,9 +72,18 @@ function read(file: string) {
 // Validate any claimed Intent before accepting the legacy path. A well-formed
 // pre-contract Intent remains legacy. Malformed structured documents fail shut.
 function structured(text: string) {
-  return (
-    /^[ \t]*##[ \t]*Intent\b/im.test(text) && readHostIntent(text) !== null
-  );
+  const headings = [...text.matchAll(/^[ \t]*##[ \t]*Intent\b[^\r\n]*/gim)];
+  if (!headings.length) return false;
+  // Only unambiguous prose can bypass the Host parser. A second heading,
+  // Authority, JSON or a fenced document must still be validated.
+  const first = headings[0]!;
+  if (headings.length === 1 && /^## Intent$/i.test(first[0].trim())) {
+    const body = text
+      .slice(first.index + first[0].length)
+      .split(/^##\s/m, 1)[0]!;
+    if (/^\s*\p{L}/u.test(body) && !/[{}[\]`"]/.test(body)) return false;
+  }
+  return readHostIntent(text) !== null;
 }
 const normalize = (s: string) => s.trimEnd();
 
@@ -262,9 +284,26 @@ export class IntentSession {
       const units = c.units.filter(
         (u) => u.role === role && (!stage || u.phase === stage),
       );
-      const current = stage ? units : units.filter((u) => u.phase === "edit");
-      const active = current.length ? current : units;
-      requireIntent(new Set(active.map((u) => u.phase)).size <= 1);
+      // Without a scheduler, edit and test authoring share the Solo wake.
+      // A workflow stage is always exact, including writable stages.
+      const current = units.filter(
+        (u) =>
+          u.phase === "edit" ||
+          (project.solo && u.phase === "test" && u.action === "write-test"),
+      );
+      const active = stage || !current.length ? units : current;
+      if (project.solo && !stage && !current.length)
+        requireIntent(
+          units.every((u) => u.action === "verify" || u.action === "read"),
+        );
+      if (project.solo && stage && !readOnly)
+        requireIntent(
+          active.some(
+            (u) => u.action === "write-product" || u.action === "write-test",
+          ),
+        );
+      if (!project.solo || (!stage && !current.length))
+        requireIntent(new Set(active.map((u) => u.phase)).size <= 1);
       for (const u of active) {
         const ref = { revision: c.revision, unitId: u.id, pathIds: u.pathIds };
         const result = resolveIntentFacts(root, ref, {
@@ -321,10 +360,11 @@ export class IntentSession {
       }
       requireIntent(facts.length === schedule.size);
     }
-    requireIntent(new Set(facts.map((f) => f.action)).size <= 1);
+    if (!project.solo)
+      requireIntent(new Set(facts.map((f) => f.action)).size <= 1);
     for (const f of facts)
       requireIntent(f.readOnly || validateIntentScope(cwd, f));
-    if (facts.length > 1 && !facts[0]!.readOnly) {
+    if (!project.solo && facts.length > 1 && !facts[0]!.readOnly) {
       const keys = facts[0]!.paths.map((p) => p.id);
       requireIntent(
         keys.some((k) => facts.every((f) => f.paths.some((p) => p.id === k))),
@@ -365,14 +405,34 @@ export class IntentSession {
         requireIntent(!s.endsWith("/") && !s.includes("\uFFFD"));
         return path.relative(cwd, path.join(top, s.slice(3)));
       });
+    if (range) {
+      const diff = committedChanges(cwd, range.base, range.head);
+      requireIntent(!diff.unsafe.size);
+      for (const file of diff.paths) paths.push(file);
+    }
+    const writers: IntentFacts[] = [];
     for (const b of bindings) {
       requireIntent(
         b.runId === this.project.run!.id && (!ws || b.instanceId === ws.agent),
       );
       const { revision, unitId, pathIds } = b;
       const f = resolveIntentFacts(this.root, { revision, unitId, pathIds }, b);
-      requireIntent(f.kind === "facts" && checkIntentChanges(cwd, f, paths));
-      if (range) requireIntent(checkIntentDiff(cwd, f, range.base, range.head));
+      requireIntent(f.kind === "facts");
+      if (f.readOnly) continue;
+      requireIntent(validateIntentScope(cwd, f));
+      writers.push(f);
+    }
+    requireIntent(writers.length);
+    // Team messages still intersect. Solo checks each path against an
+    // independently bound writer, never against the root allow list.
+    if (this.project.solo) {
+      for (const file of paths)
+        requireIntent(writers.some((f) => checkIntentChanges(cwd, f, [file])));
+    } else {
+      requireIntent(
+        writers.length === bindings.length &&
+          writers.every((f) => checkIntentChanges(cwd, f, paths)),
+      );
     }
   }
 }

@@ -825,14 +825,6 @@ export class RunSession {
     if (sandboxOff) log("read-only-unenforced", { agent: agent.name, runtime: agent.runtime });
     const snap = this.roSnaps.get(agent.name) ?? (claim.head ? { head: claim.head, dirty: claim.dirty ?? [] } : undefined);
     this.roSnaps.delete(agent.name);
-    if (this.intent && snap) {
-      const head = ws ? agentGit(ws, ["rev-parse", "HEAD"]) : git(project.dir, ["rev-parse", "HEAD"]);
-      const changed = ws ? workspaceStatusPaths(ws) : dirtyPaths(project.dir);
-      if (head !== snap.head || changed.some(p => !snap.dirty.includes(p))) {
-        markWorkflowViolation("Read-only wake changed repository files");
-        throw Error("Intent read-only scope violated, preserving workspace for inspection");
-      }
-    }
     if (!snap) return;
     if (!ws) {
       let drift: { headMoved: boolean; paths: string[] };
@@ -867,7 +859,7 @@ export class RunSession {
     markWorkflowViolation("Read-only wake changed repository files");
     log("read-only-restored", { agent: agent.name, files: restored, sandbox: sandboxOff ? "off" : "on" });
     const leadWake = agent.name === project.lead && !project.solo;
-    deliver(project, {
+    deliverOnce(project, this.journal(), "read-only:" + claim.id, {
       from: "dispatcher",
       to: project.lead,
       type: "failure",
@@ -1722,7 +1714,11 @@ export class RunSession {
           this.intent.check(claim.id, repoDir, ws, {base,head});
         };
         const startHead = this.intent && !readOnly && !ws ? git(repoDir, ["rev-parse", "HEAD"]) : "";
-        inspect();
+        // A blocked member needs its original checkout to correct the diff.
+        // Successful isolated members are checked in integrateMember, also
+        // during output_ready recovery, before any changes can be applied.
+        const isolatedMember = ws && agent.name !== project.lead;
+        if (!isolatedMember || !state.blocked_integrations?.some(b => b.agent === agent.name)) inspect();
         const auto = useKnowledge && (!coordinate || facts?.length) ? runtimeSkills({
           preloaded,
           structured: facts && this.intent ? { root: this.intent.root, facts } : undefined,
@@ -1914,7 +1910,7 @@ export class RunSession {
           timedOut: false,
           error: e.message,
         }));
-        inspect();
+        if (!isolatedMember || !result.ok) inspect();
         if (unresolvedTimeout(result)) markTimeoutPending(runDir, att);
         if (state.recovery) {
           if (evidenceFailure) throw evidenceFailure;

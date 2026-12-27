@@ -97,9 +97,13 @@ export function freezeIntentExpectation(input: IntentExpectationInput): Plan {
     else if (method && facts.deny.includes(method)) add("forbidden", "root prohibition");
     else if (method && method !== facts.action) add("forbidden", "outside assigned action");
     else if (review && !["reviewer", "inspector"].includes(role)) add("forbidden", "outside review role");
-    else if (!c.version || !c.authorized) add("unknown", "unverified source");
+    else if (!c.authorized) add("unknown", "unverified source");
     else if (facts.scope === "pending" && intent.scope !== "approved") add("unknown", "write scope unverified");
-    else if (fact?.state === "unconfirmed") add("deferred", "capability unconfirmed");
+    // A verified local header and an unconfirmed fact suffice to defer.
+    // Never invent a body digest for an unopened method.
+    else if (fact?.state === "unconfirmed" && (c.version || ["host", "project", "config"].includes(c.scope)))
+      add("deferred", "capability unconfirmed");
+    else if (!c.version) add("unknown", "unverified source");
     else if (fact) add("required", "capability " + fact.name);
     else if (c.capability) add("optional", "no matching capability");
     else if (review) add("required", "independent review");

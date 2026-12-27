@@ -1,3 +1,5 @@
+import { idIn } from "./instances-harness.js";
+import { setFaultHook } from "../src/message-store.js";
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -14,6 +16,7 @@ import {
 import { bindRunProject, loadRunState } from "../src/run-store.js";
 import {
   makeEnv,
+  git,
   initGitRepo,
   write,
   FULL_DONE,
@@ -171,9 +174,11 @@ it("does not integrate an untracked excluded path", async () => {
     } else return options.invoker(i);
     return { ok: true, text: "", exitCode: 0, timedOut: false };
   };
-  await expect(runTeam({ ...options, task, invoker })).rejects.toThrow(
-    /intent/i,
-  );
+  const summary = await runTeam({ ...options, task, invoker });
+  expect(summary.outcome).toBe("blocked");
+  expect(
+    loadRunState(options.runDir).blocked_integrations?.map((b) => b.agent),
+  ).toEqual(["fe-member"]);
   expect(fs.readFileSync(changed, "utf8")).toBe("excluded");
   expect(fs.existsSync(path.join(env.repo, "test/a.ts"))).toBe(false);
 });
@@ -239,65 +244,166 @@ it.each(["codex", "claude-code"])(
     expect(rows.map((r) => r.skill_tasks?.[0]?.closed)).toEqual([false, true]);
   },
 );
-it("pins two parallel deliveries and evaluates only their own subsets", async () => {
-  const { options, task } = fixture();
-  const workers = new Set<string>();
-  let sent = false;
-  const invoker: Invoker = async (i) => {
-    const name = i.agent.name;
-    if (name === "lead" && sent) return options.invoker(i);
-    i.observePrompt?.(i.systemPrompt, i.userPrompt);
-    if (name === "lead") {
-      sent = true;
-      for (const id of ["p0", "p1"])
+it.each(["clean", "blocked", "resume"])(
+  "pins parallel deliveries and recovers a blocked member=%s",
+  async (mode) => {
+    const violate = mode !== "clean",
+      crash = mode === "resume";
+    let bad = "",
+      extra = "",
+      fixed = false,
+      notices = 0,
+      initial = 0;
+    let interrupted = false;
+    const { options, task } = fixture();
+    const workers = new Set<string>();
+    let sent = false;
+    const invoker: Invoker = async (i) => {
+      const name = i.agent.name;
+      if (name === "lead" && sent) {
+        const failure = idIn(
+          i.userPrompt,
+          /subject: .*changes could not be brought/,
+        );
+        if (!failure) return options.invoker(i);
+        notices++;
+        expect(
+          loadRunState(options.runDir).blocked_integrations?.map(
+            (b) => b.agent,
+          ),
+        ).toEqual([bad]);
+        expect(fs.readFileSync(extra, "utf8")).toBe("extra");
         write(
-          path.join(outboxDir(i.project, name), id + ".md"),
+          path.join(outboxDir(i.project, name), "redo.md"),
           [
             "---",
             "to: fe-member",
             "type: task",
-            "subject: " + id,
-            "parallel: true",
-            "task_intent: {revision: 1, unitId: u, pathIds: [" + id + "]}",
+            "subject: correct",
+            "reply_to: " + failure,
+            "task_intent: {revision: 1, unitId: u, pathIds: [p1]}",
             "---",
             TASK_BODY,
           ].join("\n"),
         );
-    } else {
-      workers.add(name);
-      const target = i.userPrompt.includes("subject: p0")
-        ? "Makefile"
-        : "src/result.ts";
-      write(path.join(i.workspace!.dir, target), "ok");
-      write(
-        path.join(outboxDir(i.project, name), "reply.md"),
-        [
-          "---",
-          "to: lead",
-          "type: reply",
-          "subject: " + name,
-          "---",
-          REPLY_BODY,
-        ].join("\n"),
-      );
+        return { ok: true, text: "", exitCode: 0, timedOut: false };
+      }
+      i.observePrompt?.(i.systemPrompt, i.userPrompt);
+      if (name === "lead") {
+        sent = true;
+        for (const id of ["p0", "p1"])
+          write(
+            path.join(outboxDir(i.project, name), id + ".md"),
+            [
+              "---",
+              "to: fe-member",
+              "type: task",
+              "subject: " + id,
+              "parallel: true",
+              "task_intent: {revision: 1, unitId: u, pathIds: [" + id + "]}",
+              "---",
+              TASK_BODY,
+            ].join("\n"),
+          );
+      } else {
+        workers.add(name);
+        if (i.userPrompt.includes("subject: correct")) {
+          expect(name).toBe(bad);
+          expect(extra).toBe(path.join(i.workspace!.dir, "test/a.ts"));
+          fs.unlinkSync(extra);
+          fixed = true;
+        } else initial++;
+        const target = i.userPrompt.includes("subject: p0")
+          ? "Makefile"
+          : "src/result.ts";
+        write(path.join(i.workspace!.dir, target), "ok");
+        if (violate && !fixed && target === "src/result.ts") {
+          bad = name;
+          extra = path.join(i.workspace!.dir, "test/a.ts");
+          write(extra, "extra");
+        }
+        write(
+          path.join(outboxDir(i.project, name), "reply.md"),
+          [
+            "---",
+            "to: lead",
+            "type: reply",
+            "subject: " + name + (fixed ? " corrected" : ""),
+            "---",
+            REPLY_BODY + (fixed ? "\nRemoved extra file" : ""),
+          ].join("\n"),
+        );
+      }
+      return { ok: true, text: "", exitCode: 0, timedOut: false };
+    };
+    if (crash) {
+      setFaultHook((step) => {
+        if (step === "wake:ready" && bad && !interrupted) {
+          interrupted = true;
+          throw Error("stop before integration");
+        }
+      });
+      try {
+        await expect(runTeam({ ...options, task, invoker })).rejects.toThrow(
+          "stop before integration",
+        );
+        setFaultHook((step) => {
+          if (step === "wake:ready")
+            throw Error("stop after recovery integration");
+        });
+        await expect(
+          runTeam({
+            ...options,
+            resume: loadRunState(options.runDir),
+            invoker,
+          }),
+        ).rejects.toThrow("stop after recovery integration");
+        expect(
+          loadRunState(options.runDir).blocked_integrations?.map(
+            (b) => b.agent,
+          ),
+        ).toEqual([bad]);
+      } finally {
+        setFaultHook(undefined);
+      }
     }
-    return { ok: true, text: "", exitCode: 0, timedOut: false };
-  };
-  const summary = await runTeam({ ...options, task, invoker });
-  expect(workers).toEqual(new Set(["fe-member", "fe-member--2"]));
-  const rows = readContextCalls(options.runDir).rows.filter((r) =>
-    workers.has(r.agent),
-  );
-  expect(rows.map((r) => r.skill_expectation?.intent?.pathIds).sort()).toEqual([
-    ["p0"],
-    ["p1"],
-  ]);
-  expect(
-    new Set(rows.map((r) => r.skill_expectation?.intent?.taskId)).size,
-  ).toBe(2);
-  expect(rows.every((r) => r.skill_tasks?.[0]?.closed)).toBe(true);
-  expect(loadRunState(summary.runDir).blocked_integrations ?? []).toEqual([]);
-}, 20000);
+    const summary = await runTeam({
+      ...options,
+      ...(crash ? { resume: loadRunState(options.runDir) } : { task }),
+      invoker,
+    });
+    expect(initial).toBe(2);
+    expect(notices).toBe(violate ? 1 : 0);
+    expect(fixed).toBe(violate);
+    expect(
+      loadRunState(options.runDir)
+        .implementers?.map((w) => w.agent)
+        .sort(),
+    ).toEqual([...workers].sort());
+    expect(workers).toEqual(new Set(["fe-member", "fe-member--2"]));
+    const rows = readContextCalls(options.runDir).rows.filter((r) =>
+      workers.has(r.agent),
+    );
+    expect(
+      rows.map((r) => r.skill_expectation?.intent?.pathIds).sort(),
+    ).toEqual(violate ? [["p0"], ["p1"], ["p1"]] : [["p0"], ["p1"]]);
+    expect(
+      new Set(rows.map((r) => r.skill_expectation?.intent?.taskId)).size,
+    ).toBe(violate ? 3 : 2);
+    expect(
+      rows
+        .filter((r) => r.agent === bad)
+        .map((r) => r.skill_tasks?.[0]?.closed),
+    ).toEqual(violate ? [false, true] : []);
+    expect(rows.find((r) => r.agent !== bad)?.skill_tasks?.[0]?.closed).toBe(
+      !crash,
+    );
+    if (!violate) expect(rows.every(r => r.skill_tasks?.[0]?.closed)).toBe(true);
+    expect(fs.existsSync(path.join(env.repo, "test/a.ts"))).toBe(false);
+    expect(loadRunState(summary.runDir).blocked_integrations ?? []).toEqual([]);
+  },
+  20000,
+);
 
 it("does not infer the expected method from budget or explicit delivery", async () => {
   const { options, task, prompts } = fixture(
@@ -390,19 +496,28 @@ it("pins a multi-task Solo call once, with a separate assessment for each unit",
   ]);
   expect(rows[0]?.skill_expectation).toBeUndefined();
 });
-it("blocks an authority violation on a verification-only wake", async () => {
-  const { options, task } = fixture(document(1, "fe-member", true));
-  let changed = "";
-  const invoker: Invoker = async (i) => {
-    changed = path.join(i.workspace!.dir, "Makefile");
-    write(changed, "unexpected");
-    return options.invoker(i);
-  };
-  await expect(
-    runTeam({ ...options, task, soloAgent: "fe-member", invoker }),
-  ).rejects.toThrow(/read-only scope/i);
-  expect(fs.readFileSync(changed, "utf8")).toBe("unexpected");
-});
+it.each(["Makefile", "coverage/x.json"])(
+  "restores verification-only wake %s",
+  async (file) => {
+    const { options, task } = fixture(document(1, "fe-member", true));
+    let changed = "";
+    const invoker: Invoker = async (i) => {
+      changed = path.join(i.workspace!.dir, file);
+      write(changed, "unexpected");
+      return options.invoker(i);
+    };
+    await runTeam({ ...options, task, soloAgent: "fe-member", invoker });
+    expect(fs.existsSync(changed)).toBe(false);
+    const journal = fs.readFileSync(
+      path.join(options.runDir, "mail/journal.jsonl"),
+      "utf8",
+    );
+    expect(journal).toContain("read-only:");
+    expect(fs.readFileSync(path.join(env.repo, "src/web/a.txt"), "utf8")).toBe(
+      "a\n",
+    );
+  },
+);
 
 it("binds revision mail to the scheduler's parent and refuses disjoint or misdelivered work", () => {
   const {
@@ -471,4 +586,180 @@ it("binds revision mail to the scheduler's parent and refuses disjoint or misdel
   expect(
     session.resolve(p, role, [route("p0", reply.id)], "ok", false, env.repo),
   ).toHaveLength(1);
+});
+
+function pair(phase: string, action: string) {
+  const lines = document().split("\n");
+  const root = JSON.parse(lines[2]!);
+  const auth = JSON.parse(lines[4]!);
+  const values = [
+    "src/a.ts",
+    action === "write-test" ? "test/a.test.ts" : "src/b.ts",
+  ];
+  const clauses = [
+    "修改 " + values[0],
+    (action === "write-test" ? "寫 " : "修改 ") + values[1],
+  ];
+  lines[0] =
+    root.request =
+    auth.sources[0].text =
+    root.contract.sources[0].quote =
+      clauses.join(" 並 ");
+  root.criteria[0].expected = root.request;
+  root.allow = values;
+  root.exclude = ["private/**"];
+  auth.deny = root.contract.deny = [];
+  root.contract.paths = [...values, ...root.exclude].map((value, i) => ({
+    value,
+    id: "p" + i,
+    sourceId: "s",
+    kind: i === 2 ? "glob" : "literal",
+  }));
+  root.contract.units = values.map((_, i) => ({
+    ...root.contract.units[0],
+    id: "u" + i,
+    phase: i ? phase : "edit",
+    action: i ? action : "write-product",
+    pathIds: ["p" + i],
+  }));
+  auth.targets = clauses.map((quote, i) => ({
+    quote,
+    unitId: "u" + i,
+    pathId: "p" + i,
+    action: root.contract.units[i].action,
+    sourceId: "s",
+    version: "1",
+  }));
+  lines[2] = JSON.stringify(root);
+  lines[4] = JSON.stringify(auth);
+  return lines.join("\n");
+}
+it.each([
+  ["edit", "write-test"],
+  ["test", "write-test"],
+  ["edit", "write-product"],
+] as const)("B1 Solo authorizes both targets %s %s", async (phase, action) => {
+  const { options, task } = fixture(pair(phase, action));
+  const invoker: Invoker = async (i) => {
+    write(path.join(i.workspace!.dir, "src/a.ts"), "a");
+    write(
+      path.join(
+        i.workspace!.dir,
+        action === "write-test" ? "test/a.test.ts" : "src/b.ts",
+      ),
+      "b",
+    );
+    return options.invoker(i);
+  };
+  await runTeam({ ...options, task, invoker, soloAgent: "fe-member" });
+  expect(
+    readContextCalls(options.runDir).rows[0]?.skill_tasks?.map((t) => [
+      t.plan.intent?.action,
+      t.plan.intent?.pathIds,
+    ]),
+  ).toEqual([
+    ["write-product", ["p0"]],
+    [action, ["p1"]],
+  ]);
+});
+it("N1 accepts prose under Intent", async () => {
+  const { options, task, prompts } = fixture(
+    "## Intent\nRead the implementation",
+  );
+  await runTeam({ ...options, task });
+  expect(prompts).toHaveLength(1);
+});
+it.each(["implementation", "repair"])(
+  "N2 rejects edit for workflow %s",
+  (stage) => {
+    const { options, task } = fixture();
+    const p = bindRunProject(
+      { ...options.project, solo: "run", lead: "fe-member" },
+      options.runDir,
+      "run",
+    );
+    const session = openIntent(p, 0, task.content)!;
+    expect(() =>
+      session.resolve(p, "fe-member", [], "workflow", false, env.repo, stage),
+    ).toThrow(/intent/i);
+  },
+);
+it("B1 rechecks the committed union after reload and refuses an extra path", () => {
+  const { options, task } = fixture(pair("test", "write-test"));
+  const p = bindRunProject(
+    { ...options.project, solo: "run", lead: "fe-member" },
+    options.runDir,
+    "run",
+  );
+  const session = openIntent(p, 0, task.content)!;
+  const facts = session.resolve(p, "fe-member", [], "both", false, env.repo);
+  expect(facts.map((f) => f.binding.phase)).toEqual(["edit", "test"]);
+  const base = git(env.repo, "rev-parse", "HEAD");
+  const commit = () => {
+    git(env.repo, "add", "-A");
+    git(env.repo, "commit", "-m", "fixture");
+    return { base, head: git(env.repo, "rev-parse", "HEAD") };
+  };
+  write(path.join(env.repo, "src/a.ts"), "a");
+  write(path.join(env.repo, "test/a.test.ts"), "b");
+  const reload = openIntent(p, 0)!;
+  reload.check("both", env.repo, undefined, commit());
+  write(path.join(env.repo, "private/a.ts"), "no");
+  expect(() => reload.check("both", env.repo)).toThrow(/intent/i);
+  const range = commit();
+  expect(() => reload.check("both", env.repo, undefined, range)).toThrow(
+    /intent/i,
+  );
+});
+it("B1 never lends future grants to an active workflow stage", () => {
+  const { options, task } = fixture(pair("repair", "write-product"));
+  const p = bindRunProject(
+    { ...options.project, solo: "run", lead: "fe-member" },
+    options.runDir,
+    "run",
+  );
+  const session = openIntent(p, 0, task.content)!;
+  const resolve = (stage?: string) =>
+    session.resolve(
+      p,
+      "fe-member",
+      [],
+      stage ?? "solo",
+      false,
+      env.repo,
+      stage,
+    );
+  expect(resolve().map((f) => f.binding.unitId)).toEqual(["u0"]);
+  expect(resolve("repair").map((f) => f.binding.unitId)).toEqual(["u1"]);
+  write(path.join(env.repo, "src/b.ts"), "b");
+  expect(() => session.check("solo", env.repo)).toThrow(/intent/i);
+  session.check("repair", env.repo);
+});
+it("B1 refuses future-only writes without a workflow", () => {
+  const { options, task } = fixture(
+    pair("repair", "write-product").replace(
+      '"phase":"edit"',
+      '"phase":"verify"',
+    ),
+  );
+  const p = bindRunProject(
+    { ...options.project, solo: "run", lead: "fe-member" },
+    options.runDir,
+    "run",
+  );
+  const session = openIntent(p, 0, task.content)!;
+  expect(() =>
+    session.resolve(p, "fe-member", [], "bad", false, env.repo),
+  ).toThrow(/intent/i);
+});
+it("B1 selects both methods for a mixed Solo wake", async () => {
+  const { options, task, prompts } = fixture(pair("test", "write-test"));
+  await runTeam({ ...options, task, soloAgent: "fe-member" });
+  expect(
+    readContextCalls(options.runDir).rows[0]?.skill_tasks?.map(
+      (t) => t.assessment.find((a) => a.mode === "required")?.result,
+    ),
+  ).toEqual(["satisfied", "satisfied"]);
+  expect(prompts[0]?.includes('<skill name="implementation"')).toBe(true);
+  expect(prompts[0]?.includes('<skill name="regression-test"')).toBe(true);
 });
