@@ -11,9 +11,9 @@ export async function semanticSkills(
   options: Parameters<typeof createSemanticInvoker>[0],
 ): Promise<ReturnType<typeof runtimeSkills>> {
   session.assertCurrent();
-  const auto = await semanticRuntimeSkills(input, units, createSemanticInvoker(options));
+  const auto = await semanticRuntimeSkills(input, units, createSemanticInvoker(options), session.priorEvaluations());
   session.assertCurrent();
-  const plans = auto.results.map(semanticExpectation);
+  const plans = auto.plans;
   if (!plans.length) plans.push(semanticExpectation({ binding: null, evaluation: null, receipts: [] }));
   return {
     sources: auto.sources,

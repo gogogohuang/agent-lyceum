@@ -4,6 +4,7 @@ import { scopeApproved } from "./intent-session.js";
 import path from "node:path";
 import type { IntentRoot, IntentFacts } from "./intent-contract.js";
 import {
+  semanticExpectation,
   freezeIntentExpectation,
   localSourceIdentity,
   type IntentCandidate,
@@ -191,8 +192,10 @@ export async function prepareSemanticMethods(
   explicit: string[],
   gate: SkillGate,
   notes: string[],
+  prior: readonly ReturnType<typeof semanticExpectation>[],
 ) {
   const results: SemanticResult[] = [];
+  const plans: ReturnType<typeof semanticExpectation>[] = [];
   const stages: { stage: Stage; at: number }[] = [];
   const roots: SkillRoot[] = [];
   const chosen = new Map<string, { header: ResolvedSkill; version: string | null }>();
@@ -228,6 +231,7 @@ export async function prepareSemanticMethods(
     return prefix;
   }
   for (const unit of units) {
+    const history = [...prior];
     let previousSize = -1;
     for (const stage of ["local", "portable", "builtin"] as const) {
       const headers = inventory(stage);
@@ -251,7 +255,10 @@ export async function prepareSemanticMethods(
         };
       });
       stages.push({ stage, at: Date.now() });
-      const result = await decideSemantics({ ...unit, candidates }, invoke);
+      const result = await decideSemantics({ ...unit, candidates }, invoke, history);
+      const plan = semanticExpectation(result);
+      history.push(plan);
+      plans.push(plan);
       results.push(result);
       const choice = result.selection;
       notes.push([unit.unitId, stage, choice?.outcome ?? result.gap].join(" / "));
@@ -269,5 +276,5 @@ export async function prepareSemanticMethods(
       break;
     }
   }
-  return { results, stages, roots, chosen };
+  return { results, plans, stages, roots, chosen };
 }

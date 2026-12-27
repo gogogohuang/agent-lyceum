@@ -39,7 +39,7 @@ export function createSemanticInvoker({ runtime }: { runtime: string }): Semanti
       .filter((c) => !needed.includes(c.id))
       .map((c) => ({
         ...common,
-        need: null,
+        need: null, requirement: null,
         ids: [c.id],
         mode:
           c.description === "diagnostics" || (c === main && defer)
@@ -50,7 +50,12 @@ export function createSemanticInvoker({ runtime }: { runtime: string }): Semanti
                 ? "optional"
                 : "forbidden",
       }));
-    if (needed.length) groups.push({ ...common, need: null, ids: needed, mode: "required" });
+    const required = needed.length ? [{
+      ...common, ids: needed, mode: "required",
+      need: { kind: "change", source: "s0", quote: r.sources[0]!.text.slice(0,512) },
+      requirement: r.purpose === "evaluate" && r.history?.length
+        ? { id:"r1", relation:"continue", prior:"r1" } : { id:"r1", relation:"new", prior:null },
+    }] : [];
     let selected = needed.slice(script.fault === "alternative" ? 1 : 0).slice(0, 1);
     if (script.fault === "early") selected.push(candidates.find((c) => c.description === "diagnostics")!.id);
     if (script.fault === "omit") selected = [];
@@ -58,10 +63,11 @@ export function createSemanticInvoker({ runtime }: { runtime: string }): Semanti
       selected = candidates.filter((c) => c.description.startsWith("Write regression")).map((c) => c.id);
     if (script.fault === "unknown") selected = [];
     if (script.fault === "unversioned") {
-      groups.splice(0, groups.length, ...candidates.map((c) => ({ ...common, need: null, mode: "unknown", ids: [c.id] })));
+      required.length = 0;
+      groups.splice(0, groups.length, ...candidates.map((c) => ({ ...common, need: null, requirement:null, mode: "unknown", ids: [c.id] })));
     }
 
-    const classified = !(r.phase === "review" && !main) && groups.some((g) => g.mode !== "unknown");
+    const classified = !(r.phase === "review" && !main) && [...groups,...required].some((g) => g.mode !== "unknown");
     const answer =
       r.purpose === "evaluate"
         ? {
@@ -72,7 +78,7 @@ export function createSemanticInvoker({ runtime }: { runtime: string }): Semanti
               : candidates.length || r.phase === "review"
                 ? "unknown"
                 : "no_match",
-            groups: classified ? groups : [],
+            groups: classified ? [...groups,...required] : [],
           }
         : {
             ...common,

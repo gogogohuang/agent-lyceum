@@ -70,7 +70,6 @@ type Probe = { state: "ok" | "missing" | "timeout" | "failed"; out: string };
 
 /** Run a read-only CLI query (`--version`, `--help`): bounded in time and output, never an agent task. */
 async function query(cmd: string, args: string[], opts: ProbeOptions): Promise<Probe> {
-  const logDir = fs.mkdtempSync(path.join(os.tmpdir(), "agent-lyceum-probe-"));
   const inv: Invocation = {
     cmd,
     args,
@@ -79,14 +78,10 @@ async function query(cmd: string, args: string[], opts: ProbeOptions): Promise<P
     env: opts.env ?? process.env,
     parse: ({ stdout, stderr, code }) => ({ ok: code === 0, text: `${stdout}\n${stderr}`, error: code === 0 ? undefined : `exit ${code}` }),
   };
-  try {
-    const r = await runInvocation(inv, { timeoutSec: (opts.timeoutMs ?? 5000) / 1000, logDir, killGraceMs: 200, settleWaitMs: 200 });
-    if (r.error?.includes("not found on PATH")) return { state: "missing", out: "" };
-    if (r.timedOut) return { state: "timeout", out: "" };
-    return { state: r.ok ? "ok" : "failed", out: r.text };
-  } finally {
-    fs.rmSync(logDir, { recursive: true, force: true });
-  }
+  const r = await runInvocation(inv, { timeoutSec: (opts.timeoutMs ?? 5000) / 1000, logDir: null, killGraceMs: 200, settleWaitMs: 200 });
+  if (r.error?.includes("not found on PATH")) return { state: "missing", out: "" };
+  if (r.timedOut) return { state: "timeout", out: "" };
+  return { state: r.ok ? "ok" : "failed", out: r.text };
 }
 
 const has = (help: string, re: RegExp): Cap => (re.test(help) ? "yes" : "no");

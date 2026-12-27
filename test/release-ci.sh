@@ -322,6 +322,9 @@ REMOTE=yes publish
 has "npm publish $file --provenance --access public --tag latest"
 for term in 'Breaking' '1.0.0' 'verified' 'external' 'Home' 'projects' 'IDs' 'help' 'version' 'run' 'status' 'Skill'; do has "$term"; done
 for op in install update remove; do has "npx agent-lyceum@$VERSION skill $op"; done
+for term in 'fresh v1' '~/.config/agent-lyceum/' 'AGENT_LYCEUM_CONFIG_HOME' '~/.local/share/agent-lyceum/' 'AGENT_LYCEUM_DATA_HOME' 'must not overlap' 'v1 records only'; do
+  grep -Fq -- "$term" "$box/notes" || fail "release notes missing $term"
+done
 if grep -q 'git push' "$box/log"; then fail "retry pushed"; fi
 clear_log
 REMOTE=yes REGISTRY=match EXISTS=yes publish

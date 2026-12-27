@@ -1,3 +1,5 @@
+import { appendContextCall, assessIntentTasks, closeIntentCall, contextCall, readContextCalls } from "../src/context-calls.js";
+import { dailySkills } from "../src/skill-assessment.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -363,8 +365,8 @@ it("keeps the independent expectation on substitution, omission and deferral", a
               outcome: "classified",
               ...reason,
               groups: [
-                { mode: "required", ids: ["c0"], need: null, ...reason },
-                { mode: "forbidden", ids: ["c1"], need: null, ...reason },
+                { mode: "required", ids: ["c0"], need: {kind:"change",source:"s0",quote:"src/build.ts"}, requirement:{id:"r1",relation:"new",prior:null}, ...reason },
+                { mode: "forbidden", ids: ["c1"], need: null, requirement:null, ...reason },
               ],
             }
           : {
@@ -435,4 +437,99 @@ it("reserves budget for explicitly named choices before optional ones", async ()
   }));
   expect(out.sources.map((s) => s.id)).toEqual(["skill:b"]);
   expect(out.notes).toContain("budget: a");
+});
+
+it("passes only grounded Eval history across expansion and persisted retries", async () => {
+  put(".agents", "a", "build method");
+  put(".agents", "b", "optional method");
+  put(".claude", "c", "other method", portable);
+  const task = unit();
+  task.sources[0]!.text = "Implement src/build.ts. Implement src/other.ts.";
+  const requests: SemanticRequest[] = [];
+  const invoke: SemanticInvoker = async (r) => {
+    requests.push(r);
+    const partial = r.candidates.length === 2;
+    const base = { ...reason, purpose: r.purpose };
+    const answer =
+      r.purpose === "evaluate"
+        ? {
+            ...base,
+            outcome: "classified",
+            groups: [
+              {
+                ...reason,
+                mode: "required",
+                ids: ["c0"],
+                need: {
+                  kind: "change",
+                  source: "s0",
+                  quote: partial ? "Implement src/build.ts" : "src/build.ts",
+                },
+                requirement: r.history
+                  ? { id: "r1", relation: "continue", prior: "r1" }
+                  : { id: "r1", relation: "new", prior: null },
+              },
+              { ...reason, mode: "optional", ids: ["c1"], need: null, requirement: null },
+              ...(partial
+                ? []
+                : [
+                    {
+                      ...reason,
+                      mode: "required",
+                      ids: ["c2"],
+                      need: { kind: "change", source: "s0", quote: "src/other.ts" },
+                      requirement: r.history?.some((h) => h.id === "r2")
+                        ? { id: "r2", relation: "continue", prior: "r2" }
+                        : { id: "r2", relation: "new", prior: null },
+                    },
+                  ]),
+            ],
+          }
+        : {
+            ...base,
+            basis: "selector private",
+            outcome: partial ? "insufficient" : "selected",
+            selected: partial ? [] : ["c0"],
+            deferred: [],
+          };
+    return { answer, model: "gpt-6.3-astra", usage: null, callId: "secret-" + requests.length };
+  };
+  const out = await semanticRuntimeSkills(input(), [task], invoke);
+  expect(requests.map((r) => r.purpose)).toEqual(["evaluate", "select", "evaluate", "select"]);
+  expect(requests[2]).toHaveProperty("history", [
+    { id: "r1", kind: "change", source: "s0", quote: "Implement src/build.ts" },
+  ]);
+  const actual = contextCall({
+    call: "one",
+    agent: task.instanceId,
+    round: 1,
+    attempt: 1,
+    runtime: "codex",
+    model: null,
+    phase: "during",
+    started: true,
+    sources: out.sources,
+    request: { system: "", user: out.sources[0]!.text! },
+    lookups: { coverage: "reported", events: [], gaps: [] },
+  });
+  actual.skill_plan = actual.sources.map(({ id, scope, version, sent_sha256 }) => ({
+    id,
+    scope,
+    version,
+    rendered_sha256: sent_sha256,
+  }));
+  assessIntentTasks(actual, [...out.plans].reverse(), false);
+  appendContextCall(home, actual);
+  closeIntentCall(home, actual);
+  const record = { id: "r", ...readContextCalls(home) };
+  expect(dailySkills([record])).toMatchObject({ missed: { errors: 1, denominator: 2 }, unknown: 0 });
+  const prior = record.rows[0]!.skill_tasks!.map((t) => t.plan);
+  await semanticRuntimeSkills(input(), [{ ...task, cutoff: 8 }], invoke, prior);
+  expect(requests).toHaveLength(8);
+  expect(requests[4]).toHaveProperty("history", [
+    { id: "r1", kind: "change", source: "s0", quote: "src/build.ts" },
+    { id: "r2", kind: "change", source: "s0", quote: "src/other.ts" },
+  ]);
+  for (const r of requests.filter((r) => r.purpose === "select")) expect(r).not.toHaveProperty("history");
+  expect(JSON.stringify(requests)).not.toMatch(/selector private|secret-|sufficient evidence/);
 });

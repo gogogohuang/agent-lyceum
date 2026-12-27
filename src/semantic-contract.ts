@@ -1,3 +1,5 @@
+import { requirement, type lifecycle } from "./semantic-history.js";
+import type { expectation } from "./skill-assessment.js";
 import { z } from "zod";
 import { sha256Of } from "./context-manifest.js";
 
@@ -21,6 +23,10 @@ export const semanticSnapshot = z
   .strictObject({
     version: z.literal(1),
     revision: tick,
+    authority: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
     cutoff: tick,
     runId: key,
     instanceId: key,
@@ -83,27 +89,50 @@ function validView(v: ReturnType<typeof project>) {
     v.candidates.every((c, i) => c.id === "c" + i)
   );
 }
+const basis = text(512);
+const cites = z.array(sourceId).min(1).max(32).refine(unique);
+const ids = z.array(candidateId).max(256).refine(unique);
+// A passage grounds the judgment. Only a validated lifecycle edge identifies it.
+// Explanations and citations never do. Null means no evidence was given.
+const needKind = z.enum(["change", "test", "verify", "review", "investigate", "document", "other"]);
+const need = z.strictObject({ kind: needKind, source: sourceId, quote: text(512) });
 export const evaluationRequest = z
-  .strictObject({ purpose: z.literal("evaluate"), ...visible })
-  .refine(validView);
+  .strictObject({
+    purpose: z.literal("evaluate"),
+    ...visible,
+    history: z
+      .array(
+        need.extend({
+          id: requirement.shape.id,
+          newEvidence: z.array(sourceId).max(256).refine(unique).optional(),
+        }),
+      )
+      .max(256)
+      .optional(),
+  })
+  .refine(validView)
+  .refine(
+    (v) =>
+      !v.history ||
+      (unique(v.history.map((h) => h.id)) &&
+        v.history.every(
+          (h) =>
+            v.sources.some((s) => s.id === h.source && s.kind !== "evidence" && s.text.includes(h.quote)) &&
+            h.newEvidence?.every((id) => v.sources.some((s) => s.kind === "evidence" && s.id === id)) !==
+              false,
+        )),
+  );
 export const selectionRequest = z
   .strictObject({ purpose: z.literal("select"), ...visible })
   .refine(validView);
 export type SemanticRequest = z.infer<typeof evaluationRequest> | z.infer<typeof selectionRequest>;
 
-const basis = text(512);
-const cites = z.array(sourceId).min(1).max(32).refine(unique);
-const ids = z.array(candidateId).max(256).refine(unique);
-// Evidence for one obligation. The passage and its kind identify the need.
-// Explanations and citations never do. Null means no evidence was given.
-const needKind = z.enum(["change", "test", "verify", "review", "investigate", "document", "other"]);
-const need = z.strictObject({ kind: needKind, source: sourceId, quote: text(512) });
 /** Verified position in an original source. The passage itself stays private. */
 export const semanticNeed = z
   .strictObject({ kind: needKind, ref: sourceId, from: tick, to: tick })
   .refine((n) => n.from < n.to);
 export type SemanticNeed = z.infer<typeof semanticNeed>;
-const group = z
+const legacyGroup = z
   .strictObject({
     mode: z.enum(["required", "forbidden", "optional", "deferred", "unknown"]),
     ids: ids.refine((v) => v.length > 0),
@@ -114,7 +143,7 @@ const group = z
   .refine((g) => g.ids.length === 1 || g.mode === "required");
 
 // One method can serve several needs. Any other repeated ID is contradictory.
-function separate(groups: z.infer<typeof group>[]) {
+function separate(groups: z.infer<typeof legacyGroup>[]) {
   const seen = new Map<string, Set<string>>();
   for (const g of groups) {
     const evidence = g.mode === "required" && g.need ? hash([g.need.kind, g.need.source, g.need.quote]) : "";
@@ -127,11 +156,11 @@ function separate(groups: z.infer<typeof group>[]) {
   return true;
 }
 
-export const evaluationReply = z
+export const legacyReply = z
   .strictObject({
     purpose: z.literal("evaluate"),
     outcome: z.enum(["classified", "no_match", "unknown"]),
-    groups: z.array(group).max(256),
+    groups: z.array(legacyGroup).max(256),
     basis,
     cites,
   })
@@ -141,6 +170,11 @@ export const evaluationReply = z
       separate(r.groups) &&
       (r.outcome === "classified" ? r.groups.some((g) => g.mode !== "unknown") : !r.groups.length),
   );
+export const evaluationReply = legacyReply
+  .safeExtend({
+    groups: z.array(legacyGroup.safeExtend({ requirement: requirement.nullable() })).max(256),
+  })
+  .refine((r) => r.groups.every((g) => g.mode === "required" || (!g.need && !g.requirement)));
 export const selectionReply = z
   .strictObject({
     purpose: z.literal("select"),
@@ -157,7 +191,7 @@ export const selectionReply = z
       (r.outcome === "selected" ? r.selected.length > 0 : !r.selected.length) &&
       (!r.deferred.length || r.outcome === "selected" || r.outcome === "deferred"),
   );
-export type SemanticEvaluation = z.infer<typeof evaluationReply>;
+export type SemanticEvaluation = z.infer<typeof legacyReply> | z.infer<typeof evaluationReply>;
 export type SemanticSelection = z.infer<typeof selectionReply>;
 
 export const semanticModel = z.enum(["gpt-6.3-astra", "claude-opus-5-6"]);
@@ -226,6 +260,7 @@ export type SemanticResult = {
   evaluation: SemanticEvaluation | null;
   /** One entry per evaluation group. Null means missing or unverifiable evidence. */
   needs?: readonly (SemanticNeed | null)[];
+  lifecycle?: z.infer<typeof lifecycle>;
   selection: SemanticSelection | null;
   receipts: readonly (SemanticReceipt & { purpose: SemanticRequest["purpose"] })[];
   gap: "snapshot" | "evaluate" | "select" | null;
@@ -233,9 +268,14 @@ export type SemanticResult = {
 
 /** One invocation per unit and decision point. Null means no usable answer,
  * never permission to fall back to inferred facts or widen discovery. */
-export async function decideSemantics(raw: unknown, invoke: SemanticInvoker): Promise<SemanticResult> {
+export async function decideSemantics(
+  raw: unknown,
+  invoke: SemanticInvoker,
+  prior: readonly z.infer<typeof expectation>[] | "legacy" = [],
+): Promise<SemanticResult> {
   let binding: SemanticBinding | null = null;
   let evaluation: SemanticEvaluation | null = null;
+  let lifecycle: SemanticResult["lifecycle"];
   let needs: SemanticResult["needs"];
   const receipts: Array<SemanticReceipt & { purpose: SemanticRequest["purpose"] }> = [];
   let gap: SemanticResult["gap"] = "snapshot";
@@ -253,9 +293,14 @@ export async function decideSemantics(raw: unknown, invoke: SemanticInvoker): Pr
       return answer;
     }
     gap = "evaluate";
-    const expected = evaluationReply.parse(
-      await ask(evaluationRequest.parse({ ...view, purpose: "evaluate" })),
+    const { evaluationHistory, privateBinding } = await import("./intent-expectation.js");
+    const state = prior === "legacy" ? null : evaluationHistory(binding, prior);
+    const history = state?.view(snapshot);
+    const answer = await ask(
+      evaluationRequest.parse({ ...view, purpose: "evaluate", ...(history?.length ? { history } : {}) }),
     );
+    const current = state ? evaluationReply.parse(answer) : null;
+    const expected = current ?? legacyReply.parse(answer);
     const coverage = expected.groups.flatMap((g) => g.ids);
     if (
       ![...expected.cites, ...expected.groups.flatMap((g) => g.cites)].every((id) => evidence.has(id)) ||
@@ -264,6 +309,17 @@ export async function decideSemantics(raw: unknown, invoke: SemanticInvoker): Pr
     )
       throw Error("invalid evidence or incomplete inventory");
     needs = expected.groups.map((g) => locate(g, snapshot));
+    if (state && current) {
+      lifecycle = freeze(
+        state.classify(
+          current.groups.map((g) =>
+            g.mode === "required" && g.requirement ? { ...g.requirement, cites: g.cites } : null,
+          ),
+          needs,
+          privateBinding(binding),
+        ),
+      );
+    }
     evaluation = freeze(expected);
     gap = "select";
     const choice = selectionReply.parse(await ask(selectionRequest.parse({ ...view, purpose: "select" })));
@@ -272,8 +328,8 @@ export async function decideSemantics(raw: unknown, invoke: SemanticInvoker): Pr
       ![...choice.selected, ...choice.deferred].every((id) => known.has(id))
     )
       throw Error("invalid choice");
-    return freeze({ binding, evaluation, needs, selection: choice, receipts, gap: null });
+    return freeze({ binding, evaluation, needs, lifecycle, selection: choice, receipts, gap: null });
   } catch {
-    return freeze({ binding, evaluation, needs, selection: null, receipts, gap });
+    return freeze({ binding, evaluation, needs, lifecycle, selection: null, receipts, gap });
   }
 }

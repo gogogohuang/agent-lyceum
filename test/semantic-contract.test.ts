@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { z } from "zod";
 import {
-  decideSemantics,
+  decideSemantics as decide,
   evaluationReply,
   evaluationRequest,
   selectionRequest,
@@ -10,6 +10,9 @@ import {
   type SemanticRequest,
   type SemanticSnapshot,
 } from "../src/semantic-contract.js";
+
+// Replay the pre-lifecycle wire contract in isolation.
+const decideSemantics = (raw: unknown, invoke: SemanticInvoker) => decide(raw, invoke, "legacy");
 
 const raw: SemanticSnapshot = {
   version: 1,
@@ -264,8 +267,30 @@ it.each(["draft-2020-12", "draft-7"] as const)("requires a need entry in the %s 
   const schema = JSON.parse(JSON.stringify(z.toJSONSchema(evaluationReply, { target })));
   const group = schema.properties.groups.items;
   expect(group.required.sort()).toEqual(Object.keys(group.properties).sort());
+  const [edge, absent] = group.properties.requirement.anyOf;
+  expect(absent).toEqual({type:"null"});
+  expect(edge.additionalProperties).toBe(false);
+  expect(edge.required.sort()).toEqual(["id","prior","relation"]);
   const [need, empty] = group.properties.need.anyOf;
   expect(empty).toEqual({ type: "null" });
   expect(need.additionalProperties).toBe(false);
   expect(need.required.sort()).toEqual(["kind", "quote", "source"]);
+});
+
+it("requires explicit lifecycle fields on live calls and rejects private or malformed IDs", async () => {
+  for (const requirement of [
+    undefined,
+    { id: "c0", relation: "new", prior: null },
+    { id: "r1", relation: "new", prior: null, selection: "c1" },
+    { id: "r1", relation: "new" },
+  ]) {
+    const seen: SemanticRequest[] = [];
+    const groups = [
+      { ...required, requirement },
+      { ...forbidden, requirement: null },
+    ];
+    const result = await decide(raw, mock({ ...plan, groups }, choice, seen));
+    expect(result.gap).toBe("evaluate");
+    expect(seen.map((r) => r.purpose)).toEqual(["evaluate"]);
+  }
 });

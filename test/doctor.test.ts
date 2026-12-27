@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { extractClaudeResult } from "../src/adapters/claude.js";
 import { buildClaudeInvocation } from "../src/adapters/claude.js";
 import { buildCodexInvocation } from "../src/adapters/codex.js";
@@ -71,6 +71,22 @@ esac`,
 const envWith = (bin: string, fakeCase: string) => ({ ...process.env, PATH: `${bin}:/usr/bin:/bin`, FAKE_CASE: fakeCase });
 
 describe("probeRuntime", () => {
+  it("does not reserve a log directory for read-only setup detection", async () => {
+    env = makeEnv();
+    const { bin } = fakeBin(env.root);
+    const reserve = vi.spyOn(fs, "mkdtempSync");
+    const create = vi.spyOn(fs, "mkdirSync");
+    try {
+      const caps = await probeRuntime("codex", { env: envWith(bin, "full") });
+      expect(caps).toMatchObject({ binary: "found", json: "yes", resume: "yes" });
+      expect(reserve).not.toHaveBeenCalled();
+      expect(create).not.toHaveBeenCalled();
+    } finally {
+      create.mockRestore();
+      reserve.mockRestore();
+    }
+  });
+
   it("reads version and capabilities from --version and --help", async () => {
     env = makeEnv();
     const { bin } = fakeBin(env.root);

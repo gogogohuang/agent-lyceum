@@ -1,7 +1,8 @@
 import { sha256Of } from "./context-manifest.js";
 import { z } from "zod";
 import { resolveIntentFacts, type IntentBinding, type IntentRoot } from "./intent-contract.js";
-import { evaluationReply, semanticModel, semanticNeed, semanticSnapshot, semanticUsage, type SemanticResult } from "./semantic-contract.js";
+import { compatible, lifecycle, requirementState } from "./semantic-history.js";
+import { legacyReply, type SemanticBinding, evaluationReply, semanticModel, semanticNeed, semanticSnapshot, semanticUsage, type SemanticResult } from "./semantic-contract.js";
 import type { expectation } from "./skill-assessment.js";
 
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
@@ -174,6 +175,7 @@ export const semanticProvenance = z.strictObject({
   outcome: z.enum(["classified", "no_match", "unknown"]),
   cites: z.array(key).max(32),
   reason: digest.nullable(),
+  lifecycle: lifecycle.optional(),
   /** Verified requirement positions, parallel to groups. Absent in older records. */
   needs: z.array(semanticNeed.nullable()).max(256).optional(),
   receipts: receipts(usageReceipt.extend({ callId: digest })),
@@ -197,6 +199,7 @@ function proof(plan: Pick<Plan, "at" | "role" | "groups">, data: Omit<Provenance
     data.receipts,
     // Keep proofs of records without requirement evidence unchanged.
     ...(data.needs ? [data.needs] : []),
+    ...(data.lifecycle ? [data.lifecycle] : []),
   ]);
 }
 
@@ -216,17 +219,37 @@ export function validSemanticPlan(plan: Plan) {
       (data.needs.length === plan.groups.length &&
         data.needs.every((n, i) =>
           !n || (plan.groups[i]!.mode === "required" && b.sources.some((x) => x.ref === n.ref))))) &&
+    (!data.lifecycle || (data.lifecycle.edges.length === plan.groups.length &&
+      data.lifecycle.edges.every((edge,i) => !edge || (plan.groups[i]!.mode === "required" && !!data.needs?.[i])))) &&
     data.proof === proof(plan, data)
   );
 }
 
+export function privateBinding(b: SemanticBinding) {
+  return {
+    ...b,
+    sources: b.sources.map((s) => ({ ...s, id: sha256Of(s.id), version: sha256Of(s.version) })),
+    candidates: b.candidates.map((c) => ({ ...c, source: sha256Of(c.source) })),
+  };
+}
+
+export function evaluationHistory(binding: SemanticBinding, plans: readonly Plan[]) {
+  const current = privateBinding(binding);
+  const state = requirementState();
+  const prior = plans.filter(p => p.semantic?.lifecycle && validSemanticPlan(p) &&
+    compatible(p.semantic.binding!, current));
+  prior.sort((a,b) => a.semantic!.lifecycle!.depth - b.semantic!.lifecycle!.depth);
+  for (const p of prior) state.append(p.semantic!);
+  return state;
+}
+
 export function semanticExpectation(
-  result: Pick<SemanticResult, "binding" | "evaluation" | "receipts" | "needs">,
+  result: Pick<SemanticResult, "binding" | "evaluation" | "receipts" | "needs" | "lifecycle">,
 ): Plan {
   const at = new Date().toISOString();
   const parsed = bindingSchema.safeParse(result.binding);
   const calls = rawReceipts.safeParse(result.receipts);
-  const evaluation = evaluationReply.safeParse(result.evaluation);
+  const evaluation = (result.lifecycle ? evaluationReply : legacyReply).safeParse(result.evaluation);
   const b = parsed.data;
   const e = evaluation.data;
   const needs = result.needs?.length === e?.groups.length ? result.needs?.map((n) => n && { ...n }) : undefined;
@@ -240,17 +263,14 @@ export function semanticExpectation(
       outcome: valid && e ? e.outcome : ("unknown" as const),
       cites: valid && e ? e.cites : [],
       reason: valid && e ? sha256Of(e.basis) : null,
+      ...(valid && result.lifecycle ? { lifecycle: {
+        ...result.lifecycle, edges:groups.map((_,i) => result.lifecycle!.edges[i] ?? null),
+      } } : {}),
       ...(valid && needs?.some((n) => n) ? { needs } : {}),
     };
     return freeze({ ...plan, semantic: { ...data, proof: proof(plan, data) } });
   };
-  const binding = b
-    ? {
-        ...b,
-        sources: b.sources.map((s) => ({ ...s, id: sha256Of(s.id), version: sha256Of(s.version) })),
-        candidates: b.candidates.map((c) => ({ ...c, source: sha256Of(c.source) })),
-      }
-    : null;
+  const binding = b ? privateBinding(b) : null;
   const gap = () => {
     const groups: Group[] = [{ mode: "unknown", basis: "missing independent evaluation evidence", ids: [] }];
     const missing = finish(groups, binding, false);
@@ -277,7 +297,9 @@ export function semanticExpectation(
   const label = (g: Group) => JSON.stringify([g.mode, g.basis, [...g.ids].sort()]);
   const labels = groups.map(label);
   groups.forEach((g, i) => {
-    if (needs?.[i] && labels.filter((l) => l === labels[i]).length > 1) g.basis += " need " + hash(needs[i]);
+    if (labels.filter(l => l === labels[i]).length < 2) return;
+    if (result.lifecycle && g.mode === "required") g.basis += " group " + i;
+    else if (needs?.[i]) g.basis += " need " + hash(needs[i]);
   });
   if (e.outcome === "no_match") {
     for (const id of names.values())

@@ -71,7 +71,7 @@ function decide(snapshot = raw, answer: unknown = evaluation, selected = ["c0"],
             deferred: [],
             ...reason,
           },
-  }));
+  }), "legacy");
 }
 function row(name = "", call = "call") {
   return contextCall({
@@ -590,4 +590,182 @@ it("still reports a missed replacement when the original obligation is verifiabl
       expect(score(restated, "implementation")).toEqual([1, 2, {}]);
     }
   }
+});
+
+const build = "Implement src/build.ts";
+const other = "Implement src/other.ts";
+const work: SemanticSnapshot = {
+  ...grown,
+  sources: [{ ...raw.sources[0]!, text: build + ". " + other + "." }],
+};
+function obligation(
+  method: string,
+  quote: string,
+  id: string,
+  relation = "new",
+  prior: string | null = null,
+) {
+  return {
+    ...reason,
+    mode: "required",
+    ids: [method],
+    need: { kind: "change", source: "s0", quote },
+    requirement: { id, relation, prior },
+  };
+}
+type Plan = ReturnType<typeof semanticExpectation>;
+let serial = 0;
+async function judge(required: ReturnType<typeof obligation>[], prior: Plan[] = [], snapshot = work) {
+  const groups = [
+    ...required,
+    ...snapshot.candidates.flatMap((_, i) =>
+      required.some((g) => g.ids.includes("c" + i))
+        ? []
+        : [{ ...reason, mode: "optional", ids: ["c" + i], need: null, requirement: null }],
+    ),
+  ];
+  const requests: unknown[] = [];
+  const result = await decideSemantics(
+    snapshot,
+    async (r) => {
+      requests.push(r);
+      return {
+        model: "gpt-6.3-astra",
+        usage: null,
+        callId: "event-" + ++serial,
+        answer:
+          r.purpose === "evaluate"
+            ? { ...evaluation, groups }
+            : { ...reason, purpose: "select", outcome: "no_match", selected: [], deferred: [] },
+      };
+    },
+    prior,
+  );
+  expect(result.gap).toBeNull();
+  expect(requests[1]).not.toHaveProperty("history");
+  return { plan: semanticExpectation(result), request: requests[0] };
+}
+const initial = () => judge([obligation("c0", build, "r1")], [], { ...work, candidates: raw.candidates });
+
+it("counts same-kind independent work with shorter continuation evidence in either plan order", async () => {
+  const first = (await initial()).plan;
+  const { plan, request } = await judge(
+    [
+      { ...obligation("c0", "src/build.ts", "r1", "continue", "r1"), basis: "another explanation" },
+      obligation("c2", other, "r2"),
+    ],
+    [first],
+  );
+  expect(request).toHaveProperty("history", [{ id: "r1", kind: "change", source: "s0", quote: build }]);
+  expect(JSON.stringify([first, plan])).not.toContain("src/build.ts");
+  for (const plans of [
+    [first, plan],
+    [plan, first],
+  ]) {
+    for (const methods of [[], ["implementation"], ["extra"], ["implementation", "extra"]]) {
+      const actual = row();
+      actual.sources = methods.flatMap((name) => row(name).sources);
+      assessIntentTasks(actual, plans, true);
+      expect(project([actual])).toMatchObject({
+        missed: { errors: 2 - methods.length, denominator: 2 },
+        unknown: 0,
+      });
+    }
+  }
+});
+
+it("joins disjoint methods across retry calls and credits a timed lookup", async () => {
+  const first = (await initial()).plan;
+  const next = (
+    await judge([obligation("c2", "src/build.ts", "r1", "continue", "r1")], [first], { ...work, cutoff: 7 })
+  ).plan;
+  const a = row("", "a"),
+    b = row("", "b");
+  assessIntentTasks(a, [first], true);
+  assessIntentTasks(b, [next], true);
+  expect(project([a, b]).missed).toMatchObject({ denominator: 1, errors: 1 });
+  b.runtime_lookups.events.push({
+    item: null,
+    thread: null,
+    turn: 1,
+    tool: null,
+    started: 1,
+    completed: 2,
+    state: "resolved",
+    next_request: "unknown",
+    sources: [
+      { id: "skill:extra", version, scope: "project", kind: "skill", authorized: true, returned: "full" },
+    ],
+  });
+  assessIntentTasks(b, [next], true);
+  expect(project([b, a, b])).toMatchObject({ missed: { denominator: 1, errors: 0 }, unknown: 0 });
+  expect(project([b])).toMatchObject({ missed: { denominator: 0 }, unknown: 1 });
+});
+
+it("refines a same-stage parent into two children and preserves a prior miss on later replacement", async () => {
+  const first = (await initial()).plan;
+  const split = await judge(
+    [obligation("c0", build, "r2", "split", "r1"), obligation("c2", other, "r3", "split", "r1")],
+    [first],
+  );
+  expect(score([first, split.plan], "implementation")).toEqual([1, 2, {}]);
+  const replacement = { ...obligation("c2", other, "r2", "replace", "r1"), cites: ["s0", "s1"] };
+  const later = await judge([replacement], [first], {
+    ...work,
+    cutoff: 8,
+    sources: [
+      ...work.sources,
+      { kind: "evidence", id: "fact", version: "1", text: "Change approved", at: 7 },
+    ],
+  });
+  expect(later.request).toMatchObject({ history: [{ id: "r1", newEvidence: ["s1"] }] });
+  const before = row("", "before"), after = row("extra", "after");
+  assessIntentTasks(before, [first], true);
+  assessIntentTasks(after, [later.plan], true);
+  expect(project([after, before]).missed).toMatchObject({ errors: 1, denominator: 2 });
+  expect(score([first, later.plan], "extra")).toEqual([1, 2, {}]);
+});
+
+it("keeps uncertain and illegal edges unknown without suppressing a separate proven miss", async () => {
+  const first = (await initial()).plan;
+  for (const edge of [
+    obligation("c0", build, "r1", "continue", "r9"),
+    obligation("c0", build, "r2", "continue", "r1"),
+    obligation("c0", build, "r1"),
+    obligation("c0", build, "r2", "uncertain"),
+    obligation("c0", build, "r2", "replace", "r1"),
+    obligation("c0", build, "r2", "split", "r1"),
+    obligation("c0", "fabricated", "r1", "continue", "r1"),
+  ]) {
+    const { plan } = await judge([edge, obligation("c2", other, "r3")], [first]);
+    expect(score([first, plan], "implementation")).toEqual([1, 2, { "requirement identity unconfirmed": 1 }]);
+  }
+});
+
+it("never projects another authority, future record, damaged proof or legacy evidence", async () => {
+  const { plan } = await initial();
+  const malformed = structuredClone(plan);
+  malformed.semantic!.lifecycle!.edges[0]!.id = "r9";
+  const legacy = semanticExpectation(await decide());
+  for (const delta of [
+    { authority: sha256Of("different scope") },
+    { instanceId: "peer" },
+    { taskId: "other" },
+    { unitId: "other" },
+    { phase: "verify" },
+    { revision: 2 },
+    { runtime: "claude-code" as const },
+    { runId: "other" },
+    { role: "lead" },
+    { cutoff: 4, candidates: work.candidates.map((c) => ({ ...c, at: 4 })) },
+    ...[{ version: "changed" }, { id: "other" }, { text: build }].map((change) => ({
+      sources: [{ ...work.sources[0]!, ...change }],
+    })),
+  ]) {
+    const { request } = await judge([obligation("c0", build, "r1")], [plan], { ...work, ...delta });
+    expect(request).not.toHaveProperty("history");
+  }
+  expect((await judge([obligation("c0", build, "r1")], [malformed, legacy])).request).not.toHaveProperty(
+    "history",
+  );
 });

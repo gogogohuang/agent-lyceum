@@ -1,3 +1,4 @@
+import { readContextCalls } from "./context-calls.js";
 import type { SemanticSnapshot } from "./semantic-contract.js";
 import { loadRunState } from "./run-store.js";
 import fs from "node:fs";
@@ -209,6 +210,13 @@ export class IntentSession {
     private originals: readonly (IntentAuthority["sources"][number] & {at:number})[],
     private targets: IntentAuthority["targets"],
   ) {}
+  priorEvaluations() {
+    const { rows } = readContextCalls(this.project.run!.dir);
+    return rows.flatMap(row => (row.skill_tasks ?? []).flatMap(({ plan }) => {
+      const b = plan.semantic?.binding;
+      return b && b.instanceId === row.agent && b.runtime === row.runtime ? [plan] : [];
+    }));
+  }
   semanticUnits(facts: readonly IntentFacts[], runtime: string | undefined, messages: readonly Message[], review?: string) {
     const cutoff = Date.now();
     const units: Omit<SemanticSnapshot, "candidates">[] = [];
@@ -246,6 +254,7 @@ export class IntentSession {
         sources.push({kind:"dispatch",id:"mail:"+b.taskId,version:route.dispatchDigest,at,text:[msg.meta.subject,...sections].join("\n")});
       }
       units.push({version:1, revision:this.root.intent.contract.revision, cutoff, runtime, sources,
+        authority:sha256Of(JSON.stringify([this.root.fingerprint, b.fingerprint, b.pathIds])),
         runId:b.runId, instanceId:b.instanceId, taskId:b.taskId, unitId:b.unitId, role:b.role, phase:b.phase});
     }
     return units;

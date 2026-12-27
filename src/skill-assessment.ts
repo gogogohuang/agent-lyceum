@@ -1,3 +1,4 @@
+import { authority, requirementState } from "./semantic-history.js";
 import { testOnlyScope, implementationRequests, taskActions } from "./skill-intent.js";
 import { intentProvenance, localSourceIdentity, semanticProvenance, validSemanticPlan } from "./intent-expectation.js";
 import { z } from "zod";
@@ -97,7 +98,7 @@ export function assessSkills(call: ContextCall, plan: Expected, boundary?: { clo
     (e.completed <= limit && (e.state !== "resolved" || (e.started !== null && e.started > e.completed))));
   const mismatch = bound && (bound.instanceId !== call.agent || bound.runtime !== call.runtime);
   const candidates = new Map(intent?.candidates.map(c => ["skill:" + c.name, c]));
-  return plan.groups.map((g) => {
+  return plan.groups.map((g, index) => {
     // Check the frozen obligation even when no receipt exists. A render pin
     // proves delivery, never that the capability was confirmed at the cutoff.
     const unsupported = intent && g.mode === "required" && g.ids.some(id => {
@@ -182,8 +183,10 @@ export function assessSkills(call: ContextCall, plan: Expected, boundary?: { clo
       sent.some((s) => s.sent === "unknown") ||
       looked.some((s) => s.returned === "unknown") ||
       (loaded && !full && !partial);
+    const edge = semantic?.lifecycle?.edges[index];
+    const unresolved = semantic?.lifecycle && g.mode === "required" && (!edge || edge.relation === "uncertain");
     const result: NonNullable<ContextCall["skill_assessment"]>[number]["result"] =
-      invalid || mismatch || unsupported || (intent && !call.request_sha256) || g.mode === "unknown"
+      invalid || mismatch || unsupported || unresolved || (intent && !call.request_sha256) || g.mode === "unknown"
         ? "unknown"
         : (g.mode === "forbidden" || g.mode === "deferred") && loaded
           ? "wrong_load"
@@ -273,7 +276,7 @@ function localGroups(id: string, rows: ContextCall[]) {
     for (const task of row.skill_tasks ?? []) {
       const i = task.plan.intent ?? task.plan.semantic?.binding;
       if (!i || i.runId !== id || i.instanceId !== row.agent || i.runtime !== row.runtime) continue;
-      const key = JSON.stringify([i.taskId, i.instanceId, i.unitId, i.phase, i.revision, "fingerprint" in i ? i.fingerprint : i.digest, i.runtime, i.cutoff]);
+      const key = JSON.stringify([i.taskId, i.instanceId, i.unitId, i.phase, i.revision, task.plan.semantic?.lifecycle ? task.plan.semantic.proof : "fingerprint" in i ? i.fingerprint : i.digest, i.runtime, i.cutoff]);
       const entry = tasks.get(key) ?? { calls: [], conflict: false };
       const previous = entry.calls.find(c => c.call === row.call);
       const next = { call: row.call, ...task };
@@ -304,7 +307,7 @@ export function dailySkills(records: RecordSet[], groupTasks?: typeof groupInten
     const needs = new Map(plan?.groups.map((g, i) => [groupKey(g), plan.semantic?.needs?.[i] ?? null]));
     return (g: { mode: string; basis: string; ids: string[] }) => {
       const key = groupKey(g);
-      return plan?.semantic && needs.has(key)
+      return plan?.semantic && !plan.semantic.lifecycle && needs.has(key)
         ? JSON.stringify([g.mode, [...g.ids].sort(), needs.get(key)]) : key;
     };
   }
@@ -536,7 +539,7 @@ export function dailySkills(records: RecordSet[], groupTasks?: typeof groupInten
   const seen = new Map<string, Inventory[]>();
   for (const item of cases) {
     const binding = item.semantic?.binding;
-    if (binding && item.calls && !item.gap) {
+    if (binding && !item.semantic?.lifecycle && item.calls && !item.gap) {
       const { digest: _digest, candidates, ...unit } = binding;
       const current: Inventory = {
         candidates: candidates.map(c => JSON.stringify(c)),
@@ -561,6 +564,44 @@ export function dailySkills(records: RecordSet[], groupTasks?: typeof groupInten
             small.candidates.every((value, i) => value === large.candidates[i])) reconcile(small, large);
       }
     }
+  }
+  // Lifecycle plans are independent frozen observations. Replay their
+  // evaluation chain in dependency order, irrespective of log/plan order.
+  // Only an explicit continuation joins required observations. Nonrequired
+  // findings are per-method policy checks on the same evidence.
+  const states = new Map<string, ReturnType<typeof requirementState>>();
+  const observed = new Map<string, { finding: Finding; cutoff: number }>();
+  const refined = new Set<Finding>();
+  const current = cases.filter(c => c.semantic?.lifecycle && !c.gap)
+    .sort((a,b) => a.semantic!.lifecycle!.depth - b.semantic!.lifecycle!.depth);
+  for (const item of current) {
+    const s = item.semantic!;
+    const b = s.binding!;
+    const scope = authority(b);
+    const state = states.get(scope) ?? requirementState();
+    states.set(scope,state);
+    const prior = new Map(state.active);
+    const origins = state.append(s);
+    item.findings.forEach((finding,i) => {
+      const edge = s.lifecycle!.edges[i];
+      const method = b.candidates.find(c => "skill:" + c.name === finding.ids[0]);
+      const key = finding.mode === "required" ? origins?.get(i)
+        : JSON.stringify([scope,b.sources,finding.mode,method?.source,method?.name,method?.scope,method?.version,method?.digest]);
+      if (!key) {
+        Object.assign(finding,{result:"unknown", reasons:["requirement identity unconfirmed"]});
+        return;
+      }
+      if (edge?.relation === "split" && edge.prior) {
+        const parent = prior.get(edge.prior);
+        const coarse = parent && observed.get(parent.origin);
+        // Refinement applies only to the original decision point. An
+        // intervening continuation cannot move an earlier miss forward.
+        if (coarse && coarse.cutoff === b.cutoff) refined.add(root(coarse.finding));
+      }
+      const other = observed.get(key);
+      if (other) parents.set(finding, root(other.finding));
+      else observed.set(key, { finding, cutoff: b.cutoff });
+    });
   }
   const verified = new Map<Finding, string>();
   for (const { obligations } of [...seen.values()].flat())
@@ -591,7 +632,7 @@ export function dailySkills(records: RecordSet[], groupTasks?: typeof groupInten
     if (reason && best.result !== "unknown") Object.assign(best, { result: "unknown", reasons: [reason] });
   }
   for (const item of cases) {
-    item.findings = item.findings.filter(finding => !duplicates.has(finding));
+    item.findings = item.findings.filter(finding => !duplicates.has(finding) && !refined.has(root(finding)));
     for (const finding of item.findings) for (const reason of finding.reasons) count(reason);
   }
   const findings = cases.flatMap((c) => c.findings);

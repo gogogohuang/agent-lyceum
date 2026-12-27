@@ -361,7 +361,7 @@ export function groupIntentTasks(runId: string, rows: readonly ContextCall[]) {
         continue;
       }
       const key = JSON.stringify([runId, intent.taskId, intent.instanceId, intent.unitId, intent.phase,
-        intent.revision, "fingerprint" in intent ? intent.fingerprint : intent.digest, intent.runtime, intent.cutoff]);
+        intent.revision, task.plan.semantic?.lifecycle ? task.plan.semantic.proof : "fingerprint" in intent ? intent.fingerprint : intent.digest, intent.runtime, intent.cutoff]);
       const group = groups.get(key) ?? { intent, calls: new Map<string, Task>(), conflict: false };
       const previous = group.calls.get(row.call);
       if (!previous) group.calls.set(row.call, task);

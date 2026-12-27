@@ -102,7 +102,10 @@ it.each(["missed", "wrong_load"] as const)("counts one %s across expanding inven
     const first = r.candidates.length === 1;
     const groups = r.candidates.map(c => ({
       ...reason,
-      need: null,
+      ...(c.description.startsWith("Implement") ? { need:change, requirement:fresh("r2") }
+        : c.description === "local guide" && fault === "missed"
+          ? {need:verify, requirement:first ? fresh("r1") : continued}
+          : {need:null,requirement:null}),
       ids: [c.id],
       mode: c.description.startsWith("Implement") || (c.description === "local guide" && fault === "missed")
         ? "required" : "forbidden",
@@ -134,6 +137,8 @@ it.each(["missed", "wrong_load"] as const)("counts one %s across expanding inven
   });
 });
 
+const fresh = (id:string) => ({id,relation:"new",prior:null});
+const continued = {id:"r1",relation:"continue",prior:"r1"};
 const change = { kind: "change", source: "s0", quote: "更新Makefile" };
 const verify = { kind: "verify", source: "s0", quote: "執行驗證" };
 it.each(["implement the requested change", "carry out the requested change", "完成這次要求的修改"].flatMap(basis => [
@@ -158,8 +163,8 @@ it.each(["implement the requested change", "carry out the requested change", "�
     if (r.purpose === "evaluate") {
       inventories.push(equivalents.map(c => c.label));
       const groups = [
-        { ...reason, basis: r.candidates.length === 1 ? basis : reason.basis, mode: "required", ids, need: change },
-        ...r.candidates.filter(c => !ids.includes(c.id)).map(c => ({ ...reason, need: null, mode: "forbidden", ids: [c.id] })),
+        { ...reason, basis: r.candidates.length === 1 ? basis : reason.basis, mode: "required", ids, need: change, requirement:r.history ? continued : fresh("r1") },
+        ...r.candidates.filter(c => !ids.includes(c.id)).map(c => ({ ...reason, need: null, requirement:null, mode: "forbidden", ids: [c.id] })),
       ];
       return { ...receipt, answer: { ...reason, purpose: r.purpose, outcome: "classified", groups } };
     }
@@ -194,11 +199,11 @@ it.each(["intersection", "different need"])("keeps independent requirements for 
     const required = r.candidates.filter(c => c.description === "local a" ||
       (first && variant === "intersection" && c.description === "local x") || c.description.startsWith("Implement"));
     const groups = [
-      // Same source and explanation. Only the quoted requirement differs.
-      { ...reason, mode: "required", ids: required.map(c => c.id), need: first ? verify : change },
+      // Same source and explanation. The evaluator distinguishes the requirements.
+      { ...reason, mode: "required", ids: required.map(c => c.id), need: first ? verify : change, requirement:fresh(first ? "r1" : "r2") },
       ...(!first && variant === "different need"
-        ? [{ ...reason, mode: "required", ids: required.slice(0, 1).map(c => c.id), need: verify }] : []),
-      ...r.candidates.filter(c => !required.includes(c)).map(c => ({ ...reason, need: null, mode: "forbidden", ids: [c.id] })),
+        ? [{ ...reason, mode: "required", ids: required.slice(0, 1).map(c => c.id), need: verify, requirement:continued }] : []),
+      ...r.candidates.filter(c => !required.includes(c)).map(c => ({ ...reason, need: null, requirement:null, mode: "forbidden", ids: [c.id] })),
     ];
     const selected = r.candidates.filter(c => c.description.startsWith("Implement") || c.description === "local x");
     const answer = r.purpose === "evaluate"

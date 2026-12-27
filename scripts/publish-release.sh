@@ -105,6 +105,8 @@ if [[ "$package" == agent-lyceum ]]; then
   notes="## Breaking changes — npm agent-lyceum@$version · Skill $skill
 Verified source commit: $verified
 
+Start with a fresh v1 workspace. Optional settings and custom personas belong in ~/.config/agent-lyceum/ (AGENT_LYCEUM_CONFIG_HOME). Runs, Eval and Memory persist in ~/.local/share/agent-lyceum/ (AGENT_LYCEUM_DATA_HOME). These roots must not overlap. History, search and resume use v1 records only. Leave older directories untouched.
+
 The public CLI retains help, version and Skill management. Use the Lyceum Skill in Codex or Claude Code for former commands including init, project, run, resume, status, review, call, eval and tidy. Update external settings, scripts and automation that invoke those commands.
 
 - Install: npx agent-lyceum@$version skill install

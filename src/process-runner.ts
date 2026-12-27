@@ -11,8 +11,8 @@ export interface RunnerOptions {
   /** Seconds before the process tree is stopped; exactly 0 = no time limit (only `signal` stops it). */
   timeoutSec: number;
   signal?: AbortSignal;
-  /** Reserved invocation directory. Raw runtime streams stay in memory. */
-  logDir: string;
+  /** Reserved invocation directory, or null for in-memory capability probes. */
+  logDir: string | null;
   /** How long a stopping process gets between SIGTERM and SIGKILL. Default 5000. */
   killGraceMs?: number;
   /** How long to wait for output pipes to close after the process is gone or killed, before giving up on them. Default 1000. */
@@ -162,7 +162,7 @@ export function runInvocation(inv: Invocation, opts: RunnerOptions): Promise<Wak
   if (opts.signal?.aborted) return Promise.resolve(cancelled);
 
   return new Promise((resolve) => {
-    fs.mkdirSync(opts.logDir, { recursive: true });
+    if (opts.logDir !== null) fs.mkdirSync(opts.logDir, { recursive: true });
     const child = spawn(inv.cmd, inv.args, { cwd: inv.cwd, env: inv.env, stdio: ["pipe", "pipe", "pipe"], detached: process.platform !== "win32" });
     if (child.pid !== undefined) register(child.pid);
     const stdoutTail = new Tail();

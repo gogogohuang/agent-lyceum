@@ -98,6 +98,13 @@ function fixture(text = document()) {
   };
 }
 
+function ground(r: SemanticRequest, required: boolean) {
+  return required ? {
+    need: {kind:"change",source:"s0",quote:r.sources[0]!.text},
+    requirement: {id:"r1",relation:"new",prior:null},
+  } : {need:null,requirement:null};
+}
+
 it("sends only original evidence to independent calls", async () => {
   const { options, task } = fixture();
   transport.mockImplementation(async (_: SemanticRequest) => {
@@ -125,7 +132,7 @@ it("holds raw evidence fixed across wrong intent, wrong selection and omissions 
       const base = { basis: r.purpose === "evaluate" ? "hidden evaluation" : "private selection", cites: ["s0"] };
       const groups = r.candidates.map((c) => ({
         ...base,
-        need: null,
+        ...ground(r, c.description.startsWith("Implement")),
         mode: c.description.startsWith("Implement") ? "required" : "forbidden",
         ids: [c.id],
       }));
@@ -196,7 +203,7 @@ it.each([
     const answer = r.purpose === "evaluate"
       ? { ...base, outcome: ids.length ? "classified" : "no_match",
           groups: ids.length ? r.candidates.map((c) => ({
-            basis: base.basis, cites: base.cites, mode: ids.includes(c.id) ? "required" : "forbidden", ids: [c.id], need: null,
+            basis: base.basis, cites: base.cites, mode: ids.includes(c.id) ? "required" : "forbidden", ids: [c.id], ...ground(r, c.description.startsWith("Implement")),
           })) : [] }
       : { ...base, outcome: ids.length && !omit ? "selected" : "no_match", selected: omit ? [] : ids, deferred: [] };
     return { callId: "s2-" + requests.length, model: "gpt-6.3-astra", usage: null, answer };
@@ -229,7 +236,7 @@ function polluted(r: SemanticRequest, tag: string) {
           outcome: "classified",
           groups: r.candidates.map((c) => ({
             ...base,
-            need: null,
+            ...ground(r, c.description.startsWith("Implement")),
             mode: ids.includes(c.id) ? "required" : "forbidden",
             ids: [c.id],
           })),

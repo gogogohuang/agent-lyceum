@@ -390,6 +390,7 @@ export async function semanticRuntimeSkills(
   },
   units: readonly Omit<SemanticSnapshot, "candidates">[],
   invoke: SemanticInvoker,
+  prior: Parameters<typeof prepareSemanticMethods>[6] = [],
 ) {
   const notes: string[] = [];
   const sources: CallSource[] = [];
@@ -397,6 +398,7 @@ export async function semanticRuntimeSkills(
   // observe caller mutations to an earlier decision's sources or grants.
   input = structuredClone(input);
   units = structuredClone(units);
+  prior = structuredClone(prior);
   const { runtime, role, explicit = [], gate = {} } = input;
   const first = units[0];
   if (
@@ -416,12 +418,13 @@ export async function semanticRuntimeSkills(
       roots: [],
       notes: ["invalid semantic wake"],
       results: [],
+      plans: [],
       stages: [],
     };
   }
   const own = runtime === "codex" ? ".agents" : ".claude";
   const other = own === ".agents" ? ".claude" : ".agents";
-  const { results, stages, roots, chosen } = await prepareSemanticMethods(
+  const { results, plans, stages, roots, chosen } = await prepareSemanticMethods(
     units,
     invoke,
     (stage) => {
@@ -463,6 +466,7 @@ export async function semanticRuntimeSkills(
     explicit,
     gate,
     notes,
+    prior,
   );
 
   const bodies = new Set(input.injectedTexts?.map(bodyOf).filter(Boolean));
@@ -526,5 +530,5 @@ export async function semanticRuntimeSkills(
   }
   for (const name of explicit)
     if (!delivered.has(name) && !input.loaded.has(name)) notes.push("required skill unavailable: " + name);
-  return { sources, roots, notes, results, stages };
+  return { sources, roots, notes, results, plans, stages };
 }
