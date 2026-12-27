@@ -558,3 +558,36 @@ it("keeps verified distinct requirements separate across disjoint methods", asyn
     expect(score(listed)).toEqual([2, 2, {}]);
   }
 });
+
+it.each<[string, Need]>([
+  ["overlapping citation", { ...needs.change, quote: "src/build.ts" }],
+  ["missing citation", null],
+])("does not report a miss when the original method may satisfy its replacement (%s)", async (_name, weak) => {
+  // Either inventory may carry the weaker evidence. score() also reverses the plan order.
+  for (const [before, after] of [[needs.change, weak], [weak, needs.change]] as const)
+    for (const basis of [["same", "same"], ["one", "another"]]) {
+      // c0 is required first, then only optional once c2 is required.
+      const plans = await expansion([[["c0"], before]], [[["c2"], after]], basis);
+      const original = score(plans, "implementation");
+      expect(original).toEqual([0, 0, expect.any(Object)]);
+      expect(original[2]).not.toEqual({});
+      // Delivering the replacement settles it, and delivering nothing is still one miss.
+      expect(score(plans, "extra")).toEqual([0, 1, expect.any(Object)]);
+      expect(score(plans)).toEqual([1, 1, expect.any(Object)]);
+    }
+});
+
+it("still reports a missed replacement when the original obligation is verifiably separate", async () => {
+  const { change, test } = needs;
+  for (const basis of [["same", "same"], ["one", "another"]]) {
+    for (const [before, after] of [[change, test], [test, change]] as const) {
+      const distinct = await expansion([[["c0"], before]], [[["c2"], after]], basis);
+      expect(score(distinct, "implementation")).toEqual([1, 2, {}]);
+    }
+    // Restating c0 exactly accounts for the original, so its delivery cannot excuse c2.
+    for (const weak of [{ ...change, quote: "src/build.ts" }, null]) {
+      const restated = await expansion([[["c0"], change]], [[["c0"], change], [["c2"], weak]], basis);
+      expect(score(restated, "implementation")).toEqual([1, 2, {}]);
+    }
+  }
+});

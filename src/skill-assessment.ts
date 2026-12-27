@@ -493,6 +493,7 @@ export function dailySkills(records: RecordSet[], groupTasks?: typeof groupInten
   }
   const extended = new Set<Finding>();
   const unresolved = new Map<Finding, string>();
+  const alternatives = new Map<Finding, Set<Finding>>();
   const conflicts: Finding[] = [];
   function reconcile(small: Inventory, large: Inventory) {
     const open = new Set(large.obligations);
@@ -521,8 +522,15 @@ export function dailySkills(records: RecordSet[], groupTasks?: typeof groupInten
       if (s.finding.mode !== "required") continue;
       const rivals = [...open].filter(l => l.finding.mode === "required" &&
         !distinctNeeds(s.need, l.need));
-      if (rivals.length) unresolved.set(s.finding,
-        !s.need || rivals.some(l => !l.need) ? "missing requirement evidence" : "requirement identity unconfirmed");
+      if (rivals.length) {
+        unresolved.set(s.finding,
+          !s.need || rivals.some(l => !l.need) ? "missing requirement evidence" : "requirement identity unconfirmed");
+        if (s.finding.result === "satisfied") {
+          const targets = alternatives.get(s.finding) ?? new Set<Finding>();
+          for (const l of rivals) if (l.finding.result === "missed") targets.add(l.finding);
+          alternatives.set(s.finding, targets);
+        }
+      }
     }
   }
   const seen = new Map<string, Inventory[]>();
@@ -563,6 +571,11 @@ export function dailySkills(records: RecordSet[], groupTasks?: typeof groupInten
     if (members) members.push(finding);
     else components.set(root(finding), [finding]);
   }
+  const explained = new Map<Finding, string>();
+  for (const [source, targets] of alternatives) {
+    if (extended.has(source)) continue;
+    for (const target of targets) explained.set(root(target), unresolved.get(source)!);
+  }
   const duplicates = new Set<Finding>();
   for (const members of components.values()) {
     const best = members.reduce((a, b) => priority[b.result] > priority[a.result] ||
@@ -573,7 +586,8 @@ export function dailySkills(records: RecordSet[], groupTasks?: typeof groupInten
     // Stages without evidence must not bridge different verified needs.
     const needs = new Set(members.flatMap(f => verified.get(f) ?? []));
     const reason = open ? unresolved.get(open)
-      : needs.size > 1 || members.some(f => conflicts.includes(f)) ? "conflicting requirement evidence" : undefined;
+      : needs.size > 1 || members.some(f => conflicts.includes(f)) ? "conflicting requirement evidence"
+      : best.result === "missed" ? explained.get(root(best)) : undefined;
     if (reason && best.result !== "unknown") Object.assign(best, { result: "unknown", reasons: [reason] });
   }
   for (const item of cases) {
