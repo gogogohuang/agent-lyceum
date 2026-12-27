@@ -5290,5 +5290,231 @@
         "gap": "缺同版實包 resume 成功回執與 status 原 ID 核對。"
       }
     ]
+  },
+  "intentFollowup": {
+    "revision": "eea37ac",
+    "base": "6b3d8b5",
+    "checks": [
+      {
+        "id": "322870fe",
+        "command": "6b3d8b5 獨審回執 2/2",
+        "result": "changes_requested。B1–3、B5、N1、N2 及型別通過。B4 隔離成員留下 coverage/x.json 後，單人取消、平行失敗或取消均無法重做。兩次額度已用完，後續修正未審。",
+        "environment": "darwin-arm64，Node 22.23.4，Vitest 4.1.12，Vite 8.4.1 代 8.4.2，模擬 invoker"
+      },
+      {
+        "id": "95f90428",
+        "command": "pnpm exec vitest run test/intent-{integration,lifecycle,recovery}.test.ts --reporter=verbose",
+        "result": "c5c9fa7 修前 B4 四紅，修後 59/59 含新增九案。真 Git、runTeam。src/run-session.ts 與 test/intent-integration.test.ts 至 eea37ac 無差異。較廣一輪 150/155，solo-commit-block 五案缺 tsx，不疊計。",
+        "environment": "darwin-arm64，Node 22.23.4，Vitest 4.1.12，Vite 8.4.1 代 8.4.2，模擬 invoker"
+      },
+      {
+        "id": "f7b85ea6",
+        "command": "node_modules/.bin/tsx --version",
+        "result": "c5c9fa7 同樹補 tsx 4.23.15，版本輸出後 IPC listen EPERM，exit 1。未重跑 test/solo-commit-block.test.ts，五個 CLI 案仍未知。",
+        "environment": "darwin-arm64，Node 22.23.4，Vitest 4.1.12，Vite 8.4.1 代 8.4.2，模擬 invoker"
+      },
+      {
+        "id": "b71da6bc",
+        "command": "pnpm exec vitest run test/intent-custom.test.ts",
+        "result": "996bb72 兩等效本端候選順序 a,b,freeze,selected,a,b。低預算選中 b 但未送達。修前 4 過 1 敗。",
+        "environment": "darwin-arm64，Node 22.23.4，Vitest 4.1.12，Vite 8.4.1 代 8.4.2，模擬 invoker"
+      },
+      {
+        "id": "4f036b19",
+        "command": "pnpm exec vitest run test/intent-custom.test.ts",
+        "result": "eea37ac 5/5。freeze,selected,a,b。預算 100000 送兩份，首份 bytes+2 只送 a，刪選 b 只讀 a。擴至 test/intent-{custom,expectation,query}.test.ts test/skill-assessment.test.ts test/runtime-skills.test.ts 為 136/136。更廣一輪 239 過 5 敗，盲測待同步。各輪不相加。",
+        "environment": "darwin-arm64，Node 22.23.4，Vitest 4.1.12，Vite 8.4.1 代 8.4.2，模擬 invoker"
+      }
+    ],
+    "cases": [
+      {
+        "ref": "#427 AC54",
+        "id": "#427 AC54.5",
+        "basis": "c5c9fa7 失敗輸出留在隔離樹，成功才核對未提交與提交差異。測試對照整合事件與主樹，coverage/x.json 未入庫。",
+        "checks": [
+          "322870fe",
+          "95f90428"
+        ],
+        "gap": "缺同版 Checkpoint 版本、驗證索引與 Git 全量對帳。"
+      },
+      {
+        "ref": "#427 AC55",
+        "id": "#427 AC55.1",
+        "basis": "c5c9fa7 單一隔離成員取消後同 Run 兩次 resume，原實例同目錄讀回 draft。",
+        "checks": [
+          "322870fe",
+          "95f90428"
+        ],
+        "gap": "未證實機輪替與新舊 Session 關聯。"
+      },
+      {
+        "ref": "#427 AC55",
+        "id": "#427 AC55.3",
+        "basis": "c5c9fa7 清理例外限原可寫實例、相同有序訊息及同一或已 abandoned 的原 claim。仍核授權，Solo 越界仍拒絕。",
+        "checks": [
+          "322870fe",
+          "95f90428"
+        ],
+        "gap": "缺跨實例與過期交接實機負例。"
+      },
+      {
+        "ref": "#427 AC55",
+        "id": "#427 AC55.4",
+        "basis": "6b3d8b5 二審揭露取消與失敗後無法重做。c5c9fa7 保留草稿，清理後僅整合 src/result.ts，同伴執行、回覆、整合各一次。未確認逾時三輪只叫用一次，零整合。",
+        "checks": [
+          "322870fe",
+          "95f90428",
+          "f7b85ea6"
+        ],
+        "gap": "未驗真實外部操作與 128 KiB 原版恢復，五個 Solo CLI 對照仍受 IPC 阻擋。"
+      },
+      {
+        "ref": "#427 AC55",
+        "id": "#427 AC55.6",
+        "basis": "c5c9fa7 平行失敗後同伴 Makefile 僅整合一次。另案未清理即回報成功，整合阻擋一次、通知一次。",
+        "checks": [
+          "322870fe",
+          "95f90428"
+        ],
+        "gap": "兩案分開，缺並行寫入時的實機交接核對與阻擋說明。"
+      },
+      {
+        "ref": "#427 AC57",
+        "id": "#427 AC57.2",
+        "basis": "996bb72 正文讀取早於預期凍結。eea37ac 改為選後讀，低預算下讀取與實送仍不同。去重後可信本端 sourceIdentity 僅綁 runtime/scope/name，version 為 null。實送核對唯一 skill_plan 版本及渲染摘要。",
+        "checks": [
+          "b71da6bc",
+          "4f036b19"
+        ],
+        "gap": "無釘選的單獨後讀不能證實必要正文已送。缺輪替前後用量、重載及失效殘留的實機對照。"
+      },
+      {
+        "ref": "#427 AC57",
+        "id": "#427 AC57.3",
+        "basis": "c5c9fa7 依整合檔案、呼叫及回信次數分辨原成員重試與同伴重工，未清理的輸出仍遭阻擋。",
+        "checks": [
+          "322870fe",
+          "95f90428"
+        ],
+        "gap": "缺最終 diff、逐條 AC 與交接品質的同版 Eval 對帳。"
+      },
+      {
+        "ref": "#427 AC57",
+        "id": "#427 AC57.5",
+        "basis": "eea37ac test/intent-custom.test.ts 缺少或重複釘選、缺實送摘要、版本不符均為 unknown。",
+        "checks": [
+          "4f036b19"
+        ],
+        "gap": "缺 worker 外唯讀查詢及按事件去重後的分母、覆蓋率與原因。"
+      },
+      {
+        "ref": "#427 AC58",
+        "id": "#427 AC58.2",
+        "basis": "c5c9fa7 同角色 p0、p1 平行，原成員重試未重派同伴。",
+        "checks": [
+          "322870fe",
+          "95f90428"
+        ],
+        "gap": "Codex 缺同版階段轉換、單端輪替與 Session 關聯證據。共用模擬只計一次。"
+      },
+      {
+        "ref": "#427 AC58",
+        "id": "#427 AC58.3",
+        "basis": "c5c9fa7 平行取消後續原 Run，原樹草稿可讀，清理後核對兩筆整合檔案。",
+        "checks": [
+          "322870fe",
+          "95f90428"
+        ],
+        "gap": "Codex 缺同版雙向切換再切回、重啟與交接版本證據。共用模擬只計一次。"
+      },
+      {
+        "ref": "#427 AC58",
+        "id": "#427 AC58.4",
+        "basis": "c5c9fa7 同 claim 重試共五次叫用。明確無外部影響的平行逾時可重做，未確認者停止重放。",
+        "checks": [
+          "322870fe",
+          "95f90428"
+        ],
+        "gap": "Codex 缺同版缺測、壓縮、損毀下的輪替及恢復決策證據。共用模擬只計一次。"
+      },
+      {
+        "ref": "#427 AC58",
+        "id": "#427 AC58.5",
+        "basis": "eea37ac 合成注入禁載來源為 wrong_load，來源版本不符為 unknown。",
+        "checks": [
+          "4f036b19"
+        ],
+        "gap": "Codex 缺同版失效 Skill、漏限及重複工作的完整注入辨識證據。共用模擬只計一次。"
+      },
+      {
+        "ref": "#427 AC58",
+        "id": "#427 AC58.8",
+        "basis": "c5c9fa7 同角色 p0、p1 平行，原成員重試未重派同伴。",
+        "checks": [
+          "322870fe",
+          "95f90428"
+        ],
+        "gap": "Claude Code 缺同版階段轉換、單端輪替與 Session 關聯證據。共用模擬只計一次。"
+      },
+      {
+        "ref": "#427 AC58",
+        "id": "#427 AC58.9",
+        "basis": "c5c9fa7 平行取消後續原 Run，原樹草稿可讀，清理後核對兩筆整合檔案。",
+        "checks": [
+          "322870fe",
+          "95f90428"
+        ],
+        "gap": "Claude Code 缺同版雙向切換再切回、重啟與交接版本證據。共用模擬只計一次。"
+      },
+      {
+        "ref": "#427 AC58",
+        "id": "#427 AC58.10",
+        "basis": "c5c9fa7 同 claim 重試共五次叫用。明確無外部影響的平行逾時可重做，未確認者停止重放。",
+        "checks": [
+          "322870fe",
+          "95f90428"
+        ],
+        "gap": "Claude Code 缺同版缺測、壓縮、損毀下的輪替及恢復決策證據。共用模擬只計一次。"
+      },
+      {
+        "ref": "#427 AC58",
+        "id": "#427 AC58.11",
+        "basis": "eea37ac 合成注入禁載來源為 wrong_load，來源版本不符為 unknown。",
+        "checks": [
+          "4f036b19"
+        ],
+        "gap": "Claude Code 缺同版失效 Skill、漏限及重複工作的完整注入辨識證據。共用模擬只計一次。"
+      },
+      {
+        "ref": "#433 AC2",
+        "id": "#433 AC2.2",
+        "basis": "c5c9fa7 平行失敗連兩次 agent_failed，清理成功才 done。",
+        "checks": [
+          "322870fe",
+          "95f90428"
+        ],
+        "gap": "缺背景 CLI 失敗回執及狀態回查。"
+      },
+      {
+        "ref": "#433 AC2",
+        "id": "#433 AC2.4",
+        "basis": "c5c9fa7 單成員及平行取消各兩次 cancelled，續作成功才 done。",
+        "checks": [
+          "322870fe",
+          "95f90428"
+        ],
+        "gap": "缺背景 CLI 取消回執與父行程退出對照。"
+      },
+      {
+        "ref": "#433 AC3",
+        "id": "#433 AC3.3",
+        "basis": "c5c9fa7 runTeam 兩次從原 runDir 載入狀態續作至 done。",
+        "checks": [
+          "322870fe",
+          "95f90428"
+        ],
+        "gap": "缺同版實包 resume 回執與 status 原 ID 比對。"
+      }
+    ]
   }
 }

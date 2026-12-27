@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -5,7 +6,7 @@ import type { Invoker } from "../src/adapters/types.js";
 import { runTeam } from "../src/dispatcher.js";
 import { prepareTask } from "../src/task.js";
 import { outboxDir } from "../src/policy.js";
-import { readContextCalls, skillVersion } from "../src/context-calls.js";
+import { readContextCalls } from "../src/context-calls.js";
 import * as runtime from "../src/intent-runtime.js";
 import { assessSkills } from "../src/skill-assessment.js";
 import * as evaluation from "../src/intent-expectation.js";
@@ -554,7 +555,8 @@ it.each(["unversioned", "primary", "alternative", "early", "lookup"] as const)(
         { name: "sql", state: "unconfirmed" },
       ],
     });
-    const versions = new Map<string, string | null>();
+    const digest = (text: string) => createHash("sha256").update(text).digest("hex");
+    const fixtures = new Map<string, string>();
     for (const name of ["guide-a", "guide-b", "diagnose"]) {
       const file = path.join(env.root, ".agents/skills", name, "SKILL.md");
       const text = [
@@ -567,7 +569,7 @@ it.each(["unversioned", "primary", "alternative", "early", "lookup"] as const)(
         "method-" + name,
       ].join("\n");
       write(file, text);
-      versions.set(name, skillVersion({ file, text, truncated: false }));
+      fixtures.set(name, text);
     }
     if (mode === "unversioned")
       vi.spyOn(evaluation, "freezeIntentExpectation").mockImplementation(
@@ -575,8 +577,13 @@ it.each(["unversioned", "primary", "alternative", "early", "lookup"] as const)(
           freeze({
             ...input,
             candidates: input.candidates.map((c) =>
-              versions.has(c.name)
-                ? { ...c, version: null, authorized: c.name === "diagnose" ? null : c.authorized }
+              fixtures.has(c.name)
+                ? {
+                    ...c,
+                    version: null,
+                    sourceIdentity: undefined,
+                    authorized: c.name === "diagnose" ? null : c.authorized,
+                  }
                 : c,
             ),
           }),
@@ -597,8 +604,46 @@ it.each(["unversioned", "primary", "alternative", "early", "lookup"] as const)(
     expect(f.prompts[0]?.includes("method-diagnose")).toBe(mode === "early");
     const row = f.read()[0]!;
     const t = row.skill_tasks![0]!;
+    expect(t.plan.intent?.runtime).toBe("codex");
+    const selected = mode === "alternative" ? "guide-b" : "guide-a";
+    for (const [name, text] of fixtures) {
+      const candidates = t.plan.intent!.candidates.filter(c => c.name === name);
+      expect(candidates).toHaveLength(1);
+      const candidate = candidates[0]!;
+      expect(candidate).toMatchObject({
+        scope: "host",
+        version: null,
+        authorized: mode === "unversioned" && name === "diagnose" ? null : true,
+      });
+      if (mode === "unversioned") {
+        expect(candidate.sourceIdentity).toBeUndefined();
+      } else {
+        expect(candidate.sourceIdentity).toMatch(/^[a-f0-9]{64}$/);
+        expect(candidate.sourceIdentity).toBe(digest(JSON.stringify(["codex", "host", name])));
+      }
+
+      const id = "skill:" + name;
+      const pins = row.skill_plan!.filter(p => p.id === id);
+      const rendered = f.prompts[0]!.match(/<skill name="[^"]+"[^>]*>[\s\S]*?<\/skill>/g)
+        ?.filter(block => block.startsWith(`<skill name="${name}" `)) ?? [];
+      if (name !== selected && !(mode === "early" && name === "diagnose")) {
+        expect(pins).toHaveLength(0);
+        expect(rendered).toHaveLength(0);
+        continue;
+      }
+      expect(rendered).toHaveLength(1);
+      expect(rendered[0]).toContain(`>\n${text}\n</skill>`);
+      const version = digest(text);
+      const hash = digest(rendered[0]!);
+      expect(pins).toEqual([{ id, scope: "host", version, rendered_sha256: hash }]);
+      expect(row.sources.filter(s => s.id === id)).toEqual([
+        expect.objectContaining({
+          kind: "skill", scope: "host", selected: true, sent: "full", version, sent_sha256: hash,
+        }),
+      ]);
+    }
     if (mode === "unversioned") {
-      for (const name of versions.keys())
+      for (const name of fixtures.keys())
         expect(t.assessment).toContainEqual(
           expect.objectContaining({
             ids: ["skill:" + name],
@@ -608,16 +653,12 @@ it.each(["unversioned", "primary", "alternative", "early", "lookup"] as const)(
           }),
         );
     } else {
-      for (const [name, version] of versions)
-        expect(t.plan.intent?.candidates.find(c => c.name === name)).toMatchObject({
-          scope: "host", authorized: true, version: name === "diagnose" ? null : version,
-        });
       const frozen = JSON.stringify(t.plan);
       const id = "skill:diagnose";
       const check = () => assessSkills(row, t.plan, { closed: true, through: 2 })
         .find(g => g.ids.includes(id))?.result;
       if (mode === "lookup") {
-        const source = { id, kind: "skill", scope: "host", version: versions.get("diagnose")!,
+        const source = { id, kind: "skill", scope: "host", version: digest(fixtures.get("diagnose")!),
           returned: "full" as const, authorized: true };
         const event = { item: null, thread: null, turn: 1, tool: null, started: 1, completed: 2,
           state: "resolved" as const, next_request: "unknown" as const, sources: [source] };
@@ -634,7 +675,7 @@ it.each(["unversioned", "primary", "alternative", "early", "lookup"] as const)(
       }
       if (mode === "early") {
         const sent = row.sources.find(s => s.id === id)!;
-        expect(sent.version).toBe(versions.get("diagnose"));
+        expect(sent.version).toBe(digest(fixtures.get("diagnose")!));
         expect(check()).toBe("wrong_load");
         const changed = structuredClone(t.plan);
         const candidate = changed.intent!.candidates.find(c => c.name === "diagnose")!;
@@ -648,17 +689,19 @@ it.each(["unversioned", "primary", "alternative", "early", "lookup"] as const)(
         changed.intent!.candidates.push({ ...candidate });
         expect(recheck()).toBe("unknown");
         changed.intent!.candidates.pop();
-        changed.groups.find(g => g.ids.includes(id))!.mode = "required";
-        expect(recheck()).toBe("unknown");
-        const digest = sent.sent_sha256;
+        const sentDigest = sent.sent_sha256;
         sent.sent_sha256 = null;
         expect(check()).toBe("unknown");
-        sent.sent_sha256 = digest;
+        sent.sent_sha256 = sentDigest;
         sent.scope = "config";
         expect(check()).toBe("unknown");
         sent.scope = "host";
+        const sentVersion = sent.version;
         sent.version = null;
         expect(check()).toBe("unknown");
+        sent.version = sentVersion;
+        changed.groups.find(g => g.ids.includes(id))!.mode = "required";
+        expect(recheck()).toBe("unknown");
       }
       expect(JSON.stringify(t.plan)).toBe(frozen);
       expect(t.assessment).toContainEqual(

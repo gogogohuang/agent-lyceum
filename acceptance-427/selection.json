@@ -5541,5 +5541,296 @@
         "gap": "待雙端自然語言追加需求與原 Run ID 對照。"
       }
     ]
+  },
+  "intentFollowup": {
+    "revision": "eea37ac",
+    "base": "6b3d8b5",
+    "checks": [
+      {
+        "id": "review",
+        "command": "322870fe 獨審回執",
+        "result": "6b3d8b5 第 2/2 次 changes_requested。B1–3、B5、N1、N2、型別過。B4 單人取消、平行失敗或取消殘留 coverage/x.json，無法重做。",
+        "environment": "已達審查上限，後續修正未審。"
+      },
+      {
+        "id": "retry",
+        "command": "pnpm exec vitest run test/intent-{integration,lifecycle,recovery}.test.ts",
+        "result": "95f90428 c5c9fa7 修前 4 紅，修後 59/59，含新增 9 案。兩次 resume 保留 draft，清理後才整合，同伴一次，未清理擋一次，未確認 timeout 不重放。",
+        "environment": "darwin-arm64 Node 22.23.4 Vitest 4.1.12，離線 Vite 8.4.1 代 8.4.2，模擬 invoker。交接批次重疊，不相加。"
+      },
+      {
+        "id": "cli",
+        "command": "tsx --version",
+        "result": "擴大批次 150/155，缺 tsx。f7b85ea6 補 tsx 4.23.15 後 IPC EPERM，solo-commit-block 五案未驗。",
+        "environment": "B4 驗證環境限制，未繞過 IPC。"
+      },
+      {
+        "id": "order",
+        "command": "pnpm exec vitest run test/intent-custom.test.ts",
+        "result": "b71da6bc 996bb72 選前已讀兩份正文。4f036b19 eea37ac 由 4 過 1 敗至 5 過，a,b,freeze,selected,a,b 變 freeze,selected,a,b。預算 100000 送兩份，首份 bytes + 2 仍讀兩份但只送 a，刪選 b 則只讀 a，三次預期快照相同。",
+        "environment": "darwin-arm64 Node 22.23.4 Vitest 4.1.12，離線 Vite 8.4.1 代 8.4.2，模擬 invoker。交接批次重疊，不相加。"
+      },
+      {
+        "id": "assessment",
+        "command": "pnpm exec vitest run test/intent-{custom,expectation,query}.test.ts test/skill-assessment.test.ts test/runtime-skills.test.ts",
+        "result": "4f036b19 eea37ac 定向 136/136。較廣批次 239 過 5 敗，盲測待同步，未取得完整回歸。",
+        "environment": "darwin-arm64 Node 22.23.4 Vitest 4.1.12，離線 Vite 8.4.1 代 8.4.2，模擬 invoker。交接批次重疊，不相加。"
+      }
+    ],
+    "cases": [
+      {
+        "ref": "#427 AC2",
+        "id": "#427 AC2.3",
+        "basis": "6b3d8b5 二審 B4 退回。c5c9fa7 src/run-session.ts、test/intent-integration.test.ts 隔離成員以同一實例、同序訊息及相同或已放棄的 claim 接續清理，草稿跨兩次恢復保留。",
+        "checks": [
+          "review",
+          "retry"
+        ],
+        "gap": "待實機平行交接與續作範圍對照。"
+      },
+      {
+        "ref": "#427 AC2",
+        "id": "#427 AC2.4",
+        "basis": "6b3d8b5 二審 B4 退回。c5c9fa7 src/run-session.ts、test/intent-integration.test.ts 失敗輸出留在隔離樹，成功後先核對差異，coverage/x.json 未進主樹。",
+        "checks": [
+          "review",
+          "retry",
+          "cli"
+        ],
+        "gap": "待實際交付差異及 Solo CLI 五案。"
+      },
+      {
+        "ref": "#427 AC3",
+        "id": "#427 AC3.3",
+        "basis": "6b3d8b5 二審 B4 退回。c5c9fa7 src/run-session.ts、test/intent-integration.test.ts 回報成功仍未清理的輸出在整合時被擋，Solo lead 保留範圍檢查。",
+        "checks": [
+          "review",
+          "retry",
+          "cli"
+        ],
+        "gap": "待 Solo CLI 五案與最終交付核對。"
+      },
+      {
+        "ref": "#427 AC3",
+        "id": "#427 AC3.5",
+        "basis": "6b3d8b5 二審 B4 退回。c5c9fa7 src/run-session.ts、test/intent-integration.test.ts 原實例修正後重新核對才整合，未確認的 timeout 不重放。",
+        "checks": [
+          "review",
+          "retry"
+        ],
+        "gap": "修正未經獨審，既有兩次額度已用完。"
+      },
+      {
+        "ref": "#427 AC5",
+        "id": "#427 AC5.3",
+        "basis": "6b3d8b5 二審 B4 退回。c5c9fa7 src/run-session.ts、test/intent-integration.test.ts 平行重做時同伴只執行一次，原成員沿用自己的工作樹。",
+        "checks": [
+          "review",
+          "retry"
+        ],
+        "gap": "待該 Host 容量足時的同角色實例與工作樹重疊時序。"
+      },
+      {
+        "ref": "#427 AC5",
+        "id": "#427 AC5.9",
+        "basis": "6b3d8b5 二審 B4 退回。c5c9fa7 src/run-session.ts、test/intent-integration.test.ts 平行重做時同伴只執行一次，原成員沿用自己的工作樹。",
+        "checks": [
+          "review",
+          "retry"
+        ],
+        "gap": "待該 Host 容量足時的同角色實例與工作樹重疊時序。"
+      },
+      {
+        "ref": "#427 AC48",
+        "id": "#427 AC48.1",
+        "basis": "eea37ac src/intent-runtime.ts、src/intent-expectation.ts 對去重後可信本端描述在選前建立 sourceIdentity，僅識別 runtime、scope、name，候選 version 為 null。",
+        "checks": [
+          "order",
+          "assessment"
+        ],
+        "gap": "需雙端逐案核對角色、來源、適用時點與規則版本。"
+      },
+      {
+        "ref": "#427 AC48",
+        "id": "#427 AC48.4",
+        "basis": "eea37ac test/intent-custom.test.ts 確認能力與未確認能力分別核實實送及暫緩期間的後讀。",
+        "checks": [
+          "order",
+          "assessment"
+        ],
+        "gap": "待補盲測五敗與各標註類別實機對照。"
+      },
+      {
+        "ref": "#427 AC48",
+        "id": "#427 AC48.5",
+        "basis": "eea37ac src/intent-runtime.ts、src/intent-expectation.ts 對去重後可信本端描述在選前建立 sourceIdentity，僅識別 runtime、scope、name，候選 version 為 null。",
+        "checks": [
+          "order",
+          "assessment"
+        ],
+        "gap": "需雙端逐案核對角色、來源、適用時點與規則版本。"
+      },
+      {
+        "ref": "#427 AC48",
+        "id": "#427 AC48.6",
+        "basis": "eea37ac test/intent-custom.test.ts 兩等效候選共用 required 群組，低預算與刪選均只送 a，預期仍含 a、b。",
+        "checks": [
+          "order",
+          "assessment"
+        ],
+        "gap": "待核等效替代的完整判定、零匹配及盲測差異。"
+      },
+      {
+        "ref": "#427 AC49",
+        "id": "#427 AC49.1",
+        "basis": "eea37ac test/intent-custom.test.ts 改預算或刪選 b 仍只有一種預期快照，先 freeze 後 selected。",
+        "checks": [
+          "order",
+          "assessment"
+        ],
+        "gap": "較廣盲測五敗待同步，未證所有固定輸入。"
+      },
+      {
+        "ref": "#427 AC49",
+        "id": "#427 AC49.2",
+        "basis": "eea37ac test/intent-custom.test.ts 未選 b 仍在必載等效群組中，不能以未送 b 單獨判漏載。",
+        "checks": [
+          "order",
+          "assessment"
+        ],
+        "gap": "仍需唯一必載未選反例，移除送達紀錄僅驗缺送。"
+      },
+      {
+        "ref": "#427 AC49",
+        "id": "#427 AC49.4",
+        "basis": "eea37ac src/skill-assessment.ts、test/intent-custom.test.ts 未確認能力時注入授權時窗內完整後讀為 wrong_load，未授權為 unknown。",
+        "checks": [
+          "assessment"
+        ],
+        "gap": "待驗跨階段合理暫緩與晚補載不抵銷早期誤載。"
+      },
+      {
+        "ref": "#427 AC49",
+        "id": "#427 AC49.5",
+        "basis": "eea37ac test/intent-custom.test.ts 刪選 b 後不讀 b，缺少或重複實送釘選證據時維持 unknown。",
+        "checks": [
+          "order",
+          "assessment"
+        ],
+        "gap": "待實機核實存取邊界及跨 Runtime 探索範圍。"
+      },
+      {
+        "ref": "#427 AC50",
+        "id": "#427 AC50.1",
+        "basis": "eea37ac src/skill-assessment.ts、test/intent-custom.test.ts 本端必載實送以唯一 skill_plan 的版本及渲染摘要核實，邏輯身分不能證明正文版本。",
+        "checks": [
+          "order",
+          "assessment"
+        ],
+        "gap": "待實機逐 Run、call、角色、階段及來源綁定。"
+      },
+      {
+        "ref": "#427 AC50",
+        "id": "#427 AC50.2",
+        "basis": "eea37ac test/intent-custom.test.ts 低預算 b 選中已讀但未送，刪選 b 則未讀。src/skill-assessment.ts 對必載本端僅後讀且無釘選仍保留未知。",
+        "checks": [
+          "order",
+          "assessment"
+        ],
+        "gap": "待部分注入與有時間證據的獨立後讀對帳。"
+      },
+      {
+        "ref": "#427 AC50",
+        "id": "#427 AC50.3",
+        "basis": "eea37ac src/skill-assessment.ts、test/intent-custom.test.ts 注入禁載 regression-test 得 wrong_load，結案移除必載實送得 missed，後讀覆蓋改 opaque 則 unknown。",
+        "checks": [
+          "assessment"
+        ],
+        "gap": "待同步五個盲測失敗並以實機階段結束證據核對。"
+      },
+      {
+        "ref": "#427 AC50",
+        "id": "#427 AC50.4",
+        "basis": "eea37ac src/skill-assessment.ts、test/intent-custom.test.ts 版本不符、缺實送摘要或釘選不唯一均為 unknown。",
+        "checks": [
+          "assessment"
+        ],
+        "gap": "待實機補可選未載及缺證對照。"
+      },
+      {
+        "ref": "#427 AC51",
+        "id": "#427 AC51.2",
+        "basis": "eea37ac src/skill-assessment.ts 的 dailySkills 依本端邏輯身分區分來源不符與階段或後讀證據不足，影響逐例未知原因。",
+        "checks": [
+          "assessment"
+        ],
+        "gap": "待外層唯讀查詢逐例核對與分母、比率、覆蓋率重算。"
+      },
+      {
+        "ref": "#427 AC51",
+        "id": "#427 AC51.3",
+        "basis": "eea37ac src/skill-assessment.ts 的 dailySkills 依本端邏輯身分區分來源不符與階段或後讀證據不足，影響逐例未知原因。",
+        "checks": [
+          "assessment"
+        ],
+        "gap": "待外層唯讀查詢逐例核對與分母、比率、覆蓋率重算。"
+      },
+      {
+        "ref": "#427 AC52",
+        "id": "#427 AC52.3",
+        "basis": "eea37ac test/intent-custom.test.ts 等效組在兩種預算與刪選下預期相同，缺版本釘選保留未知。",
+        "checks": [
+          "order",
+          "assessment"
+        ],
+        "gap": "待該 Host 對照未提供給標註器的基準與合理暫緩，盲測待同步。"
+      },
+      {
+        "ref": "#427 AC52",
+        "id": "#427 AC52.4",
+        "basis": "eea37ac src/skill-assessment.ts、test/intent-custom.test.ts 固定預期注入禁載來源得 wrong_load，原預期未變。",
+        "checks": [
+          "assessment"
+        ],
+        "gap": "待該 Host 獨立基準錯載注入，較廣盲測五敗未解。"
+      },
+      {
+        "ref": "#427 AC52",
+        "id": "#427 AC52.5",
+        "basis": "eea37ac src/skill-assessment.ts、test/intent-custom.test.ts 固定預期移除必載來源得 missed，覆蓋不可見時不推定漏載。",
+        "checks": [
+          "assessment"
+        ],
+        "gap": "待該 Host 獨立基準漏載注入，較廣盲測五敗未解。"
+      },
+      {
+        "ref": "#427 AC52",
+        "id": "#427 AC52.9",
+        "basis": "eea37ac test/intent-custom.test.ts 等效組在兩種預算與刪選下預期相同，缺版本釘選保留未知。",
+        "checks": [
+          "order",
+          "assessment"
+        ],
+        "gap": "待該 Host 對照未提供給標註器的基準與合理暫緩，盲測待同步。"
+      },
+      {
+        "ref": "#427 AC52",
+        "id": "#427 AC52.10",
+        "basis": "eea37ac src/skill-assessment.ts、test/intent-custom.test.ts 固定預期注入禁載來源得 wrong_load，原預期未變。",
+        "checks": [
+          "assessment"
+        ],
+        "gap": "待該 Host 獨立基準錯載注入，較廣盲測五敗未解。"
+      },
+      {
+        "ref": "#427 AC52",
+        "id": "#427 AC52.11",
+        "basis": "eea37ac src/skill-assessment.ts、test/intent-custom.test.ts 固定預期移除必載來源得 missed，覆蓋不可見時不推定漏載。",
+        "checks": [
+          "assessment"
+        ],
+        "gap": "待該 Host 獨立基準漏載注入，較廣盲測五敗未解。"
+      }
+    ]
   }
 }

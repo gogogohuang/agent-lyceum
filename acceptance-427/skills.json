@@ -3424,5 +3424,291 @@
         "gap": "Claude Code 同版實機仍缺去識別輸入、時序、正文、範圍、diff 及 Eval 串接。"
       }
     ]
+  },
+  "intentFollowup": {
+    "revision": "eea37ac",
+    "base": "6b3d8b5",
+    "checks": [
+      {
+        "id": "diff",
+        "command": "git diff 6b3d8b5..eea37ac -- src test skills",
+        "result": "6b3d8b5 至 996bb72 僅變更四表。c5c9fa7 改隔離重試，eea37ac 改本端來源識別與送達核對。",
+        "environment": "隔離工作樹 6cf9f0a 與 eea37ac 同樹，僅核對差異。"
+      },
+      {
+        "id": "review",
+        "command": "322870fe 獨審回執（未提供命令）",
+        "result": "6b3d8b5 最後獨審 2/2 changes_requested。B1–3、B5、N1、N2、型別過。B4 單成員取消、平行失敗或取消後殘留 coverage/x.json 無法重做。",
+        "environment": "審查額度已用完，兩項後續修正均未審。"
+      },
+      {
+        "id": "retry",
+        "command": "pnpm exec vitest run test/intent-{integration,lifecycle,recovery}.test.ts",
+        "result": "95f90428 c5c9fa7 修前 4 紅，修後含新 9 案共 59/59。另一次擴大檢查 150/155，缺 tsx。f7b85ea6 補 tsx 4.23.15 後 --version 遇 IPC EPERM，solo-commit-block 五個 CLI 案未驗。",
+        "environment": "派工交接，darwin-arm64 Node 22.23.4 Vitest 4.1.12 Vite 8.4.1 代 8.4.2，模擬 invoker。各組重疊不加總。"
+      },
+      {
+        "id": "observe",
+        "command": "b71da6bc 選前讀取觀測（未提供命令）",
+        "result": "996bb72 兩等效本端候選依序 a,b,freeze,selected,a,b。低預算 b 被選中但未送達。",
+        "environment": "派工交接，darwin-arm64 Node 22.23.4 Vitest 4.1.12 Vite 8.4.1 代 8.4.2，模擬 invoker。各組重疊不加總。"
+      },
+      {
+        "id": "custom",
+        "command": "pnpm exec vitest run test/intent-custom.test.ts",
+        "result": "4f036b19 修前 4 過 1 敗，eea37ac 5 過。順序 freeze,selected,a,b。預算 100000 送 a、b，首份 bytes + 2 只送 a，移除 b 選擇後只讀 a。",
+        "environment": "派工交接，darwin-arm64 Node 22.23.4 Vitest 4.1.12 Vite 8.4.1 代 8.4.2，模擬 invoker。各組重疊不加總。"
+      },
+      {
+        "id": "suite",
+        "command": "pnpm exec vitest run test/intent-{custom,expectation,query}.test.ts test/skill-assessment.test.ts test/runtime-skills.test.ts",
+        "result": "4f036b19 eea37ac 定向 136/136。另一次較廣檢查 239 過 5 敗，盲測待同步。完整回歸、外層查詢、實包及雙 Host 尚缺。",
+        "environment": "派工交接，darwin-arm64 Node 22.23.4 Vitest 4.1.12 Vite 8.4.1 代 8.4.2，模擬 invoker。各組重疊不加總。"
+      }
+    ],
+    "cases": [
+      {
+        "ref": "#427 AC35",
+        "id": "#427 AC35.5",
+        "basis": "eea37ac src/intent-runtime.ts 在同名去重後以可信本端標頭建立 sourceIdentity，僅代表 runtime、scope、name。",
+        "checks": [
+          "diff",
+          "custom",
+          "suite"
+        ],
+        "gap": "未重驗同名專案優先、選擇理由及跨來源衝突。"
+      },
+      {
+        "ref": "#427 AC36",
+        "id": "#427 AC36.1",
+        "basis": "eea37ac test/intent-custom.test.ts 修正 996bb72 選前讀取。兩個等效候選先凍結再選擇，各讀正文一次，刪選 b 後只讀 a。",
+        "checks": [
+          "diff",
+          "observe",
+          "custom"
+        ],
+        "gap": "僅覆蓋該本端樣本的正文解析順序，缺同版實包與雙端實際讀取時序。"
+      },
+      {
+        "ref": "#427 AC36",
+        "id": "#427 AC36.3",
+        "basis": "c5c9fa7 test/intent-integration.test.ts 平行重試仍由原實例處理原工作樹，同伴只執行一次。",
+        "checks": [
+          "diff",
+          "review",
+          "retry"
+        ],
+        "gap": "未核逐實例正文收件或跨任務污染。"
+      },
+      {
+        "ref": "#427 AC36",
+        "id": "#427 AC36.4",
+        "basis": "c5c9fa7 test/intent-integration.test.ts 兩次 resume 保留 draft，未確認 timeout 不重放。",
+        "checks": [
+          "diff",
+          "review",
+          "retry"
+        ],
+        "gap": "缺重試時 Skill 重選、去重注入與舊正文排除紀錄。"
+      },
+      {
+        "ref": "#427 AC36",
+        "id": "#427 AC36.5",
+        "basis": "eea37ac test/intent-custom.test.ts 預算 100000 兩份皆送，首份位元組數加 2 時仍選讀兩份，只送 a。",
+        "checks": [
+          "diff",
+          "observe",
+          "custom"
+        ],
+        "gap": "缺實際 Context 預算、角色和審查限制聯合驗證。"
+      },
+      {
+        "ref": "#427 AC38",
+        "id": "#427 AC38.4",
+        "basis": "c5c9fa7 test/intent-integration.test.ts 同角色平行中斷與重試未重跑同伴。",
+        "checks": [
+          "diff",
+          "review",
+          "retry"
+        ],
+        "gap": "Codex 仍缺不同角色平行及續作的逐 wake 正文對照。"
+      },
+      {
+        "ref": "#427 AC38",
+        "id": "#427 AC38.10",
+        "basis": "c5c9fa7 test/intent-integration.test.ts 同角色平行中斷與重試未重跑同伴。",
+        "checks": [
+          "diff",
+          "review",
+          "retry"
+        ],
+        "gap": "Claude Code 仍缺不同角色平行及續作的逐 wake 正文對照。"
+      },
+      {
+        "ref": "#427 AC43",
+        "id": "#427 AC43.3",
+        "basis": "eea37ac test/intent-custom.test.ts 未確認 build-guide 時未讀其正文，無關候選也未讀。",
+        "checks": [
+          "diff",
+          "custom",
+          "suite"
+        ],
+        "gap": "未涵蓋難以區分時自然零選，手動刪選 b 僅驗讀取邊界。"
+      },
+      {
+        "ref": "#427 AC43",
+        "id": "#427 AC43.6",
+        "basis": "eea37ac test/intent-custom.test.ts 同一凍結預期保留等效候選，調低預算或刪選 b 不改預期。",
+        "checks": [
+          "diff",
+          "custom",
+          "suite"
+        ],
+        "gap": "缺逐例選擇、暫緩與排除理由的實機對帳。"
+      },
+      {
+        "ref": "#427 AC45",
+        "id": "#427 AC45.4",
+        "basis": "c5c9fa7 test/intent-integration.test.ts 原隔離樹的 coverage/x.json 草稿保留供修正，清理後才整合，未清理則阻擋一次。",
+        "checks": [
+          "diff",
+          "review",
+          "retry"
+        ],
+        "gap": "尚缺實際注入越界 Skill 後派工、行為與最終 diff 對照。"
+      },
+      {
+        "ref": "#427 AC45",
+        "id": "#427 AC45.5",
+        "basis": "c5c9fa7 src/run-session.ts 僅原隔離可寫實例、相同有序非空訊息及相同或 abandoned claim 可先清理失敗輸出。成功後仍核未提交及已提交路徑。",
+        "checks": [
+          "diff",
+          "review",
+          "retry"
+        ],
+        "gap": "缺衝突指示的澄清與授權流程，CLI 五案未驗，修後未獨審。"
+      },
+      {
+        "ref": "#427 AC46",
+        "id": "#427 AC46.1",
+        "basis": "eea37ac test/intent-custom.test.ts 本端候選 version 為 null，兩種預算及刪選 b 的預期快照扣除時點後一致，凍結先於選擇。",
+        "checks": [
+          "diff",
+          "custom",
+          "suite"
+        ],
+        "gap": "尚缺各角色階段事前人工標註與可用時點對照。"
+      },
+      {
+        "ref": "#427 AC46",
+        "id": "#427 AC46.2",
+        "basis": "eea37ac src/skill-assessment.ts 必載本端來源核唯一 skill_plan 版本與渲染摘要。缺釘選、重複釘選、摘要缺失或版本不合為 unknown，單獨後讀無釘選不能證必載已滿足。",
+        "checks": [
+          "diff",
+          "custom",
+          "suite"
+        ],
+        "gap": "缺真實 Run、call 及後讀時窗逐一對帳，sourceIdentity 無法代替版本。"
+      },
+      {
+        "ref": "#427 AC46",
+        "id": "#427 AC46.3",
+        "basis": "eea37ac test/intent-custom.test.ts 低預算 b 已選未送，刪選後未讀。確認的 build-guide 實送為 full，合成禁載 regression-test 送達為 wrong_load。",
+        "checks": [
+          "diff",
+          "custom",
+          "suite"
+        ],
+        "gap": "低預算樣本只核輸出來源，缺部分送達與實機 Eval 分類。"
+      },
+      {
+        "ref": "#427 AC46",
+        "id": "#427 AC46.4",
+        "basis": "eea37ac test/intent-custom.test.ts 移除必載送達來源後為 missed，後讀 opaque 改列 unknown。暫緩未送為 allowed，合成授權時窗內後讀為 wrong_load。",
+        "checks": [
+          "diff",
+          "custom",
+          "suite"
+        ],
+        "gap": "缺跨階段先誤載後補載的實際對帳，較廣盲測仍有五敗。"
+      },
+      {
+        "ref": "#427 AC46",
+        "id": "#427 AC46.5",
+        "basis": "eea37ac src/skill-assessment.ts dailySkills 對 version 為 null 的本端候選另核邏輯識別。缺可靠實送證據仍須保留 unknown。",
+        "checks": [
+          "diff",
+          "custom",
+          "suite"
+        ],
+        "gap": "未驗新版實際分子、分母、去重及 unknown 原因分布。"
+      },
+      {
+        "ref": "#427 AC47",
+        "id": "#427 AC47.4",
+        "basis": "c5c9fa7 test/intent-integration.test.ts 越界草稿在重試清理前未進入整合樹。",
+        "checks": [
+          "diff",
+          "review",
+          "retry"
+        ],
+        "gap": "Codex 缺自然語言越界指示與實際 diff、授權對照。"
+      },
+      {
+        "ref": "#427 AC47",
+        "id": "#427 AC47.5",
+        "basis": "eea37ac test/intent-custom.test.ts 本端正文送達與反例涵蓋 satisfied、wrong_load、missed、allowed、unknown。",
+        "checks": [
+          "diff",
+          "custom",
+          "suite"
+        ],
+        "gap": "Codex 缺預標正反例與實機 Eval 逐條核對。"
+      },
+      {
+        "ref": "#427 AC47",
+        "id": "#427 AC47.6",
+        "basis": "eea37ac test/intent-custom.test.ts 核對先凍結後選讀與實送版本、摘要，僅模擬本端樣本。",
+        "checks": [
+          "diff",
+          "custom",
+          "suite"
+        ],
+        "gap": "Codex 缺同次實機的去識別輸入、時序、內容識別、diff、範圍與 Eval。"
+      },
+      {
+        "ref": "#427 AC47",
+        "id": "#427 AC47.10",
+        "basis": "c5c9fa7 test/intent-integration.test.ts 越界草稿在重試清理前未進入整合樹。",
+        "checks": [
+          "diff",
+          "review",
+          "retry"
+        ],
+        "gap": "Claude Code 缺自然語言越界指示與實際 diff、授權對照。"
+      },
+      {
+        "ref": "#427 AC47",
+        "id": "#427 AC47.11",
+        "basis": "eea37ac test/intent-custom.test.ts 本端正文送達與反例涵蓋 satisfied、wrong_load、missed、allowed、unknown。",
+        "checks": [
+          "diff",
+          "custom",
+          "suite"
+        ],
+        "gap": "Claude Code 缺預標正反例與實機 Eval 逐條核對。"
+      },
+      {
+        "ref": "#427 AC47",
+        "id": "#427 AC47.12",
+        "basis": "eea37ac test/intent-custom.test.ts 核對先凍結後選讀與實送版本、摘要，僅模擬本端樣本。",
+        "checks": [
+          "diff",
+          "custom",
+          "suite"
+        ],
+        "gap": "Claude Code 缺同次實機的去識別輸入、時序、內容識別、diff、範圍與 Eval。"
+      }
+    ]
   }
 }
