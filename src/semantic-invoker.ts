@@ -189,7 +189,6 @@ export function createSemanticInvoker({
           "features.view_image=false",
           "features.memories=false",
           "features.apps=false",
-          "features.skills=false",
           "mcp_servers={}",
         ];
         if (base)
@@ -218,6 +217,9 @@ export function createSemanticInvoker({
       } else {
         env.CLAUDE_CONFIG_DIR = path.join(root, "claude");
         fs.mkdirSync(env.CLAUDE_CONFIG_DIR);
+        // Claude keeps its own files under /tmp unless told otherwise, and ignores
+        // TMPDIR for them. The guard only allows writes inside the scratch.
+        env.CLAUDE_CODE_TMPDIR = root;
         env.CLAUDE_CODE_DISABLE_AUTO_MEMORY = "1";
         env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1";
         env.DISABLE_AUTOUPDATER = "1";

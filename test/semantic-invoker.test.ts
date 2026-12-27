@@ -113,6 +113,9 @@ function respond(stdout: string, code = 0) {
     exitCode: code,
   }));
 }
+// Codex 0.180.0 (config.schema.json): features rejects any other key,
+// skills included.
+const codexFeatures = ["apps", "memories", "multi_agent", "shell_tool", "unified_exec", "view_image"];
 it.each([options, claude])(
   "isolates each $runtime launch and returns only transport identity and usage",
   async (config) => {
@@ -134,6 +137,10 @@ it.each([options, claude])(
         expect(inv.args).not.toContain("--resume");
         expect(inv.args.join(" ")).not.toContain("SESSION_SECRET");
         expect(inv.args).toContain(config.model);
+        expect(inv.env?.CLAUDE_CODE_TMPDIR).toBe(codex ? undefined : opts.logDir);
+        expect(inv.args.filter((arg) => arg.startsWith("features.")).sort()).toEqual(
+          codex ? codexFeatures.map((key) => "features." + key + "=false") : [],
+        );
         const value = (key: string) => inv.args[inv.args.indexOf(key) + 1]!;
         const schema = JSON.parse(
           codex ? fs.readFileSync(value("--output-schema"), "utf8") : value("--json-schema"),
@@ -481,6 +488,78 @@ it.each([
     expect(reply.model).toBe(config.model);
     expect(reply.answer).toEqual(answer);
     expect(run).toHaveBeenCalled();
+  } finally {
+    Object.defineProperty(process, "platform", original);
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+// Startup contracts the CLIs enforce before any model call. The fake is a real child
+// process behind the real runner. Only the Seatbelt wrapper is stripped, so it applies
+// the "no writes outside scratch" rule itself instead of touching the system /tmp.
+const startup = (codex: boolean, output: string) => `#!/usr/bin/env node
+const fs = require("node:fs"), path = require("node:path");
+const { env, argv } = process;
+const refuse = (text) => { fs.writeSync(2, text); process.exit(1); };
+if (${codex}) {
+  const known = ${JSON.stringify(codexFeatures)};
+  for (const [i, arg] of argv.entries()) {
+    const key = argv[i - 1] === "-c" && /^features\\.([^.=]+)=/.exec(arg)?.[1];
+    if (key && !known.includes(key)) refuse("unknown feature " + key);
+  }
+} else {
+  const tmp = path.join(env.CLAUDE_CODE_TMPDIR || "/tmp", "claude-" + process.getuid());
+  if (!tmp.startsWith(env.HOME + path.sep)) refuse("EPERM: open temp outside scratch");
+  fs.mkdirSync(tmp);
+  fs.writeFileSync(path.join(tmp, "probe"), "ok", { flag: "wx" });
+}
+fs.readFileSync(0);
+fs.writeSync(1, ${JSON.stringify(output)});
+`;
+
+it.each([
+  { config: options, purpose: "evaluate" }, { config: options, purpose: "select" },
+  { config: claude, purpose: "evaluate" }, { config: claude, purpose: "select" },
+] as const)("meets the $config.runtime startup contract with ordinary login for $purpose", async ({ config, purpose }) => {
+  const original = Object.getOwnPropertyDescriptor(process, "platform")!;
+  const { runInvocation: spawnRun } = await vi.importActual<typeof import("../src/process-runner.js")>("../src/process-runner.js");
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "startup-contract-")));
+  const codex = config.runtime === "codex";
+  const name = codex ? "codex" : "claude";
+  try {
+    Object.defineProperty(process, "platform", { ...original, value: "darwin" });
+    vi.stubEnv("HOME", home);
+    for (const key of ["CODEX_HOME", "CLAUDE_CONFIG_DIR", "CODEX_API_KEY", "ANTHROPIC_API_KEY"]) vi.stubEnv(key, undefined);
+    // A value inherited from the caller must not reach the CLI.
+    vi.stubEnv("CLAUDE_CODE_TMPDIR", path.join(home, "private-tmp"));
+    const dir = path.join(home, "." + name);
+    fs.mkdirSync(dir, { mode: 0o700 });
+    if (codex) fs.writeFileSync(path.join(dir, "auth.json"), "fake-login", { mode: 0o600 });
+    mockRuntime(home, codex, true);
+    const output = purpose === "evaluate" ? answer : choice;
+    fs.writeFileSync(path.join(home, name), startup(codex, codex ? codexOutput(output) : claudeOutput(output)));
+    vi.stubEnv("PATH", [home, path.dirname(process.execPath), "/usr/bin", "/bin"].join(path.delimiter));
+    let change = (inv: Parameters<typeof spawnRun>[0]) => inv;
+    const errors: string[] = [];
+    run.mockImplementation((invocation, opts) => {
+      const inv = change(invocation);
+      expect(inv.cmd).toBe("/usr/bin/sandbox-exec");
+      expect(inv.args).toContain("SCRATCH=" + opts.logDir);
+      const [cmd, ...args] = inv.args.slice(inv.args.indexOf("-p") + 2);
+      return spawnRun({ ...inv, cmd: cmd!, args, parse: (o) => (errors.push(o.stderr), inv.parse(o)) }, opts);
+    });
+    const invoke = () => trusted(() => createSemanticInvoker(config)({ ...request, purpose }));
+    const reply = await invoke().catch((error: Error) => error.message + ": " + errors.join());
+    expect(reply).toMatchObject({ model: config.model, answer: output, usage: { inputTokens: 50, outputTokens: 12 } });
+    expect(fs.existsSync(path.join(home, "private-tmp"))).toBe(false);
+    // Each broken contract is refused, so the pass above is not a fixed reply.
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    change = (inv) => codex
+      ? { ...inv, args: [...inv.args.slice(0, -1), "-c", "features.skills=false", "-"] }
+      : { ...inv, env: { ...inv.env, CLAUDE_CODE_TMPDIR: undefined } };
+    await expect(invoke()).rejects.toThrow("Missing semantic receipt");
+    expect(errors.at(-1)).toBe(codex ? "unknown feature skills" : "EPERM: open temp outside scratch");
+    expect(warn).toHaveBeenCalledTimes(1);
   } finally {
     Object.defineProperty(process, "platform", original);
     fs.rmSync(home, { recursive: true, force: true });
