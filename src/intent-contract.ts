@@ -39,6 +39,9 @@ const structured = original.extend({
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const authority = z.strictObject({
   fingerprint: digest.optional(),
+  targets: z.array(z.strictObject({
+    unitId: id, pathId: id, action, sourceId: id, version: text, quote: text,
+  })).optional(),
   revision, at: tick, ...limits,
   sources: z.array(z.strictObject({ ...source, text })).min(1),
 });
@@ -108,12 +111,34 @@ function consistent(intent: IntentContract, trusted: z.infer<typeof authority>):
       !unique(c.paths.map(p => p.value)) ||
       !c.paths.every(p => rules.includes(p.value) && intent.sources.includes(p.sourceId))) return false;
 
+  // An explicit exclusion mentioned alongside an allowed target makes a
+  // legacy unit ambiguous. Only inspect declared rules, never extract paths
+  // or classify actions from prose. Scope checks still apply independently.
+  const exclusions = c.paths.filter(p => intent.exclude.includes(p.value))
+    .map(p => p.kind === "glob" ? p.value.split(/[*?]/u)[0]! : p.value);
+  const ambiguous = (s: string) => exclusions.some(prefix => prefix && s.includes(prefix));
+  const targets = trusted.targets;
+  if (targets) {
+    if (targets.length !== c.units.reduce((n, u) => n + u.pathIds.length, 0)) return false;
+    for (const t of targets) {
+      const p = paths.get(t.pathId);
+      const s = sources.get(t.sourceId);
+      if (!p || !s || p.sourceId !== t.sourceId || s.version !== t.version ||
+          !s.text.includes(t.quote) || !t.quote.includes(p.value) || ambiguous(t.quote)) return false;
+    }
+  }
+
   return unique(c.units.map(u => u.id)) && c.units.every(u =>
     intent.sources.includes(u.sourceId) && !c.deny.includes(u.action) &&
     (writes(u.action) ? !c.readOnly && u.pathIds.length > 0 : u.pathIds.length === 0) &&
     u.pathIds.every(key => {
       const p = paths.get(key);
-      return p !== undefined && intent.allow.includes(p.value);
+      if (!p || !intent.allow.includes(p.value)) return false;
+      if (targets) return targets.filter(t => t.unitId === u.id && t.pathId === key &&
+        t.action === u.action && t.sourceId === u.sourceId).length === 1;
+      const snapshot = sources.get(u.sourceId)!;
+      return !exclusions.includes("") && [snapshot.text, intent.request].every(value =>
+        !ambiguous(value.split(p.value).join("")));
     }) &&
     unique(u.capabilities.map(f => f.name)) &&
     u.capabilities.every(f => f.at <= trusted.at && intent.sources.includes(f.sourceId))

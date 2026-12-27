@@ -66,7 +66,7 @@ export interface CallRecord {
   /** What the agent may read by itself, when that is not what a plain call may. */
   classifier?: () => Classifier;
   /** Re-evaluate reviewer-only capabilities for the actual runtime, including retries. */
-  reviewSkills?: (runtime: string) => ReturnType<typeof import("./runtime-skills.js").runtimeSkills> & { classifier: () => Classifier };
+  reviewSkills?: (runtime: string) => ReturnType<typeof import("./runtime-skills.js").runtimeSkills> & { classifier: () => Classifier; pending?: (row: ContextCall) => void };
   /** Where a lost source or an unwritten record is reported. Default: `say`. */
   log?: (event: string, data: Record<string, unknown>) => void;
 }
@@ -368,6 +368,8 @@ export async function callAgent(o: CallOptions): Promise<CallResult> {
             meta: { purpose, round: 0, attempt: all.indexOf(c) + 1, agent: agent.name, runtime: c.runtime, model: c.model ?? null, phase: record?.phase ?? "start" },
             sources: review ? [...sources.filter(s => s.selected || !selected.has(s.id)), ...review.sources] : sources,
             expected: review?.expected,
+            plans: review?.plans,
+            pending: review?.pending,
             gaps,
             classifier: review?.classifier ?? record?.classifier ?? (() => lookupClassifier({ project, agent, extra: [], skillRoots: [] })),
             log: record?.log ?? ((event, data) => say(`warn   ${JSON.stringify({ event, ...data })}`)),

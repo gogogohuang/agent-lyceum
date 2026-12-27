@@ -46,7 +46,7 @@ function sourcesById(rows, key) {
 }
 
 function validate(intent, authority) {
-  fields(authority, "revision at readOnly deny sources");
+  fields(authority, "revision at readOnly deny sources" + (Object.hasOwn(authority, "targets") ? " targets" : ""));
   const c = intent.contract;
   fields(c, "version revision readOnly deny sources paths units");
   requireValid(c.version === 1 && tick(c.revision) && c.revision > 0 && c.revision === authority.revision &&
@@ -74,11 +74,31 @@ function validate(intent, authority) {
     paths.set(p.id, p.value);
   }
   requireValid(!rules.size && Array.isArray(c.units) && c.units.length && unique(c.units.map(u => u.id)));
+  const exclusions = c.paths.filter(p => intent.exclude.includes(p.value))
+    .map(p => p.kind === "glob" ? p.value.split(/[*?]/u)[0] : p.value);
+  const ambiguous = s => exclusions.some(prefix => prefix && s.includes(prefix));
+  const targets = authority.targets;
+  if (targets !== undefined) {
+    requireValid(Array.isArray(targets) && targets.length === c.units.reduce((n, u) => n + u.pathIds.length, 0));
+    for (const t of targets) {
+      fields(t, "unitId pathId action sourceId version quote");
+      const p = c.paths.find(p => p.id === t.pathId);
+      const s = snapshots.get(t.sourceId);
+      requireValid(p && s && p.sourceId === t.sourceId && s.version === t.version && text(t.quote) &&
+        s.text.includes(t.quote) && t.quote.includes(p.value) && !ambiguous(t.quote));
+    }
+  }
   for (const u of c.units) {
     fields(u, "id sourceId role phase action pathIds capabilities");
     requireValid(id(u.id) && id(u.role) && id(u.phase) && citations.has(u.sourceId) &&
       action(u.action) && !c.deny.includes(u.action) && strings(u.pathIds, id) &&
       (writes(u) ? !c.readOnly && u.pathIds.length && u.pathIds.every(k => allowed.has(paths.get(k))) : !u.pathIds.length));
+    for (const key of u.pathIds) {
+      if (targets) requireValid(targets.filter(t => t.unitId === u.id && t.pathId === key &&
+        t.action === u.action && t.sourceId === u.sourceId).length === 1);
+      else requireValid(!exclusions.includes("") && [snapshots.get(u.sourceId).text, intent.request].every(value =>
+        !ambiguous(value.split(paths.get(key)).join(""))));
+    }
     requireValid(Array.isArray(u.capabilities) && unique(u.capabilities.map(f => f.name)));
     for (const f of u.capabilities) {
       fields(f, "name state sourceId at");

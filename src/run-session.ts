@@ -48,7 +48,7 @@ import { sessionBudget } from "./session-budget.js";
 import { assignmentFocus, runtimeSkills } from "./runtime-skills.js";
 import { roleSkills, skillManifestItem } from "./assemble.js";
 import { discoverSkills, gateSkills, resolveSkills } from "./skills.js";
-import { closeIntentCall, type ContextCall, belowTopK, noteVersion, repoInstructionSources, retrievalGaps, skillVersion, wakeSources, wholeSource, type CallSource } from "./context-calls.js";
+import { readContextCalls, closeIntentCall, type ContextCall, belowTopK, noteVersion, repoInstructionSources, retrievalGaps, skillVersion, wakeSources, wholeSource, type CallSource } from "./context-calls.js";
 import { lookupClassifier } from "./context-lookups.js";
 import { recordCalls } from "./context-record.js";
 import { assembleWake, implementationRoleFilter, PIPELINE_MEMORY_DEFAULTS, skillRoots } from "./assemble-wake.js";
@@ -449,7 +449,7 @@ export class RunSession {
     const layout = resume ? resume.mail_layout : "run";
     // Each run gets its own memory directory per agent and (new runs) its own mailboxes.
     const project = bindRunProject(base, runDir, layout, resume?.instances);
-    this.intent = openIntent(project, resume?.reopened?.length ?? 0, task?.content, opts.followup?.text);
+    this.intent = openIntent(project, resume?.reopened?.length ?? 0, task?.content, opts.followup?.text, opts.reviewFix);
     // Where agents work was decided before the lock was taken and is kept for the run's resumes. A resumed run that uses worktrees
     // is refused early (before anything is written) when its repo can no longer give them.
     const { plan } = opts;
@@ -723,6 +723,18 @@ export class RunSession {
     this.log = log;
     this.guard = guard;
     this.state = state;
+    if (this.intent && resume?.workflow?.accepted.length) {
+      const { rows, unreadable } = readContextCalls(runDir);
+      for (const accepted of unreadable ? [] : resume.workflow.accepted) {
+        const pin = readRegularFileCappedNoFollow(this.stagePin(accepted.source), 128, { singleLink: true });
+        if (!pin.ok || pin.truncated) continue;
+        const matches = rows.filter(row => this.stageProof(accepted, row) === pin.buf.toString());
+        if (matches.length === 1 && matches[0]!.skill_tasks?.some(t => !t.closed)) {
+          try { closeIntentCall(runDir, matches[0]!); }
+          catch { log("context-call-unrecorded", { call: matches[0]!.call, error: "missing phase receipt" }); }
+        }
+      }
+    }
     this.cooldowns = Cooldowns.from(state.cooldowns);
     // Only a segment that starts here has a baseline: a fresh run or a follow-up reopen. A plain resume continues one begun by an earlier process.
     this.sharedAtStart = !resume || opts.followup ? readIndex(sharedIndex(project)) : undefined;
@@ -2682,6 +2694,19 @@ export class RunSession {
     return mentionsCommitBlock(done.body);
   }
 
+  private stagePin(source: string) {
+    return path.join(this.runDir, "intent-stage-" + sha256Of(source) + ".json");
+  }
+
+  private stageProof(stage: { source: string; stage: string; evidence: string }, row: ContextCall) {
+    if (row.agent !== this.project.lead || row.purpose !== "wake" || !row.request_sha256 ||
+        !row.skill_tasks?.length || !row.skill_tasks.every(t =>
+          t.plan.intent?.runId === this.runId && t.plan.intent.phase === stage.stage &&
+          t.plan.intent.instanceId === row.agent && t.plan.intent.runtime === row.runtime)) return;
+    return sha256Of(JSON.stringify([this.runId, stage.source, stage.stage, stage.evidence,
+      row.call, row.at, row.agent, row.runtime, row.request_sha256, row.skill_tasks.map(t => t.plan.intent?.fingerprint)]));
+  }
+
   /** Persist the accepted stage before acknowledging its report; a replay delivers the same next-stage mail. */
   private async settleWorkflowStage(done: NonNullable<RouteResult["done"]>): Promise<"final" | "continue"> {
     const { state, project, runDir, log } = this;
@@ -2715,6 +2740,12 @@ export class RunSession {
         else w.accepted.push({ stage, source, evidence: `${evidence}\nDispatcher verification:\n${checks}` });
       } else w.accepted.push({ stage, source, evidence });
       if (!reason) {
+        // A pin alone cannot close a call. Recovery also requires the same
+        // accepted stage in durable state and a unique recorded process.
+        const claim = this.claims.get(done.from);
+        const row = claim && this.intentCalls.get(claim.id);
+        const proof = row && this.stageProof(w.accepted.at(-1)!, row);
+        if (proof) atomicWrite(this.stagePin(source), proof);
         this.saveState();
         log("workflow-transition", { stage, next: workflowStage(w), source });
         fault("workflow:accepted");

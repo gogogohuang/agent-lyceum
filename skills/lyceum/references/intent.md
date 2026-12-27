@@ -15,8 +15,12 @@ Before Solo, Team or a follow-up, use the existing Host call to fill both headin
 First freeze the independent **## Intent Authority** from the user's constraints and authorized source snapshots. For each stable ID keep the original revision and exact sanitized relevant text, including restrictions. Use the shared monotonic evidence cutoff `at` (nonnegative integer). Do not send previous, fingerprint or guessed facts.
 
 ```json
-{"revision":1,"at":10,"readOnly":false,"deny":["write-test"],"sources":[{"id":"user","version":"turn-1","text":"Preserve the login form after timeout. Retain email only. Change src/login only, excluding src/login/providers. Do not write tests. Run verification later."}]}
+{"revision":1,"at":10,"targets":[{"unitId":"fix","pathId":"login","action":"write-product","sourceId":"user","version":"turn-1","quote":"Change src/login only"}],"readOnly":false,"deny":["write-test"],"sources":[{"id":"user","version":"turn-1","text":"Preserve the login form after timeout. Retain email only. Change src/login only, excluding src/login/providers. Do not write tests. Run verification later."}]}
 ```
+
+Before decomposing the work, record one independent `targets` entry for each authorized write and path pair. Include the exact clause linking the action to its target, source ID and version. The clause must contain the authorized rule and exclude competing targets. Use confirmed clarifications when necessary. Give reads and verification no targets. Retain the source text including exclusions separately. If evidence conflicts, stop the affected assignment.
+
+For “修改 src/a.ts，並新增測試/b.ts” with only src/a.ts authorized and 測試/** excluded, cite “修改 src/a.ts” for write-product. Never attach write-test to that path. Leave the excluded test blocked. When the test is separately authorized, cite “新增測試/b.ts” for its own write-test unit and path ID. Running tests alone grants neither write.
 
 Then write **## Intent**. Match each source ID and version with an exact quote. Preserve the request, ordered decisions, assumptions and observable criteria. Include all upper limits. Give every allow and exclude rule exactly one stable path ID and kind (`literal`, `directory` or `glob`). Use repo-relative paths without leading ./ and preserve Unicode and extensionless names. Resolve scope from the requirement and repo evidence. Never infer a grant from a filename in prose. Exclusions win.
 

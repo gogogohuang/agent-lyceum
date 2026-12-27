@@ -7,7 +7,7 @@
 <!-- FILL: One JSON object from references/intent.md with original request, clarifications, assumptions, sources, allowed paths, exclusions, criteria and contract v1. Preserve restrictions across handoffs and review. -->
 
 ## Intent Authority
-<!-- FILL: One independent Host JSON object from references/intent.md with revision, at, readOnly, deny and versioned sanitized source snapshots. No previous or fingerprint. -->
+<!-- FILL: One independent Host JSON object from references/intent.md with revision, at, readOnly, deny, versioned sanitized source snapshots and targets binding each write action to a unit, path and exact source clause. No previous or fingerprint. -->
 
 ## Scope
 <!-- FILL: Allowed files and exclusions -->

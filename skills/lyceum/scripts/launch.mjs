@@ -73,18 +73,33 @@ async function priorIntent(ctx) {
   const original = path.join(dir, "task.md");
   if (!fs.lstatSync(original, { throwIfNoEntry: false })) return null;
   const { readHostIntent } = await import("./intent-source.mjs");
-  function snapshot(file, previous) {
+  function readSnapshot(file) {
     const stat = fs.lstatSync(file);
     if (!stat.isFile() || stat.size > TASK_MAX || fs.realpathSync(file) !== file) throw Error("Unsafe snapshot");
-    return readHostIntent(fs.readFileSync(file, "utf8"), previous);
+    return fs.readFileSync(file, "utf8");
   }
-  let previous = snapshot(original, null);
+  let previous = readHostIntent(readSnapshot(original), null);
   const folder = path.join(dir, "followups");
   const stat = fs.lstatSync(folder, { throwIfNoEntry: false });
   if (!stat) return previous;
   if (!stat.isDirectory()) throw Error("Unsafe followups");
   const files = fs.readdirSync(folder).filter(f => /^\d+\.md$/.test(f));
-  for (let i = 1; i <= files.length; i++) previous = snapshot(path.join(folder, i + ".md"), previous);
+  const stateFile = path.join(dir, "state.json");
+  const state = previous && files.length && fs.existsSync(stateFile) ? JSON.parse(readSnapshot(stateFile)) : null;
+  if (state && (state.run_id !== ctx.run_id || state.reopened?.length !== files.length)) throw Error("Invalid intent history");
+  for (let i = 1; i <= files.length; i++) {
+    const text = readSnapshot(path.join(folder, i + ".md"));
+    if (previous && state?.reopened[i - 1]?.review_fix === true) {
+      const pin = JSON.parse(readSnapshot(path.join(dir, "intent-" + (i + 1) + ".json")));
+      const canonical = JSON.stringify(previous.intent, (_, value) =>
+        value && typeof value === "object" && !Array.isArray(value)
+          ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]))
+          : value);
+      if (pin.run !== ctx.run_id || pin.reviewFix !== i ||
+          pin.fingerprint !== crypto.createHash("sha256").update(canonical).digest("hex") ||
+          pin.document !== crypto.createHash("sha256").update(text.trimEnd()).digest("hex")) throw Error("Invalid review history");
+    } else previous = readHostIntent(text, previous);
+  }
   return previous;
 }
 

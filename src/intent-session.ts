@@ -1,3 +1,4 @@
+import { loadRunState } from "./run-store.js";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -71,6 +72,7 @@ export function openIntent(
   count: number,
   fresh?: string,
   next?: string,
+  reviewFix = false,
 ) {
   const dir = project.run!.dir;
   const folder = path.join(dir, "followups");
@@ -109,7 +111,22 @@ export function openIntent(
   let previous: Host | undefined, root: IntentRoot | undefined;
   const chain = [original, ...files.map(read)];
   if (next !== undefined) chain.push(next);
+  const history = count ? loadRunState(dir) : undefined;
+  requireIntent(!history || (history.run_id === project.run!.id && history.reopened?.length === count));
   for (const [i, text] of chain.entries()) {
+    // Follow-up ordinals count internal fixes too. Only Host documents
+    // advance the contract revision or become the previous authority.
+    const internal = i > 0 && (i <= count ? history?.reopened?.[i - 1]?.review_fix : reviewFix);
+    if (internal) {
+      requireIntent(root && text.trim());
+      const file = path.join(dir, "intent-" + (i + 1) + ".json");
+      const digest = JSON.stringify({
+        run: project.run!.id, reviewFix: i, document: sha256Of(normalize(text)), fingerprint: root.fingerprint,
+      });
+      if (i > count) pin(file, digest);
+      else requireIntent(read(file) === digest);
+      continue;
+    }
     const host = readHostIntent(text, previous);
     requireIntent(
       host &&
