@@ -3,6 +3,7 @@ import path from "node:path";
 import { z } from "zod";
 import { isolatedProcess, isolatedTool, isolationScratch } from "./isolation.js";
 import { loginLaunch } from "./semantic-auth.js";
+import { bareModel, readClaudeOutput } from "./semantic-claude.js";
 import { keychainLogin, trustedLaunch } from "./semantic-trusted.js";
 import { runInvocation } from "./process-runner.js";
 import { requireRuntimeAccess } from "./runtime-access.js";
@@ -98,12 +99,12 @@ function decode(stdout: string, model: SemanticReceipt["model"], purpose: Semant
       }
     }
   } else {
-    const result = event.parse(JSON.parse(stdout));
+    const { result, clean } = readClaudeOutput(stdout, model);
     const models = Object.keys(event.parse(result.modelUsage));
     if (
       result.type !== "result" ||
       models.length !== 1 ||
-      models[0]?.replace(/\[\d+[km]\]$/, "") !== model ||
+      bareModel(models[0]!) !== model ||
       (result.model !== undefined && result.model !== model)
     )
       throw Error("Invalid semantic result");
@@ -113,6 +114,7 @@ function decode(stdout: string, model: SemanticReceipt["model"], purpose: Semant
       usage: usage(result.usage, false),
     };
     if (
+      clean &&
       result.subtype === "success" &&
       result.is_error === false &&
       (result.permission_denials === undefined ||

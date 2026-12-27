@@ -265,6 +265,98 @@ it("fails closed on ambiguous identity, unstructured or oversized output", async
   await expect(trusted(() => createSemanticInvoker(options)(request))).rejects.toThrow("Missing semantic receipt");
 });
 
+// Synthetic. Event order follows quota30.json, fields follow the published
+// Agent SDK message types. No real transcript was kept.
+type Event = Record<string, unknown>;
+const session = { session_id: "session-1" };
+const say = (content: unknown, changes: Event = {}): Event =>
+  ({ type: "assistant", ...session, parent_tool_use_id: null, message: { model: claude.model, content }, ...changes });
+const emit = (value: unknown, id = "t1", name = "StructuredOutput") => say([{ type: "tool_use", id, name, input: value }]);
+const reply = (id = "t1", changes: Event = {}): Event => ({
+  type: "user", ...session, parent_tool_use_id: null,
+  message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: "Structured output provided successfully", ...changes }] },
+});
+const boot = (changes: Event = {}): Event =>
+  ({ type: "system", subtype: "init", ...session, model: claude.model, tools: ["StructuredOutput"], mcp_servers: [], ...changes });
+const limit = { type: "rate_limit_event", ...session, rate_limit_info: { status: "allowed" } };
+const final = (value: unknown, changes = {}): Event => JSON.parse(claudeOutput(value, changes));
+const turn = (value: unknown) => [boot(), emit(value), reply(), limit, final(value)];
+const ask = (events: unknown[], input: SemanticRequest = request, code = 0) => {
+  respond(JSON.stringify(events), code);
+  return trusted(() => createSemanticInvoker(claude)(input));
+};
+const counted = { inputTokens: 50, outputTokens: 12, cacheReadTokens: 20, cacheWriteTokens: 2 };
+
+it.each([["evaluate", answer], ["select", choice]] as const)("reads one Claude %s turn from an event array or a lone result", async (purpose, value) => {
+  const input = { ...request, purpose };
+  const expected = { callId: "session-1", model: claude.model, usage: counted, answer: value };
+  expect(await ask(turn(value), input)).toEqual(expected);
+  respond(claudeOutput(value));
+  expect(await trusted(() => createSemanticInvoker(claude)(input))).toEqual(expected);
+});
+
+it.each<[string, unknown[]]>([
+  ["text, thinking and transport events", [boot({ model: claude.model + "[1m]" }), { type: "system", subtype: "api_retry", ...session },
+    say([{ type: "thinking", thinking: "x" }]), say([{ type: "text", text: "x" }]), emit(answer), limit, reply(), say([{ type: "text", text: "done" }]), final(answer)]],
+  ["a schema retry", [boot(), emit({}), reply("t1", { is_error: true }), emit(answer, "t2"), reply("t2"), final(answer)]],
+])("accepts %s", async (_name, events) => {
+  expect(await ask(events)).toMatchObject({ answer, usage: counted });
+});
+
+it.each<[string, unknown[]]>([
+  ["no init", turn(answer).slice(1)],
+  ["a late init", [emit(answer), boot(), reply(), final(answer)]],
+  ["two inits", [boot(), ...turn(answer)]],
+  ["an executable tool", [boot({ tools: ["StructuredOutput", "Bash"] }), ...turn(answer).slice(1)]],
+  ["an unlisted output tool", [boot({ tools: [] }), ...turn(answer).slice(1)]],
+  ["unknown tools", [boot({ tools: undefined }), ...turn(answer).slice(1)]],
+  ["an MCP server", [boot({ mcp_servers: [{ name: "x", status: "connected" }] }), ...turn(answer).slice(1)]],
+  ["unknown MCP state", [boot({ mcp_servers: undefined }), ...turn(answer).slice(1)]],
+  ["a hook", [{ type: "system", subtype: "hook_started", ...session }, ...turn(answer)]],
+  ["a denial event", [boot(), { type: "system", subtype: "permission_denied", ...session }, ...turn(answer).slice(1)]],
+  ["an unknown event", [boot(), { type: "tool_progress", ...session }, ...turn(answer).slice(1)]],
+  ["a tool call", [boot(), emit({}, "t0", "Bash"), reply("t0"), ...turn(answer).slice(1)]],
+  ["an MCP tool named alike", [boot(), emit({}, "t0", "mcp__x__StructuredOutput"), reply("t0"), ...turn(answer).slice(1)]],
+  ["a server tool block", [boot(), say([{ type: "server_tool_use", id: "t0", name: "web_search" }]), ...turn(answer).slice(1)]],
+  ["a subagent", [boot(), say([{ type: "text", text: "x" }], { parent_tool_use_id: "t0" }), ...turn(answer).slice(1)]],
+  ["an assistant error", [boot(), say([{ type: "text", text: "x" }], { error: "rate_limit" }), ...turn(answer).slice(1)]],
+  ["injected user text", [boot(), { ...reply(), message: { content: [{ type: "text", text: "x" }] } }, ...turn(answer).slice(1)]],
+  ["injected user string", [boot(), { ...reply(), message: { content: "x" } }, ...turn(answer).slice(1)]],
+  ["an unrelated tool result", [boot(), reply("t0"), ...turn(answer).slice(1)]],
+  ["no output call", [boot(), final(answer)]],
+  ["an unanswered output call", [boot(), emit(answer), final(answer)]],
+  ["a rejected output call", [boot(), emit(answer), reply("t1", { is_error: true }), final(answer)]],
+  ["two accepted outputs", [boot(), emit(answer), reply(), emit(answer, "t2"), reply("t2"), final(answer)]],
+  ["a reused call ID", [boot(), emit(answer), emit(answer), reply(), final(answer)]],
+  ["an output differing from the result", [boot(), emit({ ...answer, basis: "other" }), reply(), final(answer)]],
+  ["an event without a session", [boot(), emit(answer), reply(), { ...limit, session_id: undefined }, final(answer)]],
+  ["a listed denial", [...turn(answer).slice(0, -1), final(answer, { permission_denials: [{ tool_name: "Bash" }] })]],
+  ["an error result", [...turn(answer).slice(0, -1), final(answer, { is_error: true })]],
+  ["exhausted retries", [boot(), emit({}), reply("t1", { is_error: true }), final(undefined, { subtype: "error_max_structured_output_retries", is_error: true })]],
+])("keeps identity and usage but no answer for a Claude turn with %s", async (_name, events) => {
+  expect(await ask(events)).toEqual({ callId: "session-1", model: claude.model, usage: counted, answer: null });
+});
+
+it("keeps usage of a failed Claude array run", async () => {
+  expect(await ask(turn(answer), request, 1)).toMatchObject({ answer: null, usage: counted });
+});
+
+it.each<[string, unknown[]]>([
+  ["no events", []],
+  ["no result", turn(answer).slice(0, -1)],
+  ["two results", [...turn(answer), final(answer)]],
+  ["a result before other events", [boot(), emit(answer), reply(), final(answer), limit]],
+  ["another session", [boot({ session_id: "session-2" }), ...turn(answer).slice(1)]],
+  ["another user session", [boot(), emit(answer), { ...reply(), session_id: "session-2" }, final(answer)]],
+  ["another init model", [boot({ model: "claude-haiku-5-5" }), ...turn(answer).slice(1)]],
+  ["another assistant model", [boot(), say([], { message: { model: "claude-haiku-5-5", content: [] } }), ...turn(answer).slice(1)]],
+  ["two billed models", [...turn(answer).slice(0, -1), final(answer, { modelUsage: { [claude.model]: {}, other: {} } })]],
+  ["a nested array", [turn(answer)]],
+  ["a non-object event", [null, ...turn(answer)]],
+])("returns no receipt for a Claude array with %s", async (_name, events) => {
+  await expect(ask(events)).rejects.toThrow("Missing semantic receipt");
+});
+
 it("passes timeout and abort to runner, cleans scratch and never retries", async () => {
   const ctrl = new AbortController();
   const invoke = createSemanticInvoker({
