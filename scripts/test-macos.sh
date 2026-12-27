@@ -8,7 +8,7 @@ suites=(
   context-candidates context-parity lyceum-ctx-tool lyceum-ctx-tool-audit package-distribution skill-release ctx-eval
   fs-util path-containment instances-containment doctor-instances shared-memory skills wake-metrics-read
   # Seatbelt, local binding and evidence capture
-  isolation sandbox-misc sandbox-run sandbox-allowances policy-readonly
+  isolation legacy-receipt sandbox-misc sandbox-run sandbox-allowances policy-readonly
   semantic-invoker semantic-icu
   solo-evidence-probes solo-evidence-stage solo-evidence-offline-probes
   # File watching through FSEvents
