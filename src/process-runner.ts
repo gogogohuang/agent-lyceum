@@ -22,8 +22,10 @@ export interface RunnerOptions {
 
 class Tail {
   private buf: Buffer = Buffer.alloc(0);
+  truncated = false;
   push(chunk: Buffer): void {
     this.buf = Buffer.concat([this.buf, chunk]);
+    if (this.buf.length > TAIL_BYTES) this.truncated = true;
     if (this.buf.length > TAIL_BYTES * 2) this.buf = this.buf.subarray(this.buf.length - TAIL_BYTES);
   }
   text(): string {
@@ -180,7 +182,7 @@ export function runInvocation(inv: Invocation, opts: RunnerOptions): Promise<Wak
       if (child.pid !== undefined) killTree(child.pid, sig);
     };
 
-    const finish = (spawnError?: Error) => {
+    const finish = (spawnError?: Error, closed = false) => {
       if (settled) return;
       settled = true;
       for (const t of timers) clearTimeout(t);
@@ -197,7 +199,10 @@ export function runInvocation(inv: Invocation, opts: RunnerOptions): Promise<Wak
       }
       const parse = () =>
         parser
-          ? parser.finish({ code: exitCode ?? null, stdoutTail: stdoutTail.text(), stderrTail: stderrTail.text() })
+          ? parser.finish({
+              code: exitCode ?? null, stdoutTail: stdoutTail.text(), stderrTail: stderrTail.text(),
+              completeOutput: closed && child.stdout.readableEnded && child.stderr.readableEnded && !stdoutTail.truncated && !stderrTail.truncated,
+            })
           : inv.parse({ stdout: fallback.length ? fallback.toString("utf8") : stdoutTail.text(), stderr: stderrTail.text(), code: exitCode ?? null });
       // Only the opt-in, I/O-free extractor: full finalization may read files and block. Best effort.
       const killedUsage = () => {
@@ -262,7 +267,7 @@ export function runInvocation(inv: Invocation, opts: RunnerOptions): Promise<Wak
     child.on("close", () => {
       if (partial && parser && !skipping) onLine(partial.replace(/\r$/, ""));
       partial = "";
-      finish();
+      finish(undefined, true);
     });
     child.stdin.on("error", () => {});
     child.stdin.end(inv.stdin);

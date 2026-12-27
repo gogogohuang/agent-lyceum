@@ -83,6 +83,8 @@ export interface WakeResult {
 }
 
 export type Parsed = {
+  /** A complete runtime receipt that the turn failed before any action. */
+  noExternalEffects?: true;
   ok: boolean;
   text: string;
   sessionId?: string;
@@ -109,7 +111,8 @@ export interface StreamParser {
   line(text: string): void;
   /** A line was longer than is kept: `line` will not see it. */
   skipped?(): void;
-  finish(out: { code: number | null; stdoutTail: string; stderrTail: string }): Parsed;
+  /** completeOutput requires EOF on both pipes and no loss from either tail. */
+  finish(out: { code: number | null; stdoutTail: string; stderrTail: string; completeOutput?: boolean }): Parsed;
   /**
    * Opt-in, for a killed process: the usage in the lines seen so far. It must not do any I/O, because it runs on the
    * dispatcher's thread after the timers are gone.

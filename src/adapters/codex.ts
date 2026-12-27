@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { codexProfileApplies, projectCommonDir, projectCommonDirAllowed, repoDirFor, scratchCwd, writePolicy } from "../policy.js";
+import { codexProfileApplies, outboxDir, projectCommonDir, projectCommonDirAllowed, repoDirFor, scratchCwd, writePolicy } from "../policy.js";
 import type { LookupEvent } from "../context-lookups.js";
 import type { ErrorKind } from "../schema.js";
 import { applyShipToWake } from "../ship-wire.js";
@@ -259,13 +259,44 @@ export function buildCodexInvocation(raw: WakeInput, scratch?: string, filesDir 
         },
         usage: () => ({ ...inputs.usage(), outputTokens: tokens, sessionId, ...cumulative }),
         skipped: () => input.observeLookup?.(gap("a line was too long to keep")),
-        finish({ code, stdoutTail, stderrTail }) {
+        finish({ code, stdoutTail, stderrTail, completeOutput }) {
           if (code !== null) input.observeLookup?.({ type: "end" });
-          return { ...finishCodex(lastFile, sessionId, tokens, stdoutTail, stderrTail, code), ...inputs.usage(), ...cumulative, ...(compacted ? { contextCompacted: true } : {}) };
+          const parsed = finishCodex(lastFile, sessionId, tokens, stdoutTail, stderrTail, code);
+          if (completeOutput && code === 1 && !stderrTail && !input.sessionId && !parsed.text &&
+              parsed.kind !== "network" && parsed.kind !== "crash" &&
+              failedBeforeAction(stdoutTail, sessionId, lastFile, outboxDir(project, agent.name))) {
+            parsed.noExternalEffects = true;
+          }
+          return { ...parsed, ...inputs.usage(), ...cumulative, ...(compacted ? { contextCompacted: true } : {}) };
         },
       };
     },
   };
+}
+
+// A fresh exec can report a terminal failure before the first item. Only
+// accept the entire JSONL exchange, never an error classification or an empty
+// tool observer. Extra events/fields and duplicate keys change the encoding.
+function failedBeforeAction(raw: string, thread: string | undefined, last: string, outbox: string): boolean {
+  if (!thread?.trim() || raw.includes("\uFFFD")) return false;
+  const lines = raw.split(/\r?\n/);
+  if (lines.length !== 4 || lines[3] !== "") return false;
+  try {
+    const message = JSON.parse(lines[2]!).error?.message;
+    if (typeof message !== "string" || !message.trim() ||
+        /disconnect|connection|timeout|timed out|lost stream|stream (?:lost|closed|ended|interrupted)|cancelled|aborted/i.test(message)) return false;
+    if (lines[0] !== JSON.stringify({ type: "thread.started", thread_id: thread }) ||
+        lines[1] !== JSON.stringify({ type: "turn.started" }) ||
+        lines[2] !== JSON.stringify({ type: "turn.failed", error: { message } })) return false;
+    if (fs.lstatSync(last, { throwIfNoEntry: false })) return false;
+    const dir = fs.lstatSync(outbox, { throwIfNoEntry: false });
+    if (!dir) return true;
+    if (!dir.isDirectory()) return false;
+    // Mailbox initialization creates an empty rejected directory.
+    const entries = fs.readdirSync(outbox, { withFileTypes: true });
+    return entries.length === 0 || (entries.length === 1 && entries[0]!.name === "rejected" &&
+      entries[0]!.isDirectory() && fs.readdirSync(path.join(outbox, "rejected")).length === 0);
+  } catch { return false; }
 }
 
 interface Rule {
