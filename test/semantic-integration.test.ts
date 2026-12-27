@@ -175,3 +175,33 @@ it("holds raw evidence fixed across wrong intent, wrong selection and omissions 
   }
   for (const group of [inputs, expectations]) for (const value of group) expect(value).toEqual(group[0]);
 }, 20000);
+
+it.each([
+  { unrelated: false, omit: false },
+  { unrelated: true, omit: false },
+  { unrelated: true, omit: true },
+])("accounts for builtin implementation after local no_match ($unrelated, $omit)", async ({ unrelated, omit }) => {
+  const { options, task } = fixture();
+  Object.assign(options.project.agents["fe-member"]!, { runtime: "codex", model: "gpt-6.3-astra" });
+  if (unrelated) write(path.join(env.root, ".agents/skills/music/SKILL.md"), "---\ndescription: Music\n---\nPRIVATE");
+  const requests: SemanticRequest[] = [];
+  transport.mockReset().mockImplementation(async (r: SemanticRequest) => {
+    requests.push(r);
+    const base = { purpose: r.purpose, basis: "original request", cites: ["s0"] };
+    const ids = r.candidates.filter((c) => c.description.startsWith("Implement")).map((c) => c.id);
+    const answer = r.purpose === "evaluate"
+      ? { ...base, outcome: ids.length ? "classified" : "no_match",
+          groups: ids.length ? r.candidates.map((c) => ({
+            basis: base.basis, cites: base.cites, mode: ids.includes(c.id) ? "required" : "forbidden", ids: [c.id],
+          })) : [] }
+      : { ...base, outcome: ids.length && !omit ? "selected" : "no_match", selected: omit ? [] : ids, deferred: [] };
+    return { callId: "s2-" + requests.length, model: "gpt-6.3-astra", usage: null, answer };
+  });
+  await runTeam({ ...options, task, soloAgent: "fe-member" });
+  const record = { id: "run-1", ...readContextCalls(options.runDir) };
+  const report = dailySkills([record]);
+  expect(requests[0]?.candidates.map((c) => c.description)).toEqual(unrelated ? ["Music"] : []);
+  expect(report.missed).toMatchObject({ denominator: 1, errors: omit ? 1 : 0 });
+  expect(requests.map((r) => r.purpose)).toEqual(["evaluate", "select", "evaluate", "select"]);
+  expect(record.rows[0]?.skill_tasks?.at(-1)?.assessment.find((g) => g.mode === "required")?.result).toBe(omit ? "missed" : "satisfied");
+});

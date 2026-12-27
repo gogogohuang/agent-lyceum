@@ -56,9 +56,9 @@ const evaluation: SemanticEvaluation = {
     { mode: "forbidden", ids: ["c1"], ...reason },
   ],
 };
-function decide(snapshot = raw, answer: unknown = evaluation, selected = ["c0"]) {
+function decide(snapshot = raw, answer: unknown = evaluation, selected = ["c0"], attempt = "initial") {
   return decideSemantics(snapshot, async (request) => ({
-    callId: ["private-id", snapshot.unitId, snapshot.phase, request.purpose].join("-"),
+    callId: ["private-id", attempt, snapshot.unitId, snapshot.phase, request.purpose].join("-"),
     model: "gpt-6.3-astra",
     usage: { inputTokens: 10 },
     answer:
@@ -326,4 +326,49 @@ it("keeps failed evaluation usage and legacy records distinct", async () => {
   expect(result.semanticUsage).toMatchObject([{ purpose: "evaluate", usage: { inputTokens: 10 } }]);
   expect(result.cases.map((c) => c.origin).sort()).toEqual(["legacy", "unverified"]);
   expect(result.unknown).toBe(1);
+});
+
+it("counts an equivalent group once across expansion, including opaque evidence, but separates other events", async () => {
+  const equivalent = { ...evaluation, groups: [{ ...reason, mode: "required", ids: ["c0", "c1"] }] };
+  const first = semanticExpectation(await decide(raw, equivalent));
+  const expanded = {
+    ...raw,
+    candidates: [...raw.candidates, { ...raw.candidates[0]!, name: "extra" }],
+  };
+  const next = async (snapshot: SemanticSnapshot, attempt = "expanded") => semanticExpectation(await decide(snapshot, {
+    ...evaluation,
+    groups: [
+      { ...reason, basis: "another explanation", mode: "required", ids: ["c1", "c0"] },
+      { ...reason, mode: "optional", ids: ["c2"] },
+    ],
+  }, ["c0"], attempt));
+  const second = await next(expanded);
+  const actual = row("implementation");
+  assessIntentTasks(actual, [first, second], true);
+  expect(project([actual])).toMatchObject({ missed: { denominator: 1, errors: 0 }, coverage: 1 });
+  actual.runtime_lookups.coverage = "opaque";
+  expect(project([actual])).toMatchObject({
+    missed: { denominator: 0 }, unknown: 2, coverage: 0,
+    unknownReasons: { "lookup coverage not reported": 2 },
+  });
+  const empty = row();
+  assessIntentTasks(empty, [first, second], true);
+  const retry = row("implementation", "retry");
+  const repeated = await next(expanded, "retry");
+  assessIntentTasks(retry, [repeated], true);
+  expect(project([empty, retry]).semanticUsage).toHaveLength(6);
+  expect(project([empty, retry]).missed).toMatchObject({ denominator: 1, errors: 0 });
+  const original = row("implementation");
+  assessIntentTasks(original, [first], true);
+  const separate = row("", "separate");
+  assessIntentTasks(separate, [second], true);
+  expect(project([original, separate]).missed).toMatchObject({ denominator: 2, errors: 1 });
+  for (const change of [
+    { revision: 2 }, { cutoff: 6 }, { unitId: "other" }, { phase: "other" },
+    { candidates: expanded.candidates.map(c => ({ ...c, version: sha256Of("new") })) },
+  ]) {
+    const call = row();
+    assessIntentTasks(call, [first, await next({ ...expanded, ...change })], true);
+    expect(project([call]).missed).toMatchObject({ denominator: 2, errors: 2 });
+  }
 });

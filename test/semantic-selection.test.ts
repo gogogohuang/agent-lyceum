@@ -144,7 +144,7 @@ it("reselects from scratch on fallback and return in both directions", async () 
   }
 });
 it.each(["codex", "claude-code"] as const)(
-  "requires insufficient for portable expansion from %s",
+  "expands on insufficient for portable candidates from %s",
   async (runtime) => {
     const other = runtime === "codex" ? ".claude" : ".agents";
     put(other, "x", "foreign", portable);
@@ -174,7 +174,7 @@ it("rechecks portable dependencies after selection, granting no access on failur
   expect(out.roots.flatMap((r) => r.portableNames ?? [])).toEqual([]);
   expect(out.sources).toEqual([]);
 });
-it("expands until builtin only on insufficient and skips identical empty inventories", async () => {
+it("expands until builtin on insufficient and skips identical empty inventories", async () => {
   const out = await semanticRuntimeSkills(
     input(),
     [unit()],
@@ -184,7 +184,59 @@ it("expands until builtin only on insufficient and skips identical empty invento
   expect(out.sources.map((s) => s.scope)).toEqual(["builtin"]);
   expect(out.results.at(-1)?.binding?.candidates[1]?.version).toBe(out.sources[0]?.version);
 });
-it.each(["no_match", "deferred", "unknown", "c999"])("stops on %s without fallback", async (decision) => {
+it("exhausts distinct inventories on no_match without reading bodies or bypassing shadowing", async () => {
+  put(".agents", "implementation", "local");
+  put(".claude", "x", "foreign", portable);
+  const reads = vi.spyOn(skills, "resolveSkills");
+  const out = await semanticRuntimeSkills(
+    { ...input(), explicit: ["implementation"] },
+    [unit()],
+    mock(() => "no_match"),
+  );
+  expect(out.stages.map((s) => s.stage)).toEqual(["local", "portable", "builtin"]);
+  expect(out.results.map((r) => r.gap)).toEqual([null, null, null]);
+  expect(out.results.at(-1)?.binding?.candidates.filter((c) => c.name === "implementation")).toMatchObject([
+    { scope: "host" },
+  ]);
+  expect(out.notes).toContain("required skill unavailable: implementation");
+  expect(out.sources).toEqual([]);
+  expect(reads).not.toHaveBeenCalled();
+});
+
+it.each(["codex", "claude-code"] as const)("fills a local gap from the other runtime on no_match from %s", async (runtime) => {
+  put(runtime === "codex" ? ".claude" : ".agents", "x", "foreign", portable);
+  const out = await semanticRuntimeSkills(
+    input(runtime),
+    [unit(runtime)],
+    mock((r) => r.candidates.length ? "c0" : "no_match"),
+  );
+  expect(out.stages.map((s) => s.stage)).toEqual(["local", "portable"]);
+  expect(out.sources.map((s) => s.scope)).toEqual(["portable"]);
+});
+
+it("reselects both capabilities together after a partial local match", async () => {
+  put(".agents", "x", "local");
+  put(".claude", "y", "foreign", portable, "second method");
+  const reads = vi.spyOn(skills, "resolveSkills");
+  const out = await semanticRuntimeSkills(input(), [unit()], async (r) => {
+    expect(reads).not.toHaveBeenCalled();
+    const partial = r.candidates.length === 1;
+    return {
+      model: "gpt-6.3-astra",
+      callId: r.purpose + r.candidates.length,
+      usage: null,
+      answer: r.purpose === "evaluate"
+        ? { purpose: r.purpose, outcome: "unknown", groups: [], ...reason }
+        : { purpose: r.purpose, outcome: partial ? "insufficient" : "selected",
+            selected: partial ? [] : ["c0", "c1"], deferred: [], ...reason },
+    };
+  });
+  expect(out.stages.map((s) => s.stage)).toEqual(["local", "portable"]);
+  expect(out.results.map((r) => r.receipts.length)).toEqual([2, 2]);
+  expect(out.sources.map((s) => s.id)).toEqual(["skill:x", "skill:y"]);
+});
+
+it.each(["deferred", "unknown", "c999"])("stops on %s without fallback", async (decision) => {
   put(".agents", "implementation", "local");
   put(".claude", "x", "foreign", portable);
   const out = await semanticRuntimeSkills(
@@ -246,7 +298,9 @@ it("enforces reviewer, project and no-diff gates before exposing descriptions", 
     [unit()],
     mock(() => "no_match", seen),
   );
-  expect(seen.map((r) => r.candidates)).toEqual([[], []]);
+  const review = [{ id: "c0", description: expect.stringMatching(/^Review code changes/) }];
+  expect(seen.map((r) => r.candidates)).toEqual([[], [], review, review]);
+  expect(out.stages.map((s) => s.stage)).toEqual(["local", "builtin"]);
   expect(out.sources).toEqual([]);
 });
 it("rejects changed metadata before delivery", async () => {

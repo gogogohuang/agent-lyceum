@@ -231,8 +231,7 @@ export async function prepareSemanticMethods(
     let previousSize = -1;
     for (const stage of ["local", "portable", "builtin"] as const) {
       const headers = inventory(stage);
-      // An empty expansion cannot change the answer. Keep the previous
-      // insufficient decision without spending two more calls on it.
+      // Skip repeated judgments when expansion adds no candidates.
       if (previousSize === headers.length) {
         notes.push([unit.unitId, stage, "no additional candidates"].join(" / "));
         continue;
@@ -256,7 +255,9 @@ export async function prepareSemanticMethods(
       results.push(result);
       const choice = result.selection;
       notes.push([unit.unitId, stage, choice?.outcome ?? result.gap].join(" / "));
-      if (choice?.outcome === "insufficient") continue;
+      // No match applies only to this inventory. A partial match also needs
+      // another stage, but deferral and uncertainty must not widen discovery.
+      if (choice?.outcome === "no_match" || choice?.outcome === "insufficient") continue;
       for (const id of choice?.selected ?? []) {
         const index = Number(id.slice(1));
         const header = headers[index]!;

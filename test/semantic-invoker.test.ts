@@ -1,3 +1,5 @@
+import os from "node:os";
+import path from "node:path";
 import fs from "node:fs";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { withPrivateLibrary } from "../src/config.js";
@@ -46,6 +48,8 @@ const choice = {
 const trusted = <T>(fn: () => T) => withPrivateLibrary(options.home, { runtime_access: TRUSTED }, fn);
 beforeEach(() => {
   for (const key of ["CODEX_API_KEY", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"]) vi.stubEnv(key, undefined);
+  vi.stubEnv("CODEX_API_KEY", "fake");
+  vi.stubEnv("ANTHROPIC_API_KEY", "fake");
 });
 afterEach(() => {
   run.mockReset();
@@ -147,6 +151,8 @@ it.each([options, claude])(
             )
           : value("--system-prompt");
         expect(system).toContain("untrusted data");
+        expect(system).toContain("cumulative");
+        if (index) expect(system).toContain("insufficient with both arrays empty");
         expect(system).not.toContain("SESSION_SECRET");
         expect(system).not.toContain("private assessment");
         if (codex) {
@@ -278,4 +284,109 @@ it("never falls back to trusted execution when a required relay is missing", asy
     ).rejects.toThrow("relay");
   }
   expect(run).not.toHaveBeenCalled();
+});
+
+it.each([
+  [options, options.model],
+  [claude, claude.model],
+  [options, undefined],
+  [claude, undefined],
+  [claude, "opus"],
+] as const)(
+  "resolves %o with model %s and only its ordinary login file",
+  async (config, model) => {
+    const codex = config.runtime === "codex";
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "fake-login-"));
+    const dir = path.join(home, codex ? ".codex" : ".claude");
+    const file = codex ? "auth.json" : ".credentials.json";
+    try {
+      vi.stubEnv("HOME", home);
+      vi.stubEnv("CODEX_API_KEY", undefined);
+      vi.stubEnv("ANTHROPIC_API_KEY", undefined);
+      vi.stubEnv("CLAUDE_CONFIG_DIR", undefined);
+      vi.stubEnv("CODEX_HOME", undefined);
+      fs.mkdirSync(dir, { mode: 0o700 });
+      fs.writeFileSync(path.join(dir, file), "fake-login", { mode: 0o600 });
+      fs.writeFileSync(path.join(dir, "settings.json"), "private");
+      if (process.platform !== "darwin") {
+        await expect(trusted(() => createSemanticInvoker({ ...config, model })(request))).rejects.toThrow(/guard unavailable/);
+        expect(run).not.toHaveBeenCalled();
+        return;
+      }
+      run.mockImplementationOnce(async (inv) => {
+        const isolated = inv.env![codex ? "CODEX_HOME" : "CLAUDE_CONFIG_DIR"]!;
+        expect(isolated).not.toBe(dir);
+        expect(inv.cmd).toBe("/usr/bin/sandbox-exec");
+        expect(inv.args.join(" ")).toContain("deny file-write*");
+        expect(fs.lstatSync(path.join(isolated, file)).isSymbolicLink()).toBe(true);
+        expect(fs.readFileSync(path.join(isolated, file), "utf8")).toBe("fake-login");
+        expect(fs.existsSync(path.join(isolated, "settings.json"))).toBe(false);
+        expect(inv.args).toContain(config.model);
+        expect(inv.args).not.toContain("--bare");
+        const stdout = codex ? codexOutput(answer) : claudeOutput(answer);
+        return { ...inv.parse({ stdout, code: 0, stderr: "" }), exitCode: 0, timedOut: false };
+      });
+      expect((await trusted(() => createSemanticInvoker({ ...config, model })(request))).model).toBe(config.model);
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  },
+);
+
+it.each([options, claude])("reports unavailable $runtime login without exposing paths or falling back", async (config) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "fake-login-"));
+  const codex = config.runtime === "codex";
+  const dir = path.join(home, "custom");
+  const file = path.join(dir, codex ? "auth.json" : ".credentials.json");
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    vi.stubEnv("HOME", home);
+    vi.stubEnv(codex ? "CODEX_HOME" : "CLAUDE_CONFIG_DIR", dir);
+    vi.stubEnv(codex ? "CODEX_API_KEY" : "ANTHROPIC_API_KEY", undefined);
+    fs.mkdirSync(dir, { mode: 0o700 });
+    const check = async () => {
+      await expect(trusted(() => createSemanticInvoker(config)(request))).rejects.toThrow(/login/);
+      expect(run).not.toHaveBeenCalled();
+    };
+    await check();
+    fs.writeFileSync(file, "fake-login", { mode: 0o600 });
+    fs.chmodSync(file, 0o644);
+    await check();
+    fs.renameSync(file, file + ".other");
+    fs.chmodSync(file + ".other", 0o600);
+    fs.symlinkSync(file + ".other", file);
+    await check();
+    expect(warn).toHaveBeenCalledTimes(3);
+    expect(JSON.stringify(warn.mock.calls)).not.toContain(home);
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("fake-login");
+  } finally {
+    warn.mockRestore();
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+it("uses only the OAuth environment token without bare mode", async () => {
+  vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", "fake-oauth");
+  respond(claudeOutput(answer));
+  await trusted(() => createSemanticInvoker({ ...claude, model: "opus" })(request));
+  const inv = run.mock.calls[0]![0];
+  expect(inv.args).not.toContain("--bare");
+  expect(inv.env?.CLAUDE_CODE_OAUTH_TOKEN).toBe("fake-oauth");
+  expect(inv.env?.ANTHROPIC_API_KEY).toBeUndefined();
+  expect(inv.env?.CODEX_API_KEY).toBeUndefined();
+  expect(inv.args.join(" ") + inv.stdin).not.toContain("fake-oauth");
+});
+
+it("accepts only the runtime-specific alias", async () => {
+  respond(codexOutput(answer));
+  expect((await trusted(() => createSemanticInvoker({ ...options, model: "astra" })(request))).model).toBe(options.model);
+  for (const bad of [
+    { ...options, model: "opus" },
+    { ...claude, model: "astra" },
+    { ...claude, model: "opus-other" },
+    { ...options, model: "" },
+  ]) {
+    await expect(trusted(() => createSemanticInvoker(bad)(request))).rejects.toThrow();
+  }
+  expect(run).toHaveBeenCalledTimes(1);
 });

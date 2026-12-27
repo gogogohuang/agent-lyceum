@@ -361,7 +361,6 @@ export function dailySkills(records: RecordSet[], groupTasks?: typeof groupInten
         const matches = assessments.flatMap(index => index.get(key) ?? []);
         const f = matches[0];
         function unknown(reason: string) {
-          count(reason);
           return { ...group, actual: "unknown", result: "unknown" as const, evidence: [], reasons: [reason] };
         }
         if (!f || assessments.some(index => !index.has(key))) return unknown("missing assessment");
@@ -415,7 +414,6 @@ export function dailySkills(records: RecordSet[], groupTasks?: typeof groupInten
         }
         if (c.skill_expectation?.semantic && !reasons.length) reasons.push("incomplete semantic delivery evidence");
         if (!reasons.length) reasons.push("reason not recorded");
-        for (const reason of reasons) count(reason);
         return { ...f, reasons };
       });
       return {
@@ -458,6 +456,55 @@ export function dailySkills(records: RecordSet[], groupTasks?: typeof groupInten
       };
     },
   );
+  // Discovery can append candidates several times before one prompt. Keep
+  // each snapshot and its receipts, but score shared obligations once.
+  // A retry may only repeat one inventory. Preserve witnessed violations,
+  // uncertainty and successful delivery in the same order as phase scoring.
+  type Finding = (typeof cases)[number]["findings"][number];
+  type Inventory = { candidates: string[]; obligations: Map<string, Finding> };
+  const priority = { wrong_load: 3, unknown: 2, satisfied: 1, missed: 0, allowed: 0 };
+  const duplicates = new Set<Finding>();
+  const seen = new Map<string, Inventory[]>();
+  for (const item of cases) {
+    const binding = item.semantic?.binding;
+    if (binding && item.calls && !item.gap) {
+      const { digest: _digest, candidates, ...unit } = binding;
+      const current: Inventory = { candidates: candidates.map(c => JSON.stringify(c)), obligations: new Map() };
+      const overlaps: Inventory[] = [];
+      for (const { call } of item.calls) {
+        const key = JSON.stringify([call, unit]);
+        const prior = seen.get(key) ?? [];
+        for (const other of prior) {
+          // Same authorized prefix in either order, including source, version
+          // and description digest. Different inventories aren't retries.
+          const [small, large] = other.candidates.length < candidates.length
+            ? [other.candidates, current.candidates] : [current.candidates, other.candidates];
+          if (small.length < large.length && small.every((value, i) => value === large[i])) overlaps.push(other);
+        }
+        prior.push(current);
+        seen.set(key, prior);
+      }
+      for (const finding of item.findings) {
+        if (!finding.ids.length) continue;
+        const key = JSON.stringify([finding.mode, [...finding.ids].sort()]);
+        let best = finding;
+        for (const snapshot of overlaps) {
+          const prior = snapshot.obligations.get(key);
+          if (!prior || prior === best) continue;
+          if (priority[prior.result] >= priority[best.result]) {
+            duplicates.add(best);
+            best = prior;
+          } else duplicates.add(prior);
+        }
+        current.obligations.set(key, best);
+        for (const snapshot of overlaps) if (snapshot.obligations.has(key)) snapshot.obligations.set(key, best);
+      }
+    }
+  }
+  for (const item of cases) {
+    item.findings = item.findings.filter(finding => !duplicates.has(finding));
+    for (const finding of item.findings) for (const reason of finding.reasons) count(reason);
+  }
   const findings = cases.flatMap((c) => c.findings);
   function rate(error: string, modes: string[]) {
     const known = findings.filter((f) => modes.includes(f.mode) && f.result !== "unknown");
