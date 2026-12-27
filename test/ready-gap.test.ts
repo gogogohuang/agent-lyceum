@@ -5,7 +5,7 @@ import { runTeam } from "../src/dispatcher.js";
 import { deliver, listUnread } from "../src/mailbox.js";
 import {
   attemptOutboxDir, beginAttempt, claimMessages, commitReadyBatch, finishAttempt, listAttempts,
-  loadClaim, mailDir, recoverRunMail, setFaultHook,
+  loadClaim, mailDir, recoverRunMail, setReadyFaultHook,
 } from "../src/message-store.js";
 import { outboxDir } from "../src/policy.js";
 import { bindRunProject, loadRunState } from "../src/run-store.js";
@@ -19,7 +19,7 @@ beforeEach(() => {
   runDir = path.join(env.project().paths.runs, "ready-gap");
 });
 afterEach(() => {
-  setFaultHook(undefined);
+  setReadyFaultHook(undefined);
   env.cleanup();
 });
 
@@ -71,9 +71,9 @@ it.each(["agent", "error", "parked", "timeout_pending", "effect_scope", "parked 
 it("continues a partially persisted multi-agent recovery without consuming either input", () => {
   const batch = [input("fe-member"), input("qa-member")];
   for (const { c } of batch) finishAttempt(runDir, beginAttempt(runDir, c.id).id, "output_ready");
-  setFaultHook(step => { if (step === "recovery:ready") throw Error("pause recovery"); });
+  setReadyFaultHook(step => { if (step === "recovery:ready") throw Error("pause recovery"); });
   expect(() => recoverRunMail(runDir)).toThrow("pause recovery");
-  setFaultHook(undefined);
+  setReadyFaultHook(undefined);
   expect(batch.map(({ c }) => loadClaim(runDir, c.id).status).sort()).toEqual(["claimed", "output_ready"]);
   const rec = recoverRunMail(runDir);
   expect(rec.ready.map(c => c.id).sort()).toEqual(batch.map(({ c }) => c.id).sort());
@@ -103,9 +103,9 @@ it.each([false, true])("routes after the success write without a second invocati
     return { ok: true, exitCode: 0, timedOut: false, text: "" };
   };
   const common = { runDir, project, invoker, log: () => {} };
-  setFaultHook(step => { if (step === "attempt:ready") throw Error("interrupted before claim"); });
+  setReadyFaultHook(step => { if (step === "attempt:ready") throw Error("interrupted before claim"); });
   await expect(runTeam({ ...common, task })).rejects.toThrow("interrupted before claim");
-  setFaultHook(undefined);
+  setReadyFaultHook(undefined);
   const [a] = listAttempts(runDir);
   expect(a!.status).toBe("output_ready");
   expect(loadClaim(runDir, a!.claim_id).status).toBe("claimed");
@@ -133,9 +133,9 @@ it("never redispatches a member when its reply was completed before interruption
       return { ok: true, exitCode: 0, timedOut: false, text: "" };
     },
   };
-  setFaultHook(step => { if (step === "attempt:ready" && calls.length === 2) throw Error("member interruption"); });
+  setReadyFaultHook(step => { if (step === "attempt:ready" && calls.length === 2) throw Error("member interruption"); });
   await expect(runTeam({ ...common, task })).rejects.toThrow("member interruption");
-  setFaultHook(undefined);
+  setReadyFaultHook(undefined);
   const member = listAttempts(runDir).find(a => a.agent === "fe-member")!;
   expect(loadClaim(runDir, member.claim_id).status).toBe("claimed");
   const result = await runTeam({ ...common, resume: loadRunState(runDir) });
@@ -153,9 +153,9 @@ it("does not dispatch a successful local wake again even when it sent no mail", 
     calls++;
     return { ok: true, exitCode: 0, timedOut: false, text: "" };
   } };
-  setFaultHook(step => { if (step === "attempt:ready") throw Error("before claim"); });
+  setReadyFaultHook(step => { if (step === "attempt:ready") throw Error("before claim"); });
   await expect(runTeam({ ...common, task })).rejects.toThrow("before claim");
-  setFaultHook(undefined);
+  setReadyFaultHook(undefined);
   await runTeam({ ...common, resume: loadRunState(runDir) });
   expect(calls).toBe(1);
   expect(loadClaim(runDir, listAttempts(runDir)[0]!.claim_id).status).toBe("committed");

@@ -16,6 +16,14 @@ export function fault(step: string): void {
   faultHook?.(step);
 }
 
+// Keep output publication checkpoints separate from routing and claim-commit
+// checkpoints. A crash during routing must occur after workspace integration.
+type ReadyStep = "attempt:ready" | "recovery:ready";
+let readyFaultHook: ((step: ReadyStep) => void) | undefined;
+export function setReadyFaultHook(fn: typeof readyFaultHook): void {
+  readyFaultHook = fn;
+}
+
 export const mailDir = (runDir: string): string => path.join(runDir, "mail");
 
 // ---- route journal: which (source, recipient) deliveries were planned and completed ----
@@ -572,7 +580,7 @@ export function finishAttempt(runDir: string, attemptId: string, status: Exclude
   const rec = { ...loadAttempt(runDir, attemptId), status, finished_at: new Date().toISOString(), ...extra };
   if (status !== "failed") delete rec.timeout_pending;
   saveAttempt(runDir, rec);
-  if (status === "output_ready") fault("attempt:ready");
+  if (status === "output_ready") readyFaultHook?.("attempt:ready");
   return rec;
 }
 
@@ -843,7 +851,7 @@ export function recoverRunMail(runDir: string, opts: RecoveryOptions = {}): Reco
     if (!transitions.has(c.id)) continue;
     c.status = "output_ready";
     saveClaim(runDir, c);
-    fault("recovery:ready");
+    readyFaultHook?.("recovery:ready");
   }
   for (const { a, outbox, existing } of plans) {
     const parked = outbox === undefined ? existing : parkOutbox(runDir, outbox, a.id);
