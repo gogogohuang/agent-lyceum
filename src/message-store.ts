@@ -457,7 +457,7 @@ export interface RecoveryReport {
 function recoveryClaims(runDir: string): ClaimRecord[] {
   const dir = path.join(mailDir(runDir), "claims");
   if (!fs.existsSync(dir)) return [];
-  return fs.readdirSync(dir).filter(name => name.endsWith(".json")).sort().map(name => {
+  return fs.readdirSync(dir).filter(name => name.endsWith(".json")).sort().flatMap(name => {
     const file = path.join(dir, name);
     const invalid = new Error("Invalid recovery claim. Preserve evidence and do not replay.");
     if (fs.lstatSync(file).nlink !== 1) throw invalid;
@@ -467,11 +467,13 @@ function recoveryClaims(runDir: string): ClaimRecord[] {
     try {
       c = JSON.parse(raw.toString("utf8")) as ClaimRecord;
     } catch {
-      throw invalid;
+      // Preserve unreadable JSON as evidence. Its attempts remain ineligible for recovery.
+      // Other valid claims can still proceed, as in previousClaim.
+      return [];
     }
-    // Check saveClaim's original encoding before any recovery write can erase duplicate fields.
+    // Both compact and indented records are valid. Never rewrite ambiguous duplicate keys.
     if (!c || typeof c.id !== "string" || name !== c.id + ".json" ||
-        !raw.equals(Buffer.from(JSON.stringify(c, null, 2)))) throw invalid;
+        (!raw.equals(Buffer.from(JSON.stringify(c, null, 2))) && !raw.equals(Buffer.from(JSON.stringify(c))))) throw invalid;
     return c;
   });
 }
