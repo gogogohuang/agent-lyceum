@@ -401,10 +401,12 @@ it.each([
 );
 
 it.each([
-  { platform: "darwin", config: claude, label: "darwin" },
-  { platform: "linux", config: claude, label: "linux [linux-only]" },
-  { platform: "linux", config: options, label: "linux [linux-only]" },
-])("launches isolated $config.runtime with ordinary login on $label", async ({ platform, config }) => {
+  { platform: "darwin", config: claude, label: "darwin", withFile: false },
+  { platform: "darwin", config: claude, label: "darwin file", withFile: true },
+  { platform: "darwin", config: options, label: "darwin file", withFile: true },
+  { platform: "linux", config: claude, label: "linux [linux-only]", withFile: true },
+  { platform: "linux", config: options, label: "linux [linux-only]", withFile: true },
+])("launches isolated $config.runtime with ordinary login on $label", async ({ platform, config, withFile }) => {
   const original = Object.getOwnPropertyDescriptor(process, "platform")!;
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "ordinary-login-"));
   const codex = config.runtime === "codex";
@@ -417,11 +419,10 @@ it.each([
     }
     fs.mkdirSync(dir, { mode: 0o700 });
     fs.writeFileSync(path.join(dir, "settings.json"), "excluded-settings");
-    if (platform === "linux") {
-      fs.writeFileSync(path.join(dir, codex ? "auth.json" : ".credentials.json"), "fake-login", { mode: 0o400 });
-    }
+    const name = codex ? "auth.json" : ".credentials.json";
+    if (withFile) fs.writeFileSync(path.join(dir, name), "fake-login", { mode: 0o400 });
     mockRuntime(home, codex, true);
-    // The macOS CLI has an account without a file in .claude. Only the mock knows this.
+    // Simulate a Keychain account for the fileless Claude case.
     run.mockImplementation(async (inv, opts) => {
       if (inv.args.includes("auth") && inv.args.includes("status")) {
         const stdout = JSON.stringify({ loggedIn: true, authMethod: "claude.ai" });
@@ -435,7 +436,6 @@ it.each([
       expect(isolated).not.toBe(dir);
       if (platform === "linux") {
         expect(inv.cmd).toBe("/usr/bin/bwrap");
-        const name = codex ? "auth.json" : ".credentials.json";
         const index = inv.args.indexOf("--ro-bind");
         expect(inv.args.slice(index, index + 3)).toEqual([
           "--ro-bind", path.join(fs.realpathSync(dir), name), path.join(isolated, name),
@@ -449,8 +449,17 @@ it.each([
         expect(inv.cmd).toBe("/usr/bin/sandbox-exec");
         expect(inv.args.join(" ")).toContain("deny file-read-data");
         expect(inv.args.join(" ")).toContain("deny file-write*");
-        expect(inv.args.join(" ")).toContain("/usr/bin/env -u CLAUDE_CONFIG_DIR ");
-        expect(inv.args.join(" ")).not.toContain("LOGIN=");
+        const target = path.join(isolated, name);
+        if (withFile) {
+          const source = path.join(fs.realpathSync(dir), name);
+          expect(inv.args).toContain("LOGIN=" + source);
+          expect(fs.readlinkSync(target)).toBe(source);
+          expect(inv.args).not.toContain("-u");
+        } else {
+          expect(inv.args.join(" ")).toContain("/usr/bin/env -u CLAUDE_CONFIG_DIR ");
+          expect(inv.args.join(" ")).not.toContain("LOGIN=");
+          expect(fs.lstatSync(target, { throwIfNoEntry: false })).toBeUndefined();
+        }
       }
       expect(fs.existsSync(path.join(isolated, "settings.json"))).toBe(false);
       expect(inv.args).toContain(config.model);
@@ -470,6 +479,7 @@ it.each([
     });
     const reply = await trusted(() => createSemanticInvoker({ ...config, model: undefined })(request));
     expect(reply.model).toBe(config.model);
+    expect(reply.answer).toEqual(answer);
     expect(run).toHaveBeenCalled();
   } finally {
     Object.defineProperty(process, "platform", original);
