@@ -81,6 +81,10 @@ export function predictSkills(
 /** through is the inclusive tool-event ordinal at the phase boundary.
  * Without a known end, absence is not proof of a miss. */
 export function assessSkills(call: ContextCall, plan: Expected, boundary?: { closed: boolean; through: number }) {
+  return plan.groups.map(skillAssessor(call, plan, boundary));
+}
+
+function skillAssessor(call: ContextCall, plan: Expected, boundary?: { closed: boolean; through: number }) {
   const intent = plan.intent;
   const semantic = plan.semantic;
   const bound = intent ?? semantic?.binding;
@@ -98,7 +102,7 @@ export function assessSkills(call: ContextCall, plan: Expected, boundary?: { clo
     (e.completed <= limit && (e.state !== "resolved" || (e.started !== null && e.started > e.completed))));
   const mismatch = bound && (bound.instanceId !== call.agent || bound.runtime !== call.runtime);
   const candidates = new Map(intent?.candidates.map(c => ["skill:" + c.name, c]));
-  return plan.groups.map((g, index) => {
+  return (g: Group, index?: number) => {
     // Check the frozen obligation even when no receipt exists. A render pin
     // proves delivery, never that the capability was confirmed at the cutoff.
     const unsupported = intent && g.mode === "required" && g.ids.some(id => {
@@ -183,8 +187,10 @@ export function assessSkills(call: ContextCall, plan: Expected, boundary?: { clo
       sent.some((s) => s.sent === "unknown") ||
       looked.some((s) => s.returned === "unknown") ||
       (loaded && !full && !partial);
-    const edge = semantic?.lifecycle?.edges[index];
-    const unresolved = semantic?.lifecycle && g.mode === "required" && (!edge || edge.relation === "uncertain");
+    // An unindexed probe checks only delivery against the original inventory.
+    // The receiving requirement has its own independently validated edge.
+    const edge = index === undefined ? undefined : semantic?.lifecycle?.edges[index];
+    const unresolved = index !== undefined && semantic?.lifecycle && g.mode === "required" && (!edge || edge.relation === "uncertain");
     const result: NonNullable<ContextCall["skill_assessment"]>[number]["result"] =
       invalid || mismatch || unsupported || unresolved || (intent && !call.request_sha256) || g.mode === "unknown"
         ? "unknown"
@@ -203,7 +209,7 @@ export function assessSkills(call: ContextCall, plan: Expected, boundary?: { clo
       result,
       evidence: [...offered, ...observed].map((s) => ({ id: s.id, scope: s.scope, version: s.version })),
     };
-  });
+  };
 }
 type RecordSet = { id: string; rows: ContextCall[]; unreadable: number };
 type Task = NonNullable<ContextCall["skill_tasks"]>[number];
@@ -336,6 +342,8 @@ export function dailySkills(records: RecordSet[], groupTasks?: typeof groupInten
     }
   }
   for (const id of disputed) usage.delete(id);
+  type Semantic = NonNullable<Expected["semantic"]>;
+  const attempts = new Map<Semantic, { row: ContextCall; task: Task }[]>();
   const cases = samples(records, groupTasks).map(
     ({ id, copies, boundaries, conflict }) => {
       const c = copies[0]!;
@@ -361,6 +369,9 @@ export function dailySkills(records: RecordSet[], groupTasks?: typeof groupInten
         gap = "conflicting expectations";
       else if (!groups.length || copies.every(row => !row.skill_assessment?.length)) gap = "no assessable candidates";
       if (gap) count(gap);
+      else if (c.skill_expectation?.semantic?.lifecycle && boundaries) {
+        attempts.set(c.skill_expectation.semantic, boundaries.map((task, i) => ({ row: copies[i]!, task })));
+      }
       const sent = c.sources
         .filter((s) => s.id.startsWith("skill:"))
         .map(({ id, scope, version, selected, sent }) => ({ id, scope, version, selected, sent }));
@@ -397,12 +408,16 @@ export function dailySkills(records: RecordSet[], groupTasks?: typeof groupInten
           if (wrong?.evidence.some(e => group.ids.includes(e.id)))
             return { ...wrong, mode: group.mode, evidenceCall: copies[matches.indexOf(wrong)]!.call, reasons: [] };
           if (boundaries.some(b => !b.closed)) return unknown("phase not closed");
-          if (copies.some(row => row.runtime_lookups.coverage !== "reported" || row.runtime_lookups.gaps.length))
-            return unknown("lookup coverage not reported");
-          if (copies.some(row => row.incomplete || !row.request_sha256)) return unknown("incomplete call");
-          if (matches.some(item => item.result === "unknown") && matches.length > 1)
-            return unknown("incomplete phase evidence");
-          const full = matches.find(item => item.result === "satisfied");
+          const lifecycle = c.skill_expectation?.semantic?.lifecycle;
+          const full = matches.find((item, i) => item.result === "satisfied" &&
+            (!lifecycle || (!copies[i]!.incomplete && copies[i]!.request_sha256 && item.evidence.some(e => group.ids.includes(e.id)))));
+          if (!lifecycle || !full) {
+            if (copies.some(row => row.runtime_lookups.coverage !== "reported" || row.runtime_lookups.gaps.length))
+              return unknown("lookup coverage not reported");
+            if (copies.some(row => row.incomplete || !row.request_sha256)) return unknown("incomplete call");
+            if (matches.some(item => item.result === "unknown") && matches.length > 1)
+              return unknown("incomplete phase evidence");
+          }
           if (full?.evidence.some(e => group.ids.includes(e.id)))
             return { ...full, mode: group.mode, evidenceCall: copies[matches.indexOf(full)]!.call, reasons: [] };
         }
@@ -570,8 +585,42 @@ export function dailySkills(records: RecordSet[], groupTasks?: typeof groupInten
   // Only an explicit continuation joins required observations. Nonrequired
   // findings are per-method policy checks on the same evidence.
   const states = new Map<string, ReturnType<typeof requirementState>>();
-  const observed = new Map<string, { finding: Finding; cutoff: number }>();
+  type Observation = { finding: Finding; sources: number; history: Set<Semantic> };
+  const observed = new Map<string, Observation>();
   const refined = new Set<Finding>();
+  const confirmed = new Set<Finding>();
+  const pending = new Set<Finding>();
+  const probes = new Map<Task, ReturnType<typeof skillAssessor>>();
+  function creditPrior(history: Set<Semantic>, child: Semantic, finding: Finding) {
+    if (finding.result === "satisfied") return;
+    const methods = child.binding!.candidates.filter(c => finding.ids.includes("skill:" + c.name));
+    let incomplete = false;
+    for (const prior of history) {
+      // Match delivery eligibility only after validating the split. A full
+      // parent group may have been satisfied by just one of its alternatives.
+      const ids = methods.filter(c => prior.binding!.candidates.some(p =>
+        p.name === c.name && p.scope === c.scope && p.source === c.source &&
+        p.version === c.version && p.digest === c.digest)).map(c => "skill:" + c.name);
+      if (!ids.length) continue;
+      for (const { row, task } of attempts.get(prior) ?? []) {
+        if (!task.closed || row.incomplete || !row.request_sha256) {
+          incomplete = true;
+          continue;
+        }
+        const assess = probes.get(task) ?? skillAssessor(row, task.plan, task);
+        probes.set(task, assess);
+        const receipt = assess({ ...finding, ids });
+        if (receipt.result === "satisfied") {
+          Object.assign(finding, { actual: receipt.actual, result: receipt.result,
+            evidence: receipt.evidence, evidenceCall: row.call, reasons: [] });
+          return;
+        }
+        if (receipt.result === "unknown") incomplete = true;
+      }
+    }
+    if (incomplete && finding.result === "missed")
+      Object.assign(finding, { result: "unknown", reasons: ["incomplete phase evidence"] });
+  }
   const current = cases.filter(c => c.semantic?.lifecycle && !c.gap)
     .sort((a,b) => a.semantic!.lifecycle!.depth - b.semantic!.lifecycle!.depth);
   for (const item of current) {
@@ -582,6 +631,7 @@ export function dailySkills(records: RecordSet[], groupTasks?: typeof groupInten
     states.set(scope,state);
     const prior = new Map(state.active);
     const origins = state.append(s);
+    const open = item.calls?.some(call => !call.closed);
     item.findings.forEach((finding,i) => {
       const edge = s.lifecycle!.edges[i];
       const method = b.candidates.find(c => "skill:" + c.name === finding.ids[0]);
@@ -591,16 +641,27 @@ export function dailySkills(records: RecordSet[], groupTasks?: typeof groupInten
         Object.assign(finding,{result:"unknown", reasons:["requirement identity unconfirmed"]});
         return;
       }
+      const other = observed.get(key);
+      const history = other?.history ?? new Set<Semantic>();
       if (edge?.relation === "split" && edge.prior) {
         const parent = prior.get(edge.prior);
         const coarse = parent && observed.get(parent.origin);
-        // Refinement applies only to the original decision point. An
-        // intervening continuation cannot move an earlier miss forward.
-        if (coarse && coarse.cutoff === b.cutoff) refined.add(root(coarse.finding));
+        // append verified the authority and immutable, append-only source
+        // prefix. Equal lengths therefore mean identical frozen evidence,
+        // measured from the origin even after intervening continuations.
+        if (coarse && coarse.sources === b.sources.length) {
+          refined.add(root(coarse.finding));
+          for (const entry of coarse.history) history.add(entry);
+          if (!open) creditPrior(history, s, finding);
+        }
       }
-      const other = observed.get(key);
+      if (finding.mode === "required") {
+        history.add(s);
+        if (open) pending.add(finding);
+        if (finding.result === "satisfied") confirmed.add(finding);
+      }
       if (other) parents.set(finding, root(other.finding));
-      else observed.set(key, { finding, cutoff: b.cutoff });
+      else observed.set(key, { finding, sources: b.sources.length, history });
     });
   }
   const verified = new Map<Finding, string>();
@@ -619,7 +680,10 @@ export function dailySkills(records: RecordSet[], groupTasks?: typeof groupInten
   }
   const duplicates = new Set<Finding>();
   for (const members of components.values()) {
-    const best = members.reduce((a, b) => priority[b.result] > priority[a.result] ||
+    // Require closure first. A gap in a closed retry cannot negate a
+    // verified delivery for this ID.
+    const best = members.find(f => pending.has(f)) ?? members.find(f => confirmed.has(f)) ??
+      members.reduce((a, b) => priority[b.result] > priority[a.result] ||
       (priority[b.result] === priority[a.result] && b.ids.length > a.ids.length) ? b : a);
     for (const member of members) if (member !== best) duplicates.add(member);
     // A later inventory that restates the obligation settles its identity.

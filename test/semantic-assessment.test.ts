@@ -769,3 +769,172 @@ it("never projects another authority, future record, damaged proof or legacy evi
     "history",
   );
 });
+
+const children = [
+  obligation("c0", build, "r2", "split", "r1"),
+  obligation("c2", other, "r3", "split", "r1"),
+];
+function attempt(call: string, plans: Plan[], mask: number) {
+  const actual = row("", call);
+  actual.sources = ["implementation", "extra"].flatMap((name, i) =>
+    mask & (1 << i) ? row(name).sources : [],
+  );
+  assessIntentTasks(actual, plans, true);
+  return actual;
+}
+
+const splitGrid = [5, 7].flatMap((cutoff) =>
+  [0, 1].flatMap((previous) =>
+    [0, 1, 2, 3].flatMap((current) =>
+      [false, true].map((repeated) => ({ cutoff, previous, current, repeated })),
+    ),
+  ),
+);
+it.each(splitGrid)("splitGrid $cutoff prior=$previous current=$current replay=$repeated", async ({
+  cutoff, previous, current, repeated,
+}) => {
+  const first = (await initial()).plan;
+  const split = (await judge(children, [first], { ...work, cutoff })).plan;
+  const a = attempt("a", [first], previous);
+  const b = attempt("b", repeated ? [split, split] : [split], current);
+  const rows = repeated ? [b, a, a, b] : [a, b];
+  const errors = [2, 1, 1, 0][previous | current];
+  const result = project(rows);
+  expect(result).toMatchObject({ missed: { errors, denominator: 2 }, unknown: 0 });
+  expect(result.semanticUsage).toHaveLength(4);
+  if (previous && !(current & 1)) {
+    expect(result.cases.flatMap(c => c.findings)).toContainEqual(expect.objectContaining({
+      ids: ["skill:implementation"], result: "satisfied", evidenceCall: "a",
+    }));
+  }
+});
+
+const changed: SemanticSnapshot = {
+  ...work, cutoff: 9,
+  sources: [...work.sources, { kind: "evidence", id: "update", version: "2", text: "Added work", at: 8 }],
+};
+it.each([false, true])("preserves the original evidence through continue before split (changed=%s)", async (added) => {
+  const first = (await initial()).plan;
+  const middle = (await judge([obligation("c0", "src/build.ts", "r1", "continue", "r1")],
+    [first], added ? changed : { ...work, cutoff: 7 })).plan;
+  const split = (await judge(children, [first, middle], { ...(added ? changed : work), cutoff: 10 })).plan;
+  const rows = [attempt("a", [first], 0), attempt("b", [middle], 0), attempt("c", [split], 3)];
+  expect(project(rows.reverse())).toMatchObject({
+    missed: added ? { errors: 1, denominator: 3 } : { errors: 0, denominator: 2 }, unknown: 0,
+  });
+});
+
+it("does not transfer an old delivery through a changed method source", async () => {
+  const first = (await initial()).plan;
+  const split = (await judge(children, [first], {
+    ...work, candidates: work.candidates.map(c => ({ ...c, source: "different" })),
+  })).plan;
+  expect(project([attempt("a", [first], 1), attempt("b", [split], 2)])).toMatchObject({
+    missed: { errors: 1, denominator: 2 }, unknown: 0,
+  });
+});
+
+it("keeps an earlier miss when added evidence introduces two delivered children", async () => {
+  const first = (await initial()).plan;
+  const split = (await judge(children, [first], changed)).plan;
+  expect(project([attempt("a", [first], 0), attempt("b", [split], 3)])).toMatchObject({
+    missed: { errors: 1, denominator: 3 }, unknown: 0,
+  });
+});
+
+it.each([2, 3])("uses the prior call boundary for a replayed split lookup completed at %i", async completed => {
+  const first = (await initial()).plan;
+  const split = (await judge(children, [first], { ...work, cutoff: 7 })).plan;
+  const a = row("", "a");
+  const lookup = {
+    item: null, thread: null, turn: 1, tool: null, started: 1, completed,
+    state: "resolved", next_request: "unknown",
+    sources: [{ id: "skill:implementation", version, scope: "project", kind: "skill", authorized: true, returned: "full" }],
+  } as const;
+  a.runtime_lookups.events.push({ ...lookup, sources: [...lookup.sources] });
+  a.skill_tasks = [{ plan: first, ...end, assessment: assessSkills(a, first, end) }];
+  const b = attempt("b", [split], 2);
+  expect(project([b, a, a])).toMatchObject({
+    missed: { errors: completed > end.through ? 1 : 0, denominator: 2 }, unknown: 0,
+  });
+});
+
+it.each([false, true])("keeps missing negative coverage explicit (verified hit=%s)", async hit => {
+  const plan = (await judge([obligation("c0", build, "r1"), obligation("c1", other, "r2")],
+    [], { ...work, candidates: raw.candidates })).plan;
+  const a = row(hit ? "implementation" : "");
+  a.runtime_lookups.coverage = "opaque";
+  assessIntentTasks(a, [plan], true);
+  expect(project([a])).toMatchObject({
+    missed: { errors: 0, denominator: Number(hit) }, unknown: 2 - Number(hit),
+  });
+});
+
+it.each([1, 2])("projects only the actual delivered alternative of a parent group (mask=%i)", async mask => {
+  const parent = { ...obligation("c0", build, "r1"), ids: ["c0", "c2"] };
+  const first = (await judge([parent])).plan;
+  const split = (await judge(children, [first], { ...work, cutoff: 7 })).plan;
+  const a = attempt("a", [first], mask);
+  const b = attempt("b", [split], 0);
+  const retry = attempt("retry", [split], mask);
+  for (const rows of [[a, b], [retry, b, a]]) {
+    const result = project(rows);
+    expect(result).toMatchObject({ missed: { errors: 1, denominator: 2 }, unknown: 0 });
+    expect(result.cases.flatMap(c => c.findings).find(f => f.result === "missed")?.ids)
+      .toEqual([mask === 1 ? "skill:extra" : "skill:implementation"]);
+  }
+});
+
+it("keeps a confirmed hit when a continuation has missing lookup coverage", async () => {
+  const first = (await initial()).plan;
+  const again = (await judge([obligation("c2", "src/build.ts", "r1", "continue", "r1")], [first])).plan;
+  const b = row("", "b");
+  b.runtime_lookups.coverage = "opaque";
+  assessIntentTasks(b, [again], true);
+  expect(project([b, attempt("a", [first], 1)]).missed).toMatchObject({ errors: 0, denominator: 1 });
+});
+
+it("carries prior delivery through continue, then freezes each child before later change", async () => {
+  const first = (await initial()).plan;
+  const middle = (await judge([obligation("c2", build, "r1", "continue", "r1")], [first])).plan;
+  const split = (await judge(children, [first, middle], { ...work, cutoff: 7 })).plan;
+  const replacement = { ...obligation("c0", build, "r4", "replace", "r3"), cites: ["s0", "s1"] };
+  const later = (await judge([replacement], [first, middle, split], changed)).plan;
+  const rows = [attempt("a", [first], 1), attempt("b", [middle], 0), attempt("c", [split], 0)];
+  expect(project([...rows, attempt("d", [later], 1)])).toMatchObject({
+    missed: { errors: 1, denominator: 3 }, unknown: 0,
+  });
+});
+
+it("keeps a closed phase separate from two new requirements on the same sources", async () => {
+  const first = (await initial()).plan;
+  const next = (await judge([obligation("c0", build, "r1"), obligation("c2", other, "r2")],
+    [first], { ...work, phase: "verify" })).plan;
+  expect(project([attempt("b", [next], 3), attempt("a", [first], 0)])).toMatchObject({
+    missed: { errors: 1, denominator: 3 }, unknown: 0,
+  });
+});
+
+it("rejects a split atomically if one child has no ground", async () => {
+  const first = (await initial()).plan;
+  const bad = (await judge([children[0]!, obligation("c2", "absent", "r3", "split", "r1")], [first])).plan;
+  expect(project([attempt("a", [first], 0), attempt("b", [bad], 3)])).toMatchObject({
+    missed: { errors: 1, denominator: 1 }, unknown: 2,
+  });
+});
+
+it("preserves distinct IDs for independent grounds sharing one method", async () => {
+  const plan = (await judge([obligation("c0", build, "r90"), obligation("c0", other, "r92")])).plan;
+  expect(score([plan])).toEqual([2, 2, {}]);
+  expect(score([plan], "implementation")).toEqual([0, 2, {}]);
+});
+
+it("does not resolve an explicitly open continuation from an earlier hit", async () => {
+  const first = (await initial()).plan;
+  const next = (await judge([obligation("c0", build, "r1", "continue", "r1")], [first])).plan;
+  const b = row("", "b");
+  assessIntentTasks(b, [next], false);
+  const result = project([attempt("a", [first], 1), b]);
+  expect(result.missed.denominator).toBe(0);
+  expect(result.unknownReasons["phase not closed"]).toBeGreaterThan(0);
+});
