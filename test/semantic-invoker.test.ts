@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { withPrivateLibrary } from "../src/config.js";
 import { runInvocation } from "../src/process-runner.js";
 import { TRUSTED } from "../src/schema.js";
+import { loginLaunch } from "../src/semantic-auth.js";
 import type { SemanticRequest } from "../src/semantic-contract.js";
 import { createSemanticInvoker } from "../src/semantic-invoker.js";
 
@@ -300,6 +301,56 @@ function mockRuntime(home: string, codex: boolean, guardAvailable: boolean) {
     access(file, mode);
   });
 }
+
+// Inspect the generated policy and its bindings, without invoking Seatbelt or a real CLI.
+it.each([
+  ["codex", "auth.json"],
+  ["claude", ".credentials.json"],
+  ["claude", undefined],
+] as const)("limits Darwin dyld root access for %s with login %s", (cmd, login) => {
+  const original = Object.getOwnPropertyDescriptor(process, "platform")!;
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "dyld-policy-")));
+  const home = path.join(base, "private");
+  const config = path.join(home, "." + cmd);
+  const scratch = path.join(base, "scratch");
+  const isolated = path.join(scratch, cmd);
+  try {
+    Object.defineProperty(process, "platform", { ...original, value: "darwin" });
+    vi.stubEnv("HOME", home);
+    vi.stubEnv("CODEX_HOME", undefined);
+    vi.stubEnv("CLAUDE_CONFIG_DIR", undefined);
+    fs.mkdirSync(config, { recursive: true, mode: 0o700 });
+    fs.mkdirSync(isolated, { recursive: true });
+    mockRuntime(home, cmd === "codex", true);
+    if (login) fs.writeFileSync(path.join(config, login), "fake", { mode: 0o600 });
+    const { args } = loginLaunch(cmd === "codex", scratch, isolated, cmd, []);
+    const index = args.indexOf("-p");
+    expect(args.slice(0, index)).toEqual([
+      "-D", "SCRATCH=" + scratch, "-D", "BIN=" + path.join(home, cmd), "-D", "CONFIG=" + config,
+      ...(login ? ["-D", "LOGIN=" + path.join(config, login)] : []),
+    ]);
+    // Pin the complete exceptions so neither HOME nor sibling projects, settings
+    // or memory can be added via another rule or a broader parameter binding.
+    const profile = args[index + 1]!.replace(/\s+/g, " ");
+    expect(profile).not.toContain('(subpath "/")');
+    expect(profile).toEqual([
+      "(version 1)(allow default)",
+      '(deny file-write* (require-not (subpath (param "SCRATCH"))))',
+      '(deny file-read-data (require-not (require-any (literal "/")',
+      '(subpath (param "SCRATCH")) (literal (param "BIN"))',
+      '(subpath "/System") (subpath "/usr") (subpath "/bin") (subpath "/dev")',
+      '(subpath "/private/etc") (subpath "/opt/homebrew")',
+      ...(login ? ['(literal (param "LOGIN"))'] : []),
+      ")))",
+      login
+        ? '(deny file-read* (require-all (subpath (param "CONFIG")) (require-not (literal (param "LOGIN")))))'
+        : '(deny file-read* (subpath (param "CONFIG")))',
+    ].join(" "));
+  } finally {
+    Object.defineProperty(process, "platform", original);
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
 
 it.each([
   [options, options.model],

@@ -66,6 +66,7 @@ export function loginLaunch(codex: boolean, root: string, dir: string, cmd: stri
       "(version 1)(allow default)",
       '(deny file-write* (require-not (subpath (param "SCRATCH"))))',
       '(deny file-read-data (require-not (require-any',
+      '  (literal "/")',
       '  (subpath (param "SCRATCH")) (literal (param "BIN"))',
       '  (subpath "/System") (subpath "/usr") (subpath "/bin") (subpath "/dev")',
       '  (subpath "/private/etc") (subpath "/opt/homebrew")',
