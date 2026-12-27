@@ -102,6 +102,7 @@ it.each(["missed", "wrong_load"] as const)("counts one %s across expanding inven
     const first = r.candidates.length === 1;
     const groups = r.candidates.map(c => ({
       ...reason,
+      need: null,
       ids: [c.id],
       mode: c.description.startsWith("Implement") || (c.description === "local guide" && fault === "missed")
         ? "required" : "forbidden",
@@ -133,11 +134,13 @@ it.each(["missed", "wrong_load"] as const)("counts one %s across expanding inven
   });
 });
 
-it.each([
-  { delivery: "b", errors: 0 },
-  { delivery: "a", errors: 0 },
-  { delivery: "none", errors: 1 },
-])("counts one expanded required group when delivering $delivery", async ({ delivery, errors }) => {
+const change = { kind: "change", source: "s0", quote: "更新Makefile" };
+const verify = { kind: "verify", source: "s0", quote: "執行驗證" };
+it.each(["implement the requested change", "carry out the requested change", "完成這次要求的修改"].flatMap(basis => [
+  { delivery: "b", errors: 0, basis },
+  { delivery: "a", errors: 0, basis },
+  { delivery: "none", errors: 1, basis },
+]))("counts one expanded required group when delivering $delivery ($basis)", async ({ delivery, errors, basis }) => {
   const { options, task } = fixture();
   Object.assign(options.project.agents["fe-member"]!, { runtime: "codex", model: "gpt-6.3-astra" });
   write(path.join(env.root, ".agents/skills/a/SKILL.md"), "---\ndescription: local implementation\n---\nLOCAL GUIDE\n");
@@ -155,8 +158,8 @@ it.each([
     if (r.purpose === "evaluate") {
       inventories.push(equivalents.map(c => c.label));
       const groups = [
-        { ...reason, mode: "required", ids },
-        ...r.candidates.filter(c => !ids.includes(c.id)).map(c => ({ ...reason, mode: "forbidden", ids: [c.id] })),
+        { ...reason, basis: r.candidates.length === 1 ? basis : reason.basis, mode: "required", ids, need: change },
+        ...r.candidates.filter(c => !ids.includes(c.id)).map(c => ({ ...reason, need: null, mode: "forbidden", ids: [c.id] })),
       ];
       return { ...receipt, answer: { ...reason, purpose: r.purpose, outcome: "classified", groups } };
     }
@@ -178,7 +181,7 @@ it.each([
   });
 });
 
-it.each(["intersection", "different basis"])("keeps independent requirements for %s", async variant => {
+it.each(["intersection", "different need"])("keeps independent requirements for %s", async variant => {
   const { options, task } = fixture();
   Object.assign(options.project.agents["fe-member"]!, { runtime: "codex", model: "gpt-6.3-astra" });
   for (const name of ["a", "x"]) {
@@ -191,9 +194,11 @@ it.each(["intersection", "different basis"])("keeps independent requirements for
     const required = r.candidates.filter(c => c.description === "local a" ||
       (first && variant === "intersection" && c.description === "local x") || c.description.startsWith("Implement"));
     const groups = [
-      { ...reason, mode: "required", ids: required.map(c => c.id),
-        basis: first && variant === "different basis" ? "verify change" : reason.basis },
-      ...r.candidates.filter(c => !required.includes(c)).map(c => ({ ...reason, mode: "forbidden", ids: [c.id] })),
+      // Same source and explanation. Only the quoted requirement differs.
+      { ...reason, mode: "required", ids: required.map(c => c.id), need: first ? verify : change },
+      ...(!first && variant === "different need"
+        ? [{ ...reason, mode: "required", ids: required.slice(0, 1).map(c => c.id), need: verify }] : []),
+      ...r.candidates.filter(c => !required.includes(c)).map(c => ({ ...reason, need: null, mode: "forbidden", ids: [c.id] })),
     ];
     const selected = r.candidates.filter(c => c.description.startsWith("Implement") || c.description === "local x");
     const answer = r.purpose === "evaluate"

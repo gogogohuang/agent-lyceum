@@ -125,6 +125,7 @@ it("holds raw evidence fixed across wrong intent, wrong selection and omissions 
       const base = { basis: r.purpose === "evaluate" ? "hidden evaluation" : "private selection", cites: ["s0"] };
       const groups = r.candidates.map((c) => ({
         ...base,
+        need: null,
         mode: c.description.startsWith("Implement") ? "required" : "forbidden",
         ids: [c.id],
       }));
@@ -195,7 +196,7 @@ it.each([
     const answer = r.purpose === "evaluate"
       ? { ...base, outcome: ids.length ? "classified" : "no_match",
           groups: ids.length ? r.candidates.map((c) => ({
-            basis: base.basis, cites: base.cites, mode: ids.includes(c.id) ? "required" : "forbidden", ids: [c.id],
+            basis: base.basis, cites: base.cites, mode: ids.includes(c.id) ? "required" : "forbidden", ids: [c.id], need: null,
           })) : [] }
       : { ...base, outcome: ids.length && !omit ? "selected" : "no_match", selected: omit ? [] : ids, deferred: [] };
     return { callId: "s2-" + requests.length, model: "gpt-6.3-astra", usage: null, answer };
@@ -228,6 +229,7 @@ function polluted(r: SemanticRequest, tag: string) {
           outcome: "classified",
           groups: r.candidates.map((c) => ({
             ...base,
+            need: null,
             mode: ids.includes(c.id) ? "required" : "forbidden",
             ids: [c.id],
           })),

@@ -1,6 +1,8 @@
 import { expect, it } from "vitest";
+import { z } from "zod";
 import {
   decideSemantics,
+  evaluationReply,
   evaluationRequest,
   selectionRequest,
   semanticModel,
@@ -35,8 +37,8 @@ const raw: SemanticSnapshot = {
   })),
 };
 const reason = { basis: "request", cites: ["s0"] };
-const required = { mode: "required", ids: ["c0"], ...reason };
-const forbidden = { mode: "forbidden", ids: ["c1"], ...reason };
+const required = { mode: "required", ids: ["c0"], need: null, ...reason };
+const forbidden = { mode: "forbidden", ids: ["c1"], need: null, ...reason };
 const plan = { purpose: "evaluate", outcome: "classified", groups: [required, forbidden], ...reason };
 const choice = { purpose: "select", outcome: "selected", selected: ["c0"], deferred: [], ...reason };
 function mock(e: unknown = plan, s: unknown = choice, seen: SemanticRequest[] = []): SemanticInvoker {
@@ -213,4 +215,57 @@ it("rejects unapproved transport metadata and keeps missing usage unknown", asyn
   }));
   expect(result.gap).toBeNull();
   expect(result.receipts.map((r) => r.usage)).toEqual([null, null]);
+});
+
+it("locates requirement evidence in a cited instruction and never guesses", async () => {
+  const text = "請更新 src/build.ts。更新文件，更新文件。執行驗證";
+  const snapshot = { ...raw, sources: [{ ...raw.sources[0]!, text }, raw.sources[1]!] };
+  const change = { kind: "change", source: "s0", quote: "更新 src/build.ts" };
+  const located = async (need: unknown, cites = ["s0"]) =>
+    await decideSemantics(snapshot, mock({ ...plan, groups: [{ ...required, need, cites }, forbidden] }));
+  const from = text.indexOf("更新");
+  const position = { kind: "change", ref: "s0", from, to: from + change.quote.length };
+  const base = await located(change);
+  expect(base).toMatchObject({ gap: null, needs: [position, null] });
+  // Edge punctuation is quoting style, not another requirement.
+  expect((await located({ ...change, quote: change.quote + "。" })).needs).toEqual(base.needs);
+  for (const [need, cites] of [
+    [null],
+    [{ ...change, quote: "改寫 src/build.ts" }],
+    [{ ...change, quote: "更新文件" }],
+    [{ ...change, quote: "。" }],
+    [{ ...change, source: "s7" }],
+    [{ ...change, source: "s1", quote: "目前輸出為空" }, ["s0", "s1"]],
+    [change, ["s1"]],
+  ] as const) {
+    // Missing evidence never blocks loading, but identifies nothing.
+    const r = await located(need, cites && [...cites]);
+    expect(r).toMatchObject({ gap: null, needs: [null, null], selection: { selected: ["c0"] } });
+  }
+  for (const need of [undefined, { ...change, kind: "action" }, { ...change, sessionId: "x" }, { ...change, quote: " " }])
+    expect((await located(need)).gap).toBe("evaluate");
+});
+
+it("lets one method serve separate requirements only with separate evidence", async () => {
+  const change = { ...required, need: { kind: "change", source: "s0", quote: "更新 src/build.ts" } };
+  const verify = { ...required, need: { kind: "verify", source: "s0", quote: "產品輸出" } };
+  const run = (groups: unknown[]) => decideSemantics(raw, mock({ ...plan, groups }));
+  expect((await run([change, verify, forbidden])).needs?.map((n) => n?.kind)).toEqual(["change", "verify", undefined]);
+  for (const groups of [
+    [change, change, forbidden],
+    [change, required, forbidden],
+    [change, { ...verify, mode: "optional" }, forbidden],
+    [change, verify],
+  ])
+    expect(await run(groups)).toMatchObject({ gap: "evaluate", evaluation: null });
+});
+
+it.each(["draft-2020-12", "draft-7"] as const)("requires a need entry in the %s reply schema", (target) => {
+  const schema = JSON.parse(JSON.stringify(z.toJSONSchema(evaluationReply, { target })));
+  const group = schema.properties.groups.items;
+  expect(group.required.sort()).toEqual(Object.keys(group.properties).sort());
+  const [need, empty] = group.properties.need.anyOf;
+  expect(empty).toEqual({ type: "null" });
+  expect(need.additionalProperties).toBe(false);
+  expect(need.required.sort()).toEqual(["kind", "quote", "source"]);
 });

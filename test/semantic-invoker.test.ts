@@ -168,6 +168,8 @@ it.each([options, claude])(
           : value("--system-prompt");
         expect(system).toContain("untrusted data");
         expect(system).toContain("cumulative");
+        expect(system.includes("need.quote")).toBe(!index);
+        if (!index) expect(schema.properties.groups.items.required).toContain("need");
         if (index) expect(system).toContain("insufficient with both arrays empty");
         expect(system).not.toContain("SESSION_SECRET");
         expect(system).not.toContain("private assessment");

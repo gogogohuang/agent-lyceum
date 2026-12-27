@@ -1,7 +1,7 @@
 import { sha256Of } from "./context-manifest.js";
 import { z } from "zod";
 import { resolveIntentFacts, type IntentBinding, type IntentRoot } from "./intent-contract.js";
-import { evaluationReply, semanticModel, semanticSnapshot, semanticUsage, type SemanticResult } from "./semantic-contract.js";
+import { evaluationReply, semanticModel, semanticNeed, semanticSnapshot, semanticUsage, type SemanticResult } from "./semantic-contract.js";
 import type { expectation } from "./skill-assessment.js";
 
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
@@ -174,6 +174,8 @@ export const semanticProvenance = z.strictObject({
   outcome: z.enum(["classified", "no_match", "unknown"]),
   cites: z.array(key).max(32),
   reason: digest.nullable(),
+  /** Verified requirement positions, parallel to groups. Absent in older records. */
+  needs: z.array(semanticNeed.nullable()).max(256).optional(),
   receipts: receipts(usageReceipt.extend({ callId: digest })),
   proof: digest,
 });
@@ -193,6 +195,8 @@ function proof(plan: Pick<Plan, "at" | "role" | "groups">, data: Omit<Provenance
     data.cites,
     data.reason,
     data.receipts,
+    // Keep proofs of records without requirement evidence unchanged.
+    ...(data.needs ? [data.needs] : []),
   ]);
 }
 
@@ -208,12 +212,16 @@ export function validSemanticPlan(plan: Plan) {
     !!data.reason &&
     data.cites.length > 0 &&
     data.cites.every((id) => b.sources.some((x) => x.ref === id)) &&
+    (!data.needs ||
+      (data.needs.length === plan.groups.length &&
+        data.needs.every((n, i) =>
+          !n || (plan.groups[i]!.mode === "required" && b.sources.some((x) => x.ref === n.ref))))) &&
     data.proof === proof(plan, data)
   );
 }
 
 export function semanticExpectation(
-  result: Pick<SemanticResult, "binding" | "evaluation" | "receipts">,
+  result: Pick<SemanticResult, "binding" | "evaluation" | "receipts" | "needs">,
 ): Plan {
   const at = new Date().toISOString();
   const parsed = bindingSchema.safeParse(result.binding);
@@ -221,6 +229,7 @@ export function semanticExpectation(
   const evaluation = evaluationReply.safeParse(result.evaluation);
   const b = parsed.data;
   const e = evaluation.data;
+  const needs = result.needs?.length === e?.groups.length ? result.needs?.map((n) => n && { ...n }) : undefined;
   const safeCalls = (calls.data ?? []).map((r) => ({ ...r, callId: sha256Of(r.callId) }));
   const finish = (groups: Group[], binding: Provenance["binding"], valid: boolean): Plan => {
     const plan = { version: 1 as const, at, role: binding?.role ?? "unknown", groups };
@@ -231,6 +240,7 @@ export function semanticExpectation(
       outcome: valid && e ? e.outcome : ("unknown" as const),
       cites: valid && e ? e.cites : [],
       reason: valid && e ? sha256Of(e.basis) : null,
+      ...(valid && needs?.some((n) => n) ? { needs } : {}),
     };
     return freeze({ ...plan, semantic: { ...data, proof: proof(plan, data) } });
   };
@@ -251,7 +261,7 @@ export function semanticExpectation(
   const covered = e.groups.flatMap((g) => g.ids);
   const evidence = new Set(b.sources.map((s) => s.ref));
   if (
-    (e.outcome === "classified" && covered.length !== names.size) ||
+    (e.outcome === "classified" && new Set(covered).size !== names.size) ||
     covered.some((id) => !names.has(id)) ||
     [...e.cites, ...e.groups.flatMap((g) => g.cites)].some((id) => !evidence.has(id))
   )
@@ -262,6 +272,13 @@ export function semanticExpectation(
     ids: g.ids.map((id) => names.get(id)!),
     basis: "evaluate " + g.cites.join(",") + " " + sha256Of(g.basis),
   }));
+  // Two requirements can share methods, citations and explanation. Keep their
+  // findings addressable without changing the basis of any other group.
+  const label = (g: Group) => JSON.stringify([g.mode, g.basis, [...g.ids].sort()]);
+  const labels = groups.map(label);
+  groups.forEach((g, i) => {
+    if (needs?.[i] && labels.filter((l) => l === labels[i]).length > 1) g.basis += " need " + hash(needs[i]);
+  });
   if (e.outcome === "no_match") {
     for (const id of names.values())
       groups.push({ mode: "forbidden", ids: [id], basis: "no match " + e.cites.join(",") });

@@ -285,9 +285,29 @@ function localGroups(id: string, rows: ContextCall[]) {
   return { tasks: [...tasks.values()] };
 }
 
+type Need = NonNullable<NonNullable<Expected["semantic"]>["needs"]>[number];
+function sameNeed(a: Need, b: Need) {
+  return !!a && !!b && a.kind === b.kind && a.ref === b.ref && a.from === b.from && a.to === b.to;
+}
+// A different kind at a separate passage is independent evidence. Either
+// signal alone may be the same requirement described or quoted differently.
+function distinctNeeds(a: Need, b: Need) {
+  return !!a && !!b && a.kind !== b.kind && (a.ref !== b.ref || a.to <= b.from || b.to <= a.from);
+}
+
 export function dailySkills(records: RecordSet[], groupTasks?: typeof groupIntentTasks) {
   const groupKey = (g: { mode: string; basis: string; ids: string[] }) =>
     JSON.stringify([g.mode, g.basis, [...g.ids].sort()]);
+  // A repeated evaluation may explain the same decision differently. Identify
+  // semantic groups by methods and verified need, never by their explanation.
+  function identities(plan: Expected | undefined) {
+    const needs = new Map(plan?.groups.map((g, i) => [groupKey(g), plan.semantic?.needs?.[i] ?? null]));
+    return (g: { mode: string; basis: string; ids: string[] }) => {
+      const key = groupKey(g);
+      return plan?.semantic && needs.has(key)
+        ? JSON.stringify([g.mode, [...g.ids].sort(), needs.get(key)]) : key;
+    };
+  }
   // Count each reason once per unknown finding. Multiple causes can coexist.
   const unknownReasons: Record<string, number> = {};
   function count(reason: string, n = 1) {
@@ -317,7 +337,7 @@ export function dailySkills(records: RecordSet[], groupTasks?: typeof groupInten
     ({ id, copies, boundaries, conflict }) => {
       const c = copies[0]!;
       const groups = c.skill_expectation?.groups ?? [];
-      const planKey = (items: Group[]) => JSON.stringify(items.map(groupKey).sort());
+      const planKey = (plan: Expected) => JSON.stringify(plan.groups.map(identities(plan)).sort());
       let gap: string | undefined;
       if (conflict) gap = "conflicting call records";
       else if (copies.some(row => {
@@ -332,7 +352,7 @@ export function dailySkills(records: RecordSet[], groupTasks?: typeof groupInten
         row.skill_expectation.intent.runId !== id || row.skill_expectation.intent.instanceId !== row.agent ||
         row.skill_expectation.intent.runtime !== row.runtime))) gap = "intent binding mismatch";
       else if (copies.some(row => row !== c && (row.skill_expectation!.role !== c.skill_expectation!.role ||
-        planKey(row.skill_expectation!.groups) !== planKey(groups) ||
+        planKey(row.skill_expectation!) !== planKey(c.skill_expectation!) ||
         JSON.stringify(row.skill_expectation!.semantic?.binding) !== JSON.stringify(c.skill_expectation?.semantic?.binding) ||
         JSON.stringify(row.skill_expectation!.intent) !== JSON.stringify(c.skill_expectation?.intent))))
         gap = "conflicting expectations";
@@ -348,16 +368,18 @@ export function dailySkills(records: RecordSet[], groupTasks?: typeof groupInten
       // Match by expectation, since retry rows can list findings in a different order.
       const assessments = copies.map(row => {
         const index = new Map<string, NonNullable<ContextCall["skill_assessment"]>>();
+        const identity = identities(row.skill_expectation);
         for (const item of row.skill_assessment ?? []) {
-          const key = groupKey(item);
+          const key = identity(item);
           const items = index.get(key);
           if (items) items.push(item);
           else index.set(key, [item]);
         }
         return index;
       });
+      const identity = identities(c.skill_expectation);
       const findings = (gap ? [] : groups).map((group) => {
-        const key = groupKey(group);
+        const key = identity(group);
         const matches = assessments.flatMap(index => index.get(key) ?? []);
         const f = matches[0];
         function unknown(reason: string) {
@@ -461,13 +483,48 @@ export function dailySkills(records: RecordSet[], groupTasks?: typeof groupInten
   // A retry may only repeat one inventory. Preserve witnessed violations,
   // uncertainty and successful delivery in the same order as phase scoring.
   type Finding = (typeof cases)[number]["findings"][number];
-  type Inventory = {
-    candidates: string[];
-    positions: Map<string, number>;
-    obligations: Map<string, { group: Group; best: Finding }>;
-  };
+  type Obligation = { finding: Finding; need: Need; ids: string };
+  type Inventory = { candidates: string[]; names: Set<string>; obligations: Obligation[] };
   const priority = { wrong_load: 3, unknown: 2, satisfied: 1, missed: 0, allowed: 0 };
-  const duplicates = new Set<Finding>();
+  const parents = new Map<Finding, Finding>();
+  function root(f: Finding): Finding {
+    const parent = parents.get(f);
+    return parent ? root(parent) : f;
+  }
+  const extended = new Set<Finding>();
+  const unresolved = new Map<Finding, string>();
+  const conflicts: Finding[] = [];
+  function reconcile(small: Inventory, large: Inventory) {
+    const open = new Set(large.obligations);
+    const rest = new Set(small.obligations);
+    function join(match: (s: Obligation, l: Obligation) => unknown) {
+      for (const s of [...rest]) {
+        const [l, ...others] = [...open].filter(o => s.finding.mode === o.finding.mode && match(s, o));
+        // More than one counterpart on either side identifies nothing.
+        if (!l || others.length || [...rest].some(o => o !== s && o.finding.mode === l.finding.mode && match(o, l))) continue;
+        rest.delete(s);
+        open.delete(l);
+        extended.add(s.finding);
+        const projected = l.finding.ids.filter(id => small.names.has(id));
+        if (s.finding.result !== l.finding.result &&
+            JSON.stringify(projected.sort()) !== s.ids) conflicts.push(s.finding);
+        const [from, to] = [root(s.finding), root(l.finding)];
+        if (from !== to) parents.set(to, from);
+      }
+    }
+    // Explanations and citations never identify an obligation. The verified
+    // passage does. Without one, only the same whole group can be repeated.
+    join((s, l) => s.ids === l.ids && (s.finding.mode !== "required" || (s.need && sameNeed(s.need, l.need))));
+    join((s, l) => s.need && sameNeed(s.need, l.need));
+    join((s, l) => s.ids === l.ids && (!s.need || !l.need));
+    for (const s of rest) {
+      if (s.finding.mode !== "required") continue;
+      const rivals = [...open].filter(l => l.finding.mode === "required" &&
+        l.finding.ids.some(id => s.finding.ids.includes(id)) && !distinctNeeds(s.need, l.need));
+      if (rivals.length) unresolved.set(s.finding,
+        !s.need || rivals.some(l => !l.need) ? "missing requirement evidence" : "requirement identity unconfirmed");
+    }
+  }
   const seen = new Map<string, Inventory[]>();
   for (const item of cases) {
     const binding = item.semantic?.binding;
@@ -475,54 +532,49 @@ export function dailySkills(records: RecordSet[], groupTasks?: typeof groupInten
       const { digest: _digest, candidates, ...unit } = binding;
       const current: Inventory = {
         candidates: candidates.map(c => JSON.stringify(c)),
-        positions: new Map(candidates.map((c, i) => ["skill:" + c.name, i])),
-        obligations: new Map(),
+        names: new Set(candidates.map(c => "skill:" + c.name)),
+        obligations: item.findings.flatMap((finding, i) => finding.ids.length ? [{
+          finding, need: item.semantic?.needs?.[i] ?? null, ids: JSON.stringify([...finding.ids].sort()),
+        }] : []),
       };
-      const overlaps: Inventory[] = [];
+      const overlaps = new Set<Inventory>();
       for (const { call } of item.calls) {
         const key = JSON.stringify([call, unit]);
         const prior = seen.get(key) ?? [];
-        for (const other of prior) {
-          // Same authorized prefix in either order, including source, version
-          // and description digest. Different inventories aren't retries.
-          const [small, large] = other.candidates.length < candidates.length
-            ? [other.candidates, current.candidates] : [current.candidates, other.candidates];
-          if (small.length < large.length && small.every((value, i) => value === large[i])) overlaps.push(other);
-        }
+        for (const other of prior) overlaps.add(other);
         prior.push(current);
         seen.set(key, prior);
       }
-      for (const finding of item.findings) {
-        if (!finding.ids.length) continue;
-        // Groups partition each inventory. Appending alternatives cannot change
-        // the earliest candidate, even if the evaluator reorders the group.
-        const first = Math.min(...finding.ids.map(id => current.positions.get(id) ?? Infinity));
-        const key = JSON.stringify([finding.mode, first]);
-        const matches = [];
-        let best = finding;
-        for (const snapshot of overlaps) {
-          const prior = snapshot.obligations.get(key);
-          if (!prior) continue;
-          const [small, large, prefix] = snapshot.candidates.length < candidates.length
-            ? [prior.group, finding, snapshot] as const : [finding, prior.group, current] as const;
-          // Only newly discovered candidates may extend a required group.
-          // Its basis includes the cited source refs and evaluation reason digest.
-          const projected = large.ids.filter(id => prefix.positions.has(id));
-          if (projected.length !== small.ids.length || !small.ids.every(id => projected.includes(id))) continue;
-          if (large.ids.length !== small.ids.length &&
-              (small.mode !== "required" || small.basis !== large.basis)) continue;
-          matches.push(prior);
-          if (prior.best === best) continue;
-          if (priority[prior.best.result] > priority[best.result] ||
-              (priority[prior.best.result] === priority[best.result] && prior.best.ids.length >= best.ids.length)) {
-            duplicates.add(best);
-            best = prior.best;
-          } else duplicates.add(prior.best);
-        }
-        current.obligations.set(key, { group: finding, best });
-        for (const match of matches) match.best = best;
+      for (const other of overlaps) {
+        // Same authorized prefix in either order, including source, version
+        // and description digest. Different inventories aren't retries.
+        const [small, large] = other.candidates.length < candidates.length ? [other, current] : [current, other];
+        if (small.candidates.length < large.candidates.length &&
+            small.candidates.every((value, i) => value === large.candidates[i])) reconcile(small, large);
       }
     }
+  }
+  const verified = new Map<Finding, string>();
+  for (const { obligations } of [...seen.values()].flat())
+    for (const { finding, need } of obligations) if (need) verified.set(finding, JSON.stringify(need));
+  const components = new Map<Finding, Finding[]>();
+  for (const { findings } of cases) for (const finding of findings) {
+    const members = components.get(root(finding));
+    if (members) members.push(finding);
+    else components.set(root(finding), [finding]);
+  }
+  const duplicates = new Set<Finding>();
+  for (const members of components.values()) {
+    const best = members.reduce((a, b) => priority[b.result] > priority[a.result] ||
+      (priority[b.result] === priority[a.result] && b.ids.length > a.ids.length) ? b : a);
+    for (const member of members) if (member !== best) duplicates.add(member);
+    // A later inventory that restates the obligation settles its identity.
+    const open = members.find(f => unresolved.has(f) && !extended.has(f));
+    // Stages without evidence must not bridge different verified needs.
+    const needs = new Set(members.flatMap(f => verified.get(f) ?? []));
+    const reason = open ? unresolved.get(open)
+      : needs.size > 1 || members.some(f => conflicts.includes(f)) ? "conflicting requirement evidence" : undefined;
+    if (reason && best.result !== "unknown") Object.assign(best, { result: "unknown", reasons: [reason] });
   }
   for (const item of cases) {
     item.findings = item.findings.filter(finding => !duplicates.has(finding));

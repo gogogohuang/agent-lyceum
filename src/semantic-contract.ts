@@ -94,14 +94,38 @@ export type SemanticRequest = z.infer<typeof evaluationRequest> | z.infer<typeof
 const basis = text(512);
 const cites = z.array(sourceId).min(1).max(32).refine(unique);
 const ids = z.array(candidateId).max(256).refine(unique);
+// Evidence for one obligation. The passage and its kind identify the need.
+// Explanations and citations never do. Null means no evidence was given.
+const needKind = z.enum(["change", "test", "verify", "review", "investigate", "document", "other"]);
+const need = z.strictObject({ kind: needKind, source: sourceId, quote: text(512) });
+/** Verified position in an original source. The passage itself stays private. */
+export const semanticNeed = z
+  .strictObject({ kind: needKind, ref: sourceId, from: tick, to: tick })
+  .refine((n) => n.from < n.to);
+export type SemanticNeed = z.infer<typeof semanticNeed>;
 const group = z
   .strictObject({
     mode: z.enum(["required", "forbidden", "optional", "deferred", "unknown"]),
     ids: ids.refine((v) => v.length > 0),
     basis,
     cites,
+    need: need.nullable(),
   })
   .refine((g) => g.ids.length === 1 || g.mode === "required");
+
+// One method can serve several needs. Any other repeated ID is contradictory.
+function separate(groups: z.infer<typeof group>[]) {
+  const seen = new Map<string, Set<string>>();
+  for (const g of groups) {
+    const evidence = g.mode === "required" && g.need ? hash([g.need.kind, g.need.source, g.need.quote]) : "";
+    for (const id of g.ids) {
+      const prior = seen.get(id);
+      if (prior && (!evidence || prior.has("") || prior.has(evidence))) return false;
+      seen.set(id, (prior ?? new Set()).add(evidence));
+    }
+  }
+  return true;
+}
 
 export const evaluationReply = z
   .strictObject({
@@ -114,7 +138,7 @@ export const evaluationReply = z
   .refine(
     (r) =>
       bounded(r) &&
-      unique(r.groups.flatMap((g) => g.ids)) &&
+      separate(r.groups) &&
       (r.outcome === "classified" ? r.groups.some((g) => g.mode !== "unknown") : !r.groups.length),
   );
 export const selectionReply = z
@@ -182,10 +206,26 @@ function provenance(s: SemanticSnapshot) {
     })),
   });
 }
+// Only an exact, unambiguous passage of a cited instruction is evidence.
+// Trim edge punctuation so quoting style cannot change the position.
+function locate(g: SemanticEvaluation["groups"][number], s: SemanticSnapshot): SemanticNeed | null {
+  if (g.mode !== "required" || !g.need || !g.cites.includes(g.need.source)) return null;
+  const { kind, source: ref, quote } = g.need;
+  const source = s.sources[Number(ref.slice(1))];
+  if (!source || source.kind === "evidence") return null;
+  const start = source.text.indexOf(quote);
+  if (start < 0 || source.text.indexOf(quote, start + 1) >= 0) return null;
+  const edge = /^[\s\p{P}`]+/u;
+  const from = start + (edge.exec(quote)?.[0].length ?? 0);
+  const to = start + quote.replace(/[\s\p{P}`]+$/u, "").length;
+  return from < to ? { kind, ref, from, to } : null;
+}
 export type SemanticBinding = ReturnType<typeof provenance>;
 export type SemanticResult = {
   binding: SemanticBinding | null;
   evaluation: SemanticEvaluation | null;
+  /** One entry per evaluation group. Null means missing or unverifiable evidence. */
+  needs?: readonly (SemanticNeed | null)[];
   selection: SemanticSelection | null;
   receipts: readonly (SemanticReceipt & { purpose: SemanticRequest["purpose"] })[];
   gap: "snapshot" | "evaluate" | "select" | null;
@@ -196,6 +236,7 @@ export type SemanticResult = {
 export async function decideSemantics(raw: unknown, invoke: SemanticInvoker): Promise<SemanticResult> {
   let binding: SemanticBinding | null = null;
   let evaluation: SemanticEvaluation | null = null;
+  let needs: SemanticResult["needs"];
   const receipts: Array<SemanticReceipt & { purpose: SemanticRequest["purpose"] }> = [];
   let gap: SemanticResult["gap"] = "snapshot";
   try {
@@ -219,9 +260,10 @@ export async function decideSemantics(raw: unknown, invoke: SemanticInvoker): Pr
     if (
       ![...expected.cites, ...expected.groups.flatMap((g) => g.cites)].every((id) => evidence.has(id)) ||
       !coverage.every((id) => known.has(id)) ||
-      (expected.outcome === "classified" && coverage.length !== known.size)
+      (expected.outcome === "classified" && new Set(coverage).size !== known.size)
     )
       throw Error("invalid evidence or incomplete inventory");
+    needs = expected.groups.map((g) => locate(g, snapshot));
     evaluation = freeze(expected);
     gap = "select";
     const choice = selectionReply.parse(await ask(selectionRequest.parse({ ...view, purpose: "select" })));
@@ -230,8 +272,8 @@ export async function decideSemantics(raw: unknown, invoke: SemanticInvoker): Pr
       ![...choice.selected, ...choice.deferred].every((id) => known.has(id))
     )
       throw Error("invalid choice");
-    return freeze({ binding, evaluation, selection: choice, receipts, gap: null });
+    return freeze({ binding, evaluation, needs, selection: choice, receipts, gap: null });
   } catch {
-    return freeze({ binding, evaluation, selection: null, receipts, gap });
+    return freeze({ binding, evaluation, needs, selection: null, receipts, gap });
   }
 }

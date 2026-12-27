@@ -363,8 +363,8 @@ it("keeps the independent expectation on substitution, omission and deferral", a
               outcome: "classified",
               ...reason,
               groups: [
-                { mode: "required", ids: ["c0"], ...reason },
-                { mode: "forbidden", ids: ["c1"], ...reason },
+                { mode: "required", ids: ["c0"], need: null, ...reason },
+                { mode: "forbidden", ids: ["c1"], need: null, ...reason },
               ],
             }
           : {

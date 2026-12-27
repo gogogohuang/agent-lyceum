@@ -52,8 +52,8 @@ const evaluation: SemanticEvaluation = {
   outcome: "classified",
   ...reason,
   groups: [
-    { mode: "required", ids: ["c0"], ...reason },
-    { mode: "forbidden", ids: ["c1"], ...reason },
+    { mode: "required", ids: ["c0"], ...reason, need: null },
+    { mode: "forbidden", ids: ["c1"], ...reason, need: null },
   ],
 };
 function decide(snapshot = raw, answer: unknown = evaluation, selected = ["c0"], attempt = "initial") {
@@ -136,7 +136,7 @@ it("holds the independent obligations fixed across mistaken execution intent, su
 
 it("counts equivalent alternatives once, distinguishes partial, lookup, metadata and unsent", async () => {
   const plan = semanticExpectation(
-    await decide(raw, { ...evaluation, groups: [{ mode: "required", ids: ["c0", "c1"], ...reason }] }),
+    await decide(raw, { ...evaluation, groups: [{ mode: "required", ids: ["c0", "c1"], ...reason, need: null }] }),
   );
   const actual = row("regression-test");
   const grade = () => assessSkills(actual, plan, end);
@@ -179,8 +179,8 @@ it("allows optional and deferred absence, and catches no-match injection", async
     await decide(raw, {
       ...evaluation,
       groups: [
-        { ...reason, mode: "optional", ids: ["c0"] },
-        { ...reason, mode: "deferred", ids: ["c1"] },
+        { ...reason, mode: "optional", ids: ["c0"], need: null },
+        { ...reason, mode: "deferred", ids: ["c1"], need: null },
       ],
     }),
   );
@@ -247,8 +247,8 @@ it("persists only projections, groups retries per unit, keeps earlier violations
       await decide(raw, {
         ...evaluation,
         groups: [
-          { ...reason, mode: "deferred", ids: ["c0"] },
-          { ...reason, mode: "optional", ids: ["c1"] },
+          { ...reason, mode: "deferred", ids: ["c0"], need: null },
+          { ...reason, mode: "optional", ids: ["c1"], need: null },
         ],
       }),
     );
@@ -329,7 +329,7 @@ it("keeps failed evaluation usage and legacy records distinct", async () => {
 });
 
 it("counts an equivalent group once across expansion, including opaque evidence, but separates other events", async () => {
-  const equivalent = { ...evaluation, groups: [{ ...reason, mode: "required", ids: ["c0", "c1"] }] };
+  const equivalent = { ...evaluation, groups: [{ ...reason, mode: "required", ids: ["c0", "c1"], need: null }] };
   const first = semanticExpectation(await decide(raw, equivalent));
   const expanded = {
     ...raw,
@@ -338,8 +338,8 @@ it("counts an equivalent group once across expansion, including opaque evidence,
   const next = async (snapshot: SemanticSnapshot, attempt = "expanded") => semanticExpectation(await decide(snapshot, {
     ...evaluation,
     groups: [
-      { ...reason, basis: "another explanation", mode: "required", ids: ["c1", "c0"] },
-      { ...reason, mode: "optional", ids: ["c2"] },
+      { ...reason, basis: "another explanation", mode: "required", ids: ["c1", "c0"], need: null },
+      { ...reason, mode: "optional", ids: ["c2"], need: null },
     ],
   }, ["c0"], attempt));
   const second = await next(expanded);
@@ -371,4 +371,157 @@ it("counts an equivalent group once across expansion, including opaque evidence,
     assessIntentTasks(call, [first, await next({ ...expanded, ...change })], true);
     expect(project([call]).missed).toMatchObject({ denominator: 2, errors: 2 });
   }
+});
+
+const needs = {
+  change: { kind: "change", source: "s0", quote: "更新 src/build.ts" },
+  test: { kind: "test", source: "s0", quote: "產品輸出" },
+} as const;
+const grown: SemanticSnapshot = {
+  ...raw, candidates: [...raw.candidates, { ...raw.candidates[0]!, name: "extra" }],
+};
+type Need = { kind: string; source: string; quote: string } | null;
+/** Evaluate two inventories in independent sessions, listing only required groups. */
+async function expansion(first: [string[], Need][], second: [string[], Need][], basis = ["one", "another"]) {
+  const plans = [];
+  for (const [i, groups] of [first, second].entries()) {
+    const snapshot = i ? grown : raw;
+    const covered = new Set(groups.flatMap(([ids]) => ids));
+    plans.push(semanticExpectation(await decide(snapshot, {
+      ...evaluation, groups: [
+        ...groups.map(([ids, need]) => ({ ...reason, basis: basis[i], mode: "required", ids, need })),
+        ...snapshot.candidates.map((_, n) => "c" + n).filter(id => !covered.has(id))
+          .map(id => ({ ...reason, mode: "optional", ids: [id], need: null })),
+      ],
+    }, [], "stage-" + i)));
+  }
+  return plans;
+}
+function score(plans: Awaited<ReturnType<typeof expansion>>, load = "") {
+  const actual = row(load);
+  assessIntentTasks(actual, plans, true);
+  const { missed, unknown, unknownReasons } = project([actual]);
+  const reversed = row(load);
+  assessIntentTasks(reversed, [...plans].reverse(), true);
+  expect(project([reversed])).toMatchObject({ missed, unknown, unknownReasons });
+  return [missed.errors, missed.denominator, unknownReasons];
+}
+
+it.each([
+  ["implement the change", "carry out the requested change"],
+  ["實作需求", "完成這次要求的修改"],
+  ["實作需求", "implement the change"],
+])("scores one paraphrased requirement once (%s / %s)", async (...basis) => {
+  const plans = await expansion([[["c0"], needs.change]], [[["c0", "c2"], needs.change]], basis);
+  expect(score(plans, "extra")).toEqual([0, 1, {}]);
+  expect(score(plans, "implementation")).toEqual([0, 1, {}]);
+  expect(score(plans)).toEqual([1, 1, {}]);
+  expect(JSON.stringify(plans)).not.toContain(needs.change.quote);
+});
+
+it("keeps distinct requirements separate despite equal citations, explanations and subsets", async () => {
+  const { change, test } = needs;
+  const same = ["same", "same"];
+  const listed = await expansion([[["c0"], test]], [[["c0"], test], [["c0", "c2"], change]], same);
+  expect(score(listed, "extra")).toEqual([1, 2, {}]);
+  // Even identical methods, citations and explanations stay addressable.
+  const twins = await expansion([[["c0"], test]], [[["c0"], test], [["c0"], change]], same);
+  expect(score(twins)).toEqual([2, 2, {}]);
+  const replaced = await expansion([[["c0"], test]], [[["c0", "c2"], change]], same);
+  expect(score(replaced, "extra")).toEqual([1, 2, {}]);
+});
+
+it("reports missing or contradictory requirement evidence as unknown", async () => {
+  const { change, test } = needs;
+  const missing = { "missing requirement evidence": 1 };
+  const unconfirmed = { "requirement identity unconfirmed": 1 };
+  const bad = { ...change, quote: "not in the source" };
+  for (const [a, b] of [[null, null], [null, change], [change, null], [bad, change]] as const) {
+    const plans = await expansion([[["c0"], a]], [[["c0", "c2"], b]], ["same", "same"]);
+    expect(score(plans, "extra")).toEqual([0, 1, missing]);
+    // A missing method still counts once.
+    expect(score(plans)).toEqual([1, 1, missing]);
+  }
+  for (const other of [
+    { ...change, kind: "test" },
+    { ...change, quote: "src/build.ts" },
+    { ...change, quote: test.quote },
+  ])
+    expect(score(await expansion([[["c0"], change]], [[["c0", "c2"], other]]), "extra")).toEqual([0, 1, unconfirmed]);
+  const moved = await expansion([[["c0", "c1"], change]], [[["c0", "c2"], change]]);
+  expect(score(moved, "extra")).toEqual([0, 0, { "conflicting requirement evidence": 1 }]);
+  expect(score(moved)).toEqual([1, 1, {}]);
+});
+
+it("reads back verified positions, rejects tampering and keeps older records valid", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "semantic-need-"));
+  try {
+    const plans = await expansion([[["c0"], needs.change]], [[["c0", "c2"], needs.change]]);
+    const actual = row("extra");
+    assessIntentTasks(actual, plans, false);
+    appendContextCall(dir, actual);
+    closeIntentCall(dir, actual);
+    const { rows } = readContextCalls(dir);
+    expect(rows[0]?.skill_tasks?.map((t) => t.plan)).toEqual(plans);
+    expect(rows[0]?.skill_tasks?.[0]?.plan.semantic?.needs?.[0]).toEqual({ kind: "change", ref: "s0", from: 0, to: 15 });
+    expect(project(rows)).toMatchObject({ missed: { errors: 0, denominator: 1 }, unknown: 0 });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  for (const change of [
+    (s: any) => (s.needs[0].to -= 1),
+    (s: any) => (s.needs[0].kind = "test"),
+    (s: any) => s.needs.pop(),
+    (s: any) => delete s.needs,
+  ]) {
+    const plan = structuredClone((await expansion([[["c0"], needs.change]], []))[0]!);
+    expect(assessSkills(row(), plan, end)[0]?.result).toBe("missed");
+    change(plan.semantic);
+    expect(assessSkills(row(), plan, end)[0]?.result).toBe("unknown");
+  }
+  const older = semanticExpectation(await decide());
+  expect(older.semantic).not.toHaveProperty("needs");
+  expect(assessSkills(row(), older, end)[0]?.result).toBe("missed");
+});
+
+it("identifies a repeated evaluation by evidence rather than its explanation", async () => {
+  const plan = async (basis: string, need: Need, attempt: string) => semanticExpectation(await decide(raw, {
+    ...evaluation, groups: [
+      { ...reason, basis, mode: "required", ids: ["c0"], need }, { ...evaluation.groups[1]!, basis },
+    ],
+  }, [], attempt));
+  const run = async (basis: string, need: Need) => {
+    const first = row("", "first"), retry = row("implementation", "retry");
+    assessIntentTasks(first, [await plan("實作需求", needs.change, "first")], true);
+    assessIntentTasks(retry, [await plan(basis, need, "retry")], true);
+    return project([first, retry]);
+  };
+  expect(await run("implement it", needs.change)).toMatchObject({
+    missed: { errors: 0, denominator: 1 }, unknown: 0, semanticUsage: { length: 4 },
+  });
+  expect(await run("實作需求", needs.test)).toMatchObject({
+    missed: { denominator: 0 }, unknownReasons: { "conflicting expectations": 1 },
+  });
+});
+
+it("settles an unclear middle inventory when the last one restates the requirement", async () => {
+  const last: SemanticSnapshot = { ...raw, candidates: [...grown.candidates, { ...raw.candidates[0]!, name: "final" }] };
+  const stage = async (snapshot: SemanticSnapshot, ids: string[], need: Need) => semanticExpectation(await decide(snapshot, {
+    ...evaluation, groups: [
+      { ...reason, basis: ids.join(), mode: "required", ids, need },
+      ...snapshot.candidates.map((_, n) => "c" + n).filter(id => !ids.includes(id))
+        .map(id => ({ ...reason, mode: "optional", ids: [id], need: null })),
+    ],
+  }, [], snapshot.candidates.length + ids.join()));
+  const run = async (middle: Need) => score([
+    await stage(raw, ["c0"], needs.change), await stage(grown, ["c0", "c2"], middle),
+    await stage(last, ["c0", "c2", "c3"], needs.change),
+  ], "final");
+  expect(await run(needs.change)).toEqual([0, 1, {}]);
+  expect(await run(null)).toEqual([0, 1, { "missing requirement evidence": 1 }]);
+  // An unverified first stage must not bridge two different verified needs.
+  const bridged = [
+    await stage(raw, ["c0"], null), await stage(grown, ["c0"], needs.change), await stage(last, ["c0"], needs.test),
+  ];
+  expect(score(bridged)).toEqual([0, 0, { "conflicting requirement evidence": 1 }]);
 });
