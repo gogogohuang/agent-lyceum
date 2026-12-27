@@ -3113,17 +3113,27 @@ export class RunSession {
   private async recover(): Promise<void> {
     const { say, runId, runDir, project, wsMode, log } = this;
     if (this.resume?.end_reason === "waiting") this.deliverAnswers();
-    const rec = recoverRunMail(runDir, {
-      inboxRoot: project.paths.inboxRoot,
-      outboxOf: (agent) => outboxDir(project, agent),
-      onUnreadableClaim: name => log("draft_skip", { path: "mail/claims/" + name, reason: "metadata_unreadable" }),
-    });
-    for (const prior of listAttempts(runDir)) {
+    const mustReconcile = (prior: AttemptRecord) => {
       const agent = project.agents[prior.agent];
       // Older host attempts did not pin the original capabilities. Current
       // settings cannot prove that a previous invocation was local.
       const legacyRisk = !this.state.isolated && (this.invoke === realInvoker || !agent || mayActExternally({ agent }, false));
-      if (!prior.timeout_pending && !needsReconciliation(prior, legacyRisk)) continue;
+      return prior.timeout_pending || needsReconciliation(prior, legacyRisk);
+    };
+    const rec = recoverRunMail(runDir, {
+      inboxRoot: project.paths.inboxRoot,
+      outboxOf: (agent) => outboxDir(project, agent),
+      onUnreadableClaim: name => log("draft_skip", { path: "mail/claims/" + name, reason: "metadata_unreadable" }),
+      checkDraftAttempt: prior => {
+        // Recovery converts an interrupted attempt to failed. Check that same
+        // disposition before any write, even if its claim can no longer be read.
+        if (!mustReconcile(prior.status === "started" ? { ...prior, status: "failed" } : prior)) return;
+        log("recovery_blocked", { agent: prior.agent, attempt: prior.id, reason: "external_unconfirmed" });
+        throw new Error("Cannot safely replay " + prior.id + ": reconcile the interrupted operation against its external receipt first.");
+      },
+    });
+    for (const prior of listAttempts(runDir)) {
+      if (!mustReconcile(prior)) continue;
       const claim = loadClaim(runDir, prior.claim_id);
       if (claim.status === "abandoned") this.unresolvedEffects.set(prior.id, { claim, timeout: !!prior.timeout_pending });
     }

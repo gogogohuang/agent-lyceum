@@ -697,10 +697,19 @@ function recoveryAttempts(runDir: string, claims: ClaimRecord[]): AttemptRecord[
   });
 }
 
+interface RecoveryOptions {
+  inboxRoot?: string;
+  outboxOf?: (agent: string) => string;
+  onUnreadableClaim?: (name: string) => void;
+  /** Check both the intact and damaged sides before applying the draft-only exception. */
+  checkDraftAttempt?: (attempt: AttemptRecord) => void;
+}
+
 // Spec 22 T12 allows a damaged draft index to be logged and left alone on redo.
 // A sibling's parked draft needs its own verified failed or interrupted attempt.
 // Never make that exception for a batch that could move any input to read/.
-function verifyDraftOnlyRecovery(runDir: string, claims: ClaimRecord[], damaged: Set<string>, invalid: Error, inboxRoot?: string): Set<string> {
+function verifyDraftOnlyRecovery(runDir: string, claims: ClaimRecord[], damaged: Set<string>, invalid: Error, opts: RecoveryOptions): Set<string> {
+  const { inboxRoot } = opts;
   const archived = new Map<string, string>();
   const redo = new Map<string, ClaimRecord>();
   for (const c of claims) {
@@ -727,6 +736,7 @@ function verifyDraftOnlyRecovery(runDir: string, claims: ClaimRecord[], damaged:
     const a = parseMailEvidence(raw, invalid);
     if (!validMailAttempt(a, name) || a.claim_id !== owner || a.timeout_pending ||
         (a.status !== "started" && a.status !== "failed")) throw invalid;
+    opts.checkDraftAttempt?.(a);
     const c = redo.get(owner);
     if (!c) {
       if (skipped.has(owner)) throw invalid;
@@ -746,7 +756,7 @@ function verifyDraftOnlyRecovery(runDir: string, claims: ClaimRecord[], damaged:
   return new Set([...skipped.values()].filter(a => a.status === "started").map(a => a.claim_id));
 }
 
-function recoveryClaims(runDir: string, unreadable?: (name: string) => void, inboxRoot?: string): ClaimRecord[] {
+function recoveryClaims(runDir: string, opts: RecoveryOptions): ClaimRecord[] {
   const dir = path.join(mailDir(runDir), "claims");
   const invalid = new Error("Invalid recovery claim. Preserve evidence and do not replay.");
   const directory = fs.lstatSync(dir, { throwIfNoEntry: false });
@@ -775,18 +785,18 @@ function recoveryClaims(runDir: string, unreadable?: (name: string) => void, inb
   if (damaged.size) {
     let notify = damaged;
     try {
-      notify = verifyDraftOnlyRecovery(runDir, claims, damaged, invalid, inboxRoot);
+      notify = verifyDraftOnlyRecovery(runDir, claims, damaged, invalid, opts);
     } finally {
       // If recovery was rejected no redo can report the skipped records.
-      for (const id of notify) unreadable?.(id + ".json");
+      for (const id of notify) opts.onUnreadableClaim?.(id + ".json");
     }
   }
   return claims;
 }
 
 /** Bring a run's claims back to a consistent state. Call before waking anyone on resume. */
-export function recoverRunMail(runDir: string, opts: { inboxRoot?: string; outboxOf?: (agent: string) => string; onUnreadableClaim?: (name: string) => void } = {}): RecoveryReport {
-  const claims = recoveryClaims(runDir, opts.onUnreadableClaim, opts.inboxRoot);
+export function recoverRunMail(runDir: string, opts: RecoveryOptions = {}): RecoveryReport {
+  const claims = recoveryClaims(runDir, opts);
   const report: RecoveryReport = { finalized: [], abandoned: [], ready: [], interrupted: [] };
   // Complete the evidence scan before resolving any outbox. Check all destinations
   // before the first rename, attempt completion or claim transition.
