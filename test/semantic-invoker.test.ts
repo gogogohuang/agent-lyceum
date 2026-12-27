@@ -145,6 +145,11 @@ it.each([options, claude])(
         const schema = JSON.parse(
           codex ? fs.readFileSync(value("--output-schema"), "utf8") : value("--json-schema"),
         );
+        // Claude Code validates with draft-07 and exits before any output when a schema
+        // declares a newer one (agent-sdk/structured-outputs docs). Codex is unaffected.
+        expect(schema.$schema).toBe(
+          codex ? "https://json-schema.org/draft/2020-12/schema" : "http://json-schema.org/draft-07/schema#",
+        );
         expect(schema.additionalProperties).toBe(false);
         expect(schema.properties.purpose.const).toBe(input.purpose);
         expect(JSON.parse(inv.stdin)).toEqual(input);

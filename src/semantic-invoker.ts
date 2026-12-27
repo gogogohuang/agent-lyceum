@@ -158,7 +158,10 @@ export function createSemanticInvoker({
     requireRuntimeAccess(home, isolated);
     const prompt = instructions(request.purpose);
     const schema = JSON.stringify(
-      z.toJSONSchema(request.purpose === "evaluate" ? evaluationReply : selectionReply),
+      z.toJSONSchema(request.purpose === "evaluate" ? evaluationReply : selectionReply, {
+        // Claude Code only accepts draft-07 and exits on a schema declaring a newer one.
+        target: codex ? "draft-2020-12" : "draft-7",
+      }),
     );
     const root = isolationScratch();
     try {
