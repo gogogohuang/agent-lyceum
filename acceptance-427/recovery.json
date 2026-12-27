@@ -5032,5 +5032,263 @@
         ]
       }
     ]
+  },
+  "intentFixes": {
+    "revision": "6b3d8b5",
+    "base": "86e5f2d",
+    "checks": [
+      {
+        "id": "diff",
+        "command": "git diff 86e5f2d..6b3d8b5 -- src skills test",
+        "result": "9eb3c50 與 6b3d8b5 同樹 37c4af2bc6b07325585b67881e259f6d9a75c3e1。run-session.ts 改隔離整合與唯讀復原，仍傳 roundLimit 和 wake_timeout_sec。round-limit.ts、schema.ts、recovery-wake.ts 無差異，原 transfer 超過 128 KiB 仍拒絕。兩項 0、正值停止、取消及恢復待同版實包驗證。",
+        "environment": "隔離工作樹靜態對照，未重跑產品測試"
+      },
+      {
+        "id": "types",
+        "command": "npm run typecheck",
+        "result": "含 plugin，exit 0",
+        "environment": "34a0437b 交接，git archive 6b3d8b5，darwin-arm64 Node 22.23.4 pnpm 10.7.1 TS 7.0.2 Vitest 4.1.12，離線 Vite 8.4.1 代 8.4.2、Biome 2.5.15 代 2.6.10"
+      },
+      {
+        "id": "lint",
+        "command": "npm run lint",
+        "result": "exit 0，681 檔，3 warnings",
+        "environment": "34a0437b 交接，git archive 6b3d8b5，darwin-arm64 Node 22.23.4 pnpm 10.7.1 TS 7.0.2 Vitest 4.1.12，離線 Vite 8.4.1 代 8.4.2、Biome 2.5.15 代 2.6.10"
+      },
+      {
+        "id": "directed",
+        "command": "pnpm exec vitest run test/intent-*.test.ts test/lyceum-skill-intent.test.ts test/lyceum-skill-launch.test.ts test/review-submit.test.ts test/skill-assessment.test.ts test/eval-context.test.ts test/readonly-wake.test.ts test/instances-e2e-final.test.ts --reporter=verbose",
+        "result": "預設 20s，單次 68.36s，19 檔 412 過 0 敗 0 跳。B1–B5、N1–N3 見逐案，僅計一次。模擬 invoker，未驗雙 Host。獨審 2/2 結果待回，完整三命令、worker 外 query/status、同版實包及四組雙 Host 待外層。",
+        "environment": "34a0437b 交接，git archive 6b3d8b5，darwin-arm64 Node 22.23.4 pnpm 10.7.1 TS 7.0.2 Vitest 4.1.12，離線 Vite 8.4.1 代 8.4.2、Biome 2.5.15 代 2.6.10"
+      },
+      {
+        "id": "priorPack",
+        "command": "node scripts/check-pack.mjs",
+        "result": "432 檔含 unexpected .d.mts，移除後 431 清單通過，仍 exit 1 缺 web/dist/start.js。不能證明 6b3d8b5 實包。",
+        "environment": "a10760fa 交接，62a55e9，離線缺 @base-ui/react 1.9.0"
+      }
+    ],
+    "cases": [
+      {
+        "ref": "#427 AC53",
+        "id": "#427 AC53.4",
+        "basis": "6b3d8b5 src/intent-session.ts 與 test/intent-integration.test.ts B1 按當前階段限權，拒借未來寫權，N2 implementation、repair 拒 edit。",
+        "checks": [
+          "diff",
+          "directed"
+        ],
+        "gap": "未證權限失效當下實際換新 Session 及原因。"
+      },
+      {
+        "ref": "#427 AC54",
+        "id": "#427 AC54.3",
+        "basis": "6b3d8b5 test/intent-host.test.ts B3 Core 由原始與續作兩份釘選快照重建新增授權，拒絕決策竄改。",
+        "checks": [
+          "diff",
+          "directed"
+        ],
+        "gap": "意圖快照未涵蓋逐條 Checkpoint AC、澄清及決策重載。"
+      },
+      {
+        "ref": "#427 AC54",
+        "id": "#427 AC54.5",
+        "basis": "6b3d8b5 test/intent-integration.test.ts B1 重載後重核已提交路徑聯集，拒絕額外路徑。",
+        "checks": [
+          "diff",
+          "directed"
+        ],
+        "gap": "未對齊 Checkpoint 的未提交差異、事件與驗證索引。"
+      },
+      {
+        "ref": "#427 AC55",
+        "id": "#427 AC55.1",
+        "basis": "6b3d8b5 test/intent-integration.test.ts B4 在原成員與原工作樹修正保留的 test/a.ts 越界變更。",
+        "checks": [
+          "diff",
+          "directed"
+        ],
+        "gap": "缺輪替前後 Session ID 關聯及完整進度。"
+      },
+      {
+        "ref": "#427 AC55",
+        "id": "#427 AC55.2",
+        "basis": "6b3d8b5 src/intent-runtime.ts 與 test/intent-integration.test.ts B1 Solo edit/edit、edit/test 雙正文逐單元 satisfied，無 wrong_load，混 claim 與版本反例通過。",
+        "checks": [
+          "diff",
+          "directed"
+        ],
+        "gap": "未證輪替後目標端重選 Memory、Skill 與證據。"
+      },
+      {
+        "ref": "#427 AC55",
+        "id": "#427 AC55.3",
+        "basis": "6b3d8b5 test/intent-host.test.ts B3 缺 user-scope 或沿用舊來源版本遭拒。B5 Host 與 test/intent-contract.test.ts 均允許排 test 下的 src/latest.ts、排 docs 下的 src/docs-loader.ts。",
+        "checks": [
+          "diff",
+          "directed"
+        ],
+        "gap": "待實機核對恢復後失效內容、跨實例資料與權限。"
+      },
+      {
+        "ref": "#427 AC55",
+        "id": "#427 AC55.4",
+        "basis": "6b3d8b5 test/intent-integration.test.ts B4 resume 在整合前後中斷，初派執行共兩次、違規通知一次，原樹保留越界檔供修正，主樹無該檔。",
+        "checks": [
+          "diff",
+          "directed"
+        ],
+        "gap": "未證外部操作無重放，原版超 128 KiB transfer 恢復仍受阻。"
+      },
+      {
+        "ref": "#427 AC55",
+        "id": "#427 AC55.5",
+        "basis": "6b3d8b5 test/intent-host.test.ts B3 重載兩版後 root 一致，改動決策會拒絕。",
+        "checks": [
+          "diff",
+          "directed"
+        ],
+        "gap": "缺實際 Checkpoint 缺失、過期、損毀時與現況比對重建。"
+      },
+      {
+        "ref": "#427 AC55",
+        "id": "#427 AC55.6",
+        "basis": "6b3d8b5 src/run-session.ts 與 test/intent-integration.test.ts B4 clean、blocked、resume 僅阻擋違規成員，修正後 blocked_integrations 清空。唯讀違規改走復原與按 claim 通知。",
+        "checks": [
+          "diff",
+          "directed"
+        ],
+        "gap": "未證平行 Checkpoint 寫入衝突可定位與復原。"
+      },
+      {
+        "ref": "#427 AC57",
+        "id": "#427 AC57.2",
+        "basis": "6b3d8b5 test/intent-blind.test.ts B2 等效候選採本端摘要，暫緩正文提前實送與合成已授權時窗內後讀均 wrong_load，晚完成 allowed。",
+        "checks": [
+          "diff",
+          "directed"
+        ],
+        "gap": "後讀為合成事件，缺實機輪替前後用量、重載與失效殘留對照。"
+      },
+      {
+        "ref": "#427 AC57",
+        "id": "#427 AC57.3",
+        "basis": "6b3d8b5 test/intent-integration.test.ts B4 比對成員路徑與修正結果。N1 純文字 Intent 可接受，N2 阻止錯階段寫入。",
+        "checks": [
+          "diff",
+          "directed"
+        ],
+        "gap": "尚缺逐 AC 比對真實交接遺漏、修正重工與交付品質。"
+      },
+      {
+        "ref": "#427 AC57",
+        "id": "#427 AC57.5",
+        "basis": "6b3d8b5 test/intent-blind.test.ts B2 缺摘要或未授權保留 unknown。test/intent-integration.test.ts B4 違規成員 closed 依序 false、true，中斷恢復時另一成員仍 false。",
+        "checks": [
+          "diff",
+          "directed"
+        ],
+        "gap": "未閉合不可算作已驗，缺跨事件去重分母、覆蓋率及原因。"
+      },
+      {
+        "ref": "#427 AC58",
+        "id": "#427 AC58.2",
+        "basis": "6b3d8b5 test/intent-integration.test.ts B4 同角色兩實例各綁 p0、p1，修正仍綁 p1。test/intent-blind.test.ts N3 labels/icons 本次 2550ms 通過，首審兩次逾時保留。",
+        "checks": [
+          "diff",
+          "directed"
+        ],
+        "gap": "缺 Codex 實機階段轉換、僅一例輪替及新舊 Session 對照。"
+      },
+      {
+        "ref": "#427 AC58",
+        "id": "#427 AC58.3",
+        "basis": "6b3d8b5 test/intent-host.test.ts B3 原 Run 補授權與 test/intent-integration.test.ts B4 中斷後原樹修正為分開的模擬。",
+        "checks": [
+          "diff",
+          "directed"
+        ],
+        "gap": "缺 Codex 實機雙向換端切回及同次重啟的交接版本與 diff。"
+      },
+      {
+        "ref": "#427 AC58",
+        "id": "#427 AC58.5",
+        "basis": "6b3d8b5 test/intent-blind.test.ts B2 注入提前載入與時窗內後讀可識別 wrong_load。",
+        "checks": [
+          "diff",
+          "directed"
+        ],
+        "gap": "缺 Codex 失效 Skill、限制遺漏與重工三類逐案識別。"
+      },
+      {
+        "ref": "#427 AC58",
+        "id": "#427 AC58.8",
+        "basis": "6b3d8b5 test/intent-integration.test.ts B4 同角色兩實例各綁 p0、p1，修正仍綁 p1。test/intent-blind.test.ts N3 labels/icons 本次 2550ms 通過，首審兩次逾時保留。",
+        "checks": [
+          "diff",
+          "directed"
+        ],
+        "gap": "缺 Claude Code 實機階段轉換、僅一例輪替及新舊 Session 對照。"
+      },
+      {
+        "ref": "#427 AC58",
+        "id": "#427 AC58.9",
+        "basis": "6b3d8b5 test/intent-host.test.ts B3 原 Run 補授權與 test/intent-integration.test.ts B4 中斷後原樹修正為分開的模擬。",
+        "checks": [
+          "diff",
+          "directed"
+        ],
+        "gap": "缺 Claude Code 實機雙向換端切回及同次重啟的交接版本與 diff。"
+      },
+      {
+        "ref": "#427 AC58",
+        "id": "#427 AC58.11",
+        "basis": "6b3d8b5 test/intent-blind.test.ts B2 注入提前載入與時窗內後讀可識別 wrong_load。",
+        "checks": [
+          "diff",
+          "directed"
+        ],
+        "gap": "缺 Claude Code 失效 Skill、限制遺漏與重工三類逐案識別。"
+      },
+      {
+        "ref": "#427 AC59",
+        "id": "#427 AC59.6",
+        "basis": "6b3d8b5 skills/lyceum/scripts/intent-source.mjs 與 test/intent-host.test.ts B3 新決策可增加 src/b.ts，舊版決策拒絕。",
+        "checks": [
+          "diff",
+          "directed"
+        ],
+        "gap": "未核撤權後實送前綴與正文是否立即更新。"
+      },
+      {
+        "ref": "#427 AC62",
+        "id": "#427 AC62.3",
+        "basis": "6b3d8b5 test/intent-host.test.ts B3 驗證權限擴充與拒絕竄改，僅覆蓋送出前的授權檢查。",
+        "checks": [
+          "diff",
+          "directed"
+        ],
+        "gap": "缺 Codex 同版實機穩定規則變更及撤權前後實送對照。"
+      },
+      {
+        "ref": "#427 AC62",
+        "id": "#427 AC62.9",
+        "basis": "6b3d8b5 test/intent-host.test.ts B3 驗證權限擴充與拒絕竄改，僅覆蓋送出前的授權檢查。",
+        "checks": [
+          "diff",
+          "directed"
+        ],
+        "gap": "缺 Claude Code 同版實機穩定規則變更及撤權前後實送對照。"
+      },
+      {
+        "ref": "#433 AC3",
+        "id": "#433 AC3.3",
+        "basis": "6b3d8b5 test/intent-host.test.ts B3 指定既存 RUN_A，新增有效決策回 followup_delivered。",
+        "checks": [
+          "diff",
+          "directed"
+        ],
+        "gap": "缺同版實包 resume 成功回執與 status 原 ID 核對。"
+      }
+    ]
   }
 }

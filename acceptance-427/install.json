@@ -6689,5 +6689,548 @@
         ]
       }
     ]
+  },
+  "intentFixes": {
+    "revision": "6b3d8b5",
+    "base": "86e5f2d",
+    "checks": [
+      {
+        "id": "files",
+        "command": "git diff 86e5f2d..6b3d8b5 -- skills/lyceum src/intent-scope.ts src/skill.ts scripts/check-pack.mjs scripts/skill-release.mjs",
+        "result": "移除 scripts/intent-scope.d.mts，型別改在 Core。references/intent.md、scripts/intent-source.mjs 改動，兩版 VERSION 皆 1.0.0-rc.1。src/skill.ts:39 的 --managed 及 install.mjs:370–375 同版不換檔邏輯未變。",
+        "environment": "6b3d8b5 隔離樹靜態比對，未執行安裝或更新"
+      },
+      {
+        "id": "pack-stage",
+        "command": "node scripts/check-pack.mjs",
+        "result": "原 432 檔因 intent-scope.d.mts 遭拒。移除後 431 檔過白名單，仍 exit 1 缺 web/dist/start.js，未達安裝階段。",
+        "environment": "a10760fa 交接，62a55e9 修正前後，離線缺 @base-ui/react 1.9.0。無 6b3d8b5 實包證據"
+      },
+      {
+        "id": "types",
+        "command": "npm run typecheck",
+        "result": "含 plugin，exit 0。",
+        "environment": "34a0437b 交接，git archive 6b3d8b5，tree 37c4af2bc6b07325585b67881e259f6d9a75c3e1，darwin-arm64 Node 22.23.4 pnpm 10.7.1 TS 7.0.2 Vitest 4.1.12，離線 Vite 8.4.1 代 8.4.2、Biome 2.5.15 代 2.6.10"
+      },
+      {
+        "id": "lint",
+        "command": "npm run lint",
+        "result": "exit 0，681 檔，3 warnings。",
+        "environment": "34a0437b 交接，git archive 6b3d8b5，tree 37c4af2bc6b07325585b67881e259f6d9a75c3e1，darwin-arm64 Node 22.23.4 pnpm 10.7.1 TS 7.0.2 Vitest 4.1.12，離線 Vite 8.4.1 代 8.4.2、Biome 2.5.15 代 2.6.10"
+      },
+      {
+        "id": "targeted",
+        "command": "pnpm exec vitest run test/intent-*.test.ts test/lyceum-skill-intent.test.ts test/lyceum-skill-launch.test.ts test/review-submit.test.ts test/skill-assessment.test.ts test/eval-context.test.ts test/readonly-wake.test.ts test/instances-e2e-final.test.ts --reporter=verbose",
+        "result": "預設 20s 單次，19 檔 412 過、0 敗、0 跳，68.36s。下列子案共引同一批，模擬 invoker，非完整回歸或實機。N3 labels/icons 2550ms，保留首審兩次逾時。獨審 2/2 待結果。",
+        "environment": "34a0437b 交接，git archive 6b3d8b5，tree 37c4af2bc6b07325585b67881e259f6d9a75c3e1，darwin-arm64 Node 22.23.4 pnpm 10.7.1 TS 7.0.2 Vitest 4.1.12，離線 Vite 8.4.1 代 8.4.2、Biome 2.5.15 代 2.6.10"
+      }
+    ],
+    "cases": [
+      {
+        "ref": "#427 AC15",
+        "id": "#427 AC15.1",
+        "basis": "6b3d8b5 skills/lyceum/scripts/install.mjs 的安裝來源改含新版 intent-source.mjs、references/intent.md，移除型別檔。62a55e9 修正後僅跨過白名單。",
+        "checks": [
+          "files",
+          "pack-stage"
+        ],
+        "gap": "待同版實包。先核候選單端偵測，正式 @latest 待授權後實測。"
+      },
+      {
+        "ref": "#427 AC15",
+        "id": "#427 AC15.2",
+        "basis": "6b3d8b5 skills/lyceum/scripts/install.mjs 的安裝來源改含新版 intent-source.mjs、references/intent.md，移除型別檔。62a55e9 修正後僅跨過白名單。",
+        "checks": [
+          "files",
+          "pack-stage"
+        ],
+        "gap": "待同版實包。核對僅靠套件即可取得兩個 mjs。"
+      },
+      {
+        "ref": "#427 AC15",
+        "id": "#427 AC15.3",
+        "basis": "6b3d8b5 skills/lyceum/scripts/install.mjs 的安裝來源改含新版 intent-source.mjs、references/intent.md，移除型別檔。62a55e9 修正後僅跨過白名單。",
+        "checks": [
+          "files",
+          "pack-stage"
+        ],
+        "gap": "待同版實包。雙端逐份比對來源與目標檔。"
+      },
+      {
+        "ref": "#427 AC15",
+        "id": "#427 AC15.4",
+        "basis": "6b3d8b5 skills/lyceum/scripts/install.mjs 的安裝來源改含新版 intent-source.mjs、references/intent.md，移除型別檔。62a55e9 修正後僅跨過白名單。",
+        "checks": [
+          "files",
+          "pack-stage"
+        ],
+        "gap": "待同版實包。比對指定端新模組與另一端未變雜湊。"
+      },
+      {
+        "ref": "#427 AC15",
+        "id": "#427 AC15.5",
+        "basis": "6b3d8b5 skills/lyceum/scripts/install.mjs 的安裝來源改含新版 intent-source.mjs、references/intent.md，移除型別檔。62a55e9 修正後僅跨過白名單。",
+        "checks": [
+          "files",
+          "pack-stage"
+        ],
+        "gap": "待同版實包。重跑後核版本、位置、重載指引與新文件解析。"
+      },
+      {
+        "ref": "#427 AC15",
+        "id": "#427 AC15.6",
+        "basis": "6b3d8b5 skills/lyceum/scripts/install.mjs 的安裝來源改含新版 intent-source.mjs、references/intent.md，移除型別檔。62a55e9 修正後僅跨過白名單。",
+        "checks": [
+          "files",
+          "pack-stage"
+        ],
+        "gap": "待同版實包。先核候選單端偵測，正式 @latest 待授權後實測。"
+      },
+      {
+        "ref": "#427 AC15",
+        "id": "#427 AC15.7",
+        "basis": "6b3d8b5 skills/lyceum/scripts/install.mjs 的安裝來源改含新版 intent-source.mjs、references/intent.md，移除型別檔。62a55e9 修正後僅跨過白名單。",
+        "checks": [
+          "files",
+          "pack-stage"
+        ],
+        "gap": "待同版實包。核對僅靠套件即可取得兩個 mjs。"
+      },
+      {
+        "ref": "#427 AC15",
+        "id": "#427 AC15.8",
+        "basis": "6b3d8b5 skills/lyceum/scripts/install.mjs 的安裝來源改含新版 intent-source.mjs、references/intent.md，移除型別檔。62a55e9 修正後僅跨過白名單。",
+        "checks": [
+          "files",
+          "pack-stage"
+        ],
+        "gap": "待同版實包。雙端逐份比對來源與目標檔。"
+      },
+      {
+        "ref": "#427 AC15",
+        "id": "#427 AC15.9",
+        "basis": "6b3d8b5 skills/lyceum/scripts/install.mjs 的安裝來源改含新版 intent-source.mjs、references/intent.md，移除型別檔。62a55e9 修正後僅跨過白名單。",
+        "checks": [
+          "files",
+          "pack-stage"
+        ],
+        "gap": "待同版實包。比對指定端新模組與另一端未變雜湊。"
+      },
+      {
+        "ref": "#427 AC15",
+        "id": "#427 AC15.10",
+        "basis": "6b3d8b5 skills/lyceum/scripts/install.mjs 的安裝來源改含新版 intent-source.mjs、references/intent.md，移除型別檔。62a55e9 修正後僅跨過白名單。",
+        "checks": [
+          "files",
+          "pack-stage"
+        ],
+        "gap": "待同版實包。重跑後核版本、位置、重載指引與新文件解析。"
+      },
+      {
+        "ref": "#427 AC16",
+        "id": "#427 AC16.1",
+        "basis": "6b3d8b5 src/skill.ts、install.mjs 的受管更新遇相同 rc.1 保留舊內容，不能藉此次更新取得新版 intent-source.mjs。",
+        "checks": [
+          "files"
+        ],
+        "gap": "用不同版本核對已安裝目標的實際內容。"
+      },
+      {
+        "ref": "#427 AC16",
+        "id": "#427 AC16.2",
+        "basis": "6b3d8b5 src/skill.ts、install.mjs 的受管更新遇相同 rc.1 保留舊內容，不能藉此次更新取得新版 intent-source.mjs。",
+        "checks": [
+          "files"
+        ],
+        "gap": "只更新指定端並核對另一端未動。"
+      },
+      {
+        "ref": "#427 AC16",
+        "id": "#427 AC16.3",
+        "basis": "6b3d8b5 src/skill.ts、install.mjs 的受管更新遇相同 rc.1 保留舊內容，不能藉此次更新取得新版 intent-source.mjs。",
+        "checks": [
+          "files"
+        ],
+        "gap": "逐端對照 npm 與 Skill 前後版本和實際內容。"
+      },
+      {
+        "ref": "#427 AC16",
+        "id": "#427 AC16.4",
+        "basis": "6b3d8b5 src/skill.ts、install.mjs 的受管更新遇相同 rc.1 保留舊內容，不能藉此次更新取得新版 intent-source.mjs。",
+        "checks": [
+          "files"
+        ],
+        "gap": "同版重跑比對雜湊與時間，另確認舊 rc.1 不被誤認已換版。"
+      },
+      {
+        "ref": "#427 AC16",
+        "id": "#427 AC16.6",
+        "basis": "6b3d8b5 src/skill.ts、install.mjs 的受管更新遇相同 rc.1 保留舊內容，不能藉此次更新取得新版 intent-source.mjs。",
+        "checks": [
+          "files"
+        ],
+        "gap": "用不同版本核對已安裝目標的實際內容。"
+      },
+      {
+        "ref": "#427 AC16",
+        "id": "#427 AC16.7",
+        "basis": "6b3d8b5 src/skill.ts、install.mjs 的受管更新遇相同 rc.1 保留舊內容，不能藉此次更新取得新版 intent-source.mjs。",
+        "checks": [
+          "files"
+        ],
+        "gap": "只更新指定端並核對另一端未動。"
+      },
+      {
+        "ref": "#427 AC16",
+        "id": "#427 AC16.8",
+        "basis": "6b3d8b5 src/skill.ts、install.mjs 的受管更新遇相同 rc.1 保留舊內容，不能藉此次更新取得新版 intent-source.mjs。",
+        "checks": [
+          "files"
+        ],
+        "gap": "逐端對照 npm 與 Skill 前後版本和實際內容。"
+      },
+      {
+        "ref": "#427 AC16",
+        "id": "#427 AC16.9",
+        "basis": "6b3d8b5 src/skill.ts、install.mjs 的受管更新遇相同 rc.1 保留舊內容，不能藉此次更新取得新版 intent-source.mjs。",
+        "checks": [
+          "files"
+        ],
+        "gap": "同版重跑比對雜湊與時間，另確認舊 rc.1 不被誤認已換版。"
+      },
+      {
+        "ref": "#427 AC17",
+        "id": "#427 AC17.2",
+        "basis": "6b3d8b5 src/skill.ts、install.mjs 的受管更新遇相同 rc.1 保留舊內容，不能藉此次更新取得新版 intent-source.mjs。",
+        "checks": [
+          "files"
+        ],
+        "gap": "以可信較新穩定版核對新任務前套用時點。"
+      },
+      {
+        "ref": "#427 AC17",
+        "id": "#427 AC17.3",
+        "basis": "6b3d8b5 src/skill.ts、install.mjs 的受管更新遇相同 rc.1 保留舊內容，不能藉此次更新取得新版 intent-source.mjs。",
+        "checks": [
+          "files"
+        ],
+        "gap": "停用及重啟更新後各核一次新入口載入。"
+      },
+      {
+        "ref": "#427 AC17",
+        "id": "#427 AC17.5",
+        "basis": "6b3d8b5 references/intent.md 新增使用者授權規則。test/intent-host.test.ts 的 B3 驗同 Run 新授權及 Core 釘選重載。",
+        "checks": [
+          "files",
+          "targeted"
+        ],
+        "gap": "未量測更新觸發。續作與進行中比對入口版本、檔案及同 Run 時序。"
+      },
+      {
+        "ref": "#427 AC17",
+        "id": "#427 AC17.7",
+        "basis": "6b3d8b5 src/skill.ts、install.mjs 的受管更新遇相同 rc.1 保留舊內容，不能藉此次更新取得新版 intent-source.mjs。",
+        "checks": [
+          "files"
+        ],
+        "gap": "以可信較新穩定版核對新任務前套用時點。"
+      },
+      {
+        "ref": "#427 AC17",
+        "id": "#427 AC17.8",
+        "basis": "6b3d8b5 src/skill.ts、install.mjs 的受管更新遇相同 rc.1 保留舊內容，不能藉此次更新取得新版 intent-source.mjs。",
+        "checks": [
+          "files"
+        ],
+        "gap": "停用及重啟更新後各核一次新入口載入。"
+      },
+      {
+        "ref": "#427 AC17",
+        "id": "#427 AC17.10",
+        "basis": "6b3d8b5 references/intent.md 新增使用者授權規則。test/intent-host.test.ts 的 B3 驗同 Run 新授權及 Core 釘選重載。",
+        "checks": [
+          "files",
+          "targeted"
+        ],
+        "gap": "未量測更新觸發。續作與進行中比對入口版本、檔案及同 Run 時序。"
+      },
+      {
+        "ref": "#427 AC19",
+        "id": "#427 AC19.1",
+        "basis": "6b3d8b5 skills/lyceum/scripts/install.mjs 的安裝來源改含新版 intent-source.mjs、references/intent.md，移除型別檔。62a55e9 修正後僅跨過白名單。test/intent-host.test.ts 的 B5 在排除 test、docs 時分別放行 src/latest.ts、src/docs-loader.ts，涵蓋入口範圍判斷。",
+        "checks": [
+          "files",
+          "pack-stage",
+          "targeted"
+        ],
+        "gap": "單端、雙端、重跑後各驗自然觸發。"
+      },
+      {
+        "ref": "#427 AC19",
+        "id": "#427 AC19.2",
+        "basis": "6b3d8b5 src/skill.ts、install.mjs 的受管更新遇相同 rc.1 保留舊內容，不能藉此次更新取得新版 intent-source.mjs。",
+        "checks": [
+          "files"
+        ],
+        "gap": "比對手動更新前後兩版號、模組雜湊及設定。"
+      },
+      {
+        "ref": "#427 AC19",
+        "id": "#427 AC19.3",
+        "basis": "6b3d8b5 src/skill.ts、install.mjs 的受管更新遇相同 rc.1 保留舊內容，不能藉此次更新取得新版 intent-source.mjs。",
+        "checks": [
+          "files"
+        ],
+        "gap": "核自動更新開關與實際載入版本。"
+      },
+      {
+        "ref": "#427 AC19",
+        "id": "#427 AC19.6",
+        "basis": "6b3d8b5 skills/lyceum/scripts/install.mjs 的安裝來源改含新版 intent-source.mjs、references/intent.md，移除型別檔。62a55e9 修正後僅跨過白名單。test/intent-host.test.ts 的 B5 在排除 test、docs 時分別放行 src/latest.ts、src/docs-loader.ts，涵蓋入口範圍判斷。",
+        "checks": [
+          "files",
+          "pack-stage",
+          "targeted"
+        ],
+        "gap": "單端、雙端、重跑後各驗自然觸發。"
+      },
+      {
+        "ref": "#427 AC19",
+        "id": "#427 AC19.7",
+        "basis": "6b3d8b5 src/skill.ts、install.mjs 的受管更新遇相同 rc.1 保留舊內容，不能藉此次更新取得新版 intent-source.mjs。",
+        "checks": [
+          "files"
+        ],
+        "gap": "比對手動更新前後兩版號、模組雜湊及設定。"
+      },
+      {
+        "ref": "#427 AC19",
+        "id": "#427 AC19.8",
+        "basis": "6b3d8b5 src/skill.ts、install.mjs 的受管更新遇相同 rc.1 保留舊內容，不能藉此次更新取得新版 intent-source.mjs。",
+        "checks": [
+          "files"
+        ],
+        "gap": "核自動更新開關與實際載入版本。"
+      },
+      {
+        "ref": "#427 AC20",
+        "id": "#427 AC20.1",
+        "basis": "6b3d8b5 test/intent-host.test.ts 的 B5 在排除 test、docs 時分別放行 src/latest.ts、src/docs-loader.ts，涵蓋入口範圍判斷。references/intent.md 新增使用者授權規則。test/intent-host.test.ts 的 B3 驗同 Run 新授權及 Core 釘選重載。",
+        "checks": [
+          "files",
+          "targeted"
+        ],
+        "gap": "尚缺入口唯一性與完整路由核對。待雙 Host 以新文件核對授權、派工與結果。"
+      },
+      {
+        "ref": "#427 AC20",
+        "id": "#427 AC20.2",
+        "basis": "6b3d8b5 test/intent-host.test.ts 的 B5 在排除 test、docs 時分別放行 src/latest.ts、src/docs-loader.ts，涵蓋入口範圍判斷。references/intent.md 新增使用者授權規則。test/intent-host.test.ts 的 B3 驗同 Run 新授權及 Core 釘選重載。",
+        "checks": [
+          "files",
+          "targeted"
+        ],
+        "gap": "尚缺入口唯一性與完整路由核對。待雙 Host 以新文件核對授權、派工與結果。"
+      },
+      {
+        "ref": "#427 AC20",
+        "id": "#427 AC20.6",
+        "basis": "6b3d8b5 test/intent-host.test.ts 的 B5 在排除 test、docs 時分別放行 src/latest.ts、src/docs-loader.ts，涵蓋入口範圍判斷。references/intent.md 新增使用者授權規則。test/intent-host.test.ts 的 B3 驗同 Run 新授權及 Core 釘選重載。",
+        "checks": [
+          "files",
+          "targeted"
+        ],
+        "gap": "尚缺入口唯一性與完整路由核對。待雙 Host 以新文件核對授權、派工與結果。"
+      },
+      {
+        "ref": "#427 AC21",
+        "id": "#427 AC21.1",
+        "basis": "6b3d8b5 test/intent-host.test.ts 的 B5 在排除 test、docs 時分別放行 src/latest.ts、src/docs-loader.ts，涵蓋入口範圍判斷。",
+        "checks": [
+          "targeted"
+        ],
+        "gap": "缺 Web 對照。待雙 Host 以新文件核對授權、派工與結果。"
+      },
+      {
+        "ref": "#427 AC21",
+        "id": "#427 AC21.2",
+        "basis": "6b3d8b5 references/intent.md 新增使用者授權規則。test/intent-host.test.ts 的 B3 驗同 Run 新授權及 Core 釘選重載。",
+        "checks": [
+          "files",
+          "targeted"
+        ],
+        "gap": "缺 Web 與外層查詢對照。待同 Run 重啟核對歷史、無重派與結果，128KiB 原版仍缺證。"
+      },
+      {
+        "ref": "#427 AC21",
+        "id": "#427 AC21.7",
+        "basis": "6b3d8b5 test/intent-host.test.ts 的 B5 在排除 test、docs 時分別放行 src/latest.ts、src/docs-loader.ts，涵蓋入口範圍判斷。",
+        "checks": [
+          "targeted"
+        ],
+        "gap": "缺 Web 對照。待雙 Host 以新文件核對授權、派工與結果。"
+      },
+      {
+        "ref": "#427 AC21",
+        "id": "#427 AC21.8",
+        "basis": "6b3d8b5 references/intent.md 新增使用者授權規則。test/intent-host.test.ts 的 B3 驗同 Run 新授權及 Core 釘選重載。",
+        "checks": [
+          "files",
+          "targeted"
+        ],
+        "gap": "缺 Web 與外層查詢對照。待同 Run 重啟核對歷史、無重派與結果，128KiB 原版仍缺證。"
+      },
+      {
+        "ref": "#427 AC22",
+        "id": "#427 AC22.2",
+        "basis": "6b3d8b5 src/skill.ts、install.mjs 的受管更新遇相同 rc.1 保留舊內容，不能藉此次更新取得新版 intent-source.mjs。",
+        "checks": [
+          "files"
+        ],
+        "gap": "兩候選差異不能判定前次發布版本。另以含 Skill 前標籤驗變更未升版拒絕。"
+      },
+      {
+        "ref": "#427 AC22",
+        "id": "#427 AC22.3",
+        "basis": "6b3d8b5 src/intent-scope.ts 仍動態載入 intent-scope.mjs。scripts/check-pack.mjs 與 scripts/skill-release.mjs 必要清單未新增兩個執行模組。",
+        "checks": [
+          "files",
+          "types"
+        ],
+        "gap": "補齊兩個 mjs 的必要檔防線，分別驗缺檔拒絕。"
+      },
+      {
+        "ref": "#427 AC23",
+        "id": "#427 AC23.1",
+        "basis": "6b3d8b5 skills/lyceum/scripts/install.mjs 的安裝來源改含新版 intent-source.mjs、references/intent.md，移除型別檔。62a55e9 修正後僅跨過白名單。",
+        "checks": [
+          "files",
+          "pack-stage"
+        ],
+        "gap": "同 tgz 安裝後查兩個 mjs 與自然觸發。"
+      },
+      {
+        "ref": "#427 AC23",
+        "id": "#427 AC23.2",
+        "basis": "6b3d8b5 src/skill.ts、install.mjs 的受管更新遇相同 rc.1 保留舊內容，不能藉此次更新取得新版 intent-source.mjs。",
+        "checks": [
+          "files",
+          "pack-stage"
+        ],
+        "gap": "62a55e9 未達安裝。同 tgz 驗手動、自動更新及失敗保留。"
+      },
+      {
+        "ref": "#427 AC23",
+        "id": "#427 AC23.3",
+        "basis": "6b3d8b5 skills/lyceum/scripts/install.mjs 的安裝來源改含新版 intent-source.mjs、references/intent.md，移除型別檔。62a55e9 修正後僅跨過白名單。",
+        "checks": [
+          "files",
+          "pack-stage"
+        ],
+        "gap": "同 tgz 移除重裝後核兩模組雜湊、重新解析及 Data 不變。"
+      },
+      {
+        "ref": "#427 AC23",
+        "id": "#427 AC23.4",
+        "basis": "6b3d8b5 skills/lyceum/scripts/install.mjs 的安裝來源改含新版 intent-source.mjs、references/intent.md，移除型別檔。62a55e9 修正後僅跨過白名單。",
+        "checks": [
+          "files",
+          "pack-stage"
+        ],
+        "gap": "同 tgz 安裝後查兩個 mjs 與自然觸發。"
+      },
+      {
+        "ref": "#427 AC23",
+        "id": "#427 AC23.5",
+        "basis": "6b3d8b5 src/skill.ts、install.mjs 的受管更新遇相同 rc.1 保留舊內容，不能藉此次更新取得新版 intent-source.mjs。",
+        "checks": [
+          "files",
+          "pack-stage"
+        ],
+        "gap": "62a55e9 未達安裝。同 tgz 驗手動、自動更新及失敗保留。"
+      },
+      {
+        "ref": "#427 AC23",
+        "id": "#427 AC23.6",
+        "basis": "6b3d8b5 skills/lyceum/scripts/install.mjs 的安裝來源改含新版 intent-source.mjs、references/intent.md，移除型別檔。62a55e9 修正後僅跨過白名單。",
+        "checks": [
+          "files",
+          "pack-stage"
+        ],
+        "gap": "同 tgz 移除重裝後核兩模組雜湊、重新解析及 Data 不變。"
+      },
+      {
+        "ref": "#427 AC23",
+        "id": "#427 AC23.7",
+        "basis": "6b3d8b5 src/intent-scope.ts 內定義 ScopeModule，型別與 lint 檢查成功。62a55e9 修正後 scripts/check-pack.mjs:55 停於 Web 產物，未證實安裝後動態載入。",
+        "checks": [
+          "files",
+          "types",
+          "lint",
+          "pack-stage"
+        ],
+        "gap": "待備齊 Web 依賴與建置產物。修正後核 CI、同一 tgz 的安裝與重裝，含兩個執行模組。"
+      },
+      {
+        "ref": "#427 AC23",
+        "id": "#427 AC23.8",
+        "basis": "6b3d8b5 src/intent-scope.ts 內定義 ScopeModule，型別與 lint 檢查成功。62a55e9 修正後 scripts/check-pack.mjs:55 停於 Web 產物，未證實安裝後動態載入。",
+        "checks": [
+          "files",
+          "types",
+          "lint",
+          "pack-stage"
+        ],
+        "gap": "待備齊 Web 依賴與建置產物。修正後核 CI、同一 tgz 的安裝與重裝，含兩個執行模組。"
+      },
+      {
+        "ref": "#427 AC26",
+        "id": "#427 AC26.2",
+        "basis": "6b3d8b5 test/intent-integration.test.ts 的 B1 Solo edit/edit、edit/test 雙正文逐單元 satisfied，無 wrong_load。",
+        "checks": [
+          "targeted"
+        ],
+        "gap": "未驗首次自動選模式。待雙 Host 以新文件核對授權、派工與結果。"
+      },
+      {
+        "ref": "#427 AC27",
+        "id": "#427 AC27.4",
+        "basis": "6b3d8b5 test/intent-integration.test.ts 的 B4 平行 clean、blocked、resume 與 test/intent-blind.test.ts 的 N3 支持平行交付隔離。",
+        "checks": [
+          "targeted"
+        ],
+        "gap": "仍缺實際容量、工作樹和重疊時序。待雙 Host 以新文件核對授權、派工與結果。"
+      },
+      {
+        "ref": "#431 AC1",
+        "id": "#431 AC1.2",
+        "basis": "6b3d8b5 references/intent.md 新增使用者授權規則。test/intent-host.test.ts 的 B3 驗同 Run 新授權及 Core 釘選重載。",
+        "checks": [
+          "files",
+          "targeted"
+        ],
+        "gap": "需比對追加內容與實際交付。待同 Run 重啟核對歷史、無重派與結果，128KiB 原版仍缺證。"
+      },
+      {
+        "ref": "#431 AC1",
+        "id": "#431 AC1.5",
+        "basis": "6b3d8b5 references/intent.md 新增使用者授權規則。test/intent-host.test.ts 的 B3 驗同 Run 新授權及 Core 釘選重載。",
+        "checks": [
+          "files",
+          "targeted"
+        ],
+        "gap": "需比對追加內容與實際交付。待同 Run 重啟核對歷史、無重派與結果，128KiB 原版仍缺證。"
+      },
+      {
+        "ref": "#435 AC2",
+        "id": "#435 AC2.2",
+        "basis": "6b3d8b5 references/intent.md 新增使用者授權規則。test/intent-host.test.ts 的 B3 驗同 Run 新授權及 Core 釘選重載。",
+        "checks": [
+          "files",
+          "targeted"
+        ],
+        "gap": "未驗重啟後自然入口。待同 Run 重啟核對歷史、無重派與結果，128KiB 原版仍缺證。"
+      }
+    ]
   }
 }

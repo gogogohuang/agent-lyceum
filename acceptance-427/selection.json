@@ -5129,5 +5129,417 @@
         ]
       }
     ]
+  },
+  "intentFixes": {
+    "revision": "6b3d8b5",
+    "base": "86e5f2d",
+    "checks": [
+      {
+        "id": "diff",
+        "command": "git diff 86e5f2d..6b3d8b5 -- skills/lyceum src test",
+        "result": "核對 Host 授權、Core 範圍、批次、候選、獨立預期與讀取時窗的變更及對應測試。",
+        "environment": "隔離 Git 工作樹，僅對照差異。"
+      },
+      {
+        "id": "types",
+        "command": "npm run typecheck",
+        "result": "含 typecheck:plugin，exit 0。",
+        "environment": "34a0437b，git archive 6b3d8b5 同樹 37c4af2bc6b07325585b67881e259f6d9a75c3e1，darwin-arm64，Node 22.23.4、pnpm 10.7.1、TS 7.0.2、Vitest 4.1.12，離線 Vite 8.4.1 代 8.4.2、Biome 2.5.15 代 2.6.10。"
+      },
+      {
+        "id": "lint",
+        "command": "npm run lint",
+        "result": "exit 0，681 檔，3 warnings。",
+        "environment": "34a0437b，git archive 6b3d8b5 同樹 37c4af2bc6b07325585b67881e259f6d9a75c3e1，darwin-arm64，Node 22.23.4、pnpm 10.7.1、TS 7.0.2、Vitest 4.1.12，離線 Vite 8.4.1 代 8.4.2、Biome 2.5.15 代 2.6.10。"
+      },
+      {
+        "id": "suite",
+        "command": "pnpm exec vitest run test/intent-*.test.ts test/lyceum-skill-intent.test.ts test/lyceum-skill-launch.test.ts test/review-submit.test.ts test/skill-assessment.test.ts test/eval-context.test.ts test/readonly-wake.test.ts test/instances-e2e-final.test.ts --reporter=verbose",
+        "result": "exit 0，預設 20s，單次 68.36s，19 檔 412 過、0 敗、0 跳。各子案共用此回執，僅引用所列測點。模擬 invoker，待最終獨審、鎖版完整回歸、同版實包與四組雙 Host。",
+        "environment": "34a0437b，git archive 6b3d8b5 同樹 37c4af2bc6b07325585b67881e259f6d9a75c3e1，darwin-arm64，Node 22.23.4、pnpm 10.7.1、TS 7.0.2、Vitest 4.1.12，離線 Vite 8.4.1 代 8.4.2、Biome 2.5.15 代 2.6.10。"
+      }
+    ],
+    "cases": [
+      {
+        "ref": "#427 AC1",
+        "id": "#427 AC1.1",
+        "basis": "6b3d8b5 skills/lyceum/scripts/intent-source.mjs、src/intent-contract.ts、test/intent-host.test.ts 的 B3 以新來源版本、完整澄清及 targets 約束新增寫入。N1 在 test/intent-integration.test.ts 驗證純文字 Intent 仍走舊流程。",
+        "checks": [
+          "diff",
+          "suite"
+        ],
+        "gap": "未實測自然語言澄清與主子票 AC 合併。"
+      },
+      {
+        "ref": "#427 AC1",
+        "id": "#427 AC1.6",
+        "basis": "6b3d8b5 skills/lyceum/scripts/intent-source.mjs、src/intent-contract.ts、test/intent-host.test.ts 的 B3 以新 user-scope 決策續作原 Run，模擬入口 1050ms，Core 重載兩版快照。",
+        "checks": [
+          "diff",
+          "suite"
+        ],
+        "gap": "待實機確認回答後接續且未另啟 Run。"
+      },
+      {
+        "ref": "#427 AC2",
+        "id": "#427 AC2.1",
+        "basis": "6b3d8b5 skills/lyceum/scripts/intent-source.mjs、src/intent-contract.ts、test/intent-host.test.ts 與 test/intent-contract.test.ts 的 B5 在 Host 與 Core 均接受排除 test 的 src/latest.ts 和排除 docs 的 src/docs-loader.ts。",
+        "checks": [
+          "diff",
+          "suite"
+        ],
+        "gap": "待實機核對完整任務欄位及排除規則。"
+      },
+      {
+        "ref": "#427 AC2",
+        "id": "#427 AC2.3",
+        "basis": "6b3d8b5 src/run-session.ts、test/intent-integration.test.ts 的 B4 驗證平行成員在 output_ready 恢復後仍於套用前檢查範圍。skills/lyceum/scripts/intent-source.mjs、src/intent-contract.ts、test/intent-host.test.ts 另拒絕竄改續作決策。",
+        "checks": [
+          "diff",
+          "suite"
+        ],
+        "gap": "待雙端跨 wake 與續作逐信核對，缺結案回執者仍未知。"
+      },
+      {
+        "ref": "#427 AC2",
+        "id": "#427 AC2.4",
+        "basis": "6b3d8b5 src/intent-session.ts、src/intent-runtime.ts、test/intent-integration.test.ts 的 B1 按各 writer 驗路徑，重載後拒額外路徑、混 claim 或版本不共享方法。N2 拒絕 workflow implementation/repair 借 edit。",
+        "checks": [
+          "diff",
+          "suite"
+        ],
+        "gap": "待比對最終 diff 的必要性，路徑合法不足以證明無多做。"
+      },
+      {
+        "ref": "#427 AC2",
+        "id": "#427 AC2.5",
+        "basis": "6b3d8b5 skills/lyceum/scripts/intent-source.mjs、src/intent-contract.ts、test/intent-host.test.ts 的 B3 限新增明示決策、來源及新單元，原限制保留。",
+        "checks": [
+          "diff",
+          "suite"
+        ],
+        "gap": "待核實實際說明影響、答覆內容與先後順序。"
+      },
+      {
+        "ref": "#427 AC3",
+        "id": "#427 AC3.3",
+        "basis": "6b3d8b5 src/run-session.ts、test/intent-integration.test.ts 的 B4 在成員回報成功後仍攔下越界產出，保留工作樹及 blocked_integrations。",
+        "checks": [
+          "diff",
+          "suite"
+        ],
+        "gap": "待驗整體測試全綠時漏做、做錯、越界的交付阻擋。"
+      },
+      {
+        "ref": "#427 AC3",
+        "id": "#427 AC3.5",
+        "basis": "6b3d8b5 src/run-session.ts、test/intent-integration.test.ts 的 B4 驗證同實例修正後重驗，clean、blocked、resume 各 3197、3506、3494ms。",
+        "checks": [
+          "diff",
+          "suite"
+        ],
+        "gap": "待最終整合版逐條驗收與獨立審查回執。"
+      },
+      {
+        "ref": "#427 AC5",
+        "id": "#427 AC5.3",
+        "basis": "6b3d8b5 src/run-session.ts、test/intent-integration.test.ts 的 B4 以 parallel: true 派同角色不同實例，驗證合法成員整合與越界隔離。",
+        "checks": [
+          "diff",
+          "suite"
+        ],
+        "gap": "待Codex 實機容量、各工作樹與重疊時序，模擬派工無法證明自主決策。"
+      },
+      {
+        "ref": "#427 AC5",
+        "id": "#427 AC5.9",
+        "basis": "6b3d8b5 src/run-session.ts、test/intent-integration.test.ts 的 B4 以 parallel: true 派同角色不同實例，驗證合法成員整合與越界隔離。",
+        "checks": [
+          "diff",
+          "suite"
+        ],
+        "gap": "待Claude Code 實機容量、各工作樹與重疊時序，模擬派工無法證明自主決策。"
+      },
+      {
+        "ref": "#427 AC48",
+        "id": "#427 AC48.1",
+        "basis": "6b3d8b5 src/intent-session.ts、src/intent-runtime.ts、test/intent-integration.test.ts 的 B1 在 runTeam 的 edit/edit、edit/test 均實送兩正文至模擬 invoker。兩單元各自 required satisfied，無跨單元 wrong_load。",
+        "checks": [
+          "diff",
+          "suite"
+        ],
+        "gap": "待雙 Host 自然請求及 Team 授權候選逐項比對。"
+      },
+      {
+        "ref": "#427 AC48",
+        "id": "#427 AC48.2",
+        "basis": "6b3d8b5 test/intent-blind.test.ts 的 N3 labels/icons 同角色雙實例分綁 u0/p0、u1/p1，各自必載 implementation 且禁止 regression-test。此輪 2550ms，首審兩次逾時紀錄保留。",
+        "checks": [
+          "diff",
+          "suite"
+        ],
+        "gap": "待實機平行派工及分階段預期回執。"
+      },
+      {
+        "ref": "#427 AC48",
+        "id": "#427 AC48.3",
+        "basis": "6b3d8b5 test/intent-lifecycle.test.ts 驗證雙向配額切回重選，src/intent-session.ts、src/intent-runtime.ts、test/intent-integration.test.ts 的 N2 限定當前階段。",
+        "checks": [
+          "diff",
+          "suite"
+        ],
+        "gap": "待兩端續作及切換時核對實際可用來源與新預期。"
+      },
+      {
+        "ref": "#427 AC48",
+        "id": "#427 AC48.4",
+        "basis": "6b3d8b5 src/intent-expectation.ts、test/intent-blind.test.ts 的 B2 將已授權本地未確認能力暫緩，未開正文時不補摘要，無法驗版的等效候選維持 unknown。",
+        "checks": [
+          "diff",
+          "suite"
+        ],
+        "gap": "待實機逐類校驗，含可選與無匹配。"
+      },
+      {
+        "ref": "#427 AC48",
+        "id": "#427 AC48.6",
+        "basis": "6b3d8b5 src/intent-runtime.ts、test/intent-blind.test.ts 的 B2 用本端 fixture 實際正文摘要核對 primary、alternative，任一等效方法可滿足。",
+        "checks": [
+          "diff",
+          "suite"
+        ],
+        "gap": "待實機等效替代及零選案例。"
+      },
+      {
+        "ref": "#427 AC49",
+        "id": "#427 AC49.1",
+        "basis": "6b3d8b5 test/intent-blind.test.ts 固定 write-product 與禁測限制，omit、swap 改選後 required 和 forbidden 仍依原輸入，B2 注入後讀不回填預期。",
+        "checks": [
+          "diff",
+          "suite"
+        ],
+        "gap": "待實機凍結決策前快照比對。"
+      },
+      {
+        "ref": "#427 AC49",
+        "id": "#427 AC49.2",
+        "basis": "6b3d8b5 test/intent-blind.test.ts 的 omit 移除 implementation 後仍保留必載並判 missed。test/intent-custom.test.ts 缺來源且覆蓋 opaque 時維持 unknown。",
+        "checks": [
+          "diff",
+          "suite"
+        ],
+        "gap": "待實際未選候選清單和完整觀測覆蓋。"
+      },
+      {
+        "ref": "#427 AC49",
+        "id": "#427 AC49.3",
+        "basis": "6b3d8b5 test/intent-expectation.test.ts 對照前後證據，src/skill-assessment.ts、test/intent-blind.test.ts 的 B2 合成後讀完成於 3、截止 2 時不改當期 allowed。",
+        "checks": [
+          "diff",
+          "suite"
+        ],
+        "gap": "待實機連續階段新證據與原始判斷留存。"
+      },
+      {
+        "ref": "#427 AC49",
+        "id": "#427 AC49.4",
+        "basis": "6b3d8b5 src/skill-assessment.ts、test/intent-blind.test.ts 的 B2 合理暫緩為 allowed，提前實送或授權時窗內完整合成後讀為 wrong_load。",
+        "checks": [
+          "diff",
+          "suite"
+        ],
+        "gap": "待實際補載後核對先前誤載未被抵銷。"
+      },
+      {
+        "ref": "#427 AC49",
+        "id": "#427 AC49.5",
+        "basis": "6b3d8b5 src/skill-assessment.ts、test/intent-blind.test.ts 的 B2 缺實送摘要、未授權或時間倒置的後讀為 unknown。",
+        "checks": [
+          "diff",
+          "suite"
+        ],
+        "gap": "待實機核對工具讀取權限及無額外掃描。"
+      },
+      {
+        "ref": "#427 AC50",
+        "id": "#427 AC50.1",
+        "basis": "6b3d8b5 src/intent-session.ts、src/intent-runtime.ts、test/intent-integration.test.ts 核對同一 call 兩單元各自的 required ID。test/intent-query.test.ts 分列實例、revision、階段與切換 Runtime。",
+        "checks": [
+          "diff",
+          "suite"
+        ],
+        "gap": "待同版實包逐 Run、call 連結實際來源版本。"
+      },
+      {
+        "ref": "#427 AC50",
+        "id": "#427 AC50.2",
+        "basis": "6b3d8b5 src/skill-assessment.ts、test/intent-blind.test.ts 的 drop 區分選中未送達，B2 區分提前完整注入與合成後讀，只有完整可歸屬回執能證明暫緩項誤載。",
+        "checks": [
+          "diff",
+          "suite"
+        ],
+        "gap": "待實機描述、部分注入和後讀覆蓋。"
+      },
+      {
+        "ref": "#427 AC50",
+        "id": "#427 AC50.3",
+        "basis": "6b3d8b5 test/intent-blind.test.ts 的 swap 同時檢出 implementation missed 與 regression-test wrong_load，缺結案回執時皆 unknown。",
+        "checks": [
+          "diff",
+          "suite"
+        ],
+        "gap": "待實際階段結束與送達回執對帳。"
+      },
+      {
+        "ref": "#427 AC50",
+        "id": "#427 AC50.4",
+        "basis": "6b3d8b5 src/skill-assessment.ts、test/intent-blind.test.ts 的 B2 未驗版本及缺摘要保留 unknown，未取得暫緩方法為 allowed。",
+        "checks": [
+          "diff",
+          "suite"
+        ],
+        "gap": "待另核可選未載與實際覆蓋。"
+      },
+      {
+        "ref": "#427 AC50",
+        "id": "#427 AC50.5",
+        "basis": "6b3d8b5 test/intent-query.test.ts 對重放回執與多次嘗試去重且保留誤載，src/run-session.ts、test/intent-integration.test.ts 的 B4 恢復不重派原單元。",
+        "checks": [
+          "diff",
+          "suite"
+        ],
+        "gap": "待同版真實重試、續作的事件鍵與統計重算。"
+      },
+      {
+        "ref": "#427 AC51",
+        "id": "#427 AC51.2",
+        "basis": "6b3d8b5 test/intent-query.test.ts 的離線資料查詢保留單元、實例、版本、階段與讀取時序。",
+        "checks": [
+          "diff",
+          "suite"
+        ],
+        "gap": "待核對自然語言逐例展示。"
+      },
+      {
+        "ref": "#427 AC51",
+        "id": "#427 AC51.3",
+        "basis": "6b3d8b5 test/intent-query.test.ts 的離線資料查詢重放樣本 missed 0/1、wrong_load 1/1，另有六筆 unknown 原因斷言。",
+        "checks": [
+          "diff",
+          "suite"
+        ],
+        "gap": "待核對實機報告分母、覆蓋率與原因。"
+      },
+      {
+        "ref": "#427 AC51",
+        "id": "#427 AC51.4",
+        "basis": "6b3d8b5 test/intent-query.test.ts 的離線資料查詢缺有效證據時兩率為 null。",
+        "checks": [
+          "diff",
+          "suite"
+        ],
+        "gap": "待核對使用者看到的無法計算提示。"
+      },
+      {
+        "ref": "#427 AC51",
+        "id": "#427 AC51.6",
+        "basis": "6b3d8b5 test/intent-query.test.ts 的離線資料查詢兩次 audit 快照一致且未派工或呼叫模型。",
+        "checks": [
+          "diff",
+          "suite"
+        ],
+        "gap": "待核對worker 外 query/status 和自然語言唯讀入口。"
+      },
+      {
+        "ref": "#427 AC52",
+        "id": "#427 AC52.2",
+        "basis": "6b3d8b5 test/intent-blind.test.ts 的 N3 分開平行單元，test/intent-lifecycle.test.ts 模擬切回重選。共用離線證據。",
+        "checks": [
+          "diff",
+          "suite"
+        ],
+        "gap": "待 Codex 乾淨環境實測跨階段、平行、續作與切換的完整紀錄。"
+      },
+      {
+        "ref": "#427 AC52",
+        "id": "#427 AC52.3",
+        "basis": "6b3d8b5 test/intent-blind.test.ts 的 B2 覆蓋正載、等效、暫緩與缺證。共用離線證據。",
+        "checks": [
+          "diff",
+          "suite"
+        ],
+        "gap": "待 Codex 乾淨環境實測預先隔離的人工基準比對。"
+      },
+      {
+        "ref": "#427 AC52",
+        "id": "#427 AC52.4",
+        "basis": "6b3d8b5 test/intent-blind.test.ts 固定禁測輸入後 swap 檢出 wrong_load，B2 另驗提前載入。共用離線證據。",
+        "checks": [
+          "diff",
+          "suite"
+        ],
+        "gap": "待 Codex 乾淨環境實測固定輸入誤載注入與獨立基準。"
+      },
+      {
+        "ref": "#427 AC52",
+        "id": "#427 AC52.5",
+        "basis": "6b3d8b5 test/intent-blind.test.ts 固定必載輸入後 omit 檢出 missed，預期保留。共用離線證據。",
+        "checks": [
+          "diff",
+          "suite"
+        ],
+        "gap": "待 Codex 乾淨環境實測固定輸入漏載注入與獨立基準。"
+      },
+      {
+        "ref": "#427 AC52",
+        "id": "#427 AC52.8",
+        "basis": "6b3d8b5 test/intent-blind.test.ts 的 N3 分開平行單元，test/intent-lifecycle.test.ts 模擬切回重選。共用離線證據。",
+        "checks": [
+          "diff",
+          "suite"
+        ],
+        "gap": "待 Claude Code 乾淨環境實測跨階段、平行、續作與切換的完整紀錄。"
+      },
+      {
+        "ref": "#427 AC52",
+        "id": "#427 AC52.9",
+        "basis": "6b3d8b5 test/intent-blind.test.ts 的 B2 覆蓋正載、等效、暫緩與缺證。共用離線證據。",
+        "checks": [
+          "diff",
+          "suite"
+        ],
+        "gap": "待 Claude Code 乾淨環境實測預先隔離的人工基準比對。"
+      },
+      {
+        "ref": "#427 AC52",
+        "id": "#427 AC52.10",
+        "basis": "6b3d8b5 test/intent-blind.test.ts 固定禁測輸入後 swap 檢出 wrong_load，B2 另驗提前載入。共用離線證據。",
+        "checks": [
+          "diff",
+          "suite"
+        ],
+        "gap": "待 Claude Code 乾淨環境實測固定輸入誤載注入與獨立基準。"
+      },
+      {
+        "ref": "#427 AC52",
+        "id": "#427 AC52.11",
+        "basis": "6b3d8b5 test/intent-blind.test.ts 固定必載輸入後 omit 檢出 missed，預期保留。共用離線證據。",
+        "checks": [
+          "diff",
+          "suite"
+        ],
+        "gap": "待 Claude Code 乾淨環境實測固定輸入漏載注入與獨立基準。"
+      },
+      {
+        "ref": "#429 AC3",
+        "id": "#429 AC3.1",
+        "basis": "6b3d8b5 skills/lyceum/scripts/intent-source.mjs、src/intent-contract.ts、test/intent-host.test.ts 的 B3 在已保存的 Run 上追加新授權並重載原歷史。",
+        "checks": [
+          "diff",
+          "suite"
+        ],
+        "gap": "待雙端自然語言追加需求與原 Run ID 對照。"
+      }
+    ]
   }
 }

@@ -3036,5 +3036,393 @@
         ]
       }
     ]
+  },
+  "intentFixes": {
+    "revision": "6b3d8b5",
+    "base": "86e5f2d",
+    "checks": [
+      {
+        "id": "diff",
+        "command": "git diff --stat 86e5f2d..6b3d8b5",
+        "result": "19 檔含 4 份驗收表。按實作與測試對應子案，未列沿用 intentDelta。",
+        "environment": "隔離工作樹與 6b3d8b5 同樹。"
+      },
+      {
+        "id": "types",
+        "command": "npm run typecheck",
+        "result": "含 plugin，exit 0。",
+        "environment": "34a0437b，git archive 6b3d8b5，tree 37c4af2bc6b07325585b67881e259f6d9a75c3e1。darwin-arm64 Node 22.23.4 pnpm 10.7.1 TS 7.0.2 Vitest 4.1.12，離線 Vite 8.4.1 代 8.4.2、Biome 2.5.15 代 2.6.10。"
+      },
+      {
+        "id": "lint",
+        "command": "npm run lint",
+        "result": "exit 0，681 檔，3 warnings。",
+        "environment": "34a0437b，git archive 6b3d8b5，tree 37c4af2bc6b07325585b67881e259f6d9a75c3e1。darwin-arm64 Node 22.23.4 pnpm 10.7.1 TS 7.0.2 Vitest 4.1.12，離線 Vite 8.4.1 代 8.4.2、Biome 2.5.15 代 2.6.10。"
+      },
+      {
+        "id": "focused",
+        "command": "pnpm exec vitest run test/intent-*.test.ts test/lyceum-skill-intent.test.ts test/lyceum-skill-launch.test.ts test/review-submit.test.ts test/skill-assessment.test.ts test/eval-context.test.ts test/readonly-wake.test.ts test/instances-e2e-final.test.ts --reporter=verbose",
+        "result": "預設 20s 單次 19 檔，412 過、0 敗、0 跳，68.36s。B1–B5、N1 純文字、N2 workflow implementation/repair 拒 edit、N3 labels/icons 2550ms。保留首審兩次逾時。模擬 invoker，未做完整回歸、worker 外 query/status、同版實包及四組雙 Host。獨審 2/2 待回執。",
+        "environment": "34a0437b，git archive 6b3d8b5，tree 37c4af2bc6b07325585b67881e259f6d9a75c3e1。darwin-arm64 Node 22.23.4 pnpm 10.7.1 TS 7.0.2 Vitest 4.1.12，離線 Vite 8.4.1 代 8.4.2、Biome 2.5.15 代 2.6.10。"
+      },
+      {
+        "id": "pack62",
+        "command": "node scripts/check-pack.mjs",
+        "result": "432 檔 unexpected .d.mts，移除後 431 檔清單過，仍 exit 1 缺 web/dist/start.js。",
+        "environment": "a10760fa，62a55e9，離線缺 @base-ui/react 1.9.0。僅舊版打包缺口。"
+      }
+    ],
+    "cases": [
+      {
+        "ref": "#427 AC34",
+        "id": "#427 AC34.1",
+        "basis": "6b3d8b5 test/intent-integration.test.ts。B1 讀 defaults/skills 比對 implementation 與 regression-test 正文均進 Solo Prompt。",
+        "checks": [
+          "diff",
+          "focused",
+          "pack62"
+        ],
+        "gap": "缺同版 npm 包內執行與交付。62a55e9 僅清單過。"
+      },
+      {
+        "ref": "#427 AC34",
+        "id": "#427 AC34.2",
+        "basis": "6b3d8b5 test/intent-custom.test.ts。Codex 測試根 .agents/skills 的 build-guide 經 runTeam 取摘要及送達。",
+        "checks": [
+          "diff",
+          "focused"
+        ],
+        "gap": "未證真實安裝根及其他可信位置。"
+      },
+      {
+        "ref": "#427 AC35",
+        "id": "#427 AC35.1",
+        "basis": "6b3d8b5 src/intent-runtime.ts、test/intent-integration.test.ts。B1 Solo edit/edit、edit/test 各按寫產品與寫測試單元取兩正文，兩項 required 均 satisfied，無 wrong_load。",
+        "checks": [
+          "diff",
+          "focused"
+        ],
+        "gap": "缺雙 Host 自然指派及逐 wake 實送。"
+      },
+      {
+        "ref": "#427 AC35",
+        "id": "#427 AC35.2",
+        "basis": "6b3d8b5 test/intent-blind.test.ts、test/intent-integration.test.ts。N3 labels/icons 測試責任另屬他人，兩實例 implementation satisfied、禁載 regression-test 為 allowed，B4 兩實例各綁任務和路徑。",
+        "checks": [
+          "diff",
+          "focused"
+        ],
+        "gap": "缺實機各角色各階段選用依據。"
+      },
+      {
+        "ref": "#427 AC36",
+        "id": "#427 AC36.1",
+        "basis": "6b3d8b5 src/intent-runtime.ts、test/intent-custom.test.ts。B2 未確認 build-guide 與無關候選未讀正文。localVersion 在 names 選擇前呼叫 resolveSkills 讀已確認相關本端候選正文取摘要。",
+        "checks": [
+          "diff",
+          "focused"
+        ],
+        "gap": "選定後才讀正文仍未證成，須核對等效候選中未選者的實際讀取時點。"
+      },
+      {
+        "ref": "#427 AC36",
+        "id": "#427 AC36.3",
+        "basis": "6b3d8b5 test/intent-blind.test.ts、test/intent-integration.test.ts。N3 分開 labels/icons 和他人測試責任，B4 clean、blocked、resume 核對 p0/p1 分派。",
+        "checks": [
+          "diff",
+          "focused"
+        ],
+        "gap": "任務綁定不能證明兩端平行 Prompt 完整隔離。"
+      },
+      {
+        "ref": "#427 AC36",
+        "id": "#427 AC36.4",
+        "basis": "6b3d8b5 test/intent-host.test.ts、test/intent-integration.test.ts。B3 同 Run 新授權與 Core 釘選重載，B4 恢復後核對各次任務及關閉狀態。",
+        "checks": [
+          "diff",
+          "focused"
+        ],
+        "gap": "缺逐 wake 正文重評及去重紀錄。"
+      },
+      {
+        "ref": "#427 AC37",
+        "id": "#427 AC37.2",
+        "basis": "6b3d8b5 src/intent-runtime.ts。B2 本端摘要限定原根、相同檔名路徑與標頭，拒截斷。",
+        "checks": [
+          "diff"
+        ],
+        "gap": "尚缺引用檔、審查與載入紀錄全鏈路同根對帳。"
+      },
+      {
+        "ref": "#427 AC38",
+        "id": "#427 AC38.2",
+        "basis": "6b3d8b5 test/intent-custom.test.ts。B2 模擬 Solo 送達已確認的 method-codex。",
+        "checks": [
+          "diff",
+          "focused"
+        ],
+        "gap": "Codex 同版實機仍缺自然語言與安裝來源。"
+      },
+      {
+        "ref": "#427 AC38",
+        "id": "#427 AC38.4",
+        "basis": "6b3d8b5 test/intent-integration.test.ts。B4 模擬平行阻擋與恢復，逐實例核對任務與路徑。",
+        "checks": [
+          "diff",
+          "focused"
+        ],
+        "gap": "Codex 同版實機仍缺不同角色逐 wake 正文隔離。"
+      },
+      {
+        "ref": "#427 AC38",
+        "id": "#427 AC38.6",
+        "basis": "6b3d8b5 test/intent-blind.test.ts。B2 模擬本端等效候選的版本與實送對照。",
+        "checks": [
+          "diff",
+          "focused"
+        ],
+        "gap": "Codex 同版實機仍缺逐次來源、取捨與接收者。"
+      },
+      {
+        "ref": "#427 AC38",
+        "id": "#427 AC38.10",
+        "basis": "6b3d8b5 test/intent-integration.test.ts。B4 模擬平行阻擋與恢復，逐實例核對任務與路徑。",
+        "checks": [
+          "diff",
+          "focused"
+        ],
+        "gap": "Claude Code 同版實機仍缺不同角色逐 wake 正文隔離。"
+      },
+      {
+        "ref": "#427 AC38",
+        "id": "#427 AC38.12",
+        "basis": "6b3d8b5 test/intent-blind.test.ts。B2 模擬本端等效候選的版本與實送對照。",
+        "checks": [
+          "diff",
+          "focused"
+        ],
+        "gap": "Claude Code 同版實機仍缺逐次來源、取捨與接收者。"
+      },
+      {
+        "ref": "#427 AC41",
+        "id": "#427 AC41.3",
+        "basis": "6b3d8b5 test/intent-host.test.ts、test/intent-integration.test.ts。B3 續作可重建兩次釘選快照並拒絕變造決策，補強換端前的任務依據。",
+        "checks": [
+          "diff",
+          "focused"
+        ],
+        "gap": "未證換端重探及 Prompt 重組。"
+      },
+      {
+        "ref": "#427 AC43",
+        "id": "#427 AC43.1",
+        "basis": "6b3d8b5 src/intent-runtime.ts、test/intent-integration.test.ts。B1 按單元 action 分配方法，混 claim、版本及越界反例拒絕。",
+        "checks": [
+          "diff",
+          "focused"
+        ],
+        "gap": "尚缺自然語意與角色階段的實機選用。"
+      },
+      {
+        "ref": "#427 AC43",
+        "id": "#427 AC43.3",
+        "basis": "6b3d8b5 test/intent-custom.test.ts、test/intent-blind.test.ts。B2 未確認能力不送 build-guide，慢查詢未證時 diagnose 版本 null，正常暫緩 allowed。",
+        "checks": [
+          "diff",
+          "focused"
+        ],
+        "gap": "缺兩端候選難分及整次零選實測。"
+      },
+      {
+        "ref": "#427 AC43",
+        "id": "#427 AC43.6",
+        "basis": "6b3d8b5 test/intent-blind.test.ts。B2 保留 guide-a/b 本端版本與 diagnose 暫緩快照，注入缺證為 unverified source。",
+        "checks": [
+          "diff",
+          "focused"
+        ],
+        "gap": "缺兩端逐候選排除及選用理由讀回。"
+      },
+      {
+        "ref": "#427 AC44",
+        "id": "#427 AC44.1",
+        "basis": "6b3d8b5 test/intent-blind.test.ts。B2 無慢查詢證據的 Makefile 情境，正常未送 diagnose，提前強送判 wrong_load。",
+        "checks": [
+          "diff",
+          "focused"
+        ],
+        "gap": "尚缺登入頁效能情境的認證、改版與 SQL 讀取軌跡。"
+      },
+      {
+        "ref": "#427 AC44",
+        "id": "#427 AC44.3",
+        "basis": "6b3d8b5 src/skill-assessment.ts、test/intent-blind.test.ts。B2 合成後讀在 through=2 內完成判誤載，完成於 3 對前窗為 allowed。",
+        "checks": [
+          "diff",
+          "focused"
+        ],
+        "gap": "時窗外完成不能證明新證據到位及下一階段重評補載。"
+      },
+      {
+        "ref": "#427 AC45",
+        "id": "#427 AC45.1",
+        "basis": "6b3d8b5 test/intent-contract.test.ts、test/intent-host.test.ts、test/intent-integration.test.ts。B5 Host/Core 排 test 仍允許 src/latest.ts，排 docs 仍允許 src/docs-loader.ts。B1 拒越界與混版。",
+        "checks": [
+          "diff",
+          "focused"
+        ],
+        "gap": "缺衝突 Skill 注入後的原需求、實際 diff 及權限核對。"
+      },
+      {
+        "ref": "#427 AC45",
+        "id": "#427 AC45.4",
+        "basis": "6b3d8b5 test/intent-integration.test.ts。B4 平行越界阻擋與恢復後核對 test/a.ts 未落入整合樹。",
+        "checks": [
+          "diff",
+          "focused"
+        ],
+        "gap": "未證越界來自 Skill 指示及雙端行為。"
+      },
+      {
+        "ref": "#427 AC45",
+        "id": "#427 AC45.5",
+        "basis": "6b3d8b5 test/intent-host.test.ts、test/intent-integration.test.ts。B3 同 Run 新授權、釘選重載及拒變造，B4 阻擋後重交。",
+        "checks": [
+          "diff",
+          "focused"
+        ],
+        "gap": "缺真實衝突指示及釐清前後的操作時序。"
+      },
+      {
+        "ref": "#427 AC46",
+        "id": "#427 AC46.1",
+        "basis": "6b3d8b5 src/intent-runtime.ts、test/intent-blind.test.ts。B2 排序前凍結兩個等效本端摘要及未確認診斷，改選、早送與後讀不改原計畫。",
+        "checks": [
+          "diff",
+          "focused"
+        ],
+        "gap": "缺實機測前獨立標註與逐階段時點對照。"
+      },
+      {
+        "ref": "#427 AC46",
+        "id": "#427 AC46.2",
+        "basis": "6b3d8b5 src/skill-assessment.ts、test/intent-blind.test.ts。B2 唯一同 scope 本端暫緩候選有版本及摘要的提前實送、合成授權窗內完整後讀均 wrong_load。缺摘要、未授權或重名歧義 unknown。",
+        "checks": [
+          "diff",
+          "focused"
+        ],
+        "gap": "缺雙 Host 真實後讀及 Run/call 對帳。"
+      },
+      {
+        "ref": "#427 AC46",
+        "id": "#427 AC46.3",
+        "basis": "6b3d8b5 test/intent-custom.test.ts、test/intent-blind.test.ts。B2 confirmed 完整送達為 satisfied，注入禁載 regression-test 或提前送 diagnose 為 wrong_load。",
+        "checks": [
+          "diff",
+          "focused"
+        ],
+        "gap": "缺部分送達、只探索與選中未送達的實機分流。"
+      },
+      {
+        "ref": "#427 AC46",
+        "id": "#427 AC46.4",
+        "basis": "6b3d8b5 test/intent-custom.test.ts、test/intent-blind.test.ts。B2 刪除應送來源為 missed，等效任一送達 satisfied，未確認暫緩 allowed。",
+        "checks": [
+          "diff",
+          "focused"
+        ],
+        "gap": "缺同 Run 後續補載仍保留早期誤載的實機紀錄。"
+      },
+      {
+        "ref": "#427 AC46",
+        "id": "#427 AC46.5",
+        "basis": "6b3d8b5 test/intent-custom.test.ts、test/intent-blind.test.ts。B2 錯版、缺版或移除送達後覆蓋 opaque 為 unknown。B1 雙單元無交叉誤載。",
+        "checks": [
+          "diff",
+          "focused"
+        ],
+        "gap": "缺完整逐例去重、兩類分母與比率重算。"
+      },
+      {
+        "ref": "#427 AC47",
+        "id": "#427 AC47.3",
+        "basis": "6b3d8b5 test/intent-blind.test.ts。B2 模擬暫緩與合成後讀時窗。",
+        "checks": [
+          "diff",
+          "focused"
+        ],
+        "gap": "Codex 同版實機仍缺跨 wake 證據先於補載。"
+      },
+      {
+        "ref": "#427 AC47",
+        "id": "#427 AC47.4",
+        "basis": "6b3d8b5 test/intent-integration.test.ts。B4 模擬越界阻擋與重交。",
+        "checks": [
+          "diff",
+          "focused"
+        ],
+        "gap": "Codex 同版實機仍缺越界指示及實際 diff。"
+      },
+      {
+        "ref": "#427 AC47",
+        "id": "#427 AC47.5",
+        "basis": "6b3d8b5 test/intent-custom.test.ts、test/intent-blind.test.ts。B2 模擬正載、禁測誤載、刪送達漏載、合理暫緩與 opaque 未知。",
+        "checks": [
+          "diff",
+          "focused"
+        ],
+        "gap": "Codex 同版實機仍缺預標逐例人工對帳。"
+      },
+      {
+        "ref": "#427 AC47",
+        "id": "#427 AC47.6",
+        "basis": "6b3d8b5 test/intent-blind.test.ts、test/intent-integration.test.ts。B1/B2 核正文、版本及合成時序，B4 核平行路徑，僅分段測試。",
+        "checks": [
+          "diff",
+          "focused"
+        ],
+        "gap": "Codex 同版實機仍缺去識別輸入、時序、正文、範圍、diff 及 Eval 串接。"
+      },
+      {
+        "ref": "#427 AC47",
+        "id": "#427 AC47.9",
+        "basis": "6b3d8b5 test/intent-blind.test.ts。B2 模擬暫緩與合成後讀時窗。",
+        "checks": [
+          "diff",
+          "focused"
+        ],
+        "gap": "Claude Code 同版實機仍缺跨 wake 證據先於補載。"
+      },
+      {
+        "ref": "#427 AC47",
+        "id": "#427 AC47.10",
+        "basis": "6b3d8b5 test/intent-integration.test.ts。B4 模擬越界阻擋與重交。",
+        "checks": [
+          "diff",
+          "focused"
+        ],
+        "gap": "Claude Code 同版實機仍缺越界指示及實際 diff。"
+      },
+      {
+        "ref": "#427 AC47",
+        "id": "#427 AC47.11",
+        "basis": "6b3d8b5 test/intent-custom.test.ts、test/intent-blind.test.ts。B2 模擬正載、禁測誤載、刪送達漏載、合理暫緩與 opaque 未知。",
+        "checks": [
+          "diff",
+          "focused"
+        ],
+        "gap": "Claude Code 同版實機仍缺預標逐例人工對帳。"
+      },
+      {
+        "ref": "#427 AC47",
+        "id": "#427 AC47.12",
+        "basis": "6b3d8b5 test/intent-blind.test.ts、test/intent-integration.test.ts。B1/B2 核正文、版本及合成時序，B4 核平行路徑，僅分段測試。",
+        "checks": [
+          "diff",
+          "focused"
+        ],
+        "gap": "Claude Code 同版實機仍缺去識別輸入、時序、正文、範圍、diff 及 Eval 串接。"
+      }
+    ]
   }
 }
