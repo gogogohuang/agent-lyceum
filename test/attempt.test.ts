@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Invoker, WakeInput, WakeResult } from "../src/adapters/index.js";
 import { runTeam } from "../src/dispatcher.js";
 import { deliver, listUnread } from "../src/mailbox.js";
-import { attemptOutboxDir, beginAttempt, claimMessages, loadAttempt, mailDir, setFaultHook } from "../src/message-store.js";
+import { abandonClaim, attemptOutboxDir, beginAttempt, claimMessages, finishAttempt, loadAttempt, mailDir, recoverRunMail, setFaultHook } from "../src/message-store.js";
 import { buildUserPrompt } from "../src/prompt.js";
 import { inboxDir, outboxDir } from "../src/policy.js";
 import { bindRunProject, loadRunState, newRunState, saveRunState } from "../src/run-store.js";
@@ -305,7 +305,7 @@ describe("redo context", () => {
     expect(logEvents(path.join(env.project().paths.runs, "run-a"), "redo")).toEqual([]);
   });
 
-  it("T12: a damaged claim file only drops its own attempts; the wake goes on and the skip is logged", async () => {
+  it.each(["started", "failed", "failed-abandoned"])("T12: a damaged claim file only drops its own attempts; the wake goes on and the skip is logged (%s)", async status => {
     env = makeEnv();
     const base = env.project();
     const runDir = path.join(base.paths.runs, "run-a");
@@ -323,10 +323,16 @@ describe("redo context", () => {
     );
     const bad = claimMessages(runDir, "fe-member", msgs);
     const badAttempt = beginAttempt(runDir, bad.id);
-    // both attempts die with a hard kill; the second claim's file is then damaged
+    if (status !== "started") {
+      finishAttempt(runDir, goodAttempt.id, "failed", { error: "failed", parked: ["good-half.md"] });
+      finishAttempt(runDir, badAttempt.id, "failed", { error: "failed", parked: [] });
+      if (status === "failed-abandoned") {
+        abandonClaim(runDir, good.id);
+        abandonClaim(runDir, bad.id);
+      }
+    }
     const prompts: string[] = [];
     fs.writeFileSync(path.join(mailDir(runDir), "claims", `${bad.id}.json`), "{ broken");
-    void badAttempt;
     const s = await runTeam({
       project: env.project(),
       resume: loadRunState(runDir),
@@ -342,9 +348,14 @@ describe("redo context", () => {
     });
     expect(s.endReason).toBe("done");
     expect(prompts[0]).toContain("GOOD-DRAFT");
-    const skip = logEvents(runDir, "draft_skip").find((e) => e.path === `mail/claims/${bad.id}.json`);
-    expect(skip).toMatchObject({ reason: "metadata_unreadable" });
+    const skips = logEvents(runDir, "draft_skip").filter((e) => e.path === `mail/claims/${bad.id}.json`);
+    expect(skips).toMatchObject([{ reason: "metadata_unreadable" }]);
     expect(logEvents(runDir, "redo")[0]?.prior).toEqual([goodAttempt.id]);
+    expect(prompts).toHaveLength(1);
+    expect(loadAttempt(runDir, badAttempt.id).status).toBe(status === "started" ? "started" : "failed");
+    expect(recoverRunMail(runDir, { inboxRoot: p.paths.inboxRoot })).toEqual({
+      interrupted: [], ready: [], abandoned: [], finalized: [],
+    });
   });
 
   it("T1: after a hard kill, the resumed attempt is told to redo and gets the draft", async () => {

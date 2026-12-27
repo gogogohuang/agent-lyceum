@@ -698,22 +698,27 @@ function recoveryAttempts(runDir: string, claims: ClaimRecord[]): AttemptRecord[
 }
 
 // Spec 22 T12 allows a damaged draft index to be logged and left alone on redo.
-// A sibling's parked draft is usable only with its own verified interrupted attempt.
+// A sibling's parked draft needs its own verified failed or interrupted attempt.
 // Never make that exception for a batch that could move any input to read/.
-function verifyDraftOnlyRecovery(runDir: string, claims: ClaimRecord[], damaged: Set<string>, invalid: Error, inboxRoot?: string): void {
-  if (claims.some(c => c.status === "committed" || c.status === "output_ready")) throw invalid;
-  const redo = claims.filter(c => c.status === "claimed");
-  if (!redo.length) throw invalid;
-  checkedBatchFiles(runDir, redo, inboxRoot);
-  const draftAgents = new Set(recoveryAttempts(runDir, redo)
-    .filter(a => !a.timeout_pending && inspectParking(runDir, undefined, a.id).parked.size > 0)
-    .map(a => a.agent));
-  if (!draftAgents.size) throw invalid;
+function verifyDraftOnlyRecovery(runDir: string, claims: ClaimRecord[], damaged: Set<string>, invalid: Error, inboxRoot?: string): Set<string> {
+  const archived = new Map<string, string>();
+  const redo = new Map<string, ClaimRecord>();
+  for (const c of claims) {
+    if (c.status === "output_ready") throw invalid;
+    if (c.status === "committed") {
+      // On a later open the redo may already have archived the very same input.
+      if (checkedClaimFiles(runDir, c, inboxRoot).length) throw invalid;
+      c.files.forEach((file, i) => { archived.set(file, c.message_ids[i]!); });
+    } else redo.set(c.id, c);
+  }
+  checkedBatchFiles(runDir, claims.filter(c => c.status === "claimed"), inboxRoot);
+  const draftAgents = new Set<string>();
   const dir = path.join(mailDir(runDir), "attempts");
-  const interrupted = new Set<string>();
+  const skipped = new Map<string, AttemptRecord>();
+  if (!redo.size || !fs.lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) throw invalid;
   for (const name of fs.readdirSync(dir)) {
     const owner = /^(.+)-a[1-9]\d*\.json$/.exec(name)?.[1];
-    if (!owner || !damaged.has(owner)) continue;
+    if (!owner || (!damaged.has(owner) && !redo.has(owner))) continue;
     const file = path.join(dir, name);
     const stat = fs.lstatSync(file);
     if (!stat.isFile() || stat.nlink !== 1) throw invalid;
@@ -721,10 +726,24 @@ function verifyDraftOnlyRecovery(runDir: string, claims: ClaimRecord[], damaged:
     if (!raw) throw invalid;
     const a = parseMailEvidence(raw, invalid);
     if (!validMailAttempt(a, name) || a.claim_id !== owner || a.timeout_pending ||
-        !draftAgents.has(a.agent) || a.status !== "started" || interrupted.has(owner)) throw invalid;
-    interrupted.add(owner);
+        (a.status !== "started" && a.status !== "failed")) throw invalid;
+    const c = redo.get(owner);
+    if (!c) {
+      if (skipped.has(owner)) throw invalid;
+      skipped.set(owner, a);
+      continue;
+    }
+    if (a.agent !== c.agent) throw invalid;
+    if (!c.files.length || !inspectParking(runDir, undefined, a.id).parked.size) continue;
+    if (c.status === "abandoned" && !c.files.every((file, i) => archived.get(file) === c.message_ids[i])) {
+      checkedClaimFiles(runDir, c, inboxRoot);
+    }
+    draftAgents.add(c.agent);
   }
-  if (interrupted.size !== damaged.size) throw invalid;
+  if (skipped.size !== damaged.size || [...skipped.values()].some(a => !draftAgents.has(a.agent))) throw invalid;
+  // priorFailedAttempts reports failed metadata itself during redo. Interrupted
+  // attempts are not in that scan, so only those need a separate skip event.
+  return new Set([...skipped.values()].filter(a => a.status === "started").map(a => a.claim_id));
 }
 
 function recoveryClaims(runDir: string, unreadable?: (name: string) => void, inboxRoot?: string): ClaimRecord[] {
@@ -746,7 +765,6 @@ function recoveryClaims(runDir: string, unreadable?: (name: string) => void, inb
       c = parseMailEvidence(raw, invalid);
     } catch (error) {
       if (!(error instanceof SyntaxError)) throw invalid;
-      unreadable?.(name);
       damaged.add(name.slice(0, -5));
       continue;
     }
@@ -754,7 +772,15 @@ function recoveryClaims(runDir: string, unreadable?: (name: string) => void, inb
     if (!validMailClaim(c, name)) throw invalid;
     claims.push(c);
   }
-  if (damaged.size) verifyDraftOnlyRecovery(runDir, claims, damaged, invalid, inboxRoot);
+  if (damaged.size) {
+    let notify = damaged;
+    try {
+      notify = verifyDraftOnlyRecovery(runDir, claims, damaged, invalid, inboxRoot);
+    } finally {
+      // If recovery was rejected no redo can report the skipped records.
+      for (const id of notify) unreadable?.(id + ".json");
+    }
+  }
   return claims;
 }
 

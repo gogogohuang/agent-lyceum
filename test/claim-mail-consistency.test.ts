@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { attemptOutboxDir, beginAttempt, claimMessages, commitClaim, commitReadyBatch, loadClaim, markOutputReady, recoverRunMail, RouteJournal, setFaultHook } from "../src/message-store.js";
+import { abandonClaim, attemptOutboxDir, beginAttempt, claimMessages, commitClaim, commitReadyBatch, finishAttempt, loadClaim, markOutputReady, recoverRunMail, RouteJournal, setFaultHook } from "../src/message-store.js";
 
 let dir: string;
 beforeEach(() => {
@@ -209,4 +209,41 @@ it.each(["redo", "missing draft", "different agent", "committed", "output_ready"
   expect(fs.readFileSync(damaged, "utf8")).toBe("{ broken");
   expect(fs.existsSync(input.file)).toBe(true);
   expect(fs.existsSync(other.file)).toBe(true);
+});
+
+it.each(["reopen", "committed", "output_ready", "wrong recipient"])("checks failed draft evidence again before reopening (%s)", mode => {
+  const input = mail("original");
+  const good = claimMessages(dir, "editor", [input]);
+  const bad = claimMessages(dir, "editor", [input]);
+  for (const claim of [good, bad]) {
+    const attempt = beginAttempt(dir, claim.id);
+    if (claim === good) {
+      const parked = attemptOutboxDir(dir, attempt.id);
+      fs.mkdirSync(parked, { recursive: true });
+      fs.writeFileSync(path.join(parked, "draft.md"), "Draft");
+    }
+    finishAttempt(dir, attempt.id, "failed", { parked: claim === good ? ["draft.md"] : [] });
+    abandonClaim(dir, claim.id);
+  }
+  const damaged = path.join(dir, "mail", "claims", bad.id + ".json");
+  fs.writeFileSync(damaged, "{ broken");
+  expect(recoverRunMail(dir).interrupted).toEqual([]);
+  const other = mail("other");
+  if (mode === "committed") committed([other]);
+  if (mode === "output_ready") ready("editor", other);
+  if (mode === "wrong recipient") mail("original", "editor", undefined, "writer");
+  if (mode === "reopen") {
+    expect(recoverRunMail(dir).interrupted).toEqual([]);
+    const redo = ready("editor", input);
+    commitClaim(dir, redo.id);
+    expect(recoverRunMail(dir).finalized).toEqual([]);
+    const archived = path.join(path.dirname(input.file), "read", "original.md");
+    fs.writeFileSync(archived, "---\n" + JSON.stringify({ ...input.meta, to: "writer" }) + "\n---\n\nSample.\n");
+    expect(() => recoverRunMail(dir)).toThrow(/claim/i);
+  } else {
+    expect(() => recoverRunMail(dir)).toThrow(/claim/i);
+    expect(fs.existsSync(input.file)).toBe(true);
+  }
+  expect(fs.existsSync(other.file)).toBe(true);
+  expect(fs.readFileSync(damaged, "utf8")).toBe("{ broken");
 });

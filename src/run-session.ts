@@ -1,3 +1,4 @@
+import { mayActExternally, needsReconciliation, recordScope } from "./wake-effects.js";
 import { reapInvocationDirectories } from "./adapters/temporary-lifecycle.js";
 import { semanticSkills } from "./semantic-session.js";
 import {openIntent,type IntentSession} from "./intent-session.js";
@@ -259,6 +260,8 @@ export interface RunOptions {
   /** `--max-rounds`: the round limit for this run only, in place of `dispatcher.max_rounds`. */
   maxRounds?: MaxRoundsRequest;
   runDir: string;
+  /** Injected runtimes must enforce the supplied capabilities. Only assert
+   * noExternalEffects after positively verifying that no external action ran. */
   invoker?: Invoker;
   /** Runs git and gh for the pull request. Tests pass a fake; the default is the real thing. */
   pr?: CommandRunner;
@@ -332,7 +335,7 @@ export class RunSession {
   private readonly evidence?: ReturnType<typeof evidenceSetup>;
   private soloPlan?: Plan;
   private checkpointRoutedSteps?: () => Promise<void>;
-  private readonly unresolvedTimeouts = new Map<string, ClaimRecord>();
+  private readonly unresolvedEffects = new Map<string, { claim: ClaimRecord; timeout: boolean }>();
   private classificationChecked = false;
   private readonly resume: RunState | undefined;
   /** The handoff index as this segment started; the lead is noted when it is the same at `done`. */
@@ -1178,10 +1181,10 @@ export class RunSession {
     // Oldest message per wake-up (the lead takes a run of replies at once); the rest stay unread for later wake-ups.
     const unread = pickMessages(project, agent, queue);
     // Preserve unread input when a crash left no trustworthy completion receipt.
-    for (const [attempt, pending] of this.unresolvedTimeouts) {
+    for (const [attempt, { claim: pending, timeout }] of this.unresolvedEffects) {
       if (pending.agent !== agent.name || !unread.some(m => pending.message_ids.includes(m.meta.id))) continue;
-      const error = "Cannot safely replay " + attempt + ": reconcile the timed-out operation against its external receipt first.";
-      log("recovery_blocked", { agent: agent.name, attempt, reason: "timeout_unconfirmed" });
+      const error = "Cannot safely replay " + attempt + ": reconcile the " + (timeout ? "timed-out" : "interrupted") + " operation against its external receipt first.";
+      log("recovery_blocked", { agent: agent.name, attempt, reason: timeout ? "timeout_unconfirmed" : "external_unconfirmed" });
       return { ok: false, error, attempts: 0 };
     }
     const claim = claimMessages(runDir, agent.name, unread);
@@ -1629,8 +1632,9 @@ export class RunSession {
     let stoppedByCancel = false;
     const unresolvedTimeout = (r: WakeResult) =>
       !r.ok && (r.timedOut || r.kind === "timeout") && r.noExternalEffects !== true;
+    let blockedAttempt: string | undefined;
     const outcome = await runWithFallback<WakeResult>({
-      mayRetry: result => !unresolvedTimeout(result),
+      mayRetry: result => !blockedAttempt && !unresolvedTimeout(result),
       candidates,
       deferred,
       legacy: !chain,
@@ -1691,6 +1695,9 @@ export class RunSession {
         const round = ++state.rounds;
         const started = Date.now();
         const att = beginAttempt(runDir, claim.id);
+        // Until the checked invoker enters, a handoff/preflight failure has
+        // performed no runtime work. Persist this before any early return.
+        recordScope(runDir, att, "not-started");
         // Looked up again for every call: a retry sees what the attempt before it just set aside.
         const redo = this.redoContext(agent.name, messageIds, att.id, attempt);
         const retryN = chain ? ctx.candidateAttempt : attempt;
@@ -1875,7 +1882,24 @@ export class RunSession {
         let evidenceFailure: unknown;
         // Innermost wrapper: it sees the prompt the adapter really builds, with or without recovery evidence, once per process start.
         let processes = 0;
-        const recordedInvoke = recordCalls(invoke, {
+        let external = false;
+        let observedExternal = false;
+        const recordedInvoke = recordCalls(input => invoke({
+          ...input,
+          observeTool: event => {
+            // Positive tool evidence overrides an unexpected local declaration.
+            // Missing/truncated streams never clear a pending disposition.
+            const tool = (event as { tool?: unknown } | null)?.tool;
+            if (tool === "mcp_tool_call" || tool === "web_search") {
+              observedExternal = true;
+              if (!external) {
+                external = true;
+                recordScope(runDir, att, "unconfirmed");
+              }
+            }
+            input.observeTool?.(event);
+          },
+        }), {
           onRequest:(call,system)=>log("prompt_prefix",{agent:agent.name,round,attempt:att.id,call,
             runtime:c.runtime,model:c.model,prefix:prefixEvidence(system,EXECUTION_BOUNDARY)}),
           dir: runDir,
@@ -1893,6 +1917,8 @@ export class RunSession {
           log,
         });
         const timedInvoke: Invoker = async (input) => {
+          external = mayActExternally(input, invoke === realInvoker);
+          recordScope(runDir, att, external ? "unconfirmed" : "local");
           const t0 = wakeMetricsNow(attemptFailures);
           try {
             if (!state.recovery) return await recordedInvoke(input);
@@ -1914,7 +1940,7 @@ export class RunSession {
             }
           }
         };
-        const result: WakeResult = await invokeWithSandboxChecks(
+        const response: WakeResult = await invokeWithSandboxChecks(
           timedInvoke,
           {
             ...base,
@@ -1938,6 +1964,9 @@ export class RunSession {
         // Only successful members reach integrateMember, which checks both
         // dirty and committed paths before applying anything, including on recovery.
         if (!isolatedMember) inspect();
+        const result = observedExternal ? { ...response, noExternalEffects: undefined } : response;
+        if (result.noExternalEffects === true) recordScope(runDir, att, "no-external-effects");
+        if (external && !result.ok && result.noExternalEffects !== true) blockedAttempt = att.id;
         if (unresolvedTimeout(result)) markTimeoutPending(runDir, att);
         if (state.recovery) {
           if (evidenceFailure) throw evidenceFailure;
@@ -2139,9 +2168,10 @@ export class RunSession {
         fault("park:before-finish");
         finishAttempt(runDir, att.id, "failed", { error: result.error, parked });
         say(`  ${agent.name} failed: ${result.error ?? "unknown error"}`);
-        if (unresolvedTimeout(result)) {
-          const error = "Cannot safely replay " + att.id + ": reconcile the timed-out operation against its external receipt first.";
-          log("recovery_blocked", { agent: agent.name, attempt: att.id, reason: "timeout_unconfirmed" });
+        if (blockedAttempt || unresolvedTimeout(result)) {
+          const timeout = unresolvedTimeout(result);
+          const error = "Cannot safely replay " + att.id + ": reconcile the " + (timeout ? "timed-out" : "interrupted") + " operation against its external receipt first.";
+          log("recovery_blocked", { agent: agent.name, attempt: att.id, reason: timeout ? "timeout_unconfirmed" : "external_unconfirmed" });
           this.note(error);
           return { ...result, error };
         }
@@ -2166,6 +2196,11 @@ export class RunSession {
     if (readOnly) this.revertReadOnly(agent, ws, loadClaim(runDir, claim.id));
     // The input stays unread for the resume: the round limit, or a cancel (during a call or a backoff).
     abandonClaim(runDir, claim.id);
+    if (blockedAttempt) {
+      // A cancellation may arrive independently of the dispatcher's signal.
+      // The loop can still see this mail again before the next process starts.
+      this.unresolvedEffects.set(blockedAttempt, { claim, timeout: !!result && unresolvedTimeout(result) });
+    }
     claims.delete(agent.name);
     if (outcome.stopped === "beforeAttempt" && !stoppedByCancel) return { ok: false, cancelled: true };
     if (result?.cancelled || outcome.stopped) {
@@ -2173,7 +2208,7 @@ export class RunSession {
       return { ok: false, cancelled: true };
     }
     // The agent failed every time it was called: the run stops here (see settle) and its message stays unread for the resume.
-    return { ok: false, quotaDueAt: cfg.quota_resume?.enabled ? quotaDue(outcome.tried, Date.now()) : undefined, error: result?.error, attempts: calls, ...(chain ? { tried: lastPerModel(outcome.tried) } : {}) };
+    return { ok: false, quotaDueAt: !blockedAttempt && cfg.quota_resume?.enabled ? quotaDue(outcome.tried, Date.now()) : undefined, error: result?.error, attempts: calls, ...(chain ? { tried: lastPerModel(outcome.tried) } : {}) };
   }
 
   /**
@@ -3084,18 +3119,26 @@ export class RunSession {
       onUnreadableClaim: name => log("draft_skip", { path: "mail/claims/" + name, reason: "metadata_unreadable" }),
     });
     for (const prior of listAttempts(runDir)) {
-      if (!prior.timeout_pending) continue;
+      const agent = project.agents[prior.agent];
+      // Older host attempts did not pin the original capabilities. Current
+      // settings cannot prove that a previous invocation was local.
+      const legacyRisk = !this.state.isolated && (this.invoke === realInvoker || !agent || mayActExternally({ agent }, false));
+      if (!prior.timeout_pending && !needsReconciliation(prior, legacyRisk)) continue;
       const claim = loadClaim(runDir, prior.claim_id);
-      if (claim.status === "abandoned") this.unresolvedTimeouts.set(prior.id, claim);
+      if (claim.status === "abandoned") this.unresolvedEffects.set(prior.id, { claim, timeout: !!prior.timeout_pending });
     }
     for (const i of rec.interrupted) {
+      if (this.unresolvedEffects.has(i.attempt.id) && !i.attempt.timeout_pending) {
+        this.note(i.attempt.id + " was interrupted. External effects are unconfirmed. Automatic replay is blocked.");
+        continue;
+      }
       if (i.attempt.timeout_pending) {
         this.note(i.attempt.id + " timed out before acknowledgement. Check external effects before retrying.");
         continue;
       }
       this.note(
         `${i.attempt.agent} attempt ${i.attempt.n} was interrupted${i.parked.length ? `; ${i.parked.length} output file(s) set aside in ${path.join("mail", "attempts", i.attempt.id, "outbox")}` : ""}. ` +
-          `Anything it already did outside its mailbox (file edits, commands) may have happened and can happen again when the message is redone: side effects may have happened.`,
+          `Local edits were not rolled back: check for local side effects before continuing.`,
       );
     }
     if (rec.abandoned.length || rec.finalized.length || rec.ready.length) {
@@ -3121,7 +3164,7 @@ export class RunSession {
       }
     }
     for (const c of rec.abandoned) {
-      if ([...this.unresolvedTimeouts.values()].some(p => p.id === c.id)) continue;
+      if ([...this.unresolvedEffects.values()].some(p => p.claim.id === c.id)) continue;
       say(`  ${c.agent}'s unfinished wake-up is redone: its ${c.message_ids.length} message(s) stay unread`);
     }
     await this.settle([], []);
