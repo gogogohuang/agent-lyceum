@@ -132,3 +132,44 @@ it.each(["missed", "wrong_load"] as const)("counts one %s across expanding inven
     coverage: 1, unknown: 0, unknownReasons: {},
   });
 });
+
+it.each([
+  { delivery: "b", errors: 0 },
+  { delivery: "a", errors: 0 },
+  { delivery: "none", errors: 1 },
+])("counts one expanded required group when delivering $delivery", async ({ delivery, errors }) => {
+  const { options, task } = fixture();
+  Object.assign(options.project.agents["fe-member"]!, { runtime: "codex", model: "gpt-6.3-astra" });
+  write(path.join(env.root, ".agents/skills/a/SKILL.md"), "---\ndescription: local implementation\n---\nLOCAL GUIDE\n");
+  const inventories: string[][] = [];
+  let calls = 0;
+  transport.mockReset().mockImplementation(async (r: SemanticRequest) => {
+    const reason = { basis: "implement the requested change", cites: ["s0"] };
+    const equivalents = r.candidates.filter(c => c.name === "a" || c.name === "implementation");
+    const ids = equivalents.map(c => c.id);
+    const receipt = { callId: "receipt-" + ++calls, model: "gpt-6.3-astra", usage: { inputTokens: 7 } };
+    if (r.purpose === "evaluate") {
+      inventories.push(equivalents.map(c => c.name));
+      const groups = [
+        { ...reason, mode: "required", ids },
+        ...r.candidates.filter(c => !ids.includes(c.id)).map(c => ({ ...reason, mode: "forbidden", ids: [c.id] })),
+      ];
+      return { ...receipt, answer: { ...reason, purpose: r.purpose, outcome: "classified", groups } };
+    }
+    const first = r.candidates.length === 1;
+    const target = delivery === "b" ? "implementation" : delivery;
+    const selected = first ? [] : equivalents.filter(c => c.name === target).map(c => c.id);
+    const outcome = first ? "insufficient" : selected.length ? "selected" : "no_match";
+    return { ...receipt, answer: { ...reason, purpose: r.purpose, outcome, selected, deferred: [] } };
+  });
+  await runTeam({ ...options, task, soloAgent: "fe-member" });
+  const report = dailySkills([{ id: "run-1", ...readContextCalls(options.runDir) }], groupIntentTasks);
+  expect.soft(inventories).toEqual([["a"], ["a", "implementation"]]);
+  expect.soft(report.semanticUsage).toHaveLength(4);
+  expect.soft(report.cases.flatMap(c => c.findings).some(f => f.actual === "full")).toBe(delivery !== "none");
+  expect.soft(report).toMatchObject({
+    missed: { errors, denominator: 1 },
+    wrong_load: { errors: 0, denominator: 2 },
+    coverage: 1, unknown: 0, unknownReasons: {},
+  });
+});

@@ -333,6 +333,63 @@ it.each([
   },
 );
 
+it.each([
+  { platform: "darwin", config: claude },
+  { platform: "linux", config: claude },
+  { platform: "linux", config: options },
+])("launches isolated $config.runtime with ordinary login on $platform", async ({ platform, config }) => {
+  const original = Object.getOwnPropertyDescriptor(process, "platform")!;
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "ordinary-login-"));
+  const codex = config.runtime === "codex";
+  const dir = path.join(home, codex ? ".codex" : ".claude");
+  try {
+    Object.defineProperty(process, "platform", { ...original, value: platform });
+    vi.stubEnv("HOME", home);
+    for (const key of ["CODEX_HOME", "CLAUDE_CONFIG_DIR", "CODEX_API_KEY", "ANTHROPIC_API_KEY"]) {
+      vi.stubEnv(key, undefined);
+    }
+    fs.mkdirSync(dir, { mode: 0o700 });
+    fs.writeFileSync(path.join(dir, "settings.json"), "excluded-settings");
+    if (platform === "linux") {
+      fs.writeFileSync(path.join(dir, codex ? "auth.json" : ".credentials.json"), "fake-login", { mode: 0o400 });
+    }
+    // The macOS CLI has an account without a file in .claude. Only the mock knows this.
+    run.mockImplementation(async (inv, opts) => {
+      if (inv.args.includes("auth") && inv.args.includes("status")) {
+        const stdout = JSON.stringify({ loggedIn: true, authMethod: "claude.ai" });
+        return { ...inv.parse({ stdout, code: 0, stderr: "" }), exitCode: 0, timedOut: false };
+      }
+      expect(inv.env?.HOME).toBe(opts.logDir);
+      expect(inv.env?.HOME).not.toBe(home);
+      // A private file alone cannot protect the original from CLI refresh writes.
+      if (platform === "linux") expect(inv.cmd).not.toBe(codex ? "codex" : "claude");
+      const isolated = inv.env![codex ? "CODEX_HOME" : "CLAUDE_CONFIG_DIR"]!;
+      expect(isolated).not.toBe(dir);
+      expect(fs.existsSync(path.join(isolated, "settings.json"))).toBe(false);
+      expect(inv.args).toContain(config.model);
+      expect(inv.args).not.toContain("--resume");
+      expect(JSON.parse(inv.stdin)).toEqual(request);
+      expect(JSON.stringify([inv.args, inv.env, inv.stdin])).not.toContain("fake-login");
+      if (codex) {
+        expect(inv.args).toEqual(expect.arrayContaining(["read-only", "--ephemeral", "features.shell_tool=false", "features.memories=false"]));
+      } else {
+        expect(inv.args).toContain("--no-session-persistence");
+        expect(inv.args).toContain("--tools");
+        expect(inv.args[inv.args.indexOf("--tools") + 1]).toBe("");
+        expect(inv.env?.CLAUDE_CODE_DISABLE_AUTO_MEMORY).toBe("1");
+      }
+      const stdout = codex ? codexOutput(answer) : claudeOutput(answer);
+      return { ...inv.parse({ stdout, code: 0, stderr: "" }), exitCode: 0, timedOut: false };
+    });
+    const reply = await trusted(() => createSemanticInvoker({ ...config, model: undefined })(request));
+    expect(reply.model).toBe(config.model);
+    expect(run).toHaveBeenCalled();
+  } finally {
+    Object.defineProperty(process, "platform", original);
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
 it.each([options, claude])("reports unavailable $runtime login without exposing paths or falling back", async (config) => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "fake-login-"));
   const codex = config.runtime === "codex";
