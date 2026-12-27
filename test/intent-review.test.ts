@@ -1,3 +1,4 @@
+vi.mock("../src/semantic-invoker.js",()=>import("./semantic-fixture.js"));
 import { write } from "./helpers.js";
 import fs from "node:fs";
 import path from "node:path";
@@ -105,13 +106,10 @@ it("records a read-only review plan before selection", async () => {
     );
   expect(await submit(answer)).toMatchObject({ ok: true });
   const { rows } = readContextCalls(fx.runDir);
-  expect(rows[0]?.skill_expectation?.intent).toMatchObject({
-    sourceVersion: session.root.fingerprint,
-    capabilities: [],
-    action: "read",
+  expect(rows[0]?.skill_tasks?.at(-1)?.plan.semantic?.binding).toMatchObject({
+    revision: session.root.intent.contract.revision,
+    sources: [expect.objectContaining({kind:"request"}),expect.objectContaining({kind:"dispatch"})],
     phase: "review",
-    readOnly: true,
-    pathIds: [],
     runtime: "codex",
     instanceId: "fe-member",
     taskId: "rev-1",
@@ -166,5 +164,5 @@ it("leaves the expectation unknown without an authorized reviewer method", async
   expect(await submit(answer)).toMatchObject({ ok: true });
   const row = readContextCalls(fx.runDir).rows[0]!;
   expect(row.skill_plan).toBeUndefined();
-  expect(row.skill_expectation?.groups).toMatchObject([{ mode: "unknown" }]);
+  expect(row.skill_tasks?.at(-1)?.plan.groups).toMatchObject([{ mode: "unknown" }]);
 });

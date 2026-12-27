@@ -1,3 +1,4 @@
+import type { SemanticSnapshot } from "./semantic-contract.js";
 import { loadRunState } from "./run-store.js";
 import fs from "node:fs";
 import path from "node:path";
@@ -115,6 +116,7 @@ export function openIntent(
   requireIntent(
     fresh === undefined ? !!pinned : normalize(original) === normalize(fresh),
   );
+  const admittedAt = new Map<string,number>();
   let previous: Host | undefined, root: IntentRoot | undefined;
   const chain = [original, ...files.map(read)];
   if (next !== undefined) chain.push(next);
@@ -164,6 +166,8 @@ export function openIntent(
     )
       pin(file, digest);
     else requireIntent(read(file) === digest);
+    for (const source of host.authority.sources)
+      if (!admittedAt.has(source.id)) admittedAt.set(source.id, parsed.at);
     previous = host;
     root = parsed;
   }
@@ -172,6 +176,8 @@ export function openIntent(
     project,
     root,
     chain.map((text) => sha256Of(normalize(text))),
+    previous!.authority.sources.map(s=>({...s, at:admittedAt.get(s.id)!})),
+    previous!.authority.targets,
   );
 }
 function pin(file: string, value: string) {
@@ -191,12 +197,59 @@ export function scopeApproved(fact: IntentFacts, batch?: SoloBatch) {
   return !!grant && grant.facts === batch.facts && grant.root === batch.root;
 }
 
+function dispatchDigest(subject: string, body: string) {
+  return sha256Of(JSON.stringify([subject, body.trim()]));
+}
+
 export class IntentSession {
   constructor(
     private project: ResolvedProject,
     readonly root: IntentRoot,
     private documents: string[],
+    private originals: readonly (IntentAuthority["sources"][number] & {at:number})[],
+    private targets: IntentAuthority["targets"],
   ) {}
+  semanticUnits(facts: readonly IntentFacts[], runtime: string | undefined, messages: readonly Message[], review?: string) {
+    const cutoff = Date.now();
+    const units: Omit<SemanticSnapshot, "candidates">[] = [];
+    if (runtime !== "codex" && runtime !== "claude-code") return units;
+    for (const {binding: b} of facts) {
+      if (b.runId !== this.project.run!.id || b.at > cutoff || this.root.at > cutoff ||
+          (!review && (b.fingerprint !== this.root.fingerprint || b.revision !== this.root.intent.contract.revision))) return [];
+      // Only the admitted original bytes cross the semantic boundary. Neither the
+      // Host's summary nor its action/capability annotations are evidence.
+      const sources: SemanticSnapshot["sources"] = this.originals.map((s, i) => ({
+        id: s.id, version: s.version, text: s.text, at: s.at,
+        kind: s.decision ? "clarification" : i === 0 ? "request" : "evidence",
+      }));
+      if (!review) {
+        // Original target excerpts distinguish same-phase units without
+        // exposing the Host's proposed action or inferred obligations.
+        for (const target of this.targets ?? []) {
+          if (target.unitId === b.unitId && b.pathIds.includes(target.pathId))
+            sources.push({kind:"dispatch",id:"target:"+target.pathId,version:target.version,
+              at:this.root.at,text:target.quote});
+        }
+      }
+      if (review) {
+        sources.push({kind:"dispatch",id:"review:"+b.taskId,version:review,at:b.at,
+          text:"Review the pinned requirements and change read-only."});
+      } else if (!this.project.solo && b.instanceId !== this.project.lead) {
+        const msg = messages.find(m => m.meta.id === b.taskId);
+        const route: RoutedTask & {dispatchDigest?: string} = this.load("route", b.taskId);
+        const at = Date.parse(msg?.meta.created ?? "");
+        if (!msg || new RouteJournal(this.project.run!.dir).byFile(path.basename(msg.file))?.created !== msg.meta.created ||
+            !Number.isSafeInteger(at) || at > cutoff ||
+            route.dispatchDigest !== dispatchDigest(msg.meta.subject, msg.body)) return [];
+        const sections = msg.body.split(/^##[ \t]+/m).slice(1).filter(s => /^(Goal|Scope|Acceptance criteria)[ \t]*\r?\n/i.test(s));
+        if (!sections.some(s => /^Goal\s/i.test(s))) return [];
+        sources.push({kind:"dispatch",id:"mail:"+b.taskId,version:route.dispatchDigest,at,text:[msg.meta.subject,...sections].join("\n")});
+      }
+      units.push({version:1, revision:this.root.intent.contract.revision, cutoff, runtime, sources,
+        runId:b.runId, instanceId:b.instanceId, taskId:b.taskId, unitId:b.unitId, role:b.role, phase:b.phase});
+    }
+    return units;
+  }
   assertCurrent() {
     const dir = this.project.run!.dir;
     const folder = path.join(dir, "followups");
@@ -240,12 +293,12 @@ export class IntentSession {
     );
     return JSON.parse(payload);
   }
-  pinTask = (task: RoutedTask) => {
+  pinTask = (task: RoutedTask, message?: {subject:string; body:string}) => {
     requireIntent(
       task.runId === this.project.run!.id &&
         task.fingerprint === this.root.fingerprint,
     );
-    this.store("route", task.taskId, task);
+    this.store("route", task.taskId, {...task, dispatchDigest:message && dispatchDigest(message.subject,message.body)});
   };
   link(id: string, claim: string, instance: string) {
     const bindings = this.bindings(claim);
@@ -318,8 +371,8 @@ export class IntentSession {
         if (!id) continue;
         const file = this.file("route", id);
         if (!fs.lstatSync(file, { throwIfNoEntry: false })) continue;
-        const routed: RoutedTask = this.load("route", id);
-        const { replyTo, ...task } = routed;
+        const routed: RoutedTask & {dispatchDigest?: string} = this.load("route", id);
+        const { replyTo, dispatchDigest: _digest, ...task } = routed;
         const unit = c.units.find((u) => u.id === task.unitId);
         requireIntent(unit && task.taskId === id);
         const binding = {

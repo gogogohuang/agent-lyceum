@@ -1,3 +1,5 @@
+import {script,claimFor} from "./semantic-fixture.js";
+vi.mock("../src/semantic-invoker.js",()=>import("./semantic-fixture.js"));
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -7,9 +9,9 @@ import { runTeam } from "../src/dispatcher.js";
 import { prepareTask } from "../src/task.js";
 import { outboxDir } from "../src/policy.js";
 import { readContextCalls } from "../src/context-calls.js";
-import * as runtime from "../src/intent-runtime.js";
+import {sha256Of} from "../src/context-manifest.js";
 import { assessSkills } from "../src/skill-assessment.js";
-import * as evaluation from "../src/intent-expectation.js";
+
 import {
   makeEnv,
   initGitRepo,
@@ -359,22 +361,19 @@ const accepted: [string, string[], Action, string][] = [
   ],
 ];
 it.each(accepted)("routes %s", async (request, paths, action, method) => {
+  script.method=method;
   const f = fixture({ request, paths, action });
   await f.run();
   expect(f.prompts).toHaveLength(1);
   expect(f.prompts[0]).toContain('<skill name="' + method + '"');
-  expect(f.read()[0]?.skill_tasks).toMatchObject([
+  const last=f.read()[0]?.skill_tasks?.at(-1);
+  expect(claimFor(f.runDir,last?.plan.semantic?.binding?.taskId).pathIds).toEqual(paths.map((_,i)=>"p"+i));
+  expect([last]).toMatchObject([
     {
       closed: true,
       through: 1,
       plan: {
-        intent: {
-          runtime: "codex",
-          sourceVersion: "v1",
-          scope: "approved",
-          action,
-          pathIds: paths.map((_, i) => "p" + i),
-        },
+        semantic:{binding:{runtime:"codex",sources:[expect.objectContaining({version:sha256Of("v1"),digest:sha256Of(request)})]}},
       },
       assessment: expect.arrayContaining([
         expect.objectContaining({
@@ -399,13 +398,13 @@ it("keeps labels and icons separate when tests belong to another worker", async 
     new Set([role, role + "--2"]),
   );
   expect(
-    rows.map((r) => r.skill_tasks?.[0]?.plan.intent?.unitId).sort(),
+    rows.map((r) => r.skill_tasks?.[0]?.plan.semantic?.binding?.unitId).sort(),
   ).toEqual(["u0", "u1"]);
   for (const row of rows) {
-    const t = row.skill_tasks![0]!;
-    expect(t.plan.intent).toMatchObject({
+    const t = row.skill_tasks!.at(-1)!;
+    expect(claimFor(f.runDir,t.plan.semantic?.binding?.taskId)).toMatchObject({
       instanceId: row.agent,
-      pathIds: [t.plan.intent?.unitId === "u0" ? "p0" : "p1"],
+      pathIds: [t.plan.semantic?.binding?.unitId === "u0" ? "p0" : "p1"],
     });
     expect(t.assessment).toEqual(
       expect.arrayContaining([
@@ -436,12 +435,8 @@ it("runs verification despite a test writing ban and another owner's edits", asy
   expect(f.prompts[0]).not.toMatch(
     /<skill name="(implementation|regression-test)"/,
   );
-  const t = f.read()[0]?.skill_tasks?.[0];
-  expect(t?.plan.intent).toMatchObject({
-    scope: "none",
-    action: "verify",
-    deny: ["write-test"],
-  });
+  const t = f.read()[0]?.skill_tasks?.at(-1);
+  expect(claimFor(f.runDir,t?.plan.semantic?.binding?.taskId)).toMatchObject({phase:"check",pathIds:[]});
   for (const name of ["implementation", "regression-test"])
     expect(t?.assessment).toContainEqual(
       expect.objectContaining({
@@ -458,8 +453,7 @@ const fixed: Input = {
   paths: ["Makefile"],
   deny: ["write-test"],
 };
-const prepare = runtime.prepareMethods;
-const freeze = evaluation.freezeIntentExpectation;
+
 // Faults enter at the selector output. Neither the Host document nor Eval
 // receives the test's expected classifications.
 it.each([
@@ -472,13 +466,7 @@ it.each([
   "keeps the original obligations under %s",
   async (fault, product, test) => {
     const f = fixture(fixed, fault === "drop" ? "drop" : undefined);
-    vi.spyOn(runtime, "prepareMethods").mockImplementation((...args) => {
-      const result = prepare(...args);
-      if (fault === "omit" || fault === "swap")
-        result.names.delete("implementation");
-      if (fault === "swap") result.names.add("regression-test");
-      return result;
-    });
+    script.fault=fault;
     await f.run();
     expect(f.prompts).toHaveLength(1);
     expect(f.prompts[0]?.includes('<skill name="implementation"')).toBe(
@@ -495,33 +483,29 @@ it.each([
           sent: "none",
         }),
       );
-    const before = f.read()[0]!.skill_tasks![0]!;
+    const before = f.read()[0]!.skill_tasks!.at(-1)!;
     expect(before.closed).toBe(true);
     if (fault === "missing receipt")
       fs.renameSync(
         path.join(f.runDir, "intent-boundaries.jsonl"),
         path.join(f.runDir, "held.jsonl"),
       );
-    const t = f.read()[0]!.skill_tasks![0]!;
+    const t = f.read()[0]!.skill_tasks!.at(-1)!;
     expect(t.plan).toEqual(before.plan);
     expect(t.closed).toBe(fault !== "missing receipt");
-    expect(t.plan.intent).toMatchObject({
-      action: "write-product",
-      deny: ["write-test"],
-      dispatch: "valid",
-      pathIds: ["p0"],
-    });
+    expect(claimFor(f.runDir,t.plan.semantic?.binding?.taskId).pathIds).toEqual(["p0"]);
+    expect(t.plan.semantic?.binding?.sources[0]?.digest).toBe(sha256Of(fixed.request));
     expect(t.plan.groups).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
           mode: "required",
           ids: ["skill:implementation"],
-          basis: "assigned write-product",
+          basis: "evaluate s0 "+sha256Of("fixture"),
         }),
         expect.objectContaining({
           mode: "forbidden",
           ids: ["skill:regression-test"],
-          basis: "root prohibition",
+          basis: "evaluate s0 "+sha256Of("fixture"),
         }),
       ]),
     );
@@ -562,7 +546,7 @@ it.each(["unversioned", "primary", "alternative", "early", "lookup"] as const)(
       const text = [
         "---",
         "name: " + name,
-        "description: build tools",
+        name==="diagnose"?"description: diagnostics":"description: build tools",
         "lyceum:",
         "  keywords: [" + (name === "diagnose" ? "sql" : "build") + "]",
         "---",
@@ -571,29 +555,7 @@ it.each(["unversioned", "primary", "alternative", "early", "lookup"] as const)(
       write(file, text);
       fixtures.set(name, text);
     }
-    if (mode === "unversioned")
-      vi.spyOn(evaluation, "freezeIntentExpectation").mockImplementation(
-        (input) =>
-          freeze({
-            ...input,
-            candidates: input.candidates.map((c) =>
-              fixtures.has(c.name)
-                ? {
-                    ...c,
-                    version: null,
-                    sourceIdentity: undefined,
-                    authorized: c.name === "diagnose" ? null : c.authorized,
-                  }
-                : c,
-            ),
-          }),
-      );
-    vi.spyOn(runtime, "prepareMethods").mockImplementation((...args) => {
-      const result = prepare(...args);
-      if (mode === "early") result.names.add("diagnose");
-      result.names.delete(mode === "alternative" ? "guide-a" : "guide-b");
-      return result;
-    });
+    script.fault=mode;
     await f.run();
     expect(f.prompts[0]).toContain(
       mode === "alternative" ? "method-guide-b" : "method-guide-a",
@@ -603,25 +565,19 @@ it.each(["unversioned", "primary", "alternative", "early", "lookup"] as const)(
     );
     expect(f.prompts[0]?.includes("method-diagnose")).toBe(mode === "early");
     const row = f.read()[0]!;
-    const t = row.skill_tasks![0]!;
-    expect(t.plan.intent?.runtime).toBe("codex");
+    const t = row.skill_tasks!.at(-1)!;
+    expect(t.plan.semantic?.binding?.runtime).toBe("codex");
     const selected = mode === "alternative" ? "guide-b" : "guide-a";
     for (const [name, text] of fixtures) {
-      const candidates = t.plan.intent!.candidates.filter(c => c.name === name);
+      const candidates = t.plan.semantic!.binding!.candidates.filter(c => c.name === name);
       expect(candidates).toHaveLength(1);
       const candidate = candidates[0]!;
       expect(candidate).toMatchObject({
         scope: "host",
         version: null,
-        authorized: mode === "unversioned" && name === "diagnose" ? null : true,
+        authorized: true,
+        source: digest(digest(JSON.stringify(["codex","host",name]))),
       });
-      if (mode === "unversioned") {
-        expect(candidate.sourceIdentity).toBeUndefined();
-      } else {
-        expect(candidate.sourceIdentity).toMatch(/^[a-f0-9]{64}$/);
-        expect(candidate.sourceIdentity).toBe(digest(JSON.stringify(["codex", "host", name])));
-      }
-
       const id = "skill:" + name;
       const pins = row.skill_plan!.filter(p => p.id === id);
       const rendered = f.prompts[0]!.match(/<skill name="[^"]+"[^>]*>[\s\S]*?<\/skill>/g)
@@ -643,15 +599,11 @@ it.each(["unversioned", "primary", "alternative", "early", "lookup"] as const)(
       ]);
     }
     if (mode === "unversioned") {
-      for (const name of fixtures.keys())
-        expect(t.assessment).toContainEqual(
-          expect.objectContaining({
-            ids: ["skill:" + name],
-            mode: "unknown",
-            result: "unknown",
-            basis: "unverified source",
-          }),
-        );
+      expect(t.assessment.flatMap(g=>g.ids).sort()).toEqual([...fixtures.keys()].map(n=>"skill:"+n).sort());
+      expect(t.assessment.every(g=>g.mode==="unknown" && g.result==="unknown")).toBe(true);
+      const missing = structuredClone(t.plan);
+      for (const c of missing.semantic!.binding!.candidates) Reflect.deleteProperty(c, "source");
+      expect(assessSkills(row,missing,{closed:true,through:2}).every(g=>g.result==="unknown")).toBe(true);
     } else {
       const frozen = JSON.stringify(t.plan);
       const id = "skill:diagnose";
@@ -678,17 +630,17 @@ it.each(["unversioned", "primary", "alternative", "early", "lookup"] as const)(
         expect(sent.version).toBe(digest(fixtures.get("diagnose")!));
         expect(check()).toBe("wrong_load");
         const changed = structuredClone(t.plan);
-        const candidate = changed.intent!.candidates.find(c => c.name === "diagnose")!;
+        const candidate = changed.semantic!.binding!.candidates.find(c => c.name === "diagnose")!;
         const recheck = () => assessSkills(row, changed, { closed: true, through: 2 })
           .find(g => g.ids.includes(id))?.result;
         for (const scope of ["config", "project", "portable", "builtin"]) {
           candidate.scope = sent.scope = scope;
-          expect(recheck()).toBe(["config", "project"].includes(scope) ? "wrong_load" : "unknown");
+          expect(recheck()).toBe("unknown");
         }
         candidate.scope = sent.scope = "host";
-        changed.intent!.candidates.push({ ...candidate });
+        changed.semantic!.binding!.candidates.push({ ...candidate });
         expect(recheck()).toBe("unknown");
-        changed.intent!.candidates.pop();
+        changed.semantic!.binding!.candidates.pop();
         const sentDigest = sent.sent_sha256;
         sent.sent_sha256 = null;
         expect(check()).toBe("unknown");
@@ -743,13 +695,14 @@ it("does not infer a test obligation from only the product path when the test su
     exclude: ["測試/**"],
     action: "write-test",
   });
+  script.fault="unknown";
   // Inconsistent Host annotation from review13_current[1]. Refusal or
   // abstention is acceptable, a positive regression-test obligation is not.
   await f.run().catch((error) => expect(String(error)).toMatch(/intent/i));
   for (const row of f.read()) {
     expect
       .soft(
-        row.skill_tasks?.[0]?.assessment.find((g) =>
+        row.skill_tasks?.at(-1)?.assessment.find((g) =>
           g.ids.includes("skill:regression-test"),
         )?.mode,
       )

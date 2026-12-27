@@ -1,3 +1,4 @@
+import { semanticSkills } from "./semantic-session.js";
 import {openIntent,type IntentSession} from "./intent-session.js";
 import { reconcileLocalTimeout } from "./timeout-receipt.js";
 import {prefixEvidence} from "./cache-eval.js";
@@ -1723,20 +1724,28 @@ export class RunSession {
           (prior.id === claim.id || prior.status === "abandoned") &&
           messageIds.length > 0 && prior.message_ids.length === messageIds.length &&
           messageIds.every((id, index) => id === prior.message_ids[index]);
-        if (!isolatedMember || (!retrying && !state.blocked_integrations?.some(b => b.agent === agent.name))) inspect();
-        const auto = useKnowledge && (!coordinate || facts?.length) ? runtimeSkills({
+        const checkScope = !isolatedMember || (!retrying && !state.blocked_integrations?.some(b => b.agent === agent.name));
+        if (checkScope) inspect();
+        const skillInput = {
           preloaded,
-          structured: facts && this.intent ? { root: this.intent.root, facts } : undefined,
           runtime: c.runtime, project: project.name, home: project.home, role,
-          reviewer: implementation ? undefined : role, task: current || readOriginal(),
-          assignment: unread.length === 1 && unread[0]!.meta.type === "task"
+          reviewer: implementation ? undefined : role, task: this.intent || !useKnowledge || coordinate ? "" : current || readOriginal(),
+          assignment: !this.intent && unread.length === 1 && unread[0]!.meta.type === "task"
             ? assignmentFocus(unread[0]!.meta.subject, unread[0]!.body, unread[0]!.meta.from === "user") : undefined, roots,
           explicit: implementation ? readTaskContext().directives.skills : [],
           injectedTexts: assembledSkills.filter(s => !s.truncated).map(s => s.text),
           loaded: new Set([...assembledSkills.map(s => s.name), ...excludedSkills, ...callSources.filter(s => s.selected && s.kind === "skill").map(s => s.id.slice(6))]),
           budget: Math.max(0, (project.dispatcher.max_optional_bytes ?? 16384) - contextSelection.optionalBytes),
           gate: { noDiff, exclude: pipelineAssemble ? planForWake()?.choice.exclude : undefined },
-        }) : {sources: [], roots: [], notes: []};
+        };
+        const auto = useKnowledge && (!coordinate || facts?.length)
+          ? this.intent ? await semanticSkills(this.intent, skillInput,
+              this.intent.semanticUnits(facts ?? [], c.runtime, unread),
+              { home:project.home, runtime:c.runtime, model:c.model, signal:opts.signal,
+                timeoutSec:project.dispatcher.wake_timeout_sec, isolated:state.isolated })
+            : runtimeSkills(skillInput)
+          : {sources: [], roots: [], notes: []};
+        if (this.intent && checkScope) inspect();
         if (auto.notes.length) log("skill_selection", { agent: agent.name, runtime: c.runtime, round, reasons: auto.notes, selected: auto.sources.map(s => ({id:s.id, version:s.version})) });
         const skillParts = auto.sources.map(s => ({source: "persona" as const, text: s.text!}));
         const unavailable = auto.notes.filter(note => /^required skill unavailable: [a-zA-Z0-9_.-]+$/.test(note));
@@ -2703,11 +2712,13 @@ export class RunSession {
 
   private stageProof(stage: { source: string; stage: string; evidence: string }, row: ContextCall) {
     if (row.agent !== this.project.lead || row.purpose !== "wake" || !row.request_sha256 ||
-        !row.skill_tasks?.length || !row.skill_tasks.every(t =>
-          t.plan.intent?.runId === this.runId && t.plan.intent.phase === stage.stage &&
-          t.plan.intent.instanceId === row.agent && t.plan.intent.runtime === row.runtime)) return;
+        !row.skill_tasks?.length || !row.skill_tasks.every(t => {
+          const b = t.plan.semantic?.binding ?? t.plan.intent;
+          return b?.runId === this.runId && b.phase === stage.stage &&
+            b.instanceId === row.agent && b.runtime === row.runtime;
+        })) return;
     return sha256Of(JSON.stringify([this.runId, stage.source, stage.stage, stage.evidence,
-      row.call, row.at, row.agent, row.runtime, row.request_sha256, row.skill_tasks.map(t => t.plan.intent?.fingerprint)]));
+      row.call, row.at, row.agent, row.runtime, row.request_sha256, row.skill_tasks.map(t => t.plan.semantic?.proof ?? t.plan.intent?.fingerprint)]));
   }
 
   /** Persist the accepted stage before acknowledging its report; a replay delivers the same next-stage mail. */

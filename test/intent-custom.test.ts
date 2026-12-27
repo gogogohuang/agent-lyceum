@@ -1,3 +1,5 @@
+import {script} from "./semantic-fixture.js";
+vi.mock("../src/semantic-invoker.js",()=>import("./semantic-fixture.js"));
 import * as runtime from "../src/intent-runtime.js";
 import * as evaluation from "../src/intent-expectation.js";
 import { runtimeSkills } from "../src/runtime-skills.js";
@@ -128,6 +130,7 @@ function fixture(text: string) {
 it.each(["confirmed", "unconfirmed"])(
   "evaluates a local %s method",
   async (state) => {
+    script.fault=state;
     const { options, task, prompts } = fixture(document(state));
     options.project.agents["fe-member"]!.runtime = "codex";
     const resolve = vi.spyOn(skills, "resolveSkills");
@@ -141,17 +144,17 @@ it.each(["confirmed", "unconfirmed"])(
 
     await runTeam({ ...options, task, soloAgent: "fe-member" });
     const row = readContextCalls(options.runDir).rows[0]!;
-    const t = row.skill_tasks![0]!;
+    const t = row.skill_tasks!.at(-1)!;
     const reads = resolve.mock.calls
       .filter(([, , header]) => !header)
       .flatMap(([names]) => names);
     expect(reads).not.toContain("unrelated");
     if (state === "unconfirmed") expect(reads).not.toContain("build-guide");
-    const candidate = t.plan.intent?.candidates.find(
+    const candidate = t.plan.semantic?.binding?.candidates.find(
       (c) => c.name === "build-guide",
     );
     expect(candidate?.version).toBeNull();
-    expect(candidate?.sourceIdentity).toMatch(/^[a-f0-9]{64}$/);
+    expect(candidate?.source).toMatch(/^[a-f0-9]{64}$/);
     const before = JSON.stringify(t.plan);
     const check = () =>
       assessSkills(row, t.plan, { closed: true, through: 2 }).find((g) =>
@@ -171,14 +174,14 @@ it.each(["confirmed", "unconfirmed"])(
       source.sent_sha256 = null;
       expect(check()).toBe("unknown");
       source.sent_sha256 = sent;
-      const forbidden = t.plan.intent!.candidates.find(
-        (c) => c.name === "regression-test",
+      const forbidden = t.plan.semantic!.binding!.candidates.find(
+        (c) => c.name === "unrelated",
       )!;
       const wrong = {
         ...source,
-        id: "skill:regression-test",
+        id: "skill:unrelated",
         scope: forbidden.scope,
-        version: forbidden.version,
+        version: sha256Of("private"),
       };
       const injected = { ...row, sources: [...row.sources, wrong] };
       expect(

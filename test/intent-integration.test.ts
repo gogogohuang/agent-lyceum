@@ -1,3 +1,6 @@
+
+import {script,claimFor} from "./semantic-fixture.js";
+vi.mock("../src/semantic-invoker.js",()=>import("./semantic-fixture.js"));
 import { idIn } from "./instances-harness.js";
 import { setFaultHook } from "../src/message-store.js";
 import fs from "node:fs";
@@ -140,8 +143,8 @@ it.each([false, true])(
     );
     await runTeam({ ...options, task, soloAgent: "fe-member" });
     const { rows } = readContextCalls(options.runDir);
-    expect(rows[0]?.skill_expectation?.intent?.action).toBe(
-      verify ? "verify" : "write-product",
+    expect(rows[0]?.skill_tasks?.at(-1)?.plan.semantic?.binding?.phase).toBe(
+      verify ? "verify" : "edit",
     );
     expect(rows[0]?.skill_tasks?.[0]).toMatchObject({
       closed: true,
@@ -235,7 +238,7 @@ it.each(["codex", "claude-code"])(
     };
     await runTeam({ ...options, task, soloAgent: "fe-member", invoker });
     const rows = readContextCalls(options.runDir).rows;
-    expect(rows.map((r) => r.skill_expectation?.intent?.runtime)).toEqual([
+    expect(rows.map((r) => r.skill_tasks?.at(-1)?.plan.semantic?.binding?.runtime)).toEqual([
       primary,
       other,
     ]);
@@ -386,10 +389,10 @@ it.each(["clean", "blocked", "resume"])(
       workers.has(r.agent),
     );
     expect(
-      rows.map((r) => r.skill_expectation?.intent?.pathIds).sort(),
+      rows.map(r=>claimFor(options.runDir,r.skill_tasks?.at(-1)?.plan.semantic?.binding?.taskId).pathIds).sort(),
     ).toEqual(violate ? [["p0"], ["p1"], ["p1"]] : [["p0"], ["p1"]]);
     expect(
-      new Set(rows.map((r) => r.skill_expectation?.intent?.taskId)).size,
+      new Set(rows.map((r) => r.skill_tasks?.at(-1)?.plan.semantic?.binding?.taskId)).size,
     ).toBe(violate ? 3 : 2);
     expect(
       rows
@@ -417,7 +420,7 @@ it("does not infer the expected method from budget or explicit delivery", async 
   const row = readContextCalls(options.runDir).rows[0]!;
   expect(prompts[0]).not.toContain('<skill name="regression-test"');
   expect(prompts[0]).not.toContain('<skill name="implementation"');
-  expect(row.skill_assessment).toEqual(
+  expect(row.skill_tasks?.at(-1)?.assessment).toEqual(
     expect.arrayContaining([
       expect.objectContaining({
         mode: "required",
@@ -458,7 +461,7 @@ it("does not close an assignment from a process exit alone", async () => {
   });
   const row = readContextCalls(options.runDir).rows[0]!;
   expect(row.skill_tasks?.[0]?.closed).toBe(false);
-  expect(row.skill_assessment?.find((f) => f.mode === "required")?.result).toBe(
+  expect(row.skill_tasks?.at(-1)?.assessment?.find((f) => f.mode === "required")?.result).toBe(
     "unknown",
   );
 });
@@ -483,11 +486,11 @@ it("pins a multi-task Solo call once, with a separate assessment for each unit",
     first,
     { ...first, call: "retry" },
   ]);
-  expect(grouped.tasks.map((t) => t.calls.length)).toEqual([2, 2]);
-  expect(groupIntentTasks("other", rows).unknown).toBe(2);
+  expect(grouped.tasks.map((t) => t.calls.length)).toEqual([2, 2, 2, 2]);
+  expect(groupIntentTasks("other", rows).unknown).toBe(4);
   expect(
-    rows[0]?.skill_tasks?.map((t) => [
-      t.plan.intent?.unitId,
+    rows[0]?.skill_tasks?.filter(t=>t.plan.semantic?.binding?.candidates.length).map((t) => [
+      t.plan.semantic?.binding?.unitId,
       t.closed,
       t.assessment.find((a) => a.mode === "required")?.result,
     ]),
@@ -559,9 +562,14 @@ it("binds revision mail to the scheduler's parent and refuses disjoint or misdel
   expect(() =>
     session.resolve(p, role, [first], "wrong-phase", false, env.repo, "verify"),
   ).toThrow(/intent/i);
-  expect(
-    session.resolve(p, role, [first], "one", false, env.repo),
-  ).toHaveLength(1);
+  const one = session.resolve(p, role, [first], "one", false, env.repo);
+  expect(one).toHaveLength(1);
+  const two = session.resolve(p, role, [second], "two", false, env.repo);
+  const batch = session.semanticUnits([...one,...two], "codex", [second, first]);
+  expect(batch.map(u=>u.sources.find(s=>s.kind==="dispatch")?.text.split("\n")[0])).toEqual(["task-1","task-2"]);
+  expect(JSON.stringify(batch)).not.toMatch(/task_intent|Upstream|write-product/);
+  expect(session.semanticUnits(one,"codex",[{...first,body:first.body+"tampered"}])).toEqual([]);
+  expect(session.semanticUnits(one,"codex",[{...first,meta:{...first.meta,created:"2999-01-01"}}])).toEqual([]);
   write(
     path.join(outboxDir(p, role), "reply.md"),
     [
@@ -654,13 +662,13 @@ it.each([
   };
   await runTeam({ ...options, task, invoker, soloAgent: "fe-member" });
   expect(
-    readContextCalls(options.runDir).rows[0]?.skill_tasks?.map((t) => [
-      t.plan.intent?.action,
-      t.plan.intent?.pathIds,
+    readContextCalls(options.runDir).rows[0]?.skill_tasks?.filter(t=>t.plan.semantic?.binding?.candidates.length).map((t) => [
+      t.plan.semantic?.binding?.unitId,
+      claimFor(options.runDir,t.plan.semantic?.binding?.taskId).pathIds,
     ]),
   ).toEqual([
-    ["write-product", ["p0"]],
-    [action, ["p1"]],
+    ["u0", ["p0"]],
+    ["u1", ["p1"]],
   ]);
 });
 it("N1 accepts prose under Intent", async () => {
@@ -757,9 +765,10 @@ it("B1 refuses future-only writes without a workflow", () => {
 it.each(["edit", "test"])(
   "B1 selects both methods for a mixed Solo wake (%s)",
   async (phase) => {
+    script.method="mixed";
     const { options, task, prompts } = fixture(pair(phase, "write-test"));
     await runTeam({ ...options, task, soloAgent: "fe-member" });
-    const tasks = readContextCalls(options.runDir).rows[0]?.skill_tasks;
+    const tasks = readContextCalls(options.runDir).rows[0]?.skill_tasks?.filter(t=>t.plan.semantic?.binding?.candidates.length);
     expect(
       tasks?.map(
         (t) => t.assessment.find((a) => a.mode === "required")?.result,

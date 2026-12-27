@@ -418,7 +418,7 @@ export function assertDoneMail(done: NonNullable<RouteResult["done"]>, expected 
  */
 export function routeOutboxes(
   project: ResolvedProject, routing?: InstanceRouting, verdictRevisions = false,
-  root?: IntentRoot, pinTask?: (task: RoutedTask) => void,
+  root?: IntentRoot, pinTask?: (task: RoutedTask, message: {subject:string; body:string}) => void,
 ): RouteResult {
   const res: RouteResult = { delivered: [], rejected: [], warnings: [], asks: [], tierIgnored: [], playbookIgnored: [], readOnlyIgnored: [], duplicates: [] };
   const journal = project.run ? new RouteJournal(project.run.dir) : undefined;
@@ -727,7 +727,7 @@ export function routeOutboxes(
             ...ref, pathIds: [...ref.pathIds], runId: project.run.id, role, readOnly,
             fingerprint: root.fingerprint, taskId: deterministicId(source, to),
             ...(replyTo ? { replyTo } : {}),
-          });
+          }, {subject, body});
         }
         const { msg, fresh } = deliverOnce(
           project,

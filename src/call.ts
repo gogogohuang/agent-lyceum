@@ -66,7 +66,7 @@ export interface CallRecord {
   /** What the agent may read by itself, when that is not what a plain call may. */
   classifier?: () => Classifier;
   /** Re-evaluate reviewer-only capabilities for the actual runtime, including retries. */
-  reviewSkills?: (runtime: string) => ReturnType<typeof import("./runtime-skills.js").runtimeSkills> & { classifier: () => Classifier; pending?: (row: ContextCall) => void };
+  reviewSkills?: (runtime: string, model?: string) => Promise<ReturnType<typeof import("./runtime-skills.js").runtimeSkills> & { classifier: () => Classifier; pending?: (row: ContextCall) => void }>;
   /** Where a lost source or an unwritten record is reported. Default: `say`. */
   log?: (event: string, data: Record<string, unknown>) => void;
 }
@@ -356,9 +356,9 @@ export async function callAgent(o: CallOptions): Promise<CallResult> {
         if (o.signal?.aborted) return;
         say(`  ${agent.name} falling back to ${to.model ? `${to.runtime}/${to.model}` : to.runtime} (${kind ?? "unknown error"})`);
       },
-      invoke: (c, ctx) => {
+      invoke: async (c, ctx) => {
         lastTried = c;
-        const review = record?.reviewSkills?.(c.runtime);
+        const review = await record?.reviewSkills?.(c.runtime, c.model);
         const extra = review?.sources.map(s => s.text).join("\n\n");
         const selected = new Set(review?.sources.map(s => s.id));
         return invokeWithSandboxChecks(

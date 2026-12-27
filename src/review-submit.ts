@@ -1,3 +1,4 @@
+import { semanticSkills } from "./semantic-session.js";
 import { openIntent } from "./intent-session.js";
 import { reviewWake } from "./intent-review.js";
 import { bindRunProject } from "./run-store.js";
@@ -184,18 +185,22 @@ export async function submitReview(o: SubmitOptions): Promise<SubmitResult> {
         text => promptBytes(text) - promptBytes("") - Buffer.byteLength(text));
       context = assembled.text;
       const remaining = Math.max(0, assembled.manifest.budget - (promptBytes(context) - promptBytes("")));
-      reviewSkills = runtime => {
+      reviewSkills = async (runtime, model) => {
         pending = undefined;
         checkIntent();
         const project = resolveProject(o.home, o.project);
         const roots = skillRoots(project, o.reviewer);
-        const auto = runtimeSkills({
-          structured: session ? reviewWake(session, run.id, o.reviewer, reviewId, digest, head) : undefined,
+        const skillInput = {
           runtime, project: o.project, home: o.home, reviewer: o.reviewer, role: "reviewer",
           task: "Review code changes and audit the diff.\n" + paths.join("\n"), roots, budget: remaining,
           loaded: new Set(optional.filter(s => s.selected && s.kind === "skill").map(s => s.id.slice(6))),
           gate: required.diff === undefined ? { noDiff: true } : {},
-        });
+        };
+        const auto = session ? await semanticSkills(session, skillInput,
+          session.semanticUnits(reviewWake(session, run.id, o.reviewer, reviewId, digest, head).facts, runtime, [], digest),
+          {home:o.home,runtime,model,signal:o.signal,timeoutSec:project.dispatcher.wake_timeout_sec,isolated})
+          : runtimeSkills(skillInput);
+        checkIntent();
         return { ...auto, pending: (row: ContextCall) => { pending = row; }, classifier: () => lookupClassifier({ project, agent: resolveCallAgent(o.home, o.reviewer, o.project),
           extra: personaMemory, skillRoots: auto.roots, reviewer: o.reviewer }) };
       };

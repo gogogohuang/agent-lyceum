@@ -1,3 +1,5 @@
+import {sha256Of} from "../src/context-manifest.js";
+vi.mock("../src/semantic-invoker.js",()=>import("./semantic-fixture.js"));
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -204,7 +206,7 @@ it.each([false, true])(
     expect(run.prompts[0]).not.toContain("report-only-method");
     expect(run.prompts[1]).toContain("report-only-method");
     const rows = run.rows();
-    expect(rows.map((r) => r.skill_expectation?.intent?.phase)).toEqual(stages);
+    expect(rows.map((r) => r.skill_tasks?.at(-1)?.plan.semantic?.binding?.phase)).toEqual(stages);
     expect
       .soft(rows.map((r) => r.skill_tasks?.[0]?.closed))
       .toEqual([true, true]);
@@ -212,7 +214,7 @@ it.each([false, true])(
       expect(row.skill_tasks).toMatchObject([
         {
           through: 1,
-          plan: { intent: { runId, readOnly: true, sourceVersion: "v1" } },
+          plan: { semantic:{binding: { runId, sources:[expect.objectContaining({version:sha256Of("v1")})] } } },
         },
       ]);
     expect(run.prefixes[0]).not.toBeNull();
@@ -229,16 +231,14 @@ it("preserves authority through internal review text and reopens the same histor
   expect(run.prompts[1]).toContain(text);
   expect((await run.resume(document(2))).outcome).toBe("completed");
   expect(run.state().reopened?.map((r) => r.review_fix)).toEqual([true, false]);
-  const plans = run.rows().map((r) => r.skill_expectation?.intent);
+  const plans = run.rows().map((r) => r.skill_tasks?.at(-1)?.plan.semantic?.binding);
   expect(plans.map((p) => p?.revision)).toEqual([1, 1, 2]);
-  expect(plans[1]?.fingerprint).toBe(plans[0]?.fingerprint);
+  expect(plans[1]?.sources).toEqual(plans[0]?.sources);
   for (const plan of plans)
     expect(plan).toMatchObject({
       runId,
-      sourceVersion: "v1",
-      deny: ["write-test"],
-      pathIds: ["target"],
-      scope: "approved",
+      sources:[expect.objectContaining({version:sha256Of("v1")})],
+      unitId:"edit",
     });
   write(path.join(run.runDir, "followups/1.md"), "replace the review");
   await expect(run.resume()).rejects.toThrow(/intent/i);
@@ -287,17 +287,17 @@ it.each(["codex", "claude-code"])(
       true,
       true,
     ]);
-    expect(rows.map((r) => r.skill_expectation?.intent?.revision)).toEqual([
+    expect(rows.map((r) => r.skill_tasks?.at(-1)?.plan.semantic?.binding?.revision)).toEqual([
       1, 1, 2,
     ]);
     expect(new Set(rows.map((r) => r.call)).size).toBe(3);
     for (const row of rows)
-      expect(row.skill_expectation?.intent).toMatchObject({
+      expect(row.skill_tasks?.at(-1)?.plan.semantic?.binding).toMatchObject({
         runId,
         instanceId: role,
         runtime: row.runtime,
-        sourceVersion: "v1",
-        deny: ["write-test"],
+        sources:[expect.objectContaining({version:sha256Of("v1")})],
+        unitId:"edit",
       });
     expect(run.prefixes[0]).not.toBeNull();
     expect(run.prefixes[2]).toEqual(run.prefixes[0]);
@@ -319,10 +319,11 @@ it("joins replayed boundaries once and loses certainty when the receipt disappea
     through: 1,
   });
   expect(
-    reopened[0]?.skill_assessment?.find((a) => a.mode === "required")?.result,
+    reopened[0]?.skill_tasks?.at(-1)?.assessment?.find((a) => a.mode === "required")?.result,
   ).toBe("unknown");
   const grouped = groupIntentTasks(runId, [...closed, ...reopened]);
   expect(grouped.tasks).toMatchObject([
+    { conflict: true, calls: [{ call: closed[0]!.call }] },
     { conflict: true, calls: [{ call: closed[0]!.call }] },
   ]);
 });
