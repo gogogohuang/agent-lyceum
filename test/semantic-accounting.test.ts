@@ -145,11 +145,15 @@ it.each([
   let calls = 0;
   transport.mockReset().mockImplementation(async (r: SemanticRequest) => {
     const reason = { basis: "implement the requested change", cites: ["s0"] };
-    const equivalents = r.candidates.filter(c => c.name === "a" || c.name === "implementation");
+    const equivalents = r.candidates.flatMap(({ id, description }) => {
+      if (description === "local implementation") return [{ id, label: "a" }];
+      if (description.startsWith("Implement")) return [{ id, label: "implementation" }];
+      return [];
+    });
     const ids = equivalents.map(c => c.id);
     const receipt = { callId: "receipt-" + ++calls, model: "gpt-6.3-astra", usage: { inputTokens: 7 } };
     if (r.purpose === "evaluate") {
-      inventories.push(equivalents.map(c => c.name));
+      inventories.push(equivalents.map(c => c.label));
       const groups = [
         { ...reason, mode: "required", ids },
         ...r.candidates.filter(c => !ids.includes(c.id)).map(c => ({ ...reason, mode: "forbidden", ids: [c.id] })),
@@ -158,7 +162,7 @@ it.each([
     }
     const first = r.candidates.length === 1;
     const target = delivery === "b" ? "implementation" : delivery;
-    const selected = first ? [] : equivalents.filter(c => c.name === target).map(c => c.id);
+    const selected = first ? [] : equivalents.filter(c => c.label === target).map(c => c.id);
     const outcome = first ? "insufficient" : selected.length ? "selected" : "no_match";
     return { ...receipt, answer: { ...reason, purpose: r.purpose, outcome, selected, deferred: [] } };
   });
