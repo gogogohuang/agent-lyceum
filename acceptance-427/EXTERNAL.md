@@ -1,3 +1,46 @@
+# 112e97b 交接優先段（四表 c8fb935）
+
+**blocked，新增完整 AC 0。請外層交由使用者決定後續處置，停止修正與再審。** Run `20261226T132511436Z-44053da1d6bda06c473648da2efd84db`，產品 `112e97b`，tree `13fc720de3e6a71cc0fc1018fffb7a2f69efe4b5`。本段取代四表的待審狀態及以下所有歷史請求，舊段僅供追溯。
+
+Opus 5.6 獨審 `eedfe69c` 回覆 **changes_requested**，本輪唯一名額 1/1 已耗盡。新對話帶入舊記憶與信件，並沿用 B4 探針，無法證明符合全新乾淨 Session 要求。保留 B4 失敗、取消後續作與 AC36.1 選前讀取修正的有效證據。尚缺乾淨獨審通過，禁止自動補審。
+
+## 凍結矩陣與優先核對項目
+
+四表 `semanticDelta` 比較 `79c85e7` 至 `112e97b`，依 ref、子案 ID 查 basis、checks 與 gap。原表 100 ref／603 子案及判定版本不變。以下未註票號均屬 #427，增量只代表核對範圍。
+
+| 分表 | 增量 ref／子案 | AC 與優先證據 | 原預標 |
+|---|---:|---|---|
+| selection.json | 15／68 | AC1–3、5、10、13–14、48–52，#428 AC3、#429 AC1、3。原文與澄清、派工範圍、獨立預期、送達及唯讀查詢 | host/workflow/ |
+| skills.json | 14／98 | AC34–47。先核 AC35、43 選擇及暫緩、AC36.1 正文讀取、AC39–42 跨端探索、AC46–47 誤漏載 | host/skills/ |
+| recovery.json | 13／58 | AC53–62，#430 AC5、#433 AC2–3。先核 AC55、58 原實例恢復、切回與用量 | host/recovery/ |
+| install.json | 19／55 | AC19–23、25–33，#432 AC3、5、#435 AC1–3。入口、載入相容性及隔離授權 | host/install/ |
+| 合計 | 61／279 | 跨版本不疊計，不將未知升格 | 各組 inputs.json、labels.json |
+
+## 獨審退回的必要阻擋
+
+- **S1 · AC35、43、46–52**　`src/semantic-invoker.ts:134,166,206,215,220,245`。runTeam 未設模型或指定 `opus` 時語意判定 0 次，結果 unknown。隔離 HOME 看不到原登入檔，`--bare` 與 OAuth 相容性有風險。真 CLI 登入及模型呼叫未證實。
+- **S2 · AC35、39、46、49**　`src/intent-runtime.ts:254–268` 僅在 `insufficient` 時擴查。本端空或只有無關候選時，`no_match` 跳過內建 implementation，漏載分母 0、覆蓋率 1、unknown 0。改回覆為 `insufficient` 才載入，覆蓋率不能證明沒有漏載。
+- **S3 · AC46、50、51**　`src/intent-runtime.ts:254–256`、`src/semantic-session.ts:16`、`src/context-calls.ts` 分組含候選摘要。runTeam 本端 x 先回覆 `insufficient` 再加入內建候選，累積清單使單次漏載報成 2/3、單次誤載報成 2/4。另計的四筆語意用量已去重，仍無法證明義務只算一次。無結構化 Intent 仍走 legacy，失敗無回執的成本未知。
+
+## 可沿用的離線證據
+
+整合回執 `50d1cb35` 使用離線 Vite 8.4.1、Biome 2.5.15。型別檢查 exit 0，lint 初缺 biome，調整 PATH 後 exit 0。held mail 摘要分離後定向 17 檔 382/382。固定產品原文改執行 action，預期不變，swap 誤 1 漏 1、omit 誤 0 漏 1。命令見各分表 checks，該組未排除 S2、S3。
+
+獨審同樹 Node 22.23.4、Vite 8.4.2，10 檔 177 案最後全過。semantic-integration 並跑首敗未留完整原因，單跑通過，無法歸因於逾時。兩批均為假傳輸，不相加，不代表實機通過。
+
+## 外層待驗與限制
+
+以下為待決策後依授權收證的差額。保留全部凍結條件，逐案回交去識別版本、命令、結果及缺口。
+
+1. **完整回歸與實包**　在同版隔離環境依鎖檔安裝，分錄 `npm run typecheck`、`npm run lint`、`npm test` 退出碼、失敗與跳過。建置 CLI 和 Web，執行 `npm run check:pack`，保存實包 SHA256、安裝清單與入口回執。停用 require(esm) 時 dist 的 intent-contract、run-session 報 ERR_REQUIRE_ESM，對照 79c85e7 正常。補早期 Node 22 實測，局部包不能替代完整包。
+2. **雙 Host 四組**　新 Data 獲授權後用同包及上表預標，Codex、Claude Code 各測自然入口、Solo、Team、平行交接、續作與雙向切回。核實已授權登入、Astra 6.3／Opus 5.6 的實際模型、隔離及無工具、中英文語意與 S1–S3。盲標不送入模型，核對固定原文、錯誤意圖、錯載及漏載。比對自然語言查詢、實包輸出與 Web，確認無寫入、派工或新增模型。後讀 opaque 保留未知。監控、Lead、成員、審查、重試與重工按實際事件去重，缺可比基準不推論節省。
+3. **AC55 與 TIMEOUT**　補原版 128 KiB 超限恢復，核對草稿、Checkpoint、原實例、未重派及未重放事件。限專用隔離環境驗同包 `max_rounds`、`wake_timeout_sec` 兩項 0 生效，對照正值停止、手動取消、同 ID 恢復、額度切換及獨立 verify，不增分母，不中斷在途工作。
+4. 不重開舊四 Run、舊 Solo 或 158 輪 Team，不繞過 AC35/43 工具觀測限制。不碰舊 Home、全域、憑證、遠端或 #290，不推送、合併或發布。正式 npm 另待授權。
+
+---
+
+## 歷史交接（下文的優先標記與操作請求均已失效）
+
 # cf843d4 語意架構整合交接（本段優先）
 
 **尚不可交付，新增完整 AC 0。** Run `20261226T132511436Z-44053da1d6bda06c473648da2efd84db`，候選 `cf843d45bfc73b1fe60ca70fa303f425eda96a0c`，tree `03e2e2fdaed61875a2a04a439db90434efd7fd42`。以下未註票號均屬 #427。舊四 Run 取證結束，不重開舊 Run 或舊 Solo。AC48 依新架構驗證，不沿用舊補丁的結論。
