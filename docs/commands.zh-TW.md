@@ -14,7 +14,7 @@
 - `--name project`：專案名稱（預設是 repo 的資料夾名稱）。`project add` 的名稱由參數指定。
 - `--developer codex|claude-code`：負責實作的 runtime。省略時，採用第一個已安裝、已登入，且支援 JSON 輸出與 resume 的 runtime，Codex 優先於 Claude Code。
 - `--reviewer codex|claude-code|none`：獨立審查者。必須是另一個 runtime，且同樣可用。省略時，另一個 runtime 可用就採用；`none` 表示不做審查。
-- `--accept-runtime-access`：你的同意。agent 與審查者沒有作業系統層級的讀取隔離，可能讀取你帳號能讀的其他專案、記憶與憑證，並把資料送給各自的供應商。在新的或空的 Data 目錄，同意後會保存到其中的 `access.json`。既有的 Data 目錄必須已有這個檔案，而且仍要加上這個旗標。它不能覆蓋 `runtime_access: require-read-isolation`。見 [Runtime 存取同意](#runtime-存取同意)。
+- `--accept-runtime-access`：你的同意。agent、審查者，以及選擇或評估 Skill 的[語意呼叫](#語意呼叫)，都沿用你目前的 runtime 登入，且沒有作業系統層級的讀取隔離。這些程序可能讀取你帳號能讀的其他專案、記憶與憑證，並把資料送給各自的供應商。在新的或空的 Data 目錄，同意後會保存到其中的 `access.json`。既有的 Data 目錄必須已有這個檔案，而且仍要加上這個旗標。它不能覆蓋 `runtime_access: require-read-isolation`。見 [Runtime 存取同意](#runtime-存取同意)。
 - `--dry-run`：只印出計畫，不寫入任何東西。即使計畫會被拒絕，結束碼仍是 `0`，請看其中的 `error`。
 - `--json`：以單行 JSON 輸出。不加時輸出同一份 JSON，但有縮排。
 
