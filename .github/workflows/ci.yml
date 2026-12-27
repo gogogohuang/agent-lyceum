@@ -25,6 +25,8 @@ jobs:
       - uses: ./.github/actions/check-node
         with:
           node: ${{ matrix.node }}
+          # Deferred, not passed. Run separately with pnpm run test:ci --linux-only.
+          shared-only: true
       - run: node scripts/skill-release.mjs --dry-run
       - run: bash scripts/pack-release.sh
 
