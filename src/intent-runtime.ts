@@ -57,24 +57,10 @@ export function prepareMethods(
     gateSkills([s], explicit, gate).loaded.length > 0;
   const describes = (s: ResolvedSkill, key: string) =>
     s.name === key || s.keywords.includes(key);
-  // Only the session can approve a host batch. Routed Team assignments,
-  // unrelated phases and read-only work keep the intersection of permissions.
-  const first = facts[0]?.binding;
+  // Session resolution selects the active stage or the unscheduled Solo
+  // edit/test writers. Never reconstruct a batch from task names or phases.
   const sharedWrite =
-    facts.length > 1 &&
-    facts.every((f) => {
-      const b = f.binding;
-      return (
-        scopeApproved(f) &&
-        !f.readOnly &&
-        b.fingerprint === root.fingerprint &&
-        b.runId === first?.runId &&
-        b.role === first.role &&
-        b.instanceId === first.instanceId &&
-        b.phase === first.phase &&
-        b.taskId === "host-" + b.revision + "-" + b.unitId
-      );
-    });
+    facts.length > 1 && facts.every((f) => scopeApproved(f, wake));
   function writeAction(name: string) {
     if (name === "implementation") return "write-product";
     if (name === "regression-test") return "write-test";

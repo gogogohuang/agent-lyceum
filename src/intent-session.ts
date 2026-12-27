@@ -196,9 +196,14 @@ function pin(file: string, value: string) {
 }
 
 // Only bindings whose paths were validated for this workspace may reach ranking.
-const approved = new WeakSet<IntentFacts>();
-export function scopeApproved(facts: IntentFacts) {
-  return approved.has(facts);
+// A null entry approves just the individual writer. Sharing requires the
+// exact frozen array and root from one successful Solo resolution.
+type SoloBatch = { root: IntentRoot; facts: readonly IntentFacts[] };
+const approved = new WeakMap<IntentFacts, SoloBatch | null>();
+export function scopeApproved(fact: IntentFacts, batch?: SoloBatch) {
+  if (!batch) return approved.has(fact);
+  const grant = approved.get(fact);
+  return !!grant && grant.facts === batch.facts && grant.root === batch.root;
 }
 
 export class IntentSession {
@@ -375,7 +380,14 @@ export class IntentSession {
       claim,
       facts.map((f) => f.binding),
     );
-    for (const f of facts) if (!f.readOnly) approved.add(f);
+    const batch =
+      this.project.solo &&
+      project.solo &&
+      facts.length > 1 &&
+      facts.every((f) => !f.readOnly)
+        ? { root, facts: Object.freeze(facts) }
+        : null;
+    for (const f of facts) if (!f.readOnly) approved.set(f, batch);
     return facts;
   }
   check(

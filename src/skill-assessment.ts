@@ -83,16 +83,30 @@ export function assessSkills(call: ContextCall, plan: Expected, boundary?: { clo
   const events = call.runtime_lookups.events;
   const limit = boundary && Number.isSafeInteger(boundary.through) && boundary.through >= 0
     ? boundary.through : undefined;
-  const reads = events.filter(e => !intent || (limit !== undefined && e.state === "resolved" &&
-    e.completed !== null && e.completed <= limit && (e.started === null || e.started <= e.completed))).flatMap(e => e.sources);
+  const placed = events.filter(e => !intent || (limit !== undefined && e.state === "resolved" &&
+    e.completed !== null && e.completed <= limit && (e.started === null || e.started <= e.completed)));
+  const reads = placed.flatMap(e => e.sources);
+  const timed = new Set(placed.filter(e => e.started !== null && e.started >= 0 &&
+    Number.isSafeInteger(e.started) && Number.isSafeInteger(e.completed)).flatMap(e => e.sources));
   const unplaced = intent && events.some(e => limit === undefined || e.completed === null ||
     (e.completed <= limit && (e.state !== "resolved" || (e.started !== null && e.started > e.completed))));
   const mismatch = intent && (intent.instanceId !== call.agent || intent.runtime !== call.runtime);
   const candidates = new Map(intent?.candidates.map(c => ["skill:" + c.name, c]));
   return plan.groups.map((g) => {
-    const matches = (s: { id: string; scope?: string; version: string | null }) => {
+    const matches = (s: ContextCall["sources"][number] | (typeof reads)[number]) => {
+      if (!intent) return true;
       const c = candidates.get(s.id);
-      return !intent || (c && c.scope === s.scope && c.version && c.version === s.version);
+      if (!c || c.scope !== s.scope) return false;
+      if (c.version !== null) return c.version === s.version;
+      // Deferral applies to the local method regardless of its body revision.
+      // Require a complete receipt, never backfill the pre-ranking snapshot.
+      if (g.mode !== "deferred" || g.ids.length !== 1 || c.authorized !== true ||
+          !["host", "project", "config"].includes(c.scope) ||
+          intent.candidates.filter(other => other.name === c.name).length !== 1 ||
+          s.kind !== "skill" || !s.version || !/^[a-f0-9]{64}$/.test(s.version)) return false;
+      return "sent" in s
+        ? s.selected && s.sent === "full" && !!s.sent_sha256 && /^[a-f0-9]{64}$/.test(s.sent_sha256)
+        : s.authorized && s.returned === "full" && timed.has(s);
     };
     const offered = call.sources.filter(s => g.ids.includes(s.id));
     const observed = reads.filter(s => g.ids.includes(s.id));

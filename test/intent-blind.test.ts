@@ -7,6 +7,7 @@ import { prepareTask } from "../src/task.js";
 import { outboxDir } from "../src/policy.js";
 import { readContextCalls, skillVersion } from "../src/context-calls.js";
 import * as runtime from "../src/intent-runtime.js";
+import { assessSkills } from "../src/skill-assessment.js";
 import * as evaluation from "../src/intent-expectation.js";
 import {
   makeEnv,
@@ -540,9 +541,9 @@ it.each([
   },
 );
 
-// Inject trusted release digests before ranking for the controlled comparison.
-// Real unversioned host headers must stay unknown even after full delivery.
-it.each(["unversioned", "primary", "alternative"] as const)(
+// Keep the local inventory real. Only the missing-evidence case removes
+// pre-ranking provenance. Faults in selection happen after the freeze.
+it.each(["unversioned", "primary", "alternative", "early", "lookup"] as const)(
   "checks equivalent methods and deferred diagnostics with %s evidence",
   async (mode) => {
     const f = fixture({
@@ -568,19 +569,21 @@ it.each(["unversioned", "primary", "alternative"] as const)(
       write(file, text);
       versions.set(name, skillVersion({ file, text, truncated: false }));
     }
-    if (mode !== "unversioned")
+    if (mode === "unversioned")
       vi.spyOn(evaluation, "freezeIntentExpectation").mockImplementation(
         (input) =>
           freeze({
             ...input,
-            candidates: input.candidates.map((c) => ({
-              ...c,
-              version: versions.get(c.name) ?? c.version,
-            })),
+            candidates: input.candidates.map((c) =>
+              versions.has(c.name)
+                ? { ...c, version: null, authorized: c.name === "diagnose" ? null : c.authorized }
+                : c,
+            ),
           }),
       );
     vi.spyOn(runtime, "prepareMethods").mockImplementation((...args) => {
       const result = prepare(...args);
+      if (mode === "early") result.names.add("diagnose");
       result.names.delete(mode === "alternative" ? "guide-a" : "guide-b");
       return result;
     });
@@ -591,8 +594,9 @@ it.each(["unversioned", "primary", "alternative"] as const)(
     expect(f.prompts[0]).not.toContain(
       mode === "alternative" ? "method-guide-a" : "method-guide-b",
     );
-    expect(f.prompts[0]).not.toContain("method-diagnose");
-    const t = f.read()[0]!.skill_tasks![0]!;
+    expect(f.prompts[0]?.includes("method-diagnose")).toBe(mode === "early");
+    const row = f.read()[0]!;
+    const t = row.skill_tasks![0]!;
     if (mode === "unversioned") {
       for (const name of versions.keys())
         expect(t.assessment).toContainEqual(
@@ -604,6 +608,59 @@ it.each(["unversioned", "primary", "alternative"] as const)(
           }),
         );
     } else {
+      for (const [name, version] of versions)
+        expect(t.plan.intent?.candidates.find(c => c.name === name)).toMatchObject({
+          scope: "host", authorized: true, version: name === "diagnose" ? null : version,
+        });
+      const frozen = JSON.stringify(t.plan);
+      const id = "skill:diagnose";
+      const check = () => assessSkills(row, t.plan, { closed: true, through: 2 })
+        .find(g => g.ids.includes(id))?.result;
+      if (mode === "lookup") {
+        const source = { id, kind: "skill", scope: "host", version: versions.get("diagnose")!,
+          returned: "full" as const, authorized: true };
+        const event = { item: null, thread: null, turn: 1, tool: null, started: 1, completed: 2,
+          state: "resolved" as const, next_request: "unknown" as const, sources: [source] };
+        row.runtime_lookups.events.push(event);
+        expect(check()).toBe("wrong_load");
+        source.authorized = false;
+        expect(check()).toBe("unknown");
+        source.authorized = true;
+        event.started = 3;
+        expect(check()).toBe("unknown");
+        event.started = 1;
+        event.completed = 3;
+        expect(check()).toBe("allowed");
+      }
+      if (mode === "early") {
+        const sent = row.sources.find(s => s.id === id)!;
+        expect(sent.version).toBe(versions.get("diagnose"));
+        expect(check()).toBe("wrong_load");
+        const changed = structuredClone(t.plan);
+        const candidate = changed.intent!.candidates.find(c => c.name === "diagnose")!;
+        const recheck = () => assessSkills(row, changed, { closed: true, through: 2 })
+          .find(g => g.ids.includes(id))?.result;
+        for (const scope of ["config", "project", "portable", "builtin"]) {
+          candidate.scope = sent.scope = scope;
+          expect(recheck()).toBe(["config", "project"].includes(scope) ? "wrong_load" : "unknown");
+        }
+        candidate.scope = sent.scope = "host";
+        changed.intent!.candidates.push({ ...candidate });
+        expect(recheck()).toBe("unknown");
+        changed.intent!.candidates.pop();
+        changed.groups.find(g => g.ids.includes(id))!.mode = "required";
+        expect(recheck()).toBe("unknown");
+        const digest = sent.sent_sha256;
+        sent.sent_sha256 = null;
+        expect(check()).toBe("unknown");
+        sent.sent_sha256 = digest;
+        sent.scope = "config";
+        expect(check()).toBe("unknown");
+        sent.scope = "host";
+        sent.version = null;
+        expect(check()).toBe("unknown");
+      }
+      expect(JSON.stringify(t.plan)).toBe(frozen);
       expect(t.assessment).toContainEqual(
         expect.objectContaining({
           mode: "required",
@@ -615,7 +672,7 @@ it.each(["unversioned", "primary", "alternative"] as const)(
         expect.objectContaining({
           mode: "deferred",
           ids: ["skill:diagnose"],
-          result: "allowed",
+          result: mode === "early" ? "wrong_load" : "allowed",
         }),
       );
     }

@@ -7,6 +7,7 @@ import { runTeam } from "../src/dispatcher.js";
 import { prepareTask } from "../src/task.js";
 import { outboxDir } from "../src/policy.js";
 import { groupIntentTasks, readContextCalls } from "../src/context-calls.js";
+import { prepareMethods } from "../src/intent-runtime.js";
 import { openIntent } from "../src/intent-session.js";
 import {
   ensureProjectDirs,
@@ -752,14 +753,103 @@ it("B1 refuses future-only writes without a workflow", () => {
     session.resolve(p, "fe-member", [], "bad", false, env.repo),
   ).toThrow(/intent/i);
 });
-it("B1 selects both methods for a mixed Solo wake", async () => {
-  const { options, task, prompts } = fixture(pair("test", "write-test"));
-  await runTeam({ ...options, task, soloAgent: "fe-member" });
-  expect(
-    readContextCalls(options.runDir).rows[0]?.skill_tasks?.map(
-      (t) => t.assessment.find((a) => a.mode === "required")?.result,
-    ),
-  ).toEqual(["satisfied", "satisfied"]);
-  expect(prompts[0]?.includes('<skill name="implementation"')).toBe(true);
-  expect(prompts[0]?.includes('<skill name="regression-test"')).toBe(true);
-});
+
+it.each(["edit", "test"])(
+  "B1 selects both methods for a mixed Solo wake (%s)",
+  async (phase) => {
+    const { options, task, prompts } = fixture(pair(phase, "write-test"));
+    await runTeam({ ...options, task, soloAgent: "fe-member" });
+    const tasks = readContextCalls(options.runDir).rows[0]?.skill_tasks;
+    expect(
+      tasks?.map(
+        (t) => t.assessment.find((a) => a.mode === "required")?.result,
+      ),
+    ).toEqual(["satisfied", "satisfied"]);
+    expect(
+      tasks?.map((t) =>
+        t.assessment.filter((a) => a.mode === "required").flatMap((a) => a.ids),
+      ),
+    ).toEqual([["skill:implementation"], ["skill:regression-test"]]);
+    expect(
+      tasks?.flatMap((t) =>
+        t.assessment.filter((a) => a.result === "wrong_load"),
+      ),
+    ).toEqual([]);
+    for (const name of ["implementation", "regression-test"]) {
+      const body = fs
+        .readFileSync(path.join("defaults/skills", name, "SKILL.md"), "utf8")
+        .split("---")[2]!
+        .trim();
+      expect(prompts[0]).toContain(`<skill name="${name}"`);
+      expect(prompts[0]).toContain(body);
+    }
+  },
+);
+
+it.each(["edit", "test"])(
+  "B1 rejects mixed claims and revisions (%s)",
+  (phase) => {
+    const { options, task } = fixture(pair(phase, "write-test"));
+    const p = bindRunProject(
+      { ...options.project, solo: "run", lead: "fe-member" },
+      options.runDir,
+      "run",
+    );
+    const session = openIntent(p, 0, task.content)!;
+    const resolve = (claim: string) =>
+      session.resolve(p, p.lead, [], claim, false, env.repo);
+    const a = resolve("a"),
+      b = resolve("b");
+    const methods = (facts: typeof a, root = session.root) => [
+      ...prepareMethods(
+        { root, facts },
+        "codex",
+        [],
+        () => [],
+        [
+          {
+            dir: path.resolve("defaults/skills"),
+            scope: "global",
+            origin: "builtin",
+          },
+        ],
+        [],
+        {},
+        [],
+      ).names,
+    ];
+    expect(methods([a[0]!, b[1]!])).toEqual([]);
+    expect(() =>
+      session.resolve(p, p.lead, [], "readonly", true, env.repo),
+    ).toThrow(/intent/i);
+    const next = task.content
+      .replaceAll('"revision":1', '"revision":2')
+      .replace('"at":1', '"at":2');
+    const updated = openIntent(p, 0, undefined, next)!;
+    write(path.join(options.runDir, "followups/1.md"), next);
+    const c = updated.resolve(p, p.lead, [], "c", false, env.repo);
+    expect(c[1]?.binding.revision).toBe(2);
+    expect(methods([a[0]!, c[1]!], updated.root)).toEqual([]);
+    expect(methods(a, updated.root)).toEqual([]);
+  },
+);
+
+it.each(["team", "deny", "exclude"])(
+  "B1 rejects a mixed write batch before delivery (%s)",
+  async (limit) => {
+    let text = pair("edit", "write-test");
+    if (limit === "deny")
+      text = text.replaceAll('"deny":[]', '"deny":["write-test"]');
+    if (limit === "exclude") text = text.replaceAll("private/**", "test/**");
+    const { options, task, prompts } = fixture(text);
+    await expect(
+      runTeam({
+        ...options,
+        project: { ...options.project, lead: "fe-member" },
+        task,
+        soloAgent: limit === "team" ? undefined : "fe-member",
+      }),
+    ).rejects.toThrow(/intent/i);
+    expect(prompts).toHaveLength(0);
+  },
+);
