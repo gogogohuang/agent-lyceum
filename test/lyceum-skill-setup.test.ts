@@ -22,7 +22,7 @@ else if(args[2]==='project')console.log(fs.existsSync(registration)?fs.readFileS
 else if(args[2]==='doctor' && args.includes('--help'))console.log('Options:\\n  --project\\n  --resolved\\n  --json');
 else if(args[2]==='doctor')console.log(JSON.stringify(args.includes('--resolved')
   ? {values:{'team.lead':'dev','agents.dev.runtime':'codex'}} : {ok:true,checks:[]}));
-else if(args.includes('--help'))console.log(process.env.OLD?'Options:':'Options:\\n  --preset\\n  --dir\\n  --name\\n  --developer\\n  --reviewer\\n  --accept-runtime-access\\n  --dry-run\\n  --json');
+else if(args.includes('--help'))console.log(process.env.OLD?'Options:':'Options:\\n  --preset\\n  --dir\\n  --name\\n  --developer\\n  --reviewer\\n  --approve-local-commit\\n  --accept-runtime-access\\n  --dry-run\\n  --json');
 else if(process.env.DENY){console.error('PRIVATE');console.log(JSON.stringify({error:{code:'consent_required',message:'PRIVATE'},next:['PRIVATE']}));process.exitCode=1;}
 else {
   if(args[2]==='init' && args.includes('--accept-runtime-access') && !args.includes('--dry-run')){
@@ -155,4 +155,17 @@ export async function resolveCli(options) {
   const probes = [["init", "--help"], ["--version"]];
   expect(calls()).toEqual([...probes, [...init, "--dry-run"], ...probes, [...init, ...roles, "--accept-runtime-access"]]
     .map(args => ({ args: ["--home", home, ...args], home, cwd: repo })));
+});
+
+it("keeps local commit approval separate from runtime consent and forwards only an explicit full SHA", () => {
+  const pin = ["--approve-local-commit", "a".repeat(40)];
+  expect(call("apply", pin).error.code).toBe("consent_required");
+  for (const ref of ["HEAD", "main", "a".repeat(39), "a".repeat(41)]) {
+    expect(call("detect", [pin[0]!, ref]).error.code).toBe("usage");
+  }
+  expect(calls()).toEqual([]);
+  expect(call("detect", pin).ok).toBe(true);
+  expect(call("apply", [...pin, "--accept-runtime-access"]).ok).toBe(true);
+  const commands = calls().map(row => row.args).filter(argv => argv.includes("--preset"));
+  expect(commands.map(argv => argv.slice(-3))).toEqual([[...pin, "--dry-run"], [...pin, "--accept-runtime-access"]]);
 });

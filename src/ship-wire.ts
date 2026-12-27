@@ -36,6 +36,8 @@ export function shipCommands(project: ResolvedProject, agent: ResolvedAgent): Sh
   const override = agent.ship?.timeoutSec;
   const own = agent.ship?.verify?.trim();
   if (own) return [{ name: "verify", run: own, timeout_sec: override ?? SHIP_DEFAULT_TIMEOUT_SEC }];
+  // A ship session cannot attest to the dispatcher’s approved worktree.
+  if (project.verify?.approval) return [];
   return (project.verify?.commands ?? [])
     .filter((c) => c.run.trim())
     .map((c) => ({ name: c.name, run: c.run.trim(), timeout_sec: override ?? c.timeout_sec }));

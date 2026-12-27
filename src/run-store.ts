@@ -191,6 +191,7 @@ export interface RunState {
   /** Checkout runs: the remote ref (`origin/main`) the run was cut from, the commit it pointed at, and the `origin` URL then. */
   base_ref?: string;
   base_sha?: string;
+  local_approval?: string;
   origin_url?: string;
   /** Checkout runs (schema 4): written by whoever starts the run; this session only keeps it. */
   checkout_from?: string;
@@ -403,6 +404,7 @@ const WireState = z
     task_branch: z.string().optional(),
     base_ref: z.string().optional(),
     base_sha: z.string().optional(),
+    local_approval: z.string().regex(/^[0-9a-f]{64}$/).optional(),
     origin_url: z.string().optional(),
     checkout_from: z.string().optional(),
     task_sent: z.literal(true).optional(),

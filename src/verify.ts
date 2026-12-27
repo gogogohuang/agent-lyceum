@@ -1,3 +1,5 @@
+import type { ResolvedProject } from "./config.js";
+import { assertApprovedWorkspace, type AgentWorkspace } from "./worktree.js";
 import { checkedTree, isolatedProcess, isolationScratch } from "./isolation.js";
 import { requireRuntimeAccess } from "./runtime-access.js";
 import { maskCredentials } from "./redaction.js";
@@ -151,7 +153,7 @@ export interface VerifyHooks {
 }
 
 /** Run the commands in order, stopping at the first failure (fail-fast). Cancelling gives no verdict. */
-export async function runVerify(verify: VerifySettings, runDir: string, records: VerifyRecord[] | undefined, opts: { cwd: string; access?: { home: string; isolated: boolean; root?: string }; signal?: AbortSignal; killGraceMs?: number; settleWaitMs?: number }, hooks: VerifyHooks = {}): Promise<VerifyOutcome> {
+export async function runVerify(verify: VerifySettings, runDir: string, records: VerifyRecord[] | undefined, opts: { cwd: string; project?: ResolvedProject; workspace?: AgentWorkspace; access?: { home: string; isolated: boolean; root?: string }; signal?: AbortSignal; killGraceMs?: number; settleWaitMs?: number }, hooks: VerifyHooks = {}): Promise<VerifyOutcome> {
   const scratch = opts.access?.isolated ? isolationScratch() : undefined;
   try {
     return await execute();
@@ -172,6 +174,12 @@ export async function runVerify(verify: VerifySettings, runDir: string, records:
         if (scratch && opts.cwd !== opts.access?.root) throw new Error("Launch refused: isolated verify requires the worktree root");
         const launch = scratch ? isolatedProcess({ scratch, repo: checkedTree(opts.cwd) }, "/bin/sh", ["-c", c.run]) : undefined;
         if (launch) hooks.sandbox?.(c.name, launch.applied);
+        if (verify.approval || c.approvalDigest || opts.project?.verify?.approval) {
+          if (!verify.approval || opts.project?.verify !== verify || opts.workspace?.dir !== opts.cwd) {
+            throw new Error("Missing approved verification context");
+          }
+          assertApprovedWorkspace(opts.project, runDir, opts.workspace);
+        }
         r = await runCommand(c.run, { launch, cwd: opts.cwd, timeoutSec: c.timeout_sec, signal: opts.signal, killGraceMs: opts.killGraceMs, settleWaitMs: opts.settleWaitMs });
       } catch (error) {
         r = { cancelled: false, exit: null, ms: 0, timedOut: false, error: (error as Error).message, output: Buffer.alloc(0) };

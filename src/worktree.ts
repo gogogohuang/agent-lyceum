@@ -1,10 +1,11 @@
+import { checkLocalApproval } from "./local-verification.js";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { ResolvedProject } from "./config.js";
-import { atomicWrite } from "./fs-util.js";
+import { atomicWrite, readRegularFileCappedNoFollow } from "./fs-util.js";
 import { projectWorktrees, escapesParent } from "./paths.js";
 import { killTree, register, unregister } from "./process-runner.js";
 import { patchBaseFor } from "./patch-base.js";
@@ -605,6 +606,19 @@ const hasOrigin = (dir: string): boolean =>
  * state recorded, whatever the repo looks like now. Decided once, before the run's lock is taken; it takes no lock itself.
  */
 export function planWorkspace(project: ResolvedProject, resume?: RunState, opts: PlanOptions = {}): WorkspacePlan {
+  const pin = project.verify?.approval;
+  if (resume && resume.local_approval !== pin?.digest) throw new Error("Run verification approval differs from the registered project");
+  if (project.verify && pin) {
+    checkLocalApproval(project.verify, project.name, project.dir);
+    const blocker = isolationBlocker(project.dir);
+    if (blocker) throw new Error("Approved verification requires a dedicated worktree: " + blocker);
+    if (resume && (resume.project !== project.name || !resume.lead_workspace || resume.workspace_mode !== "worktree" ||
+        resume.base_sha !== pin.commit || resume.base_ref !== pin.commit || resume.origin_url || resume.task_branch)) {
+      throw new Error("Run does not match the approved local base");
+    }
+    // An immutable ref also keeps patchBaseFor independent of moving origin refs.
+    return { mode: "worktree", leadWorktree: true, baseSha: pin.commit, baseRef: pin.commit };
+  }
   if (resume) {
     if (resume.lead_workspace === true) return { mode: "worktree", leadWorktree: true };
     if (resume.workspace_mode === "checkout") return { mode: "worktree", leadWorktree: false, ...(resume.task_branch ? { taskBranch: resume.task_branch } : {}) };
@@ -777,6 +791,26 @@ interface WorkspaceMeta {
 }
 
 export const workspaceRoot = (project: ResolvedProject, runId: string, agent: string): string => path.join(projectWorktrees(project), runId, agent);
+
+/** Recheck the actual lead worktree at open and immediately before each managed npm command. */
+export function assertApprovedWorkspace(project: ResolvedProject, runDir: string, ws?: AgentWorkspace): void {
+  const pin = project.verify?.approval;
+  const run = path.basename(runDir);
+  if (!project.verify || !pin || !ws || ws.agent !== project.lead || ws.dir !== ws.root ||
+      runDir !== path.join(project.paths.runs, run) || ws.root !== workspaceRoot(project, run, project.lead) ||
+      ws.commonDir !== pin.commonDir || path.dirname(ws.gitDir) !== path.join(pin.commonDir, "worktrees") ||
+      ws.base !== pin.commit || ws.branch !== `agent-lyceum/${run}/${project.lead}`) {
+    throw new Error("Unapproved verification worktree");
+  }
+  const pointer = readRegularFileCappedNoFollow(path.join(ws.root, ".git"), 4096, { singleLink: true });
+  const env = { GIT_NO_REPLACE_OBJECTS: "1", GIT_NO_LAZY_FETCH: "1" };
+  if (!pointer.ok || pointer.truncated || pointer.buf.toString() !== `gitdir: ${ws.gitDir}\n` ||
+      agentGit(ws, ["rev-parse", "--verify", `refs/agent-lyceum/${run}/base-0`], env) !== pin.commit ||
+      agentGit(ws, ["merge-base", pin.commit, "HEAD"], env) !== pin.commit) {
+    throw new Error("Unapproved verification ref");
+  }
+  checkLocalApproval(project.verify, project.name, project.dir, ws.dir);
+}
 
 /** The user's repo's git common dir, as a real absolute path. Asked of the user's repo, never of a worktree. */
 const commonDirOf = (top: string): string => fs.realpathSync(git(top, ["rev-parse", "--path-format=absolute", "--git-common-dir"]));

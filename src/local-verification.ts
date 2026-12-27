@@ -1,0 +1,113 @@
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import type { ProbeOptions } from "./doctor.js";
+import { readRegularFileCappedNoFollow } from "./fs-util.js";
+import type { VerifySettings } from "./schema.js";
+
+export function gitReader(dir: string, probes: ProbeOptions = {}) {
+  const env = Object.fromEntries(Object.entries(probes.env ?? process.env).filter(([k]) => !k.startsWith("GIT_")));
+  const read = (...args: string[]) => {
+    const r = spawnSync("git", ["-C", path.resolve(dir), ...args], {
+      cwd: os.tmpdir(), env: { ...env, GIT_NO_LAZY_FETCH: "1", GIT_NO_REPLACE_OBJECTS: "1" }, timeout: probes.timeoutMs ?? 5000, killSignal: "SIGKILL", maxBuffer: 1024 * 1024,
+    });
+    return r.status === 0 ? r.stdout : null;
+  };
+  return { read, text: (...args: string[]) => read(...args)?.toString("utf8").replace(/\n$/, "") ?? null };
+}
+
+export const mismatch = "package.json does not match a readable committed manifest. Restore or commit it, detect again and reconfirm scripts and hooks.";
+
+export function readManifest(repo: string, commit: string, git: ReturnType<typeof gitReader>) {
+  const entry = git.text("ls-tree", commit, "--", "package.json");
+  const file = path.join(repo, "package.json");
+  const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+  if (entry === "") return { matches: !stat, scripts: {} };
+  if (!entry?.startsWith("100")) return null;
+  const blob = git.read("cat-file", "blob", commit + ":package.json");
+  if (!blob) return null;
+  const current = readRegularFileCappedNoFollow(file, blob.length, { singleLink: true });
+  const matches = current.ok && !current.truncated && blob.equals(current.buf);
+  try {
+    const pkg = JSON.parse(blob.toString("utf8"));
+    const scripts = pkg?.scripts ?? {};
+    if (!pkg || typeof pkg !== "object" || Array.isArray(pkg) || typeof scripts !== "object" || Array.isArray(scripts)) return null;
+    return { matches, scripts: scripts as Record<string, unknown> };
+  } catch {
+    return null;
+  }
+}
+
+export function discoverCommands(repo: string, scripts: Record<string, unknown>) {
+  return ["typecheck", "lint", "test"].flatMap(name => {
+    const script = scripts[name];
+    if (typeof script !== "string" || !script.trim() || script.includes("no test specified")) return [];
+    const lifecycle = Object.fromEntries(["pre" + name, name, "post" + name]
+      .filter(key => typeof scripts[key] === "string").map(key => [key, scripts[key]]));
+    const run = name === "test" ? "npm test" : "npm run " + name;
+    return [{ name, run, scope: repo, source: "package.json#scripts." + name, lifecycle }];
+  });
+}
+
+export interface LocalApproval {
+  project: string;
+  dir: string;
+  commit: string;
+  tree: string;
+  commonDir: string;
+  digest: string;
+}
+
+const oid = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+const invalid = "Local verification approval changed. Inspect the local commit and reconfirm scripts and hooks.";
+
+// Read objects only through the registered repository, never through an agent's .git file.
+function inspect(project: string, dir: string, commit: string, cwd: string) {
+  // Workspace creation inherits the host environment. Refuse Git redirection
+  // that would make it see a different repository than the clean reader.
+  if (["GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_OBJECT_DIRECTORY", "GIT_INDEX_FILE", "GIT_REPLACE_REF_BASE"]
+    .some(key => process.env[key] !== undefined)) throw new Error(invalid);
+  const git = gitReader(dir);
+  if (!oid.test(commit) || git.text("rev-parse", "--show-toplevel") !== dir ||
+      git.text("rev-parse", "--verify", "HEAD^{commit}") !== commit ||
+      git.text("for-each-ref", "--count=1", "--format=%(refname)", "refs/replace/") !== "") throw new Error(invalid);
+  const tree = git.text("rev-parse", "--verify", commit + "^{tree}");
+  const commonDir = git.text("rev-parse", "--path-format=absolute", "--git-common-dir");
+  if (!tree || !oid.test(tree) || !commonDir) throw new Error(invalid);
+  // A new project npmrc can redirect the script shell even with identical scripts.
+  const config = path.join(cwd, ".npmrc");
+  const entry = git.text("ls-tree", commit, "--", ".npmrc");
+  if (entry === "") {
+    if (fs.lstatSync(config, { throwIfNoEntry: false })) throw new Error(invalid);
+  } else {
+    const file = readRegularFileCappedNoFollow(config, 1024 * 1024, { singleLink: true });
+    if (!entry?.startsWith("100") || !file.ok || file.truncated ||
+        !git.read("cat-file", "blob", commit + ":.npmrc")?.equals(file.buf)) throw new Error(invalid);
+  }
+  const manifest = readManifest(cwd, commit, git);
+  if (!manifest?.matches) throw new Error(mismatch);
+  const commands = discoverCommands(dir, manifest.scripts);
+  if (!commands.length) throw new Error(invalid);
+  const identity = { project, dir, commit, tree, commonDir: fs.realpathSync(commonDir) };
+  const digest = createHash("sha256").update(JSON.stringify({ ...identity, commands })).digest("hex");
+  return { approval: { ...identity, digest }, commands };
+}
+
+export function localApproval(project: string, dir: string, commit: string, expected: ReturnType<typeof discoverCommands>) {
+  const { approval, commands } = inspect(project, dir, commit, dir);
+  if (!isDeepStrictEqual(commands, expected)) throw new Error(invalid);
+  return approval;
+}
+
+export function checkLocalApproval(verify: VerifySettings, project: string, dir: string, cwd = dir) {
+  const pin = verify.approval;
+  if (!pin) throw new Error(invalid);
+  const { approval, commands } = inspect(project, dir, pin.commit, cwd);
+  if (!isDeepStrictEqual(pin, approval) || !isDeepStrictEqual(
+    verify.commands.map(({ name, run, approvalDigest }) => ({ name, run, approvalDigest })),
+    commands.map(({ name, run }) => ({ name, run, approvalDigest: pin.digest })),
+  )) throw new Error(invalid);
+}

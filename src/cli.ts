@@ -133,6 +133,7 @@ function presetOptions(command: Command): Command {
     .addOption(new Option("--preset <preset>", "set up a project").choices(["simple", "managed"]))
     .addOption(new Option("--developer <runtime>", "runtime for the developer").choices(["codex", "claude-code"]))
     .addOption(new Option("--reviewer <runtime>", "independent reviewer or none").choices(["codex", "claude-code", "none"]))
+    .option("--approve-local-commit <sha>", "pin managed npm verification to the inspected full local HEAD commit")
     .option("--accept-runtime-access", "accept provider access without read isolation")
     .option("--dry-run", "show the simple preset plan without writing")
     .option("--json", "print the simple preset result as JSON");
@@ -144,7 +145,7 @@ async function simpleSetup(opts: PresetFlags, name?: string): Promise<void> {
     const validated = home();
     const rawHome = program.opts().home ?? process.env.AGENT_LYCEUM_DATA_HOME ?? validated;
     const detected = await detectEnvironment(rawHome, opts.dir ?? process.cwd());
-    const plan = planSimplePreset(detected, { managed: opts.preset === "managed", name: name ?? opts.name, developer: opts.developer, reviewer: opts.reviewer, acceptRuntimeAccess: opts.acceptRuntimeAccess });
+    const plan = planSimplePreset(detected, { managed: opts.preset === "managed", approveLocalCommit: opts.approveLocalCommit, name: name ?? opts.name, developer: opts.developer, reviewer: opts.reviewer, acceptRuntimeAccess: opts.acceptRuntimeAccess });
     if (opts.dryRun) return print(plan);
     if (plan.error) {
       process.exitCode = 1;

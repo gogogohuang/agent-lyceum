@@ -271,6 +271,7 @@ export const VerifyPartial = z
   });
 
 export interface VerifySettings {
+  approval?: import("./local-verification.js").LocalApproval;
   max_rejections: number;
   /** Compare the task's Verification section to `commands`. Default false. A mismatch is a note; it does not change the outcome. */
   bind_task: boolean;
@@ -278,7 +279,7 @@ export interface VerifySettings {
   cross_runtime: boolean;
   /** An explicit cross_runtime: true on a project that defaults to Solo requires independent review. */
   require_solo_review?: true;
-  commands: { name: string; run: string; timeout_sec: number }[];
+  commands: { name: string; run: string; timeout_sec: number; approvalDigest?: string }[];
 }
 export const VERIFY_DEFAULTS = { max_rejections: 2, timeout_sec: 600 } as const;
 

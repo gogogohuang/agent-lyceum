@@ -172,10 +172,17 @@ function loadProjectSettings(home: string, name: string) {
   const registration = path.join(projectPaths(home, name).root, "registration.json");
   if (!fs.existsSync(registration)) throw new ConfigError(`Project "${name}" config not found: missing v1 registration`);
   const engine = z.enum(["codex", "claude-code"]);
-  const record = z.object({
-    version: z.literal(1), dir: z.string().min(1), developer: engine, reviewer: engine.nullable(),
+  const registrationFields = {
+    dir: z.string().min(1), developer: engine, reviewer: engine.nullable(),
     commands: z.array(z.object({ name: z.string(), run: z.string() })),
-  }).strict().parse(JSON.parse(fs.readFileSync(registration, "utf8")));
+  };
+  const record = z.discriminatedUnion("version", [
+    z.object({ version: z.literal(1), ...registrationFields }).strict(),
+    z.object({ version: z.literal(2), ...registrationFields, approval: z.object({
+      project: z.literal(name), dir: z.string(), commit: z.string(), tree: z.string(),
+      commonDir: z.string(), digest: z.string().regex(/^[0-9a-f]{64}$/),
+    }).strict() }).strict(),
+  ]).parse(JSON.parse(fs.readFileSync(registration, "utf8")));
   const personaSources = new Map<string, SourceInfo>();
   const role = (runtime: string, id: string) => {
     const packaged = path.join(packageRootFrom(import.meta.url), "defaults", id, "AGENT.md");
@@ -203,7 +210,11 @@ function loadProjectSettings(home: string, name: string) {
     throw new ConfigError("Invalid project " + file + "\n" + issues.join("\n"));
   }
   // An explicit agents block replaces the entire preset.
-  return { raw: parsed.data, personaSources: overrides.agents ? undefined : personaSources };
+  const approval = record.version === 2 ? record.approval : undefined;
+  if (approval && (approval.dir !== record.dir || !record.commands.length || overrides.verify !== undefined)) {
+    throw new ConfigError("Cannot replace approved local verification. Reconfirm the project and scripts.");
+  }
+  return { raw: { ...parsed.data, ...(approval ? { approval } : {}) }, personaSources: overrides.agents ? undefined : personaSources };
 }
 
 function resolveLayer(p: AgentPartialT | undefined, base: string): AgentPartialT {
@@ -267,7 +278,8 @@ export function resolveProjectFrom(home: string, name: string, g: ReturnType<typ
           bind_task: p.verify.bind_task === true,
           cross_runtime: p.verify.cross_runtime !== false,
           ...(requireSoloReview ? { require_solo_review: true } : {}),
-          commands: p.verify.commands.map((c) => ({ name: c.name, run: c.run, timeout_sec: c.timeout_sec ?? VERIFY_DEFAULTS.timeout_sec })),
+          ...(p.approval ? { approval: p.approval } : {}),
+          commands: p.verify.commands.map((c) => ({ ...(p.approval ? { approvalDigest: p.approval.digest } : {}), name: c.name, run: c.run, timeout_sec: c.timeout_sec ?? VERIFY_DEFAULTS.timeout_sec })),
         }
       : undefined;
 

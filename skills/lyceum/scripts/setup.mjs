@@ -46,7 +46,7 @@ async function setup() {
   const str = { type: "string" };
   const { values: v } = parseArgs({ args, options: {
     home: str, dir: str, name: str, project: str, developer: str, reviewer: str,
-    "cli-json": str, "accept-runtime-access": { type: "boolean" },
+    "cli-json": str, "approve-local-commit": str, "accept-runtime-access": { type: "boolean" },
   } });
   const home = v.home || defaultHome();
   guardOuter(v.dir, home);
@@ -56,12 +56,15 @@ async function setup() {
   const apply = op === "apply";
   const acceptRuntimeAccess = !!v["accept-runtime-access"];
   if (apply && !acceptRuntimeAccess) fail("consent_required");
+  const pin = v["approve-local-commit"];
+  if (pin !== undefined && !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(pin)) fail("usage");
   const dir = checkedPath(v.dir ?? process.cwd());
   const raw = v["cli-json"] ?? process.env.LYCEUM_CLI_JSON;
   const command = raw === undefined ? undefined : JSON.parse(raw);
   const argv = ["init","--preset","managed","--dir",dir,"--json"];
   if (result.project !== null) argv.push("--name",result.project);
   for (const key of ["developer","reviewer"]) if (v[key] !== undefined) argv.push("--"+key,v[key]);
+  if (pin !== undefined) argv.push("--approve-local-commit", pin);
   argv.push(op === "detect" ? "--dry-run" : "--accept-runtime-access");
   const handle = await resolveCli({ cwd: dir, home: result.home, command, help: ["init"], apply, acceptRuntimeAccess });
   try {

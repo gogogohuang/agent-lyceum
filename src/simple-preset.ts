@@ -1,3 +1,4 @@
+import { gitReader, readManifest, discoverCommands, mismatch, localApproval } from "./local-verification.js";
 import { isDeepStrictEqual } from "node:util";
 import { readRegularFileCappedNoFollow } from "./fs-util.js";
 import { createHash } from "node:crypto";
@@ -17,6 +18,7 @@ const choices = ["codex", "claude-code"] as const;
 type Engine = typeof choices[number];
 export interface SimpleOptions {
   managed?: boolean;
+  approveLocalCommit?: string;
   name?: string;
   developer?: Engine;
   reviewer?: Engine | "none";
@@ -58,49 +60,6 @@ async function runtime(engine: Engine, probes: ProbeOptions) {
   };
 }
 
-function gitReader(dir: string, probes: ProbeOptions = {}) {
-  const env = Object.fromEntries(Object.entries(probes.env ?? process.env).filter(([k]) => !k.startsWith("GIT_")));
-  const read = (...args: string[]) => {
-    const r = spawnSync("git", ["-C", path.resolve(dir), ...args], {
-      cwd: os.tmpdir(), env: { ...env, GIT_NO_LAZY_FETCH: "1" }, timeout: probes.timeoutMs ?? 5000, killSignal: "SIGKILL", maxBuffer: 1024 * 1024,
-    });
-    return r.status === 0 ? r.stdout : null;
-  };
-  return { read, text: (...args: string[]) => read(...args)?.toString("utf8").replace(/\n$/, "") ?? null };
-}
-
-const mismatch = "package.json does not match a readable committed manifest. Restore or commit it, detect again and reconfirm scripts and hooks.";
-
-function readManifest(repo: string, commit: string, git: ReturnType<typeof gitReader>) {
-  const entry = git.text("ls-tree", commit, "--", "package.json");
-  const file = path.join(repo, "package.json");
-  const stat = fs.lstatSync(file, { throwIfNoEntry: false });
-  if (entry === "") return { matches: !stat, scripts: {} };
-  if (!entry?.startsWith("100")) return null;
-  const blob = git.read("cat-file", "blob", commit + ":package.json");
-  if (!blob) return null;
-  const matches = !!stat?.isFile() && stat.size === blob.length && blob.equals(fs.readFileSync(file));
-  try {
-    const pkg = JSON.parse(blob.toString("utf8"));
-    const scripts = pkg?.scripts ?? {};
-    if (!pkg || typeof pkg !== "object" || Array.isArray(pkg) || typeof scripts !== "object" || Array.isArray(scripts)) return null;
-    return { matches, scripts: scripts as Record<string, unknown> };
-  } catch {
-    return null;
-  }
-}
-
-function discoverCommands(repo: string, scripts: Record<string, unknown>) {
-  return ["typecheck", "lint", "test"].flatMap(name => {
-    const script = scripts[name];
-    if (typeof script !== "string" || !script.trim() || script.includes("no test specified")) return [];
-    const lifecycle = Object.fromEntries(["pre" + name, name, "post" + name]
-      .filter(key => typeof scripts[key] === "string").map(key => [key, scripts[key]]));
-    const run = name === "test" ? "npm test" : "npm run " + name;
-    return [{ name, run, scope: repo, source: "package.json#scripts." + name, lifecycle }];
-  });
-}
-
 function accessAt(home: string) {
   const hp = homePaths(home);
   if (fs.existsSync(path.join(home, "access.json"))) return { fresh: false, ...runtimeAccess(home) };
@@ -136,7 +95,7 @@ function localBaseOnly(git: ReturnType<typeof gitReader>): boolean {
     git.text("for-each-ref", "--count=1", "--format=%(refname)", "refs/remotes/origin/") === "";
 }
 
-const uncertainBase = "Automatic verification and delivery review disabled. A fetch or cached origin ref may select a different base, or locality could not be established. Local HEAD commands are informational only. Inspect the actual run base and reconfirm scripts and lifecycle hooks before enabling verification.";
+const uncertainBase = "Automatic verification and delivery review disabled. A fetch or cached origin ref may select a different base. Local HEAD commands are informational only. Inspect and reconfirm scripts and lifecycle hooks with --approve-local-commit <full SHA> to use the exact local commit.";
 
 export async function detectEnvironment(home: string, dir: string, probes: ProbeOptions = {}) {
   home = checkedPath(home.replace(/^~(?=$|\/)/, () => os.homedir()), "--home or AGENT_LYCEUM_DATA_HOME");
@@ -148,26 +107,29 @@ export async function detectEnvironment(home: string, dir: string, probes: Probe
   const commands = repo && manifest ? discoverCommands(repo, manifest.scripts) : [];
   const manifestMismatch = !!commit && !manifest?.matches;
   const localOnly = !!commit && localBaseOnly(git);
+  const npmAvailable = !!commands.length && !manifestMismatch && query("npm", ["--version"], probes).status === 0;
   const [codex, claude] = await Promise.all([runtime("codex", probes), runtime("claude-code", probes)]);
   return {
     sources: { node: "process.version", git: "git --version", repo: "git rev-parse --show-toplevel" },
     scopes: { node: "process", git: "PATH", repo: "project" },
     home, repo, node: process.version, git: git.text("--version"), commit, hasCommit: !!commit, manifestMismatch,
     runtimes: { codex, "claude-code": claude }, access: accessAt(home),
-    localOnly,
+    localOnly, npmAvailable,
     committedCommands: manifestMismatch || !localOnly ? commands : undefined,
-    commands: localOnly && !manifestMismatch && commands.length && query("npm", ["--version"], probes).status === 0 ? commands : [],
+    commands: localOnly && npmAvailable ? commands : [],
     registered: listProjects(home).find(p => p.dir === repo)?.name,
   };
 }
 
 export type SimpleEnvironment = Awaited<ReturnType<typeof detectEnvironment>>;
 
-function registration(env: SimpleEnvironment, developer: Engine | null, reviewer: Engine | null) {
-  return { version: 1, dir: env.repo, developer, reviewer, commands: env.commands.map(({ name, run }) => ({ name, run })) };
+type PlannedEnvironment = SimpleEnvironment & { approval?: ReturnType<typeof localApproval> };
+
+function registration(env: PlannedEnvironment, developer: Engine | null, reviewer: Engine | null) {
+  return { ...(env.approval ? { version: 2, approval: env.approval } : { version: 1 }), dir: env.repo, developer, reviewer, commands: env.commands.map(({ name, run }) => ({ name, run })) };
 }
 
-function sameRegistration(env: SimpleEnvironment, name: string, developer: Engine | null, reviewer: Engine | null) {
+function sameRegistration(env: PlannedEnvironment, name: string, developer: Engine | null, reviewer: Engine | null) {
   if (env.registered !== name || !env.repo) return false;
   const root = projectPaths(env.home, name).root;
   try {
@@ -185,6 +147,16 @@ export function planSimplePreset(d: SimpleEnvironment, options: SimpleOptions = 
   const managed = true;
   const key = d.repo && managed ? createHash("sha256").update(fs.realpathSync(d.repo)).digest("hex").slice(0, 24) : null;
   const name = options.name ?? (key ? "repo-" + key : d.repo ? path.basename(d.repo) : "");
+  let approval: PlannedEnvironment["approval"];
+  if (d.commit && options.approveLocalCommit === d.commit && d.repo && d.npmAvailable) {
+    const commands = d.committedCommands ?? d.commands;
+    try {
+      approval = localApproval(name, d.repo, d.commit, commands);
+      d = { ...d, commands };
+    } catch {
+      // A changed checkout or unreadable object must leave the request unapproved.
+    }
+  }
   const ready = choices.filter(engine => {
     const r = d.runtimes[engine];
     return r.installed === "yes" && r.signedIn === "yes" && r.json === "yes" && r.resume === "yes";
@@ -193,7 +165,8 @@ export function planSimplePreset(d: SimpleEnvironment, options: SimpleOptions = 
   const second = ready.find(engine => engine !== developer);
   const reviewer = options.reviewer === "none" || !d.commands.length ? null : second ?? null;
   const limits: string[] = [];
-  if (d.commit && !d.localOnly) limits.push(uncertainBase);
+  if (approval) limits.push("Verification uses a dedicated worktree at approved local commit " + approval.commit + " without fetching origin.");
+  else if (d.commit && !d.localOnly) limits.push(uncertainBase);
   else if (!d.commands.length) limits.push("No verification commands detected. Delivery review requires verification.");
   if (!reviewer) limits.push(options.reviewer === "none" ? "Independent review disabled by request." : "No qualified independent reviewer.");
   else limits.push("Review uses the other runtime. A passing review is not guaranteed.");
@@ -202,15 +175,16 @@ export function planSimplePreset(d: SimpleEnvironment, options: SimpleOptions = 
     if (!d.access.fresh && !d.access.allowed) return { code: "consent_required", message: d.access.message };
     if (!d.repo || !d.hasCommit || Number(d.node.slice(1).split(".")[0]) < 22) return { code: "usage", message: "Use Node 22+ and a Git repository with a commit." };
     if (/\$\{?[A-Za-z_]/.test(d.repo)) return { code: "usage", message: "Repository path would expand environment variables on reload. Use a literal path without variable references." };
+    if (options.approveLocalCommit !== undefined && !approval) return { code: "consent_required", message: "Approve the full current local HEAD with readable npm scripts. Detect again and reconfirm." };
     if (d.manifestMismatch) return { code: "consent_required", message: mismatch };
     if (!NAME_RE.test(name)) return { code: "usage", message: "Supply --name with letters, digits, hyphens or underscores, starting with a letter or digit." };
-    if (d.registered && !sameRegistration(d, name, developer, reviewer)) return { code: "ambiguous_project", message: "Already registered as " + d.registered };
+    if (d.registered && !sameRegistration({ ...d, approval }, name, developer, reviewer)) return { code: "ambiguous_project", message: "Already registered as " + d.registered };
     if (!developer || !ready.includes(developer)) return { code: "runtime_missing", message: "Install and sign in to a supported Codex or Claude Code CLI with JSON and resume support." };
     if (options.reviewer && options.reviewer !== "none" && options.reviewer !== reviewer) return { code: "review_unavailable", message: "Requested review requires verification commands and a different signed-in runtime." };
     if (options.acceptRuntimeAccess !== true) return { code: "consent_required", message: d.access.message + " Confirm with --accept-runtime-access." };
     return undefined;
   }
-  return { ...d, name, managed, developer, reviewer, limits, accepted: options.acceptRuntimeAccess === true, error: refusal() };
+  return { ...d, approval, name, managed, developer, reviewer, limits, accepted: options.acceptRuntimeAccess === true, error: refusal() };
 }
 
 export type SimplePlan = ReturnType<typeof planSimplePreset>;
@@ -232,7 +206,9 @@ export function applySimplePreset(plan: SimplePlan) {
     }
   }
   const git = gitReader(plan.repo);
-  if (plan.commands.length && !localBaseOnly(git)) throw new Error(uncertainBase);
+  if (plan.approval) {
+    if (!plan.commit || !isDeepStrictEqual(plan.approval, localApproval(name, plan.repo, plan.commit, plan.commands))) throw new Error(mismatch);
+  } else if (plan.commands.length && !localBaseOnly(git)) throw new Error(uncertainBase);
   if (!plan.commit || git.text("rev-parse", "--verify", "HEAD") !== plan.commit ||
       !readManifest(plan.repo, plan.commit, git)?.matches) throw new Error(mismatch);
   if (plan.registered) {

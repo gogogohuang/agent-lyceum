@@ -77,7 +77,7 @@ import {
 import { buildWakeSkipRow, earlierState, emitWakeSkipBestEffort, reasonFromEarlier } from "./wake-skip.js";
 import type { RunOutcome } from "./schema.js";
 import { isCommitId, isVerdict, trailers, withTrailers, type WorkerRef } from "./attribution.js";
-import { agentGit, assertWorktreeRunnable, isGitRepo, beginCheckoutRun, checkoutHeadProblem, collectAgentChanges, commitWorkspace, dirtyPaths, existingAgentWorkspace, finishCheckoutBranch, finishLeadBranch, git, integrateAgentChanges, prepareAgentWorkspace, recutLeadWorkspace, refusedIntegration, remoteBaseNote, borrowedEdits, restoreWorkspaceEdits, rollbackCheckoutStart, snapshotBase, snapshotCheckout, snapshotCommit, snapshotHead, toplevel, workspaceDirty, workspaceStatusPaths, workingTreeHash, PINNED_CONFIG, type AgentWorkspace, type ChangeSet, type IntegrationResult, type ResultBranch, type WorkspacePlan, type WorkspaceMode } from "./worktree.js";
+import { agentGit, assertApprovedWorkspace, planWorkspace, assertWorktreeRunnable, isGitRepo, beginCheckoutRun, checkoutHeadProblem, collectAgentChanges, commitWorkspace, dirtyPaths, existingAgentWorkspace, finishCheckoutBranch, finishLeadBranch, git, integrateAgentChanges, prepareAgentWorkspace, recutLeadWorkspace, refusedIntegration, remoteBaseNote, borrowedEdits, restoreWorkspaceEdits, rollbackCheckoutStart, snapshotBase, snapshotCheckout, snapshotCommit, snapshotHead, toplevel, workspaceDirty, workspaceStatusPaths, workingTreeHash, PINNED_CONFIG, type AgentWorkspace, type ChangeSet, type IntegrationResult, type ResultBranch, type WorkspacePlan, type WorkspaceMode } from "./worktree.js";
 import { bindRunProject, CHECKOUT_SCHEMA_VERSION, newRunId, newRunState, roundsLabel, saveRunState, type EndReason, type InstanceTable, type RunFailure, type RunState, type SentTopic, type VerifyRecord, type TriedModel } from "./run-store.js";
 import { newRoundOverride, roundLimit, type MaxRoundsRequest } from "./round-limit.js";
 import { CONTINUED_NOTICE, contextFull, continuesSessions, freshWakeLimit, handoffPrompt, mayBeSessionFault, mergeShown, planSession, shownExcerpt, shownFile, wokenDispatches, type SessionPlan, type ShownSource, type WakeException } from "./session-continuity.js";
@@ -414,6 +414,13 @@ export class RunSession {
       }
     }
     if (resume) assertResumeRoster(opts.project, resume);
+    const approval = opts.project.verify?.approval;
+    if (approval || resume?.local_approval) {
+      const expected = planWorkspace(opts.project, resume);
+      const plan = opts.plan;
+      if (plan.baseSha !== expected.baseSha || plan.baseRef !== expected.baseRef || plan.mode !== "worktree" ||
+          !plan.leadWorktree || plan.taskBranch || plan.originUrl || opts.startCheckout) throw new Error("Unapproved local workspace plan");
+    }
     const reviewTarget = task ? parseReviewTarget(task.content) : undefined;
     const followupReviewTarget = opts.followup ? parseReviewTarget(opts.followup.text) : undefined;
     // A run whose slot table no longer fits the configuration is refused before anything is written.
@@ -500,6 +507,7 @@ export class RunSession {
     if (!resume && plan.mode === "shared" && plan.reason) {
       say(`  agents take turns in ${project.dir} (no separate git worktrees: ${plan.reason}); commit to a git repo to run them in parallel`);
     }
+    if (approval) assertApprovedWorkspace(project, runDir, leadSpace);
     if (!resume && plan.mode === "worktree" && concurrent && plan.reason) say(`  ${project.lead} works in its own git worktree (${plan.reason})`);
 
     if (opts.localReceipt !== undefined) {
@@ -587,6 +595,7 @@ export class RunSession {
         ...(opts.isolated ? { isolated: true } : {}),
         solo_agent: soloName,
         lead_workspace: concurrent ? true : undefined,
+        ...(approval ? { local_approval: approval.digest } : {}),
         ...(plan.taskBranch !== undefined
           ? { task_branch: plan.taskBranch, base_ref: plan.baseRef, base_sha: plan.baseSha, origin_url: plan.originUrl, ...(plan.checkoutFrom !== undefined ? { checkout_from: plan.checkoutFrom } : {}) }
           : plan.baseSha !== undefined
@@ -2740,7 +2749,7 @@ export class RunSession {
       else if (stage === "reproduction" || stage === "baseline") {
         const verify = must(project.verify, "workflow verification settings");
         const out = await runVerify(verify, runDir, state.verify, {
-          cwd: this.leadSpace?.dir ?? project.dir,
+          cwd: this.leadSpace?.dir ?? project.dir, project, workspace: this.leadSpace,
           access: { home: project.home, isolated: !!state.isolated, root: this.leadSpace?.root },
           signal: this.opts.signal, ...this.opts.verifyTiming,
         });
@@ -2798,7 +2807,7 @@ export class RunSession {
     }
     say(`  verifying ${project.lead}'s done: ${verify.commands.map((c) => c.name).join(", ")}`);
     if (this.evidence) assertDoneMail(done);
-    const out = await runVerify(verify, runDir, state.verify, { cwd, access: { home: project.home, isolated: !!state.isolated, root: this.leadSpace?.root }, signal: this.opts.signal, ...this.opts.verifyTiming }, {
+    const out = await runVerify(verify, runDir, state.verify, { cwd, project, workspace: this.leadSpace, access: { home: project.home, isolated: !!state.isolated, root: this.leadSpace?.root }, signal: this.opts.signal, ...this.opts.verifyTiming }, {
       sandbox: (name, applied) => log("sandbox", { role: "verify", command: name, applied }),
       start: (name) => log("verify-start", { name }),
       end: (c) => log("verify-end", { name: c.name, exit: c.exit, ms: c.ms, timed_out: c.timed_out, ...(c.error ? { error: c.error } : {}) }),

@@ -6,7 +6,10 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { resolveProject, resolveProjectWithSources } from "../src/config.js";
 import { resolveCallAgent } from "../src/call.js";
 import { validateProject } from "../src/validate.js";
-import { planWorkspace } from "../src/worktree.js";
+import { soloProject } from "../src/solo.js";
+import { runVerify } from "../src/verify.js";
+import { newRunState } from "../src/run-store.js";
+import { planWorkspace, snapshotCommit, prepareAgentWorkspace } from "../src/worktree.js";
 import { TRUSTED } from "../src/schema.js";
 import { detectEnvironment, planSimplePreset, applySimplePreset } from "../src/simple-preset.js";
 
@@ -366,3 +369,107 @@ it("attributes Node, Git and repository detection to their actual sources and sc
     scopes: { node: "process", git: "PATH", repo: "project" },
   });
 });
+
+it("pins approved managed verification to local HEAD with origin", async () => {
+  const git = (...args: string[]) => execFileSync("git", ["-C", repo, ...args], { env, encoding: "utf8" }).trim();
+  git("remote", "add", "origin", path.join(root, "absent.git"));
+  git("update-ref", "refs/remotes/origin/main", "HEAD~1");
+  const commit = git("rev-parse", "HEAD");
+  const approval = { ...options, managed: true, reviewer: "claude-code" as const, approveLocalCommit: commit };
+  const plan = planSimplePreset(await detect(), approval);
+  expect(plan.error).toBeUndefined();
+  applySimplePreset(plan);
+  const project = resolveProject(home, "demo");
+  const fetch = vi.fn(() => ({ ok: false }));
+  expect(planWorkspace(project, undefined, { fetch })).toMatchObject({ baseSha: commit, leadWorktree: true });
+  expect(fetch).not.toHaveBeenCalled();
+  expect(project.pipeline.enabled).toBe(true);
+  expect(project.verify?.cross_runtime).toBe(true);
+});
+
+it("requires the full approved SHA and rejects stale plans and historical runs", async () => {
+  const git = (...args: string[]) => execFileSync("git", ["-C", repo, ...args], { env, encoding: "utf8" }).trim();
+  git("remote", "add", "origin", path.join(root, "absent.git"));
+  const d = await detect();
+  const commit = git("rev-parse", "HEAD");
+  for (const approveLocalCommit of ["HEAD", commit.slice(0, 10), git("rev-parse", "HEAD~1")]) {
+    expect(planSimplePreset(d, { ...options, approveLocalCommit }).error?.code).toBe("consent_required");
+  }
+  const approved = { ...options, approveLocalCommit: commit };
+  const plan = planSimplePreset(d, approved);
+  expect(() => applySimplePreset({ ...plan, commands: plan.commands.slice(1) })).toThrow(/reconfirm/);
+  git("replace", commit, "HEAD~1");
+  expect(() => applySimplePreset(plan)).toThrow(/approval/);
+  expect(planSimplePreset(d, approved).error?.code).toBe("consent_required");
+  git("replace", "-d", commit);
+  const saved = applySimplePreset(plan);
+  const retry = planSimplePreset(await detect(), approved);
+  expect(applySimplePreset(retry).reused).toBe(true);
+  const project = resolveProject(home, "demo");
+  const historical = newRunState({ project: "demo", run_id: "old", workspace_mode: "worktree", lead_workspace: true,
+    base_sha: commit, base_ref: commit });
+  expect(() => planWorkspace(project, historical)).toThrow(/approval/);
+  const resume = { ...historical, local_approval: plan.approval!.digest };
+  expect(planWorkspace(project, resume).baseSha).toBe(commit);
+  expect(() => planWorkspace(project, { ...resume, base_sha: git("rev-parse", "HEAD~1") })).toThrow(/base/);
+  const record = JSON.parse(fs.readFileSync(saved.config, "utf8"));
+  record.commands[0].run = "echo unapproved";
+  fs.writeFileSync(saved.config, JSON.stringify(record));
+  expect(() => planWorkspace(resolveProject(home, "demo"))).toThrow(/approval/);
+  fs.writeFileSync(path.join(repo, "unrelated"), "new");
+  commitManifest();
+  expect(() => planWorkspace(project)).toThrow(/approval/);
+  expect(() => applySimplePreset(retry)).toThrow(/approval/);
+});
+
+it("checks the actual worktree before every npm invocation, including after a task edit", async () => {
+  const git = (...args: string[]) => execFileSync("git", ["-C", repo, ...args], { env, encoding: "utf8" }).trim();
+  const scripts = { typecheck: "echo checked", pretest: "echo pre", test: "echo test", posttest: "echo post" };
+  const manifest = JSON.stringify({ scripts });
+  fs.writeFileSync(path.join(repo, "package.json"), manifest);
+  commitManifest();
+  git("remote", "add", "origin", path.join(root, "absent.git"));
+  const commit = git("rev-parse", "HEAD");
+  const plan = planSimplePreset(await detect(), { ...options, approveLocalCommit: commit });
+  applySimplePreset(plan);
+  const p = soloProject(resolveProject(home, "demo"), "developer");
+  const runDir = path.join(p.paths.runs, "fixture");
+  const ref = snapshotCommit(p, "fixture", commit);
+  const ws = prepareAgentWorkspace(p, "fixture", "developer", ref);
+  const file = path.join(ws.dir, "package.json");
+  const opts = { cwd: ws.dir, project: p, workspace: ws };
+  vi.stubEnv("HOME", root);
+  vi.stubEnv("npm_config_offline", "true");
+  fs.writeFileSync(path.join(ws.dir, "task.txt"), "ordinary edit");
+  expect(await runVerify(p.verify!, runDir, [], opts)).toMatchObject({ passed: true });
+  const edit = (key: string) => fs.writeFileSync(file, JSON.stringify({ scripts: { ...scripts, [key]: "touch UNAPPROVED" } }));
+  const blocked = { passed: false, failed: { exit: null, error: expect.any(String) } };
+  for (const key of ["test", "pretest", "posttest"]) {
+    edit(key);
+    expect(await runVerify(p.verify!, runDir, [], opts)).toMatchObject(blocked);
+  }
+  fs.writeFileSync(file, manifest);
+  expect(await runVerify(p.verify!, runDir, [], opts, { end: c => {
+    if (c.name === "typecheck") edit("pretest");
+  }})).toMatchObject({ ...blocked, commands: [{ exit: 0 }, { exit: null }] });
+  expect(fs.existsSync(path.join(ws.dir, "UNAPPROVED"))).toBe(false);
+  fs.unlinkSync(file);
+  fs.symlinkSync(path.join(repo, "package.json"), file);
+  expect(await runVerify(p.verify!, runDir, [], opts)).toMatchObject(blocked);
+  fs.unlinkSync(file);
+  fs.writeFileSync(file, manifest);
+  fs.writeFileSync(path.join(ws.dir, ".npmrc"), "script-shell=/bin/false");
+  expect(await runVerify(p.verify!, runDir, [], opts)).toMatchObject(blocked);
+  fs.unlinkSync(path.join(ws.dir, ".npmrc"));
+  expect(await runVerify(p.verify!, runDir, [], { ...opts, cwd: repo })).toMatchObject(blocked);
+  expect(await runVerify(p.verify!, runDir, [], { cwd: ws.dir })).toMatchObject(blocked);
+  const pointer = path.join(ws.dir, ".git");
+  const original = fs.readFileSync(pointer);
+  fs.writeFileSync(pointer, "gitdir: " + ws.commonDir + "\n");
+  expect(await runVerify(p.verify!, runDir, [], opts)).toMatchObject(blocked);
+  fs.writeFileSync(pointer, original);
+  git("update-ref", ref, "HEAD~1");
+  expect(await runVerify(p.verify!, runDir, [], opts)).toMatchObject(blocked);
+  expect(git("remote")).toBe("origin");
+  expect(fs.existsSync(path.join(repo, ".git/FETCH_HEAD"))).toBe(false);
+}, 20000);

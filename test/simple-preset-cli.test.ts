@@ -184,3 +184,18 @@ it.each(["custom", "default", "unset"])("isolates v1 setup and queries with lega
   expect(run(["init", "--dry-run"])).toMatchObject({ home, registered: result.name });
   expect(snapshot(home)).toEqual(data);
 }, 45000);
+
+it("requires separate local commit approval for managed verification with origin", () => {
+  execFileSync("git", ["-C", repo, "remote", "add", "origin", path.join(root, "absent.git")], { env });
+  const args = ["init", "--preset", "managed", "--name", "demo", "--reviewer", "claude-code", "--json"];
+  const preview = JSON.parse(invoke([...args, "--dry-run"]));
+  expect(preview.committedCommands[0].lifecycle).toEqual({ test: "echo ok" });
+  expect(JSON.parse(invoke([...args, "--accept-runtime-access"], 1)).error.code).toBe("review_unavailable");
+  const approved = [...args, "--approve-local-commit", preview.commit];
+  expect(JSON.parse(invoke(approved, 1)).error.code).toBe("consent_required");
+  expect(fs.existsSync(home)).toBe(false);
+  const result = JSON.parse(invoke([...approved, "--accept-runtime-access"]));
+  expect(result.approval.commit).toBe(preview.commit);
+  expect(resolveProject(home, "demo").verify?.approval).toEqual(result.approval);
+  expect(fs.existsSync(path.join(repo, ".git/FETCH_HEAD"))).toBe(false);
+}, 30000);
