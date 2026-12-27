@@ -392,8 +392,13 @@ function checkedClaimFiles(runDir: string, c: ClaimRecord, inboxRoot = path.join
   const invalid = new Error("Inconsistent claim mail. Preserve evidence and do not replay.");
   if (!NAME_RE.test(c.agent) || new Set(c.files).size !== c.files.length ||
       new Set(c.message_ids).size !== c.message_ids.length) throw invalid;
-  const local = inboxRoot === path.join(mailDir(runDir), "inbox");
-  const dir = path.join(inboxRoot, c.agent);
+  const localRoot = path.join(mailDir(runDir), "inbox");
+  // A legacy resume may still have completed claims in this run's own read archive.
+  // Validate them there, never consuming a pending file outside the active layout.
+  const archived = inboxRoot !== localRoot && c.status === "committed" &&
+    c.files.every(file => path.dirname(file) === path.join(localRoot, c.agent));
+  const local = archived || inboxRoot === localRoot;
+  const dir = path.join(local ? localRoot : inboxRoot, c.agent);
   const pending: string[] = [];
   let journal: RouteJournal | undefined;
   for (const [i, file] of c.files.entries()) {
@@ -402,6 +407,7 @@ function checkedClaimFiles(runDir: string, c: ClaimRecord, inboxRoot = path.join
     if (!id || !name.endsWith(".md") || name.startsWith(".") || file !== path.join(dir, name)) throw invalid;
     assertRealChain(local ? runDir : inboxRoot, dir, "Claim inbox");
     const dest = checkedReadDestination(file);
+    if (archived && dest) throw invalid;
     const current = dest ? file : path.join(dir, "read", name);
     if (!dest) {
       if (c.status !== "committed") throw invalid;

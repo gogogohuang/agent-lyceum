@@ -67,3 +67,39 @@ it("accepts the explicitly supplied legacy inbox", () => {
   const c = committed([mail("legacy", "editor", inboxRoot)]);
   expect(recoverRunMail(dir, { inboxRoot }).finalized).toEqual([c.id]);
 });
+it("validates settled run-local history after switching to a shared inbox without taking same-id mail", () => {
+  const inboxRoot = path.join(dir, "shared", "inbox");
+  const original = mail("first");
+  const c = claimMessages(dir, "editor", [original]);
+  commitClaim(dir, c.id);
+  const shared = mail("first", "editor", inboxRoot);
+  expect(recoverRunMail(dir, { inboxRoot }).finalized).toEqual([]);
+  expect(fs.existsSync(shared.file)).toBe(true);
+  const read = path.join(path.dirname(original.file), "read", "first.md");
+  fs.writeFileSync(read, "---\n" + JSON.stringify({ ...original.meta, run_id: "other" }) + "\n---\n\nSample.\n");
+  expect(() => recoverRunMail(dir, { inboxRoot })).toThrow(/claim/i);
+  expect(fs.existsSync(shared.file)).toBe(true);
+});
+it("never moves pending local files after switching to a shared inbox", () => {
+  const inboxRoot = path.join(dir, "shared", "inbox");
+  const original = mail("first");
+  committed([original]);
+  expect(() => recoverRunMail(dir, { inboxRoot })).toThrow(/claim/i);
+  expect(fs.existsSync(original.file)).toBe(true);
+});
+
+it("finalizes only the pending shared message alongside a settled local archive", () => {
+  const inboxRoot = path.join(dir, "shared", "inbox");
+  const own = mail("own");
+  const first = claimMessages(dir, "editor", [own]);
+  commitClaim(dir, first.id);
+  const shared = mail("shared", "editor", inboxRoot);
+  const next = committed([shared]);
+  expect(recoverRunMail(dir, { inboxRoot }).finalized).toEqual([next.id]);
+  expect(loadClaim(dir, first.id).status).toBe("committed");
+  for (const m of [own, shared]) {
+    expect(fs.existsSync(m.file)).toBe(false);
+    expect(fs.existsSync(path.join(path.dirname(m.file), "read", path.basename(m.file)))).toBe(true);
+  }
+  expect(recoverRunMail(dir, { inboxRoot }).finalized).toEqual([]);
+});
