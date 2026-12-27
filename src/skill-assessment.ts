@@ -370,7 +370,7 @@ export function dailySkills(records: RecordSet[], groupTasks?: typeof groupInten
           // attempts cannot prove absence. A phase needs only one full delivery.
           const wrong = matches.find(item => item.result === "wrong_load");
           if (wrong?.evidence.some(e => group.ids.includes(e.id)))
-            return { ...wrong, evidenceCall: copies[matches.indexOf(wrong)]!.call, reasons: [] };
+            return { ...wrong, mode: group.mode, evidenceCall: copies[matches.indexOf(wrong)]!.call, reasons: [] };
           if (boundaries.some(b => !b.closed)) return unknown("phase not closed");
           if (copies.some(row => row.runtime_lookups.coverage !== "reported" || row.runtime_lookups.gaps.length))
             return unknown("lookup coverage not reported");
@@ -379,14 +379,14 @@ export function dailySkills(records: RecordSet[], groupTasks?: typeof groupInten
             return unknown("incomplete phase evidence");
           const full = matches.find(item => item.result === "satisfied");
           if (full?.evidence.some(e => group.ids.includes(e.id)))
-            return { ...full, evidenceCall: copies[matches.indexOf(full)]!.call, reasons: [] };
+            return { ...full, mode: group.mode, evidenceCall: copies[matches.indexOf(full)]!.call, reasons: [] };
         }
         if (matches.some(item => item.result !== f.result)) return unknown("conflicting assessments");
         if ((f.result === "satisfied" || f.result === "wrong_load") &&
             matches.some(item => !item.evidence.some(e => group.ids.includes(e.id))))
           return unknown("missing load evidence");
         const reasons: string[] = [];
-        if (f.result !== "unknown") return { ...f, reasons };
+        if (f.result !== "unknown") return { ...f, mode: group.mode, reasons };
         if (c.skill_expectation?.intent && f.mode === "unknown") reasons.push(f.basis);
         else if (f.mode === "unknown")
           reasons.push(f.basis === "missing description" || f.basis === "portable eligibility unverified" ? f.basis : "unknown expectation");
@@ -414,7 +414,7 @@ export function dailySkills(records: RecordSet[], groupTasks?: typeof groupInten
         }
         if (c.skill_expectation?.semantic && !reasons.length) reasons.push("incomplete semantic delivery evidence");
         if (!reasons.length) reasons.push("reason not recorded");
-        return { ...f, reasons };
+        return { ...f, mode: group.mode, reasons };
       });
       return {
         calls: boundaries?.map(({ closed, through, plan, assessment }, n) => {
