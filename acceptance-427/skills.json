@@ -3710,5 +3710,224 @@
         "gap": "Claude Code 缺同次實機的去識別輸入、時序、內容識別、diff、範圍與 Eval。"
       }
     ]
+  },
+  "intentCombined": {
+    "revision": "cf843d4",
+    "base": "eea37ac",
+    "checks": [
+      {
+        "id": "combined",
+        "command": "pnpm exec vitest run test/intent-*.test.ts test/lyceum-skill-intent.test.ts test/lyceum-skill-launch.test.ts test/review-submit.test.ts test/skill-assessment.test.ts test/eval-context.test.ts test/readonly-wake.test.ts test/instances-e2e-final.test.ts test/runtime-skills.test.ts --reporter=verbose",
+        "result": "cf843d4 產品差異，後續僅補兩個測試 fixture 的 TS 非空斷言。預設時限單次 51.37s，exit 0，20 檔 485 過、0 敗、0 跳。含盲測 64/64、early 581ms、N3 labels/icons 2067ms（首審兩次逾時）、B4 中斷 8 加 Solo 1、AC36.1 257ms。6b3d8b5 二審 2/2 因 B4 退回，修後未審。仍缺完整回歸、同版實包與雙 Host。",
+        "environment": "ac98a41c 交接，Darwin arm64 Node 22.23.4 TS 7.0.2 Biome 2.6.3 Vitest 4.1.12，離線 Vite 8.4.1、rolldown 1.3.4 代 8.4.2、1.4.0。模擬 invoker，批次不疊計。"
+      },
+      {
+        "id": "blind",
+        "command": "test/intent-blind.test.ts（合併批次子集）",
+        "result": "eea37ac 較廣批次的五敗，至 e16bd89 盲測同步由 59/64 到 63/64。:704 將未確認 sql 的 diagnose 從 deferred 改為 required，實送誤判 satisfied。cf843d4 改判 unknown，原 deferred 提早送仍為 wrong_load，盲測 64/64。",
+        "environment": "ac98a41c 交接，Darwin arm64 Node 22.23.4 TS 7.0.2 Biome 2.6.3 Vitest 4.1.12，離線 Vite 8.4.1、rolldown 1.3.4 代 8.4.2、1.4.0。模擬 invoker，批次不疊計。"
+      },
+      {
+        "id": "assessment",
+        "command": "test/skill-assessment.test.ts（補非空斷言後單檔重驗）",
+        "result": "缺能力事實且未送原誤判 missed，cf843d4 改為 unknown。單檔 48/48，兩檔 lint 通過。",
+        "environment": "ac98a41c 交接，Darwin arm64 Node 22.23.4 TS 7.0.2 Biome 2.6.3 Vitest 4.1.12，離線 Vite 8.4.1、rolldown 1.3.4 代 8.4.2、1.4.0。模擬 invoker，批次不疊計。"
+      },
+      {
+        "id": "strict",
+        "command": "pnpm exec tsc --ignoreConfig --noEmit --module NodeNext --target ES2022 --strict --skipLibCheck --types node test/skill-assessment.test.ts",
+        "result": "cf843d4 額外單檔檢查 exit 1，既有 :239 row.incomplete = true。專案 tsconfig 不含 test，不能由專案檢查推論單檔通過。",
+        "environment": "ac98a41c 交接，Darwin arm64 Node 22.23.4 TS 7.0.2 Biome 2.6.3 Vitest 4.1.12，離線 Vite 8.4.1、rolldown 1.3.4 代 8.4.2、1.4.0。模擬 invoker，批次不疊計。"
+      },
+      {
+        "id": "types",
+        "command": "npm run typecheck",
+        "result": "cf843d4 合併批次含 plugin，exit 0。",
+        "environment": "ac98a41c 交接，Darwin arm64 Node 22.23.4 TS 7.0.2 Biome 2.6.3 Vitest 4.1.12，離線 Vite 8.4.1、rolldown 1.3.4 代 8.4.2、1.4.0。模擬 invoker，批次不疊計。"
+      },
+      {
+        "id": "lint",
+        "command": "npm run lint",
+        "result": "cf843d4 合併批次 exit 0，681 檔、3 既有警告。",
+        "environment": "ac98a41c 交接，Darwin arm64 Node 22.23.4 TS 7.0.2 Biome 2.6.3 Vitest 4.1.12，離線 Vite 8.4.1、rolldown 1.3.4 代 8.4.2、1.4.0。模擬 invoker，批次不疊計。"
+      }
+    ],
+    "cases": [
+      {
+        "ref": "#427 AC35",
+        "id": "#427 AC35.2",
+        "basis": "cf843d4 test/intent-blind.test.ts 的 N3 兩實例分別綁定 labels、icons 的單元與路徑，implementation 必載已滿足，禁載 regression-test 未誤載。",
+        "checks": [
+          "combined",
+          "blind"
+        ],
+        "gap": "仍缺實機跨角色與階段切換的選用證據。"
+      },
+      {
+        "ref": "#427 AC36",
+        "id": "#427 AC36.1",
+        "basis": "cf843d4 test/intent-custom.test.ts 合併重驗先凍結、再選擇、才讀正文，刪選 b 時只讀 a。",
+        "checks": [
+          "combined"
+        ],
+        "gap": "待同版實包與雙端實際探索時序。"
+      },
+      {
+        "ref": "#427 AC36",
+        "id": "#427 AC36.3",
+        "basis": "cf843d4 test/intent-blind.test.ts 的 N3 兩實例分別綁定 labels、icons 的單元與路徑，implementation 必載已滿足，禁載 regression-test 未誤載。",
+        "checks": [
+          "combined",
+          "blind"
+        ],
+        "gap": "同角色模擬，未涵蓋不同角色或跨任務全文污染。"
+      },
+      {
+        "ref": "#427 AC36",
+        "id": "#427 AC36.5",
+        "basis": "cf843d4 test/intent-custom.test.ts 的等效候選在預算 100000 送兩份，首份 bytes + 2 時已讀 b 但只送 a。",
+        "checks": [
+          "combined"
+        ],
+        "gap": "待實機聯合核對預算、角色及審查限制。"
+      },
+      {
+        "ref": "#427 AC38",
+        "id": "#427 AC38.4",
+        "basis": "cf843d4 test/intent-blind.test.ts 的 N3 兩實例分別綁定 labels、icons 的單元與路徑，implementation 必載已滿足，禁載 regression-test 未誤載。test/intent-integration.test.ts 的 B4 中斷恢復同批通過。",
+        "checks": [
+          "combined",
+          "blind"
+        ],
+        "gap": "仍缺該 Host 不同角色平行及續作逐 wake 收件紀錄，恢復成功不證明重新選用。"
+      },
+      {
+        "ref": "#427 AC38",
+        "id": "#427 AC38.10",
+        "basis": "cf843d4 test/intent-blind.test.ts 的 N3 兩實例分別綁定 labels、icons 的單元與路徑，implementation 必載已滿足，禁載 regression-test 未誤載。test/intent-integration.test.ts 的 B4 中斷恢復同批通過。",
+        "checks": [
+          "combined",
+          "blind"
+        ],
+        "gap": "仍缺該 Host 不同角色平行及續作逐 wake 收件紀錄，恢復成功不證明重新選用。"
+      },
+      {
+        "ref": "#427 AC43",
+        "id": "#427 AC43.3",
+        "basis": "cf843d4 test/intent-blind.test.ts 的 diagnose 在 sql 未確認時暫緩，注入提前送達判 wrong_load。篡改為必載不構成已確認依據。",
+        "checks": [
+          "combined",
+          "blind"
+        ],
+        "gap": "尚缺自然零選、候選難分及實機排除理由。"
+      },
+      {
+        "ref": "#427 AC43",
+        "id": "#427 AC43.6",
+        "basis": "cf843d4 test/intent-blind.test.ts 的 diagnose 在 sql 未確認時暫緩，注入提前送達判 wrong_load。篡改為必載不構成已確認依據。",
+        "checks": [
+          "combined",
+          "blind"
+        ],
+        "gap": "尚缺自然零選、候選難分及實機排除理由。"
+      },
+      {
+        "ref": "#427 AC46",
+        "id": "#427 AC46.1",
+        "basis": "cf843d4 src/skill-assessment.ts 核本端必載候選唯一性、授權與身分，能力事實須唯一、已確認、不晚於截止且符合義務依據。",
+        "checks": [
+          "combined",
+          "blind",
+          "assessment"
+        ],
+        "gap": "合成反例未涵蓋全部角色、階段與獨立預標。"
+      },
+      {
+        "ref": "#427 AC46",
+        "id": "#427 AC46.2",
+        "basis": "cf843d4 test/intent-blind.test.ts 核 host 候選身分、唯一 skill_plan、正文版本與渲染摘要。暫緩項的授權時窗內完整後讀為 wrong_load，未授權或時序倒置為 unknown。",
+        "checks": [
+          "combined",
+          "blind"
+        ],
+        "gap": "待實機按 Run、call、來源及時窗對照後讀覆蓋。"
+      },
+      {
+        "ref": "#427 AC46",
+        "id": "#427 AC46.3",
+        "basis": "cf843d4 test/intent-blind.test.ts 核完整送達及缺摘要，test/intent-custom.test.ts 核選中未送。實送證據不能補足未確認的必載事實。",
+        "checks": [
+          "combined",
+          "blind"
+        ],
+        "gap": "待實機部分注入與禁載實送分類。"
+      },
+      {
+        "ref": "#427 AC46",
+        "id": "#427 AC46.4",
+        "basis": "cf843d4 test/intent-blind.test.ts 五敗已在本次定向重驗收斂至 64/64。early 強改必載由 satisfied 轉 unknown，原暫緩提前送仍 wrong_load。test/skill-assessment.test.ts 結案未送且事實在截止時已確認判 missed，缺事實、未確認、逾期或重複候選均 unknown。",
+        "checks": [
+          "combined",
+          "blind",
+          "assessment",
+          "strict",
+          "types",
+          "lint"
+        ],
+        "gap": "待跨階段先誤載後補載的實機對帳。單檔嚴格型別檢查仍有既有錯誤。"
+      },
+      {
+        "ref": "#427 AC46",
+        "id": "#427 AC46.5",
+        "basis": "cf843d4 src/skill-assessment.ts 在缺必載依據時不再計入 missed，會影響可判定分母。",
+        "checks": [
+          "combined",
+          "assessment"
+        ],
+        "gap": "待實際報告逐例去重並重算分母、比率與未知原因。"
+      },
+      {
+        "ref": "#427 AC47",
+        "id": "#427 AC47.5",
+        "basis": "cf843d4 test/intent-blind.test.ts 與 test/skill-assessment.test.ts 的正反例區分等效正載、暫緩提前誤載、成立義務未送及缺證未知。",
+        "checks": [
+          "combined",
+          "blind",
+          "assessment"
+        ],
+        "gap": "待該 Host 以獨立預標逐例人工核對，模擬結果不計實機。"
+      },
+      {
+        "ref": "#427 AC47",
+        "id": "#427 AC47.6",
+        "basis": "cf843d4 test/intent-blind.test.ts 對照候選、實送版本、渲染摘要及 Eval，test/intent-custom.test.ts 記錄選讀順序。",
+        "checks": [
+          "combined",
+          "blind"
+        ],
+        "gap": "待該 Host 同次實機去識別輸入、時序、內容、diff、範圍與 Eval。"
+      },
+      {
+        "ref": "#427 AC47",
+        "id": "#427 AC47.11",
+        "basis": "cf843d4 test/intent-blind.test.ts 與 test/skill-assessment.test.ts 的正反例區分等效正載、暫緩提前誤載、成立義務未送及缺證未知。",
+        "checks": [
+          "combined",
+          "blind",
+          "assessment"
+        ],
+        "gap": "待該 Host 以獨立預標逐例人工核對，模擬結果不計實機。"
+      },
+      {
+        "ref": "#427 AC47",
+        "id": "#427 AC47.12",
+        "basis": "cf843d4 test/intent-blind.test.ts 對照候選、實送版本、渲染摘要及 Eval，test/intent-custom.test.ts 記錄選讀順序。",
+        "checks": [
+          "combined",
+          "blind"
+        ],
+        "gap": "待該 Host 同次實機去識別輸入、時序、內容、diff、範圍與 Eval。"
+      }
+    ]
   }
 }

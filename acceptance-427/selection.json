@@ -5832,5 +5832,331 @@
         "gap": "待該 Host 獨立基準漏載注入，較廣盲測五敗未解。"
       }
     ]
+  },
+  "intentCombined": {
+    "revision": "cf843d4",
+    "base": "eea37ac",
+    "checks": [
+      {
+        "id": "blind",
+        "command": "pnpm exec vitest run test/intent-blind.test.ts",
+        "result": "1b7975e4。eea37ac 59 過 5 敗，e16bd89 更新來源識別與實送斷言後 63 過 1 敗，皆 exit 1、0 跳。",
+        "environment": "Darwin arm64，Node 22.23.4、TS 7.0.2、Biome 2.6.3、Vitest 4.1.12。離線 Vite 8.4.1、rolldown 1.3.4 代替鎖定的 8.4.2、1.4.0。"
+      },
+      {
+        "id": "early",
+        "command": "pnpm exec vitest run test/intent-blind.test.ts -t 'deferred diagnostics with early evidence'",
+        "result": "ac98a41c。e16bd89 :704 合成衝突誤得 satisfied，exit 1。cf843d4 修後 unknown，exit 0，兩次各跳 63。",
+        "environment": "Darwin arm64，Node 22.23.4、TS 7.0.2、Biome 2.6.3、Vitest 4.1.12。離線 Vite 8.4.1、rolldown 1.3.4 代替鎖定的 8.4.2、1.4.0。"
+      },
+      {
+        "id": "boundary",
+        "command": "pnpm exec vitest run test/skill-assessment.test.ts",
+        "result": "缺事實且未送達誤報 missed，47 過 1 敗。修後 48 過。合併測試後只加兩個 fixture TS 非空斷言，再驗 48/48，exit 0。不疊計。",
+        "environment": "Darwin arm64，Node 22.23.4、TS 7.0.2、Biome 2.6.3、Vitest 4.1.12。離線 Vite 8.4.1、rolldown 1.3.4 代替鎖定的 8.4.2、1.4.0。"
+      },
+      {
+        "id": "combined",
+        "command": "pnpm exec vitest run test/intent-*.test.ts test/lyceum-skill-intent.test.ts test/lyceum-skill-launch.test.ts test/review-submit.test.ts test/skill-assessment.test.ts test/eval-context.test.ts test/readonly-wake.test.ts test/instances-e2e-final.test.ts test/runtime-skills.test.ts --reporter=verbose",
+        "result": "cf843d4 產品碼，ac98a41c 模擬 invoker。預設時限單次 51.37s，exit 0，20 檔 485 過 0 敗 0 跳。盲測 64/64，先前五敗皆過，early 含末尾 581ms。N3 2067ms，保留首審兩次逾時。B4 中斷 8 案與 Solo 1 案、AC36.1 先凍結後選讀 257ms 均過。各表共引一次。6b3d8b5 獨審 2/2 因 B4 要求修改，修後未審。完整回歸、同版實包及雙 Host 待外層，無新增完整 AC。",
+        "environment": "Darwin arm64，Node 22.23.4、TS 7.0.2、Biome 2.6.3、Vitest 4.1.12。離線 Vite 8.4.1、rolldown 1.3.4 代替鎖定的 8.4.2、1.4.0。"
+      },
+      {
+        "id": "type",
+        "command": "npm run typecheck",
+        "result": "含 plugin，exit 0。專案 tsconfig 不含 test。",
+        "environment": "Darwin arm64，Node 22.23.4、TS 7.0.2、Biome 2.6.3、Vitest 4.1.12。離線 Vite 8.4.1、rolldown 1.3.4 代替鎖定的 8.4.2、1.4.0。"
+      },
+      {
+        "id": "lint",
+        "command": "npm run lint",
+        "result": "exit 0，681 檔，3 個既有警告。",
+        "environment": "Darwin arm64，Node 22.23.4、TS 7.0.2、Biome 2.6.3、Vitest 4.1.12。離線 Vite 8.4.1、rolldown 1.3.4 代替鎖定的 8.4.2、1.4.0。"
+      },
+      {
+        "id": "changed",
+        "command": "pnpm exec biome lint src/skill-assessment.ts test/skill-assessment.test.ts",
+        "result": "fixture 型別調整後兩檔 exit 0。",
+        "environment": "Darwin arm64，Node 22.23.4、TS 7.0.2、Biome 2.6.3、Vitest 4.1.12。離線 Vite 8.4.1、rolldown 1.3.4 代替鎖定的 8.4.2、1.4.0。"
+      },
+      {
+        "id": "strict",
+        "command": "pnpm exec tsc --ignoreConfig --noEmit --module NodeNext --target ES2022 --strict --skipLibCheck --types node test/skill-assessment.test.ts",
+        "result": "額外單檔檢查 exit 1，既有 :239 row.incomplete = true 型別不合。",
+        "environment": "Darwin arm64，Node 22.23.4、TS 7.0.2、Biome 2.6.3、Vitest 4.1.12。離線 Vite 8.4.1、rolldown 1.3.4 代替鎖定的 8.4.2、1.4.0。"
+      }
+    ],
+    "cases": [
+      {
+        "ref": "#427 AC2",
+        "id": "#427 AC2.3",
+        "basis": "cf843d4 整合重驗 B4。隔離成員以同一實例、同序訊息及相同或已放棄的 claim 接續清理，草稿跨兩次恢復保留。",
+        "checks": [
+          "combined"
+        ],
+        "gap": "待實機平行交接與續作範圍對照。"
+      },
+      {
+        "ref": "#427 AC2",
+        "id": "#427 AC2.4",
+        "basis": "cf843d4 整合重驗 B4。失敗輸出留在隔離樹，成功後先核對差異，coverage/x.json 未進主樹。",
+        "checks": [
+          "combined"
+        ],
+        "gap": "待實際交付差異及 Solo CLI 五案。"
+      },
+      {
+        "ref": "#427 AC3",
+        "id": "#427 AC3.3",
+        "basis": "cf843d4 整合重驗 B4。回報成功仍未清理的輸出在整合時被擋，Solo lead 保留範圍檢查。",
+        "checks": [
+          "combined"
+        ],
+        "gap": "待 Solo CLI 五案與最終交付核對。"
+      },
+      {
+        "ref": "#427 AC3",
+        "id": "#427 AC3.5",
+        "basis": "cf843d4 整合重驗 B4。原實例修正後重新核對才整合，未確認的 timeout 不重放。",
+        "checks": [
+          "combined"
+        ],
+        "gap": "修正未經獨審，既有兩次額度已用完。"
+      },
+      {
+        "ref": "#427 AC5",
+        "id": "#427 AC5.3",
+        "basis": "cf843d4 整合重驗 B4。平行重做時同伴只執行一次，原成員沿用自己的工作樹。",
+        "checks": [
+          "combined"
+        ],
+        "gap": "待該 Host 容量足時的同角色實例與工作樹重疊時序。"
+      },
+      {
+        "ref": "#427 AC5",
+        "id": "#427 AC5.9",
+        "basis": "cf843d4 整合重驗 B4。平行重做時同伴只執行一次，原成員沿用自己的工作樹。",
+        "checks": [
+          "combined"
+        ],
+        "gap": "待該 Host 容量足時的同角色實例與工作樹重疊時序。"
+      },
+      {
+        "ref": "#427 AC48",
+        "id": "#427 AC48.1",
+        "basis": "cf843d4 本端必載的各候選須同名唯一、已授權、相符來源識別及唯一已確認事實。實送不能補足事前證據。",
+        "checks": [
+          "early",
+          "boundary",
+          "combined"
+        ],
+        "gap": "待雙端核對 Solo 與 Team 原需求和描述。"
+      },
+      {
+        "ref": "#427 AC48",
+        "id": "#427 AC48.2",
+        "basis": "cf843d4 N3 labels/icons 兩實例分別核對 implementation 與禁止 regression-test，保留他人測試責任。",
+        "checks": [
+          "combined"
+        ],
+        "gap": "待實機逐實例核對階段與子任務。"
+      },
+      {
+        "ref": "#427 AC48",
+        "id": "#427 AC48.4",
+        "basis": "cf843d4 盲測確認等效必載、禁測、diagnose 暫緩。去除版本和來源識別並將 diagnose 授權設為未知後，三者均 unknown。",
+        "checks": [
+          "blind",
+          "early",
+          "combined"
+        ],
+        "gap": "待實機核對可選及其他類別。"
+      },
+      {
+        "ref": "#427 AC48",
+        "id": "#427 AC48.5",
+        "basis": "cf843d4 事實晚於 cutoff 或義務依據與能力不符不能支持必載。",
+        "checks": [
+          "boundary",
+          "early",
+          "combined"
+        ],
+        "gap": "未遍驗規則版本、跨階段來源。"
+      },
+      {
+        "ref": "#427 AC48",
+        "id": "#427 AC48.6",
+        "basis": "cf843d4 primary 與 alternative 分別只送 guide-a 或 guide-b，兩者均滿足同一等效組。",
+        "checks": [
+          "blind",
+          "combined"
+        ],
+        "gap": "待雙端零匹配與等效替代。"
+      },
+      {
+        "ref": "#427 AC49",
+        "id": "#427 AC49.1",
+        "basis": "cf843d4 選前兩候選版本皆 null，識別固定為 runtime、scope、name 的摘要。刪選或改實送後仍保留原義務。",
+        "checks": [
+          "blind",
+          "combined"
+        ],
+        "gap": "待實機固定輸入對照。"
+      },
+      {
+        "ref": "#427 AC49",
+        "id": "#427 AC49.2",
+        "basis": "cf843d4 omit 在選擇結果中刪除唯一必載 implementation，階段關閉後判 missed。等效組只選一個仍滿足。",
+        "checks": [
+          "combined"
+        ],
+        "gap": "待本端自訂唯一必載刪選及實機回執。"
+      },
+      {
+        "ref": "#427 AC49",
+        "id": "#427 AC49.4",
+        "basis": "cf843d4 未送 diagnose 合理暫緩，提前送仍 wrong_load。僅複製計畫改 required 而 sql 未確認時為 unknown。",
+        "checks": [
+          "blind",
+          "early",
+          "combined"
+        ],
+        "gap": "待跨階段晚補載不抵銷早期誤載的實機時序。"
+      },
+      {
+        "ref": "#427 AC49",
+        "id": "#427 AC49.5",
+        "basis": "cf843d4 缺事實、未確認、逾時點或重複候選均 unknown。AC36.1 刪選後未讀 b，兩種預算均先凍結後選讀。",
+        "checks": [
+          "boundary",
+          "combined"
+        ],
+        "gap": "待實機跨端探索及存取邊界。"
+      },
+      {
+        "ref": "#427 AC50",
+        "id": "#427 AC50.1",
+        "basis": "cf843d4 盲測對照 fixture 正文摘要、實送區塊全文、row.sources 及唯一 skill_plan 渲染摘要，區分邏輯來源與實送版本。",
+        "checks": [
+          "blind",
+          "combined"
+        ],
+        "gap": "待逐 Run、call、角色與階段實機綁定。"
+      },
+      {
+        "ref": "#427 AC50",
+        "id": "#427 AC50.2",
+        "basis": "cf843d4 drop 選中未送，early 完整送達。lookup 合成事件核對授權與起訖時點。",
+        "checks": [
+          "early",
+          "combined"
+        ],
+        "gap": "待部分注入及實際後讀證據。"
+      },
+      {
+        "ref": "#427 AC50",
+        "id": "#427 AC50.3",
+        "basis": "cf843d4 swap 檢出禁測誤載及必載漏載。未送且已確認才計 missed，缺事實不計。",
+        "checks": [
+          "blind",
+          "boundary",
+          "combined"
+        ],
+        "gap": "待實機階段結束證據。"
+      },
+      {
+        "ref": "#427 AC50",
+        "id": "#427 AC50.4",
+        "basis": "cf843d4 缺階段回執或本端渲染釘選缺失、重複均 unknown。衝突亦不計 satisfied 或 missed。",
+        "checks": [
+          "early",
+          "boundary",
+          "combined"
+        ],
+        "gap": "待實機可選未載與缺證對照。"
+      },
+      {
+        "ref": "#427 AC52",
+        "id": "#427 AC52.2",
+        "basis": "cf843d4 共用模擬。N3 平行分工及 B4 中斷接續均通過。",
+        "checks": [
+          "combined"
+        ],
+        "gap": "待 Codex 實機跨階段、交接、續作與換端逐例對帳。"
+      },
+      {
+        "ref": "#427 AC52",
+        "id": "#427 AC52.3",
+        "basis": "cf843d4 共用模擬。五案盲測核對等效擇一、合理暫緩及移除來源識別後的缺證。",
+        "checks": [
+          "blind",
+          "combined"
+        ],
+        "gap": "待 Codex 實機獨立基準逐案對照。"
+      },
+      {
+        "ref": "#427 AC52",
+        "id": "#427 AC52.4",
+        "basis": "cf843d4 共用模擬。固定輸入 swap 注入禁測得 wrong_load，early 提早送達仍判誤載，原預期保留。",
+        "checks": [
+          "blind",
+          "early",
+          "combined"
+        ],
+        "gap": "待 Codex 實機固定輸入錯載注入與獨立基準。"
+      },
+      {
+        "ref": "#427 AC52",
+        "id": "#427 AC52.5",
+        "basis": "cf843d4 共用模擬。固定輸入 omit 刪選與 drop 未送均保留必載預期並檢出 missed，缺事實維持 unknown。",
+        "checks": [
+          "blind",
+          "boundary",
+          "combined"
+        ],
+        "gap": "待 Codex 實機固定輸入漏載注入與獨立基準。"
+      },
+      {
+        "ref": "#427 AC52",
+        "id": "#427 AC52.8",
+        "basis": "cf843d4 共用模擬。N3 平行分工及 B4 中斷接續均通過。",
+        "checks": [
+          "combined"
+        ],
+        "gap": "待 Claude Code 實機跨階段、交接、續作與換端逐例對帳。"
+      },
+      {
+        "ref": "#427 AC52",
+        "id": "#427 AC52.9",
+        "basis": "cf843d4 共用模擬。五案盲測核對等效擇一、合理暫緩及移除來源識別後的缺證。",
+        "checks": [
+          "blind",
+          "combined"
+        ],
+        "gap": "待 Claude Code 實機獨立基準逐案對照。"
+      },
+      {
+        "ref": "#427 AC52",
+        "id": "#427 AC52.10",
+        "basis": "cf843d4 共用模擬。固定輸入 swap 注入禁測得 wrong_load，early 提早送達仍判誤載，原預期保留。",
+        "checks": [
+          "blind",
+          "early",
+          "combined"
+        ],
+        "gap": "待 Claude Code 實機固定輸入錯載注入與獨立基準。"
+      },
+      {
+        "ref": "#427 AC52",
+        "id": "#427 AC52.11",
+        "basis": "cf843d4 共用模擬。固定輸入 omit 刪選與 drop 未送均保留必載預期並檢出 missed，缺事實維持 unknown。",
+        "checks": [
+          "blind",
+          "boundary",
+          "combined"
+        ],
+        "gap": "待 Claude Code 實機固定輸入漏載注入與獨立基準。"
+      }
+    ]
   }
 }

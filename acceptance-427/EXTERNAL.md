@@ -1,3 +1,43 @@
+# cf843d4 語意架構整合交接（本段優先）
+
+**尚不可交付，新增完整 AC 0。** Run `20261226T132511436Z-44053da1d6bda06c473648da2efd84db`，候選 `cf843d45bfc73b1fe60ca70fa303f425eda96a0c`，tree `03e2e2fdaed61875a2a04a439db90434efd7fd42`。以下未註票號均屬 #427。舊四 Run 取證結束，不重開舊 Run 或舊 Solo。AC48 依新架構驗證，不沿用舊補丁的結論。
+
+**先請外層取得限範圍追加獨審授權。** 6b3d8b5 二審 2/2 為 changes_requested，B4 隔離成員失敗或取消留下越界草稿後無法重做。修後未審，未獲授權不得再派。範圍限 `git diff 6b3d8b5..cf843d4 -- src test` 涉及的重試與整合隔離（AC55、58）、本端正文讀取及義務驗真（AC36.1、46、48–50、52）和對應回歸。沿用同一 Team 回交。
+
+## 四表與預標
+
+下表數字為唯一 ref／子案。路徑相對於 `acceptance-427/`。各層依 ref 和子案 ID 對照，跨層不加總。歷史 rows 的通過／未過／未知為 68／3／29，子案 395／3／205，均非本版判定。同期 `intentCombined` 尚待回執。
+
+| 分表 | rows 與 intentDelta（86e5f2d）各 | intentFixes（6b3d8b5） | intentFollowup（eea37ac） | 原預標目錄 |
+|---|---:|---:|---:|---|
+| install.json | 34／216 | 12／52 | — | host/install/ |
+| selection.json | 30／164 | 10／38 | 8／26 | host/workflow/ |
+| skills.json | 14／98 | 11／35 | 7／22 | host/skills/ |
+| recovery.json | 22／125 | 8／22 | 6／19 | host/recovery/ |
+| 合計 | 100／603 | 41／147 | 21／67 | 每組 inputs.json、labels.json |
+
+## 整合觀測（回執 ac98a41c）
+
+e16bd89 更新盲測後由 59/64 至 63/64。合成計畫把未確認 sql 的 diagnose 改成 required，early（:704）誤判 satisfied，缺事實且未送則誤判 missed。cf843d4 的 `src/skill-assessment.ts` 核對本端候選唯一性、授權、身份及截止前唯一已確認事實與義務依據。兩個反例均為 unknown，原 deferred 提早送仍為 wrong_load。
+
+Darwin arm64、Node 22.23.4、TS 7.0.2、Biome 2.6.3、Vitest 4.1.12，離線 Vite 8.4.1／rolldown 1.3.4 代替 8.4.2／1.4.0，模擬 invoker。`npm run typecheck` 含 plugin、`npm run lint` 均 exit 0，lint 681 檔、3 既有警告。定向命令如下。
+
+```sh
+pnpm exec vitest run test/intent-*.test.ts test/lyceum-skill-intent.test.ts test/lyceum-skill-launch.test.ts test/review-submit.test.ts test/skill-assessment.test.ts test/eval-context.test.ts test/readonly-wake.test.ts test/instances-e2e-final.test.ts test/runtime-skills.test.ts --reporter=verbose
+```
+
+預設時限單次 51.37 秒，exit 0，20 檔 485 過、0 敗、0 跳。含盲測 64 案（early 末案 581 ms、N3 labels/icons 2067 ms，保留首審兩次逾時）、B4 中斷 8 案與 Solo 1 案、AC36.1 先凍結再選讀 257 ms。其後僅補兩個測試 fixture 的 TS 非空斷言，重跑 skill-assessment 48/48、兩檔 lint 過，不疊計。額外 `pnpm exec tsc --ignoreConfig --noEmit --module NodeNext --target ES2022 --strict --skipLibCheck --types node test/skill-assessment.test.ts` exit 1，既有第 239 行 `row.incomplete = true`，專案 tsconfig 未含 test。
+
+## 外層仍需回交的差額
+
+1. **全表回歸及 AC55、#433 AC2–3**　在允許本機 IPC 的隔離環境核對上述 tree，依鎖檔安裝，分錄 `npm run typecheck`、`npm run lint`、`npm test` 的退出碼、失敗與跳過。c5c9fa7 先缺 tsx，補 4.23.15 後 `node_modules/.bin/tsx --version` 因 IPC EPERM 退出，未再跑。外層確認版本可啟動後核對 `pnpm exec vitest run test/solo-commit-block.test.ts --reporter=verbose` 五個 CLI 案，另一直呼 runTeam 案勿重計。
+2. **AC15–18、35–36**　62a55e9 通過白名單後仍缺 web/dist/start.js，exit 1。執行 `npm run build`、`pnpm --dir web install --frozen-lockfile`、`pnpm --dir web build`、`npm run check:pack`，留同版實包 SHA256、安裝清單及入口回執。另用隔離副本分別缺少 scripts/intent-source.mjs、scripts/intent-scope.mjs，核實拒絕及原安裝保留。正式 npm 另獲授權才驗。
+3. **AC21、51–52、56–57、61、#430 AC3、#434 AC1–4**　在 worker 外以同包 Skill 的 `scripts/query.mjs tasks --run <id>`、`context --run <id>`、`tasks --window 10` 與 `scripts/status.mjs show --run <id>` 對照自然語言查詢、Web 畫面及事件。核實唯讀、無派工或新增模型呼叫，分列送達、後讀及 opaque。用量按實際事件去重，涵蓋監控、Lead、成員、審查、重試與重工。無可比基準或原始用量保留未知，不推論節省或快取命中。
+4. **AC1–5、35–52、53–62 及四表其餘未滿足子案**　新 Data 獲授權後沿用上表四組輸入與獨立預標，依下文起點及情境限制執行。舊 target、tgzSHA256 僅供追溯，另綁本版實讀來源與實包摘要。Codex、Claude Code 各測 Solo、Team，自然觸發、平行、續作及雙向切回按原案分錄。AC35/43 不繞過工具觀測限制。AC55 補原版 128 KiB 超限恢復，核對草稿、Checkpoint、原實例及未重派或重放的事件，隔離工具結果不得替代。
+5. **TIMEOUT（不增分母）**　用 recovery 的 timeout 專用環境核實同包 `max_rounds`、`wake_timeout_sec` 兩項 0 實際生效，對照正值停止、手動取消與同 ID 恢復、額度切換及獨立 verify。不得中斷在途工作。逐案回交去識別化版本、命令結果與缺口。
+
+---
+
 # 外層回執與待授權差額
 
 **93e2327 → 0432cd7**　原四 Run 取證全部結束。僅 #427 AC5.4、5.10 由未知轉通過，來源 991ba4b，新增完整 AC 0。仍有 32 項、208 子案未過。雙端新 Data 待另行授權，缺口與預標位置見下。此次不要求重跑、補索舊紀錄或啟動新案。

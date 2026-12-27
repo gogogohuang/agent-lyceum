@@ -5516,5 +5516,211 @@
         "gap": "缺同版實包 resume 回執與 status 原 ID 比對。"
       }
     ]
+  },
+  "intentCombined": {
+    "revision": "cf843d4",
+    "base": "eea37ac",
+    "checks": [
+      {
+        "id": "delta",
+        "command": "git diff e16bd89..cf843d4 -- src test",
+        "result": "eea37ac 至 e16bd89 的 src/test 僅同步 test/intent-blind.test.ts。其後改 src/skill-assessment.ts 與 test/skill-assessment.test.ts。",
+        "environment": "隔離樹 c911843 與 cf843d4 同樹，靜態比對。"
+      },
+      {
+        "id": "blind",
+        "command": "test/intent-blind.test.ts（修前回執未列完整命令）",
+        "result": "接續 eea37ac 較廣測試 239 過 5 敗。e16bd89 同步盲測後 59/64 → 63/64，:704 early 合成必載誤判 satisfied，另有缺事實未送誤判 missed。兩者於 cf843d4 改判 unknown。",
+        "environment": "ac98a41c 交接，Darwin arm64 Node 22.23.4 TS 7.0.2 Biome 2.6.3 Vitest 4.1.12，離線 Vite 8.4.1/rolldown 1.3.4 代 8.4.2/1.4.0，模擬 invoker。"
+      },
+      {
+        "id": "combined",
+        "command": "pnpm exec vitest run test/intent-*.test.ts test/lyceum-skill-intent.test.ts test/lyceum-skill-launch.test.ts test/review-submit.test.ts test/skill-assessment.test.ts test/eval-context.test.ts test/readonly-wake.test.ts test/instances-e2e-final.test.ts test/runtime-skills.test.ts --reporter=verbose",
+        "result": "cf843d4 產品碼，兩處測試 fixture 非空斷言補入前。預設時限單次 51.37s exit 0，20 檔 485 過 0 敗 0 跳。含盲測 64/64（early 581ms）、N3 labels/icons 2067ms（首審兩次逾時保留）、B4 中斷 8 與 Solo 1、AC36.1 先凍結後選讀 257ms。共用結果只計一次。6b3d8b5 B4 獨審 2/2 changes_requested，修後未審。待完整回歸、同版實包、四組雙 Host。",
+        "environment": "ac98a41c 交接，Darwin arm64 Node 22.23.4 TS 7.0.2 Biome 2.6.3 Vitest 4.1.12，離線 Vite 8.4.1/rolldown 1.3.4 代 8.4.2/1.4.0，模擬 invoker。"
+      },
+      {
+        "id": "fixture",
+        "command": "test/skill-assessment.test.ts 與兩檔 lint（回執未列完整命令）",
+        "result": "cf843d4 補兩處測試 fixture TS 非空斷言後，重跑 48/48，兩檔 lint 通過，不與 485 相加。",
+        "environment": "ac98a41c 交接，Darwin arm64 Node 22.23.4 TS 7.0.2 Biome 2.6.3 Vitest 4.1.12，離線 Vite 8.4.1/rolldown 1.3.4 代 8.4.2/1.4.0，模擬 invoker。"
+      },
+      {
+        "id": "types",
+        "command": "npm run typecheck",
+        "result": "cf843d4 交接含 plugin，exit 0。專案 tsconfig 未含 test。",
+        "environment": "ac98a41c 交接，Darwin arm64 Node 22.23.4 TS 7.0.2 Biome 2.6.3 Vitest 4.1.12，離線 Vite 8.4.1/rolldown 1.3.4 代 8.4.2/1.4.0，模擬 invoker。"
+      },
+      {
+        "id": "lint",
+        "command": "npm run lint",
+        "result": "cf843d4 交接 exit 0，681 檔，3 既有警告。",
+        "environment": "ac98a41c 交接，Darwin arm64 Node 22.23.4 TS 7.0.2 Biome 2.6.3 Vitest 4.1.12，離線 Vite 8.4.1/rolldown 1.3.4 代 8.4.2/1.4.0，模擬 invoker。"
+      },
+      {
+        "id": "strict",
+        "command": "pnpm exec tsc --ignoreConfig --noEmit --module NodeNext --target ES2022 --strict --skipLibCheck --types node test/skill-assessment.test.ts",
+        "result": "cf843d4 額外單檔檢查 exit 1，既有 :239 row.incomplete = true。",
+        "environment": "ac98a41c 交接，Darwin arm64 Node 22.23.4 TS 7.0.2 Biome 2.6.3 Vitest 4.1.12，離線 Vite 8.4.1/rolldown 1.3.4 代 8.4.2/1.4.0，模擬 invoker。"
+      }
+    ],
+    "cases": [
+      {
+        "ref": "#427 AC54",
+        "id": "#427 AC54.5",
+        "basis": "cf843d4 test/intent-integration.test.ts B4 合併重驗，整合事件列允許檔案，主樹未見 coverage/x.json。",
+        "checks": [
+          "combined"
+        ],
+        "gap": "缺同版 Checkpoint、Git 與驗證索引完整對帳。"
+      },
+      {
+        "ref": "#427 AC55",
+        "id": "#427 AC55.1",
+        "basis": "cf843d4 test/intent-integration.test.ts B4 合併重驗，兩次 resume 仍由原實例在同一目錄讀回草稿。",
+        "checks": [
+          "combined"
+        ],
+        "gap": "未證輪替前後 Session 關聯。"
+      },
+      {
+        "ref": "#427 AC55",
+        "id": "#427 AC55.3",
+        "basis": "cf843d4 test/intent-integration.test.ts B4 合併重驗，Solo 失敗輸出越界仍遭拒絕，僅呼叫一次。",
+        "checks": [
+          "combined"
+        ],
+        "gap": "缺恢復後跨實例與失效授權實機反例。"
+      },
+      {
+        "ref": "#427 AC55",
+        "id": "#427 AC55.4",
+        "basis": "cf843d4 test/intent-integration.test.ts B4 合併重驗，取消或失敗後可清理草稿再整合，同伴僅執行一次。未確認逾時三輪只呼叫一次且無整合。",
+        "checks": [
+          "combined"
+        ],
+        "gap": "未證實際外部操作無重放，原版 128 KiB 恢復及 IPC 受阻的五個 Solo CLI 案仍缺。"
+      },
+      {
+        "ref": "#427 AC55",
+        "id": "#427 AC55.6",
+        "basis": "cf843d4 test/intent-integration.test.ts B4 合併重驗，平行同伴僅整合一次。另案殘留越界檔時阻擋與通知各一次。",
+        "checks": [
+          "combined"
+        ],
+        "gap": "缺平行寫入時實際交接版本、阻擋原因對帳。"
+      },
+      {
+        "ref": "#427 AC57",
+        "id": "#427 AC57.2",
+        "basis": "cf843d4 test/intent-custom.test.ts 先凍結後選讀，低預算讀兩份僅送一份。test/intent-blind.test.ts 原 deferred 的 diagnose 提早送仍為 wrong_load，合成改 required 不能憑送達判 satisfied。",
+        "checks": [
+          "delta",
+          "blind",
+          "combined"
+        ],
+        "gap": "缺輪替前後真實送達、後讀、重載及失效 Skill 殘留對照。"
+      },
+      {
+        "ref": "#427 AC57",
+        "id": "#427 AC57.3",
+        "basis": "cf843d4 test/intent-integration.test.ts B4 合併重驗，分別核原成員重試、同伴執行及回覆次數，未清理即使回報成功仍 blocked。",
+        "checks": [
+          "combined"
+        ],
+        "gap": "缺實機逐 AC 對照最終 diff、交接遺漏與重工。"
+      },
+      {
+        "ref": "#427 AC57",
+        "id": "#427 AC57.5",
+        "basis": "cf843d4 src/skill-assessment.ts 對本端必載核唯一候選、授權、來源識別、唯一已確認事實、截止與義務依據。test/skill-assessment.test.ts 已關閉且未送時，事實恰在截止為 missed，缺失、未確認、晚於截止或候選重複均 unknown。",
+        "checks": [
+          "delta",
+          "blind",
+          "combined",
+          "fixture",
+          "types",
+          "lint",
+          "strict"
+        ],
+        "gap": "未驗實機按事件去重的分母、覆蓋率與原因。專案檢查不涵蓋單檔 TS 失敗。"
+      },
+      {
+        "ref": "#427 AC58",
+        "id": "#427 AC58.2",
+        "basis": "cf843d4 test/intent-integration.test.ts B4 合併重驗，同角色平行重試未重派同伴。test/intent-blind.test.ts N3 labels/icons 另核平行任務隔離。",
+        "checks": [
+          "combined"
+        ],
+        "gap": "Codex 缺實機階段轉換、單一實例輪替與新舊 Session 關聯。"
+      },
+      {
+        "ref": "#427 AC58",
+        "id": "#427 AC58.3",
+        "basis": "cf843d4 test/intent-integration.test.ts B4 合併重驗，平行取消後原 runDir 續作，清理草稿後整合 Makefile 與 src/result.ts。",
+        "checks": [
+          "combined"
+        ],
+        "gap": "Codex 缺雙向切換再切回、原 Run 重啟及交接版本實測。"
+      },
+      {
+        "ref": "#427 AC58",
+        "id": "#427 AC58.4",
+        "basis": "cf843d4 test/intent-integration.test.ts B4 合併重驗，可確認無外部效果的平行逾時可重試，未確認者拒絕重放。",
+        "checks": [
+          "combined"
+        ],
+        "gap": "Codex 缺用量缺測、壓縮與交接損毀時的輪替及恢復決策。"
+      },
+      {
+        "ref": "#427 AC58",
+        "id": "#427 AC58.5",
+        "basis": "cf843d4 test/intent-blind.test.ts 未確認 sql 的 diagnose 被合成改為必載時為 unknown，原暫緩提前送為 wrong_load。",
+        "checks": [
+          "delta",
+          "blind",
+          "combined"
+        ],
+        "gap": "Codex 缺失效 Skill、遺漏限制及重複工作的完整注入辨識。"
+      },
+      {
+        "ref": "#427 AC58",
+        "id": "#427 AC58.8",
+        "basis": "cf843d4 test/intent-integration.test.ts B4 合併重驗，同角色平行重試未重派同伴。test/intent-blind.test.ts N3 labels/icons 另核平行任務隔離。",
+        "checks": [
+          "combined"
+        ],
+        "gap": "Claude Code 缺實機階段轉換、單一實例輪替與新舊 Session 關聯。"
+      },
+      {
+        "ref": "#427 AC58",
+        "id": "#427 AC58.9",
+        "basis": "cf843d4 test/intent-integration.test.ts B4 合併重驗，平行取消後原 runDir 續作，清理草稿後整合 Makefile 與 src/result.ts。",
+        "checks": [
+          "combined"
+        ],
+        "gap": "Claude Code 缺雙向切換再切回、原 Run 重啟及交接版本實測。"
+      },
+      {
+        "ref": "#427 AC58",
+        "id": "#427 AC58.10",
+        "basis": "cf843d4 test/intent-integration.test.ts B4 合併重驗，可確認無外部效果的平行逾時可重試，未確認者拒絕重放。",
+        "checks": [
+          "combined"
+        ],
+        "gap": "Claude Code 缺用量缺測、壓縮與交接損毀時的輪替及恢復決策。"
+      },
+      {
+        "ref": "#427 AC58",
+        "id": "#427 AC58.11",
+        "basis": "cf843d4 test/intent-blind.test.ts 未確認 sql 的 diagnose 被合成改為必載時為 unknown，原暫緩提前送為 wrong_load。",
+        "checks": [
+          "delta",
+          "blind",
+          "combined"
+        ],
+        "gap": "Claude Code 缺失效 Skill、遺漏限制及重複工作的完整注入辨識。"
+      }
+    ]
   }
 }
