@@ -572,6 +572,7 @@ export function finishAttempt(runDir: string, attemptId: string, status: Exclude
   const rec = { ...loadAttempt(runDir, attemptId), status, finished_at: new Date().toISOString(), ...extra };
   if (status !== "failed") delete rec.timeout_pending;
   saveAttempt(runDir, rec);
+  if (status === "output_ready") fault("attempt:ready");
   return rec;
 }
 
@@ -673,7 +674,9 @@ export function validMailAttempt(value: unknown, name: string): value is Attempt
 /** Leave unrelated attempts alone. Reject ambiguous owned evidence before any recovery write. */
 function recoveryAttempts(runDir: string, claims: ClaimRecord[]): AttemptRecord[] {
   const dir = path.join(mailDir(runDir), "attempts");
-  if (!fs.existsSync(dir)) return [];
+  const directory = fs.lstatSync(dir, { throwIfNoEntry: false });
+  if (!directory) return [];
+  if (!directory.isDirectory()) throw new Error("Invalid recovery attempt directory. Preserve evidence and do not replay.");
   const agents = new Map(claims.map(c => [c.id, c.agent] as const));
   return fs.readdirSync(dir).filter(name => name.endsWith(".json")).sort().flatMap(name => {
     // Establish possible ownership from the filename, independently of last-key-wins JSON parsing.
@@ -693,8 +696,34 @@ function recoveryAttempts(runDir: string, claims: ClaimRecord[]): AttemptRecord[
     }
     // Check every owned status before selecting interrupted work, including historical failures.
     if (!validMailAttempt(a, name) || agents.get(a.claim_id) !== a.agent) throw invalid;
-    return a.status === "started" ? [a] : [];
+    return [a];
   });
+}
+
+/** A successful wake saves its attempt before its claim. Plan completion of that
+ * interrupted write, without consuming mail or retrying an ambiguous result. */
+function readyTransitions(runDir: string, claims: ClaimRecord[], attempts: AttemptRecord[]): Set<string> {
+  const pending = new Set<string>();
+  const open = new Map(claims.filter(c => c.status === "claimed").map(c => [c.id, c]));
+  const invalid = new Error("Invalid recovery attempt for ready output. Preserve evidence and do not replay.");
+  for (const a of attempts) {
+    if (a.status !== "output_ready") continue;
+    const c = open.get(a.claim_id);
+    if (!c) continue;
+    // A later attempt, unfinished sibling, or competing owner of the same
+    // outbox makes the success ambiguous. Compare numeric attempt ordinals.
+    if ("error" in a || "parked" in a || a.timeout_pending || !c.files.length ||
+        ("effect_scope" in a && a.effect_scope !== "local" && a.effect_scope !== "unconfirmed" && a.effect_scope !== "no-external-effects") ||
+        nextAttemptNumber(runDir, c.id) !== a.n + 1 ||
+        attempts.some(other => other !== a && (
+          (other.claim_id === c.id && (other.n >= a.n || other.status !== "failed" || other.timeout_pending)) ||
+          (other.agent === a.agent && other.status === "started"))) ||
+        claims.some(other => other !== c && other.agent === c.agent &&
+          (other.status === "claimed" || other.status === "output_ready")) ||
+        inspectParking(runDir, undefined, a.id).parked.size) throw invalid;
+    pending.add(c.id);
+  }
+  return pending;
 }
 
 interface RecoveryOptions {
@@ -801,12 +830,21 @@ export function recoverRunMail(runDir: string, opts: RecoveryOptions = {}): Reco
   // Complete the evidence scan before resolving any outbox. Check all destinations
   // before the first rename, attempt completion or claim transition.
   const attempts = recoveryAttempts(runDir, claims);
-  const pending = checkedBatchFiles(runDir, claims.filter(c => c.status === "committed" || c.status === "output_ready"), opts.inboxRoot);
-  const plans = attempts.map(a => {
+  const transitions = readyTransitions(runDir, claims, attempts);
+  const pending = checkedBatchFiles(runDir, claims.filter(c => c.status === "committed" || c.status === "output_ready" || transitions.has(c.id)), opts.inboxRoot);
+  const plans = attempts.filter(a => a.status === "started").map(a => {
     const outbox = opts.outboxOf?.(a.agent);
     const { parked } = inspectParking(runDir, outbox, a.id);
     return { a, outbox, existing: [...parked].sort() };
   });
+  // All inputs and parking destinations passed preflight. Persist each missing
+  // transition before routing so another crash resumes from the same ready set.
+  for (const c of claims) {
+    if (!transitions.has(c.id)) continue;
+    c.status = "output_ready";
+    saveClaim(runDir, c);
+    fault("recovery:ready");
+  }
   for (const { a, outbox, existing } of plans) {
     const parked = outbox === undefined ? existing : parkOutbox(runDir, outbox, a.id);
     const done = finishAttempt(runDir, a.id, "failed", { error: "interrupted", parked, ...(existing.length ? { already_parked: existing } : {}) });
