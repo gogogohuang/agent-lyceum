@@ -416,5 +416,12 @@ export function reconcileLocalTimeout(token: string, run: RunState, project: Res
     // A fresh route or a validated intent with no file uses normal delivery.
     deliverOnce(project, journal, source, request);
   }
-  commitClaim(runDir, retirement ?? claimMessages(runDir, project.lead, [initial]).id);
+  const route = journal.get(source, project.lead);
+  if (!route?.delivered) throw new Error("Missing verification delivery. Do not replay.");
+  const { msg_id: id, created, file } = route;
+  const { from, to, type, subject } = request;
+  const body = serialize({ id, from, to, thread: id, type, subject, created,
+    ...(project.run?.layout === "run" ? { run_id: project.run.id } : {}) }, request.body);
+  commitClaim(runDir, retirement ?? claimMessages(runDir, project.lead, [initial]).id,
+    project.paths.inboxRoot, { source, to, id, file, created, body });
 }

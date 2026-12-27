@@ -1,3 +1,7 @@
+import { parseSlotName } from "./instances.js";
+import { readMessageNoFollow } from "./mailbox.js";
+import { NAME_RE } from "./paths.js";
+import { checkRetirement } from "./retirement.js";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -48,6 +52,7 @@ export interface Ownership {
 export class RouteJournal {
   private readonly file: string;
   private readonly entries = new Map<string, JournalEntry>();
+  private readonly missingIntents = new Set<string>();
   private readonly byMsg = new Map<string, JournalEntry>();
   private readonly byFileName = new Map<string, JournalEntry>();
   private readonly assigns = new Map<string, { slot: string; file: string; role: string }>();
@@ -83,6 +88,7 @@ export class RouteJournal {
         } else if (j.t === "delivered") {
           const e = this.entries.get(key);
           if (e) e.delivered = true;
+          else this.missingIntents.add(key);
         } else if (j.t === "assign" && typeof j.msg_id === "string" && typeof j.slot === "string") {
           this.assigns.set(j.msg_id, { slot: j.slot, file: String(j.file), role: String(j.role) });
         }
@@ -103,7 +109,10 @@ export class RouteJournal {
   }
 
   get(source: string, to: string): JournalEntry | undefined {
-    return this.entries.get(`${source}\u0000${to}`);
+    const key = `${source}\u0000${to}`;
+    // A later intent cannot establish what was already delivered. Leave other routes usable.
+    if (this.missingIntents.has(key)) throw new Error("Inconsistent route journal: delivered without intent. Do not replay.");
+    return this.entries.get(key);
   }
 
   private append(obj: Record<string, unknown>): void {
@@ -111,6 +120,7 @@ export class RouteJournal {
   }
 
   intent(e: Omit<JournalEntry, "delivered" | "seq">): JournalEntry {
+    this.get(e.source, e.to); // Check for an unmatched delivery before appending.
     this.append({ t: "intent", ...e });
     return this.index({ ...e, delivered: false });
   }
@@ -147,9 +157,10 @@ export class RouteJournal {
   }
 
   delivered(source: string, to: string): void {
+    const e = this.get(source, to);
+    if (!e) throw new Error("Inconsistent route journal: delivered without intent. Do not replay.");
     this.append({ t: "delivered", source, to });
-    const e = this.entries.get(`${source}\u0000${to}`);
-    if (e) e.delivered = true;
+    e.delivered = true;
   }
 }
 
@@ -178,6 +189,7 @@ export interface ClaimRecord {
   message_ids: string[];
   files: string[];
   status: ClaimStatus;
+  retirement?: { source: string; to: string; id: string; file: string; created: string; body: string };
   created: string;
   /** Set when the wake must not edit the repo. Absent on older claims, which are not read-only. */
   read_only?: true;
@@ -375,13 +387,54 @@ function moveToRead(file: string): boolean {
   return true;
 }
 
+/** Validate the entire batch before moving anything, including a partially completed commit. */
+function checkedClaimFiles(runDir: string, c: ClaimRecord, inboxRoot = path.join(mailDir(runDir), "inbox")): string[] {
+  const invalid = new Error("Inconsistent claim mail. Preserve evidence and do not replay.");
+  if (!NAME_RE.test(c.agent) || new Set(c.files).size !== c.files.length ||
+      new Set(c.message_ids).size !== c.message_ids.length) throw invalid;
+  const local = inboxRoot === path.join(mailDir(runDir), "inbox");
+  const dir = path.join(inboxRoot, c.agent);
+  const pending: string[] = [];
+  let journal: RouteJournal | undefined;
+  for (const [i, file] of c.files.entries()) {
+    const id = c.message_ids[i];
+    const name = path.basename(file);
+    if (!id || !name.endsWith(".md") || name.startsWith(".") || file !== path.join(dir, name)) throw invalid;
+    assertRealChain(local ? runDir : inboxRoot, dir, "Claim inbox");
+    const dest = checkedReadDestination(file);
+    const current = dest ? file : path.join(dir, "read", name);
+    if (!dest) {
+      if (c.status !== "committed") throw invalid;
+      assertRealChain(dir, path.dirname(current), "Claim read mail");
+    }
+    const st = fs.lstatSync(current, { throwIfNoEntry: false });
+    if (!st?.isFile() || st.nlink !== 1) throw invalid;
+    const { meta } = readMessageNoFollow(current);
+    if (meta.id !== id || meta.run_id !== (local ? path.basename(runDir) : undefined)) throw invalid;
+    // Held mail retains its original role address when assigned to another instance.
+    if (meta.to !== c.agent) {
+      journal ??= new RouteJournal(runDir);
+      const assignment = journal.assigned(id);
+      const entry = journal.byFile(name);
+      if (!entry?.held || !entry.delivered || entry.msg_id !== id || entry.to !== meta.to ||
+          parseSlotName(c.agent)?.role !== meta.to || assignment?.slot !== c.agent ||
+          assignment.file !== name || assignment.role !== meta.to) throw invalid;
+    }
+    if (dest) pending.push(file);
+  }
+  if (pending.length) checkRetirement(runDir, c);
+  return pending;
+}
+
 /** Mark the claim committed, then move its input to `read/`. Safe to repeat after a crash. */
-export function commitClaim(runDir: string, claimId: string): void {
+export function commitClaim(runDir: string, claimId: string, inboxRoot?: string, retirement?: ClaimRecord["retirement"]): void {
   const c = loadClaim(runDir, claimId);
-  for (const file of c.files) checkedReadDestination(file);
-  if (c.status !== "committed") saveClaim(runDir, { ...c, status: "committed" });
+  if (!validMailClaim(c, claimId + ".json")) throw new Error("Invalid recovery claim. Preserve evidence and do not replay.");
+  if (retirement) c.retirement = retirement;
+  const pending = checkedClaimFiles(runDir, c, inboxRoot);
+  if (c.status !== "committed" || retirement) saveClaim(runDir, { ...c, status: "committed" });
   fault("claim:marked");
-  for (const f of c.files) {
+  for (const f of pending) {
     moveToRead(f);
     fault("claim:moved");
   }
@@ -627,14 +680,15 @@ function recoveryClaims(runDir: string, unreadable?: (name: string) => void): Cl
 }
 
 /** Bring a run's claims back to a consistent state. Call before waking anyone on resume. */
-export function recoverRunMail(runDir: string, opts: { outboxOf?: (agent: string) => string; onUnreadableClaim?: (name: string) => void } = {}): RecoveryReport {
+export function recoverRunMail(runDir: string, opts: { inboxRoot?: string; outboxOf?: (agent: string) => string; onUnreadableClaim?: (name: string) => void } = {}): RecoveryReport {
   const claims = recoveryClaims(runDir, opts.onUnreadableClaim);
   const report: RecoveryReport = { finalized: [], abandoned: [], ready: [], interrupted: [] };
   // Complete the evidence scan before resolving any outbox. Check all destinations
   // before the first rename, attempt completion or claim transition.
   const attempts = recoveryAttempts(runDir, claims);
+  const pending = new Map<ClaimRecord, string[]>();
   for (const c of claims) {
-    if (c.status === "committed") for (const file of c.files) checkedReadDestination(file);
+    if (c.status === "committed") pending.set(c, checkedClaimFiles(runDir, c, opts.inboxRoot));
   }
   const plans = attempts.map(a => {
     const outbox = opts.outboxOf?.(a.agent);
@@ -649,7 +703,7 @@ export function recoverRunMail(runDir: string, opts: { outboxOf?: (agent: string
   for (const c of claims) {
     if (c.status === "committed") {
       let moved = false;
-      for (const f of c.files) moved = moveToRead(f) || moved;
+      for (const f of pending.get(c) ?? []) moved = moveToRead(f) || moved;
       if (moved) report.finalized.push(c.id);
     } else if (c.status === "claimed") {
       saveClaim(runDir, { ...c, status: "abandoned" });

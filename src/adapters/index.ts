@@ -1,3 +1,5 @@
+import { reviewerLocation, ReviewerLocationError } from "./reviewer-location.js";
+import { privateDirectory } from "./temporary-lifecycle.js";
 import { reviewScratch } from "./review-scratch.js";
 import { isolatedWake } from "./isolated.js";
 import { resetTime } from "../quota-resume.js";
@@ -38,7 +40,7 @@ function sanitizeFailure(input: WakeInput, result: WakeResult, label: string) {
 
 // Use only a directory already writable by this invocation. A read-only
 // reviewer owns its per-wake scratch cwd, never the checkout under review.
-function invocationTemp(input: WakeInput, inv: Invocation): (() => void) | undefined {
+function invocationTemp(input: WakeInput, inv: Invocation): ReturnType<typeof privateDirectory> | undefined {
   if (inv.cmd !== "claude" && !(inv.cmd === "codex" && !input.policy && !input.classifyOnly)) return;
   // Leave coordination and Solo policy overrides unchanged. Neither may allocate a Team reviewer directory.
   if (input.policy && (input.agent.name === input.project.lead || input.project.solo)) return;
@@ -52,24 +54,10 @@ function invocationTemp(input: WakeInput, inv: Invocation): (() => void) | undef
     || !isInside(fs.realpathSync(root), cwd) || policy.deny.some(d => isInside(canonicalPath(d), cwd))) {
     throw new Error("No authorized runtime temporary directory");
   }
-  const temp = privateDirectory(cwd, ".lyceum-tmp-");
+  const temp = privateDirectory(input, cwd, ".lyceum-tmp-");
   const dir = temp.dir;
   inv.env = { ...inv.env, TMPDIR: dir, TEMP: dir, TMP: dir, CLAUDE_CODE_TMPDIR: dir };
-  return temp.close;
-}
-
-function privateDirectory(parent: string, prefix: string) {
-  const dir = fs.mkdtempSync(path.join(parent, prefix));
-  const owner = fs.lstatSync(dir);
-  const close = () => {
-    const current = fs.lstatSync(dir, { throwIfNoEntry: false });
-    if (!current) return;
-    if (!current.isDirectory() || current.dev !== owner.dev || current.ino !== owner.ino || fs.realpathSync(dir) !== dir) {
-      throw new Error("Temporary directory changed during invocation");
-    }
-    fs.rmSync(dir, { recursive: true });
-  };
-  return { dir, close };
+  return temp;
 }
 
 export const realInvoker: Invoker = async (input) => {
@@ -91,11 +79,13 @@ export const realInvoker: Invoker = async (input) => {
     else if (inv?.transientFile) fs.rmSync(inv.transientFile, { force: true });
   };
   try {
+    const reviewerParent = reviewerLocation(input);
     scoped = reviewScratch(input);
     // Keep runtime control files outside child scratch without changing policy or ship paths.
     if (input.agent.runtime === "claude-code" || input.agent.runtime === "codex") {
       fs.mkdirSync(input.workDir, { recursive: true });
-      files = privateDirectory(fs.realpathSync(input.workDir), ".invocation-");
+      if (reviewerParent) reviewerLocation(input, reviewerParent);
+      files = privateDirectory(input, reviewerParent ?? fs.realpathSync(input.workDir), ".invocation-");
       inv = input.agent.runtime === "claude-code"
         ? buildClaudeInvocation(input, scoped?.dir, files.dir)
         : buildCodexInvocation(input, scoped?.dir, files.dir);
@@ -104,28 +94,27 @@ export const realInvoker: Invoker = async (input) => {
   } catch (e) {
     try { scoped?.close(); } finally { discardFiles(); }
     // kind "config" stops at once and is not retried with backoff; the same oversized prompt would fail again.
-    if (e instanceof CursorPromptTooLongError) return { ok: false, text: "", exitCode: null, timedOut: false, error: e.message, kind: "config" };
+    if (e instanceof ReviewerLocationError || e instanceof CursorPromptTooLongError) return { ok: false, text: "", exitCode: null, timedOut: false, error: e.message, kind: "config" };
     throw e;
   }
-  let cleanup: (() => void) | undefined;
+  let temp: ReturnType<typeof privateDirectory> | undefined;
   try {
     if (scoped) {
       const dir = scoped.dir;
       inv.env = { ...inv.env, TMPDIR: dir, TEMP: dir, TMP: dir, CLAUDE_CODE_TMPDIR: dir };
-      cleanup = scoped.close;
-    } else cleanup = invocationTemp(input, inv);
+    } else temp = invocationTemp(input, inv);
   } catch {
     discardFiles();
     return { ok: false, text: "", exitCode: null, timedOut: false, error: "Cannot prepare runtime temporary directory", kind: "config" };
   }
   const startedAt = Date.now();
   const result = await runInvocation(inv, {
-    onStarted: scoped?.started,
+    onStarted(pid) { scoped?.started(pid); files?.started(pid); temp?.started(pid); },
     timeoutSec: input.timeoutSec,
     signal: input.signal,
     logDir: input.logDir ?? path.join(input.workDir, "logs"),
   }).finally(() => {
-    try { cleanup?.(); } finally { discardFiles(); }
+    try { scoped?.close(); temp?.close(); } finally { discardFiles(); }
   });
   // `codex exec --json` prints thread totals only. A failed or killed attempt has still grown the thread, so it is read then too.
   if (inv.cmd === "codex" && !input.classifyOnly) {

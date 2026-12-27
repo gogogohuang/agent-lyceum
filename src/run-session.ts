@@ -1,3 +1,4 @@
+import { reapInvocationDirectories } from "./adapters/temporary-lifecycle.js";
 import { semanticSkills } from "./semantic-session.js";
 import {openIntent,type IntentSession} from "./intent-session.js";
 import { reconcileLocalTimeout } from "./timeout-receipt.js";
@@ -475,6 +476,7 @@ export class RunSession {
     let leadSpace: AgentWorkspace | undefined;
     let recut = false;
     if (!resume && plan.fetchFailed) say("  git fetch origin failed or timed out; using the remote refs already in the repo");
+    if (resume) reapInvocationDirectories(project);
     if (concurrent && resume) {
       leadSpace = existingAgentWorkspace(project, runId, project.lead);
       if (!leadSpace) throw new Error(`Run ${runId} has no worktree for ${project.lead} (was it cleared?), so it cannot be resumed.`);
@@ -2587,7 +2589,7 @@ export class RunSession {
     for (const a of batch) {
       const c = claims.get(a.name);
       if (!c) continue;
-      commitClaim(runDir, c.id);
+      commitClaim(runDir, c.id, project.paths.inboxRoot);
       const row = this.intentCalls.get(c.id);
       this.intentCalls.delete(c.id);
       if (row && (a.name === project.lead
@@ -3079,6 +3081,7 @@ export class RunSession {
     const { say, runId, runDir, project, wsMode, log } = this;
     if (this.resume?.end_reason === "waiting") this.deliverAnswers();
     const rec = recoverRunMail(runDir, {
+      inboxRoot: project.paths.inboxRoot,
       outboxOf: (agent) => outboxDir(project, agent),
       onUnreadableClaim: name => log("draft_skip", { path: "mail/claims/" + name, reason: "metadata_unreadable" }),
     });
@@ -3127,7 +3130,7 @@ export class RunSession {
     // Wake-ups that had finished before the crash: their output is routed now, so their input is consumed.
     // Skip append is after commitClaim completes (spec 33 T6): a kill between committed and append leaves a gap.
     for (const c of rec.ready) {
-      commitClaim(runDir, c.id);
+      commitClaim(runDir, c.id, project.paths.inboxRoot);
       emitWakeSkipBestEffort({
         runDir,
         build: () =>

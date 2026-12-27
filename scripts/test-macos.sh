@@ -14,7 +14,7 @@ suites=(
   # File watching through FSEvents
   cli status-watch
   # BSD ps, process groups, signals, credential paths and Git worktrees
-  claude-tmpdir project-lock process-runner parent-watch quota-abort quota-sigterm quota-claude-parse quota-cursor
+  claude-tmpdir temporary-lifecycle review-receipt-cleanup project-lock process-runner parent-watch quota-abort quota-sigterm quota-claude-parse quota-cursor
   git-stuck open-pr worktree worktree-isolation run-reopen verify
 )
 files=()

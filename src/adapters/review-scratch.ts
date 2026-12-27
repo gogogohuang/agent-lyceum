@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { assertRealChain, readRegularFileNoFollow } from "../fs-util.js";
+import { assertRealChain, readRegularFileCappedNoFollow, readRegularFileNoFollow } from "../fs-util.js";
 import { canonicalPath, isInside } from "../paths.js";
 import type { WakeInput } from "./types.js";
 
@@ -71,19 +71,33 @@ export function reviewScratch(input: WakeInput) {
   const dir = fs.mkdtempSync(path.join(base, "attempt-"));
   const id = identity(dir);
   const marker = dir + ".owner";
-  let marked = false;
+  let receipt: { bytes: Buffer; stat: fs.BigIntStats } | undefined;
   return {
     dir,
     started(group: number) {
       try {
-        fs.writeFileSync(marker, JSON.stringify({ dir: path.basename(dir), id, parent: process.pid, group }), { flag: "wx", mode: 0o600 });
-        marked = true;
+        const bytes = Buffer.from(JSON.stringify({ dir: path.basename(dir), id, parent: process.pid, group }));
+        const fd = fs.openSync(marker, "wx", 0o600);
+        try {
+          fs.writeFileSync(fd, bytes);
+          // Capture the file we created, not a later lookup of its name.
+          receipt = { bytes, stat: fs.fstatSync(fd, { bigint: true }) };
+        } finally { fs.closeSync(fd); }
       } catch { /* Missing receipt prevents automatic reclamation after a crash. */ }
     },
     close() {
       if (identity(dir) !== id) throw Error("Review scratch was replaced");
       fs.rmSync(dir, { recursive: true });
-      if (marked) fs.unlinkSync(marker);
+      if (!receipt) return;
+      const { bytes, stat } = receipt;
+      const current = readRegularFileCappedNoFollow(marker, bytes.length, { singleLink: true });
+      if (!current.ok || current.truncated || !current.buf.equals(bytes)) return;
+      try {
+        const now = fs.lstatSync(marker, { bigint: true });
+        if (!now.isFile() || now.nlink !== 1n || now.dev !== stat.dev || now.ino !== stat.ino ||
+            now.birthtimeNs !== stat.birthtimeNs || now.ctimeNs !== stat.ctimeNs || now.size !== stat.size) return;
+      } catch { return; } // Uncertain ownership: leave the receipt alone.
+      fs.unlinkSync(marker);
     },
   };
 }

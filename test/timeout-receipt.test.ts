@@ -821,6 +821,9 @@ it.each([false, true])("AC55.4-042/043 finalizes interrupted retirement exactly 
       expect(log.trimEnd().split("\n").map(line => JSON.parse(line).t)).toEqual(["intent", "delivered"]);
       const request = f.queue().find(m => m.meta.id !== f.original.meta.id)!;
       const requestBytes = readFileSync(request.file);
+      expect(loadClaim(f.runDir, retirement).retirement).toMatchObject({
+        id: request.meta.id, file: basename(request.file), body: requestBytes.toString("utf8"),
+      });
       const first = recoverRunMail(f.runDir);
       expect(first.finalized).toEqual(boundary === "claim:marked" ? [retirement] : []);
       expect(first.abandoned).toEqual([]);
