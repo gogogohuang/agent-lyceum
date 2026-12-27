@@ -1714,11 +1714,16 @@ export class RunSession {
           this.intent.check(claim.id, repoDir, ws, {base,head});
         };
         const startHead = this.intent && !readOnly && !ws ? git(repoDir, ["rev-parse", "HEAD"]) : "";
-        // A blocked member needs its original checkout to correct the diff.
-        // Successful isolated members are checked in integrateMember, also
-        // during output_ready recovery, before any changes can be applied.
+        // Failed isolated output stays private. Only the original instance
+        // retrying the same mail may clean it up before the integration gate.
         const isolatedMember = ws && agent.name !== project.lead;
-        if (!isolatedMember || !state.blocked_integrations?.some(b => b.agent === agent.name)) inspect();
+        const prior = isolatedMember && this.intent && !readOnly && redo.prior[0]
+          ? loadClaim(runDir, redo.prior[0].claimId) : undefined;
+        const retrying = prior && prior.agent === agent.name && !prior.read_only &&
+          (prior.id === claim.id || prior.status === "abandoned") &&
+          messageIds.length > 0 && prior.message_ids.length === messageIds.length &&
+          messageIds.every((id, index) => id === prior.message_ids[index]);
+        if (!isolatedMember || (!retrying && !state.blocked_integrations?.some(b => b.agent === agent.name))) inspect();
         const auto = useKnowledge && (!coordinate || facts?.length) ? runtimeSkills({
           preloaded,
           structured: facts && this.intent ? { root: this.intent.root, facts } : undefined,
@@ -1910,7 +1915,9 @@ export class RunSession {
           timedOut: false,
           error: e.message,
         }));
-        if (!isolatedMember || !result.ok) inspect();
+        // Only successful members reach integrateMember, which checks both
+        // dirty and committed paths before applying anything, including on recovery.
+        if (!isolatedMember) inspect();
         if (unresolvedTimeout(result)) markTimeoutPending(runDir, att);
         if (state.recovery) {
           if (evidenceFailure) throw evidenceFailure;

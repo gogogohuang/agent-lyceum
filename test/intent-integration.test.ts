@@ -853,3 +853,166 @@ it.each(["team", "deny", "exclude"])(
     expect(prompts).toHaveLength(0);
   },
 );
+
+it.each([
+  "single cancel",
+  "parallel failure",
+  "parallel cancel",
+  "parallel timeout",
+  "pending timeout",
+  "left dirty",
+  "same claim",
+  "in scope",
+])("B4 retries the interrupted instance after %s", async (mode) => {
+  const { options, task } = fixture();
+  options.project.dispatcher.retry = mode === "same claim" ? 1 : 0;
+  const parallel = mode.startsWith("parallel");
+  const cancelled = mode.includes("cancel");
+  const outcomes: string[] = [],
+    workers: string[] = [],
+    replies: string[] = [];
+  let sent = false,
+    peer = 0,
+    dir = "";
+  for (let round = 0; round < 3; round++) {
+    const stop = new AbortController();
+    const invoker: Invoker = async (i) => {
+      const name = i.agent.name;
+      if (name === "lead") {
+        if (sent) {
+          replies.push(i.userPrompt);
+          if (!i.userPrompt.includes("subject: worker-result"))
+            return { ok: true, text: "", exitCode: 0, timedOut: false };
+          return options.invoker(i);
+        }
+        sent = true;
+        for (const id of parallel ? ["p0", "p1"] : ["p1"])
+          write(
+            path.join(outboxDir(i.project, name), id + ".md"),
+            [
+              "---",
+              "to: fe-member",
+              "type: task",
+              "subject: " + id,
+              "parallel: " + parallel,
+              "task_intent: {revision: 1, unitId: u, pathIds: [" + id + "]}",
+              "---",
+              TASK_BODY,
+            ].join("\n"),
+          );
+      } else {
+        const here = i.workspace!.dir;
+        const good = i.userPrompt.includes("subject: p0");
+        if (good) {
+          peer++;
+          write(path.join(here, "Makefile"), "peer");
+        } else {
+          workers.push(name);
+          dir ||= here;
+          expect(here).toBe(dir);
+          const file = path.join(
+            dir,
+            mode === "in scope" ? "src/result.ts" : "coverage/x.json",
+          );
+          if (workers.length > 1)
+            expect(fs.readFileSync(file, "utf8")).toBe("draft");
+          if (round < 2) {
+            write(file, "draft");
+            if (cancelled) stop.abort();
+            return {
+              ok: false,
+              cancelled,
+              text: "",
+              exitCode: null,
+              timedOut: mode.includes("timeout"),
+              noExternalEffects: mode === "parallel timeout" ? true : undefined,
+              error: mode,
+            };
+          }
+          if (mode !== "left dirty") fs.unlinkSync(file);
+          write(path.join(dir, "src/result.ts"), "fixed");
+        }
+        write(
+          path.join(outboxDir(i.project, name), "reply.md"),
+          [
+            "---",
+            "to: lead",
+            "type: reply",
+            "subject: " + (good ? "peer-result" : "worker-result"),
+            "---",
+            REPLY_BODY,
+          ].join("\n"),
+        );
+      }
+      return { ok: true, text: "", exitCode: 0, timedOut: false };
+    };
+    const result = await runTeam({
+      ...options,
+      invoker,
+      signal: stop.signal,
+      ...(round ? { resume: loadRunState(options.runDir) } : { task }),
+    });
+    outcomes.push(result.endReason);
+    if (round === 2 && mode === "left dirty")
+      expect(result.outcome).toBe("blocked");
+    if (mode === "pending timeout")
+      expect(loadRunState(options.runDir).failure?.error).toContain(
+        "Cannot safely replay",
+      );
+    expect(fs.existsSync(path.join(env.repo, "coverage/x.json"))).toBe(false);
+  }
+  const integrations = fs
+    .readFileSync(path.join(options.runDir, "log.jsonl"), "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line))
+    .filter((e) => e.event === "integrate");
+  if (mode === "pending timeout") {
+    expect(outcomes).toEqual(["agent_failed", "agent_failed", "agent_failed"]);
+    expect(workers).toHaveLength(1);
+    expect(integrations).toEqual([]);
+    expect(fs.readFileSync(path.join(dir, "coverage/x.json"), "utf8")).toBe(
+      "draft",
+    );
+    return;
+  }
+  const reason = cancelled ? "cancelled" : "agent_failed";
+  expect(outcomes).toEqual([reason, reason, "done"]);
+  if (mode === "left dirty") {
+    expect(integrations.map((e) => e.status)).toEqual(["blocked"]);
+    expect(
+      loadRunState(options.runDir).blocked_integrations?.map((b) => b.agent),
+    ).toEqual([workers[0]]);
+    expect(
+      replies.join("").match(/subject: .*changes could not be brought/g),
+    ).toHaveLength(1);
+  } else {
+    expect(integrations.map((e) => e.status)).toEqual(
+      parallel ? ["integrated", "integrated"] : ["integrated"],
+    );
+    expect(integrations.flatMap((e) => e.files)).toEqual(
+      parallel ? ["A Makefile", "A src/result.ts"] : ["A src/result.ts"],
+    );
+  }
+  expect(workers).toHaveLength(mode === "same claim" ? 5 : 3);
+  expect(new Set(workers).size).toBe(1);
+  expect(peer).toBe(parallel ? 1 : 0);
+  expect(replies.join("").match(/subject: peer-result/g) ?? []).toHaveLength(
+    peer,
+  );
+  expect(replies.join("")).toContain("subject: worker-result");
+});
+
+it("B4 keeps the Solo lead scope check on failed output", async () => {
+  const { options, task } = fixture();
+  let calls = 0;
+  const invoker: Invoker = async (i) => {
+    calls++;
+    write(path.join(i.workspace!.dir, "coverage/x.json"), "draft");
+    return { ok: false, text: "", exitCode: 1, timedOut: false };
+  };
+  await expect(
+    runTeam({ ...options, task, invoker, soloAgent: "fe-member" }),
+  ).rejects.toThrow(/outside verified scope/);
+  expect(calls).toBe(1);
+});
