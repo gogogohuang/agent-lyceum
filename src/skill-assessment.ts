@@ -1,11 +1,12 @@
 import { testOnlyScope, implementationRequests, taskActions } from "./skill-intent.js";
-import { intentProvenance, localSourceIdentity } from "./intent-expectation.js";
+import { intentProvenance, localSourceIdentity, semanticProvenance, validSemanticPlan } from "./intent-expectation.js";
 import { z } from "zod";
 import type { ContextCall, groupIntentTasks } from "./context-calls.js";
 
 export const expectation = z.object({
   version: z.literal(1),
   intent: intentProvenance.optional(),
+  semantic: semanticProvenance.optional(),
   role: z.string(),
   at: z.string(),
   groups: z.array(
@@ -80,17 +81,21 @@ export function predictSkills(
  * Without a known end, absence is not proof of a miss. */
 export function assessSkills(call: ContextCall, plan: Expected, boundary?: { closed: boolean; through: number }) {
   const intent = plan.intent;
+  const semantic = plan.semantic;
+  const bound = intent ?? semantic?.binding;
+  const methods = new Map(semantic?.binding?.candidates.map(c => ["skill:" + c.name, c]));
+  const invalid = semantic && (!validSemanticPlan(plan) || !call.call || !call.request_sha256);
   const events = call.runtime_lookups.events;
   const limit = boundary && Number.isSafeInteger(boundary.through) && boundary.through >= 0
     ? boundary.through : undefined;
-  const placed = events.filter(e => !intent || (limit !== undefined && e.state === "resolved" &&
+  const placed = events.filter(e => !bound || (limit !== undefined && e.state === "resolved" &&
     e.completed !== null && e.completed <= limit && (e.started === null || e.started <= e.completed)));
   const reads = placed.flatMap(e => e.sources);
   const timed = new Set(placed.filter(e => e.started !== null && e.started >= 0 &&
     Number.isSafeInteger(e.started) && Number.isSafeInteger(e.completed)).flatMap(e => e.sources));
-  const unplaced = intent && events.some(e => limit === undefined || e.completed === null ||
+  const unplaced = bound && events.some(e => limit === undefined || e.completed === null ||
     (e.completed <= limit && (e.state !== "resolved" || (e.started !== null && e.started > e.completed))));
-  const mismatch = intent && (intent.instanceId !== call.agent || intent.runtime !== call.runtime);
+  const mismatch = bound && (bound.instanceId !== call.agent || bound.runtime !== call.runtime);
   const candidates = new Map(intent?.candidates.map(c => ["skill:" + c.name, c]));
   return plan.groups.map((g) => {
     // Check the frozen obligation even when no receipt exists. A render pin
@@ -107,6 +112,23 @@ export function assessSkills(call: ContextCall, plan: Expected, boundary?: { clo
         fact?.state !== "confirmed" || fact.at > intent.cutoff || g.basis !== "capability " + fact.name;
     });
     const matches = (s: ContextCall["sources"][number] | (typeof reads)[number]) => {
+      if (semantic) {
+        const method = methods.get(s.id);
+        if (!method || s.kind !== "skill" || method.scope !== s.scope) return false;
+        if ("sent" in s && s.sent === "none" && !s.selected && !s.version) return true;
+        if (!s.version || (method.version && method.version !== s.version)) return false;
+        const pins = call.skill_plan?.filter(p => p.id === s.id) ?? [];
+        const pin = pins.length === 1 ? pins[0] : undefined;
+        if (pins.length && (!pin || pin.scope !== s.scope || pin.version !== s.version)) return false;
+        if ("sent" in s) {
+          if (!s.selected) return s.sent === "none";
+          if (s.sent !== "none" && (!s.sent_sha256 || (pin && s.sent_sha256 !== pin.rendered_sha256))) return false;
+        } else if (!timed.has(s) || !s.authorized) return false;
+        // Unopened headers cannot attest a later revision. Require a unique
+        // render pin for positive credit. Early forbidden loads still count.
+        return !!method.version || !!pin?.rendered_sha256 ||
+          g.mode === "forbidden" || g.mode === "deferred";
+      }
       if (!intent) return true;
       const c = candidates.get(s.id);
       if (!c || c.scope !== s.scope) return false;
@@ -152,7 +174,7 @@ export function assessSkills(call: ContextCall, plan: Expected, boundary?: { clo
             ? "selected"
             : "metadata";
     const uncertain =
-      (intent && (!boundary?.closed || limit === undefined || unplaced || offered.length !== sent.length ||
+      (bound && (!boundary?.closed || limit === undefined || unplaced || offered.length !== sent.length ||
         observed.length !== looked.length || call.runtime_lookups.gaps.length > 0)) ||
       call.incomplete ||
       !call.request_sha256 ||
@@ -161,7 +183,7 @@ export function assessSkills(call: ContextCall, plan: Expected, boundary?: { clo
       looked.some((s) => s.returned === "unknown") ||
       (loaded && !full && !partial);
     const result: NonNullable<ContextCall["skill_assessment"]>[number]["result"] =
-      mismatch || unsupported || (intent && !call.request_sha256) || g.mode === "unknown"
+      invalid || mismatch || unsupported || (intent && !call.request_sha256) || g.mode === "unknown"
         ? "unknown"
         : (g.mode === "forbidden" || g.mode === "deferred") && loaded
           ? "wrong_load"
@@ -218,7 +240,7 @@ function samples(records: RecordSet[], group?: typeof groupIntentTasks) {
           const plans = owners.get(call) ?? new Map<Expected, ContextCall>();
           plans.set(task.plan, row);
           owners.set(call, plans);
-          const intent = task.plan.intent;
+          const intent = task.plan.intent ?? task.plan.semantic?.binding;
           if (!intent || intent.runId !== id || intent.instanceId !== row.agent || intent.runtime !== row.runtime)
             result.push({
               id, copies: [{ ...row, skill_expectation: task.plan, skill_assessment: task.assessment }],
@@ -249,9 +271,9 @@ function localGroups(id: string, rows: ContextCall[]) {
   const tasks = new Map<string, Entry>();
   for (const row of rows) {
     for (const task of row.skill_tasks ?? []) {
-      const i = task.plan.intent;
+      const i = task.plan.intent ?? task.plan.semantic?.binding;
       if (!i || i.runId !== id || i.instanceId !== row.agent || i.runtime !== row.runtime) continue;
-      const key = JSON.stringify([i.taskId, i.instanceId, i.unitId, i.phase, i.revision, i.fingerprint, i.runtime, i.cutoff]);
+      const key = JSON.stringify([i.taskId, i.instanceId, i.unitId, i.phase, i.revision, "fingerprint" in i ? i.fingerprint : i.digest, i.runtime, i.cutoff]);
       const entry = tasks.get(key) ?? { calls: [], conflict: false };
       const previous = entry.calls.find(c => c.call === row.call);
       const next = { call: row.call, ...task };
@@ -275,6 +297,22 @@ export function dailySkills(records: RecordSet[], groupTasks?: typeof groupInten
     if (r.unreadable) count("unreadable record", r.unreadable);
     if (!r.rows.length) count("missing records");
   }
+  const usage = new Map<string, NonNullable<Expected["semantic"]>["receipts"][number]>();
+  const disputed = new Set<string>();
+  const snapshots = new Map<string, string | undefined>();
+  for (const {rows} of records) for (const row of rows) {
+    for (const task of row.skill_tasks ?? []) for (const receipt of task.plan.semantic?.receipts ?? []) {
+      const previous = usage.get(receipt.callId);
+      const snapshot = task.plan.semantic?.binding?.digest;
+      if (previous && (snapshots.get(receipt.callId) !== snapshot ||
+          JSON.stringify(previous) !== JSON.stringify(receipt))) disputed.add(receipt.callId);
+      else {
+        usage.set(receipt.callId, receipt);
+        snapshots.set(receipt.callId, snapshot);
+      }
+    }
+  }
+  for (const id of disputed) usage.delete(id);
   const cases = samples(records, groupTasks).map(
     ({ id, copies, boundaries, conflict }) => {
       const c = copies[0]!;
@@ -282,13 +320,20 @@ export function dailySkills(records: RecordSet[], groupTasks?: typeof groupInten
       const planKey = (items: Group[]) => JSON.stringify(items.map(groupKey).sort());
       let gap: string | undefined;
       if (conflict) gap = "conflicting call records";
-      else if (boundaries && !c.skill_expectation?.intent) gap = "missing intent binding";
+      else if (copies.some(row => {
+        const plan = row.skill_expectation;
+        const b = plan?.semantic?.binding;
+        return plan?.semantic && (!boundaries || !validSemanticPlan(plan) || !b || plan.semantic.receipts.some(r => disputed.has(r.callId)) ||
+          b.runId !== id || b.instanceId !== row.agent || b.runtime !== row.runtime);
+      })) gap = "invalid or missing independent evidence";
+      else if (boundaries && !c.skill_expectation?.intent && !c.skill_expectation?.semantic) gap = "missing intent binding";
       else if (copies.some(row => !row.skill_expectation)) gap = "missing expectations";
       else if (copies.some(row => row.skill_expectation?.intent && (
         row.skill_expectation.intent.runId !== id || row.skill_expectation.intent.instanceId !== row.agent ||
         row.skill_expectation.intent.runtime !== row.runtime))) gap = "intent binding mismatch";
       else if (copies.some(row => row !== c && (row.skill_expectation!.role !== c.skill_expectation!.role ||
         planKey(row.skill_expectation!.groups) !== planKey(groups) ||
+        JSON.stringify(row.skill_expectation!.semantic?.binding) !== JSON.stringify(c.skill_expectation?.semantic?.binding) ||
         JSON.stringify(row.skill_expectation!.intent) !== JSON.stringify(c.skill_expectation?.intent))))
         gap = "conflicting expectations";
       else if (!groups.length || copies.every(row => !row.skill_assessment?.length)) gap = "no assessable candidates";
@@ -368,6 +413,7 @@ export function dailySkills(records: RecordSet[], groupTasks?: typeof groupInten
           }
           if (!reasons.length) reasons.push("phase or lookup evidence incomplete");
         }
+        if (c.skill_expectation?.semantic && !reasons.length) reasons.push("incomplete semantic delivery evidence");
         if (!reasons.length) reasons.push("reason not recorded");
         for (const reason of reasons) count(reason);
         return { ...f, reasons };
@@ -377,6 +423,7 @@ export function dailySkills(records: RecordSet[], groupTasks?: typeof groupInten
           const row = copies[n]!;
           return {
             call: row.call, recordedAt: row.at, at: plan.at, closed, through, assessment,
+            semanticCalls: plan.semantic?.receipts.map(r => r.callId),
             round: row.round, attempt: row.attempt, phase: row.phase, request_sha256: row.request_sha256,
             incomplete: row.incomplete, lookupCoverage: row.runtime_lookups.coverage,
             sent: row.sources.filter(s => s.id.startsWith("skill:"))
@@ -395,6 +442,10 @@ export function dailySkills(records: RecordSet[], groupTasks?: typeof groupInten
         role: c.skill_expectation?.role,
         expected: c.skill_expectation?.groups,
         intent: c.skill_expectation?.intent,
+        semantic: c.skill_expectation?.semantic,
+        origin: c.skill_expectation?.semantic
+          ? gap ? "unverified" : "independent-evaluation"
+          : "legacy",
         rules: c.skill_expectation?.version,
         at: c.skill_expectation?.at,
         request_sha256: c.request_sha256,
@@ -418,6 +469,8 @@ export function dailySkills(records: RecordSet[], groupTasks?: typeof groupInten
   const known = findings.filter((f) => f.result !== "unknown").length;
   return {
     kind: "automatic-estimate",
+    semanticUsage: [...usage.values()],
+    disputedSemanticCalls: disputed.size,
     cases,
     missed: rate("missed", ["required"]),
     wrong_load: rate("wrong_load", ["forbidden", "deferred"]),

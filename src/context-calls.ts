@@ -296,7 +296,12 @@ export function appendContextCall(runDir: string, row: ContextCall): void {
 
 // A successful process alone is not a completed dispatch. Keep the original
 // call append-only and join its receipt only after the scheduler consumes it.
-const receiptKey = (row:ContextCall) => sha256Of(JSON.stringify([row.call,row.agent,row.runtime,row.request_sha256,row.at]));
+function receiptKey(row: ContextCall) {
+  // Keep historical keys readable. A new phase receipt cannot close a
+  // substituted decision on the same request.
+  const proofs = row.skill_tasks?.flatMap(t => t.plan.semantic ? [t.plan.semantic.proof] : []) ?? [];
+  return sha256Of(JSON.stringify([row.call, row.agent, row.runtime, row.request_sha256, row.at, ...proofs]));
+}
 export function closeIntentCall(dir:string,row:ContextCall) {
   appendJsonLine(path.join(dir,"intent-boundaries.jsonl"),receiptKey(row));
 }
@@ -345,17 +350,18 @@ export function readContextCalls(runDir: string): { rows: ContextCall[]; unreada
 // conflicting observations cannot supply a definitive result.
 export function groupIntentTasks(runId: string, rows: readonly ContextCall[]) {
   type Task = NonNullable<ContextCall["skill_tasks"]>[number];
-  const groups = new Map<string, { intent: NonNullable<Task["plan"]["intent"]>; calls: Map<string, Task>; conflict: boolean }>();
+  type Binding = NonNullable<Task["plan"]["intent"]> | NonNullable<NonNullable<Task["plan"]["semantic"]>["binding"]>;
+  const groups = new Map<string, { intent: Binding; calls: Map<string, Task>; conflict: boolean }>();
   let unknown = 0;
   for (const row of rows) {
     for (const task of row.skill_tasks ?? []) {
-      const intent = task.plan.intent;
+      const intent = task.plan.intent ?? task.plan.semantic?.binding;
       if (!intent || intent.runId !== runId || intent.runtime !== row.runtime || intent.instanceId !== row.agent) {
         unknown++;
         continue;
       }
       const key = JSON.stringify([runId, intent.taskId, intent.instanceId, intent.unitId, intent.phase,
-        intent.revision, intent.fingerprint, intent.runtime, intent.cutoff]);
+        intent.revision, "fingerprint" in intent ? intent.fingerprint : intent.digest, intent.runtime, intent.cutoff]);
       const group = groups.get(key) ?? { intent, calls: new Map<string, Task>(), conflict: false };
       const previous = group.calls.get(row.call);
       if (!previous) group.calls.set(row.call, task);

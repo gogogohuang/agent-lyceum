@@ -1,6 +1,7 @@
 import { sha256Of } from "./context-manifest.js";
 import { z } from "zod";
 import { resolveIntentFacts, type IntentBinding, type IntentRoot } from "./intent-contract.js";
+import { evaluationReply, semanticModel, semanticSnapshot, semanticUsage, type SemanticResult } from "./semantic-contract.js";
 import type { expectation } from "./skill-assessment.js";
 
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
@@ -123,4 +124,151 @@ export function freezeIntentExpectation(input: IntentExpectationInput): Plan {
   if (!groups.length) groups.push({ mode: "unknown", basis: "no candidate metadata", ids: [] });
   const plan: Plan = { version: 1, at, role, intent, groups };
   return Buffer.byteLength(JSON.stringify(plan)) > 64 * 1024 ? gap("intent snapshot exceeds budget") : freeze(plan);
+}
+
+// Only the evaluation side crosses this boundary. The source excerpts,
+// descriptions and free-form model explanations never enter the call log.
+const snapshot = semanticSnapshot.shape;
+const source = snapshot.sources.element.omit({ text: true }).extend({ ref: key, digest });
+const method = snapshot.candidates.element.omit({ description: true }).extend({
+  ref: key,
+  digest,
+  version: digest.nullable(),
+});
+const bindingSchema = z
+  .strictObject({
+    ...snapshot,
+    digest,
+    sources: z.array(source).min(1).max(256),
+    candidates: z.array(method).max(256),
+  })
+  .refine(
+    (b) =>
+      b.sources.some((s) => s.kind === "request") &&
+      b.sources.every((s, i) => s.ref === "s" + i && s.at <= b.cutoff) &&
+      b.candidates.every((c, i) => c.ref === "c" + i && c.at <= b.cutoff) &&
+      new Set(b.sources.map((s) => s.id)).size === b.sources.length &&
+      new Set(b.candidates.map((c) => c.name)).size === b.candidates.length,
+  );
+const usageReceipt = z.strictObject({
+  purpose: z.enum(["evaluate", "select"]),
+  callId: key.refine((id) => id.trim().length > 0),
+  model: semanticModel,
+  usage: semanticUsage.nullable(),
+});
+const receipts = (schema: typeof usageReceipt) =>
+  z
+    .array(schema)
+    .max(2)
+    .refine(
+      (rs) =>
+        rs.every((r, i) => r.purpose === (i === 0 ? "evaluate" : "select")) &&
+        new Set(rs.map((r) => r.callId)).size === rs.length,
+    );
+
+const rawReceipts = receipts(usageReceipt);
+
+export const semanticProvenance = z.strictObject({
+  rules: z.literal(1),
+  binding: bindingSchema.nullable(),
+  outcome: z.enum(["classified", "no_match", "unknown"]),
+  cites: z.array(key).max(32),
+  reason: digest.nullable(),
+  receipts: receipts(usageReceipt.extend({ callId: digest })),
+  proof: digest,
+});
+type Provenance = z.infer<typeof semanticProvenance>;
+const hash = (value: unknown) => sha256Of(JSON.stringify(value));
+
+// Bind the persisted projection to the decision and its evaluation receipt.
+// This detects inconsistent records, not a signature from the provider.
+function proof(plan: Pick<Plan, "at" | "role" | "groups">, data: Omit<Provenance, "proof">) {
+  return hash([
+    plan.at,
+    plan.role,
+    plan.groups.map((g) => [g.mode, g.basis, g.ids]),
+    data.rules,
+    data.binding,
+    data.outcome,
+    data.cites,
+    data.reason,
+    data.receipts,
+  ]);
+}
+
+export function validSemanticPlan(plan: Plan) {
+  const s = semanticProvenance.safeParse(plan.semantic);
+  if (!s.success || plan.intent || plan.version !== 1) return false;
+  const data = s.data;
+  const b = data.binding;
+  return (
+    !!b &&
+    b.role === plan.role &&
+    data.receipts[0]?.purpose === "evaluate" &&
+    !!data.reason &&
+    data.cites.length > 0 &&
+    data.cites.every((id) => b.sources.some((x) => x.ref === id)) &&
+    data.proof === proof(plan, data)
+  );
+}
+
+export function semanticExpectation(
+  result: Pick<SemanticResult, "binding" | "evaluation" | "receipts">,
+): Plan {
+  const at = new Date().toISOString();
+  const parsed = bindingSchema.safeParse(result.binding);
+  const calls = rawReceipts.safeParse(result.receipts);
+  const evaluation = evaluationReply.safeParse(result.evaluation);
+  const b = parsed.data;
+  const e = evaluation.data;
+  const safeCalls = (calls.data ?? []).map((r) => ({ ...r, callId: sha256Of(r.callId) }));
+  const finish = (groups: Group[], binding: Provenance["binding"], valid: boolean): Plan => {
+    const plan = { version: 1 as const, at, role: binding?.role ?? "unknown", groups };
+    const data = {
+      rules: 1 as const,
+      binding,
+      receipts: safeCalls,
+      outcome: valid && e ? e.outcome : ("unknown" as const),
+      cites: valid && e ? e.cites : [],
+      reason: valid && e ? sha256Of(e.basis) : null,
+    };
+    return freeze({ ...plan, semantic: { ...data, proof: proof(plan, data) } });
+  };
+  const binding = b
+    ? {
+        ...b,
+        sources: b.sources.map((s) => ({ ...s, id: sha256Of(s.id), version: sha256Of(s.version) })),
+        candidates: b.candidates.map((c) => ({ ...c, source: sha256Of(c.source) })),
+      }
+    : null;
+  const gap = () => {
+    const groups: Group[] = [{ mode: "unknown", basis: "missing independent evaluation evidence", ids: [] }];
+    const missing = finish(groups, binding, false);
+    return Buffer.byteLength(JSON.stringify(missing)) <= 64 * 1024 ? missing : finish(groups, null, false);
+  };
+  if (!b || !e || !safeCalls.length) return gap();
+  const names = new Map(b.candidates.map((c) => [c.ref, "skill:" + c.name]));
+  const covered = e.groups.flatMap((g) => g.ids);
+  const evidence = new Set(b.sources.map((s) => s.ref));
+  if (
+    (e.outcome === "classified" && covered.length !== names.size) ||
+    covered.some((id) => !names.has(id)) ||
+    [...e.cites, ...e.groups.flatMap((g) => g.cites)].some((id) => !evidence.has(id))
+  )
+    return gap();
+
+  const groups: Group[] = e.groups.map((g) => ({
+    mode: g.mode,
+    ids: g.ids.map((id) => names.get(id)!),
+    basis: "evaluate " + g.cites.join(",") + " " + sha256Of(g.basis),
+  }));
+  if (e.outcome === "no_match") {
+    for (const id of names.values())
+      groups.push({ mode: "forbidden", ids: [id], basis: "no match " + e.cites.join(",") });
+    if (!names.size) groups.push({ mode: "optional", ids: [], basis: "empty inventory" });
+  }
+  if (e.outcome === "unknown")
+    groups.push({ mode: "unknown", ids: [...names.values()], basis: "insufficient evidence" });
+  const plan = finish(groups, binding, true);
+  return Buffer.byteLength(JSON.stringify(plan)) <= 64 * 1024 ? plan : gap();
 }

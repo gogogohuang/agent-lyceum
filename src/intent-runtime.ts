@@ -1,3 +1,5 @@
+import { decideSemantics, type SemanticResult, type SemanticSnapshot, type SemanticInvoker } from "./semantic-contract.js";
+import { sha256Of } from "./context-manifest.js";
 import { scopeApproved } from "./intent-session.js";
 import path from "node:path";
 import type { IntentRoot, IntentFacts } from "./intent-contract.js";
@@ -175,4 +177,96 @@ export function prepareMethods(
     names.add(s.name);
   }
   return { plans, names, roots, meta };
+}
+
+type Unit = Omit<SemanticSnapshot, "candidates">;
+type Stage = "local" | "portable" | "builtin";
+
+/** A wake shares trusted headers, never a unit's decisions. Later inventories
+ * include earlier candidates so a multi-method choice can still cite them. */
+export async function prepareSemanticMethods(
+  units: readonly Unit[],
+  invoke: SemanticInvoker,
+  discover: (stage: Stage) => SkillRoot[],
+  explicit: string[],
+  gate: SkillGate,
+  notes: string[],
+) {
+  const results: SemanticResult[] = [];
+  const stages: { stage: Stage; at: number }[] = [];
+  const roots: SkillRoot[] = [];
+  const chosen = new Map<string, { header: ResolvedSkill; version: string | null }>();
+  const inventories = new Map<Stage, ResolvedSkill[]>();
+  let prefix: ResolvedSkill[] = [];
+  function inventory(stage: Stage) {
+    const cached = inventories.get(stage);
+    if (cached) return cached;
+    const batch = discover(stage);
+    roots.push(...batch);
+    // Resolve across all prior roots so even denied copies shadow aliases.
+    // Only append new sources. Earlier descriptions stay fixed across awaits.
+    const headers = discoverSkills([...roots], explicit).filter(
+      s => batch.some(r => r.dir === path.dirname(s.dir)) && !prefix.some(h => h.name === s.name),
+    );
+    const { loaded, excluded } = gateSkills(headers, explicit, gate);
+    for (const { skill } of excluded) notes.push("gate denied: " + skill.name);
+    const allowed = loaded.filter((s) => {
+      const root = roots.find((r) => r.dir === path.dirname(s.dir));
+      if (!root) return false;
+      if (root.portableNames && !s.portable) {
+        notes.push("not portable: " + s.name);
+        return false;
+      }
+      if (!s.summary.trim()) {
+        notes.push("missing description: " + s.name);
+        return false;
+      }
+      return true;
+    });
+    prefix = [...prefix, ...allowed];
+    inventories.set(stage, prefix);
+    return prefix;
+  }
+  for (const unit of units) {
+    let previousSize = -1;
+    for (const stage of ["local", "portable", "builtin"] as const) {
+      const headers = inventory(stage);
+      // An empty expansion cannot change the answer. Keep the previous
+      // insufficient decision without spending two more calls on it.
+      if (previousSize === headers.length) {
+        notes.push([unit.unitId, stage, "no additional candidates"].join(" / "));
+        continue;
+      }
+      previousSize = headers.length;
+      const candidates = headers.map((s): SemanticSnapshot["candidates"][number] => {
+        const root = roots.find((r) => r.dir === path.dirname(s.dir))!;
+        const scope = root.portableNames ? "portable" : (s.origin ?? s.scope);
+        return {
+          name: s.name,
+          scope,
+          source: sha256Of(JSON.stringify([unit.runtime, scope, s.name])),
+          version: scope === "builtin" ? (release.get(s.name) ?? null) : null,
+          authorized: true,
+          description: s.summary,
+          at: unit.cutoff,
+        };
+      });
+      stages.push({ stage, at: Date.now() });
+      const result = await decideSemantics({ ...unit, candidates }, invoke);
+      results.push(result);
+      const choice = result.selection;
+      notes.push([unit.unitId, stage, choice?.outcome ?? result.gap].join(" / "));
+      if (choice?.outcome === "insufficient") continue;
+      for (const id of choice?.selected ?? []) {
+        const index = Number(id.slice(1));
+        const header = headers[index]!;
+        chosen.set(header.name, {
+          header,
+          version: candidates[index]!.version,
+        });
+      }
+      break;
+    }
+  }
+  return { results, stages, roots, chosen };
 }

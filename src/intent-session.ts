@@ -1,8 +1,7 @@
 import { loadRunState } from "./run-store.js";
 import fs from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
-import { packageRootFrom } from "./package-layout.js";
+import { intentScope, intentSource } from "./intent-loader.js";
 import { sha256Of } from "./context-manifest.js";
 import { readRegularFileCappedNoFollow } from "./fs-util.js";
 import { TASK_FILE_MAX } from "./task.js";
@@ -30,14 +29,7 @@ type Host = { intent: unknown; authority: IntentAuthority };
 const {
   readHostIntent,
 }: { readHostIntent: (text: string, previous?: Host) => Host | null } =
-  await import(
-    pathToFileURL(
-      path.join(
-        packageRootFrom(import.meta.url),
-        "skills/lyceum/scripts/intent-source.mjs",
-      ),
-    ).href
-  );
+  intentSource;
 
 const {
   committedChanges,
@@ -47,14 +39,7 @@ const {
     base: string,
     head: string,
   ): { paths: string[]; unsafe: Set<string> };
-} = await import(
-  pathToFileURL(
-    path.join(
-      packageRootFrom(import.meta.url),
-      "skills/lyceum/scripts/intent-scope.mjs",
-    ),
-  ).href
-);
+} = intentScope;
 
 function requireIntent(ok: unknown): asserts ok {
   if (!ok)

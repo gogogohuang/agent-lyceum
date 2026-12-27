@@ -1,7 +1,5 @@
-import { pathToFileURL } from "node:url";
-import { join } from "node:path";
 import type { IntentFacts } from "./intent-contract.js";
-import { packageRootFrom } from "./package-layout.js";
+import { intentScope } from "./intent-loader.js";
 
 type Rule = IntentFacts["paths"][number];
 type ScopeModule = {
@@ -11,8 +9,7 @@ type ScopeModule = {
   committedChanges(cwd: string, base: string, head: string): { paths: string[]; unsafe: Set<string> };
 };
 
-const modulePath = join(packageRootFrom(import.meta.url), "skills/lyceum/scripts/intent-scope.mjs");
-const rules: ScopeModule = await import(pathToFileURL(modulePath).href);
+const rules: ScopeModule = intentScope;
 
 // Accept only facts from resolveIntentFacts. This checks pending constraints,
 // never grants capabilities or replaces a check of the actual paths.

@@ -1,7 +1,5 @@
 import { createHash } from "node:crypto";
-import { pathToFileURL } from "node:url";
-import { join } from "node:path";
-import { packageRootFrom } from "./package-layout.js";
+import { intentSource } from "./intent-loader.js";
 import { z } from "zod";
 
 const text = z.string().refine(s => s.trim().length > 0);
@@ -73,7 +71,7 @@ type Rule = IntentContract["contract"]["paths"][number];
 const { preserves, validTarget }: {
   preserves(previous: { intent: IntentContract; authority: IntentAuthority }, intent: IntentContract, authority: IntentAuthority): boolean;
   validTarget(rule: Rule, excluded: readonly Rule[], quote: string): boolean;
-} = await import(pathToFileURL(join(packageRootFrom(import.meta.url), "skills/lyceum/scripts/intent-source.mjs")).href);
+} = intentSource;
 
 const admitted = new WeakMap<IntentRoot, IntentAuthority>();
 const invalid = Object.freeze({ kind: "invalid" } as const);
