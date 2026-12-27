@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { deliverOnce } from "../src/mailbox.js";
 import { RouteJournal } from "../src/message-store.js";
 
@@ -101,4 +101,43 @@ it("兩筆中文書單交錯紀錄經多次重新開啟後狀態獨立，補送�
     expect(own.map((x) => x.t)).toEqual(["intent", "delivered"]);
     expect(fs.readFileSync(`${dir}/mail/${r.file}`, "utf8")).toBe(`書單內容：${r.msg_id}`);
   }
+});
+
+it("surfaces EIO on open without altering the log, then reopens", () => {
+  const writer = new RouteJournal(dir);
+  writer.intent(plan);
+  writer.delivered(plan.source, plan.to);
+  const original = fs.readFileSync(log);
+  const realRead = fs.readFileSync;
+  const eio = Object.assign(new Error("EIO: i/o error, read"), { code: "EIO" });
+
+  const spy = vi.spyOn(fs, "readFileSync").mockImplementation(((
+    ...args: Parameters<typeof fs.readFileSync>
+  ) => {
+    if (args[0] === log) throw eio;
+    return realRead(...args);
+  }) as typeof fs.readFileSync);
+
+  try {
+    expect(() => new RouteJournal(dir)).toThrow(eio);
+    expect(spy).toHaveBeenCalledWith(log, "utf8");
+  } finally {
+    spy.mockRestore();
+  }
+
+  expect(fs.readFileSync(log).equals(original)).toBe(true);
+  expect(new RouteJournal(dir).get(plan.source, plan.to)?.delivered).toBe(true);
+});
+
+it("treats only a confirmed missing journal as new", () => {
+  expect(new RouteJournal(dir).get(plan.source, plan.to)).toBeUndefined();
+  fs.writeFileSync(log, receipt);
+  const missing = Object.assign(new Error("transient missing file"), { code: "ENOENT" });
+  const spy = vi.spyOn(fs, "readFileSync").mockImplementationOnce(() => { throw missing; });
+  try {
+    expect(() => new RouteJournal(dir)).toThrow(missing);
+  } finally {
+    spy.mockRestore();
+  }
+  expect(() => new RouteJournal(dir).get(plan.source, plan.to)).toThrow(/delivered without intent/i);
 });

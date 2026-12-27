@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { claimMessages, commitClaim, commitReadyBatch, loadClaim, markOutputReady, recoverRunMail, RouteJournal, setFaultHook } from "../src/message-store.js";
+import { attemptOutboxDir, beginAttempt, claimMessages, commitClaim, commitReadyBatch, loadClaim, markOutputReady, recoverRunMail, RouteJournal, setFaultHook } from "../src/message-store.js";
 
 let dir: string;
 beforeEach(() => {
@@ -155,4 +155,58 @@ it("rechecks each input at commit time even after successful preflight", () => {
   })).toThrow(/claim/i);
   expect(completed).toEqual([batch[0]!.id]);
   expect(loadClaim(dir, batch[1]!.id).status).toBe("output_ready");
+});
+
+it.each(["committed", "output_ready", "alone"])("stops recovery before any writes on malformed claim JSON (%s)", status => {
+  const input = mail("first");
+  if (status === "committed") committed([input]);
+  if (status === "output_ready") ready("editor", input);
+  const unfinished = claimMessages(dir, "writer", [mail("unfinished", "writer")]);
+  const claims = path.join(dir, "mail", "claims");
+  const broken = path.join(claims, "zz-broken.json");
+  fs.writeFileSync(broken, "{ incomplete");
+  const logged: string[] = [];
+  expect(() => recoverRunMail(dir, { onUnreadableClaim: name => logged.push(name) })).toThrow(/Invalid recovery claim/);
+  expect(logged).toEqual(["zz-broken.json"]);
+  expect(fs.readFileSync(broken, "utf8")).toBe("{ incomplete");
+  expect(loadClaim(dir, unfinished.id).status).toBe("claimed");
+  expect(fs.existsSync(input.file)).toBe(true);
+  expect(fs.existsSync(path.join(path.dirname(input.file), "read", "first.md"))).toBe(false);
+});
+
+it("distinguishes a missing claims directory from one that cannot be enumerated", () => {
+  expect(recoverRunMail(dir).ready).toEqual([]);
+  const claims = path.join(dir, "mail", "claims");
+  fs.mkdirSync(path.dirname(claims), { recursive: true });
+  fs.symlinkSync("claims", claims);
+  expect(() => recoverRunMail(dir)).toThrow();
+});
+
+it.each(["redo", "missing draft", "different agent", "committed", "output_ready"])("limits damaged metadata recovery to a verified draft-only redo (%s)", mode => {
+  const input = mail("original");
+  const good = claimMessages(dir, "editor", [input]);
+  const goodAttempt = beginAttempt(dir, good.id);
+  if (mode !== "missing draft") {
+    const parked = attemptOutboxDir(dir, goodAttempt.id);
+    fs.mkdirSync(parked, { recursive: true });
+    fs.writeFileSync(path.join(parked, "draft.md"), "Draft");
+  }
+  const broken = claimMessages(dir, mode === "different agent" ? "writer" : "editor", [input]);
+  beginAttempt(dir, broken.id);
+  const damaged = path.join(dir, "mail", "claims", broken.id + ".json");
+  fs.writeFileSync(damaged, "{ broken");
+  const other = mail("other");
+  if (mode === "committed") committed([other]);
+  if (mode === "output_ready") ready("editor", other);
+  if (mode === "redo") {
+    const rec = recoverRunMail(dir);
+    expect(rec.interrupted.map(i => i.attempt.id)).toEqual([goodAttempt.id]);
+    expect(rec.abandoned.map(c => c.id)).toEqual([good.id]);
+  } else {
+    expect(() => recoverRunMail(dir)).toThrow(/Invalid recovery claim/);
+    expect(loadClaim(dir, good.id).status).toBe("claimed");
+  }
+  expect(fs.readFileSync(damaged, "utf8")).toBe("{ broken");
+  expect(fs.existsSync(input.file)).toBe(true);
+  expect(fs.existsSync(other.file)).toBe(true);
 });
