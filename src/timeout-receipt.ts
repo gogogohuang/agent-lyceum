@@ -11,7 +11,7 @@ import type { AttemptRecord, ClaimRecord } from "./message-store.js";
 import type { RunState } from "./run-store.js";
 import { dirtyPaths, git } from "./worktree.js";
 import { listUnread, deliverOnce, parseRaw, serialize, type DeliverInput, type Message } from "./mailbox.js";
-import { attemptOutboxDir, loadAttempt, loadClaim, mailDir, RouteJournal, claimMessages, commitClaim, deterministicId, fault, type JournalEntry } from "./message-store.js";
+import { attemptOutboxDir, loadAttempt, mailDir, RouteJournal, claimMessages, commitClaim, deterministicId, fault, type JournalEntry } from "./message-store.js";
 import type { ResolvedProject } from "./config.js";
 
 const objectId = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -117,6 +117,22 @@ function partialDigest(file: string): string {
   return createHash("sha256").update(read.buf).digest("hex");
 }
 
+function readTimeoutClaim(runDir: string, id: string): ClaimRecord {
+  const invalid = new Error("Invalid timeout claim. Preserve evidence and do not replay.");
+  if (!/^[\w-]+$/.test(id)) throw invalid;
+  const read = readRegularFileCappedNoFollow(join(mailDir(runDir), "claims", id + ".json"), 64 * 1024, { singleLink: true });
+  if (!read.ok || read.truncated || read.size !== read.buf.length) throw invalid;
+  try {
+    const c = JSON.parse(read.buf.toString("utf8")) as ClaimRecord;
+    // Match recoveryClaims: accept compact and indented records, never duplicate keys.
+    if (!c || c.id !== id ||
+      (!read.buf.equals(Buffer.from(JSON.stringify(c, null, 2))) && !read.buf.equals(Buffer.from(JSON.stringify(c))))) throw invalid;
+    return c;
+  } catch {
+    throw invalid;
+  }
+}
+
 function checkSavedHistory(run: RunState, project: ResolvedProject, runDir: string, dir: string,
   attempts: AttemptRecord[], timeout: AttemptRecord, claim: ClaimRecord, initial: Message, token: string, request: string[]): void {
   const single = run.rounds === 1;
@@ -137,7 +153,7 @@ function checkSavedHistory(run: RunState, project: ResolvedProject, runDir: stri
   const ids = single ? [claim.id + "-a1"] : [firstId + "-a1", firstId + "-a2", firstId + "-a3", claim.id + "-a1"];
   const draft = single ? join(attemptOutboxDir(runDir, ids[0]!), "result.md") : undefined;
   checkSavedMail(runDir, ids, single ? [claim.id] : [firstId, claim.id], initial, draft, request);
-  const first = single ? claim : loadClaim(runDir, firstId);
+  const first = single ? claim : readTimeoutClaim(runDir, firstId);
   if (first.id !== firstId || [first, claim].some(c => c.status !== "abandoned" || c.agent !== run.solo_agent ||
     c.read_only || !isDeepStrictEqual(c.message_ids, [initial.meta.id]) || !isDeepStrictEqual(c.files, [initial.file]))) {
     throw new Error("Expected abandoned claims for the same initial task.");
@@ -340,7 +356,7 @@ export function reconcileLocalTimeout(token: string, run: RunState, project: Res
   if (!/^[\w-]+$/.test(attempt.claim_id) || attempt.id !== attempt.claim_id + "-a1") throw new Error("Invalid timeout claim.");
   assertRealChain(runDir, attemptOutboxDir(runDir, attempt.id), "Timeout outbox");
   assertRealChain(runDir, join(mailDir(runDir), "claims"), "Timeout claims");
-  const claim = loadClaim(runDir, attempt.claim_id);
+  const claim = readTimeoutClaim(runDir, attempt.claim_id);
   if (!retry && !partial) {
     if (attempt.parked?.length) throw new Error("Three-field receipts cannot confirm parked output. Do not replay.");
     checkLocalReceipt(token, run, attempt, claim, dir);

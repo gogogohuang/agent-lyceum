@@ -5,7 +5,7 @@ import { parseIntentContract } from "../src/intent-contract.js";
 import { ensureProjectDirs, listUnread, readMessageNoFollow, routeOutboxes } from "../src/mailbox.js";
 import { resolveMailIntents, type RoutedTask, type ScheduledTask } from "../src/intent-mail.js";
 import { RouteJournal, setFaultHook } from "../src/message-store.js";
-import { buildUserPrompt } from "../src/prompt.js";
+import { buildUserPrompt, buildUserPromptWithSelection, USER_TASK_LIMIT } from "../src/prompt.js";
 import { inboxDir, outboxDir } from "../src/policy.js";
 import { bindRunProject } from "../src/run-store.js";
 import { makeEnv, TASK_BODY, write, type TestEnv } from "./helpers.js";
@@ -215,4 +215,36 @@ it("sends admitted follow-up criteria and restrictions with the original task af
     const prompt = buildUserPrompt(p, p.agents[agent]!, [], 0, false, { text: request }, { intentRoot: next });
     for (const expected of [criterion, clarification, "測試/**", "write-test"]) expect(prompt).toContain(expected);
   }
+});
+
+function followUp(root: ReturnType<typeof fixture>["root"], criterion: string, padded = false) {
+  const next = parseIntentContract({
+    ...root.intent, clarifications: padded ? ["說明".repeat(700)] : [], assumptions: padded ? ["補充"] : [], criteria: [...root.intent.criteria, { id: "B", expected: criterion }],
+    contract: { ...root.intent.contract, revision: 2 },
+  }, { previous: root, revision: 2, at: 11, sources: [{ ...source, text: request }], readOnly: false, deny });
+  if (next.kind !== "root") throw Error("bad revision");
+  return next;
+}
+
+it("keeps every follow-up criterion and limit when clarifications and assumptions fill the prompt limit", () => {
+  const { p, root } = fixture();
+  const criterion = "Both language options appear in the labels list.";
+  const intentRoot = followUp(root, criterion, true);
+  // Every agent: worker, reviewer and lead.
+  for (const agent of Object.values(p.agents)) {
+    const built = buildUserPromptWithSelection(p, agent, [], 0, false, { text: request }, { intentRoot });
+    const prompt = built.parts.map(part => part.text).join("");
+    for (const expected of [criterion, "測試/**", "write-test", `cut at ${USER_TASK_LIMIT} bytes`]) expect(prompt).toContain(expected);
+    const placed = built.sources.find(s => s.id === "task:current-intent");
+    expect(placed?.text).toContain(criterion);
+    expect(Buffer.byteLength(placed?.text ?? "", "utf8")).toBeLessThanOrEqual(USER_TASK_LIMIT);
+    expect(placed?.loss).toBeDefined();
+  }
+});
+
+it("refuses to build a prompt when the follow-up criteria alone exceed the limit", () => {
+  const { p, root } = fixture();
+  const intentRoot = followUp(root, "x".repeat(USER_TASK_LIMIT));
+  for (const agent of Object.values(p.agents))
+    expect(() => buildUserPrompt(p, agent, [], 0, false, { text: request }, { intentRoot })).toThrow(/criteria and limits/);
 });

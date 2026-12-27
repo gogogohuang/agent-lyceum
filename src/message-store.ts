@@ -493,6 +493,11 @@ function recoveryAttempts(runDir: string, claims: ClaimRecord[]): AttemptRecord[
     if (a.n < 1 || agents.get(a.claim_id) !== a.agent) return [];
     // Never rewrite ambiguous duplicate keys.
     if (!raw.equals(Buffer.from(JSON.stringify(a, null, 2))) && !raw.equals(Buffer.from(JSON.stringify(a)))) return [];
+    // markTimeoutPending can precede a crash. Only finishAttempt writes completion fields.
+    // Reject conflicts during the full scan, before parking output or changing any claim.
+    if ("finished_at" in a || "error" in a || "parked" in a) {
+      throw new Error("Invalid recovery attempt. Preserve evidence and do not replay.");
+    }
     return [a];
   });
 }

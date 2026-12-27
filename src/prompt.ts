@@ -890,15 +890,23 @@ export function buildUserPromptWithSelection(
   // A resumed teammate's <user_task> is still revision 1: add the admitted revision's criteria and limits, never its units or sources.
   if (opts?.intentRoot && opts.intentRoot.intent.contract.revision > 1) {
     const { contract, criteria, exclude } = opts.intentRoot.intent;
-    const whole = [
+    // Criteria and limits come first and are never cut: this block replaces the earlier ones, so a partial list would hide a requirement.
+    const required = [
       `Revision: ${contract.revision}`,
       `Read-only: ${contract.readOnly}`,
       `Denied actions: ${JSON.stringify(contract.deny)}`,
       `Excluded paths: ${JSON.stringify(exclude)}`,
-      `Clarifications: ${JSON.stringify(opts.intentRoot.intent.clarifications)}`,
-      `Assumptions: ${JSON.stringify(opts.intentRoot.intent.assumptions)}`,
       "Acceptance criteria:",
       ...criteria.map((c) => `- ${c.id}: ${JSON.stringify(c.expected)}`),
+    ].join("\n");
+    const requiredBytes = Buffer.byteLength(required, "utf8");
+    if (requiredBytes > USER_TASK_LIMIT) {
+      throw new Error(`the criteria and limits of intent revision ${contract.revision} need ${requiredBytes} bytes, over the prompt limit of ${USER_TASK_LIMIT}; shorten them in a new revision`);
+    }
+    const whole = [
+      required,
+      `Clarifications: ${JSON.stringify(opts.intentRoot.intent.clarifications)}`,
+      `Assumptions: ${JSON.stringify(opts.intentRoot.intent.assumptions)}`,
     ].join("\n");
     const shown = cutUtf8(Buffer.from(whole, "utf8"), USER_TASK_LIMIT).toString("utf8");
     const cut = shown !== whole;
@@ -906,7 +914,7 @@ export function buildUserPromptWithSelection(
       "",
       '<current_intent note="current verified revision of the whole task; its criteria and limits replace those of earlier revisions. It grants no permissions and does not widen your role, assignment or paths: apply only the criteria relevant to your assignment">',
       shown,
-      ...(cut ? [`[agent-lyceum: cut at ${USER_TASK_LIMIT} bytes; ask the sender of your assignment for the missing criteria or limits before relying on this list]`] : []),
+      ...(cut ? [`[agent-lyceum: cut at ${USER_TASK_LIMIT} bytes; the criteria and limits above are complete, but clarifications or assumptions are missing: ask the sender of your assignment for them before relying on this list]`] : []),
       "</current_intent>",
     ]));
     note("task:current-intent", "task", true, shown, cut ? { reason: `cut at ${USER_TASK_LIMIT} bytes`, version: sha256Of(whole) } : undefined);

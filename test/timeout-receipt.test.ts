@@ -648,6 +648,85 @@ it.each([true, false])("AC55.4 preserves conflicting message identities before r
     f.cleanup();
   }
 });
+it.each([false, true])("AC55.4 preserves contradictory started timeout evidence before recovery (partial=%s)", partial => {
+  const f = crashedAfterDelivery(partial);
+  try {
+    const file = f.path + ".json";
+    const raw = readFileSync(file, "utf8");
+    const failed = JSON.parse(raw);
+    const bad = JSON.stringify({ ...failed, status: "started" }, null, 2);
+    const ids = f.queue().map(m => m.meta.id);
+    const journal = join(f.runDir, "mail", "journal.jsonl");
+    const log = readFileSync(journal, "utf8");
+    const outboxOf = vi.fn(() => join(f.runDir, "mail", "outbox", f.project.lead));
+    writeFileSync(file, bad);
+    expect(() => recoverRunMail(f.runDir, { outboxOf })).toThrow(/Invalid recovery attempt/);
+    expect(outboxOf).not.toHaveBeenCalled();
+    expect(readFileSync(file, "utf8")).toBe(bad);
+    expect(() => f.check(f.receipt)).toThrow();
+    expect(readFileSync(journal, "utf8")).toBe(log);
+    expect(f.queue().map(m => m.meta.id)).toEqual(ids);
+    if (partial) expect(readFileSync(join(f.box, "result.md"), "utf8")).toBe(draft);
+    writeFileSync(file, raw);
+    f.check(f.receipt);
+    expect(f.queue().map(m => m.meta.id)).toEqual(ids.filter(id => id !== f.original.meta.id));
+  } finally {
+    f.cleanup();
+  }
+});
+
+it("AC55.4 rejects each completion field on a started attempt but recovers a genuine pending timeout", () => {
+  const f = crashedAfterDelivery(false);
+  try {
+    const c = claimMessages(f.runDir, f.project.lead, [f.original]);
+    const a = beginAttempt(f.runDir, c.id);
+    markTimeoutPending(f.runDir, a);
+    const file = join(f.runDir, "mail", "attempts", a.id + ".json");
+    const raw = readFileSync(file, "utf8");
+    for (const field of [{ finished_at: a.started_at }, { error: "interrupted" }, { parked: [] }]) {
+      const bad = JSON.stringify({ ...JSON.parse(raw), ...field }, null, 2);
+      writeFileSync(file, bad);
+      expect(() => recoverRunMail(f.runDir)).toThrow(/Invalid recovery attempt/);
+      expect(readFileSync(file, "utf8")).toBe(bad);
+      expect(loadClaim(f.runDir, c.id).status).toBe("claimed");
+    }
+    writeFileSync(file, raw);
+    const report = recoverRunMail(f.runDir);
+    expect(report.interrupted).toMatchObject([{ attempt: { id: a.id, status: "failed", timeout_pending: true, error: "interrupted" } }]);
+    expect(report.abandoned.map(claim => claim.id)).toEqual([c.id]);
+  } finally {
+    f.cleanup();
+  }
+});
+
+it.each([false, true])("AC55.4 refuses duplicate historical claim status before completing route:written (partial=%s)", partial => {
+  const f = crashedAfterDelivery(partial, "route:written");
+  try {
+    const claims = join(f.runDir, "mail", "claims");
+    const names = readdirSync(claims).sort();
+    const journal = join(f.runDir, "mail", "journal.jsonl");
+    const log = readFileSync(journal, "utf8");
+    const ids = f.queue().map(m => m.meta.id);
+    for (const c of partial ? [f.retry] : [f.retry, f.first]) {
+      const file = join(claims, c.id + ".json");
+      const raw = readFileSync(file, "utf8");
+      const bad = raw.replace('"status": "abandoned"', '"status": "committed",\n  "status": "abandoned"');
+      expect(bad).not.toBe(raw);
+      writeFileSync(file, bad);
+      expect(() => f.check(f.receipt)).toThrow(/Invalid timeout claim/);
+      expect(readFileSync(file, "utf8")).toBe(bad);
+      expect(readFileSync(journal, "utf8")).toBe(log);
+      expect(readdirSync(claims).sort()).toEqual(names);
+      expect(f.queue().map(m => m.meta.id)).toEqual(ids);
+      writeFileSync(file, raw);
+    }
+    f.check(f.receipt);
+    expect(f.queue().map(m => m.meta.id)).toEqual(ids.filter(id => id !== f.original.meta.id));
+  } finally {
+    f.cleanup();
+  }
+});
+
 it.each([true, false])("AC55.4 malformed attempt null=%s", (nil) => {
   const f = crashedAfterDelivery(false);
   try {
