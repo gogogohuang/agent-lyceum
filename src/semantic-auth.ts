@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { icuZoneFile } from "./semantic-icu.js";
 
 // Trusted local CLI only. Resolve the executable before hiding the user's home.
 // Native installs may live under ~/.local, but their siblings are private.
@@ -61,6 +62,7 @@ export function loginLaunch(codex: boolean, root: string, dir: string, cmd: stri
     if (process.platform !== "darwin") throw Error();
     const sandbox = "/usr/bin/sandbox-exec";
     fs.accessSync(sandbox, fs.constants.X_OK);
+    const icu = codex ? undefined : icuZoneFile();
     if (stat) fs.symlinkSync(file, target);
     const profile = [
       "(version 1)(allow default)",
@@ -71,6 +73,7 @@ export function loginLaunch(codex: boolean, root: string, dir: string, cmd: stri
       '  (subpath "/System") (subpath "/usr") (subpath "/bin") (subpath "/dev")',
       '  (subpath "/private/etc") (subpath "/opt/homebrew")',
       stat ? '  (literal (param "LOGIN"))' : "",
+      ...(icu ? ['  (literal (param "ICU"))'] : []),
       ")))",
       stat
         ? '(deny file-read* (require-all (subpath (param "CONFIG")) (require-not (literal (param "LOGIN")))))'
@@ -81,7 +84,7 @@ export function loginLaunch(codex: boolean, root: string, dir: string, cmd: stri
       // Leave CLAUDE_CONFIG_DIR unset for the default Keychain namespace.
       // The CLI still resolves its files against the fresh scratch HOME.
       args: ["-D", "SCRATCH=" + root, "-D", "BIN=" + bin, "-D", "CONFIG=" + path.dirname(file),
-        ...(stat ? ["-D", "LOGIN=" + file] : []), "-p", profile,
+        ...(stat ? ["-D", "LOGIN=" + file] : []), ...(icu ? ["-D", "ICU=" + icu] : []), "-p", profile,
         ...(stat ? [] : ["/usr/bin/env", "-u", "CLAUDE_CONFIG_DIR"]), bin, ...args],
     };
   } catch {

@@ -9,7 +9,7 @@ suites=(
   fs-util path-containment instances-containment doctor-instances shared-memory skills wake-metrics-read
   # Seatbelt, local binding and evidence capture
   isolation sandbox-misc sandbox-run sandbox-allowances policy-readonly
-  semantic-invoker
+  semantic-invoker semantic-icu
   solo-evidence-probes solo-evidence-stage solo-evidence-offline-probes
   # File watching through FSEvents
   cli status-watch

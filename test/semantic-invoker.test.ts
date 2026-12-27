@@ -295,7 +295,34 @@ it("never falls back to trusted execution when a required relay is missing", asy
   expect(run).not.toHaveBeenCalled();
 });
 
+// A synthetic copy of the macOS time zone layout, reported as root-owned. Only these
+// system paths are redirected, so the same cases run on Linux and never touch the real ones.
+const ZONES = "/private/var/db/timezone";
+const ICU = ZONES + "/tz/2026f.1.0/icutz/icutz44l.dat";
+function mockZones(home: string) {
+  const at = (file: string) => path.join(home, "zones", file);
+  const owners = new Map<string, number>();
+  fs.mkdirSync(path.dirname(at(ICU)), { recursive: true });
+  fs.writeFileSync(at(ICU), "fake zones");
+  fs.symlinkSync("private/var", at("/var"));
+  fs.symlinkSync("/var/db/timezone/tz/2026f.1.0/icutz", at(ZONES + "/icutz"));
+  const system = (file: unknown): file is string => typeof file === "string"
+    && (["/var", "/private", "/private/var", "/private/var/db", ZONES].includes(file) || file.startsWith(ZONES + "/"));
+  const { lstatSync, readlinkSync, readdirSync } = fs;
+  vi.spyOn(fs, "lstatSync").mockImplementation(((file: fs.PathLike, opts?: fs.StatSyncOptions) => {
+    if (!system(file)) return lstatSync(file, opts);
+    const stat = lstatSync(at(file), opts);
+    return stat && Object.assign(stat, { uid: owners.get(file) ?? 0 });
+  }) as typeof fs.lstatSync);
+  vi.spyOn(fs, "readlinkSync").mockImplementation(((file: fs.PathLike) =>
+    readlinkSync(system(file) ? at(file) : file)) as typeof fs.readlinkSync);
+  vi.spyOn(fs, "readdirSync").mockImplementation(((file: fs.PathLike, opts?: undefined) =>
+    readdirSync(system(file) ? at(file) : file, opts)) as typeof fs.readdirSync);
+  return { at, owners };
+}
+
 function mockRuntime(home: string, codex: boolean, guardAvailable: boolean) {
+  if (!codex) mockZones(home);
   const bin = path.join(home, codex ? "codex" : "claude");
   fs.writeFileSync(bin, "fake runtime", { mode: 0o700 });
   vi.stubEnv("PATH", home);
@@ -335,6 +362,7 @@ it.each([
     expect(args.slice(0, index)).toEqual([
       "-D", "SCRATCH=" + scratch, "-D", "BIN=" + path.join(home, cmd), "-D", "CONFIG=" + config,
       ...(login ? ["-D", "LOGIN=" + path.join(config, login)] : []),
+      ...(cmd === "claude" ? ["-D", "ICU=" + ICU] : []),
     ]);
     // Pin the complete exceptions so neither HOME nor sibling projects, settings
     // or memory can be added via another rule or a broader parameter binding.
@@ -348,6 +376,7 @@ it.each([
       '(subpath "/System") (subpath "/usr") (subpath "/bin") (subpath "/dev")',
       '(subpath "/private/etc") (subpath "/opt/homebrew")',
       ...(login ? ['(literal (param "LOGIN"))'] : []),
+      ...(cmd === "claude" ? ['(literal (param "ICU"))'] : []),
       ")))",
       login
         ? '(deny file-read* (require-all (subpath (param "CONFIG")) (require-not (literal (param "LOGIN")))))'
@@ -356,6 +385,67 @@ it.each([
   } finally {
     Object.defineProperty(process, "platform", original);
     fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+type Zones = ReturnType<typeof mockZones>;
+const relink = ({ at }: Zones, file: string, target: string) => {
+  fs.rmSync(at(file), { recursive: true });
+  fs.symlinkSync(target, at(file));
+};
+const LINK = ZONES + "/icutz";
+it.each<[string, (zones: Zones) => void]>([
+  ["missing link", ({ at }) => fs.rmSync(at(LINK))],
+  ["directory instead of link", ({ at }) => { fs.rmSync(at(LINK)); fs.mkdirSync(at(LINK)); }],
+  ["link outside the zone tree", (z) => relink(z, LINK, "/Users/private/icutz")],
+  ["link to another zone folder", (z) => relink(z, LINK, "/var/db/timezone/tz/2026f.1.0/zoneinfo")],
+  ["link through a parent folder", (z) => relink(z, LINK, "/var/db/timezone/tz/../icutz")],
+  ["link to an unversioned folder", (z) => relink(z, LINK, "/var/db/timezone/tz/latest/icutz")],
+  ["link with a trailing newline", (z) => relink(z, LINK, "/var/db/timezone/tz/2026f.1.0/icutz\n")],
+  ["link owned by a user", ({ owners }) => owners.set(LINK, 501)],
+  ["unexpected /var link", (z) => relink(z, "/var", "Users/var")],
+  ["/var link owned by a user", ({ owners }) => owners.set("/var", 501)],
+  ["folder owned by a user", ({ owners }) => owners.set(ZONES + "/tz", 501)],
+  ["group-writable folder", ({ at }) => fs.chmodSync(at(ZONES), 0o775)],
+  ["world-writable data folder", ({ at }) => fs.chmodSync(path.dirname(at(ICU)), 0o757)],
+  ["linked version folder", ({ at }) => {
+    const dir = at(ZONES + "/tz/2026f.1.0");
+    fs.renameSync(dir, dir + ".real");
+    fs.symlinkSync(dir + ".real", dir);
+  }],
+  ["missing file", ({ at }) => fs.rmSync(at(ICU))],
+  ["unexpected file name", ({ at }) => fs.renameSync(at(ICU), at(ICU) + ".old")],
+  ["second data file", ({ at }) => fs.writeFileSync(path.join(path.dirname(at(ICU)), "icutz45l.dat"), "x")],
+  ["linked file", (z) => { fs.writeFileSync(z.at("/other"), "x"); relink(z, ICU, z.at("/other")); }],
+  ["hard-linked file", ({ at }) => fs.linkSync(at(ICU), at("/other"))],
+  ["folder instead of file", ({ at }) => { fs.rmSync(at(ICU)); fs.mkdirSync(at(ICU)); }],
+  ["file owned by a user", ({ owners }) => owners.set(ICU, 501)],
+  ["group-writable file", ({ at }) => fs.chmodSync(at(ICU), 0o664)],
+  ["world-writable file", ({ at }) => fs.chmodSync(at(ICU), 0o646)],
+])("refuses only Claude on Darwin when its ICU zone data has a %s", (_label, damage) => {
+  const original = Object.getOwnPropertyDescriptor(process, "platform")!;
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "icu-policy-")));
+  try {
+    Object.defineProperty(process, "platform", { ...original, value: "darwin" });
+    vi.stubEnv("HOME", home);
+    vi.stubEnv("CODEX_HOME", undefined);
+    vi.stubEnv("CLAUDE_CONFIG_DIR", undefined);
+    for (const dir of [".codex", ".claude", "scratch"]) fs.mkdirSync(path.join(home, dir), { mode: 0o700 });
+    fs.writeFileSync(path.join(home, ".codex/auth.json"), "fake", { mode: 0o600 });
+    mockRuntime(home, true, true);
+    fs.writeFileSync(path.join(home, "claude"), "fake runtime", { mode: 0o700 });
+    const zones = mockZones(home);
+    const scratch = path.join(home, "scratch");
+    const launch = (codex: boolean) => loginLaunch(codex, scratch, scratch, codex ? "codex" : "claude", []);
+    expect(launch(false).args).toContain("ICU=" + ICU);
+    damage(zones);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect(() => launch(false)).toThrow("guard unavailable");
+    expect(JSON.stringify(warn.mock.calls)).not.toMatch(/timezone|icutz/);
+    expect(launch(true).args.join(" ")).not.toMatch(/ICU|timezone/);
+  } finally {
+    Object.defineProperty(process, "platform", original);
+    fs.rmSync(home, { recursive: true, force: true });
   }
 });
 
