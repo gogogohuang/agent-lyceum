@@ -7808,5 +7808,331 @@
         "gap": "本版未知。缺單端、跨端真實執行對帳。"
       }
     ]
+  },
+  "repairDelta": {
+    "revision": "35dd648c04a89477f34f237d19c9e6ee0999e718",
+    "base": "4c5bf5a",
+    "checks": [
+      {
+        "id": "tree",
+        "command": "git diff 4c5bf5a 35dd648 -- src test",
+        "result": "tree c7257d44219d54ea8379965e28f8a3de3932b70f。6 個 src、6 個 test。僅列與四項修復相關的子案。以下為各支線離線定向回執，使用替身，不加總。新增完整 AC 0。外層同版完整回歸與隔離確認後才可全新獨審一次，實包與四環境仍待驗。"
+      },
+      {
+        "id": "S1",
+        "command": "test/semantic-invoker.test.ts",
+        "result": "5fcafa9f，5 敗至 16 過。semantic-invoker 將省略及 astra、opus 依端解析為 gpt-6.3-astra、claude-opus-5-6，拒絕錯端。semantic-auth 在本機普通登入分支以假檔驗證連結，隔離工具仍走 relay。macOS sandbox-exec 探針 exit 71。allow default 僅限制設定目錄讀取及 scratch 外寫入，未證完整 HOME 讀隔離、Keychain-only、非 macOS 或真登入。427-arch-112e97b.json 空白環境雙端未登入，未呼叫模型。"
+      },
+      {
+        "id": "S2",
+        "command": "test/semantic-selection.test.ts、test/semantic-integration.test.ts",
+        "result": "a3e7808e，28 過。intent-runtime 在本端空或僅無關候選回 no_match 後逐階擴查跨端及內建，漏載分母 0 至 1。局部命中須回 insufficient 才重選累積候選。真正無匹配耗盡不同清單，暫緩與未知不擴查。真模型回覆未驗。"
+      },
+      {
+        "id": "S3",
+        "command": "test/semantic-assessment.test.ts、test/semantic-accounting.test.ts",
+        "result": "341ef760，2 敗至 11 過。skill-assessment 按同呼叫、單元、嚴格前綴擴查及相同義務去重。單次漏載 2/3 至 1/2，誤載 2/4 至 1/3，語意用量仍 4 筆。重讀報告相同、原檔不變。無回執實耗未知。"
+      },
+      {
+        "id": "proposals",
+        "command": "npm test -- test/call-proposals.test.ts",
+        "result": "427-arch-112e97b.json 全量與單跑第 131 行 QA 誤撤 FE。e225a91e 單跑 6 過 1 敗至 10 過。call 移除無審查時的空等，finally 檢查。guard 同進程同提案根只同步核定版本，成功、失敗、取消均保留合法提案並撤回越界。跨進程競態、同路徑並寫歸屬未解。"
+      }
+    ],
+    "cases": [
+      {
+        "ref": "#427 AC21",
+        "id": "#427 AC21.4",
+        "basis": "兩端唯讀 Eval 共用擴查後的計數。",
+        "checks": [
+          "tree",
+          "S3"
+        ],
+        "gap": "本版未知。缺雙 Host Eval、Memory 唯讀及 Web 對照。"
+      },
+      {
+        "ref": "#427 AC21",
+        "id": "#427 AC21.10",
+        "basis": "兩端唯讀 Eval 共用擴查後的計數。",
+        "checks": [
+          "tree",
+          "S3"
+        ],
+        "gap": "本版未知。缺雙 Host Eval、Memory 唯讀及 Web 對照。"
+      },
+      {
+        "ref": "#427 AC21",
+        "id": "#427 AC21.5",
+        "basis": "兩端無安全登入路徑時有語意層警告。",
+        "checks": [
+          "tree",
+          "S1"
+        ],
+        "gap": "本版未知。缺實際失敗回執與 Web 一致性。"
+      },
+      {
+        "ref": "#427 AC21",
+        "id": "#427 AC21.11",
+        "basis": "兩端無安全登入路徑時有語意層警告。",
+        "checks": [
+          "tree",
+          "S1"
+        ],
+        "gap": "本版未知。缺實際失敗回執與 Web 一致性。"
+      },
+      {
+        "ref": "#427 AC25",
+        "id": "#427 AC25.3",
+        "basis": "重讀同一 Run 保留原始紀錄，報告義務去重。",
+        "checks": [
+          "tree",
+          "S3"
+        ],
+        "gap": "本版未知。缺新任務全套證據與報告自動保存。"
+      },
+      {
+        "ref": "#427 AC26",
+        "id": "#427 AC26.2",
+        "basis": "預設模型及本端空清單影響零設定 Solo 的語意選擇。",
+        "checks": [
+          "tree",
+          "S1",
+          "S2"
+        ],
+        "gap": "本版未知。缺乾淨專案授權後直啟。"
+      },
+      {
+        "ref": "#427 AC26",
+        "id": "#427 AC26.5",
+        "basis": "登入檔缺失或模型不支援時拒絕語意呼叫。",
+        "checks": [
+          "tree",
+          "S1"
+        ],
+        "gap": "本版未知。缺使用者可見的能力缺口回執。"
+      },
+      {
+        "ref": "#427 AC27",
+        "id": "#427 AC27.4",
+        "basis": "並行呼叫保全提案，僅涵蓋重疊執行時的資料保護。",
+        "checks": [
+          "tree",
+          "proposals"
+        ],
+        "gap": "本版未知。缺同角色不同實例、工作樹及容量時序。"
+      },
+      {
+        "ref": "#427 AC27",
+        "id": "#427 AC27.6",
+        "basis": "本機登入保護與要求隔離時的 relay 分流。",
+        "checks": [
+          "tree",
+          "S1"
+        ],
+        "gap": "本版未知。缺 Team 隔離、Runtime 與審查政策不可用時的拒絕證據。"
+      },
+      {
+        "ref": "#427 AC28",
+        "id": "#427 AC28.3",
+        "basis": "新增從 Runtime 設定目錄定位登入檔的讀取路徑。",
+        "checks": [
+          "tree",
+          "S1"
+        ],
+        "gap": "本版未知。缺模擬舊目錄與舊變數下的讀寫追蹤。"
+      },
+      {
+        "ref": "#427 AC28",
+        "id": "#427 AC28.5",
+        "basis": "新增從 Runtime 設定目錄定位登入檔的讀取路徑。",
+        "checks": [
+          "tree",
+          "S1"
+        ],
+        "gap": "本版未知。缺模擬舊目錄與舊變數下的讀寫追蹤。"
+      },
+      {
+        "ref": "#427 AC29",
+        "id": "#427 AC29.4",
+        "basis": "擴查改變樣本分母及同一 Run 的義務統計。",
+        "checks": [
+          "tree",
+          "S2",
+          "S3"
+        ],
+        "gap": "本版未知。缺兩端移除設定重啟後與原 Run 樣本核對。"
+      },
+      {
+        "ref": "#427 AC29",
+        "id": "#427 AC29.10",
+        "basis": "擴查改變樣本分母及同一 Run 的義務統計。",
+        "checks": [
+          "tree",
+          "S2",
+          "S3"
+        ],
+        "gap": "本版未知。缺兩端移除設定重啟後與原 Run 樣本核對。"
+      },
+      {
+        "ref": "#427 AC29",
+        "id": "#427 AC29.6",
+        "basis": "登入失敗缺回執及不透明證據影響未知判定。",
+        "checks": [
+          "tree",
+          "S1",
+          "S3"
+        ],
+        "gap": "本版未知。缺兩端空白環境缺證樣本的實際輸出。"
+      },
+      {
+        "ref": "#427 AC29",
+        "id": "#427 AC29.12",
+        "basis": "登入失敗缺回執及不透明證據影響未知判定。",
+        "checks": [
+          "tree",
+          "S1",
+          "S3"
+        ],
+        "gap": "本版未知。缺兩端空白環境缺證樣本的實際輸出。"
+      },
+      {
+        "ref": "#427 AC30",
+        "id": "#427 AC30.3",
+        "basis": "未設模型有分端預設，Runtime 登入檔與 Lyceum Config 分開。",
+        "checks": [
+          "tree",
+          "S1"
+        ],
+        "gap": "本版未知。缺 Config 不存在或唯讀時的授權啟動紀錄。"
+      },
+      {
+        "ref": "#427 AC30",
+        "id": "#427 AC30.4",
+        "basis": "未設模型有分端預設，Runtime 登入檔與 Lyceum Config 分開。",
+        "checks": [
+          "tree",
+          "S1"
+        ],
+        "gap": "本版未知。缺 Config 不存在或唯讀時的授權啟動紀錄。"
+      },
+      {
+        "ref": "#427 AC31",
+        "id": "#427 AC31.3",
+        "basis": "提案同步限定同根，Eval 重讀保持原檔。",
+        "checks": [
+          "tree",
+          "proposals",
+          "S3"
+        ],
+        "gap": "本版未知。缺提案、Memory 與 Eval 只落 Data 的目錄對照及跨進程保全。"
+      },
+      {
+        "ref": "#427 AC31",
+        "id": "#427 AC31.4",
+        "basis": "先核擴查分母，再核跨清單義務及實際送達只計一次。",
+        "checks": [
+          "tree",
+          "S2",
+          "S3"
+        ],
+        "gap": "本版未知。缺同版真實 Run 的逐事件、缺證與用量對帳。"
+      },
+      {
+        "ref": "#427 AC32",
+        "id": "#427 AC32.6",
+        "basis": "切換 Runtime 後模型別名須符合當前端。候選跨端探索不證明執行切換。",
+        "checks": [
+          "tree",
+          "S1"
+        ],
+        "gap": "本版未知。缺真實回退與切回。"
+      },
+      {
+        "ref": "#427 AC33",
+        "id": "#427 AC33.3",
+        "basis": "登入暫存與提案同步涉及執行時讀寫邊界。",
+        "checks": [
+          "tree",
+          "S1",
+          "proposals"
+        ],
+        "gap": "本版未知。缺唯讀 Config 下雙端 Solo、Team 目錄樹與前後雜湊。"
+      },
+      {
+        "ref": "#427 AC33",
+        "id": "#427 AC33.9",
+        "basis": "登入暫存與提案同步涉及執行時讀寫邊界。",
+        "checks": [
+          "tree",
+          "S1",
+          "proposals"
+        ],
+        "gap": "本版未知。缺唯讀 Config 下雙端 Solo、Team 目錄樹與前後雜湊。"
+      },
+      {
+        "ref": "#432 AC1",
+        "id": "#432 AC1.2",
+        "basis": "未指定模型且無本端專業 Skill 時可擴查內建候選。",
+        "checks": [
+          "tree",
+          "S1",
+          "S2"
+        ],
+        "gap": "本版未知。缺全新環境免手寫設定首次 Solo。"
+      },
+      {
+        "ref": "#432 AC3",
+        "id": "#432 AC3.3",
+        "basis": "要求隔離時仍使用隔離工具，普通登入假檔不證明隔離成功。",
+        "checks": [
+          "tree",
+          "S1"
+        ],
+        "gap": "本版未知。缺隔離不可用時真實拒絕且未降級。"
+      },
+      {
+        "ref": "#432 AC5",
+        "id": "#432 AC5.4",
+        "basis": "雙 Runtime 開發與審查各需符合該端的模型與登入能力。",
+        "checks": [
+          "tree",
+          "S1"
+        ],
+        "gap": "本版未知。缺確認配置後實際 Pipeline 回執。"
+      },
+      {
+        "ref": "#435 AC1",
+        "id": "#435 AC1.1",
+        "basis": "兩端免手寫模型與本端候選缺失時的首務路徑有改動。",
+        "checks": [
+          "tree",
+          "S1",
+          "S2"
+        ],
+        "gap": "本版未知。缺乾淨同包安裝到首務實測。"
+      },
+      {
+        "ref": "#435 AC1",
+        "id": "#435 AC1.4",
+        "basis": "兩端免手寫模型與本端候選缺失時的首務路徑有改動。",
+        "checks": [
+          "tree",
+          "S1",
+          "S2"
+        ],
+        "gap": "本版未知。缺乾淨同包安裝到首務實測。"
+      },
+      {
+        "ref": "#435 AC3",
+        "id": "#435 AC3.2",
+        "basis": "區分模型解析與跨端候選補查，後者不代表重派任務。",
+        "checks": [
+          "tree",
+          "S1",
+          "S2"
+        ],
+        "gap": "本版未知。缺單端與跨端實際執行次數和狀態比對。"
+      }
+    ]
   }
 }
