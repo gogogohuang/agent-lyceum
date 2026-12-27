@@ -6,7 +6,7 @@
 
 ## 四表與預標
 
-下表數字為唯一 ref／子案。路徑相對於 `acceptance-427/`。各層依 ref 和子案 ID 對照，跨層不加總。歷史 rows 的通過／未過／未知為 68／3／29，子案 395／3／205，均非本版判定。同期 `intentCombined` 尚待回執。
+下表數字為唯一 ref／子案。路徑相對於 `acceptance-427/`。各層依 ref 和子案 ID 對照，跨層不加總。歷史 rows 的通過／未過／未知為 68／3／29，子案 395／3／205，均非本版判定。`e0c3cd7` 合併後已核對 `intentCombined`，共 17 個唯一 ref、60 個子案。selection 7／27、skills 6／17、recovery 4／16，install 無新增。產品樹與 `cf843d4` 相同，新增完整 AC 0，修後未審。
 
 | 分表 | rows 與 intentDelta（86e5f2d）各 | intentFixes（6b3d8b5） | intentFollowup（eea37ac） | 原預標目錄 |
 |---|---:|---:|---:|---|
