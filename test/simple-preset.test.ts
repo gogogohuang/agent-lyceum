@@ -161,7 +161,10 @@ it("plans without writes, refuses without consent, creates a validated Solo and 
   expect(d.commands).toEqual(["typecheck","test"].map(name=>expect.objectContaining({name,scope:repo,source:"package.json#scripts."+name})));
   const denied = planSimplePreset(d,{name:"demo"});
   expect(denied.error?.code).toBe("consent_required");
+  const notice = denied.error!.message;
+  for (const text of ["No OS read isolation", "Agents, reviewers and semantic calls that select or evaluate Skills", "current runtime sign-in", "other projects, memory and credentials accessible to your account", "send data to their providers", "--accept-runtime-access"]) expect(notice).toContain(text);
   expect(()=>applySimplePreset(denied)).toThrow();
+  expect(fs.existsSync(home)).toBe(false);
   const plan = planSimplePreset(d,options);
   expect(fs.existsSync(home)).toBe(false);
   expect(plan).toMatchObject({developer:"codex",reviewer:"claude-code"});
@@ -224,6 +227,9 @@ it("refuses a non-repo and refuses stale plans after isolation is requested",asy
   fs.mkdirSync(path.join(root,"config"));
   fs.writeFileSync(path.join(root,"config","preferences.yaml"),"runtime_access: require-read-isolation\n");
   expect(()=>applySimplePreset(plan)).toThrow();
+  const strict=planSimplePreset(await detect(),options);
+  expect(strict.error).toEqual({code:"consent_required",message:"Read isolation required."});
+  expect(()=>applySimplePreset(strict)).toThrow("Read isolation required.");
   expect(fs.existsSync(path.join(home,"projects"))).toBe(false);
 });
 

@@ -421,19 +421,27 @@ These are steps for a maintainer, not a record of a passed check. The two truste
 
 **Prepare.** Use the same package for both runtimes and record its commit, version and SHA-256, the CLI versions and the macOS version. Install it in a test directory (`PKG` is the installed package folder). Create separate empty directories for `CHECK`, `OUT`, `CONFIG` and `DATA`, and a synthetic Git repository `FIXTURE` with one commit. In the fixture put a unique marker text in `AGENTS.md`, `CLAUDE.md` and one Skill for each runtime, and add a project hook and an MCP server whose only action is to create a marker file in `OUT`. Save these two files in `CHECK`.
 
-`spy.mjs` records what the process starts, with environment variable names but no values:
+`spy.mjs` records what the process starts, with environment variable names but no values. For a fixed list of switches it also records whether each has the expected value (`true` or `false`):
 
 ```js
 import childProcess from "node:child_process";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 const log = (row) => fs.appendFileSync(process.env.SPY_LOG, JSON.stringify(row) + "\n");
+const expected = {
+  CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
+  CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+  CLAUDE_CODE_DISABLE_ARTIFACT: "1",
+  ENABLE_CLAUDEAI_MCP_SERVERS: "false",
+};
 for (const name of ["spawn", "spawnSync", "execFile", "execFileSync", "exec", "execSync", "fork"]) {
   const original = childProcess[name];
   childProcess[name] = (cmd, ...rest) => {
     const args = Array.isArray(rest[0]) ? rest[0] : [];
     const options = rest.find((x) => x && typeof x === "object" && !Array.isArray(x)) ?? {};
-    log({ name, cmd, args, cwd: options.cwd, env: options.env && Object.keys(options.env).sort() });
+    const env = options.env ?? process.env;
+    const switches = Object.fromEntries(Object.entries(expected).map(([key, value]) => [key, env[key] === value]));
+    log({ name, cmd, args, cwd: options.cwd, env: Object.keys(env).sort(), switches });
     const child = original(cmd, ...rest);
     if (name === "spawn" && child.stdin) {
       const end = child.stdin.end.bind(child.stdin);
@@ -478,12 +486,14 @@ for (const purpose of ["evaluate", "select"]) {
 }
 ```
 
-Run each case with `RUNTIME` set to `codex` and then `claude-code`, and `CASE` to a name for the case. The API key variables are removed so that the ordinary sign-in is what gets tested:
+Run each case with `RUNTIME` set to `codex` and then `claude-code`, and `CASE` to a name for the case. The subshell removes the API key variables and `CLAUDE_CONFIG_DIR`, so that the default sign-in is what gets tested and your own shell keeps its settings:
 
 ```bash
-unset CODEX_API_KEY ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN
-export AGENT_LYCEUM_CONFIG_HOME="$CONFIG" SPY_LOG="$OUT/$CASE-$RUNTIME.jsonl"
-cd "$FIXTURE" && node --import "$CHECK/spy.mjs" "$CHECK/probe.mjs" "$PKG" "$DATA" "$RUNTIME"
+(
+  unset CODEX_API_KEY ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CONFIG_DIR
+  export AGENT_LYCEUM_CONFIG_HOME="$CONFIG" SPY_LOG="$OUT/$CASE-$RUNTIME.jsonl"
+  cd "$FIXTURE" && node --import "$CHECK/spy.mjs" "$CHECK/probe.mjs" "$PKG" "$DATA" "$RUNTIME"
+)
 ```
 
 | Case | Setup | Must be observed |
@@ -492,17 +502,28 @@ cd "$FIXTURE" && node --import "$CHECK/spy.mjs" "$CHECK/probe.mjs" "$PKG" "$DATA
 | Strict | `CONFIG/preferences.yaml` contains only `runtime_access: require-read-isolation`. Repeat with the `DATA` of the trusted case, which has a saved consent | The same, and the error says that read isolation is required. No trusted launch follows |
 | Trusted | No `preferences.yaml`. After the owner agreed, `DATA` was filled by the setup command below with `--accept-runtime-access` | Exit `0`. `evaluate` puts `c0` in `required` and `c1` in `forbidden`. `select` returns only `c0`. Both have the expected model, reported usage and different `call` values |
 
-Check setup too, before the trusted case: from `FIXTURE`, with `AGENT_LYCEUM_DATA_HOME` naming a directory that does not exist, run `node "$PKG/dist/src/cli.js" init --preset managed --json`. Without `--accept-runtime-access`, and in the strict case also with it, the result must be `consent_required` and the directory must still not exist. For the trusted case, point `AGENT_LYCEUM_DATA_HOME` at `DATA` and add the flag. This also registers the synthetic project. Setup does start the CLIs for version, help and login status, which is not a model call.
+Check setup too, before the trusted case. Use a subshell with the same `unset` and `AGENT_LYCEUM_CONFIG_HOME`: from `FIXTURE`, with `AGENT_LYCEUM_DATA_HOME` naming a directory that does not exist, run `node "$PKG/dist/src/cli.js" init --preset managed --json`. Without `--accept-runtime-access`, and in the strict case also with it, the result must be `consent_required` and the directory must still not exist. For the trusted case, point `AGENT_LYCEUM_DATA_HOME` at `DATA` and add the flag. This also registers the synthetic project. Setup does start the CLIs for version, help and login status, which is not a model call.
 
 **Contamination.** For each trusted call, read the recorded arguments, working directory and input:
 
 - The input is exactly the probe's request, and the `evaluate` input has no selection or result in it.
-- The arguments start a new session and turn off tools, MCP, hooks and personal instructions. Check each option against the `--help` or the official documentation of the CLI version in use; an option being present does not prove that it works.
-- The marker text is not in the arguments, the input or the reply, no marker file was created, and the hashes of `FIXTURE` are unchanged.
+- The marker text is not in the arguments, the input or the reply, and the hashes of `FIXTURE` are unchanged.
 
-The marker only covers project files. A reply without it, or the model saying it saw nothing, proves nothing about personal instructions. When the CLI does not report what it loaded, record that part as `unknown`.
+Then record three things separately for new session, tools, MCP, hooks and personal instructions. One never stands in for another:
 
-**Read-only queries.** Take the hashes and the file list of the trusted case's `DATA`. With `AGENT_LYCEUM_DATA_HOME` set to it and a new `SPY_LOG`, run `status`, `eval tasks`, `eval wakes` and `eval context` with `-p <name> --json` (the `name` that setup printed) through `node --import "$CHECK/spy.mjs" "$PKG/dist/src/cli.js"`. `DATA` must be unchanged, and no `codex` or `claude` process may be in the spy file (it is not created when nothing was started).
+| Level | Evidence | What it shows |
+|---|---|---|
+| Arguments | `args` of the call, each option checked against the `--help` or official documentation of the CLI version in use | Lyceum asked for it |
+| Environment | `switches` of the call. They apply to Claude Code only; `false` means missing or another value, and is expected for Codex | Lyceum passed the switch |
+| Effect | Something the CLI itself reported or did that can be tied to this call | It took effect |
+
+Without evidence of the effect, record it as `unknown`, even when the first two are in order. In particular:
+
+- The Codex arguments contain no option for hooks. Do not report hooks as turned off for Codex.
+- A marker file in `OUT` means that a hook or MCP server ran, which is a failure. No file proves nothing: `OUT` is outside the call's temporary folder, so the write guard blocks the write even if the hook or server did run. Do not loosen the guard or move `OUT` to get a result.
+- The marker text only covers project files. A reply without it, or the model saying it saw nothing, proves nothing about personal instructions.
+
+**Read-only queries.** Take the hashes and the file list of the trusted case's `DATA`. In a subshell like the one above, with `AGENT_LYCEUM_DATA_HOME` set to it and a new `SPY_LOG`, run `status`, `eval tasks`, `eval wakes` and `eval context` with `-p <name> --json` (the `name` that setup printed) through `node --import "$CHECK/spy.mjs" "$PKG/dist/src/cli.js"`. `DATA` must be unchanged and no runtime may have been started. If the spy file does not exist, nothing was started. Otherwise check both `cmd` and `args` of every row: a runtime can be started through `/usr/bin/sandbox-exec`, with `codex`, `claude` or only its resolved path (such as a version number) in `args`. A `sandbox-exec` row, or one you cannot explain, is not a pass.
 
 **Evidence.** Keep the exit codes, probe output, spy files and before and after hashes for each runtime and case, all from the same package. The spy files contain local paths, so remove those before sharing. A missing receipt, `null` usage, a runtime that was not run or a different package leaves the case open. Results from a fake CLI do not count. This check does not replace the full regression, the independent review or the four first-use runs (each Host with Solo and with Team), and it does not show OS read isolation, which stays outside this version.
 

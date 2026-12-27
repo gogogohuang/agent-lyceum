@@ -108,7 +108,7 @@ function accessAt(home: string) {
   if (!fresh) return { fresh: false, allowed: false, message: "Missing v1 access receipt. Check the data directory." };
   const isolated = fs.existsSync(hp.globalConfig) && loadGlobal(home).runtime_access === "require-read-isolation";
   return { fresh: !isolated, allowed: false, message: isolated ? "Read isolation required." :
-    "No OS read isolation. Agents and reviewers may read other projects, memory and credentials accessible to your account and send data to their providers." };
+    "No OS read isolation. Agents, reviewers and semantic calls that select or evaluate Skills run with your current runtime sign-in. Their processes may read other projects, memory and credentials accessible to your account and send data to their providers." };
 }
 
 // Check each parent before normalization, even when the final Home does not exist.

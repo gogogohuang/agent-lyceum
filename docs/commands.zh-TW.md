@@ -415,19 +415,27 @@ Lyceum 可以請模型判斷哪些 Skill 適合某項工作（`select`），並�
 
 **準備。** 兩個 runtime 使用同一份套件，記錄其 commit、版本與 SHA-256、CLI 版本與 macOS 版本。將套件安裝到測試目錄（`PKG` 是安裝後的套件資料夾）。為 `CHECK`、`OUT`、`CONFIG` 與 `DATA` 各建立獨立的空目錄，再建立一個有一次 commit 的合成 Git repo `FIXTURE`。在其中的 `AGENTS.md`、`CLAUDE.md` 與兩個 runtime 各一個 Skill 放入唯一的哨兵文字，並加入專案 hook 與 MCP server，兩者唯一的動作是在 `OUT` 建立哨兵檔。將下列兩個檔案存到 `CHECK`。
 
-`spy.mjs` 記錄程序啟動了什麼，只記環境變數名稱，不記值：
+`spy.mjs` 記錄程序啟動了什麼，只記環境變數名稱，不記值。對固定清單中的開關，另記錄是否等於預期值（`true` 或 `false`）：
 
 ```js
 import childProcess from "node:child_process";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 const log = (row) => fs.appendFileSync(process.env.SPY_LOG, JSON.stringify(row) + "\n");
+const expected = {
+  CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
+  CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+  CLAUDE_CODE_DISABLE_ARTIFACT: "1",
+  ENABLE_CLAUDEAI_MCP_SERVERS: "false",
+};
 for (const name of ["spawn", "spawnSync", "execFile", "execFileSync", "exec", "execSync", "fork"]) {
   const original = childProcess[name];
   childProcess[name] = (cmd, ...rest) => {
     const args = Array.isArray(rest[0]) ? rest[0] : [];
     const options = rest.find((x) => x && typeof x === "object" && !Array.isArray(x)) ?? {};
-    log({ name, cmd, args, cwd: options.cwd, env: options.env && Object.keys(options.env).sort() });
+    const env = options.env ?? process.env;
+    const switches = Object.fromEntries(Object.entries(expected).map(([key, value]) => [key, env[key] === value]));
+    log({ name, cmd, args, cwd: options.cwd, env: Object.keys(env).sort(), switches });
     const child = original(cmd, ...rest);
     if (name === "spawn" && child.stdin) {
       const end = child.stdin.end.bind(child.stdin);
@@ -472,12 +480,14 @@ for (const purpose of ["evaluate", "select"]) {
 }
 ```
 
-每個案例依序以 `RUNTIME` 為 `codex` 與 `claude-code` 執行，`CASE` 是案例名稱。移除 API key 變數，才會測到一般登入：
+每個案例依序以 `RUNTIME` 為 `codex` 與 `claude-code` 執行，`CASE` 是案例名稱。子 shell 會移除 API key 變數與 `CLAUDE_CONFIG_DIR`，才會測到預設登入，也不會改動你自己 shell 的設定：
 
 ```bash
-unset CODEX_API_KEY ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN
-export AGENT_LYCEUM_CONFIG_HOME="$CONFIG" SPY_LOG="$OUT/$CASE-$RUNTIME.jsonl"
-cd "$FIXTURE" && node --import "$CHECK/spy.mjs" "$CHECK/probe.mjs" "$PKG" "$DATA" "$RUNTIME"
+(
+  unset CODEX_API_KEY ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CONFIG_DIR
+  export AGENT_LYCEUM_CONFIG_HOME="$CONFIG" SPY_LOG="$OUT/$CASE-$RUNTIME.jsonl"
+  cd "$FIXTURE" && node --import "$CHECK/spy.mjs" "$CHECK/probe.mjs" "$PKG" "$DATA" "$RUNTIME"
+)
 ```
 
 | 案例 | 設定 | 必須觀察到 |
@@ -486,17 +496,28 @@ cd "$FIXTURE" && node --import "$CHECK/spy.mjs" "$CHECK/probe.mjs" "$PKG" "$DATA
 | 嚴格 | `CONFIG/preferences.yaml` 只有 `runtime_access: require-read-isolation`。另以信任案例的 `DATA`（已有保存的同意）再做一次 | 同上，且錯誤說明需要讀取隔離。之後沒有以信任模式啟動 |
 | 信任 | 沒有 `preferences.yaml`。擁有者同意後，以下方的設定指令加上 `--accept-runtime-access` 建立 `DATA` 內容 | 結束碼 `0`。`evaluate` 將 `c0` 列為 `required`、`c1` 列為 `forbidden`。`select` 只回傳 `c0`。兩次都有預期的模型與用量，且 `call` 不同 |
 
-在信任案例之前，也要檢查設定流程：在 `FIXTURE` 中，將 `AGENT_LYCEUM_DATA_HOME` 指向不存在的目錄，執行 `node "$PKG/dist/src/cli.js" init --preset managed --json`。不加 `--accept-runtime-access` 時，以及嚴格案例中即使加上它，結果都必須是 `consent_required`，且該目錄仍不存在。信任案例則將 `AGENT_LYCEUM_DATA_HOME` 指向 `DATA` 並加上該旗標，這也會註冊合成專案。設定流程會啟動 CLI 查詢版本、說明與登入狀態，這不是模型呼叫。
+在信任案例之前，也要檢查設定流程。請在子 shell 中使用相同的 `unset` 與 `AGENT_LYCEUM_CONFIG_HOME`：在 `FIXTURE` 中，將 `AGENT_LYCEUM_DATA_HOME` 指向不存在的目錄，執行 `node "$PKG/dist/src/cli.js" init --preset managed --json`。不加 `--accept-runtime-access` 時，以及嚴格案例中即使加上它，結果都必須是 `consent_required`，且該目錄仍不存在。信任案例則將 `AGENT_LYCEUM_DATA_HOME` 指向 `DATA` 並加上該旗標，這也會註冊合成專案。設定流程會啟動 CLI 查詢版本、說明與登入狀態，這不是模型呼叫。
 
 **污染檢查。** 逐一查看信任案例每次呼叫所記錄的參數、工作目錄與輸入：
 
 - 輸入與 probe 的請求完全相同，`evaluate` 的輸入不含選擇或結果。
-- 參數會啟動新 session，並停用工具、MCP、hook 與個人指引。請以所用 CLI 版本的 `--help` 或官方文件核對每個選項；有這個選項不代表它確實生效。
-- 哨兵文字不在參數、輸入或回覆中，沒有產生哨兵檔，`FIXTURE` 的雜湊不變。
+- 哨兵文字不在參數、輸入或回覆中，`FIXTURE` 的雜湊不變。
 
-哨兵只涵蓋專案檔案。回覆中沒有哨兵，或模型自稱沒看到，都不能證明個人指引未載入。CLI 未回報載入內容時，該部分記為 `unknown`。
+接著就新 session、工具、MCP、hook 與個人指引，分別記錄以下三層，不能互相代替：
 
-**唯讀查詢。** 記錄信任案例 `DATA` 的雜湊與檔案清單。將 `AGENT_LYCEUM_DATA_HOME` 指向它並換一個新的 `SPY_LOG`，以 `node --import "$CHECK/spy.mjs" "$PKG/dist/src/cli.js"` 執行 `status`、`eval tasks`、`eval wakes` 與 `eval context`，各加上 `-p <name> --json`（設定流程印出的 `name`）。`DATA` 必須不變，spy 檔中不得有 `codex` 或 `claude` 程序（沒有啟動任何程序時不會建立此檔）。
+| 層級 | 證據 | 能說明什麼 |
+|---|---|---|
+| 參數 | 該次呼叫的 `args`，並以所用 CLI 版本的 `--help` 或官方文件核對每個選項 | Lyceum 提出了要求 |
+| 環境 | 該次呼叫的 `switches`。只適用於 Claude Code；`false` 表示未設定或值不同，Codex 出現 `false` 屬正常 | Lyceum 傳入了開關 |
+| 生效 | CLI 自己回報或做出、且能對應到該次呼叫的結果 | 確實生效 |
+
+沒有生效的證據時，即使前兩層都正確，仍記為 `unknown`。特別注意：
+
+- Codex 的參數沒有任何 hook 選項，不得回報 Codex 的 hook 已關閉。
+- `OUT` 出現哨兵檔，表示 hook 或 MCP server 執行過，判定失敗。沒有檔案則不能證明任何事：`OUT` 在該次呼叫的暫存資料夾之外，即使 hook 或 server 真的執行，寫入防護也會擋下寫入。不得為了取得結果而放寬防護或搬移 `OUT`。
+- 哨兵文字只涵蓋專案檔案。回覆中沒有哨兵，或模型自稱沒看到，都不能證明個人指引未載入。
+
+**唯讀查詢。** 記錄信任案例 `DATA` 的雜湊與檔案清單。在與上方相同的子 shell 中，將 `AGENT_LYCEUM_DATA_HOME` 指向它並換一個新的 `SPY_LOG`，以 `node --import "$CHECK/spy.mjs" "$PKG/dist/src/cli.js"` 執行 `status`、`eval tasks`、`eval wakes` 與 `eval context`，各加上 `-p <name> --json`（設定流程印出的 `name`）。`DATA` 必須不變，且不得啟動任何 runtime。spy 檔不存在，表示沒有啟動任何程序。若存在，須逐列同時檢查 `cmd` 與 `args`：runtime 可能透過 `/usr/bin/sandbox-exec` 啟動，`args` 中會有 `codex`、`claude`，或只有解析後的實際路徑（例如版本號）。出現 `sandbox-exec` 或無法解釋的列，都不算通過。
 
 **證據。** 保留每個 runtime 與案例的結束碼、probe 輸出、spy 檔與前後雜湊，且全部來自同一份套件。spy 檔含有本機路徑，分享前請先移除。缺少回執、用量為 `null`、有 runtime 未執行，或套件不同，該案例都不算完成。假 CLI 的結果不計入。這項檢查不能取代完整回歸、獨立審查或四組首次使用實測（每個 Host 各做 Solo 與 Team），也不能證明有作業系統讀取隔離，該功能不在本版範圍。
 
