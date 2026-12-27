@@ -172,14 +172,14 @@ function lookupEvent(line: string): LookupEvent | undefined {
 /** Codex has one `web_search` setting: `cached` answers from an index, `live` browses. */
 const CODEX_WEB_SEARCH = { none: "disabled", search: "cached", fetch: "live" } as const;
 
-export function buildCodexInvocation(raw: WakeInput, scratch?: string): Invocation {
+export function buildCodexInvocation(raw: WakeInput, scratch?: string, filesDir = raw.workDir): Invocation {
   const { input } = applyShipToWake(raw);
   input.observePrompt?.(input.systemPrompt, input.userPrompt);
   const { project, agent, workDir } = input;
   const repo = input.policy ? scratch ?? scratchCwd(workDir) : repoDirFor(project, agent.name);
   fs.mkdirSync(workDir, { recursive: true });
   if (input.policy) fs.mkdirSync(repo, { recursive: true });
-  const lastFile = path.join(workDir, "codex-last-message.txt");
+  const lastFile = path.join(filesDir, "codex-last-message.txt");
   // Do not add workDir to writable_roots: the ship session must not become agent-writable.
   const roots = codexWritableRoots(input);
   const profile = !input.policy && !input.isolated && !input.classifyOnly && codexProfileApplies(agent.sandbox) ? agent.sandbox : undefined;

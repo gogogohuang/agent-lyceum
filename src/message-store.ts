@@ -356,9 +356,20 @@ export function markOutputReady(runDir: string, claimId: string): void {
   if (c.status === "claimed") saveClaim(runDir, { ...c, status: "output_ready" });
 }
 
+export function checkedReadDestination(file: string): string | undefined {
+  if (!fs.lstatSync(file, { throwIfNoEntry: false })) return undefined;
+  const dir = path.join(path.dirname(file), "read");
+  const dest = path.join(dir, path.basename(file));
+  const parent = fs.lstatSync(dir, { throwIfNoEntry: false });
+  if (parent && (!parent.isDirectory() || fs.lstatSync(dest, { throwIfNoEntry: false }))) {
+    throw new Error("Conflicting read mail. Preserve evidence and do not replay.");
+  }
+  return dest;
+}
+
 function moveToRead(file: string): boolean {
-  if (!fs.existsSync(file)) return false;
-  const dest = path.join(path.dirname(file), "read", path.basename(file));
+  const dest = checkedReadDestination(file);
+  if (!dest) return false;
   fs.mkdirSync(path.dirname(dest), { recursive: true });
   fs.renameSync(file, dest);
   return true;
@@ -367,6 +378,7 @@ function moveToRead(file: string): boolean {
 /** Mark the claim committed, then move its input to `read/`. Safe to repeat after a crash. */
 export function commitClaim(runDir: string, claimId: string): void {
   const c = loadClaim(runDir, claimId);
+  for (const file of c.files) checkedReadDestination(file);
   if (c.status !== "committed") saveClaim(runDir, { ...c, status: "committed" });
   fault("claim:marked");
   for (const f of c.files) {
@@ -562,7 +574,7 @@ export function validMailAttempt(value: unknown, name: string): value is Attempt
     (!("parked" in value) || (Array.isArray(value.parked) && value.parked.every(file => typeof file === "string")));
 }
 
-/** Preserve unreadable and unrelated attempts. Reject ambiguous owned evidence before any recovery write. */
+/** Leave unrelated attempts alone. Reject ambiguous owned evidence before any recovery write. */
 function recoveryAttempts(runDir: string, claims: ClaimRecord[]): AttemptRecord[] {
   const dir = path.join(mailDir(runDir), "attempts");
   if (!fs.existsSync(dir)) return [];
@@ -572,21 +584,19 @@ function recoveryAttempts(runDir: string, claims: ClaimRecord[]): AttemptRecord[
     const owner = /^(.+)-a([1-9]\d*)\.json$/.exec(name);
     if (!owner || !Number.isSafeInteger(Number(owner[2])) || !agents.has(owner[1]!)) return [];
     const file = path.join(dir, name);
-    const stat = fs.lstatSync(file);
-    if (!stat.isFile() || stat.nlink !== 1) return [];
-    const raw = readRegularFileNoFollow(file);
-    if (!raw) return [];
     const invalid = new Error("Invalid recovery attempt. Preserve evidence and do not replay.");
+    const stat = fs.lstatSync(file);
+    if (!stat.isFile() || stat.nlink !== 1) throw invalid;
+    const raw = readRegularFileNoFollow(file);
+    if (!raw) throw invalid;
     let a: unknown;
     try {
       a = parseMailEvidence(raw, invalid);
-    } catch (error) {
-      if (error === invalid) throw invalid;
-      return [];
+    } catch {
+      throw invalid;
     }
-    if (!attemptIdentity(a, name) || agents.get(a.claim_id) !== a.agent) return [];
     // Check every owned status before selecting interrupted work, including historical failures.
-    if (!validMailAttempt(a, name)) throw invalid;
+    if (!validMailAttempt(a, name) || agents.get(a.claim_id) !== a.agent) throw invalid;
     return a.status === "started" ? [a] : [];
   });
 }
@@ -623,6 +633,9 @@ export function recoverRunMail(runDir: string, opts: { outboxOf?: (agent: string
   // Complete the evidence scan before resolving any outbox. Check all destinations
   // before the first rename, attempt completion or claim transition.
   const attempts = recoveryAttempts(runDir, claims);
+  for (const c of claims) {
+    if (c.status === "committed") for (const file of c.files) checkedReadDestination(file);
+  }
   const plans = attempts.map(a => {
     const outbox = opts.outboxOf?.(a.agent);
     const { parked } = inspectParking(runDir, outbox, a.id);

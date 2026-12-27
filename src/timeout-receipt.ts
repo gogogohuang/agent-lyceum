@@ -11,7 +11,7 @@ import type { AttemptRecord, ClaimRecord } from "./message-store.js";
 import type { RunState } from "./run-store.js";
 import { dirtyPaths, git } from "./worktree.js";
 import { listUnread, deliverOnce, parseRaw, serialize, type DeliverInput, type Message } from "./mailbox.js";
-import { attemptOutboxDir, mailDir, RouteJournal, claimMessages, commitClaim, deterministicId, fault, parseMailEvidence, validMailAttempt, validMailClaim, type JournalEntry } from "./message-store.js";
+import { attemptOutboxDir, mailDir, RouteJournal, checkedReadDestination, claimMessages, commitClaim, deterministicId, fault, parseMailEvidence, validMailAttempt, validMailClaim, type JournalEntry } from "./message-store.js";
 import type { ResolvedProject } from "./config.js";
 
 const objectId = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -405,6 +405,7 @@ export function reconcileLocalTimeout(token: string, run: RunState, project: Res
     }
     checkSavedHistory(run, project, runDir, dir, pending, attempt, claim, initial, token, saved);
   }
+  checkedReadDestination(initial.file);
   // Persist an idempotent verification request before retiring the original input.
   // Preserve the failed attempt and abandoned claim for audit, never synthesize a verdict.
   if (requestState === "written") {

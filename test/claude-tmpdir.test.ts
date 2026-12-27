@@ -71,7 +71,8 @@ let tmp = null;
 try { tmp = fs.realpathSync(process.env.TMPDIR); } catch { /* unset or missing */ }
 const confined = tmp !== null && tmp.startsWith(root + path.sep);
 
-const report = { key: job.key, tmp, confined, allowWrite, denyWrite, card: null, seen: null, synced: true };
+const promptFile = args[args.indexOf("--append-system-prompt-file") + 1];
+const report = { promptFile, settingsFile: args[args.indexOf("--settings") + 1], prompt: "", key: job.key, tmp, confined, allowWrite, denyWrite, card: null, seen: null, synced: true };
 const save = () => fs.writeFileSync(path.join(root, "reports", job.key + ".json"), JSON.stringify(report));
 
 if (!confined) {
@@ -97,6 +98,7 @@ if (job.peers) {
   await until(() => fs.readdirSync(arrived).length >= job.peers);
 }
 if (job.waitFor) await until(() => fs.existsSync(job.waitFor));
+report.prompt = fs.existsSync(promptFile) ? fs.readFileSync(promptFile, "utf8") : "";
 try { report.seen = fs.readFileSync(report.card, "utf8"); } catch { /* removed by someone else */ }
 if (job.grandchild) {
   const script = fileURLToPath(new URL("./grandchild.mjs", import.meta.url));
@@ -135,6 +137,9 @@ interface Job {
 }
 
 interface Report {
+  promptFile: string;
+  settingsFile: string;
+  prompt: string;
   key: string;
   tmp: string | null;
   confined: boolean;
@@ -369,6 +374,44 @@ describe.skipIf(process.platform === "win32")("Claude child TMPDIR (#427)", () =
       expectNothingOutsideChanged();
     }, TEST_TIMEOUT);
 
+    it.each([true, false])("isolates concurrent Codex output and temp paths (readOnly=%s)", async (readOnly) => {
+      const script = path.join(root, "stub", "parallel.mjs");
+      write(script, `import fs from "node:fs";
+        import { execFileSync } from "node:child_process";
+        const root = process.argv[2];
+        let stdin = "";
+        for await (const chunk of process.stdin) stdin += chunk;
+        const {key, fail} = JSON.parse(stdin.split("=====").pop());
+        const output = process.argv[process.argv.indexOf("-o") + 1];
+        if (!output.startsWith(root + "/")) process.exit(3);
+        const probe = JSON.parse(execFileSync(process.execPath, [process.argv[3], root, key], {encoding:"utf8"}));
+        fs.writeFileSync(output, key);
+        fs.writeFileSync(root + "/reports/" + key + ".json", JSON.stringify({output, probe}));
+        process.exitCode = fail ? 1 : 0;`);
+      const bin = path.join(root, "bin", "codex");
+      write(bin, `#!/bin/sh\nexec ${[process.execPath, script, root, path.join(root, "stub", "grandchild.mjs")].map(shellQuote).join(" ")} "$@"\n`);
+      fs.chmodSync(bin, 0o755);
+      const jobs = [{ key: "first", fail: true }, { key: "second", fail: false }];
+      const workDir = wakeInput(jobs[0]!, readOnly).workDir;
+      const results = await withStub(() => Promise.all(jobs.map(job => {
+        const input = wakeInput(job, readOnly);
+        return realInvoker({ ...input, workDir, agent: { ...input.agent, runtime: "codex" } });
+      })));
+      const reports = jobs.map(job => JSON.parse(fs.readFileSync(path.join(root, "reports", job.key + ".json"), "utf8")));
+      const base = readOnly ? path.join(project.paths.root, "review-scratch") : worktree;
+      for (const { output, probe } of reports) {
+        expect(inside(base, probe.osTmp) && probe.osTmp !== base).toBe(true);
+        for (const name of TMP_VARS) expect(probe.vars[name]).toBe(probe.osTmp);
+        expect(fs.existsSync(probe.osTmp)).toBe(false);
+        expect(fs.existsSync(output)).toBe(false);
+      }
+      expect(reports[0].output).not.toBe(reports[1].output);
+      expect(reports[0].probe.osTmp).not.toBe(reports[1].probe.osTmp);
+      expect(results[0]).toMatchObject({ ok: false, exitCode: 1 });
+      expect(results[1]).toMatchObject({ ok: true, text: "second" });
+      expectNothingOutsideChanged();
+    }, TEST_TIMEOUT);
+
     it("passes only this attempt's scratch to a Codex reviewer and its child", async () => {
       const script = path.join(root, "stub", "codex-stub.mjs");
       write(script, `import fs from "node:fs";
@@ -455,7 +498,8 @@ describe.skipIf(process.platform === "win32")("Claude child TMPDIR (#427)", () =
         const live = reviewScratch(input)!;
         const orphan = reviewScratch(input)!;
         const ambiguous = reviewScratch(input)!;
-        for (const item of [live, orphan, ambiguous]) {
+        const duplicate = reviewScratch(input)!;
+        for (const item of [live, orphan, ambiguous, duplicate]) {
           item.started(2147483646);
           write(path.join(item.dir, "card.txt"), "test");
         }
@@ -466,10 +510,15 @@ describe.skipIf(process.platform === "win32")("Claude child TMPDIR (#427)", () =
           if (item === ambiguous) record.id = "mismatch";
           write(marker, JSON.stringify(record));
         }
+        const receipt = duplicate.dir + ".owner";
+        const conflicting = fs.readFileSync(receipt, "utf8").replace(/}$/, ',"parent":2147483646}');
+        write(receipt, conflicting);
         const next = reviewScratch(input)!;
         expect(fs.existsSync(orphan.dir)).toBe(false);
         expect(fs.existsSync(ambiguous.dir)).toBe(true);
         expect(fs.existsSync(live.dir)).toBe(true);
+        expect(fs.existsSync(duplicate.dir)).toBe(true);
+        expect(fs.readFileSync(receipt, "utf8")).toBe(conflicting);
         next.close();
         live.close();
       });
@@ -513,6 +562,7 @@ describe.skipIf(process.platform === "win32")("Claude child TMPDIR (#427)", () =
     }, TEST_TIMEOUT);
 
     it.each<{ layout: string; place: (index: number) => Partial<Job> }>([
+      { layout: "one agent in one run", place: () => ({}) },
       { layout: "sibling agents in one run", place: (index) => ({ agent: AGENTS[index]! }) },
       { layout: "one agent in separate runs", place: (index) => ({ run: `run-${index + 1}` }) },
     ])("keeps parallel calls apart for $layout, even when one fails and is cleaned up first", async ({ place }) => {
@@ -522,7 +572,7 @@ describe.skipIf(process.platform === "win32")("Claude child TMPDIR (#427)", () =
         { key: "survivor-a", peers: 3, waitFor: release, ...place(1) },
         { key: "survivor-b", peers: 3, waitFor: release, ...place(2) },
       ];
-      const inputs = jobs.map(job => wakeInput(job));
+      const inputs = jobs.map(job => ({ ...wakeInput(job), systemPrompt: job.key }));
       const results = await withStub(async () => {
         const calls = inputs.map(input => realInvoker(input));
         // The survivors read their cards back only after the failed call has fully settled.
@@ -532,7 +582,12 @@ describe.skipIf(process.platform === "win32")("Claude child TMPDIR (#427)", () =
       });
 
       const reports = jobs.map((job) => reportOf(job.key));
-      for (const report of reports) expectIsolated(report);
+      for (const report of reports) {
+        expectIsolated(report);
+        expect(report.prompt).toBe(report.key);
+        expect(fs.existsSync(report.promptFile)).toBe(false);
+        expect(fs.existsSync(report.settingsFile)).toBe(false);
+      }
       for (const [index, report] of reports.entries()) expectProtected(report, jobs[index]!.run);
       expectDisjointGrants(reports);
       expect(new Set(reports.map((report) => report.tmp)).size).toBe(jobs.length);

@@ -12,7 +12,7 @@ import { assignmentFocus, runtimeSkills } from "../src/runtime-skills.js";
 import { expect, it, vi } from "vitest";
 import { linkSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { git, initGitRepo } from "./helpers.js";
 import { checkLocalReceipt } from "../src/timeout-receipt.js";
 import { makeEnv } from "./helpers.js";
@@ -108,6 +108,11 @@ it.each(["route:written", "route:delivered"])("AC55.4 recovers exact three-field
     const audit = readFileSync(failed);
     const log = readFileSync(journal, "utf8");
     expect(log.startsWith(prefix)).toBe(true);
+    const conflict = placeRetirementConflict(original.file);
+    const before = snapshotRecoveryMail(runDir);
+    expect(() => check(head)).toThrow(/conflict/i);
+    expect(snapshotRecoveryMail(runDir)).toEqual(before);
+    rmSync(conflict);
     check(head);
     expect(queue().map(m => m.meta.id)).toEqual([request.meta.id]);
     expect(readFileSync(request.file)).toEqual(bytes);
@@ -710,7 +715,7 @@ it.each([false, true])("AC55.4-038 preserves a multiply linked original before r
   }
 });
 
-it("AC55.4-025 scans later contradictory attempts before parking earlier valid work or moving committed mail", () => {
+it.each(["parked", "truncated", "identity", "agent", "linked", "empty"])("AC55.4-025 scans later attempts (%s) before parking earlier work or moving committed mail", defect => {
   const f = retryFixture();
   try {
     const agent = f.project.lead;
@@ -722,7 +727,12 @@ it("AC55.4-025 scans later contradictory attempts before parking earlier valid w
     const earlier = beginAttempt(f.runDir, active.id);
     const later = beginAttempt(f.runDir, active.id);
     const file = join(f.runDir, "mail", "attempts", later.id + ".json");
-    writeFileSync(file, JSON.stringify({ ...later, timeout_pending: true, parked: [] }, null, 2));
+    if (defect === "linked") linkSync(file, file + ".backup");
+    else if (defect === "empty") writeFileSync(file, "");
+    else if (defect === "truncated") writeFileSync(file, JSON.stringify(later).slice(0, -1));
+    else if (defect === "identity") writeFileSync(file, JSON.stringify(earlier));
+    else if (defect === "agent") writeFileSync(file, JSON.stringify({ ...later, agent: "other" }));
+    else writeFileSync(file, JSON.stringify({ ...later, timeout_pending: true, parked: [] }, null, 2));
     const outbox = join(f.runDir, "mail", "outbox", agent);
     writeFileSync(join(outbox, "unfinished.md"), "unrouted evidence");
     const outboxOf = vi.fn(() => outbox);
@@ -737,6 +747,50 @@ it("AC55.4-025 scans later contradictory attempts before parking earlier valid w
     }
   } finally {
     f.cleanup();
+  }
+});
+
+function placeRetirementConflict(file: string) {
+  const read = join(dirname(file), "read");
+  mkdirSync(read, { recursive: true });
+  const dest = join(read, basename(file));
+  writeFileSync(dest, "different evidence", { flag: "wx" });
+  return dest;
+}
+
+it.each([false, true])("AC55.4 preserves conflicting retirement evidence before any recovery write (partial=%s)", partial => {
+  for (const step of ["route:written", "route:delivered", "claim:marked"]) {
+    const f = crashedAfterDelivery(partial, step);
+    try {
+      const conflict = placeRetirementConflict(f.original.file);
+      const outboxOf = vi.fn(() => join(f.runDir, "mail", "outbox", f.project.lead));
+      let independent: string | undefined;
+      if (step === "claim:marked") {
+        const other = deliver(f.project, { from: "user", to: f.project.lead, type: "task", subject: "other", body: "independent" });
+        independent = beginAttempt(f.runDir, claimMessages(f.runDir, f.project.lead, [other]).id).id;
+      }
+      const before = snapshotRecoveryMail(f.runDir);
+      for (let repeat = 0; repeat < 2; repeat++) {
+        if (step === "claim:marked") {
+          expect(() => recoverRunMail(f.runDir, { outboxOf })).toThrow(/conflict/i);
+          expect(outboxOf).not.toHaveBeenCalled();
+        } else {
+          expect(() => f.check(f.receipt)).toThrow();
+        }
+        expect(snapshotRecoveryMail(f.runDir)).toEqual(before);
+      }
+      rmSync(conflict);
+      if (independent) {
+        const report = recoverRunMail(f.runDir, { outboxOf });
+        expect(report.interrupted.map(item => item.attempt.id)).toEqual([independent]);
+        expect(report.finalized).toHaveLength(1);
+      } else {
+        f.check(f.receipt);
+        expect(f.queue()).toHaveLength(1);
+      }
+    } finally {
+      f.cleanup();
+    }
   }
 });
 

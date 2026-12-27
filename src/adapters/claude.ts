@@ -71,13 +71,13 @@ export function buildClaudeSettings(project: ResolvedProject, agent: ResolvedAge
   };
 }
 
-export function buildClaudeInvocation(raw: WakeInput, scratch?: string): Invocation {
+export function buildClaudeInvocation(raw: WakeInput, scratch?: string, filesDir = raw.workDir): Invocation {
   const { input, ship } = applyShipToWake(raw);
   input.observePrompt?.(input.systemPrompt, input.userPrompt);
   const { project, agent, workDir } = input;
   fs.mkdirSync(workDir, { recursive: true });
-  const settingsFile = path.join(workDir, "claude-settings.json");
-  const systemFile = path.join(workDir, "system-prompt.md");
+  const settingsFile = path.join(filesDir, "claude-settings.json");
+  const systemFile = path.join(filesDir, "system-prompt.md");
   const repo = input.policy ? scratch ?? scratchCwd(workDir) : repoDirFor(project, agent.name);
   const scope = input.policy ? { policy: input.policy, cwd: repo } : undefined;
   if (scope) fs.mkdirSync(repo, { recursive: true });

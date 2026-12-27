@@ -32,6 +32,9 @@ function reap(root: string) {
       const bytes = readRegularFileNoFollow(marker);
       if (!bytes || bytes.length > 512) continue;
       const rec = JSON.parse(bytes.toString());
+      // Only reclaim receipts in the exact format we emit. Parsing alone loses duplicate keys.
+      const { dir: name, id, parent, group } = rec;
+      if (!bytes.equals(Buffer.from(JSON.stringify({ dir: name, id, parent, group })))) continue;
       if (rec.dir !== path.basename(dir) || rec.id !== identity(dir) ||
           ![rec.parent, rec.group].every(p => Number.isSafeInteger(p) && p > 1) ||
           !gone(rec.parent) || !gone(-rec.group)) continue;
