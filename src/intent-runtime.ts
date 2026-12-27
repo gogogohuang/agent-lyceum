@@ -1,14 +1,13 @@
 import { scopeApproved } from "./intent-session.js";
-import { sha256Of } from "./context-manifest.js";
 import path from "node:path";
 import type { IntentRoot, IntentFacts } from "./intent-contract.js";
 import {
   freezeIntentExpectation,
+  localSourceIdentity,
   type IntentCandidate,
 } from "./intent-expectation.js";
 import {
   discoverSkills,
-  resolveSkills,
   gateSkills,
   type SkillGate,
   type SkillRoot,
@@ -96,47 +95,15 @@ export function prepareMethods(
   const meta = discoverSkills(roots, explicit);
   const remote = (s: ResolvedSkill) =>
     foreign.some((r) => r.dir === path.dirname(s.dir));
-  // Freeze the local source before ranking. Reuse the resolver's boundary
-  // checks, without falling through to a shadowed copy or a portable root.
-  const capabilities = facts.flatMap((f) => f.capabilities);
-  function localVersion(s: ResolvedSkill) {
-    const source = local.find((r) => r.dir === path.dirname(s.dir));
-    if (
-      !source ||
-      !eligible(s) ||
-      !facts.length ||
-      (writeAction(s.name) &&
-        !facts.some((f) => f.action === writeAction(s.name))) ||
-      (s.name === "change-review" &&
-        !facts.every((f) =>
-          ["reviewer", "inspector"].includes(f.binding.role),
-        )) ||
-      facts.some((f) => f.scope === "pending" && !scopeApproved(f))
-    )
-      return null;
-    const matches = capabilities.filter((c) => describes(s, c.name));
-    if (!matches.length || matches.some((c) => c.state !== "confirmed"))
-      return null;
-    const full = resolveSkills([s.name], [source]).found[0];
-    if (
-      !full ||
-      full.truncated ||
-      full.file !== s.file ||
-      !eligible(full) ||
-      full.summary !== s.summary ||
-      JSON.stringify(full.keywords) !== JSON.stringify(s.keywords)
-    )
-      return null;
-    return sha256Of(full.text.trim());
-  }
   const snapshots = meta.map((s) => {
     const scope = remote(s) ? "portable" : (s.origin ?? s.scope);
-    const version =
-      scope === "builtin"
-        ? (release.get(s.name) ?? null)
-        : remote(s)
-          ? null
-          : localVersion(s);
+    const version = scope === "builtin" ? (release.get(s.name) ?? null) : null;
+    // Discovery has already resolved shadowing. Only identify a local
+    // source from its trusted header, never from the body or selection.
+    const sourceIdentity =
+      s.metadataOnly && local.some((r) => r.dir === path.dirname(s.dir))
+        ? localSourceIdentity(runtime, scope, s.name)
+        : undefined;
     const authorized = !eligible(s)
       ? false
       : remote(s)
@@ -144,7 +111,16 @@ export function prepareMethods(
           ? null
           : false
         : true;
-    return { s, candidate: { name: s.name, scope, version, authorized } };
+    return {
+      s,
+      candidate: {
+        name: s.name,
+        scope,
+        version,
+        authorized,
+        ...(sourceIdentity ? { sourceIdentity } : {}),
+      },
+    };
   });
   const plans = facts.map((f) => {
     const { binding } = f;

@@ -1,5 +1,5 @@
 import { testOnlyScope, implementationRequests, taskActions } from "./skill-intent.js";
-import { intentProvenance } from "./intent-expectation.js";
+import { intentProvenance, localSourceIdentity } from "./intent-expectation.js";
 import { z } from "zod";
 import type { ContextCall, groupIntentTasks } from "./context-calls.js";
 
@@ -98,6 +98,18 @@ export function assessSkills(call: ContextCall, plan: Expected, boundary?: { clo
       const c = candidates.get(s.id);
       if (!c || c.scope !== s.scope) return false;
       if (c.version !== null) return c.version === s.version;
+      if (g.mode === "required" && c.sourceIdentity && c.authorized === true &&
+          c.sourceIdentity === localSourceIdentity(intent.runtime, c.scope, c.name)) {
+        // The pre-request render pins the selected content, independently
+        // of the frozen obligation. Never promote an unpinned later read.
+        const pins = call.skill_plan?.filter(p => p.id === s.id && p.scope === s.scope);
+        const pin = pins?.length === 1 ? pins[0] : undefined;
+        if (s.kind !== "skill" || !pin?.version || !pin.rendered_sha256 ||
+            pin.version !== s.version) return false;
+        return "sent" in s
+          ? s.selected && (s.sent === "none" || s.sent_sha256 === pin.rendered_sha256)
+          : s.authorized && timed.has(s);
+      }
       // Deferral applies to the local method regardless of its body revision.
       // Require a complete receipt, never backfill the pre-ranking snapshot.
       if (g.mode !== "deferred" || g.ids.length !== 1 || c.authorized !== true ||
@@ -332,10 +344,15 @@ export function dailySkills(records: RecordSet[], groupTasks?: typeof groupInten
             reads.some((s) => s.returned === "full" && !s.version)) reasons.push("missing version");
         if (reads.some((s) => s.returned === "full" && !s.authorized)) reasons.push("lookup authorization unconfirmed");
         if (c.skill_expectation?.intent) {
-          const snapshot = c.skill_expectation.intent.candidates;
-          if (f.evidence.some(e => !snapshot.some(s =>
-            "skill:" + s.name === e.id && s.scope === e.scope && s.version === e.version)))
-            reasons.push("source identity mismatch");
+          const { candidates, runtime } = c.skill_expectation.intent;
+          for (const e of f.evidence) {
+            const source = candidates.find(s => "skill:" + s.name === e.id && s.scope === e.scope);
+            if (!source || (source.version !== e.version && !(source.version === null &&
+                source.sourceIdentity && source.sourceIdentity === localSourceIdentity(runtime, source.scope, source.name)))) {
+              reasons.push("source identity mismatch");
+              break;
+            }
+          }
           if (!reasons.length) reasons.push("phase or lookup evidence incomplete");
         }
         if (!reasons.length) reasons.push("reason not recorded");

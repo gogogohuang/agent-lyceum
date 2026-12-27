@@ -1,3 +1,6 @@
+import * as runtime from "../src/intent-runtime.js";
+import * as evaluation from "../src/intent-expectation.js";
+import { runtimeSkills } from "../src/runtime-skills.js";
 import * as sessions from "../src/intent-session.js";
 import * as skills from "../src/skills.js";
 import { resolveIntentFacts } from "../src/intent-contract.js";
@@ -147,16 +150,27 @@ it.each(["confirmed", "unconfirmed"])(
     const candidate = t.plan.intent?.candidates.find(
       (c) => c.name === "build-guide",
     );
-    expect(candidate?.version).toBe(
-      state === "confirmed" ? sha256Of(text) : null,
-    );
+    expect(candidate?.version).toBeNull();
+    expect(candidate?.sourceIdentity).toMatch(/^[a-f0-9]{64}$/);
+    const before = JSON.stringify(t.plan);
+    const check = () =>
+      assessSkills(row, t.plan, { closed: true, through: 2 }).find((g) =>
+        g.ids.includes("skill:build-guide"),
+      )?.result;
     if (state === "confirmed") {
-      const before = JSON.stringify(t.plan);
-      const check = () =>
-        assessSkills(row, t.plan, { closed: true, through: 1 }).find((g) =>
-          g.ids.includes("skill:build-guide"),
-        )?.result;
       const source = row.sources.find((s) => s.id === "skill:build-guide")!;
+      expect(source.version).toBe(sha256Of(text));
+      const pins = row.skill_plan;
+      row.skill_plan = [];
+      expect(check()).toBe("unknown");
+      const duplicate = pins!.find((p) => p.id === source.id)!;
+      row.skill_plan = [...pins!, duplicate];
+      expect(check()).toBe("unknown");
+      row.skill_plan = pins;
+      const sent = source.sent_sha256;
+      source.sent_sha256 = null;
+      expect(check()).toBe("unknown");
+      source.sent_sha256 = sent;
       const forbidden = t.plan.intent!.candidates.find(
         (c) => c.name === "regression-test",
       )!;
@@ -180,8 +194,20 @@ it.each(["confirmed", "unconfirmed"])(
       expect(check()).toBe("missed");
       row.runtime_lookups.coverage = "opaque";
       expect(check()).toBe("unknown");
-      expect(JSON.stringify(t.plan)).toBe(before);
+    } else {
+      const lookup = {
+        id: "skill:build-guide", kind: "skill", scope: "host",
+        version: sha256Of(text), returned: "full" as const, authorized: true,
+      };
+      row.runtime_lookups.events.push({
+        item: null, thread: null, turn: 1, tool: null, started: 1,
+        completed: 2, state: "resolved", next_request: "unknown", sources: [lookup],
+      });
+      expect(check()).toBe("wrong_load");
+      lookup.authorized = false;
+      expect(check()).toBe("unknown");
     }
+    expect(JSON.stringify(t.plan)).toBe(before);
     expect(prompts[0]?.includes("method-codex")).toBe(state === "confirmed");
     expect(
       t.assessment.find((g) => g.ids.includes("skill:build-guide")),
@@ -268,3 +294,80 @@ it.each([false, true])(
     ]);
   },
 );
+
+it("freezes local identities before selection and only opens selected bodies once", () => {
+  const {
+    options: { project, runDir },
+    task,
+  } = fixture(document("confirmed"));
+  const p = bindRunProject(project, runDir, "run");
+  p.solo = "run";
+  p.lead = "fe-member";
+  ensureProjectDirs(p);
+  const session = openIntent(p, 0, task.content)!;
+  const facts = session.resolve(p, p.lead, [], "edit", false, env.repo, "edit");
+  for (const name of ["guide-a", "guide-b", "other"])
+    write(
+      path.join(env.root, ".agents/skills", name, "SKILL.md"),
+      `---\nname: ${name}\ndescription: build guide\nlyceum:\n  keywords: [${name === "other" ? "other" : "build-guide"}]\n---\nMARK-${name}`,
+    );
+  const events: string[] = [];
+  const prepare = runtime.prepareMethods,
+    resolve = skills.resolveSkills,
+    freeze = evaluation.freezeIntentExpectation;
+  const snapshots: string[] = [];
+  let omit = false;
+  vi.spyOn(evaluation, "freezeIntentExpectation").mockImplementation(
+    (input) => {
+      events.push("freeze");
+      const plan = freeze(input);
+      snapshots.push(JSON.stringify({ ...plan, at: undefined }));
+      return plan;
+    },
+  );
+  vi.spyOn(runtime, "prepareMethods").mockImplementation((...args) => {
+    const result = prepare(...args);
+    events.push("selected");
+    if (omit) result.names.delete("guide-b");
+    return result;
+  });
+  vi.spyOn(skills, "resolveSkills").mockImplementation((...args) => {
+    if (!args[2]) events.push(...args[0].filter((n) => n !== "implementation"));
+    return resolve(...args);
+  });
+  function run(budget: number) {
+    events.length = 0;
+    const result = runtimeSkills({
+      runtime: "codex",
+      home: p.home,
+      project: p.name,
+      role: p.lead,
+      task: task.content,
+      roots: [],
+      loaded: new Set(),
+      structured: { root: session.root, facts },
+      budget,
+    });
+    expect(events).toEqual([
+      "freeze",
+      "selected",
+      "guide-a",
+      ...(omit ? [] : ["guide-b"]),
+    ]);
+    expect(result.expected?.groups).toContainEqual(
+      expect.objectContaining({
+        mode: "required",
+        ids: ["skill:guide-a", "skill:guide-b"],
+      }),
+    );
+    return result.sources;
+  }
+  const both = run(100000);
+  expect(both[1]?.text).toContain("MARK-guide-b");
+  expect(run(Buffer.byteLength(both[0]!.text!) + 2).map((s) => s.id)).toEqual([
+    "skill:guide-a",
+  ]);
+  omit = true;
+  expect(run(100000).map((s) => s.id)).not.toContain("skill:guide-b");
+  expect(new Set(snapshots).size).toBe(1);
+});

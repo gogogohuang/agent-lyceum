@@ -1,3 +1,4 @@
+import { sha256Of } from "./context-manifest.js";
 import { z } from "zod";
 import { resolveIntentFacts, type IntentBinding, type IntentRoot } from "./intent-contract.js";
 import type { expectation } from "./skill-assessment.js";
@@ -8,8 +9,16 @@ const tick = z.number().int().nonnegative();
 const action = z.enum(["write-product", "write-test", "verify", "read"]);
 const candidate = z.strictObject({
   name: key, scope: key, version: digest.nullable(), authorized: z.boolean().nullable(),
+  sourceIdentity: digest.optional(),
   action: action.optional(), capability: key.optional(),
 });
+// Logical identity within the wake's deduplicated inventory, not a file
+// revision. Receipts carry these same fields and a separate content digest.
+export function localSourceIdentity(runtime: string, scope: string, name: string) {
+  return ["host", "project", "config"].includes(scope)
+    ? sha256Of(JSON.stringify([runtime, scope, name])) : undefined;
+}
+
 /** Trusted metadata only, captured before ranking. null means unverified.
  * action/capability describe what the method does, never its expected grade. */
 export type IntentCandidate = z.infer<typeof candidate>;
@@ -103,7 +112,8 @@ export function freezeIntentExpectation(input: IntentExpectationInput): Plan {
     // Never invent a body digest for an unopened method.
     else if (fact?.state === "unconfirmed" && (c.version || ["host", "project", "config"].includes(c.scope)))
       add("deferred", "capability unconfirmed");
-    else if (!c.version) add("unknown", "unverified source");
+    else if (!c.version && !(fact && c.sourceIdentity &&
+      c.sourceIdentity === localSourceIdentity(runtime, c.scope, c.name))) add("unknown", "unverified source");
     else if (fact) add("required", "capability " + fact.name);
     else if (c.capability) add("optional", "no matching capability");
     else if (review) add("required", "independent review");
