@@ -1,3 +1,4 @@
+import { localSourceIdentity } from "../src/intent-expectation.js";
 import { it, expect } from "vitest";
 import { predictSkills, assessSkills, dailySkills } from "../src/skill-assessment.js";
 import { contextCall } from "../src/context-calls.js";
@@ -412,4 +413,34 @@ it("reconciles the summary with case evidence across runs, repeated calls and ga
   expect(r.unknown).toBe(4);
   expect(r.unknownReasons).toEqual({ "unreadable record": 1, "missing records": 1, "lookup coverage not reported": 2 });
   expect(r.coverage).toBe(26 / 30);
+});
+
+it("does not count an unsupported local obligation as missed without delivery", () => {
+  const row = example("local", before, "");
+  const fact = { name: "sql", sourceId: "ticket", sourceVersion: "v1", at: 1, state: "confirmed" as const };
+  const plan: typeof before = {
+    version: 1, role: "developer", at: before.at,
+    groups: [{ mode: "required", basis: "capability sql", ids: ["skill:sql-a"] }],
+    intent: {
+      rules: 1, fingerprint: "a".repeat(64), revision: 1, cutoff: 1, runId: "run",
+      instanceId: row.agent, taskId: "task", unitId: "unit", phase: "edit", runtime: row.runtime!,
+      dispatch: "valid", scope: "approved", action: "write-product", sourceId: "ticket",
+      sourceVersion: "v1", pathIds: ["p"], deny: [], readOnly: false,
+      capabilities: [fact],
+      candidates: [{ name: "sql-a", scope: "project", version: null, authorized: true,
+        capability: "sql", sourceIdentity: localSourceIdentity(row.runtime!, "project", "sql-a") }],
+    },
+  };
+  const result = () => assessSkills(row, plan, { closed: true, through: 1 })[0]!.result;
+  expect(result()).toBe("missed");
+  const intent = plan.intent!;
+  intent.capabilities = [];
+  expect(result()).toBe("unknown");
+  intent.capabilities = [{ ...fact, state: "unconfirmed" }];
+  expect(result()).toBe("unknown");
+  intent.capabilities = [{ ...fact, at: 2 }];
+  expect(result()).toBe("unknown");
+  intent.capabilities = [fact];
+  intent.candidates.push({ ...intent.candidates[0]! });
+  expect(result()).toBe("unknown");
 });

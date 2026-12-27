@@ -93,6 +93,19 @@ export function assessSkills(call: ContextCall, plan: Expected, boundary?: { clo
   const mismatch = intent && (intent.instanceId !== call.agent || intent.runtime !== call.runtime);
   const candidates = new Map(intent?.candidates.map(c => ["skill:" + c.name, c]));
   return plan.groups.map((g) => {
+    // Check the frozen obligation even when no receipt exists. A render pin
+    // proves delivery, never that the capability was confirmed at the cutoff.
+    const unsupported = intent && g.mode === "required" && g.ids.some(id => {
+      const c = candidates.get(id);
+      if (!c) return true;
+      if (c.version !== null && !c.sourceIdentity) return false;
+      const facts = intent.capabilities.filter(f => f.name === c.capability);
+      const fact = facts.length === 1 ? facts[0] : undefined;
+      return c.authorized !== true || !c.sourceIdentity ||
+        c.sourceIdentity !== localSourceIdentity(intent.runtime, c.scope, c.name) ||
+        intent.candidates.filter(other => other.name === c.name).length !== 1 ||
+        fact?.state !== "confirmed" || fact.at > intent.cutoff || g.basis !== "capability " + fact.name;
+    });
     const matches = (s: ContextCall["sources"][number] | (typeof reads)[number]) => {
       if (!intent) return true;
       const c = candidates.get(s.id);
@@ -148,7 +161,7 @@ export function assessSkills(call: ContextCall, plan: Expected, boundary?: { clo
       looked.some((s) => s.returned === "unknown") ||
       (loaded && !full && !partial);
     const result: NonNullable<ContextCall["skill_assessment"]>[number]["result"] =
-      mismatch || (intent && !call.request_sha256) || g.mode === "unknown"
+      mismatch || unsupported || (intent && !call.request_sha256) || g.mode === "unknown"
         ? "unknown"
         : (g.mode === "forbidden" || g.mode === "deferred") && loaded
           ? "wrong_load"
