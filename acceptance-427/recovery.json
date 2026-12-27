@@ -5722,5 +5722,730 @@
         "gap": "Claude Code 缺失效 Skill、遺漏限制及重複工作的完整注入辨識。"
       }
     ]
+  },
+  "semanticDelta": {
+    "revision": "112e97b",
+    "base": "79c85e7",
+    "checks": [
+      {
+        "id": "diff",
+        "command": "git diff 79c85e7 112e97b -- src test",
+        "result": "隔離 HEAD 06d86d9 與 112e97b 同樹 13fc720d。run-session、review-submit 經 semantic-session 重新核實來源，stageProof 綁定單元所屬 Run、階段、實例、Runtime 及判定摘要。以下為本版局部證據，各案整體仍未知，不覆寫歷史判定。"
+      },
+      {
+        "id": "suite",
+        "command": "npm test -- test/semantic-*.test.ts test/intent-{integration,blind,custom,lifecycle,review,mail,query}.test.ts test/runtime-skills.test.ts test/context-calls*.test.ts test/skill-assessment.test.ts test/tidy-promote-decisions.test.ts",
+        "result": "50d1cb35 回執。Node 22.23.4 npm 10.9.9 TS 7.0.2 Vitest 4.1.12，離線替代 Vite 8.4.1、rolldown 1.3.4、tsx 4.23.15。首次 381/382，分離 held mail 摘要後 17 檔 382/382。假傳輸，子集不累加。eea37ac 外層 CLI 50/50、cf843d4 定向 485 僅舊版。尚待唯一獨審結論、同版完整回歸、實包、雙 Host 四組及真模型隔離與用量。"
+      },
+      {
+        "id": "integration",
+        "command": "test/semantic-integration.test.ts（suite 子集）",
+        "result": "50d1cb35 初紅 expected 1 got 0，後 2/2。固定 src/build.ts 原文，write-product 改 write-test 不改預期。swap 誤 1 漏 1，omit 誤 0 漏 1。重複讀取仍 4 筆各 7 inputTokens。"
+      },
+      {
+        "id": "reload",
+        "command": "test/intent-lifecycle.test.ts、test/intent-integration.test.ts（suite 子集）",
+        "result": "同 Run 歷史重建、回執遺失、來源置換、B4 失敗與取消續作。原版 transfer 序列化 UTF-8 恰 128 KiB 接受，多 1 byte 拒絕，超限恢復仍受阻。"
+      },
+      {
+        "id": "select",
+        "command": "test/semantic-selection.test.ts、test/semantic-contract.test.ts、test/semantic-invoker.test.ts（suite 子集）",
+        "result": "模擬雙向 fallback 與切回、平行實例、拒絕未授權及未來資料、分開評估與選擇，核對啟動參數和回報欄位。"
+      },
+      {
+        "id": "audit",
+        "command": "test/semantic-assessment.test.ts、test/intent-query.test.ts（suite 子集）",
+        "result": "依單元與時點核對送達、lookup、重試及缺證。缺回執與不透明後讀保留未知，爭議呼叫另列。"
+      },
+      {
+        "id": "review",
+        "command": "test/intent-review.test.ts（suite 子集）",
+        "result": "測試送審入口來源固定、禁止讀取與 ledger 接受後結案，非本批獨審。"
+      },
+      {
+        "id": "types",
+        "command": "npm run typecheck",
+        "result": "50d1cb35 exit 0。"
+      },
+      {
+        "id": "lint",
+        "command": "PATH=\"$PWD/node_modules/.intent-lint/package:$PATH\" npm run lint",
+        "result": "50d1cb35 初缺 biome，補 PATH 後 Biome 2.5.15 exit 0，691 檔 3 警告。"
+      },
+      {
+        "id": "loader",
+        "command": "npm test -- test/tidy-promote-decisions.test.ts",
+        "result": "交接原 29 過 2 敗，分支 31/31。局部包成功，停用 require(esm) 仍 ERR_REQUIRE_ESM。早期 Node 22 待驗。"
+      }
+    ],
+    "cases": [
+      {
+        "ref": "#427 AC53",
+        "id": "#427 AC53.1",
+        "basis": "wake 依本次實例與未讀信件組成單元，B4 重試仍核對工作樹。",
+        "checks": [
+          "diff",
+          "suite",
+          "select",
+          "reload"
+        ],
+        "gap": "缺每次送出前的續用或輪替理由。"
+      },
+      {
+        "ref": "#427 AC53",
+        "id": "#427 AC53.2",
+        "basis": "選用扣除已用 optionalBytes，未送達不算已載。",
+        "checks": [
+          "diff",
+          "suite",
+          "select"
+        ],
+        "gap": "正文預算不能證明整體視窗、輸出預留及低量續用。"
+      },
+      {
+        "ref": "#427 AC53",
+        "id": "#427 AC53.4",
+        "basis": "原文被置換時拒絕續作，異實例混入時拒絕呼叫。",
+        "checks": [
+          "diff",
+          "suite",
+          "reload",
+          "select"
+        ],
+        "gap": "未觀察失效工作換新 Session。"
+      },
+      {
+        "ref": "#427 AC53",
+        "id": "#427 AC53.5",
+        "basis": "兩端語意程序測得不帶 --resume，切回重選，審查另綁角色。",
+        "checks": [
+          "diff",
+          "suite",
+          "select",
+          "review"
+        ],
+        "gap": "缺工作與獨審 Session 實際新舊關聯。"
+      },
+      {
+        "ref": "#427 AC54",
+        "id": "#427 AC54.1",
+        "basis": "重開原歷史時核對來源，階段證明核對實例和階段。",
+        "checks": [
+          "diff",
+          "suite",
+          "reload"
+        ],
+        "gap": "缺本版分實例 Checkpoint 寫入與版本核對。"
+      },
+      {
+        "ref": "#427 AC54",
+        "id": "#427 AC54.3",
+        "basis": "獨立請求保留原始需求，排除執行 action。",
+        "checks": [
+          "diff",
+          "suite",
+          "integration"
+        ],
+        "gap": "未驗完整 AC、澄清與決策寫入交接。"
+      },
+      {
+        "ref": "#427 AC54",
+        "id": "#427 AC54.5",
+        "basis": "B1 重載後核對提交聯集並拒絕額外路徑，B4 重試讀回草稿。",
+        "checks": [
+          "diff",
+          "suite",
+          "reload"
+        ],
+        "gap": "缺 Checkpoint 與事件、驗證索引完整對帳。"
+      },
+      {
+        "ref": "#427 AC54",
+        "id": "#427 AC54.6",
+        "basis": "transfer 邊界仍生效，context-calls 未留測試中的私有評估文字及明文呼叫 ID。",
+        "checks": [
+          "diff",
+          "suite",
+          "reload",
+          "integration"
+        ],
+        "gap": "原版超 128 KiB 恢復受阻，未驗交接存取及全部敏感欄位。"
+      },
+      {
+        "ref": "#427 AC55",
+        "id": "#427 AC55.1",
+        "basis": "同 Run 依快照還原，B4 重試沿用工作目錄與草稿。",
+        "checks": [
+          "diff",
+          "suite",
+          "reload"
+        ],
+        "gap": "缺實機輪替前後 Session 與進度鏈。"
+      },
+      {
+        "ref": "#427 AC55",
+        "id": "#427 AC55.2",
+        "basis": "依目標 Runtime 重新探索，切回重選並再驗依賴。",
+        "checks": [
+          "diff",
+          "suite",
+          "select"
+        ],
+        "gap": "缺新 Session 實載交接、Memory 和證據。"
+      },
+      {
+        "ref": "#427 AC55",
+        "id": "#427 AC55.3",
+        "basis": "拒絕混合實例、候選變動及替換原文，平行實例分開選用。",
+        "checks": [
+          "diff",
+          "suite",
+          "select",
+          "reload"
+        ],
+        "gap": "缺恢復後完整 Prompt 與跨實例後讀觀測。"
+      },
+      {
+        "ref": "#427 AC55",
+        "id": "#427 AC55.4",
+        "basis": "B4 失敗、取消及逾時重試保留草稿，未清越界內容仍受檢查。",
+        "checks": [
+          "diff",
+          "suite",
+          "reload"
+        ],
+        "gap": "未證真實派工及外部操作無重放，原版超 128 KiB 恢復仍受阻。"
+      },
+      {
+        "ref": "#427 AC55",
+        "id": "#427 AC55.5",
+        "basis": "歷史缺失拒絕重建，回執遺失時保留衝突。",
+        "checks": [
+          "diff",
+          "suite",
+          "reload",
+          "audit"
+        ],
+        "gap": "未證過期或損毀 Checkpoint 可由現況安全重建。"
+      },
+      {
+        "ref": "#427 AC55",
+        "id": "#427 AC55.6",
+        "basis": "平行重試保持工作目錄隔離，送達前發現候選漂移時拒絕。",
+        "checks": [
+          "diff",
+          "suite",
+          "reload",
+          "select"
+        ],
+        "gap": "缺並行寫同一交接的衝突與阻擋紀錄。"
+      },
+      {
+        "ref": "#427 AC56",
+        "id": "#427 AC56.1",
+        "basis": "語意用量按呼叫識別摘要去重，階段紀錄綁定單元。",
+        "checks": [
+          "diff",
+          "suite",
+          "audit",
+          "integration"
+        ],
+        "gap": "缺實際 wake、Session、供應商逐筆串接。"
+      },
+      {
+        "ref": "#427 AC56",
+        "id": "#427 AC56.4",
+        "basis": "語意回執分列輸入、輸出與快取讀寫。",
+        "checks": [
+          "diff",
+          "suite",
+          "select"
+        ],
+        "gap": "缺視窗佔用、壓縮及累積計費對照。"
+      },
+      {
+        "ref": "#427 AC56",
+        "id": "#427 AC56.5",
+        "basis": "缺用量保留 null，評估失敗仍保留已知消耗。",
+        "checks": [
+          "diff",
+          "suite",
+          "select",
+          "audit"
+        ],
+        "gap": "缺真實來源與估算依據逐欄核實。"
+      },
+      {
+        "ref": "#427 AC56",
+        "id": "#427 AC56.6",
+        "basis": "讀回後 context-calls 檔案不變，未見測試標記的私有理由。",
+        "checks": [
+          "diff",
+          "suite",
+          "integration"
+        ],
+        "gap": "缺同 Run Web 與 Skill 歷程、恢復結果及遮蔽對照。"
+      },
+      {
+        "ref": "#427 AC57",
+        "id": "#427 AC57.2",
+        "basis": "區分部分送達、lookup 和版本漂移，早送違規不因後補消失。",
+        "checks": [
+          "diff",
+          "suite",
+          "audit",
+          "select"
+        ],
+        "gap": "缺實機輪替次數、重載、重複內容與殘留後讀。"
+      },
+      {
+        "ref": "#427 AC57",
+        "id": "#427 AC57.3",
+        "basis": "錯選與漏選可分辨，回執遺失不能證明階段完成。",
+        "checks": [
+          "diff",
+          "suite",
+          "integration",
+          "reload"
+        ],
+        "gap": "缺與最終 diff、逐 AC 及重工紀錄聯查。"
+      },
+      {
+        "ref": "#427 AC57",
+        "id": "#427 AC57.4",
+        "basis": "固定輸入的四筆語意消耗可核對，屬模擬樣本。",
+        "checks": [
+          "diff",
+          "suite",
+          "integration"
+        ],
+        "gap": "缺同任務續用與輪替對照及完整總成本，不推論節省。"
+      },
+      {
+        "ref": "#427 AC57",
+        "id": "#427 AC57.5",
+        "basis": "重複輸入同一紀錄仍只計四筆，爭議 ID 排除並另列，錯漏分算。",
+        "checks": [
+          "diff",
+          "suite",
+          "audit",
+          "integration"
+        ],
+        "gap": "缺整體輪替品質分母、覆蓋率與 unknown 原因對帳。"
+      },
+      {
+        "ref": "#427 AC57",
+        "id": "#427 AC57.6",
+        "basis": "重查檔案不變且 transport 呼叫維持四次。",
+        "checks": [
+          "diff",
+          "suite",
+          "integration",
+          "audit"
+        ],
+        "gap": "缺自然語言全鏈路無寫入、派工或模型啟動的實測。"
+      },
+      {
+        "ref": "#427 AC58",
+        "id": "#427 AC58.1",
+        "basis": "喚醒路徑新增獨立判斷與選擇，模擬核對輸入隔離。",
+        "checks": [
+          "diff",
+          "suite",
+          "integration",
+          "select"
+        ],
+        "gap": "Codex 缺自然語言 Solo、Team 多輪低量續用和近限預存。"
+      },
+      {
+        "ref": "#427 AC58",
+        "id": "#427 AC58.2",
+        "basis": "同角色分實例選用，階段回執限原綁定。",
+        "checks": [
+          "diff",
+          "suite",
+          "select",
+          "reload"
+        ],
+        "gap": "Codex 缺僅一端輪替及階段切換時序。"
+      },
+      {
+        "ref": "#427 AC58",
+        "id": "#427 AC58.3",
+        "basis": "模擬換端再切回重選，另測同 Run 快照重建。",
+        "checks": [
+          "diff",
+          "suite",
+          "select",
+          "reload"
+        ],
+        "gap": "Codex 缺連續換端、中斷重啟及工作樹 diff 對照。"
+      },
+      {
+        "ref": "#427 AC58",
+        "id": "#427 AC58.4",
+        "basis": "模擬缺用量、歷史遺失和中斷重試。",
+        "checks": [
+          "diff",
+          "suite",
+          "reload",
+          "select"
+        ],
+        "gap": "Codex 缺壓縮與損毀交接的輪替決策，原版超 128 KiB 仍受阻。"
+      },
+      {
+        "ref": "#427 AC58",
+        "id": "#427 AC58.5",
+        "basis": "共用假傳輸驗錯選與漏選，另驗版本不符。",
+        "checks": [
+          "diff",
+          "suite",
+          "audit",
+          "integration"
+        ],
+        "gap": "Codex 缺失效 Skill、遺漏限制及重複工作三項實測辨識。"
+      },
+      {
+        "ref": "#427 AC58",
+        "id": "#427 AC58.6",
+        "basis": "模擬送達與讀回有呼叫及用量摘要。",
+        "checks": [
+          "diff",
+          "suite",
+          "integration",
+          "audit"
+        ],
+        "gap": "Codex 缺實機時間線、Web、Eval 逐 AC 對照。"
+      },
+      {
+        "ref": "#427 AC58",
+        "id": "#427 AC58.7",
+        "basis": "喚醒路徑新增獨立判斷與選擇，模擬核對輸入隔離。",
+        "checks": [
+          "diff",
+          "suite",
+          "integration",
+          "select"
+        ],
+        "gap": "Claude Code 缺自然語言 Solo、Team 多輪低量續用和近限預存。"
+      },
+      {
+        "ref": "#427 AC58",
+        "id": "#427 AC58.8",
+        "basis": "同角色分實例選用，階段回執限原綁定。",
+        "checks": [
+          "diff",
+          "suite",
+          "select",
+          "reload"
+        ],
+        "gap": "Claude Code 缺僅一端輪替及階段切換時序。"
+      },
+      {
+        "ref": "#427 AC58",
+        "id": "#427 AC58.9",
+        "basis": "模擬換端再切回重選，另測同 Run 快照重建。",
+        "checks": [
+          "diff",
+          "suite",
+          "select",
+          "reload"
+        ],
+        "gap": "Claude Code 缺連續換端、中斷重啟及工作樹 diff 對照。"
+      },
+      {
+        "ref": "#427 AC58",
+        "id": "#427 AC58.10",
+        "basis": "模擬缺用量、歷史遺失和中斷重試。",
+        "checks": [
+          "diff",
+          "suite",
+          "reload",
+          "select"
+        ],
+        "gap": "Claude Code 缺壓縮與損毀交接的輪替決策，原版超 128 KiB 仍受阻。"
+      },
+      {
+        "ref": "#427 AC58",
+        "id": "#427 AC58.11",
+        "basis": "共用假傳輸驗錯選與漏選，另驗版本不符。",
+        "checks": [
+          "diff",
+          "suite",
+          "audit",
+          "integration"
+        ],
+        "gap": "Claude Code 缺失效 Skill、遺漏限制及重複工作三項實測辨識。"
+      },
+      {
+        "ref": "#427 AC58",
+        "id": "#427 AC58.12",
+        "basis": "模擬送達與讀回有呼叫及用量摘要。",
+        "checks": [
+          "diff",
+          "suite",
+          "integration",
+          "audit"
+        ],
+        "gap": "Claude Code 缺實機時間線、Web、Eval 逐 AC 對照。"
+      },
+      {
+        "ref": "#427 AC59",
+        "id": "#427 AC59.3",
+        "basis": "run-session 將選定正文轉為 skillParts。",
+        "checks": [
+          "diff",
+          "suite",
+          "select"
+        ],
+        "gap": "缺動態段位置與實際訊息邊界比對。"
+      },
+      {
+        "ref": "#427 AC59",
+        "id": "#427 AC59.6",
+        "basis": "重新驗證授權與來源，拒絕混合實例。",
+        "checks": [
+          "diff",
+          "suite",
+          "select"
+        ],
+        "gap": "缺規則、Persona 改動後實際前綴及殘留核對。"
+      },
+      {
+        "ref": "#427 AC60",
+        "id": "#427 AC60.3",
+        "basis": "Codex fixture 輸入 70 扣快取 20，輸出 12。",
+        "checks": [
+          "diff",
+          "suite",
+          "select"
+        ],
+        "gap": "缺供應商實報與粒度。"
+      },
+      {
+        "ref": "#427 AC60",
+        "id": "#427 AC60.4",
+        "basis": "Claude fixture 分取 input_tokens、快取讀取 20 及建立 2。",
+        "checks": [
+          "diff",
+          "suite",
+          "select"
+        ],
+        "gap": "缺供應商實報與粒度。"
+      },
+      {
+        "ref": "#427 AC60",
+        "id": "#427 AC60.5",
+        "basis": "兩端分開解析，爭議呼叫不列入可加總樣本。",
+        "checks": [
+          "diff",
+          "suite",
+          "select",
+          "audit"
+        ],
+        "gap": "缺真實重試、增量與累計重設對照。"
+      },
+      {
+        "ref": "#427 AC61",
+        "id": "#427 AC61.3",
+        "basis": "未回報的語意欄位不補零。",
+        "checks": [
+          "diff",
+          "suite",
+          "select"
+        ],
+        "gap": "未驗 Cache 首呼未知及零分母。"
+      },
+      {
+        "ref": "#427 AC61",
+        "id": "#427 AC61.4",
+        "basis": "dailySkills 另列 semanticUsage。",
+        "checks": [
+          "diff",
+          "suite",
+          "audit"
+        ],
+        "gap": "缺 Cache 報表與視窗、重載及新增模型成本對照。"
+      },
+      {
+        "ref": "#427 AC62",
+        "id": "#427 AC62.2",
+        "basis": "當次選用內容由動態 Skill 注入路徑組裝。",
+        "checks": [
+          "diff",
+          "suite",
+          "select"
+        ],
+        "gap": "Codex 缺僅改動態輸入的實送前綴逐位元組比對。"
+      },
+      {
+        "ref": "#427 AC62",
+        "id": "#427 AC62.3",
+        "basis": "撤銷授權時拒絕啟動，來源漂移阻擋注入。",
+        "checks": [
+          "diff",
+          "suite",
+          "select"
+        ],
+        "gap": "Codex 缺穩定規則及權限變更前後實送內容。"
+      },
+      {
+        "ref": "#427 AC62",
+        "id": "#427 AC62.4",
+        "basis": "假回執解析用量，讀回依識別摘要彙整。",
+        "checks": [
+          "diff",
+          "suite",
+          "select",
+          "audit"
+        ],
+        "gap": "Codex 缺原始計量、前綴與 Session 時序重算。"
+      },
+      {
+        "ref": "#427 AC62",
+        "id": "#427 AC62.5",
+        "basis": "缺用量不填零，切換時依當前端選用。",
+        "checks": [
+          "diff",
+          "suite",
+          "select"
+        ],
+        "gap": "Codex 缺分端零分母與切換後完整計量。"
+      },
+      {
+        "ref": "#427 AC62",
+        "id": "#427 AC62.6",
+        "basis": "重試按單元聚合，重複語意 ID 不重計。",
+        "checks": [
+          "diff",
+          "suite",
+          "audit"
+        ],
+        "gap": "Codex 缺累計重設與實際各次消耗對帳。"
+      },
+      {
+        "ref": "#427 AC62",
+        "id": "#427 AC62.8",
+        "basis": "當次選用內容由動態 Skill 注入路徑組裝。",
+        "checks": [
+          "diff",
+          "suite",
+          "select"
+        ],
+        "gap": "Claude Code 缺僅改動態輸入的實送前綴逐位元組比對。"
+      },
+      {
+        "ref": "#427 AC62",
+        "id": "#427 AC62.9",
+        "basis": "撤銷授權時拒絕啟動，來源漂移阻擋注入。",
+        "checks": [
+          "diff",
+          "suite",
+          "select"
+        ],
+        "gap": "Claude Code 缺穩定規則及權限變更前後實送內容。"
+      },
+      {
+        "ref": "#427 AC62",
+        "id": "#427 AC62.10",
+        "basis": "假回執解析用量，讀回依識別摘要彙整。",
+        "checks": [
+          "diff",
+          "suite",
+          "select",
+          "audit"
+        ],
+        "gap": "Claude Code 缺原始計量、前綴與 Session 時序重算。"
+      },
+      {
+        "ref": "#427 AC62",
+        "id": "#427 AC62.11",
+        "basis": "缺用量不填零，切換時依當前端選用。",
+        "checks": [
+          "diff",
+          "suite",
+          "select"
+        ],
+        "gap": "Claude Code 缺分端零分母與切換後完整計量。"
+      },
+      {
+        "ref": "#427 AC62",
+        "id": "#427 AC62.12",
+        "basis": "重試按單元聚合，重複語意 ID 不重計。",
+        "checks": [
+          "diff",
+          "suite",
+          "audit"
+        ],
+        "gap": "Claude Code 缺累計重設與實際各次消耗對帳。"
+      },
+      {
+        "ref": "#430 AC5",
+        "id": "#430 AC5.2",
+        "basis": "原 Run reviewer 依授權綁定，禁止讀取時未呼叫。",
+        "checks": [
+          "diff",
+          "suite",
+          "review"
+        ],
+        "gap": "缺無 Pipeline 真實授權送審。"
+      },
+      {
+        "ref": "#430 AC5",
+        "id": "#430 AC5.3",
+        "basis": "ledger 接受後才關閉評估單元。",
+        "checks": [
+          "diff",
+          "suite",
+          "review"
+        ],
+        "gap": "缺實機送審後 gate 結果。"
+      },
+      {
+        "ref": "#430 AC5",
+        "id": "#430 AC5.4",
+        "basis": "缺來源固定資料時阻擋，無獲准方法時預期未知。",
+        "checks": [
+          "diff",
+          "suite",
+          "review"
+        ],
+        "gap": "缺使用者介面列出具體阻塞。"
+      },
+      {
+        "ref": "#433 AC2",
+        "id": "#433 AC2.2",
+        "basis": "B4 失敗重試保留工作，未清越界時整合被阻擋，流程 outcome 可為 done。",
+        "checks": [
+          "diff",
+          "suite",
+          "reload"
+        ],
+        "gap": "缺背景程序失敗狀態回查。"
+      },
+      {
+        "ref": "#433 AC2",
+        "id": "#433 AC2.4",
+        "basis": "B4 取消後在原目錄重試。",
+        "checks": [
+          "diff",
+          "suite",
+          "reload"
+        ],
+        "gap": "缺 CLI 取消回執與終態對照。"
+      },
+      {
+        "ref": "#433 AC3",
+        "id": "#433 AC3.3",
+        "basis": "測試同 Run 重建，載入器改動後 tidy 子程序通過。",
+        "checks": [
+          "diff",
+          "suite",
+          "reload",
+          "loader"
+        ],
+        "gap": "缺同版實包 resume 回執及早期 Node 22 驗證。"
+      }
+    ]
   }
 }

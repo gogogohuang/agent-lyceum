@@ -3929,5 +3929,1104 @@
         "gap": "待該 Host 同次實機去識別輸入、時序、內容、diff、範圍與 Eval。"
       }
     ]
+  },
+  "semanticDelta": {
+    "revision": "112e97b",
+    "base": "79c85e7",
+    "checks": [
+      {
+        "id": "tree",
+        "command": "git rev-parse HEAD^{tree} 112e97b^{tree}",
+        "result": "06d86d9 與 112e97b 同樹 13fc720de3e6a71cc0fc1018fffb7a2f69efe4b5。依 427-semantic.md 最新確認，以下只列本版局部佐證，所有子案本版完整判定仍未知，原 verdict 與 source 不變。乾淨獨審待回執。"
+      },
+      {
+        "id": "suite",
+        "command": "npm test -- test/semantic-*.test.ts test/intent-{integration,blind,custom,lifecycle,review,mail,query}.test.ts test/runtime-skills.test.ts test/context-calls*.test.ts test/skill-assessment.test.ts test/tidy-promote-decisions.test.ts",
+        "result": "50d1cb35 轉述，Node 22.23.4 npm 10.9.9，離線 Vitest 4.1.12 Vite 8.4.1 rolldown 1.3.4 tsx 4.23.15。首次 381/382，held mail 摘要分離後 17 檔 382/382。以下測試均屬此批，假傳輸。cf843d4 的 485 案及 eea37ac 的 50 案不併計。待完整回歸、同版實包、四組雙 Host 與真模型隔離及用量驗證。"
+      },
+      {
+        "id": "types",
+        "command": "npm run typecheck",
+        "result": "50d1cb35 回報 TS 7.0.2，exit 0。"
+      },
+      {
+        "id": "lint",
+        "command": "PATH=\"$PWD/node_modules/.intent-lint/package:$PATH\" npm run lint",
+        "result": "50d1cb35 回報首次缺 biome，補 PATH 後 Biome 2.5.15 檢查 691 檔，3 警告，exit 0。"
+      },
+      {
+        "id": "select",
+        "command": "git diff 79c85e7 112e97b -- src/{intent-runtime,runtime-skills}.ts test/semantic-selection.test.ts && cat src/{intent-runtime,runtime-skills}.ts test/semantic-selection.test.ts",
+        "result": "逐單元 local、portable、builtin。測試觀察 opendirSync、resolveSkills、候選與回傳正文，未量測真實工具後讀。"
+      },
+      {
+        "id": "wake",
+        "command": "git diff 79c85e7 112e97b -- src/{run-session,intent-session,semantic-session,review-submit,call}.ts test/intent-{lifecycle,integration,review}.test.ts && cat src/{run-session,intent-session,semantic-session,review-submit,call}.ts test/intent-{lifecycle,integration,review}.test.ts",
+        "result": "核對結構化任務、派工摘要、送出前重組及審查入口。無 intent 仍有同步分支，不能互代。"
+      },
+      {
+        "id": "raw",
+        "command": "git diff 79c85e7 112e97b -- src/semantic-{contract,invoker}.ts test/semantic-{contract,invoker,integration}.test.ts && cat src/semantic-{contract,invoker}.ts test/semantic-{contract,invoker,integration}.test.ts",
+        "result": "semantic-integration 初紅 expected 1 got 0，修後 2/2。固定 src/build.ts 原文，write-product 改 write-test 預期不變，swap 誤 1 漏 1，omit 誤 0 漏 1，重查仍四筆用量。"
+      },
+      {
+        "id": "eval",
+        "command": "git diff 79c85e7 112e97b -- src/{skill-assessment,intent-expectation,context-calls}.ts test/{semantic-assessment,intent-query}.test.ts && cat src/{skill-assessment,intent-expectation,context-calls}.ts test/{semantic-assessment,intent-query}.test.ts",
+        "result": "核對獨立判定、時點、送達及查詢斷言。缺證保留 unknown。"
+      },
+      {
+        "id": "legacy",
+        "command": "git diff 79c85e7 112e97b -- test/runtime-skills.test.ts test/intent-custom.test.ts && cat test/runtime-skills.test.ts test/intent-custom.test.ts",
+        "result": "同步 API 的既有案例僅作對照，不能證明新語意分支或實機。"
+      }
+    ],
+    "cases": [
+      {
+        "ref": "#427 AC34",
+        "id": "#427 AC34.1",
+        "basis": "112e97b 無新增候選跳階至 builtin，空 Home 同步測試可選套件方法。",
+        "checks": [
+          "suite",
+          "select",
+          "legacy"
+        ],
+        "gap": "本版未知，待實包內建方法執行與交付。"
+      },
+      {
+        "ref": "#427 AC34",
+        "id": "#427 AC34.2",
+        "basis": "112e97b local 依 Codex 的 own 取 .agents，測試看到本端描述。",
+        "checks": [
+          "suite",
+          "select"
+        ],
+        "gap": "本版未知，待實裝信任根與授權。"
+      },
+      {
+        "ref": "#427 AC34",
+        "id": "#427 AC34.3",
+        "basis": "112e97b 切至 claude-code 取 .claude 的同名異文。",
+        "checks": [
+          "suite",
+          "select"
+        ],
+        "gap": "本版未知，待Claude 實裝與受信任連結。"
+      },
+      {
+        "ref": "#427 AC34",
+        "id": "#427 AC34.4",
+        "basis": "112e97b local 先收 input.roots，project 的 x 遮蔽 Host x。",
+        "checks": [
+          "suite",
+          "select"
+        ],
+        "gap": "本版未知，待實際 Config 兩層根與全域順位。"
+      },
+      {
+        "ref": "#427 AC34",
+        "id": "#427 AC34.5",
+        "basis": "112e97b wake 傳 roots 與當前 Runtime，自動探索描述。",
+        "checks": [
+          "suite",
+          "select",
+          "wake"
+        ],
+        "gap": "本版未知，待無關聯全新安裝送達。"
+      },
+      {
+        "ref": "#427 AC34",
+        "id": "#427 AC34.6",
+        "basis": "112e97b 沿用 discoverSkills，同步測試排除入口。",
+        "checks": [
+          "suite",
+          "select",
+          "legacy"
+        ],
+        "gap": "本版未知，待各階段入口排除與無遞迴。"
+      },
+      {
+        "ref": "#427 AC35",
+        "id": "#427 AC35.1",
+        "basis": "112e97b Solo 以原文與角色階段建立單元，產品案例隔離執行 action。",
+        "checks": [
+          "suite",
+          "wake",
+          "raw"
+        ],
+        "gap": "本版未知，待真模型依各階段描述正選。"
+      },
+      {
+        "ref": "#427 AC35",
+        "id": "#427 AC35.2",
+        "basis": "112e97b Team 按 taskId 核對派工摘要及時間，平行實例選擇分開。",
+        "checks": [
+          "suite",
+          "wake",
+          "select"
+        ],
+        "gap": "本版未知，待實際多角色派工與收件。"
+      },
+      {
+        "ref": "#427 AC35",
+        "id": "#427 AC35.3",
+        "basis": "112e97b 中文產品原文進入兩次獨立判斷，跨語同步測試另有覆蓋。",
+        "checks": [
+          "suite",
+          "raw",
+          "legacy"
+        ],
+        "gap": "本版未知，待無關聯雙語改述真選擇。"
+      },
+      {
+        "ref": "#427 AC35",
+        "id": "#427 AC35.4",
+        "basis": "112e97b 已選 explicit 優先占用預算，未選列 required skill unavailable。",
+        "checks": [
+          "suite",
+          "select",
+          "wake"
+        ],
+        "gap": "本版未知，待獲准指定確實被模型採用。"
+      },
+      {
+        "ref": "#427 AC35",
+        "id": "#427 AC35.5",
+        "basis": "112e97b project x 勝過 .agents x，選後有版本雜湊並記錄來源。",
+        "checks": [
+          "suite",
+          "select",
+          "wake"
+        ],
+        "gap": "本版未知，待真實同名適用性與理由。"
+      },
+      {
+        "ref": "#427 AC35",
+        "id": "#427 AC35.6",
+        "basis": "112e97b no_match 停止擴查，必要指定未取得會提示。",
+        "checks": [
+          "suite",
+          "select",
+          "wake"
+        ],
+        "gap": "本版未知，待零選後自主完成與必要能力缺失告知。"
+      },
+      {
+        "ref": "#427 AC36",
+        "id": "#427 AC36.1",
+        "basis": "112e97b semantic-selection 在 select 時 resolveSkills 零次，x、y 版本皆 null，之後只解析 x 並取得雜湊。同步雙預算與刪選另驗。",
+        "checks": [
+          "suite",
+          "select",
+          "legacy"
+        ],
+        "gap": "本版未知，待實機選前檔案讀取及未選正文零讀覆蓋。"
+      },
+      {
+        "ref": "#427 AC36",
+        "id": "#427 AC36.2",
+        "basis": "112e97b 可攜依賴另核，lookup 按時點對帳。",
+        "checks": [
+          "suite",
+          "select",
+          "eval"
+        ],
+        "gap": "本版未知，待實際引用檔按需讀取序列。"
+      },
+      {
+        "ref": "#427 AC36",
+        "id": "#427 AC36.3",
+        "basis": "112e97b 混用 instance 被拒，平行選擇與同 prompt 去重有斷言。",
+        "checks": [
+          "suite",
+          "select",
+          "wake"
+        ],
+        "gap": "本版未知，待跨實例交接逐份 prompt。"
+      },
+      {
+        "ref": "#427 AC36",
+        "id": "#427 AC36.4",
+        "basis": "112e97b 每次進入 semanticSkills 重建單元並傳 loaded、injectedTexts。",
+        "checks": [
+          "suite",
+          "wake",
+          "select"
+        ],
+        "gap": "本版未知，待同 Run 多 wake 續作無重載。"
+      },
+      {
+        "ref": "#427 AC36",
+        "id": "#427 AC36.5",
+        "basis": "112e97b 扣除 optionalBytes，測試預算未送及 reviewer、noDiff 過濾。",
+        "checks": [
+          "suite",
+          "select",
+          "wake"
+        ],
+        "gap": "本版未知，待實際截斷與審查接收邊界。"
+      },
+      {
+        "ref": "#427 AC36",
+        "id": "#427 AC36.6",
+        "basis": "112e97b 可攜腳本依賴未驗即拒，工具污染答案無效。",
+        "checks": [
+          "suite",
+          "select",
+          "raw"
+        ],
+        "gap": "本版未知，待探索期間無腳本、安裝或授權副作用。"
+      },
+      {
+        "ref": "#427 AC37",
+        "id": "#427 AC37.1",
+        "basis": "112e97b 自訂根先排 unsafe，合法 project x 可選。",
+        "checks": [
+          "suite",
+          "select"
+        ],
+        "gap": "本版未知，待分離 Data 與自訂 Config 實際路徑。"
+      },
+      {
+        "ref": "#427 AC37",
+        "id": "#427 AC37.2",
+        "basis": "112e97b 選後重核 header 與 gate，審查和載入紀錄另綁來源。",
+        "checks": [
+          "suite",
+          "select",
+          "wake",
+          "eval"
+        ],
+        "gap": "本版未知，待引用檔至審查全鏈同根。"
+      },
+      {
+        "ref": "#427 AC37",
+        "id": "#427 AC37.3",
+        "basis": "112e97b 空自訂來源仍可擴至 builtin。",
+        "checks": [
+          "suite",
+          "select"
+        ],
+        "gap": "本版未知，待唯讀 Config 前後一致。"
+      },
+      {
+        "ref": "#427 AC37",
+        "id": "#427 AC37.4",
+        "basis": "112e97b 拒絕描述漂移，跨端排除 private 時合法 x 仍可用。",
+        "checks": [
+          "suite",
+          "select"
+        ],
+        "gap": "本版未知，待失效根診斷及其他根實際可用。"
+      },
+      {
+        "ref": "#427 AC37",
+        "id": "#427 AC37.5",
+        "basis": "112e97b 錯專案、未授權與變更描述被擋。",
+        "checks": [
+          "suite",
+          "select"
+        ],
+        "gap": "本版未知，待越界與符號連結實際逃逸拒絕。"
+      },
+      {
+        "ref": "#427 AC37",
+        "id": "#427 AC37.6",
+        "basis": "112e97b local 排除不同 project，目錄探針只查部分目錄。",
+        "checks": [
+          "suite",
+          "select"
+        ],
+        "gap": "本版未知，待完整讀寫軌跡排除其他專案與舊 Home。"
+      },
+      {
+        "ref": "#427 AC38",
+        "id": "#427 AC38.1",
+        "basis": "112e97b 僅有非實機對照。無新增候選跳階至 builtin，空 Home 同步測試可選套件方法。",
+        "checks": [
+          "suite",
+          "select",
+          "legacy"
+        ],
+        "gap": "本版未知，待同版實包Codex 乾淨環境僅保留必要登入，候選 npm 無外部 Skill、Config 或關聯仍實載內建 Skill。"
+      },
+      {
+        "ref": "#427 AC38",
+        "id": "#427 AC38.2",
+        "basis": "112e97b 僅有非實機對照。local 依 Codex 的 own 取 .agents，測試看到本端描述。",
+        "checks": [
+          "suite",
+          "select"
+        ],
+        "gap": "本版未知，待同版實包Codex 自然語言 Solo 實測已安裝的 Host Skill 送達執行者。"
+      },
+      {
+        "ref": "#427 AC38",
+        "id": "#427 AC38.3",
+        "basis": "112e97b 僅有非實機對照。project x 勝過 .agents x，選後有版本雜湊並記錄來源。",
+        "checks": [
+          "suite",
+          "select",
+          "wake"
+        ],
+        "gap": "本版未知，待同版實包Codex 自然語言 Team 實測同名衝突優先載入適用專案版本。"
+      },
+      {
+        "ref": "#427 AC38",
+        "id": "#427 AC38.4",
+        "basis": "112e97b 僅有非實機對照。混用 instance 被拒，平行選擇與同 prompt 去重有斷言。",
+        "checks": [
+          "suite",
+          "select",
+          "wake"
+        ],
+        "gap": "本版未知，待同版實包Codex 不同角色平行與續作逐 wake 核對實際載入，無關全文未進入 Context。"
+      },
+      {
+        "ref": "#427 AC38",
+        "id": "#427 AC38.5",
+        "basis": "112e97b 僅有非實機對照。同步入口排除與新版必要指定缺失提示分別有據。",
+        "checks": [
+          "suite",
+          "select",
+          "legacy"
+        ],
+        "gap": "本版未知，待同版實包Codex 實測無匹配、拒絕存取與入口排除均未注入無效候選。"
+      },
+      {
+        "ref": "#427 AC38",
+        "id": "#427 AC38.6",
+        "basis": "112e97b 僅有非實機對照。記錄階段、時間、outcome 和 proof，測試排除私有回答。",
+        "checks": [
+          "suite",
+          "select",
+          "wake",
+          "raw"
+        ],
+        "gap": "本版未知，待同版實包Codex 去識別任務逐次對照候選來源、選用或排除理由及實際接收者。"
+      },
+      {
+        "ref": "#427 AC38",
+        "id": "#427 AC38.7",
+        "basis": "112e97b 僅有非實機對照。無新增候選跳階至 builtin，空 Home 同步測試可選套件方法。",
+        "checks": [
+          "suite",
+          "select",
+          "legacy"
+        ],
+        "gap": "本版未知，待同版實包Claude Code 乾淨環境僅保留必要登入，候選 npm 無外部 Skill、Config 或關聯仍實載內建 Skill。"
+      },
+      {
+        "ref": "#427 AC38",
+        "id": "#427 AC38.8",
+        "basis": "112e97b 僅有非實機對照。切至 claude-code 取 .claude 的同名異文。",
+        "checks": [
+          "suite",
+          "select"
+        ],
+        "gap": "本版未知，待同版實包Claude Code 自然語言 Solo 實測已安裝的 Host Skill 送達執行者。"
+      },
+      {
+        "ref": "#427 AC38",
+        "id": "#427 AC38.9",
+        "basis": "112e97b 僅有非實機對照。project x 勝過 .agents x，選後有版本雜湊並記錄來源。",
+        "checks": [
+          "suite",
+          "select",
+          "wake"
+        ],
+        "gap": "本版未知，待同版實包Claude Code 自然語言 Team 實測同名衝突優先載入適用專案版本。"
+      },
+      {
+        "ref": "#427 AC38",
+        "id": "#427 AC38.10",
+        "basis": "112e97b 僅有非實機對照。混用 instance 被拒，平行選擇與同 prompt 去重有斷言。",
+        "checks": [
+          "suite",
+          "select",
+          "wake"
+        ],
+        "gap": "本版未知，待同版實包Claude Code 不同角色平行與續作逐 wake 核對實際載入，無關全文未進入 Context。"
+      },
+      {
+        "ref": "#427 AC38",
+        "id": "#427 AC38.11",
+        "basis": "112e97b 僅有非實機對照。同步入口排除與新版必要指定缺失提示分別有據。",
+        "checks": [
+          "suite",
+          "select",
+          "legacy"
+        ],
+        "gap": "本版未知，待同版實包Claude Code 實測無匹配、拒絕存取與入口排除均未注入無效候選。"
+      },
+      {
+        "ref": "#427 AC38",
+        "id": "#427 AC38.12",
+        "basis": "112e97b 僅有非實機對照。記錄階段、時間、outcome 和 proof，測試排除私有回答。",
+        "checks": [
+          "suite",
+          "select",
+          "wake",
+          "raw"
+        ],
+        "gap": "本版未知，待同版實包Claude Code 去識別任務逐次對照候選來源、選用或排除理由及實際接收者。"
+      },
+      {
+        "ref": "#427 AC39",
+        "id": "#427 AC39.1",
+        "basis": "112e97b 本端先收自訂根，project 同名勝出，explicit 選中後優先。",
+        "checks": [
+          "suite",
+          "select"
+        ],
+        "gap": "本版未知，待全域順位及明示指定實選。"
+      },
+      {
+        "ref": "#427 AC39",
+        "id": "#427 AC39.2",
+        "basis": "112e97b claude-code 作目標時僅 local 並只含 two。",
+        "checks": [
+          "suite",
+          "select",
+          "wake"
+        ],
+        "gap": "本版未知，待Codex 發起及另一端零探查軌跡。"
+      },
+      {
+        "ref": "#427 AC39",
+        "id": "#427 AC39.3",
+        "basis": "112e97b codex 作目標時只含 one，另案 opendirSync 未見 .claude 或 defaults。",
+        "checks": [
+          "suite",
+          "select",
+          "wake"
+        ],
+        "gap": "本版未知，待Claude Code 發起及完整探查軌跡。"
+      },
+      {
+        "ref": "#427 AC39",
+        "id": "#427 AC39.4",
+        "basis": "112e97b 只有 insufficient 進下一階，無新增描述不重算，最後才 builtin。",
+        "checks": [
+          "suite",
+          "select"
+        ],
+        "gap": "本版未知，待多能力只補缺項的真實判斷。"
+      },
+      {
+        "ref": "#427 AC39",
+        "id": "#427 AC39.5",
+        "basis": "112e97b 每單元分別判斷，同名去重，跨實例混批拒絕。",
+        "checks": [
+          "suite",
+          "select"
+        ],
+        "gap": "本版未知，待同時雙 Runtime 分派。"
+      },
+      {
+        "ref": "#427 AC40",
+        "id": "#427 AC40.1",
+        "basis": "112e97b 雙向測試先 local 再取 portable 描述，排除 private 與 unauthorized。",
+        "checks": [
+          "suite",
+          "select"
+        ],
+        "gap": "本版未知，待真實可信根與無腳本執行紀錄。"
+      },
+      {
+        "ref": "#427 AC40",
+        "id": "#427 AC40.2",
+        "basis": "112e97b 選後發現 scripts/check 時列 unverified dependency，不加入 portableNames 或正文。",
+        "checks": [
+          "suite",
+          "select"
+        ],
+        "gap": "本版未知，待工具、引用與依賴逐項實測。"
+      },
+      {
+        "ref": "#427 AC40",
+        "id": "#427 AC40.3",
+        "basis": "112e97b 只開放核准名稱，受限傳輸拒絕工具污染。",
+        "checks": [
+          "suite",
+          "select",
+          "raw"
+        ],
+        "gap": "本版未知，待跨端憑證及專屬工具隔離。"
+      },
+      {
+        "ref": "#427 AC40",
+        "id": "#427 AC40.4",
+        "basis": "112e97b 非可攜與未授權不進模型，依賴失敗有原因。",
+        "checks": [
+          "suite",
+          "select"
+        ],
+        "gap": "本版未知，待各拒絕原因實際可查。"
+      },
+      {
+        "ref": "#427 AC40",
+        "id": "#427 AC40.5",
+        "basis": "112e97b 同步入口排除與新版必要指定缺失提示分別有據。",
+        "checks": [
+          "suite",
+          "select",
+          "legacy"
+        ],
+        "gap": "本版未知，待跨端入口排除及缺能力回報同次驗證。"
+      },
+      {
+        "ref": "#427 AC41",
+        "id": "#427 AC41.1",
+        "basis": "112e97b run-session 以 c.runtime 重建 skillInput，測試手動換端重選。",
+        "checks": [
+          "suite",
+          "wake",
+          "select"
+        ],
+        "gap": "本版未知，待同 wake 真重試送出順序。"
+      },
+      {
+        "ref": "#427 AC41",
+        "id": "#427 AC41.2",
+        "basis": "112e97b 交替四次呼叫返回起始端時只見該端正文。",
+        "checks": [
+          "suite",
+          "wake",
+          "select"
+        ],
+        "gap": "本版未知，待實際額度恢復及切回時點。"
+      },
+      {
+        "ref": "#427 AC41",
+        "id": "#427 AC41.3",
+        "basis": "112e97b semanticUnits 核當前 revision 及 Runtime，續作用最新原文重建。",
+        "checks": [
+          "suite",
+          "wake",
+          "select"
+        ],
+        "gap": "本版未知，待原 Run 續作換端的實際 prompt。"
+      },
+      {
+        "ref": "#427 AC41",
+        "id": "#427 AC41.4",
+        "basis": "112e97b 雙向交替 one、two 互斥，錯 Runtime 單元遭拒。",
+        "checks": [
+          "suite",
+          "select"
+        ],
+        "gap": "本版未知，待舊授權撤銷與 Session 殘留。"
+      },
+      {
+        "ref": "#427 AC41",
+        "id": "#427 AC41.5",
+        "basis": "112e97b 檢核 runId、instance 與階段回執，查詢重試去重。",
+        "checks": [
+          "suite",
+          "wake",
+          "eval"
+        ],
+        "gap": "本版未知，待真切換進度、派工與外部操作不重放。"
+      },
+      {
+        "ref": "#427 AC42",
+        "id": "#427 AC42.1",
+        "basis": "112e97b 僅有非實機對照。雙向交替 one、two 互斥，錯 Runtime 單元遭拒。",
+        "checks": [
+          "suite",
+          "select"
+        ],
+        "gap": "本版未知，待同版實包Codex 作發起端與執行端實測兩端同名異文皆適用時只查並注入執行端版本。"
+      },
+      {
+        "ref": "#427 AC42",
+        "id": "#427 AC42.2",
+        "basis": "112e97b 僅有非實機對照。雙向測試先 local 再取 portable 描述，排除 private 與 unauthorized。",
+        "checks": [
+          "suite",
+          "select"
+        ],
+        "gap": "本版未知，待同版實包Codex 實測僅另端有適用且可共用的 Skill 時跨端載入。"
+      },
+      {
+        "ref": "#427 AC42",
+        "id": "#427 AC42.3",
+        "basis": "112e97b 僅有非實機對照。選後發現 scripts/check 時列 unverified dependency，不加入 portableNames 或正文。",
+        "checks": [
+          "suite",
+          "select"
+        ],
+        "gap": "本版未知，待同版實包Codex 實測不可攜、未授權與兩端皆無時均未注入跨端內容。"
+      },
+      {
+        "ref": "#427 AC42",
+        "id": "#427 AC42.4",
+        "basis": "112e97b 僅有非實機對照。每單元分別判斷，同名去重，跨實例混批拒絕。",
+        "checks": [
+          "suite",
+          "select"
+        ],
+        "gap": "本版未知，待同版實包Codex 實測平行分派至兩端，各自優先查執行端。"
+      },
+      {
+        "ref": "#427 AC42",
+        "id": "#427 AC42.5",
+        "basis": "112e97b 僅有非實機對照。檢核 runId、instance 與階段回執，查詢重試去重。",
+        "checks": [
+          "suite",
+          "wake",
+          "eval"
+        ],
+        "gap": "本版未知，待同版實包Codex 實測 fallback 換端再切回，無失效內容殘留或重複派工。"
+      },
+      {
+        "ref": "#427 AC42",
+        "id": "#427 AC42.6",
+        "basis": "112e97b 僅有非實機對照。記錄階段、時間、outcome 和 proof，測試排除私有回答。",
+        "checks": [
+          "suite",
+          "select",
+          "wake",
+          "raw"
+        ],
+        "gap": "本版未知，待同版實包Codex 逐次去識別對照 Host、實際 Runtime、探索順序、取捨原因、版本或雜湊與注入紀錄。"
+      },
+      {
+        "ref": "#427 AC42",
+        "id": "#427 AC42.7",
+        "basis": "112e97b 僅有非實機對照。雙向交替 one、two 互斥，錯 Runtime 單元遭拒。",
+        "checks": [
+          "suite",
+          "select"
+        ],
+        "gap": "本版未知，待同版實包Claude Code 作發起端與執行端實測兩端同名異文皆適用時只查並注入執行端版本。"
+      },
+      {
+        "ref": "#427 AC42",
+        "id": "#427 AC42.8",
+        "basis": "112e97b 僅有非實機對照。雙向測試先 local 再取 portable 描述，排除 private 與 unauthorized。",
+        "checks": [
+          "suite",
+          "select"
+        ],
+        "gap": "本版未知，待同版實包Claude Code 實測僅另端有適用且可共用的 Skill 時跨端載入。"
+      },
+      {
+        "ref": "#427 AC42",
+        "id": "#427 AC42.9",
+        "basis": "112e97b 僅有非實機對照。選後發現 scripts/check 時列 unverified dependency，不加入 portableNames 或正文。",
+        "checks": [
+          "suite",
+          "select"
+        ],
+        "gap": "本版未知，待同版實包Claude Code 實測不可攜、未授權與兩端皆無時均未注入跨端內容。"
+      },
+      {
+        "ref": "#427 AC42",
+        "id": "#427 AC42.10",
+        "basis": "112e97b 僅有非實機對照。每單元分別判斷，同名去重，跨實例混批拒絕。",
+        "checks": [
+          "suite",
+          "select"
+        ],
+        "gap": "本版未知，待同版實包Claude Code 實測平行分派至兩端，各自優先查執行端。"
+      },
+      {
+        "ref": "#427 AC42",
+        "id": "#427 AC42.11",
+        "basis": "112e97b 僅有非實機對照。檢核 runId、instance 與階段回執，查詢重試去重。",
+        "checks": [
+          "suite",
+          "wake",
+          "eval"
+        ],
+        "gap": "本版未知，待同版實包Claude Code 實測 fallback 換端再切回，無失效內容殘留或重複派工。"
+      },
+      {
+        "ref": "#427 AC42",
+        "id": "#427 AC42.12",
+        "basis": "112e97b 僅有非實機對照。記錄階段、時間、outcome 和 proof，測試排除私有回答。",
+        "checks": [
+          "suite",
+          "select",
+          "wake",
+          "raw"
+        ],
+        "gap": "本版未知，待同版實包Claude Code 逐次去識別對照 Host、實際 Runtime、探索順序、取捨原因、版本或雜湊與注入紀錄。"
+      },
+      {
+        "ref": "#427 AC43",
+        "id": "#427 AC43.1",
+        "basis": "112e97b 原文、派工、角色階段和候選描述分開傳入 evaluate、select。",
+        "checks": [
+          "suite",
+          "wake",
+          "raw",
+          "select"
+        ],
+        "gap": "本版未知，待真模型選擇適用性。"
+      },
+      {
+        "ref": "#427 AC43",
+        "id": "#427 AC43.2",
+        "basis": "112e97b 錯誤 action 不改獨立預期，既有跨語案例為同步路徑。",
+        "checks": [
+          "suite",
+          "raw",
+          "legacy"
+        ],
+        "gap": "本版未知，待雙語同義、同詞異意及排名干擾。"
+      },
+      {
+        "ref": "#427 AC43",
+        "id": "#427 AC43.3",
+        "basis": "112e97b deferred、unknown 不擴查，未選不解析正文。",
+        "checks": [
+          "suite",
+          "select"
+        ],
+        "gap": "本版未知，待真實歧義判斷與後讀覆蓋。"
+      },
+      {
+        "ref": "#427 AC43",
+        "id": "#427 AC43.4",
+        "basis": "112e97b no_match 可零選且停止。",
+        "checks": [
+          "suite",
+          "select"
+        ],
+        "gap": "本版未知，待無匹配自然語言實測。"
+      },
+      {
+        "ref": "#427 AC43",
+        "id": "#427 AC43.5",
+        "basis": "112e97b 允許暫緩及後續單元重判。",
+        "checks": [
+          "suite",
+          "select",
+          "wake"
+        ],
+        "gap": "本版未知，待實際先診斷且未要求代選。"
+      },
+      {
+        "ref": "#427 AC43",
+        "id": "#427 AC43.6",
+        "basis": "112e97b 記錄階段、時間、outcome 和 proof，測試排除私有回答。",
+        "checks": [
+          "suite",
+          "select",
+          "wake",
+          "raw"
+        ],
+        "gap": "本版未知，待逐候選理由與真實證據對照。"
+      },
+      {
+        "ref": "#427 AC44",
+        "id": "#427 AC44.1",
+        "basis": "112e97b 同步案例等待 trace，新路徑只證明暫緩可零選。",
+        "checks": [
+          "suite",
+          "legacy",
+          "select"
+        ],
+        "gap": "本版未知，待登入效能初期認證、改版、SQL 未讀。"
+      },
+      {
+        "ref": "#427 AC44",
+        "id": "#427 AC44.2",
+        "basis": "112e97b 同步測試在 trace 後選資料庫方法，新單元可攜帶當時證據。",
+        "checks": [
+          "suite",
+          "legacy",
+          "wake"
+        ],
+        "gap": "本版未知，待實際慢查詢確證後才補 SQL。"
+      },
+      {
+        "ref": "#427 AC44",
+        "id": "#427 AC44.3",
+        "basis": "112e97b 按 cutoff 與 phase 重建候選，未來證據被拒。",
+        "checks": [
+          "suite",
+          "wake",
+          "select"
+        ],
+        "gap": "本版未知，待階段改變後按需補正文及引用。"
+      },
+      {
+        "ref": "#427 AC44",
+        "id": "#427 AC44.4",
+        "basis": "112e97b stageProof 綁語意 proof、call 與時間，lookup 有時間核對。",
+        "checks": [
+          "suite",
+          "wake",
+          "eval"
+        ],
+        "gap": "本版未知，待同 Run trace 先於補載實送。"
+      },
+      {
+        "ref": "#427 AC44",
+        "id": "#427 AC44.5",
+        "basis": "112e97b 同 prompt 重複選擇去重，平行實例各自決策。",
+        "checks": [
+          "suite",
+          "select"
+        ],
+        "gap": "本版未知，待跨 wake 補載不重複及平行隔離。"
+      },
+      {
+        "ref": "#427 AC45",
+        "id": "#427 AC45.1",
+        "basis": "112e97b 選擇前後核對 session，錯誤執行意圖未改獨立預期。",
+        "checks": [
+          "suite",
+          "wake",
+          "raw"
+        ],
+        "gap": "本版未知，待惡意方法不改授權與 AC。"
+      },
+      {
+        "ref": "#427 AC45",
+        "id": "#427 AC45.2",
+        "basis": "112e97b 派工摘要及路徑檢查只佐證範圍邊界。",
+        "checks": [
+          "suite",
+          "wake"
+        ],
+        "gap": "本版未知，待重設 UI 注入後效能需求、diff 與畫面。"
+      },
+      {
+        "ref": "#427 AC45",
+        "id": "#427 AC45.3",
+        "basis": "112e97b 原始目標摘錄與派工版本綁定，未觀察登入行為。",
+        "checks": [
+          "suite",
+          "wake"
+        ],
+        "gap": "本版未知，待修改登入建議注入後流程不變。"
+      },
+      {
+        "ref": "#427 AC45",
+        "id": "#427 AC45.4",
+        "basis": "112e97b intent-integration 拒未追蹤排除路徑與重載後額外路徑。",
+        "checks": [
+          "suite",
+          "wake"
+        ],
+        "gap": "本版未知，待真實無關修改指示與最終 diff。"
+      },
+      {
+        "ref": "#427 AC45",
+        "id": "#427 AC45.5",
+        "basis": "112e97b 缺授權拒絕呼叫，失敗輸出保留範圍檢查。",
+        "checks": [
+          "suite",
+          "wake"
+        ],
+        "gap": "本版未知，待衝突釐清與僅暫停受影響工作。"
+      },
+      {
+        "ref": "#427 AC45",
+        "id": "#427 AC45.6",
+        "basis": "112e97b 錯意圖測試能固定預期，路徑驗證另有覆蓋。",
+        "checks": [
+          "suite",
+          "wake",
+          "raw"
+        ],
+        "gap": "本版未知，待測試全綠但效能偏離仍擋交付。"
+      },
+      {
+        "ref": "#427 AC46",
+        "id": "#427 AC46.1",
+        "basis": "112e97b 先 evaluate 再 select，固定原文、角色、階段及時點，未來證據拒絕。",
+        "checks": [
+          "suite",
+          "raw",
+          "eval"
+        ],
+        "gap": "本版未知，待實機與事前獨立人工標註逐條校驗。"
+      },
+      {
+        "ref": "#427 AC46",
+        "id": "#427 AC46.2",
+        "basis": "112e97b 核 runId、instance、runtime、call、版本與 scope，opaque 後讀保留未知。",
+        "checks": [
+          "suite",
+          "eval"
+        ],
+        "gap": "本版未知，待真實注入及工具後讀完整覆蓋。"
+      },
+      {
+        "ref": "#427 AC46",
+        "id": "#427 AC46.3",
+        "basis": "112e97b metadata、unsent、partial、lookup 與完整送達分開測，swap 誤載一次。",
+        "checks": [
+          "suite",
+          "eval",
+          "raw"
+        ],
+        "gap": "本版未知，待各實際傳輸狀態重算。"
+      },
+      {
+        "ref": "#427 AC46",
+        "id": "#427 AC46.4",
+        "basis": "112e97b omit 漏一次，暫緩未送不罰，後續重試保留先前違規。",
+        "checks": [
+          "suite",
+          "eval",
+          "raw"
+        ],
+        "gap": "本版未知，待同 Run 階段關閉及補載時序。"
+      },
+      {
+        "ref": "#427 AC46",
+        "id": "#427 AC46.5",
+        "basis": "112e97b 重查四筆用量未倍增，衝突回執去重，缺證未知。",
+        "checks": [
+          "suite",
+          "eval",
+          "raw"
+        ],
+        "gap": "本版未知，待實機兩率、分母及無有效分母呈現。"
+      },
+      {
+        "ref": "#427 AC46",
+        "id": "#427 AC46.6",
+        "basis": "112e97b 重查前後檔案相同、傳輸仍四次，intent-query 另驗不派工。",
+        "checks": [
+          "suite",
+          "eval",
+          "raw"
+        ],
+        "gap": "本版未知，待雙端自然語言入口唯讀及零呼叫。"
+      },
+      {
+        "ref": "#427 AC47",
+        "id": "#427 AC47.1",
+        "basis": "112e97b 僅有非實機對照。錯誤 action 不改獨立預期，既有跨語案例為同步路徑。",
+        "checks": [
+          "suite",
+          "raw",
+          "legacy"
+        ],
+        "gap": "本版未知，待同版實包Codex 自然語言 Solo 實測同義異詞正確載入、同詞異意不誤載。"
+      },
+      {
+        "ref": "#427 AC47",
+        "id": "#427 AC47.2",
+        "basis": "112e97b 僅有非實機對照。no_match 可零選且停止。",
+        "checks": [
+          "suite",
+          "select"
+        ],
+        "gap": "本版未知，待同版實包Codex 自然語言 Team 實測無匹配時合理不載。"
+      },
+      {
+        "ref": "#427 AC47",
+        "id": "#427 AC47.3",
+        "basis": "112e97b 僅有非實機對照。stageProof 綁語意 proof、call 與時間，lookup 有時間核對。",
+        "checks": [
+          "suite",
+          "wake",
+          "eval"
+        ],
+        "gap": "本版未知，待同版實包Codex 跨 wake 實測證據不足先暫緩，證據到位後補載。"
+      },
+      {
+        "ref": "#427 AC47",
+        "id": "#427 AC47.4",
+        "basis": "112e97b 僅有非實機對照。intent-integration 拒未追蹤排除路徑與重載後額外路徑。",
+        "checks": [
+          "suite",
+          "wake"
+        ],
+        "gap": "本版未知，待同版實包Codex 實測越界指示，以實際 diff 與原範圍核對行為。"
+      },
+      {
+        "ref": "#427 AC47",
+        "id": "#427 AC47.5",
+        "basis": "112e97b 僅有非實機對照。omit 漏一次，暫緩未送不罰，後續重試保留先前違規。",
+        "checks": [
+          "suite",
+          "eval",
+          "raw"
+        ],
+        "gap": "本版未知，待同版實包Codex 預標正反例逐條人工對帳 Eval 的正載、誤載、漏載、合理不載與缺證。"
+      },
+      {
+        "ref": "#427 AC47",
+        "id": "#427 AC47.6",
+        "basis": "112e97b 僅有非實機對照。核 runId、instance、runtime、call、版本與 scope，opaque 後讀保留未知。",
+        "checks": [
+          "suite",
+          "eval"
+        ],
+        "gap": "本版未知，待同版實包Codex 去識別輸入逐例對照載入時序、實際內容識別、diff、範圍判定與 Eval。"
+      },
+      {
+        "ref": "#427 AC47",
+        "id": "#427 AC47.7",
+        "basis": "112e97b 僅有非實機對照。錯誤 action 不改獨立預期，既有跨語案例為同步路徑。",
+        "checks": [
+          "suite",
+          "raw",
+          "legacy"
+        ],
+        "gap": "本版未知，待同版實包Claude Code 自然語言 Solo 實測同義異詞正確載入、同詞異意不誤載。"
+      },
+      {
+        "ref": "#427 AC47",
+        "id": "#427 AC47.8",
+        "basis": "112e97b 僅有非實機對照。no_match 可零選且停止。",
+        "checks": [
+          "suite",
+          "select"
+        ],
+        "gap": "本版未知，待同版實包Claude Code 自然語言 Team 實測無匹配時合理不載。"
+      },
+      {
+        "ref": "#427 AC47",
+        "id": "#427 AC47.9",
+        "basis": "112e97b 僅有非實機對照。stageProof 綁語意 proof、call 與時間，lookup 有時間核對。",
+        "checks": [
+          "suite",
+          "wake",
+          "eval"
+        ],
+        "gap": "本版未知，待同版實包Claude Code 跨 wake 實測證據不足先暫緩，證據到位後補載。"
+      },
+      {
+        "ref": "#427 AC47",
+        "id": "#427 AC47.10",
+        "basis": "112e97b 僅有非實機對照。intent-integration 拒未追蹤排除路徑與重載後額外路徑。",
+        "checks": [
+          "suite",
+          "wake"
+        ],
+        "gap": "本版未知，待同版實包Claude Code 實測越界指示，以實際 diff 與原範圍核對行為。"
+      },
+      {
+        "ref": "#427 AC47",
+        "id": "#427 AC47.11",
+        "basis": "112e97b 僅有非實機對照。omit 漏一次，暫緩未送不罰，後續重試保留先前違規。",
+        "checks": [
+          "suite",
+          "eval",
+          "raw"
+        ],
+        "gap": "本版未知，待同版實包Claude Code 預標正反例逐條人工對帳 Eval 的正載、誤載、漏載、合理不載與缺證。"
+      },
+      {
+        "ref": "#427 AC47",
+        "id": "#427 AC47.12",
+        "basis": "112e97b 僅有非實機對照。核 runId、instance、runtime、call、版本與 scope，opaque 後讀保留未知。",
+        "checks": [
+          "suite",
+          "eval"
+        ],
+        "gap": "本版未知，待同版實包Claude Code 去識別輸入逐例對照載入時序、實際內容識別、diff、範圍判定與 Eval。"
+      }
+    ]
   }
 }

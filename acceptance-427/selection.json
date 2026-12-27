@@ -6158,5 +6158,664 @@
         "gap": "待 Claude Code 實機固定輸入漏載注入與獨立基準。"
       }
     ]
+  },
+  "semanticDelta": {
+    "revision": "112e97b",
+    "base": "79c85e7",
+    "checks": [
+      {
+        "id": "tree",
+        "command": "git diff --stat 79c85e7 112e97b",
+        "result": "112e97b 與本工作樹 HEAD 同樹 13fc720d，27 檔。依 427-semantic.md 末段，限結構化入口，legacy 不追認。各案均為局部證據，本版完整判定未知，唯一獨審待回執，未新增通過。"
+      },
+      {
+        "id": "suite",
+        "command": "npm test -- test/semantic-*.test.ts test/intent-{integration,blind,custom,lifecycle,review,mail,query}.test.ts test/runtime-skills.test.ts test/context-calls*.test.ts test/skill-assessment.test.ts test/tidy-promote-decisions.test.ts",
+        "result": "50d1cb35 整合回執。381/382，held mail 派工摘要與權限物件分離後 17 檔 382/382。Node 22.23.4、npm 10.9.9、TS 7.0.2、Vitest 4.1.12、離線 Vite 8.4.1、rolldown 1.3.4、tsx 4.23.15。下列測試為子集，不加總。假傳輸不證實模型語意、登入、無工具、隔離或供應端用量。待外層鎖版完整回歸、同版實包與雙 Host 四組。"
+      },
+      {
+        "id": "build",
+        "command": "npm run typecheck && PATH=\"$PWD/node_modules/.intent-lint/package:$PATH\" npm run lint",
+        "result": "50d1cb35 型別 exit 0，lint 初缺 biome，改離線 Biome 2.5.15 後 exit 0，691 檔 3 警告。intent-loader 同步載入，tidy CJS 由 29 過 2 敗至 31 過。局部包停用 require(esm) 出現 ERR_REQUIRE_ESM，早期 Node 22 待驗。"
+      },
+      {
+        "id": "fixed",
+        "command": "npm test -- test/semantic-integration.test.ts",
+        "result": "50d1cb35 初紅 expected 1 got 0，後 2/2。runTeam 固定更新 src/build.ts 產品輸出，normal、write-product 改 write-test、swap、omit 四組請求與預期相同，兩階段各 evaluate 後 select。測試預設描述對應答案，驗資料流。"
+      }
+    ],
+    "cases": [
+      {
+        "ref": "#427 AC1",
+        "id": "#427 AC1.1",
+        "basis": "intent-session.semanticUnits 分列已驗請求、澄清、證據與單元引文，排除 action。",
+        "checks": [
+          "tree",
+          "suite",
+          "fixed"
+        ],
+        "gap": "待主子票與澄清共同改變結果的實機對照。"
+      },
+      {
+        "ref": "#427 AC1",
+        "id": "#427 AC1.6",
+        "basis": "intent-lifecycle 重開原歷史並拒絕替換原始來源。",
+        "checks": [
+          "suite"
+        ],
+        "gap": "待真人回答後沿用原 Run 及啟動次數。"
+      },
+      {
+        "ref": "#427 AC2",
+        "id": "#427 AC2.1",
+        "basis": "intent-loader 由套件根載入來源與範圍規則，semanticUnits 核 revision、fingerprint 及時點。",
+        "checks": [
+          "build",
+          "suite"
+        ],
+        "gap": "待實包跨版本解析與原任務各欄讀回。"
+      },
+      {
+        "ref": "#427 AC2",
+        "id": "#427 AC2.2",
+        "basis": "run-session 與 review-submit 分別傳當前單元及鎖定審查資料，intent-review 拒絕缺 pin 或禁讀。",
+        "checks": [
+          "suite"
+        ],
+        "gap": "待逐端核實執行及審查實收範圍。"
+      },
+      {
+        "ref": "#427 AC2",
+        "id": "#427 AC2.3",
+        "basis": "intent-integration 驗同 Run 快照重建、歷史缺失拒絕與多封信逐單元綁定。",
+        "checks": [
+          "suite"
+        ],
+        "gap": "待實際跨 wake 平行交接與續作。"
+      },
+      {
+        "ref": "#427 AC2",
+        "id": "#427 AC2.4",
+        "basis": "intent-blind 交換路徑在派工前受阻，intent-integration 排除未追蹤越界檔。",
+        "checks": [
+          "suite"
+        ],
+        "gap": "待最終 diff 與必要性逐項核對。"
+      },
+      {
+        "ref": "#427 AC2",
+        "id": "#427 AC2.5",
+        "basis": "semantic-selection 跨端依賴失效拒絕授權，模型選擇不能放寬路徑限制。",
+        "checks": [
+          "suite"
+        ],
+        "gap": "待越界時取得使用者決策的實機時序。"
+      },
+      {
+        "ref": "#427 AC3",
+        "id": "#427 AC3.1",
+        "basis": "intent-review 核對鎖定版本，獨立 Skill 預期只涵蓋方法。",
+        "checks": [
+          "suite"
+        ],
+        "gap": "待原請求、澄清、最終行為與測試的獨立交付核對。"
+      },
+      {
+        "ref": "#427 AC3",
+        "id": "#427 AC3.3",
+        "basis": "B4 未清理越界仍阻擋整合，錯選另由 Eval 檢出。",
+        "checks": [
+          "suite",
+          "fixed"
+        ],
+        "gap": "待全綠但偏離原意的交付阻擋實證。"
+      },
+      {
+        "ref": "#427 AC3",
+        "id": "#427 AC3.4",
+        "basis": "缺審查 pin 拒絕執行，版本改變撤銷回執。",
+        "checks": [
+          "suite"
+        ],
+        "gap": "待審查通過後缺關鍵證據仍阻擋交付。"
+      },
+      {
+        "ref": "#427 AC3",
+        "id": "#427 AC3.5",
+        "basis": "B4 失敗或取消後原成員可續作清理，重新核對整合範圍。",
+        "checks": [
+          "suite"
+        ],
+        "gap": "待同任務實機修正與交付重驗。"
+      },
+      {
+        "ref": "#427 AC5",
+        "id": "#427 AC5.1",
+        "basis": "Solo 多單元分別對帳，未驗 Host 模式選擇。",
+        "checks": [
+          "suite"
+        ],
+        "gap": "待Codex 單票決策、派工及 Run 時序。"
+      },
+      {
+        "ref": "#427 AC5",
+        "id": "#427 AC5.2",
+        "basis": "Team 派工主旨與正文摘要分離，held mail 回歸通過。",
+        "checks": [
+          "suite"
+        ],
+        "gap": "待Codex 混合 Epic 模式與派工時間線。"
+      },
+      {
+        "ref": "#427 AC5",
+        "id": "#427 AC5.3",
+        "basis": "labels/icons 與 semantic-selection 驗同角色實例隔離、共享提示去重。",
+        "checks": [
+          "suite"
+        ],
+        "gap": "待Codex 兩次 parallel 指派、容量及不同工作樹實際重疊。"
+      },
+      {
+        "ref": "#427 AC5",
+        "id": "#427 AC5.4",
+        "basis": "派工核對上游及路徑錯配，不能推論 Lead 已辨識檔案衝突。",
+        "checks": [
+          "suite"
+        ],
+        "gap": "待Codex 前置完成與衝突序列。"
+      },
+      {
+        "ref": "#427 AC5",
+        "id": "#427 AC5.5",
+        "basis": "held mail 可恢復，沒有滿槽或冷卻時序。",
+        "checks": [
+          "suite"
+        ],
+        "gap": "待Codex 槽位占用、排隊與釋放回執。"
+      },
+      {
+        "ref": "#427 AC5",
+        "id": "#427 AC5.7",
+        "basis": "Solo 多單元分別對帳，未驗 Host 模式選擇。",
+        "checks": [
+          "suite"
+        ],
+        "gap": "待Claude Code 單票決策、派工及 Run 時序。"
+      },
+      {
+        "ref": "#427 AC5",
+        "id": "#427 AC5.8",
+        "basis": "Team 派工主旨與正文摘要分離，held mail 回歸通過。",
+        "checks": [
+          "suite"
+        ],
+        "gap": "待Claude Code 混合 Epic 模式與派工時間線。"
+      },
+      {
+        "ref": "#427 AC5",
+        "id": "#427 AC5.9",
+        "basis": "labels/icons 與 semantic-selection 驗同角色實例隔離、共享提示去重。",
+        "checks": [
+          "suite"
+        ],
+        "gap": "待Claude Code 兩次 parallel 指派、容量及不同工作樹實際重疊。"
+      },
+      {
+        "ref": "#427 AC5",
+        "id": "#427 AC5.10",
+        "basis": "派工核對上游及路徑錯配，不能推論 Lead 已辨識檔案衝突。",
+        "checks": [
+          "suite"
+        ],
+        "gap": "待Claude Code 前置完成與衝突序列。"
+      },
+      {
+        "ref": "#427 AC5",
+        "id": "#427 AC5.11",
+        "basis": "held mail 可恢復，沒有滿槽或冷卻時序。",
+        "checks": [
+          "suite"
+        ],
+        "gap": "待Claude Code 槽位占用、排隊與釋放回執。"
+      },
+      {
+        "ref": "#427 AC10",
+        "id": "#427 AC10.2",
+        "basis": "intent-query 經 buildContextAudit 讀既有 Run 並比對重查結果。",
+        "checks": [
+          "suite"
+        ],
+        "gap": "待自然語言至指定 Run 的 CLI 參數及輸出。"
+      },
+      {
+        "ref": "#427 AC10",
+        "id": "#427 AC10.5",
+        "basis": "dailySkills 從既存計畫與送達資料估算，未提供使用者標註。",
+        "checks": [
+          "suite",
+          "fixed"
+        ],
+        "gap": "待兩端自然語言日常路由。"
+      },
+      {
+        "ref": "#427 AC13",
+        "id": "#427 AC13.1",
+        "basis": "重讀未增加四次語意傳輸，intent-query 另驗無派工及模型。",
+        "checks": [
+          "suite",
+          "fixed"
+        ],
+        "gap": "待入口層 run、resume、call 與模型零新增。"
+      },
+      {
+        "ref": "#427 AC13",
+        "id": "#427 AC13.2",
+        "basis": "重讀前後 context-calls.jsonl 相同，intent-query 比對 fixture。",
+        "checks": [
+          "suite",
+          "fixed"
+        ],
+        "gap": "待全範圍設定、Memory、提案及 Run 快照。"
+      },
+      {
+        "ref": "#427 AC13",
+        "id": "#427 AC13.5",
+        "basis": "缺回執、來源衝突或後讀不可見保留 unknown，空分母為 null。",
+        "checks": [
+          "suite"
+        ],
+        "gap": "待實機缺資料報告呈現。"
+      },
+      {
+        "ref": "#427 AC14",
+        "id": "#427 AC14.1",
+        "basis": "intent-query 核對內部報告與格式化輸出。",
+        "checks": [
+          "suite"
+        ],
+        "gap": "待Codex 入口路由和內部輸出比對。"
+      },
+      {
+        "ref": "#427 AC14",
+        "id": "#427 AC14.4",
+        "basis": "離線重查只核 fixture 未變。",
+        "checks": [
+          "suite"
+        ],
+        "gap": "待Codex 查詢前後 Run 清單與設定、Memory 差異。"
+      },
+      {
+        "ref": "#427 AC14",
+        "id": "#427 AC14.6",
+        "basis": "intent-query 核對內部報告與格式化輸出。",
+        "checks": [
+          "suite"
+        ],
+        "gap": "待Claude Code 入口路由和內部輸出比對。"
+      },
+      {
+        "ref": "#427 AC14",
+        "id": "#427 AC14.9",
+        "basis": "離線重查只核 fixture 未變。",
+        "checks": [
+          "suite"
+        ],
+        "gap": "待Claude Code 查詢前後 Run 清單與設定、Memory 差異。"
+      },
+      {
+        "ref": "#427 AC48",
+        "id": "#427 AC48.1",
+        "basis": "semantic-session 將獲准描述與原始來源分別送 evaluate、select，semantic-integration 排除執行標籤。",
+        "checks": [
+          "suite",
+          "fixed"
+        ],
+        "gap": "待雙模式實際模型獨立判讀限制與適用性。"
+      },
+      {
+        "ref": "#427 AC48",
+        "id": "#427 AC48.2",
+        "basis": "派工核對日誌時間與摘要，按實例、角色、單元和階段分開，測多封信及 labels/icons。",
+        "checks": [
+          "suite"
+        ],
+        "gap": "待平行實送與預期時間線。"
+      },
+      {
+        "ref": "#427 AC48",
+        "id": "#427 AC48.3",
+        "basis": "run-session、call 依當次 Runtime 和模型重選，測雙向切回及原 Run 續作。",
+        "checks": [
+          "suite"
+        ],
+        "gap": "待切換實機來源與階段重判。"
+      },
+      {
+        "ref": "#427 AC48",
+        "id": "#427 AC48.4",
+        "basis": "semantic-contract 驗必載、禁載、可選、暫緩及未知，衝突或漏列拒絕。",
+        "checks": [
+          "suite"
+        ],
+        "gap": "待模型真實分類對人工基準。"
+      },
+      {
+        "ref": "#427 AC48",
+        "id": "#427 AC48.5",
+        "basis": "semanticExpectation 保存規則 1、來源版本摘要、cutoff 與 proof，stageProof 連結結案。",
+        "checks": [
+          "suite"
+        ],
+        "gap": "待實包逐筆追溯依據與時點。"
+      },
+      {
+        "ref": "#427 AC48",
+        "id": "#427 AC48.6",
+        "basis": "semantic-assessment 驗等效組只計一次，無匹配仍注入判誤載。",
+        "checks": [
+          "suite"
+        ],
+        "gap": "待實際零選及等效替代。"
+      },
+      {
+        "ref": "#427 AC49",
+        "id": "#427 AC49.1",
+        "basis": "decideSemantics 先驗引用及覆蓋並凍結預期，再送獨立選擇請求。四組輸入及預期相等。",
+        "checks": [
+          "suite",
+          "fixed"
+        ],
+        "gap": "待雙端真模型隔離、無工具及盲測。"
+      },
+      {
+        "ref": "#427 AC49",
+        "id": "#427 AC49.2",
+        "basis": "omit 未選必要候選仍漏載 1，swap 同時誤載 1、漏載 1。",
+        "checks": [
+          "suite",
+          "fixed"
+        ],
+        "gap": "待實機未選候選及送達完整性。"
+      },
+      {
+        "ref": "#427 AC49",
+        "id": "#427 AC49.3",
+        "basis": "未來或變造派工不採用，評估替換後舊階段回執失效。",
+        "checks": [
+          "suite"
+        ],
+        "gap": "待真實新證據到達前後歷史對照。"
+      },
+      {
+        "ref": "#427 AC49",
+        "id": "#427 AC49.4",
+        "basis": "暫緩缺席允許，intent-blind 驗提前送達，重試保留早先誤載。",
+        "checks": [
+          "suite"
+        ],
+        "gap": "待同 Run 補載前後錯誤留存。"
+      },
+      {
+        "ref": "#427 AC49",
+        "id": "#427 AC49.5",
+        "basis": "semantic-invoker 模擬撤權、錯配及工具污染，缺證或 opaque 讀取無法確判。",
+        "checks": [
+          "suite"
+        ],
+        "gap": "待實際 CLI 隔離、工具禁用及權限軌跡。"
+      },
+      {
+        "ref": "#427 AC50",
+        "id": "#427 AC50.1",
+        "basis": "context-calls 將語意 proof 納入階段憑據，semantic-assessment 拒版本、scope、實例漂移。",
+        "checks": [
+          "suite"
+        ],
+        "gap": "待真實 Run、call、角色、Runtime 與來源串接。"
+      },
+      {
+        "ref": "#427 AC50",
+        "id": "#427 AC50.2",
+        "basis": "semantic-assessment 區分 metadata、未送、部分、完整及時限內 lookup，預算刪除不算送達。",
+        "checks": [
+          "suite"
+        ],
+        "gap": "待雙端實送與後讀覆蓋。"
+      },
+      {
+        "ref": "#427 AC50",
+        "id": "#427 AC50.3",
+        "basis": "結案後 swap 誤 1 漏 1，omit 誤 0 漏 1。",
+        "checks": [
+          "suite",
+          "fixed"
+        ],
+        "gap": "待真實階段結案與漏載時點。"
+      },
+      {
+        "ref": "#427 AC50",
+        "id": "#427 AC50.4",
+        "basis": "可選缺席允許，缺 body 版本、回執或可觀測讀取保留未知。",
+        "checks": [
+          "suite"
+        ],
+        "gap": "待實機缺證對照。"
+      },
+      {
+        "ref": "#427 AC50",
+        "id": "#427 AC50.5",
+        "basis": "重複輸入同筆紀錄仍四筆語意用量，semantic-assessment 另驗重試與衝突 ID。",
+        "checks": [
+          "suite",
+          "fixed"
+        ],
+        "gap": "待跨續作供應端識別、費用及去重。"
+      },
+      {
+        "ref": "#427 AC50",
+        "id": "#427 AC50.6",
+        "basis": "測試讀回 context-calls 投影，不含指定私有原文及模型理由，非整個 Data 掃描。",
+        "checks": [
+          "suite"
+        ],
+        "gap": "待實包 Data 敏感內容與持久化核對。"
+      },
+      {
+        "ref": "#427 AC51",
+        "id": "#427 AC51.1",
+        "basis": "dailySkills 只讀紀錄自動估算，未測最近十次自然語言入口。",
+        "checks": [
+          "suite"
+        ],
+        "gap": "待兩端十次任務窗口與無補標操作。"
+      },
+      {
+        "ref": "#427 AC51",
+        "id": "#427 AC51.2",
+        "basis": "報告列 expected、sent、lookups、findings、semantic 來源及缺口。",
+        "checks": [
+          "suite"
+        ],
+        "gap": "待逐例實機依據與證據讀回。"
+      },
+      {
+        "ref": "#427 AC51",
+        "id": "#427 AC51.3",
+        "basis": "semantic-assessment 三例重放誤 1/3、漏 0/2、未知 0，skill-assessment 另算 coverage 及 unknownReasons。",
+        "checks": [
+          "suite"
+        ],
+        "gap": "待外層按原事件重算兩率與覆蓋。"
+      },
+      {
+        "ref": "#427 AC51",
+        "id": "#427 AC51.4",
+        "basis": "無有效分母時兩率均 null。",
+        "checks": [
+          "suite"
+        ],
+        "gap": "待入口明示無法計算。"
+      },
+      {
+        "ref": "#427 AC51",
+        "id": "#427 AC51.5",
+        "basis": "automatic-estimate 分辨 legacy、unverified 與 independent-evaluation，未驗人工報表。",
+        "checks": [
+          "suite"
+        ],
+        "gap": "待獨立人工基準分列不混算。"
+      },
+      {
+        "ref": "#427 AC51",
+        "id": "#427 AC51.6",
+        "basis": "intent-query 重查相等且無派工，固定注入查詢前後檔案相同、傳輸仍四次。",
+        "checks": [
+          "suite",
+          "fixed"
+        ],
+        "gap": "待自然語言入口全程唯讀及模型計數。"
+      },
+      {
+        "ref": "#427 AC52",
+        "id": "#427 AC52.1",
+        "basis": "Solo、Team 與查詢分別離線驗證。",
+        "checks": [
+          "suite"
+        ],
+        "gap": "待Codex 乾淨 v1 無標註任務及自然語言查詢。"
+      },
+      {
+        "ref": "#427 AC52",
+        "id": "#427 AC52.2",
+        "basis": "intent-integration、semantic-selection 分驗階段、平行、續作與切回。",
+        "checks": [
+          "suite"
+        ],
+        "gap": "待Codex 實際跨階段逐次對帳。"
+      },
+      {
+        "ref": "#427 AC52",
+        "id": "#427 AC52.3",
+        "basis": "假回覆驗正載、暫緩、等效和缺證。",
+        "checks": [
+          "suite"
+        ],
+        "gap": "待Codex 未透露給模型的人工基準比對。"
+      },
+      {
+        "ref": "#427 AC52",
+        "id": "#427 AC52.4",
+        "basis": "固定原文 swap 預期不變，誤載 1、漏載 1。",
+        "checks": [
+          "suite",
+          "fixed"
+        ],
+        "gap": "待Codex 實機錯載注入與獨立比對。"
+      },
+      {
+        "ref": "#427 AC52",
+        "id": "#427 AC52.5",
+        "basis": "固定原文 omit 預期不變，誤載 0、漏載 1。",
+        "checks": [
+          "suite",
+          "fixed"
+        ],
+        "gap": "待Codex 實機漏載注入與獨立比對。"
+      },
+      {
+        "ref": "#427 AC52",
+        "id": "#427 AC52.6",
+        "basis": "重查用量去重、檔案未變，僅合成案例統計。",
+        "checks": [
+          "suite",
+          "fixed"
+        ],
+        "gap": "待Codex 去識別逐例差異、覆蓋率重算與唯讀快照。"
+      },
+      {
+        "ref": "#427 AC52",
+        "id": "#427 AC52.7",
+        "basis": "Solo、Team 與查詢分別離線驗證。",
+        "checks": [
+          "suite"
+        ],
+        "gap": "待Claude Code 乾淨 v1 無標註任務及自然語言查詢。"
+      },
+      {
+        "ref": "#427 AC52",
+        "id": "#427 AC52.8",
+        "basis": "intent-integration、semantic-selection 分驗階段、平行、續作與切回。",
+        "checks": [
+          "suite"
+        ],
+        "gap": "待Claude Code 實際跨階段逐次對帳。"
+      },
+      {
+        "ref": "#427 AC52",
+        "id": "#427 AC52.9",
+        "basis": "假回覆驗正載、暫緩、等效和缺證。",
+        "checks": [
+          "suite"
+        ],
+        "gap": "待Claude Code 未透露給模型的人工基準比對。"
+      },
+      {
+        "ref": "#427 AC52",
+        "id": "#427 AC52.10",
+        "basis": "固定原文 swap 預期不變，誤載 1、漏載 1。",
+        "checks": [
+          "suite",
+          "fixed"
+        ],
+        "gap": "待Claude Code 實機錯載注入與獨立比對。"
+      },
+      {
+        "ref": "#427 AC52",
+        "id": "#427 AC52.11",
+        "basis": "固定原文 omit 預期不變，誤載 0、漏載 1。",
+        "checks": [
+          "suite",
+          "fixed"
+        ],
+        "gap": "待Claude Code 實機漏載注入與獨立比對。"
+      },
+      {
+        "ref": "#427 AC52",
+        "id": "#427 AC52.12",
+        "basis": "重查用量去重、檔案未變，僅合成案例統計。",
+        "checks": [
+          "suite",
+          "fixed"
+        ],
+        "gap": "待Claude Code 去識別逐例差異、覆蓋率重算與唯讀快照。"
+      },
+      {
+        "ref": "#428 AC3",
+        "id": "#428 AC3.1",
+        "basis": "intent-query 查詢無派工，未驗入口。",
+        "checks": [
+          "suite"
+        ],
+        "gap": "待兩 Host 唯讀查詢無新 Run。"
+      },
+      {
+        "ref": "#429 AC1",
+        "id": "#429 AC1.3",
+        "basis": "semanticUnits 取來源原文與派工 Goal、Scope、Acceptance criteria，核摘要。",
+        "checks": [
+          "suite"
+        ],
+        "gap": "待入口到實收的範圍、AC、限制及驗證命令逐字比對。"
+      },
+      {
+        "ref": "#429 AC3",
+        "id": "#429 AC3.1",
+        "basis": "intent-lifecycle 驗同歷史續作與來源替換拒絕。",
+        "checks": [
+          "suite"
+        ],
+        "gap": "待實機追加需求沿用原 Run ID。"
+      }
+    ]
   }
 }

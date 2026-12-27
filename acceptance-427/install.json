@@ -7232,5 +7232,581 @@
         "gap": "未驗重啟後自然入口。待同 Run 重啟核對歷史、無重派與結果，128KiB 原版仍缺證。"
       }
     ]
+  },
+  "semanticDelta": {
+    "revision": "112e97b",
+    "base": "79c85e7",
+    "checks": [
+      {
+        "id": "tree",
+        "command": "git rev-parse HEAD^{tree} 112e97b^{tree} && git diff --name-only 79c85e7 112e97b",
+        "result": "06d86d9 與 112e97b 同樹 13fc720de3e6a71cc0fc1018fffb7a2f69efe4b5。僅 src、test 變動。cli.ts 公開安裝管理入口、Skill、package.json 未改，不能以此推斷內部派工可用。"
+      },
+      {
+        "id": "suite",
+        "command": "npm run typecheck && PATH=\"$PWD/node_modules/.intent-lint/package:$PATH\" npm run lint",
+        "result": "50d1cb35 摘要，Node 22.23.4、npm 10.9.9、TS 7.0.2、Vitest 4.1.12，離線 Vite 8.4.1、rolldown 1.3.4、tsx 4.23.15、Biome 2.5.15。型別 0，lint 初缺 biome，補 PATH 後 691 檔 3 警告退出 0。尚缺完整 npm test、獨審結論及同版實包與雙 Host。"
+      },
+      {
+        "id": "target",
+        "command": "npm test -- test/semantic-*.test.ts test/intent-{integration,blind,custom,lifecycle,review,mail,query}.test.ts test/runtime-skills.test.ts test/context-calls*.test.ts test/skill-assessment.test.ts test/tidy-promote-decisions.test.ts",
+        "result": "50d1cb35 摘要，381/382，分離 held mail 摘要後 17 檔 382/382。以下定向結果屬此集合，不疊加。eea37ac 的 CLI 50 與 cf843d4 的 485 非本版。"
+      },
+      {
+        "id": "pack",
+        "command": "npm test -- test/tidy-promote-decisions.test.ts；npm run build；npm pack --offline；node package/probe.mjs",
+        "result": "d2709dfb 分支證據，1e536a2 同 b99c757 加載入修正。tsx CJS 頂層 await 原 29 過 2 敗，後 31/31。局部包 3916b07bbab56cd5ddef181c0574adb2fb949599f637a7071f3e70e437d5fa24 使用連結依賴，dist、解包三入口規則函式同源，越界拒絕，抽離任一規則檔均拒絕初始化。非 112e97b 完整包。"
+      },
+      {
+        "id": "node",
+        "command": "node --no-experimental-require-module package/probe.mjs",
+        "result": "d2709dfb 局部包 Node 22.23.4 停用 require(esm) 實敗 ERR_REQUIRE_ESM。112e97b src/intent-loader.ts 仍以 createRequire 載入兩個 .mjs。engines >=22，未實測早期 22，不能認定全範圍相容。"
+      },
+      {
+        "id": "access",
+        "command": "test/semantic-invoker.test.ts",
+        "result": "src/semantic-invoker.ts 先驗 requireRuntimeAccess，隔離時要求 relay，建立空 cwd 和限定環境。替身 runInvocation 測撤權、錯模型、額外內容、缺 relay、取消及清理，未觸發真模型。"
+      },
+      {
+        "id": "eval",
+        "command": "test/semantic-integration.test.ts、test/semantic-assessment.test.ts",
+        "result": "50d1cb35 的 integration 初紅 expected 1 got 0 後 2/2。假傳輸固定 src/build.ts 原文，write-product 改 write-test 預期相同，swap 誤1漏1、omit 誤0漏1。重查紀錄位元相同，4 筆用量、傳輸仍 4 次。另測缺回執、未來證據及 opaque 讀取。"
+      },
+      {
+        "id": "select",
+        "command": "test/semantic-selection.test.ts、src/run-session.ts、src/semantic-session.ts",
+        "result": "有 intent 時按單元呼叫 semanticSkills，執行前後核對 session。模擬雙向 fallback 切回重選、平行實例分隔、專案優先及 reviewer 門檻。"
+      }
+    ],
+    "cases": [
+      {
+        "ref": "#427 AC19",
+        "id": "#427 AC19.1",
+        "basis": "Codex 局部包僅載入內部規則。",
+        "checks": [
+          "tree",
+          "pack",
+          "node"
+        ],
+        "gap": "本版未知。缺乾淨單端一行安裝及自然觸發。"
+      },
+      {
+        "ref": "#427 AC19",
+        "id": "#427 AC19.6",
+        "basis": "Claude Code 局部包僅載入內部規則。",
+        "checks": [
+          "tree",
+          "pack",
+          "node"
+        ],
+        "gap": "本版未知。缺乾淨單端一行安裝及自然觸發。"
+      },
+      {
+        "ref": "#427 AC20",
+        "id": "#427 AC20.1",
+        "basis": "Codex 任務選擇接線改在 Core，共用入口未改。",
+        "checks": [
+          "tree",
+          "select"
+        ],
+        "gap": "本版未知。缺自然入口唯一性驗證。"
+      },
+      {
+        "ref": "#427 AC20",
+        "id": "#427 AC20.2",
+        "basis": "Claude Code 任務選擇接線改在 Core，共用入口未改。",
+        "checks": [
+          "tree",
+          "select"
+        ],
+        "gap": "本版未知。缺自然入口唯一性驗證。"
+      },
+      {
+        "ref": "#427 AC20",
+        "id": "#427 AC20.6",
+        "basis": "tidy 子程序可越過 CJS 轉譯，非所有內部命令均已驗。",
+        "checks": [
+          "pack",
+          "node",
+          "target"
+        ],
+        "gap": "本版未知。缺同包內部命令逐一執行及早期 Node 22。"
+      },
+      {
+        "ref": "#427 AC21",
+        "id": "#427 AC21.1",
+        "basis": "Codex 啟動後語意選擇會檢查 Runtime 授權。",
+        "checks": [
+          "select",
+          "access"
+        ],
+        "gap": "本版未知。缺初始化、啟動回執對照 Web。"
+      },
+      {
+        "ref": "#427 AC21",
+        "id": "#427 AC21.2",
+        "basis": "Codex 重讀不新增語意呼叫，續作仍須核對 session。",
+        "checks": [
+          "eval",
+          "select"
+        ],
+        "gap": "本版未知。缺原 Run 續作查詢與 Web 對照。"
+      },
+      {
+        "ref": "#427 AC21",
+        "id": "#427 AC21.3",
+        "basis": "Codex 測 reviewer 候選門檻及 intent-review。",
+        "checks": [
+          "select",
+          "target"
+        ],
+        "gap": "本版未知。缺實際內部審查回執與 Web。"
+      },
+      {
+        "ref": "#427 AC21",
+        "id": "#427 AC21.4",
+        "basis": "Codex 僅驗 Eval 重讀不改紀錄。",
+        "checks": [
+          "eval"
+        ],
+        "gap": "本版未知。缺自然唯讀 Eval、Memory 及 Web 對照。"
+      },
+      {
+        "ref": "#427 AC21",
+        "id": "#427 AC21.5",
+        "basis": "Codex 語意呼叫拒絕無效輸入及撤權。",
+        "checks": [
+          "access"
+        ],
+        "gap": "本版未知。缺失敗回執與 Web 一致性。"
+      },
+      {
+        "ref": "#427 AC21",
+        "id": "#427 AC21.6",
+        "basis": "Codex 查詢未增加替身呼叫。",
+        "checks": [
+          "eval"
+        ],
+        "gap": "本版未知。缺執行中任務無干擾觀測。"
+      },
+      {
+        "ref": "#427 AC21",
+        "id": "#427 AC21.7",
+        "basis": "Claude Code 啟動後語意選擇會檢查 Runtime 授權。",
+        "checks": [
+          "select",
+          "access"
+        ],
+        "gap": "本版未知。缺初始化、啟動回執對照 Web。"
+      },
+      {
+        "ref": "#427 AC21",
+        "id": "#427 AC21.8",
+        "basis": "Claude Code 重讀不新增語意呼叫，續作仍須核對 session。",
+        "checks": [
+          "eval",
+          "select"
+        ],
+        "gap": "本版未知。缺原 Run 續作查詢與 Web 對照。"
+      },
+      {
+        "ref": "#427 AC21",
+        "id": "#427 AC21.9",
+        "basis": "Claude Code 測 reviewer 候選門檻及 intent-review。",
+        "checks": [
+          "select",
+          "target"
+        ],
+        "gap": "本版未知。缺實際內部審查回執與 Web。"
+      },
+      {
+        "ref": "#427 AC21",
+        "id": "#427 AC21.10",
+        "basis": "Claude Code 僅驗 Eval 重讀不改紀錄。",
+        "checks": [
+          "eval"
+        ],
+        "gap": "本版未知。缺自然唯讀 Eval、Memory 及 Web 對照。"
+      },
+      {
+        "ref": "#427 AC21",
+        "id": "#427 AC21.11",
+        "basis": "Claude Code 語意呼叫拒絕無效輸入及撤權。",
+        "checks": [
+          "access"
+        ],
+        "gap": "本版未知。缺失敗回執與 Web 一致性。"
+      },
+      {
+        "ref": "#427 AC21",
+        "id": "#427 AC21.12",
+        "basis": "Claude Code 查詢未增加替身呼叫。",
+        "checks": [
+          "eval"
+        ],
+        "gap": "本版未知。缺執行中任務無干擾觀測。"
+      },
+      {
+        "ref": "#427 AC22",
+        "id": "#427 AC22.3",
+        "basis": "抽離檔案阻止初始化。",
+        "checks": [
+          "pack"
+        ],
+        "gap": "本版未知。缺發版檢查本身對缺件的阻擋證據。"
+      },
+      {
+        "ref": "#427 AC22",
+        "id": "#427 AC22.5",
+        "basis": "本次未變更 Skill 發布內容。",
+        "checks": [
+          "tree"
+        ],
+        "gap": "本版未知。缺本版僅 Core 變更的版號檢查。"
+      },
+      {
+        "ref": "#427 AC23",
+        "id": "#427 AC23.1",
+        "basis": "Codex 已驗局部包解開後規則解析。",
+        "checks": [
+          "pack",
+          "node"
+        ],
+        "gap": "本版未知。缺同一完整 tgz 安裝、觸發與內部入口。"
+      },
+      {
+        "ref": "#427 AC23",
+        "id": "#427 AC23.4",
+        "basis": "Claude Code 已驗局部包解開後規則解析。",
+        "checks": [
+          "pack",
+          "node"
+        ],
+        "gap": "本版未知。缺同一完整 tgz 安裝、觸發與內部入口。"
+      },
+      {
+        "ref": "#427 AC23",
+        "id": "#427 AC23.7",
+        "basis": "有子程序與局部包行為證據。",
+        "checks": [
+          "suite",
+          "target",
+          "pack"
+        ],
+        "gap": "本版未知。缺完整包 CI 自動驗收及失敗阻擋。"
+      },
+      {
+        "ref": "#427 AC23",
+        "id": "#427 AC23.8",
+        "basis": "有子程序與局部包行為證據。",
+        "checks": [
+          "suite",
+          "target",
+          "pack"
+        ],
+        "gap": "本版未知。缺完整包 CI 自動驗收及失敗阻擋。"
+      },
+      {
+        "ref": "#427 AC25",
+        "id": "#427 AC25.3",
+        "basis": "有 Run 內語意證據投影與用量讀回。",
+        "checks": [
+          "eval"
+        ],
+        "gap": "本版未知。缺全套新任務原始證據及報告落盤對照。"
+      },
+      {
+        "ref": "#427 AC26",
+        "id": "#427 AC26.2",
+        "basis": "授權、候選及隔離檢查限模擬。",
+        "checks": [
+          "access",
+          "select"
+        ],
+        "gap": "本版未知。缺零設定 Solo 授權後直啟及缺能力提示。"
+      },
+      {
+        "ref": "#427 AC26",
+        "id": "#427 AC26.5",
+        "basis": "授權、候選及隔離檢查限模擬。",
+        "checks": [
+          "access",
+          "select"
+        ],
+        "gap": "本版未知。缺零設定 Solo 授權後直啟及缺能力提示。"
+      },
+      {
+        "ref": "#427 AC27",
+        "id": "#427 AC27.3",
+        "basis": "檢查執行時授權，未涵蓋 Team 同意。",
+        "checks": [
+          "access"
+        ],
+        "gap": "本版未知。缺有權直啟與缺權只詢問的首次 Epic。"
+      },
+      {
+        "ref": "#427 AC27",
+        "id": "#427 AC27.4",
+        "basis": "平行實例選擇各自獨立。",
+        "checks": [
+          "select"
+        ],
+        "gap": "本版未知。缺不同工作樹、容量與執行重疊時序。"
+      },
+      {
+        "ref": "#427 AC27",
+        "id": "#427 AC27.6",
+        "basis": "缺 relay 不退回可信模式，審查角色另有候選檢查。",
+        "checks": [
+          "access",
+          "select"
+        ],
+        "gap": "本版未知。缺 Team 真實隔離、Runtime 及審查政策拒絕。"
+      },
+      {
+        "ref": "#427 AC28",
+        "id": "#427 AC28.3",
+        "basis": "新語意子程序採限定環境與暫存目錄。",
+        "checks": [
+          "access",
+          "tree"
+        ],
+        "gap": "本版未知。缺模擬舊 Home 及舊變數下執行、查詢的讀寫追蹤。"
+      },
+      {
+        "ref": "#427 AC28",
+        "id": "#427 AC28.5",
+        "basis": "新語意子程序採限定環境與暫存目錄。",
+        "checks": [
+          "access",
+          "tree"
+        ],
+        "gap": "本版未知。缺模擬舊 Home 及舊變數下執行、查詢的讀寫追蹤。"
+      },
+      {
+        "ref": "#427 AC29",
+        "id": "#427 AC29.4",
+        "basis": "Codex 固定輸入可重算同一 Run 的 Eval。",
+        "checks": [
+          "eval"
+        ],
+        "gap": "本版未知。缺移除選配設定並重啟後原樣本對帳。"
+      },
+      {
+        "ref": "#427 AC29",
+        "id": "#427 AC29.6",
+        "basis": "Codex 缺證樣本有 unknown 分支。",
+        "checks": [
+          "eval"
+        ],
+        "gap": "本版未知。缺空白環境實際缺證輸出。"
+      },
+      {
+        "ref": "#427 AC29",
+        "id": "#427 AC29.10",
+        "basis": "Claude Code 固定輸入可重算同一 Run 的 Eval。",
+        "checks": [
+          "eval"
+        ],
+        "gap": "本版未知。缺移除選配設定並重啟後原樣本對帳。"
+      },
+      {
+        "ref": "#427 AC29",
+        "id": "#427 AC29.12",
+        "basis": "Claude Code 缺證樣本有 unknown 分支。",
+        "checks": [
+          "eval"
+        ],
+        "gap": "本版未知。缺空白環境實際缺證輸出。"
+      },
+      {
+        "ref": "#427 AC30",
+        "id": "#427 AC30.3",
+        "basis": "執行前檢查授權。",
+        "checks": [
+          "access"
+        ],
+        "gap": "本版未知。缺 Config 缺失與唯讀時授權後啟動。"
+      },
+      {
+        "ref": "#427 AC30",
+        "id": "#427 AC30.4",
+        "basis": "執行前檢查授權。",
+        "checks": [
+          "access"
+        ],
+        "gap": "本版未知。缺 Config 缺失與唯讀時授權後啟動。"
+      },
+      {
+        "ref": "#427 AC31",
+        "id": "#427 AC31.3",
+        "basis": "語意投影可讀回。",
+        "checks": [
+          "eval"
+        ],
+        "gap": "本版未知。缺 Data 以外無寫入及報告、Memory、提案位置核對。"
+      },
+      {
+        "ref": "#427 AC31",
+        "id": "#427 AC31.4",
+        "basis": "按 Run 對帳，缺回執與不透明讀取保留未知。",
+        "checks": [
+          "eval",
+          "target"
+        ],
+        "gap": "本版未知。缺真模型隔離、用量與實際 Run 缺證比對。"
+      },
+      {
+        "ref": "#427 AC31",
+        "id": "#427 AC31.6",
+        "basis": "重讀保留呼叫檔原文。",
+        "checks": [
+          "eval"
+        ],
+        "gap": "本版未知。缺 Config 前後雜湊和移除後續作。"
+      },
+      {
+        "ref": "#427 AC32",
+        "id": "#427 AC32.6",
+        "basis": "替身驗證雙向切換重選。",
+        "checks": [
+          "select"
+        ],
+        "gap": "本版未知。缺實際 Runtime 回退及切回。"
+      },
+      {
+        "ref": "#427 AC33",
+        "id": "#427 AC33.3",
+        "basis": "Codex 隔離暫存目錄與執行授權分開。",
+        "checks": [
+          "access"
+        ],
+        "gap": "本版未知。缺唯讀 Config 的 Solo、Team 資料樹及雜湊。"
+      },
+      {
+        "ref": "#427 AC33",
+        "id": "#427 AC33.4",
+        "basis": "Codex 讀回驗證僅及 Eval。",
+        "checks": [
+          "eval"
+        ],
+        "gap": "本版未知。缺自訂設定下續作與 Web、Eval、Memory 根目錄對照。"
+      },
+      {
+        "ref": "#427 AC33",
+        "id": "#427 AC33.9",
+        "basis": "Claude Code 隔離暫存目錄與執行授權分開。",
+        "checks": [
+          "access"
+        ],
+        "gap": "本版未知。缺唯讀 Config 的 Solo、Team 資料樹及雜湊。"
+      },
+      {
+        "ref": "#427 AC33",
+        "id": "#427 AC33.10",
+        "basis": "Claude Code 讀回驗證僅及 Eval。",
+        "checks": [
+          "eval"
+        ],
+        "gap": "本版未知。缺自訂設定下續作與 Web、Eval、Memory 根目錄對照。"
+      },
+      {
+        "ref": "#432 AC3",
+        "id": "#432 AC3.1",
+        "basis": "撤權阻止語意 runner。",
+        "checks": [
+          "access"
+        ],
+        "gap": "本版未知。缺首次拒絕後整個任務未啟動及信任檔無寫入。"
+      },
+      {
+        "ref": "#432 AC3",
+        "id": "#432 AC3.2",
+        "basis": "撤權阻止語意 runner。",
+        "checks": [
+          "access"
+        ],
+        "gap": "本版未知。缺首次拒絕後整個任務未啟動及信任檔無寫入。"
+      },
+      {
+        "ref": "#432 AC3",
+        "id": "#432 AC3.3",
+        "basis": "模擬缺 relay 時拒絕降級。",
+        "checks": [
+          "access"
+        ],
+        "gap": "本版未知。缺真實隔離不可用時的執行紀錄。"
+      },
+      {
+        "ref": "#432 AC5",
+        "id": "#432 AC5.1",
+        "basis": "Node 版本宣告無法單獨證明載入能力。",
+        "checks": [
+          "node"
+        ],
+        "gap": "本版未知。缺 Node、Git、repo 偵測及早期 22 實跑。"
+      },
+      {
+        "ref": "#432 AC5",
+        "id": "#432 AC5.4",
+        "basis": "雙向重選與 reviewer 門檻有替身測試。",
+        "checks": [
+          "select",
+          "access"
+        ],
+        "gap": "本版未知。缺確認雙 Runtime 後的實際獨立審查 Pipeline。"
+      },
+      {
+        "ref": "#435 AC1",
+        "id": "#435 AC1.1",
+        "basis": "Codex 局部包入口載入及執行選擇分開驗證。",
+        "checks": [
+          "pack",
+          "node",
+          "select"
+        ],
+        "gap": "本版未知。缺乾淨安裝至無手寫設定首任務。"
+      },
+      {
+        "ref": "#435 AC1",
+        "id": "#435 AC1.4",
+        "basis": "Claude Code 局部包入口載入及執行選擇分開驗證。",
+        "checks": [
+          "pack",
+          "node",
+          "select"
+        ],
+        "gap": "本版未知。缺乾淨安裝至無手寫設定首任務。"
+      },
+      {
+        "ref": "#435 AC2",
+        "id": "#435 AC2.2",
+        "basis": "階段重判及重查已定向覆蓋。",
+        "checks": [
+          "select",
+          "eval"
+        ],
+        "gap": "本版未知。缺重啟後由 Skill 恢復原 Run。"
+      },
+      {
+        "ref": "#435 AC3",
+        "id": "#435 AC3.1",
+        "basis": "撤權後未啟動語意傳輸。",
+        "checks": [
+          "access"
+        ],
+        "gap": "本版未知。缺整體任務狀態及拒絕後無誤報。"
+      },
+      {
+        "ref": "#435 AC3",
+        "id": "#435 AC3.2",
+        "basis": "模擬重選與隔離門檻。",
+        "checks": [
+          "select",
+          "access"
+        ],
+        "gap": "本版未知。缺單端、跨端真實執行對帳。"
+      }
+    ]
   }
 }
