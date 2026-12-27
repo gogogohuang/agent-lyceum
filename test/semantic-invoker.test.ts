@@ -52,6 +52,7 @@ beforeEach(() => {
   vi.stubEnv("ANTHROPIC_API_KEY", "fake");
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   run.mockReset();
   vi.unstubAllEnvs();
 });
@@ -286,6 +287,20 @@ it("never falls back to trusted execution when a required relay is missing", asy
   expect(run).not.toHaveBeenCalled();
 });
 
+function mockRuntime(home: string, codex: boolean, guardAvailable: boolean) {
+  const bin = path.join(home, codex ? "codex" : "claude");
+  fs.writeFileSync(bin, "fake runtime", { mode: 0o700 });
+  vi.stubEnv("PATH", home);
+  const access = fs.accessSync;
+  vi.spyOn(fs, "accessSync").mockImplementation((file, mode) => {
+    if (file === "/usr/bin/bwrap" || file === "/usr/bin/sandbox-exec") {
+      if (!guardAvailable) throw Error("missing guard");
+      return;
+    }
+    access(file, mode);
+  });
+}
+
 it.each([
   [options, options.model],
   [claude, claude.model],
@@ -308,6 +323,7 @@ it.each([
       fs.mkdirSync(dir, { mode: 0o700 });
       fs.writeFileSync(path.join(dir, file), "fake-login", { mode: 0o600 });
       fs.writeFileSync(path.join(dir, "settings.json"), "private");
+      mockRuntime(home, codex, process.platform === "darwin");
       if (process.platform !== "darwin") {
         await expect(trusted(() => createSemanticInvoker({ ...config, model })(request))).rejects.toThrow(/guard unavailable/);
         expect(run).not.toHaveBeenCalled();
@@ -353,6 +369,7 @@ it.each([
     if (platform === "linux") {
       fs.writeFileSync(path.join(dir, codex ? "auth.json" : ".credentials.json"), "fake-login", { mode: 0o400 });
     }
+    mockRuntime(home, codex, true);
     // The macOS CLI has an account without a file in .claude. Only the mock knows this.
     run.mockImplementation(async (inv, opts) => {
       if (inv.args.includes("auth") && inv.args.includes("status")) {
@@ -365,6 +382,25 @@ it.each([
       if (platform === "linux") expect(inv.cmd).not.toBe(codex ? "codex" : "claude");
       const isolated = inv.env![codex ? "CODEX_HOME" : "CLAUDE_CONFIG_DIR"]!;
       expect(isolated).not.toBe(dir);
+      if (platform === "linux") {
+        expect(inv.cmd).toBe("/usr/bin/bwrap");
+        const name = codex ? "auth.json" : ".credentials.json";
+        const index = inv.args.indexOf("--ro-bind");
+        expect(inv.args.slice(index, index + 3)).toEqual([
+          "--ro-bind", path.join(fs.realpathSync(dir), name), path.join(isolated, name),
+        ]);
+        expect(inv.args.filter(a => a === "--bind")).toHaveLength(1);
+        expect(inv.args[inv.args.indexOf("--bind") + 1]).toBe(opts.logDir);
+        expect(inv.args).not.toContain(home);
+        expect(inv.args).not.toContain(dir);
+        expect(fs.existsSync(path.join(isolated, name))).toBe(false);
+      } else {
+        expect(inv.cmd).toBe("/usr/bin/sandbox-exec");
+        expect(inv.args.join(" ")).toContain("deny file-read-data");
+        expect(inv.args.join(" ")).toContain("deny file-write*");
+        expect(inv.args.join(" ")).toContain("/usr/bin/env -u CLAUDE_CONFIG_DIR ");
+        expect(inv.args.join(" ")).not.toContain("LOGIN=");
+      }
       expect(fs.existsSync(path.join(isolated, "settings.json"))).toBe(false);
       expect(inv.args).toContain(config.model);
       expect(inv.args).not.toContain("--resume");
@@ -384,6 +420,38 @@ it.each([
     const reply = await trusted(() => createSemanticInvoker({ ...config, model: undefined })(request));
     expect(reply.model).toBe(config.model);
     expect(run).toHaveBeenCalled();
+  } finally {
+    Object.defineProperty(process, "platform", original);
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+it.each([
+  ["darwin", false], ["linux", false], ["darwin", true], ["linux", true],
+] as const)("refuses %s login on guard failure (installed=%s)", async (platform, installed) => {
+  const original = Object.getOwnPropertyDescriptor(process, "platform")!;
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "guard-login-"));
+  try {
+    Object.defineProperty(process, "platform", { ...original, value: platform });
+    vi.stubEnv("HOME", home);
+    vi.stubEnv("CLAUDE_CONFIG_DIR", undefined);
+    vi.stubEnv("ANTHROPIC_API_KEY", undefined);
+    const dir = path.join(home, ".claude");
+    fs.mkdirSync(dir, { mode: 0o700 });
+    if (platform === "linux") fs.writeFileSync(path.join(dir, ".credentials.json"), "fake", { mode: 0o600 });
+    mockRuntime(home, false, installed);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    if (installed) respond("private guard error", 1);
+    const invoke = trusted(() => createSemanticInvoker(claude)(request));
+    if (installed) {
+      await expect(invoke).rejects.toThrow("Missing semantic receipt");
+      expect(run).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("guarded CLI"));
+      expect(JSON.stringify(warn.mock.calls)).not.toContain("private guard error");
+    } else {
+      await expect(invoke).rejects.toThrow(/guard unavailable/);
+      expect(run).not.toHaveBeenCalled();
+    }
   } finally {
     Object.defineProperty(process, "platform", original);
     fs.rmSync(home, { recursive: true, force: true });

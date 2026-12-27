@@ -461,7 +461,11 @@ export function dailySkills(records: RecordSet[], groupTasks?: typeof groupInten
   // A retry may only repeat one inventory. Preserve witnessed violations,
   // uncertainty and successful delivery in the same order as phase scoring.
   type Finding = (typeof cases)[number]["findings"][number];
-  type Inventory = { candidates: string[]; obligations: Map<string, Finding> };
+  type Inventory = {
+    candidates: string[];
+    positions: Map<string, number>;
+    obligations: Map<string, { group: Group; best: Finding }>;
+  };
   const priority = { wrong_load: 3, unknown: 2, satisfied: 1, missed: 0, allowed: 0 };
   const duplicates = new Set<Finding>();
   const seen = new Map<string, Inventory[]>();
@@ -469,7 +473,11 @@ export function dailySkills(records: RecordSet[], groupTasks?: typeof groupInten
     const binding = item.semantic?.binding;
     if (binding && item.calls && !item.gap) {
       const { digest: _digest, candidates, ...unit } = binding;
-      const current: Inventory = { candidates: candidates.map(c => JSON.stringify(c)), obligations: new Map() };
+      const current: Inventory = {
+        candidates: candidates.map(c => JSON.stringify(c)),
+        positions: new Map(candidates.map((c, i) => ["skill:" + c.name, i])),
+        obligations: new Map(),
+      };
       const overlaps: Inventory[] = [];
       for (const { call } of item.calls) {
         const key = JSON.stringify([call, unit]);
@@ -486,18 +494,33 @@ export function dailySkills(records: RecordSet[], groupTasks?: typeof groupInten
       }
       for (const finding of item.findings) {
         if (!finding.ids.length) continue;
-        const key = JSON.stringify([finding.mode, [...finding.ids].sort()]);
+        // Groups partition each inventory. Appending alternatives cannot change
+        // the earliest candidate, even if the evaluator reorders the group.
+        const first = Math.min(...finding.ids.map(id => current.positions.get(id) ?? Infinity));
+        const key = JSON.stringify([finding.mode, first]);
+        const matches = [];
         let best = finding;
         for (const snapshot of overlaps) {
           const prior = snapshot.obligations.get(key);
-          if (!prior || prior === best) continue;
-          if (priority[prior.result] >= priority[best.result]) {
+          if (!prior) continue;
+          const [small, large, prefix] = snapshot.candidates.length < candidates.length
+            ? [prior.group, finding, snapshot] as const : [finding, prior.group, current] as const;
+          // Only newly discovered candidates may extend a required group.
+          // Its basis includes the cited source refs and evaluation reason digest.
+          const projected = large.ids.filter(id => prefix.positions.has(id));
+          if (projected.length !== small.ids.length || !small.ids.every(id => projected.includes(id))) continue;
+          if (large.ids.length !== small.ids.length &&
+              (small.mode !== "required" || small.basis !== large.basis)) continue;
+          matches.push(prior);
+          if (prior.best === best) continue;
+          if (priority[prior.best.result] > priority[best.result] ||
+              (priority[prior.best.result] === priority[best.result] && prior.best.ids.length >= best.ids.length)) {
             duplicates.add(best);
-            best = prior;
-          } else duplicates.add(prior);
+            best = prior.best;
+          } else duplicates.add(prior.best);
         }
-        current.obligations.set(key, best);
-        for (const snapshot of overlaps) if (snapshot.obligations.has(key)) snapshot.obligations.set(key, best);
+        current.obligations.set(key, { group: finding, best });
+        for (const match of matches) match.best = best;
       }
     }
   }

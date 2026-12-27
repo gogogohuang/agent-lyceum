@@ -177,3 +177,37 @@ it.each([
     coverage: 1, unknown: 0, unknownReasons: {},
   });
 });
+
+it.each(["intersection", "different basis"])("keeps independent requirements for %s", async variant => {
+  const { options, task } = fixture();
+  Object.assign(options.project.agents["fe-member"]!, { runtime: "codex", model: "gpt-6.3-astra" });
+  for (const name of ["a", "x"]) {
+    write(path.join(env.root, ".agents/skills", name, "SKILL.md"), `---\ndescription: local ${name}\n---\nGUIDE ${name}\n`);
+  }
+  let calls = 0;
+  transport.mockReset().mockImplementation(async (r: SemanticRequest) => {
+    const first = r.candidates.length === 2;
+    const reason = { basis: "implement change", cites: ["s0"] };
+    const required = r.candidates.filter(c => c.description === "local a" ||
+      (first && variant === "intersection" && c.description === "local x") || c.description.startsWith("Implement"));
+    const groups = [
+      { ...reason, mode: "required", ids: required.map(c => c.id),
+        basis: first && variant === "different basis" ? "verify change" : reason.basis },
+      ...r.candidates.filter(c => !required.includes(c)).map(c => ({ ...reason, mode: "forbidden", ids: [c.id] })),
+    ];
+    const selected = r.candidates.filter(c => c.description.startsWith("Implement") || c.description === "local x");
+    const answer = r.purpose === "evaluate"
+      ? { ...reason, purpose: r.purpose, outcome: "classified", groups }
+      : { ...reason, purpose: r.purpose, outcome: first ? "insufficient" : "selected",
+          selected: first ? [] : selected.map(c => c.id), deferred: [] };
+    return { callId: "receipt-" + ++calls, model: "gpt-6.3-astra", usage: { inputTokens: 7 }, answer };
+  });
+  await runTeam({ ...options, task, soloAgent: "fe-member" });
+  const report = dailySkills([{ id: "run-1", ...readContextCalls(options.runDir) }], groupIntentTasks);
+  expect(report.semanticUsage).toHaveLength(4);
+  expect(report).toMatchObject({
+    missed: { errors: variant === "intersection" ? 0 : 1, denominator: 2 },
+    wrong_load: { errors: 1, denominator: 3 },
+    coverage: 1, unknown: 0,
+  });
+});
