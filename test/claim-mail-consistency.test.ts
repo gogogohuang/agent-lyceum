@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { claimMessages, commitClaim, loadClaim, recoverRunMail, RouteJournal, setFaultHook } from "../src/message-store.js";
+import { claimMessages, commitClaim, commitReadyBatch, loadClaim, markOutputReady, recoverRunMail, RouteJournal, setFaultHook } from "../src/message-store.js";
 
 let dir: string;
 beforeEach(() => {
@@ -102,4 +102,57 @@ it("finalizes only the pending shared message alongside a settled local archive"
     expect(fs.existsSync(path.join(path.dirname(m.file), "read", path.basename(m.file)))).toBe(true);
   }
   expect(recoverRunMail(dir, { inboxRoot }).finalized).toEqual([]);
+});
+
+function ready(agent: string, m: ReturnType<typeof mail>) {
+  const c = claimMessages(dir, agent, [m]);
+  markOutputReady(dir, c.id);
+  return c;
+}
+
+it.each(["normal", "resume"])("preflights the last claim before consuming the first on %s", mode => {
+  const a = mail("first");
+  const b = mail("last", "writer");
+  const claims = [ready("editor", a), ready("writer", b)];
+  const batch = mode === "resume" ? recoverRunMail(dir).ready : claims;
+  expect(batch).toHaveLength(2);
+  const last = batch[1]!;
+  mail(last.message_ids[0]!, last.agent, undefined, "other");
+  const completed: string[] = [];
+  expect(() => commitReadyBatch(dir, batch, undefined, c => completed.push(c.id))).toThrow(/claim/i);
+  expect(completed).toEqual([]);
+  for (const c of batch) {
+    expect(loadClaim(dir, c.id).status).toBe("output_ready");
+    expect(fs.existsSync(c.files[0]!)).toBe(true);
+  }
+  mail(last.message_ids[0]!, last.agent);
+  commitReadyBatch(dir, batch, undefined, c => completed.push(c.id));
+  expect(completed).toEqual(batch.map(c => c.id));
+  expect(recoverRunMail(dir).ready).toEqual([]);
+});
+
+it("checks ready claims before finalizing an interrupted committed claim", () => {
+  const a = mail("first");
+  committed([a]);
+  ready("writer", mail("last", "writer", undefined, "other"));
+  expect(() => recoverRunMail(dir)).toThrow(/claim/i);
+  expect(fs.existsSync(a.file)).toBe(true);
+});
+
+it("rejects two ready claims for the same input before moving it", () => {
+  const m = mail("shared");
+  const batch = [ready("editor", m), ready("editor", m)];
+  expect(() => commitReadyBatch(dir, batch, undefined, () => {})).toThrow(/claim/i);
+  expect(fs.existsSync(m.file)).toBe(true);
+});
+
+it("rechecks each input at commit time even after successful preflight", () => {
+  const batch = [ready("editor", mail("first")), ready("writer", mail("last", "writer"))];
+  const completed: string[] = [];
+  expect(() => commitReadyBatch(dir, batch, undefined, c => {
+    completed.push(c.id);
+    mail("last", "writer", undefined, "other");
+  })).toThrow(/claim/i);
+  expect(completed).toEqual([batch[0]!.id]);
+  expect(loadClaim(dir, batch[1]!.id).status).toBe("output_ready");
 });

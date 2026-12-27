@@ -30,7 +30,7 @@ import { addBatch, askersWithAnswers, askReplyPath, checkAnswers, describeCheck,
 import { deliver, deliverOnce, ensureAgentDirs, ensureProjectDirs, finishDone, listUnread, parseRaw, PENDING_DIR, readMessageNoFollow, rejectDone, routeOutboxes, unreadFiles, type InstanceRouting, type Message, type RouteResult } from "./mailbox.js";
 import { type InstanceContainment, instanceContainment } from "./instance-containment.js";
 import { DEFAULT_MAX_INSTANCES, assertInstancesResumable, heldStallKey, instanceCap, ownersOf, parseSlotName, planAssignments, roleOfName, type HeldMsg } from "./instances.js";
-import { abandonClaim, attemptLogDir, sourceIdOf, beginAttempt, listAttempts, markTimeoutPending, claimMessages, commitClaim, fault, finishAttempt, loadClaim, markOutputReady, openClaimStatusOf, parkOutbox, previousClaim, recoverRunMail, setClaimReadOnly, RouteJournal, type AttemptRecord, type ClaimRecord } from "./message-store.js";
+import { abandonClaim, attemptLogDir, sourceIdOf, beginAttempt, listAttempts, markTimeoutPending, claimMessages, commitReadyBatch, fault, finishAttempt, loadClaim, markOutputReady, openClaimStatusOf, parkOutbox, previousClaim, recoverRunMail, setClaimReadOnly, RouteJournal, type AttemptRecord, type ClaimRecord } from "./message-store.js";
 import { createRunLog } from "./run-log.js";
 import { COMMIT_BLOCK_REPLY, mentionsCommitBlock } from "./commit-block.js";
 import { endOutcome, resolveDoneOutcome } from "./run-outcome.js";
@@ -2586,23 +2586,21 @@ export class RunSession {
     }
     this.saveState();
     // Output is routed: only now is the input these wake-ups handled consumed.
-    for (const a of batch) {
-      const c = claims.get(a.name);
-      if (!c) continue;
-      commitClaim(runDir, c.id, project.paths.inboxRoot);
+    const ready = batch.flatMap(a => claims.get(a.name) ?? []);
+    commitReadyBatch(runDir, ready, project.paths.inboxRoot, c => {
       const row = this.intentCalls.get(c.id);
       this.intentCalls.delete(c.id);
-      if (row && (a.name === project.lead
+      if (row && (c.agent === project.lead
         ? (route.done && contract?.outcome === "completed" && !contract.missing.length) || state.workflow?.accepted.length !== acceptedBefore
-        : route.delivered.some(d => d.type === "reply" && d.from === a.name && d.to === project.lead)
-          && !state.blocked_integrations?.some(b => b.agent === a.name))) {
-        try { closeIntentCall(runDir, row); } catch { log("context-call-unrecorded", {agent:a.name,call:row.call,error:"missing phase receipt"}); }
+        : route.delivered.some(d => d.type === "reply" && d.from === c.agent && d.to === project.lead)
+          && !state.blocked_integrations?.some(b => b.agent === c.agent))) {
+        try { closeIntentCall(runDir, row); } catch { log("context-call-unrecorded", {agent:c.agent,call:row.call,error:"missing phase receipt"}); }
       }
-      claims.delete(a.name);
-      const att = attempts.get(a.name);
+      claims.delete(c.agent);
+      const att = attempts.get(c.agent);
       if (att) finishAttempt(runDir, att.id, "committed");
-      attempts.delete(a.name);
-    }
+      attempts.delete(c.agent);
+    });
     for (const w of route.warnings) {
       say(`  format warning: mail ${w.id} from ${w.from} lacks ${w.missing.join(", ")}`);
       log("format-warning", w);
@@ -3129,8 +3127,7 @@ export class RunSession {
     await this.settle([], []);
     // Wake-ups that had finished before the crash: their output is routed now, so their input is consumed.
     // Skip append is after commitClaim completes (spec 33 T6): a kill between committed and append leaves a gap.
-    for (const c of rec.ready) {
-      commitClaim(runDir, c.id, project.paths.inboxRoot);
+    commitReadyBatch(runDir, rec.ready, project.paths.inboxRoot, c => {
       emitWakeSkipBestEffort({
         runDir,
         build: () =>
@@ -3145,7 +3142,7 @@ export class RunSession {
           }),
         log: (event, fields) => log(event, fields),
       });
-    }
+    });
   }
 
 

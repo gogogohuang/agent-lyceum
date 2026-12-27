@@ -208,7 +208,17 @@ it("rebuilds the Core session from both pinned Host snapshots and rejects a chan
     const followup = path.join(dir, "followups/1.md");
     fs.writeFileSync(followup, second);
     saveRunState(dir, newRunState({ run_id: RUN_A, reopened: [{ at: new Date().toISOString() }] }));
-    expect(openIntent(p, 1)?.root).toEqual(resumed.root);
+    const restored = openIntent(p, 1)!;
+    expect(restored.root).toEqual(resumed.root);
+    const { buildUserPrompt } = await import("../src/prompt.js");
+    for (const intentRoot of [resumed.root, restored.root]) {
+      for (const agent of Object.values(p.agents)) {
+        const prompt = buildUserPrompt(p, agent, [], 0, true, { text: first }, { intentRoot, maxOptionalBytes: 0 });
+        expect(prompt).toContain("Revision: 2");
+        expect(prompt).toContain("User confirmed: also change src/b.ts");
+        expect(prompt).toContain('Allowed paths: ["src/a.ts","src/b.ts"]');
+      }
+    }
     fs.writeFileSync(followup, second.replaceAll("src/b.ts", "src/c.ts"));
     expect(() => openIntent(p, 1)).toThrow(/intent/i);
   } finally {

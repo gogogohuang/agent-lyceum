@@ -432,6 +432,39 @@ function checkedClaimFiles(runDir: string, c: ClaimRecord, inboxRoot = path.join
   return pending;
 }
 
+/** A pending input must belong to exactly one claim, including across a crash mid-batch. */
+function checkedBatchFiles(runDir: string, claims: ClaimRecord[], inboxRoot?: string): Map<ClaimRecord, string[]> {
+  const pending = new Map<ClaimRecord, string[]>();
+  const seen = new Set<string>();
+  for (const c of claims) {
+    const files = checkedClaimFiles(runDir, c, inboxRoot);
+    for (const file of files) {
+      if (seen.has(file)) throw new Error("Duplicate claim mail. Preserve evidence and do not replay.");
+      seen.add(file);
+    }
+    pending.set(c, files);
+  }
+  return pending;
+}
+
+/** Preflight all routed inputs together. Still reload and check each claim when committing it. */
+export function commitReadyBatch(runDir: string, batch: ClaimRecord[], inboxRoot: string | undefined, afterCommit: (c: ClaimRecord) => void): void {
+  const ready = batch.map(expected => {
+    const c = loadClaim(runDir, expected.id);
+    if (!validMailClaim(c, expected.id + ".json") || c.status !== "output_ready" || c.agent !== expected.agent ||
+        c.files.length !== expected.files.length ||
+        c.files.some((file, i) => file !== expected.files[i] || c.message_ids[i] !== expected.message_ids[i])) {
+      throw new Error("Inconsistent ready claim. Preserve evidence and do not replay.");
+    }
+    return c;
+  });
+  checkedBatchFiles(runDir, ready, inboxRoot);
+  for (const c of ready) {
+    commitClaim(runDir, c.id, inboxRoot);
+    afterCommit(c);
+  }
+}
+
 /** Mark the claim committed, then move its input to `read/`. Safe to repeat after a crash. */
 export function commitClaim(runDir: string, claimId: string, inboxRoot?: string, retirement?: ClaimRecord["retirement"]): void {
   const c = loadClaim(runDir, claimId);
@@ -692,10 +725,7 @@ export function recoverRunMail(runDir: string, opts: { inboxRoot?: string; outbo
   // Complete the evidence scan before resolving any outbox. Check all destinations
   // before the first rename, attempt completion or claim transition.
   const attempts = recoveryAttempts(runDir, claims);
-  const pending = new Map<ClaimRecord, string[]>();
-  for (const c of claims) {
-    if (c.status === "committed") pending.set(c, checkedClaimFiles(runDir, c, opts.inboxRoot));
-  }
+  const pending = checkedBatchFiles(runDir, claims.filter(c => c.status === "committed" || c.status === "output_ready"), opts.inboxRoot);
   const plans = attempts.map(a => {
     const outbox = opts.outboxOf?.(a.agent);
     const { parked } = inspectParking(runDir, outbox, a.id);

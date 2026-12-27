@@ -226,27 +226,20 @@ function followUp(root: ReturnType<typeof fixture>["root"], criterion: string, p
   return next;
 }
 
-/** Everything reaches the agent, or the prompt is refused before anything runs. A file pointer is not delivery. */
-function completeOrRefused(build: () => ReturnType<typeof buildUserPromptWithSelection>, expected: readonly string[]) {
-  let built: ReturnType<typeof buildUserPromptWithSelection>;
-  try {
-    built = build();
-  } catch (err) {
-    expect(String(err)).toMatch(/limit/i);
-    return;
-  }
+function complete(build: () => ReturnType<typeof buildUserPromptWithSelection>, expected: readonly string[]) {
+  const built = build();
   const prompt = built.parts.map(part => part.text).join("");
   for (const value of expected) expect(prompt).toContain(value);
 }
 
 // T1
-it("delivers every clarification, assumption, criterion and limit of a follow-up or refuses the prompt", () => {
+it("delivers every clarification, assumption, criterion and limit of a follow-up", () => {
   const { p, root } = fixture();
   const criterion = "Both language options appear in the labels list.";
   const intentRoot = followUp(root, criterion, true);
   // Every agent: worker, reviewer and lead.
   for (const agent of Object.values(p.agents))
-    completeOrRefused(() => buildUserPromptWithSelection(p, agent, [], 0, false, { text: request }, { intentRoot }),
+    complete(() => buildUserPromptWithSelection(p, agent, [], 0, false, { text: request }, { intentRoot }),
       [criterion, "說明".repeat(700), "補充", "測試/**", "write-test"]);
 });
 
@@ -255,18 +248,18 @@ it("delivers the first revision's criteria and limits when the task text passes 
   const { p, root } = fixture();
   const text = "背景".repeat(USER_TASK_LIMIT) + "\n\n## Intent\n" + JSON.stringify(root.intent);
   for (const agent of Object.values(p.agents).filter(a => a.name !== p.lead))
-    completeOrRefused(() => buildUserPromptWithSelection(p, agent, [], 0, false, { text, file: "/run/task.md" }, { intentRoot: root }),
+    complete(() => buildUserPromptWithSelection(p, agent, [], 0, false, { text, file: "/run/task.md" }, { intentRoot: root }),
       [root.intent.criteria[0]!.expected, "測試/**", "write-test"]);
 });
 
 // T3
-it("delivers the complete original goal at every revision or refuses the prompt", () => {
+it("delivers the complete original goal at every revision", () => {
   const { p, root } = fixture();
   const goal = "a".repeat(USER_TASK_LIMIT) + " Final requirement: keep the legend.";
   for (const revision of [1, 2]) {
     const intentRoot = { ...root, intent: { ...root.intent, request: goal, contract: { ...root.intent.contract, revision } } };
     for (const agent of Object.values(p.agents).filter(a => a.name !== p.lead))
-      completeOrRefused(() => buildUserPromptWithSelection(p, agent, [], 0, false, { text: goal, file: "/run/task.md" }, { intentRoot }), [goal]);
+      complete(() => buildUserPromptWithSelection(p, agent, [], 0, false, { text: goal, file: "/run/task.md" }, { intentRoot }), [goal]);
   }
 });
 
@@ -293,9 +286,10 @@ it("does not let a queued mail or a mere mention of the tag suppress the origina
   expect(prompt([{ ...handled, body: "Compare your work with the <user_task> block." }])).toContain(goal);
 });
 
-it("refuses to build a prompt when the follow-up criteria alone exceed the limit", () => {
+it("delivers required criteria beyond the original task excerpt with no optional budget", () => {
   const { p, root } = fixture();
-  const intentRoot = followUp(root, "x".repeat(USER_TASK_LIMIT));
+  const expected = "x".repeat(USER_TASK_LIMIT) + "保留最後一條";
+  const intentRoot = followUp(root, expected);
   for (const agent of Object.values(p.agents))
-    expect(() => buildUserPrompt(p, agent, [], 0, false, { text: request }, { intentRoot })).toThrow(/criteria and limits/);
+    expect(buildUserPrompt(p, agent, [], 0, false, { text: request }, { intentRoot, maxOptionalBytes: 0 })).toContain(expected);
 });

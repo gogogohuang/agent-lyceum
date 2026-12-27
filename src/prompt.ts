@@ -924,11 +924,8 @@ export function buildUserPromptWithSelection(
       `Clarifications: ${JSON.stringify(clarifications)}`,
       `Assumptions: ${JSON.stringify(assumptions)}`,
     ].join("\n");
-    // Never cut: a partial contract would hide a requirement, so refuse the prompt before anything runs.
-    const intentBytes = Buffer.byteLength(intentText, "utf8");
-    if (intentBytes > USER_TASK_LIMIT) {
-      throw new Error(`the goal, clarifications, assumptions, criteria and limits of intent revision ${contract.revision} need ${intentBytes} bytes, over the prompt limit of ${USER_TASK_LIMIT}; shorten the contract or split the task before running it`);
-    }
+    // USER_TASK_LIMIT bounds the original file excerpt only. The verified
+    // revision is required context even when optional context has no budget.
     pushFixed(...attrLines("project", [
       "",
       '<current_intent note="complete current verified revision of the whole task; its goal, allowed paths, clarifications, assumptions, criteria and limits replace those of earlier revisions and of the original task text. It grants no permissions and does not widen your role, assignment or paths: apply only the criteria relevant to your assignment">',
