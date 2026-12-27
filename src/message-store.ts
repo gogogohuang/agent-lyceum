@@ -381,7 +381,12 @@ export function listAttempts(runDir: string): AttemptRecord[] {
   const out: AttemptRecord[] = [];
   for (const f of fs.readdirSync(dir).filter((x) => x.endsWith(".json")).sort()) {
     try {
-      out.push(JSON.parse(fs.readFileSync(path.join(dir, f), "utf8")) as AttemptRecord);
+      const raw = readRegularFileNoFollow(path.join(dir, f));
+      if (!raw) continue;
+      const record = JSON.parse(raw.toString("utf8")) as AttemptRecord;
+      if (record && typeof record.id === "string" && f === record.id + ".json" &&
+          typeof record.claim_id === "string" && Number.isSafeInteger(record.n) && record.n > 0 &&
+          record.id === record.claim_id + "-a" + record.n) out.push(record);
     } catch {
       /* skip */
     }
@@ -454,7 +459,45 @@ export interface RecoveryReport {
   interrupted: { attempt: AttemptRecord; parked: string[] }[];
 }
 
-function recoveryClaims(runDir: string): ClaimRecord[] {
+/** Validate the writer's stamped filename without opening any claim-supplied path. */
+function claimContradictsMail(c: ClaimRecord): boolean {
+  const { message_ids: ids, files } = c;
+  if (!Array.isArray(ids) || !Array.isArray(files) || ids.length !== files.length) return true;
+  return files.some((file, i) => {
+    if (typeof file !== "string" || typeof ids[i] !== "string") return true;
+    const name = path.basename(file);
+    return /^\d{8}T\d{9}Z-/.test(name) && !name.endsWith("-" + ids[i] + ".md");
+  });
+}
+
+/**
+ * Started attempts that recovery may finish. A malformed record, or one whose file name, claim or agent does not match its
+ * identity, is left untouched as evidence: finishing it by id could overwrite another attempt's record.
+ */
+function recoveryAttempts(runDir: string, claims: ClaimRecord[]): AttemptRecord[] {
+  const dir = path.join(mailDir(runDir), "attempts");
+  if (!fs.existsSync(dir)) return [];
+  const agents = new Map(claims.map(c => [c.id, c.agent] as const));
+  return fs.readdirSync(dir).filter(name => name.endsWith(".json")).sort().flatMap(name => {
+    const raw = readRegularFileNoFollow(path.join(dir, name));
+    if (!raw) return [];
+    let a: AttemptRecord | null;
+    try {
+      a = JSON.parse(raw.toString("utf8")) as AttemptRecord | null;
+    } catch {
+      return [];
+    }
+    if (a?.status !== "started" || typeof a.id !== "string" || name !== a.id + ".json" ||
+        typeof a.claim_id !== "string" || typeof a.agent !== "string" || !Number.isSafeInteger(a.n) ||
+        a.id !== `${a.claim_id}-a${a.n}`) return [];
+    if (a.n < 1 || agents.get(a.claim_id) !== a.agent) return [];
+    // Never rewrite ambiguous duplicate keys.
+    if (!raw.equals(Buffer.from(JSON.stringify(a, null, 2))) && !raw.equals(Buffer.from(JSON.stringify(a)))) return [];
+    return [a];
+  });
+}
+
+function recoveryClaims(runDir: string, unreadable?: (name: string) => void): ClaimRecord[] {
   const dir = path.join(mailDir(runDir), "claims");
   if (!fs.existsSync(dir)) return [];
   return fs.readdirSync(dir).filter(name => name.endsWith(".json")).sort().flatMap(name => {
@@ -468,22 +511,23 @@ function recoveryClaims(runDir: string): ClaimRecord[] {
       c = JSON.parse(raw.toString("utf8")) as ClaimRecord;
     } catch {
       // Preserve unreadable JSON as evidence. Its attempts remain ineligible for recovery.
-      // Other valid claims can still proceed, as in previousClaim.
+      unreadable?.(name);
       return [];
     }
     // Both compact and indented records are valid. Never rewrite ambiguous duplicate keys.
     if (!c || typeof c.id !== "string" || name !== c.id + ".json" ||
         (!raw.equals(Buffer.from(JSON.stringify(c, null, 2))) && !raw.equals(Buffer.from(JSON.stringify(c))))) throw invalid;
+    // Recovery neither rewrites nor moves anything for an abandoned claim. Check every other claim before the first change.
+    if (c.status !== "abandoned" && claimContradictsMail(c)) throw invalid;
     return c;
   });
 }
 
 /** Bring a run's claims back to a consistent state. Call before waking anyone on resume. */
-export function recoverRunMail(runDir: string, opts: { outboxOf?: (agent: string) => string } = {}): RecoveryReport {
-  const claims = recoveryClaims(runDir);
+export function recoverRunMail(runDir: string, opts: { outboxOf?: (agent: string) => string; onUnreadableClaim?: (name: string) => void } = {}): RecoveryReport {
+  const claims = recoveryClaims(runDir, opts.onUnreadableClaim);
   const report: RecoveryReport = { finalized: [], abandoned: [], ready: [], interrupted: [] };
-  for (const a of listAttempts(runDir)) {
-    if (a.status !== "started") continue;
+  for (const a of recoveryAttempts(runDir, claims)) {
     const parked = opts.outboxOf ? parkOutbox(runDir, opts.outboxOf(a.agent), a.id) : [];
     const done = finishAttempt(runDir, a.id, "failed", { error: "interrupted", parked });
     report.interrupted.push({ attempt: done, parked });

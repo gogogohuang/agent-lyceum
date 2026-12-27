@@ -11,7 +11,7 @@ import type { AttemptRecord, ClaimRecord } from "./message-store.js";
 import type { RunState } from "./run-store.js";
 import { dirtyPaths, git } from "./worktree.js";
 import { listUnread, deliverOnce, parseRaw, serialize, type DeliverInput, type Message } from "./mailbox.js";
-import { attemptOutboxDir, listAttempts, loadAttempt, loadClaim, mailDir, RouteJournal, claimMessages, commitClaim, deterministicId, type JournalEntry } from "./message-store.js";
+import { attemptOutboxDir, loadAttempt, loadClaim, mailDir, RouteJournal, claimMessages, commitClaim, deterministicId, fault, type JournalEntry } from "./message-store.js";
 import type { ResolvedProject } from "./config.js";
 
 const objectId = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -236,10 +236,10 @@ function checkSavedHistory(run: RunState, project: ResolvedProject, runDir: stri
   checkBoundReceipt(single ? result.base : saved, digest, token, run, timeout, claim, dir);
 }
 
-// A crash after delivery but before retiring the original leaves exactly one journal
-// and one request. Accept only the bytes this receipt would have delivered.
+// Distinguish a durable intent, a written request and a completed delivery.
+// Validate all evidence before advancing the journal or retiring the original.
 function checkSavedRequest(project: ResolvedProject, runDir: string, initial: Message, source: string,
-  input: DeliverInput, prior: JournalEntry): string[] {
+  input: DeliverInput, prior: JournalEntry, queue: Message[]): { files: string[]; state: "planned" | "written" | "delivered" } {
   const changed = new Error("Missing or changed verification request. Do not replay.");
   function read(file: string): Buffer {
     const saved = readRegularFileCappedNoFollow(file, 64 * 1024, { singleLink: true });
@@ -250,20 +250,32 @@ function checkSavedRequest(project: ResolvedProject, runDir: string, initial: Me
   try {
     const { from, to, type, subject, body } = input;
     const { msg_id: id, file: name, created } = prior;
-    if (id !== deterministicId(source, to) || !/^\d{8}T\d{9}Z$/.test(name.slice(0, 19)) ||
+    if (prior.source !== source || prior.to !== to || typeof name !== "string" || typeof created !== "string" ||
+      id !== deterministicId(source, to) || id === initial.meta.id || !/^\d{8}T\d{9}Z$/.test(name.slice(0, 19)) ||
       name.slice(19) !== "-" + from + "-" + id + ".md" || new Date(created).toISOString() !== created) throw changed;
     const log = join(mailDir(runDir), "journal.jsonl");
     // Compare the written text, since JSON.parse silently drops duplicate keys.
-    const lines = read(log).toString("utf8").split("\n").filter(line => line.trim());
-    if (!isDeepStrictEqual(lines, [
-      JSON.stringify({ t: "intent", source, to, msg_id: id, file: name, created }),
-      JSON.stringify({ t: "delivered", source, to }),
-    ])) throw changed;
-    const file = join(dirname(initial.file), name);
+    const raw = read(log);
+    const text = raw.toString("utf8");
+    if (!Buffer.from(text).equals(raw) || !text.endsWith("\n")) throw changed;
+    const lines = text.split("\n").filter(line => line.length > 0);
+    const intent = JSON.stringify({ t: "intent", source, to, msg_id: id, file: name, created });
+    const delivered = JSON.stringify({ t: "delivered", source, to });
+    if (!isDeepStrictEqual(lines, prior.delivered ? [intent, delivered] : [intent])) throw changed;
+    const inbox = dirname(initial.file);
+    const file = join(inbox, name);
+    const requests = queue.filter(m => m !== initial);
+    // Only confirmed absence before delivery permits writing the planned file.
+    // A malformed, unreadable or linked entry must never be treated as absent.
+    if (!readdirSync(inbox).includes(name)) {
+      if (prior.delivered || requests.length !== 0) throw changed;
+      return { files: [log], state: "planned" };
+    }
+    if (requests.length !== 1 || requests[0]?.file !== file || requests[0].meta.id !== id) throw changed;
     const want = serialize({ id, from, to, thread: id, type, subject, created,
       ...(project.run?.layout === "run" ? { run_id: project.run.id } : {}) }, body);
     if (!read(file).equals(Buffer.from(want))) throw changed;
-    return [log, file];
+    return { files: [log, file], state: prior.delivered ? "delivered" : "written" };
   } catch {
     throw changed;
   }
@@ -296,7 +308,24 @@ function checkSavedRetirement(file: string, name: string, agent: string, initial
 
 export function reconcileLocalTimeout(token: string, run: RunState, project: ResolvedProject, runDir: string, dir: string): void {
   assertRealChain(runDir, join(mailDir(runDir), "attempts"), "Timeout attempts");
-  const pending = listAttempts(runDir);
+  // Validate attempt files by filename before trusting parsed IDs. This is
+  // read-only and cannot protect a separate, earlier recoverRunMail invocation.
+  const attemptsDir = join(mailDir(runDir), "attempts");
+  const pending = readdirSync(attemptsDir).filter(name => name.endsWith(".json")).sort().map(name => {
+    const invalid = new Error("Unexpected retry mail or invalid timeout attempt. Preserve evidence and do not replay.");
+    const read = readRegularFileCappedNoFollow(join(attemptsDir, name), 1024 * 1024, { singleLink: true });
+    if (!read.ok || read.truncated || read.size !== read.buf.length) throw invalid;
+    try {
+      const a = JSON.parse(read.buf.toString("utf8")) as AttemptRecord;
+      if (!a || typeof a !== "object" || Array.isArray(a) || typeof a.id !== "string" ||
+        typeof a.claim_id !== "string" || !/^[\w-]+$/.test(a.claim_id) || !Number.isSafeInteger(a.n) || a.n < 1 ||
+        a.id !== a.claim_id + "-a" + a.n || name !== a.id + ".json" ||
+        (!read.buf.equals(Buffer.from(JSON.stringify(a, null, 2))) && !read.buf.equals(Buffer.from(JSON.stringify(a))))) throw invalid;
+      return a;
+    } catch {
+      throw invalid;
+    }
+  });
   const retry = run.rounds === 4 && pending.length === 4;
   const attempt = retry ? pending.find(a => a.timeout_pending) : pending[0];
   if (attempt?.n !== 1 || (!retry && (pending.length !== 1 || run.rounds !== 1)) ||
@@ -331,9 +360,12 @@ export function reconcileLocalTimeout(token: string, run: RunState, project: Res
       "Do not change files. Run only the authorized targeted check, if specified. Core must still run the full verification pipeline and independent review. Report gaps honestly, then send done.",
   };
   let retirement: string | undefined;
+  let requestState: "planned" | "written" | "delivered" | undefined;
   if (retry || partial) {
-    const saved = prior ? checkSavedRequest(project, runDir, initial, source, request, prior) : [];
-    if (prior) {
+    const checked = prior ? checkSavedRequest(project, runDir, initial, source, request, prior, queue) : undefined;
+    const saved = checked?.files ?? [];
+    requestState = checked?.state;
+    if (prior && requestState === "delivered") {
       const claimsDir = join(mailDir(runDir), "claims");
       const known = new Set(pending.map(a => a.claim_id + ".json"));
       const extra = readdirSync(claimsDir).filter(name => !known.has(name));
@@ -349,6 +381,13 @@ export function reconcileLocalTimeout(token: string, run: RunState, project: Res
   }
   // Persist an idempotent verification request before retiring the original input.
   // Preserve the failed attempt and abandoned claim for audit, never synthesize a verdict.
-  deliverOnce(project, journal, source, request);
+  if (requestState === "written") {
+    // route:written persisted the exact request. Complete only its journal entry.
+    journal.delivered(source, project.lead);
+    fault("route:delivered");
+  } else if (requestState !== "delivered") {
+    // A fresh route or a validated intent with no file uses normal delivery.
+    deliverOnce(project, journal, source, request);
+  }
   commitClaim(runDir, retirement ?? claimMessages(runDir, project.lead, [initial]).id);
 }

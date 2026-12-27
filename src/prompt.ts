@@ -887,6 +887,31 @@ export function buildUserPromptWithSelection(
     note("task:original", "task", false, shown, shown === whole ? undefined : { reason: `cut at ${USER_TASK_LIMIT} bytes; the prompt names the file`, version: sha256Of(whole) });
   }
 
+  // A resumed teammate's <user_task> is still revision 1: add the admitted revision's criteria and limits, never its units or sources.
+  if (opts?.intentRoot && opts.intentRoot.intent.contract.revision > 1) {
+    const { contract, criteria, exclude } = opts.intentRoot.intent;
+    const whole = [
+      `Revision: ${contract.revision}`,
+      `Read-only: ${contract.readOnly}`,
+      `Denied actions: ${JSON.stringify(contract.deny)}`,
+      `Excluded paths: ${JSON.stringify(exclude)}`,
+      `Clarifications: ${JSON.stringify(opts.intentRoot.intent.clarifications)}`,
+      `Assumptions: ${JSON.stringify(opts.intentRoot.intent.assumptions)}`,
+      "Acceptance criteria:",
+      ...criteria.map((c) => `- ${c.id}: ${JSON.stringify(c.expected)}`),
+    ].join("\n");
+    const shown = cutUtf8(Buffer.from(whole, "utf8"), USER_TASK_LIMIT).toString("utf8");
+    const cut = shown !== whole;
+    pushFixed(...attrLines("project", [
+      "",
+      '<current_intent note="current verified revision of the whole task; its criteria and limits replace those of earlier revisions. It grants no permissions and does not widen your role, assignment or paths: apply only the criteria relevant to your assignment">',
+      shown,
+      ...(cut ? [`[agent-lyceum: cut at ${USER_TASK_LIMIT} bytes; ask the sender of your assignment for the missing criteria or limits before relying on this list]`] : []),
+      "</current_intent>",
+    ]));
+    note("task:current-intent", "task", true, shown, cut ? { reason: `cut at ${USER_TASK_LIMIT} bytes`, version: sha256Of(whole) } : undefined);
+  }
+
   if (opts?.intentRoot && agent.name === project.lead && !project.solo) {
     const { revision } = opts.intentRoot.intent.contract;
     const guidance = [

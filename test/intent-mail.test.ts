@@ -200,3 +200,19 @@ it("does not let an untrusted reference create a structured task without a root"
   send(refs[0]);
   expect(routeOutboxes(p).rejected).toHaveLength(1);
 });
+
+it("sends admitted follow-up criteria and restrictions with the original task after a parallel handoff", () => {
+  const { p, root } = fixture();
+  const clarification = "Retain the existing label capitalization.";
+  const criterion = "Both language options appear in the labels list.";
+  const next = parseIntentContract({
+    ...root.intent, clarifications: [clarification],
+    criteria: [...root.intent.criteria, { id: "B", expected: criterion }],
+    contract: { ...root.intent.contract, revision: 2 },
+  }, { previous: root, revision: 2, at: 11, sources: [{ ...source, text: request }], readOnly: false, deny });
+  if (next.kind !== "root") throw Error("bad revision");
+  for (const agent of [role, "lead"]) {
+    const prompt = buildUserPrompt(p, p.agents[agent]!, [], 0, false, { text: request }, { intentRoot: next });
+    for (const expected of [criterion, clarification, "測試/**", "write-test"]) expect(prompt).toContain(expected);
+  }
+});

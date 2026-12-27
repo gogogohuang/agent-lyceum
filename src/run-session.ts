@@ -3078,7 +3078,10 @@ export class RunSession {
   private async recover(): Promise<void> {
     const { say, runId, runDir, project, wsMode, log } = this;
     if (this.resume?.end_reason === "waiting") this.deliverAnswers();
-    const rec = recoverRunMail(runDir, { outboxOf: (agent) => outboxDir(project, agent) });
+    const rec = recoverRunMail(runDir, {
+      outboxOf: (agent) => outboxDir(project, agent),
+      onUnreadableClaim: name => log("draft_skip", { path: "mail/claims/" + name, reason: "metadata_unreadable" }),
+    });
     for (const prior of listAttempts(runDir)) {
       if (!prior.timeout_pending) continue;
       const claim = loadClaim(runDir, prior.claim_id);

@@ -475,13 +475,13 @@ it.each([["clean retry", false], ["parked partial", true], ["tampered request", 
   },
 );
 
-function crashedAfterDelivery(partial: boolean) {
+function crashedAfterDelivery(partial: boolean, stepToFail = "route:delivered") {
   const f = retryFixture("", partial);
   try {
     const head = f.run.result_branch!.head;
     const receipt = partial ? head + ":" + hash(draft) : head;
     setFaultHook(step => {
-      if (step === "route:delivered") throw new Error("simulated crash");
+      if (step === stepToFail) throw new Error("simulated crash");
     });
     expect(() => f.check(receipt)).toThrow("simulated crash");
     expect(f.queue()).toHaveLength(2);
@@ -619,4 +619,48 @@ it.each([false,true])("AC55.4 refuses contradictory claim on restart (%s)", part
   expect(readFileSync(file, "utf8")).toBe(bad);
   expect(f.queue().some(m=>m.meta.id===f.original.meta.id)).toBe(true);
  }finally {f.cleanup()}
+});
+
+it.each([true, false])("AC55.4 resumes after route:written without reissuing the request (partial=%s)", (partial) => {
+  const f = crashedAfterDelivery(partial, "route:written");
+  try {
+    const ids = f.queue().map((m) => m.meta.id);
+    f.check(f.receipt);
+    expect(f.queue().map((m) => m.meta.id)).toEqual(ids.filter((id) => id !== f.original.meta.id));
+  } finally {
+    f.cleanup();
+  }
+});
+it.each([true, false])("AC55.4 preserves conflicting message identities before recovery (partial=%s)", (partial) => {
+  const f = crashedAfterDelivery(partial, "route:written");
+  try {
+    const c = claimMessages(f.runDir, f.project.lead, [f.original]);
+    const file = join(f.runDir, "mail", "claims", c.id + ".json");
+    const bad = JSON.stringify(
+      { ...c, message_ids: [f.queue().find((m) => m.meta.id !== f.original.meta.id)!.meta.id] },
+      null,
+      2,
+    );
+    writeFileSync(file, bad);
+    expect(() => recoverRunMail(f.runDir)).toThrow(/Invalid recovery claim/);
+    expect(readFileSync(file, "utf8")).toBe(bad);
+  } finally {
+    f.cleanup();
+  }
+});
+it.each([true, false])("AC55.4 malformed attempt null=%s", (nil) => {
+  const f = crashedAfterDelivery(false);
+  try {
+    const c = claimMessages(f.runDir, f.project.lead, [f.original]);
+    const a = beginAttempt(f.runDir, c.id);
+    finishAttempt(f.runDir, a.id, "failed", { error: "preserve" });
+    const dir = join(f.runDir, "mail", "attempts");
+    const file = join(dir, a.id + ".json");
+    const raw = readFileSync(file, "utf8");
+    writeFileSync(join(dir, "broken.json"), JSON.stringify(nil ? null : a, null, 2));
+    recoverRunMail(f.runDir);
+    expect(readFileSync(file, "utf8")).toBe(raw);
+  } finally {
+    f.cleanup();
+  }
 });
