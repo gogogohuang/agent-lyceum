@@ -401,10 +401,10 @@ it.each([
 );
 
 it.each([
-  { platform: "darwin", config: claude },
-  { platform: "linux", config: claude },
-  { platform: "linux", config: options },
-])("launches isolated $config.runtime with ordinary login on $platform", async ({ platform, config }) => {
+  { platform: "darwin", config: claude, label: "darwin" },
+  { platform: "linux", config: claude, label: "linux [linux-only]" },
+  { platform: "linux", config: options, label: "linux [linux-only]" },
+])("launches isolated $config.runtime with ordinary login on $label", async ({ platform, config }) => {
   const original = Object.getOwnPropertyDescriptor(process, "platform")!;
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "ordinary-login-"));
   const codex = config.runtime === "codex";

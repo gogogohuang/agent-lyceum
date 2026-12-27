@@ -234,16 +234,16 @@ describe("pid start time", () => {
   // comm is field 2 and may hold spaces and parentheses; starttime is field 22
   const stat = (start: string) => `4242 (my (odd) proc) S 1 4242 4242 0 -1 4194560 100 0 0 0 1 2 0 0 20 0 1 0 ${start} 1000 100 18446744073709551615`;
 
-  it("reads starttime from /proc stat even when the command name has spaces and parentheses", () => {
+  it("[linux-only] reads starttime from /proc stat even when the command name has spaces and parentheses", () => {
     expect(parseProcStat(stat("987654"))).toBe("987654");
   });
 
-  it("returns undefined for text that is not a stat line", () => {
+  it("[linux-only] returns undefined for text that is not a stat line", () => {
     expect(parseProcStat("garbage")).toBeUndefined();
     expect(parseProcStat("1 (x) S 1")).toBeUndefined();
   });
 
-  it("uses /proc on linux and falls back to ps when it cannot be read", () => {
+  it("[linux-only] uses /proc on linux and falls back to ps when it cannot be read", () => {
     const io = (readFile: PidStartIo["readFile"]): PidStartIo => ({ platform: "linux", readFile, ps: () => "Tue Oct  7 11:00:00 2026" });
     expect(pidStartFrom(4242, io(() => stat("55")))).toBe("proc:55");
     expect(pidStartFrom(4242, io(() => undefined))).toBe("Tue Oct  7 11:00:00 2026");
@@ -429,12 +429,15 @@ describe("conservative cross-zone liveness", () => {
     expect(signalAlive(123, () => { throw null; })).toBe(true);
     expect(lockHolderAlive(info(utc), io({ signal0: () => false, ps: () => { throw new Error("unexpected ps"); } }))).toBe(false);
   });
-  it("preserves Linux ticks and avoids ps for Linux text and non-Linux proc identities", () => {
+  it("[linux-only] checks holder liveness from /proc ticks without ps", () => {
     const noPs = () => { throw new Error("unexpected ps"); };
     for (const [ticks, alive] of [["55", true], ["56", false], [undefined, true]] as const) {
       const stat = ticks ? `1 (process) ${[...Array(19).fill("0"), ticks].join(" ")}` : undefined;
       expect(lockHolderAlive(info("proc:55"), io({ platform: "linux", readFile: () => stat, ps: noPs, psUtc: noPs }))).toBe(alive);
     }
+  });
+  it("avoids ps for Linux text and non-Linux proc identities", () => {
+    const noPs = () => { throw new Error("unexpected ps"); };
     expect(lockHolderAlive(info(utc), io({ platform: "linux", ps: noPs, psUtc: noPs }))).toBe(true);
     expect(lockHolderAlive(info("proc:55"), io({ ps: noPs, psUtc: noPs }))).toBe(true);
   });

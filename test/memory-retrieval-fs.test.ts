@@ -157,11 +157,12 @@ describe("procFdAnchoringAvailable / fail-closed", () => {
     }
   });
 
-  it("does not claim support when /proc/self/fd is missing (darwin twin)", () => {
-    if (onLinux && fs.existsSync("/proc/self/fd")) {
-      expect(procFdAnchoringAvailable()).toBe(true);
-      return;
-    }
+  const hasLinuxProcFd = onLinux && fs.existsSync("/proc/self/fd");
+  it.skipIf(!hasLinuxProcFd)("[linux-only] detects native /proc/self/fd anchoring", () => {
+    expect(procFdAnchoringAvailable()).toBe(true);
+  });
+
+  it.skipIf(hasLinuxProcFd)("does not claim support when /proc/self/fd is missing (darwin twin)", () => {
     expect(procFdAnchoringAvailable()).toBe(false);
     const dir = tmp();
     try {
@@ -224,7 +225,7 @@ describe("retrieval-never-reads-outside-roots", () => {
     runOutsideRootsCase("hook");
   });
 
-  it.skipIf(!onLinux)("retrieval-never-reads-outside-roots (linux real-fd)", () => {
+  it.skipIf(!onLinux)("[linux-only] retrieval-never-reads-outside-roots (linux real-fd)", () => {
     setMemoryRetrievalFsForTest(undefined);
     const dir = tmp();
     const outside = tmp();
@@ -574,43 +575,45 @@ describe("scan limits and exclusions", () => {
 });
 
 describe("fd cleanup", () => {
-  it.skipIf(isRoot)("does not leak descriptors when a deep leaf or directory open fails", () => {
-    const runLeakCase = (label: string): void => {
-      const dir = tmp();
-      try {
-        const deep = path.join(dir, "a", "b", "c", "d");
-        fs.mkdirSync(deep, { recursive: true });
-        fs.writeFileSync(path.join(dir, "MEMORY.md"), "");
-        for (let i = 1; i <= 20; i++) {
-          const f = path.join(deep, `x${i}.md`);
-          fs.writeFileSync(f, `body ${i}\n`);
-          fs.chmodSync(f, 0o000);
-        }
-        const before = countOpenFds();
-        const snap = snapshotMemoryRoots([rootOf("task", dir)]);
-        const after = countOpenFds();
-        expect(after).toBe(before);
-        expect(snap.skips.io).toBe(20);
-        expect(snap.files).toEqual([]);
-      } finally {
-        // Restore mode so rmSync can delete.
-        const deep = path.join(dir, "a", "b", "c", "d");
-        for (let i = 1; i <= 20; i++) {
-          try {
-            fs.chmodSync(path.join(deep, `x${i}.md`), 0o644);
-          } catch {
-            /* ignore */
-          }
-        }
-        fs.rmSync(dir, { recursive: true, force: true });
+  const runLeakCase = (label: string): void => {
+    const dir = tmp();
+    try {
+      const deep = path.join(dir, "a", "b", "c", "d");
+      fs.mkdirSync(deep, { recursive: true });
+      fs.writeFileSync(path.join(dir, "MEMORY.md"), "");
+      for (let i = 1; i <= 20; i++) {
+        const f = path.join(deep, `x${i}.md`);
+        fs.writeFileSync(f, `body ${i}\n`);
+        fs.chmodSync(f, 0o000);
       }
-      void label;
-    };
+      const before = countOpenFds();
+      const snap = snapshotMemoryRoots([rootOf("task", dir)]);
+      const after = countOpenFds();
+      expect(after).toBe(before);
+      expect(snap.skips.io).toBe(20);
+      expect(snap.files).toEqual([]);
+    } finally {
+      // Restore mode so rmSync can delete.
+      const deep = path.join(dir, "a", "b", "c", "d");
+      for (let i = 1; i <= 20; i++) {
+        try {
+          fs.chmodSync(path.join(deep, `x${i}.md`), 0o644);
+        } catch {
+          /* ignore */
+        }
+      }
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+    void label;
+  };
 
+  it.skipIf(isRoot)("does not leak descriptors when a deep leaf or directory open fails", () => {
     // test backend branch
     enableTestWalker();
     runLeakCase("test-backend");
+  });
 
+  it.skipIf(isRoot)("[linux-only] closes proc-fd descriptors after failed opens", () => {
     // linux branch (real on Linux; emulated /proc/self/fd on Darwin)
     if (onLinux) {
       setMemoryRetrievalFsForTest(undefined);
