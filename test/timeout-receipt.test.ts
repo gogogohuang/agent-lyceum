@@ -1,3 +1,7 @@
+import { readdirSync } from "node:fs";
+import { RouteJournal } from "../src/message-store.js";
+import { checkRecovery } from "../src/recovery.js";
+import { recoverRunMail, setFaultHook } from "../src/message-store.js";
 import { createHash } from "node:crypto";
 import { digestOf as evidenceDigest } from "../src/review-evidence.js";
 import { briefOf, digestOf } from "../src/format.js";
@@ -401,4 +405,218 @@ it("AC55.4 requires the original verification commands and independent review fo
   } finally {
     f.cleanup();
   }
+});
+
+it.each([["clean retry", false], ["parked partial", true], ["tampered request", true], ["tampered journal", false]] as const)(
+  "AC55.4 crash between deliverOnce and commitClaim keeps changes and never duplicates mail (%s)", (_name, partial) => {
+    const f = retryFixture("", partial);
+    const realDelivered = RouteJournal.prototype.delivered;
+    const spy = vi.spyOn(RouteJournal.prototype, "delivered");
+    try {
+      const head = f.run.result_branch!.head;
+      const receipt = partial ? head + ":" + hash(draft) : head;
+      const source = "local-timeout:r:" + f.retry.id + "-a1:" + receipt;
+      const dir = String(checkRecovery(f.runDir, f.run).find(e => e.source === "input")!.data.cwd);
+      const claimsDir = join(f.runDir, "mail", "claims");
+      const claims = readdirSync(claimsDir).sort();
+      const failed = readFileSync(f.path + ".json", "utf8");
+      const state = JSON.stringify(f.run);
+
+      // One shot: the delivery becomes durable, then the process "dies" before the original is claimed.
+      spy.mockImplementationOnce(function (this: RouteJournal, src: string, to: string) {
+        realDelivered.call(this, src, to);
+        throw new Error("simulated crash after delivery");
+      });
+
+      function verifyRetained() {
+        expect(git(dir, "rev-parse", "HEAD")).toBe(head);
+        expect(git(dir, "status", "--porcelain")).toBe("");
+        expect(readFileSync(join(dir, "local"), "utf8")).toBe("result");
+        expect(readFileSync(f.path + ".json", "utf8")).toBe(failed);
+        expect(JSON.stringify(f.run)).toBe(state);
+        if (partial) expect(readFileSync(join(f.box, "result.md"), "utf8")).toBe(draft);
+        // No new claim, and nothing was committed.
+        expect(readdirSync(claimsDir).sort()).toEqual(claims);
+        for (const c of [f.first, f.retry]) expect(loadClaim(f.runDir, c.id).status).toBe("abandoned");
+
+        const queue = f.queue();
+        expect(queue).toHaveLength(2);
+        expect(queue.filter(m => m.meta.id === f.original.meta.id)).toHaveLength(1);
+        const requests = queue.filter(m => m.body.includes("Do not replay"));
+        expect(requests).toHaveLength(1);
+        const entry = new RouteJournal(f.runDir).get(source, f.project.lead);
+        expect(entry).toMatchObject({ delivered: true, msg_id: requests[0]!.meta.id });
+        return queue.map(m => m.meta.id).sort();
+      }
+
+      expect(() => f.check(receipt)).toThrow("simulated crash after delivery");
+      expect(spy).toHaveBeenCalledTimes(1);
+      const unread = verifyRetained();
+      if (_name.startsWith("tampered")) {
+        const target = _name === "tampered request" ? f.queue().find(m => m.meta.id !== f.original.meta.id)!.file : join(f.runDir,"mail","journal.jsonl");
+        writeFileSync(target, readFileSync(target, "utf8") + "CHANGED");
+        expect(() => f.check(receipt)).toThrow();
+        expect(f.queue().some(m=>m.meta.id===f.original.meta.id)).toBe(true);
+        expect(git(dir, "rev-parse", "HEAD")).toBe(head);
+        expect(spy).toHaveBeenCalledTimes(1);
+        return;
+      }
+
+      f.check(receipt);
+      expect(f.queue().map(m => m.meta.id)).toEqual(unread.filter(id => id !== f.original.meta.id));
+      expect(() => f.check(receipt)).toThrow();
+      expect(f.queue()).toHaveLength(1);
+      expect(git(dir,"rev-parse","HEAD")).toBe(head);
+      expect(spy).toHaveBeenCalledTimes(1);
+    } finally {
+      spy.mockRestore();
+      f.cleanup();
+    }
+  },
+);
+
+function crashedAfterDelivery(partial: boolean) {
+  const f = retryFixture("", partial);
+  try {
+    const head = f.run.result_branch!.head;
+    const receipt = partial ? head + ":" + hash(draft) : head;
+    setFaultHook(step => {
+      if (step === "route:delivered") throw new Error("simulated crash");
+    });
+    expect(() => f.check(receipt)).toThrow("simulated crash");
+    expect(f.queue()).toHaveLength(2);
+    return { ...f, receipt };
+  } catch (error) {
+    f.cleanup();
+    throw error;
+  } finally {
+    setFaultHook(undefined);
+  }
+}
+
+it.each([["clean retry", false], ["parked partial", true]] as const)(
+  "AC55.4 rejects a duplicate key in the delivered journal record (%s)", (_name, partial) => {
+    const f = crashedAfterDelivery(partial);
+    try {
+      const journal = join(f.runDir, "mail", "journal.jsonl");
+      const raw = readFileSync(journal, "utf8");
+      const tampered = raw.replace('"t":"delivered"', '"t":"intent","t":"delivered"');
+      expect(tampered).not.toBe(raw);
+      const unread = f.queue().map(m => m.meta.id);
+      writeFileSync(journal, tampered);
+      expect(() => f.check(f.receipt)).toThrow(/changed verification request/);
+      expect(f.queue().map(m => m.meta.id)).toEqual(unread);
+      expect(readFileSync(journal, "utf8")).toBe(tampered);
+
+      // The untouched journal must still be recoverable.
+      writeFileSync(journal, raw);
+      f.check(f.receipt);
+      expect(f.queue().map(m => m.meta.id)).toEqual(unread.filter(id => id !== f.original.meta.id));
+    } finally {
+      f.cleanup();
+    }
+  },
+);
+
+it.each([
+  ["clean retry, claimed", false, false], ["clean retry, abandoned by recovery", false, true],
+  ["parked partial, claimed", true, false], ["parked partial, abandoned by recovery", true, true],
+] as const)("AC55.4 resumes after a crash between claimMessages and commitClaim (%s)", (_name, partial, recovered) => {
+  const f = crashedAfterDelivery(partial);
+  try {
+    const unread = f.queue();
+    const ids = unread.map(m => m.meta.id);
+    const original = unread.find(m => m.meta.id === f.original.meta.id)!;
+    const request = unread.find(m => m.meta.id !== f.original.meta.id)!;
+    // Same durable state as dying right after the final claimMessages call.
+    const retirement = claimMessages(f.runDir, f.project.lead, [original]);
+    if (recovered) expect(recoverRunMail(f.runDir).abandoned.map(c => c.id)).toEqual([retirement.id]);
+    const claimsDir = join(f.runDir, "mail", "claims");
+    const claims = readdirSync(claimsDir).sort();
+    const file = join(claimsDir, retirement.id + ".json");
+    const raw = readFileSync(file, "utf8");
+    const change = (fields: object) => JSON.stringify({ ...JSON.parse(raw), ...fields }, null, 2);
+
+    // Changed or ambiguous claims must stay rejected.
+    for (const bad of [
+      change({ message_ids: [request.meta.id] }), change({ files: [request.file] }),
+      change({ agent: "other" }), change({ status: "output_ready" }), change({ read_only: true }),
+      raw.replace('"status":', '"status": "committed",\n  "status":'),
+    ]) {
+      expect(bad).not.toBe(raw);
+      writeFileSync(file, bad);
+      expect(() => f.check(f.receipt)).toThrow();
+      expect(f.queue().map(m => m.meta.id)).toEqual(ids);
+    }
+    writeFileSync(file, raw);
+    const extra = claimMessages(f.runDir, f.project.lead, [original]);
+    expect(() => f.check(f.receipt)).toThrow();
+    expect(f.queue().map(m => m.meta.id)).toEqual(ids);
+    rmSync(join(claimsDir, extra.id + ".json"));
+
+    f.check(f.receipt);
+    expect(f.queue().map(m => m.meta.id)).toEqual([request.meta.id]);
+    // The persisted claim is reused, not joined by another one.
+    expect(readdirSync(claimsDir).sort()).toEqual(claims);
+    expect(loadClaim(f.runDir, retirement.id).status).toBe("committed");
+    for (const c of [f.first, f.retry]) expect(loadClaim(f.runDir, c.id).status).toBe("abandoned");
+    expect(() => f.check(f.receipt)).toThrow();
+    expect(f.queue().map(m => m.meta.id)).toEqual([request.meta.id]);
+  } finally {
+    f.cleanup();
+  }
+});
+
+it.each([["clean retry", false], ["parked partial", true]] as const)(
+  "AC55.4 still rejects an extra claim without a delivered verification request (%s)", (_name, partial) => {
+    const f = retryFixture("", partial);
+    try {
+      const receipt = f.run.result_branch!.head + (partial ? ":" + hash(draft) : "");
+      claimMessages(f.runDir, f.project.lead, [f.original]);
+      expect(() => f.check(receipt)).toThrow(/Unexpected retry mail/);
+      expect(f.queue().map(m => m.meta.id)).toEqual([f.original.meta.id]);
+    } finally {
+      f.cleanup();
+    }
+  },
+);
+
+
+it.each([false, true])("AC55.4 rejects non-writer retirement IDs without consuming the task (partial=%s)", partial => {
+  const f = crashedAfterDelivery(partial);
+  try {
+    const ids = f.queue().map(m => m.meta.id);
+    const retirement = claimMessages(f.runDir, f.project.lead, [f.original]);
+    const dir = join(f.runDir, "mail", "claims");
+    const file = join(dir, retirement.id + ".json");
+    const raw = readFileSync(file, "utf8");
+    for (const id of [null, 123, true, [retirement.id], "bad", "ab-other-abcdef", "ab-" + f.project.lead + "-abcdefg"]) {
+      const target = join(dir, String(id) + ".json");
+      if (file !== target) renameSync(file, target);
+      writeFileSync(target, JSON.stringify({ ...JSON.parse(raw), id }, null, 2));
+      expect(() => f.check(f.receipt)).toThrow();
+      expect(f.queue().map(m => m.meta.id)).toEqual(ids);
+      if (file !== target) renameSync(target, file);
+    }
+    writeFileSync(file, raw);
+    f.check(f.receipt);
+    expect(loadClaim(f.runDir, retirement.id).status).toBe("committed");
+  } finally {
+    f.cleanup();
+  }
+});
+
+it.each([false,true])("AC55.4 refuses contradictory claim on restart (%s)", partial=>{
+ const f=crashedAfterDelivery(partial);
+ try{
+  const c=claimMessages(f.runDir,f.project.lead,[f.original]);
+  const file=join(f.runDir,"mail","claims",c.id+".json");
+  const original=readFileSync(file,"utf8");
+  const bad=original.replace('"status": "claimed"', '"status": "committed", "status": "claimed"');
+  expect(bad).not.toBe(original);
+  writeFileSync(file,bad);
+  expect(() => recoverRunMail(f.runDir)).toThrow(/Invalid recovery claim/);
+  expect(readFileSync(file, "utf8")).toBe(bad);
+  expect(f.queue().some(m=>m.meta.id===f.original.meta.id)).toBe(true);
+ }finally {f.cleanup()}
 });

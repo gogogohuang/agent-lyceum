@@ -454,8 +454,31 @@ export interface RecoveryReport {
   interrupted: { attempt: AttemptRecord; parked: string[] }[];
 }
 
+function recoveryClaims(runDir: string): ClaimRecord[] {
+  const dir = path.join(mailDir(runDir), "claims");
+  if (!fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir).filter(name => name.endsWith(".json")).sort().map(name => {
+    const file = path.join(dir, name);
+    const invalid = new Error("Invalid recovery claim. Preserve evidence and do not replay.");
+    if (fs.lstatSync(file).nlink !== 1) throw invalid;
+    const raw = readRegularFileNoFollow(file);
+    if (!raw) throw invalid;
+    let c: ClaimRecord;
+    try {
+      c = JSON.parse(raw.toString("utf8")) as ClaimRecord;
+    } catch {
+      throw invalid;
+    }
+    // Check saveClaim's original encoding before any recovery write can erase duplicate fields.
+    if (!c || typeof c.id !== "string" || name !== c.id + ".json" ||
+        !raw.equals(Buffer.from(JSON.stringify(c, null, 2)))) throw invalid;
+    return c;
+  });
+}
+
 /** Bring a run's claims back to a consistent state. Call before waking anyone on resume. */
 export function recoverRunMail(runDir: string, opts: { outboxOf?: (agent: string) => string } = {}): RecoveryReport {
+  const claims = recoveryClaims(runDir);
   const report: RecoveryReport = { finalized: [], abandoned: [], ready: [], interrupted: [] };
   for (const a of listAttempts(runDir)) {
     if (a.status !== "started") continue;
@@ -463,15 +486,7 @@ export function recoverRunMail(runDir: string, opts: { outboxOf?: (agent: string
     const done = finishAttempt(runDir, a.id, "failed", { error: "interrupted", parked });
     report.interrupted.push({ attempt: done, parked });
   }
-  const dir = path.join(mailDir(runDir), "claims");
-  if (!fs.existsSync(dir)) return report;
-  for (const name of fs.readdirSync(dir).filter((f) => f.endsWith(".json")).sort()) {
-    let c: ClaimRecord;
-    try {
-      c = JSON.parse(fs.readFileSync(path.join(dir, name), "utf8")) as ClaimRecord;
-    } catch {
-      continue;
-    }
+  for (const c of claims) {
     if (c.status === "committed") {
       let moved = false;
       for (const f of c.files) moved = moveToRead(f) || moved;
