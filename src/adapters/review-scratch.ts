@@ -1,0 +1,86 @@
+import fs from "node:fs";
+import path from "node:path";
+import { createHash } from "node:crypto";
+import { assertRealChain, readRegularFileNoFollow } from "../fs-util.js";
+import { canonicalPath, isInside } from "../paths.js";
+import type { WakeInput } from "./types.js";
+
+// An explicit launcher grant for one exact Data project, role and immutable
+// task. Never interpret prose, a prior Run or the agent's response as consent.
+export const reviewScope = (root: string, agent: string, task: Buffer) =>
+  createHash("sha256").update(JSON.stringify([root, agent])).update(task).digest("hex");
+
+function gone(pid: number) {
+  try { process.kill(pid, 0); return false; }
+  catch (e) { return (e as NodeJS.ErrnoException).code === "ESRCH"; }
+}
+
+function identity(dir: string) {
+  const st = fs.lstatSync(dir, { bigint: true });
+  if (!st.isDirectory() || fs.realpathSync(dir) !== dir) throw Error("Invalid scratch directory");
+  return [st.dev, st.ino, st.birthtimeNs].join("-");
+}
+
+// The ownership receipt is outside the child's writable directory. Never
+// infer ownership from a filename, age, or a stale parent PID alone.
+function reap(root: string) {
+  for (const file of fs.readdirSync(root)) {
+    if (!/^attempt-[a-zA-Z0-9]{6}\.owner$/.test(file)) continue;
+    const marker = path.join(root, file);
+    const dir = marker.slice(0, -6);
+    try {
+      const bytes = readRegularFileNoFollow(marker);
+      if (!bytes || bytes.length > 512) continue;
+      const rec = JSON.parse(bytes.toString());
+      if (rec.dir !== path.basename(dir) || rec.id !== identity(dir) ||
+          ![rec.parent, rec.group].every(p => Number.isSafeInteger(p) && p > 1) ||
+          !gone(rec.parent) || !gone(-rec.group)) continue;
+      fs.rmSync(dir, { recursive: true });
+      fs.unlinkSync(marker);
+    } catch { /* Unknown, moved or already cleaned. Preserve ambiguous evidence. */ }
+  }
+}
+
+export function reviewScratch(input: WakeInput) {
+  const { project, agent, policy } = input;
+  const run = project.run;
+  const grant = process.env.LYCEUM_REVIEW_SCRATCH_SCOPE;
+  if (!grant || !policy || project.solo || input.isolated || input.classifyOnly ||
+      agent.name === project.lead || run?.layout !== "run" ||
+      !["codex","claude-code"].includes(agent.runtime ?? "")) return;
+  const root = project.paths.root;
+  if (root !== path.join(project.home, "projects", project.name) ||
+      run.dir !== path.join(root, "runs", run.id) ||
+      input.workDir !== path.join(run.dir, "agents", agent.name)) throw Error("Invalid review scope");
+  assertRealChain(project.home, run.dir);
+  const task = readRegularFileNoFollow(path.join(run.dir, "task.md"));
+  if (!task || !grant.split(",").includes(reviewScope(root, agent.name, task))) return;
+  const key = createHash("sha256").update(JSON.stringify([reviewScope(root, agent.name, task),run.id,agent.name])).digest("hex");
+  const parent = path.join(root, "review-scratch", key);
+  assertRealChain(project.home, parent);
+  const forbidden = [project.dir, project.paths.runs, ...Object.values(project.workspaces ?? {}).map(ws => ws.root),
+    ...policy.deny, ...policy.readDirs];
+  if (forbidden.some(d => isInside(canonicalPath(d), canonicalPath(parent)))) throw Error("Review scratch denied");
+  fs.mkdirSync(parent, { recursive: true, mode: 0o700 });
+  assertRealChain(project.home, parent);
+  const base = fs.realpathSync(parent);
+  reap(base);
+  const dir = fs.mkdtempSync(path.join(base, "attempt-"));
+  const id = identity(dir);
+  const marker = dir + ".owner";
+  let marked = false;
+  return {
+    dir,
+    started(group: number) {
+      try {
+        fs.writeFileSync(marker, JSON.stringify({ dir: path.basename(dir), id, parent: process.pid, group }), { flag: "wx", mode: 0o600 });
+        marked = true;
+      } catch { /* Missing receipt prevents automatic reclamation after a crash. */ }
+    },
+    close() {
+      if (identity(dir) !== id) throw Error("Review scratch was replaced");
+      fs.rmSync(dir, { recursive: true });
+      if (marked) fs.unlinkSync(marker);
+    },
+  };
+}

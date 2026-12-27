@@ -8,6 +8,7 @@ export const TAIL_BYTES = 64 * 1024;
 export const MAX_LINE_BYTES = 16 * 1024 * 1024;
 
 export interface RunnerOptions {
+  onStarted?: (pid: number) => void;
   /** Seconds before the process tree is stopped; exactly 0 = no time limit (only `signal` stops it). */
   timeoutSec: number;
   signal?: AbortSignal;
@@ -164,7 +165,7 @@ export function runInvocation(inv: Invocation, opts: RunnerOptions): Promise<Wak
   return new Promise((resolve) => {
     if (opts.logDir !== null) fs.mkdirSync(opts.logDir, { recursive: true });
     const child = spawn(inv.cmd, inv.args, { cwd: inv.cwd, env: inv.env, stdio: ["pipe", "pipe", "pipe"], detached: process.platform !== "win32" });
-    if (child.pid !== undefined) register(child.pid);
+    if (child.pid !== undefined) { register(child.pid); opts.onStarted?.(child.pid); }
     const stdoutTail = new Tail();
     const stderrTail = new Tail();
     const parser: StreamParser | undefined = inv.stream?.();

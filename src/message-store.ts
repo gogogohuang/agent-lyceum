@@ -393,6 +393,8 @@ export interface AttemptRecord {
   timeout_pending?: true;
   /** Outbox files set aside because this attempt did not succeed. */
   parked?: string[];
+  /** Already on disk before recovery. Keep this provenance alongside the complete inventory. */
+  already_parked?: string[];
 }
 
 const attemptFile = (runDir: string, id: string) => path.join(mailDir(runDir), "attempts", `${id}.json`);
@@ -458,7 +460,7 @@ export function markTimeoutPending(runDir: string, attempt: AttemptRecord): void
   saveAttempt(runDir, { ...attempt, timeout_pending: true });
 }
 
-export function finishAttempt(runDir: string, attemptId: string, status: Exclude<AttemptStatus, "started">, extra: { error?: string; parked?: string[] } = {}): AttemptRecord {
+export function finishAttempt(runDir: string, attemptId: string, status: Exclude<AttemptStatus, "started">, extra: { error?: string; parked?: string[]; already_parked?: string[] } = {}): AttemptRecord {
   const rec = { ...loadAttempt(runDir, attemptId), status, finished_at: new Date().toISOString(), ...extra };
   if (status !== "failed") delete rec.timeout_pending;
   saveAttempt(runDir, rec);
@@ -547,6 +549,10 @@ function attemptIdentity(value: unknown, name: string): value is AttemptRecord {
 export function validMailAttempt(value: unknown, name: string): value is AttemptRecord {
   if (!attemptIdentity(value, name) || !writerInstant(value.started_at)) return false;
   if ("timeout_pending" in value && value.timeout_pending !== true) return false;
+  if ("already_parked" in value && (value.status !== "failed" || value.error !== "interrupted" ||
+      !Array.isArray(value.parked) || !Array.isArray(value.already_parked) ||
+      new Set(value.already_parked).size !== value.already_parked.length ||
+      !value.already_parked.every(file => typeof file === "string" && value.parked!.includes(file)))) return false;
   if (value.status === "started") {
     return !("finished_at" in value || "error" in value || "parked" in value);
   }
@@ -624,7 +630,7 @@ export function recoverRunMail(runDir: string, opts: { outboxOf?: (agent: string
   });
   for (const { a, outbox, existing } of plans) {
     const parked = outbox === undefined ? existing : parkOutbox(runDir, outbox, a.id);
-    const done = finishAttempt(runDir, a.id, "failed", { error: "interrupted", parked });
+    const done = finishAttempt(runDir, a.id, "failed", { error: "interrupted", parked, ...(existing.length ? { already_parked: existing } : {}) });
     report.interrupted.push({ attempt: done, parked });
   }
   for (const c of claims) {

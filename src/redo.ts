@@ -17,6 +17,7 @@ export interface PriorAttempt {
   at: number;
   /** Files the record says were set aside; absent when the record is unreadable. */
   parked?: string[];
+  alreadyParked?: string[];
 }
 
 /** Something left out; `path` is relative to the run folder. */
@@ -150,7 +151,7 @@ export function priorFailedAttempts(runDir: string, agent: string, messageIds: s
     recorded.add(base);
     if (rec.status !== "failed" || rec.agent !== agent || rec.id === exclude) continue;
     const t = [rec.finished_at, rec.started_at].map((s) => (s ? Date.parse(s) : NaN)).find((x) => Number.isFinite(x));
-    found.push({ id: rec.id, claimId: rec.claim_id, n: rec.n, error: rec.error ?? "unknown error", at: t ?? dirMtime(path.join(dir, rec.id)), parked: Array.isArray(rec.parked) ? rec.parked.filter((x) => typeof x === "string") : undefined });
+    found.push({ id: rec.id, ...(Array.isArray(rec.already_parked) ? { alreadyParked: rec.already_parked } : {}), claimId: rec.claim_id, n: rec.n, error: rec.error ?? "unknown error", at: t ?? dirMtime(path.join(dir, rec.id)), parked: Array.isArray(rec.parked) ? rec.parked.filter((x) => typeof x === "string") : undefined });
   }
   for (const name of names.filter((x) => !x.endsWith(".json") && !recorded.has(x))) {
     const m = /^(.+)-a([1-9]\d*)$/.exec(name);
@@ -220,7 +221,7 @@ export function collectDrafts(runDir: string, prior: PriorAttempt[], budget = DR
       candidates.push({ attempt: a, rel: file, name: e.name });
     }
     if (a.parked) {
-      const onlyOnDisk = onDisk.filter((x) => !a.parked?.includes(x));
+      const onlyOnDisk = onDisk.filter((x) => !a.parked?.includes(x) || a.alreadyParked?.includes(x));
       const onlyInRecord = a.parked.filter((x) => !onDisk.includes(x));
       if (onlyOnDisk.length || onlyInRecord.length) result.reconciled.push({ attempt: a.id, onlyOnDisk, onlyInRecord });
     }

@@ -27,7 +27,7 @@ function readOnlyWriteDenies(project: ResolvedProject, agent: ResolvedAgent, pol
   const writable = [cwd, ...policy.allowDirs, ...policy.allowFiles].map(canonicalPath);
   const root = project.workspaces?.[agent.name]?.root ?? project.dir;
   // A parent deny also denies a deliberately granted child (e.g. one memory being tidied).
-  return [...policy.readDirs, root].map(canonicalPath).filter((dir) => !writable.some((target) => isInside(dir, target)));
+  return [...policy.readDirs, root, project.dir].map(canonicalPath).filter((dir) => !writable.some((target) => isInside(dir, target)));
 }
 
 /** `override`: a policy that replaces the agent's own; `cwd` is then the (scratch) directory the runtime starts in, in place of the repo. */
@@ -71,14 +71,14 @@ export function buildClaudeSettings(project: ResolvedProject, agent: ResolvedAge
   };
 }
 
-export function buildClaudeInvocation(raw: WakeInput): Invocation {
+export function buildClaudeInvocation(raw: WakeInput, scratch?: string): Invocation {
   const { input, ship } = applyShipToWake(raw);
   input.observePrompt?.(input.systemPrompt, input.userPrompt);
   const { project, agent, workDir } = input;
   fs.mkdirSync(workDir, { recursive: true });
   const settingsFile = path.join(workDir, "claude-settings.json");
   const systemFile = path.join(workDir, "system-prompt.md");
-  const repo = input.policy ? scratchCwd(workDir) : repoDirFor(project, agent.name);
+  const repo = input.policy ? scratch ?? scratchCwd(workDir) : repoDirFor(project, agent.name);
   const scope = input.policy ? { policy: input.policy, cwd: repo } : undefined;
   if (scope) fs.mkdirSync(repo, { recursive: true });
   fs.writeFileSync(settingsFile, JSON.stringify(buildClaudeSettings(project, agent, scope), null, 2));

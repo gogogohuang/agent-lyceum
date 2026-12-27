@@ -1,3 +1,4 @@
+import { reviewScratch } from "./review-scratch.js";
 import { isolatedWake } from "./isolated.js";
 import { resetTime } from "../quota-resume.js";
 import { requireRuntimeAccess } from "../runtime-access.js";
@@ -39,6 +40,8 @@ function sanitizeFailure(input: WakeInput, result: WakeResult, label: string) {
 // reviewer owns its per-wake scratch cwd, never the checkout under review.
 function claudeTemp(input: WakeInput, inv: Invocation): (() => void) | undefined {
   if (inv.cmd !== "claude") return;
+  // Leave coordination and Solo policy overrides unchanged. Neither may allocate a Team reviewer directory.
+  if (input.policy && (input.agent.name === input.project.lead || input.project.solo)) return;
   const workspace = input.project.workspaces?.[input.agent.name];
   if (!input.policy && !workspace) return;
   const root = input.policy ? input.workDir : workspace!.root;
@@ -74,22 +77,32 @@ export const realInvoker: Invoker = async (input) => {
   } catch (e) {
     return { ok: false, text: "", exitCode: null, timedOut: false, error: (e as Error).message, kind: "config" };
   }
+  let scoped: ReturnType<typeof reviewScratch>;
   try {
-    inv = buildInvocation(input);
+    scoped = reviewScratch(input);
+    inv = !scoped ? buildInvocation(input) : input.agent.runtime === "claude-code"
+      ? buildClaudeInvocation(input, scoped.dir) : buildCodexInvocation(input, scoped.dir);
+    if (inv.env) delete inv.env.LYCEUM_REVIEW_SCRATCH_SCOPE;
   } catch (e) {
+    scoped?.close();
     // kind "config" stops at once and is not retried with backoff; the same oversized prompt would fail again.
     if (e instanceof CursorPromptTooLongError) return { ok: false, text: "", exitCode: null, timedOut: false, error: e.message, kind: "config" };
     throw e;
   }
   let cleanup: (() => void) | undefined;
   try {
-    cleanup = claudeTemp(input, inv);
+    if (scoped) {
+      const dir = scoped.dir;
+      inv.env = { ...inv.env, TMPDIR: dir, TEMP: dir, TMP: dir, CLAUDE_CODE_TMPDIR: dir };
+      cleanup = scoped.close;
+    } else cleanup = claudeTemp(input, inv);
   } catch {
     if (inv.transientFile) fs.rmSync(inv.transientFile, { force: true });
     return { ok: false, text: "", exitCode: null, timedOut: false, error: "Cannot prepare Claude temporary directory", kind: "config" };
   }
   const startedAt = Date.now();
   const result = await runInvocation(inv, {
+    onStarted: scoped?.started,
     timeoutSec: input.timeoutSec,
     signal: input.signal,
     logDir: input.logDir ?? path.join(input.workDir, "logs"),

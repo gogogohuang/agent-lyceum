@@ -7,6 +7,7 @@
 //
 // Limit: a stub shows which environment agent-lyceum passes, not what the real CLI does with it. The CLI may choose its
 // own temp directory for sandboxed Bash. This is not evidence of OS read isolation either.
+import { reviewScope, reviewScratch } from "../src/adapters/review-scratch.js";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,17 +17,46 @@ import { realInvoker, runInvocation } from "../src/adapters/index.js";
 import type { WakeInput } from "../src/adapters/types.js";
 import { canonicalPath } from "../src/paths.js";
 import { readOnlyPolicy } from "../src/policy.js";
+import { bindRunProject } from "../src/run-store.js";
 import { git, initGitRepo, makeEnv, registerReviewer, type TestEnv, write } from "./helpers.js";
 
 const CHECKOUT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const AGENT = "cli-reviewer";
 const SENTINEL = "belongs to the operator\n";
 const TEST_TIMEOUT = 30_000;
+const AGENTS = [AGENT, "cli-reviewer-b", "cli-reviewer-c"];
+const TMP_VARS = ["TMPDIR", "TMP", "TEMP", "CLAUDE_CODE_TMPDIR"];
+
+/** A Node process started by the stub: writes one file under each temp variable it inherited. */
+const GRANDCHILD = `
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+const fixture = fs.realpathSync(process.argv[2]);
+const vars = {};
+const wrote = [];
+for (const name of ${JSON.stringify(TMP_VARS)}) {
+  let dir = null;
+  try { dir = fs.realpathSync(process.env[name]); } catch { /* unset or missing */ }
+  vars[name] = dir;
+  // Never write outside the fixture, whatever was inherited.
+  if (dir === null || !dir.startsWith(fixture + path.sep)) continue;
+  const file = path.join(dir, "grandchild-" + name + ".txt");
+  fs.writeFileSync(file, process.argv[3]);
+  wrote.push(file);
+}
+const out = JSON.stringify({ vars, osTmp: fs.realpathSync(os.tmpdir()), wrote });
+process.stdout.write(out);
+`;
 
 /** Acts like the inspector: writes card.txt under $TMPDIR, reads it back, and normally removes it. */
 const STUB = String.raw`
 import fs from "node:fs";
 import path from "node:path";
+
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 
 const root = fs.realpathSync(process.argv[2]);
 const args = process.argv.slice(3);
@@ -68,8 +98,15 @@ if (job.peers) {
 }
 if (job.waitFor) await until(() => fs.existsSync(job.waitFor));
 try { report.seen = fs.readFileSync(report.card, "utf8"); } catch { /* removed by someone else */ }
+if (job.grandchild) {
+  const script = fileURLToPath(new URL("./grandchild.mjs", import.meta.url));
+  report.grandchild = JSON.parse(execFileSync(process.execPath, [script, root, job.key], { encoding: "utf8" }));
+}
 if (!job.leave) fs.rmSync(report.card, { force: true });
 save();
+
+// The report is already saved, so the test can prove the stub started before it was killed.
+if (job.hang) await new Promise((resolve) => setTimeout(resolve, 20000));
 
 process.stdout.write(JSON.stringify({
   type: "result", is_error: !!job.fail, result: job.fail ? "stub failure" : "stub success", session_id: job.key,
@@ -86,6 +123,15 @@ interface Job {
   peers?: number;
   /** Wait for this file before reading the card back. */
   waitFor?: string;
+  /** Start a Node grandchild that writes under every inherited temp variable. */
+  grandchild?: boolean;
+  /** Save the report, then keep running until killed. */
+  hang?: boolean;
+  timeoutSec?: number;
+  /** Defaults to AGENT. */
+  agent?: string;
+  /** Defaults to run-1. */
+  run?: string;
 }
 
 interface Report {
@@ -97,6 +143,7 @@ interface Report {
   card: string | null;
   seen: string | null;
   synced: boolean;
+  grandchild?: { vars: Record<string, string | null>; osTmp: string; wrote: string[] };
 }
 
 let scratch: string | undefined;
@@ -125,23 +172,50 @@ async function withEnv<T>(vars: Record<string, string>, fn: () => T | Promise<T>
 
 /** Run with the stub as `claude` and TMPDIR pointing at the directory no agent was granted. */
 const withStub = <T>(fn: () => Promise<T>) =>
-  withEnv({ TMPDIR: inherited, PATH: [path.join(root, "bin"), "/usr/bin", "/bin"].join(path.delimiter) }, async () => {
+  withEnv({ LYCEUM_REVIEW_SCRATCH_SCOPE: AGENTS.map(name => reviewScope(project.paths.root, name, Buffer.from("test"))).join(","), ...Object.fromEntries(TMP_VARS.map((name) => [name, inherited])), PATH: [path.join(root, "bin"), "/usr/bin", "/bin"].join(path.delimiter) }, async () => {
     const result = await fn();
-    expect(process.env.TMPDIR).toBe(inherited); // the parent's own environment must not be changed
+    // The parent's own environment must not be changed.
+    for (const name of TMP_VARS) expect(process.env[name], name).toBe(inherited);
     return result;
   });
 
 function wakeInput(job: Job, readOnly = true): WakeInput {
-  const agent = project.agents[AGENT]!;
+  const bound = job.run ? runProject(job.run) : project;
+  const agent = bound.agents[job.agent ?? AGENT]!;
   return {
-    project,
+    project: bound,
     agent,
-    ...(readOnly ? { policy: readOnlyPolicy(project, agent) } : {}),
-    workDir: path.join(root, "wakes", job.key),
+    ...(readOnly ? { policy: readOnlyPolicy(bound, agent) } : {}),
+    // Read-only wakes use the real run layout: a workDir outside the protected run would hide a denied scratch.
+    workDir: readOnly ? path.join(bound.run!.dir, "agents", agent.name) : path.join(root, "wakes", job.key),
     systemPrompt: "SYS",
     userPrompt: JSON.stringify(job),
-    timeoutSec: 15,
+    timeoutSec: job.timeoutSec ?? 15,
   };
+}
+
+/** The fixture project bound to a run directory, as a Team run binds it. */
+function runProject(runId: string): WakeInput["project"] {
+  const base = env!.project();
+  const bound = bindRunProject(base, path.join(base.paths.runs, runId), "run");
+  write(path.join(bound.run!.dir, "task.md"), "test");
+  const gitDir = git(worktree, "rev-parse", "--absolute-git-dir");
+  bound.workspaces = Object.fromEntries(AGENTS.map((agent) => [agent, {
+    agent,
+    root: worktree,
+    dir: worktree,
+    gitDir,
+    commonDir: path.join(env!.repo, ".git"),
+    branch: "review",
+  }]));
+  for (const name of AGENTS.slice(1)) delete bound.workspaces![name];
+  return bound;
+}
+
+/** The invoker keeps its own files under runs; leave them out of git status if runs is inside this checkout. */
+function withoutRuns(dir: string): string[] {
+  const runs = project.paths.runs;
+  return inside(dir, runs) ? ["--", ".", `:(exclude)${path.relative(dir, runs)}`] : [];
 }
 
 const reportOf = (key: string): Report => JSON.parse(fs.readFileSync(path.join(root, "reports", `${key}.json`), "utf8"));
@@ -150,7 +224,7 @@ const reportOf = (key: string): Report => JSON.parse(fs.readFileSync(path.join(r
 const gitState = () =>
   JSON.stringify([project.dir, worktree].map((dir) => [
     git(dir, "rev-parse", "HEAD"),
-    git(dir, "status", "--porcelain", "--untracked-files=all", "--ignored"),
+    git(dir, "status", "--porcelain", "--untracked-files=all", "--ignored", ...withoutRuns(dir)),
   ]));
 
 const isAuthorized = (report: Report) => {
@@ -169,6 +243,32 @@ function expectIsolated(report: Report): void {
   expect(report.seen).toBe(report.key);
 }
 
+/** The scratch grant must not be obtained by dropping protection of the run's agents directory or the checkouts. */
+function expectProtected(report: Report, runId = "run-1"): void {
+  const agentsDir = path.join(project.paths.runs, runId, "agents");
+  for (const dir of [agentsDir, project.dir, worktree]) {
+    const covered = report.denyWrite.some((denied) => inside(canonicalPath(denied), canonicalPath(dir)));
+    expect(covered, `denyWrite does not protect ${dir}`).toBe(true);
+  }
+}
+
+/** No directory that grants one call its scratch may contain, equal or sit inside a sibling's grant. */
+function expectDisjointGrants(reports: Report[]): void {
+  for (const own of reports) {
+    const grants = own.allowWrite.map((dir) => canonicalPath(dir)).filter((dir) => inside(dir, own.tmp!));
+    expect(grants.length).toBeGreaterThan(0);
+    for (const sibling of reports) {
+      if (sibling === own) continue;
+      for (const other of sibling.allowWrite.map((dir) => canonicalPath(dir))) {
+        for (const grant of grants) {
+          const overlap = inside(grant, other) || inside(other, grant);
+          expect(overlap, `${own.key} grant ${grant} overlaps ${sibling.key} grant ${other}`).toBe(false);
+        }
+      }
+    }
+  }
+}
+
 function expectNothingOutsideChanged(): void {
   expect(fs.readdirSync(inherited)).toEqual(["card.txt"]);
   expect(fs.readFileSync(path.join(inherited, "card.txt"), "utf8")).toBe(SENTINEL);
@@ -183,23 +283,13 @@ describe.skipIf(process.platform === "win32")("Claude child TMPDIR (#427)", () =
     env = await withEnv({ TMPDIR: dir }, () => makeEnv());
     root = env.root;
     expect(inside(dir, root)).toBe(true);
-    registerReviewer(env, AGENT);
+    for (const name of AGENTS) registerReviewer(env, name);
 
     initGitRepo(env.repo);
     worktree = path.join(root, "worktree");
     git(env.repo, "worktree", "add", "-q", "-b", "review", worktree);
 
-    project = env.project();
-    project.workspaces = {
-      [AGENT]: {
-        agent: AGENT,
-        root: worktree,
-        dir: worktree,
-        gitDir: git(worktree, "rev-parse", "--absolute-git-dir"),
-        commonDir: path.join(env.repo, ".git"),
-        branch: "review",
-      },
-    };
+    project = runProject("run-1");
 
     inherited = path.join(root, "inherited-tmp");
     write(path.join(inherited, "card.txt"), SENTINEL);
@@ -207,6 +297,7 @@ describe.skipIf(process.platform === "win32")("Claude child TMPDIR (#427)", () =
 
     const script = path.join(root, "stub", "claude-stub.mjs");
     write(script, STUB);
+    write(path.join(root, "stub", "grandchild.mjs"), GRANDCHILD);
     const bin = path.join(root, "bin", "claude");
     write(bin, `#!/bin/sh\nexec ${[process.execPath, script, root].map(shellQuote).join(" ")} "$@"\n`);
     fs.chmodSync(bin, 0o755);
@@ -259,6 +350,7 @@ describe.skipIf(process.platform === "win32")("Claude child TMPDIR (#427)", () =
       const result = await withStub(() => realInvoker(wakeInput(job, readOnly)));
 
       expectIsolated(reportOf(job.key));
+      if (readOnly) expectProtected(reportOf(job.key));
       expect(result).toMatchObject({ ok: !fail, exitCode: fail ? 1 : 0, timedOut: false });
       expectNothingOutsideChanged();
     }, TEST_TIMEOUT);
@@ -277,15 +369,162 @@ describe.skipIf(process.platform === "win32")("Claude child TMPDIR (#427)", () =
       expectNothingOutsideChanged();
     }, TEST_TIMEOUT);
 
-    it("keeps parallel calls apart, even when one fails and is cleaned up first", async () => {
+    it("passes only this attempt's scratch to a Codex reviewer and its child", async () => {
+      const script = path.join(root, "stub", "codex-stub.mjs");
+      write(script, `import fs from "node:fs";
+        import { execFileSync } from "node:child_process";
+        const root = fs.realpathSync(process.argv[2]);
+        const cwd = fs.realpathSync(process.cwd());
+        if (!cwd.startsWith(root + "/") || cwd !== process.env.TMPDIR) process.exit(4);
+        for await (const chunk of process.stdin) {}
+        const probe = JSON.parse(execFileSync(process.execPath, [process.argv[3], root, "codex"], { encoding: "utf8" }));
+        fs.writeFileSync(root + "/reports/codex.json", JSON.stringify({ cwd, probe, args: process.argv.slice(4) }));
+      `);
+      const bin = path.join(root, "bin", "codex");
+      write(bin, `#!/bin/sh\nexec ${[process.execPath, script, root, path.join(root, "stub", "grandchild.mjs")].map(shellQuote).join(" ")} "$@"\n`);
+      fs.chmodSync(bin, 0o755);
+      const input = wakeInput({ key: "codex" });
+      const result = await withStub(() => realInvoker({ ...input, agent: { ...input.agent, runtime: "codex" } }));
+      expect(result.ok).toBe(true);
+      const { cwd, probe, args } = JSON.parse(fs.readFileSync(path.join(root, "reports", "codex.json"), "utf8"));
+      expect(inside(path.join(project.paths.root, "review-scratch"), cwd)).toBe(true);
+      expect(args[args.indexOf("-C") + 1]).toBe(cwd);
+      expect(probe.wrote).toHaveLength(4);
+      for (const key of TMP_VARS) expect(probe.vars[key]).toBe(cwd);
+      const grants = JSON.parse(args.find((s: string) => s.startsWith("sandbox_workspace_write.writable_roots=")).split("=")[1]);
+      for (const grant of grants) {
+        for (const protectedPath of [project.dir, worktree, path.join(project.run!.dir, "agents"), path.join(project.run!.dir, "state.json")])
+          expect(inside(grant, protectedPath)).toBe(false);
+      }
+      expect(fs.existsSync(cwd)).toBe(false);
+      expectNothingOutsideChanged();
+    }, TEST_TIMEOUT);
+
+    it("rejects a symlink at the review scratch root before allocation", async () => {
+      const input = wakeInput({ key: "linked" });
+      fs.symlinkSync(inherited, path.join(project.paths.root, "review-scratch"));
+      await withStub(async () => expect(() => reviewScratch(input)).toThrow());
+      expectNothingOutsideChanged();
+    });
+
+    it("cleans after cancellation once the child wrote a card", async () => {
+      const job: Job = { key: "abort", hang: true, leave: true };
+      const controller = new AbortController();
+      const result = await withStub(async () => {
+        const pending = realInvoker({ ...wakeInput(job), signal: controller.signal });
+        const limit = Date.now() + 8000;
+        while (!fs.existsSync(path.join(root, "reports", job.key + ".json")) && Date.now() < limit)
+          await new Promise(resolve => setTimeout(resolve, 20));
+        controller.abort();
+        return pending;
+      });
+      expect(result.cancelled).toBe(true);
+      const report = reportOf(job.key);
+      expectIsolated(report);
+      expect(fs.existsSync(report.tmp!)).toBe(false);
+      expectNothingOutsideChanged();
+    }, TEST_TIMEOUT);
+
+    it("does not reuse a grant when task bytes change", async () => {
+      const input = wakeInput({ key: "changed" });
+      write(path.join(project.run!.dir, "task.md"), "other");
+      await withStub(async () => expect(reviewScratch(input)).toBeUndefined());
+      expectNothingOutsideChanged();
+    });
+
+    it("preserves switched directories, links and unrelated files", async () => {
+      await withStub(async () => {
+        const input = wakeInput({ key: "replaced" });
+        const first = reviewScratch(input)!;
+        fs.renameSync(first.dir, first.dir + "-original");
+        fs.mkdirSync(first.dir);
+        write(path.join(first.dir, "card.txt"), "replacement");
+        expect(first.close).toThrow();
+        expect(fs.readFileSync(path.join(first.dir,"card.txt"),"utf8")).toBe("replacement");
+        const second = reviewScratch(input)!;
+        fs.renameSync(second.dir, second.dir + "-original");
+        fs.symlinkSync(inherited, second.dir);
+        expect(second.close).toThrow();
+      });
+      expectNothingOutsideChanged();
+    });
+
+    it("only reclaims a matching orphan after the owner and process group have gone", async () => {
+      await withStub(async () => {
+        const input = wakeInput({ key: "restart" });
+        const live = reviewScratch(input)!;
+        const orphan = reviewScratch(input)!;
+        const ambiguous = reviewScratch(input)!;
+        for (const item of [live, orphan, ambiguous]) {
+          item.started(2147483646);
+          write(path.join(item.dir, "card.txt"), "test");
+        }
+        for (const item of [orphan, ambiguous]) {
+          const marker = item.dir + ".owner";
+          const record = JSON.parse(fs.readFileSync(marker, "utf8"));
+          record.parent = 2147483646;
+          if (item === ambiguous) record.id = "mismatch";
+          write(marker, JSON.stringify(record));
+        }
+        const next = reviewScratch(input)!;
+        expect(fs.existsSync(orphan.dir)).toBe(false);
+        expect(fs.existsSync(ambiguous.dir)).toBe(true);
+        expect(fs.existsSync(live.dir)).toBe(true);
+        next.close();
+        live.close();
+      });
+      expectNothingOutsideChanged();
+    });
+
+    it("removes scratch files when a started child is killed by the timeout", async () => {
+      const job: Job = { key: "timed-out", leave: true, hang: true, timeoutSec: 3 };
+      const result = await withStub(() => realInvoker(wakeInput(job)));
+
+      // The report exists only if the stub started and wrote its card before the kill.
+      const report = reportOf(job.key);
+      expectIsolated(report);
+      expectProtected(report);
+      expect(result).toMatchObject({ ok: false, timedOut: true });
+      expect(fs.existsSync(report.card!)).toBe(false);
+      expectNothingOutsideChanged();
+    }, TEST_TIMEOUT);
+
+    it("passes every temp variable to a Node grandchild, which writes only to the granted scratch", async () => {
+      const job: Job = { key: "grandchild", grandchild: true, leave: true };
+      const result = await withStub(() => realInvoker(wakeInput(job)));
+
+      const report = reportOf(job.key);
+      expectIsolated(report);
+      expectProtected(report);
+      expect(result).toMatchObject({ ok: true, exitCode: 0 });
+      const { vars, osTmp, wrote } = report.grandchild!;
+      expect(osTmp).toBe(report.tmp);
+      for (const name of TMP_VARS) {
+        const tmp = vars[name] ?? null;
+        expect(tmp, `${name} is unset or missing`).not.toBeNull();
+        expect(isAuthorized({ ...report, tmp }), `${name} is not writable under the sandbox settings: ${tmp}`).toBe(true);
+      }
+      expect(wrote).toHaveLength(TMP_VARS.length);
+      for (const file of wrote) {
+        expect(isAuthorized({ ...report, tmp: file }), `written outside the grant: ${file}`).toBe(true);
+        expect(fs.existsSync(file), `left behind: ${file}`).toBe(false);
+      }
+      expectNothingOutsideChanged();
+    }, TEST_TIMEOUT);
+
+    it.each<{ layout: string; place: (index: number) => Partial<Job> }>([
+      { layout: "sibling agents in one run", place: (index) => ({ agent: AGENTS[index]! }) },
+      { layout: "one agent in separate runs", place: (index) => ({ run: `run-${index + 1}` }) },
+    ])("keeps parallel calls apart for $layout, even when one fails and is cleaned up first", async ({ place }) => {
       const release = path.join(root, "release");
       const jobs: Job[] = [
-        { key: "fails-first", fail: true, peers: 3 },
-        { key: "survivor-a", peers: 3, waitFor: release },
-        { key: "survivor-b", peers: 3, waitFor: release },
+        { key: "fails-first", fail: true, peers: 3, ...place(0) },
+        { key: "survivor-a", peers: 3, waitFor: release, ...place(1) },
+        { key: "survivor-b", peers: 3, waitFor: release, ...place(2) },
       ];
+      const inputs = jobs.map(job => wakeInput(job));
       const results = await withStub(async () => {
-        const calls = jobs.map((job) => realInvoker(wakeInput(job)));
+        const calls = inputs.map(input => realInvoker(input));
         // The survivors read their cards back only after the failed call has fully settled.
         const releaseSurvivors = calls[0]!.finally(() => fs.writeFileSync(release, ""));
         const [settled] = await Promise.all([Promise.all(calls), releaseSurvivors]);
@@ -294,6 +533,8 @@ describe.skipIf(process.platform === "win32")("Claude child TMPDIR (#427)", () =
 
       const reports = jobs.map((job) => reportOf(job.key));
       for (const report of reports) expectIsolated(report);
+      for (const [index, report] of reports.entries()) expectProtected(report, jobs[index]!.run);
+      expectDisjointGrants(reports);
       expect(new Set(reports.map((report) => report.tmp)).size).toBe(jobs.length);
       expect(results.map((result) => result.ok)).toEqual([false, true, true]);
       expect(results.map((result) => result.exitCode)).toEqual([1, 0, 0]);

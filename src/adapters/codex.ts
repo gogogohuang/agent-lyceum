@@ -172,11 +172,11 @@ function lookupEvent(line: string): LookupEvent | undefined {
 /** Codex has one `web_search` setting: `cached` answers from an index, `live` browses. */
 const CODEX_WEB_SEARCH = { none: "disabled", search: "cached", fetch: "live" } as const;
 
-export function buildCodexInvocation(raw: WakeInput): Invocation {
+export function buildCodexInvocation(raw: WakeInput, scratch?: string): Invocation {
   const { input } = applyShipToWake(raw);
   input.observePrompt?.(input.systemPrompt, input.userPrompt);
   const { project, agent, workDir } = input;
-  const repo = input.policy ? scratchCwd(workDir) : repoDirFor(project, agent.name);
+  const repo = input.policy ? scratch ?? scratchCwd(workDir) : repoDirFor(project, agent.name);
   fs.mkdirSync(workDir, { recursive: true });
   if (input.policy) fs.mkdirSync(repo, { recursive: true });
   const lastFile = path.join(workDir, "codex-last-message.txt");
