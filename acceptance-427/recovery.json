@@ -3455,5 +3455,1582 @@
     },
     "hashScope": "本地實算 sources 新增附件與新版 monitor、host/recovery 下 inputs.json、labels.json 及六測試檔（另比對 991 Git blob）。npm 日誌、Linux 報告、Vitest 原報告、包、事件及獨審正文雜湊為外層回傳。usage43 依 Team Run、entryonly 依包雜湊關聯 target。",
     "diagnostics": "427-pack-clean-991ba4.json 八組安裝重裝。427-entryonly-991ba4.json 同包五組重裝後指定入口診斷，只到未註冊邊界，不能補首次自然觸發或實機線。"
+  },
+  "intentDelta": {
+    "revision": "86e5f2d",
+    "checks": [
+      {
+        "id": "diff",
+        "command": "git diff --name-only 98429ae..86e5f2d",
+        "result": "核對變更路徑與相關實作。affected 含輸入、授權或證據鏈變動，unchanged 限該案機制。全表仍待獨審、完整回歸及適用的同版實包與四組雙 Host，歷史判定不轉列新版。",
+        "environment": "隔離工作樹 3f21db6 與 86e5f2d 同樹，僅資料與程式核對"
+      },
+      {
+        "id": "matrix",
+        "command": "python3 核對 427-acceptance.json、427-frozen.md 與 recovery.json",
+        "result": "22 ref、125 子案按原序。TIMEOUT 不增加分母。",
+        "environment": "隔離工作樹 3f21db6 與 86e5f2d 同樹，僅資料與程式核對"
+      },
+      {
+        "id": "focus",
+        "command": "pnpm exec vitest run test/intent-blind.test.ts test/intent-lifecycle.test.ts test/intent-review.test.ts",
+        "result": "通過／失敗由 77/4 到 81/0。僅套件合計，離線 invoker 不證實機。",
+        "environment": "交接 5e9af9f5 對應 86e5f2d，Node 22.23.4，離線 Vitest 4.1.12、Vite 8.4.1 代 8.4.2、rolldown 1.3.4、Biome 2.5.15 代 2.6.10"
+      },
+      {
+        "id": "wide",
+        "command": "pnpm exec vitest run test/intent-*.test.ts test/lyceum-skill-*.test.ts test/review-submit.test.ts test/eval-context.test.ts test/skill-assessment.test.ts",
+        "result": "660 過、14 敗、1 跳。lyceum-skill-query 14 案觸發 inside_worker，lyceum-skill-status 無監聽埠。外層待驗，不推定其餘單案結果。",
+        "environment": "交接 5e9af9f5 對應 86e5f2d，Node 22.23.4，離線 Vitest 4.1.12、Vite 8.4.1 代 8.4.2、rolldown 1.3.4、Biome 2.5.15 代 2.6.10"
+      },
+      {
+        "id": "static",
+        "command": "npm run typecheck、改檔 lint、git diff --check",
+        "result": "交接均通過，未涵蓋完整回歸。",
+        "environment": "交接 5e9af9f5 對應 86e5f2d，Node 22.23.4，離線 Vitest 4.1.12、Vite 8.4.1 代 8.4.2、rolldown 1.3.4、Biome 2.5.15 代 2.6.10"
+      },
+      {
+        "id": "timeout",
+        "command": "git diff 98429ae..86e5f2d -- src/run-session.ts src/schema.ts src/round-limit.ts src/recovery-wake.ts",
+        "result": "roundLimit 與 wake_timeout_sec 傳遞仍在，transfer 序列化超過 128 KiB 仍拒絕。原版超限恢復缺口未解。同版實包待核兩項 0、正值停止、取消及恢復驗證。",
+        "environment": "隔離工作樹 3f21db6 與 86e5f2d 同樹，僅資料與程式核對"
+      }
+    ],
+    "rows": [
+      {
+        "index": 53,
+        "ref": "#427 AC53",
+        "cases": [
+          {
+            "id": "#427 AC53.1",
+            "impact": "affected",
+            "basis": "src/run-session.ts 在 claim 與每次 attempt 重解角色、階段、限制並覆核工作樹。",
+            "checks": [
+              "diff",
+              "matrix",
+              "static",
+              "focus"
+            ],
+            "gap": "待對照逐實例輪替原因與新舊 Session。"
+          },
+          {
+            "id": "#427 AC53.2",
+            "impact": "affected",
+            "basis": "src/prompt.ts 新增派工指引及引用，src/run-session.ts 重選 Skill，改變待送輸入。",
+            "checks": [
+              "diff",
+              "matrix",
+              "wide"
+            ],
+            "gap": "待實測低量續用、近限預存與輪替前後預算。"
+          },
+          {
+            "id": "#427 AC53.3",
+            "impact": "affected",
+            "basis": "src/prompt.ts 新增派工指引及引用，src/run-session.ts 重選 Skill，改變待送輸入。",
+            "checks": [
+              "diff",
+              "matrix",
+              "wide"
+            ],
+            "gap": "待實測低量續用、近限預存與輪替前後預算。"
+          },
+          {
+            "id": "#427 AC53.4",
+            "impact": "affected",
+            "basis": "src/run-session.ts 在 claim 與每次 attempt 重解角色、階段、限制並覆核工作樹。",
+            "checks": [
+              "diff",
+              "matrix",
+              "static",
+              "focus"
+            ],
+            "gap": "待對照逐實例輪替原因與新舊 Session。"
+          },
+          {
+            "id": "#427 AC53.5",
+            "impact": "affected",
+            "basis": "src/run-session.ts 按實際 Runtime 重選，src/review-submit.ts 另驗唯讀審查根。",
+            "checks": [
+              "diff",
+              "matrix",
+              "static",
+              "focus"
+            ],
+            "gap": "待查換端、切回與獨審 Session 隔離。"
+          },
+          {
+            "id": "#427 AC53.6",
+            "impact": "unchanged",
+            "basis": "新增階段回執不改缺測估算或壓縮處理。",
+            "checks": [
+              "diff",
+              "matrix"
+            ],
+            "gap": "待驗壓縮後限制與必要資料。"
+          }
+        ]
+      },
+      {
+        "index": 54,
+        "ref": "#427 AC54",
+        "cases": [
+          {
+            "id": "#427 AC54.1",
+            "impact": "unchanged",
+            "basis": "src/intent-session.ts 的來源與 claim 釘選另存，未改 Checkpoint 儲存、進度欄或上限。",
+            "checks": [
+              "diff",
+              "matrix"
+            ],
+            "gap": "待核同版 Checkpoint 保存與重載。"
+          },
+          {
+            "id": "#427 AC54.2",
+            "impact": "unchanged",
+            "basis": "src/intent-session.ts 的來源與 claim 釘選另存，未改 Checkpoint 儲存、進度欄或上限。",
+            "checks": [
+              "diff",
+              "matrix"
+            ],
+            "gap": "待核同版 Checkpoint 保存與重載。"
+          },
+          {
+            "id": "#427 AC54.3",
+            "impact": "affected",
+            "basis": "src/intent-session.ts 依 reopened.review_fix 核歷史、文件摘要與原指紋，普通文字不能取代契約。",
+            "checks": [
+              "diff",
+              "matrix",
+              "static",
+              "focus"
+            ],
+            "gap": "待核實際跨 Session 限制與交接內容。"
+          },
+          {
+            "id": "#427 AC54.4",
+            "impact": "unchanged",
+            "basis": "src/intent-session.ts 的來源與 claim 釘選另存，未改 Checkpoint 儲存、進度欄或上限。",
+            "checks": [
+              "diff",
+              "matrix"
+            ],
+            "gap": "待核同版 Checkpoint 保存與重載。"
+          },
+          {
+            "id": "#427 AC54.5",
+            "impact": "affected",
+            "basis": "src/intent-session.ts check 比對 claim、工作樹與 Git 範圍，src/run-session.ts 再驗文件。",
+            "checks": [
+              "diff",
+              "matrix",
+              "wide"
+            ],
+            "gap": "仍需並行寫入後的版本、衝突與阻擋紀錄。"
+          },
+          {
+            "id": "#427 AC54.6",
+            "impact": "unchanged",
+            "basis": "src/intent-session.ts 的來源與 claim 釘選另存，未改 Checkpoint 儲存、進度欄或上限。",
+            "checks": [
+              "diff",
+              "matrix"
+            ],
+            "gap": "待核同版 Checkpoint 保存與重載。"
+          }
+        ]
+      },
+      {
+        "index": 55,
+        "ref": "#427 AC55",
+        "cases": [
+          {
+            "id": "#427 AC55.1",
+            "impact": "affected",
+            "basis": "test/intent-lifecycle.test.ts 以原 Run 續內部修正再接 revision 2，核歷史、來源與授權。",
+            "checks": [
+              "diff",
+              "matrix",
+              "static",
+              "focus"
+            ],
+            "gap": "待查背景 resume 回執、工作樹及新舊 Session 關聯。"
+          },
+          {
+            "id": "#427 AC55.2",
+            "impact": "affected",
+            "basis": "test/intent-lifecycle.test.ts 雙向 quota 切換後更新本端正文再續作，核三次送出與限制。",
+            "checks": [
+              "diff",
+              "matrix",
+              "static",
+              "focus"
+            ],
+            "gap": "待實機切回、Memory 重選、重啟與工作樹差異。"
+          },
+          {
+            "id": "#427 AC55.3",
+            "impact": "affected",
+            "basis": "src/intent-session.ts 依 reopened.review_fix 核歷史、文件摘要與原指紋，普通文字不能取代契約。",
+            "checks": [
+              "diff",
+              "matrix",
+              "static",
+              "focus"
+            ],
+            "gap": "待核實際跨 Session 限制與交接內容。"
+          },
+          {
+            "id": "#427 AC55.4",
+            "impact": "affected",
+            "basis": "src/run-session.ts:726–736,2697–2707,2747–2748 以已接受階段、來源、證據與呼叫釘選唯一匹配才補回執。lifecycle 比對中斷及正常兩階段各一次。",
+            "checks": [
+              "diff",
+              "matrix",
+              "static",
+              "focus",
+              "timeout"
+            ],
+            "gap": "仍缺同角色平行輪替、修改保留與外部操作未重放證明。原版 128 KiB 超限恢復未解。"
+          },
+          {
+            "id": "#427 AC55.5",
+            "impact": "affected",
+            "basis": "src/context-calls.ts 缺回執保留未結束，重複回執集合去重。lifecycle 核來源替換及 128 KiB 邊界。",
+            "checks": [
+              "diff",
+              "matrix",
+              "static",
+              "focus",
+              "timeout"
+            ],
+            "gap": "待驗缺測、壓縮、損毀重建與超限原版恢復。"
+          },
+          {
+            "id": "#427 AC55.6",
+            "impact": "affected",
+            "basis": "src/intent-session.ts check 比對 claim、工作樹與 Git 範圍，src/run-session.ts 再驗文件。",
+            "checks": [
+              "diff",
+              "matrix",
+              "wide"
+            ],
+            "gap": "仍需並行寫入後的版本、衝突與阻擋紀錄。"
+          }
+        ]
+      },
+      {
+        "index": 56,
+        "ref": "#427 AC56",
+        "cases": [
+          {
+            "id": "#427 AC56.1",
+            "impact": "affected",
+            "basis": "src/context-calls.ts 以 call、角色、Runtime、請求摘要與時間對帳邊界，未提供供應商用量。",
+            "checks": [
+              "diff",
+              "matrix",
+              "static",
+              "focus"
+            ],
+            "gap": "需逐 attempt 串接 Session、模型、前綴、原始用量與 Eval。"
+          },
+          {
+            "id": "#427 AC56.2",
+            "impact": "unchanged",
+            "basis": "src/eval-context.ts 新增 Skill 報表，未改視窗、Checkpoint 或用量計量。",
+            "checks": [
+              "diff",
+              "matrix"
+            ],
+            "gap": "待同版實報與重載成本，缺值維持未知。"
+          },
+          {
+            "id": "#427 AC56.3",
+            "impact": "unchanged",
+            "basis": "src/eval-context.ts 新增 Skill 報表，未改視窗、Checkpoint 或用量計量。",
+            "checks": [
+              "diff",
+              "matrix"
+            ],
+            "gap": "待同版實報與重載成本，缺值維持未知。"
+          },
+          {
+            "id": "#427 AC56.4",
+            "impact": "unchanged",
+            "basis": "src/eval-context.ts 新增 Skill 報表，未改視窗、Checkpoint 或用量計量。",
+            "checks": [
+              "diff",
+              "matrix"
+            ],
+            "gap": "待同版實報與重載成本，缺值維持未知。"
+          },
+          {
+            "id": "#427 AC56.5",
+            "impact": "unchanged",
+            "basis": "src/eval-context.ts 新增 Skill 報表，未改視窗、Checkpoint 或用量計量。",
+            "checks": [
+              "diff",
+              "matrix"
+            ],
+            "gap": "待同版實報與重載成本，缺值維持未知。"
+          },
+          {
+            "id": "#427 AC56.6",
+            "impact": "unchanged",
+            "basis": "src/eval-context.ts 擴充 Skill 統計，未改此查詢入口與唯讀要求。",
+            "checks": [
+              "diff",
+              "matrix",
+              "wide"
+            ],
+            "gap": "外層補自然語言查詢、無副作用與適用畫面。"
+          }
+        ]
+      },
+      {
+        "index": 57,
+        "ref": "#427 AC57",
+        "cases": [
+          {
+            "id": "#427 AC57.1",
+            "impact": "unchanged",
+            "basis": "src/eval-context.ts 擴充 Skill 統計，未改此查詢入口與唯讀要求。",
+            "checks": [
+              "diff",
+              "matrix",
+              "wide"
+            ],
+            "gap": "外層補自然語言查詢、無副作用與適用畫面。"
+          },
+          {
+            "id": "#427 AC57.2",
+            "impact": "affected",
+            "basis": "src/context-calls.ts 依階段與實際 Runtime 分組，核送達及後讀邊界。",
+            "checks": [
+              "diff",
+              "matrix",
+              "static",
+              "focus",
+              "wide"
+            ],
+            "gap": "待注入失效內容、限制遺漏及重工，逐項核 Eval。"
+          },
+          {
+            "id": "#427 AC57.3",
+            "impact": "affected",
+            "basis": "src/review-submit.ts 核當前意圖後才寫 ledger，src/eval-context.ts 增列任務階段缺口。",
+            "checks": [
+              "diff",
+              "matrix",
+              "static",
+              "focus",
+              "wide"
+            ],
+            "gap": "需逐 AC 串聯時間線、差異、交付、Web 與 Eval。"
+          },
+          {
+            "id": "#427 AC57.4",
+            "impact": "unchanged",
+            "basis": "Skill 分組未提供可比成本基準。",
+            "checks": [
+              "diff",
+              "matrix"
+            ],
+            "gap": "待同任務前後含監控、Lead、成員、審查、重試與重工之去重用量，不報節省或金額。"
+          },
+          {
+            "id": "#427 AC57.5",
+            "impact": "affected",
+            "basis": "src/eval-context.ts 列誤載、漏載分母與 unknown 原因，groupIntentTasks 依 call 去重並標衝突。",
+            "checks": [
+              "diff",
+              "matrix",
+              "wide",
+              "focus"
+            ],
+            "gap": "仍缺輪替事件覆蓋與實際查詢。"
+          },
+          {
+            "id": "#427 AC57.6",
+            "impact": "unchanged",
+            "basis": "src/eval-context.ts 擴充 Skill 統計，未改此查詢入口與唯讀要求。",
+            "checks": [
+              "diff",
+              "matrix",
+              "wide"
+            ],
+            "gap": "外層補自然語言查詢、無副作用與適用畫面。"
+          }
+        ]
+      },
+      {
+        "index": 58,
+        "ref": "#427 AC58",
+        "cases": [
+          {
+            "id": "#427 AC58.1",
+            "impact": "affected",
+            "basis": "src/prompt.ts 新增派工指引及引用，src/run-session.ts 重選 Skill，改變待送輸入。",
+            "checks": [
+              "diff",
+              "matrix",
+              "wide"
+            ],
+            "gap": "Codex 同版隔離環境，待實測低量續用、近限預存與輪替前後預算。"
+          },
+          {
+            "id": "#427 AC58.2",
+            "impact": "affected",
+            "basis": "src/run-session.ts:726–736,2697–2707,2747–2748 以已接受階段、來源、證據與呼叫釘選唯一匹配才補回執。lifecycle 比對中斷及正常兩階段各一次。",
+            "checks": [
+              "diff",
+              "matrix",
+              "static",
+              "focus",
+              "timeout"
+            ],
+            "gap": "Codex 同版隔離環境，仍缺同角色平行輪替、修改保留與外部操作未重放證明。原版 128 KiB 超限恢復未解。"
+          },
+          {
+            "id": "#427 AC58.3",
+            "impact": "affected",
+            "basis": "test/intent-lifecycle.test.ts 雙向 quota 切換後更新本端正文再續作，核三次送出與限制。",
+            "checks": [
+              "diff",
+              "matrix",
+              "static",
+              "focus"
+            ],
+            "gap": "Codex 同版隔離環境，待實機切回、Memory 重選、重啟與工作樹差異。"
+          },
+          {
+            "id": "#427 AC58.4",
+            "impact": "affected",
+            "basis": "src/context-calls.ts 缺回執保留未結束，重複回執集合去重。lifecycle 核來源替換及 128 KiB 邊界。",
+            "checks": [
+              "diff",
+              "matrix",
+              "static",
+              "focus",
+              "timeout"
+            ],
+            "gap": "Codex 同版隔離環境，待驗缺測、壓縮、損毀重建與超限原版恢復。"
+          },
+          {
+            "id": "#427 AC58.5",
+            "impact": "affected",
+            "basis": "src/context-calls.ts 依階段與實際 Runtime 分組，核送達及後讀邊界。",
+            "checks": [
+              "diff",
+              "matrix",
+              "static",
+              "focus",
+              "wide"
+            ],
+            "gap": "Codex 同版隔離環境，待注入失效內容、限制遺漏及重工，逐項核 Eval。"
+          },
+          {
+            "id": "#427 AC58.6",
+            "impact": "affected",
+            "basis": "src/review-submit.ts 核當前意圖後才寫 ledger，src/eval-context.ts 增列任務階段缺口。",
+            "checks": [
+              "diff",
+              "matrix",
+              "static",
+              "focus",
+              "wide"
+            ],
+            "gap": "Codex 同版隔離環境，需逐 AC 串聯時間線、差異、交付、Web 與 Eval。"
+          },
+          {
+            "id": "#427 AC58.7",
+            "impact": "affected",
+            "basis": "src/prompt.ts 新增派工指引及引用，src/run-session.ts 重選 Skill，改變待送輸入。",
+            "checks": [
+              "diff",
+              "matrix",
+              "wide"
+            ],
+            "gap": "Claude Code 同版隔離環境，待實測低量續用、近限預存與輪替前後預算。"
+          },
+          {
+            "id": "#427 AC58.8",
+            "impact": "affected",
+            "basis": "src/run-session.ts:726–736,2697–2707,2747–2748 以已接受階段、來源、證據與呼叫釘選唯一匹配才補回執。lifecycle 比對中斷及正常兩階段各一次。",
+            "checks": [
+              "diff",
+              "matrix",
+              "static",
+              "focus",
+              "timeout"
+            ],
+            "gap": "Claude Code 同版隔離環境，仍缺同角色平行輪替、修改保留與外部操作未重放證明。原版 128 KiB 超限恢復未解。"
+          },
+          {
+            "id": "#427 AC58.9",
+            "impact": "affected",
+            "basis": "test/intent-lifecycle.test.ts 雙向 quota 切換後更新本端正文再續作，核三次送出與限制。",
+            "checks": [
+              "diff",
+              "matrix",
+              "static",
+              "focus"
+            ],
+            "gap": "Claude Code 同版隔離環境，待實機切回、Memory 重選、重啟與工作樹差異。"
+          },
+          {
+            "id": "#427 AC58.10",
+            "impact": "affected",
+            "basis": "src/context-calls.ts 缺回執保留未結束，重複回執集合去重。lifecycle 核來源替換及 128 KiB 邊界。",
+            "checks": [
+              "diff",
+              "matrix",
+              "static",
+              "focus",
+              "timeout"
+            ],
+            "gap": "Claude Code 同版隔離環境，待驗缺測、壓縮、損毀重建與超限原版恢復。"
+          },
+          {
+            "id": "#427 AC58.11",
+            "impact": "affected",
+            "basis": "src/context-calls.ts 依階段與實際 Runtime 分組，核送達及後讀邊界。",
+            "checks": [
+              "diff",
+              "matrix",
+              "static",
+              "focus",
+              "wide"
+            ],
+            "gap": "Claude Code 同版隔離環境，待注入失效內容、限制遺漏及重工，逐項核 Eval。"
+          },
+          {
+            "id": "#427 AC58.12",
+            "impact": "affected",
+            "basis": "src/review-submit.ts 核當前意圖後才寫 ledger，src/eval-context.ts 增列任務階段缺口。",
+            "checks": [
+              "diff",
+              "matrix",
+              "static",
+              "focus",
+              "wide"
+            ],
+            "gap": "Claude Code 同版隔離環境，需逐 AC 串聯時間線、差異、交付、Web 與 Eval。"
+          }
+        ]
+      },
+      {
+        "index": 59,
+        "ref": "#427 AC59",
+        "cases": [
+          {
+            "id": "#427 AC59.1",
+            "impact": "unchanged",
+            "basis": "src/prompt.ts 派工引用加入 mailbox，未改系統固定段順序及訊息邊界。",
+            "checks": [
+              "diff",
+              "matrix"
+            ],
+            "gap": "待核兩端 Solo、Team 實送順序與權限。"
+          },
+          {
+            "id": "#427 AC59.2",
+            "impact": "unchanged",
+            "basis": "src/prompt.ts 派工引用加入 mailbox，未改系統固定段順序及訊息邊界。",
+            "checks": [
+              "diff",
+              "matrix"
+            ],
+            "gap": "待核兩端 Solo、Team 實送順序與權限。"
+          },
+          {
+            "id": "#427 AC59.3",
+            "impact": "affected",
+            "basis": "src/prompt.ts 加入動態 task_intent，lifecycle 比對切回前後 prefixEvidence 與正文。",
+            "checks": [
+              "diff",
+              "matrix",
+              "static",
+              "focus"
+            ],
+            "gap": "待同版實送穩定段逐位元組對照，摘要不證命中。"
+          },
+          {
+            "id": "#427 AC59.4",
+            "impact": "affected",
+            "basis": "src/prompt.ts 加入動態 task_intent，lifecycle 比對切回前後 prefixEvidence 與正文。",
+            "checks": [
+              "diff",
+              "matrix",
+              "static",
+              "focus"
+            ],
+            "gap": "待同版實送穩定段逐位元組對照，摘要不證命中。"
+          },
+          {
+            "id": "#427 AC59.5",
+            "impact": "affected",
+            "basis": "src/prompt.ts 加入動態 task_intent，lifecycle 比對切回前後 prefixEvidence 與正文。",
+            "checks": [
+              "diff",
+              "matrix",
+              "static",
+              "focus"
+            ],
+            "gap": "待同版實送穩定段逐位元組對照，摘要不證命中。"
+          },
+          {
+            "id": "#427 AC59.6",
+            "impact": "affected",
+            "basis": "src/intent-session.ts 重核限制，src/run-session.ts 依最新資料重選。",
+            "checks": [
+              "diff",
+              "matrix",
+              "static",
+              "focus"
+            ],
+            "gap": "待實機變更固定規則及撤銷權限，排除殘留。"
+          }
+        ]
+      },
+      {
+        "index": 60,
+        "ref": "#427 AC60",
+        "cases": [
+          {
+            "id": "#427 AC60.1",
+            "impact": "affected",
+            "basis": "src/context-calls.ts 以 call、角色、Runtime、請求摘要與時間對帳邊界，未提供供應商用量。",
+            "checks": [
+              "diff",
+              "matrix",
+              "static",
+              "focus"
+            ],
+            "gap": "需逐 attempt 串接 Session、模型、前綴、原始用量與 Eval。"
+          },
+          {
+            "id": "#427 AC60.2",
+            "impact": "unchanged",
+            "basis": "src/cache-eval.ts 前綴摘要機制未改，動態內容變動不推定命中。",
+            "checks": [
+              "diff",
+              "matrix"
+            ],
+            "gap": "待實送摘要、變更理由與敏感資料核對。"
+          },
+          {
+            "id": "#427 AC60.3",
+            "impact": "unchanged",
+            "basis": "src/context-calls.ts 去重限任務證據，未改供應商用量正規化或命中率公式。",
+            "checks": [
+              "diff",
+              "matrix"
+            ],
+            "gap": "待兩端原始欄位與缺值、累計重設、重試去重對照。"
+          },
+          {
+            "id": "#427 AC60.4",
+            "impact": "unchanged",
+            "basis": "src/context-calls.ts 去重限任務證據，未改供應商用量正規化或命中率公式。",
+            "checks": [
+              "diff",
+              "matrix"
+            ],
+            "gap": "待兩端原始欄位與缺值、累計重設、重試去重對照。"
+          },
+          {
+            "id": "#427 AC60.5",
+            "impact": "unchanged",
+            "basis": "src/context-calls.ts 去重限任務證據，未改供應商用量正規化或命中率公式。",
+            "checks": [
+              "diff",
+              "matrix"
+            ],
+            "gap": "待兩端原始欄位與缺值、累計重設、重試去重對照。"
+          },
+          {
+            "id": "#427 AC60.6",
+            "impact": "unchanged",
+            "basis": "src/cache-eval.ts 前綴摘要機制未改，動態內容變動不推定命中。",
+            "checks": [
+              "diff",
+              "matrix"
+            ],
+            "gap": "待實送摘要、變更理由與敏感資料核對。"
+          }
+        ]
+      },
+      {
+        "index": 61,
+        "ref": "#427 AC61",
+        "cases": [
+          {
+            "id": "#427 AC61.1",
+            "impact": "unchanged",
+            "basis": "src/eval-context.ts 擴充 Skill 統計，未改此查詢入口與唯讀要求。",
+            "checks": [
+              "diff",
+              "matrix",
+              "wide"
+            ],
+            "gap": "外層補自然語言查詢、無副作用與適用畫面。"
+          },
+          {
+            "id": "#427 AC61.2",
+            "impact": "unchanged",
+            "basis": "src/context-calls.ts 去重限任務證據，未改供應商用量正規化或命中率公式。",
+            "checks": [
+              "diff",
+              "matrix"
+            ],
+            "gap": "待兩端原始欄位與缺值、累計重設、重試去重對照。"
+          },
+          {
+            "id": "#427 AC61.3",
+            "impact": "unchanged",
+            "basis": "src/context-calls.ts 去重限任務證據，未改供應商用量正規化或命中率公式。",
+            "checks": [
+              "diff",
+              "matrix"
+            ],
+            "gap": "待兩端原始欄位與缺值、累計重設、重試去重對照。"
+          },
+          {
+            "id": "#427 AC61.4",
+            "impact": "unchanged",
+            "basis": "src/eval-context.ts 新增 Skill 報表，未改視窗、Checkpoint 或用量計量。",
+            "checks": [
+              "diff",
+              "matrix"
+            ],
+            "gap": "待同版實報與重載成本，缺值維持未知。"
+          },
+          {
+            "id": "#427 AC61.5",
+            "impact": "unchanged",
+            "basis": "Skill 分組未提供可比成本基準。",
+            "checks": [
+              "diff",
+              "matrix"
+            ],
+            "gap": "待同任務前後含監控、Lead、成員、審查、重試與重工之去重用量，不報節省或金額。"
+          },
+          {
+            "id": "#427 AC61.6",
+            "impact": "unchanged",
+            "basis": "src/eval-context.ts 擴充 Skill 統計，未改此查詢入口與唯讀要求。",
+            "checks": [
+              "diff",
+              "matrix",
+              "wide"
+            ],
+            "gap": "外層補自然語言查詢、無副作用與適用畫面。"
+          }
+        ]
+      },
+      {
+        "index": 62,
+        "ref": "#427 AC62",
+        "cases": [
+          {
+            "id": "#427 AC62.1",
+            "impact": "affected",
+            "basis": "src/prompt.ts 新增派工指引及引用，src/run-session.ts 重選 Skill，改變待送輸入。",
+            "checks": [
+              "diff",
+              "matrix",
+              "wide"
+            ],
+            "gap": "Codex 同版隔離環境，待實測低量續用、近限預存與輪替前後預算。"
+          },
+          {
+            "id": "#427 AC62.2",
+            "impact": "affected",
+            "basis": "src/prompt.ts 加入動態 task_intent，lifecycle 比對切回前後 prefixEvidence 與正文。",
+            "checks": [
+              "diff",
+              "matrix",
+              "static",
+              "focus"
+            ],
+            "gap": "Codex 同版隔離環境，待同版實送穩定段逐位元組對照，摘要不證命中。"
+          },
+          {
+            "id": "#427 AC62.3",
+            "impact": "affected",
+            "basis": "src/intent-session.ts 重核限制，src/run-session.ts 依最新資料重選。",
+            "checks": [
+              "diff",
+              "matrix",
+              "static",
+              "focus"
+            ],
+            "gap": "Codex 同版隔離環境，待實機變更固定規則及撤銷權限，排除殘留。"
+          },
+          {
+            "id": "#427 AC62.4",
+            "impact": "affected",
+            "basis": "src/context-calls.ts 以 call、角色、Runtime、請求摘要與時間對帳邊界，未提供供應商用量。",
+            "checks": [
+              "diff",
+              "matrix",
+              "static",
+              "focus"
+            ],
+            "gap": "Codex 同版隔離環境，需逐 attempt 串接 Session、模型、前綴、原始用量與 Eval。"
+          },
+          {
+            "id": "#427 AC62.5",
+            "impact": "unchanged",
+            "basis": "src/context-calls.ts 去重限任務證據，未改供應商用量正規化或命中率公式。",
+            "checks": [
+              "diff",
+              "matrix"
+            ],
+            "gap": "Codex 同版隔離環境，待兩端原始欄位與缺值、累計重設、重試去重對照。"
+          },
+          {
+            "id": "#427 AC62.6",
+            "impact": "unchanged",
+            "basis": "src/context-calls.ts 去重限任務證據，未改供應商用量正規化或命中率公式。",
+            "checks": [
+              "diff",
+              "matrix"
+            ],
+            "gap": "Codex 同版隔離環境，待兩端原始欄位與缺值、累計重設、重試去重對照。"
+          },
+          {
+            "id": "#427 AC62.7",
+            "impact": "affected",
+            "basis": "src/prompt.ts 新增派工指引及引用，src/run-session.ts 重選 Skill，改變待送輸入。",
+            "checks": [
+              "diff",
+              "matrix",
+              "wide"
+            ],
+            "gap": "Claude Code 同版隔離環境，待實測低量續用、近限預存與輪替前後預算。"
+          },
+          {
+            "id": "#427 AC62.8",
+            "impact": "affected",
+            "basis": "src/prompt.ts 加入動態 task_intent，lifecycle 比對切回前後 prefixEvidence 與正文。",
+            "checks": [
+              "diff",
+              "matrix",
+              "static",
+              "focus"
+            ],
+            "gap": "Claude Code 同版隔離環境，待同版實送穩定段逐位元組對照，摘要不證命中。"
+          },
+          {
+            "id": "#427 AC62.9",
+            "impact": "affected",
+            "basis": "src/intent-session.ts 重核限制，src/run-session.ts 依最新資料重選。",
+            "checks": [
+              "diff",
+              "matrix",
+              "static",
+              "focus"
+            ],
+            "gap": "Claude Code 同版隔離環境，待實機變更固定規則及撤銷權限，排除殘留。"
+          },
+          {
+            "id": "#427 AC62.10",
+            "impact": "affected",
+            "basis": "src/context-calls.ts 以 call、角色、Runtime、請求摘要與時間對帳邊界，未提供供應商用量。",
+            "checks": [
+              "diff",
+              "matrix",
+              "static",
+              "focus"
+            ],
+            "gap": "Claude Code 同版隔離環境，需逐 attempt 串接 Session、模型、前綴、原始用量與 Eval。"
+          },
+          {
+            "id": "#427 AC62.11",
+            "impact": "unchanged",
+            "basis": "src/context-calls.ts 去重限任務證據，未改供應商用量正規化或命中率公式。",
+            "checks": [
+              "diff",
+              "matrix"
+            ],
+            "gap": "Claude Code 同版隔離環境，待兩端原始欄位與缺值、累計重設、重試去重對照。"
+          },
+          {
+            "id": "#427 AC62.12",
+            "impact": "unchanged",
+            "basis": "src/context-calls.ts 去重限任務證據，未改供應商用量正規化或命中率公式。",
+            "checks": [
+              "diff",
+              "matrix"
+            ],
+            "gap": "Claude Code 同版隔離環境，待兩端原始欄位與缺值、累計重設、重試去重對照。"
+          }
+        ]
+      },
+      {
+        "index": 74,
+        "ref": "#430 AC1",
+        "cases": [
+          {
+            "id": "#430 AC1.1",
+            "impact": "unchanged",
+            "basis": "src/run-session.ts 新增內部階段證據，未修改狀態 fixture 判讀、篩選或呈現。",
+            "checks": [
+              "diff",
+              "matrix",
+              "wide"
+            ],
+            "gap": "外層補同版狀態入口及對應 fixture 核對。"
+          },
+          {
+            "id": "#430 AC1.2",
+            "impact": "unchanged",
+            "basis": "src/run-session.ts 新增內部階段證據，未修改狀態 fixture 判讀、篩選或呈現。",
+            "checks": [
+              "diff",
+              "matrix",
+              "wide"
+            ],
+            "gap": "外層補同版狀態入口及對應 fixture 核對。"
+          },
+          {
+            "id": "#430 AC1.3",
+            "impact": "unchanged",
+            "basis": "src/run-session.ts 新增內部階段證據，未修改狀態 fixture 判讀、篩選或呈現。",
+            "checks": [
+              "diff",
+              "matrix",
+              "wide"
+            ],
+            "gap": "外層補同版狀態入口及對應 fixture 核對。"
+          },
+          {
+            "id": "#430 AC1.4",
+            "impact": "unchanged",
+            "basis": "src/run-session.ts 新增內部階段證據，未修改狀態 fixture 判讀、篩選或呈現。",
+            "checks": [
+              "diff",
+              "matrix",
+              "wide"
+            ],
+            "gap": "外層補同版狀態入口及對應 fixture 核對。"
+          },
+          {
+            "id": "#430 AC1.5",
+            "impact": "unchanged",
+            "basis": "src/run-session.ts 新增內部階段證據，未修改狀態 fixture 判讀、篩選或呈現。",
+            "checks": [
+              "diff",
+              "matrix",
+              "wide"
+            ],
+            "gap": "外層補同版狀態入口及對應 fixture 核對。"
+          },
+          {
+            "id": "#430 AC1.6",
+            "impact": "unchanged",
+            "basis": "src/run-session.ts 新增內部階段證據，未修改狀態 fixture 判讀、篩選或呈現。",
+            "checks": [
+              "diff",
+              "matrix",
+              "wide"
+            ],
+            "gap": "外層補同版狀態入口及對應 fixture 核對。"
+          }
+        ]
+      },
+      {
+        "index": 75,
+        "ref": "#430 AC2",
+        "cases": [
+          {
+            "id": "#430 AC2.1",
+            "impact": "unchanged",
+            "basis": "src/review-submit.ts 新增意圖核對，未改既有 gate 狀態判讀或審查上限。",
+            "checks": [
+              "diff",
+              "matrix",
+              "wide"
+            ],
+            "gap": "仍需同版交付狀態回歸。"
+          },
+          {
+            "id": "#430 AC2.2",
+            "impact": "unchanged",
+            "basis": "src/review-submit.ts 新增意圖核對，未改既有 gate 狀態判讀或審查上限。",
+            "checks": [
+              "diff",
+              "matrix",
+              "wide"
+            ],
+            "gap": "仍需同版交付狀態回歸。"
+          },
+          {
+            "id": "#430 AC2.3",
+            "impact": "unchanged",
+            "basis": "src/review-submit.ts 新增意圖核對，未改既有 gate 狀態判讀或審查上限。",
+            "checks": [
+              "diff",
+              "matrix",
+              "wide"
+            ],
+            "gap": "仍需同版交付狀態回歸。"
+          },
+          {
+            "id": "#430 AC2.4",
+            "impact": "affected",
+            "basis": "src/review-submit.ts 重核來源及當前指紋，ledger 接受後才關閉審查呼叫。",
+            "checks": [
+              "diff",
+              "matrix",
+              "static",
+              "focus"
+            ],
+            "gap": "待實際 gate、最新 head 與送審次數對帳。"
+          }
+        ]
+      },
+      {
+        "index": 76,
+        "ref": "#430 AC3",
+        "cases": [
+          {
+            "id": "#430 AC3.1",
+            "impact": "unchanged",
+            "basis": "src/run-session.ts 新增內部階段證據，未修改狀態 fixture 判讀、篩選或呈現。",
+            "checks": [
+              "diff",
+              "matrix",
+              "wide"
+            ],
+            "gap": "外層補同版狀態入口及對應 fixture 核對。"
+          },
+          {
+            "id": "#430 AC3.2",
+            "impact": "unchanged",
+            "basis": "src/run-session.ts 新增內部階段證據，未修改狀態 fixture 判讀、篩選或呈現。",
+            "checks": [
+              "diff",
+              "matrix",
+              "wide"
+            ],
+            "gap": "外層補同版狀態入口及對應 fixture 核對。"
+          },
+          {
+            "id": "#430 AC3.3",
+            "impact": "unchanged",
+            "basis": "src/run-session.ts 新增內部階段證據，未修改狀態 fixture 判讀、篩選或呈現。",
+            "checks": [
+              "diff",
+              "matrix",
+              "wide"
+            ],
+            "gap": "外層補同版狀態入口及對應 fixture 核對。"
+          }
+        ]
+      },
+      {
+        "index": 77,
+        "ref": "#430 AC4",
+        "cases": [
+          {
+            "id": "#430 AC4.1",
+            "impact": "affected",
+            "basis": "src/intent-session.ts 重建 v1 原 Run 的一般續作與內部修正歷史。",
+            "checks": [
+              "diff",
+              "matrix",
+              "static",
+              "focus",
+              "wide"
+            ],
+            "gap": "待 Web、Skill 與內部狀態對照原 ID 及最新結果。"
+          },
+          {
+            "id": "#430 AC4.2",
+            "impact": "unchanged",
+            "basis": "意圖來源及 Skill 評估未改成果、步驟或 PR 顯示依據。",
+            "checks": [
+              "diff",
+              "matrix",
+              "wide"
+            ],
+            "gap": "外層待驗狀態入口。"
+          },
+          {
+            "id": "#430 AC4.3",
+            "impact": "unchanged",
+            "basis": "意圖來源及 Skill 評估未改成果、步驟或 PR 顯示依據。",
+            "checks": [
+              "diff",
+              "matrix",
+              "wide"
+            ],
+            "gap": "外層待驗狀態入口。"
+          }
+        ]
+      },
+      {
+        "index": 78,
+        "ref": "#430 AC5",
+        "cases": [
+          {
+            "id": "#430 AC5.1",
+            "impact": "unchanged",
+            "basis": "src/review-submit.ts 新增送審檢查，未修改 reviewer 探索。",
+            "checks": [
+              "diff",
+              "matrix"
+            ],
+            "gap": "同版回歸仍須逐案核對。"
+          },
+          {
+            "id": "#430 AC5.2",
+            "impact": "affected",
+            "basis": "src/review-submit.ts 送審前重開契約，intent-review.test.ts 涵蓋缺釘選與禁止讀取。",
+            "checks": [
+              "diff",
+              "matrix",
+              "static",
+              "focus"
+            ],
+            "gap": "待實測無 Pipeline 的授權、原 Run 與拒絕提示。"
+          },
+          {
+            "id": "#430 AC5.3",
+            "impact": "affected",
+            "basis": "src/review-submit.ts 重核來源及當前指紋，ledger 接受後才關閉審查呼叫。",
+            "checks": [
+              "diff",
+              "matrix",
+              "static",
+              "focus"
+            ],
+            "gap": "待實際 gate、最新 head 與送審次數對帳。"
+          },
+          {
+            "id": "#430 AC5.4",
+            "impact": "affected",
+            "basis": "src/review-submit.ts 送審前重開契約，intent-review.test.ts 涵蓋缺釘選與禁止讀取。",
+            "checks": [
+              "diff",
+              "matrix",
+              "static",
+              "focus"
+            ],
+            "gap": "待實測無 Pipeline 的授權、原 Run 與拒絕提示。"
+          },
+          {
+            "id": "#430 AC5.5",
+            "impact": "unchanged",
+            "basis": "意圖來源及 Skill 評估未改成果、步驟或 PR 顯示依據。",
+            "checks": [
+              "diff",
+              "matrix",
+              "wide"
+            ],
+            "gap": "外層待驗狀態入口。"
+          },
+          {
+            "id": "#430 AC5.6",
+            "impact": "unchanged",
+            "basis": "意圖來源及 Skill 評估未改成果、步驟或 PR 顯示依據。",
+            "checks": [
+              "diff",
+              "matrix",
+              "wide"
+            ],
+            "gap": "外層待驗狀態入口。"
+          }
+        ]
+      },
+      {
+        "index": 89,
+        "ref": "#433 AC1",
+        "cases": [
+          {
+            "id": "#433 AC1.1",
+            "impact": "affected",
+            "basis": "skills/lyceum/scripts/launch.mjs 在 run、resume 前新增 hostTask 檢查，續作核對歷史。",
+            "checks": [
+              "diff",
+              "matrix",
+              "wide"
+            ],
+            "gap": "待同包啟動、失敗與回執查證，離線測試不證背景執行。"
+          },
+          {
+            "id": "#433 AC1.2",
+            "impact": "affected",
+            "basis": "skills/lyceum/scripts/launch.mjs 在 run、resume 前新增 hostTask 檢查，續作核對歷史。",
+            "checks": [
+              "diff",
+              "matrix",
+              "wide"
+            ],
+            "gap": "待同包啟動、失敗與回執查證，離線測試不證背景執行。"
+          },
+          {
+            "id": "#433 AC1.3",
+            "impact": "affected",
+            "basis": "skills/lyceum/scripts/launch.mjs 在 run、resume 前新增 hostTask 檢查，續作核對歷史。",
+            "checks": [
+              "diff",
+              "matrix",
+              "wide"
+            ],
+            "gap": "待同包啟動、失敗與回執查證，離線測試不證背景執行。"
+          },
+          {
+            "id": "#433 AC1.4",
+            "impact": "affected",
+            "basis": "skills/lyceum/scripts/launch.mjs 在 run、resume 前新增 hostTask 檢查，續作核對歷史。",
+            "checks": [
+              "diff",
+              "matrix",
+              "wide"
+            ],
+            "gap": "待同包啟動、失敗與回執查證，離線測試不證背景執行。"
+          },
+          {
+            "id": "#433 AC1.5",
+            "impact": "affected",
+            "basis": "skills/lyceum/scripts/launch.mjs 在 run、resume 前新增 hostTask 檢查，續作核對歷史。",
+            "checks": [
+              "diff",
+              "matrix",
+              "wide"
+            ],
+            "gap": "待同包啟動、失敗與回執查證，離線測試不證背景執行。"
+          },
+          {
+            "id": "#433 AC1.6",
+            "impact": "affected",
+            "basis": "skills/lyceum/scripts/launch.mjs 在 run、resume 前新增 hostTask 檢查，續作核對歷史。",
+            "checks": [
+              "diff",
+              "matrix",
+              "wide"
+            ],
+            "gap": "待同包啟動、失敗與回執查證，離線測試不證背景執行。"
+          }
+        ]
+      },
+      {
+        "index": 90,
+        "ref": "#433 AC2",
+        "cases": [
+          {
+            "id": "#433 AC2.1",
+            "impact": "unchanged",
+            "basis": "launch.mjs 前置驗證未改背景存活、鎖、取消或啟動回執對應。",
+            "checks": [
+              "diff",
+              "matrix"
+            ],
+            "gap": "待同包背景程序與回執回歸。"
+          },
+          {
+            "id": "#433 AC2.2",
+            "impact": "affected",
+            "basis": "skills/lyceum/scripts/launch.mjs 在 run、resume 前新增 hostTask 檢查，續作核對歷史。",
+            "checks": [
+              "diff",
+              "matrix",
+              "wide"
+            ],
+            "gap": "待同包啟動、失敗與回執查證，離線測試不證背景執行。"
+          },
+          {
+            "id": "#433 AC2.3",
+            "impact": "unchanged",
+            "basis": "launch.mjs 前置驗證未改背景存活、鎖、取消或啟動回執對應。",
+            "checks": [
+              "diff",
+              "matrix"
+            ],
+            "gap": "待同包背景程序與回執回歸。"
+          },
+          {
+            "id": "#433 AC2.4",
+            "impact": "unchanged",
+            "basis": "launch.mjs 前置驗證未改背景存活、鎖、取消或啟動回執對應。",
+            "checks": [
+              "diff",
+              "matrix"
+            ],
+            "gap": "待同包背景程序與回執回歸。"
+          },
+          {
+            "id": "#433 AC2.5",
+            "impact": "unchanged",
+            "basis": "launch.mjs 前置驗證未改背景存活、鎖、取消或啟動回執對應。",
+            "checks": [
+              "diff",
+              "matrix"
+            ],
+            "gap": "待同包背景程序與回執回歸。"
+          }
+        ]
+      },
+      {
+        "index": 91,
+        "ref": "#433 AC3",
+        "cases": [
+          {
+            "id": "#433 AC3.1",
+            "impact": "unchanged",
+            "basis": "launch.mjs 前置驗證未改背景存活、鎖、取消或啟動回執對應。",
+            "checks": [
+              "diff",
+              "matrix"
+            ],
+            "gap": "待同包背景程序與回執回歸。"
+          },
+          {
+            "id": "#433 AC3.2",
+            "impact": "unchanged",
+            "basis": "launch.mjs 前置驗證未改背景存活、鎖、取消或啟動回執對應。",
+            "checks": [
+              "diff",
+              "matrix"
+            ],
+            "gap": "待同包背景程序與回執回歸。"
+          },
+          {
+            "id": "#433 AC3.3",
+            "impact": "affected",
+            "basis": "test/intent-lifecycle.test.ts 以原 Run 續內部修正再接 revision 2，核歷史、來源與授權。",
+            "checks": [
+              "diff",
+              "matrix",
+              "static",
+              "focus"
+            ],
+            "gap": "待查背景 resume 回執、工作樹及新舊 Session 關聯。"
+          }
+        ]
+      },
+      {
+        "index": 92,
+        "ref": "#434 AC1",
+        "cases": [
+          {
+            "id": "#434 AC1.1",
+            "impact": "unchanged",
+            "basis": "src/run-session.ts 新增內部階段證據，未修改狀態 fixture 判讀、篩選或呈現。",
+            "checks": [
+              "diff",
+              "matrix",
+              "wide"
+            ],
+            "gap": "外層補同版狀態入口及對應 fixture 核對。"
+          },
+          {
+            "id": "#434 AC1.2",
+            "impact": "unchanged",
+            "basis": "src/run-session.ts 新增內部階段證據，未修改狀態 fixture 判讀、篩選或呈現。",
+            "checks": [
+              "diff",
+              "matrix",
+              "wide"
+            ],
+            "gap": "外層補同版狀態入口及對應 fixture 核對。"
+          },
+          {
+            "id": "#434 AC1.3",
+            "impact": "unchanged",
+            "basis": "src/run-session.ts 新增內部階段證據，未修改狀態 fixture 判讀、篩選或呈現。",
+            "checks": [
+              "diff",
+              "matrix",
+              "wide"
+            ],
+            "gap": "外層補同版狀態入口及對應 fixture 核對。"
+          },
+          {
+            "id": "#434 AC1.4",
+            "impact": "unchanged",
+            "basis": "src/run-session.ts 新增內部階段證據，未修改狀態 fixture 判讀、篩選或呈現。",
+            "checks": [
+              "diff",
+              "matrix",
+              "wide"
+            ],
+            "gap": "外層補同版狀態入口及對應 fixture 核對。"
+          },
+          {
+            "id": "#434 AC1.5",
+            "impact": "unchanged",
+            "basis": "src/run-session.ts 新增內部階段證據，未修改狀態 fixture 判讀、篩選或呈現。",
+            "checks": [
+              "diff",
+              "matrix",
+              "wide"
+            ],
+            "gap": "外層補同版狀態入口及對應 fixture 核對。"
+          },
+          {
+            "id": "#434 AC1.6",
+            "impact": "unchanged",
+            "basis": "src/run-session.ts 新增內部階段證據，未修改狀態 fixture 判讀、篩選或呈現。",
+            "checks": [
+              "diff",
+              "matrix",
+              "wide"
+            ],
+            "gap": "外層補同版狀態入口及對應 fixture 核對。"
+          }
+        ]
+      },
+      {
+        "index": 93,
+        "ref": "#434 AC2",
+        "cases": [
+          {
+            "id": "#434 AC2.1",
+            "impact": "unchanged",
+            "basis": "src/review-submit.ts 新增意圖核對，未改既有 gate 狀態判讀或審查上限。",
+            "checks": [
+              "diff",
+              "matrix",
+              "wide"
+            ],
+            "gap": "仍需同版交付狀態回歸。"
+          },
+          {
+            "id": "#434 AC2.2",
+            "impact": "unchanged",
+            "basis": "src/review-submit.ts 新增意圖核對，未改既有 gate 狀態判讀或審查上限。",
+            "checks": [
+              "diff",
+              "matrix",
+              "wide"
+            ],
+            "gap": "仍需同版交付狀態回歸。"
+          },
+          {
+            "id": "#434 AC2.3",
+            "impact": "affected",
+            "basis": "src/review-submit.ts 重核來源及當前指紋，ledger 接受後才關閉審查呼叫。",
+            "checks": [
+              "diff",
+              "matrix",
+              "static",
+              "focus"
+            ],
+            "gap": "待實際 gate、最新 head 與送審次數對帳。"
+          },
+          {
+            "id": "#434 AC2.4",
+            "impact": "affected",
+            "basis": "src/review-submit.ts 重核來源及當前指紋，ledger 接受後才關閉審查呼叫。",
+            "checks": [
+              "diff",
+              "matrix",
+              "static",
+              "focus"
+            ],
+            "gap": "待實際 gate、最新 head 與送審次數對帳。"
+          },
+          {
+            "id": "#434 AC2.5",
+            "impact": "unchanged",
+            "basis": "src/review-submit.ts 新增意圖核對，未改既有 gate 狀態判讀或審查上限。",
+            "checks": [
+              "diff",
+              "matrix",
+              "wide"
+            ],
+            "gap": "仍需同版交付狀態回歸。"
+          },
+          {
+            "id": "#434 AC2.6",
+            "impact": "unchanged",
+            "basis": "src/review-submit.ts 新增意圖核對，未改既有 gate 狀態判讀或審查上限。",
+            "checks": [
+              "diff",
+              "matrix",
+              "wide"
+            ],
+            "gap": "仍需同版交付狀態回歸。"
+          }
+        ]
+      },
+      {
+        "index": 94,
+        "ref": "#434 AC3",
+        "cases": [
+          {
+            "id": "#434 AC3.1",
+            "impact": "unchanged",
+            "basis": "src/run-session.ts 新增內部階段證據，未修改狀態 fixture 判讀、篩選或呈現。",
+            "checks": [
+              "diff",
+              "matrix",
+              "wide"
+            ],
+            "gap": "外層補同版狀態入口及對應 fixture 核對。"
+          },
+          {
+            "id": "#434 AC3.2",
+            "impact": "unchanged",
+            "basis": "src/run-session.ts 新增內部階段證據，未修改狀態 fixture 判讀、篩選或呈現。",
+            "checks": [
+              "diff",
+              "matrix",
+              "wide"
+            ],
+            "gap": "外層補同版狀態入口及對應 fixture 核對。"
+          },
+          {
+            "id": "#434 AC3.3",
+            "impact": "unchanged",
+            "basis": "src/eval-context.ts 擴充 Skill 統計，未改此查詢入口與唯讀要求。",
+            "checks": [
+              "diff",
+              "matrix",
+              "wide"
+            ],
+            "gap": "外層補自然語言查詢、無副作用與適用畫面。"
+          }
+        ]
+      },
+      {
+        "index": 95,
+        "ref": "#434 AC4",
+        "cases": [
+          {
+            "id": "#434 AC4.1",
+            "impact": "affected",
+            "basis": "src/intent-session.ts 重建 v1 原 Run 的一般續作與內部修正歷史。",
+            "checks": [
+              "diff",
+              "matrix",
+              "static",
+              "focus",
+              "wide"
+            ],
+            "gap": "待 Web、Skill 與內部狀態對照原 ID 及最新結果。"
+          },
+          {
+            "id": "#434 AC4.2",
+            "impact": "affected",
+            "basis": "src/intent-session.ts 重建 v1 原 Run 的一般續作與內部修正歷史。",
+            "checks": [
+              "diff",
+              "matrix",
+              "static",
+              "focus",
+              "wide"
+            ],
+            "gap": "待 Web、Skill 與內部狀態對照原 ID 及最新結果。"
+          }
+        ]
+      }
+    ]
   }
 }

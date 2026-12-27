@@ -2985,5 +2985,2149 @@
         "automaticCoverage": 1
       }
     }
+  },
+  "intentDelta": {
+    "revision": "86e5f2d",
+    "checks": [
+      {
+        "id": "tree",
+        "command": "git diff --exit-code 86e5f2d HEAD && git diff --name-only 98429ae 86e5f2d",
+        "result": "exit 0，同樹，37 檔。basis 為變更範圍及測試內容索引，affected 需重驗，unchanged 僅表示該條件無直接變更。",
+        "environment": "隔離工作樹 3f21db6"
+      },
+      {
+        "id": "matrix",
+        "command": "python3 比對 selection.json 與 427-acceptance.json 主列 key、ref、子案 ID 與案文",
+        "result": "30 ref、164 案。舊 Solo 反例僅作輸入，歷史判定不移轉。新版待獨審、完整回歸、同版實包及四組雙 Host。原版超過 128 KiB 恢復及含監控的實際成本仍缺證。",
+        "environment": "凍結矩陣 b501e82，427-architecture.json 及 427-ac48-fourteenth-verification.json"
+      },
+      {
+        "id": "offline",
+        "command": "pnpm exec vitest run test/intent-blind.test.ts test/intent-lifecycle.test.ts test/intent-review.test.ts",
+        "result": "77 過 4 敗修後 81 過 0 敗。離線範圍，128 KiB 邊界不證原版恢復。",
+        "environment": "交接 5e9af9f5 對應 86e5f2d，Node 22.23.4，離線 Vitest 4.1.12、Vite 8.4.1 代 8.4.2、rolldown 1.3.4、Biome 2.5.15 代 2.6.10"
+      },
+      {
+        "id": "suite",
+        "command": "pnpm exec vitest run test/intent-*.test.ts test/lyceum-skill-*.test.ts test/review-submit.test.ts test/eval-context.test.ts test/skill-assessment.test.ts",
+        "result": "660 過 14 敗 1 跳。lyceum-skill-query 14 例觸發 inside_worker，lyceum-skill-status 無監聽埠。待外層驗，未據總數推定各案。",
+        "environment": "交接 5e9af9f5 對應 86e5f2d，Node 22.23.4，離線 Vitest 4.1.12、Vite 8.4.1 代 8.4.2、rolldown 1.3.4、Biome 2.5.15 代 2.6.10"
+      },
+      {
+        "id": "static",
+        "command": "npm run typecheck",
+        "result": "型別、改檔 lint 及 git diff --check 交接通過，非完整回歸。",
+        "environment": "交接 5e9af9f5 對應 86e5f2d，Node 22.23.4，離線 Vitest 4.1.12、Vite 8.4.1 代 8.4.2、rolldown 1.3.4、Biome 2.5.15 代 2.6.10"
+      }
+    ],
+    "rows": [
+      {
+        "index": 1,
+        "ref": "#427 AC1",
+        "cases": [
+          {
+            "id": "#427 AC1.1",
+            "impact": "affected",
+            "basis": "intent-source.mjs 核對來源版本及引用",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版 Host 核對需求、派工或交付回執。核對項目為「原始請求、後續澄清與主子票 AC 共同決定預期結果及限制」。"
+          },
+          {
+            "id": "#427 AC1.2",
+            "impact": "affected",
+            "basis": "references/intent.md 要求 Host 先核實來源，唯讀查證仍依 Host",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版 Host 核對需求、派工或交付回執。核對項目為「背景不足時先唯讀查證程式碼、文件與既有決策」。"
+          },
+          {
+            "id": "#427 AC1.3",
+            "impact": "affected",
+            "basis": "references/intent.md 由 Host 判斷技術細節是否已知",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版 Host 核對需求、派工或交付回執。核對項目為「可自行查明的技術細節不詢問使用者」。"
+          },
+          {
+            "id": "#427 AC1.4",
+            "impact": "affected",
+            "basis": "SKILL.md 於啟動前建立 Authority，重大歧義仍需確認",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版 Host 核對需求、派工或交付回執。核對項目為「結果有歧義或產品行為、介面、資料權限未定時只問必要選項並說明影響」。"
+          },
+          {
+            "id": "#427 AC1.5",
+            "impact": "affected",
+            "basis": "intent-mail.ts 分信驗證可派子集，未證等待時獨立工作進度",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版 Host 核對需求、派工或交付回執。核對項目為「等待回答時暫停相關派工與修改，明確獨立工作可繼續」。"
+          },
+          {
+            "id": "#427 AC1.6",
+            "impact": "affected",
+            "basis": "launch.mjs priorIntent 重讀原 Run 續作鏈",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版 Host 核對需求、派工或交付回執。核對項目為「回答後更新並接續原任務，不重複啟動」。"
+          }
+        ]
+      },
+      {
+        "index": 2,
+        "ref": "#427 AC2",
+        "cases": [
+          {
+            "id": "#427 AC2.1",
+            "impact": "affected",
+            "basis": "intent-contract.ts 明列來源、限制、路徑 ID 和單元",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版 Host 核對需求、派工或交付回執。核對項目為「既有任務記錄目標、可觀察 AC、允許變更、排除事項、必要假設與來源」。"
+          },
+          {
+            "id": "#427 AC2.2",
+            "impact": "affected",
+            "basis": "prompt.ts 傳根引用，intent-review.ts 另建唯讀審查事實",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite",
+              "offline"
+            ],
+            "gap": "待同版 Host 核對需求、派工或交付回執。核對項目為「執行者與審查者收到完整範圍資料」。"
+          },
+          {
+            "id": "#427 AC2.3",
+            "impact": "affected",
+            "basis": "intent-session.ts 核釘選與派工，intent-lifecycle 測換端重取",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite",
+              "offline"
+            ],
+            "gap": "待同版 Host 核對需求、派工或交付回執。核對項目為「跨 wake、平行交接及 resume 後範圍資料完整保留」。"
+          },
+          {
+            "id": "#427 AC2.4",
+            "impact": "affected",
+            "basis": "intent-scope.ts 對實際差異核範圍，intent-blind 涵蓋 test/**、中文相鄰測試/b.ts、Dockerfile 有無綁定",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite",
+              "offline"
+            ],
+            "gap": "待同版 Host 核對需求、派工或交付回執。核對項目為「變更限於必要項目，無額外功能、重構或無關檔案改動」。"
+          },
+          {
+            "id": "#427 AC2.5",
+            "impact": "affected",
+            "basis": "intent-contract.ts preserves 拒絕續作放寬寫入",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版 Host 核對需求、派工或交付回執。核對項目為「必要工作越界時先說明影響，取得範圍決策後才擴大變更」。"
+          }
+        ]
+      },
+      {
+        "index": 3,
+        "ref": "#427 AC3",
+        "cases": [
+          {
+            "id": "#427 AC3.1",
+            "impact": "affected",
+            "basis": "intent.mjs 交付比對使用 committedChanges 和 deliveryMatcher",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版 Host 核對需求、派工或交付回執。核對項目為「交付前獨立核對原始請求、已確認澄清與實際差異、行為及測試」。"
+          },
+          {
+            "id": "#427 AC3.2",
+            "impact": "affected",
+            "basis": "intent.mjs 對契約及逐項證據核驗，語意仍由 Host 核實",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版 Host 核對需求、派工或交付回執。核對項目為「逐項列出證據並判定通過、未通過或未知」。"
+          },
+          {
+            "id": "#427 AC3.3",
+            "impact": "affected",
+            "basis": "intent-scope.mjs 實際路徑按排除規則核對",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版 Host 核對需求、派工或交付回執。核對項目為「漏做、做錯或越界時即使測試全綠也阻擋交付」。"
+          },
+          {
+            "id": "#427 AC3.4",
+            "impact": "affected",
+            "basis": "intent-review.test.ts 釘選遺失或變更不接受判定",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite",
+              "offline"
+            ],
+            "gap": "待同版 Host 核對需求、派工或交付回執。核對項目為「缺關鍵證據或偏離需求時即使審查通過也阻擋交付」。"
+          },
+          {
+            "id": "#427 AC3.5",
+            "impact": "affected",
+            "basis": "intent-lifecycle.test.ts 重開原歷史並保留審查修正限制",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite",
+              "offline"
+            ],
+            "gap": "待同版 Host 核對需求、派工或交付回執。核對項目為「回到原任務修正或補證後重新驗收」。"
+          }
+        ]
+      },
+      {
+        "index": 4,
+        "ref": "#427 AC4",
+        "cases": [
+          {
+            "id": "#427 AC4.1",
+            "impact": "affected",
+            "basis": "SKILL.md 增加啟動前契約，模式理由仍由 Host 提供",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版 Host 核對需求、派工或交付回執。核對項目為「依主子票與 AC 的範圍、角色及依賴說明模式與成員選擇」。"
+          },
+          {
+            "id": "#427 AC4.2",
+            "impact": "affected",
+            "basis": "launch.mjs 新任務先讀 Host 意圖，未驗 Solo 自選",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版 Host 核對需求、派工或交付回執。核對項目為「單一角色可獨立完成的票自動選 Solo」。"
+          },
+          {
+            "id": "#427 AC4.3",
+            "impact": "affected",
+            "basis": "launch.mjs 解析跨角色單元，未驗 Epic 模式選擇",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版 Host 核對需求、派工或交付回執。核對項目為「跨角色 Epic 即使預設 Solo 仍選 Team」。"
+          },
+          {
+            "id": "#427 AC4.4",
+            "impact": "affected",
+            "basis": "intent-mail.ts 區分各子任務，未證平行需求觸發 Team",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版 Host 核對需求、派工或交付回執。核對項目為「多個可獨立派工子任務的 Epic 即使預設 Solo 仍選 Team」。"
+          },
+          {
+            "id": "#427 AC4.5",
+            "impact": "affected",
+            "basis": "launch.mjs 加入來源核對，須驗授權後啟動",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版 Host 核對需求、派工或交付回執。核對項目為「已有適用授權時直接執行所選模式」。"
+          },
+          {
+            "id": "#427 AC4.6",
+            "impact": "affected",
+            "basis": "launch.mjs 新增意圖檢查，Team 授權仍須另核",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版 Host 核對需求、派工或交付回執。核對項目為「缺 Team 授權時只問授權，取得前不啟動也不要求代選模式」。"
+          }
+        ]
+      },
+      {
+        "index": 5,
+        "ref": "#427 AC5",
+        "cases": [
+          {
+            "id": "#427 AC5.1",
+            "impact": "affected",
+            "basis": "intent-session.ts 固定 Solo 來源",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版 Host 核對需求、派工或交付回執。核對項目為「Codex 單角色票選 Solo，保留去識別化決策、派工與 Run 時序」。"
+          },
+          {
+            "id": "#427 AC5.2",
+            "impact": "affected",
+            "basis": "intent-mail.ts 分信檢查 Team 引用",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版 Host 核對需求、派工或交付回執。核對項目為「Codex 混合依賴 Epic 選 Team，附去識別化決策、派工與 Run 時序」。"
+          },
+          {
+            "id": "#427 AC5.3",
+            "impact": "affected",
+            "basis": "intent-blind.test.ts 分開 labels/icons，交換引用拒絕",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite",
+              "offline"
+            ],
+            "gap": "待同版 Host 核對需求、派工或交付回執。核對項目為「Codex 容量足時兩張同角色獨立票各送 parallel: true，以不同實例與工作樹重疊執行」。"
+          },
+          {
+            "id": "#427 AC5.4",
+            "impact": "affected",
+            "basis": "intent-scope.ts 檢查路徑，未證依賴時序",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版 Host 核對需求、派工或交付回執。核對項目為「Codex Lead 辨識依賴與檔案衝突，前置或衝突工作完成後才開工」。"
+          },
+          {
+            "id": "#427 AC5.5",
+            "impact": "affected",
+            "basis": "mailbox.ts 納入逐信引用，未證容量和冷卻",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版 Host 核對需求、派工或交付回執。核對項目為「Codex 達並行上限或冷卻中時新任務排隊」。"
+          },
+          {
+            "id": "#427 AC5.6",
+            "impact": "affected",
+            "basis": "launch.mjs 意圖核對不授予 Team 權限",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版 Host 核對需求、派工或交付回執。核對項目為「Codex 未授權不啟動 Team，未實測項目不勾選」。"
+          },
+          {
+            "id": "#427 AC5.7",
+            "impact": "affected",
+            "basis": "intent-session.ts 固定 Solo 來源",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版 Host 核對需求、派工或交付回執。核對項目為「Claude Code 單角色票選 Solo，保留去識別化決策、派工與 Run 時序」。"
+          },
+          {
+            "id": "#427 AC5.8",
+            "impact": "affected",
+            "basis": "intent-mail.ts 分信檢查 Team 引用",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版 Host 核對需求、派工或交付回執。核對項目為「Claude Code 混合依賴 Epic 選 Team，附去識別化決策、派工與 Run 時序」。"
+          },
+          {
+            "id": "#427 AC5.9",
+            "impact": "affected",
+            "basis": "intent-blind.test.ts 分開 labels/icons，交換引用拒絕",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite",
+              "offline"
+            ],
+            "gap": "待同版 Host 核對需求、派工或交付回執。核對項目為「Claude Code 容量足時兩張同角色獨立票各送 parallel: true，以不同實例與工作樹重疊執行」。"
+          },
+          {
+            "id": "#427 AC5.10",
+            "impact": "affected",
+            "basis": "intent-scope.ts 檢查路徑，未證依賴時序",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版 Host 核對需求、派工或交付回執。核對項目為「Claude Code Lead 辨識依賴與檔案衝突，前置或衝突工作完成後才開工」。"
+          },
+          {
+            "id": "#427 AC5.11",
+            "impact": "affected",
+            "basis": "mailbox.ts 納入逐信引用，未證容量和冷卻",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版 Host 核對需求、派工或交付回執。核對項目為「Claude Code 達並行上限或冷卻中時新任務排隊」。"
+          },
+          {
+            "id": "#427 AC5.12",
+            "impact": "affected",
+            "basis": "launch.mjs 意圖核對不授予 Team 權限",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版 Host 核對需求、派工或交付回執。核對項目為「Claude Code 未授權不啟動 Team，未實測項目不勾選」。"
+          }
+        ]
+      },
+      {
+        "index": 6,
+        "ref": "#427 AC6",
+        "cases": [
+          {
+            "id": "#427 AC6.1",
+            "impact": "unchanged",
+            "basis": "原生子票按編號遞迴讀取未改",
+            "checks": [
+              "tree",
+              "matrix"
+            ],
+            "gap": "無直接程式差額，保留原證據限制，未作新版驗收。"
+          },
+          {
+            "id": "#427 AC6.2",
+            "impact": "unchanged",
+            "basis": "原生子票 URL 解析未改",
+            "checks": [
+              "tree",
+              "matrix"
+            ],
+            "gap": "無直接程式差額，保留原證據限制，未作新版驗收。"
+          },
+          {
+            "id": "#427 AC6.3",
+            "impact": "affected",
+            "basis": "intent-source.mjs 引用票源版本，未驗完整票樹",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版 Host 核對需求、派工或交付回執。核對項目為「總票與各層子票逐一列出票號、依賴、每條 AC 及驗證方式」。"
+          },
+          {
+            "id": "#427 AC6.4",
+            "impact": "affected",
+            "basis": "intent.mjs 比對交付契約，未證重新讀票",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版 Host 核對需求、派工或交付回執。核對項目為「交付前重讀票樹與需求，補驗新增及變更項目」。"
+          },
+          {
+            "id": "#427 AC6.5",
+            "impact": "affected",
+            "basis": "intent-contract.ts 缺來源拒絕，未證逐票列缺",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版 Host 核對需求、派工或交付回執。核對項目為「讀取失敗、缺明確 AC 或範圍不明時逐項列出缺口」。"
+          }
+        ]
+      },
+      {
+        "index": 7,
+        "ref": "#427 AC7",
+        "cases": [
+          {
+            "id": "#427 AC7.1",
+            "impact": "affected",
+            "basis": "intent.mjs 交付差異改用共用 matcher",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版 Host 核對需求、派工或交付回執。核對項目為「以票號與 AC 識別碼逐列核對最終整合版實作及可觀察行為」。"
+          },
+          {
+            "id": "#427 AC7.2",
+            "impact": "affected",
+            "basis": "intent.mjs 核對已提交變更，未驗逐票呈現",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版 Host 核對需求、派工或交付回執。核對項目為「每列記錄條件、通過／未通過／未知及相關差異或提交」。"
+          },
+          {
+            "id": "#427 AC7.3",
+            "impact": "unchanged",
+            "basis": "Epic 命令與人工紀錄欄未改",
+            "checks": [
+              "tree",
+              "matrix"
+            ],
+            "gap": "無直接程式差額，保留原證據限制，未作新版驗收。"
+          },
+          {
+            "id": "#427 AC7.4",
+            "impact": "affected",
+            "basis": "review-submit.ts 審查依已釘來源與 ledger，未證每票對應",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版 Host 核對需求、派工或交付回執。核對項目為「每列列出適用審查結論、可追溯證據及缺口」。"
+          },
+          {
+            "id": "#427 AC7.5",
+            "impact": "affected",
+            "basis": "intent.mjs 交付核對受範圍契約影響",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版 Host 核對需求、派工或交付回執。核對項目為「僅有子票關閉、Agent 回報或整體測試全綠均不足以判定通過」。"
+          }
+        ]
+      },
+      {
+        "index": 8,
+        "ref": "#427 AC8",
+        "cases": [
+          {
+            "id": "#427 AC8.1",
+            "impact": "unchanged",
+            "basis": "Epic 分子分母彙總未改",
+            "checks": [
+              "tree",
+              "matrix"
+            ],
+            "gap": "無直接程式差額，保留原證據限制，未作新版驗收。"
+          },
+          {
+            "id": "#427 AC8.2",
+            "impact": "unchanged",
+            "basis": "必要子票清單比對未改",
+            "checks": [
+              "tree",
+              "matrix"
+            ],
+            "gap": "無直接程式差額，保留原證據限制，未作新版驗收。"
+          },
+          {
+            "id": "#427 AC8.3",
+            "impact": "unchanged",
+            "basis": "Epic 逐條狀態門檻未改",
+            "checks": [
+              "tree",
+              "matrix"
+            ],
+            "gap": "無直接程式差額，保留原證據限制，未作新版驗收。"
+          },
+          {
+            "id": "#427 AC8.4",
+            "impact": "affected",
+            "basis": "intent.mjs 交付證據需符合範圍",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版 Host 核對需求、派工或交付回執。核對項目為「必要證據缺失或失效時阻擋 Epic 完整交付」。"
+          },
+          {
+            "id": "#427 AC8.5",
+            "impact": "affected",
+            "basis": "launch.mjs 續作重讀來源，未驗 Epic 重算",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版 Host 核對需求、派工或交付回執。核對項目為「列出待修及補證項目，續作後重驗受影響項目並更新原報告」。"
+          }
+        ]
+      },
+      {
+        "index": 9,
+        "ref": "#427 AC9",
+        "cases": [
+          {
+            "id": "#427 AC9.1",
+            "impact": "affected",
+            "basis": "intent-mail.ts 多票子集逐信傳遞",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版 Host 核對需求、派工或交付回執。核對項目為「Codex 只給含平行與相依任務的多層原生 Epic 總票，完整通過矩陣符合預列票號與 AC」。"
+          },
+          {
+            "id": "#427 AC9.2",
+            "impact": "unchanged",
+            "basis": "漏票阻擋規則未改",
+            "checks": [
+              "tree",
+              "matrix"
+            ],
+            "gap": "無直接程式差額，保留原證據限制，未作新版驗收。核對項目為「Codex 漏列預定子票時矩陣揭露缺口並阻擋交付」。"
+          },
+          {
+            "id": "#427 AC9.3",
+            "impact": "unchanged",
+            "basis": "單條失敗彙總未改",
+            "checks": [
+              "tree",
+              "matrix"
+            ],
+            "gap": "無直接程式差額，保留原證據限制，未作新版驗收。核對項目為「Codex 單條 AC 失敗時彙總阻擋交付」。"
+          },
+          {
+            "id": "#427 AC9.4",
+            "impact": "affected",
+            "basis": "intent-session.ts 核對文件版本，未涵蓋票證全鏈",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版 Host 核對需求、派工或交付回執。核對項目為「Codex 缺證或證據過期時不得判定完整通過」。"
+          },
+          {
+            "id": "#427 AC9.5",
+            "impact": "affected",
+            "basis": "launch.mjs 回查續作鏈，未驗矩陣重算",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版 Host 核對需求、派工或交付回執。核對項目為「Codex 補正後重驗並依預列清單更新矩陣及彙總」。"
+          },
+          {
+            "id": "#427 AC9.6",
+            "impact": "affected",
+            "basis": "context-record.ts 保存每任務預期，未證整體交付時序",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版 Host 核對需求、派工或交付回執。核對項目為「Codex 附去識別化派工時序、最終版本、逐項證據與彙總，未實測不勾選」。"
+          },
+          {
+            "id": "#427 AC9.7",
+            "impact": "affected",
+            "basis": "intent-mail.ts 多票子集逐信傳遞",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版 Host 核對需求、派工或交付回執。核對項目為「Claude Code 只給含平行與相依任務的多層原生 Epic 總票，完整通過矩陣符合預列票號與 AC」。"
+          },
+          {
+            "id": "#427 AC9.8",
+            "impact": "unchanged",
+            "basis": "漏票阻擋規則未改",
+            "checks": [
+              "tree",
+              "matrix"
+            ],
+            "gap": "無直接程式差額，保留原證據限制，未作新版驗收。核對項目為「Claude Code 漏列預定子票時矩陣揭露缺口並阻擋交付」。"
+          },
+          {
+            "id": "#427 AC9.9",
+            "impact": "unchanged",
+            "basis": "單條失敗彙總未改",
+            "checks": [
+              "tree",
+              "matrix"
+            ],
+            "gap": "無直接程式差額，保留原證據限制，未作新版驗收。核對項目為「Claude Code 單條 AC 失敗時彙總阻擋交付」。"
+          },
+          {
+            "id": "#427 AC9.10",
+            "impact": "affected",
+            "basis": "intent-session.ts 核對文件版本，未涵蓋票證全鏈",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版 Host 核對需求、派工或交付回執。核對項目為「Claude Code 缺證或證據過期時不得判定完整通過」。"
+          },
+          {
+            "id": "#427 AC9.11",
+            "impact": "affected",
+            "basis": "launch.mjs 回查續作鏈，未驗矩陣重算",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版 Host 核對需求、派工或交付回執。核對項目為「Claude Code 補正後重驗並依預列清單更新矩陣及彙總」。"
+          },
+          {
+            "id": "#427 AC9.12",
+            "impact": "affected",
+            "basis": "context-record.ts 保存每任務預期，未證整體交付時序",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版 Host 核對需求、派工或交付回執。核對項目為「Claude Code 附去識別化派工時序、最終版本、逐項證據與彙總，未實測不勾選」。"
+          }
+        ]
+      },
+      {
+        "index": 10,
+        "ref": "#427 AC10",
+        "cases": [
+          {
+            "id": "#427 AC10.1",
+            "impact": "unchanged",
+            "basis": "成本及品質命令路由未改",
+            "checks": [
+              "tree",
+              "matrix"
+            ],
+            "gap": "無直接程式差額，保留原證據限制，未作新版驗收。"
+          },
+          {
+            "id": "#427 AC10.2",
+            "impact": "affected",
+            "basis": "eval-context.ts 指定範圍輸出自動評估",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待外層正常入口查詢與前後狀態核對。核對項目為「指定 Run 的 Context 重複查詢執行 eval context --run <id> --json」。"
+          },
+          {
+            "id": "#427 AC10.3",
+            "impact": "affected",
+            "basis": "eval-context.ts 增加輸出，trend 等路由未改",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待外層正常入口查詢與前後狀態核對。核對項目為「trend、changes、wakes 各依支援參數執行」。"
+          },
+          {
+            "id": "#427 AC10.4",
+            "impact": "affected",
+            "basis": "skill-assessment.ts 改日常統計，外部重播需分列",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待外層正常入口查詢與前後狀態核對。核對項目為「solo、selection、replay 各依支援參數執行」。"
+          },
+          {
+            "id": "#427 AC10.5",
+            "impact": "affected",
+            "basis": "eval-context.ts dailySkills 使用 groupIntentTasks",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待外層正常入口查詢與前後狀態核對。核對項目為「日常 Skill 評估採自動標註，不索取外部輸入」。"
+          },
+          {
+            "id": "#427 AC10.6",
+            "impact": "unchanged",
+            "basis": "外部案例缺檔提示未改",
+            "checks": [
+              "tree",
+              "matrix"
+            ],
+            "gap": "無直接程式差額，保留原證據限制，未作新版驗收。"
+          }
+        ]
+      },
+      {
+        "index": 11,
+        "ref": "#427 AC11",
+        "cases": [
+          {
+            "id": "#427 AC11.1",
+            "impact": "unchanged",
+            "basis": "Memory 盤點範圍未改",
+            "checks": [
+              "tree",
+              "matrix"
+            ],
+            "gap": "無直接程式差額，保留原證據限制，未作新版驗收。"
+          },
+          {
+            "id": "#427 AC11.2",
+            "impact": "unchanged",
+            "basis": "提案列表路由未改",
+            "checks": [
+              "tree",
+              "matrix"
+            ],
+            "gap": "無直接程式差額，保留原證據限制，未作新版驗收。"
+          },
+          {
+            "id": "#427 AC11.3",
+            "impact": "unchanged",
+            "basis": "記憶涵蓋說明未改",
+            "checks": [
+              "tree",
+              "matrix"
+            ],
+            "gap": "無直接程式差額，保留原證據限制，未作新版驗收。"
+          }
+        ]
+      },
+      {
+        "index": 12,
+        "ref": "#427 AC12",
+        "cases": [
+          {
+            "id": "#427 AC12.1",
+            "impact": "unchanged",
+            "basis": "內容搜尋指令未改",
+            "checks": [
+              "tree",
+              "matrix"
+            ],
+            "gap": "無直接程式差額，保留原證據限制，未作新版驗收。"
+          },
+          {
+            "id": "#427 AC12.2",
+            "impact": "unchanged",
+            "basis": "原文 get 權限未改",
+            "checks": [
+              "tree",
+              "matrix"
+            ],
+            "gap": "無直接程式差額，保留原證據限制，未作新版驗收。"
+          },
+          {
+            "id": "#427 AC12.3",
+            "impact": "unchanged",
+            "basis": "搜尋無命中與未覆蓋說明未改",
+            "checks": [
+              "tree",
+              "matrix"
+            ],
+            "gap": "無直接程式差額，保留原證據限制，未作新版驗收。"
+          },
+          {
+            "id": "#427 AC12.4",
+            "impact": "unchanged",
+            "basis": "搜尋存取錯誤分類未改",
+            "checks": [
+              "tree",
+              "matrix"
+            ],
+            "gap": "無直接程式差額，保留原證據限制，未作新版驗收。"
+          },
+          {
+            "id": "#427 AC12.5",
+            "impact": "unchanged",
+            "basis": "搜尋範圍未改",
+            "checks": [
+              "tree",
+              "matrix"
+            ],
+            "gap": "無直接程式差額，保留原證據限制，未作新版驗收。"
+          }
+        ]
+      },
+      {
+        "index": 13,
+        "ref": "#427 AC13",
+        "cases": [
+          {
+            "id": "#427 AC13.1",
+            "impact": "affected",
+            "basis": "intent-query.test.ts 檢查重查無派工或模型",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待外層正常入口查詢與前後狀態核對。核對項目為「明確查詢不啟動 run、resume、call 或額外模型」。"
+          },
+          {
+            "id": "#427 AC13.2",
+            "impact": "affected",
+            "basis": "intent-query.test.ts 兩次查詢比對 fixture",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待外層正常入口查詢與前後狀態核對。核對項目為「唯讀查詢不實際整理記憶、審批提案或寫入資料」。"
+          },
+          {
+            "id": "#427 AC13.3",
+            "impact": "unchanged",
+            "basis": "專案消歧未改",
+            "checks": [
+              "tree",
+              "matrix"
+            ],
+            "gap": "無直接程式差額，保留原證據限制，未作新版驗收。"
+          },
+          {
+            "id": "#427 AC13.4",
+            "impact": "unchanged",
+            "basis": "查詢參數傳遞未改",
+            "checks": [
+              "tree",
+              "matrix"
+            ],
+            "gap": "無直接程式差額，保留原證據限制，未作新版驗收。"
+          },
+          {
+            "id": "#427 AC13.5",
+            "impact": "affected",
+            "basis": "context-calls.ts 缺回執保留未知",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待外層正常入口查詢與前後狀態核對。核對項目為「缺資料時標記 unknown，不將缺值當零或通過」。"
+          },
+          {
+            "id": "#427 AC13.6",
+            "impact": "affected",
+            "basis": "intent-query.test.ts 測損壞與衝突，拒讀另驗",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待外層正常入口查詢與前後狀態核對。核對項目為「拒絕存取時如實說明並將無法判定項目標記 unknown」。"
+          }
+        ]
+      },
+      {
+        "index": 14,
+        "ref": "#427 AC14",
+        "cases": [
+          {
+            "id": "#427 AC14.1",
+            "impact": "affected",
+            "basis": "eval-context.ts 新增自動統計",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待外層正常入口查詢與前後狀態核對。核對項目為「Codex 至少一例 Eval 路由測試與去識別化內部輸出相符」。"
+          },
+          {
+            "id": "#427 AC14.2",
+            "impact": "unchanged",
+            "basis": "Memory 路由未改",
+            "checks": [
+              "tree",
+              "matrix"
+            ],
+            "gap": "無直接程式差額，保留原證據限制，未作新版驗收。核對項目為「Codex 至少一例 Memory 盤點路由測試與去識別化內部輸出相符」。"
+          },
+          {
+            "id": "#427 AC14.3",
+            "impact": "unchanged",
+            "basis": "內容搜尋路由未改",
+            "checks": [
+              "tree",
+              "matrix"
+            ],
+            "gap": "無直接程式差額，保留原證據限制，未作新版驗收。核對項目為「Codex 至少一例內容搜尋路由測試與去識別化內部輸出相符」。"
+          },
+          {
+            "id": "#427 AC14.4",
+            "impact": "affected",
+            "basis": "intent-query.test.ts 重查 fixture 不變",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待外層正常入口查詢與前後狀態核對。核對項目為「Codex 附查詢前後 Run 清單及 Memory、設定未變證據」。"
+          },
+          {
+            "id": "#427 AC14.5",
+            "impact": "affected",
+            "basis": "eval-context.ts 查詢結果影響交付證據",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待外層正常入口查詢與前後狀態核對。核對項目為「Codex 任一必要查詢未通過時不宣告 v1.0 驗收完成」。"
+          },
+          {
+            "id": "#427 AC14.6",
+            "impact": "affected",
+            "basis": "eval-context.ts 新增自動統計",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待外層正常入口查詢與前後狀態核對。核對項目為「Claude Code 至少一例 Eval 路由測試與去識別化內部輸出相符」。"
+          },
+          {
+            "id": "#427 AC14.7",
+            "impact": "unchanged",
+            "basis": "Memory 路由未改",
+            "checks": [
+              "tree",
+              "matrix"
+            ],
+            "gap": "無直接程式差額，保留原證據限制，未作新版驗收。核對項目為「Claude Code 至少一例 Memory 盤點路由測試與去識別化內部輸出相符」。"
+          },
+          {
+            "id": "#427 AC14.8",
+            "impact": "unchanged",
+            "basis": "內容搜尋路由未改",
+            "checks": [
+              "tree",
+              "matrix"
+            ],
+            "gap": "無直接程式差額，保留原證據限制，未作新版驗收。核對項目為「Claude Code 至少一例內容搜尋路由測試與去識別化內部輸出相符」。"
+          },
+          {
+            "id": "#427 AC14.9",
+            "impact": "affected",
+            "basis": "intent-query.test.ts 重查 fixture 不變",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待外層正常入口查詢與前後狀態核對。核對項目為「Claude Code 附查詢前後 Run 清單及 Memory、設定未變證據」。"
+          },
+          {
+            "id": "#427 AC14.10",
+            "impact": "affected",
+            "basis": "eval-context.ts 查詢結果影響交付證據",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待外層正常入口查詢與前後狀態核對。核對項目為「Claude Code 任一必要查詢未通過時不宣告 v1.0 驗收完成」。"
+          }
+        ]
+      },
+      {
+        "index": 48,
+        "ref": "#427 AC48",
+        "cases": [
+          {
+            "id": "#427 AC48.1",
+            "impact": "affected",
+            "basis": "intent-runtime.ts 依授權描述先凍結，intent-blind 重現中文相鄰測試/b.ts、無副檔名 Dockerfile 及 test/**",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite",
+              "offline"
+            ],
+            "gap": "待同版實機逐例對照獨立預標、實送與後讀時序。核對項目為「Solo 與 Team 依原需求、確認限制、已知證據及獲准描述與適用條件自動標註」。"
+          },
+          {
+            "id": "#427 AC48.2",
+            "impact": "affected",
+            "basis": "intent-mail.ts 按信與實例核對，intent-blind 分開 labels/icons、他人測試與禁寫仍可 verify",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite",
+              "offline"
+            ],
+            "gap": "待同版實機逐例對照獨立預標、實送與後讀時序。核對項目為「平行派工按角色、子任務與當時階段分別產生預期」。"
+          },
+          {
+            "id": "#427 AC48.3",
+            "impact": "affected",
+            "basis": "intent-lifecycle.test.ts 中斷後按階段重建，雙向換端",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite",
+              "offline"
+            ],
+            "gap": "待同版實機逐例對照獨立預標、實送與後讀時序。核對項目為「續作及 Runtime 切換按當時可用來源與階段重判」。"
+          },
+          {
+            "id": "#427 AC48.4",
+            "impact": "affected",
+            "basis": "intent-expectation.ts 依角色、行為、來源版本和不確定能力分組",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite",
+              "offline"
+            ],
+            "gap": "待同版實機逐例對照獨立預標、實送與後讀時序。核對項目為「標註區分必載、禁載、可選或暫緩、無法判定」。"
+          },
+          {
+            "id": "#427 AC48.5",
+            "impact": "affected",
+            "basis": "intent-expectation.ts 保存 rules、cutoff、來源版本與階段",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite",
+              "offline"
+            ],
+            "gap": "待同版實機逐例對照獨立預標、實送與後讀時序。核對項目為「各項標註可追溯判斷依據、適用時點與規則版本」。"
+          },
+          {
+            "id": "#427 AC48.6",
+            "impact": "affected",
+            "basis": "intent-blind.test.ts 測等效擇一與暫緩，intent-review 無授權保留 unknown",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite",
+              "offline"
+            ],
+            "gap": "待同版實機逐例對照獨立預標、實送與後讀時序。核對項目為「無匹配可零選，等效 Skill 擇一即可滿足預期」。"
+          }
+        ]
+      },
+      {
+        "index": 49,
+        "ref": "#427 AC49",
+        "cases": [
+          {
+            "id": "#427 AC49.1",
+            "impact": "affected",
+            "basis": "intent-blind.test.ts 固定 Makefile 需求注入 swap、omit，plan 不變",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite",
+              "offline"
+            ],
+            "gap": "待同版實機逐例對照獨立預標、實送與後讀時序。核對項目為「固定當時輸入後改變實選或實載清單，獨立預期維持不變」。"
+          },
+          {
+            "id": "#427 AC49.2",
+            "impact": "affected",
+            "basis": "intent-blind.test.ts 移除 implementation 仍判 missed",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite",
+              "offline"
+            ],
+            "gap": "待同版實機逐例對照獨立預標、實送與後讀時序。核對項目為「檢查未載候選並找出應載卻未選中的 Skill」。"
+          },
+          {
+            "id": "#427 AC49.3",
+            "impact": "affected",
+            "basis": "intent-lifecycle.test.ts 切端按當時資料重建",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite",
+              "offline"
+            ],
+            "gap": "待同版實機逐例對照獨立預標、實送與後讀時序。核對項目為「新證據僅改變後續預期且保留原判斷」。"
+          },
+          {
+            "id": "#427 AC49.4",
+            "impact": "affected",
+            "basis": "intent-blind.test.ts 測暫緩，skill-assessment.ts 依時點核對",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite",
+              "offline"
+            ],
+            "gap": "待同版實機逐例對照獨立預標、實送與後讀時序。核對項目為「合理暫緩不計漏載，事後補載不抵銷先前誤載」。"
+          },
+          {
+            "id": "#427 AC49.5",
+            "impact": "affected",
+            "basis": "intent-blind.test.ts 移除回執保留 unknown，intent-review 缺釘拒絕",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite",
+              "offline"
+            ],
+            "gap": "待同版實機逐例對照獨立預標、實送與後讀時序。核對項目為「證據不足標 unknown，評估不擴權或改變任務範圍」。"
+          }
+        ]
+      },
+      {
+        "index": 50,
+        "ref": "#427 AC50",
+        "cases": [
+          {
+            "id": "#427 AC50.1",
+            "impact": "affected",
+            "basis": "context-calls.ts 分組保留 Run、呼叫、實例與任務階段",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版實機逐例對照獨立預標、實送與後讀時序。核對項目為「依 Run、call、角色、階段、實際 Runtime、來源與版本綁定預期和送達證據」。"
+          },
+          {
+            "id": "#427 AC50.2",
+            "impact": "affected",
+            "basis": "context-record.ts 分列計畫與實送，intent-query 測後讀時點",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版實機逐例對照獨立預標、實送與後讀時序。核對項目為「區分僅看描述、選中未送達、部分注入、完整注入與後續讀取」。"
+          },
+          {
+            "id": "#427 AC50.3",
+            "impact": "affected",
+            "basis": "intent-blind.test.ts swap 得 wrong_load、missed，缺回執未知",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite",
+              "offline"
+            ],
+            "gap": "待同版實機逐例對照獨立預標、實送與後讀時序。核對項目為「禁載內容實際送達計誤載，應用階段結束確認未取得必要內容計漏載」。"
+          },
+          {
+            "id": "#427 AC50.4",
+            "impact": "affected",
+            "basis": "skill-assessment.ts 分組評估，缺證不推定",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版實機逐例對照獨立預標、實送與後讀時序。核對項目為「可選未載免罰，紀錄不足不推定結果」。"
+          },
+          {
+            "id": "#427 AC50.5",
+            "impact": "affected",
+            "basis": "intent-lifecycle.test.ts 重播回執去重，intent-query 測多次嘗試",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite",
+              "offline"
+            ],
+            "gap": "待同版實機逐例對照獨立預標、實送與後讀時序。核對項目為「按實際事件去重，重試、重算與續作不重複計數」。"
+          },
+          {
+            "id": "#427 AC50.6",
+            "impact": "affected",
+            "basis": "context-calls.ts 記 skill_tasks 與 intent-boundaries.jsonl，須另核落盤內容",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版實機逐例對照獨立預標、實送與後讀時序。核對項目為「對帳結果存入 v1 Data，未保存非必要正文或敏感資訊」。"
+          }
+        ]
+      },
+      {
+        "index": 51,
+        "ref": "#427 AC51",
+        "cases": [
+          {
+            "id": "#427 AC51.1",
+            "impact": "affected",
+            "basis": "eval-context.ts 新增自動估計，未證自然語言最近十次路由",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待外層正常入口查詢與前後狀態核對。核對項目為「自然語言查最近十次任務的 Skill 誤載與漏載無須補標註」。"
+          },
+          {
+            "id": "#427 AC51.2",
+            "impact": "affected",
+            "basis": "eval-context.ts 按任務鍵列 findings 或 gap",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待外層正常入口查詢與前後狀態核對。核對項目為「逐例列出預期、實際、判斷依據及證據」。"
+          },
+          {
+            "id": "#427 AC51.3",
+            "impact": "affected",
+            "basis": "eval-context.ts 分列 wrong_load、missed、coverage 和 unknownReasons",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待外層正常入口查詢與前後狀態核對。核對項目為「誤載與漏載各列分子、分母、比率、覆蓋率及 unknown 數量與原因」。"
+          },
+          {
+            "id": "#427 AC51.4",
+            "impact": "affected",
+            "basis": "eval-context.ts 比率無值顯示 n/a",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待外層正常入口查詢與前後狀態核對。核對項目為「無有效分母時顯示無法計算」。"
+          },
+          {
+            "id": "#427 AC51.5",
+            "impact": "affected",
+            "basis": "skill-assessment.ts 日常統計另算，未證人工對照呈現",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待外層正常入口查詢與前後狀態核對。核對項目為「自動估計與獨立人工基準分列且不混算」。"
+          },
+          {
+            "id": "#427 AC51.6",
+            "impact": "affected",
+            "basis": "intent-query.test.ts 檢查兩次查詢無寫入或派工",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待外層正常入口查詢與前後狀態核對。核對項目為「查詢僅讀既有結果，不寫入、不啟動 Run 或額外模型」。"
+          }
+        ]
+      },
+      {
+        "index": 52,
+        "ref": "#427 AC52",
+        "cases": [
+          {
+            "id": "#427 AC52.1",
+            "impact": "affected",
+            "basis": "intent-session.ts 由釘選需求建立事實，未證乾淨 Host",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite",
+              "offline"
+            ],
+            "gap": "待同版實機逐例對照獨立預標、實送與後讀時序。核對項目為「Codex 乾淨 v1 無使用者標註實跑 Solo、Team 日常任務並以自然語言唯讀查詢」。"
+          },
+          {
+            "id": "#427 AC52.2",
+            "impact": "affected",
+            "basis": "intent-lifecycle.test.ts 雙向換端與階段重建，intent-blind 平行分工",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite",
+              "offline"
+            ],
+            "gap": "待同版實機逐例對照獨立預標、實送與後讀時序。核對項目為「Codex 實測跨階段補載、平行交接、續作及 Runtime 切換的逐例對帳」。"
+          },
+          {
+            "id": "#427 AC52.3",
+            "impact": "affected",
+            "basis": "intent-blind.test.ts 等效、暫緩與缺回執對照",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite",
+              "offline"
+            ],
+            "gap": "待同版實機逐例對照獨立預標、實送與後讀時序。核對項目為「Codex 以未提供給標註器的基準核對正載、合理暫緩、等效替代與缺證」。"
+          },
+          {
+            "id": "#427 AC52.4",
+            "impact": "affected",
+            "basis": "intent-blind.test.ts swap 後預期不變且判 wrong_load",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite",
+              "offline"
+            ],
+            "gap": "待同版實機逐例對照獨立預標、實送與後讀時序。核對項目為「Codex 固定輸入注入錯載，預期不變且依獨立基準檢出誤載」。"
+          },
+          {
+            "id": "#427 AC52.5",
+            "impact": "affected",
+            "basis": "intent-blind.test.ts omit、drop 後仍判 missed",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite",
+              "offline"
+            ],
+            "gap": "待同版實機逐例對照獨立預標、實送與後讀時序。核對項目為「Codex 固定輸入注入漏載，預期不變且依獨立基準檢出漏載」。"
+          },
+          {
+            "id": "#427 AC52.6",
+            "impact": "affected",
+            "basis": "eval-context.ts 列分母與覆蓋，intent-query 測唯讀重查",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite",
+              "offline"
+            ],
+            "gap": "待同版實機逐例對照獨立預標、實送與後讀時序。核對項目為「Codex 去識別逐例比對差異、重算統計與覆蓋率並核對唯讀證據」。"
+          },
+          {
+            "id": "#427 AC52.7",
+            "impact": "affected",
+            "basis": "intent-session.ts 由釘選需求建立事實，未證乾淨 Host",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite",
+              "offline"
+            ],
+            "gap": "待同版實機逐例對照獨立預標、實送與後讀時序。核對項目為「Claude Code 乾淨 v1 無使用者標註實跑 Solo、Team 日常任務並以自然語言唯讀查詢」。"
+          },
+          {
+            "id": "#427 AC52.8",
+            "impact": "affected",
+            "basis": "intent-lifecycle.test.ts 雙向換端與階段重建，intent-blind 平行分工",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite",
+              "offline"
+            ],
+            "gap": "待同版實機逐例對照獨立預標、實送與後讀時序。核對項目為「Claude Code 實測跨階段補載、平行交接、續作及 Runtime 切換的逐例對帳」。"
+          },
+          {
+            "id": "#427 AC52.9",
+            "impact": "affected",
+            "basis": "intent-blind.test.ts 等效、暫緩與缺回執對照",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite",
+              "offline"
+            ],
+            "gap": "待同版實機逐例對照獨立預標、實送與後讀時序。核對項目為「Claude Code 以未提供給標註器的基準核對正載、合理暫緩、等效替代與缺證」。"
+          },
+          {
+            "id": "#427 AC52.10",
+            "impact": "affected",
+            "basis": "intent-blind.test.ts swap 後預期不變且判 wrong_load",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite",
+              "offline"
+            ],
+            "gap": "待同版實機逐例對照獨立預標、實送與後讀時序。核對項目為「Claude Code 固定輸入注入錯載，預期不變且依獨立基準檢出誤載」。"
+          },
+          {
+            "id": "#427 AC52.11",
+            "impact": "affected",
+            "basis": "intent-blind.test.ts omit、drop 後仍判 missed",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite",
+              "offline"
+            ],
+            "gap": "待同版實機逐例對照獨立預標、實送與後讀時序。核對項目為「Claude Code 固定輸入注入漏載，預期不變且依獨立基準檢出漏載」。"
+          },
+          {
+            "id": "#427 AC52.12",
+            "impact": "affected",
+            "basis": "eval-context.ts 列分母與覆蓋，intent-query 測唯讀重查",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite",
+              "offline"
+            ],
+            "gap": "待同版實機逐例對照獨立預標、實送與後讀時序。核對項目為「Claude Code 去識別逐例比對差異、重算統計與覆蓋率並核對唯讀證據」。"
+          }
+        ]
+      },
+      {
+        "index": 63,
+        "ref": "#428 AC1",
+        "cases": [
+          {
+            "id": "#428 AC1.1",
+            "impact": "affected",
+            "basis": "SKILL.md 入口正文變更，需重驗安裝與移除",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版實包入口與原 Run 記錄。核對項目為「Codex 安裝後可觸發入口，移除後不再觸發」。"
+          },
+          {
+            "id": "#428 AC1.2",
+            "impact": "affected",
+            "basis": "launch.mjs 區分新任務和 priorIntent",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版實包入口與原 Run 記錄。核對項目為「Codex 分別辨識新增任務與既有任務追問」。"
+          },
+          {
+            "id": "#428 AC1.3",
+            "impact": "affected",
+            "basis": "SKILL.md 更新審查和續作指引",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版實包入口與原 Run 記錄。核對項目為「Codex 分別辨識查詢、審查與恢復請求」。"
+          },
+          {
+            "id": "#428 AC1.4",
+            "impact": "affected",
+            "basis": "SKILL.md 入口正文變更，需重驗安裝與移除",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版實包入口與原 Run 記錄。核對項目為「Claude Code 安裝後可觸發入口，移除後不再觸發」。"
+          },
+          {
+            "id": "#428 AC1.5",
+            "impact": "affected",
+            "basis": "launch.mjs 區分新任務和 priorIntent",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版實包入口與原 Run 記錄。核對項目為「Claude Code 分別辨識新增任務與既有任務追問」。"
+          },
+          {
+            "id": "#428 AC1.6",
+            "impact": "affected",
+            "basis": "SKILL.md 更新審查和續作指引",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版實包入口與原 Run 記錄。核對項目為「Claude Code 分別辨識查詢、審查與恢復請求」。"
+          }
+        ]
+      },
+      {
+        "index": 64,
+        "ref": "#428 AC2",
+        "cases": [
+          {
+            "id": "#428 AC2.1",
+            "impact": "unchanged",
+            "basis": "專案註冊查找未改",
+            "checks": [
+              "tree",
+              "matrix"
+            ],
+            "gap": "無直接程式差額，保留原證據限制，未作新版驗收。"
+          },
+          {
+            "id": "#428 AC2.2",
+            "impact": "affected",
+            "basis": "launch.mjs 新工作加入契約核對，初始化另驗",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版實包入口與原 Run 記錄。核對項目為「未註冊 repo 的新任務獲授權後自動初始化」。"
+          },
+          {
+            "id": "#428 AC2.3",
+            "impact": "unchanged",
+            "basis": "目錄消歧未改",
+            "checks": [
+              "tree",
+              "matrix"
+            ],
+            "gap": "無直接程式差額，保留原證據限制，未作新版驗收。"
+          },
+          {
+            "id": "#428 AC2.4",
+            "impact": "unchanged",
+            "basis": "Runtime 缺失提示未改",
+            "checks": [
+              "tree",
+              "matrix"
+            ],
+            "gap": "無直接程式差額，保留原證據限制，未作新版驗收。"
+          }
+        ]
+      },
+      {
+        "index": 65,
+        "ref": "#428 AC3",
+        "cases": [
+          {
+            "id": "#428 AC3.1",
+            "impact": "affected",
+            "basis": "eval-context.ts 新增唯讀統計，入口受 worker 保護",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待外層正常入口查詢與前後狀態核對。核對項目為「唯讀查詢不呼叫 run」。"
+          },
+          {
+            "id": "#428 AC3.2",
+            "impact": "affected",
+            "basis": "launch.mjs 新增來源門檻，未驗 Team 同意",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版實包入口與原 Run 記錄。核對項目為「多成員且無 Solo 預設時，未同意 Team 前不派工」。"
+          }
+        ]
+      },
+      {
+        "index": 66,
+        "ref": "#428 AC4",
+        "cases": [
+          {
+            "id": "#428 AC4.1",
+            "impact": "affected",
+            "basis": "SKILL.md 入口更新，inside_worker 拒絕僅為局部觀測",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版實包入口與原 Run 記錄。核對項目為「執行端處理任務時不再觸發外層入口」。"
+          },
+          {
+            "id": "#428 AC4.2",
+            "impact": "affected",
+            "basis": "assets/task-template.md 增加結構化示例，需核實際輸入去識別",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版實包入口與原 Run 記錄。核對項目為「提供的介面 fixture 不含機密」。"
+          },
+          {
+            "id": "#428 AC4.3",
+            "impact": "affected",
+            "basis": "launch.mjs 讀取任務版本，未證設定前後一致",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版實包入口與原 Run 記錄。核對項目為「使用入口前後既有設定與 Persona 不變」。"
+          }
+        ]
+      },
+      {
+        "index": 67,
+        "ref": "#428 AC5",
+        "cases": [
+          {
+            "id": "#428 AC5.1",
+            "impact": "unchanged",
+            "basis": "進度查詢載入規則未改",
+            "checks": [
+              "tree",
+              "matrix"
+            ],
+            "gap": "無直接程式差額，保留原證據限制，未作新版驗收。"
+          },
+          {
+            "id": "#428 AC5.2",
+            "impact": "affected",
+            "basis": "SKILL.md 新工作先建立契約，單次分析需另辨",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版實包入口與原 Run 記錄。核對項目為「單次分析與專案任務可分別辨識」。"
+          },
+          {
+            "id": "#428 AC5.3",
+            "impact": "unchanged",
+            "basis": "call 的 Web 可見性說明未改",
+            "checks": [
+              "tree",
+              "matrix"
+            ],
+            "gap": "無直接程式差額，保留原證據限制，未作新版驗收。"
+          }
+        ]
+      },
+      {
+        "index": 68,
+        "ref": "#429 AC1",
+        "cases": [
+          {
+            "id": "#429 AC1.1",
+            "impact": "affected",
+            "basis": "launch.mjs 同時取 content 和 text，須核空白引號與換行",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版實包入口與原 Run 記錄。核對項目為「含空白、引號與換行的需求逐字傳入」。"
+          },
+          {
+            "id": "#429 AC1.2",
+            "impact": "affected",
+            "basis": "launch.mjs 增加文字解析，須驗特殊字元原樣傳送",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版實包入口與原 Run 記錄。核對項目為「shell 特殊字元按原文傳入且不觸發命令」。"
+          },
+          {
+            "id": "#429 AC1.3",
+            "impact": "affected",
+            "basis": "intent-source.mjs 核對引文與路徑，仍須比原文",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版實包入口與原 Run 記錄。核對項目為「傳入後範圍、AC、限制與驗證命令均與原文一致」。"
+          }
+        ]
+      },
+      {
+        "index": 69,
+        "ref": "#429 AC2",
+        "cases": [
+          {
+            "id": "#429 AC2.1",
+            "impact": "affected",
+            "basis": "launch.mjs 增加每次啟動的來源核驗，需核並行回執",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版實包入口與原 Run 記錄。核對項目為「同時提交兩項獨立工作，回執各自對應正確 Run ID」。"
+          },
+          {
+            "id": "#429 AC2.2",
+            "impact": "affected",
+            "basis": "intent-session.ts 依 Run 載入歷史，未證 Codex 退出後續行",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版實包入口與原 Run 記錄。核對項目為「Codex 關閉後，已分離任務能完成或留下可恢復狀態」。"
+          },
+          {
+            "id": "#429 AC2.3",
+            "impact": "affected",
+            "basis": "intent-session.ts 依 Run 載入歷史，未證 Claude Code 退出後續行",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版實包入口與原 Run 記錄。核對項目為「Claude Code 關閉後，已分離任務能完成或留下可恢復狀態」。"
+          }
+        ]
+      },
+      {
+        "index": 70,
+        "ref": "#429 AC3",
+        "cases": [
+          {
+            "id": "#429 AC3.1",
+            "impact": "affected",
+            "basis": "intent-lifecycle.test.ts 同歷史重開及內部修正",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite",
+              "offline"
+            ],
+            "gap": "待同版實包入口與原 Run 記錄。核對項目為「既有任務追加需求沿用原 Run ID」。"
+          },
+          {
+            "id": "#429 AC3.2",
+            "impact": "affected",
+            "basis": "launch.mjs priorIntent 回查原 Run，未驗執行中追加",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版實包入口與原 Run 記錄。核對項目為「執行中收到追加需求不重開 Run」。"
+          },
+          {
+            "id": "#429 AC3.3",
+            "impact": "affected",
+            "basis": "launch.mjs 核續作版本，恢復確認另驗",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版實包入口與原 Run 記錄。核對項目為「未完成任務收到追加需求時先取得恢復確認」。"
+          },
+          {
+            "id": "#429 AC3.4",
+            "impact": "unchanged",
+            "basis": "候選 Run 消歧規則未改",
+            "checks": [
+              "tree",
+              "matrix"
+            ],
+            "gap": "無直接程式差額，保留原證據限制，未作新版驗收。"
+          }
+        ]
+      },
+      {
+        "index": 71,
+        "ref": "#429 AC4",
+        "cases": [
+          {
+            "id": "#429 AC4.1",
+            "impact": "unchanged",
+            "basis": "啟動回執遺失後查狀態策略未改",
+            "checks": [
+              "tree",
+              "matrix"
+            ],
+            "gap": "無直接程式差額，保留原證據限制，未作新版驗收。"
+          },
+          {
+            "id": "#429 AC4.2",
+            "impact": "unchanged",
+            "basis": "遺失回執的日誌與取消提示未改",
+            "checks": [
+              "tree",
+              "matrix"
+            ],
+            "gap": "無直接程式差額，保留原證據限制，未作新版驗收。"
+          }
+        ]
+      },
+      {
+        "index": 72,
+        "ref": "#429 AC5",
+        "cases": [
+          {
+            "id": "#429 AC5.1",
+            "impact": "affected",
+            "basis": "launch.mjs 讀取文字及來源",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版實包入口與原 Run 記錄。核對項目為「直接輸入文字可將原文需求交給任務」。"
+          },
+          {
+            "id": "#429 AC5.2",
+            "impact": "affected",
+            "basis": "launch.mjs 解析私有任務檔",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版實包入口與原 Run 記錄。核對項目為「指定規格檔可將檔內需求交給任務」。"
+          },
+          {
+            "id": "#429 AC5.3",
+            "impact": "affected",
+            "basis": "intent-source.mjs 核對來源版本，未證 gh 讀取",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版實包入口與原 Run 記錄。核對項目為「提供 GitHub issue 連結時透過 gh 取得需求與來源」。"
+          },
+          {
+            "id": "#429 AC5.4",
+            "impact": "unchanged",
+            "basis": "gh 權限錯誤處理未改",
+            "checks": [
+              "tree",
+              "matrix"
+            ],
+            "gap": "無直接程式差額，保留原證據限制，未作新版驗收。"
+          }
+        ]
+      },
+      {
+        "index": 73,
+        "ref": "#429 AC6",
+        "cases": [
+          {
+            "id": "#429 AC6.1",
+            "impact": "affected",
+            "basis": "SKILL.md 啟動前加入契約與交付核對",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版實包入口與原 Run 記錄。核對項目為「有既定驗收規範時依規範執行啟動前與啟動後驗收」。"
+          },
+          {
+            "id": "#429 AC6.2",
+            "impact": "affected",
+            "basis": "launch.mjs 意圖檢查不替代 Team 授權",
+            "checks": [
+              "tree",
+              "matrix",
+              "static",
+              "suite"
+            ],
+            "gap": "待同版實包入口與原 Run 記錄。核對項目為「未授權 Team 時不啟動團隊」。"
+          },
+          {
+            "id": "#429 AC6.3",
+            "impact": "unchanged",
+            "basis": "推送授權條件未改",
+            "checks": [
+              "tree",
+              "matrix"
+            ],
+            "gap": "無直接程式差額，保留原證據限制，未作新版驗收。"
+          },
+          {
+            "id": "#429 AC6.4",
+            "impact": "unchanged",
+            "basis": "開 PR 授權條件未改",
+            "checks": [
+              "tree",
+              "matrix"
+            ],
+            "gap": "無直接程式差額，保留原證據限制，未作新版驗收。"
+          }
+        ]
+      }
+    ]
   }
 }

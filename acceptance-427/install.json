@@ -4185,5 +4185,2509 @@
         "outcome": "completed"
       }
     }
+  },
+  "intentDelta": {
+    "revision": "86e5f2d",
+    "checks": [
+      {
+        "id": "diff",
+        "command": "git diff --name-only 98429ae 86e5f2d；核對 package.json、src/skill.ts、scripts/{skill-release,check-pack}.mjs、skills/lyceum/scripts/install.mjs",
+        "result": "Skill 8 檔異動，含模板、入口及新模組。package.json 0.84.0 的 files 包含 skills/lyceum、dist/src。安裝器按 manifest 複製，受管同版直接 changed:false。Skill VERSION 均為 1.0.0-rc.1。",
+        "environment": "隔離工作樹 3f21db6 與 86e5f2d 同 tree 6670df1，Node 22.23.4，僅本機"
+      },
+      {
+        "id": "release",
+        "command": "git tag -l 'v[0-9]*' --sort=-version:refname；git ls-tree -r v0.84.0 -- skills/lyceum；node scripts/skill-release.mjs --dry-run",
+        "result": "退出 0。本地最高 v0.84.0 無 Skill，走首次納入。若前次標籤已有 Skill，內容變更須升版。非 dry-run 禁穩定 npm 搭預發 Skill。required 未含 intent-source.mjs、intent-scope.mjs。未發版。",
+        "environment": "隔離工作樹 3f21db6 與 86e5f2d 同 tree 6670df1，Node 22.23.4，僅本機"
+      },
+      {
+        "id": "pack",
+        "command": "npm_config_offline=true node scripts/check-pack.mjs",
+        "result": "隔離暫存快取。npm pack --json --ignore-scripts --dry-run 仍執行 prepare/build，432 檔，唯一白名單衝突 skills/lyceum/scripts/intent-scope.d.mts，check-pack.mjs:49 Unexpected packed files，退出 1。未走 installed 或實包。",
+        "environment": "隔離工作樹 3f21db6 與 86e5f2d 同 tree 6670df1，Node 22.23.4，僅本機"
+      },
+      {
+        "id": "modules",
+        "command": "npm-packlist 讀取 @npmcli/arborist.loadActual()；核對 launch.mjs、intent.mjs、src/intent-session.ts、src/intent-scope.ts",
+        "result": "清單含 intent-source.mjs、intent-scope.mjs、intent.mjs 和 intent-scope.d.mts。前兩者由 Host 與 Core 共用。check-pack.mjs:161 遞迴比對來源與已裝套件，但 Host 目標抽樣未列新模組，非實包證據。",
+        "environment": "隔離工作樹 3f21db6 與 86e5f2d 同 tree 6670df1，Node 22.23.4，僅本機"
+      },
+      {
+        "id": "focused",
+        "command": "pnpm exec vitest run test/intent-blind.test.ts test/intent-lifecycle.test.ts test/intent-review.test.ts",
+        "result": "77 過 4 敗轉 81 過 0 敗。未分配為各子案通過。",
+        "environment": "交接 5e9af9f5 對應 86e5f2d，Node 22.23.4，離線 Vitest 4.1.12、Vite 8.4.1 代 8.4.2、rolldown 1.3.4、Biome 2.5.15 代 2.6.10；僅批次結果"
+      },
+      {
+        "id": "suite",
+        "command": "pnpm exec vitest run test/intent-*.test.ts test/lyceum-skill-*.test.ts test/review-submit.test.ts test/eval-context.test.ts test/skill-assessment.test.ts",
+        "result": "660 過 14 敗 1 跳。lyceum-skill-query 14 案 inside_worker，lyceum-skill-status 無監聽埠。外層待驗。非完整回歸，仍缺獨審、128KiB 原版恢復、四組雙 Host、同版實包與成本。",
+        "environment": "交接 5e9af9f5 對應 86e5f2d，Node 22.23.4，離線 Vitest 4.1.12、Vite 8.4.1 代 8.4.2、rolldown 1.3.4、Biome 2.5.15 代 2.6.10；僅批次結果"
+      },
+      {
+        "id": "static",
+        "command": "npm run typecheck；改檔 lint；git diff --check",
+        "result": "交接均通過，未提供單案結果。",
+        "environment": "交接 5e9af9f5 對應 86e5f2d，Node 22.23.4，離線 Vitest 4.1.12、Vite 8.4.1 代 8.4.2、rolldown 1.3.4、Biome 2.5.15 代 2.6.10；僅批次結果"
+      }
+    ],
+    "rows": [
+      {
+        "index": 15,
+        "ref": "#427 AC15",
+        "cases": [
+          {
+            "id": "#427 AC15.1",
+            "impact": "affected",
+            "basis": "install.mjs 複製 manifest，新入口需要兩個共用 mjs",
+            "checks": [
+              "diff",
+              "modules",
+              "pack"
+            ],
+            "gap": "先核候選單端偵測，正式 @latest 待授權後實測。"
+          },
+          {
+            "id": "#427 AC15.2",
+            "impact": "affected",
+            "basis": "install.mjs 複製 manifest，新入口需要兩個共用 mjs",
+            "checks": [
+              "diff",
+              "modules",
+              "pack"
+            ],
+            "gap": "核對僅靠套件即可取得兩個 mjs。"
+          },
+          {
+            "id": "#427 AC15.3",
+            "impact": "affected",
+            "basis": "install.mjs 複製 manifest，新入口需要兩個共用 mjs",
+            "checks": [
+              "diff",
+              "modules",
+              "pack"
+            ],
+            "gap": "雙端逐份比對來源與目標檔。"
+          },
+          {
+            "id": "#427 AC15.4",
+            "impact": "affected",
+            "basis": "install.mjs 複製 manifest，新入口需要兩個共用 mjs",
+            "checks": [
+              "diff",
+              "modules",
+              "pack"
+            ],
+            "gap": "比對指定端新模組與另一端未變雜湊。"
+          },
+          {
+            "id": "#427 AC15.5",
+            "impact": "affected",
+            "basis": "install.mjs 複製 manifest，新入口需要兩個共用 mjs",
+            "checks": [
+              "diff",
+              "modules",
+              "pack"
+            ],
+            "gap": "重跑後核版本、位置、重載指引與新文件解析。"
+          },
+          {
+            "id": "#427 AC15.6",
+            "impact": "affected",
+            "basis": "install.mjs 複製 manifest，新入口需要兩個共用 mjs",
+            "checks": [
+              "diff",
+              "modules",
+              "pack"
+            ],
+            "gap": "先核候選單端偵測，正式 @latest 待授權後實測。"
+          },
+          {
+            "id": "#427 AC15.7",
+            "impact": "affected",
+            "basis": "install.mjs 複製 manifest，新入口需要兩個共用 mjs",
+            "checks": [
+              "diff",
+              "modules",
+              "pack"
+            ],
+            "gap": "核對僅靠套件即可取得兩個 mjs。"
+          },
+          {
+            "id": "#427 AC15.8",
+            "impact": "affected",
+            "basis": "install.mjs 複製 manifest，新入口需要兩個共用 mjs",
+            "checks": [
+              "diff",
+              "modules",
+              "pack"
+            ],
+            "gap": "雙端逐份比對來源與目標檔。"
+          },
+          {
+            "id": "#427 AC15.9",
+            "impact": "affected",
+            "basis": "install.mjs 複製 manifest，新入口需要兩個共用 mjs",
+            "checks": [
+              "diff",
+              "modules",
+              "pack"
+            ],
+            "gap": "比對指定端新模組與另一端未變雜湊。"
+          },
+          {
+            "id": "#427 AC15.10",
+            "impact": "affected",
+            "basis": "install.mjs 複製 manifest，新入口需要兩個共用 mjs",
+            "checks": [
+              "diff",
+              "modules",
+              "pack"
+            ],
+            "gap": "重跑後核版本、位置、重載指引與新文件解析。"
+          },
+          {
+            "id": "#427 AC15.11",
+            "impact": "unchanged",
+            "basis": "src/skill.ts、setup.mjs 與專案初始化、偵測及拒絕流程未改",
+            "checks": [
+              "diff"
+            ],
+            "gap": "沿用原案範圍，隨最終版回歸核對。"
+          }
+        ]
+      },
+      {
+        "index": 16,
+        "ref": "#427 AC16",
+        "cases": [
+          {
+            "id": "#427 AC16.1",
+            "impact": "affected",
+            "basis": "src/skill.ts 使用 --managed，同 rc.1 不會覆寫既有舊內容",
+            "checks": [
+              "diff",
+              "release",
+              "pack"
+            ],
+            "gap": "用不同版本核對已安裝目標的實際內容。"
+          },
+          {
+            "id": "#427 AC16.2",
+            "impact": "affected",
+            "basis": "src/skill.ts 使用 --managed，同 rc.1 不會覆寫既有舊內容",
+            "checks": [
+              "diff",
+              "release",
+              "pack"
+            ],
+            "gap": "只更新指定端並核對另一端未動。"
+          },
+          {
+            "id": "#427 AC16.3",
+            "impact": "affected",
+            "basis": "src/skill.ts 使用 --managed，同 rc.1 不會覆寫既有舊內容",
+            "checks": [
+              "diff",
+              "release",
+              "pack"
+            ],
+            "gap": "逐端對照 npm 與 Skill 前後版本和實際內容。"
+          },
+          {
+            "id": "#427 AC16.4",
+            "impact": "affected",
+            "basis": "src/skill.ts 使用 --managed，同 rc.1 不會覆寫既有舊內容",
+            "checks": [
+              "diff",
+              "release",
+              "pack"
+            ],
+            "gap": "同版重跑比對雜湊與時間，另確認舊 rc.1 不被誤認已換版。"
+          },
+          {
+            "id": "#427 AC16.5",
+            "impact": "unchanged",
+            "basis": "src/skill.ts、setup.mjs 與專案初始化、偵測及拒絕流程未改",
+            "checks": [
+              "diff"
+            ],
+            "gap": "沿用原案範圍，隨最終版回歸核對。"
+          },
+          {
+            "id": "#427 AC16.6",
+            "impact": "affected",
+            "basis": "src/skill.ts 使用 --managed，同 rc.1 不會覆寫既有舊內容",
+            "checks": [
+              "diff",
+              "release",
+              "pack"
+            ],
+            "gap": "用不同版本核對已安裝目標的實際內容。"
+          },
+          {
+            "id": "#427 AC16.7",
+            "impact": "affected",
+            "basis": "src/skill.ts 使用 --managed，同 rc.1 不會覆寫既有舊內容",
+            "checks": [
+              "diff",
+              "release",
+              "pack"
+            ],
+            "gap": "只更新指定端並核對另一端未動。"
+          },
+          {
+            "id": "#427 AC16.8",
+            "impact": "affected",
+            "basis": "src/skill.ts 使用 --managed，同 rc.1 不會覆寫既有舊內容",
+            "checks": [
+              "diff",
+              "release",
+              "pack"
+            ],
+            "gap": "逐端對照 npm 與 Skill 前後版本和實際內容。"
+          },
+          {
+            "id": "#427 AC16.9",
+            "impact": "affected",
+            "basis": "src/skill.ts 使用 --managed，同 rc.1 不會覆寫既有舊內容",
+            "checks": [
+              "diff",
+              "release",
+              "pack"
+            ],
+            "gap": "同版重跑比對雜湊與時間，另確認舊 rc.1 不被誤認已換版。"
+          },
+          {
+            "id": "#427 AC16.10",
+            "impact": "unchanged",
+            "basis": "src/skill.ts、setup.mjs 與專案初始化、偵測及拒絕流程未改",
+            "checks": [
+              "diff"
+            ],
+            "gap": "沿用原案範圍，隨最終版回歸核對。"
+          }
+        ]
+      },
+      {
+        "index": 17,
+        "ref": "#427 AC17",
+        "cases": [
+          {
+            "id": "#427 AC17.1",
+            "impact": "unchanged",
+            "basis": "src/skill.ts、setup.mjs 與專案初始化、偵測及拒絕流程未改",
+            "checks": [
+              "diff"
+            ],
+            "gap": "沿用原案範圍，隨最終版回歸核對。"
+          },
+          {
+            "id": "#427 AC17.2",
+            "impact": "affected",
+            "basis": "src/skill.ts 使用 --managed，同 rc.1 不會覆寫既有舊內容",
+            "checks": [
+              "diff",
+              "release",
+              "pack"
+            ],
+            "gap": "以可信較新穩定版核對新任務前套用時點。"
+          },
+          {
+            "id": "#427 AC17.3",
+            "impact": "affected",
+            "basis": "src/skill.ts 使用 --managed，同 rc.1 不會覆寫既有舊內容",
+            "checks": [
+              "diff",
+              "release",
+              "pack"
+            ],
+            "gap": "停用及重啟更新後各核一次新入口載入。"
+          },
+          {
+            "id": "#427 AC17.4",
+            "impact": "affected",
+            "basis": "SKILL.md 入口已變，查詢與 worker 的自動更新禁令仍適用",
+            "checks": [
+              "diff",
+              "suite"
+            ],
+            "gap": "在外層核對查詢、worker 前後目標雜湊與零更新。"
+          },
+          {
+            "id": "#427 AC17.5",
+            "impact": "affected",
+            "basis": "launch.mjs、intent-session.ts 重讀原任務與續作版本，核對歷史綁定",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "續作與進行中比對入口版本、檔案及同 Run 時序。"
+          },
+          {
+            "id": "#427 AC17.6",
+            "impact": "unchanged",
+            "basis": "src/skill.ts、setup.mjs 與專案初始化、偵測及拒絕流程未改",
+            "checks": [
+              "diff"
+            ],
+            "gap": "沿用原案範圍，隨最終版回歸核對。"
+          },
+          {
+            "id": "#427 AC17.7",
+            "impact": "affected",
+            "basis": "src/skill.ts 使用 --managed，同 rc.1 不會覆寫既有舊內容",
+            "checks": [
+              "diff",
+              "release",
+              "pack"
+            ],
+            "gap": "以可信較新穩定版核對新任務前套用時點。"
+          },
+          {
+            "id": "#427 AC17.8",
+            "impact": "affected",
+            "basis": "src/skill.ts 使用 --managed，同 rc.1 不會覆寫既有舊內容",
+            "checks": [
+              "diff",
+              "release",
+              "pack"
+            ],
+            "gap": "停用及重啟更新後各核一次新入口載入。"
+          },
+          {
+            "id": "#427 AC17.9",
+            "impact": "affected",
+            "basis": "SKILL.md 入口已變，查詢與 worker 的自動更新禁令仍適用",
+            "checks": [
+              "diff",
+              "suite"
+            ],
+            "gap": "在外層核對查詢、worker 前後目標雜湊與零更新。"
+          },
+          {
+            "id": "#427 AC17.10",
+            "impact": "affected",
+            "basis": "launch.mjs、intent-session.ts 重讀原任務與續作版本，核對歷史綁定",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "續作與進行中比對入口版本、檔案及同 Run 時序。"
+          }
+        ]
+      },
+      {
+        "index": 18,
+        "ref": "#427 AC18",
+        "cases": [
+          {
+            "id": "#427 AC18.1",
+            "impact": "affected",
+            "basis": "install.mjs 複製 manifest，新入口需要兩個共用 mjs",
+            "checks": [
+              "diff",
+              "modules",
+              "pack"
+            ],
+            "gap": "核受管清單新增模組，其他 Skill、Config、Data 不變。"
+          },
+          {
+            "id": "#427 AC18.2",
+            "impact": "affected",
+            "basis": "install.mjs 複製 manifest，新入口需要兩個共用 mjs",
+            "checks": [
+              "diff",
+              "modules",
+              "pack"
+            ],
+            "gap": "改動受管模組後核保留與告警。"
+          },
+          {
+            "id": "#427 AC18.3",
+            "impact": "affected",
+            "basis": "install.mjs 複製 manifest，新入口需要兩個共用 mjs",
+            "checks": [
+              "diff",
+              "modules",
+              "pack"
+            ],
+            "gap": "同名非受管目錄核拒絕與保留。"
+          },
+          {
+            "id": "#427 AC18.4",
+            "impact": "affected",
+            "basis": "install.mjs 複製 manifest，新入口需要兩個共用 mjs",
+            "checks": [
+              "diff",
+              "modules",
+              "pack"
+            ],
+            "gap": "離線核舊入口仍可解析。"
+          },
+          {
+            "id": "#427 AC18.5",
+            "impact": "affected",
+            "basis": "install.mjs 複製 manifest，新入口需要兩個共用 mjs",
+            "checks": [
+              "diff",
+              "modules",
+              "pack"
+            ],
+            "gap": "更新失敗後核兩個模組沒有混版。"
+          },
+          {
+            "id": "#427 AC18.6",
+            "impact": "affected",
+            "basis": "install.mjs 複製 manifest，新入口需要兩個共用 mjs",
+            "checks": [
+              "diff",
+              "modules",
+              "pack"
+            ],
+            "gap": "並發更新核單次替換與整份 manifest。"
+          }
+        ]
+      },
+      {
+        "index": 19,
+        "ref": "#427 AC19",
+        "cases": [
+          {
+            "id": "#427 AC19.1",
+            "impact": "affected",
+            "basis": "install.mjs 複製 manifest，新入口需要兩個共用 mjs",
+            "checks": [
+              "diff",
+              "modules",
+              "pack"
+            ],
+            "gap": "單端、雙端、重跑後各驗自然觸發。"
+          },
+          {
+            "id": "#427 AC19.2",
+            "impact": "affected",
+            "basis": "src/skill.ts 使用 --managed，同 rc.1 不會覆寫既有舊內容",
+            "checks": [
+              "diff",
+              "release",
+              "pack"
+            ],
+            "gap": "比對手動更新前後兩版號、模組雜湊及設定。"
+          },
+          {
+            "id": "#427 AC19.3",
+            "impact": "affected",
+            "basis": "src/skill.ts 使用 --managed，同 rc.1 不會覆寫既有舊內容",
+            "checks": [
+              "diff",
+              "release",
+              "pack"
+            ],
+            "gap": "核自動更新開關與實際載入版本。"
+          },
+          {
+            "id": "#427 AC19.4",
+            "impact": "affected",
+            "basis": "install.mjs 複製 manifest，新入口需要兩個共用 mjs",
+            "checks": [
+              "diff",
+              "modules",
+              "pack"
+            ],
+            "gap": "核失敗保留原入口與查詢前後零改寫。"
+          },
+          {
+            "id": "#427 AC19.5",
+            "impact": "affected",
+            "basis": "候選仍為 rc.1，check-pack.mjs 拒收宣告檔",
+            "checks": [
+              "release",
+              "pack"
+            ],
+            "gap": "須另獲發布授權並按實際版本、來源與 commit 留證。"
+          },
+          {
+            "id": "#427 AC19.6",
+            "impact": "affected",
+            "basis": "install.mjs 複製 manifest，新入口需要兩個共用 mjs",
+            "checks": [
+              "diff",
+              "modules",
+              "pack"
+            ],
+            "gap": "單端、雙端、重跑後各驗自然觸發。"
+          },
+          {
+            "id": "#427 AC19.7",
+            "impact": "affected",
+            "basis": "src/skill.ts 使用 --managed，同 rc.1 不會覆寫既有舊內容",
+            "checks": [
+              "diff",
+              "release",
+              "pack"
+            ],
+            "gap": "比對手動更新前後兩版號、模組雜湊及設定。"
+          },
+          {
+            "id": "#427 AC19.8",
+            "impact": "affected",
+            "basis": "src/skill.ts 使用 --managed，同 rc.1 不會覆寫既有舊內容",
+            "checks": [
+              "diff",
+              "release",
+              "pack"
+            ],
+            "gap": "核自動更新開關與實際載入版本。"
+          },
+          {
+            "id": "#427 AC19.9",
+            "impact": "affected",
+            "basis": "install.mjs 複製 manifest，新入口需要兩個共用 mjs",
+            "checks": [
+              "diff",
+              "modules",
+              "pack"
+            ],
+            "gap": "核失敗保留原入口與查詢前後零改寫。"
+          },
+          {
+            "id": "#427 AC19.10",
+            "impact": "affected",
+            "basis": "候選仍為 rc.1，check-pack.mjs 拒收宣告檔",
+            "checks": [
+              "release",
+              "pack"
+            ],
+            "gap": "須另獲發布授權並按實際版本、來源與 commit 留證。"
+          },
+          {
+            "id": "#427 AC19.11",
+            "impact": "unchanged",
+            "basis": "src/skill.ts、setup.mjs 與專案初始化、偵測及拒絕流程未改",
+            "checks": [
+              "diff"
+            ],
+            "gap": "沿用原案範圍，隨最終版回歸核對。"
+          },
+          {
+            "id": "#427 AC19.12",
+            "impact": "affected",
+            "basis": "SKILL.md、task-template.md、references/intent.md 變更，原證據不含新契約",
+            "checks": [
+              "diff",
+              "pack",
+              "suite"
+            ],
+            "gap": "補新版文件、限制及同版驗收回執。"
+          }
+        ]
+      },
+      {
+        "index": 20,
+        "ref": "#427 AC20",
+        "cases": [
+          {
+            "id": "#427 AC20.1",
+            "impact": "affected",
+            "basis": "launch.mjs 解析 Host 意圖，run-session.ts 按角色與階段驗派工",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "待雙 Host 以新文件核對授權、派工與結果。"
+          },
+          {
+            "id": "#427 AC20.2",
+            "impact": "affected",
+            "basis": "launch.mjs 解析 Host 意圖，run-session.ts 按角色與階段驗派工",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "待雙 Host 以新文件核對授權、派工與結果。"
+          },
+          {
+            "id": "#427 AC20.3",
+            "impact": "unchanged",
+            "basis": "src/skill.ts、setup.mjs 與專案初始化、偵測及拒絕流程未改",
+            "checks": [
+              "diff"
+            ],
+            "gap": "沿用原案範圍，隨最終版回歸核對。"
+          },
+          {
+            "id": "#427 AC20.4",
+            "impact": "unchanged",
+            "basis": "src/skill.ts、setup.mjs 與專案初始化、偵測及拒絕流程未改",
+            "checks": [
+              "diff"
+            ],
+            "gap": "沿用原案範圍，隨最終版回歸核對。"
+          },
+          {
+            "id": "#427 AC20.5",
+            "impact": "unchanged",
+            "basis": "src/skill.ts、setup.mjs 與專案初始化、偵測及拒絕流程未改",
+            "checks": [
+              "diff"
+            ],
+            "gap": "沿用原案範圍，隨最終版回歸核對。"
+          },
+          {
+            "id": "#427 AC20.6",
+            "impact": "affected",
+            "basis": "launch.mjs 解析 Host 意圖，run-session.ts 按角色與階段驗派工",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "待雙 Host 以新文件核對授權、派工與結果。"
+          },
+          {
+            "id": "#427 AC20.7",
+            "impact": "unchanged",
+            "basis": "src/skill.ts、setup.mjs 與專案初始化、偵測及拒絕流程未改",
+            "checks": [
+              "diff"
+            ],
+            "gap": "沿用原案範圍，隨最終版回歸核對。"
+          }
+        ]
+      },
+      {
+        "index": 21,
+        "ref": "#427 AC21",
+        "cases": [
+          {
+            "id": "#427 AC21.1",
+            "impact": "affected",
+            "basis": "launch.mjs 解析 Host 意圖，run-session.ts 按角色與階段驗派工",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "待雙 Host 以新文件核對授權、派工與結果。"
+          },
+          {
+            "id": "#427 AC21.2",
+            "impact": "affected",
+            "basis": "launch.mjs、intent-session.ts 重讀原任務與續作版本，核對歷史綁定",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "待同 Run 重啟核對歷史、無重派與結果，128KiB 原版仍缺證。"
+          },
+          {
+            "id": "#427 AC21.3",
+            "impact": "affected",
+            "basis": "intent-review.ts 依審查對象獨立建立任務，review-submit.ts 接入審查",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "待實機比對審查目標、Runtime、結果和交付狀態。"
+          },
+          {
+            "id": "#427 AC21.4",
+            "impact": "affected",
+            "basis": "context-calls.ts 依結案回執重算，eval-context.ts 讀回分任務資料",
+            "checks": [
+              "diff",
+              "suite"
+            ],
+            "gap": "外層核對查詢、覆蓋與 unknown，補 worker 外實測。"
+          },
+          {
+            "id": "#427 AC21.5",
+            "impact": "affected",
+            "basis": "launch.mjs 解析 Host 意圖，run-session.ts 按角色與階段驗派工",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "待雙 Host 以新文件核對授權、派工與結果。"
+          },
+          {
+            "id": "#427 AC21.6",
+            "impact": "affected",
+            "basis": "context-calls.ts 依結案回執重算，eval-context.ts 讀回分任務資料",
+            "checks": [
+              "diff",
+              "suite"
+            ],
+            "gap": "外層核對查詢、覆蓋與 unknown，補 worker 外實測。"
+          },
+          {
+            "id": "#427 AC21.7",
+            "impact": "affected",
+            "basis": "launch.mjs 解析 Host 意圖，run-session.ts 按角色與階段驗派工",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "待雙 Host 以新文件核對授權、派工與結果。"
+          },
+          {
+            "id": "#427 AC21.8",
+            "impact": "affected",
+            "basis": "launch.mjs、intent-session.ts 重讀原任務與續作版本，核對歷史綁定",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "待同 Run 重啟核對歷史、無重派與結果，128KiB 原版仍缺證。"
+          },
+          {
+            "id": "#427 AC21.9",
+            "impact": "affected",
+            "basis": "intent-review.ts 依審查對象獨立建立任務，review-submit.ts 接入審查",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "待實機比對審查目標、Runtime、結果和交付狀態。"
+          },
+          {
+            "id": "#427 AC21.10",
+            "impact": "affected",
+            "basis": "context-calls.ts 依結案回執重算，eval-context.ts 讀回分任務資料",
+            "checks": [
+              "diff",
+              "suite"
+            ],
+            "gap": "外層核對查詢、覆蓋與 unknown，補 worker 外實測。"
+          },
+          {
+            "id": "#427 AC21.11",
+            "impact": "affected",
+            "basis": "launch.mjs 解析 Host 意圖，run-session.ts 按角色與階段驗派工",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "待雙 Host 以新文件核對授權、派工與結果。"
+          },
+          {
+            "id": "#427 AC21.12",
+            "impact": "affected",
+            "basis": "context-calls.ts 依結案回執重算，eval-context.ts 讀回分任務資料",
+            "checks": [
+              "diff",
+              "suite"
+            ],
+            "gap": "外層核對查詢、覆蓋與 unknown，補 worker 外實測。"
+          }
+        ]
+      },
+      {
+        "index": 22,
+        "ref": "#427 AC22",
+        "cases": [
+          {
+            "id": "#427 AC22.1",
+            "impact": "unchanged",
+            "basis": "scripts/skill-release.mjs 流程與發布授權條件未改",
+            "checks": [
+              "diff",
+              "release"
+            ],
+            "gap": "保留原門檻，待最終版核實，無發布授權。"
+          },
+          {
+            "id": "#427 AC22.2",
+            "impact": "affected",
+            "basis": "skill-release.mjs 首次納入不比舊候選，必要清單未列兩個新依賴",
+            "checks": [
+              "diff",
+              "release",
+              "modules"
+            ],
+            "gap": "另以含 Skill 前標籤驗變更未升版拒絕。"
+          },
+          {
+            "id": "#427 AC22.3",
+            "impact": "affected",
+            "basis": "skill-release.mjs 的 required 未列 launch.mjs 與 intent.mjs 分別依賴的 intent-source.mjs、intent-scope.mjs",
+            "checks": [
+              "diff",
+              "release",
+              "modules"
+            ],
+            "gap": "補齊兩個 mjs 的必要檔防線，分別驗缺檔拒絕。"
+          },
+          {
+            "id": "#427 AC22.4",
+            "impact": "affected",
+            "basis": "v0.84.0 不含 Skill，首次納入預檢退出 0",
+            "checks": [
+              "release",
+              "modules"
+            ],
+            "gap": "最終版本重核首發條件與實際包。"
+          },
+          {
+            "id": "#427 AC22.5",
+            "impact": "unchanged",
+            "basis": "scripts/skill-release.mjs 流程與發布授權條件未改",
+            "checks": [
+              "diff",
+              "release"
+            ],
+            "gap": "保留原門檻，待最終版核實，無發布授權。"
+          },
+          {
+            "id": "#427 AC22.6",
+            "impact": "affected",
+            "basis": "skill-release.mjs 首次納入不比舊候選，必要清單未列兩個新依賴",
+            "checks": [
+              "diff",
+              "release",
+              "modules"
+            ],
+            "gap": "確認預發候選禁止推至 latest，保留開發版預驗。"
+          }
+        ]
+      },
+      {
+        "index": 23,
+        "ref": "#427 AC23",
+        "cases": [
+          {
+            "id": "#427 AC23.1",
+            "impact": "affected",
+            "basis": "install.mjs 複製 manifest，新入口需要兩個共用 mjs",
+            "checks": [
+              "diff",
+              "modules",
+              "pack"
+            ],
+            "gap": "同 tgz 安裝後查兩個 mjs 與自然觸發。"
+          },
+          {
+            "id": "#427 AC23.2",
+            "impact": "affected",
+            "basis": "src/skill.ts 使用 --managed，同 rc.1 不會覆寫既有舊內容",
+            "checks": [
+              "diff",
+              "release",
+              "pack"
+            ],
+            "gap": "同 tgz 驗手動、自動更新及失敗保留。"
+          },
+          {
+            "id": "#427 AC23.3",
+            "impact": "affected",
+            "basis": "install.mjs 按 manifest 複製，新安裝需同時恢復 Host 解析與交付比對模組",
+            "checks": [
+              "diff",
+              "modules",
+              "pack"
+            ],
+            "gap": "同 tgz 移除重裝後核兩模組雜湊、重新解析及 Data 不變。"
+          },
+          {
+            "id": "#427 AC23.4",
+            "impact": "affected",
+            "basis": "install.mjs 複製 manifest，新入口需要兩個共用 mjs",
+            "checks": [
+              "diff",
+              "modules",
+              "pack"
+            ],
+            "gap": "同 tgz 安裝後查兩個 mjs 與自然觸發。"
+          },
+          {
+            "id": "#427 AC23.5",
+            "impact": "affected",
+            "basis": "src/skill.ts 使用 --managed，同 rc.1 不會覆寫既有舊內容",
+            "checks": [
+              "diff",
+              "release",
+              "pack"
+            ],
+            "gap": "同 tgz 驗手動、自動更新及失敗保留。"
+          },
+          {
+            "id": "#427 AC23.6",
+            "impact": "affected",
+            "basis": "install.mjs 按 manifest 複製，新安裝需同時恢復 Host 解析與交付比對模組",
+            "checks": [
+              "diff",
+              "modules",
+              "pack"
+            ],
+            "gap": "同 tgz 移除重裝後核兩模組雜湊、重新解析及 Data 不變。"
+          },
+          {
+            "id": "#427 AC23.7",
+            "impact": "affected",
+            "basis": "check-pack.mjs 白名單拒收 intent-scope.d.mts，未到安裝檢查",
+            "checks": [
+              "pack",
+              "modules",
+              "release"
+            ],
+            "gap": "修正後核 CI、同一 tgz 的安裝與重裝，含兩個執行模組。"
+          },
+          {
+            "id": "#427 AC23.8",
+            "impact": "affected",
+            "basis": "check-pack.mjs 白名單拒收 intent-scope.d.mts，未到安裝檢查",
+            "checks": [
+              "pack",
+              "modules",
+              "release"
+            ],
+            "gap": "修正後核 CI、同一 tgz 的安裝與重裝，含兩個執行模組。"
+          },
+          {
+            "id": "#427 AC23.9",
+            "impact": "unchanged",
+            "basis": "scripts/skill-release.mjs 流程與發布授權條件未改",
+            "checks": [
+              "diff",
+              "release"
+            ],
+            "gap": "外層核對完整 release dry-run 前後 tag、推送與發布紀錄。"
+          }
+        ]
+      },
+      {
+        "index": 24,
+        "ref": "#427 AC24",
+        "cases": [
+          {
+            "id": "#427 AC24.1",
+            "impact": "affected",
+            "basis": "SKILL.md、task-template.md、references/intent.md 變更，原證據不含新契約",
+            "checks": [
+              "diff",
+              "pack",
+              "suite"
+            ],
+            "gap": "補新版文件、限制及同版驗收回執。"
+          },
+          {
+            "id": "#427 AC24.2",
+            "impact": "affected",
+            "basis": "SKILL.md、task-template.md、references/intent.md 變更，原證據不含新契約",
+            "checks": [
+              "diff",
+              "pack",
+              "suite"
+            ],
+            "gap": "補新版文件、限制及同版驗收回執。"
+          },
+          {
+            "id": "#427 AC24.3",
+            "impact": "unchanged",
+            "basis": "scripts/skill-release.mjs 流程與發布授權條件未改",
+            "checks": [
+              "diff",
+              "release"
+            ],
+            "gap": "保留原門檻，待最終版核實，無發布授權。"
+          },
+          {
+            "id": "#427 AC24.4",
+            "impact": "affected",
+            "basis": "候選仍為 rc.1，check-pack.mjs 拒收宣告檔",
+            "checks": [
+              "release",
+              "pack"
+            ],
+            "gap": "須另獲發布授權並按實際版本、來源與 commit 留證。"
+          },
+          {
+            "id": "#427 AC24.5",
+            "impact": "affected",
+            "basis": "候選仍為 rc.1，check-pack.mjs 拒收宣告檔",
+            "checks": [
+              "release",
+              "pack"
+            ],
+            "gap": "須另獲發布授權並按實際版本、來源與 commit 留證。"
+          },
+          {
+            "id": "#427 AC24.6",
+            "impact": "affected",
+            "basis": "候選仍為 rc.1，check-pack.mjs 拒收宣告檔",
+            "checks": [
+              "release",
+              "pack"
+            ],
+            "gap": "須另獲發布授權並按實際版本、來源與 commit 留證。"
+          }
+        ]
+      },
+      {
+        "index": 25,
+        "ref": "#427 AC25",
+        "cases": [
+          {
+            "id": "#427 AC25.1",
+            "impact": "unchanged",
+            "basis": "Config、Data 根路徑政策、舊 Home 隔離與 Memory 儲存邏輯未改",
+            "checks": [
+              "diff"
+            ],
+            "gap": "沿用原案範圍，最終版核對隔離與持久化。"
+          },
+          {
+            "id": "#427 AC25.2",
+            "impact": "unchanged",
+            "basis": "Config、Data 根路徑政策、舊 Home 隔離與 Memory 儲存邏輯未改",
+            "checks": [
+              "diff"
+            ],
+            "gap": "沿用原案範圍，最終版核對隔離與持久化。"
+          },
+          {
+            "id": "#427 AC25.3",
+            "impact": "affected",
+            "basis": "intent-session.ts 增加 Run 快照，context-calls.ts 新增 intent-boundaries.jsonl",
+            "checks": [
+              "diff",
+              "static",
+              "suite"
+            ],
+            "gap": "核對新版 Data 前後雜湊、重啟與 Config 隔離。"
+          },
+          {
+            "id": "#427 AC25.4",
+            "impact": "unchanged",
+            "basis": "Config、Data 根路徑政策、舊 Home 隔離與 Memory 儲存邏輯未改",
+            "checks": [
+              "diff"
+            ],
+            "gap": "沿用原案範圍，最終版核對隔離與持久化。"
+          },
+          {
+            "id": "#427 AC25.5",
+            "impact": "affected",
+            "basis": "intent-session.ts 增加 Run 快照，context-calls.ts 新增 intent-boundaries.jsonl",
+            "checks": [
+              "diff",
+              "static",
+              "suite"
+            ],
+            "gap": "核對新版 Data 前後雜湊、重啟與 Config 隔離。"
+          },
+          {
+            "id": "#427 AC25.6",
+            "impact": "affected",
+            "basis": "launch.mjs、intent-session.ts 重讀原任務與續作版本，核對歷史綁定",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "待同 Run 重啟核對歷史、無重派與結果，128KiB 原版仍缺證。"
+          }
+        ]
+      },
+      {
+        "index": 26,
+        "ref": "#427 AC26",
+        "cases": [
+          {
+            "id": "#427 AC26.1",
+            "impact": "unchanged",
+            "basis": "src/skill.ts、setup.mjs 與專案初始化、偵測及拒絕流程未改",
+            "checks": [
+              "diff"
+            ],
+            "gap": "沿用原案範圍，隨最終版回歸核對。"
+          },
+          {
+            "id": "#427 AC26.2",
+            "impact": "affected",
+            "basis": "launch.mjs 解析 Host 意圖，run-session.ts 按角色與階段驗派工",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "待雙 Host 以新文件核對授權、派工與結果。"
+          },
+          {
+            "id": "#427 AC26.3",
+            "impact": "affected",
+            "basis": "launch.mjs 解析 Host 意圖，run-session.ts 按角色與階段驗派工",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "待雙 Host 以新文件核對授權、派工與結果。"
+          },
+          {
+            "id": "#427 AC26.4",
+            "impact": "unchanged",
+            "basis": "src/skill.ts、setup.mjs 與專案初始化、偵測及拒絕流程未改",
+            "checks": [
+              "diff"
+            ],
+            "gap": "沿用原案範圍，隨最終版回歸核對。"
+          },
+          {
+            "id": "#427 AC26.5",
+            "impact": "affected",
+            "basis": "launch.mjs 解析 Host 意圖，run-session.ts 按角色與階段驗派工",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "待雙 Host 以新文件核對授權、派工與結果。"
+          }
+        ]
+      },
+      {
+        "index": 27,
+        "ref": "#427 AC27",
+        "cases": [
+          {
+            "id": "#427 AC27.1",
+            "impact": "affected",
+            "basis": "launch.mjs 解析 Host 意圖，run-session.ts 按角色與階段驗派工",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "待雙 Host 以新文件核對授權、派工與結果。"
+          },
+          {
+            "id": "#427 AC27.2",
+            "impact": "affected",
+            "basis": "launch.mjs 解析 Host 意圖，run-session.ts 按角色與階段驗派工",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "待雙 Host 以新文件核對授權、派工與結果。"
+          },
+          {
+            "id": "#427 AC27.3",
+            "impact": "affected",
+            "basis": "launch.mjs 解析 Host 意圖，run-session.ts 按角色與階段驗派工",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "待雙 Host 以新文件核對授權、派工與結果。"
+          },
+          {
+            "id": "#427 AC27.4",
+            "impact": "affected",
+            "basis": "launch.mjs 解析 Host 意圖，run-session.ts 按角色與階段驗派工",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "待雙 Host 以新文件核對授權、派工與結果。"
+          },
+          {
+            "id": "#427 AC27.5",
+            "impact": "affected",
+            "basis": "launch.mjs 解析 Host 意圖，run-session.ts 按角色與階段驗派工",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "待雙 Host 以新文件核對授權、派工與結果。"
+          },
+          {
+            "id": "#427 AC27.6",
+            "impact": "affected",
+            "basis": "launch.mjs 解析 Host 意圖，run-session.ts 按角色與階段驗派工",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "待雙 Host 以新文件核對授權、派工與結果。"
+          }
+        ]
+      },
+      {
+        "index": 28,
+        "ref": "#427 AC28",
+        "cases": [
+          {
+            "id": "#427 AC28.1",
+            "impact": "affected",
+            "basis": "intent-session.ts 增加 Run 快照，context-calls.ts 新增 intent-boundaries.jsonl",
+            "checks": [
+              "diff",
+              "static",
+              "suite"
+            ],
+            "gap": "核對新版 Data 前後雜湊、重啟與 Config 隔離。"
+          },
+          {
+            "id": "#427 AC28.2",
+            "impact": "unchanged",
+            "basis": "src/skill.ts、setup.mjs 與專案初始化、偵測及拒絕流程未改",
+            "checks": [
+              "diff"
+            ],
+            "gap": "沿用原案範圍，隨最終版回歸核對。"
+          },
+          {
+            "id": "#427 AC28.3",
+            "impact": "affected",
+            "basis": "intent-session.ts 增加 Run 快照，context-calls.ts 新增 intent-boundaries.jsonl",
+            "checks": [
+              "diff",
+              "static",
+              "suite"
+            ],
+            "gap": "核對新版 Data 前後雜湊、重啟與 Config 隔離。"
+          },
+          {
+            "id": "#427 AC28.4",
+            "impact": "unchanged",
+            "basis": "src/skill.ts、setup.mjs 與專案初始化、偵測及拒絕流程未改",
+            "checks": [
+              "diff"
+            ],
+            "gap": "沿用原案範圍，隨最終版回歸核對。"
+          },
+          {
+            "id": "#427 AC28.5",
+            "impact": "affected",
+            "basis": "intent-session.ts 增加 Run 快照，context-calls.ts 新增 intent-boundaries.jsonl",
+            "checks": [
+              "diff",
+              "static",
+              "suite"
+            ],
+            "gap": "核對新版 Data 前後雜湊、重啟與 Config 隔離。"
+          },
+          {
+            "id": "#427 AC28.6",
+            "impact": "unchanged",
+            "basis": "Config、Data 根路徑政策、舊 Home 隔離與 Memory 儲存邏輯未改",
+            "checks": [
+              "diff"
+            ],
+            "gap": "沿用原案範圍，最終版核對隔離與持久化。"
+          }
+        ]
+      },
+      {
+        "index": 29,
+        "ref": "#427 AC29",
+        "cases": [
+          {
+            "id": "#427 AC29.1",
+            "impact": "affected",
+            "basis": "launch.mjs 解析 Host 意圖，run-session.ts 按角色與階段驗派工",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "待雙 Host 以新文件核對授權、派工與結果。"
+          },
+          {
+            "id": "#427 AC29.2",
+            "impact": "affected",
+            "basis": "launch.mjs 解析 Host 意圖，run-session.ts 按角色與階段驗派工",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "待雙 Host 以新文件核對授權、派工與結果。"
+          },
+          {
+            "id": "#427 AC29.3",
+            "impact": "affected",
+            "basis": "launch.mjs、intent-session.ts 重讀原任務與續作版本，核對歷史綁定",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "待同 Run 重啟核對歷史、無重派與結果，128KiB 原版仍缺證。"
+          },
+          {
+            "id": "#427 AC29.4",
+            "impact": "affected",
+            "basis": "context-calls.ts 依結案回執重算，eval-context.ts 讀回分任務資料",
+            "checks": [
+              "diff",
+              "suite"
+            ],
+            "gap": "外層核對查詢、覆蓋與 unknown，補 worker 外實測。"
+          },
+          {
+            "id": "#427 AC29.5",
+            "impact": "unchanged",
+            "basis": "Config、Data 根路徑政策、舊 Home 隔離與 Memory 儲存邏輯未改",
+            "checks": [
+              "diff"
+            ],
+            "gap": "沿用原案範圍，最終版核對隔離與持久化。"
+          },
+          {
+            "id": "#427 AC29.6",
+            "impact": "affected",
+            "basis": "context-calls.ts 依結案回執重算，eval-context.ts 讀回分任務資料",
+            "checks": [
+              "diff",
+              "suite"
+            ],
+            "gap": "外層核對查詢、覆蓋與 unknown，補 worker 外實測。"
+          },
+          {
+            "id": "#427 AC29.7",
+            "impact": "affected",
+            "basis": "launch.mjs 解析 Host 意圖，run-session.ts 按角色與階段驗派工",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "待雙 Host 以新文件核對授權、派工與結果。"
+          },
+          {
+            "id": "#427 AC29.8",
+            "impact": "affected",
+            "basis": "launch.mjs 解析 Host 意圖，run-session.ts 按角色與階段驗派工",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "待雙 Host 以新文件核對授權、派工與結果。"
+          },
+          {
+            "id": "#427 AC29.9",
+            "impact": "affected",
+            "basis": "launch.mjs、intent-session.ts 重讀原任務與續作版本，核對歷史綁定",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "待同 Run 重啟核對歷史、無重派與結果，128KiB 原版仍缺證。"
+          },
+          {
+            "id": "#427 AC29.10",
+            "impact": "affected",
+            "basis": "context-calls.ts 依結案回執重算，eval-context.ts 讀回分任務資料",
+            "checks": [
+              "diff",
+              "suite"
+            ],
+            "gap": "外層核對查詢、覆蓋與 unknown，補 worker 外實測。"
+          },
+          {
+            "id": "#427 AC29.11",
+            "impact": "unchanged",
+            "basis": "Config、Data 根路徑政策、舊 Home 隔離與 Memory 儲存邏輯未改",
+            "checks": [
+              "diff"
+            ],
+            "gap": "沿用原案範圍，最終版核對隔離與持久化。"
+          },
+          {
+            "id": "#427 AC29.12",
+            "impact": "affected",
+            "basis": "context-calls.ts 依結案回執重算，eval-context.ts 讀回分任務資料",
+            "checks": [
+              "diff",
+              "suite"
+            ],
+            "gap": "外層核對查詢、覆蓋與 unknown，補 worker 外實測。"
+          }
+        ]
+      },
+      {
+        "index": 30,
+        "ref": "#427 AC30",
+        "cases": [
+          {
+            "id": "#427 AC30.1",
+            "impact": "unchanged",
+            "basis": "Config、Data 根路徑政策、舊 Home 隔離與 Memory 儲存邏輯未改",
+            "checks": [
+              "diff"
+            ],
+            "gap": "沿用原案範圍，最終版核對隔離與持久化。"
+          },
+          {
+            "id": "#427 AC30.2",
+            "impact": "unchanged",
+            "basis": "Config、Data 根路徑政策、舊 Home 隔離與 Memory 儲存邏輯未改",
+            "checks": [
+              "diff"
+            ],
+            "gap": "沿用原案範圍，最終版核對隔離與持久化。"
+          },
+          {
+            "id": "#427 AC30.3",
+            "impact": "affected",
+            "basis": "launch.mjs 解析 Host 意圖，run-session.ts 按角色與階段驗派工",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "待雙 Host 以新文件核對授權、派工與結果。"
+          },
+          {
+            "id": "#427 AC30.4",
+            "impact": "affected",
+            "basis": "launch.mjs 解析 Host 意圖，run-session.ts 按角色與階段驗派工",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "待雙 Host 以新文件核對授權、派工與結果。"
+          },
+          {
+            "id": "#427 AC30.5",
+            "impact": "unchanged",
+            "basis": "Config、Data 根路徑政策、舊 Home 隔離與 Memory 儲存邏輯未改",
+            "checks": [
+              "diff"
+            ],
+            "gap": "沿用原案範圍，最終版核對隔離與持久化。"
+          },
+          {
+            "id": "#427 AC30.6",
+            "impact": "affected",
+            "basis": "install.mjs 複製 manifest，新入口需要兩個共用 mjs",
+            "checks": [
+              "diff",
+              "modules",
+              "pack"
+            ],
+            "gap": "排除打包阻擋後以同包核對目標檔雜湊、重載與隔離。"
+          }
+        ]
+      },
+      {
+        "index": 31,
+        "ref": "#427 AC31",
+        "cases": [
+          {
+            "id": "#427 AC31.1",
+            "impact": "unchanged",
+            "basis": "Config、Data 根路徑政策、舊 Home 隔離與 Memory 儲存邏輯未改",
+            "checks": [
+              "diff"
+            ],
+            "gap": "沿用原案範圍，最終版核對隔離與持久化。"
+          },
+          {
+            "id": "#427 AC31.2",
+            "impact": "affected",
+            "basis": "intent-session.ts 增加 Run 快照，context-calls.ts 新增 intent-boundaries.jsonl",
+            "checks": [
+              "diff",
+              "static",
+              "suite"
+            ],
+            "gap": "核對新版 Data 前後雜湊、重啟與 Config 隔離。"
+          },
+          {
+            "id": "#427 AC31.3",
+            "impact": "affected",
+            "basis": "intent-session.ts 增加 Run 快照，context-calls.ts 新增 intent-boundaries.jsonl",
+            "checks": [
+              "diff",
+              "static",
+              "suite"
+            ],
+            "gap": "核對新版 Data 前後雜湊、重啟與 Config 隔離。"
+          },
+          {
+            "id": "#427 AC31.4",
+            "impact": "affected",
+            "basis": "context-calls.ts 依結案回執重算，eval-context.ts 讀回分任務資料",
+            "checks": [
+              "diff",
+              "suite"
+            ],
+            "gap": "外層核對查詢、覆蓋與 unknown，補 worker 外實測。"
+          },
+          {
+            "id": "#427 AC31.5",
+            "impact": "unchanged",
+            "basis": "Config、Data 根路徑政策、舊 Home 隔離與 Memory 儲存邏輯未改",
+            "checks": [
+              "diff"
+            ],
+            "gap": "沿用原案範圍，最終版核對隔離與持久化。"
+          },
+          {
+            "id": "#427 AC31.6",
+            "impact": "affected",
+            "basis": "intent-session.ts 增加 Run 快照，context-calls.ts 新增 intent-boundaries.jsonl",
+            "checks": [
+              "diff",
+              "static",
+              "suite"
+            ],
+            "gap": "核對新版 Data 前後雜湊、重啟與 Config 隔離。"
+          }
+        ]
+      },
+      {
+        "index": 32,
+        "ref": "#427 AC32",
+        "cases": [
+          {
+            "id": "#427 AC32.1",
+            "impact": "unchanged",
+            "basis": "Config、Data 根路徑政策、舊 Home 隔離與 Memory 儲存邏輯未改",
+            "checks": [
+              "diff"
+            ],
+            "gap": "沿用原案範圍，最終版核對隔離與持久化。"
+          },
+          {
+            "id": "#427 AC32.2",
+            "impact": "unchanged",
+            "basis": "Config、Data 根路徑政策、舊 Home 隔離與 Memory 儲存邏輯未改",
+            "checks": [
+              "diff"
+            ],
+            "gap": "沿用原案範圍，最終版核對隔離與持久化。"
+          },
+          {
+            "id": "#427 AC32.3",
+            "impact": "unchanged",
+            "basis": "Config、Data 根路徑政策、舊 Home 隔離與 Memory 儲存邏輯未改",
+            "checks": [
+              "diff"
+            ],
+            "gap": "沿用原案範圍，最終版核對隔離與持久化。"
+          },
+          {
+            "id": "#427 AC32.4",
+            "impact": "unchanged",
+            "basis": "Config、Data 根路徑政策、舊 Home 隔離與 Memory 儲存邏輯未改",
+            "checks": [
+              "diff"
+            ],
+            "gap": "沿用原案範圍，最終版核對隔離與持久化。"
+          },
+          {
+            "id": "#427 AC32.5",
+            "impact": "unchanged",
+            "basis": "Config、Data 根路徑政策、舊 Home 隔離與 Memory 儲存邏輯未改",
+            "checks": [
+              "diff"
+            ],
+            "gap": "沿用原案範圍，最終版核對隔離與持久化。"
+          },
+          {
+            "id": "#427 AC32.6",
+            "impact": "unchanged",
+            "basis": "Config、Data 根路徑政策、舊 Home 隔離與 Memory 儲存邏輯未改",
+            "checks": [
+              "diff"
+            ],
+            "gap": "沿用原案範圍，最終版核對隔離與持久化。"
+          }
+        ]
+      },
+      {
+        "index": 33,
+        "ref": "#427 AC33",
+        "cases": [
+          {
+            "id": "#427 AC33.1",
+            "impact": "affected",
+            "basis": "install.mjs 複製 manifest，新入口需要兩個共用 mjs",
+            "checks": [
+              "diff",
+              "modules",
+              "pack"
+            ],
+            "gap": "無 Config 安裝後核新入口。"
+          },
+          {
+            "id": "#427 AC33.2",
+            "impact": "affected",
+            "basis": "src/skill.ts 使用 --managed，同 rc.1 不會覆寫既有舊內容",
+            "checks": [
+              "diff",
+              "release",
+              "pack"
+            ],
+            "gap": "以模擬舊目錄核更新重啟前後雜湊。"
+          },
+          {
+            "id": "#427 AC33.3",
+            "impact": "affected",
+            "basis": "launch.mjs 解析 Host 意圖，run-session.ts 按角色與階段驗派工",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "唯讀 Config 下核雙模式新增 Run 證據位置。"
+          },
+          {
+            "id": "#427 AC33.4",
+            "impact": "affected",
+            "basis": "launch.mjs、intent-session.ts 重讀原任務與續作版本，核對歷史綁定",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "續作後比對 Web、Eval、Memory 根目錄及歷史。"
+          },
+          {
+            "id": "#427 AC33.5",
+            "impact": "unchanged",
+            "basis": "Config、Data 根路徑政策、舊 Home 隔離與 Memory 儲存邏輯未改",
+            "checks": [
+              "diff"
+            ],
+            "gap": "沿用原案範圍，最終版核對隔離與持久化。"
+          },
+          {
+            "id": "#427 AC33.6",
+            "impact": "affected",
+            "basis": "install.mjs 複製 manifest，新入口需要兩個共用 mjs",
+            "checks": [
+              "diff",
+              "modules",
+              "pack"
+            ],
+            "gap": "移除前後比對受管清單、目錄樹與 Data 雜湊。"
+          },
+          {
+            "id": "#427 AC33.7",
+            "impact": "affected",
+            "basis": "install.mjs 複製 manifest，新入口需要兩個共用 mjs",
+            "checks": [
+              "diff",
+              "modules",
+              "pack"
+            ],
+            "gap": "無 Config 安裝後核新入口。"
+          },
+          {
+            "id": "#427 AC33.8",
+            "impact": "affected",
+            "basis": "src/skill.ts 使用 --managed，同 rc.1 不會覆寫既有舊內容",
+            "checks": [
+              "diff",
+              "release",
+              "pack"
+            ],
+            "gap": "以模擬舊目錄核更新重啟前後雜湊。"
+          },
+          {
+            "id": "#427 AC33.9",
+            "impact": "affected",
+            "basis": "launch.mjs 解析 Host 意圖，run-session.ts 按角色與階段驗派工",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "唯讀 Config 下核雙模式新增 Run 證據位置。"
+          },
+          {
+            "id": "#427 AC33.10",
+            "impact": "affected",
+            "basis": "launch.mjs、intent-session.ts 重讀原任務與續作版本，核對歷史綁定",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "續作後比對 Web、Eval、Memory 根目錄及歷史。"
+          },
+          {
+            "id": "#427 AC33.11",
+            "impact": "unchanged",
+            "basis": "Config、Data 根路徑政策、舊 Home 隔離與 Memory 儲存邏輯未改",
+            "checks": [
+              "diff"
+            ],
+            "gap": "沿用原案範圍，最終版核對隔離與持久化。"
+          },
+          {
+            "id": "#427 AC33.12",
+            "impact": "affected",
+            "basis": "install.mjs 複製 manifest，新入口需要兩個共用 mjs",
+            "checks": [
+              "diff",
+              "modules",
+              "pack"
+            ],
+            "gap": "移除前後比對受管清單、目錄樹與 Data 雜湊。"
+          }
+        ]
+      },
+      {
+        "index": 79,
+        "ref": "#431 AC1",
+        "cases": [
+          {
+            "id": "#431 AC1.1",
+            "impact": "affected",
+            "basis": "launch.mjs 解析 Host 意圖，run-session.ts 按角色與階段驗派工",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "待雙 Host 以新文件核對授權、派工與結果。"
+          },
+          {
+            "id": "#431 AC1.2",
+            "impact": "affected",
+            "basis": "launch.mjs、intent-session.ts 重讀原任務與續作版本，核對歷史綁定",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "待同 Run 重啟核對歷史、無重派與結果，128KiB 原版仍缺證。"
+          },
+          {
+            "id": "#431 AC1.3",
+            "impact": "affected",
+            "basis": "SKILL.md、task-template.md、references/intent.md 變更，原證據不含新契約",
+            "checks": [
+              "diff",
+              "pack",
+              "suite"
+            ],
+            "gap": "補新版文件、限制及同版驗收回執。"
+          },
+          {
+            "id": "#431 AC1.4",
+            "impact": "affected",
+            "basis": "launch.mjs 解析 Host 意圖，run-session.ts 按角色與階段驗派工",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "待雙 Host 以新文件核對授權、派工與結果。"
+          },
+          {
+            "id": "#431 AC1.5",
+            "impact": "affected",
+            "basis": "launch.mjs、intent-session.ts 重讀原任務與續作版本，核對歷史綁定",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "待同 Run 重啟核對歷史、無重派與結果，128KiB 原版仍缺證。"
+          },
+          {
+            "id": "#431 AC1.6",
+            "impact": "affected",
+            "basis": "SKILL.md、task-template.md、references/intent.md 變更，原證據不含新契約",
+            "checks": [
+              "diff",
+              "pack",
+              "suite"
+            ],
+            "gap": "補新版文件、限制及同版驗收回執。"
+          }
+        ]
+      },
+      {
+        "index": 80,
+        "ref": "#431 AC2",
+        "cases": [
+          {
+            "id": "#431 AC2.1",
+            "impact": "affected",
+            "basis": "launch.mjs、intent-session.ts 重讀原任務與續作版本，核對歷史綁定",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "待同 Run 重啟核對歷史、無重派與結果，128KiB 原版仍缺證。"
+          },
+          {
+            "id": "#431 AC2.2",
+            "impact": "affected",
+            "basis": "launch.mjs 解析 Host 意圖，run-session.ts 按角色與階段驗派工",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "待雙 Host 以新文件核對授權、派工與結果。"
+          },
+          {
+            "id": "#431 AC2.3",
+            "impact": "affected",
+            "basis": "launch.mjs 解析 Host 意圖，run-session.ts 按角色與階段驗派工",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "待雙 Host 以新文件核對授權、派工與結果。"
+          },
+          {
+            "id": "#431 AC2.4",
+            "impact": "affected",
+            "basis": "intent-review.ts 依審查對象獨立建立任務，review-submit.ts 接入審查",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "待實機比對審查目標、Runtime、結果和交付狀態。"
+          },
+          {
+            "id": "#431 AC2.5",
+            "impact": "unchanged",
+            "basis": "src/skill.ts、setup.mjs 與專案初始化、偵測及拒絕流程未改",
+            "checks": [
+              "diff"
+            ],
+            "gap": "沿用原案範圍，隨最終版回歸核對。"
+          }
+        ]
+      },
+      {
+        "index": 81,
+        "ref": "#431 AC3",
+        "cases": [
+          {
+            "id": "#431 AC3.1",
+            "impact": "affected",
+            "basis": "install.mjs 複製 manifest，新入口需要兩個共用 mjs",
+            "checks": [
+              "diff",
+              "modules",
+              "pack"
+            ],
+            "gap": "排除打包阻擋後以同包核對目標檔雜湊、重載與隔離。"
+          },
+          {
+            "id": "#431 AC3.2",
+            "impact": "affected",
+            "basis": "install.mjs 複製 manifest，新入口需要兩個共用 mjs",
+            "checks": [
+              "diff",
+              "modules",
+              "pack"
+            ],
+            "gap": "排除打包阻擋後以同包核對目標檔雜湊、重載與隔離。"
+          }
+        ]
+      },
+      {
+        "index": 82,
+        "ref": "#431 AC4",
+        "cases": [
+          {
+            "id": "#431 AC4.1",
+            "impact": "affected",
+            "basis": "SKILL.md、task-template.md、references/intent.md 變更，原證據不含新契約",
+            "checks": [
+              "diff",
+              "pack",
+              "suite"
+            ],
+            "gap": "補新版文件、限制及同版驗收回執。"
+          },
+          {
+            "id": "#431 AC4.2",
+            "impact": "affected",
+            "basis": "SKILL.md、task-template.md、references/intent.md 變更，原證據不含新契約",
+            "checks": [
+              "diff",
+              "pack",
+              "suite"
+            ],
+            "gap": "補新版文件、限制及同版驗收回執。"
+          },
+          {
+            "id": "#431 AC4.3",
+            "impact": "unchanged",
+            "basis": "scripts/skill-release.mjs 流程與發布授權條件未改",
+            "checks": [
+              "diff",
+              "release"
+            ],
+            "gap": "保留原門檻，待最終版核實，無發布授權。"
+          }
+        ]
+      },
+      {
+        "index": 83,
+        "ref": "#431 AC5",
+        "cases": [
+          {
+            "id": "#431 AC5.1",
+            "impact": "unchanged",
+            "basis": "scripts/skill-release.mjs 流程與發布授權條件未改",
+            "checks": [
+              "diff",
+              "release"
+            ],
+            "gap": "保留原門檻，待最終版核實，無發布授權。"
+          },
+          {
+            "id": "#431 AC5.2",
+            "impact": "affected",
+            "basis": "候選仍為 rc.1，check-pack.mjs 拒收宣告檔",
+            "checks": [
+              "release",
+              "pack"
+            ],
+            "gap": "須另獲發布授權並按實際版本、來源與 commit 留證。"
+          },
+          {
+            "id": "#431 AC5.3",
+            "impact": "affected",
+            "basis": "候選仍為 rc.1，check-pack.mjs 拒收宣告檔",
+            "checks": [
+              "release",
+              "pack"
+            ],
+            "gap": "須另獲發布授權並按實際版本、來源與 commit 留證。"
+          },
+          {
+            "id": "#431 AC5.4",
+            "impact": "affected",
+            "basis": "候選仍為 rc.1，check-pack.mjs 拒收宣告檔",
+            "checks": [
+              "release",
+              "pack"
+            ],
+            "gap": "須另獲發布授權並按實際版本、來源與 commit 留證。"
+          },
+          {
+            "id": "#431 AC5.5",
+            "impact": "affected",
+            "basis": "候選仍為 rc.1，check-pack.mjs 拒收宣告檔",
+            "checks": [
+              "release",
+              "pack"
+            ],
+            "gap": "須另獲發布授權並按實際版本、來源與 commit 留證。"
+          }
+        ]
+      },
+      {
+        "index": 84,
+        "ref": "#432 AC1",
+        "cases": [
+          {
+            "id": "#432 AC1.1",
+            "impact": "affected",
+            "basis": "launch.mjs 解析 Host 意圖，run-session.ts 按角色與階段驗派工",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "待雙 Host 以新文件核對授權、派工與結果。"
+          },
+          {
+            "id": "#432 AC1.2",
+            "impact": "affected",
+            "basis": "launch.mjs 解析 Host 意圖，run-session.ts 按角色與階段驗派工",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "待雙 Host 以新文件核對授權、派工與結果。"
+          }
+        ]
+      },
+      {
+        "index": 85,
+        "ref": "#432 AC2",
+        "cases": [
+          {
+            "id": "#432 AC2.1",
+            "impact": "unchanged",
+            "basis": "src/skill.ts、setup.mjs 與專案初始化、偵測及拒絕流程未改",
+            "checks": [
+              "diff"
+            ],
+            "gap": "沿用原案範圍，隨最終版回歸核對。"
+          },
+          {
+            "id": "#432 AC2.2",
+            "impact": "unchanged",
+            "basis": "src/skill.ts、setup.mjs 與專案初始化、偵測及拒絕流程未改",
+            "checks": [
+              "diff"
+            ],
+            "gap": "沿用原案範圍，隨最終版回歸核對。"
+          },
+          {
+            "id": "#432 AC2.3",
+            "impact": "unchanged",
+            "basis": "src/skill.ts、setup.mjs 與專案初始化、偵測及拒絕流程未改",
+            "checks": [
+              "diff"
+            ],
+            "gap": "沿用原案範圍，隨最終版回歸核對。"
+          },
+          {
+            "id": "#432 AC2.4",
+            "impact": "unchanged",
+            "basis": "src/skill.ts、setup.mjs 與專案初始化、偵測及拒絕流程未改",
+            "checks": [
+              "diff"
+            ],
+            "gap": "沿用原案範圍，隨最終版回歸核對。"
+          },
+          {
+            "id": "#432 AC2.5",
+            "impact": "unchanged",
+            "basis": "src/skill.ts、setup.mjs 與專案初始化、偵測及拒絕流程未改",
+            "checks": [
+              "diff"
+            ],
+            "gap": "沿用原案範圍，隨最終版回歸核對。"
+          },
+          {
+            "id": "#432 AC2.6",
+            "impact": "affected",
+            "basis": "intent-review.ts 依審查對象獨立建立任務，review-submit.ts 接入審查",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "待實機比對審查目標、Runtime、結果和交付狀態。"
+          }
+        ]
+      },
+      {
+        "index": 86,
+        "ref": "#432 AC3",
+        "cases": [
+          {
+            "id": "#432 AC3.1",
+            "impact": "unchanged",
+            "basis": "src/skill.ts、setup.mjs 與專案初始化、偵測及拒絕流程未改",
+            "checks": [
+              "diff"
+            ],
+            "gap": "沿用原案範圍，隨最終版回歸核對。"
+          },
+          {
+            "id": "#432 AC3.2",
+            "impact": "unchanged",
+            "basis": "src/skill.ts、setup.mjs 與專案初始化、偵測及拒絕流程未改",
+            "checks": [
+              "diff"
+            ],
+            "gap": "沿用原案範圍，隨最終版回歸核對。"
+          },
+          {
+            "id": "#432 AC3.3",
+            "impact": "unchanged",
+            "basis": "src/skill.ts、setup.mjs 與專案初始化、偵測及拒絕流程未改",
+            "checks": [
+              "diff"
+            ],
+            "gap": "沿用原案範圍，隨最終版回歸核對。"
+          }
+        ]
+      },
+      {
+        "index": 87,
+        "ref": "#432 AC4",
+        "cases": [
+          {
+            "id": "#432 AC4.1",
+            "impact": "unchanged",
+            "basis": "src/skill.ts、setup.mjs 與專案初始化、偵測及拒絕流程未改",
+            "checks": [
+              "diff"
+            ],
+            "gap": "沿用原案範圍，隨最終版回歸核對。"
+          },
+          {
+            "id": "#432 AC4.2",
+            "impact": "affected",
+            "basis": "launch.mjs 解析 Host 意圖，run-session.ts 按角色與階段驗派工",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "待雙 Host 以新文件核對授權、派工與結果。"
+          },
+          {
+            "id": "#432 AC4.3",
+            "impact": "affected",
+            "basis": "launch.mjs 解析 Host 意圖，run-session.ts 按角色與階段驗派工",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "待雙 Host 以新文件核對授權、派工與結果。"
+          }
+        ]
+      },
+      {
+        "index": 88,
+        "ref": "#432 AC5",
+        "cases": [
+          {
+            "id": "#432 AC5.1",
+            "impact": "unchanged",
+            "basis": "src/skill.ts、setup.mjs 與專案初始化、偵測及拒絕流程未改",
+            "checks": [
+              "diff"
+            ],
+            "gap": "沿用原案範圍，隨最終版回歸核對。"
+          },
+          {
+            "id": "#432 AC5.2",
+            "impact": "unchanged",
+            "basis": "src/skill.ts、setup.mjs 與專案初始化、偵測及拒絕流程未改",
+            "checks": [
+              "diff"
+            ],
+            "gap": "沿用原案範圍，隨最終版回歸核對。"
+          },
+          {
+            "id": "#432 AC5.3",
+            "impact": "unchanged",
+            "basis": "src/skill.ts、setup.mjs 與專案初始化、偵測及拒絕流程未改",
+            "checks": [
+              "diff"
+            ],
+            "gap": "沿用原案範圍，隨最終版回歸核對。"
+          },
+          {
+            "id": "#432 AC5.4",
+            "impact": "affected",
+            "basis": "intent-review.ts 依審查對象獨立建立任務，review-submit.ts 接入審查",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "待實機比對審查目標、Runtime、結果和交付狀態。"
+          }
+        ]
+      },
+      {
+        "index": 96,
+        "ref": "#435 AC1",
+        "cases": [
+          {
+            "id": "#435 AC1.1",
+            "impact": "affected",
+            "basis": "launch.mjs 解析 Host 意圖，run-session.ts 按角色與階段驗派工",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "無手寫設定首派核 Host 文件與角色。"
+          },
+          {
+            "id": "#435 AC1.2",
+            "impact": "affected",
+            "basis": "launch.mjs 解析 Host 意圖，run-session.ts 按角色與階段驗派工",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "以首派 ID 核對 Web 實際畫面。"
+          },
+          {
+            "id": "#435 AC1.3",
+            "impact": "affected",
+            "basis": "launch.mjs 解析 Host 意圖，run-session.ts 按角色與階段驗派工",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "首務核對授權路徑、最終 diff、審查與交付。"
+          },
+          {
+            "id": "#435 AC1.4",
+            "impact": "affected",
+            "basis": "launch.mjs 解析 Host 意圖，run-session.ts 按角色與階段驗派工",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "無手寫設定首派核 Host 文件與角色。"
+          },
+          {
+            "id": "#435 AC1.5",
+            "impact": "affected",
+            "basis": "launch.mjs 解析 Host 意圖，run-session.ts 按角色與階段驗派工",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "以首派 ID 核對 Web 實際畫面。"
+          },
+          {
+            "id": "#435 AC1.6",
+            "impact": "affected",
+            "basis": "launch.mjs 解析 Host 意圖，run-session.ts 按角色與階段驗派工",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "首務核對授權路徑、最終 diff、審查與交付。"
+          }
+        ]
+      },
+      {
+        "index": 97,
+        "ref": "#435 AC2",
+        "cases": [
+          {
+            "id": "#435 AC2.1",
+            "impact": "affected",
+            "basis": "intent-session.ts 增加 Run 快照，context-calls.ts 新增 intent-boundaries.jsonl",
+            "checks": [
+              "diff",
+              "static",
+              "suite"
+            ],
+            "gap": "核對新版 Data 前後雜湊、重啟與 Config 隔離。"
+          },
+          {
+            "id": "#435 AC2.2",
+            "impact": "affected",
+            "basis": "launch.mjs、intent-session.ts 重讀原任務與續作版本，核對歷史綁定",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "待同 Run 重啟核對歷史、無重派與結果，128KiB 原版仍缺證。"
+          },
+          {
+            "id": "#435 AC2.3",
+            "impact": "affected",
+            "basis": "launch.mjs、intent-session.ts 重讀原任務與續作版本，核對歷史綁定",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "待同 Run 重啟核對歷史、無重派與結果，128KiB 原版仍缺證。"
+          }
+        ]
+      },
+      {
+        "index": 98,
+        "ref": "#435 AC3",
+        "cases": [
+          {
+            "id": "#435 AC3.1",
+            "impact": "affected",
+            "basis": "launch.mjs 解析 Host 意圖，run-session.ts 按角色與階段驗派工",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "待雙 Host 以新文件核對授權、派工與結果。"
+          },
+          {
+            "id": "#435 AC3.2",
+            "impact": "affected",
+            "basis": "launch.mjs 解析 Host 意圖，run-session.ts 按角色與階段驗派工",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "待雙 Host 以新文件核對授權、派工與結果。"
+          },
+          {
+            "id": "#435 AC3.3",
+            "impact": "affected",
+            "basis": "launch.mjs 解析 Host 意圖，run-session.ts 按角色與階段驗派工",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "待雙 Host 以新文件核對授權、派工與結果。"
+          },
+          {
+            "id": "#435 AC3.4",
+            "impact": "affected",
+            "basis": "launch.mjs、intent-session.ts 重讀原任務與續作版本，核對歷史綁定",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "待同 Run 重啟核對歷史、無重派與結果，128KiB 原版仍缺證。"
+          },
+          {
+            "id": "#435 AC3.5",
+            "impact": "affected",
+            "basis": "launch.mjs、intent-session.ts 重讀原任務與續作版本，核對歷史綁定",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "待同 Run 重啟核對歷史、無重派與結果，128KiB 原版仍缺證。"
+          },
+          {
+            "id": "#435 AC3.6",
+            "impact": "affected",
+            "basis": "intent-review.ts 依審查對象獨立建立任務，review-submit.ts 接入審查",
+            "checks": [
+              "diff",
+              "focused",
+              "suite"
+            ],
+            "gap": "待實機比對審查目標、Runtime、結果和交付狀態。"
+          }
+        ]
+      },
+      {
+        "index": 99,
+        "ref": "#435 AC4",
+        "cases": [
+          {
+            "id": "#435 AC4.1",
+            "impact": "affected",
+            "basis": "SKILL.md、task-template.md、references/intent.md 變更，原證據不含新契約",
+            "checks": [
+              "diff",
+              "pack",
+              "suite"
+            ],
+            "gap": "補新版文件、限制及同版驗收回執。"
+          },
+          {
+            "id": "#435 AC4.2",
+            "impact": "affected",
+            "basis": "SKILL.md、task-template.md、references/intent.md 變更，原證據不含新契約",
+            "checks": [
+              "diff",
+              "pack",
+              "suite"
+            ],
+            "gap": "補新版文件、限制及同版驗收回執。"
+          },
+          {
+            "id": "#435 AC4.3",
+            "impact": "unchanged",
+            "basis": "scripts/skill-release.mjs 流程與發布授權條件未改",
+            "checks": [
+              "diff",
+              "release"
+            ],
+            "gap": "保留原門檻，待最終版核實，無發布授權。"
+          }
+        ]
+      },
+      {
+        "index": 100,
+        "ref": "#435 AC5",
+        "cases": [
+          {
+            "id": "#435 AC5.1",
+            "impact": "unchanged",
+            "basis": "scripts/skill-release.mjs 流程與發布授權條件未改",
+            "checks": [
+              "diff",
+              "release"
+            ],
+            "gap": "保留原門檻，待最終版核實，無發布授權。"
+          },
+          {
+            "id": "#435 AC5.2",
+            "impact": "affected",
+            "basis": "候選仍為 rc.1，check-pack.mjs 拒收宣告檔",
+            "checks": [
+              "release",
+              "pack"
+            ],
+            "gap": "須另獲發布授權並按實際版本、來源與 commit 留證。"
+          },
+          {
+            "id": "#435 AC5.3",
+            "impact": "affected",
+            "basis": "候選仍為 rc.1，check-pack.mjs 拒收宣告檔",
+            "checks": [
+              "release",
+              "pack"
+            ],
+            "gap": "須另獲發布授權並按實際版本、來源與 commit 留證。"
+          },
+          {
+            "id": "#435 AC5.4",
+            "impact": "affected",
+            "basis": "候選仍為 rc.1，check-pack.mjs 拒收宣告檔",
+            "checks": [
+              "release",
+              "pack"
+            ],
+            "gap": "須另獲發布授權並按實際版本、來源與 commit 留證。"
+          },
+          {
+            "id": "#435 AC5.5",
+            "impact": "affected",
+            "basis": "候選仍為 rc.1，check-pack.mjs 拒收宣告檔",
+            "checks": [
+              "release",
+              "pack"
+            ],
+            "gap": "須另獲發布授權並按實際版本、來源與 commit 留證。"
+          }
+        ]
+      }
+    ]
   }
 }

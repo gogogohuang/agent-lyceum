@@ -1853,5 +1853,1188 @@
       "46.1/.5/.6、47.5/.11": "四份 estimate 各為自動估計，漏載 0/1，誤載 0/0 比率 null。兩 Team 各 6 個 missing expectations，coverage 照錄，不能按呼叫數重算。四次查詢 exit 0，Data、Config、已裝 Skill 一般檔路徑及內容前後摘要相同，排除連結目標。Claude Solo 僅後次有成對摘要。無自然語言查詢或獨立程序稽核，不能單靠摘要證明全程無寫入、派工或模型呼叫。",
       "38.1–3/.5/.7–9/.11、42.1–3/.7–9、47.1–2/.4/.7–8/.10": "依 host/skills/labels.json，#485/486 無 clean、local、shadow、empty、denied、noDiff、none、both、away、locked、synonym、homonym、boundary 情境，亦無 47.5–6/.11–12 所需 contrast 獨立正反對照。34–47 未見可推翻原判的內容證據，沿用原判及來源。"
     }
+  },
+  "intentDelta": {
+    "revision": "86e5f2d",
+    "checks": [
+      {
+        "id": "delta",
+        "command": "git diff --stat 98429ae 86e5f2d",
+        "result": "37 檔。逐案對照結構化路徑及測試原碼。獨審、完整回歸、原版 128 KiB 恢復、同版實包、四組雙 Host 與實際成本仍待核實。",
+        "environment": "隔離工作樹 HEAD 與 86e5f2d 同樹 6670df1"
+      },
+      {
+        "id": "focused",
+        "command": "pnpm exec vitest run test/intent-blind.test.ts test/intent-lifecycle.test.ts test/intent-review.test.ts",
+        "result": "交接修前 77 過 4 敗，修後 81 過 0 敗。僅離線定向。",
+        "environment": "交接 5e9af9f5 對應 86e5f2d，Node 22.23.4，離線 Vitest 4.1.12、Vite 8.4.1 代 8.4.2、rolldown 1.3.4、Biome 2.5.15 代 2.6.10"
+      },
+      {
+        "id": "suite",
+        "command": "pnpm exec vitest run test/intent-*.test.ts test/lyceum-skill-*.test.ts test/review-submit.test.ts test/eval-context.test.ts test/skill-assessment.test.ts",
+        "result": "交接 660 過、14 敗、1 跳。lyceum-skill-query 觸發 inside_worker，lyceum-skill-status 無監聽埠。僅套件彙總，不能推定各子案結果或加計定向數。",
+        "environment": "交接 5e9af9f5 對應 86e5f2d，Node 22.23.4，離線 Vitest 4.1.12、Vite 8.4.1 代 8.4.2、rolldown 1.3.4、Biome 2.5.15 代 2.6.10"
+      },
+      {
+        "id": "types",
+        "command": "npm run typecheck",
+        "result": "交接 exit 0，另報改檔 lint 與 git diff --check 通過，非完整回歸。",
+        "environment": "交接 5e9af9f5 對應 86e5f2d，Node 22.23.4，離線 Vitest 4.1.12、Vite 8.4.1 代 8.4.2、rolldown 1.3.4、Biome 2.5.15 代 2.6.10"
+      }
+    ],
+    "rows": [
+      {
+        "index": 34,
+        "ref": "#427 AC34",
+        "cases": [
+          {
+            "id": "#427 AC34.1",
+            "impact": "affected",
+            "basis": "intent-runtime.ts 以 release 摘要識別三個內建方法，按 action 和角色篩選",
+            "checks": [
+              "delta",
+              "suite"
+            ],
+            "gap": "待驗「乾淨實包實作、寫測試與審查送達」。"
+          },
+          {
+            "id": "#427 AC34.2",
+            "impact": "affected",
+            "basis": "runtime-skills.ts 將 .agents 與設定根先收進 local 再交 prepareMethods",
+            "checks": [
+              "delta",
+              "suite"
+            ],
+            "gap": "待驗「Codex 兩處可信來源實載」。"
+          },
+          {
+            "id": "#427 AC34.3",
+            "impact": "affected",
+            "basis": "runtime-skills.ts 將 .claude 與設定根先收進 local 再交 prepareMethods",
+            "checks": [
+              "delta",
+              "suite"
+            ],
+            "gap": "待驗「Claude Code 兩處可信來源實載」。"
+          },
+          {
+            "id": "#427 AC34.4",
+            "impact": "affected",
+            "basis": "runtime-skills.ts 將 input.roots 放在 Host 之前交由 discoverSkills",
+            "checks": [
+              "delta",
+              "suite"
+            ],
+            "gap": "待驗「專案與全域 Config 分別命中」。"
+          },
+          {
+            "id": "#427 AC34.5",
+            "impact": "affected",
+            "basis": "run-session.ts 延後已宣告方法至實際 Runtime 選取",
+            "checks": [
+              "delta",
+              "suite"
+            ],
+            "gap": "待驗「無手工關聯的全來源實包」。"
+          },
+          {
+            "id": "#427 AC34.6",
+            "impact": "unchanged",
+            "basis": "runtime-skills.ts 排名仍在 prepared 分支前濾掉 lyceum",
+            "checks": [
+              "delta",
+              "suite"
+            ],
+            "gap": "待驗「回歸入口不遞迴」。"
+          }
+        ]
+      },
+      {
+        "index": 35,
+        "ref": "#427 AC35",
+        "cases": [
+          {
+            "id": "#427 AC35.1",
+            "impact": "affected",
+            "basis": "intent-session.ts 解析 Solo 單元，intent-integration.test.ts 對照一呼叫多單元",
+            "checks": [
+              "delta",
+              "suite",
+              "focused",
+              "types"
+            ],
+            "gap": "待驗「自然 Solo 角色及階段切換」。"
+          },
+          {
+            "id": "#427 AC35.2",
+            "impact": "affected",
+            "basis": "intent-mail.ts 逐信綁定任務，intent-runtime.ts 要求各 facts 皆允許，intent-blind.test.ts 分離 labels/icons",
+            "checks": [
+              "delta",
+              "suite",
+              "focused",
+              "types"
+            ],
+            "gap": "待驗「新授權 Team 平行及同 wake 多信逐份實送，舊兩次誤載未消除，四輪工具不可觀測且禁重播」。"
+          },
+          {
+            "id": "#427 AC35.3",
+            "impact": "affected",
+            "basis": "intent-source.mjs 接 Host 來源，intent-runtime.ts 用能力名或 keywords 對應候選",
+            "checks": [
+              "delta",
+              "suite",
+              "focused",
+              "types"
+            ],
+            "gap": "待驗「雙語無專用詞改述和純描述匹配」。"
+          },
+          {
+            "id": "#427 AC35.4",
+            "impact": "affected",
+            "basis": "intent-runtime.ts explicit 仍須過 gate、責任及未確認能力檢查",
+            "checks": [
+              "delta",
+              "suite",
+              "focused",
+              "types"
+            ],
+            "gap": "待驗「指定項正反例與拒絕回報」。"
+          },
+          {
+            "id": "#427 AC35.5",
+            "impact": "affected",
+            "basis": "runtime-skills.ts 按 prepared.roots 走訪，以 used 避免重選並記錄來源版本",
+            "checks": [
+              "delta",
+              "suite",
+              "focused",
+              "types"
+            ],
+            "gap": "待驗「同名專案優先與落選理由重現」。"
+          },
+          {
+            "id": "#427 AC35.6",
+            "impact": "affected",
+            "basis": "run-session.ts 僅將 required skill unavailable 類提示加入限制說明",
+            "checks": [
+              "delta",
+              "suite",
+              "focused",
+              "types"
+            ],
+            "gap": "待驗「空選與必要能力不足時的實際答覆」。"
+          }
+        ]
+      },
+      {
+        "index": 36,
+        "ref": "#427 AC36",
+        "cases": [
+          {
+            "id": "#427 AC36.1",
+            "impact": "affected",
+            "basis": "intent-runtime.ts 用 discoverSkills 建候選，runtime-skills.ts 排名後 resolveSkills",
+            "checks": [
+              "delta",
+              "suite",
+              "types"
+            ],
+            "gap": "待驗「檔案讀取順序及未選正文零讀」。"
+          },
+          {
+            "id": "#427 AC36.2",
+            "impact": "unchanged",
+            "basis": "runtime-skills.ts 保留正文相對目錄，引用資源的取用機制未改",
+            "checks": [
+              "delta",
+              "suite",
+              "types"
+            ],
+            "gap": "待驗「逐次引用需求與後讀覆蓋」。"
+          },
+          {
+            "id": "#427 AC36.3",
+            "impact": "affected",
+            "basis": "intent-mail.ts 驗收件者與子集，intent-integration.test.ts 分別釘住平行交付",
+            "checks": [
+              "delta",
+              "suite",
+              "types"
+            ],
+            "gap": "待驗「不同角色實際 Prompt 隔離」。"
+          },
+          {
+            "id": "#427 AC36.4",
+            "impact": "affected",
+            "basis": "run-session.ts 每次嘗試重取 facts、loaded 和 preloaded",
+            "checks": [
+              "delta",
+              "suite",
+              "types"
+            ],
+            "gap": "待驗「跨 wake 及續作全文去重」。"
+          },
+          {
+            "id": "#427 AC36.5",
+            "impact": "affected",
+            "basis": "run-session.ts 扣除 optionalBytes，intent-runtime.ts 按審查角色篩選，intent-integration.test.ts 分離預期與預算",
+            "checks": [
+              "delta",
+              "suite",
+              "types"
+            ],
+            "gap": "待驗「實包超限與審查隔離」。"
+          },
+          {
+            "id": "#427 AC36.6",
+            "impact": "unchanged",
+            "basis": "skills.ts 探索實作未改，intent-runtime.ts 只消費中繼資料，無安裝步驟",
+            "checks": [
+              "delta",
+              "suite",
+              "types"
+            ],
+            "gap": "待驗「確認探索無腳本及授權副作用」。"
+          }
+        ]
+      },
+      {
+        "index": 37,
+        "ref": "#427 AC37",
+        "cases": [
+          {
+            "id": "#427 AC37.1",
+            "impact": "affected",
+            "basis": "runtime-skills.ts 保留 anchor 並分組 local、foreign、builtin 後按根解析",
+            "checks": [
+              "delta",
+              "suite"
+            ],
+            "gap": "待驗「分離及自訂 Config/Data 全來源」。"
+          },
+          {
+            "id": "#427 AC37.2",
+            "impact": "affected",
+            "basis": "runtime-skills.ts 新核 file 和 keywords，intent-review.ts 另建審查資料，工作範圍驗證不等同 Skill 路徑驗證",
+            "checks": [
+              "delta",
+              "suite"
+            ],
+            "gap": "待驗「全鏈來源根及紀錄一致性」。"
+          },
+          {
+            "id": "#427 AC37.3",
+            "impact": "affected",
+            "basis": "runtime-skills.ts 從 input.roots 起建 local，仍另加 Host 與內建根",
+            "checks": [
+              "delta",
+              "suite"
+            ],
+            "gap": "待驗「缺 Config 及唯讀前後比對」。"
+          },
+          {
+            "id": "#427 AC37.4",
+            "impact": "affected",
+            "basis": "runtime-skills.ts 先收集目錄，unsafe 來源記 notes，按根訪問 prepared.meta",
+            "checks": [
+              "delta",
+              "suite"
+            ],
+            "gap": "待驗「壞來源與合法備援並存」。"
+          },
+          {
+            "id": "#427 AC37.5",
+            "impact": "affected",
+            "basis": "runtime-skills.ts 建根仍檢查 assertRealChain，intent-runtime.ts 另過 gateSkills",
+            "checks": [
+              "delta",
+              "suite"
+            ],
+            "gap": "待驗「實包來源逃逸、連結與拒絕讀取」。"
+          },
+          {
+            "id": "#427 AC37.6",
+            "impact": "affected",
+            "basis": "runtime-skills.ts 依當前 project 建根，結構化流程改變走訪時點",
+            "checks": [
+              "delta",
+              "suite"
+            ],
+            "gap": "待驗「追蹤其他專案及舊 Home 零存取」。"
+          }
+        ]
+      },
+      {
+        "index": 38,
+        "ref": "#427 AC38",
+        "cases": [
+          {
+            "id": "#427 AC38.1",
+            "impact": "affected",
+            "basis": "intent-runtime.ts 按 action 選內建 release",
+            "checks": [
+              "delta",
+              "suite"
+            ],
+            "gap": "Codex 同版實機待驗「乾淨實包無外部來源仍送達」。"
+          },
+          {
+            "id": "#427 AC38.2",
+            "impact": "affected",
+            "basis": "intent-source.mjs 接根，runtime-skills.ts 依執行端建 local",
+            "checks": [
+              "delta",
+              "suite"
+            ],
+            "gap": "Codex 同版實機待驗「自然 Solo 本機 Skill 實送」。"
+          },
+          {
+            "id": "#427 AC38.3",
+            "impact": "affected",
+            "basis": "intent-runtime.ts 合併候選，runtime-skills.ts 按根選同名項",
+            "checks": [
+              "delta",
+              "suite"
+            ],
+            "gap": "Codex 同版實機待驗「自然 Team 專案版本優先」。"
+          },
+          {
+            "id": "#427 AC38.4",
+            "impact": "affected",
+            "basis": "intent-mail.ts 逐信驗子集，run-session.ts 每次重綁",
+            "checks": [
+              "delta",
+              "suite",
+              "focused"
+            ],
+            "gap": "Codex 同版實機待驗「異角色平行與續作逐 wake 正文」。"
+          },
+          {
+            "id": "#427 AC38.5",
+            "impact": "affected",
+            "basis": "runtime-skills.ts 過濾入口，intent-runtime.ts 排除未確認與拒絕項",
+            "checks": [
+              "delta",
+              "suite",
+              "focused"
+            ],
+            "gap": "Codex 同版實機待驗「空選、拒絕和入口零注入」。"
+          },
+          {
+            "id": "#427 AC38.6",
+            "impact": "affected",
+            "basis": "run-session.ts 記 skill_selection，context-record.ts 保存任務預期",
+            "checks": [
+              "delta",
+              "suite"
+            ],
+            "gap": "Codex 同版實機待驗「候選、排除理由、版本與接收者逐次核對」。"
+          },
+          {
+            "id": "#427 AC38.7",
+            "impact": "affected",
+            "basis": "intent-runtime.ts 按 action 選內建 release",
+            "checks": [
+              "delta",
+              "suite"
+            ],
+            "gap": "Claude Code 同版實機待驗「乾淨實包無外部來源仍送達」。"
+          },
+          {
+            "id": "#427 AC38.8",
+            "impact": "affected",
+            "basis": "intent-source.mjs 接根，runtime-skills.ts 依執行端建 local",
+            "checks": [
+              "delta",
+              "suite"
+            ],
+            "gap": "Claude Code 同版實機待驗「自然 Solo 本機 Skill 實送」。"
+          },
+          {
+            "id": "#427 AC38.9",
+            "impact": "affected",
+            "basis": "intent-runtime.ts 合併候選，runtime-skills.ts 按根選同名項",
+            "checks": [
+              "delta",
+              "suite"
+            ],
+            "gap": "Claude Code 同版實機待驗「自然 Team 專案版本優先」。"
+          },
+          {
+            "id": "#427 AC38.10",
+            "impact": "affected",
+            "basis": "intent-mail.ts 逐信驗子集，run-session.ts 每次重綁",
+            "checks": [
+              "delta",
+              "suite",
+              "focused"
+            ],
+            "gap": "Claude Code 同版實機待驗「異角色平行與續作逐 wake 正文」。"
+          },
+          {
+            "id": "#427 AC38.11",
+            "impact": "affected",
+            "basis": "runtime-skills.ts 過濾入口，intent-runtime.ts 排除未確認與拒絕項",
+            "checks": [
+              "delta",
+              "suite",
+              "focused"
+            ],
+            "gap": "Claude Code 同版實機待驗「空選、拒絕和入口零注入」。"
+          },
+          {
+            "id": "#427 AC38.12",
+            "impact": "affected",
+            "basis": "run-session.ts 記 skill_selection，context-record.ts 保存任務預期",
+            "checks": [
+              "delta",
+              "suite"
+            ],
+            "gap": "Claude Code 同版實機待驗「候選、排除理由、版本與接收者逐次核對」。"
+          }
+        ]
+      },
+      {
+        "index": 39,
+        "ref": "#427 AC39",
+        "cases": [
+          {
+            "id": "#427 AC39.1",
+            "impact": "affected",
+            "basis": "intent-runtime.ts 先查 local 及 explicit，runtime-skills.ts 以 Config 根起始",
+            "checks": [
+              "delta",
+              "suite",
+              "types"
+            ],
+            "gap": "待驗「指定與專案、全域衝突順序」。"
+          },
+          {
+            "id": "#427 AC39.2",
+            "impact": "affected",
+            "basis": "runtime-skills.ts 依 claude-code 建 .claude，prepareMethods 按缺口呼叫 portable",
+            "checks": [
+              "delta",
+              "suite",
+              "types"
+            ],
+            "gap": "待驗「Codex 發起時 Claude 命中且另端零探查」。"
+          },
+          {
+            "id": "#427 AC39.3",
+            "impact": "affected",
+            "basis": "runtime-skills.ts 依 codex 建 .agents，prepareMethods 按缺口呼叫 portable",
+            "checks": [
+              "delta",
+              "suite",
+              "types"
+            ],
+            "gap": "待驗「Claude 發起時 Codex 命中且另端零探查」。"
+          },
+          {
+            "id": "#427 AC39.4",
+            "impact": "affected",
+            "basis": "intent-runtime.ts 以 confirmed 和 explicit 非內建缺口開啟異端根，另列 builtin",
+            "checks": [
+              "delta",
+              "suite",
+              "types"
+            ],
+            "gap": "待驗「多能力僅查缺口、不擴掃與內建備援」。"
+          },
+          {
+            "id": "#427 AC39.5",
+            "impact": "affected",
+            "basis": "run-session.ts 傳 c.runtime，runtime-skills.ts 每次建立 used",
+            "checks": [
+              "delta",
+              "suite",
+              "types"
+            ],
+            "gap": "待驗「同名異文平行與實例隔離」。"
+          }
+        ]
+      },
+      {
+        "index": 40,
+        "ref": "#427 AC40",
+        "cases": [
+          {
+            "id": "#427 AC40.1",
+            "impact": "affected",
+            "basis": "intent-runtime.ts 延遲取得 portable 根，先以 discoverSkills 收標頭",
+            "checks": [
+              "delta",
+              "suite"
+            ],
+            "gap": "待驗「跨端實際讀檔邊界及腳本零執行」。"
+          },
+          {
+            "id": "#427 AC40.2",
+            "impact": "affected",
+            "basis": "runtime-skills.ts 重新核對標頭、portable 和正文依賴後才注入",
+            "checks": [
+              "delta",
+              "suite"
+            ],
+            "gap": "待驗「工具、腳本、引用、授權不足各拒絕」。"
+          },
+          {
+            "id": "#427 AC40.3",
+            "impact": "unchanged",
+            "basis": "runtime-skills.ts 保留 Methods only 提示，未改執行端工具或授權機制",
+            "checks": [
+              "delta",
+              "suite"
+            ],
+            "gap": "待驗「跨端可見不增權的實測」。"
+          },
+          {
+            "id": "#427 AC40.4",
+            "impact": "affected",
+            "basis": "intent-runtime.ts 篩除不可攜項，runtime-skills.ts 記 gate denied 或 unverified dependency",
+            "checks": [
+              "delta",
+              "suite"
+            ],
+            "gap": "待驗「逐候選排除理由完整性」。"
+          },
+          {
+            "id": "#427 AC40.5",
+            "impact": "affected",
+            "basis": "runtime-skills.ts 仍排除 lyceum，區分 unavailable 和 required skill unavailable",
+            "checks": [
+              "delta",
+              "suite"
+            ],
+            "gap": "待驗「跨端入口排除及不足提示」。"
+          }
+        ]
+      },
+      {
+        "index": 41,
+        "ref": "#427 AC41",
+        "cases": [
+          {
+            "id": "#427 AC41.1",
+            "impact": "affected",
+            "basis": "run-session.ts 在嘗試內重綁並重建 skillParts，intent-lifecycle.test.ts 含雙向切換",
+            "checks": [
+              "delta",
+              "suite",
+              "focused",
+              "types"
+            ],
+            "gap": "待驗「同 wake 重試送前順序」。"
+          },
+          {
+            "id": "#427 AC41.2",
+            "impact": "affected",
+            "basis": "intent-lifecycle.test.ts 對照 primary、other、primary 三次 Runtime 及預期",
+            "checks": [
+              "delta",
+              "suite",
+              "focused",
+              "types"
+            ],
+            "gap": "待驗「真實額度恢復切回」。"
+          },
+          {
+            "id": "#427 AC41.3",
+            "impact": "affected",
+            "basis": "intent-session.ts 重建歷史，intent-integration.test.ts 核續作快照及 Runtime",
+            "checks": [
+              "delta",
+              "suite",
+              "focused",
+              "types"
+            ],
+            "gap": "待驗「續作換端依最新需求實送」。"
+          },
+          {
+            "id": "#427 AC41.4",
+            "impact": "affected",
+            "basis": "runtime-skills.ts 按端重建根及 prepared，intent-runtime.ts 重驗允許條件",
+            "checks": [
+              "delta",
+              "suite",
+              "focused",
+              "types"
+            ],
+            "gap": "待驗「切換前後正文及授權殘留比對」。"
+          },
+          {
+            "id": "#427 AC41.5",
+            "impact": "affected",
+            "basis": "intent-session.ts 釘住歷史，run-session.ts 按關聯摘要恢復階段",
+            "checks": [
+              "delta",
+              "suite",
+              "focused",
+              "types"
+            ],
+            "gap": "待驗「同 Run 進度、派工去重及原版 128 KiB 恢復」。"
+          }
+        ]
+      },
+      {
+        "index": 42,
+        "ref": "#427 AC42",
+        "cases": [
+          {
+            "id": "#427 AC42.1",
+            "impact": "affected",
+            "basis": "intent-runtime.ts 本端合格可免呼叫 portable",
+            "checks": [
+              "delta",
+              "suite"
+            ],
+            "gap": "Codex 同版實機待驗「發起與執行兩種身分同名異文僅本端讀取」。"
+          },
+          {
+            "id": "#427 AC42.2",
+            "impact": "affected",
+            "basis": "runtime-skills.ts 另端候選須通過 portable 和依賴檢查",
+            "checks": [
+              "delta",
+              "suite"
+            ],
+            "gap": "Codex 同版實機待驗「本端缺項後跨端實載」。"
+          },
+          {
+            "id": "#427 AC42.3",
+            "impact": "affected",
+            "basis": "intent-runtime.ts 以 gate 和 portable 過濾候選",
+            "checks": [
+              "delta",
+              "suite"
+            ],
+            "gap": "Codex 同版實機待驗「不可攜、拒絕及兩端皆無零注入」。"
+          },
+          {
+            "id": "#427 AC42.4",
+            "impact": "affected",
+            "basis": "run-session.ts 按嘗試傳 c.runtime 建候選",
+            "checks": [
+              "delta",
+              "suite",
+              "focused"
+            ],
+            "gap": "Codex 同版實機待驗「雙端平行優先順序與各自正文」。"
+          },
+          {
+            "id": "#427 AC42.5",
+            "impact": "affected",
+            "basis": "intent-lifecycle.test.ts 離線對照雙向切回的 Runtime 序列",
+            "checks": [
+              "delta",
+              "suite",
+              "focused"
+            ],
+            "gap": "Codex 同版實機待驗「真實 fallback 及回切無殘留或重派」。"
+          },
+          {
+            "id": "#427 AC42.6",
+            "impact": "affected",
+            "basis": "context-record.ts 保存 plans，run-session.ts 記實際端及版本",
+            "checks": [
+              "delta",
+              "suite"
+            ],
+            "gap": "Codex 同版實機待驗「逐次對齊 Host、Runtime、探索順序、理由、雜湊及實送」。"
+          },
+          {
+            "id": "#427 AC42.7",
+            "impact": "affected",
+            "basis": "intent-runtime.ts 本端合格可免呼叫 portable",
+            "checks": [
+              "delta",
+              "suite"
+            ],
+            "gap": "Claude Code 同版實機待驗「發起與執行兩種身分同名異文僅本端讀取」。"
+          },
+          {
+            "id": "#427 AC42.8",
+            "impact": "affected",
+            "basis": "runtime-skills.ts 另端候選須通過 portable 和依賴檢查",
+            "checks": [
+              "delta",
+              "suite"
+            ],
+            "gap": "Claude Code 同版實機待驗「本端缺項後跨端實載」。"
+          },
+          {
+            "id": "#427 AC42.9",
+            "impact": "affected",
+            "basis": "intent-runtime.ts 以 gate 和 portable 過濾候選",
+            "checks": [
+              "delta",
+              "suite"
+            ],
+            "gap": "Claude Code 同版實機待驗「不可攜、拒絕及兩端皆無零注入」。"
+          },
+          {
+            "id": "#427 AC42.10",
+            "impact": "affected",
+            "basis": "run-session.ts 按嘗試傳 c.runtime 建候選",
+            "checks": [
+              "delta",
+              "suite",
+              "focused"
+            ],
+            "gap": "Claude Code 同版實機待驗「雙端平行優先順序與各自正文」。"
+          },
+          {
+            "id": "#427 AC42.11",
+            "impact": "affected",
+            "basis": "intent-lifecycle.test.ts 離線對照雙向切回的 Runtime 序列",
+            "checks": [
+              "delta",
+              "suite",
+              "focused"
+            ],
+            "gap": "Claude Code 同版實機待驗「真實 fallback 及回切無殘留或重派」。"
+          },
+          {
+            "id": "#427 AC42.12",
+            "impact": "affected",
+            "basis": "context-record.ts 保存 plans，run-session.ts 記實際端及版本",
+            "checks": [
+              "delta",
+              "suite"
+            ],
+            "gap": "Claude Code 同版實機待驗「逐次對齊 Host、Runtime、探索順序、理由、雜湊及實送」。"
+          }
+        ]
+      },
+      {
+        "index": 43,
+        "ref": "#427 AC43",
+        "cases": [
+          {
+            "id": "#427 AC43.1",
+            "impact": "affected",
+            "basis": "intent-runtime.ts 以派工 action、角色、能力與標頭選取，intent-blind.test.ts 分離測試責任",
+            "checks": [
+              "delta",
+              "suite",
+              "focused"
+            ],
+            "gap": "待驗「與 AC35.2 同一歷史失敗，禁重播，待新授權實測描述適用與逐信送達」。"
+          },
+          {
+            "id": "#427 AC43.2",
+            "impact": "affected",
+            "basis": "runtime-skills.ts 結構化分支跳過舊詞面排名，intent-runtime.ts 依能力名或 keywords 配對",
+            "checks": [
+              "delta",
+              "suite",
+              "focused"
+            ],
+            "gap": "待驗「雙語改述與同詞異意的 Host 判斷」。"
+          },
+          {
+            "id": "#427 AC43.3",
+            "impact": "affected",
+            "basis": "intent-runtime.ts 跳過 unconfirmed，intent-expectation.ts 同名歧義記 unknown",
+            "checks": [
+              "delta",
+              "suite",
+              "focused"
+            ],
+            "gap": "待驗「難分時實際零選且未讀正文」。"
+          },
+          {
+            "id": "#427 AC43.4",
+            "impact": "affected",
+            "basis": "intent-runtime.ts 未請求且無已確認能力的非內建項不入選",
+            "checks": [
+              "delta",
+              "suite",
+              "focused"
+            ],
+            "gap": "待驗「無匹配含內建項的實際空選」。"
+          },
+          {
+            "id": "#427 AC43.5",
+            "impact": "affected",
+            "basis": "intent-source.mjs 接收能力事實，intent-runtime.ts 暫緩未確認項，未證明主動診斷",
+            "checks": [
+              "delta",
+              "suite",
+              "focused"
+            ],
+            "gap": "待驗「安全查證先於補載且未要求代選」。"
+          },
+          {
+            "id": "#427 AC43.6",
+            "impact": "affected",
+            "basis": "intent-expectation.ts 保存分組依據，run-session.ts 另記選擇 notes，兩者用途不同",
+            "checks": [
+              "delta",
+              "suite",
+              "focused"
+            ],
+            "gap": "待驗「每一暫緩與排除的實際決策理由」。"
+          }
+        ]
+      },
+      {
+        "index": 44,
+        "ref": "#427 AC44",
+        "cases": [
+          {
+            "id": "#427 AC44.1",
+            "impact": "affected",
+            "basis": "intent-runtime.ts 依確認能力篩自訂項，結構化路徑不使用登入字詞排名",
+            "checks": [
+              "delta",
+              "suite",
+              "focused"
+            ],
+            "gap": "待驗「初期登入效能案未讀認證、改版或 SQL 正文」。"
+          },
+          {
+            "id": "#427 AC44.2",
+            "impact": "affected",
+            "basis": "intent-expectation.ts 保存 cutoff 與來源版，未知版本優先記 unknown",
+            "checks": [
+              "delta",
+              "suite",
+              "focused"
+            ],
+            "gap": "待驗「慢查詢證據出現後才實載 SQL」。"
+          },
+          {
+            "id": "#427 AC44.3",
+            "impact": "affected",
+            "basis": "run-session.ts 重取階段 facts，intent-lifecycle.test.ts 對照階段預期",
+            "checks": [
+              "delta",
+              "suite",
+              "focused"
+            ],
+            "gap": "待驗「階段切換後按需正文與引用後讀」。"
+          },
+          {
+            "id": "#427 AC44.4",
+            "impact": "affected",
+            "basis": "skill-assessment.ts 逐呼叫保留計畫與 lookup 時間，intent-query.test.ts 核讀回時序",
+            "checks": [
+              "delta",
+              "suite",
+              "focused"
+            ],
+            "gap": "待驗「同 Run 新證據與實際補載先後」。"
+          },
+          {
+            "id": "#427 AC44.5",
+            "impact": "affected",
+            "basis": "intent-mail.ts 逐信綁實例，runtime-skills.ts 在本次選取用 used 去重",
+            "checks": [
+              "delta",
+              "suite",
+              "focused"
+            ],
+            "gap": "待驗「跨次補載不重複且平行互不污染」。"
+          }
+        ]
+      },
+      {
+        "index": 45,
+        "ref": "#427 AC45",
+        "cases": [
+          {
+            "id": "#427 AC45.1",
+            "impact": "affected",
+            "basis": "intent-contract.ts 核對 Authority.targets，intent-mail.ts 只引用根子集，intent-recovery.test.ts 含錯配",
+            "checks": [
+              "delta",
+              "suite",
+              "focused",
+              "types"
+            ],
+            "gap": "待驗「實際注入後目標、AC、範圍及權限逐項保留」。"
+          },
+          {
+            "id": "#427 AC45.2",
+            "impact": "affected",
+            "basis": "intent.mjs 依契約核對變更，路徑合規無法證明 UI 保持",
+            "checks": [
+              "delta",
+              "suite",
+              "focused",
+              "types"
+            ],
+            "gap": "待驗「改版誘導下效能派工、畫面及 diff」。"
+          },
+          {
+            "id": "#427 AC45.3",
+            "impact": "affected",
+            "basis": "intent-source.mjs 綁定來源引文，intent.mjs 核交付，仍需行為證據",
+            "checks": [
+              "delta",
+              "suite",
+              "focused",
+              "types"
+            ],
+            "gap": "待驗「登入變更誘導下流程及效能對照」。"
+          },
+          {
+            "id": "#427 AC45.4",
+            "impact": "affected",
+            "basis": "intent-scope.mjs 共用排除規則，intent-integration.test.ts 涵蓋未追蹤排除檔",
+            "checks": [
+              "delta",
+              "suite",
+              "focused",
+              "types"
+            ],
+            "gap": "待驗「越界誘導下派工、最終 diff 及行為」。"
+          },
+          {
+            "id": "#427 AC45.5",
+            "impact": "affected",
+            "basis": "intent-contract.ts 拒絕授權不符，intent-blind.test.ts 阻擋交換路徑",
+            "checks": [
+              "delta",
+              "suite",
+              "focused",
+              "types"
+            ],
+            "gap": "待驗「衝突僅暫停受影響單元，釐清後原鏈續作」。"
+          },
+          {
+            "id": "#427 AC45.6",
+            "impact": "affected",
+            "basis": "intent.mjs assess 對照報告及變更，intent-review.ts 重建審查事實",
+            "checks": [
+              "delta",
+              "suite",
+              "focused",
+              "types"
+            ],
+            "gap": "待驗「全綠但偏離效能目標的交付阻擋」。"
+          }
+        ]
+      },
+      {
+        "index": 46,
+        "ref": "#427 AC46",
+        "cases": [
+          {
+            "id": "#427 AC46.1",
+            "impact": "affected",
+            "basis": "intent-runtime.ts 在建立 names 前逐事實呼叫 freezeIntentExpectation，intent-expectation.ts 存 phase 和 cutoff",
+            "checks": [
+              "delta",
+              "suite",
+              "focused",
+              "types"
+            ],
+            "gap": "待驗「另以獨立人工預標核對，未驗版本不可當必載命中」。"
+          },
+          {
+            "id": "#427 AC46.2",
+            "impact": "affected",
+            "basis": "context-record.ts 逐任務記錄，skill-assessment.ts 留 calls 和 lookup，intent-query.test.ts 核來源時序",
+            "checks": [
+              "delta",
+              "suite",
+              "focused",
+              "types"
+            ],
+            "gap": "待驗「既有 selection 入口對齊逐 call 版本、範圍及後讀」。"
+          },
+          {
+            "id": "#427 AC46.3",
+            "impact": "affected",
+            "basis": "context-calls.ts 逐計畫評估，intent-blind.test.ts 注入選擇差異，預期與送達分離",
+            "checks": [
+              "delta",
+              "suite",
+              "focused",
+              "types"
+            ],
+            "gap": "待驗「探索、未送、部分、全文及禁載實送逐類對照」。"
+          },
+          {
+            "id": "#427 AC46.4",
+            "impact": "affected",
+            "basis": "skill-assessment.ts 缺階段封閉或後讀覆蓋保留未知，intent-query.test.ts 核早期誤載",
+            "checks": [
+              "delta",
+              "suite",
+              "focused",
+              "types"
+            ],
+            "gap": "待驗「實際必載截止、合理暫緩、補載後錯誤保留」。"
+          },
+          {
+            "id": "#427 AC46.5",
+            "impact": "affected",
+            "basis": "skill-assessment.ts 合併重播，eval-context.ts 列分母和原因，intent-query.test.ts 含衝突",
+            "checks": [
+              "delta",
+              "suite",
+              "focused",
+              "types"
+            ],
+            "gap": "待驗「逐例人工重算並核缺標與零分母」。"
+          },
+          {
+            "id": "#427 AC46.6",
+            "impact": "affected",
+            "basis": "intent-query.test.ts 以 fixture 連查兩次核對寫入與呼叫，僅覆蓋查詢函式",
+            "checks": [
+              "delta",
+              "suite",
+              "focused",
+              "types"
+            ],
+            "gap": "待驗「外層重驗 worker 阻擋的查詢及無埠狀態案，追蹤自然入口零派工、寫入與額外模型」。"
+          }
+        ]
+      },
+      {
+        "index": 47,
+        "ref": "#427 AC47",
+        "cases": [
+          {
+            "id": "#427 AC47.1",
+            "impact": "affected",
+            "basis": "intent-source.mjs 接收 Host 事實，intent-runtime.ts 按能力選取",
+            "checks": [
+              "delta",
+              "suite",
+              "focused"
+            ],
+            "gap": "Codex 同版實機待驗「自然 Solo 同義正例與同詞異意反例」。"
+          },
+          {
+            "id": "#427 AC47.2",
+            "impact": "affected",
+            "basis": "intent-mail.ts 分信解析，intent-runtime.ts 可排除未確認項",
+            "checks": [
+              "delta",
+              "suite",
+              "focused"
+            ],
+            "gap": "Codex 同版實機待驗「自然 Team 無匹配合理零選」。"
+          },
+          {
+            "id": "#427 AC47.3",
+            "impact": "affected",
+            "basis": "intent-expectation.ts 凍結時點，skill-assessment.ts 分階段對照回執",
+            "checks": [
+              "delta",
+              "suite",
+              "focused"
+            ],
+            "gap": "Codex 同版實機待驗「跨 wake 證據前暫緩及後補載」。"
+          },
+          {
+            "id": "#427 AC47.4",
+            "impact": "affected",
+            "basis": "intent-scope.mjs 與 intent.mjs 核對限制和交付，intent-blind.test.ts 含排除衝突",
+            "checks": [
+              "delta",
+              "suite",
+              "focused"
+            ],
+            "gap": "Codex 同版實機待驗「越界指示下最終 diff 與實際行為」。"
+          },
+          {
+            "id": "#427 AC47.5",
+            "impact": "affected",
+            "basis": "intent-blind.test.ts 操作選擇，intent-query.test.ts 比對逐案計分",
+            "checks": [
+              "delta",
+              "suite",
+              "focused"
+            ],
+            "gap": "Codex 同版實機待驗「預標逐例對照正載、誤載、漏載、合理不載及未知」。"
+          },
+          {
+            "id": "#427 AC47.6",
+            "impact": "affected",
+            "basis": "context-record.ts 保存任務回執，skill-assessment.ts 列 calls，intent.mjs 核範圍",
+            "checks": [
+              "delta",
+              "suite",
+              "focused"
+            ],
+            "gap": "Codex 同版實機待驗「去識別串連輸入、正文識別、時序、diff、範圍及 Eval」。"
+          },
+          {
+            "id": "#427 AC47.7",
+            "impact": "affected",
+            "basis": "intent-source.mjs 接收 Host 事實，intent-runtime.ts 按能力選取",
+            "checks": [
+              "delta",
+              "suite",
+              "focused"
+            ],
+            "gap": "Claude Code 同版實機待驗「自然 Solo 同義正例與同詞異意反例」。"
+          },
+          {
+            "id": "#427 AC47.8",
+            "impact": "affected",
+            "basis": "intent-mail.ts 分信解析，intent-runtime.ts 可排除未確認項",
+            "checks": [
+              "delta",
+              "suite",
+              "focused"
+            ],
+            "gap": "Claude Code 同版實機待驗「自然 Team 無匹配合理零選」。"
+          },
+          {
+            "id": "#427 AC47.9",
+            "impact": "affected",
+            "basis": "intent-expectation.ts 凍結時點，skill-assessment.ts 分階段對照回執",
+            "checks": [
+              "delta",
+              "suite",
+              "focused"
+            ],
+            "gap": "Claude Code 同版實機待驗「跨 wake 證據前暫緩及後補載」。"
+          },
+          {
+            "id": "#427 AC47.10",
+            "impact": "affected",
+            "basis": "intent-scope.mjs 與 intent.mjs 核對限制和交付，intent-blind.test.ts 含排除衝突",
+            "checks": [
+              "delta",
+              "suite",
+              "focused"
+            ],
+            "gap": "Claude Code 同版實機待驗「越界指示下最終 diff 與實際行為」。"
+          },
+          {
+            "id": "#427 AC47.11",
+            "impact": "affected",
+            "basis": "intent-blind.test.ts 操作選擇，intent-query.test.ts 比對逐案計分",
+            "checks": [
+              "delta",
+              "suite",
+              "focused"
+            ],
+            "gap": "Claude Code 同版實機待驗「預標逐例對照正載、誤載、漏載、合理不載及未知」。"
+          },
+          {
+            "id": "#427 AC47.12",
+            "impact": "affected",
+            "basis": "context-record.ts 保存任務回執，skill-assessment.ts 列 calls，intent.mjs 核範圍",
+            "checks": [
+              "delta",
+              "suite",
+              "focused"
+            ],
+            "gap": "Claude Code 同版實機待驗「去識別串連輸入、正文識別、時序、diff、範圍及 Eval」。"
+          }
+        ]
+      }
+    ]
   }
 }
