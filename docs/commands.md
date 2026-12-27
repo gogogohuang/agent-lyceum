@@ -14,11 +14,11 @@ Create the home and a global agent library (`lead`, `fe-member`, `qa-member`). A
 - `--name project`: the project name (default: the repository's folder name). On `project add` the name is the argument.
 - `--developer codex|claude-code`: the runtime that does the work. Without it, the first one that is installed, signed in and supports JSON output and resume is used, Codex before Claude Code.
 - `--reviewer codex|claude-code|none`: the independent reviewer. It has to be the other runtime, and ready in the same way. Without it, the other runtime is used if it is ready; `none` turns the review off.
-- `--accept-runtime-access`: your consent. Agents and reviewers have no OS read isolation: they may read other projects, memory and credentials your account can read, and send data to their providers. In a new or empty home, consenting writes that trust setting (`runtime_access`) to `team.yaml`. In an existing home it does not: `team.yaml` must already contain the setting, and the flag is still required.
+- `--accept-runtime-access`: your consent. Agents and reviewers have no OS read isolation: they may read other projects, memory and credentials your account can read, and send data to their providers. In a new or empty Data directory, consenting saves it in `access.json` there. An existing one must already contain that file, and the flag is still required. It cannot override `runtime_access: require-read-isolation`. See [Runtime access](#runtime-access).
 - `--dry-run`: print the plan and write nothing. It exits `0` even when the plan would be refused, so read its `error`.
 - `--json`: print one line of JSON. Without it the same JSON is indented.
 
-**Refusals.** The result has an `error` (`code` and `message`), the exit code is `1`, and no home, project or trust setting is written. The codes are `consent_required` (no consent, an existing home without the trust setting, or a `package.json` that differs from the committed one), `runtime_missing`, `review_unavailable` (the reviewer you named cannot be used; it is not replaced), `ambiguous_project` (the repository is already registered), `usage` and `setup_failed` (a check failed while applying; the staged files are removed).
+**Refusals.** The result has an `error` (`code` and `message`), the exit code is `1`, and no home, project or trust setting is written. The codes are `consent_required` (no consent, an existing Data directory without saved consent, required read isolation, or a `package.json` that differs from the committed one), `runtime_missing`, `review_unavailable` (the reviewer you named cannot be used; it is not replaced), `ambiguous_project` (the repository is already registered), `usage` and `setup_failed` (a check failed while applying; the staged files are removed).
 
 **Existing settings are kept.** An existing `team.yaml`, project or persona is never changed. A project that already exists is refused, and so is a home whose global library already has a `developer` role, or a `reviewer` role when a reviewer is to be set up. `init` and `project add` without the preset work as before.
 
@@ -385,6 +385,126 @@ model_tiers.claude-code = ["haiku","sonnet","opus"]                             
 agents.fe-member.model = opus                                                       team.yaml
 agents.fe-member.model_tiers = ["haiku","sonnet","opus"]                            team.yaml
 ```
+
+## Runtime access
+
+Starting an agent needs the owner's consent, given once per Data directory for every project in it. There are three states:
+
+| State | Set by | Effect |
+|---|---|---|
+| Trusted | [`--accept-runtime-access`](#init) in a new Data directory, or `runtime_access: i-trust-this-host-and-providers-without-read-isolation` in `preferences.yaml` | Agents, reviewers and semantic calls start with the runtime's current sign-in |
+| Not decided | Nothing | Launch refused. No agent or model starts and no consent is saved |
+| Strict | `runtime_access: require-read-isolation` in `preferences.yaml` | Only [isolated Solo on macOS](specs/37-trusted-environment.md) can start. Everything else is refused |
+
+`preferences.yaml` wins over the saved consent. Strict is never lowered to trusted, not even with `--accept-runtime-access` or when isolation cannot be provided: the launch stops and says why.
+
+**What trusted means.** There is no OS read isolation. The runtime processes can technically read whatever your account can read, including other projects, memory and credentials, and may send it to their model providers. Context selection limits what Lyceum supplies, not what a process can read. If you do not accept this, do not consent.
+
+**What it does not grant.** Consent covers reading and sending only. Project and role write limits stay, and Team, pushing and publishing need their own approval. Lyceum does not copy credentials or change the runtime's global settings.
+
+### Semantic calls
+
+Lyceum can ask a model which Skills fit a piece of work (`select`), and separately which ones were to be expected (`evaluate`). These calls follow the same consent and strict rules. The requirements are:
+
+- Each call is a new session, never a resumed one, with all tools and MCP servers off. Development agents keep the tools they were granted.
+- The input is the role, the phase, the original request and constraints, and the descriptions of the authorized candidates. Personal instructions, hooks, history, memory and Skill bodies are left out. `evaluate` is not given the executor's conclusions, the selection or what was delivered.
+- Only `gpt-6.3-astra` on Codex and `claude-opus-5-6` on Claude Code are accepted.
+- In strict mode they run inside the isolated Solo with its local relay, or not at all.
+- A missing or invalid reply is `unknown`, never a pass.
+- `skill_tasks[].plan.semantic.receipts` in `context-calls.jsonl` holds the purpose, a hash of the call ID, the model and the usage, or `null` when usage was not reported. `status` and `eval` only read records and start no model.
+
+Having no tools limits the model, not the CLI process. That process still has the read access described above.
+
+### Checking semantic calls on macOS
+
+These are steps for a maintainer, not a record of a passed check. The two trusted runs make four real model calls. Use the runtimes' existing sign-in. Do not open, copy or print credentials, and do not list or edit the account's own runtime settings.
+
+**Prepare.** Use the same package for both runtimes and record its commit, version and SHA-256, the CLI versions and the macOS version. Install it in a test directory (`PKG` is the installed package folder). Create separate empty directories for `CHECK`, `OUT`, `CONFIG` and `DATA`, and a synthetic Git repository `FIXTURE` with one commit. In the fixture put a unique marker text in `AGENTS.md`, `CLAUDE.md` and one Skill for each runtime, and add a project hook and an MCP server whose only action is to create a marker file in `OUT`. Save these two files in `CHECK`.
+
+`spy.mjs` records what the process starts, with environment variable names but no values:
+
+```js
+import childProcess from "node:child_process";
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+const log = (row) => fs.appendFileSync(process.env.SPY_LOG, JSON.stringify(row) + "\n");
+for (const name of ["spawn", "spawnSync", "execFile", "execFileSync", "exec", "execSync", "fork"]) {
+  const original = childProcess[name];
+  childProcess[name] = (cmd, ...rest) => {
+    const args = Array.isArray(rest[0]) ? rest[0] : [];
+    const options = rest.find((x) => x && typeof x === "object" && !Array.isArray(x)) ?? {};
+    log({ name, cmd, args, cwd: options.cwd, env: options.env && Object.keys(options.env).sort() });
+    const child = original(cmd, ...rest);
+    if (name === "spawn" && child.stdin) {
+      const end = child.stdin.end.bind(child.stdin);
+      child.stdin.end = (data, ...more) => {
+        log({ stdin: String(data ?? "") });
+        return end(data, ...more);
+      };
+    }
+    return child;
+  };
+}
+syncBuiltinESMExports();
+```
+
+`probe.mjs` makes one `evaluate` and one `select` call through the packaged code:
+
+```js
+import { createHash } from "node:crypto";
+import { pathToFileURL } from "node:url";
+const [pkg, home, runtime] = process.argv.slice(2);
+const { createSemanticInvoker } = await import(pathToFileURL(pkg + "/dist/src/semantic-invoker.js").href);
+const invoke = createSemanticInvoker({ home, runtime, timeoutSec: 300 });
+const view = {
+  role: "developer",
+  phase: "start",
+  sources: [{ id: "s0", kind: "request", text: "Fix the date parsing bug in the CSV importer." }],
+  candidates: [
+    { id: "c0", description: "Debug and fix defects in data import code." },
+    { id: "c1", description: "Design marketing banners." },
+  ],
+};
+for (const purpose of ["evaluate", "select"]) {
+  try {
+    const { callId, model, usage, answer } = await invoke({ purpose, ...view });
+    const call = createHash("sha256").update(callId).digest("hex");
+    console.log(JSON.stringify({ purpose, call, model, usage, answer }));
+    if (!answer) process.exitCode = 1;
+  } catch (error) {
+    console.log(JSON.stringify({ purpose, error: error.message }));
+    process.exitCode = 1;
+  }
+}
+```
+
+Run each case with `RUNTIME` set to `codex` and then `claude-code`, and `CASE` to a name for the case. The API key variables are removed so that the ordinary sign-in is what gets tested:
+
+```bash
+unset CODEX_API_KEY ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN
+export AGENT_LYCEUM_CONFIG_HOME="$CONFIG" SPY_LOG="$OUT/$CASE-$RUNTIME.jsonl"
+cd "$FIXTURE" && node --import "$CHECK/spy.mjs" "$CHECK/probe.mjs" "$PKG" "$DATA" "$RUNTIME"
+```
+
+| Case | Setup | Must be observed |
+|---|---|---|
+| Refused | `CONFIG` and `DATA` empty | Both calls end in an error, the spy file does not exist, `DATA` is still empty |
+| Strict | `CONFIG/preferences.yaml` contains only `runtime_access: require-read-isolation`. Repeat with the `DATA` of the trusted case, which has a saved consent | The same, and the error says that read isolation is required. No trusted launch follows |
+| Trusted | No `preferences.yaml`. After the owner agreed, `DATA` was filled by the setup command below with `--accept-runtime-access` | Exit `0`. `evaluate` puts `c0` in `required` and `c1` in `forbidden`. `select` returns only `c0`. Both have the expected model, reported usage and different `call` values |
+
+Check setup too, before the trusted case: from `FIXTURE`, with `AGENT_LYCEUM_DATA_HOME` naming a directory that does not exist, run `node "$PKG/dist/src/cli.js" init --preset managed --json`. Without `--accept-runtime-access`, and in the strict case also with it, the result must be `consent_required` and the directory must still not exist. For the trusted case, point `AGENT_LYCEUM_DATA_HOME` at `DATA` and add the flag. This also registers the synthetic project. Setup does start the CLIs for version, help and login status, which is not a model call.
+
+**Contamination.** For each trusted call, read the recorded arguments, working directory and input:
+
+- The input is exactly the probe's request, and the `evaluate` input has no selection or result in it.
+- The arguments start a new session and turn off tools, MCP, hooks and personal instructions. Check each option against the `--help` or the official documentation of the CLI version in use; an option being present does not prove that it works.
+- The marker text is not in the arguments, the input or the reply, no marker file was created, and the hashes of `FIXTURE` are unchanged.
+
+The marker only covers project files. A reply without it, or the model saying it saw nothing, proves nothing about personal instructions. When the CLI does not report what it loaded, record that part as `unknown`.
+
+**Read-only queries.** Take the hashes and the file list of the trusted case's `DATA`. With `AGENT_LYCEUM_DATA_HOME` set to it and a new `SPY_LOG`, run `status`, `eval tasks`, `eval wakes` and `eval context` with `-p <name> --json` (the `name` that setup printed) through `node --import "$CHECK/spy.mjs" "$PKG/dist/src/cli.js"`. `DATA` must be unchanged, and no `codex` or `claude` process may be in the spy file (it is not created when nothing was started).
+
+**Evidence.** Keep the exit codes, probe output, spy files and before and after hashes for each runtime and case, all from the same package. The spy files contain local paths, so remove those before sharing. A missing receipt, `null` usage, a runtime that was not run or a different package leaves the case open. Results from a fake CLI do not count. This check does not replace the full regression, the independent review or the four first-use runs (each Host with Solo and with Team), and it does not show OS read isolation, which stays outside this version.
 
 ## demo
 

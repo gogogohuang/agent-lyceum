@@ -4,7 +4,7 @@ import { icuZoneFile } from "./semantic-icu.js";
 
 // Trusted local CLI only. Resolve the executable before hiding the user's home.
 // Native installs may live under ~/.local, but their siblings are private.
-function executable(cmd: string) {
+export function executable(cmd: string) {
   for (const dir of (process.env.PATH ?? "").split(path.delimiter)) {
     if (!path.isAbsolute(dir)) continue;
     const file = path.join(dir, cmd);
@@ -13,6 +13,13 @@ function executable(cmd: string) {
     if (fs.statSync(file).isFile()) return fs.realpathSync(file);
   }
   throw Error();
+}
+
+export function loginRefusal(codex: boolean) {
+  const message = "Semantic " + (codex ? "codex" : "claude-code")
+    + ": missing or unsafe private login file, runtime or read-only login guard unavailable";
+  console.warn(message);
+  return Error(message);
 }
 
 function linuxLogin(root: string, target: string, file: string, bin: string, args: string[]) {
@@ -88,9 +95,6 @@ export function loginLaunch(codex: boolean, root: string, dir: string, cmd: stri
         ...(stat ? [] : ["/usr/bin/env", "-u", "CLAUDE_CONFIG_DIR"]), bin, ...args],
     };
   } catch {
-    const message = "Semantic " + (codex ? "codex" : "claude-code")
-      + ": missing or unsafe private login file, runtime or read-only login guard unavailable";
-    console.warn(message);
-    throw Error(message);
+    throw loginRefusal(codex);
   }
 }

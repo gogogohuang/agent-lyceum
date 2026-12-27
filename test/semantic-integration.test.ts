@@ -6,9 +6,12 @@ import { runTeam } from "../src/dispatcher.js";
 import { prepareTask } from "../src/task.js";
 import { outboxDir } from "../src/policy.js";
 import { readContextCalls } from "../src/context-calls.js";
-import { makeEnv, initGitRepo, write, FULL_DONE, type TestEnv } from "./helpers.js";
+import { buildContextAudit } from "../src/eval-context.js";
+import type { EvalRun } from "../src/eval-metrics.js";
+import { semanticRuntimeSkills } from "../src/runtime-skills.js";
+import { makeEnv, initGitRepo, write, FULL_DONE, REPLY_BODY, type TestEnv } from "./helpers.js";
 import type { Invoker } from "../src/adapters/types.js";
-import type { SemanticRequest } from "../src/semantic-contract.js";
+import type { SemanticRequest, SemanticSnapshot } from "../src/semantic-contract.js";
 
 const transport = vi.hoisted(() => vi.fn());
 vi.mock("../src/semantic-invoker.js", () => ({ createSemanticInvoker: () => transport }));
@@ -204,4 +207,234 @@ it.each([
   expect(report.missed).toMatchObject({ denominator: 1, errors: omit ? 1 : 0 });
   expect(requests.map((r) => r.purpose)).toEqual(["evaluate", "select", "evaluate", "select"]);
   expect(record.rows[0]?.skill_tasks?.at(-1)?.assessment.find((g) => g.mode === "required")?.result).toBe(omit ? "missed" : "satisfied");
+});
+
+// Every polluted channel carries this marker, so one pattern finds any leak.
+const LEAK = /LEAK-[a-z-]+/;
+const skill = (root: string, name: string, description: string, policy = "") =>
+  write(
+    path.join(env.root, root, "skills", name, "SKILL.md"),
+    `---\ndescription: ${description}\n${policy}---\nLEAK-body-${name}\n`,
+  );
+/** Valid reply whose free text and call ID are marked with the unit, purpose and stage. */
+function polluted(r: SemanticRequest, tag: string) {
+  const base = { basis: `LEAK-${r.purpose}-${tag}`, cites: ["s0"] };
+  const ids = r.candidates.filter((c) => c.description.startsWith("Implement")).map((c) => c.id);
+  const answer =
+    r.purpose === "evaluate"
+      ? {
+          ...base,
+          purpose: r.purpose,
+          outcome: "classified",
+          groups: r.candidates.map((c) => ({
+            ...base,
+            mode: ids.includes(c.id) ? "required" : "forbidden",
+            ids: [c.id],
+          })),
+        }
+      : { ...base, purpose: r.purpose, outcome: ids.length ? "selected" : "no_match", selected: ids, deferred: [] };
+  return {
+    callId: `LEAK-call-${tag}-${r.purpose}-${r.candidates.length}`,
+    model: "gpt-6.3-astra" as const,
+    usage: { inputTokens: 7 },
+    answer,
+  };
+}
+
+it("isolates overlapping Team members end to end and reads back without a model", async () => {
+  const { options, task } = fixture();
+  const { project, runDir } = options;
+  const member = project.agents["fe-member"]!;
+  Object.assign(member, { runtime: "codex", model: "gpt-6.3-astra" });
+  fs.appendFileSync(member.agentMd, "\nLEAK-persona\n");
+  skill(".agents", "music", "Music");
+  skill(".agents", "denied", "LEAK-denied", "lyceum: {projects: [other]}\n");
+  skill(".claude", "private", "LEAK-foreign");
+  const goals = { p0: "GOAL-A update Makefile", p1: "GOAL-B update src/result.ts" };
+  const tagOf = (r: SemanticRequest) =>
+    Object.entries(goals)
+      .filter(([, goal]) => r.sources.some((s) => s.text.includes(goal)))
+      .map(([id]) => id)
+      .join("+");
+
+  const seen: { tag: string; request: SemanticRequest }[] = [];
+  transport.mockReset().mockImplementation(async (r: SemanticRequest) => {
+    const tag = tagOf(r);
+    seen.push({ tag, request: r });
+    // Hold each member's first call until its peer is in flight as well.
+    await vi.waitFor(() => expect(new Set(seen.map((s) => s.tag))).toEqual(new Set(["p0", "p1"])), 10000);
+    return polluted(r, tag);
+  });
+  const workerPrompts: string[] = [];
+  let sent = false;
+  const invoker: Invoker = async (i) => {
+    const name = i.agent.name;
+    if (name === "lead" && sent) return options.invoker(i);
+    i.observePrompt?.(i.systemPrompt, i.userPrompt);
+    if (name === "lead") {
+      sent = true;
+      for (const [id, goal] of Object.entries(goals))
+        write(
+          path.join(outboxDir(i.project, name), id + ".md"),
+          [
+            "---",
+            "to: fe-member",
+            "type: task",
+            "subject: " + id,
+            "parallel: true",
+            "task_intent: {revision: 1, unitId: u, pathIds: [" + id + "]}",
+            "---",
+            "## Goal",
+            goal,
+            "## Acceptance criteria",
+            "- `npm test`",
+            "## Scope",
+            "None",
+            "## Upstream",
+            "LEAK-lead-conclusion",
+          ].join("\n"),
+        );
+    } else {
+      workerPrompts.push(i.systemPrompt + i.userPrompt);
+      // Report full lookup coverage; otherwise readback rightly stays unknown.
+      i.observeLookup?.({ type: "turn", state: "started" });
+      i.observeLookup?.({ type: "completed", sourceless: true });
+      i.observeLookup?.({ type: "turn", state: "completed" });
+      i.observeLookup?.({ type: "end" });
+      const target = i.userPrompt.includes("subject: p0") ? "Makefile" : "src/result.ts";
+      write(path.join(i.workspace!.dir, target), "ok");
+      write(
+        path.join(outboxDir(i.project, name), "reply.md"),
+        "---\nto: lead\ntype: reply\nsubject: " + name + "\n---\n" + REPLY_BODY + "\nLEAK-delivery",
+      );
+    }
+    return { ok: true, text: "LEAK-output", exitCode: 0, timedOut: false };
+  };
+  await runTeam({ ...options, task, invoker });
+
+  // The markers were live: both workers received them, only the semantic calls must not.
+  expect(workerPrompts).toHaveLength(2);
+  for (const prompt of workerPrompts) {
+    expect(prompt).toContain("LEAK-persona");
+    expect(prompt).toContain("LEAK-lead-conclusion");
+  }
+  expect(seen).toHaveLength(8);
+  for (const [id, goal] of Object.entries(goals)) {
+    const requests = seen.filter((s) => s.tag === id).map((s) => s.request);
+    expect(requests.map((r) => r.purpose)).toEqual(["evaluate", "select", "evaluate", "select"]);
+    for (const r of requests) {
+      expect(Object.keys(r).sort()).toEqual(["candidates", "phase", "purpose", "role", "sources"]);
+      expect(r.sources).toEqual([
+        { id: "s0", kind: "request", text: "更新Makefile，不改測試，執行驗證" },
+        {
+          id: "s1",
+          kind: "dispatch",
+          text: expect.stringMatching(new RegExp(`^${id}\\nGoal\\n${goal}\\n`)),
+        },
+      ]);
+      expect(r.candidates[0]).toEqual({ id: "c0", description: "Music" });
+      expect(JSON.stringify(r)).not.toMatch(LEAK);
+    }
+    expect(requests.map((r) => r.candidates.length === 1)).toEqual([true, true, false, false]);
+    expect(requests[2]!.candidates.some((c) => c.description.startsWith("Implement"))).toBe(true);
+    // Both purposes judge one snapshot; the evaluation never reaches the selection.
+    for (const i of [0, 2]) expect({ ...requests[i + 1], purpose: "evaluate" }).toEqual(requests[i]);
+  }
+
+  const run: EvalRun = {
+    id: path.basename(runDir),
+    clean: true,
+    rounds: 1,
+    outputTokens: 0,
+    wakes: 1,
+    failedWakes: 0,
+    playbook: "unknown",
+    runDir,
+    wakeRounds: [{ round: 1, interrupted: false }],
+  };
+  const snapshot = () =>
+    fs
+      .readdirSync(runDir, { recursive: true, encoding: "utf8" })
+      .sort()
+      .map((name) => {
+        const file = path.join(runDir, name);
+        const stat = fs.lstatSync(file);
+        return [name, stat.mtimeMs, stat.isFile() ? fs.readFileSync(file, "base64") : null];
+      });
+  const before = snapshot();
+  const report = buildContextAudit(project, [run]);
+  expect(buildContextAudit(project, [run])).toEqual(report);
+  expect(report.automaticSkills?.missed).toMatchObject({ denominator: 2, errors: 0 });
+  expect(report.automaticSkills?.semanticUsage).toHaveLength(8);
+  expect(snapshot()).toEqual(before);
+  expect(transport).toHaveBeenCalledTimes(8);
+}, 30000);
+
+it("keeps batched units, stages and late evidence apart from every other input", async () => {
+  fixture();
+  skill(".agents", "music", "Music");
+  skill(".claude", "shared", "Shared notes", "lyceum: {portable: true}\n");
+  const unit = (id: string): Omit<SemanticSnapshot, "candidates"> => ({
+    version: 1,
+    revision: 1,
+    cutoff: 7,
+    runId: "LEAK-run",
+    instanceId: "LEAK-instance",
+    taskId: "LEAK-task-" + id,
+    unitId: "LEAK-unit-" + id,
+    role: "developer",
+    phase: "edit",
+    runtime: "codex",
+    sources: [{ kind: "request", id: "LEAK-source", version: "LEAK-version", at: 6, text: "ORIGINAL-" + id }],
+  });
+  const units = [unit("a"), unit("b")];
+  const requests: SemanticRequest[] = [];
+  const out = await semanticRuntimeSkills(
+    {
+      runtime: "codex",
+      project: "p",
+      home: path.join(env.root, "data"),
+      role: "developer",
+      task: "LEAK-executor-intent",
+      assignment: "LEAK-assignment",
+      injectedTexts: ["LEAK-injected"],
+      preloaded: ["LEAK-preloaded"],
+      loaded: new Set(["LEAK-loaded"]),
+      roots: [],
+      budget: 16384,
+    },
+    units,
+    async (r) => {
+      requests.push(r);
+      // Evidence and a Skill that appear only after the first decision began.
+      if (requests.length === 1) {
+        for (const u of units)
+          u.sources.push({ kind: "evidence", id: "late", version: "1", at: 7, text: "LEAK-future" });
+        skill(".agents", "late", "LEAK-late-skill");
+      }
+      return polluted(r, r.sources[0]!.text);
+    },
+  );
+  const stages = [["Music"], ["Music", "Shared notes"]];
+  const expected = ["a", "b"].flatMap((id) =>
+    [0, 1, 2].flatMap((stage) =>
+      (["evaluate", "select"] as const).map((purpose) => ({
+        purpose,
+        role: "developer",
+        phase: "edit",
+        sources: [{ id: "s0", kind: "request", text: "ORIGINAL-" + id }],
+        candidates: stages[stage]
+          ? stages[stage].map((description, i) => ({ id: "c" + i, description }))
+          : expect.arrayContaining([
+              { id: "c0", description: "Music" },
+              { id: "c1", description: "Shared notes" },
+              { id: expect.any(String), description: expect.stringMatching(/^Implement/) },
+            ]),
+      })),
+    ),
+  );
+  expect(requests).toEqual(expected);
+  expect(JSON.stringify(requests)).not.toMatch(LEAK);
+  expect(out.results.map((r) => r.gap)).toEqual(Array(6).fill(null));
+  expect(out.sources.map((s) => s.id)).toEqual(["skill:implementation"]);
 });

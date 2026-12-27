@@ -3,6 +3,7 @@ import path from "node:path";
 import { z } from "zod";
 import { isolatedProcess, isolatedTool, isolationScratch } from "./isolation.js";
 import { loginLaunch } from "./semantic-auth.js";
+import { keychainLogin, trustedLaunch } from "./semantic-trusted.js";
 import { runInvocation } from "./process-runner.js";
 import { requireRuntimeAccess } from "./runtime-access.js";
 import {
@@ -173,6 +174,7 @@ export function createSemanticInvoker({
       const env: NodeJS.ProcessEnv = {};
       let args: string[];
       let loginDir: string | undefined;
+      let account = false;
       if (codex) {
         const file = path.join(root, "output.json");
         const system = path.join(root, "instructions.md");
@@ -234,7 +236,15 @@ export function createSemanticInvoker({
         else if (process.env.CLAUDE_CODE_OAUTH_TOKEN)
           env.CLAUDE_CODE_OAUTH_TOKEN = process.env.CLAUDE_CODE_OAUTH_TOKEN;
         else if (process.env.ANTHROPIC_API_KEY) env.ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY;
-        else loginDir = env.CLAUDE_CONFIG_DIR;
+        else {
+          loginDir = env.CLAUDE_CONFIG_DIR;
+          account = keychainLogin();
+          if (account) {
+            // Any value, even the default folder, selects a different Keychain entry.
+            fs.rmdirSync(loginDir);
+            delete env.CLAUDE_CONFIG_DIR;
+          }
+        }
         args = [
           "-p",
           ...(env.ANTHROPIC_API_KEY ? ["--bare"] : []),
@@ -259,10 +269,12 @@ export function createSemanticInvoker({
       }
       const launch = tool
         ? isolatedProcess({ scratch: root, tool }, cmd, args)
-        : {
-            ...(loginDir ? loginLaunch(codex, root, loginDir, cmd, args) : { cmd, args }),
-            env: { HOME: root, TMPDIR: root, PATH: process.env.PATH },
-          };
+        : account
+          ? trustedLaunch(root, cmd, args)
+          : {
+              ...(loginDir ? loginLaunch(codex, root, loginDir, cmd, args) : { cmd, args }),
+              env: { HOME: root, TMPDIR: root, PATH: process.env.PATH },
+            };
       let reply: Reply | undefined;
       const result = await runInvocation(
         {

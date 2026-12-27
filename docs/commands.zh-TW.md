@@ -14,11 +14,11 @@
 - `--name project`：專案名稱（預設是 repo 的資料夾名稱）。`project add` 的名稱由參數指定。
 - `--developer codex|claude-code`：負責實作的 runtime。省略時，採用第一個已安裝、已登入，且支援 JSON 輸出與 resume 的 runtime，Codex 優先於 Claude Code。
 - `--reviewer codex|claude-code|none`：獨立審查者。必須是另一個 runtime，且同樣可用。省略時，另一個 runtime 可用就採用；`none` 表示不做審查。
-- `--accept-runtime-access`：你的同意。agent 與審查者沒有作業系統層級的讀取隔離，可能讀取你帳號能讀的其他專案、記憶與憑證，並把資料送給各自的供應商。在新的或空的 home，同意後會把這項信任設定（`runtime_access`）寫入 `team.yaml`。在既有的 home 不會寫入：`team.yaml` 必須已有這項設定，而且仍要加上這個旗標。
+- `--accept-runtime-access`：你的同意。agent 與審查者沒有作業系統層級的讀取隔離，可能讀取你帳號能讀的其他專案、記憶與憑證，並把資料送給各自的供應商。在新的或空的 Data 目錄，同意後會保存到其中的 `access.json`。既有的 Data 目錄必須已有這個檔案，而且仍要加上這個旗標。它不能覆蓋 `runtime_access: require-read-isolation`。見 [Runtime 存取同意](#runtime-存取同意)。
 - `--dry-run`：只印出計畫，不寫入任何東西。即使計畫會被拒絕，結束碼仍是 `0`，請看其中的 `error`。
 - `--json`：以單行 JSON 輸出。不加時輸出同一份 JSON，但有縮排。
 
-**拒絕時。** 結果會有 `error`（`code` 與 `message`），結束碼為 `1`，不會寫入 home、專案或信任設定。代碼有 `consent_required`（未同意、既有 home 沒有信任設定，或 `package.json` 與已提交的版本不同）、`runtime_missing`、`review_unavailable`（你指定的審查者無法使用，不會自動換成別的）、`ambiguous_project`（repo 已註冊）、`usage` 與 `setup_failed`（套用時檢查失敗，暫存檔案會移除）。
+**拒絕時。** 結果會有 `error`（`code` 與 `message`），結束碼為 `1`，不會寫入 home、專案或信任設定。代碼有 `consent_required`（未同意、既有 Data 目錄沒有已保存的同意、要求讀取隔離，或 `package.json` 與已提交的版本不同）、`runtime_missing`、`review_unavailable`（你指定的審查者無法使用，不會自動換成別的）、`ambiguous_project`（repo 已註冊）、`usage` 與 `setup_failed`（套用時檢查失敗，暫存檔案會移除）。
 
 **保留既有設定。** 既有的 `team.yaml`、專案與 persona 都不會被更動。專案已存在時會拒絕；home 的全域 agent 庫已有 `developer` 角色，或要設定審查者而已有 `reviewer` 角色時，也會拒絕。不加 preset 的 `init` 與 `project add` 行為不變。
 
@@ -379,6 +379,126 @@ model_tiers.claude-code = ["haiku","sonnet","opus"]                             
 agents.fe-member.model = opus                                                       team.yaml
 agents.fe-member.model_tiers = ["haiku","sonnet","opus"]                            team.yaml
 ```
+
+## Runtime 存取同意
+
+啟動 agent 前須取得擁有者同意。每個 Data 目錄同意一次，適用於其中所有專案。共有三種狀態：
+
+| 狀態 | 設定方式 | 效果 |
+|---|---|---|
+| 信任 | 在新的 Data 目錄使用 [`--accept-runtime-access`](#init)，或在 `preferences.yaml` 設定 `runtime_access: i-trust-this-host-and-providers-without-read-isolation` | agent、審查者與語意呼叫沿用 runtime 目前的登入 |
+| 未決定 | 無 | 拒絕啟動。不會啟動 agent 或模型，也不會保存同意 |
+| 嚴格 | 在 `preferences.yaml` 設定 `runtime_access: require-read-isolation` | 只能啟動 [macOS 隔離 Solo](specs/37-trusted-environment.md)，其餘一律拒絕 |
+
+`preferences.yaml` 優先於已保存的同意。嚴格模式絕不會降為信任，加上 `--accept-runtime-access` 或無法提供隔離時也一樣：啟動會停止並說明原因。
+
+**信任代表什麼。** 沒有作業系統層級的讀取隔離。runtime 程序在技術上可以讀取你帳號能讀的所有資料，包括其他專案、記憶與憑證，並可能傳送給各自的模型供應商。Context 選擇只限制 Lyceum 提供的內容，無法限制程序能讀什麼。不接受就不要同意。
+
+**信任不包含什麼。** 同意只涵蓋讀取與傳送。專案與角色的寫入限制不變，Team、推送與發布需要各自的授權。Lyceum 不會複製憑證，也不會更改 runtime 的全域設定。
+
+### 語意呼叫
+
+Lyceum 可以請模型判斷哪些 Skill 適合某項工作（`select`），並另外判斷原本應該用到哪些（`evaluate`）。這些呼叫適用相同的同意與嚴格規則，要求如下：
+
+- 每次呼叫都是新的 session，不接續舊的，並停用所有工具與 MCP server。開發 agent 保留原本獲准的工具。
+- 輸入只有角色、階段、原始需求與限制，以及獲准候選的描述。不含個人指引、hook、歷史、記憶與 Skill 正文。`evaluate` 不會收到執行者的結論、選擇結果或實際送達的內容。
+- 只接受 Codex 的 `gpt-6.3-astra` 與 Claude Code 的 `claude-opus-5-6`。
+- 嚴格模式下，只在隔離 Solo 中透過其本機轉送端點執行，否則不執行。
+- 沒有回覆或回覆無效時記為 `unknown`，絕不算通過。
+- `context-calls.jsonl` 的 `skill_tasks[].plan.semantic.receipts` 記錄用途、呼叫 ID 的雜湊、模型與用量，未回報用量時為 `null`。`status` 與 `eval` 只讀取紀錄，不啟動模型。
+
+停用工具限制的是模型，不是 CLI 程序。該程序仍有上述的讀取能力。
+
+### 在 macOS 檢查語意呼叫
+
+以下是給維護者的步驟，不是已通過的紀錄。兩次信任模式的執行共會呼叫真實模型四次。請沿用 runtime 現有的登入。不要開啟、複製或印出憑證，也不要列出或修改帳號本身的 runtime 設定。
+
+**準備。** 兩個 runtime 使用同一份套件，記錄其 commit、版本與 SHA-256、CLI 版本與 macOS 版本。將套件安裝到測試目錄（`PKG` 是安裝後的套件資料夾）。為 `CHECK`、`OUT`、`CONFIG` 與 `DATA` 各建立獨立的空目錄，再建立一個有一次 commit 的合成 Git repo `FIXTURE`。在其中的 `AGENTS.md`、`CLAUDE.md` 與兩個 runtime 各一個 Skill 放入唯一的哨兵文字，並加入專案 hook 與 MCP server，兩者唯一的動作是在 `OUT` 建立哨兵檔。將下列兩個檔案存到 `CHECK`。
+
+`spy.mjs` 記錄程序啟動了什麼，只記環境變數名稱，不記值：
+
+```js
+import childProcess from "node:child_process";
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+const log = (row) => fs.appendFileSync(process.env.SPY_LOG, JSON.stringify(row) + "\n");
+for (const name of ["spawn", "spawnSync", "execFile", "execFileSync", "exec", "execSync", "fork"]) {
+  const original = childProcess[name];
+  childProcess[name] = (cmd, ...rest) => {
+    const args = Array.isArray(rest[0]) ? rest[0] : [];
+    const options = rest.find((x) => x && typeof x === "object" && !Array.isArray(x)) ?? {};
+    log({ name, cmd, args, cwd: options.cwd, env: options.env && Object.keys(options.env).sort() });
+    const child = original(cmd, ...rest);
+    if (name === "spawn" && child.stdin) {
+      const end = child.stdin.end.bind(child.stdin);
+      child.stdin.end = (data, ...more) => {
+        log({ stdin: String(data ?? "") });
+        return end(data, ...more);
+      };
+    }
+    return child;
+  };
+}
+syncBuiltinESMExports();
+```
+
+`probe.mjs` 透過套件內的程式各呼叫一次 `evaluate` 與 `select`：
+
+```js
+import { createHash } from "node:crypto";
+import { pathToFileURL } from "node:url";
+const [pkg, home, runtime] = process.argv.slice(2);
+const { createSemanticInvoker } = await import(pathToFileURL(pkg + "/dist/src/semantic-invoker.js").href);
+const invoke = createSemanticInvoker({ home, runtime, timeoutSec: 300 });
+const view = {
+  role: "developer",
+  phase: "start",
+  sources: [{ id: "s0", kind: "request", text: "Fix the date parsing bug in the CSV importer." }],
+  candidates: [
+    { id: "c0", description: "Debug and fix defects in data import code." },
+    { id: "c1", description: "Design marketing banners." },
+  ],
+};
+for (const purpose of ["evaluate", "select"]) {
+  try {
+    const { callId, model, usage, answer } = await invoke({ purpose, ...view });
+    const call = createHash("sha256").update(callId).digest("hex");
+    console.log(JSON.stringify({ purpose, call, model, usage, answer }));
+    if (!answer) process.exitCode = 1;
+  } catch (error) {
+    console.log(JSON.stringify({ purpose, error: error.message }));
+    process.exitCode = 1;
+  }
+}
+```
+
+每個案例依序以 `RUNTIME` 為 `codex` 與 `claude-code` 執行，`CASE` 是案例名稱。移除 API key 變數，才會測到一般登入：
+
+```bash
+unset CODEX_API_KEY ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN
+export AGENT_LYCEUM_CONFIG_HOME="$CONFIG" SPY_LOG="$OUT/$CASE-$RUNTIME.jsonl"
+cd "$FIXTURE" && node --import "$CHECK/spy.mjs" "$CHECK/probe.mjs" "$PKG" "$DATA" "$RUNTIME"
+```
+
+| 案例 | 設定 | 必須觀察到 |
+|---|---|---|
+| 拒絕 | `CONFIG` 與 `DATA` 皆為空 | 兩次呼叫都以錯誤結束，spy 檔不存在，`DATA` 仍為空 |
+| 嚴格 | `CONFIG/preferences.yaml` 只有 `runtime_access: require-read-isolation`。另以信任案例的 `DATA`（已有保存的同意）再做一次 | 同上，且錯誤說明需要讀取隔離。之後沒有以信任模式啟動 |
+| 信任 | 沒有 `preferences.yaml`。擁有者同意後，以下方的設定指令加上 `--accept-runtime-access` 建立 `DATA` 內容 | 結束碼 `0`。`evaluate` 將 `c0` 列為 `required`、`c1` 列為 `forbidden`。`select` 只回傳 `c0`。兩次都有預期的模型與用量，且 `call` 不同 |
+
+在信任案例之前，也要檢查設定流程：在 `FIXTURE` 中，將 `AGENT_LYCEUM_DATA_HOME` 指向不存在的目錄，執行 `node "$PKG/dist/src/cli.js" init --preset managed --json`。不加 `--accept-runtime-access` 時，以及嚴格案例中即使加上它，結果都必須是 `consent_required`，且該目錄仍不存在。信任案例則將 `AGENT_LYCEUM_DATA_HOME` 指向 `DATA` 並加上該旗標，這也會註冊合成專案。設定流程會啟動 CLI 查詢版本、說明與登入狀態，這不是模型呼叫。
+
+**污染檢查。** 逐一查看信任案例每次呼叫所記錄的參數、工作目錄與輸入：
+
+- 輸入與 probe 的請求完全相同，`evaluate` 的輸入不含選擇或結果。
+- 參數會啟動新 session，並停用工具、MCP、hook 與個人指引。請以所用 CLI 版本的 `--help` 或官方文件核對每個選項；有這個選項不代表它確實生效。
+- 哨兵文字不在參數、輸入或回覆中，沒有產生哨兵檔，`FIXTURE` 的雜湊不變。
+
+哨兵只涵蓋專案檔案。回覆中沒有哨兵，或模型自稱沒看到，都不能證明個人指引未載入。CLI 未回報載入內容時，該部分記為 `unknown`。
+
+**唯讀查詢。** 記錄信任案例 `DATA` 的雜湊與檔案清單。將 `AGENT_LYCEUM_DATA_HOME` 指向它並換一個新的 `SPY_LOG`，以 `node --import "$CHECK/spy.mjs" "$PKG/dist/src/cli.js"` 執行 `status`、`eval tasks`、`eval wakes` 與 `eval context`，各加上 `-p <name> --json`（設定流程印出的 `name`）。`DATA` 必須不變，spy 檔中不得有 `codex` 或 `claude` 程序（沒有啟動任何程序時不會建立此檔）。
+
+**證據。** 保留每個 runtime 與案例的結束碼、probe 輸出、spy 檔與前後雜湊，且全部來自同一份套件。spy 檔含有本機路徑，分享前請先移除。缺少回執、用量為 `null`、有 runtime 未執行，或套件不同，該案例都不算完成。假 CLI 的結果不計入。這項檢查不能取代完整回歸、獨立審查或四組首次使用實測（每個 Host 各做 Solo 與 Team），也不能證明有作業系統讀取隔離，該功能不在本版範圍。
 
 ## demo
 

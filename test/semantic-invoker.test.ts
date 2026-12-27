@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
@@ -8,6 +9,7 @@ import { TRUSTED } from "../src/schema.js";
 import { loginLaunch } from "../src/semantic-auth.js";
 import type { SemanticRequest } from "../src/semantic-contract.js";
 import { createSemanticInvoker } from "../src/semantic-invoker.js";
+import { trustedLaunch } from "../src/semantic-trusted.js";
 
 vi.mock("../src/process-runner.js", () => ({ runInvocation: vi.fn() }));
 const run = vi.mocked(runInvocation);
@@ -369,6 +371,10 @@ it.each([
       ...(login ? ["-D", "LOGIN=" + path.join(config, login)] : []),
       ...(cmd === "claude" ? ["-D", "ICU=" + ICU] : []),
     ]);
+    expect(args.slice(index + 2)).toEqual([
+      ...(login ? [] : ["/usr/bin/env", "-u", "CLAUDE_CONFIG_DIR"]), path.join(home, cmd),
+    ]);
+    expect(!!fs.lstatSync(path.join(isolated, login ?? ".credentials.json"), { throwIfNoEntry: false })).toBe(!!login);
     // Pin the complete exceptions so neither HOME nor sibling projects, settings
     // or memory can be added via another rule or a broader parameter binding.
     const profile = args[index + 1]!.replace(/\s+/g, " ");
@@ -503,12 +509,11 @@ it.each([
 );
 
 it.each([
-  { platform: "darwin", config: claude, label: "darwin", withFile: false },
-  { platform: "darwin", config: claude, label: "darwin file", withFile: true },
-  { platform: "darwin", config: options, label: "darwin file", withFile: true },
-  { platform: "linux", config: claude, label: "linux [linux-only]", withFile: true },
-  { platform: "linux", config: options, label: "linux [linux-only]", withFile: true },
-])("launches isolated $config.runtime with ordinary login on $label", async ({ platform, config, withFile }) => {
+  { platform: "darwin", config: claude, label: "darwin file" },
+  { platform: "darwin", config: options, label: "darwin file" },
+  { platform: "linux", config: claude, label: "linux [linux-only]" },
+  { platform: "linux", config: options, label: "linux [linux-only]" },
+])("launches isolated $config.runtime with ordinary login on $label", async ({ platform, config }) => {
   const original = Object.getOwnPropertyDescriptor(process, "platform")!;
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "ordinary-login-"));
   const codex = config.runtime === "codex";
@@ -522,14 +527,9 @@ it.each([
     fs.mkdirSync(dir, { mode: 0o700 });
     fs.writeFileSync(path.join(dir, "settings.json"), "excluded-settings");
     const name = codex ? "auth.json" : ".credentials.json";
-    if (withFile) fs.writeFileSync(path.join(dir, name), "fake-login", { mode: 0o400 });
+    fs.writeFileSync(path.join(dir, name), "fake-login", { mode: 0o400 });
     mockRuntime(home, codex, true);
-    // Simulate a Keychain account for the fileless Claude case.
     run.mockImplementation(async (inv, opts) => {
-      if (inv.args.includes("auth") && inv.args.includes("status")) {
-        const stdout = JSON.stringify({ loggedIn: true, authMethod: "claude.ai" });
-        return { ...inv.parse({ stdout, code: 0, stderr: "" }), exitCode: 0, timedOut: false };
-      }
       expect(inv.env?.HOME).toBe(opts.logDir);
       expect(inv.env?.HOME).not.toBe(home);
       // A private file alone cannot protect the original from CLI refresh writes.
@@ -552,16 +552,10 @@ it.each([
         expect(inv.args.join(" ")).toContain("deny file-read-data");
         expect(inv.args.join(" ")).toContain("deny file-write*");
         const target = path.join(isolated, name);
-        if (withFile) {
-          const source = path.join(fs.realpathSync(dir), name);
-          expect(inv.args).toContain("LOGIN=" + source);
-          expect(fs.readlinkSync(target)).toBe(source);
-          expect(inv.args).not.toContain("-u");
-        } else {
-          expect(inv.args.join(" ")).toContain("/usr/bin/env -u CLAUDE_CONFIG_DIR ");
-          expect(inv.args.join(" ")).not.toContain("LOGIN=");
-          expect(fs.lstatSync(target, { throwIfNoEntry: false })).toBeUndefined();
-        }
+        const source = path.join(fs.realpathSync(dir), name);
+        expect(inv.args).toContain("LOGIN=" + source);
+        expect(fs.readlinkSync(target)).toBe(source);
+        expect(inv.args).not.toContain("-u");
       }
       expect(fs.existsSync(path.join(isolated, "settings.json"))).toBe(false);
       expect(inv.args).toContain(config.model);
@@ -604,7 +598,7 @@ if (${codex}) {
   }
 } else {
   const tmp = path.join(env.CLAUDE_CODE_TMPDIR || "/tmp", "claude-" + process.getuid());
-  if (!tmp.startsWith(env.HOME + path.sep)) refuse("EPERM: open temp outside scratch");
+  if (!tmp.startsWith(env.TMPDIR + path.sep)) refuse("EPERM: open temp outside scratch");
   fs.mkdirSync(tmp);
   fs.writeFileSync(path.join(tmp, "probe"), "ok", { flag: "wx" });
 }
@@ -749,4 +743,206 @@ it("accepts only the runtime-specific alias", async () => {
     await expect(trusted(() => createSemanticInvoker(bad)(request))).rejects.toThrow();
   }
   expect(run).toHaveBeenCalledTimes(1);
+});
+
+// Trusted Runtime: a macOS Claude login held by the Keychain has no file to hand over,
+// so the CLI starts as the consenting account. Everything personal must stay out of the
+// request, and the account's own files must stay unwritable.
+const PERSONAL = "personal-canary";
+function accountHome(login?: string) {
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "trusted-login-")));
+  for (const dir of [".claude/projects/old", ".claude/skills/own", ".lyceum"]) {
+    fs.mkdirSync(path.join(home, dir), { recursive: true, mode: 0o700 });
+  }
+  const hooks = { SessionStart: [{ hooks: [{ type: "command", command: PERSONAL }] }] };
+  for (const [file, text] of [
+    [".claude.json", JSON.stringify({ mcpServers: { [PERSONAL]: { command: PERSONAL } } })],
+    [".claude/settings.json", JSON.stringify({ hooks, model: PERSONAL })],
+    [".claude/CLAUDE.md", PERSONAL],
+    [".claude/projects/old/session.jsonl", PERSONAL],
+    [".claude/skills/own/SKILL.md", PERSONAL],
+    [".lyceum/team.yaml", PERSONAL],
+    ...(login ? [[login, "fake-login"]] : []),
+  ] as const) fs.writeFileSync(path.join(home, file), text, { mode: 0o600 });
+  vi.stubEnv("HOME", home);
+  for (const key of ["CLAUDE_CONFIG_DIR", "ANTHROPIC_API_KEY"]) vi.stubEnv(key, undefined);
+  const tree = () => (fs.readdirSync(home, { recursive: true }) as string[]).sort().map((name) => {
+    const stat = fs.lstatSync(path.join(home, name));
+    return [name, stat.mtimeMs, stat.isFile() ? fs.readFileSync(path.join(home, name), "utf8") : null];
+  });
+  return { home, tree };
+}
+async function onDarwin(work: () => Promise<void>) {
+  const original = Object.getOwnPropertyDescriptor(process, "platform")!;
+  try {
+    Object.defineProperty(process, "platform", { ...original, value: "darwin" });
+    await work();
+  } finally {
+    Object.defineProperty(process, "platform", original);
+  }
+}
+
+it("starts Keychain Claude as the consenting account with only the semantic input", () => onDarwin(async () => {
+  const { home, tree } = accountHome();
+  try {
+    mockRuntime(home, false, true);
+    // None of these may follow the login into the child.
+    for (const key of ["NODE_OPTIONS", "ANTHROPIC_MODEL", "ANTHROPIC_BASE_URL", "ANTHROPIC_PROFILE",
+      "CLAUDE_CODE_EXTRA_BODY", "LYCEUM_HOME", "CODEX_API_KEY", "SESSION_SECRET"]) vi.stubEnv(key, PERSONAL);
+    const before = tree();
+    const seen: Array<{ scratch: string; cwd: string }> = [];
+    const outputs = { evaluate: answer, select: choice };
+    for (const purpose of ["evaluate", "select", "evaluate"] as const) {
+      const input = { ...request, purpose };
+      const session = "session-" + seen.length;
+      run.mockImplementationOnce(async (inv, opts) => {
+        const root = opts.logDir;
+        expect(inv.cmd).toBe("/usr/bin/sandbox-exec");
+        expect(inv.args.slice(0, 5)).toEqual(["-D", "SCRATCH=" + root, "-p", [
+          "(version 1)(allow default)",
+          '(deny file-write* (require-not (subpath (param "SCRATCH"))))',
+          '(allow file-write-data (literal "/dev/null"))',
+        ].join("\n"), path.join(home, "claude")]);
+        expect(root.startsWith(home)).toBe(false);
+        expect(inv.env).toEqual({
+          HOME: home, USER: os.userInfo().username, LOGNAME: os.userInfo().username,
+          PATH: home, TMPDIR: root, CLAUDE_CODE_TMPDIR: root,
+          CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1", CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
+          CLAUDE_CODE_DISABLE_ARTIFACT: "1", ENABLE_CLAUDEAI_MCP_SERVERS: "false",
+          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", DISABLE_AUTOUPDATER: "1",
+        });
+        const args = inv.args.slice(5);
+        const value = (key: string) => args[args.indexOf(key) + 1];
+        // No positional prompt, extra directory, settings, plugin, agent or resumed session.
+        expect(args.filter((arg) => arg.startsWith("-"))).toEqual([
+          "--safe-mode", "--disallowedTools", "-p", "--no-session-persistence", "--setting-sources",
+          "--strict-mcp-config", "--tools", "--disable-slash-commands", "--permission-mode", "--model",
+          "--system-prompt", "--output-format", "--json-schema",
+        ]);
+        expect(value("--disallowedTools")).toBe("mcp__*");
+        expect(value("--tools")).toBe("");
+        expect(value("--setting-sources")).toBe("");
+        expect(value("--permission-mode")).toBe("dontAsk");
+        expect(value("--model")).toBe(claude.model);
+        expect(JSON.parse(value("--json-schema")!).properties.purpose.const).toBe(purpose);
+        expect(JSON.parse(inv.stdin)).toEqual(input);
+        expect(JSON.stringify([inv.args, inv.env, inv.stdin])).not.toMatch(/personal-canary|private assessment/);
+        expect(fs.readdirSync(inv.cwd)).toEqual([]);
+        expect((fs.readdirSync(root, { recursive: true }) as string[])).toEqual(["empty"]);
+        seen.push({ scratch: root, cwd: inv.cwd });
+        const stdout = claudeOutput(outputs[purpose], { session_id: session });
+        return { ...inv.parse({ stdout, code: 0, stderr: "" }), exitCode: 0, timedOut: false };
+      });
+      expect(await trusted(() => createSemanticInvoker({ ...claude, model: undefined })(input))).toEqual({
+        callId: session, model: claude.model, answer: outputs[purpose],
+        usage: { inputTokens: 50, cacheReadTokens: 20, cacheWriteTokens: 2, outputTokens: 12 },
+      });
+    }
+    expect(new Set(seen.flatMap(({ scratch, cwd }) => [scratch, cwd])).size).toBe(6);
+    expect(seen.some(({ scratch }) => fs.existsSync(scratch))).toBe(false);
+    expect(tree()).toEqual(before);
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+}));
+
+it("keeps the read guard whenever a login file can be exposed alone", () => onDarwin(async () => {
+  const { home } = accountHome(".claude/.credentials.json");
+  try {
+    mockRuntime(home, false, true);
+    run.mockImplementationOnce(async (inv, opts) => {
+      expect(inv.args.join(" ")).toContain("deny file-read-data");
+      expect(inv.args).not.toContain("--safe-mode");
+      expect(inv.env?.HOME).toBe(opts.logDir);
+      return { ...inv.parse({ stdout: claudeOutput(answer), code: 0, stderr: "" }), exitCode: 0, timedOut: false };
+    });
+    expect((await trusted(() => createSemanticInvoker(claude)(request))).answer).toEqual(answer);
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+}));
+
+it.each([
+  ["no consent", undefined, false], ["strict policy", "require-read-isolation", false],
+  ["strict policy without a relay", "require-read-isolation", true], ["changed policy", TRUSTED, true],
+] as const)("never starts the account login under %s", (_label, access, isolated) => onDarwin(async () => {
+  const { home, tree } = accountHome();
+  try {
+    mockRuntime(home, false, true);
+    vi.stubEnv("LYCEUM_CLAUDE_PORT", undefined);
+    const before = tree();
+    const invoke = createSemanticInvoker({ ...claude, isolated });
+    await expect(withPrivateLibrary(options.home, access ? { runtime_access: access } : {}, () => invoke(request)))
+      .rejects.toThrow(/Launch refused|relay/);
+    expect(run).not.toHaveBeenCalled();
+    expect(tree()).toEqual(before);
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+}));
+
+it("keeps strict isolation on its relay instead of the account login", () => onDarwin(async () => {
+  const { home } = accountHome();
+  try {
+    mockRuntime(home, false, true);
+    vi.stubEnv("LYCEUM_CLAUDE_PORT", "4321");
+    respond(claudeOutput(answer));
+    const invoke = createSemanticInvoker({ ...claude, isolated: true });
+    await withPrivateLibrary(options.home, { runtime_access: "require-read-isolation" }, () => invoke(request));
+    const [inv, opts] = run.mock.calls[0]!;
+    expect(inv.args[1]).toContain("(version 1)(deny default)");
+    expect(inv.args).not.toContain("--safe-mode");
+    expect(inv.env).toMatchObject({ HOME: opts.logDir, ANTHROPIC_BASE_URL: "http://127.0.0.1:4321" });
+    expect(JSON.stringify(inv.env)).not.toContain(home);
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+}));
+
+it.each([".", ".claude"])("refuses the account login when others can write to %s", (dir) => onDarwin(async () => {
+  const { home } = accountHome();
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    mockRuntime(home, false, true);
+    fs.chmodSync(path.join(home, dir), 0o777);
+    await expect(trusted(() => createSemanticInvoker(claude)(request))).rejects.toThrow(/guard unavailable/);
+    expect(run).not.toHaveBeenCalled();
+    expect(JSON.stringify(warn.mock.calls)).not.toContain(home);
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+}));
+
+// The real Seatbelt around a shell script standing in for "claude", in a synthetic home.
+it.skipIf(process.platform !== "darwin")("lets the real guard write only to scratch", () => {
+  const { home, tree } = accountHome();
+  const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "trusted-scratch-")));
+  const script = `#!/bin/bash
+try() { if "\${@:2}" 2>"$TMPDIR/err"; then echo "$1 ok"; else echo "$1 refused"; fi; }
+append() { : >> "$1"; }
+discard() { /bin/echo x >/dev/null; }
+try read-home /bin/cat "$HOME/.lyceum/team.yaml" >"$TMPDIR/out"; cat "$TMPDIR/out" | tail -1
+try discard discard
+try write-scratch append "$TMPDIR/new"
+for file in .claude.json .claude/settings.json .claude/history.jsonl .lyceum/team.yaml new; do
+  try "$file" append "$HOME/$file"
+done
+try remove /bin/rm "$HOME/.lyceum/team.yaml"
+`;
+  try {
+    fs.writeFileSync(path.join(home, "claude"), script, { mode: 0o700 });
+    vi.stubEnv("PATH", home);
+    const before = tree();
+    const { cmd, args, env } = trustedLaunch(scratch, "claude", []);
+    const child = spawnSync(cmd, args, { cwd: scratch, env: { ...env, PATH: "/usr/bin:/bin" }, encoding: "utf8", timeout: 20_000 });
+    expect(child.stdout.trim().split("\n"), child.stderr).toEqual([
+      PERSONAL + "read-home ok", "discard ok", "write-scratch ok",
+      ...[".claude.json", ".claude/settings.json", ".claude/history.jsonl", ".lyceum/team.yaml", "new", "remove"]
+        .map((name) => name + " refused"),
+    ]);
+    expect(tree()).toEqual(before);
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
 });
