@@ -80,3 +80,84 @@ it.skipIf(process.platform === "win32")("keeps interrupted allocations but close
   expect(fs.existsSync(active.dir)).toBe(true);
   expect(pendingInvocationCleanup(input.project)).toBe(1);
 });
+
+for (const prefix of [".invocation-", ".lyceum-tmp-"] as const) {
+  it.skipIf(process.platform === "win32").each(["unwritable", "lost", "intact"])(
+    `reports ${prefix} once with a %s owner receipt`, (condition) => {
+      const { input, workspace } = fixture();
+      const parent = prefix === ".invocation-" ? input.workDir : workspace;
+      const receipts = path.join(input.project.paths.root, "invocation-receipts");
+      const temp = privateDirectory(input, parent, prefix);
+      const buffer = path.join(temp.dir, "buffer");
+      fs.writeFileSync(buffer, "retain");
+      if (condition === "unwritable") fs.writeFileSync(receipts, "unrelated file");
+      temp.started(process.pid);
+      if (condition === "unwritable") {
+        expect(fs.readFileSync(receipts, "utf8")).toBe("unrelated file");
+        fs.unlinkSync(receipts); // restore access before the restart check
+      } else {
+        const owner = path.join(receipts, fs.readdirSync(receipts)[0]!, path.basename(temp.dir) + ".owner");
+        expect(fs.existsSync(owner)).toBe(true);
+        if (condition === "lost") fs.unlinkSync(owner);
+      }
+      expect(temp.close(true)).toBe("pending");
+      const restored = JSON.parse(JSON.stringify(input.project));
+      expect(pendingInvocationCleanup(restored)).toBe(1);
+      expect(pendingInvocationCleanup(restored)).toBe(1);
+      restored.run.id = "another";
+      restored.run.dir = path.join(restored.paths.root, "runs", "another");
+      expect(pendingInvocationCleanup(restored)).toBe(0);
+      expect(fs.readFileSync(buffer, "utf8")).toBe("retain");
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(`clears ${prefix} after normal close even with no owner`, () => {
+    const { input, workspace } = fixture();
+    const parent = prefix === ".invocation-" ? input.workDir : workspace;
+    const unknown = fs.mkdtempSync(path.join(parent, prefix));
+    const temp = privateDirectory(input, parent, prefix);
+    temp.started(process.pid);
+    const receipts = path.join(input.project.paths.root, "invocation-receipts");
+    fs.unlinkSync(path.join(receipts, fs.readdirSync(receipts)[0]!, path.basename(temp.dir) + ".owner"));
+    temp.close();
+    expect(fs.existsSync(temp.dir)).toBe(false);
+    expect(fs.existsSync(unknown)).toBe(true);
+    expect(pendingInvocationCleanup(input.project)).toBe(0);
+  });
+}
+
+it.skipIf(process.platform === "win32")("stops before exposure when the allocation cannot be registered", () => {
+  const { input, workspace } = fixture();
+  const store = path.join(input.project.paths.root, "invocation-allocations");
+  fs.symlinkSync(workspace, store);
+  expect(() => privateDirectory(input, input.workDir, ".invocation-")).toThrow();
+  expect(fs.readdirSync(input.workDir)).toEqual([]);
+  expect(fs.readdirSync(workspace)).toEqual([]);
+  expect(fs.lstatSync(store).isSymbolicLink()).toBe(true);
+});
+
+it.skipIf(process.platform === "win32")("counts a legacy owner alone and leaves its files unchanged", () => {
+  const { input } = fixture();
+  const temp = privateDirectory(input, input.workDir, ".invocation-");
+  temp.started(process.pid);
+  const store = path.join(input.project.paths.root, "invocation-allocations");
+  fs.unlinkSync(path.join(store, fs.readdirSync(store)[0]!, path.basename(temp.dir) + ".pending"));
+  const receipts = path.join(input.project.paths.root, "invocation-receipts");
+  const marker = path.join(receipts, fs.readdirSync(receipts)[0]!, path.basename(temp.dir) + ".owner");
+  const original = fs.readFileSync(marker);
+  expect(pendingInvocationCleanup(input.project)).toBe(1);
+  expect(fs.readFileSync(marker)).toEqual(original);
+  expect(fs.existsSync(temp.dir)).toBe(true);
+});
+
+it.skipIf(process.platform === "win32")("does not remove a substituted allocation on normal close", () => {
+  const { input } = fixture();
+  const temp = privateDirectory(input, input.workDir, ".invocation-");
+  temp.started(process.pid);
+  const store = path.join(input.project.paths.root, "invocation-allocations");
+  const marker = path.join(store, fs.readdirSync(store)[0]!, path.basename(temp.dir) + ".pending");
+  fs.writeFileSync(marker, "unrelated");
+  temp.close();
+  expect(fs.readFileSync(marker, "utf8")).toBe("unrelated");
+  expect(pendingInvocationCleanup(input.project)).toBe(1);
+});

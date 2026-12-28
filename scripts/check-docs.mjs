@@ -47,7 +47,7 @@ for (const file of LINKED) {
   lines.forEach((line, i) => {
     if (/^```/.test(line)) inFence = !inFence
     if (/^(?:docs\/(?:commands|configuration|web-console|solo-evidence|upgrading-run-v2))\b/.test(file) &&
-        /(?:^|`)agent-lyceum (?:run|resume|call|doctor|clear|eval|tidy)\b/.test(line)) {
+        /(?:^|`)(?:env -u npm_execpath agent-lyceum|agent-lyceum (?:run|resume|call|doctor|clear|eval|tidy))\b/.test(line)) {
       errors.push(`${file}:${i + 1} uses the public Skill installer for an internal task command`)
     }
     if (inFence) return
