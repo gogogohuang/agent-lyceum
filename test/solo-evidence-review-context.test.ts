@@ -90,7 +90,10 @@ for (const fix of [false,true]) it("authenticates code review at submit and read
   f.fix(file,"fixed\n");
   const binding=stage(2);
   const input={policy,binding,commands,cases:[],overlayDigest:hash,findings:[{id:"a",head:f.head,mutant:f.head,disputed:true}]};
-  const proof=serializeProbes(input,runProbes(input,r=>{
+  expect(commands[0]?.timeout_sec).toBe(0);
+  const proof=serializeProbes(input,runProbes(input,(r,command)=>{
+    expect(command.timeout_sec).toBe(600);
+    expect(r.commandDigest).toBe(digestOf(commands[0]));
     const passed=r.phase!=="mutation";
     return {requestDigest:digestOf(r),exit:passed?0:1,assertions:r.names.map(name=>({name,passed}))};
   }));

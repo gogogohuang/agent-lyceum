@@ -25,6 +25,13 @@ describe("ship wiring (CLI for Claude Code and Codex)", () => {
     expect(shipCommands(p2, p2.agents["fe-member"]!)[0]!.timeout_sec).toBe(7);
   });
 
+  it("keeps inherited ship checks bounded when dispatcher verification has no timeout", () => {
+    env = makeEnv();
+    env.editProjectYaml((t) => t + chainYaml.replace(", timeout_sec: 30", "").replace("timeout_sec: 90", "timeout_sec: 0"));
+    const p = env.project();
+    expect(shipCommands(p, p.agents["fe-member"]!).map((c) => c.timeout_sec)).toEqual([600, 600]);
+  });
+
   it("falls back to the whole project chain with each timeout; ship.timeoutSec overrides all", () => {
     env = makeEnv();
     env.editProjectYaml((t) => t.replace("  fe-member:\n    can_message", "  fe-member:\n    ship: true\n    can_message").replace(/\n$/, chainYaml));
