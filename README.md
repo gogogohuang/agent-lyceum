@@ -19,18 +19,18 @@ A direct runtime session is still useful for a small, one-shot edit. Lyceum is u
 
 ## Quick start
 
-Install Lyceum Skill 0.1.0 Preview from a trusted folder with Node 22+.
+Install Lyceum Skill Preview from a trusted folder with Node 22+.
 
 ```sh
-npx agent-lyceum@latest skill install
+npx agent-lyceum-skill@latest install
 ```
 
-The CLI (`agent-lyceum`) and Skill (`agent-lyceum-skill`) ship separately. Install and update fetch a compatible Skill from the official npm registry and verify its version and SHA-512 digest. Removal does not download the Skill.
+The standalone installer works without the Lyceum CLI. Running tasks requires a compatible CLI. The installer keeps your settings and Run history.
 
-For later updates, run `npx agent-lyceum@latest skill update`. Run the following command only to uninstall the Skill.
+For later updates, run `npx agent-lyceum-skill@latest update`. Run the following command only to uninstall the Skill.
 
 ```sh
-npx agent-lyceum@latest skill remove
+npx agent-lyceum-skill@latest remove
 ```
 
 Add `--host codex` or `--host claude` to target one Host. Restart the Host, then ask “Use Lyceum to complete #123”. The Skill chooses Solo or Team and checks authorization. To inspect or continue work, ask for progress or a follow-up with the original Run ID. Removal keeps the Home and history. Reinstall to resume.

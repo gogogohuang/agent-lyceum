@@ -15,6 +15,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(),"skill-pack-"));
 try {
   const pkg = {
     name: "agent-lyceum-skill", version, lyceumApi: 1,
+    bin: { "agent-lyceum-skill": "skills/lyceum/scripts/bin.mjs" },
     description: "Managed Lyceum Skill for Codex and Claude Code",
     repository: JSON.parse(fs.readFileSync("package.json","utf8")).repository,
     license: "MIT", engines: { node: ">=22" }, files: [source],
@@ -36,6 +37,7 @@ try {
   for (const rel of [...required, "scripts/intent-source.mjs", "scripts/intent-scope.mjs"]) {
     assert(expected.has(source+"/"+rel) && fs.statSync(path.join(dir,source,rel)).size > 0,rel);
   }
+  fs.chmodSync(path.join(dir, pkg.bin[pkg.name]), 0o755);
   const filename = execFileSync("npm",["pack","--silent","--ignore-scripts"],{cwd:dir,encoding:"utf8",env:{...process.env,npm_config_cache:path.join(dir,"cache")}}).trim();
   assert.equal(filename,pkg.name+"-"+version+".tgz");
   const archive = path.join(dir,filename);
