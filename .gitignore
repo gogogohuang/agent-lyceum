@@ -30,3 +30,6 @@ agent-lyceum-config/
 
 # local git worktrees
 .worktrees/
+
+# Local issue acceptance evidence and handoff files
+/acceptance-[0-9]*/
