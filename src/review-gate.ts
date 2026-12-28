@@ -92,12 +92,17 @@ export function crossRuntimeBlock(
     return undefined;
   }
   const matching = (state.reviews ?? []).filter((r) => r.at >= since && (!state.review_target || r.head === state.review_target.head));
-  const latest = new Map(matching.map((r) => [role(r.reviewer), r]));
-  const passed = names.some(name => {
-    const review = latest.get(role(name));
-    return review?.reviewer === name && review.verdict === "pass" && !authorRuntimes.has(runtimeOf(name, review.at) ?? "");
-  });
-  if (passed) return undefined;
+  // A rejection supersedes the role's approval, but an ineligible sibling pass has no effect.
+  const approvedRoles = new Set<string>();
+  for (const review of matching) {
+    const owner = role(review.reviewer);
+    if (review.verdict !== "pass") {
+      approvedRoles.delete(owner);
+    } else if (names.includes(review.reviewer) && !authorRuntimes.has(runtimeOf(review.reviewer, review.at) ?? "")) {
+      approvedRoles.add(owner);
+    }
+  }
+  if (approvedRoles.size > 0) return undefined;
   if (project.solo) return `${SOLO_EXTERNAL_PENDING} This solo run cannot dispatch a reviewer and will finish partial while review is pending.`;
   return `${TEAM_PASS_PENDING} from a teammate whose runtime is not the implementer's. Teammates who can give it: ${names.join(", ")}.`;
 }
