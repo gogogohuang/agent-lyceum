@@ -130,8 +130,18 @@ function registration(env: PlannedEnvironment, developer: Engine | null, reviewe
   return { ...(env.approval ? { version: 2, approval: env.approval } : { version: 1 }), dir: env.repo, developer, reviewer, commands: env.commands.map(({ name, run }) => ({ name, run })) };
 }
 
-type Prior = { approval: LocalApproval; commands: ReturnType<typeof discoverCommands> };
-type Match = { state: "current" } | { state: "needsApproval"; prior?: Prior } | { state: "update"; prior: Prior };
+// Without an approval the registration was never pinned to a commit.
+type Prior = { approval: LocalApproval | undefined; commands: ReturnType<typeof discoverCommands> };
+type Match = { state: "current" | "needsApproval" | "update"; prior: Prior | undefined };
+
+// An unpinned registration from a release that did not know type-check. It keeps
+// its commands until an explicit approval replaces it with a pinned one.
+function unpinnedPrior(saved: unknown, env: PlannedEnvironment, developer: Engine | null, reviewer: Engine | null): Prior | undefined {
+  const commands = env.commands.filter(c => c.name !== "type-check");
+  if (commands.length === env.commands.length) return undefined;
+  const old = registration({ ...env, approval: undefined, commands }, developer, commands.length ? reviewer : null);
+  return isDeepStrictEqual(saved, old) ? { approval: undefined, commands } : undefined;
+}
 
 function matchRegistration(env: PlannedEnvironment, name: string, developer: Engine | null, reviewer: Engine | null, allowUpdate = false): Match | false {
   if (env.registered !== name || !env.repo) return false;
@@ -144,16 +154,21 @@ function matchRegistration(env: PlannedEnvironment, name: string, developer: Eng
     const expected = registration(env, developer, reviewer);
     const matches = listProjects(env.home).filter(project => canonicalPath(project.dir) === env.repo);
     if (matches.length !== 1 || matches[0]!.name !== name) return false;
-    if (isDeepStrictEqual(saved, expected)) return { state: "current" };
-    if (!allowUpdate || saved.version !== 2 || !saved.approval) return false;
-    // Verify the old receipt against its own commit before looking at the new commands.
-    const old = priorCommands(saved.approval, name, env.repo);
-    // Without an approved commit the reviewer is not settled yet. The approved plan compares it.
-    const verified = old && isDeepStrictEqual(saved, { ...expected, version: 2, approval: saved.approval,
-      reviewer: env.approval ? reviewer : saved.reviewer, commands: old.map(({ name, run }) => ({ name, run })) });
-    const prior = verified ? { approval: saved.approval as LocalApproval, commands: old } : undefined;
-    if (!env.approval) return { state: "needsApproval", prior };
-    if (!prior) return false;
+    if (isDeepStrictEqual(saved, expected)) return { state: "current", prior: undefined };
+    let prior = unpinnedPrior(saved, env, developer, reviewer);
+    if (prior && !env.approval) return { state: "current", prior };
+    if (!allowUpdate) return false;
+    if (!prior) {
+      if (saved.version !== 2 || !saved.approval) return false;
+      // Verify the old receipt against its own commit before looking at the new commands.
+      const old = priorCommands(saved.approval, name, env.repo);
+      // Without an approved commit the reviewer is not settled yet. The approved plan compares it.
+      const verified = old && isDeepStrictEqual(saved, { ...expected, version: 2, approval: saved.approval,
+        reviewer: env.approval ? reviewer : saved.reviewer, commands: old.map(({ name, run }) => ({ name, run })) });
+      if (verified) prior = { approval: saved.approval as LocalApproval, commands: old };
+      if (!env.approval) return { state: "needsApproval", prior };
+      if (!prior) return false;
+    }
     assertRealChain(env.home, path.join(root, LOCKS_DIR));
     const receipt = readRegularFileCappedNoFollow(path.join(env.home, "access.json"), 1024 * 1024, { singleLink: true });
     if (!receipt.ok || receipt.truncated || !env.access.allowed ||
@@ -203,7 +218,8 @@ export function planSimplePreset(d: SimpleEnvironment, options: SimpleOptions = 
     if (d.registered) {
       const match = matchRegistration({ ...d, approval }, name, developer, reviewer, options.managed);
       if (!match) return { code: "ambiguous_project", message: "Already registered as " + d.registered };
-      if (match.state !== "current") prior = match.prior;
+      prior = match.prior;
+      if (match.state === "current" && prior) limits.push("Commands changed since registration. The project keeps its previous commands until you approve the new ones with --approve-local-commit <full SHA>, which also pins it to that commit.");
       if (match.state === "needsApproval") return { code: "consent_required", message: "Inspect local HEAD and its scripts and hooks before supplying --approve-local-commit <full SHA>." };
     }
     if (!developer || !ready.includes(developer)) return { code: "runtime_missing", message: "Install and sign in to a supported Codex or Claude Code CLI with JSON and resume support." };
@@ -223,7 +239,7 @@ export function applySimplePreset(plan: SimplePlan) {
   const { home, name, developer, reviewer } = plan;
   assertName("project", name);
   if (!plan.accepted || !developer || !plan.repo || developer === reviewer) throw new Error("Invalid simple preset");
-  if (!plan.previousApproval) return applyChecked(plan);
+  if (!plan.approval || !plan.previousCommands) return applyChecked(plan);
   const { root } = projectPaths(home, name);
   assertRealChain(home, path.join(root, LOCKS_DIR));
   if (!plan.registered || !plan.managed || !plan.approval || !fs.lstatSync(root).isDirectory()) throw new Error("Invalid approval update");
@@ -260,7 +276,7 @@ function applyChecked(plan: SimplePlan, lease?: ReturnType<typeof acquireProject
     // Recheck at apply time. A retry must never recreate a removed registration.
     const checkRegistration = () => {
       const match = matchRegistration(plan, name, developer, reviewer, !!lease);
-      const expected = lease ? { state: "update", prior: { approval: plan.previousApproval, commands: plan.previousCommands } } : { state: "current" };
+      const expected = { state: lease ? "update" : "current", prior: plan.previousCommands && { approval: plan.previousApproval, commands: plan.previousCommands } };
       if (!isDeepStrictEqual(match, expected)) throw new Error("Registration changed during setup");
     };
     checkRegistration();

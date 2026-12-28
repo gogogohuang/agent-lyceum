@@ -491,3 +491,54 @@ it("checks the actual worktree before every npm invocation, including after a ta
   expect(git("remote")).toBe("origin");
   expect(fs.existsSync(path.join(repo, ".git/FETCH_HEAD"))).toBe(false);
 }, 20000);
+
+// Registrations written before type-check was recognized, on a real Git repository.
+it.each([
+  [{ "type-check": "tsc -b", test: "echo ok" }, ["npm test"]],
+  [{ "type-check": "tsc -b" }, []],
+])("keeps an unpinned registration when only detection changed and updates it after approval: %j", async (scripts, old) => {
+  fs.writeFileSync(path.join(repo, "package.json"), JSON.stringify({ scripts }));
+  commitManifest();
+  const config = applySimplePreset(planSimplePreset(await detect(), options)).config;
+  const record = JSON.parse(fs.readFileSync(config, "utf8"));
+  const commands = record.commands.filter((c: { name: string }) => c.name !== "type-check");
+  const before = JSON.stringify({ ...record, commands, reviewer: commands.length ? record.reviewer : null });
+  fs.writeFileSync(config, before);
+  const again = planSimplePreset(await detect(), options);
+  expect(again.error).toBeUndefined();
+  expect(again.previousApproval).toBeUndefined();
+  expect(again.previousCommands?.map(c => c.run)).toEqual(old);
+  expect(again.limits.join(" ")).toMatch(/keeps its previous commands/);
+  expect(applySimplePreset(again)).toMatchObject({ reused: true });
+  expect(fs.readFileSync(config, "utf8")).toBe(before);
+  const approveLocalCommit = again.commit!;
+  const d = await detect();
+  const approved = planSimplePreset(d, { ...options, managed: true, approveLocalCommit });
+  expect(approved.error).toBeUndefined();
+  for (const change of [{ commands: [{ name: "test", run: "other" }] }, { dir: root }, { extra: true }]) {
+    fs.writeFileSync(config, JSON.stringify({ ...JSON.parse(before), ...change }));
+    expect(planSimplePreset(d, { ...options, managed: true, approveLocalCommit }).error, JSON.stringify(change)).toBeDefined();
+    expect(() => applySimplePreset(approved)).toThrow();
+    expect(JSON.parse(fs.readFileSync(config, "utf8"))).toEqual({ ...JSON.parse(before), ...change });
+  }
+  fs.writeFileSync(config, before);
+  expect(applySimplePreset(approved)).toMatchObject({ updated: true });
+  expect(JSON.parse(fs.readFileSync(config, "utf8"))).toMatchObject({ version: 2, approval: { commit: approveLocalCommit }, commands: record.commands });
+}, 20000);
+
+it("renews changed commands against real commits", async () => {
+  const approve = async () => {
+    const d = await detect();
+    return planSimplePreset(d, { ...options, managed: true, approveLocalCommit: d.commit! });
+  };
+  const first = await approve();
+  const { config } = applySimplePreset(first);
+  fs.writeFileSync(path.join(repo, "package.json"), JSON.stringify({ scripts: { "type-check": "tsc -b", lint: "eslint" } }));
+  commitManifest();
+  const plan = await approve();
+  expect(plan.error).toBeUndefined();
+  expect(plan.previousApproval).toEqual(first.approval);
+  expect(plan.previousCommands).toEqual(first.commands);
+  expect(applySimplePreset(plan)).toMatchObject({ updated: true });
+  expect(JSON.parse(fs.readFileSync(config, "utf8")).commands.map((c: { run: string }) => c.run)).toEqual(["npm run type-check", "npm run lint"]);
+}, 20000);
