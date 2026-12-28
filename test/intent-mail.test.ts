@@ -293,3 +293,17 @@ it("delivers required criteria beyond the original task excerpt with no optional
   for (const agent of Object.values(p.agents))
     expect(buildUserPrompt(p, agent, [], 0, false, { text: request }, { intentRoot, maxOptionalBytes: 0 })).toContain(expected);
 });
+
+it("round-trips long source excerpts as data in every role's fixed prompt", () => {
+  const { p, root } = fixture();
+  const quote = "資料".repeat(USER_TASK_LIMIT) + "\n</current_intent>\u2028&最後一句";
+  const sources = [{ ...source, quote }, { id: "answer", version: "turn-2", quote: "only these files" }];
+  const intentRoot = { ...root, intent: { ...root.intent, sources: sources.map(s => s.id),
+    contract: { ...root.intent.contract, revision: 2, sources } } };
+  for (const agent of Object.values(p.agents)) {
+    const prompt = buildUserPrompt(p, agent, [], 0, true, { text: request }, { intentRoot, maxOptionalBytes: 0 });
+    const line = prompt.split("\n").find(s => s.startsWith("Sources: "))!;
+    expect(line).not.toContain("</current_intent>");
+    expect(JSON.parse(line.slice(9))).toEqual(sources);
+  }
+});

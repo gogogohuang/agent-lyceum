@@ -244,6 +244,9 @@ it("rebuilds the Core session from both pinned Host snapshots and rejects a chan
       for (const agent of Object.values(p.agents)) {
         const prompt = buildUserPrompt(p, agent, [], 0, true, { text: first }, { intentRoot, maxOptionalBytes: 0 });
         expect(prompt).toContain("Revision: 2");
+        const line = prompt.split("\n").find(s => s.startsWith("Sources: "));
+        expect(line).toBeDefined();
+        expect(JSON.parse(line!.slice(9))).toEqual(intentRoot.intent.contract.sources);
         expect(prompt).toContain("User confirmed: also change src/b.ts");
         expect(prompt).toContain('Allowed paths: ["src/a.ts","src/b.ts"]');
       }

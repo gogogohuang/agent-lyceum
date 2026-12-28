@@ -247,3 +247,20 @@ it.each(["reopen", "committed", "output_ready", "wrong recipient"])("checks fail
   expect(fs.existsSync(other.file)).toBe(true);
   expect(fs.readFileSync(damaged, "utf8")).toBe("{ broken");
 });
+
+it.each(["claimed", "abandoned"])("blocks replay of an orphaned attempt draft before changing a %s claim", status => {
+  const input = mail("pending");
+  const claim = claimMessages(dir, "editor", [input]);
+  const attempt = beginAttempt(dir, claim.id);
+  const drafts = attemptOutboxDir(dir, attempt.id);
+  fs.mkdirSync(drafts, { recursive: true });
+  const file = path.join(drafts, "draft.md");
+  fs.writeFileSync(file, "Preserve this draft");
+  if (status === "abandoned") abandonClaim(dir, claim.id);
+  fs.unlinkSync(path.join(dir, "mail", "attempts", attempt.id + ".json"));
+  const before = loadClaim(dir, claim.id);
+  expect(() => recoverRunMail(dir)).toThrow(/missing attempt/i);
+  expect(loadClaim(dir, claim.id)).toEqual(before);
+  expect(fs.readFileSync(file, "utf8")).toBe("Preserve this draft");
+  expect(fs.existsSync(input.file)).toBe(true);
+});

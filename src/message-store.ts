@@ -686,7 +686,16 @@ function recoveryAttempts(runDir: string, claims: ClaimRecord[]): AttemptRecord[
   if (!directory) return [];
   if (!directory.isDirectory()) throw new Error("Invalid recovery attempt directory. Preserve evidence and do not replay.");
   const agents = new Map(claims.map(c => [c.id, c.agent] as const));
-  return fs.readdirSync(dir).filter(name => name.endsWith(".json")).sort().flatMap(name => {
+  // A draft may survive loss of its attempt record. Redo can still
+  // inspect that folder, but cannot establish that replay is safe.
+  const entries = new Set(fs.readdirSync(dir));
+  for (const name of entries) {
+    const owner = /^(.+)-a[1-9]\d*$/.exec(name);
+    if (owner && agents.has(owner[1]!) && !entries.has(name + ".json")) {
+      throw new Error("Missing attempt record. Preserve drafts and reconcile external effects before replay.");
+    }
+  }
+  return [...entries].filter(name => name.endsWith(".json")).sort().flatMap(name => {
     // Establish possible ownership from the filename, independently of last-key-wins JSON parsing.
     const owner = /^(.+)-a([1-9]\d*)\.json$/.exec(name);
     if (!owner || !Number.isSafeInteger(Number(owner[2])) || !agents.has(owner[1]!)) return [];
