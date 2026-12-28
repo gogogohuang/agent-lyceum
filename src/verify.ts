@@ -99,7 +99,7 @@ export function runCommand(run: string, opts: RunCommandOptions): Promise<Comman
       stop("cancel");
     }
     opts.signal?.addEventListener("abort", onAbort, { once: true });
-    timers.push(setTimeout(() => stop("timeout"), opts.timeoutSec * 1000));
+    if (opts.timeoutSec !== 0) timers.push(setTimeout(() => stop("timeout"), opts.timeoutSec * 1000));
     const onData = (chunk: Buffer) => {
       opts.onOutput?.(chunk);
       buf = Buffer.concat([buf, chunk]);

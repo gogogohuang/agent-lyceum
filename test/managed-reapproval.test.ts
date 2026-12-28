@@ -86,6 +86,7 @@ it("uses Skill detect and explicit managed apply to replace only C1 approval, ke
   expect(JSON.parse(read(first.config))).toEqual({ ...before, approval: approved.approval });
   expect(fs.statSync(path.join(home, "access.json")).ino).toBe(receipt.ino);
   const project = resolveProject(home, "demo");
+  expect(project.verify?.commands[0]).toMatchObject({ timeout_sec: 0, approvalDigest: approved.approval.digest });
   const fetch = vi.fn();
   expect(planWorkspace(project, undefined, { fetch })).toMatchObject({ baseSha: c2, leadWorktree: true });
   expect(fetch).not.toHaveBeenCalled();

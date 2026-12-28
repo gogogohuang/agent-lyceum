@@ -30,7 +30,8 @@ export function shipEnabled(agent: ResolvedAgent): boolean {
 
 /**
  * Verify chain for ship: agent.ship.verify (one command) → the whole project.verify.commands chain → none.
- * An explicit agent.ship.timeoutSec overrides every command's timeout; unset keeps each command's own.
+ * An explicit agent.ship.timeoutSec overrides every command's timeout; unset keeps positive command limits.
+ * Unlimited dispatcher checks retain the previous 600s limit in ship sessions.
  */
 export function shipCommands(project: ResolvedProject, agent: ResolvedAgent): ShipCommand[] {
   const override = agent.ship?.timeoutSec;
@@ -40,7 +41,7 @@ export function shipCommands(project: ResolvedProject, agent: ResolvedAgent): Sh
   if (project.verify?.approval) return [];
   return (project.verify?.commands ?? [])
     .filter((c) => c.run.trim())
-    .map((c) => ({ name: c.name, run: c.run.trim(), timeout_sec: override ?? c.timeout_sec }));
+    .map((c) => ({ name: c.name, run: c.run.trim(), timeout_sec: override ?? (c.timeout_sec || 600) }));
 }
 
 export function shipTotalTimeoutSec(commands: ShipCommand[]): number {
