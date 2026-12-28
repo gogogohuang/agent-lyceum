@@ -4,7 +4,7 @@ import { lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 
 const root = "skills/lyceum";
-const required = [
+export const required = [
   "VERSION", "SKILL.md", "assets/task-template.md",
   ...["auto-update", "epic", "intent", "issue", "query", "cli-bootstrap", "install", "launch", "project", "review", "setup", "status"].map(n => "scripts/" + n + ".mjs"),
   ...["epic", "intent", "issue", "query", "contract", "install", "recovery", "resume", "review", "run", "setup", "status"].map(n => "references/" + n + ".md"),
@@ -116,7 +116,7 @@ function matchesRetry(tag, files) {
   if (git("diff-tree", "--no-commit-id", "--name-only", "-r", ref).trim() !== "package.json") return false;
   const pkg = JSON.parse(git("show", ref + ":package.json"));
   const original = JSON.parse(git("show", "HEAD:package.json"));
-  return isDeepStrictEqual(pkg, { ...original, version: tag.value }) && released(tag, files)?.changed === false;
+  return isDeepStrictEqual(pkg, { ...original, version: tag.value }) && (!files || released(tag, files)?.changed === false);
 }
 
 function check() {
@@ -127,12 +127,15 @@ function check() {
   if (dry > 1 || (values.version?.length ?? 0) > 1 || (!dry && !values.version)) {
     throw Error("Usage: skill-release.mjs --version VERSION [--dry-run] | --dry-run");
   }
-  const current = parse(JSON.parse(readFileSync("package.json", "utf8")).version);
+  const manifest = JSON.parse(readFileSync("package.json", "utf8"));
+  const current = parse(manifest.version);
+  // Legacy bundled releases bind VERSION to a CLI tag. Standalone releases use skill-v tags.
+  const standalone = manifest.files?.includes("scripts/resolve-skill.mjs") && !manifest.files.includes(root);
   const npm = values.version ? parse(values.version[0]) : current;
   if (!npm || !current) throw Error("Invalid npm version or package.json version");
-  const files = candidateFiles();
-  const skill = skillVersion(files.get(root + "/VERSION").bytes.toString(), "candidate");
-  if (!dry && !npm.pre.length && skill.pre.length) throw Error("Cannot publish prerelease Skill to latest");
+  const files = standalone ? null : candidateFiles();
+  const skill = files && skillVersion(files.get(root + "/VERSION").bytes.toString(), "candidate");
+  if (!dry && !npm.pre.length && skill?.pre.length) throw Error("Cannot publish prerelease Skill to latest");
   if (git("rev-parse", "--is-shallow-repository").trim() !== "false") throw Error("Shallow git history");
   git("rev-parse", "--verify", "HEAD^{commit}");
   const tags = git("for-each-ref", "--format=%(refname:strip=2)", "refs/tags/v*")
@@ -144,6 +147,7 @@ function check() {
     tags.shift();
   }
   if (tags[1] && compare(tags[0], tags[1]) === 0) throw Error("Ambiguous npm release tags");
+  if (standalone) return;
   const prior = tags[0] && released(tags[0], files);
   if (!prior) return;
   const order = compare(skill, prior.version);

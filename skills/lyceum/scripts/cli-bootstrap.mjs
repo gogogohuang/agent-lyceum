@@ -254,6 +254,6 @@ export async function resolveCli({command = latest, cwd = process.cwd(), home, h
 export function registryInstaller(handle) {
   const entry = privateCli.get(handle)?.latestEntry;
   if (!entry) return null;
-  const script = path.resolve(path.dirname(entry), "../../skills/lyceum/scripts/install.mjs");
+  const script = path.resolve(path.dirname(entry), "../../scripts/resolve-skill.mjs");
   return fs.existsSync(script) ? checked(script) : null;
 }

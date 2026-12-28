@@ -25,6 +25,8 @@ Install Lyceum Skill 0.1.0 Preview from a trusted folder with Node 22+.
 npx agent-lyceum@latest skill install
 ```
 
+The CLI (`agent-lyceum`) and Skill (`agent-lyceum-skill`) ship separately. Install and update fetch a compatible Skill from the official npm registry and verify its version and SHA-512 digest. Removal does not download the Skill.
+
 For later updates, run `npx agent-lyceum@latest skill update`. Run the following command only to uninstall the Skill.
 
 ```sh

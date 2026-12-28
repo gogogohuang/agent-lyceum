@@ -27,7 +27,10 @@
   },
   "files": [
     "defaults",
-    "skills/lyceum",
+    "skills/lyceum/scripts/install.mjs",
+    "skills/lyceum/scripts/intent-source.mjs",
+    "skills/lyceum/scripts/intent-scope.mjs",
+    "scripts/resolve-skill.mjs",
     "dist/cli.js",
     "dist/cli.d.ts",
     "dist/src",
@@ -61,7 +64,9 @@
     "check:context-compat": "vitest run test/context-compat.test.ts test/context-sdk.test.ts test/context-budget.test.ts test/context-parity.test.ts test/review-context.test.ts && npm run check:pack && node scripts/check-context-pack.mjs",
     "check:pack": "node scripts/check-pack.mjs --installed",
     "lint": "biome lint",
-    "check:docs": "node scripts/check-docs.mjs"
+    "check:docs": "node scripts/check-docs.mjs",
+    "release:skill": "bash scripts/release-skill.sh",
+    "test:skill": "node --test scripts/next-skill.cases.mjs && bash test/skill-publish.sh && vitest run --maxWorkers=3 test/lyceum-skill- test/independent-skill.test.ts"
   },
   "dependencies": {
     "commander": "^14.0.3",

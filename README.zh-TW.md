@@ -25,6 +25,8 @@
 npx agent-lyceum@latest skill install
 ```
 
+CLI 與 Skill 分別發布為 `agent-lyceum` 和 `agent-lyceum-skill`。安裝與更新由 CLI 從官方 npm 下載相容的 Skill，核對版本與 SHA-512 後才安裝。移除 Skill 不需要下載 Skill 套件。
+
 日後需要更新時執行 `npx agent-lyceum@latest skill update`。只有要解除安裝時才執行以下指令。
 
 ```sh

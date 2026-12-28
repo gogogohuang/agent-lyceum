@@ -1,0 +1,154 @@
+name: Release skill
+
+run-name: Release skill-v${{ inputs.version }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      source:
+        description: "Expected main commit SHA"
+        required: true
+        type: string
+      version:
+        description: "agent-lyceum-skill version to publish (X.Y.Z, no leading v)"
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: release-skill
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Test and pack
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      sha256: ${{ steps.digest.outputs.sha256 }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - name: Confirm selected main commit
+        env:
+          SOURCE: ${{ inputs.source }}
+        run: test "$GITHUB_SHA" = "$SOURCE"
+
+      - name: Validate version
+        run: |
+          semver='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          if [[ ! "$VERSION" =~ $semver ]]; then
+            echo "::error::version must match X.Y.Z with no leading v"
+            exit 1
+          fi
+
+      - name: Check out full history
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Reads the pnpm version from packageManager in package.json.
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Run focused skill tests
+        run: pnpm run test:skill
+
+      - name: Pack skill
+        run: node scripts/pack-skill.mjs "$VERSION"
+
+      - name: Record SHA-256
+        id: digest
+        run: |
+          test -s skill.tgz
+          digest="$(sha256sum skill.tgz | cut -d ' ' -f 1)"
+          echo "sha256=$digest" >> "$GITHUB_OUTPUT"
+          echo "skill.tgz sha256: $digest"
+
+      - name: Upload package
+        uses: actions/upload-artifact@v7
+        with:
+          name: skill-package
+          path: skill.tgz
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish to npm and create release
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # The npm trusted publisher for agent-lyceum-skill must match this
+    # repository, this workflow's filename, and this environment name.
+    environment: npm
+    permissions:
+      contents: write # create the skill-vX.Y.Z tag and release
+      id-token: write # npm OIDC Trusted Publishing
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out full history
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+
+      - run: npm install -g npm@12.2.3
+
+      - name: Check npm supports Trusted Publishing
+        run: |
+          required="11.5.1"
+          current="$(npm --version)"
+          lowest="$(printf '%s\n' "$required" "$current" | sort -V | head -n 1)"
+          if [[ "$lowest" != "$required" ]]; then
+            echo "::error::npm $current is too old; Trusted Publishing requires >= $required"
+            exit 1
+          fi
+
+      - name: Download package
+        uses: actions/download-artifact@v8
+        with:
+          name: skill-package
+          path: .
+
+      - name: Verify SHA-256
+        env:
+          EXPECTED_SHA256: ${{ needs.build.outputs.sha256 }}
+        run: |
+          [[ "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          printf '%s  skill.tgz\n' "$EXPECTED_SHA256" | sha256sum --check --strict -
+
+      # The script publishes the tarball and creates release tag skill-vX.Y.Z.
+      - name: Publish skill
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: bash scripts/publish-skill.sh "$VERSION" skill.tgz
