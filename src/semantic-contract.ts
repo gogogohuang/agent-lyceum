@@ -23,6 +23,7 @@ export const semanticSnapshot = z
   .strictObject({
     version: z.literal(1),
     revision: tick,
+    sharedAuthority: z.string().regex(/^[a-f0-9]{64}$/).optional(),
     authority: z
       .string()
       .regex(/^[a-f0-9]{64}$/)
@@ -134,7 +135,7 @@ export const semanticNeed = z
 export type SemanticNeed = z.infer<typeof semanticNeed>;
 const legacyGroup = z
   .strictObject({
-    mode: z.enum(["required", "forbidden", "optional", "deferred", "unknown"]),
+    mode: z.enum(["required", "forbidden", "prohibited", "unrelated", "optional", "deferred", "unknown"]),
     ids: ids.refine((v) => v.length > 0),
     basis,
     cites,

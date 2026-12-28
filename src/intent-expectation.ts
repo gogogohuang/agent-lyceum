@@ -303,7 +303,7 @@ export function semanticExpectation(
   });
   if (e.outcome === "no_match") {
     for (const id of names.values())
-      groups.push({ mode: "forbidden", ids: [id], basis: "no match " + e.cites.join(",") });
+      groups.push({ mode: "unrelated", ids: [id], basis: "no match " + e.cites.join(",") });
     if (!names.size) groups.push({ mode: "optional", ids: [], basis: "empty inventory" });
   }
   if (e.outcome === "unknown")

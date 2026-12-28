@@ -615,13 +615,13 @@ function obligation(
 }
 type Plan = ReturnType<typeof semanticExpectation>;
 let serial = 0;
-async function judge(required: ReturnType<typeof obligation>[], prior: Plan[] = [], snapshot = work) {
+async function judge(required: ReturnType<typeof obligation>[], prior: Plan[] = [], snapshot = work, otherMode = "optional") {
   const groups = [
     ...required,
     ...snapshot.candidates.flatMap((_, i) =>
       required.some((g) => g.ids.includes("c" + i))
         ? []
-        : [{ ...reason, mode: "optional", ids: ["c" + i], need: null, requirement: null }],
+        : [{ ...reason, mode: otherMode, ids: ["c" + i], need: null, requirement: null }],
     ),
   ];
   const requests: unknown[] = [];
@@ -635,7 +635,9 @@ async function judge(required: ReturnType<typeof obligation>[], prior: Plan[] = 
         callId: "event-" + ++serial,
         answer:
           r.purpose === "evaluate"
-            ? { ...evaluation, groups }
+            ? otherMode === "no_match"
+              ? { ...evaluation, outcome: "no_match", groups: [] }
+              : { ...evaluation, groups }
             : { ...reason, purpose: "select", outcome: "no_match", selected: [], deferred: [] },
       };
     },
@@ -937,4 +939,82 @@ it("does not resolve an explicitly open continuation from an earlier hit", async
   const result = project([attempt("a", [first], 1), b]);
   expect(result.missed.denominator).toBe(0);
   expect(result.unknownReasons["phase not closed"]).toBeGreaterThan(0);
+});
+
+// Round 9, revision 4. Both builtins reached the same request. The execution
+// selector in judge() deliberately picks nothing. Only independent needs count.
+async function mixedPlans(mode: string, change: Partial<SemanticSnapshot> = {}, includeCheck = false) {
+  return Promise.all(["src", "skills", "test", ...(includeCheck ? ["check"] : [])].map(async unitId => {
+    const snapshot: SemanticSnapshot = {
+      ...raw, revision: 4, phase: "edit", unitId, taskId: "host-4-" + unitId,
+      authority: sha256Of(unitId), ...(mode === "forbidden" ? {} : { sharedAuthority: sha256Of("root") }),
+      sources: work.sources,
+      candidates: raw.candidates.map(c => ({ ...c, scope: "builtin" })),
+      ...(unitId === "test" ? change : {}),
+    };
+    if (unitId === "check") return (await judge([], [], { ...snapshot, phase: "verify" }, "no_match")).plan;
+    const groups = [obligation(unitId === "test" ? "c1" : "c0", build, "r1")];
+    if (unitId === "src") groups.push(obligation("c0", other, "r2"));
+    return (await judge(groups, [], snapshot, mode)).plan;
+  }));
+}
+function mixedCall(plans: Plan[], closed = true, call = "mixed") {
+  const actual = row("implementation", call);
+  actual.round = 9;
+  actual.sources.push(...row("regression-test").sources);
+  for (const s of actual.sources) s.scope = "builtin";
+  actual.skill_plan = actual.sources.map(s => ({ id: s.id, scope: s.scope, version, rendered_sha256: s.sent_sha256! }));
+  assessIntentTasks(actual, plans, closed);
+  return actual;
+}
+
+it("projects the closed round 9 mixed call without three spurious wrong loads", async () => {
+  const plans = await mixedPlans("forbidden");
+  for (const closed of [true, false]) {
+    const actual = mixedCall(plans, closed);
+    expect(actual.skill_tasks!.flatMap(t => t.assessment).filter(f => f.result === "wrong_load")).toHaveLength(3);
+    expect(project([actual])).toMatchObject({
+      wrong_load: { errors: 0 }, unknown: closed ? 3 : 7,
+      unknownReasons: { "legacy forbidden: prohibition or unrelated shared skill": 3 },
+    });
+  }
+});
+
+it("attributes unrelated full deliveries to independent siblings only in the same closed call", async () => {
+  const plans = await mixedPlans("unrelated");
+  const result = project([mixedCall(plans)]);
+  expect(result).toMatchObject({ wrong_load: { errors: 0 }, missed: { errors: 0, denominator: 4 }, unknown: 0 });
+  expect(result.cases.flatMap(c => c.findings).filter(f => f.mode === "unrelated"))
+    .toEqual(Array(3).fill(expect.objectContaining({ result: "allowed", shared: true })));
+  expect(project([mixedCall(plans, false)]).unknown).toBe(7);
+  expect(project([mixedCall(plans.slice(0, 2)), mixedCall(plans.slice(2), true, "other")]).wrong_load.errors).toBe(3);
+  for (const mode of ["prohibited", "deferred"]) {
+    expect(project([mixedCall(await mixedPlans(mode))]).wrong_load.errors).toBe(3);
+  }
+  for (const change of [{ sharedAuthority: sha256Of("other") }, { cutoff: 6 }, { revision: 5 }]) {
+    expect(project([mixedCall(await mixedPlans("unrelated", change))]).wrong_load.errors).toBe(3);
+  }
+  for (const mismatch of [{ version: sha256Of("other") }, { source: "other" }, { scope: "host" }]) {
+    const candidates = raw.candidates.map((c, i) => ({ ...c, scope: "builtin", ...(i ? mismatch : {}) }));
+    expect(project([mixedCall(await mixedPlans("unrelated", { candidates }))]).wrong_load.errors).toBe(2);
+  }
+  const missing = mixedCall(plans);
+  missing.sources.pop();
+  assessIntentTasks(missing, plans, true);
+  expect(project([missing]).missed.errors).toBe(1);
+  const damaged = mixedCall(plans);
+  damaged.skill_plan![1]!.rendered_sha256 = sha256Of("changed");
+  assessIntentTasks(damaged, plans, true);
+  expect(project([damaged]).unknown).toBeGreaterThan(0);
+});
+
+it("attributes a no_match sibling only when independent owners share its call", async () => {
+  const plans = await mixedPlans("unrelated", {}, true);
+  const result = project([mixedCall(plans)]);
+  expect(result).toMatchObject({ wrong_load: { errors: 0 }, unknown: 0 });
+  const check = result.cases.find(c => c.semantic?.binding?.unitId === "check");
+  expect(check?.findings).toEqual(Array(2).fill(expect.objectContaining({
+    mode: "unrelated", result: "allowed", shared: true,
+  })));
+  expect(project([mixedCall(plans.slice(-1))]).wrong_load.errors).toBe(2);
 });

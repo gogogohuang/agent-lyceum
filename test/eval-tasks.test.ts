@@ -1,8 +1,11 @@
+import { evaluateReviewGate } from "../src/delivery-gate.js";
 import { submitReview } from "../src/review-submit.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import * as configuration from "../src/config.js";
+import { digestOf } from "../src/review-evidence.js";
+import { vi, afterEach, beforeEach, describe, expect, it } from "vitest";
 import { loadEvalRuns } from "../src/eval-metrics.js";
 import { buildTaskReport, formatTasks, loadTaskLedger } from "../src/eval-tasks.js";
 import { SOLO_REVIEW_PENDING } from "../src/review-gate.js";
@@ -411,6 +414,28 @@ describe("eval tasks: review ledger", () => {
     expect(formatTasks(r)).toContain("gate=rejected(head-moved)");
   });
 
+  it("keeps prior changes_requested separate from an unreviewed fix and interrupted reopen", () => {
+    mkDelivered("fixed", { solo_agent: "dev" });
+    mkDelivered("interrupted", { solo_agent: "dev", result_branch: undefined, end_reason: undefined,
+      ended_at: undefined, outcome: undefined, pid: 0,
+      reopened: [{ at: at(4) }] });
+    const previous = { head: "f".repeat(40), verdict: "changes_requested" as const };
+    const ledger = { corrupt: false, entries: [
+      entry("fixed", previous), entry("interrupted", previous),
+      entry("interrupted", { ...previous, head: "e".repeat(40), attempt_no: 2 }),
+    ] };
+    const report = buildTaskReport({ ...loadEvalRuns(dir, "lead"), repoDir: repo, ledger,
+      gate: id => evaluateReviewGate({ ledger, verifyRequired: true, crossRuntimeRequired: true,
+        run: id === "fixed" ? { id, base, head, branchTip: head } : { id } }) });
+    const unknown = { verification: "unknown", review: "unknown", pipeline: "unknown", checks: null };
+    expect(report.tasks.find(t => t.id === "fixed")).toMatchObject({
+      changesRequested: 1, historical: unknown, gate: "rejected", gateReason: "wrong-version",
+    });
+    expect(report.tasks.find(t => t.id === "interrupted")).toMatchObject({
+      endReason: "interrupted", changesRequested: 2, historical: unknown, gate: "rejected", gateReason: "not-committed",
+    });
+  });
+
   it("distinguishes legacy zero-round exhaustion from verification and the current gate", () => {
     mkDelivered("a", { solo_agent: "dev", review: "exhausted", needs_human_review: true, verify: [{ at: at(2), passed: true }] });
     const events = [{ event: "stage-end", stage: "pipeline", rounds: 2 }, { event: "reopen" },
@@ -525,6 +550,50 @@ describe("eval tasks: review ledger", () => {
 describe("eval tasks: with #189's own delivery gate", () => {
   let fx: ReviewFixture;
   afterEach(() => fx.env.cleanup());
+
+  it("replays the round 10 receipt after only the baseline approval changes", async () => {
+    fx = makeReviewFixture({ task: "Change and test\n## Acceptance\n" +
+      Array.from({ length: 28 }, (_, i) => "criterion " + i).join("\n") });
+    const input = { home: fx.env.home, project: "demo", implRunId: fx.runId };
+    const project = fx.env.project();
+    const commands = (approvalDigest: string) => ["typecheck", "lint", "test"].map(name =>
+      ({ name, run: "npm run " + name, timeout_sec: 600, approvalDigest }));
+    const approved = commands("1dbfe9cd");
+    project.verify!.commands = approved;
+    const config = vi.spyOn(configuration, "resolveProject").mockReturnValue(project);
+    try {
+      fx.setState(s => {
+        s.deliveries = [digestOf("delivery")];
+        s.wakes[0]!.round = 10;
+        const last = s.verify![0]!;
+        last.commands_digest = digestOf(approved);
+        last.commands = approved.map(c => ({ ...last.commands[0]!, name: c.name, command_digest: digestOf(c) }));
+      });
+      expect(await submitReview({ ...input, reviewer: "fe-member", invoker: async i => evidenceReply(i.userPrompt) }))
+        .toMatchObject({ ok: true });
+      fx.setState(s => { s.review = "pass"; });
+      const inspect = () => buildTaskReport({ ...loadEvalRuns(path.dirname(fx.runDir), "lead"),
+        repoDir: fx.env.repo, ledger: loadTaskLedger(fx.ledger), gate: () => gateWithFacts(collectFacts(input)) });
+      expect(inspect().tasks[0]?.gate).toBe("passed");
+      project.verify!.commands = commands("10b2259d");
+      const detail = "Missing, failed or changed verify commands";
+      const report = inspect();
+      expect(report.tasks[0]).toMatchObject({
+        historical: { verification: "pass", review: "pass", pipeline: "pass", checks: { passed: 29, required: 29 } },
+        gate: "rejected", gateReason: "invalid-evidence", gateDetail: detail, delivery: { fixed: false, checks: null },
+      });
+      expect(report.summary).toMatchObject({
+        historical: { verification: { pass: 1 }, review: { pass: 1 }, pipeline: { pass: 1 } },
+        gateRejections: [{ reason: "invalid-evidence", detail, count: 1 }], gate: { rejected: 1 },
+      });
+      expect(formatTasks(report)).toContain("historical verification=pass review=pass pipeline=pass checks=29/29");
+      expect(formatTasks(report)).toContain(detail);
+      fs.writeFileSync(path.join(fx.runDir, "review-attempt"), "unrelated");
+      expect(inspect().tasks[0]?.historical).toMatchObject({ review: "unknown", checks: null });
+    } finally {
+      config.mockRestore();
+    }
+  });
 
   it("shows a partial run that passed the external gate as partial, pass and passed, without rewriting it", async () => {
     fx = makeReviewFixture();
