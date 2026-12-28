@@ -182,7 +182,7 @@ All four keys are optional; `[]` and `false` mean the same as leaving them out. 
 - The path must be absolute after `~` expansion; relative paths are refused.
 - Pattern characters `* ? [ ] { } ( ) !`, backslashes and control characters are refused.
 - A path may not equal, sit inside, or contain a protected path. Banned (from `protectedPathsFor`, `src/sandbox-invocation.ts`): the agent-lyceum config home and the repo (including your own memory), every agent's `AGENT.md`, memory folder, inbox and outbox, `COMMON.md` and other shared context files, the repo's `CLAUDE.md`/`AGENTS.md`, the records folder, `~/.claude`, `$CODEX_HOME` (`~/.codex` if unset), and any ancestor of these such as `~`. At invocation time the check also covers the run's folder, the worktrees root, other agents' worktrees and git dirs, the git common dir, and the agent's write-protected paths. The error names the key, the index and the protected path. The same check runs before every invocation on the real paths (symlinks resolved).
-- **Refusal.** A refused invocation never starts the runtime. It logs a `sandbox-refused` event (`agent`, `runtime`, `reason`, and `path` when there is one) and returns a `config` failure: no retry, no backoff, no switch to a backup. In a run, the refused wake still counts as a round and the run ends as `agent_failed` (`lead_failed` if the lead was refused), with the reason in the run's failure record (`state.failure.error`); the lead is not woken. `agent-lyceum call` runs the same checks, prints `sandbox` and `sandbox-refused` events as JSON lines on stderr, and a refusal exits non-zero (`Call failed: …`, `src/cli.ts:607`).
+- **Refusal.** A refused invocation never starts the runtime. It logs a `sandbox-refused` event (`agent`, `runtime`, `reason`, and `path` when there is one) and returns a `config` failure: no retry, no backoff, no switch to a backup. In a run, the refused wake still counts as a round and the run ends as `agent_failed` (`lead_failed` if the lead was refused), with the reason in the run's failure record (`state.failure.error`); the lead is not woken. `call` runs the same checks, prints `sandbox` and `sandbox-refused` events as JSON lines on stderr, and a refusal exits non-zero (`Call failed: …`, `src/cli.ts:607`).
 - A path that does not exist yet is allowed (`doctor` prints an info line); agent-lyceum does not create it.
 
 `network` takes dotted host names such as `registry.npmjs.org` (lower-cased; one leading `*.` allowed; no scheme, port, path, IP or bare `*`; single-label hosts such as `localhost` are rejected, `DOMAIN_RE` in `src/schema.ts`). Whether Claude accepts `*.` is unverified.
@@ -291,7 +291,7 @@ agents:
   | 2 | 1st | 2nd | 2nd |
   | 3 | 1st | 2nd | 3rd |
 
-- **Suggestion:** when `verify` is not set and the project has a `package.json` with a `typecheck`, `lint` or `test` script, `agent-lyceum doctor` prints a ready-to-paste `verify:` block for them.
+- **Suggestion:** when `verify` is not set and the project has a `package.json` with a `typecheck`, `lint` or `test` script, `doctor` prints a ready-to-paste `verify:` block for them.
 - **Off by default:** no ladder, or a task without `tier`, means the member's own `model`, exactly as before. The lead's own model is never tiered. (24.1)
 
 Config fails to load (`doctor` and `run` report an error) when: (24.3.4)

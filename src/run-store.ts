@@ -450,6 +450,11 @@ export function loadRunState(runDir: string): RunState {
   } catch {
     throw new Error(`Run state not found: ${file}`);
   }
+  return parseRunState(runDir, text);
+}
+
+export function parseRunState(runDir: string, text: string): RunState {
+  const file = path.join(runDir, STATE_FILE);
   let raw: unknown;
   try {
     raw = JSON.parse(text);

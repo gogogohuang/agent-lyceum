@@ -39,7 +39,7 @@ Commands that can run for a long time (`run`, `resume`, `call`, `tidy`, `demo`) 
 
 ## Eval
 
-`GET /api/eval?project=<name>[&window=<n>][&playbook=<type>]` returns the same numbers as `agent-lyceum eval trend` and `eval changes`, read in-process from the project's `runs/` (no command id, no `POST`, no token). `window` is a positive integer up to 200 (default 10); `playbook` matches `[A-Za-z0-9_-]` up to 64 characters. A bad value is answered with HTTP 400, an unregistered project with 404; the answer carries `Cache-Control: no-store`.
+`GET /api/eval?project=<name>[&window=<n>][&playbook=<type>]` returns the same numbers as `eval trend` and `eval changes`, read in-process from the project's `runs/` (no command id, no `POST`, no token). `window` is a positive integer up to 200 (default 10); `playbook` matches `[A-Za-z0-9_-]` up to 64 characters. A bad value is answered with HTTP 400, an unregistered project with 404; the answer carries `Cache-Control: no-store`.
 
 - The report holds `caveat` (the 相關，非因果 text, one constant shared with the CLI), `minSample` (5), `runCount`, `skipped`, `snapshotMissing`, `inFlight`, `playbooks`, `windows`, `changes` and `snapshotState` (`none`, `insufficient` or `ok`; anything but `ok` means no config change can be judged).
 - Every window is `{kind:"empty"}` (no runs), `{kind:"insufficient", from, to, n}` (fewer than 5 runs, no rate) or `{kind:"ok", from, to, n, cleanRate, medianRounds, medianTokens}`. Numbers exist only on `ok`, so a page cannot show a percent for a thin window. The server decides this; a client only renders it.

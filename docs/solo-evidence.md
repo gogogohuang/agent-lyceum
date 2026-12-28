@@ -1,5 +1,7 @@
 # Solo verification evidence
 
+Use the Lyceum Skill for everyday tasks. For internal examples, set `LYCEUM_CLI` to the absolute path of `dist/src/cli.js` in the matching built package. Run from the target project and replace angle-bracket placeholders first.
+
 ## Verify a Solo investigation
 
 Enable the Solo pipeline and configure its reviewer. In a clean repository where the first line of src/a is abc, save the following as task.md outside the checkout. This example assumes no configured verification commands.
@@ -13,7 +15,7 @@ verify_done: {version: 1, kind: investigation, scope: [src], checks: [], fixture
 - AC-01 Confirm | {"path":"src/a","start":1,"end":1,"expected":"abc"}
 ```
 
-Run `agent-lyceum run --agent <role> --task-file <path>`. To add another requirement, put the acceptance heading and a new row with a distinct ID such as AC-02 in a separate file and run `agent-lyceum resume <id> --task-file <path>`. The new attempt needs fresh evidence. Omit verify_done on new tasks to keep the legacy workflow.
+Run `node "$LYCEUM_CLI" run --agent <role> --task-file <path>`. To add another requirement, put the acceptance heading and a new row with a distinct ID such as AC-02 in a separate file and run `node "$LYCEUM_CLI" resume <id> --task-file <path>`. The new attempt needs fresh evidence. Omit verify_done on new tasks to keep the legacy workflow.
 
 For the final cause report, copy the current nonce into every JSON row. Use lowercase `Status: pass` for the workflow and uppercase `PASS`, `FAIL`, `BLOCKED` or `NOT RUN` for JSON. Replace `NONCE` below and write the sections without code fences.
 
@@ -30,7 +32,7 @@ Include every observation ref exactly once in facts, including earlier criteria 
 
 In run detail, select a stage and expand a criterion to compare expected and actual results. Reverify refreshes the evidence against current inputs. Resume starts work. Check blockers before retrying. A completed stage alone does not prove mandatory checks, review approval or delivery to the requested ref.
 
-Use `agent-lyceum eval replay <run-directory> --json` offline. Exit 0 means historical PASS. Exit 1 means the evidence did not pass. Keep the original directory and review files intact. Missing required records block validation. Even a passing archive cannot establish where the branch points today.
+Use `node "$LYCEUM_CLI" eval replay <run-directory> --json` offline. Exit 0 means historical PASS. Exit 1 means the evidence did not pass. Keep the original directory and review files intact. Missing required records block validation. Even a passing archive cannot establish where the branch points today.
 
 ### Choosing the evidence
 

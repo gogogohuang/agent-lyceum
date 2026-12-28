@@ -8,6 +8,7 @@ export const TAIL_BYTES = 64 * 1024;
 export const MAX_LINE_BYTES = 16 * 1024 * 1024;
 
 export interface RunnerOptions {
+  onNormalClose?: () => void;
   onStarted?: (pid: number) => void;
   /** Seconds before the process tree is stopped; exactly 0 = no time limit (only `signal` stops it). */
   timeoutSec: number;
@@ -214,6 +215,7 @@ export function runInvocation(inv: Invocation, opts: RunnerOptions): Promise<Wak
       };
       if (reason === "cancel") return resolve({ ...cancelled, exitCode: exitCode ?? null, killedUsage: killedUsage() });
       if (reason === "timeout") return resolve({ ok: false, text: "", exitCode: exitCode ?? null, timedOut: true, error: `timed out after ${opts.timeoutSec}s`, kind: "timeout", killedUsage: killedUsage() });
+      if (closed && exitCode != null && child.stdout.readableEnded && child.stderr.readableEnded) opts.onNormalClose?.();
       const parsed = parse();
       resolve({ ...parsed, exitCode: exitCode ?? null, timedOut: false });
     };

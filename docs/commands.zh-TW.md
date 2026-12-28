@@ -1,5 +1,7 @@
 # 指令
 
+內部範例的 `LYCEUM_CLI` 指向同版套件中 `dist/src/cli.js` 的絕對路徑。請在目標專案中執行，先將角括號參數替換成實際值。
+
 這是 Skill 與 Web 的內部介面參考。使用者請透過 [Skill](lyceum-skill.zh-TW.md) 操作。npm 公開入口會拒絕任務命令。
 
 ## init
@@ -195,7 +197,7 @@ agent 設有 `fallback` 備援鏈（見[備援模型](configuration.zh-TW.md#備
 3. **review。** 由設定的 `solo.pipeline.reviewer`（唯讀、全新的 instance；使用實作者未用於寫入的 runtime）審查確切的 head。最多 `max_review_rounds` 次（1 或 2，預設 2）。
 4. **fix。** 只把驗收範圍內的阻擋問題交給實作者。審查次數用完就交由人處理。
 
-**確定性工作流程。** 在任務檔開頭的 frontmatter 指定 `workflow:`，再執行 `agent-lyceum run --agent <member> --task-file task.md`。例如：
+**確定性工作流程。** 在任務檔開頭的 frontmatter 指定 `workflow:`，再執行 `node "$LYCEUM_CLI" run --agent <member> --task-file task.md`。例如：
 
 ```markdown
 ---
@@ -287,6 +289,8 @@ domains:
 
 ## status
 
+若外部操作結果不明，可用 `status -p <project> --task-id <完整編號> --draft-preview <agent> --json` 在本機唯讀預覽未驗證、未投遞的草稿。只讀取可核對直接未讀郵件的失敗嘗試。預覽不喚醒、不投遞，也不授權重派。續作時，無法確認已釋放的暫存目錄會保留並標示待清理。
+
 **用法:** `status [-p name] [--task-list [project] | --task-id id] [--monitor [--interval sec]] [--json [--watch [--heartbeat sec]]]` / `status --web [--port n] [--host addr] [--no-open] [--exit-with-parent] [--allow-host name] [--heartbeat sec]`
 
 顯示 agent、未讀信件、目前正在執行的 agent（耗時、處理中的信件）、上次執行（任務來源、輪數、結束原因、output token 數）。`Needs review:` 區塊列出專案中以 `completed` 結束、但仍需人工審查的 run（`review` 為 `exhausted`、`fail`、`skipped`，或設有 `needs_human_review`），含 run id、審查結果與原因。只因缺少跨 runtime 審查而 `partial`、且目前 head 可以送審（verify 仍相符、分支未移動、審查次數未用完）的 Solo run 顯示「待審查」；目前 head 通過 `review gate` 時顯示「已完成」。審查被拒或失效，以及其他原因的 `partial`，仍顯示「部分完成」。紀錄的 `outcome` 維持 `partial`；`--json` 另有 `review_status`（`pending` 或 `passed`）。
@@ -372,7 +376,7 @@ domains:
 
 **`doctor --resolved`** 不做任何檢查，改為印出每一項生效的設定（全域 agent 庫、專案檔與預設值合併後的結果）與它的來源：檔案與 key、`default`，或在 runtime 是由 `model` 辨識出來時顯示 `inferred from <model 的 key>`。專案的值覆蓋全域；清單（`can_message`）是整個取代而非合併；相對路徑以寫它的那個檔案為基準解析。
 
-範例：`team.yaml` 有 `model_tiers: { claude-code: [haiku, sonnet, opus] }`，且 `fe-member` 設為 `model: opus` 時，`agent-lyceum doctor --resolved -p demo` 會含有下列幾列（真實輸出的節錄，其餘列省略）：
+範例：`team.yaml` 有 `model_tiers: { claude-code: [haiku, sonnet, opus] }`，且 `fe-member` 設為 `model: opus` 時，`node "$LYCEUM_CLI" doctor --resolved -p demo` 會含有下列幾列（真實輸出的節錄，其餘列省略）：
 
 ```
 model_tiers.claude-code = ["haiku","sonnet","opus"]                                 team.yaml
@@ -587,11 +591,11 @@ agent-lyceum 會驗證結果：整理前存在的每個檔案，都必須還在�
 **重用已審核的專案知識。** 用 `--reuse` 預覽 JSON，不會喚醒 agent。選一筆來源 ID 和適用的 agent 或 Skill，檢查證據、審核結果、範圍和差異，再以相同選項傳入預覽的 `approval` 雜湊。一次核准一筆，來源或目標變動後需重新預覽。
 
 ```sh
-agent-lyceum tidy -p demo --reuse all --agent lead --dry-run
-agent-lyceum tidy -p demo --reuse decisions/run-example --agent lead --approve <digest>
-agent-lyceum tidy -p demo --reuse lessons/abc12345-cache --skill cache --dry-run
-agent-lyceum tidy -p demo --reuse lessons/abc12345-cache --skill cache --approve <digest>
-agent-lyceum tidy -p demo --undo-reuse <report-id>
+node "$LYCEUM_CLI" tidy -p demo --reuse all --agent lead --dry-run
+node "$LYCEUM_CLI" tidy -p demo --reuse decisions/run-example --agent lead --approve <digest>
+node "$LYCEUM_CLI" tidy -p demo --reuse lessons/abc12345-cache --skill cache --dry-run
+node "$LYCEUM_CLI" tidy -p demo --reuse lessons/abc12345-cache --skill cache --approve <digest>
+node "$LYCEUM_CLI" tidy -p demo --undo-reuse <report-id>
 ```
 
 來源限於符合既有晉升規則的決策，以及 SHA-256 符合獨立提案審核報告的有效 record。舊報告缺少原文雜湊會列為待查。新決策會保留在 records，且須符合有效紀錄的容量限制。Memory 寫入指定 agent 專案記憶的 `reviewed.md`，並在 `MEMORY.md` 建立連結。可重複的流程以 `## Trigger`、`## Steps`、`## Verification` 分節，可用 `## Skill` 指定專案 Skill 名稱。run 決策內可分行寫 `**Trigger:** 快取未命中`、`**Steps:** 重建快取`、`**Verification:** 第二次讀取命中`。優先更新同名專案 Skill。來源沒有名稱時，用 `--skill` 選擇既有 Skill 或提議新名稱。
@@ -746,8 +750,8 @@ Reviewer 需在最後一行 `REVIEW_VERDICT:` 前提供一行 `REVIEW_EVIDENCE:`
 `eval tasks [-p name] [--window n] [--run id] [--json]` 從已結束 run 既有的紀錄，列出每個任務的成本與交付品質。不呼叫模型，也不寫入任何東西。
 
 ```sh
-agent-lyceum eval tasks --window 10        # 最近 10 個任務
-agent-lyceum eval tasks --run <id> --json  # 單一 run，JSON 輸出
+node "$LYCEUM_CLI" eval tasks --window 10        # 最近 10 個任務
+node "$LYCEUM_CLI" eval tasks --run <id> --json  # 單一 run，JSON 輸出
 ```
 
 一個 run 算一個任務（follow-up 會重開同一個 run）。`--window n` 取最近 *n* 個任務，以及從其中最早一個之後開始的 review run 與 tidy run。
@@ -917,8 +921,8 @@ Codex 的 `input_tokens` 包含 `cached_input_tokens`（以 codex-cli 0.177.4 �
 **比較舊行為與開啟 Context Resolver（#213 S3）。** 建議對**同一任務**各跑一個已結束的 run（相同 runtime／model／專案措辭），一個 `dispatcher.context_providers` 未寫／`[]`（舊行為），一個 `["repository"]`，然後：
 
 ```bash
-agent-lyceum eval wakes --run <legacy-id> --json
-agent-lyceum eval wakes --run <enabled-id> --json
+node "$LYCEUM_CLI" eval wakes --run <legacy-id> --json
+node "$LYCEUM_CLI" eval wakes --run <enabled-id> --json
 ```
 
 並排比較：`contextBuildMs`、`durationMs`、`contextBytes`、`outcomes`，以及 token 欄位（分 runtime；請看 `n` 與 `complete`）。開啟的那次再看 `contextResolution`（`wakesWithResolution`、各 provider outcome、provider 耗時、`factBytes`）。舊列完全沒有 `contextResolution`（彙總為 `n/a` — 勿當成 0）。沒有另做 compare 子命令；逐 run 的 JSON 已夠用。**尚未做真實 runtime 的 A/B 量測 — 不要宣稱延遲或 token 節省。** Fake-invoker fixture：[test/context-resolution-metrics.test.ts](../test/context-resolution-metrics.test.ts)（與 `--json` 同一條 `loadEvalRuns` + `aggregateWakeMetrics` 路徑）。
@@ -936,7 +940,7 @@ agent-lyceum eval wakes --run <enabled-id> --json
 
 ## 中止 run
 
-**中止 run：** Ctrl-C（或 SIGTERM）會乾淨地取消 run：執行中的 agent 先收到 SIGTERM，5 秒後 SIGKILL（連同整個子程序樹），未讀信件保留、專案鎖釋放，exit code 為 `130`；之後可用 `agent-lyceum resume` 接續。再按一次 Ctrl-C 會立刻結束。`npx`、`npm exec`／`npm run` 與 `tsx` 不會轉送 SIGHUP：這類啟動器結束時（例如關閉終端機），`run`、`resume`、`call` 會以同樣方式取消（exit code `130`），`tidy` 則還原快照並以 `1` 結束。若要讓 run 在啟動器結束後繼續，請直接執行已安裝的 `agent-lyceum`；在 npm script 內會繼承 `npm_execpath`，須改用 `env -u npm_execpath agent-lyceum …`。超過 `dispatcher.wake_timeout_sec`（整數秒，預設 `600`）的喚醒也以與 Ctrl-C 相同的方式停止，並算作一次失敗的嘗試。明確設為 `0` 表示不設時間上限：喚醒若卡住，會一直執行到你中止 run 為止。這不影響 `verify` 指令的逾時。每次嘗試完整的 stdout／stderr 都寫在 `runs/<run-id>/mail/attempts/<attempt>/log/`，記憶體中每個串流只保留最後 64 KiB。
+**中止 run：** Ctrl-C（或 SIGTERM）會乾淨地取消 run：執行中的 agent 先收到 SIGTERM，5 秒後 SIGKILL（連同整個子程序樹），未讀信件保留、專案鎖釋放，exit code 為 `130`；之後可用 `node "$LYCEUM_CLI" resume` 接續。再按一次 Ctrl-C 會立刻結束。`npx`、`npm exec`／`npm run` 與 `tsx` 不會轉送 SIGHUP：這類啟動器結束時（例如關閉終端機），`run`、`resume`、`call` 會以同樣方式取消（exit code `130`），`tidy` 則還原快照並以 `1` 結束。若要讓 run 在啟動器結束後繼續，請直接執行已安裝的 `agent-lyceum`；在 npm script 內會繼承 `npm_execpath`，須改用 `env -u npm_execpath agent-lyceum …`。超過 `dispatcher.wake_timeout_sec`（整數秒，預設 `600`）的喚醒也以與 Ctrl-C 相同的方式停止，並算作一次失敗的嘗試。明確設為 `0` 表示不設時間上限：喚醒若卡住，會一直執行到你中止 run 為止。這不影響 `verify` 指令的逾時。每次嘗試完整的 stdout／stderr 都寫在 `runs/<run-id>/mail/attempts/<attempt>/log/`，記憶體中每個串流只保留最後 64 KiB。
 
 ## 退出碼
 

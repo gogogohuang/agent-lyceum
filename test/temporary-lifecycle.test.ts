@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { privateDirectory, reapInvocationDirectories } from "../src/adapters/temporary-lifecycle.js";
+import { privateDirectory, pendingInvocationCleanup } from "../src/adapters/temporary-lifecycle.js";
 import type { WakeInput } from "../src/adapters/types.js";
 import { workspaceRoot } from "../src/worktree.js";
 
@@ -31,14 +31,14 @@ it("leaves active and unrecorded directories alone, then closes only its own", (
   const keep = fs.mkdtempSync(path.join(workspace, ".lyceum-tmp-"));
   const temp = privateDirectory(input, workspace, ".lyceum-tmp-");
   temp.started(process.pid);
-  reapInvocationDirectories(input.project);
+  pendingInvocationCleanup(input.project);
   expect(fs.existsSync(temp.dir)).toBe(true);
   temp.close();
   expect(fs.existsSync(temp.dir)).toBe(false);
   expect(fs.existsSync(keep)).toBe(true);
 });
 
-it.skipIf(process.platform === "win32")("reclaims abandoned writer and control directories after the child group exits", () => {
+it.skipIf(process.platform === "win32")("reports pending writer and control directories even after the child group exits", () => {
   const { input, workspace } = fixture();
   expect(spawnSync("git", ["init", "-q", input.project.dir]).status).toBe(0);
   const keep = fs.mkdtempSync(path.join(workspace, ".lyceum-tmp-"));
@@ -58,7 +58,25 @@ it.skipIf(process.platform === "win32")("reclaims abandoned writer and control d
   expect(result.status, result.stderr).toBe(17);
   expect(fs.readdirSync(workspace)).toHaveLength(2);
   expect(fs.readdirSync(input.workDir)).toHaveLength(1);
-  reapInvocationDirectories(input.project);
-  expect(fs.readdirSync(workspace)).toEqual([path.basename(keep)]);
-  expect(fs.readdirSync(input.workDir)).toEqual([]);
+  for (let i = 0; i < 2; i++) {
+    expect(pendingInvocationCleanup(input.project)).toBe(2);
+    expect(fs.existsSync(keep)).toBe(true);
+    for (const parent of [workspace, input.workDir]) {
+      const dirs = fs.readdirSync(parent).filter(name => name !== path.basename(keep));
+      expect(dirs).toHaveLength(1);
+      expect(fs.readFileSync(path.join(parent, dirs[0]!, "buffer"), "utf8")).toBe("ordinary temporary data");
+    }
+  }
+});
+
+it.skipIf(process.platform === "win32")("keeps interrupted allocations but closes unexposed ones", () => {
+  const { input, workspace } = fixture();
+  const fresh = privateDirectory(input, workspace, ".lyceum-tmp-");
+  fresh.close(true);
+  expect(fs.existsSync(fresh.dir)).toBe(false);
+  const active = privateDirectory(input, workspace, ".lyceum-tmp-");
+  active.started(process.pid);
+  expect(active.close(true)).toBe("pending");
+  expect(fs.existsSync(active.dir)).toBe(true);
+  expect(pendingInvocationCleanup(input.project)).toBe(1);
 });

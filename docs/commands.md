@@ -1,5 +1,7 @@
 # Commands
 
+For internal examples, set `LYCEUM_CLI` to the absolute path of `dist/src/cli.js` in the matching built package. Run from the target project and replace angle-bracket placeholders first.
+
 This is the internal command reference for the Skill and Web. End users use the [Skill](lyceum-skill.md). The npm binary rejects task commands.
 
 ## init
@@ -195,7 +197,7 @@ New Solo pipeline runs keep private, masked recovery snapshots of implementation
 3. **review.** The configured `solo.pipeline.reviewer` (read-only, a fresh instance; on a runtime outside the set of writing runtimes) reviews the exact head. At most `max_review_rounds` reviews (1 or 2, default 2).
 4. **fix.** Only blocking findings within the acceptance criteria go to the implementer. After the review budget is spent, a human takes over.
 
-**Deterministic workflows.** Opt in with `workflow:` in the leading frontmatter of a task file, then run `agent-lyceum run --agent <member> --task-file task.md`. For example:
+**Deterministic workflows.** Opt in with `workflow:` in the leading frontmatter of a task file, then run `node "$LYCEUM_CLI" run --agent <member> --task-file task.md`. For example:
 
 ```markdown
 ---
@@ -293,6 +295,8 @@ Keyword matches and retrieved notes compete for `dispatcher.max_optional_bytes`.
 
 ## status
 
+Local preview of unverified, undelivered drafts with uncertain external effects: `status -p <project> --task-id <full-id> --draft-preview <agent> --json`. This reads only failed attempts tied to direct unread mail. It does not start a wake, deliver drafts or authorize replay. On resume, temporary receipts without confirmed release remain pending cleanup.
+
 **Usage:** `status [-p name] [--task-list [project] | --task-id id] [--monitor [--interval sec]] [--json [--watch [--heartbeat sec]]]` / `status --web [--port n] [--host addr] [--no-open] [--exit-with-parent] [--allow-host name] [--heartbeat sec]`
 
 Shows the agents, unread mail, what is running right now (agent, elapsed time, message being handled) and the last run (task source, rounds, end reason, output tokens). A `Needs review:` block lists the project's runs that ended `completed` but still need a human review (`review` is `exhausted`, `fail` or `skipped`, or `needs_human_review` is set) with the run id, the review result and the reason. A Solo run that is `partial` only because its cross-runtime review is missing, and whose head can be reviewed now (its verify still matches, its branch has not moved, the review budget is not used up), shows as `待審查`, and as `已完成` while `review gate` passes for its current head. A rejected or stale review, or any other `partial`, still shows as `部分完成`. The recorded `outcome` stays `partial`; `--json` adds `review_status` (`pending` or `passed`).
@@ -378,7 +382,7 @@ The last line of the text output summarises the checks: no errors and no warning
 
 **`doctor --resolved`** runs no check and prints every effective setting (global library, project file and defaults merged) and where it came from: the file and key, `default`, or `inferred from <model key>` when the runtime was recognised from `model`. Project values replace global ones; lists (`can_message`) are replaced, not merged; relative paths are resolved against the file they were written in.
 
-Example: with `model_tiers: { claude-code: [haiku, sonnet, opus] }` in `team.yaml` and `fe-member` set to `model: opus`, `agent-lyceum doctor --resolved -p demo` includes these rows (excerpt of real output; the other rows are omitted):
+Example: with `model_tiers: { claude-code: [haiku, sonnet, opus] }` in `team.yaml` and `fe-member` set to `model: opus`, `node "$LYCEUM_CLI" doctor --resolved -p demo` includes these rows (excerpt of real output; the other rows are omitted):
 
 ```
 model_tiers.claude-code = ["haiku","sonnet","opus"]                                 team.yaml
@@ -593,11 +597,11 @@ agent-lyceum checks the result: every file that existed before must still be in 
 **Reusing reviewed project knowledge.** Use `--reuse` to preview JSON without waking an agent. Choose one source ID and the relevant agent or Skill. Inspect the evidence, review, scope and diff before passing the returned `approval` digest for that same selection. Each approval covers one change. Preview again after any source or target change.
 
 ```sh
-agent-lyceum tidy -p demo --reuse all --agent lead --dry-run
-agent-lyceum tidy -p demo --reuse decisions/run-example --agent lead --approve <digest>
-agent-lyceum tidy -p demo --reuse lessons/abc12345-cache --skill cache --dry-run
-agent-lyceum tidy -p demo --reuse lessons/abc12345-cache --skill cache --approve <digest>
-agent-lyceum tidy -p demo --undo-reuse <report-id>
+node "$LYCEUM_CLI" tidy -p demo --reuse all --agent lead --dry-run
+node "$LYCEUM_CLI" tidy -p demo --reuse decisions/run-example --agent lead --approve <digest>
+node "$LYCEUM_CLI" tidy -p demo --reuse lessons/abc12345-cache --skill cache --dry-run
+node "$LYCEUM_CLI" tidy -p demo --reuse lessons/abc12345-cache --skill cache --approve <digest>
+node "$LYCEUM_CLI" tidy -p demo --undo-reuse <report-id>
 ```
 
 Eligible sources are decisions passing the existing promotion rules and active records matching an independent proposal review by SHA-256. Older reviews without a record digest remain pending. A new decision is retained in records and must fit the active records budget. Memory goes to the selected agent’s project `reviewed.md` with a link in `MEMORY.md`. For a procedure, use separate `## Trigger`, `## Steps` and `## Verification` sections in the reviewed record, optionally `## Skill` with the project Skill name. Within a run decision use lines like `**Trigger:** cache miss`, `**Steps:** rebuild cache` and `**Verification:** second read hits`. Tidy prefers the named project Skill. If no name is recorded, choose an existing one with `--skill` or propose a new name.
@@ -752,8 +756,8 @@ The exit code is `0` only for `within-target`. The report also gives the one-sid
 `eval tasks [-p name] [--window n] [--run id] [--json]` shows cost and delivery quality per task from what finished runs already recorded. It makes no model call and writes nothing.
 
 ```sh
-agent-lyceum eval tasks --window 10        # the 10 most recent tasks
-agent-lyceum eval tasks --run <id> --json  # one run, as JSON
+node "$LYCEUM_CLI" eval tasks --window 10        # the 10 most recent tasks
+node "$LYCEUM_CLI" eval tasks --run <id> --json  # one run, as JSON
 ```
 
 One run is one task (a follow-up reopens the same run). `--window n` keeps the *n* most recent tasks, and the review and tidy runs started since the first of them.
@@ -923,8 +927,8 @@ For Codex, `input_tokens` includes `cached_input_tokens` (measured with codex-cl
 **Comparing legacy vs Context Resolver enabled (#213 S3).** Prefer two finished runs of the **same task** (same runtime/model/project wording), one with `dispatcher.context_providers` unset/`[]` (legacy) and one with `["repository"]`, then:
 
 ```bash
-agent-lyceum eval wakes --run <legacy-id> --json
-agent-lyceum eval wakes --run <enabled-id> --json
+node "$LYCEUM_CLI" eval wakes --run <legacy-id> --json
+node "$LYCEUM_CLI" eval wakes --run <enabled-id> --json
 ```
 
 Compare side-by-side: `contextBuildMs`, `durationMs`, `contextBytes`, `outcomes`, and token fields (per runtime; check `n` and `complete`). On the enabled run also read `contextResolution` (`wakesWithResolution`, per-provider outcomes, provider durations, `factBytes`). Legacy rows omit `contextResolution` entirely (`n/a` in aggregates — never treat as 0). There is no separate compare CLI subcommand; the per-run JSON is enough. **No real-runtime A/B has been measured yet — do not claim latency or token savings.** Fake-invoker fixture: [test/context-resolution-metrics.test.ts](../test/context-resolution-metrics.test.ts) (same `loadEvalRuns` + `aggregateWakeMetrics` path as `--json`).
@@ -942,7 +946,7 @@ Limits: fake invoker, toy scripted workload, no real-runtime verification, and n
 
 ## Stopping a run
 
-**Stopping a run:** Ctrl-C (or SIGTERM) cancels it cleanly: running agents get SIGTERM, then SIGKILL after 5 s (their whole process tree), unread mail is kept, the lock is released and the exit code is `130`; continue later with `agent-lyceum resume`. A second Ctrl-C quits at once. `npx`, `npm exec`/`npm run` and `tsx` do not pass SIGHUP on: if such a launcher exits (for example, the terminal is closed), `run`, `resume` and `call` are cancelled the same way (exit `130`), while `tidy` restores its snapshot and exits `1`. To keep a run going after its launcher exits, run the installed `agent-lyceum` binary directly; inside an npm script, which inherits `npm_execpath`, use `env -u npm_execpath agent-lyceum …`. A wake-up that exceeds `dispatcher.wake_timeout_sec` (whole seconds, default `600`) is stopped the same way as Ctrl-C and counts as a failed attempt. An explicit `0` means no time limit: a wake-up that hangs then runs until you stop the run. It does not affect `verify` command timeouts. Each attempt's complete stdout/stderr is written to `runs/<run-id>/mail/attempts/<attempt>/log/`; only the last 64 KiB of each stream is kept in memory.
+**Stopping a run:** Ctrl-C (or SIGTERM) cancels it cleanly: running agents get SIGTERM, then SIGKILL after 5 s (their whole process tree), unread mail is kept, the lock is released and the exit code is `130`; continue later with `node "$LYCEUM_CLI" resume`. A second Ctrl-C quits at once. `npx`, `npm exec`/`npm run` and `tsx` do not pass SIGHUP on: if such a launcher exits (for example, the terminal is closed), `run`, `resume` and `call` are cancelled the same way (exit `130`), while `tidy` restores its snapshot and exits `1`. To keep a run going after its launcher exits, run the installed `agent-lyceum` binary directly; inside an npm script, which inherits `npm_execpath`, use `env -u npm_execpath agent-lyceum …`. A wake-up that exceeds `dispatcher.wake_timeout_sec` (whole seconds, default `600`) is stopped the same way as Ctrl-C and counts as a failed attempt. An explicit `0` means no time limit: a wake-up that hangs then runs until you stop the run. It does not affect `verify` command timeouts. Each attempt's complete stdout/stderr is written to `runs/<run-id>/mail/attempts/<attempt>/log/`; only the last 64 KiB of each stream is kept in memory.
 
 ## Exit codes
 

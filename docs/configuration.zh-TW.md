@@ -186,7 +186,7 @@ agents:
 - 展開 `~` 後必須是絕對路徑；相對路徑會被拒絕。
 - 拒絕 pattern 字元 `* ? [ ] { } ( ) !`、反斜線與控制字元。
 - 路徑不得等於、位於或包含受保護路徑。禁止範圍（來自 `src/sandbox-invocation.ts` 的 `protectedPathsFor`）：agent-lyceum 設定資料夾與 repo（含自己的記憶）、所有 agent 的 `AGENT.md`、記憶資料夾、inbox 與 outbox、`COMMON.md` 等共用情境檔、repo 的 `CLAUDE.md`／`AGENTS.md`、紀錄資料夾、`~/.claude`、`$CODEX_HOME`（未設為 `~/.codex`），以及這些路徑的任何祖先（例如 `~`）。invocation 當下的檢查還涵蓋該 run 的資料夾、worktrees 根目錄、其他 agent 的 worktree 與 git 目錄、git common dir，以及該 agent 的寫入保護路徑。錯誤訊息會指出鍵、索引與受保護路徑。每次 invocation 前會在真實路徑（解開 symlink）上再檢查一次。
-- **拒絕。** 被拒絕的 invocation 不會啟動 runtime。它寫一筆 `sandbox-refused` 事件（`agent`、`runtime`、`reason`，有路徑時加 `path`），並回傳 `config` 失敗：不重試、不 backoff、不換備援。在 run 裡，被拒的喚醒仍佔一個 round，run 以 `agent_failed` 結束（被拒的是 lead 則為 `lead_failed`），原因寫在 run 的失敗紀錄（`state.failure.error`），不會喚醒 lead。`agent-lyceum call` 做同樣的檢查，把 `sandbox` 與 `sandbox-refused` 事件以 JSON 行印在 stderr，被拒時以非零 exit 結束（`Call failed: …`，`src/cli.ts:607`）。
+- **拒絕。** 被拒絕的 invocation 不會啟動 runtime。它寫一筆 `sandbox-refused` 事件（`agent`、`runtime`、`reason`，有路徑時加 `path`），並回傳 `config` 失敗：不重試、不 backoff、不換備援。在 run 裡，被拒的喚醒仍佔一個 round，run 以 `agent_failed` 結束（被拒的是 lead 則為 `lead_failed`），原因寫在 run 的失敗紀錄（`state.failure.error`），不會喚醒 lead。`call` 做同樣的檢查，把 `sandbox` 與 `sandbox-refused` 事件以 JSON 行印在 stderr，被拒時以非零 exit 結束（`Call failed: …`，`src/cli.ts:607`）。
 - 尚不存在的路徑允許（`doctor` 印 info）；agent-lyceum 不會替你建立。
 
 `network` 填含點的主機名，如 `registry.npmjs.org`（轉小寫；最多一個開頭的 `*.`；不可有 scheme、port、路徑、IP 或單獨的 `*`；`localhost` 這類單一標籤主機會被拒絕，見 `src/schema.ts` 的 `DOMAIN_RE`）。Claude 是否支援 `*.` 未驗證。
@@ -295,7 +295,7 @@ agents:
   | 2 | 第 1 項 | 第 2 項 | 第 2 項 |
   | 3 | 第 1 項 | 第 2 項 | 第 3 項 |
 
-- **建議：** 沒設 `verify`、且專案的 `package.json` 有 `typecheck`、`lint` 或 `test` script 時，`agent-lyceum doctor` 會印出可直接貼上的 `verify:` 區塊。
+- **建議：** 沒設 `verify`、且專案的 `package.json` 有 `typecheck`、`lint` 或 `test` script 時，`doctor` 會印出可直接貼上的 `verify:` 區塊。
 - **預設關閉：** 沒有階梯、或 task 沒寫 `tier`，就用成員自己的 `model`，與先前完全相同。lead 自己的模型不分級。（24.1）
 
 下列情況設定載入失敗（`doctor` 與 `run` 回報錯誤）：（24.3.4）

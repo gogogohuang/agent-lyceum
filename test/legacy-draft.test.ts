@@ -101,3 +101,47 @@ it.each([
     { agent: member, reason: "external_unconfirmed" },
   ]);
 });
+
+it.each([false, true])("local preview keeps uncertain T12 attempts blocked, abandoned=%s", async abandoned => {
+  const { previewDrafts } = await import("../src/draft-preview.js");
+  const { runDir, member, good, bad, broken, resume } = fixture(abandoned, undefined, "unconfirmed");
+  write(path.join(attemptOutboxDir(runDir, bad.id), "draft.md"), "UNATTRIBUTABLE");
+  const snapshot = () => fs.readdirSync(runDir, { recursive: true, encoding: "utf8" }).sort()
+    .map(name => [name, fs.statSync(path.join(runDir, name)).isFile() ? fs.readFileSync(path.join(runDir, name)) : null]);
+  const before = snapshot();
+  const base = env.project();
+  for (let n = 0; n < 2; n++) {
+    const result = previewDrafts(base, "draft-run", member);
+    expect(result).toMatchObject({ status: "external_unconfirmed", replay_allowed: false, verified: false,
+      delivered: false, skipped_claims: [path.basename(broken)] });
+    expect(result.preview).toContain("VALID-LEGACY-DRAFT");
+    expect(result.preview).not.toContain("UNATTRIBUTABLE");
+    expect(result.sources).toHaveLength(1);
+    expect(result.sources[0]!.path).toContain(good.id);
+    expect(Buffer.byteLength(result.preview)).toBeLessThanOrEqual(4096);
+  }
+  const { spawnSync } = await import("node:child_process");
+  const cli = spawnSync(process.execPath, ["--import", "tsx", "src/cli.ts", "--home", env.home, "status",
+    "-p", base.name, "--task-id", "draft-run", "--draft-preview", member, "--json"], { encoding: "utf8" });
+  expect(cli.status, cli.stderr).toBe(0);
+  expect(JSON.parse(cli.stdout)).toEqual(previewDrafts(base, "draft-run", member));
+  expect(() => previewDrafts(base, "draft-run", "lead")).toThrow();
+  expect(() => previewDrafts(base, "draft", member)).toThrow();
+  expect(snapshot()).toEqual(before);
+  await expect(resume()).rejects.toThrow(/Cannot safely replay/);
+  expect(runInvocation).not.toHaveBeenCalled();
+});
+
+it("preview rejects changed mail ownership and linked draft files", async () => {
+  const { previewDrafts } = await import("../src/draft-preview.js");
+  const { runDir, member, good, project } = fixture(false, undefined, undefined);
+  const draft = path.join(attemptOutboxDir(runDir, good.id), "draft.md");
+  const other = path.join(runDir, "second");
+  fs.linkSync(draft, other);
+  expect(() => previewDrafts(env.project(), "draft-run", member)).toThrow();
+  fs.unlinkSync(other);
+  const mail = listUnread(project, member)[0]!.file;
+  fs.writeFileSync(mail, fs.readFileSync(mail, "utf8").replace(member, "lead"));
+  expect(() => previewDrafts(env.project(), "draft-run", member)).toThrow();
+  expect(runInvocation).not.toHaveBeenCalled();
+});

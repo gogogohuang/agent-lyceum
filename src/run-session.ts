@@ -1,5 +1,5 @@
 import { mayActExternally, needsReconciliation, recordScope } from "./wake-effects.js";
-import { reapInvocationDirectories } from "./adapters/temporary-lifecycle.js";
+import { pendingInvocationCleanup } from "./adapters/temporary-lifecycle.js";
 import { semanticSkills } from "./semantic-session.js";
 import {openIntent,type IntentSession} from "./intent-session.js";
 import { reconcileLocalTimeout } from "./timeout-receipt.js";
@@ -479,7 +479,9 @@ export class RunSession {
     let leadSpace: AgentWorkspace | undefined;
     let recut = false;
     if (!resume && plan.fetchFailed) say("  git fetch origin failed or timed out; using the remote refs already in the repo");
-    if (resume) reapInvocationDirectories(project);
+    if (resume && pendingInvocationCleanup(project)) {
+      say("  Temporary cleanup pending: release by all users is unconfirmed. Files retained.");
+    }
     if (concurrent && resume) {
       leadSpace = existingAgentWorkspace(project, runId, project.lead);
       if (!leadSpace) throw new Error(`Run ${runId} has no worktree for ${project.lead} (was it cleared?), so it cannot be resumed.`);

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { previewDrafts } from "./draft-preview.js";
 import { pinnedProject, reviewPreflight } from "./solo-delivery.js";
 import { readObservations } from "./eval-observations.js";
 import { checkRecovery } from "./recovery.js";
@@ -1388,6 +1389,7 @@ program
   .description("Show agents, unread mail and the last run")
   .option("-p, --project <name>")
   .option("--task-list [project]", "list every task (run) of the project with its id and state")
+  .option("--draft-preview <agent>", "local unverified drafts only, requires exact --task-id and --json")
   .option("--task-id <id>", "show everything about one task (run): every wake and its result")
   .option("--monitor", "keep the page open and refresh it (Ctrl-C to quit)")
   .option("--interval <sec>", "refresh interval for --monitor", "2")
@@ -1400,8 +1402,16 @@ program
   .option("--no-open", "with --web: do not open a browser")
   .option("--exit-with-parent", "with --web: stop when the launching process goes away (parent exit, closed stdout) and print the URL as the first stdout line")
   .option("--allow-host <name>", "with --web on a loopback address: also accept this Host name (repeatable)", (value: string, previous: string[]) => [...previous, value], [] as string[])
-  .action(async (opts: { project?: string; taskList?: string | boolean; taskId?: string; monitor?: boolean; interval: string; json?: boolean; watch?: boolean; heartbeat: string; web?: boolean; port: string; host: string; open?: boolean; exitWithParent?: boolean; allowHost: string[] }) => {
+  .action(async (opts: { project?: string; taskList?: string | boolean; taskId?: string; draftPreview?: string; monitor?: boolean; interval: string; json?: boolean; watch?: boolean; heartbeat: string; web?: boolean; port: string; host: string; open?: boolean; exitWithParent?: boolean; allowHost: string[] }) => {
     try {
+      if (opts.draftPreview !== undefined) {
+        if (!opts.taskId || !opts.json || opts.taskList || opts.watch || opts.web || opts.monitor || opts.exitWithParent || opts.open === false) {
+          return fail("Local draft preview requires --task-id <full-id> --json without other status modes.");
+        }
+        const preview = previewDrafts(loadProject(opts.project), opts.taskId, opts.draftPreview);
+        console.log(JSON.stringify(preview));
+        return;
+      }
       if (opts.exitWithParent && !opts.web) fail("--exit-with-parent needs --web.");
       if (opts.web) {
         if (opts.json || opts.watch || opts.monitor || opts.taskList || opts.taskId !== undefined) fail("--web cannot be combined with --json, --watch, --monitor, --task-list or --task-id.");

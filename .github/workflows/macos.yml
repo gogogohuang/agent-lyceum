@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
-      # Only what behaves differently on macOS: Linux runs every suite on every supported Node version.
+      # Only what behaves differently on macOS: Linux runs the shared suite on each supported Node version.
       - uses: ./.github/actions/check-node
         with:
           node: 22

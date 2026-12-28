@@ -74,8 +74,9 @@ export const realInvoker: Invoker = async (input) => {
   }
   let scoped: ReturnType<typeof reviewScratch>;
   let files: ReturnType<typeof privateDirectory> | undefined;
+  let interrupted = true;
   const discardFiles = () => {
-    if (files) files.close();
+    if (files) files.close(interrupted);
     else if (inv?.transientFile) fs.rmSync(inv.transientFile, { force: true });
   };
   try {
@@ -109,12 +110,13 @@ export const realInvoker: Invoker = async (input) => {
   }
   const startedAt = Date.now();
   const result = await runInvocation(inv, {
+    onNormalClose() { interrupted = false; },
     onStarted(pid) { scoped?.started(pid); files?.started(pid); temp?.started(pid); },
     timeoutSec: input.timeoutSec,
     signal: input.signal,
     logDir: input.logDir ?? path.join(input.workDir, "logs"),
   }).finally(() => {
-    try { scoped?.close(); temp?.close(); } finally { discardFiles(); }
+    try { scoped?.close(); temp?.close(interrupted); } finally { discardFiles(); }
   });
   // `codex exec --json` prints thread totals only. A failed or killed attempt has still grown the thread, so it is read then too.
   if (inv.cmd === "codex" && !input.classifyOnly) {

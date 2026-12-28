@@ -248,7 +248,7 @@ export function collectDrafts(runDir: string, prior: PriorAttempt[], budget = DR
     const overhead = bytes(render(c, "", true, Number.MAX_SAFE_INTEGER));
     if (room - overhead < 1) break;
     left--;
-    const r = readRegularFileCappedNoFollow(path.join(runDir, c.rel), room - overhead);
+    const r = readRegularFileCappedNoFollow(path.join(runDir, c.rel), room - overhead, { singleLink: true });
     if (!r.ok) {
       result.skipped.push({ path: c.rel, reason: r.reason });
       continue;
