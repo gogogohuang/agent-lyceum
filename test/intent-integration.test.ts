@@ -11,6 +11,7 @@ import { runTeam } from "../src/dispatcher.js";
 import { prepareTask } from "../src/task.js";
 import { outboxDir } from "../src/policy.js";
 import { groupIntentTasks, readContextCalls } from "../src/context-calls.js";
+import { dailySkills } from "../src/skill-assessment.js";
 import { prepareMethods } from "../src/intent-runtime.js";
 import { openIntent } from "../src/intent-session.js";
 import {
@@ -762,6 +763,17 @@ it("B1 refuses future-only writes without a workflow", () => {
   expect(() =>
     session.resolve(p, "fe-member", [], "bad", false, env.repo),
   ).toThrow(/intent/i);
+});
+
+it.each(["edit", "test"])("attributes unrelated methods after reading a mixed Solo call (%s)", async phase => {
+  script.method = "mixed";
+  script.fault = "unrelated";
+  const { options, task } = fixture(pair(phase, "write-test"));
+  await runTeam({ ...options, task, soloAgent: "fe-member" });
+  const id = loadRunState(options.runDir).run_id;
+  const score = dailySkills([{ id, ...readContextCalls(options.runDir) }], groupIntentTasks);
+  expect(score.wrong_load.errors).toBe(0);
+  expect(score.cases.flatMap(c => c.findings).filter(f => "shared" in f)).toHaveLength(2);
 });
 
 it.each(["edit", "test"])(

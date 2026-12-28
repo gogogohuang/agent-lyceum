@@ -13,7 +13,7 @@ export const expectation = z.object({
   groups: z.array(
     z.object({
       basis: z.string(),
-      mode: z.enum(["required", "forbidden", "deferred", "optional", "unknown"]),
+      mode: z.enum(["required", "forbidden", "prohibited", "unrelated", "deferred", "optional", "unknown"]),
       ids: z.array(z.string()),
     }),
   ),
@@ -78,6 +78,8 @@ export function predictSkills(
   return { version: 1, role, at: new Date().toISOString(), groups };
 }
 
+const negativeModes = ["forbidden", "prohibited", "unrelated", "deferred"];
+
 /** through is the inclusive tool-event ordinal at the phase boundary.
  * Without a known end, absence is not proof of a miss. */
 export function assessSkills(call: ContextCall, plan: Expected, boundary?: { closed: boolean; through: number }) {
@@ -132,7 +134,7 @@ function skillAssessor(call: ContextCall, plan: Expected, boundary?: { closed: b
         // Unopened headers cannot attest a later revision. Require a unique
         // render pin for positive credit. Early forbidden loads still count.
         return !!method.version || !!pin?.rendered_sha256 ||
-          g.mode === "forbidden" || g.mode === "deferred";
+          negativeModes.includes(g.mode);
       }
       if (!intent) return true;
       const c = candidates.get(s.id);
@@ -194,7 +196,7 @@ function skillAssessor(call: ContextCall, plan: Expected, boundary?: { closed: b
     const result: NonNullable<ContextCall["skill_assessment"]>[number]["result"] =
       invalid || mismatch || unsupported || unresolved || (intent && !call.request_sha256) || g.mode === "unknown"
         ? "unknown"
-        : (g.mode === "forbidden" || g.mode === "deferred") && loaded
+        : negativeModes.includes(g.mode) && loaded
           ? "wrong_load"
           : g.mode === "required" && full
             ? "satisfied"
@@ -369,7 +371,7 @@ export function dailySkills(records: RecordSet[], groupTasks?: typeof groupInten
         gap = "conflicting expectations";
       else if (!groups.length || copies.every(row => !row.skill_assessment?.length)) gap = "no assessable candidates";
       if (gap) count(gap);
-      else if (c.skill_expectation?.semantic?.lifecycle && boundaries) {
+      else if (c.skill_expectation?.semantic && boundaries) {
         attempts.set(c.skill_expectation.semantic, boundaries.map((task, i) => ({ row: copies[i]!, task })));
       }
       const sent = c.sources
@@ -664,6 +666,71 @@ export function dailySkills(records: RecordSet[], groupTasks?: typeof groupInten
       else observed.set(key, { finding, sources: b.sources.length, history });
     });
   }
+  // Attribute only after validating the independent plans and replaying their
+  // requirement chains. A phase-level success cannot lend credit to a retry.
+  const owners = new Map<string, Set<string>>();
+  function sharedKey(row: ContextCall, plan: Expected, id: string) {
+    const b = plan.semantic!.binding!;
+    const method = b.candidates.find(c => "skill:" + c.name === id);
+    const sent = row.sources.filter(s => s.id === id);
+    const pins = row.skill_plan?.filter(p => p.id === id) ?? [];
+    const source = sent[0];
+    if (!method || !source || sent.length !== 1 || !source.selected || source.sent !== "full" ||
+        source.kind !== "skill" || source.scope !== method.scope || !source.version || !source.sent_sha256 ||
+        (method.version && source.version !== method.version) ||
+        row.runtime_lookups.events.some(e => e.sources.some(s => s.id === id))) return;
+    if (pins.length !== 1 || pins[0]!.version !== source.version || pins[0]!.scope !== source.scope ||
+        pins[0]!.rendered_sha256 !== source.sent_sha256) return;
+    // A Solo wake can explicitly co-dispatch edit and test. Keep the
+    // per-unit lifecycle phase intact and match the physical call here.
+    return JSON.stringify([b.runId, row.call, row.request_sha256, b.revision, b.instanceId, b.runtime,
+      b.role, row.phase, b.cutoff, b.sharedAuthority, b.sources.filter(s => s.kind !== "dispatch"),
+      id, method.scope, method.source, method.digest, method.version, source.version, source.sent_sha256]);
+  }
+  for (const item of cases) {
+    const semantic = item.semantic;
+    if (!semantic || item.gap) continue;
+    for (const { row, task } of attempts.get(semantic) ?? []) {
+      for (const finding of item.findings) {
+        if (finding.mode !== "required" || (semantic.lifecycle && !confirmed.has(finding) && !pending.has(finding))) continue;
+        if (task.closed && !task.assessment.some(a => a.mode === "required" &&
+          a.basis === finding.basis && a.result === "satisfied" && a.actual === "full")) continue;
+        for (const id of finding.ids) {
+          const key = sharedKey(row, task.plan, id);
+          if (!key) continue;
+          const units = owners.get(key) ?? new Set<string>();
+          units.add(semantic.binding!.unitId);
+          owners.set(key, units);
+        }
+      }
+    }
+  }
+  for (const item of cases) {
+    const semantic = item.semantic;
+    if (!semantic || item.gap) continue;
+    const b = semantic.binding!;
+    for (const finding of item.findings) {
+      const legacy = finding.mode === "forbidden" && !b.sharedAuthority;
+      if (finding.result !== "wrong_load" || (finding.mode !== "unrelated" && !legacy)) continue;
+      const id = finding.ids[0]!;
+      const calls = attempts.get(semantic) ?? [];
+      const violations = calls.filter(({ task }) => task.assessment.some(a =>
+        a.mode === finding.mode && a.result === "wrong_load" && a.ids.includes(id)));
+      if (!violations.length || !violations.every(({ row, task }) => {
+        const key = sharedKey(row, task.plan, id);
+        const units = key && owners.get(key);
+        return units && (units.size > 1 || !units.has(b.unitId));
+      })) continue;
+      const uncertain = finding.mode === "forbidden" ? "legacy forbidden: prohibition or unrelated shared skill"
+        : !b.sharedAuthority ? "shared authority unconfirmed"
+        : calls.some(({ row, task }) => !task.closed || row.incomplete || !row.request_sha256 ||
+            row.runtime_lookups.coverage !== "reported" || row.runtime_lookups.gaps.length ||
+            task.assessment.some(a => a.ids.includes(id) && a.result === "unknown"))
+          ? "incomplete shared skill evidence" : null;
+      Object.assign(finding, uncertain ? { result: "unknown", reasons: [uncertain] }
+        : { result: "allowed", shared: true });
+    }
+  }
   const verified = new Map<Finding, string>();
   for (const { obligations } of [...seen.values()].flat())
     for (const { finding, need } of obligations) if (need) verified.set(finding, JSON.stringify(need));
@@ -714,7 +781,7 @@ export function dailySkills(records: RecordSet[], groupTasks?: typeof groupInten
     disputedSemanticCalls: disputed.size,
     cases,
     missed: rate("missed", ["required"]),
-    wrong_load: rate("wrong_load", ["forbidden", "deferred"]),
+    wrong_load: rate("wrong_load", negativeModes),
     unknownReasons,
     unknown: gaps + findings.length - known,
     coverage: findings.length + gaps ? known / (findings.length + gaps) : null,

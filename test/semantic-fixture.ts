@@ -47,7 +47,7 @@ export function createSemanticInvoker({ runtime }: { runtime: string }): Semanti
             : script.fault === "unknown"
               ? "unknown"
               : script.method === "mixed"
-                ? "optional"
+                ? script.fault === "unrelated" ? "unrelated" : "optional"
                 : "forbidden",
       }));
     const required = needed.length ? [{
