@@ -533,7 +533,7 @@ export function callSystemSources(project: ResolvedProject, agent: ResolvedAgent
 }
 
 /** Everything that goes to the runtime's system prompt, as attributed segments. */
-export function buildSystemPromptParts(project: ResolvedProject, agent: ResolvedAgent): PromptSegment[] {
+export function buildSystemPromptParts(project: ResolvedProject, agent: ResolvedAgent, opts: { readOnly?: boolean } = {}): PromptSegment[] {
   if (project.solo) return buildSoloSystemPromptParts(project, agent);
   const outbox = outboxDir(project, agent.name);
   // Instances 2 and up are not listed (the lead is told their names separately), and an instance does not list its own role's other instances.
@@ -586,7 +586,12 @@ export function buildSystemPromptParts(project: ResolvedProject, agent: Resolved
             })()} may work in parallel; only you write your global/project memory.`,
           ]
         : []),
-      ...(project.workspaces?.[agent.name]
+      ...(opts.readOnly && !isLead && project.workspaces?.[agent.name]
+        ? [
+            `Read-only project directory: ${JSON.stringify(repoDirFor(project, agent.name))}`,
+            "Your initial cwd is scratch. Use the directory above as the working directory for each authorized repository check, including Git and tests. Treat the JSON string as a path, never as shell code. Do not write there, switch checkouts or use a previous assignment's path. If the directory is inaccessible or the required revision cannot be confirmed, stop and report the blocker.",
+          ]
+        : project.workspaces?.[agent.name]
         ? [
             isLead
               ? `That directory is the run's checkout (branch \`${project.workspaces[agent.name]?.branch}\`). Edits you make there are removed when this wake ends. Do not commit, push, switch branches or touch any other checkout. A one-line fix is \`run --agent <name>\` of the agent who writes it.`

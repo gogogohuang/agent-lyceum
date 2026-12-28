@@ -1205,7 +1205,7 @@ export class RunSession {
     // Wake-local collector: base-build failures are reported on the first actual attempt only (not shared across wakes).
     const baseFailures = createWakeMetricsFailureCollector();
     const baseBuildStart = wakeMetricsNow(baseFailures);
-    let systemParts = buildSystemPromptParts(aproject, agent);
+    let systemParts = buildSystemPromptParts(aproject, agent, { readOnly });
     // #213: re-resolve per wake in this agent's repo dir (no cache; resume does not reuse stale facts).
     // S3: time each configured provider inside resolveConfiguredProviders (single dispatch); field omitted when unset/[].
     const configuredProviders = project.dispatcher.context_providers;

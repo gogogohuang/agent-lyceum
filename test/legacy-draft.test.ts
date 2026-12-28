@@ -56,8 +56,12 @@ function fixture(abandoned: boolean, goodScope: Scope, badScope: Scope) {
   return { base, runDir, project, member, good, bad, broken, resume };
 }
 
-it.each([false, true])("T12 through default realInvoker: skip one damaged local failed claim and use the other draft (abandoned=%s)", async abandoned => {
-  const { runDir, member, good, bad, broken, resume } = fixture(abandoned, "local", "no-external-effects");
+it.each([
+  [false, "local", "no-external-effects"],
+  [true, "local", "no-external-effects"],
+  [false, "not-started", "local"],
+] as const)("T12 through default realInvoker: skip one damaged local failed claim and use the other draft (abandoned=%s, intact=%s, damaged=%s)", async (abandoned, intact, damaged) => {
+  const { runDir, member, good, bad, broken, resume } = fixture(abandoned, intact, damaged);
   expect((await resume()).endReason).toBe("done");
   const events = eventsOf(runDir);
   expect(events.filter(e => e.event === "draft_skip")).toMatchObject([
@@ -78,6 +82,9 @@ it.each([
   [undefined, "no-external-effects", false],
   ["local", "unconfirmed", false],
   ["unconfirmed", "no-external-effects", false],
+  ["unconfirmed", "local", false],
+  ["unconfirmed", "not-started", false],
+  ["no-external-effects", "unconfirmed", false],
 ] as const)("default realInvoker holds unverified failed attempts (intact=%s, damaged=%s, abandoned=%s)", async (intact, damaged, abandoned) => {
   const { runDir, project, member, good, bad, resume } = fixture(abandoned, intact, damaged);
   const paths = [

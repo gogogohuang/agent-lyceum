@@ -32,11 +32,19 @@ async function reply(stdout: string, extra = "", resume = false) {
   return runInvocation({ ...invocation, cmd: process.execPath, args: ["-e", script] }, { timeoutSec: 5, logDir: null });
 }
 
-it("recognizes a closed, fresh turn that failed before its first action", async () => {
-  expect(await reply(exchange)).toMatchObject({ ok: false, exitCode: 1, kind: "unknown", noExternalEffects: true });
+it("keeps a complete fresh failure unconfirmed even without tool events", async () => {
+  const result = await reply(exchange);
+  expect(result).toMatchObject({ ok: false, exitCode: 1, kind: "unknown", sessionId: "thread-123" });
+  expect(result.noExternalEffects).toBeUndefined();
 });
 
 it.each([
+  ["rate limit", begin + failed("429 Too Many Requests")],
+  ["quota", begin + failed("insufficient_quota")],
+  ["auth", begin + failed("401 unauthorized")],
+  ["partial start", '{"type":"thread.sta'],
+  ["self-report", begin + failed("No external actions were taken")],
+  ["pending action", begin + line({ type: "item.started", item: { type: "mcp_tool_call" } }) + terminal],
   ["missing start", terminal],
   ["incomplete", exchange.trimEnd()],
   ["tool", begin + tool + terminal],

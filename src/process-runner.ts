@@ -163,7 +163,7 @@ export function runInvocation(inv: Invocation, opts: RunnerOptions): Promise<Wak
   const grace = opts.killGraceMs ?? 5000;
   const settleWait = opts.settleWaitMs ?? 1000;
   const cancelled: WakeResult = { ok: false, text: "", exitCode: null, timedOut: false, cancelled: true, error: "cancelled" };
-  if (opts.signal?.aborted) return Promise.resolve(cancelled);
+  if (opts.signal?.aborted) return Promise.resolve({ ...cancelled, noExternalEffects: true });
 
   return new Promise((resolve) => {
     if (opts.logDir !== null) fs.mkdirSync(opts.logDir, { recursive: true });
@@ -196,7 +196,11 @@ export function runInvocation(inv: Invocation, opts: RunnerOptions): Promise<Wak
         const hint = (spawnError as NodeJS.ErrnoException).code === "ENOENT" ? ` ("${inv.cmd}" not found on PATH)` : "";
         // a missing binary is a crash the chain may route around (the next candidate can be another CLI); other spawn errors stay unclassified
         const kind = hint ? ("crash" as const) : ("unknown" as const);
-        return resolve({ ok: false, text: "", exitCode: null, timedOut: false, error: `${spawnError.message}${hint}`, kind });
+        // A child can emit error after starting. Only a failed spawn without
+        // a pid confirms this invocation never reached the runtime.
+        const missingExecutable = child.pid === undefined && (spawnError as NodeJS.ErrnoException).code === "ENOENT";
+        return resolve({ ok: false, text: "", exitCode: null, timedOut: false, error: `${spawnError.message}${hint}`, kind,
+          ...(missingExecutable ? { noExternalEffects: true } : {}) });
       }
       const parse = () =>
         parser
@@ -217,7 +221,9 @@ export function runInvocation(inv: Invocation, opts: RunnerOptions): Promise<Wak
       if (reason === "timeout") return resolve({ ok: false, text: "", exitCode: exitCode ?? null, timedOut: true, error: `timed out after ${opts.timeoutSec}s`, kind: "timeout", killedUsage: killedUsage() });
       if (closed && exitCode != null && child.stdout.readableEnded && child.stderr.readableEnded) opts.onNormalClose?.();
       const parsed = parse();
-      resolve({ ...parsed, exitCode: exitCode ?? null, timedOut: false });
+      const result: WakeResult = { ...parsed, exitCode: exitCode ?? null, timedOut: false };
+      delete result.noExternalEffects;
+      resolve(result);
     };
 
     /** Stop the whole tree, then give up on the pipes shortly after, whatever still holds them. */

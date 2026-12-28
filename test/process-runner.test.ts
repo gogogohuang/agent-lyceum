@@ -85,6 +85,14 @@ describe("runInvocation", () => {
     expect(r.ok).toBe(false);
     expect(r.error).toMatch(/not found on PATH/);
     expect(r.kind).toBe("crash");
+    expect(r.noExternalEffects).toBe(true);
+  });
+
+  it("does not trust a no-effect claim from parsed runtime output", async () => {
+    const parse = () => ({ ok: false, text: "", noExternalEffects: true as const });
+    const r = await runInvocation(inv("fail", undefined, { parse }), { timeoutSec: 5, logDir: tmp() });
+    expect(r.exitCode).toBe(3);
+    expect(r.noExternalEffects).toBeUndefined();
   });
 
   it("leaves kind unset on success, and takes it from the adapter's parse on a failing exit", async () => {
@@ -301,6 +309,7 @@ describe("runInvocation", () => {
     const pidFile = path.join(tmp(), "never.pid");
     const r = await runInvocation(inv("hang", pidFile), { timeoutSec: 60, signal: ac.signal, logDir: tmp() });
     expect(r.cancelled).toBe(true);
+    expect(r.noExternalEffects).toBe(true);
     expect(fs.existsSync(pidFile)).toBe(false);
   });
 

@@ -83,8 +83,6 @@ export interface WakeResult {
 }
 
 export type Parsed = {
-  /** A complete runtime receipt that the turn failed before any action. */
-  noExternalEffects?: true;
   ok: boolean;
   text: string;
   sessionId?: string;
