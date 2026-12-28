@@ -1,3 +1,4 @@
+import { pauseRequested } from "./run-pause.js";
 import { quotaReviewAction } from "./review-quota.js";
 import { sessionHistory } from "./session-history.js";
 import { wokenDispatches, type SessionHandoff, type WakeException } from "./session-continuity.js";
@@ -104,6 +105,7 @@ function alive(pid: number | undefined): boolean {
 const OUTCOME_ZH = { completed: "完成", partial: "部分完成", blocked: "受阻", failed: "失敗", waiting: "等待回答", cancelled: "已取消" } as const;
 
 export function runStateLabel(s: Pick<RunState, "outcome" | "end_reason" | "needs_human_review"> & { pid?: number; review_status?: SoloReviewStatus }, live = alive(s.pid)): string {
+  if (s.end_reason === "paused") return "已暫停";
   if (s.end_reason === "waiting") return "等待回答";
   if (s.review_status) return s.review_status === "passed" ? "已完成" : "待審查";
   if (s.end_reason) {
@@ -207,6 +209,7 @@ export interface RunReport {
   /** running: its dispatcher is alive; interrupted: it died mid-run; ended: it stopped (see end_reason). */
   state: "running" | "interrupted" | "ended" | "waiting";
   live: boolean;
+  pause_requested?: boolean;
   end_reason?: EndReason;
   outcome?: RunOutcome;
   /** False for runs that ended before outcomes were recorded: `outcome` is then only a cautious reading. */
@@ -377,6 +380,7 @@ export function buildRunReport(run: { dir: string; state: RunState }, project?: 
     dir: run.dir,
     state: s.end_reason === "waiting" ? "waiting" : s.end_reason ? "ended" : live ? "running" : "interrupted",
     live,
+    ...(live && pauseRequested(run.dir, s) ? { pause_requested: true } : {}),
     end_reason: s.end_reason,
     outcome: o?.outcome,
     outcome_verified: o?.verified ?? false,
@@ -673,6 +677,7 @@ function describeRun(s: RunReport, now: number, c: Paint, limit = Infinity): str
   const lines = [
     `${c.bold("執行 " + runLabel(s))}  [${stateColor(c, reportLabel(s))}]  輪次 ${roundsText(s)}  輸出 tokens ${tokens(s.output_tokens)}${cacheText(s.cache_read_tokens, s.cache_write_tokens) ? `  ${cacheText(s.cache_read_tokens, s.cache_write_tokens)}` : ""}`,
     `  任務：${taskText(s)}`,
+    ...(s.pause_requested ? ["  已要求暫停，等待安全點"] : []),
     ...deliveryLines(s, "  "),
   ];
   const steps = stepsLine(s.steps, c);

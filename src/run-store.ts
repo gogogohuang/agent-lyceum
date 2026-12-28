@@ -31,7 +31,7 @@ export function assertSupportedVersion(version: number | undefined, supported: n
   }
 }
 
-export type EndReason = "done" | "idle" | "max_rounds" | "lead_failed" | "agent_failed" | "cancelled" | "waiting" | "wake_limit";
+export type EndReason = "done" | "idle" | "max_rounds" | "lead_failed" | "agent_failed" | "cancelled" | "waiting" | "paused" | "wake_limit";
 export type MailLayout = "run" | "legacy";
 
 export interface WakeTopic {
@@ -248,6 +248,8 @@ export interface RunState {
   last_wake: Record<string, { at: string; ok: boolean; error?: string; runtime?: Runtime; model?: string; tier?: Tier }>;
   /** Process running this dispatcher, so a monitor can tell "running" from "interrupted". */
   pid: number;
+  /** Changes on every dispatch, including resumes within the same process. */
+  pause_epoch?: string;
   /** One line describing the run's task. */
   task_summary: string;
   /** Agents being woken right now and what they were asked to handle. */
@@ -346,7 +348,7 @@ const WireState = z
     ended_at: z.string().optional(),
     rounds: nonNeg.optional(),
     max_rounds: nonNeg.optional(),
-    end_reason: z.enum(["done", "idle", "max_rounds", "lead_failed", "agent_failed", "cancelled", "waiting", "wake_limit"]).optional(),
+    end_reason: z.enum(["done", "idle", "max_rounds", "lead_failed", "agent_failed", "cancelled", "waiting", "paused", "wake_limit"]).optional(),
     outcome: z.enum(["completed", "partial", "blocked", "failed", "waiting", "cancelled"]).optional(),
     outcome_note: z.string().optional(),
     verification: z.string().optional(),
@@ -374,6 +376,7 @@ const WireState = z
     cache_read_tokens: nonNeg.optional(),
     cache_write_tokens: nonNeg.optional(),
     last_wake: z.record(z.string(), z.any()).optional(),
+    pause_epoch: z.string().regex(/^[a-f0-9]{32}$/).optional(),
     pid: z.number().optional(),
     task_summary: z.string().optional(),
     active: z.record(z.string(), z.any()).optional(),

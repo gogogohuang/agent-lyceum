@@ -1,6 +1,8 @@
 import { askChoice, readChoice, saveChoice, type InstanceChoice } from "./instance-choice.js";
 import { captureRunModels } from "./recovery-models.js";
-import { mayActExternally, needsReconciliation, recordScope } from "./wake-effects.js";
+import { randomUUID } from "node:crypto";
+import { pauseRequested } from "./run-pause.js";
+import { replayWarning, mayActExternally, needsReconciliation, recordScope } from "./wake-effects.js";
 import { pendingInvocationCleanup } from "./adapters/temporary-lifecycle.js";
 import { semanticSkills } from "./semantic-session.js";
 import {openIntent,type IntentSession} from "./intent-session.js";
@@ -649,6 +651,7 @@ export class RunSession {
       state.schema_version = 6;
       state.verify_done = this.evidence.marker;
     }
+    state.pause_epoch = randomUUID().replaceAll("-", "");
     const saveState = () => saveRunState(runDir, state);
 
     // Concurrent runs: the repo's instruction files the run can touch are the lead worktree's copies; your own tree is never watched (or restored).
@@ -1212,7 +1215,7 @@ export class RunSession {
     // Preserve unread input when a crash left no trustworthy completion receipt.
     for (const [attempt, { claim: pending, timeout }] of this.unresolvedEffects) {
       if (pending.agent !== agent.name || !unread.some(m => pending.message_ids.includes(m.meta.id))) continue;
-      const error = "Cannot safely replay " + attempt + ": reconcile the " + (timeout ? "timed-out" : "interrupted") + " operation against its external receipt first.";
+      const error = replayWarning(attempt, timeout);
       log("recovery_blocked", { agent: agent.name, attempt, reason: timeout ? "timeout_unconfirmed" : "external_unconfirmed" });
       return { ok: false, error, attempts: 0 };
     }
@@ -1663,7 +1666,7 @@ export class RunSession {
       !r.ok && (r.timedOut || r.kind === "timeout") && r.noExternalEffects !== true;
     let blockedAttempt: string | undefined;
     const outcome = await runWithFallback<WakeResult>({
-      mayRetry: result => !blockedAttempt && !unresolvedTimeout(result),
+      mayRetry: result => !blockedAttempt && !unresolvedTimeout(result) && !pauseRequested(runDir, state),
       candidates,
       deferred,
       legacy: !chain,
@@ -1673,6 +1676,7 @@ export class RunSession {
       signal: opts.signal,
       sleep: opts.sleep,
       beforeAttempt: (_c, ctx) => {
+        if (pauseRequested(runDir, state)) return "stop";
         // A cancel that came during the previous call: no new model is tried (without a chain the call still goes ahead, as before).
         if (chain && ctx.attempt > 0 && opts.signal?.aborted) {
           stoppedByCancel = true;
@@ -1946,6 +1950,9 @@ export class RunSession {
           log,
         });
         const timedInvoke: Invoker = async (input) => {
+          if (pauseRequested(runDir, state)) {
+            return { ok: false, cancelled: true, timedOut: false, exitCode: null, text: "", error: "paused before invocation" };
+          }
           external = mayActExternally(input, invoke === realInvoker);
           recordScope(runDir, att, external ? "unconfirmed" : "local");
           const t0 = wakeMetricsNow(attemptFailures);
@@ -1990,13 +1997,14 @@ export class RunSession {
           timedOut: false,
           error: e.message,
         }));
-        // Only successful members reach integrateMember, which checks both
-        // dirty and committed paths before applying anything, including on recovery.
-        if (!isolatedMember) inspect();
-        const result = observedExternal ? { ...response, noExternalEffects: undefined } : response;
+        // Persist the disposition before Intent can reject the workspace.
+        const unsafe = observedExternal || (external && (response.timedOut || response.kind === "timeout"));
+        const result = unsafe ? { ...response, noExternalEffects: undefined } : response;
         if (result.noExternalEffects === true) recordScope(runDir, att, "no-external-effects");
         if (external && !result.ok && result.noExternalEffects !== true) blockedAttempt = att.id;
         if (unresolvedTimeout(result)) markTimeoutPending(runDir, att);
+        // Successful isolated members are checked in integrateMember, including on recovery.
+        if (!isolatedMember) inspect();
         if (state.recovery) {
           if (evidenceFailure) throw evidenceFailure;
           const notes = importNotes(runDir, agent.memory.task!, cwd, loc);
@@ -2199,7 +2207,7 @@ export class RunSession {
         say(`  ${agent.name} failed: ${result.error ?? "unknown error"}`);
         if (blockedAttempt || unresolvedTimeout(result)) {
           const timeout = unresolvedTimeout(result);
-          const error = "Cannot safely replay " + att.id + ": reconcile the " + (timeout ? "timed-out" : "interrupted") + " operation against its external receipt first.";
+          const error = replayWarning(att.id, timeout);
           log("recovery_blocked", { agent: agent.name, attempt: att.id, reason: timeout ? "timeout_unconfirmed" : "external_unconfirmed" });
           this.note(error);
           return { ...result, error };
@@ -2231,6 +2239,10 @@ export class RunSession {
       this.unresolvedEffects.set(blockedAttempt, { claim, timeout: !!result && unresolvedTimeout(result) });
     }
     claims.delete(agent.name);
+    // Leave safe failed mail unread. In particular, do not schedule a quota resume.
+    if (!blockedAttempt && !result?.cancelled && (!result || !unresolvedTimeout(result)) && pauseRequested(runDir, state)) {
+      return { ok: false, cancelled: true };
+    }
     if (outcome.stopped === "beforeAttempt" && !stoppedByCancel) return { ok: false, cancelled: true };
     if (result?.cancelled || outcome.stopped) {
       say(`  ${agent.name} stopped (cancelled)`);
@@ -3161,7 +3173,7 @@ export class RunSession {
         // disposition before any write, even if its claim can no longer be read.
         if (!mustReconcile(prior.status === "started" ? { ...prior, status: "failed" } : prior)) return;
         log("recovery_blocked", { agent: prior.agent, attempt: prior.id, reason: "external_unconfirmed" });
-        throw new Error("Cannot safely replay " + prior.id + ": reconcile the interrupted operation against its external receipt first.");
+        throw new Error(replayWarning(prior.id, !!prior.timeout_pending));
       },
     });
     for (const prior of listAttempts(runDir)) {
@@ -3264,6 +3276,10 @@ export class RunSession {
         });
         pending = this.pendingAgents();
       }
+      if (pauseRequested(runDir, state)) {
+        this.endReason = "paused";
+        break;
+      }
       if (pending.length === 0) {
         const stalled = await this.stallHeld();
         if (opts.signal?.aborted) {
@@ -3346,6 +3362,7 @@ export class RunSession {
     const endReason = must(this.endReason, "end reason");
     let { outcome, note: outcomeNote } = endOutcome(endReason, endReason === "done" ? { outcome: this.doneOutcome ?? "partial", note: this.doneNote } : undefined, this.failure, this.overLimit);
     state.end_reason = endReason;
+    delete state.pause_epoch;
     state.outcome = outcome;
     state.outcome_note = outcomeNote;
     state.verification = this.doneVerification;

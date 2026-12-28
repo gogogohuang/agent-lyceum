@@ -102,3 +102,77 @@ it("holds contradictory tool evidence even if a custom runtime claimed a safe re
   expect((await resume(invoke)).failure?.error).toMatch(/reconcile/);
   expect(calls).toBe(1);
 });
+
+it("pauses after publication and resumes only the next message", async () => {
+  const { start, resume, runDir } = setup();
+  const { spawnSync } = await import("node:child_process");
+  function cli(...args: string[]) {
+    const r = spawnSync(process.execPath, ["--import", "tsx", "src/cli.ts", "--home", env.home,
+      ...args, "-p", "demo", "--json"], { encoding: "utf8" });
+    expect(r.status, r.stderr).toBe(0);
+    return JSON.parse(r.stdout);
+  }
+  const first = await start(async () => {
+    for (let n = 0; n < 2; n++) expect(cli("pause", "run-effects").status).toBe("pause_requested");
+    expect(JSON.stringify(cli("status", "--task-id", "run-effects"))).toContain('"pause_requested":true');
+    return success;
+  });
+  expect(first.endReason).toBe("paused");
+  expect(loadRunState(runDir).end_reason).toBe("paused");
+  expect(listAttempts(runDir)).toHaveLength(1);
+  expect(cli("pause", "run-effects").status).toBe("paused");
+  expect((await resume(async i => {
+    expect(i.userPrompt).toContain("No done message sent");
+    return done(i);
+  })).endReason).toBe("done");
+  expect(listAttempts(runDir)).toHaveLength(2);
+}, 30000);
+
+it("keeps completion when a pause races the final report", async () => {
+  const { start, runDir } = setup();
+  const { requestPause } = await import("../src/run-pause.js");
+  let active!: ReturnType<typeof loadRunState>;
+  expect((await start(async i => {
+    active = loadRunState(runDir);
+    requestPause(runDir, active);
+    return done(i);
+  })).endReason).toBe("done");
+  expect(loadRunState(runDir)).not.toHaveProperty("pause_epoch");
+  expect(requestPause(runDir, active)).toBe("done");
+  expect(requestPause(runDir, loadRunState(runDir))).toBe("done");
+});
+
+it("pauses before retrying a failed call with a trusted receipt", async () => {
+  const { start, resume, runDir } = setup();
+  const { requestPause } = await import("../src/run-pause.js");
+  const result = await start(async () => {
+    requestPause(runDir, loadRunState(runDir));
+    return { ...failure, noExternalEffects: true };
+  });
+  expect(result.endReason).toBe("paused");
+  expect(listAttempts(runDir)).toHaveLength(1);
+  expect((await resume(done)).endReason).toBe("done");
+});
+
+it("rejects a delayed duplicate pause from the previous execution of the same run", async () => {
+  const { start, resume, runDir } = setup();
+  const { requestPause, pauseRequested } = await import("../src/run-pause.js");
+  let previous!: ReturnType<typeof loadRunState>;
+  const first = await start(async () => {
+    previous = loadRunState(runDir);
+    requestPause(runDir, previous);
+    return success;
+  });
+  expect(first.endReason).toBe("paused");
+
+  const resumed = await resume(async input => {
+    const current = loadRunState(runDir);
+    expect(current.run_id).toBe(previous.run_id);
+    expect(current.pause_epoch).not.toBe(previous.pause_epoch);
+    expect(() => requestPause(runDir, previous)).toThrow(/Run changed/);
+    expect(pauseRequested(runDir, current)).toBe(false);
+    return done(input);
+  });
+  expect(resumed.endReason).toBe("done");
+  expect(listAttempts(runDir)).toHaveLength(2);
+});

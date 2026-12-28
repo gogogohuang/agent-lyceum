@@ -459,14 +459,14 @@ describe("a completed done is verified by the dispatcher", () => {
     expect(fs.existsSync(marker)).toBe(false);
   });
 
-  it("a timeout is a failure the lead is told about", async () => {
+  it.each(["slow", "test"])("a timeout is a failure the lead is told about (%s)", async (name) => {
     env = makeEnv();
-    withVerify([{ name: "slow", run: "sleep 60", timeout_sec: 1 }], 0);
+    withVerify([{ name, run: "sleep 60", timeout_sec: 1 }], 0);
     const { project, runDir, task } = start();
     const s = await runTeam({ project, task, runDir, log: () => {}, invoker: leadDones({ n: 0 }), verifyTiming: FAST });
     expect(s.outcome).toBe("partial");
     expect(s.outcomeNote).toContain("timed out after 1s");
-    expect(loadRunState(runDir).verify![0]!.commands[0]).toMatchObject({ name: "slow", timed_out: true });
+    expect(loadRunState(runDir).verify![0]!.commands[0]).toMatchObject({ name, timed_out: true });
   });
 
   it("an unknown command is a readable failure", async () => {
