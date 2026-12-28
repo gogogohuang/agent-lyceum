@@ -23,6 +23,12 @@ export function SoloView({ run, now, historical }: { historical?: boolean; run: 
             <p className={cn("mt-1 font-semibold", pending || run.review_status === "pending" ? "text-warn" : (run.review === "pass" || run.review_status === "passed") && "text-signal")}>
               {historical ? "通過（歷史紀錄）" : run.review ? reviewLabels[run.review] : run.review_status ? (run.review_status === "passed" ? "通過" : "待審查") : "尚無紀錄"}
             </p>
+            {!historical && run.review_recovery && (
+              <p className="mt-1 text-warn">
+                {run.review_recovery === "reconcile" ? "核對既有判定，勿重送" : run.review_failure === "auth" ? "恢復審查登入後重試" : "額度恢復後重試"}
+                <br />取得同意後執行 <code>launch.mjs resume --run {run.run_id} --confirm-recover</code>，不附任務，再確認交付條件。
+              </p>
+            )}
           </div>
         </div>
         <dl className="grid grid-cols-2 gap-4 border-t border-line p-4 sm:p-5 xl:grid-cols-4">

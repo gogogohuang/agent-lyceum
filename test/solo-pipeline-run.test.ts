@@ -1,3 +1,7 @@
+import { createRunLog } from "../src/run-log.js";
+import { spawnSync } from "node:child_process";
+import { buildRunReport } from "../src/status.js";
+import { reviewRecovery } from "../src/review-quota.js";
 import { submitReview, type SubmitOptions } from "../src/review-submit.js";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
@@ -6,7 +10,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { appendEntry, type LedgerEntry } from "../src/review-ledger.js";
 import { loadRunState } from "../src/run-store.js";
 import { readStoredReply, runPipelineReview } from "../src/solo-pipeline-run.js";
-import { evidenceReply, makeReviewFixture, type ReviewFixture } from "./review-fixture.js";
+import { FAIL, evidenceReply, makeReviewFixture, type ReviewFixture } from "./review-fixture.js";
 
 let fx: ReviewFixture;
 afterEach(() => fx?.env.cleanup());
@@ -219,7 +223,7 @@ describe("readStoredReply", () => {
 });
 
 describe("quota recovery with the original Solo reviewer", () => {
-  const blocked = () => {
+  const blocked = (cause = "rate_limit") => {
     const f = makeReviewFixture();
     fx = f;
     f.setState(s => {
@@ -233,12 +237,92 @@ describe("quota recovery with the original Solo reviewer", () => {
     const record = (event: string, data: Record<string, unknown>) =>
       fs.appendFileSync(log, JSON.stringify({ event, ...data }) + "\n");
     record("stage-end", { stage: "pipeline", rounds: 0, review: "skipped", needs_human_review: true,
-      reason: "call-failed: The review call failed: claude failed (rate_limit, exit 1). Nothing was recorded; submit again." });
+      reason: `call-failed: The review call failed: claude failed (${cause}, exit 1). Nothing was recorded; submit again.` });
     return { ...common(f), record, followup: async (): Promise<never> => { throw Error("unexpected rework"); } };
   };
-  it("gates the first approval against live facts instead of the previous quota rejection", async () => {
-    const d = blocked();
+  it("directs CLI submission to the same run and withdraws recovery after scope drift", () => {
+    const d = blocked("auth");
+    fs.appendFileSync(path.join(fx.env.config, "projects", "demo", "project.yaml"), "solo:\n  pipeline: { enabled: true, reviewer: fe-member }\n");
+    const cli = (...args: string[]) => spawnSync(process.execPath, ["--import", "tsx", "src/cli.ts", "--home", d.home, ...args, "-p", d.project], { encoding: "utf8" });
+    const refused = cli("review", "submit", d.implRunId, "--reviewer", "missing-reviewer");
+    expect(refused.status).toBe(1);
+    expect(refused.stderr).toContain("resume " + d.implRunId);
+    const status = () => {
+      const r = cli("status", "--task-id", d.implRunId, "--json");
+      expect(r.status, r.stderr).toBe(0);
+      return JSON.parse(r.stdout).run;
+    };
+    expect(status()).toMatchObject({ review_failure: "auth", review_recovery: "retry" });
+    fs.appendFileSync(path.join(fx.runDir, "task.md"), "New scope");
+    expect(status()).not.toHaveProperty("review_retryable");
+  });
+
+  it("recovers a provider auth failure through submit and rejects duplicate approval", async () => {
+    fx = makeReviewFixture();
+    fx.setState(s => { s.outcome = "completed"; });
+    const d = {
+      ...common(fx),
+      record: createRunLog(path.join(fx.runDir, "log.jsonl"), 0),
+      followup: async (): Promise<never> => { throw Error("unexpected rework"); },
+    };
+    const failed = await runPipelineReview({ ...d, submit: o => submitReview({
+      ...o, say: () => {}, invoker: async () => FAIL("codex failed (auth, exit 1)", { kind: "auth" }),
+    }) });
+    expect(failed).toMatchObject({ rounds: 0, review: "skipped" });
+    expect(reviewRecovery(loadRunState(d.runDir), d.runDir)).toMatchObject({ cause: "auth", attempts: 0 });
+    const retry = { ...d, submit: reviewing(fx, ["pass"]) };
+    await expect(runPipelineReview(retry)).resolves.toMatchObject({ review: "pass", rounds: 1 });
+    await expect(runPipelineReview(retry)).rejects.toThrow(/eligible/);
+    expect(fs.readFileSync(fx.ledger, "utf8").trim().split("\n")).toHaveLength(1);
+  });
+
+  it.each([false, true])("never resubmits after interruption at ledger append (stage completed: %s)", async finished => {
+    const d = blocked("auth");
+    const head = fx.head;
+    d.record("stage-start", { stage: "review", round: 1, head });
+    const approval = await reviewing(fx, ["pass"])({ ...d, structured: true });
+    if (!approval.ok) throw Error(approval.detail);
+    if (finished) d.record("stage-end", { stage: "review", round: 1, head, ok: true });
+    const ledger = fs.readFileSync(fx.ledger, "utf8");
+    const resume = runPipelineReview({ ...d, submit: async () => { throw Error("duplicate review"); } });
+    if (finished) await expect(resume).resolves.toMatchObject({ review: "pass", rounds: 1 });
+    else await expect(resume).rejects.toThrow(/eligible/);
+    expect(fs.readFileSync(fx.ledger, "utf8")).toBe(ledger);
+  });
+
+  it("limits repeated runtime failures separately from verdicts and binds retries", async () => {
+    const d = blocked("auth");
+    const submit = refused("call-failed", "The review call failed: claude failed (auth, exit 1). Nothing was recorded; submit again.");
+    await runPipelineReview({ ...d, submit });
+    const state = loadRunState(d.runDir);
+    expect(reviewRecovery(state, d.runDir, d.reviewer)).toMatchObject({ cause: "auth", attempts: 1 });
+    expect(reviewRecovery(state, d.runDir, "other")).toBeUndefined();
+    expect(reviewRecovery({ ...state, verify: [] }, d.runDir)).toBeUndefined();
+    await runPipelineReview({ ...d, submit });
+    expect(loadRunState(d.runDir).review_rounds).toBe(0);
+    await expect(runPipelineReview({ ...d, submit })).rejects.toThrow(/eligible/);
+  });
+
+  it("stops at changes requested without reopening implementation", async () => {
+    const d = blocked("auth");
+    const result = await runPipelineReview({ ...d, submit: reviewing(fx, ["changes_requested"]) });
+    expect(result).toMatchObject({ rounds: 1, needsHumanReview: true, reason: "changes-requested" });
+  });
+
+  it.each(["auth", "rate_limit"])("gates the first approval against live facts after %s", async cause => {
+    const d = blocked(cause);
+    const before = loadRunState(d.runDir);
+    const project = fx.env.project();
+    const report = buildRunReport({ dir: d.runDir, state: before }, { ...project, pipeline: { ...project.pipeline, enabled: true, reviewer: d.reviewer } });
+    expect(report).toMatchObject({ review_failure: cause, review_recovery: "retry", delivery: { state: "blocked", reason: cause === "auth" ? "review_auth" : "review_quota" } });
     const result = await runPipelineReview({ ...d, submit: reviewing(fx, ["pass"]) });
+    const after = loadRunState(d.runDir);
+    expect(after.run_id).toBe(before.run_id);
+    expect(after.verify).toEqual(before.verify);
+    expect(after.result_branch).toEqual(before.result_branch);
+    expect(after.deliveries).toEqual(before.deliveries);
+    expect(after.wakes).toEqual(before.wakes);
+    expect(buildRunReport({ dir: d.runDir, state: after }, project).delivery?.state).toBe("deliverable");
     expect(result).toMatchObject({ review: "pass", rounds: 1, needsHumanReview: false });
     expect(loadRunState(d.runDir).review).toBe("pass");
   });

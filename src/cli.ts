@@ -40,7 +40,7 @@ import { exitCodeForOutcome, RUNTIMES, type Runtime } from "./schema.js";
 import { absPath, assertName, NAME_RE, PathUsageError, projectPaths, resolveHome } from "./paths.js";
 import { applySimplePreset, detectEnvironment, planSimplePreset, type SimpleOptions } from "./simple-preset.js";
 import { removeProject } from "./scaffold.js";
-import { buildRunReport, buildStatusReport, buildTaskListReport, formatMonitor, formatRunDetail, formatStatusWithLog, formatTaskList, latestUnfinishedRun, listRuns, reopenCandidates, retryableQuotaReview, runIsAlive } from "./status.js";
+import { buildRunReport, buildStatusReport, buildTaskListReport, formatMonitor, formatRunDetail, formatStatusWithLog, formatTaskList, latestUnfinishedRun, listRuns, reopenCandidates, eligibleReviewRecovery, runIsAlive } from "./status.js";
 import { lintTaskContent, prepareTask, readTaskFile, taskMessageBody } from "./task.js";
 import { DETACHED_DIR, launchDetached, refusal, reserveRunName, takeDetachChild, type DetachChild, type FailInfo } from "./detach.js";
 import { callAgent, callProject, callsDir, resolveCallAgent } from "./call.js";
@@ -448,9 +448,9 @@ async function driveRun(pr: ResolvedProject, runDir: string, first: RunSummary, 
   return reportRun(summary, runDir);
 }
 
-/** A finished solo run whose pipeline review is pending or quota-rejected before the first verdict, in a project that has the pipeline on. */
+/** A finished solo run whose pipeline review is pending or runtime-rejected before the first verdict, in a project that has the pipeline on. */
 function pipelineReviewPending(pr: ResolvedProject, state: RunState, dir: string): boolean {
-  return state.workflow?.name !== "investigate" && pr.pipeline.enabled && !!pr.pipeline.reviewer && state.solo_agent !== undefined && (state.review === undefined || retryableQuotaReview(state, dir)) && outcomeOf(state)?.outcome === "completed";
+  return state.workflow?.name !== "investigate" && pr.pipeline.enabled && !!pr.pipeline.reviewer && state.solo_agent !== undefined && (state.review === undefined || !!eligibleReviewRecovery(pr, state, dir)) && outcomeOf(state)?.outcome === "completed";
 }
 
 /**
@@ -473,6 +473,7 @@ async function reviewSoloRun(pr: ResolvedProject, runDir: string, first: RunSumm
     const state = loadRunState(runDir);
     if (state.end_reason !== "done" || !pipelineReviewPending(pr, state, runDir)) return first;
     detachChild?.started(first.runId); // a resume that only has the review left to do
+    if (state.review) console.log("Recovering independent review only. No implementation or verification rerun.");
     console.log(`\nReviewing the delivery with ${reviewer} (up to ${pr.pipeline.maxReviewRounds} rounds)...`);
     const result = await runPipelineReview({
       home: home(),
@@ -1336,6 +1337,11 @@ review
     try {
       const pr = loadProject(opts.project);
       const implRunId = runIdFor(pr, runQuery);
+      const prior = listRuns(pr, Infinity).find(r => r.state.run_id === implRunId);
+      if (prior?.state.solo_agent && pr.pipeline.enabled && (prior.state.review_reason === "call-failed" || prior.state.review === "pass" || (prior.state.review_rounds ?? 0) > 0)) {
+        if (pipelineReviewPending(pr, prior.state, prior.dir)) fail(`Recover the independent review with consent: agent-lyceum resume ${implRunId} -p ${pr.name} without follow-up text.`);
+        fail("This Solo pipeline has already ended its review. Check the gate and seek human review.");
+      }
       const cancel = cancelOnSignals();
       let r: Awaited<ReturnType<typeof submitReview>>;
       try {
@@ -1373,7 +1379,9 @@ review
       else if (res.ok) console.log(`ok: run ${implRunId} head ${res.entry.head} passed review ${res.entry.review_id} (reviewer runtime ${res.entry.reviewer_runtime})`);
       else {
         console.log(`reject ${res.reason}: ${res.detail}`);
-        if (REVIEW_NEXT[res.reason]) console.error(`Next: ${REVIEW_NEXT[res.reason]}`);
+        if (c.state?.review && pipelineReviewPending(pr, c.state, c.runDir)) {
+          console.error(`With consent after restoring runtime access: agent-lyceum resume ${implRunId} -p ${pr.name} without follow-up text. Recheck the gate.`);
+        } else if (REVIEW_NEXT[res.reason]) console.error(`Next: ${REVIEW_NEXT[res.reason]}`);
       }
       process.exit(res.ok ? 0 : 1);
     } catch (e) {

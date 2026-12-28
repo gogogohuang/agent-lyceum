@@ -1,4 +1,4 @@
-import { quotaReviewAction } from "./review-quota.js";
+import { quotaReviewAction, reviewBinding, reviewRecovery } from "./review-quota.js";
 import { realpathSync } from "node:fs";
 import { readSnapshot } from "./solo-evidence-finalize.js";
 import { reportReview } from "./solo-evidence-proof.js";
@@ -51,7 +51,10 @@ export async function runPipelineReview(d: PipelineRunDeps): Promise<LoopResult>
     const snapshot = readSnapshot(realpathSync(d.runDir), marker);
     return { snapshot, id: marker.snapshotId };
   }
-  const action = quotaReviewAction(loadRunState(d.runDir), d.runDir);
+  const initial = loadRunState(d.runDir);
+  const recovery = reviewRecovery(initial, d.runDir, d.reviewer);
+  const action = recovery?.action;
+  if (initial.review && !action) throw new Error("Review recovery is not eligible");
   const currentEntries = () => {
     const state = loadRunState(d.runDir);
     const ledger = readLedger(ledgerPath(d.home, d.project));
@@ -72,6 +75,7 @@ export async function runPipelineReview(d: PipelineRunDeps): Promise<LoopResult>
     ? { review: "pass", rounds: 1, needsHumanReview: false }
     : await driveReviewLoop({
     implRunId: d.implRunId,
+    reviewOnly: !!action,
     maxRounds: Math.min(2, d.maxRounds),
     readHead: () => loadRunState(d.runDir).result_branch?.head,
     reportContent: () => {
@@ -115,8 +119,8 @@ export async function runPipelineReview(d: PipelineRunDeps): Promise<LoopResult>
   });
   const state = loadRunState(d.runDir);
   if (state.solo_agent && result.review === "pass") {
-    const id = action && quotaReviewAction(state, d.runDir) === "reconcile" ? recordedPass() : undefined;
-    if (action === "reconcile" && !id) throw new Error("Review recovery evidence changed");
+    const id = action && quotaReviewAction(state, d.runDir, d.reviewer) === "reconcile" ? recordedPass() : undefined;
+    if (action && !id) throw new Error("Review recovery evidence changed");
     const gate = gateWithFacts(collectFacts(d, id));
     if (!gate.ok) result = { ...result, review: "skipped", needsHumanReview: true, reason: `${gate.reason}: ${gate.detail}` };
   }
@@ -132,6 +136,9 @@ export async function runPipelineReview(d: PipelineRunDeps): Promise<LoopResult>
     verdict: result.review, reason: state.review_reason, next: result.needsHumanReview ? "human-review" : "delivery-gate",
   });
   saveRunState(d.runDir, state);
-  stageLogger(d.record).end("pipeline", { review: result.review, rounds: result.rounds, needs_human_review: result.needsHumanReview, ...(result.reason ? { reason: result.reason } : {}) });
+  const retry = state.review_reason === "call-failed" && !result.rounds
+    ? { binding: reviewBinding(initial), reviewer: d.reviewer, runtimeRetries: recovery ? recovery.attempts + 1 : 0 }
+    : {};
+  stageLogger(d.record).end("pipeline", { ...retry, review: result.review, rounds: result.rounds, needs_human_review: result.needsHumanReview, ...(result.reason ? { reason: result.reason } : {}) });
   return result;
 }

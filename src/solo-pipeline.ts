@@ -29,6 +29,7 @@ export function nextReviewStep(entries: readonly LedgerView[], o: { implRunId: s
 
 export interface LoopDeps {
   implRunId: string;
+  reviewOnly?: boolean;
   maxRounds: number;
   /** The run's result branch head now; undefined when nothing is committed. */
   readHead(): string | undefined;
@@ -65,6 +66,7 @@ export async function driveReviewLoop(d: LoopDeps): Promise<LoopResult> {
     const next = nextReviewStep(ledger, { implRunId: d.implRunId, head, content, maxRounds: d.maxRounds });
     if (next.step === "finish") return { review: next.review, needsHumanReview: next.review !== "pass", rounds };
     if (next.step === "review") {
+      if (d.reviewOnly && rounds) return skipped("missing-ledger");
       stage.start("review", { head, round: rounds + 1 });
       const r = await d.submit();
       if (!r.ok) {
@@ -75,6 +77,7 @@ export async function driveReviewLoop(d: LoopDeps): Promise<LoopResult> {
       stage.end("review", { head, ok: true, round: rounds });
       continue;
     }
+    if (d.reviewOnly) return skipped("changes-requested");
     // From the stored reply of the latest review of this head, so a restart between review and fix loses nothing (spec 36 D-10).
     const latest = ledger.filter((x) => x.impl_run_id === d.implRunId && x.head === head && x.content === content).at(-1);
     const reply = latest ? d.readReply(latest) : undefined;

@@ -33,6 +33,9 @@ export function reviewPreflight(c: CollectedFacts, run: NonNullable<CollectedFac
   const current = deliveryEntries(c.facts.ledger.entries, run.id, solo?.delivery);
   const { total, changesRequested } = attemptsFor(current, run.id);
   if ((solo ? total : changesRequested) >= (solo?.retryLimit ?? 2)) return no("retry-limit", `Run ${run.id} exhausted the review budget (${total} reviews, ${changesRequested} asking for changes). Seek human review. ${solo && !solo.delivery ? "Legacy run without delivery boundaries shares one budget." : ""}`);
+  if (solo && c.state?.review_reason === "call-failed" && current.length) {
+    return no("verify-stale", "This delivery already has a review. Reconcile the recorded verdict before proceeding.");
+  }
   let workflow: ReturnType<typeof workflowReview>;
   try {
     workflow = workflowReview(c.runDir, c.state, head, c.projectDir, current);
