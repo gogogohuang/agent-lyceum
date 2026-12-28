@@ -11,6 +11,7 @@ import { runVerify } from "../src/verify.js";
 import { newRunState } from "../src/run-store.js";
 import { planWorkspace, snapshotCommit, prepareAgentWorkspace } from "../src/worktree.js";
 import { TRUSTED } from "../src/schema.js";
+import { suggestVerify } from "../src/doctor.js";
 import { detectEnvironment, planSimplePreset, applySimplePreset } from "../src/simple-preset.js";
 
 let root: string, repo: string, home: string, env: NodeJS.ProcessEnv;
@@ -40,6 +41,23 @@ function commitManifest() {
   execFileSync("git", ["-C",repo,"add","-A"], {env});
   execFileSync("git", ["-C",repo,"-c","user.name=t","-c","user.email=t@example.org","commit","-qm","manifest"], {env});
 }
+
+it.each([
+  [{ "pretype-check": "echo pre", "type-check": "tsc -b", "posttype-check": "echo post", test: "echo ok" }, ["npm run type-check", "npm test"]],
+  [{ typecheck: "tsc", "type-check": "tsc -b", test: "echo ok" }, ["npm run typecheck", "npm test"]],
+  [{ typecheck: " ", "type-check": "tsc -b" }, ["npm run type-check"]],
+  [{ "type-check": "echo no test specified", lint: "", test: "echo ok" }, ["npm test"]],
+])("detects one type check and suggests the same commands in doctor: %j", async (scripts, expected) => {
+  fs.writeFileSync(path.join(repo, "package.json"), JSON.stringify({ scripts }));
+  commitManifest();
+  const { commands } = await detect();
+  expect(commands.map(c => c.run)).toEqual(expected);
+  expect([...suggestVerify(repo)!.matchAll(/run: "([^"]+)"/g)].map(m => m[1])).toEqual(expected);
+  if (scripts["pretype-check"]) {
+    expect(commands[0]).toMatchObject({ name: "type-check", source: "package.json#scripts.type-check",
+      lifecycle: { "pretype-check": "echo pre", "type-check": "tsc -b", "posttype-check": "echo post" } });
+  }
+});
 
 it.each(["demo ", "$USER"])("never registers a sibling for %s",async leaf=>{
   fs.mkdirSync(path.join(root,leaf==="demo "?"demo":process.env.USER || "expanded"));
