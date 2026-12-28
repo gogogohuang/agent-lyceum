@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { resolveCallAgent } from "./call.js";
 import path from "node:path";
 import { readRegularFileNoFollow } from "./fs-util.js";
 import type { RunState } from "./run-store.js";
@@ -9,13 +10,21 @@ export function reviewBinding(s: RunState) {
   ])).digest("hex");
 }
 
-export function quotaReviewAction(s: RunState, dir: string, reviewer?: string) {
-  return reviewRecovery(s, dir, reviewer)?.action;
+export function reviewerSettings(home: string, project: string, reviewer: string) {
+  const agent = resolveCallAgent(home, reviewer, project);
+  const persona = readRegularFileNoFollow(agent.agentMd);
+  if (!persona) throw new Error("Missing reviewer persona");
+  const digest = createHash("sha256").update(JSON.stringify(agent)).update(persona).digest("hex");
+  return { digest, runtime: agent.runtime };
+}
+
+export function quotaReviewAction(s: RunState, dir: string, reviewer?: string, home?: string) {
+  return reviewRecovery(s, dir, reviewer, home)?.action;
 }
 
 // Only explicit provider refusals before the first verdict. Legacy logs lack
 // the binding and counter, so retain live preflight and policy checks.
-export function reviewRecovery(s: RunState, dir: string, reviewer?: string) {
+export function reviewRecovery(s: RunState, dir: string, reviewer?: string, home?: string) {
   if (!s.solo_agent || s.end_reason !== "done" || s.outcome !== "completed" || s.workflow?.name === "investigate" ||
       s.review !== "skipped" || !s.needs_human_review) return;
   const rejected = s.review_reason === "call-failed" && s.review_rounds === 0;
@@ -33,7 +42,16 @@ export function reviewRecovery(s: RunState, dir: string, reviewer?: string) {
       if (cause !== "auth" && cause !== "rate_limit") return;
       const attempts = e.runtimeRetries === undefined ? 0 : e.runtimeRetries;
       if (typeof attempts !== "number" || !Number.isInteger(attempts) || attempts < 0 || attempts >= 2) return;
-      if (e.binding !== undefined || e.runtimeRetries !== undefined || e.reviewer !== undefined) {
+      if (home && reviewer) {
+        const settings = reviewerSettings(home, s.project, reviewer);
+        if (e.reviewerSettings !== undefined) {
+          if (settings.digest !== e.reviewerSettings) return;
+        } else {
+          const provider = settings.runtime === "claude-code" ? "claude" : settings.runtime;
+          if (!e.reason.startsWith(`call-failed: The review call failed: ${provider} failed (`)) return;
+        }
+      }
+      if (e.reviewerSettings !== undefined || e.binding !== undefined || e.runtimeRetries !== undefined || e.reviewer !== undefined) {
         if (e.runtimeRetries === undefined || e.binding !== reviewBinding(s) || (reviewer && e.reviewer !== reviewer)) return;
       } else if (tail.length) {
         const previous = JSON.parse(tail.at(-1)!);

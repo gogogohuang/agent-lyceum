@@ -30,6 +30,7 @@ export interface FixtureOptions {
   teamRun?: boolean;
   /** Project verify commands (default: one). */
   verify?: boolean;
+  verifyCommand?: string;
   crossRuntime?: boolean;
   task?: string;
   /** Global runtime of the reviewer agent fe-member (default codex). */
@@ -49,7 +50,7 @@ export function makeReviewFixture(o: FixtureOptions = {}): ReviewFixture {
   const base = git(env.repo, "rev-parse", "HEAD");
   const verifyYaml = [
     "verify:",
-    o.verify === false ? "  commands: []" : "  commands:\n    - { name: test, run: \"true\" }",
+    o.verify === false ? "  commands: []" : `  commands:\n    - { name: test, run: ${JSON.stringify(o.verifyCommand ?? "true")} }`,
     ...(o.crossRuntime === undefined ? [] : ["  cross_runtime: " + o.crossRuntime]),
   ].join("\n");
   fs.writeFileSync(

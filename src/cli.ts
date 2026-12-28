@@ -1340,6 +1340,7 @@ review
       const prior = listRuns(pr, Infinity).find(r => r.state.run_id === implRunId);
       if (prior?.state.solo_agent && pr.pipeline.enabled && (prior.state.review_reason === "call-failed" || prior.state.review === "pass" || (prior.state.review_rounds ?? 0) > 0)) {
         if (pipelineReviewPending(pr, prior.state, prior.dir)) fail(`Recover the independent review with consent: agent-lyceum resume ${implRunId} -p ${pr.name} without follow-up text.`);
+        if (prior.state.review === "exhausted") fail("This delivery exhausted its review budget. Seek human review.");
         fail("This Solo pipeline has already ended its review. Check the gate and seek human review.");
       }
       const cancel = cancelOnSignals();

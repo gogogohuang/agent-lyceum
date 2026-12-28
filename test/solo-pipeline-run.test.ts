@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { appendEntry, type LedgerEntry } from "../src/review-ledger.js";
 import { loadRunState } from "../src/run-store.js";
 import { readStoredReply, runPipelineReview } from "../src/solo-pipeline-run.js";
-import { FAIL, evidenceReply, makeReviewFixture, type ReviewFixture } from "./review-fixture.js";
+import { FAIL, wake, evidenceReply, makeReviewFixture, type ReviewFixture } from "./review-fixture.js";
 
 let fx: ReviewFixture;
 afterEach(() => fx?.env.cleanup());
@@ -224,7 +224,7 @@ describe("readStoredReply", () => {
 
 describe("quota recovery with the original Solo reviewer", () => {
   const blocked = (cause = "rate_limit") => {
-    const f = makeReviewFixture();
+    const f = makeReviewFixture({ reviewerRuntime: "claude-code", wakes: [wake("lead", { runtime: "codex" })] });
     fx = f;
     f.setState(s => {
       s.outcome = "completed";

@@ -445,7 +445,7 @@ export const awaitsReview = (r: Pick<RunReport, "state" | "review" | "needs_huma
 
 export function eligibleReviewRecovery(project: ResolvedProject, s: RunState, dir: string) {
   if (!project.pipeline.enabled || !project.pipeline.reviewer) return;
-  const candidate = reviewRecovery(s, dir, project.pipeline.reviewer);
+  const candidate = reviewRecovery(s, dir, project.pipeline.reviewer, project.home);
   if (candidate?.action !== "retry") return candidate;
   try {
     const c = collectFacts({ home: project.home, project: project.name, implRunId: s.run_id });
