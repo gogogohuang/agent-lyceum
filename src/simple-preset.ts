@@ -199,13 +199,11 @@ export function planSimplePreset(d: SimpleEnvironment, options: SimpleOptions = 
   });
   const developer = options.developer ?? ready[0] ?? null;
   const second = ready.find(engine => engine !== developer);
-  const reviewer = options.reviewer === "none" || !d.commands.length ? null : second ?? null;
+  let reviewer = options.reviewer === "none" || !d.commands.length ? null : second ?? null;
   const limits: string[] = [];
   if (approval) limits.push("Verification uses a dedicated worktree at approved local commit " + approval.commit + " without fetching origin.");
   else if (d.commit && !d.localOnly) limits.push(uncertainBase);
   else if (!d.commands.length) limits.push("No verification commands detected. Delivery review requires verification.");
-  if (!reviewer) limits.push(options.reviewer === "none" ? "Independent review disabled by request." : "No qualified independent reviewer.");
-  else limits.push("Review uses the other runtime. A passing review is not guaranteed.");
   if (d.commands.length) limits.push("Verify runs project scripts outside the sandbox. Inspect scripts and lifecycle hooks before applying.");
   let prior: Prior | undefined;
   function refusal() {
@@ -219,7 +217,11 @@ export function planSimplePreset(d: SimpleEnvironment, options: SimpleOptions = 
       const match = matchRegistration({ ...d, approval }, name, developer, reviewer, options.managed);
       if (!match) return { code: "ambiguous_project", message: "Already registered as " + d.registered };
       prior = match.prior;
-      if (match.state === "current" && prior) limits.push("Commands changed since registration. The project keeps its previous commands until you approve the new ones with --approve-local-commit <full SHA>, which also pins it to that commit.");
+      if (match.state === "current" && prior) {
+        // Without registered commands there is no registered reviewer either.
+        if (!prior.commands.length) reviewer = null;
+        limits.push("Commands changed since registration. The project keeps its previous commands (" + (prior.commands.map(c => c.run).join(", ") || "none") + ") until you approve the new ones with --approve-local-commit <full SHA>, which also pins it to that commit.");
+      }
       if (match.state === "needsApproval") return { code: "consent_required", message: "Inspect local HEAD and its scripts and hooks before supplying --approve-local-commit <full SHA>." };
     }
     if (!developer || !ready.includes(developer)) return { code: "runtime_missing", message: "Install and sign in to a supported Codex or Claude Code CLI with JSON and resume support." };
@@ -228,6 +230,8 @@ export function planSimplePreset(d: SimpleEnvironment, options: SimpleOptions = 
     return undefined;
   }
   const error = refusal();
+  if (!reviewer) limits.push(options.reviewer === "none" ? "Independent review disabled by request." : "No qualified independent reviewer.");
+  else limits.push("Review uses the other runtime. A passing review is not guaranteed.");
   return { ...d, approval, name, managed, developer, reviewer, limits, accepted: options.acceptRuntimeAccess === true, error, previousApproval: prior?.approval, previousCommands: prior?.commands };
 }
 

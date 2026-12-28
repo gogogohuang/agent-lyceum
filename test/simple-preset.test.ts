@@ -509,6 +509,11 @@ it.each([
   expect(again.previousApproval).toBeUndefined();
   expect(again.previousCommands?.map(c => c.run)).toEqual(old);
   expect(again.limits.join(" ")).toMatch(/keeps its previous commands/);
+  // Report the registered reviewer, not the one the new commands would allow.
+  expect(again.reviewer).toBe(JSON.parse(before).reviewer);
+  expect(again.limits.some(limit => limit.startsWith("Review uses the other runtime"))).toBe(!!again.reviewer);
+  expect(planSimplePreset(await detect(), { ...options, reviewer: "claude-code" }).error?.code)
+    .toBe(old.length ? undefined : "review_unavailable");
   expect(applySimplePreset(again)).toMatchObject({ reused: true });
   expect(fs.readFileSync(config, "utf8")).toBe(before);
   const approveLocalCommit = again.commit!;
