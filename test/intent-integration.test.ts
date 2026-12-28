@@ -1025,3 +1025,31 @@ it("B4 keeps the Solo lead scope check on failed output", async () => {
   ).rejects.toThrow(/outside verified scope/);
   expect(calls).toBe(1);
 });
+
+it.each(["receipt", "unknown", "external", "timeout"])(
+  "preserves %s evidence across Solo Intent rejection",
+  async mode => {
+    const { options, task } = fixture();
+    const agent = options.project.agents["fe-member"]!;
+    agent.runtime = "codex";
+    agent.allowMcp = ["mcp__fixture__deliver"];
+    let draft = "";
+    const invoker: Invoker = async i => {
+      draft = path.join(i.workspace!.dir, "coverage/x.tmp");
+      write(draft, "draft");
+      if (mode === "external") i.observeTool?.({ type: "item.completed", tool: "mcp_tool_call" });
+      return { ok: false, text: "", exitCode: 1, timedOut: mode === "timeout",
+        noExternalEffects: mode === "unknown" ? undefined : true };
+    };
+    await expect(runTeam({ ...options, task, invoker, soloAgent: "fe-member" }))
+      .rejects.toThrow(/outside verified scope/);
+    const { listAttempts } = await import("../src/message-store.js");
+    const safe = mode === "receipt";
+    expect(listAttempts(options.runDir)[0]?.effect_scope).toBe(safe ? "no-external-effects" : "unconfirmed");
+    fs.unlinkSync(draft);
+    const result = await runTeam({ ...options, resume: loadRunState(options.runDir) });
+    if (safe) expect(result.endReason).toBe("done");
+    else expect(result.failure?.error).toMatch(/Missing tool events/);
+    expect(listAttempts(options.runDir)).toHaveLength(safe ? 2 : 1);
+  },
+);

@@ -17,6 +17,11 @@ export function mayActExternally(input: Pick<WakeInput, "agent" | "isolated" | "
   return !!(s?.network.length || s?.unixSockets.length || s?.localBinding || s?.write.length);
 }
 
+export function replayWarning(id: string, timeout: boolean): string {
+  return "Cannot safely replay " + id + ": reconcile the " + (timeout ? "timed-out" : "interrupted") +
+    " operation against its external receipt first. Check the attempt log and provider audit records for writes or pending requests. Unisolated Codex can use host tools. Missing tool events do not prove read-only execution. Keep the run stopped if uncertain.";
+}
+
 type Scope = "not-started" | "local" | "unconfirmed" | "no-external-effects";
 type RecordedAttempt = AttemptRecord & { effect_scope?: Scope };
 

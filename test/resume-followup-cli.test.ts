@@ -8,7 +8,6 @@ import { makeEnv, write, type TestEnv } from "./helpers.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const cli = path.join(here, "..", "src", "cli.ts");
-const tsx = path.join(here, "..", "node_modules", ".bin", "tsx");
 const fake = path.join(here, "fixtures", "runtime", "fake-claude.mjs");
 
 let env: TestEnv;
@@ -26,7 +25,7 @@ function setup(calls: object[]) {
   fs.writeFileSync(scriptFile, JSON.stringify({ calls }));
   const vars = { ...process.env, PATH: `${bin}:${process.env.PATH}`, FAKE_SCRIPT: scriptFile };
   return (args: string[]) => {
-    const r = spawnSync(tsx, [cli, "--home", env.home, ...args, "-p", "demo"], { encoding: "utf8", env: vars, stdio: ["ignore", "pipe", "pipe"] });
+    const r = spawnSync(process.execPath, ["--import", "tsx", cli, "--home", env.home, ...args, "-p", "demo"], { encoding: "utf8", env: vars, stdio: ["ignore", "pipe", "pipe"] });
     return { code: r.status, out: r.stdout, err: r.stderr };
   };
 }
@@ -178,3 +177,27 @@ describe("resume [run] [text]", { timeout: 90_000 }, () => {
     expect(r.out).toContain(`Reopening run ${id} (follow-up 1): again`);
   });
 });
+
+it("requires an explicit paused run and continues it in a fresh CLI process", async () => {
+  const sh = setup([leadDone("after pause")]);
+  const { runTeam } = await import("../src/dispatcher.js");
+  const { prepareTask } = await import("../src/task.js");
+  const id = "run-pause";
+  const runDir = dirOf(id);
+  const task = prepareTask({ text: "work", cwd: env.root, runDir });
+  const first = await runTeam({
+    project: env.project(), runDir, task, log: () => {},
+    invoker: async () => {
+      expect(sh(["pause", id]).out).toContain("pause_requested");
+      return { ok: true, text: "", exitCode: 0, timedOut: false };
+    },
+  });
+  expect(first.endReason, first.failure?.error).toBe("paused");
+  expect(sh(["resume"]).err).toContain("Specify the paused run explicitly");
+  const resumed = sh(["resume", id]);
+  expect(resumed.code, resumed.err + resumed.out).toBe(0);
+  const saved = loadRunState(runDir);
+  expect(saved.end_reason).toBe("done");
+  expect(saved.wakes).toHaveLength(2);
+  expect(saved.wakes[1]?.handling[0]?.subject).toBe("No done message sent");
+}, 90000);
