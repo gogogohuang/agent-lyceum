@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
-[[ $# -eq 1 || ( $# -eq 2 && $2 == --dry-run ) ]] || { echo "Usage: pnpm release:skill <minor|patch|X.Y.Z> [--dry-run]" >&2; exit 1; }
+[[ $# -eq 1 || ( $# -eq 2 && $2 == --dry-run ) ]] || { echo "Usage: pnpm release:skill <major|minor|patch|X.Y.Z> [--dry-run]" >&2; exit 1; }
 if [[ ${2:-} == --dry-run ]]; then
   echo "Local preflight only: skill-v$(node scripts/skill-version.mjs "$1")"
   exit 0

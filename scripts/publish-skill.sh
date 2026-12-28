@@ -11,6 +11,18 @@ tag=skill-v$version
 tar -xOzf "$file" package/package.json | jq -e --arg v "$version" --arg n "$name" '.name==$n and .version==$v and .lyceumApi==1' >/dev/null
 [[ "$(tar -xOzf "$file" package/skills/lyceum/VERSION)" == "$version" ]] || exit 1
 sri="sha512-$(openssl dgst -sha512 -binary < "$file" | openssl base64 -A)"
+# A new package staged through npm has one public placeholder before its first release.
+placeholder_only() {
+  [ "$#" -eq 2 ] && [ -n "$1" ] && [ "$2" = "0.1.0" ] || return 1
+  jq -e -s --arg name "$1" '
+    length == 1
+    and (.[0] | type == "object"
+      and .name == $name
+      and (.versions == "0.0.0-stage" or .versions == ["0.0.0-stage"])
+      and .["dist-tags"] == {"latest": "0.0.0-stage"})
+  ' >/dev/null 2>&1
+}
+
 # stdin: raw view JSON; args: name version
 check_before() {
   local doc
@@ -62,6 +74,8 @@ case "$code" in
     if jq -e --arg v "$version" '.versions | arrays | index($v) != null' <<<"$listing" >/dev/null; then
       verify
       present=true
+    elif placeholder_only "$name" "$version" <<<"$listing"; then
+      [[ -z "$(git tag --list 'skill-v*')" ]] || exit 1
     else
       check_before "$name" "$version" <<<"$listing"
     fi ;;

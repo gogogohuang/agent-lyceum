@@ -7,7 +7,7 @@ import path from "node:path";
 
 const name = "agent-lyceum-skill";
 const url = "https://registry.npmjs.org/" + name;
-const stable = /^0\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+const stable = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const signal = AbortSignal.timeout(15000);
 async function read(url) {
   const r = await fetch(url, { signal, redirect: "error" });

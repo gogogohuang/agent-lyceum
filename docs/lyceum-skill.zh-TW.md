@@ -79,6 +79,6 @@ Web 只顯示目前 Data 內的 Run，不顯示外層對話。找不到任務時
 
 ## 發布 Skill
 
-用 `pnpm release:skill minor --dry-run` 在本機預覽版號。同步 main 後執行 `pnpm release:skill minor` 啟動 `npm-publish-skill.yml`。首版使用原始碼內 VERSION 的 0.1.0。後續由最新穩定的 skill-v 標籤升版，只改打包內容的 VERSION，CLI 版號不動。目前支援 API 1 的 0.x 穩定版。
+用 `pnpm release:skill minor --dry-run` 在本機預覽版號。同步 main 後執行 `pnpm release:skill minor` 啟動 `npm-publish-skill.yml`。首版使用原始碼內 VERSION 的 0.1.0。後續由最新穩定的 skill-v 標籤升版，只改打包內容的 VERSION，CLI 版號不動。可用 `major`、`minor`、`patch` 或指定穩定版號。CLI 只選擇支援 API 1 的穩定版，受管理的自動更新不跨主版。
 
 首次發布前先確認 npm 名稱的管理權，以及 `agent-lyceum-skill` 的 Trusted Publishing 已綁定本庫、`npm-publish-skill.yml` 與 `npm` 環境。獨立工作流檢查 Skill、核對實包並發布，建立 skill-v 標籤及 GitHub Release，不取代 CLI 的最新發行。若 npm 已有目標版號，只有 latest 相符且 SHA-512 完全一致時才能接續。確認 Skill 發行後再用 `pnpm release minor` 發布 CLI。CLI 發版會比對 Skill 的 npm 完整性資訊與 GitHub Release。

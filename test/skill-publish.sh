@@ -25,6 +25,10 @@ if [[ $1 == publish ]]; then
   echo "npm" >> "$box/events"
   openssl dgst -sha512 -binary < "$2" | openssl base64 -A > "$box/sri"
 elif [[ $1 == view ]]; then
+  if [[ ! -f "$box/sri" && -n ${LISTING:-} ]]; then
+    printf '%s\n' "$LISTING"
+    exit 0
+  fi
   jq -nc --arg v "$version" --arg sri "sha512-$(cat "$box/sri")" \
     '[{name:"agent-lyceum-skill",version:$v,versions:[$v],"dist-tags":{latest:$v},dist:{integrity:$sri}}]'
 else exit 98; fi
@@ -44,12 +48,12 @@ case "$1 $2" in
 esac
 SH
 chmod +x "$box/bin/"*
+original_path=$PATH
 export PATH="$box/bin:$PATH"
 # First-release fixture, even in a checkout with earlier release tags.
 mkdir "$box/source"
 cp -R scripts "$box/source/"
-mkdir -p "$box/source/skills/lyceum"
-cp skills/lyceum/VERSION "$box/source/skills/lyceum/"
+cp -R skills LICENSE package.json "$box/source/"
 cd "$box/source"
 git init -q
 git -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm fixture --allow-empty
@@ -58,6 +62,24 @@ publish() { bash scripts/publish-skill.sh "$version" "$box/skill.tgz"; }
 export HTTP=503; publish && exit 1; unset HTTP
 export MAIN=moved; publish && exit 1; unset MAIN
 [[ ! -e "$box/events" ]] || exit 1
+# The first stage creates a placeholder. No other registry state gets this exception.
+export HTTP=200
+stage='[{"name":"agent-lyceum-skill","versions":["0.0.0-stage"],"dist-tags":{"latest":"0.0.0-stage"}}]'
+export LISTING
+for filter in '.[0].name="other"' '.[0].versions+=["0.0.1"]' '.[0]["dist-tags"].beta="0.0.0-stage"' '.[0]["dist-tags"].latest="0.0.0-rc"'; do
+  LISTING=$(jq -c "$filter" <<<"$stage")
+  publish && exit 1
+done
+LISTING=$stage
+git tag skill-v0.0.1
+publish && exit 1
+[[ ! -e "$box/events" ]] || exit 1
+git tag -d skill-v0.0.1 >/dev/null
+publish
+[[ "$(cat "$box/events")" == $'npm\nrelease' ]] || exit 1
+mv "$box/events" "$box/stage-events"
+mv "$box/sri" "$box/stage-sri"
+unset LISTING HTTP
 export INTERRUPT=yes; publish && exit 1; unset INTERRUPT
 [[ "$(cat "$box/events")" == npm ]] || exit 1
 publish
@@ -65,4 +87,13 @@ publish
 echo mismatch > "$box/sri"
 publish && exit 1
 [[ "$(cat "$box/events")" == $'npm\nrelease' ]] || exit 1
+# Exercise the release entry point in this isolated Git repository.
+git tag "skill-v$version"
+for pair in major:1.0.0 minor:0.2.0 patch:0.1.1; do
+  [[ "$(bash scripts/release-skill.sh "${pair%:*}" --dry-run)" == "Local preflight only: skill-v${pair#*:}" ]]
+done
+PATH="$original_path" node scripts/pack-skill.mjs major
+[[ "$(tar -xOzf skill.tgz package/skills/lyceum/VERSION)" == 1.0.0 ]]
+[[ "$(tar -xOzf skill.tgz package/package.json | jq -r .version)" == 1.0.0 ]]
+[[ "$(cat skills/lyceum/VERSION)" == "$version" ]]
 echo "Skill publish simulation passed"

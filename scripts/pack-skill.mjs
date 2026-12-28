@@ -9,7 +9,7 @@ const fixture = process.argv[2] === "--fixture";
 const source = "skills/lyceum";
 const version = fixture ? fs.readFileSync(source + "/VERSION", "utf8").trim()
   : execFileSync(process.execPath, ["scripts/skill-version.mjs", process.argv[2]], { encoding: "utf8" }).trim();
-assert.match(version, /^0\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/);
+assert.match(version, /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/);
 const dest = path.resolve(fixture ? process.argv[3] : "skill.tgz");
 const dir = fs.mkdtempSync(path.join(os.tmpdir(),"skill-pack-"));
 try {
