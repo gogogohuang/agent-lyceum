@@ -185,7 +185,7 @@ function packageVersion() {
   const file = path.resolve(SOURCE, '../../package.json')
   if (!lstat(file)?.isFile()) return null
   const pkg = JSON.parse(fs.readFileSync(file, 'utf8'))
-  return pkg.name === 'agent-lyceum' ? npmVersion(pkg.version) : null
+  return ['agent-lyceum', 'agent-lyceum-skill'].includes(pkg.name) ? npmVersion(pkg.version) : null
 }
 
 function readSource() {

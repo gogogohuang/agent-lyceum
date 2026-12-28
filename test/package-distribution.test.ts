@@ -32,7 +32,7 @@ it("builds the published CLI and loads its web assets and version from the packa
   try {
     const pkg = path.join(env.root, "package with spaces");
     fs.mkdirSync(pkg);
-    for (const file of ["package.json", "tsconfig.json", "cli.ts", "src", "defaults", "skills/lyceum"]) {
+    for (const file of ["package.json", "tsconfig.json", "cli.ts", "src", "defaults", "skills/lyceum", "scripts/resolve-skill.mjs"]) {
       fs.cpSync(path.join(root, file), path.join(pkg, file), { recursive: true });
     }
     const shared = "packages/lyceum-ctx-tool/src/core";

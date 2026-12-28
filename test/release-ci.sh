@@ -184,7 +184,7 @@ gh() {
           elif $k=="flag" then .isPrerelease=(.isPrerelease|not)
           elif $k=="empty" then .body=""
           elif $k=="source" then .body |= sub("verified";"wrong")
-          elif $k=="skill" then .body |= sub("Skill 1";"Skill 2")
+          elif $k=="skill" then .body |= sub("Skill API 1";"Skill API 2")
           else . end' ;;
     "release create")
       [[ "$3" != ctx-* ]] || return 0
@@ -320,7 +320,7 @@ if grep -q 'gh release create' "$box/log"; then fail "release before npm"; fi
 clear_log
 REMOTE=yes publish
 has "npm publish $file --provenance --access public --tag latest"
-for term in 'Breaking' '1.0.0' 'verified' 'external' 'Home' 'projects' 'IDs' 'help' 'version' 'run' 'status' 'Skill'; do has "$term"; done
+for term in 'Breaking' 'Skill API 1' 'agent-lyceum-skill' 'verified' 'external' 'Home' 'projects' 'IDs' 'help' 'version' 'run' 'status' 'Skill'; do has "$term"; done
 for op in install update remove; do has "npx agent-lyceum@$VERSION skill $op"; done
 for term in 'fresh v1' '~/.config/agent-lyceum/' 'AGENT_LYCEUM_CONFIG_HOME' '~/.local/share/agent-lyceum/' 'AGENT_LYCEUM_DATA_HOME' 'must not overlap' 'v1 records only'; do
   grep -Fq -- "$term" "$box/notes" || fail "release notes missing $term"

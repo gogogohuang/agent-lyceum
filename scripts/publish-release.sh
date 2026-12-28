@@ -16,7 +16,7 @@ case "$package" in
   agent-lyceum)
     prefix=v
     node scripts/skill-release.mjs --version "$version"
-    skill=$(<skills/lyceum/VERSION)
+    skill="API 1 (independently distributed as agent-lyceum-skill)"
     [[ "${tarball##*/}" == "agent-lyceum-$version.tgz" ]] || die "Unexpected artifact for $version"
     verify_artifact
     ;;
@@ -39,11 +39,13 @@ npm_view() (
   npm view "$@" --cache="$cache" --json --prefer-online --fetch-retries=0 --fetch-timeout=15000
 )
 
+. scripts/npm-object.sh
+
 # Only a successful package listing can establish absence. An npm error
 # (including 404) is not permission to create a tag or publish.
 check_registry() {
   local listing metadata
-  listing=$(npm_view "$package" name versions dist-tags) || die "Cannot query npm versions for $package"
+  listing=$(npm_view "$package" name versions dist-tags | norm_one) || die "Cannot query npm versions for $package"
   registry=$(jq -ser --arg v "$version" --arg channel "$dist_tag" '
     select(length == 1) | .[0]
     | select(.name == "agent-lyceum")
@@ -68,7 +70,7 @@ check_registry() {
       ' || die "Cannot advance npm $dist_tag from $target to $version"
     fi
   else
-    metadata=$(npm_view "$package@$version" name version dist) || die "Cannot query npm integrity for $version"
+    metadata=$(npm_view "$package@$version" name version dist | norm_one) || die "Cannot query npm integrity for $version"
     jq -se --arg v "$version" --arg sri "$sri" '
       length == 1 and (.[0] | .name == "agent-lyceum" and .version == $v and .dist.integrity == $sri)
     ' <<< "$metadata" > /dev/null || die "npm version or SHA512 integrity mismatch for $package@$version"

@@ -1,4 +1,5 @@
-// Fails when the npm tarball holds anything but the managed Skill, built CLI, the web monitor (incl. its favicon), package.json, the READMEs and the LICENSE.
+import { pathToFileURL } from 'node:url'
+// Fails when the npm tarball holds anything but the Skill bridge, built CLI, the web monitor (incl. its favicon), package.json, the READMEs and the LICENSE.
 import { execFileSync, spawnSync } from 'node:child_process'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -39,7 +40,7 @@ try {
   }
   const files = pack.files.map((f) => f.path)
   console.log(`Packed ${pack.filename}: ${files.length} files`)
-  const allowed = /^(defaults\/skills\/(implementation|regression-test|change-review)\/SKILL\.md|defaults\/(developer|reviewer|coordinator|inspector|classifier)\/AGENT\.md|skills\/lyceum\/(VERSION|SKILL\.md|(?:assets(?:\/contract)?|references|scripts)\/[a-z0-9.-]+\.(?:mjs|md|json))|dist\/.+\.(js|d\.ts)|web\/dist\/.+\.(js|css|html|svg)|package\.json|README(\.zh-TW)?\.md|LICENSE)$/
+  const allowed = /^(defaults\/skills\/(implementation|regression-test|change-review)\/SKILL\.md|defaults\/(developer|reviewer|coordinator|inspector|classifier)\/AGENT\.md|skills\/lyceum\/scripts\/(install|intent-source|intent-scope)\.mjs|scripts\/resolve-skill\.mjs|dist\/.+\.(js|d\.ts)|web\/dist\/.+\.(js|css|html|svg)|package\.json|README(\.zh-TW)?\.md|LICENSE)$/
 
   const retired = /(?:^|[\/._-])(?:adopt[-_]?data|(?:home[-_])?migrat(?:e|ion)s?|offline[-_]adoption|storage\.md)(?=[\/._-]|$)/i
   for (const file of files) assert(!retired.test(file), 'Retired migration artifact: ' + file)
@@ -58,7 +59,7 @@ try {
       throw new Error(`Missing web file ${required}`)
     }
   }
-  for (const required of ['defaults/skills/implementation/SKILL.md', 'defaults/skills/regression-test/SKILL.md', 'defaults/skills/change-review/SKILL.md', 'defaults/classifier/AGENT.md', 'defaults/developer/AGENT.md', 'defaults/coordinator/AGENT.md', 'defaults/reviewer/AGENT.md', 'defaults/inspector/AGENT.md', 'skills/lyceum/VERSION', 'skills/lyceum/SKILL.md', 'skills/lyceum/scripts/install.mjs', 'skills/lyceum/scripts/launch.mjs', 'skills/lyceum/scripts/auto-update.mjs', 'dist/src/cli.js', 'dist/packages/lyceum-ctx-tool/src/core/memory-retrieval-darwin.js']) {
+  for (const required of ['defaults/skills/implementation/SKILL.md', 'defaults/skills/regression-test/SKILL.md', 'defaults/skills/change-review/SKILL.md', 'defaults/classifier/AGENT.md', 'defaults/developer/AGENT.md', 'defaults/coordinator/AGENT.md', 'defaults/reviewer/AGENT.md', 'defaults/inspector/AGENT.md', 'skills/lyceum/scripts/install.mjs', 'skills/lyceum/scripts/intent-source.mjs', 'skills/lyceum/scripts/intent-scope.mjs', 'scripts/resolve-skill.mjs', 'dist/src/cli.js', 'dist/packages/lyceum-ctx-tool/src/core/memory-retrieval-darwin.js']) {
     if (!files.includes(required)) throw new Error(`pack is missing ${required}`)
   }
   if (installedSmoke) {
@@ -158,13 +159,13 @@ esac
   assert.deepEqual(baseline.runs, [])
   skillEnv.LYCEUM_CLI_JSON = JSON.stringify([process.execPath, internal])
   fs.writeFileSync(data, 'original')
-  const bundle = path.join(repo, 'skills/lyceum')
-  for (const file of fs.readdirSync(bundle, { recursive: true })) {
-    if (fs.statSync(path.join(bundle, file)).isFile())
-      assert.deepEqual(fs.readFileSync(path.join(installed, 'skills/lyceum', file)), fs.readFileSync(path.join(bundle, file)), file)
-  }
+  // Feed real standalone package bytes through the installed CLI without contacting npm.
+  const skillPack = path.join(scratch, 'skill.tgz')
+  execute(process.execPath, ['scripts/pack-skill.mjs', '--fixture', skillPack], { cwd: repo })
+  const downloadEnv = { ...skillEnv, SKILL_FIXTURE: skillPack,
+    NODE_OPTIONS: '--import=' + pathToFileURL(path.join(repo, 'test/fixtures/skill-registry.mjs')).href }
   for (const host of ['codex', 'claude']) {
-    const run = op => guarded('skill ' + op + ' ' + host, () => execute(bin, ['skill', op, '--host', host], { cwd: scratch, env: skillEnv, encoding: 'utf8' }))
+    const run = op => guarded('skill ' + op + ' ' + host, () => execute(bin, ['skill', op, '--host', host], { cwd: scratch, env: op === 'remove' ? skillEnv : downloadEnv, encoding: 'utf8' }))
     assert.match(run('install'), /updated/)
     const target = path.join(profile, host === 'codex' ? '.agents' : '.claude', 'skills/lyceum')
     const dest = path.dirname(target)
@@ -198,7 +199,7 @@ esac
     fs.writeFileSync(path.join(work, 'pid'), String(owner.pid))
     fs.renameSync(target, path.join(work, 'old'))
     fs.writeFileSync(path.join(work, 'new/SKILL.md'), 'half\n')
-    const interrupted = JSON.parse(guarded('interrupted status ' + host, () => execute(process.execPath, [path.join(installed, 'skills/lyceum/scripts/install.mjs'), 'status', '--host', host], { cwd: scratch, env: skillEnv, encoding: 'utf8' })))
+    const interrupted = JSON.parse(guarded('interrupted status ' + host, () => execute(process.execPath, [path.join(repo, 'skills/lyceum/scripts/install.mjs'), 'status', '--host', host], { cwd: scratch, env: skillEnv, encoding: 'utf8' })))
     assert.equal(interrupted.data.installed, false)
     assert.equal(interrupted.data.interrupted, true)
     assert.match(run('update'), /unchanged/)
@@ -221,7 +222,7 @@ esac
     assert.equal(fs.readFileSync(data, 'utf8'), 'original')
     const entry = path.join(target, 'SKILL.md')
     fs.appendFileSync(entry, '\nlocal edit')
-    const refused = guarded('refused skill update ' + host, () => spawnSync(bin, ['skill', 'update', '--host', host], { cwd: scratch, env: skillEnv }))
+    const refused = guarded('refused skill update ' + host, () => spawnSync(bin, ['skill', 'update', '--host', host], { cwd: scratch, env: downloadEnv }))
     assert.equal(refused.status, 1)
     assert(fs.readFileSync(entry, 'utf8').endsWith('local edit'))
   }

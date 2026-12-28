@@ -22,6 +22,8 @@ Run these commands from a trusted directory outside the checkout with Node 22 or
 npx agent-lyceum@latest skill install
 ```
 
+The CLI (`agent-lyceum`) and Skill (`agent-lyceum-skill`) ship separately. Install and update fetch a compatible Skill from the official npm registry and verify its version and SHA-512 digest. Removal does not download the Skill.
+
 For later updates, run `npx agent-lyceum@latest skill update`. Run the following command only to uninstall the Skill.
 
 ```sh
@@ -74,3 +76,9 @@ Explicit mode requests take precedence. One specialist can work in Solo. Cross-r
 ## Verification limits
 
 Web shows Runs in the current Data directory and excludes the outer conversation. For a missing task, check the physical Git root, Data location and Run ID. Keep the directories in place and avoid editing active records.
+
+## Publishing the Skill
+
+Use `pnpm release:skill minor --dry-run` to preview the version locally. From an up-to-date main checkout, `pnpm release:skill minor` dispatches `npm-publish-skill.yml`. The first release uses the checked-in VERSION (0.1.0). Later releases bump the newest stable skill-v tag and stamp the package's VERSION without editing the CLI. Only stable 0.x releases using API 1 are supported.
+
+Before first use, verify control of the npm name and configure Trusted Publishing for `agent-lyceum-skill`, this repository, `npm-publish-skill.yml` and environment `npm`. The dedicated workflow checks the Skill, verifies the archive, publishes it and creates a skill-v tag and a non-latest GitHub Release. If npm already holds the target version, only a matching latest tag and identical SHA-512 allow recovery. Confirm the Skill release before running `pnpm release minor` for the CLI. The CLI release checks the Skill's registry integrity against its GitHub Release.

@@ -47,7 +47,11 @@ if(mode==="flood")process.stdout.write("secret".repeat(500000));
 if(mode==="missing")process.exit();
 const nm=cache+"/_npx/a/node_modules", pkg=nm+"/agent-lyceum";
 fs.mkdirSync(pkg+"/dist/src",{recursive:true});
-if(mode==="skill")fs.cpSync(${JSON.stringify(root + "/new-skill")},pkg+"/skills/lyceum",{recursive:true});
+if(mode==="skill"){
+  fs.cpSync(${JSON.stringify(root + "/new-skill")},pkg+"/skills/lyceum",{recursive:true});
+  fs.mkdirSync(pkg+"/scripts",{recursive:true});
+  fs.writeFileSync(pkg+"/scripts/resolve-skill.mjs",'import "../skills/lyceum/scripts/install.mjs";');
+}
 fs.mkdirSync(nm+"/.bin");
 if(mode==="duplicate")fs.mkdirSync(cache+"/_npx/b");
 fs.writeFileSync(pkg+"/package.json",JSON.stringify({name:mode==="name"?"other":"agent-lyceum",

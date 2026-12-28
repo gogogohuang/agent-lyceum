@@ -143,7 +143,17 @@ jobs:
         with:
           name: package
           path: ${{ runner.temp }}/package
-      - run: npm install -g npm@latest # Trusted Publishing 需要 npm 11.5.1 以上
+      - name: Require the independently published Skill before releasing its CLI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eo pipefail
+          . scripts/npm-object.sh
+          skill=$(npm view agent-lyceum-skill@latest name version lyceumApi dist --json --prefer-online | norm_one)
+          version=$(jq -er 'select(.name=="agent-lyceum-skill" and .lyceumApi==1) | .version | select(test("^0[.][0-9]+[.][0-9]+$"))' <<<"$skill")
+          sri=$(jq -er '.dist.integrity | select(startswith("sha512-"))' <<<"$skill")
+          gh release view "skill-v$version" --json body,isDraft | jq -e --arg sri "$sri" '.isDraft==false and (.body|contains($sri))'
+      - run: npm install -g npm@12.2.3 # Trusted Publishing 需要 npm 11.5.1 以上
       - env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.plan.outputs.version }}
