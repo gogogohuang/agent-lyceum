@@ -256,7 +256,7 @@ export async function diagnoseProject(project: ResolvedProject, opts: ProbeOptio
   if (project.verify?.bind_task && project.verify.commands.length === 0) {
     checks.push({ level: "error", subject: "verify", message: "verify.bind_task is true but verify.commands is empty, so a completed done cannot be bound to anything." });
   } else if (project.verify && project.verify.commands.length > 0) {
-    const cmds = project.verify.commands.map((c) => `${c.name}: ${c.run} (timeout ${c.timeout_sec}s)`).join("; ");
+    const cmds = project.verify.commands.map((c) => `${c.name}: ${c.run} (${c.timeout_sec === undefined ? "no timeout" : `timeout ${c.timeout_sec}s`})`).join("; ");
     checks.push({
       level: "warn",
       subject: "verify",

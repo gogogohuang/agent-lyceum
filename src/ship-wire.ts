@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ResolvedAgent, ResolvedProject } from "./config.js";
 import { repoDirFor, writePolicy } from "./policy.js";
+import { VERIFY_DEFAULTS } from "./schema.js";
 import type { ShipCommand } from "./ship.js";
 
 export interface ShipSession {
@@ -40,7 +41,7 @@ export function shipCommands(project: ResolvedProject, agent: ResolvedAgent): Sh
   if (project.verify?.approval) return [];
   return (project.verify?.commands ?? [])
     .filter((c) => c.run.trim())
-    .map((c) => ({ name: c.name, run: c.run.trim(), timeout_sec: override ?? c.timeout_sec }));
+    .map((c) => ({ name: c.name, run: c.run.trim(), timeout_sec: override ?? c.timeout_sec ?? VERIFY_DEFAULTS.timeout_sec }));
 }
 
 export function shipTotalTimeoutSec(commands: ShipCommand[]): number {

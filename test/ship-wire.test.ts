@@ -25,6 +25,13 @@ describe("ship wiring (CLI for Claude Code and Codex)", () => {
     expect(shipCommands(p2, p2.agents["fe-member"]!)[0]!.timeout_sec).toBe(7);
   });
 
+  it("keeps the ship deadline when Core test has none", () => {
+    env = makeEnv();
+    env.editProjectYaml((t) => t.replace("  fe-member:\n    can_message", "  fe-member:\n    ship: true\n    can_message") + "\nverify:\n  commands:\n    - { name: test, run: npm test }\n");
+    const p = env.project();
+    expect(shipCommands(p, p.agents["fe-member"]!)[0]?.timeout_sec).toBe(600);
+  });
+
   it("falls back to the whole project chain with each timeout; ship.timeoutSec overrides all", () => {
     env = makeEnv();
     env.editProjectYaml((t) => t.replace("  fe-member:\n    can_message", "  fe-member:\n    ship: true\n    can_message").replace(/\n$/, chainYaml));

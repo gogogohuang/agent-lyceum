@@ -84,6 +84,21 @@ const mailWith = (runDir: string, needle: string): string[] => {
 describe("verify schema and config", () => {
   const base = { dir: "/x", team: { lead: "l" } };
   const parse = (verify: unknown) => ProjectConfig.safeParse({ ...base, verify });
+  it("leaves test without a default deadline", async () => {
+    env = makeEnv();
+    withVerify([{ name: "test", run: "true" }]);
+    const timeoutSec = env.project().verify!.commands[0]!.timeout_sec;
+    expect(timeoutSec).toBeUndefined();
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    try {
+      const result = runCommand("exit 3", { cwd: env.root, timeoutSec, ...FAST });
+      vi.advanceTimersByTime(601_000);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(await result).toMatchObject({ cancelled: false, timedOut: false, exit: 3, ms: 601_000 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it("accepts a valid block and fills the defaults when resolved", () => {
     env = makeEnv();
     withVerify([{ name: "t-1", run: "true" }]);
@@ -160,11 +175,11 @@ describe("runCommand", () => {
     const pid = Number(fs.readFileSync(pidFile, "utf8"));
     expect(await gone(pid)).toBe(true);
   });
-  it("cancel gives no result and leaves no process", async () => {
+  it.each([60, undefined])("cancel gives no result and leaves no process (timeout %s)", async (timeoutSec) => {
     const dir = tmp();
     const ac = new AbortController();
     const rd = readyOn("ready");
-    const p = runCommand(`sleep 60 & echo $! > ${dir}/bg.pid; echo ready; wait`, { cwd: dir, timeoutSec: 60, signal: ac.signal, onOutput: rd.onOutput, ...FAST });
+    const p = runCommand(`sleep 60 & echo $! > ${dir}/bg.pid; echo ready; wait`, { cwd: dir, timeoutSec, signal: ac.signal, onOutput: rd.onOutput, ...FAST });
     await rd.ready;
     ac.abort();
     expect(await p).toEqual({ cancelled: true });
@@ -446,14 +461,14 @@ describe("a completed done is verified by the dispatcher", () => {
     expect(fs.existsSync(marker)).toBe(false);
   });
 
-  it("a timeout is a failure the lead is told about", async () => {
+  it.each(["slow", "test"])("a timeout is a failure the lead is told about (%s)", async (name) => {
     env = makeEnv();
-    withVerify([{ name: "slow", run: "sleep 60", timeout_sec: 1 }], 0);
+    withVerify([{ name, run: "sleep 60", timeout_sec: 1 }], 0);
     const { project, runDir, task } = start();
     const s = await runTeam({ project, task, runDir, log: () => {}, invoker: leadDones({ n: 0 }), verifyTiming: FAST });
     expect(s.outcome).toBe("partial");
     expect(s.outcomeNote).toContain("timed out after 1s");
-    expect(loadRunState(runDir).verify![0]!.commands[0]).toMatchObject({ name: "slow", timed_out: true });
+    expect(loadRunState(runDir).verify![0]!.commands[0]).toMatchObject({ name, timed_out: true });
   });
 
   it("an unknown command is a readable failure", async () => {

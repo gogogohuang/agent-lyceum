@@ -290,7 +290,7 @@ export function resolveProjectFrom(home: string, name: string, g: ReturnType<typ
           cross_runtime: p.verify.cross_runtime !== false,
           ...(requireSoloReview ? { require_solo_review: true } : {}),
           ...(p.approval ? { approval: p.approval } : {}),
-          commands: p.verify.commands.map((c) => ({ ...(p.approval ? { approvalDigest: p.approval.digest } : {}), name: c.name, run: c.run, timeout_sec: c.timeout_sec ?? VERIFY_DEFAULTS.timeout_sec })),
+          commands: p.verify.commands.map((c) => ({ ...(p.approval ? { approvalDigest: p.approval.digest } : {}), name: c.name, run: c.run, timeout_sec: c.timeout_sec ?? (c.name === "test" ? undefined : VERIFY_DEFAULTS.timeout_sec) })),
         }
       : undefined;
 

@@ -5,6 +5,7 @@ import { isolatedProcess, isolationScratch } from "./isolation.js";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { digestOf } from "./review-evidence.js";
+import { VERIFY_DEFAULTS } from "./schema.js";
 import { bindEvidence, type EvidenceBinding, type EvidencePolicy } from "./solo-evidence.js";
 import { evidenceGit } from "./worktree.js";
 
@@ -14,8 +15,8 @@ const digest = z.string().regex(/^[a-f0-9]{64}$/);
 export const probePlan = z.strictObject({
   overlayDigest: digest,
   commands: z.array(z.strictObject({
-    name: id, run: z.string().min(1), timeout_sec: z.number().int().min(1).max(7200),
-  })).min(1).max(32),
+    name: id, run: z.string().min(1), timeout_sec: z.number().int().min(1).max(7200).optional(),
+  }).refine(c => c.name === "test" || c.timeout_sec !== undefined)).min(1).max(32),
   findings: z.array(z.strictObject({
     id, head: sha, disputed: z.boolean(), mutant: sha.optional(),
   })).max(64),
@@ -262,7 +263,7 @@ export function macProbe(repo:string,overlay:Overlay,oracle:Oracle): IsolatedPro
     const tmp = isolationScratch();
     try {
       snapshot(repo,root,r.tree,overlay);
-      const child = launch(root,tmp,c.run,c.timeout_sec*1000);
+      const child = launch(root,tmp,c.run,(c.timeout_sec ?? VERIFY_DEFAULTS.timeout_sec)*1000);
       requireValid(!child.error && child.stderr.length===0 && (child.status===0 || child.status===1),"Probe setup failed");
       const passed = child.status===0;
       const expected = r.names.map(name=>{

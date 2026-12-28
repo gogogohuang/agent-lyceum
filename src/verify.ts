@@ -29,7 +29,7 @@ export function tailText(buf: Buffer, max: number): string {
 export interface RunCommandOptions {
   launch?: ReturnType<typeof isolatedProcess>;
   cwd: string;
-  timeoutSec: number;
+  timeoutSec: number | undefined;
   signal?: AbortSignal;
   /** Called with each chunk of output as it arrives (a readiness barrier for tests). */
   onOutput?: (chunk: Buffer) => void;
@@ -99,7 +99,7 @@ export function runCommand(run: string, opts: RunCommandOptions): Promise<Comman
       stop("cancel");
     }
     opts.signal?.addEventListener("abort", onAbort, { once: true });
-    timers.push(setTimeout(() => stop("timeout"), opts.timeoutSec * 1000));
+    if (opts.timeoutSec !== undefined) timers.push(setTimeout(() => stop("timeout"), opts.timeoutSec * 1000));
     const onData = (chunk: Buffer) => {
       opts.onOutput?.(chunk);
       buf = Buffer.concat([buf, chunk]);
@@ -220,6 +220,6 @@ export function verificationSection(rec: VerifyRecord, verify: VerifySettings, c
 }
 
 /** The mail that sends a failed `done` back to the lead. */
-export function rejectionMessage(failed: VerifyCommandRecord, run: string, tail: string, timeoutSec: number, count: number, max: number): string {
+export function rejectionMessage(failed: VerifyCommandRecord, run: string, tail: string, timeoutSec: number | undefined, count: number, max: number): string {
   return `The run was not ended: before accepting your \`done\` (outcome completed) the dispatcher ran the project's verify commands, and one failed.\n\nCommand \`${failed.name}\` (\`${run}\`) ${describeFailure(failed, timeoutSec)}. Later commands were not run.\n\nLast output (at most ${VERIFY_TAIL_BYTES} bytes; the full log is ${failed.log} in the run directory):\n\n\`\`\`\n${tail.trimEnd()}\n\`\`\`\n\nFix the cause, then send \`done\` again. If the work cannot pass, report \`partial\` or \`blocked\` honestly (those are not verified). (Verification rejection ${count} of ${max}.)`;
 }
