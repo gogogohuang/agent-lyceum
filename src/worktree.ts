@@ -314,9 +314,11 @@ function restoreTouched(touched: string[], git: { lsFiles: () => string; checkou
  * - a submodule path from the snapshot that now holds a repository (`git worktree add` never fills it, and an agent cannot).
  * A repo that uses submodules keeps working: its submodule entries come from the snapshot and stay empty in a worktree.
  */
-export function assertNoNestedRepos(ws: AgentWorkspace): void {
+export function assertNoNestedRepos(ws: AgentWorkspace, staging = false): void {
   const problems: string[] = [];
-  for (const p of zList(agentGit(ws, ["ls-files", "-o", "--exclude-standard", "-z"])).filter((e) => e.endsWith("/"))) {
+  const untracked = zList(agentGit(ws, ["ls-files", "-o", "--exclude-standard", "-z"]));
+  if (staging) checkScratch(untracked);
+  for (const p of untracked.filter((e) => e.endsWith("/"))) {
     problems.push(`it contains a nested git repository at ${p.slice(0, -1)}; remove it, or add it to .gitignore if it must stay`);
   }
   const allowed = new Set(gitlinks(agentGit(ws, ["ls-tree", "-r", "-z", ws.base])));
@@ -695,7 +697,7 @@ export function snapshotBase(project: ResolvedProject, runId: string, n: number,
   const index = path.join(os.tmpdir(), `agent-lyceum-index-${crypto.randomBytes(6).toString("hex")}`);
   const env = { ...IDENTITY, GIT_INDEX_FILE: index };
   try {
-    if (from) assertNoNestedRepos(from);
+    if (from) assertNoNestedRepos(from, true);
     const head = tryGitAt(at, ["rev-parse", "--verify", "HEAD"]);
     if (head) gitAt(at, ["read-tree", head], env);
     gitAt(at, ["add", "-A"], env);
@@ -725,7 +727,7 @@ export async function workingTreeHash(project: ResolvedProject, from?: AgentWork
     let cwd: string;
     if (from) {
       assertWorkspaceIntact(from);
-      assertNoNestedRepos(from); // sync, no hooks, quick
+      assertNoNestedRepos(from, true); // sync, no hooks, quick
       cwd = from.root;
     } else cwd = await run(project.dir, ["rev-parse", "--show-toplevel"]);
     const env = { GIT_INDEX_FILE: index };
@@ -973,12 +975,23 @@ export interface ChangeSet {
   violations: string[];
 }
 
+// Interrupted adapters retain their private scratch until release is confirmed.
+// Never stage it, including in a nested project, or deliver previously staged scratch.
+export class PendingRuntimeScratch extends Error {}
+
+function checkScratch(paths: string[]) {
+  if (paths.some(p => /(^|\/)\.lyceum-tmp-[a-zA-Z0-9]{6}(\/|$)/.test(p))) {
+    throw new PendingRuntimeScratch("Unresolved runtime temporary directory. Files retained, delivery blocked");
+  }
+}
+
 const PROTECTED_NAMES = ["CLAUDE.md", "AGENTS.md"];
 
 /** Commit whatever is in an agent's worktree (no hooks, no signing, dispatcher identity). Returns the HEAD afterwards and whether a commit was made. */
 export function commitWorkspace(ws: AgentWorkspace, message: string): { head: string; committed: boolean } {
-  assertNoNestedRepos(ws);
+  assertNoNestedRepos(ws, true);
   agentGit(ws, ["add", "-A"]);
+  checkScratch(zList(agentGit(ws, ["diff", "--cached", "--name-only", "--no-renames", "--diff-filter=AMT", "-z"])));
   let committed = false;
   if (tryAgentGit(ws, ["diff", "--cached", "--quiet"]) === undefined) {
     // agentGit already switches hooks and signing off; --no-verify says so here too
@@ -1311,10 +1324,13 @@ export function finishCheckoutBranch(dir: string, branch: string, baseSha: strin
     if (!r.ok) throw new Error(`git ${args[0]} failed in ${dir}${r.stderr ? `: ${r.stderr.split("\n")[0]}` : ""}`);
     return r.stdout ?? "";
   };
-  for (const p of zList(need(["ls-files", "-o", "--exclude-standard", "-z"])).filter((e) => e.endsWith("/"))) {
+  const untracked = zList(need(["ls-files", "-o", "--exclude-standard", "-z"]));
+  checkScratch(untracked);
+  for (const p of untracked.filter((e) => e.endsWith("/"))) {
     throw new Error(`Refusing to run git in ${dir}: it contains a nested git repository at ${p.slice(0, -1)}; remove it, or add it to .gitignore if it must stay. Nothing in it was touched.`);
   }
   need(["add", "-A"]);
+  checkScratch(zList(need(["diff", "--cached", "--name-only", "--no-renames", "--diff-filter=AMT", "-z"])));
   if (!pinned(["diff", "--cached", "--quiet"]).ok) need(["commit", "-q", "--no-verify", "-m", message], IDENTITY);
   const head = need(["rev-parse", "HEAD"]);
   const from = head === baseSha ? baseSha : patchBaseFor(dir, head, baseSha, baseRef, (args) => {

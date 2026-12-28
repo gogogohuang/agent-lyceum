@@ -80,7 +80,7 @@ import {
 import { buildWakeSkipRow, earlierState, emitWakeSkipBestEffort, reasonFromEarlier } from "./wake-skip.js";
 import type { RunOutcome } from "./schema.js";
 import { isCommitId, isVerdict, trailers, withTrailers, type WorkerRef } from "./attribution.js";
-import { agentGit, assertApprovedWorkspace, planWorkspace, assertWorktreeRunnable, isGitRepo, beginCheckoutRun, checkoutHeadProblem, collectAgentChanges, commitWorkspace, dirtyPaths, existingAgentWorkspace, finishCheckoutBranch, finishLeadBranch, git, integrateAgentChanges, prepareAgentWorkspace, recutLeadWorkspace, refusedIntegration, remoteBaseNote, borrowedEdits, restoreWorkspaceEdits, rollbackCheckoutStart, snapshotBase, snapshotCheckout, snapshotCommit, snapshotHead, toplevel, workspaceDirty, workspaceStatusPaths, workingTreeHash, PINNED_CONFIG, type AgentWorkspace, type ChangeSet, type IntegrationResult, type ResultBranch, type WorkspacePlan, type WorkspaceMode } from "./worktree.js";
+import { PendingRuntimeScratch, agentGit, assertApprovedWorkspace, planWorkspace, assertWorktreeRunnable, isGitRepo, beginCheckoutRun, checkoutHeadProblem, collectAgentChanges, commitWorkspace, dirtyPaths, existingAgentWorkspace, finishCheckoutBranch, finishLeadBranch, git, integrateAgentChanges, prepareAgentWorkspace, recutLeadWorkspace, refusedIntegration, remoteBaseNote, borrowedEdits, restoreWorkspaceEdits, rollbackCheckoutStart, snapshotBase, snapshotCheckout, snapshotCommit, snapshotHead, toplevel, workspaceDirty, workspaceStatusPaths, workingTreeHash, PINNED_CONFIG, type AgentWorkspace, type ChangeSet, type IntegrationResult, type ResultBranch, type WorkspacePlan, type WorkspaceMode } from "./worktree.js";
 import { bindRunProject, CHECKOUT_SCHEMA_VERSION, newRunId, newRunState, roundsLabel, saveRunState, type EndReason, type InstanceTable, type RunFailure, type RunState, type SentTopic, type VerifyRecord, type TriedModel } from "./run-store.js";
 import { newRoundOverride, roundLimit, type MaxRoundsRequest } from "./round-limit.js";
 import { CONTINUED_NOTICE, contextFull, continuesSessions, freshWakeLimit, handoffPrompt, mayBeSessionFault, mergeShown, planSession, shownExcerpt, shownFile, wokenDispatches, type SessionPlan, type ShownSource, type WakeException } from "./session-continuity.js";
@@ -3025,6 +3025,10 @@ export class RunSession {
       say(rb.files ? `  work is on branch ${rb.branch} (${rb.files} file(s)); bring it into your repo with: git merge ${rb.branch}` : `  ${rb.branch}: no file changes`);
       return rb;
     } catch (e) {
+      if (e instanceof PendingRuntimeScratch && state.outcome === "completed") {
+        state.outcome = "partial";
+        state.outcome_note = e.message;
+      }
       this.note(`Could not commit the work on ${where.branch}: ${(e as Error).message.split("\n")[0]}. It is still in ${where.dir}.`);
       return undefined;
     }
@@ -3311,7 +3315,7 @@ export class RunSession {
     }
 
     const endReason = must(this.endReason, "end reason");
-    const { outcome, note: outcomeNote } = endOutcome(endReason, endReason === "done" ? { outcome: this.doneOutcome ?? "partial", note: this.doneNote } : undefined, this.failure, this.overLimit);
+    let { outcome, note: outcomeNote } = endOutcome(endReason, endReason === "done" ? { outcome: this.doneOutcome ?? "partial", note: this.doneNote } : undefined, this.failure, this.overLimit);
     state.end_reason = endReason;
     state.outcome = outcome;
     state.outcome_note = outcomeNote;
@@ -3324,6 +3328,8 @@ export class RunSession {
     }
     // Evidence runs already finalized their tested tree under the lease.
     const resultBranch = this.evidence ? undefined : this.finishLead(endReason);
+    outcome = state.outcome;
+    outcomeNote = state.outcome_note;
     if (state.recovery) record(runDir, "end", String(state.rounds) + ":" + state.ended_at, { round: state.rounds, head: state.result_branch?.head }, {
       endReason, outcome, steps: state.steps, result: state.result_branch, next: endReason !== "done" ? "resume" : outcome === "completed" && project.pipeline.reviewer ? "review" : "stop",
     });
