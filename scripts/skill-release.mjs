@@ -44,7 +44,8 @@ export function increases(current, candidate) {
 
 function skillVersion(text, source) {
   const version = parse(text.replace(/\r?\n$/, ""));
-  if (version?.core[0] !== "1") throw Error(source + ": invalid or incompatible skills/lyceum/VERSION");
+  const preview = version?.core[0] === "0" && version.core[1] === "1";
+  if (!preview && version?.core[0] !== "1") throw Error(source + ": invalid or incompatible skills/lyceum/VERSION");
   return version;
 }
 

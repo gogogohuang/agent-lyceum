@@ -4,7 +4,7 @@
 
 Use one skill in Codex or Claude Code to hand work to agent-lyceum, find the same task again, follow it and check whether it can be delivered. Example: "Use Lyceum to fix the login problem."
 
-> **Unreleased.** Skill `1.0.0-rc.1` is a development version. The v0.1 Preview and v1.0 are both pending release: there is no version tag to install from. This page describes the intended behavior of that version. The [acceptance matrix](lyceum-skill-acceptance.md) shows what has been checked; anything `unknown` or `NOT RUN` there has not been shown to work.
+> **Skill 0.1.0 Preview.** The Skill and the npm package have separate versions. Managed updates stay within the installed major version. The [acceptance matrix](lyceum-skill-acceptance.md) records verification gaps, including public npm checks.
 
 ## First use and existing data
 
@@ -16,7 +16,7 @@ Optional settings live in `~/.config/agent-lyceum/` or `AGENT_LYCEUM_CONFIG_HOME
 
 ## Install and upgrade from npm
 
-After the release, run these commands from a trusted directory outside the checkout with Node 22 or newer. The published version has not yet been verified.
+Run these commands from a trusted directory outside the checkout with Node 22 or newer.
 
 ```sh
 npx agent-lyceum@latest skill install
@@ -73,4 +73,4 @@ Explicit mode requests take precedence. One specialist can work in Solo. Cross-r
 
 ## Verification limits
 
-Verification against the public npm registry awaits release. Web shows Runs in the current Data directory and excludes the outer conversation. For a missing task, check the physical Git root, Data location and Run ID. Keep the directories in place and avoid editing active records.
+Web shows Runs in the current Data directory and excludes the outer conversation. For a missing task, check the physical Git root, Data location and Run ID. Keep the directories in place and avoid editing active records.

@@ -4,7 +4,7 @@ What has and has not been checked for the [Lyceum Skill](lyceum-skill.md), and t
 
 ## v1 release gates
 
-No publication is authorized. Preview installation and removal are checked separately. Repeat checks on the final integration commit. Previous test results cannot establish acceptance of a different build.
+Skill 0.1.0 is a Preview. Full v1 acceptance remains open. Preview installation and removal are checked separately. Repeat checks on the final integration commit. Previous test results cannot establish acceptance of a different build.
 
 | Ticket | Required evidence |
 |---|---|

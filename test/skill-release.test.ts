@@ -200,3 +200,20 @@ it("only retries the matching release child of the verified commit", () => {
   f.ref("v0.85.0", f.head);
   f.block(/npm/i, ...publish);
 });
+
+it("allows the 0.1 Preview line independently of the npm version and prevents downgrades", () => {
+  const f = fixture();
+  f.set("0.1.0");
+  f.pass(...publish);
+  f.ref("v0.84.0");
+  f.put("skills/lyceum/SKILL.md", "updated");
+  f.block(/changed/i, ...publish);
+  f.set("0.1.1");
+  f.pass(...publish);
+  f.set("0.2.0");
+  f.block(/VERSION/, ...publish);
+  f.set("1.0.0");
+  f.ref("v0.85.0");
+  f.set("0.1.1");
+  f.block(/decreased/, "--version", "0.86.0");
+});

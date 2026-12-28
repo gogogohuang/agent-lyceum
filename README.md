@@ -19,7 +19,7 @@ A direct runtime session is still useful for a small, one-shot edit. Lyceum is u
 
 ## Quick start
 
-This development milestone changes the public interface. Once published, install the single Lyceum Skill from a trusted folder with Node 22+.
+Install Lyceum Skill 0.1.0 Preview from a trusted folder with Node 22+.
 
 ```sh
 npx agent-lyceum@latest skill install
@@ -33,9 +33,9 @@ npx agent-lyceum@latest skill remove
 
 Add `--host codex` or `--host claude` to target one Host. Restart the Host, then ask “Use Lyceum to complete #123”. The Skill chooses Solo or Team and checks authorization. To inspect or continue work, ask for progress or a follow-up with the original Run ID. Removal keeps the Home and history. Reinstall to resume.
 
-## Lyceum Skill (unreleased)
+## Lyceum Skill (Preview)
 
-One skill for Claude Code and Codex that hands a task to Lyceum, continues the same run, reports progress and checks delivery. It is a development version, pending release. See [Lyceum Skill](docs/lyceum-skill.md) for installation, consent and removal, and the [acceptance matrix](docs/lyceum-skill-acceptance.md) for what has been checked.
+One skill for Claude Code and Codex that hands a task to Lyceum, continues the same run, reports progress and checks delivery. See [Lyceum Skill](docs/lyceum-skill.md) for installation, consent and removal, and the [acceptance matrix](docs/lyceum-skill-acceptance.md) for what has been checked.
 
 ## Solo and Team
 

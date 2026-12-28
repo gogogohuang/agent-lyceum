@@ -19,7 +19,7 @@
 
 ## 快速開始
 
-本開發里程碑更動公開入口。發布後請在可信任目錄使用 Node 22 以上版本安裝共用 Skill。
+請在可信任目錄使用 Node 22 以上版本安裝 Lyceum Skill 0.1.0 預覽版。
 
 ```sh
 npx agent-lyceum@latest skill install
@@ -33,9 +33,9 @@ npx agent-lyceum@latest skill remove
 
 加上 `--host codex` 或 `--host claude` 可指定單一目標。重開 Host 後說「用 Lyceum 完成 #123」，由 Skill 判斷 Solo 或 Team 並確認授權。要看進度或續作時，提供原 Run ID。移除會保留 Home 和歷史，重裝後可接續。
 
-## Lyceum Skill（尚未發布）
+## Lyceum Skill（預覽版）
 
-供 Claude Code 與 Codex 共用的 Skill，可將任務交給 Lyceum、在同一個 run 續作、回報進度並檢查能否交付。目前是開發版本，待發布。安裝、同意事項、相容性與移除方式見 [Lyceum Skill](docs/lyceum-skill.zh-TW.md)，已檢查的項目見[驗收矩陣](docs/lyceum-skill-acceptance.md)。
+供 Claude Code 與 Codex 共用的 Skill，可將任務交給 Lyceum、在同一個 run 續作、回報進度並檢查能否交付。安裝、同意事項、相容性與移除方式見 [Lyceum Skill](docs/lyceum-skill.zh-TW.md)，已檢查的項目見[驗收矩陣](docs/lyceum-skill-acceptance.md)。
 
 ## Solo 與 Team
 

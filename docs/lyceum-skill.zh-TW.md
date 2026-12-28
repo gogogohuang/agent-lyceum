@@ -4,7 +4,7 @@
 
 在 Codex 或 Claude Code 使用同一個 Skill，就能把工作交給 agent-lyceum、找回原任務、追蹤進度，並確認能否交付。例如：「用 Lyceum 修復登入問題。」
 
-> **尚未發布。** Skill `1.0.0-rc.1` 是開發版本。v0.1 Preview 與 v1.0 都是待發布，目前沒有可供安裝的版本標記。本頁說明該版本預期的行為。實際檢查過的項目請看[驗收矩陣](lyceum-skill-acceptance.md)，其中標為 `unknown` 或 `NOT RUN` 的項目都還沒有證據證明可用。
+> **Skill 0.1.0 預覽版。** Skill 與 npm 套件分別編版。受管更新只適用於同一主版號。正式 npm 來源及其他待驗項目見[驗收矩陣](lyceum-skill-acceptance.md)。
 
 ## 新專案與既有資料
 
@@ -16,7 +16,7 @@ v1 僅使用全新的 `~/.local/share/agent-lyceum` 或獨立的 `AGENT_LYCEUM_D
 
 ## 從 npm 安裝與升級
 
-發版後，在專案外可信任的目錄使用 Node 22 以上版本執行下列指令。目前尚未驗證正式 npm 來源。
+在專案外可信任的目錄使用 Node 22 以上版本執行下列指令。
 
 ```sh
 npx agent-lyceum@latest skill install
@@ -73,4 +73,4 @@ Skill 版號與 `agent-lyceum` 的 npm 版號各自獨立。
 
 ## 驗收限制
 
-正式 npm 安裝與更新待發布後驗證。Web 只顯示目前 Data 內的 Run，不顯示外層對話。找不到任務時，先核對實體 Git 根目錄、Data 位置與 Run ID。請保留原目錄，勿搬移資料或編輯執行中的紀錄。
+Web 只顯示目前 Data 內的 Run，不顯示外層對話。找不到任務時，先核對實體 Git 根目錄、Data 位置與 Run ID。請保留原目錄，勿搬移資料或編輯執行中的紀錄。
