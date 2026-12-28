@@ -1,3 +1,4 @@
+import { RUNTIMES } from "./schema.js";
 import { quotaReviewAction } from "./review-quota.js";
 import { type AcceptanceChecks, criteria, digestOf, storedError, type Target } from "./review-evidence.js";
 import { isolationScopeProblem } from "./isolation.js";
@@ -41,7 +42,7 @@ export interface CollectedFacts {
   projectDir: string;
   /** `implRuntimes` joined by ","; absent when the set is empty. It is what the ledger records as `impl_runtime`. */
   implRuntime?: string;
-  /** Every runtime a successful, non-read-only wake of the run ran on, sorted (see `implRuntimesOf`). */
+  /** Observed implementation or read-only Solo execution runtimes, sorted (see `implRuntimesOf`). */
   implRuntimes: string[];
   /** The run's lead and every agent that woke in it, by role, sorted: none of them may review the run. */
   implAgents: string[];
@@ -73,7 +74,25 @@ const roleOf = (agent: string): string => agent.split("--")[0] ?? agent;
  */
 export function implRuntimesOf(state: RunState, project: ResolvedProject, runDir: string): string[] {
   const wakes = state.wakes ?? [];
-  const { rows } = readWakeMetricsForRun(runDir, { knownRounds: new Set(wakes.map((w) => w.round)), runId: state.run_id });
+  const { rows, diagnostics } = readWakeMetricsForRun(runDir, { knownRounds: new Set(wakes.map((w) => w.round)), runId: state.run_id });
+  // For an unchanged read-only Solo delivery, establish independence from the
+  // actual executor. Require a unique matching receipt for every wake.
+  const branch = state.result_branch;
+  if (state.solo_agent && wakes.length && wakes.every(w => w.read_only === true)) {
+    if (state.outcome !== "completed" || !branch?.base || branch.base !== branch.head || branch.files !== 0 ||
+        (branch.patch_base !== undefined && branch.patch_base !== branch.head) ||
+        rows.length !== wakes.length || Object.values(diagnostics).some(Boolean)) return [];
+    const receipts = new Map(rows.map(r => [roundFromWakeId(r.wakeId, state.run_id), r]));
+    const runtime = wakes[0]?.runtime;
+    if (!runtime || !RUNTIMES.some(r => r === runtime)) return [];
+    for (const w of wakes) {
+      const receipt = receipts.get(w.round);
+      if (!w.ok || w.agent !== state.solo_agent || w.runtime !== runtime || receipt?.agentId !== w.agent ||
+          receipt.outcome !== "success" || receipt.runtime !== runtime) return [];
+      receipts.delete(w.round);
+    }
+    return [runtime];
+  }
   const ran = new Map(rows.map((r) => [roundFromWakeId(r.wakeId, state.run_id), r.runtime]));
   const set = new Set<string>();
   for (const w of state.wakes ?? []) {

@@ -268,9 +268,16 @@ function writeScopeRules(project: ResolvedProject, agent: ResolvedAgent): string
   ];
 }
 
-/** `readOnly`: a read-only `call` (spec 35): memory is shown but the agent is not told to keep it. Unset: unchanged. */
+/** `readOnly`: a read-only Solo run or call: memory is shown but the agent is not told to keep it. Unset: unchanged. */
 export interface SoloPromptOptions {
   readOnly?: boolean;
+}
+
+function readOnlyDirectory(project: ResolvedProject, agent: ResolvedAgent): string[] {
+  return [
+    `Read-only project directory: ${JSON.stringify(repoDirFor(project, agent.name))}`,
+    "Your initial cwd is scratch. Resolve every relative project input against the assigned directory, never scratch. Use the directory above as the working directory for each authorized repository check, including Git and tests. Treat the JSON string as a path, never as shell code. Do not write there, switch checkouts or use a previous assignment's path. If the directory is inaccessible or the required revision cannot be confirmed, stop and report the blocker.",
+  ];
 }
 
 /** Solo system prompt as attributed segments (persona / protocol / memory). */
@@ -289,6 +296,7 @@ function buildSoloSystemPromptParts(project: ResolvedProject, agent: ResolvedAge
       attributedRepoDir(project, agent.name),
       { source: "protocol", text: "`." },
     ]),
+    ...attrLines("protocol", !isCall && opts.readOnly && project.workspaces?.[agent.name] ? readOnlyDirectory(project, agent) : []),
     // Preserve the old second-line slot: call instruction, or "" so Finishing stays after a blank line.
     ...attrLines("protocol", [
       isCall
@@ -328,7 +336,7 @@ function buildSoloSystemPromptParts(project: ResolvedProject, agent: ResolvedAge
   for (const m of mems) lines.push({ source: "memory", line: `- ${memoryLabel(agent, m)}: \`${m}\`` });
   if (mems.length && opts.readOnly) {
     // A read-only call (spec 35 G-05) may read its memory but must not be told to keep it.
-    lines.push(...attrLines("memory", ["This call is read-only: you may read these memory directories, but write nothing there."]));
+    lines.push(...attrLines("memory", [`This ${isCall ? "call" : "run"} is read-only: you may read these memory directories, but write nothing there.`]));
   } else if (mems.length) {
     lines.push(
       ...attrLines("memory", [
@@ -534,7 +542,7 @@ export function callSystemSources(project: ResolvedProject, agent: ResolvedAgent
 
 /** Everything that goes to the runtime's system prompt, as attributed segments. */
 export function buildSystemPromptParts(project: ResolvedProject, agent: ResolvedAgent, opts: { readOnly?: boolean } = {}): PromptSegment[] {
-  if (project.solo) return buildSoloSystemPromptParts(project, agent);
+  if (project.solo) return buildSoloSystemPromptParts(project, agent, opts);
   const outbox = outboxDir(project, agent.name);
   // Instances 2 and up are not listed (the lead is told their names separately), and an instance does not list its own role's other instances.
   const mates = Object.keys(project.agents).filter((n) => n !== agent.name && (project.agents[n]?.instance?.k ?? 1) < 2 && (!agent.instance || project.agents[n]?.instance?.role !== agent.instance.role));
@@ -587,10 +595,7 @@ export function buildSystemPromptParts(project: ResolvedProject, agent: Resolved
           ]
         : []),
       ...(opts.readOnly && !isLead && project.workspaces?.[agent.name]
-        ? [
-            `Read-only project directory: ${JSON.stringify(repoDirFor(project, agent.name))}`,
-            "Your initial cwd is scratch. Use the directory above as the working directory for each authorized repository check, including Git and tests. Treat the JSON string as a path, never as shell code. Do not write there, switch checkouts or use a previous assignment's path. If the directory is inaccessible or the required revision cannot be confirmed, stop and report the blocker.",
-          ]
+        ? readOnlyDirectory(project, agent)
         : project.workspaces?.[agent.name]
         ? [
             isLead

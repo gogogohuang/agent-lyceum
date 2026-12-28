@@ -208,7 +208,16 @@ export async function readMembers(ctx) {
   if (!names.includes(lead) || members.some((m) => !m.runtime)) refuse("config_invalid", "Check the project lead and member runtimes.");
   const preferred = values["solo.default_agent"];
   const solo = names.includes(preferred) ? preferred : names.length === 1 && names[0] === lead ? lead : null;
-  return { members, lead, solo_default: solo };
+  const review = {
+    solo_pipeline: values["solo.pipeline.enabled"] ?? null,
+    cross_runtime: values["verify.cross_runtime"] ?? null,
+    reviewer: values["solo.pipeline.reviewer"] ?? null,
+  };
+  if ([review.solo_pipeline, review.cross_runtime].some(v => v !== null && typeof v !== "boolean") ||
+      (review.reviewer !== null && (typeof review.reviewer !== "string" || !review.reviewer.trim()))) {
+    refuse("config_invalid", "Check the resolved review settings.");
+  }
+  return { members, lead, solo_default: solo, review };
 }
 
 /** Check the setup without starting an agent. `agent`: a Solo run needs only that member's runtime. */

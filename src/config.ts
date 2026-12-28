@@ -563,6 +563,7 @@ export function resolveProjectWithSources(home: string, name: string): { project
     dir: { file: projectFile, key: "dir" },
     "team.lead": { file: projectFile, key: "team.lead" },
   };
+  if (project.pipeline.reviewer) sources["solo.pipeline.reviewer"] = { default: true };
   for (const key of ["solo.default_agent", "solo.pipeline.enabled", "verify.cross_runtime"]) sources[key] = { default: true };
   const anyFallback = Object.values(project.agents).some((a) => a.fallback.length > 0);
   for (const k of Object.keys(DISPATCHER_DEFAULTS) as (keyof DispatcherSettings)[]) {
@@ -618,6 +619,7 @@ export function flattenResolved(project: ResolvedProject): Record<string, unknow
   const v: Record<string, unknown> = { dir: project.dir, "team.lead": project.lead };
   v["solo.default_agent"] = project.defaultSoloAgent;
   v["solo.pipeline.enabled"] = project.pipeline.enabled;
+  if (project.pipeline.reviewer) v["solo.pipeline.reviewer"] = project.pipeline.reviewer;
   v["verify.cross_runtime"] = project.verify?.cross_runtime ?? false;
   const anyFallback = Object.values(project.agents).some((a) => a.fallback.length > 0);
   for (const rt of RUNTIMES) if (project.modelTiers[rt]) v[`model_tiers.${rt}`] = project.modelTiers[rt];

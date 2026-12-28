@@ -84,12 +84,20 @@ describe("contract samples (A-AC4)", () => {
 describe("project.mjs resolve (A-AC2, AB-L1)", () => {
   it("finds the project from a subdirectory and reports how a run would start", () => {
     box.git(box.repo, "init", "-q");
+    box.configure({ values: { ...SOLO, "solo.pipeline.enabled": true, "verify.cross_runtime": false, "solo.pipeline.reviewer": "audit" } });
     fs.mkdirSync(path.join(box.repo, "a b"));
     const r = resolve([], { cwd: path.join(box.repo, "a b") });
     expect(r.code).toBe(0);
     expect(r.json).toMatchObject({ schema: "lyceum-skill/1", ok: true, op: "project.resolve", home: box.home, project: "demo", run_id: null, name: null });
     expect(r.json.data).toMatchObject({ dir: box.repo, git_root: box.repo, members: [{ name: "dev", runtime: "claude-code" }], launch: { mode: "solo", agent: "dev", needs_team_consent: false } });
+    expect(r.json.data.review).toEqual({ solo_pipeline: true, cross_runtime: false, reviewer: "audit" });
+    expect(read("references/run.md")).toContain("project.yaml");
     for (const c of box.calls()) expect(c.slice(0, 2)).toEqual(["--home", box.home]);
+  });
+
+  it("refuses malformed resolved review settings without guessing from files", () => {
+    box.configure({ values: { ...SOLO, "solo.pipeline.enabled": "true" } });
+    expect(resolve().json.error.code).toBe("config_invalid");
   });
 
   it("uses only the explicit absolute CLI, with one version probe and no package guessing", () => {

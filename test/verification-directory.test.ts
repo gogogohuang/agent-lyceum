@@ -10,7 +10,7 @@ import { git, initGitRepo, makeEnv, type TestEnv } from "./helpers.js";
 let env: TestEnv;
 afterEach(() => env?.cleanup());
 
-it.each([1, 2])("maps read-only verification to instance %i's assigned project directory, with no write grant", (k) => {
+it.each([[1,false],[2,false],[1,true]] as const)("maps read-only verification to instance %i's assigned project directory, with no write grant", (k, solo) => {
   env = makeEnv();
   const p = env.project();
   initGitRepo(env.repo, { "nested project/input.txt": "test" });
@@ -19,6 +19,7 @@ it.each([1, 2])("maps read-only verification to instance %i's assigned project d
   const name = k === 1 ? role : role + "--2";
   const agent = { ...p.agents[role]!, name, instance: { role, k } };
   p.agents[name] = agent;
+  if (solo) { p.solo = "run"; p.lead = name; }
   const ws = prepareAgentWorkspace(p, "run-1", name, "HEAD");
   p.workspaces = { [name]: ws };
   const scratch = scratchCwd(path.join(env.root, "agents", name));

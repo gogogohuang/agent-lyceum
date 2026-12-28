@@ -99,6 +99,30 @@ describe("collectFacts", () => {
     expect(collectFacts(input()).implRuntimes).toEqual(["codex"]);
   });
 
+  it("accepts only corroborated read-only Solo execution for a completed unchanged checkout", () => {
+    fx = makeReviewFixture({ wakes: [wake("lead", { read_only: true, runtime: "codex" })] });
+    fx.setState(s => { s.outcome = "completed"; s.result_branch!.head = fx.base; s.result_branch!.files = 0; });
+    const observed = () => collectFacts(input()).implRuntimes;
+    expect(observed()).toEqual([]);
+    const row = buildWakeMetricRow({ runId: fx.runId, round: 1, agentId: "lead", reason: "init", attempt: 0, ok: true, runtime: "codex" });
+    const receipt = (r: unknown) => fs.writeFileSync(path.join(fx.runDir, WAKE_METRICS_FILE), JSON.stringify(r) + "\n");
+    receipt({ ...row, runtime: "claude-code" });
+    expect(observed()).toEqual([]);
+    receipt({ ...row, agentId: "other" });
+    expect(observed()).toEqual([]);
+    receipt({ ...row, outcome: "failed" });
+    expect(observed()).toEqual([]);
+    receipt(row);
+    expect(observed()).toEqual(["codex"]);
+    fs.appendFileSync(path.join(fx.runDir, WAKE_METRICS_FILE), JSON.stringify(row) + "\n");
+    expect(observed()).toEqual([]);
+    receipt(row);
+    fx.setState(s => { s.result_branch!.files = 1; });
+    expect(observed()).toEqual([]);
+    fx.setState(s => { s.result_branch!.files = 0; s.outcome = "partial"; });
+    expect(observed()).toEqual([]);
+  });
+
   it("has no implementer runtime when the run recorded no successful writing wake", () => {
     fx = makeReviewFixture({ teamRun: true, wakes: [] });
     const c = collectFacts(input());
