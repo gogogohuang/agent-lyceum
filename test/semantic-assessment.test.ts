@@ -635,7 +635,9 @@ async function judge(required: ReturnType<typeof obligation>[], prior: Plan[] = 
         callId: "event-" + ++serial,
         answer:
           r.purpose === "evaluate"
-            ? { ...evaluation, groups }
+            ? otherMode === "no_match"
+              ? { ...evaluation, outcome: "no_match", groups: [] }
+              : { ...evaluation, groups }
             : { ...reason, purpose: "select", outcome: "no_match", selected: [], deferred: [] },
       };
     },
@@ -941,8 +943,8 @@ it("does not resolve an explicitly open continuation from an earlier hit", async
 
 // Round 9, revision 4. Both builtins reached the same request. The execution
 // selector in judge() deliberately picks nothing. Only independent needs count.
-async function mixedPlans(mode: string, change: Partial<SemanticSnapshot> = {}) {
-  return Promise.all(["src", "skills", "test"].map(async unitId => {
+async function mixedPlans(mode: string, change: Partial<SemanticSnapshot> = {}, includeCheck = false) {
+  return Promise.all(["src", "skills", "test", ...(includeCheck ? ["check"] : [])].map(async unitId => {
     const snapshot: SemanticSnapshot = {
       ...raw, revision: 4, phase: "edit", unitId, taskId: "host-4-" + unitId,
       authority: sha256Of(unitId), ...(mode === "forbidden" ? {} : { sharedAuthority: sha256Of("root") }),
@@ -950,6 +952,7 @@ async function mixedPlans(mode: string, change: Partial<SemanticSnapshot> = {}) 
       candidates: raw.candidates.map(c => ({ ...c, scope: "builtin" })),
       ...(unitId === "test" ? change : {}),
     };
+    if (unitId === "check") return (await judge([], [], { ...snapshot, phase: "verify" }, "no_match")).plan;
     const groups = [obligation(unitId === "test" ? "c1" : "c0", build, "r1")];
     if (unitId === "src") groups.push(obligation("c0", other, "r2"));
     return (await judge(groups, [], snapshot, mode)).plan;
@@ -1003,4 +1006,15 @@ it("attributes unrelated full deliveries to independent siblings only in the sam
   damaged.skill_plan![1]!.rendered_sha256 = sha256Of("changed");
   assessIntentTasks(damaged, plans, true);
   expect(project([damaged]).unknown).toBeGreaterThan(0);
+});
+
+it("attributes a no_match sibling only when independent owners share its call", async () => {
+  const plans = await mixedPlans("unrelated", {}, true);
+  const result = project([mixedCall(plans)]);
+  expect(result).toMatchObject({ wrong_load: { errors: 0 }, unknown: 0 });
+  const check = result.cases.find(c => c.semantic?.binding?.unitId === "check");
+  expect(check?.findings).toEqual(Array(2).fill(expect.objectContaining({
+    mode: "unrelated", result: "allowed", shared: true,
+  })));
+  expect(project([mixedCall(plans.slice(-1))]).wrong_load.errors).toBe(2);
 });
