@@ -1,3 +1,4 @@
+import { choicePath } from "../src/instance-choice.js";
 import fs from "node:fs";
 import path from "node:path";
 import type { WakeInput, WakeResult } from "../src/adapters/index.js";
@@ -42,11 +43,12 @@ export interface World {
   notes: Record<string, unknown>;
 }
 
-export function newWorld(configure: (p: ResolvedProject, env: TestEnv) => void = () => {}): World {
+export function newWorld(configure: (p: ResolvedProject, env: TestEnv) => void = () => {}, configured = true): World {
   const env = makeEnv();
   initGitRepo(env.repo);
   const project = env.project();
   configure(project, env);
+  if (configured) write(choicePath(project), JSON.stringify({ runtime: "claude-code", model: "opus", effort: "medium" }));
   return { env, project, runDir: path.join(project.paths.runs, "run-1"), calls: {}, leadDir: "", prompts: {}, dirs: {}, lines: [], notes: {} };
 }
 

@@ -133,7 +133,7 @@ export function sandboxConflictsOf(project: ResolvedProject, agent: ResolvedAgen
 /** Capability excess of each backup of `agent` over its primary (spec 25.9): `[candidate label, excess...]`. */
 export function fallbackCapExcess(agent: ResolvedAgent): { label: string; excess: string[] }[] {
   if (!agent.sandbox || !agent.runtime) return [];
-  const primary = sandboxCaps(agent, agent.runtime);
+  const primary = sandboxCaps(agent, agent.sandboxBaselineRuntime ?? agent.runtime);
   const out: { label: string; excess: string[] }[] = [];
   for (const f of agent.fallback) {
     const excess = sandboxCapExcess(primary, sandboxCaps(agent, f.runtime));

@@ -1,3 +1,6 @@
+import { sandboxCapExcess, sandboxCaps } from "./policy.js";
+import { webForRuntime } from "./fallback.js";
+import type { InstanceChoice } from "./instance-choice.js";
 import crypto from "node:crypto";
 import type { ResolvedAgent, ResolvedProject } from "./config.js";
 import path from "node:path";
@@ -271,12 +274,19 @@ export interface SlotTable {
   roles: Record<string, string[]>;
 }
 
+/** Compare against the configured role before replacing its runtime. */
+export function checkInstanceChoice(role: ResolvedAgent, choice: InstanceChoice): void {
+  if (role.runtime === choice.runtime) return;
+  const excess = sandboxCapExcess(sandboxCaps(role), sandboxCaps(role, choice.runtime));
+  if (excess.length) throw new Error(`Instance runtime ${choice.runtime} exceeds ${role.name} sandbox permissions (${excess.join(", ")}). Choose another runtime in instance.json or the pending answers.`);
+}
+
 /**
  * The agents of a run with its opened instances added (spec 23.6): each `<role>--<k>` follows its role, copies the role's settings, keeps only
  * its own task memory (the role's global/project memory become read-only `sharedMemory`) and cannot edit AGENT.md. Roles of the table that
  * are not agents any more are skipped (a resume refuses those before it binds, `assertInstancesResumable`).
  */
-export function synthesizeSlots(agents: Record<string, ResolvedAgent>, table: SlotTable, taskMemory: (slot: string) => string): Record<string, ResolvedAgent> {
+export function synthesizeSlots(agents: Record<string, ResolvedAgent>, table: SlotTable, taskMemory: (slot: string) => string, choice?: InstanceChoice): Record<string, ResolvedAgent> {
   const out: Record<string, ResolvedAgent> = {};
   for (const [name, a] of Object.entries(agents)) {
     const slots = table.roles[name];
@@ -288,8 +298,15 @@ export function synthesizeSlots(agents: Record<string, ResolvedAgent>, table: Sl
     for (const slot of slots) {
       const parsed = parseSlotName(slot);
       if (!parsed || parsed.role !== name) continue;
+      if (choice) checkInstanceChoice(a, choice);
       out[slot] = {
         ...a,
+        ...(choice ? {
+          ...choice,
+          sandboxBaselineRuntime: a.runtime,
+          allowWeb: webForRuntime(a, choice.runtime),
+          tiers: a.runtime === choice.runtime && a.model === choice.model ? a.tiers : undefined,
+        } : {}),
         name: slot,
         memory: { task: taskMemory(slot) },
         sharedMemory: { ...(a.memory.global ? { global: a.memory.global } : {}), ...(a.memory.project ? { project: a.memory.project } : {}) },

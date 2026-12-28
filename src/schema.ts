@@ -248,7 +248,7 @@ export const VerifyCommandPartial = z
   .object({
     name: z.string().regex(/^[a-z0-9-]+$/, "must be lowercase letters, digits and '-'"),
     run: z.string().min(1),
-    timeout_sec: z.number().int().min(1).max(7200).optional(),
+    timeout_sec: z.number().int().min(0).max(7200).optional(),
   })
   .strict();
 
@@ -279,9 +279,9 @@ export interface VerifySettings {
   cross_runtime: boolean;
   /** An explicit cross_runtime: true on a project that defaults to Solo requires independent review. */
   require_solo_review?: true;
-  commands: { name: string; run: string; timeout_sec: number | undefined; approvalDigest?: string }[];
+  commands: { name: string; run: string; timeout_sec: number; approvalDigest?: string }[];
 }
-export const VERIFY_DEFAULTS = { max_rejections: 2, timeout_sec: 600 } as const;
+export const VERIFY_DEFAULTS = { max_rejections: 2, timeout_sec: 0 } as const;
 
 const domainName = z.string().regex(NAME_RE);
 const domains = z.array(z.object({

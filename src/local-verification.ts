@@ -21,34 +21,49 @@ export function gitReader(dir: string, probes: ProbeOptions = {}) {
 
 export const mismatch = "package.json does not match a readable committed manifest. Restore or commit it, detect again and reconfirm scripts and hooks.";
 
-export function readManifest(repo: string, commit: string, git: ReturnType<typeof gitReader>) {
+function committedManifest(commit: string, git: ReturnType<typeof gitReader>) {
   const entry = git.text("ls-tree", commit, "--", "package.json");
-  const file = path.join(repo, "package.json");
-  const stat = fs.lstatSync(file, { throwIfNoEntry: false });
-  if (entry === "") return { matches: !stat, scripts: {} };
+  if (entry === "") return { blob: null, scripts: {} };
   if (!entry?.startsWith("100")) return null;
   const blob = git.read("cat-file", "blob", commit + ":package.json");
   if (!blob) return null;
-  const current = readRegularFileCappedNoFollow(file, blob.length, { singleLink: true });
-  const matches = current.ok && !current.truncated && blob.equals(current.buf);
   try {
     const pkg = JSON.parse(blob.toString("utf8"));
     const scripts = pkg?.scripts ?? {};
     if (!pkg || typeof pkg !== "object" || Array.isArray(pkg) || typeof scripts !== "object" || Array.isArray(scripts)) return null;
-    return { matches, scripts: scripts as Record<string, unknown> };
+    return { blob, scripts: scripts as Record<string, unknown> };
   } catch {
     return null;
   }
 }
 
-export function discoverCommands(repo: string, scripts: Record<string, unknown>) {
-  return ["typecheck", "lint", "test"].flatMap(name => {
+export function readManifest(repo: string, commit: string, git: ReturnType<typeof gitReader>) {
+  const manifest = committedManifest(commit, git);
+  if (!manifest) return null;
+  const { blob, scripts } = manifest;
+  const file = path.join(repo, "package.json");
+  if (!blob) return { matches: !fs.lstatSync(file, { throwIfNoEntry: false }), scripts };
+  const current = readRegularFileCappedNoFollow(file, blob.length, { singleLink: true });
+  return { matches: current.ok && !current.truncated && blob.equals(current.buf), scripts };
+}
+
+// The one list of scripts that setup registers and doctor suggests. A project
+// with both spellings runs only typecheck. Receipts from releases before
+// type-check was recognized are rebuilt with typeCheck off.
+export function verificationScripts(scripts: Record<string, unknown>, typeCheck = true) {
+  const usable = (name: string) => {
     const script = scripts[name];
-    if (typeof script !== "string" || !script.trim() || script.includes("no test specified")) return [];
+    return typeof script === "string" && !!script.trim() && !script.includes("no test specified");
+  };
+  const type = usable("typecheck") || !typeCheck ? "typecheck" : "type-check";
+  return [type, "lint", "test"].filter(usable).map(name => ({ name, run: name === "test" ? "npm test" : "npm run " + name }));
+}
+
+export function discoverCommands(repo: string, scripts: Record<string, unknown>, typeCheck = true) {
+  return verificationScripts(scripts, typeCheck).map(({ name, run }) => {
     const lifecycle = Object.fromEntries(["pre" + name, name, "post" + name]
       .filter(key => typeof scripts[key] === "string").map(key => [key, scripts[key]]));
-    const run = name === "test" ? "npm test" : "npm run " + name;
-    return [{ name, run, scope: repo, source: "package.json#scripts." + name, lifecycle }];
+    return { name, run, scope: repo, source: "package.json#scripts." + name, lifecycle };
   });
 }
 
@@ -69,16 +84,21 @@ function approvalFor(identity: Omit<LocalApproval, "digest">, commands: ReturnTy
   return { ...identity, digest };
 }
 
-// Setup only. Rebuild the prior receipt with the new command list (including
-// lifecycle scripts), without ever accepting the prior commit as current HEAD.
-export function matchesPriorApproval(previous: LocalApproval, current: LocalApproval, commands: ReturnType<typeof discoverCommands>) {
-  const { project, dir, commonDir } = current;
+// Setup only. Rebuild the prior receipt from its own commit and return the
+// commands it approved (including lifecycle scripts), or null when it does not
+// verify. This never approves anything: runs still use checkLocalApproval.
+export function priorCommands(previous: LocalApproval, project: string, dir: string) {
   const { commit, tree } = previous;
-  if (!oid.test(commit) || commit === current.commit || !oid.test(tree)) return false;
+  if (!oid.test(commit) || !oid.test(tree)) return null;
   const git = gitReader(dir);
-  return git.text("rev-parse", "--verify", commit + "^{commit}") === commit &&
-    git.text("rev-parse", "--verify", commit + "^{tree}") === tree &&
-    isDeepStrictEqual(previous, approvalFor({ project, dir, commit, tree, commonDir }, commands));
+  const common = git.text("rev-parse", "--path-format=absolute", "--git-common-dir");
+  if (!common || git.text("rev-parse", "--verify", commit + "^{commit}") !== commit ||
+      git.text("rev-parse", "--verify", commit + "^{tree}") !== tree) return null;
+  const manifest = committedManifest(commit, git);
+  if (!manifest) return null;
+  const identity = { project, dir, commit, tree, commonDir: fs.realpathSync(common) };
+  return [true, false].map(typeCheck => discoverCommands(dir, manifest.scripts, typeCheck))
+    .find(commands => commands.length && isDeepStrictEqual(previous, approvalFor(identity, commands))) ?? null;
 }
 
 // Read objects only through the registered repository, never through an agent's .git file.

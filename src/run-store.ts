@@ -1,3 +1,4 @@
+import type { InstanceChoice } from "./instance-choice.js";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -274,6 +275,8 @@ export interface RunState {
   round_floor?: number;
   /** Every `--max-rounds` given for this run, oldest first; see `activeRoundOverride` for the one in force. Absent without one. */
   max_rounds_overrides?: RoundOverride[];
+  /** Dispatcher-owned question batch for a pending project instance choice. */
+  instance_question?: string;
   /** Same-role instances opened in this run (spec 23.6); present only from the first parallel task on, together with `schema_version` 3. */
   instances?: InstanceTable;
 }
@@ -411,6 +414,7 @@ const WireState = z
     origin_url: z.string().optional(),
     checkout_from: z.string().optional(),
     task_sent: z.literal(true).optional(),
+    instance_question: z.string().optional(),
     instances: z.object({ roles: z.record(z.string(), z.array(z.string()).min(1)) }).optional(),
   })
   .passthrough();
@@ -488,12 +492,12 @@ export function saveRunState(runDir: string, state: RunState): void {
  * The project as one run sees it. Per-task memory is always private to the run. With the "run" layout the
  * mailboxes live inside the run dir; with "legacy" they stay the shared project mailboxes older versions used.
  */
-export function bindRunProject(project: ResolvedProject, runDir: string, layout: MailLayout, instances?: InstanceTable): ResolvedProject {
+export function bindRunProject(project: ResolvedProject, runDir: string, layout: MailLayout, instances?: InstanceTable, choice?: InstanceChoice): ResolvedProject {
   const runId = path.basename(runDir);
   const bound = Object.fromEntries(
     Object.entries(project.agents).map(([n, a]) => [n, { ...a, memory: { ...a.memory, task: path.join(project.paths.taskMemory, runId, n) } }]),
   );
-  const agents = instances ? synthesizeSlots(bound, instances, (slot) => path.join(project.paths.taskMemory, runId, slot)) : bound;
+  const agents = instances ? synthesizeSlots(bound, instances, (slot) => path.join(project.paths.taskMemory, runId, slot), choice) : bound;
   const paths =
     layout === "run"
       ? { ...project.paths, inboxRoot: path.join(runDir, "mail", "inbox"), outboxRoot: path.join(runDir, "mail", "outbox") }

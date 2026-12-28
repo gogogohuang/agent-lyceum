@@ -37,6 +37,7 @@ export function crossRuntimeBlock(
   project: ResolvedProject,
   state: {
     reviews?: readonly { reviewer: string; verdict: string; at: string; head?: string }[];
+    instances?: { roles: Record<string, string[]> };
     review_target?: ReviewTarget;
     /** `at` is when the files were integrated. A record with no `at` counts only when this segment has no reopen. */
     implementers?: readonly { agent: string; at?: string }[];
@@ -46,45 +47,62 @@ export function crossRuntimeBlock(
   _mode: "worktree" | "shared",
 ): string | undefined {
   if (project.verify?.cross_runtime === false) return undefined;
+  // Status can evaluate an unbound project. Only the recorded table identifies dynamic slots.
+  const slots = new Map(Object.entries(state.instances?.roles ?? {}).flatMap(([name, list]) => list.map(slot => [slot, name] as const)));
   const configured = Object.values(project.agents).map((a) => a.runtime);
-  if (configured.length > 0 && configured.every((r) => r === configured[0])) return undefined;
+
+  if (configured.length > 0 && configured.every((r) => r === configured[0]) && !state.wakes?.some(w => slots.has(w.agent) && w.runtime && w.runtime !== configured[0])) return undefined;
 
   const since = state.reopened?.length ? state.reopened[state.reopened.length - 1]!.at : "";
-  const role = (name: string) => roleOfName(project.agents, name);
-  const runtimeOf = (name: string): string | undefined => {
+  const role = (name: string) => slots.get(name) ?? roleOfName(project.agents, name);
+  const runtimeOf = (name: string, at?: string): string | undefined => {
     const key = role(name);
-    const last = [...(state.wakes ?? [])].reverse().find((w) => w.at >= since && w.runtime && role(w.agent) === key);
-    return last?.runtime ?? project.agents[key]?.runtime ?? project.agents[name]?.runtime;
+    const last = [...(state.wakes ?? [])].reverse().find((w) => w.at >= since && w.runtime && w.agent === name && (!at || w.at <= at));
+    return last?.runtime ?? project.agents[name]?.runtime ?? project.agents[key]?.runtime;
   };
 
   // Authors are people whose files were integrated in this segment. Handling a task, even without `read_only: true`, is not authorship.
   const authors = new Set<string>();
+  const authorRuntimes = new Set<string>();
+  let changedRuntime = false;
   for (const i of state.implementers ?? []) {
     if (since && (i.at === undefined || i.at < since)) continue;
-    authors.add(role(i.agent));
+    const owner = role(i.agent);
+    authors.add(owner);
+    const rt = runtimeOf(i.agent, i.at);
+    if (rt) authorRuntimes.add(rt);
+    if (i.agent !== owner && rt !== project.agents[owner]?.runtime) changedRuntime = true;
   }
   if (project.solo && authors.size === 0) return undefined;
   // The solo pipeline reviews the delivery itself after the run ends; the run does not wait for it.
   if (project.solo && project.pipeline.enabled) return undefined;
-  const authorRuntimes = new Set<string>();
-  for (const name of authors) {
-    const rt = runtimeOf(name);
-    if (rt) authorRuntimes.add(rt);
-  }
   if (authorRuntimes.size === 0) {
     const leadRt = runtimeOf(project.lead);
     if (leadRt) authorRuntimes.add(leadRt);
   }
 
-  const names = Object.keys(project.agents)
-    .filter((name) => name !== project.lead && !authorRuntimes.has(runtimeOf(name) ?? ""))
+  const names = [...new Set([...Object.keys(project.agents), ...slots.keys()])]
+    .filter((name) => name !== project.lead && !authors.has(role(name)) && !authorRuntimes.has(runtimeOf(name) ?? ""))
     .sort();
   // Nobody can give the pass (only the lead is on the other runtime, or every other-runtime teammate wrote code). Do not block.
-  if (names.length === 0) return undefined;
+  if (names.length === 0) {
+    if (changedRuntime && Object.keys(project.agents).some(name => name !== project.lead && !authors.has(role(name)))) {
+      return `${TEAM_PASS_PENDING} from an independent runtime. No eligible teammate remains after the instance runtime change.`;
+    }
+    return undefined;
+  }
   const matching = (state.reviews ?? []).filter((r) => r.at >= since && (!state.review_target || r.head === state.review_target.head));
-  const latest = new Map(matching.map((r) => [role(r.reviewer), r]));
-  const passed = names.some((name) => latest.get(name)?.verdict === "pass");
-  if (passed) return undefined;
+  // A rejection supersedes the role's approval, but an ineligible sibling pass has no effect.
+  const approvedRoles = new Set<string>();
+  for (const review of matching) {
+    const owner = role(review.reviewer);
+    if (review.verdict !== "pass") {
+      approvedRoles.delete(owner);
+    } else if (names.includes(review.reviewer) && !authorRuntimes.has(runtimeOf(review.reviewer, review.at) ?? "")) {
+      approvedRoles.add(owner);
+    }
+  }
+  if (approvedRoles.size > 0) return undefined;
   if (project.solo) return `${SOLO_EXTERNAL_PENDING} This solo run cannot dispatch a reviewer and will finish partial while review is pending.`;
   return `${TEAM_PASS_PENDING} from a teammate whose runtime is not the implementer's. Teammates who can give it: ${names.join(", ")}.`;
 }

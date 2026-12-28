@@ -4,6 +4,7 @@ vi.mock("../src/semantic-invoker.js",()=>import("./semantic-fixture.js"));
 import { idIn } from "./instances-harness.js";
 import { setFaultHook } from "../src/message-store.js";
 import fs from "node:fs";
+import { choicePath } from "../src/instance-choice.js";
 import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { runTeam } from "../src/dispatcher.js";
@@ -260,6 +261,7 @@ it.each(["clean", "blocked", "resume"])(
       initial = 0;
     let interrupted = false;
     const { options, task } = fixture();
+    fs.writeFileSync(choicePath(options.project), JSON.stringify({ runtime: "claude-code", model: "opus", effort: "medium" }));
     const workers = new Set<string>();
     let sent = false;
     const invoker: Invoker = async (i) => {
@@ -876,6 +878,7 @@ it.each([
   const { options, task } = fixture();
   options.project.dispatcher.retry = mode === "same claim" ? 1 : 0;
   const parallel = mode.startsWith("parallel");
+  if (parallel) fs.writeFileSync(choicePath(options.project), JSON.stringify({ runtime: "claude-code", model: "opus", effort: "medium" }));
   const cancelled = mode.includes("cancel");
   const outcomes: string[] = [],
     workers: string[] = [],
