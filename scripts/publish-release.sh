@@ -77,6 +77,10 @@ check_registry() {
   fi
 }
 
+confirm_published() {
+  check_registry && [[ "$registry" == present ]]
+}
+
 verify_release() {
   local record
   record=$(gh release view "$tag" --json tagName,isDraft,isPrerelease,body) || die "Cannot read Release $tag"
@@ -151,8 +155,7 @@ else
   fi
   npm publish "$tarball" --provenance --access public --tag "$dist_tag"
   if [[ "$package" == agent-lyceum ]]; then
-    check_registry
-    [[ "$registry" == present ]] || die "Cannot confirm published $package@$version on npm"
+    wait_npm confirm_published || die "Cannot confirm published $package@$version on npm"
   fi
 fi
 

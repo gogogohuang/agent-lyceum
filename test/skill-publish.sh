@@ -5,6 +5,7 @@ cd "$(dirname "$0")/.."
 bash test/skill-bin.sh
 box=$(mktemp -d)
 trap 'rm -rf "$box"' EXIT
+export NPM_WAIT_TRIES=5 NPM_WAIT_DELAY=0
 export box TMPDIR="$box" HOME="$box" GITHUB_REF=refs/heads/main GITHUB_REPOSITORY=fixture/repo
 export GITHUB_SHA
 for key in $(compgen -A variable GIT_); do unset "$key"; done
@@ -29,6 +30,9 @@ elif [[ $1 == view ]]; then
     printf '%s\n' "$LISTING"
     exit 0
   fi
+  # npm accepts a version minutes before it can be viewed.
+  echo view >> "$box/views"
+  (( $(wc -l < "$box/views") > ${LAG:-0} )) || { echo "npm error code E404" >&2; exit 1; }
   jq -nc --arg v "$version" --arg sri "sha512-$(cat "$box/sri")" \
     '[{name:"agent-lyceum-skill",version:$v,versions:[$v],"dist-tags":{latest:$v},dist:{integrity:$sri}}]'
 else exit 98; fi
@@ -85,6 +89,9 @@ unset LISTING HTTP
 export INTERRUPT=yes; publish && exit 1; unset INTERRUPT
 [[ "$(cat "$box/events")" == npm ]] || exit 1
 publish
+[[ "$(cat "$box/events")" == $'npm\nrelease' ]] || exit 1
+rm "$box/events" "$box/sri" "$box/views"
+LAG=3 publish
 [[ "$(cat "$box/events")" == $'npm\nrelease' ]] || exit 1
 echo mismatch > "$box/sri"
 publish && exit 1

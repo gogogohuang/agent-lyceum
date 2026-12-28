@@ -59,7 +59,7 @@ view() (
   npm view "$@" --registry="$registry" --prefer-online --fetch-retries=0 --cache="$cache" --json
 )
 verify() {
-  view "$name@$version" name version dist | check_after "$name" "$version" "$sri"
+  view "$name@$version" name version dist | check_after "$name" "$version" "$sri" &&
   view "$name" name dist-tags | norm_one | jq -e --arg n "$name" --arg v "$version" \
     '.name==$n and .["dist-tags"].latest==$v' >/dev/null
 }
@@ -90,7 +90,7 @@ if grep -Fxq "$tag" <<<"$tags"; then echo "Tag already exists" >&2; exit 1; fi
 if [[ $present == false ]]; then
   npm publish "$(realpath "$file")" --provenance --access public --tag latest --registry="$registry"
 fi
-verify
+wait_npm verify
 gh release create "$tag" --target "$GITHUB_SHA" --latest=false --title "$tag" \
   --notes "$name@$version · CLI API 1 · $GITHUB_SHA · $sri"
 gh release view "$tag" --json tagName,isDraft --jq '[.tagName,.isDraft]'
