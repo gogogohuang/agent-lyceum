@@ -3333,6 +3333,7 @@ export class RunSession {
     const endReason = must(this.endReason, "end reason");
     let { outcome, note: outcomeNote } = endOutcome(endReason, endReason === "done" ? { outcome: this.doneOutcome ?? "partial", note: this.doneNote } : undefined, this.failure, this.overLimit);
     state.end_reason = endReason;
+    delete state.pause_epoch;
     state.outcome = outcome;
     state.outcome_note = outcomeNote;
     state.verification = this.doneVerification;

@@ -21,6 +21,7 @@ export function requestPause(dir: string, state: RunState) {
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
   }
   const current = loadRunState(dir);
+  if (current.end_reason) return current.end_reason;
   if (current.pause_epoch !== state.pause_epoch) throw Error("Run changed. Check status before requesting pause again.");
-  return current.end_reason ?? "pause_requested";
+  return "pause_requested";
 }

@@ -131,10 +131,14 @@ it("pauses after publication and resumes only the next message", async () => {
 it("keeps completion when a pause races the final report", async () => {
   const { start, runDir } = setup();
   const { requestPause } = await import("../src/run-pause.js");
+  let active!: ReturnType<typeof loadRunState>;
   expect((await start(async i => {
-    requestPause(runDir, loadRunState(runDir));
+    active = loadRunState(runDir);
+    requestPause(runDir, active);
     return done(i);
   })).endReason).toBe("done");
+  expect(loadRunState(runDir)).not.toHaveProperty("pause_epoch");
+  expect(requestPause(runDir, active)).toBe("done");
   expect(requestPause(runDir, loadRunState(runDir))).toBe("done");
 });
 
@@ -148,4 +152,27 @@ it("pauses before retrying a failed call with a trusted receipt", async () => {
   expect(result.endReason).toBe("paused");
   expect(listAttempts(runDir)).toHaveLength(1);
   expect((await resume(done)).endReason).toBe("done");
+});
+
+it("rejects a delayed duplicate pause from the previous execution of the same run", async () => {
+  const { start, resume, runDir } = setup();
+  const { requestPause, pauseRequested } = await import("../src/run-pause.js");
+  let previous!: ReturnType<typeof loadRunState>;
+  const first = await start(async () => {
+    previous = loadRunState(runDir);
+    requestPause(runDir, previous);
+    return success;
+  });
+  expect(first.endReason).toBe("paused");
+
+  const resumed = await resume(async input => {
+    const current = loadRunState(runDir);
+    expect(current.run_id).toBe(previous.run_id);
+    expect(current.pause_epoch).not.toBe(previous.pause_epoch);
+    expect(() => requestPause(runDir, previous)).toThrow(/Run changed/);
+    expect(pauseRequested(runDir, current)).toBe(false);
+    return done(input);
+  });
+  expect(resumed.endReason).toBe("done");
+  expect(listAttempts(runDir)).toHaveLength(2);
 });
