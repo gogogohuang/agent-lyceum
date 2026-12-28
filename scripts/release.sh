@@ -15,6 +15,12 @@ for arg in "$@"; do
 done
 [[ -n "$bump" ]] || die "用法：npm run release -- <patch|minor|major|x.y.z> [--ctx] [--dry-run]"
 cd "$(git rev-parse --show-toplevel)"
+if [[ "$dry_run" == true && "$prefix" == v ]]; then
+  next=$(bash scripts/next-version.sh "$bump" "$prefix" --local)
+  node scripts/skill-release.mjs --version "$next" --dry-run
+  echo "Local preflight only: $prefix$next (local tags, no workflow dispatched)"
+  exit 0
+fi
 git fetch -q origin main --tags
 next=$(bash scripts/next-version.sh "$bump" "$prefix")
 echo "將以 origin/main 發布 $prefix$next：$(git log -1 --format='%h %s' origin/main)"

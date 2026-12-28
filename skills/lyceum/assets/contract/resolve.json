@@ -1,0 +1,33 @@
+{
+  "schema": "lyceum-skill/1",
+  "ok": true,
+  "op": "project.resolve",
+  "home": "/h",
+  "project": "demo",
+  "run_id": null,
+  "name": null,
+  "cli": {
+    "command": [
+      "agent-lyceum"
+    ],
+    "version": "0.84.0"
+  },
+  "data": {
+    "dir": "/repo",
+    "git_root": "/repo",
+    "members": [
+      {
+        "name": "dev",
+        "runtime": "codex"
+      }
+    ],
+    "lead": "dev",
+    "solo_default": "dev",
+    "launch": {
+      "mode": "solo",
+      "agent": "dev",
+      "needs_team_consent": false
+    },
+    "warnings": []
+  }
+}

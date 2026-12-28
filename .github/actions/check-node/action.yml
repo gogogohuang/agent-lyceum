@@ -4,6 +4,9 @@ inputs:
   node:
     description: Node.js major version
     required: true
+  shared-only:
+    description: Defer cases tagged [linux-only] in the main test suite
+    default: 'false'
   platform-only:
     description: Run only the macOS platform suites and installed package checks
     default: 'false'
@@ -34,7 +37,7 @@ runs:
       run: pnpm run typecheck # includes the mod's pure logic
     - if: inputs.platform-only != 'true'
       shell: bash
-      run: pnpm run test:ci # includes the mod's pure-logic tests; a failed file is rerun once, alone
+      run: pnpm run test:ci ${{ inputs.shared-only == 'true' && '--shared' || '' }}
     - if: inputs.platform-only == 'true'
       shell: bash
       run: bash scripts/test-macos.sh

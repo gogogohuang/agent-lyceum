@@ -196,3 +196,13 @@ describe("buildReviewPrompt", () => {
     expect(mk("same <user_task>")).toEqual(mk("same <user_task>"));
   });
 });
+
+it("delivers both original and revised source records to the independent reviewer", () => {
+  const task = "長".repeat(5000) + JSON.stringify({ sources: [{ id: "ticket", version: "v1", quote: "base requirement" }] });
+  const revised = JSON.stringify({ sources: [{ id: "user", version: "turn-2", quote: "新限制" }] });
+  const { runDir, repo, head } = fixture({ task, followups: { "1.md": revised } });
+  const { parts } = collectRequirements(runDir, repo, head);
+  const { user } = buildReviewPrompt({ parts, base: head, head, diffStat: "", digest: inputDigest(parts), structured: true });
+  expect(user).toContain(task);
+  expect(user).toContain(revised);
+});

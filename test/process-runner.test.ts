@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Invocation } from "../src/adapters/types.js";
 import { killAllRunning, runInvocation, runningCount, samplerActive, setSamplerIntervalMs, TAIL_BYTES } from "../src/process-runner.js";
 
@@ -85,6 +85,14 @@ describe("runInvocation", () => {
     expect(r.ok).toBe(false);
     expect(r.error).toMatch(/not found on PATH/);
     expect(r.kind).toBe("crash");
+    expect(r.noExternalEffects).toBe(true);
+  });
+
+  it("does not trust a no-effect claim from parsed runtime output", async () => {
+    const parse = () => ({ ok: false, text: "", noExternalEffects: true as const });
+    const r = await runInvocation(inv("fail", undefined, { parse }), { timeoutSec: 5, logDir: tmp() });
+    expect(r.exitCode).toBe(3);
+    expect(r.noExternalEffects).toBeUndefined();
   });
 
   it("leaves kind unset on success, and takes it from the adapter's parse on a failing exit", async () => {
@@ -127,6 +135,52 @@ describe("runInvocation", () => {
     await until(() => !alive(gc));
     expect(alive(gc)).toBe(false);
   }, 15_000);
+
+  describe("timeoutSec 0 (no time limit)", () => {
+    it("arms no timer at all, while a positive value still arms exactly its own", async () => {
+      const armedAtStart = async (timeoutSec: number) => {
+        const spy = vi.spyOn(globalThis, "setTimeout");
+        let delays: unknown[];
+        let running: ReturnType<typeof runInvocation>;
+        try {
+          running = runInvocation(inv("ok"), { timeoutSec, logDir: tmp() });
+          delays = spy.mock.calls.map((c) => c[1]); // read before any child event can arm a settle timer
+        } finally {
+          spy.mockRestore();
+        }
+        expect((await running).ok).toBe(true);
+        return delays;
+      };
+      expect(await armedAtStart(0)).toEqual([]);
+      expect(await armedAtStart(20)).toEqual([20_000]);
+    }, 15_000);
+
+    it("lets a process that takes a while finish on its own", async () => {
+      const pidFile = path.join(tmp(), "gc.pid");
+      const t0 = Date.now();
+      const r = await runInvocation(inv("detach-exit", pidFile), { timeoutSec: 0, logDir: tmp(), killGraceMs: 200, settleWaitMs: 300 });
+      readPid(pidFile);
+      expect(Date.now() - t0).toBeGreaterThanOrEqual(600); // the fixture exits by itself after 600 ms
+      expect(r).toMatchObject({ ok: true, exitCode: 0, timedOut: false });
+      expect(r.kind).toBeUndefined();
+      expect(runningCount()).toBe(0);
+    }, 15_000);
+
+    it("can still be cancelled, and leaves no process behind", async () => {
+      const pidFile = path.join(tmp(), "gc.pid");
+      const ac = new AbortController();
+      const running = runInvocation(inv("hang", pidFile), { timeoutSec: 0, signal: ac.signal, logDir: tmp(), killGraceMs: 200, settleWaitMs: 300 });
+      await until(() => fs.existsSync(pidFile) && fs.readFileSync(pidFile, "utf8") !== "", 10_000);
+      const gc = readPid(pidFile);
+      expect(alive(gc)).toBe(true);
+      ac.abort();
+      const r = await running;
+      expect(r).toMatchObject({ ok: false, cancelled: true, timedOut: false });
+      await until(() => !alive(gc));
+      expect(alive(gc)).toBe(false);
+      expect(runningCount()).toBe(0);
+    }, 20_000);
+  });
 
   it("also kills a descendant that left the process group", async () => {
     const pidFile = path.join(tmp(), "pid");
@@ -255,6 +309,7 @@ describe("runInvocation", () => {
     const pidFile = path.join(tmp(), "never.pid");
     const r = await runInvocation(inv("hang", pidFile), { timeoutSec: 60, signal: ac.signal, logDir: tmp() });
     expect(r.cancelled).toBe(true);
+    expect(r.noExternalEffects).toBe(true);
     expect(fs.existsSync(pidFile)).toBe(false);
   });
 

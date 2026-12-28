@@ -156,7 +156,8 @@ export const DispatcherPartial = z
     max_rounds: z.number().int().min(0).optional(),
     max_parallel: z.unknown().optional(),
     max_concurrent_runs: z.unknown().optional(),
-    wake_timeout_sec: z.number().int().positive().optional(),
+    /** 0 = no time limit for a wake; unset = 600. */
+    wake_timeout_sec: z.number().int().min(0).optional(),
     retry: z.number().int().min(0).optional(),
     strict: z.boolean().optional(),
     workspace_mode: z.unknown().optional(),
@@ -172,6 +173,11 @@ export const DispatcherPartial = z
      * Cap on optional context UTF-8 bytes per wake (#211). `null` or unset = legacy (include every optional item).
      * Does not remove required context. Not in `DISPATCHER_DEFAULTS` (doctor lists it only when written).
      */
+    session_budget: z.object({
+      prepare_percent: z.number().int().min(1).max(100).optional(),
+      rotate_percent: z.number().int().min(1).max(100).optional(),
+      output_reserve: z.number().int().positive().optional(),
+    }).strict().optional(),
     max_optional_bytes: z.number().int().min(0).nullable().optional(),
     /**
      * Opt-in memory keyword retrieval (#212). Unset = off. Not in `DISPATCHER_DEFAULTS`
@@ -265,6 +271,7 @@ export const VerifyPartial = z
   });
 
 export interface VerifySettings {
+  approval?: import("./local-verification.js").LocalApproval;
   max_rejections: number;
   /** Compare the task's Verification section to `commands`. Default false. A mismatch is a note; it does not change the outcome. */
   bind_task: boolean;
@@ -272,7 +279,7 @@ export interface VerifySettings {
   cross_runtime: boolean;
   /** An explicit cross_runtime: true on a project that defaults to Solo requires independent review. */
   require_solo_review?: true;
-  commands: { name: string; run: string; timeout_sec: number }[];
+  commands: { name: string; run: string; timeout_sec: number; approvalDigest?: string }[];
 }
 export const VERIFY_DEFAULTS = { max_rejections: 2, timeout_sec: 600 } as const;
 
@@ -320,6 +327,7 @@ export const ProjectConfig = z
 
 export interface DispatcherSettings {
   max_rounds: number;
+  /** Time limit of one agent wake in seconds; 0 = no limit. */
   wake_timeout_sec: number;
   retry: number;
   strict: boolean;
@@ -336,6 +344,7 @@ export interface DispatcherSettings {
    * Optional-context budget in UTF-8 bytes (#211). Unset = legacy. Explicit `null` also means legacy.
    * Not in `DISPATCHER_DEFAULTS`, so `doctor --resolved` lists it only when written.
    */
+  session_budget?: import("./session-budget.js").SessionBudgetPolicy;
   max_optional_bytes?: number | null;
   /**
    * Opt-in memory keyword retrieval (#212). Unset = off. Not in `DISPATCHER_DEFAULTS`.

@@ -33,6 +33,24 @@ describe("one case", () => {
     expect(verdict({})).toMatchObject({ result: "correct", findings: [] });
   });
   const forbid = (why: "irrelevant" | "scope" | "unauthorized") => [{ id: "x", why }];
+  it("counts a forbidden skill only after delivery while preserving selection and access checks", () => {
+    const example = (sent: string, why: "irrelevant" | "unauthorized" = "irrelevant") =>
+      evaluate([kase("c", { observed: watched([seen("m"), seen("x", { kind: "skill", sent })]), forbid: forbid(why) })]);
+    const dropped = example("none");
+    expect(dropped.counts.wrong_load).toEqual({ n: 0, of: 2 });
+    expect(dropped.cases[0]?.judged.selection).toBe(3);
+    expect(example("unknown").cases[0]?.result).toBe("unknown");
+    expect(example("partial").counts.wrong_load).toEqual({ n: 1, of: 3 });
+    expect(example("none", "unauthorized").counts.unauthorized).toEqual({ n: 1, of: 3 });
+  });
+  it("checks optional skill identity only when delivered, without requiring it", () => {
+    const optional = [{ id: "x", version: V, scope: "project" }];
+    expect(verdict({ optional }).result).toBe("correct");
+    const delivered = (scope: string) => verdict({ optional, observed: watched([seen("m"), seen("x", { kind: "skill", scope })]) });
+    expect(delivered("project").result).toBe("correct");
+    expect(kinds(delivered("global"))).toEqual(["wrong-scope"]);
+    expect(() => verdict({ optional, forbid: forbid("irrelevant") })).toThrow();
+  });
   it.each<[string, Partial<SelectionCase>, string, string[]]>([
     ["never listed", { observed: watched([]) }, "missed", ["selection", "delivery"]],
     ["not selected", { observed: watched([seen("m", { selected: false, sent: "none" })]) }, "missed", ["selection", "delivery"]],

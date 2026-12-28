@@ -39,7 +39,7 @@
 
 ## Eval
 
-`GET /api/eval?project=<name>[&window=<n>][&playbook=<type>]` 回傳與 `agent-lyceum eval trend`、`eval changes` 相同的數字，直接在行程內讀專案的 `runs/`（沒有指令 id、沒有 `POST`、不需要 token）。`window` 是不超過 200 的正整數（預設 10）；`playbook` 只接受 `[A-Za-z0-9_-]`，最長 64 字元。格式不對回 HTTP 400，未註冊的專案回 404；回應帶 `Cache-Control: no-store`。
+`GET /api/eval?project=<name>[&window=<n>][&playbook=<type>]` 回傳與 `eval trend`、`eval changes` 相同的數字，直接在行程內讀專案的 `runs/`（沒有指令 id、沒有 `POST`、不需要 token）。`window` 是不超過 200 的正整數（預設 10）；`playbook` 只接受 `[A-Za-z0-9_-]`，最長 64 字元。格式不對回 HTTP 400，未註冊的專案回 404；回應帶 `Cache-Control: no-store`。
 
 - 報告包含 `caveat`（相關，非因果的說明，與 CLI 共用同一個常數）、`minSample`（5）、`runCount`、`skipped`、`snapshotMissing`、`inFlight`、`playbooks`、`windows`、`changes` 與 `snapshotState`（`none`、`insufficient` 或 `ok`；不是 `ok` 就無法判斷設定變動）。
 - 每個視窗是 `{kind:"empty"}`（沒有 run）、`{kind:"insufficient", from, to, n}`（少於 5 個 run，沒有比率）或 `{kind:"ok", from, to, n, cleanRate, medianRounds, medianTokens}`。數字只存在於 `ok`，頁面不可能替樣本不足的視窗顯示百分比。判斷由伺服器做，用戶端只負責呈現。

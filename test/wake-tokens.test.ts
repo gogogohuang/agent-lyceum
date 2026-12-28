@@ -1,3 +1,4 @@
+import { recordScope } from "../src/wake-effects.js";
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -296,7 +297,7 @@ describe("usage of a killed attempt", () => {
     const task = prepareTask({ text: "go", cwd: env.root, runDir });
     let calls = 0;
     const invoker: Invoker = async (i) => {
-      if (calls++ === 0) return result({ ok: false, exitCode: null, timedOut: true, error: "timed out", kind: "timeout", killedUsage: usage });
+      if (calls++ === 0) return result({ ok: false, exitCode: null, timedOut: true, error: "timed out", kind: "timeout", noExternalEffects: true, killedUsage: usage });
       write(path.join(outboxDir(i.project, "lead"), "done.md"), `---\nto: lead\ntype: done\nsubject: s\noutcome: completed\n---\n\n${FULL_DONE}\n`);
       return result({});
     };
@@ -342,7 +343,7 @@ async function resumedRun(member: (call: number, i: Parameters<Invoker>[0], runD
   );
   deliver(p, { from: "lead", to: "fe-member", type: "task", subject: "job", body: "x" });
   const claim = claimMessages(runDir, "fe-member", listUnread(p, "fe-member"));
-  beginAttempt(runDir, claim.id);
+  recordScope(runDir, beginAttempt(runDir, claim.id), "local");
   write(path.join(outboxDir(p, "fe-member"), "parked.md"), `---\nto: lead\ntype: reply\nsubject: parked\n---\n\n${withSections("reply", "PARKED")}\n`);
   const seeded = loadRunState(runDir);
   seeded.sessions = { "fe-member": THREAD };
@@ -413,7 +414,7 @@ describe("usage normalization through RunSession (#264)", () => {
     ["a throwing invoker", (): WakeResult => {
       throw new Error("invoker blew up");
     }],
-    ["a timeout", (): WakeResult => cumulative(11, { ok: false, exitCode: null, timedOut: true, error: "timed out", kind: "timeout", killedUsage: cumulative(11) })],
+    ["a timeout", (): WakeResult => cumulative(11, { ok: false, exitCode: null, timedOut: true, error: "timed out", kind: "timeout", noExternalEffects: true, killedUsage: cumulative(11) })],
   ])("%s: the attempt after it is n/a on the same thread, the one after that is a delta again", async (_name, first) => {
     const { state, rows, wakes } = await resumedRun(
       (n) => {

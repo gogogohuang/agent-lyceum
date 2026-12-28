@@ -781,24 +781,40 @@ describe("retrieveMemory", () => {
     expect(out.durationMs).toBe(0);
   });
 
-  it("retrieveMemory uses the real FS snapshot when none is injected", () => {
+  function withNote(check: (agent: ResolvedAgent) => void) {
     const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "mem-retr-default-"));
     try {
       fs.writeFileSync(path.join(dir, "MEMORY.md"), "- [note](note.md)\n");
       fs.writeFileSync(path.join(dir, "note.md"), "quartzsync retrieval note\n");
-      const agent = agentOf({ memory: { task: dir } });
+      check(agentOf({ memory: { task: dir } }));
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
 
-      // Default production path: no deps.snapshot.
-      // Darwin → out-of-process helper (A2b); Linux → in-process /proc fd; else unsupported.
+  it.skipIf(process.platform === "linux")("retrieveMemory uses the real FS snapshot when none is injected", () => {
+    withNote(agent => {
       const production = retrieveMemory("quartzsync retrieval", agent, defaults);
-      if (process.platform === "darwin" || process.platform === "linux") {
+      if (process.platform === "darwin") {
         expect(production.entries).toHaveLength(1);
         expect(production.entries[0]?.id).toBe("task:note.md");
       } else {
         expect(production.entries).toEqual([]);
         expect(production.skips.unsupported ?? 0).toBeGreaterThanOrEqual(1);
       }
+    });
+  });
 
+  it.skipIf(process.platform !== "linux")("[linux-only] retrieves the default snapshot via /proc/self/fd", () => {
+    withNote(agent => {
+      const production = retrieveMemory("quartzsync retrieval", agent, defaults);
+      expect(production.entries).toHaveLength(1);
+      expect(production.entries[0]?.id).toBe("task:note.md");
+    });
+  });
+
+  it("retrieves a note via the injected nofollow walker", () => {
+    withNote(agent => {
       // Test-only nofollow walker remains reachable via an injected snapshot.
       setMemoryRetrievalFsForTest({ useTestNofollowBackend: true });
       const open = retrieveMemory("quartzsync retrieval", agent, defaults, {
@@ -806,9 +822,7 @@ describe("retrieveMemory", () => {
       });
       expect(open.entries).toHaveLength(1);
       expect(open.entries[0]?.id).toBe("task:note.md");
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
+    });
   });
 
   it("does not print note content in YAML warnings", () => {

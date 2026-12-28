@@ -12,9 +12,18 @@ const reporter = fileURLToPath(new URL('failed-files-reporter.mjs', import.meta.
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'test-retry-'))
 const report = path.join(scratch, 'report.json')
 
-function run(args) {
+// Keep the full-name filter when a retry replaces the original file list.
+const args = process.argv.slice(2)
+const filter = []
+if (args[0] === '--shared' || args[0] === '--linux-only') {
+  const shared = args.shift() === '--shared'
+  const tag = String.raw`\[linux-only\]`
+  filter.push('--testNamePattern', shared ? `^(?![\\s\\S]*${tag})` : tag)
+}
+
+function run(files) {
   fs.rmSync(report, { force: true })
-  const { status } = spawnSync(process.execPath, ['node_modules/vitest/vitest.mjs', 'run', '--reporter=default', `--reporter=${reporter}`, ...args], {
+  const { status } = spawnSync(process.execPath, ['node_modules/vitest/vitest.mjs', 'run', '--reporter=default', `--reporter=${reporter}`, ...filter, ...files], {
     stdio: 'inherit',
     env: { ...process.env, FAILED_FILES_REPORT: report },
   })
@@ -22,7 +31,7 @@ function run(args) {
 }
 
 function main() {
-  const first = run(process.argv.slice(2))
+  const first = run(args)
   if (first.ok) return 0
   const { files = [], unhandled = 0 } = first.result ?? {}
   if (!files.length || unhandled || files.length > MAX_RETRY_FILES) {

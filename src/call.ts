@@ -65,6 +65,8 @@ export interface CallRecord {
   gaps: readonly string[];
   /** What the agent may read by itself, when that is not what a plain call may. */
   classifier?: () => Classifier;
+  /** Re-evaluate reviewer-only capabilities for the actual runtime, including retries. */
+  reviewSkills?: (runtime: string, model?: string) => Promise<ReturnType<typeof import("./runtime-skills.js").runtimeSkills> & { classifier: () => Classifier; pending?: (row: ContextCall) => void }>;
   /** Where a lost source or an unwritten record is reported. Default: `say`. */
   log?: (event: string, data: Record<string, unknown>) => void;
 }
@@ -125,7 +127,7 @@ const readOnlyNotice = (dir: string): string =>
  */
 export function resolveCallAgent(home: string, name: string, projectName?: string): ResolvedAgent {
   assertName("agent", name);
-  const g = loadGlobal(home);
+  const g = loadGlobal(home, projectName);
   const raw = projectName === undefined ? undefined : loadProjectRaw(home, projectName);
   const own = <T>(m: Record<string, T> | undefined): T | undefined => (m && Object.hasOwn(m, name) ? m[name] : undefined);
   const entry = own(raw?.reviewers) ?? own(raw?.agents);
@@ -142,7 +144,7 @@ export function resolveCallAgent(home: string, name: string, projectName?: strin
   if (!fs.existsSync(a.agentMd)) throw new ConfigError(`AGENT.md of "${name}" not found: ${a.agentMd}`);
   return {
     ...a,
-    memory: global ? { global: (listed ? alone() : a).memory.global ?? path.join(homePaths(home).globalAgentsDir, name, "memory") } : a.memory,
+    memory: global ? { global: (listed ? alone() : a).memory.global ?? path.join(home, "memory", name) } : a.memory,
     resume: false,
     resumeAcrossMail: false,
     canMessage: [],
@@ -256,9 +258,10 @@ export async function callAgent(o: CallOptions): Promise<CallResult> {
   const callId = newRunId();
   const callDir = path.join(callsDir(o.home), callId);
   // Two projects may each define their own agent of one name; "." cannot occur in a name, so the keys never collide.
-  const lockKey = o.agentProject && !Object.hasOwn(loadGlobal(o.home).agents, agent.name) ? `${o.agentProject}.${agent.name}` : agent.name;
+  const lockKey = o.agentProject && !Object.hasOwn(loadGlobal(o.home, o.agentProject).agents, agent.name) ? `${o.agentProject}.${agent.name}` : agent.name;
   const lease = lockAgent(o.home, lockKey, callId);
   let projectLease: ProjectLease | undefined;
+  let stopWatching: (() => void) | undefined;
   try {
     // A `call -p` is active in the project like a run without being one: a memory tidy or `proposals review` must wait for it, other runs need not (spec 30, D-04).
     if (ref) projectLease = acquireProjectLock(ref.paths.root, callId, { call: true });
@@ -278,6 +281,7 @@ export async function callAgent(o: CallOptions): Promise<CallResult> {
           { recordsRoot: project.proposalsRef!.recordsRoot, proposalsRoot: project.proposalsRef!.proposalsRoot, shortId: project.proposalsRef!.shortId, violationsDir: path.join(callDir, "guard-violations"), startedAfter: (stamp) => runsStartedAfter(ref.paths.runs, stamp), otherPrefixes: otherCallPrefixes(o.home, ref.paths.root, callId) },
         )
       : new ProtectedGuard(project);
+    if (ref) stopWatching = guard.watchConcurrentCalls();
 
     say(`Calling ${agent.name} in ${dir} (call ${callId})`);
     const invoke = o.invoker ?? realInvoker;
@@ -342,6 +346,7 @@ export async function callAgent(o: CallOptions): Promise<CallResult> {
     const purpose = record?.purpose ?? "call";
     let processes = 0;
     let lastTried: Candidate | undefined;
+    let reverted: string[] = [];
     const outcome = await runWithFallback<WakeResult>({
       candidates: all,
       legacy: !chain,
@@ -354,16 +359,22 @@ export async function callAgent(o: CallOptions): Promise<CallResult> {
         if (o.signal?.aborted) return;
         say(`  ${agent.name} falling back to ${to.model ? `${to.runtime}/${to.model}` : to.runtime} (${kind ?? "unknown error"})`);
       },
-      invoke: (c, ctx) => {
+      invoke: async (c, ctx) => {
         lastTried = c;
+        const review = record?.reviewSkills ? await record.reviewSkills(c.runtime, c.model) : undefined;
+        const extra = review?.sources.map(s => s.text).join("\n\n");
+        const selected = new Set(review?.sources.map(s => s.id));
         return invokeWithSandboxChecks(
           recordCalls(invoke, {
             dir: record?.dir ?? callDir,
             call: () => `${purpose}:${record?.id ?? callId}/${++processes}`,
             meta: { purpose, round: 0, attempt: all.indexOf(c) + 1, agent: agent.name, runtime: c.runtime, model: c.model ?? null, phase: record?.phase ?? "start" },
-            sources,
+            sources: review ? [...sources.filter(s => s.selected || !selected.has(s.id)), ...review.sources] : sources,
+            expected: review?.expected,
+            plans: review?.plans,
+            pending: review?.pending,
             gaps,
-            classifier: record?.classifier ?? (() => lookupClassifier({ project, agent, extra: [], skillRoots: [] })),
+            classifier: review?.classifier ?? record?.classifier ?? (() => lookupClassifier({ project, agent, extra: [], skillRoots: [] })),
             log: record?.log ?? ((event, data) => say(`warn   ${JSON.stringify({ event, ...data })}`)),
           }),
           {
@@ -372,7 +383,7 @@ export async function callAgent(o: CallOptions): Promise<CallResult> {
             ...(o.isolatedReview ? { isolated: "review" as const } : {}),
             workDir: callDir,
             systemPrompt: buildSoloSystemPrompt(project, agent, { readOnly: o.readOnly }),
-            userPrompt,
+            userPrompt: extra ? userPrompt + "\n\n" + extra : userPrompt,
             timeoutSec: project.dispatcher.wake_timeout_sec,
             signal: o.signal,
             logDir: logDirFor(c),
@@ -383,11 +394,12 @@ export async function callAgent(o: CallOptions): Promise<CallResult> {
           ctx.attempt,
         ).catch((e: Error) => ({ ok: false, text: "", exitCode: null, timedOut: false, error: e.message }));
       },
+    }).finally(() => {
+      reverted = guard.check([agent]).map((v) => v.file);
     });
     const result = must(outcome.result, "the call's result");
     const tried = chain ? outcome.tried : undefined;
 
-    const reverted = guard.check([agent]).map((v) => v.file);
     for (const f of reverted) say(`warn   ${agent.name} changed ${f}; it was put back.`);
     const cancelled = !!result.cancelled;
     const error = result.ok ? undefined : cancelled ? "cancelled" : (result.error ?? (result.timedOut ? "timed out" : "failed"));
@@ -412,6 +424,7 @@ export async function callAgent(o: CallOptions): Promise<CallResult> {
       ...(o.readOnly && used ? { sandbox: (sandboxOff ? "off" : "on") as "on" | "off" } : {}),
     };
   } finally {
+    stopWatching?.();
     projectLease?.release();
     lease.release();
   }

@@ -13,8 +13,9 @@ const PAIRS = [
   ['docs/task-template.md', 'docs/task-template.zh-TW.md'],
   ['docs/write-scope.md', 'docs/write-scope.zh-TW.md'],
   ['docs/context-tool.md', 'docs/context-tool.zh-TW.md'],
+  ['docs/lyceum-skill.md', 'docs/lyceum-skill.zh-TW.md'],
 ]
-const LINKED = [...PAIRS.flat(), 'docs/upgrading-run-v2.md']
+const LINKED = [...PAIRS.flat(), 'docs/solo-evidence.md', 'docs/upgrading-run-v2.md', 'docs/lyceum-skill-acceptance.md', 'skills/lyceum/references/install.md']
 const errors = []
 
 const slug = (h) => h.trim().toLowerCase().replace(/[^\p{L}\p{N} _-]/gu, '').replace(/ /g, '-')
@@ -45,6 +46,10 @@ for (const file of LINKED) {
   const lines = fs.readFileSync(file, 'utf8').split('\n')
   lines.forEach((line, i) => {
     if (/^```/.test(line)) inFence = !inFence
+    if (/^(?:docs\/(?:commands|configuration|web-console|solo-evidence|upgrading-run-v2))\b/.test(file) &&
+        /(?:^|`)(?:env -u npm_execpath agent-lyceum|agent-lyceum (?:run|resume|call|doctor|clear|eval|tidy))\b/.test(line)) {
+      errors.push(`${file}:${i + 1} uses the public Skill installer for an internal task command`)
+    }
     if (inFence) return
     for (const m of line.matchAll(/\]\((?!https?:|mailto:)([^)#\s]*)(#[^)\s]*)?\)/g)) {
       const target = m[1] ? path.normalize(path.join(path.dirname(file), m[1])) : file

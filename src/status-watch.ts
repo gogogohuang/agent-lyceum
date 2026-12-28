@@ -1,8 +1,9 @@
 import fs from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 import path from "node:path";
 import type { ResolvedProject } from "./config.js";
 import type { SoloReviewCache } from "./solo-review-status.js";
-import { buildStatusReport, buildTaskListReport, currentRun, isFinishedRun, memoryAdviceLines, type StatusReport } from "./status.js";
+import { buildStatusReport, buildTaskListReport, currentRun, isFinishedRun, memoryAdviceLines, type StatusReport, type WatchSnapshot } from "./status.js";
 
 /** What `status --json --watch` prints, one JSON object per line: the project's report plus one per task that is not finished (completed or partial). */
 export type WatchFrame = { schema_version: 1; report?: StatusReport; runs?: Record<string, StatusReport>; error?: string };
@@ -46,7 +47,8 @@ function stampOf(project: ResolvedProject, id: string): string {
 }
 
 export function buildWatchFrame(project: ResolvedProject, tracked: Set<string>, opts?: { allTasks?: boolean; cache?: FinishedCache; reviews?: SoloReviewCache; advice?: string[] }): WatchFrame {
-  const all = buildTaskListReport(project, opts?.reviews).runs;
+  const snapshots = new Map<string, WatchSnapshot>();
+  const all = buildTaskListReport(project, opts?.reviews, snapshots).runs;
   const running = all.filter((r) => r.state === "running").map((r) => r.run_id);
   const open = all.filter((r) => !isFinishedRun(r)).map((r) => r.run_id);
   const runs: Record<string, StatusReport> = {};
@@ -55,26 +57,28 @@ export function buildWatchFrame(project: ResolvedProject, tracked: Set<string>, 
   const ids = opts?.allTasks ? all.map((r) => r.run_id) : [...open, ...pending, ...tracked];
   const finished = new Set(all.filter(isFinishedRun).map((r) => r.run_id));
   const cache = opts?.cache;
-  // The review ledger and the branch live outside state.json, so a cached report must still agree with the review status just read.
-  const reviewStatus = new Map(all.map((r) => [r.run_id, r.review_status]));
   const now = Date.now();
   const advice = opts?.advice ?? memoryAdviceLines(project);
   for (const id of new Set(ids)) {
     const stamp = cache && finished.has(id) ? stampOf(project, id) : "";
     const hit = stamp ? cache?.get(id) : undefined;
-    if (hit && hit.stamp === stamp && now - hit.at < FINISHED_TTL_MS && hit.report.run?.review_status === reviewStatus.get(id)) {
+    // Branches, requirements and review records can change without a state.json write.
+    const snapshot = snapshots.get(id);
+    if (hit && hit.stamp === stamp && now - hit.at < FINISHED_TTL_MS &&
+        hit.report.run?.review_status === snapshot?.summary.review_status &&
+        isDeepStrictEqual(hit.report.run?.delivery, snapshot?.summary.delivery)) {
       const report = withAdvice(hit.report, advice);
       if (report !== hit.report) cache?.set(id, { stamp: hit.stamp, at: hit.at, report });
       runs[id] = report;
       continue;
     }
-    runs[id] = buildStatusReport(project, id, now, advice);
+    runs[id] = buildStatusReport(project, id, now, advice, snapshot);
     if (stamp) cache?.set(id, { stamp, at: now, report: runs[id] });
   }
   if (cache) for (const id of cache.keys()) if (!finished.has(id)) cache.delete(id);
   // The project's own report shows the current run, which is usually one already built above.
   const currentId = currentRun(project)?.state.run_id;
-  const report = currentId && runs[currentId] ? runs[currentId] : buildStatusReport(project, undefined, now, advice);
+  const report = currentId && runs[currentId] ? runs[currentId] : buildStatusReport(project, undefined, now, advice, currentId ? snapshots.get(currentId) : undefined);
   tracked.clear();
   for (const id of [...running, ...pending]) tracked.add(id);
   return { schema_version: 1, report, runs };

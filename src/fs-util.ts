@@ -144,3 +144,27 @@ export function readRegularFileCappedNoFollow(file: string, limit: number, optio
     }
   }
 }
+
+export function assertRealChain(home: string, dir: string, label = "decision entry"): void {
+  const rel = path.relative(home, dir);
+  if (rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+    throw new Error(`${label} cannot be saved at ${dir}: the path is outside the config home`);
+  }
+  const parts = rel.split(path.sep).filter((p) => p.length > 0);
+  let cur = home;
+  for (let i = 0; i <= parts.length; i++) {
+    if (i > 0) cur = path.join(cur, parts[i - 1]!);
+    let st: fs.Stats;
+    try {
+      st = fs.lstatSync(cur);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+        if (i === 0) throw new Error(`${label} cannot be saved at ${dir}: ${cur} is not a directory`);
+        return;
+      }
+      throw new Error(`${label} cannot be saved at ${dir}: ${(err as Error).message}`);
+    }
+    if (st.isSymbolicLink()) throw new Error(`${label} cannot be saved at ${dir}: ${cur} is a symlink`);
+    if (!st.isDirectory()) throw new Error(`${label} cannot be saved at ${dir}: ${cur} is not a directory`);
+  }
+}

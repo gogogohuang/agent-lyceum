@@ -32,7 +32,21 @@ export type Wake = {
 
 export type Step = { text: string; done: boolean };
 
+export type Delivery = {
+  state: "running" | "waiting" | "blocked" | "in_review" | "deliverable" | "stopped";
+  reason: string;
+  detail: string;
+  next: { text: string; command?: string[] }[];
+  evidence: {
+    verification: "passed" | "failed" | "missing" | "stale" | "not_configured" | "unknown";
+    review: "passed" | "changes_requested" | "failed" | "exhausted" | "missing" | "stale" | "not_required" | "unknown";
+    gate: "passed" | "rejected" | "not_required" | "unknown";
+    head?: string;
+  };
+};
+
 export type Run = {
+  delivery?: Delivery;
   run_id: string;
   name?: string;
   tidy?: boolean;
@@ -63,6 +77,15 @@ export type Run = {
   current_step: string | null;
   active: Record<string, { since: string; round?: number; handling?: Mail[] }>;
   queue: (Mail & { agent: string })[];
+  session_history?: {incomplete:boolean; measured:number; attempts:number; coverage?:number|null; peak?:number|null; timeline:Array<{
+    agent:string; runtime:string; attempt:string; decision:string; reason:string; round:number|null;
+    before:number|null; after:number|null; window:number|null; checkpointBytes:number|null; recovery:string;
+    usage?: { inputTokens?:number; cacheReadTokens?:number; cacheWriteTokens?:number; outputTokens?:number };
+    accounting?:string;
+    handoffBytes?:number|null; checkpointReloadBytes?:number|null;
+    projected?:number|null; plannedPromptBytes?:number|null; actualPromptBytes?:number|null;
+    session:string|null; previous:string|null;
+  }>};
   wakes: Wake[];
   notes?: string[];
   blocked_integrations?: { agent: string; branch: string; reason: string; report: string }[];

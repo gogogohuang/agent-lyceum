@@ -15,7 +15,7 @@ function run(query: string, personas: Record<string, { yaml?: string; memory?: R
     const dir = path.join(project.paths.agentsDir, name);
     write(path.join(dir, "AGENT.md"), `# ${name}\n`);
     if (o.yaml) write(path.join(dir, "persona.yaml"), o.yaml);
-    for (const [f, t] of Object.entries(o.memory ?? {})) write(path.join(dir, "memory", f), `${t}\n`);
+    for (const [f, t] of Object.entries(o.memory ?? {})) write(path.join(project.paths.root,"memory",name,f), `${t}\n`);
   }
   const runDir = path.join(project.paths.runs, "r1");
   const a = assembleWake({ project, agent: project.agents["fe-member"]!, runDir, round: 2, taskText: query, query, settings: MEMORY_RETRIEVAL_DEFAULTS, repoDir: env.root, deps: { snapshot: plainMemorySnapshot } });
@@ -61,12 +61,12 @@ describe("assembleWake", () => {
     const project = { ...env.project(), pipeline: { enabled: true, maxReviewRounds: 2 } };
     const agent = project.agents["fe-member"]!;
     // The agent's own project memory root: give it one (the test agent has none configured).
-    const own = path.join(project.paths.agentsDir, "fe-member", "memory");
+    const own = path.join(project.paths.root, "memory", "fe-member");
     agent.memory.project = own;
     write(path.join(own, "quartz.md"), "quartz from the agent\n");
     const pdir = path.join(project.paths.agentsDir, "alpha");
     write(path.join(pdir, "AGENT.md"), "# alpha\n");
-    write(path.join(pdir, "memory", "quartz.md"), "quartz from the persona\n");
+    write(path.join(project.paths.root,"memory","alpha","quartz.md"), "quartz from the persona\n");
     const q = "quartz";
     const a = assembleWake({ project, agent, runDir: path.join(project.paths.runs, "r1"), round: 1, taskText: q, query: q, override: "alpha", settings: MEMORY_RETRIEVAL_DEFAULTS, repoDir: env.root, deps: { snapshot: plainMemorySnapshot } });
     const mem = a.manifest.items.filter((i) => i.kind === "memory");

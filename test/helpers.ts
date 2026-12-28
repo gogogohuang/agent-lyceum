@@ -5,7 +5,10 @@ import path from "node:path";
 import { resolveProject, type ResolvedProject } from "../src/config.js";
 import { addProject, initHome } from "../src/scaffold.js";
 
+import { GLOBAL_TEAM_YAML, PERSONAS, projectSettings } from "./custom-team.js";
+
 export interface TestEnv {
+  config: string;
   root: string;
   home: string;
   repo: string;
@@ -15,22 +18,38 @@ export interface TestEnv {
 }
 
 export function makeEnv(name = "demo"): TestEnv {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "agent-lyceum-test-"));
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "agent-lyceum-test-")));
   const home = path.join(root, "home");
   const repo = path.join(root, "repo");
   fs.mkdirSync(repo, { recursive: true });
   initHome(home);
-  const team = path.join(home, "team.yaml");
-  fs.writeFileSync(team, "runtime_access: i-trust-this-host-and-providers-without-read-isolation\n" + fs.readFileSync(team, "utf8"));
+  const config = path.join(root, "config");
+  const previous = process.env.AGENT_LYCEUM_CONFIG_HOME;
+  process.env.AGENT_LYCEUM_CONFIG_HOME = config;
+  write(path.join(home,"access.json"),JSON.stringify({ version: 1, runtime_access: "i-trust-this-host-and-providers-without-read-isolation" }));
+  write(path.join(config, "preferences.yaml"), GLOBAL_TEAM_YAML);
+  for (const [role, persona] of Object.entries(PERSONAS)) {
+    write(path.join(config, "agents", role, "AGENT.md"), persona);
+    fs.mkdirSync(path.join(home, "memory", role), {recursive:true});
+  }
   addProject(home, name, repo);
-  const cfg = path.join(home, "projects", name, "project.yaml");
+  const cfg = path.join(config, "projects", name, "project.yaml");
+  write(cfg, projectSettings(name, repo));
+  write(path.join(home,"projects",name,"shared/common/COMMON.md"), "# Shared\n");
   return {
     root,
     home,
+    config,
     repo,
     project: () => resolveProject(home, name),
     editProjectYaml: (fn) => fs.writeFileSync(cfg, fn(fs.readFileSync(cfg, "utf8"))),
-    cleanup: () => fs.rmSync(root, { recursive: true, force: true }),
+    cleanup: () => {
+      if (process.env.AGENT_LYCEUM_CONFIG_HOME === config) {
+        if (previous === undefined) delete process.env.AGENT_LYCEUM_CONFIG_HOME;
+        else process.env.AGENT_LYCEUM_CONFIG_HOME = previous;
+      }
+      fs.rmSync(root, { recursive: true, force: true });
+    },
   };
 }
 
@@ -51,15 +70,15 @@ export function withSections(type: string, text: string): string {
 /** A role whose name ends with `-reviewer`. Project agents come from project.yaml; the persona file is the global default. */
 export function registerReviewer(env: TestEnv, name: string): void {
   const projects = fs.readdirSync(path.join(env.home, "projects"));
-  const cfg = path.join(env.home, "projects", projects[0]!, "project.yaml");
+  const cfg = path.join(env.config, "projects", projects[0]!, "project.yaml");
   const text = fs.readFileSync(cfg, "utf8");
   if (!text.includes(`\n  ${name}:\n`)) {
     fs.writeFileSync(cfg, text.replace("  fe-member:\n", `  ${name}:\n    runtime: claude-code\n    can_message: [lead]\n  fe-member:\n`));
   }
-  const dir = path.join(env.home, "agents", name);
+  const dir = path.join(env.config, "agents", name);
   fs.mkdirSync(dir, { recursive: true });
   const dest = path.join(dir, "AGENT.md");
-  if (!fs.existsSync(dest)) fs.copyFileSync(path.join(env.home, "agents", "fe-member", "AGENT.md"), dest);
+  if (!fs.existsSync(dest)) fs.copyFileSync(path.join(env.config, "agents", "fe-member", "AGENT.md"), dest);
 }
 
 export function write(file: string, text: string): void {
@@ -89,16 +108,8 @@ export function makeParallel(_env: TestEnv): void {}
 /** See `makeParallel`. */
 export function makeConcurrent(_env: TestEnv, _n = 2): void {}
 
-/** The template gives agents global memory only; this also gives each of them a project memory directory (`agents/<name>/memory`). */
 export function makeMemoryEnv(name = "demo"): TestEnv {
-  const e = makeEnv(name);
-  e.editProjectYaml((t) =>
-    t
-      .replace("  lead:\n    resume: true", "  lead:\n    memory: { project: agents/lead/memory }\n    resume: true")
-      .replace("    # memory: { project: agents/fe-member/memory }", "    memory: { project: agents/fe-member/memory }")
-      .replace("  qa-member:\n    can_message: [lead]", "  qa-member:\n    can_message: [lead]\n    memory: { project: agents/qa-member/memory }"),
-  );
-  return e;
+  return makeEnv(name);
 }
 
 /** The parts of `buildClaudeSettings` output the tests read. */

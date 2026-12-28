@@ -42,7 +42,7 @@ function setup(taskText = "quartz lint estimate"): AssembleWakeInput {
   project.pipeline = { enabled: true, maxReviewRounds: 2, commonAgent: { runtime: "codex", model: "gpt-5" } };
   for (const name of PLAYBOOKS) write(path.join(env.home, "playbooks", name, "PLAYBOOK.md"), name);
   const agent = project.agents["fe-member"]!;
-  agent.memory.project = path.join(project.paths.agentsDir, "fe-member", "memory");
+  agent.memory.project = path.join(project.paths.root, "memory", "fe-member");
   write(path.join(agent.memory.project, "lint-new-files.md"), "quartz lint for new files\n");
   write(path.join(agent.memory.project, "estimate.md"), "quartz estimate format\n");
   for (const name of ["format", "audit"]) write(path.join(project.paths.skillsDir, name, "SKILL.md"), `${name} body`);
@@ -67,7 +67,7 @@ describe("AC-b: plan exclusions", () => {
     const input = setup();
     const persona = path.join(input.project.paths.agentsDir, "custom");
     write(path.join(persona, "AGENT.md"), "custom");
-    write(path.join(persona, "memory", "lint-new-files.md"), "quartz lint quartz lint custom rule\n");
+    write(path.join(input.project.paths.root,"memory","custom","lint-new-files.md"), "quartz lint quartz lint custom rule\n");
     const plan = await classify(input, vi.fn(), reply({ persona: "custom", exclude: [{ id: NOTE, reason: "unrelated" }] }));
     // An explicit persona adds its own memory next to the agent's: two notes named lint-new-files.md.
     const wake = assembleWake({ ...input, override: "custom", plan });

@@ -1,0 +1,280 @@
+import { decideSemantics, type SemanticResult, type SemanticSnapshot, type SemanticInvoker } from "./semantic-contract.js";
+import { sha256Of } from "./context-manifest.js";
+import { scopeApproved } from "./intent-session.js";
+import path from "node:path";
+import type { IntentRoot, IntentFacts } from "./intent-contract.js";
+import {
+  semanticExpectation,
+  freezeIntentExpectation,
+  localSourceIdentity,
+  type IntentCandidate,
+} from "./intent-expectation.js";
+import {
+  discoverSkills,
+  gateSkills,
+  type SkillGate,
+  type SkillRoot,
+  type ResolvedSkill,
+} from "./skills.js";
+
+export interface StructuredWake {
+  root: IntentRoot;
+  facts: readonly IntentFacts[];
+}
+
+// Release metadata for bundled methods only. Do not open a body for Eval.
+// A selected revision that differs from this digest is not evidence of delivery.
+const release = new Map([
+  [
+    "implementation",
+    "b73fd06898442f4874c3c313018e70410dbb98109a14ddb7baebe94fd9764f38",
+  ],
+  [
+    "regression-test",
+    "a3d4c22283d0bcc564df9d6b21a032b9075b9c6b83c37ff98df002cf93c64e3f",
+  ],
+  [
+    "change-review",
+    "71a923409a3c8e9c09e5cad50391c368c6cbb41b7ac2655ff8e54eac735797aa",
+  ],
+]);
+
+export function prepareMethods(
+  wake: StructuredWake,
+  runtime: string,
+  local: SkillRoot[],
+  portable: () => SkillRoot[],
+  builtin: SkillRoot[],
+  explicit: string[],
+  gate: SkillGate,
+  preloaded: readonly string[],
+) {
+  const { root, facts } = wake;
+  const confirmed = new Set(
+    facts.flatMap((f) =>
+      f.capabilities.filter((c) => c.state === "confirmed").map((c) => c.name),
+    ),
+  );
+  const eligible = (s: ResolvedSkill) =>
+    gateSkills([s], explicit, gate).loaded.length > 0;
+  const describes = (s: ResolvedSkill, key: string) =>
+    s.name === key || s.keywords.includes(key);
+  // Session resolution selects the active stage or the unscheduled Solo
+  // edit/test writers. Never reconstruct a batch from task names or phases.
+  const sharedWrite =
+    facts.length > 1 && facts.every((f) => scopeApproved(f, wake));
+  function writeAction(name: string) {
+    if (name === "implementation") return "write-product";
+    if (name === "regression-test") return "write-test";
+  }
+  const permitted = (name: string) => {
+    const action = writeAction(name);
+    if (sharedWrite && action)
+      return (
+        facts.some((f) => f.action === action) &&
+        facts.every((f) => !f.deny.includes(action))
+      );
+    return (
+      facts.length > 0 &&
+      facts.every((f) => {
+        if (f.scope === "pending" && !scopeApproved(f)) return false;
+        if (action) return f.action === action;
+        if (name === "change-review")
+          return ["reviewer", "inspector"].includes(f.binding.role);
+        return true;
+      })
+    );
+  };
+  const own = discoverSkills(local, explicit);
+  const foreign = [...confirmed, ...explicit].some(
+    (k) =>
+      permitted(k) &&
+      !release.has(k) &&
+      !own.some((s) => eligible(s) && describes(s, k)),
+  )
+    ? portable()
+    : [];
+  const roots = [...local, ...foreign, ...builtin];
+  const meta = discoverSkills(roots, explicit);
+  const remote = (s: ResolvedSkill) =>
+    foreign.some((r) => r.dir === path.dirname(s.dir));
+  const snapshots = meta.map((s) => {
+    const scope = remote(s) ? "portable" : (s.origin ?? s.scope);
+    const version = scope === "builtin" ? (release.get(s.name) ?? null) : null;
+    // Discovery has already resolved shadowing. Only identify a local
+    // source from its trusted header, never from the body or selection.
+    const sourceIdentity =
+      s.metadataOnly && local.some((r) => r.dir === path.dirname(s.dir))
+        ? localSourceIdentity(runtime, scope, s.name)
+        : undefined;
+    const authorized = !eligible(s)
+      ? false
+      : remote(s)
+        ? s.portable
+          ? null
+          : false
+        : true;
+    return {
+      s,
+      candidate: {
+        name: s.name,
+        scope,
+        version,
+        authorized,
+        ...(sourceIdentity ? { sourceIdentity } : {}),
+      },
+    };
+  });
+  const plans = facts.map((f) => {
+    const { binding } = f;
+    const { revision, unitId, pathIds } = binding;
+    const candidates: IntentCandidate[] = [];
+    for (const { s, candidate } of snapshots) {
+      // Delivery is shared, but each approved action owns its own obligation.
+      const action = writeAction(s.name);
+      if (
+        sharedWrite &&
+        action &&
+        action !== f.action &&
+        facts.some((other) => other.action === action)
+      )
+        continue;
+      const capability = f.capabilities.find((c) => describes(s, c.name))?.name;
+      candidates.push(
+        capability && candidate.scope !== "builtin"
+          ? { ...candidate, capability }
+          : candidate,
+      );
+    }
+    return freezeIntentExpectation({
+      root,
+      binding,
+      reference: { revision, unitId, pathIds },
+      runtime,
+      candidates,
+      scope: scopeApproved(f) ? "approved" : undefined,
+    });
+  });
+  // The selector consumes dispatch facts and headers, never the expected groups.
+  const names = new Set<string>();
+  for (const s of meta) {
+    if (!eligible(s) || !permitted(s.name) || (remote(s) && !s.portable))
+      continue;
+    const requested = explicit.includes(s.name) || preloaded.includes(s.name);
+    if (
+      !release.has(s.name) &&
+      !requested &&
+      ![...confirmed].some((k) => describes(s, k))
+    )
+      continue;
+    if (
+      facts.some((f) =>
+        f.capabilities.some(
+          (c) => c.state === "unconfirmed" && describes(s, c.name),
+        ),
+      )
+    )
+      continue;
+    names.add(s.name);
+  }
+  return { plans, names, roots, meta };
+}
+
+type Unit = Omit<SemanticSnapshot, "candidates">;
+type Stage = "local" | "portable" | "builtin";
+
+/** A wake shares trusted headers, never a unit's decisions. Later inventories
+ * include earlier candidates so a multi-method choice can still cite them. */
+export async function prepareSemanticMethods(
+  units: readonly Unit[],
+  invoke: SemanticInvoker,
+  discover: (stage: Stage) => SkillRoot[],
+  explicit: string[],
+  gate: SkillGate,
+  notes: string[],
+  prior: readonly ReturnType<typeof semanticExpectation>[],
+) {
+  const results: SemanticResult[] = [];
+  const plans: ReturnType<typeof semanticExpectation>[] = [];
+  const stages: { stage: Stage; at: number }[] = [];
+  const roots: SkillRoot[] = [];
+  const chosen = new Map<string, { header: ResolvedSkill; version: string | null }>();
+  const inventories = new Map<Stage, ResolvedSkill[]>();
+  let prefix: ResolvedSkill[] = [];
+  function inventory(stage: Stage) {
+    const cached = inventories.get(stage);
+    if (cached) return cached;
+    const batch = discover(stage);
+    roots.push(...batch);
+    // Resolve across all prior roots so even denied copies shadow aliases.
+    // Only append new sources. Earlier descriptions stay fixed across awaits.
+    const headers = discoverSkills([...roots], explicit).filter(
+      s => batch.some(r => r.dir === path.dirname(s.dir)) && !prefix.some(h => h.name === s.name),
+    );
+    const { loaded, excluded } = gateSkills(headers, explicit, gate);
+    for (const { skill } of excluded) notes.push("gate denied: " + skill.name);
+    const allowed = loaded.filter((s) => {
+      const root = roots.find((r) => r.dir === path.dirname(s.dir));
+      if (!root) return false;
+      if (root.portableNames && !s.portable) {
+        notes.push("not portable: " + s.name);
+        return false;
+      }
+      if (!s.summary.trim()) {
+        notes.push("missing description: " + s.name);
+        return false;
+      }
+      return true;
+    });
+    prefix = [...prefix, ...allowed];
+    inventories.set(stage, prefix);
+    return prefix;
+  }
+  for (const unit of units) {
+    const history = [...prior];
+    let previousSize = -1;
+    for (const stage of ["local", "portable", "builtin"] as const) {
+      const headers = inventory(stage);
+      // Skip repeated judgments when expansion adds no candidates.
+      if (previousSize === headers.length) {
+        notes.push([unit.unitId, stage, "no additional candidates"].join(" / "));
+        continue;
+      }
+      previousSize = headers.length;
+      const candidates = headers.map((s): SemanticSnapshot["candidates"][number] => {
+        const root = roots.find((r) => r.dir === path.dirname(s.dir))!;
+        const scope = root.portableNames ? "portable" : (s.origin ?? s.scope);
+        return {
+          name: s.name,
+          scope,
+          source: sha256Of(JSON.stringify([unit.runtime, scope, s.name])),
+          version: scope === "builtin" ? (release.get(s.name) ?? null) : null,
+          authorized: true,
+          description: s.summary,
+          at: unit.cutoff,
+        };
+      });
+      stages.push({ stage, at: Date.now() });
+      const result = await decideSemantics({ ...unit, candidates }, invoke, history);
+      const plan = semanticExpectation(result);
+      history.push(plan);
+      plans.push(plan);
+      results.push(result);
+      const choice = result.selection;
+      notes.push([unit.unitId, stage, choice?.outcome ?? result.gap].join(" / "));
+      // No match applies only to this inventory. A partial match also needs
+      // another stage, but deferral and uncertainty must not widen discovery.
+      if (choice?.outcome === "no_match" || choice?.outcome === "insufficient") continue;
+      for (const id of choice?.selected ?? []) {
+        const index = Number(id.slice(1));
+        const header = headers[index]!;
+        chosen.set(header.name, {
+          header,
+          version: candidates[index]!.version,
+        });
+      }
+      break;
+    }
+  }
+  return { results, plans, stages, roots, chosen };
+}

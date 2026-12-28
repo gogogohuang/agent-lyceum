@@ -1,6 +1,8 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import type { IntentReference, IntentRoot } from "./intent-contract.js";
+import { type RoutedTask, taskReference } from "./intent-mail.js";
 import YAML from "yaml";
 import type { ResolvedProject } from "./config.js";
 import { duplicateNoticeKey, shouldNotifyDuplicate } from "./duplicate-notices.js";
@@ -30,6 +32,7 @@ export interface MessageMeta {
   to: string;
   thread: string;
   reply_to?: string;
+  task_intent?: IntentReference;
   type: MessageType;
   subject: string;
   created: string;
@@ -115,6 +118,7 @@ export interface DeliverInput {
   body: string;
   thread?: string;
   reply_to?: string;
+  task_intent?: IntentReference;
   /** Written to the mail only when set (spec 24.5.3), so mail without it is unchanged. */
   tier?: Tier;
   /** Written to the mail only when set; a task from the lead that named a valid playbook. */
@@ -135,6 +139,7 @@ export function deliver(project: ResolvedProject, input: DeliverInput & { id?: s
     to: input.to,
     thread: input.thread ?? input.reply_to ?? id,
     ...(input.reply_to ? { reply_to: input.reply_to } : {}),
+    ...(input.task_intent ? { task_intent: input.task_intent } : {}),
     type: input.type,
     subject: input.subject,
     created: input.created ?? new Date().toISOString(),
@@ -208,6 +213,7 @@ function deliveredMeta(project: ResolvedProject, input: DeliverInput, planned: {
     to: input.to,
     thread: input.thread ?? input.reply_to ?? planned.msg_id,
     ...(input.reply_to ? { reply_to: input.reply_to } : {}),
+    ...(input.task_intent ? { task_intent: input.task_intent } : {}),
     type: input.type,
     subject: input.subject,
     created: planned.created,
@@ -348,6 +354,7 @@ function earlierDuplicate(
   verdict?: Verdict,
   verdictRevisions = false,
   reviewHead?: string,
+  ref?: IntentReference,
 ): { message: Message; earlierAt: "inbox" | "pending" | "read" } | undefined {
   const text = sameText(body);
   if (text.length < 20) return undefined;
@@ -365,6 +372,10 @@ function earlierDuplicate(
           m.meta.from === from &&
           m.meta.type === type &&
           (m.meta.reply_to ?? "") === (replyTo ?? "") &&
+          m.meta.task_intent?.revision === ref?.revision &&
+          m.meta.task_intent?.unitId === ref?.unitId &&
+          (!ref || (m.meta.task_intent?.pathIds.length === ref.pathIds.length &&
+            ref.pathIds.every(id => m.meta.task_intent?.pathIds.includes(id)))) &&
           sameText(m.body) === text &&
           effectiveTier(m.meta) === tier &&
           m.meta.playbook === playbook &&
@@ -405,7 +416,10 @@ export function assertDoneMail(done: NonNullable<RouteResult["done"]>, expected 
  * `verdictRevisions` (default false) enables the first-segment verdict-only correction; callers decide from run state
  * and mail layout, never from outbox contents.
  */
-export function routeOutboxes(project: ResolvedProject, routing?: InstanceRouting, verdictRevisions = false): RouteResult {
+export function routeOutboxes(
+  project: ResolvedProject, routing?: InstanceRouting, verdictRevisions = false,
+  root?: IntentRoot, pinTask?: (task: RoutedTask, message: {subject:string; body:string}) => void,
+): RouteResult {
   const res: RouteResult = { delivered: [], rejected: [], warnings: [], asks: [], tierIgnored: [], playbookIgnored: [], readOnlyIgnored: [], duplicates: [] };
   const journal = project.run ? new RouteJournal(project.run.dir) : undefined;
   for (const sender of Object.values(project.agents)) {
@@ -452,6 +466,10 @@ export function routeOutboxes(project: ResolvedProject, routing?: InstanceRoutin
       const type = (d.type ?? "reply") as MessageType;
       if (!MESSAGE_TYPES.includes(type) || type === "failure") {
         reject(`unknown or not allowed message type "${String(d.type)}" (use task, reply, ask or done).`);
+        continue;
+      }
+      if (d.task_intent !== undefined && (type !== "task" || sender.name !== project.lead)) {
+        reject("Only the lead may include task_intent on a task.");
         continue;
       }
       const subject = String(d.subject ?? "(no subject)");
@@ -572,7 +590,20 @@ export function routeOutboxes(project: ResolvedProject, routing?: InstanceRoutin
         continue;
       }
       const playbook: Playbook | undefined = typeof pf === "string" && pf !== "absent" ? pf : undefined;
-      const readOnly = effectiveReadOnly(playbook, rf);
+      let readOnly = effectiveReadOnly(playbook, rf);
+      let ref: IntentReference | undefined;
+      if (type === "task" && (root || d.task_intent !== undefined)) {
+        const target = targets[0];
+        ref = project.run?.layout === "run" && target && sender.name === project.lead && targets.length === 1
+          ? taskReference(d.task_intent, root, roleOf(target), readOnly) : undefined;
+        if (!ref || (d.thread != null && d.thread !== d.reply_to) ||
+            (d.reply_to != null && (typeof d.reply_to !== "string" || !d.reply_to.trim()))) {
+          reject("Provide a current task_intent reference for one matching role. Use only reply_to to revise an assignment.");
+          continue;
+        }
+        const unit = root?.intent.contract.units.find(u => u.id === ref?.unitId);
+        if (unit && !unit.pathIds.length) readOnly = true;
+      }
 
       const baseMissing = missingSections(type, parsed.body);
       const shapeMissing = extraSections(playbook).filter((s) => sectionText(parsed.body, s) === undefined);
@@ -626,6 +657,7 @@ export function routeOutboxes(project: ResolvedProject, routing?: InstanceRoutin
               verdict,
               verdictRevisions,
               isCommitId(reviewHead) ? reviewHead : undefined,
+              ref,
             )
           : undefined;
         if (earlier) repeats.set(to, earlier);
@@ -688,6 +720,15 @@ export function routeOutboxes(project: ResolvedProject, routing?: InstanceRoutin
         // The first valid parallel task makes the role's instances durable before a single file of this mail exists.
         if (routing && flag === "on" && !routing.held(role)) routing.enable(role);
         const held = !!routing?.held(role);
+        // Capture from the validated outbox before delivery. A crash can replay
+        // this callback with the same id, so the scheduler must pin idempotently.
+        if (ref && root && project.run && pinTask) {
+          pinTask({
+            ...ref, pathIds: [...ref.pathIds], runId: project.run.id, role, readOnly,
+            fingerprint: root.fingerprint, taskId: deterministicId(source, to),
+            ...(replyTo ? { replyTo } : {}),
+          }, {subject, body});
+        }
         const { msg, fresh } = deliverOnce(
           project,
           journal,
@@ -700,6 +741,7 @@ export function routeOutboxes(project: ResolvedProject, routing?: InstanceRoutin
             body,
             thread,
             reply_to: replyTo,
+            ...(ref ? { task_intent: ref } : {}),
             ...(tierOf(to) ? { tier: tierOf(to) } : {}),
             ...(playbook ? { playbook } : {}),
             ...(readOnly ? { read_only: true as const } : {}),

@@ -8,7 +8,7 @@ import { outboxDir, proposalsDir, readOnlyPolicy, recordsDir } from "../src/poli
 import { loadRunState, newRunState, saveRunState } from "../src/run-store.js";
 import { prepareTask } from "../src/task.js";
 import { retrieveMemoryDefault, setRetrieveMemoryForTest } from "../src/memory-retrieval.js";
-import { FULL_DONE, makeEnv, makeMemoryEnv, plainMemorySnapshot, write, type TestEnv } from "./helpers.js";
+import { FULL_DONE, initGitRepo, makeEnv, makeMemoryEnv, plainMemorySnapshot, write, type TestEnv } from "./helpers.js";
 
 let env: TestEnv;
 afterEach(() => {
@@ -137,6 +137,7 @@ describe("runTeam with soloAgent", () => {
 
   it.each([true, false])("keeps the original mode and owner after changing the default (team=%s)", async team => {
     const { project, runDir, task } = setup();
+    if (team) initGitRepo(env.repo);
     project.defaultSoloAgent = "fe-member";
     const owner = team ? "lead" : "fe-member";
     const invoker: Invoker = async i => {
@@ -297,7 +298,7 @@ it.each(["sparse", "conflict", "project", "global", "custom", "audit", "self", "
     for (const name of ["fix", "investigate", "feature", "refactor"]) write(path.join(env.home, "playbooks", name, "PLAYBOOK.md"), name);
   }
   if (source === "weak") {
-    const mobile = path.join(env.home, "agents", "mobile");
+    const mobile = path.join(env.config, "agents", "mobile");
     write(path.join(mobile, "AGENT.md"), "Mobile applications");
     write(path.join(mobile, "persona.yaml"), "keywords: [api, ios, android, mobile]");
   }
@@ -308,14 +309,14 @@ it.each(["sparse", "conflict", "project", "global", "custom", "audit", "self", "
   if (source === "audit") {
     project.pipeline.reviewer = "code-reviewer";
     write(path.join(agentsDir, "audit", "AGENT.md"), "審查後端 API 測試");
-    write(path.join(agentsDir, "audit", "memory", "notes.md"), "後端 API 測試 review notes");
+    write(path.join(project.paths.root, "memory", "audit", "notes.md"), "後端 API 測試 review notes");
   }
   write(path.join(agentsDir, "api-reviewer", "AGENT.md"), role);
-  write(path.join(env.home, "agents", "unregistered", "AGENT.md"), role);
+  write(path.join(env.config, "agents", "unregistered", "AGENT.md"), role);
   write(project.agents["fe-member"]!.agentMd, "# UI engineer\n負責前端 API 模擬和元件測試。");
-  write(path.join(agentsDir, "qa-member", "memory", "api.md"), "後端 API 測試使用隔離資料庫");
-  write(path.join(agentsDir, "fe-member", "memory", "api.md"), "前端 API 測試使用瀏覽器替身");
-  const globalSkill = path.join(env.home, "skills", "contract", "SKILL.md");
+  write(path.join(project.paths.root, "memory", "qa-member", "api.md"), "後端 API 測試使用隔離資料庫");
+  write(path.join(project.paths.root, "memory", "fe-member", "api.md"), "前端 API 測試使用瀏覽器替身");
+  const globalSkill = path.join(env.config, "skills", "contract", "SKILL.md");
   const contract = source === "global-skill" ? globalSkill : path.join(skillsDir, "contract", "SKILL.md");
   if (!conflict) write(globalSkill, "後端 API 測試\nRecord checkpoint: shadowed");
   if (!conflict) write(contract, "---\ndescription: 後端 API 回歸測試\n---\nLoad schema samples\nRecord checkpoint: verify-schema");
@@ -387,12 +388,12 @@ describe("solo pipeline: assemble per task", () => {
     project: ReturnType<TestEnv["project"]>;
     runDir: string;
   }
-  /** `agents/<name>/{AGENT.md,persona.yaml,memory/}` under the test project's agents dir. */
+  /** `Persona in Config and notes in Data` under the test project's agents dir. */
   function writePersona(project: SoloSetup["project"], name: string, o: { scope?: string[]; keywords?: string[]; memory?: Record<string, string> }) {
     const dir = path.join(project.paths.agentsDir, name);
     write(path.join(dir, "AGENT.md"), `# ${name} persona text\n`);
     if (o.scope || o.keywords) write(path.join(dir, "persona.yaml"), `scope: ${JSON.stringify(o.scope ?? [])}\nkeywords: ${JSON.stringify(o.keywords ?? [])}\n`);
-    for (const [f, text] of Object.entries(o.memory ?? {})) write(path.join(dir, "memory", f), `${text}\n`);
+    for (const [f, text] of Object.entries(o.memory ?? {})) write(path.join(project.paths.root, "memory", name, f), `${text}\n`);
   }
   async function firstWake(taskText: string, pipeline: boolean, prep?: (s: SoloSetup) => void) {
     env?.cleanup();
@@ -451,7 +452,7 @@ describe("solo pipeline: assemble per task", () => {
     const invoker: Invoker = async (i) => {
       seen.push({ sessionId: i.sessionId, prompt: i.systemPrompt + i.userPrompt });
       mail(i.project, "fe-member", "fe-member", "done", `done ${seen.length}`);
-      return { ...OK, sessionId: `S${seen.length}`, contextTokens: 10, contextWindow: 100 };
+      return { ...OK, sessionId: `S${seen.length}`, contextTokens: 10000, contextWindow: 100000 };
     };
     const opts = { project, runDir, soloAgent: "fe-member", invoker, log: () => {} };
     const text = (p: string) => `---\npersona: ${p}\n---\nchange src/Button.tsx to use the rsuite Button`;
@@ -512,7 +513,7 @@ describe("solo pipeline: assemble per task", () => {
   });
   it("snapshots omit the escaped memory text sent to the runtime", async () => {
     const { prompt, runDir } = await firstWake("change src/Button.tsx to use the rsuite Button", true, (s) =>
-      write(path.join(s.project.paths.agentsDir, "frontend", "memory", "lint.md"), "rsuite <b>lint</b> & rule\n"));
+      write(path.join(s.project.paths.root, "memory", "frontend", "lint.md"), "rsuite <b>lint</b> & rule\n"));
     expect(prompt).toContain("&lt;b&gt;lint&lt;/b&gt; &amp; rule");
     const dir = path.join(runDir, "stages", "assemble-r1");
     const manifest = JSON.parse(fs.readFileSync(path.join(dir, "context-manifest.json"), "utf8"));
@@ -527,7 +528,7 @@ describe("solo pipeline: assemble per task", () => {
   });
   it("wake metrics give the agent's lint.md and the persona's lint.md separate ids too", async () => {
     const { runDir } = await firstWake("change src/Button.tsx to use the rsuite Button", true, (s) => {
-      const own = path.join(s.project.paths.agentsDir, "fe-member", "memory");
+      const own = path.join(s.project.paths.root, "memory", "fe-member");
       s.project.agents["fe-member"]!.memory.project = own;
       write(path.join(own, "lint.md"), "rsuite lint from the agent\n");
     });
@@ -559,7 +560,7 @@ it("applies plan tier, skills and persona across wakes and honors new directives
   for(const name of ["fix","investigate","feature","refactor"]) write(path.join(env.home,"playbooks",name,"PLAYBOOK.md"),name);
   for(const name of ["a","b"]) write(path.join(project.paths.skillsDir,name,"SKILL.md"),name);
   write(path.join(project.paths.agentsDir,"custom","AGENT.md"),"custom persona");
-  write(path.join(project.paths.agentsDir,"custom","memory","x.md"),"quartz quartz");
+  write(path.join(project.paths.root, "memory", "custom","x.md"),"quartz quartz");
   let classified=0;
   const models:string[]=[];
   const invoker:Invoker=async i=>{

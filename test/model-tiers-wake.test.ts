@@ -74,6 +74,7 @@ async function go(
   },
 ) {
   const { env, project, runDir } = setup(o);
+  write(path.join(runDir, "task.md"), "t");
   const p = bindRunProject(project, runDir, "run");
   saveRunState(runDir, {
     ...newRunState({ run_id: "run-a", project: project.name, max_rounds: 20, rounds: 1, pid: 1, task_summary: "t" }),
@@ -420,8 +421,8 @@ describe("interrupted tiered wakes resume on the tier (T-17)", () => {
     expect(r.seen.slice(1).find((s) => s.model === "haiku" || s.model === "opus")).toMatchObject({ model: "haiku", sessionId: undefined });
   });
 
-  it("T-17b: timeouts on every candidate stop the run; the resume's first call is still the low model (no cooldown)", async () => {
-    const r = await go({ chain: [{ runtime: "claude-code", model: "backup" }], mails: ["low"], member: () => fail("timeout") });
+  it("T-17b: confirmed side-effect-free timeouts on every candidate stop the run; the resume's first call is still the low model (no cooldown)", async () => {
+    const r = await go({ chain: [{ runtime: "claude-code", model: "backup" }], mails: ["low"], member: () => ({ ...fail("timeout"), noExternalEffects: true }) });
     expect(r.s.endReason).toBe("agent_failed");
     expect(Object.keys(loadRunState(r.runDir).cooldowns ?? {})).toEqual([]);
     const first: (string | undefined)[] = [];

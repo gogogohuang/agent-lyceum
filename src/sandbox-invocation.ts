@@ -5,7 +5,7 @@ import path from "node:path";
 import { cursorConfigDir } from "./adapters/cursor.js";
 import type { WakeInput, WakeResult, Invoker } from "./adapters/types.js";
 import type { ResolvedAgent, ResolvedProject } from "./config.js";
-import { canonicalPath } from "./paths.js";
+import { projectWorktrees, canonicalPath } from "./paths.js";
 
 /**
  * `canonicalPath` for the sandbox check: a path that is missing (ENOENT/ENOTDIR) falls back to its nearest existing ancestor as
@@ -100,7 +100,7 @@ export function protectedPathsFor(project: ResolvedProject, agent: ResolvedAgent
   if (!deep) return out;
   for (const d of writePolicy(project, agent).deny) add(d, "write-protected path");
   if (project.run) add(project.run.dir, "run directory");
-  add(path.join(project.paths.root, "worktrees"), "worktrees root");
+  add(projectWorktrees(project), "worktrees root");
   const own = project.workspaces?.[agent.name];
   for (const [name, ws] of Object.entries(project.workspaces ?? {})) {
     if (name === agent.name) continue;

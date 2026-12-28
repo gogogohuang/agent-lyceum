@@ -1,0 +1,23 @@
+{
+  "schema": "lyceum-skill/1",
+  "ok": false,
+  "op": "launch.run",
+  "home": "/h",
+  "project": "demo",
+  "run_id": null,
+  "name": "login-12345678",
+  "cli": {
+    "command": [
+      "agent-lyceum"
+    ],
+    "version": "0.84.0"
+  },
+  "error": {
+    "code": "launch_unknown",
+    "message": "Check /logs/output.log",
+    "next": [
+      "Reconcile by name"
+    ],
+    "candidates": []
+  }
+}

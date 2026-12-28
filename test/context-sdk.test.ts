@@ -52,8 +52,8 @@ for (const soloAgent of [undefined, "lead"]) {
     const first = await runTeam({ ...options, project, soloAgent, task: prepareTask({ text: task, cwd: env.root, runDir }) });
     expect(first.endReason).toBe("done");
     expect(seen[0]!.userPrompt).toContain("OLD_GRANT");
-    env.editProjectYaml(t => t.replace("project: agents/lead/memory", "project: agents/lead/replacement"));
     const next = env.project();
+    next.agents.lead!.memory.project = path.join(next.paths.root, "memory", "replacement");
     const fresh = next.agents.lead!.memory.project!;
     expect(fresh).not.toBe(dir);
     write(path.join(fresh, "retry.md"), "quartzsync retry CURRENT_GRANT");

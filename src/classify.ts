@@ -1,4 +1,5 @@
-import { loadGlobal } from "./config.js";
+import { packageRootFrom } from "./package-layout.js";
+import { loadGlobal, withPrivateLibrary } from "./config.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -105,10 +106,11 @@ async function request(i: AssembleWakeInput, prompt: string, context: { sources:
     ok = false;
   try {
     fs.mkdirSync(dir);
-    fs.mkdirSync(path.join(home, "agents", CLASSIFIER), { recursive: true });
-    fs.writeFileSync(path.join(home, "team.yaml"), JSON.stringify({ runtime_access: loadGlobal(i.project.home).runtime_access, agents: { [CLASSIFIER]: { ...config, runtime, allow_web: "none" } } }));
-    fs.writeFileSync(path.join(home, "agents", CLASSIFIER, "AGENT.md"), "Classify the supplied task. Use only the input. Return one JSON object.");
-    const r = await callAgent({
+    fs.mkdirSync(home);
+    const settings = { runtime_access: loadGlobal(i.project.home).runtime_access, agents: {
+      [CLASSIFIER]: { ...config, runtime, allow_web: "none", agent_md: path.join(packageRootFrom(import.meta.url), "defaults/classifier/AGENT.md") },
+    } };
+    const r = await withPrivateLibrary(home, settings, () => callAgent({
       home,
       dir,
       agent: CLASSIFIER,
@@ -140,7 +142,7 @@ async function request(i: AssembleWakeInput, prompt: string, context: { sources:
           record.output_sha256 = sha256Of(raw);
         }
       },
-    });
+    }));
     ok = r.ok && !r.cancelled && !r.reverted.length;
   } finally {
     fs.rmSync(root, { recursive: true, force: true });

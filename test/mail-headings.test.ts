@@ -177,7 +177,7 @@ describe("long mail and persona scores (AC3)", () => {
     try {
       const project = { ...env.project(), pipeline: { enabled: true, maxReviewRounds: 2 } };
       const add = (name: string, files: Record<string, string>) => {
-        for (const [f, text] of Object.entries(files)) write(path.join(project.paths.agentsDir, name, f), text);
+        for (const [f, text] of Object.entries(files)) write(f.startsWith("memory/") ? path.join(project.paths.root,"memory",name,f.slice(7)) : path.join(project.paths.agentsDir, name, f), text);
       };
       add("alpha", { "AGENT.md": "# alpha\n", "persona.yaml": 'keywords: ["quartz"]\n', "memory/quartz.md": "quartz sync retry backoff\n" });
       add("beta", { "AGENT.md": "# beta\n", "persona.yaml": 'keywords: ["gardening"]\n', "memory/other.md": "gardening notes\n" });

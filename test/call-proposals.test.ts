@@ -132,6 +132,50 @@ describe("call -p (spec 30)", () => {
     expect(Object.values(written).every((f) => fs.existsSync(f))).toBe(true);
   });
 
+  it.each(["success", "failure", "cancelled"])("protects a finished peer's exact writes when the observer ends with %s", async (outcome) => {
+    env = makeEnv();
+    const p = env.project();
+    const lessons = path.join(proposalsDir(p), "lessons");
+    let ready!: () => void;
+    let observerStarted!: () => void;
+    const ownerReady = new Promise<void>((resolve) => { ready = resolve; });
+    const observerReady = new Promise<void>((resolve) => { observerStarted = resolve; });
+    let keep = "";
+    let edit = "";
+    let forged = "";
+    let invalid = "";
+    const owner = callAgent(opts(async (i) => {
+      const prefix = prefixIn(i.systemPrompt)!;
+      keep = path.join(lessons, `${prefix}-keep.md`);
+      edit = path.join(lessons, `${prefix}-edit.md`);
+      forged = path.join(lessons, `${prefix}-extra.md`);
+      invalid = path.join(lessons, `${prefix}-invalid.md`);
+      write(invalid, prop("r").replace("status: proposed", "status: accepted"));
+      ready();
+      await observerReady;
+      write(keep, prop("r", "original"));
+      write(edit, prop("r", "original"));
+      return ok;
+    }, { project: "demo" }));
+    await ownerReady;
+    const observer = await callAgent(opts(async () => {
+      observerStarted();
+      await owner; // peer lock gone, both of its writes happened after our snapshot
+      write(edit, prop("r", "tampered"));
+      write(forged, prop("r", "forged"));
+      return { ...ok, ok: outcome === "success", cancelled: outcome === "cancelled" };
+    }, { project: "demo", agent: "qa-member" }));
+    expect((await owner).reverted).toEqual([invalid]);
+    expect(fs.existsSync(invalid)).toBe(false);
+    expect(observer.ok).toBe(outcome === "success");
+    expect(observer.cancelled).toBe(outcome === "cancelled");
+    expect(observer.reverted.sort()).toEqual([edit, forged].sort());
+    expect(fs.readFileSync(keep, "utf8")).toBe(prop("r", "original"));
+    expect(fs.readFileSync(edit, "utf8")).toBe(prop("r", "original"));
+    expect(fs.existsSync(forged)).toBe(false);
+    expect(listRunLocks(p.paths.root)).toEqual([]);
+  });
+
   it("a call with no -p gets no proposals section, takes no project lock and touches no project", async () => {
     env = makeEnv();
     const p = env.project();

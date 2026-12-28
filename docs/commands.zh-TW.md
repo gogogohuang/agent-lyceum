@@ -1,18 +1,38 @@
 # 指令
 
-每個指令的完整說明。[README](../README.zh-TW.md) 只放簡短版本。`agent-lyceum --help` 只列每個指令的一行簡述；`agent-lyceum <指令> --help` 會印出完整說明與選項。
+內部範例的 `LYCEUM_CLI` 指向同版套件中 `dist/src/cli.js` 的絕對路徑。請在目標專案中執行，先將角括號參數替換成實際值。
+
+這是 Skill 與 Web 的內部介面參考。使用者請透過 [Skill](lyceum-skill.zh-TW.md) 操作。npm 公開入口會拒絕任務命令。
 
 ## init
 
-**用法:** `init [-y]`
+**用法:** `init [-y]` / `init --preset simple [--dir repo] [--name project] [--developer codex|claude-code] [--reviewer codex|claude-code|none] [--accept-runtime-access] [--dry-run] [--json]`
 
 建立 home 與全域 agent 庫（`lead`、`fe-member`、`qa-member`）。建立預設路徑前會先詢問。
 
+`--preset simple` 做的是另一件事：把一個 Git repo 註冊成 Solo 專案，不必自己寫 persona 或 YAML。以下選項在 [project add](#project-add) 的用法相同，沒有 `--preset simple` 時會拒絕。v0.84.0 版沒有這些選項，請先看 `init --help`。
+
+- `--dir repo`：repo 位置（預設是目前目錄）。至少要有一個 commit，且 Node 需為 22 以上。
+- `--name project`：專案名稱（預設是 repo 的資料夾名稱）。`project add` 的名稱由參數指定。
+- `--developer codex|claude-code`：負責實作的 runtime。省略時，採用第一個已安裝、已登入，且支援 JSON 輸出與 resume 的 runtime，Codex 優先於 Claude Code。
+- `--reviewer codex|claude-code|none`：獨立審查者。必須是另一個 runtime，且同樣可用。省略時，另一個 runtime 可用就採用；`none` 表示不做審查。
+- `--accept-runtime-access`：你的同意。agent、審查者，以及選擇或評估 Skill 的[語意呼叫](#語意呼叫)，都沿用你目前的 runtime 登入，且沒有作業系統層級的讀取隔離。這些程序可能讀取你帳號能讀的其他專案、記憶與憑證，並把資料送給各自的供應商。在新的或空的 Data 目錄，同意後會保存到其中的 `access.json`。既有的 Data 目錄必須已有這個檔案，而且仍要加上這個旗標。它不能覆蓋 `runtime_access: require-read-isolation`。見 [Runtime 存取同意](#runtime-存取同意)。
+- `--dry-run`：只印出計畫，不寫入任何東西。即使計畫會被拒絕，結束碼仍是 `0`，請看其中的 `error`。
+- `--json`：以單行 JSON 輸出。不加時輸出同一份 JSON，但有縮排。
+
+**拒絕時。** 結果會有 `error`（`code` 與 `message`），結束碼為 `1`，不會寫入 home、專案或信任設定。代碼有 `consent_required`（未同意、既有 Data 目錄沒有已保存的同意、要求讀取隔離，或 `package.json` 與已提交的版本不同）、`runtime_missing`、`review_unavailable`（你指定的審查者無法使用，不會自動換成別的）、`ambiguous_project`（repo 已註冊）、`usage` 與 `setup_failed`（套用時檢查失敗，暫存檔案會移除）。
+
+**保留既有設定。** 既有的 `team.yaml`、專案與 persona 都不會被更動。專案已存在時會拒絕；home 的全域 agent 庫已有 `developer` 角色，或要設定審查者而已有 `reviewer` 角色時，也會拒絕。不加 preset 的 `init` 與 `project add` 行為不變。
+
+**何時不啟用驗證。** preset 會用已提交的 `package.json` 裡的 `typecheck`、`lint`、`test` script 啟用[驗證](configuration.zh-TW.md#驗證verify)。這些 script 與它們的 `pre`／`post` hook 在沙箱外執行，請先在 dry run 裡看過內容。以下情況不啟用驗證：沒有這些 script、`npm` 無法執行，或 repo 有 `origin` remote 或快取的 `origin` ref（此時 run 可能從不同於檢查時的 commit 開始）。[Solo pipeline](#solo-pipeline)（自動獨立審查）同時需要驗證指令與可用的第二個 runtime，所以只要驗證未啟用，或使用 `--reviewer none`，它就不啟用。原因列在計畫的 `limits`。
+
 ## project add
 
-**用法:** `project add <name> --dir <repo>`
+**用法:** `project add <name> --dir <repo>` / `project add <name> --dir <repo> --preset simple [--developer codex|claude-code] [--reviewer codex|claude-code|none] [--accept-runtime-access] [--dry-run] [--json]`
 
 註冊專案：建立 `projects/<name>/project.yaml`、共用資料夾與 `COMMON.md`。
+
+加上 `--preset simple` 時，改為註冊一個可直接執行的 Solo 專案。選項、同意的意義、拒絕條件，以及何時不啟用驗證或 pipeline，都與 [init](#init) 相同。
 
 ## project and project remove
 
@@ -23,7 +43,7 @@
 
 ## run
 
-**用法:** `run ["task"] [--task-file f] [--name n] [--tidy] [--agent a | --team] [--max-rounds n [--reason "原因"]] [--assume-defaults] [-p name]`
+**用法:** `run ["task"] [--task-file f] [--name n] [--tidy] [--agent a | --team] [--max-rounds n [--reason "原因"]] [--assume-defaults] [--detach --json] [-p name]`
 
 依專案設定啟動 Solo 或 Team。agent 向你提問時 run 會暫停，見 [回答問題](#回答問題)。
 
@@ -40,6 +60,22 @@
 - `--max-rounds n`：只設定這次 run 的輪數上限，取代專案的 `dispatcher.max_rounds`，不改 `project.yaml`。`n` 是正整數，`0` 表示不限。預期會跑很久的任務可用它。`--reason "原因"`（選填）會一併記在 run 裡。見 [max_rounds 能限制什麼](configuration.zh-TW.md#max_rounds-能限制什麼)。
 - `--team`：使用完整團隊，由 `team.lead` 協調。至少需要兩位成員，與 `--agent` 互斥。兩者都省略時，優先使用 `solo.default_agent`，未設定則單人跑 Solo、多人跑 Team。
 - `--agent a`：任務只交給專案裡的這一個成員，其他人都不會被喚醒。見下方。小任務用它可以省下大量喚醒；是否適用請看 [什麼時候不需要整個團隊](configuration.zh-TW.md#什麼時候不需要整個團隊) 的四個問題，其中提到本專案通常需要跨 runtime review，所以預設仍是整個團隊。
+- `--detach --json`：在背景執行，並印出一份 JSON 回執。兩個旗標必須一起用。v0.84.0 版沒有這兩個旗標，請先看 `run --help`。見下方。
+
+**背景啟動（`--detach --json`）。** 指令會在獨立的程序啟動 run，呼叫端結束後它仍會繼續；指令最多等 60 秒，確認 run 已持有鎖且 `status` 查得到，然後在 stdout 印出一個 JSON 物件。
+
+- 已接受（結束碼 `0`）：`ok: true`、`status: "accepted"`，並有 `schema_version`、`home`、`project`、`run_id`、`name`、`mode`（`solo` 或 `team`）、`agent`（solo agent 或 lead）、`state`、`pid` 與 `log`。`outcome` 與 `quota_due_at` 只在 run 有這些資料時出現。
+- **已接受不等於已完成。** 它只表示 run 已啟動。請用 `status --task-id <run_id> --json` 追蹤；這裡不會回報工作本身的結束碼。很短的 run 在回執裡可能已是 `state: "ended"`，其 `outcome` 也可能是 `failed`。
+- 未接受：`ok: false`，並有 `error`（`code`、`message`，名稱已被其他 run 使用時另有 `run_id`）與 `next`（接下來該執行的指令清單）。沒有建立 run 時，`run_id` 為 `null`。在啟動程序之前就被拒絕時，沒有 `pid` 與 `log`。
+
+| `status` | 意義 | 結束碼 |
+|---|---|---|
+| `failed` | 沒有啟動，例如 `usage`、`not_registered`、`config_invalid`、`name_taken` 或 `start_failed`；或已啟動，但程序在 run 結束前就終止（`died_after_start`，附有可 resume 的 `run_id`） | `1` |
+| `lock_conflict` | 其他程序持有鎖，或要接續的 run 仍在執行（`run_active`） | `1` |
+| `cancelled` | 啟動過程被 Ctrl-C、SIGTERM 或 SIGHUP 中止 | `130` |
+| `unknown` | 無法確認是否已啟動，run 可能仍在進行。不要重新啟動，先執行 `next` 裡的指令並查看 log | `1` |
+
+log 位於 home 的 `projects/<name>/detached/<command>-<id>.log`，包含背景程序印出的所有內容，回執之後的輸出也在內。要取消已接受的 run，對 `pid` 送出 SIGTERM，見[中止 run](#中止-run)。使用 `--detach` 時，`--name` 撞名一律拒絕，加上 `--tidy` 也一樣。
 
 加上 `--agent` 時：
 
@@ -79,7 +115,7 @@ agent 設有 `fallback` 備援鏈（見[備援模型](configuration.zh-TW.md#備
 
 等待期間會釋放 run lock。按 Ctrl-C 或執行 `resume <id> --cancel-quota` 可取消續跑（結束碼 130）。程序意外中斷後，在同一專案執行 `resume <id> --wait-quota` 恢復等待，已到期就立即續跑。CLI 停止期間沒有背景排程器。
 
-**用法:** `resume [run] ["追加要求"] [--task-file f] [--answer [--no-edit]] [--max-rounds n [--reason "原因"]] [--assume-defaults] [-p name]`
+**用法:** `resume [run] ["追加要求"] [--task-file f] [--answer [--no-edit]] [--allow-wakes agent=n --reason "原因"] [--max-rounds n [--reason "原因"]] [--assume-defaults] [--wait-quota | --cancel-quota] [--detach --json] [-p name]`
 
 接續被中斷或失敗的 run，或用追加要求重開已完成的 run（每次 `run` 都是獨立任務；不指定 run 時接續最新一個尚未結束且未在執行的 run，指定 id 則接續該任務）：沿用同一個 run 目錄、session 與輪數，不會重送任務，未讀信件會重新處理。run 仍在執行時會拒絕。對已完成（done）的 run 不會繼續任何工作：只印出已記錄的結果狀態與內容，並以該結果對應的碼結束（`0` completed、`2` partial／blocked、`1` failed；在記錄結果狀態之前就結束的舊 run 視為未驗證的 `partial`，回傳 `2`）。因閒置而結束的 run，除非補上新信件，否則已沒有未讀信件，接續後會再次以閒置結束（回傳 `2`）。因達到輪數上限而停止的 run 會保留未讀信件，要用 `--max-rounds` 給更高的上限才能接續。等待回答中的 run 要等所有未答題目都有有效答案才會繼續，否則 `resume` 會列出缺哪些題並以 `3` 結束。
 
@@ -93,6 +129,7 @@ agent 設有 `fallback` 備援鏈（見[備援模型](configuration.zh-TW.md#備
 - `--assume-defaults`：每個有建議值的未答題目都採用建議值。
 - `--allow-wakes agent=n --reason "原因"`：run 因某 agent 達到[喚醒上限](configuration.zh-TW.md#跨信件接回與喚醒上限)而停止時，核准多處理 `n` 次派工。只下 `resume` 會停在同一處。
 - `--max-rounds n [--reason "原因"]`：只改這個 run 的輪數上限，不改 `project.yaml`。接續 run 時 `n` 是**總輪數**（停在 `3/3` 時給 `--max-rounds 5`，會跑到第 5 輪），所以必須大於已用的輪數。帶追加要求時，`n` 從重開時起算（上限 = 重開當下的輪數 + `n`）。`0` 表示不限。已完成的 run 沒帶追加要求，或同時用 `--wait-quota`、`--cancel-quota` 時會拒絕。與 `--allow-wakes` 併用時，兩者共用同一個 `--reason`。
+- `--detach --json`：在背景接續或重開 run，並印出與 [run](#run) 相同的回執，狀態與結束碼也相同；`run_id` 不變。必須指定 run，否則會拒絕。不能與 `--wait-quota` 或 `--cancel-quota` 併用，`--answer` 要搭配 `--no-edit`。已完成的 run 沒帶追加要求時是 `failed`（`nothing_to_resume`），還有未答題目的 run 是 `failed`（`waiting_answer`），在這裡結束碼都是 `1`。收到 `unknown` 時，先查看 run 再決定是否重送追加要求，因為它可能已被收下。
 
 **重開已完成的 run。** 帶追加要求時，只有已完成（`done`）的 run 會被重開：仍在執行的 run 會拒絕，尚未完成的 run 也會拒絕（先不帶文字 resume 它）。不帶文字時，已完成的 run 和以前一樣只印出結果。
 
@@ -160,7 +197,7 @@ agent 設有 `fallback` 備援鏈（見[備援模型](configuration.zh-TW.md#備
 3. **review。** 由設定的 `solo.pipeline.reviewer`（唯讀、全新的 instance；使用實作者未用於寫入的 runtime）審查確切的 head。最多 `max_review_rounds` 次（1 或 2，預設 2）。
 4. **fix。** 只把驗收範圍內的阻擋問題交給實作者。審查次數用完就交由人處理。
 
-**確定性工作流程。** 在任務檔開頭的 frontmatter 指定 `workflow:`，再執行 `agent-lyceum run --agent <member> --task-file task.md`。例如：
+**確定性工作流程。** 在任務檔開頭的 frontmatter 指定 `workflow:`，再執行 `node "$LYCEUM_CLI" run --agent <member> --task-file task.md`。例如：
 
 ```markdown
 ---
@@ -252,7 +289,9 @@ domains:
 
 ## status
 
-**用法:** `status [-p name] [--monitor]`
+若外部操作結果不明，可用 `status -p <project> --task-id <完整編號> --draft-preview <agent> --json` 在本機唯讀預覽未驗證、未投遞的草稿。只讀取可核對直接未讀郵件的失敗嘗試。預覽不喚醒、不投遞，也不授權重派。續作時，無法確認已釋放的暫存目錄會保留並標示待清理。
+
+**用法:** `status [-p name] [--task-list [project] | --task-id id] [--monitor [--interval sec]] [--json [--watch [--heartbeat sec]]]` / `status --web [--port n] [--host addr] [--no-open] [--exit-with-parent] [--allow-host name] [--heartbeat sec]`
 
 顯示 agent、未讀信件、目前正在執行的 agent（耗時、處理中的信件）、上次執行（任務來源、輪數、結束原因、output token 數）。`Needs review:` 區塊列出專案中以 `completed` 結束、但仍需人工審查的 run（`review` 為 `exhausted`、`fail`、`skipped`，或設有 `needs_human_review`），含 run id、審查結果與原因。只因缺少跨 runtime 審查而 `partial`、且目前 head 可以送審（verify 仍相符、分支未移動、審查次數未用完）的 Solo run 顯示「待審查」；目前 head 通過 `review gate` 時顯示「已完成」。審查被拒或失效，以及其他原因的 `partial`，仍顯示「部分完成」。紀錄的 `outcome` 維持 `partial`；`--json` 另有 `review_status`（`pending` 或 `passed`）。
 
@@ -264,6 +303,18 @@ domains:
 - `--task-id id`：印出單一任務的完整內容（每次 wake、結果、log 目錄）。`id` 可以是完整 run id、名稱，或兩者之一的唯一前綴。
 - `--task-list [project]`：列出專案所有任務（run）的 id、狀態、輪數與任務內容，id 可直接給 `resume` 使用。
 - `--json`：把同一份報告以 JSON 輸出（`schema_version: 1`、無顏色，stdout 只有 JSON；錯誤走 stderr 並以非零 exit code 結束），可搭配 `--task-list`、`--task-id`。文字與 JSON 由同一份報告產生。
+- `delivery`：`--json` 的每個 run 都有這個物件，搭配 `--task-list` 與 `--task-id` 時也有。它依已記錄的驗證、審查與 [review gate](#review) 說明成果能否交付。這是新增欄位：`schema_version` 仍是 `1`，`state`、`outcome` 與 `review_status` 的意義不變。v0.84.0 版沒有這個欄位。內容有 `state`、`reason`（固定代碼）、`detail`（一句說明）、`next`（`[{ "text", "command"? }]`）與 `evidence`（`verification`、`review`、`gate`，已知時另有 `head`）。證據缺少、過期或無法讀取時，絕不會是 `deliverable`；`deliverable` 也不代表已授權合併。
+
+  | `state` | 標籤 | 意義 |
+  |---|---|---|
+  | `running` | `執行中` | run 正在工作 |
+  | `waiting` | `等待中` | 等你回答，或等額度重置 |
+  | `blocked` | `受阻` | 需要先處理某件事，例如驗證失敗、缺少、過期或未設定，審查被退回或次數用完，需要人工審查，或只完成部分工作 |
+  | `in_review` | `待審查` | 驗證已通過，目前 commit 還缺獨立審查 |
+  | `deliverable` | `可交付` | 目前 commit 的驗證已通過，且審查已通過或不需要審查 |
+  | `stopped` | `已停止` | 已中斷、取消或失敗；沒有可信的結束紀錄；成果分支不存在；或完成但沒有變更 |
+
+  文字報告以一行顯示相同內容：`交付：<標籤> · <detail>`。原有的結果標籤仍在，`--task-list` 的文字輸出不變。
 - `--web`：在本機瀏覽器打開狀態頁，顯示所有已註冊專案（預設 `127.0.0.1:8787`）。頁面有喚醒時間軸、每個 agent 一塊（裡面是正在做的事）、token 與快取，以及 agent、步驟、佇列與備援。頁面也會用各家自己的指令問 Claude 與 Codex 帳號用量還剩多少，有人開著頁面時大約每 5 分鐘更新一次。只要有任何已註冊專案的 agent 或備援用到 `cursor`，也會問 Cursor：這點和 `doctor` 不同，它會讀你的 Cursor 登入資訊（依序是 `CURSOR_CONFIG_DIR` 或 `~/.cursor` 裡 CLI 的 `auth.json`、macOS 鑰匙圈的 `cursor-access-token`、`CURSOR_API_KEY`，最後是 Cursor IDE 的 `state.vscdb`），而且只送到 Cursor 自己的 API（`api2.cursor.sh`；`CURSOR_API_ENDPOINT` 只接受其他 `https://*.cursor.sh` 主機）。API 拒絕的 token 會跳過，改試下一個。頁面上的按鈕可以立刻再問一次。任務標題旁的「總結進度」用該專案 lead 的 runtime，把畫面上這一次任務寫成一段話；再按一次就重寫，不留存。已完成的任務也留在頁面上。經過 pipeline 審查的 solo run 顯示「完成（審查通過）」；審查沒有以通過收尾、或被標為 `needs_human_review` 的，顯示「完成（待人工審查）」（警示色）並留在待處理清單，因為 `completed` 已不代表審查過。`--port`（0 表示自動挑一個空的埠）、`--host`、`--no-open`、`--allow-host`、`--exit-with-parent` 只搭配這個選項。**Breaking：** 伺服器現在會拒絕 `Host` 標頭不是 `127.0.0.1`、`localhost`、`::1` 或 `--host` 值的請求（回 403；沒有或無法解析的 `Host` 回 400），`POST /quota` 也會拒絕跨站的 `Origin`，以防 DNS rebinding。如果你是用別的名字開頁面（例如 `/etc/hosts` 裡的 `mybox.local`），請加 `--allow-host mybox.local`（可重複）。`--host` 不是 loopback 位址時，Host 與 `POST /quota` 的這些檢查不做。`--exit-with-parent` 讓伺服器在父程序消失或 stdout 被關掉時自行結束，status-monitor mod 就是用它。`GET /health` 回 `{ app: "agent-lyceum-web", version, pid, ppid, home, started_at }`。埠已被占用時，程序會在 stderr 印一行說明占用者（`status --web: port N in use by agent-lyceum-web pid P home H`、`... by another program` 或 `... no answer in 1 s`）然後以 1 結束。`--heartbeat` 是重掃專案清單的間隔，預設 5 秒。不能與 `--json`、`--watch`、`--monitor`、`--task-list`、`--task-id`、`-p` 一起用。頁面要先建置：`pnpm --dir web install && pnpm --dir web build`。頁面也能執行其他所有指令，見[網頁操作台](web-console.zh-TW.md)。**限制：**`--host` 設成非 loopback 位址時，整個 `/api/*`（讀取與寫入）一律回 HTTP 403，也無法開啟；唯讀的狀態頁照常可用。
 - `--json` 另外在每個 agent 附上 `can_message`（它可以寄信的對象；`all` 已展開、不含自己），並在 `run.active[*].handling`、`run.queue[*]` 與 `run.wakes[*].handling` 的每封信附上 `digest`：依信種整理的短段落（`[{ "label": "目標", "lines": ["…"] }]`）。兩者都只是新增欄位，`schema_version` 仍是 `1`。
 - 對設有 `fallback` 備援鏈的 agent，`--json` 另有 `runtime`（最近一次 wake 用的 runtime，所以可能與設定的不同）、`model`、`fallback`（`{ "from": "<runtime>/<model>", "kind": "rate_limit" }`，只有正在用備用模型時才有）與 `cooldowns`（`[{ "model", "kind", "remaining_sec" }]`，備援鏈中冷卻中的模型；`model` 是原始 key，runtime 的預設模型寫成 `claude-code/`）。沒有備援鏈的 agent 沒有這些欄位。文字報告會為使用備用模型的 agent 與每個冷卻各加一行。都只是新增欄位，`schema_version` 仍是 `1`。
@@ -325,13 +376,154 @@ domains:
 
 **`doctor --resolved`** 不做任何檢查，改為印出每一項生效的設定（全域 agent 庫、專案檔與預設值合併後的結果）與它的來源：檔案與 key、`default`，或在 runtime 是由 `model` 辨識出來時顯示 `inferred from <model 的 key>`。專案的值覆蓋全域；清單（`can_message`）是整個取代而非合併；相對路徑以寫它的那個檔案為基準解析。
 
-範例：`team.yaml` 有 `model_tiers: { claude-code: [haiku, sonnet, opus] }`，且 `fe-member` 設為 `model: opus` 時，`agent-lyceum doctor --resolved -p demo` 會含有下列幾列（真實輸出的節錄，其餘列省略）：
+範例：`team.yaml` 有 `model_tiers: { claude-code: [haiku, sonnet, opus] }`，且 `fe-member` 設為 `model: opus` 時，`node "$LYCEUM_CLI" doctor --resolved -p demo` 會含有下列幾列（真實輸出的節錄，其餘列省略）：
 
 ```
 model_tiers.claude-code = ["haiku","sonnet","opus"]                                 team.yaml
 agents.fe-member.model = opus                                                       team.yaml
 agents.fe-member.model_tiers = ["haiku","sonnet","opus"]                            team.yaml
 ```
+
+## Runtime 存取同意
+
+啟動 agent 前須取得擁有者同意。每個 Data 目錄同意一次，適用於其中所有專案。共有三種狀態：
+
+| 狀態 | 設定方式 | 效果 |
+|---|---|---|
+| 信任 | 在新的 Data 目錄使用 [`--accept-runtime-access`](#init)，或在 `preferences.yaml` 設定 `runtime_access: i-trust-this-host-and-providers-without-read-isolation` | agent、審查者與語意呼叫沿用 runtime 目前的登入 |
+| 未決定 | 無 | 拒絕啟動。不會啟動 agent 或模型，也不會保存同意 |
+| 嚴格 | 在 `preferences.yaml` 設定 `runtime_access: require-read-isolation` | 只能啟動 [macOS 隔離 Solo](specs/37-trusted-environment.md)，其餘一律拒絕 |
+
+`preferences.yaml` 優先於已保存的同意。嚴格模式絕不會降為信任，加上 `--accept-runtime-access` 或無法提供隔離時也一樣：啟動會停止並說明原因。
+
+**信任代表什麼。** 沒有作業系統層級的讀取隔離。runtime 程序在技術上可以讀取你帳號能讀的所有資料，包括其他專案、記憶與憑證，並可能傳送給各自的模型供應商。Context 選擇只限制 Lyceum 提供的內容，無法限制程序能讀什麼。不接受就不要同意。
+
+**信任不包含什麼。** 同意只涵蓋讀取與傳送。專案與角色的寫入限制不變，Team、推送與發布需要各自的授權。Lyceum 不會複製憑證，也不會更改 runtime 的全域設定。
+
+### 語意呼叫
+
+Lyceum 可以請模型判斷哪些 Skill 適合某項工作（`select`），並另外判斷原本應該用到哪些（`evaluate`）。這些呼叫適用相同的同意與嚴格規則，要求如下：
+
+- 每次呼叫都是新的 session，不接續舊的，並停用所有工具與 MCP server。開發 agent 保留原本獲准的工具。
+- 輸入只有角色、階段、原始需求與限制，以及獲准候選的描述。不含個人指引、hook、歷史、記憶與 Skill 正文。`evaluate` 不會收到執行者的結論、選擇結果或實際送達的內容。
+- 只接受 Codex 的 `gpt-6.3-astra` 與 Claude Code 的 `claude-opus-5-6`。
+- 嚴格模式下，只在隔離 Solo 中透過其本機轉送端點執行，否則不執行。
+- 沒有回覆或回覆無效時記為 `unknown`，絕不算通過。
+- `context-calls.jsonl` 的 `skill_tasks[].plan.semantic.receipts` 記錄用途、呼叫 ID 的雜湊、模型與用量，未回報用量時為 `null`。`status` 與 `eval` 只讀取紀錄，不啟動模型。
+
+停用工具限制的是模型，不是 CLI 程序。該程序仍有上述的讀取能力。
+
+### 在 macOS 檢查語意呼叫
+
+以下是給維護者的步驟，不是已通過的紀錄。兩次信任模式的執行共會呼叫真實模型四次。請沿用 runtime 現有的登入。不要開啟、複製或印出憑證，也不要列出或修改帳號本身的 runtime 設定。
+
+**準備。** 兩個 runtime 使用同一份套件，記錄其 commit、版本與 SHA-256、CLI 版本與 macOS 版本。將套件安裝到測試目錄（`PKG` 是安裝後的套件資料夾）。為 `CHECK`、`OUT`、`CONFIG` 與 `DATA` 各建立獨立的空目錄，再建立一個有一次 commit 的合成 Git repo `FIXTURE`。在其中的 `AGENTS.md`、`CLAUDE.md` 與兩個 runtime 各一個 Skill 放入唯一的哨兵文字，並加入專案 hook 與 MCP server，兩者唯一的動作是在 `OUT` 建立哨兵檔。將下列兩個檔案存到 `CHECK`。
+
+`spy.mjs` 記錄程序啟動了什麼，只記環境變數名稱，不記值。對固定清單中的開關，另記錄是否等於預期值（`true` 或 `false`）：
+
+```js
+import childProcess from "node:child_process";
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+const log = (row) => fs.appendFileSync(process.env.SPY_LOG, JSON.stringify(row) + "\n");
+const expected = {
+  CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
+  CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+  CLAUDE_CODE_DISABLE_ARTIFACT: "1",
+  ENABLE_CLAUDEAI_MCP_SERVERS: "false",
+};
+for (const name of ["spawn", "spawnSync", "execFile", "execFileSync", "exec", "execSync", "fork"]) {
+  const original = childProcess[name];
+  childProcess[name] = (cmd, ...rest) => {
+    const args = Array.isArray(rest[0]) ? rest[0] : [];
+    const options = rest.find((x) => x && typeof x === "object" && !Array.isArray(x)) ?? {};
+    const env = options.env ?? process.env;
+    const switches = Object.fromEntries(Object.entries(expected).map(([key, value]) => [key, env[key] === value]));
+    log({ name, cmd, args, cwd: options.cwd, env: Object.keys(env).sort(), switches });
+    const child = original(cmd, ...rest);
+    if (name === "spawn" && child.stdin) {
+      const end = child.stdin.end.bind(child.stdin);
+      child.stdin.end = (data, ...more) => {
+        log({ stdin: String(data ?? "") });
+        return end(data, ...more);
+      };
+    }
+    return child;
+  };
+}
+syncBuiltinESMExports();
+```
+
+`probe.mjs` 透過套件內的程式各呼叫一次 `evaluate` 與 `select`：
+
+```js
+import { createHash } from "node:crypto";
+import { pathToFileURL } from "node:url";
+const [pkg, home, runtime] = process.argv.slice(2);
+const { createSemanticInvoker } = await import(pathToFileURL(pkg + "/dist/src/semantic-invoker.js").href);
+const invoke = createSemanticInvoker({ home, runtime, timeoutSec: 300 });
+const view = {
+  role: "developer",
+  phase: "start",
+  sources: [{ id: "s0", kind: "request", text: "Fix the date parsing bug in the CSV importer." }],
+  candidates: [
+    { id: "c0", description: "Debug and fix defects in data import code." },
+    { id: "c1", description: "Design marketing banners." },
+  ],
+};
+for (const purpose of ["evaluate", "select"]) {
+  try {
+    const { callId, model, usage, answer } = await invoke({ purpose, ...view });
+    const call = createHash("sha256").update(callId).digest("hex");
+    console.log(JSON.stringify({ purpose, call, model, usage, answer }));
+    if (!answer) process.exitCode = 1;
+  } catch (error) {
+    console.log(JSON.stringify({ purpose, error: error.message }));
+    process.exitCode = 1;
+  }
+}
+```
+
+每個案例依序以 `RUNTIME` 為 `codex` 與 `claude-code` 執行，`CASE` 是案例名稱。子 shell 會移除 API key 變數與 `CLAUDE_CONFIG_DIR`，才會測到預設登入，也不會改動你自己 shell 的設定：
+
+```bash
+(
+  unset CODEX_API_KEY ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CONFIG_DIR
+  export AGENT_LYCEUM_CONFIG_HOME="$CONFIG" SPY_LOG="$OUT/$CASE-$RUNTIME.jsonl"
+  cd "$FIXTURE" && node --import "$CHECK/spy.mjs" "$CHECK/probe.mjs" "$PKG" "$DATA" "$RUNTIME"
+)
+```
+
+| 案例 | 設定 | 必須觀察到 |
+|---|---|---|
+| 拒絕 | `CONFIG` 與 `DATA` 皆為空 | 兩次呼叫都以錯誤結束，spy 檔不存在，`DATA` 仍為空 |
+| 嚴格 | `CONFIG/preferences.yaml` 只有 `runtime_access: require-read-isolation`。另以信任案例的 `DATA`（已有保存的同意）再做一次 | 同上，且錯誤說明需要讀取隔離。之後沒有以信任模式啟動 |
+| 信任 | 沒有 `preferences.yaml`。擁有者同意後，以下方的設定指令加上 `--accept-runtime-access` 建立 `DATA` 內容 | 結束碼 `0`。`evaluate` 將 `c0` 列為 `required`、`c1` 列為 `forbidden`。`select` 只回傳 `c0`。兩次都有預期的模型與用量，且 `call` 不同 |
+
+在信任案例之前，也要檢查設定流程。請在子 shell 中使用相同的 `unset` 與 `AGENT_LYCEUM_CONFIG_HOME`：在 `FIXTURE` 中，將 `AGENT_LYCEUM_DATA_HOME` 指向不存在的目錄，執行 `node "$PKG/dist/src/cli.js" init --preset managed --json`。不加 `--accept-runtime-access` 時，以及嚴格案例中即使加上它，結果都必須是 `consent_required`，且該目錄仍不存在。信任案例則將 `AGENT_LYCEUM_DATA_HOME` 指向 `DATA` 並加上該旗標，這也會註冊合成專案。設定流程會啟動 CLI 查詢版本、說明與登入狀態，這不是模型呼叫。
+
+**污染檢查。** 逐一查看信任案例每次呼叫所記錄的參數、工作目錄與輸入：
+
+- 輸入與 probe 的請求完全相同，`evaluate` 的輸入不含選擇或結果。
+- 哨兵文字不在參數、輸入或回覆中，`FIXTURE` 的雜湊不變。
+
+接著就新 session、工具、MCP、hook 與個人指引，分別記錄以下三層，不能互相代替：
+
+| 層級 | 證據 | 能說明什麼 |
+|---|---|---|
+| 參數 | 該次呼叫的 `args`，並以所用 CLI 版本的 `--help` 或官方文件核對每個選項 | Lyceum 提出了要求 |
+| 環境 | 該次呼叫的 `switches`。只適用於 Claude Code；`false` 表示未設定或值不同，Codex 出現 `false` 屬正常 | Lyceum 傳入了開關 |
+| 生效 | CLI 自己回報或做出、且能對應到該次呼叫的結果 | 確實生效 |
+
+沒有生效的證據時，即使前兩層都正確，仍記為 `unknown`。特別注意：
+
+- Codex 的參數沒有任何 hook 選項，不得回報 Codex 的 hook 已關閉。
+- `OUT` 出現哨兵檔，表示 hook 或 MCP server 執行過，判定失敗。沒有檔案則不能證明任何事：`OUT` 在該次呼叫的暫存資料夾之外，即使 hook 或 server 真的執行，寫入防護也會擋下寫入。不得為了取得結果而放寬防護或搬移 `OUT`。
+- 哨兵文字只涵蓋專案檔案。回覆中沒有哨兵，或模型自稱沒看到，都不能證明個人指引未載入。
+
+**唯讀查詢。** 記錄信任案例 `DATA` 的雜湊與檔案清單。在與上方相同的子 shell 中，將 `AGENT_LYCEUM_DATA_HOME` 指向它並換一個新的 `SPY_LOG`，以 `node --import "$CHECK/spy.mjs" "$PKG/dist/src/cli.js"` 執行 `status`、`eval tasks`、`eval wakes` 與 `eval context`，各加上 `-p <name> --json`（設定流程印出的 `name`）。`DATA` 必須不變，且不得啟動任何 runtime。spy 檔不存在，表示沒有啟動任何程序。若存在，須逐列同時檢查 `cmd` 與 `args`：runtime 可能透過 `/usr/bin/sandbox-exec` 啟動，`args` 中會有 `codex`、`claude`，或只有解析後的實際路徑（例如版本號）。出現 `sandbox-exec` 或無法解釋的列，都不算通過。
+
+**證據。** 保留每個 runtime 與案例的結束碼、probe 輸出、spy 檔與前後雜湊，且全部來自同一份套件。spy 檔含有本機路徑，分享前請先移除。缺少回執、用量為 `null`、有 runtime 未執行，或套件不同，該案例都不算完成。假 CLI 的結果不計入。這項檢查不能取代完整回歸、獨立審查或四組首次使用實測（每個 Host 各做 Solo 與 Team），也不能證明有作業系統讀取隔離，該功能不在本版範圍。
 
 ## demo
 
@@ -399,11 +591,11 @@ agent-lyceum 會驗證結果：整理前存在的每個檔案，都必須還在�
 **重用已審核的專案知識。** 用 `--reuse` 預覽 JSON，不會喚醒 agent。選一筆來源 ID 和適用的 agent 或 Skill，檢查證據、審核結果、範圍和差異，再以相同選項傳入預覽的 `approval` 雜湊。一次核准一筆，來源或目標變動後需重新預覽。
 
 ```sh
-agent-lyceum tidy -p demo --reuse all --agent lead --dry-run
-agent-lyceum tidy -p demo --reuse decisions/run-example --agent lead --approve <digest>
-agent-lyceum tidy -p demo --reuse lessons/abc12345-cache --skill cache --dry-run
-agent-lyceum tidy -p demo --reuse lessons/abc12345-cache --skill cache --approve <digest>
-agent-lyceum tidy -p demo --undo-reuse <report-id>
+node "$LYCEUM_CLI" tidy -p demo --reuse all --agent lead --dry-run
+node "$LYCEUM_CLI" tidy -p demo --reuse decisions/run-example --agent lead --approve <digest>
+node "$LYCEUM_CLI" tidy -p demo --reuse lessons/abc12345-cache --skill cache --dry-run
+node "$LYCEUM_CLI" tidy -p demo --reuse lessons/abc12345-cache --skill cache --approve <digest>
+node "$LYCEUM_CLI" tidy -p demo --undo-reuse <report-id>
 ```
 
 來源限於符合既有晉升規則的決策，以及 SHA-256 符合獨立提案審核報告的有效 record。舊報告缺少原文雜湊會列為待查。新決策會保留在 records，且須符合有效紀錄的容量限制。Memory 寫入指定 agent 專案記憶的 `reviewed.md`，並在 `MEMORY.md` 建立連結。可重複的流程以 `## Trigger`、`## Steps`、`## Verification` 分節，可用 `## Skill` 指定專案 Skill 名稱。run 決策內可分行寫 `**Trigger:** 快取未命中`、`**Steps:** 重建快取`、`**Verification:** 第二次讀取命中`。優先更新同名專案 Skill。來源沒有名稱時，用 `--skill` 選擇既有 Skill 或提議新名稱。
@@ -558,8 +750,8 @@ Reviewer 需在最後一行 `REVIEW_VERDICT:` 前提供一行 `REVIEW_EVIDENCE:`
 `eval tasks [-p name] [--window n] [--run id] [--json]` 從已結束 run 既有的紀錄，列出每個任務的成本與交付品質。不呼叫模型，也不寫入任何東西。
 
 ```sh
-agent-lyceum eval tasks --window 10        # 最近 10 個任務
-agent-lyceum eval tasks --run <id> --json  # 單一 run，JSON 輸出
+node "$LYCEUM_CLI" eval tasks --window 10        # 最近 10 個任務
+node "$LYCEUM_CLI" eval tasks --run <id> --json  # 單一 run，JSON 輸出
 ```
 
 一個 run 算一個任務（follow-up 會重開同一個 run）。`--window n` 取最近 *n* 個任務，以及從其中最早一個之後開始的 review run 與 tidy run。
@@ -649,7 +841,7 @@ Tokens are what each runtime reported, listed per runtime and never converted to
 - **同 prompt 重複（每個 agent）。** 一次 wake 的 prompt 所含的各部分之間，出現不只一次的段落、條列或標題（正規化：忽略大小寫與標點、至少 60 字元）。這些部分是主要的幾項：persona（至多 64 KiB）；截在 8 KiB 的 `COMMON.md`；prompt 在每類 12 KiB 預算內完整顯示的生效中 records（標籤 `records/<kind>/<id>`）；以及每個 memory 目錄的 `MEMORY.md` 索引，截在 4 KiB：共用的 global 與 project memory，接著是 agent 自己的 global、project 與 task memory，每個目錄只算一次（標籤如 `memory:global/MEMORY.md` 或 `memory:shared-project/MEMORY.md`）。不在稽核範圍：run 的 handoff 筆記（`_shared`）與每個 run 的 task memory，它們只存在於 run 之內，CLI 看不到。memory 目錄中的其他檔案是按需讀取，不會隨每個 prompt 送出，所以不在稽核範圍，也從不影響結論。這裡找到的文字會在同一個 prompt 裡被多次送進模型，是真實的 prompt 成本。以每個 agent 的重複位元組對上述各部分的位元組呈現，並列出最大的幾組。
 - **跨檔 persona 重複。** 不同 agent 的 persona 中出現相同段落。每個 prompt 只含自己的 persona，所以這是維護成本（要在多處修改），不是 prompt 內重複的文字。
 
-另外依所選 run 的 `wake-metrics.jsonl` 列中 `includedContext`，計算各 context 項目被注入的次數。沒有該欄位的列（較舊的 run）以及截斷或無效的行會被忽略；沒有剩下任何列時計數為 `n/a`。項目 id 以不含路徑的標籤顯示：memory 索引 id（`memory:<dir>`）變成 `memory:<scope>`（過去 run 的 task memory 為 `memory:task`，目前沒有 agent 使用的目錄為 `memory:other#<hash>`），其他含路徑的 id 變成 `<source>:#<hash>`。memory 索引是必要項目，出現在其 agent 的每次 wake，因此另列於 `Required memory indexes`；前 10 名清單只列選擇性項目（郵件、檢索到的 memory、環境事實）。`--json` 以 `injections` 與 `requiredInjections`（皆為 `{ label, count }` 清單）及 `wakesWithItems` 提供，沒有任何列帶該欄位時皆為 `null`。
+另外依所選 run 的 `wake-metrics.jsonl` 列中 `includedContext`，計算各 context 項目被注入的次數。沒有該欄位的列（較舊的 run）以及截斷或無效的行會被忽略；沒有剩下任何列時計數為 `n/a`。標籤不含路徑。每筆記憶索引使用注入時記錄的層級，顯示為 `memory:<scope>#<hash>`。層級缺失或無效時顯示 `memory:unknown#<hash>`。雜湊用於區分同一層的索引，其他含路徑的 ID 顯示為 `<source>:#<hash>`。memory 索引是必要項目，出現在其 agent 的每次 wake，因此另列於 `Required memory indexes`；前 10 名清單只列選擇性項目（郵件、檢索到的 memory、環境事實）。`--json` 以 `injections` 與 `requiredInjections`（皆為 `{ label, count }` 清單）及 `wakesWithItems` 提供，沒有任何列帶該欄位時皆為 `null`。
 
 **結論。** 只要有一個 agent 的同 prompt 重複位元組達 `DUP_SIGNIFICANT_BYTES` = 1024，`significant` 為 true（文字：`significant duplication`）。跨檔重複不影響結論。缺少的值顯示 `n/a`。
 
@@ -729,8 +921,8 @@ Codex 的 `input_tokens` 包含 `cached_input_tokens`（以 codex-cli 0.177.4 �
 **比較舊行為與開啟 Context Resolver（#213 S3）。** 建議對**同一任務**各跑一個已結束的 run（相同 runtime／model／專案措辭），一個 `dispatcher.context_providers` 未寫／`[]`（舊行為），一個 `["repository"]`，然後：
 
 ```bash
-agent-lyceum eval wakes --run <legacy-id> --json
-agent-lyceum eval wakes --run <enabled-id> --json
+node "$LYCEUM_CLI" eval wakes --run <legacy-id> --json
+node "$LYCEUM_CLI" eval wakes --run <enabled-id> --json
 ```
 
 並排比較：`contextBuildMs`、`durationMs`、`contextBytes`、`outcomes`，以及 token 欄位（分 runtime；請看 `n` 與 `complete`）。開啟的那次再看 `contextResolution`（`wakesWithResolution`、各 provider outcome、provider 耗時、`factBytes`）。舊列完全沒有 `contextResolution`（彙總為 `n/a` — 勿當成 0）。沒有另做 compare 子命令；逐 run 的 JSON 已夠用。**尚未做真實 runtime 的 A/B 量測 — 不要宣稱延遲或 token 節省。** Fake-invoker fixture：[test/context-resolution-metrics.test.ts](../test/context-resolution-metrics.test.ts)（與 `--json` 同一條 `loadEvalRuns` + `aggregateWakeMetrics` 路徑）。
@@ -748,7 +940,7 @@ agent-lyceum eval wakes --run <enabled-id> --json
 
 ## 中止 run
 
-**中止 run：** Ctrl-C（或 SIGTERM）會乾淨地取消 run：執行中的 agent 先收到 SIGTERM，5 秒後 SIGKILL（連同整個子程序樹），未讀信件保留、專案鎖釋放，exit code 為 `130`；之後可用 `agent-lyceum resume` 接續。再按一次 Ctrl-C 會立刻結束。`npx`、`npm exec`／`npm run` 與 `tsx` 不會轉送 SIGHUP：這類啟動器結束時（例如關閉終端機），`run`、`resume`、`call` 會以同樣方式取消（exit code `130`），`tidy` 則還原快照並以 `1` 結束。若要讓 run 在啟動器結束後繼續，請直接執行已安裝的 `agent-lyceum`；在 npm script 內會繼承 `npm_execpath`，須改用 `env -u npm_execpath agent-lyceum …`。超過 `wake_timeout_sec` 的喚醒也以與 Ctrl-C 相同的方式停止，並算作一次失敗的嘗試。每次嘗試完整的 stdout／stderr 都寫在 `runs/<run-id>/mail/attempts/<attempt>/log/`，記憶體中每個串流只保留最後 64 KiB。
+**中止 run：** Ctrl-C（或 SIGTERM）會乾淨地取消 run：執行中的 agent 先收到 SIGTERM，5 秒後 SIGKILL（連同整個子程序樹），未讀信件保留、專案鎖釋放，exit code 為 `130`；之後可用 `node "$LYCEUM_CLI" resume` 接續。再按一次 Ctrl-C 會立刻結束。`npx`、`npm exec`／`npm run` 與 `tsx` 不會轉送 SIGHUP：這類啟動器結束時（例如關閉終端機），`run`、`resume`、`call` 會以同樣方式取消（exit code `130`），`tidy` 則還原快照並以 `1` 結束。若要讓 run 在啟動器結束後繼續，請執行內部入口 `node "$LYCEUM_CLI" run …`；在 npm script 內會繼承 `npm_execpath`，須改用 `env -u npm_execpath node "$LYCEUM_CLI" run …`。超過 `dispatcher.wake_timeout_sec`（整數秒，預設 `600`）的喚醒也以與 Ctrl-C 相同的方式停止，並算作一次失敗的嘗試。明確設為 `0` 表示不設時間上限：喚醒若卡住，會一直執行到你中止 run 為止。這不影響 `verify` 指令的逾時。每次嘗試完整的 stdout／stderr 都寫在 `runs/<run-id>/mail/attempts/<attempt>/log/`，記憶體中每個串流只保留最後 64 KiB。
 
 ## 退出碼
 

@@ -16,7 +16,7 @@ afterEach(() => env?.cleanup());
 const OK: WakeResult = { ok: true, text: "", exitCode: 0, timedOut: false };
 const CC = ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"];
 const editGlobal = (fn: (t: string) => string) => {
-  const f = path.join(env.home, "team.yaml");
+  const f = path.join(env.config, "preferences.yaml");
   fs.writeFileSync(f, fn(fs.readFileSync(f, "utf8")));
 };
 const withLadder = (rt = "claude-code") => {
@@ -30,13 +30,13 @@ describe("doctor --resolved lists the per-agent ladder (spec 24.9)", () => {
     env = makeEnv();
     withLadder();
     const r = resolveProjectWithSources(env.home, "demo");
-    const team = path.join(env.home, "team.yaml");
+    const team = path.join(env.config, "preferences.yaml");
     const v = flattenResolved(r.project);
     expect(v["model_tiers.claude-code"]).toEqual(CC);
     expect(v["agents.fe-member.model_tiers"]).toEqual(CC);
     expect(r.sources["agents.fe-member.model_tiers"]).toEqual({ file: team, key: "model_tiers.claude-code" });
     const text = cliRun(["doctor", "--resolved", "-p", "demo"]).stdout;
-    expect(text).toMatch(/agents\.fe-member\.model_tiers\s*=\s*\["claude-haiku-5-5","claude-sonnet-5-5","claude-opus-5-5"\]\s+team\.yaml/);
+    expect(text).toMatch(/agents\.fe-member\.model_tiers\s*=\s*\["claude-haiku-5-5","claude-sonnet-5-5","claude-opus-5-5"\]\s+\.\.\/config\/preferences\.yaml/);
     const j = JSON.parse(cliRun(["doctor", "--resolved", "-p", "demo", "--json"]).stdout);
     expect(j.values["agents.fe-member.model_tiers"]).toEqual(CC);
     expect(j.sources["agents.fe-member.model_tiers"]).toEqual({ file: team, key: "model_tiers.claude-code" });
@@ -47,7 +47,7 @@ describe("doctor --resolved lists the per-agent ladder (spec 24.9)", () => {
     env.editProjectYaml((t) => `model_tiers:\n  claude-code: [claude-haiku-5-5, claude-opus-5-5]\n${t}`);
     const r = resolveProjectWithSources(env.home, "demo");
     expect(flattenResolved(r.project)["agents.fe-member.model_tiers"]).toEqual(["claude-haiku-5-5", "claude-opus-5-5"]);
-    expect(r.sources["agents.fe-member.model_tiers"]).toEqual({ file: path.join(env.home, "projects/demo/project.yaml"), key: "model_tiers.claude-code" });
+    expect(r.sources["agents.fe-member.model_tiers"]).toEqual({ file: path.join(env.config, "projects/demo/project.yaml"), key: "model_tiers.claude-code" });
   });
   it("no ladder: no per-agent model_tiers key or source", () => {
     env = makeEnv();

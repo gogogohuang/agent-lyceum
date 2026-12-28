@@ -16,7 +16,7 @@ import { activeRecordsBytes, effectiveActive, listRecords, RECORD_KINDS, RECORDS
 import { git, isGitRepo } from "./worktree.js";
 
 import { acquireProjectLock } from "./project-lock.js";
-import { canonicalPath, homePaths, isInside, NAME_RE } from "./paths.js";
+import { canonicalPath, configRoot, homePaths, isInside, NAME_RE } from "./paths.js";
 import { parsePersonaMeta } from "./persona.js";
 
 export type Layer = "project" | "global";
@@ -50,11 +50,18 @@ function maintenanceRole(project: ResolvedProject, name: string): ResolvedAgent 
   return resolveProjectFrom(project.home, project.name, loadGlobal(project.home), { ...raw, team: { lead: name }, agents: { [name]: entry } }).agents[name]!;
 }
 
+function personaDefinition(project:ResolvedProject, layer:Layer, agent:string, persona:string) {
+  const agents = layer === "project" ? project.paths.agentsDir : homePaths(project.home).globalAgentsDir;
+  const dir = path.join(agents,agent,"personas",persona);
+  assertRealChain(configRoot(),dir,"Reviewer persona");
+  return dir;
+}
+
 function checkReviewerMemory(project: ResolvedProject, target: MemoryTarget, root: string): void {
   const { agent, dir, persona } = target;
   const owner = path.join(root, agent);
   assertRealChain(project.home, dir, "Reviewer memory");
-  if (!persona && (!isInside(owner, dir) || owner === dir || isInside(path.join(owner, "personas"), dir))) {
+  if (!persona && (!isInside(owner, dir) || isInside(path.join(owner, "personas"), dir))) {
     throw new Error("Reviewer memory must be a separate directory under its own layer and reviewer");
   }
   const resolved = canonicalPath(dir);
@@ -74,7 +81,7 @@ export function targetsFor(project: ResolvedProject, opts: { layer: Layer; agent
   const reviewers = new Set([...Object.keys(raw.reviewers ?? {}), ...(project.pipeline.reviewer ? [project.pipeline.reviewer] : []), ...reviewerNames(project)]);
   const names = opts.agent ? [opts.agent] : [...new Set([...Object.keys(project.agents), ...reviewers])];
   const targets: MemoryTarget[] = [];
-  const root = opts.layer === "project" ? project.paths.agentsDir : homePaths(project.home).globalAgentsDir;
+  const root = path.join(opts.layer === "project" ? project.paths.root : project.home, "memory");
   for (const name of names) {
     if (!NAME_RE.test(name) || (!Object.hasOwn(project.agents, name) && !reviewers.has(name))) throw new Error(`No agent "${name}" in project ${project.name}.`);
     const member = Object.hasOwn(project.agents, name);
@@ -92,7 +99,7 @@ export function targetsFor(project: ResolvedProject, opts: { layer: Layer; agent
       targets.push(target);
     }
     if (!reviewers.has(name)) continue;
-    const catalog = path.join(root, name, "personas");
+    const catalog = path.join(root, ".personas", name);
     try {
       assertRealChain(project.home, catalog, "Persona catalog");
     } catch (e) {
@@ -101,11 +108,11 @@ export function targetsFor(project: ResolvedProject, opts: { layer: Layer; agent
     }
     const personas = opts.persona ? [opts.persona] : fs.existsSync(catalog) ? fs.readdirSync(catalog).sort().filter(n => NAME_RE.test(n)) : [];
     for (const persona of personas) {
-      const owner = path.join(catalog, persona);
-      const memory = path.join(owner, "memory");
+      const memory = path.join(catalog, persona, "memory");
       const target: MemoryTarget = { agent: name, layer: opts.layer, persona, dir: memory };
       try {
         checkReviewerMemory(project, target, root);
+        const owner = personaDefinition(project,opts.layer,name,persona);
         const meta = readRegularFileNoFollow(path.join(owner, "persona.yaml"));
         if (!meta || !readRegularFileNoFollow(path.join(owner, "AGENT.md"))) throw new Error("missing or unsafe persona metadata or AGENT.md");
         parsePersonaMeta(meta.toString("utf8"));
@@ -605,7 +612,7 @@ async function tidyOne(o: TidyOptions, t: Omit<MemoryTarget, "dir"> & { dir: str
   const maintenance = !!t.persona || !Object.hasOwn(project.agents, t.agent);
   const agent = maintenance ? {
     ...maintenanceRole(project, t.agent),
-    ...(t.persona ? { agentMd: path.join(path.dirname(t.dir!), "AGENT.md") } : {}),
+    ...(t.persona ? { agentMd: path.join(personaDefinition(project,t.layer,t.agent,t.persona), "AGENT.md") } : {}),
     memory: { [t.layer]: t.dir },
     sandbox: undefined,
     canEditAgentMd: false,

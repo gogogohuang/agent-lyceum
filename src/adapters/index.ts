@@ -1,8 +1,13 @@
+import { reviewerLocation, ReviewerLocationError } from "./reviewer-location.js";
+import { privateDirectory } from "./temporary-lifecycle.js";
+import { reviewScratch } from "./review-scratch.js";
 import { isolatedWake } from "./isolated.js";
 import { resetTime } from "../quota-resume.js";
 import { requireRuntimeAccess } from "../runtime-access.js";
 import fs from "node:fs";
 import path from "node:path";
+import { canonicalPath, isInside } from "../paths.js";
+import { scratchCwd, writePolicy } from "../policy.js";
 import { runInvocation } from "../process-runner.js";
 import { buildClaudeInvocation } from "./claude.js";
 import { buildCodexInvocation } from "./codex.js";
@@ -33,6 +38,28 @@ function sanitizeFailure(input: WakeInput, result: WakeResult, label: string) {
   }
 }
 
+// Use only a directory already writable by this invocation. A read-only
+// reviewer owns its per-wake scratch cwd, never the checkout under review.
+function invocationTemp(input: WakeInput, inv: Invocation): ReturnType<typeof privateDirectory> | undefined {
+  if (inv.cmd !== "claude" && !(inv.cmd === "codex" && !input.policy && !input.classifyOnly)) return;
+  // Leave coordination and Solo policy overrides unchanged. Neither may allocate a Team reviewer directory.
+  if (input.policy && (input.agent.name === input.project.lead || input.project.solo)) return;
+  const workspace = input.project.workspaces?.[input.agent.name];
+  if (!input.policy && !workspace) return;
+  const root = input.policy ? input.workDir : workspace!.root;
+  const expected = input.policy ? scratchCwd(input.workDir) : workspace!.dir;
+  const cwd = fs.realpathSync(inv.cwd);
+  const policy = input.policy ?? writePolicy(input.project, input.agent);
+  if (path.resolve(expected) !== path.resolve(inv.cwd) || fs.lstatSync(inv.cwd).isSymbolicLink()
+    || !isInside(fs.realpathSync(root), cwd) || policy.deny.some(d => isInside(canonicalPath(d), cwd))) {
+    throw new Error("No authorized runtime temporary directory");
+  }
+  const temp = privateDirectory(input, cwd, ".lyceum-tmp-");
+  const dir = temp.dir;
+  inv.env = { ...inv.env, TMPDIR: dir, TEMP: dir, TMP: dir, CLAUDE_CODE_TMPDIR: dir };
+  return temp;
+}
+
 export const realInvoker: Invoker = async (input) => {
   let inv: Invocation;
   try {
@@ -45,24 +72,62 @@ export const realInvoker: Invoker = async (input) => {
   } catch (e) {
     return { ok: false, text: "", exitCode: null, timedOut: false, error: (e as Error).message, kind: "config" };
   }
+  let scoped: ReturnType<typeof reviewScratch>;
+  let files: ReturnType<typeof privateDirectory> | undefined;
+  let interrupted = true;
+  const discardFiles = () => {
+    if (files) files.close(interrupted);
+    else if (inv?.transientFile) fs.rmSync(inv.transientFile, { force: true });
+  };
   try {
-    inv = buildInvocation(input);
+    const reviewerParent = reviewerLocation(input);
+    scoped = reviewScratch(input);
+    // A child allow cannot override a protected agents/ ancestor. Report the
+    // missing grant before creating control files or launching the reviewer.
+    if (reviewerParent && !scoped && input.agent.runtime === "claude-code" &&
+        input.policy?.deny.some(d => isInside(canonicalPath(d), scratchCwd(reviewerParent)))) {
+      throw new ReviewerLocationError("Claude reviewer needs an authorized temporary directory. The run protects its working directory and no matching scratch grant was found.");
+    }
+    // Keep runtime control files outside child scratch without changing policy or ship paths.
+    if (input.agent.runtime === "claude-code" || input.agent.runtime === "codex") {
+      fs.mkdirSync(input.workDir, { recursive: true });
+      if (reviewerParent) reviewerLocation(input, reviewerParent);
+      files = privateDirectory(input, reviewerParent ?? fs.realpathSync(input.workDir), ".invocation-");
+      inv = input.agent.runtime === "claude-code"
+        ? buildClaudeInvocation(input, scoped?.dir, files.dir)
+        : buildCodexInvocation(input, scoped?.dir, files.dir);
+    } else inv = buildInvocation(input);
+    if (inv.env) delete inv.env.LYCEUM_REVIEW_SCRATCH_SCOPE;
   } catch (e) {
+    try { scoped?.close(); } finally { discardFiles(); }
     // kind "config" stops at once and is not retried with backoff; the same oversized prompt would fail again.
-    if (e instanceof CursorPromptTooLongError) return { ok: false, text: "", exitCode: null, timedOut: false, error: e.message, kind: "config" };
+    if (e instanceof ReviewerLocationError || e instanceof CursorPromptTooLongError) return { ok: false, text: "", exitCode: null, timedOut: false, error: e.message, kind: "config" };
     throw e;
   }
+  let temp: ReturnType<typeof privateDirectory> | undefined;
+  try {
+    if (scoped) {
+      const dir = scoped.dir;
+      inv.env = { ...inv.env, TMPDIR: dir, TEMP: dir, TMP: dir, CLAUDE_CODE_TMPDIR: dir };
+    } else temp = invocationTemp(input, inv);
+  } catch {
+    discardFiles();
+    return { ok: false, text: "", exitCode: null, timedOut: false, error: "Cannot prepare runtime temporary directory", kind: "config" };
+  }
+  const startedAt = Date.now();
   const result = await runInvocation(inv, {
+    onNormalClose() { interrupted = false; },
+    onStarted(pid) { scoped?.started(pid); files?.started(pid); temp?.started(pid); },
     timeoutSec: input.timeoutSec,
     signal: input.signal,
     logDir: input.logDir ?? path.join(input.workDir, "logs"),
   }).finally(() => {
-    if (inv.transientFile) fs.rmSync(inv.transientFile, { force: true });
+    try { scoped?.close(interrupted); temp?.close(interrupted); } finally { discardFiles(); }
   });
   // `codex exec --json` prints thread totals only. A failed or killed attempt has still grown the thread, so it is read then too.
   if (inv.cmd === "codex" && !input.classifyOnly) {
     const thread = result.sessionId ?? result.killedUsage?.sessionId ?? input.sessionId;
-    if (thread) Object.assign(result, codexContext(thread, inv.env?.CODEX_HOME));
+    if (thread) Object.assign(result, codexContext(thread, inv.env?.CODEX_HOME, startedAt));
   }
   sanitizeFailure(input, result, inv.cmd);
   if (input.classifyOnly && result.ok) {

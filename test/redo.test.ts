@@ -122,11 +122,15 @@ describe("drafts are read from the directory (T7)", () => {
     expect(d.reconciled).toEqual([{ attempt: att.id, onlyOnDisk: ["a.md", "b.md"], onlyInRecord: [] }]);
   });
 
-  it("(c) a damaged attempt record: the claim and the folder are enough", () => {
+  it("(c) a damaged attempt blocks replay but retains drafts for read-only inspection", () => {
     const { outbox, att } = setup();
     parkOutbox(runDir, outbox, att.id);
     fs.writeFileSync(mail("attempts", `${att.id}.json`), "{ not json");
-    recoverRunMail(runDir, { outboxOf: () => outbox });
+    const claimFile = mail("claims", `${att.claim_id}.json`);
+    const before = fs.readFileSync(claimFile);
+    expect(() => recoverRunMail(runDir, { outboxOf: () => outbox })).toThrow(/Invalid recovery attempt/);
+    expect(fs.readFileSync(claimFile)).toEqual(before);
+    expect(fs.readFileSync(mail("attempts", `${att.id}.json`), "utf8")).toBe("{ not json");
     const p = prior();
     expect(p.prior.map((a) => [a.id, a.error])).toEqual([[att.id, "unknown (attempt record unreadable)"]]);
     expect(names(collectDrafts(runDir, p.prior).text)).toEqual(["a.md", "b.md"]);

@@ -7,18 +7,28 @@ import { makeEnv, write, type TestEnv } from "./helpers.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const cli = path.join(here, "..", "src", "cli.ts");
-const tsx = path.join(here, "..", "node_modules", ".bin", "tsx");
+// Load TS in the CLI process itself. The tsx wrapper opens an IPC listener and changes parent/signal behavior.
+const loader = path.join(here, "..", "node_modules", "tsx", "dist", "loader.mjs");
 const fake = path.join(here, "fixtures", "runtime", "fake-claude.mjs");
 
 let env: TestEnv;
 afterEach(() => env?.cleanup());
 
 function run(args: string[], extraEnv: Record<string, string> = {}) {
-  const r = spawnSync(tsx, [cli, "--home", env.home, ...args], { encoding: "utf8", env: { ...process.env, ...extraEnv } });
+  const r = spawnSync(process.execPath, ["--import", loader, cli, "--home", env.home, ...args], { encoding: "utf8", env: { ...process.env, ...extraEnv } });
   return { code: r.status, out: r.stdout, err: r.stderr };
 }
 const ESC = String.fromCharCode(27);
 const ANSI = new RegExp(`${ESC}\\[`);
+
+it.each(["run", "resume"])("%s advertises both receipt flags and keeps foreground errors byte-identical", (command) => {
+  env = makeEnv();
+  const help = run([command, "--help"]);
+  expect(help.code).toBe(0);
+  expect(help.out).toContain("--detach");
+  expect(help.out).toContain("--json");
+  expect(run([command, "x", "-p", "ghost"])).toEqual({ code: 1, out: "", err: `Project "ghost" is not registered in ${env.home}.\n` });
+});
 
 function seedRuns() {
   const runs = env.project().paths.runs;
@@ -235,8 +245,8 @@ describe("doctor --resolved", { timeout: 30_000 }, () => {
     env = makeEnv();
     const r = run(["doctor", "--resolved", "-p", "demo"]);
     expect(r.code).toBe(0);
-    expect(r.out).toMatch(/agents\.lead\.runtime\s*=\s*claude-code\s+team\.yaml/);
-    expect(r.out).toMatch(/dispatcher\.retry\s*=\s*2\s+projects\/demo\/project\.yaml/);
+    expect(r.out).toMatch(/agents\.lead\.runtime\s*=\s*claude-code\s+\.\.\/config\/preferences\.yaml/);
+    expect(r.out).toMatch(/dispatcher\.retry\s*=\s*2\s+\.\.\/config\/projects\/demo\/project\.yaml/);
   });
 
   it("--json is machine readable", () => {
@@ -246,7 +256,7 @@ describe("doctor --resolved", { timeout: 30_000 }, () => {
     expect(r.out).not.toMatch(ANSI);
     expect(j.schema_version).toBe(1);
     expect(j.values["agents.lead.runtime"]).toBe("claude-code");
-    expect(j.sources["agents.lead.runtime"]).toEqual({ file: path.join(env.home, "team.yaml"), key: "agents.lead.runtime" });
+    expect(j.sources["agents.lead.runtime"]).toEqual({ file: path.join(env.config, "preferences.yaml"), key: "agents.lead.runtime" });
   });
 
   it("fails on stderr for an unknown project", () => {
@@ -303,7 +313,7 @@ describe("status --json --watch", { timeout: 30_000 }, () => {
   it("prints a frame at start and another when a run starts, without polling", async () => {
     env = makeEnv();
     const { spawn } = await import("node:child_process");
-    const child = spawn(tsx, [cli, "--home", env.home, "status", "-p", "demo", "--json", "--watch", "--heartbeat", "60"], { stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(process.execPath, ["--import", loader, cli, "--home", env.home, "status", "-p", "demo", "--json", "--watch", "--heartbeat", "60"], { stdio: ["pipe", "pipe", "pipe"] });
     const lines: string[] = [];
     let buf = "";
     child.stdout.on("data", (d) => {

@@ -1,3 +1,4 @@
+import { recordScope } from "../src/wake-effects.js";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -5,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Invoker, WakeInput, WakeResult } from "../src/adapters/index.js";
 import { runTeam } from "../src/dispatcher.js";
 import { deliver, listUnread } from "../src/mailbox.js";
-import { attemptOutboxDir, beginAttempt, claimMessages, loadAttempt, mailDir } from "../src/message-store.js";
+import { abandonClaim, attemptOutboxDir, beginAttempt, claimMessages, finishAttempt, loadAttempt, mailDir, recoverRunMail, setFaultHook } from "../src/message-store.js";
 import { buildUserPrompt } from "../src/prompt.js";
 import { inboxDir, outboxDir } from "../src/policy.js";
 import { bindRunProject, loadRunState, newRunState, saveRunState } from "../src/run-store.js";
@@ -123,6 +124,50 @@ describe("attempts", () => {
     expect(s.endReason).toBe("done");
   });
 
+  it("AC55 blocks an immediate retry when the external receipt is missing", async () => {
+    let effects = 0;
+    const invoker: Invoker = async i => {
+      effects++;
+      return { ...FAIL, timedOut: true, kind: "timeout" };
+    };
+    const {s,runDir} = await start(invoker);
+    expect(effects).toBe(1);
+    expect(s.endReason).toBe("lead_failed");
+    expect(s.failure?.error).toMatch(/reconcile/i);
+    const resumed = await runTeam({ project: env.project(), runDir, resume: loadRunState(runDir), invoker, log: () => {} });
+    expect(resumed.endReason).toBe("lead_failed");
+    expect(effects).toBe(1);
+  });
+
+  it("AC55 does not replay a timed-out operation interrupted before its result was recorded", async () => {
+    env = makeEnv();
+    const project = env.project();
+    const runDir = path.join(project.paths.runs, "run-a");
+    const task = prepareTask({ text: "go", cwd: env.root, runDir });
+    let effects = 0;
+    const invoker: Invoker = async i => {
+      if (i.agent.name === "lead") {
+        send(i.project, "lead", "fe-member", "job", "task");
+        return OK;
+      }
+      effects++;
+      return { ...FAIL, timedOut: true, kind: "timeout" };
+    };
+    setFaultHook(step => { if (step === "park:before-finish") throw Error("fixture crash"); });
+    try {
+      await expect(runTeam({project, runDir, task, invoker, log: () => {}})).rejects.toThrow("fixture crash");
+    } finally {
+      setFaultHook(undefined);
+    }
+    for (let n = 0; n < 2; n++) {
+      const result = await runTeam({project: env.project(), runDir, resume: loadRunState(runDir), invoker, sleep: async () => {}, log: () => {}});
+      expect(effects).toBe(1);
+      expect(result.endReason).toBe("agent_failed");
+      expect(result.failure?.error).toMatch(/reconcile/i);
+      expect(listUnread(bindRunProject(env.project(), runDir, "run"), "fe-member")).toHaveLength(1);
+    }
+  });
+
   it("on resume, sets aside what an interrupted attempt left, redoes the message, and warns about side effects", async () => {
     env = makeEnv();
     const base = env.project();
@@ -133,6 +178,7 @@ describe("attempts", () => {
     deliver(p, { from: "lead", to: "fe-member", type: "task", subject: "job", body: "x" });
     const claim = claimMessages(runDir, "fe-member", listUnread(p, "fe-member"));
     const attempt = beginAttempt(runDir, claim.id);
+    recordScope(runDir, attempt, "local");
     expect(attempt.status).toBe("started");
     send(p, "fe-member", "lead", "half written result");
 
@@ -261,7 +307,7 @@ describe("redo context", () => {
     expect(logEvents(path.join(env.project().paths.runs, "run-a"), "redo")).toEqual([]);
   });
 
-  it("T12: a damaged claim file only drops its own attempts; the wake goes on and the skip is logged", async () => {
+  it.each(["started", "failed", "failed-abandoned"])("T12: a damaged claim file only drops its own attempts; the wake goes on and the skip is logged (%s)", async status => {
     env = makeEnv();
     const base = env.project();
     const runDir = path.join(base.paths.runs, "run-a");
@@ -272,6 +318,7 @@ describe("redo context", () => {
     const msgs = listUnread(p, "fe-member");
     const good = claimMessages(runDir, "fe-member", msgs);
     const goodAttempt = beginAttempt(runDir, good.id);
+    recordScope(runDir, goodAttempt, "local");
     // the draft is parked under goodAttempt directly, so claim-id ordering cannot decide which attempt owns it
     write(
       path.join(attemptOutboxDir(runDir, goodAttempt.id), "good-half.md"),
@@ -279,10 +326,17 @@ describe("redo context", () => {
     );
     const bad = claimMessages(runDir, "fe-member", msgs);
     const badAttempt = beginAttempt(runDir, bad.id);
-    // both attempts die with a hard kill; the second claim's file is then damaged
+    recordScope(runDir, badAttempt, "local");
+    if (status !== "started") {
+      finishAttempt(runDir, goodAttempt.id, "failed", { error: "failed", parked: ["good-half.md"] });
+      finishAttempt(runDir, badAttempt.id, "failed", { error: "failed", parked: [] });
+      if (status === "failed-abandoned") {
+        abandonClaim(runDir, good.id);
+        abandonClaim(runDir, bad.id);
+      }
+    }
     const prompts: string[] = [];
     fs.writeFileSync(path.join(mailDir(runDir), "claims", `${bad.id}.json`), "{ broken");
-    void badAttempt;
     const s = await runTeam({
       project: env.project(),
       resume: loadRunState(runDir),
@@ -298,9 +352,14 @@ describe("redo context", () => {
     });
     expect(s.endReason).toBe("done");
     expect(prompts[0]).toContain("GOOD-DRAFT");
-    const skip = logEvents(runDir, "draft_skip").find((e) => e.path === `mail/claims/${bad.id}.json`);
-    expect(skip).toMatchObject({ reason: "metadata_unreadable" });
+    const skips = logEvents(runDir, "draft_skip").filter((e) => e.path === `mail/claims/${bad.id}.json`);
+    expect(skips).toMatchObject([{ reason: "metadata_unreadable" }]);
     expect(logEvents(runDir, "redo")[0]?.prior).toEqual([goodAttempt.id]);
+    expect(prompts).toHaveLength(1);
+    expect(loadAttempt(runDir, badAttempt.id).status).toBe(status === "started" ? "started" : "failed");
+    expect(recoverRunMail(runDir, { inboxRoot: p.paths.inboxRoot })).toEqual({
+      interrupted: [], ready: [], abandoned: [], finalized: [],
+    });
   });
 
   it("T1: after a hard kill, the resumed attempt is told to redo and gets the draft", async () => {
@@ -313,6 +372,7 @@ describe("redo context", () => {
     deliver(p, { from: "lead", to: "fe-member", type: "task", subject: "job", body: "x" });
     const claim = claimMessages(runDir, "fe-member", listUnread(p, "fe-member"));
     const attempt = beginAttempt(runDir, claim.id);
+    recordScope(runDir, attempt, "local");
     sendNamed(p, "fe-member", "lead", "half", `HALF-${MARK}`);
     const prompts: string[] = [];
     const s = await runTeam({
@@ -379,7 +439,7 @@ describe("redo context", () => {
 });
 
 describe("a draft is handed back whatever the session state (T17)", () => {
-  const timedOut: WakeResult = { ok: false, text: "", exitCode: null, timedOut: true, error: "timed out" };
+  const timedOut: WakeResult = { noExternalEffects: true, ok: false, text: "", exitCode: null, timedOut: true, error: "timed out" };
   const runWith = async (resume: boolean, firstResult: WakeResult) => {
     env = makeEnv();
     const project = env.project();
@@ -460,13 +520,14 @@ describe("a session follows one mail", () => {
     env = makeEnv();
     const project = env.project();
     project.agents["fe-member"]!.resume = true;
+    project.agents["fe-member"]!.resumeAcrossMail = false;
     const runDir = path.join(project.paths.runs, "run-a");
     const p = bindRunProject(project, runDir, "run");
     fs.mkdirSync(runDir, { recursive: true });
     saveRunState(runDir, newRunState({ run_id: "run-a", project: project.name, max_rounds: 10, rounds: 1, pid: 1, task_summary: "t", active: { "fe-member": { round: 1, since: new Date().toISOString(), handling: [] } } }));
     deliver(p, { from: "lead", to: "fe-member", type: "task", subject: "job", body: "x" });
     const claim = claimMessages(runDir, "fe-member", listUnread(p, "fe-member"));
-    beginAttempt(runDir, claim.id);
+    recordScope(runDir, beginAttempt(runDir, claim.id), "local");
     sendNamed(p, "fe-member", "lead", "parked", "PARKED-BODY");
     const tag = [...claim.message_ids].sort().join("\n");
     const st = loadRunState(runDir);

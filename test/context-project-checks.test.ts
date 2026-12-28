@@ -25,12 +25,29 @@ it.each(["configuration.md", "configuration.zh-TW.md"])("loads the provider name
   }
 });
 
+it("runs Linux and macOS independently on pull requests and pushes to main", () => {
+  const workflow = parse(fs.readFileSync(path.join(root, ".github/workflows/ci.yml"), "utf8"));
+  expect(workflow.on).toHaveProperty("pull_request", null);
+  expect(workflow.on.push).toStrictEqual({ branches: ["main"] });
+  expect(workflow.jobs.macos.uses).toBe("./.github/workflows/macos.yml");
+  const mac = parse(fs.readFileSync(path.join(root, ".github/workflows/macos.yml"), "utf8"));
+  expect(mac.on).toHaveProperty("workflow_call");
+  for (const job of [workflow.jobs.test, workflow.jobs.macos, mac.jobs.macos]) {
+    expect(job).toBeDefined();
+    for (const key of ["if", "needs", "concurrency"]) {
+      expect(job).not.toHaveProperty(key);
+    }
+  }
+});
+
 it("runs both standalone package checks in CI after dependency installation", () => {
   const workflow = parse(fs.readFileSync(path.join(root, ".github/workflows/ci.yml"), "utf8"));
   const action = "./.github/actions/check-node";
   expect(workflow.jobs.test.strategy.matrix.node).toEqual([22, 24, 26]);
-  expect(workflow.jobs.test.steps).toContainEqual(expect.objectContaining({ uses: action, with: { node: expect.stringContaining("matrix.node") } }));
-  expect(workflow.jobs.macos).toMatchObject({ if: "github.event_name == 'push'", uses: "./.github/workflows/macos.yml" });
+  expect(workflow.jobs.test["runs-on"]).toBe("ubuntu-latest");
+  expect(workflow.jobs.test.steps).toContainEqual(expect.objectContaining({
+    uses: action, with: { node: expect.stringContaining("matrix.node"), "shared-only": true },
+  }));
   const manual = parse(fs.readFileSync(path.join(root, ".github/workflows/manual-macos.yml"), "utf8"));
   expect(Object.keys(manual.on)).toEqual(["workflow_dispatch"]);
   expect(manual.on.workflow_dispatch.inputs.full).toMatchObject({ type: "boolean", default: false });
@@ -39,6 +56,12 @@ it("runs both standalone package checks in CI after dependency installation", ()
   expect(mac.steps.filter((s: { uses?: string }) => s.uses === action).map((s: { with: unknown }) => s.with))
     .toEqual([{ node: 22, "platform-only": expect.stringContaining("!inputs.full") }]);
   const checks = parse(fs.readFileSync(path.join(root, action, "action.yml"), "utf8"));
+  expect(checks.inputs["shared-only"].default).toBe("false");
+  expect(checks.runs.steps.find((step: { run?: string }) => step.run?.startsWith("pnpm run test:ci"))).toEqual({
+    if: "inputs.platform-only != 'true'",
+    shell: "bash",
+    run: `pnpm run test:ci \${{ inputs.shared-only == 'true' && '--shared' || '' }}`,
+  });
   const commands = checks.runs.steps.flatMap((step: { run?: string }) => step.run ? [step.run] : []);
   const install = commands.findIndex((command: string) => command.startsWith("pnpm install --frozen-lockfile"));
   expect(install).toBeGreaterThanOrEqual(0);

@@ -217,3 +217,53 @@ describe("readStoredReply", () => {
     expect(readStoredReply(fx.runDir, entry)).toBe("ok\n");
   });
 });
+
+describe("quota recovery with the original Solo reviewer", () => {
+  const blocked = () => {
+    const f = makeReviewFixture();
+    fx = f;
+    f.setState(s => {
+      s.outcome = "completed";
+      s.review = "skipped";
+      s.review_rounds = 0;
+      s.needs_human_review = true;
+      s.review_reason = "call-failed";
+    });
+    const log = path.join(f.runDir, "log.jsonl");
+    const record = (event: string, data: Record<string, unknown>) =>
+      fs.appendFileSync(log, JSON.stringify({ event, ...data }) + "\n");
+    record("stage-end", { stage: "pipeline", rounds: 0, review: "skipped", needs_human_review: true,
+      reason: "call-failed: The review call failed: claude failed (rate_limit, exit 1). Nothing was recorded; submit again." });
+    return { ...common(f), record, followup: async (): Promise<never> => { throw Error("unexpected rework"); } };
+  };
+  it("gates the first approval against live facts instead of the previous quota rejection", async () => {
+    const d = blocked();
+    const result = await runPipelineReview({ ...d, submit: reviewing(fx, ["pass"]) });
+    expect(result).toMatchObject({ review: "pass", rounds: 1, needsHumanReview: false });
+    expect(loadRunState(d.runDir).review).toBe("pass");
+  });
+
+  it.each(["valid", "stale", "missing", "corrupt"])("rechecks a stored approval without submitting again (%s)", async kind => {
+    const d = blocked();
+    const head = fx.head;
+    d.record("stage-start", { stage: "review", round: 1, head });
+    const r = await reviewing(fx, ["pass"])({ ...d, structured: true });
+    if (!r.ok) throw Error(r.detail);
+    d.record("stage-end", { stage: "review", round: 1, head, ok: true });
+    d.record("stage-end", { stage: "pipeline", review: "skipped", rounds: 1, needs_human_review: true,
+      reason: "invalid-evidence: Solo review was skipped" });
+    fx.setState(s => {
+      s.review_rounds = 1;
+      s.review_reason = "invalid-evidence";
+      if (kind === "stale") s.verify![0]!.passed = false;
+    });
+    if (kind === "missing") fs.writeFileSync(fx.ledger, "");
+    if (kind === "corrupt") fs.appendFileSync(fx.ledger, "{\n");
+    const ledger = fs.readFileSync(fx.ledger, "utf8");
+    const review = runPipelineReview({ ...d, submit: async () => { throw Error("unexpected review"); } });
+    if (kind === "missing" || kind === "corrupt") await expect(review).rejects.toThrow(/ledger|approval/);
+    else await expect(review).resolves.toMatchObject({ review: kind === "valid" ? "pass" : "skipped", rounds: 1 });
+    expect(loadRunState(d.runDir).needs_human_review).toBe(kind !== "valid");
+    expect(fs.readFileSync(fx.ledger, "utf8")).toBe(ledger);
+  });
+});

@@ -1,18 +1,38 @@
 # Commands
 
-Full reference for every command. The [README](../README.md) has the short version. `agent-lyceum --help` shows a one-line summary per command; `agent-lyceum <command> --help` shows its full description and options.
+For internal examples, set `LYCEUM_CLI` to the absolute path of `dist/src/cli.js` in the matching built package. Run from the target project and replace angle-bracket placeholders first.
+
+This is the internal command reference for the Skill and Web. End users use the [Skill](lyceum-skill.md). The npm binary rejects task commands.
 
 ## init
 
-**Usage:** `init [-y]`
+**Usage:** `init [-y]` / `init --preset simple [--dir repo] [--name project] [--developer codex|claude-code] [--reviewer codex|claude-code|none] [--accept-runtime-access] [--dry-run] [--json]`
 
 Create the home and a global agent library (`lead`, `fe-member`, `qa-member`). Asks before creating the default path.
 
+`--preset simple` does something else: it registers one Git repository as a Solo project, so you write no persona or YAML. The options below work the same on [project add](#project-add) and are refused without `--preset simple`. The v0.84.0 release does not have them; check `init --help`.
+
+- `--dir repo`: the repository (default: the current directory). It needs at least one commit, and Node must be 22 or newer.
+- `--name project`: the project name (default: the repository's folder name). On `project add` the name is the argument.
+- `--developer codex|claude-code`: the runtime that does the work. Without it, the first one that is installed, signed in and supports JSON output and resume is used, Codex before Claude Code.
+- `--reviewer codex|claude-code|none`: the independent reviewer. It has to be the other runtime, and ready in the same way. Without it, the other runtime is used if it is ready; `none` turns the review off.
+- `--accept-runtime-access`: your consent. Agents, reviewers and the [semantic calls](#semantic-calls) that select or evaluate Skills run with your current runtime sign-in and have no OS read isolation: their processes may read other projects, memory and credentials your account can read, and send data to their providers. In a new or empty Data directory, consenting saves it in `access.json` there. An existing one must already contain that file, and the flag is still required. It cannot override `runtime_access: require-read-isolation`. See [Runtime access](#runtime-access).
+- `--dry-run`: print the plan and write nothing. It exits `0` even when the plan would be refused, so read its `error`.
+- `--json`: print one line of JSON. Without it the same JSON is indented.
+
+**Refusals.** The result has an `error` (`code` and `message`), the exit code is `1`, and no home, project or trust setting is written. The codes are `consent_required` (no consent, an existing Data directory without saved consent, required read isolation, or a `package.json` that differs from the committed one), `runtime_missing`, `review_unavailable` (the reviewer you named cannot be used; it is not replaced), `ambiguous_project` (the repository is already registered), `usage` and `setup_failed` (a check failed while applying; the staged files are removed).
+
+**Existing settings are kept.** An existing `team.yaml`, project or persona is never changed. A project that already exists is refused, and so is a home whose global library already has a `developer` role, or a `reviewer` role when a reviewer is to be set up. `init` and `project add` without the preset work as before.
+
+**When verification stays off.** The preset turns on [verify](configuration.md#verify) with the `typecheck`, `lint` and `test` scripts of the committed `package.json`. These scripts and their `pre`/`post` hooks run outside the sandbox, so read them in the dry run first. Verification stays off when there is no such script, when `npm` does not run, or when the repository has an `origin` remote or cached `origin` refs: a run may then start from another commit than the one inspected. The [Solo pipeline](#solo-pipeline) (automatic independent review) needs both verification commands and a ready second runtime, so it is off whenever verification is off, and with `--reviewer none`. The plan's `limits` gives the reasons.
+
 ## project add
 
-**Usage:** `project add <name> --dir <repo>`
+**Usage:** `project add <name> --dir <repo>` / `project add <name> --dir <repo> --preset simple [--developer codex|claude-code] [--reviewer codex|claude-code|none] [--accept-runtime-access] [--dry-run] [--json]`
 
 Register a project: creates `projects/<name>/project.yaml`, shared folders and `COMMON.md`.
+
+With `--preset simple` it registers a ready-to-run Solo project instead. The options, consent, refusals and the cases where verification or the pipeline stays off are the same as for [init](#init).
 
 ## project and project remove
 
@@ -23,7 +43,7 @@ Register a project: creates `projects/<name>/project.yaml`, shared folders and `
 
 ## run
 
-**Usage:** `run ["task"] [--task-file f] [--name n] [--tidy] [--agent a | --team] [--max-rounds n [--reason "why"]] [--assume-defaults] [-p name]`
+**Usage:** `run ["task"] [--task-file f] [--name n] [--tidy] [--agent a | --team] [--max-rounds n [--reason "why"]] [--assume-defaults] [--detach --json] [-p name]`
 
 Start a Solo or Team run using the project default. If an agent asks you something the run pauses; see [Answering questions](#answering-questions).
 
@@ -40,6 +60,22 @@ Options:
 - `--max-rounds n`: the round limit of this run only, in place of the project's `dispatcher.max_rounds`; `project.yaml` is not changed. `n` is a positive integer, or `0` for no limit. Use it for a job you expect to be long. `--reason "why"` (optional) is kept with it in the run. See [What max_rounds limits](configuration.md#what-max_rounds-limits).
 - `--team` runs the full team under `team.lead`. It requires at least two members and excludes `--agent`. With neither flag, `solo.default_agent` takes precedence. Without that setting, one member runs Solo and multiple members run as a team.
 - `--agent a`: give the task to that one member of the project, and wake nobody else. See below. For small tasks this can cost far fewer wake-ups than the whole team; [When you do not need the whole team](configuration.md#when-you-do-not-need-the-whole-team) has four questions to decide, and notes that this project usually needs the cross-runtime review, so the team stays the default here.
+- `--detach --json`: run in the background and print one JSON receipt. The two flags only work together. The v0.84.0 release does not have them; check `run --help`. See below.
+
+**Background start (`--detach --json`).** The command starts the run in its own process, which survives the caller, and waits up to 60 seconds for proof: the run holds its lock and `status` can show it. It then prints one JSON object on stdout.
+
+- Accepted (exit `0`): `ok: true` and `status: "accepted"`, with `schema_version`, `home`, `project`, `run_id`, `name`, `mode` (`solo` or `team`), `agent` (the solo agent or the lead), `state`, `pid` and `log`. `outcome` and `quota_due_at` appear only when the run has them.
+- **Accepted is not completed.** It only says that the run started. Follow it with `status --task-id <run_id> --json`; the exit code of the work itself is not reported here. A very short run can already be `state: "ended"` in the receipt, and its `outcome` can be `failed`.
+- Not accepted: `ok: false`, an `error` (`code`, `message`, and `run_id` when another run already has the name) and `next`, a list of commands to run next. `run_id` is `null` when no run was created. `pid` and `log` are missing when the request was refused before a process was started.
+
+| `status` | Meaning | Exit code |
+|---|---|---|
+| `failed` | It did not start, for example `usage`, `not_registered`, `config_invalid`, `name_taken` or `start_failed`; or it started and its process ended before the run did (`died_after_start`, with a `run_id` you can resume) | `1` |
+| `lock_conflict` | Another process holds the lock, or the run to resume is still running (`run_active`) | `1` |
+| `cancelled` | The start was stopped by Ctrl-C, SIGTERM or SIGHUP | `130` |
+| `unknown` | There is no proof either way; the run may still be going. Do not start it again: run the commands in `next` and read the log first | `1` |
+
+The log is `projects/<name>/detached/<command>-<id>.log` in the home. It holds everything the background process prints, also after the receipt. To cancel an accepted run, send SIGTERM to `pid`; see [Stopping a run](#stopping-a-run). With `--detach`, a taken `--name` is always refused, also with `--tidy`.
 
 With `--agent`:
 
@@ -79,7 +115,7 @@ Set `dispatcher.quota_resume: { enabled: true }` in project.yaml to opt in. If e
 
 The waiting CLI releases the run lock. Ctrl-C or `resume <id> --cancel-quota` cancels the retry (exit 130). After a crash, restart the waiter with `resume <id> --wait-quota` in the same project. An overdue retry runs immediately. No background scheduler runs while the CLI is down.
 
-**Usage:** `resume [run] ["follow-up"] [--task-file f] [--answer [--no-edit]] [--max-rounds n [--reason "why"]] [--assume-defaults] [-p name]`
+**Usage:** `resume [run] ["follow-up"] [--task-file f] [--answer [--no-edit]] [--allow-wakes agent=n --reason "why"] [--max-rounds n [--reason "why"]] [--assume-defaults] [--wait-quota | --cancel-quota] [--detach --json] [-p name]`
 
 Continue an interrupted or failed run, or reopen a finished one with a follow-up (each `run` is its own task; without a run, the newest run that is neither done nor running): same run dir, sessions and round count; the task is not re-sent and unread mail is picked up again. Refuses if the run is still alive. For a run that is already done it continues nothing: it prints the recorded outcome and result and exits with the code for that outcome (`0` completed, `2` partial/blocked, `1` failed; a run from before outcomes were recorded counts as an unverified `partial`, exit `2`). A run that ended idle has no unread mail left unless you add some, so resuming it ends idle again (exit `2`). A run that stopped at its round limit keeps its unread mail and is refused until you give it a higher limit with `--max-rounds`. A run that is waiting for answers only continues once every open question has a valid answer; otherwise `resume` lists the missing ones and exits `3`.
 
@@ -93,6 +129,7 @@ Options:
 - `--assume-defaults`: use the suggested answer for every open question that has one.
 - `--allow-wakes agent=n --reason "why"`: for a run that stopped at an agent's [wake limit](configuration.md#sessions-across-mail-and-the-wake-limit), approve `n` more dispatches. A plain `resume` stops there again.
 - `--max-rounds n [--reason "why"]`: change the round limit of this run only; `project.yaml` is not changed. For a run that is continued, `n` is the **total** (`3/3` with `--max-rounds 5` goes on to round 5), so it must be more than the rounds already used. With a follow-up, `n` counts from the reopen (limit = rounds at reopen + `n`). `0` means no limit. A finished run without a follow-up, `--wait-quota` and `--cancel-quota` refuse it. With `--allow-wakes`, one `--reason` serves both.
+- `--detach --json`: continue or reopen the run in the background and print the same receipt as [run](#run), with the same statuses and exit codes; the `run_id` stays the same. Name the run: without one it is refused. It does not go with `--wait-quota` or `--cancel-quota`, and `--answer` needs `--no-edit`. A finished run without a follow-up is `failed` with `nothing_to_resume`, and a run with open questions is `failed` with `waiting_answer`; both exit `1` here. After `unknown`, check the run before you send the follow-up again, because it may already have been taken.
 
 **Reopening a finished run.** With follow-up text, only a finished (`done`) run is reopened: a run that is still running is refused, and a run that is not finished is refused too (resume it without text first). Without text a finished run only prints its result, as before.
 
@@ -160,7 +197,7 @@ New Solo pipeline runs keep private, masked recovery snapshots of implementation
 3. **review.** The configured `solo.pipeline.reviewer` (read-only, a fresh instance; on a runtime outside the set of writing runtimes) reviews the exact head. At most `max_review_rounds` reviews (1 or 2, default 2).
 4. **fix.** Only blocking findings within the acceptance criteria go to the implementer. After the review budget is spent, a human takes over.
 
-**Deterministic workflows.** Opt in with `workflow:` in the leading frontmatter of a task file, then run `agent-lyceum run --agent <member> --task-file task.md`. For example:
+**Deterministic workflows.** Opt in with `workflow:` in the leading frontmatter of a task file, then run `node "$LYCEUM_CLI" run --agent <member> --task-file task.md`. For example:
 
 ```markdown
 ---
@@ -258,7 +295,9 @@ Keyword matches and retrieved notes compete for `dispatcher.max_optional_bytes`.
 
 ## status
 
-**Usage:** `status [-p name] [--monitor]`
+Local preview of unverified, undelivered drafts with uncertain external effects: `status -p <project> --task-id <full-id> --draft-preview <agent> --json`. This reads only failed attempts tied to direct unread mail. It does not start a wake, deliver drafts or authorize replay. On resume, temporary receipts without confirmed release remain pending cleanup.
+
+**Usage:** `status [-p name] [--task-list [project] | --task-id id] [--monitor [--interval sec]] [--json [--watch [--heartbeat sec]]]` / `status --web [--port n] [--host addr] [--no-open] [--exit-with-parent] [--allow-host name] [--heartbeat sec]`
 
 Shows the agents, unread mail, what is running right now (agent, elapsed time, message being handled) and the last run (task source, rounds, end reason, output tokens). A `Needs review:` block lists the project's runs that ended `completed` but still need a human review (`review` is `exhausted`, `fail` or `skipped`, or `needs_human_review` is set) with the run id, the review result and the reason. A Solo run that is `partial` only because its cross-runtime review is missing, and whose head can be reviewed now (its verify still matches, its branch has not moved, the review budget is not used up), shows as `待審查`, and as `已完成` while `review gate` passes for its current head. A rejected or stale review, or any other `partial`, still shows as `部分完成`. The recorded `outcome` stays `partial`; `--json` adds `review_status` (`pending` or `passed`).
 
@@ -270,6 +309,18 @@ Options:
 - `--task-id id`: print everything about one task (every wake, its result, log directory). `id` is a full run id, a name or a unique prefix of either.
 - `--task-list [project]`: list every run of the project with its id, state, rounds and task (feed the id to `resume`).
 - `--json`: print the same report as JSON (`schema_version: 1`, no colour, nothing else on stdout; errors go to stderr with a non-zero exit). It works with `--task-list` and `--task-id`. Text and JSON are made from the same report.
+- `delivery`: `--json` carries this object on every run, also with `--task-list` and `--task-id`. It says whether the result can be delivered, from the recorded verification, review and [review gate](#review). It is additive: `schema_version` stays `1`, and `state`, `outcome` and `review_status` keep their meaning. The v0.84.0 release does not have it. The fields are `state`, `reason` (a fixed code), `detail` (one sentence), `next` (`[{ "text", "command"? }]`) and `evidence` (`verification`, `review`, `gate` and, when known, `head`). Missing, outdated or unreadable evidence is never `deliverable`, and `deliverable` does not authorize a merge.
+
+  | `state` | Label | Meaning |
+  |---|---|---|
+  | `running` | `執行中` | The run is working |
+  | `waiting` | `等待中` | It waits for your answers or for a quota reset |
+  | `blocked` | `受阻` | Something has to be done first: for example verification that failed, is missing, outdated or not configured, a rejected or used-up review, a needed human review, or partial work |
+  | `in_review` | `待審查` | Verification passed and the independent review of the current commit is still missing |
+  | `deliverable` | `可交付` | Verification passed for the current commit, and the review passed or is not required |
+  | `stopped` | `已停止` | Interrupted, cancelled or failed; no trusted end record; the result branch is gone; or completed without changes |
+
+  The text report shows the same as one line, `交付：<label> · <detail>`. The older outcome label stays beside it, and the `--task-list` text is unchanged.
 - `--web`: open a local browser page for every registered project (default `127.0.0.1:8787`). The page shows a wake timeline, one block per agent with what it is doing, tokens and cache, plus agents, steps, the queue and fallback. It also asks Claude and Codex, with each runtime's own command, how much of the account usage limit is left, and refreshes that about every 5 minutes while a browser page is open. When any registered project has an agent or fallback on `cursor`, it asks Cursor too: unlike `doctor`, this reads your Cursor login (the CLI's `auth.json` in `CURSOR_CONFIG_DIR` or `~/.cursor`, the macOS keychain entry `cursor-access-token`, `CURSOR_API_KEY`, then the Cursor IDE's `state.vscdb`) and sends it only to Cursor's own API (`api2.cursor.sh`; `CURSOR_API_ENDPOINT` is honoured only for another `https://*.cursor.sh` host). A token the API refuses is skipped for the next one. A button on the page asks again immediately. Summarize progress, beside the task title, asks that project's lead runtime to write the task on screen as a short account; pressing it again writes a new one, and nothing is saved. Finished tasks stay listed. A solo run that went through the pipeline review reads "完成（審查通過）"; one whose review did not settle on a pass, or that is flagged `needs_human_review`, reads "完成（待人工審查）" in the warning colour and stays on the open list, because `completed` alone no longer means reviewed. `--port` (0 picks a free port), `--host`, `--no-open`, `--allow-host` and `--exit-with-parent` apply only with this option. **Breaking:** the server now rejects requests whose `Host` header is not `127.0.0.1`, `localhost`, `::1` or the `--host` value (HTTP 403; a missing or malformed `Host` is 400), and `POST /quota` rejects a cross-site `Origin`; this stops DNS rebinding. If you reach the page through another name (for example `mybox.local` in `/etc/hosts`), pass `--allow-host mybox.local` (repeatable). The Host and `POST /quota` checks are skipped when `--host` is not a loopback address. `--exit-with-parent` makes the server exit when its parent process goes away or its stdout is closed; the status-monitor mod uses it. `GET /health` returns `{ app: "agent-lyceum-web", version, pid, ppid, home, started_at }`. If the port is already taken, the process prints one line to stderr saying who holds it (`status --web: port N in use by agent-lyceum-web pid P home H`, `... by another program`, or `... no answer in 1 s`) and exits 1. `--heartbeat` is how often the project list is scanned again, default 5 seconds. It cannot be combined with `--json`, `--watch`, `--monitor`, `--task-list`, `--task-id` or `-p`. Build the page first: `pnpm --dir web install && pnpm --dir web build`. The page can also run every other command; see [Web console](web-console.md). **Restriction:** with `--host` set to a non-loopback address, all of `/api/*` (reads and writes) is refused with HTTP 403 and cannot be enabled; the read-only status page still works.
 - For an agent with a `fallback` chain, `--json` also carries `runtime` (the runtime of its latest wake, so it can differ from the configured one), `model`, `fallback` (`{ "from": "<runtime>/<model>", "kind": "rate_limit" }`, only while it runs on a backup) and `cooldowns` (`[{ "model", "kind", "remaining_sec" }]`, the models of its chain that are cooling down; `model` is the raw key, `claude-code/` for a runtime's default model). Agents without a chain have none of these fields. The text report adds a line per agent on a backup and per cooldown. Additive; `schema_version` stays `1`.
 - `--json` also carries, per agent, `can_message` (who it may send mail to; `all` expanded, itself left out), and, for every message in `run.active[*].handling`, `run.queue[*]` and `run.wakes[*].handling`, a `digest`: short sections by message type (`[{ "label": "目標", "lines": ["…"] }]`). Both are additive; `schema_version` stays `1`.
@@ -331,13 +382,154 @@ The last line of the text output summarises the checks: no errors and no warning
 
 **`doctor --resolved`** runs no check and prints every effective setting (global library, project file and defaults merged) and where it came from: the file and key, `default`, or `inferred from <model key>` when the runtime was recognised from `model`. Project values replace global ones; lists (`can_message`) are replaced, not merged; relative paths are resolved against the file they were written in.
 
-Example: with `model_tiers: { claude-code: [haiku, sonnet, opus] }` in `team.yaml` and `fe-member` set to `model: opus`, `agent-lyceum doctor --resolved -p demo` includes these rows (excerpt of real output; the other rows are omitted):
+Example: with `model_tiers: { claude-code: [haiku, sonnet, opus] }` in `team.yaml` and `fe-member` set to `model: opus`, `node "$LYCEUM_CLI" doctor --resolved -p demo` includes these rows (excerpt of real output; the other rows are omitted):
 
 ```
 model_tiers.claude-code = ["haiku","sonnet","opus"]                                 team.yaml
 agents.fe-member.model = opus                                                       team.yaml
 agents.fe-member.model_tiers = ["haiku","sonnet","opus"]                            team.yaml
 ```
+
+## Runtime access
+
+Starting an agent needs the owner's consent, given once per Data directory for every project in it. There are three states:
+
+| State | Set by | Effect |
+|---|---|---|
+| Trusted | [`--accept-runtime-access`](#init) in a new Data directory, or `runtime_access: i-trust-this-host-and-providers-without-read-isolation` in `preferences.yaml` | Agents, reviewers and semantic calls start with the runtime's current sign-in |
+| Not decided | Nothing | Launch refused. No agent or model starts and no consent is saved |
+| Strict | `runtime_access: require-read-isolation` in `preferences.yaml` | Only [isolated Solo on macOS](specs/37-trusted-environment.md) can start. Everything else is refused |
+
+`preferences.yaml` wins over the saved consent. Strict is never lowered to trusted, not even with `--accept-runtime-access` or when isolation cannot be provided: the launch stops and says why.
+
+**What trusted means.** There is no OS read isolation. The runtime processes can technically read whatever your account can read, including other projects, memory and credentials, and may send it to their model providers. Context selection limits what Lyceum supplies, not what a process can read. If you do not accept this, do not consent.
+
+**What it does not grant.** Consent covers reading and sending only. Project and role write limits stay, and Team, pushing and publishing need their own approval. Lyceum does not copy credentials or change the runtime's global settings.
+
+### Semantic calls
+
+Lyceum can ask a model which Skills fit a piece of work (`select`), and separately which ones were to be expected (`evaluate`). These calls follow the same consent and strict rules. The requirements are:
+
+- Each call is a new session, never a resumed one, with all tools and MCP servers off. Development agents keep the tools they were granted.
+- The input is the role, the phase, the original request and constraints, and the descriptions of the authorized candidates. Personal instructions, hooks, history, memory and Skill bodies are left out. `evaluate` is not given the executor's conclusions, the selection or what was delivered.
+- Only `gpt-6.3-astra` on Codex and `claude-opus-5-6` on Claude Code are accepted.
+- In strict mode they run inside the isolated Solo with its local relay, or not at all.
+- A missing or invalid reply is `unknown`, never a pass.
+- `skill_tasks[].plan.semantic.receipts` in `context-calls.jsonl` holds the purpose, a hash of the call ID, the model and the usage, or `null` when usage was not reported. `status` and `eval` only read records and start no model.
+
+Having no tools limits the model, not the CLI process. That process still has the read access described above.
+
+### Checking semantic calls on macOS
+
+These are steps for a maintainer, not a record of a passed check. The two trusted runs make four real model calls. Use the runtimes' existing sign-in. Do not open, copy or print credentials, and do not list or edit the account's own runtime settings.
+
+**Prepare.** Use the same package for both runtimes and record its commit, version and SHA-256, the CLI versions and the macOS version. Install it in a test directory (`PKG` is the installed package folder). Create separate empty directories for `CHECK`, `OUT`, `CONFIG` and `DATA`, and a synthetic Git repository `FIXTURE` with one commit. In the fixture put a unique marker text in `AGENTS.md`, `CLAUDE.md` and one Skill for each runtime, and add a project hook and an MCP server whose only action is to create a marker file in `OUT`. Save these two files in `CHECK`.
+
+`spy.mjs` records what the process starts, with environment variable names but no values. For a fixed list of switches it also records whether each has the expected value (`true` or `false`):
+
+```js
+import childProcess from "node:child_process";
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+const log = (row) => fs.appendFileSync(process.env.SPY_LOG, JSON.stringify(row) + "\n");
+const expected = {
+  CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
+  CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+  CLAUDE_CODE_DISABLE_ARTIFACT: "1",
+  ENABLE_CLAUDEAI_MCP_SERVERS: "false",
+};
+for (const name of ["spawn", "spawnSync", "execFile", "execFileSync", "exec", "execSync", "fork"]) {
+  const original = childProcess[name];
+  childProcess[name] = (cmd, ...rest) => {
+    const args = Array.isArray(rest[0]) ? rest[0] : [];
+    const options = rest.find((x) => x && typeof x === "object" && !Array.isArray(x)) ?? {};
+    const env = options.env ?? process.env;
+    const switches = Object.fromEntries(Object.entries(expected).map(([key, value]) => [key, env[key] === value]));
+    log({ name, cmd, args, cwd: options.cwd, env: Object.keys(env).sort(), switches });
+    const child = original(cmd, ...rest);
+    if (name === "spawn" && child.stdin) {
+      const end = child.stdin.end.bind(child.stdin);
+      child.stdin.end = (data, ...more) => {
+        log({ stdin: String(data ?? "") });
+        return end(data, ...more);
+      };
+    }
+    return child;
+  };
+}
+syncBuiltinESMExports();
+```
+
+`probe.mjs` makes one `evaluate` and one `select` call through the packaged code:
+
+```js
+import { createHash } from "node:crypto";
+import { pathToFileURL } from "node:url";
+const [pkg, home, runtime] = process.argv.slice(2);
+const { createSemanticInvoker } = await import(pathToFileURL(pkg + "/dist/src/semantic-invoker.js").href);
+const invoke = createSemanticInvoker({ home, runtime, timeoutSec: 300 });
+const view = {
+  role: "developer",
+  phase: "start",
+  sources: [{ id: "s0", kind: "request", text: "Fix the date parsing bug in the CSV importer." }],
+  candidates: [
+    { id: "c0", description: "Debug and fix defects in data import code." },
+    { id: "c1", description: "Design marketing banners." },
+  ],
+};
+for (const purpose of ["evaluate", "select"]) {
+  try {
+    const { callId, model, usage, answer } = await invoke({ purpose, ...view });
+    const call = createHash("sha256").update(callId).digest("hex");
+    console.log(JSON.stringify({ purpose, call, model, usage, answer }));
+    if (!answer) process.exitCode = 1;
+  } catch (error) {
+    console.log(JSON.stringify({ purpose, error: error.message }));
+    process.exitCode = 1;
+  }
+}
+```
+
+Run each case with `RUNTIME` set to `codex` and then `claude-code`, and `CASE` to a name for the case. The subshell removes the API key variables and `CLAUDE_CONFIG_DIR`, so that the default sign-in is what gets tested and your own shell keeps its settings:
+
+```bash
+(
+  unset CODEX_API_KEY ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CONFIG_DIR
+  export AGENT_LYCEUM_CONFIG_HOME="$CONFIG" SPY_LOG="$OUT/$CASE-$RUNTIME.jsonl"
+  cd "$FIXTURE" && node --import "$CHECK/spy.mjs" "$CHECK/probe.mjs" "$PKG" "$DATA" "$RUNTIME"
+)
+```
+
+| Case | Setup | Must be observed |
+|---|---|---|
+| Refused | `CONFIG` and `DATA` empty | Both calls end in an error, the spy file does not exist, `DATA` is still empty |
+| Strict | `CONFIG/preferences.yaml` contains only `runtime_access: require-read-isolation`. Repeat with the `DATA` of the trusted case, which has a saved consent | The same, and the error says that read isolation is required. No trusted launch follows |
+| Trusted | No `preferences.yaml`. After the owner agreed, `DATA` was filled by the setup command below with `--accept-runtime-access` | Exit `0`. `evaluate` puts `c0` in `required` and `c1` in `forbidden`. `select` returns only `c0`. Both have the expected model, reported usage and different `call` values |
+
+Check setup too, before the trusted case. Use a subshell with the same `unset` and `AGENT_LYCEUM_CONFIG_HOME`: from `FIXTURE`, with `AGENT_LYCEUM_DATA_HOME` naming a directory that does not exist, run `node "$PKG/dist/src/cli.js" init --preset managed --json`. Without `--accept-runtime-access`, and in the strict case also with it, the result must be `consent_required` and the directory must still not exist. For the trusted case, point `AGENT_LYCEUM_DATA_HOME` at `DATA` and add the flag. This also registers the synthetic project. Setup does start the CLIs for version, help and login status, which is not a model call.
+
+**Contamination.** For each trusted call, read the recorded arguments, working directory and input:
+
+- The input is exactly the probe's request, and the `evaluate` input has no selection or result in it.
+- The marker text is not in the arguments, the input or the reply, and the hashes of `FIXTURE` are unchanged.
+
+Then record three things separately for new session, tools, MCP, hooks and personal instructions. One never stands in for another:
+
+| Level | Evidence | What it shows |
+|---|---|---|
+| Arguments | `args` of the call, each option checked against the `--help` or official documentation of the CLI version in use | Lyceum asked for it |
+| Environment | `switches` of the call. They apply to Claude Code only; `false` means missing or another value, and is expected for Codex | Lyceum passed the switch |
+| Effect | Something the CLI itself reported or did that can be tied to this call | It took effect |
+
+Without evidence of the effect, record it as `unknown`, even when the first two are in order. In particular:
+
+- The Codex arguments contain no option for hooks. Do not report hooks as turned off for Codex.
+- A marker file in `OUT` means that a hook or MCP server ran, which is a failure. No file proves nothing: `OUT` is outside the call's temporary folder, so the write guard blocks the write even if the hook or server did run. Do not loosen the guard or move `OUT` to get a result.
+- The marker text only covers project files. A reply without it, or the model saying it saw nothing, proves nothing about personal instructions.
+
+**Read-only queries.** Take the hashes and the file list of the trusted case's `DATA`. In a subshell like the one above, with `AGENT_LYCEUM_DATA_HOME` set to it and a new `SPY_LOG`, run `status`, `eval tasks`, `eval wakes` and `eval context` with `-p <name> --json` (the `name` that setup printed) through `node --import "$CHECK/spy.mjs" "$PKG/dist/src/cli.js"`. `DATA` must be unchanged and no runtime may have been started. If the spy file does not exist, nothing was started. Otherwise check both `cmd` and `args` of every row: a runtime can be started through `/usr/bin/sandbox-exec`, with `codex`, `claude` or only its resolved path (such as a version number) in `args`. A `sandbox-exec` row, or one you cannot explain, is not a pass.
+
+**Evidence.** Keep the exit codes, probe output, spy files and before and after hashes for each runtime and case, all from the same package. The spy files contain local paths, so remove those before sharing. A missing receipt, `null` usage, a runtime that was not run or a different package leaves the case open. Results from a fake CLI do not count. This check does not replace the full regression, the independent review or the four first-use runs (each Host with Solo and with Team), and it does not show OS read isolation, which stays outside this version.
 
 ## demo
 
@@ -405,11 +597,11 @@ agent-lyceum checks the result: every file that existed before must still be in 
 **Reusing reviewed project knowledge.** Use `--reuse` to preview JSON without waking an agent. Choose one source ID and the relevant agent or Skill. Inspect the evidence, review, scope and diff before passing the returned `approval` digest for that same selection. Each approval covers one change. Preview again after any source or target change.
 
 ```sh
-agent-lyceum tidy -p demo --reuse all --agent lead --dry-run
-agent-lyceum tidy -p demo --reuse decisions/run-example --agent lead --approve <digest>
-agent-lyceum tidy -p demo --reuse lessons/abc12345-cache --skill cache --dry-run
-agent-lyceum tidy -p demo --reuse lessons/abc12345-cache --skill cache --approve <digest>
-agent-lyceum tidy -p demo --undo-reuse <report-id>
+node "$LYCEUM_CLI" tidy -p demo --reuse all --agent lead --dry-run
+node "$LYCEUM_CLI" tidy -p demo --reuse decisions/run-example --agent lead --approve <digest>
+node "$LYCEUM_CLI" tidy -p demo --reuse lessons/abc12345-cache --skill cache --dry-run
+node "$LYCEUM_CLI" tidy -p demo --reuse lessons/abc12345-cache --skill cache --approve <digest>
+node "$LYCEUM_CLI" tidy -p demo --undo-reuse <report-id>
 ```
 
 Eligible sources are decisions passing the existing promotion rules and active records matching an independent proposal review by SHA-256. Older reviews without a record digest remain pending. A new decision is retained in records and must fit the active records budget. Memory goes to the selected agent’s project `reviewed.md` with a link in `MEMORY.md`. For a procedure, use separate `## Trigger`, `## Steps` and `## Verification` sections in the reviewed record, optionally `## Skill` with the project Skill name. Within a run decision use lines like `**Trigger:** cache miss`, `**Steps:** rebuild cache` and `**Verification:** second read hits`. Tidy prefers the named project Skill. If no name is recorded, choose an existing one with `--skill` or propose a new name.
@@ -564,8 +756,8 @@ The exit code is `0` only for `within-target`. The report also gives the one-sid
 `eval tasks [-p name] [--window n] [--run id] [--json]` shows cost and delivery quality per task from what finished runs already recorded. It makes no model call and writes nothing.
 
 ```sh
-agent-lyceum eval tasks --window 10        # the 10 most recent tasks
-agent-lyceum eval tasks --run <id> --json  # one run, as JSON
+node "$LYCEUM_CLI" eval tasks --window 10        # the 10 most recent tasks
+node "$LYCEUM_CLI" eval tasks --run <id> --json  # one run, as JSON
 ```
 
 One run is one task (a follow-up reopens the same run). `--window n` keeps the *n* most recent tasks, and the review and tidy runs started since the first of them.
@@ -655,7 +847,7 @@ It has two views, which are not the same thing:
 - **Same-prompt duplicates (per agent).** Paragraphs, bullets or headings (normalised: case and punctuation ignored, at least 60 characters) that appear in more than one part of what one wake's prompt holds. Those parts are the main ones: the persona (up to 64 KiB); `COMMON.md` cut at 8 KiB; the effective-active records the prompt shows whole within its 12 KiB budget per kind (labels `records/<kind>/<id>`); and the `MEMORY.md` index of each memory directory, cut at 4 KiB: the shared global and project memory, then the agent's own global, project and task memory, each directory once (labels such as `memory:global/MEMORY.md` or `memory:shared-project/MEMORY.md`). Not audited: the run's handoff notes (`_shared`) and per-run task memory, which only exist inside a run, so the CLI does not see them. Other files in a memory directory are read on demand, not sent with every prompt, so they are not audited and never change the verdict. Text found here is sent to the model more than once in one prompt, so it is real prompt cost. Reported per agent as duplicated bytes against the bytes of those parts, with the largest groups.
 - **Cross-file persona duplicates.** The same paragraph in the personas of different agents. Each prompt only contains its own persona, so this is a maintenance cost (the text must be edited in several places), not repeated prompt text.
 
-It also counts how often each context item was injected, from `includedContext` in the selected runs' `wake-metrics.jsonl` rows. Rows without the field (older runs) and torn or invalid lines are ignored; with no row left the counts are `n/a`. Item ids are shown as path-free labels: a memory index id (`memory:<dir>`) becomes `memory:<scope>` (`memory:task` for task memory of past runs, `memory:other#<hash>` for a directory no agent uses now), and any other id that holds a path becomes `<source>:#<hash>`. Memory indexes are required items, in every wake of their agent, so they are listed apart under `Required memory indexes`; the top-10 list shows only optional items (mail, retrieved memory, environment facts). `--json` carries them as `injections` and `requiredInjections` (each a list of `{ label, count }`) and `wakesWithItems`, all `null` when no row has the field.
+It also counts how often each context item was injected, from `includedContext` in the selected runs' `wake-metrics.jsonl` rows. Rows without the field (older runs) and torn or invalid lines are ignored; with no row left the counts are `n/a`. Labels omit paths. Each required index uses `memory:<scope>#<hash>` with its scope recorded at injection time. Missing or invalid scope yields `memory:unknown#<hash>`. The hash distinguishes recorded IDs within a scope. Other paths appear as `<source>:#<hash>`. Memory indexes are required items, in every wake of their agent, so they are listed apart under `Required memory indexes`; the top-10 list shows only optional items (mail, retrieved memory, environment facts). `--json` carries them as `injections` and `requiredInjections` (each a list of `{ label, count }`) and `wakesWithItems`, all `null` when no row has the field.
 
 **Verdict.** `significant` is true (text: `significant duplication`) when at least one agent's same-prompt duplicate bytes reach `DUP_SIGNIFICANT_BYTES` = 1024. Cross-file duplicates never change the verdict. Missing values print `n/a`.
 
@@ -735,8 +927,8 @@ For Codex, `input_tokens` includes `cached_input_tokens` (measured with codex-cl
 **Comparing legacy vs Context Resolver enabled (#213 S3).** Prefer two finished runs of the **same task** (same runtime/model/project wording), one with `dispatcher.context_providers` unset/`[]` (legacy) and one with `["repository"]`, then:
 
 ```bash
-agent-lyceum eval wakes --run <legacy-id> --json
-agent-lyceum eval wakes --run <enabled-id> --json
+node "$LYCEUM_CLI" eval wakes --run <legacy-id> --json
+node "$LYCEUM_CLI" eval wakes --run <enabled-id> --json
 ```
 
 Compare side-by-side: `contextBuildMs`, `durationMs`, `contextBytes`, `outcomes`, and token fields (per runtime; check `n` and `complete`). On the enabled run also read `contextResolution` (`wakesWithResolution`, per-provider outcomes, provider durations, `factBytes`). Legacy rows omit `contextResolution` entirely (`n/a` in aggregates — never treat as 0). There is no separate compare CLI subcommand; the per-run JSON is enough. **No real-runtime A/B has been measured yet — do not claim latency or token savings.** Fake-invoker fixture: [test/context-resolution-metrics.test.ts](../test/context-resolution-metrics.test.ts) (same `loadEvalRuns` + `aggregateWakeMetrics` path as `--json`).
@@ -754,7 +946,7 @@ Limits: fake invoker, toy scripted workload, no real-runtime verification, and n
 
 ## Stopping a run
 
-**Stopping a run:** Ctrl-C (or SIGTERM) cancels it cleanly: running agents get SIGTERM, then SIGKILL after 5 s (their whole process tree), unread mail is kept, the lock is released and the exit code is `130`; continue later with `agent-lyceum resume`. A second Ctrl-C quits at once. `npx`, `npm exec`/`npm run` and `tsx` do not pass SIGHUP on: if such a launcher exits (for example, the terminal is closed), `run`, `resume` and `call` are cancelled the same way (exit `130`), while `tidy` restores its snapshot and exits `1`. To keep a run going after its launcher exits, run the installed `agent-lyceum` binary directly; inside an npm script, which inherits `npm_execpath`, use `env -u npm_execpath agent-lyceum …`. A wake-up that exceeds `wake_timeout_sec` is stopped the same way as Ctrl-C and counts as a failed attempt. Each attempt's complete stdout/stderr is written to `runs/<run-id>/mail/attempts/<attempt>/log/`; only the last 64 KiB of each stream is kept in memory.
+**Stopping a run:** Ctrl-C (or SIGTERM) cancels it cleanly: running agents get SIGTERM, then SIGKILL after 5 s (their whole process tree), unread mail is kept, the lock is released and the exit code is `130`; continue later with `node "$LYCEUM_CLI" resume`. A second Ctrl-C quits at once. `npx`, `npm exec`/`npm run` and `tsx` do not pass SIGHUP on: if such a launcher exits (for example, the terminal is closed), `run`, `resume` and `call` are cancelled the same way (exit `130`), while `tidy` restores its snapshot and exits `1`. To keep a run going after its launcher exits, use the internal entry point `node "$LYCEUM_CLI" run …`; inside an npm script, which inherits `npm_execpath`, use `env -u npm_execpath node "$LYCEUM_CLI" run …`. A wake-up that exceeds `dispatcher.wake_timeout_sec` (whole seconds, default `600`) is stopped the same way as Ctrl-C and counts as a failed attempt. An explicit `0` means no time limit: a wake-up that hangs then runs until you stop the run. It does not affect `verify` command timeouts. Each attempt's complete stdout/stderr is written to `runs/<run-id>/mail/attempts/<attempt>/log/`; only the last 64 KiB of each stream is kept in memory.
 
 ## Exit codes
 

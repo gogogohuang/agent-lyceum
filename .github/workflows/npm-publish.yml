@@ -46,16 +46,24 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
       - id: plan
         env:
           GH_TOKEN: ${{ github.token }}
           BUMP: ${{ inputs.version || inputs.bump }}
+          DRY_RUN: ${{ inputs.dry_run }}
         run: |
           if [[ "$GITHUB_REF" != refs/heads/main ]]; then
             echo "::error::只能從 main 發版"
             exit 1
           fi
-          version=$(bash scripts/next-version.sh "$BUMP")
+          VERSION=$(bash scripts/next-version.sh "$BUMP")
+          flags=()
+          if [[ "$DRY_RUN" == true ]]; then flags+=(--dry-run); fi
+          node scripts/skill-release.mjs --version "$VERSION" "${flags[@]}"
+          version=$VERSION
           gate=$(bash scripts/release-gate.sh)
           { echo "version=$version"; echo "$gate"; } >> "$GITHUB_OUTPUT"
           echo "v$version from $GITHUB_SHA, checks: ${gate//$'\n'/, }" >> "$GITHUB_STEP_SUMMARY"
@@ -84,6 +92,8 @@ jobs:
 
   package:
     needs: plan
+    outputs:
+      sha256: ${{ steps.pack.outputs.sha256 }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -98,12 +108,14 @@ jobs:
       - run: pnpm install --frozen-lockfile # prepare 會一併 build
       - run: pnpm --dir web install --frozen-lockfile
       - run: pnpm --dir web build
-      - run: pnpm run check:pack
-      - run: npm pack --ignore-scripts
+      - id: pack
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: bash scripts/pack-release.sh
       - uses: actions/upload-artifact@v7
         with:
           name: package
-          path: agent-lyceum-*.tgz
+          path: ${{ steps.pack.outputs.tarball }}
           if-no-files-found: error
           overwrite: true # 「Re-run all jobs」時同名檔案已存在
 
@@ -135,6 +147,7 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.plan.outputs.version }}
+          SHA256: ${{ needs.package.outputs.sha256 }}
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'

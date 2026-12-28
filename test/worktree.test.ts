@@ -313,7 +313,7 @@ describe("prepareAgentWorkspace", () => {
     const ref = snapshotBase(p, "run-1", 1);
     const fe = prepareAgentWorkspace(p, "run-1", "fe-member", ref);
     const qa = prepareAgentWorkspace(p, "run-1", "qa-member", ref);
-    expect(fe.dir).toBe(path.join(p.paths.root, "worktrees", "run-1", "fe-member"));
+    expect(fe.dir).toBe(path.join(p.home, "worktrees", p.name, "run-1", "fe-member"));
     expect(fs.readFileSync(path.join(fe.dir, "src/web/a.txt"), "utf8")).toBe("lead edit\n");
     expect(fe.branch).toBe("agent-lyceum/run-1/fe-member");
     expect(fs.existsSync(fe.gitDir)).toBe(true);
@@ -355,7 +355,8 @@ describe("prepareAgentWorkspace", () => {
   it("works when the project dir is a subfolder of the repo", () => {
     env = makeEnv();
     initGitRepo(env.repo, { "app/src/x.txt": "x\n", "other/y.txt": "y\n" });
-    env.editProjectYaml((t) => t.replace(/^dir: .*$/m, `dir: ${path.join(env.repo, "app")}`));
+    const registration = path.join(env.project().paths.root, "registration.json");
+    fs.writeFileSync(registration, JSON.stringify({...JSON.parse(fs.readFileSync(registration,"utf8")), dir:path.join(env.repo,"app")}));
     const p = env.project();
     const ws = prepareAgentWorkspace(p, "run-1", "fe-member", snapshotBase(p, "run-1", 1));
     expect(ws.dir).toBe(path.join(ws.root, "app"));
@@ -442,6 +443,33 @@ describe("concurrent runs: base and lead workspace", () => {
     expect(fs.readFileSync(path.join(lead.dir, "src/web/feature.txt"), "utf8")).toBe("built\n");
     expect(fs.existsSync(path.join(env.repo, "src/web/feature.txt"))).toBe(false);
     expect(git(env.repo, "status", "--porcelain")).toBe("");
+  });
+
+  it("blocks scratch already in the index without removing it", () => {
+    const p = concurrentRepo();
+    const lead = prepareAgentWorkspace(p, "run-1", "lead", snapshotHead(p, "run-1"));
+    const file = "nested/.lyceum-tmp-Xz1234/cache";
+    write(path.join(lead.root, file), "private");
+    git(lead.root, "add", file);
+    expect(() => commitWorkspace(lead, "msg")).toThrow(/runtime temporary directory/);
+    expect(git(lead.root, "diff", "--cached", "--name-only")).toBe(file);
+    expect(git(lead.root, "rev-parse", "HEAD")).toBe(lead.base);
+  });
+
+  it("retains interrupted runtime scratch without staging or delivering it", () => {
+    const p = concurrentRepo();
+    const lead = prepareAgentWorkspace(p, "run-1", "lead", snapshotHead(p, "run-1"));
+    const patch = path.join(env.root, "lead.patch");
+    const dir = lead.dir;
+    const before = git(dir, "rev-parse", "HEAD");
+    const temp = fs.mkdtempSync(path.join(dir, ".lyceum-tmp-"));
+    write(path.join(temp, "cache"), "private");
+    write(path.join(dir, "receipt.txt"), "received");
+    expect(() => finishLeadBranch(lead, "msg", patch)).toThrow(/runtime temporary directory/);
+    expect(git(dir, "rev-parse", "HEAD")).toBe(before);
+    expect(git(dir, "diff", "--cached", "--name-only")).toBe("");
+    expect(fs.readFileSync(path.join(temp, "cache"), "utf8")).toBe("private");
+    expect(fs.existsSync(patch)).toBe(false);
   });
 
   it("commits the lead's work on its branch and writes a patch; a run with no changes commits nothing", () => {
@@ -832,6 +860,20 @@ describe("finishCheckoutBranch", () => {
     };
     return { run, calls };
   };
+
+  it("retains interrupted runtime scratch without staging or delivering it", () => {
+    const { sha, patch } = setup();
+    const dir = env.repo;
+    const before = git(dir, "rev-parse", "HEAD");
+    const temp = fs.mkdtempSync(path.join(dir, ".lyceum-tmp-"));
+    write(path.join(temp, "cache"), "private");
+    write(path.join(dir, "receipt.txt"), "received");
+    expect(() => finishCheckoutBranch(env.repo, BRANCH, sha, "m", patch)).toThrow(/runtime temporary directory/);
+    expect(git(dir, "rev-parse", "HEAD")).toBe(before);
+    expect(git(dir, "diff", "--cached", "--name-only")).toBe("");
+    expect(fs.readFileSync(path.join(temp, "cache"), "utf8")).toBe("private");
+    expect(fs.existsSync(patch)).toBe(false);
+  });
 
   it("HEAD on the task branch with an uncommitted file: one commit on the branch, main is unchanged, the patch holds the file", () => {
     const { sha, patch } = setup();

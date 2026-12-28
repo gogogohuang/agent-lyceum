@@ -24,7 +24,7 @@ const fake = path.join(here, "fixtures", "runtime", "fake-claude.mjs");
 let env: TestEnv;
 afterEach(() => env?.cleanup());
 
-const yamlFile = () => path.join(env.home, "projects", "demo", "project.yaml");
+const yamlFile = () => path.join(env.config, "projects", "demo", "project.yaml");
 const limitProject = (n: number) => env.editProjectYaml((t) => t.replace("max_rounds: 0 ", `max_rounds: ${n} `));
 
 const TASK = (n: number) => `Part ${n}\n\n## Goal\nx\n\n## Acceptance criteria\n- \`npm test\`\n\n## Scope\nNone\n\n## Upstream\nNone\n`;

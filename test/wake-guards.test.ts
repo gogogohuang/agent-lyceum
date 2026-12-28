@@ -215,7 +215,7 @@ console.log(JSON.stringify({
     encoding: "utf8",
     timeout: 15_000, // only a read that blocks gets here; a slow macOS runner needs more than 4 s
     killSignal: "SIGKILL",
-    env: { ...process.env, AGENT_LYCEUM_HOME: env.home },
+    env: { ...process.env, AGENT_LYCEUM_DATA_HOME: env.home },
   });
   let out: Record<string, unknown> = {};
   if (r.status === 0 && r.stdout.trim()) {

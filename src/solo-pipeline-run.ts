@@ -1,3 +1,4 @@
+import { quotaReviewAction } from "./review-quota.js";
 import { realpathSync } from "node:fs";
 import { readSnapshot } from "./solo-evidence-finalize.js";
 import { reportReview } from "./solo-evidence-proof.js";
@@ -50,7 +51,26 @@ export async function runPipelineReview(d: PipelineRunDeps): Promise<LoopResult>
     const snapshot = readSnapshot(realpathSync(d.runDir), marker);
     return { snapshot, id: marker.snapshotId };
   }
-  let result = await driveReviewLoop({
+  const action = quotaReviewAction(loadRunState(d.runDir), d.runDir);
+  const currentEntries = () => {
+    const state = loadRunState(d.runDir);
+    const ledger = readLedger(ledgerPath(d.home, d.project));
+    if (ledger.corrupt) throw new Error("Cannot resume review with a corrupt ledger");
+    return deliveryEntries(checkedLedger(d.runDir, state, ledger), d.implRunId, state.deliveries?.at(-1));
+  };
+  if (action === "retry" && currentEntries().length) throw new Error("Review already recorded. Refusing a duplicate call.");
+  function recordedPass() {
+    const rows = currentEntries();
+    const entry = rows[0];
+    if (rows.length !== 1 || !entry || entry.verdict !== "pass" || entry.head !== loadRunState(d.runDir).result_branch?.head ||
+        !readStoredReply(d.runDir, entry)) throw new Error("Cannot reconcile without a single matching first approval and reply");
+    return entry.review_id;
+  }
+  // Reconciliation has no path to submit or followup. The live gate below
+  // still checks the exact review, delivery, test evidence and project policy.
+  let result: LoopResult = action === "reconcile"
+    ? { review: "pass", rounds: 1, needsHumanReview: false }
+    : await driveReviewLoop({
     implRunId: d.implRunId,
     maxRounds: Math.min(2, d.maxRounds),
     readHead: () => loadRunState(d.runDir).result_branch?.head,
@@ -95,7 +115,9 @@ export async function runPipelineReview(d: PipelineRunDeps): Promise<LoopResult>
   });
   const state = loadRunState(d.runDir);
   if (state.solo_agent && result.review === "pass") {
-    const gate = gateWithFacts(collectFacts(d));
+    const id = action && quotaReviewAction(state, d.runDir) === "reconcile" ? recordedPass() : undefined;
+    if (action === "reconcile" && !id) throw new Error("Review recovery evidence changed");
+    const gate = gateWithFacts(collectFacts(d, id));
     if (!gate.ok) result = { ...result, review: "skipped", needsHumanReview: true, reason: `${gate.reason}: ${gate.detail}` };
   }
   if (state.verify_done && state.result_branch) {

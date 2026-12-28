@@ -31,7 +31,7 @@ A lead's `done` mail must carry `outcome: completed|partial|blocked|failed` in i
 - After a member finishes, its work stays on its branch `agent-lyceum/<run-id>/<agent>`; if two agents change the same file, the later one's change is refused, its branch is kept and the lead is told.
 - A worktree isolates files only. It cannot isolate side effects on external services, databases or the network.
 - How the old settings were removed and replaced: see "Zero-config concurrency" below.
-- While a run with worktrees exists, agent-lyceum adds git bookkeeping inside your repository (`refs/agent-lyceum/...`, `agent-lyceum/...` branches, worktree entries). `agent-lyceum clear` removes them.
+- While a run with worktrees exists, agent-lyceum adds git bookkeeping inside your repository (`refs/agent-lyceum/...`, `agent-lyceum/...` branches, worktree entries). `clear` removes them.
 
 ### Zero-config concurrency
 
@@ -68,7 +68,7 @@ Mail handling is **at least once**. After a crash or Ctrl-C, mail that was route
 
 ### A real-CLI check
 
-The test suite uses scripted stand-ins for `claude`. To check against the real CLIs, run `agent-lyceum doctor` (free). A full end-to-end trial with a tiny task spends tokens and is deliberately manual.
+The test suite uses scripted stand-ins for `claude`. To check against the real CLIs, use the internal `doctor` check. A full end-to-end trial with a tiny task spends tokens and is deliberately manual.
 
 ---
 
@@ -101,7 +101,7 @@ lead 的 `done` 信 frontmatter 必須有 `outcome: completed|partial|blocked|fa
 - 成員完成後，成果留在它的 branch `agent-lyceum/<run-id>/<agent>`；若兩個 agent 改了同一個檔案，後到者的變更會被拒絕、它的 branch 保留，並通知 lead。
 - worktree 只隔離檔案，無法隔離對外部服務、資料庫或網路的副作用。
 - 設定的移除與替代方式見下方「零設定並行」。
-- 有 worktree 的 run 存在期間，agent-lyceum 會在你的 repository 內加入 git 管理資料（`refs/agent-lyceum/...`、`agent-lyceum/...` branch、worktree 登記），`agent-lyceum clear` 會移除。
+- 有 worktree 的 run 存在期間，agent-lyceum 會在你的 repository 內加入 git 管理資料（`refs/agent-lyceum/...`、`agent-lyceum/...` branch、worktree 登記），`clear` 會移除。
 
 ### 零設定並行
 
@@ -138,4 +138,4 @@ lead 的 `done` 信 frontmatter 必須有 `outcome: completed|partial|blocked|fa
 
 ### 對真實 CLI 的檢查
 
-測試套件使用腳本化的 `claude` 替身。要對真實 CLI 檢查，請執行 `agent-lyceum doctor`（免費）。用很小的任務做完整的端到端試跑會花 token，刻意保留為手動。
+測試套件使用腳本化的 `claude` 替身。要對真實 CLI 檢查，請使用內部的 `doctor` 檢查。用很小的任務做完整的端到端試跑會花 token，刻意保留為手動。

@@ -36,10 +36,10 @@ afterEach(() => {
 function setup() {
   const project = env.project();
   const agent = project.agents["fe-member"]!;
-  agent.memory.project = path.join(project.paths.agentsDir, "fe-member", "memory");
+  agent.memory.project = path.join(project.paths.root, "memory", "fe-member");
   const files = {
     own: path.join(agent.memory.project, "lint.md"),
-    other: path.join(project.paths.agentsDir, "qa-member", "memory", "secret.md"),
+    other: path.join(project.paths.root, "memory", "qa-member", "secret.md"),
     domain: path.join(env.home, "domains", "billing", "refunds.md"),
     unsubscribed: path.join(env.home, "domains", "payroll", "pay.md"),
     skill: path.join(project.paths.skillsDir, "audit", "SKILL.md"),
@@ -72,6 +72,40 @@ const states = (r: Lookups) => r.events.map((e) => e.state);
 const cat = (f: string, output = fs.readFileSync(f, "utf8")) => codexLine("item.completed", `/bin/zsh -lc 'cat ${f}'`, output);
 
 describe("codex", () => {
+  it("does not transfer skill access through links or extend portable access to references", () => {
+    const { project, agent, files } = setup();
+    const dir = project.paths.skillsDir;
+    const ref = path.join(dir, "audit", "references", "guide.md");
+    const denied = path.join(dir, "hidden", "guide.md");
+    const alias = path.join(dir, "audit", "guide.md");
+    const linked = path.join(dir, "hidden", "references");
+    write(ref, "guide");
+    write(denied, "private");
+    fs.symlinkSync(files.skill, alias);
+    fs.symlinkSync(path.dirname(ref), linked, "dir");
+    const classify = (portableNames?: string[]) => lookupClassifier({
+      project, agent, extra: [], skillRoots: [{ dir, scope: "global", portableNames }],
+    });
+    const local = classify();
+    expect(local(ref)).toMatchObject({ authorized: true });
+    expect(local(denied)).toMatchObject({ authorized: false });
+    expect(local(path.join(linked, "guide.md"))).toMatchObject({ authorized: false });
+    const portable = classify(["audit"]);
+    expect(portable(files.skill)).toMatchObject({ authorized: true });
+    expect(portable(ref)).toMatchObject({ authorized: false });
+    expect(portable(alias)).toMatchObject({ authorized: false });
+  });
+  it("checks the shadowed copy's own policy for later reference reads", () => {
+    const { project, agent } = setup();
+    const dir = path.join(env.root, "shared-skills");
+    const ref = path.join(dir, "audit", "guide.md");
+    write(path.join(dir, "audit", "SKILL.md"), "---\nlyceum: {projects: [elsewhere]}\n---\nprivate");
+    write(ref, "private");
+    const classify = lookupClassifier({ project, agent, extra: [], skillRoots: [
+      { dir: project.paths.skillsDir, scope: "project" }, { dir, scope: "global" },
+    ] });
+    expect(classify(ref)).toMatchObject({ authorized: false });
+  });
   it("names the source, version and scope of a file it read whole, and whether it may", () => {
     const s = setup();
     const r = codex(s, Object.values(s.files).map((f) => cat(f)));
@@ -80,7 +114,7 @@ describe("codex", () => {
     const full = (id: string, kind: string, scope: string, text: string, authorized: boolean) => ({ id, kind, scope, version: sha256Of(text), returned: "full", authorized });
     expect(read(r)).toEqual([
       full("memret:project:lint.md", "memory", "project", "own text", true),
-      expect.objectContaining({ id: expect.stringMatching(/^home:.*qa-member\/memory\/secret\.md$/), authorized: false, returned: "full" }),
+      expect.objectContaining({ id: expect.stringMatching(/^home:.*memory\/qa-member\/secret\.md$/), authorized: false, returned: "full" }),
       full("domain:billing:refunds", "memory", "domain", "domain text", true),
       full("domain:payroll:pay", "memory", "domain", "unsubscribed text", false),
       full("skill:audit", "skill", "project", "skill text", true),
@@ -200,6 +234,21 @@ describe("through a run", () => {
   it("records that the sources could not be collected instead of a pass", async () => {
     failing.on = true;
     const { row } = await run((i) => { buildClaudeInvocation(i); });
-    expect(row).toMatchObject({ verdict: "unknown", incomplete: "the sources could not be collected: collection broke", sources: [] });
+    expect(row).toMatchObject({ verdict: "unknown", incomplete: "the sources could not be collected: collection broke",
+      sources: [{ id: "handoff:recovery", kind: "handoff", required: true, sent: "full" }] });
   });
+});
+
+it("AC36 never opens a denied reference to check a failed command", () => {
+  const file = path.join(setup().project.paths.skillsDir, "hidden", "guide.md");
+  write(file, "private fixture");
+  const observer = lookupObserver(() => ({ id: "skill:hidden:guide.md", kind: "skill", scope: "project", authorized: false }));
+  const open = vi.spyOn(fs, "openSync");
+  try {
+    observer.observe({ type: "completed", id: "lookup", tool: "command_execution", command: "cat " + file, output: "", exit: 1 });
+    expect(open.mock.calls.some(([p]) => p === file)).toBe(false);
+    expect(observer.result().events[0]?.sources).toMatchObject([{ authorized: false, returned: "unknown", version: null }]);
+  } finally {
+    open.mockRestore();
+  }
 });

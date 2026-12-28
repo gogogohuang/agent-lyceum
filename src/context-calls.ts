@@ -1,3 +1,4 @@
+import {assessSkills, expectation} from "./skill-assessment.js";
 /**
  * One record per model call: which context sources were selected, and which of them the final request carried (#290 P1).
  *
@@ -96,7 +97,22 @@ export const lookupsSchema = z.strictObject({
   })),
 });
 export type Lookups = z.infer<typeof lookupsSchema>;
+const assessment = z.array(z.object({
+    mode:z.string(),basis:z.string(),ids:z.array(z.string()),actual:z.string(),result:z.enum(["unknown","missed","wrong_load","allowed","satisfied"]),
+    evidence:z.array(z.object({id:z.string(),scope:z.string().optional(),version:digest}))
+  }));
 const callRow = z.object({
+  /** Whole automatic skill blocks in observed order, including repeats. Absent when unknown. */
+  skill_renders: z.array(digest.unwrap()).optional(),
+  skill_plan: z.array(z.strictObject({
+    id: z.string(),
+    scope: z.string().optional(),
+    version: digest,
+    rendered_sha256: digest,
+  })).optional(),
+  skill_expectation:expectation.optional(),
+  skill_assessment: assessment.optional(),
+  skill_tasks: z.array(z.object({plan: expectation, assessment, closed: z.boolean(), through: z.number().int().nonnegative()})).optional(),
   schema_version: z.literal(1),
   /** What the model was called for. Records from before this field are all wakes. */
   purpose: z.enum(["wake", "classify", "review", "call"]).default("wake"),
@@ -188,7 +204,8 @@ export function noteVersion(e: { path: string; excerpt: string; excerptTruncated
   return e.excerptTruncated ? wholeVersion(e.path) : sha256Of(e.excerpt);
 }
 
-export function skillVersion(s: { file: string; text: string; truncated: boolean }): string | null {
+export function skillVersion(s: { file: string; text: string; truncated: boolean; metadataOnly?: boolean }): string | null {
+  if (s.metadataOnly) return null;
   return s.truncated ? wholeVersion(s.file) : sha256Of(s.text.trim());
 }
 
@@ -277,19 +294,85 @@ export function appendContextCall(runDir: string, row: ContextCall): void {
   appendJsonLine(path.join(runDir, CONTEXT_CALLS_FILE), diagnosticData(row));
 }
 
+// A successful process alone is not a completed dispatch. Keep the original
+// call append-only and join its receipt only after the scheduler consumes it.
+function receiptKey(row: ContextCall) {
+  // Keep historical keys readable. A new phase receipt cannot close a
+  // substituted decision on the same request.
+  const proofs = row.skill_tasks?.flatMap(t => t.plan.semantic ? [t.plan.semantic.proof] : []) ?? [];
+  return sha256Of(JSON.stringify([row.call, row.agent, row.runtime, row.request_sha256, row.at, ...proofs]));
+}
+export function closeIntentCall(dir:string,row:ContextCall) {
+  appendJsonLine(path.join(dir,"intent-boundaries.jsonl"),receiptKey(row));
+}
+
+export function assessIntentTasks(row:ContextCall,plans:NonNullable<ContextCall["skill_expectation"]>[],closed:boolean){
+  const through=row.runtime_lookups.events.reduce((n,e)=>Math.max(n,e.started??0,e.completed??0),0);
+  row.skill_tasks=plans.map(plan=>{
+    const assessment=assessSkills(row,plan,{closed,through});
+    if(!closed)for(const finding of assessment)if(finding.result!=="wrong_load")finding.result="unknown";
+    return {plan,closed,through,assessment};
+  });
+  // Single-task calls retain the existing read-only query shape. Never flatten
+  // unrelated task plans into one grant or create synthetic calls.
+  if(row.skill_tasks.length===1){
+    row.skill_expectation=row.skill_tasks[0]!.plan;
+    row.skill_assessment=row.skill_tasks[0]!.assessment;
+  }else{
+    delete row.skill_expectation;
+    delete row.skill_assessment;
+  }
+}
+
 /** The records of a run, oldest first. `unreadable` counts lines that are not a record; a missing file is an empty list. */
 export function readContextCalls(runDir: string): { rows: ContextCall[]; unreadable: number } {
   const read = readRegularFileCappedNoFollow(path.join(runDir, CONTEXT_CALLS_FILE), MAX_BYTES);
   if (!read.ok) return { rows: [], unreadable: read.reason === "open_error:ENOENT" ? 0 : 1 };
+  const receipts=readRegularFileCappedNoFollow(path.join(runDir,"intent-boundaries.jsonl"),MAX_BYTES);
+  const closed=new Set(receipts.ok&&!receipts.truncated?receipts.buf.toString("utf8").split("\n"):[]);
   const rows: ContextCall[] = [];
   let unreadable = read.truncated ? 1 : 0;
   for (const line of read.buf.toString("utf8").split("\n")) {
     if (!line.trim()) continue;
     try {
-      rows.push(callRow.parse(JSON.parse(line)));
+      const row=callRow.parse(JSON.parse(line));
+      if(row.skill_tasks) assessIntentTasks(row,row.skill_tasks.map(t=>t.plan),closed.has(JSON.stringify(receiptKey(row))));
+      rows.push(row);
     } catch {
       unreadable++;
     }
   }
   return { rows, unreadable };
+}
+
+// Query projection only. Count a phase once across retries, retain every distinct
+// call as evidence, and keep a fallback on its own runtime. A replay with
+// conflicting observations cannot supply a definitive result.
+export function groupIntentTasks(runId: string, rows: readonly ContextCall[]) {
+  type Task = NonNullable<ContextCall["skill_tasks"]>[number];
+  type Binding = NonNullable<Task["plan"]["intent"]> | NonNullable<NonNullable<Task["plan"]["semantic"]>["binding"]>;
+  const groups = new Map<string, { intent: Binding; calls: Map<string, Task>; conflict: boolean }>();
+  let unknown = 0;
+  for (const row of rows) {
+    for (const task of row.skill_tasks ?? []) {
+      const intent = task.plan.intent ?? task.plan.semantic?.binding;
+      if (!intent || intent.runId !== runId || intent.runtime !== row.runtime || intent.instanceId !== row.agent) {
+        unknown++;
+        continue;
+      }
+      const key = JSON.stringify([runId, intent.taskId, intent.instanceId, intent.unitId, intent.phase,
+        intent.revision, task.plan.semantic?.lifecycle ? task.plan.semantic.proof : "fingerprint" in intent ? intent.fingerprint : intent.digest, intent.runtime, intent.cutoff]);
+      const group = groups.get(key) ?? { intent, calls: new Map<string, Task>(), conflict: false };
+      const previous = group.calls.get(row.call);
+      if (!previous) group.calls.set(row.call, task);
+      else if (JSON.stringify(previous) !== JSON.stringify(task)) group.conflict = true;
+      groups.set(key, group);
+    }
+  }
+  return {
+    unknown,
+    tasks: [...groups.values()].map(({intent, calls, conflict}) => ({
+      intent, conflict, calls: [...calls].map(([call, task]) => ({ call, ...task })),
+    })),
+  };
 }

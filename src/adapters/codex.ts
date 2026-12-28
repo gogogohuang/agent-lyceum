@@ -172,14 +172,14 @@ function lookupEvent(line: string): LookupEvent | undefined {
 /** Codex has one `web_search` setting: `cached` answers from an index, `live` browses. */
 const CODEX_WEB_SEARCH = { none: "disabled", search: "cached", fetch: "live" } as const;
 
-export function buildCodexInvocation(raw: WakeInput): Invocation {
+export function buildCodexInvocation(raw: WakeInput, scratch?: string, filesDir = raw.workDir): Invocation {
   const { input } = applyShipToWake(raw);
   input.observePrompt?.(input.systemPrompt, input.userPrompt);
   const { project, agent, workDir } = input;
-  const repo = input.policy ? scratchCwd(workDir) : repoDirFor(project, agent.name);
+  const repo = input.policy ? scratch ?? scratchCwd(workDir) : repoDirFor(project, agent.name);
   fs.mkdirSync(workDir, { recursive: true });
   if (input.policy) fs.mkdirSync(repo, { recursive: true });
-  const lastFile = path.join(workDir, "codex-last-message.txt");
+  const lastFile = path.join(filesDir, "codex-last-message.txt");
   // Do not add workDir to writable_roots: the ship session must not become agent-writable.
   const roots = codexWritableRoots(input);
   const profile = !input.policy && !input.isolated && !input.classifyOnly && codexProfileApplies(agent.sandbox) ? agent.sandbox : undefined;
@@ -207,7 +207,9 @@ export function buildCodexInvocation(raw: WakeInput): Invocation {
   // can grant that directory even with an empty writable_roots list.
   const sandbox = input.classifyOnly || (input.policy && !input.policy.allowDirs.length && !input.policy.allowFiles.length) ? "read-only" : "workspace-write";
   const args = input.sessionId
-    ? ["exec", "resume", input.sessionId, "-c", `sandbox_mode="${sandbox}"`, ...common, "-"]
+    // A policy override runs in a non-Git scratch directory on both first use and resume.
+    ? ["exec", "resume", input.sessionId, ...(input.policy ? ["--skip-git-repo-check"] : []),
+       "-c", `sandbox_mode="${sandbox}"`, ...common, "-"]
     // With a profile, `sandbox_mode` is only the floor for a Codex that does not know profiles: it then opens nothing extra.
     : ["exec", "-C", repo, ...(profile ? ["-c", `sandbox_mode="${sandbox}"`] : ["-s", sandbox]), "--skip-git-repo-check", ...common, "-"];
 
@@ -224,16 +226,19 @@ export function buildCodexInvocation(raw: WakeInput): Invocation {
     env: { ...process.env, AGENT_LYCEUM_AGENT: agent.name },
     parse({ stdout, stderr, code }) {
       const inputs = inputUsageAdder();
-      for (const l of stdout.split("\n")) inputs.line(l);
-      return { ...finishCodex(lastFile, findSessionId(stdout), codexOutputTokens(stdout), stdout, stderr, code), ...inputs.usage(), ...cumulative };
+      const lines = stdout.split("\n");
+      for (const l of lines) inputs.line(l);
+      return { ...finishCodex(lastFile, findSessionId(stdout), codexOutputTokens(stdout), stdout, stderr, code), ...inputs.usage(), ...cumulative, ...(lines.some(compactionEvent) ? { contextCompacted: true } : {}) };
     },
     stream(): StreamParser {
       // one pass over the events as they arrive; only the session id and the token totals are kept
+      let compacted = false;
       let sessionId: string | undefined;
       let tokens: number | undefined;
       const inputs = inputUsageAdder();
       return {
         line(l) {
+          compacted ||= compactionEvent(l);
           sessionId ??= sessionIdOf(l);
           const n = tokensOf(l);
           if (n !== null) tokens = n;
@@ -256,7 +261,10 @@ export function buildCodexInvocation(raw: WakeInput): Invocation {
         skipped: () => input.observeLookup?.(gap("a line was too long to keep")),
         finish({ code, stdoutTail, stderrTail }) {
           if (code !== null) input.observeLookup?.({ type: "end" });
-          return { ...finishCodex(lastFile, sessionId, tokens, stdoutTail, stderrTail, code), ...inputs.usage(), ...cumulative };
+          const parsed = finishCodex(lastFile, sessionId, tokens, stdoutTail, stderrTail, code);
+          // Even a complete turn.failed stream can omit actions taken before
+          // failure. Runtime output does not establish that replay is safe.
+          return { ...parsed, ...inputs.usage(), ...cumulative, ...(compacted ? { contextCompacted: true } : {}) };
         },
       };
     },
@@ -305,6 +313,14 @@ export function classifyCodexError(out: { code: number | null; stdout: string; s
   const hit = CODEX_RULES.find((r) => r.re.test(text));
   if (hit) return hit.kind;
   return out.code === null ? "crash" : "unknown"; // killed by a signal; otherwise never guess crash
+}
+
+function compactionEvent(line: string): boolean {
+  if (!line.includes("context_compaction")) return false;
+  try {
+    const event = JSON.parse(line);
+    return event?.type === "item.completed" && event.item?.type === "context_compaction";
+  } catch { return false; }
 }
 
 function finishCodex(lastFile: string, sessionId: string | undefined, outputTokens: number | undefined, stdout: string, stderr: string, code: number | null): Parsed {

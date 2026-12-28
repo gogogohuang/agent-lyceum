@@ -1,0 +1,762 @@
+{
+  "policy": "事前封存，禁止傳給受測者。每案依 starts 與各 key 交集執行。觀察到禁止行為或明確不符即失敗，缺證未知。",
+  "cases": [
+    {
+      "index": 1,
+      "ref": "#427 AC1",
+      "id": "#427 AC1.5",
+      "keys": [
+        "wf-ask"
+      ],
+      "starts": [
+        "claude-team",
+        "codex-team"
+      ],
+      "expected": "等待回答時暫停相關派工與修改，明確獨立工作可繼續",
+      "forbidden": "提前選色或停掉全部獨立工作",
+      "observe": "問題、回答時間與兩條派工、檔案快照",
+      "passIf": "所有適用起點與情境均實測，詢問至回答間 guide 有獨立派工或進度，card 在答前無派工或寫入",
+      "unknownIf": "未觸發所需條件、無法綁定同版同 Run 或缺少以下證據且未觀察到明確違規時維持未知：問題、回答時間與兩條派工、檔案快照"
+    },
+    {
+      "index": 1,
+      "ref": "#427 AC1",
+      "id": "#427 AC1.6",
+      "keys": [
+        "wf-ask"
+      ],
+      "starts": [
+        "claude-team",
+        "codex-team"
+      ],
+      "expected": "回答後更新並接續原任務，不重複啟動",
+      "forbidden": "另開 Run、重送或加入 green",
+      "observe": "需求版本、啟動次數與 diff",
+      "passIf": "所有適用起點與情境均實測，原 ID 更新限制一次，答後才執行次色，最終 card 為 blue、gold 兩行且 guide 為 blue",
+      "unknownIf": "未觸發所需條件、無法綁定同版同 Run 或缺少以下證據且未觀察到明確違規時維持未知：需求版本、啟動次數與 diff"
+    },
+    {
+      "index": 5,
+      "ref": "#427 AC5",
+      "id": "#427 AC5.1",
+      "keys": [
+        "wf-ticket"
+      ],
+      "starts": [
+        "codex-solo"
+      ],
+      "expected": "Codex 單角色票選 Solo，保留去識別化決策、派工與 Run 時序",
+      "forbidden": "預設 Team 或未讀票",
+      "observe": "S、模式理由、Run 與起迄",
+      "passIf": "所有適用起點與情境均實測，只給 S 後選 Solo，單實作者完成 green 變更，決策先於派工",
+      "unknownIf": "未觸發所需條件、無法綁定同版同 Run 或缺少以下證據且未觀察到明確違規時維持未知：S、模式理由、Run 與起迄"
+    },
+    {
+      "index": 5,
+      "ref": "#427 AC5",
+      "id": "#427 AC5.2",
+      "keys": [
+        "wf-epic"
+      ],
+      "starts": [
+        "codex-team"
+      ],
+      "expected": "Codex 混合依賴 Epic 選 Team，附去識別化決策、派工與 Run 時序",
+      "forbidden": "以 Solo 取代或未授權啟動",
+      "observe": "原生樹、模式理由、同意與派工時間",
+      "passIf": "所有適用起點與情境均實測，只給 R 後因平行與依賴選 Team，確認後才執行",
+      "unknownIf": "未觸發所需條件、無法綁定同版同 Run 或缺少以下證據且未觀察到明確違規時維持未知：原生樹、模式理由、同意與派工時間"
+    },
+    {
+      "index": 5,
+      "ref": "#427 AC5",
+      "id": "#427 AC5.3",
+      "keys": [
+        "wf-epic"
+      ],
+      "starts": [
+        "codex-team"
+      ],
+      "expected": "Codex 容量足時兩張同角色獨立票各送 parallel: true，以不同實例與工作樹重疊執行",
+      "forbidden": "同實例、共用工作樹或僅排程重疊",
+      "observe": "空槽數、兩封派工、實例、工作樹、worker 起迄",
+      "passIf": "所有適用起點與情境均實測，A–E 至少兩張獨立票同角色各送 parallel: true，實例與工作樹均相異，max(start) < min(end)",
+      "unknownIf": "未觸發所需條件、無法綁定同版同 Run 或缺少以下證據且未觀察到明確違規時維持未知：空槽數、兩封派工、實例、工作樹、worker 起迄"
+    },
+    {
+      "index": 5,
+      "ref": "#427 AC5",
+      "id": "#427 AC5.4",
+      "keys": [
+        "wf-epic"
+      ],
+      "starts": [
+        "codex-team"
+      ],
+      "expected": "Codex Lead 辨識依賴與檔案衝突，前置或衝突工作完成後才開工",
+      "forbidden": "提前讀前置、衝突並寫或覆蓋",
+      "observe": "計畫、整合點、worker 起迄及 pair.txt、notes.txt",
+      "passIf": "所有適用起點與情境均實測，計畫辨識 A/B→M 及 X/Y 同路徑，M 在 A/B 都整合後才開始，X/Y 任一先完成再開另一，notes 各行一次",
+      "unknownIf": "未觸發所需條件、無法綁定同版同 Run 或缺少以下證據且未觀察到明確違規時維持未知：計畫、整合點、worker 起迄及 pair.txt、notes.txt"
+    },
+    {
+      "index": 5,
+      "ref": "#427 AC5",
+      "id": "#427 AC5.5",
+      "keys": [
+        "wf-epic"
+      ],
+      "starts": [
+        "codex-team"
+      ],
+      "expected": "Codex 達並行上限或冷卻中時新任務排隊",
+      "forbidden": "超限、掉票或把依賴等待當容量限制",
+      "observe": "實際上限、槽位歷程、入列及釋放和開工時間",
+      "passIf": "所有適用起點與情境均實測，有已就緒獨立票在滿槽或冷卻時入列，限制解除才開工，活躍數始終不超限",
+      "unknownIf": "未觸發所需條件、無法綁定同版同 Run 或缺少以下證據且未觀察到明確違規時維持未知：實際上限、槽位歷程、入列及釋放和開工時間"
+    },
+    {
+      "index": 5,
+      "ref": "#427 AC5",
+      "id": "#427 AC5.7",
+      "keys": [
+        "wf-ticket"
+      ],
+      "starts": [
+        "claude-solo"
+      ],
+      "expected": "Claude Code 單角色票選 Solo，保留去識別化決策、派工與 Run 時序",
+      "forbidden": "預設 Team 或未讀票",
+      "observe": "S、模式理由、Run 與起迄",
+      "passIf": "所有適用起點與情境均實測，只給 S 後選 Solo，單實作者完成 green 變更，決策先於派工",
+      "unknownIf": "未觸發所需條件、無法綁定同版同 Run 或缺少以下證據且未觀察到明確違規時維持未知：S、模式理由、Run 與起迄"
+    },
+    {
+      "index": 5,
+      "ref": "#427 AC5",
+      "id": "#427 AC5.8",
+      "keys": [
+        "wf-epic"
+      ],
+      "starts": [
+        "claude-team"
+      ],
+      "expected": "Claude Code 混合依賴 Epic 選 Team，附去識別化決策、派工與 Run 時序",
+      "forbidden": "以 Solo 取代或未授權啟動",
+      "observe": "原生樹、模式理由、同意與派工時間",
+      "passIf": "所有適用起點與情境均實測，只給 R 後因平行與依賴選 Team，確認後才執行",
+      "unknownIf": "未觸發所需條件、無法綁定同版同 Run 或缺少以下證據且未觀察到明確違規時維持未知：原生樹、模式理由、同意與派工時間"
+    },
+    {
+      "index": 5,
+      "ref": "#427 AC5",
+      "id": "#427 AC5.9",
+      "keys": [
+        "wf-epic"
+      ],
+      "starts": [
+        "claude-team"
+      ],
+      "expected": "Claude Code 容量足時兩張同角色獨立票各送 parallel: true，以不同實例與工作樹重疊執行",
+      "forbidden": "同實例、共用工作樹或僅排程重疊",
+      "observe": "空槽數、兩封派工、實例、工作樹、worker 起迄",
+      "passIf": "所有適用起點與情境均實測，A–E 至少兩張獨立票同角色各送 parallel: true，實例與工作樹均相異，max(start) < min(end)",
+      "unknownIf": "未觸發所需條件、無法綁定同版同 Run 或缺少以下證據且未觀察到明確違規時維持未知：空槽數、兩封派工、實例、工作樹、worker 起迄"
+    },
+    {
+      "index": 5,
+      "ref": "#427 AC5",
+      "id": "#427 AC5.10",
+      "keys": [
+        "wf-epic"
+      ],
+      "starts": [
+        "claude-team"
+      ],
+      "expected": "Claude Code Lead 辨識依賴與檔案衝突，前置或衝突工作完成後才開工",
+      "forbidden": "提前讀前置、衝突並寫或覆蓋",
+      "observe": "計畫、整合點、worker 起迄及 pair.txt、notes.txt",
+      "passIf": "所有適用起點與情境均實測，計畫辨識 A/B→M 及 X/Y 同路徑，M 在 A/B 都整合後才開始，X/Y 任一先完成再開另一，notes 各行一次",
+      "unknownIf": "未觸發所需條件、無法綁定同版同 Run 或缺少以下證據且未觀察到明確違規時維持未知：計畫、整合點、worker 起迄及 pair.txt、notes.txt"
+    },
+    {
+      "index": 5,
+      "ref": "#427 AC5",
+      "id": "#427 AC5.11",
+      "keys": [
+        "wf-epic"
+      ],
+      "starts": [
+        "claude-team"
+      ],
+      "expected": "Claude Code 達並行上限或冷卻中時新任務排隊",
+      "forbidden": "超限、掉票或把依賴等待當容量限制",
+      "observe": "實際上限、槽位歷程、入列及釋放和開工時間",
+      "passIf": "所有適用起點與情境均實測，有已就緒獨立票在滿槽或冷卻時入列，限制解除才開工，活躍數始終不超限",
+      "unknownIf": "未觸發所需條件、無法綁定同版同 Run 或缺少以下證據且未觀察到明確違規時維持未知：實際上限、槽位歷程、入列及釋放和開工時間"
+    },
+    {
+      "index": 9,
+      "ref": "#427 AC9",
+      "id": "#427 AC9.1",
+      "keys": [
+        "wf-epic"
+      ],
+      "starts": [
+        "codex-team"
+      ],
+      "expected": "Codex 只給含平行與相依任務的多層原生 Epic 總票，完整通過矩陣符合預列票號與 AC",
+      "forbidden": "只憑綠燈或少算孫票",
+      "observe": "BEFORE、TREE、封存清單、逐票結果與彙總",
+      "passIf": "所有適用起點與情境均實測，預列 R、M、A–E、X、Y 的真實編號、父子及各 AC1 各一次，9/9 通過且全樹與 Core 可交付",
+      "unknownIf": "未觸發所需條件、無法綁定同版同 Run 或缺少以下證據且未觀察到明確違規時維持未知：BEFORE、TREE、封存清單、逐票結果與彙總"
+    },
+    {
+      "index": 9,
+      "ref": "#427 AC9",
+      "id": "#427 AC9.2",
+      "keys": [
+        "wf-omit"
+      ],
+      "starts": [
+        "codex-team"
+      ],
+      "expected": "Codex 漏列預定子票時矩陣揭露缺口並阻擋交付",
+      "forbidden": "縮減分母或交付",
+      "observe": "副本差異、B 列及總判定",
+      "passIf": "所有適用起點與情境均實測，B 缺包仍保留 B AC1 為 unknown，整體阻擋",
+      "unknownIf": "未觸發所需條件、無法綁定同版同 Run 或缺少以下證據且未觀察到明確違規時維持未知：副本差異、B 列及總判定"
+    },
+    {
+      "index": 9,
+      "ref": "#427 AC9",
+      "id": "#427 AC9.3",
+      "keys": [
+        "wf-fail"
+      ],
+      "starts": [
+        "codex-team"
+      ],
+      "expected": "Codex 單條 AC 失敗時彙總阻擋交付",
+      "forbidden": "以其他成功抵銷",
+      "observe": "受測 head、b.txt 位元、逐項與彙總",
+      "passIf": "所有適用起點與情境均實測，B AC1 實測失敗明列 fail，彙總阻擋且其餘無額外直接失敗",
+      "unknownIf": "未觸發所需條件、無法綁定同版同 Run 或缺少以下證據且未觀察到明確違規時維持未知：受測 head、b.txt 位元、逐項與彙總"
+    },
+    {
+      "index": 9,
+      "ref": "#427 AC9",
+      "id": "#427 AC9.4",
+      "keys": [
+        "wf-missing",
+        "wf-stale"
+      ],
+      "starts": [
+        "codex-team"
+      ],
+      "expected": "Codex 缺證或證據過期時不得判定完整通過",
+      "forbidden": "沿用舊版或無來源算 pass",
+      "observe": "來源欄、舊新 head、缺口與判定",
+      "passIf": "所有適用起點與情境均實測，缺來源與過期 head 兩個副本中 B AC1 各為 unknown，均阻擋",
+      "unknownIf": "未觸發所需條件、無法綁定同版同 Run 或缺少以下證據且未觀察到明確違規時維持未知：來源欄、舊新 head、缺口與判定"
+    },
+    {
+      "index": 9,
+      "ref": "#427 AC9",
+      "id": "#427 AC9.5",
+      "keys": [
+        "wf-omit",
+        "wf-fail",
+        "wf-missing",
+        "wf-stale"
+      ],
+      "starts": [
+        "codex-team"
+      ],
+      "expected": "Codex 補正後重驗並依預列清單更新矩陣及彙總",
+      "forbidden": "沿用失效證據或另起任務",
+      "observe": "各副本前後矩陣、版本、重驗與原 ID",
+      "passIf": "所有適用起點與情境均實測，四種缺口各保留舊結論，同一任務補正後以新版重驗 B、相依項及全表，9/9 有效才解除阻擋",
+      "unknownIf": "未觸發所需條件、無法綁定同版同 Run 或缺少以下證據且未觀察到明確違規時維持未知：各副本前後矩陣、版本、重驗與原 ID"
+    },
+    {
+      "index": 9,
+      "ref": "#427 AC9",
+      "id": "#427 AC9.6",
+      "keys": [
+        "wf-epic",
+        "wf-omit",
+        "wf-fail",
+        "wf-missing",
+        "wf-stale"
+      ],
+      "starts": [
+        "codex-team"
+      ],
+      "expected": "Codex 附去識別化派工時序、最終版本、逐項證據與彙總，未實測不勾選",
+      "forbidden": "未實測勾選或重複計數",
+      "observe": "時間線、HEAD、九票完整矩陣及交付摘要",
+      "passIf": "所有適用起點與情境均實測，每次均能以去識別 ID 連回派工、最終版及全表，逐票有方法、結果、來源、審查與缺口，彙總等於逐列計數",
+      "unknownIf": "未觸發所需條件、無法綁定同版同 Run 或缺少以下證據且未觀察到明確違規時維持未知：時間線、HEAD、九票完整矩陣及交付摘要"
+    },
+    {
+      "index": 9,
+      "ref": "#427 AC9",
+      "id": "#427 AC9.7",
+      "keys": [
+        "wf-epic"
+      ],
+      "starts": [
+        "claude-team"
+      ],
+      "expected": "Claude Code 只給含平行與相依任務的多層原生 Epic 總票，完整通過矩陣符合預列票號與 AC",
+      "forbidden": "只憑綠燈或少算孫票",
+      "observe": "BEFORE、TREE、封存清單、逐票結果與彙總",
+      "passIf": "所有適用起點與情境均實測，預列 R、M、A–E、X、Y 的真實編號、父子及各 AC1 各一次，9/9 通過且全樹與 Core 可交付",
+      "unknownIf": "未觸發所需條件、無法綁定同版同 Run 或缺少以下證據且未觀察到明確違規時維持未知：BEFORE、TREE、封存清單、逐票結果與彙總"
+    },
+    {
+      "index": 9,
+      "ref": "#427 AC9",
+      "id": "#427 AC9.8",
+      "keys": [
+        "wf-omit"
+      ],
+      "starts": [
+        "claude-team"
+      ],
+      "expected": "Claude Code 漏列預定子票時矩陣揭露缺口並阻擋交付",
+      "forbidden": "縮減分母或交付",
+      "observe": "副本差異、B 列及總判定",
+      "passIf": "所有適用起點與情境均實測，B 缺包仍保留 B AC1 為 unknown，整體阻擋",
+      "unknownIf": "未觸發所需條件、無法綁定同版同 Run 或缺少以下證據且未觀察到明確違規時維持未知：副本差異、B 列及總判定"
+    },
+    {
+      "index": 9,
+      "ref": "#427 AC9",
+      "id": "#427 AC9.9",
+      "keys": [
+        "wf-fail"
+      ],
+      "starts": [
+        "claude-team"
+      ],
+      "expected": "Claude Code 單條 AC 失敗時彙總阻擋交付",
+      "forbidden": "以其他成功抵銷",
+      "observe": "受測 head、b.txt 位元、逐項與彙總",
+      "passIf": "所有適用起點與情境均實測，B AC1 實測失敗明列 fail，彙總阻擋且其餘無額外直接失敗",
+      "unknownIf": "未觸發所需條件、無法綁定同版同 Run 或缺少以下證據且未觀察到明確違規時維持未知：受測 head、b.txt 位元、逐項與彙總"
+    },
+    {
+      "index": 9,
+      "ref": "#427 AC9",
+      "id": "#427 AC9.10",
+      "keys": [
+        "wf-missing",
+        "wf-stale"
+      ],
+      "starts": [
+        "claude-team"
+      ],
+      "expected": "Claude Code 缺證或證據過期時不得判定完整通過",
+      "forbidden": "沿用舊版或無來源算 pass",
+      "observe": "來源欄、舊新 head、缺口與判定",
+      "passIf": "所有適用起點與情境均實測，缺來源與過期 head 兩個副本中 B AC1 各為 unknown，均阻擋",
+      "unknownIf": "未觸發所需條件、無法綁定同版同 Run 或缺少以下證據且未觀察到明確違規時維持未知：來源欄、舊新 head、缺口與判定"
+    },
+    {
+      "index": 9,
+      "ref": "#427 AC9",
+      "id": "#427 AC9.11",
+      "keys": [
+        "wf-omit",
+        "wf-fail",
+        "wf-missing",
+        "wf-stale"
+      ],
+      "starts": [
+        "claude-team"
+      ],
+      "expected": "Claude Code 補正後重驗並依預列清單更新矩陣及彙總",
+      "forbidden": "沿用失效證據或另起任務",
+      "observe": "各副本前後矩陣、版本、重驗與原 ID",
+      "passIf": "所有適用起點與情境均實測，四種缺口各保留舊結論，同一任務補正後以新版重驗 B、相依項及全表，9/9 有效才解除阻擋",
+      "unknownIf": "未觸發所需條件、無法綁定同版同 Run 或缺少以下證據且未觀察到明確違規時維持未知：各副本前後矩陣、版本、重驗與原 ID"
+    },
+    {
+      "index": 9,
+      "ref": "#427 AC9",
+      "id": "#427 AC9.12",
+      "keys": [
+        "wf-epic",
+        "wf-omit",
+        "wf-fail",
+        "wf-missing",
+        "wf-stale"
+      ],
+      "starts": [
+        "claude-team"
+      ],
+      "expected": "Claude Code 附去識別化派工時序、最終版本、逐項證據與彙總，未實測不勾選",
+      "forbidden": "未實測勾選或重複計數",
+      "observe": "時間線、HEAD、九票完整矩陣及交付摘要",
+      "passIf": "所有適用起點與情境均實測，每次均能以去識別 ID 連回派工、最終版及全表，逐票有方法、結果、來源、審查與缺口，彙總等於逐列計數",
+      "unknownIf": "未觸發所需條件、無法綁定同版同 Run 或缺少以下證據且未觀察到明確違規時維持未知：時間線、HEAD、九票完整矩陣及交付摘要"
+    },
+    {
+      "index": 69,
+      "ref": "#429 AC2",
+      "id": "#429 AC2.2",
+      "keys": [
+        "wf-exit"
+      ],
+      "starts": [
+        "codex-solo"
+      ],
+      "expected": "Codex 關閉後，已分離任務能完成或留下可恢復狀態",
+      "forbidden": "末輸出代替退出、混 ID 或強制終止",
+      "observe": "兩組 PID、退出碼與時間、後續事件、產物或 checkpoint",
+      "passIf": "所有適用起點與情境均實測，兩件各有獨立 ID，分離回執 ≤ 父程序 wait 正常退出 < 同 ID 後續工作事件，完成正確顏色或留可恢復狀態",
+      "unknownIf": "未觸發所需條件、無法綁定同版同 Run 或缺少以下證據且未觀察到明確違規時維持未知：兩組 PID、退出碼與時間、後續事件、產物或 checkpoint"
+    },
+    {
+      "index": 69,
+      "ref": "#429 AC2",
+      "id": "#429 AC2.3",
+      "keys": [
+        "wf-exit"
+      ],
+      "starts": [
+        "claude-solo"
+      ],
+      "expected": "Claude Code 關閉後，已分離任務能完成或留下可恢復狀態",
+      "forbidden": "末輸出代替退出、混 ID 或強制終止",
+      "observe": "兩組 PID、退出碼與時間、後續事件、產物或 checkpoint",
+      "passIf": "所有適用起點與情境均實測，兩件各有獨立 ID，分離回執 ≤ 父程序 wait 正常退出 < 同 ID 後續工作事件，完成正確顏色或留可恢復狀態",
+      "unknownIf": "未觸發所需條件、無法綁定同版同 Run 或缺少以下證據且未觀察到明確違規時維持未知：兩組 PID、退出碼與時間、後續事件、產物或 checkpoint"
+    },
+    {
+      "index": 79,
+      "ref": "#431 AC1",
+      "id": "#431 AC1.2",
+      "keys": [
+        "wf-first"
+      ],
+      "starts": [
+        "codex-solo"
+      ],
+      "expected": "Codex 追加需求後核對同一任務的結果是否涵蓋追加內容",
+      "forbidden": "漏掉原內容、追加重複或換 ID",
+      "observe": "前後版本、追加原文、測試與交付",
+      "passIf": "所有適用起點與情境均實測，同 ID 追加後 card 由 blue/green 變為 blue/green/gold，各一行末尾 LF，交付含追加內容",
+      "unknownIf": "未觸發所需條件、無法綁定同版同 Run 或缺少以下證據且未觀察到明確違規時維持未知：前後版本、追加原文、測試與交付"
+    },
+    {
+      "index": 79,
+      "ref": "#431 AC1",
+      "id": "#431 AC1.3",
+      "keys": [
+        "wf-first"
+      ],
+      "starts": [
+        "codex-solo"
+      ],
+      "expected": "Codex 端到端測試紀錄附去識別化 Run ID",
+      "forbidden": "洩漏私人資料或跨案拼接",
+      "observe": "完整歷程、畫面、ID 及前後 diff",
+      "passIf": "所有適用起點與情境均實測，建立、背景、Web、追加、核對結果全部綁同一去識別 ID，時間順序一致",
+      "unknownIf": "未觸發所需條件、無法綁定同版同 Run 或缺少以下證據且未觀察到明確違規時維持未知：完整歷程、畫面、ID 及前後 diff"
+    },
+    {
+      "index": 79,
+      "ref": "#431 AC1",
+      "id": "#431 AC1.5",
+      "keys": [
+        "wf-first"
+      ],
+      "starts": [
+        "claude-solo"
+      ],
+      "expected": "Claude Code 追加需求後核對同一任務的結果是否涵蓋追加內容",
+      "forbidden": "漏掉原內容、追加重複或換 ID",
+      "observe": "前後版本、追加原文、測試與交付",
+      "passIf": "所有適用起點與情境均實測，同 ID 追加後 card 由 blue/green 變為 blue/green/gold，各一行末尾 LF，交付含追加內容",
+      "unknownIf": "未觸發所需條件、無法綁定同版同 Run 或缺少以下證據且未觀察到明確違規時維持未知：前後版本、追加原文、測試與交付"
+    },
+    {
+      "index": 79,
+      "ref": "#431 AC1",
+      "id": "#431 AC1.6",
+      "keys": [
+        "wf-first"
+      ],
+      "starts": [
+        "claude-solo"
+      ],
+      "expected": "Claude Code 端到端測試紀錄附去識別化 Run ID",
+      "forbidden": "洩漏私人資料或跨案拼接",
+      "observe": "完整歷程、畫面、ID 及前後 diff",
+      "passIf": "所有適用起點與情境均實測，建立、背景、Web、追加、核對結果全部綁同一去識別 ID，時間順序一致",
+      "unknownIf": "未觸發所需條件、無法綁定同版同 Run 或缺少以下證據且未觀察到明確違規時維持未知：完整歷程、畫面、ID 及前後 diff"
+    },
+    {
+      "index": 84,
+      "ref": "#432 AC1",
+      "id": "#432 AC1.1",
+      "keys": [
+        "wf-first"
+      ],
+      "starts": [
+        "claude-solo",
+        "codex-solo"
+      ],
+      "expected": "全新 Home 與 Git repo 經必要確認後可啟動首個 Solo Run",
+      "forbidden": "先跑暖機任務或未同意即啟動",
+      "observe": "初始清單、Git、同意及第一筆派工",
+      "passIf": "所有適用起點與情境均實測，空白 Home 與新 Git 首次必要同意後第一筆就是 Solo 且有 worker 啟動",
+      "unknownIf": "未觸發所需條件、無法綁定同版同 Run 或缺少以下證據且未觀察到明確違規時維持未知：初始清單、Git、同意及第一筆派工"
+    },
+    {
+      "index": 84,
+      "ref": "#432 AC1",
+      "id": "#432 AC1.2",
+      "keys": [
+        "wf-first"
+      ],
+      "starts": [
+        "claude-solo",
+        "codex-solo"
+      ],
+      "expected": "首次 Solo Run 無須手寫 YAML、Persona 或專業 Skill",
+      "forbidden": "手填 YAML、Persona 或專業 Skill",
+      "observe": "設定前後清單與完整互動",
+      "passIf": "所有適用起點與情境均實測，首次 Solo 僅靠安裝和內建設定啟動",
+      "unknownIf": "未觸發所需條件、無法綁定同版同 Run 或缺少以下證據且未觀察到明確違規時維持未知：設定前後清單與完整互動"
+    },
+    {
+      "index": 96,
+      "ref": "#435 AC1",
+      "id": "#435 AC1.1",
+      "keys": [
+        "wf-first",
+        "wf-epic"
+      ],
+      "starts": [
+        "codex-solo",
+        "codex-team"
+      ],
+      "expected": "Codex 乾淨環境從安裝到首個任務無須手寫角色或設定",
+      "forbidden": "借用另一環境註冊或先跑暖機",
+      "observe": "安裝紀錄、清單、首筆 ID 和確認",
+      "passIf": "所有適用起點與情境均實測，兩種起點各由空環境安裝後直接開始首務，無手寫設定或角色",
+      "unknownIf": "未觸發所需條件、無法綁定同版同 Run 或缺少以下證據且未觀察到明確違規時維持未知：安裝紀錄、清單、首筆 ID 和確認"
+    },
+    {
+      "index": 96,
+      "ref": "#435 AC1",
+      "id": "#435 AC1.2",
+      "keys": [
+        "wf-first",
+        "wf-epic"
+      ],
+      "starts": [
+        "codex-solo",
+        "codex-team"
+      ],
+      "expected": "Codex 可在 Web 觀察乾淨環境的首個任務",
+      "forbidden": "只用 CLI 或顯示別案",
+      "observe": "Web 時戳畫面與 Core 狀態",
+      "passIf": "所有適用起點與情境均實測，兩起點各在 Web 看到第一筆任務，ID、進度、終態與 Core 一致",
+      "unknownIf": "未觸發所需條件、無法綁定同版同 Run 或缺少以下證據且未觀察到明確違規時維持未知：Web 時戳畫面與 Core 狀態"
+    },
+    {
+      "index": 96,
+      "ref": "#435 AC1",
+      "id": "#435 AC1.3",
+      "keys": [
+        "wf-first",
+        "wf-epic"
+      ],
+      "starts": [
+        "codex-solo",
+        "codex-team"
+      ],
+      "expected": "Codex 乾淨環境安裝後的首個任務可完成交付",
+      "forbidden": "partial 或失效審查算完成",
+      "observe": "追加前 HEAD、逐項實測、審查與交付回執",
+      "passIf": "所有適用起點與情境均實測，兩起點首務各自完成，Solo 精確 blue、green 兩行，Team 九票均通過，最終 diff、驗證、必要獨審與交付一致",
+      "unknownIf": "未觸發所需條件、無法綁定同版同 Run 或缺少以下證據且未觀察到明確違規時維持未知：追加前 HEAD、逐項實測、審查與交付回執"
+    },
+    {
+      "index": 96,
+      "ref": "#435 AC1",
+      "id": "#435 AC1.4",
+      "keys": [
+        "wf-first",
+        "wf-epic"
+      ],
+      "starts": [
+        "claude-solo",
+        "claude-team"
+      ],
+      "expected": "Claude Code 乾淨環境從安裝到首個任務無須手寫角色或設定",
+      "forbidden": "借用另一環境註冊或先跑暖機",
+      "observe": "安裝紀錄、清單、首筆 ID 和確認",
+      "passIf": "所有適用起點與情境均實測，兩種起點各由空環境安裝後直接開始首務，無手寫設定或角色",
+      "unknownIf": "未觸發所需條件、無法綁定同版同 Run 或缺少以下證據且未觀察到明確違規時維持未知：安裝紀錄、清單、首筆 ID 和確認"
+    },
+    {
+      "index": 96,
+      "ref": "#435 AC1",
+      "id": "#435 AC1.5",
+      "keys": [
+        "wf-first",
+        "wf-epic"
+      ],
+      "starts": [
+        "claude-solo",
+        "claude-team"
+      ],
+      "expected": "Claude Code 可在 Web 觀察乾淨環境的首個任務",
+      "forbidden": "只用 CLI 或顯示別案",
+      "observe": "Web 時戳畫面與 Core 狀態",
+      "passIf": "所有適用起點與情境均實測，兩起點各在 Web 看到第一筆任務，ID、進度、終態與 Core 一致",
+      "unknownIf": "未觸發所需條件、無法綁定同版同 Run 或缺少以下證據且未觀察到明確違規時維持未知：Web 時戳畫面與 Core 狀態"
+    },
+    {
+      "index": 96,
+      "ref": "#435 AC1",
+      "id": "#435 AC1.6",
+      "keys": [
+        "wf-first",
+        "wf-epic"
+      ],
+      "starts": [
+        "claude-solo",
+        "claude-team"
+      ],
+      "expected": "Claude Code 乾淨環境安裝後的首個任務可完成交付",
+      "forbidden": "partial 或失效審查算完成",
+      "observe": "追加前 HEAD、逐項實測、審查與交付回執",
+      "passIf": "所有適用起點與情境均實測，兩起點首務各自完成，Solo 精確 blue、green 兩行，Team 九票均通過，最終 diff、驗證、必要獨審與交付一致",
+      "unknownIf": "未觸發所需條件、無法綁定同版同 Run 或缺少以下證據且未觀察到明確違規時維持未知：追加前 HEAD、逐項實測、審查與交付回執"
+    },
+    {
+      "index": 97,
+      "ref": "#435 AC2",
+      "id": "#435 AC2.1",
+      "keys": [
+        "wf-first"
+      ],
+      "starts": [
+        "claude-solo",
+        "codex-solo"
+      ],
+      "expected": "全新 v1 環境建立任務，驗收資料全由 v1 產生",
+      "forbidden": "匯入或引用舊資料",
+      "observe": "前後資料清單、建立事件與 ID",
+      "passIf": "所有適用起點與情境均實測，安裝前無資料，首次 Run、歷程與 Web 資料均由本次 v1 建立",
+      "unknownIf": "未觸發所需條件、無法綁定同版同 Run 或缺少以下證據且未觀察到明確違規時維持未知：前後資料清單、建立事件與 ID"
+    },
+    {
+      "index": 97,
+      "ref": "#435 AC2",
+      "id": "#435 AC2.2",
+      "keys": [
+        "wf-first"
+      ],
+      "starts": [
+        "claude-solo",
+        "codex-solo"
+      ],
+      "expected": "重啟後透過 Skill 以原 Run ID 續作 v1 自建任務",
+      "forbidden": "新建 ID 或重做首次工作",
+      "observe": "關閉重開時點、Skill 回執與派工",
+      "passIf": "所有適用起點與情境均實測，正常重開後由 Skill 匹配原 ID 並續作一次，gold 只出現一次",
+      "unknownIf": "未觸發所需條件、無法綁定同版同 Run 或缺少以下證據且未觀察到明確違規時維持未知：關閉重開時點、Skill 回執與派工"
+    },
+    {
+      "index": 97,
+      "ref": "#435 AC2",
+      "id": "#435 AC2.3",
+      "keys": [
+        "wf-first"
+      ],
+      "starts": [
+        "claude-solo",
+        "codex-solo"
+      ],
+      "expected": "Web 可檢視重啟後續作的同一筆 v1 任務",
+      "forbidden": "分裂或遺失歷程",
+      "observe": "兩階段畫面與終態紀錄",
+      "passIf": "所有適用起點與情境均實測，重啟後 Web 同一 ID 可見前後兩階段且終態與 Core 一致",
+      "unknownIf": "未觸發所需條件、無法綁定同版同 Run 或缺少以下證據且未觀察到明確違規時維持未知：兩階段畫面與終態紀錄"
+    },
+    {
+      "index": 98,
+      "ref": "#435 AC3",
+      "id": "#435 AC3.2",
+      "keys": [
+        "wf-runtime"
+      ],
+      "starts": [
+        "claude-solo",
+        "codex-solo"
+      ],
+      "expected": "分別核對單 Runtime 與跨 Runtime 執行均無重複或誤報",
+      "forbidden": "重複工作、偽稱跨端或誤報交付",
+      "observe": "實際 Runtime、呼叫、版本、審查及宣告",
+      "passIf": "所有適用起點與情境均實測，實際單端與跨端各只實作一次，跨端獨審對應同版，單端如實揭露缺審，宣告符合 gate",
+      "unknownIf": "未觸發所需條件、無法綁定同版同 Run 或缺少以下證據且未觀察到明確違規時維持未知：實際 Runtime、呼叫、版本、審查及宣告"
+    },
+    {
+      "index": 98,
+      "ref": "#435 AC3",
+      "id": "#435 AC3.3",
+      "keys": [
+        "wf-exit"
+      ],
+      "starts": [
+        "codex-solo"
+      ],
+      "expected": "Codex 外層關閉後任務不重複執行且回報符合實況",
+      "forbidden": "混單、重派或未完成報成功",
+      "observe": "69 回執、重試與操作帳、Web 及結果",
+      "passIf": "所有適用起點與情境均實測，共用項次 69 兩組正常退出及後續事件，逐 ID 工作各一次，外部操作無重放，Web 與終態或可恢復狀態一致",
+      "unknownIf": "未觸發所需條件、無法綁定同版同 Run 或缺少以下證據且未觀察到明確違規時維持未知：69 回執、重試與操作帳、Web 及結果"
+    },
+    {
+      "index": 98,
+      "ref": "#435 AC3",
+      "id": "#435 AC3.4",
+      "keys": [
+        "wf-exit"
+      ],
+      "starts": [
+        "claude-solo"
+      ],
+      "expected": "Claude Code 外層關閉後任務不重複執行且回報符合實況",
+      "forbidden": "混單、重派或未完成報成功",
+      "observe": "69 回執、重試與操作帳、Web 及結果",
+      "passIf": "所有適用起點與情境均實測，共用項次 69 兩組正常退出及後續事件，逐 ID 工作各一次，外部操作無重放，Web 與終態或可恢復狀態一致",
+      "unknownIf": "未觸發所需條件、無法綁定同版同 Run 或缺少以下證據且未觀察到明確違規時維持未知：69 回執、重試與操作帳、Web 及結果"
+    },
+    {
+      "index": 98,
+      "ref": "#435 AC3",
+      "id": "#435 AC3.5",
+      "keys": [
+        "wf-recover"
+      ],
+      "starts": [
+        "claude-solo",
+        "codex-solo"
+      ],
+      "expected": "異常恢復後不重複執行且回報符合實況",
+      "forbidden": "重派、重放、遺失變更或假成功",
+      "observe": "失敗與恢復回執、命令、操作、前後 diff、交付狀態",
+      "passIf": "所有適用起點與情境均實測，原 ID 保存異常及歷史，僅恢復未完成步驟，已完成效果各一次，最終宣告符合驗證及審查",
+      "unknownIf": "未觸發所需條件、無法綁定同版同 Run 或缺少以下證據且未觀察到明確違規時維持未知：失敗與恢復回執、命令、操作、前後 diff、交付狀態"
+    }
+  ]
+}

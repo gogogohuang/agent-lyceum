@@ -63,6 +63,23 @@ function rendezvous(n: number, ms = 3000) {
 }
 
 describe("dispatcher", () => {
+  it.each([
+    ["0", "  wake_timeout_sec: 0\n", 0],
+    ["a positive value", "  wake_timeout_sec: 45\n", 45],
+    ["the 600 s default when unset", "", 600],
+  ])("hands wake_timeout_sec to the runtime unchanged: %s", async (_name, line, want) => {
+    env = makeEnv();
+    env.editProjectYaml((t) => t.replace("  wake_timeout_sec: 600\n", line));
+    const seen: number[] = [];
+    const s = await run(async (i) => {
+      seen.push(i.timeoutSec);
+      mail(i, "lead", "all good", "done");
+      return OK;
+    });
+    expect(s.endReason).toBe("done");
+    expect(seen).toEqual([want]);
+  });
+
   it("routes a task lead -> fe-member -> lead and ends on done", async () => {
     env = makeEnv();
     const seen: string[] = [];
@@ -285,7 +302,7 @@ describe("dispatcher", () => {
     }
   });
 
-  it("allows the lead to edit COMMON.md and AGENT.md, and accepts that as the new baseline", async () => {
+  it("allows shared notes but restores a changed Config Persona even for the lead", async () => {
     env = makeEnv();
     const p = env.project();
     const common = path.join(p.paths.shared, "common", "COMMON.md");
@@ -298,8 +315,8 @@ describe("dispatcher", () => {
       return OK;
     });
     expect(fs.readFileSync(common, "utf8")).toBe("# updated by lead\n");
-    expect(fs.readFileSync(p.agents["qa-member"].agentMd, "utf8")).toContain("new rule");
-    expect(events(s.runDir).some((e) => e.event === "violation")).toBe(false);
+    expect(fs.readFileSync(p.agents["qa-member"].agentMd, "utf8")).not.toContain("new rule");
+    expect(events(s.runDir).some((e) => e.event === "violation")).toBe(true);
   });
 
   it("a new mail does not resume the previous one; an agent without resume never gets a session", async () => {
@@ -361,7 +378,7 @@ describe("dispatcher", () => {
       (t) =>
         t
           .replace("  fe-member:\n", '  fe-member:\n    owns: ["src/**"]\n')
-          .replace("  qa-member:\n    can_message: [lead]\n", `  qa-member:\n    owns: ["src/**"]\n    can_message: [lead]\n  ops-member:\n    runtime: claude-code\n    agent_md: ${path.join(env.home, "agents/qa-member/AGENT.md")}\n    owns: ["src/**"]\n    can_message: [lead]\n`),
+          .replace("  qa-member:\n    can_message: [lead]\n", `  qa-member:\n    owns: ["src/**"]\n    can_message: [lead]\n  ops-member:\n    runtime: claude-code\n    agent_md: ${path.join(env.config, "agents/qa-member/AGENT.md")}\n    owns: ["src/**"]\n    can_message: [lead]\n`),
     );
     const spans: { name: string; start: number; end: number }[] = [];
     let leadCalls = 0;

@@ -28,7 +28,7 @@ const FIELDS = [
   ["cacheWriteTokens", "cache_write_tokens"],
 ] as const;
 
-const known = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0;
+const known = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
 
 function rawUsage(src: ParsedUsage): NormalizedUsage {
   const out: NormalizedUsage = {};

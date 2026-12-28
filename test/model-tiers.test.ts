@@ -13,7 +13,7 @@ afterEach(() => env?.cleanup());
 const CC = ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"];
 const issues = (e: TestEnv, level: "error" | "warn") => validateProject(e.project()).issues.filter((i) => i.level === level).map((i) => i.message);
 const editGlobal = (e: TestEnv, fn: (t: string) => string) => {
-  const f = path.join(e.home, "team.yaml");
+  const f = path.join(e.config, "preferences.yaml");
   fs.writeFileSync(f, fn(fs.readFileSync(f, "utf8")));
 };
 const setModels = (e: TestEnv, model: string) => editGlobal(e, (t) => t.replaceAll("    runtime: claude-code", `    runtime: claude-code\n    model: ${model}`));
@@ -101,7 +101,7 @@ describe("T-4 merge and sources", () => {
     expect(p.agents["fe-member"].tiers).toEqual(CC.slice(0, 2));
     expect(p.agents.lead.tiers).toBeUndefined();
     const { sources } = resolveProjectWithSources(env.home, "demo");
-    expect(sources["model_tiers.claude-code"]).toEqual({ file: path.join(env.home, "team.yaml"), key: "model_tiers.claude-code" });
+    expect(sources["model_tiers.claude-code"]).toEqual({ file: path.join(env.config, "preferences.yaml"), key: "model_tiers.claude-code" });
     expect(flattenResolved(p)["model_tiers.claude-code"]).toEqual(CC);
   });
   it("project replaces the team ladder for that runtime, and sources point at project.yaml", () => {

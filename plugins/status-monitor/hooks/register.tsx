@@ -336,7 +336,7 @@ async function pullPane($: EngineInterface, page: string) {
 /** Wire the web server and the reconciler to this session's `$` (once per module instance). */
 function startWeb($: EngineInterface, life: Life, options: Record<string, unknown>, every: number) {
   if (rec) return
-  const command = String(options.command ?? 'agent-lyceum').trim().split(/\s+/)
+  const command = String(options.command ?? '').trim().split(/\s+/)
   web = createWebServer({
     life,
     command,
@@ -407,7 +407,14 @@ async function openBrowser($: EngineInterface, url: string) {
 }
 
 export const register: Register = (on, options) => {
-  const base = String(options.command ?? 'agent-lyceum').trim().split(/\s+/)
+  const base = String(options.command ?? '').trim().split(/\s+/)
+  if (!base[0] || base[0] === 'agent-lyceum') {
+    on('session.start', async ($, e, next) => {
+      $.ui.log('status-monitor: set command to node /absolute/path/to/dist/src/cli.js from the matching package', { to: 'debug' })
+      return next(e)
+    })
+    return
+  }
   const names = parseProjects(options.project)
   several = names.length > 1
   targets = names.map(name => {

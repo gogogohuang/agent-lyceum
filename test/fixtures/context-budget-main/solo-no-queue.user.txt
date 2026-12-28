@@ -2,11 +2,11 @@
 shared common for budget golden
 </shared_context>
 
-<memory scope="global" dir="<ROOT>/agents/fe-member/memory" index="MEMORY.md">
+<memory scope="global" dir="<ROOT>/memory/fe-member" index="MEMORY.md">
 - [g](g.md) — global lesson
 </memory>
 
-<memory scope="project" dir="<ROOT>/projects/budget-golden/agents/fe-member/memory" index="MEMORY.md">
+<memory scope="project" dir="<ROOT>/projects/budget-golden/memory/fe-member" index="MEMORY.md">
 - [p](p.md) — project lesson
 </memory>
 

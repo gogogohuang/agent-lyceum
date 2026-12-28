@@ -29,7 +29,7 @@ function bound() {
 }
 
 describe("project write scope", () => {
-  it("a member may write agents/<self>/, and may not write shared/common, records, or another agent's persona", () => {
+  it("a member may write memory/<self>/, and may not write shared/common, records, or another agent's persona", () => {
     env = makeEnv();
     const p = env.project();
     const member = p.agents["fe-member"]!;
@@ -51,7 +51,7 @@ describe("project write scope", () => {
     expect(enforcementFor(p, member).writablePaths).not.toContain(common);
   });
 
-  it("does not add agents/<self>/ when that directory contains another agent's memory", () => {
+  it("does not add memory/<self>/ when that directory contains another agent's memory", () => {
     env = makeEnv();
     const p = env.project();
     const dir = projectAgentDir(p, "fe-member");
@@ -72,7 +72,7 @@ describe("project write scope", () => {
     expect(pol.allowDirs).not.toContain(projectCommonDir(p));
   });
 
-  it("does not grant agents/<self>/ when that directory sits inside another agent's memory", () => {
+  it("does not grant memory/<self>/ when that directory sits inside another agent's memory", () => {
     env = makeEnv();
     const p = env.project();
     const dir = projectAgentDir(p, "fe-member");
@@ -86,7 +86,7 @@ describe("project write scope", () => {
     expect(writePolicy(poisoned, member).allowDirs).not.toContain(dir);
   });
 
-  it("does not grant agents/<self>/ when it is a symlink to the config home", () => {
+  it("does not grant memory/<self>/ when it is a symlink to the config home", () => {
     env = makeEnv();
     const p = env.project();
     const dir = projectAgentDir(p, "fe-member");
@@ -149,57 +149,59 @@ describe("project write scope", () => {
     expect(normal).toContain(common);
   });
 
-  it("instance 2 gets agents/<slot>/, not the role directory or shared/common", () => {
+  it("instance 2 gets only task memory, not the role directory or shared/common", () => {
     env = makeEnv();
     const p = env.project();
     const agents = synthesizeSlots(p.agents, { roles: { "fe-member": ["fe-member--2"] } }, (slot) => path.join(p.paths.taskMemory, "run-1", slot));
     const slot = agents["fe-member--2"]!;
     const bound = { ...p, agents };
     const pol = writePolicy(bound, slot);
-    expect(pol.allowDirs).toContain(projectAgentDir(p, "fe-member--2"));
+    expect(pol.allowDirs).toContain(slot.memory.task);
+    expect(pol.allowDirs).not.toContain(projectAgentDir(p, "fe-member--2"));
     expect(pol.allowDirs).not.toContain(projectAgentDir(p, "fe-member"));
     expect(pol.allowDirs).not.toContain(projectCommonDir(p));
     expect(pol.deny).toContain(p.agents["fe-member"]!.agentMd);
   });
 
-  it("instance 1 keeps agents/<role>/ when the slot shares its project persona", () => {
+  it("instance 1 keeps role memory when the slot shares its project persona", () => {
     env = makeEnv();
     const p = env.project();
-    const projectMd = path.join(projectAgentDir(p, "fe-member"), "AGENT.md");
+    const projectMd = path.join(p.paths.agentsDir, "fe-member", "AGENT.md");
     const role = { ...p.agents["fe-member"]!, agentMd: projectMd };
     const agents = synthesizeSlots({ ...p.agents, "fe-member": role }, { roles: { "fe-member": ["fe-member--2"] } }, (slot) => path.join(p.paths.taskMemory, "run-1", slot));
     const project = { ...p, agents };
     const pol = writePolicy(project, agents["fe-member"]!);
     expect(pol.allowDirs).toContain(projectAgentDir(p, "fe-member"));
-    expect(pol.deny).not.toContain(projectMd);
+    expect(pol.deny).toContain(projectMd);
     const sys = buildSystemPrompt(project, agents["fe-member"]!);
-    expect(sys).toContain(`You may edit your project persona \`${projectMd}\``);
+    expect(sys).not.toContain(`You may edit your project persona \`${projectMd}\``);
     const slotPol = writePolicy(project, agents["fe-member--2"]!);
-    expect(slotPol.allowDirs).toContain(projectAgentDir(p, "fe-member--2"));
+    expect(slotPol.allowDirs).toContain(agents["fe-member--2"]!.memory.task);
+    expect(slotPol.allowDirs).not.toContain(projectAgentDir(p, "fe-member--2"));
     expect(slotPol.allowDirs).not.toContain(projectAgentDir(p, "fe-member"));
   });
 
-  it("a project-level AGENT.md inside agents/<self>/ is not denied", () => {
+  it("a project-level AGENT.md in Config is read-only", () => {
     env = makeEnv();
     const p = env.project();
-    const projectMd = path.join(projectAgentDir(p, "fe-member"), "AGENT.md");
+    const projectMd = path.join(p.paths.agentsDir, "fe-member", "AGENT.md");
     const member = { ...p.agents["fe-member"]!, agentMd: projectMd };
     const bound = { ...p, agents: { ...p.agents, "fe-member": member } };
     const pol = writePolicy(bound, member);
-    expect(pol.deny).not.toContain(projectMd);
+    expect(pol.deny).toContain(projectMd);
     expect(pol.deny).toContain(p.agents.lead.agentMd);
   });
 
-  it("keeps a member's edit of COMMON.md, records, and a project-level AGENT.md", () => {
+  it("reverts a member's edit of COMMON.md, records, and a project-level AGENT.md", () => {
     env = makeEnv();
     const p = bound();
-    const projectMd = path.join(projectAgentDir(p, "fe-member"), "AGENT.md");
+    const projectMd = path.join(p.paths.agentsDir, "fe-member", "AGENT.md");
     fs.mkdirSync(path.dirname(projectMd), { recursive: true });
     fs.writeFileSync(projectMd, "persona\n");
     const member = { ...p.agents["fe-member"]!, agentMd: projectMd };
     const project = { ...p, agents: { ...p.agents, "fe-member": member } };
     expect(mayEditProtected(project, member, commonFile(project))).toBe(false);
-    expect(mayEditProtected(project, member, projectMd)).toBe(true);
+    expect(mayEditProtected(project, member, projectMd)).toBe(false);
     expect(mayEditProtected(project, member, project.agents.lead.agentMd)).toBe(false);
     const dec = path.join(recordsDir(project), "decisions", "keep.md");
     write(commonFile(project), "v1\n");
@@ -210,10 +212,10 @@ describe("project write scope", () => {
     write(projectMd, "rewritten\n");
     write(project.agents.lead.agentMd, "stolen\n");
     const v = g.check([member]);
-    expect(v.map((x) => x.file).sort()).toEqual([commonFile(project), dec, project.agents.lead.agentMd].sort());
+    expect(v.map((x) => x.file).sort()).toEqual([commonFile(project), dec, projectMd, project.agents.lead.agentMd].sort());
     expect(fs.readFileSync(commonFile(project), "utf8")).toBe("v1\n");
     expect(fs.readFileSync(dec, "utf8")).toBe("original\n");
-    expect(fs.readFileSync(projectMd, "utf8")).toBe("rewritten\n");
+    expect(fs.readFileSync(projectMd, "utf8")).toBe("persona\n");
     expect(fs.readFileSync(project.agents.lead.agentMd, "utf8")).not.toBe("stolen\n");
   });
 
@@ -225,7 +227,7 @@ describe("project write scope", () => {
     expect(sys).toContain(projectAgentDir(p, "fe-member"));
     expect(sys).not.toContain("Add or update entries before you send `done`");
     expect(sys).not.toContain(`You may edit your project persona \`${p.agents["fe-member"]!.agentMd}\``);
-    expect(sys).toContain("Never edit another agent's AGENT.md");
+    expect(sys).toContain("Never edit any persona");
     const lead = buildSystemPrompt(p, p.agents.lead);
     expect(lead).toContain("Add or update entries before you send `done`");
     expect(lead).toContain("you maintain it");
@@ -242,15 +244,15 @@ describe("project write scope", () => {
     expect(sys).toContain("cannot write the shared memory");
   });
 
-  it("offers the project persona only when agentMd lives in agents/<name>/", () => {
+  it("keeps the project persona read-only in Config", () => {
     env = makeEnv();
     const p = env.project();
-    const projectMd = path.join(projectAgentDir(p, "fe-member"), "AGENT.md");
+    const projectMd = path.join(p.paths.agentsDir, "fe-member", "AGENT.md");
     fs.mkdirSync(path.dirname(projectMd), { recursive: true });
     fs.writeFileSync(projectMd, "# fe\n");
     const member = { ...p.agents["fe-member"]!, agentMd: projectMd };
     const sys = buildSystemPrompt({ ...p, agents: { ...p.agents, "fe-member": member } }, member);
-    expect(sys).toContain(`You may edit your project persona \`${projectMd}\``);
+    expect(sys).not.toContain(`You may edit your project persona \`${projectMd}\``);
   });
 
   it("does not block on a fifo persona and caps a huge one", () => {

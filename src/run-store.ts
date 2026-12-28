@@ -127,6 +127,7 @@ export interface VerifyRecord {
   diff_hash?: string;
   /** Solo verification snapshot. Command definitions are hashed to avoid copying secrets. */
   input_digest?: string;
+  response_digest?: string;
   commands_digest?: string;
   head?: string;
   /** spec 28: this done was stopped as a repeat, in this segment (state.reopened length). */
@@ -144,6 +145,7 @@ export interface RunState {
   task_source: "text" | "file";
   task_path?: string;
   /** Explicit references from the latest user follow-up. */
+  task_epoch?: number;
   followup_references?: string[];
   started_at: string;
   ended_at?: string;
@@ -189,6 +191,7 @@ export interface RunState {
   /** Checkout runs: the remote ref (`origin/main`) the run was cut from, the commit it pointed at, and the `origin` URL then. */
   base_ref?: string;
   base_sha?: string;
+  local_approval?: string;
   origin_url?: string;
   /** Checkout runs (schema 4): written by whoever starts the run; this session only keeps it. */
   checkout_from?: string;
@@ -334,6 +337,7 @@ const WireState = z
     project: z.string().optional(),
     task_source: z.enum(["text", "file"]).optional(),
     task_path: z.string().optional(),
+    task_epoch: z.number().int().nonnegative().optional(),
     followup_references: z.array(z.string()).optional(),
     started_at: z.string().optional(),
     ended_at: z.string().optional(),
@@ -400,6 +404,7 @@ const WireState = z
     task_branch: z.string().optional(),
     base_ref: z.string().optional(),
     base_sha: z.string().optional(),
+    local_approval: z.string().regex(/^[0-9a-f]{64}$/).optional(),
     origin_url: z.string().optional(),
     checkout_from: z.string().optional(),
     task_sent: z.literal(true).optional(),
@@ -445,6 +450,11 @@ export function loadRunState(runDir: string): RunState {
   } catch {
     throw new Error(`Run state not found: ${file}`);
   }
+  return parseRunState(runDir, text);
+}
+
+export function parseRunState(runDir: string, text: string): RunState {
+  const file = path.join(runDir, STATE_FILE);
   let raw: unknown;
   try {
     raw = JSON.parse(text);

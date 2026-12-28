@@ -1,3 +1,5 @@
+import { RUNTIMES } from "./schema.js";
+import { quotaReviewAction } from "./review-quota.js";
 import { type AcceptanceChecks, criteria, digestOf, storedError, type Target } from "./review-evidence.js";
 import { isolationScopeProblem } from "./isolation.js";
 import { readSnapshot } from "./solo-evidence-finalize.js";
@@ -9,7 +11,7 @@ import { loadGlobal, loadProjectRaw, type ResolvedProject, resolveProject } from
 import { evaluateReviewGate, type GateFacts, type GateReason } from "./delivery-gate.js";
 import type { LedgerEntry } from "./review-ledger.js";
 import { NAME_RE } from "./paths.js";
-import { collectRequirements, diffOrUndefined, inputDigest, type RequirementPart, RequirementsNotText, RequirementsTooLarge } from "./review-input.js";
+import { responseEvidence, collectRequirements, diffOrUndefined, inputDigest, type RequirementPart, RequirementsNotText, RequirementsTooLarge } from "./review-input.js";
 import { ledgerPath, readLedger } from "./review-ledger.js";
 import { loadRunState, type RunState } from "./run-store.js";
 import { readWakeMetricsForRun, roundFromWakeId } from "./wake-metrics-read.js";
@@ -40,7 +42,7 @@ export interface CollectedFacts {
   projectDir: string;
   /** `implRuntimes` joined by ","; absent when the set is empty. It is what the ledger records as `impl_runtime`. */
   implRuntime?: string;
-  /** Every runtime a successful, non-read-only wake of the run ran on, sorted (see `implRuntimesOf`). */
+  /** Observed implementation or read-only Solo execution runtimes, sorted (see `implRuntimesOf`). */
   implRuntimes: string[];
   /** The run's lead and every agent that woke in it, by role, sorted: none of them may review the run. */
   implAgents: string[];
@@ -50,6 +52,7 @@ export interface CollectedFacts {
   lead?: string;
   /** The requirement parts `facts.inputDigest` was computed from; absent when they could not be read. */
   requirements?: RequirementPart[];
+  response?: string;
   problem?: { reason: FactsProblem; detail: string };
 }
 
@@ -71,7 +74,25 @@ const roleOf = (agent: string): string => agent.split("--")[0] ?? agent;
  */
 export function implRuntimesOf(state: RunState, project: ResolvedProject, runDir: string): string[] {
   const wakes = state.wakes ?? [];
-  const { rows } = readWakeMetricsForRun(runDir, { knownRounds: new Set(wakes.map((w) => w.round)), runId: state.run_id });
+  const { rows, diagnostics } = readWakeMetricsForRun(runDir, { knownRounds: new Set(wakes.map((w) => w.round)), runId: state.run_id });
+  // For an unchanged read-only Solo delivery, establish independence from the
+  // actual executor. Require a unique matching receipt for every wake.
+  const branch = state.result_branch;
+  if (state.solo_agent && wakes.length && wakes.every(w => w.read_only === true)) {
+    if (state.outcome !== "completed" || !branch?.base || branch.base !== branch.head || branch.files !== 0 ||
+        (branch.patch_base !== undefined && branch.patch_base !== branch.head) ||
+        rows.length !== wakes.length || Object.values(diagnostics).some(Boolean)) return [];
+    const receipts = new Map(rows.map(r => [roundFromWakeId(r.wakeId, state.run_id), r]));
+    const runtime = wakes[0]?.runtime;
+    if (!runtime || !RUNTIMES.some(r => r === runtime)) return [];
+    for (const w of wakes) {
+      const receipt = receipts.get(w.round);
+      if (!w.ok || w.agent !== state.solo_agent || w.runtime !== runtime || receipt?.agentId !== w.agent ||
+          receipt.outcome !== "success" || receipt.runtime !== runtime) return [];
+      receipts.delete(w.round);
+    }
+    return [runtime];
+  }
   const ran = new Map(rows.map((r) => [roundFromWakeId(r.wakeId, state.run_id), r.runtime]));
   const set = new Set<string>();
   for (const w of state.wakes ?? []) {
@@ -88,7 +109,7 @@ export function implRuntimesOf(state: RunState, project: ResolvedProject, runDir
  * Everything the review gate decides on, collected fresh (spec 35 G-12). Shared by `submitReview` and `review gate`.
  * Read-only: it takes no lock and writes nothing (not the run, not the ledger, not the repo).
  */
-export function collectFacts(input: { home: string; project: string; implRunId: string }): CollectedFacts {
+export function collectFacts(input: { home: string; project: string; implRunId: string }, finalizingReviewId?: string): CollectedFacts {
   const project = resolveProject(input.home, input.project);
   const raw = loadProjectRaw(input.home, input.project);
   const projectDir = project.dir;
@@ -152,6 +173,13 @@ export function collectFacts(input: { home: string; project: string; implRunId: 
       } else if (last.head !== rb.head || last.diff_hash !== headTree || last.input_digest !== out.facts.inputDigest) {
         out.verifyError = "Verify is not bound to this head, tree and requirements digest";
       } else {
+        if (!state.verify_done) {
+          try { out.response = responseEvidence(runDir, parts, state.reopened?.length ?? 0, last.response_digest); }
+          catch {
+            out.verifyError = solo.error = "Cannot verify the current response-only delivery";
+            return out;
+          }
+        }
         if (state.isolated) {
           try {
             out.isolatedDiff = diffOrUndefined(projectDir, out.patchBase ?? rb.base, rb.head);
@@ -184,7 +212,11 @@ export function collectFacts(input: { home: string; project: string; implRunId: 
       if (out.verifyError) solo.error = out.verifyError;
       // The pipeline persists its new verdict only after this gate. Validate the
       // ledger and live delivery first, leaving the previous skip intact on disk.
-      if (state.review === "skipped" || state.review === "exhausted") {
+      // A pending pipeline result is not public until the locked writer commits it.
+      // Exclude only the stale summary, never a failure from the live evidence checks.
+      const reconciling = !!finalizingReviewId && !solo.error && solo.reviewId === finalizingReviewId &&
+        quotaReviewAction(state, runDir) === "reconcile";
+      if (!reconciling && (state.review === "skipped" || state.review === "exhausted")) {
         const retry = state.review === "skipped" && state.review_rounds === 0 && state.review_reason === "verify-stale" &&
           state.verify_done && solo.delivery && evaluateReviewGate(out.facts).ok;
         solo.error = `Solo review was ${state.review}`;

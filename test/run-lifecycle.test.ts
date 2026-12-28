@@ -113,7 +113,7 @@ describe("a run from start to clear", () => {
     expect(r.out).toMatch(/outcome: blocked/);
     expect(r.out).toMatch(/fe-member.*agent-lyceum\//s);
     const id = JSON.parse(t.sync(["status", "-p", "demo", "--json"]).out).run.run_id;
-    const leadFile = path.join(env.project().paths.root, "worktrees", id, "lead", "src/web/a.txt");
+    const leadFile = path.join(env.project().home, "worktrees", env.project().name, id, "lead", "src/web/a.txt");
     expect(fs.readFileSync(leadFile, "utf8")).toBe("lead's edit\n"); // never overwritten
     const refused = t.sync(["clear", id, "-p", "demo"]);
     expect(refused.code).toBe(1);

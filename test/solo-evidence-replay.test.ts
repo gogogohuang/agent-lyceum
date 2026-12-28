@@ -64,7 +64,7 @@ function offline(dir: string) {
   const home = join(dir, "unused");
   const cli = (...args: string[]) =>
     spawnSync(process.execPath, ["--import", import.meta.resolve("tsx"), resolve("src/cli.ts"), "eval", "replay", ...args, "--json"], {
-      cwd: dir, encoding: "utf8", env: { HOME: home, AGENT_LYCEUM_HOME: home, PATH: "", TSX_DISABLE_CACHE: "1" },
+      cwd: dir, encoding: "utf8", env: { HOME: home, AGENT_LYCEUM_DATA_HOME: home, PATH: "", TSX_DISABLE_CACHE: "1" },
     });
   return { cli, home };
 }

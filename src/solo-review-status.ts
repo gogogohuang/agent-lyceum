@@ -1,3 +1,4 @@
+import { homePaths } from "./paths.js";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -25,7 +26,7 @@ const GATE_DIRS = ["followups", "reviews", "evidence"];
 export function reviewStampOf(project: ResolvedProject): string | undefined {
   try {
     const refs = execFileSync("git", ["for-each-ref", "--format=%(objectname) %(refname)"], { cwd: project.dir, maxBuffer: 16 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"], encoding: "utf8" });
-    const files = [ledgerPath(project.home, project.name), projectPaths(project.home, project.name).config, path.join(project.home, "team.yaml")];
+    const files = [ledgerPath(project.home, project.name), projectPaths(project.home, project.name).config, homePaths(project.home).globalConfig];
     return [project.dir, ...files.map(fileStamp), refs].join("\n");
   } catch {
     return undefined;

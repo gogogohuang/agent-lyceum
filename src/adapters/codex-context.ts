@@ -31,13 +31,40 @@ function tail(file: string): string {
  * Context size after a Codex thread's last model call, and its model's window, from the thread's rollout file (codex-cli 0.179.0).
  * The file is not a documented interface: anything unexpected reads as unknown, and the caller then starts a new session.
  */
-export function codexContext(thread: string, home = process.env.CODEX_HOME || path.join(os.homedir(), ".codex")): { contextTokens?: number; contextWindow?: number } {
+export function codexContext(thread: string, home = process.env.CODEX_HOME || path.join(os.homedir(), ".codex"), startedAt?: number): { contextCompacted?: true; contextTokens?: number; contextWindow?: number; reportedModel?: string | null } {
   if (!THREAD.test(thread)) return {};
   try {
     for (const dir of dayDirs(path.join(home, "sessions"), thread)) {
       const name = fs.existsSync(dir) ? fs.readdirSync(dir).find((f) => f.startsWith("rollout-") && f.endsWith(`-${thread}.jsonl`)) : undefined;
       if (!name) continue;
-      for (const line of tail(path.join(dir, name)).split("\n").reverse()) {
+      const lines = tail(path.join(dir, name)).split("\n");
+      const compression: { contextCompacted?: true } = {};
+      if (startedAt !== undefined) for (const line of lines) {
+        if (!line.includes("compacted")) continue;
+        try {
+          const event = JSON.parse(line);
+          if ((event.type === "compacted" || (event.type === "event_msg" && event.payload?.type === "context_compacted")) &&
+              Date.parse(event.timestamp) >= startedAt) compression.contextCompacted = true;
+        } catch { /* A partial record cannot establish compaction. */ }
+      }
+      const models = new Set<string>();
+      let invalid = false;
+      // Never infer the current model from an earlier turn of a resumed thread.
+      if (startedAt !== undefined) for (const line of lines) {
+        if (!line.includes('"turn_context"')) continue;
+        try {
+          const event = JSON.parse(line);
+          if (event.type !== "turn_context") continue;
+          const time = Date.parse(event.timestamp);
+          if (!Number.isFinite(time)) { invalid = true; continue; }
+          if (time < startedAt) continue;
+          const model = event.payload?.model;
+          if (typeof model === "string" && /^[a-zA-Z0-9_.:-]{1,128}$/.test(model)) models.add(model);
+          else invalid = true;
+        } catch { invalid = true; }
+      }
+      const attribution = invalid || models.size > 1 ? { reportedModel: null } : models.size ? { reportedModel: [...models][0]! } : {};
+      for (const line of lines.reverse()) {
         if (!line.includes('"token_count"')) continue;
         let info: { last_token_usage?: { total_tokens?: unknown }; model_context_window?: unknown } | undefined;
         try {
@@ -45,13 +72,14 @@ export function codexContext(thread: string, home = process.env.CODEX_HOME || pa
           if (j.payload?.type !== "token_count") continue;
           info = j.payload.info;
         } catch {
-          return {}; // a line cut short
+          return compression; // a line cut short
         }
         const tokens = info?.last_token_usage?.total_tokens;
         const window = info?.model_context_window;
-        if (typeof tokens === "number" && tokens > 0 && typeof window === "number" && window > 0) return { contextTokens: tokens, contextWindow: window };
-        return {}; // an older count would be out of date
+        if (typeof tokens === "number" && tokens > 0 && typeof window === "number" && window > 0) return { contextTokens: tokens, contextWindow: window, ...attribution, ...compression };
+        return compression; // an older count would be out of date
       }
+      return compression;
     }
   } catch {
     // unreadable: unknown

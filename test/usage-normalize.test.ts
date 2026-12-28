@@ -116,6 +116,21 @@ describe("normalizeUsage", () => {
     expect(normalizeUsage({ result: killed, resumed: true, baseline: base(0, { thread_id: "other" }) }).usage).toEqual({});
   });
 
+  it("does not turn invalid cumulative counts into measured zero deltas", () => {
+    const unsafe = Number.MAX_SAFE_INTEGER + 1;
+    const result = codexResult(A, 1, { inputTokens: unsafe, cacheReadTokens: 1.5 });
+    const out = normalizeUsage({ result, resumed: true, baseline: base(0, { input_tokens: unsafe, cache_read_tokens: 1.5 }) });
+    expect(out.usage).toStrictEqual({ outputTokens: 6, cacheWriteTokens: 0 });
+    expect(out.baseline).toStrictEqual({ thread_id: A.thread_id, output_tokens: 11, cache_write_tokens: base(1).cache_write_tokens });
+  });
+
+  it("ignores a fractional baseline even when the current cache count is valid", () => {
+    const result = codexResult(A, 1, { cacheReadTokens: 10 });
+    const out = normalizeUsage({ result, resumed: true, baseline: base(0, { cache_read_tokens: 1.5 }) });
+    expect(out.usage).toStrictEqual({ inputTokens: 21, outputTokens: 6, cacheWriteTokens: 0 });
+    expect(out.baseline?.cache_read_tokens).toBe(10);
+  });
+
   it("treats malformed numbers as absent and never throws", () => {
     const result = codexResult(A, 1, { outputTokens: Number.NaN, inputTokens: -3, cacheReadTokens: Number.POSITIVE_INFINITY, cacheWriteTokens: Number.NaN });
     expect(() => normalizeUsage({ result, resumed: true, baseline: base(0) })).not.toThrow();

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { Message } from "../src/mailbox.js";
-import { USER_TASK_LIMIT, buildUserPrompt } from "../src/prompt.js";
+import { MAIL_BODY_LIMIT, USER_TASK_LIMIT, buildUserPrompt } from "../src/prompt.js";
 import { makeEnv, type TestEnv } from "./helpers.js";
 
 let env: TestEnv;
@@ -30,6 +30,15 @@ describe("user_task in a teammate's wake-up prompt", () => {
     env = makeEnv();
     const p = env.project();
     const out = buildUserPrompt(p, p.agents["fe-member"]!, [mail("<user_task>Make the button blue</user_task>")], 1, false, { text: "Make the button blue" });
+    expect(out.match(/<user_task/g)).toHaveLength(1);
+  });
+
+  it("still shows it when the copy in the handled mail is beyond the mail limit", () => {
+    env = makeEnv();
+    const p = env.project();
+    const body = "x".repeat(MAIL_BODY_LIMIT) + "<user_task>Make the button blue</user_task>";
+    const out = buildUserPrompt(p, p.agents["fe-member"]!, [mail(body)], 1, false, { text: "Make the button blue" });
+    expect(out).toContain("Make the button blue");
     expect(out.match(/<user_task/g)).toHaveLength(1);
   });
 

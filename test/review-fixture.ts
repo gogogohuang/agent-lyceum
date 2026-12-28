@@ -50,13 +50,13 @@ export function makeReviewFixture(o: FixtureOptions = {}): ReviewFixture {
   const verifyYaml = [
     "verify:",
     o.verify === false ? "  commands: []" : "  commands:\n    - { name: test, run: \"true\" }",
-    ...(o.crossRuntime ? ["  cross_runtime: true"] : []),
+    ...(o.crossRuntime === undefined ? [] : ["  cross_runtime: " + o.crossRuntime]),
   ].join("\n");
   fs.writeFileSync(
-    path.join(env.home, "projects", "demo", "project.yaml"),
+    path.join(env.config, "projects", "demo", "project.yaml"),
     `dir: ${env.repo}\nteam:\n  lead: lead\nagents:\n${(o.members ?? ["lead"]).map((m) => `  ${m}: {}\n`).join("")}${verifyYaml}\n`,
   );
-  const team = path.join(env.home, "team.yaml");
+  const team = path.join(env.config, "preferences.yaml");
   fs.writeFileSync(
     team,
     fs

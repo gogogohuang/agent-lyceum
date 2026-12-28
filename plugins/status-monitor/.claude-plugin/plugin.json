@@ -1,14 +1,14 @@
 {
   "name": "status-monitor",
   "version": "0.1.0",
-  "description": "Live agent team run status (agent-lyceum status --json), refreshed every second: toasts and a /status-monitor pane.",
+  "description": "Live agent team run status (internal status --json), refreshed every second: toasts and a /status-monitor pane.",
   "types": "./types/index.d.ts",
   "userConfig": {
     "command": {
       "type": "string",
       "title": "agent-lyceum command",
-      "description": "Command that runs agent-lyceum (split on spaces, e.g. `node /path/to/dist/cli.js`).",
-      "default": "agent-lyceum"
+      "description": "Trusted internal launcher, split on spaces, e.g. `node /absolute/path/to/dist/src/cli.js`.",
+      "default": ""
     },
     "intervalSeconds": {
       "type": "number",

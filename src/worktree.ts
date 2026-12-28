@@ -1,11 +1,12 @@
+import { checkLocalApproval } from "./local-verification.js";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { ResolvedProject } from "./config.js";
-import { atomicWrite } from "./fs-util.js";
-import { escapesParent } from "./paths.js";
+import { atomicWrite, readRegularFileCappedNoFollow } from "./fs-util.js";
+import { projectWorktrees, escapesParent } from "./paths.js";
 import { killTree, register, unregister } from "./process-runner.js";
 import { patchBaseFor } from "./patch-base.js";
 import type { RunState } from "./run-store.js";
@@ -313,9 +314,11 @@ function restoreTouched(touched: string[], git: { lsFiles: () => string; checkou
  * - a submodule path from the snapshot that now holds a repository (`git worktree add` never fills it, and an agent cannot).
  * A repo that uses submodules keeps working: its submodule entries come from the snapshot and stay empty in a worktree.
  */
-export function assertNoNestedRepos(ws: AgentWorkspace): void {
+export function assertNoNestedRepos(ws: AgentWorkspace, staging = false): void {
   const problems: string[] = [];
-  for (const p of zList(agentGit(ws, ["ls-files", "-o", "--exclude-standard", "-z"])).filter((e) => e.endsWith("/"))) {
+  const untracked = zList(agentGit(ws, ["ls-files", "-o", "--exclude-standard", "-z"]));
+  if (staging) checkScratch(untracked);
+  for (const p of untracked.filter((e) => e.endsWith("/"))) {
     problems.push(`it contains a nested git repository at ${p.slice(0, -1)}; remove it, or add it to .gitignore if it must stay`);
   }
   const allowed = new Set(gitlinks(agentGit(ws, ["ls-tree", "-r", "-z", ws.base])));
@@ -466,6 +469,13 @@ export function toLeadWorktree(plan: WorkspacePlan): WorkspacePlan {
   return { ...rest, leadWorktree: true };
 }
 
+/** The Skill requests Team explicitly. A shared checkout cannot isolate its assignments. */
+export function requireTeamWorktrees(plan: WorkspacePlan): void {
+  if (plan.mode !== "worktree") {
+    throw new Error(`Team requires Git worktree isolation: ${plan.reason ?? "shared checkout"}.`);
+  }
+}
+
 /** Does this (new run's) plan intend to borrow the project checkout? */
 export const borrowsCheckout = (plan: WorkspacePlan): boolean => plan.leadWorktree === false && plan.baseSha !== undefined;
 
@@ -598,6 +608,19 @@ const hasOrigin = (dir: string): boolean =>
  * state recorded, whatever the repo looks like now. Decided once, before the run's lock is taken; it takes no lock itself.
  */
 export function planWorkspace(project: ResolvedProject, resume?: RunState, opts: PlanOptions = {}): WorkspacePlan {
+  const pin = project.verify?.approval;
+  if (resume && resume.local_approval !== pin?.digest) throw new Error("Run verification approval differs from the registered project");
+  if (project.verify && pin) {
+    checkLocalApproval(project.verify, project.name, project.dir);
+    const blocker = isolationBlocker(project.dir);
+    if (blocker) throw new Error("Approved verification requires a dedicated worktree: " + blocker);
+    if (resume && (resume.project !== project.name || !resume.lead_workspace || resume.workspace_mode !== "worktree" ||
+        resume.base_sha !== pin.commit || resume.base_ref !== pin.commit || resume.origin_url || resume.task_branch)) {
+      throw new Error("Run does not match the approved local base");
+    }
+    // An immutable ref also keeps patchBaseFor independent of moving origin refs.
+    return { mode: "worktree", leadWorktree: true, baseSha: pin.commit, baseRef: pin.commit };
+  }
   if (resume) {
     if (resume.lead_workspace === true) return { mode: "worktree", leadWorktree: true };
     if (resume.workspace_mode === "checkout") return { mode: "worktree", leadWorktree: false, ...(resume.task_branch ? { taskBranch: resume.task_branch } : {}) };
@@ -674,7 +697,7 @@ export function snapshotBase(project: ResolvedProject, runId: string, n: number,
   const index = path.join(os.tmpdir(), `agent-lyceum-index-${crypto.randomBytes(6).toString("hex")}`);
   const env = { ...IDENTITY, GIT_INDEX_FILE: index };
   try {
-    if (from) assertNoNestedRepos(from);
+    if (from) assertNoNestedRepos(from, true);
     const head = tryGitAt(at, ["rev-parse", "--verify", "HEAD"]);
     if (head) gitAt(at, ["read-tree", head], env);
     gitAt(at, ["add", "-A"], env);
@@ -704,7 +727,7 @@ export async function workingTreeHash(project: ResolvedProject, from?: AgentWork
     let cwd: string;
     if (from) {
       assertWorkspaceIntact(from);
-      assertNoNestedRepos(from); // sync, no hooks, quick
+      assertNoNestedRepos(from, true); // sync, no hooks, quick
       cwd = from.root;
     } else cwd = await run(project.dir, ["rev-parse", "--show-toplevel"]);
     const env = { GIT_INDEX_FILE: index };
@@ -769,7 +792,27 @@ interface WorkspaceMeta {
   worktreeConfig?: string;
 }
 
-export const workspaceRoot = (project: ResolvedProject, runId: string, agent: string): string => path.join(project.paths.root, "worktrees", runId, agent);
+export const workspaceRoot = (project: ResolvedProject, runId: string, agent: string): string => path.join(projectWorktrees(project), runId, agent);
+
+/** Recheck the actual lead worktree at open and immediately before each managed npm command. */
+export function assertApprovedWorkspace(project: ResolvedProject, runDir: string, ws?: AgentWorkspace): void {
+  const pin = project.verify?.approval;
+  const run = path.basename(runDir);
+  if (!project.verify || !pin || !ws || ws.agent !== project.lead || ws.dir !== ws.root ||
+      runDir !== path.join(project.paths.runs, run) || ws.root !== workspaceRoot(project, run, project.lead) ||
+      ws.commonDir !== pin.commonDir || path.dirname(ws.gitDir) !== path.join(pin.commonDir, "worktrees") ||
+      ws.base !== pin.commit || ws.branch !== `agent-lyceum/${run}/${project.lead}`) {
+    throw new Error("Unapproved verification worktree");
+  }
+  const pointer = readRegularFileCappedNoFollow(path.join(ws.root, ".git"), 4096, { singleLink: true });
+  const env = { GIT_NO_REPLACE_OBJECTS: "1", GIT_NO_LAZY_FETCH: "1" };
+  if (!pointer.ok || pointer.truncated || pointer.buf.toString() !== `gitdir: ${ws.gitDir}\n` ||
+      agentGit(ws, ["rev-parse", "--verify", `refs/agent-lyceum/${run}/base-0`], env) !== pin.commit ||
+      agentGit(ws, ["merge-base", pin.commit, "HEAD"], env) !== pin.commit) {
+    throw new Error("Unapproved verification ref");
+  }
+  checkLocalApproval(project.verify, project.name, project.dir, ws.dir);
+}
 
 /** The user's repo's git common dir, as a real absolute path. Asked of the user's repo, never of a worktree. */
 const commonDirOf = (top: string): string => fs.realpathSync(git(top, ["rev-parse", "--path-format=absolute", "--git-common-dir"]));
@@ -932,12 +975,23 @@ export interface ChangeSet {
   violations: string[];
 }
 
+// Interrupted adapters retain their private scratch until release is confirmed.
+// Never stage it, including in a nested project, or deliver previously staged scratch.
+export class PendingRuntimeScratch extends Error {}
+
+function checkScratch(paths: string[]) {
+  if (paths.some(p => /(^|\/)\.lyceum-tmp-[a-zA-Z0-9]{6}(\/|$)/.test(p))) {
+    throw new PendingRuntimeScratch("Unresolved runtime temporary directory. Files retained, delivery blocked");
+  }
+}
+
 const PROTECTED_NAMES = ["CLAUDE.md", "AGENTS.md"];
 
 /** Commit whatever is in an agent's worktree (no hooks, no signing, dispatcher identity). Returns the HEAD afterwards and whether a commit was made. */
 export function commitWorkspace(ws: AgentWorkspace, message: string): { head: string; committed: boolean } {
-  assertNoNestedRepos(ws);
+  assertNoNestedRepos(ws, true);
   agentGit(ws, ["add", "-A"]);
+  checkScratch(zList(agentGit(ws, ["diff", "--cached", "--name-only", "--no-renames", "--diff-filter=AMT", "-z"])));
   let committed = false;
   if (tryAgentGit(ws, ["diff", "--cached", "--quiet"]) === undefined) {
     // agentGit already switches hooks and signing off; --no-verify says so here too
@@ -1270,10 +1324,13 @@ export function finishCheckoutBranch(dir: string, branch: string, baseSha: strin
     if (!r.ok) throw new Error(`git ${args[0]} failed in ${dir}${r.stderr ? `: ${r.stderr.split("\n")[0]}` : ""}`);
     return r.stdout ?? "";
   };
-  for (const p of zList(need(["ls-files", "-o", "--exclude-standard", "-z"])).filter((e) => e.endsWith("/"))) {
+  const untracked = zList(need(["ls-files", "-o", "--exclude-standard", "-z"]));
+  checkScratch(untracked);
+  for (const p of untracked.filter((e) => e.endsWith("/"))) {
     throw new Error(`Refusing to run git in ${dir}: it contains a nested git repository at ${p.slice(0, -1)}; remove it, or add it to .gitignore if it must stay. Nothing in it was touched.`);
   }
   need(["add", "-A"]);
+  checkScratch(zList(need(["diff", "--cached", "--name-only", "--no-renames", "--diff-filter=AMT", "-z"])));
   if (!pinned(["diff", "--cached", "--quiet"]).ok) need(["commit", "-q", "--no-verify", "-m", message], IDENTITY);
   const head = need(["rev-parse", "HEAD"]);
   const from = head === baseSha ? baseSha : patchBaseFor(dir, head, baseSha, baseRef, (args) => {
@@ -1312,7 +1369,7 @@ export function recutLeadWorkspace(project: ResolvedProject, runId: string, agen
 
 /** Names of the agents that have a worktree for this run. */
 export function listWorkspaceAgents(project: ResolvedProject, runId: string): string[] {
-  const dir = path.join(project.paths.root, "worktrees", runId);
+  const dir = path.join(projectWorktrees(project), runId);
   if (!fs.existsSync(dir)) return [];
   return fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort();
 }

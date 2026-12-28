@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "ok": false,
+  "status": "failed",
+  "home": "/h",
+  "project": "demo",
+  "run_id": null,
+  "name": null,
+  "error": {
+    "code": "config_invalid",
+    "message": "Check project settings"
+  },
+  "next": [
+    "Run doctor"
+  ]
+}

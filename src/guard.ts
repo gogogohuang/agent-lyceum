@@ -105,6 +105,17 @@ export class ProtectedGuard {
   private unattributed: Unattributed[] = [];
   /** Regular files of the proposals tree, for a solo agent (spec 30): only its own proposed files may change. */
   private proposals = new Map<string, Buffer>();
+  // A peer can start before our snapshot, write after it and release its lock
+  // before our check. Share only the exact changes its guard accepted, never
+  // a blanket exemption for later writes under the finished call's prefix.
+  private static readonly activeCalls = new Set<ProtectedGuard>();
+  private readonly completedPeers = new Set<string>();
+
+  watchConcurrentCalls(): () => void {
+    ProtectedGuard.activeCalls.add(this);
+    return () => { ProtectedGuard.activeCalls.delete(this); };
+  }
+
   /** Other runs that were live at the last `rebase()` (or at `check()` time); computed once per batch. */
   private liveAtBase: string[] = [];
   /** When the current batch's baseline was taken, as a run-id timestamp. */
@@ -281,6 +292,11 @@ export class ProtectedGuard {
     const suspects = running.map((a) => a.name);
     const fixedDirs = new Set<string>();
     const theirs = new Set(this.opts.otherPrefixes?.(this.baseStamp) ?? []);
+    const peers = ProtectedGuard.activeCalls.has(this)
+      ? [...ProtectedGuard.activeCalls].filter(g => g !== this && g.proposalsRoot() === root && g.ownPrefix() !== prefix)
+      : [];
+    for (const peer of peers) peer.completedPeers.add(prefix);
+    for (const completed of this.completedPeers) theirs.delete(completed);
     const own = new RegExp(`^(?:lessons|decisions)${escapeRe(path.sep)}${escapeRe(prefix)}-[a-z0-9-]+\\.md$`);
     for (const file of new Set([...this.proposals.keys(), ...now.keys()])) {
       const before = this.proposals.get(file) ?? null;
@@ -292,11 +308,21 @@ export class ProtectedGuard {
       }
       // A proposal of another live or just-finished call is that call's own, not a change by this agent.
       if (theirs.has(prefixOf(path.basename(file)))) continue;
-      let ok = own.test(path.relative(root, file));
+      const owned = own.test(path.relative(root, file));
+      let ok = owned;
       if (ok && before && proposalStatusOf(before) !== "proposed" && proposalStatusOf(before) !== undefined) ok = false;
       if (ok && cur) {
         const st = proposalStatusOf(cur);
         if (st === "accepted" || st === "rejected") ok = false;
+      }
+      if (owned) {
+        // A peer may have snapshotted a forbidden status before we rolled
+        // it back. Its baseline must not resurrect that rejected version.
+        const accepted = ok ? cur : before;
+        for (const peer of peers) {
+          if (accepted) peer.proposals.set(file, accepted);
+          else peer.proposals.delete(file);
+        }
       }
       if (ok) continue;
       const kept = this.keep(file, cur);

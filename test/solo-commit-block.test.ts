@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { runTeam } from "../src/dispatcher.js";
-import { setFaultHook } from "../src/message-store.js";
+import { listAttempts, setFaultHook } from "../src/message-store.js";
 import { outboxDir } from "../src/policy.js";
 import { ledgerPath, readLedger } from "../src/review-ledger.js";
 import { loadRunState } from "../src/run-store.js";
@@ -14,7 +14,6 @@ import { initGitRepo, makeEnv, write, type TestEnv } from "./helpers.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const cli = path.join(here, "..", "src", "cli.ts");
-const tsx = path.join(here, "..", "node_modules", ".bin", "tsx");
 const runtime = path.join(here, "fixtures", "runtime");
 
 let env: TestEnv;
@@ -46,11 +45,17 @@ solo:
     enabled: true
     reviewer: qa-member
 `);
-  const vars = { ...process.env, PATH: `${bin}:${process.env.PATH}`, FAKE_SCRIPT: script };
+  // Keep executable lookup inside the fixture, including after a failed spawn.
+  // Expose only the utilities the CLI and fixture scripts actually need.
+  for (const tool of ["git", "mv", "sh"]) {
+    const executable = execFileSync("/bin/sh", ["-c", "command -v " + tool], { encoding: "utf8" }).trim();
+    fs.symlinkSync(executable, path.join(bin, tool));
+  }
+  const vars = { ...process.env, PATH: bin, FAKE_SCRIPT: script };
   const runs = env.project().paths.runs;
   return {
     sync: (...args: string[]) => {
-      const r = spawnSync(tsx, [cli, "--home", env.home, ...args, "-p", "demo"], { encoding: "utf8", env: vars });
+      const r = spawnSync(process.execPath, ["--import", "tsx", cli, "--home", env.home, ...args, "-p", "demo"], { encoding: "utf8", env: vars });
       return { code: r.status, out: r.stdout + r.stderr };
     },
     state: () => {
@@ -64,9 +69,22 @@ solo:
 }
 
 describe("a Solo agent whose sandbox cannot commit", { timeout: 60_000 }, () => {
+  it("holds an ambiguous three-event Codex failure on resume", () => {
+    const t = setup([{ agent: "fe-member", fail: "unknown" }]);
+    t.sync("run", "add a file", "--agent", "fe-member");
+    const id = t.state().run_id;
+    expect(t.state().end_reason).toBe("lead_failed");
+    expect(t.calls()).toBe(1);
+    expect(listAttempts(path.join(env.project().paths.runs, id))).toMatchObject([{ status: "failed", effect_scope: "unconfirmed" }]);
+    const result = t.sync("resume", id);
+    expect(result.code).not.toBe(0);
+    expect(result.out).toContain("Cannot safely replay");
+    expect(t.state().run_id).toBe(id);
+    expect(t.calls()).toBe(1);
+  });
+
   it("resumes, implements, gets committed by the dispatcher, reviewed, fixed and reviewed again in one run", () => {
     const t = setup([
-      { agent: "fe-member", fail: "unknown" },
       impl({ "src/web/new.txt": "x\n" }, "partial", BLOCKED, true),
       impl({}, "completed", FULL),
       review("FINDING: blocking in-scope | add a test\nREVIEW_VERDICT: changes_requested"),
@@ -74,16 +92,27 @@ describe("a Solo agent whose sandbox cannot commit", { timeout: 60_000 }, () => 
       impl({}, "completed", FULL),
       review("REVIEW_VERDICT: pass"),
     ]);
+    // An executable with a missing interpreter fails at spawn, before
+    // the first runtime call. No CLI event can certify that on its own.
+    const bin = path.join(env.root, "bin", "codex");
+    const original = fs.readFileSync(bin);
+    // Simulate an installation disappearing between preflight and spawn.
+    fs.writeFileSync(bin + ".missing", "#!/nonexistent-lyceum-interpreter\n", { mode: 0o755 });
+    fs.writeFileSync(bin, original.toString().replace("#!/bin/sh\n",
+      '#!/bin/sh\nif [ "$*" = "exec resume --help" ]; then mv "$0.missing" "$0"; fi\n'));
     t.sync("run", "add a file", "--agent", "fe-member");
     const id = t.state().run_id;
     expect(t.state().end_reason).toBe("lead_failed");
+    expect(listAttempts(path.join(env.project().paths.runs, id))).toMatchObject([{ status: "failed", effect_scope: "no-external-effects" }]);
+    expect(fs.existsSync(path.join(env.root, "script.json.count"))).toBe(false);
+    fs.writeFileSync(bin, original);
     const r = t.sync("resume", id);
     expect(r.out).toContain("review: pass (2 rounds)");
     expect(r.code, r.out).toBe(0);
     const state = t.state();
     expect(state).toMatchObject({ run_id: id, outcome: "completed", review: "pass", needs_human_review: false });
     expect(state.reopened).toHaveLength(1);
-    expect(t.calls()).toBe(7);
+    expect(t.calls()).toBe(6); // one failed spawn, then six CLI calls
     // Each review is of the commit the dispatcher made, and the commit holds the work.
     const heads = readLedger(ledgerPath(env.home, "demo")).entries.map((e) => e.head);
     expect(heads).toHaveLength(2);

@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { buildCodexInvocation } from "../src/adapters/codex.js";
 import { runVerify } from "../src/verify.js";
 import { realInvoker } from "../src/adapters/index.js";
@@ -13,6 +13,7 @@ import { runInvocation } from "../src/process-runner.js";
 import { createRunLog } from "../src/run-log.js";
 import { TRUSTED } from "../src/schema.js";
 import { runtimeAccess } from "../src/runtime-access.js";
+import { createSemanticInvoker } from "../src/semantic-invoker.js";
 import { makeEnv, type TestEnv } from "./helpers.js";
 
 let env: TestEnv;
@@ -20,7 +21,8 @@ beforeEach(() => { env = makeEnv(); });
 afterEach(() => env.cleanup());
 
 function setAccess(value?: string) {
-  const file = path.join(env.home, "team.yaml");
+  if (value === undefined) fs.rmSync(path.join(env.home, "access.json"), {force:true});
+  const file = path.join(env.config, "preferences.yaml");
   const yaml = fs.readFileSync(file, "utf8").replace(/^runtime_access: .*$/m, "");
   fs.writeFileSync(file, value ? yaml + "\nruntime_access: " + value + "\n" : yaml);
 }
@@ -37,6 +39,37 @@ it.each([undefined, "require-read-isolation"])("refuses %s before creating call 
     expect(result).toMatchObject({ ok: false, kind: "config", exitCode: null });
   }
   expect(fs.existsSync(workDir)).toBe(false);
+});
+
+it.each([undefined, "require-read-isolation"])("explains a %s refusal where consent is read, without starting or saving anything", async (mode) => {
+  setAccess(mode);
+  const files = () => [env.home, env.config].map((dir) => (fs.readdirSync(dir, { recursive: true }) as string[]).sort()
+    .map((name) => path.join(dir, name)).map((file) => [file, fs.statSync(file).isFile() && fs.readFileSync(file, "utf8")]));
+  const before = files();
+  const bin = path.join(env.root, "bin");
+  const started = path.join(env.root, "started");
+  fs.mkdirSync(bin);
+  for (const name of ["codex", "claude"]) fs.writeFileSync(path.join(bin, name), `#!/bin/sh\n: > "${started}"\n`, { mode: 0o755 });
+  const { message } = runtimeAccess(env.home);
+  expect(message).toMatch(/other projects, memory and credentials.*providers/);
+  expect(message).toMatch(/semantic calls/);
+  expect(message).toContain("Launch refused");
+  expect(message).not.toContain("team.yaml");
+  // The Skill recognises a missing consent by "set runtime_access".
+  if (mode) expect(message).not.toMatch(/set runtime_access|i-trust/);
+  else expect(message).toContain(`set runtime_access: ${TRUSTED} in preferences.yaml`);
+  vi.stubEnv("PATH", bin);
+  try {
+    for (const runtime of ["codex", "claude-code"]) for (const purpose of ["evaluate", "select"] as const) {
+      const invoke = createSemanticInvoker({ home: env.home, runtime, model: undefined, timeoutSec: 5 });
+      await expect(invoke({ purpose, role: "developer", phase: "start", sources: [{ id: "s0", kind: "request", text: "probe" }], candidates: [] }))
+        .rejects.toThrow(message);
+    }
+  } finally {
+    vi.unstubAllEnvs();
+  }
+  expect(fs.existsSync(started)).toBe(false);
+  expect(files()).toEqual(before);
 });
 
 it("only accepts explicit operator consent and keeps the warning", () => {

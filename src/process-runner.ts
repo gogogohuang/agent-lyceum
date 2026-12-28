@@ -8,10 +8,13 @@ export const TAIL_BYTES = 64 * 1024;
 export const MAX_LINE_BYTES = 16 * 1024 * 1024;
 
 export interface RunnerOptions {
+  onNormalClose?: () => void;
+  onStarted?: (pid: number) => void;
+  /** Seconds before the process tree is stopped; exactly 0 = no time limit (only `signal` stops it). */
   timeoutSec: number;
   signal?: AbortSignal;
-  /** Reserved invocation directory. Raw runtime streams stay in memory. */
-  logDir: string;
+  /** Reserved invocation directory, or null for in-memory capability probes. */
+  logDir: string | null;
   /** How long a stopping process gets between SIGTERM and SIGKILL. Default 5000. */
   killGraceMs?: number;
   /** How long to wait for output pipes to close after the process is gone or killed, before giving up on them. Default 1000. */
@@ -20,8 +23,10 @@ export interface RunnerOptions {
 
 class Tail {
   private buf: Buffer = Buffer.alloc(0);
+  truncated = false;
   push(chunk: Buffer): void {
     this.buf = Buffer.concat([this.buf, chunk]);
+    if (this.buf.length > TAIL_BYTES) this.truncated = true;
     if (this.buf.length > TAIL_BYTES * 2) this.buf = this.buf.subarray(this.buf.length - TAIL_BYTES);
   }
   text(): string {
@@ -150,7 +155,7 @@ export function killAllRunning(): void {
 }
 
 /**
- * Run an invocation as a child process in its own process group, with a timeout, cancellation, bounded memory
+ * Run an invocation as a child process in its own process group, with an optional timeout, cancellation, bounded memory
  * and a bounded finish: whatever the runtime and its descendants do with the output pipes, this settles once,
  * and the whole process tree is gone by then (SIGTERM, then SIGKILL after `killGraceMs`).
  */
@@ -158,12 +163,12 @@ export function runInvocation(inv: Invocation, opts: RunnerOptions): Promise<Wak
   const grace = opts.killGraceMs ?? 5000;
   const settleWait = opts.settleWaitMs ?? 1000;
   const cancelled: WakeResult = { ok: false, text: "", exitCode: null, timedOut: false, cancelled: true, error: "cancelled" };
-  if (opts.signal?.aborted) return Promise.resolve(cancelled);
+  if (opts.signal?.aborted) return Promise.resolve({ ...cancelled, noExternalEffects: true });
 
   return new Promise((resolve) => {
-    fs.mkdirSync(opts.logDir, { recursive: true });
+    if (opts.logDir !== null) fs.mkdirSync(opts.logDir, { recursive: true });
     const child = spawn(inv.cmd, inv.args, { cwd: inv.cwd, env: inv.env, stdio: ["pipe", "pipe", "pipe"], detached: process.platform !== "win32" });
-    if (child.pid !== undefined) register(child.pid);
+    if (child.pid !== undefined) { register(child.pid); opts.onStarted?.(child.pid); }
     const stdoutTail = new Tail();
     const stderrTail = new Tail();
     const parser: StreamParser | undefined = inv.stream?.();
@@ -178,7 +183,7 @@ export function runInvocation(inv: Invocation, opts: RunnerOptions): Promise<Wak
       if (child.pid !== undefined) killTree(child.pid, sig);
     };
 
-    const finish = (spawnError?: Error) => {
+    const finish = (spawnError?: Error, closed = false) => {
       if (settled) return;
       settled = true;
       for (const t of timers) clearTimeout(t);
@@ -191,11 +196,18 @@ export function runInvocation(inv: Invocation, opts: RunnerOptions): Promise<Wak
         const hint = (spawnError as NodeJS.ErrnoException).code === "ENOENT" ? ` ("${inv.cmd}" not found on PATH)` : "";
         // a missing binary is a crash the chain may route around (the next candidate can be another CLI); other spawn errors stay unclassified
         const kind = hint ? ("crash" as const) : ("unknown" as const);
-        return resolve({ ok: false, text: "", exitCode: null, timedOut: false, error: `${spawnError.message}${hint}`, kind });
+        // A child can emit error after starting. Only a failed spawn without
+        // a pid confirms this invocation never reached the runtime.
+        const missingExecutable = child.pid === undefined && (spawnError as NodeJS.ErrnoException).code === "ENOENT";
+        return resolve({ ok: false, text: "", exitCode: null, timedOut: false, error: `${spawnError.message}${hint}`, kind,
+          ...(missingExecutable ? { noExternalEffects: true } : {}) });
       }
       const parse = () =>
         parser
-          ? parser.finish({ code: exitCode ?? null, stdoutTail: stdoutTail.text(), stderrTail: stderrTail.text() })
+          ? parser.finish({
+              code: exitCode ?? null, stdoutTail: stdoutTail.text(), stderrTail: stderrTail.text(),
+              completeOutput: closed && child.stdout.readableEnded && child.stderr.readableEnded && !stdoutTail.truncated && !stderrTail.truncated,
+            })
           : inv.parse({ stdout: fallback.length ? fallback.toString("utf8") : stdoutTail.text(), stderr: stderrTail.text(), code: exitCode ?? null });
       // Only the opt-in, I/O-free extractor: full finalization may read files and block. Best effort.
       const killedUsage = () => {
@@ -207,8 +219,11 @@ export function runInvocation(inv: Invocation, opts: RunnerOptions): Promise<Wak
       };
       if (reason === "cancel") return resolve({ ...cancelled, exitCode: exitCode ?? null, killedUsage: killedUsage() });
       if (reason === "timeout") return resolve({ ok: false, text: "", exitCode: exitCode ?? null, timedOut: true, error: `timed out after ${opts.timeoutSec}s`, kind: "timeout", killedUsage: killedUsage() });
+      if (closed && exitCode != null && child.stdout.readableEnded && child.stderr.readableEnded) opts.onNormalClose?.();
       const parsed = parse();
-      resolve({ ...parsed, exitCode: exitCode ?? null, timedOut: false });
+      const result: WakeResult = { ...parsed, exitCode: exitCode ?? null, timedOut: false };
+      delete result.noExternalEffects;
+      resolve(result);
     };
 
     /** Stop the whole tree, then give up on the pipes shortly after, whatever still holds them. */
@@ -224,7 +239,7 @@ export function runInvocation(inv: Invocation, opts: RunnerOptions): Promise<Wak
       stop("cancel");
     }
     opts.signal?.addEventListener("abort", onAbort, { once: true });
-    timers.push(setTimeout(() => stop("timeout"), opts.timeoutSec * 1000));
+    if (opts.timeoutSec !== 0) timers.push(setTimeout(() => stop("timeout"), opts.timeoutSec * 1000));
 
     // stdout: keep a tail, and give each line to the adapter
     let partial = "";
@@ -260,7 +275,7 @@ export function runInvocation(inv: Invocation, opts: RunnerOptions): Promise<Wak
     child.on("close", () => {
       if (partial && parser && !skipping) onLine(partial.replace(/\r$/, ""));
       partial = "";
-      finish();
+      finish(undefined, true);
     });
     child.stdin.on("error", () => {});
     child.stdin.end(inv.stdin);

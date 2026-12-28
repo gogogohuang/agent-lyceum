@@ -38,7 +38,7 @@ it("tidies a reviewed partial Solo delivery before and after clear, with dedupli
   env = makeEnv();
   initGitRepo(env.repo);
   env.editProjectYaml(() => `dir: ${env.repo}\nteam:\n  lead: lead\nagents:\n  lead: {}\nverify:\n  cross_runtime: true\n  commands:\n    - { name: test, run: 'true' }\n`);
-  const teamFile = path.join(env.home, "team.yaml");
+  const teamFile = path.join(env.config, "preferences.yaml");
   fs.writeFileSync(teamFile, fs.readFileSync(teamFile, "utf8").replace("  fe-member:\n    runtime: claude-code", "  fe-member:\n    runtime: codex"));
   const project = env.project();
   const runId = "solo-287";

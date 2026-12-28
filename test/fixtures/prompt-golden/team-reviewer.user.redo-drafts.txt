@@ -4,7 +4,11 @@
 中文與 emoji 測試
 </shared_context>
 
-<memory scope="project" dir="<ROOT>/projects/demo/agents/cli-reviewer/memory" index="MEMORY.md">
+<memory scope="global" dir="<ROOT>/memory/cli-reviewer" index="MEMORY.md">
+- lesson: 用 UTF-8 算位元組 📎
+</memory>
+
+<memory scope="project" dir="<ROOT>/projects/demo/memory/cli-reviewer" index="MEMORY.md">
 - lesson: 用 UTF-8 算位元組 📎
 </memory>
 

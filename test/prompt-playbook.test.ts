@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { acceptanceIssues } from "../src/format.js";
 import { buildReviewPrompts, buildSoloSystemPrompt, buildSystemPrompt, buildTidyPrompts, PLAYBOOK_SECTION } from "../src/prompt.js";
 import { followupAcceptance } from "../src/run-session.js";
-import { LEAD_DONE_HINT } from "../src/scaffold.js";
+import { LEAD_DONE_HINT } from "./custom-team.js";
 import { soloProject } from "../src/solo.js";
 import { makeEnv, type TestEnv } from "./helpers.js";
 
