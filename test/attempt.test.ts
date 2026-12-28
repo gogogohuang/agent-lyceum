@@ -1,3 +1,4 @@
+import { recordScope } from "../src/wake-effects.js";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -177,6 +178,7 @@ describe("attempts", () => {
     deliver(p, { from: "lead", to: "fe-member", type: "task", subject: "job", body: "x" });
     const claim = claimMessages(runDir, "fe-member", listUnread(p, "fe-member"));
     const attempt = beginAttempt(runDir, claim.id);
+    recordScope(runDir, attempt, "local");
     expect(attempt.status).toBe("started");
     send(p, "fe-member", "lead", "half written result");
 
@@ -316,6 +318,7 @@ describe("redo context", () => {
     const msgs = listUnread(p, "fe-member");
     const good = claimMessages(runDir, "fe-member", msgs);
     const goodAttempt = beginAttempt(runDir, good.id);
+    recordScope(runDir, goodAttempt, "local");
     // the draft is parked under goodAttempt directly, so claim-id ordering cannot decide which attempt owns it
     write(
       path.join(attemptOutboxDir(runDir, goodAttempt.id), "good-half.md"),
@@ -323,6 +326,7 @@ describe("redo context", () => {
     );
     const bad = claimMessages(runDir, "fe-member", msgs);
     const badAttempt = beginAttempt(runDir, bad.id);
+    recordScope(runDir, badAttempt, "local");
     if (status !== "started") {
       finishAttempt(runDir, goodAttempt.id, "failed", { error: "failed", parked: ["good-half.md"] });
       finishAttempt(runDir, badAttempt.id, "failed", { error: "failed", parked: [] });
@@ -368,6 +372,7 @@ describe("redo context", () => {
     deliver(p, { from: "lead", to: "fe-member", type: "task", subject: "job", body: "x" });
     const claim = claimMessages(runDir, "fe-member", listUnread(p, "fe-member"));
     const attempt = beginAttempt(runDir, claim.id);
+    recordScope(runDir, attempt, "local");
     sendNamed(p, "fe-member", "lead", "half", `HALF-${MARK}`);
     const prompts: string[] = [];
     const s = await runTeam({
@@ -522,7 +527,7 @@ describe("a session follows one mail", () => {
     saveRunState(runDir, newRunState({ run_id: "run-a", project: project.name, max_rounds: 10, rounds: 1, pid: 1, task_summary: "t", active: { "fe-member": { round: 1, since: new Date().toISOString(), handling: [] } } }));
     deliver(p, { from: "lead", to: "fe-member", type: "task", subject: "job", body: "x" });
     const claim = claimMessages(runDir, "fe-member", listUnread(p, "fe-member"));
-    beginAttempt(runDir, claim.id);
+    recordScope(runDir, beginAttempt(runDir, claim.id), "local");
     sendNamed(p, "fe-member", "lead", "parked", "PARKED-BODY");
     const tag = [...claim.message_ids].sort().join("\n");
     const st = loadRunState(runDir);

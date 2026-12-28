@@ -3116,11 +3116,9 @@ export class RunSession {
     const { say, runId, runDir, project, wsMode, log } = this;
     if (this.resume?.end_reason === "waiting") this.deliverAnswers();
     const mustReconcile = (prior: AttemptRecord) => {
-      const agent = project.agents[prior.agent];
-      // Older host attempts did not pin the original capabilities. Current
-      // settings cannot prove that a previous invocation was local.
-      const legacyRisk = !this.state.isolated && (this.invoke === realInvoker || !agent || mayActExternally({ agent }, false));
-      return prior.timeout_pending || needsReconciliation(prior, legacyRisk);
+      // Only persisted isolation can establish the scope of a legacy attempt.
+      // Today's invoker and capabilities cannot attest to a previous invocation.
+      return prior.timeout_pending || needsReconciliation(prior, !this.state.isolated);
     };
     const rec = recoverRunMail(runDir, {
       inboxRoot: project.paths.inboxRoot,

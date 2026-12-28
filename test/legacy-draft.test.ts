@@ -53,7 +53,7 @@ function fixture(abandoned: boolean, goodScope: Scope, badScope: Scope) {
     return { ok: true, text: "", exitCode: 0, timedOut: false };
   });
   const resume = () => runTeam({ project: base, runDir, resume: loadRunState(runDir), log: () => {} });
-  return { runDir, project, member, good, bad, broken, resume };
+  return { base, runDir, project, member, good, bad, broken, resume };
 }
 
 it.each([false, true])("T12 through default realInvoker: skip one damaged local failed claim and use the other draft (abandoned=%s)", async abandoned => {
@@ -144,4 +144,17 @@ it("preview rejects changed mail ownership and linked draft files", async () => 
   fs.writeFileSync(mail, fs.readFileSync(mail, "utf8").replace(member, "lead"));
   expect(() => previewDrafts(env.project(), "draft-run", member)).toThrow();
   expect(runInvocation).not.toHaveBeenCalled();
+});
+
+it.each([false, true])("current local custom invoker cannot establish historical effects (abandoned=%s)", async abandoned => {
+  const { base, runDir, good, project, member } = fixture(abandoned, undefined, undefined);
+  const invoker = vi.fn(async () => { throw new Error("unexpected replay"); });
+  const before = listUnread(project, member);
+  const draft = path.join(attemptOutboxDir(runDir, good.id), "draft.md");
+  const bytes = fs.readFileSync(draft);
+  await expect(runTeam({ project: base, runDir, resume: loadRunState(runDir), invoker, log: () => {} }))
+    .rejects.toThrow(/Cannot safely replay/);
+  expect(invoker).not.toHaveBeenCalled();
+  expect(listUnread(project, member)).toEqual(before);
+  expect(fs.readFileSync(draft)).toEqual(bytes);
 });

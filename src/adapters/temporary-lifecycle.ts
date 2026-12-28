@@ -3,6 +3,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import type { ResolvedProject } from "../config.js";
 import { assertRealChain, readRegularFileCappedNoFollow } from "../fs-util.js";
+import { pendingReviewScratch } from "./review-scratch.js";
 import type { WakeInput } from "./types.js";
 
 type Prefix = ".invocation-" | ".lyceum-tmp-";
@@ -74,7 +75,7 @@ export function privateDirectory(input: WakeInput, parent: string, prefix: Prefi
 // Count pending receipts without opening or removing any referenced path.
 export function pendingInvocationCleanup(project: ResolvedProject): number {
   if (project.run?.layout !== "run") return 0;
-  let pending = 0;
+  let pending = pendingReviewScratch(project);
   for (const agent of Object.keys(project.agents)) {
     try {
       const root = scope(project, agent);

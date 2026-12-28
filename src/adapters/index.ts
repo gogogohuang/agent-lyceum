@@ -116,7 +116,7 @@ export const realInvoker: Invoker = async (input) => {
     signal: input.signal,
     logDir: input.logDir ?? path.join(input.workDir, "logs"),
   }).finally(() => {
-    try { scoped?.close(); temp?.close(interrupted); } finally { discardFiles(); }
+    try { scoped?.close(interrupted); temp?.close(interrupted); } finally { discardFiles(); }
   });
   // `codex exec --json` prints thread totals only. A failed or killed attempt has still grown the thread, so it is read then too.
   if (inv.cmd === "codex" && !input.classifyOnly) {

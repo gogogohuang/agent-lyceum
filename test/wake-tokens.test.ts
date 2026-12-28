@@ -1,3 +1,4 @@
+import { recordScope } from "../src/wake-effects.js";
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -342,7 +343,7 @@ async function resumedRun(member: (call: number, i: Parameters<Invoker>[0], runD
   );
   deliver(p, { from: "lead", to: "fe-member", type: "task", subject: "job", body: "x" });
   const claim = claimMessages(runDir, "fe-member", listUnread(p, "fe-member"));
-  beginAttempt(runDir, claim.id);
+  recordScope(runDir, beginAttempt(runDir, claim.id), "local");
   write(path.join(outboxDir(p, "fe-member"), "parked.md"), `---\nto: lead\ntype: reply\nsubject: parked\n---\n\n${withSections("reply", "PARKED")}\n`);
   const seeded = loadRunState(runDir);
   seeded.sessions = { "fe-member": THREAD };

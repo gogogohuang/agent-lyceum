@@ -1,12 +1,13 @@
 //   1. The child's TMPDIR exists, lies inside sandbox `allowWrite`, and is not inside `denyWrite`.
 //   2. It is private to each call, and one call's cleanup does not touch another's.
-//   3. Files the child leaves there are gone once the invoker settles.
+//   3. Clean up on normal exit. Keep interrupted attempts pending.
 //
 // Confinement: every fixture lives in one scratch directory inside this checkout, removed after each test. The stub
 // refuses to write if its TMPDIR is outside the fixture root. PATH holds only the stub and system directories.
 //
 // Limit: a stub shows which environment agent-lyceum passes, not what the real CLI does with it. The CLI may choose its
 // own temp directory for sandboxed Bash. This is not evidence of OS read isolation either.
+import { pendingInvocationCleanup } from "../src/adapters/temporary-lifecycle.js";
 import { reviewScope, reviewScratch } from "../src/adapters/review-scratch.js";
 import fs from "node:fs";
 import path from "node:path";
@@ -450,7 +451,7 @@ describe.skipIf(process.platform === "win32")("Claude child TMPDIR (#427)", () =
       expectNothingOutsideChanged();
     });
 
-    it("cleans after cancellation once the child wrote a card", async () => {
+    it("reports and retains the card after cancellation", async () => {
       const job: Job = { key: "abort", hang: true, leave: true };
       const controller = new AbortController();
       const result = await withStub(async () => {
@@ -464,9 +465,22 @@ describe.skipIf(process.platform === "win32")("Claude child TMPDIR (#427)", () =
       expect(result.cancelled).toBe(true);
       const report = reportOf(job.key);
       expectIsolated(report);
-      expect(fs.existsSync(report.tmp!)).toBe(false);
+      expect(fs.readFileSync(report.card!, "utf8")).toBe(job.key);
+      expect(fs.existsSync(report.tmp + ".owner")).toBe(true);
+      expect(pendingInvocationCleanup(project)).toBe(2);
       expectNothingOutsideChanged();
     }, TEST_TIMEOUT);
+
+    it("counts a missing receipt in its own run without needing an active grant", async () => {
+      const attempt = await withStub(async () => reviewScratch(wakeInput({ key: "pending" }))!);
+      attempt.started(process.pid);
+      fs.unlinkSync(attempt.dir + ".owner");
+      expect(attempt.close(true)).toBe("pending");
+      expect(pendingInvocationCleanup(project)).toBe(1);
+      expect(pendingInvocationCleanup(runProject("run-2"))).toBe(0);
+      expect(fs.existsSync(attempt.dir)).toBe(true);
+      expectNothingOutsideChanged();
+    });
 
     it("does not reuse a grant when task bytes change", async () => {
       const input = wakeInput({ key: "changed" });
@@ -492,7 +506,7 @@ describe.skipIf(process.platform === "win32")("Claude child TMPDIR (#427)", () =
       expectNothingOutsideChanged();
     });
 
-    it("only reclaims a matching orphan after the owner and process group have gone", async () => {
+    it("retains old scratch even after owner and process group exit", async () => {
       await withStub(async () => {
         const input = wakeInput({ key: "restart" });
         const live = reviewScratch(input)!;
@@ -514,18 +528,20 @@ describe.skipIf(process.platform === "win32")("Claude child TMPDIR (#427)", () =
         const conflicting = fs.readFileSync(receipt, "utf8").replace(/}$/, ',"parent":2147483646}');
         write(receipt, conflicting);
         const next = reviewScratch(input)!;
-        expect(fs.existsSync(orphan.dir)).toBe(false);
+        expect(fs.readFileSync(path.join(orphan.dir, "card.txt"), "utf8")).toBe("test");
+        expect(fs.existsSync(orphan.dir + ".owner")).toBe(true);
         expect(fs.existsSync(ambiguous.dir)).toBe(true);
         expect(fs.existsSync(live.dir)).toBe(true);
         expect(fs.existsSync(duplicate.dir)).toBe(true);
         expect(fs.readFileSync(receipt, "utf8")).toBe(conflicting);
         next.close();
         live.close();
+        expect(pendingInvocationCleanup(input.project)).toBe(3);
       });
       expectNothingOutsideChanged();
     });
 
-    it("removes scratch files when a started child is killed by the timeout", async () => {
+    it("reports and retains scratch when a started child is killed by the timeout", async () => {
       const job: Job = { key: "timed-out", leave: true, hang: true, timeoutSec: 3 };
       const result = await withStub(() => realInvoker(wakeInput(job)));
 
@@ -534,7 +550,9 @@ describe.skipIf(process.platform === "win32")("Claude child TMPDIR (#427)", () =
       expectIsolated(report);
       expectProtected(report);
       expect(result).toMatchObject({ ok: false, timedOut: true });
-      expect(fs.existsSync(report.card!)).toBe(false);
+      expect(fs.readFileSync(report.card!, "utf8")).toBe(job.key);
+      expect(fs.existsSync(report.tmp + ".owner")).toBe(true);
+      expect(pendingInvocationCleanup(project)).toBe(2); // control files and reviewer scratch
       expectNothingOutsideChanged();
     }, TEST_TIMEOUT);
 
