@@ -1,4 +1,4 @@
-import { gitReader, readManifest, discoverCommands, mismatch, localApproval, matchesPriorApproval, type LocalApproval } from "./local-verification.js";
+import { gitReader, readManifest, discoverCommands, mismatch, localApproval, priorCommands, type LocalApproval } from "./local-verification.js";
 import { isDeepStrictEqual } from "node:util";
 import { acquireProjectLock, inspectRunLock, listUnreadableRunLocks, LOCKS_DIR } from "./project-lock.js";
 import { assertRealChain, readRegularFileCappedNoFollow } from "./fs-util.js";
@@ -130,7 +130,20 @@ function registration(env: PlannedEnvironment, developer: Engine | null, reviewe
   return { ...(env.approval ? { version: 2, approval: env.approval } : { version: 1 }), dir: env.repo, developer, reviewer, commands: env.commands.map(({ name, run }) => ({ name, run })) };
 }
 
-function matchRegistration(env: PlannedEnvironment, name: string, developer: Engine | null, reviewer: Engine | null, allowUpdate = false): boolean | "needsApproval" | LocalApproval {
+// Without an approval the registration was never pinned to a commit.
+type Prior = { approval: LocalApproval | undefined; commands: ReturnType<typeof discoverCommands> };
+type Match = { state: "current" | "needsApproval" | "update"; prior: Prior | undefined };
+
+// An unpinned registration from a release that did not know type-check. It keeps
+// its commands until an explicit approval replaces it with a pinned one.
+function unpinnedPrior(saved: unknown, env: PlannedEnvironment, developer: Engine | null, reviewer: Engine | null): Prior | undefined {
+  const commands = env.commands.filter(c => c.name !== "type-check");
+  if (commands.length === env.commands.length) return undefined;
+  const old = registration({ ...env, approval: undefined, commands }, developer, commands.length ? reviewer : null);
+  return isDeepStrictEqual(saved, old) ? { approval: undefined, commands } : undefined;
+}
+
+function matchRegistration(env: PlannedEnvironment, name: string, developer: Engine | null, reviewer: Engine | null, allowUpdate = false): Match | false {
   if (env.registered !== name || !env.repo) return false;
   const root = projectPaths(env.home, name).root;
   try {
@@ -141,16 +154,26 @@ function matchRegistration(env: PlannedEnvironment, name: string, developer: Eng
     const expected = registration(env, developer, reviewer);
     const matches = listProjects(env.home).filter(project => canonicalPath(project.dir) === env.repo);
     if (matches.length !== 1 || matches[0]!.name !== name) return false;
-    if (isDeepStrictEqual(saved, expected)) return true;
-    if (allowUpdate && !env.approval && saved.version === 2) return "needsApproval";
-    if (!allowUpdate || !env.approval || !saved.approval ||
-        !isDeepStrictEqual(saved, { ...expected, approval: saved.approval }) ||
-        !matchesPriorApproval(saved.approval, env.approval, env.commands)) return false;
+    if (isDeepStrictEqual(saved, expected)) return { state: "current", prior: undefined };
+    let prior = unpinnedPrior(saved, env, developer, reviewer);
+    if (prior && !env.approval) return { state: "current", prior };
+    if (!allowUpdate) return false;
+    if (!prior) {
+      if (saved.version !== 2 || !saved.approval) return false;
+      // Verify the old receipt against its own commit before looking at the new commands.
+      const old = priorCommands(saved.approval, name, env.repo);
+      // Without an approved commit the reviewer is not settled yet. The approved plan compares it.
+      const verified = old && isDeepStrictEqual(saved, { ...expected, version: 2, approval: saved.approval,
+        reviewer: env.approval ? reviewer : saved.reviewer, commands: old.map(({ name, run }) => ({ name, run })) });
+      if (verified) prior = { approval: saved.approval as LocalApproval, commands: old };
+      if (!env.approval) return { state: "needsApproval", prior };
+      if (!prior) return false;
+    }
     assertRealChain(env.home, path.join(root, LOCKS_DIR));
     const receipt = readRegularFileCappedNoFollow(path.join(env.home, "access.json"), 1024 * 1024, { singleLink: true });
     if (!receipt.ok || receipt.truncated || !env.access.allowed ||
         fs.lstatSync(projectPaths(env.home, name).config, { throwIfNoEntry: false })) return false;
-    return saved.approval;
+    return { state: "update", prior };
   } catch {
     return false;
   }
@@ -176,15 +199,13 @@ export function planSimplePreset(d: SimpleEnvironment, options: SimpleOptions = 
   });
   const developer = options.developer ?? ready[0] ?? null;
   const second = ready.find(engine => engine !== developer);
-  const reviewer = options.reviewer === "none" || !d.commands.length ? null : second ?? null;
+  let reviewer = options.reviewer === "none" || !d.commands.length ? null : second ?? null;
   const limits: string[] = [];
   if (approval) limits.push("Verification uses a dedicated worktree at approved local commit " + approval.commit + " without fetching origin.");
   else if (d.commit && !d.localOnly) limits.push(uncertainBase);
   else if (!d.commands.length) limits.push("No verification commands detected. Delivery review requires verification.");
-  if (!reviewer) limits.push(options.reviewer === "none" ? "Independent review disabled by request." : "No qualified independent reviewer.");
-  else limits.push("Review uses the other runtime. A passing review is not guaranteed.");
   if (d.commands.length) limits.push("Verify runs project scripts outside the sandbox. Inspect scripts and lifecycle hooks before applying.");
-  let previousApproval: LocalApproval | undefined;
+  let prior: Prior | undefined;
   function refusal() {
     if (!d.access.fresh && !d.access.allowed) return { code: "consent_required", message: d.access.message };
     if (!d.repo || !d.hasCommit || Number(d.node.slice(1).split(".")[0]) < 22) return { code: "usage", message: "Use Node 22+ and a Git repository with a commit." };
@@ -194,9 +215,14 @@ export function planSimplePreset(d: SimpleEnvironment, options: SimpleOptions = 
     if (!NAME_RE.test(name)) return { code: "usage", message: "Supply --name with letters, digits, hyphens or underscores, starting with a letter or digit." };
     if (d.registered) {
       const match = matchRegistration({ ...d, approval }, name, developer, reviewer, options.managed);
-      if (match === "needsApproval") return { code: "consent_required", message: "Inspect local HEAD and its scripts and hooks before supplying --approve-local-commit <full SHA>." };
       if (!match) return { code: "ambiguous_project", message: "Already registered as " + d.registered };
-      if (match !== true) previousApproval = match;
+      prior = match.prior;
+      if (match.state === "current" && prior) {
+        // Without registered commands there is no registered reviewer either.
+        if (!prior.commands.length) reviewer = null;
+        limits.push("Commands changed since registration. The project keeps its previous commands (" + (prior.commands.map(c => c.run).join(", ") || "none") + ") until you approve the new ones with --approve-local-commit <full SHA>, which also pins it to that commit.");
+      }
+      if (match.state === "needsApproval") return { code: "consent_required", message: "Inspect local HEAD and its scripts and hooks before supplying --approve-local-commit <full SHA>." };
     }
     if (!developer || !ready.includes(developer)) return { code: "runtime_missing", message: "Install and sign in to a supported Codex or Claude Code CLI with JSON and resume support." };
     if (options.reviewer && options.reviewer !== "none" && options.reviewer !== reviewer) return { code: "review_unavailable", message: "Requested review requires verification commands and a different signed-in runtime." };
@@ -204,7 +230,9 @@ export function planSimplePreset(d: SimpleEnvironment, options: SimpleOptions = 
     return undefined;
   }
   const error = refusal();
-  return { ...d, approval, name, managed, developer, reviewer, limits, accepted: options.acceptRuntimeAccess === true, error, previousApproval };
+  if (!reviewer) limits.push(options.reviewer === "none" ? "Independent review disabled by request." : "No qualified independent reviewer.");
+  else limits.push("Review uses the other runtime. A passing review is not guaranteed.");
+  return { ...d, approval, name, managed, developer, reviewer, limits, accepted: options.acceptRuntimeAccess === true, error, previousApproval: prior?.approval, previousCommands: prior?.commands };
 }
 
 export type SimplePlan = ReturnType<typeof planSimplePreset>;
@@ -215,7 +243,7 @@ export function applySimplePreset(plan: SimplePlan) {
   const { home, name, developer, reviewer } = plan;
   assertName("project", name);
   if (!plan.accepted || !developer || !plan.repo || developer === reviewer) throw new Error("Invalid simple preset");
-  if (!plan.previousApproval) return applyChecked(plan);
+  if (!plan.approval || !plan.previousCommands) return applyChecked(plan);
   const { root } = projectPaths(home, name);
   assertRealChain(home, path.join(root, LOCKS_DIR));
   if (!plan.registered || !plan.managed || !plan.approval || !fs.lstatSync(root).isDirectory()) throw new Error("Invalid approval update");
@@ -252,7 +280,8 @@ function applyChecked(plan: SimplePlan, lease?: ReturnType<typeof acquireProject
     // Recheck at apply time. A retry must never recreate a removed registration.
     const checkRegistration = () => {
       const match = matchRegistration(plan, name, developer, reviewer, !!lease);
-      if (!isDeepStrictEqual(match, plan.previousApproval ?? true)) throw new Error("Registration changed during setup");
+      const expected = { state: lease ? "update" : "current", prior: plan.previousCommands && { approval: plan.previousApproval, commands: plan.previousCommands } };
+      if (!isDeepStrictEqual(match, expected)) throw new Error("Registration changed during setup");
     };
     checkRegistration();
     const project = resolveProject(home, name);

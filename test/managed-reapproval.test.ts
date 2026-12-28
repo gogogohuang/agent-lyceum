@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -48,6 +49,7 @@ case "$*" in
   'rev-parse --verify '*'^{tree}') echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa ;;
   'rev-parse --path-format=absolute --git-common-dir') echo "$HOME" ;;
   'ls-tree '*" -- package.json") echo '100644 blob' ;;
+  'cat-file blob 1111111111111111111111111111111111111111:package.json') if [ -f "$HOME/old" ]; then cat "$HOME/old"; else cat "$HOME/repo/package.json"; fi ;;
   'cat-file blob '*:package.json) cat "$HOME/repo/package.json" ;;
   'ls-tree '*" -- .npmrc"|'for-each-ref '*refs/replace/) ;;
   *) exit 1 ;;
@@ -179,5 +181,109 @@ it("rejects unsafe lock state and revoked runtime access without changing regist
   fs.renameSync(receipt, receipt + ".old");
   expect(() => applySimplePreset(plan)).toThrow(/Access changed/);
   expect(fs.existsSync(receipt)).toBe(false);
+  expect(read(config)).toBe(original);
+});
+
+const manifest = (scripts: object) => fs.writeFileSync(path.join(repo, "package.json"), JSON.stringify({ scripts }));
+const runs = (commands: { run: string }[] | undefined) => commands?.map(c => c.run);
+
+// C1 keeps its own committed manifest while C2 and the checkout move on.
+async function changed(before: object, after: object) {
+  manifest(before);
+  const saved = applySimplePreset(planSimplePreset(await detect(), { ...options, approveLocalCommit: c1 }));
+  fs.copyFileSync(path.join(repo, "package.json"), path.join(root, "old"));
+  head(c2);
+  manifest(after);
+  return saved;
+}
+
+// A receipt written by a release that did not know type-check yet.
+async function legacy() {
+  const lifecycle = { pretest: "echo pre", test: "echo test" };
+  manifest({ "pretype-check": "echo first", "type-check": "tsc -b", ...lifecycle });
+  const saved = applySimplePreset(planSimplePreset(await detect(), { ...options, approveLocalCommit: c1 }));
+  const record = JSON.parse(read(saved.config));
+  const { digest: _, ...identity } = record.approval;
+  const commands = [{ name: "test", run: "npm test", scope: repo, source: "package.json#scripts.test", lifecycle }];
+  const digest = createHash("sha256").update(JSON.stringify({ ...identity, commands })).digest("hex");
+  const old = { ...record, approval: { ...identity, digest }, commands: [{ name: "test", run: "npm test" }] };
+  fs.writeFileSync(saved.config, JSON.stringify(old));
+  return { ...saved, old };
+}
+
+it("shows old and new commands without writing, then replaces them only after approval of the new commit", async () => {
+  const { config } = await changed({ test: "echo test", lint: "eslint" }, { "type-check": "tsc -b", "posttype-check": "echo done", test: "echo test" });
+  const before = read(config);
+  const preview = planSimplePreset(await detect(), options);
+  expect(preview.error?.code).toBe("consent_required");
+  expect(preview.previousApproval?.commit).toBe(c1);
+  expect(runs(preview.previousCommands)).toEqual(["npm run lint", "npm test"]);
+  expect(runs(preview.committedCommands)).toEqual(["npm run type-check", "npm test"]);
+  expect(preview.committedCommands![0]!.lifecycle).toEqual({ "type-check": "tsc -b", "posttype-check": "echo done" });
+  expect(() => applySimplePreset(preview)).toThrow();
+  const plan = planSimplePreset(await detect(), { ...options, approveLocalCommit: c2 });
+  expect(plan.error).toBeUndefined();
+  expect(runs(plan.previousCommands)).toEqual(["npm run lint", "npm test"]);
+  expect(read(config)).toBe(before);
+  expect(applySimplePreset(plan)).toMatchObject({ updated: true });
+  expect(JSON.parse(read(config))).toEqual({ ...JSON.parse(before), approval: plan.approval,
+    commands: [{ name: "type-check", run: "npm run type-check" }, { name: "test", run: "npm test" }] });
+  expect(resolveProject(home, "demo").verify?.commands.map(c => c.run)).toEqual(["npm run type-check", "npm test"]);
+});
+
+it("renews a receipt from an older release at the same commit, keeping its runs pinned", async () => {
+  const { config, old } = await legacy();
+  const before = read(config);
+  // The old receipt cannot start work with a command list nobody approved.
+  expect(() => planWorkspace(resolveProject(home, "demo"), undefined, { fetch: vi.fn() })).toThrow(/approval/);
+  const preview = planSimplePreset(await detect(), options);
+  expect(preview.error?.code).toBe("consent_required");
+  expect(preview.previousApproval).toEqual(old.approval);
+  expect(runs(preview.previousCommands)).toEqual(["npm test"]);
+  expect(runs(preview.committedCommands)).toEqual(["npm run type-check", "npm test"]);
+  expect(read(config)).toBe(before);
+  const plan = planSimplePreset(await detect(), { ...options, approveLocalCommit: c1 });
+  expect(plan.error).toBeUndefined();
+  expect(applySimplePreset(plan)).toMatchObject({ updated: true });
+  expect(JSON.parse(read(config)).commands.map((c: { run: string }) => c.run)).toEqual(["npm run type-check", "npm test"]);
+  const project = resolveProject(home, "demo");
+  const run = newRunState({ project: "demo", run_id: "old", workspace_mode: "worktree", lead_workspace: true, base_sha: c1, base_ref: c1 });
+  expect(() => planWorkspace(project, { ...run, local_approval: old.approval.digest })).toThrow(/approval/);
+  const retry = planSimplePreset(await detect(), { ...options, approveLocalCommit: c1 });
+  expect(applySimplePreset(retry)).toMatchObject({ reused: true });
+});
+
+it.each(["same commit", "new commit"])("refuses changed commands at the %s when the old receipt does not verify", async kind => {
+  const same = kind === "same commit";
+  const { config } = same ? await legacy() : await changed({ test: "echo test" }, { lint: "eslint", test: "echo test" });
+  const approved = { ...options, approveLocalCommit: same ? c1 : c2 };
+  const original = read(config);
+  const record = JSON.parse(original);
+  const d = await detect();
+  const plan = planSimplePreset(d, approved);
+  expect(plan.error).toBeUndefined();
+  const approval = (change: object) => ({ approval: { ...record.approval, ...change } });
+  for (const change of [approval({ digest: "0".repeat(64) }), approval({ commit: "3".repeat(40) }), approval({ tree: "b".repeat(40) }),
+    approval({ commonDir: repo }), approval({ dir: root }), approval({ project: "other" }), { dir: root }, { reviewer: null },
+    { commands: [] }, { commands: plan.commands.map(({ name, run }) => ({ name, run })) },
+    { commands: [{ name: "test", run: "other" }] }, { extra: true }]) {
+    fs.writeFileSync(config, JSON.stringify({ ...record, ...change }));
+    expect(planSimplePreset(d, approved).error, JSON.stringify(change)).toBeDefined();
+    expect(() => applySimplePreset(plan)).toThrow();
+    expect(JSON.parse(read(config))).toEqual({ ...record, ...change });
+  }
+  // A preview never presents a receipt that does not verify as the previous approval.
+  fs.writeFileSync(config, JSON.stringify({ ...record, ...approval({ digest: "0".repeat(64) }) }));
+  const tampered = planSimplePreset(d, options);
+  expect(tampered.error).toBeDefined();
+  expect(tampered.previousApproval).toBeUndefined();
+  expect(tampered.previousCommands).toBeUndefined();
+  fs.writeFileSync(config, original);
+  for (const change of [{ developer: "claude-code" as const }, { reviewer: "none" as const }, { name: "other" }]) {
+    expect(planSimplePreset(d, { ...approved, ...change }).error).toBeDefined();
+  }
+  const busy = acquireProjectLock(path.dirname(config), "active", { checkout: false });
+  try { expect(() => applySimplePreset(plan)).toThrow(/active/); }
+  finally { busy.release(); }
   expect(read(config)).toBe(original);
 });

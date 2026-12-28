@@ -9,6 +9,7 @@ import { cursorConfigDir, hasCursorAuth } from "./adapters/cursor.js";
 import type { Invocation } from "./adapters/types.js";
 import type { ResolvedProject } from "./config.js";
 import { findOnPath, isRealDir, readRegularFileCappedNoFollow } from "./fs-util.js";
+import { verificationScripts } from "./local-verification.js";
 import { ARCHIVE_DIR, listArchives, tidyAdvice } from "./memory-tidy.js";
 import { cleanupAdviceLines } from "./status.js";
 import { teamRunFindings } from "./review-gate.js";
@@ -32,9 +33,7 @@ export function suggestVerify(dir: string): string | undefined {
   } catch {
     return undefined;
   }
-  const lines = ["typecheck", "lint", "test"]
-    .filter((n) => typeof scripts[n] === "string")
-    .map((n) => `    - { name: ${n}, run: "${n === "test" ? "npm test" : `npm run ${n}`}" }`);
+  const lines = verificationScripts(scripts).map(({ name, run }) => `    - { name: ${name}, run: "${run}" }`);
   if (!lines.length) return undefined;
   return `\`verify\` is not set, so a lead's \`done\` is not checked. To check it, add to project.yaml:\n  verify:\n    commands:\n${lines.map((l) => `  ${l}`).join("\n")}\nSee docs/configuration.md#verify. These commands run outside the sandbox.`;
 }
