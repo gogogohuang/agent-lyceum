@@ -25,6 +25,21 @@ it.each(["configuration.md", "configuration.zh-TW.md"])("loads the provider name
   }
 });
 
+it("runs Linux and macOS independently on pull requests and pushes to main", () => {
+  const workflow = parse(fs.readFileSync(path.join(root, ".github/workflows/ci.yml"), "utf8"));
+  expect(workflow.on).toHaveProperty("pull_request", null);
+  expect(workflow.on.push).toStrictEqual({ branches: ["main"] });
+  expect(workflow.jobs.macos.uses).toBe("./.github/workflows/macos.yml");
+  const mac = parse(fs.readFileSync(path.join(root, ".github/workflows/macos.yml"), "utf8"));
+  expect(mac.on).toHaveProperty("workflow_call");
+  for (const job of [workflow.jobs.test, workflow.jobs.macos, mac.jobs.macos]) {
+    expect(job).toBeDefined();
+    for (const key of ["if", "needs", "concurrency"]) {
+      expect(job).not.toHaveProperty(key);
+    }
+  }
+});
+
 it("runs both standalone package checks in CI after dependency installation", () => {
   const workflow = parse(fs.readFileSync(path.join(root, ".github/workflows/ci.yml"), "utf8"));
   const action = "./.github/actions/check-node";
@@ -33,12 +48,6 @@ it("runs both standalone package checks in CI after dependency installation", ()
   expect(workflow.jobs.test.steps).toContainEqual(expect.objectContaining({
     uses: action, with: { node: expect.stringContaining("matrix.node"), "shared-only": true },
   }));
-  expect(workflow.on).toMatchObject({ pull_request: null, push: { branches: ["main"] } });
-  expect(workflow.jobs.macos.uses).toBe("./.github/workflows/macos.yml");
-  for (const job of [workflow.jobs.test, workflow.jobs.macos]) {
-    expect(job).not.toHaveProperty("if");
-    expect(job).not.toHaveProperty("needs");
-  }
   const manual = parse(fs.readFileSync(path.join(root, ".github/workflows/manual-macos.yml"), "utf8"));
   expect(Object.keys(manual.on)).toEqual(["workflow_dispatch"]);
   expect(manual.on.workflow_dispatch.inputs.full).toMatchObject({ type: "boolean", default: false });
