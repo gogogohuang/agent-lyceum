@@ -83,6 +83,8 @@ export interface ResolvedAgent {
   tiers?: string[];
   /** Set when the run bound this agent as an instance of a role that has several (spec 23): which role, and the instance number. */
   instance?: { role: string; k: number };
+  /** Original role runtime for sandbox comparisons on configurable slots. */
+  sandboxBaselineRuntime?: Runtime;
   /** Instances 2 and up: the role's global/project memory, which only instance 1 may write. */
   sharedMemory?: { global?: string; project?: string };
   /** Opt-in ship CLI on Claude Code and Codex wakes; absent = off. */

@@ -2,6 +2,7 @@ import {script,claimFor} from "./semantic-fixture.js";
 vi.mock("../src/semantic-invoker.js",()=>import("./semantic-fixture.js"));
 import { createHash } from "node:crypto";
 import fs from "node:fs";
+import { choicePath } from "../src/instance-choice.js";
 import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Invoker } from "../src/adapters/types.js";
@@ -113,6 +114,7 @@ function fixture(input: Input, fault?: "drop" | "misroute") {
   initGitRepo(env.repo);
   const project = env.project();
   Object.assign(project.agents[role]!, { runtime: "codex" });
+  if (input.parallel) fs.writeFileSync(choicePath(project), JSON.stringify({ runtime: "codex", model: "gpt-6.3-astra", effort: "medium" }));
   const runDir = path.join(project.paths.runs, "run-1");
   const task = prepareTask({ text: document(input), cwd: env.root, runDir });
   const prompts: string[] = [];
