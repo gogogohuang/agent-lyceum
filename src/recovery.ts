@@ -66,10 +66,10 @@ export function readRecovery(dir: string): RecoveryEvent[] {
   return index(dir).map((row) => decode(dir, key, row));
 }
 
-export function startRecovery(dir: string, policy: string) {
+export function startRecovery(dir: string, policy: string, models?: unknown) {
   fs.mkdirSync(root(dir), { mode: 0o700 });
   fs.writeFileSync(path.join(root(dir), "key"), randomBytes(32).toString("hex"), { flag: "wx", mode: 0o600 });
-  return append(dir, "task", "task", { round: 0 }, { policy, ...documentAt(dir, "task.md") }, true);
+  return append(dir, "task", "task", { round: 0 }, { policy, ...(models ? { models } : {}), ...documentAt(dir, "task.md") }, true);
 }
 
 function documentAt(dir: string, name: string) {

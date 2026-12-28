@@ -1,3 +1,4 @@
+import { withRecoveredModels } from "./recovery-models.js";
 import { checkRunAccess } from "./isolation-policy.js";
 import { selectSoloAgent } from "./solo.js";
 import { pinnedProject } from "./solo-delivery.js";
@@ -17,6 +18,10 @@ function defaultPlan(opts: Pick<RunOptions, "project" | "resume">): WorkspacePla
 
 /** `plan` is what the CLI decided before taking the run's lock. The CLI always passes it; the fallback exists only for direct callers and tests. */
 export async function runTeam(opts: Omit<RunOptions, "plan"> & Partial<Pick<RunOptions, "plan">>): Promise<RunSummary> {
+  return withRecoveredModels(opts.project, opts.runDir, opts.resume, project => dispatch({ ...opts, project }));
+}
+
+async function dispatch(opts: Omit<RunOptions, "plan"> & Partial<Pick<RunOptions, "plan">>): Promise<RunSummary> {
   const owner = opts.resume ? opts.resume.solo_agent : selectSoloAgent(opts.project, opts.soloAgent, opts.team);
   const isolated = checkRunAccess(opts.resume ? pinnedProject(opts.project, opts.resume) : opts.project, owner, opts.resume);
   if (opts.isolated !== undefined && isolated !== opts.isolated) throw new Error("Launch refused: isolation mode changed after preflight");

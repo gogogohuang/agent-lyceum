@@ -127,7 +127,7 @@ const readOnlyNotice = (dir: string): string =>
  */
 export function resolveCallAgent(home: string, name: string, projectName?: string): ResolvedAgent {
   assertName("agent", name);
-  const g = loadGlobal(home);
+  const g = loadGlobal(home, projectName);
   const raw = projectName === undefined ? undefined : loadProjectRaw(home, projectName);
   const own = <T>(m: Record<string, T> | undefined): T | undefined => (m && Object.hasOwn(m, name) ? m[name] : undefined);
   const entry = own(raw?.reviewers) ?? own(raw?.agents);
@@ -258,7 +258,7 @@ export async function callAgent(o: CallOptions): Promise<CallResult> {
   const callId = newRunId();
   const callDir = path.join(callsDir(o.home), callId);
   // Two projects may each define their own agent of one name; "." cannot occur in a name, so the keys never collide.
-  const lockKey = o.agentProject && !Object.hasOwn(loadGlobal(o.home).agents, agent.name) ? `${o.agentProject}.${agent.name}` : agent.name;
+  const lockKey = o.agentProject && !Object.hasOwn(loadGlobal(o.home, o.agentProject).agents, agent.name) ? `${o.agentProject}.${agent.name}` : agent.name;
   const lease = lockAgent(o.home, lockKey, callId);
   let projectLease: ProjectLease | undefined;
   let stopWatching: (() => void) | undefined;

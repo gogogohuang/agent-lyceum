@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { withRecoveredModels } from "./recovery-models.js";
 import { previewDrafts } from "./draft-preview.js";
 import { pinnedProject, reviewPreflight } from "./solo-delivery.js";
 import { readObservations } from "./eval-observations.js";
@@ -727,76 +728,78 @@ const resumeCommand = async (runArg: string | undefined, textArg: string | undef
         if (text === undefined && state.end_reason === "done") fail(`Run ${runLabel(state)} already finished (done); --max-rounds needs a follow-up there: agent-lyceum resume ${state.run_id} "<text>" --max-rounds ${maxRounds.value}`);
         newRoundOverride(maxRounds, state, { projectMax: pr.dispatcher.max_rounds, followup: text !== undefined }); // refuse a used-up number early; the session records it
       }
-      const effective = pinnedProject(pr, state);
-      if (effective !== pr) console.log(`Keeping original Solo runtime ${state.solo_pin!.runtime} instead of ${pr.agents[state.solo_agent!]!.runtime}`);
-      const isolated = checkRunAccess(effective, state.solo_agent, state);
-      const waking = text !== undefined || state.end_reason !== "done";
-      const blockers: string[] = [];
-      if (state.recovery) {
-        try {
-          checkRecovery(dir, state, policyDigest(effective, state.solo_agent!));
-        } catch (error) {
-          blockers.push((error as Error).message);
+      return await withRecoveredModels(pr, dir, state, async (pr): Promise<never> => {
+        const effective = pinnedProject(pr, state);
+        if (effective !== pr) console.log(`Keeping original Solo runtime ${state.solo_pin!.runtime} instead of ${pr.agents[state.solo_agent!]!.runtime}`);
+        const isolated = checkRunAccess(effective, state.solo_agent, state);
+        const waking = text !== undefined || state.end_reason !== "done";
+        const blockers: string[] = [];
+        if (state.recovery) {
+          try {
+            checkRecovery(dir, state, policyDigest(effective, state.solo_agent!));
+          } catch (error) {
+            blockers.push((error as Error).message);
+          }
         }
-      }
-      if (waking && state.workflow?.name !== "investigate" && state.solo_agent && effective.pipeline.enabled && effective.pipeline.reviewer) {
-        // RunSession repeats the decision under the run lock, including for automatic fixes.
-        try {
-          reviewPreflight(effective, dir, state, text, () => {});
-        } catch (error) {
-          blockers.push((error as Error).message);
+        if (waking && state.workflow?.name !== "investigate" && state.solo_agent && effective.pipeline.enabled && effective.pipeline.reviewer) {
+          // RunSession repeats the decision under the run lock, including for automatic fixes.
+          try {
+            reviewPreflight(effective, dir, state, text, () => {});
+          } catch (error) {
+            blockers.push((error as Error).message);
+          }
+          try {
+            const reviewer = resolveCallAgent(pr.home, effective.pipeline.reviewer, pr.name);
+            const probe = isolated ? { errors: [] } : await preflightRuntimes(callProject(pr.home, reviewer, pr.dir, path.join(callsDir(pr.home), "preflight")));
+            blockers.push(...probe.errors);
+          } catch (error) {
+            blockers.push((error as Error).message);
+          }
         }
-        try {
-          const reviewer = resolveCallAgent(pr.home, effective.pipeline.reviewer, pr.name);
-          const probe = isolated ? { errors: [] } : await preflightRuntimes(callProject(pr.home, reviewer, pr.dir, path.join(callsDir(pr.home), "preflight")));
-          blockers.push(...probe.errors);
-        } catch (error) {
-          blockers.push((error as Error).message);
+        if (blockers.length && state.solo_agent && !effective.agents[state.solo_agent]) fail(blockers.join("\n"));
+        if (text !== undefined || state.end_reason !== "done") assertResumeRoster(pr, state);
+        // A solo run needs only its own agent's runtime, as when it started.
+        if (isolated && blockers.length) fail(blockers.join("\n"));
+        // Reading a completed result needs access checks but no executable runtime.
+        const pendingReview = !waking && pipelineReviewPending(pr, state, dir);
+        if (!isolated && (waking || pendingReview)) await preflight(state.solo_agent ? onlyAgent(soloProject(effective, state.solo_agent), state.solo_agent) : pr, blockers);
+        if (!state.end_reason && runIsAlive(state, pr)) fail(`Run ${runLabel(state)} is still running (pid ${state.pid}).`, 1, { code: "run_active" });
+        const reopen = text !== undefined;
+        if (reopen && state.end_reason !== "done")
+          fail(`Run ${runLabel(state)} is not finished (${state.end_reason ?? "interrupted"}); resume it without text first, then follow up.`);
+        if (pendingReview) {
+          // The pipeline saves `done` before it reviews: a stop inside the review loop is picked up here, from the ledger and the stored replies.
+          const o = outcomeOf(state)!;
+          const pending: RunSummary = { runId: state.run_id, runDir: dir, rounds: state.rounds, endReason: "done", outcome: o.outcome, project: pr.name };
+          return await driveRun(pr, dir, pending, !!opts.assumeDefaults);
         }
-      }
-      if (blockers.length && state.solo_agent && !effective.agents[state.solo_agent]) fail(blockers.join("\n"));
-      if (text !== undefined || state.end_reason !== "done") assertResumeRoster(pr, state);
-      // A solo run needs only its own agent's runtime, as when it started.
-      if (isolated && blockers.length) fail(blockers.join("\n"));
-      // Reading a completed result needs access checks but no executable runtime.
-      const pendingReview = !waking && pipelineReviewPending(pr, state, dir);
-      if (!isolated && (waking || pendingReview)) await preflight(state.solo_agent ? onlyAgent(soloProject(effective, state.solo_agent), state.solo_agent) : pr, blockers);
-      if (!state.end_reason && runIsAlive(state, pr)) fail(`Run ${runLabel(state)} is still running (pid ${state.pid}).`, 1, { code: "run_active" });
-      const reopen = text !== undefined;
-      if (reopen && state.end_reason !== "done")
-        fail(`Run ${runLabel(state)} is not finished (${state.end_reason ?? "interrupted"}); resume it without text first, then follow up.`);
-      if (pendingReview) {
-        // The pipeline saves `done` before it reviews: a stop inside the review loop is picked up here, from the ledger and the stored replies.
-        const o = outcomeOf(state)!;
-        const pending: RunSummary = { runId: state.run_id, runDir: dir, rounds: state.rounds, endReason: "done", outcome: o.outcome, project: pr.name };
-        return await driveRun(pr, dir, pending, !!opts.assumeDefaults);
-      }
-      if (!reopen && state.end_reason === "done") {
-        const result = path.join(dir, RESULT_FILE);
-        if (!fs.existsSync(result)) fail(`Run ${runLabel(state)} already finished (done); nothing to resume.`);
-        const o = outcomeOf(state)!;
-        detachChild?.failed(`Run ${runLabel(state)} already finished (done, ${o.outcome}); give a follow-up to reopen it. Result: ${result}`, { code: "nothing_to_resume" });
-        console.log(`Run ${runLabel(state)} already finished (done); nothing to resume. Outcome: ${o.outcome}${o.verified ? "" : " (not verified: this run ended before outcomes were recorded)"}. Result: ${result}\n\n${fs.readFileSync(result, "utf8")}`);
-        process.exit(exitCodeForOutcome(o.outcome));
-      }
-      // A reopen recalculates the round limit from where the run stands.
-      const limit = roundLimit(state, pr.dispatcher.max_rounds);
-      if (!reopen && !maxRounds && limit > 0 && state.rounds >= limit)
-        fail(`Run ${runLabel(state)} used ${state.rounds}/${limit} rounds. Continue it with a higher total for this run only: agent-lyceum resume ${state.run_id} -p ${pr.name} --max-rounds <n> (more than ${state.rounds}, or 0 for no limit)`);
+        if (!reopen && state.end_reason === "done") {
+          const result = path.join(dir, RESULT_FILE);
+          if (!fs.existsSync(result)) fail(`Run ${runLabel(state)} already finished (done); nothing to resume.`);
+          const o = outcomeOf(state)!;
+          detachChild?.failed(`Run ${runLabel(state)} already finished (done, ${o.outcome}); give a follow-up to reopen it. Result: ${result}`, { code: "nothing_to_resume" });
+          console.log(`Run ${runLabel(state)} already finished (done); nothing to resume. Outcome: ${o.outcome}${o.verified ? "" : " (not verified: this run ended before outcomes were recorded)"}. Result: ${result}\n\n${fs.readFileSync(result, "utf8")}`);
+          process.exit(exitCodeForOutcome(o.outcome));
+        }
+        // A reopen recalculates the round limit from where the run stands.
+        const limit = roundLimit(state, pr.dispatcher.max_rounds);
+        if (!reopen && !maxRounds && limit > 0 && state.rounds >= limit)
+          fail(`Run ${runLabel(state)} used ${state.rounds}/${limit} rounds. Continue it with a higher total for this run only: agent-lyceum resume ${state.run_id} -p ${pr.name} --max-rounds <n> (more than ${state.rounds}, or 0 for no limit)`);
 
-      if (opts.answer && state.end_reason !== "waiting") fail(`Run ${runLabel(state)} is not waiting for answers (${state.end_reason ?? "not finished"}).`);
-      if (state.end_reason === "waiting") {
-        if (opts.answer && opts.edit) openInEditor(prepareAnswers(dir, {}).path);
-        const prep = prepareAnswers(dir, { assumeDefaults: !!opts.assumeDefaults });
-        if (!prep.complete) {
-          detachChild?.failed([`Run ${state.run_id} is waiting for answers in ${prep.path}.`, ...prep.problems].join("\n"), { code: "waiting_answer" });
-          printWaiting(pr, state.run_id, prep.path, prep.problems);
-          if (maxRounds) console.log("--max-rounds was not applied; give it again when you continue.");
-          process.exit(3);
+        if (opts.answer && state.end_reason !== "waiting") fail(`Run ${runLabel(state)} is not waiting for answers (${state.end_reason ?? "not finished"}).`);
+        if (state.end_reason === "waiting") {
+          if (opts.answer && opts.edit) openInEditor(prepareAnswers(dir, {}).path);
+          const prep = prepareAnswers(dir, { assumeDefaults: !!opts.assumeDefaults });
+          if (!prep.complete) {
+            detachChild?.failed([`Run ${state.run_id} is waiting for answers in ${prep.path}.`, ...prep.problems].join("\n"), { code: "waiting_answer" });
+            printWaiting(pr, state.run_id, prep.path, prep.problems);
+            if (maxRounds) console.log("--max-rounds was not applied; give it again when you continue.");
+            process.exit(3);
+          }
         }
-      }
-      const summary = await continueRun(pr, dir, state.run_id, reopen ? { text: text! } : undefined, undefined, state, allowWakes, maxRounds, opts.localReceipt);
-      return await driveRun(pr, dir, summary, !!opts.assumeDefaults);
+        const summary = await continueRun(pr, dir, state.run_id, reopen ? { text: text! } : undefined, undefined, state, allowWakes, maxRounds, opts.localReceipt);
+        return await driveRun(pr, dir, summary, !!opts.assumeDefaults);
+      });
     } catch (e) {
       fail(e instanceof ConfigError ? e.message : (e as Error).message);
     }

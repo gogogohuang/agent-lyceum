@@ -1,3 +1,4 @@
+import { captureRunModels } from "./recovery-models.js";
 import { mayActExternally, needsReconciliation, recordScope } from "./wake-effects.js";
 import { pendingInvocationCleanup } from "./adapters/temporary-lifecycle.js";
 import { semanticSkills } from "./semantic-session.js";
@@ -621,7 +622,7 @@ export class RunSession {
         if (runtime && project.pipeline.enabled && project.pipeline.reviewer) state.solo_pin = { runtime, model, effort };
       }
       if (workflow && workflow.name !== "investigate") reviewPreflight(base, runDir, state, undefined, say);
-      if (soloName && project.pipeline.enabled) state.recovery = startRecovery(runDir, policyDigest(base, soloName));
+      if (soloName && project.pipeline.enabled) state.recovery = startRecovery(runDir, policyDigest(base, soloName), captureRunModels(base, soloName));
       const seed = parseSteps(task!.content, false);
       if (seed.length) state.steps = seed;
       // What the team ran with, kept for eval only (never given to an agent). A failure here must not stop the run.

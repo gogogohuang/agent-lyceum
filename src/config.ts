@@ -151,11 +151,22 @@ export function withPrivateLibrary<T>(home: string, settings: unknown, run: () =
   return privateLibrary.run({ home, settings: GlobalConfig.parse(settings) }, run);
 }
 
-export function loadGlobal(home: string) {
+type RunModels = Record<string, Pick<AgentPartialT, "model" | "runtime" | "effort">>;
+const runModels = new AsyncLocalStorage<{ home: string; project: string; agents: RunModels }>();
+export function withRunModels<T>(home: string, project: string, agents: RunModels, run: () => T): T {
+  return runModels.run({ home, project, agents }, run);
+}
+
+export function loadGlobal(home: string, project?: string) {
   const library = privateLibrary.getStore();
   if (library?.home === home) return library.settings;
   const file = homePaths(home).globalConfig;
   const preferences = fs.existsSync(file) ? readYaml(file, GlobalConfig, "Preferences") : GlobalConfig.parse({});
+  const pins = runModels.getStore();
+  if (pins?.home === home && pins.project === project) {
+    if (fs.lstatSync(configRoot(), { throwIfNoEntry: false })) throw new ConfigError("Config changed during recovery");
+    preferences.agents = pins.agents;
+  }
   const access = path.join(home, "access.json");
   const receipt = fs.existsSync(access)
     ? z.object({ version: z.literal(1), runtime_access: z.literal(TRUSTED) }).strict().parse(JSON.parse(fs.readFileSync(access, "utf8")))
@@ -230,7 +241,7 @@ function resolveLayer(p: AgentPartialT | undefined, base: string): AgentPartialT
 }
 
 export function resolveProject(home: string, name: string): ResolvedProject {
-  return resolveProjectFrom(home, name, loadGlobal(home), loadProjectRaw(home, name));
+  return resolveProjectFrom(home, name, loadGlobal(home, name), loadProjectRaw(home, name));
 }
 
 /**
@@ -543,7 +554,7 @@ export function resolveSandbox(agent: string, s: SandboxPartialT | undefined): S
 
 /** The resolved project plus, for every setting, the file and key it was taken from (or "default"). */
 export function resolveProjectWithSources(home: string, name: string): { project: ResolvedProject; sources: Record<string, SourceInfo> } {
-  const global = loadGlobal(home);
+  const global = loadGlobal(home, name);
   const { raw, personaSources } = loadProjectSettings(home, name);
   const project = resolveProjectFrom(home, name, global, raw);
   const globalFile = homePaths(home).globalConfig;
