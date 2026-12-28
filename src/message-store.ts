@@ -771,7 +771,12 @@ function verifyDraftOnlyRecovery(runDir: string, claims: ClaimRecord[], damaged:
   const dir = path.join(mailDir(runDir), "attempts");
   const skipped = new Map<string, AttemptRecord>();
   if (!redo.size || !fs.lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) throw invalid;
-  for (const name of fs.readdirSync(dir)) {
+  // Damaged claims are omitted from recoveryAttempts. Every attempt directory
+  // they own still needs a record before the draft-only exception can apply.
+  const entries = new Set(fs.readdirSync(dir));
+  for (const name of entries) {
+    const folderOwner = /^(.+)-a[1-9]\d*$/.exec(name)?.[1];
+    if (folderOwner && damaged.has(folderOwner) && !entries.has(name + ".json")) throw invalid;
     const owner = /^(.+)-a[1-9]\d*\.json$/.exec(name)?.[1];
     if (!owner || (!damaged.has(owner) && !redo.has(owner))) continue;
     const file = path.join(dir, name);

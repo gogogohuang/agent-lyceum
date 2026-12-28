@@ -211,7 +211,7 @@ it.each(["redo", "missing draft", "different agent", "committed", "output_ready"
   expect(fs.existsSync(other.file)).toBe(true);
 });
 
-it.each(["reopen", "committed", "output_ready", "wrong recipient"])("checks failed draft evidence again before reopening (%s)", mode => {
+it.each(["reopen", "committed", "output_ready", "wrong recipient", "missing sibling record"])("checks failed draft evidence again before reopening (%s)", mode => {
   const input = mail("original");
   const good = claimMessages(dir, "editor", [input]);
   const bad = claimMessages(dir, "editor", [input]);
@@ -227,6 +227,16 @@ it.each(["reopen", "committed", "output_ready", "wrong recipient"])("checks fail
   }
   const damaged = path.join(dir, "mail", "claims", bad.id + ".json");
   fs.writeFileSync(damaged, "{ broken");
+  if (mode === "missing sibling record") {
+    const orphan = attemptOutboxDir(dir, bad.id + "-a2");
+    fs.mkdirSync(orphan, { recursive: true });
+    const draft = path.join(orphan, "draft.md");
+    fs.writeFileSync(draft, "Keep this draft");
+    expect(() => recoverRunMail(dir)).toThrow(/claim|missing attempt/i);
+    expect(fs.readFileSync(draft, "utf8")).toBe("Keep this draft");
+    expect(fs.existsSync(input.file)).toBe(true);
+    return;
+  }
   expect(recoverRunMail(dir).interrupted).toEqual([]);
   const other = mail("other");
   if (mode === "committed") committed([other]);
