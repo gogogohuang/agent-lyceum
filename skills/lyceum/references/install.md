@@ -4,17 +4,17 @@ Read this only when the user asks to install, update, remove or check the skill 
 
 ## Install and upgrade from npm
 
-After the release, run these commands from a trusted directory outside the checkout with Node 22 or newer. The published version has not yet been verified.
+Run these commands from a trusted directory outside the checkout with Node 22 or newer.
 
 ```sh
-npx agent-lyceum@latest skill install
-npx agent-lyceum@latest skill update
-npx agent-lyceum@latest skill remove
+npx agent-lyceum-skill@latest install
+npx agent-lyceum-skill@latest update
+npx agent-lyceum-skill@latest remove
 ```
 
-The CLI (`agent-lyceum`) and Skill (`agent-lyceum-skill`) ship separately. Install and update fetch a compatible Skill from the official npm registry and verify its version and SHA-512 digest. Removal does not download the Skill.
+The standalone installer works without the Lyceum CLI. Running tasks requires a compatible CLI. The installer keeps your settings and Run history.
 
-Install detects Codex and Claude Code on PATH without starting them. It installs both when present. Update targets existing installations. Append `--host codex` or `--host claude` to limit any command. Check the CLI version and each Skill version separately. Start a fresh Host session after a manual change.
+Install detects Codex and Claude Code on PATH without starting them. It installs both when present. Update and removal target existing installations. Append `--host codex` or `--host claude` to limit any command. Check the CLI version and each Skill version separately. Start a fresh Host session after a manual change.
 
 By default a managed Skill checks the official npm package before an authorized new task, applies a newer stable release of the same major version and reloads the launch script before dispatch. Set `LYCEUM_SKILL_AUTO_UPDATE=0` in the outer Host environment to disable this check, or set it to `1` to enable it again. This setting does not disable CLI resolution. Queries, workers, running work and resume never trigger the Skill update.
 

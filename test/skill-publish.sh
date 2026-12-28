@@ -2,13 +2,13 @@
 # Fully local. Commands that could contact a service are replaced before invoking the publisher.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+bash test/skill-bin.sh
 box=$(mktemp -d)
 trap 'rm -rf "$box"' EXIT
 export box TMPDIR="$box" HOME="$box" GITHUB_REF=refs/heads/main GITHUB_REPOSITORY=fixture/repo
 export GITHUB_SHA
 for key in $(compgen -A variable GIT_); do unset "$key"; done
-node scripts/pack-skill.mjs --fixture "$box/skill.tgz"
-version=$(cat skills/lyceum/VERSION)
+version=0.1.0
 export version
 mkdir "$box/bin"
 cat > "$box/bin/curl" <<'SH'
@@ -55,6 +55,8 @@ mkdir "$box/source"
 cp -R scripts "$box/source/"
 cp -R skills LICENSE package.json "$box/source/"
 cd "$box/source"
+echo "$version" > skills/lyceum/VERSION
+PATH="$original_path" node scripts/pack-skill.mjs --fixture "$box/skill.tgz"
 git init -q
 git -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm fixture --allow-empty
 GITHUB_SHA=$(git rev-parse HEAD)

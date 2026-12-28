@@ -19,18 +19,18 @@
 
 ## 快速開始
 
-請在可信任目錄使用 Node 22 以上版本安裝 Lyceum Skill 0.1.0 預覽版。
+請在可信任目錄使用 Node 22 以上版本安裝 Lyceum Skill 預覽版。
 
 ```sh
-npx agent-lyceum@latest skill install
+npx agent-lyceum-skill@latest install
 ```
 
-CLI 與 Skill 分別發布為 `agent-lyceum` 和 `agent-lyceum-skill`。安裝與更新由 CLI 從官方 npm 下載相容的 Skill，核對版本與 SHA-512 後才安裝。移除 Skill 不需要下載 Skill 套件。
+安裝、更新與移除 Skill 不需預先安裝 CLI。執行任務仍需相容的 Lyceum CLI。
 
-日後需要更新時執行 `npx agent-lyceum@latest skill update`。只有要解除安裝時才執行以下指令。
+日後需要更新時執行 `npx agent-lyceum-skill@latest update`。只有要解除安裝時才執行以下指令。
 
 ```sh
-npx agent-lyceum@latest skill remove
+npx agent-lyceum-skill@latest remove
 ```
 
 加上 `--host codex` 或 `--host claude` 可指定單一目標。重開 Host 後說「用 Lyceum 完成 #123」，由 Skill 判斷 Solo 或 Team 並確認授權。要看進度或續作時，提供原 Run ID。移除會保留 Home 和歷史，重裝後可接續。
