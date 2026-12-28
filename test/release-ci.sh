@@ -123,7 +123,12 @@ npm() {
         [[ -z "${LATE_TAMPER:-}" ]] || echo changed >> "$LATE_TAMPER"
       fi
       touch "$box/listed"
-      if [[ -f "$box/published" ]]; then state=${AFTER:-match}; fi
+      if [[ -f "$box/published" ]]; then
+        state=${AFTER:-match}
+        # npm accepts a version minutes before it can be viewed.
+        echo view >> "$box/published-views"
+        (( $(wc -l < "$box/published-views") > ${LAG:-0} )) || state=missing
+      fi
       [[ "$VERSION" != *-* ]] || channel=next
       if [[ "$state" == missing && -n "$target" ]]; then
         [[ "$target" != timeout ]] || return 124
@@ -240,6 +245,7 @@ export SHA256=$(awk -F= '/^sha256=/{print $2}' "$GITHUB_OUTPUT")
 head -1 "$box/log" | grep -q '^npm pack --ignore-scripts' || fail "pack order"
 has "node scripts/check-pack.mjs --installed --tarball $file"
 echo "Mock release commands only (no network or publication)"
+export NPM_WAIT_TRIES=4 NPM_WAIT_DELAY=0
 publish() { bash scripts/publish-release.sh agent-lyceum "$VERSION" "$file"; }
 clear_log
 BLOCK=1 reject publish
@@ -287,6 +293,11 @@ clear_log
 OFFLINE=post reject publish
 has "npm publish $file"
 if grep -q 'gh release create' "$box/log"; then fail "offline postpublish"; fi
+clear_log
+rm -f "$box/published-views"
+LAG=2 publish
+[[ $(grep -c '^npm publish' "$box/log") -eq 1 ]] || fail "delayed npm version published again"
+has 'gh release create'
 clear_log
 CREATED=source reject publish
 has 'gh release create'
