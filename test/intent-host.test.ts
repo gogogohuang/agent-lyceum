@@ -110,7 +110,36 @@ it("keeps a legacy task byte-for-byte without inventing a grant", () => {
   expect(parseTaskIntent(task, f.authority).kind).toBe("legacy");
 });
 
+it.each(["solo", "team"])("rejects copied role names in %s and accepts an explicit Host correction", mode => {
+  const values = { "team.lead": "developer", "agents.developer.runtime": "claude-code" };
+  box.configure({ values: mode === "solo" ? values : { ...values, "agents.qa.runtime": "codex" } });
+  const f = fixture();
+  const launch = () => box.sh("launch", ["run", ...(mode === "solo" ? [] : ["--team", "--allow-team"]),
+    "--task-file", box.file("private-request.md", f.task())]).json;
+  const failure = launch();
+  expect(failure.error?.code).toBe("task_incomplete");
+  expect(failure.error?.message).toContain("contract.units[0].role");
+  expect(failure.error?.candidates).toEqual(mode === "solo" ? [{ agent: "developer" }] : [{ agent: "developer" }, { agent: "qa" }]);
+  expect(JSON.stringify(failure.error)).not.toContain(box.dir);
+  expect(JSON.stringify(failure.error)).not.toContain(request);
+  expect(box.starts()).toEqual([]);
+  for (const unit of f.contract.units) unit.role = "developer";
+  expect(launch().ok).toBe(true);
+  expect(box.starts()).toHaveLength(1);
+});
+
+it("keeps the selected Solo member even when another role belongs to the Team", () => {
+  box.configure({ values: TEAM });
+  const f = fixture();
+  f.contract.units[1]!.role = "qa";
+  const failure = box.sh("launch", ["run", "--agent", "dev", "--task-file", box.file("solo.md", f.task())]).json;
+  expect(failure.error?.message).toContain("contract.units[1].role");
+  expect(failure.error?.candidates).toEqual([{ agent: "dev" }]);
+  expect(box.starts()).toEqual([]);
+});
+
 it("accepts the documented Host pair and keeps the template headings unique", () => {
+  box.configure({ values: { "team.lead": "developer", "agents.developer.runtime": "claude-code" } });
   const doc = fs.readFileSync(path.join(skill, "references/intent.md"), "utf8");
   const [authority, intent] = [...doc.matchAll(/```json\n(.*)\n```/g)].map(m => m[1]!);
   const template = fs.readFileSync(path.join(skill, "assets/task-template.md"), "utf8");

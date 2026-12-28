@@ -82,6 +82,12 @@ export const realInvoker: Invoker = async (input) => {
   try {
     const reviewerParent = reviewerLocation(input);
     scoped = reviewScratch(input);
+    // A child allow cannot override a protected agents/ ancestor. Report the
+    // missing grant before creating control files or launching the reviewer.
+    if (reviewerParent && !scoped && input.agent.runtime === "claude-code" &&
+        input.policy?.deny.some(d => isInside(canonicalPath(d), scratchCwd(reviewerParent)))) {
+      throw new ReviewerLocationError("Claude reviewer needs an authorized temporary directory. The run protects its working directory and no matching scratch grant was found.");
+    }
     // Keep runtime control files outside child scratch without changing policy or ship paths.
     if (input.agent.runtime === "claude-code" || input.agent.runtime === "codex") {
       fs.mkdirSync(input.workDir, { recursive: true });

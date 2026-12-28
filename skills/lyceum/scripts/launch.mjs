@@ -112,9 +112,33 @@ async function hostTask(input, file, ctx, place, members, agent) {
     const { readHostIntent } = await import("./intent-source.mjs");
     const root = input ? readHostIntent(input.text, previous) : previous;
     if (!root) return input;
+    // Match IntentSession.resolve for a fresh Solo wake with no scheduler.
+    // On resume only Core knows the saved workflow and its active stage.
+    if (agent && !ctx.run_id) {
+      const header = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(root.text);
+      const units = root.intent.contract.units;
+      if (!/^workflow\s*:/m.test(header?.[1] ?? "") &&
+          units.every(u => u.role === agent && u.phase !== "edit" && (u.action === "read" || u.action === "verify")) &&
+          new Set(units.map(u => u.phase)).size > 1) {
+        refuse("task_incomplete", "Read-only Solo units in an unscheduled wake must share one phase.", {
+          next: ["For a single design stage, keep read and verify as separate actions in the same phase. Preserve all restrictions. Stop if separate stages are required."],
+        });
+      }
+    }
     const roles = new Set(members.map(m => m.name));
-    if (root.intent.contract.units.some(u => !roles.has(u.role) || (agent && agent !== u.role)))
-      throw Error("Role outside the launch roster");
+    const mismatch = root.intent.contract.units.findIndex(u => !roles.has(u.role) || (agent && agent !== u.role));
+    if (mismatch !== -1) {
+      const expected = agent ? "the selected Solo member" : "a member of the current Team";
+      // Do not echo the task, the invalid role, configuration paths or runtime details.
+      const candidates = [...roles].filter(name => (!agent || name === agent) &&
+        /^[a-zA-Z0-9_-]+$/.test(name) && !SECRETS.some(re => re.test(name))).map(name => ({ agent: name }));
+      refuse("task_incomplete", `Intent contract.units[${mismatch}].role must exactly match ${expected}.`, {
+        candidates,
+        next: [ctx.run_id
+          ? "Check the original Run roster and saved assignments. Preserve the Run ID and all previous restrictions. Stop if they conflict."
+          : "Check project.resolve data.members[].name and the selected mode. Correct the private Host input only where the assignment is confirmed. Preserve scope and consent."],
+      });
+    }
     if (!input) return undefined;
     const real = fs.realpathSync(file);
     if (fs.lstatSync(file).isSymbolicLink() || !input.content.equals(Buffer.from(input.text)) ||

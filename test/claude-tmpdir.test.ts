@@ -482,6 +482,21 @@ describe.skipIf(process.platform === "win32")("Claude child TMPDIR (#427)", () =
       expectNothingOutsideChanged();
     });
 
+    it.each(["", "unrelated"])("refuses a protected Team cwd before launch without matching scratch consent (%s)", async grant => {
+      const input = wakeInput({ key: "no-scratch" });
+      expect(input.policy!.deny).toContain(path.join(project.run!.dir, "agents"));
+      const result = await withStub(() => withEnv({ LYCEUM_REVIEW_SCRATCH_SCOPE: grant }, () => realInvoker(input)));
+      expect(fs.existsSync(path.join(root, "reports", "no-scratch.json"))).toBe(false);
+      expect(fs.existsSync(path.join(project.paths.root, "review-scratch"))).toBe(false);
+      expect(fs.existsSync(input.workDir)).toBe(false);
+      expect(pendingInvocationCleanup(project)).toBe(0);
+      expectNothingOutsideChanged();
+      expect(result).toMatchObject({
+        ok: false, kind: "config", exitCode: null,
+        error: "Claude reviewer needs an authorized temporary directory. The run protects its working directory and no matching scratch grant was found.",
+      });
+    }, TEST_TIMEOUT);
+
     it("does not reuse a grant when task bytes change", async () => {
       const input = wakeInput({ key: "changed" });
       write(path.join(project.run!.dir, "task.md"), "other");
