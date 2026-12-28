@@ -1389,7 +1389,7 @@ program
   .description("Show agents, unread mail and the last run")
   .option("-p, --project <name>")
   .option("--task-list [project]", "list every task (run) of the project with its id and state")
-  .option("--draft-preview <agent>", "local unverified drafts only, requires exact --task-id and --json")
+  .option("--draft-preview <who>", "read agent drafts with exact --task-id and --json")
   .option("--task-id <id>", "show everything about one task (run): every wake and its result")
   .option("--monitor", "keep the page open and refresh it (Ctrl-C to quit)")
   .option("--interval <sec>", "refresh interval for --monitor", "2")

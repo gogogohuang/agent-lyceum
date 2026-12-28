@@ -226,6 +226,11 @@ describe("review submit / review gate", { timeout: 90_000 }, () => {
     const t = setup();
     for (const [c, text] of Object.entries(baseline as Record<string, string>)) {
       const help = t.sync([c, "--help"]).out.trimEnd();
+      if (c === "status") {
+        const preview = "  --draft-preview <who>  read agent drafts with exact --task-id and --json\n";
+        expect(help, c).toBe(text.trimEnd().replace("  --task-id <id>", preview + "  --task-id <id>"));
+        continue;
+      }
       if (c !== "run" && c !== "resume") {
         expect(help, c).toBe(text.trimEnd());
         continue;
