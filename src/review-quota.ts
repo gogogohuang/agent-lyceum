@@ -33,8 +33,15 @@ export function reviewRecovery(s: RunState, dir: string, reviewer?: string, home
   try {
     const log = readRegularFileNoFollow(path.join(dir, "log.jsonl"));
     if (!log) return;
-    const tail = log.toString("utf8").trimEnd().split("\n").slice(-5);
-    const pop = () => JSON.parse(tail.pop() ?? "");
+    const tail = log.toString("utf8").trimEnd().split("\n");
+    // Sandbox diagnostics can separate any two stages. Never skip an intervening stage.
+    const previousStage = (): Record<string, unknown> | undefined => {
+      while (tail.length) {
+        const entry = JSON.parse(tail.pop()!);
+        if (typeof entry.event !== "string") throw new Error("Invalid run log event");
+        if (entry.event.startsWith("stage-")) return entry;
+      }
+    };
     const failure = (e: Record<string, unknown>, action: "retry" | "reconcile") => {
       if (e.event !== "stage-end" || e.stage !== "pipeline" || e.review !== "skipped" || e.rounds !== 0 ||
           e.needs_human_review !== true || typeof e.reason !== "string") return;
@@ -53,22 +60,26 @@ export function reviewRecovery(s: RunState, dir: string, reviewer?: string, home
       }
       if (e.reviewerSettings !== undefined || e.binding !== undefined || e.runtimeRetries !== undefined || e.reviewer !== undefined) {
         if (e.runtimeRetries === undefined || e.binding !== reviewBinding(s) || (reviewer && e.reviewer !== reviewer)) return;
-      } else if (tail.length) {
-        const previous = JSON.parse(tail.at(-1)!);
-        if (previous.stage === "review" && (previous.event !== "stage-end" || previous.ok !== false ||
+      } else {
+        const previous = previousStage();
+        if (previous?.stage === "review" && (previous.event !== "stage-end" || previous.ok !== false ||
             previous.head !== s.result_branch?.head || previous.detail !== e.reason)) return;
       }
       return { action, cause, attempts, reviewerRuntime: settings?.runtime } as const;
     };
-    const last = pop();
+    const last = previousStage();
+    if (!last) return;
     if (rejected && last.stage === "pipeline") return failure(last, "retry");
     if (stale && !(last.event === "stage-end" && last.stage === "pipeline" && last.review === "skipped" &&
         last.rounds === 1 && last.needs_human_review === true && last.reason === "invalid-evidence: Solo review was skipped")) return;
-    const finish = stale ? pop() : last;
-    const start = pop();
+    const finish = stale ? previousStage() : last;
+    const start = previousStage();
     const head = s.result_branch?.head;
-    if (head && start.event === "stage-start" && finish.event === "stage-end" && finish.ok === true &&
-        [start, finish].every(e => e.stage === "review" && e.round === 1 && e.head === head)) return failure(pop(), "reconcile");
+    if (head && start?.event === "stage-start" && finish?.event === "stage-end" && finish.ok === true &&
+        [start, finish].every(e => e.stage === "review" && e.round === 1 && e.head === head)) {
+      const pipeline = previousStage();
+      if (pipeline) return failure(pipeline, "reconcile");
+    }
   } catch {
     return;
   }

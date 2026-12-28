@@ -1,3 +1,4 @@
+import * as isolation from "../src/isolation.js";
 import { createRunLog } from "../src/run-log.js";
 import { spawnSync } from "node:child_process";
 import { buildRunReport } from "../src/status.js";
@@ -6,7 +7,7 @@ import { submitReview, type SubmitOptions } from "../src/review-submit.js";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { appendEntry, type LedgerEntry } from "../src/review-ledger.js";
 import { loadRunState } from "../src/run-store.js";
 import { readStoredReply, runPipelineReview } from "../src/solo-pipeline-run.js";
@@ -269,6 +270,40 @@ describe("quota recovery with the original Solo reviewer", () => {
     expect(status()).not.toHaveProperty("review_retryable");
   });
 
+  it("saves approval and opens the gate after isolated review emits sandbox events", async ({ onTestFinished }) => {
+    fx = makeReviewFixture();
+    const config = path.join(fx.env.config, "preferences.yaml");
+    fs.writeFileSync(config, fs.readFileSync(config, "utf8").replace(/^(?:# )?runtime_access: .*/m, "runtime_access: require-read-isolation"));
+    fx.setState(s => { s.outcome = "completed"; s.isolated = true; });
+    const probe = vi.spyOn(isolation, "checkIsolation").mockImplementation(() => {});
+    onTestFinished(() => probe.mockRestore());
+    const log = path.join(fx.runDir, "log.jsonl");
+    let calls = 0;
+    const d = {
+      ...common(fx),
+      record: createRunLog(log, 0),
+      followup: async (): Promise<never> => { throw Error("unexpected rework"); },
+      submit: (o: SubmitOptions) => submitReview({ ...o, say: () => {}, invoker: async i => {
+        expect(i.isolated).toBe("review");
+        i.observeSandbox?.({
+          profile: "macos-sandbox-exec", write: "os", workspace: "read-only", writable: ["scratch"],
+          network: "loopback-relay", local_binding: "off", unix_sockets: "off",
+        });
+        return ++calls === 1 ? FAIL("codex failed (auth, exit 1)", { kind: "auth" }) : evidenceReply(i.userPrompt, "pass", fx.head);
+      } }),
+    };
+    await expect(runPipelineReview(d)).resolves.toMatchObject({ review: "skipped", rounds: 0 });
+    expect(reviewRecovery(loadRunState(d.runDir), d.runDir)?.action).toBe("retry");
+    await expect(runPipelineReview(d)).resolves.toMatchObject({ review: "pass", rounds: 1 });
+    const state = loadRunState(d.runDir);
+    expect(state).toMatchObject({ review: "pass", review_rounds: 1, needs_human_review: false });
+    expect(buildRunReport({ dir: d.runDir, state }, fx.env.project()).delivery?.state).toBe("deliverable");
+    await expect(runPipelineReview(d)).rejects.toThrow(/eligible/);
+    expect(calls).toBe(2);
+    expect(fs.readFileSync(log, "utf8").match(/"event":"sandbox"/g)).toHaveLength(2);
+    expect(JSON.parse(fs.readFileSync(fx.ledger, "utf8"))).toMatchObject({ verdict: "pass", head: fx.head });
+  });
+
   it("recovers a provider auth failure through submit and rejects duplicate approval", async () => {
     fx = makeReviewFixture();
     fx.setState(s => { s.outcome = "completed"; });
@@ -290,8 +325,10 @@ describe("quota recovery with the original Solo reviewer", () => {
 
   it.each([false, true])("never resubmits after interruption at ledger append (stage completed: %s)", async finished => {
     const d = blocked("auth");
+    d.record("diagnostic");
     const head = fx.head;
     d.record("stage-start", { stage: "review", round: 1, head });
+    d.record("sandbox", { role: "review" });
     const approval = await reviewing(fx, ["pass"])({ ...d, structured: true });
     if (!approval.ok) throw Error(approval.detail);
     if (finished) d.record("stage-end", { stage: "review", round: 1, head, ok: true });
@@ -300,6 +337,15 @@ describe("quota recovery with the original Solo reviewer", () => {
     if (finished) await expect(resume).resolves.toMatchObject({ review: "pass", rounds: 1 });
     else await expect(resume).rejects.toThrow(/eligible/);
     expect(fs.readFileSync(fx.ledger, "utf8")).toBe(ledger);
+  });
+
+  it("does not reconcile across an intervening stage", () => {
+    const d = blocked("auth");
+    const review = { stage: "review", round: 1, head: fx.head };
+    d.record("stage-start", review);
+    d.record("stage-start", { stage: "verify" });
+    d.record("stage-end", { ...review, ok: true });
+    expect(reviewRecovery(loadRunState(d.runDir), d.runDir)).toBeUndefined();
   });
 
   it("limits repeated runtime failures separately from verdicts and binds retries", async () => {
