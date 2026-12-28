@@ -234,12 +234,24 @@ describe("quota recovery with the original Solo reviewer", () => {
       s.review_reason = "call-failed";
     });
     const log = path.join(f.runDir, "log.jsonl");
-    const record = (event: string, data: Record<string, unknown>) =>
-      fs.appendFileSync(log, JSON.stringify({ event, ...data }) + "\n");
-    record("stage-end", { stage: "pipeline", rounds: 0, review: "skipped", needs_human_review: true,
-      reason: `call-failed: The review call failed: claude failed (${cause}, exit 1). Nothing was recorded; submit again.` });
+    // v0.85.0 records the failed review immediately before the pipeline summary.
+    const record = createRunLog(log, 0);
+    const reason = `call-failed: The review call failed: claude failed (${cause}, exit 1). Nothing was recorded; submit again.`;
+    record("stage-start", { schema_version: 1, stage: "review", head: f.head, round: 1 });
+    record("stage-end", { schema_version: 1, stage: "review", head: f.head, ok: false, detail: reason });
+    record("stage-end", { schema_version: 1, stage: "pipeline", rounds: 0, review: "skipped", needs_human_review: true, reason });
     return { ...common(f), record, followup: async (): Promise<never> => { throw Error("unexpected rework"); } };
   };
+  it("withdraws legacy auth recovery if any writing wake used the reviewer runtime", () => {
+    const d = blocked("auth");
+    const project = fx.env.project();
+    const status = () => buildRunReport({ dir: d.runDir, state: loadRunState(d.runDir) },
+      { ...project, pipeline: { ...project.pipeline, enabled: true, reviewer: d.reviewer } });
+    expect(status().review_recovery).toBe("retry");
+    fx.setState(s => { s.wakes.push(wake("lead", { round: 2, runtime: "claude-code" })); });
+    expect(status()).not.toHaveProperty("review_retryable");
+  });
+
   it("directs CLI submission to the same run and withdraws recovery after scope drift", () => {
     const d = blocked("auth");
     fs.appendFileSync(path.join(fx.env.config, "projects", "demo", "project.yaml"), "solo:\n  pipeline: { enabled: true, reviewer: fe-member }\n");

@@ -42,8 +42,8 @@ export function reviewRecovery(s: RunState, dir: string, reviewer?: string, home
       if (cause !== "auth" && cause !== "rate_limit") return;
       const attempts = e.runtimeRetries === undefined ? 0 : e.runtimeRetries;
       if (typeof attempts !== "number" || !Number.isInteger(attempts) || attempts < 0 || attempts >= 2) return;
-      if (home && reviewer) {
-        const settings = reviewerSettings(home, s.project, reviewer);
+      const settings = home && reviewer ? reviewerSettings(home, s.project, reviewer) : undefined;
+      if (settings) {
         if (e.reviewerSettings !== undefined) {
           if (settings.digest !== e.reviewerSettings) return;
         } else {
@@ -58,7 +58,7 @@ export function reviewRecovery(s: RunState, dir: string, reviewer?: string, home
         if (previous.stage === "review" && (previous.event !== "stage-end" || previous.ok !== false ||
             previous.head !== s.result_branch?.head || previous.detail !== e.reason)) return;
       }
-      return { action, cause, attempts } as const;
+      return { action, cause, attempts, reviewerRuntime: settings?.runtime } as const;
     };
     const last = pop();
     if (rejected && last.stage === "pipeline") return failure(last, "retry");

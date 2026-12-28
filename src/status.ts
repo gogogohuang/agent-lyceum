@@ -449,6 +449,7 @@ export function eligibleReviewRecovery(project: ResolvedProject, s: RunState, di
   if (candidate?.action !== "retry") return candidate;
   try {
     const c = collectFacts({ home: project.home, project: project.name, implRunId: s.run_id });
+    if (!candidate.reviewerRuntime || c.implAgents.includes(project.pipeline.reviewer) || c.implRuntimes.includes(candidate.reviewerRuntime)) return;
     if (c.facts.run && reviewPreflight(c, c.facts.run, ledgerPath(project.home, project.name)).ok) return candidate;
   } catch {
     // Unreadable delivery evidence cannot authorize a retry.
