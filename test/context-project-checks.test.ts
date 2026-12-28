@@ -33,7 +33,12 @@ it("runs both standalone package checks in CI after dependency installation", ()
   expect(workflow.jobs.test.steps).toContainEqual(expect.objectContaining({
     uses: action, with: { node: expect.stringContaining("matrix.node"), "shared-only": true },
   }));
-  expect(workflow.jobs.macos).toMatchObject({ if: "github.event_name == 'push'", uses: "./.github/workflows/macos.yml" });
+  expect(workflow.on).toMatchObject({ pull_request: null, push: { branches: ["main"] } });
+  expect(workflow.jobs.macos.uses).toBe("./.github/workflows/macos.yml");
+  for (const job of [workflow.jobs.test, workflow.jobs.macos]) {
+    expect(job).not.toHaveProperty("if");
+    expect(job).not.toHaveProperty("needs");
+  }
   const manual = parse(fs.readFileSync(path.join(root, ".github/workflows/manual-macos.yml"), "utf8"));
   expect(Object.keys(manual.on)).toEqual(["workflow_dispatch"]);
   expect(manual.on.workflow_dispatch.inputs.full).toMatchObject({ type: "boolean", default: false });
