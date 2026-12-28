@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { deflateSync } from "node:zlib";
@@ -37,7 +37,8 @@ function fixture() {
     return object("tree", Buffer.concat(entries.map(e => {
       const path = join(dir, e.name);
       const id = e.isDirectory() ? tree(path) : object("blob", readFileSync(path));
-      return Buffer.concat([Buffer.from((e.isDirectory() ? "40000 " : "100644 ") + e.name + "\0"), Buffer.from(id, "hex")]);
+      const mode = e.isDirectory() ? "40000" : statSync(path).mode & 0o100 ? "100755" : "100644";
+      return Buffer.concat([Buffer.from(mode + " " + e.name + "\0"), Buffer.from(id, "hex")]);
     })));
   }
   function snapshot(parent?: string) {
