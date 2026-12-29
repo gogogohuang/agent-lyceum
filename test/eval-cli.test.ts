@@ -10,13 +10,13 @@ import { makeEnv, write, type TestEnv } from "./helpers.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const cli = path.join(here, "..", "src", "cli.ts");
-const tsx = path.join(here, "..", "node_modules", ".bin", "tsx");
+
 
 let env: TestEnv;
 afterEach(() => env?.cleanup());
 
 function run(args: string[]) {
-  const r = spawnSync(tsx, [cli, "--home", env.home, ...args], { encoding: "utf8" });
+  const r = spawnSync(process.execPath, ["--import", "tsx", cli, "--home", env.home, ...args], { encoding: "utf8" });
   return { code: r.status, out: r.stdout, err: r.stderr };
 }
 
@@ -336,4 +336,24 @@ it("eval solo filters on the recorded plan and never writes the run tree", async
   expect(r.code).toBe(0);
   expect(JSON.parse(r.out).groups).toMatchObject([{playbook:"fix",n:1}]);
   expect(hashTree(runs)).toEqual(before);
+});
+
+it("rejects incompatible and modified snapshots offline without echoing file contents", () => {
+  env = makeEnv();
+  seedLegacyRun("r1", "2026-01-01");
+  const snapshot = run(["eval", "snapshot", "-p", "demo", "--json"]);
+  expect(snapshot.code, snapshot.err).toBe(0);
+  const file = path.join(env.root, "snapshot.json");
+  const changed = path.join(env.root, "changed.json");
+  write(file, snapshot.out);
+  for (const [change, error] of [
+    [{ schema: "privateCredential" }, "incompatible snapshot schema"],
+    [{ samples: [] }, "snapshot integrity mismatch"],
+  ] as const) {
+    write(changed, JSON.stringify({ ...JSON.parse(snapshot.out), ...change }));
+    const result = run(["eval", "compare", file, changed, "--json"]);
+    expect(result.code).toBe(1);
+    expect(JSON.parse(result.out)).toEqual({ error });
+    expect(result.err).toBe("");
+  }
 });
