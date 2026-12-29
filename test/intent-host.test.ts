@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
+import { parseTaskVersion, readTaskVersion } from "../src/task-version.js";
 import { parseTaskIntent } from "../src/intent-contract.js";
 import { RUN_A, sandbox, skill, TEAM, type Sandbox } from "./fixtures/lyceum-skill/launch/harness.js";
 
@@ -89,6 +90,31 @@ it("binds resume to the saved root, rejects downgrade and widening, and passes t
   expect(send(next.task(), runId).data?.followup_delivered).toBe(true);
   const sent = String(box.runs().find(r => r.run_id === runId)!.followup);
   expect(parseTaskIntent(sent, { ...next.authority, previous }).kind).toBe("root");
+});
+
+it.each(["narrow", "expand"])("reads saved Host revisions through later plain follow-ups (%s)", change => {
+  const dir = path.join(box.home, "history");
+  const next = fixture(2);
+  next.unit.pathIds = ["0"];
+  const first = change === "expand" ? hostGrant("src/a.ts", "test") : fixture().task();
+  const second = change === "expand" ? hostGrant("src/a.ts", "test", true) : next.task();
+  fs.mkdirSync(path.join(dir, "followups"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "task.md"), first);
+  fs.writeFileSync(path.join(dir, "followups/1.md"), second);
+  fs.writeFileSync(path.join(dir, "followups/2.md"), "追加");
+  const revised = readTaskVersion(dir, 1);
+  const expected = parseTaskVersion(second.replaceAll('"./', '"'));
+  expect(revised.fixed.grants).toEqual(expected.fixed.grants);
+  expect(revised.fixed.allow).toEqual(expected.fixed.allow);
+  expect(revised.current.document).toBe(second);
+  expect(readTaskVersion(dir).fixed).toEqual(revised.fixed);
+  expect(readTaskVersion(dir, 0).fixed.version).toBe(1);
+  expect(revised.fixed.version).toBe(2);
+  if (change === "expand") {
+    expect(() => parseTaskVersion(second, parseTaskVersion(first))).toThrow("allow: +src/b.ts");
+    fs.writeFileSync(path.join(dir, "followups/1.md"), second.replace(',"decision":"user-scope"', ""));
+    expect(() => readTaskVersion(dir)).toThrow();
+  }
 });
 
 it("does not accept a checkout file or a mailbox as the Host snapshot", () => {

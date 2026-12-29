@@ -37,6 +37,9 @@ const structured = original.extend({
     paths: z.array(pathRule), units: z.array(work).min(1),
   }),
 });
+/** Shape only. Reading a task never admits a contract or grants authority. */
+export const taskIntentSchema = structured.partial({ contract: true });
+
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const authority = z.strictObject({
   fingerprint: digest.optional(),
