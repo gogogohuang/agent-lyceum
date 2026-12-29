@@ -1,3 +1,4 @@
+import { traceDelivery } from "../src/eval-trace.js";
 import { evaluateReviewGate } from "../src/delivery-gate.js";
 import { submitReview } from "../src/review-submit.js";
 import fs from "node:fs";
@@ -575,6 +576,8 @@ describe("eval tasks: with #189's own delivery gate", () => {
       const inspect = () => buildTaskReport({ ...loadEvalRuns(path.dirname(fx.runDir), "lead"),
         repoDir: fx.env.repo, ledger: loadTaskLedger(fx.ledger), gate: () => gateWithFacts(collectFacts(input)) });
       expect(inspect().tasks[0]?.gate).toBe("passed");
+      const trace = () => traceDelivery(project, fx.runId);
+      expect(trace()).toMatchObject({ status: "passed", differences: { commandsIncludingApproval: "same" } });
       project.verify!.commands = commands("10b2259d");
       const detail = "Missing, failed or changed verify commands";
       const report = inspect();
@@ -588,6 +591,24 @@ describe("eval tasks: with #189's own delivery gate", () => {
       });
       expect(formatTasks(report)).toContain("historical verification=pass review=pass pipeline=pass checks=29/29");
       expect(formatTasks(report)).toContain(detail);
+      const files = () => [path.join(fx.runDir, "state.json"), fx.ledger].map(file => fs.readFileSync(file, "utf8"));
+      const before = files();
+      const result = trace();
+      expect(result).toMatchObject({
+        historical: { verification: "pass", review: "pass" },
+        verification: { commands: digestOf(approved), index: 1 },
+        review: { verifyIndex: 1 },
+        gate: { status: "rejected", reason: "invalid-evidence", commands: digestOf(project.verify!.commands) },
+        differences: { commandsIncludingApproval: "different", approvalOnly: "unknown", branchTip: "same" },
+      });
+      expect(JSON.stringify(result)).not.toMatch(/npm run|10b2259d|1dbfe9cd|criterion/);
+      expect(files()).toEqual(before);
+      fx.setState(s => { s.reopened = [{ at: "2099-01-01T00:00:00Z" }]; });
+      expect(trace()).toMatchObject({
+        historical: { verification: "unknown", review: "unknown" },
+        gaps: expect.arrayContaining(["verification predates reopen", "review predates reopen"]),
+      });
+      fx.setState(s => { delete s.reopened; });
       fs.writeFileSync(path.join(fx.runDir, "review-attempt"), "unrelated");
       expect(inspect().tasks[0]?.historical).toMatchObject({ review: "unknown", checks: null });
     } finally {

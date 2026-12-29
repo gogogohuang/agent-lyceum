@@ -1,3 +1,4 @@
+import { traceSkillMetric } from "../src/eval-trace.js";
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -700,6 +701,23 @@ it("joins disjoint methods across retry calls and credits a timed lookup", async
     ],
   });
   assessIntentTasks(b, [next], true);
+  const runDir = mkdtempSync(join(tmpdir(), "trace-lookup-"));
+  try {
+    for (const call of [a, b]) {
+      appendContextCall(runDir, call);
+      closeIntentCall(runDir, call);
+    }
+    const metric = traceSkillMetric([{ id: "r", runDir }], "missed");
+    expect(metric).toMatchObject({ numerator: 0, denominator: 1 });
+    expect(metric.items.find(i => i.denominator)).toMatchObject({
+      receipts: expect.arrayContaining([expect.objectContaining({
+        modelUse: "unknown", boundary: expect.objectContaining({ through: 2 }),
+        reads: [expect.objectContaining({ started: 1, completed: 2, authorized: true, version, returned: "full" })],
+      })]),
+    });
+  } finally {
+    rmSync(runDir, { recursive: true });
+  }
   expect(project([b, a, b])).toMatchObject({ missed: { denominator: 1, errors: 0 }, unknown: 0 });
   expect(project([b])).toMatchObject({ missed: { denominator: 0 }, unknown: 1 });
 });
@@ -1036,8 +1054,70 @@ it("keeps #519 shared loads uncertain in portable snapshots and reports a missin
     const closed = collect();
     expect(closed.summary.unknownReasons).toEqual({ "legacy forbidden: prohibition or unrelated shared skill": 3 });
     expect(closed.summary.wrong_load.rate).toBeNull();
+    const trace = traceSkillMetric([{ id: "r", runDir: dir }], "wrong_load");
+    expect(trace.unknownReasons).toEqual(closed.summary.unknownReasons);
+    expect(trace.items.map(i => i.sample)).toEqual(expect.arrayContaining(closed.samples));
+    expect(new Set(trace.items.map(i => i.id)).size).toBe(7);
     expect(compareSnapshots(open, closed).pairs).toHaveLength(7);
   } finally {
     env.cleanup();
+  }
+});
+
+it.each(["unrelated", "prohibited", "deferred"])("traces %s from the scored cohort to the frozen unit and request", async mode => {
+  const runDir = mkdtempSync(join(tmpdir(), "eval-trace-"));
+  try {
+    const runs = [{ id: "r", runDir }];
+    const actual = mixedCall(await mixedPlans(mode), true, "private-call");
+    appendContextCall(runDir, actual);
+    const open = traceSkillMetric(runs, "missed");
+    expect(open.denominator).toBe(0);
+    expect(open.items.some(i => i.reasons.includes("phase not closed"))).toBe(true);
+    closeIntentCall(runDir, actual);
+    const before = readdirSync(runDir).map(file => readFileSync(join(runDir, file), "utf8"));
+    const metric = traceSkillMetric(runs, "wrong_load");
+    const shared = mode === "unrelated";
+    expect(metric).toMatchObject({ numerator: shared ? 0 : 3, denominator: 3, unknown: 0 });
+    expect(metric.items.filter(i => i.exclusion === "outside metric")).toHaveLength(4);
+    const item = metric.items.find(i => i.denominator)!;
+    const single = traceSkillMetric(runs, "wrong_load", item.id);
+    expect(single.items).toEqual([item]);
+    expect(item).toMatchObject({
+      sample: { mode, result: shared ? "allowed" : "wrong_load" },
+      revision: 4, phase: "edit", rules: 1,
+      sharedUnits: shared ? expect.arrayContaining([expect.any(String)]) : [],
+      expectation: {
+        sources: expect.arrayContaining([expect.objectContaining({ ref: "s0", cited: true })]),
+        receipts: expect.arrayContaining([expect.objectContaining({ purpose: "evaluate" })]),
+      },
+      receipts: [{ round: 9, request: actual.request_sha256, modelUse: "unknown",
+        boundary: { closed: true }, sent: [expect.objectContaining({ version, sent: "full", sha256: expect.any(String) })] }],
+    });
+    expect(JSON.stringify(metric)).not.toMatch(/private-call|private-ticket|implementation|regression-test|developer--2/);
+    expect(readdirSync(runDir).map(file => readFileSync(join(runDir, file), "utf8"))).toEqual(before);
+  } finally {
+    rmSync(runDir, { recursive: true });
+  }
+});
+
+it("traces mismatched versions and missing evidence without inferring expectations", async () => {
+  const runDir = mkdtempSync(join(tmpdir(), "eval-version-"));
+  try {
+    const runs = [{ id: "r", runDir }, { id: "absent" }];
+    const actual = mixedCall(await mixedPlans("unrelated"));
+    actual.sources[0]!.version = sha256Of("wrong");
+    appendContextCall(runDir, actual);
+    closeIntentCall(runDir, actual);
+    appendContextCall(runDir, row("implementation", "unbound"));
+    const metric = traceSkillMetric(runs, "coverage");
+    expect(metric.denominator).toBe(9);
+    expect(metric.unknown).toBeGreaterThan(2);
+    expect(metric.items.flatMap(i => i.reasons)).toEqual(expect.arrayContaining(["missing expectations", "missing records"]));
+    expect(metric.items).toContainEqual(expect.objectContaining({
+      sample: expect.objectContaining({ result: "unknown" }),
+      receipts: [expect.objectContaining({ sent: [expect.objectContaining({ version: sha256Of("wrong"), versionComparison: "different" })] })],
+    }));
+  } finally {
+    rmSync(runDir, { recursive: true });
   }
 });
