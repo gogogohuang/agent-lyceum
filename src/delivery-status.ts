@@ -30,7 +30,7 @@ export type Delivery = {
 
 export interface DeliveryFacts {
   project: string;
-  run: Pick<RunReport, "run_id" | "state" | "end_reason" | "outcome_verified" | "outcome" | "quota_due_at" | "review" | "needs_human_review">;
+  run: Pick<RunReport, "run_id" | "state" | "end_reason" | "outcome_verified" | "outcome" | "quota_due_at" | "review" | "needs_human_review" | "review_recovery" | "review_failure">;
   branch?: string;
   files?: number;
   policy: { verify_configured: boolean; review_required: boolean; in_run_review: boolean };
@@ -62,6 +62,9 @@ const messages = {
   verification_missing: ["缺少驗證紀錄", "續作並執行驗證"],
   verification_unknown: ["無法確認驗證版本", "重新驗證目前版本"],
   verification_stale: ["驗證已過期", "以目前指令重新驗證"],
+  review_auth: ["獨審登入失敗", "恢復登入並取得同意後，使用 launch.mjs resume --confirm-recover 續接原 Run，不附任務，再確認交付條件"],
+  review_quota: ["獨審額度不足", "額度恢復並取得同意後，使用 launch.mjs resume --confirm-recover 續接原 Run，不附任務，再確認交付條件"],
+  review_reconcile: ["待核對既有獨審", "取得同意後使用 launch.mjs resume --confirm-recover 核對原 Run，不附任務，勿重送審查"],
   needs_human_review: ["需要人工審查", "請人工核對變更與證據"],
   review_exhausted: ["審查輪次已用完", "請人工檢查未解決的意見"],
   review_changes_requested: ["審查要求修改", "依意見修正後重新驗證"],
@@ -134,6 +137,10 @@ function assess(f: DeliveryFacts, e: Evidence): Reason {
     e.review = "exhausted";
     e.gate = "rejected";
     return "review_exhausted";
+  }
+  if (f.run.review === "skipped" && e.verification === "passed") {
+    if (f.run.review_recovery === "reconcile") return "review_reconcile";
+    if (f.run.review_recovery === "retry" && !f.submit_refusal) return f.run.review_failure === "auth" ? "review_auth" : "review_quota";
   }
   if (f.run.needs_human_review || f.run.review === "skipped") return "needs_human_review";
   if (f.run.review === "fail") return "review_failed";
@@ -228,7 +235,7 @@ function reviewed(project: ResolvedProject, facts: DeliveryFacts, stamp?: string
   const dir = path.join(project.paths.runs, implRunId);
   const key = stamp && JSON.stringify([
     stamp, inputs(dir), digestOf([project.verify, project.pipeline]), facts.policy,
-    facts.verify_unbound, facts.verify_changed, facts.run.outcome, facts.run.needs_human_review, facts.gate?.run,
+    facts.verify_unbound, facts.verify_changed, facts.run.outcome, facts.run.review_recovery, facts.run.review_failure, facts.run.needs_human_review, facts.gate?.run,
   ]);
   const hit = recent.get(dir);
   if (key && hit?.stamp === key && Date.now() - hit.at < 300_000) return hit.delivery;

@@ -9,6 +9,12 @@ describe("web: a solo run's review", () => {
     expect(awaitsReview(ended())).toBe(false);
     expect(isOpen(ended())).toBe(false);
   });
+  it("keeps runtime recovery blocked and distinguishes reconciliation", () => {
+    const run = { review: "skipped", review_recovery: "retry", review_failure: "auth", delivery: { state: "blocked" } };
+    expect(runLabel(ended(run))).toBe("獨審登入失敗");
+    expect(isOpen(ended(run))).toBe(true);
+    expect(runLabel(ended({ ...run, review_recovery: "reconcile" }))).toBe("待核對既有獨審");
+  });
   it("a reviewed pass says so and leaves the open list", () => {
     expect(runLabel(ended({ review: "pass" }))).toBe("完成（審查通過）");
     expect(awaitsReview(ended({ review: "pass" }))).toBe(false);

@@ -27,6 +27,10 @@ export function awaitsReview(run: Pick<Run, "state" | "review" | "needs_human_re
 const deliveryLabels = { running: "執行中", waiting: "等待中", blocked: "受阻", in_review: "待審查", deliverable: "可交付", stopped: "已停止" };
 
 export function runLabel(run: Run): string {
+  if (run.state === "ended" && run.review === "skipped" && run.review_recovery) {
+    if (run.review_recovery === "reconcile") return "待核對既有獨審";
+    return run.review_failure === "auth" ? "獨審登入失敗" : "獨審額度不足";
+  }
   if (run.delivery) return deliveryLabels[run.delivery.state];
   if (run.state === "running") return "執行中";
   if (run.state === "interrupted") return "已中斷";
